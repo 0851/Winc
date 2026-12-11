@@ -227,6 +227,22 @@ impl App {
         self.plugins.as_ref()?.pages.get(doc)
     }
 
+    /// 返回第 `index` 个标签在名字旁标注的小字，只有另有同名标签时才有：文件标签为区分所需的
+    /// 上级目录，插件页面为所属插件的名称。
+    pub(crate) fn tab_hint(&self, index: usize) -> Option<String> {
+        let docs = self.editor.tabs();
+        if let Some(folder) = crate::app::workspace::tab_names::tab_folder(docs, index) {
+            return Some(folder);
+        }
+        let doc = docs.get(index)?;
+        let page = self.plugin_page(doc.id)?;
+        let name = doc.name();
+        (docs
+            .iter()
+            .any(|other| other.id != doc.id && other.name() == name))
+        .then(|| self.plugin_display_name(&page.plugin))
+    }
+
     /// 返回标签 `doc` 中的插件页面，可修改。
     pub(crate) fn plugin_page_mut(&mut self, doc: DocumentId) -> Option<&mut PluginPage> {
         self.plugins.as_mut()?.pages.get_mut(doc)

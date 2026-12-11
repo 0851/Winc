@@ -15,7 +15,7 @@ use winc_i18n::t;
 
 use crate::app::animation::{Card, dialog_curve, reveal};
 use crate::app::workspace::picker::picker_parts;
-use crate::app::workspace::tab_names::{tab_folder, tab_icon_name};
+use crate::app::workspace::tab_names::tab_icon_name;
 use crate::app::{
     App, DropZone, Hover, MenuButton, Parent, ScrollArea, ThumbLook, WORD_HIGHLIGHT_COUNT,
 };

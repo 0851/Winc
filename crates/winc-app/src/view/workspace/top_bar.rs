@@ -149,7 +149,7 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
         .map(|(index, doc)| {
             let name: &str = &names[index];
             let folder = (counts[name] > 1)
-                .then(|| tab_folder(docs, index))
+                .then(|| app.tab_hint(index))
                 .flatten()
                 .map(|folder| {
                     let width = frame.measure(Font::ui(app.fonts.ui_small), &folder);
