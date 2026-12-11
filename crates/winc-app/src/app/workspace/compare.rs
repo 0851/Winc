@@ -93,6 +93,20 @@ pub(in crate::app) fn compare_view(
     opened: [Option<OpenedText>; 2],
     indent_heuristic: bool,
 ) -> Result<DiffView, String> {
+    compare_view_cancellable(paths, titles, opened, || false)
+}
+
+/// 比较两侧文件，在读取之间及计算差异前检查请求是否已取消。
+///
+/// # Errors
+///
+/// 读取失败时返回说明，请求已取消时返回空串。
+pub(in crate::app) fn compare_view_cancellable(
+    paths: [PathBuf; 2],
+    titles: [String; 2],
+    opened: [Option<OpenedText>; 2],
+    cancelled: impl Fn() -> bool,
+) -> Result<DiffView, String> {
     let versions = opened
         .each_ref()
         .map(|o| o.as_ref().map(|(version, _)| *version));
@@ -102,7 +116,13 @@ pub(in crate::app) fn compare_view(
     };
     let [old, new] = opened;
     let old = read(old, &paths[0])?;
+    if cancelled() {
+        return Err(String::new());
+    }
     let new = read(new, &paths[1])?;
+    if cancelled() {
+        return Err(String::new());
+    }
     let language = winc_syntax::detect(&display_name(&paths[1]));
     let [left_title, right_title] = titles;
     let mut view = DiffView::new_with(

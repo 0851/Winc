@@ -18,13 +18,14 @@ pub(super) fn params<const N: usize>(pairs: [(&str, &str); N]) -> Json {
     Json::object(pairs.map(|(key, value)| (key, Json::String(value.to_owned()))))
 }
 
+#[cfg(test)]
+mod tests;
+
 /// 后台启动进程的结果。
 pub(crate) struct CodeStarted {
     plugin: String,
     /// 发起启动时的序号。
     generation: u64,
-    /// 已启动的连接，或无法启动的原因。
-    result: Result<Peer<Parsed>, String>,
 }
 
 impl std::fmt::Debug for CodeStarted {
@@ -58,6 +59,7 @@ pub(super) fn program_path(
 fn launch_process(
     shell: &winc_editor::shell::Shell,
     launch: &CodeLaunch,
+    cancelled: impl Fn() -> bool,
     wake: impl Fn() + Send + Sync + 'static,
 ) -> Result<Peer<Parsed>, String> {
     let (program, args) = (launch.words.split_first())
@@ -67,6 +69,9 @@ fn launch_process(
     command
         .args(args.iter().map(|arg| expand(arg, &launch.folder)))
         .current_dir(&launch.folder);
+    if cancelled() {
+        return Err(String::new());
+    }
     Peer::start_with(
         Launch::Command(command),
         messages::MAX_MESSAGE,
@@ -110,41 +115,34 @@ impl App {
         let proxy = self.link.proxy.clone().ok_or_else(unavailable)?;
         let shell = self.format.formatter.shell().clone();
         let now = Instant::now();
-        // 已请求退出而尚未结束的进程在下面被终止，它那一次运行在输出记录中以停止结束。
-        let exiting = (self.plugins.as_ref())
-            .and_then(|p| p.code.running.get(plugin))
-            .is_some_and(|process| matches!(process.phase, Phase::Exiting(_)));
-        if exiting {
+        let plugins = self.plugins.as_mut().ok_or_else(unavailable)?;
+        if let Some(process) = plugins.code.running.get_mut(plugin) {
+            if matches!(process.phase, Phase::Starting | Phase::Running) {
+                process.activity = now;
+                return Ok(false);
+            }
             self.code_log(plugin, &stamped(t!("plugin-log-stopped")));
+            self.code_remove(plugin, false);
         }
-        // 先登记进程再记下当前的工作区，新进程从 `winc/initialize` 得知工作区，不再收到变化。
-        if let Some(plugins) = self.plugins.as_mut() {
-            (plugins.code.running.entry(plugin.to_owned())).or_insert_with(|| Process::new(now));
-        }
-        self.code_watch_host();
-        let plugins: &mut Plugins = self.plugins.as_mut().ok_or_else(unavailable)?;
-        let process =
-            (plugins.code.running.entry(plugin.to_owned())).or_insert_with(|| Process::new(now));
-        process.activity = now;
-        match process.phase {
-            Phase::Starting | Phase::Running => return Ok(false),
-            Phase::Exiting(_) => process.stop(),
-            Phase::Stopped => {}
-        }
+        let plugins = self.plugins.as_mut().ok_or_else(unavailable)?;
+        let crashes = &mut plugins.code.crashes;
         if force {
-            process.exits.clear();
-        } else if process.exhausted(now) {
+            crashes.retain(|(id, _)| id != plugin);
+        } else if crashes
+            .iter()
+            .filter(|(id, at)| id == plugin && now.saturating_duration_since(*at) < EXIT_WINDOW)
+            .count()
+            >= EXIT_LIMIT
+        {
             return Err(t!("settings-plugin-code-loop", name = name));
         }
-        process.auto = true;
-        plugins.code.generation += 1;
-        let generation = plugins.code.generation;
-        let run = self.plugin_command_runs.running.next_run();
+        let generation = self.plugin_command_runs.running.next_run();
         let command = launch.words.join(" ");
+        let pending = Arc::new(std::sync::OnceLock::new());
+        let weak = Arc::downgrade(&pending);
+        let mut process = Process::new(now);
         process.generation = generation;
-        process.phase = Phase::Starting;
-        process.ignored = 0;
-        process.run = run;
+        process.launch = Some(pending);
         process.command.clone_from(&command);
         let mut retitled = Vec::new();
         for page in plugins.pages.of_plugin_mut(plugin) {
@@ -153,7 +151,19 @@ impl App {
                 retitled.push(page.page.clone());
             }
             let body = messages::notification("winc/pageOpened", targets::opened_params(page));
-            process.queue.push(body);
+            if !process.send(body, now) {
+                break;
+            }
+        }
+        let failed = process.phase == Phase::Failed;
+        plugins.code.begin(self.editor.root(), plugin, process);
+        let started = t!("plugin-log-code-started", command = command);
+        self.start_plugin_log(plugin, generation, &started);
+        if failed {
+            let message = t!("plugin-log-code-transport", name = name);
+            self.code_log(plugin, &stamped(&message));
+            self.code_remove(plugin, true);
+            return Err(message);
         }
         let id = plugin.to_owned();
         winc_editor::background::spawn_blocking(move || {
@@ -163,16 +173,19 @@ impl App {
                     let _ = proxy.send_event(UserEvent::CodePlugin(id.clone()));
                 }
             };
-            let result = launch_process(&shell, &launch, wake);
+            if weak.strong_count() == 0 {
+                return;
+            }
+            let result = launch_process(&shell, &launch, || weak.strong_count() == 0, wake);
+            let Some(slot) = weak.upgrade() else { return };
+            let _ = slot.set(result);
+            drop(slot);
             let started = CodeStarted {
                 plugin: id,
                 generation,
-                result,
             };
             let _ = proxy.send_event(UserEvent::CodePluginStarted(Box::new(started)));
         });
-        let started = t!("plugin-log-code-started", command = command);
-        self.start_plugin_log(plugin, run, &started);
         // 上一个进程用 `winc/setTitle` 改过的标题不再适用，新进程启动时恢复清单中的标题。
         for page in retitled {
             self.code_set_title(plugin, &page, None, "");
@@ -223,8 +236,8 @@ impl App {
     pub(super) fn code_log(&mut self, plugin: &str, text: &str) {
         let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
         let Some((run, command)) = process
-            .filter(|process| process.run != 0)
-            .map(|process| (process.run, process.command.clone()))
+            .filter(|process| process.generation != 0)
+            .map(|process| (process.generation, process.command.clone()))
         else {
             return;
         };
@@ -233,11 +246,25 @@ impl App {
 
     /// 后台启动完成：连接进程，发出 `winc/initialize` 和启动前排入的消息。
     pub(in crate::app) fn code_started(&mut self, started: CodeStarted) {
-        let CodeStarted {
-            plugin,
-            generation,
-            result,
-        } = started;
+        let CodeStarted { plugin, generation } = started;
+        let Some(process) = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.code.running.get_mut(&plugin))
+        else {
+            return;
+        };
+        if process.generation != generation || process.phase != Phase::Starting {
+            return;
+        }
+        let Some(result) = process
+            .launch
+            .take()
+            .and_then(Arc::into_inner)
+            .and_then(std::sync::OnceLock::into_inner)
+        else {
+            return;
+        };
         let now = Instant::now();
         let settings = (self.contributions())
             .and_then(|all| all.code.get(&plugin))
@@ -253,10 +280,7 @@ impl App {
         else {
             return;
         };
-        // 过期的启动结果直接丢弃，连接随之释放并终止进程。
-        if process.generation != generation || process.phase != Phase::Starting {
-            return;
-        }
+        let failed = result.is_err();
         let message = match (result, settings) {
             (Ok(peer), Some(settings)) => {
                 let hello = Json::object([
@@ -271,26 +295,37 @@ impl App {
                     ("settings", settings.clone()),
                     ("workspace", workspace),
                 ]);
-                peer.send(messages::notification("winc/initialize", hello));
-                if let Some((link, target)) = &link {
-                    peer.send(workspace::connection_changed(target, *link));
+                let hello = messages::notification("winc/initialize", hello);
+                let ready = peer.send(hello)
+                    && link.is_none_or(|(link, target)| {
+                        peer.send(workspace::connection_changed(&target, link))
+                    })
+                    && process.queue.drain(..).all(|body| peer.send(body));
+                if !ready {
+                    self.code_transport_failed(&plugin);
+                    return;
                 }
-                process.queue.drain(..).for_each(|body| peer.send(body));
+                process.queued_bytes = 0;
                 process.peer = Some(peer);
                 process.phase = Phase::Running;
                 process.settings = settings;
                 process.activity = now;
-                // 进程在连接保存之前发来的消息不会再触发唤醒。
+
+                if self.plugins.as_ref().is_some_and(|p| {
+                    p.active
+                        .code
+                        .get(&plugin)
+                        .is_some_and(|c| !c.documents.is_empty())
+                }) {
+                    self.editor.watch_plugin_documents(true);
+                }
                 self.code_wake(&plugin);
                 return;
             }
             (Ok(_), None) => {
-                process.stop();
                 t!("settings-plugin-code-unavailable", name = name)
             }
             (Err(reason), _) => {
-                process.stop();
-                process.record_exit(now);
                 t!(
                     "settings-plugin-code-start-failed",
                     name = name,
@@ -299,6 +334,7 @@ impl App {
             }
         };
         self.code_log(&plugin, &stamped(&message));
+        self.code_remove(&plugin, failed);
         self.code_failed(&plugin, &message);
     }
 
@@ -310,16 +346,36 @@ impl App {
         self.code_take_diffs(plugin);
         let mut items = Vec::new();
         let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
-        let Some(peer) = process
-            .filter(|process| process.backlog.is_empty())
-            .and_then(|process| process.peer.as_ref())
-        else {
+        let Some(process) = process.filter(|p| p.backlog.is_empty()) else {
+            return;
+        };
+        let generation = process.generation;
+        let Some(peer) = process.peer.as_ref() else {
             return;
         };
         let more = peer.drain(BATCH, &mut items);
         // 连续的标准错误行合成一次写入记录。
         let mut stderr = String::new();
         for item in items {
+            let current = self
+                .plugins
+                .as_ref()
+                .and_then(|p| p.code.running.get(plugin));
+            let Some(process) = current.filter(|p| p.generation == generation) else {
+                return;
+            };
+            if process.phase != Phase::Running {
+                if matches!(process.phase, Phase::Exiting(_))
+                    && let Incoming::Exited(code) = item
+                {
+                    self.code_exited(plugin, code);
+                    return;
+                }
+                if matches!(process.phase, Phase::Exiting(_)) {
+                    continue;
+                }
+                return;
+            }
             if let Incoming::Stderr(line) = &item {
                 if !stderr.is_empty() {
                     stderr.push('\n');
@@ -335,7 +391,7 @@ impl App {
                 Incoming::Skipped(length) => {
                     self.code_invalid(plugin, &Reason::Skipped(length));
                 }
-                Incoming::Exited(code) => self.code_exited(plugin, code),
+                Incoming::Exited(code) => return self.code_exited(plugin, code),
                 Incoming::Stderr(_) => {}
             }
         }
@@ -749,7 +805,6 @@ impl App {
 
     /// 记下插件 `plugin` 发来的一条无效消息，累计过多时停止进程。
     fn code_ignored(&mut self, plugin: &str) {
-        let now = Instant::now();
         let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
         else {
             return;
@@ -758,13 +813,12 @@ impl App {
         if process.ignored <= IGNORED_LIMIT {
             return;
         }
-        process.stop();
-        process.record_exit(now);
         let message = t!(
             "settings-plugin-code-flood",
             name = self.plugin_display_name(plugin)
         );
         self.code_log(plugin, &stamped(t!("plugin-log-code-flood")));
+        self.code_remove(plugin, true);
         self.code_failed(plugin, &message);
     }
 
@@ -772,7 +826,6 @@ impl App {
     ///
     /// 不是应要求退出的话，记下这次退出并把插件的页面显示为已停止。
     fn code_exited(&mut self, plugin: &str, ended: Ended) {
-        let now = Instant::now();
         let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
         else {
             return;
@@ -783,14 +836,13 @@ impl App {
             .map(Peer::stderr_tail)
             .unwrap_or_default();
         let requested = matches!(process.phase, Phase::Exiting(_));
-        process.stop();
-        if !requested {
-            process.record_exit(now);
+        if !requested && ended == Ended::Transport {
+            return self.code_transport_failed(plugin);
         }
         let status = match ended {
             Ended::Code(code) => t!("plugin-log-exit-code", code = code),
             Ended::Signal(signal) => t!("plugin-log-signal", signal = signal),
-            Ended::Unknown => t!("plugin-log-code-no-code").to_owned(),
+            Ended::Unknown | Ended::Transport => t!("plugin-log-code-no-code").to_owned(),
         };
         let how = if requested {
             t!("plugin-log-code-exit-asked", status = status)
@@ -798,13 +850,16 @@ impl App {
             t!("plugin-log-code-exit-crashed", status = status)
         };
         self.code_log(plugin, &stamped(&how));
+        self.code_remove(plugin, !requested);
         if requested {
             return;
         }
         let name = self.plugin_display_name(plugin);
         let mut message = match ended {
             Ended::Code(code) => t!("settings-plugin-code-exited", name = name, code = code),
-            Ended::Signal(_) | Ended::Unknown => t!("settings-plugin-code-killed", name = name),
+            Ended::Signal(_) | Ended::Unknown | Ended::Transport => {
+                t!("settings-plugin-code-killed", name = name)
+            }
         };
         let detail = last_line(&tail);
         if !detail.is_empty() {
@@ -816,22 +871,27 @@ impl App {
     /// 发出页面输入框尚未发出的改动和当前文档的变化，回收没有页面、跟踪的文档和状态栏文字项
     /// 且久未往来的进程，返回下一次需要处理的时刻。没有进程时不做什么。
     pub(in crate::app) fn code_tick(&mut self, now: Instant) -> Option<Instant> {
+        if self.plugins.is_none() || self.window.hidden {
+            return None;
+        }
         self.code_asks_tick();
         let playing = self.page_tick(now);
         self.flush_page_inputs();
-        self.code_documents_tick(now);
+        let documents = self.code_documents_tick(now);
         self.code_watch_host();
         self.code_active_tick(now);
         self.code_status_tick();
         self.code_marks_tick();
         let plugins: &mut Plugins = self.plugins.as_mut()?;
-        if plugins.code.running.is_empty() {
-            return playing;
-        }
-        let mut wake: Option<Instant> = playing;
+        let mut wake = playing.into_iter().chain(documents).min();
+        let mut failed = Vec::new();
         let (mut terminated, mut resume) = (Vec::new(), Vec::new());
         let mut due = |at: Instant| wake = Some(wake.map_or(at, |soon| soon.min(at)));
         for (id, process) in &mut plugins.code.running {
+            if process.phase == Phase::Failed {
+                failed.push(id.clone());
+                continue;
+            }
             if !process.backlog.is_empty() {
                 if now < process.read_ready {
                     due(process.read_ready);
@@ -840,28 +900,26 @@ impl App {
                 }
             }
             match process.phase {
-                Phase::Running
-                    if !plugins.pages.any_of(id)
-                        && process.followed.is_empty()
-                        && process.status.is_empty() =>
-                {
+                Phase::Running if process.idle() && !plugins.pages.any_of(id) => {
                     let idle = process.activity + IDLE_EXIT;
                     if now < idle {
                         due(idle);
                         continue;
                     }
                     if let Some(peer) = &process.peer {
-                        peer.send(messages::notification(
+                        if !peer.send(messages::notification(
                             "winc/exit",
                             Json::Object(BTreeMap::new()),
-                        ));
+                        )) {
+                            failed.push(id.clone());
+                            continue;
+                        }
                         peer.close();
                     }
                     process.phase = Phase::Exiting(now + EXIT_GRACE);
                     due(now + EXIT_GRACE);
                 }
                 Phase::Exiting(until) if now >= until => {
-                    process.stop();
                     terminated.push(id.clone());
                 }
                 Phase::Exiting(until) => due(until),
@@ -870,76 +928,60 @@ impl App {
         }
         for id in terminated {
             self.code_log(&id, &stamped(t!("plugin-log-code-terminated")));
+            self.code_remove(&id, false);
         }
         for id in resume {
             if let Some(at) = self.code_resume(&id) {
                 wake = Some(wake.map_or(at, |soon| soon.min(at)));
             }
+            if self
+                .plugins
+                .as_ref()
+                .and_then(|p| p.code.running.get(&id))
+                .is_some_and(|p| p.phase == Phase::Failed)
+            {
+                failed.push(id);
+            }
         }
-        wake
+        for id in failed {
+            self.code_transport_failed(&id);
+        }
+        let crashes = &mut self.plugins.as_mut()?.code.crashes;
+        while crashes
+            .front()
+            .is_some_and(|(_, at)| now.saturating_duration_since(*at) >= EXIT_WINDOW)
+        {
+            crashes.pop_front();
+        }
+        wake.into_iter()
+            .chain(crashes.front().map(|(_, at)| *at + EXIT_WINDOW))
+            .min()
     }
 
     /// 依次处理插件 `plugin` 排队等待的消息，又遇到需要等待的读取时停下并返回可以继续的时刻。
     /// 排队的消息都处理完后接着取进程发来的新消息。
     fn code_resume(&mut self, plugin: &str) -> Option<Instant> {
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))?;
+        let generation = process.generation;
         let waiting = std::mem::take(&mut process.backlog);
         for inbound in waiting {
+            if !self.code_dispatching(plugin, generation) {
+                return None;
+            }
             self.code_inbound(plugin, inbound);
         }
-        let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin))?;
+        if !self.code_dispatching(plugin, generation) {
+            return None;
+        }
+        self.code_wake(plugin);
+        let plugins = self.plugins.as_ref()?;
+        let process = plugins.code.running.get(plugin)?;
+        if process.generation != generation || process.phase != Phase::Running {
+            return None;
+        }
         if !process.backlog.is_empty() {
             return Some(process.read_ready);
         }
-        self.code_wake(plugin);
-        None
-    }
-
-    /// 贡献变化之后处理运行中的进程：插件不再可用时停止并标出页面，启动方式变化时重新启动，
-    /// 设置变化时发出 `winc/settingsChanged`。没有进程时不做什么。
-    pub(in crate::app) fn code_contributions_changed(&mut self, old: &Contributions) {
-        let Some(plugins) = self.plugins.as_mut() else {
-            return;
-        };
-        if plugins.code.running.is_empty() {
-            return;
-        }
-        let now = Instant::now();
-        let (mut gone, mut restart) = (Vec::new(), Vec::new());
-        for (id, process) in &mut plugins.code.running {
-            if process.phase == Phase::Stopped {
-                continue;
-            }
-            let Some(new) = plugins.active.code.get(id) else {
-                process.stop();
-                gone.push(id.clone());
-                continue;
-            };
-            if old.code.get(id).is_some_and(|old| old.launch != new.launch) {
-                process.stop();
-                if plugins.pages.any_of(id) {
-                    restart.push(id.clone());
-                }
-            } else if process.phase == Phase::Running && process.settings != new.settings {
-                process.settings = new.settings.clone();
-                let settings = Json::object([("settings", new.settings.clone())]);
-                process.send(
-                    messages::notification("winc/settingsChanged", settings),
-                    now,
-                );
-            }
-        }
-        for id in gone {
-            let message = t!(
-                "settings-plugin-code-unavailable",
-                name = self.plugin_display_name(&id)
-            );
-            self.code_fail_pages(&id, &message);
-        }
-        for id in restart {
-            if let Err(reason) = self.code_activate(&id, true) {
-                self.code_fail_pages(&id, &reason);
-            }
-        }
+        (process.idle() && !plugins.pages.any_of(plugin)).then_some(process.activity + IDLE_EXIT)
     }
 }

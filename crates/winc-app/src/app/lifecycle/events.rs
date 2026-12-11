@@ -1161,7 +1161,7 @@ impl App {
 
     /// 在事件循环结束前收尾：等待后台保存完成，停止格式化，补写同意退出后的修改，记录会话状态。
     pub(crate) fn prepare_exit(&mut self) {
-        // 等待后台保存的大文件写完，避免留下写入不完整的临时文件。
+        self.stop_code_plugins();
         self.wait_for_saves();
         self.cancel_all_formatting();
         // 同意退出后不再定时写备份，但其他窗口仍在询问期间本窗口的文档可能再被修改，因此按当前

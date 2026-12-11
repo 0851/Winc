@@ -899,6 +899,7 @@ plugin-log-code-started = 已启动 { $command }
 plugin-log-code-no-code = 结束，没有退出码
 plugin-log-code-exit-asked = { $status }（Winc 已请求其退出）
 plugin-log-code-exit-crashed = { $status }（非预期退出）
+plugin-log-code-transport = 因无法继续按顺序传递消息，Winc 已停止 { $name }。
 plugin-log-code-flood = 因无效消息过多，已被 Winc 停止
 plugin-log-code-terminated = 未在时限内退出，已被 Winc 终止
 plugin-log-code-invalid = 已忽略一条消息：{ $reason }

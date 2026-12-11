@@ -17,6 +17,24 @@ fn collect(peer: &Peer, wakes: &mpsc::Receiver<()>) -> Vec<Incoming> {
     items
 }
 
+/// 输出管道仍由其他进程持有时也能得到退出码。
+#[cfg(unix)]
+#[test]
+fn exit_does_not_wait_for_inherited_stdout() {
+    let mut command = Command::new("sh");
+    command.args(["-c", "exit 7"]);
+    let mut spawned = transport::local(Process::spawn(&mut command).unwrap()).unwrap();
+    let (reader, held) = std::os::unix::net::UnixStream::pair().unwrap();
+    spawned.stdout = Box::new(reader);
+    let (wake, wakes) = mpsc::channel();
+    let peer = Peer::start(Launch::Spawned(spawned), 16, move || {
+        let _ = wake.send(());
+    })
+    .unwrap();
+    assert_eq!(collect(&peer, &wakes), [Incoming::Exited(Ended::Code(7))]);
+    drop(held);
+}
+
 /// 验证消息往返、超限的帧被跳过后连接继续可用，关闭输入后进程退出并报告退出码。
 #[cfg(unix)]
 #[test]

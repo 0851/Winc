@@ -12,6 +12,7 @@ mod documents;
 mod editor;
 mod events;
 mod host;
+mod lifetime;
 mod marks;
 mod messages;
 pub(in crate::app::plugins) mod nodes;
@@ -48,6 +49,7 @@ const EXIT_LIMIT: usize = 3;
 const EXIT_WINDOW: Duration = Duration::from_secs(60);
 /// 进程启动之前最多排队的消息数。
 const MAX_QUEUED: usize = 256;
+const STARTUP_BYTES: usize = 16 << 20;
 /// 每次处理插件消息的条数上限，其余留给下一轮，界面线程不会被一个插件占满。
 const BATCH: usize = 64;
 /// 一个插件在 [`NOTICE_WINDOW`] 内最多显示的通知数。
@@ -61,10 +63,6 @@ const INTERACTION_WINDOW: Duration = Duration::from_secs(5);
 /// 用户操作插件之后，`winc/applyEdit` 在这段时间内有效（30 秒）。
 const EDIT_WINDOW: Duration = Duration::from_secs(30);
 /// 带全文的 `winc/getEditor` 每个插件每秒至多读取的字节数。
-///
-/// 全文在界面线程上复制并编码成 JSON，release 构建读取 15 MiB 约需 32 ms，不加限制时一帧内的
-/// 64 条读取会让界面停顿约 2 秒。读完一次之后按读到的字节数等待相应时长才处理下一次，插件持续
-/// 读取时占用界面线程约 6%：16 MiB 的文档每半秒一次，100 KB 以内的文档几乎不用等待。
 const READ_RATE: u64 = 32 << 20;
 
 /// 进程所处的阶段。
@@ -76,8 +74,8 @@ enum Phase {
     Running,
     /// 已请求退出，值为到期终止的时刻。
     Exiting(Instant),
-    /// 没有进程。
-    Stopped,
+    /// 消息未能交付，等待清理。
+    Failed,
 }
 
 /// 进程跟踪的一个文档的记录。
@@ -88,17 +86,20 @@ struct Followed {
     sent: VecDeque<(u64, usize)>,
 }
 
+type LaunchResult = std::sync::OnceLock<Result<Peer<messages::Parsed>, String>>;
+
 /// 一个插件在本窗口中的进程及其记录。
 struct Process {
     /// 启动的序号，后台启动的结果据此判断是否过期。
     generation: u64,
     phase: Phase,
-    /// 进程的连接，`Starting` 与 `Stopped` 阶段没有。
+    /// 后台启动结果只由本次运行持有。
+    launch: Option<Arc<LaunchResult>>,
+    /// 启动完成后建立的连接。
     peer: Option<Peer<messages::Parsed>>,
     /// 进程启动之前排入的消息，启动后在 `winc/initialize` 之后依次发出。
     queue: Vec<String>,
-    /// 最近的意外退出时刻。
-    exits: Vec<Instant>,
+    queued_bytes: usize,
     /// 发给进程的最近一份设置值。
     settings: Json,
     /// 最近一次与进程往来的时刻。
@@ -107,8 +108,6 @@ struct Process {
     notices: Vec<Instant>,
     /// 收到的无效消息数。
     ignored: u32,
-    /// 最近一次启动在输出记录中的运行编号，尚未启动过时为 0。
-    run: u64,
     /// 最近一次启动的命令行，供输出记录使用。
     command: String,
     /// 用户最近一次操作插件的时刻，被 `winc/openUrl` 或 `winc/openFile` 用掉后清空。
@@ -119,12 +118,8 @@ struct Process {
     read_ready: Instant,
     /// 等待 `read_ready` 的消息，按收到的顺序排列。不为空时后来的消息也排在这里。
     backlog: VecDeque<messages::Inbound>,
-    /// 进程正在跟踪的文档，跟踪以 `link` 为标识。
+    /// 文档订阅以本次启动的序号为标识。
     followed: HashMap<DocumentId, Followed>,
-    /// 跟踪 `followed` 时进程的启动序号，进程重新启动后旧的跟踪作废。
-    link: u64,
-    /// 打开跟踪的文档时是否自动启动进程。意外退出后为假，用户再次使用插件时恢复。
-    auto: bool,
     /// 在工作线程上执行的请求，进程停止时一并结束。
     jobs: Vec<host::Job>,
     /// 已用过的请求序号。
@@ -161,23 +156,21 @@ impl Process {
     fn new(now: Instant) -> Self {
         Self {
             generation: 0,
-            phase: Phase::Stopped,
+            phase: Phase::Starting,
+            launch: None,
             peer: None,
             queue: Vec::new(),
-            exits: Vec::new(),
+            queued_bytes: 0,
             settings: Json::Null,
             activity: now,
             notices: Vec::new(),
             ignored: 0,
-            run: 0,
             command: String::new(),
             interaction: None,
             edit_grant: None,
             read_ready: now,
             backlog: VecDeque::new(),
             followed: HashMap::new(),
-            link: 0,
-            auto: true,
             jobs: Vec::new(),
             tokens: 0,
             replies: host::Replies::default(),
@@ -192,26 +185,6 @@ impl Process {
         }
     }
 
-    /// 终止进程，丢弃排队的消息，结束它在工作线程上运行的程序，移去它的状态栏文字项、文件标记
-    /// 和送来的图片。
-    /// 等待用户的请求不再应答，面板或对话框由 [`App::code_tick`] 关闭。它打开的差异标签保持
-    /// 打开，但不再属于进程。
-    fn stop(&mut self) {
-        self.jobs.drain(..).for_each(|job| job.cancel());
-        self.peer = None;
-        self.queue.clear();
-        self.status.clear();
-        self.asking = None;
-        self.active = None;
-        self.marks = marks::FileMarks::default();
-        self.assets = assets::Assets::default();
-        self.diffs.forget_tabs();
-        self.interaction = None;
-        self.edit_grant = None;
-        self.backlog.clear();
-        self.phase = Phase::Stopped;
-    }
-
     /// 取用最近一次用户操作：它在 [`INTERACTION_WINDOW`] 之内时返回真，无论是否有效都已用掉。
     fn take_interaction(&mut self, now: Instant) -> bool {
         (self.interaction.take())
@@ -223,32 +196,67 @@ impl Process {
         (self.edit_grant.take()).is_some_and(|at| now.saturating_duration_since(at) <= EDIT_WINDOW)
     }
 
-    /// 记下一次意外退出，此后不再为跟踪的文档自动启动。
-    fn record_exit(&mut self, now: Instant) {
-        self.exits
-            .retain(|&at| now.saturating_duration_since(at) < EXIT_WINDOW);
-        self.exits.push(now);
-        self.auto = false;
+    fn idle(&self) -> bool {
+        self.followed.is_empty()
+            && self.status.is_empty()
+            && self.jobs.is_empty()
+            && self.asking.is_none()
+            && !self.diffs.pending()
+            && self.backlog.is_empty()
     }
 
-    /// 近期意外退出的次数是否已使自动启动停止。
-    fn exhausted(&self, now: Instant) -> bool {
-        let recent = (self.exits.iter())
-            .filter(|&&at| now.saturating_duration_since(at) < EXIT_WINDOW)
-            .count();
-        recent >= EXIT_LIMIT
-    }
-
-    /// 发出或排入消息 `body`，没有进程时丢弃。
-    fn send(&mut self, body: String, now: Instant) {
-        self.activity = now;
-        match (self.phase, &self.peer) {
-            (Phase::Running, Some(peer)) => peer.send(body),
-            (Phase::Starting, _) if self.queue.len() < MAX_QUEUED => self.queue.push(body),
-            #[cfg(test)]
-            (Phase::Running, None) => self.sent.push(body),
-            _ => {}
+    /// 控制消息和应答必须按序送达，无法入队时停止分派。
+    fn send(&mut self, body: String, now: Instant) -> bool {
+        if self.phase == Phase::Starting {
+            if self.queue.len() < MAX_QUEUED && body.len() <= STARTUP_BYTES - self.queued_bytes {
+                self.queued_bytes += body.len();
+                self.queue.push(body);
+                self.activity = now;
+                return true;
+            }
+            self.phase = Phase::Failed;
+            return false;
         }
+        self.send_with(body.len(), now, move || body)
+    }
+
+    fn send_with(
+        &mut self,
+        bytes: usize,
+        now: Instant,
+        encode: impl FnOnce() -> String + Send + 'static,
+    ) -> bool {
+        if self.phase != Phase::Running {
+            return false;
+        }
+        if self.enqueue(bytes, now, encode) {
+            return true;
+        }
+        self.phase = Phase::Failed;
+        false
+    }
+
+    /// 文档快照未入队时可在下轮重试。
+    fn enqueue(
+        &mut self,
+        bytes: usize,
+        now: Instant,
+        encode: impl FnOnce() -> String + Send + 'static,
+    ) -> bool {
+        let accepted = match &self.peer {
+            Some(peer) => peer.send_with(bytes, encode),
+            #[cfg(test)]
+            None => {
+                self.sent.push(encode());
+                true
+            }
+            #[cfg(not(test))]
+            None => false,
+        };
+        if accepted {
+            self.activity = now;
+        }
+        accepted
     }
 
     /// 现在是否可以显示通知，可以时记下这一次。
@@ -267,8 +275,11 @@ impl Process {
 #[derive(Debug, Default)]
 pub(crate) struct CodeProcesses {
     running: BTreeMap<String, Process>,
-    /// 已经用过的启动序号。
-    generation: u64,
+    /// 只记录近期的意外退出，按发生顺序淘汰。
+    crashes: VecDeque<(String, Instant)>,
+    /// 等待项目设置生效后再打开的页面所属插件。
+    suspended: Vec<String>,
+    documents: documents::Subscriptions,
     /// 插件为跟踪的文档给出的颜色，每个文档按插件分开保存。
     colors: HashMap<DocumentId, Vec<colors::Colors>>,
     /// 插件为跟踪的文档给出的行标记，每个文档只保留最近给出的一份。
@@ -360,7 +371,7 @@ impl App {
     pub(in crate::app) fn code_fake_start(&mut self, plugin: &str, command: &str) {
         let run = self.plugin_command_runs.running.next_run();
         if let Some(process) = self.code_fake_entry(plugin) {
-            process.run = run;
+            process.generation = run;
             process.command = command.to_owned();
             process.phase = Phase::Running;
         }
@@ -378,10 +389,7 @@ impl App {
 
     /// 测试用：停止插件 `plugin` 的进程，与进程意外退出时相同。
     pub(in crate::app) fn code_fake_stop(&mut self, plugin: &str) {
-        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
-        if let Some(process) = process {
-            process.stop();
-        }
+        self.code_remove(plugin, true);
     }
 
     /// 测试用：把插件 `plugin` 下一次可以读取全文的时刻设为 `at`。
@@ -401,12 +409,11 @@ impl App {
 
     /// 测试用：登记插件 `plugin` 的进程并记下当前的工作区，与 [`App::code_activate`] 相同。
     fn code_fake_entry(&mut self, plugin: &str) -> Option<&mut Process> {
-        if let Some(plugins) = self.plugins.as_mut() {
-            (plugins.code.running.entry(plugin.to_owned()))
-                .or_insert_with(|| Process::new(Instant::now()));
+        let code = &mut self.plugins.as_mut()?.code;
+        if !code.running.contains_key(plugin) {
+            code.begin(self.editor.root(), plugin, Process::new(Instant::now()));
         }
-        self.code_watch_host();
-        (self.plugins.as_mut()).and_then(|plugins| plugins.code.running.get_mut(plugin))
+        code.running.get_mut(plugin)
     }
 
     /// 测试用：登记插件 `plugin` 可用，它的主进程跟踪语言为 `documents` 的文本文档。
@@ -423,6 +430,7 @@ impl App {
         };
         if let Some(plugins) = self.plugins.as_mut() {
             plugins.active.code.insert(plugin.to_owned(), code);
+            self.code_subscriptions();
         }
     }
 
@@ -435,7 +443,10 @@ impl App {
     pub(in crate::app) fn code_take_queued(&mut self, plugin: &str) -> Vec<String> {
         (self.plugins.as_mut())
             .and_then(|plugins| plugins.code.running.get_mut(plugin))
-            .map(|process| std::mem::take(&mut process.queue))
+            .map(|process| {
+                process.queued_bytes = 0;
+                std::mem::take(&mut process.queue)
+            })
             .unwrap_or_default()
     }
 }

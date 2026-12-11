@@ -17,6 +17,7 @@ pub mod git;
 pub mod hex;
 mod navigation;
 pub mod panes;
+mod plugin_events;
 pub mod proxy;
 mod tools;
 mod workspace;
@@ -113,6 +114,7 @@ pub struct Editor {
     /// 各类可预览的文件读取完成时采用的显示方式（[`Editor::finish_load`]），按
     /// [`PreviewKind::ALL`] 的顺序；默认为源代码。
     pub preview_defaults: [PreviewMode; PreviewKind::ALL.len()],
+    plugin_events: Option<Box<plugin_events::Events>>,
     next_id: u64,
     file_associations: Option<Box<winc_syntax::FileAssociations>>,
     /// 各语言的编辑器默认值（见 [`Self::set_language_defaults`]）。
@@ -137,6 +139,7 @@ impl Default for Editor {
             bookmarks: BookmarkMap::new(),
             folds: FoldMap::new(),
             preview_defaults: [PreviewMode::Source; PreviewKind::ALL.len()],
+            plugin_events: None,
             next_id: 0,
             file_associations: None,
             language_defaults: None,
@@ -686,6 +689,7 @@ impl Editor {
         document.set_language_defaults(self.language_defaults.clone());
         document.claim_view(self.panes.focused);
         let index = self.panes.shown;
+        self.plugin_indices_changed(index);
         self.documents.insert(index, document);
         self.panes.shown += 1;
         if let Some(active) = self.active.as_mut().filter(|a| **a >= index) {
@@ -900,6 +904,7 @@ impl Editor {
             let mut document = self.documents.remove(index);
             document.forget_view(self.panes.focused);
             self.documents.push(document);
+            self.plugin_indices_changed(index);
             None
         } else {
             Some(self.forget(index))
@@ -928,7 +933,9 @@ impl Editor {
     /// 从 `documents` 去掉第 `index` 个文档，书签存入 [`Self::bookmarks`]，折叠的块存入
     /// [`Self::folds`]。
     fn forget(&mut self, index: usize) -> Document {
-        let document = self.documents.remove(index);
+        let mut document = self.documents.remove(index);
+        self.plugin_indices_changed(index);
+        document.plugin_closed();
         if let Some(path) = &document.path
             && !document.bookmarks().is_empty()
         {
@@ -998,6 +1005,7 @@ impl Editor {
 
         let document = self.documents.remove(from);
         self.documents.insert(to, document);
+        self.plugin_indices_changed(from.min(to));
 
         self.active = self.active.map(|active| match active {
             a if a == from => to,
@@ -1269,6 +1277,8 @@ fn replace_document(
     fresh.set_advance(slot.advance());
     fresh.set_language_defaults(slot.language_defaults().cloned());
     fresh.adopt_parked(slot);
+    fresh.plugin_watch = slot.plugin_watch.take();
+    fresh.plugin_changed();
     *slot = fresh;
 }
 

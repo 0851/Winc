@@ -94,6 +94,7 @@ impl Editor {
         self.panes.focused = entering.id;
         front.extend(rest);
         self.documents = front;
+        self.plugin_indices_changed(0);
         // 只有也开在别的窗格里的文档需要换视图状态。
         for doc in &mut self.documents[..self.panes.shown] {
             doc.show_in(entering.id, None);
@@ -130,6 +131,7 @@ impl Editor {
         let mut doc = self.documents.remove(index);
         doc.show_in(self.panes.focused, from);
         self.documents.insert(shown, doc);
+        self.plugin_indices_changed(shown);
         self.panes.shown += 1;
         shown
     }
@@ -192,6 +194,7 @@ impl Editor {
                     let mut doc = self.documents.remove(index);
                     doc.show_in(self.panes.focused, Some(pane.id));
                     self.documents.insert(self.panes.shown, doc);
+                    self.plugin_indices_changed(self.panes.shown);
                     self.panes.shown += 1;
                 }
             }

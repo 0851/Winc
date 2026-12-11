@@ -1,177 +1,264 @@
-//! 代码插件跟踪的文本文档：打开、修改和关闭时通知插件进程。
-//!
-//! 声明了 `main.documents` 的插件在窗口中有对应语言的文本文档时启动。文档按插件记录改动，
-//! [`App::code_tick`] 每次取走并发出，插件据此维护一份与编辑器一致的文本。
-
-use std::collections::HashSet;
+//! 依据文档事件维护订阅，快照与增量按入队顺序在写入线程编码。
 
 use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 use winc_editor::{Document, DocumentId};
 use winc_lsp::{Change, DocumentChanges};
-
-/// 每个跟踪的文档记下的最近发给进程的版本数。插件为更早的版本给出的颜色被忽略。
-const SENT_REVISIONS: usize = 64;
 
 use super::colors::forget_colors;
 use super::editor::{describe, text_document};
 use super::marks::forget_line_marks;
 use super::*;
 
+const SENT_REVISIONS: usize = 64;
+/// 每轮最多核对的订阅数及允许提交的文本字节数。
+const CHECKS: usize = 32;
+const BYTES: usize = PLUGIN_TEXT_LIMIT;
+const RETRY: Duration = Duration::from_millis(20);
+
+/// 文档订阅列表及跨轮保留的投递进度。
+#[derive(Debug, Default)]
+pub(super) struct Subscriptions {
+    /// 前段为当前订阅，末尾临时保留需要发送关闭通知的插件。
+    plugins: Vec<Arc<str>>,
+    active: usize,
+    pending: Option<Pending>,
+}
+
+#[derive(Debug)]
+struct Pending {
+    id: DocumentId,
+    index: Option<usize>,
+    next: usize,
+    blocked: Option<Instant>,
+}
+
+enum Delivery {
+    Accepted(usize),
+    Defer,
+    Full,
+}
+
 impl App {
-    /// 让各代码插件跟踪的文档与窗口中打开的文档一致，并把新的改动发给插件。没有插件声明
-    /// `main.documents`，也没有跟踪中的文档时直接返回。
-    pub(super) fn code_documents_tick(&mut self, now: Instant) {
-        let Some(plugins) = self.plugins.as_ref() else {
+    /// 声明变化时才更新订阅列表。原有订阅仍需发送关闭通知。
+    pub(in crate::app) fn code_subscriptions(&mut self) {
+        let Some(plugins) = &mut self.plugins else {
             return;
         };
-        let declared = (plugins.active.code.iter()).filter(|(_, code)| !code.documents.is_empty());
-        let following = (plugins.code.running.iter()).filter(|(_, p)| !p.followed.is_empty());
-        let mut ids: Vec<String> = (declared.map(|(id, _)| id))
-            .chain(following.map(|(id, _)| id))
-            .cloned()
-            .collect();
-        if ids.is_empty() {
-            return;
-        }
-        ids.sort_unstable();
-        ids.dedup();
-        for id in ids {
-            self.code_follow(&id, now);
-        }
-    }
-
-    /// 让插件 `plugin` 跟踪的文档与它应当跟踪的文档一致，并发出这些文档的新改动。
-    ///
-    /// 有应当跟踪的文档而进程没有运行时启动进程，意外退出之后等用户再次使用插件。
-    fn code_follow(&mut self, plugin: &str, now: Instant) {
-        let wanted = self.code_wanted_documents(plugin);
-        self.code_drop_stale_links(plugin);
-        let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
-        let live = process.is_some_and(|p| matches!(p.phase, Phase::Starting | Phase::Running));
-        if !live {
-            let start = process.is_none_or(|p| p.auto && !p.exhausted(now));
-            if wanted.is_empty() || !start || self.code_activate(plugin, false).is_err() {
-                return;
+        let code = &mut plugins.code;
+        let subscriptions = &mut code.documents;
+        subscriptions.plugins.clear();
+        for (id, spec) in &plugins.active.code {
+            if !spec.documents.is_empty() {
+                subscriptions.plugins.push(Arc::from(id.as_str()));
             }
         }
-        let Some(plugins) = self.plugins.as_mut() else {
-            return;
+        subscriptions.active = subscriptions.plugins.len();
+        for (id, process) in &code.running {
+            if !process.followed.is_empty()
+                && plugins
+                    .active
+                    .code
+                    .get(id)
+                    .is_some_and(|c| c.documents.is_empty())
+            {
+                subscriptions.plugins.push(Arc::from(id.as_str()));
+            }
+        }
+        if subscriptions.plugins.is_empty() {
+            subscriptions.pending = None;
+        } else if let Some(pending) = &mut subscriptions.pending {
+            pending.next = 0;
+            pending.blocked = None;
+        }
+        self.editor
+            .watch_plugin_documents(!subscriptions.plugins.is_empty());
+    }
+
+    /// 每次只核对有变化的文档，跨轮保留尚未处理的插件位置。
+    pub(super) fn code_documents_tick(&mut self, now: Instant) -> Option<Instant> {
+        let subscriptions = &mut self.plugins.as_mut()?.code.documents;
+        if subscriptions.plugins.is_empty() {
+            return None;
+        }
+        let mut pending = subscriptions.pending.take();
+        let mut bytes = BYTES;
+        for _ in 0..CHECKS {
+            if pending.is_none() {
+                let Some((id, index)) = self.editor.next_plugin_document() else {
+                    let list = &mut self.plugins.as_mut()?.code.documents;
+                    if list.plugins.len() > list.active {
+                        list.plugins.truncate(list.active);
+                        if list.active == 0 {
+                            self.editor.watch_plugin_documents(false);
+                        }
+                    }
+                    return None;
+                };
+                pending = Some(Pending {
+                    id,
+                    index,
+                    next: 0,
+                    blocked: None,
+                });
+            }
+            let work = pending.as_mut()?;
+            let followers = &self.plugins.as_ref()?.code.documents.plugins;
+            let plugin = Arc::clone(followers.get(work.next)?);
+            let count = followers.len();
+            let doc = work
+                .index
+                .and_then(|i| self.editor.documents.get(i))
+                .filter(|d| d.id == work.id);
+            if work.index.is_some() && doc.is_none() {
+                // 标签调序后编辑器会按新下标重新登记。
+                pending = None;
+                continue;
+            }
+            let plugins = self.plugins.as_ref()?;
+            let wanted = doc.is_some_and(|doc| {
+                eligible(doc)
+                    && plugins
+                        .active
+                        .code
+                        .get(&*plugin)
+                        .is_some_and(|c| c.follows(doc.highlighter.language().id))
+            });
+            let process = plugins.code.running.get(&*plugin);
+            if wanted
+                && process.is_none_or(|p| matches!(p.phase, Phase::Exiting(_)))
+                && !plugins.code.crashes.iter().any(|(id, at)| {
+                    id == &*plugin && now.saturating_duration_since(*at) < EXIT_WINDOW
+                })
+            {
+                let _ = self.code_activate(&plugin, false);
+            }
+            let code = &mut self.plugins.as_mut()?.code;
+            let doc = work.index.and_then(|i| self.editor.documents.get_mut(i));
+            match code.sync_document(&plugin, doc, work, wanted, bytes, now) {
+                Delivery::Accepted(n) => bytes -= n,
+                Delivery::Defer => break,
+                Delivery::Full => {
+                    let since = *work.blocked.get_or_insert(now);
+                    if now.saturating_duration_since(since) < EXIT_GRACE {
+                        code.documents.pending = pending;
+                        return Some(now + RETRY);
+                    }
+                    self.code_transport_failed(&plugin);
+                }
+            }
+            work.blocked = None;
+            work.next += 1;
+            if work.next == count {
+                pending = None;
+            }
+        }
+        self.plugins.as_mut()?.code.documents.pending = pending;
+        Some(now)
+    }
+}
+
+fn eligible(doc: &Document) -> bool {
+    text_document(doc)
+        && doc.shows_text()
+        && doc
+            .text()
+            .rope()
+            .is_some_and(|r| r.len_bytes() <= PLUGIN_TEXT_LIMIT)
+}
+
+impl CodeProcesses {
+    fn sync_document(
+        &mut self,
+        plugin: &str,
+        mut doc: Option<&mut Document>,
+        work: &Pending,
+        wanted: bool,
+        budget: usize,
+        now: Instant,
+    ) -> Delivery {
+        let Some(process) = self
+            .running
+            .get_mut(plugin)
+            .filter(|p| p.phase == Phase::Running)
+        else {
+            return Delivery::Accepted(0);
         };
-        let Some(process) = plugins.code.running.get_mut(plugin) else {
-            return;
-        };
-        process.link = process.generation;
-        let link = process.link;
-        let mut bodies = Vec::new();
-        let editor = &self.editor;
-        let gone: Vec<DocumentId> = (process.followed.iter())
-            .filter(|(id, followed)| {
-                let language = editor
-                    .document(**id)
-                    .map(|doc| doc.highlighter.language().id);
-                !wanted.contains(id) || language != Some(followed.language)
-            })
-            .map(|(id, _)| *id)
-            .collect();
-        for id in gone {
-            if let Some(doc) = self.editor.document_mut(id) {
+        let id = work.id;
+        let link = process.generation;
+        if let Some(previous) = process.followed.get(&id)
+            && (!wanted
+                || doc.as_ref().is_none_or(|d| {
+                    previous.language != d.highlighter.language().id || !d.plugin_attached(link)
+                }))
+        {
+            if !process.send(closed(id), now) {
+                return Delivery::Accepted(0);
+            }
+            if let Some(doc) = &mut doc {
                 doc.detach_plugin(link);
             }
             process.followed.remove(&id);
-            forget_colors(&mut plugins.code.colors, id, plugin);
-            forget_line_marks(&mut plugins.code.line_marks, id, plugin);
-            bodies.push(closed(id));
+            forget_colors(&mut self.colors, id, plugin);
+            forget_line_marks(&mut self.line_marks, id, plugin);
         }
-        let new: Vec<DocumentId> = (wanted.iter())
-            .filter(|id| !process.followed.contains_key(id))
-            .copied()
-            .collect();
-        for id in new {
-            let Some(doc) = self.editor.document_mut(id) else {
-                continue;
-            };
-            let Some(text) = doc.attach_plugin(link) else {
-                continue;
-            };
-            if text.len_bytes() > PLUGIN_TEXT_LIMIT {
-                doc.detach_plugin(link);
-                continue;
+        let Some(doc) = doc.filter(|_| wanted) else {
+            return Delivery::Accepted(0);
+        };
+        let Some(text) = doc.text().rope() else {
+            return Delivery::Accepted(0);
+        };
+        let revision = doc.revision;
+        let sent = (revision, text.len_lines());
+        let Some(&(base, _)) = process
+            .followed
+            .get(&id)
+            .and_then(|followed| followed.sent.back())
+        else {
+            let bytes = text.len_bytes();
+            if bytes > budget {
+                return Delivery::Defer;
             }
             let mut fields = describe(doc);
-            fields.insert("text".to_owned(), Json::String(text.to_string()));
-            let body = messages::notification("winc/documentOpened", Json::Object(fields));
-            bodies.push(body);
-            let followed = Followed {
-                language: doc.highlighter.language().id,
-                sent: VecDeque::from([(doc.revision, text.len_lines())]),
-            };
-            process.followed.insert(id, followed);
-        }
-        let ids: Vec<DocumentId> = process.followed.keys().copied().collect();
-        for id in ids {
-            let Some(doc) = self.editor.document_mut(id) else {
-                continue;
-            };
-            let lines = doc.text().rope().map_or(0, |rope| rope.len_lines());
-            let sent = (doc.revision, lines);
-            match doc.drain_plugin_changes(link) {
-                Some(DocumentChanges::Incremental(changes)) => {
-                    record(process.followed.get_mut(&id), sent);
-                    let changes = changes.iter().map(change).collect();
-                    bodies.push(changed(doc, ("changes", Json::Array(changes))));
-                }
-                Some(DocumentChanges::Full(text)) if text.len_bytes() <= PLUGIN_TEXT_LIMIT => {
-                    record(process.followed.get_mut(&id), sent);
-                    bodies.push(changed(doc, ("text", Json::String(text.to_string()))));
-                }
-                Some(DocumentChanges::Full(_)) => {
-                    doc.detach_plugin(link);
-                    process.followed.remove(&id);
-                    forget_colors(&mut plugins.code.colors, id, plugin);
-                    forget_line_marks(&mut plugins.code.line_marks, id, plugin);
-                    bodies.push(closed(id));
-                }
-                None => {}
+            let snapshot = text.clone();
+            if !process.enqueue(bytes + 1024, now, move || {
+                fields.insert("text".into(), Json::String(snapshot.to_string()));
+                messages::notification("winc/documentOpened", Json::Object(fields))
+            }) {
+                return Delivery::Full;
             }
-        }
-        for body in bodies {
-            process.send(body, now);
-        }
-    }
-
-    /// 窗口中插件 `plugin` 应当跟踪的文档：语言在 `main.documents` 之列的文本文档。插件不可用时
-    /// 为空。
-    fn code_wanted_documents(&self, plugin: &str) -> HashSet<DocumentId> {
-        let code = (self.plugins.as_ref()).and_then(|p| p.active.code.get(plugin));
-        let Some(code) = code.filter(|code| !code.documents.is_empty()) else {
-            return HashSet::new();
+            doc.attach_plugin(link);
+            process.followed.insert(
+                id,
+                Followed {
+                    language: doc.highlighter.language().id,
+                    sent: VecDeque::from([sent]),
+                },
+            );
+            return Delivery::Accepted(bytes);
         };
-        (self.editor.documents.iter())
-            .filter(|doc| text_document(doc) && code.follows(doc.highlighter.language().id))
-            .map(|doc| doc.id)
-            .collect()
-    }
-
-    /// 进程停止或换了一次运行之后，解除插件 `plugin` 上一次运行留下的跟踪和颜色。
-    fn code_drop_stale_links(&mut self, plugin: &str) {
-        let Some(plugins) = self.plugins.as_mut() else {
-            return;
+        let changes = if work.blocked.is_some() {
+            DocumentChanges::Full(text.clone())
+        } else if let Some(changes) = doc.plugin_changes(link) {
+            changes
+        } else {
+            return Delivery::Accepted(0);
         };
-        let Some(process) = plugins.code.running.get_mut(plugin) else {
-            return;
+        let bytes = match &changes {
+            DocumentChanges::Full(text) => text.len_bytes(),
+            DocumentChanges::Incremental(items) => items.iter().map(|c| c.text.len() + 128).sum(),
         };
-        let live = matches!(process.phase, Phase::Starting | Phase::Running);
-        if process.followed.is_empty() || (live && process.link == process.generation) {
-            return;
+        if bytes > budget {
+            return Delivery::Defer;
         }
-        for id in std::mem::take(&mut process.followed).into_keys() {
-            if let Some(doc) = self.editor.document_mut(id) {
-                doc.detach_plugin(process.link);
-            }
-            forget_colors(&mut plugins.code.colors, id, plugin);
-            forget_line_marks(&mut plugins.code.line_marks, id, plugin);
+        let modified = doc.is_dirty();
+        if !process.enqueue(bytes + 256, now, move || {
+            changed(id, revision, modified, base, changes)
+        }) {
+            return Delivery::Full;
         }
-        self.request_redraw();
+        doc.drain_plugin_changes(link);
+        record(process.followed.get_mut(&id), sent);
+        Delivery::Accepted(bytes)
     }
 }
 
@@ -194,19 +281,36 @@ fn closed(id: DocumentId) -> String {
     messages::notification("winc/documentClosed", params)
 }
 
-/// 文档 `doc` 的 `winc/documentChanged` 通知，改动放在 `field` 中。
-fn changed(doc: &Document, field: (&str, Json)) -> String {
-    let params = Json::object([
-        ("document", Json::Number(doc.id.0 as f64)),
-        ("revision", Json::Number(doc.revision as f64)),
-        ("modified", Json::Bool(doc.is_dirty())),
+/// 文档 `id` 的 `winc/documentChanged` 通知，增量携带起始版本。
+fn changed(
+    id: DocumentId,
+    revision: u64,
+    modified: bool,
+    base: u64,
+    changes: DocumentChanges,
+) -> String {
+    let incremental = matches!(changes, DocumentChanges::Incremental(_));
+    let field = match changes {
+        DocumentChanges::Full(text) => ("text", Json::String(text.to_string())),
+        DocumentChanges::Incremental(changes) => (
+            "changes",
+            Json::Array(changes.into_iter().map(change).collect()),
+        ),
+    };
+    let mut params = Json::object([
+        ("document", Json::Number(id.0 as f64)),
+        ("revision", Json::Number(revision as f64)),
+        ("modified", Json::Bool(modified)),
         field,
     ]);
+    if incremental && let Json::Object(fields) = &mut params {
+        fields.insert("baseRevision".into(), Json::Number(base as f64));
+    }
     messages::notification("winc/documentChanged", params)
 }
 
 /// 一处改动：改动之前文本中的起止位置（行号和列号从 1 起，列按字符计）和新的文字。
-fn change(change: &Change) -> Json {
+fn change(change: Change) -> Json {
     let point = |at: winc_lsp::Position| {
         Json::object([
             ("line", Json::Number((at.line + 1) as f64)),
@@ -216,6 +320,6 @@ fn change(change: &Change) -> Json {
     Json::object([
         ("start", point(change.range.start)),
         ("end", point(change.range.end)),
-        ("text", Json::String(change.text.clone())),
+        ("text", Json::String(change.text)),
     ])
 }

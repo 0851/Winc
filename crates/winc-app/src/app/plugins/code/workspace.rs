@@ -50,6 +50,20 @@ pub(super) fn connection_changed(target: &Target, link: Link) -> String {
     messages::notification("winc/connectionChanged", params)
 }
 
+impl CodeProcesses {
+    /// 首次启动时由初始化消息传递当前工作区。
+    pub(super) fn begin(&mut self, root: Option<&Path>, plugin: &str, process: Process) {
+        if self.running.is_empty() {
+            self.workspace = root.map(Path::to_path_buf);
+            self.connection = root.and_then(winc_backend::locate).map(|at| {
+                let link = Link::of(&at.target);
+                (at.target, link)
+            });
+        }
+        self.running.insert(plugin.to_owned(), process);
+    }
+}
+
 impl App {
     /// 工作区换了目录，或工作区所在主机的连接状况变了时，通知启动中和运行中的进程。
     ///
@@ -59,7 +73,12 @@ impl App {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
-        if plugins.code.running.is_empty() {
+        if !plugins
+            .code
+            .running
+            .values()
+            .any(|p| matches!(p.phase, Phase::Starting | Phase::Running))
+        {
             return;
         }
         let code = &mut plugins.code;

@@ -421,6 +421,7 @@ impl App {
             return;
         }
         self.window.hidden = false;
+        self.code_subscriptions();
         #[cfg(target_os = "macos")]
         {
             self.window.hide_after_fullscreen = false;

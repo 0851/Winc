@@ -3,8 +3,8 @@
 
 use std::collections::VecDeque;
 use std::io::{self, BufReader, BufWriter};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -12,22 +12,17 @@ use crate::client::lock;
 use crate::transport::{self, Control, Exit, Frame, Launch, Process, Spawned};
 
 /// 收件箱最多保留的条目数。
-///
-/// 超出时丢弃最早的条目，使对端不读取时内存仍有上限。
 const MAX_ITEMS: usize = 1024;
 /// 收件箱保留的正文总量上限（16 MiB）。
 ///
 /// 单条正文已受调用方的上限约束，总量上限防止许多条较大的正文同时积压。
 const MAX_BYTES: usize = 16 << 20;
-/// 待写入队列最多保留的消息数。
-///
-/// 进程不读取标准输入时队列写满，之后的消息被丢弃，调用方不会被阻塞。
+/// 待写入的消息数及编码前的总字节数上限，字节数包含正在写入的消息。
 const MAX_QUEUED: usize = 1024;
-/// 标准输出结束后检查进程是否退出的间隔（10 毫秒）。
-///
-/// 标准输出结束通常紧随进程退出，轮询在后台线程中进行，不占用界面线程。
-const EXIT_POLL: Duration = Duration::from_millis(10);
-/// 进程退出后等待标准错误读完的最长时间（200 毫秒）。
+const WRITE_BYTES: usize = 32 << 20;
+/// 后台检查进程状态的间隔。
+const EXIT_POLL: Duration = Duration::from_millis(50);
+/// 进程退出后等待两个输出管道读完的最长时间。
 ///
 /// 其他进程仍持有管道时到达时限，此时放弃等待，不再延迟报告退出。
 const DRAIN_WAIT: Duration = Duration::from_millis(200);
@@ -41,7 +36,7 @@ pub enum Incoming<M = String> {
     Skipped(u64),
     /// 标准错误的一行，不含换行符，空行不投递，超过 16 KiB 的部分以省略号代替。
     ///
-    /// 收件箱已满时先丢弃最早的标准错误行，再丢弃其他条目，因此标准错误的输出不会挤掉消息。
+    /// 收件箱已满时先丢弃最早的标准错误行，没有时丢弃新行。
     Stderr(String),
     /// 进程已退出或输出已结束，附带结束的方式。
     Exited(Ended),
@@ -56,6 +51,8 @@ pub enum Ended {
     Signal(i32),
     /// 无法得知，例如输出结束而进程状态查询失败。
     Unknown,
+    /// 收发管道出错或收件箱无法继续接收消息。
+    Transport,
 }
 
 /// 收件箱中的消息计入总量上限的字节数。
@@ -147,6 +144,7 @@ struct Inbox<M> {
     bytes: usize,
     /// 是否已经唤醒调用方且之后尚未取空。
     waking: bool,
+    ended: bool,
 }
 
 impl<M> Default for Inbox<M> {
@@ -155,6 +153,7 @@ impl<M> Default for Inbox<M> {
             items: VecDeque::new(),
             bytes: 0,
             waking: false,
+            ended: false,
         }
     }
 }
@@ -166,6 +165,7 @@ struct Log {
     bytes: VecDeque<u8>,
     /// 标准错误是否已读到结束。
     closed: bool,
+    stdout_closed: bool,
 }
 
 /// 句柄与后台线程共用的状态。
@@ -178,39 +178,42 @@ struct Shared<M> {
     log_closed: Condvar,
     /// 句柄已释放，后台线程应尽快结束且不再唤醒调用方。
     stopping: AtomicBool,
+    writing: AtomicUsize,
     /// 有新条目时的唤醒回调。
     wake: Box<dyn Fn() + Send + Sync>,
 }
 
 impl<M: Body> Shared<M> {
-    /// 入队一个条目。超出上限时先丢弃最早的标准错误行，没有时再丢弃最早的其他条目，`Exited`
-    /// 始终保留。入队的是标准错误行而收件箱里已没有可丢弃的标准错误行时，丢弃这一行本身。
-    /// 收件箱由空变为非空时才调用唤醒回调，之后到取空前不再重复调用。
-    fn push(&self, item: Incoming<M>) {
+    /// 标准错误行可以舍弃，协议消息无法入队时结束会话。结束事件只投递一次。
+    fn push(&self, mut item: Incoming<M>) {
         let wake = {
             let mut inbox = lock(&self.inbox);
-            let size = item.size();
-            let stderr = matches!(item, Incoming::Stderr(_));
+            if inbox.ended || self.stopping.load(Ordering::Relaxed) {
+                return;
+            }
             while !matches!(item, Incoming::Exited(_))
-                && (inbox.items.len() >= MAX_ITEMS || inbox.bytes + size > MAX_BYTES)
+                && (inbox.items.len() >= MAX_ITEMS || item.size() > MAX_BYTES - inbox.bytes)
             {
-                let oldest = (inbox.items.iter())
-                    .position(|item| matches!(item, Incoming::Stderr(_)))
-                    .or_else(|| {
-                        let other = |item: &Incoming<M>| !matches!(item, Incoming::Exited(_));
-                        inbox.items.iter().position(other).filter(|_| !stderr)
-                    });
-                let Some(index) = oldest else {
-                    if stderr {
-                        return;
+                if let Some(at) = inbox
+                    .items
+                    .iter()
+                    .position(|i| matches!(i, Incoming::Stderr(_)))
+                {
+                    if let Some(line) = inbox.items.remove(at) {
+                        inbox.bytes -= line.size();
                     }
-                    break;
-                };
-                if let Some(dropped) = inbox.items.remove(index) {
-                    inbox.bytes -= dropped.size();
+                } else if matches!(item, Incoming::Stderr(_)) {
+                    return;
+                } else {
+                    item = Incoming::Exited(Ended::Transport);
                 }
             }
-            inbox.bytes += size;
+            inbox.ended = matches!(item, Incoming::Exited(_));
+            if matches!(item, Incoming::Exited(Ended::Transport)) {
+                inbox.items.clear();
+                inbox.bytes = 0;
+            }
+            inbox.bytes += item.size();
             inbox.items.push_back(item);
             !std::mem::replace(&mut inbox.waking, true)
         };
@@ -218,6 +221,12 @@ impl<M: Body> Shared<M> {
             (self.wake)();
         }
     }
+}
+
+/// 写入线程按入队顺序编码并发送。
+struct Output {
+    bytes: usize,
+    encode: Box<dyn FnOnce() -> String + Send>,
 }
 
 /// 一个子进程上的 JSON-RPC 对端，所有操作都不阻塞调用线程。
@@ -228,8 +237,8 @@ pub struct Peer<M = String> {
     /// 与后台线程共用的状态。
     shared: Arc<Shared<M>>,
     /// 向写入线程提交消息的队列，关闭后为空。
-    send: Mutex<Option<SyncSender<String>>>,
-    /// 进程的控制，读取线程在输出结束后用它检查退出。
+    send: Mutex<Option<SyncSender<Output>>>,
+    /// 后台监控线程与句柄共用的进程控制。
     control: Arc<Mutex<Box<dyn Control>>>,
 }
 
@@ -276,22 +285,30 @@ impl<M: Body + Send + 'static> Peer<M> {
             log: Mutex::default(),
             log_closed: Condvar::new(),
             stopping: AtomicBool::new(false),
+            writing: AtomicUsize::new(0),
             wake: Box::new(wake),
         });
         let control = Arc::new(Mutex::new(control));
-        let (send, recv) = mpsc::sync_channel::<String>(MAX_QUEUED);
+        let (send, recv) = mpsc::sync_channel::<Output>(MAX_QUEUED);
         let peer = Self {
             shared: Arc::clone(&shared),
             send: Mutex::new(Some(send)),
             control: Arc::clone(&control),
         };
 
+        let writer = Arc::clone(&shared);
         std::thread::Builder::new()
             .name("winc-rpc-writer".into())
             .spawn(move || {
                 let mut stdin = BufWriter::new(stdin);
-                while let Ok(body) = recv.recv() {
-                    if transport::write(&mut stdin, &body).is_err() {
+                while let Ok(output) = recv.recv() {
+                    if writer.stopping.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let result = transport::write(&mut stdin, &(output.encode)());
+                    writer.writing.fetch_sub(output.bytes, Ordering::Relaxed);
+                    if result.is_err() {
+                        writer.push(Incoming::Exited(Ended::Transport));
                         break;
                     }
                 }
@@ -314,26 +331,56 @@ impl<M: Body + Send + 'static> Peer<M> {
                 lock(&log_shared.log).closed = true;
                 log_shared.log_closed.notify_all();
             })?;
+        let reader = Arc::clone(&shared);
         std::thread::Builder::new()
             .name("winc-rpc-reader".into())
             .spawn(move || {
-                let failed = read_frames(stdout, max_message, &shared, &decode).is_err();
-                let ended = finish(&control, failed, &shared);
-                if !shared.stopping.load(Ordering::Relaxed) {
-                    shared.push(Incoming::Exited(ended));
+                if read_frames(stdout, max_message, &reader, &decode).is_err() {
+                    reader.push(Incoming::Exited(Ended::Transport));
                 }
+                lock(&reader.log).stdout_closed = true;
+                reader.log_closed.notify_all();
+            })?;
+        std::thread::Builder::new()
+            .name("winc-rpc-monitor".into())
+            .spawn(move || {
+                let ended = finish(&control, &shared);
+                shared.push(Incoming::Exited(ended));
             })?;
         Ok(peer)
     }
 
-    /// 排入一条消息正文，由写入线程加帧后写入。进程已退出、输入已关闭或队列已满时不做任何事。
-    pub fn send(&self, body: String) {
-        let mut send = lock(&self.send);
-        if let Some(queue) = send.as_ref()
-            && let Err(TrySendError::Disconnected(_)) = queue.try_send(body)
-        {
-            *send = None;
+    /// 尝试排入一条消息正文。管道已关闭或队列已满时返回假。
+    pub fn send(&self, body: String) -> bool {
+        self.send_with(body.len(), move || body)
+    }
+
+    /// 按编码前的字节数预留空间，在写入线程依次编码。未能入队时返回假。
+    pub fn send_with(
+        &self,
+        bytes: usize,
+        encode: impl FnOnce() -> String + Send + 'static,
+    ) -> bool {
+        let send = lock(&self.send);
+        let Some(queue) = send.as_ref() else {
+            return false;
+        };
+        let writing = &self.shared.writing;
+        if bytes > WRITE_BYTES - writing.load(Ordering::Relaxed) || lock(&self.shared.inbox).ended {
+            return false;
         }
+        writing.fetch_add(bytes, Ordering::Relaxed);
+        if queue
+            .try_send(Output {
+                bytes,
+                encode: Box::new(encode),
+            })
+            .is_err()
+        {
+            writing.fetch_sub(bytes, Ordering::Relaxed);
+            return false;
+        }
+        true
     }
 
     /// 取出已到达的至多 `limit` 个条目追加到 `out`，不等待。返回是否还有剩余。
@@ -382,6 +429,9 @@ fn read_frames<M: Body>(
     let mut stdout = BufReader::new(stdout);
     let mut body = Vec::new();
     loop {
+        if shared.stopping.load(Ordering::Relaxed) || lock(&shared.inbox).ended {
+            return Ok(());
+        }
         match transport::read_limited(&mut stdout, &mut body, max_message)? {
             Frame::Message => match String::from_utf8(std::mem::take(&mut body)) {
                 Ok(text) => shared.push(Incoming::Message(decode(text))),
@@ -395,18 +445,15 @@ fn read_frames<M: Body>(
     }
 }
 
-/// 输出结束后等待进程退出，终止其遗留的进程，等标准错误读完，返回结束的方式。
-///
-/// `failed` 为真时输出已无法解析，先终止进程。句柄释放时提前返回。
-fn finish<M>(control: &Mutex<Box<dyn Control>>, failed: bool, shared: &Shared<M>) -> Ended {
-    if failed {
-        lock(control).kill();
-    }
+/// 独立检查进程退出，终止遗留的子进程，给两个管道共用一段收尾时间。
+fn finish<M>(control: &Mutex<Box<dyn Control>>, shared: &Shared<M>) -> Ended {
     let exit = loop {
         let status = lock(control).try_wait();
         match status {
             Ok(Some(exit)) => break Some(exit),
-            Ok(None) if shared.stopping.load(Ordering::Relaxed) => return Ended::Unknown,
+            Ok(None) if shared.stopping.load(Ordering::Relaxed) || lock(&shared.inbox).ended => {
+                break None;
+            }
             Ok(None) => std::thread::sleep(EXIT_POLL),
             Err(_) => break None,
         }
@@ -415,7 +462,7 @@ fn finish<M>(control: &Mutex<Box<dyn Control>>, failed: bool, shared: &Shared<M>
     lock(control).kill();
     let until = Instant::now() + DRAIN_WAIT;
     let mut log = lock(&shared.log);
-    while !log.closed {
+    while !(log.closed && log.stdout_closed) && !shared.stopping.load(Ordering::Relaxed) {
         let wait = until.saturating_duration_since(Instant::now());
         if wait.is_zero() {
             break;

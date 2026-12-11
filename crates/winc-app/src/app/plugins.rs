@@ -588,6 +588,7 @@ impl App {
             }
             self.overlays.parked_plugin_input = None;
             self.close_plugin_input();
+            self.stop_code_plugins();
             if let Some(mut plugins) = self.plugins.take() {
                 self.remove_plugin_problems(plugins.problems);
                 if let Some(syntax) = plugins.syntax.take() {
@@ -777,6 +778,7 @@ impl App {
             });
             self.request_redraw();
         }
+        self.code_settled();
         self.settle_page_waits();
     }
 

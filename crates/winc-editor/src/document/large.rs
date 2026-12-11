@@ -887,8 +887,8 @@ impl LargeText {
         Some(added_chars)
     }
 
-    /// 内存中保存的内容占用的字节数：新增缓冲和片段表；磁盘上的原文不算。
-    pub(crate) fn held_bytes(&self) -> usize {
+    /// 返回新增缓冲、片段表及行列索引占用的内存字节数，不含磁盘原文。
+    pub fn held_bytes(&self) -> usize {
         let pieces = self.pieces.capacity() * size_of::<Piece>();
         let index =
             (self.chars_before.capacity() + self.lines_before.capacity()) * size_of::<u64>();

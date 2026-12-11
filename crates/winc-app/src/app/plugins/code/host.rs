@@ -25,6 +25,8 @@ const DEFAULT_TIMEOUT: f64 = 60.0;
 const MAX_TIMEOUT: f64 = 600.0;
 /// 一个插件同时进行的 `winc/run` 数，以及同时进行的文件请求数的上限。
 const MAX_JOBS: usize = 8;
+/// 等待转交写入线程的应答总量上限。
+const REPLY_BYTES: usize = 32 << 20;
 /// 文件超过 [`PLUGIN_TEXT_LIMIT`] 时返回的错误码，与文档过大相同。
 const TOO_LARGE: i32 = -32001;
 /// 同时进行的请求过多时返回的错误码。
@@ -76,8 +78,22 @@ pub(super) struct Reply {
     result: Result<Json, Failure>,
 }
 
-/// 工作线程放入、界面线程取走的执行结果。
-pub(super) type Replies = Arc<Mutex<Vec<Reply>>>;
+/// 工作线程放入、界面线程取走的执行结果。队首为空值表示应答积压超限。
+pub(super) type Replies = Arc<Mutex<VecDeque<Option<Reply>>>>;
+
+impl Reply {
+    /// 文件及程序输出均为结果对象的直接字段。
+    fn bytes(&self) -> usize {
+        let data = match &self.result {
+            Ok(Json::Object(fields)) => {
+                fields.values().filter_map(Json::as_str).map(str::len).sum()
+            }
+            Err((_, text)) => text.len(),
+            _ => 0,
+        };
+        data + self.id.as_str().map_or(0, str::len) + 256
+    }
+}
 
 /// 正在执行的请求。
 #[derive(Debug)]
@@ -90,9 +106,8 @@ pub(super) struct Job {
     cancel: Cancel,
 }
 
-impl Job {
-    /// 结束请求运行的程序。
-    pub(super) fn cancel(&self) {
+impl Drop for Job {
+    fn drop(&mut self) {
         self.cancel.cancel();
     }
 }
@@ -191,7 +206,7 @@ fn io_failure(path: &Path, error: &std::io::Error) -> Failure {
 }
 
 /// 读取文件 `path`：UTF-8 的内容为 `{text}`，其余为 `{base64}`。
-fn read(path: &Path) -> Result<Json, Failure> {
+fn read(path: &Path, cancel: &Cancel) -> Result<Json, Failure> {
     let metadata = fs::metadata(path).map_err(|error| io_failure(path, &error))?;
     if metadata.is_dir() {
         let error = std::io::Error::from(std::io::ErrorKind::IsADirectory);
@@ -201,9 +216,15 @@ fn read(path: &Path) -> Result<Json, Failure> {
     if metadata.len > PLUGIN_TEXT_LIMIT as u64 {
         return Err(too_large());
     }
+    if cancel.is_cancelled() {
+        return Err((FAILED, String::new()));
+    }
     let bytes = fs::read(path).map_err(|error| io_failure(path, &error))?;
     if bytes.len() > PLUGIN_TEXT_LIMIT {
         return Err(too_large());
+    }
+    if cancel.is_cancelled() {
+        return Err((FAILED, String::new()));
     }
     Ok(match String::from_utf8(bytes) {
         Ok(text) => Json::object([("text", Json::String(text))]),
@@ -311,7 +332,9 @@ impl App {
                 });
             }
             HostRequest::Read(file) => match self.code_reach(&file) {
-                Ok(path) => self.code_spawn(plugin, (id, method), false, move |_| read(&path)),
+                Ok(path) => self.code_spawn(plugin, (id, method), false, move |cancel| {
+                    read(&path, cancel)
+                }),
                 Err(error) => self.code_answer(plugin, id, method, Err(unreachable(error))),
             },
             HostRequest::Write(file, data) => match self.code_reach(&file) {
@@ -376,11 +399,17 @@ impl App {
             run,
             cancel: cancel.clone(),
         });
-        let replies = Arc::clone(&process.replies);
+        let replies = Arc::downgrade(&process.replies);
         let generation = process.generation;
         let name = plugin.to_owned();
         winc_editor::background::spawn_blocking(move || {
+            if cancel.is_cancelled() {
+                return;
+            }
             let result = work(&cancel);
+            let Some(replies) = replies.upgrade() else {
+                return;
+            };
             let reply = Reply {
                 token,
                 generation,
@@ -388,7 +417,15 @@ impl App {
                 method,
                 result,
             };
-            (replies.lock().unwrap_or_else(PoisonError::into_inner)).push(reply);
+            {
+                let mut ready = replies.lock().unwrap_or_else(PoisonError::into_inner);
+                let total = ready.iter().flatten().map(Reply::bytes).sum::<usize>() + reply.bytes();
+                if total > REPLY_BYTES {
+                    ready.push_front(None);
+                } else {
+                    ready.push_back(Some(reply));
+                }
+            }
             if let Some(proxy) = proxy {
                 let _ = proxy.send_event(UserEvent::CodePlugin(name));
             }
@@ -428,20 +465,40 @@ impl App {
         else {
             return;
         };
-        let done =
-            std::mem::take(&mut *(process.replies.lock()).unwrap_or_else(PoisonError::into_inner));
-        let mut answers = Vec::new();
-        for reply in done {
-            let Some(at) = process.jobs.iter().position(|job| job.token == reply.token) else {
-                continue;
-            };
-            process.jobs.swap_remove(at);
-            if reply.generation == process.generation && process.phase == Phase::Running {
-                answers.push(reply);
-            }
+        if process.jobs.is_empty() || process.phase != Phase::Running {
+            return;
         }
-        for reply in answers {
-            self.code_answer(plugin, reply.id, reply.method, reply.result);
+        let (reply, more) = {
+            let mut done = process
+                .replies
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let Some(reply) = done.pop_front() else {
+                return;
+            };
+            (reply, !done.is_empty())
+        };
+        let Some(reply) = reply else {
+            return self.code_transport_failed(plugin);
+        };
+        if more && let Some(proxy) = &self.link.proxy {
+            let _ = proxy.send_event(UserEvent::CodePlugin(plugin.to_owned()));
+        }
+        if reply.generation != process.generation {
+            return;
+        }
+        let Some(at) = process.jobs.iter().position(|job| job.token == reply.token) else {
+            return;
+        };
+        process.jobs.swap_remove(at);
+        let bytes = reply.bytes();
+        match reply.result {
+            Ok(result) => {
+                process.send_with(bytes, Instant::now(), move || {
+                    messages::response(reply.id, result)
+                });
+            }
+            Err(error) => self.code_answer(plugin, reply.id, reply.method, Err(error)),
         }
     }
 }

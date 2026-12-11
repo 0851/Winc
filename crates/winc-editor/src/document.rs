@@ -552,6 +552,8 @@ pub struct Document {
     pub revision: u64,
     /// 接入语言服务器时的待同步改动与诊断。未接入时为 `None`。
     pub(crate) lsp: Option<Box<lsp::Attached>>,
+    /// 仅在窗口有插件订阅文档时登记。
+    pub(crate) plugin_watch: Option<Box<crate::plugin_events::Watch>>,
     /// 语言服务器的内联提示与颜色色块，随修改移动。
     pub(crate) inlays: lsp::Inlays,
     /// 颜色色块已扫描的行及当时的版本号。
@@ -705,6 +707,7 @@ impl Document {
             reading: None,
             revision: 0,
             lsp: None,
+            plugin_watch: None,
             inlays: Default::default(),
             swatch_scan: Default::default(),
             run: None,
@@ -810,6 +813,7 @@ impl Document {
             return;
         }
         if let Some(title) = self.title.take() {
+            self.plugin_changed();
             self.untitled_name = Some(title);
             self.empty_origin = self.text.end_pos() == 0;
             self.readonly = false;
@@ -821,6 +825,7 @@ impl Document {
         if self.path.is_none()
             && let Some(name) = self.untitled_name.take()
         {
+            self.plugin_changed();
             self.title = Some(name);
             self.readonly = true;
         }
@@ -1323,6 +1328,7 @@ impl Document {
     }
 
     fn finish_change(&mut self, first_offset: usize, line: usize) {
+        self.plugin_changed();
         self.sticky_memo.edited(self.revision, line);
         self.revision += 1;
         self.note_edit(line, first_offset);

@@ -37,6 +37,7 @@ impl Document {
             self.set_preview_mode(PreviewMode::Source);
         }
         self.highlighter = highlighter;
+        self.plugin_changed();
         self.lookup_defaults();
         // 文件内容即使不变，列对齐、折叠和粘滞滚动的缓存也依赖所选语言。
         self.revision += 1;

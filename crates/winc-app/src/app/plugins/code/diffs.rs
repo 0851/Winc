@@ -14,7 +14,9 @@ use super::host::{BUSY, FAILED, UNREACHABLE};
 use super::messages::{MAX_TITLE, Reason, Request, plain};
 use super::place::{FileRef, read_file_ref};
 use super::*;
-use crate::app::workspace::compare::{OpenedText, compare_view, read_for_compare, title_of};
+use crate::app::workspace::compare::{
+    OpenedText, compare_view_cancellable, read_for_compare, title_of,
+};
 
 /// 一个插件同时准备的差异数的上限。
 const MAX_RUNNING: usize = 8;
@@ -82,9 +84,9 @@ pub(super) struct Diffs {
 }
 
 impl Diffs {
-    /// 不再跟踪进程打开的差异标签，标签本身保持打开。
-    pub(super) fn forget_tabs(&mut self) {
-        self.tabs.clear();
+    /// 是否还有未应答的差异请求。
+    pub(super) fn pending(&self) -> bool {
+        self.running > 0
     }
 }
 
@@ -137,11 +139,15 @@ pub(super) fn show_diff(params: &Json) -> Result<Request, Reason> {
 
 /// 比较两侧 `sources`，两栏标题为 `titles`。两侧都是文件时同文件比较，右侧是文件时可以编辑。
 /// 要读文件，在工作线程上调用。
-fn build(sources: [Source; 2], titles: [String; 2]) -> Result<DiffView, String> {
+fn build(
+    sources: [Source; 2],
+    titles: [String; 2],
+    cancelled: impl Fn() -> bool,
+) -> Result<DiffView, String> {
     let [left, right] = sources;
     let (left, right) = match (left, right) {
         (Source::File(old, a), Source::File(new, b)) => {
-            return compare_view([old, new], titles, [a, b]);
+            return compare_view_cancellable([old, new], titles, [a, b], cancelled);
         }
         pair => pair,
     };
@@ -168,7 +174,13 @@ fn build(sources: [Source; 2], titles: [String; 2]) -> Result<DiffView, String> 
     };
     let [left_title, right_title] = titles;
     let old = DiffSide::new(left_title, &text(left)?, None, language);
+    if cancelled() {
+        return Err(String::new());
+    }
     let new = DiffSide::new(right_title, &text(right)?, new_path, language);
+    if cancelled() {
+        return Err(String::new());
+    }
     let mut view = DiffView::new(old, new);
     view.source = revision;
     if view.new.path.is_none() {
@@ -225,18 +237,22 @@ impl App {
             return;
         };
         process.diffs.running += 1;
-        let done = Arc::clone(&process.diffs.done);
+        let done = Arc::downgrade(&process.diffs.done);
         let generation = process.generation;
         let name = plugin.to_owned();
         winc_editor::background::spawn_blocking(move || {
+            if done.strong_count() == 0 {
+                return;
+            }
             let shown = Shown {
                 generation,
                 request: id,
                 method,
                 id: key,
                 title,
-                view: build(sources, titles),
+                view: build(sources, titles, || done.strong_count() == 0),
             };
+            let Some(done) = done.upgrade() else { return };
             (done.lock().unwrap_or_else(PoisonError::into_inner)).push(shown);
             if let Some(proxy) = proxy {
                 let _ = proxy.send_event(UserEvent::CodePlugin(name));
@@ -285,6 +301,9 @@ impl App {
             return;
         }
         for shown in done.into_iter().filter(|shown| shown.generation == live) {
+            if !self.code_dispatching(plugin, live) {
+                break;
+            }
             self.code_open_diff(plugin, shown);
         }
     }

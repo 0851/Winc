@@ -1,12 +1,12 @@
 //! 代码插件读取和修改文本文档的请求：`winc/getEditor` 与 `winc/applyEdit`。
 //!
-//! 两个请求都在界面线程上立即应答，读取和修改的文字以 [`PLUGIN_TEXT_LIMIT`] 为上限。
+//! 读取和修改的文字以 [`PLUGIN_TEXT_LIMIT`] 为上限。
 
 use std::ops::Range;
 
 use winc_core::edit::{Change, EditKind, Transaction};
 use winc_editor::shell::PLUGIN_TEXT_LIMIT;
-use winc_editor::{Document, DocumentId};
+use winc_editor::{Content, Document, DocumentId};
 
 use super::messages::{self, EditRequest, Position, Reason, Request};
 use super::place::file_fields;
@@ -108,6 +108,27 @@ fn offset(text: &impl Lines, at: Position) -> Option<usize> {
     Some(text.line_start(line) + at.column - 1)
 }
 
+/// 全文及其选区取自同一版本，交给写入线程换算位置并编码。
+struct Snapshot {
+    content: Content,
+    selections: Vec<Selection>,
+    bytes: usize,
+}
+
+fn selection_fields(content: &Content, selections: impl Iterator<Item = Selection>) -> Json {
+    Json::Array(
+        selections
+            .map(|selection| {
+                Json::object([
+                    ("start", point(content, selection.from())),
+                    ("end", point(content, selection.to())),
+                    ("reversed", Json::Bool(selection.head < selection.anchor)),
+                ])
+            })
+            .collect(),
+    )
+}
+
 impl App {
     /// 应答插件 `plugin` 的请求 `id`（方法 `method`）：执行 `request`，失败时把原因写入
     /// 输出记录，参数有误的请求同时计入无效消息。在工作线程上执行的请求交给
@@ -123,9 +144,39 @@ impl App {
         let result = match request {
             Err(reason) => Err(Failure::Params(reason)),
             Ok(Request::GetEditor { text }) => match self.code_editor_state(text) {
-                Ok((state, read)) => {
-                    self.code_read(plugin, read);
-                    Ok(state)
+                Ok((mut state, snapshot)) => {
+                    let size = match &snapshot {
+                        Some(snapshot) => {
+                            self.code_read(plugin, snapshot.bytes);
+                            snapshot.bytes + snapshot.selections.len() * size_of::<Selection>()
+                        }
+                        None => state
+                            .get("selections")
+                            .and_then(Json::as_array)
+                            .map_or(0, |items| items.len() * 1024),
+                    };
+                    let bytes = size + id.as_str().map_or(0, str::len) + 1024;
+                    if let Some(process) = self
+                        .plugins
+                        .as_mut()
+                        .and_then(|p| p.code.running.get_mut(plugin))
+                    {
+                        process.send_with(bytes, Instant::now(), move || {
+                            if let Some(snapshot) = snapshot
+                                && let Json::Object(fields) = &mut state
+                            {
+                                let content = &snapshot.content;
+                                let text = content.substring(0, content.end_pos());
+                                fields.insert(
+                                    "selections".into(),
+                                    selection_fields(content, snapshot.selections.into_iter()),
+                                );
+                                fields.insert("text".into(), Json::String(text));
+                            }
+                            messages::response(id, state)
+                        });
+                    }
+                    return;
                 }
                 Err(failure) => Err(failure),
             },
@@ -167,38 +218,42 @@ impl App {
         })
     }
 
-    /// `winc/getEditor` 的结果和读到的全文字节数：插件读写的文档的内容和选区，没有文本文档时
-    /// 为 `null`，`with_text` 为假时不带全文。
-    fn code_editor_state(&self, with_text: bool) -> Result<(Json, usize), Failure> {
+    /// 无需全文时只保留当前选区的位置，不保留文档内容。
+    fn code_editor_state(&self, with_text: bool) -> Result<(Json, Option<Snapshot>), Failure> {
         let Some(doc) = self.code_document() else {
-            return Ok((Json::Null, 0));
+            return Ok((Json::Null, None));
         };
-        let content = doc.text();
-        let text = match with_text {
-            true => Some(
-                (content.text_range(0, content.end_pos(), PLUGIN_TEXT_LIMIT as u64))
-                    .ok_or(Failure::TooLarge)?,
-            ),
-            false => None,
-        };
-        let read = text.as_ref().map_or(0, String::len);
-        let selection = |selection: Selection| {
-            Json::object([
-                ("start", point(content, selection.from())),
-                ("end", point(content, selection.to())),
-                ("reversed", Json::Bool(selection.head < selection.anchor)),
-            ])
-        };
-        let selections = std::iter::once(doc.selection)
-            .chain(doc.extra_selections().iter().copied())
-            .map(selection)
-            .collect();
         let mut fields = describe(doc);
-        fields.insert("selections".to_owned(), Json::Array(selections));
-        if let Some(text) = text {
-            fields.insert("text".to_owned(), Json::String(text));
+        let content = doc.text();
+        let selections =
+            std::iter::once(doc.selection).chain(doc.extra_selections().iter().copied());
+        if !with_text {
+            fields.insert("selections".into(), selection_fields(content, selections));
+            return Ok((Json::Object(fields), None));
         }
-        Ok((Json::Object(fields), read))
+        let held = match content {
+            Content::Large(text) => text.held_bytes(),
+            Content::Rope(_) => 0,
+        };
+        if held > PLUGIN_TEXT_LIMIT {
+            return Err(Failure::TooLarge);
+        }
+        let bytes = content.byte_len(0, content.end_pos());
+        if bytes > PLUGIN_TEXT_LIMIT as u64 {
+            return Err(Failure::TooLarge);
+        }
+        let content = match content {
+            Content::Rope(text) => Content::Rope(text.clone()),
+            Content::Large(text) => {
+                Content::Large(Box::new(text.try_clone().map_err(|_| Failure::Changed)?))
+            }
+        };
+        let snapshot = Snapshot {
+            content,
+            selections: selections.collect(),
+            bytes: held.max(bytes as usize),
+        };
+        Ok((Json::Object(fields), Some(snapshot)))
     }
 
     /// 记下插件 `plugin` 刚读取了 `read` 字节的全文：按 [`READ_RATE`] 推迟下一次读取全文。

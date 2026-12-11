@@ -14,8 +14,11 @@ pub(crate) struct PageWaits {
 
 impl App {
     /// 等插件读好之后把 `items` 中的文本标签换成文件页面标签，见 [`App::settle_page_waits`]。
-    pub(crate) fn wait_for_pages(&mut self, items: Vec<(DocumentId, Option<FilePage>)>) {
-        if items.is_empty() {
+    pub(crate) fn wait_for_pages(
+        &mut self,
+        items: impl IntoIterator<Item = (DocumentId, Option<FilePage>)>,
+    ) {
+        if !self.plugins_enabled() {
             return;
         }
         self.page_waits.items.extend(items);

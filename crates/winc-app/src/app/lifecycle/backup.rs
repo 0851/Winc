@@ -556,7 +556,7 @@ impl App {
             self.adopt_lock(lock);
         }
         let pages = (restored.pages.into_iter()).map(|(id, page)| (id, Some(page)));
-        self.wait_for_pages(pages.collect());
+        self.wait_for_pages(pages);
         for (id, file) in restored.backups {
             let Some(doc) = self.editor.document(id) else {
                 continue;

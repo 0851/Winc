@@ -257,7 +257,11 @@ pub fn run() {
             .spawn(move || theme::Themes::load(dir.as_deref()))
     };
 
-    let opened = open_targets(&mut editor, &args);
+    let opened = open_launch_targets(
+        &mut editor,
+        &args,
+        config.plugins_enabled == Some(true) && !args.one_off(),
+    );
     for problem in &opened.problems {
         eprintln!("winc: {problem}");
     }
@@ -442,7 +446,7 @@ pub fn run() {
         app.store.state_path = state_path;
         app.backup.root = backup_root;
         app.adopt_restored(restored);
-        app.wait_for_pages(opened.files.iter().map(|&id| (id, None)).collect());
+        app.wait_for_pages(opened.files.into_iter().map(|id| (id, None)));
         app.reveal_restored();
         if let Some(file) = opened.project.as_deref().or(last_project.as_deref())
             && app.editor.root().is_none()
@@ -506,13 +510,19 @@ pub(crate) struct Opened {
     pub files: Vec<winc_editor::DocumentId>,
 }
 
+/// 在没有文件页面的测试窗口中打开命令行目标。
+#[cfg(test)]
+pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
+    open_launch_targets(editor, args, false)
+}
+
 /// 按命令行参数打开目录和文件。
 ///
 /// 只给出文件时不打开其所在的目录；带位置的目标（`文件:行` 等）选中该处。
 /// 不存在的文件打开为新文件，保存时才写入磁盘（见 [`Editor::open_tab_or_new`]）。
 /// 大文件只开标签不读取，留给窗口在后台读取（见 [`App::load_at_launch`]）。临时打开（`--wait`、
 /// `-`）时不接受目录。远端的目标（`ssh://`）跳过：连接之后才能打开，见 [`cli::remote_open`]。
-pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
+fn open_launch_targets(editor: &mut Editor, args: &cli::Args, wait_for_pages: bool) -> Opened {
     let mut problems = Vec::new();
     let mut jumps = Vec::new();
     let mut first_file = None;
@@ -567,7 +577,7 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
             continue;
         }
         let index = editor.open_tab_or_new(&target.path);
-        if target.pos.is_none() {
+        if wait_for_pages && target.pos.is_none() {
             files.push(editor.documents[index].id);
         }
         if winc_editor::opens_as_large(&target.path) {

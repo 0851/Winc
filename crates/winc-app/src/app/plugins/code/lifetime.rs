@@ -1,0 +1,139 @@
+//! 运行记录、文档订阅和后台任务随进程一起释放。
+
+use super::*;
+use crate::app::plugins::logs::stamped;
+
+const MAX_CRASHES: usize = 256;
+
+impl App {
+    /// 只允许当前运行的进程分派消息。
+    pub(super) fn code_dispatching(&self, plugin: &str, generation: u64) -> bool {
+        self.plugins
+            .as_ref()
+            .and_then(|p| p.code.running.get(plugin))
+            .is_some_and(|p| p.phase == Phase::Running && p.generation == generation)
+    }
+
+    /// 移除一次运行的全部状态，意外退出时仅保留插件标识与时刻。
+    pub(super) fn code_remove(&mut self, plugin: &str, crashed: bool) {
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        let code = &mut plugins.code;
+        let Some(mut process) = code.running.remove(plugin) else {
+            return;
+        };
+        let generation = process.generation;
+        let followed = std::mem::take(&mut process.followed);
+        drop(process);
+        if crashed {
+            if code.crashes.len() == MAX_CRASHES {
+                code.crashes.pop_front();
+            }
+            code.crashes.push_back((plugin.to_owned(), Instant::now()));
+        }
+        if !followed.is_empty() {
+            for doc in &mut self.editor.documents {
+                if followed.contains_key(&doc.id) {
+                    doc.detach_plugin(generation);
+                }
+            }
+            for id in followed.into_keys() {
+                colors::forget_colors(&mut code.colors, id, plugin);
+                marks::forget_line_marks(&mut code.line_marks, id, plugin);
+            }
+            self.request_redraw();
+        }
+        self.code_asks_tick();
+    }
+
+    /// 关闭窗口或停用模块时撤销所有启动、任务及文档订阅。
+    pub(in crate::app) fn stop_code_plugins(&mut self) {
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        plugins.code = CodeProcesses::default();
+        self.editor.watch_plugin_documents(false);
+        self.code_asks_tick();
+    }
+
+    /// 无法按序交付时记录原因并终止运行。
+    pub(super) fn code_transport_failed(&mut self, plugin: &str) {
+        let message = t!(
+            "plugin-log-code-transport",
+            name = self.plugin_display_name(plugin)
+        );
+        self.code_log(plugin, &stamped(&message));
+        self.code_remove(plugin, true);
+        self.code_failed(plugin, &message);
+    }
+
+    /// 重新核对运行条件。等待项目设置时保留页面，暂停进程。
+    pub(in crate::app) fn code_contributions_changed(&mut self, old: &Contributions) {
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        let loading = plugins.project.as_ref().is_some_and(|p| !p.loaded);
+        let mut removed = Vec::new();
+        let now = Instant::now();
+        for (id, process) in &mut plugins.code.running {
+            let new = plugins.active.code.get(id);
+            if new.is_none()
+                || old
+                    .code
+                    .get(id)
+                    .zip(new)
+                    .is_some_and(|(a, b)| a.launch != b.launch)
+            {
+                removed.push(id.clone());
+                if plugins.pages.any_of(id) {
+                    plugins.code.suspended.push(id.clone());
+                    if loading {
+                        for page in plugins.pages.of_plugin_mut(id) {
+                            page.state = PageState::Starting;
+                        }
+                    }
+                }
+            } else if let Some(new) = new
+                && process.phase == Phase::Running
+                && process.settings != new.settings
+            {
+                process.settings = new.settings.clone();
+                let settings = Json::object([("settings", new.settings.clone())]);
+                process.send(
+                    messages::notification("winc/settingsChanged", settings),
+                    now,
+                );
+            }
+        }
+        for id in removed {
+            self.code_remove(&id, false);
+        }
+        self.code_subscriptions();
+    }
+
+    /// 即使设置生效后没有可用插件，也要结束页面的等待状态。
+    pub(in crate::app) fn code_settled(&mut self) {
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        if !plugins.settled() {
+            return;
+        }
+        plugins
+            .code
+            .crashes
+            .retain(|(id, _)| plugins.active.code.contains_key(id));
+        let suspended = std::mem::take(&mut plugins.code.suspended);
+        if !suspended.is_empty() {
+            self.sidebar_pages_changed();
+        }
+        for id in suspended {
+            if self.plugins.as_ref().is_some_and(|p| p.pages.any_of(&id))
+                && let Err(reason) = self.code_activate(&id, false)
+            {
+                self.code_fail_pages(&id, &reason);
+            }
+        }
+    }
+}

@@ -42,6 +42,7 @@ struct Link {
     sync: SyncKind,
     /// 尚未取走的增量改动，按实际编辑顺序排列。
     pending: Vec<Change>,
+    pending_bytes: usize,
     /// 下次取走改动时是否返回当前全文。
     full: bool,
     /// 现有拉取诊断的结果标识（`resultId`）。与诊断一同清除。
@@ -55,6 +56,15 @@ impl Link {
         if self.sync == SyncKind::Full {
             self.full = true;
         } else if self.sync == SyncKind::Incremental && !self.full {
+            // 插件积压大量编辑时直接发送快照，限制复制和定位的开销。
+            if self.server & PLUGIN != 0 {
+                self.pending_bytes = self.pending_bytes.saturating_add(inserted.len());
+                if self.pending_bytes > 64 << 10 || self.pending.len() >= 256 {
+                    self.pending.clear();
+                    self.full = true;
+                    return;
+                }
+            }
             let range = text.and_then(|text| {
                 let from = self.encoding.position(text, start)?;
                 let to = if removed == 0 {
@@ -185,6 +195,21 @@ impl Document {
         self.lsp_attached_to(plugin | PLUGIN)
     }
 
+    /// 取得待发送的改动，保留原记录，待消息成功入队后再取走。
+    pub fn plugin_changes(&self, plugin: u64) -> Option<DocumentChanges> {
+        let link = self
+            .lsp
+            .as_ref()?
+            .links
+            .iter()
+            .find(|l| l.server == plugin | PLUGIN)?;
+        if link.full {
+            self.text.rope().cloned().map(DocumentChanges::Full)
+        } else {
+            (!link.pending.is_empty()).then(|| DocumentChanges::Incremental(link.pending.clone()))
+        }
+    }
+
     /// 取走代码插件 `plugin` 截至当前版本的改动，规则同 [`Document::drain_lsp_changes`]。
     pub fn drain_plugin_changes(&mut self, plugin: u64) -> Option<DocumentChanges> {
         self.drain_lsp_changes(plugin | PLUGIN)
@@ -211,6 +236,7 @@ impl Document {
             encoding,
             sync,
             pending: Vec::new(),
+            pending_bytes: 0,
             full: false,
             result_id: None,
         };
@@ -278,6 +304,7 @@ impl Document {
     /// 取走服务器 `server` 截至当前版本的改动。需要发送全文时返回当前文本的快照。
     pub fn drain_lsp_changes(&mut self, server: u64) -> Option<DocumentChanges> {
         let link = self.lsp.as_mut()?.link_mut(server)?;
+        link.pending_bytes = 0;
         if std::mem::take(&mut link.full) {
             self.text.rope().cloned().map(DocumentChanges::Full)
         } else if link.pending.is_empty() {
@@ -294,6 +321,7 @@ impl Document {
     ///
     /// 换入的内容不再符合接入条件时解除服务器的跟踪，代码插件的跟踪保留。
     pub(super) fn reset_lsp_text(&mut self) {
+        self.plugin_changed();
         self.inlays = Inlays::default();
         self.swatch_scan = Default::default();
         if self.lsp.is_none() {

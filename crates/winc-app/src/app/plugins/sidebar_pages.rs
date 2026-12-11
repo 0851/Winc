@@ -246,6 +246,14 @@ impl App {
     /// 插件提供的页面变了：登记新的侧栏页面，去掉插件不再提供的侧栏页面。正在显示的页面被
     /// 去掉时侧栏回到文件树，键盘焦点在页面上时交给文件树。
     pub(in crate::app) fn sidebar_pages_changed(&mut self) {
+        if self
+            .plugins
+            .as_ref()
+            .and_then(|p| p.project.as_ref())
+            .is_some_and(|p| !p.loaded)
+        {
+            return;
+        }
         let mut gone = Vec::new();
         if let Some(plugins) = self.plugins.as_mut() {
             let declared: Vec<(String, String)> = (plugins.active.code.iter())

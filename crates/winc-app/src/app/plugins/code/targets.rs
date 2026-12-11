@@ -305,14 +305,13 @@ impl App {
     ///
     /// 插件的页面回到启动中的状态。无法启动时页面显示原因，没有页面时显示通知。
     pub(in crate::app) fn code_restart(&mut self, plugin: &str) {
-        let running = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
-        let stopped = running.is_some_and(|process| {
-            let alive = process.phase != Phase::Stopped;
-            process.stop();
-            alive
-        });
-        if stopped {
+        if self
+            .plugins
+            .as_ref()
+            .is_some_and(|p| p.code.running.contains_key(plugin))
+        {
             self.code_log(plugin, &stamped(t!("plugin-log-stopped")));
+            self.code_remove(plugin, false);
         }
         if let Err(reason) = self.code_activate(plugin, true) {
             self.code_failed(plugin, &reason);

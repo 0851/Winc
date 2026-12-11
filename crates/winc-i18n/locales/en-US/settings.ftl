@@ -912,6 +912,7 @@ plugin-log-code-started = Started { $command }
 plugin-log-code-no-code = Ended without an exit code
 plugin-log-code-exit-asked = { $status } after Winc asked it to exit
 plugin-log-code-exit-crashed = { $status } unexpectedly
+plugin-log-code-transport = Winc stopped { $name } because it could no longer deliver messages in order.
 plugin-log-code-flood = Stopped by Winc after too many invalid messages
 plugin-log-code-terminated = Terminated by Winc because it did not exit in time
 plugin-log-code-invalid = Ignored a message: { $reason }

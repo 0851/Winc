@@ -500,6 +500,7 @@ impl App {
         }
         self.stop_plugin_update_all();
         self.stop_all_plugin_runs();
+        self.stop_code_plugins();
         if self
             .overlays
             .form_dialog
