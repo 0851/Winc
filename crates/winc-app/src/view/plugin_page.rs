@@ -1,7 +1,10 @@
-//! 插件页面的绘制：各类节点排成一列，只绘制可见的行。标签中的页面画在编辑区，侧栏页面画在
-//! 侧栏标题行以下。
+//! 插件页面的绘制：节点按布局分块，只绘制与可视范围相交的块中的行。标签中的页面画在编辑区，
+//! 侧栏页面画在侧栏标题行以下。
 //!
 //! 标签中的页面在进程退出后的说明页和重新启动按钮由编辑区的占位页绘制。
+
+mod rich;
+mod tabs;
 
 use std::sync::Arc;
 
@@ -9,11 +12,12 @@ use winc_editor::DocumentId;
 
 use super::*;
 use crate::app::Focus;
-use crate::app::plugins::page_input::PageHit;
-use crate::app::plugins::pages::{LinkTarget, PageNode, PageState};
+use crate::app::plugins::page_input::{HitKind, PageHit};
+use crate::app::plugins::pages::{LinkTarget, PageField, PageState, Tone};
 use crate::layout::{
-    BUTTON_H, CodeRun, LIST_GAP, LIST_MARKER_GAP, ListItem, PROGRESS_H, PageLayout, RowKind,
-    code_line, code_size, heading_line, heading_size, page_column, text_line,
+    BUTTON_H, CodeRun, LIST_GAP, LIST_MARKER_GAP, LayoutKey, ListItem, PROGRESS_H, PageLayout,
+    PageMeasure, PageRow, RowKind, code_line, code_size, heading_line, heading_size, page_column,
+    text_line,
 };
 
 /// 多行输入框显示的最少和最多行数，文字折行后的行数在这个范围内时框随之长高。
@@ -88,14 +92,7 @@ fn draw_failed(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, message: &
     let rect = Rect::new(left, row.bottom() + 8.0, w, BUTTON_H);
     let hovered = app.pointer.hover == Hover::PluginPage(app.hits.plugin_page.len());
     draw_action_button(app, frame, rect, label, ButtonRole::Normal, true, hovered);
-    let hit = PageHit {
-        doc,
-        id: Arc::from(""),
-        url: None,
-        link: false,
-        field: false,
-    };
-    app.hits.plugin_page.push((rect.intersect(area), hit));
+    push_hit(app, (rect, area), doc, Arc::from(""), HitKind::Button);
 }
 
 /// 在 `area` 正中绘制一行淡色的提示：插件 `name` 正在启动。
@@ -113,6 +110,81 @@ fn draw_starting(app: &App, frame: &mut Frame<'_>, name: &str, area: Rect) {
     ui_text(frame, app, x, row, &message, app.palette.text_muted, area);
 }
 
+/// 记下本帧页面 `doc` 上一个命中范围 `rect`（裁剪到 `area`）。
+fn push_hit(
+    app: &mut App,
+    (rect, area): (Rect, Rect),
+    doc: DocumentId,
+    id: Arc<str>,
+    kind: HitKind,
+) {
+    let hit = PageHit {
+        doc,
+        id,
+        url: None,
+        kind,
+        tip: None,
+    };
+    app.hits.plugin_page.push((rect.intersect(area), hit));
+}
+
+/// 排版时量取文字和多行输入框：输入框已从页面中取出，折好的行留给绘制使用。
+struct Measurer<'a, 'f> {
+    app: &'a App,
+    frame: &'a mut Frame<'f>,
+    inputs: &'a mut [PageField],
+    /// 键盘输入所在的输入框。
+    typing: Option<&'a str>,
+    /// 折好的行：（输入框标识，宽度，折好的行）。
+    wraps: Vec<(Arc<str>, f32, AreaWrap)>,
+}
+
+impl PageMeasure for Measurer<'_, '_> {
+    fn text(&mut self, font: Font, text: &str) -> f32 {
+        self.frame.measure(font, text)
+    }
+
+    fn field(&mut self, id: &str, width: f32) -> f32 {
+        let room = (width - 2.0 * DIALOG_FIELD_INSET).max(1.0);
+        let lines = match self.inputs.iter_mut().find(|input| input.id == id) {
+            Some(input) => {
+                let focused = self.typing == Some(id);
+                let wrap = wrap_area_field(self.app, self.frame, room, &mut input.field, focused);
+                let lines = wrap.lines();
+                self.wraps.retain(|(other, ..)| **other != *id);
+                self.wraps.push((Arc::from(id), width, wrap));
+                lines
+            }
+            None => FIELD_LINES.0,
+        };
+        lines.clamp(FIELD_LINES.0, FIELD_LINES.1) as f32 * AREA_LINE + 2.0 * FIELD_PAD
+    }
+}
+
+/// 绘制各行时共用的状态。
+struct RowPaint {
+    doc: DocumentId,
+    /// 正文列的左边。
+    left: f32,
+    /// 绘制范围。
+    area: Rect,
+    /// 显示焦点的节点的焦点键。
+    focus: Option<String>,
+    /// 键盘输入所在的输入框。
+    typing: Option<String>,
+    /// 多行输入框折好的行。
+    wraps: Vec<(Arc<str>, f32, AreaWrap)>,
+    /// 页面的底色。
+    base: Color,
+}
+
+impl RowPaint {
+    /// 焦点键为 `key` 的节点是否显示焦点。
+    fn focused(&self, key: &str) -> bool {
+        self.focus.as_deref() == Some(key)
+    }
+}
+
 /// 在 `area` 中绘制插件发来的内容，内容比 `area` 高时按页面的滚动位置绘制。
 fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect) {
     app.sync_page_inputs(doc);
@@ -123,24 +195,43 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     let typing = (app.focus == Focus::PageField && app.keyboard_page() == Some(doc))
         .then(|| app.plugin_page(doc).and_then(|page| page.focus.clone()))
         .flatten();
-    let room = (width - 2.0 * DIALOG_FIELD_INSET).max(1.0);
-    let mut wraps = wrap_inputs(app, frame, doc, room, typing.as_deref());
-    let fields: Vec<f32> = (wraps.iter())
-        .map(|(_, wrap)| wrap.lines().clamp(FIELD_LINES.0, FIELD_LINES.1) as f32 * AREA_LINE)
-        .map(|h| h + 2.0 * FIELD_PAD)
-        .collect();
     let cached = app.preview.pages.take(doc);
-    let mut layout = {
-        let Some(PageState::Ready(nodes)) = app.plugin_page(doc).map(|page| &page.state) else {
-            return;
-        };
-        match cached {
-            Some(layout) if layout.fits(nodes, width, font, &fields) => layout,
-            _ => PageLayout::new(doc, nodes, (width, size), font, &fields, |font, text| {
-                frame.measure(font, text)
-            }),
-        }
+    let Some(page) = app.plugin_page_mut(doc) else {
+        return;
     };
+    let PageState::Ready(tree) = &page.state else {
+        return;
+    };
+    let (tree, view, sidebar) = (Arc::clone(tree), page.view.clone(), page.sidebar);
+    let mut inputs = std::mem::take(&mut page.inputs);
+    let key = LayoutKey {
+        revision: tree.revision,
+        view: view.revision,
+        width,
+        font,
+    };
+    let mut measure = Measurer {
+        app,
+        frame,
+        inputs: &mut inputs,
+        typing: typing.as_deref(),
+        wraps: Vec::new(),
+    };
+    // 多行输入框的高度随文字变化，每帧按排版时的宽度重新折行核对。
+    let mut layout = match cached {
+        Some(layout)
+            if layout.key == key
+                && (layout.fields.iter())
+                    .all(|slot| measure.field(&slot.id, slot.width) == slot.h) =>
+        {
+            layout
+        }
+        old => PageLayout::new(doc, (&tree, &view), key, old, &mut measure),
+    };
+    let wraps = measure.wraps;
+    if let Some(page) = app.plugin_page_mut(doc) {
+        page.inputs = inputs;
+    }
 
     layout.max_scroll = (layout.height + 2.0 * pad - area.h).max(0.0);
     // 焦点只在键盘作用于页面所在的编辑区或侧栏页面时显示，内容中已没有焦点所在的节点时去掉
@@ -148,7 +239,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     let focus = app.plugin_page(doc).and_then(|page| page.focus.clone());
     let home = app.page_home_focus(doc);
     let focus = focus.filter(|focus| {
-        let kept = (layout.rows.iter()).any(|row| row.focus_key() == Some(focus.as_str()));
+        let kept = layout.holds(focus);
         if !kept && let Some(page) = app.plugin_page_mut(doc) {
             page.focus = None;
         }
@@ -164,209 +255,213 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     // 滚动位置取整到物理像素，触控板的小数位移不使文字逐帧模糊。
     let scroll = (scroll * frame.scale()).round() / frame.scale();
     let top = area.y + pad - scroll;
-    let first = layout
-        .rows
-        .partition_point(|row| top + row.y + row.h <= area.y);
-    let color = app.palette.text;
-    for row in &layout.rows[first..] {
-        let y = top + row.y;
+    let mut paint = RowPaint {
+        doc,
+        left,
+        area,
+        focus,
+        typing,
+        wraps,
+        base: match sidebar {
+            true => app.palette.sidebar_bg,
+            false => app.palette.editor_bg,
+        },
+    };
+    let first = (layout.blocks).partition_point(|block| top + block.y + block.laid.h <= area.y);
+    for block in &layout.blocks[first..] {
+        let y = top + block.y;
         if y >= area.bottom() {
             break;
         }
-        match &row.kind {
-            RowKind::Heading(lines) => {
-                let font = Font::ui(heading_size(size)).bold();
-                let line = heading_line(size);
-                draw_lines(app, frame, (lines, font, line), (left, y), color, area);
-            }
-            RowKind::Text(lines) => {
-                let line = text_line(size);
-                draw_lines(
-                    app,
-                    frame,
-                    (lines, Font::ui(size), line),
-                    (left, y),
-                    color,
-                    area,
-                );
-            }
-            RowKind::Muted(lines) => {
-                let line = text_line(size);
-                let muted = app.palette.text_muted;
-                draw_lines(
-                    app,
-                    frame,
-                    (lines, Font::ui(size), line),
-                    (left, y),
-                    muted,
-                    area,
-                );
-            }
-            RowKind::Code(runs) => {
-                let rect = Rect::new(left, y, row.w, row.h);
-                draw_code(app, frame, runs, rect, area);
-            }
-            RowKind::Link { lines, key } => {
-                let PageNode::Link { target, .. } = &layout.nodes[row.node] else {
-                    continue;
-                };
-                let line = text_line(size);
-                let accent = app.palette.accent;
-                draw_lines(
-                    app,
-                    frame,
-                    (lines, Font::ui(size), line),
-                    (left, y),
-                    accent,
-                    area,
-                );
-                let rect = Rect::new(left, y, row.w, row.h);
-                if focus.as_deref() == Some(&**key) {
-                    let ring = rect.inset(-2.0, -2.0);
-                    super::dialog::focus_outline(frame, ring, RADIUS_ROW + 2.0, accent, area);
-                }
-                let (id, url) = match target {
-                    LinkTarget::Click(id) => (Arc::from(id.as_str()), None),
-                    LinkTarget::Url(url) => (Arc::from(""), Some(Arc::from(url.as_str()))),
-                };
-                let hit = PageHit {
-                    doc,
-                    id,
-                    url,
-                    link: true,
-                    field: false,
-                };
-                app.hits.plugin_page.push((rect.intersect(area), hit));
-            }
-            RowKind::List { items, indent } => {
-                draw_list(app, frame, (items, *indent), (left, y), area);
-            }
-            RowKind::Progress { permille, caption } => {
-                let line = text_line(size);
-                draw_lines(
-                    app,
-                    frame,
-                    (caption, Font::ui(size), line),
-                    (left, y),
-                    color,
-                    area,
-                );
-                let track = Rect::new(left, y + row.h - PROGRESS_H, row.w, PROGRESS_H);
-                let p = &app.palette;
-                frame.rect_clipped(track, PROGRESS_H / 2.0, p.switch_off, area);
-                let filled = (track.w * f32::from(*permille) / 1000.0).round();
-                if filled > 0.0 {
-                    let bar = Rect::new(track.x, track.y, filled, track.h);
-                    frame.rect_clipped(bar, PROGRESS_H / 2.0, p.accent, area);
-                }
-            }
-            RowKind::Button(id) => {
-                let PageNode::Button { text, primary, .. } = &layout.nodes[row.node] else {
-                    continue;
-                };
-                let rect = Rect::new(left + row.x, y, row.w, BUTTON_H);
-                let at = app.hits.plugin_page.len();
-                let hovered = app.pointer.hover == Hover::PluginPage(at);
-                let role = if *primary {
-                    ButtonRole::Primary
-                } else {
-                    ButtonRole::Normal
-                };
-                let label = ellipsize(
-                    frame,
-                    text,
-                    size,
-                    (rect.w - 2.0 * DIALOG_BUTTON_PAD).max(0.0),
-                );
-                draw_action_button(app, frame, rect, &label, role, true, hovered);
-                if focus.as_deref() == Some(&**id) {
-                    let ring = rect.inset(-2.0, -2.0);
-                    let accent = app.palette.accent;
-                    super::dialog::focus_outline(frame, ring, RADIUS_ROW + 2.0, accent, area);
-                }
-                let hit = PageHit {
-                    doc,
-                    id: Arc::clone(id),
-                    url: None,
-                    link: false,
-                    field: false,
-                };
-                app.hits.plugin_page.push((rect.intersect(area), hit));
-            }
-            RowKind::Input(id) => {
-                let PageNode::Input { placeholder, .. } = &layout.nodes[row.node] else {
-                    continue;
-                };
-                let rect = Rect::new(left, y, row.w, row.h);
-                let wrap = (wraps.iter().position(|(node, _)| *node == row.node))
-                    .map(|at| wraps.swap_remove(at).1);
-                let focused = typing.as_deref() == Some(&**id);
-                let input = (doc, &**id, placeholder.as_str());
-                draw_input(app, frame, input, (rect, area), wrap, focused);
-                let hit = PageHit {
-                    doc,
-                    id: Arc::clone(id),
-                    url: None,
-                    link: false,
-                    field: true,
-                };
-                app.hits.plugin_page.push((rect.intersect(area), hit));
-            }
-            RowKind::Separator => {
-                let line = Rect::new(left, y.round(), row.w, 1.0);
-                frame.rect(line, app.palette.separator);
+        for row in &block.laid.rows {
+            let row_y = y + row.y;
+            if row_y < area.bottom() && row_y + row.h > area.y {
+                draw_row(app, frame, &mut paint, row, row_y);
             }
         }
     }
     app.preview.pages.put(layout);
 }
 
-/// 把页面 `doc` 的各多行输入框按宽度 `room` 折行，返回（节点序号，折好的行），按节点顺序。
-///
-/// 框的高度按行数定，绘制时继续使用折好的行。`typing` 是键盘输入所在的输入框，它的输入法
-/// 组字文字一起折行。
-fn wrap_inputs(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    doc: DocumentId,
-    room: f32,
-    typing: Option<&str>,
-) -> Vec<(usize, AreaWrap)> {
-    let ids: Vec<(usize, String)> = match app.plugin_page(doc).map(|page| &page.state) {
-        Some(PageState::Ready(nodes)) => (nodes.iter().enumerate())
-            .filter_map(|(at, node)| match node {
-                PageNode::Input {
-                    id,
-                    multiline: true,
-                    ..
-                } => Some((at, id.clone())),
-                _ => None,
-            })
-            .collect(),
-        _ => return Vec::new(),
+/// 绘制上沿在 `y` 处的一行 `row`。
+fn draw_row(app: &mut App, frame: &mut Frame<'_>, paint: &mut RowPaint, row: &PageRow, y: f32) {
+    let (size, area, doc) = (app.fonts.ui, paint.area, paint.doc);
+    let (x, color) = (paint.left + row.x, app.palette.text);
+    let rect = Rect::new(x, y, row.w, row.h);
+    // 横排的容器中各行并排，文字裁剪到自己的宽度，两侧留出字形伸出的余量。
+    let clip = Rect::new(x - 2.0, area.y, row.w + 4.0, area.h).intersect(area);
+    match &row.kind {
+        RowKind::Heading(lines) => {
+            let font = Font::ui(heading_size(size)).bold();
+            draw_lines(
+                app,
+                frame,
+                (lines, font, heading_line(size)),
+                (x, y),
+                color,
+                clip,
+            );
+        }
+        RowKind::Text(lines) => {
+            let font = Font::ui(size);
+            draw_lines(
+                app,
+                frame,
+                (lines, font, text_line(size)),
+                (x, y),
+                color,
+                clip,
+            );
+        }
+        RowKind::Muted(lines) => {
+            let (font, muted) = (Font::ui(size), app.palette.text_muted);
+            draw_lines(
+                app,
+                frame,
+                (lines, font, text_line(size)),
+                (x, y),
+                muted,
+                clip,
+            );
+        }
+        RowKind::Rich(lines) => rich::draw_rich(app, frame, paint, lines, rect),
+        RowKind::Code(runs) => draw_code(app, frame, runs, rect, clip),
+        RowKind::Link { lines, key, target } => {
+            let accent = app.palette.accent;
+            let font = Font::ui(size);
+            draw_lines(
+                app,
+                frame,
+                (lines, font, text_line(size)),
+                (x, y),
+                accent,
+                clip,
+            );
+            if paint.focused(key) {
+                let ring = rect.inset(-2.0, -2.0);
+                super::dialog::focus_outline(frame, ring, RADIUS_ROW + 2.0, accent, area);
+            }
+            push_link(app, (rect, area), doc, target);
+        }
+        RowKind::List { items, indent } => {
+            draw_list(app, frame, (items, *indent), (x, y), clip);
+        }
+        RowKind::Progress {
+            permille,
+            caption,
+            tone,
+        } => {
+            let font = Font::ui(size);
+            draw_lines(
+                app,
+                frame,
+                (caption, font, text_line(size)),
+                (x, y),
+                color,
+                clip,
+            );
+            let track = Rect::new(x, y + row.h - PROGRESS_H, row.w, PROGRESS_H);
+            let p = &app.palette;
+            frame.rect_clipped(track, PROGRESS_H / 2.0, p.switch_off, area);
+            let filled = (track.w * f32::from(*permille) / 1000.0).round();
+            if filled > 0.0 {
+                let bar = Rect::new(track.x, track.y, filled, track.h);
+                let fill = tone.map_or(p.accent, |tone| tone_color(app, tone));
+                frame.rect_clipped(bar, PROGRESS_H / 2.0, fill, area);
+            }
+        }
+        RowKind::Button {
+            id,
+            text,
+            primary,
+            disabled,
+            tip,
+        } => {
+            let rect = Rect::new(x, y, row.w, BUTTON_H);
+            let at = app.hits.plugin_page.len();
+            let hovered = !disabled && app.pointer.hover == Hover::PluginPage(at);
+            let role = match primary {
+                true => ButtonRole::Primary,
+                false => ButtonRole::Normal,
+            };
+            let room = (rect.w - 2.0 * DIALOG_BUTTON_PAD).max(0.0);
+            let label = ellipsize(frame, text, size, room);
+            draw_action_button(app, frame, rect, &label, role, !disabled, hovered);
+            if paint.focused(id) {
+                let ring = rect.inset(-2.0, -2.0);
+                let accent = app.palette.accent;
+                super::dialog::focus_outline(frame, ring, RADIUS_ROW + 2.0, accent, area);
+            }
+            let hit = PageHit {
+                doc,
+                id: Arc::clone(id),
+                url: None,
+                kind: if *disabled {
+                    HitKind::Inert
+                } else {
+                    HitKind::Button
+                },
+                tip: tip.clone(),
+            };
+            app.hits.plugin_page.push((rect.intersect(area), hit));
+        }
+        RowKind::Input { id, placeholder } => {
+            let wrap = (paint.wraps.iter())
+                .position(|(other, width, _)| other == id && *width == row.w)
+                .map(|at| paint.wraps.swap_remove(at).2);
+            let focused = paint.typing.as_deref() == Some(&**id);
+            let input = (doc, &**id, placeholder.as_str());
+            draw_input(app, frame, input, (rect, area), wrap, focused);
+            push_hit(app, (rect, area), doc, Arc::clone(id), HitKind::Field);
+        }
+        RowKind::Separator => {
+            let line = Rect::new(x, y.round(), row.w, 1.0).intersect(area);
+            frame.rect(line, app.palette.separator);
+        }
+        RowKind::TabStrip { key, titles, open } => {
+            tabs::draw_strip(app, frame, paint, (key, titles, *open), rect);
+        }
+        RowKind::AccordionHead {
+            key,
+            index,
+            title,
+            open,
+            cursor,
+        } => tabs::draw_head(
+            app,
+            frame,
+            paint,
+            (key, *index, title, *open, *cursor),
+            rect,
+        ),
+    }
+}
+
+/// 记下本帧链接 `target` 的命中范围 `rect`（裁剪到 `area`）。
+fn push_link(app: &mut App, (rect, area): (Rect, Rect), doc: DocumentId, target: &LinkTarget) {
+    let (id, url) = match target {
+        LinkTarget::Click(id) => (Arc::from(id.as_str()), None),
+        LinkTarget::Url(url) => (Arc::from(""), Some(Arc::from(url.as_str()))),
     };
-    if ids.is_empty() {
-        return Vec::new();
-    }
-    let Some(mut inputs) = (app.plugin_page_mut(doc)).map(|page| std::mem::take(&mut page.inputs))
-    else {
-        return Vec::new();
+    let hit = PageHit {
+        doc,
+        id,
+        url,
+        kind: HitKind::Link,
+        tip: None,
     };
-    let mut wraps = Vec::with_capacity(ids.len());
-    for (node, id) in ids {
-        let Some(input) = inputs.iter_mut().find(|input| input.id == id) else {
-            continue;
-        };
-        let focused = typing == Some(id.as_str());
-        wraps.push((
-            node,
-            wrap_area_field(app, frame, room, &mut input.field, focused),
-        ));
+    app.hits.plugin_page.push((rect.intersect(area), hit));
+}
+
+/// 色调 `tone` 所用的颜色。
+fn tone_color(app: &App, tone: Tone) -> Color {
+    let p = &app.palette;
+    match tone {
+        Tone::Info => p.accent,
+        Tone::Success => p.git_added,
+        Tone::Warning => p.warning,
+        Tone::Error => p.error,
     }
-    if let Some(page) = app.plugin_page_mut(doc) {
-        page.inputs = inputs;
-    }
-    wraps
 }
 
 /// 绘制页面 `doc` 上标识为 `id` 的输入框：外框、文字、选区、输入法组字和光标，没有文字时显示

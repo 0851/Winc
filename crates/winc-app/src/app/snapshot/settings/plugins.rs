@@ -5,6 +5,7 @@ mod code;
 mod code_asks;
 mod code_diffs;
 mod code_host;
+mod code_nodes;
 mod commands;
 mod community;
 mod confirm;

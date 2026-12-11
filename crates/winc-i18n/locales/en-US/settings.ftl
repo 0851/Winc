@@ -965,6 +965,8 @@ plugin-log-code-dropped =
         [one] 1 node of the page "{ $page }" was dropped because it is invalid or over the limit
        *[other] { $count } nodes of the page "{ $page }" were dropped because they are invalid or over the limit
     }
+plugin-log-code-update-missing = Ignored winc/update: page "{ $page }" has no open node "{ $id }"
+plugin-log-code-too-large = { $method } accepts messages of up to 1 MiB ({ $length } bytes)
 settings-plugin-runs = Background Commands
 settings-plugin-run-running = Running in the background
 settings-plugin-run-terminal-off = Running in the background because the terminal module isn’t enabled

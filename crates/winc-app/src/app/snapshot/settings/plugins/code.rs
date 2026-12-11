@@ -3,7 +3,7 @@
 use super::*;
 use crate::app::plugins::PluginTarget;
 use crate::app::plugins::code::CodeSource;
-use crate::app::plugins::pages::{LinkTarget, PageEvent, PageNode, PageState};
+use crate::app::plugins::pages::{LinkTarget, NodeKind, PageEvent, PageState};
 
 fn node(kind: &str, fields: &[(&str, Json)]) -> Json {
     let mut map = vec![("type", Json::String(kind.into()))];
@@ -57,29 +57,33 @@ fn render_messages_fill_only_the_senders_page_and_obey_the_caps() {
             &[("id", text(&edge_id)), ("primary", Json::Bool(true))],
         ),
     ];
-    nodes.push(node("text", &[("text", text(&"字".repeat(3000)))]));
-    nodes.extend((0..299).map(|_| node("text", &[("text", text("x"))])));
+    nodes.push(node("text", &[("text", text(&"字".repeat(100_100)))]));
+    nodes.extend((0..4200).map(|_| node("text", &[("text", text("x"))])));
     app.code_message("acme.a", &render("main", nodes));
 
     let state = |app: &App, doc| app.plugin_page(doc).unwrap().state.clone();
     let PageState::Ready(content) = state(&app, mine) else {
         panic!("the page must receive the content");
     };
-    assert_eq!(content.len(), 256);
+    let content = &content.roots;
+    assert_eq!(content.len(), 4096);
     assert_eq!(
-        content[0],
-        PageNode::Button {
+        content[0].kind,
+        NodeKind::Button {
             id: edge_id.clone(),
             text: edge_id,
-            primary: true
+            primary: true,
+            disabled: false,
+            tooltip: None,
         }
     );
-    assert!(matches!(&content[1], PageNode::Text(text) if text.chars().count() == 2000));
+    assert!(matches!(&content[1].kind, NodeKind::Text(text) if text.chars().count() == 100_000));
     assert!(
         content[2..]
             .iter()
-            .all(|node| matches!(node, PageNode::Text(text) if text == "x"))
+            .all(|node| matches!(&node.kind, NodeKind::Text(text) if text == "x"))
     );
+    let content = state(&app, mine);
     assert_eq!(state(&app, other), PageState::Starting);
     assert_eq!(state(&app, second), PageState::Starting);
 
@@ -92,7 +96,7 @@ fn render_messages_fill_only_the_senders_page_and_obey_the_caps() {
     ] {
         app.code_message("acme.a", &body);
     }
-    assert_eq!(state(&app, mine), PageState::Ready(content));
+    assert_eq!(state(&app, mine), content);
     assert_eq!(state(&app, other), PageState::Starting);
     delete_for_test(&dir).unwrap();
 }
@@ -252,35 +256,37 @@ fn rich_nodes_are_validated_and_the_page_text_is_budgeted() {
         panic!("the page must receive the content");
     };
     let url = |url: &str| LinkTarget::Url(url.into());
-    let linked = |text: &str, target| PageNode::Link {
+    let linked = |text: &str, target| NodeKind::Link {
         text: text.into(),
         target,
     };
+    let content: Vec<&NodeKind> = content.roots.iter().map(|node| &node.kind).collect();
     assert_eq!(content.len(), 8);
-    assert_eq!(content[0], linked("web", url("HTTPS://example.com/a")));
-    assert_eq!(content[1], linked("mail", url("mailto:a@b.c")));
-    assert_eq!(content[2], linked("act", LinkTarget::Click("act".into())));
+    assert_eq!(*content[0], linked("web", url("HTTPS://example.com/a")));
+    assert_eq!(*content[1], linked("mail", url("mailto:a@b.c")));
+    assert_eq!(*content[2], linked("act", LinkTarget::Click("act".into())));
     assert_eq!(
-        content[3],
-        PageNode::Progress {
+        *content[3],
+        NodeKind::Progress {
             permille: 1000,
-            text: "Indexing".into()
+            text: "Indexing".into(),
+            tone: None,
         }
     );
     assert!(matches!(
-        &content[4],
-        PageNode::Progress { permille: 400, text } if text.is_empty()
+        content[4],
+        NodeKind::Progress { permille: 400, text, .. } if text.is_empty()
     ));
-    assert!(matches!(&content[5], PageNode::List { items, ordered: true } if items.len() == 100));
-    assert_eq!(content[6], PageNode::Muted("quiet".into()));
-    assert!(matches!(&content[7], PageNode::Code { language, .. } if language == "rust"));
+    assert!(matches!(content[5], NodeKind::List { items, ordered: true } if items.len() == 100));
+    assert_eq!(*content[6], NodeKind::Muted("quiet".into()));
+    assert!(matches!(content[7], NodeKind::Code { language, .. } if language == "rust"));
 
-    let long = node("text", &[("text", text(&"x".repeat(2000)))]);
-    app.code_message("acme.a", &render("main", vec![long; 40]));
+    let long = node("text", &[("text", text(&"x".repeat(100_000)))]);
+    app.code_message("acme.a", &render("main", vec![long; 18]));
     let PageState::Ready(content) = app.plugin_page(doc).unwrap().state.clone() else {
         panic!("the page must receive the content");
     };
-    assert_eq!(content.len(), 32);
+    assert_eq!(content.roots.len(), 10);
 
     let log = app.plugin_command_runs.logs.text("acme.a").unwrap();
     let lines: Vec<_> = log.lines().collect();

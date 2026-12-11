@@ -11,6 +11,7 @@ mod veil;
 pub(crate) mod vscode;
 mod winc;
 
+pub(crate) use custom::ANSI_KEYS;
 pub use kinds::*;
 pub use list::*;
 pub use palettes::*;

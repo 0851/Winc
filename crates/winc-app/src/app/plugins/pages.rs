@@ -2,9 +2,19 @@
 
 use std::borrow::Cow;
 
+use winc_config::Json;
 use winc_editor::DocumentId;
 
 use super::*;
+
+mod shown;
+mod tree;
+
+pub(crate) use shown::PageView;
+pub(crate) use tree::{
+    MAX_CONTROLS, MAX_DEPTH, MAX_INPUTS, MAX_NODES, MAX_PAGE_TEXT, NodeKind, PageNode, PageTree,
+    RichText, Span, SpanColor, SpanStyle, Tone, UpdateError, tabs_key,
+};
 
 /// 网址链接的焦点键前缀。按钮和标识链接的焦点键就是插件给出的标识，标识不会以这个字符开头。
 pub(crate) const URL_KEY: char = '\0';
@@ -12,7 +22,7 @@ pub(crate) const URL_KEY: char = '\0';
 pub(crate) const MAX_FIELD_TEXT: usize = 10_000;
 
 /// 链接被点击时的去向。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum LinkTarget {
     /// 用系统的默认应用打开网址。
     Url(String),
@@ -27,104 +37,10 @@ pub(crate) enum PageAction {
     Click(String),
     /// 打开网址。
     Open(String),
-}
-
-/// 页面中的一个节点，自上而下排列。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PageNode {
-    /// 标题。
-    Heading(String),
-    /// 按宽度换行的段落。
-    Text(String),
-    /// 用次要颜色绘制的段落。
-    Muted(String),
-    /// 等宽的代码块。
-    Code {
-        /// 代码。
-        text: String,
-        /// 语言标识，没有指定时为空串。
-        language: String,
-    },
-    /// 链接。
-    Link {
-        /// 链接文字。
-        text: String,
-        /// 点击时的去向。
-        target: LinkTarget,
-    },
-    /// 无序或有序的列表。
-    List {
-        /// 各项的文字。
-        items: Vec<String>,
-        /// 是否带序号。
-        ordered: bool,
-    },
-    /// 进度条。
-    Progress {
-        /// 进度，千分之几，范围 0 到 1000。
-        permille: u16,
-        /// 条上方的说明，可以为空串。
-        text: String,
-    },
-    /// 按钮。`id` 在点击时发回插件。
-    Button {
-        /// 插件给出的按钮标识。
-        id: String,
-        /// 按钮文字。
-        text: String,
-        /// 是否用强调色绘制。
-        primary: bool,
-    },
-    /// 输入框。文字由 Winc 保管，见 [`PageField`]。
-    Input {
-        /// 插件给出的输入框标识。
-        id: String,
-        /// 插件给出的取值。
-        value: String,
-        /// 没有文字时显示的提示，可以为空串。
-        placeholder: String,
-        /// 是否可以输入多行。
-        multiline: bool,
-    },
-    /// 分隔线。
-    Separator,
-}
-
-impl PageNode {
-    /// 节点的键盘焦点键，不能获得焦点的节点返回 `None`。
-    ///
-    /// 按钮、输入框和标识链接的键是标识本身，网址链接的键是 [`URL_KEY`] 加网址，两者不会相同。
-    pub(crate) fn focus_key(&self) -> Option<Cow<'_, str>> {
-        match self {
-            Self::Button { id, .. }
-            | Self::Input { id, .. }
-            | Self::Link {
-                target: LinkTarget::Click(id),
-                ..
-            } => Some(Cow::Borrowed(id)),
-            Self::Link {
-                target: LinkTarget::Url(url),
-                ..
-            } => Some(Cow::Owned(format!("{URL_KEY}{url}"))),
-            _ => None,
-        }
-    }
-
-    /// 激活节点所做的事，不能获得焦点的节点返回 `None`。
-    pub(crate) fn action(&self) -> Option<PageAction> {
-        match self {
-            Self::Button { id, .. }
-            | Self::Link {
-                target: LinkTarget::Click(id),
-                ..
-            } => Some(PageAction::Click(id.clone())),
-            Self::Link {
-                target: LinkTarget::Url(url),
-                ..
-            } => Some(PageAction::Open(url.clone())),
-            _ => None,
-        }
-    }
+    /// 输入框获得键盘输入。
+    Field,
+    /// 标签组：折叠面板打开或收起当前的子节点，标签组不做什么。
+    Tabs,
 }
 
 /// 页面的状态。
@@ -132,10 +48,18 @@ impl PageNode {
 pub(crate) enum PageState {
     /// 插件进程正在启动，或还没有发来页面内容。
     Starting,
-    /// 插件发来的页面内容。
-    Ready(Vec<PageNode>),
+    /// 插件发来的页面内容，同一页面的各标签共用一份。
+    Ready(Arc<PageTree>),
     /// 插件进程已退出或无法启动，值为说明文字。
     Failed(String),
+}
+
+#[cfg(test)]
+impl PageState {
+    /// 内容为顶层节点 `nodes` 的状态，节点的标识须已去重。
+    pub(crate) fn ready(nodes: Vec<PageNode>) -> Self {
+        Self::Ready(Arc::new(PageTree::new(nodes)))
+    }
 }
 
 /// 窗口中打开的一个插件页面。
@@ -156,11 +80,13 @@ pub(crate) struct PluginPage {
     pub state: PageState,
     /// 内容向上滚动的距离（像素）。
     pub scroll: f32,
-    /// 键盘焦点所在节点的焦点键（见 [`PageNode::focus_key`]），内容中没有这个节点时视为没有
-    /// 焦点。
+    /// 键盘焦点所在节点的焦点键（见 [`PluginPage::focus_stops`]），内容中没有这个节点时视为
+    /// 没有焦点。
     pub focus: Option<String>,
     /// 内容中各输入框的状态，与内容的对应见 [`PluginPage::sync_inputs`]。
     pub inputs: Vec<PageField>,
+    /// 用户在标签组中的选择。
+    pub view: PageView,
 }
 
 /// 页面上一个输入框的状态。
@@ -202,18 +128,22 @@ impl PluginPage {
     ///
     /// 已有的输入框保留用户的文字和撤销记录，内容中的取值只用作初始文字，插件要改写文字时用
     /// [`PluginPage::set_input`]。单行与多行切换时按现有文字重建输入框，换成单行时换行变为
-    /// 空格。页面没有内容时不做什么。
+    /// 空格。未显示的标签页中的输入框同样保留。作废的标签组选择一并去掉（见
+    /// [`PluginPage::sync_view`]）。页面没有内容时不做什么。
     pub(crate) fn sync_inputs(&mut self) {
-        let PageState::Ready(nodes) = &self.state else {
+        self.sync_view();
+        let PageState::Ready(tree) = &self.state else {
             return;
         };
+        let mut nodes = Vec::new();
+        collect_inputs(&tree.roots, &mut nodes);
         let listed = |id: &str| {
             (nodes.iter())
-                .any(|node| matches!(node, PageNode::Input { id: other, .. } if other == id))
+                .any(|node| matches!(node, NodeKind::Input { id: other, .. } if other == id))
         };
         self.inputs.retain(|input| listed(&input.id));
         for node in nodes {
-            let PageNode::Input {
+            let NodeKind::Input {
                 id,
                 value,
                 multiline,
@@ -258,34 +188,36 @@ impl PluginPage {
         self.inputs.iter_mut().find(|input| input.id == focus)
     }
 
-    /// 页面中各可聚焦节点的焦点键，按从上到下的顺序。
-    pub(crate) fn focus_keys(&self) -> impl Iterator<Item = Cow<'_, str>> {
-        let nodes: &[PageNode] = match &self.state {
-            PageState::Ready(nodes) => nodes,
-            _ => &[],
-        };
-        nodes.iter().filter_map(PageNode::focus_key)
+    /// 焦点键为 `key` 的节点激活时所做的事，它不是显示出来的可聚焦节点时返回 `None`。
+    pub(crate) fn action_of(&self, key: &str) -> Option<PageAction> {
+        let stops = self.focus_stops();
+        let (_, action) = stops.into_iter().find(|(other, _)| other == key)?;
+        Some(action)
     }
+}
 
-    /// 键盘焦点所在的节点，内容中没有这个节点时返回 `None`。
-    pub(crate) fn focused_node(&self) -> Option<&PageNode> {
-        self.node_of(self.focus.as_deref()?)
-    }
-
-    /// 焦点键为 `key` 的节点，内容中没有这个节点时返回 `None`。
-    pub(crate) fn node_of(&self, key: &str) -> Option<&PageNode> {
-        let PageState::Ready(nodes) = &self.state else {
-            return None;
-        };
-        nodes
-            .iter()
-            .find(|node| node.focus_key().is_some_and(|k| k == key))
+/// 按文档顺序收集 `nodes` 及其子节点中的输入框，未显示的标签页中的也算。
+fn collect_inputs<'a>(nodes: &'a [PageNode], out: &mut Vec<&'a NodeKind>) {
+    for node in nodes {
+        if matches!(node.kind, NodeKind::Input { .. }) {
+            out.push(&node.kind);
+        }
+        collect_inputs(node.children(), out);
     }
 }
 
 /// 页面标签发给插件的事件。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PageEvent {
+    /// 用户改动了控件 `id` 的属性 `property`，`value` 为改动后的值。
+    Change {
+        /// 控件标识。
+        id: String,
+        /// 改动的属性。
+        property: &'static str,
+        /// 改动后的值。
+        value: Json,
+    },
     /// 点击了标识为该值的按钮。
     Click(String),
     /// 用户改动了输入框 `id` 的文字，`value` 为改动后的文字。
@@ -312,15 +244,54 @@ pub(crate) enum PageEvent {
 #[derive(Debug, Default)]
 pub(crate) struct PluginPages {
     pages: Vec<PluginPage>,
-    /// 是否有输入框的改动尚未发出，见 [`PageField::changed`]。
+    /// 是否有输入框或控件的改动尚未发出，见 [`PageField::changed`] 和
+    /// [`PluginPages::queue_change`]。
     pub pending: bool,
     /// 最近获得键盘输入的页面输入框所在的页面，侧栏页面据此与当前标签中的页面区分。
     pub typing: Option<DocumentId>,
     /// 登记过的侧栏页面（插件，页面），下标即侧栏视图的序号，只增不减。
     views: Vec<(String, String)>,
+    /// 尚未发出的控件改动：（标签，控件标识，属性，值），同一控件的同一属性只留最新的值。
+    changes: Vec<(DocumentId, Arc<str>, &'static str, Json)>,
 }
 
+/// 尚未发出的一项控件改动：（标签，插件，页面，事件）。
+pub(crate) type PendingChange = (DocumentId, String, String, PageEvent);
+
 impl PluginPages {
+    /// 记下标签 `doc` 中控件 `id` 的属性 `property` 改为 `value`，留待合并发送。
+    pub(crate) fn queue_change(
+        &mut self,
+        doc: DocumentId,
+        id: Arc<str>,
+        property: &'static str,
+        value: Json,
+    ) {
+        let found = (self.changes.iter_mut())
+            .find(|change| change.0 == doc && change.1 == id && change.2 == property);
+        match found {
+            Some(change) => change.3 = value,
+            None => self.changes.push((doc, id, property, value)),
+        }
+        self.pending = true;
+    }
+
+    /// 取出尚未发出的控件改动，标签已关闭的改动被丢弃。
+    pub(crate) fn take_value_changes(&mut self) -> Vec<PendingChange> {
+        let changes = std::mem::take(&mut self.changes);
+        (changes.into_iter())
+            .filter_map(|(doc, id, property, value)| {
+                let page = self.get(doc)?;
+                let event = PageEvent::Change {
+                    id: id.to_string(),
+                    property,
+                    value,
+                };
+                Some((doc, page.plugin.clone(), page.page.clone(), event))
+            })
+            .collect()
+    }
+
     /// 取出各页面输入框尚未发出的改动：（标签，插件，页面，输入框标识，文字）。
     pub(crate) fn take_changes(&mut self) -> Vec<(DocumentId, String, String, String, String)> {
         self.pending = false;
@@ -517,6 +488,7 @@ impl App {
                     scroll: 0.0,
                     focus: None,
                     inputs: Vec::new(),
+                    view: PageView::default(),
                 });
                 (doc, true)
             }

@@ -129,6 +129,7 @@ impl App {
                     scroll: 0.0,
                     focus: None,
                     inputs: Vec::new(),
+                    view: Default::default(),
                 });
                 doc
             }

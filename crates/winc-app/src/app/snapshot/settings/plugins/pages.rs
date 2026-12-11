@@ -3,7 +3,8 @@
 use winc_editor::Reading;
 
 use super::*;
-use crate::app::plugins::pages::{LinkTarget, PageNode, PageState};
+use crate::app::plugins::page_input::HitKind;
+use crate::app::plugins::pages::{LinkTarget, NodeKind, PageNode, PageState};
 use crate::app::scroll::ScrollTarget;
 
 /// 像素是否接近颜色 `c`（每个通道相差不超过 2，容许舍入）。
@@ -13,11 +14,14 @@ fn near(px: u32, c: cpui_render::Color) -> bool {
 }
 
 fn button(id: &str, text: &str, primary: bool) -> PageNode {
-    PageNode::Button {
+    NodeKind::Button {
         id: id.into(),
         text: text.into(),
         primary,
+        disabled: false,
+        tooltip: None,
     }
+    .into()
 }
 
 /// 页面在进程启动期间不绘制按钮。收到内容后每个按钮在编辑区内留下带自己标识的命中范围，
@@ -40,13 +44,14 @@ fn a_plugin_page_draws_buttons_and_scrolls_within_its_content() {
     assert!(app.hits.plugin_page.is_empty());
 
     let mut nodes = vec![
-        PageNode::Heading("Hello".into()),
-        PageNode::Text("A paragraph that is long enough to need more than one line. ".repeat(8)),
+        NodeKind::Heading("Hello".into()).into(),
+        NodeKind::Text("A paragraph that is long enough to need more than one line. ".repeat(8))
+            .into(),
         button("go", "Go", true),
-        PageNode::Separator,
+        NodeKind::Separator.into(),
         button("later", "Later", false),
     ];
-    app.plugin_page_mut(doc).unwrap().state = PageState::Ready(nodes.clone());
+    app.plugin_page_mut(doc).unwrap().state = PageState::ready(nodes.clone());
     paint(&mut app);
     let area = app.layout.editor;
     let hits: Vec<_> = app.hits.plugin_page.clone();
@@ -69,8 +74,8 @@ fn a_plugin_page_draws_buttons_and_scrolls_within_its_content() {
     assert_eq!(app.pointer.hover, Hover::PluginPage(1));
 
     // 内容比编辑区高时可以滚动：滚轮上的位置属于页面，滚动不越过两端。
-    nodes.extend((0..60).map(|i| PageNode::Text(format!("line {i}"))));
-    app.plugin_page_mut(doc).unwrap().state = PageState::Ready(nodes);
+    nodes.extend((0..60).map(|i| NodeKind::Text(format!("line {i}")).into()));
+    app.plugin_page_mut(doc).unwrap().state = PageState::ready(nodes);
     paint(&mut app);
     let max = app.preview.pages.max_scroll(doc);
     assert!(max > 100.0);
@@ -106,9 +111,9 @@ fn a_plugin_page_moves_focus_between_buttons_from_the_keyboard() {
     ))));
     let (doc, _) = app.open_plugin_page("acme.page", "main", "Hello").unwrap();
     let mut nodes = vec![button("go", "Go", true)];
-    nodes.extend((0..60).map(|i| PageNode::Text(format!("line {i}"))));
+    nodes.extend((0..60).map(|i| NodeKind::Text(format!("line {i}")).into()));
     nodes.push(button("later", "Later", false));
-    app.plugin_page_mut(doc).unwrap().state = PageState::Ready(nodes);
+    app.plugin_page_mut(doc).unwrap().state = PageState::ready(nodes);
     app.focus = Focus::Editor;
     paint(&mut app);
 
@@ -171,9 +176,12 @@ fn a_link_with_an_id_takes_focus_and_clicks_like_a_button() {
         || true,
     ))));
     let (doc, _) = app.open_plugin_page("acme.page", "main", "Hello").unwrap();
-    let link = |text: &str, target| PageNode::Link {
-        text: text.into(),
-        target,
+    let link = |text: &str, target| -> PageNode {
+        NodeKind::Link {
+            text: text.into(),
+            target,
+        }
+        .into()
     };
     let site = "https://example.com";
     let nodes = vec![
@@ -182,21 +190,25 @@ fn a_link_with_an_id_takes_focus_and_clicks_like_a_button() {
         link("Open", LinkTarget::Url(site.into())),
         link("Act", LinkTarget::Click(site.into())),
         button("c", "C", false),
-        PageNode::Muted("Secondary text.".into()),
-        PageNode::Code {
+        NodeKind::Muted("Secondary text.".into()).into(),
+        NodeKind::Code {
             text: "fn main() {\n    println!(\"hi\");\n}".into(),
             language: "rust".into(),
-        },
-        PageNode::List {
+        }
+        .into(),
+        NodeKind::List {
             items: vec!["First".into(), "Second item ".repeat(20)],
             ordered: true,
-        },
-        PageNode::Progress {
+        }
+        .into(),
+        NodeKind::Progress {
             permille: 400,
             text: "Indexing".into(),
-        },
+            tone: None,
+        }
+        .into(),
     ];
-    app.plugin_page_mut(doc).unwrap().state = PageState::Ready(nodes);
+    app.plugin_page_mut(doc).unwrap().state = PageState::ready(nodes);
     app.focus = Focus::Editor;
     shoot_if_asked(&mut app, "plugin-page-nodes");
 
@@ -206,7 +218,7 @@ fn a_link_with_an_id_takes_focus_and_clicks_like_a_button() {
     assert!(hits[1].0.x > hits[0].0.right());
     assert!(hits[4].0.y > hits[3].0.y);
     assert_eq!(hits[2].1.url.as_deref(), Some(site));
-    assert!(hits[3].1.link && hits[3].1.url.is_none() && &*hits[3].1.id == site);
+    assert!(hits[3].1.kind == HitKind::Link && hits[3].1.url.is_none() && &*hits[3].1.id == site);
 
     let tab = |app: &mut App| {
         let key = Key::Named(NamedKey::Tab);

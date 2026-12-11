@@ -136,15 +136,19 @@ impl App {
         }
     }
 
-    /// 发出各页面输入框尚未发出的改动，每个输入框一条 `winc/input`，带最新的文字。没有尚未
-    /// 发出的改动时立即返回。
+    /// 发出各页面尚未发出的改动：每个输入框一条 `winc/input`，带最新的文字，每个控件的每个
+    /// 属性一条 `winc/change`，带最新的值。没有尚未发出的改动时立即返回。
     pub(in crate::app) fn flush_page_inputs(&mut self) {
         let Some(plugins) = (self.plugins.as_mut()).filter(|plugins| plugins.pages.pending) else {
             return;
         };
+        let values = plugins.pages.take_value_changes();
         let changes = plugins.pages.take_changes();
         for (doc, plugin, page, id, value) in changes {
             self.page_tab_event(&plugin, &page, Some(doc), PageEvent::Input { id, value });
+        }
+        for (doc, plugin, page, event) in values {
+            self.page_tab_event(&plugin, &page, Some(doc), event);
         }
     }
 

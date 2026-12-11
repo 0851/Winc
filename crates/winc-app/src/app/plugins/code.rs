@@ -12,6 +12,7 @@ mod events;
 mod host;
 mod marks;
 mod messages;
+mod nodes;
 mod place;
 mod process;
 mod spec;
@@ -25,7 +26,7 @@ use std::time::{Duration, Instant};
 use winc_config::Json;
 use winc_lsp::Peer;
 
-use super::pages::{PageEvent, PageNode, PageState};
+use super::pages::{PageEvent, PageNode, PageState, PageTree};
 use super::*;
 
 pub(crate) use asks::PluginPick;
@@ -302,6 +303,18 @@ impl App {
             Json::object(fields)
         };
         match event {
+            PageEvent::Change {
+                id,
+                property,
+                value,
+            } => {
+                self.code_interacted(plugin);
+                let mut params = with_tab(&[("page", page), ("id", &id), ("property", property)]);
+                if let Json::Object(fields) = &mut params {
+                    fields.insert("value".to_owned(), value);
+                }
+                self.code_send(plugin, "winc/change", params);
+            }
             PageEvent::Click(id) => {
                 self.code_interacted(plugin);
                 let params = with_tab(&[("page", page), ("id", &id)]);

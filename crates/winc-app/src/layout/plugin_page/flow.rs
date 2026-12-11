@@ -1,0 +1,536 @@
+//! 节点树的排版：一列中的节点自上而下排列，相邻的按钮排在同一排。横排的容器给按钮和链接
+//! 自然宽度，其余子节点平分剩下的宽度，放不下时换行。标签组只排打开的子节点。
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
+use std::sync::Arc;
+
+use cpui_render::Font;
+
+use super::code::{code_line, code_runs};
+use super::rich::lay_rich;
+use super::*;
+use crate::app::plugins::pages::{NodeKind, PageNode, URL_KEY, tabs_key};
+use crate::theme::{DIALOG_BUTTON_PAD, DIALOG_BUTTON_W, DIALOG_FIELD_H};
+
+/// 同一排相邻两个按钮之间的间距（逻辑像素）。
+const BUTTON_GAP: f32 = 8.0;
+/// 进度条与上方说明之间的间距（逻辑像素）。
+const PROGRESS_GAP: f32 = 6.0;
+/// 横排容器中平分宽度的子节点最窄的宽度（逻辑像素）。
+const MIN_FILL: f32 = 160.0;
+/// 横排容器中子节点之间默认的间距（逻辑像素）。
+const ROW_GAP: f32 = 8.0;
+/// 标签条与打开的标签页之间的间距（逻辑像素）。
+const TAB_GAP: f32 = 12.0;
+/// 标签条上标题文字两侧的留白（逻辑像素）。
+pub(crate) const TAB_PAD: f32 = 12.0;
+/// 折叠面板中标题之间、标题与打开的内容之间的间距（逻辑像素）。
+const HEAD_GAP: f32 = 4.0;
+
+/// 节点在一列中与相邻节点的间距类别。
+pub(super) fn gap_kind(node: &PageNode) -> Gap {
+    match node.kind {
+        NodeKind::Button { .. } => Gap::Button,
+        NodeKind::Heading(_) => Gap::Heading,
+        _ => Gap::Other,
+    }
+}
+
+/// 一列中相邻两个节点之间的间距（逻辑像素）。
+pub(super) fn between(prev: Gap, next: Gap) -> f32 {
+    match (prev, next) {
+        (Gap::Button, Gap::Button) => 8.0,
+        (_, Gap::Heading) => 20.0,
+        (Gap::Heading, _) => 8.0,
+        _ => 12.0,
+    }
+}
+
+/// 把顶层节点分成块：相邻的一串按钮是一块，其余每个节点一块。
+pub(super) fn block_ranges(roots: &[PageNode]) -> Vec<Range<usize>> {
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    for (at, node) in roots.iter().enumerate() {
+        let button = gap_kind(node) == Gap::Button;
+        match ranges.last_mut() {
+            Some(last) if button && gap_kind(&roots[last.end - 1]) == Gap::Button => {
+                last.end = at + 1;
+            }
+            _ => ranges.push(at..at + 1),
+        }
+    }
+    ranges
+}
+
+/// 顶层节点 `roots[range]` 组成的块的缓存键：各节点的散列，以及其中显示出来的标签组的焦点键、
+/// 打开的子节点和最近打开过的子节点。含多行输入框的块高度随输入而变，不缓存，返回 `None`。
+pub(super) fn block_key(roots: &[PageNode], range: Range<usize>, view: &PageView) -> Option<u64> {
+    let mut hasher = DefaultHasher::new();
+    let mut path = Vec::new();
+    for at in range {
+        roots[at].hash.hash(&mut hasher);
+        path.push(at as u16);
+        let cacheable = key_walk(&roots[at], &mut path, view, &mut hasher);
+        path.pop();
+        if !cacheable {
+            return None;
+        }
+    }
+    Some(hasher.finish())
+}
+
+/// 把位置 `path` 上的节点 `node` 中显示出来的标签组的状态计入 `hasher`，遇到多行输入框时
+/// 返回假。
+fn key_walk(
+    node: &PageNode,
+    path: &mut Vec<u16>,
+    view: &PageView,
+    hasher: &mut DefaultHasher,
+) -> bool {
+    match &node.kind {
+        NodeKind::Input {
+            multiline: true, ..
+        } => false,
+        NodeKind::Tabs {
+            accordion,
+            selected,
+            children,
+            ..
+        } => {
+            let key = tabs_key(node.id.as_ref(), path);
+            let open = view.open_child(&key, *accordion, *selected, children.len());
+            key.hash(hasher);
+            open.hash(hasher);
+            view.last_open(&key).hash(hasher);
+            let Some(at) = open else {
+                return true;
+            };
+            path.push(at as u16);
+            let cacheable = key_walk(&children[at], path, view, hasher);
+            path.pop();
+            cacheable
+        }
+        NodeKind::Box { children, .. } => children.iter().enumerate().all(|(at, child)| {
+            path.push(at as u16);
+            let cacheable = key_walk(child, path, view, hasher);
+            path.pop();
+            cacheable
+        }),
+        _ => true,
+    }
+}
+
+/// 排版时的状态。
+pub(super) struct Flow<'a> {
+    /// 量取文字和输入框。
+    pub(super) m: &'a mut dyn PageMeasure,
+    /// 页面的显示状态。
+    pub(super) view: &'a PageView,
+    /// 正文字号。
+    pub(super) size: f32,
+    /// 正文列的宽度。
+    pub(super) width: f32,
+    /// 已排的多行输入框。
+    pub(super) fields: Vec<FieldSlot>,
+}
+
+impl Flow<'_> {
+    /// 排出顶层节点 `roots[range]` 组成的块。
+    pub(super) fn block(&mut self, roots: &[PageNode], range: Range<usize>) -> Laid {
+        let mut rows = Vec::new();
+        let mut path = Vec::new();
+        let h = self.column(
+            roots,
+            range,
+            &mut path,
+            (0.0, 0.0, self.width),
+            None,
+            &mut rows,
+        );
+        Laid { rows, h }
+    }
+
+    /// 返回文字为 `text` 的按钮在宽度 `width` 中的宽度。
+    fn button_width(&mut self, text: &str, width: f32) -> f32 {
+        let w =
+            (self.m.text(Font::ui(self.size), text) + 2.0 * DIALOG_BUTTON_PAD).max(DIALOG_BUTTON_W);
+        w.min(width).ceil()
+    }
+
+    /// 把 `nodes[range]` 竖排在左边为 `x`、宽 `width` 的一列中，从 `y` 起，返回总高度。`path`
+    /// 为 `nodes` 所在的位置。`gap` 给出时节点之间都用这个间距，否则按种类而定。
+    fn column(
+        &mut self,
+        nodes: &[PageNode],
+        range: Range<usize>,
+        path: &mut Vec<u16>,
+        (x, y, width): (f32, f32, f32),
+        gap: Option<f32>,
+        rows: &mut Vec<PageRow>,
+    ) -> f32 {
+        let mut bottom = y;
+        let mut prev: Option<Gap> = None;
+        // 上一个节点是按钮时它的右边和上沿，下一个按钮放得下时接在它右边。
+        let mut line: Option<(f32, f32)> = None;
+        for at in range {
+            let node = &nodes[at];
+            path.push(at as u16);
+            if let (NodeKind::Button { text, .. }, Some((right, top))) = (&node.kind, line) {
+                let w = self.button_width(text, width);
+                if right + BUTTON_GAP + w <= x + width {
+                    let left = right + BUTTON_GAP;
+                    self.node(node, path, (left, top, w), rows);
+                    line = Some((left + w, top));
+                    path.pop();
+                    continue;
+                }
+            }
+            let kind = gap_kind(node);
+            let top = match prev {
+                Some(prev) => bottom + gap.unwrap_or_else(|| between(prev, kind)),
+                None => bottom,
+            };
+            let h = self.node(node, path, (x, top, width), rows);
+            line = match (kind, rows.last()) {
+                (Gap::Button, Some(row)) => Some((row.x + row.w, top)),
+                _ => None,
+            };
+            bottom = top + h;
+            prev = Some(kind);
+            path.pop();
+        }
+        bottom - y
+    }
+
+    /// 把 `nodes` 横排在左边为 `x`、宽 `width` 的范围中，从 `y` 起，节点之间相距 `gap`，返回
+    /// 总高度。放不下时换行，每一排的高度为其中最高的节点。
+    fn row(
+        &mut self,
+        nodes: &[PageNode],
+        path: &mut Vec<u16>,
+        (x, y, width): (f32, f32, f32),
+        gap: f32,
+        rows: &mut Vec<PageRow>,
+    ) -> f32 {
+        let least = MIN_FILL.min(width);
+        let fixed: Vec<Option<f32>> = nodes
+            .iter()
+            .map(|node| match &node.kind {
+                NodeKind::Button { text, .. } => Some(self.button_width(text, width)),
+                NodeKind::Link { text, .. } => Some(
+                    self.m
+                        .text(Font::ui(self.size), text)
+                        .ceil()
+                        .clamp(1.0, width),
+                ),
+                _ => None,
+            })
+            .collect();
+        let mut lines: Vec<Range<usize>> = Vec::new();
+        let (mut start, mut used) = (0, 0.0);
+        for (at, w) in fixed.iter().enumerate() {
+            let need = w.unwrap_or(least);
+            if at > start && used + gap + need > width {
+                lines.push(start..at);
+                (start, used) = (at, need);
+            } else {
+                used += if at > start { gap + need } else { need };
+            }
+        }
+        if start < nodes.len() {
+            lines.push(start..nodes.len());
+        }
+        let mut top = y;
+        for (n, line) in lines.into_iter().enumerate() {
+            if n > 0 {
+                top += gap;
+            }
+            let widths = &fixed[line.clone()];
+            let taken: f32 = widths.iter().flatten().sum();
+            let fills = widths.iter().filter(|w| w.is_none()).count();
+            let gaps = gap * (line.len() - 1) as f32;
+            let fill = match fills {
+                0 => 0.0,
+                fills => ((width - taken - gaps) / fills as f32).floor().max(least),
+            };
+            let (mut left, mut tallest) = (x, 0.0f32);
+            for at in line {
+                let w = fixed[at].unwrap_or(fill).min(x + width - left).max(1.0);
+                path.push(at as u16);
+                let h = self.node(&nodes[at], path, (left, top, w), rows);
+                path.pop();
+                tallest = tallest.max(h);
+                left += w + gap;
+            }
+            top += tallest;
+        }
+        top - y
+    }
+
+    /// 把位置 `path` 上的节点 `node` 排在左边为 `x`、宽 `width` 的范围中，从 `y` 起，返回高度。
+    fn node(
+        &mut self,
+        node: &PageNode,
+        path: &mut Vec<u16>,
+        (x, y, width): (f32, f32, f32),
+        rows: &mut Vec<PageRow>,
+    ) -> f32 {
+        let size = self.size;
+        let body = Font::ui(size);
+        let heading = Font::ui(heading_size(size)).bold();
+        let text_h = text_line(size);
+        let (kind, h, w) = match &node.kind {
+            NodeKind::Heading(text) => {
+                let lines = wrap_lines(text, width, heading, self.m);
+                let h = lines.len() as f32 * heading_line(size);
+                (RowKind::Heading(lines), h, width)
+            }
+            NodeKind::Text(text) => {
+                let lines = wrap_lines(text, width, body, self.m);
+                let h = lines.len() as f32 * text_h;
+                (RowKind::Text(lines), h, width)
+            }
+            NodeKind::Muted(text) => {
+                let lines = wrap_lines(text, width, body, self.m);
+                let h = lines.len() as f32 * text_h;
+                (RowKind::Muted(lines), h, width)
+            }
+            NodeKind::Rich(rich) => {
+                let lines = lay_rich(rich, width, size, &mut |font, text| self.m.text(font, text));
+                let h = lines.height(size);
+                (RowKind::Rich(lines), h, width)
+            }
+            NodeKind::Code { text, language } => {
+                let pad = size;
+                let room = (width - 2.0 * pad).max(size);
+                let runs = code_runs(text, language, room, size, |font, text| {
+                    self.m.text(font, text)
+                });
+                let h = 2.0 * pad + runs.len() as f32 * code_line(size);
+                (RowKind::Code(runs), h, width)
+            }
+            NodeKind::Link { text, target } => {
+                let mut lines = wrap_lines(text, width, body, self.m);
+                if lines.is_empty() {
+                    lines.push(String::new());
+                }
+                let h = lines.len() as f32 * text_h;
+                let widest =
+                    (lines.iter()).fold(0.0f32, |most, line| most.max(self.m.text(body, line)));
+                let key: Arc<str> = match target {
+                    LinkTarget::Url(url) => Arc::from(format!("{URL_KEY}{url}")),
+                    LinkTarget::Click(id) => Arc::from(id.as_str()),
+                };
+                let kind = RowKind::Link {
+                    lines,
+                    key,
+                    target: target.clone(),
+                };
+                (kind, h, widest.ceil().min(width))
+            }
+            NodeKind::List { items, ordered } => self.list(items, *ordered, width),
+            NodeKind::Progress {
+                permille,
+                text,
+                tone,
+            } => {
+                let caption = match text.is_empty() {
+                    true => Vec::new(),
+                    false => wrap_lines(text, width, body, self.m),
+                };
+                let above = match caption.is_empty() {
+                    true => 0.0,
+                    false => caption.len() as f32 * text_h + PROGRESS_GAP,
+                };
+                let kind = RowKind::Progress {
+                    permille: *permille,
+                    caption,
+                    tone: *tone,
+                };
+                (kind, above + PROGRESS_H, width)
+            }
+            NodeKind::Button {
+                id,
+                text,
+                primary,
+                disabled,
+                tooltip,
+            } => {
+                let w = self.button_width(text, width);
+                let kind = RowKind::Button {
+                    id: Arc::from(id.as_str()),
+                    text: text.clone(),
+                    primary: *primary,
+                    disabled: *disabled,
+                    tip: tooltip.as_deref().map(Arc::from),
+                };
+                (kind, BUTTON_H, w)
+            }
+            NodeKind::Input {
+                id,
+                placeholder,
+                multiline,
+                ..
+            } => {
+                let h = match multiline {
+                    true => {
+                        let h = self.m.field(id, width);
+                        self.fields.push(FieldSlot {
+                            id: Arc::from(id.as_str()),
+                            width,
+                            h,
+                        });
+                        h
+                    }
+                    false => DIALOG_FIELD_H,
+                };
+                let kind = RowKind::Input {
+                    id: Arc::from(id.as_str()),
+                    placeholder: placeholder.clone(),
+                };
+                (kind, h, width)
+            }
+            NodeKind::Separator => (RowKind::Separator, 1.0, width),
+            NodeKind::Box { row, gap, children } => {
+                let gap = gap.map(f32::from);
+                return match row {
+                    true => self.row(children, path, (x, y, width), gap.unwrap_or(ROW_GAP), rows),
+                    false => {
+                        let range = 0..children.len();
+                        self.column(children, range, path, (x, y, width), gap, rows)
+                    }
+                };
+            }
+            NodeKind::Tabs { .. } => return self.tabs(node, path, (x, y, width), rows),
+        };
+        rows.push(PageRow { x, y, h, w, kind });
+        h
+    }
+
+    /// 排出列表，返回行的内容、高度和宽度。
+    fn list(&mut self, items: &[String], ordered: bool, width: f32) -> (RowKind, f32, f32) {
+        let body = Font::ui(self.size);
+        let markers: Vec<String> = (0..items.len())
+            .map(|i| match ordered {
+                true => format!("{}.", i + 1),
+                false => "•".to_owned(),
+            })
+            .collect();
+        let widest =
+            (markers.iter()).fold(0.0f32, |most, marker| most.max(self.m.text(body, marker)));
+        let indent = (widest + LIST_MARKER_GAP).ceil().min(width / 2.0);
+        let items: Vec<ListItem> = (items.iter().zip(markers))
+            .map(|(item, marker)| {
+                let mut lines = wrap_lines(item, width - indent, body, self.m);
+                if lines.is_empty() {
+                    lines.push(String::new());
+                }
+                ListItem { marker, lines }
+            })
+            .collect();
+        let lines: usize = items.iter().map(|item| item.lines.len()).sum();
+        let gaps = items.len().saturating_sub(1) as f32 * LIST_GAP;
+        let h = lines as f32 * text_line(self.size) + gaps;
+        (RowKind::List { items, indent }, h, width)
+    }
+
+    /// 排出位置 `path` 上的标签组 `node`：标签条或折叠面板的各标题，以及打开的子节点。
+    fn tabs(
+        &mut self,
+        node: &PageNode,
+        path: &mut Vec<u16>,
+        (x, y, width): (f32, f32, f32),
+        rows: &mut Vec<PageRow>,
+    ) -> f32 {
+        let NodeKind::Tabs {
+            accordion,
+            titles,
+            selected,
+            children,
+        } = &node.kind
+        else {
+            return 0.0;
+        };
+        let count = children.len();
+        if count == 0 {
+            return 0.0;
+        }
+        let key: Arc<str> = Arc::from(&*tabs_key(node.id.as_ref(), path));
+        let open = self.view.open_child(&key, *accordion, *selected, count);
+        let title = |at: usize| match titles.get(at).filter(|title| !title.trim().is_empty()) {
+            Some(title) => title.clone(),
+            None => (at + 1).to_string(),
+        };
+        let mut top = y;
+        if *accordion {
+            let cursor = open
+                .unwrap_or_else(|| self.view.last_open(&key))
+                .min(count - 1);
+            for (at, child) in children.iter().enumerate() {
+                if at > 0 {
+                    top += HEAD_GAP;
+                }
+                let kind = RowKind::AccordionHead {
+                    key: Arc::clone(&key),
+                    index: at as u16,
+                    title: title(at),
+                    open: open == Some(at),
+                    cursor: cursor == at,
+                };
+                rows.push(PageRow {
+                    x,
+                    y: top,
+                    h: TAB_H,
+                    w: width,
+                    kind,
+                });
+                top += TAB_H;
+                if open == Some(at) {
+                    top += HEAD_GAP;
+                    path.push(at as u16);
+                    top += self.node(child, path, (x, top, width), rows);
+                    path.pop();
+                }
+            }
+            return top - y;
+        }
+        let font = Font::ui(self.size);
+        let (mut left, mut line) = (0.0, 0.0);
+        let mut list = Vec::with_capacity(count);
+        for at in 0..count {
+            let text = title(at);
+            let w = (self.m.text(font, &text) + 2.0 * TAB_PAD).ceil().min(width);
+            if left > 0.0 && left + w > width {
+                (left, line) = (0.0, line + TAB_H);
+            }
+            list.push(TabTitle {
+                text,
+                x: left,
+                y: line,
+                w,
+            });
+            left += w;
+        }
+        let kind = RowKind::TabStrip {
+            key,
+            titles: list,
+            open: open.map(|at| at as u16),
+        };
+        let h = line + TAB_H;
+        rows.push(PageRow {
+            x,
+            y,
+            h,
+            w: width,
+            kind,
+        });
+        top += h;
+        if let Some(at) = open {
+            top += TAB_GAP;
+            path.push(at as u16);
+            top += self.node(&children[at], path, (x, top, width), rows);
+            path.pop();
+        }
+        top - y
+    }
+}

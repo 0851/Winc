@@ -1,5 +1,7 @@
 //! 代码插件消息的编码与解码：校验插件发来的内容并按上限截取。
 
+use std::sync::Arc;
+
 use winc_config::Json;
 use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 
@@ -7,20 +9,23 @@ use super::asks::{self, Ask};
 use super::diffs;
 use super::host::{self, HostRequest};
 use super::marks;
+use super::nodes::{MAX_ID, Reader};
 use super::place::{FileRef, read_file_ref};
 use super::status::{self, StatusUpdate};
 use crate::app::lsp::{LineToken, token_kind};
-use crate::app::plugins::pages::{LinkTarget, MAX_FIELD_TEXT, PageNode, URL_KEY};
+use crate::app::plugins::pages::{
+    MAX_DEPTH, MAX_FIELD_TEXT, MAX_NODES, PageNode, PageTree, URL_KEY,
+};
 use winc_i18n::t;
 use winc_syntax::Token;
 
-/// 接收的单条消息正文的字节数上限（1 MiB）。
-pub(super) const MAX_MESSAGE: u64 = 1 << 20;
-/// 一个页面最多保留的节点数。
-pub(super) const MAX_NODES: usize = 256;
-/// 一个页面最多保留的输入框数，更多的输入框和标识重复的输入框被略去。
-const MAX_INPUTS: usize = 16;
-/// 标题、段落和按钮文字最多保留的字符数。
+/// 接收的单条消息正文的字节数上限（4 MiB），只有 [`LARGE_METHODS`] 可以用到。
+pub(super) const MAX_MESSAGE: u64 = 4 << 20;
+/// [`LARGE_METHODS`] 以外的消息正文的字节数上限（1 MiB）。
+const MAX_OTHER: usize = 1 << 20;
+/// 正文可以超过 [`MAX_OTHER`] 的方法。
+const LARGE_METHODS: &[&str] = &["winc/render", "winc/update"];
+/// 标题、按钮文字和列表项最多保留的字符数。
 pub(super) const MAX_TEXT: usize = 2000;
 /// 按钮标识最多的字符数，更长的按钮被忽略。
 pub(super) const MAX_BUTTON_ID: usize = 64;
@@ -28,14 +33,6 @@ pub(super) const MAX_BUTTON_ID: usize = 64;
 pub(super) const MAX_NOTICE: usize = 500;
 /// 网页和邮件地址最多的字符数，更长的地址不被接受。
 const MAX_URL: usize = 2048;
-/// 代码块的语言标识最多保留的字符数。
-const MAX_LANGUAGE: usize = 32;
-/// 列表最多的项数，更长的列表被忽略。
-const MAX_LIST_ITEMS: usize = 100;
-/// 一个页面中全部节点的文字（含列表项）合计最多保留的字符数，放不下的节点被忽略。
-const MAX_PAGE_TEXT: usize = 64_000;
-/// 一条 `winc/render` 中最多检查的节点数，无效节点也计入。
-const MAX_SCANNED: usize = 4 * MAX_NODES;
 /// 记入输出记录的方法名最多保留的字符数。
 const MAX_METHOD: usize = 100;
 /// 请求的方法不存在时返回的错误码。
@@ -53,7 +50,7 @@ const MAX_COLORS: usize = 100_000;
 /// `winc/setColors` 中最多的种类数。
 const MAX_COLOR_KINDS: usize = 64;
 
-/// 页面节点的类型，与 [`node`] 接受的类型一致，在 `winc/initialize` 中告知插件。
+/// 页面节点的类型，与 [`Reader`] 接受的类型一致，在 `winc/initialize` 中告知插件。
 pub(super) const NODE_TYPES: &[&str] = &[
     "heading",
     "text",
@@ -64,6 +61,8 @@ pub(super) const NODE_TYPES: &[&str] = &[
     "list",
     "progress",
     "input",
+    "box",
+    "tabs",
 ];
 
 /// 处理一条插件发来的通知的函数。
@@ -72,6 +71,7 @@ type Handler = fn(&Json) -> Result<Inbound, Reason>;
 /// 插件发给 Winc 的通知：方法名与解析函数，在 `winc/initialize` 中告知插件。
 const NOTIFICATIONS: &[(&str, Handler)] = &[
     ("winc/render", render),
+    ("winc/update", update),
     ("winc/notify", notify),
     ("winc/setTitle", set_title),
     ("winc/openUrl", open_url),
@@ -98,7 +98,7 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/showDiff", diffs::show_diff),
 ];
 
-/// 返回 `winc/initialize` 中的 `capabilities`：接受的节点类型、通知和请求。
+/// 返回 `winc/initialize` 中的 `capabilities`：接受的节点类型、通知、请求和各项上限。
 pub(super) fn capabilities() -> Json {
     let names = |names: Vec<&str>| {
         Json::Array(
@@ -108,7 +108,15 @@ pub(super) fn capabilities() -> Json {
                 .collect(),
         )
     };
+    let number = |n: usize| Json::Number(n as f64);
+    let limits = Json::object([
+        ("message", number(MAX_MESSAGE as usize)),
+        ("messageOther", number(MAX_OTHER)),
+        ("nodes", number(MAX_NODES)),
+        ("depth", number(MAX_DEPTH)),
+    ]);
     Json::object([
+        ("limits", limits),
         ("nodes", names(NODE_TYPES.to_vec())),
         (
             "notifications",
@@ -141,6 +149,8 @@ pub(super) enum Reason {
     },
     /// 帧被跳过，值为声明的正文字节数。
     Skipped(u64),
+    /// 方法 `method` 的正文超过 [`MAX_OTHER`]，值为正文字节数。
+    TooLarge { method: String, length: usize },
     /// `winc/openUrl` 的地址协议不是 `http`、`https` 或 `mailto`。
     UrlScheme,
     /// 方法 `method` 只在用户操作插件之后的短时间内有效，而此时没有这样的操作。
@@ -174,6 +184,13 @@ impl Reason {
                 )
             }
             Self::Skipped(length) => t!("plugin-log-code-skipped", length = *length),
+            Self::TooLarge { method, length } => {
+                t!(
+                    "plugin-log-code-too-large",
+                    method = method.as_str(),
+                    length = *length
+                )
+            }
             Self::UrlScheme => t!("plugin-log-code-url-scheme").to_owned(),
             Self::NoInteraction(method) => {
                 t!("plugin-log-code-no-interaction", method = *method)
@@ -195,9 +212,22 @@ pub(super) enum Inbound {
         page: String,
         /// 只设置这个编号的标签，`None` 时设置页面的每个标签。
         tab: Option<u64>,
-        /// 通过校验并按上限截取的节点。
-        nodes: Vec<PageNode>,
-        /// 因无效或超出上限而没有保留的节点数。
+        /// 通过校验并按上限截取的内容。
+        tree: Arc<PageTree>,
+        /// 因无效或超出上限而没有保留的节点数，嵌套的节点也计入。
+        dropped: usize,
+    },
+    /// 把页面 `page` 上标识为 `id` 的节点换成 `node`，`node` 为 `None` 时去掉它。
+    Update {
+        /// 插件内的页面标识。
+        page: String,
+        /// 只改这个编号的标签，`None` 时改页面的每个标签。
+        tab: Option<u64>,
+        /// 要替换的节点的标识。
+        id: String,
+        /// 通过校验并按上限截取的新节点。
+        node: Option<PageNode>,
+        /// 新节点中因无效或超出上限而没有保留的节点数。
         dropped: usize,
     },
     /// 要显示的通知。
@@ -310,10 +340,17 @@ pub(super) fn decode(body: String) -> Parsed {
     }
 }
 
-/// 解析消息正文 `body`，无效时返回原因。
+/// 解析消息正文 `body`，无效时返回原因。[`LARGE_METHODS`] 以外的方法正文超过 [`MAX_OTHER`]
+/// 时无效。
 fn parse_message(body: &str) -> Result<Inbound, Reason> {
     let message = Json::parse(body).ok_or(Reason::NotJson)?;
     let method = (message.get("method").and_then(Json::as_str)).ok_or(Reason::NoMethod)?;
+    if body.len() > MAX_OTHER && !LARGE_METHODS.contains(&method) {
+        return Err(Reason::TooLarge {
+            method: clip(method, MAX_METHOD),
+            length: body.len(),
+        });
+    }
     match message.get("id") {
         None | Some(Json::Null) => {}
         Some(id @ (Json::Number(_) | Json::String(_))) => {
@@ -341,7 +378,7 @@ fn parse_message(body: &str) -> Result<Inbound, Reason> {
 }
 
 /// 返回 `text` 的前 `max` 个字符。
-fn clip(text: &str, max: usize) -> String {
+pub(super) fn clip(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((end, _)) => text[..end].to_owned(),
         None => text.to_owned(),
@@ -357,12 +394,38 @@ fn render(params: &Json) -> Result<Inbound, Reason> {
     let page = (params.get("page").and_then(Json::as_str)).ok_or_else(|| bad("page"))?;
     let tab = read_tab(params).ok_or_else(|| bad("tab"))?;
     let items = (params.get("nodes").and_then(Json::as_array)).ok_or_else(|| bad("nodes"))?;
-    let nodes = read_nodes(items);
+    let mut reader = Reader::new();
+    let nodes = reader.list(items, 0);
     Ok(Inbound::Render {
         page: page.to_owned(),
         tab,
-        dropped: items.len() - nodes.len(),
-        nodes,
+        tree: Arc::new(PageTree::new(nodes)),
+        dropped: reader.dropped,
+    })
+}
+
+/// 读取 `winc/update` 的参数。`node` 为 `null` 时去掉节点，节点本身无效时参数有误。
+fn update(params: &Json) -> Result<Inbound, Reason> {
+    let bad = |field| Reason::BadParams {
+        method: "winc/update",
+        field,
+    };
+    let page = (params.get("page").and_then(Json::as_str)).ok_or_else(|| bad("page"))?;
+    let tab = read_tab(params).ok_or_else(|| bad("tab"))?;
+    let id = (params.get("id").and_then(Json::as_str))
+        .filter(|id| !id.is_empty() && id.chars().nth(MAX_ID).is_none())
+        .ok_or_else(|| bad("id"))?;
+    let mut reader = Reader::new();
+    let node = match params.get("node").ok_or_else(|| bad("node"))? {
+        Json::Null => None,
+        item => Some(reader.node(item, 0).ok_or_else(|| bad("node"))?),
+    };
+    Ok(Inbound::Update {
+        page: page.to_owned(),
+        tab,
+        id: id.to_owned(),
+        node,
+        dropped: reader.dropped,
     })
 }
 
@@ -371,52 +434,6 @@ fn read_tab(params: &Json) -> Option<Option<u64>> {
     match params.get("tab") {
         None | Some(Json::Null) => Some(None),
         value => integer(value, 0.0, MAX_INTEGER).map(Some),
-    }
-}
-
-/// 读取 `items` 中的节点：无效的节点、超出 [`MAX_INPUTS`] 或标识重复的输入框和放不进页面
-/// 文字总量上限的节点被略去，保留的节点数不超过 [`MAX_NODES`]。
-fn read_nodes(items: &[Json]) -> Vec<PageNode> {
-    let mut left = MAX_PAGE_TEXT;
-    let mut fits = |node: &PageNode| match left.checked_sub(text_len(node)) {
-        Some(rest) => {
-            left = rest;
-            true
-        }
-        None => false,
-    };
-    let mut inputs: Vec<String> = Vec::new();
-    let mut input_fits = |node: &PageNode| {
-        let PageNode::Input { id, .. } = node else {
-            return true;
-        };
-        if inputs.len() >= MAX_INPUTS || inputs.contains(id) {
-            return false;
-        }
-        inputs.push(id.clone());
-        true
-    };
-    (items.iter().take(MAX_SCANNED))
-        .filter_map(node)
-        .filter(|node| input_fits(node))
-        .filter(|node| fits(node))
-        .take(MAX_NODES)
-        .collect()
-}
-
-/// 节点中文字的字符数，列表项逐项计入。
-fn text_len(node: &PageNode) -> usize {
-    let count = |text: &String| text.chars().count();
-    match node {
-        PageNode::Heading(text) | PageNode::Text(text) | PageNode::Muted(text) => count(text),
-        PageNode::Code { text, .. }
-        | PageNode::Link { text, .. }
-        | PageNode::Progress { text, .. }
-        | PageNode::Button { text, .. } => count(text),
-        PageNode::List { items, .. } => items.iter().map(count).sum(),
-        // 取值另有 [`MAX_FIELD_TEXT`] 的上限，输入框数也有上限，只计入提示。
-        PageNode::Input { placeholder, .. } => count(placeholder),
-        PageNode::Separator => 0,
     }
 }
 
@@ -450,101 +467,10 @@ pub(super) fn valid_id(id: &str) -> bool {
 
 /// `url` 是否为可以打开的网页或邮件地址：`http`、`https` 或 `mailto`，不超过 [`MAX_URL`]
 /// 个字符，不含控制字符。
-fn openable(url: &str) -> bool {
+pub(super) fn openable(url: &str) -> bool {
     crate::system::openable_url(url)
         && url.chars().nth(MAX_URL).is_none()
         && !url.chars().any(char::is_control)
-}
-
-/// 读取链接的去向：有 `url` 时只接受网页和邮件地址，否则读取 `id`。
-fn link_target(item: &Json) -> Option<LinkTarget> {
-    if let Some(url) = item.get("url") {
-        let url = url.as_str()?;
-        return openable(url).then(|| LinkTarget::Url(url.to_owned()));
-    }
-    let id = item.get("id")?.as_str()?;
-    valid_id(id).then(|| LinkTarget::Click(id.to_owned()))
-}
-
-/// 读取一个节点，类型未知或缺少必需的字段时为 `None`。
-fn node(item: &Json) -> Option<PageNode> {
-    let kind = item.get("type")?.as_str()?;
-    let text = || item.get("text")?.as_str().map(|text| clip(text, MAX_TEXT));
-    match kind {
-        "heading" => Some(PageNode::Heading(text()?)),
-        "text" if item.get("muted").and_then(Json::as_bool) == Some(true) => {
-            Some(PageNode::Muted(text()?))
-        }
-        "text" => Some(PageNode::Text(text()?)),
-        "separator" => Some(PageNode::Separator),
-        "code" => Some(PageNode::Code {
-            text: text()?,
-            language: (item.get("language").and_then(Json::as_str))
-                .map_or_else(String::new, |language| clip(language, MAX_LANGUAGE)),
-        }),
-        "link" => {
-            let target = link_target(item)?;
-            let label = match &target {
-                LinkTarget::Url(label) | LinkTarget::Click(label) => label,
-            };
-            Some(PageNode::Link {
-                text: text().unwrap_or_else(|| clip(label, MAX_TEXT)),
-                target,
-            })
-        }
-        "list" => {
-            let items = item.get("items")?.as_array()?;
-            if items.is_empty() || items.len() > MAX_LIST_ITEMS {
-                return None;
-            }
-            let items = (items.iter())
-                .map(|item| item.as_str().map(|text| clip(text, MAX_TEXT)))
-                .collect::<Option<Vec<_>>>()?;
-            Some(PageNode::List {
-                items,
-                ordered: item.get("ordered").and_then(Json::as_bool) == Some(true),
-            })
-        }
-        "progress" => {
-            let value = item.get("value")?.as_number()?;
-            if value.is_nan() {
-                return None;
-            }
-            Some(PageNode::Progress {
-                permille: (value.clamp(0.0, 1.0) * 1000.0).round() as u16,
-                text: text().unwrap_or_default(),
-            })
-        }
-        "button" => {
-            let id = item.get("id")?.as_str()?;
-            if !valid_id(id) {
-                return None;
-            }
-            Some(PageNode::Button {
-                id: id.to_owned(),
-                text: text().unwrap_or_else(|| id.to_owned()),
-                primary: item.get("primary").and_then(Json::as_bool) == Some(true),
-            })
-        }
-        "input" => {
-            let id = item.get("id")?.as_str()?;
-            if !valid_id(id) {
-                return None;
-            }
-            let multiline = item.get("multiline").and_then(Json::as_bool) == Some(true);
-            let field = |key, max, multiline| {
-                (item.get(key).and_then(Json::as_str))
-                    .map_or_else(String::new, |text| plain(text, max, multiline))
-            };
-            Some(PageNode::Input {
-                id: id.to_owned(),
-                value: field("value", MAX_FIELD_TEXT, multiline),
-                placeholder: field("placeholder", MAX_TEXT, false),
-                multiline,
-            })
-        }
-        _ => None,
-    }
 }
 
 /// 读取 `winc/notify` 的参数。

@@ -8,7 +8,7 @@ use super::messages::{self, Inbound, Parsed, Reason, Request};
 use super::place::{self, FileRef};
 use super::{targets, *};
 use crate::app::plugins::logs::stamped;
-use crate::app::plugins::pages::PluginPage;
+use crate::app::plugins::pages::{PluginPage, UpdateError};
 
 /// 协议版本。
 const PROTOCOL: f64 = 1.0;
@@ -370,18 +370,21 @@ impl App {
             Inbound::Render {
                 page,
                 tab,
-                nodes,
+                tree,
                 dropped,
             } => {
-                if dropped > 0 {
-                    let text = t!(
-                        "plugin-log-code-dropped",
-                        count = dropped,
-                        page = page.as_str()
-                    );
-                    self.code_log(plugin, &text);
-                }
-                self.code_render(plugin, (&page, tab), nodes);
+                self.code_log_dropped(plugin, &page, dropped);
+                self.code_render(plugin, (&page, tab), tree);
+            }
+            Inbound::Update {
+                page,
+                tab,
+                id,
+                node,
+                dropped,
+            } => {
+                self.code_log_dropped(plugin, &page, dropped);
+                self.code_update(plugin, (&page, tab), &id, node);
             }
             Inbound::Notify { message, error } => self.code_notify(plugin, &message, error),
             Inbound::SetTitle { page, tab, title } => {
@@ -559,14 +562,17 @@ impl App {
         self.request_redraw();
     }
 
-    /// 把 `nodes` 设为插件 `plugin` 的页面 `page` 在编号为 `tab` 的标签（为 `None` 时每个标签）
-    /// 中的内容，只有变化的页面显示在某个窗格中时才重绘。
-    fn code_render(
-        &mut self,
-        plugin: &str,
-        (page, tab): (&str, Option<u64>),
-        nodes: Vec<PageNode>,
-    ) {
+    /// 在插件 `plugin` 的输出记录中写下页面 `page` 有 `dropped` 个节点被丢弃，没有时不写。
+    fn code_log_dropped(&mut self, plugin: &str, page: &str, dropped: usize) {
+        if dropped > 0 {
+            let text = t!("plugin-log-code-dropped", count = dropped, page = page);
+            self.code_log(plugin, &text);
+        }
+    }
+
+    /// 把 `tree` 设为插件 `plugin` 的页面 `page` 在编号为 `tab` 的标签（为 `None` 时每个标签）
+    /// 中的内容，散列相同的内容不替换。只有变化的页面显示在某个窗格中时才重绘。
+    fn code_render(&mut self, plugin: &str, (page, tab): (&str, Option<u64>), tree: Arc<PageTree>) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
@@ -576,13 +582,84 @@ impl App {
             .of_plugin_mut(plugin)
             .filter(|open| open.page == page && tab.is_none_or(|tab| open.doc.0 == tab))
         {
-            if matches!(&open.state, PageState::Ready(old) if *old == nodes) {
+            if matches!(&open.state, PageState::Ready(old) if old.hash == tree.hash) {
                 continue;
             }
-            open.state = PageState::Ready(nodes.clone());
+            open.state = PageState::Ready(Arc::clone(&tree));
             open.sync_inputs();
             changed.push(open.doc);
         }
+        self.code_pages_changed(&changed);
+    }
+
+    /// 把插件 `plugin` 的页面 `page` 在编号为 `tab` 的标签（为 `None` 时每个标签）中标识为 `id`
+    /// 的节点换成 `node`（为 `None` 时去掉）。
+    ///
+    /// 共用同一份内容的标签只改一次。没有这个标识或替换后超出上限时写入输出记录。
+    fn code_update(
+        &mut self,
+        plugin: &str,
+        (page, tab): (&str, Option<u64>),
+        id: &str,
+        node: Option<PageNode>,
+    ) {
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        // 先取出各标签的内容，同一份内容只剩一个引用时原地修改，不必复制。
+        let mut taken: Vec<(DocumentId, Arc<PageTree>)> = Vec::new();
+        for open in plugins
+            .pages
+            .of_plugin_mut(plugin)
+            .filter(|open| open.page == page && tab.is_none_or(|tab| open.doc.0 == tab))
+        {
+            if matches!(&open.state, PageState::Ready(tree) if tree.contains(id)) {
+                let PageState::Ready(tree) =
+                    std::mem::replace(&mut open.state, PageState::Starting)
+                else {
+                    continue;
+                };
+                taken.push((open.doc, tree));
+            }
+        }
+        let mut groups: Vec<(Arc<PageTree>, Vec<DocumentId>)> = Vec::new();
+        for (doc, tree) in taken {
+            match groups
+                .iter_mut()
+                .find(|(other, _)| Arc::ptr_eq(other, &tree))
+            {
+                Some((_, docs)) => docs.push(doc),
+                None => groups.push((tree, vec![doc])),
+            }
+        }
+        let found = !groups.is_empty();
+        let (mut changed, mut refused) = (Vec::new(), 0);
+        for (mut tree, docs) in groups {
+            let result = Arc::make_mut(&mut tree).update(id, node.clone());
+            if let Err(UpdateError::TooLarge(count)) = result {
+                refused = count;
+            }
+            for doc in docs {
+                let Some(open) = plugins.pages.get_mut(doc) else {
+                    continue;
+                };
+                open.state = PageState::Ready(Arc::clone(&tree));
+                if result.is_ok() {
+                    open.sync_inputs();
+                    changed.push(doc);
+                }
+            }
+        }
+        if !found {
+            let text = t!("plugin-log-code-update-missing", id = id, page = page);
+            self.code_log(plugin, &text);
+        }
+        self.code_log_dropped(plugin, page, refused);
+        self.code_pages_changed(&changed);
+    }
+
+    /// 内容变化的页面 `changed` 中有显示在窗格或侧栏中的时重绘。
+    fn code_pages_changed(&mut self, changed: &[DocumentId]) {
         if changed.is_empty() {
             return;
         }

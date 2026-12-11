@@ -55,7 +55,7 @@ const SYNTAX_KEYS: [&str; 10] = [
     "interpolation",
 ];
 /// `colors.ansi` 的键，顺序同 `Tokens::ansi`。
-pub(super) const ANSI_KEYS: [&str; 16] = [
+pub(crate) const ANSI_KEYS: [&str; 16] = [
     "black",
     "red",
     "green",

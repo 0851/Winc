@@ -1280,8 +1280,8 @@ impl App {
         let inline_blame = matches!(hover, Hover::InlineBlame(_));
         let dismissed = dismissed || inline_blame;
         self.overlays.tooltip.blame_anchor = inline_blame.then_some(self.mouse());
-        self.overlays.tooltip.since =
-            ((hover.has_tooltip() || recent_row) && !dismissed).then(Instant::now);
+        let tipped = hover.has_tooltip() || recent_row || self.page_tip().is_some();
+        self.overlays.tooltip.since = (tipped && !dismissed).then(Instant::now);
         self.overlays.tooltip.pointer_x = self.mouse().0;
         self.overlays.tooltip.shown = false;
         self.request_redraw();

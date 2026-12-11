@@ -1,29 +1,46 @@
-//! 插件页面的交互：按钮、链接和输入框的点击、滚轮滚动和重新启动，标签中和侧栏中的页面相同。
+//! 插件页面的交互：按钮、链接、输入框和标签组的点击、滚轮滚动和重新启动，标签中和侧栏中的
+//! 页面相同。
 
 mod field;
+mod tabs;
 
 use std::sync::Arc;
 
 use winc_editor::{DocumentId, Reading};
 use winit::keyboard::{Key, NamedKey};
 
-use super::pages::{PageAction, PageEvent, PageNode, PageState};
+use super::pages::{PageAction, PageEvent, PageState};
 use super::*;
 use crate::layout::page_column;
 
-/// 页面上一个按钮、链接或输入框在本帧的命中信息。
+/// 页面上命中范围的种类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HitKind {
+    /// 按钮，点击时把标识发回插件。
+    Button,
+    /// 不可点击的按钮，只显示悬停提示。
+    Inert,
+    /// 链接，显示手形光标。
+    Link,
+    /// 输入框，显示文本光标，按下即放置光标。
+    Field,
+    /// 标签组中第几个子节点的标题。
+    Tab(u16),
+}
+
+/// 页面上一个按钮、链接、输入框或标题在本帧的命中信息。
 #[derive(Debug, Clone)]
 pub(crate) struct PageHit {
     /// 所在页面的文档标识。
     pub doc: DocumentId,
-    /// 点击时发回插件的标识或输入框的标识，点击网址链接时为空串。
+    /// 点击时发回插件的标识、输入框的标识或标签组的焦点键，点击网址链接时为空串。
     pub id: Arc<str>,
     /// 点击时打开的网址，只有网址链接有。
     pub url: Option<Arc<str>>,
-    /// 命中的是否为链接，链接上显示手形光标。
-    pub link: bool,
-    /// 命中的是否为输入框，输入框上显示文本光标，按下即放置光标。
-    pub field: bool,
+    /// 命中范围的种类。
+    pub kind: HitKind,
+    /// 悬停时的提示。
+    pub tip: Option<Arc<str>>,
 }
 
 /// 文档 `doc` 是否为插件页面标签。
@@ -51,7 +68,16 @@ impl App {
         let Hover::PluginPage(at) = self.pointer.hover else {
             return false;
         };
-        (self.hits.plugin_page.get(at)).is_some_and(|(_, hit)| hit.link)
+        (self.hits.plugin_page.get(at)).is_some_and(|(_, hit)| hit.kind == HitKind::Link)
+    }
+
+    /// 指针停在插件页面上带提示的按钮上时返回按钮的范围和提示。
+    pub(crate) fn page_tip(&self) -> Option<(Rect, String)> {
+        let Hover::PluginPage(at) = self.pointer.hover else {
+            return None;
+        };
+        let (rect, hit) = self.hits.plugin_page.get(at)?;
+        Some((*rect, hit.tip.as_deref()?.to_owned()))
     }
 
     /// 指针是否停在插件页面的输入框上。
@@ -64,12 +90,12 @@ impl App {
 
     /// 本帧第 `index` 个页面命中范围是否为输入框。
     pub(in crate::app) fn page_hit_is_field(&self, index: usize) -> bool {
-        (self.hits.plugin_page.get(index)).is_some_and(|(_, hit)| hit.field)
+        (self.hits.plugin_page.get(index)).is_some_and(|(_, hit)| hit.kind == HitKind::Field)
     }
 
-    /// 点击了本帧第 `index` 个页面按钮、链接或输入框：按钮标识和标识链接交给页面所属的插件，
-    /// 网址链接用系统的默认应用打开，输入框获得焦点并按点击处放置光标。点击按钮和链接时键盘
-    /// 焦点离开输入框。
+    /// 点击了本帧第 `index` 个页面按钮、链接、输入框或标题：按钮标识和标识链接交给页面所属的
+    /// 插件，网址链接用系统的默认应用打开，输入框获得焦点并按点击处放置光标，标题切换标签组。
+    /// 点击按钮、链接和标题时键盘焦点离开输入框，不可点击的按钮不做什么。
     ///
     /// 所在的页面已不显示（上一帧之后切换了标签或侧栏视图）时忽略。进程已退出的侧栏页面上
     /// 只有重新启动按钮，点击时重新启动进程。
@@ -77,11 +103,10 @@ impl App {
         let Some((_, hit)) = self.hits.plugin_page.get(index) else {
             return;
         };
-        let doc = hit.doc;
-        let field = hit.field.then(|| hit.id.to_string());
+        let (doc, kind, id) = (hit.doc, hit.kind, hit.id.to_string());
         let action = match &hit.url {
             Some(url) => PageAction::Open(url.to_string()),
-            None => PageAction::Click(hit.id.to_string()),
+            None => PageAction::Click(id.clone()),
         };
         if !self.page_visible(doc) {
             return;
@@ -92,18 +117,25 @@ impl App {
         ) {
             return self.restart_sidebar_page(doc);
         }
-        if let Some(id) = field {
-            self.focus_page_field(doc, id);
-            let (x, y) = self.pointer.mouse;
-            self.click_field(x, y);
-            return;
+        match kind {
+            HitKind::Field => {
+                self.focus_page_field(doc, id);
+                let (x, y) = self.pointer.mouse;
+                self.click_field(x, y);
+                return;
+            }
+            HitKind::Inert => return,
+            HitKind::Button | HitKind::Link | HitKind::Tab(_) => {}
         }
         self.leave_page_field(doc);
         self.set_focus(self.page_home_focus(doc));
-        self.run_page_action(doc, action);
+        match kind {
+            HitKind::Tab(at) => self.click_page_tab(doc, &id, at),
+            _ => self.run_page_action(doc, action),
+        }
     }
 
-    /// 执行页面 `doc` 上节点的动作 `action`。
+    /// 执行页面 `doc` 上节点的动作 `action`，输入框和标签组的动作另行处理。
     fn run_page_action(&mut self, doc: DocumentId, action: PageAction) {
         match action {
             PageAction::Click(id) => self.send_page_click(doc, id),
@@ -115,6 +147,7 @@ impl App {
                     );
                 }
             }
+            PageAction::Field | PageAction::Tabs => {}
         }
     }
 
@@ -134,8 +167,8 @@ impl App {
     /// 或 `⌘` 的按键和其余按键都不做任何事，也不再交给编辑区。
     ///
     /// 上下键滚动两行，翻页键和空格滚动编辑区高度的九成，`Home` 和 `End` 到两端。`Tab` 和
-    /// `⇧Tab` 在按钮、链接和输入框之间按文档顺序循环移动焦点，回车和空格激活焦点所在的节点，
-    /// `Esc` 去掉焦点。
+    /// `⇧Tab` 在按钮、链接、输入框和标签组之间按文档顺序循环移动焦点，回车和空格激活焦点所在的
+    /// 节点，左右键在焦点所在的标签组中切换子节点，`Esc` 去掉焦点。
     pub(in crate::app) fn page_key(&mut self, key: &Key) -> bool {
         let Some(doc) = (self.editor.active())
             .filter(|doc| is_page(doc))
@@ -166,6 +199,8 @@ impl App {
             Key::Named(NamedKey::Home) => self.scroll_page_by(doc, f32::MAX),
             Key::Named(NamedKey::End) => self.scroll_page_by(doc, f32::MIN),
             Key::Named(NamedKey::Tab) => self.move_page_focus(doc, back),
+            Key::Named(NamedKey::ArrowLeft) => self.step_focused_page_tab(doc, true),
+            Key::Named(NamedKey::ArrowRight) => self.step_focused_page_tab(doc, false),
             Key::Named(NamedKey::Enter) => {
                 self.click_focused_page_button(doc);
             }
@@ -190,27 +225,27 @@ impl App {
         let Some(page) = self.plugin_page(doc) else {
             return;
         };
-        let keys: Vec<_> = page.focus_keys().collect();
-        let count = keys.len();
+        let stops = page.focus_stops();
+        let count = stops.len();
         if count == 0 {
             return;
         }
         let current =
-            (page.focus.as_deref()).and_then(|focus| keys.iter().position(|k| k == focus));
+            (page.focus.as_deref()).and_then(|focus| stops.iter().position(|(k, _)| k == focus));
         let next = match current {
             Some(at) if back => (at + count - 1) % count,
             Some(at) => (at + 1) % count,
             None if back => count - 1,
             None => 0,
         };
-        let key = keys[next].to_string();
+        let key = stops[next].0.clone();
         let area = self.page_area(doc);
         let (view_h, pad) = (area.h, page_column(area).2);
         let max = self.preview.pages.max_scroll(doc);
         let scroll = page.scroll;
         let shown = (self.preview.pages).scroll_to_show(doc, &key, (view_h, pad), scroll);
-        let input = |node: Option<&PageNode>| matches!(node, Some(PageNode::Input { .. }));
-        let (leaves, lands) = (input(page.focused_node()), input(page.node_of(&key)));
+        let field = |at: Option<usize>| at.is_some_and(|at| stops[at].1 == PageAction::Field);
+        let (leaves, lands) = (field(current), stops[next].1 == PageAction::Field);
         if leaves {
             self.leave_page_field(doc);
         }
@@ -223,12 +258,15 @@ impl App {
         }
     }
 
-    /// 激活页面 `doc` 中键盘焦点所在的按钮或链接，返回它的焦点键（按钮和标识链接即发回插件的
-    /// 标识），没有焦点时返回 `None`。
+    /// 激活页面 `doc` 中键盘焦点所在的按钮、链接或折叠面板，返回它的焦点键（按钮和标识链接即
+    /// 发回插件的标识），没有焦点时返回 `None`。焦点在标签组上时不做什么，同样返回焦点键。
     pub(in crate::app) fn click_focused_page_button(&mut self, doc: DocumentId) -> Option<String> {
-        let node = self.plugin_page(doc)?.focused_node()?;
-        let (key, action) = (node.focus_key()?.into_owned(), node.action()?);
-        self.run_page_action(doc, action);
+        let page = self.plugin_page(doc)?;
+        let key = page.focus.clone()?;
+        match page.action_of(&key)? {
+            PageAction::Tabs => self.toggle_page_tab(doc, &key),
+            action => self.run_page_action(doc, action),
+        }
         Some(key)
     }
 
