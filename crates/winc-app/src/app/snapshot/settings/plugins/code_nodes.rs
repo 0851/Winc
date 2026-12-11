@@ -9,6 +9,119 @@ fn text(value: &str) -> Json {
     Json::String(value.into())
 }
 
+fn slider_page(name: &str) -> (App, std::path::PathBuf, cpui_render::Rect) {
+    let dir = sample_folder(name);
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.open_plugin_page("acme.a", "main", "A").unwrap();
+    app.code_fake_start("acme.a", "python3 main.py");
+    render_slider(&mut app, 2.0);
+    paint(&mut app);
+    let track = app
+        .hits
+        .plugin_page
+        .iter()
+        .find_map(|(_, hit)| match hit.kind {
+            HitKind::Slider(track) => Some(track),
+            _ => None,
+        })
+        .unwrap();
+    app.code_fake_sent("acme.a");
+    (app, dir, track)
+}
+
+fn render_slider(app: &mut App, lo: f64) {
+    let slider = node(
+        "slider",
+        &[
+            ("id", text("x")),
+            ("min", Json::Number(0.0)),
+            ("max", Json::Number(10.0)),
+            ("step", Json::Number(0.25)),
+            (
+                "value",
+                Json::Array(vec![Json::Number(lo), Json::Number(7.0)]),
+            ),
+        ],
+    );
+    let params = Json::object([("page", text("main")), ("nodes", Json::Array(vec![slider]))]);
+    app.code_message("acme.a", &notify("winc/render", params));
+}
+
+/// 同一帧内多次拖动只发最后的取值，松开时再发一次。滑钮吸附到刻度且不越界或交叉。
+#[test]
+fn page_slider_snaps_clamps_and_flushes_the_final_range() {
+    use winit::event::MouseButton;
+    let (mut app, dir, track) = slider_page("settings-plugin-page-slider");
+    let move_to =
+        |app: &mut App, n: f32| app.on_mouse_move(track.x + n * track.w / 10.0, track.y + 2.0);
+    let flush = |app: &mut App, lo, hi| {
+        app.flush_page_inputs();
+        let changes: Vec<_> = app
+            .code_fake_sent("acme.a")
+            .iter()
+            .filter_map(|body| Json::parse(body))
+            .filter(|m| m.get("method") == Some(&text("winc/change")))
+            .collect();
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        let params = changes[0].get("params").unwrap();
+        assert_eq!(params.get("id"), Some(&text("x")));
+        assert_eq!(params.get("property"), Some(&text("value")));
+        assert_eq!(
+            params.get("value"),
+            Some(&Json::Array(vec![Json::Number(lo), Json::Number(hi)]))
+        );
+    };
+    move_to(&mut app, 2.0);
+    app.on_mouse_down(MouseButton::Left);
+    move_to(&mut app, 3.3);
+    move_to(&mut app, 4.63);
+    flush(&mut app, 4.75, 7.0);
+    move_to(&mut app, -1.0);
+    flush(&mut app, 0.0, 7.0);
+    move_to(&mut app, 9.0);
+    flush(&mut app, 7.0, 7.0);
+    app.on_mouse_up(MouseButton::Left);
+    flush(&mut app, 7.0, 7.0);
+    move_to(&mut app, 8.0);
+    app.on_mouse_down(MouseButton::Left);
+    move_to(&mut app, 12.0);
+    flush(&mut app, 7.0, 10.0);
+    move_to(&mut app, 1.0);
+    app.on_mouse_up(MouseButton::Left);
+    flush(&mut app, 7.0, 7.0);
+    delete_for_test(&dir).unwrap();
+}
+
+/// 拖动期间忽略渲染的取值，松开后即使内容散列不变也以渲染的取值为准。
+#[test]
+fn page_render_replaces_a_local_patch_except_during_slider_drag() {
+    use crate::app::plugins::pages::controls::Widget;
+    use winit::event::MouseButton;
+    let (mut app, dir, track) = slider_page("settings-plugin-page-render");
+    let doc = app.editor.active().unwrap().id;
+    let lo = |app: &App| match app.plugin_page(doc).unwrap().widget("x") {
+        Some(Widget::Slider { value, .. }) => value.lo.get(),
+        _ => panic!("missing slider"),
+    };
+    app.on_mouse_move(track.x + track.w * 0.4, track.y + 2.0);
+    app.on_mouse_down(MouseButton::Left);
+    assert_eq!(lo(&app), 4.0);
+    render_slider(&mut app, 1.0);
+    paint(&mut app);
+    assert_eq!(lo(&app), 4.0);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(lo(&app), 4.0);
+    render_slider(&mut app, 1.0);
+    assert_eq!(lo(&app), 1.0);
+    delete_for_test(&dir).unwrap();
+}
+
 fn node(kind: &str, fields: &[(&str, Json)]) -> Json {
     let mut map = vec![("type", text(kind))];
     map.extend(fields.iter().map(|(key, value)| (*key, value.clone())));

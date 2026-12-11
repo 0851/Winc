@@ -8,6 +8,7 @@ use super::*;
 pub(super) fn command_label(command: MenuCommand) -> &'static str {
     match command {
         MenuCommand::PluginContribution(_)
+        | MenuCommand::PageOption(_)
         | MenuCommand::PluginButton(_)
         | MenuCommand::OpenWith(_) => "",
         MenuCommand::CustomizeSnippet(false) => t!("menu-customize-snippet"),

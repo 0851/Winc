@@ -7,10 +7,13 @@ use winc_editor::DocumentId;
 
 use super::*;
 
+pub(crate) mod controls;
 mod media;
 mod shown;
 mod tree;
 mod typeset;
+
+use controls::{Controls, InputKind};
 
 pub(crate) use media::{
     Anim, Blob, DEFAULT_FRAME_MS, Hotspot, MAX_BOX, MAX_FRAMES, MAX_HOTSPOTS, MAX_IMAGE,
@@ -53,6 +56,8 @@ pub(crate) enum PageAction {
     Field,
     /// 标签组：折叠面板打开或收起当前的子节点，标签组不做什么。
     Tabs,
+    /// 由控件处理按键。
+    Control,
     /// 动画：开始或暂停播放。
     Anim,
 }
@@ -101,6 +106,8 @@ pub(crate) struct PluginPage {
     pub inputs: Vec<PageField>,
     /// 用户在标签组中的选择。
     pub view: PageView,
+    /// 本标签的控件状态。
+    pub controls: Controls,
 }
 
 /// 页面上一个输入框的状态。
@@ -112,24 +119,33 @@ pub(crate) struct PageField {
     pub field: TextField,
     /// 文字在上次发出 `winc/input` 之后是否被用户改过。
     pub changed: bool,
+    /// 文字类型。
+    pub kind: InputKind,
+    /// 禁用时保留文字和撤销记录。
+    pub disabled: bool,
 }
 
 impl PageField {
     /// 创建文字为 `value` 的输入框，`multiline` 为真时可以输入多行。
-    fn new(id: &str, value: &str, multiline: bool) -> Self {
+    fn new(id: &str, value: &str, multiline: bool, kind: InputKind, disabled: bool) -> Self {
         Self {
             id: id.to_owned(),
-            field: new_field(value, multiline),
+            field: new_field(value, multiline, kind),
+            kind,
+            disabled,
             changed: false,
         }
     }
 }
 
 /// 返回文字为 `text`、光标在末尾的输入框，`multiline` 为真时可以输入多行。
-fn new_field(text: &str, multiline: bool) -> TextField {
-    let mut field = match multiline {
-        true => TextField::multiline(),
-        false => TextField::default(),
+fn new_field(text: &str, multiline: bool, kind: InputKind) -> TextField {
+    let mut field = match kind {
+        InputKind::Text if multiline => TextField::multiline(),
+        InputKind::Text => TextField::default(),
+        InputKind::Password => TextField::masked(),
+        InputKind::Int => TextField::with_filter(|c| c.is_ascii_digit() || matches!(c, '-' | '+')),
+        InputKind::Float => TextField::with_filter(|c| c.is_ascii_digit() || "-+.eE".contains(c)),
     };
     field.set_text(text);
     field.set_caret(text.len(), false);
@@ -161,21 +177,31 @@ impl PluginPage {
                 id,
                 value,
                 multiline,
+                kind,
+                caption,
                 ..
             } = node
             else {
                 continue;
             };
             let Some(input) = self.inputs.iter_mut().find(|input| input.id == *id) else {
-                self.inputs.push(PageField::new(id, value, *multiline));
+                self.inputs.push(PageField::new(
+                    id,
+                    value,
+                    *multiline,
+                    *kind,
+                    caption.disabled,
+                ));
                 continue;
             };
-            if input.field.is_multiline() != *multiline {
+            input.disabled = caption.disabled;
+            if input.field.is_multiline() != *multiline || input.kind != *kind {
                 let text = match multiline {
                     true => input.field.text().to_owned(),
                     false => input.field.text().replace('\n', " "),
                 };
-                input.field = new_field(&text, *multiline);
+                input.kind = *kind;
+                input.field = new_field(&text, *multiline, *kind);
             }
         }
     }
@@ -199,7 +225,9 @@ impl PluginPage {
     /// 键盘焦点所在的输入框，焦点不在输入框上时返回 `None`。
     pub(crate) fn focused_input(&mut self) -> Option<&mut PageField> {
         let focus = self.focus.as_deref()?;
-        self.inputs.iter_mut().find(|input| input.id == focus)
+        self.inputs
+            .iter_mut()
+            .find(|input| input.id == focus && !input.disabled)
     }
 
     /// 焦点键为 `key` 的节点激活时所做的事，它不是显示出来的可聚焦节点时返回 `None`。
@@ -505,6 +533,7 @@ impl App {
                     focus: None,
                     inputs: Vec::new(),
                     view: PageView::default(),
+                    controls: Controls::default(),
                 });
                 (doc, true)
             }

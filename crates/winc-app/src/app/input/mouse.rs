@@ -49,6 +49,9 @@ impl App {
     pub(in crate::app) fn on_mouse_up(&mut self, button: MouseButton) {
         if button == MouseButton::Left {
             self.release_button();
+            if let Drag::PageSlider { doc, rect, high } = self.pointer.drag {
+                self.drag_page_slider(doc, rect, high, true);
+            }
         }
         if button == MouseButton::Left && self.release_settings_plugin_button() {
             self.finish_press(button);

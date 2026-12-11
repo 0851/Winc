@@ -1,0 +1,165 @@
+//! 在读取线程中校验控件的参数和初值。
+
+use super::*;
+use crate::app::plugins::pages::controls::{
+    Caption, InputKind, Number, Scale, SelectKind, Thumbs, Widget,
+};
+
+const MAX_OPTIONS: usize = 100;
+const MAX_DROPDOWN: usize = 1000;
+
+pub(super) fn caption(item: &Json) -> Caption {
+    Caption {
+        label: item
+            .get("label")
+            .and_then(Json::as_str)
+            .map_or_else(String::new, |s| plain(s, MAX_TEXT, false)),
+        tip: item
+            .get("tooltip")
+            .and_then(Json::as_str)
+            .map(|s| plain(s, MAX_TOOLTIP, true))
+            .filter(|s| !s.trim().is_empty())
+            .map(Arc::from),
+        disabled: flag(item, "disabled"),
+    }
+}
+
+pub(super) fn input_kind(item: &Json) -> Option<InputKind> {
+    Some(match item.get("kind").and_then(Json::as_str) {
+        None | Some("text") => InputKind::Text,
+        Some("password") => InputKind::Password,
+        Some("int") => InputKind::Int,
+        Some("float") => InputKind::Float,
+        _ => return None,
+    })
+}
+
+fn number(value: &Json) -> Option<f64> {
+    value.as_number().filter(|n| n.is_finite())
+}
+
+fn scale(item: &Json, integer: bool) -> Option<Scale> {
+    let read = |name, default| item.get(name).map_or(Some(default), number);
+    let (min, max, step) = (read("min", 0.0)?, read("max", 100.0)?, read("step", 1.0)?);
+    if max <= min
+        || step <= 0.0
+        || !((max - min) / step).is_finite()
+        || (integer && [min, max, step].iter().any(|n| n.fract() != 0.0))
+    {
+        return None;
+    }
+    Some(Scale {
+        min: Number::new(min),
+        max: Number::new(max),
+        step: Number::new(step),
+    })
+}
+
+fn select(item: &Json) -> Option<Widget> {
+    let kind = match item.get("kind").and_then(Json::as_str) {
+        None | Some("dropdown") => SelectKind::Dropdown,
+        Some("radio") => SelectKind::Radio,
+        Some("list") => SelectKind::List,
+        Some("multi") => SelectKind::Multi,
+        Some("buttons") => SelectKind::Buttons,
+        _ => return None,
+    };
+    let limit = if kind == SelectKind::Dropdown {
+        MAX_DROPDOWN
+    } else {
+        MAX_OPTIONS
+    };
+    let options = item
+        .get("options")?
+        .as_array()?
+        .iter()
+        .take(limit)
+        .map(|s| Some(plain(s.as_str()?, MAX_TEXT, false)))
+        .collect::<Option<Vec<_>>>()?;
+    if options.is_empty() {
+        return None;
+    }
+    let index = |value: &Json| {
+        let n = number(value)?;
+        (n.fract() == 0.0 && n >= 0.0 && n < options.len() as f64).then_some(n as u16)
+    };
+    let selected = match (kind, item.get("value")) {
+        (_, None) => Vec::new(),
+        (SelectKind::Multi, Some(Json::Array(items))) => {
+            let mut values = items
+                .iter()
+                .take(limit)
+                .filter_map(index)
+                .collect::<Vec<_>>();
+            values.sort_unstable();
+            values.dedup();
+            values
+        }
+        (SelectKind::Multi, _) => return None,
+        (_, Some(Json::Null)) => Vec::new(),
+        (_, Some(n)) => index(n).into_iter().collect(),
+    };
+    Some(Widget::Select {
+        kind,
+        options: options.into(),
+        selected,
+    })
+}
+
+pub(super) fn read(item: &Json, name: &str) -> Option<NodeKind> {
+    let widget = match name {
+        "checkbox" => Widget::Check {
+            value: flag(item, "value"),
+            toggle: flag(item, "toggle"),
+        },
+        "select" => select(item)?,
+        "slider" => {
+            let scale = scale(item, flag(item, "integer"))?;
+            let snap = |n| number(n).map(|n| scale.snap(n));
+            let value = match item.get("value") {
+                Some(Json::Array(values)) => {
+                    let [lo, hi] = values.as_slice() else {
+                        return None;
+                    };
+                    let (lo, hi) = (snap(lo)?, snap(hi)?);
+                    if lo.get() > hi.get() {
+                        Thumbs {
+                            lo: hi,
+                            hi: Some(lo),
+                        }
+                    } else {
+                        Thumbs { lo, hi: Some(hi) }
+                    }
+                }
+                n => Thumbs {
+                    lo: n.map_or(Some(scale.min), snap)?,
+                    hi: None,
+                },
+            };
+            Widget::Slider {
+                scale,
+                value,
+                vertical: flag(item, "vertical"),
+                readout: item.get("readout").and_then(Json::as_bool).unwrap_or(true),
+            }
+        }
+        "play" => {
+            let scale = scale(item, false)?;
+            let interval = item.get("interval").map_or(Some(100.0), number)?;
+            let n = item.get("value").map_or(Some(scale.min.get()), number)?;
+            Widget::Play {
+                scale,
+                value: Number::new(n.clamp(scale.min.get(), scale.max.get())),
+                interval: (interval as u32).max(30),
+                playing: flag(item, "playing"),
+                repeat: flag(item, "repeat"),
+                show_repeat: item
+                    .get("showRepeat")
+                    .and_then(Json::as_bool)
+                    .unwrap_or(true),
+            }
+        }
+        _ => return None,
+    };
+    Some(NodeKind::Control(caption(item), widget))
+}

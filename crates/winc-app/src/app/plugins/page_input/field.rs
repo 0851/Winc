@@ -44,7 +44,11 @@ impl App {
         };
         self.plugin_page(doc).is_some_and(|page| {
             let focus = page.focus.as_deref();
-            focus.is_some_and(|focus| page.inputs.iter().any(|input| input.id == focus))
+            focus.is_some_and(|focus| {
+                page.inputs
+                    .iter()
+                    .any(|input| input.id == focus && !input.disabled)
+            })
         })
     }
 
@@ -54,6 +58,13 @@ impl App {
         let Some(page) = self.plugin_page_mut(doc) else {
             return;
         };
+        if !page
+            .inputs
+            .iter()
+            .any(|input| input.id == id && !input.disabled)
+        {
+            return;
+        }
         let moved = page.focus.as_deref() != Some(id.as_str());
         page.focus = Some(id);
         if let Some(plugins) = self.plugins.as_mut() {
@@ -109,6 +120,35 @@ impl App {
         };
         let multiline = (self.focused_page_field()).is_some_and(|input| input.field.is_multiline());
         match key {
+            Key::Named(dir @ (NamedKey::ArrowUp | NamedKey::ArrowDown)) if !cmd => {
+                use super::super::pages::controls::InputKind;
+                let Some(input) = self.focused_page_field() else {
+                    return false;
+                };
+                let up = *dir == NamedKey::ArrowUp;
+                let text = input.field.text();
+                let number = if text.is_empty() { "0" } else { text };
+                let value = match input.kind {
+                    InputKind::Int => number
+                        .parse::<i64>()
+                        .ok()
+                        .and_then(|n| n.checked_add(if up { 1 } else { -1 }))
+                        .map(|n| n.to_string()),
+                    InputKind::Float => number
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|n| n.is_finite())
+                        .map(|n| (n + if up { 1.0 } else { -1.0 }).to_string()),
+                    _ => return false,
+                };
+                // 保留尚未输入完整或超出范围的数值。
+                let Some(value) = value.filter(|value| value != text) else {
+                    return true;
+                };
+                input.field.set_text(&value);
+                input.field.set_caret(value.len(), false);
+                self.page_field_edited();
+            }
             Key::Named(NamedKey::Tab) if !cmd => {
                 let back = self.pointer.modifiers.shift_key();
                 self.move_page_focus(doc, back);

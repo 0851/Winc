@@ -315,7 +315,7 @@ impl App {
                 property,
                 value,
             } => {
-                self.code_interacted(plugin);
+                // 定时递增也发送改动，操作权限只在手动改变控件时授予。
                 let mut params = with_tab(&[("page", page), ("id", &id), ("property", property)]);
                 if let Json::Object(fields) = &mut params {
                     fields.insert("value".to_owned(), value);

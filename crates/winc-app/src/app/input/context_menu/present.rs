@@ -208,6 +208,9 @@ impl App {
             return;
         }
         let entries = match &target {
+            MenuTarget::PageSelect(_, _, options, _) => (0..options.len())
+                .map(|i| MenuEntry::Item(MenuCommand::PageOption(i), true))
+                .collect(),
             &MenuTarget::AddLanguage(task) => {
                 let listed = match task {
                     Task::Format => &self.settings.listed.format,

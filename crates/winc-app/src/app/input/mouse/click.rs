@@ -48,7 +48,7 @@ impl App {
                 | Target::Placeholder(_)
                 | Target::Start(_)
                 | Target::HttpRun(_)
-        ) || matches!(target, Target::PluginPage(at) if !self.page_hit_is_field(at))
+        ) || matches!(target, Target::PluginPage(at) if !self.page_press_immediate(at))
     }
 
     /// 左键松开：按下时留待松开的按钮，鼠标仍在同一个按钮上才执行。

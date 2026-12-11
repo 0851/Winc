@@ -1,6 +1,7 @@
 //! 插件页面的交互：按钮、链接、输入框和标签组的点击、滚轮滚动和重新启动，标签中和侧栏中的
 //! 页面相同。
 
+mod controls;
 mod field;
 mod tabs;
 pub(super) mod timers;
@@ -16,7 +17,7 @@ use super::*;
 use crate::layout::page_column;
 
 /// 页面上命中范围的种类。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum HitKind {
     /// 按钮，点击时把标识发回插件。
     Button,
@@ -26,6 +27,18 @@ pub(crate) enum HitKind {
     Link,
     /// 输入框，显示文本光标，按下即放置光标。
     Field,
+    /// 勾选框或切换按钮。
+    Toggle,
+    /// 下拉菜单。
+    Dropdown,
+    /// 选项序号。
+    Option(u16),
+    /// 滑块未裁剪的轨道。
+    Slider(Rect),
+    /// 播放或暂停。
+    Play,
+    /// 切换重复播放。
+    Repeat,
     /// 标签组中第几个子节点的标题。
     Tab(u16),
     /// Markdown 中折叠块的标题，`id` 是折叠块的开合标识（十六进制），点击时展开或收起，显示
@@ -137,6 +150,19 @@ impl App {
         self.page_hit_is_field(at)
     }
 
+    /// 输入框、下拉菜单和拖动条在按下时立即处理。
+    pub(in crate::app) fn page_press_immediate(&self, index: usize) -> bool {
+        self.hits.plugin_page.get(index).is_some_and(|(_, hit)| {
+            matches!(
+                hit.kind,
+                HitKind::Field
+                    | HitKind::Dropdown
+                    | HitKind::Slider(_)
+                    | HitKind::Anim(AnimButton::Scrub)
+            )
+        })
+    }
+
     /// 本帧第 `index` 个页面命中范围是否为输入框。
     pub(in crate::app) fn page_hit_is_field(&self, index: usize) -> bool {
         (self.hits.plugin_page.get(index)).is_some_and(|(_, hit)| hit.kind == HitKind::Field)
@@ -191,6 +217,12 @@ impl App {
                     self.animation_button(doc, button, 0.0);
                 }
             }
+            HitKind::Toggle
+            | HitKind::Dropdown
+            | HitKind::Option(_)
+            | HitKind::Slider(_)
+            | HitKind::Play
+            | HitKind::Repeat => self.click_control(doc, &id, kind, rect),
             HitKind::Tab(at) => self.click_page_tab(doc, &id, at),
             HitKind::Details => self.toggle_page_details(doc, &id),
             _ => self.run_page_action(doc, action),
@@ -221,7 +253,7 @@ impl App {
                     );
                 }
             }
-            PageAction::Field | PageAction::Tabs | PageAction::Anim => {}
+            PageAction::Control | PageAction::Field | PageAction::Tabs | PageAction::Anim => {}
         }
     }
 
@@ -270,6 +302,9 @@ impl App {
         let page = (self.page_area(doc).h * 0.9).max(step);
         let space =
             matches!(key, Key::Named(NamedKey::Space)) || *key == Key::Character(" ".into());
+        if self.control_key(doc, key, space) {
+            return;
+        }
         let button = match key {
             Key::Named(NamedKey::ArrowLeft) => Some(AnimButton::Previous),
             Key::Named(NamedKey::ArrowRight) => Some(AnimButton::Next),
@@ -327,22 +362,37 @@ impl App {
             None => 0,
         };
         let key = stops[next].0.clone();
-        let area = self.page_area(doc);
-        let (view_h, pad) = (area.h, page_column(area).2);
-        let max = self.preview.pages.max_scroll(doc);
-        let scroll = page.scroll;
-        let shown = (self.preview.pages).scroll_to_show(doc, &key, (view_h, pad), scroll);
         let field = |at: Option<usize>| at.is_some_and(|at| stops[at].1 == PageAction::Field);
         let (leaves, lands) = (field(current), stops[next].1 == PageAction::Field);
         if leaves {
             self.leave_page_field(doc);
         }
         if let Some(page) = self.plugin_page_mut(doc) {
-            page.scroll = shown.unwrap_or(scroll).clamp(0.0, max);
             page.focus = Some(key.clone());
         }
+        self.reveal_page_focus(doc, &key);
         if lands {
             self.focus_page_field(doc, key);
+        }
+    }
+
+    /// 长列表和分段按钮只需让当前选项完整显示。
+    fn reveal_page_focus(&mut self, doc: DocumentId, key: &str) {
+        let Some(page) = self.plugin_page(doc) else {
+            return;
+        };
+        let area = self.page_area(doc);
+        let size = (area.h, page_column(area).2);
+        let option = page.option_cursor(key);
+        let shown = self
+            .preview
+            .pages
+            .scroll_to_show(doc, key, option, size, page.scroll);
+        let max = self.preview.pages.max_scroll(doc);
+        if let Some(scroll) = shown
+            && let Some(page) = self.plugin_page_mut(doc)
+        {
+            page.scroll = scroll.clamp(0.0, max);
         }
     }
 

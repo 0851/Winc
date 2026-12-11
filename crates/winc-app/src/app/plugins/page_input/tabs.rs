@@ -72,9 +72,11 @@ impl App {
             return;
         };
         page.view.choose(key, info.rendered, value);
+        let plugin = page.plugin.clone();
         if let (Some(id), Some(plugins)) = (info.id, self.plugins.as_mut()) {
             let value = value.map_or(Json::Null, |at| Json::Number(f64::from(at)));
             plugins.pages.queue_change(doc, id, "selected", value);
+            self.code_interacted(&plugin);
         }
         self.request_redraw();
     }

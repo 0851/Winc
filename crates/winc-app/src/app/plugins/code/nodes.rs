@@ -5,12 +5,14 @@ use std::sync::Arc;
 
 use winc_config::Json;
 
+mod controls;
 mod media;
 mod typeset;
 
 pub(in crate::app::plugins) use media::{decode, image_mime, valid_key};
 
 use super::messages::{MAX_TEXT, clip, openable, plain, valid_id};
+use crate::app::plugins::pages::controls::{HIGH, InputKind};
 use crate::app::plugins::pages::{
     LinkTarget, MAX_CONTROLS, MAX_DEPTH, MAX_FIELD_TEXT, MAX_INPUTS, MAX_NODES, MAX_PAGE_CELLS,
     MAX_PAGE_TEXT, NodeKind, PageNode, RichText, Span, SpanColor, SpanStyle, Tone, URL_KEY,
@@ -82,7 +84,7 @@ impl Reader {
                 break;
             }
             self.scanned += 1;
-            if let Some(node) = self.node(item, depth) {
+            if let Some(node) = self.node(item, depth, None) {
                 kept.push(node);
             }
         }
@@ -91,10 +93,28 @@ impl Reader {
     }
 
     /// 读取一个节点，`depth` 为它外面的容器层数。无效或超出上限时为 `None`。
-    pub(super) fn node(&mut self, item: &Json, depth: usize) -> Option<PageNode> {
-        let mut kind = kind(item)?;
+    pub(super) fn node(
+        &mut self,
+        item: &Json,
+        depth: usize,
+        inherited: Option<&str>,
+    ) -> Option<PageNode> {
+        let id = match item.get("id") {
+            Some(value) => value.as_str(),
+            None => inherited,
+        }
+        .filter(|id| {
+            !id.is_empty() && id.chars().nth(MAX_ID).is_none() && !id.starts_with(URL_KEY)
+        });
+        let mut kind = kind(item, id)?;
         if kind.is_container() && depth >= MAX_DEPTH {
             return None;
+        }
+        if matches!(kind, NodeKind::Control(..) | NodeKind::Input { .. }) {
+            let id = id?;
+            if id.ends_with(HIGH) || self.ids.contains(id) {
+                return None;
+            }
         }
         let control = kind.is_control();
         if control && self.controls >= MAX_CONTROLS {
@@ -115,9 +135,7 @@ impl Reader {
         }
         self.controls += usize::from(control);
         self.nodes += 1;
-        let id = (item.get("id").and_then(Json::as_str))
-            .filter(|id| !id.is_empty() && id.chars().nth(MAX_ID).is_none())
-            .filter(|id| !id.starts_with(URL_KEY))
+        let id = id
             .map(Arc::<str>::from)
             .filter(|id| self.ids.insert(Arc::clone(id)));
         let items = (item.get("children").and_then(Json::as_array)).unwrap_or(&[]);
@@ -157,7 +175,7 @@ fn tone(item: &Json) -> Option<Tone> {
 }
 
 /// 读取一个节点的种类和内容，容器的子节点留空。类型未知或缺少必需的字段时为 `None`。
-fn kind(item: &Json) -> Option<NodeKind> {
+fn kind(item: &Json, id: Option<&str>) -> Option<NodeKind> {
     let kind = item.get("type")?.as_str()?;
     let text = || item.get("text")?.as_str().map(|text| clip(text, MAX_TEXT));
     match kind {
@@ -210,7 +228,7 @@ fn kind(item: &Json) -> Option<NodeKind> {
             })
         }
         "button" => {
-            let id = item.get("id")?.as_str()?;
+            let id = id?;
             if !valid_id(id) {
                 return None;
             }
@@ -225,17 +243,18 @@ fn kind(item: &Json) -> Option<NodeKind> {
                 tooltip,
             })
         }
+        "checkbox" | "select" | "slider" | "play" => controls::read(item, kind),
         "input" => {
-            let id = item.get("id")?.as_str()?;
-            if !valid_id(id) {
-                return None;
-            }
-            let multiline = flag(item, "multiline");
+            let id = id?;
+            let kind = controls::input_kind(item)?;
+            let multiline = flag(item, "multiline") && kind == InputKind::Text;
             let field = |key, max, multiline| {
                 (item.get(key).and_then(Json::as_str))
                     .map_or_else(String::new, |text| plain(text, max, multiline))
             };
             Some(NodeKind::Input {
+                kind,
+                caption: controls::caption(item),
                 id: id.to_owned(),
                 value: field("value", MAX_FIELD_TEXT, multiline),
                 placeholder: field("placeholder", MAX_TEXT, false),

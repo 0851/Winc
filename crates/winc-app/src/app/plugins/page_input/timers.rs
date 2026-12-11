@@ -1,9 +1,11 @@
-//! 插件页面动画的播放时钟和手动定位。
+//! 插件页面的播放控件、动画时钟和手动定位。
 
+use super::super::pages::{PluginPage, controls::Widget};
 use super::*;
 use crate::app::plugins::pages::{Anim, AnimState, PluginPages};
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+use winc_config::Json;
 
 /// 动画播放条的操作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,14 +30,99 @@ struct Clock {
 
 type Playing = HashMap<(DocumentId, Arc<str>), Clock>;
 
-/// 只为本帧显示且正在播放的动画安排唤醒。
+/// 播放控件按打开的页面计时，动画只在可见时计时。
 #[derive(Debug, Default)]
 pub(in crate::app::plugins) struct Timers {
     playing: Playing,
     drawn: Playing,
+    /// 打开页面中的播放控件，按标签和标识记录间隔和下一次递增时刻。
+    players: HashMap<DocumentId, HashMap<Arc<str>, (Duration, Instant)>>,
 }
 
 impl Timers {
+    /// 渲染或手动切换播放后校准时钟，间隔未变时保留原定时刻。
+    pub(in crate::app::plugins) fn sync_play(&mut self, page: &PluginPage) {
+        let PageState::Ready(tree) = &page.state else {
+            return;
+        };
+        let mut old = self.players.remove(&page.doc).unwrap_or_default();
+        if tree.players.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let mut clocks = HashMap::new();
+        for id in &tree.players {
+            if let Some(Widget::Play {
+                interval,
+                playing: true,
+                ..
+            }) = page.widget(id)
+            {
+                let dur = Duration::from_millis(u64::from(*interval));
+                let next = old
+                    .remove(id)
+                    .filter(|(d, _)| *d == dur)
+                    .map_or(now + dur, |(_, at)| at);
+                clocks.insert(id.clone(), (dur, next));
+            }
+        }
+        if !clocks.is_empty() {
+            self.players.insert(page.doc, clocks);
+        }
+    }
+
+    /// 每次唤醒至多前进一步。关闭的页面和停止的控件不再安排唤醒。
+    fn step(&mut self, pages: &mut PluginPages, now: Instant) -> (bool, Option<Instant>) {
+        let mut redraw = false;
+        let mut wake: Option<Instant> = None;
+        self.players.retain(|&doc, clocks| {
+            clocks.retain(|id, (dur, due)| {
+                let Some(page) = pages.get_mut(doc) else {
+                    return false;
+                };
+                let Some(widget @ Widget::Play { playing: true, .. }) = page.widget(id) else {
+                    return false;
+                };
+                if *due <= now {
+                    let mut patch = widget.clone();
+                    let Widget::Play {
+                        scale,
+                        value,
+                        playing,
+                        repeat,
+                        ..
+                    } = &mut patch
+                    else {
+                        return false;
+                    };
+                    let old = *value;
+                    if old == scale.max && *repeat {
+                        *value = scale.min;
+                    } else {
+                        let n = old.get() + scale.step.get();
+                        *value = scale.round(n, old.get());
+                    }
+                    *playing = (*repeat || *value != scale.max) && old != *value;
+                    let (next, running) = (*value, *playing);
+                    page.controls.patches.insert(id.clone(), patch);
+                    if next != old {
+                        pages.queue_change(doc, id.clone(), "value", Json::Number(next.get()));
+                    }
+                    redraw = true;
+                    if !running {
+                        pages.queue_change(doc, id.clone(), "playing", Json::Bool(false));
+                        return false;
+                    }
+                    *due = now + *dur;
+                }
+                wake = Some(wake.map_or(*due, |at| at.min(*due)));
+                true
+            });
+            !clocks.is_empty()
+        });
+        (redraw, wake)
+    }
+
     /// 动画离开可视区域时取消换帧时刻，返回时从原帧继续。
     pub(in crate::app::plugins) fn finish(&mut self, pages: &mut PluginPages) {
         if self.playing.is_empty() && self.drawn.is_empty() {
@@ -86,8 +173,21 @@ impl App {
         }
     }
 
-    /// 推进可见动画，返回最近的换帧时刻。
+    /// 推进打开页面中的播放控件和可见动画，返回最近的唤醒时刻。
     pub(in crate::app::plugins) fn page_tick(&mut self, now: Instant) -> Option<Instant> {
+        let plugins = self.plugins.as_mut()?;
+        if plugins.timers.players.is_empty() {
+            return self.animation_tick(now);
+        }
+        let (redraw, wake) = plugins.timers.step(&mut plugins.pages, now);
+        if redraw {
+            self.request_redraw();
+        }
+        wake.into_iter().chain(self.animation_tick(now)).min()
+    }
+
+    /// 推进可见动画，返回最近的换帧时刻。
+    fn animation_tick(&mut self, now: Instant) -> Option<Instant> {
         if self.plugins.as_ref()?.timers.playing.is_empty() {
             return None;
         }

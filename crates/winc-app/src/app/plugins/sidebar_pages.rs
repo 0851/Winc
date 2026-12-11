@@ -130,6 +130,7 @@ impl App {
                     focus: None,
                     inputs: Vec::new(),
                     view: Default::default(),
+                    controls: Default::default(),
                 });
                 doc
             }

@@ -583,7 +583,12 @@ impl App {
             .of_plugin_mut(plugin)
             .filter(|open| open.page == page && tab.is_none_or(|tab| open.doc.0 == tab))
         {
+            let patched = !open.controls.patches.is_empty();
+            open.controls.rendered(&tree, None);
             if matches!(&open.state, PageState::Ready(old) if old.hash == tree.hash) {
+                if patched {
+                    changed.push(open.doc);
+                }
                 continue;
             }
             open.state = PageState::Ready(Arc::clone(&tree));
@@ -636,6 +641,12 @@ impl App {
         let found = !groups.is_empty();
         let (mut changed, mut refused) = (Vec::new(), 0);
         for (mut tree, docs) in groups {
+            // 新标识与子树以外的节点重复时，替换后的根节点仍沿用原标识。
+            let root = node
+                .as_ref()
+                .and_then(|n| n.id.as_deref())
+                .filter(|own| !tree.contains(own) || tree.under(id, own))
+                .unwrap_or(id);
             let result = Arc::make_mut(&mut tree).update(id, node.clone());
             if let Err(UpdateError::TooLarge(count)) = result {
                 refused = count;
@@ -646,6 +657,7 @@ impl App {
                 };
                 open.state = PageState::Ready(Arc::clone(&tree));
                 if result.is_ok() {
+                    open.controls.rendered(&tree, Some(root));
                     open.sync_inputs();
                     changed.push(doc);
                 }
@@ -663,6 +675,13 @@ impl App {
     fn code_pages_changed(&mut self, changed: &[DocumentId]) {
         if changed.is_empty() {
             return;
+        }
+        if let Some(plugins) = self.plugins.as_mut() {
+            for &doc in changed {
+                if let Some(page) = plugins.pages.get(doc) {
+                    plugins.timers.sync_play(page);
+                }
+            }
         }
         let panes = self.editor.panes.tree.panes();
         let sidebar = self.shown_sidebar_page();
@@ -798,13 +817,13 @@ impl App {
     /// 且久未往来的进程，返回下一次需要处理的时刻。没有进程时不做什么。
     pub(in crate::app) fn code_tick(&mut self, now: Instant) -> Option<Instant> {
         self.code_asks_tick();
+        let playing = self.page_tick(now);
         self.flush_page_inputs();
         self.code_documents_tick(now);
         self.code_watch_host();
         self.code_active_tick(now);
         self.code_status_tick();
         self.code_marks_tick();
-        let playing = self.page_tick(now);
         let plugins: &mut Plugins = self.plugins.as_mut()?;
         if plugins.code.running.is_empty() {
             return playing;

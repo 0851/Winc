@@ -700,6 +700,12 @@ enum Drag {
         doc: DocumentId,
         rect: Rect,
     },
+    /// 拖动插件页面中的滑钮，记录完整轨道和所选滑钮。
+    PageSlider {
+        doc: DocumentId,
+        rect: Rect,
+        high: bool,
+    },
     /// 在表格中拖选单元格（`App::drag_table`）。
     TableCells,
     /// 拖动图片预览中的图片（`App::drag_picture`）；`at` 是上一次的鼠标位置（窗口坐标）。

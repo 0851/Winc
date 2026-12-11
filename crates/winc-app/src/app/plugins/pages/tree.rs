@@ -7,6 +7,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::controls::{Caption, InputKind, Widget};
 use super::media::{Anim, Media};
 use super::typeset::{MAX_PAGE_CELLS, Typeset};
 use super::{LinkTarget, URL_KEY};
@@ -15,7 +16,7 @@ use super::{LinkTarget, URL_KEY};
 pub(crate) const MAX_NODES: usize = 4096;
 /// 容器（`box` 和 `tabs`）最多嵌套的层数。
 pub(crate) const MAX_DEPTH: usize = 8;
-/// 一个页面最多的控件数：按钮、输入框、标识链接、标签组和动画。
+/// 一个页面最多的控件数，含标识链接、标签组和动画。
 pub(crate) const MAX_CONTROLS: usize = 512;
 /// 一个页面最多的输入框数。
 pub(crate) const MAX_INPUTS: usize = 64;
@@ -178,8 +179,14 @@ pub(crate) enum NodeKind {
         /// 悬停时的提示。
         tooltip: Option<String>,
     },
+    /// 带说明的交互控件。
+    Control(Caption, Widget),
     /// 输入框。文字由 Winc 保管，见 [`super::PageField`]。
     Input {
+        /// 输入框的说明和可用状态。
+        caption: Caption,
+        /// 文字类型。
+        kind: InputKind,
         /// 插件给出的输入框标识。
         id: String,
         /// 插件给出的取值。
@@ -287,6 +294,7 @@ impl NodeKind {
             self,
             Self::Button { .. }
                 | Self::Input { .. }
+                | Self::Control(..)
                 | Self::Tabs { .. }
                 | Self::Anim(_)
                 | Self::Link {
@@ -309,8 +317,19 @@ impl NodeKind {
                 count(text) + tooltip.as_ref().map_or(0, count)
             }
             NodeKind::List { items, .. } => items.iter().map(count).sum(),
-            // 取值另有上限，输入框数也有上限，只计入提示。
-            NodeKind::Input { placeholder, .. } => count(placeholder),
+            // 输入框取值另有上限，只计入说明和提示。
+            NodeKind::Input {
+                placeholder,
+                caption,
+                ..
+            } => count(placeholder) + caption.chars(),
+            NodeKind::Control(caption, widget) => {
+                caption.chars()
+                    + match widget {
+                        Widget::Select { options, .. } => options.iter().map(count).sum(),
+                        _ => 0,
+                    }
+            }
             NodeKind::Tabs { titles, .. } => titles.iter().map(count).sum(),
             NodeKind::Typeset(typeset) => typeset.chars,
             NodeKind::Media(media) => media.text_len(),
@@ -368,6 +387,8 @@ pub(crate) struct PageTree {
     pub revision: u64,
     /// 内容中是否有动画节点（含未显示的标签页中的），没有时不必为播放做任何事。
     pub animated: bool,
+    /// 全部播放控件的标识，含未显示的子节点。
+    pub players: Vec<Arc<str>>,
     /// 各标识所在的位置：从顶层起每一层的序号。
     ids: HashMap<Arc<str>, Box<[u16]>>,
 }
@@ -380,6 +401,7 @@ impl PageTree {
             hash: 0,
             revision: 0,
             animated: false,
+            players: Vec::new(),
             ids: HashMap::new(),
         };
         tree.finish();
@@ -393,9 +415,22 @@ impl PageTree {
         self.hash = hasher.finish();
         self.ids.clear();
         let mut path = Vec::new();
-        index(&self.roots, &mut path, &mut self.ids);
+        self.players.clear();
+        index(&self.roots, &mut path, &mut self.ids, &mut self.players);
         self.animated = has_anim(&self.roots);
         self.revision = next_revision();
+    }
+
+    /// 按标识在索引中查找节点。
+    pub(crate) fn find(&self, id: &str) -> Option<&PageNode> {
+        node_at(&self.roots, self.ids.get(id)?)
+    }
+
+    /// 标识是否属于指定的子树。
+    pub(in crate::app::plugins) fn under(&self, root: &str, id: &str) -> bool {
+        self.ids
+            .get(root)
+            .is_some_and(|path| self.ids.get(id).is_some_and(|p| p.starts_with(path)))
     }
 
     /// 是否有标识为 `id` 的节点。
@@ -445,14 +480,22 @@ impl PageTree {
 }
 
 /// 把 `nodes` 中各标识的位置记入 `ids`，`path` 为 `nodes` 所在的位置。
-fn index(nodes: &[PageNode], path: &mut Vec<u16>, ids: &mut HashMap<Arc<str>, Box<[u16]>>) {
+fn index(
+    nodes: &[PageNode],
+    path: &mut Vec<u16>,
+    ids: &mut HashMap<Arc<str>, Box<[u16]>>,
+    players: &mut Vec<Arc<str>>,
+) {
     for (at, node) in nodes.iter().enumerate() {
         path.push(at as u16);
         if let Some(id) = &node.id {
+            if matches!(node.kind, NodeKind::Control(_, Widget::Play { .. })) {
+                players.push(id.clone());
+            }
             ids.entry(Arc::clone(id))
                 .or_insert_with(|| path.as_slice().into());
         }
-        index(node.children(), path, ids);
+        index(node.children(), path, ids, players);
         path.pop();
     }
 }
@@ -541,12 +584,17 @@ fn within_limits(roots: &[PageNode]) -> bool {
     }
     fn walk<'a>(nodes: &'a [PageNode], depth: usize, tally: &mut Tally<'a>) -> bool {
         for node in nodes {
+            if matches!(node.kind, NodeKind::Control(..) | NodeKind::Input { .. })
+                && node.id.is_none()
+            {
+                return false;
+            }
             tally.nodes += 1;
             tally.text += node.kind.text_len();
             tally.cells += node.kind.cell_count();
             tally.controls += usize::from(node.kind.is_control());
             if let NodeKind::Input { id, .. } = &node.kind
-                && !tally.inputs.insert(id)
+                && (node.id.as_deref() != Some(id) || !tally.inputs.insert(id))
             {
                 return false;
             }

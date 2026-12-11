@@ -245,6 +245,12 @@ impl Flow<'_> {
             .iter()
             .map(|node| match &node.kind {
                 NodeKind::Button { text, .. } => Some(self.button_width(text, width)),
+                NodeKind::Control(caption, widget) => {
+                    Some(self.control_size(caption, widget, width).0)
+                }
+                NodeKind::Input { caption, .. } => {
+                    Some((200.0 + self.label_width(caption, width)).min(width))
+                }
                 NodeKind::Media(media) => Some(self.media_box(media, None, width).0),
                 NodeKind::Anim(anim) => Some(self.animation_box(anim, width).0),
                 NodeKind::Link { text, .. } => Some(
@@ -396,14 +402,29 @@ impl Flow<'_> {
                 };
                 (kind, BUTTON_H, w)
             }
+            NodeKind::Control(caption, widget) => {
+                let Some(id) = &node.id else { return 0.0 };
+                let (w, h, columns) = self.control_size(caption, widget, width);
+                let kind = RowKind::Control {
+                    id: id.clone(),
+                    caption: caption.clone(),
+                    label: self.label_width(caption, w),
+                    widget: widget.clone(),
+                    columns,
+                };
+                (kind, h, w)
+            }
             NodeKind::Input {
                 id,
+                caption,
                 placeholder,
                 multiline,
                 ..
             } => {
+                let label = self.label_width(caption, width);
                 let h = match multiline {
                     true => {
+                        let width = (width - label).max(1.0);
                         let h = self.m.field(id, width);
                         self.fields.push(FieldSlot {
                             id: Arc::from(id.as_str()),
@@ -415,6 +436,8 @@ impl Flow<'_> {
                     false => DIALOG_FIELD_H,
                 };
                 let kind = RowKind::Input {
+                    caption: caption.clone(),
+                    label,
                     id: Arc::from(id.as_str()),
                     placeholder: placeholder.clone(),
                 };

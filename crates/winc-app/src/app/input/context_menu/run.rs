@@ -49,6 +49,11 @@ impl App {
         }
 
         match menu.target {
+            MenuTarget::PageSelect(doc, id, options, _) => {
+                if let MenuCommand::PageOption(index) = command {
+                    self.choose_page_option(doc, &id, &options, index);
+                }
+            }
             MenuTarget::Tree(path) => self.run_tree_command(command, path),
             MenuTarget::Tab(id) => self.run_tab_command(command, id),
             MenuTarget::CommitFile(path) => self.run_commit_file_command(command, path),

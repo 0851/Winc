@@ -10,6 +10,7 @@ use winc_preview::markdown::Block;
 use winc_typeset::{LaidBlock, Memo};
 
 mod code;
+mod controls;
 mod flow;
 mod media;
 mod rich;
@@ -21,6 +22,7 @@ pub(crate) use rich::{RichLines, TONE_PAD, rich_font, rich_line};
 pub(crate) use typeset::TypesetRow;
 
 use super::wrap_text;
+use crate::app::plugins::pages::controls::{Caption, HIGH, Widget};
 use crate::app::plugins::pages::{Anim, ImageRef, Media, MediaSource};
 use crate::app::plugins::pages::{LinkTarget, PageTree, PageView, Tone, URL_KEY};
 use flow::{Flow, between, block_key, block_ranges, gap_kind};
@@ -158,10 +160,27 @@ pub(crate) enum RowKind {
     },
     /// 输入框。
     Input {
+        /// 说明和可用状态。
+        caption: Caption,
+        /// 说明占用的宽度。
+        label: f32,
         /// 输入框标识。
         id: Arc<str>,
         /// 没有文字时显示的提示。
         placeholder: String,
+    },
+    /// 交互控件、左侧说明的宽度和每行按钮数。
+    Control {
+        /// 控件标识。
+        id: Arc<str>,
+        /// 说明和可用状态。
+        caption: Caption,
+        /// 说明占用的宽度。
+        label: f32,
+        /// 渲染时的控件取值。
+        widget: Widget,
+        /// 每行选项数。
+        columns: usize,
     },
     /// 分隔线。
     Separator,
@@ -218,8 +237,17 @@ impl PageRow {
                 id,
                 disabled: false,
                 ..
+            } => **id == *key,
+            RowKind::Input { id, caption, .. } => !caption.disabled && **id == *key,
+            RowKind::Control {
+                id,
+                caption,
+                widget,
+                ..
+            } => {
+                !caption.disabled
+                    && (**id == *key || widget.range() && key.strip_suffix(HIGH) == Some(id))
             }
-            | RowKind::Input { id, .. } => **id == *key,
             RowKind::Anim(own, ..)
             | RowKind::Link { key: own, .. }
             | RowKind::TabStrip { key: own, .. } => **own == *key,
@@ -236,7 +264,15 @@ impl PageRow {
 
     /// 焦点键为 `key` 的节点在这一行中的上沿和高度（相对所在块的上沿），这一行不含它时为
     /// `None`。Markdown 中的链接只占它所在的那几行。
-    pub(crate) fn focus_box(&self, key: &str) -> Option<(f32, f32)> {
+    fn focus_box(&self, key: &str, option: Option<u16>) -> Option<(f32, f32)> {
+        if let (Some(at), RowKind::Control { id, columns, .. }) = (option, &self.kind)
+            && &**id == key
+        {
+            return Some((
+                self.y + (usize::from(at) / columns) as f32 * BUTTON_H,
+                BUTTON_H,
+            ));
+        }
         if let RowKind::Anim(id, ..) = &self.kind {
             return (&**id == key).then_some((self.y + self.h - BUTTON_H, BUTTON_H));
         }
@@ -501,12 +537,17 @@ impl PageLayouts {
         &self,
         doc: DocumentId,
         key: &str,
+        option: Option<u16>,
         (view_h, pad): (f32, f32),
         scroll: f32,
     ) -> Option<f32> {
         let layout = self.entries.iter().find(|layout| layout.doc == doc)?;
         let (top, h) = (layout.blocks.iter()).find_map(|block| {
-            let (top, h) = block.laid.rows.iter().find_map(|row| row.focus_box(key))?;
+            let (top, h) = block
+                .laid
+                .rows
+                .iter()
+                .find_map(|row| row.focus_box(key, option))?;
             Some((block.y + top, h))
         })?;
         let lowest = top + h + 2.0 * pad - view_h;

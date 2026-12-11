@@ -335,7 +335,20 @@ impl Stops<'_> {
                 disabled: false,
                 ..
             } => self.list.push((id.clone(), PageAction::Click(id.clone()))),
-            NodeKind::Input { id, .. } => self.list.push((id.clone(), PageAction::Field)),
+            NodeKind::Input { id, caption, .. } if !caption.disabled => {
+                self.list.push((id.clone(), PageAction::Field))
+            }
+            NodeKind::Control(caption, widget) if !caption.disabled => {
+                if let Some(id) = &node.id {
+                    self.list.push((id.to_string(), PageAction::Control));
+                    if widget.range() {
+                        self.list.push((
+                            format!("{id}{}", super::controls::HIGH),
+                            PageAction::Control,
+                        ));
+                    }
+                }
+            }
             NodeKind::Anim(_) => {
                 let key = tabs_key(node.id.as_ref(), path).into_owned();
                 self.list.push((key, PageAction::Anim));

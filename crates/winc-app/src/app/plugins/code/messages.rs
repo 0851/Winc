@@ -66,6 +66,10 @@ pub(super) const NODE_TYPES: &[&str] = &[
     "list",
     "progress",
     "input",
+    "checkbox",
+    "select",
+    "slider",
+    "play",
     "markdown",
     "math",
     "table",
@@ -462,7 +466,7 @@ fn update(params: &Json) -> Result<Inbound, Reason> {
     let mut reader = Reader::new();
     let node = match params.get("node").ok_or_else(|| bad("node"))? {
         Json::Null => None,
-        item => Some(reader.node(item, 0).ok_or_else(|| bad("node"))?),
+        item => Some(reader.node(item, 0, Some(id)).ok_or_else(|| bad("node"))?),
     };
     Ok(Inbound::Update {
         page: page.to_owned(),
@@ -562,7 +566,7 @@ fn set_input(params: &Json) -> Result<Inbound, Reason> {
     let page = (params.get("page").and_then(Json::as_str)).ok_or_else(|| bad("page"))?;
     let tab = read_tab(params).ok_or_else(|| bad("tab"))?;
     let id = (params.get("id").and_then(Json::as_str))
-        .filter(|id| valid_id(id))
+        .filter(|id| !id.is_empty() && id.chars().nth(MAX_ID).is_none() && !id.starts_with(URL_KEY))
         .ok_or_else(|| bad("id"))?;
     let value = (params.get("value").and_then(Json::as_str)).ok_or_else(|| bad("value"))?;
     Ok(Inbound::SetInput {

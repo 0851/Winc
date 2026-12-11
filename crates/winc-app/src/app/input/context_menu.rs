@@ -86,6 +86,8 @@ const MENU_ICON: (f32, f32) = (15.0, 12.0);
 /// 菜单打开期间，按钮绘制为按下的样子。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuButton {
+    /// 插件页面的下拉选择框。
+    PageSelect,
     /// 侧栏顶部的项目名。
     Project,
     /// 提交视图标题行的「⋯」。
@@ -121,6 +123,8 @@ pub enum MenuButton {
 /// 菜单中的一条命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuCommand {
+    /// 插件页面下拉菜单中的选项序号。
+    PageOption(usize),
     /// 插件提供的菜单命令。
     PluginContribution(usize),
     /// 插件工具栏「更多」菜单中的按钮，参数为打开菜单时记下的按钮标识的序号。

@@ -3,6 +3,7 @@
 //!
 //! 标签中的页面在进程退出后的说明页和重新启动按钮由编辑区的占位页绘制。
 
+mod controls;
 mod media;
 mod rich;
 mod tabs;
@@ -480,14 +481,22 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, paint: &mut RowPaint, row: &Pa
             };
             app.hits.plugin_page.push((rect.intersect(area), hit));
         }
-        RowKind::Input { id, placeholder } => {
+        RowKind::Control { .. } => controls::draw(app, frame, paint, &row.kind, rect),
+        RowKind::Input {
+            id,
+            placeholder,
+            caption,
+            label,
+        } => {
+            let rect = controls::label(app, frame, paint, caption, *label, rect);
             let wrap = (paint.wraps.iter())
-                .position(|(other, width, _)| other == id && *width == row.w)
+                .position(|(other, width, _)| other == id && *width == rect.w)
                 .map(|at| paint.wraps.swap_remove(at).2);
-            let focused = paint.typing.as_deref() == Some(&**id);
+            let focused = !caption.disabled && paint.typing.as_deref() == Some(&**id);
             let input = (doc, &**id, placeholder.as_str());
             draw_input(app, frame, input, (rect, area), wrap, focused);
-            push_hit(app, (rect, area), doc, Arc::clone(id), HitKind::Field);
+            controls::hit(app, paint, caption, id, rect, HitKind::Field, None);
+            controls::dim(frame, paint, rect, caption.disabled);
         }
         RowKind::Separator => {
             let line = Rect::new(x, y.round(), row.w, 1.0).intersect(area);
