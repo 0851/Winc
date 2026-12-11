@@ -339,7 +339,7 @@
           "$ref": "#/$defs/platforms"
         },
         "documents": {
-          "description": "Languages of the text documents the process follows, by language id, or \"*\" for every language. Winc starts the process while such a document is open in the window and keeps it running until the last one closes. It sends winc/documentOpened with the whole text, winc/documentChanged with the changes since the last message (each change has a start and an end, 1-based lines and columns counted in characters in the text before that change, and the new text, applied in order) or with the whole text again, and winc/documentClosed. The process may answer with winc/setColors to color ranges of the document.",
+          "description": "Languages of the text documents the process follows, by language id, or \"*\" for every language. Winc starts the process while such a document is open in the window and keeps it running until the last one closes. It sends winc/documentOpened with the whole text, winc/documentChanged with the changes since the last message (each change has a start and an end, 1-based lines and columns counted in characters in the text before that change, and the new text, applied in order) or with the whole text again, and winc/documentClosed. A document whose language changes is closed and opened again with the new language. The process may answer with winc/setColors to color ranges of the document.",
           "type": "array",
           "maxItems": 64,
           "uniqueItems": true,

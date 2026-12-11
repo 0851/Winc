@@ -62,9 +62,15 @@ impl App {
         process.link = process.generation;
         let link = process.link;
         let mut bodies = Vec::new();
-        let gone: Vec<DocumentId> = (process.followed.keys())
-            .filter(|id| !wanted.contains(id))
-            .copied()
+        let editor = &self.editor;
+        let gone: Vec<DocumentId> = (process.followed.iter())
+            .filter(|(id, followed)| {
+                let language = editor
+                    .document(**id)
+                    .map(|doc| doc.highlighter.language().id);
+                !wanted.contains(id) || language != Some(followed.language)
+            })
+            .map(|(id, _)| *id)
             .collect();
         for id in gone {
             if let Some(doc) = self.editor.document_mut(id) {
@@ -93,8 +99,11 @@ impl App {
             fields.insert("text".to_owned(), Json::String(text.to_string()));
             let body = messages::notification("winc/documentOpened", Json::Object(fields));
             bodies.push(body);
-            let sent = VecDeque::from([(doc.revision, text.len_lines())]);
-            process.followed.insert(id, sent);
+            let followed = Followed {
+                language: doc.highlighter.language().id,
+                sent: VecDeque::from([(doc.revision, text.len_lines())]),
+            };
+            process.followed.insert(id, followed);
         }
         let ids: Vec<DocumentId> = process.followed.keys().copied().collect();
         for id in ids {
@@ -163,8 +172,11 @@ impl App {
 }
 
 /// 记下发给进程的版本及其行数 `sent`，只保留最近 [`SENT_REVISIONS`] 个。
-fn record(revisions: Option<&mut VecDeque<(u64, usize)>>, sent: (u64, usize)) {
-    if let Some(revisions) = revisions {
+fn record(followed: Option<&mut Followed>, sent: (u64, usize)) {
+    if let Some(Followed {
+        sent: revisions, ..
+    }) = followed
+    {
         if revisions.len() == SENT_REVISIONS {
             revisions.pop_front();
         }

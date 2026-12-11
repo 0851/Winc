@@ -758,3 +758,45 @@ fn typing_in_a_page_field_sends_one_input_and_then_a_submit() {
     }
     delete_for_test(&dir).unwrap();
 }
+
+/// 跟踪所有语言的插件在文档改用另一种语言后收到文档关闭和带新语言的重新打开。
+#[test]
+fn a_document_switching_language_is_opened_again_with_the_new_one() {
+    use std::time::Instant;
+
+    let dir = sample_folder("settings-plugin-code-language-switch");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.code_fake_documents("acme.a", &["*"]);
+    app.code_fake_start("acme.a", "python3 main.py");
+    app.open_path(&dir.join("short.rs"));
+    app.code_tick(Instant::now());
+    app.code_fake_sent("acme.a");
+    app.editor.active_mut().unwrap().set_language("a.py");
+    app.code_tick(Instant::now());
+    let sent: Vec<Json> = (app.code_fake_sent("acme.a").iter())
+        .map(|body| Json::parse(body).unwrap())
+        .collect();
+    let field = |message: &Json, key: &str| {
+        let params = message.get("params").and_then(|params| params.get(key));
+        message
+            .get(key)
+            .or(params)
+            .and_then(Json::as_str)
+            .map(str::to_owned)
+    };
+    let got: Vec<_> = (sent.iter())
+        .map(|message| (field(message, "method"), field(message, "language")))
+        .collect();
+    let closed = (Some("winc/documentClosed".to_owned()), None);
+    let opened = (
+        Some("winc/documentOpened".to_owned()),
+        Some("python".to_owned()),
+    );
+    assert_eq!(got, [closed, opened]);
+}

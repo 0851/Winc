@@ -143,7 +143,7 @@ impl App {
         };
         let sent = (plugins.code.running.get(plugin))
             .and_then(|process| process.followed.get(&id))
-            .and_then(|sent| sent.iter().find(|&&(at, _)| at == revision));
+            .and_then(|followed| followed.sent.iter().find(|&&(at, _)| at == revision));
         let (Some(rope), Some(&(_, count))) = (doc.text().rope(), sent) else {
             return;
         };

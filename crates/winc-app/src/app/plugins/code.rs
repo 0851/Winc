@@ -66,6 +66,14 @@ enum Phase {
     Stopped,
 }
 
+/// 进程跟踪的一个文档的记录。
+struct Followed {
+    /// 发给进程时文档的语言。语言改变后文档对进程先关闭再重新打开。
+    language: &'static str,
+    /// 最近发给进程的版本及该版本文本的行数，用于换算插件为这些版本给出的颜色。
+    sent: VecDeque<(u64, usize)>,
+}
+
 /// 一个插件在本窗口中的进程及其记录。
 struct Process {
     /// 启动的序号，后台启动的结果据此判断是否过期。
@@ -97,9 +105,8 @@ struct Process {
     read_ready: Instant,
     /// 等待 `read_ready` 的消息，按收到的顺序排列。不为空时后来的消息也排在这里。
     backlog: VecDeque<messages::Inbound>,
-    /// 进程正在跟踪的文档，跟踪以 `link` 为标识。值为最近发给进程的版本及该版本文本的行数，
-    /// 用于换算插件为这些版本给出的颜色。
-    followed: HashMap<DocumentId, VecDeque<(u64, usize)>>,
+    /// 进程正在跟踪的文档，跟踪以 `link` 为标识。
+    followed: HashMap<DocumentId, Followed>,
     /// 跟踪 `followed` 时进程的启动序号，进程重新启动后旧的跟踪作废。
     link: u64,
     /// 打开跟踪的文档时是否自动启动进程。意外退出后为假，用户再次使用插件时恢复。
