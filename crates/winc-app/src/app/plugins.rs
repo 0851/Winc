@@ -23,6 +23,7 @@ pub(crate) mod dialogs;
 pub(in crate::app) mod discover;
 mod docs;
 mod editor_defaults;
+pub(crate) mod file_pages;
 mod git;
 mod grants;
 pub(in crate::app) mod hidden;
@@ -435,6 +436,11 @@ impl Plugins {
     pub(super) fn contributions(&self) -> &Contributions {
         &self.active
     }
+
+    /// 安装清单已读好，有项目时项目的插件设置也已读好。
+    pub(super) fn settled(&self) -> bool {
+        self.catalog.is_some() && self.project.as_ref().is_none_or(|project| project.loaded)
+    }
 }
 
 /// 后台读取项目的插件设置所得的结果。
@@ -720,6 +726,7 @@ impl App {
             self.settings.listed.plugin_runs.clear();
             self.settings.listed.plugin_shown.clear();
             self.settings.listed.plugin_shown_note = None;
+            self.settings.listed.plugin_file_pages.clear();
             self.settings.listed.plugin_details_page.clear();
             self.settings.listed.plugin_values.clear();
             self.settings.listed.plugin_inputs.clear();
@@ -763,6 +770,7 @@ impl App {
             });
             self.request_redraw();
         }
+        self.settle_page_waits();
     }
 
     /// 允许项目开启插件，`key` 来自 [`hidden::project_switch_key`]。只对该项目生效。

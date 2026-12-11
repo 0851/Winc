@@ -16,6 +16,9 @@ pub const MAX_PAGES: usize = 32;
 /// `main.documents` 最多列出的语言数。
 const MAX_DOCUMENT_LANGUAGES: usize = 64;
 
+/// 单个页面的 `opens` 最多列出的文件名模式数。
+pub const MAX_PAGE_OPENS: usize = 32;
+
 /// 插件的主进程。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MainProcess {
@@ -34,6 +37,9 @@ pub struct Page {
     pub id: String,
     /// 页面标题，显示在标签上。
     pub title: String,
+    /// 由这个页面打开的文件的文件名模式，`*` 匹配任意多个字符，`?` 匹配一个字符。为空时页面
+    /// 不打开文件。
+    pub opens: Vec<String>,
 }
 
 /// 读取清单顶层的 `main`。无效时把问题记入 `report` 并返回 `None`。
@@ -124,8 +130,46 @@ impl Page {
         notes.extend(unknown_keys(item, PAGE_FIELDS));
         let id = super::local_id(item)?;
         let title = text_field(item, "title")?;
-        Ok(Self { id, title })
+        let opens = read_opens(item).map_err(|issue| issue.at("opens"))?;
+        Ok(Self { id, title, opens })
     }
+}
+
+/// 读取页面的 `opens`：1 到 [`MAX_PAGE_OPENS`] 个不重复的文件名模式。没有时为空。
+fn read_opens(item: &Json) -> Result<Vec<String>, Issue> {
+    let Some(value) = item.get("opens") else {
+        return Ok(Vec::new());
+    };
+    let items = value.as_array().ok_or(Reason::Type(Expected::Strings))?;
+    if items.is_empty() {
+        return Err(Reason::Empty.into());
+    }
+    if items.len() > MAX_PAGE_OPENS {
+        return Err(Reason::TooMany(MAX_PAGE_OPENS).into());
+    }
+    let mut patterns: Vec<String> = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let text = item
+            .as_str()
+            .ok_or_else(|| Issue::from(Reason::Type(Expected::Text)).index(index))?;
+        if !valid_name_pattern(text) {
+            return Err(Issue::from(Reason::BadFileName(text.to_owned())).index(index));
+        }
+        if patterns.iter().any(|each| each == text) {
+            return Err(Issue::from(Reason::Duplicate(text.to_owned())).index(index));
+        }
+        patterns.push(text.to_owned());
+    }
+    Ok(patterns)
+}
+
+/// 文件名模式是否有效：非空，不含路径分隔符、盘符和控制字符，不是 `.` 或 `..`。
+fn valid_name_pattern(text: &str) -> bool {
+    !text.is_empty()
+        && text != "."
+        && text != ".."
+        && !text.contains(['/', '\\', ':'])
+        && !text.chars().any(char::is_control)
 }
 
 /// 解析 `contributes.pages`。没有有效的 `main` 时所有页面都无效。

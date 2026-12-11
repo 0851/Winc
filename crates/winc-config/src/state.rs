@@ -26,6 +26,7 @@ pub const BADGE_COLORS: usize = 10;
 /// 记住的提交信息的条数上限，与输入框的输入历史相同。
 pub const MAX_COMMIT_MESSAGES: usize = 50;
 
+use file_pages::{file_pages_off_json, read_file_pages_off};
 use plugin_inputs::{PluginProjectInputs, plugin_inputs_json, read_plugin_inputs};
 use plugin_updates::{PluginUpdates, plugin_updates_json, read_plugin_updates};
 use plugins::{
@@ -223,6 +224,8 @@ pub struct State {
     pub community_plugins_allowed: bool,
     /// 插件运行时输入的按项目记住值，最近使用的项目在前，最多 [`MAX_PLUGIN_INPUT_PROJECTS`] 项。
     plugin_inputs: Vec<PluginProjectInputs>,
+    /// 用户关掉的插件文件页面，每项为插件标识、点号和页面标识。
+    file_pages_off: std::collections::BTreeSet<String>,
     /// 用户信任了配置的 Git 仓库（根目录）和当时配置的指纹，最近的在前，最多
     /// [`MAX_TOOL_CHOICES`] 项。
     ///
@@ -322,6 +325,8 @@ pub struct Session {
     pub repositories: SessionRepositories,
     /// 辅助栏；没有辅助标签时为 `None`。
     pub aux: Option<AuxSession>,
+    /// `tabs` 中以插件的文件页面打开的标签。
+    pub page_tabs: Vec<file_pages::PageTab>,
 }
 
 /// 现场里的终端面板：各标签的工作目录（按标签栏中的顺序）、正在看的标签、面板开着没有、大小。
@@ -536,6 +541,7 @@ impl State {
                 .and_then(Json::as_bool)
                 .unwrap_or(false),
             plugin_inputs,
+            file_pages_off: read_file_pages_off(root),
             trusted_repos,
             remote_keys,
             vim_marks,
@@ -944,6 +950,7 @@ impl State {
         if let Some(inputs) = plugin_inputs_json(&self.plugin_inputs) {
             fields.push(("pluginInputs", inputs));
         }
+        fields.extend(file_pages_off_json(&self.file_pages_off).map(|off| ("filePagesOff", off)));
         if !self.trusted_repos.is_empty() {
             let repos = self.trusted_repos.iter().map(|(folder, fingerprint)| {
                 Json::object(vec![
@@ -1522,6 +1529,7 @@ fn window_frame(json: &std::collections::BTreeMap<String, Json>) -> Option<Windo
 
 mod aux_layout;
 mod chosen;
+mod file_pages;
 mod places;
 mod plugin_inputs;
 mod plugin_updates;
@@ -1533,6 +1541,7 @@ mod session;
 mod terminal;
 pub mod writer;
 pub use aux_layout::{AuxKind, AuxPanel, AuxSearch, AuxSession};
+pub use file_pages::PageTab;
 pub use places::{FilePlace, MAX_PLACES};
 use places::{read_file_places, write_file_places};
 pub use plugin_inputs::MAX_PLUGIN_INPUT_PROJECTS;

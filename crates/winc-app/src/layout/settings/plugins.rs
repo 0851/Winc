@@ -2,10 +2,12 @@
 
 use super::*;
 
+mod file_pages;
 mod provides;
 mod runs;
 mod shown;
 
+pub(crate) use file_pages::PluginFilePageLine;
 pub(crate) use provides::{PROVIDES_GAP, ProvidesLine, ProvidesValue, provides_layout};
 pub(crate) use runs::PluginRunsListed;
 pub(crate) use shown::{PluginShownLine, shown_lines};
@@ -206,6 +208,7 @@ impl Listed {
                 items,
             });
         }
+        sections.extend(self.plugin_file_pages_section(plugin));
         sections.extend(self.plugin_shown_section(plugin));
         sections
     }
@@ -541,7 +544,9 @@ impl Listed {
             }
             Setting::PluginHeader(_) => Some(SETTINGS_ROW_TALL + 8.0),
             Setting::PluginProvides(plugin) => self.plugin_provides_height(plugin, row, measure),
-            Setting::PluginRun(..) | Setting::PluginLog(_) => Some(SETTINGS_ROW_TALL),
+            Setting::PluginRun(..) | Setting::PluginLog(_) | Setting::PluginFilePage(..) => {
+                Some(SETTINGS_ROW_TALL)
+            }
             Setting::PluginShown(_, index) => self.plugin_shown_height(index, row, measure),
             Setting::PluginDetails(plugin) => {
                 let text = self.plugin_detail_text.get(plugin)?;

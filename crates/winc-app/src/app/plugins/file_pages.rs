@@ -1,0 +1,229 @@
+//! 插件的文件页面：由页面打开的文件、文件页面标签与文本标签在原位互换，以及文件改名和删除后
+//! 页面标签的跟随。
+//!
+//! 没有页面声明 `opens` 时 [`Contributions::opens`] 为空，打开文件只多一次判空，不比较文件名。
+
+mod menu;
+mod settings;
+mod waits;
+
+use std::path::{Path, PathBuf};
+
+use winc_backend::remote::Host;
+use winc_config::plugin::glob_matches;
+use winc_editor::DocumentId;
+
+use super::pages::PageEvent;
+use super::*;
+
+pub(crate) use waits::PageWaits;
+
+/// 一个文件页面：插件标识和页面标识。
+pub(crate) type FilePage = (String, String);
+
+/// 文件 `path` 所在的系统中文件名是否不区分大小写：Windows 本机和 Windows 远端主机上不区分。
+fn names_ignore_case(path: &Path) -> bool {
+    match winc_backend::locate(path) {
+        Some(at) => winc_backend::remote::host(&at.target).is_some_and(Host::is_windows),
+        None => cfg!(windows) && winc_editor::wsl::locate_here(path).is_none(),
+    }
+}
+
+impl App {
+    /// 打开文件 `path` 的各个页面：（插件标识，页面标识，页面标题），按 [`Contributions::opens`]
+    /// 的顺序。没有页面声明 `opens` 时立即返回空表。
+    pub(in crate::app) fn file_pages_for(&self, path: &Path) -> Vec<(String, String, String)> {
+        let Some(all) = self.contributions().filter(|all| !all.opens.is_empty()) else {
+            return Vec::new();
+        };
+        let Some(name) = path.file_name().map(|name| name.to_string_lossy()) else {
+            return Vec::new();
+        };
+        let ignore_case = names_ignore_case(path);
+        (all.opens.iter())
+            .filter_map(|(plugin, row)| {
+                let page = all.code.get(plugin)?.pages.get(*row)?;
+                let matches = |pattern: &String| glob_matches(pattern, &name, ignore_case);
+                (page.opens.iter().any(matches))
+                    .then(|| (plugin.clone(), page.id.clone(), page.title.clone()))
+            })
+            .collect()
+    }
+
+    /// 打开文件 `path` 的第一个页面，见 [`App::file_pages_for`]。
+    pub(in crate::app) fn file_page_for(&self, path: &Path) -> Option<FilePage> {
+        let (plugin, page, _) = self.file_pages_for(path).into_iter().next()?;
+        Some((plugin, page))
+    }
+
+    /// 文件 `file`（编辑器中的文档路径）在页面标签中打开着时返回其中最先打开的标签及其页面。
+    fn file_page_tab(&self, file: &Path) -> Option<(DocumentId, FilePage)> {
+        let pages = &self.plugins.as_ref()?.pages;
+        let open = pages
+            .iter()
+            .find(|open| open.file.as_deref() == Some(file))?;
+        Some((open.doc, (open.plugin.clone(), open.page.clone())))
+    }
+
+    /// 文件 `path` 由插件页面打开时在页面中打开它并返回真，否则返回假，由文本编辑器打开。
+    ///
+    /// 文件已在某个页面标签中时切换到那个标签。没有页面标签而已在文本标签中时由文本编辑器切换
+    /// 过去。`preview` 为真时新开的页面标签作为预览标签，替换原有的预览标签。目录和不存在的
+    /// 文件不在页面中打开。
+    pub(in crate::app) fn open_in_file_page(&mut self, path: &Path, preview: bool) -> bool {
+        let Some((plugin, page)) = self.file_page_for(path) else {
+            return false;
+        };
+        if !self.may_be_file(path) {
+            return false;
+        }
+        let file = self.editor.document_path(path);
+        let target = match self.file_page_tab(&file) {
+            Some((_, open)) => open,
+            None if (self.editor.documents.iter()).any(|doc| doc.path.as_ref() == Some(&file)) => {
+                return false;
+            }
+            None => (plugin, page),
+        };
+        let replace = (preview.then(|| self.preview_index()).flatten())
+            .map(|index| self.editor.documents[index].id);
+        let Some((doc, opened)) = self.show_code_page(&target.0, &target.1, Some(&file)) else {
+            return false;
+        };
+        self.code_interacted(&target.0);
+        if opened && preview {
+            let old = replace.and_then(|id| self.editor.index_of(id));
+            if let (Some(old), Some(new)) = (old, self.editor.index_of(doc)) {
+                self.replace_preview_tab(old, new);
+            }
+            self.preview_tab = Some(doc);
+        } else if !preview && self.preview_tab == Some(doc) {
+            self.preview_tab = None;
+        }
+        self.auto_reveal_active();
+        true
+    }
+
+    /// 用页面 `page` 的新标签替换标签 `old`：新标签移到原位置，原标签关闭。`activate` 为假时
+    /// 原来的当前标签仍是当前标签。返回新标签。
+    ///
+    /// 原标签有未保存的修改时不关闭它，新标签开在最后。
+    fn replace_with_page(
+        &mut self,
+        old: DocumentId,
+        (plugin, page): (&str, &str),
+        file: &Path,
+        activate: bool,
+    ) -> Option<DocumentId> {
+        let active = self.editor.active().map(|doc| doc.id);
+        let (doc, _) = self.show_code_page(plugin, page, Some(file))?;
+        self.put_in_place(old, doc);
+        let keep = active.filter(|&id| !activate && id != old);
+        if let Some(index) = keep.or(Some(doc)).and_then(|id| self.editor.index_of(id)) {
+            self.activate_tab(index);
+        }
+        Some(doc)
+    }
+
+    /// 把标签 `new` 移到标签 `old` 的位置并关闭 `old`，`old` 固定时 `new` 也固定。`old` 有未保存
+    /// 的修改、不在前台窗格中或就是 `new` 时不移动也不关闭。
+    fn put_in_place(&mut self, old: DocumentId, new: DocumentId) {
+        let shown = self.editor.tab_count();
+        let at = |id| self.editor.index_of(id).filter(|&index| index < shown);
+        let (Some(from), Some(to)) = (at(new), at(old)) else {
+            return;
+        };
+        let doc = &self.editor.documents[to];
+        if old == new || doc.is_dirty() {
+            return;
+        }
+        if doc.is_pinned()
+            && let Some(doc) = self.editor.document_mut(new)
+        {
+            doc.set_pinned(true);
+        }
+        if self.preview_tab == Some(old) {
+            self.preview_tab = Some(new);
+        }
+        self.replace_preview_tab(to, from);
+        self.remember_session();
+    }
+
+    /// 文件或目录 `from` 移到了 `to`：其中的文件在页面标签中打开着时，标签改为显示新的路径，
+    /// 插件先收到旧文件的 `winc/pageClosed`，再收到新文件的 `winc/pageOpened`，标题恢复为新的
+    /// 文件名。没有文件页面标签时不做什么。
+    pub(in crate::app) fn page_files_moved(&mut self, from: &Path, to: &Path) {
+        let any = (self.plugins.as_ref()).is_some_and(|p| p.pages.iter().any(|o| o.file.is_some()));
+        if !any {
+            return;
+        }
+        // 页面所示的文件是文档路径的写法，`from` 和 `to` 换成同一写法后再做前缀比较。
+        let (from, to) = (
+            self.editor.document_path(from),
+            self.editor.document_path(to),
+        );
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        let mut moved = Vec::new();
+        for open in plugins.pages.iter_mut() {
+            let Some(rest) = open
+                .file
+                .as_deref()
+                .and_then(|file| file.strip_prefix(&from).ok())
+            else {
+                continue;
+            };
+            let file = match rest.as_os_str().is_empty() {
+                true => to.clone(),
+                false => to.join(rest),
+            };
+            open.file = Some(file);
+            moved.push((open.doc, open.plugin.clone(), open.page.clone()));
+        }
+        for (doc, plugin, page) in moved {
+            self.page_tab_event(&plugin, &page, Some(doc), PageEvent::Closed);
+            self.code_page_reopened(doc);
+            let file = self.plugin_page_file(doc).map(Path::to_path_buf);
+            let title = self.code_page_title(&plugin, &page, file.as_deref());
+            if let Some(doc) = self.editor.document_mut(doc) {
+                doc.title = Some(title);
+            }
+        }
+    }
+
+    /// 测试用：登记插件 `plugin` 可用，它的页面 `page` 打开文件名符合 `opens` 的文件。
+    #[cfg(test)]
+    pub(in crate::app) fn code_fake_file_page(&mut self, plugin: &str, page: &str, opens: &[&str]) {
+        let code = code::CodePlugin {
+            name: std::sync::Arc::from(plugin),
+            launch: code::CodeLaunch {
+                folder: PathBuf::new(),
+                words: vec!["python3".to_owned()],
+            },
+            pages: vec![code::CodePage {
+                id: page.to_owned(),
+                title: page.to_owned(),
+                opens: opens.iter().map(|&each| each.to_owned()).collect(),
+            }],
+            settings: winc_config::Json::Object(std::collections::BTreeMap::new()),
+            documents: Vec::new(),
+        };
+        if let Some(plugins) = self.plugins.as_mut() {
+            plugins.active.code.insert(plugin.to_owned(), code);
+            plugins.active.opens.push((plugin.to_owned(), 0));
+        }
+    }
+
+    /// 返回文件页面标签中所示文件位于 `deleted` 之中某一项之下的标签。
+    pub(in crate::app) fn page_tabs_under(&self, deleted: &[PathBuf]) -> Vec<DocumentId> {
+        let Some(plugins) = self.plugins.as_ref() else {
+            return Vec::new();
+        };
+        let under = |file: &Path| deleted.iter().any(|gone| file.starts_with(gone));
+        (plugins.pages.iter())
+            .filter(|open| open.file.as_deref().is_some_and(under))
+            .map(|open| open.doc)
+            .collect()
+    }
+}

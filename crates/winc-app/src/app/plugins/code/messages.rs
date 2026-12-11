@@ -188,6 +188,8 @@ pub(super) enum Inbound {
     Render {
         /// 插件内的页面标识。
         page: String,
+        /// 只设置这个编号的标签，`None` 时设置页面的每个标签。
+        tab: Option<u64>,
         /// 通过校验并按上限截取的节点。
         nodes: Vec<PageNode>,
         /// 因无效或超出上限而没有保留的节点数。
@@ -204,6 +206,8 @@ pub(super) enum Inbound {
     SetTitle {
         /// 插件内的页面标识。
         page: String,
+        /// 只改这个编号的标签，`None` 时改页面的每个标签。
+        tab: Option<u64>,
         /// 去掉首尾空白并截取后的标题。
         title: String,
     },
@@ -220,11 +224,15 @@ pub(super) enum Inbound {
         line: Option<usize>,
         /// 从 1 起的列号。
         column: Option<usize>,
+        /// 是否总在文本编辑器中打开（`view` 为 `"text"`），否则按文件树中打开的方式打开。
+        text: bool,
     },
     /// 把页面 `page` 上输入框 `id` 的文字换成 `value`。
     SetInput {
         /// 插件内的页面标识。
         page: String,
+        /// 只改这个编号的标签，`None` 时改页面的每个标签。
+        tab: Option<u64>,
         /// 输入框标识。
         id: String,
         /// 新的文字。
@@ -338,13 +346,23 @@ fn render(params: &Json) -> Result<Inbound, Reason> {
         field,
     };
     let page = (params.get("page").and_then(Json::as_str)).ok_or_else(|| bad("page"))?;
+    let tab = read_tab(params).ok_or_else(|| bad("tab"))?;
     let items = (params.get("nodes").and_then(Json::as_array)).ok_or_else(|| bad("nodes"))?;
     let nodes = read_nodes(items);
     Ok(Inbound::Render {
         page: page.to_owned(),
+        tab,
         dropped: items.len() - nodes.len(),
         nodes,
     })
+}
+
+/// 读取可选的标签编号 `tab`：没有或为 `null` 时为 `Some(None)`，不是非负整数时为 `None`。
+fn read_tab(params: &Json) -> Option<Option<u64>> {
+    match params.get("tab") {
+        None | Some(Json::Null) => Some(None),
+        value => integer(value, 0.0, MAX_INTEGER).map(Some),
+    }
 }
 
 /// 读取 `items` 中的节点：无效的节点、超出 [`MAX_INPUTS`] 或标识重复的输入框和放不进页面
@@ -543,6 +561,7 @@ fn set_title(params: &Json) -> Result<Inbound, Reason> {
         field,
     };
     let page = (params.get("page").and_then(Json::as_str)).ok_or_else(|| bad("page"))?;
+    let tab = read_tab(params).ok_or_else(|| bad("tab"))?;
     let title = (params.get("title").and_then(Json::as_str)).ok_or_else(|| bad("title"))?;
     let title: String = title
         .chars()
@@ -550,6 +569,7 @@ fn set_title(params: &Json) -> Result<Inbound, Reason> {
         .collect();
     Ok(Inbound::SetTitle {
         page: page.to_owned(),
+        tab,
         title: clip(title.trim(), MAX_TITLE),
     })
 }
@@ -561,12 +581,14 @@ fn set_input(params: &Json) -> Result<Inbound, Reason> {
         field,
     };
     let page = (params.get("page").and_then(Json::as_str)).ok_or_else(|| bad("page"))?;
+    let tab = read_tab(params).ok_or_else(|| bad("tab"))?;
     let id = (params.get("id").and_then(Json::as_str))
         .filter(|id| valid_id(id))
         .ok_or_else(|| bad("id"))?;
     let value = (params.get("value").and_then(Json::as_str)).ok_or_else(|| bad("value"))?;
     Ok(Inbound::SetInput {
         page: page.to_owned(),
+        tab,
         id: id.to_owned(),
         value: plain(value, MAX_FIELD_TEXT, true),
     })
@@ -670,10 +692,16 @@ fn open_file(params: &Json) -> Result<Inbound, Reason> {
         }
         Some(_) => Err(bad(field)),
     };
+    let text = match params.get("view") {
+        None | Some(Json::Null) => false,
+        Some(Json::String(view)) if view == "text" => true,
+        Some(_) => return Err(bad("view")),
+    };
     Ok(Inbound::OpenFile {
         file,
         line: position("line")?,
         column: position("column")?,
+        text,
     })
 }
 

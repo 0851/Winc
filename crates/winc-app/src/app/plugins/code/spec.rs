@@ -25,6 +25,8 @@ pub(in crate::app) struct CodePage {
     pub(in crate::app) id: String,
     /// 按当前界面语言解析的标题。
     pub(in crate::app) title: String,
+    /// 由这个页面打开的文件的文件名模式，为空时页面不打开文件。
+    pub(in crate::app) opens: Vec<String>,
 }
 
 /// 本窗口中可以使用的代码插件。
@@ -93,6 +95,7 @@ pub(in crate::app) fn resolve(
             .map(|page| CodePage {
                 id: page.id.clone(),
                 title: page.title.clone(),
+                opens: page.opens.clone(),
             })
             .collect(),
         settings: Json::object(settings),

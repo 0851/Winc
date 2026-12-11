@@ -572,12 +572,14 @@ impl App {
             active: tabs.active,
             languages: tabs.languages,
             encodings: tabs.encodings,
+            page_tabs: tabs.pages,
             ..Session::default()
         })
     }
 
     /// 返回记入现场的标签（见 [`Self::session_tab`]）、当前标签在其中的位置、各文档对应的
-    /// 位置，以及标签上手动选过的语言和编码；`remote` 为假时不含远端主机上的文件。
+    /// 位置、标签上手动选过的语言和编码，以及其中的文件页面标签。`remote` 为假时不含远端主机上
+    /// 的文件。
     fn session_tabs(&self, remote: bool) -> SessionTabs {
         let mut out = SessionTabs::default();
         for (i, doc) in self.editor.documents.iter().enumerate() {
@@ -587,6 +589,10 @@ impl App {
             if let winc_config::Tab::File(path) = &tab {
                 if !remote && winc_backend::is_remote(path) {
                     continue;
+                }
+                if let Some((plugin, page)) = self.session_page(doc.id) {
+                    let tab = out.tabs.len();
+                    out.pages.push(winc_config::PageTab { tab, plugin, page });
                 }
                 // 未命名文档的语言记在备份中。
                 if let Some(language) = doc.chosen_language() {
@@ -638,6 +644,7 @@ impl App {
             slots,
             languages,
             encodings,
+            pages: page_tabs,
         } = self.session_tabs(true);
         let panes = self.session_panes(&slots);
 
@@ -663,7 +670,12 @@ impl App {
         let readonly_all = self.editor.all_locked();
         let pinned = (self.editor.documents.iter())
             .filter(|doc| doc.is_pinned())
-            .filter_map(|doc| doc.path.clone())
+            .filter_map(|doc| {
+                doc.path
+                    .as_deref()
+                    .or_else(|| self.plugin_page_file(doc.id))
+            })
+            .map(Path::to_path_buf)
             .collect();
         let bookmarks = self
             .editor
@@ -715,6 +727,7 @@ impl App {
                 panes,
                 repositories,
                 aux,
+                page_tabs,
             });
         });
     }
@@ -1031,4 +1044,5 @@ struct SessionTabs {
     slots: Vec<(DocumentId, usize)>,
     languages: Vec<(PathBuf, String)>,
     encodings: Vec<(PathBuf, String)>,
+    pages: Vec<winc_config::PageTab>,
 }

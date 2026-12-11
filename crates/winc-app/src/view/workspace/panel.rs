@@ -1331,11 +1331,13 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 ));
             }
             let title = doc.name();
-            let path = (doc.path.as_deref()).or_else(|| {
-                doc.diff
-                    .as_deref()
-                    .and_then(winc_editor::diff_view::DiffView::file_path)
-            });
+            let path = (doc.path.as_deref())
+                .or_else(|| {
+                    doc.diff
+                        .as_deref()
+                        .and_then(winc_editor::diff_view::DiffView::file_path)
+                })
+                .or_else(|| app.plugin_page_file(doc.id));
             let label = match path.and_then(std::path::Path::parent) {
                 Some(dir) => format!("{title}\n{}", winc_editor::display_path(dir, None)),
                 // 没有对应文件的标签（未命名文件、日志等）只在名称被截短时提示完整名称。

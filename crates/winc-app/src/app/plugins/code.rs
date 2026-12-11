@@ -261,25 +261,46 @@ pub(crate) struct CodeProcesses {
 }
 
 impl App {
-    /// 把插件 `plugin` 的页面 `page` 上发生的 `event` 交给插件进程。
+    /// 把插件 `plugin` 的页面 `page` 上发生的 `event` 交给插件进程，事件发生在页面最先打开的
+    /// 标签中。
     pub(crate) fn plugin_page_event(&mut self, plugin: &str, page: &str, event: PageEvent) {
+        let tab = (self.plugins.as_ref()).and_then(|p| p.pages.first_of(plugin, page));
+        self.page_tab_event(plugin, page, tab, event);
+    }
+
+    /// 把插件 `plugin` 的页面 `page` 在标签 `tab` 中发生的 `event` 交给插件进程。消息带标签的
+    /// 编号，没有标签时不带。
+    pub(crate) fn page_tab_event(
+        &mut self,
+        plugin: &str,
+        page: &str,
+        tab: Option<DocumentId>,
+        event: PageEvent,
+    ) {
+        let with_tab = |pairs: &[(&str, &str)]| {
+            let mut fields: Vec<(&str, Json)> = (pairs.iter())
+                .map(|&(key, value)| (key, Json::String(value.to_owned())))
+                .collect();
+            fields.extend(tab.map(|tab| ("tab", Json::Number(tab.0 as f64))));
+            Json::object(fields)
+        };
         match event {
             PageEvent::Click(id) => {
                 self.code_interacted(plugin);
-                let params = process::params([("page", page), ("id", &id)]);
+                let params = with_tab(&[("page", page), ("id", &id)]);
                 self.code_send(plugin, "winc/click", params);
             }
             PageEvent::Input { id, value } => {
-                let params = process::params([("page", page), ("id", &id), ("value", &value)]);
+                let params = with_tab(&[("page", page), ("id", &id), ("value", &value)]);
                 self.code_send(plugin, "winc/input", params);
             }
             PageEvent::Submit { id, value } => {
                 self.code_interacted(plugin);
-                let params = process::params([("page", page), ("id", &id), ("value", &value)]);
+                let params = with_tab(&[("page", page), ("id", &id), ("value", &value)]);
                 self.code_send(plugin, "winc/submit", params);
             }
             PageEvent::Closed => {
-                let params = process::params([("page", page)]);
+                let params = with_tab(&[("page", page)]);
                 self.code_send(plugin, "winc/pageClosed", params);
             }
             PageEvent::Restart => {

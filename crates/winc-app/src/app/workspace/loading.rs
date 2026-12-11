@@ -243,7 +243,7 @@ impl App {
         }
     }
 
-    /// 打开文件 `path`，读好以后执行 `then`（见 [`App::when_loaded`]）。
+    /// 在文本编辑器中打开文件 `path`，读好以后执行 `then`（见 [`App::when_loaded`]）。
     ///
     /// 换了标签时，`then` 中的跳转直接到位，不做平滑滚动：平滑滚动用于在同一文档内保持位置感，
     /// 刚换来的文档没有可保持的位置，动画只会推迟目标行出现。
@@ -282,7 +282,8 @@ impl App {
         then: impl FnOnce(&mut App) + 'static,
     ) {
         let from = self.editor.active().map(|d| d.id);
-        self.open_file(path, preview, false, None, source);
+        // 要跳到文件中的位置，总在文本编辑器中打开。
+        self.open_file_text(path, preview, false, None, source);
         let switched = self.editor.active().map(|d| d.id) != from;
         self.when_loaded(move |app| {
             then(app);

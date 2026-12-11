@@ -21,11 +21,11 @@ mod parts;
 mod plugins;
 mod required;
 pub(crate) use plugins::{
-    CommunityPluginRow, CommunityView, PLUGIN_SETTING_INDENT, PROVIDES_GAP, PluginInputsListed,
-    PluginKeyLine, PluginKeysListed, PluginPageRow, PluginRunsListed, PluginShownLine,
-    PluginValueRow, ProvidesLine, ProvidesValue, plugin_check_rect, plugin_detail_lines,
-    plugin_header_menu_rect, plugin_row_menu_rect, plugin_search_rect, provides_layout,
-    shown_lines,
+    CommunityPluginRow, CommunityView, PLUGIN_SETTING_INDENT, PROVIDES_GAP, PluginFilePageLine,
+    PluginInputsListed, PluginKeyLine, PluginKeysListed, PluginPageRow, PluginRunsListed,
+    PluginShownLine, PluginValueRow, ProvidesLine, ProvidesValue, plugin_check_rect,
+    plugin_detail_lines, plugin_header_menu_rect, plugin_row_menu_rect, plugin_search_rect,
+    provides_layout, shown_lines,
 };
 
 pub use about::*;
@@ -485,6 +485,8 @@ pub enum Setting {
     PluginLog(usize),
     /// 插件设置页「按钮与命令」一组中的一行：插件与行的序号。
     PluginShown(usize, usize),
+    /// 插件设置页「打开文件」一组的一行：插件序号，行号。开关控制是否用这个页面打开匹配的文件。
+    PluginFilePage(usize, usize),
     /// 插件设置所在的插件、设置序号与类型。
     PluginValue(usize, usize, winc_config::plugin::SettingType),
     /// 插件记住的运行时输入为空时的提示行。

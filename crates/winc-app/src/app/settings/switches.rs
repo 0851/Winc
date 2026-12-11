@@ -110,6 +110,8 @@ impl App {
             Setting::PluginsModule => self.plugins_enabled(),
             Setting::PluginCheckUpdates => self.config.plugins_check_updates != Some(false),
             Setting::Plugin(index) | Setting::PluginHeader(index) => self.plugin_on(index),
+            Setting::PluginFilePage(_, row) => (self.settings.listed.plugin_file_page(row))
+                .is_some_and(|line| self.state.file_page_on(&line.plugin, &line.page)),
             Setting::PluginValue(..) => {
                 self.plugin_value(setting)
                     .and_then(winc_config::Json::as_bool)
@@ -287,6 +289,7 @@ impl App {
             Setting::Plugin(index) | Setting::PluginHeader(index) => {
                 return self.set_plugin(index, on);
             }
+            Setting::PluginFilePage(_, row) => return self.set_file_page_on(row, on),
             Setting::PluginValue(..) => {
                 return self.set_plugin_value(setting, winc_config::Json::Bool(on));
             }

@@ -317,7 +317,7 @@ pub const DIALOG_FOOTER_ACTIONS: &[&str] = &["apply"];
 pub const MAIN_FIELDS: &[&str] = &["command", "platforms", "documents"];
 
 /// 页面条目的键。
-pub const PAGE_FIELDS: &[&str] = &["id", "title"];
+pub const PAGE_FIELDS: &[&str] = &["id", "title", "opens"];
 
 /// `platforms` 中的系统名称。
 pub const PLATFORM_NAMES: &[&str] = &["macos", "linux", "windows"];

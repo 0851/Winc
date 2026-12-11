@@ -909,6 +909,8 @@ pub struct App {
     pub(crate) plugin_command_runs: plugins::save_commands::SaveCommands,
     /// 插件机密设置是否已保存的缓存。
     pub(crate) plugin_secrets: plugins::secrets::SecretCache,
+    /// 等插件读好之后换成文件页面的文本标签。
+    pub(crate) page_waits: plugins::file_pages::PageWaits,
     /// 配置与状态文件的写回：文件的路径、配置文件当前的内容和配置的版本号。
     pub(crate) store: settings::Store,
     /// 配置中的主题选择；`Auto` 时跟随系统外观。

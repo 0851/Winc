@@ -973,6 +973,7 @@ settings-plugin-log-runs =
     }
 settings-plugin-log-show = Show
 settings-plugin-shown = Buttons and Commands
+settings-plugin-file-pages = Opening files
 settings-plugin-shown-yes = Shown
 settings-plugin-shown-no = Hidden
 settings-plugin-shown-blocked = { $reason }, so none of these are shown.

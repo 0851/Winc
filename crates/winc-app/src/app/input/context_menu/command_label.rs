@@ -7,7 +7,9 @@ use super::*;
 /// 返回菜单项的标题；带数据的项（最近的目录、工作树）由调用方给出标题，这里返回空串。
 pub(super) fn command_label(command: MenuCommand) -> &'static str {
     match command {
-        MenuCommand::PluginContribution(_) | MenuCommand::PluginButton(_) => "",
+        MenuCommand::PluginContribution(_)
+        | MenuCommand::PluginButton(_)
+        | MenuCommand::OpenWith(_) => "",
         MenuCommand::CustomizeSnippet(false) => t!("menu-customize-snippet"),
         MenuCommand::CustomizeSnippet(true) => t!("menu-customize-snippet-project"),
         MenuCommand::GitAction(action) => {

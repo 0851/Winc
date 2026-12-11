@@ -41,6 +41,9 @@ pub(in crate::app) struct Contributions {
     pub(super) dialog_ids: BTreeMap<String, usize>,
     /// 主进程已可使用的代码插件，键为插件标识。
     pub(super) code: BTreeMap<String, code::CodePlugin>,
+    /// 用来打开文件的页面：插件标识与页面在 [`code::CodePlugin::pages`] 中的序号，按插件在安装
+    /// 列表中的顺序和页面在清单中的顺序排列。没有声明 `opens` 或被用户关掉的页面不在其中。
+    pub(super) opens: Vec<(String, usize)>,
     /// 主进程不能使用的代码插件及其原因，键为插件标识。
     pub(super) code_blocked: BTreeMap<String, hidden::Hidden>,
     /// 清单中指向可用页面或主进程动作的键绑定：插件序号、绑定在清单中的序号和目标。
@@ -614,6 +617,13 @@ impl Contributions {
             if let Some(main) = &plugin.main {
                 match code::resolve(installed, plugin, main, (grants, saved), &source) {
                     Ok(code) => {
+                        let on = |page: &code::CodePage| {
+                            !page.opens.is_empty() && state.file_page_on(&plugin.id, &page.id)
+                        };
+                        let opens = (code.pages.iter().enumerate())
+                            .filter(|(_, page)| on(page))
+                            .map(|(row, _)| (plugin.id.clone(), row));
+                        out.opens.extend(opens);
                         out.code.insert(plugin.id.clone(), code);
                     }
                     Err(blocked) => {

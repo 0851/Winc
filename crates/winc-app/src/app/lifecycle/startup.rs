@@ -71,6 +71,7 @@ impl App {
             plugins: None,
             plugin_command_runs: Default::default(),
             plugin_secrets: Default::default(),
+            page_waits: Default::default(),
             theme_choice,
             state: State::default(),
             lsp: Default::default(),

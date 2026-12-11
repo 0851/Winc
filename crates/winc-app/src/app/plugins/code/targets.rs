@@ -2,9 +2,9 @@
 
 use super::super::running::installed_id;
 use super::place::file_fields;
-use super::process::params;
 use super::*;
 use crate::app::plugins::logs::stamped;
+use crate::app::plugins::pages::PluginPage;
 
 /// 命令面板和菜单中针对插件进程的操作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +40,20 @@ impl CodeSource {
     }
 }
 
+/// 返回页面标签 `page` 的 `winc/pageOpened` 参数：页面标识、标签编号，文件页面另有文件的
+/// `path` 与 `remote`（见 [`file_fields`]）。
+pub(super) fn opened_params(page: &PluginPage) -> Json {
+    let mut fields = vec![
+        ("page", Json::String(page.page.clone())),
+        ("tab", Json::Number(page.doc.0 as f64)),
+    ];
+    if let Some(file) = page.file.as_deref() {
+        let (path, remote) = file_fields(Some(file));
+        fields.extend([("path", path), ("remote", remote)]);
+    }
+    Json::object(fields)
+}
+
 /// `path` 是否为本机的绝对路径或远端的路径。
 fn locatable(path: &Path) -> bool {
     path.is_absolute() || winc_backend::is_remote(path)
@@ -73,7 +87,7 @@ impl App {
             return false;
         }
         match target {
-            CodeTarget::Page { plugin, page } => self.open_code_page(target, plugin, page),
+            CodeTarget::Page { plugin, page } => self.open_code_page(plugin, page),
             CodeTarget::Main { plugin, action } => {
                 let context = self.code_context(source, at);
                 self.run_code_action(plugin, action, context);
@@ -119,23 +133,68 @@ impl App {
         Json::object(fields)
     }
 
-    /// 打开插件 `plugin` 的页面 `page`，新开了标签而进程已在运行时通知进程。
-    fn open_code_page(&mut self, target: &CodeTarget, plugin: &str, page: &str) {
-        let title = (self.contributions())
-            .map_or_else(String::new, |all| all.code_title(target).to_owned());
-        let Some((_, opened)) = self.open_plugin_page(plugin, page, &title) else {
-            return;
-        };
+    /// 打开插件 `plugin` 的页面 `page`，记下用户操作了插件。
+    fn open_code_page(&mut self, plugin: &str, page: &str) {
+        if self.show_code_page(plugin, page, None).is_some() {
+            self.code_interacted(plugin);
+        }
+    }
+
+    /// 打开插件 `plugin` 的页面 `page` 并切换过去，`file` 为文件页面所示的文件（编辑器中的
+    /// 文档路径），返回标签的文档标识和是否新开了标签。
+    ///
+    /// 文件页面的标签标题为文件名，其余为清单中的标题。新开了标签而进程已在运行时通知进程，
+    /// 进程没有运行时启动它。插件功能关闭时返回 `None`。
+    pub(in crate::app) fn show_code_page(
+        &mut self,
+        plugin: &str,
+        page: &str,
+        file: Option<&Path>,
+    ) -> Option<(DocumentId, bool)> {
+        let title = self.code_page_title(plugin, page, file);
+        let (doc, opened) = self.open_page_tab(plugin, page, file, &title)?;
         match self.code_activate(plugin, false) {
             // 新启动的进程会收到全部已打开页面的通知，其中包括这一个。
             Ok(true) => {}
             Ok(false) if opened => {
-                self.code_send(plugin, "winc/pageOpened", params([("page", page)]));
+                let params = (self.plugins.as_ref())
+                    .and_then(|p| p.pages.get(doc))
+                    .map(opened_params);
+                if let Some(params) = params {
+                    self.code_send(plugin, "winc/pageOpened", params);
+                }
             }
             Ok(false) => {}
             Err(reason) => self.code_fail_pages(plugin, &reason),
         }
-        self.code_interacted(plugin);
+        Some((doc, opened))
+    }
+
+    /// 把标签 `doc` 中页面的 `winc/pageOpened` 发给插件进程，进程没有运行时不做什么。
+    pub(in crate::app) fn code_page_reopened(&mut self, doc: DocumentId) {
+        let Some(page) = (self.plugins.as_ref()).and_then(|p| p.pages.get(doc)) else {
+            return;
+        };
+        let (plugin, params) = (page.plugin.clone(), opened_params(page));
+        self.code_send(&plugin, "winc/pageOpened", params);
+    }
+
+    /// 插件 `plugin` 的页面 `page` 的标签默认的标题：文件页面为文件 `file` 的名字，其余为清单中
+    /// 的标题。
+    pub(in crate::app) fn code_page_title(
+        &self,
+        plugin: &str,
+        page: &str,
+        file: Option<&Path>,
+    ) -> String {
+        if let Some(file) = file {
+            return winc_editor::display_name(file).into_owned();
+        }
+        let target = CodeTarget::Page {
+            plugin: plugin.to_owned(),
+            page: page.to_owned(),
+        };
+        (self.contributions()).map_or_else(String::new, |all| all.code_title(&target).to_owned())
     }
 
     /// 把动作 `action` 和 `context` 交给插件 `plugin` 的进程。

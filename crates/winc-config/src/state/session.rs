@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use super::aux_layout::{aux_json, read_aux};
 use super::chosen::{chosen_json, read_chosen};
+use super::file_pages::{page_tabs_json, read_page_tabs};
 use super::places::read_views;
 use super::repositories::read_repositories;
 use super::terminal::read_terminal_groups;
@@ -122,6 +123,7 @@ pub(super) fn session_json(session: &Session) -> Json {
     }
     items.extend(chosen_json(&session.languages).map(|json| ("languages", json)));
     items.extend(chosen_json(&session.encodings).map(|json| ("encodings", json)));
+    items.extend(page_tabs_json(&session.page_tabs).map(|json| ("pageTabs", json)));
     if let Some(name) = &session.name {
         items.push(("name", Json::String(name.clone())));
     }
@@ -326,7 +328,6 @@ pub(super) fn read_session(
     .collect();
     Some(Session {
         folder,
-        tabs,
         active,
         bookmarks,
         outline,
@@ -352,6 +353,8 @@ pub(super) fn read_session(
         panes: s.get("panes").and_then(read_panes),
         repositories: read_repositories(s),
         aux: read_aux(s),
+        page_tabs: read_page_tabs(s, tabs.len()),
+        tabs,
     })
 }
 

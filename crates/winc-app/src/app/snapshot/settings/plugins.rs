@@ -9,6 +9,7 @@ mod community;
 mod confirm;
 mod docs;
 mod editor_defaults;
+mod file_pages;
 mod git;
 mod github;
 mod highlighting;

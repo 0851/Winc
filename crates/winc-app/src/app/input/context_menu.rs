@@ -171,6 +171,8 @@ pub enum MenuCommand {
     PluginChoice(usize),
     /// 带 `discover` 的选项菜单中的一项。
     PluginPick(usize),
+    /// 「打开方式」子菜单中的一项：0 为文本编辑器，其余为打开该文件的第几个插件页面（从 1 起）。
+    OpenWith(usize),
     NewFile,
     NewFolder,
     /// 把一个目录加为窗口的附加目录。
@@ -867,6 +869,7 @@ impl MenuCommand {
             MenuCommand::PluginContribution(_)
                 | MenuCommand::PluginButton(_)
                 | MenuCommand::CustomizeSnippet(_)
+                | MenuCommand::OpenWith(_)
         )
     }
 

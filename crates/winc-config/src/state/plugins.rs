@@ -506,9 +506,10 @@ impl State {
         }
     }
 
-    /// 与另一个状态中的插件批准、来源和更新检查记录比较。
+    /// 与另一个状态中的插件批准、来源、更新检查记录和关掉的文件页面比较。
     pub fn plugin_approvals_changed(&self, other: &Self) -> bool {
         self.approved_plugins != other.approved_plugins
+            || self.file_pages_off != other.file_pages_off
             || self.plugin_sources != other.plugin_sources
             || self.plugin_trees != other.plugin_trees
             || self.plugin_updates != other.plugin_updates

@@ -750,7 +750,7 @@ impl App {
 
     /// 当前标签在文件树中对应的路径：打开时选用的写法（[`Document::opened_path`]）仍在打开的
     /// 目录中且指向该文档时使用该写法，否则使用文档路径；差异标签使用对应的磁盘文件
-    /// （[`DiffView::disk_path`]）。都没有时返回 `None`。
+    /// （[`DiffView::disk_path`]），文件页面使用所示的文件。都没有时返回 `None`。
     ///
     /// [`Document::opened_path`]: winc_editor::Document::opened_path
     /// [`DiffView::disk_path`]: winc_editor::diff_view::DiffView::disk_path
@@ -764,7 +764,12 @@ impl App {
             return Some(path.to_path_buf());
         }
         let disk = || doc.diff.as_deref().and_then(|view| view.disk_path());
-        doc.path.as_deref().or_else(disk).map(Path::to_path_buf)
+        let page = || self.plugin_page_file(doc.id);
+        doc.path
+            .as_deref()
+            .or_else(disk)
+            .or_else(page)
+            .map(Path::to_path_buf)
     }
 
     /// 在文件树里展开并选中当前文件。

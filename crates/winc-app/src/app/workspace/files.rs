@@ -308,8 +308,29 @@ impl App {
     }
 
     /// 打开文件或目录 `path`；`preview` 为真时在预览标签中打开文件（见 [`Self::preview_path`]），
-    /// `new` 为真时文件不存在则打开新文件（见 [`Self::open_path_or_new`]）。
+    /// `new` 为真时文件不存在则打开新文件（见 [`Self::open_path_or_new`]）。由插件页面打开的
+    /// 文件在页面中打开（见 [`Self::open_in_file_page`]）。
     pub(super) fn open_file(
+        &mut self,
+        path: &Path,
+        preview: bool,
+        new: bool,
+        opened: Option<winc_editor::Opened>,
+        lsp_source: Option<LspSource>,
+    ) {
+        if self.open_in_file_page(path, preview) {
+            return;
+        }
+        self.open_file_text(path, preview, new, opened, lsp_source);
+    }
+
+    /// 在文本编辑器中打开文件 `path`，不经过插件页面。文件已在标签中打开时切换过去。
+    pub(in crate::app) fn open_text_path(&mut self, path: &Path) {
+        self.open_file_text(path, false, false, None, None);
+    }
+
+    /// 同 [`Self::open_file`]，文件总在文本编辑器中打开。
+    pub(in crate::app) fn open_file_text(
         &mut self,
         path: &Path,
         preview: bool,
@@ -391,7 +412,7 @@ impl App {
 
     /// 用新打开的第 `new` 个标签替换预览标签或启动时新建的文件（第 `old` 个）：新标签移到
     /// 原位置，原标签关闭，不播放动画，不记入最近关闭的标签。
-    fn replace_preview_tab(&mut self, old: usize, new: usize) {
+    pub(in crate::app) fn replace_preview_tab(&mut self, old: usize, new: usize) {
         let id = self.editor.documents[new].id;
         let replaced = self.editor.documents[old].id;
         self.editor.move_document(new, old);
@@ -410,6 +431,7 @@ impl App {
     /// `⌘P` 的文件表只更新 `from` 和 `to` 这两项；全局搜索结果重新搜索。
     pub(in crate::app) fn paths_moved(&mut self, from: &Path, to: &Path) {
         self.editor.moved(from, to);
+        self.page_files_moved(from, to);
         self.lsp_documents_changed();
         let relocate = |path: &mut PathBuf| {
             if let Ok(rest) = path.strip_prefix(from) {

@@ -6,8 +6,9 @@ use winc_lsp::{Ended, Incoming, Launch};
 
 use super::messages::{self, Inbound, Parsed, Reason, Request};
 use super::place::{self, FileRef};
-use super::*;
+use super::{targets, *};
 use crate::app::plugins::logs::stamped;
+use crate::app::plugins::pages::PluginPage;
 
 /// 协议版本。
 const PROTOCOL: f64 = 1.0;
@@ -151,7 +152,7 @@ impl App {
             if !retitled.contains(&page.page) {
                 retitled.push(page.page.clone());
             }
-            let body = messages::notification("winc/pageOpened", params([("page", &page.page)]));
+            let body = messages::notification("winc/pageOpened", targets::opened_params(page));
             process.queue.push(body);
         }
         let id = plugin.to_owned();
@@ -174,7 +175,7 @@ impl App {
         self.start_plugin_log(plugin, run, &started);
         // 上一个进程用 `winc/setTitle` 改过的标题不再适用，新进程启动时恢复清单中的标题。
         for page in retitled {
-            self.code_set_title(plugin, &page, "");
+            self.code_set_title(plugin, &page, None, "");
         }
         self.request_redraw();
         Ok(true)
@@ -367,6 +368,7 @@ impl App {
         match inbound {
             Inbound::Render {
                 page,
+                tab,
                 nodes,
                 dropped,
             } => {
@@ -378,13 +380,18 @@ impl App {
                     );
                     self.code_log(plugin, &text);
                 }
-                self.code_render(plugin, &page, nodes);
+                self.code_render(plugin, (&page, tab), nodes);
             }
             Inbound::Notify { message, error } => self.code_notify(plugin, &message, error),
-            Inbound::SetTitle { page, title } => self.code_set_title(plugin, &page, &title),
-            Inbound::SetInput { page, id, value } => {
-                self.code_set_input(plugin, &page, &id, &value)
+            Inbound::SetTitle { page, tab, title } => {
+                self.code_set_title(plugin, &page, tab, &title);
             }
+            Inbound::SetInput {
+                page,
+                tab,
+                id,
+                value,
+            } => self.code_set_input(plugin, (&page, tab), &id, &value),
             Inbound::SetStatus(update) => self.code_set_status(plugin, update),
             Inbound::SetColors {
                 document,
@@ -394,9 +401,12 @@ impl App {
                 dropped,
             } => self.code_set_colors(plugin, (document, revision), lines, tokens, dropped),
             Inbound::OpenUrl { url } => self.code_open_url(plugin, &url),
-            Inbound::OpenFile { file, line, column } => {
-                self.code_open_file(plugin, &file, line, column);
-            }
+            Inbound::OpenFile {
+                file,
+                line,
+                column,
+                text,
+            } => self.code_open_file(plugin, &file, (line, column), text),
             Inbound::Request { id, method } => {
                 let text = t!("plugin-log-code-request", method = method);
                 self.code_log(plugin, &text);
@@ -448,31 +458,27 @@ impl App {
         false
     }
 
-    /// 把插件 `plugin` 的页面 `page` 的标签标题设为 `title`，空串恢复清单中的标题。
-    fn code_set_title(&mut self, plugin: &str, page: &str, title: &str) {
-        let target = CodeTarget::Page {
-            plugin: plugin.to_owned(),
-            page: page.to_owned(),
-        };
-        let title = match title {
-            "" => (self.contributions())
-                .map_or_else(String::new, |all| all.code_title(&target).to_owned()),
-            title => title.to_owned(),
-        };
+    /// 把插件 `plugin` 的页面 `page` 在编号为 `tab` 的标签（为 `None` 时每个标签）上的标题设为
+    /// `title`，空串恢复默认的标题：文件页面为文件名，其余为清单中的标题。
+    fn code_set_title(&mut self, plugin: &str, page: &str, tab: Option<u64>, title: &str) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
         let docs: Vec<_> = (plugins.pages.of_plugin_mut(plugin))
-            .filter(|open| open.page == page)
-            .map(|open| open.doc)
+            .filter(|open| open.page == page && tab.is_none_or(|tab| open.doc.0 == tab))
+            .map(|open| (open.doc, open.file.clone()))
             .collect();
         let mut changed = false;
-        for doc in docs {
+        for (doc, file) in docs {
+            let title = match title {
+                "" => self.code_page_title(plugin, page, file.as_deref()),
+                title => title.to_owned(),
+            };
             let Some(doc) = self.editor.document_mut(doc) else {
                 continue;
             };
             if doc.title.as_deref() != Some(title.as_str()) {
-                doc.title = Some(title.clone());
+                doc.title = Some(title);
                 changed = true;
             }
         }
@@ -499,12 +505,14 @@ impl App {
     /// 在编辑器中打开插件 `plugin` 请求的文件 `file`，读好之后跳到 `line` 和 `column`（从 1 起）。
     ///
     /// 本机的相对路径相对于本机的工作区根目录。远端的位置须在本窗口工作区所在、连接可用的主机上。
+    /// `text` 为真时总在文本编辑器中打开，否则按文件树中打开的方式打开：由插件页面打开的文件
+    /// 在页面中打开，不跳到指定的位置。
     fn code_open_file(
         &mut self,
         plugin: &str,
         file: &FileRef,
-        line: Option<usize>,
-        column: Option<usize>,
+        (line, column): (Option<usize>, Option<usize>),
+        text: bool,
     ) {
         let reached = match file {
             FileRef::Local(path) => {
@@ -537,18 +545,25 @@ impl App {
             return;
         }
         match line {
+            _ if !text && self.file_page_for(&path).is_some() => self.open_path(&path),
             Some(line) => {
                 let column = column.unwrap_or(1);
                 self.open_path_then(&path, move |app| app.jump_to(line - 1, column - 1, 0));
             }
+            None if text => self.open_text_path(&path),
             None => self.open_path(&path),
         }
         self.request_redraw();
     }
 
-    /// 把 `nodes` 设为插件 `plugin` 的页面 `page` 在每个标签中的内容，只有变化的页面显示在某个
-    /// 窗格中时才重绘。
-    fn code_render(&mut self, plugin: &str, page: &str, nodes: Vec<PageNode>) {
+    /// 把 `nodes` 设为插件 `plugin` 的页面 `page` 在编号为 `tab` 的标签（为 `None` 时每个标签）
+    /// 中的内容，只有变化的页面显示在某个窗格中时才重绘。
+    fn code_render(
+        &mut self,
+        plugin: &str,
+        (page, tab): (&str, Option<u64>),
+        nodes: Vec<PageNode>,
+    ) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
@@ -556,7 +571,7 @@ impl App {
         for open in plugins
             .pages
             .of_plugin_mut(plugin)
-            .filter(|open| open.page == page)
+            .filter(|open| open.page == page && tab.is_none_or(|tab| open.doc.0 == tab))
         {
             if matches!(&open.state, PageState::Ready(old) if *old == nodes) {
                 continue;
@@ -578,14 +593,22 @@ impl App {
         }
     }
 
-    /// 把插件 `plugin` 的页面 `page` 上输入框 `id` 的文字换成 `value`，没有这个输入框时写入
-    /// 输出记录。
-    fn code_set_input(&mut self, plugin: &str, page: &str, id: &str, value: &str) {
+    /// 把插件 `plugin` 的页面 `page` 在编号为 `tab` 的标签（为 `None` 时每个标签）上输入框 `id`
+    /// 的文字换成 `value`，没有这个输入框时写入输出记录。
+    fn code_set_input(
+        &mut self,
+        plugin: &str,
+        (page, tab): (&str, Option<u64>),
+        id: &str,
+        value: &str,
+    ) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
         let mut found = false;
-        for open in (plugins.pages.of_plugin_mut(plugin)).filter(|open| open.page == page) {
+        let shown =
+            |open: &&mut PluginPage| open.page == page && tab.is_none_or(|tab| open.doc.0 == tab);
+        for open in (plugins.pages.of_plugin_mut(plugin)).filter(shown) {
             found |= open.set_input(id, value);
         }
         if found {

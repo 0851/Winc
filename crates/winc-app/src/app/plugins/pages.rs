@@ -147,6 +147,8 @@ pub(crate) struct PluginPage {
     pub plugin: String,
     /// 插件内的页面标识。
     pub page: String,
+    /// 文件页面所示的文件（编辑器中的文档路径），不是文件页面时为 `None`。
+    pub file: Option<PathBuf>,
     /// 页面的状态。
     pub state: PageState,
     /// 内容向上滚动的距离（像素）。
@@ -312,8 +314,8 @@ pub(crate) struct PluginPages {
 }
 
 impl PluginPages {
-    /// 取出各页面输入框尚未发出的改动：（插件，页面，输入框标识，文字）。
-    pub(crate) fn take_changes(&mut self) -> Vec<(String, String, String, String)> {
+    /// 取出各页面输入框尚未发出的改动：（标签，插件，页面，输入框标识，文字）。
+    pub(crate) fn take_changes(&mut self) -> Vec<(DocumentId, String, String, String, String)> {
         self.pending = false;
         let mut changes = Vec::new();
         for page in &mut self.pages {
@@ -321,6 +323,7 @@ impl PluginPages {
                 input.changed = false;
                 let text = input.field.text().to_owned();
                 changes.push((
+                    page.doc,
                     page.plugin.clone(),
                     page.page.clone(),
                     input.id.clone(),
@@ -329,6 +332,16 @@ impl PluginPages {
             }
         }
         changes
+    }
+
+    /// 依次返回打开着的全部页面。
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &PluginPage> {
+        self.pages.iter()
+    }
+
+    /// 依次返回打开着的全部页面，可修改。
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = &mut PluginPage> {
+        self.pages.iter_mut()
     }
 
     /// 返回标签 `doc` 中的页面。
@@ -341,8 +354,16 @@ impl PluginPages {
         self.pages.iter_mut().find(|page| page.doc == doc)
     }
 
-    /// 返回插件 `plugin` 的页面 `page` 所在的标签。
-    pub(crate) fn find(&self, plugin: &str, page: &str) -> Option<DocumentId> {
+    /// 返回插件 `plugin` 的页面 `page` 显示文件 `file` 的标签，`file` 为 `None` 时返回不显示
+    /// 文件的那个标签。
+    pub(crate) fn find(&self, plugin: &str, page: &str, file: Option<&Path>) -> Option<DocumentId> {
+        (self.pages.iter())
+            .find(|open| open.plugin == plugin && open.page == page && open.file.as_deref() == file)
+            .map(|open| open.doc)
+    }
+
+    /// 返回插件 `plugin` 的页面 `page` 最先打开的标签。
+    pub(crate) fn first_of(&self, plugin: &str, page: &str) -> Option<DocumentId> {
         (self.pages.iter())
             .find(|open| open.plugin == plugin && open.page == page)
             .map(|open| open.doc)
@@ -397,15 +418,28 @@ impl App {
         self.plugins.as_mut()?.pages.get_mut(doc)
     }
 
-    /// 打开插件 `plugin` 的页面 `page` 并切换过去，标签上显示 `title`，返回标签的文档标识和
-    /// 是否新开了标签。
-    ///
-    /// 页面已经打开时切换到它所在的标签。新页面的状态为 [`PageState::Starting`]。插件功能
-    /// 关闭时返回 `None`。
+    /// 同 [`App::open_page_tab`]，打开不显示文件的页面。
+    #[cfg(test)]
     pub(crate) fn open_plugin_page(
         &mut self,
         plugin: &str,
         page: &str,
+        title: &str,
+    ) -> Option<(DocumentId, bool)> {
+        self.open_page_tab(plugin, page, None, title)
+    }
+
+    /// 打开插件 `plugin` 的页面 `page` 并切换过去，标签上显示 `title`，返回标签的文档标识和
+    /// 是否新开了标签。`file` 为文件页面所示的文件（编辑器中的文档路径），每个文件一个标签，
+    /// 为 `None` 时页面只有一个标签。
+    ///
+    /// 页面已经打开时切换到它所在的标签。新页面的状态为 [`PageState::Starting`]。插件功能
+    /// 关闭时返回 `None`。
+    pub(crate) fn open_page_tab(
+        &mut self,
+        plugin: &str,
+        page: &str,
+        file: Option<&Path>,
         title: &str,
     ) -> Option<(DocumentId, bool)> {
         let plugins = self.plugins.as_mut()?;
@@ -414,7 +448,7 @@ impl App {
             .pages
             .pages
             .retain(|open| documents.iter().any(|doc| doc.id == open.doc));
-        let existing = plugins.pages.find(plugin, page);
+        let existing = plugins.pages.find(plugin, page, file);
         self.close_settings();
         let (doc, opened) = match existing
             .and_then(|doc| (self.editor.documents.iter()).position(|d| d.id == doc))
@@ -431,6 +465,7 @@ impl App {
                     doc,
                     plugin: plugin.to_owned(),
                     page: page.to_owned(),
+                    file: file.map(Path::to_path_buf),
                     state: PageState::Starting,
                     scroll: 0.0,
                     focus: None,
@@ -450,6 +485,11 @@ impl App {
         let Some(page) = self.plugins.as_mut().and_then(|p| p.pages.remove(doc)) else {
             return;
         };
-        self.plugin_page_event(&page.plugin, &page.page, PageEvent::Closed);
+        self.page_tab_event(&page.plugin, &page.page, Some(doc), PageEvent::Closed);
+    }
+
+    /// 标签 `doc` 中的文件页面所示的文件，不是文件页面时为 `None`。
+    pub(crate) fn plugin_page_file(&self, doc: DocumentId) -> Option<&Path> {
+        self.plugin_page(doc)?.file.as_deref()
     }
 }

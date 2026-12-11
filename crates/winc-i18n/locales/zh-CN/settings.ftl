@@ -952,6 +952,7 @@ settings-plugin-log-empty = 此窗口中尚未运行
 settings-plugin-log-runs = 此窗口中已运行 { $count } 次
 settings-plugin-log-show = 查看
 settings-plugin-shown = 按钮与命令
+settings-plugin-file-pages = 打开文件
 settings-plugin-shown-yes = 已显示
 settings-plugin-shown-no = 未显示
 settings-plugin-shown-blocked = { $reason }，按钮与命令均不显示。

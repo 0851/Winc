@@ -442,6 +442,7 @@ pub fn run() {
         app.store.state_path = state_path;
         app.backup.root = backup_root;
         app.adopt_restored(restored);
+        app.wait_for_pages(opened.files.iter().map(|&id| (id, None)).collect());
         app.reveal_restored();
         if let Some(file) = opened.project.as_deref().or(last_project.as_deref())
             && app.editor.root().is_none()
@@ -501,6 +502,8 @@ pub(crate) struct Opened {
     pub jumps: Vec<(winc_editor::DocumentId, winc_editor::goto::TargetPos)>,
     /// 要打开的项目文件，在窗口建好后打开（见 [`App::open_folder_now`]）。
     pub project: Option<PathBuf>,
+    /// 不带位置的文件的标签，插件读好以后由插件页面打开的换成页面标签。
+    pub files: Vec<winc_editor::DocumentId>,
 }
 
 /// 按命令行参数打开目录和文件。
@@ -514,6 +517,7 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
     let mut jumps = Vec::new();
     let mut first_file = None;
     let mut project = None;
+    let mut files = Vec::new();
     let local = args.targets.iter();
     for target in local.filter(|t| !winc_backend::is_remote(&t.path)) {
         if args.add {
@@ -563,6 +567,9 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
             continue;
         }
         let index = editor.open_tab_or_new(&target.path);
+        if target.pos.is_none() {
+            files.push(editor.documents[index].id);
+        }
         if winc_editor::opens_as_large(&target.path) {
             if let Some(pos) = target.pos {
                 jumps.push((editor.documents[index].id, pos));
@@ -589,6 +596,7 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
         problems,
         jumps,
         project,
+        files,
     }
 }
 

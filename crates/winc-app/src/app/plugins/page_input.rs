@@ -117,7 +117,7 @@ impl App {
             return;
         };
         let (plugin, page) = (page.plugin.clone(), page.page.clone());
-        self.plugin_page_event(&plugin, &page, PageEvent::Click(id));
+        self.page_tab_event(&plugin, &page, Some(doc), PageEvent::Click(id));
     }
 
     /// 处理当前标签是插件页面时的按键 `key`，返回是否已处理。

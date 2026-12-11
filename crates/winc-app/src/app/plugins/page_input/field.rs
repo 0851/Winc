@@ -137,8 +137,8 @@ impl App {
             return;
         };
         let changes = plugins.pages.take_changes();
-        for (plugin, page, id, value) in changes {
-            self.plugin_page_event(&plugin, &page, PageEvent::Input { id, value });
+        for (doc, plugin, page, id, value) in changes {
+            self.page_tab_event(&plugin, &page, Some(doc), PageEvent::Input { id, value });
         }
     }
 
@@ -157,9 +157,9 @@ impl App {
                 id: id.clone(),
                 value: value.clone(),
             };
-            self.plugin_page_event(&plugin, &name, event);
+            self.page_tab_event(&plugin, &name, Some(doc), event);
         }
-        self.plugin_page_event(&plugin, &name, PageEvent::Submit { id, value });
+        self.page_tab_event(&plugin, &name, Some(doc), PageEvent::Submit { id, value });
     }
 
     /// 让页面 `doc` 的输入框与内容对应（见 [`super::super::pages::PluginPage::sync_inputs`]），
