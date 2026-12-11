@@ -918,6 +918,7 @@ plugin-log-code-request = 已拒绝一个请求：Winc 不提供 { $method }
 plugin-log-code-no-input = 已忽略 winc/setInput：页面 "{ $page }" 没有打开的输入框 "{ $id }"
 plugin-log-code-colors-unfollowed = 已忽略 winc/setColors：插件没有跟踪文档 { $document }
 plugin-log-code-colors-dropped = 已略去 { $count } 段种类无法识别的颜色
+plugin-log-code-colors-too-many = 已清除插件给此文档的颜色：总数超过 { $count } 段的上限
 plugin-log-code-request-failed = { $method } 失败：{ $reason }
 plugin-log-code-too-many-edits = winc/applyEdit 的 "edits" 最多 { $count } 处修改
 plugin-log-code-edits-too-long = winc/applyEdit 的 "edits" 插入的文字超过 16 MiB

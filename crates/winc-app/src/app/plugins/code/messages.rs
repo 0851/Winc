@@ -226,6 +226,8 @@ pub(super) enum Inbound {
         document: u64,
         /// 颜色对应的文档版本。
         revision: u64,
+        /// 只替换这些行（从 0 起）的颜色，`None` 时替换全部。
+        lines: Option<std::ops::Range<usize>>,
         /// 各段颜色：行号与列号从 0 起，列按字符计。
         tokens: Vec<LineToken>,
         /// 种类无法识别而被略去的段数。
@@ -560,6 +562,7 @@ fn set_input(params: &Json) -> Result<Inbound, Reason> {
 
 /// 读取 `winc/setColors` 的参数。`data` 每四个整数为一段：行号、列号（从 1 起，列按字符计）、
 /// 长度（字符）和 `kinds` 中种类的序号。种类名称与语义标记的类别相同，无法识别的种类略去。
+/// 给出 `lines`（从 1 起的首行和末行，含末行）时各段都须在这些行中。
 fn set_colors(params: &Json) -> Result<Inbound, Reason> {
     let bad = |field| Reason::BadParams {
         method: "winc/setColors",
@@ -569,6 +572,15 @@ fn set_colors(params: &Json) -> Result<Inbound, Reason> {
         integer(params.get("document"), 0.0, MAX_INTEGER).ok_or_else(|| bad("document"))?;
     let revision =
         integer(params.get("revision"), 0.0, MAX_INTEGER).ok_or_else(|| bad("revision"))?;
+    let lines = match params.get("lines") {
+        None => None,
+        Some(lines) => {
+            let line = |key| integer(lines.get(key), 1.0, MAX_INTEGER).map(|n| n as usize);
+            let range = (line("start").zip(line("end"))).filter(|(start, end)| start <= end);
+            let (start, end) = range.ok_or_else(|| bad("lines"))?;
+            Some(start - 1..end)
+        }
+    };
     let kinds = (params.get("kinds").and_then(Json::as_array))
         .filter(|kinds| kinds.len() <= MAX_COLOR_KINDS)
         .ok_or_else(|| bad("kinds"))?;
@@ -597,6 +609,9 @@ fn set_colors(params: &Json) -> Result<Inbound, Reason> {
             continue;
         };
         let start = column as usize - 1;
+        if (lines.as_ref()).is_some_and(|lines| !lines.contains(&(line as usize - 1))) {
+            return Err(bad("data"));
+        }
         tokens.push(LineToken {
             line: line as usize - 1,
             token: Token {
@@ -609,6 +624,7 @@ fn set_colors(params: &Json) -> Result<Inbound, Reason> {
     Ok(Inbound::SetColors {
         document,
         revision,
+        lines,
         tokens,
         dropped,
     })

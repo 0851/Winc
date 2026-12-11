@@ -150,6 +150,24 @@ impl Shift {
             Some((line.checked_add_signed(-self.delta)?, usize::MAX))
         }
     }
+
+    /// 修改覆盖的行（当前文本中的行号）。
+    pub(in crate::app) fn edited(&self) -> std::ops::Range<usize> {
+        self.first..self.last + 1
+    }
+
+    /// 返回标记行 `line` 在当前文本中的行，以及该行中仍可用的标记的列上限（字符，不含），与
+    /// [`Shift::map`] 方向相反。整行移到修改之后的行不设上限，修改覆盖的行返回 `None`。
+    pub(in crate::app) fn forward(&self, line: usize) -> Option<(usize, usize)> {
+        if line < self.first {
+            return Some((line, usize::MAX));
+        }
+        match line.checked_add_signed(self.delta) {
+            Some(moved) if moved > self.last => Some((moved, usize::MAX)),
+            _ if line == self.first => Some((line, self.col)),
+            _ => None,
+        }
+    }
 }
 
 /// 当前视口的语义查询和各文档的缓存。

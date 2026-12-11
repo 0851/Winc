@@ -437,7 +437,7 @@ fn reading_the_whole_text_too_soon_waits_and_keeps_the_order() {
 }
 
 /// 跟踪文档的插件收到打开时的全文、之后按字符位置给出的改动和关闭通知，它给出的颜色叠加在
-/// 对应的行上，过时版本的颜色被忽略。
+/// 对应的行上。没有发给插件的版本的颜色被忽略。
 #[test]
 fn a_following_plugin_gets_document_changes_and_colors_the_lines() {
     use std::time::Instant;
@@ -531,7 +531,7 @@ fn a_following_plugin_gets_document_changes_and_colors_the_lines() {
         app.plugin_highlight_line(doc, 0, (0, 12), &mut tokens, &mut Vec::new());
         tokens
     };
-    app.code_message("acme.a", &colors(revision - 1.0));
+    app.code_message("acme.a", &colors(revision + 1.0));
     assert!(colored(&app).is_empty());
     app.code_message("acme.a", &colors(revision));
     let keyword = Token {
@@ -548,6 +548,86 @@ fn a_following_plugin_gets_document_changes_and_colors_the_lines() {
         sent(&mut app).iter().map(method).collect::<Vec<_>>(),
         [Some("winc/documentClosed".to_owned())]
     );
+    delete_for_test(&dir).unwrap();
+}
+
+/// 带 `lines` 的颜色只替换这些行，此前的颜色和落后版本的颜色随其后的修改移动，范围外的段使
+/// 整条消息无效。
+#[test]
+fn colors_for_some_lines_keep_the_rest_moved_by_edits() {
+    use std::time::Instant;
+    use winc_syntax::{Token, TokenKind};
+
+    let dir = sample_folder("settings-plugin-code-color-lines");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.code_fake_documents("acme.a", &["rust"]);
+    app.code_fake_start("acme.a", "python3 main.py");
+    app.open_path(&dir.join("short.rs"));
+    app.code_tick(Instant::now());
+    let colors = |app: &App, lines: Option<(f64, f64)>, data: &[f64]| {
+        let doc = app.editor.active().unwrap();
+        let mut params = vec![
+            ("document", Json::Number(doc.id.0 as f64)),
+            ("revision", Json::Number(doc.revision as f64)),
+            ("kinds", Json::Array(vec![text("keyword"), text("string")])),
+            (
+                "data",
+                Json::Array(data.iter().copied().map(Json::Number).collect()),
+            ),
+        ];
+        if let Some((start, end)) = lines {
+            let range = [("start", Json::Number(start)), ("end", Json::Number(end))];
+            params.push(("lines", Json::object(range)));
+        }
+        let message = [("jsonrpc", text("2.0")), ("method", text("winc/setColors"))];
+        let mut message = message.to_vec();
+        message.push(("params", Json::object(params)));
+        Json::object(message).compact()
+    };
+    let colored = |app: &App, line: usize| {
+        let doc = app.editor.active().unwrap();
+        let mut tokens = Vec::new();
+        app.plugin_highlight_line(doc, line, (0, 40), &mut tokens, &mut Vec::new());
+        tokens
+    };
+    let token = |start, end, kind| Token { start, end, kind };
+    let message = colors(&app, None, &[1.0, 1.0, 2.0, 0.0, 2.0, 14.0, 7.0, 1.0]);
+    app.code_message("acme.a", &message);
+
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::point(0);
+    app.run(winc_editor::Command::Newline);
+    app.code_tick(Instant::now());
+    let message = colors(&app, Some((1.0, 1.0)), &[2.0, 1.0, 2.0, 0.0]);
+    app.code_message("acme.a", &message);
+    let string = token(13, 20, TokenKind::String);
+    assert_eq!(
+        colored(&app, 2),
+        [string],
+        "颜色不在给出的行中，整条消息无效"
+    );
+    let message = colors(&app, Some((1.0, 1.0)), &[]);
+    app.code_message("acme.a", &message);
+    assert_eq!(colored(&app, 1), [token(0, 2, TokenKind::Keyword)]);
+    assert_eq!(colored(&app, 2), [string]);
+
+    let message = colors(&app, Some((2.0, 3.0)), &[2.0, 4.0, 4.0, 0.0]);
+    app.code_message("acme.a", &message);
+    assert_eq!(colored(&app, 1), [token(3, 7, TokenKind::Keyword)]);
+    assert!(colored(&app, 2).is_empty());
+
+    // 版本落后一步的颜色随其后的修改下移一行后合并。
+    let message = colors(&app, Some((2.0, 2.0)), &[2.0, 1.0, 2.0, 0.0]);
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::point(0);
+    app.run(winc_editor::Command::Newline);
+    app.code_tick(Instant::now());
+    app.code_message("acme.a", &message);
+    assert_eq!(colored(&app, 2), [token(0, 2, TokenKind::Keyword)]);
     delete_for_test(&dir).unwrap();
 }
 

@@ -367,9 +367,10 @@ impl App {
             Inbound::SetColors {
                 document,
                 revision,
+                lines,
                 tokens,
                 dropped,
-            } => self.code_set_colors(plugin, (document, revision), tokens, dropped),
+            } => self.code_set_colors(plugin, (document, revision), lines, tokens, dropped),
             Inbound::OpenUrl { url } => self.code_open_url(plugin, &url),
             Inbound::OpenFile { path, line, column } => {
                 self.code_open_file(plugin, &path, line, column);

@@ -11,7 +11,7 @@ mod process;
 mod spec;
 mod targets;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use winc_config::Json;
@@ -97,8 +97,9 @@ struct Process {
     read_ready: Instant,
     /// 等待 `read_ready` 的消息，按收到的顺序排列。不为空时后来的消息也排在这里。
     backlog: VecDeque<messages::Inbound>,
-    /// 进程正在跟踪的文档，跟踪以 `link` 为标识。
-    followed: HashSet<DocumentId>,
+    /// 进程正在跟踪的文档，跟踪以 `link` 为标识。值为最近发给进程的版本及该版本文本的行数，
+    /// 用于换算插件为这些版本给出的颜色。
+    followed: HashMap<DocumentId, VecDeque<(u64, usize)>>,
     /// 跟踪 `followed` 时进程的启动序号，进程重新启动后旧的跟踪作废。
     link: u64,
     /// 打开跟踪的文档时是否自动启动进程。意外退出后为假，用户再次使用插件时恢复。
@@ -135,7 +136,7 @@ impl Process {
             edit_grant: None,
             read_ready: now,
             backlog: VecDeque::new(),
-            followed: HashSet::new(),
+            followed: HashMap::new(),
             link: 0,
             auto: true,
             #[cfg(test)]

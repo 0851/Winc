@@ -3,9 +3,14 @@
 //! 声明了 `main.documents` 的插件在窗口中有对应语言的文本文档时启动。文档按插件记录改动，
 //! [`App::code_tick`] 每次取走并发出，插件据此维护一份与编辑器一致的文本。
 
+use std::collections::HashSet;
+
 use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 use winc_editor::{Document, DocumentId};
 use winc_lsp::{Change, DocumentChanges};
+
+/// 每个跟踪的文档记下的最近发给进程的版本数。插件为更早的版本给出的颜色被忽略。
+const SENT_REVISIONS: usize = 64;
 
 use super::colors::forget_colors;
 use super::editor::{describe, text_document};
@@ -57,7 +62,10 @@ impl App {
         process.link = process.generation;
         let link = process.link;
         let mut bodies = Vec::new();
-        let gone: Vec<DocumentId> = process.followed.difference(&wanted).copied().collect();
+        let gone: Vec<DocumentId> = (process.followed.keys())
+            .filter(|id| !wanted.contains(id))
+            .copied()
+            .collect();
         for id in gone {
             if let Some(doc) = self.editor.document_mut(id) {
                 doc.detach_plugin(link);
@@ -66,7 +74,11 @@ impl App {
             forget_colors(&mut plugins.code.colors, id, plugin);
             bodies.push(closed(id));
         }
-        for &id in wanted.difference(&process.followed.clone()) {
+        let new: Vec<DocumentId> = (wanted.iter())
+            .filter(|id| !process.followed.contains_key(id))
+            .copied()
+            .collect();
+        for id in new {
             let Some(doc) = self.editor.document_mut(id) else {
                 continue;
             };
@@ -81,18 +93,24 @@ impl App {
             fields.insert("text".to_owned(), Json::String(text.to_string()));
             let body = messages::notification("winc/documentOpened", Json::Object(fields));
             bodies.push(body);
-            process.followed.insert(id);
+            let sent = VecDeque::from([(doc.revision, text.len_lines())]);
+            process.followed.insert(id, sent);
         }
-        for &id in &process.followed.clone() {
+        let ids: Vec<DocumentId> = process.followed.keys().copied().collect();
+        for id in ids {
             let Some(doc) = self.editor.document_mut(id) else {
                 continue;
             };
+            let lines = doc.text().rope().map_or(0, |rope| rope.len_lines());
+            let sent = (doc.revision, lines);
             match doc.drain_plugin_changes(link) {
                 Some(DocumentChanges::Incremental(changes)) => {
+                    record(process.followed.get_mut(&id), sent);
                     let changes = changes.iter().map(change).collect();
                     bodies.push(changed(doc, ("changes", Json::Array(changes))));
                 }
                 Some(DocumentChanges::Full(text)) if text.len_bytes() <= PLUGIN_TEXT_LIMIT => {
+                    record(process.followed.get_mut(&id), sent);
                     bodies.push(changed(doc, ("text", Json::String(text.to_string()))));
                 }
                 Some(DocumentChanges::Full(_)) => {
@@ -134,13 +152,23 @@ impl App {
         if process.followed.is_empty() || (live && process.link == process.generation) {
             return;
         }
-        for id in std::mem::take(&mut process.followed) {
+        for id in std::mem::take(&mut process.followed).into_keys() {
             if let Some(doc) = self.editor.document_mut(id) {
                 doc.detach_plugin(process.link);
             }
             forget_colors(&mut plugins.code.colors, id, plugin);
         }
         self.request_redraw();
+    }
+}
+
+/// 记下发给进程的版本及其行数 `sent`，只保留最近 [`SENT_REVISIONS`] 个。
+fn record(revisions: Option<&mut VecDeque<(u64, usize)>>, sent: (u64, usize)) {
+    if let Some(revisions) = revisions {
+        if revisions.len() == SENT_REVISIONS {
+            revisions.pop_front();
+        }
+        revisions.push_back(sent);
     }
 }
 

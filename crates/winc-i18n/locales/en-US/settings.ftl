@@ -931,6 +931,7 @@ plugin-log-code-request = Refused a request: Winc does not provide { $method }
 plugin-log-code-no-input = Ignored winc/setInput: page "{ $page }" has no open input "{ $id }"
 plugin-log-code-colors-unfollowed = Ignored winc/setColors: the plugin doesn’t follow document { $document }
 plugin-log-code-colors-dropped = Skipped colored ranges with an unknown kind: { $count }
+plugin-log-code-colors-too-many = Removed the plugin’s colors for this document: they were over the limit of { $count } ranges
 plugin-log-code-request-failed = { $method } failed: { $reason }
 plugin-log-code-too-many-edits = winc/applyEdit accepts at most { $count } edits in "edits"
 plugin-log-code-edits-too-long = the inserted text in "edits" of winc/applyEdit exceeds 16 MiB

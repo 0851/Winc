@@ -1,6 +1,7 @@
 //! 代码插件为跟踪的文档给出的颜色，叠加在词法和语义标记的着色之上。
 
 use std::cell::Cell;
+use std::ops::Range;
 
 use winc_editor::{Document, DocumentId};
 use winc_syntax::Token;
@@ -8,6 +9,9 @@ use winc_syntax::Token;
 use crate::app::lsp::{LineToken, Shift, overlay};
 
 use super::*;
+
+/// 一个插件为一个文档保存的颜色段数上限。
+const MAX_STORED: usize = 500_000;
 
 /// 一次换算的结果，键为颜色的版本和文档的版本。
 type ShiftMemo = ((u64, u64), Option<Shift>);
@@ -45,6 +49,38 @@ impl Colors {
         &row[..row.partition_point(|token| token.token.end <= limit)]
     }
 
+    /// 换算到文档 `doc` 当前版本的颜色。修改覆盖的行和修改开始一行中修改之后的部分没有颜色，
+    /// 无法换算时为空。
+    fn rebased(self, doc: &Document) -> Vec<LineToken> {
+        if self.revision == doc.revision {
+            return self.tokens;
+        }
+        let Some(shift) = self.shift(doc) else {
+            return Vec::new();
+        };
+        (self.tokens.into_iter())
+            .filter_map(|token| {
+                let (line, limit) = shift.forward(token.line)?;
+                (token.token.end <= limit).then_some(LineToken { line, ..token })
+            })
+            .collect()
+    }
+
+    /// 颜色版本中的行 `lines` 在文档 `doc` 当前文本中对应的行，含其后修改覆盖的行。无法换算时
+    /// 为 `None`。
+    fn forward_lines(&self, doc: &Document, lines: Range<usize>) -> Option<Range<usize>> {
+        if self.revision == doc.revision || lines.is_empty() {
+            return Some(lines);
+        }
+        let shift = self.shift(doc)?;
+        let edited = shift.edited();
+        let start = shift
+            .forward(lines.start)
+            .map_or(edited.start, |(line, _)| line);
+        let end = (shift.forward(lines.end - 1)).map_or(edited.end, |(line, _)| line + 1);
+        Some(start..end.max(start))
+    }
+
     /// 颜色的版本之后文档 `doc` 经过的修改，多处修改取覆盖各处的范围。
     fn shift(&self, doc: &Document) -> Option<Shift> {
         let key = (self.revision, doc.revision);
@@ -76,20 +112,23 @@ pub(super) fn forget_colors(
 
 impl App {
     /// 以插件 `plugin` 为文档版本 `(document, revision)` 给出的 `tokens` 替换它此前给出的颜色。
+    /// 给出 `lines` 时只替换这些行，此前的颜色和新给的颜色都换算到当前版本后合并。
     ///
-    /// 版本不是文档的当前版本时忽略，插件会收到其后的改动并重新给出。插件没有跟踪该文档，或有
-    /// 种类无法识别的段时写入输出记录。
+    /// 版本须是最近发给插件的版本之一，否则忽略。版本落后时颜色随其后的修改平移，修改覆盖的
+    /// 行等插件处理那些修改后再给出。插件没有跟踪该文档，有种类无法识别的段，或颜色总数超过
+    /// 上限时写入输出记录。
     pub(super) fn code_set_colors(
         &mut self,
         plugin: &str,
         (document, revision): (u64, u64),
+        lines: Option<Range<usize>>,
         mut tokens: Vec<LineToken>,
         dropped: usize,
     ) {
         let id = DocumentId(document);
         let followed = (self.plugins.as_ref())
             .and_then(|p| p.code.running.get(plugin))
-            .is_some_and(|p| p.followed.contains(&id));
+            .is_some_and(|p| p.followed.contains_key(&id));
         if !followed || self.editor.document(id).is_none() {
             let text = t!("plugin-log-code-colors-unfollowed", document = document);
             self.code_log(plugin, &text);
@@ -102,11 +141,13 @@ impl App {
         let (Some(plugins), Some(doc)) = (self.plugins.as_mut(), self.editor.document(id)) else {
             return;
         };
-        let (Some(rope), true) = (doc.text().rope(), doc.revision == revision) else {
+        let sent = (plugins.code.running.get(plugin))
+            .and_then(|process| process.followed.get(&id))
+            .and_then(|sent| sent.iter().find(|&&(at, _)| at == revision));
+        let (Some(rope), Some(&(_, count))) = (doc.text().rope(), sent) else {
             return;
         };
-        let lines = rope.len_lines();
-        tokens.retain(|token| token.line < lines && token.token.start < token.token.end);
+        tokens.retain(|token| token.line < count && token.token.start < token.token.end);
         tokens.sort_unstable_by_key(|token| (token.line, token.token.start));
         let mut kept: Vec<LineToken> = Vec::with_capacity(tokens.len());
         for token in tokens {
@@ -117,15 +158,46 @@ impl App {
                 kept.push(token);
             }
         }
-        forget_colors(&mut plugins.code.colors, id, plugin);
-        if !kept.is_empty() {
-            (plugins.code.colors.entry(id).or_default()).push(Colors {
-                plugin: plugin.to_owned(),
-                revision,
-                lines,
-                tokens: kept,
-                shift: Cell::new(None),
-            });
+        let given = Colors {
+            plugin: plugin.to_owned(),
+            revision,
+            lines: count,
+            tokens: kept,
+            shift: Cell::new(None),
+        };
+        let list = plugins.code.colors.entry(id).or_default();
+        let earlier = (list.iter().position(|colors| colors.plugin == plugin))
+            .map(|index| list.swap_remove(index));
+        let colors = match lines.map(|lines| given.forward_lines(doc, lines)) {
+            None => given,
+            Some(None) => {
+                list.extend(earlier);
+                return;
+            }
+            Some(Some(lines)) => {
+                let mut tokens = earlier.map_or_else(Vec::new, |earlier| earlier.rebased(doc));
+                let from = tokens.partition_point(|token| token.line < lines.start);
+                let to = tokens.partition_point(|token| token.line < lines.end);
+                tokens.splice(from..to, given.rebased(doc));
+                Colors {
+                    plugin: plugin.to_owned(),
+                    revision: doc.revision,
+                    lines: rope.len_lines(),
+                    tokens,
+                    shift: Cell::new(None),
+                }
+            }
+        };
+        let stored = colors.tokens.len();
+        if (1..=MAX_STORED).contains(&stored) {
+            list.push(colors);
+        }
+        if list.is_empty() {
+            plugins.code.colors.remove(&id);
+        }
+        if stored > MAX_STORED {
+            let text = t!("plugin-log-code-colors-too-many", count = MAX_STORED);
+            self.code_log(plugin, &text);
         }
         self.request_redraw();
     }
