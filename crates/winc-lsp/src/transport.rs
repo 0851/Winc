@@ -3,6 +3,7 @@
 //! 服务器可以是本机的子进程（[`Process`]），也可以是调用方启动的其他进程，例如经连接在远端
 //! 运行的命令（[`Spawned`]）；两者都经 [`Control`] 检查退出和终止。
 
+use std::collections::VecDeque;
 use std::io::{self, BufRead, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -20,6 +21,11 @@ const MAX_MESSAGE: u64 = 64 << 20;
 /// 读过更大的消息后，在等待下一帧之前释放多余容量，使一次大响应不在空闲时持续占用内存。
 /// 取值与每台服务器保留的标准错误上限相同，使空闲时的两块缓冲区处于同一量级。
 const RETAINED_BODY: usize = 64 << 10;
+
+/// 每台服务器保留的标准错误上限（64 KiB）。
+///
+/// 保留最近的输出供排查启动和运行问题。持续输出时移除最早的字节，使日志内存不随运行时间增长。
+pub(crate) const LOG_BYTES: usize = 64 << 10;
 
 /// 读取一帧的结果。
 pub(crate) enum Frame {
@@ -43,11 +49,19 @@ pub(crate) fn read(reader: &mut impl BufRead, body: &mut Vec<u8>) -> io::Result<
     read_limited(reader, body, MAX_MESSAGE)
 }
 
-/// 按指定的正文上限（字节）读取一帧，供测试使用较小的上限。
+/// 按指定的正文上限（字节）读取一帧。
 ///
 /// 帧的第一个报头字段之前，不是报头且以换行结尾的行被丢弃，并重新计算报头长度上限。
 /// 已读到报头字段之后，无效的行返回错误。
-fn read_limited(reader: &mut impl BufRead, body: &mut Vec<u8>, max: u64) -> io::Result<Frame> {
+///
+/// # Errors
+///
+/// 读取失败、报头无效或帧未读完时返回错误。
+pub(crate) fn read_limited(
+    reader: &mut impl BufRead,
+    body: &mut Vec<u8>,
+    max: u64,
+) -> io::Result<Frame> {
     body.clear();
     body.shrink_to(RETAINED_BODY);
     let mut header = Vec::new();
@@ -123,6 +137,48 @@ pub(crate) fn write(writer: &mut impl Write, body: &str) -> io::Result<()> {
     write!(writer, "Content-Length: {}\r\n\r\n", body.len())?;
     writer.write_all(body.as_bytes())?;
     writer.flush()
+}
+
+/// 阻塞读取 `stderr` 直到结束，每读到一段数据就交给 `keep`。读取出错时同样结束。
+pub(crate) fn read_chunks(mut stderr: impl Read, mut keep: impl FnMut(&[u8])) {
+    /// 每次读取标准错误的缓冲区大小（8 KiB）。
+    ///
+    /// 取标准库 `BufReader` 目前的默认容量。标准错误只用于保留日志，不需要更大的单次读取。
+    const CHUNK: usize = 8 << 10;
+    let mut buffer = [0; CHUNK];
+    loop {
+        match stderr.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => keep(&buffer[..n]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+}
+
+/// 把 `chunk` 追加到日志 `log`，总量超过 [`LOG_BYTES`] 时移除最早的字节。
+pub(crate) fn retain_tail(log: &mut VecDeque<u8>, chunk: &[u8]) {
+    let excess = (log.len() + chunk.len()).saturating_sub(LOG_BYTES);
+    log.drain(..excess.min(log.len()));
+    log.extend(chunk);
+}
+
+/// 取出本机子进程的三个管道，与进程一起作为已启动的服务器。
+///
+/// # Errors
+///
+/// 进程缺少某个管道时返回错误。
+pub(crate) fn local(mut process: Process) -> io::Result<Spawned> {
+    let missing = |name: &str| io::Error::other(format!("Missing server {name}"));
+    let stdin = process.0.stdin.take().ok_or_else(|| missing("stdin"))?;
+    let stdout = process.0.stdout.take().ok_or_else(|| missing("stdout"))?;
+    let stderr = process.0.stderr.take().ok_or_else(|| missing("stderr"))?;
+    Ok(Spawned {
+        stdin: Box::new(stdin),
+        stdout: Box::new(stdout),
+        stderr: Box::new(stderr),
+        control: Box::new(process),
+    })
 }
 
 /// 客户端连接服务器所需的设置。
