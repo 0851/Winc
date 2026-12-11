@@ -11,6 +11,7 @@ use winc_typeset::{LaidBlock, Memo};
 
 mod code;
 mod flow;
+mod media;
 mod rich;
 mod typeset;
 
@@ -20,8 +21,10 @@ pub(crate) use rich::{RichLines, TONE_PAD, rich_font, rich_line};
 pub(crate) use typeset::TypesetRow;
 
 use super::wrap_text;
+use crate::app::plugins::pages::{Anim, ImageRef, Media, MediaSource};
 use crate::app::plugins::pages::{LinkTarget, PageTree, PageView, Tone, URL_KEY};
 use flow::{Flow, between, block_key, block_ranges, gap_kind};
+use std::path::PathBuf;
 
 /// 正文列的最大宽度（逻辑像素）。
 const MAX_WIDTH: f32 = 720.0;
@@ -54,6 +57,14 @@ pub(crate) trait PageMeasure {
     fn text(&mut self, font: Font, text: &str) -> f32;
     /// 标识为 `id` 的多行输入框在宽度 `width` 下按内容折行后的高度（逻辑像素）。
     fn field(&mut self, id: &str, width: f32) -> f32;
+    /// 登记图片并返回按密度换算后的逻辑尺寸。
+    fn image(&mut self, _source: &MediaSource) -> Option<(f32, f32)> {
+        None
+    }
+    /// 取出这个块排版依赖的图片。
+    fn take_images(&mut self) -> HashMap<PathBuf, MediaSource> {
+        HashMap::new()
+    }
     /// 排出 `job` 中的各块，结果与 `job.blocks` 一一对应，排版缓存用 `memo`。
     fn typeset(&mut self, job: &TypesetJob<'_>, memo: &mut Memo) -> Vec<LaidBlock>;
 }
@@ -62,6 +73,8 @@ pub(crate) trait PageMeasure {
 pub(crate) struct TypesetJob<'a> {
     /// 要排的各块。
     pub blocks: &'a [Block],
+    /// 在读取线程上解析的图片引用。
+    pub images: &'a [ImageRef],
     /// 块的宽度（逻辑像素）。
     pub width: f32,
     /// 正文字号（逻辑像素）。
@@ -154,6 +167,10 @@ pub(crate) enum RowKind {
     Separator,
     /// 排版引擎排好的一块 Markdown、公式或表格。
     Typeset(TypesetRow),
+    /// 图片和热点坐标的缩放比例。
+    Media(Media, f32),
+    /// 动画的焦点键、内容、图片宽度和热点坐标的缩放比例。
+    Anim(Arc<str>, Anim, f32, f32),
     /// 标签组的标签条。
     TabStrip {
         /// 标签组的焦点键。
@@ -203,7 +220,9 @@ impl PageRow {
                 ..
             }
             | RowKind::Input { id, .. } => **id == *key,
-            RowKind::Link { key: own, .. } | RowKind::TabStrip { key: own, .. } => **own == *key,
+            RowKind::Anim(own, ..)
+            | RowKind::Link { key: own, .. }
+            | RowKind::TabStrip { key: own, .. } => **own == *key,
             RowKind::AccordionHead {
                 key: own, cursor, ..
             } => *cursor && **own == *key,
@@ -218,6 +237,9 @@ impl PageRow {
     /// 焦点键为 `key` 的节点在这一行中的上沿和高度（相对所在块的上沿），这一行不含它时为
     /// `None`。Markdown 中的链接只占它所在的那几行。
     pub(crate) fn focus_box(&self, key: &str) -> Option<(f32, f32)> {
+        if let RowKind::Anim(id, ..) = &self.kind {
+            return (&**id == key).then_some((self.y + self.h - BUTTON_H, BUTTON_H));
+        }
         if let RowKind::Typeset(row) = &self.kind {
             let (top, h) = row.laid.link_box(key.strip_prefix(URL_KEY)?)?;
             return Some((self.y + top, h));
@@ -242,6 +264,8 @@ pub(crate) enum Gap {
 pub(crate) struct Laid {
     /// 各行，位置相对块的上沿。
     pub rows: Vec<PageRow>,
+    /// 这个块依赖的图片，重用排版结果时一并保留。
+    pub images: HashMap<PathBuf, MediaSource>,
     /// 块的高度（逻辑像素）。
     pub h: f32,
 }
@@ -293,6 +317,8 @@ pub(crate) struct LayoutKey {
     pub font: PageFont,
     /// 配色的标识：排版引擎把颜色算进了排版结果，换配色时随之重排。
     pub theme: u64,
+    /// 图片尺寸和进程图片库的版本号。
+    pub images: (u64, u64),
 }
 
 /// 排版时一个多行输入框的宽度和高度。
@@ -387,7 +413,7 @@ impl PageLayout {
         let mut blocks = Vec::new();
         let (mut y, mut prev) = (0.0, None);
         for range in block_ranges(&tree.roots) {
-            let hash = block_key(&tree.roots, range.clone(), view);
+            let hash = block_key(&tree.roots, range.clone(), view, key.images);
             let (first, last) = (
                 gap_kind(&tree.roots[range.start]),
                 gap_kind(&tree.roots[range.end - 1]),

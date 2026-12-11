@@ -64,13 +64,18 @@ pub(super) fn block_ranges(roots: &[PageNode]) -> Vec<Range<usize>> {
 
 /// 顶层节点 `roots[range]` 组成的块的缓存键：各节点的散列，以及其中显示出来的标签组的焦点键、
 /// 打开的子节点和最近打开过的子节点。含多行输入框的块高度随输入而变，不缓存，返回 `None`。
-pub(super) fn block_key(roots: &[PageNode], range: Range<usize>, view: &PageView) -> Option<u64> {
+pub(super) fn block_key(
+    roots: &[PageNode],
+    range: Range<usize>,
+    view: &PageView,
+    images: (u64, u64),
+) -> Option<u64> {
     let mut hasher = DefaultHasher::new();
     let mut path = Vec::new();
     for at in range {
         roots[at].hash.hash(&mut hasher);
         path.push(at as u16);
-        let cacheable = key_walk(&roots[at], &mut path, view, &mut hasher);
+        let cacheable = key_walk(&roots[at], &mut path, view, images, &mut hasher);
         path.pop();
         if !cacheable {
             return None;
@@ -85,13 +90,24 @@ fn key_walk(
     node: &PageNode,
     path: &mut Vec<u16>,
     view: &PageView,
+    images: (u64, u64),
     hasher: &mut DefaultHasher,
 ) -> bool {
     match &node.kind {
         NodeKind::Input {
             multiline: true, ..
         } => false,
+        NodeKind::Media(_) | NodeKind::Anim(_) => {
+            images.hash(hasher);
+            if matches!(node.kind, NodeKind::Anim(_)) {
+                tabs_key(node.id.as_ref(), path).hash(hasher);
+            }
+            true
+        }
         NodeKind::Typeset(typeset) => {
+            if !typeset.images.is_empty() {
+                images.hash(hasher);
+            }
             if typeset.toggles {
                 view.toggle_sig.hash(hasher);
             }
@@ -112,13 +128,13 @@ fn key_walk(
                 return true;
             };
             path.push(at as u16);
-            let cacheable = key_walk(&children[at], path, view, hasher);
+            let cacheable = key_walk(&children[at], path, view, images, hasher);
             path.pop();
             cacheable
         }
         NodeKind::Box { children, .. } => children.iter().enumerate().all(|(at, child)| {
             path.push(at as u16);
-            let cacheable = key_walk(child, path, view, hasher);
+            let cacheable = key_walk(child, path, view, images, hasher);
             path.pop();
             cacheable
         }),
@@ -155,7 +171,11 @@ impl Flow<'_> {
             None,
             &mut rows,
         );
-        Laid { rows, h }
+        Laid {
+            rows,
+            h,
+            images: self.m.take_images(),
+        }
     }
 
     /// 返回文字为 `text` 的按钮在宽度 `width` 中的宽度。
@@ -225,6 +245,8 @@ impl Flow<'_> {
             .iter()
             .map(|node| match &node.kind {
                 NodeKind::Button { text, .. } => Some(self.button_width(text, width)),
+                NodeKind::Media(media) => Some(self.media_box(media, None, width).0),
+                NodeKind::Anim(anim) => Some(self.animation_box(anim, width).0),
                 NodeKind::Link { text, .. } => Some(
                     self.m
                         .text(Font::ui(self.size), text)
@@ -399,6 +421,15 @@ impl Flow<'_> {
                 (kind, h, width)
             }
             NodeKind::Separator => (RowKind::Separator, 1.0, width),
+            NodeKind::Media(media) => {
+                let (w, h, scale) = self.media_box(media, None, width);
+                (RowKind::Media(media.clone(), scale), h, w)
+            }
+            NodeKind::Anim(anim) => {
+                let (w, h, image_w, scale) = self.animation_box(anim, width);
+                let key = Arc::from(&*tabs_key(node.id.as_ref(), path));
+                (RowKind::Anim(key, anim.clone(), image_w, scale), h, w)
+            }
             NodeKind::Typeset(typeset) => {
                 return self.typeset(node.hash, typeset, (x, y, width), rows);
             }

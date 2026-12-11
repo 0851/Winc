@@ -6,6 +6,7 @@ use winc_config::Json;
 use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 
 use super::asks::{self, Ask};
+use super::assets::{self, MAX_ASSETS};
 use super::diffs;
 use super::host::{self, HostRequest};
 use super::marks;
@@ -14,18 +15,21 @@ use super::place::{FileRef, read_file_ref};
 use super::status::{self, StatusUpdate};
 use crate::app::lsp::{LineToken, token_kind};
 use crate::app::plugins::pages::{
-    MAX_CELL_TEXT, MAX_DEPTH, MAX_FIELD_TEXT, MAX_MARKDOWN, MAX_NODES, MAX_PAGE_CELLS,
-    MAX_TABLE_CELLS, MAX_TABLE_COLUMNS, PageNode, PageTree, URL_KEY,
+    Blob, MAX_BOX, MAX_CELL_TEXT, MAX_DEPTH, MAX_FIELD_TEXT, MAX_FRAMES, MAX_HOTSPOTS, MAX_IMAGE,
+    MAX_MARKDOWN, MAX_NODES, MAX_PAGE_CELLS, MAX_PIXELS, MAX_SVG, MAX_TABLE_CELLS,
+    MAX_TABLE_COLUMNS, MIN_FRAME_MS, PageNode, PageTree, URL_KEY,
 };
 use winc_i18n::t;
 use winc_syntax::Token;
 
-/// 接收的单条消息正文的字节数上限（4 MiB），只有 [`LARGE_METHODS`] 可以用到。
-pub(super) const MAX_MESSAGE: u64 = 4 << 20;
+/// [`LARGE_METHODS`] 的消息正文的字节数上限（4 MiB），告知插件的数值。
+const MAX_BODY: usize = 4 << 20;
+/// 读取线程接受的单条消息正文的字节数上限。
+pub(super) const MAX_MESSAGE: u64 = MAX_BODY as u64;
 /// [`LARGE_METHODS`] 以外的消息正文的字节数上限（1 MiB）。
 const MAX_OTHER: usize = 1 << 20;
 /// 正文可以超过 [`MAX_OTHER`] 的方法。
-const LARGE_METHODS: &[&str] = &["winc/render", "winc/update"];
+const LARGE_METHODS: &[&str] = &["winc/render", "winc/update", "winc/putImage"];
 /// 标题、按钮文字和列表项最多保留的字符数。
 pub(super) const MAX_TEXT: usize = 2000;
 /// 按钮标识最多的字符数，更长的按钮被忽略。
@@ -65,6 +69,9 @@ pub(super) const NODE_TYPES: &[&str] = &[
     "markdown",
     "math",
     "table",
+    "image",
+    "svg",
+    "animation",
     "box",
     "tabs",
 ];
@@ -76,6 +83,7 @@ type Handler = fn(&Json) -> Result<Inbound, Reason>;
 const NOTIFICATIONS: &[(&str, Handler)] = &[
     ("winc/render", render),
     ("winc/update", update),
+    ("winc/putImage", assets::put_image),
     ("winc/notify", notify),
     ("winc/setTitle", set_title),
     ("winc/openUrl", open_url),
@@ -114,8 +122,16 @@ pub(super) fn capabilities() -> Json {
     };
     let number = |n: usize| Json::Number(n as f64);
     let limits = Json::object([
-        ("message", number(MAX_MESSAGE as usize)),
+        ("message", number(MAX_BODY)),
         ("messageOther", number(MAX_OTHER)),
+        ("image", number(MAX_IMAGE)),
+        ("images", number(MAX_ASSETS)),
+        ("svg", number(MAX_SVG)),
+        ("imagePixels", number(MAX_PIXELS as usize)),
+        ("imageBox", number(usize::from(MAX_BOX))),
+        ("hotspots", number(MAX_HOTSPOTS)),
+        ("frames", number(MAX_FRAMES)),
+        ("frameMs", number(MIN_FRAME_MS as usize)),
         ("nodes", number(MAX_NODES)),
         ("depth", number(MAX_DEPTH)),
         ("markdown", number(MAX_MARKDOWN)),
@@ -172,6 +188,8 @@ pub(super) enum Reason {
     EditOutside(&'static str),
     /// `winc/applyEdit` 的修改相互重叠。
     EditsOverlap,
+    /// `winc/putImage` 的图片超过上限，值为图片的字节数和上限。
+    ImageTooLarge { length: usize, limit: usize },
 }
 
 impl Reason {
@@ -208,6 +226,13 @@ impl Reason {
             Self::EditsTooLong => t!("plugin-log-code-edits-too-long").to_owned(),
             Self::EditOutside(field) => t!("plugin-log-code-edit-outside", field = *field),
             Self::EditsOverlap => t!("plugin-log-code-edits-overlap").to_owned(),
+            Self::ImageTooLarge { length, limit } => {
+                t!(
+                    "plugin-log-code-image-too-large",
+                    length = *length,
+                    limit = *limit
+                )
+            }
         }
     }
 }
@@ -238,6 +263,13 @@ pub(super) enum Inbound {
         node: Option<PageNode>,
         /// 新节点中因无效或超出上限而没有保留的节点数。
         dropped: usize,
+    },
+    /// 放入键为 `key` 的图片，`blob` 为 `None` 时删除这个键的图片。
+    PutImage {
+        /// 图片的键。
+        key: String,
+        /// 解码、算好散列的图片。
+        blob: Option<Blob>,
     },
     /// 要显示的通知。
     Notify {
@@ -352,6 +384,9 @@ pub(super) fn decode(body: String) -> Parsed {
 /// 解析消息正文 `body`，无效时返回原因。[`LARGE_METHODS`] 以外的方法正文超过 [`MAX_OTHER`]
 /// 时无效。
 fn parse_message(body: &str) -> Result<Inbound, Reason> {
+    if body.len() > MAX_BODY {
+        return Err(Reason::Skipped(body.len() as u64));
+    }
     let message = Json::parse(body).ok_or(Reason::NotJson)?;
     let method = (message.get("method").and_then(Json::as_str)).ok_or(Reason::NoMethod)?;
     if body.len() > MAX_OTHER && !LARGE_METHODS.contains(&method) {

@@ -386,6 +386,7 @@ impl App {
                 self.code_log_dropped(plugin, &page, dropped);
                 self.code_update(plugin, (&page, tab), &id, node);
             }
+            Inbound::PutImage { key, blob } => self.code_put_image(plugin, &key, blob),
             Inbound::Notify { message, error } => self.code_notify(plugin, &message, error),
             Inbound::SetTitle { page, tab, title } => {
                 self.code_set_title(plugin, &page, tab, &title);
@@ -803,11 +804,12 @@ impl App {
         self.code_active_tick(now);
         self.code_status_tick();
         self.code_marks_tick();
+        let playing = self.page_tick(now);
         let plugins: &mut Plugins = self.plugins.as_mut()?;
         if plugins.code.running.is_empty() {
-            return None;
+            return playing;
         }
-        let mut wake: Option<Instant> = None;
+        let mut wake: Option<Instant> = playing;
         let (mut terminated, mut resume) = (Vec::new(), Vec::new());
         let mut due = |at: Instant| wake = Some(wake.map_or(at, |soon| soon.min(at)));
         for (id, process) in &mut plugins.code.running {

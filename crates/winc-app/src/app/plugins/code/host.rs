@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use winc_editor::shell::{Cancel, HeadOutput, PLUGIN_TEXT_LIMIT, Shell};
 
+use super::base64;
 use super::messages::{self, Reason, Request};
 use super::place::{FileRef, read_file_ref};
 use super::*;
@@ -144,7 +145,7 @@ pub(super) fn write_file(params: &Json) -> Result<Request, Reason> {
     let file = read_file_ref(params, method, None)?;
     let data = match (params.get("text"), params.get("base64")) {
         (Some(Json::String(text)), None) => text.as_bytes().to_vec(),
-        (None, Some(Json::String(text))) => decode_base64(text).ok_or_else(|| bad("base64"))?,
+        (None, Some(Json::String(text))) => base64::decode(text).ok_or_else(|| bad("base64"))?,
         _ => return Err(bad("text")),
     };
     if data.len() > PLUGIN_TEXT_LIMIT {
@@ -168,35 +169,6 @@ fn encode_base64(bytes: &[u8]) -> String {
         }
     }
     out
-}
-
-/// 解码标准 base64，允许末尾的 `=` 补齐。出现其他字符、`=` 之后还有内容或长度不对时返回
-/// `None`。
-fn decode_base64(text: &str) -> Option<Vec<u8>> {
-    let body = text.trim_end_matches('=');
-    if !text.len().is_multiple_of(4) || text.len() - body.len() > 2 {
-        return None;
-    }
-    let mut out = Vec::with_capacity(body.len() * 3 / 4);
-    let (mut acc, mut bits) = (0u32, 0u32);
-    for c in body.bytes() {
-        let value = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        };
-        acc = acc << 6 | u32::from(value);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
 }
 
 /// `winc/run` 运行程序的位置。

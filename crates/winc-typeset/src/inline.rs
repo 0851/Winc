@@ -227,7 +227,8 @@ impl Cx<'_, '_> {
             (None, None) => (w * zoom, h * zoom),
         };
         // 不超过一行的宽度，按比例缩小。
-        let fit = (room / w).min(1.0);
+        let edge = self.memo.image_edge.map_or(f32::INFINITY, f32::from);
+        let fit = (room / w).min(edge / w.max(h)).min(1.0);
         let (w, h) = bounded((w * fit).floor().max(1.0), (h * fit).floor().max(1.0));
         Some((path, w, h))
     }

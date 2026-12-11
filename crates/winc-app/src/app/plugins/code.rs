@@ -4,6 +4,8 @@
 //! 过代码插件的窗口不创建线程，也不占用额外的内存。
 
 mod asks;
+mod assets;
+mod base64;
 mod colors;
 mod diffs;
 mod documents;
@@ -12,7 +14,7 @@ mod events;
 mod host;
 mod marks;
 mod messages;
-mod nodes;
+pub(in crate::app::plugins) mod nodes;
 mod place;
 mod process;
 mod spec;
@@ -139,6 +141,8 @@ struct Process {
     marks: marks::FileMarks,
     /// 进程打开的差异标签和正在准备的差异。
     diffs: diffs::Diffs,
+    /// 进程用 `winc/putImage` 送来的图片，进程停止时清空。
+    assets: assets::Assets,
     /// 测试用：没有连接时发给进程的消息。
     #[cfg(test)]
     sent: Vec<String>,
@@ -182,12 +186,14 @@ impl Process {
             active: None,
             marks: marks::FileMarks::default(),
             diffs: diffs::Diffs::default(),
+            assets: assets::Assets::default(),
             #[cfg(test)]
             sent: Vec::new(),
         }
     }
 
-    /// 终止进程，丢弃排队的消息，结束它在工作线程上运行的程序，移去它的状态栏文字项和文件标记。
+    /// 终止进程，丢弃排队的消息，结束它在工作线程上运行的程序，移去它的状态栏文字项、文件标记
+    /// 和送来的图片。
     /// 等待用户的请求不再应答，面板或对话框由 [`App::code_tick`] 关闭。它打开的差异标签保持
     /// 打开，但不再属于进程。
     fn stop(&mut self) {
@@ -198,6 +204,7 @@ impl Process {
         self.asking = None;
         self.active = None;
         self.marks = marks::FileMarks::default();
+        self.assets = assets::Assets::default();
         self.diffs.forget_tabs();
         self.interaction = None;
         self.edit_grant = None;

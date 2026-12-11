@@ -39,6 +39,7 @@ fn key(tree: &PageTree, theme: u64) -> LayoutKey {
     LayoutKey {
         revision: tree.revision,
         view: 0,
+        images: (0, 0),
         width: 400.0,
         font: [14.0, 10.0],
         theme,

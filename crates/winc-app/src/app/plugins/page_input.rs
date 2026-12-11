@@ -3,6 +3,8 @@
 
 mod field;
 mod tabs;
+pub(super) mod timers;
+pub(crate) use timers::AnimButton;
 
 use std::sync::Arc;
 
@@ -29,6 +31,10 @@ pub(crate) enum HitKind {
     /// Markdown 中折叠块的标题，`id` 是折叠块的开合标识（十六进制），点击时展开或收起，显示
     /// 手形光标。
     Details,
+    /// 有标识的图片热点。
+    Hotspot,
+    /// 本地播放按钮或进度条。
+    Anim(AnimButton),
 }
 
 /// 页面上一个按钮、链接、输入框或标题在本帧的命中信息。
@@ -85,8 +91,12 @@ impl App {
         let Hover::PluginPage(at) = self.pointer.hover else {
             return false;
         };
-        (self.hits.plugin_page.get(at))
-            .is_some_and(|(_, hit)| matches!(hit.kind, HitKind::Link | HitKind::Details))
+        (self.hits.plugin_page.get(at)).is_some_and(|(_, hit)| {
+            matches!(
+                hit.kind,
+                HitKind::Link | HitKind::Details | HitKind::Hotspot | HitKind::Anim(_)
+            )
+        })
     }
 
     /// 按横向滚动量 `dx`（逻辑像素，向右滚动为负）滚动页面 `doc` 中位于 (`x`, `y`) 的比正文列
@@ -110,7 +120,7 @@ impl App {
         true
     }
 
-    /// 指针停在插件页面上带提示的按钮上时返回按钮的范围和提示。
+    /// 返回指针所指控件或图片热点的范围和提示。
     pub(crate) fn page_tip(&self) -> Option<(Rect, String)> {
         let Hover::PluginPage(at) = self.pointer.hover else {
             return None;
@@ -139,7 +149,7 @@ impl App {
     /// 所在的页面已不显示（上一帧之后切换了标签或侧栏视图）时忽略。进程已退出的侧栏页面上
     /// 只有重新启动按钮，点击时重新启动进程。
     pub(in crate::app) fn click_page_button(&mut self, index: usize) {
-        let Some((_, hit)) = self.hits.plugin_page.get(index) else {
+        let Some(&(rect, ref hit)) = self.hits.plugin_page.get(index) else {
             return;
         };
         let (doc, kind, id) = (hit.doc, hit.kind, hit.id.to_string());
@@ -165,11 +175,22 @@ impl App {
                 return;
             }
             HitKind::Inert => return,
-            HitKind::Button | HitKind::Link | HitKind::Tab(_) | HitKind::Details => {}
+            _ => {}
         }
         self.leave_page_field(doc);
         self.set_focus(self.page_home_focus(doc));
         match kind {
+            HitKind::Anim(button) => {
+                if let Some(page) = self.plugin_page_mut(doc) {
+                    page.focus = Some(id);
+                }
+                if button == AnimButton::Scrub {
+                    self.pointer.drag = Drag::PageScrub { doc, rect };
+                    self.scrub_page(doc, rect, self.pointer.mouse.0);
+                } else {
+                    self.animation_button(doc, button, 0.0);
+                }
+            }
             HitKind::Tab(at) => self.click_page_tab(doc, &id, at),
             HitKind::Details => self.toggle_page_details(doc, &id),
             _ => self.run_page_action(doc, action),
@@ -200,7 +221,7 @@ impl App {
                     );
                 }
             }
-            PageAction::Field | PageAction::Tabs => {}
+            PageAction::Field | PageAction::Tabs | PageAction::Anim => {}
         }
     }
 
@@ -249,6 +270,15 @@ impl App {
         let page = (self.page_area(doc).h * 0.9).max(step);
         let space =
             matches!(key, Key::Named(NamedKey::Space)) || *key == Key::Character(" ".into());
+        let button = match key {
+            Key::Named(NamedKey::ArrowLeft) => Some(AnimButton::Previous),
+            Key::Named(NamedKey::ArrowRight) => Some(AnimButton::Next),
+            _ if space => Some(AnimButton::Toggle),
+            _ => None,
+        };
+        if button.is_some_and(|button| self.animation_button(doc, button, 0.0)) {
+            return;
+        }
         match key {
             Key::Named(NamedKey::ArrowUp) => self.scroll_page_by(doc, step),
             Key::Named(NamedKey::ArrowDown) => self.scroll_page_by(doc, -step),

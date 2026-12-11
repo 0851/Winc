@@ -44,29 +44,39 @@ pub(super) fn theme_key(p: &Palette, surface: Color) -> u64 {
     })
 }
 
-/// 排出 `job` 中的各块：宽度为 `job.width`，字号为 `job.size`，图片只显示替代文字。`surface`
-/// 是页面的底色，`memo` 是页面的排版缓存。
+/// 为排版引擎提供插件图片的槽位，未识别的地址显示替代文字。
 pub(super) fn lay(
-    app: &App,
-    frame: &mut Frame<'_>,
-    surface: Color,
+    measure: &mut Measurer<'_, '_>,
     job: &TypesetJob<'_>,
     memo: &mut Memo,
 ) -> Vec<LaidBlock> {
+    let app = measure.app;
     let p = &*app.palette;
-    let images = HashMap::new();
+    let Some(images) = app.page_image_slots() else {
+        return Vec::new();
+    };
+    let mut refs = HashMap::new();
+    for image in job.images {
+        if let Some(path) = app.page_image_path(measure.plugin, &image.source) {
+            if images.contains_key(&path) {
+                measure.images.insert(path.clone(), image.source.clone());
+            }
+            refs.insert(image.url.as_str(), (path, &image.source));
+        }
+    }
     let token = |kind| p.token(kind);
+    memo.limit_image_edge(crate::app::plugins::pages::MAX_BOX);
     let mut cx = Cx {
-        frame,
+        frame: measure.frame,
         base: job.size,
         prose: PROSE_FONT,
         token: &token,
-        surface,
+        surface: measure.base,
         accent: p.accent,
         colors: Colors::new(p.text, p.text_muted, p.accent, p.dark),
         dark: p.dark,
-        images: &images,
-        image_path: &|_| None,
+        images,
+        image_path: &|url| refs.get(url).map(|(path, _)| path.clone()),
         wanted: Vec::new(),
         memo,
         toggled: job.toggled,
@@ -113,6 +123,11 @@ pub(super) fn lay(
         );
         block.scrolls = out.scrolls;
         laid.push(block);
+    }
+    for (path, url) in cx.wanted {
+        if let Some((_, source)) = refs.get(url.as_str()) {
+            measure.images.insert(path, (*source).clone());
+        }
     }
     laid
 }
@@ -183,6 +198,13 @@ pub(super) fn draw(
                     },
                 };
                 app.hits.plugin_page.push((visible, hit));
+            }
+            Item::Image { rect, path, .. } => {
+                let rect = at(rect);
+                let visible = rect.intersect(clip);
+                if visible.w > 0.0 && visible.h > 0.0 {
+                    media::pixels(app, frame, path, rect, clip, true);
+                }
             }
             Item::Check { rect, checked, .. } => draw_check(frame, p, at(rect), *checked, clip),
             _ => draw_typeset_items(frame, [item], (left - off, y), page, clip),

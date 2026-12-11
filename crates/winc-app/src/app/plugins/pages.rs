@@ -7,17 +7,22 @@ use winc_editor::DocumentId;
 
 use super::*;
 
+mod media;
 mod shown;
 mod tree;
 mod typeset;
 
-pub(crate) use shown::PageView;
+pub(crate) use media::{
+    Anim, Blob, DEFAULT_FRAME_MS, Hotspot, MAX_BOX, MAX_FRAMES, MAX_HOTSPOTS, MAX_IMAGE,
+    MAX_PIXELS, MAX_SVG, MIN_FRAME_MS, Media, MediaSource, Repeat,
+};
+pub(crate) use shown::{AnimState, PageView};
 pub(crate) use tree::{
     MAX_CONTROLS, MAX_DEPTH, MAX_INPUTS, MAX_NODES, MAX_PAGE_TEXT, NodeKind, PageNode, PageTree,
     RichText, Span, SpanColor, SpanStyle, Tone, UpdateError, tabs_key,
 };
 pub(crate) use typeset::{
-    Cell, MAX_CELL_TEXT, MAX_MARKDOWN, MAX_MATH, MAX_PAGE_CELLS, MAX_TABLE_CELLS,
+    Cell, ImageRef, MAX_CELL_TEXT, MAX_MARKDOWN, MAX_MATH, MAX_PAGE_CELLS, MAX_TABLE_CELLS,
     MAX_TABLE_COLUMNS, TableSpec, Typeset,
 };
 
@@ -48,6 +53,8 @@ pub(crate) enum PageAction {
     Field,
     /// 标签组：折叠面板打开或收起当前的子节点，标签组不做什么。
     Tabs,
+    /// 动画：开始或暂停播放。
+    Anim,
 }
 
 /// 页面的状态。

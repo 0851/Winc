@@ -5,7 +5,10 @@ use std::sync::Arc;
 
 use winc_config::Json;
 
+mod media;
 mod typeset;
+
+pub(in crate::app::plugins) use media::{decode, image_mime, valid_key};
 
 use super::messages::{MAX_TEXT, clip, openable, plain, valid_id};
 use crate::app::plugins::pages::{
@@ -164,6 +167,9 @@ fn kind(item: &Json) -> Option<NodeKind> {
         "markdown" => typeset::markdown(item),
         "math" => typeset::math(item),
         "table" => typeset::table(item),
+        "image" => media::image(item),
+        "svg" => media::svg(item),
+        "animation" => media::animation(item),
         "code" => Some(NodeKind::Code {
             text: text()?,
             language: (item.get("language").and_then(Json::as_str))

@@ -9,6 +9,10 @@ use winc_preview::markdown::{Align, Block, Inline, Run, SoftBreaks, Style, parse
 
 use crate::app::preview::markdown::laid::has_toggles;
 
+mod images;
+
+pub(crate) use images::ImageRef;
+
 /// 一个 Markdown 节点最多保留的字节数。
 pub(crate) const MAX_MARKDOWN: usize = 256 * 1024;
 /// 一个公式最多保留的字符数。
@@ -33,6 +37,8 @@ pub(crate) struct Typeset {
     pub links: Arc<[String]>,
     /// 块中是否有开合状态（`<details>`、Mermaid 图），有时排版结果还取决于页面中的开合记录。
     pub toggles: bool,
+    /// 块中会加载的图片地址，排版结果还取决于这些图片的读取状态。
+    pub images: Arc<[ImageRef]>,
     /// 节点中文字的字符数。
     pub chars: usize,
     /// 节点中表格的单元格数。
@@ -82,6 +88,7 @@ impl Typeset {
         blocks.hash(&mut hasher);
         Self {
             toggles: blocks.iter().any(has_toggles),
+            images: images::collect(&blocks).into(),
             blocks: blocks.into(),
             links: links.into(),
             chars,
@@ -137,28 +144,35 @@ fn styled(text: &str, flags: u16) -> Inline {
 /// 把 `blocks` 中各行内文字的链接地址按出现的先后记入 `out`，已有的地址不再记，最多
 /// [`MAX_LINKS`] 个。
 fn collect_links(blocks: &[Block], out: &mut Vec<String>) {
-    /// 把 `inline` 中的链接记入 `out`。
-    fn add(inline: &Inline, out: &mut Vec<String>) {
+    each_inline(blocks, &mut |inline| {
         for link in &inline.links {
             if out.len() < MAX_LINKS && !out.contains(link) {
                 out.push(link.clone());
             }
         }
-    }
+    });
+}
+
+/// 对 `blocks` 中的每段行内文字（含嵌套的块和表格单元格）依次调用 `f`。
+fn each_inline(blocks: &[Block], f: &mut dyn FnMut(&Inline)) {
     for block in blocks {
         match block {
-            Block::Paragraph(inline) | Block::Heading(_, inline) => add(inline, out),
-            Block::Table(_, rows, _) => rows.iter().flatten().for_each(|cell| add(cell, out)),
+            Block::Paragraph(inline) | Block::Heading(_, inline) => f(inline),
+            Block::Table(_, rows, _) => {
+                for cell in rows.iter().flatten() {
+                    f(cell);
+                }
+            }
             Block::Details {
                 summary, blocks, ..
             } => {
-                add(summary, out);
-                collect_links(blocks, out);
+                f(summary);
+                each_inline(blocks, f);
             }
-            Block::Quote(_, inner) | Block::Footnote(_, inner) => collect_links(inner, out),
+            Block::Quote(_, inner) | Block::Footnote(_, inner) => each_inline(inner, f),
             Block::List(_, items) => {
                 for item in items {
-                    collect_links(&item.blocks, out);
+                    each_inline(&item.blocks, f);
                 }
             }
             Block::Code { .. } | Block::Math(..) | Block::Rule(_) => {}

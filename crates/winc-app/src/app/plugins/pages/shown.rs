@@ -2,7 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use super::media::{Anim, Repeat};
 use super::tree::{NodeKind, PageNode, tabs_key};
 use super::{LinkTarget, PageAction, PageState, PluginPage, URL_KEY};
 use crate::system::openable_url;
@@ -23,9 +25,107 @@ struct TabChoice {
     cursor: u16,
 }
 
+/// 一个动画的播放状态。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AnimState {
+    /// 正在显示的帧。
+    pub frame: usize,
+    /// 是否在播放。
+    pub playing: bool,
+    /// 是否正在倒着播放（往复播放的回程）。
+    pub back: bool,
+    /// 下一次换帧的时刻，刚开始播放、尚未排定时为 `None`。
+    pub next: Option<Instant>,
+}
+
+impl AnimState {
+    /// 动画 `anim` 刚显示时的状态：停在第一帧，`autoplay` 为真时开始播放。
+    pub(crate) fn initial(anim: &Anim) -> Self {
+        Self {
+            frame: 0,
+            playing: anim.autoplay && anim.frames.len() > 1,
+            back: false,
+            next: None,
+        }
+    }
+
+    /// 播放一帧：按 `anim` 的重复方式前进，不再重复时停在最后一帧。
+    pub(crate) fn advance(&mut self, anim: &Anim) {
+        let last = anim.frames.len().saturating_sub(1);
+        if last == 0 {
+            self.playing = false;
+            return;
+        }
+        let at = self.frame.min(last);
+        match (self.back, at) {
+            (false, at) if at < last => self.frame = at + 1,
+            (false, _) => match anim.repeat {
+                Repeat::Loop => self.frame = 0,
+                Repeat::Once => self.playing = false,
+                Repeat::Reflect => (self.back, self.frame) = (true, last - 1),
+            },
+            (true, at) if at > 0 => self.frame = at - 1,
+            (true, _) => (self.back, self.frame) = (false, 1),
+        }
+    }
+
+    /// 手动换到前一帧（`back` 为真）或后一帧，到两端时绕到另一端。
+    pub(crate) fn step(&mut self, anim: &Anim, back: bool) {
+        let count = anim.frames.len().max(1);
+        let at = self.frame.min(count - 1);
+        self.frame = match back {
+            true => (at + count - 1) % count,
+            false => (at + 1) % count,
+        };
+        self.back = false;
+        self.next = None;
+    }
+
+    /// 开始或暂停播放。停在最后一帧的单次播放从头开始。
+    pub(crate) fn toggle(&mut self, anim: &Anim) {
+        self.playing = !self.playing && anim.frames.len() > 1;
+        self.next = None;
+        let last = anim.frames.len().saturating_sub(1);
+        if self.playing && !self.back && self.frame >= last && anim.repeat == Repeat::Once {
+            self.frame = 0;
+        }
+    }
+
+    /// 到了 `now` 时按需换帧，返回帧是否变了。尚未排定下一次换帧时排定，不换帧。
+    pub(crate) fn tick(&mut self, anim: &Anim, now: Instant) -> bool {
+        if !self.playing {
+            self.next = None;
+            return false;
+        }
+        let dur = Duration::from_millis(u64::from(anim.duration(self.frame)));
+        let Some(due) = self.next else {
+            self.next = Some(now + dur);
+            return false;
+        };
+        if now < due {
+            return false;
+        }
+        let before = self.frame;
+        self.advance(anim);
+        let dur = Duration::from_millis(u64::from(anim.duration(self.frame)));
+        self.next = self.playing.then(|| {
+            if due + dur > now {
+                due + dur
+            } else {
+                now + dur
+            }
+        });
+        self.frame != before || !self.playing
+    }
+}
+
 /// 页面在一个标签中的显示状态。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PageView {
+    /// 上次核对动画状态时的内容版本号。
+    anim_revision: u64,
+    /// 各动画的播放状态，键为动画的焦点键。
+    pub anims: HashMap<Arc<str>, AnimState>,
     /// 各标签组中用户的选择。
     choices: Vec<TabChoice>,
     /// 显示状态的版本号，选择或折叠块的开合变化时加一，布局据此判断是否重排。
@@ -129,6 +229,19 @@ impl PluginPage {
         let PageState::Ready(tree) = &self.state else {
             return;
         };
+        if self.view.anim_revision != tree.revision && !self.view.anims.is_empty() {
+            let mut alive = HashSet::new();
+            each_anim(&tree.roots, &mut Vec::new(), None, &mut |key, anim| {
+                if let Some(state) = self.view.anims.get_mut(key) {
+                    state.frame = state.frame.min(anim.frames.len() - 1);
+                    state.back &= anim.repeat == Repeat::Reflect;
+                    state.playing &= anim.frames.len() > 1;
+                    alive.insert(key.to_owned());
+                }
+            });
+            self.view.anims.retain(|key, _| alive.contains(&**key));
+        }
+        self.view.anim_revision = tree.revision;
         if self.view.choices.is_empty() {
             return;
         }
@@ -156,6 +269,28 @@ impl PluginPage {
                 found = Some(info);
             }
         });
+        found
+    }
+
+    /// 焦点键为 `key` 的显示出来的动画。
+    pub(crate) fn anim_of(&self, key: &str) -> Option<Anim> {
+        let PageState::Ready(tree) = &self.state else {
+            return None;
+        };
+        if !tree.animated {
+            return None;
+        }
+        let mut found = None;
+        each_anim(
+            &tree.roots,
+            &mut Vec::new(),
+            Some(&self.view),
+            &mut |other, anim| {
+                if other == key {
+                    found = Some(anim.clone());
+                }
+            },
+        );
         found
     }
 
@@ -201,6 +336,10 @@ impl Stops<'_> {
                 ..
             } => self.list.push((id.clone(), PageAction::Click(id.clone()))),
             NodeKind::Input { id, .. } => self.list.push((id.clone(), PageAction::Field)),
+            NodeKind::Anim(_) => {
+                let key = tabs_key(node.id.as_ref(), path).into_owned();
+                self.list.push((key, PageAction::Anim));
+            }
             NodeKind::Link { target, .. } => self.list.push(link_stop(target)),
             NodeKind::Rich(rich) => {
                 for (_, style) in rich.runs() {
@@ -271,6 +410,50 @@ fn link_stop(target: &LinkTarget) -> (String, PageAction) {
     match target {
         LinkTarget::Url(url) => (format!("{URL_KEY}{url}"), PageAction::Open(url.clone())),
         LinkTarget::Click(id) => (id.clone(), PageAction::Click(id.clone())),
+    }
+}
+
+/// 按文档顺序对 `nodes` 中的每个动画调用 `f`，传入焦点键和动画。`path` 为 `nodes` 所在的位置。
+/// 给出显示状态 `view` 时只访问显示出来的：标签组只进入打开的子节点。
+fn each_anim(
+    nodes: &[PageNode],
+    path: &mut Vec<u16>,
+    view: Option<&PageView>,
+    f: &mut dyn FnMut(&str, &Anim),
+) {
+    for (at, node) in nodes.iter().enumerate() {
+        path.push(at as u16);
+        visit_anim(node, path, view, f);
+        path.pop();
+    }
+}
+
+/// 对位置 `path` 上的节点 `node` 及其子节点中的动画调用 `f`，规则同 [`each_anim`]。
+fn visit_anim(
+    node: &PageNode,
+    path: &mut Vec<u16>,
+    view: Option<&PageView>,
+    f: &mut dyn FnMut(&str, &Anim),
+) {
+    match (&node.kind, view) {
+        (NodeKind::Anim(anim), _) => f(&tabs_key(node.id.as_ref(), path), anim),
+        (
+            NodeKind::Tabs {
+                accordion,
+                selected,
+                children,
+                ..
+            },
+            Some(view),
+        ) => {
+            let key = tabs_key(node.id.as_ref(), path);
+            if let Some(open) = view.open_child(&key, *accordion, *selected, children.len()) {
+                path.push(open as u16);
+                visit_anim(&children[open], path, Some(view), f);
+                path.pop();
+            }
+        }
+        _ => each_anim(node.children(), path, view, f),
     }
 }
 

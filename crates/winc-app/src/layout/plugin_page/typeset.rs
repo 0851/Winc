@@ -42,6 +42,7 @@ impl Flow<'_> {
         }
         let job = TypesetJob {
             blocks: &typeset.blocks,
+            images: &typeset.images,
             width,
             size: self.size,
             toggled: &self.view.toggled,

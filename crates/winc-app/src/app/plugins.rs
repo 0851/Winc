@@ -34,6 +34,7 @@ mod key_rows;
 mod locales;
 pub(crate) mod logs;
 pub(crate) mod nearest;
+pub(crate) mod page_images;
 pub(crate) mod page_input;
 pub(crate) mod pages;
 mod platforms;
@@ -424,6 +425,9 @@ pub(crate) struct Plugins {
     pages: pages::PluginPages,
     /// 本窗口运行着的代码插件进程。
     code: code::CodeProcesses,
+    /// 插件页面中图片的槽位和后台解码。
+    images: page_images::PageImages,
+    timers: page_input::timers::Timers,
     user_snippets: user_snippets::UserSnippets,
     /// 本窗口中用户为各语言切换的自动换行，键为语言标识。
     wraps: BTreeMap<&'static str, bool>,

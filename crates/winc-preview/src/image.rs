@@ -14,6 +14,7 @@ use std::thread;
 use crate::svg::Drawing;
 
 mod animation;
+mod header;
 pub use animation::Gif;
 #[cfg(target_os = "macos")]
 mod imageio;
@@ -28,6 +29,8 @@ const FULL: u32 = u32::MAX;
 ///
 /// 超过时不解码：按 RGBA8 计算，解码结果约需 400 MB（1 亿像素 × 4 字节）。
 pub(crate) const PIXELS_MAX: u64 = 100_000_000;
+/// 插件页面中单张位图和矢量图内嵌位图的像素上限。
+pub const PAGE_PIXELS: u64 = 16_000_000;
 /// 允许读取的图片文件大小上限（字节，256 MiB），超过时拒绝读取。
 pub(crate) const FILE_MAX: u64 = 256 << 20;
 /// 缩放时启用多线程的像素数下限（像素）。
@@ -351,6 +354,31 @@ fn png_dpi(bytes: &[u8]) -> Option<u32> {
         at = at.checked_add(12 + len)?;
     }
     None
+}
+
+/// 同 [`load_bytes`]，但头部标明的像素数（宽 × 高）超过 `max_pixels` 时不解码，直接拒绝。
+///
+/// 只接受 PNG、JPEG、GIF 和 WebP，不能读取尺寸时拒绝。
+///
+/// # Errors
+///
+/// 图片过大、无法识别格式或解码失败时返回原因。
+pub fn load_bytes_within(bytes: &[u8], max_pixels: u64) -> Result<Picture, String> {
+    check_header(bytes, max_pixels)?;
+    load_bytes(bytes)
+}
+
+/// 在分配像素缓冲区前核对图片尺寸。
+pub(crate) fn check_header(bytes: &[u8], max_pixels: u64) -> Result<(), String> {
+    let (width, height) = header::size(bytes)?;
+    if u64::from(width) * u64::from(height) > max_pixels {
+        return Err(winc_i18n::t!(
+            "preview-image-dimensions-too-large",
+            width = width,
+            height = height
+        ));
+    }
+    Ok(())
 }
 
 /// 按内容识别格式并解码内存中的一张图片 `bytes`（docx 等文档包中的图片）。
@@ -720,7 +748,6 @@ fn decode_jpeg_fitted(bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), St
 }
 
 /// 只读 JPEG 的头，返回图片大小；大小不合要求（见 [`check_size`]）时返回原因。
-#[cfg(target_os = "macos")]
 fn jpeg_size(bytes: &[u8]) -> Result<(u32, u32), String> {
     use zune_jpeg::zune_core::bytestream::ZCursor;
 

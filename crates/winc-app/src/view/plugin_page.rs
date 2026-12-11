@@ -3,12 +3,16 @@
 //!
 //! 标签中的页面在进程退出后的说明页和重新启动按钮由编辑区的占位页绘制。
 
+mod media;
 mod rich;
 mod tabs;
 mod typeset;
 
+use crate::app::plugins::pages::MediaSource;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
+use winc_typeset::ImageSlot;
 
 use winc_editor::DocumentId;
 use winc_typeset::{LaidBlock, Memo};
@@ -134,6 +138,8 @@ fn push_hit(
 /// 排版时量取文字和多行输入框：输入框已从页面中取出，折好的行留给绘制使用。
 struct Measurer<'a, 'f> {
     app: &'a App,
+    plugin: &'a str,
+    images: HashMap<PathBuf, MediaSource>,
     frame: &'a mut Frame<'f>,
     inputs: &'a mut [PageField],
     /// 键盘输入所在的输入框。
@@ -165,14 +171,37 @@ impl PageMeasure for Measurer<'_, '_> {
         lines.clamp(FIELD_LINES.0, FIELD_LINES.1) as f32 * AREA_LINE + 2.0 * FIELD_PAD
     }
 
+    fn image(&mut self, source: &MediaSource) -> Option<(f32, f32)> {
+        let path = self.app.page_image_path(self.plugin, source)?;
+        let slot = self.app.page_image_slots()?.get(&path);
+        self.images.insert(path, source.clone());
+        match slot {
+            Some(ImageSlot::Ready {
+                width,
+                height,
+                density,
+                ..
+            }) => {
+                let d = (*density).max(1) as f32;
+                Some(((*width as f32 / d).max(1.0), (*height as f32 / d).max(1.0)))
+            }
+            _ => None,
+        }
+    }
+
+    fn take_images(&mut self) -> HashMap<PathBuf, MediaSource> {
+        std::mem::take(&mut self.images)
+    }
+
     fn typeset(&mut self, job: &TypesetJob<'_>, memo: &mut Memo) -> Vec<LaidBlock> {
-        typeset::lay(self.app, self.frame, self.base, job, memo)
+        typeset::lay(self, job, memo)
     }
 }
 
 /// 绘制各行时共用的状态。
 struct RowPaint {
     doc: DocumentId,
+    plugin: String,
     /// 正文列的左边。
     left: f32,
     /// 绘制范围。
@@ -225,6 +254,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         return;
     };
     let (tree, mut view, sidebar) = (Arc::clone(tree), page.view.clone(), page.sidebar);
+    let plugin = page.plugin.clone();
     let mut inputs = std::mem::take(&mut page.inputs);
     let hscroll = std::mem::take(&mut view.hscroll);
     let base = match sidebar {
@@ -237,8 +267,11 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         width,
         font,
         theme: typeset::theme_key(&app.palette, base),
+        images: app.page_images_revision(&plugin),
     };
     let mut measure = Measurer {
+        plugin: &plugin,
+        images: HashMap::new(),
         app,
         frame,
         inputs: &mut inputs,
@@ -247,6 +280,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         wraps: Vec::new(),
     };
     // 多行输入框的高度随文字变化，每帧按排版时的宽度重新折行核对。
+    let mut rebuilt = false;
     let mut layout = match cached {
         Some(layout)
             if layout.key == key
@@ -255,9 +289,13 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         {
             layout
         }
-        old => PageLayout::new(doc, (&tree, &view), key, old, &mut measure),
+        old => {
+            rebuilt = true;
+            PageLayout::new(doc, (&tree, &view), key, old, &mut measure)
+        }
     };
     let wraps = measure.wraps;
+    app.page_image_layout(&plugin, &layout, rebuilt);
     if let Some(page) = app.plugin_page_mut(doc) {
         page.inputs = inputs;
     }
@@ -286,6 +324,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     let top = area.y + pad - scroll;
     let mut paint = RowPaint {
         doc,
+        plugin,
         left,
         area,
         focus,
@@ -355,6 +394,12 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, paint: &mut RowPaint, row: &Pa
         }
         RowKind::Rich(lines) => rich::draw_rich(app, frame, paint, lines, rect),
         RowKind::Typeset(laid) => typeset::draw(app, frame, paint, row, (laid, y)),
+        RowKind::Media(image, scale) => {
+            media::draw(app, frame, paint, image, rect, *scale);
+        }
+        RowKind::Anim(key, anim, width, scale) => {
+            media::animation(app, frame, paint, (key, anim), rect, (*width, *scale))
+        }
         RowKind::Code(runs) => draw_code(app, frame, runs, rect, clip),
         RowKind::Link { lines, key, target } => {
             let accent = app.palette.accent;

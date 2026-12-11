@@ -34,9 +34,16 @@ pub struct Memo {
     pub(crate) measures: HashMap<u64, (f32, f32, f32)>,
     /// 上次调用 [`Memo::take_touched`] 之后读取或写入的条目。
     touched: Vec<u64>,
+    /// 当前排版中图片的逻辑边长上限。
+    pub(crate) image_edge: Option<u16>,
 }
 
 impl Memo {
+    /// 限制图片的逻辑边长，在准备本次排版之后设置。
+    pub fn limit_image_edge(&mut self, edge: u16) {
+        self.image_edge = Some(edge.max(1));
+    }
+
     /// 返回三项缓存的条目总数。
     pub fn len(&self) -> usize {
         self.flows.len() + self.lines.len() + self.measures.len()

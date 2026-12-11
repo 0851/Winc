@@ -196,6 +196,7 @@ impl App {
     /// 拆分后画其他窗格之前也调用：每个窗格有自己的预览状态。
     pub(crate) fn advance_previews(&mut self) {
         self.poll_markdown();
+        self.poll_page_images();
         self.poll_pdf();
         self.poll_latex();
         self.advance_split();

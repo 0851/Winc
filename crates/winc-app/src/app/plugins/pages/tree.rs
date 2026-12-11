@@ -7,6 +7,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::media::{Anim, Media};
 use super::typeset::{MAX_PAGE_CELLS, Typeset};
 use super::{LinkTarget, URL_KEY};
 
@@ -14,7 +15,7 @@ use super::{LinkTarget, URL_KEY};
 pub(crate) const MAX_NODES: usize = 4096;
 /// 容器（`box` 和 `tabs`）最多嵌套的层数。
 pub(crate) const MAX_DEPTH: usize = 8;
-/// 一个页面最多的控件数：按钮、输入框、标识链接和标签组。
+/// 一个页面最多的控件数：按钮、输入框、标识链接、标签组和动画。
 pub(crate) const MAX_CONTROLS: usize = 512;
 /// 一个页面最多的输入框数。
 pub(crate) const MAX_INPUTS: usize = 64;
@@ -192,6 +193,10 @@ pub(crate) enum NodeKind {
     Separator,
     /// Markdown、公式或表格，由排版引擎排版。
     Typeset(Typeset),
+    /// 图片或 SVG。
+    Media(Media),
+    /// 逐帧播放的图片或 SVG，带播放条。
+    Anim(Anim),
     /// 把子节点排成一列或一行的容器。
     Box {
         /// 是否横排。横排时放不下的子节点换到下一行。
@@ -283,6 +288,7 @@ impl NodeKind {
             Self::Button { .. }
                 | Self::Input { .. }
                 | Self::Tabs { .. }
+                | Self::Anim(_)
                 | Self::Link {
                     target: LinkTarget::Click(_),
                     ..
@@ -307,6 +313,11 @@ impl NodeKind {
             NodeKind::Input { placeholder, .. } => count(placeholder),
             NodeKind::Tabs { titles, .. } => titles.iter().map(count).sum(),
             NodeKind::Typeset(typeset) => typeset.chars,
+            NodeKind::Media(media) => media.text_len(),
+            NodeKind::Anim(anim) => {
+                let labels = anim.labels.iter().map(count).sum::<usize>();
+                labels + anim.frames.iter().map(Media::text_len).sum::<usize>()
+            }
             NodeKind::Separator | NodeKind::Box { .. } => 0,
         }
     }
@@ -355,6 +366,8 @@ pub(crate) struct PageTree {
     pub hash: u64,
     /// 内容的版本号，每棵新的或改过的树各不相同，布局据此判断是否重排。
     pub revision: u64,
+    /// 内容中是否有动画节点（含未显示的标签页中的），没有时不必为播放做任何事。
+    pub animated: bool,
     /// 各标识所在的位置：从顶层起每一层的序号。
     ids: HashMap<Arc<str>, Box<[u16]>>,
 }
@@ -366,6 +379,7 @@ impl PageTree {
             roots,
             hash: 0,
             revision: 0,
+            animated: false,
             ids: HashMap::new(),
         };
         tree.finish();
@@ -380,6 +394,7 @@ impl PageTree {
         self.ids.clear();
         let mut path = Vec::new();
         index(&self.roots, &mut path, &mut self.ids);
+        self.animated = has_anim(&self.roots);
         self.revision = next_revision();
     }
 
@@ -440,6 +455,11 @@ fn index(nodes: &[PageNode], path: &mut Vec<u16>, ids: &mut HashMap<Arc<str>, Bo
         index(node.children(), path, ids);
         path.pop();
     }
+}
+
+/// `nodes` 及其子节点中是否有动画节点。
+fn has_anim(nodes: &[PageNode]) -> bool {
+    (nodes.iter()).any(|node| matches!(node.kind, NodeKind::Anim(_)) || has_anim(node.children()))
 }
 
 /// 位置 `path` 上的节点。

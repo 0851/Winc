@@ -1,0 +1,45 @@
+use super::*;
+
+fn blob(len: usize, seed: u8) -> Blob {
+    Blob::new(vec![seed; len], "image/png")
+}
+
+fn used(keys: &[&str]) -> impl FnOnce() -> HashSet<String> {
+    let keys: HashSet<String> = keys.iter().map(|key| (*key).to_owned()).collect();
+    move || keys
+}
+
+/// 超过上限时先按放入的先后清除没有页面引用的图片，被引用的保留。全部被引用而仍放不下时
+/// 拒绝，图片库和版本号都不变，同名的旧图片仍在。
+#[test]
+fn budget_evicts_the_oldest_unused_images_then_refuses() {
+    let mut assets = Assets::with_budget(100);
+    assert!(assets.put("a", blob(40, 1), used(&[])).is_ok());
+    assert!(assets.put("b", blob(40, 2), used(&[])).is_ok());
+    assert!(assets.put("c", blob(10, 3), used(&[])).is_ok());
+
+    // 放入 40 字节需要腾出 30 字节：最早放入且没被引用的 `a` 被清除，被引用的 `b` 保留。
+    assert!(assets.put("d", blob(40, 4), used(&["b"])).is_ok());
+    assert!(assets.get("a").is_none());
+    assert!(["b", "c", "d"].iter().all(|key| assets.get(key).is_some()));
+
+    // 全部被引用时放不下新的图片，也放不下同名的更大的替换。
+    let before = assets.revision();
+    // 即使可以清除一部分图片，容量仍然不足时也不改变图片库。
+    assert_eq!(
+        assets.put("e", blob(60, 5), used(&["b", "d"])),
+        Err(Refused)
+    );
+    assert!(assets.get("c").is_some());
+    let all = ["b", "c", "d"];
+    assert_eq!(assets.put("e", blob(60, 5), used(&all)), Err(Refused));
+    assert_eq!(assets.put("b", blob(90, 6), used(&all)), Err(Refused));
+    assert_eq!(assets.revision(), before);
+    assert_eq!(assets.get("b").map(|blob| blob.bytes.len()), Some(40));
+    assert!(assets.get("e").is_none());
+
+    // 同名的替换先退还旧图片的字节，不必清除别的图片。
+    assert!(assets.put("b", blob(50, 7), used(&all)).is_ok());
+    assert_eq!(assets.get("b").map(|blob| blob.bytes.len()), Some(50));
+    assert!(assets.get("c").is_some() && assets.get("d").is_some());
+}

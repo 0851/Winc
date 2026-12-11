@@ -967,6 +967,8 @@ plugin-log-code-dropped =
     }
 plugin-log-code-update-missing = Ignored winc/update: page "{ $page }" has no open node "{ $id }"
 plugin-log-code-too-large = { $method } accepts messages of up to 1 MiB ({ $length } bytes)
+plugin-log-code-image-refused = image { $key } exceeds the 64 MiB store budget after eviction
+plugin-log-code-image-too-large = the image contains { $length } bytes and the limit is { $limit } bytes
 settings-plugin-runs = Background Commands
 settings-plugin-run-running = Running in the background
 settings-plugin-run-terminal-off = Running in the background because the terminal module isn’t enabled
