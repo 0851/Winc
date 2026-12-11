@@ -52,7 +52,7 @@
       "additionalProperties": { "$ref": "#/$defs/problemPatternList" }
     },
     "main": {
-      "description": "Process that draws the plugin's pages and handles main:<plugin>.<action> targets. Winc starts it when a page opens or an action runs.",
+      "description": "Process that draws the plugin's pages and handles main:<plugin>.<action> targets. Winc starts it when a page opens or an action runs. Winc runs it directly and talks to it with JSON-RPC 2.0 over stdin and stdout, each message framed with a Content-Length header as in the Language Server Protocol. Every message is a notification, with no id and no reply. Winc sends winc/initialize, winc/settingsChanged, winc/pageOpened, winc/pageClosed, winc/click, winc/action and winc/exit. The process sends winc/render, which sets the content of a page, and winc/notify, which shows a notice.",
       "$ref": "#/$defs/main"
     },
     "contributes": {
@@ -324,6 +324,7 @@
       }
     },
     "main": {
+      "description": "Main process of a code plugin. The program must be allowed by the plugin's permissions.",
       "type": "object",
       "required": ["command"],
       "additionalProperties": false,
@@ -340,6 +341,7 @@
       }
     },
     "page": {
+      "description": "A page drawn by the main process in an editor tab. Run it from a button, menu entry, keybinding or the command palette with page:<plugin>.<id>, where <plugin> is this plugin's id.",
       "type": "object",
       "required": ["id", "title"],
       "additionalProperties": false,
