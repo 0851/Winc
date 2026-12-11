@@ -424,3 +424,107 @@ fn apply_edit_without_an_interaction_is_refused() {
     assert!(log.contains("winc/applyEdit"), "{log}");
     delete_for_test(&dir).unwrap();
 }
+
+/// 打开插件 `plugin` 的页面 `main`，内容为 `nodes`，绘制一次后用 `Tab` 把焦点移到第一个可聚焦
+/// 的节点。
+fn focus_first(app: &mut App, plugin: &str, nodes: Vec<Json>) {
+    use winit::keyboard::{Key, NamedKey};
+
+    app.open_plugin_page(plugin, "main", "A").unwrap();
+    app.code_message(plugin, &render("main", nodes));
+    paint(app);
+    let tab = Key::Named(NamedKey::Tab);
+    let key = crate::app::input::keyboard::EditorKey {
+        key: &tab,
+        text: None,
+        repeat: false,
+    };
+    app.on_key_editor(&key, false);
+}
+
+/// 重新渲染时输入框保留用户键入的文字和撤销记录，内容中的取值只是初始文字，`winc/setInput`
+/// 才换掉文字。
+#[test]
+fn a_page_field_keeps_typed_text_until_the_plugin_sets_it() {
+    use crate::keymap::Action;
+    use winit::event::Ime;
+
+    let dir = sample_folder("settings-plugin-code-field-keep");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    let field = |value: &str| node("input", &[("id", text("q")), ("value", text(value))]);
+    focus_first(&mut app, "acme.a", vec![field("")]);
+    assert_eq!(app.focus, Focus::PageField);
+    app.on_ime(Ime::Commit("abc".into()));
+    let typed =
+        |app: &mut App| (app.focused_page_field()).map(|input| input.field.text().to_owned());
+
+    let heading = node("heading", &[("text", text("Find"))]);
+    app.code_message("acme.a", &render("main", vec![heading, field("")]));
+    paint(&mut app);
+    assert_eq!(typed(&mut app).as_deref(), Some("abc"));
+    assert!(app.run_field_action(Action::Undo));
+    assert_eq!(typed(&mut app).as_deref(), Some(""));
+    assert!(app.run_field_action(Action::Redo));
+
+    app.code_message("acme.a", &render("main", vec![field("new")]));
+    paint(&mut app);
+    assert_eq!(typed(&mut app).as_deref(), Some("abc"));
+    let set = r#"{"jsonrpc":"2.0","method":"winc/setInput","params":{"page":"main","id":"q","value":""}}"#;
+    app.code_message("acme.a", set);
+    assert_eq!(typed(&mut app).as_deref(), Some(""));
+    delete_for_test(&dir).unwrap();
+}
+
+/// 连续键入的改动合并成一条带最后文字的 `winc/input`，回车先发出它，再发出一条
+/// `winc/submit`，之后不再有重复的消息。
+#[test]
+fn typing_in_a_page_field_sends_one_input_and_then_a_submit() {
+    use winit::event::Ime;
+    use winit::keyboard::{Key, NamedKey};
+
+    let dir = sample_folder("settings-plugin-code-field-submit");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.code_fake_starting("acme.a");
+    let field = node(
+        "input",
+        &[("id", text("q")), ("placeholder", text("Search"))],
+    );
+    focus_first(&mut app, "acme.a", vec![field]);
+    app.on_ime(Ime::Commit("hel".into()));
+    app.on_ime(Ime::Commit("lo".into()));
+    assert!(app.page_field_key(&Key::Named(NamedKey::Enter), false));
+    app.flush_page_inputs();
+
+    let queued = app.code_take_queued("acme.a");
+    let sent: Vec<_> = (queued.iter())
+        .map(|body| {
+            let message = Json::parse(body).unwrap();
+            let method = message
+                .get("method")
+                .and_then(Json::as_str)
+                .unwrap()
+                .to_owned();
+            (method, message.get("params").cloned().unwrap())
+        })
+        .collect();
+    let methods: Vec<_> = sent.iter().map(|(method, _)| method.as_str()).collect();
+    assert_eq!(methods, ["winc/input", "winc/submit"], "{queued:?}");
+    for (_, params) in &sent {
+        assert_eq!(params.get("page"), Some(&text("main")));
+        assert_eq!(params.get("id"), Some(&text("q")));
+        assert_eq!(params.get("value"), Some(&text("hello")));
+    }
+    delete_for_test(&dir).unwrap();
+}

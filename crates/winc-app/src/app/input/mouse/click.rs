@@ -33,8 +33,9 @@ impl App {
             return false;
         }
         let (x, y) = self.pointer.mouse;
+        let target = self.target_at(x, y);
         matches!(
-            self.target_at(x, y),
+            target,
             Target::NoticeButton(..)
                 | Target::NoticeClose(_)
                 | Target::TreeTool(_)
@@ -45,10 +46,9 @@ impl App {
                 | Target::RunFile
                 | Target::LatexStatus
                 | Target::Placeholder(_)
-                | Target::PluginPage(_)
                 | Target::Start(_)
                 | Target::HttpRun(_)
-        )
+        ) || matches!(target, Target::PluginPage(at) if !self.page_hit_is_field(at))
     }
 
     /// 左键松开：按下时留待松开的按钮，鼠标仍在同一个按钮上才执行。

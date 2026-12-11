@@ -449,6 +449,13 @@ impl TextField {
         self.anchor = 0;
     }
 
+    /// 清空撤销和重做记录，此前的修改不能再撤销。
+    pub fn clear_undo(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+        self.typing = false;
+    }
+
     /// 选中全部文字。
     pub fn select_all(&mut self) {
         self.anchor = 0;

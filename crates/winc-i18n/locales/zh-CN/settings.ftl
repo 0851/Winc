@@ -915,6 +915,7 @@ plugin-log-code-open-failed = 无法打开 { $target }：{ $error }
 plugin-log-code-open-unsupported = 已忽略 { $target } 的 winc/openFile：只能打开本机文件
 plugin-log-code-not-file = 已忽略 winc/openFile：{ $target } 不是文件
 plugin-log-code-request = 已拒绝一个请求：Winc 不提供 { $method }
+plugin-log-code-no-input = 已忽略 winc/setInput：页面 "{ $page }" 没有打开的输入框 "{ $id }"
 plugin-log-code-request-failed = { $method } 失败：{ $reason }
 plugin-log-code-too-many-edits = winc/applyEdit 的 "edits" 最多 { $count } 处修改
 plugin-log-code-edits-too-long = winc/applyEdit 的 "edits" 插入的文字超过 16 MiB

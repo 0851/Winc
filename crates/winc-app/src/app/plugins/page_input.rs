@@ -1,25 +1,29 @@
-//! 插件页面标签的交互：按钮和链接的点击、滚轮滚动和重新启动。
+//! 插件页面标签的交互：按钮、链接和输入框的点击、滚轮滚动和重新启动。
+
+mod field;
 
 use std::sync::Arc;
 
 use winc_editor::{DocumentId, Reading};
 use winit::keyboard::{Key, NamedKey};
 
-use super::pages::{PageAction, PageEvent};
+use super::pages::{PageAction, PageEvent, PageNode};
 use super::*;
 use crate::layout::page_column;
 
-/// 页面上一个按钮或链接在本帧的命中信息。
+/// 页面上一个按钮、链接或输入框在本帧的命中信息。
 #[derive(Debug, Clone)]
 pub(crate) struct PageHit {
     /// 所在页面的文档标识。
     pub doc: DocumentId,
-    /// 点击时发回插件的标识，点击网址链接时为空串。
+    /// 点击时发回插件的标识或输入框的标识，点击网址链接时为空串。
     pub id: Arc<str>,
     /// 点击时打开的网址，只有网址链接有。
     pub url: Option<Arc<str>>,
     /// 命中的是否为链接，链接上显示手形光标。
     pub link: bool,
+    /// 命中的是否为输入框，输入框上显示文本光标，按下即放置光标。
+    pub field: bool,
 }
 
 /// 文档 `doc` 是否为插件页面标签。
@@ -50,8 +54,22 @@ impl App {
         (self.hits.plugin_page.get(at)).is_some_and(|(_, hit)| hit.link)
     }
 
-    /// 点击了本帧第 `index` 个页面按钮或链接：按钮标识和标识链接交给页面所属的插件，网址
-    /// 链接用系统的默认应用打开。
+    /// 指针是否停在插件页面的输入框上。
+    pub(in crate::app) fn page_field_hovered(&self) -> bool {
+        let Hover::PluginPage(at) = self.pointer.hover else {
+            return false;
+        };
+        self.page_hit_is_field(at)
+    }
+
+    /// 本帧第 `index` 个页面命中范围是否为输入框。
+    pub(in crate::app) fn page_hit_is_field(&self, index: usize) -> bool {
+        (self.hits.plugin_page.get(index)).is_some_and(|(_, hit)| hit.field)
+    }
+
+    /// 点击了本帧第 `index` 个页面按钮、链接或输入框：按钮标识和标识链接交给页面所属的插件，
+    /// 网址链接用系统的默认应用打开，输入框获得焦点并按点击处放置光标。点击按钮和链接时键盘
+    /// 焦点离开输入框。
     ///
     /// 所在的页面不是当前标签（上一帧之后切换了标签）时忽略。
     pub(in crate::app) fn click_page_button(&mut self, index: usize) {
@@ -59,6 +77,7 @@ impl App {
             return;
         };
         let doc = hit.doc;
+        let field = hit.field.then(|| hit.id.to_string());
         let action = match &hit.url {
             Some(url) => PageAction::Open(url.to_string()),
             None => PageAction::Click(hit.id.to_string()),
@@ -66,6 +85,13 @@ impl App {
         if self.editor.active().is_none_or(|active| active.id != doc) {
             return;
         }
+        if let Some(id) = field {
+            self.focus_page_field(doc, id);
+            let (x, y) = self.pointer.mouse;
+            self.click_field(x, y);
+            return;
+        }
+        self.leave_page_field(doc);
         self.run_page_action(doc, action);
     }
 
@@ -84,8 +110,9 @@ impl App {
         }
     }
 
-    /// 把页面 `doc` 上按钮 `id` 的点击交给页面所属的插件。
+    /// 把页面 `doc` 上按钮 `id` 的点击交给页面所属的插件，输入框尚未发出的改动先发出。
     fn send_page_click(&mut self, doc: DocumentId, id: String) {
+        self.flush_page_inputs();
         let Some(page) = self.plugin_page(doc) else {
             return;
         };
@@ -95,12 +122,12 @@ impl App {
 
     /// 处理当前标签是插件页面时的按键 `key`，返回是否已处理。
     ///
-    /// 当前标签不是页面时立即返回 `false`。页面只显示内容，不接收文字，带 `Ctrl`、`Alt` 或
-    /// `⌘` 的按键和其余按键都不做任何事，也不再交给编辑区。
+    /// 当前标签不是页面时立即返回 `false`。焦点不在输入框中时页面不接收文字，带 `Ctrl`、`Alt`
+    /// 或 `⌘` 的按键和其余按键都不做任何事，也不再交给编辑区。
     ///
     /// 上下键滚动两行，翻页键和空格滚动编辑区高度的九成，`Home` 和 `End` 到两端。`Tab` 和
-    /// `⇧Tab` 在按钮和链接之间按文档顺序循环移动焦点，回车和空格激活焦点所在的节点，`Esc`
-    /// 去掉焦点。
+    /// `⇧Tab` 在按钮、链接和输入框之间按文档顺序循环移动焦点，回车和空格激活焦点所在的节点，
+    /// `Esc` 去掉焦点。
     pub(in crate::app) fn page_key(&mut self, key: &Key) -> bool {
         let Some(doc) = (self.editor.active())
             .filter(|doc| is_page(doc))
@@ -143,8 +170,9 @@ impl App {
         true
     }
 
-    /// 把页面 `doc` 的键盘焦点移到下一个（`back` 为真时上一个）按钮或链接并滚动到可见，到达
-    /// 两端时绕回另一端。页面没有按钮和链接时不做什么。
+    /// 把页面 `doc` 的键盘焦点移到下一个（`back` 为真时上一个）按钮、链接或输入框并滚动到
+    /// 可见，到达两端时绕回另一端。移到输入框时键盘输入进入输入框，否则回到编辑区。页面没有
+    /// 可聚焦的节点时不做什么。
     fn move_page_focus(&mut self, doc: DocumentId, back: bool) {
         let Some(page) = self.plugin_page(doc) else {
             return;
@@ -167,9 +195,17 @@ impl App {
         let max = self.preview.pages.max_scroll(doc);
         let scroll = page.scroll;
         let shown = (self.preview.pages).scroll_to_show(doc, &key, (view_h, pad), scroll);
+        let input = |node: Option<&PageNode>| matches!(node, Some(PageNode::Input { .. }));
+        let (leaves, lands) = (input(page.focused_node()), input(page.node_of(&key)));
+        if leaves {
+            self.leave_page_field(doc);
+        }
         if let Some(page) = self.plugin_page_mut(doc) {
             page.scroll = shown.unwrap_or(scroll).clamp(0.0, max);
-            page.focus = Some(key);
+            page.focus = Some(key.clone());
+        }
+        if lands {
+            self.focus_page_field(doc, key);
         }
     }
 

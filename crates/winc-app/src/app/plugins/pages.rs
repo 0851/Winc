@@ -8,6 +8,8 @@ use super::*;
 
 /// 网址链接的焦点键前缀。按钮和标识链接的焦点键就是插件给出的标识，标识不会以这个字符开头。
 pub(crate) const URL_KEY: char = '\0';
+/// 输入框的文字最多的字符数，插件给出的取值和键入、粘贴的文字都不超过它。
+pub(crate) const MAX_FIELD_TEXT: usize = 10_000;
 
 /// 链接被点击时的去向。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +75,17 @@ pub(crate) enum PageNode {
         /// 是否用强调色绘制。
         primary: bool,
     },
+    /// 输入框。文字由 Winc 保管，见 [`PageField`]。
+    Input {
+        /// 插件给出的输入框标识。
+        id: String,
+        /// 插件给出的取值。
+        value: String,
+        /// 没有文字时显示的提示，可以为空串。
+        placeholder: String,
+        /// 是否可以输入多行。
+        multiline: bool,
+    },
     /// 分隔线。
     Separator,
 }
@@ -80,10 +93,11 @@ pub(crate) enum PageNode {
 impl PageNode {
     /// 节点的键盘焦点键，不能获得焦点的节点返回 `None`。
     ///
-    /// 按钮和标识链接的键是标识本身，网址链接的键是 [`URL_KEY`] 加网址，两者不会相同。
+    /// 按钮、输入框和标识链接的键是标识本身，网址链接的键是 [`URL_KEY`] 加网址，两者不会相同。
     pub(crate) fn focus_key(&self) -> Option<Cow<'_, str>> {
         match self {
             Self::Button { id, .. }
+            | Self::Input { id, .. }
             | Self::Link {
                 target: LinkTarget::Click(id),
                 ..
@@ -140,9 +154,105 @@ pub(crate) struct PluginPage {
     /// 键盘焦点所在节点的焦点键（见 [`PageNode::focus_key`]），内容中没有这个节点时视为没有
     /// 焦点。
     pub focus: Option<String>,
+    /// 内容中各输入框的状态，与内容的对应见 [`PluginPage::sync_inputs`]。
+    pub inputs: Vec<PageField>,
+}
+
+/// 页面上一个输入框的状态。
+#[derive(Debug, Clone)]
+pub(crate) struct PageField {
+    /// 插件给出的输入框标识。
+    pub id: String,
+    /// 输入框的文字、光标和撤销记录。
+    pub field: TextField,
+    /// 文字在上次发出 `winc/input` 之后是否被用户改过。
+    pub changed: bool,
+}
+
+impl PageField {
+    /// 创建文字为 `value` 的输入框，`multiline` 为真时可以输入多行。
+    fn new(id: &str, value: &str, multiline: bool) -> Self {
+        Self {
+            id: id.to_owned(),
+            field: new_field(value, multiline),
+            changed: false,
+        }
+    }
+}
+
+/// 返回文字为 `text`、光标在末尾的输入框，`multiline` 为真时可以输入多行。
+fn new_field(text: &str, multiline: bool) -> TextField {
+    let mut field = match multiline {
+        true => TextField::multiline(),
+        false => TextField::default(),
+    };
+    field.set_text(text);
+    field.set_caret(text.len(), false);
+    field.clear_undo();
+    field
 }
 
 impl PluginPage {
+    /// 让输入框的状态与内容对应：新出现的标识按取值创建输入框，内容中已没有的标识去掉输入框。
+    ///
+    /// 已有的输入框保留用户的文字和撤销记录，内容中的取值只用作初始文字，插件要改写文字时用
+    /// [`PluginPage::set_input`]。单行与多行切换时按现有文字重建输入框，换成单行时换行变为
+    /// 空格。页面没有内容时不做什么。
+    pub(crate) fn sync_inputs(&mut self) {
+        let PageState::Ready(nodes) = &self.state else {
+            return;
+        };
+        let listed = |id: &str| {
+            (nodes.iter())
+                .any(|node| matches!(node, PageNode::Input { id: other, .. } if other == id))
+        };
+        self.inputs.retain(|input| listed(&input.id));
+        for node in nodes {
+            let PageNode::Input {
+                id,
+                value,
+                multiline,
+                ..
+            } = node
+            else {
+                continue;
+            };
+            let Some(input) = self.inputs.iter_mut().find(|input| input.id == *id) else {
+                self.inputs.push(PageField::new(id, value, *multiline));
+                continue;
+            };
+            if input.field.is_multiline() != *multiline {
+                let text = match multiline {
+                    true => input.field.text().to_owned(),
+                    false => input.field.text().replace('\n', " "),
+                };
+                input.field = new_field(&text, *multiline);
+            }
+        }
+    }
+
+    /// 把输入框 `id` 的文字换成 `value`（可以撤销），尚未发给插件的改动随之作废。单行输入框中
+    /// 的换行变为空格。返回是否有这个输入框。
+    pub(crate) fn set_input(&mut self, id: &str, value: &str) -> bool {
+        let Some(input) = self.inputs.iter_mut().find(|input| input.id == id) else {
+            return false;
+        };
+        let value = match input.field.is_multiline() {
+            true => Cow::Borrowed(value),
+            false => Cow::Owned(value.replace('\n', " ")),
+        };
+        input.field.set_text(&value);
+        input.field.set_caret(value.len(), false);
+        input.changed = false;
+        true
+    }
+
+    /// 键盘焦点所在的输入框，焦点不在输入框上时返回 `None`。
+    pub(crate) fn focused_input(&mut self) -> Option<&mut PageField> {
+        let focus = self.focus.as_deref()?;
+        self.inputs.iter_mut().find(|input| input.id == focus)
+    }
+
     /// 页面中各可聚焦节点的焦点键，按从上到下的顺序。
     pub(crate) fn focus_keys(&self) -> impl Iterator<Item = Cow<'_, str>> {
         let nodes: &[PageNode] = match &self.state {
@@ -154,13 +264,17 @@ impl PluginPage {
 
     /// 键盘焦点所在的节点，内容中没有这个节点时返回 `None`。
     pub(crate) fn focused_node(&self) -> Option<&PageNode> {
-        let focus = self.focus.as_deref()?;
+        self.node_of(self.focus.as_deref()?)
+    }
+
+    /// 焦点键为 `key` 的节点，内容中没有这个节点时返回 `None`。
+    pub(crate) fn node_of(&self, key: &str) -> Option<&PageNode> {
         let PageState::Ready(nodes) = &self.state else {
             return None;
         };
         nodes
             .iter()
-            .find(|node| node.focus_key().is_some_and(|key| key == focus))
+            .find(|node| node.focus_key().is_some_and(|k| k == key))
     }
 }
 
@@ -169,6 +283,20 @@ impl PluginPage {
 pub(crate) enum PageEvent {
     /// 点击了标识为该值的按钮。
     Click(String),
+    /// 用户改动了输入框 `id` 的文字，`value` 为改动后的文字。
+    Input {
+        /// 输入框标识。
+        id: String,
+        /// 输入框的文字。
+        value: String,
+    },
+    /// 用户在输入框 `id` 中提交了文字 `value`。
+    Submit {
+        /// 输入框标识。
+        id: String,
+        /// 输入框的文字。
+        value: String,
+    },
     /// 页面标签已关闭。
     Closed,
     /// 用户在插件进程停止后请求重新启动。
@@ -179,9 +307,30 @@ pub(crate) enum PageEvent {
 #[derive(Debug, Default)]
 pub(crate) struct PluginPages {
     pages: Vec<PluginPage>,
+    /// 是否有输入框的改动尚未发出，见 [`PageField::changed`]。
+    pub pending: bool,
 }
 
 impl PluginPages {
+    /// 取出各页面输入框尚未发出的改动：（插件，页面，输入框标识，文字）。
+    pub(crate) fn take_changes(&mut self) -> Vec<(String, String, String, String)> {
+        self.pending = false;
+        let mut changes = Vec::new();
+        for page in &mut self.pages {
+            for input in page.inputs.iter_mut().filter(|input| input.changed) {
+                input.changed = false;
+                let text = input.field.text().to_owned();
+                changes.push((
+                    page.plugin.clone(),
+                    page.page.clone(),
+                    input.id.clone(),
+                    text,
+                ));
+            }
+        }
+        changes
+    }
+
     /// 返回标签 `doc` 中的页面。
     pub(crate) fn get(&self, doc: DocumentId) -> Option<&PluginPage> {
         self.pages.iter().find(|page| page.doc == doc)
@@ -285,6 +434,7 @@ impl App {
                     state: PageState::Starting,
                     scroll: 0.0,
                     focus: None,
+                    inputs: Vec::new(),
                 });
                 (doc, true)
             }

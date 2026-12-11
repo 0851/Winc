@@ -12,7 +12,7 @@ pub(crate) use code::{CodeRun, code_line, code_size};
 
 use super::wrap_text;
 use crate::app::plugins::pages::PageNode;
-use crate::theme::{DIALOG_BUTTON_PAD, DIALOG_BUTTON_W};
+use crate::theme::{DIALOG_BUTTON_PAD, DIALOG_BUTTON_W, DIALOG_FIELD_H};
 
 /// 正文列的最大宽度（逻辑像素）。
 const MAX_WIDTH: f32 = 720.0;
@@ -84,6 +84,8 @@ pub(crate) enum RowKind {
     },
     /// 按钮，值为点击时发回插件的标识。
     Button(Arc<str>),
+    /// 输入框，值为输入框标识。
+    Input(Arc<str>),
     /// 分隔线。
     Separator,
 }
@@ -109,7 +111,7 @@ impl PageRow {
     /// 行对应的键盘焦点键，不能获得焦点的行返回 `None`。
     pub(crate) fn focus_key(&self) -> Option<&str> {
         match &self.kind {
-            RowKind::Button(id) => Some(id),
+            RowKind::Button(id) | RowKind::Input(id) => Some(id),
             RowKind::Link { key, .. } => Some(key),
             _ => None,
         }
@@ -130,6 +132,8 @@ pub(crate) struct PageLayout {
     pub width: f32,
     /// 排版时的字体参数。
     pub font: PageFont,
+    /// 排版时各多行输入框的高度，按节点顺序。
+    pub fields: Vec<f32>,
     /// 各行，按位置从上到下排列。
     pub rows: Vec<PageRow>,
     /// 全部行的总高度（逻辑像素），不含上下留白。
@@ -190,12 +194,14 @@ fn wrap_lines(
 impl PageLayout {
     /// 把 `nodes` 排进宽度 `width` 的正文列，正文字号为 `size`。
     ///
-    /// `measure` 返回一段文字在给定字体下的宽度。
+    /// `fields` 是各多行输入框按内容折行后的高度，按节点顺序，单行输入框与表单中的输入框
+    /// 一样高。`measure` 返回一段文字在给定字体下的宽度。
     pub(crate) fn new(
         doc: DocumentId,
         nodes: &[PageNode],
         (width, size): (f32, f32),
         font: PageFont,
+        fields: &[f32],
         mut measure: impl FnMut(Font, &str) -> f32,
     ) -> PageLayout {
         let body = Font::ui(size);
@@ -203,6 +209,7 @@ impl PageLayout {
         let (text_h, heading_h) = (text_line(size), heading_line(size));
         let mut rows: Vec<PageRow> = Vec::with_capacity(nodes.len());
         let mut y = 0.0;
+        let mut tall = fields.iter().copied();
         for (node, content) in nodes.iter().enumerate() {
             let (kind, h, w) = match content {
                 PageNode::Heading(text) => {
@@ -311,6 +318,13 @@ impl PageLayout {
                     }
                     (kind, BUTTON_H, w)
                 }
+                PageNode::Input { id, multiline, .. } => {
+                    let h = match multiline {
+                        true => tall.next().unwrap_or(DIALOG_FIELD_H),
+                        false => DIALOG_FIELD_H,
+                    };
+                    (RowKind::Input(Arc::from(id.as_str())), h, width)
+                }
                 PageNode::Separator => (RowKind::Separator, 1.0, width),
             };
             if let Some(last) = rows.last() {
@@ -331,15 +345,23 @@ impl PageLayout {
             nodes: nodes.to_vec(),
             width,
             font,
+            fields: fields.to_vec(),
             rows,
             height: y,
             max_scroll: 0.0,
         }
     }
 
-    /// 这份布局是否仍适用于节点 `nodes`、宽度 `width` 和字体参数 `font`。
-    pub(crate) fn fits(&self, nodes: &[PageNode], width: f32, font: PageFont) -> bool {
-        self.width == width && self.font == font && self.nodes == nodes
+    /// 这份布局是否仍适用于节点 `nodes`、宽度 `width`、字体参数 `font` 和多行输入框的高度
+    /// `fields`。
+    pub(crate) fn fits(
+        &self,
+        nodes: &[PageNode],
+        width: f32,
+        font: PageFont,
+        fields: &[f32],
+    ) -> bool {
+        self.width == width && self.font == font && self.fields == fields && self.nodes == nodes
     }
 }
 
@@ -369,7 +391,7 @@ impl PageLayouts {
         self.entries.retain(|layout| layout.doc != doc);
     }
 
-    /// 返回使页面 `doc` 中焦点键为 `key` 的按钮或链接完整落在可视范围内的滚动位置（逻辑像素），
+    /// 返回使页面 `doc` 中焦点键为 `key` 的节点完整落在可视范围内的滚动位置（逻辑像素），
     /// 已在范围内时返回 `scroll` 本身。
     ///
     /// `view_h` 是编辑区的高度，`pad` 是正文列上下的留白，按钮与可视范围的边缘至少相距 `pad`。

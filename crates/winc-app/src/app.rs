@@ -590,6 +590,8 @@ pub enum Focus {
     PluginInput,
     /// 文件标签页上的内联重命名输入框。
     TabRename,
+    /// 当前插件页面上持有页面焦点的输入框。
+    PageField,
 }
 
 impl Focus {

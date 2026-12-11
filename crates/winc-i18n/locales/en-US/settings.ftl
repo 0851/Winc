@@ -928,6 +928,7 @@ plugin-log-code-open-failed = Could not open { $target }: { $error }
 plugin-log-code-open-unsupported = Ignored winc/openFile for { $target }: only local files can be opened
 plugin-log-code-not-file = Ignored winc/openFile: { $target } is not a file
 plugin-log-code-request = Refused a request: Winc does not provide { $method }
+plugin-log-code-no-input = Ignored winc/setInput: page "{ $page }" has no open input "{ $id }"
 plugin-log-code-request-failed = { $method } failed: { $reason }
 plugin-log-code-too-many-edits = winc/applyEdit accepts at most { $count } edits in "edits"
 plugin-log-code-edits-too-long = the inserted text in "edits" of winc/applyEdit exceeds 16 MiB

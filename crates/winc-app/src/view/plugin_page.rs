@@ -15,6 +15,11 @@ use crate::layout::{
     code_line, code_size, heading_line, heading_size, page_column, text_line,
 };
 
+/// 多行输入框显示的最少和最多行数，文字折行后的行数在这个范围内时框随之长高。
+const FIELD_LINES: (usize, usize) = (3, 12);
+/// 多行输入框中文字到框上下边缘的距离（逻辑像素）。
+const FIELD_PAD: f32 = 2.0;
+
 /// 绘制第 `index` 个标签中的插件页面：进程启动中时提示正在启动，有内容时绘制内容。
 ///
 /// 进程已退出的页面不在这里绘制，调用方改用占位页。
@@ -53,17 +58,29 @@ fn draw_starting(app: &App, frame: &mut Frame<'_>, name: &str, area: Rect) {
 
 /// 在 `area` 中绘制插件发来的内容，内容比 `area` 高时按页面的滚动位置绘制。
 fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect) {
+    app.sync_page_inputs(doc);
     let size = app.fonts.ui;
     let font = [size, app.metrics.ui.cap_height];
     let (left, width, pad) = page_column(area);
+    // 键盘输入所在的输入框，只在这个页面是当前标签时有。
+    let typing = (app.focus == Focus::PageField
+        && app.editor.active().is_some_and(|active| active.id == doc))
+    .then(|| app.plugin_page(doc).and_then(|page| page.focus.clone()))
+    .flatten();
+    let room = (width - 2.0 * DIALOG_FIELD_INSET).max(1.0);
+    let mut wraps = wrap_inputs(app, frame, doc, room, typing.as_deref());
+    let fields: Vec<f32> = (wraps.iter())
+        .map(|(_, wrap)| wrap.lines().clamp(FIELD_LINES.0, FIELD_LINES.1) as f32 * AREA_LINE)
+        .map(|h| h + 2.0 * FIELD_PAD)
+        .collect();
     let cached = app.preview.pages.take(doc);
     let mut layout = {
         let Some(PageState::Ready(nodes)) = app.plugin_page(doc).map(|page| &page.state) else {
             return;
         };
         match cached {
-            Some(layout) if layout.fits(nodes, width, font) => layout,
-            _ => PageLayout::new(doc, nodes, (width, size), font, |font, text| {
+            Some(layout) if layout.fits(nodes, width, font, &fields) => layout,
+            _ => PageLayout::new(doc, nodes, (width, size), font, &fields, |font, text| {
                 frame.measure(font, text)
             }),
         }
@@ -159,6 +176,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
                     id,
                     url,
                     link: true,
+                    field: false,
                 };
                 app.hits.plugin_page.push((rect.intersect(area), hit));
             }
@@ -213,6 +231,26 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
                     id: Arc::clone(id),
                     url: None,
                     link: false,
+                    field: false,
+                };
+                app.hits.plugin_page.push((rect.intersect(area), hit));
+            }
+            RowKind::Input(id) => {
+                let PageNode::Input { placeholder, .. } = &layout.nodes[row.node] else {
+                    continue;
+                };
+                let rect = Rect::new(left, y, row.w, row.h);
+                let wrap = (wraps.iter().position(|(node, _)| *node == row.node))
+                    .map(|at| wraps.swap_remove(at).1);
+                let focused = typing.as_deref() == Some(&**id);
+                let input = (doc, &**id, placeholder.as_str());
+                draw_input(app, frame, input, (rect, area), wrap, focused);
+                let hit = PageHit {
+                    doc,
+                    id: Arc::clone(id),
+                    url: None,
+                    link: false,
+                    field: true,
                 };
                 app.hits.plugin_page.push((rect.intersect(area), hit));
             }
@@ -223,6 +261,92 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         }
     }
     app.preview.pages.put(layout);
+}
+
+/// 把页面 `doc` 的各多行输入框按宽度 `room` 折行，返回（节点序号，折好的行），按节点顺序。
+///
+/// 框的高度按行数定，绘制时继续使用折好的行。`typing` 是键盘输入所在的输入框，它的输入法
+/// 组字文字一起折行。
+fn wrap_inputs(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    doc: DocumentId,
+    room: f32,
+    typing: Option<&str>,
+) -> Vec<(usize, AreaWrap)> {
+    let ids: Vec<(usize, String)> = match app.plugin_page(doc).map(|page| &page.state) {
+        Some(PageState::Ready(nodes)) => (nodes.iter().enumerate())
+            .filter_map(|(at, node)| match node {
+                PageNode::Input {
+                    id,
+                    multiline: true,
+                    ..
+                } => Some((at, id.clone())),
+                _ => None,
+            })
+            .collect(),
+        _ => return Vec::new(),
+    };
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let Some(mut inputs) = (app.plugin_page_mut(doc)).map(|page| std::mem::take(&mut page.inputs))
+    else {
+        return Vec::new();
+    };
+    let mut wraps = Vec::with_capacity(ids.len());
+    for (node, id) in ids {
+        let Some(input) = inputs.iter_mut().find(|input| input.id == id) else {
+            continue;
+        };
+        let focused = typing == Some(id.as_str());
+        wraps.push((
+            node,
+            wrap_area_field(app, frame, room, &mut input.field, focused),
+        ));
+    }
+    if let Some(page) = app.plugin_page_mut(doc) {
+        page.inputs = inputs;
+    }
+    wraps
+}
+
+/// 绘制页面 `doc` 上标识为 `id` 的输入框：外框、文字、选区、输入法组字和光标，没有文字时显示
+/// 提示 `placeholder`，裁剪到编辑区 `area`。
+///
+/// 多行输入框使用折好的行 `wrap`。`focused` 为真时外框带强调色外环，并记下输入法的光标位置。
+fn draw_input(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    (doc, id, placeholder): (DocumentId, &str, &str),
+    (rect, area): (Rect, Rect),
+    wrap: Option<AreaWrap>,
+    focused: bool,
+) {
+    let taken = (app.plugin_page_mut(doc))
+        .and_then(|page| page.inputs.iter_mut().find(|input| input.id == id))
+        .map(|input| std::mem::take(&mut input.field));
+    let Some(mut field) = taken else {
+        return;
+    };
+    let caret = frame.within(area, |frame| {
+        field_box(app, frame, rect, app.palette.editor_bg, focused, false);
+        if !field.is_multiline() {
+            let text = rect.inset(DIALOG_FIELD_INSET, 0.0);
+            return draw_form_field(app, frame, text, &mut field, placeholder, focused);
+        }
+        let text = rect.inset(DIALOG_FIELD_INSET, FIELD_PAD);
+        let wrap = wrap.unwrap_or_else(|| wrap_area_field(app, frame, text.w, &mut field, focused));
+        draw_area_field(app, frame, text, &mut field, wrap, placeholder, focused)
+    });
+    if let Some(input) = (app.plugin_page_mut(doc))
+        .and_then(|page| page.inputs.iter_mut().find(|input| input.id == id))
+    {
+        input.field = field;
+    }
+    if focused {
+        app.ime.cursor = caret;
+    }
 }
 
 /// 在 `rect` 内绘制代码块：圆角底色和各行着色的等宽文字，裁剪到 `area`。

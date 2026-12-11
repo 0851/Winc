@@ -339,6 +339,9 @@ impl App {
             }
             Inbound::Notify { message, error } => self.code_notify(plugin, &message, error),
             Inbound::SetTitle { page, title } => self.code_set_title(plugin, &page, &title),
+            Inbound::SetInput { page, id, value } => {
+                self.code_set_input(plugin, &page, &id, &value)
+            }
             Inbound::OpenUrl { url } => self.code_open_url(plugin, &url),
             Inbound::OpenFile { path, line, column } => {
                 self.code_open_file(plugin, &path, line, column);
@@ -494,6 +497,7 @@ impl App {
                 continue;
             }
             open.state = PageState::Ready(nodes.clone());
+            open.sync_inputs();
             changed.push(open.doc);
         }
         if changed.is_empty() {
@@ -506,6 +510,24 @@ impl App {
         });
         if visible {
             self.request_redraw();
+        }
+    }
+
+    /// 把插件 `plugin` 的页面 `page` 上输入框 `id` 的文字换成 `value`，没有这个输入框时写入
+    /// 输出记录。
+    fn code_set_input(&mut self, plugin: &str, page: &str, id: &str, value: &str) {
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        let mut found = false;
+        for open in (plugins.pages.of_plugin_mut(plugin)).filter(|open| open.page == page) {
+            found |= open.set_input(id, value);
+        }
+        if found {
+            self.request_redraw();
+        } else {
+            let text = t!("plugin-log-code-no-input", id = id, page = page);
+            self.code_log(plugin, &text);
         }
     }
 
@@ -601,8 +623,10 @@ impl App {
         self.code_failed(plugin, &message);
     }
 
-    /// 回收没有页面且久未往来的进程，返回下一次需要处理的时刻。没有进程时不做什么。
+    /// 发出页面输入框尚未发出的改动，回收没有页面且久未往来的进程，返回下一次需要处理的时刻。
+    /// 没有进程时不做什么。
     pub(in crate::app) fn code_tick(&mut self, now: Instant) -> Option<Instant> {
+        self.flush_page_inputs();
         let plugins: &mut Plugins = self.plugins.as_mut()?;
         if plugins.code.running.is_empty() {
             return None;

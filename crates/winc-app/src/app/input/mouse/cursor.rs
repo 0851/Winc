@@ -162,6 +162,7 @@ impl App {
             && matches!(target, Target::Editor | Target::InlineBlame(_));
         // 日志详情中可选择的文字上（不含可点击的提交号和文件）显示文本光标。
         let in_field = self.field_at(x, y).is_some()
+            || self.page_field_hovered()
             || matches!(
                 self.pointer.drag,
                 Drag::LogText

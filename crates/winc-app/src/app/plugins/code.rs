@@ -195,6 +195,15 @@ impl App {
                 let params = process::params([("page", page), ("id", &id)]);
                 self.code_send(plugin, "winc/click", params);
             }
+            PageEvent::Input { id, value } => {
+                let params = process::params([("page", page), ("id", &id), ("value", &value)]);
+                self.code_send(plugin, "winc/input", params);
+            }
+            PageEvent::Submit { id, value } => {
+                self.code_interacted(plugin);
+                let params = process::params([("page", page), ("id", &id), ("value", &value)]);
+                self.code_send(plugin, "winc/submit", params);
+            }
             PageEvent::Closed => {
                 let params = process::params([("page", page)]);
                 self.code_send(plugin, "winc/pageClosed", params);
@@ -231,6 +240,25 @@ impl App {
         (self.plugins.as_mut())
             .and_then(|plugins| plugins.code.running.get_mut(plugin))
             .map(|process| std::mem::take(&mut process.sent))
+            .unwrap_or_default()
+    }
+
+    /// 测试用：把插件 `plugin` 的进程置为启动中，此后发给它的消息排入队列。
+    pub(in crate::app) fn code_fake_starting(&mut self, plugin: &str) {
+        let process = (self.plugins.as_mut()).map(|plugins| {
+            (plugins.code.running.entry(plugin.to_owned()))
+                .or_insert_with(|| Process::new(Instant::now()))
+        });
+        if let Some(process) = process {
+            process.phase = Phase::Starting;
+        }
+    }
+
+    /// 测试用：取出插件 `plugin` 的进程排队的消息正文。
+    pub(in crate::app) fn code_take_queued(&mut self, plugin: &str) -> Vec<String> {
+        (self.plugins.as_mut())
+            .and_then(|plugins| plugins.code.running.get_mut(plugin))
+            .map(|process| std::mem::take(&mut process.queue))
             .unwrap_or_default()
     }
 }

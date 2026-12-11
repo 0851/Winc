@@ -3,13 +3,15 @@
 use winc_config::Json;
 use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 
-use crate::app::plugins::pages::{LinkTarget, PageNode, URL_KEY};
+use crate::app::plugins::pages::{LinkTarget, MAX_FIELD_TEXT, PageNode, URL_KEY};
 use winc_i18n::t;
 
 /// 接收的单条消息正文的字节数上限（1 MiB）。
 pub(super) const MAX_MESSAGE: u64 = 1 << 20;
 /// 一个页面最多保留的节点数。
 pub(super) const MAX_NODES: usize = 256;
+/// 一个页面最多保留的输入框数，更多的输入框和标识重复的输入框被略去。
+const MAX_INPUTS: usize = 16;
 /// 标题、段落和按钮文字最多保留的字符数。
 pub(super) const MAX_TEXT: usize = 2000;
 /// 按钮标识最多的字符数，更长的按钮被忽略。
@@ -49,6 +51,7 @@ pub(super) const NODE_TYPES: &[&str] = &[
     "link",
     "list",
     "progress",
+    "input",
 ];
 
 /// 处理一条插件发来的通知的函数。
@@ -61,6 +64,7 @@ const NOTIFICATIONS: &[(&str, Handler)] = &[
     ("winc/setTitle", set_title),
     ("winc/openUrl", open_url),
     ("winc/openFile", open_file),
+    ("winc/setInput", set_input),
 ];
 
 /// 读取一条插件发来的请求的参数的函数。
@@ -200,6 +204,15 @@ pub(super) enum Inbound {
         /// 从 1 起的列号。
         column: Option<usize>,
     },
+    /// 把页面 `page` 上输入框 `id` 的文字换成 `value`。
+    SetInput {
+        /// 插件内的页面标识。
+        page: String,
+        /// 输入框标识。
+        id: String,
+        /// 新的文字。
+        value: String,
+    },
     /// 方法不在 [`REQUESTS`] 中的请求。
     Request {
         /// 请求的标识。
@@ -279,8 +292,8 @@ fn render(params: &Json) -> Result<Inbound, Reason> {
     })
 }
 
-/// 读取 `items` 中的节点：无效的节点和放不进页面文字总量上限的节点被略去，保留的节点数
-/// 不超过 [`MAX_NODES`]。
+/// 读取 `items` 中的节点：无效的节点、超出 [`MAX_INPUTS`] 或标识重复的输入框和放不进页面
+/// 文字总量上限的节点被略去，保留的节点数不超过 [`MAX_NODES`]。
 fn read_nodes(items: &[Json]) -> Vec<PageNode> {
     let mut left = MAX_PAGE_TEXT;
     let mut fits = |node: &PageNode| match left.checked_sub(text_len(node)) {
@@ -290,8 +303,20 @@ fn read_nodes(items: &[Json]) -> Vec<PageNode> {
         }
         None => false,
     };
+    let mut inputs: Vec<String> = Vec::new();
+    let mut input_fits = |node: &PageNode| {
+        let PageNode::Input { id, .. } = node else {
+            return true;
+        };
+        if inputs.len() >= MAX_INPUTS || inputs.contains(id) {
+            return false;
+        }
+        inputs.push(id.clone());
+        true
+    };
     (items.iter().take(MAX_SCANNED))
         .filter_map(node)
+        .filter(|node| input_fits(node))
         .filter(|node| fits(node))
         .take(MAX_NODES)
         .collect()
@@ -307,8 +332,32 @@ fn text_len(node: &PageNode) -> usize {
         | PageNode::Progress { text, .. }
         | PageNode::Button { text, .. } => count(text),
         PageNode::List { items, .. } => items.iter().map(count).sum(),
+        // 取值另有 [`MAX_FIELD_TEXT`] 的上限，输入框数也有上限，只计入提示。
+        PageNode::Input { placeholder, .. } => count(placeholder),
         PageNode::Separator => 0,
     }
+}
+
+/// 把 `text` 中的控制字符换成空格，截取前 `max` 个字符。`multiline` 为真时保留换行，`\r\n`
+/// 和单独的 `\r` 都换成 `\n`。
+fn plain(text: &str, max: usize, multiline: bool) -> String {
+    let mut chars = text.chars().peekable();
+    let mut kept = String::new();
+    for _ in 0..max {
+        let Some(c) = chars.next() else {
+            break;
+        };
+        kept.push(match c {
+            '\r' if multiline => {
+                chars.next_if_eq(&'\n');
+                '\n'
+            }
+            '\n' if multiline => '\n',
+            c if c.is_control() => ' ',
+            c => c,
+        });
+    }
+    kept
 }
 
 /// 按钮和链接的标识是否有效：非空，不超过 [`MAX_BUTTON_ID`] 个字符，且不以网址链接的焦点键
@@ -395,6 +444,23 @@ fn node(item: &Json) -> Option<PageNode> {
                 primary: item.get("primary").and_then(Json::as_bool) == Some(true),
             })
         }
+        "input" => {
+            let id = item.get("id")?.as_str()?;
+            if !valid_id(id) {
+                return None;
+            }
+            let multiline = item.get("multiline").and_then(Json::as_bool) == Some(true);
+            let field = |key, max, multiline| {
+                (item.get(key).and_then(Json::as_str))
+                    .map_or_else(String::new, |text| plain(text, max, multiline))
+            };
+            Some(PageNode::Input {
+                id: id.to_owned(),
+                value: field("value", MAX_FIELD_TEXT, multiline),
+                placeholder: field("placeholder", MAX_TEXT, false),
+                multiline,
+            })
+        }
         _ => None,
     }
 }
@@ -430,6 +496,24 @@ fn set_title(params: &Json) -> Result<Inbound, Reason> {
     Ok(Inbound::SetTitle {
         page: page.to_owned(),
         title: clip(title.trim(), MAX_TITLE),
+    })
+}
+
+/// 读取 `winc/setInput` 的参数。换行保留，单行输入框在使用时把换行变为空格。
+fn set_input(params: &Json) -> Result<Inbound, Reason> {
+    let bad = |field| Reason::BadParams {
+        method: "winc/setInput",
+        field,
+    };
+    let page = (params.get("page").and_then(Json::as_str)).ok_or_else(|| bad("page"))?;
+    let id = (params.get("id").and_then(Json::as_str))
+        .filter(|id| valid_id(id))
+        .ok_or_else(|| bad("id"))?;
+    let value = (params.get("value").and_then(Json::as_str)).ok_or_else(|| bad("value"))?;
+    Ok(Inbound::SetInput {
+        page: page.to_owned(),
+        id: id.to_owned(),
+        value: plain(value, MAX_FIELD_TEXT, true),
     })
 }
 
