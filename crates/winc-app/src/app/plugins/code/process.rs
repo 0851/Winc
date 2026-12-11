@@ -224,6 +224,8 @@ impl App {
             (Ok(peer), Some(settings)) => {
                 let hello = Json::object([
                     ("protocol", Json::Number(PROTOCOL)),
+                    ("version", Json::String(winc_version::VERSION.to_owned())),
+                    ("capabilities", messages::capabilities()),
                     ("plugin", Json::String(plugin.clone())),
                     (
                         "locale",
@@ -321,6 +323,11 @@ impl App {
                 self.code_render(plugin, &page, nodes);
             }
             Inbound::Notify { message, error } => self.code_notify(plugin, &message, error),
+            Inbound::SetTitle { page, title } => self.code_set_title(plugin, &page, &title),
+            Inbound::OpenUrl { url } => self.code_open_url(plugin, &url),
+            Inbound::OpenFile { path, line, column } => {
+                self.code_open_file(plugin, &path, line, column);
+            }
             Inbound::Request { id, method } => {
                 let text = t!("plugin-log-code-request", method = method);
                 self.code_log(plugin, &text);
@@ -341,6 +348,111 @@ impl App {
         let text = t!("plugin-log-code-invalid", reason = reason.text());
         self.code_log(plugin, &text);
         self.code_ignored(plugin);
+    }
+
+    /// 记下用户刚操作了插件 `plugin`，此后 [`INTERACTION_WINDOW`] 内允许它打开一次地址或文件。
+    pub(in crate::app) fn code_interacted(&mut self, plugin: &str) {
+        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
+        if let Some(process) = process {
+            process.interaction = Some(Instant::now());
+        }
+    }
+
+    /// 取用插件 `plugin` 的用户操作，方法 `method` 因此被允许时返回真。
+    ///
+    /// 不被允许时把原因写入输出记录并计数。
+    fn code_allowed(&mut self, plugin: &str, method: &'static str) -> bool {
+        let now = Instant::now();
+        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
+        if process.is_some_and(|process| process.take_interaction(now)) {
+            return true;
+        }
+        self.code_invalid(plugin, &Reason::NoInteraction(method));
+        false
+    }
+
+    /// 把插件 `plugin` 的页面 `page` 的标签标题设为 `title`，空串恢复清单中的标题。
+    fn code_set_title(&mut self, plugin: &str, page: &str, title: &str) {
+        let target = CodeTarget::Page {
+            plugin: plugin.to_owned(),
+            page: page.to_owned(),
+        };
+        let title = match title {
+            "" => (self.contributions())
+                .map_or_else(String::new, |all| all.code_title(&target).to_owned()),
+            title => title.to_owned(),
+        };
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        let docs: Vec<_> = (plugins.pages.of_plugin_mut(plugin))
+            .filter(|open| open.page == page)
+            .map(|open| open.doc)
+            .collect();
+        let mut changed = false;
+        for doc in docs {
+            let Some(doc) = self.editor.document_mut(doc) else {
+                continue;
+            };
+            if doc.title.as_deref() != Some(title.as_str()) {
+                doc.title = Some(title.clone());
+                changed = true;
+            }
+        }
+        if changed {
+            self.request_redraw();
+        }
+    }
+
+    /// 用系统默认应用打开插件 `plugin` 请求的地址 `url`。
+    fn code_open_url(&mut self, plugin: &str, url: &str) {
+        if !self.code_allowed(plugin, "winc/openUrl") {
+            return;
+        }
+        if let Err(error) = crate::system::open_url(url) {
+            let text = t!(
+                "plugin-log-code-open-failed",
+                target = url,
+                error = error.to_string()
+            );
+            self.code_log(plugin, &text);
+        }
+    }
+
+    /// 在编辑器中打开插件 `plugin` 请求的文件 `path`，`line` 和 `column` 从 1 起。
+    ///
+    /// 相对路径相对于工作区根目录，远端工作区和远端路径不处理。
+    fn code_open_file(
+        &mut self,
+        plugin: &str,
+        path: &str,
+        line: Option<usize>,
+        column: Option<usize>,
+    ) {
+        let file = match self.editor.root() {
+            Some(root) if winc_backend::is_remote(root) => None,
+            Some(root) => Some(root.join(path)),
+            None => Some(PathBuf::from(path)),
+        };
+        let Some(file) = file.filter(|file| file.is_absolute() && !winc_backend::is_remote(file))
+        else {
+            let text = t!("plugin-log-code-open-unsupported", target = path);
+            self.code_log(plugin, &text);
+            return;
+        };
+        if !self.code_allowed(plugin, "winc/openFile") {
+            return;
+        }
+        if !self.may_be_file(&file) {
+            let text = t!("plugin-log-code-not-file", target = path);
+            self.code_log(plugin, &text);
+            return;
+        }
+        self.open_path(&file);
+        if let Some(line) = line {
+            self.jump_to(line - 1, column.unwrap_or(1) - 1, 0);
+        }
+        self.request_redraw();
     }
 
     /// 把 `nodes` 设为插件 `plugin` 的页面 `page` 在每个标签中的内容，只有变化的页面显示在某个

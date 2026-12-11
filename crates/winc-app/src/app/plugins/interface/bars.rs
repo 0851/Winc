@@ -450,7 +450,8 @@ impl App {
                 .matches(&self.interface_input(at, self.plugin_command_context_at(at).platform()))
         {
             let force = self.alt_held();
-            self.run_interface_target(button.entry.target.clone(), at, force);
+            let target = button.entry.target.clone();
+            self.run_interface_target(target, at, code::CodeSource::Button, force);
         }
     }
 

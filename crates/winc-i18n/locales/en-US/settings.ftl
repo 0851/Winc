@@ -921,6 +921,11 @@ plugin-log-code-no-params = the message has no "params"
 plugin-log-code-unknown-method = unknown method { $method }
 plugin-log-code-bad-params = bad params for { $method }: "{ $field }" is missing or has the wrong type
 plugin-log-code-skipped = the message was skipped because it is too large or not UTF-8 ({ $length } bytes)
+plugin-log-code-url-scheme = winc/openUrl only accepts http, https and mailto addresses
+plugin-log-code-no-interaction = { $method } is only allowed once within 5 seconds after a click on the plugin, an action or a page you opened
+plugin-log-code-open-failed = Could not open { $target }: { $error }
+plugin-log-code-open-unsupported = Ignored winc/openFile for { $target }: only local files can be opened
+plugin-log-code-not-file = Ignored winc/openFile: { $target } is not a file
 plugin-log-code-request = Ignored a request: Winc does not support requests ({ $method })
 plugin-log-code-dropped =
     { $count ->

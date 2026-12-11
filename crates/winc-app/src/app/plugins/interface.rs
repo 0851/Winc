@@ -601,10 +601,17 @@ impl App {
     }
 
     pub(super) fn run_dialog_builtin_action(&mut self, action: Action) {
-        self.run_interface_target(Target::Action(action), PluginTarget::Active, false);
+        let source = code::CodeSource::Button;
+        self.run_interface_target(Target::Action(action), PluginTarget::Active, source, false);
     }
 
-    fn run_interface_target(&mut self, target: Target, at: PluginTarget<'_>, force_dialog: bool) {
+    fn run_interface_target(
+        &mut self,
+        target: Target,
+        at: PluginTarget<'_>,
+        source: code::CodeSource,
+        force_dialog: bool,
+    ) {
         match target {
             Target::Action(action) | Target::ShellAction(action, true)
                 if self.action_available(action) =>
@@ -628,7 +635,7 @@ impl App {
                 self.open_plugin_dialog(index, at);
             }
             Target::Code(target) => {
-                self.run_code_target(&target);
+                self.run_code_target(&target, source, at);
             }
             _ => {}
         }
@@ -812,6 +819,7 @@ impl App {
         };
         let target = entry.target.clone();
         let force = self.alt_held();
+        let source = code::CodeSource::Menu;
         // 树路径保存在菜单中。根目录另取副本，以便启动命令时更新窗口。
         let location = self.plugin_menu_target(&menu).map(|(_, location)| location);
         match menu {
@@ -823,17 +831,19 @@ impl App {
                     } else {
                         PluginTarget::File(&path)
                     };
-                    self.run_interface_target(target, at, force);
+                    self.run_interface_target(target, at, source, force);
                 }
             }
-            MenuTarget::Tab(id) => self.run_interface_target(target, PluginTarget::Tab(id), force),
+            MenuTarget::Tab(id) => {
+                self.run_interface_target(target, PluginTarget::Tab(id), source, force)
+            }
             MenuTarget::Project if location.is_some() => {
                 if let Some(root) = self.editor.root().map(Path::to_path_buf) {
-                    self.run_interface_target(target, PluginTarget::Folder(&root), force);
+                    self.run_interface_target(target, PluginTarget::Folder(&root), source, force);
                 }
             }
             MenuTarget::Editor(_) if location.is_some() => {
-                self.run_interface_target(target, PluginTarget::Active, force)
+                self.run_interface_target(target, PluginTarget::Active, source, force)
             }
             _ => {}
         }

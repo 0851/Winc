@@ -18,7 +18,7 @@ use super::*;
 
 pub(crate) use process::CodeStarted;
 pub(in crate::app) use spec::{Blocked, CodeLaunch, CodePage, CodePlugin, CodeTarget, resolve};
-pub(in crate::app) use targets::CodeProcessAction;
+pub(in crate::app) use targets::{CodeProcessAction, CodeSource};
 
 /// 没有页面也没有新动静的进程在这段时间之后被请求退出（5 分钟）。
 const IDLE_EXIT: Duration = Duration::from_secs(300);
@@ -38,6 +38,8 @@ const NOTICE_LIMIT: usize = 5;
 const NOTICE_WINDOW: Duration = Duration::from_secs(10);
 /// 进程累计发来这么多无效消息后被停止。
 const IGNORED_LIMIT: u32 = 1000;
+/// 用户操作插件之后，`winc/openUrl` 和 `winc/openFile` 在这段时间内有效（5 秒）。
+const INTERACTION_WINDOW: Duration = Duration::from_secs(5);
 
 /// 进程所处的阶段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +77,8 @@ struct Process {
     run: u64,
     /// 最近一次启动的命令行，供输出记录使用。
     command: String,
+    /// 用户最近一次操作插件的时刻，被 `winc/openUrl` 或 `winc/openFile` 用掉后清空。
+    interaction: Option<Instant>,
 }
 
 impl std::fmt::Debug for Process {
@@ -100,6 +104,7 @@ impl Process {
             ignored: 0,
             run: 0,
             command: String::new(),
+            interaction: None,
         }
     }
 
@@ -107,7 +112,14 @@ impl Process {
     fn stop(&mut self) {
         self.peer = None;
         self.queue.clear();
+        self.interaction = None;
         self.phase = Phase::Stopped;
+    }
+
+    /// 取用最近一次用户操作：它在 [`INTERACTION_WINDOW`] 之内时返回真，无论是否有效都已用掉。
+    fn take_interaction(&mut self, now: Instant) -> bool {
+        (self.interaction.take())
+            .is_some_and(|at| now.saturating_duration_since(at) <= INTERACTION_WINDOW)
     }
 
     /// 记下一次意外退出。
@@ -160,6 +172,7 @@ impl App {
     pub(crate) fn plugin_page_event(&mut self, plugin: &str, page: &str, event: PageEvent) {
         match event {
             PageEvent::Click(id) => {
+                self.code_interacted(plugin);
                 let params = process::params([("page", page), ("id", &id)]);
                 self.code_send(plugin, "winc/click", params);
             }

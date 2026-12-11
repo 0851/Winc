@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap};
 use winc_config::plugin::{KeybindingTarget, Platform, When};
 use winc_syntax::Language;
 
-use super::code::CodeTarget;
+use super::code::{CodeSource, CodeTarget};
 use super::interface::{Conditions, MatchInput, PluginTarget, add_patterns};
 use super::key_rows::{self, Assigned, KeyRows, Resolved, UserKeys};
 use super::snippets::SnippetBody;
@@ -513,7 +513,7 @@ impl App {
             PluginKey::Dialog(index) => Some(self.open_plugin_dialog(index, PluginTarget::Active)),
             PluginKey::Code(index) => {
                 let target = self.contributions()?.code_keys.get(index)?.2.clone();
-                Some(self.run_code_target(&target))
+                Some(self.run_code_target(&target, CodeSource::Key, PluginTarget::Active))
             }
             PluginKey::UserCode(index) => {
                 let target = self
@@ -522,7 +522,7 @@ impl App {
                     .user_code
                     .get(index)?
                     .clone();
-                Some(self.run_code_target(&target))
+                Some(self.run_code_target(&target, CodeSource::Key, PluginTarget::Active))
             }
             PluginKey::Chord => None,
         }

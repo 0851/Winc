@@ -13,6 +13,36 @@ pub(in crate::app) enum CodeProcessAction {
     ShowLog,
 }
 
+/// 触发主进程动作的来源，写入 `winc/action` 的 `context.source`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum CodeSource {
+    /// 工具栏或标题栏上的按钮。
+    Button,
+    /// 右键菜单项。
+    Menu,
+    /// 快捷键。
+    Key,
+    /// 命令面板。
+    Palette,
+}
+
+impl CodeSource {
+    /// 协议中的名称。
+    fn name(self) -> &'static str {
+        match self {
+            Self::Button => "button",
+            Self::Menu => "menu",
+            Self::Key => "key",
+            Self::Palette => "palette",
+        }
+    }
+}
+
+/// `path` 是否为本机的绝对路径。
+fn local(path: &Path) -> bool {
+    path.is_absolute() && !winc_backend::is_remote(path)
+}
+
 impl App {
     /// 目标 `target` 现在是否可用：插件的主进程已可使用，页面已声明。
     pub(in crate::app) fn code_available(&self, target: &CodeTarget) -> bool {
@@ -29,16 +59,56 @@ impl App {
 
     /// 执行目标 `target`，返回目标是否可用。
     ///
-    /// 页面目标打开页面标签，动作目标把动作交给进程。进程尚未运行时先启动它。
-    pub(in crate::app) fn run_code_target(&mut self, target: &CodeTarget) -> bool {
+    /// 页面目标打开页面标签，动作目标把动作连同触发的来源 `source` 和对象 `at` 交给进程。
+    /// 进程尚未运行时先启动它。
+    pub(in crate::app) fn run_code_target(
+        &mut self,
+        target: &CodeTarget,
+        source: CodeSource,
+        at: PluginTarget<'_>,
+    ) -> bool {
         if !self.code_available(target) {
             return false;
         }
         match target {
             CodeTarget::Page { plugin, page } => self.open_code_page(target, plugin, page),
-            CodeTarget::Main { plugin, action } => self.run_code_action(plugin, action),
+            CodeTarget::Main { plugin, action } => {
+                let context = self.code_context(source, at);
+                self.run_code_action(plugin, action, context);
+            }
         }
         true
+    }
+
+    /// 返回 `winc/action` 的 `context`：来源、对象的种类，以及对象在本机的路径。
+    ///
+    /// 远端的路径和没有文件的对象不带路径。
+    pub(in crate::app) fn code_context(&self, source: CodeSource, at: PluginTarget<'_>) -> Json {
+        let text = |path: &Path| Json::String(path.to_string_lossy().into_owned());
+        let (kind, path): (&str, Option<&Path>) = match at {
+            PluginTarget::Active => {
+                let doc = (self.editor.active()).filter(|d| !d.is_new_file() && !d.is_pending());
+                ("editor", doc.and_then(|d| d.path.as_deref()))
+            }
+            PluginTarget::File(path) => ("file", Some(path)),
+            PluginTarget::Folder(path) => ("folder", Some(path)),
+            PluginTarget::Tab(id) => {
+                let doc = self.editor.document(id).filter(|d| !d.is_new_file());
+                ("tab", doc.and_then(|_| self.document_file_target(id)))
+            }
+            PluginTarget::Multiple(_) => ("files", None),
+        };
+        let mut fields = vec![
+            ("source", Json::String(source.name().to_owned())),
+            ("target", Json::String(kind.to_owned())),
+        ];
+        if let PluginTarget::Multiple(paths) = at {
+            let paths = paths.iter().filter(|path| local(path));
+            fields.push(("paths", Json::Array(paths.map(|path| text(path)).collect())));
+        } else if let Some(path) = path.filter(|path| local(path)) {
+            fields.push(("path", text(path)));
+        }
+        Json::object(fields)
     }
 
     /// 打开插件 `plugin` 的页面 `page`，新开了标签而进程已在运行时通知进程。
@@ -57,12 +127,20 @@ impl App {
             Ok(false) => {}
             Err(reason) => self.code_fail_pages(plugin, &reason),
         }
+        self.code_interacted(plugin);
     }
 
-    /// 把动作 `action` 交给插件 `plugin` 的进程。
-    fn run_code_action(&mut self, plugin: &str, action: &str) {
+    /// 把动作 `action` 和 `context` 交给插件 `plugin` 的进程。
+    fn run_code_action(&mut self, plugin: &str, action: &str, context: Json) {
         match self.code_activate(plugin, false) {
-            Ok(_) => self.code_send(plugin, "winc/action", params([("action", action)])),
+            Ok(_) => {
+                self.code_interacted(plugin);
+                let body = Json::object([
+                    ("action", Json::String(action.to_owned())),
+                    ("context", context),
+                ]);
+                self.code_send(plugin, "winc/action", body);
+            }
             Err(reason) => self.code_failed(plugin, &reason),
         }
     }

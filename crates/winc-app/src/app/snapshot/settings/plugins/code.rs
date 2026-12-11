@@ -1,7 +1,9 @@
 //! 代码插件发来的页面内容：按上限截取，只写入发出消息的插件自己的页面。
 
 use super::*;
-use crate::app::plugins::pages::{PageNode, PageState};
+use crate::app::plugins::PluginTarget;
+use crate::app::plugins::code::CodeSource;
+use crate::app::plugins::pages::{PageEvent, PageNode, PageState};
 
 fn node(kind: &str, fields: &[(&str, Json)]) -> Json {
     let mut map = vec![("type", Json::String(kind.into()))];
@@ -129,5 +131,65 @@ fn invalid_messages_are_logged_with_their_reason() {
     assert!(lines[5].contains("\"main\""));
     let other = app.plugin_command_runs.logs.text("acme.b").unwrap();
     assert_eq!(other.lines().count(), 1);
+    delete_for_test(&dir).unwrap();
+}
+
+/// `winc/openFile` 没有近期的用户操作时被忽略并写入记录，操作之后只生效一次。
+#[test]
+fn open_file_needs_a_fresh_interaction_and_is_used_once() {
+    let dir = sample_folder("settings-plugin-code-open-file");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.code_fake_start("acme.a", "python3 main.py");
+    let open = |name: &str| {
+        let path = Json::String(dir.join(name).to_string_lossy().into_owned());
+        let params = Json::object([("path", path)]);
+        let message = Json::object([
+            ("jsonrpc", text("2.0")),
+            ("method", text("winc/openFile")),
+            ("params", params),
+        ]);
+        message.compact()
+    };
+    let active = |app: &App| {
+        let doc = app.editor.active();
+        doc.and_then(|doc| doc.path.as_ref()?.file_name()?.to_str().map(str::to_owned))
+    };
+
+    app.code_message("acme.a", &open("short.rs"));
+    assert_ne!(active(&app).as_deref(), Some("short.rs"));
+    let log = app.plugin_command_runs.logs.text("acme.a").unwrap();
+    assert!(log.contains("winc/openFile"), "{log}");
+
+    app.plugin_page_event("acme.a", "main", PageEvent::Click("go".into()));
+    app.code_message("acme.a", &open("short.rs"));
+    assert_eq!(active(&app).as_deref(), Some("short.rs"));
+    app.code_message("acme.a", &open("a.txt"));
+    assert_eq!(active(&app).as_deref(), Some("short.rs"));
+    delete_for_test(&dir).unwrap();
+}
+
+/// `winc/action` 的上下文带着来源和对象，文件对象带本机路径，多个文件带路径列表。
+#[test]
+fn action_context_names_the_source_and_the_local_paths() {
+    let dir = sample_folder("settings-plugin-code-context");
+    let app = app_with(&dir, false);
+    let file = dir.join("short.rs");
+    let context = app.code_context(CodeSource::Menu, PluginTarget::File(&file));
+    let path = text(&file.to_string_lossy());
+    assert_eq!(context.get("source"), Some(&text("menu")));
+    assert_eq!(context.get("target"), Some(&text("file")));
+    assert_eq!(context.get("path"), Some(&path));
+
+    let files = [file.clone(), PathBuf::from("relative.rs")];
+    let context = app.code_context(CodeSource::Button, PluginTarget::Multiple(&files));
+    assert_eq!(context.get("target"), Some(&text("files")));
+    assert_eq!(context.get("paths"), Some(&Json::Array(vec![path])));
+    assert_eq!(context.get("path"), None);
     delete_for_test(&dir).unwrap();
 }

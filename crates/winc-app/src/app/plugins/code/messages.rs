@@ -21,6 +21,53 @@ const MAX_SCANNED: usize = 4 * MAX_NODES;
 const MAX_METHOD: usize = 100;
 /// 请求的方法不存在时返回的错误码。
 const METHOD_NOT_FOUND: f64 = -32601.0;
+/// 页面标签标题最多保留的字符数。
+const MAX_TITLE: usize = 80;
+/// 地址最多的字节数。
+const MAX_URL: usize = 2048;
+
+/// 页面节点的类型，与 [`node`] 接受的类型一致，在 `winc/initialize` 中告知插件。
+pub(super) const NODE_TYPES: &[&str] = &[
+    "heading",
+    "text",
+    "separator",
+    "button",
+    "code",
+    "link",
+    "list",
+    "progress",
+];
+
+/// 处理一条插件发来的通知的函数。
+type Handler = fn(&Json) -> Result<Inbound, Reason>;
+
+/// 插件发给 Winc 的通知：方法名与解析函数，在 `winc/initialize` 中告知插件。
+const NOTIFICATIONS: &[(&str, Handler)] = &[
+    ("winc/render", render),
+    ("winc/notify", notify),
+    ("winc/setTitle", set_title),
+    ("winc/openUrl", open_url),
+    ("winc/openFile", open_file),
+];
+
+/// 返回 `winc/initialize` 中的 `capabilities`：接受的节点类型和通知。
+pub(super) fn capabilities() -> Json {
+    let names = |names: Vec<&str>| {
+        Json::Array(
+            names
+                .into_iter()
+                .map(|n| Json::String(n.to_owned()))
+                .collect(),
+        )
+    };
+    Json::object([
+        ("nodes", names(NODE_TYPES.to_vec())),
+        (
+            "notifications",
+            names(NOTIFICATIONS.iter().map(|(name, _)| *name).collect()),
+        ),
+    ])
+}
 
 /// 消息被忽略的原因。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +89,10 @@ pub(super) enum Reason {
     },
     /// 帧被跳过，值为声明的正文字节数。
     Skipped(u64),
+    /// `winc/openUrl` 的地址协议不是 `http`、`https` 或 `mailto`。
+    UrlScheme,
+    /// 方法 `method` 只在用户操作插件之后的短时间内有效，而此时没有这样的操作。
+    NoInteraction(&'static str),
 }
 
 impl Reason {
@@ -63,6 +114,10 @@ impl Reason {
                 )
             }
             Self::Skipped(length) => t!("plugin-log-code-skipped", length = *length),
+            Self::UrlScheme => t!("plugin-log-code-url-scheme").to_owned(),
+            Self::NoInteraction(method) => {
+                t!("plugin-log-code-no-interaction", method = *method)
+            }
         }
     }
 }
@@ -85,6 +140,27 @@ pub(super) enum Inbound {
         message: String,
         /// 是否为错误。
         error: bool,
+    },
+    /// 页面 `page` 的标签标题，空串表示恢复清单中的标题。
+    SetTitle {
+        /// 插件内的页面标识。
+        page: String,
+        /// 去掉首尾空白并截取后的标题。
+        title: String,
+    },
+    /// 用系统默认应用打开的地址，协议已检查。
+    OpenUrl {
+        /// 地址。
+        url: String,
+    },
+    /// 在编辑器中打开的本机文件。
+    OpenFile {
+        /// 插件给出的路径，相对路径尚未解析。
+        path: String,
+        /// 从 1 起的行号。
+        line: Option<usize>,
+        /// 从 1 起的列号。
+        column: Option<usize>,
     },
     /// 带标识的请求。Winc 不提供任何请求方法。
     Request {
@@ -117,10 +193,9 @@ fn parse_message(body: &str) -> Result<Inbound, Reason> {
         Some(_) => return Err(Reason::BadId),
     }
     let params = message.get("params").ok_or(Reason::NoParams)?;
-    match method {
-        "winc/render" => render(params),
-        "winc/notify" => notify(params),
-        _ => Err(Reason::UnknownMethod(clip(method, MAX_METHOD))),
+    match NOTIFICATIONS.iter().find(|(name, _)| *name == method) {
+        Some((_, handler)) => handler(params),
+        None => Err(Reason::UnknownMethod(clip(method, MAX_METHOD))),
     }
 }
 
@@ -187,6 +262,63 @@ fn notify(params: &Json) -> Result<Inbound, Reason> {
     Ok(Inbound::Notify {
         message: clip(message, MAX_NOTICE),
         error,
+    })
+}
+
+/// 读取 `winc/setTitle` 的参数。
+fn set_title(params: &Json) -> Result<Inbound, Reason> {
+    let bad = |field| Reason::BadParams {
+        method: "winc/setTitle",
+        field,
+    };
+    let page = (params.get("page").and_then(Json::as_str)).ok_or_else(|| bad("page"))?;
+    let title = (params.get("title").and_then(Json::as_str)).ok_or_else(|| bad("title"))?;
+    let title: String = title
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    Ok(Inbound::SetTitle {
+        page: page.to_owned(),
+        title: clip(title.trim(), MAX_TITLE),
+    })
+}
+
+/// 读取 `winc/openUrl` 的参数。
+fn open_url(params: &Json) -> Result<Inbound, Reason> {
+    let url = (params.get("url").and_then(Json::as_str))
+        .filter(|url| url.len() <= MAX_URL)
+        .ok_or(Reason::BadParams {
+            method: "winc/openUrl",
+            field: "url",
+        })?;
+    if !crate::system::openable_url(url) {
+        return Err(Reason::UrlScheme);
+    }
+    Ok(Inbound::OpenUrl {
+        url: url.to_owned(),
+    })
+}
+
+/// 读取 `winc/openFile` 的参数。
+fn open_file(params: &Json) -> Result<Inbound, Reason> {
+    let bad = |field| Reason::BadParams {
+        method: "winc/openFile",
+        field,
+    };
+    let path = (params.get("path").and_then(Json::as_str))
+        .filter(|path| !path.is_empty())
+        .ok_or_else(|| bad("path"))?;
+    let position = |field| match params.get(field) {
+        None | Some(Json::Null) => Ok(None),
+        Some(Json::Number(n)) if n.fract() == 0.0 && (1.0..=f64::from(u32::MAX)).contains(n) => {
+            Ok(Some(*n as usize))
+        }
+        Some(_) => Err(bad(field)),
+    };
+    Ok(Inbound::OpenFile {
+        path: path.to_owned(),
+        line: position("line")?,
+        column: position("column")?,
     })
 }
 

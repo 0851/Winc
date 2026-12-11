@@ -7,7 +7,8 @@
 use winc_i18n::t;
 
 use super::*;
-use crate::app::plugins::code::{CodeProcessAction, CodeTarget};
+use crate::app::plugins::PluginTarget;
+use crate::app::plugins::code::{CodeProcessAction, CodeSource, CodeTarget};
 use crate::keymap::{self, Action};
 
 /// 命令面板列出的命令列表。
@@ -425,7 +426,7 @@ impl App {
                 });
             if let Some(target) = target {
                 self.close_picker();
-                self.run_code_target(&target);
+                self.run_code_target(&target, CodeSource::Palette, PluginTarget::Active);
                 self.request_redraw();
                 return;
             }
