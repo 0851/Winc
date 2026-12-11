@@ -273,6 +273,7 @@ impl App {
             || matches!(target, Target::InlineBlame(_)) && self.command_held()
             || self.terminal.link.is_some()
             || self.pointer.link.is_some()
+            || self.page_link_hovered()
             || matches!(target, Target::Panel(Hover::Panel(PanelButton::OpenFolder)))
         {
             // 提交图中的线可点击（沿线跳转）；终端中命令块的色带和吸顶的命令行同样可点击。

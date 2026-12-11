@@ -24,7 +24,8 @@ pub use dialog::*;
 pub use overlays::*;
 pub use plugin_input::*;
 pub(crate) use plugin_page::{
-    BUTTON_H, PageLayout, PageLayouts, RowKind, heading_line, heading_size, page_column, text_line,
+    BUTTON_H, CodeRun, LIST_GAP, LIST_MARKER_GAP, ListItem, PROGRESS_H, PageLayout, PageLayouts,
+    RowKind, code_line, code_size, heading_line, heading_size, page_column, text_line,
 };
 pub use settings::*;
 pub use workspace::panel::*;

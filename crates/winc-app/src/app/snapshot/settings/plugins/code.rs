@@ -3,7 +3,7 @@
 use super::*;
 use crate::app::plugins::PluginTarget;
 use crate::app::plugins::code::CodeSource;
-use crate::app::plugins::pages::{PageEvent, PageNode, PageState};
+use crate::app::plugins::pages::{LinkTarget, PageEvent, PageNode, PageState};
 
 fn node(kind: &str, fields: &[(&str, Json)]) -> Json {
     let mut map = vec![("type", Json::String(kind.into()))];
@@ -57,7 +57,8 @@ fn render_messages_fill_only_the_senders_page_and_obey_the_caps() {
             &[("id", text(&edge_id)), ("primary", Json::Bool(true))],
         ),
     ];
-    nodes.extend((0..300).map(|_| node("text", &[("text", text(&"字".repeat(3000)))])));
+    nodes.push(node("text", &[("text", text(&"字".repeat(3000)))]));
+    nodes.extend((0..299).map(|_| node("text", &[("text", text("x"))])));
     app.code_message("acme.a", &render("main", nodes));
 
     let state = |app: &App, doc| app.plugin_page(doc).unwrap().state.clone();
@@ -73,10 +74,11 @@ fn render_messages_fill_only_the_senders_page_and_obey_the_caps() {
             primary: true
         }
     );
+    assert!(matches!(&content[1], PageNode::Text(text) if text.chars().count() == 2000));
     assert!(
-        content[1..]
+        content[2..]
             .iter()
-            .all(|node| { matches!(node, PageNode::Text(text) if text.chars().count() == 2000) })
+            .all(|node| matches!(node, PageNode::Text(text) if text == "x"))
     );
     assert_eq!(state(&app, other), PageState::Starting);
     assert_eq!(state(&app, second), PageState::Starting);
@@ -191,5 +193,98 @@ fn action_context_names_the_source_and_the_local_paths() {
     assert_eq!(context.get("target"), Some(&text("files")));
     assert_eq!(context.get("paths"), Some(&Json::Array(vec![path])));
     assert_eq!(context.get("path"), None);
+    delete_for_test(&dir).unwrap();
+}
+
+/// 链接只接受网页和邮件地址或有效的标识，进度取 0 到 1 之间的值，进度不是数字、列表为空或
+/// 超过 100 项的节点被略去，页面文字总量超出上限后放不下的节点被略去，被略去的节点计数写入
+/// 输出记录。
+#[test]
+fn rich_nodes_are_validated_and_the_page_text_is_budgeted() {
+    let dir = sample_folder("settings-plugin-code-rich");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    let (doc, _) = app.open_plugin_page("acme.a", "main", "A").unwrap();
+    app.code_fake_start("acme.a", "python3 main.py");
+
+    let items = |count: usize| Json::Array((0..count).map(|i| text(&i.to_string())).collect());
+    let link = |fields: &[(&str, Json)]| node("link", fields);
+    let nodes = vec![
+        link(&[("text", text("a")), ("url", text("javascript:alert(1)"))]),
+        link(&[("text", text("b")), ("url", text("file:///etc/passwd"))]),
+        link(&[("text", text("c"))]),
+        link(&[("text", text("d")), ("id", text("\0x"))]),
+        node("progress", &[("value", Json::Number(f64::NAN))]),
+        node("progress", &[("value", text("half"))]),
+        node("list", &[("items", items(101))]),
+        node("list", &[("items", Json::Array(Vec::new()))]),
+        link(&[
+            ("text", text("web")),
+            ("url", text("HTTPS://example.com/a")),
+        ]),
+        link(&[("text", text("mail")), ("url", text("mailto:a@b.c"))]),
+        link(&[("id", text("act"))]),
+        node(
+            "progress",
+            &[("value", Json::Number(7.0)), ("text", text("Indexing"))],
+        ),
+        node("progress", &[("value", Json::Number(0.4))]),
+        node(
+            "list",
+            &[("items", items(100)), ("ordered", Json::Bool(true))],
+        ),
+        node(
+            "text",
+            &[("text", text("quiet")), ("muted", Json::Bool(true))],
+        ),
+        node(
+            "code",
+            &[("text", text("fn main() {}")), ("language", text("rust"))],
+        ),
+    ];
+    app.code_message("acme.a", &render("main", nodes));
+    let PageState::Ready(content) = app.plugin_page(doc).unwrap().state.clone() else {
+        panic!("the page must receive the content");
+    };
+    let url = |url: &str| LinkTarget::Url(url.into());
+    let linked = |text: &str, target| PageNode::Link {
+        text: text.into(),
+        target,
+    };
+    assert_eq!(content.len(), 8);
+    assert_eq!(content[0], linked("web", url("HTTPS://example.com/a")));
+    assert_eq!(content[1], linked("mail", url("mailto:a@b.c")));
+    assert_eq!(content[2], linked("act", LinkTarget::Click("act".into())));
+    assert_eq!(
+        content[3],
+        PageNode::Progress {
+            permille: 1000,
+            text: "Indexing".into()
+        }
+    );
+    assert!(matches!(
+        &content[4],
+        PageNode::Progress { permille: 400, text } if text.is_empty()
+    ));
+    assert!(matches!(&content[5], PageNode::List { items, ordered: true } if items.len() == 100));
+    assert_eq!(content[6], PageNode::Muted("quiet".into()));
+    assert!(matches!(&content[7], PageNode::Code { language, .. } if language == "rust"));
+
+    let long = node("text", &[("text", text(&"x".repeat(2000)))]);
+    app.code_message("acme.a", &render("main", vec![long; 40]));
+    let PageState::Ready(content) = app.plugin_page(doc).unwrap().state.clone() else {
+        panic!("the page must receive the content");
+    };
+    assert_eq!(content.len(), 32);
+
+    let log = app.plugin_command_runs.logs.text("acme.a").unwrap();
+    let lines: Vec<_> = log.lines().collect();
+    assert_eq!(lines.len(), 3, "{log}");
+    assert!(lines[1].contains('8') && lines[2].contains('8'), "{log}");
     delete_for_test(&dir).unwrap();
 }

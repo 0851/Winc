@@ -156,7 +156,10 @@ def render(page):
         {"type": "text", "text": f"The button was clicked {state['count']} times."},
         {"type": "button", "id": "count", "text": "Count", "primary": True},
         {"type": "button", "id": "reset", "text": "Reset"},
-        # Add more nodes here. Types: heading, text, separator, button.
+        {"type": "code", "language": "python", "text": "send('winc/render', {'page': page, 'nodes': nodes})"},
+        {"type": "link", "text": "Plugin documentation", "url": "https://niox1337.github.io/winc-plugin-docs/"},
+        # Add more nodes here. Types: heading, text (optional "muted": true), code, link (with
+        # "url" or "id"), list, progress, separator, button.
     ]
     send("winc/render", {"page": page, "nodes": nodes})
 

@@ -3,7 +3,7 @@
 use winc_editor::Reading;
 
 use super::*;
-use crate::app::plugins::pages::{PageNode, PageState};
+use crate::app::plugins::pages::{LinkTarget, PageNode, PageState};
 use crate::app::scroll::ScrollTarget;
 
 /// 像素是否接近颜色 `c`（每个通道相差不超过 2，容许舍入）。
@@ -153,5 +153,82 @@ fn a_plugin_page_moves_focus_between_buttons_from_the_keyboard() {
     assert_eq!(app.plugin_page(doc).unwrap().scroll, max);
     press(&mut app, named(NamedKey::Home), None);
     assert_eq!(app.plugin_page(doc).unwrap().scroll, 0.0);
+    delete_for_test(&dir).unwrap();
+}
+
+/// 相邻的按钮排在同一排。标识链接和按钮一样留下命中范围、进入 Tab 的焦点顺序，回车激活它时
+/// 与按钮一样交出标识，网址链接的焦点键与同名的按钮标识不同，悬停在链接上时显示手形光标。
+#[test]
+fn a_link_with_an_id_takes_focus_and_clicks_like_a_button() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let dir = sample_folder("settings-plugin-page-links");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    let (doc, _) = app.open_plugin_page("acme.page", "main", "Hello").unwrap();
+    let link = |text: &str, target| PageNode::Link {
+        text: text.into(),
+        target,
+    };
+    let site = "https://example.com";
+    let nodes = vec![
+        button("a", "A", false),
+        button("b", "B", false),
+        link("Open", LinkTarget::Url(site.into())),
+        link("Act", LinkTarget::Click(site.into())),
+        button("c", "C", false),
+        PageNode::Muted("Secondary text.".into()),
+        PageNode::Code {
+            text: "fn main() {\n    println!(\"hi\");\n}".into(),
+            language: "rust".into(),
+        },
+        PageNode::List {
+            items: vec!["First".into(), "Second item ".repeat(20)],
+            ordered: true,
+        },
+        PageNode::Progress {
+            permille: 400,
+            text: "Indexing".into(),
+        },
+    ];
+    app.plugin_page_mut(doc).unwrap().state = PageState::Ready(nodes);
+    app.focus = Focus::Editor;
+    shoot_if_asked(&mut app, "plugin-page-nodes");
+
+    let hits = app.hits.plugin_page.clone();
+    assert_eq!(hits.len(), 5);
+    assert_eq!(hits[0].0.y, hits[1].0.y);
+    assert!(hits[1].0.x > hits[0].0.right());
+    assert!(hits[4].0.y > hits[3].0.y);
+    assert_eq!(hits[2].1.url.as_deref(), Some(site));
+    assert!(hits[3].1.link && hits[3].1.url.is_none() && &*hits[3].1.id == site);
+
+    let tab = |app: &mut App| {
+        let key = Key::Named(NamedKey::Tab);
+        let key = crate::app::input::keyboard::EditorKey {
+            key: &key,
+            text: None,
+            repeat: false,
+        };
+        app.on_key_editor(&key, false);
+    };
+    for _ in 0..4 {
+        tab(&mut app);
+    }
+    let focus = app.plugin_page(doc).unwrap().focus.clone();
+    assert_eq!(focus.as_deref(), Some(site));
+    assert_eq!(app.click_focused_page_button(doc).as_deref(), Some(site));
+    tab(&mut app);
+    assert_eq!(app.plugin_page(doc).unwrap().focus.as_deref(), Some("c"));
+
+    let (rect, _) = &hits[3];
+    app.on_mouse_move(rect.x + 2.0, rect.y + 2.0);
+    assert_eq!(app.pointer.hover, Hover::PluginPage(3));
+    assert!(app.page_link_hovered());
     delete_for_test(&dir).unwrap();
 }

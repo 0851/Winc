@@ -1,9 +1,14 @@
-//! 插件页面的布局：把节点自上而下排成行，文字按宽度折行，结果按页面缓存。
+//! 插件页面的布局：把节点自上而下排成行，文字按宽度折行，相邻的按钮排在同一排，结果按页面
+//! 缓存。
 
 use std::sync::Arc;
 
 use cpui_render::{Font, Rect};
 use winc_editor::DocumentId;
+
+mod code;
+
+pub(crate) use code::{CodeRun, code_line, code_size};
 
 use super::wrap_text;
 use crate::app::plugins::pages::PageNode;
@@ -23,8 +28,27 @@ const TEXT_LEADING: f32 = 1.55;
 const HEADING_LEADING: f32 = 1.4;
 /// 按钮的高度（逻辑像素）。
 pub(crate) const BUTTON_H: f32 = 28.0;
+/// 同一排相邻两个按钮之间的间距（逻辑像素）。
+const BUTTON_GAP: f32 = 8.0;
+/// 列表相邻两项之间的间距（逻辑像素）。
+pub(crate) const LIST_GAP: f32 = 4.0;
+/// 列表记号与项文字之间的间距（逻辑像素）。
+pub(crate) const LIST_MARKER_GAP: f32 = 8.0;
+/// 进度条的高度（逻辑像素）。
+pub(crate) const PROGRESS_H: f32 = 6.0;
+/// 进度条与上方说明之间的间距（逻辑像素）。
+const PROGRESS_GAP: f32 = 6.0;
 /// 同时缓存布局的页面数上限。
 const CACHED: usize = 4;
+
+/// 列表中的一项。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ListItem {
+    /// 记号：圆点或序号。
+    pub marker: String,
+    /// 折行后的各行文字。
+    pub lines: Vec<String>,
+}
 
 /// 页面中一行的内容。
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +57,31 @@ pub(crate) enum RowKind {
     Heading(Vec<String>),
     /// 段落，值为折行后的各行文字。
     Text(Vec<String>),
+    /// 次要颜色的段落，值为折行后的各行文字。
+    Muted(Vec<String>),
+    /// 代码块，值为各行，每行是按位置排列的着色段。
+    Code(Vec<Vec<CodeRun>>),
+    /// 链接，`key` 是键盘焦点键。
+    Link {
+        /// 折行后的各行文字。
+        lines: Vec<String>,
+        /// 键盘焦点键。
+        key: Arc<str>,
+    },
+    /// 列表。
+    List {
+        /// 各项。
+        items: Vec<ListItem>,
+        /// 记号一列的宽度，项文字从这里起排。
+        indent: f32,
+    },
+    /// 进度条。
+    Progress {
+        /// 进度，千分之几。
+        permille: u16,
+        /// 条上方折行后的说明，没有说明时为空。
+        caption: Vec<String>,
+    },
     /// 按钮，值为点击时发回插件的标识。
     Button(Arc<str>),
     /// 分隔线。
@@ -44,14 +93,27 @@ pub(crate) enum RowKind {
 pub(crate) struct PageRow {
     /// 节点在页面中的序号。
     pub node: usize,
+    /// 左边距正文列左沿的距离（逻辑像素），只有同一排中靠后的按钮不为 0。
+    pub x: f32,
     /// 上沿距正文列上沿的距离（逻辑像素）。
     pub y: f32,
     /// 行的高度（逻辑像素）。
     pub h: f32,
-    /// 行的宽度（逻辑像素），按钮为按钮的宽度，其余为正文列的宽度。
+    /// 行的宽度（逻辑像素），按钮为按钮的宽度，链接为最长一行的宽度，其余为正文列的宽度。
     pub w: f32,
     /// 行的内容。
     pub kind: RowKind,
+}
+
+impl PageRow {
+    /// 行对应的键盘焦点键，不能获得焦点的行返回 `None`。
+    pub(crate) fn focus_key(&self) -> Option<&str> {
+        match &self.kind {
+            RowKind::Button(id) => Some(id),
+            RowKind::Link { key, .. } => Some(key),
+            _ => None,
+        }
+    }
 }
 
 /// 决定排版结果的字体参数：正文字号和界面字体的一项度量。字体设置改变时布局随之重排。
@@ -153,13 +215,101 @@ impl PageLayout {
                     let h = lines.len() as f32 * text_h;
                     (RowKind::Text(lines), h, width)
                 }
+                PageNode::Muted(text) => {
+                    let lines = wrap_lines(text, width, body, &mut measure);
+                    let h = lines.len() as f32 * text_h;
+                    (RowKind::Muted(lines), h, width)
+                }
+                PageNode::Code { text, language } => {
+                    let pad = size;
+                    let room = (width - 2.0 * pad).max(size);
+                    let runs = code::code_runs(text, language, room, size, &mut measure);
+                    let h = 2.0 * pad + runs.len() as f32 * code_line(size);
+                    (RowKind::Code(runs), h, width)
+                }
+                PageNode::Link { text, .. } => {
+                    let mut lines = wrap_lines(text, width, body, &mut measure);
+                    if lines.is_empty() {
+                        lines.push(String::new());
+                    }
+                    let h = lines.len() as f32 * text_h;
+                    let widest =
+                        (lines.iter()).fold(0.0f32, |most, line| most.max(measure(body, line)));
+                    let key = content.focus_key().unwrap_or_default();
+                    let kind = RowKind::Link {
+                        lines,
+                        key: Arc::from(&*key),
+                    };
+                    (kind, h, widest.ceil().min(width))
+                }
+                PageNode::List { items, ordered } => {
+                    let markers: Vec<String> = (0..items.len())
+                        .map(|i| {
+                            if *ordered {
+                                format!("{}.", i + 1)
+                            } else {
+                                "•".to_owned()
+                            }
+                        })
+                        .collect();
+                    let widest = (markers.iter())
+                        .fold(0.0f32, |most, marker| most.max(measure(body, marker)));
+                    let indent = (widest + LIST_MARKER_GAP).ceil().min(width / 2.0);
+                    let items: Vec<ListItem> = items
+                        .iter()
+                        .zip(markers)
+                        .map(|(item, marker)| {
+                            let mut lines = wrap_lines(item, width - indent, body, &mut measure);
+                            if lines.is_empty() {
+                                lines.push(String::new());
+                            }
+                            ListItem { marker, lines }
+                        })
+                        .collect();
+                    let lines: usize = items.iter().map(|item| item.lines.len()).sum();
+                    let gaps = items.len().saturating_sub(1) as f32 * LIST_GAP;
+                    (
+                        RowKind::List { items, indent },
+                        lines as f32 * text_h + gaps,
+                        width,
+                    )
+                }
+                PageNode::Progress { permille, text } => {
+                    let caption = match text.is_empty() {
+                        true => Vec::new(),
+                        false => wrap_lines(text, width, body, &mut measure),
+                    };
+                    let above = match caption.is_empty() {
+                        true => 0.0,
+                        false => caption.len() as f32 * text_h + PROGRESS_GAP,
+                    };
+                    let kind = RowKind::Progress {
+                        permille: *permille,
+                        caption,
+                    };
+                    (kind, above + PROGRESS_H, width)
+                }
                 PageNode::Button { id, text, .. } => {
                     let w = (measure(body, text) + 2.0 * DIALOG_BUTTON_PAD).max(DIALOG_BUTTON_W);
-                    (
-                        RowKind::Button(Arc::from(id.as_str())),
-                        BUTTON_H,
-                        w.min(width).ceil(),
-                    )
+                    let w = w.min(width).ceil();
+                    let kind = RowKind::Button(Arc::from(id.as_str()));
+                    // 前一行是按钮且这一排还放得下时，接在它右边。
+                    if let Some(last) = rows.last().filter(|last| {
+                        matches!(last.kind, RowKind::Button(_))
+                            && last.x + last.w + BUTTON_GAP + w <= width
+                    }) {
+                        let (x, top) = (last.x + last.w + BUTTON_GAP, last.y);
+                        rows.push(PageRow {
+                            node,
+                            x,
+                            y: top,
+                            h: BUTTON_H,
+                            w,
+                            kind,
+                        });
+                        continue;
+                    }
+                    (kind, BUTTON_H, w)
                 }
                 PageNode::Separator => (RowKind::Separator, 1.0, width),
             };
@@ -168,6 +318,7 @@ impl PageLayout {
             }
             rows.push(PageRow {
                 node,
+                x: 0.0,
                 y,
                 h,
                 w,
@@ -218,21 +369,20 @@ impl PageLayouts {
         self.entries.retain(|layout| layout.doc != doc);
     }
 
-    /// 返回使页面 `doc` 中标识为 `id` 的按钮完整落在可视范围内的滚动位置（逻辑像素），
-    /// 按钮已在范围内时返回 `scroll` 本身。
+    /// 返回使页面 `doc` 中焦点键为 `key` 的按钮或链接完整落在可视范围内的滚动位置（逻辑像素），
+    /// 已在范围内时返回 `scroll` 本身。
     ///
     /// `view_h` 是编辑区的高度，`pad` 是正文列上下的留白，按钮与可视范围的边缘至少相距 `pad`。
-    /// 页面还没有布局，或没有这个按钮时返回 `None`。
+    /// 页面还没有布局，或没有这个节点时返回 `None`。
     pub(crate) fn scroll_to_show(
         &self,
         doc: DocumentId,
-        id: &str,
+        key: &str,
         (view_h, pad): (f32, f32),
         scroll: f32,
     ) -> Option<f32> {
         let layout = self.entries.iter().find(|layout| layout.doc == doc)?;
-        let row = (layout.rows.iter())
-            .find(|row| matches!(&row.kind, RowKind::Button(button) if &**button == id))?;
+        let row = (layout.rows.iter()).find(|row| row.focus_key() == Some(key))?;
         let lowest = row.y + row.h + 2.0 * pad - view_h;
         Some(scroll.max(lowest).min(row.y))
     }

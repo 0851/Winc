@@ -2,7 +2,7 @@
 
 use winc_config::Json;
 
-use crate::app::plugins::pages::PageNode;
+use crate::app::plugins::pages::{LinkTarget, PageNode, URL_KEY};
 use winc_i18n::t;
 
 /// 接收的单条消息正文的字节数上限（1 MiB）。
@@ -15,6 +15,14 @@ pub(super) const MAX_TEXT: usize = 2000;
 pub(super) const MAX_BUTTON_ID: usize = 64;
 /// 通知文字最多保留的字符数。
 pub(super) const MAX_NOTICE: usize = 500;
+/// 网页和邮件地址最多的字符数，更长的地址不被接受。
+const MAX_URL: usize = 2048;
+/// 代码块的语言标识最多保留的字符数。
+const MAX_LANGUAGE: usize = 32;
+/// 列表最多的项数，更长的列表被忽略。
+const MAX_LIST_ITEMS: usize = 100;
+/// 一个页面中全部节点的文字（含列表项）合计最多保留的字符数，放不下的节点被忽略。
+const MAX_PAGE_TEXT: usize = 64_000;
 /// 一条 `winc/render` 中最多检查的节点数，无效节点也计入。
 const MAX_SCANNED: usize = 4 * MAX_NODES;
 /// 记入输出记录的方法名最多保留的字符数。
@@ -23,8 +31,6 @@ const MAX_METHOD: usize = 100;
 const METHOD_NOT_FOUND: f64 = -32601.0;
 /// 页面标签标题最多保留的字符数。
 const MAX_TITLE: usize = 80;
-/// 地址最多的字节数。
-const MAX_URL: usize = 2048;
 
 /// 页面节点的类型，与 [`node`] 接受的类型一致，在 `winc/initialize` 中告知插件。
 pub(super) const NODE_TYPES: &[&str] = &[
@@ -215,15 +221,68 @@ fn render(params: &Json) -> Result<Inbound, Reason> {
     };
     let page = (params.get("page").and_then(Json::as_str)).ok_or_else(|| bad("page"))?;
     let items = (params.get("nodes").and_then(Json::as_array)).ok_or_else(|| bad("nodes"))?;
-    let nodes: Vec<_> = (items.iter().take(MAX_SCANNED))
-        .filter_map(node)
-        .take(MAX_NODES)
-        .collect();
+    let nodes = read_nodes(items);
     Ok(Inbound::Render {
         page: page.to_owned(),
         dropped: items.len() - nodes.len(),
         nodes,
     })
+}
+
+/// 读取 `items` 中的节点：无效的节点和放不进页面文字总量上限的节点被略去，保留的节点数
+/// 不超过 [`MAX_NODES`]。
+fn read_nodes(items: &[Json]) -> Vec<PageNode> {
+    let mut left = MAX_PAGE_TEXT;
+    let mut fits = |node: &PageNode| match left.checked_sub(text_len(node)) {
+        Some(rest) => {
+            left = rest;
+            true
+        }
+        None => false,
+    };
+    (items.iter().take(MAX_SCANNED))
+        .filter_map(node)
+        .filter(|node| fits(node))
+        .take(MAX_NODES)
+        .collect()
+}
+
+/// 节点中文字的字符数，列表项逐项计入。
+fn text_len(node: &PageNode) -> usize {
+    let count = |text: &String| text.chars().count();
+    match node {
+        PageNode::Heading(text) | PageNode::Text(text) | PageNode::Muted(text) => count(text),
+        PageNode::Code { text, .. }
+        | PageNode::Link { text, .. }
+        | PageNode::Progress { text, .. }
+        | PageNode::Button { text, .. } => count(text),
+        PageNode::List { items, .. } => items.iter().map(count).sum(),
+        PageNode::Separator => 0,
+    }
+}
+
+/// 按钮和链接的标识是否有效：非空，不超过 [`MAX_BUTTON_ID`] 个字符，且不以网址链接的焦点键
+/// 前缀开头。
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().nth(MAX_BUTTON_ID).is_none() && !id.starts_with(URL_KEY)
+}
+
+/// `url` 是否为可以打开的网页或邮件地址：`http`、`https` 或 `mailto`，不超过 [`MAX_URL`]
+/// 个字符，不含控制字符。
+fn openable(url: &str) -> bool {
+    crate::system::openable_url(url)
+        && url.chars().nth(MAX_URL).is_none()
+        && !url.chars().any(char::is_control)
+}
+
+/// 读取链接的去向：有 `url` 时只接受网页和邮件地址，否则读取 `id`。
+fn link_target(item: &Json) -> Option<LinkTarget> {
+    if let Some(url) = item.get("url") {
+        let url = url.as_str()?;
+        return openable(url).then(|| LinkTarget::Url(url.to_owned()));
+    }
+    let id = item.get("id")?.as_str()?;
+    valid_id(id).then(|| LinkTarget::Click(id.to_owned()))
 }
 
 /// 读取一个节点，类型未知或缺少必需的字段时为 `None`。
@@ -232,11 +291,52 @@ fn node(item: &Json) -> Option<PageNode> {
     let text = || item.get("text")?.as_str().map(|text| clip(text, MAX_TEXT));
     match kind {
         "heading" => Some(PageNode::Heading(text()?)),
+        "text" if item.get("muted").and_then(Json::as_bool) == Some(true) => {
+            Some(PageNode::Muted(text()?))
+        }
         "text" => Some(PageNode::Text(text()?)),
         "separator" => Some(PageNode::Separator),
+        "code" => Some(PageNode::Code {
+            text: text()?,
+            language: (item.get("language").and_then(Json::as_str))
+                .map_or_else(String::new, |language| clip(language, MAX_LANGUAGE)),
+        }),
+        "link" => {
+            let target = link_target(item)?;
+            let label = match &target {
+                LinkTarget::Url(label) | LinkTarget::Click(label) => label,
+            };
+            Some(PageNode::Link {
+                text: text().unwrap_or_else(|| clip(label, MAX_TEXT)),
+                target,
+            })
+        }
+        "list" => {
+            let items = item.get("items")?.as_array()?;
+            if items.is_empty() || items.len() > MAX_LIST_ITEMS {
+                return None;
+            }
+            let items = (items.iter())
+                .map(|item| item.as_str().map(|text| clip(text, MAX_TEXT)))
+                .collect::<Option<Vec<_>>>()?;
+            Some(PageNode::List {
+                items,
+                ordered: item.get("ordered").and_then(Json::as_bool) == Some(true),
+            })
+        }
+        "progress" => {
+            let value = item.get("value")?.as_number()?;
+            if value.is_nan() {
+                return None;
+            }
+            Some(PageNode::Progress {
+                permille: (value.clamp(0.0, 1.0) * 1000.0).round() as u16,
+                text: text().unwrap_or_default(),
+            })
+        }
         "button" => {
             let id = item.get("id")?.as_str()?;
-            if id.is_empty() || id.chars().nth(MAX_BUTTON_ID).is_some() {
+            if !valid_id(id) {
                 return None;
             }
             Some(PageNode::Button {
@@ -285,13 +385,11 @@ fn set_title(params: &Json) -> Result<Inbound, Reason> {
 
 /// 读取 `winc/openUrl` 的参数。
 fn open_url(params: &Json) -> Result<Inbound, Reason> {
-    let url = (params.get("url").and_then(Json::as_str))
-        .filter(|url| url.len() <= MAX_URL)
-        .ok_or(Reason::BadParams {
-            method: "winc/openUrl",
-            field: "url",
-        })?;
-    if !crate::system::openable_url(url) {
+    let url = (params.get("url").and_then(Json::as_str)).ok_or(Reason::BadParams {
+        method: "winc/openUrl",
+        field: "url",
+    })?;
+    if !openable(url) {
         return Err(Reason::UrlScheme);
     }
     Ok(Inbound::OpenUrl {

@@ -1,8 +1,31 @@
 //! 代码插件的页面标签：页面内容的模型和窗口中打开的页面。
 
+use std::borrow::Cow;
+
 use winc_editor::DocumentId;
 
 use super::*;
+
+/// 网址链接的焦点键前缀。按钮和标识链接的焦点键就是插件给出的标识，标识不会以这个字符开头。
+pub(crate) const URL_KEY: char = '\0';
+
+/// 链接被点击时的去向。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LinkTarget {
+    /// 用系统的默认应用打开网址。
+    Url(String),
+    /// 像按钮一样把标识发回插件。
+    Click(String),
+}
+
+/// 激活一个可聚焦的节点所做的事。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PageAction {
+    /// 把标识发回插件。
+    Click(String),
+    /// 打开网址。
+    Open(String),
+}
 
 /// 页面中的一个节点，自上而下排列。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,6 +34,36 @@ pub(crate) enum PageNode {
     Heading(String),
     /// 按宽度换行的段落。
     Text(String),
+    /// 用次要颜色绘制的段落。
+    Muted(String),
+    /// 等宽的代码块。
+    Code {
+        /// 代码。
+        text: String,
+        /// 语言标识，没有指定时为空串。
+        language: String,
+    },
+    /// 链接。
+    Link {
+        /// 链接文字。
+        text: String,
+        /// 点击时的去向。
+        target: LinkTarget,
+    },
+    /// 无序或有序的列表。
+    List {
+        /// 各项的文字。
+        items: Vec<String>,
+        /// 是否带序号。
+        ordered: bool,
+    },
+    /// 进度条。
+    Progress {
+        /// 进度，千分之几，范围 0 到 1000。
+        permille: u16,
+        /// 条上方的说明，可以为空串。
+        text: String,
+    },
     /// 按钮。`id` 在点击时发回插件。
     Button {
         /// 插件给出的按钮标识。
@@ -22,6 +75,42 @@ pub(crate) enum PageNode {
     },
     /// 分隔线。
     Separator,
+}
+
+impl PageNode {
+    /// 节点的键盘焦点键，不能获得焦点的节点返回 `None`。
+    ///
+    /// 按钮和标识链接的键是标识本身，网址链接的键是 [`URL_KEY`] 加网址，两者不会相同。
+    pub(crate) fn focus_key(&self) -> Option<Cow<'_, str>> {
+        match self {
+            Self::Button { id, .. }
+            | Self::Link {
+                target: LinkTarget::Click(id),
+                ..
+            } => Some(Cow::Borrowed(id)),
+            Self::Link {
+                target: LinkTarget::Url(url),
+                ..
+            } => Some(Cow::Owned(format!("{URL_KEY}{url}"))),
+            _ => None,
+        }
+    }
+
+    /// 激活节点所做的事，不能获得焦点的节点返回 `None`。
+    pub(crate) fn action(&self) -> Option<PageAction> {
+        match self {
+            Self::Button { id, .. }
+            | Self::Link {
+                target: LinkTarget::Click(id),
+                ..
+            } => Some(PageAction::Click(id.clone())),
+            Self::Link {
+                target: LinkTarget::Url(url),
+                ..
+            } => Some(PageAction::Open(url.clone())),
+            _ => None,
+        }
+    }
 }
 
 /// 页面的状态。
@@ -48,27 +137,30 @@ pub(crate) struct PluginPage {
     pub state: PageState,
     /// 内容向上滚动的距离（像素）。
     pub scroll: f32,
-    /// 键盘焦点所在按钮的标识，内容中没有这个按钮时视为没有焦点。
+    /// 键盘焦点所在节点的焦点键（见 [`PageNode::focus_key`]），内容中没有这个节点时视为没有
+    /// 焦点。
     pub focus: Option<String>,
 }
 
 impl PluginPage {
-    /// 页面中各按钮的标识，按从上到下的顺序。
-    pub(crate) fn button_ids(&self) -> impl Iterator<Item = &str> {
+    /// 页面中各可聚焦节点的焦点键，按从上到下的顺序。
+    pub(crate) fn focus_keys(&self) -> impl Iterator<Item = Cow<'_, str>> {
         let nodes: &[PageNode] = match &self.state {
             PageState::Ready(nodes) => nodes,
             _ => &[],
         };
-        nodes.iter().filter_map(|node| match node {
-            PageNode::Button { id, .. } => Some(id.as_str()),
-            _ => None,
-        })
+        nodes.iter().filter_map(PageNode::focus_key)
     }
 
-    /// 键盘焦点所在按钮的标识，内容中没有这个按钮时返回 `None`。
-    pub(crate) fn focused_button(&self) -> Option<&str> {
+    /// 键盘焦点所在的节点，内容中没有这个节点时返回 `None`。
+    pub(crate) fn focused_node(&self) -> Option<&PageNode> {
         let focus = self.focus.as_deref()?;
-        self.button_ids().find(|&id| id == focus)
+        let PageState::Ready(nodes) = &self.state else {
+            return None;
+        };
+        nodes
+            .iter()
+            .find(|node| node.focus_key().is_some_and(|key| key == focus))
     }
 }
 
