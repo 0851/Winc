@@ -92,6 +92,8 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::ViewPluginReadme => crate::layout::PluginDoc::Readme.label(),
         MenuCommand::ViewPluginChangelog => crate::layout::PluginDoc::Changelog.label(),
         MenuCommand::OpenPluginFolder => t!("settings-plugin-open-folder"),
+        MenuCommand::RestartPluginProcess => t!("settings-plugin-restart-process"),
+        MenuCommand::ShowPluginProcessLog => t!("settings-plugin-show-log"),
         MenuCommand::RemovePlugin => t!("settings-plugin-remove"),
         MenuCommand::ImportThemeFile => t!("theme-import-file"),
         MenuCommand::ImportTheme(_) => "",

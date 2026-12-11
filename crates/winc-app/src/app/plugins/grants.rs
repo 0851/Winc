@@ -29,6 +29,10 @@ impl App {
         if self.plugin_git_source_at(path).is_some() {
             entries.push(MenuEntry::Item(MenuCommand::UpdatePluginFromGit, true));
         }
+        if self.code_plugin_at(path).is_some() {
+            entries.push(MenuEntry::Item(MenuCommand::RestartPluginProcess, true));
+            entries.push(MenuEntry::Item(MenuCommand::ShowPluginProcessLog, true));
+        }
         entries.push(MenuEntry::Item(MenuCommand::RemovePlugin, true));
         if let Some(approval) = self.approval_at(path)
             && let Some(grants) =

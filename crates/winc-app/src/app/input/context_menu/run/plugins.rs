@@ -1,6 +1,7 @@
 //! 执行插件设置页菜单中的命令。
 
 use super::*;
+use crate::app::plugins::code::CodeProcessAction;
 use crate::layout::PluginDoc;
 
 impl App {
@@ -24,6 +25,17 @@ impl App {
             MenuCommand::ViewPluginOverview => self.open_plugin_doc(&path, PluginDoc::Overview),
             MenuCommand::ViewPluginReadme => self.open_plugin_doc(&path, PluginDoc::Readme),
             MenuCommand::ViewPluginChangelog => self.open_plugin_doc(&path, PluginDoc::Changelog),
+            MenuCommand::RestartPluginProcess | MenuCommand::ShowPluginProcessLog => {
+                let Some(plugin) = self.code_plugin_at(&path) else {
+                    return;
+                };
+                let action = if command == MenuCommand::RestartPluginProcess {
+                    CodeProcessAction::Restart
+                } else {
+                    CodeProcessAction::ShowLog
+                };
+                self.run_code_process_action(&plugin, action);
+            }
             MenuCommand::RemovePlugin => self.ask_remove_plugin(&path),
             MenuCommand::PluginGrant(index, grant) => {
                 self.change_plugin_permission(&path, index, grant)

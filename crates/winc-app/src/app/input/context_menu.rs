@@ -159,6 +159,10 @@ pub enum MenuCommand {
     ViewPluginChangelog,
     /// 用文件管理器打开插件目录。
     OpenPluginFolder,
+    /// 停止代码插件的进程并重新启动。
+    RestartPluginProcess,
+    /// 打开代码插件的输出记录。
+    ShowPluginProcessLog,
     /// 移除插件。
     RemovePlugin,
     /// 更改一项插件权限。

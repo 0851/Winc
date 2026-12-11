@@ -209,8 +209,10 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
                 };
                 match failed {
                     Some((message, restart)) => {
-                        let actions =
-                            [(PlaceholderAction::RestartPlugin, t!("editor-page-restart"))];
+                        let actions = [
+                            (PlaceholderAction::RestartPlugin, t!("editor-page-restart")),
+                            (PlaceholderAction::ShowPluginLog, t!("editor-page-show-log")),
+                        ];
                         let actions = if restart { &actions[..] } else { &[] };
                         draw_placeholder(app, frame, message, actions);
                     }

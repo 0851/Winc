@@ -50,6 +50,8 @@ pub enum PlaceholderAction {
     OpenInBrowser,
     /// 插件页面的进程退出后，重新启动插件。
     RestartPlugin,
+    /// 打开插件页面所属插件的输出记录。
+    ShowPluginLog,
 }
 
 /// 一个标签在标签栏上的位置，绘制时记录，点击时使用。
@@ -525,6 +527,16 @@ impl App {
             self.restart_plugin_page(index);
             return;
         }
+        if action == PlaceholderAction::ShowPluginLog {
+            let doc = self.editor.documents.get(index).map(|doc| doc.id);
+            let plugin = doc
+                .and_then(|doc| self.plugin_page(doc))
+                .map(|page| page.plugin.clone());
+            if let Some(plugin) = plugin {
+                self.show_plugin_log(&plugin);
+            }
+            return;
+        }
         // 「更新日志」标签没有对应的文件：重新取回或在浏览器中查看。
         if self.is_release_notes_tab(index) {
             match action {
@@ -553,7 +565,9 @@ impl App {
             }
             PlaceholderAction::OpenWithDefaultApp => self.open_with_default_app(&path),
             PlaceholderAction::Reveal => self.reveal_in_file_manager(&path),
-            PlaceholderAction::OpenInBrowser | PlaceholderAction::RestartPlugin => {}
+            PlaceholderAction::OpenInBrowser
+            | PlaceholderAction::RestartPlugin
+            | PlaceholderAction::ShowPluginLog => {}
         }
 
         self.relayout();

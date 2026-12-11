@@ -7,7 +7,7 @@
 use winc_i18n::t;
 
 use super::*;
-use crate::app::plugins::code::CodeTarget;
+use crate::app::plugins::code::{CodeProcessAction, CodeTarget};
 use crate::keymap::{self, Action};
 
 /// 命令面板列出的命令列表。
@@ -213,9 +213,11 @@ impl App {
         let pages = self
             .contributions()
             .map_or(0, |all| all.code_pages().count());
+        let processes = self.code_process_count();
         if !commands.is_empty()
             || !dialogs.is_empty()
             || pages != 0
+            || processes != 0
             || !groups.is_empty()
             || installed != 0
         {
@@ -285,7 +287,20 @@ impl App {
                     added.push((score, pages_base + index));
                 }
             }
-            let base = pages_base + pages;
+            let processes_base = pages_base + pages;
+            for index in 0..processes {
+                let Some((_, code, action)) = self.code_process_entry(index) else {
+                    continue;
+                };
+                let (title, english) = process_titles(code.name.as_ref(), action);
+                if let Some(score) = palette_score(
+                    &query,
+                    &[title.as_str(), english.as_str(), code.name.as_ref()],
+                ) {
+                    added.push((score, processes_base + index));
+                }
+            }
+            let base = processes_base + processes;
             for (index, group) in groups.iter().enumerate() {
                 let title = t!(
                     "settings-plugin-remembered-palette",
@@ -353,6 +368,11 @@ impl App {
             .contributions()
             .map_or(0, |all| all.code_pages().count());
         let offset = offset.checked_sub(pages)?;
+        if let Some((_, code, action)) = self.code_process_entry(offset) {
+            let (title, _) = process_titles(code.name.as_ref(), action);
+            return Some((std::borrow::Cow::Owned(title), ""));
+        }
+        let offset = offset.checked_sub(self.code_process_count())?;
         let groups = self.plugin_input_groups();
         let title = if let Some(group) = groups.get(offset) {
             t!(
@@ -413,6 +433,16 @@ impl App {
                 .contributions()
                 .map_or(0, |all| all.code_pages().count());
             let offset = offset - pages;
+            let processes = self
+                .code_process_entry(offset)
+                .map(|(id, _, action)| (id.to_owned(), action));
+            if let Some((plugin, action)) = processes {
+                self.close_picker();
+                self.run_code_process_action(&plugin, action);
+                self.request_redraw();
+                return;
+            }
+            let offset = offset - self.code_process_count();
             let groups = self.plugin_input_groups();
             if let Some(plugin_id) = groups.get(offset).map(|group| group.plugin_id.clone()) {
                 self.close_picker();
@@ -469,5 +499,19 @@ impl App {
         self.history.commands.truncate(5);
         self.run_action(action);
         self.request_redraw();
+    }
+}
+
+/// 插件进程条目在命令面板中的标题和英文标题。
+fn process_titles(name: &str, action: CodeProcessAction) -> (String, String) {
+    match action {
+        CodeProcessAction::Restart => (
+            t!("settings-plugin-restart-palette", name = name),
+            format!("{name}: Restart Process"),
+        ),
+        CodeProcessAction::ShowLog => (
+            t!("settings-plugin-log-palette", name = name),
+            format!("{name}: Show Output"),
+        ),
     }
 }

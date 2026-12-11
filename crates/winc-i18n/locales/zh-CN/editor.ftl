@@ -11,6 +11,7 @@ editor-open-anyway = 以文本打开
 editor-retry = 重试
 editor-page-starting = 正在启动「{ $name }」…
 editor-page-restart = 重新启动
+editor-page-show-log = 查看输出
 editor-page-gone = 此页面所属的插件已不可用。
 editor-welcome-open = 打开文件或目录
 editor-welcome-open-file = 打开文件

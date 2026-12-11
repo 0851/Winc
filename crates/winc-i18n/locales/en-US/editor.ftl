@@ -11,6 +11,7 @@ editor-open-anyway = Open as Text
 editor-retry = Retry
 editor-page-starting = Starting { $name }…
 editor-page-restart = Restart
+editor-page-show-log = Show Output
 editor-page-gone = The plugin for this page is no longer available.
 editor-welcome-open = Open File or Folder
 editor-welcome-open-file = Open File

@@ -18,6 +18,7 @@ use super::*;
 
 pub(crate) use process::CodeStarted;
 pub(in crate::app) use spec::{Blocked, CodeLaunch, CodePage, CodePlugin, CodeTarget, resolve};
+pub(in crate::app) use targets::CodeProcessAction;
 
 /// 没有页面也没有新动静的进程在这段时间之后被请求退出（5 分钟）。
 const IDLE_EXIT: Duration = Duration::from_secs(300);
