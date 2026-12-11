@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -165,12 +165,12 @@ pub(super) struct Job {
     tree: Mutex<Option<Tree>>,
     /// 命令本身是否已经退出并被回收：此后它的进程号可能给了别的程序，见 [`Tree::kill`]。
     reaped: AtomicBool,
-    /// 输出按需发送时还可以发送的标准输出字节数，对端读走后追加（[`kind::CREDIT`]）。
+    /// 输出按需发送时还可以发送的输出字节数，对端读走后追加（[`kind::CREDIT`]）。
     credit: Mutex<usize>,
     /// 可以发送的字节数增加，或命令被要求结束时通知。
     granted: Condvar,
-    /// 读取标准输出的线程是否正等着对端读走已发送的输出。
-    starved: AtomicBool,
+    /// 等待对端读走输出的线程数。
+    starved: AtomicUsize,
     /// 命令提出、尚未得到答复的输入请求：编号对应等待答复的一方。
     asks: Mutex<HashMap<u32, mpsc::Sender<Option<Vec<u8>>>>>,
     /// 写入标准输入的通道：随命令登记时建立，命令启动之前到达的输入在其中排队；关闭输入、
@@ -294,7 +294,7 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
                 }
                 Ok(())
             }
-            kind::EXEC => {
+            kind::EXEC | kind::FILE => {
                 start(frame, &output, &running);
                 Ok(())
             }
@@ -387,7 +387,11 @@ fn start(frame: Frame, output: &Output, running: &Running) {
         .insert(frame.id, Arc::clone(&job));
     let (output, running) = (Arc::clone(output), Arc::clone(running));
     thread::spawn(move || {
-        let result = exec(&frame, &job, &output);
+        let result = if frame.kind == kind::FILE {
+            transfer(&frame, &job, &output)
+        } else {
+            exec(&frame, &job, &output)
+        };
         // 还在等答复的输入请求不会再有答复：丢弃发送端，等待的一方按没有答复处理。
         (job.asks.lock())
             .unwrap_or_else(PoisonError::into_inner)
@@ -399,6 +403,36 @@ fn start(frame: Frame, output: &Output, running: &Running) {
         // 写不出去说明连接已断开，读取请求的线程会随之结束。
         let _ = reply(&output, frame.id, result);
     });
+}
+
+/// 在服务进程中打开一次文件，分段返回读取结果。
+fn transfer(frame: &Frame, job: &Job, output: &Output) -> io::Result<Vec<u8>> {
+    let mut input = Reader::new(&frame.payload);
+    let target = path(&mut input)?;
+    let root = input.bytes()?;
+    let root = (!root.is_empty())
+        .then(|| host_path::native(root))
+        .transpose()?;
+    let limit = input.u64()?.min(16 << 20) as usize;
+    let data = (input.u8()? != 0).then(|| input.bytes()).transpose()?;
+    input.finish()?;
+    crate::ensure_local(&target)?;
+    let cancelled = || job.cancelled.load(Ordering::Relaxed);
+    let access = crate::fs::FileAccess {
+        root: root.as_deref(),
+        limit,
+        session: None,
+        deadline: Instant::now() + Duration::from_secs(60),
+        cancelled: &cancelled,
+    };
+    let bytes = access.transfer(&target, data)?;
+    for chunk in bytes.chunks(READ_PART) {
+        if cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        write_frame(output, kind::CHUNK, frame.id, chunk)?;
+    }
+    Ok(Vec::new())
 }
 
 /// 强制结束所有运行中的命令，并等待它们的线程退出，最长 [`DRAIN`]。
@@ -886,26 +920,17 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
     };
     let program = input.bytes()?;
     text(program)?;
-    let mut command = if program == wire::SELF {
-        Command::new(std::env::current_exe()?)
-    } else if program.first() == Some(&b'/') {
-        Command::new(host_path::native(program)?)
-    } else {
-        Command::new(program_path(host_path::os_string(program)?))
-    };
-    // Windows 主机的根不是目录：在那里运行的命令留在服务进程的当前目录（用户的主目录）。
     let cwd = input.bytes()?;
-    if let Some(Wire::Path(cwd)) = (!cwd.is_empty())
-        .then(|| host_path::parse(cwd))
-        .transpose()?
-    {
-        command.current_dir(cwd);
-    }
+    let cwd = (!cwd.is_empty())
+        .then(|| host_path::native(cwd))
+        .transpose()?;
+    let mut args = Vec::new();
     for _ in 0..input.u32()? {
         let arg = input.bytes()?;
         text(arg)?;
-        command.arg(host_path::os_string(arg)?);
+        args.push(host_path::os_string(arg)?);
     }
+    let mut env = Vec::new();
     for _ in 0..input.u32()? {
         let (name, value) = (input.bytes()?, input.bytes()?);
         text(name)?;
@@ -916,8 +941,22 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
                 "invalid variable name",
             ));
         }
-        command.env(host_path::os_string(name)?, host_path::os_string(value)?);
+        env.push((host_path::os_string(name)?, host_path::os_string(value)?));
     }
+    let mut command = if program == wire::SELF {
+        Command::new(std::env::current_exe()?)
+    } else if program.first() == Some(&b'/') {
+        Command::new(host_path::native(program)?)
+    } else {
+        let name = host_path::os_string(program)?;
+        #[cfg(windows)]
+        let name = program_path(name, &env, cwd.as_deref())?;
+        Command::new(name)
+    };
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
+    command.args(args).envs(env);
     let stdin = input.bytes()?.to_vec();
     let ask = input.u8()? != 0;
     let paced = input.u8()? != 0;
@@ -993,7 +1032,7 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
         }),
         (child.stderr.take()).map(|pipe| {
             let to = (frame.id, output);
-            pump(pipe, kind::STDERR, to, None, progress.clone())
+            pump(pipe, kind::STDERR, to, pace, progress.clone())
         }),
     ];
     drop(progress);
@@ -1013,7 +1052,7 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
     let mut killed = false;
     let mut deadline = Instant::now() + GRACE;
     while reading > 0 {
-        let got = if job.starved.load(Ordering::Relaxed) {
+        let got = if job.starved.load(Ordering::Relaxed) > 0 {
             pumped
                 .recv()
                 .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
@@ -1024,7 +1063,7 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
             Ok(Pumped::Done) => reading -= 1,
             Ok(Pumped::Resumed) => deadline = Instant::now() + GRACE,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            Err(mpsc::RecvTimeoutError::Timeout) if job.starved.load(Ordering::Relaxed) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) if job.starved.load(Ordering::Relaxed) > 0 => {}
             Err(mpsc::RecvTimeoutError::Timeout) if killed => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 killed = true;
@@ -1054,30 +1093,53 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
     }
 }
 
-/// 返回运行 `program` 时实际启动的程序。
-///
-/// Windows 上只给出名字时按 `PATH` 中的目录和 `PATHEXT` 中的扩展名查找：系统只会补上 `.exe`，
-/// 用 npm 等安装的工具是 `.cmd`。找不到时原样返回，由启动时报告。其他系统上原样返回。
-fn program_path(program: std::ffi::OsString) -> std::ffi::OsString {
-    #[cfg(windows)]
-    {
-        let named = Path::new(&program);
-        if named.components().count() == 1 && named.extension().is_none() {
-            let extensions =
-                std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
-            let dirs = std::env::var_os("PATH").unwrap_or_default();
-            for dir in std::env::split_paths(&dirs) {
-                for extension in extensions.split(';').filter(|e| !e.is_empty()) {
-                    let mut candidate = dir.join(&program).into_os_string();
-                    candidate.push(extension);
-                    if Path::new(&candidate).is_file() {
-                        return candidate;
-                    }
-                }
+/// 按命令实际使用的环境查找程序，带扩展名时只查找原名。
+#[cfg(windows)]
+fn program_path(
+    program: std::ffi::OsString,
+    env: &[(std::ffi::OsString, std::ffi::OsString)],
+    cwd: Option<&Path>,
+) -> io::Result<std::ffi::OsString> {
+    let named = Path::new(&program);
+    if named.components().count() != 1 || named.has_root() {
+        return Ok(program);
+    }
+    let get = |key: &str| {
+        env.iter()
+            .rev()
+            .find(|(name, _)| name.eq_ignore_ascii_case(std::ffi::OsStr::new(key)))
+            .map(|(_, value)| value.clone())
+            .or_else(|| std::env::var_os(key))
+    };
+    let extensions = get("PATHEXT").unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into());
+    let dirs = get("PATH").unwrap_or_default();
+    for dir in std::env::split_paths(&dirs) {
+        let dir = if dir.is_absolute() {
+            dir
+        } else {
+            cwd.map_or_else(std::env::current_dir, |path| Ok(path.to_owned()))?
+                .join(dir)
+        };
+        let candidate = dir.join(named);
+        if named.extension().is_some() {
+            if candidate.is_file() {
+                return Ok(candidate.into_os_string());
+            }
+            continue;
+        }
+        for extension in extensions
+            .to_string_lossy()
+            .split(';')
+            .filter(|e| !e.is_empty())
+        {
+            let mut path = candidate.clone().into_os_string();
+            path.push(extension);
+            if Path::new(&path).is_file() {
+                return Ok(path);
             }
         }
     }
-    program
+    Err(io::ErrorKind::NotFound.into())
 }
 
 /// 向对端写出一帧并刷新。
@@ -1138,17 +1200,21 @@ fn pump(
     })
 }
 
-/// 等到对端允许再发送 `bytes` 字节的标准输出并记入，返回 `true`；命令被要求结束时返回 `false`。
+/// 等待并扣除发送 `bytes` 字节所需的额度，命令被取消时返回假。
 fn allowed(job: &Job, bytes: usize, progress: &mpsc::Sender<Pumped>) -> bool {
     let cancelled = || job.cancelled.load(Ordering::Relaxed);
     let mut credit = job.credit.lock().unwrap_or_else(PoisonError::into_inner);
     let mut waited = false;
     while *credit < bytes && !cancelled() {
-        waited = true;
-        job.starved.store(true, Ordering::Relaxed);
+        if !waited {
+            waited = true;
+            job.starved.fetch_add(1, Ordering::Relaxed);
+        }
         credit = (job.granted.wait(credit)).unwrap_or_else(PoisonError::into_inner);
     }
-    job.starved.store(false, Ordering::Relaxed);
+    if waited {
+        job.starved.fetch_sub(1, Ordering::Relaxed);
+    }
     if cancelled() {
         return false;
     }

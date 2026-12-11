@@ -280,6 +280,18 @@ impl App {
         if let Some(reason) = doc.readonly_reason() {
             return Err(Failure::ReadOnly(reason));
         }
+        let process = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.code.running.get_mut(plugin))
+            .ok_or(Failure::NoInteraction)?;
+        let allowed = process
+            .edit_grant
+            .as_ref()
+            .is_some_and(|(at, documents)| at.elapsed() <= EDIT_WINDOW && documents.contains(&id));
+        if !allowed {
+            return Err(Failure::NoInteraction);
+        }
         let content = doc.text();
         if content.byte_len(0, content.end_pos()) > PLUGIN_TEXT_LIMIT as u64 {
             return Err(Failure::TooLarge);
@@ -300,11 +312,7 @@ impl App {
         let Some(changes) = changes(content, &edits) else {
             return Ok(Json::object([("applied", Json::Bool(true))]));
         };
-        let now = Instant::now();
-        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
-        if !process.is_some_and(|process| process.take_edit_grant(now)) {
-            return Err(Failure::NoInteraction);
-        }
+        process.edit_grant = None;
         let Some(doc) = self.editor.document_mut(id) else {
             return Err(Failure::Changed);
         };

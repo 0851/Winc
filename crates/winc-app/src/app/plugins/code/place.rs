@@ -49,22 +49,26 @@ pub(super) fn file_fields(path: Option<&Path>) -> (Json, Json) {
     let Some(path) = path else {
         return (Json::Null, Json::Null);
     };
-    match winc_backend::locate(path) {
-        None => (
-            Json::String(path.to_string_lossy().into_owned()),
-            Json::Null,
-        ),
-        Some(at) => {
-            let remote = Json::object([
-                ("host", Json::String(at.target.as_str().to_owned())),
-                (
-                    "path",
-                    Json::String(winc_backend::native_lossy(path).into_owned()),
-                ),
-            ]);
-            (Json::Null, remote)
-        }
+    let absent = (Json::Null, Json::Null);
+    if !winc_backend::is_remote(path) {
+        return path
+            .to_str()
+            .map_or(absent, |text| (Json::String(text.into()), Json::Null));
     }
+    let Some(at) = winc_backend::locate(path) else {
+        return absent;
+    };
+    if winc_backend::virtual_path(&at.target, &at.path) != path {
+        return absent;
+    }
+    let Ok(text) = String::from_utf8(at.path) else {
+        return absent;
+    };
+    let remote = Json::object([
+        ("host", Json::String(at.target.as_str().to_owned())),
+        ("path", Json::String(text)),
+    ]);
+    (Json::Null, remote)
 }
 
 /// 返回位置 `path` 的 `{path, remote}` 对象，没有位置时为 `null`。
@@ -92,7 +96,7 @@ pub(super) fn read_file_ref(
     };
     let path = match object.get("path") {
         None | Some(Json::Null) => None,
-        Some(Json::String(path)) if !path.is_empty() => Some(path.clone()),
+        Some(Json::String(path)) if !path.is_empty() && !path.contains('\0') => Some(path.clone()),
         Some(_) => return Err(bad("path")),
     };
     let remote = match object.get("remote") {
@@ -100,7 +104,11 @@ pub(super) fn read_file_ref(
         Some(remote) => {
             let text = |key| remote.get(key).and_then(Json::as_str);
             let host = text("host").filter(|host| Target::new(host).is_some());
-            let at = text("path").filter(|path| path.starts_with('/'));
+            let at = text("path").filter(|path| {
+                path.starts_with('/')
+                    && !path.contains('\0')
+                    && !path.split('/').any(|part| part == "..")
+            });
             let (host, at) = host.zip(at).ok_or_else(|| bad("remote"))?;
             Some(FileRef::Remote {
                 host: host.to_owned(),
@@ -120,7 +128,7 @@ impl App {
     /// 本窗口工作区所在的远端主机，连接可用时才返回。工作区在本机或没有工作区时为 `None`。
     pub(super) fn code_connected_host(&self) -> Option<Target> {
         let at = winc_backend::locate(self.editor.root()?)?;
-        remote::is_connected(&at.target).then_some(at.target)
+        (remote::is_connected(&at.target) && !remote::is_stalled(&at.target)).then_some(at.target)
     }
 
     /// 把插件给出的位置 `file` 换算为编辑器中的路径。本机路径须为绝对路径，远端的位置须在本窗口
@@ -134,6 +142,11 @@ impl App {
                 let target = Target::new(host)
                     .filter(|target| self.code_connected_host().as_ref() == Some(target));
                 let target = target.ok_or_else(|| Unreachable::Host(host.clone()))?;
+                if path.contains('\\')
+                    && remote::host(&target).is_some_and(remote::Host::is_windows)
+                {
+                    return Err(Unreachable::Host(host.clone()));
+                }
                 Ok(winc_backend::virtual_path(&target, path.as_bytes()))
             }
         }

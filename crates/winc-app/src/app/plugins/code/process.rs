@@ -46,13 +46,20 @@ pub(super) fn program_path(
     shell: &winc_editor::shell::Shell,
     program: &str,
 ) -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    let name = winc_config::plugin::windows_program(program);
+    #[cfg(windows)]
+    let program = name.as_ref();
     let names_path = program.contains('/') || (cfg!(windows) && program.contains(['\\', ':']));
     if names_path {
         return Ok(PathBuf::from(program));
     }
-    shell
-        .find(program)
-        .ok_or_else(|| t!("settings-plugin-code-program-missing", program = program))
+    let found = if cfg!(windows) {
+        shell.find_exact(program)
+    } else {
+        shell.find(program)
+    };
+    found.ok_or_else(|| t!("settings-plugin-code-program-missing", program = program))
 }
 
 /// 按 `launch` 启动进程，`wake` 在有消息到达时调用。要等待用户 shell 的环境，在后台线程调用。
@@ -500,12 +507,34 @@ impl App {
     /// 记下用户刚操作了插件 `plugin`：此后 [`INTERACTION_WINDOW`] 内允许它打开一次地址或文件，
     /// [`EDIT_WINDOW`] 内允许它修改一次文档。
     pub(in crate::app) fn code_interacted(&mut self, plugin: &str) {
-        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
-        if let Some(process) = process {
-            let now = Instant::now();
-            process.interaction = Some(now);
-            process.edit_grant = Some(now);
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        let Some(process) = plugins.code.running.get_mut(plugin) else {
+            return;
+        };
+        let now = Instant::now();
+        // 当前文档始终计入，其他文档和文件页面只核对有限数量。
+        const MAX_TABS: usize = 1024;
+        let files: std::collections::HashSet<_> = plugins
+            .pages
+            .iter()
+            .take(MAX_TABS)
+            .filter(|page| page.plugin == plugin)
+            .filter_map(|page| page.file.as_deref())
+            .collect();
+        let mut documents: Vec<_> = self.editor.active().map(|doc| doc.id).into_iter().collect();
+        if !files.is_empty() {
+            documents.extend(
+                self.editor
+                    .documents
+                    .iter()
+                    .take(MAX_TABS)
+                    .filter_map(|doc| files.contains(doc.path.as_deref()?).then_some(doc.id)),
+            );
         }
+        process.interaction = Some(now);
+        process.edit_grant = Some((now, documents));
     }
 
     /// 取用插件 `plugin` 的用户操作，方法 `method` 因此被允许时返回真。
@@ -607,14 +636,15 @@ impl App {
             self.code_log(plugin, &text);
             return;
         }
-        match line {
-            _ if !text && self.file_page_for(&path).is_some() => self.open_path(&path),
-            Some(line) => {
+        let page = !text
+            && self.open_in_file_page(&path, false, super::super::file_pages::OpenOrigin::Plugin);
+        if !page {
+            if let Some(line) = line {
                 let column = column.unwrap_or(1);
                 self.open_path_then(&path, move |app| app.jump_to(line - 1, column - 1, 0));
+            } else {
+                self.open_text_path(&path);
             }
-            None if text => self.open_text_path(&path),
-            None => self.open_path(&path),
         }
         self.request_redraw();
     }

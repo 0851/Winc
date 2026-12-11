@@ -1,4 +1,4 @@
-//! 声明式插件的进程权限。
+//! 插件的进程和文件权限。
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -8,7 +8,7 @@ use winc_i18n::t;
 use crate::{Json, split_tool_command};
 
 use super::issue::{Issue, Reason};
-use super::keys::{PERMISSION_FIELDS, PERMISSION_KINDS};
+use super::keys::{FILE_SCOPES, PERMISSION_FIELDS, PERMISSION_KINDS};
 use super::{ContextVariable, Reference, references, relative_path};
 
 /// 权限中表示插件目录的变量，后接 `/` 与插件内的相对路径。
@@ -62,9 +62,13 @@ pub fn changes_program_lookup(name: &str) -> bool {
         })
 }
 
-/// 可以启动的程序范围。
+/// 插件可启动的程序和可读写的文件。
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Permission {
+    /// 读写工作区内的文件。
+    WorkspaceFiles,
+    /// 读写本机和工作区主机上可访问的文件。
+    AllFiles,
     /// 可以启动任意程序。
     Process,
     /// 只允许启动指定名称、按 `PATH` 查找的程序。
@@ -90,19 +94,36 @@ impl Permission {
             .as_str()
             .is_some_and(|kind| PERMISSION_KINDS.contains(&kind))
         {
-            return Ok(Self::Process);
+            return Ok(if value.as_str() == Some("file") {
+                Self::WorkspaceFiles
+            } else {
+                Self::Process
+            });
         }
         let invalid = || Issue::from(Reason::BadPermission(value.compact()));
         let Some(object) = value.as_object() else {
             return Err(invalid());
         };
         let kind = value.get("kind").and_then(Json::as_str);
+        if kind == Some("file") && object.len() == 2 {
+            let scope = value
+                .get("scope")
+                .and_then(Json::as_str)
+                .filter(|s| FILE_SCOPES.contains(s))
+                .ok_or_else(invalid)?;
+            return Ok(if scope == "all" {
+                Self::AllFiles
+            } else {
+                Self::WorkspaceFiles
+            });
+        }
         let args = value.get("args");
         if object.len() != 2 + usize::from(args.is_some())
             || object
                 .keys()
                 .any(|field| !PERMISSION_FIELDS.contains(&field.as_str()))
-            || !kind.is_some_and(|kind| PERMISSION_KINDS.contains(&kind))
+            || kind != Some("process")
+            || value.get("scope").is_some()
         {
             return Err(invalid());
         }
@@ -155,6 +176,11 @@ impl Permission {
     /// 返回可写回状态文件的权限条目。
     pub fn to_json(&self) -> Json {
         match self {
+            Self::WorkspaceFiles => Json::String("file".into()),
+            Self::AllFiles => Json::object([
+                ("kind", Json::String("file".into())),
+                ("scope", Json::String("all".into())),
+            ]),
             Self::Process => Json::String("process".into()),
             Self::Program(command) => Json::object([
                 ("kind", Json::String("process".into())),
@@ -174,6 +200,8 @@ impl Permission {
     /// 返回确认框中权限的名称。
     pub fn label(&self) -> String {
         match self {
+            Self::WorkspaceFiles => t!("settings-plugin-permission-workspace").to_owned(),
+            Self::AllFiles => t!("settings-plugin-permission-all-files").to_owned(),
             Self::Process => t!("settings-plugin-permission-process").to_owned(),
             Self::Program(name) => t!("settings-plugin-permission-program", name = name.as_str()),
             Self::Invocation { .. } => {
@@ -187,6 +215,7 @@ impl Permission {
     /// 权限写出整个命令行。
     pub fn program(&self) -> String {
         match self {
+            Self::WorkspaceFiles | Self::AllFiles => self.label(),
             Self::Process => t!("settings-plugin-permission-any-program").to_owned(),
             Self::Program(name) => name.clone(),
             Self::Invocation { command, args } => {

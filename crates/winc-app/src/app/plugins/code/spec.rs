@@ -47,6 +47,8 @@ pub(in crate::app::plugins) enum PageIcon {
 pub(in crate::app) struct CodePlugin {
     /// 插件的显示名称。
     pub(in crate::app) name: Arc<str>,
+    /// 当前已批准的权限，供后台请求核对。
+    pub(in crate::app::plugins) grants: Arc<[Permission]>,
     /// 主进程的启动信息。
     pub(in crate::app) launch: CodeLaunch,
     /// 插件声明的页面。
@@ -100,6 +102,7 @@ pub(in crate::app) fn resolve(
         .map(|setting| (setting.key.clone(), setting.value(saved).clone()));
     Ok(CodePlugin {
         name: Arc::clone(name),
+        grants: grants.into(),
         launch: CodeLaunch {
             folder: installed.folder.clone(),
             words,

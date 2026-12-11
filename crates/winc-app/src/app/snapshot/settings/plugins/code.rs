@@ -869,3 +869,45 @@ fn a_document_switching_language_is_opened_again_with_the_new_one() {
     );
     assert_eq!(got, [closed, opened]);
 }
+
+/// 插件打开页面不会更新操作许可，切换标签也不会改变编辑许可的目标。
+#[test]
+fn page_navigation_cannot_renew_or_redirect_grants() {
+    let dir = sample_folder("settings-plugin-grant-origin");
+    let (mut app, document, revision) = editor_with_plugin(&dir);
+    app.code_fake_file_page("acme.a", "outline", &["*.txt"]);
+    let open = |name: &str| {
+        let params = Json::object([("path", text(name))]);
+        Json::object([
+            ("jsonrpc", text("2.0")),
+            ("method", text("winc/openFile")),
+            ("params", params),
+        ])
+        .compact()
+    };
+    app.code_interacted("acme.a");
+    app.code_message("acme.a", &open("a.txt"));
+    let page = app.editor.active().unwrap().id;
+    assert!(app.plugin_page(page).is_some());
+    app.code_message("acme.a", &open("short.rs"));
+    assert_eq!(app.editor.active().unwrap().id, page);
+    app.open_text_path(&dir.join("a.txt"));
+    let other = app.editor.active().unwrap();
+    let apply = |document: Json, revision| {
+        let params = Json::object([
+            ("document", document),
+            ("revision", Json::Number(revision)),
+            ("edits", Json::Array(vec![edit(1.0, 1.0, 1.0, "x")])),
+        ]);
+        request(text("edit"), "winc/applyEdit", params)
+    };
+    let wrong = apply(Json::Number(other.id.0 as f64), other.revision as f64);
+    app.code_message("acme.a", &wrong);
+    assert_eq!(
+        last_reply(&mut app).get("error").unwrap().get("code"),
+        Some(&Json::Number(-32004.0))
+    );
+    app.code_message("acme.a", &apply(document, revision));
+    assert!(last_reply(&mut app).get("result").is_some());
+    delete_for_test(&dir).unwrap();
+}

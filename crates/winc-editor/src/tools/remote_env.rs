@@ -86,32 +86,98 @@ pub fn tool_env(dir: &Path, login: bool) -> Vec<(String, String)> {
     let Some(at) = winc_backend::locate(dir) else {
         return Vec::new();
     };
-    let query = remote::may_block();
-    let mut env = Vec::new();
-    if login
-        && query
-        && let Some(path) = login_path(dir)
-    {
-        env.push(("PATH".to_owned(), path));
-    }
     let windows = on_windows(&at.target);
-    let mut base: Option<Option<String>> = None;
-    for (name, value) in remote::env(&at.target) {
-        let path = name == "PATH" || windows && name.eq_ignore_ascii_case("PATH");
-        if !path || !value.contains(remote::PATH_REFERENCE) {
-            env.push((name, value));
-            continue;
-        }
-        let base = base.get_or_insert_with(|| match (query, windows) {
+    environment(&at.target, windows, login, || {
+        match (remote::may_block(), windows) {
             (false, _) => None,
             (true, true) => windows_path(&at.target),
             (true, false) => login_path(dir),
-        });
-        if let Some(base) = base {
-            env.push((name, value.replace(remote::PATH_REFERENCE, base)));
+        }
+    })
+}
+
+fn environment(
+    target: &Target,
+    windows: bool,
+    login: bool,
+    query: impl FnOnce() -> Option<String>,
+) -> Vec<(String, String)> {
+    let mut env = Vec::new();
+    let configured = remote::env(target);
+    let expands = |name: &str, value: &str| {
+        (name == "PATH" || windows && name.eq_ignore_ascii_case("PATH"))
+            && value.contains(remote::PATH_REFERENCE)
+    };
+    let login = login && !windows;
+    let needed = login || configured.iter().any(|(name, value)| expands(name, value));
+    let base = needed.then(query).flatten();
+    if login && let Some(path) = &base {
+        env.push(("PATH".to_owned(), path.clone()));
+    }
+    for (name, value) in configured {
+        if expands(&name, &value) {
+            if let Some(path) = &base {
+                env.push((name, value.replace(remote::PATH_REFERENCE, path)));
+            }
+        } else {
+            env.push((name, value));
         }
     }
     env
+}
+
+/// 在指定连接上查询程序环境，查询与命令共用时限和取消信号。
+pub(crate) fn session_env(
+    dir: &Path,
+    session: &remote::Session,
+    deadline: Instant,
+    cancelled: &dyn Fn() -> bool,
+) -> Vec<(String, String)> {
+    let Some(at) = winc_backend::locate(dir) else {
+        return Vec::new();
+    };
+    let windows = session.host().is_windows();
+    environment(&at.target, windows, true, || {
+        session
+            .search_path(|| {
+                let exec = if windows {
+                    Exec::this_server().arg("env")
+                } else {
+                    Exec::new("sh").arg("-c").arg(ASK)
+                };
+                let root = winc_backend::virtual_path(&at.target, b"/");
+                let cwd = if windows { dir } else { &root };
+                let until = deadline.min(Instant::now() + TIMEOUT);
+                let mut running = session.spawn(cwd, exec.limit(1 << 20), until).ok()?;
+                let mut bytes = Vec::new();
+                let mut buf = [0; 8192];
+                loop {
+                    let len = running.read_cancellable(&mut buf, cancelled).ok()?;
+                    if len == 0 {
+                        break;
+                    }
+                    bytes.extend_from_slice(&buf[..len]);
+                }
+                if running.code() != Some(Some(0)) {
+                    return None;
+                }
+                let output = String::from_utf8(bytes).ok()?;
+                let path = if windows {
+                    output
+                        .lines()
+                        .filter_map(|line| line.split_once('='))
+                        .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))?
+                        .1
+                } else {
+                    output
+                        .lines()
+                        .rev()
+                        .find_map(|line| line.strip_prefix(MARK))?
+                };
+                (!path.is_empty()).then(|| path.to_owned())
+            })
+            .map(str::to_owned)
+    })
 }
 
 /// 返回在 `dir` 所在的远端主机上查找用户的工具所用的 `PATH`，即 [`tool_env`] 最终设置的

@@ -112,8 +112,8 @@ struct Process {
     command: String,
     /// 用户最近一次操作插件的时刻，被 `winc/openUrl` 或 `winc/openFile` 用掉后清空。
     interaction: Option<Instant>,
-    /// 用户最近一次操作插件的时刻，被 `winc/applyEdit` 用掉后清空。
-    edit_grant: Option<Instant>,
+    /// 最近一次操作的时刻与当时可编辑的文档，成功修改后清空。
+    edit_grant: Option<(Instant, Vec<DocumentId>)>,
     /// 下一次带全文的 `winc/getEditor` 可以处理的时刻，见 [`READ_RATE`]。
     read_ready: Instant,
     /// 等待 `read_ready` 的消息，按收到的顺序排列。不为空时后来的消息也排在这里。
@@ -189,11 +189,6 @@ impl Process {
     fn take_interaction(&mut self, now: Instant) -> bool {
         (self.interaction.take())
             .is_some_and(|at| now.saturating_duration_since(at) <= INTERACTION_WINDOW)
-    }
-
-    /// 取用最近一次用户操作的编辑许可：它在 [`EDIT_WINDOW`] 之内时返回真，无论是否有效都已用掉。
-    fn take_edit_grant(&mut self, now: Instant) -> bool {
-        (self.edit_grant.take()).is_some_and(|at| now.saturating_duration_since(at) <= EDIT_WINDOW)
     }
 
     fn idle(&self) -> bool {
@@ -420,6 +415,7 @@ impl App {
     pub(in crate::app) fn code_fake_documents(&mut self, plugin: &str, documents: &[&str]) {
         let code = spec::CodePlugin {
             name: Arc::from(plugin),
+            grants: Default::default(),
             launch: spec::CodeLaunch {
                 folder: std::path::PathBuf::new(),
                 words: vec!["python3".to_owned()],
@@ -431,6 +427,18 @@ impl App {
         if let Some(plugins) = self.plugins.as_mut() {
             plugins.active.code.insert(plugin.to_owned(), code);
             self.code_subscriptions();
+        }
+    }
+
+    /// 为模拟进程设置已批准的权限。
+    pub(in crate::app) fn code_fake_grants(&mut self, plugin: &str, grants: &[Permission]) {
+        self.code_fake_documents(plugin, &[]);
+        if let Some(code) = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.active.code.get_mut(plugin))
+        {
+            code.grants = grants.into();
         }
     }
 

@@ -21,11 +21,14 @@ pub const ROOT_FIELDS: &[&str] = &[
 /// 需要的程序对象（`requires` 的一项）的键，出现其他键时该项无效。
 pub const REQUIREMENT_FIELDS: &[&str] = &["program", "fallback", "message", "url"];
 
-/// 只允许启动指定程序的权限对象的键，`args` 之外的键都必须出现。
-pub const PERMISSION_FIELDS: &[&str] = &["kind", "command", "args"];
+/// 进程和文件权限对象可用的字段。
+pub const PERMISSION_FIELDS: &[&str] = &["kind", "command", "args", "scope"];
 
-/// 权限的种类，同时是允许启动任意程序的权限字符串。
-pub const PERMISSION_KINDS: &[&str] = &["process"];
+/// 权限的种类及其简写。
+pub const PERMISSION_KINDS: &[&str] = &["process", "file"];
+
+/// 文件权限的访问范围。
+pub const FILE_SCOPES: &[&str] = &["workspace", "all"];
 
 /// `contributes` 的键，出现其他键时报告问题。
 pub const CONTRIBUTION_FIELDS: &[&str] = &[

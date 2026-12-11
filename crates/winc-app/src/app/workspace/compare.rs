@@ -57,13 +57,24 @@ impl Default for FileCompares {
 /// 返回 `path` 的文本内容用于比较；文件过大、是二进制文件或读取失败时返回提示文字。
 ///
 /// 耗时与文件大小成正比；`path` 是虚拟路径时等待远端的应答，应在后台线程调用。
-pub(in crate::app) fn read_for_compare(path: &Path) -> Result<String, String> {
+pub(in crate::app) fn read_for_compare(
+    path: &Path,
+    access: Option<&winc_backend::fs::FileAccess<'_>>,
+) -> Result<String, String> {
     let name = display_name(path);
-    // 先看大小：过大的文件不读进内存。
-    if winc_backend::fs::metadata(path).is_ok_and(|m| m.len > LARGE_FILE) {
-        return Err(t!("workspace-compare-too-large", name = name));
+    let bytes = match access {
+        Some(access) => access.transfer(path, None),
+        None => {
+            if winc_backend::fs::metadata(path).is_ok_and(|m| m.len > LARGE_FILE) {
+                return Err(t!("workspace-compare-too-large", name = name));
+            }
+            winc_backend::fs::read(path)
+        }
     }
-    let bytes = winc_backend::fs::read(path).map_err(|e| {
+    .map_err(|e| {
+        if e.kind() == std::io::ErrorKind::FileTooLarge {
+            return t!("workspace-compare-too-large", name = &*name);
+        }
         t!(
             "workspace-compare-read-failed",
             name = &*name,
@@ -93,7 +104,7 @@ pub(in crate::app) fn compare_view(
     opened: [Option<OpenedText>; 2],
     indent_heuristic: bool,
 ) -> Result<DiffView, String> {
-    compare_view_cancellable(paths, titles, opened, || false)
+    compare_view_cancellable(paths, titles, opened, None)
 }
 
 /// 比较两侧文件，在读取之间及计算差异前检查请求是否已取消。
@@ -105,14 +116,15 @@ pub(in crate::app) fn compare_view_cancellable(
     paths: [PathBuf; 2],
     titles: [String; 2],
     opened: [Option<OpenedText>; 2],
-    cancelled: impl Fn() -> bool,
+    access: Option<&winc_backend::fs::FileAccess<'_>>,
 ) -> Result<DiffView, String> {
+    let cancelled = || access.is_some_and(|access| (access.cancelled)());
     let versions = opened
         .each_ref()
         .map(|o| o.as_ref().map(|(version, _)| *version));
     let read = |opened: Option<OpenedText>, path: &Path| match opened {
         Some((_, text)) => Ok(text.to_string()),
-        None => read_for_compare(path),
+        None => read_for_compare(path, access),
     };
     let [old, new] = opened;
     let old = read(old, &paths[0])?;

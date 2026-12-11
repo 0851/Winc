@@ -89,6 +89,7 @@ fn reply_to(app: &mut App, id: &str, wait: Duration) -> Option<Json> {
 fn run_replies_to_its_request_and_not_after_a_restart() {
     let dir = sample_folder("settings-plugin-code-run");
     let mut app = app_with_plugin(&dir);
+    app.code_fake_grants("acme.a", &[winc_config::plugin::Permission::Process]);
     let path = std::ffi::OsString::from("/usr/bin:/bin");
     app.format.formatter = winc_editor::format::Formatter::with_vars(vec![("PATH".into(), path)]);
     let run = |script: &str| {
@@ -110,5 +111,35 @@ fn run_replies_to_its_request_and_not_after_a_restart() {
     app.code_fake_stop("acme.a");
     app.code_fake_start("acme.a", "python3 main.py");
     assert_eq!(reply_to(&mut app, "r2", Duration::from_secs(1)), None);
+    delete_for_test(&dir).unwrap();
+}
+
+/// 请求只使用当前授予的权限，文件权限与程序权限分别撤销。
+#[test]
+fn host_requests_require_their_own_grants() {
+    use winc_config::plugin::Permission;
+    let dir = sample_folder("settings-plugin-host-grants");
+    let mut app = app_with_plugin(&dir);
+    let read = Json::object([("path", text(dir.join("short.rs").to_str().unwrap()))]);
+    let run = Json::object([("argv", Json::Array(vec![text("undeclared")]))]);
+    let ask = |app: &mut App, method, params| {
+        app.code_message("acme.a", &request(text("call"), method, params));
+        reply_to(app, "call", Duration::from_secs(3)).unwrap()
+    };
+    let denied = |reply: Json| {
+        assert_eq!(
+            reply.get("error").unwrap().get("code"),
+            Some(&Json::Number(-32010.0))
+        );
+    };
+    app.code_fake_grants("acme.a", &[Permission::WorkspaceFiles]);
+    assert!(
+        ask(&mut app, "winc/readFile", read.clone())
+            .get("result")
+            .is_some()
+    );
+    denied(ask(&mut app, "winc/run", run));
+    app.code_fake_grants("acme.a", &[Permission::Process]);
+    denied(ask(&mut app, "winc/readFile", read));
     delete_for_test(&dir).unwrap();
 }

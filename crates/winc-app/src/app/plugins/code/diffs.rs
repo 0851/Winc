@@ -68,6 +68,10 @@ pub(super) struct Shown {
     id: Option<String>,
     /// 标签标题。
     title: String,
+    /// 刷新只作用于受理时的标签。
+    original: Option<DocumentId>,
+    sequence: u64,
+    session: Option<winc_backend::remote::Session>,
     /// 差异，或无法比较的原因。
     view: Result<DiffView, String>,
 }
@@ -75,8 +79,10 @@ pub(super) struct Shown {
 /// 进程打开的差异标签和正在准备的差异。
 #[derive(Default)]
 pub(super) struct Diffs {
-    /// 进程打开的差异标签：插件给的标识与标签。
-    tabs: Vec<(Option<String>, DocumentId)>,
+    /// 标识、标签及替换后的版本。同名标签被其他比较替换时版本递增。
+    tabs: HashMap<DocumentId, (Option<String>, u64)>,
+    /// 每个标识只保留尚未完成的最新请求，条目数不超过并发上限。
+    latest: HashMap<String, u64>,
     /// 正在工作线程上准备的差异数。
     running: usize,
     /// 准备好的差异，由 [`App::code_take_diffs`] 取走。
@@ -142,12 +148,20 @@ pub(super) fn show_diff(params: &Json) -> Result<Request, Reason> {
 fn build(
     sources: [Source; 2],
     titles: [String; 2],
-    cancelled: impl Fn() -> bool,
+    access: &fs::FileAccess<'_>,
 ) -> Result<DiffView, String> {
+    let cancelled = access.cancelled;
+    for source in &sources {
+        if let Source::File(path, Some((_, text))) = source
+            && text.len_bytes() > access.limit
+        {
+            return Err(t!("workspace-compare-too-large", name = display_name(path)));
+        }
+    }
     let [left, right] = sources;
     let (left, right) = match (left, right) {
         (Source::File(old, a), Source::File(new, b)) => {
-            return compare_view_cancellable([old, new], titles, [a, b], cancelled);
+            return compare_view_cancellable([old, new], titles, [a, b], Some(access));
         }
         pair => pair,
     };
@@ -170,7 +184,7 @@ fn build(
     let text = |source: Source| match source {
         Source::Text(text) => Ok(text),
         Source::File(_, Some((_, rope))) => Ok(rope.to_string()),
-        Source::File(path, None) => read_for_compare(&path),
+        Source::File(path, None) => read_for_compare(&path, Some(access)),
     };
     let [left_title, right_title] = titles;
     let old = DiffSide::new(left_title, &text(left)?, None, language);
@@ -209,12 +223,22 @@ impl App {
             sides: [left, right],
             id: key,
         } = request;
-        let editor = &self.editor;
-        let updates = running.is_some_and(|process| {
-            (process.diffs.tabs.iter())
-                .any(|(own, doc)| own.is_some() && *own == key && editor.index_of(*doc).is_some())
+        let original = running.and_then(|process| {
+            let key = key.as_ref()?;
+            process
+                .diffs
+                .tabs
+                .iter()
+                .find_map(|(doc, (own, revision))| {
+                    (own.as_ref() == Some(key)
+                        && self
+                            .editor
+                            .document(*doc)
+                            .is_some_and(|doc| doc.diff.is_some() && doc.revision == *revision))
+                    .then_some(*doc)
+                })
         });
-        if !updates && !self.code_allowed(plugin, method) {
+        if original.is_none() && !self.code_allowed(plugin, method) {
             let text = Reason::NoInteraction(method).text();
             return self.code_answer(plugin, id, method, Err((NOT_ALLOWED, text)));
         }
@@ -230,6 +254,15 @@ impl App {
             }
         };
         let (sources, titles) = ([old, new], [old_title, new_title]);
+        let session = sources.iter().find_map(|source| match source {
+            Source::File(path, _) if winc_backend::is_remote(path) => Some(host::session(path)),
+            _ => None,
+        });
+        let session = match session.transpose() {
+            Ok(session) => session.flatten(),
+            Err(error) => return self.code_answer(plugin, id, method, Err(error)),
+        };
+        let deadline = Instant::now() + host::FILE_TIMEOUT;
         let title = title.unwrap_or_else(|| title_of(&titles));
         let proxy = self.link.proxy.clone();
         let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
@@ -237,6 +270,11 @@ impl App {
             return;
         };
         process.diffs.running += 1;
+        process.tokens += 1;
+        let sequence = process.tokens;
+        if let Some(key) = &key {
+            process.diffs.latest.insert(key.clone(), sequence);
+        }
         let done = Arc::downgrade(&process.diffs.done);
         let generation = process.generation;
         let name = plugin.to_owned();
@@ -244,13 +282,24 @@ impl App {
             if done.strong_count() == 0 {
                 return;
             }
+            let access = fs::FileAccess {
+                root: None,
+                limit: PLUGIN_TEXT_LIMIT,
+                session: session.as_ref(),
+                deadline,
+                cancelled: &|| done.strong_count() == 0,
+            };
+            let view = build(sources, titles, &access);
             let shown = Shown {
+                original,
+                sequence,
+                session,
                 generation,
                 request: id,
                 method,
                 id: key,
                 title,
-                view: build(sources, titles, || done.strong_count() == 0),
+                view,
             };
             let Some(done) = done.upgrade() else { return };
             (done.lock().unwrap_or_else(PoisonError::into_inner)).push(shown);
@@ -316,51 +365,81 @@ impl App {
             method,
             id,
             title,
+            original,
+            sequence,
+            session,
             view,
             ..
         } = shown;
+        let Some(process) = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.code.running.get_mut(plugin))
+        else {
+            return;
+        };
+        let stale = || Err((FAILED, t!("plugin-log-code-stale-diff").to_owned()));
+        let latest = &mut process.diffs.latest;
+        let current = id.as_ref().is_none_or(|key| {
+            if latest.get(key) != Some(&sequence) {
+                return false;
+            }
+            latest.remove(key);
+            true
+        });
+        if session.is_some_and(|session| !session.current()) {
+            return;
+        }
+        if !current {
+            return self.code_answer(plugin, request, method, stale());
+        }
         let view = match view {
             Ok(view) => view,
             Err(text) => return self.code_answer(plugin, request, method, Err((FAILED, text))),
         };
-        let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
-        let existing = (process.zip(id.as_ref()))
-            .and_then(|(process, id)| {
-                let mut tabs = process.diffs.tabs.iter();
-                tabs.find(|(key, _)| key.as_ref() == Some(id))
-            })
-            .map(|&(_, tab)| tab)
-            .filter(|&tab| {
-                self.editor
+        let tab = if let Some(tab) = original {
+            let Some((key, revision)) = process.diffs.tabs.get_mut(&tab) else {
+                return self.code_answer(plugin, request, method, stale());
+            };
+            if *key != id
+                || self
+                    .editor
                     .document(tab)
-                    .is_some_and(|doc| doc.diff.is_some())
-            });
-        let tab = match existing {
-            Some(tab) => {
-                if let Some(index) = self.editor.replace_diff(tab, &title, view) {
-                    self.activate_tab(index);
-                    self.clamp_scroll();
-                }
-                tab
+                    .is_none_or(|doc| doc.revision != *revision)
+            {
+                return self.code_answer(plugin, request, method, stale());
             }
-            None => {
-                let index = self.show_compare(&title, view);
-                self.editor.documents[index].id
+            let Some(index) = self.editor.replace_diff(tab, &title, view) else {
+                return self.code_answer(plugin, request, method, stale());
+            };
+            *revision = self.editor.documents[index].revision;
+            if self.editor.active == Some(index) {
+                self.relayout();
+                self.clamp_scroll();
             }
+            self.request_redraw();
+            tab
+        } else {
+            let index = self.show_compare(&title, view);
+            self.editor.documents[index].id
         };
         if let Some(index) = self.editor.index_of(tab) {
             // 准备期间文档又改了：右侧换成文档现在的内容。
             self.sync_diff_source(index);
         }
         // 按标题替换的标签可能属于另一个插件或另一个标识。
-        if let Some(plugins) = self.plugins.as_mut() {
+        if original.is_none()
+            && let Some(plugins) = self.plugins.as_mut()
+        {
             for process in plugins.code.running.values_mut() {
-                process.diffs.tabs.retain(|(_, doc)| *doc != tab);
+                process.diffs.tabs.remove(&tab);
             }
-            if let Some(process) = plugins.code.running.get_mut(plugin) {
+            if let Some(process) = plugins.code.running.get_mut(plugin)
+                && let Some(doc) = self.editor.document(tab)
+            {
                 let tabs = &mut process.diffs.tabs;
-                tabs.retain(|(key, _)| key.is_none() || *key != id);
-                tabs.push((id, tab));
+                tabs.retain(|_, (key, _)| key.is_none() || *key != id);
+                tabs.insert(tab, (id, doc.revision));
             }
         }
         let result = Json::object([("tab", Json::Number(tab.0 as f64))]);
@@ -373,8 +452,8 @@ impl App {
             return;
         };
         let owner = (plugins.code.running.iter_mut()).find_map(|(plugin, process)| {
-            let at = process.diffs.tabs.iter().position(|(_, tab)| *tab == doc)?;
-            Some((plugin.clone(), process.diffs.tabs.swap_remove(at).0))
+            let (id, _) = process.diffs.tabs.remove(&doc)?;
+            Some((plugin.clone(), id))
         });
         let Some((plugin, id)) = owner else {
             return;

@@ -18,6 +18,13 @@ use super::*;
 
 pub(crate) use waits::PageWaits;
 
+/// 只有主动打开文件的操作才授予页面新的权限。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum OpenOrigin {
+    User,
+    Plugin,
+}
+
 /// 一个文件页面：插件标识和页面标识。
 pub(crate) type FilePage = (String, String);
 
@@ -70,7 +77,12 @@ impl App {
     /// 文件已在某个页面标签中时切换到那个标签。没有页面标签而已在文本标签中时由文本编辑器切换
     /// 过去。`preview` 为真时新开的页面标签作为预览标签，替换原有的预览标签。目录和不存在的
     /// 文件不在页面中打开。
-    pub(in crate::app) fn open_in_file_page(&mut self, path: &Path, preview: bool) -> bool {
+    pub(in crate::app) fn open_in_file_page(
+        &mut self,
+        path: &Path,
+        preview: bool,
+        origin: OpenOrigin,
+    ) -> bool {
         let Some((plugin, page)) = self.file_page_for(path) else {
             return false;
         };
@@ -90,7 +102,9 @@ impl App {
         let Some((doc, opened)) = self.show_code_page(&target.0, &target.1, Some(&file)) else {
             return false;
         };
-        self.code_interacted(&target.0);
+        if origin == OpenOrigin::User {
+            self.code_interacted(&target.0);
+        }
         if opened && preview {
             let old = replace.and_then(|id| self.editor.index_of(id));
             if let (Some(old), Some(new)) = (old, self.editor.index_of(doc)) {
@@ -197,6 +211,7 @@ impl App {
     pub(in crate::app) fn code_fake_file_page(&mut self, plugin: &str, page: &str, opens: &[&str]) {
         let code = code::CodePlugin {
             name: std::sync::Arc::from(plugin),
+            grants: Default::default(),
             launch: code::CodeLaunch {
                 folder: PathBuf::new(),
                 words: vec!["python3".to_owned()],

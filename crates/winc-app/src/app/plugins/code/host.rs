@@ -6,6 +6,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use winc_backend::remote::Session;
+use winc_config::plugin::{Permission, permits_direct};
 use winc_editor::shell::{Cancel, HeadOutput, PLUGIN_TEXT_LIMIT, Shell};
 
 use super::base64;
@@ -13,6 +15,10 @@ use super::messages::{self, Reason, Request};
 use super::place::{FileRef, read_file_ref};
 use super::*;
 
+/// 读写文件或准备差异的时限。
+pub(super) const FILE_TIMEOUT: Duration = Duration::from_secs(60);
+/// 缺少批准的权限。
+const DENIED: i32 = -32010;
 /// 每路输出保留的字节数（4 MiB）。
 const MAX_OUTPUT: usize = 4 << 20;
 /// `winc/run` 的标准输入的字节数上限（512 KiB）。远端的命令连同参数和环境变量要放进一帧。
@@ -70,6 +76,7 @@ pub(super) struct Reply {
     token: u64,
     /// 发起请求时进程的启动序号，进程重新启动后的结果被丢弃。
     generation: u64,
+    session: Option<Session>,
     /// 请求的标识。
     id: Json,
     /// 方法名。
@@ -205,37 +212,44 @@ fn io_failure(path: &Path, error: &std::io::Error) -> Failure {
     (FAILED, text)
 }
 
-/// 读取文件 `path`：UTF-8 的内容为 `{text}`，其余为 `{base64}`。
-fn read(path: &Path, cancel: &Cancel) -> Result<Json, Failure> {
-    let metadata = fs::metadata(path).map_err(|error| io_failure(path, &error))?;
-    if metadata.is_dir() {
-        let error = std::io::Error::from(std::io::ErrorKind::IsADirectory);
-        return Err(io_failure(path, &error));
-    }
-    let too_large = || (TOO_LARGE, t!("plugin-log-code-file-too-large").to_owned());
-    if metadata.len > PLUGIN_TEXT_LIMIT as u64 {
-        return Err(too_large());
-    }
-    if cancel.is_cancelled() {
-        return Err((FAILED, String::new()));
-    }
-    let bytes = fs::read(path).map_err(|error| io_failure(path, &error))?;
-    if bytes.len() > PLUGIN_TEXT_LIMIT {
-        return Err(too_large());
-    }
-    if cancel.is_cancelled() {
-        return Err((FAILED, String::new()));
+fn denied() -> Failure {
+    (DENIED, t!("plugin-log-code-denied").to_owned())
+}
+
+/// 固定远端请求使用的连接，本机请求不占用连接。
+pub(super) fn session(path: &Path) -> Result<Option<Session>, Failure> {
+    let Some(at) = winc_backend::locate(path) else {
+        return Ok(None);
+    };
+    Session::capture(&at.target).map(Some).ok_or_else(|| {
+        (
+            UNREACHABLE,
+            place::Unreachable::Host(at.target.as_str().to_owned()).text(),
+        )
+    })
+}
+
+fn transfer(
+    path: &Path,
+    data: Option<&[u8]>,
+    access: &fs::FileAccess<'_>,
+) -> Result<Json, Failure> {
+    let bytes = access
+        .transfer(path, data)
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::FileTooLarge => {
+                (TOO_LARGE, t!("plugin-log-code-file-too-large").to_owned())
+            }
+            std::io::ErrorKind::PermissionDenied => denied(),
+            _ => io_failure(path, &error),
+        })?;
+    if data.is_some() {
+        return Ok(Json::object([("written", Json::Bool(true))]));
     }
     Ok(match String::from_utf8(bytes) {
         Ok(text) => Json::object([("text", Json::String(text))]),
         Err(error) => Json::object([("base64", Json::String(encode_base64(error.as_bytes())))]),
     })
-}
-
-/// 把 `data` 写入文件 `path`，已有的内容被替换。
-fn write(path: &Path, data: &[u8]) -> Result<Json, Failure> {
-    fs::write(path, data).map_err(|error| io_failure(path, &error))?;
-    Ok(Json::object([("written", Json::Bool(true))]))
 }
 
 /// 返回输出的开头 `head` 的文字，不构成 UTF-8 的字节换成替换字符。
@@ -250,6 +264,9 @@ fn run_program(
     place: &Place,
     request: RunRequest,
     cancel: &Cancel,
+    session: Option<&Session>,
+    grants: &[Permission],
+    deadline: Instant,
 ) -> Result<Json, Failure> {
     let RunRequest {
         argv,
@@ -257,7 +274,21 @@ fn run_program(
         timeout,
         ..
     } = request;
+    let windows = session.map_or(cfg!(windows), |session| session.host().is_windows());
     let program = &argv[0];
+    // 请求的各项均为原文，不能将含目录变量的启动方式当作相对路径执行。
+    if !grants.iter().any(|grant| {
+        if let Permission::Invocation { command, args } = grant
+            && std::iter::once(command)
+                .chain(args)
+                .any(|word| word.contains("${plugin:dir}"))
+        {
+            return false;
+        }
+        permits_direct(std::slice::from_ref(grant), program, &argv[1..], windows)
+    }) {
+        return Err(denied());
+    }
     let failed = |error: String| {
         let text = t!(
             "plugin-log-code-run-failed",
@@ -276,8 +307,12 @@ fn run_program(
             command
         }
         Place::Remote(dir) => {
-            let mut command = std::process::Command::new(program);
-            command.envs(winc_editor::remote_env::tool_env(dir, true));
+            let program = if windows {
+                winc_config::plugin::windows_program(program)
+            } else {
+                std::borrow::Cow::Borrowed(program.as_str())
+            };
+            let mut command = std::process::Command::new(program.as_ref());
             command.current_dir(dir);
             command
         }
@@ -286,9 +321,14 @@ fn run_program(
     let output = winc_editor::shell::capture_head(
         &mut command,
         stdin.into_bytes(),
-        timeout,
+        if session.is_some() {
+            deadline
+        } else {
+            Instant::now() + timeout
+        },
         cancel,
         MAX_OUTPUT,
+        session,
     )
     .map_err(|error| failed(error.to_string()))?;
     let HeadOutput {
@@ -319,31 +359,73 @@ impl App {
         method: &'static str,
         request: HostRequest,
     ) {
-        let unreachable = |error: place::Unreachable| (UNREACHABLE, error.text());
-        match request {
+        let Some(code) = self.contributions().and_then(|all| all.code.get(plugin)) else {
+            return self.code_answer(plugin, id, method, Err(denied()));
+        };
+        let grants = Arc::clone(&code.grants);
+        let (file, data) = match request {
             HostRequest::Run(run) => {
                 let place = match self.code_run_place(run.cwd.as_ref()) {
                     Ok(place) => place,
                     Err(error) => return self.code_answer(plugin, id, method, Err(error)),
                 };
+                let connection = match &place {
+                    Place::Remote(dir) => match session(dir) {
+                        Ok(session) => session,
+                        Err(error) => return self.code_answer(plugin, id, method, Err(error)),
+                    },
+                    Place::Local(_) => None,
+                };
                 let shell = self.format.formatter.shell().clone();
-                self.code_spawn(plugin, (id, method), true, move |cancel| {
-                    run_program(&shell, &place, run, cancel)
-                });
+                let deadline = Instant::now() + run.timeout;
+                return self.code_spawn(
+                    plugin,
+                    (id, method),
+                    true,
+                    connection,
+                    move |cancel, session| {
+                        run_program(&shell, &place, run, cancel, session, &grants, deadline)
+                    },
+                );
             }
-            HostRequest::Read(file) => match self.code_reach(&file) {
-                Ok(path) => self.code_spawn(plugin, (id, method), false, move |cancel| {
-                    read(&path, cancel)
-                }),
-                Err(error) => self.code_answer(plugin, id, method, Err(unreachable(error))),
+            HostRequest::Read(file) => (file, None),
+            HostRequest::Write(file, data) => (file, Some(data)),
+        };
+        let path = match self.code_reach(&file) {
+            Ok(path) => path,
+            Err(error) => {
+                return self.code_answer(plugin, id, method, Err((UNREACHABLE, error.text())));
+            }
+        };
+        let connection = match session(&path) {
+            Ok(session) => session,
+            Err(error) => return self.code_answer(plugin, id, method, Err(error)),
+        };
+        let root = self.editor.root().map(Path::to_owned);
+        let deadline = Instant::now() + FILE_TIMEOUT;
+        self.code_spawn(
+            plugin,
+            (id, method),
+            false,
+            connection,
+            move |cancel, session| {
+                let root = if grants.contains(&Permission::AllFiles) {
+                    None
+                } else if grants.contains(&Permission::WorkspaceFiles) {
+                    Some(root.as_deref().ok_or_else(denied)?)
+                } else {
+                    return Err(denied());
+                };
+                let access = fs::FileAccess {
+                    root,
+                    limit: PLUGIN_TEXT_LIMIT,
+                    session,
+                    deadline,
+                    cancelled: &|| cancel.is_cancelled(),
+                };
+                transfer(&path, data.as_deref(), &access)
             },
-            HostRequest::Write(file, data) => match self.code_reach(&file) {
-                Ok(path) => {
-                    self.code_spawn(plugin, (id, method), false, move |_| write(&path, &data));
-                }
-                Err(error) => self.code_answer(plugin, id, method, Err(unreachable(error))),
-            },
-        }
+        );
     }
 
     /// `winc/run` 运行程序的位置：给出 `cwd` 时为它所在的机器，否则为工作区所在的机器。没有
@@ -378,7 +460,8 @@ impl App {
         plugin: &str,
         (id, method): (Json, &'static str),
         run: bool,
-        work: impl FnOnce(&Cancel) -> Result<Json, Failure> + Send + 'static,
+        session: Option<Session>,
+        work: impl FnOnce(&Cancel, Option<&Session>) -> Result<Json, Failure> + Send + 'static,
     ) {
         let proxy = self.link.proxy.clone();
         let running = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
@@ -406,11 +489,12 @@ impl App {
             if cancel.is_cancelled() {
                 return;
             }
-            let result = work(&cancel);
+            let result = work(&cancel, session.as_ref());
             let Some(replies) = replies.upgrade() else {
                 return;
             };
             let reply = Reply {
+                session,
                 token,
                 generation,
                 id,
@@ -491,6 +575,13 @@ impl App {
             return;
         };
         process.jobs.swap_remove(at);
+        if reply
+            .session
+            .as_ref()
+            .is_some_and(|session| !session.current())
+        {
+            return;
+        }
         let bytes = reply.bytes();
         match reply.result {
             Ok(result) => {

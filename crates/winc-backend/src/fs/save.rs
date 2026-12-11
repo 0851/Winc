@@ -113,6 +113,17 @@ pub fn save(
     // 仍是符号链接的，指向的文件尚不存在，在它指向的位置新建。
     let linked = link_target(path);
     let path = linked.as_deref().unwrap_or(path);
+    save_local(path, options, write, &|| Ok(()))
+}
+
+/// 保存到已解析的本机路径，改名前再次核对目标。
+pub(super) fn save_local(
+    path: &Path,
+    options: &SaveOptions<'_>,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    check: &dyn Fn() -> io::Result<()>,
+) -> Result<Metadata, SaveError> {
+    let private = cfg!(unix) && options.private;
     let dir = path.parent().unwrap_or(Path::new("."));
     let name = path
         .file_name()
@@ -174,6 +185,7 @@ pub fn save(
         // 其他程序不会在此期间修改它；改名不改变文件信息。
         drop(file);
         let written = Metadata::from(&std::fs::metadata(&tmp)?);
+        check()?;
         replace_file(&tmp, path)?;
         sync_dir(dir);
         Ok(written)

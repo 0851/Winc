@@ -1,0 +1,224 @@
+//! 将有时限的请求固定在受理请求时的连接上。
+
+use super::*;
+
+/// 同一目标重新连接时，即使主机名不变也不复用先前的会话。
+#[derive(Clone, Debug)]
+pub struct Session {
+    target: Target,
+    connection: Arc<Connection>,
+}
+
+impl Session {
+    /// 取得目标当前的连接，断开或停滞时返回空。
+    pub fn capture(target: &Target) -> Option<Self> {
+        let all = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
+        let connection = all.as_ref()?.get(target)?;
+        if connection.link.closed() || connection.link.stalled.load(Ordering::Relaxed) {
+            return None;
+        }
+        Some(Self {
+            target: target.clone(),
+            connection: Arc::clone(connection),
+        })
+    }
+
+    /// 应答是否仍属于当前连接。
+    pub fn current(&self) -> bool {
+        let all = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
+        all.as_ref()
+            .and_then(|all| all.get(&self.target))
+            .is_some_and(|now| Arc::ptr_eq(now, &self.connection) && !now.link.closed())
+    }
+
+    /// 会话所在的主机系统。
+    pub fn host(&self) -> Host {
+        self.connection.host()
+    }
+
+    /// 首次查询成功后，在本连接内复用程序查找路径。
+    pub fn search_path(&self, query: impl FnOnce() -> Option<String>) -> Option<&str> {
+        let path = &self.connection.link.search_path;
+        if path.get().is_none() {
+            let _ = path.set(query()?);
+        }
+        path.get().map(String::as_str)
+    }
+
+    fn submit(
+        &self,
+        kind: u8,
+        payload: Vec<u8>,
+        deadline: Instant,
+    ) -> io::Result<(u32, mpsc::Receiver<Frame>)> {
+        if !may_block() {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        let link = &self.connection.link;
+        if !self.current() || link.stalled.load(Ordering::Relaxed) {
+            return Err(unavailable(Unavailable::Lost));
+        }
+        if Instant::now() >= deadline {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let (id, replies) = link.reserve()?;
+        if let Err(error) = link.enqueue(kind, id, payload, deadline) {
+            link.forget(id);
+            return Err(error);
+        }
+        Ok((id, replies))
+    }
+
+    /// 在此连接上提交命令，写入管道与读取输出共用截止时间。
+    ///
+    /// # Errors
+    ///
+    /// 目录不属于此连接、连接失效、队列已满或超过时限时返回错误。
+    pub fn spawn(&self, dir: &Path, mut exec: Exec, deadline: Instant) -> io::Result<Running> {
+        let at = crate::locate(dir)
+            .filter(|at| at.target == self.target)
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        exec.cwd = at.path;
+        exec.ask = false;
+        exec.paced = true;
+        let (id, replies) = self.submit(kind::EXEC, exec.encode(), deadline)?;
+        Ok(Running::new(
+            Arc::clone(&self.connection),
+            id,
+            replies,
+            exec.limit,
+            Some(deadline),
+        ))
+    }
+
+    /// 在指定连接上收发一次文件请求。
+    ///
+    /// # Errors
+    ///
+    /// 路径不属于本连接、传输失败、超出限制或请求已取消时返回错误。
+    pub(crate) fn file(
+        &self,
+        path: &Path,
+        root: Option<&Path>,
+        limit: usize,
+        data: Option<&[u8]>,
+        deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
+    ) -> io::Result<Vec<u8>> {
+        let native = |path: &Path| {
+            crate::locate(path)
+                .filter(|at| at.target == self.target)
+                .map(|at| at.path)
+                .ok_or(io::ErrorKind::PermissionDenied)
+        };
+        let root = root.map(native).transpose()?.unwrap_or_default();
+        let mut payload = Writer::default()
+            .bytes(&native(path)?)
+            .bytes(&root)
+            .u64(limit as u64)
+            .flag(data.is_some());
+        if let Some(data) = data {
+            payload = payload.bytes(data);
+        }
+        let (id, replies) = self.submit(kind::FILE, payload.finish(), deadline)?;
+        let result = (|| {
+            let mut bytes = Vec::new();
+            loop {
+                let frame = receive(&replies, deadline, cancelled)?;
+                if frame.kind != kind::CHUNK {
+                    Reader::new(&finish(frame)?).finish()?;
+                    return Ok(bytes);
+                }
+                if frame.payload.len() > limit - bytes.len() || data.is_some() {
+                    return Err(wire::invalid("invalid file data"));
+                }
+                bytes.extend(frame.payload);
+            }
+        })();
+        if result.is_err() && self.connection.link.forget(id) {
+            self.connection.link.cancel(id);
+        }
+        result
+    }
+}
+
+/// 每一帧都检查时限，连续输出时也能中止。
+pub(super) fn receive(
+    replies: &mpsc::Receiver<Frame>,
+    deadline: Instant,
+    cancelled: &dyn Fn() -> bool,
+) -> io::Result<Frame> {
+    loop {
+        if cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        match replies.recv_timeout(left.min(Duration::from_millis(25))) {
+            Ok(frame) => return Ok(frame),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(unavailable(Unavailable::Lost));
+            }
+        }
+    }
+}
+
+/// 每个连接只在首次提交有时限的请求时启动一个写入线程。
+pub(super) struct Pending {
+    frame: Frame,
+    deadline: Instant,
+}
+
+impl Link {
+    pub(super) fn enqueue(
+        self: &Arc<Self>,
+        kind: u8,
+        id: u32,
+        payload: Vec<u8>,
+        deadline: Instant,
+    ) -> io::Result<()> {
+        let queue = self.queued.get_or_init(|| {
+            let (tx, rx) = mpsc::sync_channel::<Pending>(16);
+            let link = Arc::downgrade(self);
+            let _ = thread::Builder::new().spawn(move || {
+                for pending in rx {
+                    let Some(link) = link.upgrade() else { break };
+                    if link.write_pending(&pending).is_err() {
+                        link.forget(pending.frame.id);
+                    }
+                }
+            });
+            tx
+        });
+        let frame = Frame { kind, id, payload };
+        queue
+            .try_send(Pending { frame, deadline })
+            .map_err(|_| io::ErrorKind::WouldBlock.into())
+    }
+
+    /// 取得写锁后再次检查请求。取消时已发出的分段由取消帧清除。
+    fn write_pending(&self, pending: &Pending) -> io::Result<()> {
+        let Frame { kind, id, payload } = &pending.frame;
+        let mut rest = payload.as_slice();
+        loop {
+            let mut output = self.output.lock().unwrap_or_else(PoisonError::into_inner);
+            let output = output.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
+            let waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+            if !waiting.replies.contains_key(id) || Instant::now() >= pending.deadline {
+                return Ok(());
+            }
+            drop(waiting);
+            let (part, later) = rest.split_at(rest.len().min(wire::MAX_READ as usize));
+            let code = if later.is_empty() { *kind } else { kind::PART };
+            wire::write_frame(output, code, *id, part)?;
+            output.flush()?;
+            if later.is_empty() {
+                return Ok(());
+            }
+            rest = later;
+        }
+    }
+}

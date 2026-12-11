@@ -13,6 +13,7 @@ mod forward;
 mod host;
 mod running;
 mod server;
+mod session;
 #[cfg(test)]
 mod tests;
 mod wire;
@@ -38,6 +39,7 @@ pub use running::{Feed, Running, Stopper, spawn};
 #[cfg(feature = "test-support")]
 pub use server::{Builtin, register_builtin};
 pub use server::{answer_from_server, serve};
+pub use session::Session;
 pub(crate) use wire::MAX_READ;
 use wire::{Frame, Reader, Writer, kind};
 
@@ -68,6 +70,8 @@ struct Link {
     /// 写请求的一端；连接中断后为 `None`。
     output: Mutex<Option<BufWriter<Box<dyn Write + Send>>>>,
     waiting: Mutex<Waiting>,
+    queued: std::sync::OnceLock<mpsc::SyncSender<session::Pending>>,
+    search_path: std::sync::OnceLock<String>,
     /// 承载连接的子进程；连接建立在其他字节流上时（见 [`Connection::over`]）没有。
     child: Mutex<Option<Child>>,
     /// 本程序是否已开始断开（见 [`Connection::shutdown`]）：此后连接的结束不算意外中断。
@@ -96,8 +100,7 @@ struct Waiting {
 }
 
 impl Link {
-    /// 登记一个新请求并写出，返回请求号和接收其应答的一端。
-    fn send(&self, kind: u8, payload: &[u8]) -> io::Result<(u32, mpsc::Receiver<Frame>)> {
+    fn reserve(&self) -> io::Result<(u32, mpsc::Receiver<Frame>)> {
         let (sender, receiver) = mpsc::channel();
         let id = {
             let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
@@ -114,6 +117,12 @@ impl Link {
             id
         };
         self.sent.fetch_add(1, Ordering::Relaxed);
+        Ok((id, receiver))
+    }
+
+    /// 登记一个新请求并写出，返回请求号和接收其应答的一端。
+    fn send(&self, kind: u8, payload: &[u8]) -> io::Result<(u32, mpsc::Receiver<Frame>)> {
+        let (id, receiver) = self.reserve()?;
         // 放不进一帧的载荷：前面的部分先作为若干 `PART` 发出，对端接在一起。各段之间可以
         // 穿插其他请求的帧。
         let mut rest = payload;
@@ -162,9 +171,9 @@ impl Link {
     }
 
     /// 不再等待请求 `id` 的应答。
-    fn forget(&self, id: u32) {
+    fn forget(&self, id: u32) -> bool {
         let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
-        waiting.replies.remove(&id);
+        waiting.replies.remove(&id).is_some()
     }
 
     /// 读取应答并分发给各请求，直到连接中断；此时所有等待中的请求都以连接中断结束。
@@ -365,6 +374,8 @@ impl Connection {
         let link = Arc::new(Link {
             output: Mutex::new(Some(BufWriter::new(Box::new(output)))),
             waiting: Mutex::default(),
+            queued: Default::default(),
+            search_path: Default::default(),
             child: Mutex::new(child),
             shutting: AtomicBool::new(false),
             sent: AtomicU64::new(0),
@@ -913,8 +924,12 @@ pub fn exec_asking(
         return Err(io::ErrorKind::InvalidInput.into());
     };
     let mut exec = exec.clone();
-    exec.cwd = at.path;
-    connection(&at.target)?.exec(&exec, cancel, answer)
+    let connection = connection(&at.target)?;
+    // 在虚拟根上查询服务进程自身的环境时不指定工作目录。
+    if !(connection.host().is_windows() && at.path == b"/" && exec.program == wire::SELF) {
+        exec.cwd = at.path;
+    }
+    connection.exec(&exec, cancel, answer)
 }
 
 /// 连接不可用的情形。

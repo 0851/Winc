@@ -1,17 +1,12 @@
 //! 只保留输出开头的运行：每路输出保留前若干字节，其余读走后丢弃，程序照常运行到结束。
 
-use std::io::{self, Read};
+use std::io;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::{Cancel, Feed, RunError, Watch, remote_exec, run_local};
-
-/// 结束远端命令之后等待它的输出结束的时长（2 秒）。连接停滞时不再等下去。
-const STOP_GRACE: Duration = Duration::from_secs(2);
-/// 等待远端输出时检查取消和时限的间隔（50 毫秒）。
-const POLL: Duration = Duration::from_millis(50);
 
 /// 一路输出的开头部分。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -44,7 +39,7 @@ pub struct HeadOutput {
     pub stderr: Head,
 }
 
-/// 运行 `command`，写入标准输入 `input`，最多等待 `timeout`，标准输出和标准错误各保留开头
+/// 运行 `command`，写入标准输入 `input`，等到 `deadline` 为止，标准输出和标准错误各保留开头
 /// `cap` 字节。超时或取消时连同它启动的子进程一起终止。
 ///
 /// 工作目录在远端主机上时在那台主机上运行，传过去的是程序、参数和显式设置的环境变量，程序名
@@ -56,9 +51,10 @@ pub struct HeadOutput {
 pub fn capture_head(
     command: &mut Command,
     input: Vec<u8>,
-    timeout: Duration,
+    deadline: Instant,
     cancel: &Cancel,
     cap: usize,
+    session: Option<&winc_backend::remote::Session>,
 ) -> io::Result<HeadOutput> {
     if cancel.is_cancelled() {
         return Err(io::ErrorKind::Interrupted.into());
@@ -66,7 +62,8 @@ pub fn capture_head(
     if let Some(dir) = command.get_current_dir()
         && winc_backend::is_remote(dir)
     {
-        return remote_head(command, dir, input, (timeout, cancel), cap);
+        let session = session.ok_or(io::ErrorKind::NotConnected)?;
+        return remote_head(command, dir, input, (deadline, cancel), cap, session);
     }
     let heads = [(); 2].map(|()| Arc::new(Mutex::new(Head::default())));
     let watch = heads.clone().map(|head| {
@@ -79,7 +76,7 @@ pub fn capture_head(
     let (status, _) = run_local(
         command,
         Feed::Once(input),
-        timeout,
+        deadline.saturating_duration_since(Instant::now()),
         cancel,
         watch,
         [None; 2],
@@ -107,41 +104,43 @@ fn remote_head(
     command: &Command,
     dir: &Path,
     input: Vec<u8>,
-    (timeout, cancel): (Duration, &Cancel),
+    (deadline, cancel): (Instant, &Cancel),
     cap: usize,
+    session: &winc_backend::remote::Session,
 ) -> io::Result<HeadOutput> {
-    let exec = remote_exec(command, input);
-    let mut running = winc_backend::remote::spawn(dir, &exec)?;
+    let mut exec = remote_exec(command, input);
+    let env = crate::remote_env::session_env(dir, session, deadline, &|| cancel.is_cancelled());
+    if cancel.is_cancelled() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    for (name, value) in env {
+        exec = exec.env(name, value);
+    }
+    let mut running = match session.spawn(dir, exec, deadline) {
+        Ok(running) => running,
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+            return Ok(HeadOutput {
+                timed_out: true,
+                ..Default::default()
+            });
+        }
+        Err(error) => return Err(error),
+    };
     let stderr = Arc::new(Mutex::new(Head::default()));
     let sink = Arc::clone(&stderr);
     running.forward_stderr(move |data| {
         (sink.lock().unwrap_or_else(PoisonError::into_inner)).push(data, cap);
     });
-    let stopper = running.stopper();
-    let deadline = Instant::now() + timeout;
     let mut stdout = Head::default();
     let mut buffer = vec![0; 64 << 10];
-    let (mut stopped, mut timed_out) = (None::<Instant>, false);
-    loop {
-        let now = Instant::now();
-        let wait = match stopped {
-            Some(until) => until,
-            None => deadline.min(now + POLL),
-        };
-        running.read_until(Some(wait));
-        match running.read(&mut buffer) {
-            Ok(0) => break,
+    let timed_out = loop {
+        match running.read_cancellable(&mut buffer, &|| cancel.is_cancelled()) {
+            Ok(0) => break false,
             Ok(count) => stdout.push(&buffer[..count], cap),
-            Err(error) if error.kind() != io::ErrorKind::TimedOut => return Err(error),
-            Err(_) if stopped.is_some() => break,
-            Err(_) if cancel.is_cancelled() || now >= deadline => {
-                timed_out = !cancel.is_cancelled();
-                stopper.stop();
-                stopped = Some(now + STOP_GRACE);
-            }
-            Err(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => break true,
+            Err(error) => return Err(error),
         }
-    }
+    };
     if cancel.is_cancelled() {
         return Err(io::ErrorKind::Interrupted.into());
     }

@@ -17,7 +17,7 @@ use crate::fs::{Kind, Metadata, Stamp, Unix};
 ///
 /// 只在已发布的版本之后帧的格式或含义有变化时加一，与本程序的版本号无关。
 pub(crate) const VERSION: u32 = 4;
-/// 输出按需发送的命令尚未被读走的标准输出的上限（字节，2 MiB）。
+/// 输出按需发送的命令尚未被读走的输出的上限（字节，2 MiB）。
 ///
 /// 对端发出该字节数之后等本机读走再发（[`kind::CREDIT`]），未读的输出不会在本机越积越多。取值
 /// 是 32 段输出：读取的一方一批处理的内容远小于此，往返一次延迟期间对端不会无事可做。
@@ -53,7 +53,7 @@ pub(crate) mod kind {
     pub(crate) const EXEC: u8 = 6;
     /// 取消请求号相同的 [`EXEC`]：没有载荷，没有应答；被取消的命令以错误结束。
     pub(crate) const CANCEL: u8 = 7;
-    /// 允许请求号相同、输出按需发送的 [`EXEC`] 再发送若干字节的标准输出：载荷是字节数
+    /// 允许请求号相同、输出按需发送的 [`EXEC`] 再发送若干字节的输出：载荷是字节数
     /// （`u32`），没有应答。见 [`WINDOW`](super::WINDOW)。
     pub(crate) const CREDIT: u8 = 26;
     /// 写入请求号相同、保持输入打开的 [`EXEC`] 的标准输入：载荷是要写入的字节，没有应答。
@@ -64,6 +64,8 @@ pub(crate) mod kind {
     /// 建立成功后以若干 [`CHUNK`] 返回远端发来的数据（受 [`CREDIT`] 流控），收到远端 EOF 后
     /// 应答 [`OK`]；客户端发来的数据与半关闭沿用 [`INPUT`] / [`INPUT_END`]，中止沿用 [`CANCEL`]。
     pub(crate) const CONNECT: u8 = 29;
+    /// 限定范围的文件操作，载荷为路径、工作区、大小上限和可选的写入内容。
+    pub(crate) const FILE: u8 = 30;
     /// 读取符号链接的目标：载荷是路径，应答是目标的原始字节。
     pub(crate) const READ_LINK: u8 = 8;
     /// 创建目录：载荷是路径和是否连同各级上级目录一起创建（`u8`），应答为空。
@@ -376,7 +378,7 @@ pub(crate) fn read_kind(byte: u8) -> io::Result<Kind> {
 }
 
 /// 在协议中传递的错误种类，下标即编码；不在表中的种类按第 0 项传递。
-const ERROR_KINDS: [io::ErrorKind; 13] = [
+const ERROR_KINDS: [io::ErrorKind; 14] = [
     io::ErrorKind::Other,
     io::ErrorKind::NotFound,
     io::ErrorKind::PermissionDenied,
@@ -390,6 +392,7 @@ const ERROR_KINDS: [io::ErrorKind; 13] = [
     io::ErrorKind::ReadOnlyFilesystem,
     io::ErrorKind::StorageFull,
     io::ErrorKind::Interrupted,
+    io::ErrorKind::FileTooLarge,
 ];
 
 /// 把错误编码为 [`kind::ERROR`] 的载荷：种类和说明。

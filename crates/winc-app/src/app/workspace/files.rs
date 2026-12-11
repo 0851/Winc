@@ -318,7 +318,11 @@ impl App {
         opened: Option<winc_editor::Opened>,
         lsp_source: Option<LspSource>,
     ) {
-        if self.open_in_file_page(path, preview) {
+        if self.open_in_file_page(
+            path,
+            preview,
+            crate::app::plugins::file_pages::OpenOrigin::User,
+        ) {
             return;
         }
         self.open_file_text(path, preview, new, opened, lsp_source);

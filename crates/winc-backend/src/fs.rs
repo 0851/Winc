@@ -6,6 +6,7 @@
 //! 的 [`Metadata`] 表示：
 //! `std::fs::Metadata` 无法由远端的数据构造。
 
+mod bounded;
 mod change;
 mod dir;
 mod open;
@@ -13,6 +14,7 @@ mod save;
 #[cfg(test)]
 mod tests;
 
+pub use bounded::FileAccess;
 pub use change::{
     copy, copy_symlink, copy_watched, create_dir, create_dir_all, create_new, remove_all,
     remove_file, rename, set_mode, write,

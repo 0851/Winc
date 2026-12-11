@@ -83,7 +83,7 @@ impl App {
                     .code
                     .get(id)
                     .zip(new)
-                    .is_some_and(|(a, b)| a.launch != b.launch)
+                    .is_some_and(|(a, b)| a.launch != b.launch || a.grants != b.grants)
             {
                 removed.push(id.clone());
                 if plugins.pages.any_of(id) {
