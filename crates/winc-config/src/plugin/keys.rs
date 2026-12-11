@@ -14,6 +14,7 @@ pub const ROOT_FIELDS: &[&str] = &[
     "platforms",
     "requires",
     "problemPatterns",
+    "main",
     "contributes",
 ];
 
@@ -42,6 +43,7 @@ pub const CONTRIBUTION_FIELDS: &[&str] = &[
     "menus",
     "buttons",
     "dialogs",
+    "pages",
 ];
 
 /// 为已有语言增加文件类型的语言条目的键。
@@ -310,6 +312,12 @@ pub const DIALOG_FOOTER_BUTTON_FIELDS: &[&str] = &["title", "command", "action"]
 
 /// 对话框底部按钮 `action` 的取值。
 pub const DIALOG_FOOTER_ACTIONS: &[&str] = &["apply"];
+
+/// 代码插件主进程 `main` 对象的键。
+pub const MAIN_FIELDS: &[&str] = &["command", "platforms"];
+
+/// 页面条目的键。
+pub const PAGE_FIELDS: &[&str] = &["id", "title"];
 
 /// `platforms` 中的系统名称。
 pub const PLATFORM_NAMES: &[&str] = &["macos", "linux", "windows"];

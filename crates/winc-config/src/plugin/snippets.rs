@@ -59,6 +59,10 @@ pub enum KeybindingTarget {
     InlineSnippet(String),
     /// 带 `dialog:` 前缀的完整对话框标识。
     Dialog(String),
+    /// 带 `page:` 前缀的完整页面标识。
+    Page(String),
+    /// 带 `main:` 前缀的主进程动作，后接插件标识、点号与动作标识。
+    Main(String),
 }
 
 impl KeybindingTarget {
@@ -68,7 +72,9 @@ impl KeybindingTarget {
             Self::Command(id)
             | Self::NamedSnippet(id)
             | Self::InlineSnippet(id)
-            | Self::Dialog(id) => id,
+            | Self::Dialog(id)
+            | Self::Page(id)
+            | Self::Main(id) => id,
         }
     }
 
@@ -83,14 +89,22 @@ impl KeybindingTarget {
                 .any(|(at, _)| valid_id(&id[..at]) && at + 1 < id.len())
                 .then(|| Self::NamedSnippet(command.clone()))
         } else if let Some(id) = command.strip_prefix("dialog:") {
-            id.rsplit_once('.')
-                .is_some_and(|(plugin, dialog)| valid_id(plugin) && valid_local_id(dialog))
-                .then(|| Self::Dialog(command.clone()))
+            split_owned(id).map(|_| Self::Dialog(command.clone()))
+        } else if let Some(id) = command.strip_prefix("page:") {
+            split_owned(id).map(|_| Self::Page(command.clone()))
+        } else if let Some(id) = command.strip_prefix("main:") {
+            split_owned(id).map(|_| Self::Main(command.clone()))
         } else {
             Some(Self::Command(command.clone()))
         };
         valid.ok_or_else(|| Issue::from(Reason::BadTarget(command)).at("command"))
     }
+}
+
+/// 把 `<插件标识>.<本地标识>` 拆成两部分，两部分都有效时返回。
+pub(super) fn split_owned(id: &str) -> Option<(&str, &str)> {
+    let (plugin, local) = id.rsplit_once('.')?;
+    (valid_id(plugin) && valid_local_id(local)).then_some((plugin, local))
 }
 
 impl Keybinding {

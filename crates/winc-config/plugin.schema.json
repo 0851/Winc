@@ -33,7 +33,7 @@
       "$ref": "#/$defs/localized"
     },
     "permissions": {
-      "description": "Programs the plugin may start. Required by language servers, formatters, fixers and commands.",
+      "description": "Programs the plugin may start. Required by language servers, formatters, fixers, commands and the main process.",
       "type": "array",
       "items": { "$ref": "#/$defs/permission" }
     },
@@ -50,6 +50,10 @@
       "type": "object",
       "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9._-]*$" },
       "additionalProperties": { "$ref": "#/$defs/problemPatternList" }
+    },
+    "main": {
+      "description": "Process that draws the plugin's pages and handles main:<plugin>.<action> targets. Winc starts it when a page opens or an action runs.",
+      "$ref": "#/$defs/main"
     },
     "contributes": {
       "description": "What the plugin adds to Winc.",
@@ -310,6 +314,43 @@
           "type": "array",
           "maxItems": 16,
           "items": { "$ref": "#/$defs/dialog" }
+        },
+        "pages": {
+          "description": "Pages drawn by the main process and shown in editor tabs. They need a valid main.",
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/page" }
+        }
+      }
+    },
+    "main": {
+      "type": "object",
+      "required": ["command"],
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "description": "Command line that starts the process. It may contain ${plugin:dir}. Winc starts the program directly, without a shell.",
+          "type": "string",
+          "minLength": 1
+        },
+        "platforms": {
+          "description": "Systems the process runs on.",
+          "$ref": "#/$defs/platforms"
+        }
+      }
+    },
+    "page": {
+      "type": "object",
+      "required": ["id", "title"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Page identifier, opened with page:<plugin>.<id>: lowercase letters, digits, - and _.",
+          "$ref": "#/$defs/localIdentifier"
+        },
+        "title": {
+          "description": "Page title shown on the tab.",
+          "$ref": "#/$defs/localized"
         }
       }
     },
@@ -579,7 +620,7 @@
       "oneOf": [{ "required": ["command"] }, { "required": ["snippet"] }],
       "properties": {
         "command": {
-          "description": "Command to run: a plugin command id, a Winc command, snippet:<plugin>.<name> or dialog:<plugin>.<dialog>.",
+          "description": "Command to run: a plugin command id, a Winc command, snippet:<plugin>.<name>, dialog:<plugin>.<dialog>, page:<plugin>.<page> or main:<plugin>.<action>. Pages and actions must belong to this plugin.",
           "type": "string",
           "minLength": 1
         },
@@ -1078,7 +1119,7 @@
       "required": ["command", "where"],
       "properties": {
         "command": {
-          "description": "Command to run: a plugin command id, a Winc command, snippet:<plugin>.<name> or dialog:<plugin>.<dialog>.",
+          "description": "Command to run: a plugin command id, a Winc command, snippet:<plugin>.<name>, dialog:<plugin>.<dialog>, page:<plugin>.<page> or main:<plugin>.<action>. Pages and actions must belong to this plugin.",
           "type": "string",
           "minLength": 1
         },
@@ -1108,7 +1149,7 @@
       "required": ["command", "where", "title"],
       "properties": {
         "command": {
-          "description": "Command to run: a plugin command id, a Winc command, snippet:<plugin>.<name> or dialog:<plugin>.<dialog>.",
+          "description": "Command to run: a plugin command id, a Winc command, snippet:<plugin>.<name>, dialog:<plugin>.<dialog>, page:<plugin>.<page> or main:<plugin>.<action>. Pages and actions must belong to this plugin.",
           "type": "string",
           "minLength": 1
         },

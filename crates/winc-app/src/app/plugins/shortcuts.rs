@@ -187,6 +187,7 @@ impl Shortcuts {
                         let target = active.dialog_ids.get(id).copied().map(PluginKey::Dialog);
                         (target, id.as_str())
                     }
+                    KeybindingTarget::Page(id) | KeybindingTarget::Main(id) => (None, id.as_str()),
                 };
                 let (Some(keys), Some(target)) = (keymap::parse_spec(spec), target) else {
                     if local {

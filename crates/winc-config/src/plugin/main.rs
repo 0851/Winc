@@ -1,0 +1,154 @@
+//! 代码插件的主进程与页面声明。
+
+use std::collections::BTreeSet;
+
+use crate::{Json, split_tool_command};
+
+use super::issue::{Expected, Issue, Reason, Report, text_field, unknown_keys};
+use super::keys::{MAIN_FIELDS, PAGE_FIELDS};
+use super::scope::Scope;
+use super::snippets::split_owned;
+use super::{ContextVariable, KeybindingTarget, Platforms, Plugin, Reference, references, written};
+
+/// 单个插件最多声明的页面数。
+pub const MAX_PAGES: usize = 32;
+
+/// 插件的主进程。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MainProcess {
+    /// 启动进程的命令行，可以引用 `${plugin:dir}`。
+    pub command: String,
+    /// 进程可运行的系统。
+    pub platforms: Platforms,
+}
+
+/// 由主进程绘制内容的页面。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Page {
+    /// 插件内的页面标识。
+    pub id: String,
+    /// 页面标题，显示在标签上。
+    pub title: String,
+}
+
+/// 读取清单顶层的 `main`。无效时把问题记入 `report` 并返回 `None`。
+pub(super) fn read(root: &Json, plugin: &Plugin, report: &mut Report) -> Option<MainProcess> {
+    let item = root.get("main")?;
+    let scope = Scope {
+        platforms: plugin.platforms,
+        permissions: &plugin.permissions,
+        settings: &[],
+        inputs: &[],
+        problem_patterns: &[],
+    };
+    let mut notes = Vec::new();
+    let parsed = MainProcess::parse(item, &scope, &mut notes);
+    for note in notes {
+        report.top(note.at("main"), false);
+    }
+    match parsed {
+        Ok(main) => Some(main),
+        Err(issue) => {
+            report.top(issue.at("main"), true);
+            None
+        }
+    }
+}
+
+impl MainProcess {
+    fn parse(item: &Json, scope: &Scope<'_>, notes: &mut Vec<Issue>) -> Result<Self, Issue> {
+        if item.as_object().is_none() {
+            return Err(Reason::Type(Expected::Object).into());
+        }
+        notes.extend(unknown_keys(item, MAIN_FIELDS));
+        let command = text_field(item, "command")?;
+        let platforms = Platforms::read(item, scope.platforms)?;
+        check_command(&command, scope, platforms).map_err(|issue| issue.at("command"))?;
+        Ok(Self { command, platforms })
+    }
+}
+
+/// 检查主进程命令只引用 `${plugin:dir}`，且权限覆盖它直接启动的程序和参数。
+fn check_command(command: &str, scope: &Scope<'_>, platforms: Platforms) -> Result<(), Issue> {
+    for reference in references(command).filter_map(|(_, reference)| reference) {
+        let name = written(reference);
+        let reason = match reference {
+            Reference::Context(ContextVariable::PluginDir) => continue,
+            Reference::Unknown(_) => Reason::UnknownVariable(name.clone()),
+            _ => Reason::MainVariable(name.clone()),
+        };
+        return Err(Issue::from(reason).marking(&name));
+    }
+    let words = split_tool_command(command, None).unwrap_or_default();
+    match words.split_first() {
+        Some((program, args)) => scope.permitted_direct(program, args, platforms),
+        None => Err(Reason::UncoveredLine.into()),
+    }
+}
+
+impl Page {
+    fn parse(item: &Json, notes: &mut Vec<Issue>) -> Result<Self, Issue> {
+        if item.as_object().is_none() {
+            return Err(Reason::Type(Expected::Object).into());
+        }
+        notes.extend(unknown_keys(item, PAGE_FIELDS));
+        let id = super::local_id(item)?;
+        let title = text_field(item, "title")?;
+        Ok(Self { id, title })
+    }
+}
+
+/// 解析 `contributes.pages`。没有有效的 `main` 时所有页面都无效。
+pub(super) fn parse_pages(contributes: &Json, has_main: bool, report: &mut Report) -> Vec<Page> {
+    let mut ids = BTreeSet::new();
+    let mut count = 0;
+    super::items(contributes, "pages", report, |item, notes| {
+        count += 1;
+        if count > MAX_PAGES {
+            return Err(Reason::Limit(MAX_PAGES).into());
+        }
+        let page = Page::parse(item, notes)?;
+        if !has_main {
+            return Err(Reason::NoMain.into());
+        }
+        if !ids.insert(page.id.clone()) {
+            return Err(Issue::from(Reason::PageTaken(page.id)).at("id"));
+        }
+        Ok(page)
+    })
+}
+
+/// 清单中可以被页面和主进程动作目标指向的本插件内容。
+pub(super) struct Own<'a> {
+    /// 本插件的标识。
+    pub plugin: &'a str,
+    /// 本插件是否有有效的 `main`。
+    pub main: bool,
+    /// 本插件有效的页面。
+    pub pages: &'a [Page],
+}
+
+impl Own<'_> {
+    /// 检查 `page:` 与 `main:` 目标指向本插件，页面已声明，主进程有效。其他目标不检查。
+    pub fn check(&self, target: &KeybindingTarget) -> Result<(), Issue> {
+        let fail = |reason: Reason| Err(Issue::from(reason).at("command"));
+        match target {
+            KeybindingTarget::Page(id) => match self.local(id, "page:") {
+                Some(page) if self.pages.iter().any(|each| each.id == page) => Ok(()),
+                _ => fail(Reason::UnknownPage(id.clone())),
+            },
+            KeybindingTarget::Main(id) => match self.local(id, "main:") {
+                None => fail(Reason::UnknownMain(id.clone())),
+                Some(_) if !self.main => fail(Reason::NoMain),
+                Some(_) => Ok(()),
+            },
+            _ => Ok(()),
+        }
+    }
+
+    /// 返回带 `prefix` 的目标 `text` 中本插件内的标识，目标属于其他插件时为 `None`。
+    fn local<'t>(&self, text: &'t str, prefix: &str) -> Option<&'t str> {
+        let (plugin, local) = split_owned(text.strip_prefix(prefix)?)?;
+        (plugin == self.plugin).then_some(local)
+    }
+}

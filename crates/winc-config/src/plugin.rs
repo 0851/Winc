@@ -24,6 +24,7 @@ pub(crate) mod issue;
 pub mod keys;
 mod languages;
 mod locales;
+mod main;
 mod permissions;
 mod platforms;
 mod problem_pattern;
@@ -56,6 +57,7 @@ pub use locales::{
     LocaleTable, LocaleTables, MAX_LOCALE_BYTES, MAX_LOCALE_FILES, locale_reference,
     locale_tag_from_file_name, parse_locale_table, parse_locale_tag,
 };
+pub use main::{MAX_PAGES, MainProcess, Page};
 pub use permissions::{
     Permission, changes_program_lookup, permits, permits_direct, permits_tool, plain_program,
     windows_program,
@@ -128,6 +130,10 @@ pub struct Plugin {
     pub commands: Vec<Command>,
     /// 插件声明的模态对话框。
     pub dialogs: Vec<Dialog>,
+    /// 代码插件的主进程，未声明或无效时为 `None`。
+    pub main: Option<MainProcess>,
+    /// 由主进程绘制的页面，没有有效的 `main` 时为空。
+    pub pages: Vec<Page>,
     /// 被忽略的清单项及其原因。
     pub problems: Vec<String>,
 }
@@ -287,8 +293,11 @@ impl Plugin {
             menus: Vec::new(),
             buttons: Vec::new(),
             dialogs: Vec::new(),
+            main: None,
+            pages: Vec::new(),
             problems: Vec::new(),
         };
+        plugin.main = main::read(root, &plugin, report);
         let named = problem_pattern::parse_named(root.get("problemPatterns"), report);
         if let Some(contributes) = root.get("contributes") {
             if contributes.as_object().is_some() {
@@ -429,11 +438,18 @@ impl Plugin {
         .collect();
         // 运行命令或打开对话框的条目在命令与对话框之后读取，以便识别指向无效条目的目标。
         let dialogs = dialogs::parse_all(contributes, (&scope, &self.id), report);
+        let pages = main::parse_pages(contributes, self.main.is_some(), report);
         let invalid = report.invalid_names();
         let plugin = self.id.as_str();
+        let own = main::Own {
+            plugin,
+            main: self.main.is_some(),
+            pages: &pages,
+        };
         let keybindings = items(contributes, "keybindings", report, |item, notes| {
             let binding = Keybinding::parse(item, &scope, notes)?;
             item_target(item, plugin, &invalid)?;
+            own.check(&binding.target)?;
             Ok(binding)
         });
         let mut entry = 0..;
@@ -441,6 +457,7 @@ impl Plugin {
             let at = entry.next().unwrap_or_default();
             let menu = Menu::parse(item, &scope, notes)?;
             item_target(item, plugin, &invalid)?;
+            own.check(&menu.target)?;
             Ok(Menu { entry: at, ..menu })
         });
         let mut entry = 0..;
@@ -448,6 +465,7 @@ impl Plugin {
             let at = entry.next().unwrap_or_default();
             let button = Button::parse(item, &scope, notes)?;
             item_target(item, plugin, &invalid)?;
+            own.check(&button.target)?;
             Ok(Button {
                 entry: at,
                 ..button
@@ -462,6 +480,7 @@ impl Plugin {
         self.menus = menus;
         self.buttons = buttons;
         self.dialogs = dialogs;
+        self.pages = pages;
         self.qualify_local_commands();
     }
 
@@ -709,17 +728,22 @@ pub(crate) fn invalid_target(
     invalid: &[(Declared, String, String)],
 ) -> Option<Reason> {
     let local = |id: &str| Some(id.strip_prefix(plugin)?.strip_prefix('.')?.to_owned());
-    let (kind, id) = match target.strip_prefix("dialog:") {
-        Some(id) => (Declared::Dialog, local(id)?),
-        None if target.starts_with("snippet:") => return None,
-        None => (
+    let (kind, id) = if let Some(id) = target.strip_prefix("dialog:") {
+        (Declared::Dialog, local(id)?)
+    } else if let Some(id) = target.strip_prefix("page:") {
+        (Declared::Page, local(id)?)
+    } else if target.starts_with("snippet:") || target.starts_with("main:") {
+        return None;
+    } else {
+        (
             Declared::Command,
             local(target).unwrap_or_else(|| target.to_owned()),
-        ),
+        )
     };
     let (_, _, entry) = (invalid.iter()).find(|(own, name, _)| *own == kind && *name == id)?;
     Some(match kind {
         Declared::Dialog => Reason::InvalidDialog(target.to_owned(), entry.clone()),
+        Declared::Page => Reason::InvalidPage(target.to_owned(), entry.clone()),
         _ => Reason::InvalidCommand(target.to_owned(), entry.clone()),
     })
 }

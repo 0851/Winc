@@ -76,6 +76,7 @@ impl Target {
                 .then(|| Self::Snippet(id.clone())),
             KeybindingTarget::Dialog(id) => all.dialog_ids.get(id).copied().map(Self::Dialog),
             KeybindingTarget::InlineSnippet(_) => None,
+            KeybindingTarget::Page(_) | KeybindingTarget::Main(_) => None,
         }
     }
 }
