@@ -97,7 +97,7 @@ fn manifest(id: &str) -> String {
         "command": "page:{id}.hello",
         "where": "tabBar",
         "title": "%button.hello.title%",
-        "icon": "winc:preview"
+        "icon": "winc:layers"
       }}
     ],
     "keybindings": [
