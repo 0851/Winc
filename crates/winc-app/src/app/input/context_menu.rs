@@ -137,6 +137,8 @@ pub enum MenuCommand {
     PickDevelopmentPluginFolder,
     /// 打开新建插件的对话框。
     NewPlugin,
+    /// 打开新建代码插件的对话框。
+    NewCodePlugin,
     /// 用文件管理器打开已安装插件的父目录。
     OpenPluginsFolder,
     /// 从社区插件列表安装插件。

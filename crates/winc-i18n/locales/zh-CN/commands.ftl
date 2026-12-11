@@ -395,8 +395,8 @@ cmd-cli-usage =
       winc ssh://主机/目录 [ssh://主机/文件:行[:列]]
                             打开远端主机上的目录和其中的文件（需要启用远程模块）
       winc -                读取标准输入（例如 cargo build 2>&1 | winc -）
-      winc plugin new 插件标识 [-o 目录]
-                            创建含示例命令、插件栏按钮和翻译的插件目录（默认以标识命名）
+      winc plugin new [--code] 插件标识 [-o 目录]
+                            创建含示例命令、插件栏按钮和翻译的插件目录（默认以标识命名）。加上 --code 则创建代码插件：页面由 Python 脚本绘制，含标签栏按钮、选项和键盘动作
       winc plugin check [目录]
                             检查插件目录（默认为当前目录）并列出问题
       winc plugin pack [目录] [-o 文件.zip]
@@ -497,6 +497,7 @@ cmd-clear-recent = 清空最近列表
 
 cmd-insert-snippet = 插入代码片段…
 cmd-new-plugin = 插件：新建插件…
+cmd-new-code-plugin = 插件：新建代码插件…
 cmd-edit-snippets = 编辑代码片段
 cmd-edit-project-snippets = 编辑项目代码片段
 completion-kind-snippet = 代码片段

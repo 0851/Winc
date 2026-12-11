@@ -10,7 +10,8 @@ impl App {
             MenuCommand::PickPluginArchive => self.pick(Pick::PluginArchive),
             MenuCommand::InstallPluginGit => self.open_plugin_git_dialog(),
             MenuCommand::PickDevelopmentPluginFolder => self.pick(Pick::DevelopmentPluginFolder),
-            MenuCommand::NewPlugin => self.open_new_plugin_dialog(),
+            MenuCommand::NewPlugin => self.open_new_plugin_dialog(false),
+            MenuCommand::NewCodePlugin => self.open_new_plugin_dialog(true),
             MenuCommand::OpenPluginsFolder => self.open_plugins_folder(),
             _ => {}
         }

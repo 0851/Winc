@@ -74,7 +74,7 @@ pub fn block_menu(app: &mut App, element: Element) -> Vec<MenuEntry> {
 /// 返回插件设置页「添加插件」按钮的菜单项。
 pub(super) fn install_plugin_menu_entries() -> Vec<MenuEntry> {
     use MenuCommand::{
-        InstallPluginGit, NewPlugin, OpenPluginsFolder, PickDevelopmentPluginFolder,
+        InstallPluginGit, NewCodePlugin, NewPlugin, OpenPluginsFolder, PickDevelopmentPluginFolder,
         PickPluginArchive, PickPluginFolder,
     };
     use MenuEntry::{Item, Separator};
@@ -86,6 +86,7 @@ pub(super) fn install_plugin_menu_entries() -> Vec<MenuEntry> {
         Separator,
         Item(PickDevelopmentPluginFolder, true),
         Item(NewPlugin, true),
+        Item(NewCodePlugin, true),
         Separator,
         Item(OpenPluginsFolder, true),
     ]

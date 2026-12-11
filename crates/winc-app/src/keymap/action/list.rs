@@ -32,6 +32,7 @@ pub const ACTIONS: &[Action] = {
         KeyboardShortcuts,
         RecordKeys,
         NewPlugin,
+        NewCodePlugin,
         EditSnippets,
         EditProjectSnippets,
         Format,

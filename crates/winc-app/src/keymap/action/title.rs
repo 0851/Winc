@@ -33,6 +33,7 @@ impl Action {
             KeyboardShortcuts => t!("cmd-keyboard-shortcuts"),
             RecordKeys => t!("cmd-record-keys"),
             NewPlugin => t!("cmd-new-plugin"),
+            NewCodePlugin => t!("cmd-new-code-plugin"),
             EditSnippets => t!("cmd-edit-snippets"),
             EditProjectSnippets => t!("cmd-edit-project-snippets"),
             NewFile => t!("cmd-new-file"),

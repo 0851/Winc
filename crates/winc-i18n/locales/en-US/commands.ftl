@@ -395,8 +395,8 @@ cmd-cli-usage =
       winc ssh://host/folder [ssh://host/file:line[:col]]
                             Open a folder on a remote host and files in it (needs the Remote module)
       winc -                Read standard input (e.g. cargo build 2>&1 | winc -)
-      winc plugin new plugin-id [-o folder]
-                            Create a plugin folder with a sample command, toolbar button and translations (named after the ID by default)
+      winc plugin new [--code] plugin-id [-o folder]
+                            Create a plugin folder with a sample command, toolbar button and translations (named after the ID by default). With --code, create a code plugin instead: a page drawn by a Python script, with a tab bar button, an option and a keyboard action
       winc plugin check [folder]
                             Check a plugin folder (the current folder by default) and list its problems
       winc plugin pack [folder] [-o file.zip]
@@ -518,6 +518,7 @@ cmd-clear-recent = Clear Recent
 
 cmd-insert-snippet = Insert Snippet…
 cmd-new-plugin = Plugins: New Plugin…
+cmd-new-code-plugin = Plugins: New Code Plugin…
 cmd-edit-snippets = Edit Snippets
 cmd-edit-project-snippets = Edit Project Snippets
 completion-kind-snippet = Snippet

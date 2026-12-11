@@ -116,7 +116,8 @@ impl App {
             }
             RecordKeys if self.settings.open => self.toggle_recording(),
             RecordKeys => return false,
-            NewPlugin => self.open_new_plugin_dialog(),
+            NewPlugin => self.open_new_plugin_dialog(false),
+            NewCodePlugin => self.open_new_plugin_dialog(true),
             EditSnippets => self.edit_snippet_file(SnippetPlace::User),
             EditProjectSnippets => self.edit_snippet_file(SnippetPlace::Project),
 

@@ -81,6 +81,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::InstallPluginGit => t!("settings-plugin-install-git"),
         MenuCommand::PickDevelopmentPluginFolder => t!("settings-plugin-install-development"),
         MenuCommand::NewPlugin => t!("settings-plugin-new"),
+        MenuCommand::NewCodePlugin => t!("settings-plugin-new-code"),
         MenuCommand::OpenPluginsFolder => t!("settings-plugins-open-folder"),
         MenuCommand::InstallCommunityPlugin => t!("settings-plugin-community-install"),
         MenuCommand::OpenCommunityPluginUrl => t!("settings-plugin-community-open-url"),

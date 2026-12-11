@@ -31,6 +31,7 @@ impl Action {
             KeyboardShortcuts => "Keyboard Shortcuts",
             RecordKeys => "Record Keys",
             NewPlugin => "Plugins: New Plugin…",
+            NewCodePlugin => "Plugins: New Code Plugin…",
             EditSnippets => "Edit Snippets",
             EditProjectSnippets => "Edit Project Snippets",
             NewFile => "New File",

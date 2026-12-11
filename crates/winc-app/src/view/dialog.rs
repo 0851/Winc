@@ -138,7 +138,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         | FormKind::AddRepository => {
             return draw_question(app, frame, layout);
         }
-        FormKind::Clone(_) | FormKind::PluginGit(_) | FormKind::NewPlugin => {
+        FormKind::Clone(_) | FormKind::PluginGit(_) | FormKind::NewPlugin { .. } => {
             return draw_clone(app, frame, layout);
         }
         FormKind::Rebase(ref form) if form.message_only() => {
@@ -825,8 +825,12 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             t!("settings-plugin-git-url-placeholder"),
             t!("git-clone-url"),
         ),
-        FormKind::NewPlugin => (
-            t!("settings-plugin-new-title"),
+        FormKind::NewPlugin { code } => (
+            if *code {
+                t!("settings-plugin-new-code-title")
+            } else {
+                t!("settings-plugin-new-title")
+            },
             t!("settings-plugin-new-id-placeholder"),
             t!("settings-plugin-new-id"),
         ),
@@ -837,7 +841,7 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         ),
     };
     let plugin_git = matches!(dialog.kind, FormKind::PluginGit(_));
-    let new_plugin = matches!(dialog.kind, FormKind::NewPlugin);
+    let new_plugin = matches!(dialog.kind, FormKind::NewPlugin { .. });
     let card = layout.card;
     frame.rounded(card, RADIUS_CARD, p.editor_bg);
     let header = layout.header;
