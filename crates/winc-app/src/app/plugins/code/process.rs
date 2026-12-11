@@ -100,6 +100,13 @@ impl App {
         let proxy = self.link.proxy.clone().ok_or_else(unavailable)?;
         let shell = self.format.formatter.shell().clone();
         let now = Instant::now();
+        // 已请求退出而尚未结束的进程在下面被终止，它那一次运行在输出记录中以停止结束。
+        let exiting = (self.plugins.as_ref())
+            .and_then(|p| p.code.running.get(plugin))
+            .is_some_and(|process| matches!(process.phase, Phase::Exiting(_)));
+        if exiting {
+            self.code_log(plugin, &stamped(t!("plugin-log-stopped")));
+        }
         let plugins: &mut Plugins = self.plugins.as_mut().ok_or_else(unavailable)?;
         let process =
             (plugins.code.running.entry(plugin.to_owned())).or_insert_with(|| Process::new(now));
@@ -123,8 +130,12 @@ impl App {
         process.ignored = 0;
         process.run = run;
         process.command.clone_from(&command);
+        let mut retitled = Vec::new();
         for page in plugins.pages.of_plugin_mut(plugin) {
             page.state = PageState::Starting;
+            if !retitled.contains(&page.page) {
+                retitled.push(page.page.clone());
+            }
             let body = messages::notification("winc/pageOpened", params([("page", &page.page)]));
             process.queue.push(body);
         }
@@ -146,6 +157,10 @@ impl App {
         });
         let started = t!("plugin-log-code-started", command = command);
         self.start_plugin_log(plugin, run, &started);
+        // 上一个进程用 `winc/setTitle` 改过的标题不再适用，新进程启动时恢复清单中的标题。
+        for page in retitled {
+            self.code_set_title(plugin, &page, "");
+        }
         self.request_redraw();
         Ok(true)
     }
@@ -189,7 +204,7 @@ impl App {
     }
 
     /// 在插件 `plugin` 的输出记录中写入最近一次启动的各行 `text`。从未启动过时不做什么。
-    fn code_log(&mut self, plugin: &str, text: &str) {
+    pub(super) fn code_log(&mut self, plugin: &str, text: &str) {
         let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
         let Some((run, command)) = process
             .filter(|process| process.run != 0)
