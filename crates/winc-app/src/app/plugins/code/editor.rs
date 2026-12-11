@@ -111,7 +111,7 @@ fn offset(text: &impl Lines, at: Position) -> Option<usize> {
 impl App {
     /// 应答插件 `plugin` 的请求 `id`（方法 `method`）：执行 `request`，失败时把原因写入
     /// 输出记录，参数有误的请求同时计入无效消息。在工作线程上执行的请求交给
-    /// [`App::code_host`]，稍后应答。
+    /// [`App::code_host`]，请用户选择或输入的交给 [`App::code_ask`]，都稍后应答。
     pub(super) fn code_request(
         &mut self,
         plugin: &str,
@@ -130,6 +130,7 @@ impl App {
             },
             Ok(Request::ApplyEdit(edit)) => self.code_apply_edit(plugin, &edit),
             Ok(Request::Host(request)) => return self.code_host(plugin, id, method, request),
+            Ok(Request::Ask(ask)) => return self.code_ask(plugin, id, method, ask),
         };
         let body = match result {
             Ok(result) => messages::response(id, result),

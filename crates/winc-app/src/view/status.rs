@@ -522,6 +522,9 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
     draw_notices_button(app, frame, bar, &mut right, &mut status_hits);
     let plugin_hits = crate::view::plugin_buttons::draw_status_buttons(app, frame, bar, &mut right);
+    // 代码插件的文字项默认紧挨着插件按钮，左对齐的排在右侧一组的开头（见下方）。
+    let texts = crate::view::plugin_buttons::draw_status_texts(app, frame, bar, &mut right, false);
+    status_hits.extend(texts);
 
     // 只读开关位于远程按钮左侧；文档因自身的状态而只读时不显示。
     // 只看 Markdown 预览时没有文本，同一个开关锁定预览里的编辑。
@@ -788,6 +791,8 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             right = chip.x - 10.0;
         }
     }
+    let texts = crate::view::plugin_buttons::draw_status_texts(app, frame, bar, &mut right, true);
+    status_hits.extend(texts);
 
     let left = Rect::new(bar.x, bar.y, (right - 16.0 - bar.x).max(0.0), bar.h);
     let mut x = bar.x + 14.0;

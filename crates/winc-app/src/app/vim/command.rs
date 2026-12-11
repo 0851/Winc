@@ -789,6 +789,7 @@ impl App {
         self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.remote = None;
+        self.overlays.picker.plugin = None;
         self.overlays.picker.vim_list = Some(VimList {
             kind: listing,
             rows,

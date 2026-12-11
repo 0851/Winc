@@ -356,6 +356,7 @@ impl App {
         self.overlays.picker.snippets = false;
         self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
+        self.overlays.picker.plugin = None;
         self.overlays.picker.recent_files = false;
         self.overlays.picker.folders = true;
         self.overlays.picker.open = true;

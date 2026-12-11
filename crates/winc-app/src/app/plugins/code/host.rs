@@ -424,7 +424,7 @@ impl App {
     }
 
     /// 应答插件 `plugin` 的请求 `id`：成功时发出结果，失败时把原因写入输出记录并发出错误。
-    fn code_answer(
+    pub(super) fn code_answer(
         &mut self,
         plugin: &str,
         id: Json,

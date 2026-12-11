@@ -973,6 +973,7 @@ impl App {
         self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
+        self.overlays.picker.plugin = None;
         self.overlays.picker.remote = None;
         if anchor != GitAnchor::Compare {
             self.overlays.picker.compare_file = None;

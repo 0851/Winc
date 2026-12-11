@@ -3,14 +3,17 @@
 //! 每个窗口对每个插件至多运行一个进程。进程在第一次使用页面或主进程动作时才启动，没有使用
 //! 过代码插件的窗口不创建线程，也不占用额外的内存。
 
+mod asks;
 mod colors;
 mod documents;
 mod editor;
+mod events;
 mod host;
 mod messages;
 mod place;
 mod process;
 mod spec;
+mod status;
 mod targets;
 mod workspace;
 
@@ -23,6 +26,7 @@ use winc_lsp::Peer;
 use super::pages::{PageEvent, PageNode, PageState};
 use super::*;
 
+pub(crate) use asks::PluginPick;
 pub(crate) use process::CodeStarted;
 pub(in crate::app) use spec::{Blocked, CodeLaunch, CodePage, CodePlugin, CodeTarget, resolve};
 pub(in crate::app) use targets::{CodeProcessAction, CodeSource};
@@ -120,6 +124,12 @@ struct Process {
     tokens: u64,
     /// 工作线程执行完的请求，由 [`App::code_wake`] 取走后应答。
     replies: host::Replies,
+    /// 进程在状态栏上显示的文字项。
+    status: Vec<status::StatusEntry>,
+    /// 正在等待用户选择或输入的请求。
+    asking: Option<asks::Asking>,
+    /// 最近告知进程的当前文本文档，尚未告知过时为 `None`。
+    active: Option<events::Active>,
     /// 测试用：没有连接时发给进程的消息。
     #[cfg(test)]
     sent: Vec<String>,
@@ -158,16 +168,23 @@ impl Process {
             jobs: Vec::new(),
             tokens: 0,
             replies: host::Replies::default(),
+            status: Vec::new(),
+            asking: None,
+            active: None,
             #[cfg(test)]
             sent: Vec::new(),
         }
     }
 
-    /// 终止进程，丢弃排队的消息，结束它在工作线程上运行的程序。
+    /// 终止进程，丢弃排队的消息，结束它在工作线程上运行的程序，移去它的状态栏文字项。等待用户
+    /// 的请求不再应答，面板或对话框由 [`App::code_tick`] 关闭。
     fn stop(&mut self) {
         self.jobs.drain(..).for_each(|job| job.cancel());
         self.peer = None;
         self.queue.clear();
+        self.status.clear();
+        self.asking = None;
+        self.active = None;
         self.interaction = None;
         self.edit_grant = None;
         self.backlog.clear();
@@ -237,6 +254,10 @@ pub(crate) struct CodeProcesses {
     workspace: Option<PathBuf>,
     /// 最近告知进程的工作区所在远端主机及其连接状况。
     connection: Option<(winc_backend::Target, workspace::Link)>,
+    /// 已经用过的状态栏文字项序号。
+    status_serial: u64,
+    /// 最近一次检查时各进程的状态栏文字项总数，变化时重绘状态栏。
+    status_count: usize,
 }
 
 impl App {

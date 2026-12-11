@@ -55,6 +55,7 @@ impl App {
         self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
+        self.overlays.picker.plugin = None;
         self.overlays.picker.remote = None;
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);

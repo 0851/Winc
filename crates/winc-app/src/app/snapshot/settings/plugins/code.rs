@@ -411,6 +411,7 @@ fn reading_the_whole_text_too_soon_waits_and_keeps_the_order() {
     let ids = |app: &mut App| -> Vec<(Json, bool)> {
         (app.code_fake_sent("acme.a").iter())
             .map(|body| Json::parse(body).unwrap())
+            .filter(|message| message.get("id").is_some())
             .map(|reply| {
                 let has_text = (reply.get("result").and_then(|r| r.get("text"))).is_some();
                 (reply.get("id").cloned().unwrap(), has_text)
@@ -458,9 +459,11 @@ fn a_following_plugin_gets_document_changes_and_colors_the_lines() {
     app.code_tick(Instant::now());
     let sent = |app: &mut App| -> Vec<Json> {
         let bodies = app.code_fake_sent("acme.a");
+        let active = Some(&text("winc/activeEditorChanged"));
         bodies
             .iter()
             .map(|body| Json::parse(body).unwrap())
+            .filter(|message| message.get("method") != active)
             .collect()
     };
     let opened = sent(&mut app);
@@ -781,6 +784,7 @@ fn a_document_switching_language_is_opened_again_with_the_new_one() {
     app.code_tick(Instant::now());
     let sent: Vec<Json> = (app.code_fake_sent("acme.a").iter())
         .map(|body| Json::parse(body).unwrap())
+        .filter(|message| message.get("method") != Some(&text("winc/activeEditorChanged")))
         .collect();
     let field = |message: &Json, key: &str| {
         let params = message.get("params").and_then(|params| params.get(key));

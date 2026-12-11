@@ -385,6 +385,7 @@ impl App {
             Inbound::SetInput { page, id, value } => {
                 self.code_set_input(plugin, &page, &id, &value)
             }
+            Inbound::SetStatus(update) => self.code_set_status(plugin, update),
             Inbound::SetColors {
                 document,
                 revision,
@@ -687,12 +688,15 @@ impl App {
         self.code_failed(plugin, &message);
     }
 
-    /// 发出页面输入框尚未发出的改动，回收没有页面且久未往来的进程，返回下一次需要处理的时刻。
-    /// 没有进程时不做什么。
+    /// 发出页面输入框尚未发出的改动和当前文档的变化，回收没有页面、跟踪的文档和状态栏文字项
+    /// 且久未往来的进程，返回下一次需要处理的时刻。没有进程时不做什么。
     pub(in crate::app) fn code_tick(&mut self, now: Instant) -> Option<Instant> {
+        self.code_asks_tick();
         self.flush_page_inputs();
         self.code_documents_tick(now);
         self.code_watch_host();
+        self.code_active_tick(now);
+        self.code_status_tick();
         let plugins: &mut Plugins = self.plugins.as_mut()?;
         if plugins.code.running.is_empty() {
             return None;
@@ -709,7 +713,11 @@ impl App {
                 }
             }
             match process.phase {
-                Phase::Running if !plugins.pages.any_of(id) && process.followed.is_empty() => {
+                Phase::Running
+                    if !plugins.pages.any_of(id)
+                        && process.followed.is_empty()
+                        && process.status.is_empty() =>
+                {
                     let idle = process.activity + IDLE_EXIT;
                     if now < idle {
                         due(idle);

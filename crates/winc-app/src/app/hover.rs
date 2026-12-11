@@ -187,6 +187,7 @@ impl Hover {
                         | StatusItem::Notices
                         | StatusItem::Lsp
                         | StatusItem::Settings
+                        | StatusItem::Plugin(_)
                 )
                 | Hover::StatusMessage
                 | Hover::Start(StartAction::Recent(_) | StartAction::RecentFile(_))

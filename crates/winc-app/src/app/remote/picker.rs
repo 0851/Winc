@@ -412,6 +412,7 @@ impl App {
         self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
+        self.overlays.picker.plugin = None;
         // 面板开着换阶段（从目录回到主机）：按换页过渡。
         if self.overlays.picker.open && self.overlays.picker.remote.is_some() {
             self.turn_card(Card::Picker);

@@ -20,6 +20,7 @@ impl App {
         picker.location_rows = None;
         picker.folders = false;
         picker.vim_list = None;
+        picker.plugin = None;
         picker.remote = None;
         picker.languages = false;
         picker.wsl_distros = false;

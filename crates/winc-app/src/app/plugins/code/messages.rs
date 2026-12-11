@@ -3,8 +3,10 @@
 use winc_config::Json;
 use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 
+use super::asks::{self, Ask};
 use super::host::{self, HostRequest};
 use super::place::{FileRef, read_file_ref};
+use super::status::{self, StatusUpdate};
 use crate::app::lsp::{LineToken, token_kind};
 use crate::app::plugins::pages::{LinkTarget, MAX_FIELD_TEXT, PageNode, URL_KEY};
 use winc_i18n::t;
@@ -74,6 +76,7 @@ const NOTIFICATIONS: &[(&str, Handler)] = &[
     ("winc/openFile", open_file),
     ("winc/setInput", set_input),
     ("winc/setColors", set_colors),
+    ("winc/setStatus", status::set_status),
 ];
 
 /// 读取一条插件发来的请求的参数的函数。
@@ -86,6 +89,8 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/run", host::run),
     ("winc/readFile", host::read_file),
     ("winc/writeFile", host::write_file),
+    ("winc/showPick", asks::show_pick),
+    ("winc/showInput", asks::show_input),
 ];
 
 /// 返回 `winc/initialize` 中的 `capabilities`：接受的节点类型、通知和请求。
@@ -238,6 +243,8 @@ pub(super) enum Inbound {
         /// 种类无法识别而被略去的段数。
         dropped: usize,
     },
+    /// 设置或移去状态栏上的一个文字项。
+    SetStatus(StatusUpdate),
     /// 方法不在 [`REQUESTS`] 中的请求。
     Request {
         /// 请求的标识。
@@ -388,7 +395,7 @@ fn text_len(node: &PageNode) -> usize {
 
 /// 把 `text` 中的控制字符换成空格，截取前 `max` 个字符。`multiline` 为真时保留换行，`\r\n`
 /// 和单独的 `\r` 都换成 `\n`。
-fn plain(text: &str, max: usize, multiline: bool) -> String {
+pub(super) fn plain(text: &str, max: usize, multiline: bool) -> String {
     let mut chars = text.chars().peekable();
     let mut kept = String::new();
     for _ in 0..max {
@@ -410,7 +417,7 @@ fn plain(text: &str, max: usize, multiline: bool) -> String {
 
 /// 按钮和链接的标识是否有效：非空，不超过 [`MAX_BUTTON_ID`] 个字符，且不以网址链接的焦点键
 /// 前缀开头。
-fn valid_id(id: &str) -> bool {
+pub(super) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.chars().nth(MAX_BUTTON_ID).is_none() && !id.starts_with(URL_KEY)
 }
 
@@ -682,6 +689,8 @@ pub(super) enum Request {
     ApplyEdit(EditRequest),
     /// 在工作线程上执行的请求。
     Host(HostRequest),
+    /// 请用户选择或输入。
+    Ask(Ask),
 }
 
 /// `winc/applyEdit` 的参数。

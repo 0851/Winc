@@ -3,7 +3,9 @@
 use winc_config::plugin::ButtonLocation;
 
 use super::*;
+use crate::app::StatusItem;
 use crate::app::plugins::{ICON_EDGE, MORE_BUTTON, VisibleButton};
+use crate::theme::BUTTON;
 
 pub(super) fn draw_placed_buttons(
     app: &App,
@@ -66,6 +68,44 @@ pub(super) fn draw_status_buttons(
         draw(app, frame, location, button, rect, bar);
         *right -= button.width + TAB_GAP;
         hits.push((rect, button.index));
+    }
+    hits
+}
+
+/// 在 `right` 左边依次绘制代码插件的状态栏文字项，样式与只有文字的插件按钮相同，返回各项的
+/// 范围。`left` 为真时绘制排在右侧一组开头的项，否则绘制排在插件按钮旁边的项。
+pub(super) fn draw_status_texts(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    right: &mut f32,
+    left: bool,
+) -> Vec<(Rect, StatusItem)> {
+    let p = &app.palette;
+    let size = app.fonts.ui_small;
+    let mut hits = Vec::new();
+    for (serial, text) in app.code_status_items(left).into_iter().rev() {
+        let width = (frame.measure(Font::ui(size), text) + TAB_GAP * 2.0).max(BUTTON);
+        if *right - width < bar.x {
+            break;
+        }
+        let rect = Rect::new(*right - width, bar.y + 4.0, width, bar.h - 8.0);
+        let item = StatusItem::Plugin(serial);
+        let hovered = app.pointer.hover == Hover::Status(item);
+        draw_button(frame, p, rect, bar, hovered, false);
+        let color = if hovered { p.text } else { p.text_muted };
+        let clip = rect.intersect(bar);
+        label(
+            frame,
+            app,
+            size,
+            (rect.x + TAB_GAP, rect),
+            text,
+            color,
+            clip,
+        );
+        *right -= width + TAB_GAP;
+        hits.push((rect, item));
     }
     hits
 }

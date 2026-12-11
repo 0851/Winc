@@ -104,6 +104,7 @@ impl App {
         picker.folders = false;
         picker.recent_files = false;
         picker.vim_list = None;
+        picker.plugin = None;
         picker.remote = None;
         picker.languages = true;
         picker.wsl_distros = false;
