@@ -320,6 +320,11 @@ impl App {
                 let params = with_tab(&[("page", page), ("id", &id)]);
                 self.code_send(plugin, "winc/click", params);
             }
+            PageEvent::ClickUrl(url) => {
+                self.code_interacted(plugin);
+                let params = with_tab(&[("page", page), ("url", &url)]);
+                self.code_send(plugin, "winc/click", params);
+            }
             PageEvent::Input { id, value } => {
                 let params = with_tab(&[("page", page), ("id", &id), ("value", &value)]);
                 self.code_send(plugin, "winc/input", params);

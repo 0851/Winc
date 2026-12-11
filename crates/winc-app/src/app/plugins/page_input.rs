@@ -26,6 +26,9 @@ pub(crate) enum HitKind {
     Field,
     /// 标签组中第几个子节点的标题。
     Tab(u16),
+    /// Markdown 中折叠块的标题，`id` 是折叠块的开合标识（十六进制），点击时展开或收起，显示
+    /// 手形光标。
+    Details,
 }
 
 /// 页面上一个按钮、链接、输入框或标题在本帧的命中信息。
@@ -35,12 +38,26 @@ pub(crate) struct PageHit {
     pub doc: DocumentId,
     /// 点击时发回插件的标识、输入框的标识或标签组的焦点键，点击网址链接时为空串。
     pub id: Arc<str>,
-    /// 点击时打开的网址，只有网址链接有。
+    /// 点击时的地址：网页和邮件地址打开，Markdown 中其余的地址发回插件。只有网址链接和
+    /// Markdown 链接有。
     pub url: Option<Arc<str>>,
     /// 命中范围的种类。
     pub kind: HitKind,
     /// 悬停时的提示。
     pub tip: Option<Arc<str>>,
+}
+
+/// 页面上一张比正文列宽、可以横向滚动的表格在本帧的位置。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PageTable {
+    /// 所在页面的文档标识。
+    pub doc: DocumentId,
+    /// 表格的显示范围（窗口坐标，裁剪到页面区域）。
+    pub rect: Rect,
+    /// 滚动位置在 [`super::pages::PageView::hscroll`] 中的键。
+    pub key: (u64, u16),
+    /// 最大的横向滚动距离（逻辑像素）。
+    pub max: f32,
 }
 
 /// 文档 `doc` 是否为插件页面标签。
@@ -68,7 +85,29 @@ impl App {
         let Hover::PluginPage(at) = self.pointer.hover else {
             return false;
         };
-        (self.hits.plugin_page.get(at)).is_some_and(|(_, hit)| hit.kind == HitKind::Link)
+        (self.hits.plugin_page.get(at))
+            .is_some_and(|(_, hit)| matches!(hit.kind, HitKind::Link | HitKind::Details))
+    }
+
+    /// 按横向滚动量 `dx`（逻辑像素，向右滚动为负）滚动页面 `doc` 中位于 (`x`, `y`) 的比正文列
+    /// 宽的表格，返回该处是否有这样的表格。
+    pub(in crate::app) fn scroll_page_table(
+        &mut self,
+        doc: DocumentId,
+        (x, y): (f32, f32),
+        dx: f32,
+    ) -> bool {
+        let found = (self.hits.page_tables.iter())
+            .find(|bar| bar.doc == doc && bar.rect.contains(x, y))
+            .copied();
+        let Some(bar) = found else {
+            return false;
+        };
+        if let Some(page) = self.plugin_page_mut(doc) {
+            let at = page.view.hscroll.entry(bar.key).or_insert(0.0);
+            *at = (*at - dx).clamp(0.0, bar.max);
+        }
+        true
     }
 
     /// 指针停在插件页面上带提示的按钮上时返回按钮的范围和提示。
@@ -105,7 +144,8 @@ impl App {
         };
         let (doc, kind, id) = (hit.doc, hit.kind, hit.id.to_string());
         let action = match &hit.url {
-            Some(url) => PageAction::Open(url.to_string()),
+            Some(url) if crate::system::openable_url(url) => PageAction::Open(url.to_string()),
+            Some(url) => PageAction::ClickUrl(url.to_string()),
             None => PageAction::Click(id.clone()),
         };
         if !self.page_visible(doc) {
@@ -125,20 +165,33 @@ impl App {
                 return;
             }
             HitKind::Inert => return,
-            HitKind::Button | HitKind::Link | HitKind::Tab(_) => {}
+            HitKind::Button | HitKind::Link | HitKind::Tab(_) | HitKind::Details => {}
         }
         self.leave_page_field(doc);
         self.set_focus(self.page_home_focus(doc));
         match kind {
             HitKind::Tab(at) => self.click_page_tab(doc, &id, at),
+            HitKind::Details => self.toggle_page_details(doc, &id),
             _ => self.run_page_action(doc, action),
         }
+    }
+
+    /// 翻转页面 `doc` 中开合标识为 `id`（十六进制）的折叠块。
+    fn toggle_page_details(&mut self, doc: DocumentId, id: &str) {
+        let Ok(id) = u64::from_str_radix(id, 16) else {
+            return;
+        };
+        if let Some(page) = self.plugin_page_mut(doc) {
+            page.view.toggle(id);
+        }
+        self.request_redraw();
     }
 
     /// 执行页面 `doc` 上节点的动作 `action`，输入框和标签组的动作另行处理。
     fn run_page_action(&mut self, doc: DocumentId, action: PageAction) {
         match action {
             PageAction::Click(id) => self.send_page_click(doc, id),
+            PageAction::ClickUrl(url) => self.send_page_event(doc, PageEvent::ClickUrl(url)),
             PageAction::Open(url) => {
                 if let Err(e) = crate::system::open_url(&url) {
                     self.notify(
@@ -153,12 +206,17 @@ impl App {
 
     /// 把页面 `doc` 上按钮 `id` 的点击交给页面所属的插件，输入框尚未发出的改动先发出。
     fn send_page_click(&mut self, doc: DocumentId, id: String) {
+        self.send_page_event(doc, PageEvent::Click(id));
+    }
+
+    /// 把页面 `doc` 上的点击事件 `event` 交给页面所属的插件，输入框尚未发出的改动先发出。
+    fn send_page_event(&mut self, doc: DocumentId, event: PageEvent) {
         self.flush_page_inputs();
         let Some(page) = self.plugin_page(doc) else {
             return;
         };
         let (plugin, page) = (page.plugin.clone(), page.page.clone());
-        self.page_tab_event(&plugin, &page, Some(doc), PageEvent::Click(id));
+        self.page_tab_event(&plugin, &page, Some(doc), event);
     }
 
     /// 处理当前标签是插件页面时的按键 `key`，返回是否已处理。

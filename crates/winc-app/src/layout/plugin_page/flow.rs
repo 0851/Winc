@@ -91,6 +91,12 @@ fn key_walk(
         NodeKind::Input {
             multiline: true, ..
         } => false,
+        NodeKind::Typeset(typeset) => {
+            if typeset.toggles {
+                view.toggle_sig.hash(hasher);
+            }
+            true
+        }
         NodeKind::Tabs {
             accordion,
             selected,
@@ -126,6 +132,8 @@ pub(super) struct Flow<'a> {
     pub(super) m: &'a mut dyn PageMeasure,
     /// 页面的显示状态。
     pub(super) view: &'a PageView,
+    /// 排版引擎的排版缓存。
+    pub(super) memo: &'a mut Memo,
     /// 正文字号。
     pub(super) size: f32,
     /// 正文列的宽度。
@@ -391,6 +399,9 @@ impl Flow<'_> {
                 (kind, h, width)
             }
             NodeKind::Separator => (RowKind::Separator, 1.0, width),
+            NodeKind::Typeset(typeset) => {
+                return self.typeset(node.hash, typeset, (x, y, width), rows);
+            }
             NodeKind::Box { row, gap, children } => {
                 let gap = gap.map(f32::from);
                 return match row {

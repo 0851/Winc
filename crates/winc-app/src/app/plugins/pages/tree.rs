@@ -7,6 +7,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::typeset::{MAX_PAGE_CELLS, Typeset};
 use super::{LinkTarget, URL_KEY};
 
 /// 一个页面最多的节点数，嵌套的节点也计入。
@@ -189,6 +190,8 @@ pub(crate) enum NodeKind {
     },
     /// 分隔线。
     Separator,
+    /// Markdown、公式或表格，由排版引擎排版。
+    Typeset(Typeset),
     /// 把子节点排成一列或一行的容器。
     Box {
         /// 是否横排。横排时放不下的子节点换到下一行。
@@ -303,7 +306,16 @@ impl NodeKind {
             // 取值另有上限，输入框数也有上限，只计入提示。
             NodeKind::Input { placeholder, .. } => count(placeholder),
             NodeKind::Tabs { titles, .. } => titles.iter().map(count).sum(),
+            NodeKind::Typeset(typeset) => typeset.chars,
             NodeKind::Separator | NodeKind::Box { .. } => 0,
+        }
+    }
+
+    /// 节点中表格的单元格数，计入页面的单元格总量。
+    pub(crate) fn cell_count(&self) -> usize {
+        match self {
+            NodeKind::Typeset(typeset) => typeset.cells,
+            _ => 0,
         }
     }
 }
@@ -503,6 +515,7 @@ fn within_limits(roots: &[PageNode]) -> bool {
     struct Tally<'a> {
         nodes: usize,
         text: usize,
+        cells: usize,
         controls: usize,
         inputs: HashSet<&'a str>,
     }
@@ -510,6 +523,7 @@ fn within_limits(roots: &[PageNode]) -> bool {
         for node in nodes {
             tally.nodes += 1;
             tally.text += node.kind.text_len();
+            tally.cells += node.kind.cell_count();
             tally.controls += usize::from(node.kind.is_control());
             if let NodeKind::Input { id, .. } = &node.kind
                 && !tally.inputs.insert(id)
@@ -527,6 +541,7 @@ fn within_limits(roots: &[PageNode]) -> bool {
     walk(roots, 0, &mut tally)
         && tally.nodes <= MAX_NODES
         && tally.text <= MAX_PAGE_TEXT
+        && tally.cells <= MAX_PAGE_CELLS
         && tally.controls <= MAX_CONTROLS
         && tally.inputs.len() <= MAX_INPUTS
 }

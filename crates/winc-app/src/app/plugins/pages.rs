@@ -9,11 +9,16 @@ use super::*;
 
 mod shown;
 mod tree;
+mod typeset;
 
 pub(crate) use shown::PageView;
 pub(crate) use tree::{
     MAX_CONTROLS, MAX_DEPTH, MAX_INPUTS, MAX_NODES, MAX_PAGE_TEXT, NodeKind, PageNode, PageTree,
     RichText, Span, SpanColor, SpanStyle, Tone, UpdateError, tabs_key,
+};
+pub(crate) use typeset::{
+    Cell, MAX_CELL_TEXT, MAX_MARKDOWN, MAX_MATH, MAX_PAGE_CELLS, MAX_TABLE_CELLS,
+    MAX_TABLE_COLUMNS, TableSpec, Typeset,
 };
 
 /// 网址链接的焦点键前缀。按钮和标识链接的焦点键就是插件给出的标识，标识不会以这个字符开头。
@@ -37,6 +42,8 @@ pub(crate) enum PageAction {
     Click(String),
     /// 打开网址。
     Open(String),
+    /// 把 Markdown 链接的地址发回插件，没有节点标识。
+    ClickUrl(String),
     /// 输入框获得键盘输入。
     Field,
     /// 标签组：折叠面板打开或收起当前的子节点，标签组不做什么。
@@ -220,6 +227,8 @@ pub(crate) enum PageEvent {
     },
     /// 点击了标识为该值的按钮。
     Click(String),
+    /// 点击了 Markdown 中地址为该值的链接，该地址不是网页或邮件地址。
+    ClickUrl(String),
     /// 用户改动了输入框 `id` 的文字，`value` 为改动后的文字。
     Input {
         /// 输入框标识。

@@ -16,11 +16,12 @@ use crate::app::preview::markdown::{ImageSlot, TableBar, TocTarget};
 use crate::app::{App, Focus, ScrollArea};
 use crate::icons;
 use crate::theme::{PROSE_FONT, Palette};
+use crate::view::preview::typeset_items::draw_check;
 
 mod code_buttons;
 mod layout;
 mod resize;
-mod table;
+pub(in crate::view) mod table;
 mod toolbar;
 mod viewer;
 mod vim_caret;
@@ -1459,20 +1460,4 @@ fn draw_live_caret(
     let at = x + frame.measure(font, &preedit[..at]);
     bar(frame, at);
     Rect::new(at, y, 2.0, h)
-}
-
-/// 任务列表的勾选框（逻辑像素）：选中时填强调色并画对勾，未选中时只画一个细边框。
-fn draw_check(frame: &mut Frame<'_>, p: &Palette, r: Rect, checked: bool, clip: Rect) {
-    if checked {
-        frame.rect_clipped(r, 3.0, p.accent, clip);
-        let (x, y, w, h) = (r.x, r.y, r.w, r.h);
-        let mark = [
-            Stroke::Line(x + w * 0.26, y + h * 0.52, x + w * 0.43, y + h * 0.69),
-            Stroke::Line(x + w * 0.43, y + h * 0.69, x + w * 0.75, y + h * 0.33),
-        ];
-        frame.stroke(&mark, 1.5, p.text_on_accent, clip);
-    } else {
-        frame.rect_clipped(r, 3.0, p.text_muted.alpha(0.6), clip);
-        frame.surface_clipped(r.inset(1.0, 1.0), 2.0, p.editor_bg, clip);
-    }
 }

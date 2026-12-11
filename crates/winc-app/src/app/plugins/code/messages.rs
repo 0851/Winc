@@ -14,7 +14,8 @@ use super::place::{FileRef, read_file_ref};
 use super::status::{self, StatusUpdate};
 use crate::app::lsp::{LineToken, token_kind};
 use crate::app::plugins::pages::{
-    MAX_DEPTH, MAX_FIELD_TEXT, MAX_NODES, PageNode, PageTree, URL_KEY,
+    MAX_CELL_TEXT, MAX_DEPTH, MAX_FIELD_TEXT, MAX_MARKDOWN, MAX_NODES, MAX_PAGE_CELLS,
+    MAX_TABLE_CELLS, MAX_TABLE_COLUMNS, PageNode, PageTree, URL_KEY,
 };
 use winc_i18n::t;
 use winc_syntax::Token;
@@ -61,6 +62,9 @@ pub(super) const NODE_TYPES: &[&str] = &[
     "list",
     "progress",
     "input",
+    "markdown",
+    "math",
+    "table",
     "box",
     "tabs",
 ];
@@ -114,6 +118,11 @@ pub(super) fn capabilities() -> Json {
         ("messageOther", number(MAX_OTHER)),
         ("nodes", number(MAX_NODES)),
         ("depth", number(MAX_DEPTH)),
+        ("markdown", number(MAX_MARKDOWN)),
+        ("tableCells", number(MAX_TABLE_CELLS)),
+        ("tableColumns", number(MAX_TABLE_COLUMNS)),
+        ("pageTableCells", number(MAX_PAGE_CELLS)),
+        ("cellText", number(MAX_CELL_TEXT)),
     ]);
     Json::object([
         ("limits", limits),

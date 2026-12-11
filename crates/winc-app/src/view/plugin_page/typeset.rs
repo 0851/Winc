@@ -1,0 +1,262 @@
+//! Markdown、公式和表格的排版与绘制：排版引擎的上下文按页面配色建立，绘制时只画与可视范围
+//! 相交的项。比正文列宽的表格按页面记下的位置横向平移，两侧有渐隐，底边有滚动条。
+
+use std::collections::{HashMap, HashSet};
+
+use winc_typeset::{Colors, Cx, DETAILS, Env, Item, LaidBlock, Memo, Out};
+
+use super::*;
+use crate::app::ScrollArea;
+use crate::app::plugins::page_input::PageTable;
+use crate::app::plugins::pages::URL_KEY;
+use crate::app::preview::markdown::laid::has_toggles;
+use crate::layout::{TypesetJob, TypesetRow, hscrollbar_thumb};
+use crate::view::preview::markdown::table::draw_table_fades;
+use crate::view::preview::typeset_items::{draw_check, draw_typeset_items};
+
+/// 页面配色的标识，换主题时变化：排版引擎把正文、链接、代码和表格的颜色算进了排版结果。
+pub(super) fn theme_key(p: &Palette, surface: Color) -> u64 {
+    winc_typeset::memo_key(|hasher| {
+        use std::hash::Hash;
+        p.dark.hash(hasher);
+        let colors = [
+            surface,
+            p.text,
+            p.text_muted,
+            p.text_dim,
+            p.accent,
+            p.error,
+            p.warning,
+            p.syntax_text,
+            p.syntax_keyword,
+            p.syntax_builtin,
+            p.syntax_string,
+            p.syntax_number,
+            p.syntax_comment,
+            p.syntax_function,
+            p.syntax_decorator,
+            p.syntax_property,
+            p.syntax_interpolation,
+        ];
+        for c in colors {
+            [c.r, c.g, c.b, c.a].map(f32::to_bits).hash(hasher);
+        }
+    })
+}
+
+/// 排出 `job` 中的各块：宽度为 `job.width`，字号为 `job.size`，图片只显示替代文字。`surface`
+/// 是页面的底色，`memo` 是页面的排版缓存。
+pub(super) fn lay(
+    app: &App,
+    frame: &mut Frame<'_>,
+    surface: Color,
+    job: &TypesetJob<'_>,
+    memo: &mut Memo,
+) -> Vec<LaidBlock> {
+    let p = &*app.palette;
+    let images = HashMap::new();
+    let token = |kind| p.token(kind);
+    let mut cx = Cx {
+        frame,
+        base: job.size,
+        prose: PROSE_FONT,
+        token: &token,
+        surface,
+        accent: p.accent,
+        colors: Colors::new(p.text, p.text_muted, p.accent, p.dark),
+        dark: p.dark,
+        images: &images,
+        image_path: &|_| None,
+        wanted: Vec::new(),
+        memo,
+        toggled: job.toggled,
+        text: String::new(),
+        chars: 0,
+        raw: None,
+        cell: None,
+        preedit: false,
+        line_numbers: false,
+        tall: f32::INFINITY,
+        repeat: 0,
+        toggles: HashMap::new(),
+        bleed: (0.0, 0.0),
+        heading_number: None,
+    };
+    let env = Env {
+        color: cx.colors.text,
+        depth: 0,
+    };
+    // 内容相同、有开合状态的块从第二个起带上序号，各自记录开合状态。
+    let mut repeats: HashMap<u64, u32> = HashMap::new();
+    let mut laid = Vec::with_capacity(job.blocks.len());
+    for block in job.blocks {
+        cx.repeat = match has_toggles(block) {
+            true => {
+                let hash = winc_typeset::memo_key(|hasher| std::hash::Hash::hash(block, hasher));
+                *repeats.entry(hash).and_modify(|n| *n += 1).or_insert(0)
+            }
+            false => 0,
+        };
+        let mut out = Out::default();
+        cx.text.clear();
+        cx.chars = 0;
+        cx.toggles.clear();
+        cx.memo.take_touched();
+        let flow = cx.block(block, 0.0, 0.0, job.width, env, &mut out);
+        let mut block = LaidBlock::new(
+            flow.height,
+            out.items,
+            out.anchors,
+            cx.text.as_str().into(),
+            cx.chars,
+            cx.memo.take_touched(),
+        );
+        block.scrolls = out.scrolls;
+        laid.push(block);
+    }
+    laid
+}
+
+/// 绘制上沿在 `y` 处的一行排好的内容 `laid`：各项、链接和折叠块标题的命中范围、勾选框，以及
+/// 横向滚动的表格的渐隐和滚动条。
+pub(super) fn draw(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    paint: &mut RowPaint,
+    row: &PageRow,
+    (laid, y): (&TypesetRow, f32),
+) {
+    let (area, doc, page) = (paint.area, paint.doc, paint.base);
+    let left = paint.left + row.x;
+    // 横排的容器中各行并排，内容裁剪到自己的宽度，两侧留出字形伸出的余量。
+    let clip = Rect::new(left - 2.0, area.y, row.w + 4.0, area.h).intersect(area);
+    let palette = Arc::clone(&app.palette);
+    let p = &*palette;
+    let block = &laid.laid;
+    let mut shown = std::mem::take(&mut paint.shown);
+    block.visible(clip.y - y, clip.bottom() - y, &mut shown);
+    for &k in &shown {
+        let item = &block.items[k as usize];
+        let (off, strip) = match block.scroller_of(k as usize) {
+            Some(s) => {
+                let scroller = &block.scrolls[s];
+                let off = paint.scrolled((laid.key, s as u16), scroller.max());
+                let rect = scroller.rect;
+                (
+                    off,
+                    Some(Rect::new(left + rect.x, y + rect.y, rect.w, rect.h)),
+                )
+            }
+            None => (0.0, None),
+        };
+        let clip = strip.map_or(clip, |strip| clip.intersect(strip));
+        let at = |r: &Rect| Rect::new(left - off + r.x, y + r.y, r.w, r.h);
+        match item {
+            Item::Link { rect, url, .. } => {
+                let rect = at(rect);
+                let visible = rect.intersect(clip);
+                if visible.w <= 0.0 || visible.h <= 0.0 {
+                    continue;
+                }
+                let focused = (paint.focus.as_deref())
+                    .and_then(|focus| focus.strip_prefix(URL_KEY))
+                    .is_some_and(|focus| focus == &**url);
+                if focused {
+                    let ring = rect.inset(-2.0, -2.0);
+                    let accent = p.accent;
+                    super::super::dialog::focus_outline(frame, ring, RADIUS_ROW, accent, clip);
+                }
+                let hit = match url.strip_prefix(DETAILS) {
+                    Some(id) => PageHit {
+                        doc,
+                        id: Arc::from(id),
+                        url: None,
+                        kind: HitKind::Details,
+                        tip: None,
+                    },
+                    None => PageHit {
+                        doc,
+                        id: Arc::from(""),
+                        url: Some(Arc::clone(url)),
+                        kind: HitKind::Link,
+                        tip: None,
+                    },
+                };
+                app.hits.plugin_page.push((visible, hit));
+            }
+            Item::Check { rect, checked, .. } => draw_check(frame, p, at(rect), *checked, clip),
+            _ => draw_typeset_items(frame, [item], (left - off, y), page, clip),
+        }
+    }
+    paint.shown = shown;
+    for (s, scroller) in block.scrolls.iter().enumerate() {
+        draw_scroller(app, frame, paint, (laid.key, s as u16), scroller, (left, y));
+    }
+}
+
+/// 绘制第 `key.1` 个可横向滚动的表格 `scroller` 的渐隐和滚动条，并记下它的命中范围，`(left, y)`
+/// 是所在行的左上角。
+fn draw_scroller(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    paint: &RowPaint,
+    key: (u64, u16),
+    scroller: &winc_typeset::Scroller,
+    (left, y): (f32, f32),
+) {
+    let max = scroller.max();
+    let rect = scroller.rect;
+    let strip = Rect::new(left + rect.x, y + rect.y, rect.w, rect.h);
+    let track = strip.intersect(paint.area);
+    if max <= 0.0 || track.w <= 0.0 || track.h <= 0.0 {
+        return;
+    }
+    let off = paint.scrolled(key, max);
+    let palette = Arc::clone(&app.palette);
+    let p = &*palette;
+    draw_table_fades(
+        app.has_wallpaper(),
+        frame,
+        p,
+        scroller,
+        strip,
+        off,
+        paint.area,
+    );
+    let thumb = hscrollbar_thumb(track, off, scroller.content);
+    // 滚动条状态的所属对象按表格区分，换到另一个表格时立即隐藏上一个表格的滚动条。
+    let owner = key.0.wrapping_add(u64::from(key.1));
+    let look = app.scrollbar_look(ScrollArea::MarkdownTable, owner, off, thumb.map(|_| track));
+    if let Some(thumb) = thumb {
+        frame.within(paint.area, |frame| {
+            crate::view::draw_thumb(frame, p, thumb, look)
+        });
+    }
+    app.hits.page_tables.push(PageTable {
+        doc: paint.doc,
+        rect: track,
+        key,
+        max,
+    });
+}
+
+/// 去掉页面 `doc` 中已不在布局里的表格的横向滚动位置。
+pub(super) fn prune(app: &mut App, doc: DocumentId, layout: &PageLayout) {
+    let Some(page) = app.plugin_page_mut(doc) else {
+        return;
+    };
+    if page.view.hscroll.is_empty() {
+        return;
+    }
+    let mut alive: HashSet<u64> = HashSet::new();
+    for block in &layout.blocks {
+        for row in &block.laid.rows {
+            if let RowKind::Typeset(typeset) = &row.kind
+                && !typeset.laid.scrolls.is_empty()
+            {
+                alive.insert(typeset.key);
+            }
+        }
+    }
+    page.view.hscroll.retain(|(key, _), _| alive.contains(key));
+}

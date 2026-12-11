@@ -1,9 +1,11 @@
 //! 页面在一个标签中的显示状态：用户在标签组中的选择，以及显示出来的可聚焦节点。
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::tree::{NodeKind, PageNode, tabs_key};
 use super::{LinkTarget, PageAction, PageState, PluginPage, URL_KEY};
+use crate::system::openable_url;
 
 /// 一个页面计入焦点顺序的文字段链接最多的个数。
 const MAX_SPAN_LINKS: usize = 64;
@@ -26,8 +28,15 @@ struct TabChoice {
 pub(crate) struct PageView {
     /// 各标签组中用户的选择。
     choices: Vec<TabChoice>,
-    /// 显示状态的版本号，选择变化时加一，布局据此判断是否重排。
+    /// 显示状态的版本号，选择或折叠块的开合变化时加一，布局据此判断是否重排。
     pub revision: u64,
+    /// 点过、和原文开合相反的折叠块，见 `winc_typeset::Cx::toggled`。
+    pub toggled: HashSet<u64>,
+    /// [`PageView::toggled`] 中各标识异或的结果，开合记录变化时它随之变化，有折叠块的节点的
+    /// 排版结果据此失效。
+    pub toggle_sig: u64,
+    /// 比正文列宽的表格的横向滚动位置（逻辑像素），键为表格所在行的标识和表格在其中的序号。
+    pub hscroll: HashMap<(u64, u16), f32>,
 }
 
 /// 页面中的一个标签组。
@@ -96,6 +105,15 @@ impl PageView {
         if let Some(value) = value {
             choice.cursor = value;
         }
+        self.revision += 1;
+    }
+
+    /// 翻转折叠块 `id` 的开合。
+    pub(crate) fn toggle(&mut self, id: u64) {
+        if !self.toggled.remove(&id) {
+            self.toggled.insert(id);
+        }
+        self.toggle_sig ^= id;
         self.revision += 1;
     }
 
@@ -196,6 +214,19 @@ impl Stops<'_> {
                     self.list.push(link_stop(target));
                 }
             }
+            NodeKind::Typeset(typeset) => {
+                for url in typeset.links.iter() {
+                    if self.links >= MAX_SPAN_LINKS {
+                        break;
+                    }
+                    let stop = url_stop(url);
+                    if self.list.iter().any(|(key, _)| *key == stop.0) {
+                        continue;
+                    }
+                    self.links += 1;
+                    self.list.push(stop);
+                }
+            }
             NodeKind::Tabs {
                 accordion,
                 selected,
@@ -223,6 +254,16 @@ impl Stops<'_> {
             _ => {}
         }
     }
+}
+
+/// Markdown 中地址为 `url` 的链接的焦点键和激活时所做的事：网页和邮件地址打开，其余的地址
+/// 发回插件。
+fn url_stop(url: &str) -> (String, PageAction) {
+    let action = match openable_url(url) {
+        true => PageAction::Open(url.to_owned()),
+        false => PageAction::ClickUrl(url.to_owned()),
+    };
+    (format!("{URL_KEY}{url}"), action)
 }
 
 /// 链接的焦点键和激活时所做的事。

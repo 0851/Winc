@@ -350,7 +350,12 @@ impl App {
             ScrollTarget::Pdf => self.scroll_pdf_by(sx, sy),
             ScrollTarget::Picture => self.scroll_picture_by(sx, sy),
             ScrollTarget::Table => self.scroll_table(sx, sy, origin),
-            ScrollTarget::Page(id) => self.scroll_page_by(id, dy),
+            ScrollTarget::Page(id) => {
+                // 横向滚动落在比正文列宽的表格上时滚动该表格，其余按竖直方向滚动页面。
+                if sx == 0.0 || !self.scroll_page_table(id, (x, y), sx) {
+                    self.scroll_page_by(id, dy);
+                }
+            }
             ScrollTarget::Editor(id) => self.scroll_editor_by_pixels(id, sx, sy),
             ScrollTarget::GitPanel => self.scroll_panel_log(dy),
             ScrollTarget::Picker

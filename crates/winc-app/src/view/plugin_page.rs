@@ -5,10 +5,13 @@
 
 mod rich;
 mod tabs;
+mod typeset;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use winc_editor::DocumentId;
+use winc_typeset::{LaidBlock, Memo};
 
 use super::*;
 use crate::app::Focus;
@@ -16,8 +19,8 @@ use crate::app::plugins::page_input::{HitKind, PageHit};
 use crate::app::plugins::pages::{LinkTarget, PageField, PageState, Tone};
 use crate::layout::{
     BUTTON_H, CodeRun, LIST_GAP, LIST_MARKER_GAP, LayoutKey, ListItem, PROGRESS_H, PageLayout,
-    PageMeasure, PageRow, RowKind, code_line, code_size, heading_line, heading_size, page_column,
-    text_line,
+    PageMeasure, PageRow, RowKind, TypesetJob, code_line, code_size, heading_line, heading_size,
+    page_column, text_line,
 };
 
 /// 多行输入框显示的最少和最多行数，文字折行后的行数在这个范围内时框随之长高。
@@ -135,6 +138,8 @@ struct Measurer<'a, 'f> {
     inputs: &'a mut [PageField],
     /// 键盘输入所在的输入框。
     typing: Option<&'a str>,
+    /// 页面的底色。
+    base: Color,
     /// 折好的行：（输入框标识，宽度，折好的行）。
     wraps: Vec<(Arc<str>, f32, AreaWrap)>,
 }
@@ -159,6 +164,10 @@ impl PageMeasure for Measurer<'_, '_> {
         };
         lines.clamp(FIELD_LINES.0, FIELD_LINES.1) as f32 * AREA_LINE + 2.0 * FIELD_PAD
     }
+
+    fn typeset(&mut self, job: &TypesetJob<'_>, memo: &mut Memo) -> Vec<LaidBlock> {
+        typeset::lay(self.app, self.frame, self.base, job, memo)
+    }
 }
 
 /// 绘制各行时共用的状态。
@@ -176,12 +185,25 @@ struct RowPaint {
     wraps: Vec<(Arc<str>, f32, AreaWrap)>,
     /// 页面的底色。
     base: Color,
+    /// 比正文列宽的表格的横向滚动位置。
+    hscroll: HashMap<(u64, u16), f32>,
+    /// 排好的内容中看得见的项，每个排好的内容借用一次。
+    shown: Vec<u32>,
 }
 
 impl RowPaint {
     /// 焦点键为 `key` 的节点是否显示焦点。
     fn focused(&self, key: &str) -> bool {
         self.focus.as_deref() == Some(key)
+    }
+
+    /// 表格 `key` 的横向滚动位置，限制在 `0..=max` 内。
+    fn scrolled(&self, key: (u64, u16), max: f32) -> f32 {
+        self.hscroll
+            .get(&key)
+            .copied()
+            .unwrap_or(0.0)
+            .clamp(0.0, max)
     }
 }
 
@@ -202,19 +224,26 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     let PageState::Ready(tree) = &page.state else {
         return;
     };
-    let (tree, view, sidebar) = (Arc::clone(tree), page.view.clone(), page.sidebar);
+    let (tree, mut view, sidebar) = (Arc::clone(tree), page.view.clone(), page.sidebar);
     let mut inputs = std::mem::take(&mut page.inputs);
+    let hscroll = std::mem::take(&mut view.hscroll);
+    let base = match sidebar {
+        true => app.palette.sidebar_bg,
+        false => app.palette.editor_bg,
+    };
     let key = LayoutKey {
         revision: tree.revision,
         view: view.revision,
         width,
         font,
+        theme: typeset::theme_key(&app.palette, base),
     };
     let mut measure = Measurer {
         app,
         frame,
         inputs: &mut inputs,
         typing: typing.as_deref(),
+        base,
         wraps: Vec::new(),
     };
     // 多行输入框的高度随文字变化，每帧按排版时的宽度重新折行核对。
@@ -262,10 +291,9 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         focus,
         typing,
         wraps,
-        base: match sidebar {
-            true => app.palette.sidebar_bg,
-            false => app.palette.editor_bg,
-        },
+        base,
+        hscroll,
+        shown: Vec::new(),
     };
     let first = (layout.blocks).partition_point(|block| top + block.y + block.laid.h <= area.y);
     for block in &layout.blocks[first..] {
@@ -280,6 +308,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
             }
         }
     }
+    typeset::prune(app, doc, &layout);
     app.preview.pages.put(layout);
 }
 
@@ -325,6 +354,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, paint: &mut RowPaint, row: &Pa
             );
         }
         RowKind::Rich(lines) => rich::draw_rich(app, frame, paint, lines, rect),
+        RowKind::Typeset(laid) => typeset::draw(app, frame, paint, row, (laid, y)),
         RowKind::Code(runs) => draw_code(app, frame, runs, rect, clip),
         RowKind::Link { lines, key, target } => {
             let accent = app.palette.accent;

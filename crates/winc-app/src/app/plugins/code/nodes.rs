@@ -5,10 +5,12 @@ use std::sync::Arc;
 
 use winc_config::Json;
 
+mod typeset;
+
 use super::messages::{MAX_TEXT, clip, openable, plain, valid_id};
 use crate::app::plugins::pages::{
-    LinkTarget, MAX_CONTROLS, MAX_DEPTH, MAX_FIELD_TEXT, MAX_INPUTS, MAX_NODES, MAX_PAGE_TEXT,
-    NodeKind, PageNode, RichText, Span, SpanColor, SpanStyle, Tone, URL_KEY,
+    LinkTarget, MAX_CONTROLS, MAX_DEPTH, MAX_FIELD_TEXT, MAX_INPUTS, MAX_NODES, MAX_PAGE_CELLS,
+    MAX_PAGE_TEXT, NodeKind, PageNode, RichText, Span, SpanColor, SpanStyle, Tone, URL_KEY,
 };
 use crate::theme::ANSI_KEYS;
 
@@ -36,6 +38,8 @@ const MAX_GAP: f64 = 64.0;
 pub(super) struct Reader {
     /// 还可以保留的文字字符数。
     text: usize,
+    /// 还可以保留的表格单元格数。
+    cells: usize,
     /// 已保留的节点数。
     nodes: usize,
     /// 已检查的节点数。
@@ -55,6 +59,7 @@ impl Reader {
     pub(super) fn new() -> Self {
         Self {
             text: MAX_PAGE_TEXT,
+            cells: MAX_PAGE_CELLS,
             nodes: 0,
             scanned: 0,
             controls: 0,
@@ -97,7 +102,11 @@ impl Reader {
         {
             return None;
         }
-        self.text = self.text.checked_sub(kind.text_len())?;
+        let (text, cells) = (
+            self.text.checked_sub(kind.text_len())?,
+            self.cells.checked_sub(kind.cell_count())?,
+        );
+        (self.text, self.cells) = (text, cells);
         if let NodeKind::Input { id, .. } = &kind {
             self.inputs.insert(id.clone());
         }
@@ -152,6 +161,9 @@ fn kind(item: &Json) -> Option<NodeKind> {
         "heading" => Some(NodeKind::Heading(text()?)),
         "text" => text_kind(item),
         "separator" => Some(NodeKind::Separator),
+        "markdown" => typeset::markdown(item),
+        "math" => typeset::math(item),
+        "table" => typeset::table(item),
         "code" => Some(NodeKind::Code {
             text: text()?,
             language: (item.get("language").and_then(Json::as_str))

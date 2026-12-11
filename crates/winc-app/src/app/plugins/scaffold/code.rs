@@ -159,8 +159,9 @@ def render(page):
         {"type": "code", "language": "python", "text": "send('winc/render', {'page': page, 'nodes': nodes})"},
         {"type": "link", "text": "Plugin documentation", "url": "https://niox1337.github.io/winc-plugin-docs/"},
         # Add more nodes here. Types: heading, text (optional "muted": true), code, link (with
-        # "url" or "id"), list, progress, separator, button, input, box (with "children") and
-        # tabs (with "titles" and "children").
+        # "url" or "id"), list, progress, separator, button, input, markdown (with "source"),
+        # math (with "latex"), table (with "head" and "body"), box (with "children") and tabs
+        # (with "titles" and "children").
     ]
     send("winc/render", {"page": page, "nodes": nodes})
 

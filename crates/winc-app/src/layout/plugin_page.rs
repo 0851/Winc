@@ -1,22 +1,26 @@
 //! 插件页面的布局：把节点树排成行，文字按宽度折行，相邻的按钮排在同一排。顶层节点分成块，
 //! 每块的排版结果按内容散列缓存，整页的结果按页面缓存。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use cpui_render::{Font, Rect};
 use winc_editor::DocumentId;
+use winc_preview::markdown::Block;
+use winc_typeset::{LaidBlock, Memo};
 
 mod code;
 mod flow;
 mod rich;
+mod typeset;
 
 pub(crate) use code::{CodeRun, code_line, code_size};
 pub(crate) use flow::TAB_PAD;
 pub(crate) use rich::{RichLines, TONE_PAD, rich_font, rich_line};
+pub(crate) use typeset::TypesetRow;
 
 use super::wrap_text;
-use crate::app::plugins::pages::{LinkTarget, PageTree, PageView, Tone};
+use crate::app::plugins::pages::{LinkTarget, PageTree, PageView, Tone, URL_KEY};
 use flow::{Flow, between, block_key, block_ranges, gap_kind};
 
 /// 正文列的最大宽度（逻辑像素）。
@@ -50,6 +54,20 @@ pub(crate) trait PageMeasure {
     fn text(&mut self, font: Font, text: &str) -> f32;
     /// 标识为 `id` 的多行输入框在宽度 `width` 下按内容折行后的高度（逻辑像素）。
     fn field(&mut self, id: &str, width: f32) -> f32;
+    /// 排出 `job` 中的各块，结果与 `job.blocks` 一一对应，排版缓存用 `memo`。
+    fn typeset(&mut self, job: &TypesetJob<'_>, memo: &mut Memo) -> Vec<LaidBlock>;
+}
+
+/// 请排版引擎排出的一串 Markdown 块。
+pub(crate) struct TypesetJob<'a> {
+    /// 要排的各块。
+    pub blocks: &'a [Block],
+    /// 块的宽度（逻辑像素）。
+    pub width: f32,
+    /// 正文字号（逻辑像素）。
+    pub size: f32,
+    /// 点过、和原文开合相反的折叠块。
+    pub toggled: &'a HashSet<u64>,
 }
 
 /// 列表中的一项。
@@ -134,6 +152,8 @@ pub(crate) enum RowKind {
     },
     /// 分隔线。
     Separator,
+    /// 排版引擎排好的一块 Markdown、公式或表格。
+    Typeset(TypesetRow),
     /// 标签组的标签条。
     TabStrip {
         /// 标签组的焦点键。
@@ -188,8 +208,21 @@ impl PageRow {
                 key: own, cursor, ..
             } => *cursor && **own == *key,
             RowKind::Rich(lines) => lines.keys.iter().flatten().any(|own| **own == *key),
+            RowKind::Typeset(row) => {
+                (key.strip_prefix(URL_KEY)).is_some_and(|url| row.laid.links_to(url))
+            }
             _ => false,
         }
+    }
+
+    /// 焦点键为 `key` 的节点在这一行中的上沿和高度（相对所在块的上沿），这一行不含它时为
+    /// `None`。Markdown 中的链接只占它所在的那几行。
+    pub(crate) fn focus_box(&self, key: &str) -> Option<(f32, f32)> {
+        if let RowKind::Typeset(row) = &self.kind {
+            let (top, h) = row.laid.link_box(key.strip_prefix(URL_KEY)?)?;
+            return Some((self.y + top, h));
+        }
+        self.holds(key).then_some((self.y, self.h))
     }
 }
 
@@ -211,6 +244,28 @@ pub(crate) struct Laid {
     pub rows: Vec<PageRow>,
     /// 块的高度（逻辑像素）。
     pub h: f32,
+}
+
+impl Laid {
+    /// 各行用到的排版缓存条目，见 [`Memo::sweep`]。
+    fn memo_keys(&self) -> impl Iterator<Item = &[u64]> + Clone {
+        self.rows.iter().filter_map(|row| match &row.kind {
+            RowKind::Typeset(row) => Some(&*row.laid.memo),
+            _ => None,
+        })
+    }
+}
+
+/// 排版引擎的排版缓存，包一层以便布局派生 `Debug`。
+#[derive(Default)]
+struct PageMemo(Memo);
+
+impl std::fmt::Debug for PageMemo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PageMemo")
+            .field("entries", &self.0.len())
+            .finish()
+    }
 }
 
 /// 页面中的一个块：一个顶层节点，或相邻的一串顶层按钮。
@@ -236,6 +291,8 @@ pub(crate) struct LayoutKey {
     pub width: f32,
     /// 字体参数。
     pub font: PageFont,
+    /// 配色的标识：排版引擎把颜色算进了排版结果，换配色时随之重排。
+    pub theme: u64,
 }
 
 /// 排版时一个多行输入框的宽度和高度。
@@ -262,6 +319,8 @@ pub(crate) struct PageLayout {
     pub blocks: Vec<TopBlock>,
     /// 可以重用的块，键为块的内容散列。
     cache: HashMap<u64, Arc<Laid>>,
+    /// 排版引擎的排版缓存，宽度、字体和配色都不变时跨次排版保留。
+    memo: PageMemo,
     /// 全部块的总高度（逻辑像素），不含上下留白。
     pub height: f32,
     /// 上次绘制时内容滚动的上限（逻辑像素）。
@@ -302,13 +361,24 @@ impl PageLayout {
         old: Option<PageLayout>,
         measure: &mut dyn PageMeasure,
     ) -> PageLayout {
-        let cache = match old {
-            Some(old) if old.key.width == key.width && old.key.font == key.font => old.cache,
-            _ => HashMap::new(),
+        let (cache, mut memo) = match old {
+            Some(old)
+                if old.key.width == key.width
+                    && old.key.font == key.font
+                    && old.key.theme == key.theme =>
+            {
+                (old.cache, old.memo)
+            }
+            _ => (HashMap::new(), PageMemo::default()),
         };
+        memo.0.prepare(winc_typeset::memo_key(|hasher| {
+            use std::hash::Hash;
+            (key.width.to_bits(), key.font.map(f32::to_bits), key.theme).hash(hasher);
+        }));
         let mut flow = Flow {
             m: measure,
             view,
+            memo: &mut memo.0,
             size: key.font[0],
             width: key.width,
             fields: Vec::new(),
@@ -338,12 +408,16 @@ impl PageLayout {
             y += h;
             prev = Some(last);
         }
+        let fields = flow.fields;
+        memo.0
+            .sweep(fresh.values().flat_map(|laid| laid.memo_keys()));
         PageLayout {
             doc,
             key,
-            fields: flow.fields,
+            fields,
             blocks,
             cache: fresh,
+            memo,
             height: y,
             max_scroll: 0.0,
         }
@@ -406,8 +480,8 @@ impl PageLayouts {
     ) -> Option<f32> {
         let layout = self.entries.iter().find(|layout| layout.doc == doc)?;
         let (top, h) = (layout.blocks.iter()).find_map(|block| {
-            let row = block.laid.rows.iter().find(|row| row.holds(key))?;
-            Some((block.y + row.y, row.h))
+            let (top, h) = block.laid.rows.iter().find_map(|row| row.focus_box(key))?;
+            Some((block.y + top, h))
         })?;
         let lowest = top + h + 2.0 * pad - view_h;
         Some(scroll.max(lowest).min(top))
