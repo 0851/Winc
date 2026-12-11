@@ -45,6 +45,7 @@ impl App {
                 | Target::RunFile
                 | Target::LatexStatus
                 | Target::Placeholder(_)
+                | Target::PluginPage(_)
                 | Target::Start(_)
                 | Target::HttpRun(_)
         )
@@ -632,6 +633,7 @@ impl App {
             Target::ResizeEdge(direction) => self.start_resize(direction),
             Target::Tree(_) => self.click_tree(x, y),
             Target::Placeholder(action) => self.run_placeholder_action(action),
+            Target::PluginPage(index) => self.click_page_button(index),
             Target::Suggest(row) => self.accept_suggest(row),
             Target::SelectionTool(tool) => self.run_selection_tool(tool),
             // 文件栏的右边缘：双击恢复默认宽度，否则开始拖动。

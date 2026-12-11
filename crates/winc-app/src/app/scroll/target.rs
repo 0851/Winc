@@ -68,6 +68,8 @@ pub(crate) enum ScrollTarget {
     Picture,
     /// 表格预览。
     Table,
+    /// 插件页面标签。
+    Page(DocumentId),
     /// 编辑区中显示的文档。
     Editor(DocumentId),
     /// 不在任何可滚动的区域上。
@@ -225,6 +227,8 @@ impl App {
             ScrollTarget::TerminalStrip
         } else if self.terminal_contains(x, y) {
             ScrollTarget::Terminal
+        } else if let Some(id) = self.page_at(x, y) {
+            ScrollTarget::Page(id)
         } else if self.preview.markdown.area.contains(x, y) {
             ScrollTarget::Markdown
         } else if self.preview.pdf.strip.contains(x, y) {
@@ -344,6 +348,7 @@ impl App {
             ScrollTarget::Pdf => self.scroll_pdf_by(sx, sy),
             ScrollTarget::Picture => self.scroll_picture_by(sx, sy),
             ScrollTarget::Table => self.scroll_table(sx, sy, origin),
+            ScrollTarget::Page(id) => self.scroll_page_by(id, dy),
             ScrollTarget::Editor(id) => self.scroll_editor_by_pixels(id, sx, sy),
             ScrollTarget::GitPanel => self.scroll_panel_log(dy),
             ScrollTarget::Picker

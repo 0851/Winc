@@ -101,6 +101,8 @@ pub struct Hits {
     pub(crate) start: Vec<(Rect, StartAction)>,
     /// 无法打开的文件的占位页上，各按钮的位置。
     pub(crate) placeholder: Vec<(Rect, PlaceholderAction)>,
+    /// 插件页面中各按钮的位置和标识。
+    pub(crate) plugin_page: Vec<(Rect, crate::app::plugins::page_input::PageHit)>,
     /// 已折叠行末尾 `⋯` 的可点击区域和行号，绘制时记录，点击后展开。
     pub(crate) folded: Vec<(Rect, usize)>,
     /// 超长行截断说明中「显示整行」的可点击区域和行号，绘制时记录。
@@ -253,6 +255,7 @@ impl Hits {
             name_hint,
             start,
             placeholder,
+            plugin_page,
             folded,
             long_lines,
             inline_blame,
@@ -333,6 +336,7 @@ impl Hits {
         selection_tools.clear();
         suggest.clear();
         placeholder.clear();
+        plugin_page.clear();
         folded.clear();
         long_lines.clear();
         *inline_blame = None;

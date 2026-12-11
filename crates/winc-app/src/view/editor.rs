@@ -42,6 +42,7 @@ use winc_preview::image::Source;
 use winc_syntax::TokenKind;
 
 use super::*;
+use crate::app::plugins::pages::PageState;
 use crate::app::{BraceKey, Focus, MARK_W, PlaceholderAction, fold_column, mark_x, ruler_rows};
 use crate::layout::{GIT_LANE, MARK_LANE, Ruler, editor_content_height};
 use crate::system;
@@ -197,6 +198,24 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
             winc_editor::Reading::Ready(_) => {
                 let area = app.layout.editor;
                 super::preview::markdown::draw(app, frame, area);
+            }
+            winc_editor::Reading::Page => {
+                let id = app.editor.documents[index].id;
+                // 插件功能关闭后页面的记录随之去掉，标签只说明插件不可用。
+                let failed = match app.plugin_page(id).map(|page| &page.state) {
+                    Some(PageState::Failed(message)) => Some((message.clone(), true)),
+                    Some(_) => None,
+                    None => Some((t!("editor-page-gone").to_owned(), false)),
+                };
+                match failed {
+                    Some((message, restart)) => {
+                        let actions =
+                            [(PlaceholderAction::RestartPlugin, t!("editor-page-restart"))];
+                        let actions = if restart { &actions[..] } else { &[] };
+                        draw_placeholder(app, frame, message, actions);
+                    }
+                    None => super::plugin_page::draw(app, frame, index),
+                }
             }
         }
         return None;

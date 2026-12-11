@@ -479,6 +479,7 @@ impl App {
             icon,
             log: doc.log.is_some(),
             terminal: doc.terminal,
+            page: crate::app::plugins::page_input::is_page(doc),
             active: self.editor.active == Some(index),
             fade,
             clock,

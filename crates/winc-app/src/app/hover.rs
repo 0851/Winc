@@ -100,6 +100,8 @@ pub enum Hover {
     /// 终端中命令块的色带与吸顶的命令行。
     TerminalBlock(terminal::BlockHit),
     Placeholder(PlaceholderAction),
+    /// 插件页面中的按钮，参数是按钮在本帧命中范围中的序号。
+    PluginPage(usize),
     /// 开始页上的一个可点击项。
     Start(StartAction),
     /// 文件树工具栏上的按钮。

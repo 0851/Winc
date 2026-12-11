@@ -36,6 +36,7 @@ mod git;
 mod overlays;
 mod plugin_buttons;
 mod plugin_input;
+mod plugin_page;
 mod popover;
 mod popup_menu;
 pub(crate) mod preview;

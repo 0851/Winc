@@ -157,6 +157,8 @@ impl App {
                     );
                 } else if doc.terminal {
                     icons::terminal(frame, (x + w / 2.0, y + h / 2.0), monochrome, clip);
+                } else if crate::app::plugins::page_input::is_page(doc) {
+                    icons::package(frame, (x + w / 2.0, y + h / 2.0), monochrome, clip);
                 } else {
                     let (glyph, color) = self
                         .palette

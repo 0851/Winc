@@ -1,0 +1,226 @@
+//! 插件页面的布局：把节点自上而下排成行，文字按宽度折行，结果按页面缓存。
+
+use std::sync::Arc;
+
+use cpui_render::{Font, Rect};
+use winc_editor::DocumentId;
+
+use super::wrap_text;
+use crate::app::plugins::pages::PageNode;
+use crate::theme::{DIALOG_BUTTON_PAD, DIALOG_BUTTON_W};
+
+/// 正文列的最大宽度（逻辑像素）。
+const MAX_WIDTH: f32 = 720.0;
+/// 编辑区不窄于 600 逻辑像素时，正文列两侧和上下的留白。
+const PAD: f32 = 32.0;
+/// 编辑区较窄时的留白。
+const PAD_NARROW: f32 = 20.0;
+/// 标题的字号比正文大多少（逻辑像素）。
+const HEADING_GROW: f32 = 6.0;
+/// 正文的行高与字号之比。
+const TEXT_LEADING: f32 = 1.55;
+/// 标题的行高与字号之比。
+const HEADING_LEADING: f32 = 1.4;
+/// 按钮的高度（逻辑像素）。
+pub(crate) const BUTTON_H: f32 = 28.0;
+/// 同时缓存布局的页面数上限。
+const CACHED: usize = 4;
+
+/// 页面中一行的内容。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum RowKind {
+    /// 标题，值为折行后的各行文字。
+    Heading(Vec<String>),
+    /// 段落，值为折行后的各行文字。
+    Text(Vec<String>),
+    /// 按钮，值为点击时发回插件的标识。
+    Button(Arc<str>),
+    /// 分隔线。
+    Separator,
+}
+
+/// 页面中的一行：对应一个节点，位置相对正文列的上沿。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PageRow {
+    /// 节点在页面中的序号。
+    pub node: usize,
+    /// 上沿距正文列上沿的距离（逻辑像素）。
+    pub y: f32,
+    /// 行的高度（逻辑像素）。
+    pub h: f32,
+    /// 行的宽度（逻辑像素），按钮为按钮的宽度，其余为正文列的宽度。
+    pub w: f32,
+    /// 行的内容。
+    pub kind: RowKind,
+}
+
+/// 决定排版结果的字体参数：正文字号和界面字体的一项度量。字体设置改变时布局随之重排。
+pub(crate) type PageFont = [f32; 2];
+
+/// 一个页面的布局：节点的快照，以及按某个宽度和字体排出的各行。
+#[derive(Debug)]
+pub(crate) struct PageLayout {
+    /// 页面所在标签的文档标识。
+    pub doc: DocumentId,
+    /// 排版时的节点，与页面当前的节点相同时布局仍然有效。
+    pub nodes: Vec<PageNode>,
+    /// 排版时的正文列宽度（逻辑像素）。
+    pub width: f32,
+    /// 排版时的字体参数。
+    pub font: PageFont,
+    /// 各行，按位置从上到下排列。
+    pub rows: Vec<PageRow>,
+    /// 全部行的总高度（逻辑像素），不含上下留白。
+    pub height: f32,
+    /// 上次绘制时内容滚动的上限（逻辑像素）。
+    pub max_scroll: f32,
+}
+
+/// 返回编辑区 `area` 中正文列的左边、宽度和上下留白（逻辑像素）。
+pub(crate) fn page_column(area: Rect) -> (f32, f32, f32) {
+    let pad = if area.w >= 600.0 { PAD } else { PAD_NARROW };
+    let width = (area.w - pad * 2.0).clamp(1.0, MAX_WIDTH).floor();
+    let left = (area.x + (area.w - width) / 2.0).round();
+    (left, width, pad)
+}
+
+/// 返回字号为 `size` 的正文一行的高度（逻辑像素）。
+pub(crate) fn text_line(size: f32) -> f32 {
+    (size * TEXT_LEADING).round()
+}
+
+/// 返回正文字号为 `size` 时标题的字号（逻辑像素）。
+pub(crate) fn heading_size(size: f32) -> f32 {
+    size + HEADING_GROW
+}
+
+/// 返回正文字号为 `size` 时标题一行的高度（逻辑像素）。
+pub(crate) fn heading_line(size: f32) -> f32 {
+    (heading_size(size) * HEADING_LEADING).round()
+}
+
+/// 返回相邻两行之间的间距（逻辑像素）。
+fn gap(prev: &RowKind, next: &RowKind) -> f32 {
+    match (prev, next) {
+        (RowKind::Button(_), RowKind::Button(_)) => 8.0,
+        (_, RowKind::Heading(_)) => 20.0,
+        (RowKind::Heading(_), _) => 8.0,
+        _ => 12.0,
+    }
+}
+
+/// 把 `text` 按换行分段，每段按宽度 `width` 折成几行。
+fn wrap_lines(
+    text: &str,
+    width: f32,
+    font: Font,
+    measure: &mut impl FnMut(Font, &str) -> f32,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    for paragraph in text.split('\n') {
+        let paragraph = paragraph.trim_end_matches('\r');
+        let wrapped = wrap_text(paragraph, width, |piece| measure(font, piece));
+        lines.extend(wrapped.into_iter().map(str::to_owned));
+    }
+    lines
+}
+
+impl PageLayout {
+    /// 把 `nodes` 排进宽度 `width` 的正文列，正文字号为 `size`。
+    ///
+    /// `measure` 返回一段文字在给定字体下的宽度。
+    pub(crate) fn new(
+        doc: DocumentId,
+        nodes: &[PageNode],
+        (width, size): (f32, f32),
+        font: PageFont,
+        mut measure: impl FnMut(Font, &str) -> f32,
+    ) -> PageLayout {
+        let body = Font::ui(size);
+        let heading = Font::ui(heading_size(size)).bold();
+        let (text_h, heading_h) = (text_line(size), heading_line(size));
+        let mut rows: Vec<PageRow> = Vec::with_capacity(nodes.len());
+        let mut y = 0.0;
+        for (node, content) in nodes.iter().enumerate() {
+            let (kind, h, w) = match content {
+                PageNode::Heading(text) => {
+                    let lines = wrap_lines(text, width, heading, &mut measure);
+                    let h = lines.len() as f32 * heading_h;
+                    (RowKind::Heading(lines), h, width)
+                }
+                PageNode::Text(text) => {
+                    let lines = wrap_lines(text, width, body, &mut measure);
+                    let h = lines.len() as f32 * text_h;
+                    (RowKind::Text(lines), h, width)
+                }
+                PageNode::Button { id, text, .. } => {
+                    let w = (measure(body, text) + 2.0 * DIALOG_BUTTON_PAD).max(DIALOG_BUTTON_W);
+                    (
+                        RowKind::Button(Arc::from(id.as_str())),
+                        BUTTON_H,
+                        w.min(width).ceil(),
+                    )
+                }
+                PageNode::Separator => (RowKind::Separator, 1.0, width),
+            };
+            if let Some(last) = rows.last() {
+                y += gap(&last.kind, &kind);
+            }
+            rows.push(PageRow {
+                node,
+                y,
+                h,
+                w,
+                kind,
+            });
+            y += h;
+        }
+        PageLayout {
+            doc,
+            nodes: nodes.to_vec(),
+            width,
+            font,
+            rows,
+            height: y,
+            max_scroll: 0.0,
+        }
+    }
+
+    /// 这份布局是否仍适用于节点 `nodes`、宽度 `width` 和字体参数 `font`。
+    pub(crate) fn fits(&self, nodes: &[PageNode], width: f32, font: PageFont) -> bool {
+        self.width == width && self.font == font && self.nodes == nodes
+    }
+}
+
+/// 各个页面最近一次排好的布局。
+#[derive(Debug, Default)]
+pub(crate) struct PageLayouts {
+    entries: Vec<PageLayout>,
+}
+
+impl PageLayouts {
+    /// 取出页面 `doc` 的布局，绘制后用 [`PageLayouts::put`] 放回。
+    pub(crate) fn take(&mut self, doc: DocumentId) -> Option<PageLayout> {
+        let index = self.entries.iter().position(|layout| layout.doc == doc)?;
+        Some(self.entries.remove(index))
+    }
+
+    /// 放回页面的布局，缓存满时丢弃最久没有放回的一份。
+    pub(crate) fn put(&mut self, layout: PageLayout) {
+        if self.entries.len() >= CACHED {
+            self.entries.remove(0);
+        }
+        self.entries.push(layout);
+    }
+
+    /// 丢弃页面 `doc` 的布局。
+    pub(crate) fn forget(&mut self, doc: DocumentId) {
+        self.entries.retain(|layout| layout.doc != doc);
+    }
+
+    /// 返回页面 `doc` 内容滚动的上限（逻辑像素），还没有绘制过时为 0。
+    pub(crate) fn max_scroll(&self, doc: DocumentId) -> f32 {
+        let found = self.entries.iter().find(|layout| layout.doc == doc);
+        found.map_or(0.0, |layout| layout.max_scroll)
+    }
+}

@@ -240,6 +240,8 @@ pub enum Reading {
     Ready(Arc<str>),
     /// 未能取回。
     Failed,
+    /// 插件页面：内容由插件进程提供，由界面绘制。
+    Page,
 }
 
 /// 可预览文件的种类，见 `Document::preview_kind`。

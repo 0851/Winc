@@ -301,7 +301,7 @@ pub(in crate::app) fn end_line(exit: &BackgroundExit) -> String {
 
 impl App {
     /// 返回插件 `plugin` 的显示名称，插件已不在列表中时为其标识。
-    fn plugin_display_name(&self, plugin: &str) -> String {
+    pub(crate) fn plugin_display_name(&self, plugin: &str) -> String {
         let catalog = self
             .plugins
             .as_ref()

@@ -48,6 +48,8 @@ pub enum PlaceholderAction {
     ShowSource,
     /// 阅读标签的内容未能取回时，在浏览器中查看。
     OpenInBrowser,
+    /// 插件页面的进程退出后，重新启动插件。
+    RestartPlugin,
 }
 
 /// 一个标签在标签栏上的位置，绘制时记录，点击时使用。
@@ -130,6 +132,8 @@ pub struct TabGhost {
     pub log: bool,
     /// 是终端标签（画终端图标）。
     pub terminal: bool,
+    /// 是插件页面标签（画插件的图标）。
+    pub page: bool,
     /// 关掉时是当前标签（凸起的底色跟着淡出）。
     pub active: bool,
     /// 内容淡出的时钟。
@@ -517,6 +521,10 @@ impl App {
         let Some(index) = self.editor.active else {
             return;
         };
+        if action == PlaceholderAction::RestartPlugin {
+            self.restart_plugin_page(index);
+            return;
+        }
         // 「更新日志」标签没有对应的文件：重新取回或在浏览器中查看。
         if self.is_release_notes_tab(index) {
             match action {
@@ -545,7 +553,7 @@ impl App {
             }
             PlaceholderAction::OpenWithDefaultApp => self.open_with_default_app(&path),
             PlaceholderAction::Reveal => self.reveal_in_file_manager(&path),
-            PlaceholderAction::OpenInBrowser => {}
+            PlaceholderAction::OpenInBrowser | PlaceholderAction::RestartPlugin => {}
         }
 
         self.relayout();

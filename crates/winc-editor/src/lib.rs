@@ -502,6 +502,16 @@ impl Editor {
         self.show_readonly(title, None, |id| Document::reading(id, title, reading))
     }
 
+    /// 新建只读的插件页面标签（[`Reading::Page`]）并切换过去，标签上显示 `title`，返回标签序号。
+    ///
+    /// 同名的页面仍各占一个标签，调用方按文档标识区分页面。
+    pub fn open_page(&mut self, title: &str) -> usize {
+        let id = self.allocate_id();
+        let index = self.insert_tab(Document::reading(id, title, Reading::Page));
+        self.active = Some(index);
+        index
+    }
+
     /// 新建终端标签并切换过去，返回标签序号；同名终端仍各占一个标签。
     pub fn new_terminal(&mut self, title: &str) -> usize {
         let id = self.allocate_id();
@@ -512,9 +522,15 @@ impl Editor {
 
     /// 把阅读标签 `id` 的内容换成 `reading`，标题不变，不切换标签；返回是否有这个标签。
     ///
-    /// 用于后台取回的内容到达时：标签在此期间已经关闭时不再打开。
+    /// 用于后台取回的内容到达时：标签在此期间已经关闭时不再打开。插件页面标签的内容由界面
+    /// 绘制，不能换成阅读内容。
     pub fn update_reading(&mut self, id: DocumentId, reading: Reading) -> bool {
-        let found = (self.documents.iter_mut()).find(|d| d.id == id && d.reading.is_some());
+        let found = (self.documents.iter_mut()).find(|d| {
+            d.id == id
+                && d.reading
+                    .as_ref()
+                    .is_some_and(|current| *current != Reading::Page)
+        });
         let Some(slot) = found else {
             return false;
         };
@@ -599,6 +615,7 @@ impl Editor {
         let existing = self.documents.iter().position(|d| {
             Some(d.id) != except
                 && !d.terminal
+                && d.reading != Some(Reading::Page)
                 && d.path.is_none()
                 && d.title.as_deref() == Some(title)
         });

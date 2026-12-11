@@ -15,6 +15,7 @@ use crate::theme::*;
 mod dialog;
 mod overlays;
 mod plugin_input;
+mod plugin_page;
 mod settings;
 mod workspace;
 mod wrap;
@@ -22,6 +23,9 @@ mod wrap;
 pub use dialog::*;
 pub use overlays::*;
 pub use plugin_input::*;
+pub(crate) use plugin_page::{
+    BUTTON_H, PageLayout, PageLayouts, RowKind, heading_line, heading_size, page_column, text_line,
+};
 pub use settings::*;
 pub use workspace::panel::*;
 pub use workspace::sidebar::*;
