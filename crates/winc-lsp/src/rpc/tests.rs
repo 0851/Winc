@@ -37,7 +37,7 @@ fn echo_round_trip_skips_oversized_frames_and_reports_exit() {
             Incoming::Message(r#"{"id":1}"#.to_owned()),
             Incoming::Skipped(100),
             Incoming::Message(r#"{"id":2}"#.to_owned()),
-            Incoming::Exited(Some(0)),
+            Incoming::Exited(Ended::Code(0)),
         ]
     );
 }

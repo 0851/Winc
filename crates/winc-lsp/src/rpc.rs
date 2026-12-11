@@ -42,8 +42,19 @@ pub enum Incoming {
     ///
     /// 收件箱已满时先丢弃最早的标准错误行，再丢弃其他条目，因此标准错误的输出不会挤掉消息。
     Stderr(String),
-    /// 进程已退出或输出已结束，已知时附带退出码。被信号终止时没有退出码。
-    Exited(Option<i32>),
+    /// 进程已退出或输出已结束，附带结束的方式。
+    Exited(Ended),
+}
+
+/// 进程结束的方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// 以退出码结束。
+    Code(i32),
+    /// 被信号终止，值为信号编号。
+    Signal(i32),
+    /// 无法得知，例如输出结束而进程状态查询失败。
+    Unknown,
 }
 
 impl Incoming {
@@ -268,9 +279,9 @@ impl Peer {
             .name("winc-rpc-reader".into())
             .spawn(move || {
                 let failed = read_frames(stdout, max_message, &shared).is_err();
-                let code = finish(&control, failed, &shared);
+                let ended = finish(&control, failed, &shared);
                 if !shared.stopping.load(Ordering::Relaxed) {
-                    shared.push(Incoming::Exited(code));
+                    shared.push(Incoming::Exited(ended));
                 }
             })?;
         Ok(peer)
@@ -340,10 +351,10 @@ fn read_frames(stdout: impl io::Read, max_message: u64, shared: &Shared) -> io::
     }
 }
 
-/// 输出结束后等待进程退出，终止其遗留的进程，等标准错误读完，返回退出码。
+/// 输出结束后等待进程退出，终止其遗留的进程，等标准错误读完，返回结束的方式。
 ///
 /// `failed` 为真时输出已无法解析，先终止进程。句柄释放时提前返回。
-fn finish(control: &Mutex<Box<dyn Control>>, failed: bool, shared: &Shared) -> Option<i32> {
+fn finish(control: &Mutex<Box<dyn Control>>, failed: bool, shared: &Shared) -> Ended {
     if failed {
         lock(control).kill();
     }
@@ -351,7 +362,7 @@ fn finish(control: &Mutex<Box<dyn Control>>, failed: bool, shared: &Shared) -> O
         let status = lock(control).try_wait();
         match status {
             Ok(Some(exit)) => break Some(exit),
-            Ok(None) if shared.stopping.load(Ordering::Relaxed) => return None,
+            Ok(None) if shared.stopping.load(Ordering::Relaxed) => return Ended::Unknown,
             Ok(None) => std::thread::sleep(EXIT_POLL),
             Err(_) => break None,
         }
@@ -371,15 +382,25 @@ fn finish(control: &Mutex<Box<dyn Control>>, failed: bool, shared: &Shared) -> O
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .0;
     }
-    exit.as_ref().and_then(exit_code)
+    exit.as_ref().map_or(Ended::Unknown, ended)
 }
 
-/// 取退出状态中的退出码。被信号终止等没有退出码的状态返回 `None`。
-fn exit_code(exit: &Exit) -> Option<i32> {
+/// 由退出状态的描述得出结束的方式：`exit status: 1` 为退出码，`signal: 15 (SIGTERM)` 为信号。
+fn ended(exit: &Exit) -> Ended {
     if exit.success {
-        return Some(0);
+        return Ended::Code(0);
     }
-    exit.text.rsplit(':').next()?.trim().parse().ok()
+    let number = |text: &str| -> Option<i32> {
+        let digits = text.trim_start();
+        let end = (digits.find(|c: char| !c.is_ascii_digit() && c != '-')).unwrap_or(digits.len());
+        digits[..end].parse().ok()
+    };
+    if let Some(rest) = exit.text.strip_prefix("signal:") {
+        return number(rest).map_or(Ended::Unknown, Ended::Signal);
+    }
+    (exit.text.rsplit(':').next())
+        .and_then(number)
+        .map_or(Ended::Unknown, Ended::Code)
 }
 
 #[cfg(test)]

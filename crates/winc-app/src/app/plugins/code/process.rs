@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use winc_lsp::{Incoming, Launch};
+use winc_lsp::{Ended, Incoming, Launch};
 
 use super::messages::{self, Inbound, Reason};
 use super::*;
@@ -533,10 +533,10 @@ impl App {
         self.code_failed(plugin, &message);
     }
 
-    /// 插件 `plugin` 的进程已退出，`code` 为退出码。
+    /// 插件 `plugin` 的进程已退出，`ended` 为结束的方式。
     ///
     /// 不是应要求退出的话，记下这次退出并把插件的页面显示为已停止。
-    fn code_exited(&mut self, plugin: &str, code: Option<i32>) {
+    fn code_exited(&mut self, plugin: &str, ended: Ended) {
         let now = Instant::now();
         let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
         else {
@@ -552,9 +552,10 @@ impl App {
         if !requested {
             process.record_exit(now);
         }
-        let status = match code {
-            Some(code) => t!("plugin-log-exit-code", code = code),
-            None => t!("plugin-log-code-no-code").to_owned(),
+        let status = match ended {
+            Ended::Code(code) => t!("plugin-log-exit-code", code = code),
+            Ended::Signal(signal) => t!("plugin-log-signal", signal = signal),
+            Ended::Unknown => t!("plugin-log-code-no-code").to_owned(),
         };
         let how = if requested {
             t!("plugin-log-code-exit-asked", status = status)
@@ -566,9 +567,9 @@ impl App {
             return;
         }
         let name = self.plugin_display_name(plugin);
-        let mut message = match code {
-            Some(code) => t!("settings-plugin-code-exited", name = name, code = code),
-            None => t!("settings-plugin-code-killed", name = name),
+        let mut message = match ended {
+            Ended::Code(code) => t!("settings-plugin-code-exited", name = name, code = code),
+            Ended::Signal(_) | Ended::Unknown => t!("settings-plugin-code-killed", name = name),
         };
         let detail = last_line(&tail);
         if !detail.is_empty() {
