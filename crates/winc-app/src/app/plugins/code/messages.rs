@@ -1,6 +1,7 @@
 //! 代码插件消息的编码与解码：校验插件发来的内容并按上限截取。
 
 use winc_config::Json;
+use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 
 use crate::app::plugins::pages::{LinkTarget, PageNode, URL_KEY};
 use winc_i18n::t;
@@ -28,7 +29,13 @@ const MAX_SCANNED: usize = 4 * MAX_NODES;
 /// 记入输出记录的方法名最多保留的字符数。
 const MAX_METHOD: usize = 100;
 /// 请求的方法不存在时返回的错误码。
-const METHOD_NOT_FOUND: f64 = -32601.0;
+const METHOD_NOT_FOUND: i32 = -32601;
+/// 请求的参数有误时返回的错误码。
+pub(super) const INVALID_PARAMS: i32 = -32602;
+/// 一条 `winc/applyEdit` 中最多的修改数。
+const MAX_EDITS: usize = 1000;
+/// 文档标识和版本号的上限，即 `f64` 能精确表示的最大整数。
+const MAX_INTEGER: f64 = 9_007_199_254_740_991.0;
 /// 页面标签标题最多保留的字符数。
 const MAX_TITLE: usize = 80;
 
@@ -56,7 +63,16 @@ const NOTIFICATIONS: &[(&str, Handler)] = &[
     ("winc/openFile", open_file),
 ];
 
-/// 返回 `winc/initialize` 中的 `capabilities`：接受的节点类型和通知。
+/// 读取一条插件发来的请求的参数的函数。
+type RequestHandler = fn(&Json) -> Result<Request, Reason>;
+
+/// Winc 应答的请求：方法名与解析函数，在 `winc/initialize` 中告知插件。
+const REQUESTS: &[(&str, RequestHandler)] = &[
+    ("winc/getEditor", get_editor),
+    ("winc/applyEdit", apply_edit),
+];
+
+/// 返回 `winc/initialize` 中的 `capabilities`：接受的节点类型、通知和请求。
 pub(super) fn capabilities() -> Json {
     let names = |names: Vec<&str>| {
         Json::Array(
@@ -71,6 +87,10 @@ pub(super) fn capabilities() -> Json {
         (
             "notifications",
             names(NOTIFICATIONS.iter().map(|(name, _)| *name).collect()),
+        ),
+        (
+            "requests",
+            names(REQUESTS.iter().map(|(name, _)| *name).collect()),
         ),
     ])
 }
@@ -99,6 +119,14 @@ pub(super) enum Reason {
     UrlScheme,
     /// 方法 `method` 只在用户操作插件之后的短时间内有效，而此时没有这样的操作。
     NoInteraction(&'static str),
+    /// `winc/applyEdit` 的修改超过 [`MAX_EDITS`] 处。
+    TooManyEdits,
+    /// `winc/applyEdit` 插入的文字合计超过 [`PLUGIN_TEXT_LIMIT`] 字节。
+    EditsTooLong,
+    /// `winc/applyEdit` 的修改中 `field` 所指的位置在文本之外。
+    EditOutside(&'static str),
+    /// `winc/applyEdit` 的修改相互重叠。
+    EditsOverlap,
 }
 
 impl Reason {
@@ -124,6 +152,10 @@ impl Reason {
             Self::NoInteraction(method) => {
                 t!("plugin-log-code-no-interaction", method = *method)
             }
+            Self::TooManyEdits => t!("plugin-log-code-too-many-edits", count = MAX_EDITS),
+            Self::EditsTooLong => t!("plugin-log-code-edits-too-long").to_owned(),
+            Self::EditOutside(field) => t!("plugin-log-code-edit-outside", field = *field),
+            Self::EditsOverlap => t!("plugin-log-code-edits-overlap").to_owned(),
         }
     }
 }
@@ -168,12 +200,21 @@ pub(super) enum Inbound {
         /// 从 1 起的列号。
         column: Option<usize>,
     },
-    /// 带标识的请求。Winc 不提供任何请求方法。
+    /// 方法不在 [`REQUESTS`] 中的请求。
     Request {
         /// 请求的标识。
         id: Json,
         /// 截取后的方法名。
         method: String,
+    },
+    /// Winc 应答的请求。
+    Call {
+        /// 请求的标识，原样写回应答。
+        id: Json,
+        /// 方法名。
+        method: &'static str,
+        /// 读取的参数，有误时为原因。
+        request: Result<Request, Reason>,
     },
     /// 无法解析或不属于协议的消息。
     Invalid(Reason),
@@ -191,9 +232,18 @@ fn parse_message(body: &str) -> Result<Inbound, Reason> {
     match message.get("id") {
         None | Some(Json::Null) => {}
         Some(id @ (Json::Number(_) | Json::String(_))) => {
-            return Ok(Inbound::Request {
-                id: id.clone(),
-                method: clip(method, MAX_METHOD),
+            let id = id.clone();
+            let Some(&(name, handler)) = REQUESTS.iter().find(|(name, _)| *name == method) else {
+                return Ok(Inbound::Request {
+                    id,
+                    method: clip(method, MAX_METHOD),
+                });
+            };
+            let params = message.get("params").unwrap_or(&Json::Null);
+            return Ok(Inbound::Call {
+                id,
+                method: name,
+                request: handler(params),
             });
         }
         Some(_) => return Err(Reason::BadId),
@@ -420,6 +470,104 @@ fn open_file(params: &Json) -> Result<Inbound, Reason> {
     })
 }
 
+/// Winc 应答的请求及其参数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Request {
+    /// `winc/getEditor`：读取当前文本文档。
+    GetEditor,
+    /// `winc/applyEdit`：修改文本文档。
+    ApplyEdit(EditRequest),
+}
+
+/// `winc/applyEdit` 的参数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct EditRequest {
+    /// 文档在本窗口中的标识。
+    pub(super) document: u64,
+    /// 插件读取文档时的版本号。
+    pub(super) revision: u64,
+    /// 各处修改，位置均指该版本的文本，顺序任意。
+    pub(super) edits: Vec<TextEdit>,
+}
+
+/// 一处修改：把 `start` 到 `end` 之间的文字换成 `text`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct TextEdit {
+    /// 起点。
+    pub(super) start: Position,
+    /// 终点，不在起点之前。
+    pub(super) end: Position,
+    /// 插入的文字。
+    pub(super) text: String,
+}
+
+/// 文本中的位置：行号和列号都从 1 起，列号按字符计。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Position {
+    /// 行号。
+    pub(super) line: usize,
+    /// 列号。
+    pub(super) column: usize,
+}
+
+/// 读取 `winc/getEditor` 的参数：不需要参数，给出的参数被忽略。
+fn get_editor(_: &Json) -> Result<Request, Reason> {
+    Ok(Request::GetEditor)
+}
+
+/// 读取 `value` 中在 `min..=max` 之内的整数。
+fn integer(value: Option<&Json>, min: f64, max: f64) -> Option<u64> {
+    let n = value?.as_number()?;
+    (n.fract() == 0.0 && (min..=max).contains(&n)).then_some(n as u64)
+}
+
+/// 读取 `value` 中的位置，行号或列号缺失、不是正整数时为 `None`。
+fn position(value: Option<&Json>) -> Option<Position> {
+    let value = value?;
+    let ordinal = |key| integer(value.get(key), 1.0, f64::from(u32::MAX)).map(|n| n as usize);
+    Some(Position {
+        line: ordinal("line")?,
+        column: ordinal("column")?,
+    })
+}
+
+/// 读取 `winc/applyEdit` 的参数。位置是否在文本之内、修改是否重叠要对照文档检查。
+fn apply_edit(params: &Json) -> Result<Request, Reason> {
+    let bad = |field| Reason::BadParams {
+        method: "winc/applyEdit",
+        field,
+    };
+    let document =
+        integer(params.get("document"), 0.0, MAX_INTEGER).ok_or_else(|| bad("document"))?;
+    let revision =
+        integer(params.get("revision"), 0.0, MAX_INTEGER).ok_or_else(|| bad("revision"))?;
+    let items = (params.get("edits").and_then(Json::as_array)).ok_or_else(|| bad("edits"))?;
+    if items.len() > MAX_EDITS {
+        return Err(Reason::TooManyEdits);
+    }
+    let edits = (items.iter())
+        .map(|item| {
+            let start = position(item.get("start")).ok_or_else(|| bad("start"))?;
+            let end = (position(item.get("end")).filter(|end| *end >= start))
+                .ok_or_else(|| bad("end"))?;
+            let text = (item.get("text").and_then(Json::as_str)).ok_or_else(|| bad("text"))?;
+            Ok(TextEdit {
+                start,
+                end,
+                text: text.to_owned(),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if edits.iter().map(|edit| edit.text.len()).sum::<usize>() > PLUGIN_TEXT_LIMIT {
+        return Err(Reason::EditsTooLong);
+    }
+    Ok(Request::ApplyEdit(EditRequest {
+        document,
+        revision,
+        edits,
+    }))
+}
+
 /// 返回通知消息 `method` 的正文。
 pub(super) fn notification(method: &str, params: Json) -> String {
     Json::object([
@@ -430,11 +578,21 @@ pub(super) fn notification(method: &str, params: Json) -> String {
     .compact()
 }
 
-/// 返回对请求 `id` 的应答正文：方法不存在。
-pub(super) fn method_not_found(id: Json) -> String {
+/// 返回对请求 `id` 的成功应答正文，结果为 `result`。
+pub(super) fn response(id: Json, result: Json) -> String {
+    Json::object([
+        ("jsonrpc", Json::String("2.0".to_owned())),
+        ("id", id),
+        ("result", result),
+    ])
+    .compact()
+}
+
+/// 返回对请求 `id` 的错误应答正文，错误码为 `code`，说明为 `message`。
+pub(super) fn error_response(id: Json, code: i32, message: &str) -> String {
     let error = Json::object([
-        ("code", Json::Number(METHOD_NOT_FOUND)),
-        ("message", Json::String("Method not found".to_owned())),
+        ("code", Json::Number(f64::from(code))),
+        ("message", Json::String(message.to_owned())),
     ]);
     Json::object([
         ("jsonrpc", Json::String("2.0".to_owned())),
@@ -442,4 +600,9 @@ pub(super) fn method_not_found(id: Json) -> String {
         ("error", error),
     ])
     .compact()
+}
+
+/// 返回对请求 `id` 的应答正文：方法不存在。
+pub(super) fn method_not_found(id: Json) -> String {
+    error_response(id, METHOD_NOT_FOUND, "Method not found")
 }

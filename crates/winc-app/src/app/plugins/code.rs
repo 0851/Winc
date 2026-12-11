@@ -3,6 +3,7 @@
 //! 每个窗口对每个插件至多运行一个进程。进程在第一次使用页面或主进程动作时才启动，没有使用
 //! 过代码插件的窗口不创建线程，也不占用额外的内存。
 
+mod editor;
 mod messages;
 mod process;
 mod spec;
@@ -40,6 +41,8 @@ const NOTICE_WINDOW: Duration = Duration::from_secs(10);
 const IGNORED_LIMIT: u32 = 1000;
 /// 用户操作插件之后，`winc/openUrl` 和 `winc/openFile` 在这段时间内有效（5 秒）。
 const INTERACTION_WINDOW: Duration = Duration::from_secs(5);
+/// 用户操作插件之后，`winc/applyEdit` 在这段时间内有效（30 秒）。
+const EDIT_WINDOW: Duration = Duration::from_secs(30);
 
 /// 进程所处的阶段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +82,11 @@ struct Process {
     command: String,
     /// 用户最近一次操作插件的时刻，被 `winc/openUrl` 或 `winc/openFile` 用掉后清空。
     interaction: Option<Instant>,
+    /// 用户最近一次操作插件的时刻，被 `winc/applyEdit` 用掉后清空。
+    edit_grant: Option<Instant>,
+    /// 测试用：没有连接时发给进程的消息。
+    #[cfg(test)]
+    sent: Vec<String>,
 }
 
 impl std::fmt::Debug for Process {
@@ -105,6 +113,9 @@ impl Process {
             run: 0,
             command: String::new(),
             interaction: None,
+            edit_grant: None,
+            #[cfg(test)]
+            sent: Vec::new(),
         }
     }
 
@@ -113,6 +124,7 @@ impl Process {
         self.peer = None;
         self.queue.clear();
         self.interaction = None;
+        self.edit_grant = None;
         self.phase = Phase::Stopped;
     }
 
@@ -120,6 +132,11 @@ impl Process {
     fn take_interaction(&mut self, now: Instant) -> bool {
         (self.interaction.take())
             .is_some_and(|at| now.saturating_duration_since(at) <= INTERACTION_WINDOW)
+    }
+
+    /// 取用最近一次用户操作的编辑许可：它在 [`EDIT_WINDOW`] 之内时返回真，无论是否有效都已用掉。
+    fn take_edit_grant(&mut self, now: Instant) -> bool {
+        (self.edit_grant.take()).is_some_and(|at| now.saturating_duration_since(at) <= EDIT_WINDOW)
     }
 
     /// 记下一次意外退出。
@@ -143,6 +160,8 @@ impl Process {
         match (self.phase, &self.peer) {
             (Phase::Running, Some(peer)) => peer.send(body),
             (Phase::Starting, _) if self.queue.len() < MAX_QUEUED => self.queue.push(body),
+            #[cfg(test)]
+            (Phase::Running, None) => self.sent.push(body),
             _ => {}
         }
     }
@@ -205,5 +224,13 @@ impl App {
         }
         let started = t!("plugin-log-code-started", command = command);
         self.start_plugin_log(plugin, run, &started);
+    }
+
+    /// 测试用：取出 [`App::code_fake_start`] 登记的插件 `plugin` 此后收到的消息。
+    pub(in crate::app) fn code_fake_sent(&mut self, plugin: &str) -> Vec<String> {
+        (self.plugins.as_mut())
+            .and_then(|plugins| plugins.code.running.get_mut(plugin))
+            .map(|process| std::mem::take(&mut process.sent))
+            .unwrap_or_default()
     }
 }

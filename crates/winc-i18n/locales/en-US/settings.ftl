@@ -927,7 +927,15 @@ plugin-log-code-no-interaction = { $method } is only allowed once within 5 secon
 plugin-log-code-open-failed = Could not open { $target }: { $error }
 plugin-log-code-open-unsupported = Ignored winc/openFile for { $target }: only local files can be opened
 plugin-log-code-not-file = Ignored winc/openFile: { $target } is not a file
-plugin-log-code-request = Ignored a request: Winc does not support requests ({ $method })
+plugin-log-code-request = Refused a request: Winc does not provide { $method }
+plugin-log-code-request-failed = { $method } failed: { $reason }
+plugin-log-code-too-many-edits = winc/applyEdit accepts at most { $count } edits in "edits"
+plugin-log-code-edits-too-long = the inserted text in "edits" of winc/applyEdit exceeds 16 MiB
+plugin-log-code-edit-outside = an edit of winc/applyEdit has a "{ $field }" outside the text
+plugin-log-code-edits-overlap = the edits of winc/applyEdit overlap
+plugin-log-code-document-too-large = the document is larger than 16 MiB
+plugin-log-code-document-changed = the document was closed or changed since the plugin read it
+plugin-log-code-edit-no-interaction = edits are only allowed once within 30 seconds after a click on the plugin, an action or a page you opened
 plugin-log-code-dropped =
     { $count ->
         [one] 1 node of the page "{ $page }" was dropped because it is invalid or over the limit

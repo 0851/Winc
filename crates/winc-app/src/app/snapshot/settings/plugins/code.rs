@@ -288,3 +288,139 @@ fn rich_nodes_are_validated_and_the_page_text_is_budgeted() {
     assert!(lines[1].contains('8') && lines[2].contains('8'), "{log}");
     delete_for_test(&dir).unwrap();
 }
+
+/// 返回插件发给 Winc 的请求 `method` 的正文。
+fn request(id: Json, method: &str, params: Json) -> String {
+    let message = Json::object([
+        ("jsonrpc", text("2.0")),
+        ("id", id),
+        ("method", text(method)),
+        ("params", params),
+    ]);
+    message.compact()
+}
+
+/// 返回 `winc/applyEdit` 的一处修改：第 `line` 行第 `from` 到第 `to` 列换成 `inserted`。
+fn edit(line: f64, from: f64, to: f64, inserted: &str) -> Json {
+    let at = |column| {
+        Json::object([
+            ("line", Json::Number(line)),
+            ("column", Json::Number(column)),
+        ])
+    };
+    Json::object([
+        ("start", at(from)),
+        ("end", at(to)),
+        ("text", text(inserted)),
+    ])
+}
+
+/// 返回插件 `acme.a` 最近收到的一条消息。
+fn last_reply(app: &mut App) -> Json {
+    let sent = app.code_fake_sent("acme.a");
+    Json::parse(sent.last().expect("the plugin must receive a reply")).unwrap()
+}
+
+/// 打开 `short.rs` 并登记插件 `acme.a` 已启动，返回插件用 `winc/getEditor` 读到的文档标识和
+/// 版本号。
+fn editor_with_plugin(dir: &Path) -> (App, Json, f64) {
+    let mut app = app_with(dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.open_path(&dir.join("short.rs"));
+    app.code_fake_start("acme.a", "python3 main.py");
+    app.code_message(
+        "acme.a",
+        &request(text("read"), "winc/getEditor", Json::Null),
+    );
+    let reply = last_reply(&mut app);
+    assert_eq!(reply.get("id"), Some(&text("read")));
+    let result = reply.get("result").unwrap();
+    assert_eq!(result.get("name"), Some(&text("short.rs")));
+    assert_eq!(
+        result.get("text"),
+        Some(&text("fn main() {\n    println!(\"hello\");\n}\n"))
+    );
+    let document = result.get("document").unwrap().clone();
+    let revision = result.get("revision").and_then(Json::as_number).unwrap();
+    (app, document, revision)
+}
+
+/// 返回当前文档的全文。
+fn whole_text(app: &App) -> String {
+    let doc = app.editor.active().unwrap();
+    doc.text().rope().unwrap().to_string()
+}
+
+/// `winc/applyEdit` 的版本号与插件读到的不符时被拒绝，文本不变。用户操作之后按读到的版本号
+/// 发来的两处修改（顺序与位置相反）一起应用，主光标停在后一处插入的文字末尾，一次撤销恢复原文。
+#[test]
+fn apply_edit_checks_the_revision_and_is_one_undo_step() {
+    let dir = sample_folder("settings-plugin-code-apply-edit");
+    let (mut app, document, revision) = editor_with_plugin(&dir);
+    let original = whole_text(&app);
+    let edits = Json::Array(vec![
+        edit(2.0, 5.0, 13.0, "print!"),
+        edit(1.0, 4.0, 8.0, "start"),
+    ]);
+    let apply = |revision: f64| {
+        let params = Json::object([
+            ("document", document.clone()),
+            ("revision", Json::Number(revision)),
+            ("edits", edits.clone()),
+        ]);
+        request(Json::Number(9.0), "winc/applyEdit", params)
+    };
+    app.plugin_page_event("acme.a", "main", PageEvent::Click("go".into()));
+
+    app.code_message("acme.a", &apply(revision + 1.0));
+    let reply = last_reply(&mut app);
+    assert_eq!(reply.get("id"), Some(&Json::Number(9.0)));
+    let code = reply.get("error").and_then(|e| e.get("code")?.as_number());
+    assert_eq!(code, Some(-32002.0));
+    assert_eq!(whole_text(&app), original);
+
+    app.code_message("acme.a", &apply(revision));
+    let reply = last_reply(&mut app);
+    let applied = reply.get("result").and_then(|r| r.get("applied"));
+    assert_eq!(applied, Some(&Json::Bool(true)), "{reply:?}");
+    assert_eq!(
+        whole_text(&app),
+        "fn start() {\n    print!(\"hello\");\n}\n"
+    );
+    assert_eq!(app.editor.active().unwrap().selection, Selection::point(23));
+    assert!(app.editor.active().unwrap().is_dirty());
+
+    app.run(winc_editor::Command::Undo);
+    assert_eq!(whole_text(&app), original);
+    assert!(!app.editor.active().unwrap().is_dirty());
+    delete_for_test(&dir).unwrap();
+}
+
+/// 没有用户操作时 `winc/applyEdit` 被拒绝，文本不变，原因写入插件的输出记录。
+#[test]
+fn apply_edit_without_an_interaction_is_refused() {
+    let dir = sample_folder("settings-plugin-code-apply-edit-denied");
+    let (mut app, document, revision) = editor_with_plugin(&dir);
+    let original = whole_text(&app);
+    let params = Json::object([
+        ("document", document),
+        ("revision", Json::Number(revision)),
+        ("edits", Json::Array(vec![edit(1.0, 1.0, 3.0, "pub fn")])),
+    ]);
+    app.code_message(
+        "acme.a",
+        &request(Json::Number(1.0), "winc/applyEdit", params),
+    );
+    let reply = last_reply(&mut app);
+    let code = reply.get("error").and_then(|e| e.get("code")?.as_number());
+    assert_eq!(code, Some(-32004.0));
+    assert_eq!(whole_text(&app), original);
+    let log = app.plugin_command_runs.logs.text("acme.a").unwrap();
+    assert!(log.contains("winc/applyEdit"), "{log}");
+    delete_for_test(&dir).unwrap();
+}

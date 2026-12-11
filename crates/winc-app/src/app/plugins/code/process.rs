@@ -354,22 +354,30 @@ impl App {
                     process.send(messages::method_not_found(id), now);
                 }
             }
+            Inbound::Call {
+                id,
+                method,
+                request,
+            } => self.code_request(plugin, id, method, request),
             Inbound::Invalid(reason) => self.code_invalid(plugin, &reason),
         }
     }
 
     /// 把无效消息的原因 `reason` 写入插件 `plugin` 的输出记录并计数。
-    fn code_invalid(&mut self, plugin: &str, reason: &Reason) {
+    pub(super) fn code_invalid(&mut self, plugin: &str, reason: &Reason) {
         let text = t!("plugin-log-code-invalid", reason = reason.text());
         self.code_log(plugin, &text);
         self.code_ignored(plugin);
     }
 
-    /// 记下用户刚操作了插件 `plugin`，此后 [`INTERACTION_WINDOW`] 内允许它打开一次地址或文件。
+    /// 记下用户刚操作了插件 `plugin`：此后 [`INTERACTION_WINDOW`] 内允许它打开一次地址或文件，
+    /// [`EDIT_WINDOW`] 内允许它修改一次文档。
     pub(in crate::app) fn code_interacted(&mut self, plugin: &str) {
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
         if let Some(process) = process {
-            process.interaction = Some(Instant::now());
+            let now = Instant::now();
+            process.interaction = Some(now);
+            process.edit_grant = Some(now);
         }
     }
 

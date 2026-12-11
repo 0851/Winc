@@ -1,0 +1,262 @@
+//! 代码插件读取和修改文本文档的请求：`winc/getEditor` 与 `winc/applyEdit`。
+//!
+//! 两个请求都在界面线程上立即应答，读取和修改的文字以 [`PLUGIN_TEXT_LIMIT`] 为上限。
+
+use std::ops::Range;
+
+use winc_core::edit::{Change, EditKind, Transaction};
+use winc_editor::shell::PLUGIN_TEXT_LIMIT;
+use winc_editor::{Document, DocumentId};
+
+use super::messages::{self, EditRequest, Position, Reason, Request};
+use super::*;
+
+/// 文档超过 [`PLUGIN_TEXT_LIMIT`] 时返回的错误码。
+const DOCUMENT_TOO_LARGE: i32 = -32001;
+/// 文档已关闭、版本号不符或处于临时状态时返回的错误码。
+const DOCUMENT_CHANGED: i32 = -32002;
+/// 文档只读时返回的错误码。
+const READ_ONLY: i32 = -32003;
+/// 没有可用的用户操作时返回的错误码。
+const NO_INTERACTION: i32 = -32004;
+
+/// 请求失败的原因。
+enum Failure {
+    /// 参数有误。
+    Params(Reason),
+    /// 文档超过 [`PLUGIN_TEXT_LIMIT`]。
+    TooLarge,
+    /// 文档已关闭、版本号不符或处于临时状态。
+    Changed,
+    /// 文档只读，值为原因。
+    ReadOnly(&'static str),
+    /// 没有可用的用户操作。
+    NoInteraction,
+}
+
+impl Failure {
+    /// 应答中的错误码。
+    fn code(&self) -> i32 {
+        match self {
+            Self::Params(_) => messages::INVALID_PARAMS,
+            Self::TooLarge => DOCUMENT_TOO_LARGE,
+            Self::Changed => DOCUMENT_CHANGED,
+            Self::ReadOnly(_) => READ_ONLY,
+            Self::NoInteraction => NO_INTERACTION,
+        }
+    }
+
+    /// 写入输出记录和应答的说明。
+    fn text(&self) -> String {
+        match self {
+            Self::Params(reason) => reason.text(),
+            Self::TooLarge => t!("plugin-log-code-document-too-large").to_owned(),
+            Self::Changed => t!("plugin-log-code-document-changed").to_owned(),
+            Self::ReadOnly(reason) => (*reason).to_owned(),
+            Self::NoInteraction => t!("plugin-log-code-edit-no-interaction").to_owned(),
+        }
+    }
+}
+
+/// 文档 `doc` 是否为用户当作文本编辑的文档：能编辑文本（不是插件页面等阅读标签、终端、
+/// 差异、日志、图片或十六进制视图），不是输出标签，且文本已经读入。
+fn text_document(doc: &Document) -> bool {
+    doc.edits_text() && doc.title.is_none() && doc.holds_file_text()
+}
+
+/// 返回整数 `n` 对应的 JSON 数。
+fn number(n: usize) -> Json {
+    Json::Number(n as f64)
+}
+
+/// 返回文本 `text` 中字符位置 `pos` 对应的 JSON 位置，行号和列号从 1 起。
+fn point(text: &impl Lines, pos: usize) -> Json {
+    let line = text.line_of(pos);
+    Json::object([
+        ("line", number(line + 1)),
+        ("column", number(pos - text.line_start(line) + 1)),
+    ])
+}
+
+/// 返回文本 `text` 中位置 `at` 对应的字符位置，位置在文本之外时为 `None`。
+fn offset(text: &impl Lines, at: Position) -> Option<usize> {
+    let line = at.line - 1;
+    if line >= text.line_count() || at.column - 1 > text.line_len(line) {
+        return None;
+    }
+    Some(text.line_start(line) + at.column - 1)
+}
+
+impl App {
+    /// 应答插件 `plugin` 的请求 `id`（方法 `method`）：执行 `request`，失败时把原因写入
+    /// 输出记录，参数有误的请求同时计入无效消息。
+    pub(super) fn code_request(
+        &mut self,
+        plugin: &str,
+        id: Json,
+        method: &'static str,
+        request: Result<Request, Reason>,
+    ) {
+        let result = request
+            .map_err(Failure::Params)
+            .and_then(|request| match request {
+                Request::GetEditor => self.code_editor_state(),
+                Request::ApplyEdit(edit) => self.code_apply_edit(plugin, &edit),
+            });
+        let body = match result {
+            Ok(result) => messages::response(id, result),
+            Err(failure) => {
+                let text = failure.text();
+                if let Failure::Params(reason) = &failure {
+                    self.code_invalid(plugin, reason);
+                } else {
+                    let line = t!(
+                        "plugin-log-code-request-failed",
+                        method = method,
+                        reason = text.as_str()
+                    );
+                    self.code_log(plugin, &line);
+                }
+                messages::error_response(id, failure.code(), &text)
+            }
+        };
+        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
+        if let Some(process) = process {
+            process.send(body, Instant::now());
+        }
+    }
+
+    /// 返回插件读写的文档：当前标签是文本文档时为它，否则为本窗口最近使用过的文本文档。
+    fn code_document(&self) -> Option<&Document> {
+        let active = self.editor.active().filter(|doc| text_document(doc));
+        active.or_else(|| {
+            (self.tab_switch.recent().iter())
+                .filter_map(|&id| self.editor.document(id))
+                .find(|doc| text_document(doc))
+        })
+    }
+
+    /// `winc/getEditor` 的结果：插件读写的文档的内容和选区，没有文本文档时为 `null`。
+    fn code_editor_state(&self) -> Result<Json, Failure> {
+        let Some(doc) = self.code_document() else {
+            return Ok(Json::Null);
+        };
+        let content = doc.text();
+        let text = (content.text_range(0, content.end_pos(), PLUGIN_TEXT_LIMIT as u64))
+            .ok_or(Failure::TooLarge)?;
+        let selection = |selection: Selection| {
+            Json::object([
+                ("start", point(content, selection.from())),
+                ("end", point(content, selection.to())),
+                ("reversed", Json::Bool(selection.head < selection.anchor)),
+            ])
+        };
+        let selections = std::iter::once(doc.selection)
+            .chain(doc.extra_selections().iter().copied())
+            .map(selection)
+            .collect();
+        let path = (doc.path.as_deref())
+            .filter(|path| !winc_backend::is_remote(path))
+            .map_or(Json::Null, |path| {
+                Json::String(path.to_string_lossy().into_owned())
+            });
+        Ok(Json::object([
+            ("document", Json::Number(doc.id.0 as f64)),
+            ("revision", Json::Number(doc.revision as f64)),
+            ("name", Json::String(doc.name().into_owned())),
+            ("path", path),
+            (
+                "language",
+                Json::String(doc.highlighter.language().id.to_owned()),
+            ),
+            ("readOnly", Json::Bool(doc.readonly_reason().is_some())),
+            ("text", Json::String(text)),
+            ("selections", Json::Array(selections)),
+        ]))
+    }
+
+    /// 执行插件 `plugin` 的 `winc/applyEdit`：全部修改作为一个撤销单元应用，主光标移到按位置
+    /// 最后一处修改插入的文字末尾。
+    ///
+    /// 检查都通过之后才用掉用户操作的编辑许可。
+    fn code_apply_edit(&mut self, plugin: &str, request: &EditRequest) -> Result<Json, Failure> {
+        let id = DocumentId(request.document);
+        let doc = (self.editor.document(id))
+            .filter(|doc| text_document(doc))
+            .filter(|doc| doc.revision == request.revision && !doc.in_provisional())
+            .ok_or(Failure::Changed)?;
+        if let Some(reason) = doc.readonly_reason() {
+            return Err(Failure::ReadOnly(reason));
+        }
+        let content = doc.text();
+        if content.byte_len(0, content.end_pos()) > PLUGIN_TEXT_LIMIT as u64 {
+            return Err(Failure::TooLarge);
+        }
+        let mut edits = Vec::with_capacity(request.edits.len());
+        for edit in &request.edits {
+            let start = offset(content, edit.start);
+            let start = start.ok_or(Failure::Params(Reason::EditOutside("start")))?;
+            let end = offset(content, edit.end);
+            let end = end.ok_or(Failure::Params(Reason::EditOutside("end")))?;
+            edits.push((start..end, edit.text.as_str()));
+        }
+        // 同一位置的插入保持请求中的先后。
+        edits.sort_by_key(|(range, _)| (range.start, range.end));
+        if (edits.windows(2)).any(|pair| pair[1].0.start < pair[0].0.end) {
+            return Err(Failure::Params(Reason::EditsOverlap));
+        }
+        let Some(changes) = changes(content, &edits) else {
+            return Ok(Json::object([("applied", Json::Bool(true))]));
+        };
+        let now = Instant::now();
+        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
+        if !process.is_some_and(|process| process.take_edit_grant(now)) {
+            return Err(Failure::NoInteraction);
+        }
+        let Some(doc) = self.editor.document_mut(id) else {
+            return Err(Failure::Changed);
+        };
+        let last = changes
+            .last()
+            .map_or(0, |c| c.start + c.inserted.chars().count());
+        let mut transaction = Transaction::new(
+            changes,
+            doc.selection,
+            Selection::point(last),
+            EditKind::Other,
+        );
+        transaction.extra_before = doc.extra_selections().to_vec();
+        doc.history.seal();
+        doc.apply(transaction);
+        doc.history.seal();
+        if self.editor.active().is_some_and(|doc| doc.id == id) {
+            self.relayout();
+            self.ensure_caret_visible();
+            self.reset_blink();
+        }
+        self.request_redraw();
+        Ok(Json::object([("applied", Json::Bool(true))]))
+    }
+}
+
+/// 把按位置排好、互不重叠的修改 `edits` 转成依次应用的 [`Change`]：每一处的起点计入之前各处
+/// 修改引起的位移。没有修改时为 `None`。
+fn changes(text: &impl Lines, edits: &[(Range<usize>, &str)]) -> Option<Vec<Change>> {
+    if edits.is_empty() {
+        return None;
+    }
+    let mut shift = 0isize;
+    let changes = (edits.iter())
+        .map(|(range, inserted)| {
+            let removed = text.substring(range.start, range.end);
+            let start = range.start.saturating_add_signed(shift);
+            shift += inserted.chars().count() as isize - (range.end - range.start) as isize;
+            Change {
+                start,
+                removed,
+                inserted: (*inserted).to_owned(),
+            }
+        })
+        .collect();
+    Some(changes)
+}
