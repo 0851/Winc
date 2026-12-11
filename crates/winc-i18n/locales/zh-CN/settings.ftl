@@ -687,6 +687,7 @@ settings-keys-takes-typing = 不带修饰键的 { $key } 会取代编辑区和�
 settings-keys-modified = 已修改
 settings-keys-press = 按下快捷键
 settings-keys-plugin-row = { $plugin }：{ $title }
+settings-keys-plugin-page = 打开「{ $title }」
 settings-keys-plugin-assigned = 由插件指定
 settings-keys-plugin-override = 将该按键分配给其他命令即可取代它。
 settings-keys-import-from = 从 { $name } 导入…

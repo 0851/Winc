@@ -145,6 +145,11 @@ fn row_title(name: &str, title: &str) -> Arc<str> {
     Arc::from(t!("settings-keys-plugin-row", plugin = name, title = title))
 }
 
+/// 打开页面 `title` 的行在插件名称之后的标题，与命令面板中的说法一致。
+fn open_title(title: &str) -> String {
+    t!("settings-keys-plugin-page", title = title).to_string()
+}
+
 /// 插件快捷键指向内联片段时的标题。
 fn inline_title() -> &'static str {
     t!("completion-kind-snippet")
@@ -247,7 +252,10 @@ pub(super) fn collect<'a>(
         } else if let Some(&index) = active.dialog_ids.get(target) {
             active.dialogs[index].dialog.title.clone()
         } else if let Some(code) = code_target(target) {
-            active.code_title(&code).to_owned()
+            match code {
+                CodeTarget::Page { .. } => open_title(active.code_title(&code)),
+                CodeTarget::Main { .. } => active.code_title(&code).to_owned(),
+            }
         } else {
             (active.snippets.names.get(target)).map_or_else(String::new, |named| named.name.clone())
         }
@@ -281,7 +289,16 @@ pub(super) fn collect<'a>(
         if let Some(code) = active.code.get(plugin.id.as_str()) {
             for page in &code.pages {
                 let id = format!("page:{}.{}", plugin.id, page.id);
-                builder.target(index, row_title(name, &page.title), &id, &keys_for(&id));
+                let title = row_title(name, &open_title(&page.title));
+                builder.target(index, title, &id, &keys_for(&id));
+            }
+            // 动作没有单独的清单，按清单中指向它的快捷键列出，键与其他插件冲突而未生效时也列出。
+            for binding in &plugin.keybindings {
+                if let KeybindingTarget::Main(id) = &binding.target
+                    && code_target(id).is_some_and(|code| code.plugin() == plugin.id)
+                {
+                    builder.target(index, row_title(name, &title_of(id)), id, &keys_for(id));
+                }
             }
         }
         for (at, keys) in assigned {
@@ -356,7 +373,7 @@ pub(super) fn manifest_rows(index: usize, plugin: &Plugin, config: &Config) -> V
                 .map_or_else(|| name.to_owned(), |dialog| dialog.title.clone()),
             (Some("page"), Some(name)) => (plugin.pages.iter())
                 .find(|page| page.id == name)
-                .map_or_else(|| name.to_owned(), |page| page.title.clone()),
+                .map_or_else(|| name.to_owned(), |page| open_title(&page.title)),
             (_, Some(name)) => name.to_owned(),
             (_, None) => body.to_owned(),
         }

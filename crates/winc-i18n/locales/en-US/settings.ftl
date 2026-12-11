@@ -687,6 +687,7 @@ settings-keys-takes-typing = { $key } without a modifier replaces typing in the 
 settings-keys-modified = Modified
 settings-keys-press = Press keys
 settings-keys-plugin-row = { $plugin }: { $title }
+settings-keys-plugin-page = Open { $title }
 settings-keys-plugin-assigned = Assigned by the plugin
 settings-keys-plugin-override = Assign the key to another command to override it.
 settings-keys-import-from = Import from { $name }…
