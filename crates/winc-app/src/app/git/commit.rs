@@ -1107,31 +1107,6 @@ impl Default for CommitState {
 }
 
 impl App {
-    /// 当前能用的侧栏视图：文件、搜索，Git 模块开着且目录在仓库里时加提交，最后是插件页面。
-    pub(crate) fn sidebar_views(&self) -> Vec<crate::layout::SidebarView> {
-        let mut views = crate::layout::BASE_VIEWS.to_vec();
-        if self.git.root.is_some() {
-            views.push(crate::layout::SidebarView::Commit);
-        }
-        self.with_plugin_views(views)
-    }
-
-    /// 顶栏里各视图切换图标的位置。
-    ///
-    /// 「提交」一段出现、消失途中按比例变窄，消失途中也还在。
-    pub(crate) fn sidebar_tabs(&self) -> Vec<(Rect, crate::layout::SidebarView)> {
-        use crate::layout::SidebarView;
-        let mut views = self.sidebar_views();
-        if !views.contains(&SidebarView::Commit) && self.view_tab_share(SidebarView::Commit) > 0.0 {
-            views.insert(crate::layout::BASE_VIEWS.len(), SidebarView::Commit);
-        }
-        let views: Vec<_> = views
-            .into_iter()
-            .map(|v| (v, self.view_tab_share(v)))
-            .collect();
-        crate::layout::view_tabs(self.layout.sidebar_button, self.layout.sidebar, &views)
-    }
-
     /// 视图 `view` 那一段的显示比例：「提交」一段出现、消失途中小于 1。
     pub(crate) fn view_tab_share(&self, view: crate::layout::SidebarView) -> f32 {
         match view {

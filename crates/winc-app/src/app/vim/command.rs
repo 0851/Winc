@@ -778,19 +778,7 @@ impl App {
                 .collect(),
         };
         self.finish_name_input();
-        self.overlays.picker.places = None;
-        self.overlays.picker.branch_rows = None;
-        self.overlays.picker.location_rows = None;
-        self.overlays.picker.folders = false;
-        self.overlays.picker.recent_files = false;
-        self.overlays.picker.languages = false;
-        self.overlays.picker.wsl_distros = false;
-        self.overlays.picker.snippets = false;
-        self.overlays.picker.python = None;
-        self.overlays.picker.notices = false;
-        self.overlays.picker.remote = None;
-        self.overlays.picker.plugin = None;
-        self.overlays.picker.vim_list = Some(VimList {
+        self.overlays.picker.mode = crate::app::workspace::picker::PickerMode::Vim(VimList {
             kind: listing,
             rows,
         });
@@ -809,7 +797,7 @@ impl App {
     /// 按查询筛选列表：名字或内容中含有查询的各行，不区分大小写。
     pub(in crate::app) fn vim_list_refresh(&mut self) {
         let needle = self.overlays.picker.input.text().to_lowercase();
-        let Some(list) = &self.overlays.picker.vim_list else {
+        let Some(list) = self.overlays.picker.vim_list() else {
             return;
         };
         let fits = |row: &VimRow| {
@@ -823,7 +811,7 @@ impl App {
     /// 选中列表中的一行：粘贴寄存器、跳转到标记或切换到文档。
     pub(in crate::app) fn vim_list_accept(&mut self) {
         let row = (self.overlays.picker.hits.get(self.overlays.picker.selected))
-            .and_then(|index| self.overlays.picker.vim_list.as_ref()?.rows.get(*index));
+            .and_then(|index| self.overlays.picker.vim_list()?.rows.get(*index));
         let Some(target) = row.map(|row| row.target) else {
             return;
         };

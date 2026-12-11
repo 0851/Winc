@@ -338,7 +338,7 @@ impl App {
             return;
         }
         self.dismiss_lsp_completion();
-        if self.overlays.picker.open && self.overlays.picker.snippets {
+        if self.overlays.picker.open && self.overlays.picker.snippets() {
             self.picker_refresh();
         }
         self.request_redraw();
@@ -454,7 +454,7 @@ impl App {
     pub(in crate::app) fn snippet_context_target(&self, x: f32, y: f32) -> Option<MenuTarget> {
         let picker = &self.overlays.picker;
         let entry = if picker.open {
-            if !picker.snippets {
+            if !picker.snippets() {
                 return None;
             }
             let parts = crate::app::workspace::picker::picker_parts(self, self.layout.picker);

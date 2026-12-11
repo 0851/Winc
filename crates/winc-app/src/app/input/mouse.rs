@@ -13,6 +13,13 @@ mod text_drag;
 
 use target::*;
 
+/// 保留按下时的坐标和动作，页面按钮还要核对文档、标识和地址。
+pub(in crate::app) struct DeferredPress {
+    at: (f32, f32),
+    target: Target,
+    page: Option<(crate::app::plugins::page_input::PageHit, Option<u64>)>,
+}
+
 use std::time::Instant;
 
 use winit::event::{MouseButton, MouseScrollDelta, TouchPhase};
@@ -165,7 +172,7 @@ impl App {
         // 拖动文字时放下的位置按拖动状态计算，在结束拖动之前取得；文档在拖动期间改变时不放下。
         self.end_stale_text_drag();
         let (text_drag, dropped) = (self.pointer.drag, self.text_drop());
-        self.pointer.drag = Drag::None;
+        self.end_pointer_drag();
         if let Drag::MoveText { at, .. } = text_drag {
             self.release_text_drag(at, dropped);
         }

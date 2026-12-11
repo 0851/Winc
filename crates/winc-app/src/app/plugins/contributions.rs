@@ -1146,12 +1146,12 @@ impl App {
         if plugin_row(self.settings.key_spot) {
             self.settings.key_spot = None;
         }
-        if self.overlays.picker.open && self.overlays.picker.snippets && !self.plugins_enabled() {
+        if self.overlays.picker.open && self.overlays.picker.snippets() && !self.plugins_enabled() {
             self.close_picker();
         } else if self.overlays.picker.open
             && (self.picker_lists_commands()
-                || self.overlays.picker.languages
-                || self.overlays.picker.snippets)
+                || self.overlays.picker.languages()
+                || self.overlays.picker.snippets())
         {
             self.picker_refresh();
         }

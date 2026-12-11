@@ -11,8 +11,10 @@ impl App {
     pub(in crate::app) fn on_mouse_down(&mut self, button: MouseButton) {
         // 上一次按下没有收到松开：不再等它。
         self.pointer.deferred_press = None;
-        if button == MouseButton::Left && self.defers_press() {
-            self.pointer.deferred_press = Some(self.pointer.mouse);
+        if button == MouseButton::Left
+            && let Some(press) = self.deferred_target(self.pointer.mouse)
+        {
+            self.pointer.deferred_press = Some(press);
             return;
         }
         self.mouse_pressed(button);
@@ -23,18 +25,27 @@ impl App {
     ///
     /// 只包括点一下就完成的按钮；打开菜单的按钮、可以拖动的部件（标签、文件树、滚动条、
     /// 分隔条、文字）按下就开始响应。
-    fn defers_press(&self) -> bool {
+    fn deferred_target(&self, at: (f32, f32)) -> Option<DeferredPress> {
         if self.settings.open
             || self.overlays.has_dialog()
             || self.overlays.picker.open
             || self.lsp_renaming()
             || self.pointer.modifiers.control_key() && cfg!(target_os = "macos")
         {
-            return false;
+            return None;
         }
-        let (x, y) = self.pointer.mouse;
-        let target = self.target_at(x, y);
-        matches!(
+        let target = self.target_at(at.0, at.1);
+        let page = if let Target::PluginPage(index) = target {
+            if self.page_press_immediate(index) {
+                return None;
+            }
+            let (_, hit) = self.page_hit_at(index, at)?;
+            let revision = match &self.plugin_page(hit.doc)?.state {
+                crate::app::plugins::pages::PageState::Ready(tree) => Some(tree.revision),
+                _ => None,
+            };
+            Some((hit, revision))
+        } else if matches!(
             target,
             Target::NoticeButton(..)
                 | Target::NoticeClose(_)
@@ -48,17 +59,30 @@ impl App {
                 | Target::Placeholder(_)
                 | Target::Start(_)
                 | Target::HttpRun(_)
-        ) || matches!(target, Target::PluginPage(at) if !self.page_press_immediate(at))
+        ) {
+            None
+        } else {
+            return None;
+        };
+        Some(DeferredPress { at, target, page })
     }
 
     /// 左键松开：按下时留待松开的按钮，鼠标仍在同一个按钮上才执行。
     pub(in crate::app) fn release_button(&mut self) {
         self.release_color_picker();
-        let Some((px, py)) = self.pointer.deferred_press.take() else {
+        let Some(press) = self.pointer.deferred_press.take() else {
             return;
         };
-        let (x, y) = self.pointer.mouse;
-        if self.target_at(px, py) == self.target_at(x, y) {
+        let same = |at| {
+            self.deferred_target(at).is_some_and(|now| {
+                if press.page.is_some() {
+                    now.page == press.page
+                } else {
+                    now.target == press.target
+                }
+            })
+        };
+        if same(press.at) && same(self.pointer.mouse) {
             self.mouse_pressed(MouseButton::Left);
             self.settle_tree();
         }

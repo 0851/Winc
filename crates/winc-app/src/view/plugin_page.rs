@@ -10,11 +10,11 @@ mod rich;
 mod tabs;
 mod typeset;
 
-pub(crate) use code_cell::CodeCell;
+use crate::layout::FieldPaint;
 
+use crate::app::plugins::page_images::ImageId;
 use crate::app::plugins::pages::MediaSource;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use winc_typeset::ImageSlot;
 
@@ -143,15 +143,15 @@ fn push_hit(
 struct Measurer<'a, 'f> {
     app: &'a App,
     plugin: &'a str,
-    images: HashMap<PathBuf, MediaSource>,
+    images: HashMap<ImageId, MediaSource>,
     frame: &'a mut Frame<'f>,
     inputs: &'a mut [PageField],
     /// 键盘输入所在的输入框。
     typing: Option<&'a str>,
     /// 页面的底色。
     base: Color,
-    /// 折好的行：（输入框标识，宽度，折好的行）。
-    wraps: Vec<(Arc<str>, f32, AreaWrap)>,
+    /// 各输入框的绘制缓存。
+    wraps: &'a mut HashMap<String, FieldPaint>,
 }
 
 impl PageMeasure for Measurer<'_, '_> {
@@ -161,25 +161,17 @@ impl PageMeasure for Measurer<'_, '_> {
 
     fn field(&mut self, id: &str, width: f32) -> f32 {
         let room = (width - 2.0 * DIALOG_FIELD_INSET).max(1.0);
-        let lines = match self.inputs.iter_mut().find(|input| input.id == id) {
-            Some(input) => {
-                let focused = self.typing == Some(id);
-                if let Some(cell) = &mut input.code {
-                    return cell.height(self.app, self.frame, room, &mut input.field, focused);
-                }
-                let wrap = wrap_ui_area(self.app, self.frame, room, &mut input.field, focused);
-                let lines = wrap.lines();
-                self.wraps.retain(|(other, ..)| **other != *id);
-                self.wraps.push((Arc::from(id), width, wrap));
-                lines
-            }
-            None => FIELD_LINES.0,
+        let Some(input) = self.inputs.iter_mut().find(|input| input.id == id) else {
+            return 0.0;
         };
-        lines.clamp(FIELD_LINES.0, FIELD_LINES.1) as f32 * AREA_LINE + 2.0 * FIELD_PAD
+        let Some(cache) = self.wraps.get_mut(id) else {
+            return 0.0;
+        };
+        cache.height(self.app, self.frame, room, input, self.typing == Some(id))
     }
 
     fn image(&mut self, source: &MediaSource) -> Option<(f32, f32)> {
-        let path = self.app.page_image_path(self.plugin, source)?;
+        let path = self.app.page_image_id(self.plugin, source)?;
         let slot = self.app.page_image_slots()?.get(&path);
         self.images.insert(path, source.clone());
         match slot {
@@ -196,7 +188,7 @@ impl PageMeasure for Measurer<'_, '_> {
         }
     }
 
-    fn take_images(&mut self) -> HashMap<PathBuf, MediaSource> {
+    fn take_images(&mut self) -> HashMap<ImageId, MediaSource> {
         std::mem::take(&mut self.images)
     }
 
@@ -217,8 +209,9 @@ struct RowPaint {
     focus: Option<String>,
     /// 键盘输入所在的输入框。
     typing: Option<String>,
-    /// 多行输入框折好的行。
-    wraps: Vec<(Arc<str>, f32, AreaWrap)>,
+    /// 输入框与绘制缓存。
+    inputs: Vec<PageField>,
+    wraps: HashMap<String, FieldPaint>,
     /// 页面的底色。
     base: Color,
     /// 比正文列宽的表格的横向滚动位置。
@@ -245,25 +238,47 @@ impl RowPaint {
 
 /// 在 `area` 中绘制插件发来的内容，内容比 `area` 高时按页面的滚动位置绘制。
 fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect) {
-    app.sync_page_inputs(doc);
     let size = app.fonts.ui;
     let font = [size, app.metrics.ui.cap_height];
     let (left, width, pad) = page_column(area);
-    // 键盘输入所在的输入框，只在键盘作用于这个页面时有。
-    let typing = (app.focus == Focus::PageField && app.keyboard_page() == Some(doc))
-        .then(|| app.plugin_page(doc).and_then(|page| page.focus.clone()))
-        .flatten();
-    let cached = app.preview.pages.take(doc);
+    let typing = app.focus == Focus::PageField && app.keyboard_page() == Some(doc);
+    let focused = app.focus == app.page_home_focus(doc);
+    let background = app
+        .panes
+        .drawing_background
+        .then_some(app.editor.panes.focused);
+    let mut cached = app.preview.pages.take(doc, background);
     let Some(page) = app.plugin_page_mut(doc) else {
         return;
     };
     let PageState::Ready(tree) = &page.state else {
         return;
     };
-    let (tree, mut view, sidebar) = (Arc::clone(tree), page.view.clone(), page.sidebar);
-    let plugin = page.plugin.clone();
+    let (tree, sidebar) = (Arc::clone(tree), page.sidebar);
+    let mut view = std::mem::take(&mut page.view);
+    let plugin = std::mem::take(&mut page.plugin);
+    let focus = focused.then(|| page.focus.take()).flatten();
+    let typing = typing.then(|| page.focus.take()).flatten();
     let mut inputs = std::mem::take(&mut page.inputs);
     let hscroll = std::mem::take(&mut view.hscroll);
+    let mut wraps = cached
+        .as_mut()
+        .map(|old| std::mem::take(&mut old.wraps))
+        .unwrap_or_default();
+    if cached
+        .as_ref()
+        .is_none_or(|old| old.key.revision != tree.revision)
+    {
+        wraps.retain(|id, _| inputs.iter().any(|input| input.id == *id));
+        for input in &inputs {
+            if !wraps.contains_key(&input.id) {
+                wraps.insert(input.id.clone(), FieldPaint::default());
+            }
+        }
+    }
+    if background.is_some() {
+        exchange_geometry(&mut inputs, &mut wraps);
+    }
     let base = match sidebar {
         true => app.palette.sidebar_bg,
         false => app.palette.editor_bg,
@@ -284,7 +299,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         inputs: &mut inputs,
         typing: typing.as_deref(),
         base,
-        wraps: Vec::new(),
+        wraps: &mut wraps,
     };
     // 多行输入框的高度随文字变化，按排版时的宽度核对。代码框沿用未失效的折行。
     let mut rebuilt = false;
@@ -301,28 +316,17 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
             PageLayout::new(doc, (&tree, &view), key, old, &mut measure)
         }
     };
-    let wraps = measure.wraps;
+    layout.background = background;
     app.page_image_layout(&plugin, &layout, rebuilt);
-    if let Some(page) = app.plugin_page_mut(doc) {
-        page.inputs = inputs;
-    }
-
     layout.max_scroll = (layout.height + 2.0 * pad - area.h).max(0.0);
-    // 焦点只在键盘作用于页面所在的编辑区或侧栏页面时显示，内容中已没有焦点所在的节点时去掉
-    // 焦点。
-    let focus = app.plugin_page(doc).and_then(|page| page.focus.clone());
-    let home = app.page_home_focus(doc);
-    let focus = focus.filter(|focus| {
-        let kept = layout.holds(focus);
-        if !kept && let Some(page) = app.plugin_page_mut(doc) {
-            page.focus = None;
-        }
-        kept && app.focus == home
-    });
     let scroll = match app.plugin_page_mut(doc) {
         Some(page) => {
-            page.scroll = page.scroll.clamp(0.0, layout.max_scroll);
-            page.scroll
+            page.view = view;
+            let scroll = page.scroll.clamp(0.0, layout.max_scroll);
+            if background.is_none() {
+                page.scroll = scroll;
+            }
+            scroll
         }
         None => 0.0,
     };
@@ -336,10 +340,11 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         area,
         focus,
         typing,
+        inputs,
         wraps,
         base,
         hscroll,
-        shown: Vec::new(),
+        shown: std::mem::take(&mut layout.shown),
     };
     let first = (layout.blocks).partition_point(|block| top + block.y + block.laid.h <= area.y);
     for block in &layout.blocks[first..] {
@@ -350,16 +355,47 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         for row in &block.laid.rows {
             let row_y = y + row.y;
             if row_y < area.bottom() && row_y + row.h > area.y {
-                draw_row(app, frame, &mut paint, row, row_y);
+                draw_row(app, frame, &mut paint, row, row_y, &block.laid.images);
             }
         }
     }
-    typeset::prune(app, doc, &layout);
+    if background.is_some() {
+        exchange_geometry(&mut paint.inputs, &mut paint.wraps);
+    }
+    if let Some(page) = app.plugin_page_mut(doc) {
+        page.inputs = paint.inputs;
+        page.plugin = paint.plugin;
+        page.view.hscroll = paint.hscroll;
+        if let Some(focus) = paint.focus.or(paint.typing) {
+            page.focus = Some(focus);
+        }
+    }
+    layout.wraps = paint.wraps;
+    layout.shown = paint.shown;
+    if rebuilt && background.is_none() {
+        typeset::prune(app, doc, &layout);
+    }
     app.preview.pages.put(layout);
 }
 
+/// 后台窗格的测量和绘制使用本窗格的输入几何。
+fn exchange_geometry(inputs: &mut [PageField], wraps: &mut HashMap<String, FieldPaint>) {
+    for input in inputs {
+        if let Some(cache) = wraps.get_mut(&input.id) {
+            std::mem::swap(&mut cache.geometry, &mut input.field.view);
+        }
+    }
+}
+
 /// 绘制上沿在 `y` 处的一行 `row`。
-fn draw_row(app: &mut App, frame: &mut Frame<'_>, paint: &mut RowPaint, row: &PageRow, y: f32) {
+fn draw_row(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    paint: &mut RowPaint,
+    row: &PageRow,
+    y: f32,
+    images: &HashMap<ImageId, MediaSource>,
+) {
     let (size, area, doc) = (app.fonts.ui, paint.area, paint.doc);
     let (x, color) = (paint.left + row.x, app.palette.text);
     let rect = Rect::new(x, y, row.w, row.h);
@@ -400,7 +436,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, paint: &mut RowPaint, row: &Pa
             );
         }
         RowKind::Rich(lines) => rich::draw_rich(app, frame, paint, lines, rect),
-        RowKind::Typeset(laid) => typeset::draw(app, frame, paint, row, (laid, y)),
+        RowKind::Typeset(laid) => typeset::draw(app, frame, paint, row, (laid, y), images),
         RowKind::Media(image, scale) => {
             media::draw(app, frame, paint, image, rect, *scale);
         }
@@ -495,12 +531,19 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, paint: &mut RowPaint, row: &Pa
             label,
         } => {
             let rect = controls::label(app, frame, paint, caption, *label, rect);
-            let wrap = (paint.wraps.iter())
-                .position(|(other, width, _)| other == id && *width == rect.w)
-                .map(|at| paint.wraps.swap_remove(at).2);
             let focused = !caption.disabled && paint.typing.as_deref() == Some(&**id);
-            let input = (doc, &**id, placeholder.as_str());
-            draw_input(app, frame, input, (rect, area), wrap, focused);
+            if let Some(input) = paint.inputs.iter_mut().find(|input| input.id == **id)
+                && let Some(cache) = paint.wraps.get_mut(&**id)
+            {
+                draw_input(
+                    app,
+                    frame,
+                    (input, cache),
+                    placeholder,
+                    (rect, area),
+                    focused,
+                );
+            }
             controls::hit(app, paint, caption, id, rect, HitKind::Field, None);
             controls::dim(frame, paint, rect, caption.disabled);
         }
@@ -530,8 +573,8 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, paint: &mut RowPaint, row: &Pa
 /// 记下本帧链接 `target` 的命中范围 `rect`（裁剪到 `area`）。
 fn push_link(app: &mut App, (rect, area): (Rect, Rect), doc: DocumentId, target: &LinkTarget) {
     let (id, url) = match target {
-        LinkTarget::Click(id) => (Arc::from(id.as_str()), None),
-        LinkTarget::Url(url) => (Arc::from(""), Some(Arc::from(url.as_str()))),
+        LinkTarget::Click(id) => (id.clone(), None),
+        LinkTarget::Url(url) => (Arc::default(), Some(url.clone())),
     };
     let hit = PageHit {
         doc,
@@ -554,43 +597,24 @@ fn tone_color(app: &App, tone: Tone) -> Color {
     }
 }
 
-/// 绘制页面 `doc` 上标识为 `id` 的输入框：外框、文字、选区、输入法组字和光标，没有文字时显示
-/// 提示 `placeholder`，裁剪到编辑区 `area`。
-///
-/// 多行输入框使用折好的行 `wrap`。`focused` 为真时外框带强调色外环，并记下输入法的光标位置。
+/// 绘制输入框并更新输入法光标位置。
 fn draw_input(
     app: &mut App,
     frame: &mut Frame<'_>,
-    (doc, id, placeholder): (DocumentId, &str, &str),
+    (input, cache): (&mut PageField, &mut FieldPaint),
+    placeholder: &str,
     (rect, area): (Rect, Rect),
-    wrap: Option<AreaWrap>,
     focused: bool,
 ) {
-    let taken = (app.plugin_page_mut(doc))
-        .and_then(|page| page.inputs.iter_mut().find(|input| input.id == id))
-        .map(|input| (std::mem::take(&mut input.field), input.code.take()));
-    let Some((mut field, mut code)) = taken else {
-        return;
-    };
     let caret = frame.within(area, |frame| {
         field_box(app, frame, rect, app.palette.editor_bg, focused, false);
-        if !field.is_multiline() {
+        if !input.field.is_multiline() {
             let text = rect.inset(DIALOG_FIELD_INSET, 0.0);
-            return draw_form_field(app, frame, text, &mut field, placeholder, focused);
+            return draw_form_field(app, frame, text, &mut input.field, placeholder, focused);
         }
         let text = rect.inset(DIALOG_FIELD_INSET, FIELD_PAD);
-        if let Some(cell) = &mut code {
-            return cell.draw(app, frame, text, &mut field, focused);
-        }
-        let wrap = wrap.unwrap_or_else(|| wrap_ui_area(app, frame, text.w, &mut field, focused));
-        draw_ui_area(app, frame, text, &mut field, wrap, placeholder, focused)
+        cache.draw(app, frame, text, input, placeholder, focused)
     });
-    if let Some(input) = (app.plugin_page_mut(doc))
-        .and_then(|page| page.inputs.iter_mut().find(|input| input.id == id))
-    {
-        input.field = field;
-        input.code = code;
-    }
     if focused {
         app.ime.cursor = caret;
     }

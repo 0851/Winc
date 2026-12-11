@@ -590,6 +590,7 @@ impl App {
             self.close_plugin_input();
             self.stop_code_plugins();
             if let Some(mut plugins) = self.plugins.take() {
+                self.preview.pages = Default::default();
                 self.remove_plugin_problems(plugins.problems);
                 if let Some(syntax) = plugins.syntax.take() {
                     syntax.clear();

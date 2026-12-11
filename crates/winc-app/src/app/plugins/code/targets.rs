@@ -193,21 +193,22 @@ impl App {
     ) -> Option<(DocumentId, bool)> {
         let title = self.code_page_title(plugin, page, file);
         let (doc, opened) = self.open_page_tab(plugin, page, file, &title)?;
+        self.activate_page(plugin, doc, opened);
+        Some((doc, opened))
+    }
+
+    /// 启动进程时发送全部已打开的页面，已有进程只接收新开的页面。
+    pub(in crate::app::plugins) fn activate_page(
+        &mut self,
+        plugin: &str,
+        doc: DocumentId,
+        opened: bool,
+    ) {
         match self.code_activate(plugin, false) {
-            // 新启动的进程会收到全部已打开页面的通知，其中包括这一个。
-            Ok(true) => {}
-            Ok(false) if opened => {
-                let params = (self.plugins.as_ref())
-                    .and_then(|p| p.pages.get(doc))
-                    .map(opened_params);
-                if let Some(params) = params {
-                    self.code_send(plugin, "winc/pageOpened", params);
-                }
-            }
-            Ok(false) => {}
+            Ok(false) if opened => self.code_page_reopened(doc),
+            Ok(_) => {}
             Err(reason) => self.code_fail_pages(plugin, &reason),
         }
-        Some((doc, opened))
     }
 
     /// 把标签 `doc` 中页面的 `winc/pageOpened` 发给插件进程，进程没有运行时不做什么。

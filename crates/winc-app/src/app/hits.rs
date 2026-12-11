@@ -103,6 +103,8 @@ pub struct Hits {
     pub(crate) placeholder: Vec<(Rect, PlaceholderAction)>,
     /// 插件页面中各按钮的位置和标识。
     pub(crate) plugin_page: Vec<(Rect, crate::app::plugins::page_input::PageHit)>,
+    /// 只在指针进入图片时检查其中的热点。
+    pub(crate) page_images: Vec<crate::app::plugins::page_input::ImageHit>,
     /// 插件页面中比正文列宽、可以横向滚动的表格的位置。
     pub(crate) page_tables: Vec<crate::app::plugins::page_input::PageTable>,
     /// 已折叠行末尾 `⋯` 的可点击区域和行号，绘制时记录，点击后展开。
@@ -258,6 +260,7 @@ impl Hits {
             start,
             placeholder,
             plugin_page,
+            page_images,
             page_tables,
             folded,
             long_lines,
@@ -340,6 +343,7 @@ impl Hits {
         suggest.clear();
         placeholder.clear();
         plugin_page.clear();
+        page_images.clear();
         page_tables.clear();
         folded.clear();
         long_lines.clear();

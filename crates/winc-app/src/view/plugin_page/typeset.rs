@@ -8,7 +8,7 @@ use winc_typeset::{Colors, Cx, DETAILS, Env, Item, LaidBlock, Memo, Out};
 use super::*;
 use crate::app::ScrollArea;
 use crate::app::plugins::page_input::PageTable;
-use crate::app::plugins::pages::URL_KEY;
+use crate::app::plugins::pages::MAX_SPAN_LINKS;
 use crate::app::preview::markdown::laid::has_toggles;
 use crate::layout::{TypesetJob, TypesetRow, hscrollbar_thumb};
 use crate::view::preview::markdown::table::draw_table_fades;
@@ -52,16 +52,37 @@ pub(super) fn lay(
 ) -> Vec<LaidBlock> {
     let app = measure.app;
     let p = &*app.palette;
-    let Some(images) = app.page_image_slots() else {
+    let Some(slots) = app.page_image_slots() else {
         return Vec::new();
     };
+    // 排版引擎按路径索引，只有排版时才转换标识，只提供尺寸。
+    let mut images = HashMap::new();
     let mut refs = HashMap::new();
     for image in job.images {
-        if let Some(path) = app.page_image_path(measure.plugin, &image.source) {
-            if images.contains_key(&path) {
-                measure.images.insert(path.clone(), image.source.clone());
+        if let Some(id) = app.page_image_id(measure.plugin, &image.source) {
+            let path = std::path::PathBuf::from(id.to_string());
+            if let Some(slot) = slots.get(&id) {
+                let size = match slot {
+                    ImageSlot::Ready {
+                        width,
+                        height,
+                        density,
+                        ..
+                    } => ImageSlot::Ready {
+                        width: *width,
+                        height: *height,
+                        density: *density,
+                        picture: None,
+                        pixels: Vec::new(),
+                        drawing: Vec::new(),
+                    },
+                    ImageSlot::Loading => ImageSlot::Loading,
+                    ImageSlot::Failed => ImageSlot::Failed,
+                };
+                images.insert(path.clone(), size);
             }
-            refs.insert(image.url.as_str(), (path, &image.source));
+            measure.images.insert(id, image.source.clone());
+            refs.insert(image.url.as_str(), path);
         }
     }
     let token = |kind| p.token(kind);
@@ -75,8 +96,8 @@ pub(super) fn lay(
         accent: p.accent,
         colors: Colors::new(p.text, p.text_muted, p.accent, p.dark),
         dark: p.dark,
-        images,
-        image_path: &|url| refs.get(url).map(|(path, _)| path.clone()),
+        images: &images,
+        image_path: &|url| refs.get(url).cloned(),
         wanted: Vec::new(),
         memo,
         toggled: job.toggled,
@@ -124,11 +145,6 @@ pub(super) fn lay(
         block.scrolls = out.scrolls;
         laid.push(block);
     }
-    for (path, url) in cx.wanted {
-        if let Some((_, source)) = refs.get(url.as_str()) {
-            measure.images.insert(path, (*source).clone());
-        }
-    }
     laid
 }
 
@@ -140,6 +156,7 @@ pub(super) fn draw(
     paint: &mut RowPaint,
     row: &PageRow,
     (laid, y): (&TypesetRow, f32),
+    images: &HashMap<ImageId, MediaSource>,
 ) {
     let (area, doc, page) = (paint.area, paint.doc, paint.base);
     let left = paint.left + row.x;
@@ -173,9 +190,9 @@ pub(super) fn draw(
                 if visible.w <= 0.0 || visible.h <= 0.0 {
                     continue;
                 }
-                let focused = (paint.focus.as_deref())
-                    .and_then(|focus| focus.strip_prefix(URL_KEY))
-                    .is_some_and(|focus| focus == &**url);
+                let focused = paint.focus.as_deref().is_some_and(|focus| laid.links.iter().any(|(at,key)| {
+                    &**key == focus && matches!(&block.items[*at], Item::Link { url: first, .. } if Arc::ptr_eq(first,url))
+                }));
                 if focused {
                     let ring = rect.inset(-2.0, -2.0);
                     let accent = p.accent;
@@ -186,12 +203,12 @@ pub(super) fn draw(
                         doc,
                         id: Arc::from(id),
                         url: None,
-                        kind: HitKind::Details,
+                        kind: HitKind::Details(laid.scope),
                         tip: None,
                     },
                     None => PageHit {
                         doc,
-                        id: Arc::from(""),
+                        id: Arc::default(),
                         url: Some(Arc::clone(url)),
                         kind: HitKind::Link,
                         tip: None,
@@ -202,8 +219,12 @@ pub(super) fn draw(
             Item::Image { rect, path, .. } => {
                 let rect = at(rect);
                 let visible = rect.intersect(clip);
-                if visible.w > 0.0 && visible.h > 0.0 {
-                    media::pixels(app, frame, path, rect, clip, true);
+                if visible.w > 0.0
+                    && visible.h > 0.0
+                    && let Some(id) = path.to_str().and_then(|s| s.parse::<ImageId>().ok())
+                    && let Some(source) = images.get(&id)
+                {
+                    media::pixels(app, frame, (&paint.plugin, source), rect, clip, true);
                 }
             }
             Item::Check { rect, checked, .. } => draw_check(frame, p, at(rect), *checked, clip),
@@ -267,6 +288,25 @@ pub(super) fn prune(app: &mut App, doc: DocumentId, layout: &PageLayout) {
     let Some(page) = app.plugin_page_mut(doc) else {
         return;
     };
+    page.view.links.clear();
+    let mut remaining = MAX_SPAN_LINKS;
+    for row in layout.blocks.iter().flat_map(|block| &block.laid.rows) {
+        if remaining == 0 {
+            break;
+        }
+        if let RowKind::Typeset(typeset) = &row.kind {
+            for (at, key) in typeset.links.iter().take(remaining) {
+                if let Item::Link { url, .. } = &typeset.laid.items[*at] {
+                    page.view
+                        .links
+                        .entry(typeset.scope)
+                        .or_default()
+                        .push((key.clone(), url.clone()));
+                    remaining -= 1;
+                }
+            }
+        }
+    }
     if page.view.hscroll.is_empty() {
         return;
     }

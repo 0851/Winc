@@ -22,11 +22,11 @@ pub(crate) use rich::{RichLines, TONE_PAD, rich_font, rich_line};
 pub(crate) use typeset::TypesetRow;
 
 use super::wrap_text;
+use crate::app::plugins::page_images::ImageId;
 use crate::app::plugins::pages::controls::{Caption, HIGH, Widget};
 use crate::app::plugins::pages::{Anim, ImageRef, Media, MediaSource};
-use crate::app::plugins::pages::{LinkTarget, PageTree, PageView, Tone, URL_KEY};
+use crate::app::plugins::pages::{LinkTarget, PageTree, PageView, Tone};
 use flow::{Flow, between, block_key, block_ranges, gap_kind};
-use std::path::PathBuf;
 
 /// 正文列的最大宽度（逻辑像素）。
 const MAX_WIDTH: f32 = 720.0;
@@ -64,7 +64,7 @@ pub(crate) trait PageMeasure {
         None
     }
     /// 取出这个块排版依赖的图片。
-    fn take_images(&mut self) -> HashMap<PathBuf, MediaSource> {
+    fn take_images(&mut self) -> HashMap<ImageId, MediaSource> {
         HashMap::new()
     }
     /// 排出 `job` 中的各块，结果与 `job.blocks` 一一对应，排版缓存用 `memo`。
@@ -255,9 +255,7 @@ impl PageRow {
                 key: own, cursor, ..
             } => *cursor && **own == *key,
             RowKind::Rich(lines) => lines.keys.iter().flatten().any(|own| **own == *key),
-            RowKind::Typeset(row) => {
-                (key.strip_prefix(URL_KEY)).is_some_and(|url| row.laid.links_to(url))
-            }
+            RowKind::Typeset(row) => row.links.iter().any(|(_, k)| &**k == key),
             _ => false,
         }
     }
@@ -277,8 +275,11 @@ impl PageRow {
             return (&**id == key).then_some((self.y + self.h - BUTTON_H, BUTTON_H));
         }
         if let RowKind::Typeset(row) = &self.kind {
-            let (top, h) = row.laid.link_box(key.strip_prefix(URL_KEY)?)?;
-            return Some((self.y + top, h));
+            let (at, _) = row.links.iter().find(|(_, k)| &**k == key)?;
+            let winc_typeset::Item::Link { rect, .. } = row.laid.items.get(*at)? else {
+                return None;
+            };
+            return Some((self.y + rect.y, rect.h));
         }
         self.holds(key).then_some((self.y, self.h))
     }
@@ -301,7 +302,7 @@ pub(crate) struct Laid {
     /// 各行，位置相对块的上沿。
     pub rows: Vec<PageRow>,
     /// 这个块依赖的图片，重用排版结果时一并保留。
-    pub images: HashMap<PathBuf, MediaSource>,
+    pub images: HashMap<ImageId, MediaSource>,
     /// 块的高度（逻辑像素）。
     pub h: f32,
 }
@@ -368,11 +369,47 @@ pub(crate) struct FieldSlot {
     pub h: f32,
 }
 
+/// 多行输入框的排版结果。
+#[derive(Debug)]
+pub(crate) struct FieldLines {
+    /// 文字版本号。
+    pub revision: u64,
+    /// 可用宽度。
+    pub width: f32,
+    /// 绘制字体。
+    pub font: Font,
+    /// 缩放比例。
+    pub scale: f32,
+    /// 字符格宽度。
+    pub cell: f32,
+    /// 组字起点、光标位置和文字。
+    pub preedit: Option<(usize, Option<usize>, String)>,
+    /// 折好的行。
+    pub wrap: crate::field::AreaWrap,
+}
+
+/// 由窗格布局持有的输入框绘制缓存。
+#[derive(Debug, Default)]
+pub(crate) struct FieldPaint {
+    /// 折行结果。
+    pub lines: Option<FieldLines>,
+    /// 文字版本、语言与逐字节词法类别。
+    pub tokens: Option<(u64, Arc<str>, Vec<winc_syntax::TokenKind>)>,
+    /// 后台窗格的输入几何。
+    pub geometry: crate::field::FieldView,
+}
+
 /// 一个页面的布局。
 #[derive(Debug)]
 pub(crate) struct PageLayout {
     /// 页面所在标签的文档标识。
     pub doc: DocumentId,
+    /// 后台窗格保留独立的宽度和输入几何，前台使用输入框自身的几何。
+    pub background: Option<winc_editor::panes::PaneId>,
+    /// 各输入框的绘制缓存。
+    pub wraps: HashMap<String, FieldPaint>,
+    /// 绘制时可见项序号的缓冲区。
+    pub shown: Vec<u32>,
     /// 排版所依据的内容和尺寸。
     pub key: LayoutKey,
     /// 排版时各多行输入框的宽度和高度，按文档顺序。
@@ -475,6 +512,9 @@ impl PageLayout {
             .sweep(fresh.values().flat_map(|laid| laid.memo_keys()));
         PageLayout {
             doc,
+            background: None,
+            wraps: HashMap::new(),
+            shown: Vec::new(),
             key,
             fields,
             blocks,
@@ -483,11 +523,6 @@ impl PageLayout {
             height: y,
             max_scroll: 0.0,
         }
-    }
-
-    /// 布局中是否有焦点键为 `key` 的可聚焦节点。
-    pub(crate) fn holds(&self, key: &str) -> bool {
-        (self.blocks.iter()).any(|block| block.laid.rows.iter().any(|row| row.holds(key)))
     }
 }
 
@@ -510,8 +545,15 @@ pub(crate) struct PageLayouts {
 
 impl PageLayouts {
     /// 取出页面 `doc` 的布局，绘制后用 [`PageLayouts::put`] 放回。
-    pub(crate) fn take(&mut self, doc: DocumentId) -> Option<PageLayout> {
-        let index = self.entries.iter().position(|layout| layout.doc == doc)?;
+    pub(crate) fn take(
+        &mut self,
+        doc: DocumentId,
+        background: Option<winc_editor::panes::PaneId>,
+    ) -> Option<PageLayout> {
+        let index = self
+            .entries
+            .iter()
+            .position(|layout| layout.doc == doc && layout.background == background)?;
         Some(self.entries.remove(index))
     }
 
@@ -541,7 +583,10 @@ impl PageLayouts {
         (view_h, pad): (f32, f32),
         scroll: f32,
     ) -> Option<f32> {
-        let layout = self.entries.iter().find(|layout| layout.doc == doc)?;
+        let layout = self
+            .entries
+            .iter()
+            .find(|layout| layout.doc == doc && layout.background.is_none())?;
         let (top, h) = (layout.blocks.iter()).find_map(|block| {
             let (top, h) = block
                 .laid
@@ -556,7 +601,10 @@ impl PageLayouts {
 
     /// 返回页面 `doc` 内容滚动的上限（逻辑像素），还没有绘制过时为 0。
     pub(crate) fn max_scroll(&self, doc: DocumentId) -> f32 {
-        let found = self.entries.iter().find(|layout| layout.doc == doc);
+        let found = self
+            .entries
+            .iter()
+            .find(|layout| layout.doc == doc && layout.background.is_none());
         found.map_or(0.0, |layout| layout.max_scroll)
     }
 }

@@ -43,7 +43,9 @@ pub(crate) enum HitKind {
     Tab(u16),
     /// Markdown 中折叠块的标题，`id` 是折叠块的开合标识（十六进制），点击时展开或收起，显示
     /// 手形光标。
-    Details,
+    Details(u64),
+    /// 图片在本帧热点组中的序号。
+    Image(usize),
     /// 有标识的图片热点。
     Hotspot,
     /// 本地播放按钮或进度条。
@@ -51,7 +53,7 @@ pub(crate) enum HitKind {
 }
 
 /// 页面上一个按钮、链接、输入框或标题在本帧的命中信息。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PageHit {
     /// 所在页面的文档标识。
     pub doc: DocumentId,
@@ -64,6 +66,58 @@ pub(crate) struct PageHit {
     pub kind: HitKind,
     /// 悬停时的提示。
     pub tip: Option<Arc<str>>,
+}
+
+/// 按原始逻辑坐标保存的图片热点组。
+#[derive(Debug, Clone)]
+pub(crate) struct ImageHit {
+    /// 图片未裁剪的显示区域。
+    pub rect: Rect,
+    /// 从逻辑尺寸到显示尺寸的缩放比例。
+    pub scale: f32,
+    /// 热点按声明顺序命中。
+    pub spots: Arc<[super::pages::Hotspot]>,
+}
+
+impl App {
+    /// 只在图片可见区域内按显示比例换算热点。
+    pub(in crate::app) fn page_hit_at(
+        &self,
+        index: usize,
+        (x, y): (f32, f32),
+    ) -> Option<(Rect, PageHit)> {
+        let (clip, hit) = self.hits.plugin_page.get(index)?;
+        let HitKind::Image(i) = hit.kind else {
+            return Some((*clip, hit.clone()));
+        };
+        if !clip.contains(x, y) {
+            return None;
+        }
+        let image = self.hits.page_images.get(i)?;
+        let scale = image.scale;
+        image.spots.iter().find_map(|spot| {
+            let rect = Rect::new(
+                image.rect.x + spot.x as f32 * scale,
+                image.rect.y + spot.y as f32 * scale,
+                spot.w as f32 * scale,
+                spot.h as f32 * scale,
+            )
+            .intersect(*clip);
+            (rect.w > 0.0 && rect.h > 0.0 && rect.contains(x, y))
+                .then(|| PageHit {
+                    doc: hit.doc,
+                    id: spot.id.clone().unwrap_or_else(|| hit.id.clone()),
+                    url: None,
+                    kind: if spot.id.is_some() {
+                        HitKind::Hotspot
+                    } else {
+                        HitKind::Inert
+                    },
+                    tip: spot.tip.clone(),
+                })
+                .map(|hit| (rect, hit))
+        })
+    }
 }
 
 /// 页面上一张比正文列宽、可以横向滚动的表格在本帧的位置。
@@ -104,12 +158,13 @@ impl App {
         let Hover::PluginPage(at) = self.pointer.hover else {
             return false;
         };
-        (self.hits.plugin_page.get(at)).is_some_and(|(_, hit)| {
-            matches!(
-                hit.kind,
-                HitKind::Link | HitKind::Details | HitKind::Hotspot | HitKind::Anim(_)
-            )
-        })
+        self.page_hit_at(at, self.pointer.mouse)
+            .is_some_and(|(_, hit)| {
+                matches!(
+                    hit.kind,
+                    HitKind::Link | HitKind::Details(_) | HitKind::Hotspot | HitKind::Anim(_)
+                )
+            })
     }
 
     /// 按横向滚动量 `dx`（逻辑像素，向右滚动为负）滚动页面 `doc` 中位于 (`x`, `y`) 的比正文列
@@ -138,8 +193,8 @@ impl App {
         let Hover::PluginPage(at) = self.pointer.hover else {
             return None;
         };
-        let (rect, hit) = self.hits.plugin_page.get(at)?;
-        Some((*rect, hit.tip.as_deref()?.to_owned()))
+        let (rect, hit) = self.page_hit_at(at, self.pointer.mouse)?;
+        Some((rect, hit.tip.as_deref()?.to_owned()))
     }
 
     /// 指针是否停在插件页面的输入框上。
@@ -175,7 +230,7 @@ impl App {
     /// 所在的页面已不显示（上一帧之后切换了标签或侧栏视图）时忽略。进程已退出的侧栏页面上
     /// 只有重新启动按钮，点击时重新启动进程。
     pub(in crate::app) fn click_page_button(&mut self, index: usize) {
-        let Some(&(rect, ref hit)) = self.hits.plugin_page.get(index) else {
+        let Some((rect, hit)) = self.page_hit_at(index, self.pointer.mouse) else {
             return;
         };
         let (doc, kind, id) = (hit.doc, hit.kind, hit.id.to_string());
@@ -224,18 +279,18 @@ impl App {
             | HitKind::Play
             | HitKind::Repeat => self.click_control(doc, &id, kind, rect),
             HitKind::Tab(at) => self.click_page_tab(doc, &id, at),
-            HitKind::Details => self.toggle_page_details(doc, &id),
+            HitKind::Details(scope) => self.toggle_page_details(doc, scope, &id),
             _ => self.run_page_action(doc, action),
         }
     }
 
     /// 翻转页面 `doc` 中开合标识为 `id`（十六进制）的折叠块。
-    fn toggle_page_details(&mut self, doc: DocumentId, id: &str) {
+    fn toggle_page_details(&mut self, doc: DocumentId, scope: u64, id: &str) {
         let Ok(id) = u64::from_str_radix(id, 16) else {
             return;
         };
         if let Some(page) = self.plugin_page_mut(doc) {
-            page.view.toggle(id);
+            page.view.toggle(scope, id);
         }
         self.request_redraw();
     }

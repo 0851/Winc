@@ -4,18 +4,18 @@ use std::sync::Arc;
 
 use winc_config::Json;
 
-use super::{MAX_ID, MAX_TOOLTIP, flag};
+use super::{MAX_TOOLTIP, flag, valid_id};
 use crate::app::plugins::code::base64;
 use crate::app::plugins::code::messages::{MAX_TEXT, plain};
 use crate::app::plugins::pages::{
-    Anim, Blob, DEFAULT_FRAME_MS, Hotspot, MAX_BOX, MAX_FRAMES, MAX_HOTSPOTS, MAX_IMAGE, MAX_SVG,
+    Anim, Blob, DEFAULT_FRAME_MS, Hotspot, MAX_FRAMES, MAX_HOTSPOTS, MAX_IMAGE, MAX_SVG,
     MIN_FRAME_MS, Media, MediaSource, NodeKind, Repeat,
 };
 
 /// 图片键最多的字符数。
 const MAX_KEY: usize = 128;
 /// 动画帧标签最多保留的字符数。
-const MAX_LABEL: usize = 200;
+pub(super) const MAX_LABEL: usize = 200;
 /// 动画每帧停留时间的上限（毫秒）。
 const MAX_FRAME_MS: f64 = u32::MAX as f64;
 /// 点击区域坐标的绝对值上限（逻辑像素）。
@@ -89,10 +89,10 @@ fn media(item: &Json, svg_type: bool) -> Option<Media> {
     })
 }
 
-/// 读取 `item` 的显示边长 `key`（逻辑像素），取整并限制在 `1..=MAX_BOX`，不是有限数时为 `None`。
-fn size(item: &Json, key: &str) -> Option<u16> {
+/// 读取 `item` 的显示边长 `key`（逻辑像素），取整并保留原始比例，不是有限数时为 `None`。
+fn size(item: &Json, key: &str) -> Option<u32> {
     let n = item.get(key)?.as_number().filter(|n| n.is_finite())?;
-    Some(n.round().clamp(1.0, f64::from(MAX_BOX)) as u16)
+    Some(n.round().max(1.0) as u32)
 }
 
 /// 读取 `item` 的点击区域，没有提示也没有标识的区域和格式不对的区域被略去。
@@ -119,9 +119,7 @@ fn hotspots(item: &Json) -> Vec<Hotspot> {
             .filter(|tip| !tip.trim().is_empty())
             .map(Arc::<str>::from);
         let id = (spot.get("id").and_then(Json::as_str))
-            .filter(|id| {
-                !id.is_empty() && id.chars().nth(MAX_ID).is_none() && !id.starts_with('\0')
-            })
+            .filter(|id| valid_id(id))
             .map(Arc::<str>::from);
         if w <= 0 || h <= 0 || (tip.is_none() && id.is_none()) {
             continue;

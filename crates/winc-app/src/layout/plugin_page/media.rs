@@ -14,7 +14,7 @@ impl Flow<'_> {
     ) -> (f32, f32, f32) {
         let width = anim.and_then(|a| a.width).or(media.width);
         let height = anim.and_then(|a| a.height).or(media.height);
-        let (w, h) = match (width.map(f32::from), height.map(f32::from)) {
+        let (w, h) = match (width.map(|n| n as f32), height.map(|n| n as f32)) {
             (Some(w), Some(h)) => (w, h),
             (width, height) => {
                 let (w, h) = self
@@ -28,7 +28,9 @@ impl Flow<'_> {
                 (w * zoom, h * zoom)
             }
         };
-        let scale = (room / w).min(f32::from(MAX_BOX) / h).min(1.0);
+        let scale = (room.min(f32::from(MAX_BOX)) / w)
+            .min(f32::from(MAX_BOX) / h)
+            .min(1.0);
         ((w * scale).max(1.0), (h * scale).max(1.0), scale)
     }
 

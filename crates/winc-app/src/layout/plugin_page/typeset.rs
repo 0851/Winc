@@ -8,7 +8,8 @@ use winc_typeset::{LaidBlock, margins, memo_key};
 
 use super::flow::Flow;
 use super::{PageRow, RowKind, TypesetJob};
-use crate::app::plugins::pages::Typeset;
+use crate::app::plugins::pages::{MAX_SPAN_LINKS, Typeset, link_key};
+use winc_typeset::{DETAILS, Item};
 
 /// 页面中的一行排版引擎排好的内容。
 #[derive(Clone)]
@@ -17,6 +18,10 @@ pub(crate) struct TypesetRow {
     pub laid: Arc<LaidBlock>,
     /// 这一行的标识：所在节点的散列和块的序号，横向滚动的位置按它记录。
     pub key: u64,
+    /// 所属节点的开合与链接范围。
+    pub scope: u64,
+    /// 可聚焦链接的首个绘制项和焦点键。
+    pub links: Vec<(usize, Arc<str>)>,
 }
 
 impl std::fmt::Debug for TypesetRow {
@@ -40,12 +45,13 @@ impl Flow<'_> {
         if typeset.blocks.is_empty() {
             return 0.0;
         }
+        let empty = Default::default();
         let job = TypesetJob {
             blocks: &typeset.blocks,
             images: &typeset.images,
             width,
             size: self.size,
-            toggled: &self.view.toggled,
+            toggled: self.view.toggled.get(&hash).unwrap_or(&empty),
         };
         let laid = self.m.typeset(&job, self.memo);
         let mut top = y;
@@ -56,6 +62,22 @@ impl Flow<'_> {
                 top += below.max(before);
             }
             let h = laid.height;
+            let key = memo_key(|hasher| (hash, i).hash(hasher));
+            let mut links = Vec::new();
+            let mut previous = None;
+            for (at, item) in laid.items.iter().enumerate() {
+                let Item::Link { url, .. } = item else {
+                    continue;
+                };
+                if url.starts_with(DETAILS) || previous.is_some_and(|old| Arc::ptr_eq(old, url)) {
+                    continue;
+                }
+                previous = Some(url);
+                links.push((at, Arc::from(link_key(key, at))));
+                if links.len() == MAX_SPAN_LINKS {
+                    break;
+                }
+            }
             rows.push(PageRow {
                 x,
                 y: top,
@@ -63,7 +85,9 @@ impl Flow<'_> {
                 w: width,
                 kind: RowKind::Typeset(TypesetRow {
                     laid: Arc::new(laid),
-                    key: memo_key(|hasher| (hash, i).hash(hasher)),
+                    key,
+                    scope: hash,
+                    links,
                 }),
             });
             top += h;

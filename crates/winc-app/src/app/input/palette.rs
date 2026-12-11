@@ -129,7 +129,7 @@ impl App {
     /// 命令面板里查询（去掉开头的 `>`）在命令名 `text` 里命中的字符下标：画的时候标出来。
     pub(crate) fn palette_matched(&self, text: &str) -> Vec<usize> {
         let input = self.overlays.picker.input.text();
-        let input = if self.overlays.picker.snippets {
+        let input = if self.overlays.picker.snippets() {
             input
         } else {
             input.trim_start_matches('>')
@@ -142,19 +142,7 @@ impl App {
     /// 命令面板即预填 `>` 的快速打开；删除 `>` 后回到文件列表。
     pub(in crate::app) fn open_palette(&mut self) {
         self.finish_name_input();
-        self.overlays.picker.places = None;
-        self.overlays.picker.branch_rows = None;
-        self.overlays.picker.location_rows = None;
-        self.overlays.picker.folders = false;
-        self.overlays.picker.recent_files = false;
-        self.overlays.picker.languages = false;
-        self.overlays.picker.wsl_distros = false;
-        self.overlays.picker.snippets = false;
-        self.overlays.picker.python = None;
-        self.overlays.picker.notices = false;
-        self.overlays.picker.vim_list = None;
-        self.overlays.picker.plugin = None;
-        self.overlays.picker.remote = None;
+        self.overlays.picker.mode = crate::app::workspace::picker::PickerMode::Text;
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
         self.overlays.picker.input.set_text(">");

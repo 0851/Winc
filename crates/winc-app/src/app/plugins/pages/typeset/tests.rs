@@ -60,7 +60,7 @@ fn table_conversion_flattens_spans_bolds_extra_head_rows_and_keeps_caption() {
             vec![cell("b"), spanned("3", 1, 1, Align::Left)],
         ],
     };
-    let (blocks, cells) = table_blocks(&spec);
+    let (blocks, cells) = table_blocks(&spec, false).unwrap();
     assert_eq!(cells, 12);
     let [Block::Paragraph(caption), table] = &blocks[..] else {
         panic!("应为标题和表格");

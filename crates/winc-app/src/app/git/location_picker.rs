@@ -111,7 +111,7 @@ impl App {
 
     /// 面板是否正在列出位置。
     pub(crate) fn picker_lists_locations(&self) -> bool {
-        self.overlays.picker.location_rows.is_some()
+        self.overlays.picker.location_rows().is_some()
     }
 
     /// 目录下有不止一个可以工作的位置时才需要位置行：一个仓库、一个工作树时没有可选的。
@@ -144,23 +144,12 @@ impl App {
         self.git_discover();
         self.git_scan_repositories();
         self.finish_name_input();
-        self.overlays.picker.places = None;
-        self.overlays.picker.branch_rows = None;
-        self.overlays.picker.folders = false;
-        self.overlays.picker.recent_files = false;
-        self.overlays.picker.languages = false;
-        self.overlays.picker.wsl_distros = false;
-        self.overlays.picker.snippets = false;
-        self.overlays.picker.python = None;
-        self.overlays.picker.notices = false;
-        self.overlays.picker.vim_list = None;
-        self.overlays.picker.plugin = None;
-        self.overlays.picker.remote = None;
         self.overlays.picker.anchor = GitAnchor::Location;
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
         self.overlays.picker.input.set_text("");
-        self.overlays.picker.location_rows = Some(Vec::new());
+        self.overlays.picker.mode =
+            crate::app::workspace::picker::PickerMode::Locations(Vec::new());
         self.set_focus(Focus::Picker);
         self.picker_refresh();
         self.relayout();
@@ -189,7 +178,7 @@ impl App {
         let current = rows.iter().position(|place| place.current);
         self.overlays.picker.selected = current.unwrap_or(0);
         self.overlays.picker.hits = (0..rows.len()).collect();
-        self.overlays.picker.location_rows = Some(rows);
+        self.overlays.picker.mode = crate::app::workspace::picker::PickerMode::Locations(rows);
     }
 
     /// 后台找到了新的仓库、工作树：重新排列。
@@ -563,7 +552,7 @@ impl App {
 
     /// 确认选中的行：切换到这个位置。
     pub(in crate::app) fn location_picker_accept(&mut self) {
-        let rows = self.overlays.picker.location_rows.as_ref();
+        let rows = self.overlays.picker.location_rows();
         let place = rows
             .and_then(|rows| rows.get(self.overlays.picker.selected))
             .cloned();
@@ -605,7 +594,7 @@ impl App {
         if !self.picker_lists_locations() || !self.overlays.picker.input.text().is_empty() {
             return false;
         }
-        let rows = self.overlays.picker.location_rows.as_deref();
+        let rows = self.overlays.picker.location_rows().map(Vec::as_slice);
         let place = rows
             .and_then(|rows| rows.get(self.overlays.picker.selected))
             .cloned();

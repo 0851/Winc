@@ -35,7 +35,7 @@ pub(super) fn math(item: &Json) -> Option<NodeKind> {
 }
 
 /// 读取 `table` 节点，没有任何单元格时无效。
-pub(super) fn table(item: &Json) -> Option<NodeKind> {
+pub(super) fn table(item: &Json, strict: bool) -> Option<NodeKind> {
     let caption = (item.get("caption").and_then(Json::as_str))
         .map_or_else(String::new, |text| plain(text, MAX_CELL_TEXT, false));
     let mut left = MAX_TABLE_CELLS;
@@ -49,7 +49,7 @@ pub(super) fn table(item: &Json) -> Option<NodeKind> {
         head,
         body,
     };
-    Some(NodeKind::Typeset(Typeset::table(&spec)))
+    Some(NodeKind::Typeset(Typeset::table(&spec, strict)?))
 }
 
 /// 读取 `value` 中的各行，没有这个字段时为空。最多读 `left` 个单元格，读过的从 `left` 中扣除。

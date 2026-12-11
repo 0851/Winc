@@ -1,5 +1,4 @@
-//! 交给排版引擎绘制的节点内容：Markdown、公式和表格都先转成 Markdown 预览使用的块，其中的
-//! 链接和开合状态在读取时记下，界面线程只需排版。
+//! 插件页面的 Markdown、公式和表格转换为排版块，记录图片来源和可折叠内容。
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -25,16 +24,12 @@ pub(crate) const MAX_TABLE_COLUMNS: usize = 256;
 pub(crate) const MAX_PAGE_CELLS: usize = 50_000;
 /// 一个单元格和表格标题最多保留的字符数。
 pub(crate) const MAX_CELL_TEXT: usize = 2000;
-/// 一个节点最多登记的互不相同的链接数，登记的链接可以用键盘聚焦。
-const MAX_LINKS: usize = 64;
 
-/// 排好版之前的节点内容：块、其中的链接，以及计入页面上限的字数和单元格数。
+/// 排好版之前的节点内容：块、图片来源，以及计入页面上限的字数和单元格数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Typeset {
     /// 顶层的块，依次排列。
     pub blocks: Arc<[Block]>,
-    /// 块中互不相同的链接地址，按出现的先后。
-    pub links: Arc<[String]>,
     /// 块中是否有开合状态（`<details>`、Mermaid 图），有时排版结果还取决于页面中的开合记录。
     pub toggles: bool,
     /// 块中会加载的图片地址，排版结果还取决于这些图片的读取状态。
@@ -82,15 +77,12 @@ pub(crate) struct TableSpec {
 impl Typeset {
     /// 由块 `blocks` 创建内容，`chars` 是文字的字符数，`cells` 是表格的单元格数。
     fn new(blocks: Vec<Block>, chars: usize, cells: usize) -> Self {
-        let mut links = Vec::new();
-        collect_links(&blocks, &mut links);
         let mut hasher = DefaultHasher::new();
         blocks.hash(&mut hasher);
         Self {
             toggles: blocks.iter().any(has_toggles),
             images: images::collect(&blocks).into(),
             blocks: blocks.into(),
-            links: links.into(),
             chars,
             cells,
             hash: hasher.finish(),
@@ -116,15 +108,15 @@ impl Typeset {
         Self::new(vec![block], chars, 0)
     }
 
-    /// 表格 `spec`，转换规则见 [`table_blocks`]。
-    pub(crate) fn table(spec: &TableSpec) -> Self {
-        let (blocks, cells) = table_blocks(spec);
+    /// 转换表格，局部替换时拒绝排放后超出行列或单元格限制的内容。
+    pub(crate) fn table(spec: &TableSpec, strict: bool) -> Option<Self> {
+        let (blocks, cells) = table_blocks(spec, strict)?;
         let cells_text = spec.head.iter().chain(&spec.body).flatten();
         let chars = cells_text
             .map(|cell| cell.text.chars().count())
             .sum::<usize>()
             + spec.caption.chars().count();
-        Self::new(blocks, chars, cells)
+        Some(Self::new(blocks, chars, cells))
     }
 }
 
@@ -139,18 +131,6 @@ fn styled(text: &str, flags: u16) -> Inline {
         });
     }
     inline
-}
-
-/// 把 `blocks` 中各行内文字的链接地址按出现的先后记入 `out`，已有的地址不再记，最多
-/// [`MAX_LINKS`] 个。
-fn collect_links(blocks: &[Block], out: &mut Vec<String>) {
-    each_inline(blocks, &mut |inline| {
-        for link in &inline.links {
-            if out.len() < MAX_LINKS && !out.contains(link) {
-                out.push(link.clone());
-            }
-        }
-    });
 }
 
 /// 对 `blocks` 中的每段行内文字（含嵌套的块和表格单元格）依次调用 `f`。
@@ -196,13 +176,16 @@ fn taken(slot: Option<&Slot<'_>>) -> bool {
 /// 把一组行 `rows` 按 HTML 表格的规则放进格子：单元格接在上一个单元格之后，跳过被上方单元格
 /// 的跨行盖住的格子。跨列、跨行不越过第 [`MAX_TABLE_COLUMNS`] 列、已被占用的格子和这一组行的
 /// 最后一行，更靠右的单元格被略去。返回的每一行长度不一，较短的行右边没有格子。
-fn place(rows: &[Vec<Cell>]) -> Vec<Vec<Slot<'_>>> {
+fn place(rows: &[Vec<Cell>], limit: Option<usize>) -> Option<Vec<Vec<Slot<'_>>>> {
     let mut grid: Vec<Vec<Slot<'_>>> = vec![Vec::new(); rows.len()];
     for (r, row) in rows.iter().enumerate() {
         let mut c = 0;
         for cell in row {
             while taken(grid[r].get(c)) {
                 c += 1;
+            }
+            if limit.is_some_and(|max| c + cell.colspan > max) {
+                return None;
             }
             if c >= MAX_TABLE_COLUMNS {
                 break;
@@ -228,7 +211,7 @@ fn place(rows: &[Vec<Cell>]) -> Vec<Vec<Slot<'_>>> {
             c += cols;
         }
     }
-    grid
+    Some(grid)
 }
 
 /// 把表格 `spec` 转成预览使用的块和单元格数。
@@ -237,17 +220,19 @@ fn place(rows: &[Vec<Cell>]) -> Vec<Vec<Slot<'_>>> {
 /// 的第一行由排版引擎加粗，其后的表头行和标有 `header` 的表体单元格另加粗体。每列的对齐方式取
 /// 该列中最先指定对齐的单元格。行数乘列数超过 [`MAX_TABLE_CELLS`] 时略去最后的行。标题排在
 /// 表格上方，用次要颜色。没有任何单元格时不生成表格。
-pub(crate) fn table_blocks(spec: &TableSpec) -> (Vec<Block>, usize) {
+fn table_blocks(spec: &TableSpec, strict: bool) -> Option<(Vec<Block>, usize)> {
     let mut blocks = Vec::new();
     if !spec.caption.is_empty() {
         blocks.push(Block::Paragraph(styled(&spec.caption, Style::SYNTAX)));
     }
-    let head = place(&spec.head);
-    let body = place(&spec.body);
+    let rows = spec.head.len() + spec.body.len();
+    let limit = strict.then(|| MAX_TABLE_COLUMNS.min(MAX_TABLE_CELLS / rows.max(1)));
+    let head = place(&spec.head, limit)?;
+    let body = place(&spec.body, limit)?;
     let cols = head.iter().chain(&body).map(Vec::len).max().unwrap_or(0);
     let total = head.len() + body.len();
     if cols == 0 || total == 0 {
-        return (blocks, 0);
+        return Some((blocks, 0));
     }
     let kept = total.min(MAX_TABLE_CELLS / cols);
     let mut aligns = vec![Align::None; cols];
@@ -276,7 +261,7 @@ pub(crate) fn table_blocks(spec: &TableSpec) -> (Vec<Block>, usize) {
         rows.push(cells);
     }
     blocks.push(Block::Table(aligns, rows, !head.is_empty()));
-    (blocks, kept * cols)
+    Some((blocks, kept * cols))
 }
 
 #[cfg(test)]

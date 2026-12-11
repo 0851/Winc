@@ -90,10 +90,15 @@ pub(super) fn draw_rich(
 fn text_color(app: &App, lines: &RichLines, style: &SpanStyle, behind: Color) -> Color {
     let p = &app.palette;
     let fg = match style.fg {
-        Some(fg) => readable(span_color(app, fg), behind, app.terminal_contrast()),
+        Some(fg) => span_color(app, fg),
         None if style.link.is_some() => p.accent,
         None if lines.muted => p.text_muted,
         None => p.text,
+    };
+    let fg = if style.fg.is_some() || style.bg.is_some() {
+        readable(fg, behind, app.terminal_contrast())
+    } else {
+        fg
     };
     match style.dim {
         true => behind.mix(fg, DIM),

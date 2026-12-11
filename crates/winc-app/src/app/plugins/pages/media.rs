@@ -103,9 +103,9 @@ pub(crate) struct Media {
     /// 图片的来源。
     pub source: MediaSource,
     /// 插件给出的显示宽度（逻辑像素）。
-    pub width: Option<u16>,
+    pub width: Option<u32>,
     /// 插件给出的显示高度（逻辑像素）。
-    pub height: Option<u16>,
+    pub height: Option<u32>,
     /// 图片无法显示时的替代文字。
     pub alt: String,
     /// 点击区域。
@@ -148,9 +148,9 @@ pub(crate) struct Anim {
     /// 显示时是否自动开始播放。
     pub autoplay: bool,
     /// 插件给出的显示宽度（逻辑像素）。
-    pub width: Option<u16>,
+    pub width: Option<u32>,
     /// 插件给出的显示高度（逻辑像素）。
-    pub height: Option<u16>,
+    pub height: Option<u32>,
 }
 
 impl Anim {

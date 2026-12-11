@@ -113,7 +113,7 @@ impl App {
         client.extend(self.tab_bar_controls());
         client.extend(self.background_tab_controls());
         client.extend(self.pane_divider_grips());
-        client.extend(self.sidebar_tabs().iter().map(|(r, _)| *r));
+        client.extend(self.sidebar_tabs().map(|(r, _)| r));
         client.extend(self.hits.tree_tools.iter().map(|(r, _)| *r));
         client.extend(self.hits.terminal.iter().map(|(r, _)| *r));
         client.extend(self.hits.terminal_groups.iter().flatten().map(|(r, _)| *r));
@@ -747,8 +747,14 @@ impl App {
         if let Some(action) = hit(&self.hits.placeholder, x, y) {
             return Target::Placeholder(action);
         }
-        if let Some(index) =
-            (self.hits.plugin_page.iter()).position(|(rect, _)| rect.contains(x, y))
+        if let Some(index) = self
+            .hits
+            .plugin_page
+            .iter()
+            .enumerate()
+            .find_map(|(i, (rect, _))| {
+                (rect.contains(x, y) && self.page_hit_at(i, (x, y)).is_some()).then_some(i)
+            })
         {
             return Target::PluginPage(index);
         }

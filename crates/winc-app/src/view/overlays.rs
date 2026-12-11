@@ -137,7 +137,7 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
-    if app.overlays.picker.places.is_some() {
+    if app.overlays.picker.places().is_some() {
         if let Some(caret) = super::editor::places::draw_live(app, frame, rect) {
             app.ime.cursor = Some(caret);
         }
@@ -162,35 +162,35 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         let cy = bar.y + bar.h / 2.0;
         icons::magnifier(frame, (x, cy), p.text_dim, bar);
 
-        let total = if app_mut.overlays.picker.folders {
+        let total = if app_mut.overlays.picker.folders() {
             t!("workspace-picker-folders-new-window").to_owned()
-        } else if app_mut.overlays.picker.recent_files {
+        } else if app_mut.overlays.picker.recent_files() {
             t!(
                 "workspace-picker-recent-files",
                 count = app_mut.overlays.picker.hits.len()
             )
-        } else if app_mut.overlays.picker.remote.is_some() {
+        } else if app_mut.overlays.picker.remote().is_some() {
             // 目录阶段在右端显示正在浏览的主机。
             app_mut.remote_picker_host().unwrap_or_default().to_owned()
-        } else if app_mut.overlays.picker.vim_list.is_some() {
+        } else if app_mut.overlays.picker.vim_list().is_some() {
             String::new()
-        } else if let Some(pick) = &app_mut.overlays.picker.plugin {
+        } else if let Some(pick) = app_mut.overlays.picker.plugin() {
             // 插件的标题和名称最多占输入框一行的 40%，其余留给筛选的文字。
             let size = app_mut.fonts.ui_small;
             ellipsize(frame, &pick.hint, size, bar.w * 0.4).into_owned()
-        } else if app_mut.overlays.picker.snippets {
+        } else if app_mut.overlays.picker.snippets() {
             let count = app_mut.overlays.picker.hits.len();
             t!("workspace-picker-snippets", count = count)
-        } else if app_mut.overlays.picker.languages {
+        } else if app_mut.overlays.picker.languages() {
             let count = app_mut.editor.languages().len();
             t!("workspace-picker-languages", count = count)
-        } else if app_mut.overlays.picker.wsl_distros {
+        } else if app_mut.overlays.picker.wsl_distros() {
             let count = crate::system::wsl_distributions().len();
             t!("workspace-picker-wsl", count = count)
-        } else if let Some(list) = &app_mut.overlays.picker.python {
+        } else if let Some(list) = app_mut.overlays.picker.python() {
             let count = list.found.len();
             t!("terminal-python-count", count = count)
-        } else if app_mut.overlays.picker.notices {
+        } else if app_mut.overlays.picker.notices() {
             let count = app_mut.notices.history().len();
             t!("workspace-picker-notices", count = count)
         } else if app_mut.picker_lists_commands() {
@@ -228,29 +228,29 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     let text_w = (hint_x - 12.0 - text_x).min(bar.w - PICKER_TEXT_X - 100.0);
     let text_area = Rect::new(text_x, bar.y, text_w.max(0.0), bar.h);
 
-    let plugin_placeholder = (app.overlays.picker.plugin.as_ref()).map(|p| p.placeholder.clone());
+    let plugin_placeholder = (app.overlays.picker.plugin()).map(|p| p.placeholder.clone());
     let placeholder = if let Some(text) = &plugin_placeholder {
         text.as_str()
-    } else if app.overlays.picker.folders {
+    } else if app.overlays.picker.folders() {
         t!("workspace-picker-folders-placeholder")
-    } else if app.overlays.picker.recent_files {
+    } else if app.overlays.picker.recent_files() {
         t!("workspace-picker-recent-files-placeholder")
-    } else if app.overlays.picker.snippets {
+    } else if app.overlays.picker.snippets() {
         t!("workspace-picker-snippets-placeholder")
-    } else if app.overlays.picker.languages {
+    } else if app.overlays.picker.languages() {
         t!("workspace-picker-languages-placeholder")
-    } else if app.overlays.picker.wsl_distros {
+    } else if app.overlays.picker.wsl_distros() {
         t!("workspace-picker-wsl-placeholder")
-    } else if app.overlays.picker.python.is_some() {
+    } else if app.overlays.picker.python().is_some() {
         t!("terminal-python-placeholder")
-    } else if app.overlays.picker.notices {
+    } else if app.overlays.picker.notices() {
         t!("workspace-picker-notices-placeholder")
-    } else if app.overlays.picker.remote.is_some() {
+    } else if app.overlays.picker.remote().is_some() {
         match app.remote_picker_host() {
             Some(_) => t!("workspace-picker-remote-folders-placeholder"),
             None => t!("workspace-picker-remote-hosts-placeholder"),
         }
-    } else if let Some(list) = &app.overlays.picker.vim_list {
+    } else if let Some(list) = app.overlays.picker.vim_list() {
         match list.kind {
             winc_vim::Listing::Registers => t!("workspace-picker-vim-registers"),
             winc_vim::Listing::Marks => t!("workspace-picker-vim-marks"),
@@ -284,39 +284,39 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         rect,
     );
 
-    if app.overlays.picker.folders {
+    if app.overlays.picker.folders() {
         app.hits.picker_parts = draw_folder_rows(app, frame, &parts);
         return;
     }
-    if app.overlays.picker.remote.is_some() {
+    if app.overlays.picker.remote().is_some() {
         app.hits.picker_parts = draw_remote_rows(app, frame, &parts);
         return;
     }
-    if app.overlays.picker.vim_list.is_some() {
+    if app.overlays.picker.vim_list().is_some() {
         draw_vim_rows(app, frame, &parts);
         return;
     }
-    if app.overlays.picker.plugin.is_some() {
+    if app.overlays.picker.plugin().is_some() {
         draw_plugin_pick_rows(app, frame, &parts);
         return;
     }
-    if app.overlays.picker.languages {
+    if app.overlays.picker.languages() {
         draw_language_rows(app, frame, &parts);
         return;
     }
-    if app.overlays.picker.wsl_distros {
+    if app.overlays.picker.wsl_distros() {
         draw_wsl_rows(app, frame, &parts);
         return;
     }
-    if app.overlays.picker.python.is_some() {
+    if app.overlays.picker.python().is_some() {
         draw_python_rows(app, frame, &parts);
         return;
     }
-    if app.overlays.picker.notices {
+    if app.overlays.picker.notices() {
         draw_notice_rows(app, frame, &parts);
         return;
     }
-    if app.picker_lists_commands() || app.overlays.picker.snippets {
+    if app.picker_lists_commands() || app.overlays.picker.snippets() {
         app.hits.picker_parts = draw_palette_rows(app, frame, &parts);
         return;
     }
@@ -357,7 +357,7 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         };
         let message = match message {
             Some(message) => message,
-            _ if app.overlays.picker.recent_files => {
+            _ if app.overlays.picker.recent_files() => {
                 match app.overlays.picker.input.text().trim() {
                     "" => t!("workspace-picker-no-recent-files").to_owned(),
                     _ => t!("workspace-picker-no-matching-recent-files").to_owned(),
@@ -454,7 +454,7 @@ fn draw_remote_rows(
     let p = &*app.palette;
     let list = parts.list;
     let mut hits = Vec::new();
-    let Some(rows) = app.overlays.picker.remote.as_ref().map(|shown| &shown.rows) else {
+    let Some(rows) = app.overlays.picker.remote().map(|shown| &shown.rows) else {
         return hits;
     };
     let scroll = drawn_scroll(app.overlays.picker.scroll);
@@ -548,13 +548,7 @@ fn draw_remote_rows(
 fn draw_vim_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     let p = &*app.palette;
     let list = parts.list;
-    let Some(rows) = app
-        .overlays
-        .picker
-        .vim_list
-        .as_ref()
-        .map(|shown| &shown.rows)
-    else {
+    let Some(rows) = app.overlays.picker.vim_list().map(|shown| &shown.rows) else {
         return;
     };
     if app.overlays.picker.hits.is_empty() {
@@ -600,7 +594,7 @@ fn draw_vim_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
 fn draw_plugin_pick_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     let p = &*app.palette;
     let list = parts.list;
-    let Some(pick) = &app.overlays.picker.plugin else {
+    let Some(pick) = app.overlays.picker.plugin() else {
         return;
     };
     let hits = &app.overlays.picker.hits;
@@ -645,7 +639,7 @@ fn draw_palette_rows(
     parts: &PickerParts,
 ) -> Vec<(Rect, crate::app::PickerPart)> {
     let p = &*app.palette;
-    let snippets = app.overlays.picker.snippets;
+    let snippets = app.overlays.picker.snippets();
     let list = parts.list;
     let mut hit_parts = Vec::new();
     if app.overlays.picker.hits.is_empty() {
@@ -859,7 +853,7 @@ fn draw_python_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     use crate::app::terminal::python::picker::PythonRow;
     let p = &*app.palette;
     let list = parts.list;
-    let Some(python) = app.overlays.picker.python.as_ref() else {
+    let Some(python) = app.overlays.picker.python() else {
         return;
     };
     if app.overlays.picker.hits.is_empty() {

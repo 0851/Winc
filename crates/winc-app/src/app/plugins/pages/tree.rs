@@ -1,14 +1,14 @@
 //! 页面内容的节点树：节点的种类、标识和散列，标识索引，以及按标识替换节点。
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::controls::{Caption, InputKind, Widget};
-use super::media::{Anim, Media};
+use super::media::{Anim, Media, MediaSource};
 use super::typeset::{MAX_PAGE_CELLS, Typeset};
 use super::{LinkTarget, URL_KEY};
 
@@ -29,7 +29,7 @@ const PATH_KEY: char = '\u{1}';
 static REVISIONS: AtomicU64 = AtomicU64::new(0);
 
 /// 返回一个新的内容版本号。
-fn next_revision() -> u64 {
+pub(super) fn next_revision() -> u64 {
     REVISIONS.fetch_add(1, Ordering::Relaxed) + 1
 }
 
@@ -147,8 +147,8 @@ pub(crate) enum NodeKind {
     Link {
         /// 链接文字。
         text: String,
-        /// 点击时的去向。
-        target: LinkTarget,
+        /// 有地址时打开地址，否则发回节点标识。
+        url: Option<String>,
     },
     /// 无序或有序的列表。
     List {
@@ -166,10 +166,8 @@ pub(crate) enum NodeKind {
         /// 条的色调，没有时用强调色。
         tone: Option<Tone>,
     },
-    /// 按钮。`id` 在点击时发回插件。
+    /// 按钮，点击时发回节点标识。
     Button {
-        /// 插件给出的按钮标识。
-        id: String,
         /// 按钮文字。
         text: String,
         /// 是否用强调色绘制。
@@ -237,6 +235,7 @@ pub(crate) struct PageNode {
     pub hash: u64,
     /// 种类和内容。
     pub kind: NodeKind,
+    totals: Totals,
 }
 
 impl Hash for PageNode {
@@ -254,7 +253,12 @@ impl From<NodeKind> for PageNode {
 impl PageNode {
     /// 创建标识为 `id` 的节点并算出散列。子节点的散列须已算好。
     pub(crate) fn new(id: Option<Arc<str>>, kind: NodeKind) -> Self {
-        let mut node = Self { id, hash: 0, kind };
+        let mut node = Self {
+            id,
+            hash: 0,
+            kind,
+            totals: Totals::default(),
+        };
         node.rehash();
         node
     }
@@ -265,6 +269,30 @@ impl PageNode {
         self.id.hash(&mut hasher);
         self.kind.hash(&mut hasher);
         self.hash = hasher.finish();
+        self.totals = Totals::of(&self.kind);
+        self.totals = self.children().iter().fold(self.totals, |sum, child| {
+            sum.replace(Totals::default(), child.totals)
+        });
+    }
+
+    /// 命名节点按标识和内容区分，匿名节点还计入所在位置。
+    pub(crate) fn scope(&self, path: &[u16]) -> u64 {
+        if self.id.is_some() {
+            return self.hash;
+        }
+        let mut hasher = DefaultHasher::new();
+        (self.hash, path).hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// 替换含输入框的子树时，须及时清除移走的输入框状态。
+    pub(in crate::app::plugins) fn has_inputs(&self) -> bool {
+        self.totals.inputs != 0
+    }
+
+    /// 子树中是否含内嵌图片。
+    pub(in crate::app::plugins) fn has_images(&self) -> bool {
+        self.totals.bytes != 0
     }
 
     /// 子节点，不是容器时为空。
@@ -299,10 +327,7 @@ impl NodeKind {
                 | Self::Control(..)
                 | Self::Tabs { .. }
                 | Self::Anim(_)
-                | Self::Link {
-                    target: LinkTarget::Click(_),
-                    ..
-                }
+                | Self::Link { url: None, .. }
         )
     }
 
@@ -387,8 +412,6 @@ pub(crate) enum UpdateError {
 pub(crate) struct PageTree {
     /// 顶层的节点，自上而下排列。
     pub roots: Vec<PageNode>,
-    /// 全部顶层节点的散列合在一起的散列。
-    pub hash: u64,
     /// 内容的版本号，每棵新的或改过的树各不相同，布局据此判断是否重排。
     pub revision: u64,
     /// 内容中是否有动画节点（含未显示的标签页中的），没有时不必为播放做任何事。
@@ -397,6 +420,8 @@ pub(crate) struct PageTree {
     pub players: Vec<Arc<str>>,
     /// 各标识所在的位置：从顶层起每一层的序号。
     ids: HashMap<Arc<str>, Box<[u16]>>,
+    totals: Totals,
+    inputs: Vec<Arc<str>>,
 }
 
 impl PageTree {
@@ -404,27 +429,47 @@ impl PageTree {
     pub(crate) fn new(roots: Vec<PageNode>) -> Self {
         let mut tree = Self {
             roots,
-            hash: 0,
             revision: 0,
             animated: false,
             players: Vec::new(),
+            inputs: Vec::new(),
             ids: HashMap::new(),
+            totals: Totals::default(),
         };
+        let mut path = Vec::with_capacity(MAX_DEPTH + 1);
+        for (at, node) in tree.roots.iter().enumerate() {
+            tree.totals = tree.totals.replace(Totals::default(), node.totals);
+            path.push(at as u16);
+            index(
+                node,
+                &mut path,
+                &mut tree.ids,
+                &mut tree.players,
+                &mut tree.inputs,
+            );
+            path.pop();
+        }
         tree.finish();
         tree
     }
 
-    /// 内容变化之后重新算出散列、重建标识索引并取新的版本号。
-    fn finish(&mut self) {
+    /// 仅在比对整页渲染结果时合并顶层散列。
+    pub(in crate::app::plugins) fn hash(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
         self.roots.hash(&mut hasher);
-        self.hash = hasher.finish();
-        self.ids.clear();
-        let mut path = Vec::new();
-        self.players.clear();
-        index(&self.roots, &mut path, &mut self.ids, &mut self.players);
-        self.animated = has_anim(&self.roots);
+        hasher.finish()
+    }
+
+    fn finish(&mut self) {
+        self.animated = self.totals.animations > 0;
         self.revision = next_revision();
+    }
+
+    /// 按文档顺序返回输入框，包括隐藏的标签页中的输入框。
+    pub(super) fn inputs(&self) -> impl Iterator<Item = &NodeKind> {
+        self.inputs
+            .iter()
+            .filter_map(|id| self.find(id).map(|node| &node.kind))
     }
 
     /// 按标识在索引中查找节点。
@@ -444,71 +489,216 @@ impl PageTree {
         self.ids.contains_key(id)
     }
 
-    /// 把标识为 `id` 的节点换成 `node`，`node` 为 `None` 时去掉它。
-    ///
-    /// 没有标识的新节点沿用 `id`。新节点中与页面其余部分重复的标识被去掉，沿途各层的散列
-    /// 随之更新。替换后超出页面上限时不做改动。
+    /// 当前内容中内嵌图片的字节数。
+    pub(in crate::app::plugins) fn image_bytes(&self) -> usize {
+        self.totals.bytes
+    }
+
+    /// 校验新子树的层数、标识及替换后的页面用量，返回替换后的图片字节数。
     ///
     /// # Errors
     ///
-    /// 页面中没有这个标识，或替换后超出上限时返回原因。
-    pub(crate) fn update(&mut self, id: &str, node: Option<PageNode>) -> Result<(), UpdateError> {
-        let path: Vec<u16> = self.ids.get(id).ok_or(UpdateError::Missing)?.to_vec();
-        let node = match node {
-            Some(mut node) => {
-                let mut taken: HashSet<Arc<str>> = self.ids.keys().cloned().collect();
-                if let Some(old) = node_at(&self.roots, &path) {
-                    forget_ids(old, &mut taken);
-                }
-                if node.id.as_ref().is_some_and(|own| taken.contains(own)) {
-                    node.id = None;
-                }
-                let own = Arc::clone(node.id.get_or_insert_with(|| Arc::from(id)));
-                taken.insert(own);
-                strip_ids(&mut node, &taken);
-                node.rehash();
-                Some(node)
-            }
-            None => None,
+    /// 未找到目标或替换无效时返回原因。
+    pub(in crate::app::plugins) fn check_update(
+        &self,
+        id: &str,
+        node: Option<&PageNode>,
+    ) -> Result<usize, UpdateError> {
+        let path = self.ids.get(id).ok_or(UpdateError::Missing)?;
+        let old = node_at(&self.roots, path).ok_or(UpdateError::Missing)?;
+        let added = node.map_or_else(Totals::default, |n| n.totals);
+        let sum = self.totals.replace(old.totals, added);
+        if !sum.fits() || node.is_some_and(|n| !self.accepts(n, path, path.len() - 1, id, true)) {
+            return Err(UpdateError::TooLarge(added.nodes));
+        }
+        Ok(sum.bytes)
+    }
+
+    fn accepts(
+        &self,
+        node: &PageNode,
+        path: &[u16],
+        depth: usize,
+        inherited: &str,
+        root: bool,
+    ) -> bool {
+        if node.kind.is_container() && depth >= MAX_DEPTH {
+            return false;
+        }
+        let own = node.id.as_deref().filter(|id| !self.outside(id, path));
+        let own = if root {
+            own.or(Some(inherited))
+        } else {
+            own.filter(|id| *id != inherited)
         };
-        let size = node
-            .as_ref()
-            .map_or(0, |node| count_nodes(std::slice::from_ref(node)));
-        let added = node.is_some();
+        match &node.kind {
+            NodeKind::Input { id, .. } if own != Some(id) => return false,
+            NodeKind::Control(..) | NodeKind::Button { .. } | NodeKind::Link { url: None, .. }
+                if own.is_none() =>
+            {
+                return false;
+            }
+            _ => {}
+        }
+        let inherited = if root {
+            own.unwrap_or(inherited)
+        } else {
+            inherited
+        };
+        node.children()
+            .iter()
+            .all(|n| self.accepts(n, path, depth + 1, inherited, false))
+    }
+
+    fn outside(&self, id: &str, path: &[u16]) -> bool {
+        self.ids
+            .get(id)
+            .is_some_and(|other| !other.starts_with(path))
+    }
+
+    /// 直接移除标签组的子节点时，返回其焦点键、序号、剩余数量和折叠方式。
+    pub(in crate::app::plugins) fn tab_removal(
+        &self,
+        id: &str,
+    ) -> Option<(String, usize, usize, bool)> {
+        let (at, path) = self.ids.get(id)?.split_last()?;
+        let parent = node_at(&self.roots, path)?;
+        let NodeKind::Tabs {
+            children,
+            accordion,
+            ..
+        } = &parent.kind
+        else {
+            return None;
+        };
+        Some((
+            tabs_key(parent.id.as_ref(), path).into_owned(),
+            usize::from(*at),
+            children.len() - 1,
+            *accordion,
+        ))
+    }
+
+    /// 替换或移除指定子树，只改动子树和移位节点的索引。
+    ///
+    /// # Errors
+    ///
+    /// 找不到目标或新内容不符合限制时保留原树。
+    pub(crate) fn update(
+        &mut self,
+        id: &str,
+        mut node: Option<PageNode>,
+    ) -> Result<(), UpdateError> {
+        self.check_update(id, node.as_ref())?;
+        let mut path = self.ids.get(id).ok_or(UpdateError::Missing)?.to_vec();
+        if let Some(new) = &mut node {
+            let inherited = new.id.as_ref().is_none_or(|own| self.outside(own, &path));
+            if inherited {
+                new.id = Some(Arc::from(id));
+            }
+            let root = new.id.clone();
+            let stripped = strip_ids(new, &|key| {
+                root.as_deref() == Some(key) || self.outside(key, &path)
+            });
+            if stripped || inherited {
+                new.rehash();
+            }
+        }
+        let at = usize::from(path[0]);
+        let before = self.roots[at].totals;
+        let removing = node.is_none();
         let old = replace_at(&mut self.roots, &path, node).ok_or(UpdateError::Missing)?;
-        if added && !within_limits(&self.roots) {
-            replace_at(&mut self.roots, &path, Some(old));
-            return Err(UpdateError::TooLarge(size));
+        let after = if removing && path.len() == 1 {
+            Totals::default()
+        } else {
+            self.roots[at].totals
+        };
+        self.totals = self.totals.replace(before, after);
+        unindex(&old, &mut self.ids);
+        if old.totals.controls != 0 {
+            self.players.retain(|id| self.ids.contains_key(id));
+            self.inputs.retain(|id| self.ids.contains_key(id));
+        }
+        if removing {
+            let level = path.len() - 1;
+            let siblings = node_at(&self.roots, &path[..level])
+                .map_or(self.roots.as_slice(), PageNode::children);
+            for sibling in &siblings[usize::from(path[level])..] {
+                shift(sibling, level, &mut self.ids);
+            }
+        } else if let Some(new) = node_at(&self.roots, &path) {
+            let counts = (self.players.len(), self.inputs.len());
+            index(
+                new,
+                &mut path,
+                &mut self.ids,
+                &mut self.players,
+                &mut self.inputs,
+            );
+            for (list, before) in [(&mut self.players, counts.0), (&mut self.inputs, counts.1)] {
+                if list.len() != before {
+                    list.sort_unstable_by(|a, b| self.ids[a].cmp(&self.ids[b]));
+                }
+            }
         }
         self.finish();
         Ok(())
     }
 }
 
-/// 把 `nodes` 中各标识的位置记入 `ids`，`path` 为 `nodes` 所在的位置。
 fn index(
-    nodes: &[PageNode],
+    node: &PageNode,
     path: &mut Vec<u16>,
     ids: &mut HashMap<Arc<str>, Box<[u16]>>,
     players: &mut Vec<Arc<str>>,
+    inputs: &mut Vec<Arc<str>>,
 ) {
-    for (at, node) in nodes.iter().enumerate() {
-        path.push(at as u16);
-        if let Some(id) = &node.id {
-            if matches!(node.kind, NodeKind::Control(_, Widget::Play { .. })) {
-                players.push(id.clone());
-            }
-            ids.entry(Arc::clone(id))
-                .or_insert_with(|| path.as_slice().into());
+    if let Some(id) = &node.id {
+        if matches!(node.kind, NodeKind::Control(_, Widget::Play { .. })) {
+            players.push(id.clone());
+        } else if matches!(node.kind, NodeKind::Input { .. }) {
+            inputs.push(id.clone());
         }
-        index(node.children(), path, ids, players);
+        ids.insert(id.clone(), path.as_slice().into());
+    }
+    for (at, child) in node.children().iter().enumerate() {
+        path.push(at as u16);
+        index(child, path, ids, players, inputs);
         path.pop();
     }
 }
 
-/// `nodes` 及其子节点中是否有动画节点。
-fn has_anim(nodes: &[PageNode]) -> bool {
-    (nodes.iter()).any(|node| matches!(node.kind, NodeKind::Anim(_)) || has_anim(node.children()))
+/// 仅将被移除项之后的兄弟子树在该层的序号前移。
+fn shift(node: &PageNode, level: usize, ids: &mut HashMap<Arc<str>, Box<[u16]>>) {
+    if let Some(path) = node.id.as_ref().and_then(|id| ids.get_mut(id)) {
+        path[level] -= 1;
+    }
+    for child in node.children() {
+        shift(child, level, ids);
+    }
+}
+
+fn unindex(node: &PageNode, ids: &mut HashMap<Arc<str>, Box<[u16]>>) {
+    if let Some(id) = &node.id {
+        ids.remove(id);
+    }
+    for child in node.children() {
+        unindex(child, ids);
+    }
+}
+
+/// 移除子节点后保留原来的选择。选中项被移除时折叠面板收起，普通标签改选相邻项。
+pub(in crate::app::plugins) fn after_removal(
+    value: Option<u16>,
+    at: usize,
+    count: usize,
+    accordion: bool,
+) -> Option<u16> {
+    let index = usize::from(value?);
+    if count == 0 || (accordion && index == at) {
+        return None;
+    }
+    Some((index - usize::from(index > at)).min(count - 1) as u16)
 }
 
 /// 位置 `path` 上的节点。
@@ -536,27 +726,33 @@ fn replace_at(nodes: &mut Vec<PageNode>, path: &[u16], node: Option<PageNode>) -
         });
     }
     let parent = nodes.get_mut(at)?;
+    let remove = node.is_none() && rest.len() == 1;
     let old = replace_at(parent.children_mut()?, rest, node);
+    if remove
+        && old.is_some()
+        && let NodeKind::Tabs {
+            titles,
+            selected,
+            children,
+            accordion,
+        } = &mut parent.kind
+    {
+        let at = usize::from(rest[0]);
+        if at < titles.len() {
+            titles.remove(at);
+        }
+        *selected = after_removal(*selected, at, children.len(), *accordion);
+    }
     parent.rehash();
     old
 }
 
-/// 从 `taken` 中去掉 `node` 及其子节点的标识。
-fn forget_ids(node: &PageNode, taken: &mut HashSet<Arc<str>>) {
-    if let Some(id) = &node.id {
-        taken.remove(id);
-    }
-    for child in node.children() {
-        forget_ids(child, taken);
-    }
-}
-
 /// 去掉 `node` 的子节点中已在 `taken` 中的标识并重新计算受影响的散列，返回是否有改动。
-fn strip_ids(node: &mut PageNode, taken: &HashSet<Arc<str>>) -> bool {
+fn strip_ids(node: &mut PageNode, taken: &impl Fn(&str) -> bool) -> bool {
     let mut changed = false;
     if let Some(children) = node.children_mut() {
         for child in children {
-            let mut dropped = child.id.as_ref().is_some_and(|id| taken.contains(id));
+            let mut dropped = child.id.as_ref().is_some_and(|id| taken(id));
             if dropped {
                 child.id = None;
             }
@@ -570,54 +766,59 @@ fn strip_ids(node: &mut PageNode, taken: &HashSet<Arc<str>>) -> bool {
     changed
 }
 
-/// `nodes` 及其子节点的节点数。
-pub(crate) fn count_nodes(nodes: &[PageNode]) -> usize {
-    (nodes.iter())
-        .map(|node| 1 + count_nodes(node.children()))
-        .sum()
+/// 子树的累计用量。文字及图片只在创建相应节点时计量。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Totals {
+    nodes: usize,
+    controls: usize,
+    inputs: usize,
+    text: usize,
+    cells: usize,
+    animations: usize,
+    bytes: usize,
 }
 
-/// 页面是否在节点数、层数、文字总量、控件数和输入框数的上限之内，输入框标识是否不重复。
-fn within_limits(roots: &[PageNode]) -> bool {
-    /// 已经数过的量。
-    #[derive(Default)]
-    struct Tally<'a> {
-        nodes: usize,
-        text: usize,
-        cells: usize,
-        controls: usize,
-        inputs: HashSet<&'a str>,
-    }
-    fn walk<'a>(nodes: &'a [PageNode], depth: usize, tally: &mut Tally<'a>) -> bool {
-        for node in nodes {
-            if matches!(node.kind, NodeKind::Control(..) | NodeKind::Input { .. })
-                && node.id.is_none()
-            {
-                return false;
-            }
-            tally.nodes += 1;
-            tally.text += node.kind.text_len();
-            tally.cells += node.kind.cell_count();
-            tally.controls += usize::from(node.kind.is_control());
-            if let NodeKind::Input { id, .. } = &node.kind
-                && (node.id.as_deref() != Some(id) || !tally.inputs.insert(id))
-            {
-                return false;
-            }
-            let container = node.kind.is_container();
-            if container && (depth >= MAX_DEPTH || !walk(node.children(), depth + 1, tally)) {
-                return false;
-            }
+impl Totals {
+    fn of(kind: &NodeKind) -> Self {
+        let bytes = |source: &MediaSource| match source {
+            MediaSource::Blob(blob) => blob.bytes.len(),
+            MediaSource::Key(..) => 0,
+        };
+        Self {
+            nodes: 1,
+            controls: usize::from(kind.is_control()),
+            inputs: usize::from(matches!(kind, NodeKind::Input { .. })),
+            text: kind.text_len(),
+            cells: kind.cell_count(),
+            animations: usize::from(matches!(kind, NodeKind::Anim(_))),
+            bytes: match kind {
+                NodeKind::Media(m) => bytes(&m.source),
+                NodeKind::Anim(a) => a.frames.iter().map(|m| bytes(&m.source)).sum(),
+                NodeKind::Typeset(t) => t.images.iter().map(|m| bytes(&m.source)).sum(),
+                _ => 0,
+            },
         }
-        true
     }
-    let mut tally = Tally::default();
-    walk(roots, 0, &mut tally)
-        && tally.nodes <= MAX_NODES
-        && tally.text <= MAX_PAGE_TEXT
-        && tally.cells <= MAX_PAGE_CELLS
-        && tally.controls <= MAX_CONTROLS
-        && tally.inputs.len() <= MAX_INPUTS
+
+    fn replace(self, old: Self, new: Self) -> Self {
+        Self {
+            nodes: self.nodes - old.nodes + new.nodes,
+            controls: self.controls - old.controls + new.controls,
+            inputs: self.inputs - old.inputs + new.inputs,
+            text: self.text - old.text + new.text,
+            cells: self.cells - old.cells + new.cells,
+            animations: self.animations - old.animations + new.animations,
+            bytes: self.bytes - old.bytes + new.bytes,
+        }
+    }
+
+    fn fits(self) -> bool {
+        self.nodes <= MAX_NODES
+            && self.text <= MAX_PAGE_TEXT
+            && self.cells <= MAX_PAGE_CELLS
+            && self.controls <= MAX_CONTROLS
+            && self.inputs <= MAX_INPUTS
+    }
 }
 
 #[cfg(test)]

@@ -1079,7 +1079,7 @@ impl App {
                 return;
             }
             // 位置浮窗中 `⌘↩` 把列出的条目放进辅助栏，与在文件中查找的对话框相同。
-            Key::Named(NamedKey::Enter) if cmd && self.overlays.picker.places.is_some() => {
+            Key::Named(NamedKey::Enter) if cmd && self.overlays.picker.places().is_some() => {
                 self.pin_places();
                 return;
             }

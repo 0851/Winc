@@ -51,7 +51,7 @@ fn a_pick_replies_with_the_index_in_the_request() {
     let items = Json::Array(vec![item("alpha"), item("beta"), item("gamma")]);
     let params = Json::object([("title", text("Choose")), ("items", items.clone())]);
     app.code_message("acme.a", &message(Some("p1"), "winc/showPick", params));
-    assert!(app.overlays.picker.open && app.overlays.picker.plugin.is_some());
+    assert!(app.overlays.picker.open && app.overlays.picker.plugin().is_some());
     app.overlays.picker.input.set_text("gam");
     app.picker_refresh();
     app.picker_accept();

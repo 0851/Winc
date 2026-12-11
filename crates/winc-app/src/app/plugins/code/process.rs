@@ -8,7 +8,7 @@ use super::messages::{self, Inbound, Parsed, Reason, Request};
 use super::place::{self, FileRef};
 use super::{targets, *};
 use crate::app::plugins::logs::stamped;
-use crate::app::plugins::pages::{PluginPage, UpdateError};
+use crate::app::plugins::pages::PluginPage;
 
 /// 协议版本。
 const PROTOCOL: f64 = 1.0;
@@ -153,6 +153,7 @@ impl App {
         process.command.clone_from(&command);
         let mut retitled = Vec::new();
         for page in plugins.pages.of_plugin_mut(plugin) {
+            self.preview.pages.forget(page.doc);
             page.state = PageState::Starting;
             if !retitled.contains(&page.page) {
                 retitled.push(page.page.clone());
@@ -219,6 +220,7 @@ impl App {
         };
         let mut any = false;
         for page in plugins.pages.of_plugin_mut(plugin) {
+            self.preview.pages.forget(page.doc);
             page.state = PageState::Failed(message.to_owned());
             any = true;
         }
@@ -363,7 +365,12 @@ impl App {
         let more = peer.drain(BATCH, &mut items);
         // 连续的标准错误行合成一次写入记录。
         let mut stderr = String::new();
+        let mut changed = Vec::new();
         for item in items {
+            if !matches!(&item, Incoming::Message(parsed) if matches!(parsed.inbound, Inbound::Update { .. }))
+            {
+                self.finish_updates(&mut changed);
+            }
             let current = self
                 .plugins
                 .as_ref()
@@ -394,7 +401,9 @@ impl App {
                 self.code_log(plugin, &std::mem::take(&mut stderr));
             }
             match item {
-                Incoming::Message(parsed) => self.code_inbound(plugin, parsed.inbound),
+                Incoming::Message(parsed) => {
+                    self.dispatch_inbound(plugin, parsed.inbound, &mut changed)
+                }
                 Incoming::Skipped(length) => {
                     self.code_invalid(plugin, &Reason::Skipped(length));
                 }
@@ -402,6 +411,7 @@ impl App {
                 Incoming::Stderr(_) => {}
             }
         }
+        self.finish_updates(&mut changed);
         if !stderr.is_empty() {
             self.code_log(plugin, &stderr);
         }
@@ -412,7 +422,14 @@ impl App {
 
     /// 处理插件 `plugin` 发来的一条已解析的消息。无效的消息只计数。带全文的 `winc/getEditor`
     /// 要等到 [`READ_RATE`] 允许时才处理，在它之后收到的消息依次排在它后面。
+    #[cfg(test)]
     pub(super) fn code_inbound(&mut self, plugin: &str, inbound: Inbound) {
+        let mut changed = Vec::new();
+        self.dispatch_inbound(plugin, inbound, &mut changed);
+        self.finish_updates(&mut changed);
+    }
+
+    fn dispatch_inbound(&mut self, plugin: &str, inbound: Inbound, changed: &mut Vec<DocumentId>) {
         let now = Instant::now();
         if let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
         {
@@ -444,10 +461,8 @@ impl App {
                 tab,
                 id,
                 node,
-                dropped,
             } => {
-                self.code_log_dropped(plugin, &page, dropped);
-                self.code_update(plugin, (&page, tab), &id, node);
+                self.code_update(plugin, (&page, tab), &id, node.map(|n| *n), changed);
             }
             Inbound::PutImage { key, blob } => self.code_put_image(plugin, &key, blob),
             Inbound::Notify { message, error } => self.code_notify(plugin, &message, error),
@@ -663,25 +678,57 @@ impl App {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
+        let target =
+            |open: &PluginPage| open.page == page && tab.is_none_or(|tab| open.doc.0 == tab);
+        // 复用内容相同的树，确保所有目标标签共用同一份图片。
+        let hash = tree.hash();
+        let tree = plugins
+            .pages
+            .iter()
+            .find_map(|open| match &open.state {
+                PageState::Ready(old)
+                    if open.plugin == plugin && target(open) && old.hash() == hash =>
+                {
+                    Some(Arc::clone(old))
+                }
+                _ => None,
+            })
+            .unwrap_or(tree);
+        let accounted = |open: &PluginPage| {
+            target(open) || matches!(&open.state, PageState::Ready(old) if Arc::ptr_eq(old, &tree))
+        };
+        if tree.image_bytes() != 0
+            && tree.image_bytes() + plugins.pages.retained_bytes(plugin, accounted)
+                > plugins
+                    .code
+                    .running
+                    .get(plugin)
+                    .map_or(assets::MAX_ASSETS, |p| p.assets.available())
+        {
+            self.code_log(plugin, &t!("plugin-log-code-page-images", page = page));
+            return;
+        }
         let mut changed = Vec::new();
         for open in plugins
             .pages
             .of_plugin_mut(plugin)
-            .filter(|open| open.page == page && tab.is_none_or(|tab| open.doc.0 == tab))
+            .filter(|open| target(open))
         {
             let patched = !open.controls.patches.is_empty();
             open.controls.rendered(&tree, None);
-            if matches!(&open.state, PageState::Ready(old) if old.hash == tree.hash) {
+            if matches!(&open.state, PageState::Ready(old) if Arc::ptr_eq(old, &tree)) {
                 if patched {
                     changed.push(open.doc);
                 }
                 continue;
             }
+            if matches!(&open.state, PageState::Ready(old) if old.image_bytes() != 0) {
+                self.preview.pages.forget(open.doc);
+            }
             open.state = PageState::Ready(Arc::clone(&tree));
-            open.sync_inputs();
             changed.push(open.doc);
         }
-        self.code_pages_changed(&changed);
+        self.finish_updates(&mut changed);
     }
 
     /// 把插件 `plugin` 的页面 `page` 在编号为 `tab` 的标签（为 `None` 时每个标签）中标识为 `id`
@@ -694,67 +741,118 @@ impl App {
         (page, tab): (&str, Option<u64>),
         id: &str,
         node: Option<PageNode>,
+        changed: &mut Vec<DocumentId>,
     ) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
-        // 先取出各标签的内容，同一份内容只剩一个引用时原地修改，不必复制。
-        let mut taken: Vec<(DocumentId, Arc<PageTree>)> = Vec::new();
+        let target = |open: &PluginPage| {
+            open.page == page
+                && tab.is_none_or(|tab| open.doc.0 == tab)
+                && matches!(&open.state, PageState::Ready(tree) if tree.contains(id))
+        };
+        let mut groups = std::collections::HashMap::new();
+        let mut bytes = plugins.pages.retained_bytes(plugin, target);
+        let mut refused = false;
+        for open in plugins
+            .pages
+            .iter()
+            .filter(|open| open.plugin == plugin && target(open))
+        {
+            let PageState::Ready(tree) = &open.state else {
+                continue;
+            };
+            let (_, docs) = groups
+                .entry(tree.revision)
+                .or_insert_with(|| (tree.clone(), Vec::new()));
+            if docs.is_empty() {
+                match tree.check_update(id, node.as_ref()) {
+                    Ok(total) => bytes += total,
+                    Err(_) => {
+                        refused = true;
+                        break;
+                    }
+                }
+            }
+            docs.push(open.doc);
+        }
+        if refused {
+            self.code_log_dropped(plugin, page, 1);
+            return;
+        }
+        if groups.is_empty() {
+            let text = t!("plugin-log-code-update-missing", id = id, page = page);
+            self.code_log(plugin, &text);
+            return;
+        }
+        if bytes
+            > plugins
+                .code
+                .running
+                .get(plugin)
+                .map_or(assets::MAX_ASSETS, |p| p.assets.available())
+        {
+            self.code_log(plugin, &t!("plugin-log-code-page-images", page = page));
+            return;
+        }
+        // 全部标签通过校验后释放旧引用，独占的树可原地修改。
         for open in plugins
             .pages
             .of_plugin_mut(plugin)
-            .filter(|open| open.page == page && tab.is_none_or(|tab| open.doc.0 == tab))
+            .filter(|open| target(open))
         {
-            if matches!(&open.state, PageState::Ready(tree) if tree.contains(id)) {
-                let PageState::Ready(tree) =
-                    std::mem::replace(&mut open.state, PageState::Starting)
-                else {
-                    continue;
-                };
-                taken.push((open.doc, tree));
-            }
+            open.state = PageState::Starting;
         }
-        let mut groups: Vec<(Arc<PageTree>, Vec<DocumentId>)> = Vec::new();
-        for (doc, tree) in taken {
-            match groups
-                .iter_mut()
-                .find(|(other, _)| Arc::ptr_eq(other, &tree))
-            {
-                Some((_, docs)) => docs.push(doc),
-                None => groups.push((tree, vec![doc])),
-            }
-        }
-        let found = !groups.is_empty();
-        let (mut changed, mut refused) = (Vec::new(), 0);
-        for (mut tree, docs) in groups {
+        let mut node = node;
+        let mut groups = groups.into_values();
+        while let Some((mut tree, docs)) = groups.next() {
+            let fields = tree.find(id).is_some_and(|n| n.has_inputs())
+                || node.as_ref().is_some_and(|n| n.has_inputs());
+            let discard_media = tree.find(id).is_some_and(|n| n.has_images());
+            let removal = node.is_none().then(|| tree.tab_removal(id)).flatten();
             // 新标识与子树以外的节点重复时，替换后的根节点仍沿用原标识。
             let root = node
                 .as_ref()
-                .and_then(|n| n.id.as_deref())
-                .filter(|own| !tree.contains(own) || tree.under(id, own))
-                .unwrap_or(id);
-            let result = Arc::make_mut(&mut tree).update(id, node.clone());
-            if let Err(UpdateError::TooLarge(count)) = result {
-                refused = count;
-            }
+                .and_then(|n| n.id.clone())
+                .filter(|own| !tree.contains(own) || tree.under(id, own));
+            let replacement = if groups.len() == 0 {
+                node.take()
+            } else {
+                node.clone()
+            };
+            let result = Arc::make_mut(&mut tree).update(id, replacement);
             for doc in docs {
                 let Some(open) = plugins.pages.get_mut(doc) else {
                     continue;
                 };
                 open.state = PageState::Ready(Arc::clone(&tree));
                 if result.is_ok() {
-                    open.controls.rendered(&tree, Some(root));
-                    open.sync_inputs();
-                    changed.push(doc);
+                    if discard_media {
+                        self.preview.pages.forget(doc);
+                    }
+                    if let Some(removal) = &removal {
+                        open.view.removed(removal);
+                    }
+                    open.controls
+                        .rendered(&tree, Some(root.as_deref().unwrap_or(id)));
+                    if fields {
+                        open.sync_fields();
+                    }
+                    if !changed.contains(&doc) {
+                        changed.push(doc);
+                    }
                 }
             }
         }
-        if !found {
-            let text = t!("plugin-log-code-update-missing", id = id, page = page);
-            self.code_log(plugin, &text);
+    }
+
+    /// 连续替换按到达顺序修改索引，在下一条其他消息之前统一核对输入、计时器和显示状态。
+    fn finish_updates(&mut self, changed: &mut Vec<DocumentId>) {
+        for &doc in changed.iter() {
+            self.sync_page_inputs(doc);
         }
-        self.code_log_dropped(plugin, page, refused);
-        self.code_pages_changed(&changed);
+        self.code_pages_changed(changed);
+        changed.clear();
     }
 
     /// 内容变化的页面 `changed` 中有显示在窗格或侧栏中的时重绘。
@@ -994,12 +1092,17 @@ impl App {
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))?;
         let generation = process.generation;
         let waiting = std::mem::take(&mut process.backlog);
+        let mut changed = Vec::new();
         for inbound in waiting {
+            if !matches!(inbound, Inbound::Update { .. }) {
+                self.finish_updates(&mut changed);
+            }
             if !self.code_dispatching(plugin, generation) {
                 return None;
             }
-            self.code_inbound(plugin, inbound);
+            self.dispatch_inbound(plugin, inbound, &mut changed);
         }
+        self.finish_updates(&mut changed);
         if !self.code_dispatching(plugin, generation) {
             return None;
         }

@@ -5,8 +5,10 @@ use crate::app::plugins::pages::controls::{
     Caption, InputKind, Number, Scale, SelectKind, Thumbs, Widget,
 };
 
-const MAX_OPTIONS: usize = 100;
-const MAX_DROPDOWN: usize = 1000;
+/// 非下拉选择控件的选项数上限。
+pub(super) const MAX_OPTIONS: usize = 100;
+/// 下拉菜单的选项数上限。
+pub(super) const MAX_DROPDOWN: usize = 1000;
 
 pub(super) fn caption(item: &Json) -> Caption {
     Caption {

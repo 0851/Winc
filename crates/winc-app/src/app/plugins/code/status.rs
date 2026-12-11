@@ -61,7 +61,7 @@ pub(super) fn set_status(params: &Json) -> Result<Inbound, Reason> {
         field,
     };
     let id = (params.get("id").and_then(Json::as_str))
-        .filter(|id| valid_id(id))
+        .filter(|id| valid_id(id) && id.chars().nth(64).is_none())
         .ok_or_else(|| bad("id"))?;
     let text = match params.get("text") {
         Some(Json::Null) => None,

@@ -90,6 +90,7 @@ impl App {
                     plugins.code.suspended.push(id.clone());
                     if loading {
                         for page in plugins.pages.of_plugin_mut(id) {
+                            self.preview.pages.forget(page.doc);
                             page.state = PageState::Starting;
                         }
                     }

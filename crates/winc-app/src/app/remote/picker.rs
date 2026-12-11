@@ -401,31 +401,19 @@ impl App {
 
     fn show_remote_picker(&mut self, stage: Stage, purpose: Purpose) {
         self.finish_name_input();
-        self.overlays.picker.places = None;
-        self.overlays.picker.branch_rows = None;
-        self.overlays.picker.location_rows = None;
-        self.overlays.picker.folders = false;
-        self.overlays.picker.recent_files = false;
-        self.overlays.picker.languages = false;
-        self.overlays.picker.wsl_distros = false;
-        self.overlays.picker.snippets = false;
-        self.overlays.picker.python = None;
-        self.overlays.picker.notices = false;
-        self.overlays.picker.vim_list = None;
-        self.overlays.picker.plugin = None;
         // 面板开着换阶段（从目录回到主机）：按换页过渡。
-        if self.overlays.picker.open && self.overlays.picker.remote.is_some() {
+        if self.overlays.picker.open && self.overlays.picker.remote().is_some() {
             self.turn_card(Card::Picker);
         }
         // 已读过的目录留着：从目录阶段回到主机阶段再进来时不必重读。
         let listings =
-            (self.overlays.picker.remote.take()).map_or_else(HashMap::new, |list| list.listings);
+            (self.overlays.picker.take_remote()).map_or_else(HashMap::new, |list| list.listings);
         let input = &mut self.overlays.picker.input;
         match &stage {
             Stage::Hosts => input.set_text(""),
             Stage::Browse { home, dir, .. } => show_folder_input(input, (home, dir), ""),
         }
-        self.overlays.picker.remote = Some(RemoteList {
+        self.overlays.picker.mode = crate::app::workspace::picker::PickerMode::Remote(RemoteList {
             stage,
             rows: Vec::new(),
             listings,
@@ -443,7 +431,9 @@ impl App {
     /// 按当前的输入重新生成各行。
     pub(in crate::app) fn remote_picker_refresh(&mut self) {
         let typed = self.overlays.picker.input.text().to_owned();
-        let Some(list) = self.overlays.picker.remote.as_mut() else {
+        let crate::app::workspace::picker::PickerMode::Remote(list) =
+            &mut self.overlays.picker.mode
+        else {
             return;
         };
         let purpose = list.purpose.clone();
@@ -476,7 +466,7 @@ impl App {
             }
         };
         self.overlays.picker.hits = (0..rows.len()).collect();
-        if let Some(list) = self.overlays.picker.remote.as_mut() {
+        if let Some(list) = self.overlays.picker.remote_mut() {
             list.rows = rows;
         }
         self.prefetch_remote_listing();
@@ -657,8 +647,7 @@ impl App {
             }
         }
         let key = (target.cloned(), dir.to_owned());
-        let listing =
-            (self.overlays.picker.remote.as_ref()).and_then(|list| list.listings.get(&key));
+        let listing = (self.overlays.picker.remote()).and_then(|list| list.listings.get(&key));
         let opening = matches!(purpose, Purpose::Open);
         if let Some(Listing::Ready(entries)) = listing {
             let folders = matching(&entries.folders, typed).into_iter();
@@ -686,7 +675,7 @@ impl App {
 
     /// 列表下方（或代替列表）显示的说明：正在读取、读取失败，或没有匹配的项。
     pub(crate) fn remote_picker_message(&self) -> Option<String> {
-        let list = self.overlays.picker.remote.as_ref()?;
+        let list = self.overlays.picker.remote()?;
         let typed = self.overlays.picker.input.text();
         match &list.stage {
             Stage::Hosts if list.rows.is_empty() && typed.trim().is_empty() => {
@@ -715,7 +704,7 @@ impl App {
 
     /// 正在浏览的远端主机；主机阶段、浏览本机和面板未打开时为 `None`。显示在输入框的右端。
     pub(crate) fn remote_picker_host(&self) -> Option<&str> {
-        match &self.overlays.picker.remote.as_ref()?.stage {
+        match &self.overlays.picker.remote()?.stage {
             Stage::Browse { target, .. } => target.as_ref().map(Target::as_str),
             Stage::Hosts => None,
         }
@@ -723,7 +712,7 @@ impl App {
 
     /// 执行选中的一行。按住 `⌘`（其他系统是 `Ctrl`）时直接打开选中的目录，不进入。
     pub(in crate::app) fn remote_picker_accept(&mut self) {
-        let Some(list) = self.overlays.picker.remote.as_ref() else {
+        let Some(list) = self.overlays.picker.remote() else {
             return;
         };
         let row = (self.overlays.picker.hits.get(self.overlays.picker.selected))
@@ -810,7 +799,7 @@ impl App {
     /// 点击第 `row` 行行尾的「✕」：从最近的记录中移除这个目录；移除主机时移除其上的所有
     /// 目录。选中的位置保持不变。
     pub(in crate::app) fn forget_remote_row(&mut self, row: usize) {
-        let list = self.overlays.picker.remote.as_ref();
+        let list = self.overlays.picker.remote();
         let item = (self.overlays.picker.hits.get(row))
             .and_then(|&i| list?.rows.get(i))
             .filter(|item| item.removable);
@@ -849,8 +838,9 @@ impl App {
 
     /// 进入目录并在输入框中显示其路径。
     fn remote_picker_go(&mut self, to: String) {
-        if let Some(Stage::Browse { home, dir, .. }) =
-            self.overlays.picker.remote.as_mut().map(|l| &mut l.stage)
+        if let crate::app::workspace::picker::PickerMode::Remote(list) =
+            &mut self.overlays.picker.mode
+            && let Stage::Browse { home, dir, .. } = &mut list.stage
         {
             show_folder_input(&mut self.overlays.picker.input, (home, &to), "");
             *dir = to;
@@ -863,7 +853,7 @@ impl App {
     /// 浏览远端目录时按 `Esc`：回到主机面板（上一步），返回真；主机阶段和浏览本机时返回假，
     /// 由调用方关闭面板。
     pub(in crate::app) fn remote_picker_back(&mut self) -> bool {
-        let browsing = (self.overlays.picker.remote.as_ref()).is_some_and(|list| {
+        let browsing = (self.overlays.picker.remote()).is_some_and(|list| {
             matches!(
                 list.stage,
                 Stage::Browse {
@@ -881,7 +871,7 @@ impl App {
     /// 处理面板特有的按键，返回是否已处理。主机阶段 `⇥` 在连接对话框中修改选中的主机；目录
     /// 阶段 `⇥` 进入选中的目录，输入为空时 `⌫` 回到上级。
     pub(in crate::app) fn remote_picker_key(&mut self, key: &Key) -> bool {
-        let Some(list) = self.overlays.picker.remote.as_ref() else {
+        let Some(list) = self.overlays.picker.remote() else {
             return false;
         };
         let row = (self.overlays.picker.hits.get(self.overlays.picker.selected))
@@ -915,7 +905,7 @@ impl App {
 
     /// 在后台读取 `target`（本机为 `None`）上的目录 `dir`；已读过或正在读取时不重复。
     fn fetch_remote_listing(&mut self, target: Option<&Target>, dir: &str) {
-        let Some(list) = self.overlays.picker.remote.as_mut() else {
+        let Some(list) = self.overlays.picker.remote_mut() else {
             return;
         };
         let key = (target.cloned(), dir.to_owned());
@@ -934,7 +924,7 @@ impl App {
 
     /// 提前读取选中的那个子目录：进入时通常已经读好。
     pub(in crate::app) fn prefetch_remote_listing(&mut self) {
-        let Some(list) = self.overlays.picker.remote.as_ref() else {
+        let Some(list) = self.overlays.picker.remote() else {
             return;
         };
         let Stage::Browse { target, dir, .. } = &list.stage else {
@@ -957,7 +947,7 @@ impl App {
             let mut results = (self.remote.listed.0.lock()).unwrap_or_else(PoisonError::into_inner);
             std::mem::take(&mut *results)
         };
-        let Some(list) = self.overlays.picker.remote.as_mut() else {
+        let Some(list) = self.overlays.picker.remote_mut() else {
             return;
         };
         let mut shown = false;
@@ -995,7 +985,7 @@ mod tests {
         let mut app = App::for_test(Default::default(), Default::default());
         let target = Target::new("picker-test").unwrap();
         app.show_remote_picker(Stage::Hosts, Purpose::Open);
-        let list = app.overlays.picker.remote.as_mut().unwrap();
+        let list = app.overlays.picker.remote_mut().unwrap();
         for (dir, names) in [
             ("/", vec!["home"]),
             ("/home", vec!["me"]),
@@ -1014,7 +1004,7 @@ mod tests {
         assert_eq!(app.overlays.picker.input.text(), "~/");
         app.edit_field(|field| field.insert("sr"));
         assert_eq!(app.overlays.picker.input.text(), "~/sr");
-        let rows = &app.overlays.picker.remote.as_ref().unwrap().rows;
+        let rows = &app.overlays.picker.remote().unwrap().rows;
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].title, "src");
         assert!(app.remote_picker_message().is_none());
@@ -1027,7 +1017,7 @@ mod tests {
         assert!(!app.remote_picker_key(&backspace));
         app.edit_field(|field| field.delete(crate::field::Unit::Char, false));
         assert_eq!(app.overlays.picker.input.text(), "~/src");
-        let list = app.overlays.picker.remote.as_ref().unwrap();
+        let list = app.overlays.picker.remote().unwrap();
         assert!(matches!(&list.stage, Stage::Browse { dir, .. } if dir == "/home/me"));
         assert_eq!(list.rows.len(), 1);
         assert_eq!(list.rows[0].title, "src");

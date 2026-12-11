@@ -3,42 +3,41 @@
 use super::*;
 use crate::app::plugins::page_input::AnimButton;
 use crate::app::plugins::pages::{Anim, AnimState, MAX_BOX, Media};
-use std::path::Path;
 
 /// 登记可见或即将显示的尺寸。按物理像素绘制，限制高倍率屏幕上的缓冲区大小。
 pub(super) fn pixels(
     app: &mut App,
     frame: &mut Frame<'_>,
-    path: &Path,
+    source: (&str, &MediaSource),
     rect: Rect,
     clip: Rect,
     draw: bool,
-) -> bool {
+) -> Option<bool> {
     if rect.w <= 0.0 || rect.h <= 0.0 {
-        return false;
+        return Some(false);
     }
     let scale = frame.scale().min(f32::from(MAX_BOX) / rect.w.max(rect.h));
     let side = |n: f32| (n * scale).round().max(1.0) as u32;
     let size = (side(rect.w), side(rect.h));
-    app.request_page_pixels(path, size);
+    let path = app.request_page_pixels(source.0, source.1, size)?;
     if !draw {
-        return false;
+        return Some(false);
     }
-    let Some(ImageSlot::Ready { pixels, .. }) =
-        app.page_image_slots().and_then(|slots| slots.get(path))
-    else {
-        return false;
+    let pixels = match app.page_image_slots()?.get(&path)? {
+        ImageSlot::Ready { pixels, .. } => pixels,
+        ImageSlot::Failed => return None,
+        ImageSlot::Loading => return Some(false),
     };
     let exact = pixels.iter().find(|px| (px.width, px.height) == size);
     let Some(px) = exact.or_else(|| pixels.first()) else {
-        return false;
+        return Some(false);
     };
     if exact.is_some() && scale == frame.scale() {
         frame.pixels((rect.x, rect.y), px.width, px.height, &px.rgba, clip);
     } else {
         frame.pixels_scaled(rect, px.width, px.height, &px.rgba, clip);
     }
-    true
+    Some(true)
 }
 
 /// 图片和命中区域使用相同的裁剪范围。等待像素时返回假，不接受热点点击。
@@ -54,44 +53,31 @@ pub(super) fn draw(
     if clip.w <= 0.0 || clip.h <= 0.0 {
         return true;
     }
-    let path = app.page_frame(&paint.plugin, &media.source);
-    if !path
-        .as_ref()
-        .is_some_and(|path| pixels(app, frame, path, rect, clip, true))
-    {
+    let ready = pixels(app, frame, (&paint.plugin, &media.source), rect, clip, true);
+    if ready != Some(true) {
         let alt = ellipsize(frame, &media.alt, app.fonts.ui, rect.w);
         ui_text(frame, app, rect.x, rect, &alt, app.palette.text_muted, clip);
-        return path.is_none_or(|path| {
-            matches!(
-                app.page_image_slots().and_then(|slots| slots.get(&path)),
-                Some(ImageSlot::Failed)
-            )
-        });
+        return ready.is_none();
     }
-    for spot in media.hotspots.iter() {
-        let hit = Rect::new(
-            rect.x + spot.x as f32 * scale,
-            rect.y + spot.y as f32 * scale,
-            spot.w as f32 * scale,
-            spot.h as f32 * scale,
-        )
-        .intersect(clip);
-        if hit.w > 0.0 && hit.h > 0.0 {
-            app.hits.plugin_page.push((
-                hit,
-                PageHit {
-                    doc: paint.doc,
-                    id: spot.id.clone().unwrap_or_default(),
-                    url: None,
-                    kind: if spot.id.is_some() {
-                        HitKind::Hotspot
-                    } else {
-                        HitKind::Inert
-                    },
-                    tip: spot.tip.clone(),
-                },
-            ));
-        }
+    if !media.hotspots.is_empty() {
+        let index = app.hits.page_images.len();
+        app.hits
+            .page_images
+            .push(crate::app::plugins::page_input::ImageHit {
+                rect,
+                scale,
+                spots: media.hotspots.clone(),
+            });
+        app.hits.plugin_page.push((
+            clip,
+            PageHit {
+                doc: paint.doc,
+                id: Arc::default(),
+                url: None,
+                kind: HitKind::Image(index),
+                tip: None,
+            },
+        ));
     }
     true
 }
@@ -120,9 +106,14 @@ pub(super) fn animation(
         if ahead.frame == before || ahead.frame == state.frame {
             break;
         }
-        if let Some(path) = app.page_frame(&paint.plugin, &anim.frames[ahead.frame].source) {
-            pixels(app, frame, &path, image, paint.area, false);
-        }
+        pixels(
+            app,
+            frame,
+            (&paint.plugin, &anim.frames[ahead.frame].source),
+            image,
+            paint.area,
+            false,
+        );
     }
     let bar = Rect::new(rect.x, rect.bottom() - BUTTON_H, rect.w, BUTTON_H);
     if bar.y < paint.area.bottom() && bar.bottom() > paint.area.y {

@@ -5,28 +5,7 @@ use super::*;
 /// 多行输入框的行高（逻辑像素）。
 pub(super) const AREA_LINE: f32 = 20.0;
 
-/// 多行输入框（[`TextField::multiline`]）按宽度折好的行：[`wrap_area_field`] 排一次，框的高度
-/// 按它的行数定，再交给 [`draw_area_field`] 绘制：一帧里只测量一次宽度、只做一次折行。
-#[derive(Debug, Clone)]
-pub(super) struct AreaWrap {
-    /// 排版用的文字：输入法组字中的文字插在光标处。
-    display: String,
-    /// 组字中的文字的字节数。
-    preedit: usize,
-    /// 每个显示行的起点（`display` 里的字节偏移）。
-    row_starts: Vec<usize>,
-    /// 组字文字的起点和终点，各记录行号和横坐标。
-    preedit_span: ((u32, f32), (u32, f32)),
-    /// 组字期间的光标位置，输入法要求隐藏时为 `None`。
-    caret: Option<(u32, f32)>,
-}
-
-impl AreaWrap {
-    /// 折行以后有几行。
-    pub(super) fn lines(&self) -> usize {
-        self.row_starts.len()
-    }
-}
+pub(super) use crate::field::AreaWrap;
 
 /// 按界面字体折行。
 pub(super) fn wrap_ui_area(

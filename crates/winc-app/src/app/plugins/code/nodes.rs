@@ -16,7 +16,6 @@ use crate::app::plugins::pages::controls::{HIGH, InputKind};
 use crate::app::plugins::pages::{
     LinkTarget, MAX_CODE_TEXT, MAX_CONTROLS, MAX_DEPTH, MAX_FIELD_TEXT, MAX_INPUTS, MAX_NODES,
     MAX_PAGE_CELLS, MAX_PAGE_TEXT, NodeKind, PageNode, RichText, Span, SpanColor, SpanStyle, Tone,
-    URL_KEY,
 };
 use crate::theme::ANSI_KEYS;
 
@@ -42,6 +41,8 @@ const MAX_GAP: f64 = 64.0;
 /// 读取节点时的计数：各项上限剩余的量和已用过的标识。
 #[derive(Debug)]
 pub(super) struct Reader {
+    /// 局部替换不允许截断内容。
+    strict: bool,
     /// 还可以保留的文字字符数。
     text: usize,
     /// 还可以保留的表格单元格数。
@@ -64,6 +65,7 @@ impl Reader {
     /// 各项上限都未使用的计数。
     pub(super) fn new() -> Self {
         Self {
+            strict: false,
             text: MAX_PAGE_TEXT,
             cells: MAX_PAGE_CELLS,
             nodes: 0,
@@ -72,6 +74,14 @@ impl Reader {
             inputs: HashSet::new(),
             ids: HashSet::new(),
             dropped: 0,
+        }
+    }
+
+    /// 读取局部替换的完整子树。
+    pub(super) fn replacement() -> Self {
+        Self {
+            strict: true,
+            ..Self::new()
         }
     }
 
@@ -104,11 +114,19 @@ impl Reader {
             Some(value) => value.as_str(),
             None => inherited,
         }
-        .filter(|id| {
-            !id.is_empty() && id.chars().nth(MAX_ID).is_none() && !id.starts_with(URL_KEY)
-        });
-        let mut kind = kind(item, id)?;
+        .filter(|id| valid_id(id));
+        if self.strict && (item.get("id").is_some() && id.is_none() || exceeds_limits(item)) {
+            return None;
+        }
+        let mut kind = kind(item, id, self.strict)?;
         if kind.is_container() && depth >= MAX_DEPTH {
+            return None;
+        }
+        if matches!(
+            kind,
+            NodeKind::Button { .. } | NodeKind::Link { url: None, .. }
+        ) && self.ids.contains(id?)
+        {
             return None;
         }
         if matches!(kind, NodeKind::Control(..) | NodeKind::Input { .. }) {
@@ -142,10 +160,31 @@ impl Reader {
         let items = (item.get("children").and_then(Json::as_array)).unwrap_or(&[]);
         match &mut kind {
             NodeKind::Box { children, .. } => *children = self.list(items, depth + 1),
-            NodeKind::Tabs { children, .. } => {
-                let shown = &items[..items.len().min(MAX_TABS)];
-                *children = self.list(shown, depth + 1);
-                self.dropped += items.len() - shown.len();
+            NodeKind::Tabs {
+                children,
+                titles,
+                selected,
+                accordion,
+            } => {
+                let mut skipped = Vec::new();
+                for (at, child) in items.iter().take(MAX_TABS).enumerate() {
+                    let before = children.len();
+                    children.extend(self.list(std::slice::from_ref(child), depth + 1));
+                    if children.len() == before {
+                        skipped.push(at);
+                    }
+                }
+                let mut count = items.len().min(MAX_TABS);
+                titles.truncate(count);
+                for at in skipped.into_iter().rev() {
+                    count -= 1;
+                    if at < titles.len() {
+                        titles.remove(at);
+                    }
+                    *selected =
+                        super::super::pages::after_removal(*selected, at, count, *accordion);
+                }
+                self.dropped += items.len().saturating_sub(MAX_TABS);
             }
             _ => {}
         }
@@ -153,14 +192,116 @@ impl Reader {
     }
 }
 
-/// 读取链接的去向：有 `url` 时只接受网页和邮件地址，否则读取 `id`。
-fn link_target(item: &Json) -> Option<LinkTarget> {
-    if let Some(url) = item.get("url") {
-        let url = url.as_str()?;
-        return openable(url).then(|| LinkTarget::Url(url.to_owned()));
+/// 在截取字段前检查替换节点的用量，子节点由读取器逐个检查。
+fn exceeds_limits(item: &Json) -> bool {
+    use crate::app::plugins::pages::{
+        MAX_CELL_TEXT, MAX_HOTSPOTS, MAX_MARKDOWN, MAX_MATH, MAX_TABLE_CELLS, MAX_TABLE_COLUMNS,
+    };
+    let long = |value: &Json, max| value.as_str().is_some_and(|s| s.chars().nth(max).is_some());
+    let over = |field, max| item.get(field).is_some_and(|v| long(v, max));
+    let list = |field| item.get(field).and_then(Json::as_array).unwrap_or(&[]);
+    let strings =
+        |field, count, max| list(field).len() > count || list(field).iter().any(|s| long(s, max));
+    let kind = item.get("type").and_then(Json::as_str).unwrap_or_default();
+    if matches!(
+        kind,
+        "checkbox" | "play" | "slider" | "select" | "input" | "code" | "button"
+    ) && (over("label", MAX_TEXT) || over("tooltip", MAX_TOOLTIP))
+    {
+        return true;
     }
-    let id = item.get("id")?.as_str()?;
-    valid_id(id).then(|| LinkTarget::Click(id.to_owned()))
+    match kind {
+        "text" if item.get("spans").is_some() => {
+            let spans = list("spans");
+            spans.len() > MAX_SPANS
+                || spans.iter().any(|span| {
+                    span.get("link")
+                        .and_then(Json::as_str)
+                        .is_some_and(|s| !openable(s) && s.chars().nth(MAX_ID).is_some())
+                })
+                || spans
+                    .iter()
+                    .filter_map(|s| s.get("text").unwrap_or(s).as_str())
+                    .map(|s| s.chars().count())
+                    .sum::<usize>()
+                    > MAX_RICH
+        }
+        "text" => over("text", MAX_RICH),
+        "code" => {
+            over("language", MAX_LANGUAGE)
+                || over(
+                    "text",
+                    if flag(item, "editable") {
+                        MAX_CODE_TEXT
+                    } else {
+                        MAX_TEXT
+                    },
+                )
+        }
+        "heading" | "button" | "progress" | "link" => over("text", MAX_TEXT),
+        "list" => strings("items", MAX_LIST_ITEMS, MAX_TEXT),
+        "box" => item
+            .get("gap")
+            .and_then(Json::as_number)
+            .is_some_and(|n| !(0.0..=MAX_GAP).contains(&n)),
+        "tabs" => strings("titles", MAX_TABS, MAX_TEXT),
+        "input" => over("value", MAX_FIELD_TEXT) || over("placeholder", MAX_TEXT),
+        "select" => {
+            let max = match item.get("kind").and_then(Json::as_str) {
+                None | Some("dropdown") => controls::MAX_DROPDOWN,
+                _ => controls::MAX_OPTIONS,
+            };
+            strings("options", max, MAX_TEXT) || list("value").len() > max
+        }
+        "markdown" => item
+            .get("source")
+            .and_then(Json::as_str)
+            .is_some_and(|s| s.len() > MAX_MARKDOWN),
+        "math" => over("latex", MAX_MATH),
+        "table" => {
+            let mut cells = 0;
+            over("caption", MAX_CELL_TEXT)
+                || list("head").len() + list("body").len() > MAX_TABLE_CELLS
+                || list("head")
+                    .iter()
+                    .chain(list("body"))
+                    .filter_map(Json::as_array)
+                    .any(|row| {
+                        cells += row.len();
+                        cells > MAX_TABLE_CELLS
+                            || row.len() > MAX_TABLE_COLUMNS
+                            || row.iter().any(|cell| {
+                                long(cell.get("text").unwrap_or(cell), MAX_CELL_TEXT)
+                                    || cell
+                                        .get("colspan")
+                                        .and_then(Json::as_number)
+                                        .is_some_and(|n| n > MAX_TABLE_COLUMNS as f64)
+                                    || cell
+                                        .get("rowspan")
+                                        .and_then(Json::as_number)
+                                        .is_some_and(|n| n > MAX_TABLE_CELLS as f64)
+                            })
+                    })
+        }
+        "image" | "svg" => {
+            over("alt", MAX_TEXT)
+                || list("hotspots").len() > MAX_HOTSPOTS
+                || list("hotspots").iter().any(|spot| {
+                    spot.get("tooltip").is_some_and(|s| long(s, MAX_TOOLTIP))
+                        || spot.get("id").is_some_and(|s| long(s, MAX_ID))
+                })
+        }
+        "animation" => {
+            strings("labels", list("frames").len(), media::MAX_LABEL)
+                || list("frames").iter().any(|frame| {
+                    matches!(
+                        frame.get("type").and_then(Json::as_str),
+                        Some("image" | "svg")
+                    ) && exceeds_limits(frame)
+                })
+        }
+        _ => false,
+    }
 }
 
 /// 读取 `item` 的布尔字段 `key`，只有 `true` 为真。
@@ -176,7 +317,7 @@ fn tone(item: &Json) -> Option<Tone> {
 }
 
 /// 读取一个节点的种类和内容，容器的子节点留空。类型未知或缺少必需的字段时为 `None`。
-fn kind(item: &Json, id: Option<&str>) -> Option<NodeKind> {
+fn kind(item: &Json, id: Option<&str>, strict: bool) -> Option<NodeKind> {
     let kind = item.get("type")?.as_str()?;
     let text = || item.get("text")?.as_str().map(|text| clip(text, MAX_TEXT));
     match kind {
@@ -185,7 +326,7 @@ fn kind(item: &Json, id: Option<&str>) -> Option<NodeKind> {
         "separator" => Some(NodeKind::Separator),
         "markdown" => typeset::markdown(item),
         "math" => typeset::math(item),
-        "table" => typeset::table(item),
+        "table" => typeset::table(item, strict),
         "image" => media::image(item),
         "svg" => media::svg(item),
         "animation" => media::animation(item),
@@ -209,13 +350,14 @@ fn kind(item: &Json, id: Option<&str>) -> Option<NodeKind> {
             })
         }
         "link" => {
-            let target = link_target(item)?;
-            let label = match &target {
-                LinkTarget::Url(label) | LinkTarget::Click(label) => label,
+            let url = match item.get("url") {
+                Some(value) => Some(value.as_str().filter(|url| openable(url))?.to_owned()),
+                None => None,
             };
+            let label = url.as_deref().or(id)?;
             Some(NodeKind::Link {
                 text: text().unwrap_or_else(|| clip(label, MAX_TEXT)),
-                target,
+                url,
             })
         }
         "list" => {
@@ -244,14 +386,10 @@ fn kind(item: &Json, id: Option<&str>) -> Option<NodeKind> {
         }
         "button" => {
             let id = id?;
-            if !valid_id(id) {
-                return None;
-            }
             let tooltip = (item.get("tooltip").and_then(Json::as_str))
                 .map(|tip| plain(tip, MAX_TOOLTIP, true))
                 .filter(|tip| !tip.trim().is_empty());
             Some(NodeKind::Button {
-                id: id.to_owned(),
                 text: text().unwrap_or_else(|| id.to_owned()),
                 primary: flag(item, "primary"),
                 disabled: flag(item, "disabled"),
@@ -378,7 +516,7 @@ fn push_span(rich: &mut RichText, piece: &str, style: SpanStyle) {
     rich.text.push_str(piece);
     let end = rich.text.len();
     match rich.spans.last_mut() {
-        Some(last) if last.style == style => last.end = end,
+        Some(last) if style.link.is_none() && last.style == style => last.end = end,
         _ => rich.spans.push(Span { end, style }),
     }
 }
@@ -387,9 +525,9 @@ fn push_span(rich: &mut RichText, piece: &str, style: SpanStyle) {
 fn span_style(span: &Json) -> SpanStyle {
     let link = (span.get("link").and_then(Json::as_str)).and_then(|link| {
         if openable(link) {
-            Some(LinkTarget::Url(link.to_owned()))
+            Some(LinkTarget::Url(Arc::from(link)))
         } else {
-            valid_id(link).then(|| LinkTarget::Click(link.to_owned()))
+            valid_id(link).then(|| LinkTarget::Click(Arc::from(link)))
         }
     });
     SpanStyle {

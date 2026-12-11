@@ -43,9 +43,8 @@ pub(crate) struct Pointer {
     /// 在按下时就关闭或最小化窗口，松开事件会落到下层窗口：下层窗口的标题栏按钮如果正好在
     /// 这个位置（这类按钮通常在松开时触发），就会被误触发。
     pub(in crate::app) control_pressed: Option<WindowControl>,
-    /// 左键按在一个按钮上时按下的位置；按钮的操作留到松开时执行，松开时鼠标仍在同一个按钮上
-    /// 才执行，按住后移出按钮再松开则取消。
-    pub(in crate::app) deferred_press: Option<(f32, f32)>,
+    /// 左键按下时的目标，松开时仍是原目标才执行。
+    pub(in crate::app) deferred_press: Option<mouse::DeferredPress>,
     /// 按下左键时指针所在的插件行按钮。
     pub(crate) settings_plugin_pressed: Option<SettingsPart>,
     /// 当前的鼠标指针形状。

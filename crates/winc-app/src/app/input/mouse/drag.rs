@@ -646,7 +646,7 @@ impl App {
         let scroll = scroll_for_thumb(list.y, list.h, thumb.h, y, grab, content - list.h);
         match bar {
             // 位置浮窗只显示完整的行（见 `step_places`）。
-            Scrollbar::Picker if self.overlays.picker.places.is_some() => {
+            Scrollbar::Picker if self.overlays.picker.places().is_some() => {
                 self.overlays.picker.scroll = (scroll / PICKER_ROW).round() * PICKER_ROW;
             }
             Scrollbar::Picker => self.overlays.picker.scroll = scroll,

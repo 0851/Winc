@@ -14,6 +14,7 @@ struct Svg {
     text: String,
     drawing: Drawing,
     masks: Mutex<BTreeMap<u32, Arc<Pixels>>>,
+    colours: Mutex<Vec<(u32, Color, Arc<Pixels>)>>,
 }
 
 #[derive(Debug, Clone)]
@@ -82,7 +83,29 @@ impl Icon {
             text,
             drawing,
             masks: Mutex::default(),
+            colours: Mutex::default(),
         })))
+    }
+
+    /// 保留最近使用的四种尺寸与颜色组合。
+    pub(in crate::app::plugins) fn coloured(&self, edge: u32, colour: Color) -> Arc<Pixels> {
+        let mut cache = self
+            .0
+            .colours
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, _, pixels)) = cache
+            .iter()
+            .find(|(size, c, _)| *size == edge && *c == colour)
+        {
+            return pixels.clone();
+        }
+        if cache.len() == 4 {
+            cache.remove(0);
+        }
+        let pixels = Arc::new(tinted(&self.mask(edge), colour));
+        cache.push((edge, colour, pixels.clone()));
+        pixels
     }
 
     pub(in crate::app::plugins) fn mask(&self, edge: u32) -> Arc<Pixels> {
@@ -91,6 +114,9 @@ impl Icon {
             .masks
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if masks.len() >= 4 && !masks.contains_key(&edge) {
+            masks.pop_first();
+        }
         Arc::clone(masks.entry(edge).or_insert_with(|| {
             let svg = &self.0.drawing;
             let scale = edge as f32 / svg.width.max(svg.height);

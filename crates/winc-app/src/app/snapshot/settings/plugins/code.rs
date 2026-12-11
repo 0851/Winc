@@ -3,7 +3,7 @@
 use super::*;
 use crate::app::plugins::PluginTarget;
 use crate::app::plugins::code::CodeSource;
-use crate::app::plugins::pages::{LinkTarget, NodeKind, PageEvent, PageState};
+use crate::app::plugins::pages::{NodeKind, PageEvent, PageState};
 
 fn node(kind: &str, fields: &[(&str, Json)]) -> Json {
     let mut map = vec![("type", Json::String(kind.into()))];
@@ -25,7 +25,7 @@ fn render(page: &str, nodes: Vec<Json>) -> String {
     message.compact()
 }
 
-/// 内容中无效的节点被略去，节点数和文字长度受上限约束，按钮标识超过 64 个字符的按钮被略去。
+/// 内容中无效的节点被略去，节点数和文字长度受上限约束，按钮标识超过 128 个字符的按钮被略去。
 /// 内容只写入发出消息的插件的同名页面，另一个插件的同名页面不受影响，格式错误的消息不改变
 /// 任何页面。
 #[test]
@@ -42,8 +42,8 @@ fn render_messages_fill_only_the_senders_page_and_obey_the_caps() {
     let (other, _) = app.open_plugin_page("acme.b", "main", "B").unwrap();
     let (second, _) = app.open_plugin_page("acme.a", "second", "A2").unwrap();
 
-    let long_id = "x".repeat(65);
-    let edge_id = "y".repeat(64);
+    let long_id = "x".repeat(129);
+    let edge_id = "y".repeat(128);
     let mut nodes = vec![
         node("video", &[("text", text("unknown"))]),
         node(
@@ -67,10 +67,10 @@ fn render_messages_fill_only_the_senders_page_and_obey_the_caps() {
     };
     let content = &content.roots;
     assert_eq!(content.len(), 4096);
+    assert_eq!(content[0].id.as_deref(), Some(edge_id.as_str()));
     assert_eq!(
         content[0].kind,
         NodeKind::Button {
-            id: edge_id.clone(),
             text: edge_id,
             primary: true,
             disabled: false,
@@ -255,16 +255,17 @@ fn rich_nodes_are_validated_and_the_page_text_is_budgeted() {
     let PageState::Ready(content) = app.plugin_page(doc).unwrap().state.clone() else {
         panic!("the page must receive the content");
     };
-    let url = |url: &str| LinkTarget::Url(url.into());
-    let linked = |text: &str, target| NodeKind::Link {
+    assert_eq!(content.roots[2].id.as_deref(), Some("act"));
+    let url = |url: &str| Some(url.to_owned());
+    let linked = |text: &str, url| NodeKind::Link {
         text: text.into(),
-        target,
+        url,
     };
     let content: Vec<&NodeKind> = content.roots.iter().map(|node| &node.kind).collect();
     assert_eq!(content.len(), 8);
     assert_eq!(*content[0], linked("web", url("HTTPS://example.com/a")));
     assert_eq!(*content[1], linked("mail", url("mailto:a@b.c")));
-    assert_eq!(*content[2], linked("act", LinkTarget::Click("act".into())));
+    assert_eq!(*content[2], linked("act", None));
     assert_eq!(
         *content[3],
         NodeKind::Progress {

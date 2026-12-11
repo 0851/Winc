@@ -9,7 +9,7 @@ fn text(value: &str) -> Json {
     Json::String(value.into())
 }
 
-fn slider_page(name: &str) -> (App, std::path::PathBuf, cpui_render::Rect) {
+fn page_app(name: &str) -> (App, std::path::PathBuf) {
     let dir = sample_folder(name);
     let mut app = app_with(&dir, false);
     app.config.plugins_enabled = Some(true);
@@ -20,6 +20,11 @@ fn slider_page(name: &str) -> (App, std::path::PathBuf, cpui_render::Rect) {
     ))));
     app.open_plugin_page("acme.a", "main", "A").unwrap();
     app.code_fake_start("acme.a", "python3 main.py");
+    (app, dir)
+}
+
+fn slider_page(name: &str) -> (App, std::path::PathBuf, cpui_render::Rect) {
+    let (mut app, dir) = page_app(name);
     render_slider(&mut app, 2.0);
     paint(&mut app);
     let track = app
@@ -219,5 +224,148 @@ fn an_update_replaces_one_node_and_a_tab_click_sends_a_change() {
     assert_eq!(params.get("id"), Some(&text("views")));
     assert_eq!(params.get("property"), Some(&text("selected")));
     assert_eq!(params.get("value"), Some(&Json::Number(1.0)));
+    delete_for_test(&dir).unwrap();
+}
+
+fn render_nodes(app: &mut App, nodes: Vec<Json>) {
+    let params = Json::object([("page", text("main")), ("nodes", Json::Array(nodes))]);
+    app.code_message("acme.a", &notify("winc/render", params));
+}
+
+fn update_node(app: &mut App, id: &str, replacement: Json) {
+    let params = Json::object([
+        ("page", text("main")),
+        ("id", text(id)),
+        ("node", replacement),
+    ]);
+    app.code_message("acme.a", &notify("winc/update", params));
+}
+
+/// 超出输入框数或节点数的替换保留原树及尚未送出的文字。
+#[test]
+fn page_update_rejects_truncated_children_atomically() {
+    let (mut app, dir) = page_app("plugin-page-atomic");
+    let doc = app.editor.active().unwrap().id;
+    render_nodes(&mut app, vec![node("input", &[("id", text("old"))])]);
+    let page = app.plugin_page_mut(doc).unwrap();
+    page.inputs[0].field.set_text("local");
+    page.inputs[0].changed = true;
+    let PageState::Ready(before) = page.state.clone() else {
+        panic!()
+    };
+    let fields = (0..65)
+        .map(|i| node("input", &[("id", text(&i.to_string()))]))
+        .collect();
+    for children in [fields, vec![node("text", &[("text", text("line"))]); 4096]] {
+        update_node(
+            &mut app,
+            "old",
+            node("box", &[("children", Json::Array(children))]),
+        );
+        let page = app.plugin_page(doc).unwrap();
+        let PageState::Ready(after) = &page.state else {
+            panic!()
+        };
+        assert!(Arc::ptr_eq(&before, after));
+        assert_eq!(page.inputs[0].field.text(), "local");
+        assert!(page.inputs[0].changed);
+    }
+    delete_for_test(&dir).unwrap();
+}
+
+/// 关闭前按顺序发送最后的输入、合并后的取值和关闭事件，下一帧不再重复发送。
+#[test]
+fn page_close_delivers_pending_edits_once_in_order() {
+    let (mut app, dir) = page_app("plugin-page-close");
+    let doc = app.editor.active().unwrap().id;
+    render_nodes(
+        &mut app,
+        vec![
+            node("input", &[("id", text("body"))]),
+            node(
+                "checkbox",
+                &[("id", text("checked")), ("value", Json::Bool(false))],
+            ),
+        ],
+    );
+    paint(&mut app);
+    app.code_fake_sent("acme.a");
+    let toggle = app
+        .hits
+        .plugin_page
+        .iter()
+        .position(|(_, h)| h.kind == HitKind::Toggle)
+        .unwrap();
+    for _ in 0..3 {
+        app.click_page_button(toggle);
+    }
+    let input = &mut app.plugin_page_mut(doc).unwrap().inputs[0];
+    input.field.set_text("last");
+    input.changed = true;
+    app.forget_plugin_page(doc);
+    let messages: Vec<_> = app
+        .code_fake_sent("acme.a")
+        .iter()
+        .map(|s| Json::parse(s).unwrap())
+        .collect();
+    let methods: Vec<_> = messages
+        .iter()
+        .map(|m| m.get("method").unwrap().as_str().unwrap())
+        .collect();
+    assert_eq!(methods, ["winc/input", "winc/change", "winc/pageClosed"]);
+    assert_eq!(
+        messages[0].get("params").unwrap().get("value"),
+        Some(&text("last"))
+    );
+    assert_eq!(
+        messages[1].get("params").unwrap().get("value"),
+        Some(&Json::Bool(true))
+    );
+    app.flush_page_inputs();
+    assert!(app.code_fake_sent("acme.a").is_empty());
+    delete_for_test(&dir).unwrap();
+}
+
+/// 移除前一项时，标题、默认选择和本地选择均跟随原来的子节点。
+#[test]
+fn page_tab_removal_preserves_both_selections_and_shifted_ids() {
+    let (mut app, dir) = page_app("plugin-page-tab-removal");
+    let doc = app.editor.active().unwrap().id;
+    let children = ["a", "b", "c"].map(|id| node("text", &[("id", text(id)), ("text", text(id))]));
+    render_nodes(
+        &mut app,
+        vec![node(
+            "tabs",
+            &[
+                ("id", text("group")),
+                ("selected", Json::Number(1.0)),
+                ("titles", Json::Array(vec![text("A"), text("B"), text("C")])),
+                ("children", Json::Array(children.into())),
+            ],
+        )],
+    );
+    app.plugin_page_mut(doc)
+        .unwrap()
+        .view
+        .choose("group", Some(1), Some(2));
+    update_node(&mut app, "a", Json::Null);
+    update_node(&mut app, "c", node("text", &[("text", text("changed"))]));
+    let page = app.plugin_page(doc).unwrap();
+    let PageState::Ready(tree) = &page.state else {
+        panic!()
+    };
+    let NodeKind::Tabs {
+        titles,
+        selected,
+        children,
+        ..
+    } = &tree.roots[0].kind
+    else {
+        panic!()
+    };
+    assert_eq!(titles, &["B", "C"]);
+    assert_eq!(*selected, Some(0));
+    assert_eq!(page.view.open_child("group", false, *selected, 2), Some(1));
+    assert!(matches!(&children[1].kind, NodeKind::Text(s) if s == "changed"));
     delete_for_test(&dir).unwrap();
 }

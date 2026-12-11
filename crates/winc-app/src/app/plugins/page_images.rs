@@ -6,7 +6,6 @@
 //! 带着颜色。
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
 use winc_editor::DocumentId;
@@ -24,17 +23,11 @@ const SIZES: usize = 4;
 /// 同时提交的解码和绘制任务总数。
 const JOBS: usize = 4;
 
-/// 图片的槽位名：位图只取决于内容，矢量图还取决于 `currentColor` 的颜色 `tint`。
-fn slot_path(blob: &Blob, tint: [u8; 4]) -> PathBuf {
-    match blob.mime == "image/svg+xml" {
-        true => PathBuf::from(format!(
-            "winc-page-image/{:016x}-{:08x}",
-            blob.hash,
-            u32::from_be_bytes(tint)
-        )),
-        false => PathBuf::from(format!("winc-page-image/{:016x}", blob.hash)),
-    }
-}
+/// 位图按内容散列索引，矢量图还计入前景色。
+pub(crate) type ImageId = u128;
+
+/// 一帧登记的各尺寸像素合计最多占用 128 MiB。
+const PIXEL_BYTES: usize = 128 << 20;
 
 /// 一个槽位的来源：解码用的字节，以及矢量图的 `currentColor`。
 #[derive(Debug, Clone)]
@@ -47,40 +40,45 @@ struct Source {
 
 impl Source {
     /// 图片按内容和前景色生成的槽位名。
-    fn path(&self) -> PathBuf {
-        slot_path(&self.blob, self.tint)
+    fn id(&self) -> ImageId {
+        let colour = if self.blob.mime == "image/svg+xml" {
+            u32::from_be_bytes(self.tint)
+        } else {
+            0
+        };
+        (u128::from(self.blob.hash) << 32) | u128::from(colour)
     }
 }
 
 /// 后台任务的结果。
 enum Done {
     /// 槽位、解码结果。
-    Loaded(PathBuf, Result<Arc<Picture>, String>),
+    Loaded(ImageId, Result<Arc<Picture>, String>),
     /// 槽位、按显示大小（物理像素）绘制的像素。
-    Drawn(PathBuf, Arc<Pixels>),
+    Drawn(ImageId, Arc<Pixels>),
     /// 槽位、未能绘制的大小：重新解码失败。
-    Undrawn(PathBuf, (u32, u32)),
+    Undrawn(ImageId, (u32, u32)),
 }
 
 /// 插件页面中图片的槽位和后台解码。
 pub(crate) struct PageImages {
-    /// 各槽位，排版引擎直接使用。
-    slots: HashMap<PathBuf, ImageSlot>,
-    /// 各槽位的来源，释放解码结果后据此重新解码。
-    sources: HashMap<PathBuf, Source>,
+    /// 各槽位。
+    slots: HashMap<ImageId, ImageSlot>,
+    /// 尚未解码的来源，任务开始后由后台持有。
+    sources: HashMap<ImageId, Source>,
     /// 槽位读取完成（成功或失败）时更换的版本号，布局据此判断图片节点是否要重排。
     revision: u64,
     /// 当前布局中需要尺寸的图片，按文档登记。
-    layouts: HashMap<DocumentId, HashSet<PathBuf>>,
+    layouts: HashMap<DocumentId, HashSet<ImageId>>,
     docs: HashSet<DocumentId>,
-    shown: HashMap<PathBuf, Vec<(u32, u32)>>,
+    shown: HashMap<ImageId, [(u32, u32); SIZES]>,
+    remaining: usize,
     /// 上帧显示、刚加载或不再参与排版的图片，只有这些槽位需要核对。
-    release: HashSet<PathBuf>,
-    wanted: HashSet<PathBuf>,
+    release: HashSet<ImageId>,
     /// 等待解码的槽位。绘制当前可见的图片优先。
-    queue: VecDeque<PathBuf>,
+    queue: VecDeque<ImageId>,
     /// 已交给后台的解码任务。
-    loading: HashSet<PathBuf>,
+    loading: HashSet<ImageId>,
     jobs: usize,
     sender: mpsc::Sender<Done>,
     receiver: mpsc::Receiver<Done>,
@@ -105,8 +103,8 @@ impl Default for PageImages {
             layouts: HashMap::new(),
             docs: HashSet::new(),
             shown: HashMap::new(),
+            remaining: PIXEL_BYTES,
             release: HashSet::new(),
-            wanted: HashSet::new(),
             queue: VecDeque::new(),
             loading: HashSet::new(),
             jobs: 0,
@@ -127,12 +125,12 @@ fn decode(source: &Source) -> Result<Picture, String> {
 
 impl PageImages {
     /// 登记排版或绘制需要的图片，按内容去重。
-    fn request(&mut self, path: PathBuf, source: Source) {
+    fn request(&mut self, path: ImageId, source: Source) {
         if self.slots.contains_key(&path) {
             return;
         }
-        self.slots.insert(path.clone(), ImageSlot::Loading);
-        self.sources.insert(path.clone(), source);
+        self.slots.insert(path, ImageSlot::Loading);
+        self.sources.insert(path, source);
         self.queue.push_back(path);
     }
 
@@ -141,19 +139,18 @@ impl PageImages {
             .shown
             .keys()
             .filter(|p| matches!(self.slots.get(*p), Some(ImageSlot::Loading)))
-            .cloned();
+            .copied();
         while self.jobs < JOBS {
             let Some(path) = visible.next().or_else(|| self.queue.pop_front()) else {
                 break;
             };
-            if !matches!(self.slots.get(&path), Some(ImageSlot::Loading))
-                || !self.loading.insert(path.clone())
-            {
+            if self.loading.contains(&path) {
                 continue;
             }
-            let Some(source) = self.sources.get(&path).cloned() else {
+            let Some(source) = self.sources.remove(&path) else {
                 continue;
             };
+            self.loading.insert(path);
             let (sender, proxy) = (self.sender.clone(), proxy.clone());
             self.jobs += 1;
             winc_editor::background::spawn(move || {
@@ -169,12 +166,26 @@ impl PageImages {
 
     /// 请求把槽位 `path` 的图片按 `size`（物理像素）绘制：已有这个大小的像素或正在绘制时不提交。
     /// 解码结果已经释放时先从保留的字节重新解码。
-    fn request_pixels(&mut self, path: &Path, size: (u32, u32), proxy: Option<WindowProxy>) {
-        let sizes = self.shown.entry(path.to_owned()).or_default();
-        if sizes.len() >= SIZES || sizes.contains(&size) {
+    fn request_pixels(
+        &mut self,
+        path: &ImageId,
+        size: (u32, u32),
+        source: Source,
+        proxy: Option<WindowProxy>,
+    ) {
+        let sizes = self.shown.entry(*path).or_default();
+        if sizes.contains(&size) {
             return;
         }
-        sizes.push(size);
+        let Some(slot) = sizes.iter_mut().find(|s| **s == (0, 0)) else {
+            return;
+        };
+        let bytes = size.0 as usize * size.1 as usize * 4;
+        let Some(left) = self.remaining.checked_sub(bytes) else {
+            return;
+        };
+        self.remaining = left;
+        *slot = size;
         let Some(ImageSlot::Ready {
             picture,
             pixels,
@@ -187,21 +198,15 @@ impl PageImages {
         if pixels.iter().any(|p| (p.width, p.height) == size) {
             return;
         }
-        self.wanted.insert(path.to_owned());
         if !drawing.is_empty() || self.jobs >= JOBS {
             return;
         }
         self.jobs += 1;
         drawing.push(size);
-        let picture = picture.clone();
-        let source = self.sources.get(path).cloned();
-        let (sender, path) = (self.sender.clone(), path.to_path_buf());
+        let picture = picture.take();
+        let (sender, path) = (self.sender.clone(), *path);
         winc_editor::background::spawn(move || {
-            let picture = match (picture, source) {
-                (Some(picture), _) => Ok(picture),
-                (None, Some(source)) => decode(&source).map(Arc::new),
-                (None, None) => Err(String::new()),
-            };
+            let picture = picture.map_or_else(|| decode(&source).map(Arc::new), Ok);
             let done = match picture {
                 Ok(picture) => Done::Drawn(path, Arc::new(picture.render(size.0, size.1))),
                 Err(_) => Done::Undrawn(path, size),
@@ -226,6 +231,7 @@ impl PageImages {
             match done {
                 Done::Loaded(path, result) => {
                     self.loading.remove(&path);
+                    self.sources.remove(&path);
                     // 读取期间槽位已被去掉，丢弃结果。
                     if !matches!(self.slots.get(&path), Some(ImageSlot::Loading)) {
                         continue;
@@ -244,7 +250,7 @@ impl PageImages {
                     if self.layouts.values().any(|paths| paths.contains(&path)) {
                         self.revision += 1;
                     }
-                    self.release.insert(path.clone());
+                    self.release.insert(path);
                     self.slots.insert(path, slot);
                 }
                 Done::Drawn(path, drawn) => {
@@ -252,7 +258,7 @@ impl PageImages {
                         pixels, drawing, ..
                     }) = self.slots.get_mut(&path)
                     {
-                        self.release.insert(path.clone());
+                        self.release.insert(path);
                         let size = (drawn.width, drawn.height);
                         drawing.retain(|&d| d != size);
                         pixels.retain(|p| (p.width, p.height) != size);
@@ -290,18 +296,15 @@ impl PageImages {
                 continue;
             }
             if let Some(ImageSlot::Ready {
-                picture,
-                pixels,
-                drawing,
-                ..
+                picture, pixels, ..
             }) = self.slots.get_mut(&path)
             {
-                if !shown {
-                    pixels.clear();
-                }
-                if drawing.is_empty() && !self.wanted.contains(&path) {
-                    *picture = None;
-                }
+                pixels.retain(|px| {
+                    self.shown
+                        .get(&path)
+                        .is_some_and(|sizes| sizes.contains(&(px.width, px.height)))
+                });
+                *picture = None;
             }
         }
         if removed {
@@ -310,7 +313,7 @@ impl PageImages {
         self.start(proxy);
         self.release
             .extend(self.shown.drain().map(|(path, _)| path));
-        self.wanted.clear();
+        self.remaining = PIXEL_BYTES;
     }
 }
 
@@ -329,8 +332,8 @@ impl App {
     }
 
     /// 解析排版用的图片槽位名。
-    pub(crate) fn page_image_path(&self, plugin: &str, source: &MediaSource) -> Option<PathBuf> {
-        Some(self.page_source(plugin, source)?.path())
+    pub(crate) fn page_image_id(&self, plugin: &str, source: &MediaSource) -> Option<ImageId> {
+        Some(self.page_source(plugin, source)?.id())
     }
 
     /// 记录本帧显示的页面，在重排或页面重新出现后更新依赖的图片。
@@ -351,12 +354,14 @@ impl App {
         let mut paths = HashSet::new();
         for block in &layout.blocks {
             for (path, source) in &block.laid.images {
-                if paths.insert(path.clone())
+                if paths.insert(*path)
                     && self
                         .page_image_slots()
                         .is_some_and(|slots| !slots.contains_key(path))
+                    && let Some(source) = self.page_source(plugin, source)
+                    && let Some(plugins) = self.plugins.as_mut()
                 {
-                    self.page_frame(plugin, source);
+                    plugins.images.request(*path, source);
                 }
             }
         }
@@ -372,21 +377,21 @@ impl App {
         }
     }
 
-    /// 按需加载图片或动画帧，返回槽位名。
-    pub(crate) fn page_frame(&mut self, plugin: &str, source: &MediaSource) -> Option<PathBuf> {
-        let source = self.page_source(plugin, source)?;
-        let path = source.path();
-        self.plugins.as_mut()?.images.request(path.clone(), source);
-        Some(path)
-    }
-
-    /// 登记本帧用到的显示尺寸，缺少像素时交给后台绘制。
-    pub(crate) fn request_page_pixels(&mut self, path: &Path, size: (u32, u32)) {
-        if let Some(plugins) = self.plugins.as_mut() {
-            plugins
-                .images
-                .request_pixels(path, size, self.link.proxy.clone());
+    /// 登记本帧用到的显示尺寸，缺少像素时直接从当前页面取图片字节。
+    pub(crate) fn request_page_pixels(
+        &mut self,
+        plugin: &str,
+        media: &MediaSource,
+        size: (u32, u32),
+    ) -> Option<ImageId> {
+        let source = self.page_source(plugin, media)?;
+        let path = source.id();
+        let images = &mut self.plugins.as_mut()?.images;
+        if !images.slots.contains_key(&path) {
+            images.request(path, source.clone());
         }
+        images.request_pixels(&path, size, source, self.link.proxy.clone());
+        Some(path)
     }
 
     /// 在全部页面绘制完毕后释放不可见的图片，更新播放中的动画。
@@ -410,7 +415,7 @@ impl App {
     }
 
     /// 页面图片的槽位。
-    pub(crate) fn page_image_slots(&self) -> Option<&HashMap<PathBuf, ImageSlot>> {
+    pub(crate) fn page_image_slots(&self) -> Option<&HashMap<ImageId, ImageSlot>> {
         Some(&self.plugins.as_ref()?.images.slots)
     }
 

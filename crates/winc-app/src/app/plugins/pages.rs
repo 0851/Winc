@@ -2,7 +2,6 @@
 
 use std::borrow::Cow;
 
-use crate::view::plugin_page::CodeCell;
 use winc_config::Json;
 use winc_editor::DocumentId;
 
@@ -12,6 +11,7 @@ pub(crate) mod controls;
 mod media;
 mod shown;
 mod tree;
+pub(super) use tree::after_removal;
 mod typeset;
 
 use controls::{Controls, InputKind};
@@ -20,10 +20,10 @@ pub(crate) use media::{
     Anim, Blob, DEFAULT_FRAME_MS, Hotspot, MAX_BOX, MAX_FRAMES, MAX_HOTSPOTS, MAX_IMAGE,
     MAX_PIXELS, MAX_SVG, MIN_FRAME_MS, Media, MediaSource, Repeat,
 };
-pub(crate) use shown::{AnimState, PageView};
+pub(crate) use shown::{AnimState, MAX_SPAN_LINKS, PageView, link_key};
 pub(crate) use tree::{
     MAX_CONTROLS, MAX_DEPTH, MAX_INPUTS, MAX_NODES, MAX_PAGE_TEXT, NodeKind, PageNode, PageTree,
-    RichText, Span, SpanColor, SpanStyle, Tone, UpdateError, tabs_key,
+    RichText, Span, SpanColor, SpanStyle, Tone, tabs_key,
 };
 pub(crate) use typeset::{
     Cell, ImageRef, MAX_CELL_TEXT, MAX_MARKDOWN, MAX_MATH, MAX_PAGE_CELLS, MAX_TABLE_CELLS,
@@ -41,9 +41,9 @@ pub(crate) const MAX_CODE_TEXT: usize = 100_000;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum LinkTarget {
     /// 用系统的默认应用打开网址。
-    Url(String),
+    Url(Arc<str>),
     /// 像按钮一样把标识发回插件。
-    Click(String),
+    Click(Arc<str>),
 }
 
 /// 激活一个可聚焦的节点所做的事。
@@ -124,13 +124,20 @@ pub(crate) struct PageField {
     pub changed: bool,
     /// 文字类型。
     pub kind: InputKind,
-    /// 代码框的语言、折行和着色缓存。
-    pub code: Option<Box<CodeCell>>,
+    /// 代码框的语言，普通输入框没有语言。
+    pub language: Option<Arc<str>>,
+    /// 输入框创建或文字改变时更新的版本号。
+    pub revision: u64,
     /// 禁用时保留文字和撤销记录。
     pub disabled: bool,
 }
 
 impl PageField {
+    /// 文字变化后使所有窗格的旧排版失效。
+    pub(super) fn edited(&mut self) {
+        self.revision = tree::next_revision();
+    }
+
     /// 创建文字为 `value` 的输入框，`multiline` 为真时可以输入多行。
     fn new(
         id: &str,
@@ -152,7 +159,8 @@ impl PageField {
         Self {
             id: id.to_owned(),
             field,
-            code: language.map(|lang| Box::new(CodeCell::new(Arc::clone(lang)))),
+            language: language.cloned(),
+            revision: tree::next_revision(),
             kind,
             disabled,
             changed: false,
@@ -184,17 +192,21 @@ impl PluginPage {
     /// [`PluginPage::sync_view`]）。页面没有内容时不做什么。
     pub(crate) fn sync_inputs(&mut self) {
         self.sync_view();
+        self.sync_fields();
+    }
+
+    /// 核对输入框的标识和类型，移除后重新出现的同名输入框使用新的初值。
+    pub(super) fn sync_fields(&mut self) {
         let PageState::Ready(tree) = &self.state else {
             return;
         };
-        let mut nodes = Vec::new();
-        collect_inputs(&tree.roots, &mut nodes);
-        let listed = |id: &str| {
-            (nodes.iter())
-                .any(|node| matches!(node, NodeKind::Input { id: other, .. } if other == id))
-        };
-        self.inputs.retain(|input| listed(&input.id));
-        for node in nodes {
+        self.inputs.retain(|input| {
+            matches!(
+                tree.find(&input.id).map(|n| &n.kind),
+                Some(NodeKind::Input { .. })
+            )
+        });
+        for node in tree.inputs() {
             let NodeKind::Input {
                 id,
                 value,
@@ -222,15 +234,11 @@ impl PluginPage {
                 continue;
             };
             input.disabled = caption.disabled;
-            if input.code.is_some() != language.is_some() {
+            if input.language.is_some() != language.is_some() {
                 *input = create();
                 continue;
             }
-            if let (Some(cell), Some(lang)) = (&mut input.code, language)
-                && cell.language != *lang
-            {
-                cell.language = Arc::clone(lang);
-            }
+            input.language.clone_from(language);
             if input.field.is_multiline() != *multiline || input.kind != *kind {
                 let text = match multiline {
                     true => input.field.text().to_owned(),
@@ -238,6 +246,7 @@ impl PluginPage {
                 };
                 input.kind = *kind;
                 input.field = new_field(&text, *multiline, *kind);
+                input.edited();
             }
         }
     }
@@ -248,7 +257,7 @@ impl PluginPage {
         let Some(input) = self
             .inputs
             .iter_mut()
-            .find(|input| input.id == id && input.code.is_none())
+            .find(|input| input.id == id && input.language.is_none())
         else {
             return false;
         };
@@ -257,6 +266,7 @@ impl PluginPage {
             false => Cow::Owned(value.replace('\n', " ")),
         };
         input.field.set_text(&value);
+        input.edited();
         input.field.set_caret(value.len(), false);
         input.changed = false;
         true
@@ -275,16 +285,6 @@ impl PluginPage {
         let stops = self.focus_stops();
         let (_, action) = stops.into_iter().find(|(other, _)| other == key)?;
         Some(action)
-    }
-}
-
-/// 按文档顺序收集 `nodes` 及其子节点中的输入框，未显示的标签页中的也算。
-fn collect_inputs<'a>(nodes: &'a [PageNode], out: &mut Vec<&'a NodeKind>) {
-    for node in nodes {
-        if matches!(node.kind, NodeKind::Input { .. }) {
-            out.push(&node.kind);
-        }
-        collect_inputs(node.children(), out);
     }
 }
 
@@ -333,8 +333,12 @@ pub(crate) struct PluginPages {
     pub pending: bool,
     /// 最近获得键盘输入的页面输入框所在的页面，侧栏页面据此与当前标签中的页面区分。
     pub typing: Option<DocumentId>,
-    /// 登记过的侧栏页面（插件，页面），下标即侧栏视图的序号，只增不减。
-    views: Vec<(String, String)>,
+    /// 按声明顺序排列的侧栏视图和各视图的页面。
+    pub(super) sidebar_views: Vec<crate::layout::SidebarView>,
+    /// 按视图序号查找插件标识和页面声明。
+    pub(super) views: std::collections::HashMap<u32, (String, code::CodePage)>,
+    /// 下一个新侧栏页面的视图序号。
+    pub(super) next_view: u32,
     /// 尚未发出的控件改动：（标签，控件标识，属性，值），同一控件的同一属性只留最新的值。
     changes: Vec<(DocumentId, Arc<str>, &'static str, Json)>,
 }
@@ -358,6 +362,36 @@ impl PluginPages {
             None => self.changes.push((doc, id, property, value)),
         }
         self.pending = true;
+    }
+
+    /// 只取出即将关闭的页面上的事件，其他页面继续合并。
+    fn closing_events(&mut self, doc: DocumentId) -> Vec<PageEvent> {
+        let mut events = Vec::new();
+        if !self.pending {
+            return events;
+        }
+        if let Some(page) = self.get_mut(doc) {
+            for input in &mut page.inputs {
+                if std::mem::take(&mut input.changed) {
+                    events.push(PageEvent::Input {
+                        id: input.id.clone(),
+                        value: input.field.text().to_owned(),
+                    });
+                }
+            }
+        }
+        self.changes.retain(|(owner, id, property, value)| {
+            if *owner != doc {
+                return true;
+            }
+            events.push(PageEvent::Change {
+                id: id.to_string(),
+                property,
+                value: value.clone(),
+            });
+            false
+        });
+        events
     }
 
     /// 取出尚未发出的控件改动，标签已关闭的改动被丢弃。
@@ -394,6 +428,28 @@ impl PluginPages {
             }
         }
         changes
+    }
+
+    /// 同一插件保留的内嵌图片字节数。共用的树只计一次，跳过将被替换的标签。
+    pub(super) fn retained_bytes(
+        &self,
+        plugin: &str,
+        replacing: impl Fn(&PluginPage) -> bool,
+    ) -> usize {
+        let mut seen = std::collections::HashSet::new();
+        self.pages
+            .iter()
+            .filter_map(|page| {
+                let PageState::Ready(tree) = &page.state else {
+                    return None;
+                };
+                (page.plugin == plugin
+                    && tree.image_bytes() != 0
+                    && !replacing(page)
+                    && seen.insert(tree.revision))
+                .then(|| tree.image_bytes())
+            })
+            .sum()
     }
 
     /// 依次返回打开着的全部页面。
@@ -469,26 +525,11 @@ impl PluginPages {
             .map(|open| open.doc)
     }
 
-    /// 侧栏页面（插件，页面）的视图序号，尚未登记时登记。
-    pub(crate) fn intern_view(&mut self, plugin: &str, page: &str) -> u32 {
-        if let Some(at) = self.view_of(plugin, page) {
-            return at;
-        }
-        self.views.push((plugin.to_owned(), page.to_owned()));
-        (self.views.len() - 1) as u32
-    }
-
-    /// 侧栏页面（插件，页面）的视图序号，尚未登记时为 `None`。
-    pub(crate) fn view_of(&self, plugin: &str, page: &str) -> Option<u32> {
-        (self.views.iter())
-            .position(|(p, id)| p == plugin && id == page)
-            .map(|at| at as u32)
-    }
-
-    /// 序号为 `id` 的侧栏视图对应的插件和页面。
-    pub(crate) fn view(&self, id: u32) -> Option<(&str, &str)> {
-        let (plugin, page) = self.views.get(id as usize)?;
-        Some((plugin, page))
+    /// 侧栏页面当前登记的视图序号。
+    pub(super) fn view_of(&self, plugin: &str, page: &str) -> Option<u32> {
+        self.views
+            .iter()
+            .find_map(|(&id, (owner, spec))| (owner == plugin && spec.id == page).then_some(id))
     }
 }
 
@@ -588,6 +629,16 @@ impl App {
     /// 两者都不是时不做什么。
     pub(crate) fn forget_plugin_page(&mut self, doc: DocumentId) {
         self.code_diff_closed(doc);
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        let Some(page) = plugins.pages.get(doc) else {
+            return;
+        };
+        let (plugin, name) = (page.plugin.clone(), page.page.clone());
+        for event in plugins.pages.closing_events(doc) {
+            self.page_tab_event(&plugin, &name, Some(doc), event);
+        }
         let Some(page) = self.plugins.as_mut().and_then(|p| p.pages.remove(doc)) else {
             return;
         };

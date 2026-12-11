@@ -40,7 +40,7 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
     let p = &*app.palette;
     let clip = app.layout.sidebar;
     let tabs = app.sidebar_tabs();
-    let (Some(first), Some(last)) = (tabs.first(), tabs.last()) else {
+    let (Some(first), Some(last)) = (tabs.clone().next(), tabs.clone().last()) else {
         return;
     };
     let track = Rect::new(
@@ -55,7 +55,7 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
 
     // 凸起的那一段：切换视图时从上一个视图的位置滑过来（`Sidebar::view_slide`），先绘制，
     // 图标压在上面。
-    let at = |view: SidebarView| tabs.iter().find(|t| t.1 == view).map(|t| t.0);
+    let at = |view: SidebarView| tabs.clone().find(|t| t.1 == view).map(|t| t.0);
     if let Some(to) = at(app.panels.sidebar.view) {
         let slot = match app
             .panels
@@ -70,7 +70,7 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
         frame.rect_clipped(slot.inset(0.5, 0.5), RADIUS_ROW - 0.5, raised, clip);
     }
 
-    for &(rect, view) in &tabs {
+    for (rect, view) in tabs {
         let on = app.panels.sidebar.view == view;
         let hovered = app.pointer.hover == Hover::ViewTab(view);
         // 图标外圈（改动小圆点的隔圈）用这一段的底色。
@@ -1351,7 +1351,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         }
         Hover::TabList => Some((app.tabs.list?, t!("workspace-tip-all-tabs").to_owned())),
         Hover::ViewTab(view) => {
-            let rect = app.sidebar_tabs().into_iter().find(|(_, v)| *v == view)?.0;
+            let rect = app.sidebar_tabs().find(|(_, v)| *v == view)?.0;
             let label = match (view, app.commit_count_text()) {
                 (SidebarView::Commit, Some(count)) => {
                     let name = t!("workspace-tip-commit-changes", count = count);

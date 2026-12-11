@@ -10,7 +10,14 @@ use super::{LinkTarget, PageAction, PageState, PluginPage, URL_KEY};
 use crate::system::openable_url;
 
 /// 一个页面计入焦点顺序的文字段链接最多的个数。
-const MAX_SPAN_LINKS: usize = 64;
+pub(crate) const MAX_SPAN_LINKS: usize = 64;
+
+/// 由节点范围和链接序号生成焦点键，与实际点击目标分开。
+pub(crate) fn link_key(scope: u64, index: usize) -> String {
+    format!("{URL_KEY}link:{scope:x}:{index}")
+}
+
+type LinkStops = HashMap<u64, Vec<(Arc<str>, Arc<str>)>>;
 
 /// 用户在一个标签组中的选择。
 #[derive(Debug, Clone)]
@@ -131,10 +138,9 @@ pub(crate) struct PageView {
     /// 显示状态的版本号，选择或折叠块的开合变化时加一，布局据此判断是否重排。
     pub revision: u64,
     /// 点过、和原文开合相反的折叠块，见 `winc_typeset::Cx::toggled`。
-    pub toggled: HashSet<u64>,
-    /// [`PageView::toggled`] 中各标识异或的结果，开合记录变化时它随之变化，有折叠块的节点的
-    /// 排版结果据此失效。
-    pub toggle_sig: u64,
+    pub toggled: HashMap<u64, HashSet<u64>>,
+    /// 只登记实际排出的链接，折行的同一链接只有一个焦点。
+    pub links: LinkStops,
     /// 比正文列宽的表格的横向滚动位置（逻辑像素），键为表格所在行的标识和表格在其中的序号。
     pub hscroll: HashMap<(u64, u16), f32>,
 }
@@ -208,12 +214,30 @@ impl PageView {
         self.revision += 1;
     }
 
-    /// 翻转折叠块 `id` 的开合。
-    pub(crate) fn toggle(&mut self, id: u64) {
-        if !self.toggled.remove(&id) {
-            self.toggled.insert(id);
+    /// 同步标签移除后的基准值、选择和键盘位置。
+    pub(in crate::app::plugins) fn removed(
+        &mut self,
+        (key, at, count, accordion): &(String, usize, usize, bool),
+    ) {
+        if let Some(choice) = self.choices.iter_mut().find(|choice| &*choice.key == key) {
+            let shift = |value| super::after_removal(value, *at, *count, *accordion);
+            choice.base = shift(choice.base);
+            choice.value = shift(choice.value);
+            choice.cursor =
+                super::after_removal(Some(choice.cursor), *at, *count, false).unwrap_or(0);
+            self.revision += 1;
         }
-        self.toggle_sig ^= id;
+    }
+
+    /// 翻转折叠块 `id` 的开合。
+    pub(crate) fn toggle(&mut self, scope: u64, id: u64) {
+        let ids = self.toggled.entry(scope).or_default();
+        if !ids.remove(&id) {
+            ids.insert(id);
+        }
+        if ids.is_empty() {
+            self.toggled.remove(&scope);
+        }
         self.revision += 1;
     }
 
@@ -229,6 +253,12 @@ impl PluginPage {
         let PageState::Ready(tree) = &self.state else {
             return;
         };
+        if !self.view.toggled.is_empty() || !self.view.links.is_empty() {
+            let mut live = HashSet::new();
+            collect_scopes(&tree.roots, &mut Vec::new(), &mut live);
+            self.view.toggled.retain(|scope, _| live.contains(scope));
+            self.view.links.retain(|scope, _| live.contains(scope));
+        }
         if self.view.anim_revision != tree.revision && !self.view.anims.is_empty() {
             let mut alive = HashSet::new();
             each_anim(&tree.roots, &mut Vec::new(), None, &mut |key, anim| {
@@ -316,6 +346,17 @@ impl PluginPage {
     }
 }
 
+fn collect_scopes(nodes: &[PageNode], path: &mut Vec<u16>, out: &mut HashSet<u64>) {
+    for (i, node) in nodes.iter().enumerate() {
+        path.push(i as u16);
+        if matches!(node.kind, NodeKind::Typeset(_)) {
+            out.insert(node.scope(path));
+        }
+        collect_scopes(node.children(), path, out);
+        path.pop();
+    }
+}
+
 /// 收集可聚焦节点时的状态。
 struct Stops<'a> {
     /// 页面的显示状态。
@@ -331,10 +372,14 @@ impl Stops<'_> {
     fn visit(&mut self, node: &PageNode, path: &mut Vec<u16>) {
         match &node.kind {
             NodeKind::Button {
-                id,
-                disabled: false,
-                ..
-            } => self.list.push((id.clone(), PageAction::Click(id.clone()))),
+                disabled: false, ..
+            }
+            | NodeKind::Link { url: None, .. } => {
+                if let Some(id) = &node.id {
+                    self.list
+                        .push((id.to_string(), PageAction::Click(id.to_string())));
+                }
+            }
             NodeKind::Input { id, caption, .. } if !caption.disabled => {
                 self.list.push((id.clone(), PageAction::Field))
             }
@@ -353,9 +398,11 @@ impl Stops<'_> {
                 let key = tabs_key(node.id.as_ref(), path).into_owned();
                 self.list.push((key, PageAction::Anim));
             }
-            NodeKind::Link { target, .. } => self.list.push(link_stop(target)),
+            NodeKind::Link { url: Some(url), .. } => self
+                .list
+                .push((link_key(node.scope(path), 0), PageAction::Open(url.clone()))),
             NodeKind::Rich(rich) => {
-                for (_, style) in rich.runs() {
+                for (i, (_, style)) in rich.runs().enumerate() {
                     let Some(target) = &style.link else {
                         continue;
                     };
@@ -363,20 +410,27 @@ impl Stops<'_> {
                         break;
                     }
                     self.links += 1;
-                    self.list.push(link_stop(target));
+                    let action = match target {
+                        LinkTarget::Url(url) => PageAction::Open(url.to_string()),
+                        LinkTarget::Click(id) => PageAction::Click(id.to_string()),
+                    };
+                    self.list.push((link_key(node.scope(path), i), action));
                 }
             }
-            NodeKind::Typeset(typeset) => {
-                for url in typeset.links.iter() {
-                    if self.links >= MAX_SPAN_LINKS {
-                        break;
+            NodeKind::Typeset(_) => {
+                if let Some(links) = self.view.links.get(&node.scope(path)) {
+                    for (key, url) in links {
+                        if self.links >= MAX_SPAN_LINKS {
+                            break;
+                        }
+                        self.links += 1;
+                        let action = if openable_url(url) {
+                            PageAction::Open(url.to_string())
+                        } else {
+                            PageAction::ClickUrl(url.to_string())
+                        };
+                        self.list.push((key.to_string(), action));
                     }
-                    let stop = url_stop(url);
-                    if self.list.iter().any(|(key, _)| *key == stop.0) {
-                        continue;
-                    }
-                    self.links += 1;
-                    self.list.push(stop);
                 }
             }
             NodeKind::Tabs {
@@ -405,24 +459,6 @@ impl Stops<'_> {
             }
             _ => {}
         }
-    }
-}
-
-/// Markdown 中地址为 `url` 的链接的焦点键和激活时所做的事：网页和邮件地址打开，其余的地址
-/// 发回插件。
-fn url_stop(url: &str) -> (String, PageAction) {
-    let action = match openable_url(url) {
-        true => PageAction::Open(url.to_owned()),
-        false => PageAction::ClickUrl(url.to_owned()),
-    };
-    (format!("{URL_KEY}{url}"), action)
-}
-
-/// 链接的焦点键和激活时所做的事。
-fn link_stop(target: &LinkTarget) -> (String, PageAction) {
-    match target {
-        LinkTarget::Url(url) => (format!("{URL_KEY}{url}"), PageAction::Open(url.clone())),
-        LinkTarget::Click(id) => (id.clone(), PageAction::Click(id.clone())),
     }
 }
 

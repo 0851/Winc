@@ -111,7 +111,7 @@ impl App {
         let Some(input) = self.plugin_page_mut(doc).and_then(|page| {
             page.inputs
                 .iter_mut()
-                .find(|input| input.code.is_some() && input.id == *id)
+                .find(|input| input.language.is_some() && input.id == *id)
         }) else {
             return false;
         };
@@ -217,7 +217,7 @@ impl App {
         let Some(input) = self.focused_page_field() else {
             return false;
         };
-        let code = input.code.is_some();
+        let code = input.language.is_some();
         let multiline = input.field.is_multiline();
         match key {
             Key::Named(dir @ (NamedKey::ArrowUp | NamedKey::ArrowDown)) if !cmd => {
@@ -250,7 +250,13 @@ impl App {
                 self.edit_field(|field| indent_lines(field, shift));
             }
             Key::Named(NamedKey::Tab) if !cmd => self.move_page_focus(doc, shift),
-            Key::Named(NamedKey::Escape) => self.leave_page_field(doc),
+            Key::Named(NamedKey::Escape) => {
+                let anchor = input.id.clone();
+                self.leave_page_field(doc);
+                if let Some(page) = self.plugin_page_mut(doc) {
+                    page.focus = Some(anchor);
+                }
+            }
             Key::Named(NamedKey::Enter) if code && !shift && !cmd => self.edit_field(newline),
             Key::Named(NamedKey::Enter) if code => self.submit_page_field(doc),
             Key::Named(NamedKey::Enter) if multiline && !cmd => {
@@ -268,8 +274,8 @@ impl App {
         let Some(input) = self.focused_page_field() else {
             return;
         };
-        let limit = if let Some(cell) = &mut input.code {
-            cell.edited();
+        input.edited();
+        let limit = if input.language.is_some() {
             MAX_CODE_TEXT
         } else {
             MAX_FIELD_TEXT
@@ -317,30 +323,22 @@ impl App {
         self.page_tab_event(&plugin, &name, Some(doc), PageEvent::Submit { id, value });
     }
 
-    /// 让页面 `doc` 的输入框与内容对应（见 [`super::super::pages::PluginPage::sync_inputs`]），
-    /// 并核对焦点。
-    ///
-    /// 键盘输入在这个页面的输入框中而输入框已不在内容中时，键盘输入回到页面。键盘输入不在
-    /// 这个页面的输入框中而页面焦点仍在输入框上时，页面焦点离开输入框。
-    pub(crate) fn sync_page_inputs(&mut self, doc: DocumentId) {
+    /// 内容改变时核对焦点，原输入框消失或被禁用时将键盘交还页面。
+    pub(in crate::app::plugins) fn sync_page_inputs(&mut self, doc: DocumentId) {
         let typing = self.focus == Focus::PageField && self.keyboard_page() == Some(doc);
         let home = self.page_home_focus(doc);
         let Some(page) = self.plugin_page_mut(doc) else {
             return;
         };
         page.sync_inputs();
-        let on_input = match page.focused_input() {
-            Some(input) if !typing => {
-                let caret = input.field.caret();
-                input.field.set_caret(caret, false);
-                true
-            }
-            found => found.is_some(),
-        };
-        if on_input && !typing {
+        if page
+            .focus
+            .as_deref()
+            .is_some_and(|id| page.action_of(id).is_none())
+        {
             page.focus = None;
         }
-        if typing && !on_input {
+        if typing && page.focused_input().is_none() {
             self.ime.field_preedit.clear();
             self.set_focus(home);
         }

@@ -956,6 +956,7 @@ plugin-log-code-edit-no-interaction = 修改只在点击插件、运行动作或
 plugin-log-code-dropped = 页面 "{ $page }" 有 { $count } 个节点因无效或超出上限而被丢弃
 plugin-log-code-update-missing = 已忽略 winc/update：页面 "{ $page }" 没有打开的节点 "{ $id }"
 plugin-log-code-too-large = { $method } 只接受不超过 1 MiB 的消息（{ $length } 字节）
+plugin-log-code-page-images = 页面「{ $page }」的内容会超出共享的 64 MiB 图片限额
 plugin-log-code-image-refused = 清除未引用的图片后仍无法在 64 MiB 的限额内存放图片「{ $key }」
 plugin-log-code-image-too-large = 图片大小为 { $length } 字节，超过 { $limit } 字节的上限
 settings-plugin-runs = 后台命令

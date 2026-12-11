@@ -36,7 +36,6 @@ pub(crate) use asks::PluginPick;
 pub(crate) use process::CodeStarted;
 pub(in crate::app::plugins) use spec::PageIcon;
 pub(in crate::app) use spec::{Blocked, CodeLaunch, CodePage, CodePlugin, CodeTarget, resolve};
-pub(in crate::app::plugins) use targets::opened_params;
 pub(in crate::app) use targets::{CodeProcessAction, CodeSource};
 
 /// 没有页面也没有新动静的进程在这段时间之后被请求退出（5 分钟）。

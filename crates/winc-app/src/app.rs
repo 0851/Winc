@@ -1285,7 +1285,7 @@ impl App {
         }
         let dismissed =
             self.overlays.tooltip.lsp_dismissed && matches!(hover, Hover::LspDiagnostic(_));
-        let recent_row = matches!(hover, Hover::PickerRow(_)) && self.overlays.picker.folders;
+        let recent_row = matches!(hover, Hover::PickerRow(_)) && self.overlays.picker.folders();
         // 行尾追溯卡片只由鼠标移动开始计时（见 `App::restart_blame_hover`）：标注随光标移到静止的
         // 指针下时不弹出，并记录起始坐标过滤点击后的微抖。
         let inline_blame = matches!(hover, Hover::InlineBlame(_));
@@ -1298,6 +1298,16 @@ impl App {
         self.request_redraw();
     }
 
+    /// 同时结束指针和页面上的滑钮拖动。
+    fn end_pointer_drag(&mut self) {
+        if let Drag::PageSlider { doc, .. } = self.pointer.drag
+            && let Some(page) = self.plugin_page_mut(doc)
+        {
+            page.controls.drag = None;
+        }
+        self.pointer.drag = Drag::None;
+    }
+
     /// 结束所有进行中的拖动。
     ///
     /// 按住鼠标时切换到其他应用不会收到松开事件；若不结束拖动，切回后即使未按键，
@@ -1308,7 +1318,8 @@ impl App {
         self.cancel_terminal_tab_drag();
         self.cancel_markdown_block_drag();
         self.end_lsp_tip_drag();
-        self.pointer.drag = Drag::None;
+        self.end_pointer_drag();
+        self.pointer.deferred_press = None;
         self.pointer.close_pressed = None;
         self.pointer.control_pressed = None;
         self.pointer.settings_plugin_pressed = None;

@@ -32,8 +32,6 @@ const MAX_OTHER: usize = 1 << 20;
 const LARGE_METHODS: &[&str] = &["winc/render", "winc/update", "winc/putImage"];
 /// 标题、按钮文字和列表项最多保留的字符数。
 pub(super) const MAX_TEXT: usize = 2000;
-/// 按钮标识最多的字符数，更长的按钮被忽略。
-pub(super) const MAX_BUTTON_ID: usize = 64;
 /// 通知文字最多保留的字符数。
 pub(super) const MAX_NOTICE: usize = 500;
 /// 网页和邮件地址最多的字符数，更长的地址不被接受。
@@ -263,10 +261,8 @@ pub(super) enum Inbound {
         tab: Option<u64>,
         /// 要替换的节点的标识。
         id: String,
-        /// 通过校验并按上限截取的新节点。
-        node: Option<PageNode>,
-        /// 新节点中因无效或超出上限而没有保留的节点数。
-        dropped: usize,
+        /// 通过完整校验的新节点。
+        node: Option<Box<PageNode>>,
     },
     /// 放入键为 `key` 的图片，`blob` 为 `None` 时删除这个键的图片。
     PutImage {
@@ -461,19 +457,23 @@ fn update(params: &Json) -> Result<Inbound, Reason> {
     let page = (params.get("page").and_then(Json::as_str)).ok_or_else(|| bad("page"))?;
     let tab = read_tab(params).ok_or_else(|| bad("tab"))?;
     let id = (params.get("id").and_then(Json::as_str))
-        .filter(|id| !id.is_empty() && id.chars().nth(MAX_ID).is_none())
+        .filter(|id| valid_id(id))
         .ok_or_else(|| bad("id"))?;
-    let mut reader = Reader::new();
+    let mut reader = Reader::replacement();
     let node = match params.get("node").ok_or_else(|| bad("node"))? {
         Json::Null => None,
-        item => Some(reader.node(item, 0, Some(id)).ok_or_else(|| bad("node"))?),
+        item => Some(Box::new(
+            reader
+                .node(item, 0, Some(id))
+                .filter(|_| reader.dropped == 0)
+                .ok_or_else(|| bad("node"))?,
+        )),
     };
     Ok(Inbound::Update {
         page: page.to_owned(),
         tab,
         id: id.to_owned(),
         node,
-        dropped: reader.dropped,
     })
 }
 
@@ -507,10 +507,10 @@ pub(super) fn plain(text: &str, max: usize, multiline: bool) -> String {
     kept
 }
 
-/// 按钮和链接的标识是否有效：非空，不超过 [`MAX_BUTTON_ID`] 个字符，且不以网址链接的焦点键
+/// 按钮和链接的标识是否有效：非空，不超过 [`MAX_ID`] 个字符，且不以网址链接的焦点键
 /// 前缀开头。
 pub(super) fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id.chars().nth(MAX_BUTTON_ID).is_none() && !id.starts_with(URL_KEY)
+    !id.is_empty() && id.chars().nth(MAX_ID).is_none() && !id.starts_with(URL_KEY)
 }
 
 /// `url` 是否为可以打开的网页或邮件地址：`http`、`https` 或 `mailto`，不超过 [`MAX_URL`]
@@ -566,7 +566,7 @@ fn set_input(params: &Json) -> Result<Inbound, Reason> {
     let page = (params.get("page").and_then(Json::as_str)).ok_or_else(|| bad("page"))?;
     let tab = read_tab(params).ok_or_else(|| bad("tab"))?;
     let id = (params.get("id").and_then(Json::as_str))
-        .filter(|id| !id.is_empty() && id.chars().nth(MAX_ID).is_none() && !id.starts_with(URL_KEY))
+        .filter(|id| valid_id(id))
         .ok_or_else(|| bad("id"))?;
     let value = (params.get("value").and_then(Json::as_str)).ok_or_else(|| bad("value"))?;
     Ok(Inbound::SetInput {

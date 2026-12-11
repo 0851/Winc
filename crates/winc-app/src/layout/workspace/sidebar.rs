@@ -206,26 +206,22 @@ pub const SEGMENT_GAP: f32 = 6.0;
 pub fn view_tabs(
     toggle: Rect,
     sidebar: Rect,
-    views: &[(SidebarView, f32)],
-) -> Vec<(Rect, SidebarView)> {
+    views: impl Iterator<Item = (SidebarView, f32)> + Clone,
+) -> impl Iterator<Item = (Rect, SidebarView)> + Clone {
     // 每段前面的缝；第一段前面没有。
     let gap = |i: usize| if i == 0 { 0.0 } else { SEGMENT_SPACING };
     let widths = views
-        .iter()
+        .clone()
         .enumerate()
         .map(|(i, v)| (SEGMENT_W + gap(i)) * v.1);
     let track_w = widths.sum::<f32>() + 4.0;
     let left = (sidebar.right() - 8.0 - track_w).max(toggle.right() + SEGMENT_GAP) + 2.0;
     let y = toggle.y + (toggle.h - SEGMENT_H) / 2.0;
     let mut x = left;
-    views
-        .iter()
-        .enumerate()
-        .map(|(i, &(view, share))| {
-            x += gap(i) * share;
-            let rect = Rect::new(x, y, SEGMENT_W * share, SEGMENT_H);
-            x += rect.w;
-            (rect, view)
-        })
-        .collect()
+    views.enumerate().map(move |(i, (view, share))| {
+        x += gap(i) * share;
+        let rect = Rect::new(x, y, SEGMENT_W * share, SEGMENT_H);
+        x += rect.w;
+        (rect, view)
+    })
 }

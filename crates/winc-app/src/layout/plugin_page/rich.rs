@@ -7,8 +7,8 @@ use cpui_render::Font;
 
 use super::code::{code_line, code_size};
 use super::text_line;
-use crate::app::plugins::pages::{LinkTarget, RichText, SpanStyle, Tone, URL_KEY};
-use crate::layout::wrap_text;
+use crate::app::plugins::pages::{RichText, SpanStyle, Tone, link_key};
+use crate::layout::wrap::wrap_ranges;
 
 /// 带色调的段落中文字到底色边缘的距离（逻辑像素）。
 pub(crate) const TONE_PAD: f32 = 8.0;
@@ -72,6 +72,7 @@ pub(crate) fn rich_line(size: f32, mono: bool) -> f32 {
 /// 把 `rich` 排进宽度 `width`，正文字号为 `size`。`measure` 返回一段文字在给定字体下的宽度。
 pub(super) fn lay_rich(
     rich: &RichText,
+    scope: u64,
     width: f32,
     size: f32,
     measure: &mut dyn FnMut(Font, &str) -> f32,
@@ -83,13 +84,10 @@ pub(super) fn lay_rich(
         false => prose_lines(rich, room, size, measure),
     };
     let styles: Vec<SpanStyle> = rich.spans.iter().map(|span| span.style.clone()).collect();
-    let keys = (styles.iter())
-        .map(|style| {
-            style.link.as_ref().map(|link| match link {
-                LinkTarget::Url(url) => Arc::from(format!("{URL_KEY}{url}")),
-                LinkTarget::Click(id) => Arc::from(id.as_str()),
-            })
-        })
+    let keys = styles
+        .iter()
+        .enumerate()
+        .map(|(i, style)| style.link.as_ref().map(|_| Arc::from(link_key(scope, i))))
         .collect();
     RichLines {
         lines,
@@ -133,8 +131,7 @@ fn prose_lines(
     measure: &mut dyn FnMut(Font, &str) -> f32,
 ) -> Vec<Vec<RichRun>> {
     let text = rich.text.as_str();
-    let base = text.as_ptr() as usize;
-    let offset = |part: &str| part.as_ptr() as usize - base;
+    let mut base = 0;
     let mut width_of = |start: usize, end: usize| -> f32 {
         (pieces(rich, start, end))
             .map(|(span, from, to)| {
@@ -147,15 +144,16 @@ fn prose_lines(
     };
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
-        let paragraph = paragraph.trim_end_matches('\r');
-        let wrapped = wrap_text(paragraph, room, |piece| {
-            let start = offset(piece);
-            width_of(start, start + piece.len())
-        });
+        let wrapped = wrap_ranges(
+            paragraph.trim_end_matches('\r'),
+            room,
+            |part| width_of(base + part.start, base + part.end),
+            |line| base + line.start..base + line.end,
+        );
+        base += paragraph.len() + 1;
         for line in wrapped {
-            let start = offset(line);
             let mut pen = 0.0;
-            let runs = (pieces(rich, start, start + line.len()))
+            let runs = (pieces(rich, line.start, line.end))
                 .map(|(span, from, to)| {
                     let w = width_of(from, to);
                     let run = RichRun {
@@ -254,6 +252,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn narrow_styled_url_keeps_original_byte_ranges() {
+        let url = format!("https://example.org/{}", "abc".repeat(100));
+        let text = format!("网址\r\n{url}");
+        let lines = lay_rich(
+            &rich(&text, text.len() - url.len(), false),
+            0,
+            25.0,
+            14.0,
+            &mut measure,
+        );
+        let runs = lines.lines[1..].iter().flatten();
+        assert!(runs.clone().all(|run| run.span == 1 && run.w <= 25.0));
+        assert_eq!(runs.map(|run| run.text.as_str()).collect::<String>(), url);
+    }
+
     /// 按词折行时折到下一行的部分保持原来的样式，一行中两种样式各成一段并接着排。等宽的段落按
     /// 字折行，折行处的两边同样保持样式。
     #[test]
@@ -267,7 +281,7 @@ mod tests {
                 })
                 .collect()
         };
-        let prose = lay_rich(&rich("ab cd ef", 3, false), 50.0, 14.0, &mut measure);
+        let prose = lay_rich(&rich("ab cd ef", 3, false), 0, 50.0, 14.0, &mut measure);
         assert_eq!(
             shown(&prose),
             [
@@ -275,7 +289,7 @@ mod tests {
                 vec![("ef".into(), 1, 0.0)],
             ]
         );
-        let mono = lay_rich(&rich("abcdefghij", 4, true), 35.0, 14.0, &mut measure);
+        let mono = lay_rich(&rich("abcdefghij", 4, true), 0, 35.0, 14.0, &mut measure);
         assert_eq!(
             shown(&mono),
             [

@@ -24,7 +24,7 @@ fn update_replaces_a_nested_node_and_drops_duplicate_ids() {
             vec![text(Some("line"), "old"), text(None, "keep")],
         ),
     ]);
-    let (top, first, revision) = (tree.hash, tree.roots[0].hash, tree.revision);
+    let (top, first, revision) = (tree.hash(), tree.roots[0].hash, tree.revision);
     let new = column(
         None,
         vec![text(Some("head"), "dup"), text(Some("fresh"), "new")],
@@ -36,7 +36,7 @@ fn update_replaces_a_nested_node_and_drops_duplicate_ids() {
     assert_eq!(replaced.children()[0].id, None);
     assert!(tree.contains("fresh") && tree.contains("head"));
     assert_eq!(tree.roots[0].hash, first);
-    assert_ne!(tree.hash, top);
+    assert_ne!(tree.hash(), top);
     assert!(tree.revision > revision);
     let expected = PageTree::new(vec![
         text(Some("head"), "Title"),
@@ -51,7 +51,7 @@ fn update_replaces_a_nested_node_and_drops_duplicate_ids() {
             ],
         ),
     ]);
-    assert_eq!(tree.hash, expected.hash);
+    assert_eq!(tree.hash(), expected.hash());
     assert_eq!(tree.roots, expected.roots);
 
     tree.update("fresh", None).unwrap();

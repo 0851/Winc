@@ -10,7 +10,7 @@ use cpui_render::Font;
 use super::code::{code_line, code_runs};
 use super::rich::lay_rich;
 use super::*;
-use crate::app::plugins::pages::{NodeKind, PageNode, URL_KEY, tabs_key};
+use crate::app::plugins::pages::{NodeKind, PageNode, link_key, tabs_key};
 use crate::theme::{DIALOG_BUTTON_PAD, DIALOG_BUTTON_W, DIALOG_FIELD_H};
 
 /// 同一排相邻两个按钮之间的间距（逻辑像素）。
@@ -104,12 +104,22 @@ fn key_walk(
             }
             true
         }
+        NodeKind::Link { .. } | NodeKind::Rich(_) => {
+            node.scope(path).hash(hasher);
+            true
+        }
         NodeKind::Typeset(typeset) => {
+            node.scope(path).hash(hasher);
             if !typeset.images.is_empty() {
                 images.hash(hasher);
             }
             if typeset.toggles {
-                view.toggle_sig.hash(hasher);
+                let scope = node.scope(path);
+                let sig = view
+                    .toggled
+                    .get(&scope)
+                    .map(|ids| ids.iter().fold(0u64, |sig, id| sig ^ id));
+                sig.hash(hasher);
             }
             true
         }
@@ -334,7 +344,9 @@ impl Flow<'_> {
                 (RowKind::Muted(lines), h, width)
             }
             NodeKind::Rich(rich) => {
-                let lines = lay_rich(rich, width, size, &mut |font, text| self.m.text(font, text));
+                let lines = lay_rich(rich, node.scope(path), width, size, &mut |font, text| {
+                    self.m.text(font, text)
+                });
                 let h = lines.height(size);
                 (RowKind::Rich(lines), h, width)
             }
@@ -347,7 +359,12 @@ impl Flow<'_> {
                 let h = 2.0 * pad + runs.len() as f32 * code_line(size);
                 (RowKind::Code(runs), h, width)
             }
-            NodeKind::Link { text, target } => {
+            NodeKind::Link { text, url } => {
+                let target = match (url, &node.id) {
+                    (Some(url), _) => LinkTarget::Url(Arc::from(url.as_str())),
+                    (_, Some(id)) => LinkTarget::Click(id.clone()),
+                    _ => return 0.0,
+                };
                 let mut lines = wrap_lines(text, width, body, self.m);
                 if lines.is_empty() {
                     lines.push(String::new());
@@ -355,15 +372,11 @@ impl Flow<'_> {
                 let h = lines.len() as f32 * text_h;
                 let widest =
                     (lines.iter()).fold(0.0f32, |most, line| most.max(self.m.text(body, line)));
-                let key: Arc<str> = match target {
-                    LinkTarget::Url(url) => Arc::from(format!("{URL_KEY}{url}")),
-                    LinkTarget::Click(id) => Arc::from(id.as_str()),
+                let key: Arc<str> = match &target {
+                    LinkTarget::Url(_) => Arc::from(link_key(node.scope(path), 0)),
+                    LinkTarget::Click(id) => id.clone(),
                 };
-                let kind = RowKind::Link {
-                    lines,
-                    key,
-                    target: target.clone(),
-                };
+                let kind = RowKind::Link { lines, key, target };
                 (kind, h, widest.ceil().min(width))
             }
             NodeKind::List { items, ordered } => self.list(items, *ordered, width),
@@ -388,15 +401,15 @@ impl Flow<'_> {
                 (kind, above + PROGRESS_H, width)
             }
             NodeKind::Button {
-                id,
                 text,
                 primary,
                 disabled,
                 tooltip,
             } => {
                 let w = self.button_width(text, width);
+                let Some(id) = &node.id else { return 0.0 };
                 let kind = RowKind::Button {
-                    id: Arc::from(id.as_str()),
+                    id: id.clone(),
                     text: text.clone(),
                     primary: *primary,
                     disabled: *disabled,
@@ -456,7 +469,7 @@ impl Flow<'_> {
                 (RowKind::Anim(key, anim.clone(), image_w, scale), h, w)
             }
             NodeKind::Typeset(typeset) => {
-                return self.typeset(node.hash, typeset, (x, y, width), rows);
+                return self.typeset(node.scope(path), typeset, (x, y, width), rows);
             }
             NodeKind::Box { row, gap, children } => {
                 let gap = gap.map(f32::from);

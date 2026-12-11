@@ -14,14 +14,15 @@ fn near(px: u32, c: cpui_render::Color) -> bool {
 }
 
 fn button(id: &str, text: &str, primary: bool) -> PageNode {
-    NodeKind::Button {
-        id: id.into(),
-        text: text.into(),
-        primary,
-        disabled: false,
-        tooltip: None,
-    }
-    .into()
+    PageNode::new(
+        Some(id.into()),
+        NodeKind::Button {
+            text: text.into(),
+            primary,
+            disabled: false,
+            tooltip: None,
+        },
+    )
 }
 
 /// 页面在进程启动期间不绘制按钮。收到内容后每个按钮在编辑区内留下带自己标识的命中范围，
@@ -177,11 +178,17 @@ fn a_link_with_an_id_takes_focus_and_clicks_like_a_button() {
     ))));
     let (doc, _) = app.open_plugin_page("acme.page", "main", "Hello").unwrap();
     let link = |text: &str, target| -> PageNode {
-        NodeKind::Link {
-            text: text.into(),
-            target,
-        }
-        .into()
+        let (id, url) = match target {
+            LinkTarget::Click(id) => (Some(id), None),
+            LinkTarget::Url(url) => (None, Some(url.to_string())),
+        };
+        PageNode::new(
+            id,
+            NodeKind::Link {
+                text: text.into(),
+                url,
+            },
+        )
     };
     let site = "https://example.com";
     let nodes = vec![

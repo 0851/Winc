@@ -150,6 +150,28 @@ struct Snapshot {
     anchor: usize,
 }
 
+/// 多行输入框折行后的文字和组字位置。
+#[derive(Debug, Clone)]
+pub(crate) struct AreaWrap {
+    /// 排版用的文字：输入法组字中的文字插在光标处。
+    pub(crate) display: String,
+    /// 组字中的文字的字节数。
+    pub(crate) preedit: usize,
+    /// 每个显示行的起点（`display` 里的字节偏移）。
+    pub(crate) row_starts: Vec<usize>,
+    /// 组字文字的起点和终点，各记录行号和横坐标。
+    pub(crate) preedit_span: ((u32, f32), (u32, f32)),
+    /// 组字期间的光标位置，输入法要求隐藏时为 `None`。
+    pub(crate) caret: Option<(u32, f32)>,
+}
+
+impl AreaWrap {
+    /// 折行以后有几行。
+    pub(crate) fn lines(&self) -> usize {
+        self.row_starts.len()
+    }
+}
+
 /// 绘制时记录的几何，供鼠标点击和拖选使用。
 #[derive(Debug, Clone, Default)]
 pub struct FieldView {

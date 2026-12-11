@@ -7,7 +7,7 @@ use winc_editor::DocumentId;
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
-use super::code::{PageIcon, opened_params};
+use super::code::PageIcon;
 use super::pages::{PageEvent, PageState, PluginPage};
 use super::*;
 use crate::layout::SidebarView;
@@ -16,32 +16,42 @@ use crate::layout::SidebarView;
 const VIEW_ICON_EDGE: f32 = 14.0;
 
 impl App {
-    /// 在侧栏视图 `views` 之后加上可用插件的侧栏页面，按插件标识和清单中的顺序排列。
-    pub(in crate::app) fn with_plugin_views(
-        &self,
-        mut views: Vec<SidebarView>,
-    ) -> Vec<SidebarView> {
-        let Some(plugins) = self.plugins.as_ref() else {
-            return views;
-        };
-        for (plugin, code) in &plugins.active.code {
-            let sidebar = code.pages.iter().filter(|page| page.sidebar);
-            let ids = sidebar.filter_map(|page| plugins.pages.view_of(plugin, &page.id));
-            views.extend(ids.map(SidebarView::Plugin));
-        }
-        views
+    /// 插件声明的侧栏视图按贡献变化更新。
+    fn contributed_views(&self) -> &[SidebarView] {
+        self.plugins
+            .as_ref()
+            .map_or(&[], |p| p.pages.sidebar_views.as_slice())
     }
 
-    /// 插件的侧栏页面 `page` 及其所属的插件，按视图序号 `id` 查找，插件不再提供时为 `None`。
+    /// 内置视图数量只取决于仓库状态。
+    pub(in crate::app) fn sidebar_view_count(&self) -> usize {
+        crate::layout::BASE_VIEWS.len()
+            + usize::from(self.git.root.is_some())
+            + self.contributed_views().len()
+    }
+
+    /// 按显示比例排布侧栏视图，提交视图淡出时仍参与排版。
+    pub(crate) fn sidebar_tabs(&self) -> impl Iterator<Item = (Rect, SidebarView)> + Clone + '_ {
+        let commit = self.view_tab_share(SidebarView::Commit);
+        let views = crate::layout::BASE_VIEWS
+            .into_iter()
+            .map(|v| (v, 1.0))
+            .chain(
+                (self.git.root.is_some() || commit > 0.0).then_some((SidebarView::Commit, commit)),
+            )
+            .chain(self.contributed_views().iter().map(|&v| (v, 1.0)));
+        crate::layout::view_tabs(self.layout.sidebar_button, self.layout.sidebar, views)
+    }
+
+    /// 指针所在的侧栏视图。
+    pub(in crate::app) fn sidebar_tab_at(&self, x: f32, y: f32) -> Option<SidebarView> {
+        self.sidebar_tabs()
+            .find_map(|(rect, view)| rect.contains(x, y).then_some(view))
+    }
+
     fn plugin_view_page(&self, id: u32) -> Option<(&str, &code::CodePage)> {
-        let plugins = self.plugins.as_ref()?;
-        let (plugin, page) = plugins.pages.view(id)?;
-        let code = plugins.active.code.get(plugin)?;
-        let found = code
-            .pages
-            .iter()
-            .find(|each| each.sidebar && each.id == page)?;
-        Some((plugin, found))
+        let (plugin, page) = self.plugins.as_ref()?.pages.views.get(&id)?;
+        Some((plugin, page))
     }
 
     /// 视图切换中序号为 `id` 的插件页面的悬停提示：页面标题。
@@ -67,7 +77,7 @@ impl App {
         let line = match icon {
             Some(PageIcon::Svg(svg)) => {
                 let edge = (VIEW_ICON_EDGE * frame.scale()).round().max(1.0) as u32;
-                let pixels = interface::tinted(&svg.mask(edge), color);
+                let pixels = svg.coloured(edge, color);
                 let scale = VIEW_ICON_EDGE / pixels.width.max(pixels.height).max(1) as f32;
                 let (w, h) = (pixels.width as f32 * scale, pixels.height as f32 * scale);
                 let rect = Rect::new(center.0 - w / 2.0, center.1 - h / 2.0, w, h);
@@ -95,7 +105,10 @@ impl App {
 
     /// 显示插件 `plugin` 的侧栏页面 `page`，见 [`App::show_plugin_view`]。
     pub(in crate::app) fn show_plugin_page_view(&mut self, plugin: &str, page: &str) {
-        let id = (self.plugins.as_mut()).map(|plugins| plugins.pages.intern_view(plugin, page));
+        let id = self
+            .plugins
+            .as_ref()
+            .and_then(|plugins| plugins.pages.view_of(plugin, page));
         if let Some(id) = id {
             self.show_plugin_view(id);
         }
@@ -140,20 +153,7 @@ impl App {
             self.set_sidebar(true);
         }
         self.set_focus(Focus::SidebarPage);
-        match self.code_activate(&plugin, false) {
-            // 新启动的进程会收到全部已打开页面的通知，其中包括这一个。
-            Ok(true) => {}
-            Ok(false) if opened => {
-                let params = (self.plugins.as_ref())
-                    .and_then(|p| p.pages.get(doc))
-                    .map(opened_params);
-                if let Some(params) = params {
-                    self.code_send(&plugin, "winc/pageOpened", params);
-                }
-            }
-            Ok(false) => {}
-            Err(reason) => self.code_fail_pages(&plugin, &reason),
-        }
+        self.activate_page(&plugin, doc, opened);
         self.code_interacted(&plugin);
         self.request_redraw();
     }
@@ -167,8 +167,8 @@ impl App {
             return None;
         }
         let pages = &self.plugins.as_ref()?.pages;
-        let (plugin, page) = pages.view(id)?;
-        pages.sidebar(plugin, page)
+        let (plugin, page) = pages.views.get(&id)?;
+        pages.sidebar(plugin, &page.id)
     }
 
     /// 侧栏页面占据的区域：侧栏中标题行以下的部分。
@@ -256,19 +256,28 @@ impl App {
         }
         let mut gone = Vec::new();
         if let Some(plugins) = self.plugins.as_mut() {
-            let declared: Vec<(String, String)> = (plugins.active.code.iter())
-                .flat_map(|(plugin, code)| {
-                    let sidebar = code.pages.iter().filter(|page| page.sidebar);
-                    sidebar.map(|page| (plugin.clone(), page.id.clone()))
-                })
+            let pages = &mut plugins.pages;
+            let old = std::mem::take(&mut pages.views);
+            let mut previous: std::collections::HashMap<_, _> = old
+                .into_iter()
+                .map(|(id, (plugin, spec))| ((plugin, spec.id), id))
                 .collect();
-            for (plugin, page) in &declared {
-                plugins.pages.intern_view(plugin, page);
+            pages.sidebar_views.clear();
+            for (plugin, code) in &plugins.active.code {
+                for spec in code.pages.iter().filter(|p| p.sidebar) {
+                    let id = previous
+                        .remove(&(plugin.clone(), spec.id.clone()))
+                        .unwrap_or_else(|| {
+                            let id = pages.next_view;
+                            pages.next_view = id.wrapping_add(1);
+                            id
+                        });
+                    pages.views.insert(id, (plugin.clone(), spec.clone()));
+                    pages.sidebar_views.push(SidebarView::Plugin(id));
+                }
             }
-            let kept = |open: &PluginPage| {
-                (declared.iter()).any(|(plugin, page)| *plugin == open.plugin && *page == open.page)
-            };
-            gone = (plugins.pages.iter())
+            let kept = |open: &PluginPage| pages.view_of(&open.plugin, &open.page).is_some();
+            gone = (pages.iter())
                 .filter(|open| open.sidebar && !kept(open))
                 .map(|open| open.doc)
                 .collect();
@@ -280,7 +289,7 @@ impl App {
             self.close_sidebar_page(doc);
         }
         let view = self.panels.sidebar.view;
-        if matches!(view, SidebarView::Plugin(_)) && !self.sidebar_views().contains(&view) {
+        if matches!(view, SidebarView::Plugin(_)) && !self.contributed_views().contains(&view) {
             self.set_sidebar_view(SidebarView::Files);
             if lost_focus {
                 self.set_focus(Focus::Tree);

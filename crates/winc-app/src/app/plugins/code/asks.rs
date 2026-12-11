@@ -214,19 +214,8 @@ impl App {
         self.finish_name_input();
         let doc = self.editor.active().map(|doc| doc.id);
         let picker = &mut self.overlays.picker;
-        picker.places = None;
-        picker.branch_rows = None;
-        picker.location_rows = None;
-        picker.folders = false;
-        picker.recent_files = false;
-        picker.languages = false;
-        picker.snippets = false;
-        picker.python = None;
-        picker.notices = false;
-        picker.remote = None;
-        picker.vim_list = None;
         picker.compare_file = None;
-        picker.plugin = Some(PluginPick {
+        picker.mode = crate::app::workspace::picker::PickerMode::Plugin(PluginPick {
             plugin: plugin.to_owned(),
             token,
             hint,
@@ -248,7 +237,7 @@ impl App {
     /// 按筛选框中的文字列出插件选项中文字或说明相符的项。
     pub(in crate::app) fn code_pick_refresh(&mut self) {
         let query = needle(self.overlays.picker.input.text());
-        let Some(pick) = &self.overlays.picker.plugin else {
+        let Some(pick) = self.overlays.picker.plugin() else {
             return;
         };
         let mut hits: Vec<(u32, usize)> = (pick.rows.iter().enumerate())
@@ -273,7 +262,7 @@ impl App {
         let Some(&index) = picker.hits.get(picker.selected) else {
             return;
         };
-        let Some(pick) = picker.plugin.take() else {
+        let Some(pick) = picker.take_plugin() else {
             return;
         };
         self.close_picker();
@@ -356,11 +345,10 @@ impl App {
     /// 让面板、对话框与进程等待的请求一致：进程已不再等待时关闭面板或对话框，不应答。面板或
     /// 对话框已不在显示时应答 `null`。没有这样的面板、对话框和请求时立即返回。
     pub(super) fn code_asks_tick(&mut self) {
-        let pick = (self.overlays.picker.plugin.as_ref()).map(|p| (p.plugin.clone(), p.token));
+        let pick = (self.overlays.picker.plugin()).map(|p| (p.plugin.clone(), p.token));
         if let Some((plugin, token)) = pick
             && !self.code_asking(&plugin, token)
         {
-            self.overlays.picker.plugin = None;
             self.close_picker();
         }
         let input = self
@@ -380,7 +368,7 @@ impl App {
             return;
         };
         let picker = &self.overlays.picker;
-        let shown_pick = (picker.plugin.as_ref()).filter(|_| picker.open);
+        let shown_pick = (picker.plugin()).filter(|_| picker.open);
         let shown_input = self.overlays.plugin_input.as_ref();
         let shown = |plugin: &str, asking: &Asking| match asking.pick {
             true => shown_pick.is_some_and(|p| p.plugin == plugin && p.token == asking.token),

@@ -75,6 +75,11 @@ impl Assets {
         self.entries.get(key).map(|entry| &entry.blob)
     }
 
+    /// 图片库之外还能容纳的内嵌图片字节数。
+    pub(super) fn available(&self) -> usize {
+        self.budget.saturating_sub(self.bytes)
+    }
+
     /// 内容的版本号。
     pub(super) fn revision(&self) -> u64 {
         self.revision
@@ -92,6 +97,7 @@ impl Assets {
         &mut self,
         key: &str,
         blob: Blob,
+        inline: usize,
         referenced: impl FnOnce() -> HashSet<String>,
     ) -> Result<(), Refused> {
         if self.get(key) == Some(&blob) {
@@ -102,7 +108,7 @@ impl Assets {
             .entries
             .get(key)
             .map_or(0, |entry| entry.blob.bytes.len());
-        let kept = self.bytes - old;
+        let kept = self.bytes - old + inline;
         let mut evict: Vec<String> = Vec::new();
         if kept + need > self.budget {
             let used = referenced();
@@ -236,7 +242,7 @@ impl App {
                 false
             }
             Some(blob) => (process.assets)
-                .put(key, blob, || {
+                .put(key, blob, pages.retained_bytes(plugin, |_| false), || {
                     let mut keys = HashSet::new();
                     for page in pages.iter().filter(|page| page.plugin == plugin) {
                         if let PageState::Ready(tree) = &page.state {
