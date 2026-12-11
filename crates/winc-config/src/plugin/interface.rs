@@ -26,11 +26,28 @@ pub enum MenuLocation {
     Selection,
     /// 项目菜单。
     Project,
+    /// Git 日志、文件历史和提交视图中的提交。
+    Commit,
+    /// 提交视图中改动的文件，或提交的文件列表中的文件。
+    Change,
+    /// 分支菜单。
+    Branch,
+    /// 标签菜单。
+    Tag,
+    /// 储藏。
+    Stash,
+    /// 提交视图中的仓库。
+    Repository,
 }
 
 impl MenuLocation {
     /// 插件菜单位置的数量。
-    pub const COUNT: usize = Self::Project as usize + 1;
+    pub const COUNT: usize = Self::Repository as usize + 1;
+
+    /// 清单中 `where` 的写法。
+    pub fn name(self) -> &'static str {
+        MENU_LOCATIONS[self as usize]
+    }
 
     fn parse(text: &str) -> Option<Self> {
         if !MENU_LOCATIONS.contains(&text) {
@@ -43,6 +60,12 @@ impl MenuLocation {
             "editor" => Self::Editor,
             "selection" => Self::Selection,
             "project" => Self::Project,
+            "commit" => Self::Commit,
+            "change" => Self::Change,
+            "branch" => Self::Branch,
+            "tag" => Self::Tag,
+            "stash" => Self::Stash,
+            "repository" => Self::Repository,
             _ => return None,
         })
     }

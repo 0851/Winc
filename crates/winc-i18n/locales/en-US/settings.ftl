@@ -1018,6 +1018,7 @@ settings-plugin-hidden-extensions = Only shown for these extensions: { $values }
 settings-plugin-hidden-file-names = Only shown for these file names: { $values }
 settings-plugin-hidden-project-files = Only shown in projects that contain { $values }
 settings-plugin-hidden-git-hosts = Only shown in repositories hosted on { $values }
+settings-plugin-hidden-git = Only runs from a Git menu that has its Git values
 settings-plugin-hidden-file = Needs a file
 settings-plugin-hidden-targets = Needs files selected in the file tree
 settings-plugin-hidden-selection = Needs selected text

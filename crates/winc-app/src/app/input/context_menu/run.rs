@@ -38,7 +38,7 @@ impl App {
         }
 
         if command.runs_in_plugins() {
-            return self.run_plugin_menu_item(menu.target, command);
+            return self.run_plugin_menu_item(menu, command);
         }
         // 选择器里的菜单选了一项：操作开始，选择器不再需要；取消时选择器留着。
         if matches!(

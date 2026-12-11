@@ -484,7 +484,10 @@ fn absolute_first(path: &str, scope: &Scope<'_>) -> Result<(), Issue> {
         let absolute = match reference {
             Reference::Context(variable) => matches!(
                 variable,
-                ContextVariable::FilePath | ContextVariable::FileDir | ContextVariable::ProjectRoot
+                ContextVariable::FilePath
+                    | ContextVariable::FileDir
+                    | ContextVariable::ProjectRoot
+                    | ContextVariable::GitRepository
             ),
             Reference::Nearest(_) => true,
             Reference::Setting(key) => scope.setting(key).is_some_and(Setting::is_path),

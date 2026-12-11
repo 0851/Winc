@@ -106,6 +106,8 @@ pub(crate) struct PluginCommand {
     pub(in crate::app) needs_host_os: bool,
     /// 命令引用了 `${host:arch}`，须已知运行主机的处理器架构。
     pub(in crate::app) needs_host_arch: bool,
+    /// 命令引用的 Git 变量，只在提供这些值的 Git 菜单中可以运行。
+    pub(in crate::app) git_variables: Vec<ContextVariable>,
     /// 命令引用了 `${plugin:dir}` 时为插件所在的目录，命令只能在本机运行。
     pub(in crate::app) plugin_dir: Option<PathBuf>,
     /// 输入对话框的预览代入的当前文件与项目变量，打开对话框时取得。
@@ -415,6 +417,17 @@ impl CommandFrom<'_> {
                 .any(|reference| reference == Reference::Context(ContextVariable::HostOs)),
             needs_host_arch: command_references(command)
                 .any(|reference| reference == Reference::Context(ContextVariable::HostArch)),
+            git_variables: command_references(command)
+                .filter_map(|reference| match reference {
+                    Reference::Context(variable) if variable.is_git() => Some(variable),
+                    _ => None,
+                })
+                .fold(Vec::new(), |mut found, variable| {
+                    if !found.contains(&variable) {
+                        found.push(variable);
+                    }
+                    found
+                }),
             plugin_dir: command_references(command)
                 .any(|reference| reference == Reference::Context(ContextVariable::PluginDir))
                 .then(|| self.installed.folder.clone()),

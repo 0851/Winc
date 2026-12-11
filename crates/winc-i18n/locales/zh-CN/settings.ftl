@@ -997,6 +997,7 @@ settings-plugin-hidden-extensions = 只在以下扩展名的文件中显示：{ 
 settings-plugin-hidden-file-names = 只在以下文件名的文件中显示：{ $values }
 settings-plugin-hidden-project-files = 只在包含 { $values } 的项目中显示
 settings-plugin-hidden-git-hosts = 只在托管于 { $values } 的仓库中显示
+settings-plugin-hidden-git = 只能从提供相应 Git 信息的 Git 菜单运行
 settings-plugin-hidden-file = 需要打开一个文件
 settings-plugin-hidden-targets = 需要在文件树中选中文件
 settings-plugin-hidden-selection = 需要选中文本

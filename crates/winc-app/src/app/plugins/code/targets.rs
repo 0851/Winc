@@ -3,6 +3,7 @@
 use super::super::running::installed_id;
 use super::place::file_fields;
 use super::*;
+use crate::app::plugins::interface::{GitMenuTarget, GitObject};
 use crate::app::plugins::logs::stamped;
 use crate::app::plugins::pages::PluginPage;
 
@@ -59,6 +60,37 @@ fn locatable(path: &Path) -> bool {
     path.is_absolute() || winc_backend::is_remote(path)
 }
 
+/// 把 Git 菜单对象 `git` 的字段加入 `winc/action` 的 `context`：仓库根目录的 `path` 与
+/// `remote`，以及对象的提交号、说明、分支、标签或储藏。
+fn git_fields(git: &GitMenuTarget, fields: &mut Vec<(&'static str, Json)>) {
+    let (path, remote) = file_fields(Some(&git.repository));
+    fields.push((
+        "repository",
+        Json::object([("path", path), ("remote", remote)]),
+    ));
+    let text = |value: &str| Json::String(value.to_owned());
+    match &git.object {
+        GitObject::Commit { commit, subject } => {
+            fields.extend([("commit", text(commit)), ("subject", text(subject))]);
+        }
+        GitObject::Stash { name, subject } => {
+            fields.extend([("stash", text(name)), ("subject", text(subject))]);
+        }
+        GitObject::Change { commit, staged, .. } => {
+            fields.extend(commit.as_deref().map(|commit| ("commit", text(commit))));
+            fields.extend(staged.map(|staged| ("staged", Json::Bool(staged))));
+        }
+        GitObject::Branch { name, remote } => {
+            fields.extend([
+                ("branch", text(name)),
+                ("remoteBranch", Json::Bool(*remote)),
+            ]);
+        }
+        GitObject::Tag(name) => fields.push(("tag", text(name))),
+        GitObject::Repository => {}
+    }
+}
+
 impl App {
     /// 目标 `target` 现在是否可用：插件的主进程已可使用，页面已声明。
     pub(in crate::app) fn code_available(&self, target: &CodeTarget) -> bool {
@@ -99,7 +131,8 @@ impl App {
     /// 返回 `winc/action` 的 `context`：来源、对象的种类，以及对象的 `path` 与 `remote`（见
     /// [`file_fields`]）。多个文件时为两个等长的列表 `paths` 与 `remote`。
     ///
-    /// 没有文件的对象不带这两项，既不是本机绝对路径也不在远端的路径被略去。
+    /// 没有文件的对象不带这两项，既不是本机绝对路径也不在远端的路径被略去。Git 菜单的对象另带
+    /// 仓库和对象的字段（见 [`git_fields`]）。
     pub(in crate::app) fn code_context(&self, source: CodeSource, at: PluginTarget<'_>) -> Json {
         let (kind, path): (&str, Option<&Path>) = match at {
             PluginTarget::Active => {
@@ -113,6 +146,7 @@ impl App {
                 ("tab", doc.and_then(|_| self.document_file_target(id)))
             }
             PluginTarget::Multiple(_) => ("files", None),
+            PluginTarget::Git(git) => (git.location().name(), git.file()),
         };
         let mut fields = vec![
             ("source", Json::String(source.name().to_owned())),
@@ -129,6 +163,9 @@ impl App {
             let (path, remote) = file_fields(Some(path));
             fields.push(("path", path));
             fields.push(("remote", remote));
+        }
+        if let PluginTarget::Git(git) = at {
+            git_fields(git, &mut fields);
         }
         Json::object(fields)
     }

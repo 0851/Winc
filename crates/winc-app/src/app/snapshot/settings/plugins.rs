@@ -11,6 +11,7 @@ mod docs;
 mod editor_defaults;
 mod file_pages;
 mod git;
+mod git_menus;
 mod github;
 mod highlighting;
 mod inputs;

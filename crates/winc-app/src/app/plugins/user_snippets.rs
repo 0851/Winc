@@ -15,7 +15,7 @@ use super::snippets::{
     invalid_fields, problem,
 };
 use super::*;
-use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+use crate::app::input::context_menu::{ContextMenu, MenuCommand, MenuEntry};
 use crate::app::preview::markdown::suggest::Hit;
 
 /// 每个片段文件读取的字节数上限。
@@ -476,9 +476,12 @@ impl App {
     }
 
     /// 执行插件模块负责的菜单项：插件贡献的菜单命令、片段的自定义和文件的打开方式。
-    pub(in crate::app) fn run_plugin_menu_item(&mut self, menu: MenuTarget, command: MenuCommand) {
-        match (command, menu) {
-            (MenuCommand::PluginContribution(index), menu) => self.run_plugin_menu(menu, index),
+    pub(in crate::app) fn run_plugin_menu_item(&mut self, menu: ContextMenu, command: MenuCommand) {
+        let lists = (menu.branches, menu.stashes);
+        match (command, menu.target) {
+            (MenuCommand::PluginContribution(index), menu) => {
+                self.run_plugin_menu(menu, index, (&lists.0, &lists.1))
+            }
             (MenuCommand::PluginButton(slot), _) => self.run_plugin_overflow_entry(slot),
             (MenuCommand::OpenWith(index), menu) => self.run_open_with(&menu, index),
             (MenuCommand::CustomizeSnippet(project), MenuTarget::Snippet(entry)) => {

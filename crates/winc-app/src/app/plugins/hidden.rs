@@ -31,6 +31,8 @@ pub(in crate::app) enum Clause {
 /// 命令在当前目标处不能运行的原因。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum Need {
+    /// 命令引用 Git 变量，当前不在提供这些值的 Git 菜单中。
+    Git,
     /// 命令引用目标文件，当前没有目标文件。
     File,
     /// 命令引用选中的多个文件，当前没有这样的目标。
@@ -252,6 +254,7 @@ fn clause_text(clause: Clause, when: &When, languages: &[&winc_syntax::Language]
 /// 返回命令不能运行的原因 `need` 的说明。`command` 为该命令，`languages` 为可用的语言。
 fn need_text(need: Need, command: &PluginCommand, languages: &[&winc_syntax::Language]) -> String {
     match need {
+        Need::Git => t!("settings-plugin-hidden-git").to_owned(),
         Need::File => t!("settings-plugin-hidden-file").to_owned(),
         Need::Targets => t!("settings-plugin-hidden-targets").to_owned(),
         Need::Selection => t!("settings-plugin-hidden-selection").to_owned(),

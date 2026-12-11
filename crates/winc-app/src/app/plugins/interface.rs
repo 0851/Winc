@@ -16,6 +16,7 @@ use crate::keymap::Action;
 
 mod bars;
 mod builtin_icons;
+mod git_menus;
 mod icons;
 mod overflow;
 mod root;
@@ -29,6 +30,7 @@ mod tree_menu;
 pub(crate) use bars::VisibleButton;
 pub(super) use bars::WindowInterface;
 pub(in crate::app) use builtin_icons::builtin_icon;
+pub(crate) use git_menus::{GitMenuTarget, GitObject};
 pub(crate) use icons::ICON_EDGE;
 pub(crate) use icons::IconResult;
 pub(super) use icons::{Icon, load_icons, load_page_icons, tinted};
@@ -495,6 +497,10 @@ impl App {
             }
             PluginTarget::Folder(path) => (winc_editor::file_name(path), None, true),
             PluginTarget::Multiple(_) => (None, None, false),
+            PluginTarget::Git(git) => match git.file() {
+                Some(path) => return self.interface_input(PluginTarget::File(path), platform),
+                None => (None, None, false),
+            },
         };
         let lower_name = (!directory)
             .then(|| name.as_deref().map(str::to_lowercase))
@@ -734,9 +740,20 @@ impl App {
         menu: &MenuTarget,
         entries: &mut Vec<MenuEntry>,
     ) {
-        let Some((at, location)) = self.plugin_menu_target(menu) else {
-            return;
-        };
+        let lists = (self.git.branches.as_slice(), self.git.stashes.as_slice());
+        self.with_plugin_menu_target(all, menu, lists, |at, location| {
+            self.add_plugin_menu_at(all, at, location, entries);
+        });
+    }
+
+    /// 把位于 `location`、作用于 `at` 的插件菜单项中可以显示的各项加入 `entries`。
+    fn add_plugin_menu_at(
+        &self,
+        all: &Contributions,
+        at: PluginTarget<'_>,
+        location: MenuLocation,
+        entries: &mut Vec<MenuEntry>,
+    ) {
         let selection = location == MenuLocation::Editor
             && self
                 .editor
@@ -788,12 +805,14 @@ impl App {
             .as_deref()
             .unwrap_or_else(|| match &entry.target {
                 Target::Action(action) | Target::ShellAction(action, _) => action.title(),
-                Target::Command(index) => self
-                    .overlays
-                    .context_menu
-                    .as_ref()
-                    .and_then(|menu| self.plugin_menu_target(&menu.target))
-                    .and_then(|(at, _)| self.interface_command(*index, at))
+                Target::Command(index) => (self.overlays.context_menu.as_ref())
+                    .and_then(|menu| {
+                        let lists = (menu.branches.as_slice(), menu.stashes.as_slice());
+                        self.with_plugin_menu_target(all, &menu.target, lists, |at, _| {
+                            self.interface_command(*index, at)
+                        })
+                    })
+                    .flatten()
                     .map_or("", |index| all.commands[index].command.run.name.as_str()),
                 Target::Snippet(id) => all.snippets.names[id].name.as_str(),
                 Target::Dialog(index) => all
@@ -804,7 +823,13 @@ impl App {
             })
     }
 
-    pub(in crate::app) fn run_plugin_menu(&mut self, menu: MenuTarget, index: usize) {
+    /// 执行菜单 `menu` 中第 `index` 个插件菜单项。`lists` 为弹出菜单时的分支和储藏列表。
+    pub(in crate::app) fn run_plugin_menu(
+        &mut self,
+        menu: MenuTarget,
+        index: usize,
+        lists: (&[winc_editor::git::Branch], &[winc_editor::git::Stash]),
+    ) {
         if let Some(workspace) = self.multiple_plugin_menu_workspace(&menu) {
             if let Some(targets) = TreeTargets::read(workspace) {
                 self.run_multiple_plugin_menu(index, &targets);
@@ -820,6 +845,11 @@ impl App {
         let target = entry.target.clone();
         let force = self.alt_held();
         let source = code::CodeSource::Menu;
+        let all = self.contributions();
+        if let Some(git) = all.and_then(|all| self.plugin_git_target(all, &menu, lists.0, lists.1))
+        {
+            return self.run_interface_target(target, PluginTarget::Git(&git), source, force);
+        }
         // 树路径保存在菜单中。根目录另取副本，以便启动命令时更新窗口。
         let location = self.plugin_menu_target(&menu).map(|(_, location)| location);
         match menu {
