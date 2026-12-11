@@ -4,7 +4,7 @@ use std::path::Path;
 
 use winc_lsp::{Ended, Incoming, Launch};
 
-use super::messages::{self, Inbound, Reason, Request};
+use super::messages::{self, Inbound, Parsed, Reason, Request};
 use super::*;
 use crate::app::plugins::logs::stamped;
 
@@ -22,7 +22,7 @@ pub(crate) struct CodeStarted {
     /// 发起启动时的序号。
     generation: u64,
     /// 已启动的连接，或无法启动的原因。
-    result: Result<Peer, String>,
+    result: Result<Peer<Parsed>, String>,
 }
 
 impl std::fmt::Debug for CodeStarted {
@@ -54,7 +54,7 @@ fn launch_process(
     shell: &winc_editor::shell::Shell,
     launch: &CodeLaunch,
     wake: impl Fn() + Send + Sync + 'static,
-) -> Result<Peer, String> {
+) -> Result<Peer<Parsed>, String> {
     let (program, args) = (launch.words.split_first())
         .ok_or_else(|| t!("settings-plugin-code-program-missing", program = ""))?;
     let path = program_path(shell, &expand(program, &launch.folder))?;
@@ -62,8 +62,13 @@ fn launch_process(
     command
         .args(args.iter().map(|arg| expand(arg, &launch.folder)))
         .current_dir(&launch.folder);
-    Peer::start(Launch::Command(command), messages::MAX_MESSAGE, wake)
-        .map_err(|error| error.to_string())
+    Peer::start_with(
+        Launch::Command(command),
+        messages::MAX_MESSAGE,
+        messages::decode,
+        wake,
+    )
+    .map_err(|error| error.to_string())
 }
 
 /// 返回标准错误末尾的最后一行有内容的文字，过长时截短。
@@ -303,7 +308,7 @@ impl App {
                 self.code_log(plugin, &std::mem::take(&mut stderr));
             }
             match item {
-                Incoming::Message(body) => self.code_message(plugin, &body),
+                Incoming::Message(parsed) => self.code_inbound(plugin, parsed.inbound),
                 Incoming::Skipped(length) => {
                     self.code_invalid(plugin, &Reason::Skipped(length));
                 }
@@ -319,11 +324,10 @@ impl App {
         }
     }
 
-    /// 处理插件 `plugin` 发来的一条消息正文。无效的消息只计数。带全文的 `winc/getEditor`
+    /// 处理插件 `plugin` 发来的一条已解析的消息。无效的消息只计数。带全文的 `winc/getEditor`
     /// 要等到 [`READ_RATE`] 允许时才处理，在它之后收到的消息依次排在它后面。
-    pub(in crate::app) fn code_message(&mut self, plugin: &str, body: &str) {
+    pub(super) fn code_inbound(&mut self, plugin: &str, inbound: Inbound) {
         let now = Instant::now();
-        let inbound = messages::parse(body);
         if let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
         {
             process.activity = now;
@@ -335,7 +339,7 @@ impl App {
                 }
             );
             if !process.backlog.is_empty() || (reads && now < process.read_ready) {
-                process.backlog.push_back(body.to_owned());
+                process.backlog.push_back(inbound);
                 return;
             }
         }
@@ -708,8 +712,8 @@ impl App {
     fn code_resume(&mut self, plugin: &str) -> Option<Instant> {
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))?;
         let waiting = std::mem::take(&mut process.backlog);
-        for body in waiting {
-            self.code_message(plugin, &body);
+        for inbound in waiting {
+            self.code_inbound(plugin, inbound);
         }
         let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin))?;
         if !process.backlog.is_empty() {

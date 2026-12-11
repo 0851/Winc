@@ -72,7 +72,7 @@ struct Process {
     generation: u64,
     phase: Phase,
     /// 进程的连接，`Starting` 与 `Stopped` 阶段没有。
-    peer: Option<Peer>,
+    peer: Option<Peer<messages::Parsed>>,
     /// 进程启动之前排入的消息，启动后在 `winc/initialize` 之后依次发出。
     queue: Vec<String>,
     /// 最近的意外退出时刻。
@@ -95,8 +95,8 @@ struct Process {
     edit_grant: Option<Instant>,
     /// 下一次带全文的 `winc/getEditor` 可以处理的时刻，见 [`READ_RATE`]。
     read_ready: Instant,
-    /// 等待 `read_ready` 的消息正文，按收到的顺序排列。不为空时后来的消息也排在这里。
-    backlog: VecDeque<String>,
+    /// 等待 `read_ready` 的消息，按收到的顺序排列。不为空时后来的消息也排在这里。
+    backlog: VecDeque<messages::Inbound>,
     /// 进程正在跟踪的文档，跟踪以 `link` 为标识。
     followed: HashSet<DocumentId>,
     /// 跟踪 `followed` 时进程的启动序号，进程重新启动后旧的跟踪作废。
@@ -305,6 +305,11 @@ impl App {
         if let Some(plugins) = self.plugins.as_mut() {
             plugins.active.code.insert(plugin.to_owned(), code);
         }
+    }
+
+    /// 测试用：解析并处理插件 `plugin` 发来的消息正文 `body`。
+    pub(in crate::app) fn code_message(&mut self, plugin: &str, body: &str) {
+        self.code_inbound(plugin, messages::parse(body));
     }
 
     /// 测试用：取出插件 `plugin` 的进程排队的消息正文。

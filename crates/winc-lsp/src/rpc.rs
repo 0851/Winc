@@ -1,4 +1,5 @@
-//! 通用的 JSON-RPC 对端：复用语言服务器的进程与消息帧，正文原样交给调用方。
+//! 通用的 JSON-RPC 对端：复用语言服务器的进程与消息帧，正文在读取线程中交给调用方给出的函数
+//! 转换后再取出。
 
 use std::collections::VecDeque;
 use std::io::{self, BufReader, BufWriter};
@@ -33,9 +34,9 @@ const DRAIN_WAIT: Duration = Duration::from_millis(200);
 
 /// 对端发来的一项内容。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Incoming {
-    /// 一条完整的消息正文，为 UTF-8 的 JSON 文本，此处不解析。
-    Message(String),
+pub enum Incoming<M = String> {
+    /// 一条完整的消息正文经转换函数得到的结果，默认为原样的 UTF-8 文本。
+    Message(M),
     /// 一帧被跳过，原因是正文超过上限或不是 UTF-8。值为声明的正文长度（字节）。
     Skipped(u64),
     /// 标准错误的一行，不含换行符，空行不投递，超过 16 KiB 的部分以省略号代替。
@@ -57,11 +58,24 @@ pub enum Ended {
     Unknown,
 }
 
-impl Incoming {
+/// 收件箱中的消息计入总量上限的字节数。
+pub trait Body {
+    /// 消息所占的字节数，通常为转换之前正文的长度。
+    fn bytes(&self) -> usize;
+}
+
+impl Body for String {
+    fn bytes(&self) -> usize {
+        self.len()
+    }
+}
+
+impl<M: Body> Incoming<M> {
     /// 条目占用的正文字节数。
     fn size(&self) -> usize {
         match self {
-            Self::Message(body) | Self::Stderr(body) => body.len(),
+            Self::Message(body) => body.bytes(),
+            Self::Stderr(line) => line.len(),
             Self::Skipped(_) | Self::Exited(_) => 0,
         }
     }
@@ -126,14 +140,23 @@ fn complete_end(bytes: &[u8]) -> usize {
 }
 
 /// 读取线程写入、调用方取出的条目。
-#[derive(Default)]
-struct Inbox {
+struct Inbox<M> {
     /// 尚未取出的条目，按到达顺序排列。
-    items: VecDeque<Incoming>,
+    items: VecDeque<Incoming<M>>,
     /// `items` 中正文的总字节数。
     bytes: usize,
     /// 是否已经唤醒调用方且之后尚未取空。
     waking: bool,
+}
+
+impl<M> Default for Inbox<M> {
+    fn default() -> Self {
+        Self {
+            items: VecDeque::new(),
+            bytes: 0,
+            waking: false,
+        }
+    }
 }
 
 /// 保留的标准错误末尾。
@@ -146,9 +169,9 @@ struct Log {
 }
 
 /// 句柄与后台线程共用的状态。
-struct Shared {
+struct Shared<M> {
     /// 已到达的条目。
-    inbox: Mutex<Inbox>,
+    inbox: Mutex<Inbox<M>>,
     /// 标准错误末尾。
     log: Mutex<Log>,
     /// 标准错误读完时通知。
@@ -159,11 +182,11 @@ struct Shared {
     wake: Box<dyn Fn() + Send + Sync>,
 }
 
-impl Shared {
+impl<M: Body> Shared<M> {
     /// 入队一个条目。超出上限时先丢弃最早的标准错误行，没有时再丢弃最早的其他条目，`Exited`
     /// 始终保留。入队的是标准错误行而收件箱里已没有可丢弃的标准错误行时，丢弃这一行本身。
     /// 收件箱由空变为非空时才调用唤醒回调，之后到取空前不再重复调用。
-    fn push(&self, item: Incoming) {
+    fn push(&self, item: Incoming<M>) {
         let wake = {
             let mut inbox = lock(&self.inbox);
             let size = item.size();
@@ -174,7 +197,7 @@ impl Shared {
                 let oldest = (inbox.items.iter())
                     .position(|item| matches!(item, Incoming::Stderr(_)))
                     .or_else(|| {
-                        let other = |item: &Incoming| !matches!(item, Incoming::Exited(_));
+                        let other = |item: &Incoming<M>| !matches!(item, Incoming::Exited(_));
                         inbox.items.iter().position(other).filter(|_| !stderr)
                     });
                 let Some(index) = oldest else {
@@ -201,9 +224,9 @@ impl Shared {
 ///
 /// 消息体按 `Content-Length` 定界，进程、管道与线程的处理与语言服务器客户端相同。
 /// 释放句柄时终止进程及其派生的进程，回收工作交给后台线程。
-pub struct Peer {
+pub struct Peer<M = String> {
     /// 与后台线程共用的状态。
-    shared: Arc<Shared>,
+    shared: Arc<Shared<M>>,
     /// 向写入线程提交消息的队列，关闭后为空。
     send: Mutex<Option<SyncSender<String>>>,
     /// 进程的控制，读取线程在输出结束后用它检查退出。
@@ -211,7 +234,7 @@ pub struct Peer {
 }
 
 impl Peer {
-    /// 按 `launch` 启动进程，接收的单条正文上限为 `max_message` 字节。
+    /// 按 `launch` 启动进程，接收的单条正文上限为 `max_message` 字节，正文原样取出。
     ///
     /// `wake` 在后台线程中调用，表示有新条目可取。取空之前至多调用一次。
     ///
@@ -221,6 +244,22 @@ impl Peer {
     pub fn start(
         launch: Launch,
         max_message: u64,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        Self::start_with(launch, max_message, |body| body, wake)
+    }
+}
+
+impl<M: Body + Send + 'static> Peer<M> {
+    /// 同 [`Peer::start`]，每条正文在读取线程中经 `decode` 转换后入队。
+    ///
+    /// # Errors
+    ///
+    /// 进程无法启动或后台线程无法创建时返回错误。
+    pub fn start_with(
+        launch: Launch,
+        max_message: u64,
+        decode: impl Fn(String) -> M + Send + 'static,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let Spawned {
@@ -278,7 +317,7 @@ impl Peer {
         std::thread::Builder::new()
             .name("winc-rpc-reader".into())
             .spawn(move || {
-                let failed = read_frames(stdout, max_message, &shared).is_err();
+                let failed = read_frames(stdout, max_message, &shared, &decode).is_err();
                 let ended = finish(&control, failed, &shared);
                 if !shared.stopping.load(Ordering::Relaxed) {
                     shared.push(Incoming::Exited(ended));
@@ -298,7 +337,7 @@ impl Peer {
     }
 
     /// 取出已到达的至多 `limit` 个条目追加到 `out`，不等待。返回是否还有剩余。
-    pub fn drain(&self, limit: usize, out: &mut Vec<Incoming>) -> bool {
+    pub fn drain(&self, limit: usize, out: &mut Vec<Incoming<M>>) -> bool {
         let mut inbox = lock(&self.shared.inbox);
         let count = limit.min(inbox.items.len());
         let taken: Vec<_> = inbox.items.drain(..count).collect();
@@ -321,7 +360,7 @@ impl Peer {
     }
 }
 
-impl Drop for Peer {
+impl<M> Drop for Peer<M> {
     /// 终止进程及其派生的进程。后台线程在管道关闭后自行结束并回收进程。
     fn drop(&mut self) {
         self.shared.stopping.store(true, Ordering::Relaxed);
@@ -329,18 +368,23 @@ impl Drop for Peer {
     }
 }
 
-/// 逐帧读取标准输出并入队，读到结束时返回。
+/// 逐帧读取标准输出，正文经 `decode` 转换后入队，读到结束时返回。
 ///
 /// # Errors
 ///
 /// 读取失败或报头无效时返回错误，此后无法在流中重新定位下一帧。
-fn read_frames(stdout: impl io::Read, max_message: u64, shared: &Shared) -> io::Result<()> {
+fn read_frames<M: Body>(
+    stdout: impl io::Read,
+    max_message: u64,
+    shared: &Shared<M>,
+    decode: &impl Fn(String) -> M,
+) -> io::Result<()> {
     let mut stdout = BufReader::new(stdout);
     let mut body = Vec::new();
     loop {
         match transport::read_limited(&mut stdout, &mut body, max_message)? {
             Frame::Message => match String::from_utf8(std::mem::take(&mut body)) {
-                Ok(text) => shared.push(Incoming::Message(text)),
+                Ok(text) => shared.push(Incoming::Message(decode(text))),
                 Err(error) => shared.push(Incoming::Skipped(
                     u64::try_from(error.as_bytes().len()).unwrap_or(u64::MAX),
                 )),
@@ -354,7 +398,7 @@ fn read_frames(stdout: impl io::Read, max_message: u64, shared: &Shared) -> io::
 /// 输出结束后等待进程退出，终止其遗留的进程，等标准错误读完，返回结束的方式。
 ///
 /// `failed` 为真时输出已无法解析，先终止进程。句柄释放时提前返回。
-fn finish(control: &Mutex<Box<dyn Control>>, failed: bool, shared: &Shared) -> Ended {
+fn finish<M>(control: &Mutex<Box<dyn Control>>, failed: bool, shared: &Shared<M>) -> Ended {
     if failed {
         lock(control).kill();
     }

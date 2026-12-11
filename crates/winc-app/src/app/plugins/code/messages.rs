@@ -256,6 +256,29 @@ pub(super) fn parse(body: &str) -> Inbound {
     parse_message(body).unwrap_or_else(Inbound::Invalid)
 }
 
+/// 在读取线程中解析好的一条消息。
+#[derive(Debug)]
+pub(super) struct Parsed {
+    /// 解析结果。
+    pub(super) inbound: Inbound,
+    /// 正文的字节数，计入收件箱的总量上限。
+    bytes: usize,
+}
+
+impl winc_lsp::Body for Parsed {
+    fn bytes(&self) -> usize {
+        self.bytes
+    }
+}
+
+/// 解析消息正文 `body`，在读取线程中调用，界面线程只处理解析结果。
+pub(super) fn decode(body: String) -> Parsed {
+    Parsed {
+        bytes: body.len(),
+        inbound: parse(&body),
+    }
+}
+
 /// 解析消息正文 `body`，无效时返回原因。
 fn parse_message(body: &str) -> Result<Inbound, Reason> {
     let message = Json::parse(body).ok_or(Reason::NotJson)?;
