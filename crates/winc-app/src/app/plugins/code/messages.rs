@@ -557,8 +557,11 @@ fn open_file(params: &Json) -> Result<Inbound, Reason> {
 /// Winc 应答的请求及其参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Request {
-    /// `winc/getEditor`：读取当前文本文档。
-    GetEditor,
+    /// `winc/getEditor`：读取当前文本文档，`text` 为假时不带全文。
+    GetEditor {
+        /// 是否返回全文。
+        text: bool,
+    },
     /// `winc/applyEdit`：修改文本文档。
     ApplyEdit(EditRequest),
 }
@@ -594,9 +597,16 @@ pub(super) struct Position {
     pub(super) column: usize,
 }
 
-/// 读取 `winc/getEditor` 的参数：不需要参数，给出的参数被忽略。
-fn get_editor(_: &Json) -> Result<Request, Reason> {
-    Ok(Request::GetEditor)
+/// 读取 `winc/getEditor` 的参数：可选的 `text` 为假时不返回全文，其余参数被忽略。
+fn get_editor(params: &Json) -> Result<Request, Reason> {
+    let text = match params.get("text") {
+        None => true,
+        Some(value) => value.as_bool().ok_or(Reason::BadParams {
+            method: "winc/getEditor",
+            field: "text",
+        })?,
+    };
+    Ok(Request::GetEditor { text })
 }
 
 /// 读取 `value` 中在 `min..=max` 之内的整数。

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use winc_lsp::{Ended, Incoming, Launch};
 
-use super::messages::{self, Inbound, Reason};
+use super::messages::{self, Inbound, Reason, Request};
 use super::*;
 use crate::app::plugins::logs::stamped;
 
@@ -277,10 +277,14 @@ impl App {
     }
 
     /// 取出并处理插件 `plugin` 已发来的消息，一次至多 [`BATCH`] 条，还有剩余时再唤醒一次。
+    /// 有消息在等待读取全文时不取新消息，等待结束后由 [`App::code_tick`] 接着处理。
     pub(in crate::app) fn code_wake(&mut self, plugin: &str) {
         let mut items = Vec::new();
-        let peer = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin)?.peer.as_ref());
-        let Some(peer) = peer else {
+        let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
+        let Some(peer) = process
+            .filter(|process| process.backlog.is_empty())
+            .and_then(|process| process.peer.as_ref())
+        else {
             return;
         };
         let more = peer.drain(BATCH, &mut items);
@@ -314,14 +318,27 @@ impl App {
         }
     }
 
-    /// 处理插件 `plugin` 发来的一条消息正文。无效的消息只计数。
+    /// 处理插件 `plugin` 发来的一条消息正文。无效的消息只计数。带全文的 `winc/getEditor`
+    /// 要等到 [`READ_RATE`] 允许时才处理，在它之后收到的消息依次排在它后面。
     pub(in crate::app) fn code_message(&mut self, plugin: &str, body: &str) {
         let now = Instant::now();
+        let inbound = messages::parse(body);
         if let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
         {
             process.activity = now;
+            let reads = matches!(
+                &inbound,
+                Inbound::Call {
+                    request: Ok(Request::GetEditor { text: true }),
+                    ..
+                }
+            );
+            if !process.backlog.is_empty() || (reads && now < process.read_ready) {
+                process.backlog.push_back(body.to_owned());
+                return;
+            }
         }
-        match messages::parse(body) {
+        match inbound {
             Inbound::Render {
                 page,
                 nodes,
@@ -632,9 +649,16 @@ impl App {
             return None;
         }
         let mut wake: Option<Instant> = None;
-        let mut terminated = Vec::new();
+        let (mut terminated, mut resume) = (Vec::new(), Vec::new());
         let mut due = |at: Instant| wake = Some(wake.map_or(at, |soon| soon.min(at)));
         for (id, process) in &mut plugins.code.running {
+            if !process.backlog.is_empty() {
+                if now < process.read_ready {
+                    due(process.read_ready);
+                } else {
+                    resume.push(id.clone());
+                }
+            }
             match process.phase {
                 Phase::Running if !plugins.pages.any_of(id) => {
                     let idle = process.activity + IDLE_EXIT;
@@ -663,7 +687,28 @@ impl App {
         for id in terminated {
             self.code_log(&id, &stamped(t!("plugin-log-code-terminated")));
         }
+        for id in resume {
+            if let Some(at) = self.code_resume(&id) {
+                wake = Some(wake.map_or(at, |soon| soon.min(at)));
+            }
+        }
         wake
+    }
+
+    /// 依次处理插件 `plugin` 排队等待的消息，又遇到需要等待的读取时停下并返回可以继续的时刻。
+    /// 排队的消息都处理完后接着取进程发来的新消息。
+    fn code_resume(&mut self, plugin: &str) -> Option<Instant> {
+        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))?;
+        let waiting = std::mem::take(&mut process.backlog);
+        for body in waiting {
+            self.code_message(plugin, &body);
+        }
+        let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin))?;
+        if !process.backlog.is_empty() {
+            return Some(process.read_ready);
+        }
+        self.code_wake(plugin);
+        None
     }
 
     /// 贡献变化之后处理运行中的进程：插件不再可用时停止并标出页面，启动方式变化时重新启动，

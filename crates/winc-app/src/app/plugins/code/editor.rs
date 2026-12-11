@@ -100,7 +100,11 @@ impl App {
         let result = request
             .map_err(Failure::Params)
             .and_then(|request| match request {
-                Request::GetEditor => self.code_editor_state(),
+                Request::GetEditor { text } => {
+                    let (state, read) = self.code_editor_state(text)?;
+                    self.code_read(plugin, read);
+                    Ok(state)
+                }
                 Request::ApplyEdit(edit) => self.code_apply_edit(plugin, &edit),
             });
         let body = match result {
@@ -136,14 +140,21 @@ impl App {
         })
     }
 
-    /// `winc/getEditor` 的结果：插件读写的文档的内容和选区，没有文本文档时为 `null`。
-    fn code_editor_state(&self) -> Result<Json, Failure> {
+    /// `winc/getEditor` 的结果和读到的全文字节数：插件读写的文档的内容和选区，没有文本文档时
+    /// 为 `null`，`with_text` 为假时不带全文。
+    fn code_editor_state(&self, with_text: bool) -> Result<(Json, usize), Failure> {
         let Some(doc) = self.code_document() else {
-            return Ok(Json::Null);
+            return Ok((Json::Null, 0));
         };
         let content = doc.text();
-        let text = (content.text_range(0, content.end_pos(), PLUGIN_TEXT_LIMIT as u64))
-            .ok_or(Failure::TooLarge)?;
+        let text = match with_text {
+            true => Some(
+                (content.text_range(0, content.end_pos(), PLUGIN_TEXT_LIMIT as u64))
+                    .ok_or(Failure::TooLarge)?,
+            ),
+            false => None,
+        };
+        let read = text.as_ref().map_or(0, String::len);
         let selection = |selection: Selection| {
             Json::object([
                 ("start", point(content, selection.from())),
@@ -160,7 +171,7 @@ impl App {
             .map_or(Json::Null, |path| {
                 Json::String(path.to_string_lossy().into_owned())
             });
-        Ok(Json::object([
+        let mut state = Json::object([
             ("document", Json::Number(doc.id.0 as f64)),
             ("revision", Json::Number(doc.revision as f64)),
             ("name", Json::String(doc.name().into_owned())),
@@ -170,9 +181,23 @@ impl App {
                 Json::String(doc.highlighter.language().id.to_owned()),
             ),
             ("readOnly", Json::Bool(doc.readonly_reason().is_some())),
-            ("text", Json::String(text)),
             ("selections", Json::Array(selections)),
-        ]))
+        ]);
+        if let (Some(text), Json::Object(fields)) = (text, &mut state) {
+            fields.insert("text".to_owned(), Json::String(text));
+        }
+        Ok((state, read))
+    }
+
+    /// 记下插件 `plugin` 刚读取了 `read` 字节的全文：按 [`READ_RATE`] 推迟下一次读取全文。
+    fn code_read(&mut self, plugin: &str, read: usize) {
+        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
+        if let Some(process) = process
+            && read > 0
+        {
+            let wait = Duration::from_micros(read as u64 * 1_000_000 / READ_RATE);
+            process.read_ready = Instant::now() + wait;
+        }
     }
 
     /// 执行插件 `plugin` 的 `winc/applyEdit`：全部修改作为一个撤销单元应用，主光标移到按位置

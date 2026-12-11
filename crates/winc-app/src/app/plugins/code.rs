@@ -9,6 +9,7 @@ mod process;
 mod spec;
 mod targets;
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use winc_config::Json;
@@ -43,6 +44,12 @@ const IGNORED_LIMIT: u32 = 1000;
 const INTERACTION_WINDOW: Duration = Duration::from_secs(5);
 /// 用户操作插件之后，`winc/applyEdit` 在这段时间内有效（30 秒）。
 const EDIT_WINDOW: Duration = Duration::from_secs(30);
+/// 带全文的 `winc/getEditor` 每个插件每秒至多读取的字节数。
+///
+/// 全文在界面线程上复制并编码成 JSON，release 构建读取 15 MiB 约需 32 ms，不加限制时一帧内的
+/// 64 条读取会让界面停顿约 2 秒。读完一次之后按读到的字节数等待相应时长才处理下一次，插件持续
+/// 读取时占用界面线程约 6%：16 MiB 的文档每半秒一次，100 KB 以内的文档几乎不用等待。
+const READ_RATE: u64 = 32 << 20;
 
 /// 进程所处的阶段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +91,10 @@ struct Process {
     interaction: Option<Instant>,
     /// 用户最近一次操作插件的时刻，被 `winc/applyEdit` 用掉后清空。
     edit_grant: Option<Instant>,
+    /// 下一次带全文的 `winc/getEditor` 可以处理的时刻，见 [`READ_RATE`]。
+    read_ready: Instant,
+    /// 等待 `read_ready` 的消息正文，按收到的顺序排列。不为空时后来的消息也排在这里。
+    backlog: VecDeque<String>,
     /// 测试用：没有连接时发给进程的消息。
     #[cfg(test)]
     sent: Vec<String>,
@@ -114,6 +125,8 @@ impl Process {
             command: String::new(),
             interaction: None,
             edit_grant: None,
+            read_ready: now,
+            backlog: VecDeque::new(),
             #[cfg(test)]
             sent: Vec::new(),
         }
@@ -125,6 +138,7 @@ impl Process {
         self.queue.clear();
         self.interaction = None;
         self.edit_grant = None;
+        self.backlog.clear();
         self.phase = Phase::Stopped;
     }
 
@@ -241,6 +255,14 @@ impl App {
             .and_then(|plugins| plugins.code.running.get_mut(plugin))
             .map(|process| std::mem::take(&mut process.sent))
             .unwrap_or_default()
+    }
+
+    /// 测试用：把插件 `plugin` 下一次可以读取全文的时刻设为 `at`。
+    pub(in crate::app) fn code_fake_read_ready(&mut self, plugin: &str, at: Instant) {
+        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
+        if let Some(process) = process {
+            process.read_ready = at;
+        }
     }
 
     /// 测试用：把插件 `plugin` 的进程置为启动中，此后发给它的消息排入队列。

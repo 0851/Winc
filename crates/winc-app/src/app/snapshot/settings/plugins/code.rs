@@ -401,6 +401,41 @@ fn apply_edit_checks_the_revision_and_is_one_undo_step() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 带全文的读取来得太快时排队等待，后来的消息按顺序排在它后面，不带全文的读取不必等待。
+#[test]
+fn reading_the_whole_text_too_soon_waits_and_keeps_the_order() {
+    use std::time::{Duration, Instant};
+
+    let dir = sample_folder("settings-plugin-code-read-rate");
+    let (mut app, _, _) = editor_with_plugin(&dir);
+    let ids = |app: &mut App| -> Vec<(Json, bool)> {
+        (app.code_fake_sent("acme.a").iter())
+            .map(|body| Json::parse(body).unwrap())
+            .map(|reply| {
+                let has_text = (reply.get("result").and_then(|r| r.get("text"))).is_some();
+                (reply.get("id").cloned().unwrap(), has_text)
+            })
+            .collect()
+    };
+    let light = Json::object([("text", Json::Bool(false))]);
+    app.code_fake_read_ready("acme.a", Instant::now() + Duration::from_secs(3600));
+
+    let read = |id: &str, params: &Json| request(text(id), "winc/getEditor", params.clone());
+    app.code_message("acme.a", &read("light", &light));
+    assert_eq!(ids(&mut app), vec![(text("light"), false)]);
+    app.code_message("acme.a", &read("full", &Json::Null));
+    app.code_message("acme.a", &read("after", &light));
+    assert_eq!(ids(&mut app), vec![]);
+    let wake = app.code_tick(Instant::now());
+    assert!(wake.is_some_and(|at| at > Instant::now() + Duration::from_secs(60)));
+
+    app.code_fake_read_ready("acme.a", Instant::now());
+    app.code_tick(Instant::now());
+    let replies = vec![(text("full"), true), (text("after"), false)];
+    assert_eq!(ids(&mut app), replies);
+    delete_for_test(&dir).unwrap();
+}
+
 /// 没有用户操作时 `winc/applyEdit` 被拒绝，文本不变，原因写入插件的输出记录。
 #[test]
 fn apply_edit_without_an_interaction_is_refused() {
