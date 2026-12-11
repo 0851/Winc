@@ -256,8 +256,8 @@ impl FieldView {
     ///
     /// `pos` 不在字素边界上时取其后第一个边界。
     pub fn row_and_x(&self, pos: usize) -> Option<(u32, f32)> {
-        let i = self.stops.iter().position(|&(p, _)| p >= pos)?;
-        Some((*self.rows.get(i)?, self.stops[i].1))
+        let i = self.stops.partition_point(|&(p, _)| p < pos);
+        Some((*self.rows.get(i)?, self.stops.get(i)?.1))
     }
 
     /// 返回字节偏移 `pos` 相对文字起点的 x 坐标（逻辑像素）。
@@ -347,11 +347,16 @@ impl TextField {
     /// 光标位于折行处并显示在上一行末尾时，返回上一行的行号和行尾的坐标。输入框尚未绘制过、
     /// 或不是多行输入框时返回 `None`。
     pub fn caret_place(&self) -> Option<(u32, f32)> {
-        let end = (self.view.ends.iter()).find(|&&(_, pos, _)| self.upstream && pos == self.caret);
-        match end {
-            Some(&(row, _, x)) => Some((row, x)),
-            None => self.view.row_and_x(self.caret),
+        if self.caret_upstream() {
+            let ends = &self.view.ends;
+            let i = ends.partition_point(|&(_, pos, _)| pos < self.caret);
+            if let Some(&(row, pos, x)) = ends.get(i)
+                && pos == self.caret
+            {
+                return Some((row, x));
+            }
         }
+        self.view.row_and_x(self.caret)
     }
 
     /// 光标位于折行处时是否显示在上一行的末尾。
@@ -665,8 +670,15 @@ impl TextField {
     ///
     /// `typing` 表示本次修改是键入单个字素；连续键入的内容合并为一步撤销。
     fn replace_selection(&mut self, text: &str, typing: bool) -> bool {
-        let (from, to) = self.selection();
+        self.replace(self.selection(), text, typing)
+    }
 
+    /// 整体改写文字，撤销时恢复改写前的选区。
+    pub(crate) fn rewrite(&mut self, text: &str) -> bool {
+        self.replace((0, self.text.len()), text, false)
+    }
+
+    fn replace(&mut self, (from, to): (usize, usize), text: &str, typing: bool) -> bool {
         if from == to && text.is_empty() {
             return false;
         }

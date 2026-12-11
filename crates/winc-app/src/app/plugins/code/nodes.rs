@@ -14,8 +14,9 @@ pub(in crate::app::plugins) use media::{decode, image_mime, valid_key};
 use super::messages::{MAX_TEXT, clip, openable, plain, valid_id};
 use crate::app::plugins::pages::controls::{HIGH, InputKind};
 use crate::app::plugins::pages::{
-    LinkTarget, MAX_CONTROLS, MAX_DEPTH, MAX_FIELD_TEXT, MAX_INPUTS, MAX_NODES, MAX_PAGE_CELLS,
-    MAX_PAGE_TEXT, NodeKind, PageNode, RichText, Span, SpanColor, SpanStyle, Tone, URL_KEY,
+    LinkTarget, MAX_CODE_TEXT, MAX_CONTROLS, MAX_DEPTH, MAX_FIELD_TEXT, MAX_INPUTS, MAX_NODES,
+    MAX_PAGE_CELLS, MAX_PAGE_TEXT, NodeKind, PageNode, RichText, Span, SpanColor, SpanStyle, Tone,
+    URL_KEY,
 };
 use crate::theme::ANSI_KEYS;
 
@@ -188,11 +189,25 @@ fn kind(item: &Json, id: Option<&str>) -> Option<NodeKind> {
         "image" => media::image(item),
         "svg" => media::svg(item),
         "animation" => media::animation(item),
-        "code" => Some(NodeKind::Code {
-            text: text()?,
-            language: (item.get("language").and_then(Json::as_str))
-                .map_or_else(String::new, |language| clip(language, MAX_LANGUAGE)),
-        }),
+        "code" => {
+            let language = (item.get("language").and_then(Json::as_str))
+                .map_or_else(String::new, |language| clip(language, MAX_LANGUAGE));
+            if !flag(item, "editable") {
+                return Some(NodeKind::Code {
+                    text: text()?,
+                    language,
+                });
+            }
+            Some(NodeKind::Input {
+                id: id?.to_owned(),
+                kind: InputKind::Text,
+                language: Some(language.into()),
+                caption: controls::caption(item),
+                value: clip(item.get("text")?.as_str()?, MAX_CODE_TEXT),
+                placeholder: String::new(),
+                multiline: true,
+            })
+        }
         "link" => {
             let target = link_target(item)?;
             let label = match &target {
@@ -254,6 +269,7 @@ fn kind(item: &Json, id: Option<&str>) -> Option<NodeKind> {
             };
             Some(NodeKind::Input {
                 kind,
+                language: None,
                 caption: controls::caption(item),
                 id: id.to_owned(),
                 value: field("value", MAX_FIELD_TEXT, multiline),

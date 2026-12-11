@@ -3,11 +3,14 @@
 //!
 //! 标签中的页面在进程退出后的说明页和重新启动按钮由编辑区的占位页绘制。
 
+mod code_cell;
 mod controls;
 mod media;
 mod rich;
 mod tabs;
 mod typeset;
+
+pub(crate) use code_cell::CodeCell;
 
 use crate::app::plugins::pages::MediaSource;
 use std::collections::HashMap;
@@ -161,7 +164,10 @@ impl PageMeasure for Measurer<'_, '_> {
         let lines = match self.inputs.iter_mut().find(|input| input.id == id) {
             Some(input) => {
                 let focused = self.typing == Some(id);
-                let wrap = wrap_area_field(self.app, self.frame, room, &mut input.field, focused);
+                if let Some(cell) = &mut input.code {
+                    return cell.height(self.app, self.frame, room, &mut input.field, focused);
+                }
+                let wrap = wrap_ui_area(self.app, self.frame, room, &mut input.field, focused);
                 let lines = wrap.lines();
                 self.wraps.retain(|(other, ..)| **other != *id);
                 self.wraps.push((Arc::from(id), width, wrap));
@@ -280,7 +286,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         base,
         wraps: Vec::new(),
     };
-    // 多行输入框的高度随文字变化，每帧按排版时的宽度重新折行核对。
+    // 多行输入框的高度随文字变化，按排版时的宽度核对。代码框沿用未失效的折行。
     let mut rebuilt = false;
     let mut layout = match cached {
         Some(layout)
@@ -562,8 +568,8 @@ fn draw_input(
 ) {
     let taken = (app.plugin_page_mut(doc))
         .and_then(|page| page.inputs.iter_mut().find(|input| input.id == id))
-        .map(|input| std::mem::take(&mut input.field));
-    let Some(mut field) = taken else {
+        .map(|input| (std::mem::take(&mut input.field), input.code.take()));
+    let Some((mut field, mut code)) = taken else {
         return;
     };
     let caret = frame.within(area, |frame| {
@@ -573,13 +579,17 @@ fn draw_input(
             return draw_form_field(app, frame, text, &mut field, placeholder, focused);
         }
         let text = rect.inset(DIALOG_FIELD_INSET, FIELD_PAD);
-        let wrap = wrap.unwrap_or_else(|| wrap_area_field(app, frame, text.w, &mut field, focused));
-        draw_area_field(app, frame, text, &mut field, wrap, placeholder, focused)
+        if let Some(cell) = &mut code {
+            return cell.draw(app, frame, text, &mut field, focused);
+        }
+        let wrap = wrap.unwrap_or_else(|| wrap_ui_area(app, frame, text.w, &mut field, focused));
+        draw_ui_area(app, frame, text, &mut field, wrap, placeholder, focused)
     });
     if let Some(input) = (app.plugin_page_mut(doc))
         .and_then(|page| page.inputs.iter_mut().find(|input| input.id == id))
     {
         input.field = field;
+        input.code = code;
     }
     if focused {
         app.ime.cursor = caret;

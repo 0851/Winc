@@ -2,19 +2,19 @@
 
 use winit::event::KeyEvent;
 
-use super::super::pages::{MAX_FIELD_TEXT, PageField};
+use super::super::pages::{MAX_CODE_TEXT, MAX_FIELD_TEXT, PageField};
 use super::*;
 use crate::app::input::keyboard::EditorKey;
 
-/// 文字超过 [`MAX_FIELD_TEXT`] 个字符时去掉光标前多出的字符。
+/// 文字超过字符数上限时去掉光标前多出的字符。
 ///
 /// 先撤销刚才的修改，再把去掉多余字符后的文字作为一步修改写入，撤销记录中不留下超长的文字。
-fn clip_field(field: &mut TextField) {
+fn clip_field(field: &mut TextField, limit: usize) {
     let text = field.text();
-    if text.len() <= MAX_FIELD_TEXT {
+    if text.len() <= limit {
         return;
     }
-    let excess = text.chars().count().saturating_sub(MAX_FIELD_TEXT);
+    let excess = text.chars().count().saturating_sub(limit);
     if excess == 0 {
         return;
     }
@@ -23,13 +23,107 @@ fn clip_field(field: &mut TextField) {
         .nth(excess - 1)
         .map_or(0, |(at, _)| at);
     let joined = format!("{}{}", &text[..start], &text[caret..]);
-    let clipped: String = joined.chars().take(MAX_FIELD_TEXT).collect();
+    let clipped: String = joined.chars().take(limit).collect();
     field.undo();
     field.set_text(&clipped);
     field.set_caret(start.min(clipped.len()), false);
 }
 
+/// 在选区起点换行，延续该行在插入点之前的缩进。
+fn newline(field: &mut TextField) -> bool {
+    let (from, to) = field.selection();
+    let text = field.text();
+    let line = text[..from].rsplit('\n').next().unwrap_or_default();
+    let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
+    if text[..from].chars().count() + text[to..].chars().count() + indent.len() >= MAX_CODE_TEXT {
+        return false;
+    }
+    field.insert(&format!("\n{indent}"))
+}
+
+/// 增减选中各行的缩进，保留选区方向。选区恰好止于下一行行首时不改动该行。
+fn indent_lines(field: &mut TextField, outdent: bool) -> bool {
+    let text = field.text();
+    let (from, to) = field.selection();
+    let first = text[..from].rfind('\n').map_or(0, |i| i + 1);
+    let last = if to > from && text[..to].ends_with('\n') {
+        to - 1
+    } else {
+        to
+    };
+    let unit = if text.lines().any(|line| line.starts_with('\t')) {
+        "\t"
+    } else {
+        "    "
+    };
+    let mut result = String::from(&text[..first]);
+    let mut start = first;
+    let mut left = from;
+    let right;
+    loop {
+        let rest = &text[start..];
+        let end = rest.find('\n').map_or(text.len(), |at| start + at + 1);
+        let remove = match (outdent, rest.starts_with('\t')) {
+            (false, _) => 0,
+            (true, true) => 1,
+            (true, false) => rest.bytes().take(4).take_while(|&c| c == b' ').count(),
+        };
+        if !outdent {
+            result.push_str(unit);
+        }
+        let adjust = |pos: usize| result.len() + pos.saturating_sub(start + remove);
+        if start == first {
+            left = adjust(from);
+        }
+        let adjusted_end = adjust(to);
+        result.push_str(&text[start + remove..end]);
+        if end > last || end == text.len() && !rest.ends_with('\n') {
+            right = adjusted_end;
+            result.push_str(&text[end..]);
+            break;
+        }
+        start = end;
+    }
+    if result == text || result.chars().count() > MAX_CODE_TEXT {
+        return false;
+    }
+    let backwards = field.caret() == from;
+    field.rewrite(&result);
+    field.set_caret(if backwards { right } else { left }, false);
+    field.set_caret(if backwards { left } else { right }, true);
+    true
+}
+
 impl App {
+    /// 指针下的代码框优先滚动，到达边界后由页面接收滚轮。
+    pub(in crate::app) fn scroll_code_cell(
+        &mut self,
+        doc: DocumentId,
+        at: (f32, f32),
+        dy: f32,
+    ) -> bool {
+        let Some((_, hit)) = self.hits.plugin_page.iter().find(|(rect, hit)| {
+            hit.doc == doc && hit.kind == HitKind::Field && rect.contains(at.0, at.1)
+        }) else {
+            return false;
+        };
+        let id = Arc::clone(&hit.id);
+        let Some(input) = self.plugin_page_mut(doc).and_then(|page| {
+            page.inputs
+                .iter_mut()
+                .find(|input| input.code.is_some() && input.id == *id)
+        }) else {
+            return false;
+        };
+        let view = &mut input.field.view;
+        let rows = view.rows.last().copied().unwrap_or(0) + 1;
+        let max = (rows as f32 * view.line_height - view.area.h).max(0.0);
+        let next = (view.scroll - dy).clamp(0.0, max);
+        let moved = next != view.scroll;
+        view.scroll = next;
+        moved
+    }
+
     /// 键盘作用的插件页面（见 [`App::keyboard_page`]）上焦点所在的输入框，焦点不在输入框上时
     /// 返回 `None`。
     pub(in crate::app) fn focused_page_field(&mut self) -> Option<&mut PageField> {
@@ -112,19 +206,22 @@ impl App {
 
     /// 页面输入框自己处理的按键 `key`，返回是否已处理。
     ///
-    /// `Tab` 和 `⇧Tab` 把焦点移到下一个和上一个可聚焦的节点，`Esc` 离开输入框。单行输入框中
-    /// 回车提交，多行输入框中回车换行，`⌘↩`（macOS 以外为 `Ctrl+↩`）提交。
+    /// 代码框中 `Tab` 和 `⇧Tab` 增减缩进，`⇧↩` 提交。其他输入框中制表键移动焦点。
+    /// `Esc` 离开输入框。单行输入框中回车提交，多行输入框中回车换行，
+    /// `⌘↩`（macOS 以外为 `Ctrl+↩`）提交。
     pub(in crate::app) fn page_field_key(&mut self, key: &Key, cmd: bool) -> bool {
         let Some(doc) = self.keyboard_page() else {
             return false;
         };
-        let multiline = (self.focused_page_field()).is_some_and(|input| input.field.is_multiline());
+        let shift = self.pointer.modifiers.shift_key();
+        let Some(input) = self.focused_page_field() else {
+            return false;
+        };
+        let code = input.code.is_some();
+        let multiline = input.field.is_multiline();
         match key {
             Key::Named(dir @ (NamedKey::ArrowUp | NamedKey::ArrowDown)) if !cmd => {
                 use super::super::pages::controls::InputKind;
-                let Some(input) = self.focused_page_field() else {
-                    return false;
-                };
                 let up = *dir == NamedKey::ArrowUp;
                 let text = input.field.text();
                 let number = if text.is_empty() { "0" } else { text };
@@ -149,11 +246,13 @@ impl App {
                 input.field.set_caret(value.len(), false);
                 self.page_field_edited();
             }
-            Key::Named(NamedKey::Tab) if !cmd => {
-                let back = self.pointer.modifiers.shift_key();
-                self.move_page_focus(doc, back);
+            Key::Named(NamedKey::Tab) if code && !cmd => {
+                self.edit_field(|field| indent_lines(field, shift));
             }
+            Key::Named(NamedKey::Tab) if !cmd => self.move_page_focus(doc, shift),
             Key::Named(NamedKey::Escape) => self.leave_page_field(doc),
+            Key::Named(NamedKey::Enter) if code && !shift && !cmd => self.edit_field(newline),
+            Key::Named(NamedKey::Enter) if code => self.submit_page_field(doc),
             Key::Named(NamedKey::Enter) if multiline && !cmd => {
                 self.edit_field(|field| field.insert("\n"));
             }
@@ -169,7 +268,13 @@ impl App {
         let Some(input) = self.focused_page_field() else {
             return;
         };
-        clip_field(&mut input.field);
+        let limit = if let Some(cell) = &mut input.code {
+            cell.edited();
+            MAX_CODE_TEXT
+        } else {
+            MAX_FIELD_TEXT
+        };
+        clip_field(&mut input.field, limit);
         input.changed = true;
         if let Some(plugins) = self.plugins.as_mut() {
             plugins.pages.pending = true;

@@ -531,9 +531,8 @@ fn draw_reword(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     field_box(app, frame, rect, p.editor_bg, field_focused, false);
     let area = rect.inset(DIALOG_FIELD_INSET, 6.0);
     if let Some(mut dialog) = app.overlays.form_dialog.take() {
-        let wrap =
-            super::fields::wrap_area_field(app, frame, area.w, &mut dialog.name, field_focused);
-        let caret = super::fields::draw_area_field(
+        let wrap = super::fields::wrap_ui_area(app, frame, area.w, &mut dialog.name, field_focused);
+        let caret = super::fields::draw_ui_area(
             app,
             frame,
             area,
@@ -701,9 +700,9 @@ fn draw_rebase(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let area = rect.inset(DIALOG_FIELD_INSET, 6.0);
     if let Some(mut dialog) = app.overlays.form_dialog.take() {
         let focused = field_focused && rewording;
-        let wrap = super::fields::wrap_area_field(app, frame, area.w, &mut dialog.name, focused);
+        let wrap = super::fields::wrap_ui_area(app, frame, area.w, &mut dialog.name, focused);
         let placeholder = t!("git-rebase-message-placeholder");
-        let caret = super::fields::draw_area_field(
+        let caret = super::fields::draw_ui_area(
             app,
             frame,
             area,

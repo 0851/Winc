@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use crate::view::plugin_page::CodeCell;
 use winc_config::Json;
 use winc_editor::DocumentId;
 
@@ -31,8 +32,10 @@ pub(crate) use typeset::{
 
 /// 网址链接的焦点键前缀。按钮和标识链接的焦点键就是插件给出的标识，标识不会以这个字符开头。
 pub(crate) const URL_KEY: char = '\0';
-/// 输入框的文字最多的字符数，插件给出的取值和键入、粘贴的文字都不超过它。
+/// 普通输入框的字符数上限。
 pub(crate) const MAX_FIELD_TEXT: usize = 10_000;
+/// 可编辑代码框的字符数上限。
+pub(crate) const MAX_CODE_TEXT: usize = 100_000;
 
 /// 链接被点击时的去向。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -121,16 +124,35 @@ pub(crate) struct PageField {
     pub changed: bool,
     /// 文字类型。
     pub kind: InputKind,
+    /// 代码框的语言、折行和着色缓存。
+    pub code: Option<Box<CodeCell>>,
     /// 禁用时保留文字和撤销记录。
     pub disabled: bool,
 }
 
 impl PageField {
     /// 创建文字为 `value` 的输入框，`multiline` 为真时可以输入多行。
-    fn new(id: &str, value: &str, multiline: bool, kind: InputKind, disabled: bool) -> Self {
+    fn new(
+        id: &str,
+        value: &str,
+        multiline: bool,
+        kind: InputKind,
+        disabled: bool,
+        language: Option<&Arc<str>>,
+    ) -> Self {
+        let field = if language.is_some() {
+            let mut field = TextField::multiline().keeping_tabs();
+            field.insert(value);
+            field.set_caret(0, false);
+            field.clear_undo();
+            field
+        } else {
+            new_field(value, multiline, kind)
+        };
         Self {
             id: id.to_owned(),
-            field: new_field(value, multiline, kind),
+            field,
+            code: language.map(|lang| Box::new(CodeCell::new(Arc::clone(lang)))),
             kind,
             disabled,
             changed: false,
@@ -178,23 +200,37 @@ impl PluginPage {
                 value,
                 multiline,
                 kind,
+                language,
                 caption,
                 ..
             } = node
             else {
                 continue;
             };
-            let Some(input) = self.inputs.iter_mut().find(|input| input.id == *id) else {
-                self.inputs.push(PageField::new(
+            let create = || {
+                PageField::new(
                     id,
                     value,
                     *multiline,
                     *kind,
                     caption.disabled,
-                ));
+                    language.as_ref(),
+                )
+            };
+            let Some(input) = self.inputs.iter_mut().find(|input| input.id == *id) else {
+                self.inputs.push(create());
                 continue;
             };
             input.disabled = caption.disabled;
+            if input.code.is_some() != language.is_some() {
+                *input = create();
+                continue;
+            }
+            if let (Some(cell), Some(lang)) = (&mut input.code, language)
+                && cell.language != *lang
+            {
+                cell.language = Arc::clone(lang);
+            }
             if input.field.is_multiline() != *multiline || input.kind != *kind {
                 let text = match multiline {
                     true => input.field.text().to_owned(),
@@ -206,10 +242,14 @@ impl PluginPage {
         }
     }
 
-    /// 把输入框 `id` 的文字换成 `value`（可以撤销），尚未发给插件的改动随之作废。单行输入框中
-    /// 的换行变为空格。返回是否有这个输入框。
+    /// 把普通输入框 `id` 的文字换成 `value`，尚未发出的改动作废。单行输入框中的换行变为
+    /// 空格。标识不存在或指向代码框时返回假。
     pub(crate) fn set_input(&mut self, id: &str, value: &str) -> bool {
-        let Some(input) = self.inputs.iter_mut().find(|input| input.id == id) else {
+        let Some(input) = self
+            .inputs
+            .iter_mut()
+            .find(|input| input.id == id && input.code.is_none())
+        else {
             return false;
         };
         let value = match input.field.is_multiline() {

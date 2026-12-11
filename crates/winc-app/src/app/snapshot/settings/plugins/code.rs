@@ -720,6 +720,65 @@ fn a_page_field_keeps_typed_text_until_the_plugin_sets_it() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 代码框按选区逐行增减缩进，回车保留缩进，组合键提交时不插入换行。
+#[test]
+fn editable_page_code_field_indents_lines_and_submits() {
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+    let dir = sample_folder("settings-plugin-code-cell");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.code_fake_starting("acme.a");
+    let source = "if x:\n    print('值')\nnext()";
+    let cell = node(
+        "code",
+        &[
+            ("id", text("cell-1")),
+            ("language", text("python")),
+            ("editable", Json::Bool(true)),
+            ("text", text(source)),
+        ],
+    );
+    focus_first(&mut app, "acme.a", vec![cell]);
+    let field = app.focused_field().unwrap();
+    let end = source.find("next").unwrap();
+    field.set_caret(0, false);
+    field.set_caret(end, true);
+    let tab = Key::Named(NamedKey::Tab);
+    assert!(app.page_field_key(&tab, false));
+    paint(&mut app);
+    assert_eq!(
+        app.focused_field().unwrap().text(),
+        "    if x:\n        print('值')\nnext()"
+    );
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    assert!(app.page_field_key(&tab, false));
+    let field = app.focused_field().unwrap();
+    assert_eq!(field.text(), source);
+    field.set_caret(end - 1, false);
+    let enter = Key::Named(NamedKey::Enter);
+    app.pointer.modifiers = ModifiersState::empty();
+    assert!(app.page_field_key(&enter, false));
+    let expected = "if x:\n    print('值')\n    \nnext()";
+    paint(&mut app);
+    assert_eq!(app.focused_field().unwrap().text(), expected);
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    assert!(app.page_field_key(&enter, false));
+    assert_eq!(app.focused_field().unwrap().text(), expected);
+    let sent = app.code_take_queued("acme.a");
+    let submit = Json::parse(sent.last().unwrap()).unwrap();
+    assert_eq!(submit.get("method"), Some(&text("winc/submit")));
+    let params = submit.get("params").unwrap();
+    assert_eq!(params.get("id"), Some(&text("cell-1")));
+    assert_eq!(params.get("value"), Some(&text(expected)));
+    delete_for_test(&dir).unwrap();
+}
+
 /// 连续键入的改动合并成一条带最后文字的 `winc/input`，回车先发出它，再发出一条
 /// `winc/submit`，之后不再有重复的消息。
 #[test]

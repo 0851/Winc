@@ -248,9 +248,11 @@ impl Flow<'_> {
                 NodeKind::Control(caption, widget) => {
                     Some(self.control_size(caption, widget, width).0)
                 }
-                NodeKind::Input { caption, .. } => {
-                    Some((200.0 + self.label_width(caption, width)).min(width))
-                }
+                NodeKind::Input {
+                    caption,
+                    language: None,
+                    ..
+                } => Some((200.0 + self.label_width(caption, width)).min(width)),
                 NodeKind::Media(media) => Some(self.media_box(media, None, width).0),
                 NodeKind::Anim(anim) => Some(self.animation_box(anim, width).0),
                 NodeKind::Link { text, .. } => Some(

@@ -42,7 +42,7 @@ pub(super) fn draw_search(app: &mut App, frame: &mut Frame<'_>) {
         let find_w = find_text_area(app, frame, parts.field, &count.0).w;
         let mut wrap = |field: &mut TextField, width: f32, focus: Focus| {
             (width > 0.0 && field.text().contains('\n'))
-                .then(|| wrap_area_field(app, frame, width, field, app.focus == focus))
+                .then(|| wrap_ui_area(app, frame, width, field, app.focus == focus))
         };
         (
             wrap(&mut find, find_w, Focus::Search),
@@ -156,7 +156,7 @@ fn draw_find_field(
         (area.h - 2.0 * pad).max(AREA_LINE),
     );
     frame.within(area, |frame| {
-        draw_area_field(app, frame, lines, field, wrap, placeholder, focused)
+        draw_ui_area(app, frame, lines, field, wrap, placeholder, focused)
     })
 }
 

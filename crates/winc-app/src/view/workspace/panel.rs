@@ -163,8 +163,8 @@ pub(super) fn draw_panel(app: &mut App, frame: &mut Frame<'_>) -> Option<Rect> {
         let mut query = std::mem::take(&mut app.panels.global.query);
         let mut replace = std::mem::take(&mut app.panels.global.replace);
         let wraps = (
-            wrap_area_field(app, frame, width, &mut query, query_focused),
-            wrap_area_field(app, frame, width, &mut replace, replace_focused),
+            wrap_ui_area(app, frame, width, &mut query, query_focused),
+            wrap_ui_area(app, frame, width, &mut replace, replace_focused),
         );
         app.panels.global.query = query;
         app.panels.global.replace = replace;
@@ -295,7 +295,7 @@ fn draw_panel_inputs(
     };
     let area = lines(parts.query_text_area(), query_h);
     let mut caret = frame.within(parts.query, |frame| {
-        draw_area_field(
+        draw_ui_area(
             app,
             frame,
             area,
@@ -346,7 +346,7 @@ fn draw_panel_inputs(
                     replace_h,
                 );
                 let c = frame.within(parts.replace, |frame| {
-                    draw_area_field(
+                    draw_ui_area(
                         app,
                         frame,
                         area,

@@ -351,8 +351,10 @@ impl App {
             ScrollTarget::Picture => self.scroll_picture_by(sx, sy),
             ScrollTarget::Table => self.scroll_table(sx, sy, origin),
             ScrollTarget::Page(id) => {
-                // 横向滚动落在比正文列宽的表格上时滚动该表格，其余按竖直方向滚动页面。
-                if sx == 0.0 || !self.scroll_page_table(id, (x, y), sx) {
+                // 表格优先接收横向滚动，代码框优先接收纵向滚动。
+                if (sx == 0.0 || !self.scroll_page_table(id, (x, y), sx))
+                    && !self.scroll_code_cell(id, (x, y), dy)
+                {
                     self.scroll_page_by(id, dy);
                 }
             }

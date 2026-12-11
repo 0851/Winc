@@ -187,6 +187,8 @@ pub(crate) enum NodeKind {
         caption: Caption,
         /// 文字类型。
         kind: InputKind,
+        /// 代码框的语言标识，未指定语言时为空串，普通输入框为 `None`。
+        language: Option<Arc<str>>,
         /// 插件给出的输入框标识。
         id: String,
         /// 插件给出的取值。
@@ -317,12 +319,16 @@ impl NodeKind {
                 count(text) + tooltip.as_ref().map_or(0, count)
             }
             NodeKind::List { items, .. } => items.iter().map(count).sum(),
-            // 输入框取值另有上限，只计入说明和提示。
+            // 代码框的初始文字计入页面总量，普通输入框只计入说明和提示。
             NodeKind::Input {
                 placeholder,
                 caption,
+                language,
+                value,
                 ..
-            } => count(placeholder) + caption.chars(),
+            } => {
+                count(placeholder) + caption.chars() + language.as_ref().map_or(0, |_| count(value))
+            }
             NodeKind::Control(caption, widget) => {
                 caption.chars()
                     + match widget {
