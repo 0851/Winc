@@ -1,0 +1,114 @@
+//! 代码插件中文件的位置与在工作线程上应答的请求。
+
+use std::time::{Duration, Instant};
+
+use super::*;
+use crate::app::plugins::PluginTarget;
+use crate::app::plugins::code::CodeSource;
+
+fn text(value: &str) -> Json {
+    Json::String(value.into())
+}
+
+/// 返回插件发给 Winc 的请求 `method` 的正文。
+fn request(id: Json, method: &str, params: Json) -> String {
+    let message = Json::object([
+        ("jsonrpc", text("2.0")),
+        ("id", id),
+        ("method", text(method)),
+        ("params", params),
+    ]);
+    message.compact()
+}
+
+/// 打开插件可用的窗口，登记插件 `acme.a` 已启动。
+fn app_with_plugin(dir: &Path) -> App {
+    let mut app = app_with(dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.code_fake_start("acme.a", "python3 main.py");
+    app
+}
+
+/// 远端主机上的文档 `path` 为 `null`，`remote` 带连接目标和主机上的路径。多个文件的动作上下文
+/// 中 `paths` 与 `remote` 两个列表逐项对应，只认 `paths` 的插件不会把远端的文件当作本机文件。
+#[test]
+fn a_remote_file_has_no_local_path_and_names_its_host() {
+    let dir = sample_folder("settings-plugin-code-remote-place");
+    let mut app = app_with_plugin(&dir);
+    let target = winc_backend::Target::new("devbox").unwrap();
+    let remote = winc_backend::virtual_path(&target, b"/srv/app/main.rs");
+    app.open_path(&dir.join("short.rs"));
+    app.editor.active_mut().unwrap().path = Some(remote.clone());
+    let params = Json::object([("text", Json::Bool(false))]);
+    app.code_message("acme.a", &request(text("e"), "winc/getEditor", params));
+    let sent = app.code_fake_sent("acme.a");
+    let reply = Json::parse(sent.last().unwrap()).unwrap();
+    let result = reply.get("result").unwrap();
+    let place = Json::object([("host", text("devbox")), ("path", text("/srv/app/main.rs"))]);
+    assert_eq!(result.get("path"), Some(&Json::Null));
+    assert_eq!(result.get("remote"), Some(&place));
+
+    let local = dir.join("short.rs");
+    let files = [remote, local.clone()];
+    let context = app.code_context(CodeSource::Menu, PluginTarget::Multiple(&files));
+    let paths = Json::Array(vec![Json::Null, text(&local.to_string_lossy())]);
+    assert_eq!(context.get("paths"), Some(&paths));
+    assert_eq!(
+        context.get("remote"),
+        Some(&Json::Array(vec![place, Json::Null]))
+    );
+    delete_for_test(&dir).unwrap();
+}
+
+/// 取走插件 `acme.a` 收到的消息，直到有一条的标识为 `id` 或过了 `wait`。
+fn reply_to(app: &mut App, id: &str, wait: Duration) -> Option<Json> {
+    let until = Instant::now() + wait;
+    while Instant::now() < until {
+        app.code_wake("acme.a");
+        let sent = app.code_fake_sent("acme.a");
+        let found = (sent.iter())
+            .filter_map(|body| Json::parse(body))
+            .find(|message| message.get("id") == Some(&text(id)));
+        if found.is_some() {
+            return found;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    None
+}
+
+/// `winc/run` 在工作区运行程序，应答带着请求的标识、退出码和两路输出。进程停止之后才完成的
+/// 请求不再应答，重新启动的进程不会收到上一次运行的结果。
+#[cfg(unix)]
+#[test]
+fn run_replies_to_its_request_and_not_after_a_restart() {
+    let dir = sample_folder("settings-plugin-code-run");
+    let mut app = app_with_plugin(&dir);
+    let path = std::ffi::OsString::from("/usr/bin:/bin");
+    app.format.formatter = winc_editor::format::Formatter::with_vars(vec![("PATH".into(), path)]);
+    let run = |script: &str| {
+        let argv = ["/bin/sh", "-c", script].map(text);
+        Json::object([("argv", Json::Array(argv.to_vec()))])
+    };
+    let script = "printf \"$(basename \"$PWD\")\"; printf err >&2; exit 3";
+    app.code_message("acme.a", &request(text("r1"), "winc/run", run(script)));
+    let reply = reply_to(&mut app, "r1", Duration::from_secs(10)).expect("a reply to r1");
+    let result = reply.get("result").unwrap();
+    let folder = dir.file_name().unwrap().to_string_lossy();
+    assert_eq!(result.get("code"), Some(&Json::Number(3.0)));
+    assert_eq!(result.get("stdout"), Some(&text(&folder)));
+    assert_eq!(result.get("stderr"), Some(&text("err")));
+    assert_eq!(result.get("stdoutTruncated"), Some(&Json::Bool(false)));
+
+    let late = run("sleep 0.3; printf late");
+    app.code_message("acme.a", &request(text("r2"), "winc/run", late));
+    app.code_fake_stop("acme.a");
+    app.code_fake_start("acme.a", "python3 main.py");
+    assert_eq!(reply_to(&mut app, "r2", Duration::from_secs(1)), None);
+    delete_for_test(&dir).unwrap();
+}

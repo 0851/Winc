@@ -1162,6 +1162,7 @@ impl App {
     /// 没有定时的重试：连接中断时、之后窗口每次重新获得焦点时各试一次（见
     /// [`App::check_remote`]），电脑从睡眠中醒来、网络恢复后回到窗口即可接上。
     pub(in crate::app) fn remote_closed(&mut self, target: &Target) {
+        self.code_watch_host();
         let root = self.editor.root().map(Path::to_path_buf);
         let Some(root) = root.filter(|root| {
             winc_backend::locate(root).is_some_and(|location| location.target == *target)
@@ -1183,6 +1184,7 @@ impl App {
     /// 窗口重新获得焦点时调用：打开的目录所在主机的连接已不可用时重新连接（见
     /// [`App::remote_closed`]）。连接是进程内各窗口共用的，中断的通知只送到发起连接的窗口。
     pub(in crate::app) fn check_remote(&mut self) {
+        self.code_watch_host();
         let target = (self.editor.root())
             .and_then(winc_backend::locate)
             .map(|location| location.target);

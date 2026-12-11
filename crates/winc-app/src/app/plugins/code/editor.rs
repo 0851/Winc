@@ -9,6 +9,7 @@ use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 use winc_editor::{Document, DocumentId};
 
 use super::messages::{self, EditRequest, Position, Reason, Request};
+use super::place::file_fields;
 use super::*;
 
 /// 文档超过 [`PLUGIN_TEXT_LIMIT`] 时返回的错误码。
@@ -64,19 +65,16 @@ pub(super) fn text_document(doc: &Document) -> bool {
     doc.edits_text() && doc.title.is_none() && doc.holds_file_text()
 }
 
-/// 插件收到的文档 `doc` 的说明：标识、版本、名称、本机路径（其他位置的文件为 `null`）、语言、
-/// 是否只读、是否有未保存的修改。
+/// 插件收到的文档 `doc` 的说明：标识、版本、名称、本机路径与远端位置（见 [`file_fields`]）、
+/// 语言、是否只读、是否有未保存的修改。
 pub(super) fn describe(doc: &Document) -> BTreeMap<String, Json> {
-    let path = (doc.path.as_deref())
-        .filter(|path| !winc_backend::is_remote(path))
-        .map_or(Json::Null, |path| {
-            Json::String(path.to_string_lossy().into_owned())
-        });
+    let (path, remote) = file_fields(doc.path.as_deref());
     let fields = [
         ("document", Json::Number(doc.id.0 as f64)),
         ("revision", Json::Number(doc.revision as f64)),
         ("name", Json::String(doc.name().into_owned())),
         ("path", path),
+        ("remote", remote),
         (
             "language",
             Json::String(doc.highlighter.language().id.to_owned()),
@@ -112,7 +110,8 @@ fn offset(text: &impl Lines, at: Position) -> Option<usize> {
 
 impl App {
     /// 应答插件 `plugin` 的请求 `id`（方法 `method`）：执行 `request`，失败时把原因写入
-    /// 输出记录，参数有误的请求同时计入无效消息。
+    /// 输出记录，参数有误的请求同时计入无效消息。在工作线程上执行的请求交给
+    /// [`App::code_host`]，稍后应答。
     pub(super) fn code_request(
         &mut self,
         plugin: &str,
@@ -120,16 +119,18 @@ impl App {
         method: &'static str,
         request: Result<Request, Reason>,
     ) {
-        let result = request
-            .map_err(Failure::Params)
-            .and_then(|request| match request {
-                Request::GetEditor { text } => {
-                    let (state, read) = self.code_editor_state(text)?;
+        let result = match request {
+            Err(reason) => Err(Failure::Params(reason)),
+            Ok(Request::GetEditor { text }) => match self.code_editor_state(text) {
+                Ok((state, read)) => {
                     self.code_read(plugin, read);
                     Ok(state)
                 }
-                Request::ApplyEdit(edit) => self.code_apply_edit(plugin, &edit),
-            });
+                Err(failure) => Err(failure),
+            },
+            Ok(Request::ApplyEdit(edit)) => self.code_apply_edit(plugin, &edit),
+            Ok(Request::Host(request)) => return self.code_host(plugin, id, method, request),
+        };
         let body = match result {
             Ok(result) => messages::response(id, result),
             Err(failure) => {

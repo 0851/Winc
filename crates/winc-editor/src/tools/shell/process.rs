@@ -699,7 +699,9 @@ fn kill_group(pid: u32) {
     }
 }
 
+mod head;
 mod stream;
+pub use head::{Head, HeadOutput, capture_head};
 pub(crate) use stream::{Stream, StreamError};
 
 #[cfg(all(test, unix))]

@@ -2,6 +2,7 @@
 
 mod authoring;
 mod code;
+mod code_host;
 mod commands;
 mod community;
 mod confirm;

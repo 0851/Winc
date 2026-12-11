@@ -3,6 +3,8 @@
 use winc_config::Json;
 use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 
+use super::host::{self, HostRequest};
+use super::place::{FileRef, read_file_ref};
 use crate::app::lsp::{LineToken, token_kind};
 use crate::app::plugins::pages::{LinkTarget, MAX_FIELD_TEXT, PageNode, URL_KEY};
 use winc_i18n::t;
@@ -81,6 +83,9 @@ type RequestHandler = fn(&Json) -> Result<Request, Reason>;
 const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/getEditor", get_editor),
     ("winc/applyEdit", apply_edit),
+    ("winc/run", host::run),
+    ("winc/readFile", host::read_file),
+    ("winc/writeFile", host::write_file),
 ];
 
 /// 返回 `winc/initialize` 中的 `capabilities`：接受的节点类型、通知和请求。
@@ -202,10 +207,10 @@ pub(super) enum Inbound {
         /// 地址。
         url: String,
     },
-    /// 在编辑器中打开的本机文件。
+    /// 在编辑器中打开的文件。
     OpenFile {
-        /// 插件给出的路径，相对路径尚未解析。
-        path: String,
+        /// 插件给出的位置，本机的相对路径尚未解析。
+        file: FileRef,
         /// 从 1 起的行号。
         line: Option<usize>,
         /// 从 1 起的列号。
@@ -650,9 +655,7 @@ fn open_file(params: &Json) -> Result<Inbound, Reason> {
         method: "winc/openFile",
         field,
     };
-    let path = (params.get("path").and_then(Json::as_str))
-        .filter(|path| !path.is_empty())
-        .ok_or_else(|| bad("path"))?;
+    let file = read_file_ref(params, "winc/openFile", None)?;
     let position = |field| match params.get(field) {
         None | Some(Json::Null) => Ok(None),
         Some(Json::Number(n)) if n.fract() == 0.0 && (1.0..=f64::from(u32::MAX)).contains(n) => {
@@ -661,7 +664,7 @@ fn open_file(params: &Json) -> Result<Inbound, Reason> {
         Some(_) => Err(bad(field)),
     };
     Ok(Inbound::OpenFile {
-        path: path.to_owned(),
+        file,
         line: position("line")?,
         column: position("column")?,
     })
@@ -677,6 +680,8 @@ pub(super) enum Request {
     },
     /// `winc/applyEdit`：修改文本文档。
     ApplyEdit(EditRequest),
+    /// 在工作线程上执行的请求。
+    Host(HostRequest),
 }
 
 /// `winc/applyEdit` 的参数。

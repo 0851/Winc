@@ -1,6 +1,7 @@
 //! 页面和主进程动作作为按钮、菜单项、快捷键和命令面板条目的目标。
 
 use super::super::running::installed_id;
+use super::place::file_fields;
 use super::process::params;
 use super::*;
 use crate::app::plugins::logs::stamped;
@@ -39,9 +40,9 @@ impl CodeSource {
     }
 }
 
-/// `path` 是否为本机的绝对路径。
-fn local(path: &Path) -> bool {
-    path.is_absolute() && !winc_backend::is_remote(path)
+/// `path` 是否为本机的绝对路径或远端的路径。
+fn locatable(path: &Path) -> bool {
+    path.is_absolute() || winc_backend::is_remote(path)
 }
 
 impl App {
@@ -81,11 +82,11 @@ impl App {
         true
     }
 
-    /// 返回 `winc/action` 的 `context`：来源、对象的种类，以及对象在本机的路径。
+    /// 返回 `winc/action` 的 `context`：来源、对象的种类，以及对象的 `path` 与 `remote`（见
+    /// [`file_fields`]）。多个文件时为两个等长的列表 `paths` 与 `remote`。
     ///
-    /// 远端的路径和没有文件的对象不带路径。
+    /// 没有文件的对象不带这两项，既不是本机绝对路径也不在远端的路径被略去。
     pub(in crate::app) fn code_context(&self, source: CodeSource, at: PluginTarget<'_>) -> Json {
-        let text = |path: &Path| Json::String(path.to_string_lossy().into_owned());
         let (kind, path): (&str, Option<&Path>) = match at {
             PluginTarget::Active => {
                 let doc = (self.editor.active()).filter(|d| !d.is_new_file() && !d.is_pending());
@@ -104,10 +105,16 @@ impl App {
             ("target", Json::String(kind.to_owned())),
         ];
         if let PluginTarget::Multiple(paths) = at {
-            let paths = paths.iter().filter(|path| local(path));
-            fields.push(("paths", Json::Array(paths.map(|path| text(path)).collect())));
-        } else if let Some(path) = path.filter(|path| local(path)) {
-            fields.push(("path", text(path)));
+            let (paths, remote): (Vec<Json>, Vec<Json>) = (paths.iter())
+                .filter(|path| locatable(path))
+                .map(|path| file_fields(Some(path)))
+                .unzip();
+            fields.push(("paths", Json::Array(paths)));
+            fields.push(("remote", Json::Array(remote)));
+        } else if let Some(path) = path.filter(|path| locatable(path)) {
+            let (path, remote) = file_fields(Some(path));
+            fields.push(("path", path));
+            fields.push(("remote", remote));
         }
         Json::object(fields)
     }

@@ -5,6 +5,7 @@ use std::path::Path;
 use winc_lsp::{Ended, Incoming, Launch};
 
 use super::messages::{self, Inbound, Parsed, Reason, Request};
+use super::place::{self, FileRef};
 use super::*;
 use crate::app::plugins::logs::stamped;
 
@@ -39,7 +40,10 @@ fn expand(word: &str, folder: &Path) -> String {
 }
 
 /// 返回程序 `program` 的路径：写成路径的原样使用，其余在用户 shell 的 `PATH` 中查找。
-fn program_path(shell: &winc_editor::shell::Shell, program: &str) -> Result<PathBuf, String> {
+pub(super) fn program_path(
+    shell: &winc_editor::shell::Shell,
+    program: &str,
+) -> Result<PathBuf, String> {
     let names_path = program.contains('/') || (cfg!(windows) && program.contains(['\\', ':']));
     if names_path {
         return Ok(PathBuf::from(program));
@@ -112,6 +116,11 @@ impl App {
         if exiting {
             self.code_log(plugin, &stamped(t!("plugin-log-stopped")));
         }
+        // 先登记进程再记下当前的工作区，新进程从 `winc/initialize` 得知工作区，不再收到变化。
+        if let Some(plugins) = self.plugins.as_mut() {
+            (plugins.code.running.entry(plugin.to_owned())).or_insert_with(|| Process::new(now));
+        }
+        self.code_watch_host();
         let plugins: &mut Plugins = self.plugins.as_mut().ok_or_else(unavailable)?;
         let process =
             (plugins.code.running.entry(plugin.to_owned())).or_insert_with(|| Process::new(now));
@@ -233,6 +242,12 @@ impl App {
             .and_then(|all| all.code.get(&plugin))
             .map(|code| code.settings.clone());
         let name = self.plugin_display_name(&plugin);
+        let root = self.editor.root();
+        let workspace = place::place(root);
+        // 工作区所在主机的连接不正常时，紧接着 `winc/initialize` 告知进程。
+        let link = (root.and_then(winc_backend::locate))
+            .map(|at| (workspace::Link::of(&at.target), at.target))
+            .filter(|(link, _)| *link != workspace::Link::Connected);
         let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(&plugin))
         else {
             return;
@@ -253,8 +268,12 @@ impl App {
                         Json::String(crate::current_locale().tag().to_owned()),
                     ),
                     ("settings", settings.clone()),
+                    ("workspace", workspace),
                 ]);
                 peer.send(messages::notification("winc/initialize", hello));
+                if let Some((link, target)) = &link {
+                    peer.send(workspace::connection_changed(target, *link));
+                }
                 process.queue.drain(..).for_each(|body| peer.send(body));
                 process.peer = Some(peer);
                 process.phase = Phase::Running;
@@ -282,9 +301,11 @@ impl App {
         self.code_failed(&plugin, &message);
     }
 
-    /// 取出并处理插件 `plugin` 已发来的消息，一次至多 [`BATCH`] 条，还有剩余时再唤醒一次。
-    /// 有消息在等待读取全文时不取新消息，等待结束后由 [`App::code_tick`] 接着处理。
+    /// 应答插件 `plugin` 在工作线程上执行完的请求，再取出并处理它已发来的消息，一次至多
+    /// [`BATCH`] 条，还有剩余时再唤醒一次。有消息在等待读取全文时不取新消息，等待结束后由
+    /// [`App::code_tick`] 接着处理。
     pub(in crate::app) fn code_wake(&mut self, plugin: &str) {
+        self.code_take_replies(plugin);
         let mut items = Vec::new();
         let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
         let Some(peer) = process
@@ -372,8 +393,8 @@ impl App {
                 dropped,
             } => self.code_set_colors(plugin, (document, revision), lines, tokens, dropped),
             Inbound::OpenUrl { url } => self.code_open_url(plugin, &url),
-            Inbound::OpenFile { path, line, column } => {
-                self.code_open_file(plugin, &path, line, column);
+            Inbound::OpenFile { file, line, column } => {
+                self.code_open_file(plugin, &file, line, column);
             }
             Inbound::Request { id, method } => {
                 let text = t!("plugin-log-code-request", method = method);
@@ -474,38 +495,52 @@ impl App {
         }
     }
 
-    /// 在编辑器中打开插件 `plugin` 请求的文件 `path`，`line` 和 `column` 从 1 起。
+    /// 在编辑器中打开插件 `plugin` 请求的文件 `file`，读好之后跳到 `line` 和 `column`（从 1 起）。
     ///
-    /// 相对路径相对于工作区根目录，远端工作区和远端路径不处理。
+    /// 本机的相对路径相对于本机的工作区根目录。远端的位置须在本窗口工作区所在、连接可用的主机上。
     fn code_open_file(
         &mut self,
         plugin: &str,
-        path: &str,
+        file: &FileRef,
         line: Option<usize>,
         column: Option<usize>,
     ) {
-        let file = match self.editor.root() {
-            Some(root) if winc_backend::is_remote(root) => None,
-            Some(root) => Some(root.join(path)),
-            None => Some(PathBuf::from(path)),
+        let reached = match file {
+            FileRef::Local(path) => {
+                let joined = match self.editor.root() {
+                    Some(root) if !winc_backend::is_remote(root) => root.join(path),
+                    _ => PathBuf::from(path),
+                };
+                Some(joined)
+                    .filter(|local| local.is_absolute() && !winc_backend::is_remote(local))
+                    .ok_or_else(|| place::Unreachable::NotLocal(path.clone()))
+            }
+            FileRef::Remote { .. } => self.code_reach(file),
         };
-        let Some(file) = file.filter(|file| file.is_absolute() && !winc_backend::is_remote(file))
-        else {
-            let text = t!("plugin-log-code-open-unsupported", target = path);
-            self.code_log(plugin, &text);
-            return;
+        let path = match reached {
+            Ok(path) => path,
+            Err(error) => {
+                let text = t!("plugin-log-code-open-unreachable", reason = error.text());
+                self.code_log(plugin, &text);
+                return;
+            }
         };
         if !self.code_allowed(plugin, "winc/openFile") {
             return;
         }
-        if !self.may_be_file(&file) {
-            let text = t!("plugin-log-code-not-file", target = path);
+        if !self.may_be_file(&path) {
+            let shown =
+                winc_backend::display(&path).unwrap_or_else(|| path.to_string_lossy().into_owned());
+            let text = t!("plugin-log-code-not-file", target = shown);
             self.code_log(plugin, &text);
             return;
         }
-        self.open_path(&file);
-        if let Some(line) = line {
-            self.jump_to(line - 1, column.unwrap_or(1) - 1, 0);
+        match line {
+            Some(line) => {
+                let column = column.unwrap_or(1);
+                self.open_path_then(&path, move |app| app.jump_to(line - 1, column - 1, 0));
+            }
+            None => self.open_path(&path),
         }
         self.request_redraw();
     }
@@ -657,6 +692,7 @@ impl App {
     pub(in crate::app) fn code_tick(&mut self, now: Instant) -> Option<Instant> {
         self.flush_page_inputs();
         self.code_documents_tick(now);
+        self.code_watch_host();
         let plugins: &mut Plugins = self.plugins.as_mut()?;
         if plugins.code.running.is_empty() {
             return None;

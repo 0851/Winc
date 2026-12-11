@@ -6,10 +6,13 @@
 mod colors;
 mod documents;
 mod editor;
+mod host;
 mod messages;
+mod place;
 mod process;
 mod spec;
 mod targets;
+mod workspace;
 
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -111,6 +114,12 @@ struct Process {
     link: u64,
     /// 打开跟踪的文档时是否自动启动进程。意外退出后为假，用户再次使用插件时恢复。
     auto: bool,
+    /// 在工作线程上执行的请求，进程停止时一并结束。
+    jobs: Vec<host::Job>,
+    /// 已用过的请求序号。
+    tokens: u64,
+    /// 工作线程执行完的请求，由 [`App::code_wake`] 取走后应答。
+    replies: host::Replies,
     /// 测试用：没有连接时发给进程的消息。
     #[cfg(test)]
     sent: Vec<String>,
@@ -146,13 +155,17 @@ impl Process {
             followed: HashMap::new(),
             link: 0,
             auto: true,
+            jobs: Vec::new(),
+            tokens: 0,
+            replies: host::Replies::default(),
             #[cfg(test)]
             sent: Vec::new(),
         }
     }
 
-    /// 终止进程并丢弃排队的消息。
+    /// 终止进程，丢弃排队的消息，结束它在工作线程上运行的程序。
     fn stop(&mut self) {
+        self.jobs.drain(..).for_each(|job| job.cancel());
         self.peer = None;
         self.queue.clear();
         self.interaction = None;
@@ -220,6 +233,10 @@ pub(crate) struct CodeProcesses {
     generation: u64,
     /// 插件为跟踪的文档给出的颜色，每个文档按插件分开保存。
     colors: HashMap<DocumentId, Vec<colors::Colors>>,
+    /// 最近告知进程的工作区目录。
+    workspace: Option<PathBuf>,
+    /// 最近告知进程的工作区所在远端主机及其连接状况。
+    connection: Option<(winc_backend::Target, workspace::Link)>,
 }
 
 impl App {
@@ -258,11 +275,7 @@ impl App {
     /// 测试用：登记插件 `plugin` 已启动 `command`，并写入输出记录的开始一行。
     pub(in crate::app) fn code_fake_start(&mut self, plugin: &str, command: &str) {
         let run = self.plugin_command_runs.running.next_run();
-        let process = (self.plugins.as_mut()).map(|plugins| {
-            (plugins.code.running.entry(plugin.to_owned()))
-                .or_insert_with(|| Process::new(Instant::now()))
-        });
-        if let Some(process) = process {
+        if let Some(process) = self.code_fake_entry(plugin) {
             process.run = run;
             process.command = command.to_owned();
             process.phase = Phase::Running;
@@ -279,6 +292,14 @@ impl App {
             .unwrap_or_default()
     }
 
+    /// 测试用：停止插件 `plugin` 的进程，与进程意外退出时相同。
+    pub(in crate::app) fn code_fake_stop(&mut self, plugin: &str) {
+        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
+        if let Some(process) = process {
+            process.stop();
+        }
+    }
+
     /// 测试用：把插件 `plugin` 下一次可以读取全文的时刻设为 `at`。
     pub(in crate::app) fn code_fake_read_ready(&mut self, plugin: &str, at: Instant) {
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
@@ -289,13 +310,19 @@ impl App {
 
     /// 测试用：把插件 `plugin` 的进程置为启动中，此后发给它的消息排入队列。
     pub(in crate::app) fn code_fake_starting(&mut self, plugin: &str) {
-        let process = (self.plugins.as_mut()).map(|plugins| {
-            (plugins.code.running.entry(plugin.to_owned()))
-                .or_insert_with(|| Process::new(Instant::now()))
-        });
-        if let Some(process) = process {
+        if let Some(process) = self.code_fake_entry(plugin) {
             process.phase = Phase::Starting;
         }
+    }
+
+    /// 测试用：登记插件 `plugin` 的进程并记下当前的工作区，与 [`App::code_activate`] 相同。
+    fn code_fake_entry(&mut self, plugin: &str) -> Option<&mut Process> {
+        if let Some(plugins) = self.plugins.as_mut() {
+            (plugins.code.running.entry(plugin.to_owned()))
+                .or_insert_with(|| Process::new(Instant::now()));
+        }
+        self.code_watch_host();
+        (self.plugins.as_mut()).and_then(|plugins| plugins.code.running.get_mut(plugin))
     }
 
     /// 测试用：登记插件 `plugin` 可用，它的主进程跟踪语言为 `documents` 的文本文档。

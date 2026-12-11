@@ -1,0 +1,475 @@
+//! 在工作线程上应答的请求：`winc/run` 运行程序，`winc/readFile` 与 `winc/writeFile` 读写文件。
+//!
+//! 请求在工作区所在的主机上执行，本机的文件和程序照常处理，远端的经连接处理。结果放进进程的
+//! 应答箱并唤醒窗口，[`App::code_wake`] 取走后按请求的标识应答，界面线程不等待。
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use winc_editor::shell::{Cancel, HeadOutput, PLUGIN_TEXT_LIMIT, Shell};
+
+use super::messages::{self, Reason, Request};
+use super::place::{FileRef, read_file_ref};
+use super::*;
+
+/// 每路输出保留的字节数（4 MiB）。
+const MAX_OUTPUT: usize = 4 << 20;
+/// `winc/run` 的标准输入的字节数上限（512 KiB）。远端的命令连同参数和环境变量要放进一帧。
+const MAX_STDIN: usize = 512 << 10;
+/// `winc/run` 的参数个数上限。
+const MAX_ARGS: usize = 1024;
+/// `winc/run` 默认的时限（60 秒）。
+const DEFAULT_TIMEOUT: f64 = 60.0;
+/// `winc/run` 的时限上限（600 秒）。
+const MAX_TIMEOUT: f64 = 600.0;
+/// 一个插件同时进行的 `winc/run` 数，以及同时进行的文件请求数的上限。
+const MAX_JOBS: usize = 8;
+/// 文件超过 [`PLUGIN_TEXT_LIMIT`] 时返回的错误码，与文档过大相同。
+const TOO_LARGE: i32 = -32001;
+/// 同时进行的请求过多时返回的错误码。
+const BUSY: i32 = -32005;
+/// 位置不在本机，也不在本窗口工作区所在、连接可用的主机上时返回的错误码。
+const UNREACHABLE: i32 = -32006;
+/// 程序无法启动、文件无法读写或连接中断时返回的错误码。
+const FAILED: i32 = -32007;
+
+/// `winc/run` 的参数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct RunRequest {
+    /// 程序和参数。
+    argv: Vec<String>,
+    /// 工作目录，没有时为工作区。
+    cwd: Option<FileRef>,
+    /// 写入标准输入的文字。
+    stdin: String,
+    /// 时限。
+    timeout: Duration,
+}
+
+/// 在工作线程上执行的请求。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum HostRequest {
+    /// `winc/run`。
+    Run(RunRequest),
+    /// `winc/readFile`。
+    Read(FileRef),
+    /// `winc/writeFile`：位置与要写入的内容。
+    Write(FileRef, Vec<u8>),
+}
+
+/// 请求失败时的错误码和说明。
+type Failure = (i32, String);
+
+/// 工作线程上执行完的一个请求。
+#[derive(Debug)]
+pub(super) struct Reply {
+    /// 请求在进程中的序号。
+    token: u64,
+    /// 发起请求时进程的启动序号，进程重新启动后的结果被丢弃。
+    generation: u64,
+    /// 请求的标识。
+    id: Json,
+    /// 方法名。
+    method: &'static str,
+    /// 结果或失败的原因。
+    result: Result<Json, Failure>,
+}
+
+/// 工作线程放入、界面线程取走的执行结果。
+pub(super) type Replies = Arc<Mutex<Vec<Reply>>>;
+
+/// 正在执行的请求。
+#[derive(Debug)]
+pub(super) struct Job {
+    /// 请求在进程中的序号。
+    token: u64,
+    /// 是否为 `winc/run`。
+    run: bool,
+    /// 进程停止时用来结束程序。
+    cancel: Cancel,
+}
+
+impl Job {
+    /// 结束请求运行的程序。
+    pub(super) fn cancel(&self) {
+        self.cancel.cancel();
+    }
+}
+
+/// 读取 `winc/run` 的参数。
+pub(super) fn run(params: &Json) -> Result<Request, Reason> {
+    let method = "winc/run";
+    let bad = |field| Reason::BadParams { method, field };
+    let argv = (params.get("argv").and_then(Json::as_array))
+        .filter(|argv| (1..=MAX_ARGS).contains(&argv.len()))
+        .ok_or_else(|| bad("argv"))?;
+    let argv = (argv.iter())
+        .map(|arg| arg.as_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>()
+        .filter(|argv| !argv[0].is_empty())
+        .ok_or_else(|| bad("argv"))?;
+    let cwd = match params.get("cwd") {
+        None | Some(Json::Null) => None,
+        Some(cwd) => Some(read_file_ref(cwd, method, Some("cwd"))?),
+    };
+    let stdin = match params.get("stdin") {
+        None | Some(Json::Null) => String::new(),
+        Some(Json::String(stdin)) if stdin.len() <= MAX_STDIN => stdin.clone(),
+        Some(_) => return Err(bad("stdin")),
+    };
+    let timeout = match params.get("timeout") {
+        None | Some(Json::Null) => DEFAULT_TIMEOUT,
+        Some(Json::Number(n)) if *n > 0.0 && *n <= MAX_TIMEOUT => *n,
+        Some(_) => return Err(bad("timeout")),
+    };
+    let timeout = Duration::from_secs_f64(timeout);
+    Ok(Request::Host(HostRequest::Run(RunRequest {
+        argv,
+        cwd,
+        stdin,
+        timeout,
+    })))
+}
+
+/// 读取 `winc/readFile` 的参数。
+pub(super) fn read_file(params: &Json) -> Result<Request, Reason> {
+    let file = read_file_ref(params, "winc/readFile", None)?;
+    Ok(Request::Host(HostRequest::Read(file)))
+}
+
+/// 读取 `winc/writeFile` 的参数：位置，以及 `text` 或 `base64` 二者之一。
+pub(super) fn write_file(params: &Json) -> Result<Request, Reason> {
+    let method = "winc/writeFile";
+    let bad = |field| Reason::BadParams { method, field };
+    let file = read_file_ref(params, method, None)?;
+    let data = match (params.get("text"), params.get("base64")) {
+        (Some(Json::String(text)), None) => text.as_bytes().to_vec(),
+        (None, Some(Json::String(text))) => decode_base64(text).ok_or_else(|| bad("base64"))?,
+        _ => return Err(bad("text")),
+    };
+    if data.len() > PLUGIN_TEXT_LIMIT {
+        return Err(bad("text"));
+    }
+    Ok(Request::Host(HostRequest::Write(file, data)))
+}
+
+/// 返回 `bytes` 的标准 base64 编码，补齐 `=`。
+fn encode_base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let group = (chunk.iter().enumerate())
+            .fold(0u32, |acc, (i, &b)| acc | u32::from(b) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(match i <= chunk.len() {
+                true => char::from(ALPHABET[(group >> (18 - 6 * i) & 0x3f) as usize]),
+                false => '=',
+            });
+        }
+    }
+    out
+}
+
+/// 解码标准 base64，允许末尾的 `=` 补齐。出现其他字符、`=` 之后还有内容或长度不对时返回
+/// `None`。
+fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    let body = text.trim_end_matches('=');
+    if !text.len().is_multiple_of(4) || text.len() - body.len() > 2 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(body.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in body.bytes() {
+        let value = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        acc = acc << 6 | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// `winc/run` 运行程序的位置。
+enum Place {
+    /// 本机，值为工作目录，没有时沿用 Winc 的。
+    Local(Option<PathBuf>),
+    /// 远端主机，值为工作目录的虚拟路径。
+    Remote(PathBuf),
+}
+
+/// 读写文件失败时的说明：位置 `path` 与错误 `error`。
+fn io_failure(path: &Path, error: &std::io::Error) -> Failure {
+    let target = winc_backend::display(path).unwrap_or_else(|| path.to_string_lossy().into_owned());
+    let text = t!(
+        "plugin-log-code-io-failed",
+        target = target,
+        error = error.to_string()
+    );
+    (FAILED, text)
+}
+
+/// 读取文件 `path`：UTF-8 的内容为 `{text}`，其余为 `{base64}`。
+fn read(path: &Path) -> Result<Json, Failure> {
+    let metadata = fs::metadata(path).map_err(|error| io_failure(path, &error))?;
+    if metadata.is_dir() {
+        let error = std::io::Error::from(std::io::ErrorKind::IsADirectory);
+        return Err(io_failure(path, &error));
+    }
+    let too_large = || (TOO_LARGE, t!("plugin-log-code-file-too-large").to_owned());
+    if metadata.len > PLUGIN_TEXT_LIMIT as u64 {
+        return Err(too_large());
+    }
+    let bytes = fs::read(path).map_err(|error| io_failure(path, &error))?;
+    if bytes.len() > PLUGIN_TEXT_LIMIT {
+        return Err(too_large());
+    }
+    Ok(match String::from_utf8(bytes) {
+        Ok(text) => Json::object([("text", Json::String(text))]),
+        Err(error) => Json::object([("base64", Json::String(encode_base64(error.as_bytes())))]),
+    })
+}
+
+/// 把 `data` 写入文件 `path`，已有的内容被替换。
+fn write(path: &Path, data: &[u8]) -> Result<Json, Failure> {
+    fs::write(path, data).map_err(|error| io_failure(path, &error))?;
+    Ok(Json::object([("written", Json::Bool(true))]))
+}
+
+/// 返回输出的开头 `head` 的文字，不构成 UTF-8 的字节换成替换字符。
+fn output_text(head: &winc_editor::shell::Head) -> Json {
+    Json::String(String::from_utf8_lossy(&head.bytes).into_owned())
+}
+
+/// 在 `place` 运行 `request`，本机的程序在用户 shell 的环境 `shell` 中查找。要等程序结束，
+/// 在工作线程上调用。
+fn run_program(
+    shell: &Shell,
+    place: &Place,
+    request: RunRequest,
+    cancel: &Cancel,
+) -> Result<Json, Failure> {
+    let RunRequest {
+        argv,
+        stdin,
+        timeout,
+        ..
+    } = request;
+    let program = &argv[0];
+    let failed = |error: String| {
+        let text = t!(
+            "plugin-log-code-run-failed",
+            program = program.as_str(),
+            error = error
+        );
+        (FAILED, text)
+    };
+    let mut command = match place {
+        Place::Local(dir) => {
+            let path = process::program_path(shell, program).map_err(failed)?;
+            let mut command = shell.command(&path);
+            if let Some(dir) = dir {
+                command.current_dir(dir);
+            }
+            command
+        }
+        Place::Remote(dir) => {
+            let mut command = std::process::Command::new(program);
+            command.envs(winc_editor::remote_env::tool_env(dir, true));
+            command.current_dir(dir);
+            command
+        }
+    };
+    command.args(&argv[1..]);
+    let output = winc_editor::shell::capture_head(
+        &mut command,
+        stdin.into_bytes(),
+        timeout,
+        cancel,
+        MAX_OUTPUT,
+    )
+    .map_err(|error| failed(error.to_string()))?;
+    let HeadOutput {
+        code,
+        timed_out,
+        stdout,
+        stderr,
+    } = output;
+    Ok(Json::object([
+        (
+            "code",
+            code.map_or(Json::Null, |code| Json::Number(f64::from(code))),
+        ),
+        ("stdout", output_text(&stdout)),
+        ("stderr", output_text(&stderr)),
+        ("stdoutTruncated", Json::Bool(stdout.truncated)),
+        ("stderrTruncated", Json::Bool(stderr.truncated)),
+        ("timedOut", Json::Bool(timed_out)),
+    ]))
+}
+
+impl App {
+    /// 处理插件 `plugin` 的请求 `id`（方法 `method`）：检查位置之后交给工作线程执行。
+    pub(super) fn code_host(
+        &mut self,
+        plugin: &str,
+        id: Json,
+        method: &'static str,
+        request: HostRequest,
+    ) {
+        let unreachable = |error: place::Unreachable| (UNREACHABLE, error.text());
+        match request {
+            HostRequest::Run(run) => {
+                let place = match self.code_run_place(run.cwd.as_ref()) {
+                    Ok(place) => place,
+                    Err(error) => return self.code_answer(plugin, id, method, Err(error)),
+                };
+                let shell = self.format.formatter.shell().clone();
+                self.code_spawn(plugin, (id, method), true, move |cancel| {
+                    run_program(&shell, &place, run, cancel)
+                });
+            }
+            HostRequest::Read(file) => match self.code_reach(&file) {
+                Ok(path) => self.code_spawn(plugin, (id, method), false, move |_| read(&path)),
+                Err(error) => self.code_answer(plugin, id, method, Err(unreachable(error))),
+            },
+            HostRequest::Write(file, data) => match self.code_reach(&file) {
+                Ok(path) => {
+                    self.code_spawn(plugin, (id, method), false, move |_| write(&path, &data));
+                }
+                Err(error) => self.code_answer(plugin, id, method, Err(unreachable(error))),
+            },
+        }
+    }
+
+    /// `winc/run` 运行程序的位置：给出 `cwd` 时为它所在的机器，否则为工作区所在的机器。没有
+    /// 工作区时在本机的主目录运行。
+    fn code_run_place(&self, cwd: Option<&FileRef>) -> Result<Place, Failure> {
+        let unreachable = |error: place::Unreachable| (UNREACHABLE, error.text());
+        if let Some(cwd) = cwd {
+            let dir = self.code_reach(cwd).map_err(unreachable)?;
+            return Ok(match winc_backend::is_remote(&dir) {
+                true => Place::Remote(dir),
+                false => Place::Local(Some(dir)),
+            });
+        }
+        let Some(root) = self.editor.root() else {
+            return Ok(Place::Local(crate::app::workspace::picker::home_dir()));
+        };
+        let Some(at) = winc_backend::locate(root) else {
+            return Ok(Place::Local(Some(root.to_path_buf())));
+        };
+        match self.code_connected_host() {
+            Some(host) if host == at.target => Ok(Place::Remote(root.to_path_buf())),
+            _ => Err(unreachable(place::Unreachable::Host(
+                at.target.as_str().to_owned(),
+            ))),
+        }
+    }
+
+    /// 在工作线程上执行插件 `plugin` 的请求 `work`，`call` 为请求的标识和方法名，`run` 为是否是
+    /// `winc/run`。同类请求已有 [`MAX_JOBS`] 个在进行时拒绝。
+    fn code_spawn(
+        &mut self,
+        plugin: &str,
+        (id, method): (Json, &'static str),
+        run: bool,
+        work: impl FnOnce(&Cancel) -> Result<Json, Failure> + Send + 'static,
+    ) {
+        let proxy = self.link.proxy.clone();
+        let running = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
+        let busy = running.map(|process| process.jobs.iter().filter(|job| job.run == run).count());
+        if busy.is_some_and(|count| count >= MAX_JOBS) {
+            let text = t!("plugin-log-code-busy", count = MAX_JOBS);
+            return self.code_answer(plugin, id, method, Err((BUSY, text)));
+        }
+        let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
+        else {
+            return;
+        };
+        process.tokens += 1;
+        let token = process.tokens;
+        let cancel = Cancel::default();
+        process.jobs.push(Job {
+            token,
+            run,
+            cancel: cancel.clone(),
+        });
+        let replies = Arc::clone(&process.replies);
+        let generation = process.generation;
+        let name = plugin.to_owned();
+        winc_editor::background::spawn_blocking(move || {
+            let result = work(&cancel);
+            let reply = Reply {
+                token,
+                generation,
+                id,
+                method,
+                result,
+            };
+            (replies.lock().unwrap_or_else(PoisonError::into_inner)).push(reply);
+            if let Some(proxy) = proxy {
+                let _ = proxy.send_event(UserEvent::CodePlugin(name));
+            }
+        });
+    }
+
+    /// 应答插件 `plugin` 的请求 `id`：成功时发出结果，失败时把原因写入输出记录并发出错误。
+    fn code_answer(
+        &mut self,
+        plugin: &str,
+        id: Json,
+        method: &'static str,
+        result: Result<Json, Failure>,
+    ) {
+        let body = match result {
+            Ok(result) => messages::response(id, result),
+            Err((code, text)) => {
+                let line = t!(
+                    "plugin-log-code-request-failed",
+                    method = method,
+                    reason = text.as_str()
+                );
+                self.code_log(plugin, &line);
+                messages::error_response(id, code, &text)
+            }
+        };
+        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
+        if let Some(process) = process {
+            process.send(body, Instant::now());
+        }
+    }
+
+    /// 取走插件 `plugin` 在工作线程上执行完的请求并应答。请求发出之后进程停止或重新启动过的，
+    /// 结果被丢弃。
+    pub(super) fn code_take_replies(&mut self, plugin: &str) {
+        let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
+        else {
+            return;
+        };
+        let done =
+            std::mem::take(&mut *(process.replies.lock()).unwrap_or_else(PoisonError::into_inner));
+        let mut answers = Vec::new();
+        for reply in done {
+            let Some(at) = process.jobs.iter().position(|job| job.token == reply.token) else {
+                continue;
+            };
+            process.jobs.swap_remove(at);
+            if reply.generation == process.generation && process.phase == Phase::Running {
+                answers.push(reply);
+            }
+        }
+        for reply in answers {
+            self.code_answer(plugin, reply.id, reply.method, reply.result);
+        }
+    }
+}
