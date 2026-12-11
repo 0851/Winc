@@ -57,7 +57,7 @@ impl Default for FileCompares {
 /// 返回 `path` 的文本内容用于比较；文件过大、是二进制文件或读取失败时返回提示文字。
 ///
 /// 耗时与文件大小成正比；`path` 是虚拟路径时等待远端的应答，应在后台线程调用。
-fn read_for_compare(path: &Path) -> Result<String, String> {
+pub(in crate::app) fn read_for_compare(path: &Path) -> Result<String, String> {
     let name = display_name(path);
     // 先看大小：过大的文件不读进内存。
     if winc_backend::fs::metadata(path).is_ok_and(|m| m.len > LARGE_FILE) {
@@ -80,14 +80,14 @@ fn read_for_compare(path: &Path) -> Result<String, String> {
 }
 
 /// 已打开的文档：（标识，版本号），以及它的内容。
-type OpenedText = ((DocumentId, u64), Rope);
+pub(in crate::app) type OpenedText = ((DocumentId, u64), Rope);
 
 /// 返回比较 `left` 与 `right` 的差异，两栏的标题为 `titles`；读取失败时返回
 /// 提示文字。
 ///
 /// `opened` 是已打开的文档的标识、版本和内容，比较它们而不读文件；其余一侧读取对应文件，
 /// 调用条件同 [`read_for_compare`]。
-fn compare_view(
+pub(in crate::app) fn compare_view(
     paths: [PathBuf; 2],
     titles: [String; 2],
     opened: [Option<OpenedText>; 2],
@@ -120,7 +120,7 @@ fn compare_view(
 }
 
 /// 返回两侧名字为 `names` 的比较标签的标题，形式为「左 ↔ 右」。
-fn title_of([left, right]: &[String; 2]) -> String {
+pub(in crate::app) fn title_of([left, right]: &[String; 2]) -> String {
     format!("{left} ↔ {right}")
 }
 

@@ -527,8 +527,10 @@ impl App {
         Some((doc, opened))
     }
 
-    /// 去掉标签 `doc` 中的插件页面，并告诉插件页面已关闭。不是插件页面时不做什么。
+    /// 去掉标签 `doc` 中的插件页面，并告诉插件页面已关闭。插件打开的差异标签同样告诉插件。
+    /// 两者都不是时不做什么。
     pub(crate) fn forget_plugin_page(&mut self, doc: DocumentId) {
+        self.code_diff_closed(doc);
         let Some(page) = self.plugins.as_mut().and_then(|p| p.pages.remove(doc)) else {
             return;
         };

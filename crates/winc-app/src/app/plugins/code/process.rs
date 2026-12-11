@@ -307,6 +307,7 @@ impl App {
     /// [`App::code_tick`] 接着处理。
     pub(in crate::app) fn code_wake(&mut self, plugin: &str) {
         self.code_take_replies(plugin);
+        self.code_take_diffs(plugin);
         let mut items = Vec::new();
         let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
         let Some(peer) = process
@@ -450,7 +451,7 @@ impl App {
     /// 取用插件 `plugin` 的用户操作，方法 `method` 因此被允许时返回真。
     ///
     /// 不被允许时把原因写入输出记录并计数。
-    fn code_allowed(&mut self, plugin: &str, method: &'static str) -> bool {
+    pub(super) fn code_allowed(&mut self, plugin: &str, method: &'static str) -> bool {
         let now = Instant::now();
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
         if process.is_some_and(|process| process.take_interaction(now)) {

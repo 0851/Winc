@@ -1,0 +1,369 @@
+//! `winc/showDiff`：在差异标签中比较插件给出的两侧，以及关闭这些标签时告知插件。
+//!
+//! 标签与「与其他标签比较」使用同一套差异视图。文件一侧取已打开文档的内容，没有打开时在工作线程
+//! 上读取文件，准备好的差异由 [`App::code_wake`] 取走后打开并应答，界面线程不等待。
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use winc_editor::diff_view::{DiffSide, DiffView};
+use winc_editor::display_name;
+use winc_editor::shell::PLUGIN_TEXT_LIMIT;
+
+use super::host::{BUSY, FAILED, UNREACHABLE};
+use super::messages::{MAX_TITLE, Reason, Request, plain};
+use super::place::{FileRef, read_file_ref};
+use super::*;
+use crate::app::workspace::compare::{OpenedText, compare_view, read_for_compare, title_of};
+
+/// 一个插件同时准备的差异数的上限。
+const MAX_RUNNING: usize = 8;
+/// `id` 最多的字符数。
+const MAX_ID: usize = 256;
+/// 用户最近没有使用插件，不打开新的差异标签。
+const NOT_ALLOWED: i32 = -32009;
+
+/// 一侧的内容：插件给出的文字，或文件的位置。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Content {
+    Text(String),
+    File(FileRef),
+}
+
+/// 一侧的请求：栏标题与内容。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SideRequest {
+    title: Option<String>,
+    content: Content,
+}
+
+/// `winc/showDiff` 的参数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct DiffRequest {
+    /// 标签标题，没有时由两栏的标题组成。
+    title: Option<String>,
+    /// 左侧与右侧。
+    sides: [SideRequest; 2],
+    /// 插件给的标识，同一标识的请求更新同一个标签。
+    id: Option<String>,
+}
+
+/// 交给工作线程的一侧：文字，或文件及其已打开的文档。
+enum Source {
+    Text(String),
+    File(PathBuf, Option<OpenedText>),
+}
+
+/// 工作线程准备好的差异。
+pub(super) struct Shown {
+    /// 发起请求时进程的启动序号。
+    generation: u64,
+    /// 请求的标识。
+    request: Json,
+    /// 方法名。
+    method: &'static str,
+    /// 插件给的标识。
+    id: Option<String>,
+    /// 标签标题。
+    title: String,
+    /// 差异，或无法比较的原因。
+    view: Result<DiffView, String>,
+}
+
+/// 进程打开的差异标签和正在准备的差异。
+#[derive(Default)]
+pub(super) struct Diffs {
+    /// 进程打开的差异标签：插件给的标识与标签。
+    tabs: Vec<(Option<String>, DocumentId)>,
+    /// 正在工作线程上准备的差异数。
+    running: usize,
+    /// 准备好的差异，由 [`App::code_take_diffs`] 取走。
+    done: Arc<Mutex<Vec<Shown>>>,
+}
+
+impl Diffs {
+    /// 不再跟踪进程打开的差异标签，标签本身保持打开。
+    pub(super) fn forget_tabs(&mut self) {
+        self.tabs.clear();
+    }
+}
+
+/// 读取一侧 `field`：`text` 字符串，或 `path`、`remote` 给出的文件，以及可选的 `title`。
+fn side(params: &Json, field: &'static str) -> Result<SideRequest, Reason> {
+    let method = "winc/showDiff";
+    let bad = Reason::BadParams { method, field };
+    let object = params.get(field).filter(|side| side.as_object().is_some());
+    let object = object.ok_or_else(|| bad.clone())?;
+    let title = match object.get("title") {
+        None | Some(Json::Null) => None,
+        Some(Json::String(title)) => Some(plain(title, MAX_TITLE, false)),
+        Some(_) => return Err(bad),
+    };
+    let content = match object.get("text") {
+        None | Some(Json::Null) => Content::File(read_file_ref(object, method, Some(field))?),
+        Some(Json::String(text)) if text.len() <= PLUGIN_TEXT_LIMIT => {
+            let file = |key| object.get(key).is_some_and(|value| *value != Json::Null);
+            if file("path") || file("remote") {
+                return Err(bad);
+            }
+            Content::Text(text.clone())
+        }
+        Some(_) => return Err(bad),
+    };
+    Ok(SideRequest { title, content })
+}
+
+/// 读取 `winc/showDiff` 的参数。
+pub(super) fn show_diff(params: &Json) -> Result<Request, Reason> {
+    let bad = |field| Reason::BadParams {
+        method: "winc/showDiff",
+        field,
+    };
+    let title = match params.get("title") {
+        None | Some(Json::Null) => None,
+        Some(Json::String(title)) => Some(plain(title, MAX_TITLE, false)),
+        Some(_) => return Err(bad("title")),
+    };
+    let id = match params.get("id") {
+        None | Some(Json::Null) => None,
+        Some(Json::String(id)) if !id.is_empty() && id.chars().count() <= MAX_ID => {
+            Some(id.clone())
+        }
+        Some(_) => return Err(bad("id")),
+    };
+    let sides = [side(params, "left")?, side(params, "right")?];
+    Ok(Request::Diff(DiffRequest { title, sides, id }))
+}
+
+/// 比较两侧 `sources`，两栏标题为 `titles`。两侧都是文件时同文件比较，右侧是文件时可以编辑。
+/// 要读文件，在工作线程上调用。
+fn build(sources: [Source; 2], titles: [String; 2]) -> Result<DiffView, String> {
+    let [left, right] = sources;
+    let (left, right) = match (left, right) {
+        (Source::File(old, a), Source::File(new, b)) => {
+            return compare_view([old, new], titles, [a, b]);
+        }
+        pair => pair,
+    };
+    let path = |source: &Source| match source {
+        Source::File(path, _) => Some(path.clone()),
+        Source::Text(_) => None,
+    };
+    let (old_path, new_path) = (path(&left), path(&right));
+    let plain_text = winc_syntax::detect("");
+    let language = match new_path.as_ref().or(old_path.as_ref()) {
+        Some(path) => winc_syntax::detect(&display_name(path)),
+        None => Some(winc_syntax::detect(&titles[1]))
+            .filter(|language| !std::ptr::eq(*language, plain_text))
+            .unwrap_or_else(|| winc_syntax::detect(&titles[0])),
+    };
+    let revision = match &right {
+        Source::File(_, Some(((_, revision), _))) => Some(*revision),
+        _ => None,
+    };
+    let text = |source: Source| match source {
+        Source::Text(text) => Ok(text),
+        Source::File(_, Some((_, rope))) => Ok(rope.to_string()),
+        Source::File(path, None) => read_for_compare(&path),
+    };
+    let [left_title, right_title] = titles;
+    let old = DiffSide::new(left_title, &text(left)?, None, language);
+    let new = DiffSide::new(right_title, &text(right)?, new_path, language);
+    let mut view = DiffView::new(old, new);
+    view.source = revision;
+    if view.new.path.is_none() {
+        view.snapshot_path = old_path;
+    }
+    Ok(view)
+}
+
+impl App {
+    /// 处理插件 `plugin` 的 `winc/showDiff` 请求 `id`（方法 `method`）：换算文件的位置，在
+    /// 工作线程上读取并比较，准备好之后由 [`App::code_take_diffs`] 打开标签并应答。
+    pub(super) fn code_show_diff(
+        &mut self,
+        plugin: &str,
+        id: Json,
+        method: &'static str,
+        request: DiffRequest,
+    ) {
+        let running = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
+        if running.is_some_and(|process| process.diffs.running >= MAX_RUNNING) {
+            let text = t!("plugin-log-code-busy", count = MAX_RUNNING);
+            return self.code_answer(plugin, id, method, Err((BUSY, text)));
+        }
+        let DiffRequest {
+            title,
+            sides: [left, right],
+            id: key,
+        } = request;
+        let editor = &self.editor;
+        let updates = running.is_some_and(|process| {
+            (process.diffs.tabs.iter())
+                .any(|(own, doc)| own.is_some() && *own == key && editor.index_of(*doc).is_some())
+        });
+        if !updates && !self.code_allowed(plugin, method) {
+            let text = Reason::NoInteraction(method).text();
+            return self.code_answer(plugin, id, method, Err((NOT_ALLOWED, text)));
+        }
+        let left_title = t!("plugin-code-diff-left").to_owned();
+        let right_title = t!("plugin-code-diff-right").to_owned();
+        let left = self.code_diff_source(left, left_title);
+        let both = left.and_then(|left| Ok((left, self.code_diff_source(right, right_title)?)));
+        let ((old, old_title), (new, new_title)) = match both {
+            Ok(both) => both,
+            Err(error) => {
+                let failure = Err((UNREACHABLE, error.text()));
+                return self.code_answer(plugin, id, method, failure);
+            }
+        };
+        let (sources, titles) = ([old, new], [old_title, new_title]);
+        let title = title.unwrap_or_else(|| title_of(&titles));
+        let proxy = self.link.proxy.clone();
+        let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
+        else {
+            return;
+        };
+        process.diffs.running += 1;
+        let done = Arc::clone(&process.diffs.done);
+        let generation = process.generation;
+        let name = plugin.to_owned();
+        winc_editor::background::spawn_blocking(move || {
+            let shown = Shown {
+                generation,
+                request: id,
+                method,
+                id: key,
+                title,
+                view: build(sources, titles),
+            };
+            (done.lock().unwrap_or_else(PoisonError::into_inner)).push(shown);
+            if let Some(proxy) = proxy {
+                let _ = proxy.send_event(UserEvent::CodePlugin(name));
+            }
+        });
+    }
+
+    /// 返回一侧 `side` 交给工作线程的内容和栏标题。文字一侧没有标题时为 `fallback`，文件一侧
+    /// 为相对于打开的目录的路径。文件已打开时取文档的内容。
+    fn code_diff_source(
+        &self,
+        side: SideRequest,
+        fallback: String,
+    ) -> Result<(Source, String), place::Unreachable> {
+        let SideRequest { title, content } = side;
+        let file = match content {
+            Content::Text(text) => return Ok((Source::Text(text), title.unwrap_or(fallback))),
+            Content::File(file) => file,
+        };
+        let path = self.editor.document_path(&self.code_reach(&file)?);
+        let title = title.unwrap_or_else(|| {
+            (self.relative_path(&path)).unwrap_or_else(|| path.to_string_lossy().into_owned())
+        });
+        let opened = self.file_compare_document(&path).and_then(|doc| {
+            let text = doc.text().rope()?.clone();
+            Some(((doc.id, doc.revision), text))
+        });
+        Ok((Source::File(path, opened), title))
+    }
+
+    /// 打开插件 `plugin` 准备好的差异并应答。请求发出之后进程停止或重新启动过的被丢弃。
+    pub(super) fn code_take_diffs(&mut self, plugin: &str) {
+        let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
+        else {
+            return;
+        };
+        if process.diffs.running == 0 {
+            return;
+        }
+        let done = std::mem::take(
+            &mut *(process.diffs.done.lock()).unwrap_or_else(PoisonError::into_inner),
+        );
+        process.diffs.running -= done.len();
+        let live = process.generation;
+        if process.phase != Phase::Running {
+            return;
+        }
+        for shown in done.into_iter().filter(|shown| shown.generation == live) {
+            self.code_open_diff(plugin, shown);
+        }
+    }
+
+    /// 在差异标签中打开 `shown` 并应答 `{tab}`。插件给的标识已有仍打开着的差异标签时在原处
+    /// 更新它，保留滚动位置。
+    fn code_open_diff(&mut self, plugin: &str, shown: Shown) {
+        let Shown {
+            request,
+            method,
+            id,
+            title,
+            view,
+            ..
+        } = shown;
+        let view = match view {
+            Ok(view) => view,
+            Err(text) => return self.code_answer(plugin, request, method, Err((FAILED, text))),
+        };
+        let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
+        let existing = (process.zip(id.as_ref()))
+            .and_then(|(process, id)| {
+                let mut tabs = process.diffs.tabs.iter();
+                tabs.find(|(key, _)| key.as_ref() == Some(id))
+            })
+            .map(|&(_, tab)| tab)
+            .filter(|&tab| {
+                self.editor
+                    .document(tab)
+                    .is_some_and(|doc| doc.diff.is_some())
+            });
+        let tab = match existing {
+            Some(tab) => {
+                if let Some(index) = self.editor.replace_diff(tab, &title, view) {
+                    self.activate_tab(index);
+                    self.clamp_scroll();
+                }
+                tab
+            }
+            None => {
+                let index = self.show_compare(&title, view);
+                self.editor.documents[index].id
+            }
+        };
+        if let Some(index) = self.editor.index_of(tab) {
+            // 准备期间文档又改了：右侧换成文档现在的内容。
+            self.sync_diff_source(index);
+        }
+        // 按标题替换的标签可能属于另一个插件或另一个标识。
+        if let Some(plugins) = self.plugins.as_mut() {
+            for process in plugins.code.running.values_mut() {
+                process.diffs.tabs.retain(|(_, doc)| *doc != tab);
+            }
+            if let Some(process) = plugins.code.running.get_mut(plugin) {
+                let tabs = &mut process.diffs.tabs;
+                tabs.retain(|(key, _)| key.is_none() || *key != id);
+                tabs.push((id, tab));
+            }
+        }
+        let result = Json::object([("tab", Json::Number(tab.0 as f64))]);
+        self.code_answer(plugin, request, method, Ok(result));
+    }
+
+    /// 差异标签 `doc` 已关闭：它由插件打开时告诉插件 `winc/diffClosed {tab, id}`。
+    pub(in crate::app::plugins) fn code_diff_closed(&mut self, doc: DocumentId) {
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        let owner = (plugins.code.running.iter_mut()).find_map(|(plugin, process)| {
+            let at = process.diffs.tabs.iter().position(|(_, tab)| *tab == doc)?;
+            Some((plugin.clone(), process.diffs.tabs.swap_remove(at).0))
+        });
+        let Some((plugin, id)) = owner else {
+            return;
+        };
+        let params = Json::object([
+            ("tab", Json::Number(doc.0 as f64)),
+            ("id", id.map_or(Json::Null, Json::String)),
+        ]);
+        self.code_send(&plugin, "winc/diffClosed", params);
+    }
+}

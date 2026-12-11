@@ -27,11 +27,11 @@ const MAX_JOBS: usize = 8;
 /// 文件超过 [`PLUGIN_TEXT_LIMIT`] 时返回的错误码，与文档过大相同。
 const TOO_LARGE: i32 = -32001;
 /// 同时进行的请求过多时返回的错误码。
-const BUSY: i32 = -32005;
+pub(super) const BUSY: i32 = -32005;
 /// 位置不在本机，也不在本窗口工作区所在、连接可用的主机上时返回的错误码。
-const UNREACHABLE: i32 = -32006;
+pub(super) const UNREACHABLE: i32 = -32006;
 /// 程序无法启动、文件无法读写或连接中断时返回的错误码。
-const FAILED: i32 = -32007;
+pub(super) const FAILED: i32 = -32007;
 
 /// `winc/run` 的参数。
 #[derive(Debug, Clone, PartialEq, Eq)]

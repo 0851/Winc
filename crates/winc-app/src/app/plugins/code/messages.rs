@@ -4,6 +4,7 @@ use winc_config::Json;
 use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 
 use super::asks::{self, Ask};
+use super::diffs;
 use super::host::{self, HostRequest};
 use super::marks;
 use super::place::{FileRef, read_file_ref};
@@ -46,7 +47,7 @@ const MAX_EDITS: usize = 1000;
 /// 文档标识和版本号的上限，即 `f64` 能精确表示的最大整数。
 pub(super) const MAX_INTEGER: f64 = 9_007_199_254_740_991.0;
 /// 页面标签标题最多保留的字符数。
-const MAX_TITLE: usize = 80;
+pub(super) const MAX_TITLE: usize = 80;
 /// `winc/setColors` 中最多的颜色段数。
 const MAX_COLORS: usize = 100_000;
 /// `winc/setColors` 中最多的种类数。
@@ -94,6 +95,7 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/writeFile", host::write_file),
     ("winc/showPick", asks::show_pick),
     ("winc/showInput", asks::show_input),
+    ("winc/showDiff", diffs::show_diff),
 ];
 
 /// 返回 `winc/initialize` 中的 `capabilities`：接受的节点类型、通知和请求。
@@ -726,6 +728,8 @@ pub(super) enum Request {
     Host(HostRequest),
     /// 请用户选择或输入。
     Ask(Ask),
+    /// `winc/showDiff`：在差异标签中比较两侧。
+    Diff(diffs::DiffRequest),
 }
 
 /// `winc/applyEdit` 的参数。

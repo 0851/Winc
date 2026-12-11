@@ -5,6 +5,7 @@
 
 mod asks;
 mod colors;
+mod diffs;
 mod documents;
 mod editor;
 mod events;
@@ -135,6 +136,8 @@ struct Process {
     active: Option<events::Active>,
     /// 进程给出的文件标记。
     marks: marks::FileMarks,
+    /// 进程打开的差异标签和正在准备的差异。
+    diffs: diffs::Diffs,
     /// 测试用：没有连接时发给进程的消息。
     #[cfg(test)]
     sent: Vec<String>,
@@ -177,13 +180,15 @@ impl Process {
             asking: None,
             active: None,
             marks: marks::FileMarks::default(),
+            diffs: diffs::Diffs::default(),
             #[cfg(test)]
             sent: Vec::new(),
         }
     }
 
     /// 终止进程，丢弃排队的消息，结束它在工作线程上运行的程序，移去它的状态栏文字项和文件标记。
-    /// 等待用户的请求不再应答，面板或对话框由 [`App::code_tick`] 关闭。
+    /// 等待用户的请求不再应答，面板或对话框由 [`App::code_tick`] 关闭。它打开的差异标签保持
+    /// 打开，但不再属于进程。
     fn stop(&mut self) {
         self.jobs.drain(..).for_each(|job| job.cancel());
         self.peer = None;
@@ -192,6 +197,7 @@ impl Process {
         self.asking = None;
         self.active = None;
         self.marks = marks::FileMarks::default();
+        self.diffs.forget_tabs();
         self.interaction = None;
         self.edit_grant = None;
         self.backlog.clear();
