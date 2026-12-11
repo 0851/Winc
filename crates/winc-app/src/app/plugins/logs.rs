@@ -294,6 +294,11 @@ pub(in crate::app) fn exit_text(exit: &BackgroundExit) -> String {
     }
 }
 
+/// 返回带当前时间的一行：`[2026-12-08 09:30:05] text`。
+pub(in crate::app) fn stamped(text: &str) -> String {
+    format!("[{}] {text}", date_time(SystemTime::now()))
+}
+
 /// 返回一次运行的结束一行：当前时间和结束方式 `exit`。
 pub(in crate::app) fn end_line(exit: &BackgroundExit) -> String {
     format!("[{}] {}", date_time(SystemTime::now()), exit_text(exit))

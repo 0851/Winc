@@ -900,13 +900,33 @@ plugin-command-problems-found =
 plugin-command-stopped = Stopped “{ $title }”.
 plugin-button-stop = Stop { $title }
 plugin-log-title = { $name } Output
-plugin-log-empty = No background command of this plugin has run in this window yet.
+plugin-log-empty = Nothing from this plugin has been logged in this window yet.
 plugin-log-trimmed = (Earlier output was removed to keep the log under 256 KiB.)
 plugin-log-resumed = { $title } (continued)
 plugin-log-exit-code = Exited with code { $code }
 plugin-log-signal = Ended by signal { $signal }
 plugin-log-stopped = Stopped
 plugin-log-failed = Failed: { $reason }
+plugin-log-code-started = Started { $command }
+plugin-log-code-no-code = Ended without an exit code
+plugin-log-code-exit-asked = { $status } after Winc asked it to exit
+plugin-log-code-exit-crashed = { $status } unexpectedly
+plugin-log-code-flood = Stopped by Winc after too many invalid messages
+plugin-log-code-terminated = Terminated by Winc because it did not exit in time
+plugin-log-code-invalid = Ignored a message: { $reason }
+plugin-log-code-not-json = the message is not valid JSON
+plugin-log-code-no-method = the message has no "method" string
+plugin-log-code-bad-id = "id" must be a number, a string or null
+plugin-log-code-no-params = the message has no "params"
+plugin-log-code-unknown-method = unknown method { $method }
+plugin-log-code-bad-params = bad params for { $method }: "{ $field }" is missing or has the wrong type
+plugin-log-code-skipped = the message was skipped because it is too large or not UTF-8 ({ $length } bytes)
+plugin-log-code-request = Ignored a request: Winc does not support requests ({ $method })
+plugin-log-code-dropped =
+    { $count ->
+        [one] 1 node of the page "{ $page }" was dropped because it is invalid or over the limit
+       *[other] { $count } nodes of the page "{ $page }" were dropped because they are invalid or over the limit
+    }
 settings-plugin-runs = Background Commands
 settings-plugin-run-running = Running in the background
 settings-plugin-run-terminal-off = Running in the background because the terminal module isn’t enabled

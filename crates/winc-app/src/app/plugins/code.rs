@@ -71,6 +71,10 @@ struct Process {
     notices: Vec<Instant>,
     /// 收到的无效消息数。
     ignored: u32,
+    /// 最近一次启动在输出记录中的运行编号，尚未启动过时为 0。
+    run: u64,
+    /// 最近一次启动的命令行，供输出记录使用。
+    command: String,
 }
 
 impl std::fmt::Debug for Process {
@@ -94,6 +98,8 @@ impl Process {
             activity: now,
             notices: Vec::new(),
             ignored: 0,
+            run: 0,
+            command: String::new(),
         }
     }
 
@@ -167,5 +173,24 @@ impl App {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+impl App {
+    /// 测试用：登记插件 `plugin` 已启动 `command`，并写入输出记录的开始一行。
+    pub(in crate::app) fn code_fake_start(&mut self, plugin: &str, command: &str) {
+        let run = self.plugin_command_runs.running.next_run();
+        let process = (self.plugins.as_mut()).map(|plugins| {
+            (plugins.code.running.entry(plugin.to_owned()))
+                .or_insert_with(|| Process::new(Instant::now()))
+        });
+        if let Some(process) = process {
+            process.run = run;
+            process.command = command.to_owned();
+            process.phase = Phase::Running;
+        }
+        let started = t!("plugin-log-code-started", command = command);
+        self.start_plugin_log(plugin, run, &started);
     }
 }

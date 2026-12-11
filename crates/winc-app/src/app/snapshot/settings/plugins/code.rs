@@ -92,3 +92,42 @@ fn render_messages_fill_only_the_senders_page_and_obey_the_caps() {
     assert_eq!(state(&app, other), PageState::Starting);
     delete_for_test(&dir).unwrap();
 }
+
+/// 无效消息、被丢弃的节点和未支持的请求都带着原因写入插件自己的输出记录，有效的消息不写。
+#[test]
+fn invalid_messages_are_logged_with_their_reason() {
+    let dir = sample_folder("settings-plugin-code-log");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.code_fake_start("acme.a", "python3 main.py");
+    app.code_fake_start("acme.b", "node main.js");
+
+    let ok = render("main", vec![node("text", &[("text", text("hi"))])]);
+    app.code_message("acme.a", &ok);
+    app.code_message("acme.a", "not json");
+    app.code_message(
+        "acme.a",
+        r#"{"jsonrpc":"2.0","method":"winc/foo","params":{}}"#,
+    );
+    let bad = r#"{"jsonrpc":"2.0","method":"winc/render","params":{"page":"main"}}"#;
+    app.code_message("acme.a", bad);
+    app.code_message("acme.a", r#"{"jsonrpc":"2.0","id":7,"method":"winc/ask"}"#);
+    app.code_message("acme.a", &render("main", vec![node("video", &[])]));
+
+    let log = app.plugin_command_runs.logs.text("acme.a").unwrap();
+    let lines: Vec<_> = log.lines().collect();
+    assert!(lines[0].contains("python3 main.py"));
+    assert_eq!(lines.len(), 6, "{log}");
+    assert!(lines[2].contains("winc/foo"));
+    assert!(lines[3].contains("winc/render") && lines[3].contains("\"nodes\""));
+    assert!(lines[4].contains("winc/ask"));
+    assert!(lines[5].contains("\"main\""));
+    let other = app.plugin_command_runs.logs.text("acme.b").unwrap();
+    assert_eq!(other.lines().count(), 1);
+    delete_for_test(&dir).unwrap();
+}

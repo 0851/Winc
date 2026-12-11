@@ -4,8 +4,9 @@ use std::path::Path;
 
 use winc_lsp::{Incoming, Launch};
 
-use super::messages::{self, Inbound};
+use super::messages::{self, Inbound, Reason};
 use super::*;
+use crate::app::plugins::logs::stamped;
 
 /// 协议版本。
 const PROTOCOL: f64 = 1.0;
@@ -115,9 +116,13 @@ impl App {
         }
         plugins.code.generation += 1;
         let generation = plugins.code.generation;
+        let run = self.plugin_command_runs.running.next_run();
+        let command = launch.words.join(" ");
         process.generation = generation;
         process.phase = Phase::Starting;
         process.ignored = 0;
+        process.run = run;
+        process.command.clone_from(&command);
         for page in plugins.pages.of_plugin_mut(plugin) {
             page.state = PageState::Starting;
             let body = messages::notification("winc/pageOpened", params([("page", &page.page)]));
@@ -139,6 +144,8 @@ impl App {
             };
             let _ = proxy.send_event(UserEvent::CodePluginStarted(Box::new(started)));
         });
+        let started = t!("plugin-log-code-started", command = command);
+        self.start_plugin_log(plugin, run, &started);
         self.request_redraw();
         Ok(true)
     }
@@ -167,6 +174,30 @@ impl App {
         if any {
             self.request_redraw();
         }
+    }
+
+    /// 报告插件 `plugin` 的进程出了问题：有页面时显示在页面上，没有页面时显示错误通知，
+    /// 通知可以打开插件的输出记录。
+    pub(super) fn code_failed(&mut self, plugin: &str, message: &str) {
+        let shown = (self.plugins.as_ref()).is_some_and(|p| p.pages.any_of(plugin));
+        if shown {
+            self.code_fail_pages(plugin, message);
+            return;
+        }
+        let action = Some(NoticeAction::PluginLog(plugin.to_owned()));
+        self.notify_optional(NoticeKind::Error, message, None, action);
+    }
+
+    /// 在插件 `plugin` 的输出记录中写入最近一次启动的各行 `text`。从未启动过时不做什么。
+    fn code_log(&mut self, plugin: &str, text: &str) {
+        let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
+        let Some((run, command)) = process
+            .filter(|process| process.run != 0)
+            .map(|process| (process.run, process.command.clone()))
+        else {
+            return;
+        };
+        self.write_plugin_log(plugin, run, &command, (text, false));
     }
 
     /// 后台启动完成：连接进程，发出 `winc/initialize` 和启动前排入的消息。
@@ -224,7 +255,8 @@ impl App {
                 )
             }
         };
-        self.code_fail_pages(&plugin, &message);
+        self.code_log(&plugin, &stamped(&message));
+        self.code_failed(&plugin, &message);
     }
 
     /// 取出并处理插件 `plugin` 已发来的消息，一次至多 [`BATCH`] 条，还有剩余时再唤醒一次。
@@ -235,12 +267,30 @@ impl App {
             return;
         };
         let more = peer.drain(BATCH, &mut items);
+        // 连续的标准错误行合成一次写入记录。
+        let mut stderr = String::new();
         for item in items {
+            if let Incoming::Stderr(line) = &item {
+                if !stderr.is_empty() {
+                    stderr.push('\n');
+                }
+                stderr.push_str(line);
+                continue;
+            }
+            if !stderr.is_empty() {
+                self.code_log(plugin, &std::mem::take(&mut stderr));
+            }
             match item {
                 Incoming::Message(body) => self.code_message(plugin, &body),
-                Incoming::Skipped(_) => self.code_ignored(plugin),
+                Incoming::Skipped(length) => {
+                    self.code_invalid(plugin, &Reason::Skipped(length));
+                }
                 Incoming::Exited(code) => self.code_exited(plugin, code),
+                Incoming::Stderr(_) => {}
             }
+        }
+        if !stderr.is_empty() {
+            self.code_log(plugin, &stderr);
         }
         if more && let Some(proxy) = &self.link.proxy {
             let _ = proxy.send_event(UserEvent::CodePlugin(plugin.to_owned()));
@@ -255,9 +305,25 @@ impl App {
             process.activity = now;
         }
         match messages::parse(body) {
-            Inbound::Render { page, nodes } => self.code_render(plugin, &page, nodes),
+            Inbound::Render {
+                page,
+                nodes,
+                dropped,
+            } => {
+                if dropped > 0 {
+                    let text = t!(
+                        "plugin-log-code-dropped",
+                        count = dropped,
+                        page = page.as_str()
+                    );
+                    self.code_log(plugin, &text);
+                }
+                self.code_render(plugin, &page, nodes);
+            }
             Inbound::Notify { message, error } => self.code_notify(plugin, &message, error),
-            Inbound::Request(id) => {
+            Inbound::Request { id, method } => {
+                let text = t!("plugin-log-code-request", method = method);
+                self.code_log(plugin, &text);
                 let process = self
                     .plugins
                     .as_mut()
@@ -266,18 +332,24 @@ impl App {
                     process.send(messages::method_not_found(id), now);
                 }
             }
-            Inbound::Invalid => self.code_ignored(plugin),
+            Inbound::Invalid(reason) => self.code_invalid(plugin, &reason),
         }
     }
 
-    /// 把 `nodes` 设为插件 `plugin` 的页面 `page` 在每个标签中的内容，只有可见的页面变化时才
-    /// 重绘。
+    /// 把无效消息的原因 `reason` 写入插件 `plugin` 的输出记录并计数。
+    fn code_invalid(&mut self, plugin: &str, reason: &Reason) {
+        let text = t!("plugin-log-code-invalid", reason = reason.text());
+        self.code_log(plugin, &text);
+        self.code_ignored(plugin);
+    }
+
+    /// 把 `nodes` 设为插件 `plugin` 的页面 `page` 在每个标签中的内容，只有变化的页面显示在某个
+    /// 窗格中时才重绘。
     fn code_render(&mut self, plugin: &str, page: &str, nodes: Vec<PageNode>) {
-        let active = self.editor.active().map(|doc| doc.id);
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
-        let mut visible = false;
+        let mut changed = Vec::new();
         for open in plugins
             .pages
             .of_plugin_mut(plugin)
@@ -287,8 +359,16 @@ impl App {
                 continue;
             }
             open.state = PageState::Ready(nodes.clone());
-            visible |= active == Some(open.doc);
+            changed.push(open.doc);
         }
+        if changed.is_empty() {
+            return;
+        }
+        let panes = self.editor.panes.tree.panes();
+        let visible = (panes.into_iter()).any(|pane| {
+            let shown = self.editor.pane_tabs(pane).1;
+            shown.is_some_and(|doc| changed.contains(&doc))
+        });
         if visible {
             self.request_redraw();
         }
@@ -337,7 +417,8 @@ impl App {
             "settings-plugin-code-flood",
             name = self.plugin_display_name(plugin)
         );
-        self.code_fail_pages(plugin, &message);
+        self.code_log(plugin, &stamped(t!("plugin-log-code-flood")));
+        self.code_failed(plugin, &message);
     }
 
     /// 插件 `plugin` 的进程已退出，`code` 为退出码。
@@ -356,10 +437,22 @@ impl App {
             .unwrap_or_default();
         let requested = matches!(process.phase, Phase::Exiting(_));
         process.stop();
+        if !requested {
+            process.record_exit(now);
+        }
+        let status = match code {
+            Some(code) => t!("plugin-log-exit-code", code = code),
+            None => t!("plugin-log-code-no-code").to_owned(),
+        };
+        let how = if requested {
+            t!("plugin-log-code-exit-asked", status = status)
+        } else {
+            t!("plugin-log-code-exit-crashed", status = status)
+        };
+        self.code_log(plugin, &stamped(&how));
         if requested {
             return;
         }
-        process.record_exit(now);
         let name = self.plugin_display_name(plugin);
         let mut message = match code {
             Some(code) => t!("settings-plugin-code-exited", name = name, code = code),
@@ -369,7 +462,7 @@ impl App {
         if !detail.is_empty() {
             message = format!("{message} {detail}");
         }
-        self.code_fail_pages(plugin, &message);
+        self.code_failed(plugin, &message);
     }
 
     /// 回收没有页面且久未往来的进程，返回下一次需要处理的时刻。没有进程时不做什么。
@@ -379,6 +472,7 @@ impl App {
             return None;
         }
         let mut wake: Option<Instant> = None;
+        let mut terminated = Vec::new();
         let mut due = |at: Instant| wake = Some(wake.map_or(at, |soon| soon.min(at)));
         for (id, process) in &mut plugins.code.running {
             match process.phase {
@@ -398,10 +492,16 @@ impl App {
                     process.phase = Phase::Exiting(now + EXIT_GRACE);
                     due(now + EXIT_GRACE);
                 }
-                Phase::Exiting(until) if now >= until => process.stop(),
+                Phase::Exiting(until) if now >= until => {
+                    process.stop();
+                    terminated.push(id.clone());
+                }
                 Phase::Exiting(until) => due(until),
                 _ => {}
             }
+        }
+        for id in terminated {
+            self.code_log(&id, &stamped(t!("plugin-log-code-terminated")));
         }
         wake
     }

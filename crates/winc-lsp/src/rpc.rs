@@ -38,6 +38,10 @@ pub enum Incoming {
     Message(String),
     /// 一帧被跳过，原因是正文超过上限或不是 UTF-8。值为声明的正文长度（字节）。
     Skipped(u64),
+    /// 标准错误的一行，不含换行符，空行不投递，超过 16 KiB 的部分以省略号代替。
+    ///
+    /// 收件箱已满时先丢弃最早的标准错误行，再丢弃其他条目，因此标准错误的输出不会挤掉消息。
+    Stderr(String),
     /// 进程已退出或输出已结束，已知时附带退出码。被信号终止时没有退出码。
     Exited(Option<i32>),
 }
@@ -46,9 +50,67 @@ impl Incoming {
     /// 条目占用的正文字节数。
     fn size(&self) -> usize {
         match self {
-            Self::Message(body) => body.len(),
+            Self::Message(body) | Self::Stderr(body) => body.len(),
             Self::Skipped(_) | Self::Exited(_) => 0,
         }
+    }
+}
+
+/// 标准错误的一行保留的字节数上限（16 KiB），超出的部分换成省略号。
+const MAX_LINE: usize = 16 << 10;
+
+/// 把标准错误的字节流切成行。
+#[derive(Default)]
+struct Lines {
+    /// 当前行已读到的部分，不超过 [`MAX_LINE`] 字节加省略号。
+    partial: Vec<u8>,
+    /// 当前行是否已截断，为真时读到换行之前的内容都丢弃。
+    cut: bool,
+}
+
+impl Lines {
+    /// 读入 `chunk`，每读完一行调用一次 `emit`。
+    fn feed(&mut self, chunk: &[u8], emit: &mut impl FnMut(String)) {
+        let mut rest = chunk;
+        while !rest.is_empty() {
+            let newline = rest.iter().position(|&byte| byte == b'\n');
+            let piece = &rest[..newline.unwrap_or(rest.len())];
+            rest = &rest[newline.map_or(rest.len(), |at| at + 1)..];
+            if !self.cut {
+                let room = MAX_LINE - self.partial.len();
+                if piece.len() > room {
+                    self.partial.extend_from_slice(&piece[..room]);
+                    self.partial.truncate(complete_end(&self.partial));
+                    self.partial.extend_from_slice("…".as_bytes());
+                    self.cut = true;
+                } else {
+                    self.partial.extend_from_slice(piece);
+                }
+            }
+            if newline.is_some() {
+                self.finish(emit);
+            }
+        }
+    }
+
+    /// 结束当前行：去掉行尾的回车，非空时交给 `emit`。
+    fn finish(&mut self, emit: &mut impl FnMut(String)) {
+        self.cut = false;
+        let mut bytes = std::mem::take(&mut self.partial);
+        if bytes.last() == Some(&b'\r') {
+            bytes.pop();
+        }
+        if !bytes.is_empty() {
+            emit(String::from_utf8_lossy(&bytes).into_owned());
+        }
+    }
+}
+
+/// 返回 `bytes` 去掉末尾不完整的 UTF-8 字符后的长度。
+fn complete_end(bytes: &[u8]) -> usize {
+    match std::str::from_utf8(bytes) {
+        Err(error) if error.error_len().is_none() => error.valid_up_to(),
+        _ => bytes.len(),
     }
 }
 
@@ -87,20 +149,27 @@ struct Shared {
 }
 
 impl Shared {
-    /// 入队一个条目。超出上限时丢弃最早的条目，`Exited` 始终保留。收件箱由空变为非空时
-    /// 才调用唤醒回调，之后到取空前不再重复调用。
+    /// 入队一个条目。超出上限时先丢弃最早的标准错误行，没有时再丢弃最早的其他条目，`Exited`
+    /// 始终保留。入队的是标准错误行而收件箱里已没有可丢弃的标准错误行时，丢弃这一行本身。
+    /// 收件箱由空变为非空时才调用唤醒回调，之后到取空前不再重复调用。
     fn push(&self, item: Incoming) {
         let wake = {
             let mut inbox = lock(&self.inbox);
             let size = item.size();
+            let stderr = matches!(item, Incoming::Stderr(_));
             while !matches!(item, Incoming::Exited(_))
                 && (inbox.items.len() >= MAX_ITEMS || inbox.bytes + size > MAX_BYTES)
             {
-                let Some(index) = inbox
-                    .items
-                    .iter()
-                    .position(|item| !matches!(item, Incoming::Exited(_)))
-                else {
+                let oldest = (inbox.items.iter())
+                    .position(|item| matches!(item, Incoming::Stderr(_)))
+                    .or_else(|| {
+                        let other = |item: &Incoming| !matches!(item, Incoming::Exited(_));
+                        inbox.items.iter().position(other).filter(|_| !stderr)
+                    });
+                let Some(index) = oldest else {
+                    if stderr {
+                        return;
+                    }
                     break;
                 };
                 if let Some(dropped) = inbox.items.remove(index) {
@@ -181,9 +250,17 @@ impl Peer {
         std::thread::Builder::new()
             .name("winc-rpc-stderr".into())
             .spawn(move || {
+                let mut lines = Lines::default();
+                let mut emit = |line| {
+                    if !log_shared.stopping.load(Ordering::Relaxed) {
+                        log_shared.push(Incoming::Stderr(line));
+                    }
+                };
                 transport::read_chunks(stderr, |chunk| {
                     transport::retain_tail(&mut lock(&log_shared.log).bytes, chunk);
+                    lines.feed(chunk, &mut emit);
                 });
+                lines.finish(&mut emit);
                 lock(&log_shared.log).closed = true;
                 log_shared.log_closed.notify_all();
             })?;
