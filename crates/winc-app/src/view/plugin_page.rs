@@ -7,6 +7,7 @@ use std::sync::Arc;
 use winc_editor::DocumentId;
 
 use super::*;
+use crate::app::Focus;
 use crate::app::plugins::page_input::PageHit;
 use crate::app::plugins::pages::{PageNode, PageState};
 use crate::layout::{
@@ -68,6 +69,16 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     };
 
     layout.max_scroll = (layout.height + 2.0 * pad - area.h).max(0.0);
+    // 焦点只在键盘作用于编辑区时显示，内容中已没有焦点所在的按钮时去掉焦点。
+    let focus = app.plugin_page(doc).and_then(|page| page.focus.clone());
+    let focus = focus.filter(|focus| {
+        let kept = (layout.rows.iter())
+            .any(|row| matches!(&row.kind, RowKind::Button(id) if &**id == focus));
+        if !kept && let Some(page) = app.plugin_page_mut(doc) {
+            page.focus = None;
+        }
+        kept && app.focus == Focus::Editor
+    });
     let scroll = match app.plugin_page_mut(doc) {
         Some(page) => {
             page.scroll = page.scroll.clamp(0.0, layout.max_scroll);
@@ -123,6 +134,11 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
                     (rect.w - 2.0 * DIALOG_BUTTON_PAD).max(0.0),
                 );
                 draw_action_button(app, frame, rect, &label, role, true, hovered);
+                if focus.as_deref() == Some(&**id) {
+                    let ring = rect.inset(-2.0, -2.0);
+                    let accent = app.palette.accent;
+                    super::dialog::focus_outline(frame, ring, RADIUS_ROW + 2.0, accent, area);
+                }
                 let hit = PageHit {
                     doc,
                     id: Arc::clone(id),

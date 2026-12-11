@@ -89,3 +89,69 @@ fn a_plugin_page_draws_buttons_and_scrolls_within_its_content() {
     assert_eq!(app.preview.pages.max_scroll(doc), 0.0);
     delete_for_test(&dir).unwrap();
 }
+
+/// 页面标签上 Tab 在按钮之间循环移动焦点并滚动到按钮处，回车点击焦点所在的按钮，`Esc` 去掉
+/// 焦点，键入文字不改变页面文档，上下键和翻页键在内容范围内滚动。
+#[test]
+fn a_plugin_page_moves_focus_between_buttons_from_the_keyboard() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let dir = sample_folder("settings-plugin-page-keys");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    let (doc, _) = app.open_plugin_page("acme.page", "main", "Hello").unwrap();
+    let mut nodes = vec![button("go", "Go", true)];
+    nodes.extend((0..60).map(|i| PageNode::Text(format!("line {i}"))));
+    nodes.push(button("later", "Later", false));
+    app.plugin_page_mut(doc).unwrap().state = PageState::Ready(nodes);
+    app.focus = Focus::Editor;
+    paint(&mut app);
+
+    let press = |app: &mut App, key: Key, text: Option<&str>| {
+        let key = crate::app::input::keyboard::EditorKey {
+            key: &key,
+            text,
+            repeat: false,
+        };
+        app.on_key_editor(&key, false);
+    };
+    let named = |key| Key::Named(key);
+    let focus = |app: &App| app.plugin_page(doc).unwrap().focus.clone();
+
+    let revision = app.editor.active().unwrap().revision;
+    press(&mut app, Key::Character("a".into()), Some("a"));
+    press(&mut app, named(NamedKey::Enter), None);
+    assert_eq!(app.editor.active().unwrap().revision, revision);
+    assert_eq!(focus(&app), None);
+
+    press(&mut app, named(NamedKey::Tab), None);
+    assert_eq!(focus(&app).as_deref(), Some("go"));
+    assert_eq!(app.click_focused_page_button(doc).as_deref(), Some("go"));
+    press(&mut app, named(NamedKey::Tab), None);
+    assert_eq!(focus(&app).as_deref(), Some("later"));
+    assert!(app.plugin_page(doc).unwrap().scroll > 0.0);
+    assert_eq!(app.click_focused_page_button(doc).as_deref(), Some("later"));
+    press(&mut app, named(NamedKey::Tab), None);
+    assert_eq!(focus(&app).as_deref(), Some("go"));
+    assert_eq!(app.plugin_page(doc).unwrap().scroll, 0.0);
+    press(&mut app, named(NamedKey::Escape), None);
+    assert_eq!(focus(&app), None);
+
+    paint(&mut app);
+    let max = app.preview.pages.max_scroll(doc);
+    press(&mut app, named(NamedKey::PageDown), None);
+    let page = app.plugin_page(doc).unwrap().scroll;
+    assert!(page > 0.0 && page < max);
+    press(&mut app, named(NamedKey::End), None);
+    assert_eq!(app.plugin_page(doc).unwrap().scroll, max);
+    press(&mut app, named(NamedKey::ArrowDown), None);
+    assert_eq!(app.plugin_page(doc).unwrap().scroll, max);
+    press(&mut app, named(NamedKey::Home), None);
+    assert_eq!(app.plugin_page(doc).unwrap().scroll, 0.0);
+    delete_for_test(&dir).unwrap();
+}

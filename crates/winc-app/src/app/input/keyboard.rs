@@ -530,6 +530,9 @@ impl App {
             }
             return;
         }
+        if self.page_key(event.key) {
+            return;
+        }
         // 面板模式下日志在 Git 面板中，按键经 `Focus::GitPanel` 交给它。
         if !self.git.panel.docked && self.log_active() {
             self.log_key(event.key);

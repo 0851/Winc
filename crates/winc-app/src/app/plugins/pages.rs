@@ -48,6 +48,28 @@ pub(crate) struct PluginPage {
     pub state: PageState,
     /// 内容向上滚动的距离（像素）。
     pub scroll: f32,
+    /// 键盘焦点所在按钮的标识，内容中没有这个按钮时视为没有焦点。
+    pub focus: Option<String>,
+}
+
+impl PluginPage {
+    /// 页面中各按钮的标识，按从上到下的顺序。
+    pub(crate) fn button_ids(&self) -> impl Iterator<Item = &str> {
+        let nodes: &[PageNode] = match &self.state {
+            PageState::Ready(nodes) => nodes,
+            _ => &[],
+        };
+        nodes.iter().filter_map(|node| match node {
+            PageNode::Button { id, .. } => Some(id.as_str()),
+            _ => None,
+        })
+    }
+
+    /// 键盘焦点所在按钮的标识，内容中没有这个按钮时返回 `None`。
+    pub(crate) fn focused_button(&self) -> Option<&str> {
+        let focus = self.focus.as_deref()?;
+        self.button_ids().find(|&id| id == focus)
+    }
 }
 
 /// 页面标签发给插件的事件。
@@ -154,6 +176,7 @@ impl App {
                     page: page.to_owned(),
                     state: PageState::Starting,
                     scroll: 0.0,
+                    focus: None,
                 });
                 (doc, true)
             }

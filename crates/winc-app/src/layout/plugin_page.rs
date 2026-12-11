@@ -218,6 +218,25 @@ impl PageLayouts {
         self.entries.retain(|layout| layout.doc != doc);
     }
 
+    /// 返回使页面 `doc` 中标识为 `id` 的按钮完整落在可视范围内的滚动位置（逻辑像素），
+    /// 按钮已在范围内时返回 `scroll` 本身。
+    ///
+    /// `view_h` 是编辑区的高度，`pad` 是正文列上下的留白，按钮与可视范围的边缘至少相距 `pad`。
+    /// 页面还没有布局，或没有这个按钮时返回 `None`。
+    pub(crate) fn scroll_to_show(
+        &self,
+        doc: DocumentId,
+        id: &str,
+        (view_h, pad): (f32, f32),
+        scroll: f32,
+    ) -> Option<f32> {
+        let layout = self.entries.iter().find(|layout| layout.doc == doc)?;
+        let row = (layout.rows.iter())
+            .find(|row| matches!(&row.kind, RowKind::Button(button) if &**button == id))?;
+        let lowest = row.y + row.h + 2.0 * pad - view_h;
+        Some(scroll.max(lowest).min(row.y))
+    }
+
     /// 返回页面 `doc` 内容滚动的上限（逻辑像素），还没有绘制过时为 0。
     pub(crate) fn max_scroll(&self, doc: DocumentId) -> f32 {
         let found = self.entries.iter().find(|layout| layout.doc == doc);
