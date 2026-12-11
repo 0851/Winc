@@ -1,15 +1,170 @@
 //! 代码插件的进程：按需启动，经 JSON-RPC 收发消息。
+//!
+//! 每个窗口对每个插件至多运行一个进程。进程在第一次使用页面或主进程动作时才启动，没有使用
+//! 过代码插件的窗口不创建线程，也不占用额外的内存。
 
-use super::pages::PageEvent;
+mod messages;
+mod process;
+mod spec;
+mod targets;
+
+use std::time::{Duration, Instant};
+
+use winc_config::Json;
+use winc_lsp::Peer;
+
+use super::pages::{PageEvent, PageNode, PageState};
 use super::*;
 
-/// 窗口中运行着的代码插件进程。
+pub(crate) use process::CodeStarted;
+pub(in crate::app) use spec::{Blocked, CodeLaunch, CodePage, CodePlugin, CodeTarget, resolve};
+
+/// 没有页面也没有新动静的进程在这段时间之后被请求退出（5 分钟）。
+const IDLE_EXIT: Duration = Duration::from_secs(300);
+/// 请求退出后等待进程自行结束的时间，到期后终止进程（2 秒）。
+const EXIT_GRACE: Duration = Duration::from_secs(2);
+/// 进程意外退出的次数达到这个值后不再自动启动。
+const EXIT_LIMIT: usize = 3;
+/// 统计意外退出次数的时间范围（60 秒）。
+const EXIT_WINDOW: Duration = Duration::from_secs(60);
+/// 进程启动之前最多排队的消息数。
+const MAX_QUEUED: usize = 256;
+/// 每次处理插件消息的条数上限，其余留给下一轮，界面线程不会被一个插件占满。
+const BATCH: usize = 64;
+/// 一个插件在 [`NOTICE_WINDOW`] 内最多显示的通知数。
+const NOTICE_LIMIT: usize = 5;
+/// 统计通知数的时间范围（10 秒）。
+const NOTICE_WINDOW: Duration = Duration::from_secs(10);
+/// 进程累计发来这么多无效消息后被停止。
+const IGNORED_LIMIT: u32 = 1000;
+
+/// 进程所处的阶段。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// 正在后台启动，尚未收到 `winc/initialize` 之后的任何回应。
+    Starting,
+    /// 已启动并收到 `winc/initialize`。
+    Running,
+    /// 已请求退出，值为到期终止的时刻。
+    Exiting(Instant),
+    /// 没有进程。
+    Stopped,
+}
+
+/// 一个插件在本窗口中的进程及其记录。
+struct Process {
+    /// 启动的序号，后台启动的结果据此判断是否过期。
+    generation: u64,
+    phase: Phase,
+    /// 进程的连接，`Starting` 与 `Stopped` 阶段没有。
+    peer: Option<Peer>,
+    /// 进程启动之前排入的消息，启动后在 `winc/initialize` 之后依次发出。
+    queue: Vec<String>,
+    /// 最近的意外退出时刻。
+    exits: Vec<Instant>,
+    /// 发给进程的最近一份设置值。
+    settings: Json,
+    /// 最近一次与进程往来的时刻。
+    activity: Instant,
+    /// 最近显示通知的时刻。
+    notices: Vec<Instant>,
+    /// 收到的无效消息数。
+    ignored: u32,
+}
+
+impl std::fmt::Debug for Process {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Process")
+            .field("generation", &self.generation)
+            .field("phase", &self.phase)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Process {
+    fn new(now: Instant) -> Self {
+        Self {
+            generation: 0,
+            phase: Phase::Stopped,
+            peer: None,
+            queue: Vec::new(),
+            exits: Vec::new(),
+            settings: Json::Null,
+            activity: now,
+            notices: Vec::new(),
+            ignored: 0,
+        }
+    }
+
+    /// 终止进程并丢弃排队的消息。
+    fn stop(&mut self) {
+        self.peer = None;
+        self.queue.clear();
+        self.phase = Phase::Stopped;
+    }
+
+    /// 记下一次意外退出。
+    fn record_exit(&mut self, now: Instant) {
+        self.exits
+            .retain(|&at| now.saturating_duration_since(at) < EXIT_WINDOW);
+        self.exits.push(now);
+    }
+
+    /// 近期意外退出的次数是否已使自动启动停止。
+    fn exhausted(&self, now: Instant) -> bool {
+        let recent = (self.exits.iter())
+            .filter(|&&at| now.saturating_duration_since(at) < EXIT_WINDOW)
+            .count();
+        recent >= EXIT_LIMIT
+    }
+
+    /// 发出或排入消息 `body`，没有进程时丢弃。
+    fn send(&mut self, body: String, now: Instant) {
+        self.activity = now;
+        match (self.phase, &self.peer) {
+            (Phase::Running, Some(peer)) => peer.send(body),
+            (Phase::Starting, _) if self.queue.len() < MAX_QUEUED => self.queue.push(body),
+            _ => {}
+        }
+    }
+
+    /// 现在是否可以显示通知，可以时记下这一次。
+    fn allow_notice(&mut self, now: Instant) -> bool {
+        self.notices
+            .retain(|&at| now.saturating_duration_since(at) < NOTICE_WINDOW);
+        if self.notices.len() >= NOTICE_LIMIT {
+            return false;
+        }
+        self.notices.push(now);
+        true
+    }
+}
+
+/// 窗口中运行着的代码插件进程，键为插件标识。
 #[derive(Debug, Default)]
-pub(crate) struct CodeProcesses {}
+pub(crate) struct CodeProcesses {
+    running: BTreeMap<String, Process>,
+    /// 已经用过的启动序号。
+    generation: u64,
+}
 
 impl App {
     /// 把插件 `plugin` 的页面 `page` 上发生的 `event` 交给插件进程。
     pub(crate) fn plugin_page_event(&mut self, plugin: &str, page: &str, event: PageEvent) {
-        let _ = (plugin, page, event);
+        match event {
+            PageEvent::Click(id) => {
+                let params = process::params([("page", page), ("id", &id)]);
+                self.code_send(plugin, "winc/click", params);
+            }
+            PageEvent::Closed => {
+                let params = process::params([("page", page)]);
+                self.code_send(plugin, "winc/pageClosed", params);
+            }
+            PageEvent::Restart => {
+                if let Err(reason) = self.code_activate(plugin, true) {
+                    self.code_fail_pages(plugin, &reason);
+                }
+            }
+        }
     }
 }

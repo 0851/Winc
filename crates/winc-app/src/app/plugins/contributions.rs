@@ -39,6 +39,12 @@ pub(in crate::app) struct Contributions {
     pub(super) skipped_commands: BTreeMap<(usize, usize), (String, hidden::Hidden)>,
     pub(super) dialogs: Vec<PluginDialog>,
     pub(super) dialog_ids: BTreeMap<String, usize>,
+    /// 主进程已可使用的代码插件，键为插件标识。
+    pub(super) code: BTreeMap<String, code::CodePlugin>,
+    /// 主进程不能使用的代码插件及其原因，键为插件标识。
+    pub(super) code_blocked: BTreeMap<String, hidden::Hidden>,
+    /// 清单中指向可用页面或主进程动作的键绑定：插件序号、绑定在清单中的序号和目标。
+    pub(super) code_keys: Vec<(usize, usize, code::CodeTarget)>,
     pub(super) input_plugins: Vec<PluginInputGroup>,
     pub(super) snippets: SnippetIndex,
     pub(super) reads_selection: bool,
@@ -605,6 +611,30 @@ impl Contributions {
                     out.commands.push(entry);
                 }
             }
+            if let Some(main) = &plugin.main {
+                match code::resolve(installed, plugin, main, (grants, saved), &source) {
+                    Ok(code) => {
+                        out.code.insert(plugin.id.clone(), code);
+                    }
+                    Err(blocked) => {
+                        let reason = match blocked {
+                            code::Blocked::Permission => {
+                                problems.push(uncovered("main", &main.command));
+                                hidden::Hidden::Permission
+                            }
+                            code::Blocked::Platform => hidden::Hidden::Platform(main.platforms),
+                        };
+                        out.code_blocked.insert(plugin.id.clone(), reason);
+                    }
+                }
+                for (row, binding) in plugin.keybindings.iter().enumerate() {
+                    if let Some(target) = code::CodeTarget::of(&binding.target)
+                        && out.code_usable(&target)
+                    {
+                        out.code_keys.push((index, row, target));
+                    }
+                }
+            }
             for theme in &installed.assets.themes {
                 if out.themes.iter().any(|entry| entry.id == theme.id) {
                     problems.push(conflict("themes", &theme.id));
@@ -1031,6 +1061,7 @@ impl App {
             watcher.track_root_entries(track_root);
         }
         self.invalidate_plugin_interface();
+        self.code_contributions_changed(&old);
         let active = self.contributions();
         let file_types = active
             .map(|active| &active.files)

@@ -1,0 +1,177 @@
+//! 代码插件主进程的声明：权限检查、启动所需的信息、页面和触发目标。
+
+use std::path::PathBuf;
+
+use winc_config::Json;
+use winc_config::plugin::{
+    KeybindingTarget, MainProcess, Permission, Platform, Plugin, permits_direct,
+};
+
+use super::*;
+
+/// 启动主进程所需的信息，变化时进程重新启动。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::app) struct CodeLaunch {
+    /// 插件所在的目录，也是进程的工作目录。
+    pub(in crate::app) folder: PathBuf,
+    /// 命令行拆分后的各词，其中的 `${plugin:dir}` 尚未代入。
+    pub(in crate::app) words: Vec<String>,
+}
+
+/// 插件声明的一个页面。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::app) struct CodePage {
+    /// 插件内的页面标识。
+    pub(in crate::app) id: String,
+    /// 按当前界面语言解析的标题。
+    pub(in crate::app) title: String,
+}
+
+/// 本窗口中可以使用的代码插件。
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::app) struct CodePlugin {
+    /// 插件的显示名称。
+    pub(in crate::app) name: Arc<str>,
+    /// 主进程的启动信息。
+    pub(in crate::app) launch: CodeLaunch,
+    /// 插件声明的页面。
+    pub(in crate::app) pages: Vec<CodePage>,
+    /// 非机密设置的当前值，键为设置标识。
+    pub(in crate::app) settings: Json,
+}
+
+/// 主进程不能使用的原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum Blocked {
+    /// 用户批准的权限没有覆盖启动的程序。
+    Permission,
+    /// 主进程不支持本机的系统。
+    Platform,
+}
+
+/// 按用户批准的权限 `grants` 检查插件 `plugin` 的主进程 `main`，可以使用时返回启动信息。
+///
+/// `saved` 是保存的设置值。进程总在本机运行，不随项目所在的主机改变。`main` 声明的各个系统都要
+/// 被权限覆盖，与命令相同。
+pub(in crate::app) fn resolve(
+    installed: &InstalledPlugin,
+    plugin: &Plugin,
+    main: &MainProcess,
+    (grants, saved): (&[Permission], Option<&BTreeMap<String, Json>>),
+    name: &Arc<str>,
+) -> Result<CodePlugin, Blocked> {
+    if !main.platforms.contains(Platform::LOCAL) {
+        return Err(Blocked::Platform);
+    }
+    let words = winc_config::split_tool_command(&main.command, None).unwrap_or_default();
+    let covered = words.split_first().is_some_and(|(program, args)| {
+        (main.platforms.iter())
+            .all(|platform| permits_direct(grants, program, args, platform == Platform::Windows))
+    });
+    if !covered {
+        return Err(Blocked::Permission);
+    }
+    let settings = (plugin.settings.iter())
+        .filter(|setting| !setting.is_secret())
+        .map(|setting| (setting.key.clone(), setting.value(saved).clone()));
+    Ok(CodePlugin {
+        name: Arc::clone(name),
+        launch: CodeLaunch {
+            folder: installed.folder.clone(),
+            words,
+        },
+        pages: (plugin.pages.iter())
+            .map(|page| CodePage {
+                id: page.id.clone(),
+                title: page.title.clone(),
+            })
+            .collect(),
+        settings: Json::object(settings),
+    })
+}
+
+/// 清单中指向代码插件的页面或主进程动作。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::app) enum CodeTarget {
+    /// 打开插件的页面。
+    Page {
+        /// 插件标识。
+        plugin: String,
+        /// 插件内的页面标识。
+        page: String,
+    },
+    /// 把动作交给主进程。
+    Main {
+        /// 插件标识。
+        plugin: String,
+        /// 动作标识。
+        action: String,
+    },
+}
+
+impl CodeTarget {
+    /// 返回清单目标 `target` 指向的页面或动作，目标不是这两种时为 `None`。
+    pub(in crate::app) fn of(target: &KeybindingTarget) -> Option<Self> {
+        let split = |id: &str, prefix: &str| {
+            let (plugin, local) = id.strip_prefix(prefix)?.rsplit_once('.')?;
+            Some((plugin.to_owned(), local.to_owned()))
+        };
+        match target {
+            KeybindingTarget::Page(id) => {
+                let (plugin, page) = split(id, "page:")?;
+                Some(Self::Page { plugin, page })
+            }
+            KeybindingTarget::Main(id) => {
+                let (plugin, action) = split(id, "main:")?;
+                Some(Self::Main { plugin, action })
+            }
+            _ => None,
+        }
+    }
+
+    /// 目标所属插件的标识。
+    pub(in crate::app) fn plugin(&self) -> &str {
+        match self {
+            Self::Page { plugin, .. } | Self::Main { plugin, .. } => plugin,
+        }
+    }
+}
+
+impl Contributions {
+    /// 目标 `target` 指向的主进程已可使用，页面已声明。
+    pub(in crate::app) fn code_usable(&self, target: &CodeTarget) -> bool {
+        let Some(code) = self.code.get(target.plugin()) else {
+            return false;
+        };
+        match target {
+            CodeTarget::Page { page, .. } => code.pages.iter().any(|each| each.id == *page),
+            CodeTarget::Main { .. } => true,
+        }
+    }
+
+    /// 返回插件 `plugin`（安装列表中的序号）的第 `row` 个键绑定在 `code_keys` 中的序号。
+    pub(in crate::app) fn code_key(&self, plugin: usize, row: usize) -> Option<usize> {
+        (self.code_keys.iter()).position(|&(at, binding, _)| (at, binding) == (plugin, row))
+    }
+
+    /// 返回目标 `target` 的名称：页面的标题或动作的标识，目标不可用时为空。
+    pub(in crate::app) fn code_title<'a>(&'a self, target: &'a CodeTarget) -> &'a str {
+        let Some(code) = self.code.get(target.plugin()) else {
+            return "";
+        };
+        match target {
+            CodeTarget::Page { page, .. } => (code.pages.iter())
+                .find(|each| each.id == *page)
+                .map_or("", |each| each.title.as_str()),
+            CodeTarget::Main { action, .. } => action,
+        }
+    }
+
+    /// 依次返回各插件声明的页面：插件标识、插件和页面。
+    pub(in crate::app) fn code_pages(
+        &self,
+    ) -> impl Iterator<Item = (&str, &CodePlugin, &CodePage)> {
+        (self.code.iter())
+            .flat_map(|(id, code)| (code.pages.iter()).map(move |page| (id.as_str(), code, page)))
+    }
+}

@@ -51,6 +51,8 @@ enum Target {
     Command(usize),
     Snippet(String),
     Dialog(usize),
+    /// 代码插件的页面或主进程动作。
+    Code(code::CodeTarget),
 }
 
 impl Target {
@@ -76,7 +78,9 @@ impl Target {
                 .then(|| Self::Snippet(id.clone())),
             KeybindingTarget::Dialog(id) => all.dialog_ids.get(id).copied().map(Self::Dialog),
             KeybindingTarget::InlineSnippet(_) => None,
-            KeybindingTarget::Page(_) | KeybindingTarget::Main(_) => None,
+            KeybindingTarget::Page(_) | KeybindingTarget::Main(_) => code::CodeTarget::of(value)
+                .filter(|target| all.code_usable(target))
+                .map(Self::Code),
         }
     }
 }
@@ -368,7 +372,13 @@ impl Interface {
                     let skipped = (all.skipped_commands.values()).find(|(id, _)| {
                         matches!(&button.target, KeybindingTarget::Command(target) if target == id)
                     });
-                    let reason = skipped.map_or(Hidden::Target, |&(_, reason)| reason);
+                    // 页面和主进程动作的目标因主进程不可用而未收集时，以此为原因。
+                    let blocked = code::CodeTarget::of(&button.target)
+                        .and_then(|target| all.code_blocked.get(target.plugin()).copied());
+                    let reason = skipped
+                        .map(|&(_, reason)| reason)
+                        .or(blocked)
+                        .unwrap_or(Hidden::Target);
                     out.skipped.insert((index, row), reason);
                     continue;
                 };
@@ -586,6 +596,7 @@ impl App {
                 (!matches_platform(dialog.platforms, platform))
                     .then_some(Hidden::Platform(dialog.platforms))
             }
+            Target::Code(ref target) => (!self.code_available(target)).then_some(Hidden::Target),
         }
     }
 
@@ -615,6 +626,9 @@ impl App {
             }
             Target::Dialog(index) => {
                 self.open_plugin_dialog(index, at);
+            }
+            Target::Code(target) => {
+                self.run_code_target(&target);
             }
             _ => {}
         }
@@ -779,6 +793,7 @@ impl App {
                     .dialogs
                     .get(*index)
                     .map_or("", |dialog| dialog.dialog.title.as_str()),
+                Target::Code(target) => all.code_title(target),
             })
     }
 

@@ -1,6 +1,7 @@
 //! 插件页及工具选择。
 
 mod authoring;
+mod code;
 mod commands;
 mod community;
 mod confirm;

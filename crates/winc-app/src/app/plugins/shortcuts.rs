@@ -20,6 +20,8 @@ pub(in crate::app) enum PluginKey {
     Command(usize),
     Snippet(usize),
     Dialog(usize),
+    /// 代码插件的页面或动作，序号是 `Contributions` 中 `code_keys` 的下标。
+    Code(usize),
     Chord,
 }
 
@@ -187,7 +189,10 @@ impl Shortcuts {
                         let target = active.dialog_ids.get(id).copied().map(PluginKey::Dialog);
                         (target, id.as_str())
                     }
-                    KeybindingTarget::Page(id) | KeybindingTarget::Main(id) => (None, id.as_str()),
+                    KeybindingTarget::Page(id) | KeybindingTarget::Main(id) => {
+                        let target = active.code_key(index, row).map(PluginKey::Code);
+                        (target, id.as_str())
+                    }
                 };
                 let (Some(keys), Some(target)) = (keymap::parse_spec(spec), target) else {
                     if local {
@@ -438,6 +443,11 @@ impl App {
                     continue;
                 }
             }
+            if let PluginKey::Code(index) = target
+                && !self.code_key_available(index)
+            {
+                continue;
+            }
             match (pending, second) {
                 (None, None) => return Some(target),
                 (None, Some(_)) => return Some(PluginKey::Chord),
@@ -481,6 +491,10 @@ impl App {
             PluginKey::Command(index) => Some(self.run_plugin_command(index)),
             PluginKey::Snippet(index) => Some(self.run_plugin_snippet(index)),
             PluginKey::Dialog(index) => Some(self.open_plugin_dialog(index, PluginTarget::Active)),
+            PluginKey::Code(index) => {
+                let target = self.contributions()?.code_keys.get(index)?.2.clone();
+                Some(self.run_code_target(&target))
+            }
             PluginKey::Chord => None,
         }
     }

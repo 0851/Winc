@@ -1,0 +1,94 @@
+//! 代码插件发来的页面内容：按上限截取，只写入发出消息的插件自己的页面。
+
+use super::*;
+use crate::app::plugins::pages::{PageNode, PageState};
+
+fn node(kind: &str, fields: &[(&str, Json)]) -> Json {
+    let mut map = vec![("type", Json::String(kind.into()))];
+    map.extend(fields.iter().map(|(key, value)| (*key, value.clone())));
+    Json::object(map)
+}
+
+fn text(value: &str) -> Json {
+    Json::String(value.into())
+}
+
+fn render(page: &str, nodes: Vec<Json>) -> String {
+    let params = Json::object([("page", text(page)), ("nodes", Json::Array(nodes))]);
+    let message = Json::object([
+        ("jsonrpc", text("2.0")),
+        ("method", text("winc/render")),
+        ("params", params),
+    ]);
+    message.compact()
+}
+
+/// 内容中无效的节点被略去，节点数和文字长度受上限约束，按钮标识超过 64 个字符的按钮被略去。
+/// 内容只写入发出消息的插件的同名页面，另一个插件的同名页面不受影响，格式错误的消息不改变
+/// 任何页面。
+#[test]
+fn render_messages_fill_only_the_senders_page_and_obey_the_caps() {
+    let dir = sample_folder("settings-plugin-code-render");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    let (mine, _) = app.open_plugin_page("acme.a", "main", "A").unwrap();
+    let (other, _) = app.open_plugin_page("acme.b", "main", "B").unwrap();
+    let (second, _) = app.open_plugin_page("acme.a", "second", "A2").unwrap();
+
+    let long_id = "x".repeat(65);
+    let edge_id = "y".repeat(64);
+    let mut nodes = vec![
+        node("video", &[("text", text("unknown"))]),
+        node(
+            "button",
+            &[("id", text(&long_id)), ("text", text("too long"))],
+        ),
+        node("button", &[("text", text("no id"))]),
+        node("heading", &[]),
+        node(
+            "button",
+            &[("id", text(&edge_id)), ("primary", Json::Bool(true))],
+        ),
+    ];
+    nodes.extend((0..300).map(|_| node("text", &[("text", text(&"字".repeat(3000)))])));
+    app.code_message("acme.a", &render("main", nodes));
+
+    let state = |app: &App, doc| app.plugin_page(doc).unwrap().state.clone();
+    let PageState::Ready(content) = state(&app, mine) else {
+        panic!("the page must receive the content");
+    };
+    assert_eq!(content.len(), 256);
+    assert_eq!(
+        content[0],
+        PageNode::Button {
+            id: edge_id.clone(),
+            text: edge_id,
+            primary: true
+        }
+    );
+    assert!(
+        content[1..]
+            .iter()
+            .all(|node| { matches!(node, PageNode::Text(text) if text.chars().count() == 2000) })
+    );
+    assert_eq!(state(&app, other), PageState::Starting);
+    assert_eq!(state(&app, second), PageState::Starting);
+
+    for body in [
+        "not json".to_owned(),
+        "[]".to_owned(),
+        r#"{"jsonrpc":"2.0","method":"winc/render","params":{"page":1,"nodes":[]}}"#.to_owned(),
+        r#"{"jsonrpc":"2.0","method":"winc/render","params":{"page":"main"}}"#.to_owned(),
+        r#"{"jsonrpc":"2.0","id":7,"method":"winc/render","params":{}}"#.to_owned(),
+    ] {
+        app.code_message("acme.a", &body);
+    }
+    assert_eq!(state(&app, mine), PageState::Ready(content));
+    assert_eq!(state(&app, other), PageState::Starting);
+    delete_for_test(&dir).unwrap();
+}

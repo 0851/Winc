@@ -233,6 +233,10 @@ pub enum UserEvent {
     PluginCommandFinished(Box<plugins::background::PluginCommandFinished>),
     /// 后台插件命令运行途中有了待写入输出记录的行。
     PluginCommandOutput,
+    /// 代码插件的进程有消息等待处理，值为插件标识。
+    CodePlugin(String),
+    /// 后台已启动代码插件的进程，或确认无法启动。
+    CodePluginStarted(Box<plugins::code::CodeStarted>),
     /// 凭据线程已完成插件机密设置的读写。
     PluginSecrets(Box<plugins::secrets::SecretsDone>),
     /// 项目根目录的名称表已读出。

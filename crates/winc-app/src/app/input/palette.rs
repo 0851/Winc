@@ -7,6 +7,7 @@
 use winc_i18n::t;
 
 use super::*;
+use crate::app::plugins::code::CodeTarget;
 use crate::keymap::{self, Action};
 
 /// 命令面板列出的命令列表。
@@ -209,7 +210,15 @@ impl App {
         let dialogs = self.plugin_dialogs();
         let groups = self.plugin_input_groups();
         let installed = self.settings.listed.plugins;
-        if !commands.is_empty() || !dialogs.is_empty() || !groups.is_empty() || installed != 0 {
+        let pages = self
+            .contributions()
+            .map_or(0, |all| all.code_pages().count());
+        if !commands.is_empty()
+            || !dialogs.is_empty()
+            || pages != 0
+            || !groups.is_empty()
+            || installed != 0
+        {
             let query = needle(&query);
             let context = self.plugin_command_context();
             let mut added: Vec<_> = commands
@@ -252,7 +261,31 @@ impl App {
                     added.push((score, dialogs_base + index));
                 }
             }
-            let base = dialogs_base + dialogs.len();
+            let pages_base = dialogs_base + dialogs.len();
+            for index in 0..pages {
+                let Some((_, code, page)) = self.plugin_code_page(index) else {
+                    continue;
+                };
+                let title = t!(
+                    "settings-plugin-page-palette",
+                    name = code.name.as_ref(),
+                    title = page.title.as_str()
+                );
+                let english = format!("{}: Open {}", code.name, page.title);
+                if let Some(score) = palette_score(
+                    &query,
+                    &[
+                        title.as_str(),
+                        english.as_str(),
+                        page.title.as_str(),
+                        code.name.as_ref(),
+                        page.id.as_str(),
+                    ],
+                ) {
+                    added.push((score, pages_base + index));
+                }
+            }
+            let base = pages_base + pages;
             for (index, group) in groups.iter().enumerate() {
                 let title = t!(
                     "settings-plugin-remembered-palette",
@@ -308,6 +341,18 @@ impl App {
             return Some((std::borrow::Cow::Owned(title), ""));
         }
         let offset = offset.checked_sub(dialogs.len())?;
+        if let Some((_, code, page)) = self.plugin_code_page(offset) {
+            let title = t!(
+                "settings-plugin-page-palette",
+                name = code.name.as_ref(),
+                title = page.title.as_str()
+            );
+            return Some((std::borrow::Cow::Owned(title), ""));
+        }
+        let pages = self
+            .contributions()
+            .map_or(0, |all| all.code_pages().count());
+        let offset = offset.checked_sub(pages)?;
         let groups = self.plugin_input_groups();
         let title = if let Some(group) = groups.get(offset) {
             t!(
@@ -352,6 +397,22 @@ impl App {
                 return;
             }
             let offset = offset - dialogs_len;
+            let target = self
+                .plugin_code_page(offset)
+                .map(|(plugin, _, page)| CodeTarget::Page {
+                    plugin: plugin.to_owned(),
+                    page: page.id.clone(),
+                });
+            if let Some(target) = target {
+                self.close_picker();
+                self.run_code_target(&target);
+                self.request_redraw();
+                return;
+            }
+            let pages = self
+                .contributions()
+                .map_or(0, |all| all.code_pages().count());
+            let offset = offset - pages;
             let groups = self.plugin_input_groups();
             if let Some(plugin_id) = groups.get(offset).map(|group| group.plugin_id.clone()) {
                 self.close_picker();

@@ -804,6 +804,8 @@ impl App {
             UserEvent::PluginIcons(icons) => self.receive_plugin_icons(icons),
             UserEvent::PluginCommandFinished(done) => self.finish_background_plugin_command(*done),
             UserEvent::PluginCommandOutput => self.drain_plugin_output(),
+            UserEvent::CodePlugin(plugin) => self.code_wake(&plugin),
+            UserEvent::CodePluginStarted(started) => self.code_started(*started),
             UserEvent::PluginSecrets(done) => self.receive_plugin_secrets(*done),
             UserEvent::ProjectPlugins(project) => self.project_plugins_loaded(*project),
             UserEvent::SnippetFiles(files) => self.snippet_files_loaded(*files),
@@ -994,6 +996,7 @@ impl App {
         earliest(&mut wake, self.auto_save_tick(now));
         let copying = self.copy_tick(now);
         earliest(&mut wake, copying);
+        earliest(&mut wake, self.code_tick(now));
         if self.git_trust_due() {
             self.check_git_trust();
         }

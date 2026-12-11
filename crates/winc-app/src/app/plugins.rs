@@ -15,7 +15,6 @@ mod authoring;
 pub(crate) mod background;
 mod candidates;
 mod choose;
-#[allow(dead_code, reason = "SCAFFOLD")]
 pub(crate) mod code;
 mod community;
 mod confirm;
@@ -35,7 +34,6 @@ mod locales;
 pub(crate) mod logs;
 pub(crate) mod nearest;
 pub(crate) mod page_input;
-#[allow(dead_code, reason = "SCAFFOLD")]
 pub(crate) mod pages;
 mod platforms;
 pub(in crate::app) mod problems;
@@ -419,10 +417,8 @@ pub(crate) struct Plugins {
     updates: updates::PluginUpdateState,
     docs: docs::DocTabs,
     /// 本窗口打开的插件页面。
-    #[allow(dead_code, reason = "SCAFFOLD")]
     pages: pages::PluginPages,
     /// 本窗口运行着的代码插件进程。
-    #[allow(dead_code, reason = "SCAFFOLD")]
     code: code::CodeProcesses,
     user_snippets: user_snippets::UserSnippets,
     /// 本窗口中用户为各语言切换的自动换行，键为语言标识。

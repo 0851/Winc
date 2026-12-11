@@ -62,8 +62,9 @@ fn replaced_binding(binding: &plugin::Keybinding, user: &[Keys]) -> Option<(Stri
     }
     let (own, snippet) = match &binding.target {
         KeybindingTarget::Command(id) => (Action::from_id(id), false),
-        KeybindingTarget::Dialog(_) => (None, false),
-        KeybindingTarget::Page(_) | KeybindingTarget::Main(_) => return None,
+        KeybindingTarget::Dialog(_) | KeybindingTarget::Page(_) | KeybindingTarget::Main(_) => {
+            (None, false)
+        }
         KeybindingTarget::NamedSnippet(_) | KeybindingTarget::InlineSnippet(_) => (None, true),
     };
     let table = keymap::current();
@@ -160,7 +161,17 @@ impl Names<'_> {
                 })
             }
             KeybindingTarget::InlineSnippet(_) => None,
-            KeybindingTarget::Page(_) | KeybindingTarget::Main(_) => None,
+            KeybindingTarget::Page(id) => {
+                let id = id.strip_prefix("page:")?;
+                self.owned(id, |plugin, _, own| {
+                    let page = plugin.pages.iter().find(|page| page.id == own)?;
+                    Some(page.title.clone())
+                })
+            }
+            KeybindingTarget::Main(id) => {
+                let id = id.strip_prefix("main:")?;
+                self.owned(id, |_, _, own| Some(own.to_owned()))
+            }
         }
     }
 
@@ -264,6 +275,8 @@ pub(in crate::app) fn provides(
     push(t!("settings-plugin-provides-snippets"), snippets.collect());
     let dialogs = plugin.dialogs.iter().map(|dialog| dialog.title.as_str());
     push(t!("settings-plugin-provides-dialogs"), unique(dialogs));
+    let pages = plugin.pages.iter().map(|page| page.title.as_str());
+    push(t!("settings-plugin-provides-pages"), unique(pages));
     let defined = (plugin.definitions.iter()).map(|spec| spec.definition.name.as_str());
     push(t!("settings-plugin-provides-languages"), unique(defined));
     let mut types = Vec::new();

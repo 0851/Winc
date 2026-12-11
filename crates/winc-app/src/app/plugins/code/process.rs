@@ -1,0 +1,456 @@
+//! 进程的启动、消息的收发、意外退出与空闲回收。
+
+use std::path::Path;
+
+use winc_lsp::{Incoming, Launch};
+
+use super::messages::{self, Inbound};
+use super::*;
+
+/// 协议版本。
+const PROTOCOL: f64 = 1.0;
+
+/// 返回各值都是字符串的参数对象。
+pub(super) fn params<const N: usize>(pairs: [(&str, &str); N]) -> Json {
+    Json::object(pairs.map(|(key, value)| (key, Json::String(value.to_owned()))))
+}
+
+/// 后台启动进程的结果。
+pub(crate) struct CodeStarted {
+    plugin: String,
+    /// 发起启动时的序号。
+    generation: u64,
+    /// 已启动的连接，或无法启动的原因。
+    result: Result<Peer, String>,
+}
+
+impl std::fmt::Debug for CodeStarted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CodeStarted")
+            .field("plugin", &self.plugin)
+            .finish_non_exhaustive()
+    }
+}
+
+/// 展开 `word` 中的 `${plugin:dir}`。命令先拆成词再代入，插件目录含空格时仍是一个参数。
+fn expand(word: &str, folder: &Path) -> String {
+    word.replace("${plugin:dir}", &folder.to_string_lossy())
+}
+
+/// 返回程序 `program` 的路径：写成路径的原样使用，其余在用户 shell 的 `PATH` 中查找。
+fn program_path(shell: &winc_editor::shell::Shell, program: &str) -> Result<PathBuf, String> {
+    let names_path = program.contains('/') || (cfg!(windows) && program.contains(['\\', ':']));
+    if names_path {
+        return Ok(PathBuf::from(program));
+    }
+    shell
+        .find(program)
+        .ok_or_else(|| t!("settings-plugin-code-program-missing", program = program))
+}
+
+/// 按 `launch` 启动进程，`wake` 在有消息到达时调用。要等待用户 shell 的环境，在后台线程调用。
+fn launch_process(
+    shell: &winc_editor::shell::Shell,
+    launch: &CodeLaunch,
+    wake: impl Fn() + Send + Sync + 'static,
+) -> Result<Peer, String> {
+    let (program, args) = (launch.words.split_first())
+        .ok_or_else(|| t!("settings-plugin-code-program-missing", program = ""))?;
+    let path = program_path(shell, &expand(program, &launch.folder))?;
+    let mut command = shell.command(&path);
+    command
+        .args(args.iter().map(|arg| expand(arg, &launch.folder)))
+        .current_dir(&launch.folder);
+    Peer::start(Launch::Command(command), messages::MAX_MESSAGE, wake)
+        .map_err(|error| error.to_string())
+}
+
+/// 返回标准错误末尾的最后一行有内容的文字，过长时截短。
+fn last_line(tail: &str) -> String {
+    let line = (tail.lines().rev())
+        .map(str::trim)
+        .find(|line| !line.is_empty());
+    line.map_or_else(String::new, |line| match line.char_indices().nth(200) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_owned(),
+    })
+}
+
+impl App {
+    /// 确保插件 `plugin` 的进程在运行：没有时在后台启动，返回是否新启动了进程。
+    ///
+    /// 新启动时插件已打开的页面回到启动中的状态，并依次排入 `winc/pageOpened`。`force` 为真时
+    /// 不理会近期意外退出的次数，用于用户明确要求重新启动。
+    ///
+    /// # Errors
+    ///
+    /// 插件不可用，或近期意外退出过多而不再自动启动时返回说明。
+    pub(in crate::app) fn code_activate(
+        &mut self,
+        plugin: &str,
+        force: bool,
+    ) -> Result<bool, String> {
+        let name = self.plugin_display_name(plugin);
+        let unavailable = || t!("settings-plugin-code-unavailable", name = name.as_str());
+        let launch = (self.contributions())
+            .and_then(|all| all.code.get(plugin))
+            .map(|code| code.launch.clone())
+            .ok_or_else(unavailable)?;
+        let proxy = self.link.proxy.clone().ok_or_else(unavailable)?;
+        let shell = self.format.formatter.shell().clone();
+        let now = Instant::now();
+        let plugins: &mut Plugins = self.plugins.as_mut().ok_or_else(unavailable)?;
+        let process =
+            (plugins.code.running.entry(plugin.to_owned())).or_insert_with(|| Process::new(now));
+        process.activity = now;
+        match process.phase {
+            Phase::Starting | Phase::Running => return Ok(false),
+            Phase::Exiting(_) => process.stop(),
+            Phase::Stopped => {}
+        }
+        if force {
+            process.exits.clear();
+        } else if process.exhausted(now) {
+            return Err(t!("settings-plugin-code-loop", name = name));
+        }
+        plugins.code.generation += 1;
+        let generation = plugins.code.generation;
+        process.generation = generation;
+        process.phase = Phase::Starting;
+        process.ignored = 0;
+        for page in plugins.pages.of_plugin_mut(plugin) {
+            page.state = PageState::Starting;
+            let body = messages::notification("winc/pageOpened", params([("page", &page.page)]));
+            process.queue.push(body);
+        }
+        let id = plugin.to_owned();
+        winc_editor::background::spawn_blocking(move || {
+            let wake = {
+                let (proxy, id) = (proxy.clone(), id.clone());
+                move || {
+                    let _ = proxy.send_event(UserEvent::CodePlugin(id.clone()));
+                }
+            };
+            let result = launch_process(&shell, &launch, wake);
+            let started = CodeStarted {
+                plugin: id,
+                generation,
+                result,
+            };
+            let _ = proxy.send_event(UserEvent::CodePluginStarted(Box::new(started)));
+        });
+        self.request_redraw();
+        Ok(true)
+    }
+
+    /// 排入或发出给插件 `plugin` 的通知 `method`。插件没有进程时不做什么。
+    pub(in crate::app) fn code_send(&mut self, plugin: &str, method: &str, params: Json) {
+        let process = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.code.running.get_mut(plugin));
+        if let Some(process) = process {
+            process.send(messages::notification(method, params), Instant::now());
+        }
+    }
+
+    /// 把插件 `plugin` 的全部页面显示为已停止，说明为 `message`。
+    pub(in crate::app) fn code_fail_pages(&mut self, plugin: &str, message: &str) {
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        let mut any = false;
+        for page in plugins.pages.of_plugin_mut(plugin) {
+            page.state = PageState::Failed(message.to_owned());
+            any = true;
+        }
+        if any {
+            self.request_redraw();
+        }
+    }
+
+    /// 后台启动完成：连接进程，发出 `winc/initialize` 和启动前排入的消息。
+    pub(in crate::app) fn code_started(&mut self, started: CodeStarted) {
+        let CodeStarted {
+            plugin,
+            generation,
+            result,
+        } = started;
+        let now = Instant::now();
+        let settings = (self.contributions())
+            .and_then(|all| all.code.get(&plugin))
+            .map(|code| code.settings.clone());
+        let name = self.plugin_display_name(&plugin);
+        let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(&plugin))
+        else {
+            return;
+        };
+        // 过期的启动结果直接丢弃，连接随之释放并终止进程。
+        if process.generation != generation || process.phase != Phase::Starting {
+            return;
+        }
+        let message = match (result, settings) {
+            (Ok(peer), Some(settings)) => {
+                let hello = Json::object([
+                    ("protocol", Json::Number(PROTOCOL)),
+                    ("plugin", Json::String(plugin.clone())),
+                    (
+                        "locale",
+                        Json::String(crate::current_locale().tag().to_owned()),
+                    ),
+                    ("settings", settings.clone()),
+                ]);
+                peer.send(messages::notification("winc/initialize", hello));
+                process.queue.drain(..).for_each(|body| peer.send(body));
+                process.peer = Some(peer);
+                process.phase = Phase::Running;
+                process.settings = settings;
+                process.activity = now;
+                // 进程在连接保存之前发来的消息不会再触发唤醒。
+                self.code_wake(&plugin);
+                return;
+            }
+            (Ok(_), None) => {
+                process.stop();
+                t!("settings-plugin-code-unavailable", name = name)
+            }
+            (Err(reason), _) => {
+                process.stop();
+                process.record_exit(now);
+                t!(
+                    "settings-plugin-code-start-failed",
+                    name = name,
+                    reason = reason
+                )
+            }
+        };
+        self.code_fail_pages(&plugin, &message);
+    }
+
+    /// 取出并处理插件 `plugin` 已发来的消息，一次至多 [`BATCH`] 条，还有剩余时再唤醒一次。
+    pub(in crate::app) fn code_wake(&mut self, plugin: &str) {
+        let mut items = Vec::new();
+        let peer = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin)?.peer.as_ref());
+        let Some(peer) = peer else {
+            return;
+        };
+        let more = peer.drain(BATCH, &mut items);
+        for item in items {
+            match item {
+                Incoming::Message(body) => self.code_message(plugin, &body),
+                Incoming::Skipped(_) => self.code_ignored(plugin),
+                Incoming::Exited(code) => self.code_exited(plugin, code),
+            }
+        }
+        if more && let Some(proxy) = &self.link.proxy {
+            let _ = proxy.send_event(UserEvent::CodePlugin(plugin.to_owned()));
+        }
+    }
+
+    /// 处理插件 `plugin` 发来的一条消息正文。无效的消息只计数。
+    pub(in crate::app) fn code_message(&mut self, plugin: &str, body: &str) {
+        let now = Instant::now();
+        if let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
+        {
+            process.activity = now;
+        }
+        match messages::parse(body) {
+            Inbound::Render { page, nodes } => self.code_render(plugin, &page, nodes),
+            Inbound::Notify { message, error } => self.code_notify(plugin, &message, error),
+            Inbound::Request(id) => {
+                let process = self
+                    .plugins
+                    .as_mut()
+                    .and_then(|p| p.code.running.get_mut(plugin));
+                if let Some(process) = process {
+                    process.send(messages::method_not_found(id), now);
+                }
+            }
+            Inbound::Invalid => self.code_ignored(plugin),
+        }
+    }
+
+    /// 把 `nodes` 设为插件 `plugin` 的页面 `page` 在每个标签中的内容，只有可见的页面变化时才
+    /// 重绘。
+    fn code_render(&mut self, plugin: &str, page: &str, nodes: Vec<PageNode>) {
+        let active = self.editor.active().map(|doc| doc.id);
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        let mut visible = false;
+        for open in plugins
+            .pages
+            .of_plugin_mut(plugin)
+            .filter(|open| open.page == page)
+        {
+            if matches!(&open.state, PageState::Ready(old) if *old == nodes) {
+                continue;
+            }
+            open.state = PageState::Ready(nodes.clone());
+            visible |= active == Some(open.doc);
+        }
+        if visible {
+            self.request_redraw();
+        }
+    }
+
+    /// 显示插件 `plugin` 发来的通知，超过频率上限的通知被丢弃。
+    fn code_notify(&mut self, plugin: &str, message: &str, error: bool) {
+        let now = Instant::now();
+        let process = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.code.running.get_mut(plugin));
+        if !process.is_some_and(|process| process.allow_notice(now)) {
+            return;
+        }
+        let name = self.plugin_display_name(plugin);
+        let kind = if error {
+            NoticeKind::Error
+        } else {
+            NoticeKind::Info
+        };
+        self.notify(
+            kind,
+            t!(
+                "settings-plugin-code-notice",
+                name = name,
+                message = message
+            ),
+        );
+    }
+
+    /// 记下插件 `plugin` 发来的一条无效消息，累计过多时停止进程。
+    fn code_ignored(&mut self, plugin: &str) {
+        let now = Instant::now();
+        let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
+        else {
+            return;
+        };
+        process.ignored = process.ignored.saturating_add(1);
+        if process.ignored <= IGNORED_LIMIT {
+            return;
+        }
+        process.stop();
+        process.record_exit(now);
+        let message = t!(
+            "settings-plugin-code-flood",
+            name = self.plugin_display_name(plugin)
+        );
+        self.code_fail_pages(plugin, &message);
+    }
+
+    /// 插件 `plugin` 的进程已退出，`code` 为退出码。
+    ///
+    /// 不是应要求退出的话，记下这次退出并把插件的页面显示为已停止。
+    fn code_exited(&mut self, plugin: &str, code: Option<i32>) {
+        let now = Instant::now();
+        let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
+        else {
+            return;
+        };
+        let tail = process
+            .peer
+            .as_ref()
+            .map(Peer::stderr_tail)
+            .unwrap_or_default();
+        let requested = matches!(process.phase, Phase::Exiting(_));
+        process.stop();
+        if requested {
+            return;
+        }
+        process.record_exit(now);
+        let name = self.plugin_display_name(plugin);
+        let mut message = match code {
+            Some(code) => t!("settings-plugin-code-exited", name = name, code = code),
+            None => t!("settings-plugin-code-killed", name = name),
+        };
+        let detail = last_line(&tail);
+        if !detail.is_empty() {
+            message = format!("{message} {detail}");
+        }
+        self.code_fail_pages(plugin, &message);
+    }
+
+    /// 回收没有页面且久未往来的进程，返回下一次需要处理的时刻。没有进程时不做什么。
+    pub(in crate::app) fn code_tick(&mut self, now: Instant) -> Option<Instant> {
+        let plugins: &mut Plugins = self.plugins.as_mut()?;
+        if plugins.code.running.is_empty() {
+            return None;
+        }
+        let mut wake: Option<Instant> = None;
+        let mut due = |at: Instant| wake = Some(wake.map_or(at, |soon| soon.min(at)));
+        for (id, process) in &mut plugins.code.running {
+            match process.phase {
+                Phase::Running if !plugins.pages.any_of(id) => {
+                    let idle = process.activity + IDLE_EXIT;
+                    if now < idle {
+                        due(idle);
+                        continue;
+                    }
+                    if let Some(peer) = &process.peer {
+                        peer.send(messages::notification(
+                            "winc/exit",
+                            Json::Object(BTreeMap::new()),
+                        ));
+                        peer.close();
+                    }
+                    process.phase = Phase::Exiting(now + EXIT_GRACE);
+                    due(now + EXIT_GRACE);
+                }
+                Phase::Exiting(until) if now >= until => process.stop(),
+                Phase::Exiting(until) => due(until),
+                _ => {}
+            }
+        }
+        wake
+    }
+
+    /// 贡献变化之后处理运行中的进程：插件不再可用时停止并标出页面，启动方式变化时重新启动，
+    /// 设置变化时发出 `winc/settingsChanged`。没有进程时不做什么。
+    pub(in crate::app) fn code_contributions_changed(&mut self, old: &Contributions) {
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        if plugins.code.running.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let (mut gone, mut restart) = (Vec::new(), Vec::new());
+        for (id, process) in &mut plugins.code.running {
+            if process.phase == Phase::Stopped {
+                continue;
+            }
+            let Some(new) = plugins.active.code.get(id) else {
+                process.stop();
+                gone.push(id.clone());
+                continue;
+            };
+            if old.code.get(id).is_some_and(|old| old.launch != new.launch) {
+                process.stop();
+                if plugins.pages.any_of(id) {
+                    restart.push(id.clone());
+                }
+            } else if process.phase == Phase::Running && process.settings != new.settings {
+                process.settings = new.settings.clone();
+                let settings = Json::object([("settings", new.settings.clone())]);
+                process.send(
+                    messages::notification("winc/settingsChanged", settings),
+                    now,
+                );
+            }
+        }
+        for id in gone {
+            let message = t!(
+                "settings-plugin-code-unavailable",
+                name = self.plugin_display_name(&id)
+            );
+            self.code_fail_pages(&id, &message);
+        }
+        for id in restart {
+            if let Err(reason) = self.code_activate(&id, true) {
+                self.code_fail_pages(&id, &reason);
+            }
+        }
+    }
+}
