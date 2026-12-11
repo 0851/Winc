@@ -56,6 +56,7 @@ use hub::{Delivery, Owner, Server};
 pub use install::{Install, Installed};
 pub(crate) use policy::Policy;
 pub(crate) use rename::RenameMarks;
+pub(in crate::app) use semantic::{LineToken, Shift, overlay, token_kind};
 
 /// 发出查找时的用户意图，等待读取项目配置时也保留原序号。
 #[derive(Clone, Copy)]

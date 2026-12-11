@@ -33,12 +33,12 @@ const FULL_DELAY: Duration = Duration::from_millis(180);
 const FULL_RETRIES: u32 = 4;
 
 /// 换算为行号和字符列的一条语义标记。
-#[derive(Debug, Clone, Copy)]
-struct LineToken {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::app) struct LineToken {
     /// 标记所在的行。
-    line: usize,
+    pub(in crate::app) line: usize,
     /// 供词法绘制使用的行内范围和种类。
-    token: Token,
+    pub(in crate::app) token: Token,
 }
 
 /// 一份已经换算好的语义标记。
@@ -105,7 +105,7 @@ impl DocumentTokens {
 
 /// 标记的版本之后，文档上一处合并的修改按行换算的结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Shift {
+pub(in crate::app) struct Shift {
     /// 修改开始的行（从 0 起）。此前的行未变。
     first: usize,
     /// `first` 行中修改之前未变的字符数。
@@ -118,7 +118,7 @@ struct Shift {
 
 impl Shift {
     /// 由合并的字节修改 `edit`、当前文本和标记版本的行数 `lines` 换算。
-    fn new(now: &Rope, edit: &ByteEdit, lines: usize) -> Option<Self> {
+    pub(in crate::app) fn new(now: &Rope, edit: &ByteEdit, lines: usize) -> Option<Self> {
         let first = now.try_byte_to_line(edit.new.start).ok()?;
         let col = now.try_byte_to_char(edit.new.start).ok()? - now.line_to_char(first);
         let mut last = now.try_byte_to_line(edit.new.end).ok()?;
@@ -139,7 +139,7 @@ impl Shift {
     /// 返回当前第 `line` 行对应的标记行，以及该行中仍可用的标记的列上限（字符，不含）。
     ///
     /// 修改覆盖的行返回 `None`；修改开始的行只保留修改之前的部分。
-    fn map(&self, line: usize) -> Option<(usize, usize)> {
+    pub(in crate::app) fn map(&self, line: usize) -> Option<(usize, usize)> {
         if line < self.first {
             Some((line, usize::MAX))
         } else if line == self.first {
@@ -592,7 +592,7 @@ fn decode(
 /// 类型别名、联合、概念和内置类型按类型着色。`operator` 保留词法着色，与括号等标点一样按
 /// 正文颜色绘制。其余扩展类别没有对应的槽位，同样保留词法着色：`bracket` 与词法着色中的其他
 /// 括号一致，`label`、`unknown` 没有固定的含义。
-fn token_kind(name: &str) -> Option<TokenKind> {
+pub(in crate::app) fn token_kind(name: &str) -> Option<TokenKind> {
     use TokenKind as K;
     Some(match name {
         "namespace" | "type" | "class" | "enum" | "interface" | "struct" | "typeParameter"
@@ -613,7 +613,7 @@ fn token_kind(name: &str) -> Option<TokenKind> {
 /// 把一行中与显示范围 `from..from + len`（字符，相对行首）相交的标记叠加到词法结果上。
 ///
 /// 范围截止于 [`MAX_LINE_CHARS`]，与词法着色的上限相同；按二分查找定位，只遍历范围内的标记。
-fn overlay(
+pub(in crate::app) fn overlay(
     tokens: &mut Vec<Token>,
     merged: &mut Vec<Token>,
     row: &[LineToken],

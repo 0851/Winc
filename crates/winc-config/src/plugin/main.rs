@@ -13,6 +13,9 @@ use super::{ContextVariable, KeybindingTarget, Platforms, Plugin, Reference, ref
 /// 单个插件最多声明的页面数。
 pub const MAX_PAGES: usize = 32;
 
+/// `main.documents` 最多列出的语言数。
+const MAX_DOCUMENT_LANGUAGES: usize = 64;
+
 /// 插件的主进程。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MainProcess {
@@ -20,6 +23,8 @@ pub struct MainProcess {
     pub command: String,
     /// 进程可运行的系统。
     pub platforms: Platforms,
+    /// 进程跟踪的文本文档的语言标识，`*` 表示所有语言。为空时不跟踪文档。
+    pub documents: Vec<String>,
 }
 
 /// 由主进程绘制内容的页面。
@@ -64,8 +69,33 @@ impl MainProcess {
         let command = text_field(item, "command")?;
         let platforms = Platforms::read(item, scope.platforms)?;
         check_command(&command, scope, platforms).map_err(|issue| issue.at("command"))?;
-        Ok(Self { command, platforms })
+        let documents = read_documents(item).map_err(|issue| issue.at("documents"))?;
+        Ok(Self {
+            command,
+            platforms,
+            documents,
+        })
     }
+}
+
+/// 读取 `main.documents`：语言标识或 `*` 组成的数组，重复的项只保留一次。没有时为空。
+fn read_documents(item: &Json) -> Result<Vec<String>, Issue> {
+    let Some(value) = item.get("documents") else {
+        return Ok(Vec::new());
+    };
+    let items = value.as_array().ok_or(Reason::Type(Expected::Strings))?;
+    if items.len() > MAX_DOCUMENT_LANGUAGES {
+        return Err(Reason::Limit(MAX_DOCUMENT_LANGUAGES).into());
+    }
+    let mut languages = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let text = (item.as_str().filter(|text| !text.trim().is_empty()))
+            .ok_or_else(|| Issue::from(Reason::Type(Expected::Text)).index(index))?;
+        if !languages.iter().any(|each| each == text) {
+            languages.push(text.to_owned());
+        }
+    }
+    Ok(languages)
 }
 
 /// 检查主进程命令只引用 `${plugin:dir}`，且权限覆盖它直接启动的程序和参数。

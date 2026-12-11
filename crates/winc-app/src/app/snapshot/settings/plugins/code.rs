@@ -436,6 +436,121 @@ fn reading_the_whole_text_too_soon_waits_and_keeps_the_order() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 跟踪文档的插件收到打开时的全文、之后按字符位置给出的改动和关闭通知，它给出的颜色叠加在
+/// 对应的行上，过时版本的颜色被忽略。
+#[test]
+fn a_following_plugin_gets_document_changes_and_colors_the_lines() {
+    use std::time::Instant;
+    use winc_syntax::{Token, TokenKind};
+
+    let dir = sample_folder("settings-plugin-code-documents");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.code_fake_documents("acme.a", &["rust"]);
+    app.code_fake_start("acme.a", "python3 main.py");
+    app.open_path(&dir.join("short.rs"));
+    app.open_path(&dir.join("a.txt"));
+    app.code_tick(Instant::now());
+    let sent = |app: &mut App| -> Vec<Json> {
+        let bodies = app.code_fake_sent("acme.a");
+        bodies
+            .iter()
+            .map(|body| Json::parse(body).unwrap())
+            .collect()
+    };
+    let opened = sent(&mut app);
+    let method = |message: &Json| {
+        message
+            .get("method")
+            .and_then(Json::as_str)
+            .map(str::to_owned)
+    };
+    assert_eq!(
+        opened.iter().map(method).collect::<Vec<_>>(),
+        [Some("winc/documentOpened".to_owned())]
+    );
+    let params = opened[0].get("params").unwrap();
+    assert_eq!(params.get("name"), Some(&text("short.rs")));
+    assert_eq!(params.get("modified"), Some(&Json::Bool(false)));
+    let document = params.get("document").unwrap().clone();
+
+    let index = app
+        .editor
+        .documents
+        .iter()
+        .position(|doc| doc.name() == "short.rs")
+        .unwrap();
+    app.editor.active = Some(index);
+    let doc = app.editor.active_mut().unwrap();
+    doc.selection = winc_core::Selection::point(3);
+    app.run(winc_editor::Command::Insert("x".into()));
+    app.code_tick(Instant::now());
+    let changed = sent(&mut app);
+    let params = changed[0].get("params").unwrap();
+    let change = &params.get("changes").and_then(Json::as_array).unwrap()[0];
+    let at = |key: &str, field: &str| change.get(key)?.get(field)?.as_number();
+    assert_eq!(
+        (at("start", "line"), at("start", "column")),
+        (Some(1.0), Some(4.0))
+    );
+    assert_eq!(change.get("text"), Some(&text("x")));
+    let revision = params.get("revision").and_then(Json::as_number).unwrap();
+
+    let colors = |revision: f64| {
+        let params = Json::object([
+            ("document", document.clone()),
+            ("revision", Json::Number(revision)),
+            (
+                "kinds",
+                Json::Array(vec![text("keyword"), text("nonsense")]),
+            ),
+            (
+                "data",
+                Json::Array(
+                    [1.0, 1.0, 2.0, 0.0, 1.0, 4.0, 1.0, 1.0]
+                        .map(Json::Number)
+                        .to_vec(),
+                ),
+            ),
+        ]);
+        let message = Json::object([
+            ("jsonrpc", text("2.0")),
+            ("method", text("winc/setColors")),
+            ("params", params),
+        ]);
+        message.compact()
+    };
+    let colored = |app: &App| {
+        let doc = app.editor.active().unwrap();
+        let mut tokens = Vec::new();
+        app.plugin_highlight_line(doc, 0, (0, 12), &mut tokens, &mut Vec::new());
+        tokens
+    };
+    app.code_message("acme.a", &colors(revision - 1.0));
+    assert!(colored(&app).is_empty());
+    app.code_message("acme.a", &colors(revision));
+    let keyword = Token {
+        start: 0,
+        end: 2,
+        kind: TokenKind::Keyword,
+    };
+    assert_eq!(colored(&app), [keyword]);
+
+    app.run(winc_editor::Command::Undo);
+    app.close_tab(index);
+    app.code_tick(Instant::now());
+    assert_eq!(
+        sent(&mut app).iter().map(method).collect::<Vec<_>>(),
+        [Some("winc/documentClosed".to_owned())]
+    );
+    delete_for_test(&dir).unwrap();
+}
+
 /// 没有用户操作时 `winc/applyEdit` 被拒绝，文本不变，原因写入插件的输出记录。
 #[test]
 fn apply_edit_without_an_interaction_is_refused() {

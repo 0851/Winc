@@ -38,6 +38,15 @@ pub(in crate::app) struct CodePlugin {
     pub(in crate::app) pages: Vec<CodePage>,
     /// 非机密设置的当前值，键为设置标识。
     pub(in crate::app) settings: Json,
+    /// 主进程跟踪的文本文档的语言标识，`*` 表示所有语言。
+    pub(in crate::app) documents: Vec<String>,
+}
+
+impl CodePlugin {
+    /// 主进程是否跟踪语言为 `language` 的文本文档。
+    pub(in crate::app) fn follows(&self, language: &str) -> bool {
+        (self.documents.iter()).any(|each| each == "*" || each == language)
+    }
 }
 
 /// 主进程不能使用的原因。
@@ -87,6 +96,7 @@ pub(in crate::app) fn resolve(
             })
             .collect(),
         settings: Json::object(settings),
+        documents: main.documents.clone(),
     })
 }
 

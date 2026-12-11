@@ -19,6 +19,9 @@ pub(crate) use inlays::Inlays;
 /// 拉取的诊断在索引中与同一服务器发布的诊断分开存放，其来源标识为服务器标识加上这一位。
 const PULLED: u64 = 1 << 63;
 
+/// 代码插件的同步状态以插件标识加上这一位作为标识，与服务器的标识分开。插件不发布诊断。
+const PLUGIN: u64 = 1 << 62;
+
 /// 已接入语言服务器的文档状态：各服务器的同步进度与合并后的诊断。未接入的文档不分配此状态。
 pub(crate) struct Attached {
     /// 各服务器的同步状态，按接入顺序排列，至少有一项。
@@ -153,6 +156,56 @@ impl Document {
         if !self.supports_lsp() {
             return None;
         }
+        self.attach_link(server, encoding, sync)
+    }
+
+    /// 开始为代码插件 `plugin`（小于 2⁶² 的标识）增量跟踪编辑，并返回打开通知所需的文本快照。
+    /// 位置按字符计列。只读、未命名的文本文档也可以跟踪，没有可编辑的文本时返回空值。
+    ///
+    /// 插件的跟踪状态不计入 [`Document::lsp_attached`]，也不随 [`Document::detach_all_lsp`]
+    /// 解除。
+    pub fn attach_plugin(&mut self, plugin: u64) -> Option<Rope> {
+        if self.is_pending() || !self.shows_text() || self.text.rope().is_none() {
+            return None;
+        }
+        self.attach_link(
+            plugin | PLUGIN,
+            PositionEncoding::Utf32,
+            SyncKind::Incremental,
+        )
+    }
+
+    /// 停止为代码插件 `plugin` 跟踪，丢弃尚未取走的改动。
+    pub fn detach_plugin(&mut self, plugin: u64) {
+        self.detach_lsp(plugin | PLUGIN);
+    }
+
+    /// 代码插件 `plugin` 是否在跟踪此文档的编辑。
+    pub fn plugin_attached(&self, plugin: u64) -> bool {
+        self.lsp_attached_to(plugin | PLUGIN)
+    }
+
+    /// 取走代码插件 `plugin` 截至当前版本的改动，规则同 [`Document::drain_lsp_changes`]。
+    pub fn drain_plugin_changes(&mut self, plugin: u64) -> Option<DocumentChanges> {
+        self.drain_lsp_changes(plugin | PLUGIN)
+    }
+
+    /// 停止为全部代码插件跟踪。
+    pub fn detach_plugins(&mut self) {
+        let Some(lsp) = &mut self.lsp else { return };
+        lsp.links.retain(|link| link.server & PLUGIN == 0);
+        if lsp.links.is_empty() {
+            self.lsp = None;
+        }
+    }
+
+    /// 以标识 `server` 加入一项同步状态，替换同一标识已有的状态和诊断，返回当前文本的快照。
+    fn attach_link(
+        &mut self,
+        server: u64,
+        encoding: PositionEncoding,
+        sync: SyncKind,
+    ) -> Option<Rope> {
         let link = Link {
             server,
             encoding,
@@ -195,10 +248,15 @@ impl Document {
         self.recount_run_problems();
     }
 
-    /// 停止为全部服务器跟踪，清除待发送的修改、诊断与内联提示。
+    /// 停止为全部服务器跟踪，清除待发送的修改、诊断与内联提示。代码插件的跟踪保留。
     pub fn detach_all_lsp(&mut self) {
-        if self.lsp.take().is_none() {
-            return;
+        let Some(lsp) = &mut self.lsp else { return };
+        if lsp.links.iter().any(|link| link.server & PLUGIN != 0) {
+            lsp.links.retain(|link| link.server & PLUGIN != 0);
+            lsp.diagnostics = Diagnostics::default();
+            lsp.problems.take();
+        } else {
+            self.lsp = None;
         }
         self.recount_run_problems();
         if let Some(lines) = (self.text.rope()).and_then(|rope| self.inlays.remove(rope, None)) {
@@ -206,9 +264,10 @@ impl Document {
         }
     }
 
-    /// 是否已有服务器在跟踪此文档的编辑。
+    /// 是否已有服务器在跟踪此文档的编辑。代码插件不算在内。
     pub fn lsp_attached(&self) -> bool {
-        self.lsp.is_some()
+        (self.lsp.as_ref())
+            .is_some_and(|lsp| lsp.links.iter().any(|link| link.server & PLUGIN == 0))
     }
 
     /// 服务器 `server` 是否在跟踪此文档的编辑。
@@ -233,7 +292,7 @@ impl Document {
     /// 文本从磁盘重读或追加后，清除旧诊断、增量改动、内联提示和颜色色块，按各服务器的同步方式
     /// 安排全文。
     ///
-    /// 换入的内容不再符合接入条件时解除跟踪。
+    /// 换入的内容不再符合接入条件时解除服务器的跟踪，代码插件的跟踪保留。
     pub(super) fn reset_lsp_text(&mut self) {
         self.inlays = Inlays::default();
         self.swatch_scan = Default::default();
@@ -242,7 +301,8 @@ impl Document {
         }
         if !self.supports_lsp() {
             self.detach_all_lsp();
-        } else if let Some(lsp) = &mut self.lsp {
+        }
+        if let Some(lsp) = &mut self.lsp {
             for link in &mut lsp.links {
                 link.pending.clear();
                 link.full = link.sync != SyncKind::None;

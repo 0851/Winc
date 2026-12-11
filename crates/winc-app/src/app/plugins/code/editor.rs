@@ -60,8 +60,31 @@ impl Failure {
 
 /// 文档 `doc` 是否为用户当作文本编辑的文档：能编辑文本（不是插件页面等阅读标签、终端、
 /// 差异、日志、图片或十六进制视图），不是输出标签，且文本已经读入。
-fn text_document(doc: &Document) -> bool {
+pub(super) fn text_document(doc: &Document) -> bool {
     doc.edits_text() && doc.title.is_none() && doc.holds_file_text()
+}
+
+/// 插件收到的文档 `doc` 的说明：标识、版本、名称、本机路径（其他位置的文件为 `null`）、语言、
+/// 是否只读、是否有未保存的修改。
+pub(super) fn describe(doc: &Document) -> BTreeMap<String, Json> {
+    let path = (doc.path.as_deref())
+        .filter(|path| !winc_backend::is_remote(path))
+        .map_or(Json::Null, |path| {
+            Json::String(path.to_string_lossy().into_owned())
+        });
+    let fields = [
+        ("document", Json::Number(doc.id.0 as f64)),
+        ("revision", Json::Number(doc.revision as f64)),
+        ("name", Json::String(doc.name().into_owned())),
+        ("path", path),
+        (
+            "language",
+            Json::String(doc.highlighter.language().id.to_owned()),
+        ),
+        ("readOnly", Json::Bool(doc.readonly_reason().is_some())),
+        ("modified", Json::Bool(doc.is_dirty())),
+    ];
+    fields.map(|(key, value)| (key.to_owned(), value)).into()
 }
 
 /// 返回整数 `n` 对应的 JSON 数。
@@ -166,27 +189,12 @@ impl App {
             .chain(doc.extra_selections().iter().copied())
             .map(selection)
             .collect();
-        let path = (doc.path.as_deref())
-            .filter(|path| !winc_backend::is_remote(path))
-            .map_or(Json::Null, |path| {
-                Json::String(path.to_string_lossy().into_owned())
-            });
-        let mut state = Json::object([
-            ("document", Json::Number(doc.id.0 as f64)),
-            ("revision", Json::Number(doc.revision as f64)),
-            ("name", Json::String(doc.name().into_owned())),
-            ("path", path),
-            (
-                "language",
-                Json::String(doc.highlighter.language().id.to_owned()),
-            ),
-            ("readOnly", Json::Bool(doc.readonly_reason().is_some())),
-            ("selections", Json::Array(selections)),
-        ]);
-        if let (Some(text), Json::Object(fields)) = (text, &mut state) {
+        let mut fields = describe(doc);
+        fields.insert("selections".to_owned(), Json::Array(selections));
+        if let Some(text) = text {
             fields.insert("text".to_owned(), Json::String(text));
         }
-        Ok((state, read))
+        Ok((Json::Object(fields), read))
     }
 
     /// 记下插件 `plugin` 刚读取了 `read` 字节的全文：按 [`READ_RATE`] 推迟下一次读取全文。

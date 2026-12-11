@@ -121,6 +121,7 @@ impl App {
         } else if process.exhausted(now) {
             return Err(t!("settings-plugin-code-loop", name = name));
         }
+        process.auto = true;
         plugins.code.generation += 1;
         let generation = plugins.code.generation;
         let run = self.plugin_command_runs.running.next_run();
@@ -359,6 +360,12 @@ impl App {
             Inbound::SetInput { page, id, value } => {
                 self.code_set_input(plugin, &page, &id, &value)
             }
+            Inbound::SetColors {
+                document,
+                revision,
+                tokens,
+                dropped,
+            } => self.code_set_colors(plugin, (document, revision), tokens, dropped),
             Inbound::OpenUrl { url } => self.code_open_url(plugin, &url),
             Inbound::OpenFile { path, line, column } => {
                 self.code_open_file(plugin, &path, line, column);
@@ -644,6 +651,7 @@ impl App {
     /// 没有进程时不做什么。
     pub(in crate::app) fn code_tick(&mut self, now: Instant) -> Option<Instant> {
         self.flush_page_inputs();
+        self.code_documents_tick(now);
         let plugins: &mut Plugins = self.plugins.as_mut()?;
         if plugins.code.running.is_empty() {
             return None;
@@ -660,7 +668,7 @@ impl App {
                 }
             }
             match process.phase {
-                Phase::Running if !plugins.pages.any_of(id) => {
+                Phase::Running if !plugins.pages.any_of(id) && process.followed.is_empty() => {
                     let idle = process.activity + IDLE_EXIT;
                     if now < idle {
                         due(idle);

@@ -3,13 +3,15 @@
 //! 每个窗口对每个插件至多运行一个进程。进程在第一次使用页面或主进程动作时才启动，没有使用
 //! 过代码插件的窗口不创建线程，也不占用额外的内存。
 
+mod colors;
+mod documents;
 mod editor;
 mod messages;
 mod process;
 mod spec;
 mod targets;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use winc_config::Json;
@@ -95,6 +97,12 @@ struct Process {
     read_ready: Instant,
     /// 等待 `read_ready` 的消息正文，按收到的顺序排列。不为空时后来的消息也排在这里。
     backlog: VecDeque<String>,
+    /// 进程正在跟踪的文档，跟踪以 `link` 为标识。
+    followed: HashSet<DocumentId>,
+    /// 跟踪 `followed` 时进程的启动序号，进程重新启动后旧的跟踪作废。
+    link: u64,
+    /// 打开跟踪的文档时是否自动启动进程。意外退出后为假，用户再次使用插件时恢复。
+    auto: bool,
     /// 测试用：没有连接时发给进程的消息。
     #[cfg(test)]
     sent: Vec<String>,
@@ -127,6 +135,9 @@ impl Process {
             edit_grant: None,
             read_ready: now,
             backlog: VecDeque::new(),
+            followed: HashSet::new(),
+            link: 0,
+            auto: true,
             #[cfg(test)]
             sent: Vec::new(),
         }
@@ -153,11 +164,12 @@ impl Process {
         (self.edit_grant.take()).is_some_and(|at| now.saturating_duration_since(at) <= EDIT_WINDOW)
     }
 
-    /// 记下一次意外退出。
+    /// 记下一次意外退出，此后不再为跟踪的文档自动启动。
     fn record_exit(&mut self, now: Instant) {
         self.exits
             .retain(|&at| now.saturating_duration_since(at) < EXIT_WINDOW);
         self.exits.push(now);
+        self.auto = false;
     }
 
     /// 近期意外退出的次数是否已使自动启动停止。
@@ -198,6 +210,8 @@ pub(crate) struct CodeProcesses {
     running: BTreeMap<String, Process>,
     /// 已经用过的启动序号。
     generation: u64,
+    /// 插件为跟踪的文档给出的颜色，每个文档按插件分开保存。
+    colors: HashMap<DocumentId, Vec<colors::Colors>>,
 }
 
 impl App {
@@ -273,6 +287,23 @@ impl App {
         });
         if let Some(process) = process {
             process.phase = Phase::Starting;
+        }
+    }
+
+    /// 测试用：登记插件 `plugin` 可用，它的主进程跟踪语言为 `documents` 的文本文档。
+    pub(in crate::app) fn code_fake_documents(&mut self, plugin: &str, documents: &[&str]) {
+        let code = spec::CodePlugin {
+            name: Arc::from(plugin),
+            launch: spec::CodeLaunch {
+                folder: std::path::PathBuf::new(),
+                words: vec!["python3".to_owned()],
+            },
+            pages: Vec::new(),
+            settings: Json::Object(BTreeMap::new()),
+            documents: documents.iter().map(|&each| each.to_owned()).collect(),
+        };
+        if let Some(plugins) = self.plugins.as_mut() {
+            plugins.active.code.insert(plugin.to_owned(), code);
         }
     }
 

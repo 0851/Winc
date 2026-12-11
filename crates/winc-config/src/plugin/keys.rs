@@ -314,7 +314,7 @@ pub const DIALOG_FOOTER_BUTTON_FIELDS: &[&str] = &["title", "command", "action"]
 pub const DIALOG_FOOTER_ACTIONS: &[&str] = &["apply"];
 
 /// 代码插件主进程 `main` 对象的键。
-pub const MAIN_FIELDS: &[&str] = &["command", "platforms"];
+pub const MAIN_FIELDS: &[&str] = &["command", "platforms", "documents"];
 
 /// 页面条目的键。
 pub const PAGE_FIELDS: &[&str] = &["id", "title"];

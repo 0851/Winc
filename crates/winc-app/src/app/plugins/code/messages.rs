@@ -3,8 +3,10 @@
 use winc_config::Json;
 use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 
+use crate::app::lsp::{LineToken, token_kind};
 use crate::app::plugins::pages::{LinkTarget, MAX_FIELD_TEXT, PageNode, URL_KEY};
 use winc_i18n::t;
+use winc_syntax::Token;
 
 /// 接收的单条消息正文的字节数上限（1 MiB）。
 pub(super) const MAX_MESSAGE: u64 = 1 << 20;
@@ -40,6 +42,10 @@ const MAX_EDITS: usize = 1000;
 const MAX_INTEGER: f64 = 9_007_199_254_740_991.0;
 /// 页面标签标题最多保留的字符数。
 const MAX_TITLE: usize = 80;
+/// `winc/setColors` 中最多的颜色段数。
+const MAX_COLORS: usize = 100_000;
+/// `winc/setColors` 中最多的种类数。
+const MAX_COLOR_KINDS: usize = 64;
 
 /// 页面节点的类型，与 [`node`] 接受的类型一致，在 `winc/initialize` 中告知插件。
 pub(super) const NODE_TYPES: &[&str] = &[
@@ -65,6 +71,7 @@ const NOTIFICATIONS: &[(&str, Handler)] = &[
     ("winc/openUrl", open_url),
     ("winc/openFile", open_file),
     ("winc/setInput", set_input),
+    ("winc/setColors", set_colors),
 ];
 
 /// 读取一条插件发来的请求的参数的函数。
@@ -212,6 +219,17 @@ pub(super) enum Inbound {
         id: String,
         /// 新的文字。
         value: String,
+    },
+    /// 插件为文档 `document` 的版本 `revision` 给出的颜色，替换它此前给出的颜色。
+    SetColors {
+        /// 文档标识。
+        document: u64,
+        /// 颜色对应的文档版本。
+        revision: u64,
+        /// 各段颜色：行号与列号从 0 起，列按字符计。
+        tokens: Vec<LineToken>,
+        /// 种类无法识别而被略去的段数。
+        dropped: usize,
     },
     /// 方法不在 [`REQUESTS`] 中的请求。
     Request {
@@ -514,6 +532,62 @@ fn set_input(params: &Json) -> Result<Inbound, Reason> {
         page: page.to_owned(),
         id: id.to_owned(),
         value: plain(value, MAX_FIELD_TEXT, true),
+    })
+}
+
+/// 读取 `winc/setColors` 的参数。`data` 每四个整数为一段：行号、列号（从 1 起，列按字符计）、
+/// 长度（字符）和 `kinds` 中种类的序号。种类名称与语义标记的类别相同，无法识别的种类略去。
+fn set_colors(params: &Json) -> Result<Inbound, Reason> {
+    let bad = |field| Reason::BadParams {
+        method: "winc/setColors",
+        field,
+    };
+    let document =
+        integer(params.get("document"), 0.0, MAX_INTEGER).ok_or_else(|| bad("document"))?;
+    let revision =
+        integer(params.get("revision"), 0.0, MAX_INTEGER).ok_or_else(|| bad("revision"))?;
+    let kinds = (params.get("kinds").and_then(Json::as_array))
+        .filter(|kinds| kinds.len() <= MAX_COLOR_KINDS)
+        .ok_or_else(|| bad("kinds"))?;
+    let kinds = (kinds.iter())
+        .map(|kind| kind.as_str().map(token_kind))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| bad("kinds"))?;
+    let data = (params.get("data").and_then(Json::as_array))
+        .filter(|data| data.len() % 4 == 0 && data.len() / 4 <= MAX_COLORS)
+        .ok_or_else(|| bad("data"))?;
+    let mut tokens = Vec::with_capacity(data.len() / 4);
+    let mut dropped = 0;
+    for item in data.as_chunks::<4>().0 {
+        let value = |index: usize, max: f64| integer(Some(&item[index]), 1.0, max);
+        let (Some(line), Some(column), Some(length)) = (
+            value(0, MAX_INTEGER),
+            value(1, MAX_INTEGER),
+            value(2, MAX_INTEGER),
+        ) else {
+            return Err(bad("data"));
+        };
+        let kind =
+            integer(Some(&item[3]), 0.0, kinds.len() as f64 - 1.0).ok_or_else(|| bad("data"))?;
+        let Some(kind) = kinds[kind as usize] else {
+            dropped += 1;
+            continue;
+        };
+        let start = column as usize - 1;
+        tokens.push(LineToken {
+            line: line as usize - 1,
+            token: Token {
+                start,
+                end: start.saturating_add(length as usize),
+                kind,
+            },
+        });
+    }
+    Ok(Inbound::SetColors {
+        document,
+        revision,
+        tokens,
+        dropped,
     })
 }
 

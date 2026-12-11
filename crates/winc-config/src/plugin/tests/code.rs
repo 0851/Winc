@@ -6,7 +6,8 @@ fn manifest(permissions: &str, targets: &str) -> String {
     format!(
         r#"{{"id":"acme.tools","name":"Tools","version":"1.0.0","winc":">=0.2.0",
 "permissions":{permissions},
-"main":{{"command":"python3 ${{plugin:dir}}/main.py","platforms":["macos","linux"]}},
+"main":{{"command":"python3 ${{plugin:dir}}/main.py","platforms":["macos","linux"],
+"documents":["rust","rust","*"]}},
 "contributes":{{"pages":[{{"id":"hello","title":"Hello"}}],
 "buttons":[{{"command":"page:acme.tools.hello","where":"toolbar","title":"Hello"}}{targets}],
 "keybindings":[{{"command":"main:acme.tools.refresh","key":"cmd+alt+r"}}]}}}}"#
@@ -21,6 +22,7 @@ fn page_and_main_targets_parse_and_stay_inside_the_plugin() {
     let plugin = Plugin::parse(&manifest(allowed, foreign), "0.2.500").unwrap();
     let main = plugin.main.as_ref().unwrap();
     assert_eq!(main.command, "python3 ${plugin:dir}/main.py");
+    assert_eq!(main.documents, ["rust", "*"]);
     let hello = Page {
         id: "hello".to_owned(),
         title: "Hello".to_owned(),

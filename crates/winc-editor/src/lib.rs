@@ -670,6 +670,7 @@ impl Editor {
         document.id = self.allocate_id();
         document.parked = document::Parked::default();
         document.detach_all_lsp();
+        document.detach_plugins();
         self.insert_document(document)
     }
 
