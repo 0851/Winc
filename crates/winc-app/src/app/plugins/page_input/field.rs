@@ -30,18 +30,19 @@ fn clip_field(field: &mut TextField) {
 }
 
 impl App {
-    /// 当前插件页面上键盘焦点所在的输入框，焦点不在输入框上时返回 `None`。
+    /// 键盘作用的插件页面（见 [`App::keyboard_page`]）上焦点所在的输入框，焦点不在输入框上时
+    /// 返回 `None`。
     pub(in crate::app) fn focused_page_field(&mut self) -> Option<&mut PageField> {
-        let doc = (self.editor.active()).filter(|doc| is_page(doc))?.id;
+        let doc = self.keyboard_page()?;
         self.plugin_page_mut(doc)?.focused_input()
     }
 
-    /// 当前插件页面上是否有键盘焦点所在的输入框。
+    /// 键盘作用的插件页面上是否有焦点所在的输入框。
     fn page_field_shown(&self) -> bool {
-        let Some(doc) = (self.editor.active()).filter(|doc| is_page(doc)) else {
+        let Some(doc) = self.keyboard_page() else {
             return false;
         };
-        self.plugin_page(doc.id).is_some_and(|page| {
+        self.plugin_page(doc).is_some_and(|page| {
             let focus = page.focus.as_deref();
             focus.is_some_and(|focus| page.inputs.iter().any(|input| input.id == focus))
         })
@@ -55,14 +56,17 @@ impl App {
         };
         let moved = page.focus.as_deref() != Some(id.as_str());
         page.focus = Some(id);
+        if let Some(plugins) = self.plugins.as_mut() {
+            plugins.pages.typing = Some(doc);
+        }
         if moved || !typing {
             self.ime.field_preedit.clear();
         }
         self.set_focus(Focus::PageField);
     }
 
-    /// 页面 `doc` 的焦点离开输入框：收起它的选区，去掉页面焦点，键盘输入回到编辑区。焦点不在
-    /// 输入框上时不改变页面焦点。
+    /// 页面 `doc` 的焦点离开输入框：收起它的选区，去掉页面焦点，键盘输入回到页面（见
+    /// [`App::page_home_focus`]）。焦点不在输入框上时不改变页面焦点。
     pub(in crate::app) fn leave_page_field(&mut self, doc: DocumentId) {
         if let Some(page) = self.plugin_page_mut(doc)
             && let Some(input) = page.focused_input()
@@ -73,16 +77,21 @@ impl App {
         }
         if self.focus == Focus::PageField {
             self.ime.field_preedit.clear();
-            self.set_focus(Focus::Editor);
+            self.set_focus(self.page_home_focus(doc));
         }
     }
 
     /// 处理键盘焦点在页面输入框中时的按键 `event`：先由 [`Self::page_field_key`] 处理，其余
-    /// 交给输入框。输入框已不在页面上时键盘输入回到编辑区，按键交给编辑区。
+    /// 交给输入框。输入框已不在页面上时键盘输入回到页面，按键交给页面所在的编辑区或侧栏页面。
     pub(in crate::app) fn on_key_page_field(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
         if !self.page_field_shown() {
-            self.set_focus(Focus::Editor);
-            self.on_key_editor(&EditorKey::of(event), cmd);
+            let home =
+                (self.keyboard_page()).map_or(Focus::Editor, |doc| self.page_home_focus(doc));
+            self.set_focus(home);
+            match home {
+                Focus::SidebarPage => self.on_key_sidebar_page(event),
+                _ => self.on_key_editor(&EditorKey::of(event), cmd),
+            }
             return;
         }
         if !self.page_field_key(&event.logical_key, cmd) {
@@ -95,10 +104,7 @@ impl App {
     /// `Tab` 和 `⇧Tab` 把焦点移到下一个和上一个可聚焦的节点，`Esc` 离开输入框。单行输入框中
     /// 回车提交，多行输入框中回车换行，`⌘↩`（macOS 以外为 `Ctrl+↩`）提交。
     pub(in crate::app) fn page_field_key(&mut self, key: &Key, cmd: bool) -> bool {
-        let Some(doc) = (self.editor.active())
-            .filter(|doc| is_page(doc))
-            .map(|doc| doc.id)
-        else {
+        let Some(doc) = self.keyboard_page() else {
             return false;
         };
         let multiline = (self.focused_page_field()).is_some_and(|input| input.field.is_multiline());
@@ -165,11 +171,11 @@ impl App {
     /// 让页面 `doc` 的输入框与内容对应（见 [`super::super::pages::PluginPage::sync_inputs`]），
     /// 并核对焦点。
     ///
-    /// 键盘输入在这个页面的输入框中而输入框已不在内容中时，键盘输入回到编辑区。键盘输入不在
+    /// 键盘输入在这个页面的输入框中而输入框已不在内容中时，键盘输入回到页面。键盘输入不在
     /// 这个页面的输入框中而页面焦点仍在输入框上时，页面焦点离开输入框。
     pub(crate) fn sync_page_inputs(&mut self, doc: DocumentId) {
-        let active = self.editor.active().is_some_and(|active| active.id == doc);
-        let typing = active && self.focus == Focus::PageField;
+        let typing = self.focus == Focus::PageField && self.keyboard_page() == Some(doc);
+        let home = self.page_home_focus(doc);
         let Some(page) = self.plugin_page_mut(doc) else {
             return;
         };
@@ -187,7 +193,7 @@ impl App {
         }
         if typing && !on_input {
             self.ime.field_preedit.clear();
-            self.set_focus(Focus::Editor);
+            self.set_focus(home);
         }
     }
 }

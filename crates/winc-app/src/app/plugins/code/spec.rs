@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use winc_config::Json;
 use winc_config::plugin::{
-    KeybindingTarget, MainProcess, Permission, Platform, Plugin, permits_direct,
+    ButtonIcon, KeybindingTarget, MainProcess, Permission, Platform, Plugin, permits_direct,
 };
 
 use super::*;
@@ -19,7 +19,7 @@ pub(in crate::app) struct CodeLaunch {
 }
 
 /// 插件声明的一个页面。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(in crate::app) struct CodePage {
     /// 插件内的页面标识。
     pub(in crate::app) id: String,
@@ -27,6 +27,19 @@ pub(in crate::app) struct CodePage {
     pub(in crate::app) title: String,
     /// 由这个页面打开的文件的文件名模式，为空时页面不打开文件。
     pub(in crate::app) opens: Vec<String>,
+    /// 是否显示在侧栏中，否则显示在编辑区的标签中。
+    pub(in crate::app) sidebar: bool,
+    /// 侧栏视图切换中的图标，没有或无法读取时为 `None`。
+    pub(in crate::app::plugins) icon: Option<PageIcon>,
+}
+
+/// 侧栏页面在视图切换中的图标。
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::app::plugins) enum PageIcon {
+    /// Winc 内置的线条图标。
+    Line(crate::icons::LineIcon),
+    /// 插件目录中的 SVG 图标。
+    Svg(crate::app::plugins::interface::Icon),
 }
 
 /// 本窗口中可以使用的代码插件。
@@ -91,16 +104,32 @@ pub(in crate::app) fn resolve(
             folder: installed.folder.clone(),
             words,
         },
-        pages: (plugin.pages.iter())
-            .map(|page| CodePage {
+        pages: (plugin.pages.iter().enumerate())
+            .map(|(row, page)| CodePage {
                 id: page.id.clone(),
                 title: page.title.clone(),
                 opens: page.opens.clone(),
+                sidebar: page.sidebar,
+                icon: page_icon(installed, row, page.icon.as_ref()),
             })
             .collect(),
         settings: Json::object(settings),
         documents: main.documents.clone(),
     })
+}
+
+/// 清单中第 `row` 个页面的图标 `icon`：内置图标直接使用，SVG 图标取读取插件时读入的结果。
+fn page_icon(
+    installed: &InstalledPlugin,
+    row: usize,
+    icon: Option<&ButtonIcon>,
+) -> Option<PageIcon> {
+    match icon? {
+        ButtonIcon::Builtin(name) => interface::builtin_icon(name).map(PageIcon::Line),
+        ButtonIcon::File(_) => (installed.assets.page_icons.get(row).cloned())
+            .flatten()
+            .map(PageIcon::Svg),
+    }
 }
 
 /// 清单中指向代码插件的页面或主进程动作。

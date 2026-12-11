@@ -769,7 +769,7 @@ pub(in crate::view) fn file_name_color(
     doc: &winc_editor::Document,
     plain: Color,
 ) -> Color {
-    let change = doc.path.as_deref().and_then(|path| app.git.change_of(path));
+    let change = doc.path.as_deref().and_then(|path| app.file_change(path));
     change.map_or(plain, |change| git_color(&app.palette, change))
 }
 

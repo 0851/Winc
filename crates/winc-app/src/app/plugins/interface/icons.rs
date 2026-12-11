@@ -85,7 +85,7 @@ impl Icon {
         })))
     }
 
-    pub(super) fn mask(&self, edge: u32) -> Arc<Pixels> {
+    pub(in crate::app::plugins) fn mask(&self, edge: u32) -> Arc<Pixels> {
         let mut masks = self
             .0
             .masks
@@ -128,6 +128,33 @@ pub(in crate::app::plugins) fn load_icons(folder: &Path, plugin: &mut Plugin) ->
         .collect()
 }
 
+/// 读取各页面的 SVG 图标，顺序同清单中的页面。没有 SVG 图标的页面为 `None`，无法读取的图标
+/// 记为插件的问题。
+pub(in crate::app::plugins) fn load_page_icons(
+    folder: &Path,
+    plugin: &mut Plugin,
+) -> Vec<Option<Icon>> {
+    let mut problems = Vec::new();
+    let icons = (plugin.pages.iter())
+        .map(|page| {
+            let Some(ButtonIcon::File(path)) = &page.icon else {
+                return None;
+            };
+            let icon = Icon::load(folder, path);
+            if icon.is_none() {
+                problems.push(t!(
+                    "settings-plugin-button-icon",
+                    path = path.to_string_lossy(),
+                    reason = Icon::unusable(folder, path)
+                ));
+            }
+            icon
+        })
+        .collect();
+    plugin.problems.extend(problems);
+    icons
+}
+
 /// 一批已经栅格化的插件图标。
 #[derive(Debug)]
 pub struct IconResult {
@@ -135,7 +162,7 @@ pub struct IconResult {
     pub(super) masks: [Vec<Option<Arc<Pixels>>>; ButtonLocation::COUNT],
 }
 
-pub(super) fn tinted(mask: &Pixels, color: Color) -> Pixels {
+pub(in crate::app::plugins) fn tinted(mask: &Pixels, color: Color) -> Pixels {
     let rgb = [color.r, color.g, color.b].map(|part| (part * 255.0).round() as u8);
     let rgba = mask
         .rgba

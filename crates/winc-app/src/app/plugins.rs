@@ -47,6 +47,7 @@ mod scaffold;
 pub(crate) mod secrets;
 mod settings;
 mod shortcuts;
+mod sidebar_pages;
 mod snippet_picker;
 mod snippets;
 mod sources;
@@ -104,6 +105,8 @@ struct CatalogAssets {
     syntax: syntax::CatalogSyntax,
     snippets: snippets::CatalogSnippets,
     icons: Vec<Option<interface::Icon>>,
+    /// 各页面的 SVG 图标，顺序同清单中的页面。
+    page_icons: Vec<Option<interface::Icon>>,
 }
 
 /// 一个安装目录及其清单读取结果。

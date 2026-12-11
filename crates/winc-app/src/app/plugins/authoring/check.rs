@@ -389,10 +389,9 @@ pub(super) fn referenced(plugin: &Plugin) -> Vec<&Path> {
         .chain(plugin.grammar_fragments.iter().map(PathBuf::as_path))
         .chain(plugin.snippets.iter().map(|spec| spec.path.as_path()))
         .chain(
-            plugin
-                .buttons
-                .iter()
-                .filter_map(|button| match &button.icon {
+            (plugin.buttons.iter().map(|button| &button.icon))
+                .chain(plugin.pages.iter().map(|page| &page.icon))
+                .filter_map(|icon| match icon {
                     Some(winc_config::plugin::ButtonIcon::File(path)) => Some(path.as_path()),
                     _ => None,
                 }),

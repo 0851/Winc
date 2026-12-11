@@ -382,7 +382,8 @@ impl App {
             | Focus::Tree
             | Focus::CommitList
             | Focus::Terminal
-            | Focus::Settings) => focus,
+            | Focus::Settings
+            | Focus::SidebarPage) => focus,
             _ if self.settings.open => Focus::Settings,
             _ => Focus::Editor,
         };

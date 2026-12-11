@@ -461,6 +461,7 @@ impl CatalogAssets {
         self.syntax = CatalogSyntax::load(folder, plugin);
         self.snippets = CatalogSnippets::load(folder, plugin);
         self.icons = interface::load_icons(folder, plugin);
+        self.page_icons = interface::load_page_icons(folder, plugin);
     }
 }
 
@@ -1072,6 +1073,7 @@ impl App {
         }
         self.invalidate_plugin_interface();
         self.code_contributions_changed(&old);
+        self.sidebar_pages_changed();
         let active = self.contributions();
         let file_types = active
             .map(|active| &active.files)

@@ -9,6 +9,7 @@ mod documents;
 mod editor;
 mod events;
 mod host;
+mod marks;
 mod messages;
 mod place;
 mod process;
@@ -28,7 +29,9 @@ use super::*;
 
 pub(crate) use asks::PluginPick;
 pub(crate) use process::CodeStarted;
+pub(in crate::app::plugins) use spec::PageIcon;
 pub(in crate::app) use spec::{Blocked, CodeLaunch, CodePage, CodePlugin, CodeTarget, resolve};
+pub(in crate::app::plugins) use targets::opened_params;
 pub(in crate::app) use targets::{CodeProcessAction, CodeSource};
 
 /// 没有页面也没有新动静的进程在这段时间之后被请求退出（5 分钟）。
@@ -130,6 +133,8 @@ struct Process {
     asking: Option<asks::Asking>,
     /// 最近告知进程的当前文本文档，尚未告知过时为 `None`。
     active: Option<events::Active>,
+    /// 进程给出的文件标记。
+    marks: marks::FileMarks,
     /// 测试用：没有连接时发给进程的消息。
     #[cfg(test)]
     sent: Vec<String>,
@@ -171,13 +176,14 @@ impl Process {
             status: Vec::new(),
             asking: None,
             active: None,
+            marks: marks::FileMarks::default(),
             #[cfg(test)]
             sent: Vec::new(),
         }
     }
 
-    /// 终止进程，丢弃排队的消息，结束它在工作线程上运行的程序，移去它的状态栏文字项。等待用户
-    /// 的请求不再应答，面板或对话框由 [`App::code_tick`] 关闭。
+    /// 终止进程，丢弃排队的消息，结束它在工作线程上运行的程序，移去它的状态栏文字项和文件标记。
+    /// 等待用户的请求不再应答，面板或对话框由 [`App::code_tick`] 关闭。
     fn stop(&mut self) {
         self.jobs.drain(..).for_each(|job| job.cancel());
         self.peer = None;
@@ -185,6 +191,7 @@ impl Process {
         self.status.clear();
         self.asking = None;
         self.active = None;
+        self.marks = marks::FileMarks::default();
         self.interaction = None;
         self.edit_grant = None;
         self.backlog.clear();
@@ -250,6 +257,10 @@ pub(crate) struct CodeProcesses {
     generation: u64,
     /// 插件为跟踪的文档给出的颜色，每个文档按插件分开保存。
     colors: HashMap<DocumentId, Vec<colors::Colors>>,
+    /// 插件为跟踪的文档给出的行标记，每个文档只保留最近给出的一份。
+    line_marks: HashMap<DocumentId, marks::LineMarks>,
+    /// 最近一次检查时各进程的文件标记总数，变化时重绘。
+    marks_count: usize,
     /// 最近告知进程的工作区目录。
     workspace: Option<PathBuf>,
     /// 最近告知进程的工作区所在远端主机及其连接状况。

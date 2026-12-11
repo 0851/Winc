@@ -99,6 +99,9 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
             SidebarView::Files => icons::files(frame, center(rect), scale, color, clip),
             SidebarView::Search => icons::search(frame, center(rect), scale, color, clip),
             SidebarView::Commit => icons::git(frame, center(rect), scale, color, clip),
+            SidebarView::Plugin(id) => {
+                app.draw_plugin_view_icon(frame, id, center(rect), color, clip)
+            }
         }
         if view == SidebarView::Commit && share >= 1.0 && app.commit_count_text().is_some() {
             draw_change_dot(frame, p, rect, base, clip);
@@ -1354,6 +1357,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                     let name = t!("workspace-tip-commit-changes", count = count);
                     with_key(&name, Some(Action::ShowCommit))
                 }
+                (SidebarView::Plugin(id), _) => app.plugin_view_title(id),
                 _ => view.label(),
             };
             Some((rect, label))

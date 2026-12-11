@@ -141,8 +141,11 @@ pub(crate) enum PageState {
 /// 窗口中打开的一个插件页面。
 #[derive(Debug, Clone)]
 pub(crate) struct PluginPage {
-    /// 页面所在标签的文档标识。
+    /// 页面所在标签的文档标识。侧栏页面没有标签，值由 [`winc_editor::Editor::allocate_id`]
+    /// 分配，不是任何文档的标识。
     pub doc: DocumentId,
+    /// 是否为侧栏页面。
+    pub sidebar: bool,
     /// 插件标识。
     pub plugin: String,
     /// 插件内的页面标识。
@@ -311,6 +314,10 @@ pub(crate) struct PluginPages {
     pages: Vec<PluginPage>,
     /// 是否有输入框的改动尚未发出，见 [`PageField::changed`]。
     pub pending: bool,
+    /// 最近获得键盘输入的页面输入框所在的页面，侧栏页面据此与当前标签中的页面区分。
+    pub typing: Option<DocumentId>,
+    /// 登记过的侧栏页面（插件，页面），下标即侧栏视图的序号，只增不减。
+    views: Vec<(String, String)>,
 }
 
 impl PluginPages {
@@ -358,7 +365,12 @@ impl PluginPages {
     /// 文件的那个标签。
     pub(crate) fn find(&self, plugin: &str, page: &str, file: Option<&Path>) -> Option<DocumentId> {
         (self.pages.iter())
-            .find(|open| open.plugin == plugin && open.page == page && open.file.as_deref() == file)
+            .find(|open| {
+                !open.sidebar
+                    && open.plugin == plugin
+                    && open.page == page
+                    && open.file.as_deref() == file
+            })
             .map(|open| open.doc)
     }
 
@@ -388,6 +400,40 @@ impl PluginPages {
     pub(crate) fn remove(&mut self, doc: DocumentId) -> Option<PluginPage> {
         let index = self.pages.iter().position(|page| page.doc == doc)?;
         Some(self.pages.remove(index))
+    }
+
+    /// 加入侧栏页面 `page`。
+    pub(crate) fn push_sidebar(&mut self, page: PluginPage) {
+        self.pages.push(page);
+    }
+
+    /// 插件 `plugin` 的侧栏页面 `page` 的标识，尚未显示过时为 `None`。
+    pub(crate) fn sidebar(&self, plugin: &str, page: &str) -> Option<DocumentId> {
+        (self.pages.iter())
+            .find(|open| open.sidebar && open.plugin == plugin && open.page == page)
+            .map(|open| open.doc)
+    }
+
+    /// 侧栏页面（插件，页面）的视图序号，尚未登记时登记。
+    pub(crate) fn intern_view(&mut self, plugin: &str, page: &str) -> u32 {
+        if let Some(at) = self.view_of(plugin, page) {
+            return at;
+        }
+        self.views.push((plugin.to_owned(), page.to_owned()));
+        (self.views.len() - 1) as u32
+    }
+
+    /// 侧栏页面（插件，页面）的视图序号，尚未登记时为 `None`。
+    pub(crate) fn view_of(&self, plugin: &str, page: &str) -> Option<u32> {
+        (self.views.iter())
+            .position(|(p, id)| p == plugin && id == page)
+            .map(|at| at as u32)
+    }
+
+    /// 序号为 `id` 的侧栏视图对应的插件和页面。
+    pub(crate) fn view(&self, id: u32) -> Option<(&str, &str)> {
+        let (plugin, page) = self.views.get(id as usize)?;
+        Some((plugin, page))
     }
 }
 
@@ -447,7 +493,7 @@ impl App {
         plugins
             .pages
             .pages
-            .retain(|open| documents.iter().any(|doc| doc.id == open.doc));
+            .retain(|open| open.sidebar || documents.iter().any(|doc| doc.id == open.doc));
         let existing = plugins.pages.find(plugin, page, file);
         self.close_settings();
         let (doc, opened) = match existing
@@ -463,6 +509,7 @@ impl App {
                 let plugins = self.plugins.as_mut()?;
                 plugins.pages.pages.push(PluginPage {
                     doc,
+                    sidebar: false,
                     plugin: plugin.to_owned(),
                     page: page.to_owned(),
                     file: file.map(Path::to_path_buf),

@@ -267,6 +267,7 @@ impl App {
             Focus::TerminalRename => self.on_key_terminal_rename(event, &base, cmd),
             Focus::TabRename => self.on_key_tab_rename(event, &base, cmd),
             Focus::PageField => self.on_key_page_field(event, &base, cmd),
+            Focus::SidebarPage => self.on_key_sidebar_page(event),
         }
     }
 

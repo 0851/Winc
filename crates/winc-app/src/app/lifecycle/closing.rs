@@ -494,6 +494,7 @@ impl App {
         self.stage_closed_workspace();
         self.close_all_terminal_tabs();
         self.remove_all_tabs();
+        self.close_sidebar_pages();
         if self.editor.workspace.is_some() {
             self.close_folder_now();
         }

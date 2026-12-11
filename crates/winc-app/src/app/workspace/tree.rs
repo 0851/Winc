@@ -185,7 +185,7 @@ impl App {
         self.panels.outline.restore(outline_open, outline_height);
     }
 
-    /// 焦点是否在侧栏里（文件树、搜索面板或提交视图）。
+    /// 焦点是否在侧栏里（文件树、搜索面板、提交视图或插件的侧栏页面）。
     pub(in crate::app) fn focus_in_sidebar(&self) -> bool {
         matches!(
             self.focus,
@@ -197,6 +197,7 @@ impl App {
                 | Focus::Results
                 | Focus::CommitMessage
                 | Focus::CommitList
+                | Focus::SidebarPage
         )
     }
 
@@ -407,6 +408,7 @@ impl App {
             (true, SidebarView::Files) => Focus::Tree,
             (true, SidebarView::Search) => Focus::GlobalQuery,
             (true, SidebarView::Commit) => self.commit_view_focus(),
+            (true, SidebarView::Plugin(_)) => Focus::SidebarPage,
             (false, _) => Focus::Editor,
         };
         self.set_focus(focus);

@@ -1,4 +1,4 @@
-//! 插件页面标签的交互：按钮、链接和输入框的点击、滚轮滚动和重新启动。
+//! 插件页面的交互：按钮、链接和输入框的点击、滚轮滚动和重新启动，标签中和侧栏中的页面相同。
 
 mod field;
 
@@ -7,7 +7,7 @@ use std::sync::Arc;
 use winc_editor::{DocumentId, Reading};
 use winit::keyboard::{Key, NamedKey};
 
-use super::pages::{PageAction, PageEvent, PageNode};
+use super::pages::{PageAction, PageEvent, PageNode, PageState};
 use super::*;
 use crate::layout::page_column;
 
@@ -71,7 +71,8 @@ impl App {
     /// 网址链接用系统的默认应用打开，输入框获得焦点并按点击处放置光标。点击按钮和链接时键盘
     /// 焦点离开输入框。
     ///
-    /// 所在的页面不是当前标签（上一帧之后切换了标签）时忽略。
+    /// 所在的页面已不显示（上一帧之后切换了标签或侧栏视图）时忽略。进程已退出的侧栏页面上
+    /// 只有重新启动按钮，点击时重新启动进程。
     pub(in crate::app) fn click_page_button(&mut self, index: usize) {
         let Some((_, hit)) = self.hits.plugin_page.get(index) else {
             return;
@@ -82,8 +83,14 @@ impl App {
             Some(url) => PageAction::Open(url.to_string()),
             None => PageAction::Click(hit.id.to_string()),
         };
-        if self.editor.active().is_none_or(|active| active.id != doc) {
+        if !self.page_visible(doc) {
             return;
+        }
+        if matches!(
+            self.plugin_page(doc).map(|page| &page.state),
+            Some(PageState::Failed(_))
+        ) {
+            return self.restart_sidebar_page(doc);
         }
         if let Some(id) = field {
             self.focus_page_field(doc, id);
@@ -92,6 +99,7 @@ impl App {
             return;
         }
         self.leave_page_field(doc);
+        self.set_focus(self.page_home_focus(doc));
         self.run_page_action(doc, action);
     }
 
@@ -135,13 +143,19 @@ impl App {
         else {
             return false;
         };
+        self.page_key_in(doc, key);
+        true
+    }
+
+    /// 处理页面 `doc` 上的按键 `key`，规则见 [`Self::page_key`]，翻页的高度按页面所在的区域。
+    pub(in crate::app) fn page_key_in(&mut self, doc: DocumentId, key: &Key) {
         let modifiers = self.pointer.modifiers;
         if modifiers.control_key() || modifiers.alt_key() || modifiers.super_key() {
-            return true;
+            return;
         }
         let back = modifiers.shift_key();
         let step = self.fonts.line_height * 2.0;
-        let page = (self.layout.editor.h * 0.9).max(step);
+        let page = (self.page_area(doc).h * 0.9).max(step);
         let space =
             matches!(key, Key::Named(NamedKey::Space)) || *key == Key::Character(" ".into());
         match key {
@@ -167,11 +181,10 @@ impl App {
             }
             _ => {}
         }
-        true
     }
 
     /// 把页面 `doc` 的键盘焦点移到下一个（`back` 为真时上一个）按钮、链接或输入框并滚动到
-    /// 可见，到达两端时绕回另一端。移到输入框时键盘输入进入输入框，否则回到编辑区。页面没有
+    /// 可见，到达两端时绕回另一端。移到输入框时键盘输入进入输入框，否则回到页面。页面没有
     /// 可聚焦的节点时不做什么。
     fn move_page_focus(&mut self, doc: DocumentId, back: bool) {
         let Some(page) = self.plugin_page(doc) else {
@@ -191,7 +204,8 @@ impl App {
             None => 0,
         };
         let key = keys[next].to_string();
-        let (view_h, pad) = (self.layout.editor.h, page_column(self.layout.editor).2);
+        let area = self.page_area(doc);
+        let (view_h, pad) = (area.h, page_column(area).2);
         let max = self.preview.pages.max_scroll(doc);
         let scroll = page.scroll;
         let shown = (self.preview.pages).scroll_to_show(doc, &key, (view_h, pad), scroll);

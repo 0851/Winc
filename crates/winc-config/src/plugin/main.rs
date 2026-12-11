@@ -4,8 +4,10 @@ use std::collections::BTreeSet;
 
 use crate::{Json, split_tool_command};
 
-use super::issue::{Expected, Issue, Reason, Report, text_field, unknown_keys};
-use super::keys::{MAIN_FIELDS, PAGE_FIELDS};
+use super::ButtonIcon;
+use super::interface::button_icon;
+use super::issue::{Expected, Issue, Reason, Report, optional_choice, text_field, unknown_keys};
+use super::keys::{MAIN_FIELDS, PAGE_FIELDS, PAGE_PLACES};
 use super::scope::Scope;
 use super::snippets::split_owned;
 use super::{ContextVariable, KeybindingTarget, Platforms, Plugin, Reference, references, written};
@@ -40,6 +42,10 @@ pub struct Page {
     /// 由这个页面打开的文件的文件名模式，`*` 匹配任意多个字符，`?` 匹配一个字符。为空时页面
     /// 不打开文件。
     pub opens: Vec<String>,
+    /// 页面是否作为侧栏的一个视图显示，否则显示在编辑区的标签中。
+    pub sidebar: bool,
+    /// 侧栏视图切换中的图标。
+    pub icon: Option<ButtonIcon>,
 }
 
 /// 读取清单顶层的 `main`。无效时把问题记入 `report` 并返回 `None`。
@@ -131,7 +137,18 @@ impl Page {
         let id = super::local_id(item)?;
         let title = text_field(item, "title")?;
         let opens = read_opens(item).map_err(|issue| issue.at("opens"))?;
-        Ok(Self { id, title, opens })
+        let sidebar = optional_choice(item, "where", PAGE_PLACES)? == Some("sidebar");
+        if sidebar && !opens.is_empty() {
+            return Err(Issue::from(Reason::Exclusive("where")).at("opens"));
+        }
+        let icon = (item.get("icon").map(button_icon).transpose()).map_err(|i| i.at("icon"))?;
+        Ok(Self {
+            id,
+            title,
+            opens,
+            sidebar,
+            icon,
+        })
     }
 }
 

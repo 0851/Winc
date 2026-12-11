@@ -393,6 +393,8 @@ impl App {
                 value,
             } => self.code_set_input(plugin, (&page, tab), &id, &value),
             Inbound::SetStatus(update) => self.code_set_status(plugin, update),
+            Inbound::SetFileMarks(update) => self.code_set_file_marks(plugin, update),
+            Inbound::SetLineMarks(update) => self.code_set_line_marks(plugin, update),
             Inbound::SetColors {
                 document,
                 revision,
@@ -584,10 +586,12 @@ impl App {
             return;
         }
         let panes = self.editor.panes.tree.panes();
-        let visible = (panes.into_iter()).any(|pane| {
-            let shown = self.editor.pane_tabs(pane).1;
-            shown.is_some_and(|doc| changed.contains(&doc))
-        });
+        let sidebar = self.shown_sidebar_page();
+        let visible = sidebar.is_some_and(|doc| changed.contains(&doc))
+            || (panes.into_iter()).any(|pane| {
+                let shown = self.editor.pane_tabs(pane).1;
+                shown.is_some_and(|doc| changed.contains(&doc))
+            });
         if visible {
             self.request_redraw();
         }
@@ -720,6 +724,7 @@ impl App {
         self.code_watch_host();
         self.code_active_tick(now);
         self.code_status_tick();
+        self.code_marks_tick();
         let plugins: &mut Plugins = self.plugins.as_mut()?;
         if plugins.code.running.is_empty() {
             return None;

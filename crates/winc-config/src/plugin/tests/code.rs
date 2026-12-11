@@ -27,6 +27,8 @@ fn page_and_main_targets_parse_and_stay_inside_the_plugin() {
         id: "hello".to_owned(),
         title: "Hello".to_owned(),
         opens: Vec::new(),
+        sidebar: false,
+        icon: None,
     };
     assert_eq!(plugin.pages, [hello]);
     assert!(matches!(

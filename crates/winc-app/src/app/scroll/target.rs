@@ -209,6 +209,8 @@ impl App {
             ScrollTarget::CommitStashes
         } else if self.outline_shown() && self.outline_list().contains(x, y) {
             ScrollTarget::Outline
+        } else if let Some(id) = self.sidebar_page_at(x, y) {
+            ScrollTarget::Page(id)
         } else if self.panel_shown() && l.sidebar.contains(x, y) {
             ScrollTarget::Results
         } else if l.sidebar.contains(x, y) || self.in_tree_overflow(x, y) {

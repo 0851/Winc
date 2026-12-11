@@ -135,12 +135,15 @@ pub enum SidebarView {
     ///
     /// 只在 Git 模块开着、目录在仓库里时有。
     Commit,
+    /// 插件的侧栏页面，值为窗口内登记页面时分配的序号，不随插件的增减改变。
+    Plugin(u32),
 }
 
 impl SidebarView {
-    /// 返回悬停提示文字（含快捷键）。
+    /// 返回悬停提示文字（含快捷键）。插件页面的提示是页面标题，由调用方给出，这里为空串。
     pub fn label(self) -> String {
         match self {
+            SidebarView::Plugin(_) => String::new(),
             SidebarView::Files => with_key(t!("workspace-sidebar-files"), Some(Action::ShowFiles)),
             SidebarView::Search => {
                 with_key(t!("workspace-sidebar-search"), Some(Action::FindInFiles))
@@ -172,13 +175,14 @@ pub(in crate::layout) fn first_button_x(icon_width: f32, left_end: f32) -> f32 {
     }
 }
 
-/// 本窗口侧栏的最小宽度，`left_end` 同 [`first_button_x`]。
+/// 本窗口侧栏的最小宽度，`left_end` 同 [`first_button_x`]，`views` 是视图切换的段数。
 ///
-/// 保证放下顶栏左端的窗口按钮（含 macOS 红绿灯）、侧栏开关和三段视图切换（见 [`view_tabs`]）
-/// 并留出余量，同时不低于 [`MIN_PANEL_WIDTH`]。
-pub fn min_panel_width(left_end: f32) -> f32 {
+/// 保证放下顶栏左端的窗口按钮（含 macOS 红绿灯）、侧栏开关和至少三段视图切换（见
+/// [`view_tabs`]）并留出余量，同时不低于 [`MIN_PANEL_WIDTH`]。
+pub fn min_panel_width(left_end: f32, views: usize) -> f32 {
     let toggle = first_button_x(icons::SIDEBAR_WIDTH, left_end) + BUTTON;
-    let track = 3.0 * SEGMENT_W + 2.0 * SEGMENT_SPACING + 4.0;
+    let views = views.max(3) as f32;
+    let track = views * SEGMENT_W + (views - 1.0) * SEGMENT_SPACING + 4.0;
     let needed = toggle + SEGMENT_GAP + track + 8.0 + ISLAND_GAP / 2.0 + 3.0;
     needed.ceil().max(MIN_PANEL_WIDTH)
 }

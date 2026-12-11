@@ -166,6 +166,21 @@ impl Menu {
     }
 }
 
+/// 读取按钮或页面的图标：`winc:<name>` 形式的内置图标，或插件目录中的 SVG 文件。
+pub(super) fn button_icon(value: &Json) -> Result<ButtonIcon, Issue> {
+    if let Some(builtin) = super::icons::builtin(value) {
+        return builtin.map(ButtonIcon::Builtin);
+    }
+    let path = super::plugin_path(value)?;
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+    {
+        return Err(Reason::NotSvg.into());
+    }
+    Ok(ButtonIcon::File(path))
+}
+
 impl Button {
     pub(super) fn parse(
         item: &Json,
@@ -186,22 +201,7 @@ impl Button {
             "statusBar" => ButtonLocation::StatusBar,
             _ => ButtonLocation::Toolbar,
         };
-        let icon = match item.get("icon") {
-            Some(value) if let Some(builtin) = super::icons::builtin(value) => Some(
-                ButtonIcon::Builtin(builtin.map_err(|issue| issue.at("icon"))?),
-            ),
-            Some(value) => {
-                let path = super::plugin_path(value).map_err(|issue| issue.at("icon"))?;
-                if !path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
-                {
-                    return Err(Issue::from(Reason::NotSvg).at("icon"));
-                }
-                Some(ButtonIcon::File(path))
-            }
-            None => None,
-        };
+        let icon = (item.get("icon").map(button_icon).transpose()).map_err(|i| i.at("icon"))?;
         let when = When::parse(item, notes)?;
         when.check_settings(scope.settings)
             .map_err(|issue| issue.at("when"))?;

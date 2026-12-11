@@ -1107,13 +1107,13 @@ impl Default for CommitState {
 }
 
 impl App {
-    /// 当前能用的侧栏视图：文件、搜索，Git 模块开着且目录在仓库里时再加提交。
+    /// 当前能用的侧栏视图：文件、搜索，Git 模块开着且目录在仓库里时加提交，最后是插件页面。
     pub(crate) fn sidebar_views(&self) -> Vec<crate::layout::SidebarView> {
         let mut views = crate::layout::BASE_VIEWS.to_vec();
         if self.git.root.is_some() {
             views.push(crate::layout::SidebarView::Commit);
         }
-        views
+        self.with_plugin_views(views)
     }
 
     /// 顶栏里各视图切换图标的位置。
@@ -1123,7 +1123,7 @@ impl App {
         use crate::layout::SidebarView;
         let mut views = self.sidebar_views();
         if !views.contains(&SidebarView::Commit) && self.view_tab_share(SidebarView::Commit) > 0.0 {
-            views.push(SidebarView::Commit);
+            views.insert(crate::layout::BASE_VIEWS.len(), SidebarView::Commit);
         }
         let views: Vec<_> = views
             .into_iter()

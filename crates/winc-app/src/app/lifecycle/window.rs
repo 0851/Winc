@@ -517,7 +517,7 @@ impl App {
             rows,
             self.gutter_width(),
             status_height,
-            self.left_end(),
+            (self.left_end(), self.sidebar_views().len()),
         );
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
@@ -575,8 +575,11 @@ impl App {
 
         self.place_outline();
         self.place_tree_filter();
-        // 搜索有自己的列表，不能命中工作区文件树原来的区域。
-        if self.panels.sidebar.view == SidebarView::Search {
+        // 搜索和插件页面有自己的内容，不能命中工作区文件树原来的区域。
+        if matches!(
+            self.panels.sidebar.view,
+            SidebarView::Search | SidebarView::Plugin(_)
+        ) {
             let tree = self.layout.tree;
             self.layout.tree = Rect::new(tree.x, tree.y, 0.0, 0.0);
         }

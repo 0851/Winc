@@ -129,7 +129,7 @@ impl Layout {
     /// - `gutter_width`：行号栏的宽度。
     /// - `status_height`：窗口底部留给状态栏的高度。
     /// - `left_end`：顶栏左端的窗口按钮（红绿灯或应用绘制的窗口按钮）的右端，左端没有按钮时
-    ///   为 0。
+    ///   为 0，以及侧栏视图切换的段数。
     #[allow(clippy::too_many_arguments)]
     pub fn compute(
         width: f32,
@@ -139,7 +139,7 @@ impl Layout {
         search_rows: (f32, f32),
         gutter_width: f32,
         status_height: f32,
-        left_end: f32,
+        (left_end, views): (f32, usize),
     ) -> Layout {
         let window = Rect::new(0.0, 0.0, width, height);
         let status = Rect::new(0.0, height - status_height, width, status_height);
@@ -147,7 +147,7 @@ impl Layout {
 
         // 取整：拖动分隔条时宽度来自鼠标位置，可能是小数。`visible_w` 已取整；若 `full_w` 不取整，
         // 两者的小数差会计入侧栏起点，拖动时整个侧栏随鼠标左右抖动。
-        let min_w = min_panel_width(left_end);
+        let min_w = min_panel_width(left_end, views);
         let full_w = panel_width
             .max(min_w)
             .min((width - 320.0).max(min_w))

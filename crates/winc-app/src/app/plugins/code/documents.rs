@@ -14,6 +14,7 @@ const SENT_REVISIONS: usize = 64;
 
 use super::colors::forget_colors;
 use super::editor::{describe, text_document};
+use super::marks::forget_line_marks;
 use super::*;
 
 impl App {
@@ -78,6 +79,7 @@ impl App {
             }
             process.followed.remove(&id);
             forget_colors(&mut plugins.code.colors, id, plugin);
+            forget_line_marks(&mut plugins.code.line_marks, id, plugin);
             bodies.push(closed(id));
         }
         let new: Vec<DocumentId> = (wanted.iter())
@@ -126,6 +128,7 @@ impl App {
                     doc.detach_plugin(link);
                     process.followed.remove(&id);
                     forget_colors(&mut plugins.code.colors, id, plugin);
+                    forget_line_marks(&mut plugins.code.line_marks, id, plugin);
                     bodies.push(closed(id));
                 }
                 None => {}
@@ -166,6 +169,7 @@ impl App {
                 doc.detach_plugin(process.link);
             }
             forget_colors(&mut plugins.code.colors, id, plugin);
+            forget_line_marks(&mut plugins.code.line_marks, id, plugin);
         }
         self.request_redraw();
     }

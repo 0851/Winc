@@ -42,7 +42,7 @@ impl CodeSource {
 
 /// 返回页面标签 `page` 的 `winc/pageOpened` 参数：页面标识、标签编号，文件页面另有文件的
 /// `path` 与 `remote`（见 [`file_fields`]）。
-pub(super) fn opened_params(page: &PluginPage) -> Json {
+pub(in crate::app::plugins) fn opened_params(page: &PluginPage) -> Json {
     let mut fields = vec![
         ("page", Json::String(page.page.clone())),
         ("tab", Json::Number(page.doc.0 as f64)),
@@ -133,8 +133,11 @@ impl App {
         Json::object(fields)
     }
 
-    /// 打开插件 `plugin` 的页面 `page`，记下用户操作了插件。
+    /// 打开插件 `plugin` 的页面 `page`，记下用户操作了插件。侧栏页面在侧栏中显示。
     fn open_code_page(&mut self, plugin: &str, page: &str) {
+        if self.code_page_in_sidebar(plugin, page) {
+            return self.show_plugin_page_view(plugin, page);
+        }
         if self.show_code_page(plugin, page, None).is_some() {
             self.code_interacted(plugin);
         }

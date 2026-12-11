@@ -205,6 +205,8 @@ impl App {
                 id: page.to_owned(),
                 title: page.to_owned(),
                 opens: opens.iter().map(|&each| each.to_owned()).collect(),
+                sidebar: false,
+                icon: None,
             }],
             settings: winc_config::Json::Object(std::collections::BTreeMap::new()),
             documents: Vec::new(),

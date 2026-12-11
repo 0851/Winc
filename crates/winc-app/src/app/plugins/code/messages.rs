@@ -5,6 +5,7 @@ use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 
 use super::asks::{self, Ask};
 use super::host::{self, HostRequest};
+use super::marks;
 use super::place::{FileRef, read_file_ref};
 use super::status::{self, StatusUpdate};
 use crate::app::lsp::{LineToken, token_kind};
@@ -43,7 +44,7 @@ pub(super) const INVALID_PARAMS: i32 = -32602;
 /// 一条 `winc/applyEdit` 中最多的修改数。
 const MAX_EDITS: usize = 1000;
 /// 文档标识和版本号的上限，即 `f64` 能精确表示的最大整数。
-const MAX_INTEGER: f64 = 9_007_199_254_740_991.0;
+pub(super) const MAX_INTEGER: f64 = 9_007_199_254_740_991.0;
 /// 页面标签标题最多保留的字符数。
 const MAX_TITLE: usize = 80;
 /// `winc/setColors` 中最多的颜色段数。
@@ -77,6 +78,8 @@ const NOTIFICATIONS: &[(&str, Handler)] = &[
     ("winc/setInput", set_input),
     ("winc/setColors", set_colors),
     ("winc/setStatus", status::set_status),
+    ("winc/setFileMarks", marks::set_file_marks),
+    ("winc/setLineMarks", marks::set_line_marks),
 ];
 
 /// 读取一条插件发来的请求的参数的函数。
@@ -253,6 +256,10 @@ pub(super) enum Inbound {
     },
     /// 设置或移去状态栏上的一个文字项。
     SetStatus(StatusUpdate),
+    /// 文件的改动标记。
+    SetFileMarks(marks::FileMarksUpdate),
+    /// 文档中各行的改动标记。
+    SetLineMarks(marks::LineMarksUpdate),
     /// 方法不在 [`REQUESTS`] 中的请求。
     Request {
         /// 请求的标识。
@@ -765,7 +772,7 @@ fn get_editor(params: &Json) -> Result<Request, Reason> {
 }
 
 /// 读取 `value` 中在 `min..=max` 之内的整数。
-fn integer(value: Option<&Json>, min: f64, max: f64) -> Option<u64> {
+pub(super) fn integer(value: Option<&Json>, min: f64, max: f64) -> Option<u64> {
     let n = value?.as_number()?;
     (n.fract() == 0.0 && (min..=max).contains(&n)).then_some(n as u64)
 }

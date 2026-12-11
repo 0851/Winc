@@ -1,6 +1,7 @@
-//! 插件页面标签的绘制：各类节点排成一列，只绘制可见的行。
+//! 插件页面的绘制：各类节点排成一列，只绘制可见的行。标签中的页面画在编辑区，侧栏页面画在
+//! 侧栏标题行以下。
 //!
-//! 进程退出后的说明页和重新启动按钮由编辑区的占位页绘制。
+//! 标签中的页面在进程退出后的说明页和重新启动按钮由编辑区的占位页绘制。
 
 use std::sync::Arc;
 
@@ -41,6 +42,62 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     }
 }
 
+/// 在侧栏中绘制正在显示的插件页面：进程启动中时提示正在启动，有内容时绘制内容，进程已退出时
+/// 绘制原因和重新启动按钮。
+pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
+    let area = app.sidebar_page_area();
+    let Some(doc) = app.shown_sidebar_page() else {
+        return;
+    };
+    if area.w <= 0.0 || area.h <= 0.0 {
+        return;
+    }
+    let shown = match app.plugin_page(doc).map(|page| &page.state) {
+        Some(PageState::Starting) => Err(None),
+        Some(PageState::Failed(message)) => Err(Some(message.clone())),
+        Some(PageState::Ready(_)) => Ok(()),
+        None => return,
+    };
+    match shown {
+        Ok(()) => draw_ready(app, frame, doc, area),
+        Err(None) => {
+            let plugin = app.plugin_page(doc).map(|page| page.plugin.clone());
+            let name = app.plugin_display_name(&plugin.unwrap_or_default());
+            draw_starting(app, frame, &name, area);
+        }
+        Err(Some(message)) => draw_failed(app, frame, doc, &message, area),
+    }
+}
+
+/// 在 `area` 中绘制进程已退出的侧栏页面 `doc`：淡色的原因 `message` 和重新启动按钮。
+fn draw_failed(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, message: &str, area: Rect) {
+    let (left, width, pad) = page_column(area);
+    let message = ellipsize(frame, message, app.fonts.ui, width);
+    let row = Rect::new(left, area.y + pad, width, 20.0);
+    ui_text(
+        frame,
+        app,
+        left,
+        row,
+        &message,
+        app.palette.text_muted,
+        area,
+    );
+    let label = t!("editor-page-restart");
+    let w = (frame.measure(Font::ui(app.fonts.ui), label) + 2.0 * DIALOG_BUTTON_PAD).min(width);
+    let rect = Rect::new(left, row.bottom() + 8.0, w, BUTTON_H);
+    let hovered = app.pointer.hover == Hover::PluginPage(app.hits.plugin_page.len());
+    draw_action_button(app, frame, rect, label, ButtonRole::Normal, true, hovered);
+    let hit = PageHit {
+        doc,
+        id: Arc::from(""),
+        url: None,
+        link: false,
+        field: false,
+    };
+    app.hits.plugin_page.push((rect.intersect(area), hit));
+}
+
 /// 在 `area` 正中绘制一行淡色的提示：插件 `name` 正在启动。
 fn draw_starting(app: &App, frame: &mut Frame<'_>, name: &str, area: Rect) {
     let message = t!("editor-page-starting", name = name);
@@ -62,11 +119,10 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     let size = app.fonts.ui;
     let font = [size, app.metrics.ui.cap_height];
     let (left, width, pad) = page_column(area);
-    // 键盘输入所在的输入框，只在这个页面是当前标签时有。
-    let typing = (app.focus == Focus::PageField
-        && app.editor.active().is_some_and(|active| active.id == doc))
-    .then(|| app.plugin_page(doc).and_then(|page| page.focus.clone()))
-    .flatten();
+    // 键盘输入所在的输入框，只在键盘作用于这个页面时有。
+    let typing = (app.focus == Focus::PageField && app.keyboard_page() == Some(doc))
+        .then(|| app.plugin_page(doc).and_then(|page| page.focus.clone()))
+        .flatten();
     let room = (width - 2.0 * DIALOG_FIELD_INSET).max(1.0);
     let mut wraps = wrap_inputs(app, frame, doc, room, typing.as_deref());
     let fields: Vec<f32> = (wraps.iter())
@@ -87,14 +143,16 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     };
 
     layout.max_scroll = (layout.height + 2.0 * pad - area.h).max(0.0);
-    // 焦点只在键盘作用于编辑区时显示，内容中已没有焦点所在的节点时去掉焦点。
+    // 焦点只在键盘作用于页面所在的编辑区或侧栏页面时显示，内容中已没有焦点所在的节点时去掉
+    // 焦点。
     let focus = app.plugin_page(doc).and_then(|page| page.focus.clone());
+    let home = app.page_home_focus(doc);
     let focus = focus.filter(|focus| {
         let kept = (layout.rows.iter()).any(|row| row.focus_key() == Some(focus.as_str()));
         if !kept && let Some(page) = app.plugin_page_mut(doc) {
             page.focus = None;
         }
-        kept && app.focus == Focus::Editor
+        kept && app.focus == home
     });
     let scroll = match app.plugin_page_mut(doc) {
         Some(page) => {
