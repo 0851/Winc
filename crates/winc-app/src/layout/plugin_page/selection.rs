@@ -42,17 +42,20 @@ impl PageRow {
                 if pick.strict && (y < pad || y >= self.h - pad) {
                     return None;
                 }
-                let i = index(pad, rich_line(size, lines.mono), lines.lines.len())?;
-                let runs = &lines.lines[i];
-                let k = runs
-                    .partition_point(|run| pad + run.x <= x)
-                    .saturating_sub(1);
-                let run = runs.get(k)?;
+                let i = index(pad, rich_line(size, lines.mono), lines.len())?;
+                let mut runs = lines.runs(i);
+                let mut run = runs.next()?;
+                for next in runs {
+                    if pad + next.x > x {
+                        break;
+                    }
+                    run = next;
+                }
                 if run.text.is_empty() {
                     return (!pick.strict).then_some(run.start);
                 }
-                let font = rich_font(size, lines.mono, lines.styles.get(run.span)?);
-                Some(run.start + caret(font, &run.text, pad + run.x)?)
+                let font = rich_font(size, lines.mono, lines.style(run.span)?);
+                Some(run.start + caret(font, run.text, pad + run.x)?)
             }
             RowKind::Code(lines) => {
                 if pick.strict && (y < size || y >= self.h - size) {

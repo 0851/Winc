@@ -1,6 +1,6 @@
 //! 页面的定位权限只属于最近操作的页面。焦点和滚动通知不授予其他操作权限。
 
-use super::super::pages::{NodeKind, PageAction, controls::HIGH};
+use super::super::pages::{NodeKind, PageAction, Reveal, controls::HIGH};
 use super::editor::Failure;
 use super::*;
 use crate::layout::PageBars;
@@ -36,7 +36,14 @@ impl App {
         {
             return;
         }
-        self.page_interaction(self.page_with_keyboard());
+        let current = self.page_with_keyboard();
+        self.page_interaction(current);
+        if !self.ime.field_preedit.is_empty()
+            && let Some(page) = current.and_then(|doc| self.plugin_page_mut(doc))
+            && matches!(page.view.reveal, Some(Reveal::Field(..)))
+        {
+            page.view.reveal = None;
+        }
     }
 
     fn page_with_keyboard(&self) -> Option<DocumentId> {
@@ -133,9 +140,8 @@ impl App {
         if let Some(end) = end {
             let action = page.action_of(&id).ok_or(Failure::PageDenied)?;
             if action == PageAction::Field {
-                self.focus_page_field(doc, id.clone());
-                let input = self.focused_page_field().ok_or(Failure::PageDenied)?;
-                input.field.move_to_edge(end, false);
+                self.request_page_field_focus(doc, id, Some(end));
+                return Ok(());
             } else {
                 self.leave_page_field(doc);
                 self.set_focus(self.page_home_focus(doc));
@@ -148,9 +154,81 @@ impl App {
         self.plugin_page_mut(doc)
             .ok_or(Failure::PageDenied)?
             .view
-            .reveal = Some(id);
+            .reveal = Some(Reveal::Node(id));
         self.request_redraw();
         Ok(())
+    }
+
+    /// 已在前台绘出的输入框可以立即接收键盘，其余输入框等待定位。
+    pub(in crate::app::plugins) fn request_page_field_focus(
+        &mut self,
+        doc: DocumentId,
+        id: String,
+        end: Option<bool>,
+    ) {
+        let stamp = self.page_hit_stamp(doc);
+        let visible = self
+            .preview
+            .pages
+            .current(doc)
+            .and_then(|layout| layout.wraps.get(&id))
+            .is_some_and(|paint| !paint.wrapping())
+            && self.hits.plugin_page.iter().any(|(rect, hit)| {
+                hit.doc == doc
+                    && hit.stamp == stamp
+                    && *hit.id == id
+                    && matches!(
+                        hit.kind,
+                        crate::app::plugins::page_input::HitKind::Field(None)
+                    )
+                    && rect.h > 0.0
+                    && rect.w > 0.0
+            });
+        let Some(page) = self.plugin_page_mut(doc) else {
+            return;
+        };
+        page.view.reveal = Some(Reveal::Field(id, end));
+        if visible {
+            self.apply_page_focus(doc);
+        }
+        self.request_redraw();
+    }
+
+    /// 排出目标后再次核对键盘归属和组字状态，避免等待期间转移输入。
+    pub(crate) fn apply_page_focus(&mut self, doc: DocumentId) {
+        let Some(page) = self.plugin_page_mut(doc) else {
+            return;
+        };
+        let Some(Reveal::Field(id, end)) = page.view.reveal.take() else {
+            return;
+        };
+        if self.page_with_keyboard() != Some(doc)
+            || !self
+                .plugins
+                .as_ref()
+                .and_then(|p| p.pages.interaction)
+                .is_some_and(|(id, pane, _)| {
+                    id == doc && pane.is_none_or(|p| p == self.editor.panes.focused)
+                })
+            || !self.ime.preedit.is_empty()
+            || !self.ime.field_preedit.is_empty()
+            || !self.plugin_page(doc).is_some_and(|page| {
+                (end.is_none() || !page.detached())
+                    && page.action_of(&id) == Some(PageAction::Field)
+            })
+        {
+            return;
+        }
+        self.focus_page_field(doc, id.clone());
+        if let Some(end) = end
+            && let Some(input) = self.focused_page_field()
+        {
+            input.field.move_to_edge(end, false);
+        }
+        if let Some(page) = self.plugin_page_mut(doc) {
+            page.view.reveal = Some(Reveal::Node(id));
+        }
+        self.report_page_focus();
     }
 
     fn page_notice(&mut self, doc: DocumentId, method: &str, field: (&str, Json)) {

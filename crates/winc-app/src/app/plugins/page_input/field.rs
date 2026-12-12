@@ -104,7 +104,7 @@ impl App {
     ) -> bool {
         let Some((_, hit)) = self.hits.plugin_page.iter().find(|(rect, hit)| {
             hit.doc == doc
-                && hit.kind == HitKind::Field
+                && matches!(hit.kind, HitKind::Field(_))
                 && rect.contains(at.0, at.1)
                 && hit.stamp == self.page_hit_stamp(doc)
         }) else {
@@ -393,6 +393,11 @@ impl App {
             return;
         };
         page.sync_view();
+        if let Some(Reveal::Field(id, _)) = &page.view.reveal
+            && page.action_of(id) != Some(PageAction::Field)
+        {
+            page.view.reveal = None;
+        }
         if page
             .focus
             .as_deref()

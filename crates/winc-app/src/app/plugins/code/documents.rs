@@ -37,7 +37,8 @@ pub(super) struct Subscriptions {
 pub(super) struct Deliveries {
     retry: Option<Pending>,
     changes: BTreeMap<u64, Option<usize>>,
-    scan: std::ops::Range<usize>,
+    /// 各订阅方独立按文档标识继续扫描，窗格切换不改变区间。
+    scan: Option<(u64, u64)>,
     /// 保存的版本和路径不能合并，按发生顺序保留，正文由各进程共享。
     saves: VecDeque<Pending>,
     saved_bytes: usize,
@@ -48,7 +49,7 @@ impl Deliveries {
     pub(super) fn is_empty(&self) -> bool {
         self.retry.is_none()
             && self.changes.is_empty()
-            && self.scan.is_empty()
+            && self.scan.is_none()
             && self.saves.is_empty()
     }
 
@@ -56,11 +57,10 @@ impl Deliveries {
         if let Some(index) = index {
             if !scan && self.changes.len() < Peer::<messages::Parsed>::OUTBOX_LIMITS.0 {
                 self.changes.insert(id.0, Some(index));
-            } else if self.scan.is_empty() {
-                self.scan = index..index + 1;
             } else {
-                self.scan.start = self.scan.start.min(index);
-                self.scan.end = self.scan.end.max(index + 1);
+                let (first, last) = self.scan.get_or_insert((id.0, id.0));
+                *first = (*first).min(id.0);
+                *last = (*last).max(id.0);
             }
         } else if followed || self.changes.contains_key(&id.0) {
             // 关闭后无法再按下标发现，每个已跟踪的文档至多保留一个关闭事件。
@@ -75,9 +75,12 @@ impl Deliveries {
         if let Some((id, index)) = self.changes.pop_first() {
             return Some(Pending::new(DocumentId(id), index));
         }
-        self.scan.end = self.scan.end.min(editor.documents.len());
-        let index = self.scan.next()?;
-        Some(Pending::new(editor.documents[index].id, Some(index)))
+        let (first, last) = self.scan.take()?;
+        let (id, index) = editor.plugin_document_in(first..=last)?;
+        if id.0 < last {
+            self.scan = Some((id.0 + 1, last));
+        }
+        Some(Pending::new(id, Some(index)))
     }
 
     fn defer(&mut self, item: Pending, result: &Delivery, now: Instant) -> Instant {

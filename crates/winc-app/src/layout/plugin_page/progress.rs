@@ -47,10 +47,12 @@ impl Lines {
 #[derive(Debug, Default)]
 pub(super) struct Progress {
     completed: VecDeque<PageRow>,
+    pub(super) rich: Option<rich::Wrapping>,
+    markers: usize,
+    widest: f32,
     ranges: Vec<Range<u32>>,
     at: usize,
     items: Vec<ListItem>,
-    indent: Option<f32>,
     list: Option<Arc<PageNode>>,
 }
 
@@ -73,12 +75,17 @@ impl Progress {
         }
     }
 
+    pub(super) fn button(&self) -> Option<f32> {
+        self.completed.front().map(|row| row.w)
+    }
+
     pub(super) fn next(&mut self) -> Option<PageRow> {
         self.completed.pop_front()
     }
 
     pub(super) fn bytes(&self) -> usize {
         self.completed.capacity() * size_of::<PageRow>()
+            + self.rich.as_ref().map_or(0, rich::Wrapping::bytes)
             + self.ranges.capacity() * 8
             + self
                 .items
@@ -167,13 +174,20 @@ impl Flow<'_> {
                 "•".to_owned()
             }
         };
-        let indent = *self.progress.indent.get_or_insert_with(|| {
-            let count = if ordered { items.len() } else { 1 };
-            let widest = (0..count)
-                .map(|i| self.m.text(font, &marker(i)))
-                .fold(0.0, f32::max);
-            (widest + LIST_MARKER_GAP).ceil().min(width / 2.0)
-        });
+        let count = if ordered { items.len() } else { 1 };
+        while self.progress.markers < count {
+            if self.remaining == 0 {
+                self.pending = true;
+                return None;
+            }
+            self.remaining -= 1;
+            let w = self.m.text(font, &marker(self.progress.markers));
+            self.progress.widest = self.progress.widest.max(w);
+            self.progress.markers += 1;
+        }
+        let indent = (self.progress.widest + LIST_MARKER_GAP)
+            .ceil()
+            .min(width / 2.0);
         while self.progress.items.len() < items.len() {
             let i = self.progress.items.len();
             let lines = self.lines(node, &items[i], width - indent, font)?;
@@ -182,7 +196,8 @@ impl Flow<'_> {
                 lines,
             });
         }
-        self.progress.indent = None;
+        self.progress.markers = 0;
+        self.progress.widest = 0.0;
         self.progress.list = None;
         let items = std::mem::take(&mut self.progress.items);
         let lines: usize = items.iter().map(|item| item.lines.len()).sum();

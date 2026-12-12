@@ -91,6 +91,7 @@ fn page_focus_is_bound_to_the_last_visible_tab_and_preserves_preedit() {
     let focus = r#"{"id":1,"method":"winc/focus","params":{"page":"list","id":"b","at":"start"}}"#;
     let delayed = messages::decode(focus.into(), &app.plugins.as_ref().unwrap().code.source);
     app.page_key_in(second, &Key::Named(NamedKey::Tab));
+    app.apply_page_focus(second);
     app.code_inbound(ID, delayed);
     assert_eq!(app.plugin_page(second).unwrap().focus.as_deref(), Some("a"));
     app.code_message(
@@ -133,6 +134,8 @@ fn page_focus_is_bound_to_the_last_visible_tab_and_preserves_preedit() {
     assert_eq!(app.focus, Focus::Terminal);
     app.focus_page_field(second, "a".into());
     app.code_message(ID, focus);
+    assert_eq!(app.focused_page_field().unwrap().id, "a");
+    app.apply_page_focus(second);
     assert_eq!(app.focused_page_field().unwrap().id, "b");
     assert_eq!(app.focused_field().unwrap().caret(), 0);
     assert!(app.plugin_page(first).unwrap().focus.is_none());

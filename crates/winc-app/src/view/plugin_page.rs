@@ -24,7 +24,7 @@ use winc_typeset::{LaidBlock, Memo};
 use super::*;
 use crate::app::Focus;
 use crate::app::plugins::page_input::{HitKind, PageHit};
-use crate::app::plugins::pages::{LinkTarget, PageField, PageState, Tone};
+use crate::app::plugins::pages::{LinkTarget, PageField, PageState, Reveal, Tone};
 use crate::layout::{
     BUTTON_H, CodeRun, LIST_GAP, LIST_MARKER_GAP, LayoutKey, ListItem, PROGRESS_H, PageLayout,
     PageMeasure, PageRow, RowKind, TypesetJob, code_line, code_size, heading_line, heading_size,
@@ -176,7 +176,6 @@ impl PageMeasure for Measurer<'_, '_> {
             if self.resident.iter().all(|v| &**v != id) {
                 self.resident.push(Arc::from(id));
             }
-            cache.used = true;
             return cache.with_view(input, self.background, |cache, input| {
                 cache.measure(self.app, self.frame, room, input, focused, true)
             });
@@ -361,8 +360,8 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         .is_some_and(|s| !s.range().is_empty());
     let mut view = std::mem::take(&mut page.view);
     let previous_scroll = page.scroll;
-    let focus = focused.then(|| page.focus.take()).flatten();
-    let typing = typing.then(|| page.focus.take()).flatten();
+    let mut focus = focused.then(|| page.focus.take()).flatten();
+    let mut typing = typing.then(|| page.focus.take()).flatten();
     let mut inputs = std::mem::take(&mut page.inputs);
     bars.begin(app);
     let hscroll = std::mem::take(&mut view.hscroll);
@@ -472,6 +471,35 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     }
     layout.background = background;
     layout.edit = view.edit.0;
+    if background.is_none()
+        && let Some(Reveal::Field(id, _)) = &view.reveal
+        && (layout.placed(&tree, id) || !layout.pending)
+        && !wraps.get(id).is_some_and(FieldPaint::wrapping)
+    {
+        let placed = layout.placed(&tree, id);
+        let Some(page) = app.plugin_page_mut(doc) else {
+            return;
+        };
+        page.view = view;
+        page.inputs = inputs;
+        page.focus = focus.take().or(typing.take());
+        if placed {
+            app.apply_page_focus(doc);
+        } else {
+            page.view.reveal = None;
+        }
+        let editing = app.focus == Focus::PageField && app.keyboard_page() == Some(doc);
+        let Some(page) = app.plugin_page_mut(doc) else {
+            return;
+        };
+        inputs = std::mem::take(&mut page.inputs);
+        view = std::mem::take(&mut page.view);
+        if editing {
+            typing = page.focus.take();
+        } else if focused {
+            focus = page.focus.take();
+        }
+    }
     layout.typing = if previous.as_deref() == typing.as_deref() {
         previous
     } else {
@@ -487,15 +515,40 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     let scroll = match app.plugin_page_mut(doc) {
         Some(page) => {
             page.view = view;
-            if primary && !layout.pending {
-                if rebuilt && !page.view.anchors.is_empty() {
+            if primary {
+                if rebuilt && !layout.pending && !page.view.anchors.is_empty() {
                     layout.restore(page);
                 }
-                if let Some(id) = page.view.reveal.take() {
+                let mut followed = None;
+                if let Some(id) = typing.as_deref()
+                    && let Some(cache) = wraps.get_mut(id)
+                    && let Some(input) = inputs.get(cache.index)
+                    && input.field.is_multiline()
+                    && layout.placed(&tree, id)
+                {
+                    let field = &input.field;
+                    let stamp = (input.revision, field.caret(), field.caret_upstream());
+                    if field.caret() <= cache.lines.as_ref().map_or(0, |lines| lines.wrap.end)
+                        && cache.follow.replace(stamp) != Some(stamp)
+                    {
+                        followed = Some(id);
+                    }
+                }
+                let target = match &page.view.reveal {
+                    Some(Reveal::Node(id))
+                        if (!layout.pending || layout.placed(&tree, id))
+                            && !wraps.get(id).is_some_and(FieldPaint::wrapping) =>
+                    {
+                        page.view.reveal.take()
+                    }
+                    _ => None,
+                };
+                if let Some(id) = target.as_deref().or(followed) {
                     let caret = wraps
-                        .get(&id)
+                        .get(id)
                         .and_then(|cache| cache.reveal_caret(inputs.get_mut(cache.index)?));
-                    layout.reveal(page, &id, caret, (area.h, pad));
+                    page.view.anchors.clear();
+                    layout.reveal(page, id, caret, (area.h, pad));
                 }
             }
             controls = std::mem::take(&mut page.controls);
@@ -828,7 +881,6 @@ fn draw_row(
                 if !cache.used && cache.geometry.is_none() && !paint.resident.contains(id) {
                     paint.resident.push(id.clone());
                 }
-                cache.used = true;
                 cache.with_view(input, paint.background, |cache, input| {
                     if input.field.is_multiline() {
                         cache.measure(
@@ -840,6 +892,7 @@ fn draw_row(
                             true,
                         );
                     }
+                    cache.used = true;
                     draw_input(
                         app,
                         frame,
@@ -850,7 +903,8 @@ fn draw_row(
                     );
                 });
             }
-            controls::hit(app, paint, caption, id, rect, HitKind::Field, None);
+            let pane = paint.background.then_some(app.editor.panes.focused);
+            controls::hit(app, paint, caption, id, rect, HitKind::Field(pane), None);
             controls::dim(frame, paint, rect, caption.disabled);
         }
         RowKind::Separator => {

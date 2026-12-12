@@ -1,6 +1,6 @@
 //! 按文档合并打开、替换、编辑、语言变化与关闭事件。仅在有文档订阅时启用。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use crate::{Document, DocumentId, Editor};
@@ -12,7 +12,9 @@ type Changes = Mutex<BTreeMap<u64, bool>>;
 #[derive(Default)]
 pub(crate) struct Events {
     changes: Arc<Changes>,
-    positions: HashMap<DocumentId, usize>,
+    positions: BTreeMap<u64, usize>,
+    /// 扫描期间换到已扫描区间的文档，按标识补查一次。
+    crossed: BTreeSet<u64>,
     /// 分批登记已有文档。标签调序使旧下标失效时重新登记。
     scan: usize,
 }
@@ -88,7 +90,7 @@ impl Editor {
         }
     }
 
-    /// 窗格交换后，已登记的两个位置都可能跨过不同订阅方的投递进度。
+    /// 窗格交换只更新位置。扫描尚未完成时单独记录跨过扫描位置的文档。
     pub(crate) fn plugin_swapped(&mut self, a: usize, b: usize) {
         if !self.page_slots.is_empty() {
             for index in [a, b] {
@@ -102,22 +104,31 @@ impl Editor {
         };
         for index in [a, b] {
             let doc = &mut self.documents[index];
-            if events.positions.contains_key(&doc.id) || index < events.scan {
+            if index < events.scan && a.max(b) >= events.scan {
                 events.register(doc, index);
-            }
-            if index < events.scan {
-                doc.plugin_changed();
+                events.crossed.insert(doc.id.0);
+            } else if let Some(slot) = events.positions.get_mut(&doc.id.0) {
+                *slot = index;
             }
         }
     }
 
     /// 待投递事件对应的当前文档下标。
     pub fn plugin_document_index(&self, id: DocumentId) -> Option<usize> {
-        let index = *self.plugin_events.as_ref()?.positions.get(&id)?;
+        let index = *self.plugin_events.as_ref()?.positions.get(&id.0)?;
         self.documents
             .get(index)
             .filter(|doc| doc.id == id)
             .map(|_| index)
+    }
+
+    /// 在待投递的标识区间内按顺序取出一个登记位置。
+    pub fn plugin_document_in(
+        &self,
+        range: std::ops::RangeInclusive<u64>,
+    ) -> Option<(DocumentId, usize)> {
+        let (&id, &at) = self.plugin_events.as_ref()?.positions.range(range).next()?;
+        Some((DocumentId(id), at))
     }
 
     /// 当前已有文档中尚未登记的起始下标。
@@ -133,12 +144,21 @@ impl Editor {
             let index = events.scan;
             events.scan += 1;
             events.register(doc, index);
+            events.crossed.remove(&doc.id.0);
             events
                 .changes
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&doc.id.0);
             return Some((doc.id, Some(index)));
+        }
+        if let Some(id) = events.crossed.pop_first() {
+            let index = events
+                .positions
+                .get(&id)
+                .copied()
+                .filter(|&at| self.documents.get(at).is_some_and(|doc| doc.id.0 == id));
+            return Some((DocumentId(id), index));
         }
         let (id, open) = events
             .changes
@@ -147,15 +167,15 @@ impl Editor {
             .pop_first()?;
         let id = DocumentId(id);
         if !open {
-            events.positions.remove(&id);
+            events.positions.remove(&id.0);
         }
-        Some((id, events.positions.get(&id).copied()))
+        Some((id, events.positions.get(&id.0).copied()))
     }
 }
 
 impl Events {
     fn register(&mut self, doc: &mut Document, index: usize) {
-        self.positions.insert(doc.id, index);
+        self.positions.insert(doc.id.0, index);
         if doc
             .plugin_watch
             .as_ref()

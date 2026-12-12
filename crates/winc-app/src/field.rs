@@ -213,6 +213,8 @@ impl Snapshot {
 pub(crate) struct AreaWrap {
     /// 排版用的文字：输入法组字中的文字插在光标处。
     pub(crate) display: String,
+    /// 已经排好并可绘制的文字范围终点。
+    pub(crate) end: usize,
     /// 组字中的文字的字节数。
     pub(crate) preedit: usize,
     /// 每个显示行的起点（`display` 里的字节偏移）。
@@ -271,6 +273,21 @@ pub struct FieldView {
 }
 
 impl FieldView {
+    /// 保留当前窗格的滚动位置，坐标表由窗格布局持有。
+    pub(crate) fn linked(geometry: &std::sync::Arc<Self>) -> Self {
+        Self {
+            cached: std::sync::Arc::downgrade(geometry),
+            area: geometry.area,
+            origin: geometry.origin,
+            top: geometry.top,
+            scroll: geometry.scroll,
+            line_height: geometry.line_height,
+            follow: geometry.follow,
+            wheeled: geometry.wheeled,
+            ..Self::default()
+        }
+    }
+
     /// 最后一行的序号，未排版时为零。
     pub(crate) fn last_row(&self) -> u32 {
         self.cached

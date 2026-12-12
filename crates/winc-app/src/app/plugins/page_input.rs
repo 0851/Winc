@@ -15,7 +15,7 @@ use std::sync::Arc;
 use winc_editor::{DocumentId, Reading};
 use winit::keyboard::{Key, NamedKey};
 
-use super::pages::{PageAction, PageEvent, PageState};
+use super::pages::{PageAction, PageEvent, PageState, Reveal};
 use super::*;
 use crate::layout::page_column;
 
@@ -29,7 +29,7 @@ pub(crate) enum HitKind {
     /// 链接，显示手形光标。
     Link,
     /// 输入框，显示文本光标，按下即放置光标。
-    Field,
+    Field(Option<winc_editor::panes::PaneId>),
     /// 勾选框或切换按钮。
     Toggle,
     /// 下拉菜单。
@@ -186,7 +186,7 @@ impl App {
             return false;
         };
         self.page_hit_at(at, self.pointer.mouse)
-            .is_some_and(|(_, hit)| !matches!(hit.kind, HitKind::Field | HitKind::Inert))
+            .is_some_and(|(_, hit)| !matches!(hit.kind, HitKind::Field(_) | HitKind::Inert))
     }
 
     /// 按横向滚动量 `dx`（逻辑像素，向右滚动为负）滚动页面 `doc` 中位于 (`x`, `y`) 的比正文列
@@ -228,7 +228,7 @@ impl App {
         self.hits.plugin_page.get(index).is_some_and(|(_, hit)| {
             matches!(
                 hit.kind,
-                HitKind::Field
+                HitKind::Field(_)
                     | HitKind::Dropdown
                     | HitKind::Slider(_)
                     | HitKind::Anim(AnimButton::Scrub)
@@ -238,7 +238,8 @@ impl App {
 
     /// 本帧第 `index` 个页面命中范围是否为输入框。
     pub(in crate::app) fn page_hit_is_field(&self, index: usize) -> bool {
-        (self.hits.plugin_page.get(index)).is_some_and(|(_, hit)| hit.kind == HitKind::Field)
+        (self.hits.plugin_page.get(index))
+            .is_some_and(|(_, hit)| matches!(hit.kind, HitKind::Field(_)))
     }
 
     /// 点击了本帧第 `index` 个页面按钮、链接、输入框或标题：按钮标识和标识链接交给页面所属的
@@ -268,8 +269,24 @@ impl App {
         }
         self.page_interaction(Some(doc));
         match kind {
-            HitKind::Field => {
+            HitKind::Field(pane) => {
+                let (revision, view, ..) = hit.stamp;
+                let Some(geometry) = self
+                    .preview
+                    .pages
+                    .text_layout(doc, pane, revision, view)
+                    .and_then(|layout| layout.wraps.get(&id))
+                    .and_then(|paint| paint.geometry.as_ref())
+                    .map(crate::field::FieldView::linked)
+                else {
+                    self.request_redraw();
+                    return;
+                };
                 self.focus_page_field(doc, id);
+                let Some(input) = self.focused_page_field() else {
+                    return;
+                };
+                input.field.view = geometry;
                 let (x, y) = self.pointer.mouse;
                 if !self.press_page_code(doc) {
                     self.click_field(x, y);
@@ -465,6 +482,10 @@ impl App {
         let key = stops[next].0.clone();
         let field = |at: Option<usize>| at.is_some_and(|at| stops[at].1 == PageAction::Field);
         let (leaves, lands) = (field(current), stops[next].1 == PageAction::Field);
+        if lands {
+            self.request_page_field_focus(doc, key, None);
+            return;
+        }
         if leaves {
             self.leave_page_field(doc);
         }
@@ -473,9 +494,6 @@ impl App {
             page.focus = Some(key.clone());
         }
         self.reveal_page_focus(doc, &key);
-        if lands {
-            self.focus_page_field(doc, key);
-        }
         self.report_page_focus();
     }
 
@@ -496,7 +514,7 @@ impl App {
         {
             layout.reveal(page, key, None, (area.h, page_column(area, false).2));
         } else {
-            page.view.reveal = Some(key.to_owned());
+            page.view.reveal = Some(Reveal::Node(key.to_owned()));
         }
     }
 

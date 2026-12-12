@@ -21,7 +21,7 @@ pub(crate) use media::{
     Anim, Blob, DEFAULT_FRAME_MS, Hotspot, MAX_BOX, MAX_FRAMES, MAX_HOTSPOTS, MAX_IMAGE,
     MAX_PIXELS, MAX_SVG, MIN_FRAME_MS, Media, MediaSource, Repeat,
 };
-pub(crate) use shown::{AnimState, MAX_SPAN_LINKS, PageView, link_index, link_key};
+pub(crate) use shown::{AnimState, MAX_SPAN_LINKS, PageView, Reveal, link_index, link_key};
 pub(crate) use tree::{
     MAX_CODE_INPUTS, MAX_CONTROLS, MAX_DEPTH, MAX_INPUTS, MAX_METADATA, MAX_NODES, MAX_PAGE_TEXT,
     NodeKind, Nodes, PageNode, PageTree, RichText, Span, SpanColor, SpanStyle, TextTarget, Tone,

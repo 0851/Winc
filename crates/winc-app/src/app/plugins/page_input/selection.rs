@@ -241,7 +241,7 @@ impl App {
             let bounds = input.field.view.area;
             let Some(clip) = self.hits.plugin_page.iter().find_map(|(rect, hit)| {
                 (hit.doc == doc
-                    && hit.kind == HitKind::Field
+                    && matches!(hit.kind, HitKind::Field(_))
                     && *hit.id == input.id
                     && hit.stamp == self.page_hit_stamp(doc))
                 .then_some(*rect)

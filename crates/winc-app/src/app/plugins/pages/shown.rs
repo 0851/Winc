@@ -141,6 +141,24 @@ impl AnimState {
 /// 滚动容器标识、可见节点标识及其相对视口的纵坐标。
 type ScrollAnchor = (Option<Arc<str>>, Arc<str>, f32);
 
+/// 将键盘交给输入框之前，必须先排出该输入框。
+#[derive(Debug, Clone)]
+pub(crate) enum Reveal {
+    /// 仅定位节点。
+    Node(String),
+    /// 定位后接收输入，可指定将光标移至开头或末尾。
+    Field(String, Option<bool>),
+}
+
+impl std::ops::Deref for Reveal {
+    type Target = str;
+    fn deref(&self) -> &str {
+        match self {
+            Self::Node(id) | Self::Field(id, _) => id,
+        }
+    }
+}
+
 /// 页面在一个标签中的显示状态。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PageView {
@@ -173,7 +191,7 @@ pub(crate) struct PageView {
     /// 内容更新前从内向外记录的可见节点。
     pub anchors: Vec<ScrollAnchor>,
     /// 等待新布局完成后定位的节点。
-    pub reveal: Option<String>,
+    pub reveal: Option<Reveal>,
     /// 最近报告的页尾状态和下次允许发送的时刻。
     pub(in crate::app::plugins) near_end: Option<(bool, Instant)>,
 }

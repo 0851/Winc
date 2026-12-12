@@ -60,6 +60,11 @@ impl PageLayout {
         Some((block, &nodes[index]))
     }
 
+    /// 未排到的节点可能已经登记位置，此时高度仍为零。
+    pub(crate) fn placed(&self, tree: &PageTree, id: &str) -> bool {
+        self.position(tree, id).is_some_and(|(_, pos)| pos.h > 0.0)
+    }
+
     /// 只沿目标的容器路径滚动，逐层传递可见的光标行或控件范围。
     pub(crate) fn reveal(
         &self,

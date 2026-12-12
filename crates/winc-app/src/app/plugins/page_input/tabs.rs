@@ -59,6 +59,7 @@ impl App {
             .open_child(&key, info.accordion, info.rendered, info.count);
         if open != Some(next) {
             self.choose_page_tab(doc, &key, Some(next as u16));
+            self.reveal_page_focus(doc, &key);
         }
     }
 

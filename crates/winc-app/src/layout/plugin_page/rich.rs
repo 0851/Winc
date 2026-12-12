@@ -1,7 +1,9 @@
 //! 富文本段落的排版：按宽度折行，一段文字跨过折行处时两边保持同样的样式。等宽的段落像代码块
 //! 一样按字折行。
 
+use crate::app::plugins::pages::{NodeKind, PageNode};
 use cpui_render::Font;
+use std::sync::Arc;
 
 use super::code::{code_line, code_size};
 use super::text_line;
@@ -11,41 +13,41 @@ use crate::layout::wrap::wrap_ranges;
 /// 带色调的段落中文字到底色边缘的距离（逻辑像素）。
 pub(crate) const TONE_PAD: f32 = 8.0;
 
-/// 一行中样式相同的一段文字。
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct RichRun {
-    /// 这段文字。
-    pub text: String,
-    /// 在段落中的起始字节。
-    pub start: usize,
-    /// 所属的文字段在 [`RichLines::styles`] 中的序号。
-    pub span: usize,
-    /// 左边距行首的距离（逻辑像素）。
-    pub x: f32,
-    /// 宽度（逻辑像素）。
-    pub w: f32,
+/// 每行只记录原文起点和首段序号，空行不占用文字段。
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Line {
+    start: u32,
+    first: u32,
 }
 
-impl RichRun {
-    fn blank(start: usize) -> Self {
-        Self {
-            text: String::new(),
-            start,
-            span: 0,
-            x: 0.0,
-            w: 0.0,
-        }
-    }
+#[derive(Debug, Clone, PartialEq)]
+struct Piece {
+    start: u32,
+    end: u32,
+    span: u32,
+    w: f32,
+}
+
+/// 绘制和命中测试共用的行内文字段。
+pub(crate) struct RichRun<'a> {
+    /// 原文片段和字节起点。
+    pub text: &'a str,
+    /// 起始字节位置。
+    pub start: usize,
+    /// 样式序号。
+    pub span: usize,
+    /// 行内起点和宽度。
+    pub x: f32,
+    /// 文字段的宽度。
+    pub w: f32,
 }
 
 /// 排好的富文本段落。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RichLines {
-    /// 各行，每行是按位置排列的文字段。
-    pub lines: Vec<Vec<RichRun>>,
-    /// 各文字段的样式。
-    pub styles: Vec<SpanStyle>,
-    /// 段落范围，绘制时只解析当前焦点的链接序号。
+    node: Arc<PageNode>,
+    lines: Vec<Line>,
+    pieces: Vec<Piece>,
     scope: u64,
     /// 是否用等宽字体。
     pub mono: bool,
@@ -56,17 +58,84 @@ pub(crate) struct RichLines {
 }
 
 impl RichLines {
+    pub(super) fn bytes(&self) -> usize {
+        self.lines.capacity() * size_of::<Line>() + self.pieces.capacity() * size_of::<Piece>()
+    }
+
+    /// 段落的显示行数。
+    pub(crate) fn len(&self) -> usize {
+        self.lines.len()
+    }
+
+    /// 原文字段的样式。
+    pub(crate) fn style(&self, span: usize) -> Option<&SpanStyle> {
+        let NodeKind::Rich(rich) = &self.node.kind else {
+            return None;
+        };
+        Some(&rich.spans.get(span)?.style)
+    }
+
+    /// 只展开指定行的文字段，空行保留原文位置供选取。
+    ///
+    /// # Panics
+    ///
+    /// 行号超出段落范围时触发。
+    pub(crate) fn runs(&self, index: usize) -> impl Iterator<Item = RichRun<'_>> + Clone {
+        let line = self.lines[index];
+        let end = self
+            .lines
+            .get(index + 1)
+            .map_or(self.pieces.len(), |l| l.first as usize);
+        let pieces = &self.pieces[line.first as usize..end];
+        let text = match &self.node.kind {
+            NodeKind::Rich(rich) => rich.text.as_str(),
+            _ => "",
+        };
+        let mut x = 0.0;
+        (0..pieces.len().max(1)).map(move |at| {
+            let Some(piece) = pieces.get(at) else {
+                return RichRun {
+                    text: "",
+                    start: line.start as usize,
+                    span: 0,
+                    x,
+                    w: 0.0,
+                };
+            };
+            let start = piece.start as usize;
+            let run = RichRun {
+                text: &text[start..piece.end as usize],
+                start,
+                span: piece.span as usize,
+                x,
+                w: piece.w,
+            };
+            x += piece.w;
+            run
+        })
+    }
+
+    pub(super) fn first_line(&self, span: usize) -> Option<usize> {
+        let at = self
+            .pieces
+            .partition_point(|piece| (piece.span as usize) < span);
+        (self.pieces.get(at)?.span as usize == span).then(|| {
+            self.lines
+                .partition_point(|line| (line.first as usize) <= at)
+                - 1
+        })
+    }
+
     /// 当前焦点对应的链接文字段。
     pub(crate) fn focused_span(&self, key: &str) -> Option<usize> {
         let index = link_index(self.scope, key)?;
-        self.styles.get(index)?.link.as_ref()?;
+        self.style(index)?.link.as_ref()?;
         Some(index)
     }
 
-    /// 正文字号为 `size` 时段落的高度（逻辑像素），含色调的留白。
-    pub(crate) fn height(&self, size: f32) -> f32 {
+    pub(super) fn height(&self, size: f32) -> f32 {
         let pad = if self.tone.is_some() { TONE_PAD } else { 0.0 };
-        self.lines.len() as f32 * rich_line(size, self.mono) + 2.0 * pad
+        self.len() as f32 * rich_line(size, self.mono) + 2.0 * pad
     }
 }
 
@@ -85,31 +154,6 @@ pub(crate) fn rich_line(size: f32, mono: bool) -> f32 {
     match mono {
         true => code_line(size),
         false => text_line(size),
-    }
-}
-
-/// 把 `rich` 排进宽度 `width`，正文字号为 `size`。`measure` 返回一段文字在给定字体下的宽度。
-pub(super) fn lay_rich(
-    rich: &RichText,
-    scope: u64,
-    width: f32,
-    size: f32,
-    measure: &mut dyn FnMut(Font, &str) -> f32,
-) -> RichLines {
-    let pad = if rich.tone.is_some() { TONE_PAD } else { 0.0 };
-    let room = (width - 2.0 * pad).max(1.0);
-    let lines = match rich.mono {
-        true => mono_lines(rich, room, size, measure),
-        false => prose_lines(rich, room, size, measure),
-    };
-    let styles: Vec<SpanStyle> = rich.spans.iter().map(|span| span.style.clone()).collect();
-    RichLines {
-        lines,
-        styles,
-        scope,
-        mono: rich.mono,
-        muted: rich.muted,
-        tone: rich.tone,
     }
 }
 
@@ -137,115 +181,211 @@ fn pieces(
     })
 }
 
-/// 按词折行：用界面字体，每段文字按自己的粗细和斜体量取宽度。
-fn prose_lines(
-    rich: &RichText,
-    room: f32,
-    size: f32,
-    measure: &mut dyn FnMut(Font, &str) -> f32,
-) -> Vec<Vec<RichRun>> {
-    let text = rich.text.as_str();
-    let mut base = 0;
-    let mut width_of = |start: usize, end: usize| -> f32 {
-        (pieces(rich, start, end))
-            .map(|(span, from, to)| {
-                measure(
-                    rich_font(size, false, &rich.spans[span].style),
-                    &text[from..to],
-                )
-            })
-            .sum()
-    };
-    let mut lines = Vec::new();
-    for paragraph in text.split('\n') {
-        let wrapped = wrap_ranges(
-            paragraph.trim_end_matches('\r'),
-            room,
-            |part| width_of(base + part.start, base + part.end),
-            |line| base + line.start..base + line.end,
-        );
-        base += paragraph.len() + 1;
-        for line in wrapped {
-            if line.is_empty() {
-                lines.push(vec![RichRun::blank(line.start)]);
-                continue;
-            }
-            let mut pen = 0.0;
-            let runs = (pieces(rich, line.start, line.end))
-                .map(|(span, from, to)| {
-                    let w = width_of(from, to);
-                    let run = RichRun {
-                        text: text[from..to].to_owned(),
-                        start: from,
-                        span,
-                        x: pen,
-                        w,
-                    };
-                    pen += w;
-                    run
-                })
-                .collect();
-            lines.push(runs);
-        }
-    }
-    lines
+/// 等宽段落跨批次保留行内位置，普通段落只重排上一批尚未确定的末行。
+#[derive(Debug)]
+pub(super) struct Wrapping {
+    out: RichLines,
+    at: usize,
+    pen: f32,
 }
 
-/// 按字折行：ASCII 字符占一格，其余字符按实际宽度，与代码块相同。
-fn mono_lines(
-    rich: &RichText,
-    room: f32,
+impl Wrapping {
+    pub(super) fn bytes(&self) -> usize {
+        self.out.bytes()
+    }
+
+    fn line(&mut self, start: usize) {
+        self.out.lines.push(Line {
+            start: start as u32,
+            first: self.out.pieces.len() as u32,
+        });
+        self.pen = 0.0;
+    }
+
+    fn mono(
+        &mut self,
+        rich: &RichText,
+        room: f32,
+        size: f32,
+        measure: &mut dyn FnMut(Font, &str) -> f32,
+    ) {
+        if self.out.lines.is_empty() {
+            self.line(0);
+        }
+        let cell = measure(Font::mono(code_size(size)), "0");
+        for c in rich.text[self.at..].chars().take(256) {
+            let start = self.at;
+            self.at += c.len_utf8();
+            if c == '\n' {
+                self.line(self.at);
+                continue;
+            }
+            if c == '\r' {
+                continue;
+            }
+            let span = span_at(rich, start);
+            let w = if c.is_ascii() {
+                cell
+            } else {
+                measure(
+                    rich_font(size, true, &rich.spans[span].style),
+                    &rich.text[start..self.at],
+                )
+            };
+            if self.pen > 0.0 && self.pen + w > room {
+                self.line(start);
+            }
+            if let Some(last) = self.out.pieces.last_mut()
+                && last.span as usize == span
+                && last.end as usize == start
+                && self
+                    .out
+                    .lines
+                    .last()
+                    .is_some_and(|line| (line.start as usize) < start)
+            {
+                last.end = self.at as u32;
+                last.w += w;
+            } else {
+                self.out.pieces.push(Piece {
+                    start: start as u32,
+                    end: self.at as u32,
+                    span: span as u32,
+                    w,
+                });
+            }
+            self.pen += w;
+        }
+        if self.at == rich.text.len() {
+            self.at += 1;
+        }
+    }
+
+    fn prose(
+        &mut self,
+        rich: &RichText,
+        room: f32,
+        size: f32,
+        measure: &mut dyn FnMut(Font, &str) -> f32,
+    ) {
+        let text = &rich.text;
+        let mut width_of = |start, end| {
+            pieces(rich, start, end)
+                .map(|(span, from, to)| {
+                    measure(
+                        rich_font(size, false, &rich.spans[span].style),
+                        &text[from..to],
+                    )
+                })
+                .sum::<f32>()
+        };
+        let mut limit = (self.at + 1024).min(text.len());
+        while !text.is_char_boundary(limit) {
+            limit += 1;
+        }
+        for _ in 0..32 {
+            let base = self.at;
+            if base > limit || base == limit && limit < text.len() {
+                break;
+            }
+            let chunk = &text[base..limit];
+            let end = chunk.find('\n').unwrap_or(chunk.len());
+            let more = end == chunk.len() && limit < text.len();
+            self.at = base + end + usize::from(!more);
+            if end == 0 {
+                self.line(base);
+                continue;
+            }
+            let mut wrapped = wrap_ranges(
+                chunk[..end].trim_end_matches('\r'),
+                room,
+                |r| width_of(base + r.start, base + r.end),
+                |r| base + r.start..base + r.end,
+            );
+            if more
+                && wrapped.len() > 1
+                && let Some(tail) = wrapped.pop()
+            {
+                self.at = tail.start;
+            }
+            for line in wrapped {
+                self.line(line.start);
+                for (span, start, end) in pieces(rich, line.start, line.end) {
+                    self.out.pieces.push(Piece {
+                        start: start as u32,
+                        end: end as u32,
+                        span: span as u32,
+                        w: width_of(start, end),
+                    });
+                }
+            }
+            if more {
+                break;
+            }
+        }
+    }
+}
+
+pub(super) fn lay_rich(
+    state: &mut Option<Wrapping>,
+    remaining: &mut usize,
+    node: &PageNode,
+    scope: u64,
+    width: f32,
     size: f32,
     measure: &mut dyn FnMut(Font, &str) -> f32,
-) -> Vec<Vec<RichRun>> {
-    let cell = measure(Font::mono(code_size(size)), "0");
-    let mut lines = Vec::new();
-    let mut start = 0;
-    for paragraph in rich.text.split('\n') {
-        let mut line: Vec<RichRun> = Vec::new();
-        let mut pen = 0.0;
-        for (at, c) in paragraph.char_indices().filter(|&(_, c)| c != '\r') {
-            let span = span_at(rich, start + at);
-            let w = match c.is_ascii() {
-                true => cell,
-                false => {
-                    let style = rich.spans.get(span).map(|span| &span.style);
-                    let font = rich_font(size, true, style.unwrap_or(&SpanStyle::default()));
-                    measure(font, c.encode_utf8(&mut [0; 4]))
-                }
-            };
-            if pen + w > room && pen > 0.0 {
-                lines.push(std::mem::take(&mut line));
-                pen = 0.0;
-            }
-            match line.last_mut() {
-                Some(run) if run.span == span => {
-                    run.text.push(c);
-                    run.w += w;
-                }
-                _ => line.push(RichRun {
-                    text: c.to_string(),
-                    start: start + at,
-                    span,
-                    x: pen,
-                    w,
-                }),
-            }
-            pen += w;
+) -> Option<RichLines> {
+    let NodeKind::Rich(rich) = &node.kind else {
+        return None;
+    };
+    let work = state.get_or_insert_with(|| Wrapping {
+        at: 0,
+        pen: 0.0,
+        out: RichLines {
+            node: Arc::new(node.clone()),
+            lines: Vec::new(),
+            pieces: Vec::new(),
+            scope,
+            mono: rich.mono,
+            muted: rich.muted,
+            tone: rich.tone,
+        },
+    });
+    let pad = if rich.tone.is_some() { TONE_PAD } else { 0.0 };
+    let room = (width - 2.0 * pad).max(1.0);
+    while work.at <= rich.text.len() {
+        *remaining = remaining.checked_sub(1)?;
+        if rich.mono {
+            work.mono(rich, room, size, measure);
+        } else {
+            work.prose(rich, room, size, measure);
         }
-        if line.is_empty() {
-            line.push(RichRun::blank(start));
-        }
-        lines.push(line);
-        start += paragraph.len() + 1;
     }
-    lines
+    state.take().map(|work| work.out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::plugins::pages::Span;
+
+    fn lay_rich(
+        rich: &RichText,
+        scope: u64,
+        width: f32,
+        size: f32,
+        measure: &mut dyn FnMut(Font, &str) -> f32,
+    ) -> RichLines {
+        let node = PageNode::from(NodeKind::Rich(rich.clone()));
+        let mut state = None;
+        loop {
+            if let Some(lines) =
+                super::lay_rich(&mut state, &mut 1, &node, scope, width, size, measure)
+            {
+                return lines;
+            }
+        }
+    }
 
     /// 每个字符宽 10 逻辑像素。
     fn measure(_: Font, text: &str) -> f32 {
@@ -287,9 +427,9 @@ mod tests {
             14.0,
             &mut measure,
         );
-        let runs = lines.lines[1..].iter().flatten();
+        let runs = (1..lines.len()).flat_map(|i| lines.runs(i));
         assert!(runs.clone().all(|run| run.span == 1 && run.w <= 25.0));
-        assert_eq!(runs.map(|run| run.text.as_str()).collect::<String>(), url);
+        assert_eq!(runs.map(|run| run.text).collect::<String>(), url);
     }
 
     /// 按词折行时折到下一行的部分保持原来的样式，一行中两种样式各成一段并接着排。等宽的段落按
@@ -297,10 +437,11 @@ mod tests {
     #[test]
     fn rich_wrap_keeps_span_styles_across_breaks_and_mono_wraps_on_cells() {
         let shown = |lines: &RichLines| -> Vec<Vec<(String, usize, f32)>> {
-            (lines.lines.iter())
+            (0..lines.len())
                 .map(|line| {
-                    (line.iter())
-                        .map(|run| (run.text.clone(), run.span, run.x))
+                    lines
+                        .runs(line)
+                        .map(|run| (run.text.to_owned(), run.span, run.x))
                         .collect()
                 })
                 .collect()

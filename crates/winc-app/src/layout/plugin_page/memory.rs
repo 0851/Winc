@@ -10,6 +10,13 @@ fn bytes<T>(v: &Vec<T>) -> usize {
 }
 
 impl FieldPaint {
+    /// 折行尚未覆盖的文字不能用于光标定位。
+    pub(crate) fn wrapping(&self) -> bool {
+        self.lines
+            .as_ref()
+            .is_some_and(|lines| lines.wrap.end < lines.wrap.display.len())
+    }
+
     fn bytes(&self) -> usize {
         let Some(view) = &self.geometry else { return 0 };
         size_of_val(&**view)
@@ -22,6 +29,14 @@ impl FieldPaint {
             + self.lines.as_ref().map_or(0, |l| {
                 size_of::<FieldLines>()
                     + l.wrap.display.capacity()
+                    + bytes(&l.widths)
+                    + l.tail.as_ref().map_or(0, |tail| {
+                        size_of_val(&**tail)
+                            + bytes(&tail.starts)
+                            + bytes(&tail.view.stops)
+                            + bytes(&tail.view.rows)
+                            + bytes(&tail.view.ends)
+                    })
                     + bytes(&l.wrap.row_starts)
                     + l.preedit.as_ref().map_or(0, |(_, _, s)| s.capacity())
             })
@@ -42,6 +57,7 @@ impl Laid {
         size_of::<Self>()
             + bytes(&self.rows)
             + bytes(&self.bounds)
+            + bytes(&self.widths)
             + bytes(&self.fields)
             + bytes(&self.anchors)
             + bytes(&self.sections)
@@ -57,11 +73,7 @@ impl Laid {
                         | RowKind::Link { lines, .. }
                         | RowKind::Progress { caption: lines, .. } => lines.bytes(),
                         RowKind::Container { content, .. } => content.bytes(),
-                        RowKind::Rich(r) => {
-                            bytes(&r.styles)
-                                + bytes(&r.lines)
-                                + r.lines.iter().map(bytes).sum::<usize>()
-                        }
+                        RowKind::Rich(r) => r.bytes(),
                         RowKind::Code(lines) => {
                             bytes(lines) + lines.iter().map(bytes).sum::<usize>()
                         }
@@ -147,19 +159,21 @@ impl PageLayouts {
         let (mut space, mut fields) = (LAYOUT_BYTES, FIELD_BYTES);
         // 刚绘制的窗格位于末尾，优先保留较新的布局。
         for layout in self.entries.iter_mut().rev() {
-            let base = layout.storage
+            let mut base = layout.storage
                 + bytes(&layout.shown)
                 + layout.wraps.capacity() * (size_of::<FieldPaint>() + 128);
-            layout.trim_fields(if layout.drawn {
-                fields.min(space.saturating_sub(base))
-            } else {
-                0
-            });
+            layout.trim_fields(if layout.drawn { fields } else { 0 });
+            if layout.drawn && base + layout.details > space && !layout.memo.0.is_empty() {
+                layout.memo = PageMemo::default();
+                layout.storage -= 16 << 20;
+                base -= 16 << 20;
+            }
             let charge = base + layout.details;
-            if charge > space {
+            // 可见窗格的排版状态随窗格保留，缓存配额只淘汰详细坐标和离屏布局。
+            if charge > space && !layout.drawn {
                 layout.storage = 0;
             } else {
-                space -= charge;
+                space = space.saturating_sub(charge);
                 fields -= layout.details;
             }
         }

@@ -379,8 +379,10 @@ impl App {
                 .images
                 .finish(self.link.proxy.clone(), &mut self.preview.pages);
         }
-        self.preview.pages.finish();
         plugins.timers.finish(&mut plugins.pages);
+        if self.preview.pages.finish() {
+            self.request_redraw();
+        }
     }
 
     /// 接收后台完成的页面图片，有变化时重绘。

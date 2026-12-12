@@ -38,7 +38,7 @@ pub(super) fn draw_rich(
         .focus
         .as_deref()
         .and_then(|key| lines.focused_span(key));
-    for (i, runs) in lines.lines.iter().enumerate().skip(skipped) {
+    for i in skipped..lines.len() {
         let row = Rect::new(x, top + i as f32 * line, rect.w - 2.0 * pad, line);
         if row.y >= area.bottom() {
             break;
@@ -50,7 +50,7 @@ pub(super) fn draw_rich(
             }
             false => ui_baseline(app, row, size),
         };
-        for run in runs {
+        for run in lines.runs(i) {
             if run.text.is_empty() {
                 let font = rich_font(size, lines.mono, &plain);
                 paint.highlight(
@@ -62,7 +62,7 @@ pub(super) fn draw_rich(
                 );
                 continue;
             }
-            let style = lines.styles.get(run.span).unwrap_or(&plain);
+            let style = lines.style(run.span).unwrap_or(&plain);
             let font = rich_font(size, lines.mono, style);
             let band = Rect::new(x + run.x, row.y, run.w, line);
             let behind = match style.bg {
@@ -75,13 +75,13 @@ pub(super) fn draw_rich(
             };
             paint.highlight(
                 frame,
-                (font, &run.text, run.start),
+                (font, run.text, run.start),
                 band,
                 clip,
                 app.palette.selection,
             );
             let fg = text_color(app, lines, style, behind);
-            frame.text(font, (band.x, baseline), &run.text, fg, clip);
+            frame.text(font, (band.x, baseline), run.text, fg, clip);
             if style.underline || style.link.is_some() {
                 let rule = Rect::new(band.x, (baseline + 2.0).round(), band.w, 1.0);
                 frame.rect(rule.intersect(clip), fg);

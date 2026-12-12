@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod page;
+
 /// 多行输入框的行高（逻辑像素）。
 pub(super) const AREA_LINE: f32 = 20.0;
 
@@ -51,25 +53,24 @@ pub(super) fn wrap_area_field(
         let text = tabs_as_spaces(field.text());
         format!("{}{preedit}{}", &text[..caret], &text[caret..])
     };
+    let widths = grapheme_widths(frame, font, &display);
     wrap_display(
-        frame,
-        (width, font),
+        widths.into_iter(),
+        width,
         &mut field.view,
         display,
-        caret,
-        pl,
-        app.preedit_cursor(preedit),
+        (caret, pl, app.preedit_cursor(preedit)),
+        |_| false,
     )
 }
 
 fn wrap_display(
-    frame: &mut Frame<'_>,
-    (width, font): (f32, Font),
+    widths: impl Iterator<Item = f32>,
+    width: f32,
     view: &mut FieldView,
     display: String,
-    caret: usize,
-    pl: usize,
-    cursor: Option<usize>,
+    (caret, pl, cursor): (usize, usize, Option<usize>),
+    mut stable: impl FnMut(usize) -> bool,
 ) -> AreaWrap {
     let to_field = |pos: usize| if pos <= caret { pos } else { pos - pl };
     let in_preedit = |pos: usize| pos > caret && pos <= caret + pl;
@@ -88,8 +89,7 @@ fn wrap_display(
     // 当前行中最近一个可折行的边界在 `all` 中的下标，以及上一个字素的最后一个字符。
     let mut opportunity: Option<usize> = None;
     let mut previous: Option<char> = None;
-    let widths = grapheme_widths(frame, font, &display);
-    for ((start, grapheme), &w) in display.grapheme_indices(true).zip(&widths) {
+    'wrap: for ((start, grapheme), w) in display.grapheme_indices(true).zip(widths) {
         let end = start + grapheme.len();
         if grapheme == "\n" {
             row += 1;
@@ -98,6 +98,9 @@ fn wrap_display(
             opportunity = None;
             previous = None;
             all.push(Boundary { pos: end, x, row });
+            if stable(end) {
+                break;
+            }
             continue;
         }
         let first = grapheme.chars().next().unwrap_or(' ');
@@ -120,6 +123,9 @@ fn wrap_display(
                 boundary.x -= shift;
                 boundary.row = row;
             }
+            if stable(all[at].pos) {
+                break 'wrap;
+            }
             x -= shift;
             opportunity = None;
         }
@@ -138,6 +144,7 @@ fn wrap_display(
     view.rows = rows;
     view.ends = ends;
     AreaWrap {
+        end: display.len(),
         display,
         preedit: pl,
         row_starts,
@@ -197,84 +204,6 @@ pub(super) fn area_rows(
     count
 }
 
-/// 组字只重排光标附近至段末的文字。后续段落沿用原有横坐标。
-pub(super) fn rewrap_preedit(
-    app: &App,
-    frame: &mut Frame<'_>,
-    style: (f32, Font),
-    field: &mut TextField,
-    old: &mut AreaWrap,
-    preedit: &str,
-) {
-    let caret = field.caret();
-    let line = old
-        .row_starts
-        .partition_point(|&at| at <= caret)
-        .saturating_sub(1);
-    let first = if line > 0 && !old.display[..old.row_starts[line]].ends_with('\n') {
-        line - 1
-    } else {
-        line
-    };
-    let start = old.row_starts[first];
-    let end = field.text()[caret..]
-        .find('\n')
-        .map_or(field.text().len(), |n| caret + n);
-    let past = old
-        .row_starts
-        .partition_point(|&at| at <= end + old.preedit);
-    let text = tabs_as_spaces(&field.text()[start..end]);
-    let at = caret - start;
-    let display = format!("{}{preedit}{}", &text[..at], &text[at..]);
-    let mut local = FieldView::default();
-    let part = wrap_display(
-        frame,
-        style,
-        &mut local,
-        display,
-        at,
-        preedit.len(),
-        app.preedit_cursor(preedit),
-    );
-    let shift = part.lines() as isize - (past - first) as isize;
-    let bytes = preedit.len() as isize - old.preedit as isize;
-    let view = &mut field.view;
-    let a = view.rows.partition_point(|&r| (r as usize) < first);
-    let b = view.rows.partition_point(|&r| (r as usize) < past);
-    if shift != 0 {
-        for r in &mut view.rows[b..] {
-            *r = r.saturating_add_signed(shift as i32);
-        }
-    }
-    view.stops
-        .splice(a..b, local.stops.into_iter().map(|(p, x)| (p + start, x)));
-    view.rows
-        .splice(a..b, local.rows.into_iter().map(|r| r + first as u32));
-    let a = view.ends.partition_point(|&(r, ..)| (r as usize) < first);
-    let b = view.ends.partition_point(|&(r, ..)| (r as usize) < past);
-    for (r, ..) in &mut view.ends[b..] {
-        *r = r.saturating_add_signed(shift as i32);
-    }
-    view.ends.splice(
-        a..b,
-        local
-            .ends
-            .into_iter()
-            .map(|(r, p, x)| (r + first as u32, p + start, x)),
-    );
-    for pos in &mut old.row_starts[past..] {
-        *pos = pos.saturating_add_signed(bytes);
-    }
-    old.row_starts
-        .splice(first..past, part.row_starts.into_iter().map(|p| p + start));
-    old.display
-        .replace_range(caret..caret + old.preedit, preedit);
-    old.preedit = preedit.len();
-    let offset = |(r, x)| (r + first as u32, x);
-    old.preedit_span = (offset(part.preedit_span.0), offset(part.preedit_span.1));
-    old.caret = part.caret.map(offset);
-}
-
 /// 按界面字体和默认颜色绘制多行输入框。
 pub(super) fn draw_ui_area(
     app: &App,
@@ -315,7 +244,7 @@ pub(super) fn draw_area_field(
     (font, placeholder, colour): AreaStyle<'_>,
 ) -> Option<Rect> {
     let p = &*app.palette;
-    let display = &wrap.display;
+    let display = &wrap.display[..wrap.end];
     let row_starts = &wrap.row_starts;
     let pl = wrap.preedit;
     // 未组字时移动光标不改变折行，直接从字素边界取当前位置。
@@ -328,7 +257,7 @@ pub(super) fn draw_area_field(
 
     // 纵向滚动：光标或文字变了，光标（组字文字的末尾）所在的行露在区域里；都没变时保持
     // 滚轮设定的滚动量。滚动量不超出文字范围。
-    let caret_row = pre_end.0;
+    let caret_row = caret.unwrap_or(pre_end).0;
     let visible = (area.h / AREA_LINE).floor().max(1.0) as u32;
     let last_row = row_starts.len() as u32 - 1;
     let follow = (field.caret(), display.len());

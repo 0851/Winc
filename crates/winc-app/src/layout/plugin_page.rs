@@ -307,14 +307,21 @@ impl PageRow {
                 BUTTON_H,
             ));
         }
+        if let RowKind::TabStrip {
+            key: id,
+            titles,
+            open: Some(at),
+        } = &self.kind
+            && &**id == key
+        {
+            let title = titles.get(usize::from(*at))?;
+            return Some((self.y + title.y, TAB_H));
+        }
         if let RowKind::Rich(lines) = &self.kind {
             let span = lines.focused_span(key)?;
-            let at = lines
-                .lines
-                .iter()
-                .position(|runs| runs.iter().any(|run| run.span == span))?;
+            let at = lines.first_line(span)?;
             let pad = if lines.tone.is_some() { TONE_PAD } else { 0.0 };
-            let h = (self.h - 2.0 * pad) / lines.lines.len() as f32;
+            let h = (self.h - 2.0 * pad) / lines.len() as f32;
             return Some((self.y + pad + h * at as f32, h));
         }
         if let RowKind::Anim(id, ..) = &self.kind {
@@ -355,6 +362,7 @@ struct Position {
 /// 一个块排好的各行。
 #[derive(Debug)]
 pub(crate) struct Laid {
+    widths: Vec<Option<f32>>,
     anchors: Vec<Position>,
     fields: Vec<FieldSlot>,
     sections: Vec<u64>,
@@ -459,6 +467,7 @@ impl std::fmt::Debug for PageMemo {
 #[derive(Debug, Clone)]
 pub(crate) struct TopBlock {
     first: usize,
+    hash: u64,
     /// 上沿距正文列上沿的距离（逻辑像素）。
     pub y: f32,
     /// 排好的各行。
@@ -505,6 +514,23 @@ pub(crate) struct FieldLines {
     pub preedit: Option<(usize, Option<usize>, String)>,
     /// 折好的行。
     pub wrap: crate::field::AreaWrap,
+    /// 按字节起点缓存字素宽度。
+    pub widths: Vec<f32>,
+    /// 断行稳定后可以接回的末段。
+    pub tail: Option<Box<FieldTail>>,
+}
+
+/// 旧坐标暂时与绘制坐标分开，避免命中尚未排好的行。
+#[derive(Debug)]
+pub(crate) struct FieldTail {
+    /// 原行号和各行在新文字中的起点。
+    pub first: u32,
+    /// 可复用行的起点。
+    pub starts: Vec<usize>,
+    /// 旧坐标及正文的字节偏移变化。
+    pub view: crate::field::FieldView,
+    /// 正文字节偏移的变化量。
+    pub shift: isize,
 }
 
 /// 由窗格布局持有的输入框绘制缓存。
@@ -520,6 +546,8 @@ pub(crate) struct FieldPaint {
     pub used: bool,
     /// 文字版本、语言与逐字节词法类别。
     pub tokens: Option<(u64, Arc<str>, Vec<winc_syntax::TokenKind>)>,
+    /// 上次在各层容器内定位的文字版本、光标位置和折行方向。
+    pub follow: Option<(u64, usize, bool)>,
     /// 窗格持有几何，输入框只持有弱引用。
     pub geometry: Option<Arc<crate::field::FieldView>>,
 }
@@ -628,12 +656,14 @@ impl PageLayout {
         let mut partial = None;
         if let Some(layout) = &mut old
             && layout.pending
-            && layout.key == key
+            && layout.key.width == key.width
+            && layout.key.font == key.font
+            && layout.key.theme == key.theme
             && let Some(block) = layout.blocks.pop()
             && let Some(laid) = Arc::into_inner(block.laid)
         {
             progress = std::mem::take(&mut layout.progress);
-            partial = Some((block.first, laid));
+            partial = Some((block.hash, laid));
         }
         let (mut cache, mut memo, sections) = match old {
             Some(old)
@@ -662,6 +692,8 @@ impl PageLayout {
             sections,
             used: Vec::new(),
             progress: Progress::default(),
+            widths: Vec::new(),
+            width_at: 0,
             remaining: 128,
             pending: false,
         };
@@ -701,7 +733,10 @@ impl PageLayout {
                 Some(laid) => Arc::clone(laid),
                 None => {
                     // 高度变化时复用同一内容的子行，仅更新输入框高度和各行位置。
-                    let previous = if partial.as_ref().is_some_and(|(first, _)| *first == start) {
+                    let previous = if partial
+                        .as_ref()
+                        .is_some_and(|(old_hash, _)| *old_hash == hash)
+                    {
                         flow.progress = std::mem::take(&mut progress);
                         partial.take().map(|(_, laid)| laid)
                     } else {
@@ -709,6 +744,7 @@ impl PageLayout {
                     };
                     let images = previous.map(|mut laid| {
                         let images = std::mem::take(&mut laid.images);
+                        flow.widths = std::mem::take(&mut laid.widths);
                         flow.progress.recover(laid);
                         images
                     });
@@ -732,6 +768,7 @@ impl PageLayout {
             let h = laid.h;
             blocks.push(TopBlock {
                 first: start,
+                hash,
                 y,
                 laid,
             });
@@ -811,8 +848,9 @@ impl PageLayouts {
         self.entries.push(layout);
     }
 
-    /// 保留各个可见窗格的布局及最近用过的少量后台布局。
-    pub(crate) fn finish(&mut self) {
+    /// 清理离屏布局后，只有可继续排版的可见输入框才需要下一帧。
+    pub(crate) fn finish(&mut self) -> bool {
+        let mut resume = false;
         self.evict();
         let mut drop = self
             .entries
@@ -827,10 +865,16 @@ impl PageLayouts {
             }
             if !layout.drawn {
                 layout.bars = PageBars::default();
+            } else {
+                resume |= layout
+                    .resident
+                    .iter()
+                    .any(|id| layout.wraps.get(&**id).is_some_and(FieldPaint::wrapping));
             }
             layout.drawn = false;
             true
         });
+        resume
     }
 
     /// 仅使使用该图片尺寸的布局及其对应块失效。
@@ -840,6 +884,10 @@ impl PageLayouts {
                 layout.key.revision = 0;
                 for key in keys {
                     layout.cache.remove(key);
+                    if layout.pending && layout.blocks.last().is_some_and(|b| b.hash == *key) {
+                        layout.pending = false;
+                        layout.progress = Progress::default();
+                    }
                 }
             }
         }

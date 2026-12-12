@@ -175,6 +175,8 @@ pub(super) struct Flow<'a> {
     pub(super) sections: HashMap<u64, typeset::Section>,
     pub(super) used: Vec<u64>,
     pub(super) progress: Progress,
+    pub(super) widths: Vec<Option<f32>>,
+    pub(super) width_at: usize,
     pub(super) remaining: usize,
     pub(super) pending: bool,
 }
@@ -192,7 +194,9 @@ impl Flow<'_> {
             None,
             &mut rows,
         );
+        self.width_at = 0;
         Laid {
+            widths: std::mem::take(&mut self.widths),
             fields: std::mem::take(&mut self.fields),
             anchors: std::mem::take(&mut self.anchors),
             sections: std::mem::take(&mut self.used),
@@ -245,7 +249,15 @@ impl Flow<'_> {
             let node = &nodes[at];
             path.push(at as u16);
             if let (NodeKind::Button { .. }, Some((right, top))) = (&node.kind, line) {
-                let w = self.button_width(&node.kind, width);
+                let w = if let Some(w) = self.progress.button() {
+                    w
+                } else if self.remaining == 0 {
+                    self.pending = true;
+                    path.pop();
+                    break;
+                } else {
+                    self.button_width(&node.kind, width)
+                };
                 if right + BUTTON_GAP + w <= x + width {
                     let left = right + BUTTON_GAP;
                     self.node(node, path, (left, top, w), rows);
@@ -282,9 +294,17 @@ impl Flow<'_> {
         rows: &mut Vec<PageRow>,
     ) -> f32 {
         let least = MIN_FILL.min(width);
-        let fixed: Vec<Option<f32>> = nodes
-            .iter()
-            .map(|node| match &node.kind {
+        // 横排宽度按块内遍历次序保存，嵌套横排使用后续区间。
+        let base = self.width_at;
+        let end = base + nodes.len();
+        while self.widths.len() < end {
+            if self.remaining == 0 {
+                self.pending = true;
+                return 0.0;
+            }
+            self.remaining -= 1;
+            let node = &nodes[self.widths.len() - base];
+            let fixed = match &node.kind {
                 NodeKind::Button { .. } => Some(self.button_width(&node.kind, width)),
                 NodeKind::Control(caption, widget) => {
                     Some(self.control_size(caption, widget, width).0)
@@ -303,8 +323,11 @@ impl Flow<'_> {
                         .clamp(1.0, width),
                 ),
                 _ => None,
-            })
-            .collect();
+            };
+            self.widths.push(fixed);
+        }
+        self.width_at = end;
+        let fixed = &self.widths[base..end];
         let mut lines: Vec<Range<usize>> = Vec::new();
         let (mut start, mut used) = (0, 0.0);
         for (at, w) in fixed.iter().enumerate() {
@@ -327,7 +350,7 @@ impl Flow<'_> {
             if n > 0 {
                 top += gap;
             }
-            let widths = &fixed[line.clone()];
+            let widths = &self.widths[base + line.start..base + line.end];
             let taken: f32 = widths.iter().flatten().sum();
             let fills = widths.iter().filter(|w| w.is_none()).count();
             let gaps = gap * (line.len() - 1) as f32;
@@ -340,7 +363,10 @@ impl Flow<'_> {
                 if self.pending {
                     break;
                 }
-                let w = fixed[at].unwrap_or(fill).min(x + width - left).max(1.0);
+                let w = self.widths[base + at]
+                    .unwrap_or(fill)
+                    .min(x + width - left)
+                    .max(1.0);
                 path.push(at as u16);
                 let h = self.node(&nodes[at], path, (left, top, w), rows);
                 path.pop();
@@ -452,7 +478,7 @@ impl Flow<'_> {
                 | NodeKind::Link { .. }
                 | NodeKind::List { .. }
                 | NodeKind::Progress { .. } => 0,
-                NodeKind::Rich(rich) => rich.text.len().div_ceil(1024).clamp(1, 128),
+                NodeKind::Rich(_) => 0,
                 NodeKind::Code { text, .. } => text.len().div_ceil(256).max(1),
                 _ => 1,
             };
@@ -486,10 +512,19 @@ impl Flow<'_> {
                 };
                 (kind, h, width)
             }
-            NodeKind::Rich(rich) => {
-                let lines = lay_rich(rich, node.scope(path), width, size, &mut |font, text| {
-                    self.m.text(font, text)
-                });
+            NodeKind::Rich(_) => {
+                let Some(lines) = lay_rich(
+                    &mut self.progress.rich,
+                    &mut self.remaining,
+                    node,
+                    node.scope(path),
+                    width,
+                    size,
+                    &mut |font, text| self.m.text(font, text),
+                ) else {
+                    self.pending = true;
+                    return 0.0;
+                };
                 let h = lines.height(size);
                 (RowKind::Rich(lines), h, width)
             }
@@ -667,6 +702,7 @@ impl Flow<'_> {
                     self.route[level] = 0;
                 }
                 let content = Laid {
+                    widths: Vec::new(),
                     anchors: Vec::new(),
                     bounds: Laid::bounds(&nested),
                     rows: nested,

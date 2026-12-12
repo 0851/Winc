@@ -52,17 +52,7 @@ impl FieldPaint {
         input.field.view = if background {
             saved
         } else {
-            FieldView {
-                cached: Arc::downgrade(&geometry),
-                area: geometry.area,
-                origin: geometry.origin,
-                top: geometry.top,
-                scroll: geometry.scroll,
-                line_height: geometry.line_height,
-                follow: geometry.follow,
-                wheeled: geometry.wheeled,
-                ..FieldView::default()
-            }
+            FieldView::linked(&geometry)
         };
         self.geometry = Some(geometry);
         result
@@ -93,43 +83,46 @@ impl FieldPaint {
             ""
         };
         let preedit = (!text.is_empty()).then(|| (field.caret(), app.preedit_cursor(text), text));
-        let stamp = (input.revision, width, font, scale, cell);
-        let stable = self
+        let compatible = self
             .measured
-            .is_some_and(|(rev, w, f, s, c, _)| (rev, w, f, s, c) == stamp);
-        if stable && let Some(old) = &mut self.lines {
-            let previous = old
+            .is_some_and(|(_, w, f, s, c, _)| (w, f, s, c) == (width, font, scale, cell));
+        let stable = compatible && self.measured.is_some_and(|(rev, ..)| rev == input.revision);
+        let h = if detail {
+            if !compatible {
+                self.lines = None;
+            }
+            let lines = self
+                .lines
+                .get_or_insert_with(|| Box::new(FieldLines::empty(font)));
+            let previous = lines
                 .preedit
                 .as_ref()
                 .map(|(at, cursor, s)| (*at, *cursor, s.as_str()));
-            if previous == preedit {
-                return height(&old.wrap, code);
+            let changed = !stable || previous != preedit || lines.wrap.row_starts.is_empty();
+            if changed {
+                lines.change(field, preedit, stable && !lines.wrap.row_starts.is_empty());
+                self.follow = None;
             }
-            if detail && previous.is_none_or(|(at, _, _)| at == field.caret()) {
-                rewrap_preedit(app, frame, (width, font), field, &mut old.wrap, text);
-                old.preedit = preedit.map(|(at, cursor, s)| (at, cursor, s.to_owned()));
-                let h = height(&old.wrap, code);
-                self.measured = Some((input.revision, width, font, scale, cell, h));
-                return h;
+            if changed || !self.used && lines.wrap.end < lines.wrap.display.len() {
+                lines.advance(frame, width, &mut field.view);
             }
-        }
-        let h = if detail {
-            let wrap = wrap_area_field(app, frame, width, field, focused, font);
-            let h = height(&wrap, code);
-            self.lines = Some(Box::new(FieldLines {
-                font,
-                wrap,
-                preedit: preedit.map(|(at, cursor, s)| (at, cursor, s.to_owned())),
-            }));
-            h
+            self.used = true;
+            let limit = if code { MAX_LINES } else { FIELD_LINES.1 };
+            if lines.wrap.end < lines.wrap.display.len() && lines.wrap.lines() < limit {
+                let rows = area_rows(frame, font, width, &lines.wrap.display, limit);
+                rows.max(if code { 1 } else { FIELD_LINES.0 }) as f32 * AREA_LINE + 2.0 * FIELD_PAD
+            } else {
+                height(&lines.wrap, code)
+            }
         } else {
             if stable
-                && self.lines.is_none()
+                && self.lines.as_ref().is_none_or(|l| l.preedit.is_none())
                 && let Some((.., h)) = self.measured
             {
                 return h;
             }
             self.lines = None;
+            self.follow = None;
             let limit = if code { MAX_LINES } else { FIELD_LINES.1 };
             let rows = area_rows(frame, font, width, field.text(), limit);
             rows.max(if code { 1 } else { FIELD_LINES.0 }) as f32 * AREA_LINE + 2.0 * FIELD_PAD

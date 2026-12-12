@@ -69,6 +69,84 @@ fn page_nested_scroll_invalidates_hits_and_preserves_the_container() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 分帧排版期间保留原焦点，目标出现后才将组字提交给新输入框。
+#[test]
+fn page_field_waits_for_its_row_across_sibling_updates() {
+    use winit::event::Ime;
+    let (mut app, dir) = page_app("plugin-page-deferred-field");
+    let doc = app.editor.active().unwrap().id;
+    let list = node("list", &[("items", Json::Array(vec![text("项"); 70]))]);
+    let cell = node(
+        "code",
+        &[
+            ("id", text("cell")),
+            ("editable", Json::Bool(true)),
+            ("text", text("行")),
+        ],
+    );
+    let row = node(
+        "box",
+        &[
+            ("direction", text("row")),
+            ("children", Json::Array(vec![list.clone(), list, cell])),
+        ],
+    );
+    render_nodes(
+        &mut app,
+        vec![
+            node("text", &[("id", text("status")), ("text", text("一"))]),
+            node("input", &[("id", text("old"))]),
+            row,
+        ],
+    );
+    app.page_interaction(Some(doc));
+    app.focus_page_field(doc, "old".into());
+    app.code_message(
+        "acme.a",
+        r#"{"id":1,"method":"winc/focus","params":{"page":"main","id":"cell"}}"#,
+    );
+    paint_once(&mut app);
+    assert_eq!(app.focused_page_field().unwrap().id, "old");
+    update_node(&mut app, "status", node("text", &[("text", text("二"))]));
+    paint_once(&mut app);
+    assert_eq!(app.focused_page_field().unwrap().id, "cell");
+    app.on_ime(Ime::Preedit("拼".into(), Some((3, 3))));
+    paint_once(&mut app);
+    app.on_ime(Ime::Commit("拼".into()));
+    assert_eq!(app.focused_page_field().unwrap().field.text(), "行拼");
+    delete_for_test(&dir).unwrap();
+}
+
+/// 后台窗格首次点击第三行后，输入不得落在首行。
+#[test]
+fn page_first_click_uses_the_background_panes_field_geometry() {
+    use winit::event::Ime;
+    let (mut app, dir) = page_app("plugin-page-background-click");
+    let doc = app.editor.active().unwrap().id;
+    app.split_editor(winc_editor::panes::Axis::Row);
+    app.editor.new_untitled();
+    app.code_message(
+        "acme.a",
+        r#"{"method":"winc/render","params":{"page":"main","nodes":[
+        {"type":"code","id":"cell","editable":true,"text":"一\n二\n三"}]}}"#,
+    );
+    paint(&mut app);
+    let rect = app
+        .hits
+        .plugin_page
+        .iter()
+        .find(|(_, hit)| hit.doc == doc && &*hit.id == "cell")
+        .unwrap()
+        .0;
+    click(&mut app, (rect.right() - 12.0, rect.bottom() - 10.0));
+    app.on_ime(Ime::Commit("四".into()));
+    assert_eq!(
+        app.focused_page_field().unwrap().field.text(),
+        "一\n二\n三四"
+    );
+    delete_for_test(&dir).unwrap();
+}
+
 /// 多层滚动后可见的光标仍指向原输入框，上方内容变化不移动组字位置。
 #[test]
 fn page_anchor_preserves_the_composing_cell_across_nested_updates() {
@@ -145,6 +223,23 @@ fn page_anchor_preserves_the_composing_cell_across_nested_updates() {
     assert_eq!(
         app.focused_page_field().unwrap().field.text(),
         format!("{code}拼")
+    );
+    app.focused_field().unwrap().move_to_edge(false, false);
+    paint(&mut app);
+    let top = app.ime.cursor.unwrap();
+    assert!(hit(&app).contains(top.x, top.y));
+    app.on_ime(Ime::Preedit("首".into(), Some((3, 3))));
+    paint(&mut app);
+    app.on_ime(Ime::Commit("首\n".into()));
+    paint(&mut app);
+    app.focused_field().unwrap().move_to_edge(true, false);
+    paint(&mut app);
+    let last = app.ime.cursor.unwrap();
+    assert!(hit(&app).contains(last.x, last.y));
+    let field = app.focused_field().unwrap();
+    assert_eq!(
+        field.view.position_at_point(last.x, last.y),
+        format!("首\n{code}拼").len()
     );
     delete_for_test(&dir).unwrap();
 }
