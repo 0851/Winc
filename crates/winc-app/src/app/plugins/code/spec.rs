@@ -90,9 +90,16 @@ pub(in crate::app) fn resolve(
         return Err(Blocked::Platform);
     }
     let words = winc_config::split_tool_command(&main.command, None).unwrap_or_default();
-    let covered = words.split_first().is_some_and(|(program, args)| {
-        (main.platforms.iter())
-            .all(|platform| permits_direct(grants, program, args, platform == Platform::Windows))
+    let covered = main.platforms.iter().all(|platform| {
+        let command = main
+            .commands
+            .iter()
+            .find(|(p, _)| *p == platform)
+            .map_or(&main.command, |(_, line)| line);
+        let line = winc_config::split_tool_command(command, None).unwrap_or_default();
+        line.split_first().is_some_and(|(program, args)| {
+            permits_direct(grants, program, args, platform == Platform::Windows)
+        })
     });
     if !covered {
         return Err(Blocked::Permission);

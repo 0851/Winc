@@ -493,6 +493,14 @@ impl Flow<'_> {
         let heading = Font::ui(heading_size(size)).bold();
         let text_h = text_line(size);
         let (kind, h, w) = match &node.kind {
+            NodeKind::DocumentView(spec) => {
+                let Some(id) = &node.id else { return 0.0 };
+                (
+                    RowKind::DocumentView(id.clone(), *spec),
+                    f32::from(spec.height.unwrap_or(1)),
+                    width,
+                )
+            }
             NodeKind::Heading(text) => {
                 let Some(lines) = self.lines(node, text, width, heading) else {
                     return 0.0;

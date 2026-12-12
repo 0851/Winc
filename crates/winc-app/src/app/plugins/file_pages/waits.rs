@@ -69,12 +69,13 @@ impl App {
                 continue;
             };
             let page = pages.remove(&id).flatten();
-            let pages = self.file_pages_for(&path).into_iter();
             let chosen = match page {
-                Some(page) => pages
+                Some(page) => self
+                    .file_pages_for(&path)
+                    .into_iter()
                     .map(|(plugin, id, _)| (plugin, id))
                     .find(|open| *open == page),
-                None => pages.map(|(plugin, id, _)| (plugin, id)).next(),
+                None => self.file_page_for(&path),
             };
             let Some((plugin, page)) = chosen.filter(|_| self.may_be_file(&path)) else {
                 continue;

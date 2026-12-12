@@ -10,7 +10,9 @@ use super::issue::{Expected, Issue, Reason, Report, optional_choice, text_field,
 use super::keys::{MAIN_FIELDS, PAGE_FIELDS, PAGE_PLACES};
 use super::scope::Scope;
 use super::snippets::split_owned;
-use super::{ContextVariable, KeybindingTarget, Platforms, Plugin, Reference, references, written};
+use super::{
+    ContextVariable, KeybindingTarget, Platform, Platforms, Plugin, Reference, references, written,
+};
 
 /// 单个插件最多声明的页面数。
 pub const MAX_PAGES: usize = 32;
@@ -26,6 +28,8 @@ pub const MAX_PAGE_OPENS: usize = 32;
 pub struct MainProcess {
     /// 启动进程的命令行，可以引用 `${plugin:dir}`。
     pub command: String,
+    /// 各系统的独立启动命令，使用通用命令时为空。
+    pub commands: Vec<(Platform, String)>,
     /// 进程可运行的系统。
     pub platforms: Platforms,
     /// 进程跟踪的文本文档的语言标识，`*` 表示所有语言。为空时不跟踪文档。
@@ -78,12 +82,50 @@ impl MainProcess {
             return Err(Reason::Type(Expected::Object).into());
         }
         notes.extend(unknown_keys(item, MAIN_FIELDS));
-        let command = text_field(item, "command")?;
-        let platforms = Platforms::read(item, scope.platforms)?;
-        check_command(&command, scope, platforms).map_err(|issue| issue.at("command"))?;
+        let mut platforms = Platforms::read(item, scope.platforms)?;
+        let mut commands = Vec::new();
+        let command = if let Some(map) = item.get("command").filter(|v| v.as_object().is_some()) {
+            if let Some(issue) = unknown_keys(map, super::keys::PLATFORM_NAMES)
+                .into_iter()
+                .next()
+            {
+                return Err(issue.at("command"));
+            }
+            let mut available = Platforms::default();
+            for platform in Platforms::ALL.iter() {
+                let name = platform.key();
+                if map.get(name).is_none() {
+                    continue;
+                }
+                if !platforms.contains(platform) {
+                    return Err(Issue::from(Reason::UndeclaredPlatform(name.into()))
+                        .at(name)
+                        .at("command"));
+                }
+                let line = text_field(map, name).map_err(|i| i.at("command"))?;
+                check_command(&line, scope, platform.into())
+                    .map_err(|i| i.at(name).at("command"))?;
+                commands.push((platform, line));
+                available = available.with(platform);
+            }
+            if available.is_empty() {
+                return Err(Issue::from(Reason::Empty).at("command"));
+            }
+            platforms = available;
+            commands
+                .iter()
+                .find(|(p, _)| *p == Platform::LOCAL)
+                .map(|(_, s)| s.clone())
+                .unwrap_or_default()
+        } else {
+            let line = text_field(item, "command")?;
+            check_command(&line, scope, platforms).map_err(|i| i.at("command"))?;
+            line
+        };
         let documents = read_documents(item).map_err(|issue| issue.at("documents"))?;
         Ok(Self {
             command,
+            commands,
             platforms,
             documents,
         })

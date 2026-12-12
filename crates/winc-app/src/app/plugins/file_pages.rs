@@ -4,6 +4,7 @@
 //! 没有页面声明 `opens` 时 [`Contributions::opens`] 为空，打开文件只多一次判空，不比较文件名。
 
 mod menu;
+pub(in crate::app) use menu::Providers;
 mod settings;
 mod waits;
 
@@ -59,9 +60,27 @@ impl App {
     }
 
     /// 打开文件 `path` 的第一个页面，见 [`App::file_pages_for`]。
-    pub(in crate::app) fn file_page_for(&self, path: &Path) -> Option<FilePage> {
-        let (plugin, page, _) = self.file_pages_for(path).into_iter().next()?;
-        Some((plugin, page))
+    pub(in crate::app) fn file_page_for(&mut self, path: &Path) -> Option<FilePage> {
+        if self.contributions()?.opens.is_empty() {
+            return None;
+        }
+        let pages = self.file_pages_for(path);
+        let saved = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(|s| self.state.file_page_default(s, names_ignore_case(path)));
+        let mut pages = pages.into_iter().map(|(p, id, _)| (p, id));
+        match saved {
+            None => pages.next(),
+            Some(None) => None,
+            Some(Some((p, id))) => {
+                let chosen = pages.find(|(plugin, page)| plugin == p && page == id);
+                if chosen.is_none() {
+                    self.notify(NoticeKind::Info, t!("plugin-view-fallback"))
+                }
+                chosen
+            }
+        }
     }
 
     /// 文件 `file`（编辑器中的文档路径）在页面标签中打开着时返回其中最先打开的标签及其页面。
@@ -84,7 +103,16 @@ impl App {
         preview: bool,
         origin: OpenOrigin,
     ) -> bool {
-        let Some((plugin, page)) = self.file_page_for(path) else {
+        if self.contributions().is_none_or(|c| c.opens.is_empty()) {
+            return false;
+        }
+        let picked = self.file_page_for(path);
+        if picked.is_none()
+            && self
+                .plugins
+                .as_ref()
+                .is_none_or(|p| !p.pages.iter().any(|p| p.file.is_some()))
+        {
             return false;
         };
         let file = if origin == OpenOrigin::Checked {
@@ -100,7 +128,10 @@ impl App {
             None if (self.editor.documents.iter()).any(|doc| doc.path.as_ref() == Some(&file)) => {
                 return false;
             }
-            None => (plugin, page),
+            None => match picked {
+                Some(pair) => pair,
+                None => return false,
+            },
         };
         let replace = (preview.then(|| self.preview_index()).flatten())
             .map(|index| self.editor.documents[index].id);

@@ -380,6 +380,7 @@ impl App {
                 .finish(self.link.proxy.clone(), &mut self.preview.pages);
         }
         plugins.timers.finish(&mut plugins.pages);
+        self.finish_document_frame();
         if self.preview.pages.finish() {
             self.request_redraw();
         }

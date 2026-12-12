@@ -1037,6 +1037,8 @@ impl MarkdownMenuLink {
 /// 菜单项是否打勾、显示什么文字都根据该目标计算。
 #[derive(Debug, Clone)]
 pub struct ContextMenu {
+    /// 文件打开方式的菜单快照。
+    pub(in crate::app) providers: Option<Box<crate::app::plugins::file_pages::Providers>>,
     /// 菜单作用的目标。
     pub target: MenuTarget,
     /// 菜单项。

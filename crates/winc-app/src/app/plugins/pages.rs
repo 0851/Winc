@@ -159,6 +159,21 @@ impl Editing {
 /// 文件页面在工作线程上读写的磁盘版本。
 pub(super) type DiskVersion = Arc<std::sync::Mutex<Option<winc_backend::fs::Metadata>>>;
 
+/// 文档节点协商后的显示参数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct DocumentSpec {
+    /// 嵌入高度，独占页面时留空。
+    pub height: Option<u16>,
+    /// 使用本机文件传递像素。
+    pub file: bool,
+    /// 允许请求逻辑文字。
+    pub text: bool,
+    /// 允许读取链接。
+    pub links: bool,
+    /// 同时请求的图块数。
+    pub parallel: u8,
+}
+
 /// 窗口中打开的一个插件页面。
 #[derive(Debug, Clone)]
 pub(crate) struct PluginPage {
@@ -1235,6 +1250,7 @@ impl App {
     /// 两者都不是时不做什么。
     pub(crate) fn forget_plugin_page(&mut self, doc: DocumentId) {
         self.code_diff_closed(doc);
+        self.release_document_views(doc);
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };

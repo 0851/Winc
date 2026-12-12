@@ -5,6 +5,7 @@
 
 mod code_cell;
 mod controls;
+mod document;
 mod media;
 mod rich;
 mod tabs;
@@ -704,6 +705,7 @@ fn draw_row(
         paint.mark = app.plugin_page(doc).and_then(|page| row.selected(page));
     }
     match &row.kind {
+        RowKind::DocumentView(id, spec) => document::draw(app, frame, paint, id, *spec, rect),
         RowKind::Activation(id) => {
             if paint.focused(id) {
                 let ring = rect.inset(-2.0, -2.0);

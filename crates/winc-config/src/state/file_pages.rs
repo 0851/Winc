@@ -70,7 +70,80 @@ pub(super) fn page_tabs_json(tabs: &[PageTab]) -> Option<Json> {
     (!tabs.is_empty()).then(|| Json::Array(tabs.iter().map(item).collect()))
 }
 
+/// 按最近设置的顺序匹配，空提供者表示内置查看器。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct DefaultPage {
+    pattern: String,
+    provider: Option<(String, String)>,
+}
+
+const MAX_DEFAULTS: usize = 256;
+
+pub(super) fn defaults(root: &BTreeMap<String, Json>) -> Vec<DefaultPage> {
+    let Some(items) = root.get("filePageDefaults").and_then(Json::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .take(MAX_DEFAULTS)
+        .filter_map(|item| {
+            let name = |s: &Json| {
+                s.as_str()
+                    .filter(|s| !s.is_empty() && s.len() <= 512)
+                    .map(str::to_owned)
+            };
+            let pattern = name(item.get("pattern")?)?;
+            let p = item.get("provider")?;
+            let provider = if p.get("builtIn") == Some(&Json::Bool(true)) {
+                None
+            } else {
+                Some((name(p.get("plugin")?)?, name(p.get("page")?)?))
+            };
+            Some(DefaultPage { pattern, provider })
+        })
+        .collect()
+}
+
+pub(super) fn defaults_json(list: &[DefaultPage]) -> Option<Json> {
+    (!list.is_empty()).then(|| {
+        Json::Array(
+            list.iter()
+                .map(|d| {
+                    let provider = match &d.provider {
+                        Some((p, id)) => Json::object([
+                            ("plugin", Json::String(p.clone())),
+                            ("page", Json::String(id.clone())),
+                        ]),
+                        None => Json::object([("builtIn", Json::Bool(true))]),
+                    };
+                    Json::object([
+                        ("pattern", Json::String(d.pattern.clone())),
+                        ("provider", provider),
+                    ])
+                })
+                .collect(),
+        )
+    })
+}
+
 impl State {
+    /// 查询显式设置的默认打开方式，内层为空表示内置查看器。
+    pub fn file_page_default(&self, name: &str, ignore_case: bool) -> Option<Option<(&str, &str)>> {
+        let d = self
+            .file_page_defaults
+            .iter()
+            .find(|d| crate::plugin::glob_matches(&d.pattern, name, ignore_case))?;
+        Some(d.provider.as_ref().map(|(p, id)| (p.as_str(), id.as_str())))
+    }
+
+    /// 保存指定模式的首选打开方式。
+    pub fn set_file_page_default(&mut self, pattern: String, provider: Option<(String, String)>) {
+        self.file_page_defaults.retain(|d| d.pattern != pattern);
+        self.file_page_defaults
+            .insert(0, DefaultPage { pattern, provider });
+        self.file_page_defaults.truncate(MAX_DEFAULTS);
+    }
+
     /// 插件 `plugin` 的文件页面 `page` 是否用来打开文件，默认是。
     pub fn file_page_on(&self, plugin: &str, page: &str) -> bool {
         !self.file_pages_off.contains(&key(plugin, page))

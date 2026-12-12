@@ -123,6 +123,8 @@ pub(crate) struct TabTitle {
 /// 页面中一行的内容。
 #[derive(Debug, Clone)]
 pub(crate) enum RowKind {
+    /// 视口内自行滚动的文档。
+    DocumentView(Arc<str>, crate::app::plugins::pages::DocumentSpec),
     /// 可激活节点的完整范围，排在内容之前，包含内边距和行间空白。
     Activation(Arc<str>),
     /// 标题，值为折行后的各行文字。

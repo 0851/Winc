@@ -182,6 +182,9 @@ impl App {
 
     /// 链接和可点击的控件显示手形指针。
     pub(in crate::app) fn page_link_hovered(&self) -> bool {
+        if self.document_hover() == Some(true) {
+            return true;
+        }
         let Hover::PluginPage(at) = self.pointer.hover else {
             return false;
         };
@@ -415,6 +418,9 @@ impl App {
         self.page_interaction(Some(doc));
         let modifiers = self.pointer.modifiers;
         if modifiers.control_key() || modifiers.alt_key() || modifiers.super_key() {
+            return;
+        }
+        if self.document_key(doc, key) {
             return;
         }
         let back = modifiers.shift_key();

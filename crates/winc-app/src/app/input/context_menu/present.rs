@@ -1109,7 +1109,7 @@ impl App {
             _ => entries,
         };
 
-        self.add_open_with_menu(&target, &mut entries);
+        let providers = self.add_open_with_menu(&target, &mut entries);
         self.add_plugin_menu(&target, &mut entries);
 
         // 菜单上显示的快捷键按菜单弹出的位置取：文件树中取文件树的键位，编辑区中取编辑区的键位，
@@ -1244,6 +1244,7 @@ impl App {
             Vec::new()
         };
         self.overlays.context_menu = Some(ContextMenu {
+            providers,
             target,
             entries: entries.clone(),
             branches,

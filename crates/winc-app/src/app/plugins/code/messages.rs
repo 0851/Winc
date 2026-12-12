@@ -59,6 +59,7 @@ const MAX_COLOR_KINDS: usize = 64;
 
 /// 页面节点的类型，与 [`Reader`] 接受的类型一致，在 `winc/initialize` 中告知插件。
 pub(super) const NODE_TYPES: &[&str] = &[
+    "documentView",
     "heading",
     "text",
     "separator",
@@ -308,7 +309,11 @@ pub(super) enum Inbound {
         edits: Option<Arc<std::collections::HashSet<String>>>,
     },
     /// 页面保存或放弃修改的应答。
-    PageReply { id: u64, success: bool },
+    PageReply {
+        id: u64,
+        success: bool,
+        body: Arc<str>,
+    },
     /// 文件的改动标记。
     SetFileMarks(marks::FileMarksUpdate),
     /// 文档中各行的改动标记。
@@ -422,7 +427,11 @@ fn parse_message(body: &str, icons: &PageIcons) -> Result<Inbound, Reason> {
     {
         let success =
             message.get("error").is_none() && message.get("result") == Some(&Json::Bool(true));
-        return Ok(Inbound::PageReply { id, success });
+        return Ok(Inbound::PageReply {
+            id,
+            success,
+            body: Arc::from(body),
+        });
     }
     let method = (message.get("method").and_then(Json::as_str)).ok_or(Reason::NoMethod)?;
     if body.len() > MAX_OTHER && !LARGE_METHODS.contains(&method) {
@@ -483,6 +492,9 @@ fn render(params: &Json, icons: &PageIcons) -> Result<Inbound, Reason> {
     let items = (params.get("nodes").and_then(Json::as_array)).ok_or_else(|| bad("nodes"))?;
     let mut reader = Reader::new(icons);
     let mut tree = PageTree::new(reader.list(items, 0));
+    if !tree.valid_views() {
+        return Err(bad("nodes"));
+    }
     tree.wide = params.get("width").and_then(Json::as_str) == Some("wide");
     Ok(Inbound::Render {
         page: page.to_owned(),

@@ -174,9 +174,10 @@ fn limits() -> Json {
 }
 
 /// 协议版本内新增的字段按名称协商。
-pub(in crate::app::plugins::code) fn capabilities() -> Json {
+pub(in crate::app::plugins::code) fn capabilities(images: bool) -> Json {
     Json::object([
-        ("revision", Json::Number(16.0)),
+        ("revision", Json::Number(17.0)),
+        ("documentView", code::views::capability(images)),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
         ("limits", limits()),
@@ -216,13 +217,28 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/activeEditorChanged",
                 "winc/statusClicked",
                 "winc/diffClosed",
+                "$/cancelRequest",
+                "winc/releaseView",
                 "winc/exit",
             ]),
         ),
-        ("hostRequests", names(["winc/save", "winc/revert"])),
+        (
+            "hostRequests",
+            names([
+                "winc/save",
+                "winc/revert",
+                "winc/viewLayout",
+                "winc/viewTile",
+                "winc/viewLayer",
+            ]),
+        ),
         (
             "nodeProperties",
             fields(&[
+                (
+                    "documentView",
+                    "id version formats features maxTileRequests height tools",
+                ),
                 ("heading", "id text"),
                 ("text", "id text muted spans mono tone"),
                 ("separator", "id"),
@@ -289,6 +305,14 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/submit", "tab version"),
                 ("winc/input", "tab version"),
                 ("winc/change", "tab version"),
+                ("winc/viewLayout", "view snapshot page tab id input"),
+                (
+                    "winc/viewTile",
+                    "view snapshot index size rect scale devicePixelRatio format target",
+                ),
+                ("winc/viewLayer", "view snapshot index kind start geometry"),
+                ("winc/releaseView", "view snapshot"),
+                ("$/cancelRequest", "id"),
                 ("winc/render", "tab width"),
                 ("winc/update", "tab width"),
                 ("winc/focus", "page tab id at"),

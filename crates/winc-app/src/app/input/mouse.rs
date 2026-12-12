@@ -55,6 +55,9 @@ impl App {
     /// 左键按在窗口按钮上之后，松开时鼠标仍在同一个按钮上才执行该按钮。
     pub(in crate::app) fn on_mouse_up(&mut self, button: MouseButton) {
         if button == MouseButton::Left {
+            if let Drag::PageText { doc, code: None } = self.pointer.drag {
+                self.release_document(doc)
+            }
             self.release_button();
             if let Drag::PageSlider { doc, rect, high } = self.pointer.drag {
                 self.drag_page_slider(doc, rect, high, true);
@@ -345,6 +348,12 @@ impl App {
             let up = self.scroll.wheel.zoom > 0.0;
             self.scroll.wheel.zoom = 0.0;
             self.dismiss_hint();
+            if zoomed == Zoomed::Editor
+                && self.plugins.is_some()
+                && self.document_zoom(None, Some(if up { 0.25 } else { -0.2 }))
+            {
+                return true;
+            }
             self.zoom_target(zoomed, up);
         }
         true
@@ -365,6 +374,9 @@ impl App {
     /// 终端、Markdown 预览的字号。
     pub(in crate::app) fn pinch(&mut self, delta: f32) {
         if self.diagram_view_pinch(delta) {
+            return;
+        }
+        if self.plugins.is_some() && self.document_zoom(None, Some(delta)) {
             return;
         }
         self.pdf_pinch(delta);

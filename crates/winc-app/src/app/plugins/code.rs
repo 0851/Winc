@@ -25,6 +25,7 @@ mod scope;
 mod spec;
 mod status;
 mod targets;
+pub(crate) mod views;
 mod workspace;
 
 use std::collections::{HashMap, VecDeque};
@@ -423,6 +424,7 @@ impl Process {
 #[derive(Debug, Default)]
 pub(crate) struct CodeProcesses {
     running: BTreeMap<String, Process>,
+    views: Option<Box<views::Views>>,
     /// 与窗口关闭流程共用的文件页面请求。
     saving: Vec<saving::Pending>,
     writes: host::Writes,

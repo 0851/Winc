@@ -471,8 +471,9 @@ fn transfer(frame: &Frame, job: &Job, output: &Output) -> io::Result<Vec<u8>> {
     let root = (!root.is_empty())
         .then(|| host_path::native(root))
         .transpose()?;
-    let limit = input.u64()?.min(16 << 20) as usize;
+    let requested = input.u64()?;
     let data = (input.u8()? != 0).then(|| input.bytes()).transpose()?;
+    let limit = requested.min(if data.is_some() { 16 << 20 } else { 256 << 20 }) as usize;
     let mut tracked = input.has_more();
     let mut version = if tracked && input.u8()? != 0 {
         Some(wire::read_metadata(&mut input)?)

@@ -613,6 +613,9 @@ impl App {
                 let Some(open) = pages.install(doc, PageState::Ready(tree.clone()), change) else {
                     continue;
                 };
+                if let Some(views) = &mut plugins.code.views {
+                    views.reconcile(open)
+                }
                 if let Some(removal) = &delivery.removal {
                     open.view.removed(removal);
                 }

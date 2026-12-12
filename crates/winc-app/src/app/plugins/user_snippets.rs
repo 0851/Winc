@@ -483,7 +483,11 @@ impl App {
                 self.run_plugin_menu(menu, index, (&lists.0, &lists.1))
             }
             (MenuCommand::PluginButton(slot), _) => self.run_plugin_overflow_entry(slot),
-            (MenuCommand::OpenWith(index), menu) => self.run_open_with(&menu, index),
+            (MenuCommand::OpenWith(index), target) => {
+                if let Some(p) = menu.providers {
+                    self.choose_provider(&target, index, &p)
+                }
+            }
             (MenuCommand::CustomizeSnippet(project), MenuTarget::Snippet(entry)) => {
                 let place = if project {
                     SnippetPlace::Project

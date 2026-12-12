@@ -355,10 +355,11 @@ impl PluginPage {
             self.view.offsets.retain(|id, _| {
                 matches!(
                     tree.scroll_box(id).map(|node| &node.kind),
-                    Some(NodeKind::Box {
-                        max_height: Some(_),
-                        ..
-                    })
+                    Some(NodeKind::DocumentView(_))
+                        | Some(NodeKind::Box {
+                            max_height: Some(_),
+                            ..
+                        })
                 )
             });
         }

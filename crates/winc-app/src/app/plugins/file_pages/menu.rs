@@ -16,6 +16,24 @@ enum Shown {
     Page(FilePage),
 }
 
+/// 菜单打开时固定文件和提供者，避免贡献变化后按序号误选。
+#[derive(Debug, Clone)]
+pub(in crate::app) struct Providers {
+    file: PathBuf,
+    pages: Vec<(String, String, String)>,
+    pattern: Option<String>,
+}
+
+fn builtin(file: &Path) -> &'static str {
+    if winc_preview::pdf::is_pdf(file) {
+        t!("menu-open-with-pdf")
+    } else if winc_preview::image::is_image(file) {
+        t!("menu-open-with-image")
+    } else {
+        t!("menu-open-with-text")
+    }
+}
+
 impl App {
     /// 菜单 `target` 所指的文件（编辑器中的文档路径）和它当前的打开方式：文件树中右键点击的
     /// 单个文件，或者文本标签和文件页面标签所示的文件。
@@ -47,24 +65,42 @@ impl App {
         &self,
         target: &MenuTarget,
         items: &mut Vec<MenuEntry>,
-    ) {
-        if (self.contributions()).is_none_or(|all| all.opens.is_empty()) {
-            return;
+    ) -> Option<Box<Providers>> {
+        if self.contributions()?.opens.is_empty() {
+            return None;
         }
-        let Some((file, shown)) = self.open_with_file(target) else {
-            return;
-        };
+        let (file, shown) = self.open_with_file(target)?;
         let pages = self.file_pages_for(&file);
         if pages.is_empty() {
-            return;
+            return None;
         }
+        let pattern = file
+            .extension()
+            .and_then(|s| s.to_str())
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 256
+                    && !s.contains(['*', '?'])
+                    && !s.chars().any(char::is_control)
+            })
+            .map(|s| format!("*.{s}"));
         let mut entries = vec![MenuEntry::Item(
             MenuCommand::OpenWith(0),
             shown != Shown::Text,
         )];
-        for (row, (plugin, page, _)) in pages.into_iter().enumerate() {
-            let current = shown == Shown::Page((plugin, page));
+        for (row, (plugin, page, _)) in pages.iter().enumerate() {
+            let current = matches!(&shown,Shown::Page((p,id)) if p==plugin && id==page);
             entries.push(MenuEntry::Item(MenuCommand::OpenWith(row + 1), !current));
+        }
+        if let Some(pattern) = &pattern {
+            let choices = (0..=pages.len())
+                .map(|i| MenuEntry::Item(MenuCommand::OpenWith(i + pages.len() + 1), true))
+                .collect();
+            entries.push(MenuEntry::Separator);
+            entries.push(MenuEntry::Submenu(
+                t!("menu-open-with-default", pattern = pattern.as_str()),
+                choices,
+            ));
         }
         let submenu = MenuEntry::Submenu(t!("menu-open-with").to_owned(), entries);
         let at = items
@@ -82,23 +118,68 @@ impl App {
                 items.push(submenu);
             }
         }
+        Some(Box::new(Providers {
+            file,
+            pages,
+            pattern,
+        }))
     }
 
-    /// 「打开方式」子菜单中第 `index` 项的标题：0 为文本编辑器，其余为页面的标题。
+    /// 使用弹出菜单时记录的标题。
     pub(in crate::app) fn open_with_label(&self, index: usize) -> String {
-        if index == 0 {
-            return t!("menu-open-with-text").to_owned();
+        let Some(menu) = self
+            .overlays
+            .context_menu
+            .as_ref()
+            .and_then(|m| m.providers.as_ref())
+        else {
+            return String::new();
+        };
+        let at = index % (menu.pages.len() + 1);
+        if at == 0 {
+            builtin(&menu.file).to_owned()
+        } else {
+            menu.pages[at - 1].2.clone()
         }
-        let target = self.overlays.context_menu.as_ref().map(|menu| &menu.target);
-        let file = target.and_then(|target| self.open_with_file(target));
-        let pages = file
-            .map(|(file, _)| self.file_pages_for(&file))
-            .unwrap_or_default();
-        pages
-            .into_iter()
-            .nth(index - 1)
-            .map(|(_, _, title)| title)
-            .unwrap_or_default()
+    }
+
+    /// 已停用、被替换或不再匹配的提供者不能接管这次操作。
+    pub(in crate::app) fn choose_provider(
+        &mut self,
+        target: &MenuTarget,
+        index: usize,
+        menu: &Providers,
+    ) {
+        let Some((file, _)) = self.open_with_file(target) else {
+            return;
+        };
+        if file != menu.file {
+            return;
+        }
+        let count = menu.pages.len() + 1;
+        let at = index % count;
+        let current = self.file_pages_for(&file);
+        let chosen = if at == 0 {
+            None
+        } else {
+            let (plugin, page, _) = &menu.pages[at - 1];
+            let Some(row) = current
+                .iter()
+                .position(|(p, id, _)| p == plugin && id == page)
+            else {
+                return;
+            };
+            Some((row, (plugin.clone(), page.clone())))
+        };
+        if index >= count {
+            if let Some(pattern) = menu.pattern.clone() {
+                self.update_state(move |s| {
+                    s.set_file_page_default(pattern, chosen.map(|(_, pair)| pair))
+                });
+            }
+        } else {
+            self.run_open_with(target, chosen.map_or(0, |(i, _)| i + 1));
+        }
     }
 
     /// 执行「打开方式」子菜单中的第 `index` 项。

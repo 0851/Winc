@@ -139,6 +139,8 @@ impl RichText {
 /// 节点的种类和内容。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum NodeKind {
+    /// 按视口请求的只读文档。
+    DocumentView(super::DocumentSpec),
     /// 标题。
     Heading(String),
     /// 按宽度换行的段落。
@@ -446,7 +448,7 @@ impl NodeKind {
             NodeKind::Anim(anim) => {
                 anim.label_chars + anim.frames.iter().map(Media::text_len).sum::<usize>()
             }
-            NodeKind::Separator | NodeKind::Box { .. } => 0,
+            NodeKind::DocumentView(_) | NodeKind::Separator | NodeKind::Box { .. } => 0,
         }
     }
 
@@ -685,6 +687,17 @@ impl PageTree {
         hasher.finish()
     }
 
+    /// 整页视图必须独占顶层。
+    pub(in crate::app::plugins) fn valid_views(&self) -> bool {
+        self.totals.views <= 8
+            && (self.totals.views == 0
+                || self.roots.len() == 1
+                || self
+                    .roots
+                    .iter()
+                    .all(|n| !matches!(n.kind, NodeKind::DocumentView(s) if s.height.is_none())))
+    }
+
     fn finish(&mut self) {
         self.animated = self.totals.animations > 0;
         self.revision = next_revision();
@@ -856,6 +869,12 @@ impl PageTree {
         if node.kind.is_container() && depth >= MAX_DEPTH {
             return false;
         }
+        if let NodeKind::DocumentView(spec) = node.kind
+            && spec.height.is_none()
+            && (depth != 0 || self.roots.len() != 1)
+        {
+            return false;
+        }
         let own = node.id.as_deref().filter(|id| !self.outside(id, path));
         let own = if root {
             own.or(Some(inherited))
@@ -870,6 +889,7 @@ impl PageTree {
             }
             NodeKind::Input { .. }
             | NodeKind::Control(..)
+            | NodeKind::DocumentView(_)
             | NodeKind::Button { .. }
             | NodeKind::Link { url: None, .. }
                 if own.is_none() =>
@@ -1138,6 +1158,7 @@ struct Totals {
     blocks: usize,
     cells: usize,
     animations: usize,
+    views: u16,
     bytes: usize,
     metadata: usize,
 }
@@ -1191,6 +1212,7 @@ impl Totals {
             },
             blocks: kind.blocks(),
             cells: kind.cell_count(),
+            views: u16::from(matches!(kind, NodeKind::DocumentView(_))),
             animations: usize::from(matches!(kind, NodeKind::Anim(_))),
             bytes: match kind {
                 NodeKind::Media(m) => bytes(&m.source),
@@ -1215,13 +1237,15 @@ impl Totals {
             input_bytes: self.input_bytes - old.input_bytes + new.input_bytes,
             blocks: self.blocks - old.blocks + new.blocks,
             cells: self.cells - old.cells + new.cells,
+            views: self.views - old.views + new.views,
             animations: self.animations - old.animations + new.animations,
             bytes: self.bytes - old.bytes + new.bytes,
         }
     }
 
     fn fits(self) -> bool {
-        self.nodes <= MAX_NODES
+        self.views <= 8
+            && self.nodes <= MAX_NODES
             && self.metadata <= MAX_METADATA
             && self.text <= MAX_PAGE_TEXT
             && self.blocks <= super::MAX_BLOCKS

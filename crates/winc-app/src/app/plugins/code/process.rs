@@ -398,7 +398,12 @@ impl App {
         let now = Instant::now();
         let settings = (self.contributions())
             .and_then(|all| all.code.get(&plugin))
-            .map(|code| code.settings.clone());
+            .map(|code| {
+                let mut patterns = code.pages.iter().flat_map(|p| &p.opens).peekable();
+                let images = patterns.peek().is_some()
+                    && patterns.all(|s| winc_preview::image::is_image(Path::new(s)));
+                (code.settings.clone(), images)
+            });
         let name = self.plugin_display_name(&plugin);
         let root = self.editor.root();
         let workspace = place::place(root);
@@ -414,11 +419,11 @@ impl App {
         };
         let failed = result.is_err();
         let message = match (result, settings) {
-            (Ok(peer), Some(settings)) => {
+            (Ok(peer), Some((settings, images))) => {
                 let hello = Json::object([
                     ("protocol", Json::Number(PROTOCOL)),
                     ("version", Json::String(winc_version::VERSION.to_owned())),
-                    ("capabilities", messages::capabilities()),
+                    ("capabilities", messages::capabilities(images)),
                     ("plugin", Json::String(plugin.clone())),
                     (
                         "locale",
@@ -799,7 +804,11 @@ impl App {
                 (version, checkpoint),
                 edits,
             ),
-            Inbound::PageReply { id, success } => self.page_reply(plugin, id, success, received),
+            Inbound::PageReply { id, success, body } => {
+                if !self.view_reply(plugin, id, body) {
+                    self.page_reply(plugin, id, success, received)
+                }
+            }
             Inbound::SetStatus(update) => self.code_set_status(plugin, update),
             Inbound::SetFileMarks(update) => self.code_set_file_marks(plugin, update),
             Inbound::SetLineMarks(update) => self.code_set_line_marks(plugin, update),
@@ -1138,6 +1147,7 @@ impl App {
         let playing = self.page_tick(now);
         self.flush_page_inputs();
         let saving = self.page_save_tick(now);
+        let views = self.document_tick(now);
         let documents = self.code_documents_tick(now);
         self.code_watch_host();
         self.code_active_tick(now);
@@ -1147,6 +1157,7 @@ impl App {
         let mut wake = playing
             .into_iter()
             .chain(documents)
+            .chain(views)
             .chain(saving)
             .chain(cleanup)
             .min();

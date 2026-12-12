@@ -96,6 +96,9 @@ fn unit(text: &str, at: usize, count: u8) -> Range<usize> {
 impl App {
     /// 悬停沿用已绘制窗格的排版和各层滚动偏移。
     pub(in crate::app) fn page_text_hovered(&mut self) -> bool {
+        if let Some(link) = self.document_hover() {
+            return !link;
+        }
         let (x, y) = self.pointer.mouse;
         let Some(doc) = self.page_at(x, y).or_else(|| self.sidebar_page_at(x, y)) else {
             return false;
@@ -117,6 +120,9 @@ impl App {
 
     /// 在页面正文中放置选区，容器留白不属于文字。
     pub(in crate::app) fn press_page_text(&mut self, doc: DocumentId) -> bool {
+        if self.press_document(doc) {
+            return true;
+        }
         let mouse = self.pointer.mouse;
         let area = self.page_area(doc);
         let (revision, view, ..) = self.page_hit_stamp(doc);
@@ -221,6 +227,9 @@ impl App {
         };
         if self.focus != focus || self.keyboard_page() != Some(doc) || !self.page_visible(doc) {
             self.pointer.drag = Drag::None;
+            return;
+        }
+        if code.is_none() && self.drag_document(doc) {
             return;
         }
         let last = self.pointer.drag_scrolled_at.take();
@@ -333,6 +342,9 @@ impl App {
             return (!input.field.is_masked() && !input.field.selected_text().is_empty())
                 .then_some(MenuTarget::PageCopy(doc, Some(input.revision)));
         }
+        if self.document_selection(doc).is_some() {
+            return Some(MenuTarget::PageCopy(doc, None));
+        }
         let selection = page.view.selection.as_ref()?;
         (page.focus.is_none() && !selection.range().is_empty())
             .then_some(MenuTarget::PageCopy(doc, None))
@@ -340,6 +352,9 @@ impl App {
 
     /// 全选与复制只作用于焦点所在的页面节点。
     pub(in crate::app) fn page_text_action(&mut self, doc: DocumentId, all: bool) {
+        if self.document_text_action(doc, all) {
+            return;
+        }
         let Some(page) = self.plugin_page_mut(doc) else {
             return;
         };
