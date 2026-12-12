@@ -107,6 +107,84 @@ fn a_matching_file_opens_in_its_page_and_text_view_opens_the_editor() {
     delete_for_test(&dir).unwrap();
 }
 
+fn editable(app: &mut App, dir: &Path) -> winc_editor::DocumentId {
+    app.open_path(&dir.join("tool.py"));
+    let id = app.editor.active().unwrap().id;
+    let tab = Json::Number(id.0 as f64);
+    app.code_message(
+        "acme.a",
+        &notification(
+            "winc/setDirty",
+            Json::object([
+                ("page", text("outline")),
+                ("tab", tab.clone()),
+                ("dirty", Json::Bool(false)),
+                ("edits", Json::Array(vec![text("body"), text("remove")])),
+            ]),
+        ),
+    );
+    let input = Json::object([("type", text("input")), ("id", text("body"))]);
+    app.code_message(
+        "acme.a",
+        &notification(
+            "winc/render",
+            Json::object([
+                ("page", text("outline")),
+                ("tab", tab),
+                ("nodes", Json::Array(vec![input])),
+            ]),
+        ),
+    );
+    app.focus_page_field(id, "body".into());
+    app.code_fake_sent("acme.a");
+    id
+}
+
+/// 停用时保留本地内容，替代进程不能覆盖或保存旧页面。
+#[test]
+fn disabled_plugin_retains_unsaved_page_without_transferring_ownership() {
+    use crate::app::SaveChoice;
+    let dir = sample_folder("plugin-page-disable");
+    let mut app = app_with_file_page(&dir);
+    let id = editable(&mut app, &dir);
+    app.edit_field(|field| field.insert("keep"));
+    app.code_restart("acme.a");
+    app.save_active();
+    assert!(app.page_request_pending(id));
+    app.config.plugins_enabled = Some(false);
+    app.receive_plugins(None);
+    app.config.plugins_enabled = Some(true);
+    app.code_fake_start("acme.a", "python3 main.py");
+    let tab = Json::Number(id.0 as f64);
+    app.code_message(
+        "acme.a",
+        &notification(
+            "winc/setDirty",
+            Json::object([
+                ("page", text("outline")),
+                ("tab", tab),
+                ("dirty", Json::Bool(false)),
+                ("version", Json::Number(12.0)),
+            ]),
+        ),
+    );
+    app.code_message(
+        "acme.a",
+        &notification(
+            "winc/render",
+            Json::object([("page", text("outline")), ("nodes", Json::Array(vec![]))]),
+        ),
+    );
+    app.save_active();
+    assert!(!app.page_request_pending(id));
+    assert!(app.editor.document(id).unwrap().is_dirty());
+    assert_eq!(app.plugin_page(id).unwrap().inputs[0].field.text(), "keep");
+    app.close_tabs(vec![id]);
+    app.answer_save_prompt(SaveChoice::Discard);
+    assert!(app.editor.document(id).is_none());
+    delete_for_test(&dir).unwrap();
+}
+
 /// 「打开方式」把文本标签换成页面标签、再换回文本标签，标签都留在原位置。恢复的现场中要换成
 /// 已不存在的页面的标签留作文本标签。
 #[test]

@@ -1175,17 +1175,6 @@ impl App {
         self.save_session();
     }
 
-    /// 退出前是否需要询问用户：开了关闭前确认，存在退出时不会写入备份的未保存文档
-    /// （[`App::kept_on_quit`]），或终端中有程序在运行（[`App::terminal_busy`]）。
-    ///
-    /// macOS 上为假时 `⌘Q`、注销和关机直接退出，退出前在 [`App::prepare_exit`] 中写入备份；为真时
-    /// 取消本次退出，回到事件循环询问，注销和关机也随之中断。
-    pub(crate) fn asks_before_quit(&self) -> bool {
-        self.config.confirm_close == Some(true)
-            || self.terminal_busy()
-            || !self.unsaved_on_quit().is_empty()
-    }
-
     /// 返回退出后会丢失的修改：有未保存的修改、退出时又不写入备份的各个文档，及其内容的
     /// 版本号。
     ///

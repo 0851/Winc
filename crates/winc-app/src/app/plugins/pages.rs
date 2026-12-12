@@ -88,6 +88,39 @@ impl PageState {
     }
 }
 
+/// 文件页面的编辑归属。脱离进程的页面只保留本地内容。
+#[derive(Debug, Clone, Default)]
+pub(super) enum Editing {
+    #[default]
+    Inactive,
+    Active(Option<Arc<std::collections::HashSet<String>>>),
+    Detached,
+}
+
+impl Editing {
+    /// 播放进度始终是临时状态。
+    pub(super) fn control(&self, id: &str, widget: Option<&controls::Widget>) -> bool {
+        use controls::Widget;
+        match widget {
+            Some(Widget::Play { .. }) => false,
+            Some(Widget::Check { .. } | Widget::Select { .. }) => self.persists(id, true),
+            _ => self.persists(id, false),
+        }
+    }
+
+    /// 声明了持久化控件时只记录列出的标识。
+    pub(super) fn persists(&self, id: &str, default: bool) -> bool {
+        match self {
+            Self::Active(ids) => ids.as_ref().map_or(default, |ids| ids.contains(id)),
+            Self::Detached => default,
+            Self::Inactive => false,
+        }
+    }
+}
+
+/// 文件页面在工作线程上读写的磁盘版本。
+pub(super) type DiskVersion = Arc<std::sync::Mutex<Option<winc_backend::fs::Metadata>>>;
+
 /// 窗口中打开的一个插件页面。
 #[derive(Debug, Clone)]
 pub(crate) struct PluginPage {
@@ -102,8 +135,10 @@ pub(crate) struct PluginPage {
     pub page: String,
     /// 文件页面所示的文件（编辑器中的文档路径），不是文件页面时为 `None`。
     pub file: Option<PathBuf>,
-    /// 文件页面已声明参与保存和放弃修改。
-    pub(super) editable: bool,
+    /// 文件页面的编辑状态。
+    pub(super) editing: Editing,
+    /// 首次读取文件时记录版本，成功写入后更新。
+    pub(super) disk: Option<DiskVersion>,
     /// 页面的状态。
     pub state: PageState,
     /// 内容向上滚动的距离（像素）。
@@ -190,6 +225,21 @@ fn new_field(text: &str, multiline: bool, kind: InputKind) -> TextField {
 }
 
 impl PluginPage {
+    /// 事件是否修改持久内容。
+    pub(super) fn edits(&self, event: &PageEvent) -> bool {
+        match event {
+            PageEvent::Input { id, .. } => self.editing.persists(id, true),
+            PageEvent::Click(id) | PageEvent::Submit { id, .. } => self.editing.persists(id, false),
+            PageEvent::Change { id, .. } => self.editing.control(id, self.widget(id)),
+            _ => false,
+        }
+    }
+
+    /// 页面内容是否只由本窗口保留。
+    pub(super) fn detached(&self) -> bool {
+        matches!(self.editing, Editing::Detached)
+    }
+
     /// 让输入框的状态与内容对应：新出现的标识按取值创建输入框，内容中已没有的标识去掉输入框。
     ///
     /// 已有的输入框保留用户的文字和撤销记录，内容中的取值只用作初始文字，插件要改写文字时用
@@ -334,6 +384,8 @@ pub(crate) enum PageEvent {
 #[derive(Debug, Default)]
 pub(crate) struct PluginPages {
     pages: Vec<PluginPage>,
+    /// 文件索引随页面增减，分块请求不遍历其他标签。
+    files: BTreeMap<String, BTreeMap<PathBuf, std::collections::BTreeSet<u64>>>,
     /// 是否有输入框或控件的改动尚未发出，见 [`PageField::changed`] 和
     /// [`PluginPages::queue_change`]。
     pub pending: bool,
@@ -458,6 +510,43 @@ impl PluginPages {
             .sum()
     }
 
+    /// 路径或标签次序发生变化时重建文件索引。
+    pub(super) fn index_files(&mut self) {
+        self.files.clear();
+        for page in &self.pages {
+            if let Some(file) = &page.file {
+                self.files
+                    .entry(page.plugin.clone())
+                    .or_default()
+                    .entry(file.clone())
+                    .or_default()
+                    .insert(page.doc.0);
+            }
+        }
+    }
+
+    /// 按发起请求的进程和文件位置查找页面。
+    pub(super) fn file_page(&self, plugin: &str, file: &Path) -> Option<&PluginPage> {
+        self.get(DocumentId(*self.files.get(plugin)?.get(file)?.first()?))
+    }
+
+    /// 停用模块时只保留脱离进程的页面。
+    pub(super) fn detached_pages(self) -> Option<Self> {
+        let pages: Vec<_> = self
+            .pages
+            .into_iter()
+            .filter(PluginPage::detached)
+            .collect();
+        (!pages.is_empty()).then(|| {
+            let mut kept = Self {
+                pages,
+                ..Self::default()
+            };
+            kept.index_files();
+            kept
+        })
+    }
+
     /// 依次返回打开着的全部页面。
     pub(crate) fn iter(&self) -> impl Iterator<Item = &PluginPage> {
         self.pages.iter()
@@ -468,14 +557,22 @@ impl PluginPages {
         self.pages.iter_mut()
     }
 
+    /// 标签和侧栏页面都按文档标识的分配顺序追加。
+    fn index(&self, doc: DocumentId) -> Option<usize> {
+        self.pages
+            .binary_search_by_key(&doc.0, |page| page.doc.0)
+            .ok()
+    }
+
     /// 返回标签 `doc` 中的页面。
     pub(crate) fn get(&self, doc: DocumentId) -> Option<&PluginPage> {
-        self.pages.iter().find(|page| page.doc == doc)
+        self.pages.get(self.index(doc)?)
     }
 
     /// 返回标签 `doc` 中的页面，可修改。
     pub(crate) fn get_mut(&mut self, doc: DocumentId) -> Option<&mut PluginPage> {
-        self.pages.iter_mut().find(|page| page.doc == doc)
+        let index = self.index(doc)?;
+        self.pages.get_mut(index)
     }
 
     /// 返回插件 `plugin` 的页面 `page` 显示文件 `file` 的标签，`file` 为 `None` 时返回不显示
@@ -505,18 +602,32 @@ impl PluginPages {
     ) -> impl Iterator<Item = &'a mut PluginPage> + 'a {
         self.pages
             .iter_mut()
-            .filter(move |page| page.plugin == plugin)
+            .filter(move |page| page.plugin == plugin && !page.detached())
     }
 
     /// 插件 `plugin` 是否还有打开着的页面。
     pub(crate) fn any_of(&self, plugin: &str) -> bool {
-        self.pages.iter().any(|page| page.plugin == plugin)
+        self.pages
+            .iter()
+            .any(|page| page.plugin == plugin && !page.detached())
     }
 
     /// 去掉标签 `doc` 中的页面并返回它。
     pub(crate) fn remove(&mut self, doc: DocumentId) -> Option<PluginPage> {
-        let index = self.pages.iter().position(|page| page.doc == doc)?;
-        Some(self.pages.remove(index))
+        let removed = self.pages.remove(self.index(doc)?);
+        if let Some(path) = &removed.file
+            && let Some(files) = self.files.get_mut(&removed.plugin)
+            && let Some(ids) = files.get_mut(path)
+        {
+            ids.remove(&doc.0);
+            if ids.is_empty() {
+                files.remove(path);
+            }
+            if files.is_empty() {
+                self.files.remove(&removed.plugin);
+            }
+        }
+        Some(removed)
     }
 
     /// 加入侧栏页面 `page`。
@@ -592,10 +703,14 @@ impl App {
     ) -> Option<(DocumentId, bool)> {
         let plugins = self.plugins.as_mut()?;
         let documents = &self.editor.documents;
+        let before = plugins.pages.pages.len();
         plugins
             .pages
             .pages
             .retain(|open| open.sidebar || documents.iter().any(|doc| doc.id == open.doc));
+        if before != plugins.pages.pages.len() {
+            plugins.pages.index_files();
+        }
         let existing = plugins.pages.find(plugin, page, file);
         self.close_settings();
         let (doc, opened) = match existing
@@ -609,13 +724,24 @@ impl App {
                 let index = self.editor.open_page(title);
                 let doc = self.editor.documents[index].id;
                 let plugins = self.plugins.as_mut()?;
+                if let Some(file) = file {
+                    plugins
+                        .pages
+                        .files
+                        .entry(plugin.to_owned())
+                        .or_default()
+                        .entry(file.to_owned())
+                        .or_default()
+                        .insert(doc.0);
+                }
                 plugins.pages.pages.push(PluginPage {
                     doc,
                     sidebar: false,
                     plugin: plugin.to_owned(),
                     page: page.to_owned(),
                     file: file.map(Path::to_path_buf),
-                    editable: false,
+                    editing: Editing::Inactive,
+                    disk: file.map(|_| DiskVersion::default()),
                     state: PageState::Starting,
                     scroll: 0.0,
                     focus: None,
@@ -649,7 +775,16 @@ impl App {
         let Some(page) = self.plugins.as_mut().and_then(|p| p.pages.remove(doc)) else {
             return;
         };
-        self.page_tab_event(&page.plugin, &page.page, Some(doc), PageEvent::Closed);
+        if !page.detached() {
+            self.page_tab_event(&page.plugin, &page.page, Some(doc), PageEvent::Closed);
+        } else if !self.plugins_enabled()
+            && self
+                .plugins
+                .as_ref()
+                .is_some_and(|p| p.pages.pages.is_empty())
+        {
+            self.plugins = None;
+        }
     }
 
     /// 标签 `doc` 中的文件页面所示的文件，不是文件页面时为 `None`。

@@ -142,10 +142,17 @@ impl App {
                 let target = Target::new(host)
                     .filter(|target| self.code_connected_host().as_ref() == Some(target));
                 let target = target.ok_or_else(|| Unreachable::Host(host.clone()))?;
-                if path.contains('\\')
-                    && remote::host(&target).is_some_and(remote::Host::is_windows)
-                {
-                    return Err(Unreachable::Host(host.clone()));
+                if remote::host(&target).is_some_and(remote::Host::is_windows) {
+                    if path.contains('\\') {
+                        return Err(Unreachable::Host(host.clone()));
+                    }
+                    let native = winc_backend::host_path::windows_text(path.as_bytes());
+                    if let Some(wire) = native
+                        .as_deref()
+                        .and_then(winc_backend::host_path::from_windows_text)
+                    {
+                        return Ok(winc_backend::virtual_path(&target, &wire));
+                    }
                 }
                 Ok(winc_backend::virtual_path(&target, path.as_bytes()))
             }

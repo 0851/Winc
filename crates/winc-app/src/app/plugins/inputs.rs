@@ -373,7 +373,9 @@ impl App {
         if self.bars.goto_input.is_some() {
             self.close_prompt();
         }
-        self.finish_name_input();
+        if !matches!(mode, PluginInputMode::Ask(_)) {
+            self.finish_name_input();
+        }
         if self.overlays.form_dialog.is_some() {
             self.close_form_dialog();
         }

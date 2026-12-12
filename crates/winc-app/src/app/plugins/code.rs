@@ -37,6 +37,7 @@ pub(crate) use asks::PluginPick;
 pub(crate) use process::CodeStarted;
 pub(in crate::app::plugins) use spec::PageIcon;
 pub(in crate::app) use spec::{Blocked, CodeLaunch, CodePage, CodePlugin, CodeTarget, resolve};
+pub(super) use targets::opened_params;
 pub(in crate::app) use targets::{CodeProcessAction, CodeSource};
 
 /// 没有页面也没有新动静的进程在这段时间之后被请求退出（5 分钟）。
@@ -274,7 +275,7 @@ impl Process {
 pub(crate) struct CodeProcesses {
     running: BTreeMap<String, Process>,
     /// 与窗口关闭流程共用的文件页面请求。
-    saving: Option<saving::Pending>,
+    saving: Vec<saving::Pending>,
     /// 只记录近期的意外退出，按发生顺序淘汰。
     crashes: VecDeque<(String, Instant)>,
     /// 等待项目设置生效后再打开的页面所属插件。
@@ -313,11 +314,19 @@ impl App {
         tab: Option<DocumentId>,
         event: PageEvent,
     ) {
-        let version = if matches!(event, PageEvent::Change { .. } | PageEvent::Input { .. }) {
-            tab.and_then(|id| self.page_edited(id))
-        } else {
-            None
-        };
+        let open = tab.and_then(|id| self.plugin_page(id));
+        let detached = open.is_some_and(|page| page.detached());
+        let version = open
+            .filter(|page| page.edits(&event))
+            .map(|page| page.doc)
+            .and_then(|doc| self.page_modified(doc))
+            .map(|doc| {
+                doc.revision += 1;
+                doc.revision
+            });
+        if detached {
+            return;
+        }
         let with_tab = |pairs: &[(&str, &str)]| {
             let mut fields: Vec<(&str, Json)> = (pairs.iter())
                 .map(|&(key, value)| (key, Json::String(value.to_owned())))

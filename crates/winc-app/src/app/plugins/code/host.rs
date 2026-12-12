@@ -14,11 +14,15 @@ use super::base64;
 use super::messages::{self, Reason, Request};
 use super::place::{FileRef, read_file_ref};
 use super::*;
+use crate::app::plugins::pages::DiskVersion;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// 读写文件或准备差异的时限。
 pub(super) const FILE_TIMEOUT: Duration = Duration::from_secs(60);
 /// 缺少批准的权限。
 const DENIED: i32 = -32010;
+/// 文件版本与页面读入时不符。
+const CONFLICT: i32 = -32011;
 /// 每路输出保留的字节数（4 MiB）。
 pub(super) const MAX_OUTPUT: usize = 4 << 20;
 /// `winc/run` 的标准输入的字节数上限（512 KiB）。远端的命令连同参数和环境变量要放进一帧。
@@ -276,20 +280,48 @@ pub(super) fn session(path: &Path) -> Result<Option<Session>, Failure> {
     })
 }
 
-fn file_bytes(
-    path: &Path,
-    data: Option<&[u8]>,
-    access: &fs::FileAccess<'_>,
-) -> Result<Vec<u8>, Failure> {
-    access
-        .transfer(path, data)
-        .map_err(|error| match error.kind() {
+/// 保存目标与首次读取共用版本，后续读取不能替换编辑所依据的版本。
+#[derive(Default)]
+struct PageFile {
+    disk: Option<DiskVersion>,
+    written: Option<Arc<AtomicBool>>,
+}
+
+impl PageFile {
+    fn bytes(
+        &self,
+        path: &Path,
+        data: Option<&[u8]>,
+        access: &fs::FileAccess<'_>,
+    ) -> Result<Vec<u8>, Failure> {
+        let result = if let Some(disk) = &self.disk {
+            let mut version = disk
+                .try_lock()
+                .map_err(|_| (BUSY, t!("plugin-log-code-busy", count = 1).to_owned()))?;
+            if data.is_none() && version.is_some() {
+                access.transfer(path, data)
+            } else {
+                access.transfer_checked(path, data, &mut version)
+            }
+        } else {
+            access.transfer(path, data)
+        };
+        if result.is_ok()
+            && let Some(done) = &self.written
+        {
+            done.store(true, Ordering::Release);
+        }
+        result.map_err(|error| match error.kind() {
+            std::io::ErrorKind::AlreadyExists if self.disk.is_some() => {
+                (CONFLICT, t!("plugin-page-conflict").to_owned())
+            }
             std::io::ErrorKind::FileTooLarge => {
                 (TOO_LARGE, t!("plugin-log-code-file-too-large").to_owned())
             }
             std::io::ErrorKind::PermissionDenied => denied(),
             _ => io_failure(path, &error),
         })
+    }
 }
 
 /// 按进程各保留一份读取快照和一份尚未写出的内容。
@@ -300,6 +332,7 @@ pub(super) struct Transfers {
 }
 
 struct Sequence {
+    page: Option<Arc<AtomicBool>>,
     path: PathBuf,
     root: Option<PathBuf>,
     session: Option<Session>,
@@ -315,6 +348,7 @@ impl Transfers {
         path: &Path,
         data: Option<&[u8]>,
         chunk: Chunk,
+        page: &PageFile,
         access: &fs::FileAccess<'_>,
     ) -> Result<Json, Failure> {
         let Chunk { offset, length } = chunk;
@@ -337,9 +371,10 @@ impl Transfers {
             let bytes = if data.is_some() {
                 Vec::new()
             } else {
-                file_bytes(path, None, access)?
+                page.bytes(path, None, access)?
             };
             *pending = Some(Sequence {
+                page: page.written.clone(),
                 path: path.to_owned(),
                 root: access.root.map(Path::to_owned),
                 session: access.session.cloned(),
@@ -352,6 +387,11 @@ impl Transfers {
             .as_mut()
             .filter(|s| {
                 s.path == path
+                    && match (&s.page, &page.written) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                        _ => false,
+                    }
                     && s.next == offset
                     && s.root.as_deref() == access.root
                     && s.session.as_ref().is_none_or(Session::current)
@@ -366,7 +406,7 @@ impl Transfers {
             let done = sequence.next == length;
             if done {
                 let complete = pending.take().ok_or_else(invalid)?;
-                file_bytes(path, Some(&complete.bytes), access)?;
+                page.bytes(path, Some(&complete.bytes), access)?;
             }
             return Ok(Json::object([("written", Json::Bool(done))]));
         }
@@ -386,11 +426,12 @@ impl Transfers {
 }
 
 fn transfer(
+    page: &PageFile,
     path: &Path,
     data: Option<&[u8]>,
     access: &fs::FileAccess<'_>,
 ) -> Result<Json, Failure> {
-    let bytes = file_bytes(path, data, access)?;
+    let bytes = page.bytes(path, data, access)?;
     if data.is_some() {
         return Ok(Json::object([("written", Json::Bool(true))]));
     }
@@ -598,6 +639,26 @@ impl App {
                 return self.code_answer(plugin, id, method, Err((UNREACHABLE, error.text())));
             }
         };
+        let mut page = PageFile::default();
+        if let Some(plugins) = &self.plugins {
+            if data.is_some()
+                && let Some((disk, done)) = plugins
+                    .code
+                    .saving
+                    .iter()
+                    .find_map(|pending| pending.destination(plugin, &path))
+            {
+                done.store(false, Ordering::Release);
+                page.disk = Some(disk);
+                page.written = Some(done);
+            } else if let Some(open) = plugins.pages.file_page(plugin, &path) {
+                if data.is_some() && !matches!(open.editing, super::super::pages::Editing::Inactive)
+                {
+                    return self.code_answer(plugin, id, method, Err(denied()));
+                }
+                page.disk = open.disk.clone();
+            }
+        }
         let connection = match session(&path) {
             Ok(session) => session,
             Err(error) => return self.code_answer(plugin, id, method, Err(error)),
@@ -634,10 +695,11 @@ impl App {
                         &path,
                         data.as_deref(),
                         chunk,
+                        &page,
                         &access,
                     );
                 }
-                transfer(&path, data.as_deref(), &access)
+                transfer(&page, &path, data.as_deref(), &access)
             },
         );
     }
@@ -803,7 +865,12 @@ impl App {
                     messages::response(reply.id, result)
                 });
             }
-            Err(error) => self.code_answer(plugin, reply.id, reply.method, Err(error)),
+            Err(error) => {
+                if error.0 == CONFLICT {
+                    self.notify(NoticeKind::Error, t!("plugin-page-conflict"));
+                }
+                self.code_answer(plugin, reply.id, reply.method, Err(error));
+            }
         }
     }
 }

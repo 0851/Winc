@@ -194,6 +194,9 @@ impl App {
             }
             // 没有打开目录时启动、尚未输入过内容的终端由该目录的终端替换，用过的保留。
             None => {
+                if self.keep_editing_pages(None) {
+                    return;
+                }
                 if self.terminals_untouched() {
                     self.close_all_terminal_tabs();
                 }

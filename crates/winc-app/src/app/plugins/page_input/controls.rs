@@ -31,12 +31,16 @@ impl App {
             return;
         };
         let id = Arc::<str>::from(id);
+        let persistent = page.editing.control(&id, Some(&widget));
         page.controls.patches.insert(id.clone(), widget);
         let plugin = page.plugin.clone();
         if property == "playing" {
             plugins.timers.sync_play(page);
         }
         plugins.pages.queue_change(doc, id, property, value);
+        if persistent {
+            self.page_modified(doc);
+        }
         self.code_interacted(&plugin);
         self.request_redraw();
     }

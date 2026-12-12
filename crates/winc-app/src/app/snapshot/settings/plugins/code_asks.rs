@@ -50,6 +50,20 @@ fn a_pick_replies_with_the_index_in_the_request() {
     let item = |label: &str| Json::object([("label", text(label))]);
     let items = Json::Array(vec![item("alpha"), item("beta"), item("gamma")]);
     let params = Json::object([("title", text("Choose")), ("items", items.clone())]);
+    let pick = message(Some("background"), "winc/showPick", params.clone());
+    app.code_message("acme.a", &pick);
+    assert!(!app.overlays.picker.open);
+    app.start_new_entry(false);
+    app.edit_field(|field| field.insert("unfinished"));
+    app.code_interacted("acme.a");
+    app.code_message("acme.a", &pick);
+    assert!(!app.overlays.picker.open);
+    assert_eq!(
+        app.panels.name_input.as_ref().unwrap().field.text(),
+        "unfinished"
+    );
+    app.close_name_input();
+    app.code_interacted("acme.a");
     app.code_message("acme.a", &message(Some("p1"), "winc/showPick", params));
     assert!(app.overlays.picker.open && app.overlays.picker.plugin().is_some());
     app.overlays.picker.input.set_text("gam");
@@ -79,6 +93,7 @@ fn stopping_the_process_removes_its_status_items_and_input() {
     }
     assert_eq!(app.code_fake_status("acme.a"), ["s1", "s2", "s3", "s4"]);
     let params = Json::object([("title", text("Name"))]);
+    app.code_interacted("acme.a");
     app.code_message("acme.a", &message(Some("i1"), "winc/showInput", params));
     assert!(app.overlays.plugin_input.is_some());
 

@@ -238,6 +238,9 @@ impl App {
         let Some(page) = (self.plugins.as_ref()).and_then(|p| p.pages.get(doc)) else {
             return;
         };
+        if page.detached() {
+            return;
+        }
         let (plugin, params) = (page.plugin.clone(), opened_params(page));
         self.code_send(&plugin, "winc/pageOpened", params);
     }
@@ -328,6 +331,9 @@ impl App {
     ///
     /// 插件的页面回到启动中的状态。无法启动时页面显示原因，没有页面时显示通知。
     pub(in crate::app) fn code_restart(&mut self, plugin: &str) {
+        if self.keep_editing_pages(Some(plugin)) {
+            return;
+        }
         if self
             .plugins
             .as_ref()

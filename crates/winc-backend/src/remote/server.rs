@@ -415,6 +415,12 @@ fn transfer(frame: &Frame, job: &Job, output: &Output) -> io::Result<Vec<u8>> {
         .transpose()?;
     let limit = input.u64()?.min(16 << 20) as usize;
     let data = (input.u8()? != 0).then(|| input.bytes()).transpose()?;
+    let tracked = input.has_more();
+    let mut version = if tracked && input.u8()? != 0 {
+        Some(wire::read_metadata(&mut input)?)
+    } else {
+        None
+    };
     input.finish()?;
     crate::ensure_local(&target)?;
     let cancelled = || job.cancelled.load(Ordering::Relaxed);
@@ -425,14 +431,20 @@ fn transfer(frame: &Frame, job: &Job, output: &Output) -> io::Result<Vec<u8>> {
         deadline: Instant::now() + Duration::from_secs(60),
         cancelled: &cancelled,
     };
-    let bytes = access.transfer(&target, data)?;
+    let bytes = if tracked {
+        access.transfer_checked(&target, data, &mut version)?
+    } else {
+        access.transfer(&target, data)?
+    };
     for chunk in bytes.chunks(READ_PART) {
         if cancelled() {
             return Err(io::ErrorKind::Interrupted.into());
         }
         write_frame(output, kind::CHUNK, frame.id, chunk)?;
     }
-    Ok(Vec::new())
+    Ok(version.map_or_else(Vec::new, |metadata| {
+        wire::write_metadata(Writer::default(), &metadata).finish()
+    }))
 }
 
 /// 强制结束所有运行中的命令，并等待它们的线程退出，最长 [`DRAIN`]。

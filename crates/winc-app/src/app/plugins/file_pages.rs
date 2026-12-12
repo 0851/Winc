@@ -148,7 +148,7 @@ impl App {
             return;
         };
         let doc = &self.editor.documents[to];
-        if old == new || doc.is_dirty() {
+        if old == new || doc.is_dirty() || self.page_request_pending(old) {
             return;
         }
         if doc.is_pinned()
@@ -163,14 +163,13 @@ impl App {
         self.remember_session();
     }
 
-    /// 文件或目录 `from` 移到了 `to`：其中的文件在页面标签中打开着时，标签改为显示新的路径，
-    /// 插件先收到旧文件的 `winc/pageClosed`，再收到新文件的 `winc/pageOpened`，标题恢复为新的
-    /// 文件名。没有文件页面标签时不做什么。
+    /// 路径变化前交付本地改动，可编辑页面只更新位置，保留原来的编辑会话。
     pub(in crate::app) fn page_files_moved(&mut self, from: &Path, to: &Path) {
         let any = (self.plugins.as_ref()).is_some_and(|p| p.pages.iter().any(|o| o.file.is_some()));
         if !any {
             return;
         }
+        self.prepare_page_save();
         // 页面所示的文件是文档路径的写法，`from` 和 `to` 换成同一写法后再做前缀比较。
         let (from, to) = (
             self.editor.document_path(from),
@@ -195,9 +194,18 @@ impl App {
             open.file = Some(file);
             moved.push((open.doc, open.plugin.clone(), open.page.clone()));
         }
+        if !moved.is_empty() {
+            plugins.pages.index_files();
+        }
         for (doc, plugin, page) in moved {
-            self.page_tab_event(&plugin, &page, Some(doc), PageEvent::Closed);
-            self.code_page_reopened(doc);
+            if let Some(open) = self.plugin_page(doc).filter(|p| !p.detached()) {
+                if self.editable_page(doc) {
+                    self.code_send(&plugin, "winc/pageMoved", code::opened_params(open));
+                } else {
+                    self.page_tab_event(&plugin, &page, Some(doc), PageEvent::Closed);
+                    self.code_page_reopened(doc);
+                }
+            }
             let file = self.plugin_page_file(doc).map(Path::to_path_buf);
             let title = self.code_page_title(&plugin, &page, file.as_deref());
             if let Some(doc) = self.editor.document_mut(doc) {
@@ -233,13 +241,21 @@ impl App {
     }
 
     /// 返回文件页面标签中所示文件位于 `deleted` 之中某一项之下的标签。
-    pub(in crate::app) fn page_tabs_under(&self, deleted: &[PathBuf]) -> Vec<DocumentId> {
+    pub(in crate::app) fn page_tabs_under(&mut self, deleted: &[PathBuf]) -> Vec<DocumentId> {
+        self.prepare_page_save();
         let Some(plugins) = self.plugins.as_ref() else {
             return Vec::new();
         };
         let under = |file: &Path| deleted.iter().any(|gone| file.starts_with(gone));
         (plugins.pages.iter())
             .filter(|open| open.file.as_deref().is_some_and(under))
+            .filter(|open| {
+                !self.page_request_pending(open.doc)
+                    && self
+                        .editor
+                        .document(open.doc)
+                        .is_some_and(|doc| !doc.is_dirty())
+            })
             .map(|open| open.doc)
             .collect()
     }

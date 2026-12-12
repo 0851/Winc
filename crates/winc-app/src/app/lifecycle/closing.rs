@@ -78,6 +78,14 @@ impl App {
         }
     }
 
+    /// 直接退出前检查终端、未备份文档和仍在编辑或保存的页面。
+    pub(crate) fn asks_before_quit(&self) -> bool {
+        self.config.confirm_close == Some(true)
+            || self.terminal_busy()
+            || self.plugins.is_some() && (self.page_saving(false) || self.page_composing())
+            || !self.unsaved_on_quit().is_empty()
+    }
+
     /// 处理退出请求：`⌘Q`、程序坞菜单中的「退出」、命令面板中的「退出」。
     ///
     /// 下次启动时恢复会话（设置中关掉了「恢复上次的会话」时除外）。
@@ -191,8 +199,12 @@ impl App {
     ///
     /// 应用层据此判断一次 ⌘Q 是还在进行还是被取消了。
     pub(crate) fn closing_pending(&self) -> bool {
-        self.page_saving(false)
-            || self.closing.prompt.is_some()
+        self.page_saving(false) || self.close_dialog_pending()
+    }
+
+    /// 询问、另存为与格式化会占用关闭流程中的对话框。
+    pub(in crate::app) fn close_dialog_pending(&self) -> bool {
+        self.closing.prompt.is_some()
             || self.closing.continuation.is_some()
             || self.format.then_close.is_some()
             || self.closing.confirming.is_some()
@@ -227,8 +239,16 @@ impl App {
     /// 退出、关闭目录窗口或切换目录时先备份未保存的内容，已备份的文档不再询问。只关闭标签且
     /// 开了 `editor.closeWithoutSaving` 时不询问，与在提示框中选择「不保存」相同。
     pub(in crate::app) fn request_close(&mut self, request: CloseRequest) {
-        // 正在为关闭而保存或格式化时，等待其完成，不重复处理。
-        if self.format.then_close.is_some() || self.defer_page_close(&request) {
+        self.close_checked(request, None);
+    }
+
+    /// 异步应答后重新检查所有文档和备份，只跳过已明确放弃的版本。
+    pub(in crate::app) fn close_checked(
+        &mut self,
+        mut request: CloseRequest,
+        discarded: Option<&std::collections::HashMap<DocumentId, u64>>,
+    ) {
+        if self.format.then_close.is_some() || self.defer_page_close(&mut request) {
             return;
         }
         // 后台在存的文档先存完：要不要问、备份哪些，都按存完以后的样子算。只关几个标签时只等
@@ -268,6 +288,7 @@ impl App {
             .filter(|d| {
                 d.is_dirty()
                     && !backed_up.contains(&d.id)
+                    && !discarded.is_some_and(|versions| versions.get(&d.id) == Some(&d.revision))
                     && (!discards || self.editable_page(d.id))
             })
             .filter(|d| match &request {
@@ -411,7 +432,7 @@ impl App {
     /// 弹出「另存为」面板。
     pub(in crate::app) fn save_documents(&mut self, ids: &[DocumentId]) {
         // 关闭流程正在依次保存时不再开始一轮，两轮会争用同一个另存为面板。
-        if self.closing_pending() {
+        if self.close_dialog_pending() {
             return;
         }
         self.prepare_page_save();
@@ -419,7 +440,8 @@ impl App {
             .filter(|doc| {
                 ids.contains(&doc.id)
                     && doc.is_dirty()
-                    && (doc.title.is_none() || self.editable_page(doc.id))
+                    && (doc.title.is_none()
+                        || self.editable_page(doc.id) && !self.page_request_pending(doc.id))
             })
             .partition(|doc| doc.path.is_some() || self.editable_page(doc.id));
         let dirty: Vec<DocumentId> = named
@@ -466,17 +488,13 @@ impl App {
         }
 
         match prompt.request {
-            Some(request) => self.finish_close(request),
+            Some(request) => self.request_close(request),
             None => self.request_redraw(),
         }
     }
 
     /// 在所有未保存的修改都已保存或放弃之后，执行 `request` 对应的关闭。
     pub(in crate::app) fn finish_close(&mut self, request: CloseRequest) {
-        if self.page_changed_before_close(&request) {
-            self.notify(NoticeKind::Error, t!("plugin-page-save-failed"));
-            return;
-        }
         match request {
             CloseRequest::Tabs(ids) => {
                 self.remove_tabs(&ids);

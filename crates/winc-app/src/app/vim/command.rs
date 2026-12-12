@@ -577,7 +577,7 @@ impl App {
 
     /// 保存文档 `id` 之后关闭其标签；保存没有完成（失败、冲突、取消选择路径）时不关闭。
     fn vim_save_then_close(&mut self, id: DocumentId) {
-        if self.closing_pending() {
+        if self.close_dialog_pending() || self.page_request_pending(id) {
             return;
         }
         self.wait_for_saves();

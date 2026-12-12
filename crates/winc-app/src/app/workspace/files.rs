@@ -1055,7 +1055,10 @@ impl App {
             return;
         }
         // 窗口内绘制的提示框，以及尚未答复的关闭询问，与系统的提示框同样处理。
-        if self.overlays.alert.is_some() || self.closing_pending() || self.closing.quit_requested {
+        if self.overlays.alert.is_some()
+            || self.close_dialog_pending()
+            || self.closing.quit_requested
+        {
             return;
         }
         for &id in ids {
@@ -1065,6 +1068,7 @@ impl App {
             // 处于临时编辑中（就地重命名）的内容在结束时撤回，不写入文件。
             let candidate = doc.is_dirty()
                 && doc.title.is_none()
+                && !self.discarding_document(id)
                 && doc.unwritable_reason().is_none()
                 && !doc.in_provisional();
             // 文件已从磁盘上删除：不自动写回，改为提示一次重新创建的方法；文件恢复后被再次删除时

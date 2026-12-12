@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::plugins::logs::stamped;
+use crate::app::plugins::pages::Editing;
 
 pub(super) const MAX_CRASHES: usize = 256;
 
@@ -14,7 +15,67 @@ impl App {
             .is_some_and(|p| p.phase == Phase::Running && p.generation == generation)
     }
 
-    /// 移除一次运行的全部状态，意外退出时仅保留插件标识与时刻。
+    /// 有未保存的文件页面时暂停主动停止操作。
+    pub(in crate::app) fn keep_editing_pages(&mut self, plugin: Option<&str>) -> bool {
+        let Some(plugins) = &self.plugins else {
+            return false;
+        };
+        let affected = |page: &super::super::pages::PluginPage| {
+            matches!(page.editing, Editing::Active(_)) && plugin.is_none_or(|id| id == page.plugin)
+        };
+        if !plugins.pages.iter().any(affected) {
+            return false;
+        }
+        self.prepare_page_save();
+        let keep = self.plugins.as_ref().is_some_and(|plugins| {
+            plugins
+                .pages
+                .iter()
+                .filter(|page| affected(page))
+                .any(|page| {
+                    self.editor
+                        .document(page.doc)
+                        .is_some_and(|doc| doc.is_dirty())
+                        || self.page_request_pending(page.doc)
+                })
+        });
+        if keep {
+            self.notify(NoticeKind::Error, t!("plugin-page-finish-editing"));
+        }
+        keep
+    }
+
+    /// 权限或进程失效后保留未保存的内容，后续进程不能接管这些标签。
+    pub(in crate::app::plugins) fn detach_pages(&mut self, plugin: Option<&str>) {
+        self.prepare_page_save();
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        let mut retained = false;
+        for page in plugins.pages.iter_mut().filter(|page| {
+            !page.detached() && page.file.is_some() && plugin.is_none_or(|id| id == page.plugin)
+        }) {
+            let Some(doc) = self.editor.document_mut(page.doc) else {
+                continue;
+            };
+            if doc.is_dirty() || plugins.code.saving.iter().any(|p| p.tab == page.doc) {
+                doc.history.mark_unsaved();
+                page.editing = Editing::Detached;
+                retained = true;
+            } else {
+                doc.revision = 0;
+                page.inputs.clear();
+                page.controls = Default::default();
+                page.editing = Editing::Inactive;
+                page.disk = Some(Default::default());
+            }
+        }
+        if retained {
+            self.notify(NoticeKind::Error, t!("plugin-page-detached"));
+        }
+    }
+
+    /// 移除一次运行的全部状态，意外退出时记录插件标识与时刻。
     pub(super) fn code_remove(&mut self, plugin: &str, crashed: bool) {
         let Some(plugins) = &mut self.plugins else {
             return;
@@ -23,12 +84,17 @@ impl App {
         let Some(mut process) = code.running.remove(plugin) else {
             return;
         };
-        if code.saving.as_ref().is_some_and(|p| p.plugin == plugin) {
-            code.saving = None;
+        for pending in code.saving.iter_mut().filter(|p| p.plugin == plugin) {
+            pending.until = Instant::now();
         }
         let generation = process.generation;
         let followed = std::mem::take(&mut process.followed);
         drop(process);
+        self.detach_pages(Some(plugin));
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        let code = &mut plugins.code;
         if crashed {
             if code.crashes.len() == MAX_CRASHES {
                 code.crashes.pop_front();
@@ -91,12 +157,6 @@ impl App {
                 removed.push(id.clone());
                 if plugins.pages.any_of(id) {
                     plugins.code.suspended.push(id.clone());
-                    if loading {
-                        for page in plugins.pages.of_plugin_mut(id) {
-                            self.preview.pages.forget(page.doc);
-                            page.state = PageState::Starting;
-                        }
-                    }
                 }
             } else if let Some(new) = new
                 && process.phase == Phase::Running
@@ -112,6 +172,12 @@ impl App {
         }
         for id in removed {
             self.code_remove(&id, false);
+            if loading && let Some(plugins) = self.plugins.as_mut() {
+                for page in plugins.pages.of_plugin_mut(&id) {
+                    self.preview.pages.forget(page.doc);
+                    page.state = PageState::Starting;
+                }
+            }
         }
         self.code_subscriptions();
     }

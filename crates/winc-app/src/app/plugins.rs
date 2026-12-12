@@ -512,8 +512,12 @@ impl App {
     pub(super) fn plugins_config_changed(&mut self) {
         self.stop_plugin_update_check();
         if self.plugins_enabled() {
-            if self.plugins.is_none() {
-                self.plugins = Some(Box::default());
+            if self
+                .plugins
+                .as_ref()
+                .is_none_or(|plugins| plugins.catalog.is_none())
+            {
+                self.plugins.get_or_insert_with(Box::default);
                 self.load_project_plugins();
             }
             self.refresh_plugins();
@@ -588,6 +592,7 @@ impl App {
             }
             self.overlays.parked_plugin_input = None;
             self.close_plugin_input();
+            self.detach_pages(None);
             self.stop_code_plugins();
             if let Some(mut plugins) = self.plugins.take() {
                 self.preview.pages = Default::default();
@@ -599,6 +604,12 @@ impl App {
                     self.replace_themes(base);
                 }
                 self.plugin_contributions_changed(plugins.active);
+                if let Some(pages) = plugins.pages.detached_pages() {
+                    self.plugins = Some(Box::new(Plugins {
+                        pages,
+                        ..Plugins::default()
+                    }));
+                }
             }
         }
         self.carry_development_approvals();
@@ -995,6 +1006,9 @@ impl App {
                 .then(|| hidden::project_switch_key(&project.root, &approval.id))
         });
         if !on {
+            if self.keep_editing_pages(Some(&approval.id)) {
+                return;
+            }
             if let Some(key) = &requested {
                 let key = key.clone();
                 self.update_state(move |state| state.approve_command_only(&key, "off"));

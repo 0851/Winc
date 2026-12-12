@@ -75,7 +75,14 @@ impl App {
         let plugin = page.plugin.clone();
         if let (Some(id), Some(plugins)) = (info.id, self.plugins.as_mut()) {
             let value = value.map_or(Json::Null, |at| Json::Number(f64::from(at)));
+            let persistent = plugins
+                .pages
+                .get(doc)
+                .is_some_and(|page| page.editing.persists(&id, false));
             plugins.pages.queue_change(doc, id, "selected", value);
+            if persistent {
+                self.page_modified(doc);
+            }
             self.code_interacted(&plugin);
         }
         self.request_redraw();

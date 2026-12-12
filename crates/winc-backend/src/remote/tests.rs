@@ -172,6 +172,18 @@ fn scoped_transfers_reject_escapes_and_oversized_replacements() {
         std::fs::write(&file, b"old").unwrap();
         access.transfer(&path, Some(b"done")).unwrap();
         assert_eq!(access.transfer(&path, None).unwrap(), b"done");
+        let mut version = None;
+        access.transfer_checked(&path, None, &mut version).unwrap();
+        std::fs::write(&file, b"new").unwrap();
+        let conflict = access.transfer_checked(&path, Some(b"lost"), &mut version);
+        assert_eq!(conflict.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        access.transfer_checked(&path, None, &mut version).unwrap();
+        for value in [b"next", b"done"] {
+            access
+                .transfer_checked(&path, Some(value), &mut version)
+                .unwrap();
+        }
         assert_eq!(
             std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
             0o750

@@ -284,7 +284,12 @@ impl App {
             Setting::TerminalModule => self.config.terminal_enabled = Some(on),
             Setting::RemoteModule => self.config.remote_enabled = Some(on),
             Setting::LspModule => self.config.lsp_enabled = Some(on),
-            Setting::PluginsModule => self.config.plugins_enabled = Some(on),
+            Setting::PluginsModule => {
+                if !on && self.keep_editing_pages(None) {
+                    return;
+                }
+                self.config.plugins_enabled = Some(on);
+            }
             Setting::PluginCheckUpdates => self.config.plugins_check_updates = Some(on),
             Setting::Plugin(index) | Setting::PluginHeader(index) => {
                 return self.set_plugin(index, on);

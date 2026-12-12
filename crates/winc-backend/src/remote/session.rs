@@ -99,19 +99,18 @@ impl Session {
     pub(crate) fn file(
         &self,
         path: &Path,
-        root: Option<&Path>,
-        limit: usize,
+        access: &crate::fs::FileAccess<'_>,
         data: Option<&[u8]>,
-        deadline: Instant,
-        cancelled: &dyn Fn() -> bool,
+        version: Option<&mut Option<Metadata>>,
     ) -> io::Result<Vec<u8>> {
+        let (limit, deadline, cancelled) = (access.limit, access.deadline, access.cancelled);
         let native = |path: &Path| {
             crate::locate(path)
                 .filter(|at| at.target == self.target)
                 .map(|at| at.path)
                 .ok_or(io::ErrorKind::PermissionDenied)
         };
-        let root = root.map(native).transpose()?.unwrap_or_default();
+        let root = access.root.map(native).transpose()?.unwrap_or_default();
         let mut payload = Writer::default()
             .bytes(&native(path)?)
             .bytes(&root)
@@ -120,13 +119,28 @@ impl Session {
         if let Some(data) = data {
             payload = payload.bytes(data);
         }
+        if let Some(previous) = version.as_deref() {
+            payload = payload.flag(previous.is_some());
+            if let Some(metadata) = previous {
+                payload = wire::write_metadata(payload, metadata);
+            }
+        }
         let (id, replies) = self.submit(kind::FILE, payload.finish(), deadline)?;
         let result = (|| {
             let mut bytes = Vec::new();
             loop {
                 let frame = receive(&replies, deadline, cancelled)?;
                 if frame.kind != kind::CHUNK {
-                    Reader::new(&finish(frame)?).finish()?;
+                    let result = finish(frame)?;
+                    let mut input = Reader::new(&result);
+                    let metadata = version
+                        .is_some()
+                        .then(|| wire::read_metadata(&mut input))
+                        .transpose()?;
+                    input.finish()?;
+                    if let Some(version) = version {
+                        *version = metadata;
+                    }
                     return Ok(bytes);
                 }
                 if frame.payload.len() > limit - bytes.len() || data.is_some() {

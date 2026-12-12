@@ -174,7 +174,11 @@ impl App {
         let overlays = &self.overlays;
         let failure = if process.asking.is_some() {
             Some(t!("plugin-log-code-ask-open"))
-        } else if overlays.picker.open
+        } else if self.panels.name_input.is_some()
+            || self.bars.goto_input.is_some()
+            || self.focus.is_field()
+            || overlays.alert.is_some()
+            || overlays.picker.open
             || overlays.plugin_input.is_some()
             || overlays.form_dialog.is_some()
         {
@@ -189,6 +193,10 @@ impl App {
         else {
             return;
         };
+        if !process.take_interaction(Instant::now()) {
+            let text = t!("plugin-log-code-no-interaction", method = method);
+            return self.code_answer(plugin, id, method, Err((ASK_BUSY, text)));
+        }
         process.tokens += 1;
         let token = process.tokens;
         let pick = matches!(ask, Ask::Pick(_));
@@ -211,7 +219,6 @@ impl App {
             placeholder => placeholder.to_owned(),
         };
         self.dismiss_lsp_completion();
-        self.finish_name_input();
         let doc = self.editor.active().map(|doc| doc.id);
         let picker = &mut self.overlays.picker;
         picker.compare_file = None;

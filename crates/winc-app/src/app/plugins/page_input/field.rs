@@ -271,7 +271,17 @@ impl App {
 
     /// 页面输入框的文字变了：超出上限时截去多余的字符，记下改动，留待合并发送。
     pub(in crate::app) fn page_field_edited(&mut self) {
-        let Some(input) = self.focused_page_field() else {
+        let Some(doc) = self.keyboard_page() else {
+            return;
+        };
+        let Some(page) = self.plugin_page_mut(doc) else {
+            return;
+        };
+        let persistent = page
+            .focus
+            .as_deref()
+            .is_some_and(|id| page.editing.persists(id, true));
+        let Some(input) = page.focused_input() else {
             return;
         };
         input.edited();
@@ -282,6 +292,9 @@ impl App {
         };
         clip_field(&mut input.field, limit);
         input.changed = true;
+        if persistent {
+            self.page_modified(doc);
+        }
         if let Some(plugins) = self.plugins.as_mut() {
             plugins.pages.pending = true;
         }

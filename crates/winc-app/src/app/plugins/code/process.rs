@@ -432,6 +432,30 @@ impl App {
         self.finish_updates(&mut changed);
     }
 
+    /// 节点替换会销毁输入框时，先提交其中正在组字的内容。
+    fn replaces_composition(&self, plugin: &str, message: &Inbound) -> bool {
+        if !self.page_composing() {
+            return false;
+        }
+        let Some(open) = self.keyboard_page().and_then(|doc| self.plugin_page(doc)) else {
+            return false;
+        };
+        let (Some(focus), PageState::Ready(old)) = (&open.focus, &open.state) else {
+            return false;
+        };
+        let target = |page: &str, tab: Option<u64>| {
+            open.plugin == plugin && open.page == page && tab.is_none_or(|id| id == open.doc.0)
+        };
+        match message {
+            Inbound::Render {
+                page, tab, tree, ..
+            } => target(page, *tab) && !tree.contains(focus),
+            Inbound::Update { page, tab, id, .. } => target(page, *tab) && old.under(id, focus),
+            Inbound::SetInput { page, tab, id, .. } => target(page, *tab) && id == focus,
+            _ => false,
+        }
+    }
+
     fn dispatch_inbound(&mut self, plugin: &str, inbound: Inbound, changed: &mut Vec<DocumentId>) {
         let now = Instant::now();
         if let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
@@ -446,6 +470,27 @@ impl App {
             );
             if !process.backlog.is_empty() || (reads && now < process.read_ready) {
                 process.backlog.push_back(inbound);
+                return;
+            }
+        }
+        if matches!(
+            inbound,
+            Inbound::Render { .. }
+                | Inbound::Update { .. }
+                | Inbound::SetInput { .. }
+                | Inbound::Dirty { .. }
+        ) {
+            if self.replaces_composition(plugin, &inbound) {
+                self.prepare_page_save();
+            } else {
+                self.flush_page_inputs();
+            }
+            if self
+                .plugins
+                .as_ref()
+                .and_then(|p| p.code.running.get(plugin))
+                .is_some_and(|process| process.phase == Phase::Failed)
+            {
                 return;
             }
         }
@@ -483,7 +528,8 @@ impl App {
                 tab,
                 dirty,
                 version,
-            } => self.page_dirty(plugin, &page, DocumentId(tab), dirty, version),
+                edits,
+            } => self.page_dirty(plugin, &page, DocumentId(tab), dirty, version, edits),
             Inbound::PageReply { id, success } => self.page_reply(plugin, id, success),
             Inbound::SetStatus(update) => self.code_set_status(plugin, update),
             Inbound::SetFileMarks(update) => self.code_set_file_marks(plugin, update),
@@ -700,8 +746,9 @@ impl App {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
-        let target =
-            |open: &PluginPage| open.page == page && tab.is_none_or(|tab| open.doc.0 == tab);
+        let target = |open: &PluginPage| {
+            !open.detached() && open.page == page && tab.is_none_or(|tab| open.doc.0 == tab)
+        };
         // 复用内容相同的树，确保所有目标标签共用同一份图片。
         let hash = tree.hash();
         let tree = plugins
@@ -769,7 +816,8 @@ impl App {
             return;
         };
         let target = |open: &PluginPage| {
-            open.page == page
+            !open.detached()
+                && open.page == page
                 && tab.is_none_or(|tab| open.doc.0 == tab)
                 && matches!(&open.state, PageState::Ready(tree) if tree.contains(id))
         };

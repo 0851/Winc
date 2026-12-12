@@ -292,6 +292,11 @@ impl<'a> Reader<'a> {
         self.take(len)
     }
 
+    /// 是否还有可选字段。
+    pub(super) fn has_more(&self) -> bool {
+        !self.0.is_empty()
+    }
+
     /// 确认载荷已读完：多出的字节说明双方对该类型的约定不一致。
     pub(crate) fn finish(self) -> io::Result<()> {
         if self.0.is_empty() {

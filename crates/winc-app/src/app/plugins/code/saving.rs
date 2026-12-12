@@ -1,17 +1,30 @@
-//! 文件页面的修改版本、保存和放弃修改。每个窗口按顺序等待页面应答。
+//! 文件页面的修改版本、保存和放弃修改。各标签独立等待应答。
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::messages::{Inbound, MAX_INTEGER, Reason, integer};
 use super::*;
+use crate::app::plugins::pages::{DiskVersion, Editing, MAX_CONTROLS};
 use crate::app::{CloseRequest, SavePrompt};
 
 /// 应答成功后继续执行的步骤。
 #[derive(Debug)]
 enum After {
     Done,
-    Close(CloseRequest),
     Save(SavePrompt),
-    Discard(SavePrompt),
+    Discard(Discard),
 }
+
+/// 只放弃选择时已确认的版本，整批共用一个截止时间。
+#[derive(Debug)]
+struct Discard {
+    prompt: SavePrompt,
+    approved: HashMap<DocumentId, u64>,
+    until: Instant,
+}
+
+/// 同一窗口同时等待的页面数上限。
+pub(super) const MAX_REQUESTS: usize = 8;
 
 /// 请求随进程释放。标签、路径和版本必须仍与发出请求时一致。
 #[derive(Debug)]
@@ -19,12 +32,30 @@ pub(super) struct Pending {
     /// 接收请求的插件标识。
     pub(super) plugin: String,
     id: u64,
-    tab: DocumentId,
+    pub(super) tab: DocumentId,
     file: PathBuf,
     to: Option<PathBuf>,
     version: u64,
-    until: Instant,
+    pub(super) until: Instant,
     after: After,
+    deferred: Option<CloseRequest>,
+    disk: DiskVersion,
+    written: Arc<AtomicBool>,
+}
+
+impl Pending {
+    /// 保存目标使用独立的磁盘版本，放弃操作不授权写入。
+    pub(super) fn destination(
+        &self,
+        plugin: &str,
+        path: &Path,
+    ) -> Option<(DiskVersion, Arc<AtomicBool>)> {
+        (self.plugin == plugin
+            && self.to.as_deref().unwrap_or(&self.file) == path
+            && Instant::now() < self.until
+            && !matches!(self.after, After::Discard(_)))
+        .then(|| (self.disk.clone(), self.written.clone()))
+    }
 }
 
 /// 只有指定标签的文件页面可以参与保存。
@@ -38,7 +69,25 @@ pub(super) fn set_dirty(params: &Json) -> Result<Inbound, Reason> {
         field,
     };
     let number = |field| integer(params.get(field), 0.0, MAX_INTEGER).ok_or_else(|| bad(field));
+    let edits = params.get("edits").map(|list| {
+        let items = list
+            .as_array()
+            .filter(|items| items.len() <= MAX_CONTROLS)?;
+        items
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .filter(|id| messages::valid_id(id))
+                    .map(str::to_owned)
+            })
+            .collect::<Option<_>>()
+            .map(Arc::new)
+    });
     Ok(Inbound::Dirty {
+        edits: match edits {
+            Some(ids) => Some(ids.ok_or_else(|| bad("edits"))?),
+            None => None,
+        },
         page: params
             .get("page")
             .and_then(Json::as_str)
@@ -59,21 +108,25 @@ pub(super) fn set_dirty(params: &Json) -> Result<Inbound, Reason> {
 impl App {
     /// 文件页面已启用保存。
     pub(in crate::app) fn editable_page(&self, id: DocumentId) -> bool {
-        self.plugin_page(id).is_some_and(|page| page.editable)
+        self.plugin_page(id)
+            .is_some_and(|page| !matches!(page.editing, Editing::Inactive))
     }
 
-    /// 每次发出合并后的本地改动时先标记未保存，避免等待应答期间关闭页面。
-    pub(super) fn page_edited(&mut self, id: DocumentId) -> Option<u64> {
-        if !self.editable_page(id) {
-            return None;
-        }
-        let doc = self.editor.document_mut(id)?;
-        doc.revision += 1;
+    /// 本地编辑立即阻止预览替换和无提示退出，发送合并后的事件时才分配版本。
+    pub(in crate::app::plugins) fn page_modified(
+        &mut self,
+        id: DocumentId,
+    ) -> Option<&mut winc_editor::Document> {
+        let doc = if self.editor.active().is_some_and(|doc| doc.id == id) {
+            self.editor.active_mut()?
+        } else {
+            self.editor.document_mut(id)?
+        };
         doc.history.mark_unsaved();
         if self.preview_tab == Some(id) {
-            self.preview_tab = None
+            self.preview_tab = None;
         }
-        Some(doc.revision)
+        Some(doc)
     }
 
     /// 只接受文件页面所属进程报告的当前版本或更新版本。
@@ -84,14 +137,18 @@ impl App {
         id: DocumentId,
         dirty: bool,
         version: Option<u64>,
+        edits: Option<Arc<std::collections::HashSet<String>>>,
     ) {
+        if self.discarding_document(id) {
+            return;
+        }
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
         let Some(open) = plugins
             .pages
             .get_mut(id)
-            .filter(|p| p.plugin == plugin && p.page == page && p.file.is_some())
+            .filter(|p| p.plugin == plugin && p.page == page && p.file.is_some() && !p.detached())
         else {
             return;
         };
@@ -101,14 +158,17 @@ impl App {
         if version.is_some_and(|v| v < doc.revision) {
             return;
         }
-        open.editable = true;
+        let pending = plugins.code.saving.iter().find(|p| p.tab == id);
+        if edits.is_some() || matches!(open.editing, Editing::Inactive) {
+            open.editing = Editing::Active(edits);
+        }
         if dirty {
             doc.revision = version.unwrap_or(doc.revision + 1);
             doc.history.mark_unsaved();
             if self.preview_tab == Some(id) {
                 self.preview_tab = None
             }
-        } else if !plugins.code.saving.as_ref().is_some_and(|p| p.tab == id) {
+        } else if pending.is_none() && (version.is_some() || doc.revision == 0) {
             if let Some(v) = version {
                 doc.revision = v
             }
@@ -117,47 +177,87 @@ impl App {
         self.request_redraw();
     }
 
+    /// 可编辑页面尚有未提交的组字。
+    pub(in crate::app) fn page_composing(&self) -> bool {
+        self.focus == Focus::PageField
+            && !self.ime.field_preedit.is_empty()
+            && self
+                .keyboard_page()
+                .is_some_and(|id| self.editable_page(id))
+    }
+
     /// 提交正在组字的页面输入并按顺序发送本帧改动。
     pub(in crate::app) fn prepare_page_save(&mut self) {
         if self.plugins.is_none() {
             return;
         }
-        if self.focus == Focus::PageField
-            && !self.ime.field_preedit.is_empty()
-            && self
-                .keyboard_page()
-                .is_some_and(|id| self.editable_page(id))
-        {
+        if self.page_composing() {
             let text = std::mem::take(&mut self.ime.field_preedit);
             self.edit_field(|field| field.insert(&text));
         }
         self.flush_page_inputs();
     }
 
-    /// 页面请求是否正在进行，指定退出时只检查退出请求。
-    pub(in crate::app) fn page_saving(&self, quitting: bool) -> bool {
-        let Some(p) = self.plugins.as_ref().and_then(|p| p.code.saving.as_ref()) else {
+    /// 同一批次内等待放弃的文档不参与自动保存。
+    pub(in crate::app) fn discarding_document(&self, id: DocumentId) -> bool {
+        let Some(plugins) = &self.plugins else {
             return false;
         };
-        !quitting
-            || match &p.after {
-                After::Close(request) => *request == CloseRequest::Quit,
-                After::Save(prompt) | After::Discard(prompt) => {
-                    prompt.request == Some(CloseRequest::Quit)
-                }
-                After::Done => false,
-            }
+        plugins.code.saving.iter().any(|pending| {
+            matches!(&pending.after, After::Discard(batch) if batch.approved.contains_key(&id))
+        })
     }
 
-    /// 手动保存还未完成时暂存关闭请求，成功后再判断是否需要询问。
-    pub(in crate::app) fn defer_page_close(&mut self, request: &CloseRequest) -> bool {
-        let Some(p) = self.plugins.as_mut().and_then(|p| p.code.saving.as_mut()) else {
+    /// 标签是否正在等待保存或放弃应答。
+    pub(in crate::app) fn page_request_pending(&self, id: DocumentId) -> bool {
+        self.plugins
+            .as_ref()
+            .is_some_and(|p| p.code.saving.iter().any(|req| req.tab == id))
+    }
+
+    /// 页面请求是否正在进行，指定退出时只检查退出请求。
+    pub(in crate::app) fn page_saving(&self, quitting: bool) -> bool {
+        self.plugins.as_ref().is_some_and(|plugins| {
+            plugins.code.saving.iter().any(|p| {
+                !quitting
+                    || p.deferred == Some(CloseRequest::Quit)
+                    || match &p.after {
+                        After::Save(prompt) => prompt.request == Some(CloseRequest::Quit),
+                        After::Discard(batch) => batch.prompt.request == Some(CloseRequest::Quit),
+                        After::Done => false,
+                    }
+            })
+        })
+    }
+
+    /// 同一标签只等待一次。关闭整个窗口或目录时，完成后重新核对全部文档。
+    pub(in crate::app) fn defer_page_close(&mut self, request: &mut CloseRequest) -> bool {
+        let Some(plugins) = self.plugins.as_mut() else {
             return false;
         };
-        if matches!(p.after, After::Done) {
-            p.after = After::Close(request.clone());
+        for pending in &mut plugins.code.saving {
+            match request {
+                CloseRequest::Tabs(ids) => {
+                    if !ids.contains(&pending.tab) || self.editor.panes.elsewhere(pending.tab) {
+                        continue;
+                    }
+                    ids.retain(|id| *id != pending.tab);
+                    pending
+                        .deferred
+                        .get_or_insert_with(|| CloseRequest::Tabs(vec![pending.tab]));
+                    if ids.is_empty() {
+                        return true;
+                    }
+                }
+                _ => {
+                    if pending.deferred != Some(CloseRequest::Quit) {
+                        pending.deferred = Some(request.clone());
+                    }
+                    return true;
+                }
+            }
         }
-        true
+        false
     }
 
     /// 保存文件页面，另存为时把目标位置一并发给插件。
@@ -168,81 +268,84 @@ impl App {
         then: Option<SavePrompt>,
     ) {
         self.prepare_page_save();
-        if !self.begin_page_request(tab, to, then.map_or(After::Done, After::Save)) {
+        if self
+            .begin_page_request(tab, to, then.map_or(After::Done, After::Save))
+            .is_some()
+        {
             self.notify(NoticeKind::Error, t!("plugin-page-save-failed"));
         }
     }
 
-    /// 依次要求仍在运行的插件放弃修改，已停止的进程没有可恢复的页面内容。
-    pub(in crate::app) fn discard_pages(&mut self, mut prompt: SavePrompt) {
-        if !self
-            .plugins
-            .as_ref()
-            .is_some_and(|p| p.pages.iter().any(|page| page.editable))
-        {
+    /// 放弃只需本地确认，进程可以在短暂的等待期内恢复自己的状态。
+    pub(in crate::app) fn discard_pages(&mut self, prompt: SavePrompt) {
+        if self.plugins.is_none() || !prompt.dirty.iter().any(|&id| self.editable_page(id)) {
             if let Some(request) = prompt.request {
-                self.finish_close(request)
+                self.finish_close(request);
             }
             return;
         }
-        while let Some(tab) = prompt.dirty.pop() {
-            let Some(page) = self.plugin_page(tab).filter(|p| p.editable) else {
-                continue;
-            };
-            if !self
-                .plugins
-                .as_ref()
-                .is_some_and(|p| p.code.running.contains_key(&page.plugin))
-                || !self.editor.document(tab).is_some_and(|d| d.is_dirty())
+        let approved = prompt
+            .dirty
+            .iter()
+            .filter_map(|&id| self.editor.document(id).map(|doc| (id, doc.revision)))
+            .collect();
+        self.continue_discard(Discard {
+            prompt,
+            approved,
+            until: Instant::now() + Duration::from_secs(2),
+        });
+    }
+
+    fn continue_discard(&mut self, mut batch: Discard) {
+        while Instant::now() < batch.until
+            && let Some(tab) = batch.prompt.dirty.pop()
+        {
+            if !self.editable_page(tab)
+                || self.editor.document(tab).is_none_or(|doc| {
+                    !doc.is_dirty() || batch.approved.get(&tab) != Some(&doc.revision)
+                })
             {
                 continue;
             }
-            if !self.begin_page_request(tab, None, After::Discard(prompt)) {
-                self.notify(NoticeKind::Error, t!("plugin-page-save-failed"));
-            }
-            return;
+            let Some(After::Discard(rest)) =
+                self.begin_page_request(tab, None, After::Discard(batch))
+            else {
+                return;
+            };
+            batch = rest;
         }
-        if let Some(request) = prompt.request {
-            self.finish_close(request)
+        if let Some(request) = batch.prompt.request {
+            self.close_checked(request, Some(&batch.approved));
         }
     }
 
-    /// 等待其他标签应答期间，已经处理过的页面也可能再次被修改。
-    pub(in crate::app) fn page_changed_before_close(&self, request: &CloseRequest) -> bool {
-        let Some(plugins) = &self.plugins else {
-            return false;
-        };
-        plugins.pages.iter().any(|page| {
-            page.editable
-                && plugins.code.running.contains_key(&page.plugin)
-                && match request {
-                    CloseRequest::Tabs(ids) => {
-                        ids.contains(&page.doc) && !self.editor.panes.elsewhere(page.doc)
-                    }
-                    _ => true,
-                }
-                && self
-                    .editor
-                    .document(page.doc)
-                    .is_some_and(|doc| doc.is_dirty())
-        })
-    }
-
-    fn begin_page_request(&mut self, tab: DocumentId, to: Option<PathBuf>, after: After) -> bool {
+    /// 无法发送时归还后续步骤。
+    fn begin_page_request(
+        &mut self,
+        tab: DocumentId,
+        to: Option<PathBuf>,
+        after: After,
+    ) -> Option<After> {
         let Some(plugins) = self.plugins.as_mut() else {
-            return false;
+            return Some(after);
         };
-        if plugins.code.saving.is_some() {
-            return false;
+        if plugins.code.saving.len() >= MAX_REQUESTS
+            || plugins.code.saving.iter().any(|p| p.tab == tab)
+        {
+            return Some(after);
         }
-        let Some(open) = plugins.pages.get(tab).filter(|p| p.editable) else {
-            return false;
+        let Some(open) = plugins
+            .pages
+            .get(tab)
+            .filter(|p| matches!(p.editing, Editing::Active(_)))
+        else {
+            return Some(after);
         };
-        let Some(file) = open.file.as_ref() else {
-            return false;
+        let Some((file, disk)) = open.file.as_ref().zip(open.disk.as_ref()) else {
+            return Some(after);
         };
         let Some(doc) = self.editor.document(tab) else {
-            return false;
+            return Some(after);
         };
         let Some(process) = plugins
             .code
@@ -250,11 +353,11 @@ impl App {
             .get_mut(&open.plugin)
             .filter(|p| p.phase == Phase::Running)
         else {
-            return false;
+            return Some(after);
         };
         let (path, remote) = place::file_fields(Some(to.as_ref().unwrap_or(file)));
         if path == Json::Null && remote == Json::Null {
-            return false;
+            return Some(after);
         }
         let version = doc.revision;
         let params = Json::object([
@@ -280,9 +383,26 @@ impl App {
         .compact();
         let now = Instant::now();
         if !process.send(body, now) {
-            return false;
+            return Some(after);
         }
-        plugins.code.saving = Some(Pending {
+        let until = match &after {
+            After::Discard(batch) => batch.until,
+            _ => now + host::FILE_TIMEOUT,
+        };
+        // 已经通过主机读取的文件必须等主机确认写入，独立读写的页面沿用进程应答。
+        let direct = disk.try_lock().is_ok_and(|version| version.is_none());
+        let disk = if to.as_ref().is_some_and(|path| path != file) {
+            DiskVersion::default()
+        } else {
+            disk.clone()
+        };
+        if self.preview_tab == Some(tab) {
+            self.preview_tab = None;
+        }
+        plugins.code.saving.push(Pending {
+            deferred: None,
+            disk,
+            written: Arc::new(AtomicBool::new(direct)),
             plugin: open.plugin.clone(),
             tab,
             id,
@@ -290,59 +410,85 @@ impl App {
             file: file.clone(),
             to,
             after,
-            until: now + host::FILE_TIMEOUT,
+            until,
         });
         self.request_redraw();
-        true
+        None
     }
 
-    /// 超时后中止本次操作，保留页面的修改状态。
+    /// 超时的保存保留修改，放弃操作按已确认的版本继续。
     pub(super) fn page_save_tick(&mut self, now: Instant) -> Option<Instant> {
-        let code = &mut self.plugins.as_mut()?.code;
-        let until = code.saving.as_ref()?.until;
-        if now < until {
-            return Some(until);
+        loop {
+            let pending = &mut self.plugins.as_mut()?.code.saving;
+            let (at, first) = pending.iter().enumerate().min_by_key(|(_, p)| p.until)?;
+            if now < first.until {
+                return Some(first.until);
+            }
+            let expired = pending.swap_remove(at);
+            self.complete_page_request(expired, false, true);
         }
-        code.saving = None;
-        self.notify(NoticeKind::Error, t!("plugin-page-save-failed"));
-        None
     }
 
     /// 过期的应答不能清除后来产生的改动或继续关闭。
     pub(super) fn page_reply(&mut self, plugin: &str, id: u64, success: bool) {
-        let pending = self
-            .plugins
-            .as_mut()
-            .and_then(|p| p.code.saving.take_if(|s| s.plugin == plugin && s.id == id));
-        let Some(pending) = pending else { return };
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        let pending = &mut plugins.code.saving;
+        let Some(at) = pending
+            .iter()
+            .position(|p| p.plugin == plugin && p.id == id)
+        else {
+            return;
+        };
+        let reply = pending.swap_remove(at);
+        let expired = Instant::now() >= reply.until;
+        self.complete_page_request(reply, success, expired);
+    }
+
+    fn complete_page_request(&mut self, pending: Pending, success: bool, expired: bool) {
         self.prepare_page_save();
         let tab = pending.tab;
-        if !success
-            || Instant::now() >= pending.until
-            || self.plugin_page_file(tab) != Some(pending.file.as_path())
-            || !self
+        let current = self.plugin_page_file(tab) == Some(pending.file.as_path())
+            && self
                 .editor
                 .document(tab)
-                .is_some_and(|d| d.revision == pending.version)
-        {
-            self.notify(NoticeKind::Error, t!("plugin-page-save-failed"));
-            return;
-        }
-        if let Some(doc) = self.editor.document_mut(tab) {
-            doc.history.mark_saved();
-            if let Some(path) = pending.to {
-                doc.title = Some(winc_editor::display_name(&path).into_owned());
-                if let Some(page) = self.plugin_page_mut(tab) {
-                    page.file = Some(path)
+                .is_some_and(|d| d.revision == pending.version);
+        let mut retry = pending.deferred;
+        if let After::Discard(batch) = pending.after {
+            self.continue_discard(batch);
+        } else if success && !expired && current && pending.written.load(Ordering::Acquire) {
+            if let Some(doc) = self.editor.document_mut(tab) {
+                doc.history.mark_saved();
+                if let Some(path) = pending.to {
+                    doc.title = Some(winc_editor::display_name(&path).into_owned());
+                    if let Some(plugins) = &mut self.plugins
+                        && let Some(page) = plugins.pages.get_mut(tab)
+                    {
+                        page.file = Some(path);
+                        page.disk = Some(pending.disk);
+                        plugins.pages.index_files();
+                    }
                 }
             }
+            self.request_redraw();
+            if let After::Save(prompt) = pending.after {
+                self.save_then_close(prompt);
+            }
+        } else {
+            self.notify(NoticeKind::Error, t!("plugin-page-save-failed"));
+            if expired
+                && retry.is_none()
+                && let After::Save(prompt) = pending.after
+            {
+                retry = prompt.request;
+            }
         }
-        self.request_redraw();
-        match pending.after {
-            After::Done => {}
-            After::Close(request) => self.request_close(request),
-            After::Save(prompt) => self.save_then_close(prompt),
-            After::Discard(prompt) => self.discard_pages(prompt),
+        if let Some(request) = retry
+            && !self.closing.quit_requested
+            && !self.window.hidden
+        {
+            self.request_close(request);
         }
     }
 }

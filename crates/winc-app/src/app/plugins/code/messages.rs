@@ -297,6 +297,7 @@ pub(super) enum Inbound {
         tab: u64,
         dirty: bool,
         version: Option<u64>,
+        edits: Option<Arc<std::collections::HashSet<String>>>,
     },
     /// 页面保存或放弃修改的应答。
     PageReply { id: u64, success: bool },
