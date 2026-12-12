@@ -1,6 +1,7 @@
 //! 告知进程本窗口的工作区：`winc/workspaceChanged` 与工作区所在主机的 `winc/connectionChanged`。
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use winc_backend::Target;
 use winc_backend::remote;
@@ -16,13 +17,15 @@ pub(super) struct Workspace(Option<Arc<std::sync::Mutex<Arc<Location>>>>);
 struct Location {
     root: Option<PathBuf>,
     target: Option<Target>,
+    revoked: AtomicBool,
 }
 
 /// 读取线程收到消息时的工作区与连接。
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct Receipt {
     location: Arc<Location>,
-    session: Option<remote::Session>,
+    /// 本机操作不持有远端连接。
+    pub(super) session: Option<remote::Session>,
 }
 
 impl Workspace {
@@ -30,12 +33,15 @@ impl Workspace {
         let location = Location {
             root: root.map(Path::to_owned),
             target: root.and_then(winc_backend::locate).map(|at| at.target),
+            revoked: AtomicBool::new(false),
         };
         let location = Arc::new(location);
         if let Some(current) = &self.0 {
-            *current
+            let mut current = current
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = location;
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            current.revoked.store(true, Ordering::Release);
+            *current = location;
         } else {
             self.0 = Some(Arc::new(std::sync::Mutex::new(location)));
         }
@@ -67,16 +73,31 @@ impl Receipt {
             })
     }
 
-    pub(super) fn session(&self, path: &Path) -> Result<Option<remote::Session>, (i32, String)> {
-        let Some(at) = winc_backend::locate(path) else {
-            return Ok(None);
+    /// 本机操作只依赖工作区，远端操作还须固定收到请求时的连接。
+    ///
+    /// # Errors
+    ///
+    /// 工作区已切换、目标不符或连接失效时拒绝访问。
+    pub(super) fn bind(&self, path: Option<&Path>) -> Result<Self, (i32, String)> {
+        let session = if let Some(at) = path.and_then(winc_backend::locate) {
+            if self.location.target.as_ref() != Some(&at.target) || self.session.is_none() {
+                return Err(host::lost());
+            }
+            self.session.clone()
+        } else {
+            None
         };
-        self.session
-            .as_ref()
-            .filter(|s| self.location.target.as_ref() == Some(&at.target) && s.current())
-            .cloned()
-            .map(Some)
-            .ok_or_else(host::lost)
+        let bound = Self {
+            location: self.location.clone(),
+            session,
+        };
+        bound.valid().then_some(bound).ok_or_else(host::lost)
+    }
+
+    /// 目录切换后即使重新打开原路径也不能恢复旧请求的权限。
+    pub(super) fn valid(&self) -> bool {
+        !self.location.revoked.load(Ordering::Acquire)
+            && self.session.as_ref().is_none_or(remote::Session::current)
     }
 }
 
@@ -158,8 +179,14 @@ impl App {
         let mut bodies = Vec::new();
         let moved = code.workspace.as_deref() != root;
         if moved {
-            code.workspace = root.map(Path::to_path_buf);
             code.source.change(root);
+            code.workspace = root.map(Path::to_path_buf);
+            for process in code.running.values_mut() {
+                for job in &process.jobs {
+                    job.cancel.cancel();
+                }
+                process.transfers = host::Transfers::default();
+            }
             bodies.push(messages::notification("winc/workspaceChanged", place(root)));
         }
         if !moved && code.connection.is_none() {

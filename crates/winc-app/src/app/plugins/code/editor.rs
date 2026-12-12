@@ -147,10 +147,15 @@ impl App {
         received: Instant,
         receipt: &workspace::Receipt,
     ) {
+        let editor_request = matches!(
+            &request,
+            Ok(Request::GetEditor { .. } | Request::ApplyEdit(_))
+        );
         let result = match request {
             Err(reason) => Err(Failure::Params(reason)),
             Ok(Request::GetEditor { text }) => match self.code_editor_state(text, &id) {
                 Ok((mut state, snapshot, bytes)) => {
+                    let receipt = receipt.clone();
                     self.code_read(plugin, bytes);
                     if let Some(process) = self
                         .plugins
@@ -171,7 +176,8 @@ impl App {
                                     fields.insert("text".into(), Json::String(text));
                                 }
                             }
-                            messages::response(id, state)
+                            let body = messages::response(id.clone(), state);
+                            host::session_response(&receipt, id, method, body)
                         });
                     }
                     return;
@@ -182,7 +188,7 @@ impl App {
                 .navigate_page(plugin, &page, tab, id, end, received)
                 .map(|()| Json::Null)
                 .ok_or(Failure::PageDenied),
-            Ok(Request::ApplyEdit(edit)) => self.code_apply_edit(plugin, &edit, received),
+            Ok(Request::ApplyEdit(edit)) => self.code_apply_edit(plugin, &edit, received, receipt),
             Ok(Request::Host(request)) => {
                 return self.code_host(plugin, id, method, request, received, receipt);
             }
@@ -213,9 +219,16 @@ impl App {
             let bytes = id.as_str().map_or(0, str::len)
                 + 1024
                 + result.as_ref().err().map_or(0, |e| e.1.len());
-            process.send_with(bytes, Instant::now(), move || match result {
-                Ok(result) => messages::response(id, result),
-                Err((code, text)) => messages::error_response(id, code, &text),
+            let receipt = editor_request.then(|| receipt.clone());
+            process.send_with(bytes, Instant::now(), move || {
+                let body = match result {
+                    Ok(result) => messages::response(id.clone(), result),
+                    Err((code, text)) => messages::error_response(id.clone(), code, &text),
+                };
+                match receipt {
+                    Some(receipt) => host::session_response(&receipt, id, method, body),
+                    None => body,
+                }
             });
         }
     }
@@ -315,6 +328,7 @@ impl App {
         plugin: &str,
         request: &EditRequest,
         received: Instant,
+        receipt: &workspace::Receipt,
     ) -> Result<Json, Failure> {
         let id = DocumentId(request.document);
         let doc = (self.editor.document(id))
@@ -355,6 +369,9 @@ impl App {
         let Some(changes) = changes(content, &edits) else {
             return Ok(Json::object([("applied", Json::Bool(true))]));
         };
+        if !receipt.valid() {
+            return Err(Failure::Changed);
+        }
         process.edit_grant = None;
         let Some(doc) = self.editor.document_mut(id) else {
             return Err(Failure::Changed);

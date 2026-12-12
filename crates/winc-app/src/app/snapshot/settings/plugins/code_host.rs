@@ -38,6 +38,8 @@ fn app_with_plugin(dir: &Path) -> App {
 /// 中 `paths` 与 `remote` 两个列表逐项对应，只认 `paths` 的插件不会把远端的文件当作本机文件。
 #[test]
 fn a_remote_file_has_no_local_path_and_names_its_host() {
+    #[cfg(unix)]
+    let _connections = crate::app::snapshot::remote::remote_test();
     let dir = sample_folder("settings-plugin-code-remote-place");
     let mut app = app_with_plugin(&dir);
     app.code_fake_grants("acme.a", &[winc_config::plugin::Permission::AllFiles]);
@@ -45,6 +47,14 @@ fn a_remote_file_has_no_local_path_and_names_its_host() {
     let remote = winc_backend::virtual_path(&target, b"/srv/app/main.rs");
     app.open_path(&dir.join("short.rs"));
     app.editor.active_mut().unwrap().path = Some(remote.clone());
+    let (input, writer) = std::io::pipe().unwrap();
+    let (reader, output) = std::io::pipe().unwrap();
+    std::thread::spawn(move || {
+        let _ = winc_backend::remote::serve(input, output);
+    });
+    let connection = winc_backend::remote::Connection::over(reader, writer).unwrap();
+    winc_backend::remote::register(target.clone(), connection);
+    app.editor.workspace.as_mut().unwrap().root = winc_backend::virtual_path(&target, b"/srv/app");
     let params = Json::object([("text", Json::Bool(false))]);
     app.code_message("acme.a", &request(text("e"), "winc/getEditor", params));
     let sent = app.code_fake_sent("acme.a");
@@ -63,6 +73,56 @@ fn a_remote_file_has_no_local_path_and_names_its_host() {
         context.get("remote"),
         Some(&Json::Array(vec![place, Json::Null]))
     );
+    winc_backend::remote::disconnect(&target);
+    app.code_fake_read_ready("acme.a", Instant::now());
+    app.code_message(
+        "acme.a",
+        &request(text("lost"), "winc/getEditor", Json::Null),
+    );
+    let sent = app.code_fake_sent("acme.a");
+    let reply = Json::parse(sent.last().unwrap()).unwrap();
+    assert_eq!(
+        reply.get("error").unwrap().get("code"),
+        Some(&Json::Number(-32006.0))
+    );
+    delete_for_test(&dir).unwrap();
+}
+
+/// 同名主机重新连接后，旧保存请求的成功应答不能清除页面的修改。
+#[cfg(unix)]
+#[test]
+fn reconnect_invalidates_page_save_acknowledgement() {
+    use crate::app::snapshot::remote::{loopback, remote_test};
+    let _connections = remote_test();
+    let dir = sample_folder("settings-plugin-remote-save");
+    let mut app = app_with_plugin(&dir);
+    let target = loopback("plugin-page-save");
+    let root = winc_backend::virtual_path(&target, b"/project");
+    let file = root.join("table.csv");
+    app.editor.workspace.as_mut().unwrap().root = root;
+    app.code_fake_file_page("acme.a", "grid", &["*.csv"]);
+    let (tab, _) = app
+        .open_page_tab("acme.a", "grid", Some(&file), "grid")
+        .unwrap();
+    app.code_message(
+        "acme.a",
+        &format!(
+            r#"{{"method":"winc/setDirty","params":{{"page":"grid","tab":{},"dirty":true}}}}"#,
+            tab.0
+        ),
+    );
+    app.save_page(tab, None, None);
+    let save = Json::parse(&app.code_fake_sent("acme.a").pop().unwrap()).unwrap();
+    assert_eq!(save.get("method"), Some(&text("winc/save")));
+    loopback("plugin-page-save");
+    let reply = Json::object([
+        ("id", save.get("id").unwrap().clone()),
+        ("result", Json::Bool(true)),
+    ]);
+    app.code_message("acme.a", &reply.compact());
+    assert!(!app.page_request_pending(tab));
+    assert!(app.editor.document(tab).unwrap().is_dirty());
+    winc_backend::remote::disconnect(&target);
     delete_for_test(&dir).unwrap();
 }
 

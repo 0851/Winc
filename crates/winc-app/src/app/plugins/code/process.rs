@@ -650,19 +650,15 @@ impl App {
                     .get(plugin)
                     .map_or(&[][..], |c| &c.grants);
                 if let Some(doc) = self.editor.document(document) {
-                    if let Some(path) = doc.path.as_deref()
-                        && winc_backend::is_remote(path)
-                        && !grants.contains(&Permission::AllFiles)
-                        && parsed.receipt.session(path).is_err()
-                    {
+                    let Ok(bound) = parsed.receipt.bind(doc.path.as_deref()) else {
                         return self.code_answer(plugin, id.clone(), method, Err(host::lost()));
-                    }
+                    };
                     match scope::Check::permitted(
                         &mut parsed.check,
                         grants,
                         self.editor.root(),
                         doc,
-                        Some(&parsed.receipt),
+                        &bound,
                     ) {
                         None => {
                             process.read_ready = process.read_ready.max(now + documents::RETRY);
@@ -677,7 +673,7 @@ impl App {
                                 Err(host::denied()),
                             );
                         }
-                        Some(true) => {}
+                        Some(true) => parsed.receipt = bound,
                     }
                 }
             }
@@ -934,7 +930,7 @@ impl App {
                 return;
             }
         };
-        let Ok(session) = receipt.session(&path) else {
+        let Ok(bound) = receipt.bind(Some(&path)) else {
             return self.code_log(plugin, t!("plugin-log-code-session-lost"));
         };
         if !self.code_allowed(plugin, "winc/openFile", received) {
@@ -943,7 +939,7 @@ impl App {
         match self.code_file_root(plugin) {
             Err((_, reason)) => return self.code_log(plugin, &reason),
             Ok(Some(root)) => {
-                return self.code_open_scoped(plugin, root, path, (line, column), text, session);
+                return self.code_open_scoped(plugin, root, path, (line, column), text, bound);
             }
             Ok(None) => {}
         }

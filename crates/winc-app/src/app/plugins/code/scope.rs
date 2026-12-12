@@ -3,9 +3,9 @@
 use std::path::{Component, Path};
 use std::sync::OnceLock;
 
-use winc_backend::remote::Session;
 use winc_editor::Document;
 
+use super::workspace::Receipt;
 use super::*;
 
 /// 不限制目录时返回空根目录，未获授权时返回错误。
@@ -58,7 +58,7 @@ pub(super) struct Check {
     stamp: (Option<fs::Stamp>, u64),
     path: PathBuf,
     folder: PathBuf,
-    session: Option<Session>,
+    receipt: Receipt,
     result: Arc<OnceLock<Option<Arc<Identity>>>>,
 }
 
@@ -73,7 +73,7 @@ impl Check {
         grants: &[Permission],
         folder: Option<&Path>,
         doc: &Document,
-        receipt: Option<&workspace::Receipt>,
+        receipt: &Receipt,
     ) -> Option<bool> {
         if slot
             .as_ref()
@@ -93,10 +93,7 @@ impl Check {
             if check.stamp != doc.disk_stamp()
                 || check.path != path
                 || check.folder != dir
-                || check
-                    .session
-                    .as_ref()
-                    .is_some_and(|session| !session.current())
+                || !check.receipt.valid()
             {
                 return Some(false);
             }
@@ -108,9 +105,7 @@ impl Check {
                     .is_some_and(|file| file.matches(doc)),
             );
         }
-        let Ok(session) = receipt.map_or_else(|| host::session(path), |r| r.session(path)) else {
-            return Some(false);
-        };
+        let receipt = receipt.clone();
         let result = Arc::new(OnceLock::new());
         let done = Arc::downgrade(&result);
         *slot = Some(Box::new(Self {
@@ -118,7 +113,7 @@ impl Check {
             stamp: doc.disk_stamp(),
             path: path.to_owned(),
             folder: dir.to_owned(),
-            session: session.clone(),
+            receipt: receipt.clone(),
             result,
         }));
         let (path, folder) = (path.to_owned(), dir.to_owned());
@@ -127,9 +122,9 @@ impl Check {
             let access = fs::FileAccess {
                 root: Some(&folder),
                 limit: usize::MAX,
-                session: session.as_ref(),
+                session: receipt.session.as_ref(),
                 deadline,
-                cancelled: &|| done.strong_count() == 0,
+                cancelled: &|| done.strong_count() == 0 || !receipt.valid(),
             };
             let allowed = access
                 .inspect(&path)
@@ -166,7 +161,7 @@ impl App {
         path: PathBuf,
         position: (Option<usize>, Option<usize>),
         text: bool,
-        session: Option<Session>,
+        receipt: Receipt,
     ) {
         let Some(process) = self
             .plugins
@@ -182,7 +177,7 @@ impl App {
         let done = Arc::downgrade(&process.owner);
         process.opening.push_back(Opening {
             root: root.clone(),
-            session: session.clone(),
+            receipt: receipt.clone(),
             position,
             text,
             result,
@@ -194,9 +189,9 @@ impl App {
             let access = fs::FileAccess {
                 root: Some(&root),
                 limit: winc_editor::shell::PLUGIN_TEXT_LIMIT,
-                session: session.as_ref(),
+                session: receipt.session.as_ref(),
                 deadline,
-                cancelled: &|| done.strong_count() == 0,
+                cancelled: &|| done.strong_count() == 0 || !receipt.valid(),
             };
             let result = (|| {
                 let file = access.resolve_file(&path)?;
@@ -242,9 +237,7 @@ impl App {
                 }
                 Err(_) => continue,
             };
-            if self.editor.root() != Some(&open.root)
-                || open.session.as_ref().is_some_and(|s| !s.current())
-            {
+            if self.editor.root() != Some(&open.root) || !open.receipt.valid() {
                 continue;
             }
             let (path, opened) = match result {
@@ -283,7 +276,7 @@ const MAX_OPEN: usize = 2;
 /// 进程结束时连同未完成的读取一并释放。
 pub(super) struct Opening {
     root: PathBuf,
-    session: Option<Session>,
+    receipt: Receipt,
     position: (Option<usize>, Option<usize>),
     text: bool,
     result: std::sync::mpsc::Receiver<std::io::Result<(PathBuf, winc_editor::Opened)>>,

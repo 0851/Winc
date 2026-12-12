@@ -13,9 +13,13 @@ use winc_editor::shell::{Cancel, HeadOutput, PLUGIN_TEXT_LIMIT, Shell};
 use super::base64;
 use super::messages::{self, Reason, Request};
 use super::place::{FileRef, read_file_ref};
+use super::workspace::Receipt;
 use super::*;
 use crate::app::plugins::pages::DiskVersion;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+mod writes;
+pub(super) use writes::changed;
 
 /// 读写文件或准备差异的时限。
 pub(super) const FILE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -80,7 +84,7 @@ pub(super) struct Reply {
     token: u64,
     /// 发起请求时进程的启动序号，进程重新启动后的结果被丢弃。
     generation: u64,
-    session: Option<Session>,
+    receipt: Receipt,
     /// 请求的标识。
     id: Json,
     /// 方法名。
@@ -118,14 +122,14 @@ fn reservation(method: &str, chunk: Option<Chunk>, id: &Json) -> usize {
     payload + id.as_str().map_or(0, str::len) + 1024
 }
 
-/// 编码完成后再次确认应答所属的连接。
-fn session_response(session: Option<&Session>, id: Json, method: &str, body: String) -> String {
-    if session.is_none_or(Session::current) {
+/// 编码完成后再次确认应答所属的工作区和连接。
+pub(super) fn session_response(receipt: &Receipt, id: Json, method: &str, body: String) -> String {
+    if receipt.valid() {
         return body;
     }
-    let reason = if method == "winc/run" {
+    let reason = if receipt.session.is_some() && method == "winc/run" {
         t!("plugin-log-code-run-unknown")
-    } else if method == "winc/writeFile" {
+    } else if receipt.session.is_some() && method == "winc/writeFile" {
         t!("plugin-log-code-write-unknown")
     } else {
         t!("plugin-log-code-session-lost")
@@ -156,8 +160,8 @@ pub(super) struct Job {
     /// 是否为 `winc/run`。
     run: bool,
     reserved: usize,
-    /// 进程停止时用来结束程序。
-    cancel: Cancel,
+    /// 进程停止或工作区切换时取消任务。
+    pub(super) cancel: Cancel,
 }
 
 impl Drop for Job {
@@ -333,24 +337,12 @@ pub(super) fn lost() -> Failure {
     (UNREACHABLE, t!("plugin-log-code-session-lost").to_owned())
 }
 
-/// 固定远端请求使用的连接，本机请求不占用连接。
-pub(super) fn session(path: &Path) -> Result<Option<Session>, Failure> {
-    let Some(at) = winc_backend::locate(path) else {
-        return Ok(None);
-    };
-    Session::capture(&at.target).map(Some).ok_or_else(|| {
-        (
-            UNREACHABLE,
-            place::Unreachable::Host(at.target.as_str().to_owned()).text(),
-        )
-    })
-}
-
 /// 保存目标与首次读取共用版本，后续读取不能替换编辑所依据的版本。
 #[derive(Default)]
 struct PageFile {
     disk: Option<DiskVersion>,
     save: Option<SaveWrite>,
+    ordinary: Option<Instant>,
     protected: Vec<PathBuf>,
 }
 
@@ -400,18 +392,22 @@ impl PageFile {
         let code = &plugins.code;
         let mut page = Self::default();
         let owner = if let Some(token) = token {
-            let (tab, (disk, written, until)) = code
+            let (pending, (disk, written, until)) = code
                 .saving
                 .iter()
                 .find_map(|p| {
                     p.writer(plugin, token, path, received)
-                        .map(|write| (p.tab, write))
+                        .map(|write| (p, write))
                 })
                 .ok_or_else(denied)?;
+            if !pending.receipt.valid() {
+                return Err(lost());
+            }
             page.disk = Some(disk);
             page.save = Some(SaveWrite { written, until });
-            Some(tab)
+            Some(pending.tab)
         } else {
+            page.ordinary = Some(received);
             None
         };
         if plugins.pages.iter().next().is_none() && code.saving.is_empty() {
@@ -469,6 +465,28 @@ impl PageFile {
         data: Option<&[u8]>,
         access: &fs::FileAccess<'_>,
     ) -> Result<Vec<u8>, Failure> {
+        let ordinary = self.begin_write(path, access)?;
+        self.complete(path, data, access, ordinary)
+    }
+
+    fn begin_write(
+        &self,
+        path: &Path,
+        access: &fs::FileAccess<'_>,
+    ) -> Result<Option<writes::Ordinary>, Failure> {
+        self.ordinary
+            .map(|received| writes::Ordinary::begin(received, path, access))
+            .transpose()
+            .map_err(|error| self.failure(path, &error, false))
+    }
+
+    fn complete(
+        &self,
+        path: &Path,
+        data: Option<&[u8]>,
+        access: &fs::FileAccess<'_>,
+        ordinary: Option<writes::Ordinary>,
+    ) -> Result<Vec<u8>, Failure> {
         let access = fs::FileAccess {
             deadline: self
                 .save
@@ -495,31 +513,135 @@ impl PageFile {
                 access.transfer_checked(path, data, &mut version)
             }
         } else if let Some(bytes) = data {
-            access.write_excluding(path, bytes, None, &self.protected)
+            ordinary
+                .ok_or_else(denied)?
+                .write(path, bytes, &self.protected, &access)
         } else {
             access.transfer(path, None)
         };
         if result.is_ok()
             && let Some(done) = self.save.as_ref().and_then(|save| save.written.upgrade())
         {
+            changed(path);
             done.store(true, Ordering::Release);
         }
-        result.map_err(|error| match error.kind() {
-            std::io::ErrorKind::AlreadyExists if self.disk.is_some() => {
+        result
+            .map_err(|error| self.failure(path, &error, access.session.is_some() && data.is_some()))
+    }
+
+    fn failure(&self, path: &Path, error: &std::io::Error, remote_write: bool) -> Failure {
+        match error.kind() {
+            std::io::ErrorKind::AlreadyExists if self.disk.is_some() || self.ordinary.is_some() => {
                 (CONFLICT, t!("plugin-page-conflict").to_owned())
             }
             std::io::ErrorKind::FileTooLarge => {
                 (TOO_LARGE, t!("plugin-log-code-file-too-large").to_owned())
             }
             std::io::ErrorKind::PermissionDenied => denied(),
-            std::io::ErrorKind::TimedOut | std::io::ErrorKind::BrokenPipe
-                if access.session.is_some() && data.is_some() =>
-            {
+            std::io::ErrorKind::TimedOut | std::io::ErrorKind::BrokenPipe if remote_write => {
                 (FAILED, t!("plugin-log-code-write-unknown").to_owned())
             }
-            _ => io_failure(path, &error),
-        })
+            _ => io_failure(path, error),
+        }
     }
+}
+
+/// 关闭目录后重新打开原路径也不能交付旧目录的读取结果。
+#[test]
+fn reopened_folder_rejects_a_queued_file_reply() {
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.plugins = Some(Box::default());
+    let root = std::env::temp_dir();
+    app.editor.workspace = Some(winc_editor::Workspace::open_later(&root).unwrap());
+    app.code_fake_start("acme.a", "test");
+    let receipt = app.plugins.as_ref().unwrap().code.source.capture();
+    let cancel = Cancel::default();
+    let process = app
+        .plugins
+        .as_mut()
+        .unwrap()
+        .code
+        .running
+        .get_mut("acme.a")
+        .unwrap();
+    process.jobs.push(Job {
+        token: 1,
+        run: false,
+        reserved: 0,
+        cancel: cancel.clone(),
+    });
+    app.close_folder_now();
+    assert!(cancel.is_cancelled());
+    app.editor.workspace = Some(winc_editor::Workspace::open_later(&root).unwrap());
+    app.code_watch_host();
+    let id = Json::Number(1.0);
+    let body = messages::response(id.clone(), Json::String("旧内容".into()));
+    let (code, reason) = lost();
+    assert_eq!(
+        session_response(&receipt, id.clone(), "winc/readFile", body),
+        messages::error_response(id, code, &reason)
+    );
+}
+
+/// 延迟执行的普通写入和已经开始的分块写入都不能覆盖后来的页面保存。
+#[test]
+fn ordinary_writes_cannot_overwrite_a_completed_save() {
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.plugins = Some(Box::default());
+    let plugin = "acme.a";
+    app.code_fake_start(plugin, "test");
+    app.code_fake_file_page(plugin, "grid", &["*.csv"]);
+    let path = std::env::temp_dir().join(format!("winc-save-owner-{}.csv", std::process::id()));
+    fs::create_new(&path, b"old").unwrap();
+    let access = fs::FileAccess {
+        root: None,
+        limit: 1024,
+        session: None,
+        deadline: Instant::now() + FILE_TIMEOUT,
+        cancelled: &|| false,
+    };
+    let (tab, _) = app
+        .open_page_tab(plugin, "grid", Some(&path), "grid")
+        .unwrap();
+    PageFile::read(&app, plugin, &path, Some(tab))
+        .unwrap()
+        .bytes(&path, None, &access)
+        .unwrap();
+    let ordinary = PageFile::write(&app, plugin, &path, None, Instant::now()).unwrap();
+    let transfers = Transfers::default();
+    let part = |page: &PageFile, offset| {
+        transfers.part(
+            &path,
+            Some(b"x"),
+            Chunk { offset, length: 2 },
+            page,
+            &access,
+        )
+    };
+    part(&ordinary, 0).unwrap();
+    app.page_dirty(plugin, "grid", tab, true, (None, None), None);
+    app.save_page(tab, None, None);
+    let save = Json::parse(&app.code_fake_sent(plugin).pop().unwrap()).unwrap();
+    let token = save
+        .get("params")
+        .unwrap()
+        .get("saveToken")
+        .unwrap()
+        .as_str();
+    let owner = PageFile::write(&app, plugin, &path, token, Instant::now()).unwrap();
+    owner.bytes(&path, Some(b"saved"), &access).unwrap();
+    app.page_reply(
+        plugin,
+        save.get("id").unwrap().as_number().unwrap() as u64,
+        true,
+        Instant::now(),
+    );
+    assert!(!app.editor.document(tab).unwrap().is_dirty());
+    assert!(ordinary.bytes(&path, Some(b"late"), &access).is_err());
+    let later = PageFile::write(&app, plugin, &path, None, Instant::now()).unwrap();
+    assert!(part(&later, 1).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"saved");
+    fs::remove_file(path).unwrap();
 }
 
 /// 保存标识不能跨进程或目标使用，过期后已受理的写入也必须失效。
@@ -577,6 +699,7 @@ pub(super) struct Transfers {
 
 struct Sequence {
     page: Option<Weak<AtomicBool>>,
+    ordinary: Option<writes::Ordinary>,
     disk: Option<DiskVersion>,
     path: PathBuf,
     root: Option<PathBuf>,
@@ -620,6 +743,7 @@ impl Transfers {
             };
             *pending = Some(Sequence {
                 page: page.save.as_ref().map(|s| s.written.clone()),
+                ordinary: page.begin_write(path, access)?,
                 disk: page.disk.clone(),
                 path: path.to_owned(),
                 root: access.root.map(Path::to_owned),
@@ -657,7 +781,7 @@ impl Transfers {
             let done = sequence.next == length;
             if done {
                 let complete = pending.take().ok_or_else(invalid)?;
-                page.bytes(path, Some(&complete.bytes), access)?;
+                page.complete(path, Some(&complete.bytes), access, complete.ordinary)?;
             }
             return Ok(Json::object([("written", Json::Bool(done))]));
         }
@@ -832,7 +956,7 @@ impl App {
             Reply {
                 token: 1,
                 generation: process.generation,
-                session: None,
+                receipt: Receipt::default(),
                 id: id.clone(),
                 method: "winc/run",
                 result: Ok(Payload::File(Json::Number(value))),
@@ -881,24 +1005,27 @@ impl App {
                     Ok(place) => place,
                     Err(error) => return self.code_answer(plugin, id, method, Err(error)),
                 };
-                let connection = match &place {
-                    Place::Remote(dir) => match receipt.session(dir) {
-                        Ok(session) => session,
-                        Err(error) => return self.code_answer(plugin, id, method, Err(error)),
-                    },
+                let dir = match &place {
+                    Place::Remote(dir) => Some(dir.as_path()),
                     Place::Local(_) => None,
+                };
+                let bound = match receipt.bind(dir) {
+                    Ok(bound) => bound,
+                    Err(error) => return self.code_answer(plugin, id, method, Err(error)),
                 };
                 let shell = self.format.formatter.shell().clone();
                 let deadline = received + run.timeout;
-                return self.code_spawn(
-                    plugin,
-                    (id, method),
-                    None,
-                    connection,
-                    move |cancel, session| {
-                        run_program(&shell, &place, run, cancel, session, &grants, deadline)
-                    },
-                );
+                return self.code_spawn(plugin, (id, method), None, bound, move |cancel, bound| {
+                    run_program(
+                        &shell,
+                        &place,
+                        run,
+                        cancel,
+                        bound.session.as_ref(),
+                        &grants,
+                        deadline,
+                    )
+                });
             }
             HostRequest::Read(file, chunk, tab) => (file, None, chunk, tab),
             HostRequest::Write(file, data, chunk, token) => {
@@ -910,6 +1037,10 @@ impl App {
             Err(error) => {
                 return self.code_answer(plugin, id, method, Err((UNREACHABLE, error.text())));
             }
+        };
+        let bound = match receipt.bind(Some(&path)) {
+            Ok(bound) => bound,
+            Err(error) => return self.code_answer(plugin, id, method, Err(error)),
         };
         let deadline = Instant::now() + FILE_TIMEOUT;
         let (data, page) = match write {
@@ -923,39 +1054,29 @@ impl App {
             Ok(page) => page,
             Err(error) => return self.code_answer(plugin, id, method, Err(error)),
         };
-        let connection = match receipt.session(&path) {
-            Ok(session) => session,
-            Err(error) => return self.code_answer(plugin, id, method, Err(error)),
-        };
         let root = self.editor.root().map(Path::to_owned);
         let transfers = self
             .plugins
             .as_ref()
             .and_then(|p| p.code.running.get(plugin))
             .map(|process| process.transfers.clone());
-        self.code_spawn(
-            plugin,
-            (id, method),
-            chunk,
-            connection,
-            move |cancel, session| {
-                let root = scope::root(&grants, root.as_deref())?;
-                let access = fs::FileAccess {
-                    root,
-                    limit: PLUGIN_TEXT_LIMIT,
-                    session,
-                    deadline,
-                    cancelled: &|| cancel.is_cancelled(),
-                };
-                if let Some(chunk) = chunk {
-                    return transfers
-                        .ok_or_else(denied)?
-                        .part(&path, data.as_deref(), chunk, &page, &access)
-                        .map(Payload::File);
-                }
-                transfer(&page, &path, data.as_deref(), &access).map(Payload::File)
-            },
-        );
+        self.code_spawn(plugin, (id, method), chunk, bound, move |cancel, bound| {
+            let root = scope::root(&grants, root.as_deref())?;
+            let access = fs::FileAccess {
+                root,
+                limit: PLUGIN_TEXT_LIMIT,
+                session: bound.session.as_ref(),
+                deadline,
+                cancelled: &|| cancel.is_cancelled() || !bound.valid(),
+            };
+            if let Some(chunk) = chunk {
+                return transfers
+                    .ok_or_else(denied)?
+                    .part(&path, data.as_deref(), chunk, &page, &access)
+                    .map(Payload::File);
+            }
+            transfer(&page, &path, data.as_deref(), &access).map(Payload::File)
+        });
     }
 
     /// `winc/run` 运行程序的位置：给出 `cwd` 时为它所在的机器，否则为工作区所在的机器。没有
@@ -990,8 +1111,8 @@ impl App {
         plugin: &str,
         (id, method): (Json, &'static str),
         chunk: Option<Chunk>,
-        session: Option<Session>,
-        work: impl FnOnce(&Cancel, Option<&Session>) -> Result<Payload, Failure> + Send + 'static,
+        receipt: Receipt,
+        work: impl FnOnce(&Cancel, &Receipt) -> Result<Payload, Failure> + Send + 'static,
     ) {
         let proxy = self.link.proxy.clone();
         let running = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
@@ -1024,15 +1145,16 @@ impl App {
         let generation = process.generation;
         let name = plugin.to_owned();
         winc_editor::background::spawn_blocking(move || {
-            if cancel.is_cancelled() {
-                return;
-            }
-            let result = work(&cancel, session.as_ref());
+            let result = if cancel.is_cancelled() || !receipt.valid() {
+                Err(lost())
+            } else {
+                work(&cancel, &receipt)
+            };
             let Some(replies) = replies.upgrade() else {
                 return;
             };
             let reply = Reply {
-                session,
+                receipt,
                 token,
                 generation,
                 id,
@@ -1060,14 +1182,14 @@ impl App {
         self.code_session_answer(plugin, id, method, result, None);
     }
 
-    /// 写入应答前核对发起请求时的连接。
+    /// 写入应答前核对发起请求时的工作区和连接。
     pub(super) fn code_session_answer(
         &mut self,
         plugin: &str,
         id: Json,
         method: &'static str,
         result: Result<Json, Failure>,
-        session: Option<Session>,
+        receipt: Option<Receipt>,
     ) {
         let bytes = id.as_str().map_or(0, str::len)
             + 1024
@@ -1090,7 +1212,10 @@ impl App {
                     Ok(result) => messages::response(id.clone(), result),
                     Err((code, text)) => messages::error_response(id.clone(), code, &text),
                 };
-                session_response(session.as_ref(), id, method, body)
+                match receipt {
+                    Some(receipt) => session_response(&receipt, id, method, body),
+                    None => body,
+                }
             });
         }
     }
@@ -1132,21 +1257,30 @@ impl App {
         };
         process.jobs.swap_remove(at);
         let bytes = reply.bytes();
-        let session = reply.session;
+        let receipt = reply.receipt;
         let method = reply.method;
         let id = reply.id;
         match reply.result {
             Ok(result) => {
                 process.send_with(bytes, Instant::now(), move || {
                     let body = messages::response(id.clone(), result.json());
-                    session_response(session.as_ref(), id, method, body)
+                    session_response(&receipt, id, method, body)
                 });
             }
             Err(error) => {
-                if error.0 == CONFLICT && session.as_ref().is_none_or(Session::current) {
+                if !receipt.valid() {
+                    return self.code_session_answer(
+                        plugin,
+                        id,
+                        method,
+                        Err(lost()),
+                        Some(receipt),
+                    );
+                }
+                if error.0 == CONFLICT {
                     self.notify(NoticeKind::Error, t!("plugin-page-conflict"));
                 }
-                self.code_session_answer(plugin, id, method, Err(error), session);
+                self.code_session_answer(plugin, id, method, Err(error), Some(receipt));
             }
         }
     }

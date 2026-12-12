@@ -42,6 +42,8 @@ pub(super) struct Pending {
     deferred: Option<CloseRequest>,
     disk: DiskVersion,
     token: Option<String>,
+    /// 发出请求时有效的工作区和目标连接。
+    pub(super) receipt: workspace::Receipt,
     /// 仅请求持有强引用，请求结束时工作线程失去写入资格。
     written: Arc<AtomicBool>,
 }
@@ -148,6 +150,15 @@ impl App {
         } else {
             self.editor.document_mut(id)?
         };
+        if !doc.is_dirty()
+            && let Some(file) = self
+                .plugins
+                .as_ref()
+                .and_then(|p| p.pages.get(id))
+                .and_then(|p| p.file.as_deref())
+        {
+            host::changed(file);
+        }
         doc.history.mark_unsaved();
         if self.preview_tab == Some(id) {
             self.preview_tab = None;
@@ -196,6 +207,11 @@ impl App {
             open.editing = Editing::Active(edits);
         }
         if dirty {
+            if !doc.is_dirty()
+                && let Some(file) = &open.file
+            {
+                host::changed(file);
+            }
             if checkpoint.is_some() {
                 open.checkpoint = checkpoint;
             }
@@ -417,8 +433,12 @@ impl App {
             return Some(after);
         };
         let target = to.as_ref().unwrap_or(file);
+        let saving = !matches!(after, After::Discard(_));
+        let Ok(receipt) = plugins.code.source.capture().bind(saving.then_some(target)) else {
+            return Some(after);
+        };
         let mut direct = false;
-        if !matches!(after, After::Discard(_)) {
+        if saving {
             if plugins
                 .code
                 .saving
@@ -468,6 +488,9 @@ impl App {
         if !process.send(body, now) {
             return Some(after);
         }
+        if saving {
+            host::changed(target);
+        }
         let until = match &after {
             After::Discard(batch) => batch.until,
             _ => now + host::FILE_TIMEOUT,
@@ -485,6 +508,7 @@ impl App {
             deferred: None,
             disk,
             token,
+            receipt,
             written: Arc::new(AtomicBool::new(direct)),
             plugin: open.plugin.clone(),
             tab,
@@ -543,7 +567,7 @@ impl App {
         let mut retry = pending.deferred;
         if let After::Discard(batch) = pending.after {
             self.continue_discard(batch);
-        } else if success && !expired && current && written {
+        } else if success && !expired && current && written && pending.receipt.valid() {
             if let Some(page) = self.plugin_page_mut(tab) {
                 page.checkpoint = None;
             }

@@ -515,9 +515,10 @@ impl App {
                         && f.source.as_ref().is_some_and(|source| source.matches(doc))
                 });
             if !attached {
-                let Some(allowed) =
-                    scope::Check::permitted(&mut item.check, grants, folder, doc, None)
-                else {
+                let receipt = plugins.code.source.capture().bind(Some(path));
+                let Some(allowed) = receipt.as_ref().map_or(Some(false), |receipt| {
+                    scope::Check::permitted(&mut item.check, grants, folder, doc, receipt)
+                }) else {
                     return Delivery::Checking;
                 };
                 wanted = allowed;

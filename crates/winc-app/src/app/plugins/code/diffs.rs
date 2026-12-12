@@ -82,8 +82,57 @@ struct Tab {
     sources: [Identity; 2],
 }
 
+struct Resolved {
+    requested: PathBuf,
+    file: scope::Identity,
+}
+
+/// 远端链接与真实路径共用已修改的文档，文件标识变化时不能沿用旧内容。
+#[test]
+fn remote_alias_uses_the_dirty_document() {
+    let mut app = App::for_test(Editor::default(), Config::default());
+    let target = winc_backend::Target::new("diff-alias").unwrap();
+    let real = winc_backend::virtual_path(&target, b"/work/data");
+    let link = winc_backend::virtual_path(&target, b"/work/link");
+    let mut metadata = fs::Metadata {
+        kind: fs::Kind::File,
+        len: 0,
+        modified: None,
+        readonly: false,
+        unix: Some(fs::Unix {
+            mode: 0,
+            uid: 0,
+            nlink: 1,
+            dev: 1,
+            ino: 2,
+        }),
+    };
+    let access = fs::FileAccess {
+        root: None,
+        session: None,
+        limit: 64,
+        deadline: Instant::now(),
+        cancelled: &|| true,
+    };
+    let opened = winc_editor::Opened::from_snapshot(&real, &[], metadata, &access);
+    app.editor.new_untitled();
+    let doc = app.editor.active_mut().unwrap();
+    *doc = winc_editor::Document::from_opened(doc.id, link.clone(), opened);
+    doc.history.mark_unsaved();
+    let mut resolved = Resolved {
+        requested: link.clone(),
+        file: scope::Identity::from_file((real.clone(), metadata)),
+    };
+    let doc = app.diff_document(&real, &resolved).unwrap().unwrap();
+    assert_eq!(doc.path.as_ref(), Some(&link));
+    assert!(doc.is_dirty());
+    metadata.unix.as_mut().unwrap().ino += 1;
+    resolved.file = scope::Identity::from_file((real.clone(), metadata));
+    assert!(app.diff_document(&real, &resolved).is_err());
+}
+
 enum Stage {
-    Resolved([Source; 2], [String; 2], [Option<scope::Identity>; 2]),
+    Resolved([Source; 2], [String; 2], [Option<Box<Resolved>>; 2]),
     Compared([Identity; 2], Box<DiffView>),
 }
 
@@ -110,7 +159,7 @@ struct Job {
     root: Option<PathBuf>,
     deadline: Instant,
     sequence: u64,
-    session: Option<winc_backend::remote::Session>,
+    receipt: workspace::Receipt,
 }
 
 /// 进程打开的差异标签和正在准备的差异。
@@ -312,14 +361,14 @@ impl App {
             }
         };
         let (mut sources, titles) = ([old, new], [old_title, new_title]);
-        let session = sources.iter().find_map(|source| match source {
+        let remote = sources.iter().find_map(|source| match source {
             Source::File(path, _) | Source::Snapshot(path) if winc_backend::is_remote(path) => {
-                Some(receipt.session(path))
+                Some(path.as_path())
             }
             _ => None,
         });
-        let session = match session.transpose() {
-            Ok(session) => session.flatten(),
+        let receipt = match receipt.bind(remote) {
+            Ok(receipt) => receipt,
             Err(error) => return self.code_answer(plugin, id, method, Err(error)),
         };
         let deadline = Instant::now() + host::FILE_TIMEOUT;
@@ -337,7 +386,7 @@ impl App {
             deadline,
             sequence,
             generation: process.generation,
-            session,
+            receipt,
             request: id,
             method,
             id: key,
@@ -346,21 +395,24 @@ impl App {
         self.code_diff_work(plugin, job, move |access| {
             let mut files = [None, None];
             for (source, file) in sources.iter_mut().zip(&mut files) {
-                let check = access.root.is_some() && matches!(source, Source::File(..));
+                let editable = matches!(source, Source::File(..));
                 let (Source::File(path, _) | Source::Snapshot(path)) = source else {
                     continue;
                 };
-                *path = access.resolve_file(path).map_err(|e| {
+                let resolved = access.resolve_file(path).map_err(|e| {
                     if e.kind() == std::io::ErrorKind::PermissionDenied {
                         host::denied()
                     } else {
                         host::io_failure(path, &e)
                     }
                 })?;
-                if check {
-                    *file = Some(scope::Identity::from_file(
-                        access.inspect(path).map_err(|_| host::denied())?,
-                    ));
+                let requested = std::mem::replace(path, resolved);
+                if editable && (access.root.is_some() || winc_backend::is_remote(path)) {
+                    let identity = access.inspect(path).map_err(|_| host::denied())?;
+                    *file = Some(Box::new(Resolved {
+                        requested,
+                        file: scope::Identity::from_file(identity),
+                    }));
                 }
             }
             Ok(Stage::Resolved(sources, titles, files))
@@ -394,9 +446,9 @@ impl App {
             let access = fs::FileAccess {
                 root: job.root.as_deref(),
                 limit: PLUGIN_TEXT_LIMIT,
-                session: job.session.as_ref(),
+                session: job.receipt.session.as_ref(),
                 deadline: job.deadline,
-                cancelled: &|| done.strong_count() == 0,
+                cancelled: &|| done.strong_count() == 0 || !job.receipt.valid(),
             };
             let view = work(&access);
             let shown = Shown { job, view };
@@ -471,7 +523,7 @@ impl App {
         shown: Job,
         mut sources: [Source; 2],
         titles: [String; 2],
-        files: [Option<scope::Identity>; 2],
+        files: [Option<Box<Resolved>>; 2],
     ) {
         let identities = sources.each_ref().map(Source::identity);
         if let Some((doc, _)) = shown.original {
@@ -493,27 +545,39 @@ impl App {
         }
         for (source, file) in sources.iter_mut().zip(files) {
             if let Source::File(path, opened) = source {
-                // 文件标识保留真实路径，已打开的文档按工作区内的路径匹配。
-                if shown.root.is_none()
+                if file.is_none()
                     && let Some(workspace) = &self.editor.workspace
                     && let Some(logical) = workspace.links().logical(path)
                     && self.file_compare_document(&logical).is_some()
                 {
                     *path = logical;
                 }
-                let doc = self.file_compare_document(path);
-                if let (Some(file), Some(doc)) = (file, doc)
-                    && !file.matches(doc)
-                {
-                    return self.code_answer(
-                        plugin,
-                        shown.request,
-                        shown.method,
-                        Err(host::denied()),
-                    );
+                let doc = if let Some(resolved) = file {
+                    let Ok(doc) = self.diff_document(path, &resolved) else {
+                        return self.code_answer(
+                            plugin,
+                            shown.request,
+                            shown.method,
+                            Err(host::denied()),
+                        );
+                    };
+                    doc
+                } else {
+                    self.file_compare_document(path)
+                };
+                if let Some(doc) = doc {
+                    let (Some(location), Some(rope)) = (&doc.path, doc.text().rope()) else {
+                        return self.code_answer(
+                            plugin,
+                            shown.request,
+                            shown.method,
+                            Err(host::denied()),
+                        );
+                    };
+                    // 后续同步和编辑按文档路径定位，不能改用链接目标另开标签。
+                    path.clone_from(location);
+                    *opened = Some(((doc.id, doc.revision), rope.clone()));
                 }
-                *opened =
-                    doc.and_then(|doc| Some(((doc.id, doc.revision), doc.text().rope()?.clone())));
             }
         }
         self.code_diff_work(plugin, shown, move |access| {
@@ -521,6 +585,37 @@ impl App {
                 .map(|view| Stage::Compared(identities, Box::new(view)))
                 .map_err(|text| (FAILED, text))
         });
+    }
+
+    /// 优先使用同一来源的未保存文本。路径已被替换或无法排除其他别名时拒绝回退到磁盘。
+    fn diff_document(
+        &self,
+        path: &std::path::Path,
+        resolved: &Resolved,
+    ) -> Result<Option<&winc_editor::Document>, ()> {
+        let mut found = None;
+        let mut rank = None;
+        for doc in self.editor.documents.iter().take(process::MAX_TABS) {
+            let Some(location) = doc.path.as_deref().filter(|_| doc.holds_file_text()) else {
+                continue;
+            };
+            let requested = location == resolved.requested;
+            if !resolved.file.matches(doc) {
+                if requested || location == path {
+                    return Err(());
+                }
+                continue;
+            }
+            let priority = (doc.is_dirty(), requested, location == path);
+            if rank.is_none_or(|old| priority > old) {
+                rank = Some(priority);
+                found = Some(doc);
+            }
+        }
+        if found.is_none() && self.editor.documents.len() > process::MAX_TABS {
+            return Err(());
+        }
+        Ok(found)
     }
 
     /// 在差异标签中打开 `shown` 并应答 `{tab}`。插件给的标识已有仍打开着的差异标签时在原处
@@ -532,7 +627,7 @@ impl App {
             id,
             original,
             sequence,
-            session,
+            receipt,
             root,
             ..
         } = &job;
@@ -552,7 +647,7 @@ impl App {
             latest.remove(key);
             true
         });
-        if session.as_ref().is_some_and(|session| !session.current()) {
+        if !receipt.valid() {
             let reason = t!("plugin-log-code-session-lost").to_owned();
             return self.code_answer(plugin, job.request, method, Err((UNREACHABLE, reason)));
         }
@@ -572,7 +667,13 @@ impl App {
                         .is_none_or(|d| d.revision != revision || d.diff.is_none())
             })
         {
-            return self.code_session_answer(plugin, job.request, method, stale(), job.session);
+            return self.code_session_answer(
+                plugin,
+                job.request,
+                method,
+                stale(),
+                Some(job.receipt),
+            );
         }
         let (sources, view) = match view {
             Ok(Stage::Resolved(sources, titles, files)) => {
@@ -585,7 +686,7 @@ impl App {
                     job.request,
                     method,
                     Err(error),
-                    job.session,
+                    Some(job.receipt),
                 );
             }
         };
@@ -595,12 +696,12 @@ impl App {
             id,
             title,
             original,
-            session,
+            receipt,
             ..
         } = job;
         let tab = if let Some((tab, _)) = original {
             let Some(index) = self.editor.replace_diff(tab, &title, view) else {
-                return self.code_session_answer(plugin, request, method, stale(), session);
+                return self.code_session_answer(plugin, request, method, stale(), Some(receipt));
             };
 
             if self.editor.active == Some(index) {
@@ -642,7 +743,7 @@ impl App {
             }
         }
         let result = Json::object([("tab", Json::Number(tab.0 as f64))]);
-        self.code_session_answer(plugin, request, method, Ok(result), session);
+        self.code_session_answer(plugin, request, method, Ok(result), Some(receipt));
     }
 
     /// 差异标签 `doc` 已关闭：它由插件打开时告诉插件 `winc/diffClosed {tab, id}`。

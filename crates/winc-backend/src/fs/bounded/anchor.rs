@@ -8,9 +8,28 @@ use std::path::{Component, Path, PathBuf};
 pub(super) struct Anchor {
     pub(super) path: PathBuf,
     #[cfg(unix)]
-    _parent: File,
+    parent: File,
     #[cfg(windows)]
     _parents: Vec<File>,
+}
+
+#[cfg(unix)]
+impl Anchor {
+    /// 核对当前父目录与写入临时文件时保留的目录句柄。
+    ///
+    /// # Errors
+    ///
+    /// 父目录已被替换或无法取得目录信息时拒绝发布。
+    pub(super) fn check_parent(&self, target: &Path) -> io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let current = std::fs::symlink_metadata(parent)?;
+        let pinned = self.parent.metadata()?;
+        if (current.dev(), current.ino()) != (pinned.dev(), pinned.ino()) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
 }
 
 /// 在访问文件系统前排除其他主机、盘符和父目录跳转。
@@ -89,8 +108,39 @@ pub(super) fn pin(target: &Path) -> io::Result<Anchor> {
     }
     Ok(Anchor {
         path: directory(&handle)?.join(name),
-        _parent: handle,
+        parent: handle,
     })
+}
+
+/// 原路径下重建同名目录后，不能向已经移走的父目录发布文件。
+#[cfg(all(test, unix))]
+#[test]
+fn replaced_directory_rejects_publication() {
+    let base = std::env::temp_dir().join(format!("winc-replaced-{}", std::process::id()));
+    let dir = base.join("work");
+    let moved = base.join("moved");
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("file");
+    let swapped = std::cell::Cell::new(false);
+    let access = super::FileAccess {
+        root: Some(&base),
+        limit: 64,
+        deadline: std::time::Instant::now() + std::time::Duration::from_secs(10),
+        session: None,
+        cancelled: &|| {
+            if !swapped.get() && std::fs::read_dir(&dir).unwrap().next().is_some() {
+                std::fs::rename(&dir, &moved).unwrap();
+                std::fs::create_dir(&dir).unwrap();
+                swapped.set(true);
+            }
+            false
+        },
+    };
+    let result = access.transfer_checked(&target, Some(b"new"), &mut None);
+    assert!(swapped.get());
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert!(!target.exists() && !moved.join("file").exists());
+    std::fs::remove_dir_all(base).unwrap();
 }
 
 /// 父目录被替换为外部链接后，读取和原子替换仍指向原目录。

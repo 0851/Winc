@@ -2,12 +2,22 @@
 
 mod anchor;
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
 use super::{Metadata, SaveError, SaveOptions, save};
 use crate::remote::Session;
+
+/// 同一真实路径共用发布锁，锁的数量不随写入的文件数增加。
+fn publication(path: &Path) -> &'static Mutex<()> {
+    static LOCKS: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
+    let mut hash = DefaultHasher::new();
+    path.hash(&mut hash);
+    &LOCKS[hash.finish() as usize % LOCKS.len()]
+}
 
 /// 一次文件请求的限制。远端请求须持有受理时的连接。
 pub struct FileAccess<'a> {
@@ -60,6 +70,39 @@ impl FileAccess<'_> {
         protected: &[PathBuf],
     ) -> io::Result<Vec<u8>> {
         self.transfer_inner(path, Some(data), version, protected)
+    }
+
+    /// 在工作线程核对本机写入准备期间新增的保留路径，也检查尚未创建的目标。
+    ///
+    /// # Errors
+    ///
+    /// 目标越界、与保留路径重合或无法核实时返回错误。
+    pub fn check_local_write(&self, path: &Path, reserved: &[PathBuf]) -> io::Result<()> {
+        self.check()?;
+        crate::ensure_local(path)?;
+        let (resolved, anchor) = self.target(path, true)?;
+        let target = anchor.as_ref().map_or(&resolved, |a| &a.path);
+        let current = match std::fs::symlink_metadata(target) {
+            Ok(metadata) => Some(metadata),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        self.exclude(&resolved, current.as_ref(), reserved)
+    }
+
+    fn exclude(
+        &self,
+        resolved: &Path,
+        current: Option<&std::fs::Metadata>,
+        protected: &[PathBuf],
+    ) -> io::Result<()> {
+        for other in protected {
+            self.check()?;
+            if aliases(resolved, current, other)? {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+        }
+        Ok(())
     }
 
     /// 核对范围并取得真实路径与文件标识，不读取文件内容。
@@ -118,6 +161,11 @@ impl FileAccess<'_> {
         let Some(root) = self.root else {
             let target = resolve(path, create)?;
             crate::ensure_local(&target)?;
+            #[cfg(unix)]
+            if create {
+                let anchor = anchor::pin(&target)?;
+                return Ok((target, Some(anchor)));
+            }
             return Ok((target, None));
         };
         anchor::check_path(path, root)?;
@@ -172,44 +220,39 @@ impl FileAccess<'_> {
                 Err(error) if data.is_some() && error.kind() == io::ErrorKind::NotFound => None,
                 Err(error) => return Err(error),
             };
-            for other in protected {
-                self.check()?;
-                if aliases(&resolved, current.as_ref(), other)? {
-                    return Err(io::ErrorKind::PermissionDenied.into());
-                }
-            }
-            if expected.is_some_and(|old| old != current.as_ref().map(Metadata::from)) {
+            self.exclude(&resolved, current.as_ref(), protected)?;
+            let current = current.as_ref().map(Metadata::from);
+            if expected.is_some_and(|old| old != current) {
                 return Err(io::ErrorKind::AlreadyExists.into());
             }
-            self.check()
+            self.check()?;
+            Ok(current)
         };
-        check()?;
+        let initial = check()?;
         if let Some(bytes) = data {
             let options = SaveOptions::default();
             let write = |out: &mut dyn std::io::Write| out.write_all(bytes);
-            let written = if expected.is_none() && protected.is_empty() {
-                save::save_local_with(target, &options, write, |tmp, dest| {
-                    check()?;
+            let written = save::save_local_with(target, &options, write, |tmp, dest| {
+                let _guard = publication(&resolved)
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if check()? != initial {
+                    return Err(io::ErrorKind::AlreadyExists.into());
+                }
+                #[cfg(unix)]
+                if let Some(anchor) = &anchor {
+                    anchor.check_parent(&resolved)?;
+                }
+                self.check()?;
+                if initial.is_none() {
+                    // 用硬链接发布完整内容，目标名称已被占用时保留原文件。
+                    std::fs::hard_link(tmp, dest)?;
+                    let _ = std::fs::remove_file(tmp);
+                    Ok(())
+                } else {
                     std::fs::rename(tmp, dest)
-                })
-            } else {
-                save::save_local_with(target, &options, write, |tmp, dest| {
-                    if expected == Some(None) {
-                        // 用硬链接发布完整内容，目标名称已被占用时保留原文件。
-                        check()?;
-                        std::fs::hard_link(tmp, dest)?;
-                        let _ = std::fs::remove_file(tmp);
-                        return Ok(());
-                    }
-                    // 同一进程的受保护写入依次核对并替换，不在重试中复用检查结果。
-                    static PUBLISH: std::sync::Mutex<()> = std::sync::Mutex::new(());
-                    let _guard = PUBLISH
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    check()?;
-                    std::fs::rename(tmp, dest)
-                })
-            }
+                }
+            })
             .map_err(|error| match error {
                 SaveError::ReadOnly | SaveError::IdentityWouldChange if expected == Some(None) => {
                     io::ErrorKind::AlreadyExists.into()
