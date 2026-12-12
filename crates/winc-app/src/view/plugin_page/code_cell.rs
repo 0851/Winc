@@ -7,6 +7,28 @@ use winc_syntax::TokenKind;
 use crate::app::plugins::pages::{MAX_HIGHLIGHT, MAX_LINES};
 
 impl FieldPaint {
+    /// 用折行后的光标行定位，先校正输入框自身的滚动量。
+    pub(super) fn reveal_caret(&self, input: &mut PageField) -> Option<(f32, f32)> {
+        let wrap = &self.lines.as_ref()?.wrap;
+        let field = &mut input.field;
+        let row = if wrap.preedit == 0 {
+            field.caret_place()?.0
+        } else {
+            wrap.caret.unwrap_or(wrap.preedit_span.1).0
+        };
+        let room = height(wrap, input.language.is_some()) - 2.0 * FIELD_PAD;
+        let top = row as f32 * AREA_LINE;
+        let max = (wrap.lines() as f32 * AREA_LINE - room).max(0.0);
+        let scroll = field
+            .view
+            .scroll
+            .max(top + AREA_LINE - room)
+            .min(top)
+            .clamp(0.0, max);
+        field.view.scroll = scroll;
+        Some((FIELD_PAD + top - scroll, AREA_LINE))
+    }
+
     /// 组字时按临时文字折行，组字结束时恢复正文排版。
     pub(super) fn height(
         &mut self,

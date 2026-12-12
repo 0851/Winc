@@ -345,6 +345,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         .as_ref()
         .is_some_and(|s| !s.range().is_empty());
     let mut view = std::mem::take(&mut page.view);
+    let previous_scroll = page.scroll;
     let focus = focused.then(|| page.focus.take()).flatten();
     let typing = typing.then(|| page.focus.take()).flatten();
     let mut inputs = std::mem::take(&mut page.inputs);
@@ -404,6 +405,19 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         }
         old => {
             rebuilt = true;
+            if primary
+                && let Some(old) = &old
+                && (old.key.revision != key.revision
+                    || old.key.images != key.images
+                    || old.key == key)
+                && !app.page_scrolling(&view)
+            {
+                old.remember(
+                    &mut view,
+                    previous_scroll,
+                    typing.as_deref().or(focus.as_deref()),
+                );
+            }
             PageLayout::new(doc, (&tree, &view), key, old, &mut measure)
         }
     };
@@ -413,15 +427,24 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     layout.background = background;
     app.page_image_layout(&layout, rebuilt);
     layout.max_scroll = (layout.height + 2.0 * pad - area.h).max(0.0);
+    layout.viewport = (area.h, pad);
+    if rebuilt && !view.anchors.is_empty() && app.page_scrolling(&view) {
+        view.anchors.clear();
+    }
     let mut controls = Default::default();
     let scroll = match app.plugin_page_mut(doc) {
         Some(page) => {
             page.view = view;
-            if primary
-                && !layout.pending
-                && let Some((id, end)) = page.view.reveal.take()
-            {
-                layout.reveal(page, &id, end, (area.h, pad));
+            if primary && !layout.pending {
+                if rebuilt && !page.view.anchors.is_empty() {
+                    layout.restore(page);
+                }
+                if let Some(id) = page.view.reveal.take() {
+                    let caret = wraps
+                        .get(&id)
+                        .and_then(|cache| cache.reveal_caret(inputs.get_mut(cache.index)?));
+                    layout.reveal(page, &id, caret, (area.h, pad));
+                }
             }
             controls = std::mem::take(&mut page.controls);
             let scroll = page.scroll.clamp(0.0, layout.max_scroll);
@@ -524,6 +547,7 @@ fn draw_row(
     }
     match &row.kind {
         RowKind::Container {
+            end,
             card,
             key,
             pad,
@@ -541,14 +565,20 @@ fn draw_row(
             let max = (content.h - track.h).max(0.0);
             let offset = key
                 .as_ref()
-                .and_then(|key| app.plugin_page_mut(doc)?.view.offsets.get_mut(key))
-                .map_or(0.0, |at| {
-                    let offset = at.clamp(0.0, max);
+                .and_then(|key| {
+                    let offsets = &mut app.plugin_page_mut(doc)?.view.offsets;
+                    let saved = offsets.get_mut(key)?;
+                    let offset = saved.clamp(0.0, max);
                     if paint.save_offsets {
-                        *at = offset;
+                        if *end && offset == max {
+                            offsets.remove(key);
+                        } else {
+                            *saved = offset;
+                        }
                     }
-                    offset
-                });
+                    Some(offset)
+                })
+                .unwrap_or(if *end { max } else { 0.0 });
             let top = track.y - (offset * frame.scale()).round() / frame.scale();
             let clip = track.intersect(area);
             paint.area = clip;
@@ -558,7 +588,9 @@ fn draw_row(
                 });
                 if let Some(key) = key
                     && let Some((thumb, look)) =
-                        paint.bars.show(app, Some(key), track, clip, offset, max)
+                        paint
+                            .bars
+                            .show(app, Some((key, *end)), track, clip, offset, max)
                 {
                     draw_thumb(frame, &app.palette, thumb, look);
                 }

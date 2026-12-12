@@ -169,7 +169,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(8.0)),
+        ("revision", Json::Number(9.0)),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
         ("limits", limits()),
@@ -246,7 +246,10 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "animation",
                     "id frames width height autoplay loop durations labels",
                 ),
-                ("box", "id direction gap children style selected maxHeight"),
+                (
+                    "box",
+                    "id direction gap children style selected maxHeight anchor",
+                ),
                 ("tabs", "id kind titles children selected"),
             ]),
         ),

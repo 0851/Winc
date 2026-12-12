@@ -148,7 +148,7 @@ impl App {
             }
             self.report_page_focus();
         }
-        self.plugin_page_mut(doc)?.view.reveal = Some((id, end == Some(true)));
+        self.plugin_page_mut(doc)?.view.reveal = Some(id);
         self.request_redraw();
         Some(())
     }

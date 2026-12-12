@@ -190,7 +190,11 @@ impl Pick<'_> {
         let row = laid.rows.get(index)?;
         let left = self.left + row.x;
         if let RowKind::Container {
-            key, content, pad, ..
+            key,
+            content,
+            pad,
+            end,
+            ..
         } = &row.kind
         {
             let track = Rect::new(left, top + row.y, row.w, row.h).inset(0.0, *pad);
@@ -201,10 +205,7 @@ impl Pick<'_> {
             let max = (content.h - track.h).max(0.0);
             let offset = key
                 .as_ref()
-                .and_then(|key| self.page.view.offsets.get(key))
-                .copied()
-                .unwrap_or_default()
-                .clamp(0.0, max);
+                .map_or(0.0, |key| self.page.view.offset(key, max, *end));
             top = track.y - (offset * self.scale).round() / self.scale;
             return self.row(content, top, route, depth + 1);
         }

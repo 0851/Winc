@@ -166,8 +166,12 @@ pub(super) struct Flow<'a> {
     pub(super) width: f32,
     /// 已排的多行输入框。
     pub(super) fields: Vec<FieldSlot>,
-    /// 没有可聚焦行的节点在当前容器中的位置。
-    pub(super) anchors: Vec<(Arc<str>, f32, f32)>,
+    /// 顶层块内有标识的节点及其容器路径。
+    pub(super) anchors: Vec<Position>,
+    /// 当前行所属的节点序号。
+    pub(super) anchor: Option<u16>,
+    /// 各层容器的行号，行数受节点、标签标题和排版块总数限制。
+    pub(super) route: [u16; MAX_DEPTH],
     pub(super) sections: HashMap<u64, typeset::Section>,
     pub(super) used: Vec<u64>,
     pub(super) remaining: usize,
@@ -347,16 +351,26 @@ impl Flow<'_> {
         rows: &mut Vec<PageRow>,
     ) -> f32 {
         let start = rows.len();
+        let parent = self.anchor;
+        if let Some(id) = &node.id {
+            self.anchor = Some(self.anchors.len() as u16);
+            self.anchors.push(Position {
+                id: id.clone(),
+                row: start as u16,
+                y: pos.1,
+                h: 0.0,
+                route: self.route,
+            });
+        }
         let h = self.place(node, path, pos, rows);
+        if let Some(index) = self.anchor.filter(|_| node.id.is_some()) {
+            self.anchors[usize::from(index)].h = h;
+        }
+        self.anchor = parent;
         if let Some(target) = TextTarget::new(node, path) {
             for row in &mut rows[start..] {
                 row.target = Some(target.clone());
             }
-        }
-        if let Some(id) = &node.id
-            && !rows[start..].iter().any(|row| row.holds(id))
-        {
-            self.anchors.push((id.clone(), pos.1, h));
         }
         h
     }
@@ -543,6 +557,7 @@ impl Flow<'_> {
                 children,
                 card,
                 max_height,
+                anchor_end,
             } => {
                 let gap = gap.map(f32::from);
                 let mut layout = |flow: &mut Self, pos, out: &mut Vec<PageRow>| match row {
@@ -566,10 +581,18 @@ impl Flow<'_> {
                 };
                 let inner = (width - inset - inset.max(gutter)).max(1.0);
                 let mut nested = Vec::new();
-                let outer = std::mem::take(&mut self.anchors);
+                let level = self.route.iter().position(|&at| at == 0);
+                if let Some(level) = level {
+                    self.route[level] = rows.len() as u16 + 1;
+                }
+                let anchor = self.anchor.take();
                 let h = layout(self, (x + inset, 0.0, inner), &mut nested);
+                self.anchor = anchor;
+                if let Some(level) = level {
+                    self.route[level] = 0;
+                }
                 let content = Laid {
-                    anchors: std::mem::replace(&mut self.anchors, outer),
+                    anchors: Vec::new(),
                     bounds: Laid::bounds(&nested),
                     rows: nested,
                     h,
@@ -580,6 +603,7 @@ impl Flow<'_> {
                 let key = max_height.map(|_| Arc::from(&*tabs_key(node.id.as_ref(), path)));
                 (
                     RowKind::Container {
+                        end: *anchor_end && max_height.is_some(),
                         key,
                         card: *card,
                         pad,
@@ -592,6 +616,7 @@ impl Flow<'_> {
             NodeKind::Tabs { .. } => return self.tabs(node, path, (x, y, width), rows),
         };
         rows.push(PageRow {
+            anchor: self.anchor,
             x,
             y,
             h,
@@ -673,6 +698,7 @@ impl Flow<'_> {
                     cursor: cursor == at,
                 };
                 rows.push(PageRow {
+                    anchor: self.anchor,
                     target: None,
                     x,
                     y: top,
@@ -714,6 +740,7 @@ impl Flow<'_> {
         };
         let h = line + TAB_H;
         rows.push(PageRow {
+            anchor: self.anchor,
             target: None,
             x,
             y,

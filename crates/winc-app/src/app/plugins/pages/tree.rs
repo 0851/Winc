@@ -224,6 +224,8 @@ pub(crate) enum NodeKind {
         card: Option<bool>,
         /// 容器的高度上限，单位为逻辑像素。
         max_height: Option<u32>,
+        /// 滚动容器在末尾时随新增内容滚动。
+        anchor_end: bool,
         /// 子节点。
         children: Nodes,
     },
@@ -651,6 +653,36 @@ impl PageTree {
     /// 按标识在索引中查找节点。
     pub(crate) fn find(&self, id: &str) -> Option<&PageNode> {
         node_at(&self.roots, self.ids.get(id)?)
+    }
+
+    /// 返回节点在树中的位置，用于按文档顺序查找排版坐标。
+    pub(crate) fn path(&self, id: &str) -> Option<&[u16]> {
+        self.ids.get(id)
+    }
+
+    /// 匿名容器以位置为标识，只保留原位置仍在跟随末尾的容器偏移。
+    pub(super) fn scroll_box(&self, key: &str) -> Option<&PageNode> {
+        if !key.starts_with(URL_KEY) {
+            return self.find(key);
+        }
+        let path = key.strip_prefix(URL_KEY)?.strip_prefix(PATH_KEY)?;
+        let mut nodes = &self.roots;
+        let mut found = None;
+        for index in path.split('.').take(MAX_DEPTH) {
+            let node = nodes.get(index.parse().ok()?)?;
+            nodes = node.children();
+            found = Some(node);
+        }
+        found.filter(|node| {
+            node.id.is_none()
+                && matches!(
+                    node.kind,
+                    NodeKind::Box {
+                        anchor_end: true,
+                        ..
+                    }
+                )
+        })
     }
 
     /// 沿索引路径检查各级标签组，仅返回当前展开的节点。

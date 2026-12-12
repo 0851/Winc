@@ -13,6 +13,8 @@ pub(crate) struct PageBar {
     pub bar: Scrollbar,
     /// 容器的标识，页面本身为空。
     pub key: Option<Arc<str>>,
+    /// 容器是否在末尾跟随新增内容。
+    pub end: bool,
     /// 完整轨道。
     pub track: Rect,
     /// 与外层视口的交集。
@@ -38,7 +40,7 @@ impl PageBars {
     pub(crate) fn show(
         &mut self,
         app: &mut App,
-        key: Option<&Arc<str>>,
+        container: Option<(&Arc<str>, bool)>,
         track: Rect,
         clip: Rect,
         scroll: f32,
@@ -46,6 +48,7 @@ impl PageBars {
     ) -> Option<(Rect, ThumbLook)> {
         static SERIAL: AtomicU64 = AtomicU64::new(0);
         let thumb = scrollbar_thumb(track, scroll, track.h + max)?;
+        let key = container.map(|(id, _)| id);
         let previous = self.items.get(self.used).filter(|b| b.key.as_ref() == key);
         let (bar, mut reveal) = match previous {
             Some(b) => (b.bar, b.reveal),
@@ -72,6 +75,7 @@ impl PageBars {
         let item = PageBar {
             bar,
             key: key.cloned(),
+            end: container.is_some_and(|(_, end)| end),
             track,
             clip: track.intersect(clip),
             thumb,

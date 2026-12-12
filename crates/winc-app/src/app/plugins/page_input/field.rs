@@ -111,11 +111,14 @@ impl App {
             return false;
         };
         let id = Arc::clone(&hit.id);
-        let Some(input) = self.plugin_page_mut(doc).and_then(|page| {
-            page.inputs
-                .iter_mut()
-                .find(|input| input.language.is_some() && input.id == *id)
-        }) else {
+        let Some(page) = self.plugin_page_mut(doc) else {
+            return false;
+        };
+        let Some(input) = page
+            .inputs
+            .iter_mut()
+            .find(|input| input.language.is_some() && input.id == *id)
+        else {
             return false;
         };
         let view = &mut input.field.view;
@@ -124,6 +127,9 @@ impl App {
         let next = (view.scroll - dy).clamp(0.0, max);
         let moved = next != view.scroll;
         view.scroll = next;
+        if moved {
+            page.view.scrolled = Some(Instant::now());
+        }
         moved
     }
 

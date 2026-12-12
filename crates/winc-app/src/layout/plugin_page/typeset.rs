@@ -136,6 +136,7 @@ impl Flow<'_> {
             }
             let h = row.laid.height;
             rows.push(PageRow {
+                anchor: self.anchor,
                 target: None,
                 x,
                 y: top,

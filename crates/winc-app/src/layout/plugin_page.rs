@@ -10,6 +10,7 @@ use winc_preview::markdown::Block;
 use winc_typeset::{LaidBlock, Memo};
 
 mod bars;
+mod scroll;
 pub(crate) use bars::PageBars;
 mod code;
 mod controls;
@@ -29,6 +30,7 @@ use crate::app::plugins::page_images::ImageId;
 use crate::app::plugins::pages::controls::{Caption, HIGH, Widget};
 use crate::app::plugins::pages::{Anim, ImageRef, Media, MediaSource};
 use crate::app::plugins::pages::{LinkTarget, PageTree, PageView, TextTarget, Tone};
+use crate::app::plugins::pages::{MAX_DEPTH, PageState, PluginPage};
 use flow::{Flow, between, block_key, block_ranges, gap_kind};
 
 /// 正文列的最大宽度（逻辑像素）。
@@ -156,6 +158,8 @@ pub(crate) enum RowKind {
     },
     /// 独立裁剪的容器，子行纵坐标从内边距下沿算起。
     Container {
+        /// 滚动到末尾时是否跟随新增内容。
+        end: bool,
         /// 卡片的选中状态。
         card: Option<bool>,
         /// 上下内边距。
@@ -241,6 +245,8 @@ pub(crate) enum RowKind {
 /// 页面中的一行，位置相对所在块的左上角。
 #[derive(Debug, Clone)]
 pub(crate) struct PageRow {
+    /// 所属节点在顶层块中的位置，无标识的行沿用所属容器。
+    anchor: Option<u16>,
     /// 左边距正文列左沿的距离（逻辑像素）。
     pub x: f32,
     /// 上沿距所在块上沿的距离（逻辑像素）。
@@ -331,10 +337,20 @@ pub(crate) enum Gap {
     Other,
 }
 
+/// 有标识的节点按文档顺序登记，容器路径记录各层的行号加一。
+#[derive(Debug)]
+struct Position {
+    id: Arc<str>,
+    row: u16,
+    y: f32,
+    h: f32,
+    route: [u16; MAX_DEPTH],
+}
+
 /// 一个块排好的各行。
 #[derive(Debug)]
 pub(crate) struct Laid {
-    anchors: Vec<(Arc<str>, f32, f32)>,
+    anchors: Vec<Position>,
     fields: Vec<FieldSlot>,
     sections: Vec<u64>,
     /// 各行，位置相对块的上沿。
@@ -413,50 +429,6 @@ impl Laid {
         })
     }
 
-    /// 从内到外调整滚动位置，将目标在容器内可见的部分交给外层。
-    fn locate(
-        &self,
-        key: &str,
-        option: Option<u16>,
-        view: &mut PageView,
-        end: bool,
-    ) -> Option<(f32, f32)> {
-        for row in &self.rows {
-            if let RowKind::Container {
-                key: id,
-                content,
-                pad,
-                ..
-            } = &row.kind
-            {
-                let Some((top, h)) = content.locate(key, option, view, end) else {
-                    continue;
-                };
-                let room = row.h - 2.0 * pad;
-                let max = (content.h - room).max(0.0);
-                let mut offset = 0.0;
-                if let Some(id) = id
-                    && max > 0.0
-                {
-                    let old = view.offsets.get(id).copied().unwrap_or_default();
-                    offset = expose(old, top, h, room, end).clamp(0.0, max);
-                    if old != offset {
-                        view.offsets.insert(id.clone(), offset);
-                        view.geometry += 1;
-                    }
-                }
-                return Some((row.y + pad + (top - offset).max(0.0), h.min(room)));
-            }
-            if let Some(span) = row.focus_box(key, option) {
-                return Some(span);
-            }
-        }
-        self.anchors
-            .iter()
-            .find(|(id, ..)| &**id == key)
-            .map(|&(_, y, h)| (y, h))
-    }
-
     /// 各行用到的排版缓存条目，见 [`Memo::sweep`]。
     fn memo_keys(&self) -> impl Iterator<Item = &[u64]> + Clone {
         self.all_rows().filter_map(|row| match &row.kind {
@@ -481,6 +453,7 @@ impl std::fmt::Debug for PageMemo {
 /// 页面中的一个块：一个顶层节点，或相邻的一串顶层按钮。
 #[derive(Debug, Clone)]
 pub(crate) struct TopBlock {
+    first: usize,
     /// 上沿距正文列上沿的距离（逻辑像素）。
     pub y: f32,
     /// 排好的各行。
@@ -587,6 +560,8 @@ pub(crate) struct PageLayout {
     pub height: f32,
     /// 上次绘制时内容滚动的上限（逻辑像素）。
     pub max_scroll: f32,
+    /// 上次绘制时的视口高度和页面留白。
+    pub viewport: (f32, f32),
     /// 页面和各层容器的可见滚动条。
     pub bars: PageBars,
 }
@@ -616,40 +591,7 @@ pub(crate) fn heading_line(size: f32) -> f32 {
     (heading_size(size) * HEADING_LEADING).round()
 }
 
-fn expose(scroll: f32, top: f32, height: f32, room: f32, end: bool) -> f32 {
-    let bottom = top + height - room;
-    if end && bottom > top {
-        bottom
-    } else {
-        scroll.max(bottom).min(top)
-    }
-}
-
 impl PageLayout {
-    /// 根据当前布局定位节点，必要时先滚动各级容器。
-    pub(crate) fn reveal(
-        &self,
-        page: &mut crate::app::plugins::pages::PluginPage,
-        key: &str,
-        end: bool,
-        (height, pad): (f32, f32),
-    ) {
-        let option = page.option_cursor(key);
-        for block in &self.blocks {
-            if let Some((y, h)) = block.laid.locate(key, option, &mut page.view, end) {
-                page.scroll = expose(
-                    page.scroll,
-                    block.y + y,
-                    h,
-                    (height - 2.0 * pad).max(1.0),
-                    end,
-                )
-                .clamp(0.0, self.max_scroll);
-                break;
-            }
-        }
-    }
-
     /// 图片库变化后只核对本布局引用的名称。
     pub(crate) fn refresh_assets(&mut self, revision: u64, measure: &dyn PageMeasure) {
         if self.key.images != revision
@@ -694,6 +636,8 @@ impl PageLayout {
             width: key.width,
             fields: Vec::new(),
             anchors: Vec::new(),
+            anchor: None,
+            route: [0; MAX_DEPTH],
             sections,
             used: Vec::new(),
             remaining: 128,
@@ -707,6 +651,7 @@ impl PageLayout {
         let mut dependencies: HashMap<ImageId, Vec<u64>> = HashMap::new();
         let (mut y, mut prev) = (0.0, None);
         for range in block_ranges(&tree.roots) {
+            let start = range.start;
             let hash = block_key(
                 &tree.roots,
                 range.clone(),
@@ -747,7 +692,11 @@ impl PageLayout {
                 y += between(prev, first);
             }
             let h = laid.h;
-            blocks.push(TopBlock { y, laid });
+            blocks.push(TopBlock {
+                first: start,
+                y,
+                laid,
+            });
             y += h;
             prev = Some(last);
             if flow.pending {
@@ -779,6 +728,7 @@ impl PageLayout {
             memo,
             height: y,
             max_scroll: 0.0,
+            viewport: (0.0, 0.0),
             bars: PageBars::default(),
         }
     }

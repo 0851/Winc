@@ -10,6 +10,7 @@ fn column(id: Option<&str>, children: Vec<PageNode>) -> PageNode {
         gap: None,
         card: None,
         max_height: None,
+        anchor_end: false,
         children: children.into(),
     };
     PageNode::new(id.map(Arc::from), kind)

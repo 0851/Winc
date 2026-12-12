@@ -138,6 +138,9 @@ impl AnimState {
     }
 }
 
+/// 滚动容器标识、可见节点标识及其相对视口的纵坐标。
+type ScrollAnchor = (Option<Arc<str>>, Arc<str>, f32);
+
 /// 页面在一个标签中的显示状态。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PageView {
@@ -159,10 +162,16 @@ pub(crate) struct PageView {
     pub links: LinkStops,
     /// 比正文列宽的表格的横向滚动位置（逻辑像素），键为表格所在行的标识和表格在其中的序号。
     pub hscroll: HashMap<(u64, u16), f32>,
-    /// 容器的纵向滚动量，按节点标识保存。
+    /// 容器的纵向滚动量，跟随末尾的容器只在离开末尾时记录偏移。
     pub offsets: HashMap<Arc<str>, f32>,
-    /// 等待新布局完成后定位的节点和是否定位到末尾。
-    pub reveal: Option<(String, bool)>,
+    /// 最近一次手动滚动页面或容器的时刻。
+    pub(in crate::app) scrolled: Option<Instant>,
+    /// 最近一次拖动的滚动条实例。
+    pub(in crate::app) dragged: Option<crate::layout::Scrollbar>,
+    /// 内容更新前从内向外记录的可见节点。
+    pub anchors: Vec<ScrollAnchor>,
+    /// 等待新布局完成后定位的节点。
+    pub reveal: Option<String>,
     /// 最近报告的页尾状态和下次允许发送的时刻。
     pub(in crate::app::plugins) near_end: Option<(bool, Instant)>,
 }
@@ -181,6 +190,29 @@ pub(crate) struct TabsInfo {
 }
 
 impl PageView {
+    /// 按当前内容高度计算容器的实际偏移。
+    pub(crate) fn offset(&self, id: &str, max: f32, end: bool) -> f32 {
+        self.offsets
+            .get(id)
+            .copied()
+            .unwrap_or(if end { max } else { 0.0 })
+            .clamp(0.0, max)
+    }
+
+    /// 到达末尾时恢复跟随，偏移变化后使旧命中范围失效。
+    pub(crate) fn set_offset(&mut self, id: &Arc<str>, offset: f32, max: f32, end: bool) {
+        if self.offset(id, max, end) != offset {
+            self.geometry += 1;
+        }
+        if end && offset == max {
+            self.offsets.remove(id);
+        } else if let Some(old) = self.offsets.get_mut(id) {
+            *old = offset;
+        } else if end || offset > 0.0 {
+            self.offsets.insert(id.clone(), offset);
+        }
+    }
+
     /// 焦点键为 `key` 的标签组打开的子节点：用户的选择仍有效时按选择，否则按插件给出的取值
     /// `rendered`。标签组总有一个打开的子节点，超出范围时打开最后一个。
     pub(crate) fn open_child(
@@ -278,7 +310,7 @@ impl PluginPage {
         if self.view.anim_revision != tree.revision {
             self.view.offsets.retain(|id, _| {
                 matches!(
-                    tree.find(id).map(|node| &node.kind),
+                    tree.scroll_box(id).map(|node| &node.kind),
                     Some(NodeKind::Box {
                         max_height: Some(_),
                         ..

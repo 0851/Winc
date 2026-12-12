@@ -69,6 +69,129 @@ fn page_nested_scroll_invalidates_hits_and_preserves_the_container() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 多层滚动后可见的光标仍指向原输入框，上方内容变化不移动组字位置。
+#[test]
+fn page_anchor_preserves_the_composing_cell_across_nested_updates() {
+    use winit::event::Ime;
+
+    let (mut app, dir) = page_app("plugin-page-anchor-ime");
+    let doc = app.editor.active().unwrap().id;
+    let before = "上\n".repeat(48);
+    let code = "值\n".repeat(34);
+    let content = format!(
+        r#"{{"method":"winc/render","params":{{"page":"main","nodes":[
+        {{"type":"text","id":"before","text":{before:?}}},
+        {{"type":"box","id":"outer","maxHeight":96,"style":"card","children":[
+            {{"type":"text","id":"log","text":"一\n二\n三\n四"}},
+            {{"type":"box","id":"inner","maxHeight":140,"children":[
+                {{"type":"text","id":"out","text":"一\n二"}},
+                {{"type":"code","id":"cell","editable":true,"text":{code:?}}}
+            ]}}
+        ]}}
+    ]}}}}"#
+    );
+    app.code_message("acme.a", &content);
+    paint(&mut app);
+    app.page_interaction(Some(doc));
+    app.code_message(
+        "acme.a",
+        r#"{"id":0,"method":"winc/reveal","params":{"page":"main","id":"cell"}}"#,
+    );
+    paint(&mut app);
+    assert!(app.plugin_page(doc).unwrap().focus.is_none());
+    assert!(
+        app.hits
+            .plugin_page
+            .iter()
+            .any(|(_, hit)| &*hit.id == "cell")
+    );
+    app.code_message(
+        "acme.a",
+        r#"{"id":1,"method":"winc/focus","params":{"page":"main","id":"cell"}}"#,
+    );
+    paint(&mut app);
+    let caret = app.ime.cursor.unwrap();
+    let hit = |app: &App| {
+        app.hits
+            .plugin_page
+            .iter()
+            .find(|(_, hit)| &*hit.id == "cell")
+            .unwrap()
+            .0
+    };
+    assert!(hit(&app).contains(caret.x, caret.y));
+    assert!(caret.bottom() <= hit(&app).bottom());
+    app.on_ime(Ime::Preedit("拼".into(), Some((3, 3))));
+    update_node(
+        &mut app,
+        "before",
+        node("text", &[("text", text(&format!("新\n{before}")))]),
+    );
+    update_node(
+        &mut app,
+        "log",
+        node("text", &[("text", text("一\n二\n三"))]),
+    );
+    update_node(
+        &mut app,
+        "out",
+        node("text", &[("text", text("一\n二\n三\n四"))]),
+    );
+    paint(&mut app);
+    assert_eq!(app.ime.cursor.unwrap().y, caret.y);
+    assert!(hit(&app).contains(caret.x, caret.y));
+    assert_eq!(app.ime.field_preedit, "拼");
+    app.on_ime(Ime::Commit("拼".into()));
+    assert_eq!(
+        app.focused_page_field().unwrap().field.text(),
+        format!("{code}拼")
+    );
+    delete_for_test(&dir).unwrap();
+}
+
+/// 末尾新增按钮后命中新的按钮，向上滚动后追加内容不改变原位置的目标。
+#[test]
+fn page_anchor_end_keeps_hits_on_the_visible_button() {
+    let (mut app, dir) = page_app("plugin-page-anchor-hit");
+    let doc = app.editor.active().unwrap().id;
+    let render = |app: &mut App, ids: &[&str]| {
+        let children = ids
+            .iter()
+            .map(|id| {
+                let button = node("button", &[("id", text(id)), ("text", text(id))]);
+                node("box", &[("children", Json::Array(vec![button]))])
+            })
+            .collect();
+        render_nodes(
+            app,
+            vec![node(
+                "box",
+                &[
+                    ("id", text("stream")),
+                    ("maxHeight", Json::Number(28.0)),
+                    ("anchor", text("end")),
+                    ("children", Json::Array(children)),
+                ],
+            )],
+        );
+        paint(app);
+    };
+    render(&mut app, &["甲", "乙"]);
+    let (rect, hit) = &app.hits.plugin_page[0];
+    assert_eq!(&*hit.id, "乙");
+    let at = (rect.x + 4.0, rect.y + 4.0);
+    render(&mut app, &["甲", "乙", "丙"]);
+    assert_eq!(&*app.page_hit_at(0, at).unwrap().1.id, "丙");
+    app.scroll_page_boxes(doc, at, 200.0);
+    assert!(app.page_hit_at(0, at).is_none());
+    render(&mut app, &["甲", "乙", "丙", "丁"]);
+    assert_eq!(&*app.page_hit_at(0, at).unwrap().1.id, "甲");
+    app.scroll_page_boxes(doc, at, -200.0);
+    render(&mut app, &["甲", "乙", "丙", "丁", "戊"]);
+    assert_eq!(&*app.page_hit_at(0, at).unwrap().1.id, "戊");
+    delete_for_test(&dir).unwrap();
+}
+
 /// 兄弟节点更新不影响复制，目标缩短后旧菜单不能复制替换内容。
 #[test]
 fn page_selection_keeps_source_and_rejects_a_stale_copy() {

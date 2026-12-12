@@ -415,6 +415,9 @@ impl App {
                     || (delivery.previous.is_none()
                         && matches!(&open.state, PageState::Ready(old) if old.image_bytes() != 0))
                 {
+                    if let Some(layout) = self.preview.pages.current(doc) {
+                        layout.remember(&mut open.view, open.scroll, open.focus.as_deref());
+                    }
                     self.preview.pages.forget(doc);
                 }
                 let Some(open) = pages.install(doc, PageState::Ready(tree.clone())) else {

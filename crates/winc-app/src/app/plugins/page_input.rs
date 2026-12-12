@@ -175,6 +175,7 @@ impl App {
     pub(in crate::app) fn scroll_page_by(&mut self, doc: DocumentId, dy: f32) {
         let max = self.preview.pages.max_scroll(doc);
         if let Some(page) = self.plugin_page_mut(doc) {
+            page.view.scrolled = Some(std::time::Instant::now());
             page.scroll = (page.scroll - dy).clamp(0.0, max);
         }
     }
@@ -494,13 +495,17 @@ impl App {
             return;
         };
         if let Some(layout) = self.preview.pages.current(doc)
+            && layout
+                .wraps
+                .get(key)
+                .is_none_or(|paint| paint.lines.is_none())
             && !layout.pending
             && layout.key.view == page.view.revision
             && matches!(&page.state, PageState::Ready(tree) if tree.revision == layout.key.revision)
         {
-            layout.reveal(page, key, false, (area.h, page_column(area, false).2));
+            layout.reveal(page, key, None, (area.h, page_column(area, false).2));
         } else {
-            page.view.reveal = Some((key.to_owned(), false));
+            page.view.reveal = Some(key.to_owned());
         }
     }
 
