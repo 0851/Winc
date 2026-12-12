@@ -415,7 +415,6 @@ pub fn tab_menu(
         Item(CopyPath, file.copy),
         Item(CopyRelativePath, file.relative),
         Item(CopyFileName, file.copy),
-        Item(Rename, file.opened),
         Separator,
         Item(OpenWithDefaultApp, file.opened),
         Item(Reveal, file.reveal),

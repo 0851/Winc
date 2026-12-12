@@ -630,7 +630,15 @@ fn draw_action(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let button = ActionButton::new(row.setting, &app.settings.listed);
     let rect = row.row;
     let size = app.fonts.ui;
-    let color = app.palette.accent;
+    let color = if row.setting == Setting::CancelTheme {
+        if app.settings.hover == Some(SettingsPart::Action(row.setting)) {
+            app.palette.text
+        } else {
+            app.palette.text_muted
+        }
+    } else {
+        app.palette.accent
+    };
     if button.plus {
         let center = (rect.x + SETTINGS_INSET, icon_center_y(app, rect, size));
         icons::plus(frame, center, ActionButton::PLUS, color, clip);

@@ -843,9 +843,11 @@ fn center(rect: Rect) -> (f32, f32) {
 enum ButtonRole {
     /// 主按钮：强调色实底、白色文字，按回车等同于点击该按钮。
     Primary,
+    /// 默认的危险主按钮（如「移到废纸篓」「删除分支」）：实心错误色配亮字。
+    PrimaryDestructive,
     /// 其他按钮：浅灰底。
     Normal,
-    /// 危险操作（如「不保存」）：浅灰底，文字用错误色。
+    /// 非默认的危险操作（如「不保存」）：浅灰底，文字用错误色。
     Destructive,
 }
 
@@ -870,17 +872,16 @@ fn draw_action_button(
 ) {
     let p = &*app.palette;
     let hovered = enabled && hovered;
-    let ink = match role {
-        ButtonRole::Destructive => p.error,
-        _ => p.text,
-    };
-    let (fill, color) = match (role == ButtonRole::Primary, enabled, hovered) {
-        (true, false, _) => (p.hover, p.text_dim),
-        (true, true, false) => (p.accent_fill, p.text_on_accent),
-        (true, true, true) => (p.accent_fill.alpha(0.85), p.text_on_accent),
-        (false, false, _) => (p.hover, p.text_dim),
-        (false, _, false) => (p.hover, ink),
-        (false, _, true) => (p.selected_inactive, ink),
+    let (fill, color) = match (role, enabled, hovered) {
+        (_, false, _) => (p.hover, p.text_dim),
+        (ButtonRole::Primary, true, false) => (p.accent_fill, p.text_on_accent),
+        (ButtonRole::Primary, true, true) => (p.accent_fill.alpha(0.85), p.text_on_accent),
+        (ButtonRole::PrimaryDestructive, true, false) => (p.error, p.text_on_accent),
+        (ButtonRole::PrimaryDestructive, true, true) => (p.error.alpha(0.85), p.text_on_accent),
+        (ButtonRole::Normal, true, false) => (p.hover, p.text),
+        (ButtonRole::Normal, true, true) => (p.selected_inactive, p.text),
+        (ButtonRole::Destructive, true, false) => (p.hover, p.error),
+        (ButtonRole::Destructive, true, true) => (p.selected_inactive, p.error),
     };
     frame.rounded(rect, RADIUS_ROW, fill);
     let w = frame.measure(Font::ui(app.fonts.ui), text);
