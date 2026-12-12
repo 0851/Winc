@@ -1,0 +1,356 @@
+//! 保存请求保持目标的独占权直到后台发布完成。
+
+use super::*;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use views::{Barrier, FILE, wire::Lease};
+
+#[derive(Debug)]
+enum Phase {
+    Waiting,
+    Preparing(Receiver<Option<Lease>>),
+    Sent(Lease),
+    Publishing(Receiver<bool>),
+    Failed,
+}
+#[derive(Debug)]
+pub(super) struct Output {
+    generation: u64,
+    token: u64,
+    barrier: Option<Barrier>,
+    phase: Phase,
+    sent: bool,
+}
+
+impl Output {
+    pub(super) fn new(generation: u64, barrier: Option<Barrier>) -> Self {
+        Self {
+            generation,
+            token: views::serial(),
+            barrier,
+            phase: Phase::Waiting,
+            sent: false,
+        }
+    }
+}
+impl Drop for Output {
+    fn drop(&mut self) {
+        if let Phase::Sent(file) = std::mem::replace(&mut self.phase, Phase::Failed) {
+            winc_editor::background::spawn(move || drop(file));
+        }
+    }
+}
+
+fn worker<T: Send + 'static>(
+    proxy: Option<crate::winc::WindowProxy>,
+    run: impl FnOnce() -> T + Send + 'static,
+) -> Receiver<T> {
+    let (tx, rx) = mpsc::channel();
+    winc_editor::background::spawn_blocking(move || {
+        if tx.send(run()).is_ok()
+            && let Some(proxy) = proxy
+        {
+            let _ = proxy.send_event(UserEvent::ImageReady);
+        }
+    });
+    rx
+}
+
+fn number(n: u64) -> Json {
+    Json::Number(n as f64)
+}
+fn string(s: &str) -> Json {
+    Json::String(s.into())
+}
+
+impl Pending {
+    pub(in crate::app::plugins::code) fn revoke_stage(&mut self) {
+        if self.stage.is_some() {
+            self.written = Arc::new(AtomicBool::new(false))
+        }
+    }
+    fn advance(&mut self, app: &mut App) -> Option<bool> {
+        let target = self.destination()?.to_owned();
+        let output = self.stage.as_mut()?;
+        if !app.code_dispatching(&self.plugin, output.generation)
+            || !self.receipt.valid()
+            || app.plugin_page_file(self.tab) != Some(&self.file)
+        {
+            return Some(false);
+        }
+        match &output.phase {
+            Phase::Failed => return Some(false),
+            Phase::Sent(_) => return None,
+            Phase::Publishing(rx) => {
+                return match rx.try_recv() {
+                    Ok(success) => Some(success),
+                    Err(TryRecvError::Empty) => None,
+                    Err(_) => Some(false),
+                };
+            }
+            _ => {}
+        }
+        let plugins = app.plugins.as_mut()?;
+        let code = &plugins.code;
+        if let Some(b) = output.barrier {
+            let Some(now) = code.views.as_ref().and_then(|v| v.barrier(self.tab)) else {
+                return Some(false);
+            };
+            if !now.valid
+                || now.view != b.view
+                || now.snapshot != b.snapshot
+                || now.rejected != b.rejected
+            {
+                return Some(false);
+            }
+            if !now.ready {
+                return None;
+            }
+            self.version = now.version;
+        } else if !code
+            .staged
+            .get(&self.tab)
+            .is_some_and(|input| input.ready())
+        {
+            return Some(false);
+        }
+        if app
+            .editor
+            .document(self.tab)
+            .is_none_or(|doc| doc.revision != self.version)
+        {
+            return Some(false);
+        }
+        if matches!(output.phase, Phase::Waiting) {
+            let reservation = code.reserve_stage(FILE)?;
+            output.phase = Phase::Preparing(worker(app.link.proxy.clone(), move || {
+                Lease::reserved(None, reservation)
+            }));
+        }
+        let Phase::Preparing(rx) = &output.phase else {
+            return Some(false);
+        };
+        let lease = match rx.try_recv() {
+            Ok(Some(lease)) => lease,
+            Err(TryRecvError::Empty) => return None,
+            _ => return Some(false),
+        };
+        let Some(handle) = lease.output(output.token) else {
+            return Some(false);
+        };
+        let open = plugins.pages.get(self.tab)?;
+        let (path, remote) = place::file_fields(Some(&target));
+        let mut fields = vec![
+            ("page", string(&open.page)),
+            ("tab", number(self.tab.0)),
+            ("version", number(self.version)),
+            ("path", path),
+            ("remote", remote),
+            ("saveToken", string(self.token.as_ref()?)),
+            ("output", handle),
+        ];
+        if let Some(b) = output.barrier {
+            fields.extend([("view", number(b.view)), ("snapshot", number(b.snapshot))])
+        }
+        let body = Json::object([
+            ("jsonrpc", string("2.0")),
+            ("id", number(self.id)),
+            ("method", string("winc/save")),
+            ("params", Json::object(fields)),
+        ])
+        .compact();
+        let process = plugins.code.running.get_mut(&self.plugin)?;
+        if !process.send(body, Instant::now()) {
+            return Some(false);
+        }
+        output.sent = true;
+        output.phase = Phase::Sent(lease);
+        None
+    }
+}
+
+impl App {
+    pub(in crate::app::plugins) fn cancel_moved_stages(&mut self, from: &Path) {
+        let Some(p) = self.plugins.as_mut() else {
+            return;
+        };
+        for req in &mut p.code.saving {
+            if req.stage.is_some()
+                && (req.file.starts_with(from)
+                    || req.destination().is_some_and(|d| d.starts_with(from)))
+            {
+                req.until = Instant::now();
+                req.revoke_stage();
+            }
+        }
+    }
+
+    pub(super) fn advance_stages(&mut self, now: Instant) -> bool {
+        let Some(plugins) = self.plugins.as_ref() else {
+            return false;
+        };
+        if !plugins.code.saving.iter().any(|p| p.stage.is_some()) {
+            return false;
+        }
+        let mut done = None;
+        for i in 0..plugins.code.saving.len() {
+            let Some(p) = self.plugins.as_mut() else {
+                return false;
+            };
+            if p.code.saving[i].stage.is_none() || now >= p.code.saving[i].until {
+                continue;
+            }
+            let mut req = p.code.saving.swap_remove(i);
+            let result = req.advance(self);
+            if let Some(success) = result {
+                done = Some((req, success));
+                break;
+            }
+            let Some(p) = self.plugins.as_mut() else {
+                return false;
+            };
+            let last = p.code.saving.len();
+            p.code.saving.push(req);
+            p.code.saving.swap(i, last);
+        }
+        if let Some((req, success)) = done {
+            self.complete_page_request(req, success, false);
+            self.request_redraw();
+            return true;
+        }
+        false
+    }
+
+    pub(in crate::app::plugins::code) fn staged_reply(
+        &mut self,
+        plugin: &str,
+        id: u64,
+        body: Arc<str>,
+        received: Instant,
+    ) -> bool {
+        let Some(plugins) = self.plugins.as_ref() else {
+            return false;
+        };
+        let Some((at, req)) = plugins
+            .code
+            .saving
+            .iter()
+            .enumerate()
+            .find(|(_, p)| p.plugin == plugin && p.id == id && p.stage.is_some())
+        else {
+            return false;
+        };
+        let Some(output) = &req.stage else {
+            return false;
+        };
+        if !matches!(output.phase, Phase::Sent(_)) || received < req.started {
+            return true;
+        }
+        let Some(path) = req.destination().map(Path::to_owned) else {
+            return true;
+        };
+        let protected = host::protected(self, &path, Some(req.tab));
+        let order = plugins.code.writes.begin(Instant::now(), &path);
+        let current = self.plugin_page_file(req.tab) == Some(&req.file)
+            && self.code_dispatching(plugin, output.generation);
+        let Some(req) = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.code.saving.get_mut(at))
+        else {
+            return true;
+        };
+        let Some(output) = &mut req.stage else {
+            return true;
+        };
+        let Phase::Sent(lease) = std::mem::replace(&mut output.phase, Phase::Failed) else {
+            return true;
+        };
+        let deadline = req.until;
+        let (version, token) = (req.version, output.token);
+        let minimum = if output.barrier.is_some() { 1. } else { 0. };
+        let bound = req.receipt.clone();
+        let disk = req.disk.clone();
+        let permit = Arc::downgrade(&req.written);
+        output.phase = Phase::Publishing(worker(self.link.proxy.clone(), move || {
+            let publish = || {
+                if !current
+                    || !bound.valid()
+                    || Instant::now() >= deadline
+                    || permit.strong_count() == 0
+                {
+                    return None;
+                }
+                let protected = protected.ok()?;
+                let message = Json::parse(&body)?;
+                if message.get("jsonrpc")?.as_str()? != "2.0" || message.get("error").is_some() {
+                    return None;
+                }
+                let result = message.get("result")?;
+                if result.get("version")? != &number(version) {
+                    return None;
+                }
+                let count = integer(result.get("bytes"), minimum, FILE as f64)? as usize;
+                let mut data = lease.verified(result, token, count)?;
+                let mut version = disk.try_lock().ok()?;
+                let access = fs::FileAccess {
+                    root: None,
+                    limit: FILE,
+                    session: bound.session.as_ref(),
+                    deadline,
+                    cancelled: &|| !bound.valid() || permit.strong_count() == 0,
+                };
+                order
+                    .guarded(&path, &protected, &access, |access, protected| {
+                        access.write_from_checked(&path, &mut data, count, &mut version, protected)
+                    })
+                    .ok()?;
+                permit.upgrade()?.store(true, Ordering::Release);
+                Some(())
+            };
+            publish().is_some()
+        }));
+        true
+    }
+
+    pub(super) fn confirm_output(&mut self, req: &Pending, saved: bool) -> bool {
+        let Some(output) = &req.stage else {
+            return true;
+        };
+        if !output.sent || !self.code_dispatching(&req.plugin, output.generation) {
+            return false;
+        }
+        let Some(page) = self.plugin_page(req.tab) else {
+            return false;
+        };
+        let mut fields = vec![
+            ("page", string(&page.page)),
+            ("tab", number(req.tab.0)),
+            ("token", number(output.token)),
+            ("version", number(req.version)),
+            ("saved", Json::Bool(saved)),
+        ];
+        if !saved {
+            fields.push(("message", string(t!("plugin-page-save-failed"))))
+        }
+        self.code_send(&req.plugin, "winc/saveFinished", Json::object(fields));
+        if saved
+            && let Some(input) = self
+                .plugins
+                .as_mut()
+                .and_then(|p| p.code.staged.get_mut(&req.tab))
+        {
+            input.bound = req.receipt.clone()
+        }
+        if let Some(views) = self.plugins.as_mut().and_then(|p| p.code.views.as_mut()) {
+            if saved {
+                views.saved(req.tab, req.version, &req.receipt)
+            }
+            if output.barrier.is_some() {
+                return views
+                    .barrier(req.tab)
+                    .is_some_and(|b| b.ready && b.valid && b.version == req.version);
+            }
+        }
+        output.barrier.is_none()
+    }
+}

@@ -160,8 +160,10 @@ impl Editing {
 pub(super) type DiskVersion = Arc<std::sync::Mutex<Option<winc_backend::fs::Metadata>>>;
 
 /// 文档节点协商后的显示参数。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct DocumentSpec {
+    /// 按声明顺序保存批注工具。
+    pub tools: Option<Arc<[super::code::views::Tool]>>,
     /// 嵌入高度，独占页面时留空。
     pub height: Option<u16>,
     /// 使用本机文件传递像素。
@@ -243,7 +245,7 @@ impl PageField {
     }
 
     /// 创建文字为 `value` 的输入框，`multiline` 为真时可以输入多行。
-    fn new(
+    pub(super) fn new(
         id: &str,
         value: &Arc<String>,
         chars: usize,

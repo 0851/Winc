@@ -546,6 +546,15 @@ impl App {
                 let Some(open) = pages.get_mut(doc).filter(|p| !p.detached()) else {
                     continue;
                 };
+                if plugins
+                    .code
+                    .views
+                    .as_ref()
+                    .is_some_and(|views| views.protected(doc, tree))
+                {
+                    broadcast.refused = true;
+                    continue;
+                }
                 // 移除前面的标签会改变序号，先按新位置确认输入框是否仍然可见。
                 if composing == Some(doc)
                     && (!open.keeps_input(tree, delivery.removal.as_ref())

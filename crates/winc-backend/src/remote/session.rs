@@ -201,6 +201,7 @@ impl Session {
         data: Option<&[u8]>,
         version: Option<&mut Option<Metadata>>,
         protected: &[PathBuf],
+        mut out: Option<&mut dyn io::Write>,
     ) -> io::Result<Vec<u8>> {
         let (limit, deadline, cancelled) = (access.limit, access.deadline, access.cancelled);
         let mut payload = self.file_payload(path, access)?.flag(data.is_some());
@@ -239,6 +240,7 @@ impl Session {
         let (id, replies) = self.submit(kind, payload.finish(), deadline)?;
         let result = (|| {
             let mut bytes = Vec::new();
+            let mut count = 0;
             loop {
                 let frame = receive(&replies, deadline, cancelled)?;
                 if frame.kind != kind::CHUNK {
@@ -254,10 +256,15 @@ impl Session {
                     }
                     return Ok(bytes);
                 }
-                if frame.payload.len() > limit - bytes.len() || data.is_some() {
+                if frame.payload.len() > limit - count || data.is_some() {
                     return Err(wire::invalid("invalid file data"));
                 }
-                bytes.extend(frame.payload);
+                count += frame.payload.len();
+                if let Some(dest) = &mut out {
+                    dest.write_all(&frame.payload)?
+                } else {
+                    bytes.extend(frame.payload);
+                }
             }
         })();
         if result.is_err() && self.connection.link.forget(id) {

@@ -140,6 +140,9 @@ impl App {
             return None;
         }
         let doc = self.keyboard_page()?;
+        if self.ink_typing(doc) {
+            return self.ink_input(doc);
+        }
         self.plugin_page_mut(doc)?.focused_input()
     }
 
@@ -148,14 +151,15 @@ impl App {
         let Some(doc) = self.keyboard_page() else {
             return false;
         };
-        self.plugin_page(doc).is_some_and(|page| {
-            let focus = page.focus.as_deref();
-            focus.is_some_and(|focus| {
-                page.inputs
-                    .iter()
-                    .any(|input| input.id == focus && !input.disabled)
+        self.ink_typing(doc)
+            || self.plugin_page(doc).is_some_and(|page| {
+                let focus = page.focus.as_deref();
+                focus.is_some_and(|focus| {
+                    page.inputs
+                        .iter()
+                        .any(|input| input.id == focus && !input.disabled)
+                })
             })
-        })
     }
 
     /// 把页面 `doc` 的焦点交给输入框 `id`，键盘输入进入输入框。
@@ -235,6 +239,19 @@ impl App {
             return false;
         };
         self.page_interaction(Some(doc));
+        if self.ink_typing(doc) {
+            match key {
+                Key::Named(NamedKey::Escape) => {
+                    self.finish_caption(doc, true);
+                }
+                Key::Named(NamedKey::Enter) if !cmd => self.edit_field(|f| f.insert("\n")),
+                Key::Named(NamedKey::Tab | NamedKey::Enter) => {
+                    self.finish_caption(doc, false);
+                }
+                _ => return false,
+            }
+            return true;
+        }
         let shift = self.pointer.modifiers.shift_key();
         let Some(input) = self.focused_page_field() else {
             return false;
@@ -320,6 +337,17 @@ impl App {
         let Some(doc) = self.keyboard_page() else {
             return;
         };
+        if self.ink_typing(doc)
+            && let Some(i) = self.ink_input(doc)
+        {
+            clip_field(&mut i.field, MAX_FIELD_TEXT);
+            i.edited();
+            if let Some(page) = self.plugin_page_mut(doc) {
+                page.local_revision += 1
+            }
+            self.page_modified(doc);
+            return;
+        }
         let Some(page) = self.plugin_page_mut(doc) else {
             return;
         };

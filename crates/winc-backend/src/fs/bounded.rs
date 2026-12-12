@@ -40,7 +40,7 @@ impl FileAccess<'_> {
     ///
     /// 目标越界、文件过大、读写失败、超时或取消时返回错误。
     pub fn transfer(&self, path: &Path, data: Option<&[u8]>) -> io::Result<Vec<u8>> {
-        self.transfer_inner(path, data, None, &[])
+        self.transfer_inner(path, data, None, &[], None)
     }
 
     /// 读取时记录文件版本，写入时核对并更新版本。没有版本时只能新建文件。
@@ -54,7 +54,7 @@ impl FileAccess<'_> {
         data: Option<&[u8]>,
         version: &mut Option<Metadata>,
     ) -> io::Result<Vec<u8>> {
-        self.transfer_inner(path, data, Some(version), &[])
+        self.transfer_inner(path, data, Some(version), &[], None)
     }
 
     /// 写入时排除其他页面保留的文件及其别名。
@@ -69,7 +69,7 @@ impl FileAccess<'_> {
         version: Option<&mut Option<Metadata>>,
         protected: &[PathBuf],
     ) -> io::Result<Vec<u8>> {
-        self.transfer_inner(path, Some(data), version, protected)
+        self.transfer_inner(path, Some(data), version, protected, None)
     }
 
     /// 在工作线程核对本机写入准备期间新增的保留路径，也检查尚未创建的目标。
@@ -182,12 +182,72 @@ impl FileAccess<'_> {
         Ok((target, Some(anchor)))
     }
 
+    /// 将已核对版本的文件分块写入调用方持有的临时文件。
+    ///
+    /// # Errors
+    ///
+    /// 读取期间版本变化、传输失败或写入失败时返回错误。
+    pub fn read_into_checked(
+        &self,
+        path: &Path,
+        out: &mut dyn io::Write,
+        version: &mut Option<Metadata>,
+    ) -> io::Result<()> {
+        self.transfer_inner(path, None, Some(version), &[], Some(out))
+            .map(drop)
+    }
+
+    /// 从已打开的文件流发布完整内容。校验长度后才允许替换目标。
+    ///
+    /// # Errors
+    ///
+    /// 内容过长、读取中断、目标发生变化或写入失败时返回错误。
+    pub fn write_from_checked(
+        &self,
+        path: &Path,
+        source: &mut dyn Read,
+        length: usize,
+        version: &mut Option<Metadata>,
+        protected: &[PathBuf],
+    ) -> io::Result<()> {
+        self.check()?;
+        if length > self.limit {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        let copy = |out: &mut dyn io::Write| {
+            let mut buf = vec![0; 64 << 10];
+            let mut left = length;
+            while left > 0 {
+                self.check()?;
+                let n = left.min(buf.len());
+                source.read_exact(&mut buf[..n])?;
+                out.write_all(&buf[..n])?;
+                left -= n;
+            }
+            if source.read(&mut buf[..1])? != 0 {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            Ok(())
+        };
+        if crate::is_remote(path) {
+            let mut bytes = Vec::with_capacity(length);
+            let mut copy = copy;
+            copy(&mut bytes)?;
+            return self
+                .write_excluding(path, &bytes, Some(version), protected)
+                .map(drop);
+        }
+        self.local(path, Some(copy), Some(version), protected, None)
+            .map(drop)
+    }
+
     fn transfer_inner(
         &self,
         path: &Path,
         data: Option<&[u8]>,
         version: Option<&mut Option<Metadata>>,
         protected: &[PathBuf],
+        out: Option<&mut dyn io::Write>,
     ) -> io::Result<Vec<u8>> {
         self.check()?;
         if data.is_some_and(|bytes| bytes.len() > self.limit) {
@@ -195,14 +255,27 @@ impl FileAccess<'_> {
         }
         if crate::is_remote(path) {
             let session = self.session.ok_or(io::ErrorKind::NotConnected)?;
-            return session.file(path, self, data, version, protected);
+            return session.file(path, self, data, version, protected, out);
         }
-        let (resolved, anchor) = self.target(path, data.is_some())?;
+        let write = data.map(|bytes| move |out: &mut dyn io::Write| out.write_all(bytes));
+        self.local(path, write, version, protected, out)
+    }
+
+    fn local(
+        &self,
+        path: &Path,
+        write: Option<impl FnOnce(&mut dyn io::Write) -> io::Result<()>>,
+        version: Option<&mut Option<Metadata>>,
+        protected: &[PathBuf],
+        mut out: Option<&mut dyn io::Write>,
+    ) -> io::Result<Vec<u8>> {
+        let writing = write.is_some();
+        let (resolved, anchor) = self.target(path, writing)?;
         let target = anchor.as_ref().map_or(&resolved, |a| &a.path);
-        let expected = version.as_deref().copied().filter(|_| data.is_some());
+        let expected = version.as_deref().copied().filter(|_| writing);
         let check = || {
             self.check()?;
-            if resolve(path, data.is_some())? != resolved
+            if resolve(path, writing)? != resolved
                 || self
                     .root
                     .is_some_and(|root| !canonical(root).is_ok_and(|dir| resolved.starts_with(dir)))
@@ -217,7 +290,7 @@ impl FileAccess<'_> {
                     self.validate(&metadata)?;
                     Some(metadata)
                 }
-                Err(error) if data.is_some() && error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) if writing && error.kind() == io::ErrorKind::NotFound => None,
                 Err(error) => return Err(error),
             };
             self.exclude(&resolved, current.as_ref(), protected)?;
@@ -229,9 +302,8 @@ impl FileAccess<'_> {
             Ok(current)
         };
         let initial = check()?;
-        if let Some(bytes) = data {
+        if let Some(write) = write {
             let options = SaveOptions::default();
-            let write = |out: &mut dyn std::io::Write| out.write_all(bytes);
             let written = save::save_local_with(target, &options, write, |tmp, dest| {
                 let _guard = publication(&resolved)
                     .lock()
@@ -294,6 +366,7 @@ impl FileAccess<'_> {
         }
         let mut input = file.take((self.limit as u64).saturating_add(1));
         let mut bytes = Vec::new();
+        let mut count = 0;
         let mut buffer = vec![0; 64 << 10];
         loop {
             self.check()?;
@@ -308,10 +381,15 @@ impl FileAccess<'_> {
                 }
                 return Ok(bytes);
             }
-            if len > self.limit - bytes.len() {
+            if len > self.limit - count {
                 return Err(io::ErrorKind::FileTooLarge.into());
             }
-            bytes.extend_from_slice(&buffer[..len]);
+            count += len;
+            if let Some(dest) = &mut out {
+                dest.write_all(&buffer[..len])?
+            } else {
+                bytes.extend_from_slice(&buffer[..len]);
+            }
         }
     }
 

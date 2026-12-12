@@ -174,10 +174,10 @@ fn limits() -> Json {
 }
 
 /// 协议版本内新增的字段按名称协商。
-pub(in crate::app::plugins::code) fn capabilities(images: bool) -> Json {
+pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(17.0)),
-        ("documentView", code::views::capability(images)),
+        ("revision", Json::Number(18.0)),
+        ("documentView", code::views::capability()),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
         ("limits", limits()),
@@ -218,6 +218,7 @@ pub(in crate::app::plugins::code) fn capabilities(images: bool) -> Json {
                 "winc/statusClicked",
                 "winc/diffClosed",
                 "$/cancelRequest",
+                "winc/saveFinished",
                 "winc/releaseView",
                 "winc/exit",
             ]),
@@ -230,6 +231,7 @@ pub(in crate::app::plugins::code) fn capabilities(images: bool) -> Json {
                 "winc/viewLayout",
                 "winc/viewTile",
                 "winc/viewLayer",
+                "winc/viewEdit",
             ]),
         ),
         (
@@ -310,7 +312,11 @@ pub(in crate::app::plugins::code) fn capabilities(images: bool) -> Json {
                     "winc/viewTile",
                     "view snapshot index size rect scale devicePixelRatio format target",
                 ),
-                ("winc/viewLayer", "view snapshot index kind start geometry"),
+                (
+                    "winc/viewLayer",
+                    "view snapshot index kind start geometry version",
+                ),
+                ("winc/viewEdit", "view snapshot version sequence operation"),
                 ("winc/releaseView", "view snapshot"),
                 ("$/cancelRequest", "id"),
                 ("winc/render", "tab width"),
@@ -329,8 +335,16 @@ pub(in crate::app::plugins::code) fn capabilities(images: bool) -> Json {
                 ("winc/run", "cwd stdin timeout"),
                 ("winc/setDirty", "page tab dirty version edits checkpoint"),
                 ("winc/setFileMarks", "replace"),
-                ("winc/save", "page tab path remote version saveToken"),
-                ("winc/readFile", "offset length tab"),
+                (
+                    "winc/save",
+                    "page tab path remote version saveToken view snapshot output",
+                ),
+                ("winc/saveFinished", "page tab version token saved message"),
+                (
+                    "winc/revert",
+                    "page tab path remote version view snapshot content",
+                ),
+                ("winc/readFile", "offset length tab staged"),
                 ("winc/writeFile", "offset length saveToken"),
                 (
                     "winc/showDiff",

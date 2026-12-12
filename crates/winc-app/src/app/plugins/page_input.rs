@@ -24,6 +24,8 @@ use crate::layout::page_column;
 pub(crate) enum HitKind {
     /// 按钮，点击时把标识发回插件。
     Button,
+    /// 本地处理的批注工具及其视图。
+    Ink(u64, super::code::views::Button),
     /// 不可点击的按钮，只显示悬停提示。
     Inert,
     /// 链接，显示手形光标。
@@ -272,6 +274,10 @@ impl App {
         }
         self.page_interaction(Some(doc));
         match kind {
+            HitKind::Ink(view, b) => {
+                self.ink_button(doc, view, b, Some(rect));
+                return;
+            }
             HitKind::Field(pane) => {
                 let (revision, view, ..) = hit.stamp;
                 let Some(paint) = self

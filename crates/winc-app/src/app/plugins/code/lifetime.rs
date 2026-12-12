@@ -112,6 +112,13 @@ impl App {
             }) {
                 self.editor.documents[index].history.mark_unsaved();
                 page.editing = Editing::Detached;
+                if page.checkpoint.is_none() {
+                    page.checkpoint = plugins
+                        .code
+                        .views
+                        .as_ref()
+                        .and_then(|v| v.recovery(page.doc));
+                }
                 for state in page.view.anims.values_mut() {
                     state.playing = false;
                     state.next = None;
@@ -163,7 +170,9 @@ impl App {
         };
         for pending in code.saving.iter_mut().filter(|p| p.plugin == plugin) {
             pending.until = Instant::now();
+            pending.revoke_stage();
         }
+        code.staged.retain(|_, s| s.plugin != plugin);
         process.stop();
         let generation = process.generation;
         let followed = std::mem::take(&mut process.followed);

@@ -1,5 +1,6 @@
 //! 文档视图沿用页面滚动条，图块与文字标记裁剪到同一视口。
 
+mod toolbar;
 use super::*;
 use crate::app::plugins::code::views::{Paint, Status};
 use crate::app::plugins::pages::DocumentSpec;
@@ -12,7 +13,7 @@ pub(super) fn draw(
     frame: &mut Frame<'_>,
     paint: &mut RowPaint,
     id: &Arc<str>,
-    spec: DocumentSpec,
+    spec: &DocumentSpec,
     row: Rect,
 ) {
     let area = if spec.height.is_none() {
@@ -24,6 +25,15 @@ pub(super) fn draw(
     if clip.w <= 0. || clip.h <= 0. {
         return;
     }
+    let toolbar = spec
+        .tools
+        .as_ref()
+        .and_then(|_| app.ink_toolbar(paint.doc, id));
+    let view = toolbar.as_ref().map(|(v, _)| *v);
+    let area = toolbar.map_or(area, |bar| {
+        toolbar::draw(app, frame, (paint.doc, id), bar, area, clip)
+    });
+    let clip = area.intersect(clip);
     let scale = frame.scale();
     let p = app.palette.clone();
     let state = app.paint_document(
@@ -58,6 +68,24 @@ pub(super) fn draw(
             }
         },
     );
+    if let Some(view) = view {
+        let focused = app.focus == Focus::PageField
+            && app.keyboard_page() == Some(paint.doc)
+            && !paint.background;
+        app.paint_ink(view, frame, |app, frame, rect, clip, input, cache| {
+            cache.with_view(input, paint.background, |cache, input| {
+                cache.measure(
+                    app,
+                    frame,
+                    (rect.w - 2. * DIALOG_FIELD_INSET).max(1.),
+                    input,
+                    focused,
+                    Some(true),
+                );
+                draw_input(app, frame, (input, cache), "", (rect, clip), focused)
+            })
+        })
+    }
     let (scroll, max, status) = state.unwrap_or((0., 0., Status::Failed));
     if !matches!(status, Status::Ready) {
         let label = if matches!(status, Status::Loading) {

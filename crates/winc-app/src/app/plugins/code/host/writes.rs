@@ -59,7 +59,11 @@ impl Writes {
     }
 
     /// 分派到工作线程之前确定顺序，首块持有位置直到发布或放弃。
-    pub(super) fn begin(&self, received: Instant, path: &Path) -> Arc<Ordinary> {
+    pub(in crate::app::plugins::code) fn begin(
+        &self,
+        received: Instant,
+        path: &Path,
+    ) -> Arc<Ordinary> {
         let path = Arc::<Path>::from(path);
         let state = self.0.get_or_init(Arc::default);
         let id = state.next.fetch_add(1, Ordering::Relaxed);
@@ -80,7 +84,7 @@ impl Writes {
     }
 }
 
-pub(super) struct Ordinary {
+pub(in crate::app::plugins::code) struct Ordinary {
     received: Instant,
     id: u64,
     path: Arc<Path>,
@@ -189,6 +193,18 @@ impl Ordinary {
         reserved: &[PathBuf],
         access: &fs::FileAccess<'_>,
     ) -> io::Result<Vec<u8>> {
+        self.guarded(path, reserved, access, |guarded, protected| {
+            guarded.write_excluding(path, data, None, protected)
+        })
+    }
+
+    pub(in crate::app::plugins::code) fn guarded<T>(
+        &self,
+        path: &Path,
+        reserved: &[PathBuf],
+        access: &fs::FileAccess<'_>,
+        publish: impl FnOnce(&fs::FileAccess<'_>, &[PathBuf]) -> io::Result<T>,
+    ) -> io::Result<T> {
         self.wait(access)?;
         let remote = if access.session.is_some() {
             match access.inspect(path) {
@@ -226,7 +242,7 @@ impl Ordinary {
             },
             ..*access
         };
-        let result = guarded.write_excluding(path, data, None, &protected);
+        let result = publish(&guarded, &protected);
         if conflict.get() {
             return Err(io::ErrorKind::AlreadyExists.into());
         }

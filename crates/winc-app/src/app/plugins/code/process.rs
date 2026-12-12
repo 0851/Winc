@@ -398,12 +398,7 @@ impl App {
         let now = Instant::now();
         let settings = (self.contributions())
             .and_then(|all| all.code.get(&plugin))
-            .map(|code| {
-                let mut patterns = code.pages.iter().flat_map(|p| &p.opens).peekable();
-                let images = patterns.peek().is_some()
-                    && patterns.all(|s| winc_preview::image::is_image(Path::new(s)));
-                (code.settings.clone(), images)
-            });
+            .map(|code| code.settings.clone());
         let name = self.plugin_display_name(&plugin);
         let root = self.editor.root();
         let workspace = place::place(root);
@@ -419,11 +414,11 @@ impl App {
         };
         let failed = result.is_err();
         let message = match (result, settings) {
-            (Ok(peer), Some((settings, images))) => {
+            (Ok(peer), Some(settings)) => {
                 let hello = Json::object([
                     ("protocol", Json::Number(PROTOCOL)),
                     ("version", Json::String(winc_version::VERSION.to_owned())),
-                    ("capabilities", messages::capabilities(images)),
+                    ("capabilities", messages::capabilities()),
                     ("plugin", Json::String(plugin.clone())),
                     (
                         "locale",
@@ -805,7 +800,9 @@ impl App {
                 edits,
             ),
             Inbound::PageReply { id, success, body } => {
-                if !self.view_reply(plugin, id, body) {
+                if !self.view_reply(plugin, id, body.clone())
+                    && !self.staged_reply(plugin, id, body, received)
+                {
                     self.page_reply(plugin, id, success, received)
                 }
             }
@@ -1146,8 +1143,8 @@ impl App {
         self.report_page_focus();
         let playing = self.page_tick(now);
         self.flush_page_inputs();
-        let saving = self.page_save_tick(now);
         let views = self.document_tick(now);
+        let saving = self.page_save_tick(now);
         let documents = self.code_documents_tick(now);
         self.code_watch_host();
         self.code_active_tick(now);

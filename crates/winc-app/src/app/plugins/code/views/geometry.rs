@@ -17,11 +17,12 @@ pub(super) struct Book {
     width: f64,
     pub text: bool,
     pub links: bool,
+    pub history: Option<annotations::History>,
 }
 
 impl Book {
     /// 校验页数和尺寸，并按逻辑页序累计高度。
-    pub fn read(value: &Json, spec: DocumentSpec) -> Option<Self> {
+    pub fn read(value: &Json, spec: &DocumentSpec) -> Option<Self> {
         let list = value.get("pages")?.as_array()?;
         if !(1..=PAGES).contains(&list.len()) {
             return None;
@@ -46,6 +47,14 @@ impl Book {
         }
         let has = |name| value.get("features").is_none_or(|v| includes(v, name));
         Some(Self {
+            history: if spec.tools.is_some()
+                && has("annotations")
+                && value.get("readOnly").and_then(Json::as_bool) == Some(false)
+            {
+                Some(annotations::History::read(value, false)?)
+            } else {
+                None
+            },
             pages,
             width,
             text: spec.text && has("text"),

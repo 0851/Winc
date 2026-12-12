@@ -340,14 +340,18 @@ impl App {
         {
             self.pointer.last_click = None;
         }
+        let ink = self.plugins.is_some() && self.touch_ink(touch.force.map(|v| v.normalized()));
         let direct = touch.phase == TouchPhase::Started
             && !self.touch.active()
-            && self.touch_drag_at(point.0, point.1);
+            && (ink || self.touch_drag_at(point.0, point.1));
         let action = self.touch.update(&touch, point, Instant::now(), direct);
         if let Some(action) = action {
             self.apply_touch(action);
         }
         if !self.touch.active() {
+            if self.plugins.is_some() {
+                self.touch_ink(None);
+            }
             self.pointer.cursor_inside = false;
             self.set_hover(Hover::None);
         }
@@ -485,7 +489,10 @@ impl App {
             }
             // 只有滚动条和分隔条在落指时立即按下；此处的左键抬起保存尺寸并结束拖动，
             // 不触发按钮，也不放置文件。
-            Action::CancelDrag => self.on_mouse_up(MouseButton::Left),
+            Action::CancelDrag => {
+                self.cancel_ink();
+                self.on_mouse_up(MouseButton::Left)
+            }
         }
     }
 }

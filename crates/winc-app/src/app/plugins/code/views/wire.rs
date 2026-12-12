@@ -1,12 +1,32 @@
 //! 文档快照和图块的本机传输。读取图块只使用创建时保留的文件句柄。
 
 use super::*;
-use std::io::{Read, Write};
+use std::io::Read;
 use tempfile::{NamedTempFile, TempDir};
 use winc_backend::fs;
 use winc_preview::image::Pixels;
 
-pub(super) struct Lease {
+use std::sync::atomic::AtomicUsize;
+
+#[derive(Debug)]
+pub(in crate::app::plugins::code) struct Reservation(Arc<AtomicUsize>, usize);
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.0.fetch_sub(self.1, Ordering::Relaxed);
+    }
+}
+impl CodeProcesses {
+    pub(in crate::app::plugins::code) fn reserve_stage(&self, n: usize) -> Option<Reservation> {
+        let used = self.staging.get_or_init(Default::default);
+        let old = used.fetch_add(n, Ordering::Relaxed);
+        (old + n <= 512 << 20).then_some(Reservation(used.clone(), n))
+    }
+}
+
+#[derive(Debug)]
+pub(in crate::app::plugins::code) struct Lease {
+    pub version: Option<fs::Metadata>,
+    reservation: Option<Reservation>,
     file: NamedTempFile,
     _dir: TempDir,
     bytes: usize,
@@ -23,29 +43,47 @@ impl Lease {
         }
         let dir = builder.prefix("winc-view-").tempdir().ok()?;
         let mut file = NamedTempFile::new_in(dir.path()).ok()?;
+        let mut version = None;
         let bytes = if let Some(input) = input {
-            let data = fs::FileAccess {
+            fs::FileAccess {
                 root: input.root.as_deref(),
                 limit: FILE,
                 session: input.bound.session.as_ref(),
                 deadline: input.deadline,
                 cancelled: &|| !input.bound.valid() || input.alive.strong_count() == 0,
             }
-            .transfer(&input.path, None)
+            .read_into_checked(&input.path, &mut file, &mut version)
             .ok()?;
-            file.write_all(&data).ok()?;
-            data.len()
+            let count = usize::try_from(version?.len).ok()?;
+            if count > FILE || file.as_file().metadata().ok()?.len() != count as u64 {
+                return None;
+            }
+            count
         } else {
             0
         };
         Some(Self {
             file,
             _dir: dir,
+            version,
+            reservation: None,
             bytes,
         })
     }
 
-    fn json(&self, token: u64, input: bool) -> Option<Json> {
+    pub fn reserved(input: Option<Input>, mut reservation: Reservation) -> Option<Self> {
+        let mut lease = Self::new(input)?;
+        if lease.version.is_some() {
+            reservation
+                .0
+                .fetch_sub(reservation.1 - lease.bytes, Ordering::Relaxed);
+            reservation.1 = lease.bytes;
+        }
+        lease.reservation = Some(reservation);
+        Some(lease)
+    }
+
+    pub fn json(&self, token: u64, input: bool) -> Option<Json> {
         let mut fields = vec![
             ("token", number(token)),
             ("path", string(self.file.path().to_str()?)),
@@ -57,37 +95,78 @@ impl Lease {
         Some(Json::object(fields))
     }
 
-    fn pixels(mut self, result: &Json, token: u64, bytes: usize) -> Option<Vec<u8>> {
+    pub fn output(&self, token: u64) -> Option<Json> {
+        let Json::Object(mut fields) = self.json(token, false)? else {
+            return None;
+        };
+        fields.insert("maxBytes".into(), number(FILE as u64));
+        Some(Json::Object(fields))
+    }
+    pub fn verified(self, result: &Json, token: u64, bytes: usize) -> Option<Verified> {
         if result.get("token") != Some(&number(token))
             || result.get("bytes") != Some(&number(bytes as u64))
         {
             return None;
         }
-        let valid = |file: &NamedTempFile| -> Option<()> {
-            let held = file.as_file().metadata().ok()?;
-            let path = fs::symlink_metadata(file.path()).ok()?;
-            if !path.is_file() || path.len != bytes as u64 || held.len() != path.len {
+        let modified = self.valid(bytes)?;
+        Some(Verified {
+            lease: self,
+            bytes,
+            modified,
+        })
+    }
+    fn valid(&self, bytes: usize) -> Option<std::time::SystemTime> {
+        let file = &self.file;
+        let held = file.as_file().metadata().ok()?;
+        let path = fs::symlink_metadata(file.path()).ok()?;
+        if !path.is_file() || path.len != bytes as u64 || held.len() != path.len {
+            return None;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let id = path.unix?;
+            if (held.dev(), held.ino(), held.nlink()) != (id.dev, id.ino, 1) {
                 return None;
             }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                let id = path.unix?;
-                if (held.dev(), held.ino(), held.nlink()) != (id.dev, id.ino, 1) {
-                    return None;
-                }
-            }
-            Some(())
-        };
-        valid(&self.file)?;
+        }
+        held.modified().ok()
+    }
+    pub fn pixels(self, result: &Json, token: u64, bytes: usize) -> Option<Vec<u8>> {
+        let mut input = self.verified(result, token, bytes)?;
         let mut data = vec![0; bytes];
-        self.file.read_exact(&mut data).ok()?;
-        valid(&self.file)?;
+        input.read_exact(&mut data).ok()?;
+        input.check().ok()?;
         Some(data)
     }
 }
 
-pub(super) struct Input {
+/// 发布前核对同一文件句柄、名称、长度与修改时间。
+pub(in crate::app::plugins::code) struct Verified {
+    lease: Lease,
+    bytes: usize,
+    modified: std::time::SystemTime,
+}
+impl Verified {
+    fn check(&self) -> std::io::Result<()> {
+        if self.lease.valid(self.bytes) == Some(self.modified) {
+            Ok(())
+        } else {
+            Err(std::io::ErrorKind::InvalidData.into())
+        }
+    }
+}
+impl Read for Verified {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.lease.file.read(buf)?;
+        if n == 0 {
+            self.check()?
+        }
+        Ok(n)
+    }
+}
+
+pub(in crate::app::plugins::code) struct Input {
     pub path: PathBuf,
     pub root: Option<PathBuf>,
     pub deadline: Instant,
@@ -130,6 +209,27 @@ impl Job {
                 ]);
                 "winc/viewLayout"
             }
+            Kind::Edit(..) => return None,
+            Kind::Objects(i, version, start) => {
+                fields.extend([
+                    ("version", number(version)),
+                    ("kind", string("objects")),
+                    ("index", number(i as u64)),
+                    ("start", number(start as u64)),
+                ]);
+                "winc/viewLayer"
+            }
+            Kind::Revert(snapshot, version) => {
+                fields.pop();
+                fields.extend([
+                    ("snapshot", number(snapshot)),
+                    ("page", string(&page.page)),
+                    ("tab", number(page.doc.0)),
+                    ("version", number(version)),
+                    ("content", self.lease.as_ref()?.json(self.token, true)?),
+                ]);
+                "winc/revert"
+            }
             Kind::Tile(d) => {
                 fields.extend([
                     ("index", number(d.tile.index as u64)),
@@ -170,6 +270,9 @@ impl Job {
 
 pub(super) enum Answer {
     Layout(Book),
+    Edited(annotations::Change),
+    Objects(Arc<Layer>, usize),
+    Rejected(String),
     Pixels(Pixels),
     Text(Box<text::Layer>),
 }
@@ -181,15 +284,28 @@ pub(super) fn decode(
     lease: Option<Lease>,
     spec: DocumentSpec,
     partial: Option<Box<text::Layer>>,
-    pages: usize,
+    (pages, context): (usize, Option<annotations::Context>),
 ) -> Option<Answer> {
     let message = Json::parse(body)?;
-    if message.get("error").is_some() || message.get("jsonrpc")?.as_str()? != "2.0" {
+    if message.get("jsonrpc")?.as_str()? != "2.0" {
         return None;
+    }
+    if let Some(error) = message.get("error") {
+        return Some(Answer::Rejected(messages::plain(
+            error.get("message")?.as_str()?,
+            256,
+            false,
+        )));
     }
     let result = message.get("result")?;
     Some(match kind {
-        Kind::Layout => Answer::Layout(Book::read(result, spec)?),
+        Kind::Layout | Kind::Revert(..) => Answer::Layout(Book::read(result, &spec)?),
+        Kind::Edit(..) | Kind::Objects(..) => {
+            if body.len() > LAYER && result.compact().len() > LAYER {
+                return None;
+            }
+            context?.decode(kind, result, pages)?
+        }
         Kind::Tile(d) => {
             let tile = d.tile;
             let bytes = tile.bytes();
@@ -220,6 +336,32 @@ pub(super) fn decode(
             Answer::Text(layer)
         }
     })
+}
+
+#[cfg(test)]
+#[test]
+fn truncated_output_cannot_replace_the_open_file() {
+    let file = NamedTempFile::new().unwrap();
+    fs::write(file.path(), b"original").unwrap();
+    let mut version = Some(fs::metadata(file.path()).unwrap());
+    let lease = Lease::new(None).unwrap();
+    let reply = Json::object([("token", number(1)), ("bytes", number(4))]);
+    lease.file.as_file().set_len(4).unwrap();
+    let mut source = lease.verified(&reply, 1, 4).unwrap();
+    source.lease.file.as_file().set_len(3).unwrap();
+    let access = fs::FileAccess {
+        root: None,
+        limit: 64,
+        session: None,
+        deadline: Instant::now() + Duration::from_secs(5),
+        cancelled: &|| false,
+    };
+    assert!(
+        access
+            .write_from_checked(file.path(), &mut source, 4, &mut version, &[])
+            .is_err()
+    );
+    assert_eq!(fs::read(file.path()).unwrap(), b"original")
 }
 
 #[cfg(test)]

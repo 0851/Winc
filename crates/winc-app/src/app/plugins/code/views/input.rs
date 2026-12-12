@@ -211,7 +211,7 @@ impl App {
             .map(|m| m.view)
     }
 
-    fn under(&self, doc: DocumentId, point: (f32, f32)) -> Option<u64> {
+    pub(super) fn under(&self, doc: DocumentId, point: (f32, f32)) -> Option<u64> {
         let page = self.plugin_page(doc)?;
         let PageState::Ready(tree) = &page.state else {
             return None;
@@ -260,6 +260,18 @@ impl App {
             }
             return false;
         };
+        if self.ink_typing(doc) {
+            if self
+                .ink_input(doc)
+                .is_some_and(|i| i.field.view.area.contains(pos.0, pos.1))
+            {
+                self.click_field(pos.0, pos.1);
+                return true;
+            }
+            if !self.finish_caption(doc, false) {
+                return true;
+            }
+        }
         let shift = self.pointer.modifiers.shift_key();
         let count = if shift {
             1
@@ -275,6 +287,15 @@ impl App {
         if let Some(page) = self.plugin_page_mut(doc) {
             page.focus = None;
             page.view.selection = None
+        }
+        let Some(v) = self.views_mut() else {
+            return false;
+        };
+        let Some(m) = v.mounts.iter_mut().find(|m| m.view == view) else {
+            return false;
+        };
+        if m.edit.is_some() && self.press_ink(view, doc, count) {
+            return true;
         }
         let Some(v) = self.views_mut() else {
             return false;
@@ -306,6 +327,9 @@ impl App {
 
     /// 拖选时在视口边缘连续滚动。
     pub(in crate::app) fn drag_document(&mut self, doc: DocumentId) -> bool {
+        if self.ink_move(doc, false) {
+            return true;
+        }
         let pos = self.pointer.mouse;
         let Some(v) = self.views_mut() else {
             return false;
@@ -340,6 +364,9 @@ impl App {
 
     /// 内部位置直接滚动，外部地址须从提示条确认。
     pub(in crate::app) fn release_document(&mut self, doc: DocumentId) {
+        if self.ink_move(doc, true) {
+            return;
+        }
         let pos = self.pointer.mouse;
         let Some(d) = self.views_mut().and_then(|v| v.drag.take()) else {
             return;
@@ -502,6 +529,17 @@ impl App {
 
     /// 文档获得焦点时优先处理导航键。
     pub(in crate::app) fn document_key(&mut self, doc: DocumentId, key: &Key) -> bool {
+        if matches!(key, Key::Named(NamedKey::Tab))
+            && self.active_view(doc).is_none()
+            && self.plugin_page(doc).is_some_and(|p| p.focus.is_none())
+            && let Some(v) = self.views_mut()
+            && let Some(m) = v
+                .mounts
+                .iter()
+                .find(|m| m.doc == doc && m.shown && m.edit.is_some() && !m.failed)
+        {
+            v.focus = Some(m.view)
+        }
         let Some(view) = self.active_view(doc) else {
             return false;
         };
@@ -510,6 +548,9 @@ impl App {
             return true;
         }
         let back = self.pointer.modifiers.shift_key();
+        if self.ink_key(doc, view, key, back) {
+            return true;
+        }
         let Some(v) = self.views_mut() else {
             return false;
         };

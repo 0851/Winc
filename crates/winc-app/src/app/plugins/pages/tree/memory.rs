@@ -65,6 +65,9 @@ impl NodeKind {
             Self::List { items, .. } => {
                 strings(items) + (items.capacity() - items.len()) * size_of::<String>()
             }
+            Self::DocumentView(spec) => spec.tools.as_deref().map_or(0, |list| {
+                32 + size_of_val(list) + list.iter().map(|t| t.bytes()).sum::<usize>()
+            }),
             Self::Button { text, tooltip, .. } => {
                 text.capacity() + tooltip.as_ref().map_or(0, String::capacity)
             }

@@ -1,5 +1,6 @@
 //! 文件页面的修改版本、保存和放弃修改。各标签独立等待应答。
 
+mod staged;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::messages::{Inbound, MAX_INTEGER, Reason, integer};
@@ -41,6 +42,7 @@ pub(super) struct Pending {
     after: After,
     deferred: Option<CloseRequest>,
     disk: DiskVersion,
+    stage: Option<Box<staged::Output>>,
     token: Option<String>,
     /// 发出请求时有效的工作区和目标连接。
     pub(super) receipt: workspace::Receipt,
@@ -64,7 +66,8 @@ impl Pending {
         path: &Path,
         received: Instant,
     ) -> Option<(DiskVersion, std::sync::Weak<AtomicBool>, Instant)> {
-        if self.plugin != plugin
+        if self.stage.is_some()
+            || self.plugin != plugin
             || self.token.as_deref() != Some(token)
             || self.destination() != Some(path)
             || self.started > received
@@ -216,6 +219,11 @@ impl App {
         else {
             return;
         };
+        if let Some(c) = plugins.code.staged.get(&id)
+            && c.ready()
+        {
+            c.release()
+        }
         let Some(doc) = self.editor.document_mut(id) else {
             return;
         };
@@ -223,6 +231,23 @@ impl App {
             return;
         }
         let pending = plugins.code.saving.iter().find(|p| p.tab == id);
+        if !dirty && let Some(request) = pending {
+            if let Some(v) = version
+                && request.stage.is_some()
+                && plugins.code.views.is_none()
+            {
+                doc.revision = v
+            }
+            return;
+        }
+        if plugins
+            .code
+            .views
+            .as_mut()
+            .is_some_and(|v| !v.reported(id, dirty, version))
+        {
+            return;
+        }
         if !dirty
             && plugins
                 .code
@@ -284,7 +309,7 @@ impl App {
     /// 只发送已提交的输入，涉及组字所在标签的操作等输入法结束后再执行。
     pub(in crate::app) fn prepare_page_save(
         &mut self,
-        affects: impl FnOnce(DocumentId) -> bool,
+        affects: impl Fn(DocumentId) -> bool,
     ) -> bool {
         if self.plugins.is_none() {
             return true;
@@ -297,7 +322,7 @@ impl App {
             self.notify(NoticeKind::Error, t!("plugin-page-composing"));
             return false;
         }
-        true
+        self.finish_ink_inputs(affects)
     }
 
     /// 同一批次内等待放弃的文档不参与自动保存。
@@ -461,6 +486,12 @@ impl App {
         let Some(doc) = self.editor.document(tab) else {
             return Some(after);
         };
+        let barrier = plugins.code.views.as_ref().and_then(|v| v.barrier(tab));
+        let saving = !matches!(after, After::Discard(_));
+        if barrier.is_some_and(|b| !saving || !b.valid) {
+            return Some(after);
+        }
+        let staged = barrier.is_some() || saving && plugins.code.staged.contains_key(&tab);
         let Some(process) = plugins
             .code
             .running
@@ -470,7 +501,6 @@ impl App {
             return Some(after);
         };
         let target = to.as_ref().unwrap_or(file);
-        let saving = !matches!(after, After::Discard(_));
         let Ok(receipt) = plugins.code.source.capture().bind(saving.then_some(target)) else {
             return Some(after);
         };
@@ -487,10 +517,12 @@ impl App {
             let Some(spec) = plugins.active.code.get(&open.plugin) else {
                 return Some(after);
             };
-            match scope::root(&spec.grants, self.editor.root()) {
-                Ok(None) => direct = disk.try_lock().is_ok_and(|version| version.is_none()),
-                Ok(Some(dir)) if scope::inside(target, dir) => {}
-                _ => return Some(after),
+            if !staged {
+                match scope::root(&spec.grants, self.editor.root()) {
+                    Ok(None) => direct = disk.try_lock().is_ok_and(|version| version.is_none()),
+                    Ok(Some(dir)) if scope::inside(target, dir) => {}
+                    _ => return Some(after),
+                }
             }
         }
         let (path, remote) = place::file_fields(Some(target));
@@ -522,7 +554,7 @@ impl App {
         ])
         .compact();
         let now = Instant::now();
-        if !process.send(body, now) {
+        if !staged && !process.send(body, now) {
             return Some(after);
         }
         if saving {
@@ -543,6 +575,7 @@ impl App {
         }
         plugins.code.saving.push(Pending {
             deferred: None,
+            stage: staged.then(|| Box::new(staged::Output::new(process.generation, barrier))),
             disk,
             token,
             receipt,
@@ -563,6 +596,11 @@ impl App {
 
     /// 超时的保存保留修改，放弃操作按已确认的版本继续。
     pub(super) fn page_save_tick(&mut self, now: Instant) -> Option<Instant> {
+        for _ in 0..MAX_REQUESTS {
+            if !self.advance_stages(now) {
+                break;
+            }
+        }
         loop {
             let pending = &mut self.plugins.as_mut()?.code.saving;
             let (at, first) = pending.iter().enumerate().min_by_key(|(_, p)| p.until)?;
@@ -580,10 +618,9 @@ impl App {
             return;
         };
         let pending = &mut plugins.code.saving;
-        let Some(at) = pending
-            .iter()
-            .position(|p| p.plugin == plugin && p.id == id && p.started <= received)
-        else {
+        let Some(at) = pending.iter().position(|p| {
+            p.stage.is_none() && p.plugin == plugin && p.id == id && p.started <= received
+        }) else {
             return;
         };
         let reply = pending.swap_remove(at);
@@ -598,7 +635,7 @@ impl App {
             plugins.code.writes.changed(target);
         }
         let written = pending.written.load(Ordering::Acquire);
-        drop(pending.written);
+        let staged = pending.stage.is_some();
         self.flush_page_inputs();
         let tab = pending.tab;
         let current = self.plugin_page_file(tab) == Some(pending.file.as_path())
@@ -606,10 +643,29 @@ impl App {
                 .editor
                 .document(tab)
                 .is_some_and(|d| d.revision == pending.version);
+        let confirmed = success
+            && !expired
+            && written
+            && pending.receipt.valid()
+            && self.plugin_page_file(tab) == Some(pending.file.as_path());
+        let current = self.confirm_output(&pending, confirmed) && current;
+        drop(pending.written);
+        if confirmed
+            && (current || staged)
+            && let Some(path) = pending.to
+            && let Some(doc) = self.editor.document_mut(tab)
+            && let Some(plugins) = &mut self.plugins
+            && let Some(page) = plugins.pages.get_mut(tab)
+        {
+            doc.title = Some(winc_editor::display_name(&path).into_owned());
+            page.file = Some(path);
+            page.disk = Some(pending.disk);
+            plugins.pages.index_files();
+        }
         let mut retry = pending.deferred;
         if let After::Discard(batch) = pending.after {
             self.continue_discard(batch);
-        } else if success && !expired && current && written && pending.receipt.valid() {
+        } else if confirmed && current {
             if let Some(page) = self.plugin_page_mut(tab) {
                 page.checkpoint = None;
                 for input in &mut page.inputs {
@@ -618,23 +674,22 @@ impl App {
             }
             if let Some(doc) = self.editor.document_mut(tab) {
                 doc.history.mark_saved();
-                if let Some(path) = pending.to {
-                    doc.title = Some(winc_editor::display_name(&path).into_owned());
-                    if let Some(plugins) = &mut self.plugins
-                        && let Some(page) = plugins.pages.get_mut(tab)
-                    {
-                        page.file = Some(path);
-                        page.disk = Some(pending.disk);
-                        plugins.pages.index_files();
-                    }
-                }
             }
             self.request_redraw();
             if let After::Save(prompt) = pending.after {
                 self.save_then_close(prompt);
             }
         } else {
-            self.notify(NoticeKind::Error, t!("plugin-page-save-failed"));
+            if !confirmed || !staged {
+                self.notify(
+                    NoticeKind::Error,
+                    if staged {
+                        t!("plugin-page-conflict")
+                    } else {
+                        t!("plugin-page-save-failed")
+                    },
+                );
+            }
             if expired
                 && retry.is_none()
                 && let After::Save(prompt) = pending.after

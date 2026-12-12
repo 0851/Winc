@@ -184,7 +184,7 @@ impl<'a> Reader<'a> {
             return None;
         }
         let mut kind = kind(item, id, self)?;
-        if let NodeKind::DocumentView(spec) = kind
+        if let NodeKind::DocumentView(spec) = &kind
             && (self.ids.contains(id?) || depth != 0 && spec.height.is_none())
         {
             return None;
@@ -399,7 +399,9 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
     match kind {
         "heading" => Some(NodeKind::Heading(text()?)),
         "text" => text_kind(item),
-        "documentView" => super::views::declaration(item).map(NodeKind::DocumentView),
+        "documentView" => {
+            super::views::declaration(item, |v| reader.icons.get(v)).map(NodeKind::DocumentView)
+        }
         "separator" => Some(NodeKind::Separator),
         "markdown" => typeset::markdown(item, reader),
         "math" => typeset::math(item),

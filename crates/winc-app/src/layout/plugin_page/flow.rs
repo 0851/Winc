@@ -496,7 +496,7 @@ impl Flow<'_> {
             NodeKind::DocumentView(spec) => {
                 let Some(id) = &node.id else { return 0.0 };
                 (
-                    RowKind::DocumentView(id.clone(), *spec),
+                    RowKind::DocumentView(id.clone(), spec.clone()),
                     f32::from(spec.height.unwrap_or(1)),
                     width,
                 )

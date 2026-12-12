@@ -695,7 +695,7 @@ impl PageTree {
                 || self
                     .roots
                     .iter()
-                    .all(|n| !matches!(n.kind, NodeKind::DocumentView(s) if s.height.is_none())))
+                    .all(|n| !matches!(&n.kind, NodeKind::DocumentView(s) if s.height.is_none())))
     }
 
     fn finish(&mut self) {
@@ -869,7 +869,7 @@ impl PageTree {
         if node.kind.is_container() && depth >= MAX_DEPTH {
             return false;
         }
-        if let NodeKind::DocumentView(spec) = node.kind
+        if let NodeKind::DocumentView(spec) = &node.kind
             && spec.height.is_none()
             && (depth != 0 || self.roots.len() != 1)
         {

@@ -257,7 +257,7 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
         if frame.kind == kind::PART {
             let body = parts.entry(frame.id).or_insert_with(|| Some(Vec::new()));
             match body {
-                Some(sofar) if sofar.len() + frame.payload.len() <= UPLOAD_MAX => {
+                Some(sofar) if sofar.len() + frame.payload.len() <= (257 << 20) => {
                     sofar.extend_from_slice(&frame.payload);
                 }
                 _ => *body = None,
@@ -286,13 +286,18 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
             deadline = Some(Instant::now() + left.min(Duration::from_secs(600)));
             frame.payload.truncate(end);
         }
+        let size_limit = if frame.kind == kind::FILE_UNTIL {
+            257 << 20
+        } else {
+            UPLOAD_MAX
+        };
         match parts.remove(&frame.id) {
             None => {}
-            Some(Some(mut body)) => {
+            Some(Some(mut body)) if body.len() + frame.payload.len() <= size_limit => {
                 body.extend_from_slice(&frame.payload);
                 frame.payload = body;
             }
-            Some(None) => {
+            Some(_) => {
                 let too_large = Err(io::Error::other("request too large"));
                 if let Err(error) = reply(&output, frame.id, too_large) {
                     break Err(error);
@@ -473,7 +478,7 @@ fn transfer(frame: &Frame, job: &Job, output: &Output) -> io::Result<Vec<u8>> {
         .transpose()?;
     let requested = input.u64()?;
     let data = (input.u8()? != 0).then(|| input.bytes()).transpose()?;
-    let limit = requested.min(if data.is_some() { 16 << 20 } else { 256 << 20 }) as usize;
+    let mut limit = requested.min(256 << 20) as usize;
     let mut tracked = input.has_more();
     let mut version = if tracked && input.u8()? != 0 {
         Some(wire::read_metadata(&mut input)?)
@@ -503,6 +508,9 @@ fn transfer(frame: &Frame, job: &Job, output: &Output) -> io::Result<Vec<u8>> {
         }
     }
     input.finish()?;
+    if data.is_some() && (!tracked || job.deadline.is_none()) {
+        limit = limit.min(16 << 20);
+    }
     crate::ensure_local(&target)?;
     let cancelled = || job.cancelled.load(Ordering::Relaxed);
     let access = crate::fs::FileAccess {

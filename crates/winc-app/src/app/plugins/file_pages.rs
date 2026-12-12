@@ -206,6 +206,7 @@ impl App {
             self.editor.document_path(from),
             self.editor.document_path(to),
         );
+        self.cancel_moved_stages(&from);
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };

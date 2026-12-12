@@ -94,6 +94,8 @@ pub enum NoticeAction {
     ShowSkippedKeymap(String),
     /// 将已脱离进程的页面恢复文本打开为未命名文档。
     RecoverPage(DocumentId),
+    /// 仅确认指定视图当前待恢复的版本。
+    RevertAnnotations(DocumentId, u64, u64),
     /// 「打开设置」：打开插件设置页并定位到该设置，参数为插件标识和设置的键。
     ShowPluginSetting(Box<(String, String)>),
 }
@@ -132,6 +134,7 @@ impl NoticeAction {
         match self {
             NoticeAction::LspFailure { .. } => t!("lsp-show-log"),
             NoticeAction::OpenConfig(..) => t!("config-open"),
+            NoticeAction::RevertAnnotations(..) => t!("plugin-ink-revert"),
             NoticeAction::RecoverPage(_) => t!("plugin-page-open-recovery"),
             NoticeAction::EnableLsp(_) => t!("lsp-enable"),
             NoticeAction::InstallLsp { label, .. } => label,
@@ -496,6 +499,9 @@ impl App {
             NoticeAction::GrantPluginPermissions(grant) => {
                 let (approval, added) = *grant;
                 self.grant_plugin_permissions(approval, added);
+            }
+            NoticeAction::RevertAnnotations(doc, view, nonce) => {
+                self.confirm_revert(doc, view, nonce)
             }
             NoticeAction::RecoverPage(id) => {
                 if let Some(text) = self

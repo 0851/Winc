@@ -32,6 +32,23 @@ impl Job {
         {
             return false;
         }
+        if let Kind::Edit(version, seq) = self.kind {
+            let Some(op) = m.edit.as_ref().and_then(|e| e.queue.front()).cloned() else {
+                return false;
+            };
+            let (id, view, snapshot) = (self.id, self.view, m.snapshot);
+            self.stage = Stage::Sent;
+            return app
+                .plugins
+                .as_mut()
+                .and_then(|p| p.code.running.get_mut(&*self.plugin))
+                .is_some_and(|p| {
+                    p.generation == self.launch
+                        && p.notify_with(op.bytes(), Instant::now(), move || {
+                            op.request(id, view, snapshot, version, seq)
+                        })
+                });
+        }
         let Some(body) = self.request(m, page) else {
             return false;
         };
@@ -58,6 +75,27 @@ impl Mount {
     fn reject(&mut self, app: &mut App, kind: Kind, now: Instant) {
         match kind {
             Kind::Layout => self.failed = true,
+            Kind::Objects(index, ..) => {
+                if let Some(e) = self.edit.as_mut() {
+                    e.missing.insert(index);
+                }
+                app.notify(NoticeKind::Error, t!("plugin-view-failed"));
+            }
+            Kind::Revert(..) => {
+                if let Some(e) = self.edit.as_mut() {
+                    e.revert = None;
+                }
+                app.notify(NoticeKind::Error, t!("plugin-page-conflict"));
+            }
+            Kind::Edit(..) => {
+                if let Some(e) = self.edit.as_mut() {
+                    e.uncertain = true;
+                    e.revert = None;
+                    e.rejected += 1;
+                }
+                self.sync_dirty(app);
+                app.notify(NoticeKind::Error, t!("plugin-ink-unknown"));
+            }
             Kind::Layer(k) => self.unavailable(k, app),
             Kind::Tile(d) => self.raster.reject(d.tile, now),
         }
@@ -109,7 +147,30 @@ impl Views {
     }
 
     fn next(&self, m: &Mount) -> Option<Kind> {
-        if m.failed || !m.shown || self.jobs.len() >= 12 {
+        if m.failed || self.jobs.len() >= 12 {
+            return None;
+        }
+        if let Some(e) = &m.edit
+            && !self.jobs.iter().any(|j| {
+                j.view == m.view
+                    && matches!(
+                        j.kind,
+                        Kind::Edit(..) | Kind::Objects(..) | Kind::Revert(..)
+                    )
+            })
+            && let Some(kind) = e.need(&m.visible)
+            && (!matches!(kind, Kind::Objects(..))
+                || m.shown
+                    && self
+                        .jobs
+                        .iter()
+                        .filter(|j| matches!(j.kind, Kind::Layer(_) | Kind::Objects(..)))
+                        .count()
+                        < 2)
+        {
+            return Some(kind);
+        }
+        if !m.shown || m.edit.as_ref().is_some_and(|e| e.revert.is_some()) {
             return None;
         }
         let same = |j: &&Job| j.plugin == m.plugin;
@@ -127,7 +188,7 @@ impl Views {
         let layer = self
             .jobs
             .iter()
-            .filter(|j| matches!(j.kind, Kind::Layer(_)));
+            .filter(|j| matches!(j.kind, Kind::Layer(_) | Kind::Objects(..)));
         let room = tiles.clone().filter(same).count() < usize::from(m.spec.parallel)
             && tiles.count() < tiles::SLOTS;
         let need = room
@@ -171,8 +232,15 @@ impl Views {
             return false;
         }
         p.tokens += 1;
-        let layout = matches!(kind, Kind::Layout);
-        let until = now + Duration::from_secs(if layout { 30 } else { 5 });
+        let layout = matches!(kind, Kind::Layout | Kind::Revert(..));
+        let until = now
+            + Duration::from_secs(if layout {
+                60
+            } else if matches!(kind, Kind::Edit(..)) {
+                30
+            } else {
+                5
+            });
         let mut job = Job {
             view: m.view,
             plugin: m.plugin.clone(),
@@ -183,6 +251,7 @@ impl Views {
             stage: Stage::Preparing,
             cancelled: false,
             lease: None,
+            version: None,
             source: None,
             until,
         };
@@ -207,8 +276,15 @@ impl Views {
             } else {
                 None
             };
+            let bytes = match kind {
+                Kind::Tile(d) => d.tile.bytes(),
+                _ => FILE,
+            };
+            let Some(reservation) = plugins.code.reserve_stage(bytes) else {
+                return true;
+            };
             self.worker(app.link.proxy.clone(), job.token, move || {
-                Lease::new(input).map(Done::Prepared)
+                Lease::reserved(input, reservation).map(Done::Prepared)
             });
         } else if !job.send(app, m) {
             return false;
@@ -225,21 +301,140 @@ impl Views {
         if job.cancelled || !job.current(app) {
             return;
         }
-        let Some(m) = self.mounts.iter_mut().find(|m| m.view == job.view) else {
+        let Some(at) = self.mounts.iter().position(|m| m.view == job.view) else {
+            return;
+        };
+        let doc = self.mounts[at].doc;
+        let another = matches!(job.kind, Kind::Layout)
+            && self
+                .mounts
+                .iter()
+                .any(|m| m.doc == doc && !m.retired && m.edit.is_some());
+        let Some(m) = self.mounts.get_mut(at) else {
             return;
         };
         if !app.plugin_page(m.doc).is_some_and(|page| m.matches(page)) {
             return;
         }
         if let Done::Prepared(lease) = done {
+            job.version = lease.version;
             job.lease = Some(lease);
             if job.send(app, m) {
                 self.jobs.push(job);
                 return;
             }
         } else if let Done::Decoded(answer) = done {
+            self.ink.invalidate(m.view);
             match (answer, job.kind) {
-                (Answer::Layout(book), _) => m.book = Some(book),
+                (Answer::Layout(book), _) => {
+                    let reverting = matches!(job.kind, Kind::Revert(..));
+                    if another && book.history.is_some() {
+                        return m.reject(app, job.kind, Instant::now());
+                    }
+                    if let Kind::Revert(_, version) = job.kind
+                        && book
+                            .history
+                            .is_none_or(|h| h.version <= version || h.undo || h.redo)
+                    {
+                        return m.reject(app, job.kind, Instant::now());
+                    }
+                    if let Some((path, bound)) = &job.source {
+                        let valid = bound.valid()
+                            && app.plugin_page(m.doc).is_some_and(|p| {
+                                p.file.as_ref() == Some(path)
+                                    && p.disk.as_ref().is_some_and(|disk| {
+                                        let Ok(mut current) = disk.try_lock() else {
+                                            return false;
+                                        };
+                                        if current.is_some()
+                                            && !reverting
+                                            && *current != job.version
+                                        {
+                                            return false;
+                                        }
+                                        *current = job.version;
+                                        true
+                                    })
+                            });
+                        if !valid {
+                            return m.reject(app, job.kind, Instant::now());
+                        }
+                        m.origin = Some(bound.clone());
+                    }
+                    if let Kind::Revert(snapshot, _) = job.kind {
+                        for j in self.jobs.iter_mut().filter(|j| j.view == m.view) {
+                            j.cancel(app)
+                        }
+                        app.code_send(
+                            &m.plugin,
+                            "winc/releaseView",
+                            Json::object([
+                                ("view", number(m.view)),
+                                ("snapshot", number(m.snapshot)),
+                            ]),
+                        );
+                        self.cache.forget(m.snapshot);
+                        self.layers.forget(m.snapshot);
+                        m.snapshot = snapshot;
+                        m.visible.clear();
+                        m.port = Port::default();
+                        m.text = Default::default();
+                        m.raster = Default::default();
+                    }
+                    if let Some((tools, history)) = m.spec.tools.clone().zip(book.history) {
+                        let mut e = EditorState::new(tools, history, job.source.is_some());
+                        if let Some(old) = m.edit.take() {
+                            e.seq = old.seq;
+                            e.bar.active = old.bar.active;
+                            e.bar.tools = old.bar.tools
+                        }
+                        m.edit = Some(Box::new(e));
+                        m.sync_dirty(app);
+                    }
+                    m.book = Some(book);
+                }
+                (Answer::Rejected(reason), Kind::Edit(_, seq) | Kind::Revert(_, seq)) => {
+                    if let Some(e) = m.edit.as_mut() {
+                        if matches!(job.kind, Kind::Edit(..)) {
+                            e.seq = seq;
+                            e.queue.pop_front();
+                            e.layers.clear();
+                            e.selected = None;
+                        }
+                        e.rejected += 1;
+                        e.revert = None;
+                    }
+                    m.sync_dirty(app);
+                    app.notify(NoticeKind::Error, reason);
+                }
+                (Answer::Edited(change), Kind::Edit(_, seq)) => {
+                    let Some(e) = m.edit.as_mut() else { return };
+                    e.queue.pop_front();
+                    e.seq = seq;
+                    e.history = change.history;
+                    e.record(change.record);
+                    for i in change.invalidate {
+                        e.layers.remove(&i);
+                        e.missing.remove(&i);
+                    }
+                    e.selected = None;
+                    if let Some((index, layer)) = change.put
+                        && m.visible.contains(&index)
+                        && !e.store(index, layer)
+                    {
+                        app.notify(NoticeKind::Error, t!("plugin-view-failed"))
+                    }
+                    m.sync_dirty(app);
+                }
+                (Answer::Objects(layer, i), Kind::Objects(..)) => {
+                    if let Some(e) = &mut m.edit
+                        && matches!(job.kind,Kind::Objects(_,v,_) if v==e.history.version)
+                        && !e.store(i, layer)
+                    {
+                        app.notify(NoticeKind::Error, t!("plugin-view-failed"));
+                    }
+                }
+                (Answer::Rejected(_), _) => return m.reject(app, job.kind, Instant::now()),
                 (Answer::Pixels(px), Kind::Tile(d)) => {
                     if !self.cache.insert(d.tile, px) {
                         m.raster.reject(d.tile, Instant::now());
@@ -288,6 +483,10 @@ impl Views {
         let mut due = |at: Instant| wake = Some(wake.map_or(at, |old: Instant| old.min(at)));
         for at in (0..self.mounts.len()).rev() {
             let m = &mut self.mounts[at];
+            if app.plugin_page(m.doc).is_some_and(|page| page.detached()) && m.edit.is_some() {
+                m.failed = true;
+                continue;
+            }
             if !app.plugin_page(m.doc).is_some_and(|page| m.matches(page))
                 || app
                     .plugins
@@ -369,9 +568,18 @@ impl Views {
                     return wake;
                 }
                 budget -= 1;
+                let before = self.jobs.len();
                 if !self.start(app, at, kind, now) {
-                    self.mounts[at].failed = true;
+                    if matches!(kind, Kind::Edit(..) | Kind::Revert(..)) {
+                        self.mounts[at].reject(app, kind, now)
+                    } else {
+                        self.mounts[at].failed = true;
+                    }
                     app.request_redraw();
+                    break;
+                }
+                if before == self.jobs.len() {
+                    due(now + Duration::from_millis(120));
                     break;
                 }
                 if let Some(job) = self.jobs.last() {
@@ -386,6 +594,9 @@ impl Views {
 impl App {
     /// 标签关闭时取消未完成的请求并释放插件中的视图。
     pub(in crate::app::plugins) fn release_document_views(&mut self, doc: DocumentId) {
+        if let Some(p) = self.plugins.as_mut() {
+            p.code.staged.remove(&doc);
+        }
         let Some(mut views) = self.plugins.as_mut().and_then(|p| p.code.views.take()) else {
             return;
         };
@@ -408,6 +619,10 @@ impl App {
         for m in &mut views.mounts {
             let shown = std::mem::take(&mut m.seen);
             if !shown && m.shown {
+                views.ink.invalidate(m.view);
+                if let Some(e) = &mut m.edit {
+                    e.layers.clear()
+                }
                 m.text.copy = None;
                 m.text.query = None;
                 m.text.urgent = None;
@@ -417,12 +632,17 @@ impl App {
                 m.raster.wanted.clear();
                 m.visible.clear();
             }
+            if shown && let Some(e) = &mut m.edit {
+                e.layers.retain(|i, _| m.visible.contains(i));
+                e.missing.retain(|i| m.visible.contains(i));
+            }
             m.shown = shown;
         }
         for job in &mut views.jobs {
             let mount = views.mounts.iter().find(|m| m.view == job.view);
             let obsolete = match job.kind {
-                Kind::Layout => false,
+                Kind::Layout | Kind::Edit(..) | Kind::Revert(..) => false,
+                Kind::Objects(i, ..) => !mount.is_some_and(|m| m.shown && m.visible.contains(&i)),
                 Kind::Tile(d) => {
                     !mount.is_some_and(|m| m.raster.wanted.iter().any(|t| t.tile == d.tile))
                 }
@@ -501,7 +721,8 @@ impl App {
             return true;
         };
         j.stage = Stage::Decoding;
-        let (kind, token, lease, spec) = (j.kind, j.token, j.lease.take(), m.spec);
+        let (kind, token, lease, spec) = (j.kind, j.token, j.lease.take(), m.spec.clone());
+        let context = m.edit_context(kind);
         let pages = m.book.as_ref().map_or(0, |b| b.pages.len());
         let partial = if matches!(kind, Kind::Layer(_)) {
             m.text.partial.take().map(|(_, l)| l)
@@ -509,7 +730,8 @@ impl App {
             None
         };
         views.worker(proxy, token, move || {
-            wire::decode(&body, kind, token, lease, spec, partial, pages).map(Done::Decoded)
+            wire::decode(&body, kind, token, lease, spec, partial, (pages, context))
+                .map(Done::Decoded)
         });
         true
     }

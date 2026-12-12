@@ -40,6 +40,13 @@ impl App {
         if self.run_field_action(action) {
             return true;
         }
+        if matches!(action, Undo | Redo)
+            && self.plugins.is_some()
+            && matches!(self.focus, Focus::Editor | Focus::SidebarPage)
+            && self.ink_history(action == Redo)
+        {
+            return true;
+        }
         // 「未提交的更改」中编辑的命令（复制、粘贴、撤销等）交给当前段，按差异标签处理。
         if action.group() == crate::keymap::Group::Edit
             && let Some(done) = self.in_combined_current(|app| app.run_action(action))

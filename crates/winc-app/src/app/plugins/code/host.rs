@@ -18,7 +18,9 @@ use super::*;
 use crate::app::plugins::pages::DiskVersion;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod content;
 mod writes;
+pub(super) use content::Content;
 pub(super) use writes::Writes;
 
 /// 读写文件或准备差异的时限。
@@ -69,7 +71,7 @@ pub(super) enum HostRequest {
     /// `winc/run`。
     Run(RunRequest),
     /// `winc/readFile`。
-    Read(FileRef, Option<Chunk>, Option<DocumentId>),
+    Read(FileRef, Option<Chunk>, Option<DocumentId>, bool),
     /// `winc/writeFile`：位置与要写入的内容。
     Write(FileRef, Vec<u8>, Option<Chunk>, Option<String>),
 }
@@ -271,6 +273,23 @@ pub(super) fn read_file(params: &Json) -> Result<Request, Reason> {
         file,
         chunk(params, "winc/readFile", None)?,
         tab,
+        match params.get("staged") {
+            None => false,
+            Some(Json::Bool(staged))
+                if !*staged
+                    || tab.is_some()
+                        && params.get("offset").is_none()
+                        && params.get("length").is_none() =>
+            {
+                *staged
+            }
+            _ => {
+                return Err(Reason::BadParams {
+                    method: "winc/readFile",
+                    field: "staged",
+                });
+            }
+        },
     )))
 }
 
@@ -415,55 +434,68 @@ impl PageFile {
             page.ordinary = Some(code.writes.begin(received, path));
             None
         };
-        if plugins.pages.iter().next().is_none() && code.saving.is_empty() {
-            return Ok(page);
-        }
-        // 仅豁免已核实没有修改的标签。超出扫描范围的文件页面仍受保护。
-        let clean: std::collections::HashSet<_> = app
-            .editor
-            .documents
-            .iter()
-            .take(process::MAX_TABS)
-            .filter(|doc| doc.reading == Some(winc_editor::Reading::Page) && !doc.is_dirty())
-            .map(|doc| doc.id)
-            .collect();
-        let protected = &mut page.protected;
-        let target = winc_backend::locate(path).map(|at| at.target);
-        let mut remaining = 256 << 10;
-        let mut protect = |other: &Path| -> Result<(), Failure> {
-            if other == path
-                || protected.len() == process::MAX_TABS
-                || other.as_os_str().len() > remaining
-            {
-                return Err(write_conflict());
-            }
-            remaining -= other.as_os_str().len();
-            if winc_backend::locate(other).map(|at| at.target) == target {
-                protected.push(other.to_owned());
-            }
-            Ok(())
-        };
-        for (index, open) in plugins.pages.iter().enumerate() {
-            if index == process::MAX_TABS {
-                return Err(write_conflict());
-            }
-            if Some(open.doc) != owner
-                && let Some(file) = &open.file
-                && (!clean.contains(&open.doc) || app.page_request_pending(open.doc))
-            {
-                protect(file)?;
-            }
-        }
-        for pending in &code.saving {
-            if Some(pending.tab) != owner
-                && let Some(dest) = pending.destination()
-            {
-                protect(dest)?;
-            }
-        }
+        page.protected = protected(app, path, owner)?;
         Ok(page)
     }
+}
 
+pub(super) fn protected(
+    app: &App,
+    path: &Path,
+    owner: Option<DocumentId>,
+) -> Result<Vec<PathBuf>, Failure> {
+    let plugins = app.plugins.as_ref().ok_or_else(denied)?;
+    let code = &plugins.code;
+    if plugins.pages.iter().next().is_none() && code.saving.is_empty() {
+        return Ok(Vec::new());
+    }
+    // 仅豁免已核实没有修改的标签。超出扫描范围的文件页面仍受保护。
+    let clean: std::collections::HashSet<_> = app
+        .editor
+        .documents
+        .iter()
+        .take(process::MAX_TABS)
+        .filter(|doc| doc.reading == Some(winc_editor::Reading::Page) && !doc.is_dirty())
+        .map(|doc| doc.id)
+        .collect();
+    let mut protected = Vec::new();
+    let target = winc_backend::locate(path).map(|at| at.target);
+    let mut remaining = 256 << 10;
+    let mut protect = |other: &Path| -> Result<(), Failure> {
+        if other == path
+            || protected.len() == process::MAX_TABS
+            || other.as_os_str().len() > remaining
+        {
+            return Err(write_conflict());
+        }
+        remaining -= other.as_os_str().len();
+        if winc_backend::locate(other).map(|at| at.target) == target {
+            protected.push(other.to_owned());
+        }
+        Ok(())
+    };
+    for (index, open) in plugins.pages.iter().enumerate() {
+        if index == process::MAX_TABS {
+            return Err(write_conflict());
+        }
+        if Some(open.doc) != owner
+            && let Some(file) = &open.file
+            && (!clean.contains(&open.doc) || app.page_request_pending(open.doc))
+        {
+            protect(file)?;
+        }
+    }
+    for pending in &code.saving {
+        if Some(pending.tab) != owner
+            && let Some(dest) = pending.destination()
+        {
+            protect(dest)?;
+        }
+    }
+    Ok(protected)
+}
+
+impl PageFile {
     fn bytes(
         &self,
         path: &Path,
@@ -995,6 +1027,7 @@ impl App {
             return self.code_answer(plugin, id, method, Err(denied()));
         };
         let grants = Arc::clone(&code.grants);
+        let staged = matches!(request, HostRequest::Read(_, _, _, true));
         let (file, write, chunk, tab) = match request {
             HostRequest::Run(run) => {
                 let place = match self.code_run_place(run.cwd.as_ref()) {
@@ -1030,7 +1063,7 @@ impl App {
                     },
                 );
             }
-            HostRequest::Read(file, chunk, tab) => (file, None, chunk, tab),
+            HostRequest::Read(file, chunk, tab, _) => (file, None, chunk, tab),
             HostRequest::Write(file, data, chunk, token) => {
                 (file, Some((data, token)), chunk, None)
             }
@@ -1057,6 +1090,9 @@ impl App {
             Ok(page) => page,
             Err(error) => return self.code_answer(plugin, id, method, Err(error)),
         };
+        if staged && let Some((tab, disk)) = tab.zip(page.disk.clone()) {
+            return self.stage_content(plugin, id, tab, path, disk, bound);
+        }
         let root = self.editor.root().map(Path::to_owned);
         let transfers = self
             .plugins

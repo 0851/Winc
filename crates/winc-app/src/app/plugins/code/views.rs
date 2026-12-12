@@ -1,11 +1,18 @@
 //! 文档视图由标签、节点和进程代次共同持有，按可见范围请求不可变快照。
 
+mod annotations;
 mod geometry;
+mod gesture;
+mod objects;
+mod paint;
+use annotations::EditorState;
+pub(crate) use annotations::{Button, Tool, Toolbar};
+use objects::{Layer, Mark};
 mod input;
 mod scheduler;
 mod text;
 mod tiles;
-mod wire;
+pub(super) mod wire;
 
 use super::*;
 use crate::app::plugins::pages::{DocumentSpec, NodeKind, PluginPage};
@@ -17,7 +24,7 @@ use std::sync::{
 use tiles::{Cache, Demand, Raster};
 use wire::{Answer, Lease};
 
-const FILE: usize = 256 << 20;
+pub(super) const FILE: usize = 256 << 20;
 const PAGES: usize = 4096;
 const SIDE: f64 = 1_000_000.;
 const PIXEL: u32 = 131072;
@@ -40,12 +47,9 @@ fn includes(v: &Json, name: &str) -> bool {
         .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(name)))
 }
 
-/// 只向专用图像提供者声明其图像节点要求的批注能力。
-pub(super) fn capability(images: bool) -> Json {
-    let mut features = vec![string("text"), string("links")];
-    if images {
-        features.push(string("annotations"))
-    }
+/// 协商文档图层与批注编辑能力。
+pub(super) fn capability() -> Json {
+    let features = vec![string("text"), string("links"), string("annotations")];
     Json::object([
         ("version", number(1)),
         ("features", Json::Array(features)),
@@ -66,6 +70,9 @@ pub(super) fn capability(images: bool) -> Json {
                 ("pageTextBytes", number(TEXT as u64)),
                 ("pageClusters", number(CLUSTERS as u64)),
                 ("pageLinks", number(LINKS as u64)),
+                ("pageObjects", number(2048)),
+                ("strokePoints", number(4096)),
+                ("textBoxCharacters", number(10000)),
                 ("fileBytes", number(FILE as u64)),
             ]),
         ),
@@ -73,7 +80,10 @@ pub(super) fn capability(images: bool) -> Json {
 }
 
 /// 校验节点并选择双方支持的传输格式。
-pub(super) fn declaration(v: &Json) -> Option<DocumentSpec> {
+pub(super) fn declaration(
+    v: &Json,
+    icon: impl FnMut(&Json) -> Option<pages::ButtonImage>,
+) -> Option<DocumentSpec> {
     if v.get("version") != Some(&number(1)) || v.get("children").is_some() {
         return None;
     }
@@ -96,7 +106,12 @@ pub(super) fn declaration(v: &Json) -> Option<DocumentSpec> {
         None => PARALLEL,
         n => messages::integer(n, 1., messages::MAX_INTEGER)?.min(PARALLEL.into()) as u8,
     };
+    let tools = match v.get("tools") {
+        Some(list) if has("annotations") => Tool::read(list, icon)?,
+        _ => None,
+    };
     Some(DocumentSpec {
+        tools,
         file,
         height,
         parallel,
@@ -105,7 +120,7 @@ pub(super) fn declaration(v: &Json) -> Option<DocumentSpec> {
     })
 }
 
-fn serial() -> u64 {
+pub(super) fn serial() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
@@ -128,6 +143,8 @@ struct Mount {
     seen: bool,
     shown: bool,
     text: text::State,
+    edit: Option<Box<EditorState>>,
+    origin: Option<workspace::Receipt>,
 }
 
 impl Mount {
@@ -139,7 +156,7 @@ impl Mount {
             && !page.detached()
             && page.plugin == *self.plugin
             && tree.find(&self.id).is_some_and(
-                |node| matches!(node.kind,NodeKind::DocumentView(spec) if spec==self.spec),
+                |node| matches!(&node.kind,NodeKind::DocumentView(spec) if spec==&self.spec),
             )
     }
 }
@@ -149,6 +166,9 @@ enum Kind {
     Layout,
     Tile(Demand),
     Layer(text::Key),
+    Objects(usize, u64, usize),
+    Edit(u64, u64),
+    Revert(u64, u64),
 }
 
 enum Stage {
@@ -167,6 +187,7 @@ struct Job {
     stage: Stage,
     cancelled: bool,
     lease: Option<Lease>,
+    version: Option<fs::Metadata>,
     source: Option<(PathBuf, workspace::Receipt)>,
     until: Instant,
 }
@@ -188,6 +209,8 @@ pub(super) struct Views {
     work: Option<text::Work>,
     focus: Option<u64>,
     drag: Option<input::Gesture>,
+    pressure: Option<f64>,
+    ink: paint::Cache,
 }
 
 impl std::fmt::Debug for Views {
@@ -199,7 +222,107 @@ impl std::fmt::Debug for Views {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Barrier {
+    pub view: u64,
+    pub snapshot: u64,
+    pub version: u64,
+    pub rejected: u64,
+    pub ready: bool,
+    pub valid: bool,
+}
+
 impl Views {
+    pub(super) fn protected(&self, doc: DocumentId, tree: &PageTree) -> bool {
+        self.mounts.iter().any(|m| {
+            m.doc == doc
+                && m.edit.as_ref().is_some_and(|e| {
+                    e.history.dirty || e.pending() || e.revert.is_some() || e.bar.busy
+                })
+                && !tree.find(&m.id).is_some_and(
+                    |node| matches!(&node.kind,NodeKind::DocumentView(s) if s==&m.spec),
+                )
+        })
+    }
+    pub(super) fn barrier(&self, doc: DocumentId) -> Option<Barrier> {
+        let m = self
+            .mounts
+            .iter()
+            .find(|m| m.doc == doc && !m.retired && m.edit.is_some())?;
+        let e = m.edit.as_ref()?;
+        Some(Barrier {
+            view: m.view,
+            snapshot: m.snapshot,
+            version: e.history.version,
+            rejected: e.rejected,
+            ready: !e.pending(),
+            valid: !e.uncertain
+                && !m.failed
+                && e.revert.is_none()
+                && m.origin.as_ref().is_some_and(workspace::Receipt::valid),
+        })
+    }
+    pub(super) fn reported(&mut self, doc: DocumentId, dirty: bool, version: Option<u64>) -> bool {
+        let Some(e) = self
+            .mounts
+            .iter_mut()
+            .find(|m| m.doc == doc && !m.retired && m.edit.is_some())
+            .and_then(|m| m.edit.as_mut())
+        else {
+            return true;
+        };
+        if e.revert.is_some()
+            || e.uncertain
+            || !e.queue.is_empty()
+            || version.is_none_or(|n| n < e.history.version)
+            || !dirty && e.history.dirty && version == Some(e.history.version)
+        {
+            return false;
+        }
+        if let Some(n) = version
+            && n > e.history.version
+        {
+            e.history.version = n;
+            e.layers.clear();
+            e.missing.clear();
+            e.selected = None;
+        }
+        e.history.dirty = dirty;
+        dirty || !e.pending()
+    }
+    pub(super) fn recovery(&self, doc: DocumentId) -> Option<Arc<str>> {
+        let e = self
+            .mounts
+            .iter()
+            .find(|m| m.doc == doc && !m.retired && m.edit.is_some())?
+            .edit
+            .as_ref()?;
+        let mut text = String::new();
+        for entry in &e.journal {
+            text.push_str(entry);
+            text.push('\n');
+        }
+        if let Some(c) = &e.caption {
+            let input = c.input.field.text();
+            if text.len() + input.len() <= saving::MAX_CHECKPOINT {
+                text.push_str(input)
+            }
+        }
+        (!text.is_empty()).then(|| text.into())
+    }
+    pub(super) fn saved(&mut self, doc: DocumentId, version: u64, bound: &workspace::Receipt) {
+        for m in &mut self.mounts {
+            if m.doc == doc
+                && let Some(e) = &mut m.edit
+            {
+                m.origin = Some(bound.clone());
+                if e.history.version == version {
+                    e.history.dirty = false;
+                    e.journal.clear()
+                }
+            }
+        }
+    }
     /// 发布成功后立即标记已替换的节点，后续同名节点不能复用旧会话。
     pub(super) fn reconcile(&mut self, page: &PluginPage) {
         for m in self.mounts.iter_mut().filter(|m| m.doc == page.doc) {
@@ -223,6 +346,8 @@ impl Default for Views {
             work: None,
             focus: None,
             drag: None,
+            pressure: None,
+            ink: Default::default(),
         }
     }
 }
@@ -261,17 +386,21 @@ impl App {
         &mut self,
         doc: DocumentId,
         id: &Arc<str>,
-        spec: DocumentSpec,
+        spec: &DocumentSpec,
         position: (Rect, Rect, f32),
         mut draw: impl FnMut(Rect, Paint<'_>),
     ) -> Option<(f32, f32, Status)> {
         let (area, clip, dpr) = position;
         let plugins = self.plugins.as_mut()?;
         let page = plugins.pages.get_mut(doc)?;
-        let launch = plugins.code.running.get(&page.plugin)?.generation;
+        let launch = plugins.code.running.get(&page.plugin).map(|p| p.generation);
         let views = plugins.code.views.get_or_insert_with(Default::default);
         let at = views.mounts.iter().position(|m| {
-            m.doc == doc && m.id == *id && m.launch == launch && m.spec == spec && !m.retired
+            m.doc == doc
+                && m.id == *id
+                && (page.detached() || Some(m.launch) == launch)
+                && &m.spec == spec
+                && !m.retired
         });
         let at = if let Some(i) = at {
             i
@@ -282,10 +411,12 @@ impl App {
             let view = serial();
             views.mounts.push(Mount {
                 plugin: Arc::from(page.plugin.as_str()),
-                launch,
+                launch: launch?,
                 doc,
                 id: id.clone(),
-                spec,
+                spec: spec.clone(),
+                edit: None,
+                origin: None,
                 view,
                 snapshot: serial(),
                 book: None,
