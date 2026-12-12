@@ -832,6 +832,7 @@ settings-plugin-permission-workspace = 读写工作区目录内的文件
 settings-plugin-permission-all-files = 读写本机和工作区 SSH 主机上所有可访问的文件
 plugin-page-navigation-denied = 无法定位到该节点。请确认页面可见、最近一次操作在此页面上，且目标节点可用。
 plugin-log-code-denied = 插件没有执行此请求的权限。
+plugin-log-code-write-conflict = 写入与文件页面或目标文件的更改冲突。
 plugin-log-code-session-lost = 工作区或 SSH 连接已更改，请求已取消。
 plugin-log-code-run-unknown = 无法确认 SSH 命令是否已执行。请先检查执行结果再重试。
 plugin-log-code-write-unknown = SSH 写入中断，无法确定写入结果。请先检查文件再重试。

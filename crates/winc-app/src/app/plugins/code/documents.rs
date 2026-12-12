@@ -106,6 +106,17 @@ struct Pending {
     id: DocumentId,
     index: Option<usize>,
     saved: Option<Arc<str>>,
+    sync: Option<Box<SavedText>>,
+}
+
+/// 保留保存时的共享文本，关闭或继续编辑都不改变本次投递。
+struct SavedText {
+    revision: u64,
+    text: ropey::Rope,
+    path: PathBuf,
+    source: Option<scope::Identity>,
+    stamp: (Option<fs::Stamp>, u64),
+    receipt: workspace::Receipt,
 }
 
 impl Pending {
@@ -114,6 +125,7 @@ impl Pending {
             id,
             index,
             saved: None,
+            sync: None,
             check: None,
         }
     }
@@ -122,6 +134,12 @@ impl Pending {
         self.saved
             .as_ref()
             .map_or(0, |body| body.len() + std::mem::size_of::<Self>())
+            + self.sync.as_ref().map_or(0, |s| {
+                std::mem::size_of::<SavedText>()
+                    + s.text.len_bytes()
+                    + s.path.as_os_str().len()
+                    + s.source.as_ref().map_or(0, scope::Identity::bytes)
+            })
     }
 }
 
@@ -131,13 +149,41 @@ impl Subscriptions {
         &mut self,
         plugin: &str,
         process: &mut Process,
-        id: DocumentId,
-        index: usize,
+        (doc, index): (&Document, usize),
+        (revision, snapshot): (u64, Option<&ropey::Rope>),
+        source: &workspace::Workspace,
         body: Arc<str>,
     ) {
+        let id = doc.id;
         let work = &mut process.deliveries;
         let mut item = Pending::new(id, Some(index));
         item.saved = Some(body);
+        if let Some(followed) = process.followed.get(&id)
+            && followed.path == doc.path
+            && followed.language == doc.highlighter.language().id
+            && doc.plugin_attached(process.generation)
+            && followed
+                .sent
+                .back()
+                .is_some_and(|&(last, _)| last < revision)
+            && let Some(path) = &doc.path
+            && let Some(text) = snapshot.or_else(|| {
+                (doc.revision == revision)
+                    .then(|| doc.text().rope())
+                    .flatten()
+            })
+            && text.len_bytes() <= BYTES
+            && let Ok(receipt) = source.capture().bind(Some(path))
+        {
+            item.sync = Some(Box::new(SavedText {
+                revision,
+                text: text.clone(),
+                path: path.clone(),
+                source: scope::Identity::saved(doc),
+                stamp: doc.disk_stamp(),
+                receipt,
+            }));
+        }
         let size = item.save_bytes();
         if size > Peer::<messages::Parsed>::OUTBOX_LIMITS.1 - work.saved_bytes {
             process.phase = Phase::Failed;
@@ -146,6 +192,15 @@ impl Subscriptions {
         if work.is_empty() {
             self.ready
                 .push_back((Arc::from(plugin), process.generation));
+        }
+        if item.sync.is_some()
+            && work
+                .retry
+                .as_ref()
+                .is_some_and(|r| r.id == id && r.saved.is_none())
+        {
+            work.retry = None;
+            work.changed(id, Some(index), false, true);
         }
         work.saved_bytes += size;
         work.saves.push_back(item);
@@ -485,6 +540,9 @@ impl App {
         });
         let folder = self.editor.root();
         let doc = index.and_then(|at| self.editor.documents.get(at));
+        let retained = item.sync.as_ref().filter(|saved| {
+            doc.is_none_or(|d| d.revision != saved.revision || d.path.as_ref() != Some(&saved.path))
+        });
         let mut wanted = doc.is_some_and(|doc| {
             eligible(doc)
                 && plugins
@@ -493,7 +551,8 @@ impl App {
                     .get(plugin)
                     .is_some_and(|c| c.follows(doc.highlighter.language().id))
         });
-        if wanted
+        if retained.is_none()
+            && wanted
             && let Some(doc) = doc
             && let Some(path) = &doc.path
         {
@@ -524,16 +583,42 @@ impl App {
                 wanted = allowed;
             }
         }
-        let folder = if item.check.is_some() {
-            folder.map(Path::to_owned)
-        } else {
-            None
-        };
-        let doc = index.and_then(|at| self.editor.documents.get_mut(at));
-        let result = if item.saved.is_some() && doc.is_none() {
-            // 保存后已关闭的文档仍按原顺序投递保存和关闭通知。
+        let result = if let Some(saved) = retained {
+            let grants = plugins
+                .active
+                .code
+                .get(plugin)
+                .map_or(&[][..], |c| &c.grants);
+            let allowed = if saved.receipt.valid() {
+                scope::Check::permitted_file(
+                    &mut item.check,
+                    grants,
+                    folder,
+                    (item.id, &saved.path, saved.stamp),
+                    &saved.receipt,
+                    |file| Some(file) == saved.source.as_ref(),
+                )
+            } else {
+                Some(false)
+            };
+            let Some(allowed) = allowed else {
+                return Delivery::Checking;
+            };
+            if allowed && let Some(process) = plugins.code.running.get_mut(plugin) {
+                let doc = index.and_then(|at| self.editor.documents.get_mut(at));
+                saved.deliver(process, item.id, doc, budget, now)
+            } else {
+                Delivery::Accepted(0)
+            }
+        } else if item.saved.is_some() && doc.is_none() {
             Delivery::Accepted(0)
         } else {
+            let folder = if item.check.is_some() {
+                folder.map(Path::to_owned)
+            } else {
+                None
+            };
+            let doc = index.and_then(|at| self.editor.documents.get_mut(at));
             plugins
                 .code
                 .sync_document(plugin, doc, item, (wanted, folder), budget, now)
@@ -558,6 +643,47 @@ impl App {
             }
         }
         result
+    }
+}
+
+impl SavedText {
+    fn deliver(
+        &self,
+        process: &mut Process,
+        id: DocumentId,
+        doc: Option<&mut Document>,
+        budget: usize,
+        now: Instant,
+    ) -> Delivery {
+        let Some(&(base, _)) = process.followed.get(&id).and_then(|f| f.sent.back()) else {
+            return Delivery::Accepted(0);
+        };
+        let revision = self.revision;
+        if base >= revision {
+            return Delivery::Accepted(0);
+        }
+        let bytes = self.text.len_bytes();
+        if bytes > budget {
+            return Delivery::Defer;
+        }
+        let text = self.text.clone();
+        if !process.enqueue(bytes + 256, now, move || {
+            changed(id, revision, false, base, DocumentChanges::Full(text))
+        }) {
+            return Delivery::Full;
+        }
+        if let Some(doc) = doc {
+            // 新版本的增量以旧文本为起点，下次按完整版本同步。
+            doc.drain_plugin_changes(process.generation);
+            if let Some(followed) = process.followed.get_mut(&id) {
+                followed.refresh = Refresh::Queued;
+            }
+        }
+        record(
+            process.followed.get_mut(&id),
+            (revision, self.text.len_lines()),
+        );
+        Delivery::Accepted(bytes)
     }
 }
 

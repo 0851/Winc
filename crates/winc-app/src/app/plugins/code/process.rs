@@ -326,6 +326,14 @@ impl App {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
+        if plugins
+            .code
+            .running
+            .get(plugin)
+            .is_some_and(|p| p.phase == Phase::Draining)
+        {
+            return;
+        }
         let mut old = Vec::new();
         for page in plugins.pages.of_plugin_mut(plugin) {
             self.preview.pages.forget(page.doc);
@@ -517,8 +525,8 @@ impl App {
             }
             let current = self
                 .plugins
-                .as_ref()
-                .and_then(|p| p.code.running.get(plugin));
+                .as_mut()
+                .and_then(|p| p.code.running.get_mut(plugin));
             let Some(process) = current.filter(|p| p.generation == generation) else {
                 return;
             };
@@ -533,6 +541,9 @@ impl App {
                     continue;
                 }
                 return;
+            }
+            if matches!(item, Incoming::Message(_)) {
+                process.read += 1;
             }
             if let Incoming::Stderr(line) = &item {
                 if !stderr.is_empty() {
@@ -1227,6 +1238,7 @@ impl App {
         for id in failed {
             self.code_transport_failed(&id);
         }
+        self.resume_page_close();
         let code = &mut self.plugins.as_mut()?.code;
         let crashes = &mut code.crashes;
         while crashes

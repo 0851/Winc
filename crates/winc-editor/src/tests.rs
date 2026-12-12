@@ -98,16 +98,24 @@ fn remote_source_follows_moves_and_save_as() {
     std::os::unix::fs::symlink("lib", dir.join("alias")).unwrap();
     doc.save_as(remote("alias/c.py")).unwrap();
     assert_eq!(doc.file_source().unwrap().0, remote("lib/c.py"));
+    let original = doc.file_source().unwrap().1;
+    let moved = rename_at(&remote("alias"), &remote("alias/c.py"), "d.py").unwrap();
+    editor.moved_to(&remote("alias/c.py"), &moved);
+    let doc = editor.active_mut().unwrap();
+    assert_eq!(
+        doc.file_source(),
+        Some((remote("lib/d.py").as_path(), original))
+    );
     let job = doc.begin_save().unwrap().unwrap();
     doc.finish_save(job.run()).unwrap();
-    let written = winc_backend::fs::metadata(remote("lib/c.py"))
+    let written = winc_backend::fs::metadata(remote("lib/d.py"))
         .unwrap()
         .unix
         .unwrap();
     assert_eq!(
         doc.file_source(),
         Some((
-            remote("lib/c.py").as_path(),
+            remote("lib/d.py").as_path(),
             Some((written.dev, written.ino))
         ))
     );

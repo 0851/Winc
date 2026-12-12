@@ -32,13 +32,27 @@ pub(super) fn inside(path: &Path, dir: &Path) -> bool {
 }
 
 /// 仅复用与文档内容来源一致的核对结果。
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct Identity {
     path: PathBuf,
     inode: Option<(u64, u64)>,
 }
 
 impl Identity {
+    /// 保存时记录的文件来源。
+    pub(super) fn saved(doc: &Document) -> Option<Self> {
+        let (path, inode) = doc.file_source()?;
+        Some(Self {
+            path: path.to_owned(),
+            inode,
+        })
+    }
+
+    /// 保留真实路径所需的字节数。
+    pub(super) fn bytes(&self) -> usize {
+        self.path.as_os_str().len()
+    }
+
     pub(super) fn from_file((path, metadata): (PathBuf, fs::Metadata)) -> Self {
         Self {
             path,
@@ -84,13 +98,33 @@ impl Check {
         let Some(path) = doc.path.as_deref() else {
             return Some(true);
         };
+        Self::permitted_file(
+            slot,
+            grants,
+            folder,
+            (doc.id, path, doc.disk_stamp()),
+            receipt,
+            |file| file.matches(doc),
+        )
+    }
+
+    /// 文档关闭后仍按保存时记录的来源核对权限。
+    pub(super) fn permitted_file(
+        slot: &mut Option<Box<Self>>,
+        grants: &[Permission],
+        folder: Option<&Path>,
+        (document, path, stamp): (DocumentId, &Path, (Option<fs::Stamp>, u64)),
+        receipt: &Receipt,
+        matches: impl FnOnce(&Identity) -> bool,
+    ) -> Option<bool> {
         let dir = match root(grants, folder) {
             Ok(None) => return Some(true),
             Ok(Some(dir)) if inside(path, dir) => dir,
             _ => return Some(false),
         };
         if let Some(check) = slot {
-            if check.stamp != doc.disk_stamp()
+            if check.document != document
+                || check.stamp != stamp
                 || check.path != path
                 || check.folder != dir
                 || !check.receipt.valid()
@@ -102,15 +136,15 @@ impl Check {
                     .result
                     .get()?
                     .as_ref()
-                    .is_some_and(|file| file.matches(doc)),
+                    .is_some_and(|file| matches(file)),
             );
         }
         let receipt = receipt.clone();
         let result = Arc::new(OnceLock::new());
         let done = Arc::downgrade(&result);
         *slot = Some(Box::new(Self {
-            document: doc.id,
-            stamp: doc.disk_stamp(),
+            document,
+            stamp,
             path: path.to_owned(),
             folder: dir.to_owned(),
             receipt: receipt.clone(),

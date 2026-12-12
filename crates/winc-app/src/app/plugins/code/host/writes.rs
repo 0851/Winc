@@ -1,70 +1,157 @@
-//! 普通写入从首块起固定磁盘版本，等待期间新增的保存目标也参与别名核对。
+//! 普通写入按窗口和路径排队，页面取得写入权后拦截先前受理的写入。
 
 use std::io;
+use std::sync::Condvar;
 use std::sync::atomic::AtomicU64;
 
 use super::*;
 
 const MAX_BYTES: usize = 256 << 10;
 
-/// 各窗口共用有限的变更记录，早于淘汰边界的写入不能再证明目标未变。
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Changes {
     paths: VecDeque<(Instant, Arc<Path>)>,
     bytes: usize,
     discarded: Option<Instant>,
 }
 
-static CHANGES: std::sync::LazyLock<Mutex<Changes>> = std::sync::LazyLock::new(Mutex::default);
-static EPOCH: AtomicU64 = AtomicU64::new(0);
+type Queues = HashMap<Arc<Path>, VecDeque<(u64, Instant)>>;
 
-/// 文件页面取得写入权或文件已被替换，先前受理的普通写入不得覆盖该目标。
-pub(in crate::app::plugins::code) fn changed(path: &Path) {
-    let path = Arc::<Path>::from(path);
-    let mut changes = CHANGES.lock().unwrap_or_else(PoisonError::into_inner);
-    changes.bytes += path.as_os_str().len();
-    changes.paths.push_back((Instant::now(), path));
-    while changes.bytes > MAX_BYTES || changes.paths.len() > process::MAX_TABS {
-        let Some((at, path)) = changes.paths.pop_front() else {
-            break;
-        };
-        changes.bytes -= path.as_os_str().len();
-        changes.discarded = Some(at);
-    }
-    EPOCH.fetch_add(1, Ordering::Release);
+#[derive(Debug, Default)]
+struct State {
+    changes: Mutex<Changes>,
+    epoch: AtomicU64,
+    next: AtomicU64,
+    queues: Mutex<Queues>,
+    ready: Condvar,
 }
 
-/// 只有首块取得版本，后续分块不得重新选择覆盖依据。
+/// 窗口内的进程共享页面占用记录和正在进行的写入。
+#[derive(Debug, Default)]
+pub(in crate::app::plugins::code) struct Writes(std::sync::OnceLock<Arc<State>>);
+
+impl Writes {
+    /// 只记录页面开始修改、取得和释放保存目标的时刻。
+    pub(in crate::app::plugins::code) fn changed(&self, path: &Path) {
+        let state = self.0.get_or_init(Arc::default);
+        let path = Arc::<Path>::from(path);
+        let mut changes = state.changes.lock().unwrap_or_else(PoisonError::into_inner);
+        changes.bytes += path.as_os_str().len();
+        changes.paths.push_back((Instant::now(), path.clone()));
+        while changes.bytes > MAX_BYTES || changes.paths.len() > process::MAX_TABS {
+            let Some((at, path)) = changes.paths.pop_front() else {
+                break;
+            };
+            changes.bytes -= path.as_os_str().len();
+            changes.discarded = Some(at);
+        }
+        state.epoch.fetch_add(1, Ordering::Release);
+        drop(changes);
+        // 失效的首块不再阻塞页面释放目标之后受理的新写入。
+        let removed = state
+            .queues
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&path);
+        if removed.is_some() {
+            state.ready.notify_all();
+        }
+    }
+
+    /// 分派到工作线程之前确定顺序，首块持有位置直到发布或放弃。
+    pub(super) fn begin(&self, received: Instant, path: &Path) -> Arc<Ordinary> {
+        let path = Arc::<Path>::from(path);
+        let state = self.0.get_or_init(Arc::default);
+        let id = state.next.fetch_add(1, Ordering::Relaxed);
+        let until = Instant::now() + FILE_TIMEOUT;
+        state
+            .queues
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(path.clone())
+            .or_default()
+            .push_back((id, until));
+        Arc::new(Ordinary {
+            received,
+            id,
+            path,
+            state: state.clone(),
+        })
+    }
+}
+
 pub(super) struct Ordinary {
     received: Instant,
-    original: Option<(PathBuf, fs::Metadata)>,
+    id: u64,
+    path: Arc<Path>,
+    state: Arc<State>,
+}
+
+impl Drop for Ordinary {
+    fn drop(&mut self) {
+        let mut queues = self
+            .state
+            .queues
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(queue) = queues.get_mut(&self.path) {
+            queue.retain(|(id, _)| *id != self.id);
+            if queue.is_empty() {
+                queues.remove(&self.path);
+            }
+        }
+        self.state.ready.notify_all();
+    }
 }
 
 impl Ordinary {
-    /// 在工作线程上记录真实路径和磁盘版本。
-    ///
-    /// # Errors
-    ///
-    /// 目标存在但无法读取文件信息时拒绝写入。
-    pub(super) fn begin(
-        received: Instant,
-        path: &Path,
-        access: &fs::FileAccess<'_>,
-    ) -> io::Result<Self> {
-        let original = match access.inspect(path) {
-            Ok(file) => Some(file),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
-        };
-        Ok(Self { received, original })
+    /// 等待时释放队列锁，未收齐的旧分块到期后不得再发布。
+    fn wait(&self, access: &fs::FileAccess<'_>) -> io::Result<()> {
+        let mut queues = self
+            .state
+            .queues
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        loop {
+            let queue = queues
+                .get_mut(&self.path)
+                .ok_or(io::ErrorKind::AlreadyExists)?;
+            let (id, until) = queue.front_mut().ok_or(io::ErrorKind::TimedOut)?;
+            let now = Instant::now();
+            if (access.cancelled)() || now >= access.deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            if *id == self.id {
+                *until = access.deadline;
+                return Ok(());
+            }
+            if *id > self.id {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+            if now >= *until {
+                queue.pop_front();
+                continue;
+            }
+            let delay = ((*until).min(access.deadline) - now).min(Duration::from_millis(250));
+            queues = self
+                .state
+                .ready
+                .wait_timeout(queues, delay)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
     }
 
-    /// 核对记录时不持锁访问文件系统。主机核对目录别名和文件标识。
-    fn protected(&self, path: &Path, reserved: &[PathBuf]) -> io::Result<(u64, Vec<PathBuf>)> {
+    /// 复制有限的路径记录后释放锁，别名由文件所在主机核对。
+    fn protected(&self, reserved: &[PathBuf]) -> io::Result<(u64, Vec<PathBuf>)> {
         let (epoch, recent) = {
-            let changes = CHANGES.lock().unwrap_or_else(PoisonError::into_inner);
+            let changes = self
+                .state
+                .changes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             if changes.discarded.is_some_and(|at| at >= self.received) {
-                return Err(io::ErrorKind::PermissionDenied.into());
+                return Err(io::ErrorKind::AlreadyExists.into());
             }
             let paths = changes
                 .paths
@@ -73,14 +160,16 @@ impl Ordinary {
                 .take_while(|(at, _)| *at >= self.received)
                 .map(|(_, path)| path.clone())
                 .collect::<Vec<_>>();
-            (EPOCH.load(Ordering::Acquire), paths)
+            (self.state.epoch.load(Ordering::Acquire), paths)
         };
         let mut protected = reserved.to_vec();
-        let target = winc_backend::locate(path).map(|at| at.target);
+        let mut bytes = reserved.iter().map(|p| p.as_os_str().len()).sum::<usize>();
+        let target = winc_backend::locate(&self.path).map(|at| at.target);
         for other in recent {
             if winc_backend::locate(&other).map(|at| at.target) == target {
-                if other.as_ref() == path || protected.len() == process::MAX_TABS {
-                    return Err(io::ErrorKind::PermissionDenied.into());
+                bytes += other.as_os_str().len();
+                if other == self.path || protected.len() == process::MAX_TABS || bytes > MAX_BYTES {
+                    return Err(io::ErrorKind::AlreadyExists.into());
                 }
                 protected.push(other.to_path_buf());
             }
@@ -88,11 +177,11 @@ impl Ordinary {
         Ok((epoch, protected))
     }
 
-    /// 本机在发布前补查新增的别名，远端另以首块的版本约束服务端替换。
+    /// 发布前补查新增的页面占用，普通写入不绑定旧磁盘版本。
     ///
     /// # Errors
     ///
-    /// 写入资格失效、磁盘版本变化或文件操作失败时返回错误。
+    /// 目标被页面占用、请求失效或文件操作失败时返回错误。
     pub(super) fn write(
         &self,
         path: &Path,
@@ -100,33 +189,46 @@ impl Ordinary {
         reserved: &[PathBuf],
         access: &fs::FileAccess<'_>,
     ) -> io::Result<Vec<u8>> {
-        let mut version = self.original.as_ref().map(|(_, metadata)| *metadata);
-        let (epoch, protected) = self.protected(path, reserved)?;
+        self.wait(access)?;
+        let remote = if access.session.is_some() {
+            match access.inspect(path) {
+                Ok((real, _)) => Some(real),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                Err(e) => return Err(e),
+            }
+        } else {
+            None
+        };
+        let (epoch, protected) = self.protected(reserved)?;
         let checked = std::cell::Cell::new(epoch);
+        let conflict = std::cell::Cell::new(false);
         let stale = || {
-            if EPOCH.load(Ordering::Acquire) == checked.get() {
+            if self.state.epoch.load(Ordering::Acquire) == checked.get() {
                 return false;
             }
-            let Ok((now, paths)) = self.protected(path, &[]) else {
+            let Ok((now, paths)) = self.protected(&[]) else {
                 return true;
             };
-            let conflict = if access.session.is_none() {
+            let blocked = if access.session.is_none() {
                 access.check_local_write(path, &paths).is_err()
             } else {
-                self.original
-                    .as_ref()
-                    .is_some_and(|(real, _)| paths.contains(real))
+                remote.as_ref().is_some_and(|real| paths.contains(real))
             };
             checked.set(now);
-            conflict || EPOCH.load(Ordering::Acquire) != now
+            blocked || self.state.epoch.load(Ordering::Acquire) != now
         };
         let guarded = fs::FileAccess {
-            cancelled: &|| (access.cancelled)() || stale(),
+            cancelled: &|| {
+                if stale() {
+                    conflict.set(true);
+                }
+                conflict.get() || (access.cancelled)()
+            },
             ..*access
         };
-        let result = guarded.write_excluding(path, data, Some(&mut version), &protected);
-        if result.is_ok() {
-            changed(path);
+        let result = guarded.write_excluding(path, data, None, &protected);
+        if conflict.get() {
+            return Err(io::ErrorKind::AlreadyExists.into());
         }
         result
     }

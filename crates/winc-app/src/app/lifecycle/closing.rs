@@ -61,10 +61,28 @@ pub struct SavePrompt {
     /// 有未保存修改、需要询问的文档，按保存顺序排列。
     pub dirty: Vec<DocumentId>,
     /// 提示框列出文档时的版本，保存流程不使用此表。
-    pub(in crate::app) revisions: HashMap<DocumentId, u64>,
+    pub(in crate::app) revisions: HashMap<DocumentId, (u64, u64)>,
 }
 
 impl App {
+    /// 关闭确认同时约束文档版本和本地输入，合并发送不影响确认范围。
+    pub(in crate::app) fn close_revision(&self, doc: &Document) -> (u64, u64) {
+        (
+            doc.revision,
+            self.plugin_page(doc.id).map_or(0, |p| p.local_revision),
+        )
+    }
+
+    /// 逐窗确认后再次核对未备份的修改。
+    pub(crate) fn unsaved_on_quit(&self) -> Vec<(DocumentId, (u64, u64))> {
+        self.editor
+            .documents
+            .iter()
+            .filter(|d| d.is_dirty() && !self.kept_on_quit(d))
+            .map(|d| (d.id, self.close_revision(d)))
+            .collect()
+    }
+
     /// 关闭第 `index` 个标签；有未保存的修改时先询问。
     pub(in crate::app) fn close_tab(&mut self, index: usize) {
         if let Some(doc) = self.editor.documents.get(index) {
@@ -209,7 +227,8 @@ impl App {
 
     /// 询问、另存为与格式化会占用关闭流程中的对话框。
     pub(in crate::app) fn close_dialog_pending(&self) -> bool {
-        self.closing.prompt.is_some()
+        self.closing.waiting.is_some()
+            || self.closing.prompt.is_some()
             || self.closing.continuation.is_some()
             || self.format.then_close.is_some()
             || self.closing.confirming.is_some()
@@ -222,6 +241,11 @@ impl App {
                 .is_some_and(|p| p.request == Some(CloseRequest::Quit))
         };
         self.page_saving(true)
+            || self
+                .closing
+                .waiting
+                .as_ref()
+                .is_some_and(|w| w.request == CloseRequest::Quit)
             || quits(&self.closing.prompt)
             || quits(&self.closing.continuation)
             || quits(&self.format.then_close)
@@ -244,7 +268,7 @@ impl App {
     /// 退出、关闭目录窗口或切换目录时先备份未保存的内容，已备份的文档不再询问。只关闭标签且
     /// 开了 `editor.closeWithoutSaving` 时不询问，与在提示框中选择「不保存」相同。
     pub(in crate::app) fn request_close(&mut self, request: CloseRequest) {
-        self.close_checked(request, None);
+        self.close_checked(request, HashMap::new());
     }
 
     /// 关闭后台窗格的标签时保留其他窗格的副本。
@@ -284,8 +308,48 @@ impl App {
     /// 异步应答后重新检查所有文档和备份，只跳过已明确放弃的版本。
     pub(in crate::app) fn close_checked(
         &mut self,
+        request: CloseRequest,
+        discarded: HashMap<DocumentId, (u64, u64)>,
+    ) {
+        if self.closing.waiting.is_some() || self.closing.prompt.is_some() {
+            return;
+        }
+        if self.plugins.is_some() && !matches!(request, CloseRequest::Tabs(..)) {
+            let limits = self.page_inbox();
+            if !limits.is_empty() {
+                self.closing.waiting = Some(Box::new(Waiting {
+                    request,
+                    discarded,
+                    limits,
+                }));
+                return;
+            }
+        }
+        self.check_documents(request, discarded);
+    }
+
+    /// 等待已收到的消息期间，仍须暂停已确认放弃的文档的自动保存。
+    pub(in crate::app) fn awaiting_discard(&self, id: DocumentId) -> bool {
+        self.closing
+            .waiting
+            .as_ref()
+            .is_some_and(|w| w.discarded.contains_key(&id))
+    }
+
+    /// 收件箱仍按通常的配额分批处理，到达确认位置后只复核一次。
+    pub(in crate::app) fn resume_page_close(&mut self) {
+        if let Some(waiting) = &self.closing.waiting
+            && !self.page_inbox_pending(&waiting.limits)
+            && let Some(waiting) = self.closing.waiting.take()
+        {
+            self.check_documents(waiting.request, waiting.discarded);
+        }
+    }
+
+    fn check_documents(
+        &mut self,
         mut request: CloseRequest,
-        discarded: Option<&HashMap<DocumentId, u64>>,
+        discarded: HashMap<DocumentId, (u64, u64)>,
     ) {
         if let CloseRequest::Tabs(pane, ids) = &mut request
             && (self.editor.panes.is_split() || *pane != self.editor.panes.focused)
@@ -358,8 +422,9 @@ impl App {
                 | CloseRequest::CloseFolder => true,
             })
             .filter_map(|d| {
-                revisions.insert(d.id, d.revision);
-                let confirmed = discarded.is_some_and(|old| old.get(&d.id) == Some(&d.revision));
+                let revision = self.close_revision(d);
+                revisions.insert(d.id, revision);
+                let confirmed = discarded.get(&d.id) == Some(&revision);
                 (!confirmed).then_some(d.id)
             })
             .collect();
@@ -821,9 +886,16 @@ impl App {
     }
 }
 
-/// 关闭与退出流程的状态：进行中的保存确认、终端确认，以及是否已可以退出。
+struct Waiting {
+    request: CloseRequest,
+    discarded: HashMap<DocumentId, (u64, u64)>,
+    limits: Vec<(String, u64, u64)>,
+}
+
+/// 关闭与退出流程的状态，包括进行中的确认和退出条件。
 #[derive(Default)]
 pub struct Closing {
+    waiting: Option<Box<Waiting>>,
     /// 正在询问「要保存修改吗」。
     pub(crate) prompt: Option<SavePrompt>,
     /// 已选择「保存」、正在等待另存为面板：保存完成后继续处理余下的步骤。
@@ -836,7 +908,7 @@ pub struct Closing {
     /// 退出前的处理均已完成；当前一轮事件处理结束后退出。
     pub(crate) quit_requested: bool,
     /// 同意退出时允许放弃的文档及其版本。
-    pub(crate) approved: Vec<(DocumentId, u64)>,
+    pub(crate) approved: Vec<(DocumentId, (u64, u64))>,
 }
 
 /// 退出在开始之前被取消（关闭前确认、终端确认中选了取消）：之后的退出不再重新启动，也不再

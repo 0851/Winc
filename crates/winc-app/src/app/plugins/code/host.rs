@@ -19,7 +19,7 @@ use crate::app::plugins::pages::DiskVersion;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod writes;
-pub(super) use writes::changed;
+pub(super) use writes::Writes;
 
 /// 读写文件或准备差异的时限。
 pub(super) const FILE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -77,9 +77,14 @@ pub(super) enum HostRequest {
 /// 请求失败时的错误码和说明。
 type Failure = (i32, String);
 
+fn write_conflict() -> Failure {
+    (CONFLICT, t!("plugin-log-code-write-conflict").to_owned())
+}
+
 /// 工作线程上执行完的一个请求。
 #[derive(Debug)]
 pub(super) struct Reply {
+    page_save: bool,
     /// 请求在进程中的序号。
     token: u64,
     /// 发起请求时进程的启动序号，进程重新启动后的结果被丢弃。
@@ -342,7 +347,7 @@ pub(super) fn lost() -> Failure {
 struct PageFile {
     disk: Option<DiskVersion>,
     save: Option<SaveWrite>,
-    ordinary: Option<Instant>,
+    ordinary: Option<Arc<writes::Ordinary>>,
     protected: Vec<PathBuf>,
 }
 
@@ -407,7 +412,7 @@ impl PageFile {
             page.save = Some(SaveWrite { written, until });
             Some(pending.tab)
         } else {
-            page.ordinary = Some(received);
+            page.ordinary = Some(code.writes.begin(received, path));
             None
         };
         if plugins.pages.iter().next().is_none() && code.saving.is_empty() {
@@ -430,7 +435,7 @@ impl PageFile {
                 || protected.len() == process::MAX_TABS
                 || other.as_os_str().len() > remaining
             {
-                return Err(denied());
+                return Err(write_conflict());
             }
             remaining -= other.as_os_str().len();
             if winc_backend::locate(other).map(|at| at.target) == target {
@@ -440,7 +445,7 @@ impl PageFile {
         };
         for (index, open) in plugins.pages.iter().enumerate() {
             if index == process::MAX_TABS {
-                return Err(denied());
+                return Err(write_conflict());
             }
             if Some(open.doc) != owner
                 && let Some(file) = &open.file
@@ -465,19 +470,7 @@ impl PageFile {
         data: Option<&[u8]>,
         access: &fs::FileAccess<'_>,
     ) -> Result<Vec<u8>, Failure> {
-        let ordinary = self.begin_write(path, access)?;
-        self.complete(path, data, access, ordinary)
-    }
-
-    fn begin_write(
-        &self,
-        path: &Path,
-        access: &fs::FileAccess<'_>,
-    ) -> Result<Option<writes::Ordinary>, Failure> {
-        self.ordinary
-            .map(|received| writes::Ordinary::begin(received, path, access))
-            .transpose()
-            .map_err(|error| self.failure(path, &error, false))
+        self.complete(path, data, access, self.ordinary.as_deref())
     }
 
     fn complete(
@@ -485,7 +478,7 @@ impl PageFile {
         path: &Path,
         data: Option<&[u8]>,
         access: &fs::FileAccess<'_>,
-        ordinary: Option<writes::Ordinary>,
+        ordinary: Option<&writes::Ordinary>,
     ) -> Result<Vec<u8>, Failure> {
         let access = fs::FileAccess {
             deadline: self
@@ -522,7 +515,6 @@ impl PageFile {
         if result.is_ok()
             && let Some(done) = self.save.as_ref().and_then(|save| save.written.upgrade())
         {
-            changed(path);
             done.store(true, Ordering::Release);
         }
         result
@@ -531,7 +523,8 @@ impl PageFile {
 
     fn failure(&self, path: &Path, error: &std::io::Error, remote_write: bool) -> Failure {
         match error.kind() {
-            std::io::ErrorKind::AlreadyExists if self.disk.is_some() || self.ordinary.is_some() => {
+            std::io::ErrorKind::AlreadyExists if self.ordinary.is_some() => write_conflict(),
+            std::io::ErrorKind::AlreadyExists if self.disk.is_some() => {
                 (CONFLICT, t!("plugin-page-conflict").to_owned())
             }
             std::io::ErrorKind::FileTooLarge => {
@@ -637,10 +630,15 @@ fn ordinary_writes_cannot_overwrite_a_completed_save() {
         Instant::now(),
     );
     assert!(!app.editor.document(tab).unwrap().is_dirty());
-    assert!(ordinary.bytes(&path, Some(b"late"), &access).is_err());
+    assert_eq!(
+        ordinary.bytes(&path, Some(b"late"), &access).unwrap_err().0,
+        CONFLICT
+    );
     let later = PageFile::write(&app, plugin, &path, None, Instant::now()).unwrap();
-    assert!(part(&later, 1).is_err());
+    assert_eq!(part(&later, 1).unwrap_err().0, CONFLICT);
     assert_eq!(fs::read(&path).unwrap(), b"saved");
+    later.bytes(&path, Some(b"fresh"), &access).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"fresh");
     fs::remove_file(path).unwrap();
 }
 
@@ -699,7 +697,7 @@ pub(super) struct Transfers {
 
 struct Sequence {
     page: Option<Weak<AtomicBool>>,
-    ordinary: Option<writes::Ordinary>,
+    ordinary: Option<Arc<writes::Ordinary>>,
     disk: Option<DiskVersion>,
     path: PathBuf,
     root: Option<PathBuf>,
@@ -743,7 +741,7 @@ impl Transfers {
             };
             *pending = Some(Sequence {
                 page: page.save.as_ref().map(|s| s.written.clone()),
-                ordinary: page.begin_write(path, access)?,
+                ordinary: page.ordinary.clone(),
                 disk: page.disk.clone(),
                 path: path.to_owned(),
                 root: access.root.map(Path::to_owned),
@@ -781,7 +779,13 @@ impl Transfers {
             let done = sequence.next == length;
             if done {
                 let complete = pending.take().ok_or_else(invalid)?;
-                page.complete(path, Some(&complete.bytes), access, complete.ordinary)?;
+                drop(pending);
+                page.complete(
+                    path,
+                    Some(&complete.bytes),
+                    access,
+                    complete.ordinary.as_deref(),
+                )?;
             }
             return Ok(Json::object([("written", Json::Bool(done))]));
         }
@@ -954,6 +958,7 @@ impl App {
                 cancel: Cancel::default(),
             });
             Reply {
+                page_save: false,
                 token: 1,
                 generation: process.generation,
                 receipt: Receipt::default(),
@@ -1015,17 +1020,24 @@ impl App {
                 };
                 let shell = self.format.formatter.shell().clone();
                 let deadline = received + run.timeout;
-                return self.code_spawn(plugin, (id, method), None, bound, move |cancel, bound| {
-                    run_program(
-                        &shell,
-                        &place,
-                        run,
-                        cancel,
-                        bound.session.as_ref(),
-                        &grants,
-                        deadline,
-                    )
-                });
+                return self.code_spawn(
+                    plugin,
+                    (id, method),
+                    None,
+                    false,
+                    bound,
+                    move |cancel, bound| {
+                        run_program(
+                            &shell,
+                            &place,
+                            run,
+                            cancel,
+                            bound.session.as_ref(),
+                            &grants,
+                            deadline,
+                        )
+                    },
+                );
             }
             HostRequest::Read(file, chunk, tab) => (file, None, chunk, tab),
             HostRequest::Write(file, data, chunk, token) => {
@@ -1060,23 +1072,30 @@ impl App {
             .as_ref()
             .and_then(|p| p.code.running.get(plugin))
             .map(|process| process.transfers.clone());
-        self.code_spawn(plugin, (id, method), chunk, bound, move |cancel, bound| {
-            let root = scope::root(&grants, root.as_deref())?;
-            let access = fs::FileAccess {
-                root,
-                limit: PLUGIN_TEXT_LIMIT,
-                session: bound.session.as_ref(),
-                deadline,
-                cancelled: &|| cancel.is_cancelled() || !bound.valid(),
-            };
-            if let Some(chunk) = chunk {
-                return transfers
-                    .ok_or_else(denied)?
-                    .part(&path, data.as_deref(), chunk, &page, &access)
-                    .map(Payload::File);
-            }
-            transfer(&page, &path, data.as_deref(), &access).map(Payload::File)
-        });
+        self.code_spawn(
+            plugin,
+            (id, method),
+            chunk,
+            page.save.is_some(),
+            bound,
+            move |cancel, bound| {
+                let root = scope::root(&grants, root.as_deref())?;
+                let access = fs::FileAccess {
+                    root,
+                    limit: PLUGIN_TEXT_LIMIT,
+                    session: bound.session.as_ref(),
+                    deadline,
+                    cancelled: &|| cancel.is_cancelled() || !bound.valid(),
+                };
+                if let Some(chunk) = chunk {
+                    return transfers
+                        .ok_or_else(denied)?
+                        .part(&path, data.as_deref(), chunk, &page, &access)
+                        .map(Payload::File);
+                }
+                transfer(&page, &path, data.as_deref(), &access).map(Payload::File)
+            },
+        );
     }
 
     /// `winc/run` 运行程序的位置：给出 `cwd` 时为它所在的机器，否则为工作区所在的机器。没有
@@ -1111,6 +1130,7 @@ impl App {
         plugin: &str,
         (id, method): (Json, &'static str),
         chunk: Option<Chunk>,
+        page_save: bool,
         receipt: Receipt,
         work: impl FnOnce(&Cancel, &Receipt) -> Result<Payload, Failure> + Send + 'static,
     ) {
@@ -1154,6 +1174,7 @@ impl App {
                 return;
             };
             let reply = Reply {
+                page_save,
                 receipt,
                 token,
                 generation,
@@ -1277,7 +1298,7 @@ impl App {
                         Some(receipt),
                     );
                 }
-                if error.0 == CONFLICT {
+                if reply.page_save && error.0 == CONFLICT {
                     self.notify(NoticeKind::Error, t!("plugin-page-conflict"));
                 }
                 self.code_session_answer(plugin, id, method, Err(error), Some(receipt));

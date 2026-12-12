@@ -135,7 +135,7 @@ pub enum Request {
     LspProjectsExcluded(Option<WindowKey>, Vec<PathBuf>),
     /// 文件或目录从 `.0` 移到了 `.1`（在一个窗口剪切、到另一个窗口粘贴）：各窗口里打开的
     /// 文件、最近的文件、文件树跟着更新。
-    Moved(PathBuf, PathBuf),
+    Moved(PathBuf, winc_backend::fs::Destination),
     /// 文件树中拖动的各项 `.1` 此刻经过窗口 `.0`，`.2` 为是否按着 `⌥` 复制：该窗口标出落点。
     /// `.0` 为 `None` 时不在任何其他窗口上，之前经过的窗口不再标出落点。
     DragOver(Option<WindowKey>, Vec<PathBuf>, bool),

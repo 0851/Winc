@@ -173,6 +173,8 @@ pub(crate) struct PluginPage {
     pub file: Option<PathBuf>,
     /// 文件页面的编辑状态。
     pub(super) editing: Editing,
+    /// 本地修改序号独立于发送给进程的版本。
+    pub(in crate::app) local_revision: u64,
     /// 首次读取文件时记录版本，成功写入后更新。
     pub(super) disk: Option<DiskVersion>,
     /// 同一次运行留下的页面共享停止时的图片库。
@@ -203,6 +205,8 @@ pub(crate) struct PageField {
     pub field: TextField,
     /// 文字在上次发出 `winc/input` 之后是否被用户改过。
     pub changed: bool,
+    /// 尚未确认保存的本地输入，进程退出时保留。
+    pub(super) local: bool,
     /// 文字类型。
     pub kind: InputKind,
     /// 代码框的语言，普通输入框没有语言。
@@ -241,6 +245,7 @@ impl PageField {
             kind,
             disabled,
             changed: false,
+            local: false,
         }
     }
 }
@@ -397,6 +402,7 @@ impl PluginPage {
         input.field.set_shared(text.clone());
         input.edited();
         input.changed = false;
+        input.local = false;
         true
     }
 
@@ -613,6 +619,7 @@ impl PluginPages {
                 page: page.to_owned(),
                 file: file.map(Path::to_path_buf),
                 editing: Editing::Inactive,
+                local_revision: 0,
                 disk: file.map(|_| DiskVersion::default()),
                 frozen: None,
                 checkpoint: None,

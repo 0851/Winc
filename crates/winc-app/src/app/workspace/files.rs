@@ -441,8 +441,13 @@ impl App {
     ///
     /// 已打开的文档、`⌘P` 面板的最近文件、已关闭标签（`⇧⌘T`）的记录和后退前进历史都换成新路径；
     /// `⌘P` 的文件表只更新 `from` 和 `to` 这两项；全局搜索结果重新搜索。
-    pub(in crate::app) fn paths_moved(&mut self, from: &Path, to: &Path) {
-        self.editor.moved(from, to);
+    pub(in crate::app) fn paths_moved(
+        &mut self,
+        from: &Path,
+        destination: &winc_backend::fs::Destination,
+    ) {
+        self.editor.moved_to(from, destination);
+        let to = destination.path.as_path();
         self.page_files_moved(from, to);
         self.lsp_documents_changed();
         let relocate = |path: &mut PathBuf| {
@@ -475,10 +480,10 @@ impl App {
 
     /// 别的窗口把 `from` 移到了 `to`（在那里粘贴了本窗口中剪切的文件）：更新打开的文件、
     /// 最近的文件和文件树。
-    pub(crate) fn moved_elsewhere(&mut self, from: &Path, to: &Path) {
+    pub(crate) fn moved_elsewhere(&mut self, from: &Path, to: &winc_backend::fs::Destination) {
         self.paths_moved(from, to);
         if let Some(ws) = self.editor.workspace.as_mut()
-            && ws.refresh_paths(&[from.to_path_buf(), to.to_path_buf()])
+            && ws.refresh_paths(&[from.to_path_buf(), to.path.clone()])
         {
             self.relayout();
         }
@@ -1286,7 +1291,7 @@ impl App {
                 self.latex_saved(id);
                 let lost_origin = saved_as && self.forget_saved_lsp_origin(id);
                 self.lsp_saved(id);
-                self.code_document_saved(id, revision);
+                self.code_document_saved(id, revision, None);
                 self.run_file_saved(id);
                 self.exclude_file_saved(id);
                 if let Some(snapshot) = self.config_snapshot(id) {

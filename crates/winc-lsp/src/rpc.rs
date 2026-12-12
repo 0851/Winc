@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::io::{self, BufReader, BufWriter};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -182,6 +182,7 @@ struct Log {
 struct Shared<M> {
     /// 已到达的条目。
     inbox: Mutex<Inbox<M>>,
+    received: AtomicU64,
     /// 标准错误末尾。
     log: Mutex<Log>,
     /// 标准错误读完时通知。
@@ -244,7 +245,11 @@ impl<M: Body> Shared<M> {
                 self.ended.store(true, Ordering::Release);
             }
             inbox.bytes += item.size();
+            let message = matches!(item, Incoming::Message(_));
             inbox.items.push_back(item);
+            if message {
+                self.received.fetch_add(1, Ordering::Release);
+            }
             !std::mem::replace(&mut inbox.waking, true) || exit
         };
         if wake && !self.stopping.load(Ordering::Relaxed) {
@@ -319,6 +324,7 @@ impl<M: Body + Send + 'static> Peer<M> {
         let (send, recv) = mpsc::sync_channel::<Output>(MAX_QUEUED);
         let shared = Arc::new(Shared {
             inbox: Mutex::default(),
+            received: AtomicU64::new(0),
             log: Mutex::default(),
             log_closed: Condvar::new(),
             stopping: AtomicBool::new(false),
@@ -415,6 +421,11 @@ impl<M: Body + Send + 'static> Peer<M> {
                 }
             })?;
         Ok(peer)
+    }
+
+    /// 已入队的协议消息总数，不包含可被淘汰的日志行。
+    pub fn received(&self) -> u64 {
+        self.shared.received.load(Ordering::Acquire)
     }
 
     /// 写入线程尚未释放的字节数。

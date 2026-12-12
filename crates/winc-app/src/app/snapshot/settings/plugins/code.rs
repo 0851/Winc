@@ -459,6 +459,47 @@ fn reading_the_whole_text_too_soon_waits_and_keeps_the_order() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 关闭时补入的行尾换行须在保存和关闭通知之前同步。
+#[test]
+fn followed_document_syncs_final_newline_before_save_and_close() {
+    use crate::app::SaveChoice;
+    use std::time::Instant;
+    let dir = sample_folder("plugin-save-close");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.config.files_insert_final_newline = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.code_fake_documents("acme.a", &["rust"]);
+    app.code_fake_start("acme.a", "test");
+    let path = dir.join("tail.rs");
+    winc_backend::fs::write(&path, b"// ").unwrap();
+    app.open_path(&path);
+    app.run(Command::Insert("行".into()));
+    app.code_tick(Instant::now());
+    assert!(
+        app.code_fake_sent("acme.a")
+            .iter()
+            .any(|body| body.contains("winc/documentOpened"))
+    );
+    app.close_tab(app.editor.active.unwrap());
+    app.answer_save_prompt(SaveChoice::Save);
+    app.code_tick(Instant::now());
+    let sent: Vec<_> = app
+        .code_fake_sent("acme.a")
+        .into_iter()
+        .filter(|s| s.contains("winc/document"))
+        .collect();
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    assert!(sent[0].contains("winc/documentChanged") && sent[0].contains("\\n"));
+    assert!(sent[1].contains("winc/documentSaved"));
+    assert!(sent[2].contains("winc/documentClosed"));
+    delete_for_test(&dir).unwrap();
+}
+
 /// 跟踪文档的插件收到打开时的全文、之后按字符位置给出的改动和关闭通知，它给出的颜色叠加在
 /// 对应的行上。没有发给插件的版本的颜色被忽略。
 #[test]

@@ -335,11 +335,13 @@ impl App {
             clip_field(&mut input.field, MAX_FIELD_TEXT);
         }
         input.changed = true;
+        input.local = true;
         if input.field.is_multiline() {
             let id = Arc::from(input.id.as_str());
             page.view.edit = (page.view.edit.0 + 1, Some(id));
             page.view.geometry += 1;
         }
+        page.local_revision += 1;
         if persistent {
             self.page_modified(doc);
         }

@@ -6,11 +6,14 @@ use winc_config::State;
 
 use super::{Winc, WindowKey};
 
+type Inboxes = std::collections::HashMap<WindowKey, Vec<(String, u64, u64)>>;
+
 /// ⌘Q 退出全部窗口的进度：正在问的窗口，和还没问的。
 #[derive(Debug, Default)]
 pub(super) struct Quitting {
     asking: Option<Asking>,
     rest: Vec<WindowKey>,
+    inboxes: Option<Inboxes>,
 }
 
 /// 正在请其退出的窗口。
@@ -49,7 +52,10 @@ impl Winc {
                 .map(|slot| slot.key)
                 .collect();
             rest.sort_by_key(|key| Some(*key) != active);
-            self.quitting = Some(Quitting { asking: None, rest });
+            self.quitting = Some(Quitting {
+                rest,
+                ..Default::default()
+            });
         }
         loop {
             let Some(quitting) = &mut self.quitting else {
@@ -77,6 +83,26 @@ impl Winc {
                 continue;
             }
             let Some(key) = quitting.rest.pop() else {
+                // 其他窗口等待确认期间也可能收到修改，每轮只记录一次截止位置。
+                let inboxes = quitting.inboxes.get_or_insert_with(|| {
+                    self.windows
+                        .iter()
+                        .filter_map(|slot| {
+                            let limits = slot.app.page_inbox();
+                            (!limits.is_empty()).then_some((slot.key, limits))
+                        })
+                        .collect()
+                });
+                if !inboxes.is_empty()
+                    && self.windows.iter().any(|slot| {
+                        inboxes
+                            .get(&slot.key)
+                            .is_some_and(|limits| slot.app.page_inbox_pending(limits))
+                    })
+                {
+                    return false;
+                }
+                quitting.inboxes = None;
                 // 同意之后又有修改的窗口：撤回它的同意，重新询问。
                 let edited = self.windows.iter_mut().find(|slot| {
                     slot.app.closing.quit_requested

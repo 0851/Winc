@@ -32,6 +32,9 @@ impl App {
         };
         let id = Arc::<str>::from(id);
         let persistent = page.editing.control(&id, Some(&widget));
+        if persistent {
+            page.local_revision += 1;
+        }
         page.controls.patches.insert(id.clone(), widget);
         let plugin = (!page.detached()).then(|| page.plugin.clone());
         if property == "playing" {

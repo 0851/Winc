@@ -46,9 +46,34 @@ impl Source {
 
 impl Document {
     /// 文档路径和远端解析出的来源路径分别跟随所在目录的移动。
-    pub(crate) fn moved_under(&mut self, from: &Path, to: &Path) {
+    pub(crate) fn moved_under(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        resolved: Option<&(PathBuf, winc_backend::fs::Metadata)>,
+    ) {
         if let Some(source) = &mut self.source {
-            source.moved(from, to);
+            if let Some((real, metadata)) = resolved
+                && let Some(old) = self.path.as_deref()
+                && let Ok(rest) = old.strip_prefix(from)
+            {
+                if metadata.is_dir() {
+                    // 目录内指向外部的符号链接不随所在目录改变真实位置。
+                    if let Some(previous) = source.remote.as_deref() {
+                        let new = crate::rebase(previous, from, real)
+                            .or_else(|| previous.ends_with(rest).then(|| real.join(rest)));
+                        if let Some(new) = new {
+                            source.remote = Some(Arc::from(new));
+                        }
+                    }
+                } else if rest.as_os_str().is_empty()
+                    && source.inode == metadata.unix.map(|u| (u.dev, u.ino))
+                {
+                    source.remote = Some(Arc::from(real.as_path()));
+                }
+            } else {
+                source.moved(from, to);
+            }
         }
         if let Some(path) = self
             .path

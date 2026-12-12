@@ -260,6 +260,11 @@ impl App {
         work: &mut Work,
     ) {
         let composing = self.composing_page();
+        let draining = self
+            .plugins
+            .as_ref()
+            .and_then(|p| p.code.running.get(plugin))
+            .is_some_and(|process| process.phase == Phase::Draining);
         // 每轮开始时先核对组字位置，尚未交付的页面仍占用原有图片。
         if let Some(doc) = composing
             && doc.0 <= broadcast.end
@@ -349,7 +354,9 @@ impl App {
                         if !work.deliver(value.len(), 0) {
                             break;
                         }
-                        if composing == Some(doc) && open.focus.as_deref() == Some(id) {
+                        if composing == Some(doc) && open.focus.as_deref() == Some(id)
+                            || draining && open.inputs.iter().any(|f| f.local && f.id == *id)
+                        {
                             *found = true;
                         } else if open.set_input(id, value, single) {
                             *found = true;
@@ -432,6 +439,15 @@ impl App {
                 let Some(open) = pages.get_mut(doc).filter(|p| !p.detached()) else {
                     continue;
                 };
+                // 进程退出后，队列中的输入未必已写入管道。
+                if draining && delivery.fields && open.inputs.iter().any(|field| {
+                    field.local && !matches!(tree.find(&field.id).map(|n| &n.kind),
+                        Some(crate::app::plugins::pages::NodeKind::Input { kind, multiline, language, .. })
+                        if *kind == field.kind && *multiline == field.field.is_multiline()
+                            && language.is_some() == field.language.is_some())
+                }) {
+                    continue;
+                }
                 if let Some(previous) = delivery.previous {
                     if matches!(&open.state, PageState::Ready(old) if old.revision != previous) {
                         continue;

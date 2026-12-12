@@ -1178,16 +1178,6 @@ impl App {
         self.vim_persist();
         self.save_session();
     }
-
-    /// 返回退出后会丢失的修改：有未保存的修改、退出时又不写入备份的各个文档，及其内容的
-    /// 版本号。
-    ///
-    /// 应用层在窗口同意退出时记下，退出前再比较：其间又修改过的文档需要重新询问。
-    pub(crate) fn unsaved_on_quit(&self) -> Vec<(DocumentId, u64)> {
-        let lost = |d: &&winc_editor::Document| d.is_dirty() && !self.kept_on_quit(d);
-        let documents = self.editor.documents.iter().filter(lost);
-        documents.map(|d| (d.id, d.revision)).collect()
-    }
 }
 
 /// 将 `at` 并入下一次唤醒的时间，取两者中较早的一个；`at` 为 `None` 时不变。

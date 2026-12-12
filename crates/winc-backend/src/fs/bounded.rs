@@ -99,7 +99,7 @@ impl FileAccess<'_> {
         for other in protected {
             self.check()?;
             if aliases(resolved, current, other)? {
-                return Err(io::ErrorKind::PermissionDenied.into());
+                return Err(io::ErrorKind::AlreadyExists.into());
             }
         }
         Ok(())
@@ -236,7 +236,8 @@ impl FileAccess<'_> {
                 let _guard = publication(&resolved)
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
-                if check()? != initial {
+                let current = check()?;
+                if expected.is_some() && current != initial {
                     return Err(io::ErrorKind::AlreadyExists.into());
                 }
                 #[cfg(unix)]
@@ -244,7 +245,7 @@ impl FileAccess<'_> {
                     anchor.check_parent(&resolved)?;
                 }
                 self.check()?;
-                if initial.is_none() {
+                if current.is_none() {
                     // 用硬链接发布完整内容，目标名称已被占用时保留原文件。
                     std::fs::hard_link(tmp, dest)?;
                     let _ = std::fs::remove_file(tmp);

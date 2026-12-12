@@ -278,6 +278,18 @@ impl App {
                 }
             }
             Ok(_) => {}
+            Err(reason)
+                if self
+                    .plugins
+                    .as_ref()
+                    .and_then(|p| p.code.running.get(plugin))
+                    .is_some_and(|p| p.phase == Phase::Draining) =>
+            {
+                if opened && let Some(page) = self.plugin_page_mut(doc) {
+                    page.state = PageState::Failed(reason);
+                    self.request_redraw();
+                }
+            }
             Err(reason) => self.code_fail_pages(plugin, &reason),
         }
     }

@@ -82,6 +82,9 @@ impl App {
                 .is_some_and(|page| page.editing.persists(&id, false));
             plugins.pages.queue_change(doc, id, "selected", value);
             if persistent {
+                if let Some(page) = plugins.pages.get_mut(doc) {
+                    page.local_revision += 1;
+                }
                 self.page_modified(doc);
             }
             if let Some(plugin) = plugin {

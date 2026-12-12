@@ -21,6 +21,59 @@ fn process(app: &mut App) -> &mut Process {
         .unwrap()
 }
 
+fn file_page(app: &mut App, plugin: &str, name: &str) -> DocumentId {
+    app.code_fake_file_page(plugin, "list", &["*.py"]);
+    let path = std::env::temp_dir().join(name);
+    let (id, _) = app
+        .open_page_tab(plugin, "list", Some(&path), name)
+        .unwrap();
+    app.page_dirty(plugin, "list", id, false, (None, None), None);
+    id
+}
+
+/// 退出期间保留组字提交的内容，放弃确认不涵盖脱离进程后的新输入。
+#[test]
+fn detached_page_edits_survive_exit_and_pending_discard() {
+    use crate::app::{CloseRequest, SaveChoice};
+    use winit::event::Ime;
+
+    let mut app = running();
+    let tab = file_page(&mut app, ID, "first.py");
+    app.code_message(
+        ID,
+        r#"{"method":"winc/render","params":{"page":"list","nodes":[{"type":"input","id":"a"}]}}"#,
+    );
+    app.focus_page_field(tab, "a".into());
+    app.on_ime(Ime::Preedit("汉".into(), None));
+    app.code_message(
+        ID,
+        r#"{"method":"winc/render","params":{"page":"list","nodes":[]}}"#,
+    );
+    assert!(process(&mut app).broadcast.is_some());
+    process(&mut app).drain_after_exit();
+    app.on_ime(Ime::Commit("汉".into()));
+    app.code_tick(Instant::now());
+    app.show_code_page(ID, "list", Some(Path::new("new.py")));
+    app.code_fake_stop(ID);
+    let page = app.plugin_page(tab).unwrap();
+    assert!(page.detached() && matches!(page.state, PageState::Ready(_)));
+    assert_eq!(page.inputs[0].field.text(), "汉");
+
+    let other = "acme.b";
+    app.code_fake_start(other, "test");
+    let live = file_page(&mut app, other, "live.py");
+    app.page_dirty(other, "list", live, true, (None, None), None);
+    app.request_close(CloseRequest::CloseFolder);
+    app.answer_save_prompt(SaveChoice::Discard);
+    assert!(app.page_request_pending(live));
+    app.activate_tab(app.editor.index_of(tab).unwrap());
+    app.focus_page_field(tab, "a".into());
+    app.edit_field(|field| field.insert("字"));
+    app.code_tick(Instant::now() + Duration::from_secs(3));
+    assert_eq!(app.closing.prompt.as_ref().unwrap().dirty, [tab]);
+    assert_eq!(app.plugin_page(tab).unwrap().inputs[0].field.text(), "汉字");
+}
+
 /// 延迟的定位请求不能借用另一标签的操作，也不能把正在组字的文字送往别处。
 #[test]
 fn page_focus_is_bound_to_the_last_visible_tab_and_preserves_preedit() {

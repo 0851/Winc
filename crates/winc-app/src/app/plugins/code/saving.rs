@@ -134,6 +134,29 @@ pub(super) fn set_dirty(params: &Json) -> Result<Inbound, Reason> {
 }
 
 impl App {
+    /// 只等待本轮确认前已入队的协议消息，后续输出不延长等待。
+    pub(crate) fn page_inbox(&self) -> Vec<(String, u64, u64)> {
+        self.plugins
+            .iter()
+            .flat_map(|p| &p.code.running)
+            .filter_map(|(id, process)| {
+                let end = process.peer.as_ref()?.received();
+                (process.receiving() && process.read < end)
+                    .then(|| (id.clone(), process.generation, end))
+            })
+            .collect()
+    }
+
+    /// 已退出的进程不再占用关闭流程，新进程不继承旧进程的序号。
+    pub(crate) fn page_inbox_pending(&self, limits: &[(String, u64, u64)]) -> bool {
+        limits.iter().any(|(id, generation, end)| {
+            self.plugins
+                .as_ref()
+                .and_then(|p| p.code.running.get(id))
+                .is_some_and(|p| p.generation == *generation && p.receiving() && p.read < *end)
+        })
+    }
+
     /// 文件页面已启用保存。
     pub(in crate::app) fn editable_page(&self, id: DocumentId) -> bool {
         self.plugin_page(id)
@@ -151,13 +174,10 @@ impl App {
             self.editor.document_mut(id)?
         };
         if !doc.is_dirty()
-            && let Some(file) = self
-                .plugins
-                .as_ref()
-                .and_then(|p| p.pages.get(id))
-                .and_then(|p| p.file.as_deref())
+            && let Some(plugins) = self.plugins.as_ref()
+            && let Some(file) = plugins.pages.get(id).and_then(|p| p.file.as_deref())
         {
-            host::changed(file);
+            plugins.code.writes.changed(file);
         }
         doc.history.mark_unsaved();
         if self.preview_tab == Some(id) {
@@ -203,6 +223,19 @@ impl App {
             return;
         }
         let pending = plugins.code.saving.iter().find(|p| p.tab == id);
+        if !dirty
+            && plugins
+                .code
+                .running
+                .get(plugin)
+                .is_some_and(|p| p.phase == Phase::Draining)
+            && open
+                .inputs
+                .iter()
+                .any(|f| f.local && open.editing.persists(&f.id, true))
+        {
+            return;
+        }
         if edits.is_some() || matches!(open.editing, Editing::Inactive) {
             open.editing = Editing::Active(edits);
         }
@@ -210,7 +243,7 @@ impl App {
             if !doc.is_dirty()
                 && let Some(file) = &open.file
             {
-                host::changed(file);
+                plugins.code.writes.changed(file);
             }
             if checkpoint.is_some() {
                 open.checkpoint = checkpoint;
@@ -225,6 +258,9 @@ impl App {
                 doc.revision = v
             }
             open.checkpoint = None;
+            for input in &mut open.inputs {
+                input.local = false;
+            }
             doc.history.mark_saved();
         }
         self.request_redraw();
@@ -269,7 +305,7 @@ impl App {
         let Some(plugins) = &self.plugins else {
             return false;
         };
-        plugins.code.saving.iter().any(|pending| {
+        self.awaiting_discard(id) || plugins.code.saving.iter().any(|pending| {
             matches!(&pending.after, After::Discard(batch) if batch.prompt.revisions.contains_key(&id))
         })
     }
@@ -379,7 +415,8 @@ impl App {
             }
             if !self.editable_page(tab)
                 || self.editor.document(tab).is_none_or(|doc| {
-                    !doc.is_dirty() || batch.prompt.revisions.get(&tab) != Some(&doc.revision)
+                    !doc.is_dirty()
+                        || batch.prompt.revisions.get(&tab) != Some(&self.close_revision(doc))
                 })
             {
                 continue;
@@ -392,7 +429,7 @@ impl App {
             batch = rest;
         }
         if let Some(request) = batch.prompt.request {
-            self.close_checked(request, Some(&batch.prompt.revisions));
+            self.close_checked(request, batch.prompt.revisions);
         }
     }
 
@@ -489,7 +526,7 @@ impl App {
             return Some(after);
         }
         if saving {
-            host::changed(target);
+            plugins.code.writes.changed(target);
         }
         let until = match &after {
             After::Discard(batch) => batch.until,
@@ -555,6 +592,11 @@ impl App {
     }
 
     fn complete_page_request(&mut self, pending: Pending, success: bool, expired: bool) {
+        if let Some(target) = pending.destination()
+            && let Some(plugins) = &self.plugins
+        {
+            plugins.code.writes.changed(target);
+        }
         let written = pending.written.load(Ordering::Acquire);
         drop(pending.written);
         self.flush_page_inputs();
@@ -570,6 +612,9 @@ impl App {
         } else if success && !expired && current && written && pending.receipt.valid() {
             if let Some(page) = self.plugin_page_mut(tab) {
                 page.checkpoint = None;
+                for input in &mut page.inputs {
+                    input.local = false;
+                }
             }
             if let Some(doc) = self.editor.document_mut(tab) {
                 doc.history.mark_saved();

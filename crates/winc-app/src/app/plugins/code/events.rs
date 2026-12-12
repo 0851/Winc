@@ -31,7 +31,12 @@ fn live(process: &Process) -> bool {
 
 impl App {
     /// 文档 `id` 保存成功后发出 `winc/documentSaved`。没有进程时立即返回。
-    pub(in crate::app) fn code_document_saved(&mut self, id: DocumentId, revision: u64) {
+    pub(in crate::app) fn code_document_saved(
+        &mut self,
+        id: DocumentId,
+        revision: u64,
+        snapshot: Option<&ropey::Rope>,
+    ) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
@@ -57,8 +62,14 @@ impl App {
         let code = &mut plugins.code;
         for (plugin, process) in &mut code.running {
             if live(process) {
-                code.documents
-                    .saved(plugin, process, id, index, Arc::clone(&body));
+                code.documents.saved(
+                    plugin,
+                    process,
+                    (doc, index),
+                    (revision, snapshot),
+                    &code.source,
+                    Arc::clone(&body),
+                );
             }
         }
     }

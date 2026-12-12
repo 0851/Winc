@@ -119,6 +119,8 @@ struct Process {
     launch: Option<Arc<LaunchResult>>,
     /// 启动完成后建立的连接。
     peer: Option<Peer<messages::Parsed>>,
+    /// 已从本次运行的收件箱取出的协议消息数。
+    read: u64,
     /// 进程启动之前排入的消息，启动后在 `winc/initialize` 之后依次发出。
     queue: VecDeque<Outgoing>,
     /// 等待页面首次渲染后再判定是否修改文档的操作。
@@ -197,6 +199,7 @@ impl Process {
             phase: Phase::Starting,
             launch: None,
             peer: None,
+            read: 0,
             queue: VecDeque::new(),
             actions: Vec::new(),
             reopen: VecDeque::new(),
@@ -421,6 +424,7 @@ pub(crate) struct CodeProcesses {
     running: BTreeMap<String, Process>,
     /// 与窗口关闭流程共用的文件页面请求。
     saving: Vec<saving::Pending>,
+    writes: host::Writes,
     /// 只记录近期的意外退出，按发生顺序淘汰。
     crashes: VecDeque<(String, Instant)>,
     /// 等待项目设置生效后再打开的页面所属插件。
