@@ -4,9 +4,11 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ropey::Rope;
-use winc_core::Change;
+use winc_core::{Change, Indent, LineEnding};
+use winc_editor::LargeText;
 use winc_editor::format::{
-    Cancel, FormatError, FormatRange, Formatted, Formatter, Job, Plan, Program, Survey, Task,
+    Cancel, FormatError, FormatRange, Formatted, Formatter, Job, LargeJob, Plan, Program, Survey,
+    Task,
 };
 use winc_i18n::t;
 
@@ -30,8 +32,14 @@ const SAVE_TIMEOUT: Duration = Duration::from_secs(3);
 /// 取自调参：避免工具很快完成时，状态栏内容短暂出现又消失。
 const SHOW_PROGRESS: Duration = Duration::from_millis(500);
 
+/// 后台格式化返回的内容：小文件为增量修改，大文件为流式生成的新 [`LargeText`]。
+enum FormatOutput {
+    Rope(Formatted),
+    Large(Option<(Box<LargeText>, u64, String)>),
+}
+
 /// 后台线程送回的结果：文档及其格式化结果。
-type Outcome = (DocumentId, Result<Formatted, FormatError>);
+type Outcome = (DocumentId, Result<FormatOutput, FormatError>);
 
 /// 返回设置 `config` 中 `task`（格式化或修复）的各语言命令，键为语言 ID。
 pub(in crate::app) fn task_commands(config: &Config, task: Task) -> &BTreeMap<String, String> {
@@ -96,16 +104,28 @@ pub struct FormatState {
     receiver: Receiver<Outcome>,
 }
 
+/// 送去格式化时的文档快照，用于校验结果返回时文档是否已被修改。
+enum RunningSource {
+    Rope(Rope),
+    Large {
+        revision: u64,
+        line_ending: LineEnding,
+        use_indent: Option<bool>,
+        /// 为 `true` 时表示纯文档转换（换行符、缩进、去行尾空白），无改动时不提示「文档已符合格式」。
+        transform: bool,
+    },
+}
+
 /// 一个正在后台格式化（修复）的文档。
 struct Running {
     /// 正在处理的文档。
     id: DocumentId,
     /// 任务种类：格式化或修复。
     task: Task,
-    /// 送去格式化时的内容。
+    /// 送去格式化时的内容快照。
     ///
     /// 结果返回时文档内容已变化则不应用结果。
-    sent: Rope,
+    source: RunningSource,
     /// 完成后是否继续保存（`⌘S` 时启用了「保存时格式化」或「保存时修复问题」）。
     save: bool,
     /// 是否只格式化选中的部分。
@@ -114,7 +134,7 @@ struct Running {
     started: Instant,
     /// 状态栏是否已经显示「正在格式化…」。
     shown: bool,
-    /// 取消令牌，用于停止工具进程。
+    /// 取消令牌，用于停止工具进程或流式任务。
     cancel: Cancel,
 }
 
@@ -191,6 +211,12 @@ impl CommitTool {
     }
 }
 
+/// 送往外部格式化工具的文档内容：小文件为 `Rope`，大文件为 `LargeText` 及其版本号。
+enum LaunchSource {
+    Rope(Rope),
+    Large { text: Box<LargeText>, revision: u64 },
+}
+
 /// 一次格式化在选好工具之后要用到的内容。
 struct Launch {
     task: Task,
@@ -200,7 +226,7 @@ struct Launch {
     /// 只处理的区段；`None` 是整个文档。
     range: Option<FormatRange>,
     /// 送去格式化的内容。
-    sent: Rope,
+    source: LaunchSource,
     line_ending: winc_core::LineEnding,
     /// 文件是否在远端主机上。
     remote: bool,
@@ -306,10 +332,20 @@ impl App {
             return;
         };
         let id = doc.id;
-        let range = selection
-            .then(|| doc.text().rope())
-            .flatten()
-            .map(|rope| FormatRange::new(rope, doc.selection.from(), doc.selection.to()));
+        let range = if selection {
+            let Some(rope) = doc.text().rope() else {
+                let error = FormatError::Unavailable(t!("format-file-too-large").to_owned());
+                self.task_failed(Task::Format, id, &error);
+                return;
+            };
+            Some(FormatRange::new(
+                rope,
+                doc.selection.from(),
+                doc.selection.to(),
+            ))
+        } else {
+            None
+        };
         if let Err(e) = self.start(Task::Format, id, false, range) {
             self.task_failed(Task::Format, id, &e);
         }
@@ -499,6 +535,144 @@ impl App {
         self.save_with_notes(id);
     }
 
+    /// 在后台对大 JSON 文档执行流式美化（`compact == false`）或压缩（`compact == true`）。
+    pub(in crate::app) fn format_large_json(&mut self, id: DocumentId, compact: bool) {
+        if let Err(e) = self.start_large_json(id, false, compact) {
+            self.task_failed(Task::Format, id, &e);
+        }
+    }
+
+    /// 在后台对大文档执行流式换行符转换。
+    pub(in crate::app) fn convert_large_line_ending(&mut self, id: DocumentId, eol: LineEnding) {
+        self.run_large_transform(id, eol, None, move |large, cancel| {
+            large.convert_line_endings(eol, &cancel)
+        });
+    }
+
+    /// 在后台对大文档执行流式缩进转换（空格 ↔ 制表符）。
+    pub(in crate::app) fn convert_large_indentation(
+        &mut self,
+        id: DocumentId,
+        to_tabs: bool,
+        tab_width: usize,
+    ) {
+        let Some(eol) = self.editor.document(id).map(|d| d.line_ending) else {
+            return;
+        };
+        self.run_large_transform(id, eol, Some(to_tabs), move |large, cancel| {
+            large.convert_indentation(to_tabs, tab_width, &cancel)
+        });
+    }
+
+    /// 在后台对大文档执行流式删除行尾空白。
+    pub(in crate::app) fn trim_large_trailing_whitespace(&mut self, id: DocumentId) {
+        let Some(eol) = self.editor.document(id).map(|d| d.line_ending) else {
+            return;
+        };
+        self.run_large_transform(id, eol, None, move |large, cancel| {
+            large.trim_trailing_whitespace(&cancel)
+        });
+    }
+
+    fn run_large_transform(
+        &mut self,
+        id: DocumentId,
+        eol: LineEnding,
+        use_indent: Option<bool>,
+        work: impl FnOnce(LargeText, Cancel) -> Result<Option<LargeText>, FormatError> + Send + 'static,
+    ) {
+        let wrapped = move |large: LargeText, cancel: Cancel| {
+            work(large, cancel).map(|out| {
+                out.map(|text| {
+                    let lines = text.line_count() as u64;
+                    (text, lines, String::new())
+                })
+            })
+        };
+        if let Err(e) = self.start_large_transform(id, false, eol, use_indent, true, wrapped) {
+            self.task_failed(Task::Format, id, &e);
+        }
+    }
+
+    fn start_large_json(
+        &mut self,
+        id: DocumentId,
+        save: bool,
+        compact: bool,
+    ) -> Result<(), FormatError> {
+        let Some(doc) = self.editor.document(id) else {
+            return Err(FormatError::Cancelled);
+        };
+        let line_ending = doc.line_ending;
+        let indent = match doc.indent() {
+            Indent::Tabs => "\t".to_owned(),
+            Indent::Spaces(n) => " ".repeat(n),
+        };
+        let tool = t!("format-json-builtin").to_owned();
+        self.start_large_transform(id, save, line_ending, None, false, move |large, cancel| {
+            large
+                .format_json_with(&indent, line_ending.as_str(), compact, &cancel)
+                .map(|out| out.map(|(text, lines)| (text, lines, tool)))
+        })
+    }
+
+    fn start_large_transform(
+        &mut self,
+        id: DocumentId,
+        save: bool,
+        line_ending: LineEnding,
+        use_indent: Option<bool>,
+        transform: bool,
+        work: impl FnOnce(LargeText, Cancel) -> Result<Option<(LargeText, u64, String)>, FormatError>
+        + Send
+        + 'static,
+    ) -> Result<(), FormatError> {
+        if let Some(running) = self.format.running.iter_mut().find(|r| r.id == id) {
+            running.save |= save;
+            return Ok(());
+        }
+        if let Some(planning) = self.format.planning.iter_mut().find(|p| p.0 == id) {
+            planning.1 |= save;
+            return Ok(());
+        }
+        let Some(doc) = self.editor.document(id) else {
+            return Err(FormatError::Cancelled);
+        };
+        let large = doc
+            .large_format_source()
+            .map_err(FormatError::Unavailable)?;
+        let revision = doc.revision;
+        let cancel = Cancel::default();
+        self.format.running.push(Running {
+            id,
+            task: Task::Format,
+            source: RunningSource::Large {
+                revision,
+                line_ending,
+                use_indent,
+                transform,
+            },
+            save,
+            partial: false,
+            started: Instant::now(),
+            shown: false,
+            cancel: cancel.clone(),
+        });
+        let sender = self.format.sender.clone();
+        let proxy = self.link.proxy.clone();
+        winc_editor::background::spawn_blocking(move || {
+            let result = work(large, cancel).map(|out| {
+                FormatOutput::Large(out.map(|(text, lines, tool)| (Box::new(text), lines, tool)))
+            });
+            if sender.send((id, result)).is_ok()
+                && let Some(proxy) = proxy
+            {
+                let _ = proxy.send_event(UserEvent::Formatted);
+            }
+        });
+        Ok(())
+    }
+
     /// 开始格式化（或修复）文档 `id`。
     ///
     /// `save` 为 `true` 时完成后继续保存，给出 `range` 时只处理该区段；
@@ -547,8 +721,30 @@ impl App {
         let Some(doc) = self.editor.document(id) else {
             return Err(FormatError::Cancelled);
         };
-        let sent = doc.format_source().map_err(FormatError::Unavailable)?;
         let language = doc.highlighter.language();
+        let builtin_json = language.id == "json" && is_strict_json_path(doc.path.as_deref());
+        if task == Task::Format && range.is_none() && doc.is_large() {
+            if builtin_json {
+                return self.start_large_json(id, save, false);
+            }
+            // 保存时自动格式化跳过大文件外部工具，避免外部进程在几十 MB 文件上拖慢 `⌘S` 保存。
+            if save {
+                return Err(FormatError::Unavailable(
+                    t!("format-file-too-large").to_owned(),
+                ));
+            }
+        }
+        let source = if task == Task::Format && range.is_none() && doc.is_large() {
+            let large = doc
+                .large_format_source()
+                .map_err(FormatError::Unavailable)?;
+            LaunchSource::Large {
+                text: Box::new(large),
+                revision: doc.revision,
+            }
+        } else {
+            LaunchSource::Rope(doc.format_source().map_err(FormatError::Unavailable)?)
+        };
         let line_ending = doc.line_ending;
         let root = self.editor.root().map(Path::to_path_buf);
         let (configured, project, plugin) = self.format_command_at(
@@ -590,7 +786,7 @@ impl App {
             id,
             save,
             range,
-            sent,
+            source,
             line_ending,
             remote: winc_backend::is_remote(&path),
             root,
@@ -647,7 +843,7 @@ impl App {
             id,
             save,
             range,
-            sent,
+            source,
             line_ending,
             root,
             project,
@@ -669,33 +865,73 @@ impl App {
         }
 
         let cancel = Cancel::default();
-        self.format.running.push(Running {
-            id,
-            task,
-            sent: sent.clone(),
-            save,
-            partial: plan.is_restricted(),
-            started: Instant::now(),
-            shown: false,
-            cancel: cancel.clone(),
-        });
-        let job = Job {
-            plan,
-            text: sent,
-            line_ending,
-            timeout: if save { SAVE_TIMEOUT } else { TIMEOUT },
-        };
         let (formatter, sender) = (self.format.formatter.clone(), self.format.sender.clone());
         let proxy = self.link.proxy.clone();
-        // 格式化工具最长运行 `TIMEOUT`（30 秒），在单独的线程上等待，不占用共用的线程池。
-        winc_editor::background::spawn_blocking(move || {
-            let result = formatter.run(job, &cancel);
-            if sender.send((id, result)).is_ok()
-                && let Some(proxy) = proxy
-            {
-                let _ = proxy.send_event(UserEvent::Formatted);
+        let timeout = if save { SAVE_TIMEOUT } else { TIMEOUT };
+        match source {
+            LaunchSource::Rope(sent) => {
+                self.format.running.push(Running {
+                    id,
+                    task,
+                    source: RunningSource::Rope(sent.clone()),
+                    save,
+                    partial: plan.is_restricted(),
+                    started: Instant::now(),
+                    shown: false,
+                    cancel: cancel.clone(),
+                });
+                let job = Job {
+                    plan,
+                    text: sent,
+                    line_ending,
+                    timeout,
+                };
+                // 格式化工具最长运行 `TIMEOUT`（30 秒），在单独的线程上等待，不占用共用的线程池。
+                winc_editor::background::spawn_blocking(move || {
+                    let result = formatter.run(job, &cancel).map(FormatOutput::Rope);
+                    if sender.send((id, result)).is_ok()
+                        && let Some(proxy) = proxy
+                    {
+                        let _ = proxy.send_event(UserEvent::Formatted);
+                    }
+                });
             }
-        });
+            LaunchSource::Large { text, revision } => {
+                self.format.running.push(Running {
+                    id,
+                    task,
+                    source: RunningSource::Large {
+                        revision,
+                        line_ending,
+                        use_indent: None,
+                        transform: false,
+                    },
+                    save,
+                    partial: false,
+                    started: Instant::now(),
+                    shown: false,
+                    cancel: cancel.clone(),
+                });
+                let job = LargeJob {
+                    plan,
+                    text: *text,
+                    line_ending,
+                    timeout,
+                };
+                winc_editor::background::spawn_blocking(move || {
+                    let result = formatter.run_large(job, &cancel).map(|out| {
+                        FormatOutput::Large(
+                            out.map(|out| (Box::new(out.text), out.lines, out.tool)),
+                        )
+                    });
+                    if sender.send((id, result)).is_ok()
+                        && let Some(proxy) = proxy
+                    {
+                        let _ = proxy.send_event(UserEvent::Formatted);
+                    }
+                });
+            }
+        }
         Ok(())
     }
 
@@ -833,7 +1069,7 @@ impl App {
     /// 处理文档 `id` 的格式化（修复）结果 `result`：应用修改并在状态栏提示。
     ///
     /// 作为保存流程一部分的任务，处理后继续保存流程。
-    fn formatting_done(&mut self, id: DocumentId, result: Result<Formatted, FormatError>) {
+    fn formatting_done(&mut self, id: DocumentId, result: Result<FormatOutput, FormatError>) {
         // 标签已关闭或任务已取消时，任务不在 `running` 中，丢弃结果。
         let Some(index) = self.format.running.iter().position(|r| r.id == id) else {
             return;
@@ -841,13 +1077,59 @@ impl App {
         let running = self.format.running.remove(index);
         let task = running.task;
 
-        let formatted = match result {
-            Ok(formatted) => formatted,
+        let output = match result {
+            Ok(output) => output,
             Err(e) if running.save => return self.save_step_done(task, id, note_for(task, e)),
             Err(e) => return self.task_failed(task, id, &e),
         };
-        let (lines, tool) = (formatted.lines, formatted.tool);
-        let applied = self.apply_formatted(id, &running.sent, formatted.changes);
+        let (applied, lines, tool) = match (running.source, output) {
+            (RunningSource::Rope(sent), FormatOutput::Rope(formatted)) => {
+                let applied = self.apply_formatted(id, &sent, formatted.changes);
+                (applied, formatted.lines, formatted.tool)
+            }
+            (
+                RunningSource::Large {
+                    revision,
+                    line_ending,
+                    use_indent,
+                    transform,
+                },
+                FormatOutput::Large(outcome),
+            ) => match outcome {
+                Some((large, lines, tool)) => {
+                    let applied =
+                        self.apply_formatted_large(id, revision, *large, line_ending, use_indent);
+                    if transform {
+                        if running.save {
+                            self.save_step_done(task, id, None);
+                        }
+                        return;
+                    }
+                    (applied, usize::try_from(lines).unwrap_or(usize::MAX), tool)
+                }
+                None => {
+                    let tab_width = self.editor.tab_width;
+                    if let Some(doc) = self.editor.document_mut(id)
+                        && doc.revision == revision
+                    {
+                        doc.line_ending = line_ending;
+                        if let Some(to_tabs) = use_indent {
+                            doc.use_indent(to_tabs, tab_width);
+                        }
+                    }
+                    self.relayout();
+                    self.request_redraw();
+                    if transform {
+                        if running.save {
+                            self.save_step_done(task, id, None);
+                        }
+                        return;
+                    }
+                    (true, 0, t!("format-json-builtin").to_owned())
+                }
+            },
+            _ => return,
+        };
         let (key, count) = (task.key(), lines);
 
         if running.save {
@@ -1044,6 +1326,35 @@ impl App {
         true
     }
 
+    /// 用流式格式化生成的新 [`LargeText`] 替换大文档 `id` 的内容并回到顶部。
+    fn apply_formatted_large(
+        &mut self,
+        id: DocumentId,
+        expected_revision: u64,
+        formatted: LargeText,
+        line_ending: LineEnding,
+        use_indent: Option<bool>,
+    ) -> bool {
+        let tab_width = self.editor.tab_width;
+        let Some(doc) = self.editor.document_mut(id) else {
+            return false;
+        };
+        if !doc.apply_formatted_large(expected_revision, formatted, line_ending) {
+            return false;
+        }
+        if let Some(to_tabs) = use_indent {
+            doc.use_indent(to_tabs, tab_width);
+        }
+        set_scroll_line(doc, 0.0);
+        if self.editor.active().map(|d| d.id) == Some(id) {
+            self.relayout();
+            self.clamp_scroll();
+            self.reset_blink();
+        }
+        self.request_redraw();
+        true
+    }
+
     /// 标签关闭时停止该标签的格式化并丢弃结果；正在后台选择工具的，选好后也不运行。
     pub(in crate::app) fn cancel_format(&mut self, id: DocumentId) {
         self.plugin_command_save_done(id, false);
@@ -1097,6 +1408,17 @@ impl App {
         }
         next
     }
+}
+
+/// 路径是否适合交由内置严格 RFC 8259 流式 JSON 格式化器处理。
+///
+/// `.jsonc`/`.json5` 允许注释与尾逗号，`.jsonl`/`.ndjson` 为按行分隔的多条 JSON，均交由外部工具处理。
+fn is_strict_json_path(path: Option<&Path>) -> bool {
+    let ext = path
+        .and_then(Path::extension)
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    !matches!(ext.as_deref(), Some("jsonc" | "json5" | "jsonl" | "ndjson"))
 }
 
 /// 返回未保存过、语言为 `language` 的文件交给格式化工具时使用的路径。

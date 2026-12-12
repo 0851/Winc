@@ -978,7 +978,7 @@ impl Document {
     /// 把文本整体换成 `text`，换行风格记为 `line_ending`，并重置依赖原文位置的状态。
     ///
     /// 不改动撤销记录、选区、编码和磁盘信息，由调用方处理。
-    pub(super) fn replace_text(&mut self, text: Content, line_ending: LineEnding) {
+    pub(crate) fn replace_text(&mut self, text: Content, line_ending: LineEnding) {
         self.text = text;
         self.reset_run_text();
         self.reset_lsp_text();
@@ -1007,7 +1007,9 @@ fn load_as(
 ) -> Result<Loaded, OpenError> {
     let mut opened = winc_backend::fs::open(path, 0)?;
     let mtime = opened.metadata.modified;
-    if opened.metadata.len > OPEN_LIMIT {
+    if opened.metadata.len > OPEN_LIMIT
+        && (!cfg!(target_pointer_width = "64") || winc_backend::is_remote(path))
+    {
         return Err(OpenError::TooLarge(opened.metadata.len));
     }
     if opened.metadata.len > LARGE_FILE {
@@ -1288,7 +1290,7 @@ fn load_with(
         progress.begin(size);
     }
 
-    if size > OPEN_LIMIT {
+    if size > OPEN_LIMIT && (!cfg!(target_pointer_width = "64") || winc_backend::is_remote(path)) {
         return Err(OpenError::TooLarge(size));
     }
     let head = &opened.head;

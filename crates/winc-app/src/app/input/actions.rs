@@ -377,7 +377,18 @@ impl App {
             TransformToTitlecase => editing(self, Command::ChangeCase(Case::Title)),
             SortLinesAscending => editing(self, Command::SortLines { descending: false }),
             SortLinesDescending => editing(self, Command::SortLines { descending: true }),
-            TrimTrailingWhitespace => editing(self, Command::TrimTrailingWhitespace),
+            TrimTrailingWhitespace => {
+                if let Some(id) = self
+                    .editor
+                    .active()
+                    .filter(|d| d.is_large() && d.readonly_reason().is_none())
+                    .map(|d| d.id)
+                {
+                    self.trim_large_trailing_whitespace(id);
+                } else {
+                    editing(self, Command::TrimTrailingWhitespace);
+                }
+            }
             UnescapeUnicode | EscapeUnicode => {
                 // 所有选区都是空的才转换整个文件，否则只转换选中的部分。
                 let whole = (self.editor.active())

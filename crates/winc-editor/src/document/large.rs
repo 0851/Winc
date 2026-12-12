@@ -136,6 +136,11 @@ impl LargeText {
         Self::open_with(file.into(), LINE_CAP, None)
     }
 
+    #[cfg(test)]
+    pub(crate) fn open_with_cap(file: impl Into<Handle>, line_cap: usize) -> io::Result<Self> {
+        Self::open_with(file.into(), line_cap, None)
+    }
+
     /// 与 [`LargeText::open`] 相同，扫描过的字节计入 `progress`。
     pub(crate) fn open_counting(file: Handle, progress: Option<&ReadProgress>) -> io::Result<Self> {
         Self::open_with(file, LINE_CAP, progress)
@@ -235,6 +240,498 @@ impl LargeText {
         Ok((decoded, decoded_file.encoding))
     }
 
+    /// 创建用于大文件流式改写的匿名临时写入器（位于缓存目录 `formatted` 下）。
+    pub(crate) fn open_formatted_scratch() -> io::Result<io::BufWriter<std::fs::File>> {
+        let dir = winc_config::files::cache_dir()
+            .map_or_else(std::env::temp_dir, |dir| dir.join("formatted"));
+        let copy = winc_backend::local::scratch_file(&dir)?;
+        Ok(io::BufWriter::with_capacity(CHUNK, copy))
+    }
+
+    /// 把写完的匿名临时文件刷盘、倒回开头并建索引为新的 [`LargeText`]，保留原文件版本信息。
+    pub(crate) fn finish_formatted(
+        &self,
+        mut writer: io::BufWriter<std::fs::File>,
+    ) -> io::Result<Self> {
+        use std::io::Seek;
+
+        writer.flush()?;
+        let mut file = writer
+            .into_inner()
+            .map_err(io::IntoInnerError::into_error)?;
+        file.rewind()?;
+        let mut formatted = Self::open_with(file.into(), self.line_cap, None)?;
+        formatted.decoded_from = match &self.decoded_from {
+            Some(origin) => Some(Arc::clone(origin)),
+            None if self.original.mirror.is_none() => Some(Arc::new(EncodedOriginal {
+                file: self.original.file.try_clone()?,
+                size: self.original.size,
+                mtime: self.original.mtime,
+                tail: self.original.tail.clone(),
+            })),
+            None => None,
+        };
+        Ok(formatted)
+    }
+
+    /// 当前大文件内容的逻辑总字节数（不含 BOM）。
+    pub(crate) fn total_bytes(&self) -> u64 {
+        self.pieces.iter().map(|p| p.bytes).sum()
+    }
+
+    /// 按块比较当前大文件内容与已打开文件 `file`（从开头起）是否逐字节相同，内存占用 O(1)。
+    pub(crate) fn equals_file(&self, file: &mut std::fs::File) -> io::Result<bool> {
+        use std::io::{Read, Seek};
+
+        file.rewind()?;
+        let mut buf = vec![0u8; CHUNK];
+        let mut equal = true;
+        let mut error: Option<io::Error> = None;
+        self.stream(
+            Loc {
+                piece: 0,
+                offset: 0,
+            },
+            |chunk| {
+                let mut offset = 0;
+                while offset < chunk.len() {
+                    let want = (chunk.len() - offset).min(buf.len());
+                    match file.read(&mut buf[..want]) {
+                        Ok(0) => {
+                            equal = false;
+                            return ControlFlow::Break(());
+                        }
+                        Ok(n) => {
+                            if buf[..n] != chunk[offset..offset + n] {
+                                equal = false;
+                                return ControlFlow::Break(());
+                            }
+                            offset += n;
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(e) => {
+                            error = Some(e);
+                            return ControlFlow::Break(());
+                        }
+                    }
+                }
+                ControlFlow::Continue(())
+            },
+        );
+        if let Some(err) = error {
+            return Err(err);
+        }
+        if !equal {
+            return Ok(false);
+        }
+        let mut extra = [0u8; 1];
+        Ok(file.read(&mut extra)? == 0)
+    }
+
+    /// 流式读取全文并校验未取消、未截短、原文件未被外部改写。
+    fn stream_checked(
+        &self,
+        cancel: &crate::tools::format::Cancel,
+        mut on_chunk: impl FnMut(&[u8]) -> Result<(), crate::tools::format::FormatError>,
+    ) -> Result<(), crate::tools::format::FormatError> {
+        use crate::tools::format::FormatError;
+
+        let mut error: Option<FormatError> = None;
+        let mut read = 0u64;
+        self.stream(
+            Loc {
+                piece: 0,
+                offset: 0,
+            },
+            |chunk| {
+                if cancel.is_cancelled() {
+                    error = Some(FormatError::Cancelled);
+                    return ControlFlow::Break(());
+                }
+                if let Err(err) = on_chunk(chunk) {
+                    error = Some(err);
+                    return ControlFlow::Break(());
+                }
+                read += chunk.len() as u64;
+                ControlFlow::Continue(())
+            },
+        );
+        if let Some(err) = error {
+            return Err(err);
+        }
+        if cancel.is_cancelled() {
+            return Err(FormatError::Cancelled);
+        }
+        let expected = self.total_bytes();
+        if read != expected {
+            return Err(FormatError::Failed(
+                t!("editor-large-original-truncated").to_owned(),
+            ));
+        }
+        if self.original_changed() {
+            return Err(FormatError::Failed(
+                t!("editor-original-changed").to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// 按 RFC 8259 流式格式化大 JSON 文件，把结果写入缓存目录下的匿名临时文件并重建索引。
+    ///
+    /// 内存占用只与 JSON 嵌套深度和读写缓冲成正比，不把全文读入内存。内容本就整齐时返回
+    /// `Ok(None)`；有改动时返回新的 [`LargeText`]（保留原文件版本信息供保存前冲突检查）与
+    /// 格式化后的行数。
+    ///
+    /// # Errors
+    ///
+    /// JSON 语法错误、嵌套过深、已取消、磁盘读写失败或原文件在读取期间被外部修改时返回
+    /// [`crate::tools::format::FormatError`]。
+    pub fn format_json(
+        &self,
+        indent: &str,
+        newline: &str,
+        cancel: &crate::tools::format::Cancel,
+    ) -> Result<Option<(Self, u64)>, crate::tools::format::FormatError> {
+        self.format_json_with(indent, newline, false, cancel)
+    }
+
+    /// 与 [`Self::format_json`] 相同，`compact` 为 `true` 时压缩为单行无多余空白的 JSON。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`Self::format_json`]。
+    pub fn format_json_with(
+        &self,
+        indent: &str,
+        newline: &str,
+        compact: bool,
+        cancel: &crate::tools::format::Cancel,
+    ) -> Result<Option<(Self, u64)>, crate::tools::format::FormatError> {
+        use crate::tools::format::FormatError;
+        use crate::tools::format::json::{JsonFormatOptions, JsonStreamFormatter};
+
+        let writer =
+            Self::open_formatted_scratch().map_err(|e| FormatError::Failed(e.to_string()))?;
+        let mut formatter = JsonStreamFormatter::new(
+            writer,
+            JsonFormatOptions {
+                indent,
+                newline,
+                compact,
+            },
+        );
+        self.stream_checked(cancel, |chunk| formatter.push(chunk))?;
+
+        let (writer, summary) = formatter.finish()?;
+        if !summary.changed {
+            return Ok(None);
+        }
+        let formatted = self
+            .finish_formatted(writer)
+            .map_err(|e| FormatError::Failed(e.to_string()))?;
+        Ok(Some((formatted, summary.lines)))
+    }
+
+    /// 单遍流式转换大文件的所有换行符为 `ending`（`\n` 或 `\r\n`）。
+    ///
+    /// 全部换行本就符合 `ending` 时返回 `Ok(None)`。
+    ///
+    /// # Errors
+    ///
+    /// 已取消、磁盘读写失败或原文件被外部改写时返回 [`crate::tools::format::FormatError`]。
+    pub fn convert_line_endings(
+        &self,
+        ending: winc_core::LineEnding,
+        cancel: &crate::tools::format::Cancel,
+    ) -> Result<Option<Self>, crate::tools::format::FormatError> {
+        use crate::tools::format::FormatError;
+
+        let target = ending.as_str().as_bytes();
+        let mut writer =
+            Self::open_formatted_scratch().map_err(|e| FormatError::Failed(e.to_string()))?;
+        let mut pending_cr = false;
+        let mut changed = false;
+
+        self.stream_checked(cancel, |chunk| {
+            let mut start = 0;
+            for (i, &b) in chunk.iter().enumerate() {
+                if pending_cr {
+                    pending_cr = false;
+                    if b == b'\n' {
+                        if target != b"\r\n" {
+                            changed = true;
+                        }
+                        writer
+                            .write_all(target)
+                            .map_err(|e| FormatError::Failed(e.to_string()))?;
+                        start = i + 1;
+                        continue;
+                    }
+                    // 单独的 `\r`
+                    changed = true;
+                    writer
+                        .write_all(target)
+                        .map_err(|e| FormatError::Failed(e.to_string()))?;
+                }
+                if b == b'\r' {
+                    if i > start {
+                        writer
+                            .write_all(&chunk[start..i])
+                            .map_err(|e| FormatError::Failed(e.to_string()))?;
+                    }
+                    pending_cr = true;
+                    start = i + 1;
+                } else if b == b'\n' {
+                    if i > start {
+                        writer
+                            .write_all(&chunk[start..i])
+                            .map_err(|e| FormatError::Failed(e.to_string()))?;
+                    }
+                    if target != b"\n" {
+                        changed = true;
+                    }
+                    writer
+                        .write_all(target)
+                        .map_err(|e| FormatError::Failed(e.to_string()))?;
+                    start = i + 1;
+                }
+            }
+            if start < chunk.len() {
+                writer
+                    .write_all(&chunk[start..])
+                    .map_err(|e| FormatError::Failed(e.to_string()))?;
+            }
+            Ok(())
+        })?;
+
+        if pending_cr {
+            changed = true;
+            writer
+                .write_all(target)
+                .map_err(|e| FormatError::Failed(e.to_string()))?;
+        }
+        if !changed {
+            return Ok(None);
+        }
+        self.finish_formatted(writer)
+            .map(Some)
+            .map_err(|e| FormatError::Failed(e.to_string()))
+    }
+
+    /// 单遍流式删除大文件每行末尾的空格和制表符。
+    ///
+    /// 使用游程编码暂存连续空白，单行含数百 MB 连续空格也仅占常量内存；没有任何行尾空白时
+    /// 返回 `Ok(None)`。
+    ///
+    /// # Errors
+    ///
+    /// 已取消、磁盘读写失败、异常交替空白段超限或原文件被外部改写时返回
+    /// [`crate::tools::format::FormatError`]。
+    pub fn trim_trailing_whitespace(
+        &self,
+        cancel: &crate::tools::format::Cancel,
+    ) -> Result<Option<Self>, crate::tools::format::FormatError> {
+        use crate::tools::format::FormatError;
+
+        const MAX_WS_RUNS: usize = 1 << 20;
+
+        let mut writer =
+            Self::open_formatted_scratch().map_err(|e| FormatError::Failed(e.to_string()))?;
+        let mut pending_ws: Vec<(u8, usize)> = Vec::new();
+        let mut changed = false;
+
+        let flush_ws = |runs: &mut Vec<(u8, usize)>,
+                        writer: &mut io::BufWriter<std::fs::File>|
+         -> Result<(), FormatError> {
+            for &(byte, count) in runs.iter() {
+                write_repeated(writer, byte, count)?;
+            }
+            runs.clear();
+            Ok(())
+        };
+
+        self.stream_checked(cancel, |chunk| {
+            let mut i = 0;
+            while i < chunk.len() {
+                let b = chunk[i];
+                if b == b' ' || b == b'\t' {
+                    if let Some((last_b, count)) = pending_ws.last_mut()
+                        && *last_b == b
+                    {
+                        *count = count.saturating_add(1);
+                    } else {
+                        if pending_ws.len() >= MAX_WS_RUNS {
+                            return Err(FormatError::Failed(
+                                t!("format-file-too-large").to_owned(),
+                            ));
+                        }
+                        pending_ws.push((b, 1));
+                    }
+                    i += 1;
+                    continue;
+                }
+                if b == b'\n' || b == b'\r' {
+                    if !pending_ws.is_empty() {
+                        pending_ws.clear();
+                        changed = true;
+                    }
+                    writer
+                        .write_all(&[b])
+                        .map_err(|e| FormatError::Failed(e.to_string()))?;
+                    i += 1;
+                    continue;
+                }
+                if !pending_ws.is_empty() {
+                    flush_ws(&mut pending_ws, &mut writer)?;
+                }
+                let start = i;
+                while i < chunk.len() && !matches!(chunk[i], b' ' | b'\t' | b'\n' | b'\r') {
+                    i += 1;
+                }
+                writer
+                    .write_all(&chunk[start..i])
+                    .map_err(|e| FormatError::Failed(e.to_string()))?;
+            }
+            Ok(())
+        })?;
+
+        if !pending_ws.is_empty() {
+            changed = true;
+        }
+        if !changed {
+            return Ok(None);
+        }
+        self.finish_formatted(writer)
+            .map(Some)
+            .map_err(|e| FormatError::Failed(e.to_string()))
+    }
+
+    /// 单遍流式把大文件每行行首的缩进转换为空格（`to_tabs == false`）或制表符（`to_tabs == true`）。
+    ///
+    /// 行首缩进仅以常量标量统计，不分配临时缓冲；没有任何行首缩进发生变化时返回 `Ok(None)`。
+    ///
+    /// # Errors
+    ///
+    /// 已取消、磁盘读写失败或原文件被外部改写时返回 [`crate::tools::format::FormatError`]。
+    pub fn convert_indentation(
+        &self,
+        to_tabs: bool,
+        tab_width: usize,
+        cancel: &crate::tools::format::Cancel,
+    ) -> Result<Option<Self>, crate::tools::format::FormatError> {
+        use crate::tools::format::FormatError;
+
+        let width = tab_width.max(1);
+        let mut writer =
+            Self::open_formatted_scratch().map_err(|e| FormatError::Failed(e.to_string()))?;
+        let mut at_line_start = true;
+        let mut cols = 0usize;
+        let mut raw_tabs = 0usize;
+        let mut raw_spaces = 0usize;
+        let mut space_before_tab = false;
+        let mut changed = false;
+
+        let flush_lead = |cols: &mut usize,
+                          raw_tabs: &mut usize,
+                          raw_spaces: &mut usize,
+                          space_before_tab: &mut bool,
+                          writer: &mut io::BufWriter<std::fs::File>,
+                          changed: &mut bool|
+         -> Result<(), FormatError> {
+            if *raw_tabs == 0 && *raw_spaces == 0 {
+                return Ok(());
+            }
+            let (tabs, spaces) = if to_tabs {
+                (*cols / width, *cols % width)
+            } else {
+                (0, *cols)
+            };
+            if !*changed && (*space_before_tab || *raw_tabs != tabs || *raw_spaces != spaces) {
+                *changed = true;
+            }
+            write_repeated(writer, b'\t', tabs)?;
+            write_repeated(writer, b' ', spaces)?;
+            *cols = 0;
+            *raw_tabs = 0;
+            *raw_spaces = 0;
+            *space_before_tab = false;
+            Ok(())
+        };
+
+        self.stream_checked(cancel, |chunk| {
+            let mut i = 0;
+            while i < chunk.len() {
+                if at_line_start {
+                    let b = chunk[i];
+                    if b == b' ' {
+                        cols = cols.saturating_add(1);
+                        raw_spaces = raw_spaces.saturating_add(1);
+                        i += 1;
+                        continue;
+                    }
+                    if b == b'\t' {
+                        if raw_spaces > 0 {
+                            space_before_tab = true;
+                        }
+                        cols = cols.saturating_add(width - (cols % width));
+                        raw_tabs = raw_tabs.saturating_add(1);
+                        i += 1;
+                        continue;
+                    }
+                    flush_lead(
+                        &mut cols,
+                        &mut raw_tabs,
+                        &mut raw_spaces,
+                        &mut space_before_tab,
+                        &mut writer,
+                        &mut changed,
+                    )?;
+                    if b == b'\n' {
+                        writer
+                            .write_all(b"\n")
+                            .map_err(|e| FormatError::Failed(e.to_string()))?;
+                        i += 1;
+                        continue;
+                    }
+                    at_line_start = false;
+                }
+                let start = i;
+                match memchr::memchr(b'\n', &chunk[start..]) {
+                    Some(pos) => {
+                        let end = start + pos + 1;
+                        writer
+                            .write_all(&chunk[start..end])
+                            .map_err(|e| FormatError::Failed(e.to_string()))?;
+                        i = end;
+                        at_line_start = true;
+                    }
+                    None => {
+                        writer
+                            .write_all(&chunk[start..])
+                            .map_err(|e| FormatError::Failed(e.to_string()))?;
+                        break;
+                    }
+                }
+            }
+            Ok(())
+        })?;
+
+        flush_lead(
+            &mut cols,
+            &mut raw_tabs,
+            &mut raw_spaces,
+            &mut space_before_tab,
+            &mut writer,
+            &mut changed,
+        )?;
+        if !changed {
+            return Ok(None);
+        }
+        self.finish_formatted(writer)
+            .map(Some)
+            .map_err(|e| FormatError::Failed(e.to_string()))
+    }
+
     /// 是否原文件开头有 UTF-8 BOM。
     pub fn has_bom(&self) -> bool {
         self.original.bom
@@ -331,7 +828,8 @@ impl LargeText {
             byte: line_byte,
             char: line_char,
         };
-        let mut segment = scan_segment(&o.file, o.base, line_byte, new_len, None).ok()?;
+        let stride = CheckpointStride::for_len(new_len);
+        let mut segment = scan_segment(&o.file, o.base, line_byte, new_len, stride, None).ok()?;
         if !segment.utf8 || segment.end < new_len {
             return None;
         }
@@ -510,7 +1008,7 @@ impl LargeText {
 
         result?;
         write(&[], true)?;
-        let expected: u64 = self.pieces.iter().map(|p| p.bytes).sum();
+        let expected = self.total_bytes();
         if written != expected {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
@@ -889,6 +1387,25 @@ impl LargeText {
         self.pieces.insert(i, piece);
         self.rebuild_from(i);
     }
+}
+
+/// 按 64 字节块重复写出 `count` 个空格或制表符，避免分配临时缓冲。
+fn write_repeated(
+    writer: &mut io::BufWriter<std::fs::File>,
+    byte: u8,
+    mut count: usize,
+) -> Result<(), crate::tools::format::FormatError> {
+    const SPACES: [u8; 64] = [b' '; 64];
+    const TABS: [u8; 64] = [b'\t'; 64];
+    let fill = if byte == b'\t' { &TABS } else { &SPACES };
+    while count > 0 {
+        let n = count.min(fill.len());
+        writer
+            .write_all(&fill[..n])
+            .map_err(|e| crate::tools::format::FormatError::Failed(e.to_string()))?;
+        count -= n;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

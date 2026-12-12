@@ -22,6 +22,14 @@ pub(super) struct TempFile {
 impl TempFile {
     /// 在 `file` 所在的目录里创建一个与它同扩展名的临时文件，写入 `text`。
     pub fn create(file: &Path, text: &str) -> io::Result<TempFile> {
+        Self::create_with(file, |f| f.write_all(text.as_bytes()))
+    }
+
+    /// 在 `file` 所在的目录里创建一个与它同扩展名的临时文件，并通过 `write` 写入内容。
+    pub fn create_with(
+        file: &Path,
+        write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+    ) -> io::Result<TempFile> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let dir = file.parent().unwrap_or(Path::new("."));
         let extension = file
@@ -38,7 +46,7 @@ impl TempFile {
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(mut created) => {
                     let temp = TempFile { path };
-                    created.write_all(text.as_bytes())?;
+                    write(&mut created)?;
                     return Ok(temp);
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -55,6 +63,11 @@ impl TempFile {
     /// 读出工具改写后的内容。
     pub fn read(&self) -> io::Result<Vec<u8>> {
         fs::read(&self.path)
+    }
+
+    /// 打开临时文件以流式读取。
+    pub fn open(&self) -> io::Result<fs::File> {
+        fs::File::open(&self.path)
     }
 }
 
