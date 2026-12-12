@@ -237,6 +237,9 @@ pub(super) struct EditorState {
     pub selected: Option<(usize, Arc<Mark>)>,
     pub drag: Option<gesture::DragInk>,
     pub caption: Option<Box<Caption>>,
+    pub submitted: Option<(u64, Box<Caption>)>,
+    /// 解码期间只保留最新版本的最后一次报告。
+    pub after_reply: Option<(u64, bool)>,
     pub uncertain: bool,
     pub revert: Option<u64>,
     pub rejected: u64,
@@ -267,11 +270,56 @@ impl EditorState {
             selected: None,
             drag: None,
             caption: None,
+            submitted: None,
+            after_reply: None,
             uncertain: false,
             revert: None,
             rejected: 0,
         }
     }
+    pub fn report(&mut self, version: u64, dirty: bool, decoding: bool) -> bool {
+        if self.revert.is_some() || self.uncertain || version < self.history.version {
+            return false;
+        }
+        if decoding {
+            if self.after_reply.is_none_or(|(n, _)| version >= n) {
+                self.after_reply = Some((version, dirty));
+                return dirty;
+            }
+            return false;
+        }
+        if version == self.history.version && !dirty && self.history.dirty {
+            return false;
+        }
+        if version > self.history.version {
+            self.history.version = version;
+            self.layers.clear();
+            self.missing.clear();
+            self.selected = None;
+        }
+        self.history.dirty = dirty;
+        dirty || !self.pending()
+    }
+
+    pub fn complete_edit(&mut self, seq: u64, history: Option<History>) -> bool {
+        self.seq = seq;
+        self.queue.pop_front();
+        if let Some(history) = history {
+            self.history = history;
+        }
+        if let Some((version, dirty)) = self.after_reply.take() {
+            self.report(version, dirty, false);
+        }
+        if self.submitted.as_ref().is_some_and(|(n, _)| *n == seq)
+            && let Some((_, caption)) = self.submitted.take()
+            && history.is_none()
+        {
+            self.caption = Some(caption);
+            return true;
+        }
+        false
+    }
+
     pub fn pending(&self) -> bool {
         self.drag.is_some() || self.caption.is_some() || !self.queue.is_empty() || self.uncertain
     }
@@ -436,18 +484,8 @@ impl Context {
 
 impl Mount {
     pub(super) fn sync_dirty(&self, app: &mut App) {
-        if let Some(e) = &self.edit
-            && let Some(page) = app.plugin_page(self.doc)
-        {
-            let name = page.page.clone();
-            app.page_dirty(
-                &self.plugin,
-                &name,
-                self.doc,
-                e.history.dirty || e.pending(),
-                (Some(e.history.version), None),
-                None,
-            )
+        if let Some(e) = &self.edit {
+            app.sync_ink(self.doc, e.history.version, e.history.dirty || e.pending());
         }
     }
     pub(super) fn edit_context(&self, kind: Kind) -> Option<Context> {

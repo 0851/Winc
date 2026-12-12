@@ -88,7 +88,7 @@ impl Winc {
                     self.windows
                         .iter()
                         .filter_map(|slot| {
-                            let limits = slot.app.page_inbox();
+                            let limits = slot.app.page_inbox(&crate::app::CloseRequest::Quit);
                             (!limits.is_empty()).then_some((slot.key, limits))
                         })
                         .collect()

@@ -111,7 +111,9 @@ struct Pending {
 /// 保留保存时的共享文本，关闭或继续编辑都不改变本次投递。
 struct SavedText {
     revision: u64,
-    text: ropey::Rope,
+    changes: DocumentChanges,
+    lines: usize,
+    bytes: usize,
     path: PathBuf,
     source: Option<scope::Identity>,
     stamp: (Option<fs::Stamp>, u64),
@@ -135,7 +137,7 @@ impl Pending {
             .map_or(0, |body| body.len() + std::mem::size_of::<Self>())
             + self.sync.as_ref().map_or(0, |s| {
                 std::mem::size_of::<SavedText>()
-                    + s.text.len_bytes()
+                    + s.bytes
                     + s.path.as_os_str().len()
                     + s.source.as_ref().map_or(0, scope::Identity::bytes)
             })
@@ -182,9 +184,30 @@ impl Subscriptions {
             && text.len_bytes() <= BYTES
             && let Ok(receipt) = source.capture().bind(Some(path))
         {
+            // 同一文档的前一批尚未送达时，增量的起始版本可能发生变化。
+            let delta = (revision == doc.revision
+                && followed.refresh == Refresh::Current
+                && work.saves.len() < CHECKS
+                && !work.saves.iter().any(|s| s.id == id)
+                && !work
+                    .retry
+                    .as_ref()
+                    .is_some_and(|s| s.id == id && s.saved.is_some()))
+            .then(|| doc.plugin_changes(process.generation))
+            .flatten();
+            let (changes, bytes) = if let Some(DocumentChanges::Incremental(items)) = delta
+                && delta_bytes(&items) < text.len_bytes()
+            {
+                let bytes = delta_bytes(&items);
+                (DocumentChanges::Incremental(items), bytes)
+            } else {
+                (DocumentChanges::Full(text.clone()), text.len_bytes())
+            };
             item.sync = Some(Box::new(SavedText {
                 revision,
-                text: text.clone(),
+                changes,
+                bytes,
+                lines: text.len_lines(),
                 path: path.clone(),
                 source: scope::Identity::saved(doc),
                 stamp: doc.disk_stamp(),
@@ -383,6 +406,17 @@ impl App {
         }
         previous.clear();
         previous.extend(visible);
+    }
+
+    /// 为下一份完整快照及其路径和保存通知预留空间。
+    pub(in crate::app) fn pause_document_saves(&self) -> bool {
+        self.plugins.as_ref().is_some_and(|p| {
+            p.code.running.values().any(|process| {
+                let work = &process.deliveries;
+                (process.phase == Phase::Starting || process.running())
+                    && (work.saves.len() >= CHECKS || work.saved_bytes > BYTES / 2)
+            })
+        })
     }
 
     /// 每轮为新事件保留至少一半的检查次数，阻塞的进程每轮至多重试一次。
@@ -692,6 +726,10 @@ impl App {
     }
 }
 
+fn delta_bytes(items: &[Change]) -> usize {
+    items.iter().map(|c| c.text.len() + 128).sum()
+}
+
 impl SavedText {
     fn deliver(
         &self,
@@ -708,13 +746,16 @@ impl SavedText {
         if base >= revision {
             return Delivery::Accepted(0);
         }
-        let bytes = self.text.len_bytes();
+        let bytes = self.bytes;
         if bytes > budget {
             return Delivery::Defer;
         }
-        let text = self.text.clone();
+        let changes = match &self.changes {
+            DocumentChanges::Full(text) => DocumentChanges::Full(text.clone()),
+            DocumentChanges::Incremental(items) => DocumentChanges::Incremental(items.clone()),
+        };
         if !process.enqueue(bytes + 256, now, move || {
-            changed(id, revision, false, base, DocumentChanges::Full(text))
+            changed(id, revision, false, base, changes)
         }) {
             return Delivery::Full;
         }
@@ -725,10 +766,7 @@ impl SavedText {
                 followed.refresh = Refresh::Queued;
             }
         }
-        record(
-            process.followed.get_mut(&id),
-            (revision, self.text.len_lines()),
-        );
+        record(process.followed.get_mut(&id), (revision, self.lines));
         Delivery::Accepted(bytes)
     }
 }
@@ -840,7 +878,7 @@ impl CodeProcesses {
         };
         let bytes = match &changes {
             DocumentChanges::Full(text) => text.len_bytes(),
-            DocumentChanges::Incremental(items) => items.iter().map(|c| c.text.len() + 128).sum(),
+            DocumentChanges::Incremental(items) => delta_bytes(items),
         };
         let (changes, bytes) = if bytes > BYTES {
             (DocumentChanges::Full(text.clone()), text.len_bytes())

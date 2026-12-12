@@ -200,6 +200,8 @@ pub(crate) struct PluginPage {
     pub file: Option<PathBuf>,
     /// 文件页面的编辑状态。
     pub(super) editing: Editing,
+    /// 持久化控件与页面操作的修改独立于批注历史。
+    pub(super) fields_dirty: bool,
     /// 本地修改序号独立于发送给进程的版本。
     pub(in crate::app) local_revision: u64,
     /// 首次读取文件时记录版本，成功写入后更新。
@@ -697,6 +699,7 @@ impl PluginPages {
                 page: page.to_owned(),
                 file: file.map(Path::to_path_buf),
                 editing: Editing::Inactive,
+                fields_dirty: false,
                 local_revision: 0,
                 disk: file.map(|_| DiskVersion::default()),
                 frozen: None,

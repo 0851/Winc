@@ -431,7 +431,9 @@ impl Views {
             match (answer, job.kind) {
                 (Answer::Layout(book), _) => {
                     let reverting = matches!(job.kind, Kind::Revert(..));
-                    if another && book.history.is_some() {
+                    if book.history.is_some()
+                        && (another || job.source.is_none() || m.live.is_some())
+                    {
                         return m.reject(app, job.kind, Instant::now());
                     }
                     if let Kind::Revert(_, version) = job.kind
@@ -509,8 +511,14 @@ impl Views {
                 (Answer::Rejected(reason), Kind::Edit(_, seq) | Kind::Revert(_, seq)) => {
                     if let Some(e) = m.edit.as_mut() {
                         if matches!(job.kind, Kind::Edit(..)) {
-                            e.seq = seq;
-                            e.queue.pop_front();
+                            if e.complete_edit(seq, None)
+                                && app.keyboard_page() == Some(m.doc)
+                                && app.focus == Focus::Editor
+                                && app.ime.field_preedit.is_empty()
+                            {
+                                self.focus = Some(m.view);
+                                app.focus_caption(m.doc);
+                            }
                             e.layers.clear();
                             e.selected = None;
                         }
@@ -522,16 +530,15 @@ impl Views {
                 }
                 (Answer::Edited(change), Kind::Edit(_, seq)) => {
                     let Some(e) = m.edit.as_mut() else { return };
-                    e.queue.pop_front();
-                    e.seq = seq;
-                    e.history = change.history;
+                    e.complete_edit(seq, Some(change.history));
                     e.record(change.record);
                     for i in change.invalidate {
                         e.layers.remove(&i);
                         e.missing.remove(&i);
                     }
                     e.selected = None;
-                    if let Some((index, layer)) = change.put
+                    if e.history.version == change.history.version
+                        && let Some((index, layer)) = change.put
                         && m.visible.contains(&index)
                         && !e.store(index, layer)
                     {
@@ -728,6 +735,11 @@ impl App {
     pub(in crate::app::plugins) fn release_document_views(&mut self, doc: DocumentId) {
         if let Some(p) = self.plugins.as_mut() {
             p.code.staged.remove(&doc);
+            if let Some(page) = p.pages.get(doc)
+                && let Some(process) = p.code.running.get_mut(&page.plugin)
+            {
+                process.cancel_stage_read(doc);
+            }
         }
         let Some(mut views) = self.plugins.as_mut().and_then(|p| p.code.views.take()) else {
             return;
@@ -863,7 +875,6 @@ impl App {
         };
         j.stage = Stage::Decoding;
         let (kind, token, lease, spec) = (j.kind, j.token, j.lease.take(), m.spec.clone());
-        let revision = j.revision;
         let context = m.edit_context(kind);
         let pages = m.book.as_ref().map_or(0, |b| b.pages.len());
         let partial = if matches!(kind, Kind::Layer(_)) {
@@ -872,17 +883,11 @@ impl App {
             None
         };
         views.worker(proxy, token, move || {
-            wire::decode(
-                &body,
-                (kind, revision),
-                token,
-                lease,
-                spec,
-                partial,
-                (pages, context),
-            )
-            .map(Done::Decoded)
+            wire::decode(&body, kind, token, lease, spec, partial, (pages, context))
+                .map(Done::Decoded)
         });
         true
     }
 }
+#[cfg(test)]
+mod tests;

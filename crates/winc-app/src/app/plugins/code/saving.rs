@@ -138,10 +138,29 @@ pub(super) fn set_dirty(params: &Json) -> Result<Inbound, Reason> {
 
 impl App {
     /// 只等待本轮确认前已入队的协议消息，后续输出不延长等待。
-    pub(crate) fn page_inbox(&self) -> Vec<(String, u64, u64)> {
+    pub(crate) fn page_inbox(&self, request: &CloseRequest) -> Vec<(String, u64, u64)> {
+        let owners = if let CloseRequest::Tabs(pane, ids) = request {
+            let owners: std::collections::HashSet<_> = ids
+                .iter()
+                .filter_map(|&id| {
+                    let page = self.plugin_page(id)?;
+                    (page.file.is_some()
+                        && !page.detached()
+                        && !Self::tab_survives(&self.editor, *pane, id))
+                    .then_some(page.plugin.as_str())
+                })
+                .collect();
+            if owners.is_empty() {
+                return Vec::new();
+            }
+            Some(owners)
+        } else {
+            None
+        };
         self.plugins
             .iter()
             .flat_map(|p| &p.code.running)
+            .filter(|(id, _)| owners.as_ref().is_none_or(|set| set.contains(id.as_str())))
             .filter_map(|(id, process)| {
                 let end = process.peer.as_ref()?.received();
                 (process.receiving() && process.read < end)
@@ -168,6 +187,15 @@ impl App {
 
     /// 本地编辑立即阻止预览替换和无提示退出，发送合并后的事件时才分配版本。
     pub(in crate::app::plugins) fn page_modified(
+        &mut self,
+        id: DocumentId,
+    ) -> Option<&mut winc_editor::Document> {
+        self.plugin_page_mut(id)?.fields_dirty = true;
+        self.mark_page_unsaved(id)
+    }
+
+    /// 批注与持久化控件共用文件写入保护。
+    pub(in crate::app::plugins) fn mark_page_unsaved(
         &mut self,
         id: DocumentId,
     ) -> Option<&mut winc_editor::Document> {
@@ -231,10 +259,11 @@ impl App {
             return;
         }
         let pending = plugins.code.saving.iter().find(|p| p.tab == id);
+        let barrier = plugins.code.views.as_ref().and_then(|v| v.barrier(id));
         if !dirty && let Some(request) = pending {
             if let Some(v) = version
                 && request.stage.is_some()
-                && plugins.code.views.is_none()
+                && barrier.is_none()
             {
                 doc.revision = v
             }
@@ -265,6 +294,9 @@ impl App {
             open.editing = Editing::Active(edits);
         }
         if dirty {
+            if checkpoint.is_some() || barrier.is_none() {
+                open.fields_dirty = true;
+            }
             if !doc.is_dirty()
                 && let Some(file) = &open.file
             {
@@ -282,6 +314,7 @@ impl App {
             if let Some(v) = version {
                 doc.revision = v
             }
+            open.fields_dirty = false;
             open.checkpoint = None;
             for input in &mut open.inputs {
                 input.local = false;
@@ -603,7 +636,11 @@ impl App {
         }
         loop {
             let pending = &mut self.plugins.as_mut()?.code.saving;
-            let (at, first) = pending.iter().enumerate().min_by_key(|(_, p)| p.until)?;
+            let (at, first) = pending
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| now < p.until || !p.publishing())
+                .min_by_key(|(_, p)| p.until)?;
             if now < first.until {
                 return Some(first.until);
             }
@@ -634,8 +671,8 @@ impl App {
         {
             plugins.code.writes.changed(target);
         }
-        let written = pending.written.load(Ordering::Acquire);
         let staged = pending.stage.is_some();
+        let written = staged || pending.written.load(Ordering::Acquire);
         self.flush_page_inputs();
         let tab = pending.tab;
         let current = self.plugin_page_file(tab) == Some(pending.file.as_path())
@@ -643,12 +680,11 @@ impl App {
                 .editor
                 .document(tab)
                 .is_some_and(|d| d.revision == pending.version);
-        let confirmed = success
-            && !expired
-            && written
+        let published = success && !expired && written;
+        let confirmed = published
             && pending.receipt.valid()
             && self.plugin_page_file(tab) == Some(pending.file.as_path());
-        let current = self.confirm_output(&pending, confirmed) && current;
+        let current = self.confirm_output(&pending, published) && current;
         drop(pending.written);
         if confirmed
             && (current || staged)
@@ -667,6 +703,7 @@ impl App {
             self.continue_discard(batch);
         } else if confirmed && current {
             if let Some(page) = self.plugin_page_mut(tab) {
+                page.fields_dirty = false;
                 page.checkpoint = None;
                 for input in &mut page.inputs {
                     input.local = false;
@@ -680,14 +717,14 @@ impl App {
                 self.save_then_close(prompt);
             }
         } else {
-            if !confirmed || !staged {
+            if !published || !staged {
                 self.notify(
                     NoticeKind::Error,
-                    if staged {
-                        t!("plugin-page-conflict")
-                    } else {
-                        t!("plugin-page-save-failed")
-                    },
+                    pending
+                        .stage
+                        .as_ref()
+                        .and_then(|s| s.failure.as_deref())
+                        .unwrap_or(t!("plugin-page-save-failed")),
                 );
             }
             if expired

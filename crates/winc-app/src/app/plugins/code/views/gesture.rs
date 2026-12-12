@@ -65,7 +65,7 @@ impl DragInk {
             m.rect = [x.min(a), y.min(b), (x - a).abs(), (y - b).abs()];
             if m.kind == "text" && (x - a).hypot(y - b) * self.scale < 4. {
                 let w = (m.weight * 15.).min(self.page.width);
-                let h = (m.weight * 4.).min(self.page.height);
+                let h = (m.weight * 5.).min(self.page.height);
                 m.rect = [
                     a.min(self.page.width - w),
                     b.min(self.page.height - h),
@@ -155,6 +155,7 @@ impl EditorState {
             self.caption = Some(c);
             return false;
         }
+        self.submitted = Some((self.seq + self.queue.len() as u64, c));
         true
     }
 }
@@ -210,12 +211,38 @@ impl App {
         let view = self.caption_mount(doc)?;
         Some(&mut self.ink_mut(view)?.caption.as_mut()?.input)
     }
-    fn focus_caption(&mut self, doc: DocumentId) {
+    pub(super) fn focus_caption(&mut self, doc: DocumentId) {
         if let Some(p) = self.plugins.as_mut() {
+            if let Some(page) = p.pages.get_mut(doc) {
+                page.focus = None;
+            }
             p.pages.typing = Some(doc)
         }
         self.set_focus(Focus::PageField);
         self.reset_blink();
+    }
+    /// 只有批注和持久化控件均已确认时，文件页面才恢复为未修改状态。
+    pub(super) fn sync_ink(&mut self, doc: DocumentId, version: u64, dirty: bool) {
+        let Some(page) = self
+            .plugin_page_mut(doc)
+            .filter(|p| !p.detached() && p.file.is_some())
+        else {
+            return;
+        };
+        if matches!(page.editing, pages::Editing::Inactive) {
+            page.editing = pages::Editing::Active(None);
+        }
+        let fields_dirty = page.fields_dirty;
+        let pending = self.page_request_pending(doc);
+        let Some(d) = self.editor.document_mut(doc) else {
+            return;
+        };
+        d.revision = d.revision.max(version);
+        if dirty {
+            self.mark_page_unsaved(doc);
+        } else if !fields_dirty && !pending && version == d.revision {
+            d.history.mark_saved();
+        }
     }
     fn changed_ink(&mut self, view: u64, ok: bool) {
         if let Some(v) = self.views_mut() {
@@ -230,15 +257,9 @@ impl App {
         let Some(e) = m.edit.as_ref() else { return };
         let doc = m.doc;
         let dirty = e.pending() || e.history.dirty;
-        if dirty {
-            self.page_modified(doc);
-            if let Some(page) = self.plugin_page_mut(doc) {
-                page.local_revision += 1
-            }
-        } else if !self.page_request_pending(doc)
-            && let Some(d) = self.editor.document_mut(doc)
-        {
-            d.history.mark_saved()
+        self.sync_ink(doc, e.history.version, dirty);
+        if dirty && let Some(page) = self.plugin_page_mut(doc) {
+            page.local_revision += 1;
         }
         if !ok {
             self.notify(NoticeKind::Error, t!("plugin-ink-full"))
@@ -286,7 +307,12 @@ impl App {
         v.drag = None;
         e.bar.focus = None;
         e.bar.confirm = None;
-        if e.revert.is_some() || e.uncertain || e.bar.locked {
+        if e.revert.is_some()
+            || e.uncertain
+            || e.bar.locked
+            || e.submitted.is_some()
+            || e.caption.is_some()
+        {
             return true;
         }
         let i = m.port.first(book, pos.1);

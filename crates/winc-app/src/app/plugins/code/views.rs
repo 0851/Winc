@@ -9,7 +9,7 @@ use annotations::EditorState;
 pub(crate) use annotations::{Button, Tool, Toolbar};
 use objects::{Layer, Mark};
 mod input;
-mod live;
+pub(super) mod live;
 mod mapping;
 mod scheduler;
 mod text;
@@ -291,32 +291,28 @@ impl Views {
         })
     }
     pub(super) fn reported(&mut self, doc: DocumentId, dirty: bool, version: Option<u64>) -> bool {
-        let Some(e) = self
+        let Some(m) = self
             .mounts
             .iter_mut()
             .find(|m| m.doc == doc && !m.retired && m.edit.is_some())
-            .and_then(|m| m.edit.as_mut())
         else {
             return true;
         };
-        if e.revert.is_some()
-            || e.uncertain
-            || !e.queue.is_empty()
-            || version.is_none_or(|n| n < e.history.version)
-            || !dirty && e.history.dirty && version == Some(e.history.version)
-        {
+        let Some(e) = &mut m.edit else { return true };
+        let job = self
+            .jobs
+            .iter()
+            .find(|j| j.view == m.view && matches!(j.kind, Kind::Edit(..)) && !j.cancelled);
+        if job.is_some_and(|j| matches!(j.stage, Stage::Sent)) {
             return false;
         }
-        if let Some(n) = version
-            && n > e.history.version
-        {
-            e.history.version = n;
-            e.layers.clear();
-            e.missing.clear();
-            e.selected = None;
-        }
-        e.history.dirty = dirty;
-        dirty || !e.pending()
+        version.is_some_and(|n| {
+            e.report(
+                n,
+                dirty,
+                job.is_some_and(|j| matches!(j.stage, Stage::Decoding)),
+            )
+        })
     }
     pub(super) fn recovery(&self, doc: DocumentId) -> Option<Arc<str>> {
         let e = self
@@ -330,7 +326,11 @@ impl Views {
             text.push_str(entry);
             text.push('\n');
         }
-        if let Some(c) = &e.caption {
+        if let Some(c) = e
+            .caption
+            .as_ref()
+            .or_else(|| e.submitted.as_ref().map(|(_, c)| c))
+        {
             let input = c.input.field.text();
             if text.len() + input.len() <= saving::MAX_CHECKPOINT {
                 text.push_str(input)

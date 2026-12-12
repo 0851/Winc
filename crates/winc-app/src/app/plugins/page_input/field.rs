@@ -345,7 +345,7 @@ impl App {
             if let Some(page) = self.plugin_page_mut(doc) {
                 page.local_revision += 1
             }
-            self.page_modified(doc);
+            self.mark_page_unsaved(doc);
             return;
         }
         let Some(page) = self.plugin_page_mut(doc) else {

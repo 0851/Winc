@@ -7,14 +7,28 @@ use views::wire::{Input, Lease};
 pub(in crate::app::plugins::code) struct Content {
     pub(in crate::app::plugins::code) bound: Receipt,
     pub(in crate::app::plugins::code) plugin: String,
-    ready: Arc<AtomicBool>,
+    pub(super) tab: DocumentId,
     file: Arc<Mutex<Option<Lease>>>,
     alive: Arc<()>,
 }
 
+impl Process {
+    /// 页面关闭后使尚在读取的快照失效。
+    pub(in crate::app::plugins::code) fn cancel_stage_read(&mut self, doc: DocumentId) {
+        for job in &mut self.jobs {
+            if let Some(stage) = &mut job.stage
+                && stage.tab == doc
+            {
+                job.cancel.cancel();
+                stage.alive = Arc::new(());
+            }
+        }
+    }
+}
+
 impl Content {
     pub(in crate::app::plugins::code) fn ready(&self) -> bool {
-        self.bound.valid() && self.ready.load(Ordering::Acquire)
+        self.bound.valid()
     }
     pub(in crate::app::plugins::code) fn release(&self) {
         if let Ok(mut f) = self.file.try_lock()
@@ -45,11 +59,11 @@ impl App {
             return;
         };
         let code = &mut plugins.code;
-        if code
-            .staged
-            .get(&tab)
-            .is_some_and(|c| Arc::strong_count(&c.file) > 1)
-            || code.saving.iter().any(|p| p.tab == tab)
+        if code.running.get(plugin).is_some_and(|p| {
+            p.jobs
+                .iter()
+                .any(|j| j.stage.as_ref().is_some_and(|s| s.tab == tab))
+        }) || code.saving.iter().any(|p| p.tab == tab)
             || self.editor.document(tab).is_none_or(|d| d.is_dirty())
         {
             return self.code_answer(plugin, id, method, Err(write_conflict()));
@@ -65,12 +79,12 @@ impl App {
         let state = Content {
             bound: bound.clone(),
             plugin: plugin.into(),
-            ready: Default::default(),
+            tab,
             file: Default::default(),
             alive: Arc::new(()),
         };
         let holder = state.file.clone();
-        let ready = state.ready.clone();
+
         let input = Input {
             path,
             root: None,
@@ -78,11 +92,11 @@ impl App {
             bound: bound.clone(),
             alive: Arc::downgrade(&state.alive),
         };
-        code.staged.insert(tab, state);
+
         let token = views::serial();
         self.code_spawn(
             plugin,
-            (id, method),
+            (id, method, Some(Box::new(state))),
             None,
             false,
             bound,
@@ -100,7 +114,7 @@ impl App {
                 }
                 *version = lease.version;
                 *holder.lock().unwrap_or_else(PoisonError::into_inner) = Some(lease);
-                ready.store(true, Ordering::Release);
+
                 Ok(Payload::File(Json::object([("content", handle)])))
             },
         );

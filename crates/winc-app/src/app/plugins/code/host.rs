@@ -167,6 +167,7 @@ pub(super) struct Job {
     /// 是否为 `winc/run`。
     run: bool,
     reserved: usize,
+    stage: Option<Box<Content>>,
     /// 进程停止或工作区切换时取消任务。
     pub(super) cancel: Cancel,
 }
@@ -593,6 +594,7 @@ fn reopened_folder_rejects_a_queued_file_reply() {
         token: 1,
         run: false,
         reserved: 0,
+        stage: None,
         cancel: cancel.clone(),
     });
     app.close_folder_now();
@@ -978,6 +980,7 @@ impl App {
                 token: 1,
                 run: true,
                 reserved: 0,
+                stage: None,
                 cancel: Cancel::default(),
             });
             Reply {
@@ -1046,7 +1049,7 @@ impl App {
                 let deadline = received + run.timeout;
                 return self.code_spawn(
                     plugin,
-                    (id, method),
+                    (id, method, None),
                     None,
                     false,
                     bound,
@@ -1101,7 +1104,7 @@ impl App {
             .map(|process| process.transfers.clone());
         self.code_spawn(
             plugin,
-            (id, method),
+            (id, method, None),
             chunk,
             page.save.is_some(),
             bound,
@@ -1155,7 +1158,7 @@ impl App {
     fn code_spawn(
         &mut self,
         plugin: &str,
-        (id, method): (Json, &'static str),
+        (id, method, stage): (Json, &'static str, Option<Box<Content>>),
         chunk: Option<Chunk>,
         page_save: bool,
         receipt: Receipt,
@@ -1186,6 +1189,7 @@ impl App {
             token,
             run,
             reserved,
+            stage,
             cancel: cancel.clone(),
         });
         let replies = Arc::downgrade(&process.replies);
@@ -1271,8 +1275,10 @@ impl App {
     /// 取走插件 `plugin` 在工作线程上执行完的请求并应答。请求发出之后进程停止或重新启动过的，
     /// 结果被丢弃。
     pub(super) fn code_take_replies(&mut self, plugin: &str) {
-        let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
-        else {
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        let Some(process) = plugins.code.running.get_mut(plugin) else {
             return;
         };
         if process.jobs.is_empty() || !process.running() {
@@ -1303,7 +1309,22 @@ impl App {
         let Some(at) = process.jobs.iter().position(|job| job.token == reply.token) else {
             return;
         };
-        process.jobs.swap_remove(at);
+        let mut job = process.jobs.swap_remove(at);
+        if let Some(stage) = job.stage.take()
+            && reply.result.is_ok()
+            && reply.receipt.valid()
+        {
+            if !plugins
+                .pages
+                .get(stage.tab)
+                .is_some_and(|p| p.plugin == plugin && !p.detached())
+                || plugins.code.saving.iter().any(|p| p.tab == stage.tab)
+                || self.editor.document(stage.tab).is_none_or(|d| d.is_dirty())
+            {
+                return self.code_answer(plugin, reply.id, reply.method, Err(write_conflict()));
+            }
+            plugins.code.staged.insert(stage.tab, *stage);
+        }
         let bytes = reply.bytes();
         let receipt = reply.receipt;
         let method = reply.method;

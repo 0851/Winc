@@ -497,6 +497,45 @@ fn followed_document_syncs_final_newline_before_save_and_close() {
     assert!(sent[0].contains("winc/documentChanged") && sent[0].contains("\\n"));
     assert!(sent[1].contains("winc/documentSaved"));
     assert!(sent[2].contains("winc/documentClosed"));
+
+    let mut ids = Vec::new();
+    for name in ["one.rs", "two.rs", "three.rs"] {
+        let path = dir.join(name);
+        winc_backend::fs::write(&path, format!("{}// 尾", "// 文本\n".repeat(24)).as_bytes())
+            .unwrap();
+        app.open_path(&path);
+        app.run(Command::Insert("行".into()));
+        ids.push(app.editor.active().unwrap().id);
+    }
+    app.code_tick(Instant::now());
+    app.code_fake_sent("acme.a");
+    app.close_tabs(ids.clone());
+    app.answer_save_prompt(SaveChoice::Save);
+    app.code_tick(Instant::now());
+    let sent = app.code_fake_sent("acme.a");
+    for id in ids {
+        let messages: Vec<_> = sent
+            .iter()
+            .filter_map(|body| Json::parse(body))
+            .filter(|msg| {
+                msg.get("params").and_then(|p| p.get("document"))
+                    == Some(&Json::Number(id.0 as f64))
+            })
+            .collect();
+        let methods: Vec<_> = messages
+            .iter()
+            .filter_map(|m| m.get("method")?.as_str())
+            .collect();
+        assert_eq!(
+            methods,
+            [
+                "winc/documentChanged",
+                "winc/documentSaved",
+                "winc/documentClosed"
+            ]
+        );
+        assert!(messages[0].get("params").unwrap().get("changes").is_some());
+    }
     delete_for_test(&dir).unwrap();
 }
 

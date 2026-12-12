@@ -54,7 +54,7 @@ pub(super) struct Failure {
     first: usize,
 }
 
-fn message(v: &Json) -> Option<String> {
+pub(in crate::app::plugins::code) fn message(v: &Json) -> Option<String> {
     Some(
         v.get("message")?
             .as_str()?
@@ -177,7 +177,11 @@ impl Mount {
 
     /// 当前文件的诊断同时显示在编辑区。
     pub(super) fn layout_error(&mut self, app: &mut App, mut error: Failure) {
-        let Some(l) = &self.live else { return };
+        let Some(l) = &self.live else {
+            self.failed = true;
+            app.notify(NoticeKind::Error, error.title);
+            return;
+        };
         let mut items = Vec::new();
         for issue in &mut error.issues {
             if issue

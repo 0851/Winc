@@ -149,6 +149,7 @@ impl App {
                     page: page.clone(),
                     file: None,
                     editing: Default::default(),
+                    fields_dirty: false,
                     local_revision: 0,
                     disk: None,
                     frozen: None,

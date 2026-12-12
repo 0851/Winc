@@ -9,7 +9,7 @@ enum Phase {
     Waiting,
     Preparing(Receiver<Option<Lease>>),
     Sent(Lease),
-    Publishing(Receiver<bool>),
+    Publishing(Receiver<Result<(), String>>),
     Failed,
 }
 #[derive(Debug)]
@@ -19,6 +19,7 @@ pub(super) struct Output {
     barrier: Option<Barrier>,
     phase: Phase,
     sent: bool,
+    pub(super) failure: Option<String>,
 }
 
 impl Output {
@@ -29,6 +30,7 @@ impl Output {
             barrier,
             phase: Phase::Waiting,
             sent: false,
+            failure: None,
         }
     }
 }
@@ -68,9 +70,26 @@ impl Pending {
             self.written = Arc::new(AtomicBool::new(false))
         }
     }
+    pub(super) fn publishing(&self) -> bool {
+        self.stage
+            .as_ref()
+            .is_some_and(|o| matches!(o.phase, Phase::Publishing(_)))
+    }
+
     fn advance(&mut self, app: &mut App) -> Option<bool> {
         let target = self.destination()?.to_owned();
         let output = self.stage.as_mut()?;
+        if let Phase::Publishing(rx) = &output.phase {
+            return match rx.try_recv() {
+                Ok(Ok(())) => Some(true),
+                Ok(Err(message)) => {
+                    output.failure = Some(message);
+                    Some(false)
+                }
+                Err(TryRecvError::Empty) => None,
+                Err(_) => Some(false),
+            };
+        }
         if !app.code_dispatching(&self.plugin, output.generation)
             || !self.receipt.valid()
             || app.plugin_page_file(self.tab) != Some(&self.file)
@@ -80,13 +99,6 @@ impl Pending {
         match &output.phase {
             Phase::Failed => return Some(false),
             Phase::Sent(_) => return None,
-            Phase::Publishing(rx) => {
-                return match rx.try_recv() {
-                    Ok(success) => Some(success),
-                    Err(TryRecvError::Empty) => None,
-                    Err(_) => Some(false),
-                };
-            }
             _ => {}
         }
         let plugins = app.plugins.as_mut()?;
@@ -196,7 +208,8 @@ impl App {
             let Some(p) = self.plugins.as_mut() else {
                 return false;
             };
-            if p.code.saving[i].stage.is_none() || now >= p.code.saving[i].until {
+            let pending = &p.code.saving[i];
+            if pending.stage.is_none() || now >= pending.until && !pending.publishing() {
                 continue;
             }
             let mut req = p.code.saving.swap_remove(i);
@@ -272,6 +285,7 @@ impl App {
         let disk = req.disk.clone();
         let permit = Arc::downgrade(&req.written);
         output.phase = Phase::Publishing(worker(self.link.proxy.clone(), move || {
+            let mut failure = None;
             let publish = || {
                 if !current
                     || !bound.valid()
@@ -280,11 +294,15 @@ impl App {
                 {
                     return None;
                 }
-                let protected = protected.ok()?;
                 let message = Json::parse(&body)?;
-                if message.get("jsonrpc")?.as_str()? != "2.0" || message.get("error").is_some() {
+                if message.get("jsonrpc")?.as_str()? != "2.0" {
                     return None;
                 }
+                if let Some(error) = message.get("error") {
+                    failure = views::live::message(error).filter(|s| !s.trim().is_empty());
+                    return None;
+                }
+                let protected = protected.ok()?;
                 let result = message.get("result")?;
                 if result.get("version")? != &number(version) {
                     return None;
@@ -299,15 +317,20 @@ impl App {
                     deadline,
                     cancelled: &|| !bound.valid() || permit.strong_count() == 0,
                 };
-                order
-                    .guarded(&path, &protected, &access, |access, protected| {
+                if let Err(error) =
+                    order.guarded(&path, &protected, &access, |access, protected| {
                         access.write_from_checked(&path, &mut data, count, &mut version, protected)
                     })
-                    .ok()?;
-                permit.upgrade()?.store(true, Ordering::Release);
+                {
+                    if error.kind() == std::io::ErrorKind::AlreadyExists {
+                        failure = Some(t!("plugin-page-conflict").to_owned());
+                    }
+                    return None;
+                }
                 Some(())
             };
-            publish().is_some()
+            publish()
+                .ok_or_else(|| failure.unwrap_or_else(|| t!("plugin-page-save-failed").to_owned()))
         }));
         true
     }
@@ -330,21 +353,29 @@ impl App {
             ("saved", Json::Bool(saved)),
         ];
         if !saved {
-            fields.push(("message", string(t!("plugin-page-save-failed"))))
+            fields.push((
+                "message",
+                string(
+                    output
+                        .failure
+                        .as_deref()
+                        .unwrap_or(t!("plugin-page-save-failed")),
+                ),
+            ))
         }
         self.code_send(&req.plugin, "winc/saveFinished", Json::object(fields));
-        if saved
-            && let Some(input) = self
-                .plugins
-                .as_mut()
-                .and_then(|p| p.code.staged.get_mut(&req.tab))
+        if !saved || !req.receipt.valid() || self.plugin_page_file(req.tab) != Some(&req.file) {
+            return false;
+        }
+        if let Some(input) = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.code.staged.get_mut(&req.tab))
         {
             input.bound = req.receipt.clone()
         }
         if let Some(views) = self.plugins.as_mut().and_then(|p| p.code.views.as_mut()) {
-            if saved {
-                views.saved(req.tab, req.version, &req.receipt)
-            }
+            views.saved(req.tab, req.version, &req.receipt);
             if output.barrier.is_some() {
                 return views
                     .barrier(req.tab)

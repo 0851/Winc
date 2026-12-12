@@ -296,7 +296,7 @@ pub(super) enum Answer {
 
 pub(super) fn decode(
     body: &str,
-    (kind, revision): (Kind, Option<u64>),
+    kind: Kind,
     token: u64,
     lease: Option<Lease>,
     spec: DocumentSpec,
@@ -308,7 +308,7 @@ pub(super) fn decode(
         return None;
     }
     if let Some(error) = message.get("error") {
-        if matches!(kind, Kind::Layout) && revision.is_some() {
+        if matches!(kind, Kind::Layout) {
             return Some(Answer::Error(Box::new(live::Failure::read(error))));
         }
         return Some(Answer::Rejected(messages::plain(

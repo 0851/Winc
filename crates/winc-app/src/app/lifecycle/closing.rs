@@ -229,6 +229,7 @@ impl App {
     pub(in crate::app) fn close_dialog_pending(&self) -> bool {
         self.closing.waiting.is_some()
             || self.closing.prompt.is_some()
+            || self.closing.paced.is_some()
             || self.closing.continuation.is_some()
             || self.format.then_close.is_some()
             || self.closing.confirming.is_some()
@@ -247,6 +248,7 @@ impl App {
                 .as_ref()
                 .is_some_and(|w| w.request == CloseRequest::Quit)
             || quits(&self.closing.prompt)
+            || quits(&self.closing.paced)
             || quits(&self.closing.continuation)
             || quits(&self.format.then_close)
             || self.closing.confirming == Some(CloseRequest::Quit)
@@ -311,11 +313,14 @@ impl App {
         request: CloseRequest,
         discarded: HashMap<DocumentId, (u64, u64)>,
     ) {
-        if self.closing.waiting.is_some() || self.closing.prompt.is_some() {
+        if self.closing.waiting.is_some()
+            || self.closing.prompt.is_some()
+            || self.closing.paced.is_some()
+        {
             return;
         }
-        if self.plugins.is_some() && !matches!(request, CloseRequest::Tabs(..)) {
-            let limits = self.page_inbox();
+        if self.plugins.is_some() {
+            let limits = self.page_inbox(&request);
             if !limits.is_empty() {
                 self.closing.waiting = Some(Box::new(Waiting {
                     request,
@@ -338,6 +343,12 @@ impl App {
 
     /// 收件箱仍按通常的配额分批处理，到达确认位置后只复核一次。
     pub(in crate::app) fn resume_page_close(&mut self) {
+        if self.closing.paced.is_some()
+            && !self.pause_document_saves()
+            && let Some(prompt) = self.closing.paced.take()
+        {
+            self.save_then_close(prompt);
+        }
         if let Some(waiting) = &self.closing.waiting
             && !self.page_inbox_pending(&waiting.limits)
             && let Some(waiting) = self.closing.waiting.take()
@@ -606,6 +617,11 @@ impl App {
 
             if doc.reading == Some(winc_editor::Reading::Page) {
                 self.save_page(id, None, Some(prompt));
+                return;
+            }
+            if self.pause_document_saves() {
+                self.closing.paced = Some(prompt);
+                self.request_redraw();
                 return;
             }
             if doc.path.is_none() {
@@ -906,6 +922,7 @@ struct Waiting {
 #[derive(Default)]
 pub struct Closing {
     waiting: Option<Box<Waiting>>,
+    paced: Option<SavePrompt>,
     /// 正在询问「要保存修改吗」。
     pub(crate) prompt: Option<SavePrompt>,
     /// 已选择「保存」、正在等待另存为面板：保存完成后继续处理余下的步骤。
