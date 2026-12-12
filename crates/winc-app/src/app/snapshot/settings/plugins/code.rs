@@ -79,8 +79,9 @@ fn render_messages_fill_only_the_senders_page_and_obey_the_caps() {
     );
     assert!(matches!(&content[1].kind, NodeKind::Text(text) if text.chars().count() == 100_000));
     assert!(
-        content[2..]
+        content
             .iter()
+            .skip(2)
             .all(|node| matches!(&node.kind, NodeKind::Text(text) if text == "x"))
     );
     let content = state(&app, mine);

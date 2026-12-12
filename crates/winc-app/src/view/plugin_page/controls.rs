@@ -8,13 +8,19 @@ use crate::view::dialog::focus_outline;
 pub(super) fn label(
     app: &App,
     frame: &mut Frame<'_>,
-    paint: &RowPaint,
+    paint: &mut RowPaint,
     caption: &Caption,
     width: f32,
     rect: Rect,
 ) -> Rect {
     if width > 0.0 {
-        let text = ellipsize(frame, &caption.label, app.fonts.ui, (width - 8.0).max(0.0));
+        let text = clipped(
+            &mut paint.labels,
+            frame,
+            &caption.label,
+            app.fonts.ui,
+            (width - 8.0).max(0.0),
+        );
         let row = Rect::new(rect.x, rect.y, width, rect.h.min(BUTTON_H));
         let color = if caption.disabled {
             app.palette.text_dim
@@ -26,7 +32,7 @@ pub(super) fn label(
             app,
             rect.x,
             row,
-            &text,
+            text,
             color,
             row.intersect(paint.area),
         );
@@ -47,11 +53,12 @@ pub(super) fn hit(
     id: &Arc<str>,
     rect: Rect,
     kind: HitKind,
-    tip: Option<&str>,
+    tip: Option<&Arc<str>>,
 ) -> bool {
     let hovered =
         !caption.disabled && app.pointer.hover == Hover::PluginPage(app.hits.plugin_page.len());
     let hit = PageHit {
+        stamp: paint.stamp,
         doc: paint.doc,
         id: id.clone(),
         kind: if caption.disabled {
@@ -60,7 +67,7 @@ pub(super) fn hit(
             kind
         },
         url: None,
-        tip: caption.tip.clone().or_else(|| tip.map(Arc::from)),
+        tip: caption.tip.clone().or_else(|| tip.cloned()),
     };
     app.hits.plugin_page.push((rect.intersect(paint.area), hit));
     hovered
@@ -69,7 +76,7 @@ pub(super) fn hit(
 pub(super) fn draw(
     app: &mut App,
     frame: &mut Frame<'_>,
-    paint: &RowPaint,
+    paint: &mut RowPaint,
     row: &RowKind,
     rect: Rect,
 ) {
@@ -88,14 +95,10 @@ pub(super) fn draw(
     let p = app.palette.clone();
     let focused = paint.focused(id);
     let high = paint.focus.as_deref().and_then(|s| s.strip_suffix(HIGH)) == Some(id);
-    let Some(page) = app.plugin_page(paint.doc) else {
-        return;
-    };
-    let widget = page.controls.patches.get(id).unwrap_or(widget).clone();
-    let current = page.option_cursor(id).unwrap_or(0);
+    let widget = paint.controls.patches.get(id).unwrap_or(widget);
     let mut ring = rect;
     let mut focus = focused;
-    match widget {
+    match *widget {
         Widget::Check { value, toggle } => {
             let hovered = hit(app, paint, caption, id, rect, HitKind::Toggle, None);
             if toggle {
@@ -123,24 +126,34 @@ pub(super) fn draw(
         }
         Widget::Select {
             kind: SelectKind::Dropdown,
-            selected,
-            options,
+            ref selected,
+            ref options,
         } => {
             let hover = hit(app, paint, caption, id, rect, HitKind::Dropdown, None);
             let text = selected
                 .first()
                 .map_or("", |&i| options[usize::from(i)].as_str());
+            let width = crate::view::controls::popup_text_width(rect.w);
+            let text = clipped(&mut paint.labels, frame, text, app.fonts.ui, width);
             popup_value(app, frame, rect, text, selected.is_empty(), hover, clip);
         }
         Widget::Select {
             kind,
-            selected,
-            options,
+            ref selected,
+            ref options,
         } => {
+            let current = paint
+                .controls
+                .cursors
+                .get(id)
+                .or_else(|| selected.first())
+                .copied()
+                .unwrap_or(0);
             let buttons = kind == SelectKind::Buttons;
             let col = rect.w / *columns as f32;
             focus = false;
-            for (i, option) in options.iter().enumerate() {
+            let first = ((clip.y - rect.y) / BUTTON_H).floor().max(0.0) as usize * columns;
+            for (i, option) in options.iter().enumerate().skip(first) {
                 let x = rect.x + (i % columns) as f32 * col;
                 let y = rect.y + (i / columns) as f32 * BUTTON_H;
                 let slot = Rect::new(x, y, col, BUTTON_H);
@@ -150,7 +163,7 @@ pub(super) fn draw(
                 if slot.bottom() <= clip.y {
                     continue;
                 }
-                let on = selected.contains(&(i as u16));
+                let on = selected.binary_search(&(i as u16)).is_ok();
                 let hovered = hit(
                     app,
                     paint,
@@ -180,14 +193,20 @@ pub(super) fn draw(
                         segment_track(frame, &p, track, paint.base, chosen, clip);
                     }
                     draw_button(frame, &p, slot.inset(2.0, 2.0), clip, hovered, false);
-                    let text = ellipsize(frame, option, app.fonts.ui, (col - 12.0).max(0.0));
-                    let width = frame.measure(Font::ui(app.fonts.ui), &text);
+                    let text = clipped(
+                        &mut paint.labels,
+                        frame,
+                        option,
+                        app.fonts.ui,
+                        (col - 12.0).max(0.0),
+                    );
+                    let width = frame.measure(Font::ui(app.fonts.ui), text);
                     ui_text(
                         frame,
                         app,
                         x + (col - width) * 0.5,
                         slot,
-                        &text,
+                        text,
                         if on { p.text } else { p.text_muted },
                         inner,
                     );
@@ -202,10 +221,16 @@ pub(super) fn draw(
                     kind == SelectKind::List && on,
                 );
                 let pad = if kind == SelectKind::List { 8.0 } else { 26.0 };
-                let text = ellipsize(frame, option, app.fonts.ui, (col - pad - 6.0).max(0.0));
+                let text = clipped(
+                    &mut paint.labels,
+                    frame,
+                    option,
+                    app.fonts.ui,
+                    (col - pad - 6.0).max(0.0),
+                );
                 if kind == SelectKind::Multi {
                     frame.within(inner, |frame| {
-                        draw_check_option(app, frame, slot.inset(6.0, 0.0), &text, on);
+                        draw_check_option(app, frame, slot.inset(6.0, 0.0), text, on);
                     });
                 } else {
                     if kind == SelectKind::Radio {
@@ -216,7 +241,7 @@ pub(super) fn draw(
                             frame.rect_clipped(dot.inset(3.0, 3.0), 3.0, p.accent, inner);
                         }
                     }
-                    ui_text(frame, app, x + pad, slot, &text, p.text, inner);
+                    ui_text(frame, app, x + pad, slot, text, p.text, inner);
                 }
             }
         }
@@ -228,11 +253,6 @@ pub(super) fn draw(
         } => {
             let mut bar = rect;
             if readout {
-                let digits = scale.decimals();
-                let mut text = format!("{:.*}", digits, value.lo.get());
-                if let Some(hi) = value.hi {
-                    text.push_str(&format!(" … {:.*}", digits, hi.get()));
-                }
                 let area = if vertical {
                     bar.h -= BUTTON_H;
                     Rect::new(rect.x, bar.bottom(), rect.w, BUTTON_H)
@@ -246,14 +266,15 @@ pub(super) fn draw(
                     bar.w -= w;
                     Rect::new(bar.right(), rect.y, w, BUTTON_H)
                 };
-                let text = ellipsize(frame, &text, app.fonts.ui, area.w);
-                let w = frame.measure(Font::ui(app.fonts.ui), &text);
+                let text =
+                    formatted_value(paint, id, value, Some(scale), frame, app.fonts.ui, area.w);
+                let w = frame.measure(Font::ui(app.fonts.ui), text);
                 ui_text(
                     frame,
                     app,
                     area.x + (area.w - w) * 0.5,
                     area,
-                    &text,
+                    text,
                     p.text_muted,
                     clip,
                 );
@@ -284,13 +305,18 @@ pub(super) fn draw(
                 if looping && !show_repeat {
                     break;
                 }
-                let tip = if looping {
-                    t!("editor-page-control-repeat")
-                } else if playing {
-                    t!("editor-page-control-pause")
-                } else {
-                    t!("editor-page-control-play")
-                };
+                use std::sync::OnceLock;
+                use winc_i18n::Locale;
+                static TIPS: [OnceLock<[Arc<str>; 3]>; Locale::COUNT] =
+                    [const { OnceLock::new() }; Locale::COUNT];
+                let tips = TIPS[winc_i18n::locale().index()].get_or_init(|| {
+                    [
+                        Arc::from(t!("editor-page-control-play")),
+                        Arc::from(t!("editor-page-control-pause")),
+                        Arc::from(t!("editor-page-control-repeat")),
+                    ]
+                });
+                let tip = &tips[if looping { 2 } else { usize::from(playing) }];
                 let slot = Rect::new(x, rect.y, width, BUTTON_H);
                 let hovered = hit(app, paint, caption, id, slot, kind, Some(tip));
                 draw_toggle(frame, &p, slot, clip, hovered, looping && repeat);
@@ -316,14 +342,19 @@ pub(super) fn draw(
                 }
                 x += width;
             }
-            let value = value.get().to_string();
-            let text = ellipsize(
+            let text = formatted_value(
+                paint,
+                id,
+                Thumbs {
+                    lo: value,
+                    hi: None,
+                },
+                None,
                 frame,
-                &value,
                 app.fonts.ui,
                 (rect.right() - x - 6.0).max(0.0),
             );
-            ui_text(frame, app, x + 6.0, rect, &text, p.text_muted, clip);
+            ui_text(frame, app, x + 6.0, rect, text, p.text_muted, clip);
         }
     }
     if focus {
@@ -336,6 +367,35 @@ pub(super) fn draw(
         );
     }
     dim(frame, paint, rect, caption.disabled);
+}
+
+fn formatted_value<'a>(
+    paint: &'a mut RowPaint,
+    id: &Arc<str>,
+    value: Thumbs,
+    scale: Option<Scale>,
+    frame: &mut Frame<'_>,
+    size: f32,
+    width: f32,
+) -> &'a str {
+    if paint.readouts.get(id).is_none_or(|(old, _)| *old != value) {
+        let mut text = if let Some(scale) = scale {
+            let digits = scale.decimals();
+            let mut text = format!("{:.*}", digits, value.lo.get());
+            if let Some(hi) = value.hi {
+                use std::fmt::Write;
+                let _ = write!(text, " … {:.*}", digits, hi.get());
+            }
+            text
+        } else {
+            value.lo.get().to_string()
+        };
+        if let std::borrow::Cow::Owned(short) = ellipsize(frame, &text, size, width) {
+            text = short;
+        }
+        paint.readouts.insert(id.clone(), (value, text));
+    }
+    &paint.readouts[id].1
 }
 
 fn slider(

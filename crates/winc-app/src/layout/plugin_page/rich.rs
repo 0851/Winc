@@ -1,13 +1,11 @@
 //! 富文本段落的排版：按宽度折行，一段文字跨过折行处时两边保持同样的样式。等宽的段落像代码块
 //! 一样按字折行。
 
-use std::sync::Arc;
-
 use cpui_render::Font;
 
 use super::code::{code_line, code_size};
 use super::text_line;
-use crate::app::plugins::pages::{RichText, SpanStyle, Tone, link_key};
+use crate::app::plugins::pages::{RichText, SpanStyle, Tone, link_index};
 use crate::layout::wrap::wrap_ranges;
 
 /// 带色调的段落中文字到底色边缘的距离（逻辑像素）。
@@ -33,8 +31,8 @@ pub(crate) struct RichLines {
     pub lines: Vec<Vec<RichRun>>,
     /// 各文字段的样式。
     pub styles: Vec<SpanStyle>,
-    /// 各文字段的链接的焦点键，没有链接的段为 `None`。
-    pub keys: Vec<Option<Arc<str>>>,
+    /// 段落范围，绘制时只解析当前焦点的链接序号。
+    scope: u64,
     /// 是否用等宽字体。
     pub mono: bool,
     /// 没有字色的文字是否用次要颜色。
@@ -44,6 +42,13 @@ pub(crate) struct RichLines {
 }
 
 impl RichLines {
+    /// 当前焦点对应的链接文字段。
+    pub(crate) fn focused_span(&self, key: &str) -> Option<usize> {
+        let index = link_index(self.scope, key)?;
+        self.styles.get(index)?.link.as_ref()?;
+        Some(index)
+    }
+
     /// 正文字号为 `size` 时段落的高度（逻辑像素），含色调的留白。
     pub(crate) fn height(&self, size: f32) -> f32 {
         let pad = if self.tone.is_some() { TONE_PAD } else { 0.0 };
@@ -84,15 +89,10 @@ pub(super) fn lay_rich(
         false => prose_lines(rich, room, size, measure),
     };
     let styles: Vec<SpanStyle> = rich.spans.iter().map(|span| span.style.clone()).collect();
-    let keys = styles
-        .iter()
-        .enumerate()
-        .map(|(i, style)| style.link.as_ref().map(|_| Arc::from(link_key(scope, i))))
-        .collect();
     RichLines {
         lines,
         styles,
-        keys,
+        scope,
         mono: rich.mono,
         muted: rich.muted,
         tone: rich.tone,

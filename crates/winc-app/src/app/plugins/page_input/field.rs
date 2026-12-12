@@ -292,11 +292,14 @@ impl App {
         };
         clip_field(&mut input.field, limit);
         input.changed = true;
+        if input.field.is_multiline() {
+            page.view.geometry += 1;
+        }
         if persistent {
             self.page_modified(doc);
         }
         if let Some(plugins) = self.plugins.as_mut() {
-            plugins.pages.pending = true;
+            plugins.pages.field_changed(doc);
         }
     }
 

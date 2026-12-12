@@ -12,7 +12,7 @@ const MARK_W: f32 = 24.0;
 pub(super) fn draw_strip(
     app: &mut App,
     frame: &mut Frame<'_>,
-    paint: &RowPaint,
+    paint: &mut RowPaint,
     (key, titles, open): (&Arc<str>, &[TabTitle], Option<u16>),
     rect: Rect,
 ) {
@@ -29,8 +29,8 @@ pub(super) fn draw_strip(
         let p = &app.palette;
         let color = if chosen { p.text } else { p.text_muted };
         let room = (tab.w - 2.0 * TAB_PAD).max(0.0);
-        let label = ellipsize(frame, &title.text, size, room);
-        ui_text(frame, app, tab.x + TAB_PAD, tab, &label, color, area);
+        let label = clipped(&mut paint.labels, frame, &title.text, size, room);
+        ui_text(frame, app, tab.x + TAB_PAD, tab, label, color, area);
         if chosen {
             let line = Rect::new(tab.x, tab.bottom() - UNDERLINE, tab.w, UNDERLINE);
             frame.rect(line.intersect(area), app.palette.accent);
@@ -55,7 +55,7 @@ pub(super) fn draw_strip(
 pub(super) fn draw_head(
     app: &mut App,
     frame: &mut Frame<'_>,
-    paint: &RowPaint,
+    paint: &mut RowPaint,
     (key, index, title, open, cursor): (&Arc<str>, u16, &str, bool, bool),
     rect: Rect,
 ) {
@@ -74,13 +74,13 @@ pub(super) fn draw_head(
     };
     frame.polygon(&mark, p.text_muted, area);
     let room = (rect.w - MARK_W - TAB_PAD).max(0.0);
-    let label = ellipsize(frame, title, size, room);
+    let label = clipped(&mut paint.labels, frame, title, size, room);
     ui_text(
         frame,
         app,
         rect.x + MARK_W,
         rect,
-        &label,
+        label,
         app.palette.text,
         area,
     );

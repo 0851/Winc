@@ -34,6 +34,10 @@ pub(super) fn draw_rich(
     let clip = Rect::new(rect.x - 2.0, area.y, rect.w + 4.0, area.h).intersect(area);
     let skipped = ((area.y - top) / line).floor().max(0.0) as usize;
     let plain = SpanStyle::default();
+    let focused = paint
+        .focus
+        .as_deref()
+        .and_then(|key| lines.focused_span(key));
     for (i, runs) in lines.lines.iter().enumerate().skip(skipped) {
         let row = Rect::new(x, top + i as f32 * line, rect.w - 2.0 * pad, line);
         if row.y >= area.bottom() {
@@ -68,12 +72,10 @@ pub(super) fn draw_rich(
                 let middle = (baseline - size * 0.3).round();
                 frame.rect(Rect::new(band.x, middle, band.w, 1.0).intersect(clip), fg);
             }
-            let (Some(target), Some(key)) =
-                (&style.link, lines.keys.get(run.span).cloned().flatten())
-            else {
+            let Some(target) = &style.link else {
                 continue;
             };
-            if paint.focused(&key) {
+            if focused == Some(run.span) {
                 let ring = band.inset(-2.0, -1.0);
                 let accent = app.palette.accent;
                 super::super::dialog::focus_outline(frame, ring, RADIUS_ROW + 2.0, accent, area);

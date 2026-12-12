@@ -44,7 +44,7 @@ pub(super) fn pixels(
 pub(super) fn draw(
     app: &mut App,
     frame: &mut Frame<'_>,
-    paint: &RowPaint,
+    paint: &mut RowPaint,
     media: &Media,
     rect: Rect,
     scale: f32,
@@ -55,8 +55,8 @@ pub(super) fn draw(
     }
     let ready = pixels(app, frame, (&paint.plugin, &media.source), rect, clip, true);
     if ready != Some(true) {
-        let alt = ellipsize(frame, &media.alt, app.fonts.ui, rect.w);
-        ui_text(frame, app, rect.x, rect, &alt, app.palette.text_muted, clip);
+        let alt = clipped(&mut paint.labels, frame, &media.alt, app.fonts.ui, rect.w);
+        ui_text(frame, app, rect.x, rect, alt, app.palette.text_muted, clip);
         return ready.is_none();
     }
     if !media.hotspots.is_empty() {
@@ -71,8 +71,9 @@ pub(super) fn draw(
         app.hits.plugin_page.push((
             clip,
             PageHit {
+                stamp: paint.stamp,
                 doc: paint.doc,
-                id: Arc::default(),
+                id: empty_id(),
                 url: None,
                 kind: HitKind::Image(index),
                 tip: None,
@@ -86,7 +87,7 @@ pub(super) fn draw(
 pub(super) fn animation(
     app: &mut App,
     frame: &mut Frame<'_>,
-    paint: &RowPaint,
+    paint: &mut RowPaint,
     (key, anim): (&Arc<str>, &Anim),
     rect: Rect,
     (width, scale): (f32, f32),
@@ -124,7 +125,7 @@ pub(super) fn animation(
 fn strip(
     app: &mut App,
     frame: &mut Frame<'_>,
-    paint: &RowPaint,
+    paint: &mut RowPaint,
     (key, anim): (&Arc<str>, &Anim),
     state: &AnimState,
     bar: Rect,
@@ -133,6 +134,7 @@ fn strip(
     let clip = paint.area.intersect(bar);
     let enabled = anim.frames.len() > 1;
     let hit = |button, tip: &Arc<str>| PageHit {
+        stamp: paint.stamp,
         doc: paint.doc,
         id: key.clone(),
         url: None,
@@ -207,13 +209,13 @@ fn strip(
     let count = anim.frames.len();
     let label = &anim.labels[state.frame];
     let room = (bar.right() - x) * 0.4;
-    let text = ellipsize(frame, label, app.fonts.ui, room);
+    let text = clipped(&mut paint.labels, frame, label, app.fonts.ui, room);
     ui_text(
         frame,
         app,
         bar.right() - room,
         bar,
-        &text,
+        text,
         p.text_muted,
         clip,
     );

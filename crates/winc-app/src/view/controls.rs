@@ -4,6 +4,11 @@
 
 use super::*;
 
+/// 菜单控件扣除边距和箭头后可显示文字的宽度。
+pub(in crate::view) fn popup_text_width(width: f32) -> f32 {
+    (width - 10.0 - SETTINGS_GLYPH_PAD - 16.0).max(0.0)
+}
+
 /// 绘制点击后弹出菜单的值：平时是一段右对齐的淡色文本（未选择时 `dim` 为真，颜色更淡），
 /// 其后一对上下小箭头表示可选；悬停时铺悬停底色。
 ///
@@ -30,7 +35,7 @@ pub(in crate::view) fn popup_value(
     let arrows = (area.right() - 3.0, rect.y + rect.h / 2.0);
     icons::up_down(frame, arrows, p.text_dim, clip);
 
-    let room = Rect::new(area.x, area.y, (area.w - 16.0).max(0.0), area.h);
+    let room = Rect::new(area.x, area.y, popup_text_width(rect.w), area.h);
     let text = ellipsize(frame, text, app.fonts.ui, room.w);
     let w = frame.measure(Font::ui(app.fonts.ui), &text);
     let color = if dim { p.text_dim } else { p.text_muted };

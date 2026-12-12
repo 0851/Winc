@@ -190,8 +190,8 @@ impl App {
                 return self.code_show_diff(plugin, id, method, diff, received);
             }
         };
-        let body = match result {
-            Ok(result) => messages::response(id, result),
+        let result = match result {
+            Ok(result) => Ok(result),
             Err(failure) => {
                 let text = failure.text();
                 if let Failure::Params(reason) = &failure {
@@ -204,12 +204,18 @@ impl App {
                     );
                     self.code_log(plugin, &line);
                 }
-                messages::error_response(id, failure.code(), &text)
+                Err((failure.code(), text))
             }
         };
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
         if let Some(process) = process {
-            process.send(body, Instant::now());
+            let bytes = id.as_str().map_or(0, str::len)
+                + 1024
+                + result.as_ref().err().map_or(0, |e| e.1.len());
+            process.send_with(bytes, Instant::now(), move || match result {
+                Ok(result) => messages::response(id, result),
+                Err((code, text)) => messages::error_response(id, code, &text),
+            });
         }
     }
 

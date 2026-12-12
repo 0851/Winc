@@ -61,8 +61,8 @@ pub(super) fn lay(
     for image in job.images {
         if let Some(id) = app.page_image_id(measure.plugin, &image.source) {
             let path = std::path::PathBuf::from(id.to_string());
-            if let Some(slot) = slots.get(&id) {
-                let size = match slot {
+            {
+                let size = match slots.get(&id).unwrap_or(&ImageSlot::Loading) {
                     ImageSlot::Ready {
                         width,
                         height,
@@ -76,7 +76,15 @@ pub(super) fn lay(
                         pixels: Vec::new(),
                         drawing: Vec::new(),
                     },
-                    ImageSlot::Loading => ImageSlot::Loading,
+                    // 未解码时保留可见占位，进入视口才请求图片。
+                    ImageSlot::Loading => ImageSlot::Ready {
+                        width: job.size.ceil() as u32,
+                        height: job.size.ceil() as u32,
+                        density: 1,
+                        picture: None,
+                        pixels: Vec::new(),
+                        drawing: Vec::new(),
+                    },
                     ImageSlot::Failed => ImageSlot::Failed,
                 };
                 images.insert(path.clone(), size);
@@ -199,16 +207,18 @@ pub(super) fn draw(
                     super::super::dialog::focus_outline(frame, ring, RADIUS_ROW, accent, clip);
                 }
                 let hit = match url.strip_prefix(DETAILS) {
-                    Some(id) => PageHit {
+                    Some(_) => PageHit {
+                        stamp: paint.stamp,
                         doc,
-                        id: Arc::from(id),
+                        id: Arc::clone(url),
                         url: None,
                         kind: HitKind::Details(laid.scope),
                         tip: None,
                     },
                     None => PageHit {
+                        stamp: paint.stamp,
                         doc,
-                        id: Arc::default(),
+                        id: empty_id(),
                         url: Some(Arc::clone(url)),
                         kind: HitKind::Link,
                         tip: None,

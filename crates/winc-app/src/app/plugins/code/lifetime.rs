@@ -115,6 +115,9 @@ impl App {
             return;
         };
         plugins.code = CodeProcesses::default();
+        plugins.images = Default::default();
+        plugins.timers = Default::default();
+        self.preview.pages = Default::default();
         self.editor.watch_plugin_documents(false);
         self.code_asks_tick();
     }
@@ -170,6 +173,7 @@ impl App {
                     self.preview.pages.forget(page.doc);
                     page.state = PageState::Starting;
                 }
+                plugins.pages.index_files();
             }
         }
         self.code_subscriptions();

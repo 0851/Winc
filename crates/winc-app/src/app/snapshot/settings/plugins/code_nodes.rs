@@ -326,46 +326,45 @@ fn page_close_delivers_pending_edits_once_in_order() {
     delete_for_test(&dir).unwrap();
 }
 
-/// 移除前一项时，标题、默认选择和本地选择均跟随原来的子节点。
+/// 输入框与代码框沿用替换目标的标识，不得覆盖同名的兄弟输入框。
 #[test]
-fn page_tab_removal_preserves_both_selections_and_shifted_ids() {
-    let (mut app, dir) = page_app("plugin-page-tab-removal");
+fn replacement_inputs_cannot_take_a_siblings_edits() {
+    let (mut app, dir) = page_app("plugin-page-inherited-input");
     let doc = app.editor.active().unwrap().id;
-    let children = ["a", "b", "c"].map(|id| node("text", &[("id", text(id)), ("text", text(id))]));
     render_nodes(
         &mut app,
-        vec![node(
-            "tabs",
-            &[
-                ("id", text("group")),
-                ("selected", Json::Number(1.0)),
-                ("titles", Json::Array(vec![text("A"), text("B"), text("C")])),
-                ("children", Json::Array(children.into())),
-            ],
-        )],
+        vec![
+            node("button", &[("id", text("a"))]),
+            node("input", &[("id", text("b")), ("value", text("kept"))]),
+        ],
     );
-    app.plugin_page_mut(doc)
-        .unwrap()
-        .view
-        .choose("group", Some(1), Some(2));
-    update_node(&mut app, "a", Json::Null);
-    update_node(&mut app, "c", node("text", &[("text", text("changed"))]));
+    for replacement in [
+        node("input", &[("id", text("b")), ("value", text("first"))]),
+        node(
+            "code",
+            &[
+                ("id", text("b")),
+                ("editable", Json::Bool(true)),
+                ("text", text("second")),
+            ],
+        ),
+    ] {
+        update_node(&mut app, "a", replacement);
+        let page = app.plugin_page(doc).unwrap();
+        assert_eq!(page.inputs.len(), 2);
+        assert_eq!(
+            page.inputs
+                .iter()
+                .find(|f| f.id == "b")
+                .unwrap()
+                .field
+                .text(),
+            "kept"
+        );
+    }
     let page = app.plugin_page(doc).unwrap();
-    let PageState::Ready(tree) = &page.state else {
-        panic!()
-    };
-    let NodeKind::Tabs {
-        titles,
-        selected,
-        children,
-        ..
-    } = &tree.roots[0].kind
-    else {
-        panic!()
-    };
-    assert_eq!(titles, &["B", "C"]);
-    assert_eq!(*selected, Some(0));
-    assert_eq!(page.view.open_child("group", false, *selected, 2), Some(1));
-    assert!(matches!(&children[1].kind, NodeKind::Text(s) if s == "changed"));
+    let code = page.inputs.iter().find(|f| f.id == "a").unwrap();
+    assert!(code.language.is_some());
+    assert_eq!(code.field.text(), "second");
     delete_for_test(&dir).unwrap();
 }

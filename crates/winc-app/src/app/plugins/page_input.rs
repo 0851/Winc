@@ -41,8 +41,7 @@ pub(crate) enum HitKind {
     Repeat,
     /// 标签组中第几个子节点的标题。
     Tab(u16),
-    /// Markdown 中折叠块的标题，`id` 是折叠块的开合标识（十六进制），点击时展开或收起，显示
-    /// 手形光标。
+    /// Markdown 折叠块的标题，`id` 保存含开合标识的内部地址。
     Details(u64),
     /// 图片在本帧热点组中的序号。
     Image(usize),
@@ -57,6 +56,8 @@ pub(crate) enum HitKind {
 pub(crate) struct PageHit {
     /// 所在页面的文档标识。
     pub doc: DocumentId,
+    /// 绘制时的内容、显示状态和滚动位置。
+    pub stamp: (u64, u64, u64, u32),
     /// 点击时发回插件的标识、输入框的标识或标签组的焦点键，点击网址链接时为空串。
     pub id: Arc<str>,
     /// 点击时的地址：网页和邮件地址打开，Markdown 中其余的地址发回插件。只有网址链接和
@@ -80,6 +81,24 @@ pub(crate) struct ImageHit {
 }
 
 impl App {
+    /// 当前页面的命中版本，内容、显示状态或滚动位置变化后旧命中范围失效。
+    pub(crate) fn page_hit_stamp(&self, doc: DocumentId) -> (u64, u64, u64, u32) {
+        let Some(page) = self.plugin_page(doc) else {
+            return (0, 0, 0, 0);
+        };
+        let revision = match &page.state {
+            PageState::Ready(tree) => tree.revision,
+            PageState::Starting => 0,
+            PageState::Failed(_) => u64::MAX,
+        };
+        (
+            revision,
+            page.view.revision,
+            page.view.geometry,
+            page.scroll.to_bits(),
+        )
+    }
+
     /// 只在图片可见区域内按显示比例换算热点。
     pub(in crate::app) fn page_hit_at(
         &self,
@@ -87,6 +106,9 @@ impl App {
         (x, y): (f32, f32),
     ) -> Option<(Rect, PageHit)> {
         let (clip, hit) = self.hits.plugin_page.get(index)?;
+        if hit.stamp != self.page_hit_stamp(hit.doc) {
+            return None;
+        }
         let HitKind::Image(i) = hit.kind else {
             return Some((*clip, hit.clone()));
         };
@@ -106,6 +128,7 @@ impl App {
             (rect.w > 0.0 && rect.h > 0.0 && rect.contains(x, y))
                 .then(|| PageHit {
                     doc: hit.doc,
+                    stamp: hit.stamp,
                     id: spot.id.clone().unwrap_or_else(|| hit.id.clone()),
                     url: None,
                     kind: if spot.id.is_some() {
@@ -183,7 +206,11 @@ impl App {
         };
         if let Some(page) = self.plugin_page_mut(doc) {
             let at = page.view.hscroll.entry(bar.key).or_insert(0.0);
-            *at = (*at - dx).clamp(0.0, bar.max);
+            let next = (*at - dx).clamp(0.0, bar.max);
+            if next != *at {
+                *at = next;
+                page.view.geometry += 1;
+            }
         }
         true
     }
@@ -284,9 +311,12 @@ impl App {
         }
     }
 
-    /// 翻转页面 `doc` 中开合标识为 `id`（十六进制）的折叠块。
+    /// 从内部地址读取十六进制标识，翻转对应折叠块的开合状态。
     fn toggle_page_details(&mut self, doc: DocumentId, scope: u64, id: &str) {
-        let Ok(id) = u64::from_str_radix(id, 16) else {
+        let Some(id) = id
+            .strip_prefix(winc_typeset::DETAILS)
+            .and_then(|s| u64::from_str_radix(s, 16).ok())
+        else {
             return;
         };
         if let Some(page) = self.plugin_page_mut(doc) {

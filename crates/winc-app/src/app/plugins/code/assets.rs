@@ -10,10 +10,18 @@ use super::messages::{Inbound, Reason};
 use super::nodes::{decode, image_mime, valid_key};
 use super::*;
 use crate::app::plugins::pages::PageState;
-use crate::app::plugins::pages::{Blob, MAX_IMAGE, MAX_SVG, NodeKind, PageNode};
+use crate::app::plugins::pages::{Blob, MAX_IMAGE, MAX_SVG, NodeKind, Nodes};
 
 /// 一个进程的图片字节数上限（64 MiB），超过时先清除没有页面引用的，仍放不下就拒绝。
 pub(super) const MAX_ASSETS: usize = 64 << 20;
+
+/// 每个进程最多保留的图片条目数，也是一次清理最多检查的条目数。
+pub(super) const MAX_ENTRIES: usize = 4096;
+
+/// 两份名称、索引条目、共享计数和索引预留空间。
+fn overhead(name: &str) -> usize {
+    2 * name.len() + 256
+}
 
 /// 已经用过的内容版本号，全窗口唯一：进程重新启动后新的图片库也不会与旧的版本号相同。
 static REVISIONS: AtomicU64 = AtomicU64::new(0);
@@ -103,18 +111,19 @@ impl Assets {
         if self.get(key) == Some(&blob) {
             return Ok(());
         }
-        let need = blob.bytes.len();
+        let need = blob.bytes.len() + overhead(key);
         let old = self
             .entries
             .get(key)
-            .map_or(0, |entry| entry.blob.bytes.len());
+            .map_or(0, |entry| entry.blob.bytes.len() + overhead(key));
         let kept = self.bytes - old + inline;
         let mut evict: Vec<String> = Vec::new();
-        if kept + need > self.budget {
+        let count = self.entries.len() + usize::from(old == 0);
+        if kept + need > self.budget || count > MAX_ENTRIES {
             let used = referenced();
             let mut total = kept + need;
             for other in self.order.values() {
-                if total <= self.budget {
+                if total <= self.budget && count - evict.len() <= MAX_ENTRIES {
                     break;
                 }
                 if other == key || used.contains(other) {
@@ -123,17 +132,17 @@ impl Assets {
                 let Some(entry) = self.entries.get(other) else {
                     continue;
                 };
-                total -= entry.blob.bytes.len();
+                total -= entry.blob.bytes.len() + overhead(other);
                 evict.push(other.clone());
             }
-            if total > self.budget {
+            if total > self.budget || count - evict.len() > MAX_ENTRIES {
                 return Err(Refused);
             }
         }
         for other in evict {
             if let Some(entry) = self.entries.remove(&other) {
                 self.order.remove(&entry.stamp);
-                self.bytes -= entry.blob.bytes.len();
+                self.bytes -= entry.blob.bytes.len() + overhead(&other);
             }
         }
         self.clock += 1;
@@ -154,7 +163,7 @@ impl Assets {
     pub(super) fn remove(&mut self, key: &str) {
         if let Some(entry) = self.entries.remove(key) {
             self.order.remove(&entry.stamp);
-            self.bytes -= entry.blob.bytes.len();
+            self.bytes -= entry.blob.bytes.len() + overhead(key);
             self.revision = next_revision();
         }
     }
@@ -199,14 +208,14 @@ pub(super) fn put_image(params: &Json) -> Result<Inbound, Reason> {
 }
 
 /// 把 `nodes` 及其子节点引用的图片键记入 `keys`。
-fn collect_keys(nodes: &[PageNode], keys: &mut HashSet<String>) {
+fn collect_keys(nodes: &Nodes, keys: &mut HashSet<String>) {
     use crate::app::plugins::pages::MediaSource;
     let add = |keys: &mut HashSet<String>, source: &MediaSource| {
         if let MediaSource::Key(key, _) = source {
             keys.insert(key.to_string());
         }
     };
-    for node in nodes {
+    for node in nodes.iter() {
         match &node.kind {
             NodeKind::Media(media) => add(keys, &media.source),
             NodeKind::Anim(anim) => anim
@@ -242,10 +251,13 @@ impl App {
                 false
             }
             Some(blob) => (process.assets)
-                .put(key, blob, pages.retained_bytes(plugin, |_| false), || {
+                .put(key, blob, pages.retained_bytes(plugin, &[]), || {
                     let mut keys = HashSet::new();
-                    for page in pages.iter().filter(|page| page.plugin == plugin) {
-                        if let PageState::Ready(tree) = &page.state {
+                    let mut seen = HashSet::new();
+                    for page in pages.of_plugin(plugin) {
+                        if let PageState::Ready(tree) = &page.state
+                            && seen.insert(tree.revision)
+                        {
                             collect_keys(&tree.roots, &mut keys);
                         }
                     }

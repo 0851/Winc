@@ -125,6 +125,8 @@ struct Process {
     read_ready: Instant,
     /// 等待 `read_ready` 的消息，按收到的顺序排列。不为空时后来的消息也排在这里。
     backlog: VecDeque<messages::Parsed>,
+    /// 已通过校验、等待分批写入各标签的页面内容。
+    broadcast: Option<Box<process::Broadcast>>,
     opening: VecDeque<scope::Opening>,
     /// 文档订阅以本次启动的序号为标识。
     followed: HashMap<DocumentId, Followed>,
@@ -148,6 +150,7 @@ struct Process {
     active: Option<events::Active>,
     /// 进程给出的文件标记。
     marks: marks::FileMarks,
+    building: Option<marks::Building>,
     /// 进程打开的差异标签和正在准备的差异。
     diffs: diffs::Diffs,
     /// 进程用 `winc/putImage` 送来的图片，进程停止时清空。
@@ -186,6 +189,7 @@ impl Process {
             edit_grant: None,
             read_ready: now,
             backlog: VecDeque::new(),
+            broadcast: None,
             opening: VecDeque::new(),
             followed: HashMap::new(),
             owner: Arc::new(()),
@@ -199,6 +203,7 @@ impl Process {
             asking: None,
             active: None,
             marks: marks::FileMarks::default(),
+            building: None,
             diffs: diffs::Diffs::default(),
             assets: assets::Assets::default(),
             #[cfg(test)]
@@ -221,6 +226,8 @@ impl Process {
             && self.opening.is_empty()
             && self.asking.is_none()
             && !self.diffs.pending()
+            && self.building.is_none()
+            && self.broadcast.is_none()
             && self.backlog.is_empty()
     }
 

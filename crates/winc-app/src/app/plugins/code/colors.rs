@@ -153,6 +153,8 @@ pub(super) struct Colors {
     revision: u64,
     lines: usize,
     tokens: Chunks,
+    /// 已接收的范围和来源版本，空结果同样阻止旧颜色写回。
+    accepted: Vec<(Range<usize>, u64)>,
     shift: std::cell::Cell<Option<(u64, Option<Shift>)>>,
 }
 
@@ -291,16 +293,38 @@ impl App {
             revision,
             lines: count,
             tokens,
+            accepted: Vec::new(),
             shift: Default::default(),
         };
         let list = plugins.code.colors.entry(id).or_default();
-        let previous = list.iter().position(|c| c.plugin == plugin);
-        if let Some(lines) = lines
+        let previous = list
+            .iter()
+            .position(|c| c.plugin == plugin && c.owner.strong_count() != 0);
+        let range = lines.clone().unwrap_or(0..count);
+        let Some(current) = given.forward_lines(doc, range.clone()) else {
+            return;
+        };
+        if let Some(index) = previous {
+            let old = &list[index];
+            for (area, at) in &old.accepted {
+                let mapped = old
+                    .forward_lines(doc, area.clone())
+                    .unwrap_or(0..rope.len_lines());
+                if *at > revision
+                    && (lines.is_none() || mapped.start < current.end && current.start < mapped.end)
+                {
+                    return;
+                }
+                if lines.is_some() && !(current.start <= mapped.start && mapped.end <= current.end)
+                {
+                    given.accepted.push((mapped, *at));
+                }
+            }
+        }
+        if lines.is_some()
             && let Some(index) = previous
         {
-            let Some(range) = given.forward_lines(doc, lines) else {
-                return;
-            };
+            let range = current.clone();
             if given.revision != doc.revision {
                 given.tokens = given.rebased(doc);
             }
@@ -325,12 +349,23 @@ impl App {
         if let Some(index) = previous {
             list.remove(index);
         }
-        if given.tokens.count > 0 {
-            list.push(given);
+        let area = if given.revision == doc.revision {
+            current
+        } else {
+            range
+        };
+        given.accepted.push((area, revision));
+        if given.accepted.len() > BLOCK {
+            let newest = given
+                .accepted
+                .iter()
+                .map(|(_, at)| *at)
+                .max()
+                .unwrap_or(revision);
+            given.accepted.clear();
+            given.accepted.push((0..given.lines, newest));
         }
-        if list.is_empty() {
-            plugins.code.colors.remove(&id);
-        }
+        list.push(given);
         self.request_redraw();
     }
 

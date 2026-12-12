@@ -10,7 +10,7 @@ use cpui_render::Font;
 use super::code::{code_line, code_runs};
 use super::rich::lay_rich;
 use super::*;
-use crate::app::plugins::pages::{NodeKind, PageNode, link_key, tabs_key};
+use crate::app::plugins::pages::{NodeKind, Nodes, PageNode, link_key, tabs_key};
 use crate::theme::{DIALOG_BUTTON_PAD, DIALOG_BUTTON_W, DIALOG_FIELD_H};
 
 /// 同一排相邻两个按钮之间的间距（逻辑像素）。
@@ -48,7 +48,7 @@ pub(super) fn between(prev: Gap, next: Gap) -> f32 {
 }
 
 /// 把顶层节点分成块：相邻的一串按钮是一块，其余每个节点一块。
-pub(super) fn block_ranges(roots: &[PageNode]) -> Vec<Range<usize>> {
+pub(super) fn block_ranges(roots: &Nodes) -> Vec<Range<usize>> {
     let mut ranges: Vec<Range<usize>> = Vec::new();
     for (at, node) in roots.iter().enumerate() {
         let button = gap_kind(node) == Gap::Button;
@@ -65,10 +65,10 @@ pub(super) fn block_ranges(roots: &[PageNode]) -> Vec<Range<usize>> {
 /// 顶层节点 `roots[range]` 组成的块的缓存键：各节点的散列，以及其中显示出来的标签组的焦点键、
 /// 打开的子节点和最近打开过的子节点。含多行输入框的块高度随输入而变，不缓存，返回 `None`。
 pub(super) fn block_key(
-    roots: &[PageNode],
+    roots: &Nodes,
     range: Range<usize>,
     view: &PageView,
-    images: (u64, u64),
+    images: u64,
 ) -> Option<u64> {
     let mut hasher = DefaultHasher::new();
     let mut path = Vec::new();
@@ -90,7 +90,7 @@ fn key_walk(
     node: &PageNode,
     path: &mut Vec<u16>,
     view: &PageView,
-    images: (u64, u64),
+    images: u64,
     hasher: &mut DefaultHasher,
 ) -> bool {
     match &node.kind {
@@ -170,7 +170,7 @@ pub(super) struct Flow<'a> {
 
 impl Flow<'_> {
     /// 排出顶层节点 `roots[range]` 组成的块。
-    pub(super) fn block(&mut self, roots: &[PageNode], range: Range<usize>) -> Laid {
+    pub(super) fn block(&mut self, roots: &Nodes, range: Range<usize>) -> Laid {
         let mut rows = Vec::new();
         let mut path = Vec::new();
         let h = self.column(
@@ -182,6 +182,7 @@ impl Flow<'_> {
             &mut rows,
         );
         Laid {
+            bounds: Laid::bounds(&rows),
             rows,
             h,
             images: self.m.take_images(),
@@ -199,7 +200,7 @@ impl Flow<'_> {
     /// 为 `nodes` 所在的位置。`gap` 给出时节点之间都用这个间距，否则按种类而定。
     fn column(
         &mut self,
-        nodes: &[PageNode],
+        nodes: &Nodes,
         range: Range<usize>,
         path: &mut Vec<u16>,
         (x, y, width): (f32, f32, f32),
@@ -244,7 +245,7 @@ impl Flow<'_> {
     /// 总高度。放不下时换行，每一排的高度为其中最高的节点。
     fn row(
         &mut self,
-        nodes: &[PageNode],
+        nodes: &Nodes,
         path: &mut Vec<u16>,
         (x, y, width): (f32, f32, f32),
         gap: f32,
@@ -430,19 +431,19 @@ impl Flow<'_> {
                 (kind, h, w)
             }
             NodeKind::Input {
-                id,
                 caption,
                 placeholder,
                 multiline,
                 ..
             } => {
+                let Some(id) = &node.id else { return 0.0 };
                 let label = self.label_width(caption, width);
                 let h = match multiline {
                     true => {
                         let width = (width - label).max(1.0);
                         let h = self.m.field(id, width);
                         self.fields.push(FieldSlot {
-                            id: Arc::from(id.as_str()),
+                            id: id.clone(),
                             width,
                             h,
                         });
@@ -453,7 +454,7 @@ impl Flow<'_> {
                 let kind = RowKind::Input {
                     caption: caption.clone(),
                     label,
-                    id: Arc::from(id.as_str()),
+                    id: id.clone(),
                     placeholder: placeholder.clone(),
                 };
                 (kind, h, width)

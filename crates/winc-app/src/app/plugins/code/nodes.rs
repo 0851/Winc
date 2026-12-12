@@ -14,8 +14,9 @@ pub(in crate::app::plugins) use media::{decode, image_mime, valid_key};
 use super::messages::{MAX_TEXT, clip, openable, plain, valid_id};
 use crate::app::plugins::pages::controls::{HIGH, InputKind};
 use crate::app::plugins::pages::{
-    LinkTarget, MAX_CODE_TEXT, MAX_CONTROLS, MAX_DEPTH, MAX_FIELD_TEXT, MAX_INPUTS, MAX_NODES,
-    MAX_PAGE_CELLS, MAX_PAGE_TEXT, NodeKind, PageNode, RichText, Span, SpanColor, SpanStyle, Tone,
+    LinkTarget, MAX_CODE_TEXT, MAX_CONTROLS, MAX_DEPTH, MAX_FIELD_TEXT, MAX_INPUTS, MAX_METADATA,
+    MAX_NODES, MAX_PAGE_CELLS, MAX_PAGE_TEXT, NodeKind, PageNode, RichText, Span, SpanColor,
+    SpanStyle, Tone,
 };
 use crate::theme::ANSI_KEYS;
 
@@ -47,14 +48,16 @@ pub(super) struct Reader {
     text: usize,
     /// 还可以保留的表格单元格数。
     cells: usize,
+    /// 剩余的元数据字节数。
+    metadata: usize,
     /// 已保留的节点数。
     nodes: usize,
     /// 已检查的节点数。
     scanned: usize,
     /// 已保留的控件数。
     controls: usize,
-    /// 已保留的输入框标识。
-    inputs: HashSet<String>,
+    /// 已保留的输入框数。
+    inputs: usize,
     /// 已用过的节点标识。
     ids: HashSet<Arc<str>>,
     /// 因无效或超出上限而没有保留的节点数。
@@ -68,10 +71,11 @@ impl Reader {
             strict: false,
             text: MAX_PAGE_TEXT,
             cells: MAX_PAGE_CELLS,
+            metadata: MAX_METADATA,
             nodes: 0,
             scanned: 0,
             controls: 0,
-            inputs: HashSet::new(),
+            inputs: 0,
             ids: HashSet::new(),
             dropped: 0,
         }
@@ -139,19 +143,16 @@ impl Reader {
         if control && self.controls >= MAX_CONTROLS {
             return None;
         }
-        if let NodeKind::Input { id, .. } = &kind
-            && (self.inputs.len() >= MAX_INPUTS || self.inputs.contains(id))
-        {
+        if matches!(kind, NodeKind::Input { .. }) && self.inputs >= MAX_INPUTS {
             return None;
         }
         let (text, cells) = (
             self.text.checked_sub(kind.text_len())?,
             self.cells.checked_sub(kind.cell_count())?,
         );
+        self.metadata = self.metadata.checked_sub(kind.metadata())?;
         (self.text, self.cells) = (text, cells);
-        if let NodeKind::Input { id, .. } = &kind {
-            self.inputs.insert(id.clone());
-        }
+        self.inputs += usize::from(matches!(kind, NodeKind::Input { .. }));
         self.controls += usize::from(control);
         self.nodes += 1;
         let id = id
@@ -159,21 +160,23 @@ impl Reader {
             .filter(|id| self.ids.insert(Arc::clone(id)));
         let items = (item.get("children").and_then(Json::as_array)).unwrap_or(&[]);
         match &mut kind {
-            NodeKind::Box { children, .. } => *children = self.list(items, depth + 1),
+            NodeKind::Box { children, .. } => *children = self.list(items, depth + 1).into(),
             NodeKind::Tabs {
                 children,
                 titles,
                 selected,
                 accordion,
             } => {
+                let mut kept = Vec::new();
                 let mut skipped = Vec::new();
                 for (at, child) in items.iter().take(MAX_TABS).enumerate() {
-                    let before = children.len();
-                    children.extend(self.list(std::slice::from_ref(child), depth + 1));
-                    if children.len() == before {
+                    let before = kept.len();
+                    kept.extend(self.list(std::slice::from_ref(child), depth + 1));
+                    if kept.len() == before {
                         skipped.push(at);
                     }
                 }
+                *children = kept.into();
                 let mut count = items.len().min(MAX_TABS);
                 titles.truncate(count);
                 for at in skipped.into_iter().rev() {
@@ -340,7 +343,6 @@ fn kind(item: &Json, id: Option<&str>, strict: bool) -> Option<NodeKind> {
                 });
             }
             Some(NodeKind::Input {
-                id: id?.to_owned(),
                 kind: InputKind::Text,
                 language: Some(language.into()),
                 caption: controls::caption(item),
@@ -398,7 +400,6 @@ fn kind(item: &Json, id: Option<&str>, strict: bool) -> Option<NodeKind> {
         }
         "checkbox" | "select" | "slider" | "play" => controls::read(item, kind),
         "input" => {
-            let id = id?;
             let kind = controls::input_kind(item)?;
             let multiline = flag(item, "multiline") && kind == InputKind::Text;
             let field = |key, max, multiline| {
@@ -409,7 +410,6 @@ fn kind(item: &Json, id: Option<&str>, strict: bool) -> Option<NodeKind> {
                 kind,
                 language: None,
                 caption: controls::caption(item),
-                id: id.to_owned(),
                 value: field("value", MAX_FIELD_TEXT, multiline),
                 placeholder: field("placeholder", MAX_TEXT, false),
                 multiline,
@@ -426,7 +426,7 @@ fn kind(item: &Json, id: Option<&str>, strict: bool) -> Option<NodeKind> {
             Some(NodeKind::Box {
                 row: item.get("direction").and_then(Json::as_str) == Some("row"),
                 gap: gap.map(|gap| gap.clamp(0.0, MAX_GAP).round() as u16),
-                children: Vec::new(),
+                children: Default::default(),
             })
         }
         "tabs" => {
@@ -455,7 +455,7 @@ fn kind(item: &Json, id: Option<&str>, strict: bool) -> Option<NodeKind> {
                 accordion,
                 titles,
                 selected,
-                children: Vec::new(),
+                children: Default::default(),
             })
         }
         _ => None,

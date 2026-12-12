@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::media::{Anim, Repeat};
-use super::tree::{NodeKind, PageNode, tabs_key};
+use super::tree::{NodeKind, Nodes, PageNode, tabs_key};
 use super::{LinkTarget, PageAction, PageState, PluginPage, URL_KEY};
 use crate::system::openable_url;
 
@@ -15,6 +15,18 @@ pub(crate) const MAX_SPAN_LINKS: usize = 64;
 /// 由节点范围和链接序号生成焦点键，与实际点击目标分开。
 pub(crate) fn link_key(scope: u64, index: usize) -> String {
     format!("{URL_KEY}link:{scope:x}:{index}")
+}
+
+/// 焦点键属于当前段落时返回链接的文字段序号。
+pub(crate) fn link_index(scope: u64, key: &str) -> Option<usize> {
+    let (owner, index) = key
+        .strip_prefix(URL_KEY)?
+        .strip_prefix("link:")?
+        .split_once(':')?;
+    if u64::from_str_radix(owner, 16).ok()? != scope {
+        return None;
+    }
+    index.parse().ok()
 }
 
 type LinkStops = HashMap<u64, Vec<(Arc<str>, Arc<str>)>>;
@@ -137,6 +149,8 @@ pub(crate) struct PageView {
     choices: Vec<TabChoice>,
     /// 显示状态的版本号，选择或折叠块的开合变化时加一，布局据此判断是否重排。
     pub revision: u64,
+    /// 输入框高度或表格滚动位置变化后使上次绘制的命中范围失效。
+    pub geometry: u64,
     /// 点过、和原文开合相反的折叠块，见 `winc_typeset::Cx::toggled`。
     pub toggled: HashMap<u64, HashSet<u64>>,
     /// 只登记实际排出的链接，折行的同一链接只有一个焦点。
@@ -275,14 +289,12 @@ impl PluginPage {
         if self.view.choices.is_empty() {
             return;
         }
-        let mut alive = Vec::new();
+        let mut alive = HashMap::new();
         each_tabs(&tree.roots, &mut Vec::new(), &mut |key, info| {
-            alive.push((Arc::<str>::from(key), info.rendered));
+            alive.insert(Arc::<str>::from(key), info.rendered);
         });
         let before = self.view.choices.len();
-        (self.view.choices).retain(|choice| {
-            (alive.iter()).any(|(key, rendered)| *key == choice.key && *rendered == choice.base)
-        });
+        (self.view.choices).retain(|choice| alive.get(&choice.key) == Some(&choice.base));
         if self.view.choices.len() != before {
             self.view.revision += 1;
         }
@@ -346,7 +358,7 @@ impl PluginPage {
     }
 }
 
-fn collect_scopes(nodes: &[PageNode], path: &mut Vec<u16>, out: &mut HashSet<u64>) {
+fn collect_scopes(nodes: &Nodes, path: &mut Vec<u16>, out: &mut HashSet<u64>) {
     for (i, node) in nodes.iter().enumerate() {
         path.push(i as u16);
         if matches!(node.kind, NodeKind::Typeset(_)) {
@@ -380,8 +392,10 @@ impl Stops<'_> {
                         .push((id.to_string(), PageAction::Click(id.to_string())));
                 }
             }
-            NodeKind::Input { id, caption, .. } if !caption.disabled => {
-                self.list.push((id.clone(), PageAction::Field))
+            NodeKind::Input { caption, .. } if !caption.disabled => {
+                if let Some(id) = &node.id {
+                    self.list.push((id.to_string(), PageAction::Field));
+                }
             }
             NodeKind::Control(caption, widget) if !caption.disabled => {
                 if let Some(id) = &node.id {
@@ -465,7 +479,7 @@ impl Stops<'_> {
 /// 按文档顺序对 `nodes` 中的每个动画调用 `f`，传入焦点键和动画。`path` 为 `nodes` 所在的位置。
 /// 给出显示状态 `view` 时只访问显示出来的：标签组只进入打开的子节点。
 fn each_anim(
-    nodes: &[PageNode],
+    nodes: &Nodes,
     path: &mut Vec<u16>,
     view: Option<&PageView>,
     f: &mut dyn FnMut(&str, &Anim),
@@ -508,7 +522,7 @@ fn visit_anim(
 
 /// 按文档顺序对 `nodes` 中的每个标签组（含未显示的）调用 `f`，传入焦点键和信息。`path` 为
 /// `nodes` 所在的位置。
-fn each_tabs(nodes: &[PageNode], path: &mut Vec<u16>, f: &mut dyn FnMut(&str, TabsInfo)) {
+fn each_tabs(nodes: &Nodes, path: &mut Vec<u16>, f: &mut dyn FnMut(&str, TabsInfo)) {
     for (at, node) in nodes.iter().enumerate() {
         path.push(at as u16);
         if let NodeKind::Tabs {

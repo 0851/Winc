@@ -855,21 +855,27 @@ impl App {
         result: Result<Json, Failure>,
         session: Option<Session>,
     ) {
-        let body = match result {
-            Ok(result) => messages::response(id.clone(), result),
-            Err((code, text)) => {
-                let line = t!(
-                    "plugin-log-code-request-failed",
-                    method = method,
-                    reason = text.as_str()
-                );
-                self.code_log(plugin, &line);
-                messages::error_response(id.clone(), code, &text)
-            }
-        };
+        let bytes = id.as_str().map_or(0, str::len)
+            + 1024
+            + match &result {
+                Ok(_) => 0,
+                Err((_, text)) => {
+                    let line = t!(
+                        "plugin-log-code-request-failed",
+                        method = method,
+                        reason = text.as_str()
+                    );
+                    self.code_log(plugin, &line);
+                    text.len()
+                }
+            };
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
         if let Some(process) = process {
-            process.send_with(body.len(), Instant::now(), move || {
+            process.send_with(bytes, Instant::now(), move || {
+                let body = match result {
+                    Ok(result) => messages::response(id.clone(), result),
+                    Err((code, text)) => messages::error_response(id.clone(), code, &text),
+                };
                 session_response(session.as_ref(), id, method, body)
             });
         }

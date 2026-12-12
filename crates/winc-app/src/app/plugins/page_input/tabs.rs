@@ -71,6 +71,7 @@ impl App {
         let Some(info) = page.tabs_info(key) else {
             return;
         };
+        page.focus = Some(key.to_owned());
         page.view.choose(key, info.rendered, value);
         let plugin = page.plugin.clone();
         if let (Some(id), Some(plugins)) = (info.id, self.plugins.as_mut()) {

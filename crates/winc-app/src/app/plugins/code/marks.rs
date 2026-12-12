@@ -295,14 +295,22 @@ impl FileMarks {
     }
 }
 
-/// 文档版本和进程退出序号共同标识一份行标记缓存。
 type MarkStamp = (u64, u64);
+type Point = (usize, i32, i32, bool);
+
+#[derive(Debug, Default)]
+struct Visible {
+    stamp: Option<MarkStamp>,
+    segments: Vec<std::ops::Range<usize>>,
+    points: Vec<Point>,
+    hunks: Vec<LineHunk>,
+}
 
 /// 文档各插件的行标记及当前版本的合并结果。
 #[derive(Debug, Default)]
 pub(super) struct LineMarks {
     providers: BTreeMap<String, Provider>,
-    visible: RefCell<(Option<MarkStamp>, Vec<LineHunk>)>,
+    visible: RefCell<Visible>,
 }
 
 #[derive(Debug)]
@@ -324,7 +332,7 @@ pub(super) fn forget_line_marks(
 ) {
     if let Some(entry) = marks.get_mut(&id) {
         entry.providers.remove(plugin);
-        entry.visible.get_mut().0 = None;
+        entry.visible.get_mut().stamp = None;
         if entry.providers.is_empty() {
             marks.remove(&id);
         }
@@ -335,16 +343,26 @@ pub(super) fn forget_line_marks(
 fn merged(hunks: impl Iterator<Item = LineHunk>) -> Vec<LineHunk> {
     let mut points = Vec::new();
     for h in hunks {
-        if h.new.is_empty() {
-            points.push((h.new.start, 0, 0, true));
-        } else {
-            let modified = i32::from(!h.old.is_empty());
-            points.push((h.new.start, 1, modified, false));
-            points.push((h.new.end, -1, -modified, false));
-        }
+        endpoints(&mut points, &h);
     }
+    let mut result = Vec::new();
+    merge_points(&mut points, &mut result);
+    result
+}
+
+fn endpoints(points: &mut Vec<Point>, h: &LineHunk) {
+    if h.new.is_empty() {
+        points.push((h.new.start, 0, 0, true));
+    } else {
+        let modified = i32::from(!h.old.is_empty());
+        points.push((h.new.start, 1, modified, false));
+        points.push((h.new.end, -1, -modified, false));
+    }
+}
+
+fn merge_points(points: &mut [Point], result: &mut Vec<LineHunk>) {
     points.sort_unstable_by_key(|p| p.0);
-    let mut result: Vec<LineHunk> = Vec::new();
+    result.clear();
     let (mut at, mut active, mut modified) = (0, 0, 0);
     for group in points.chunk_by(|a, b| a.0 == b.0) {
         let line = group[0].0;
@@ -372,29 +390,76 @@ fn merged(hunks: impl Iterator<Item = LineHunk>) -> Vec<LineHunk> {
         }
         at = line;
     }
-    result
 }
 
-/// 把标记版本中的一段改动 `hunk` 按其后的修改 `shift` 移到当前文本，碰到修改的改动为 `None`。
-fn shifted(hunk: &LineHunk, shift: &Shift) -> Option<LineHunk> {
-    let whole = |line| match shift.forward(line) {
-        Some((moved, usize::MAX)) => Some(moved),
-        _ => None,
-    };
-    let start = whole(hunk.new.start)?;
-    let end = match hunk.new.is_empty() {
-        true => start,
-        false => whole(hunk.new.end - 1)? + 1,
-    };
-    let edited = shift.edited();
-    let touched = match start == end {
-        true => edited.contains(&start),
-        false => start < edited.end && edited.start < end,
-    };
-    (!touched && end.checked_sub(start) == Some(hunk.new.len())).then(|| LineHunk {
-        old: hunk.old.clone(),
-        new: start..end,
-    })
+impl Provider {
+    /// 只查找与当前可见区相交的标记。修改两侧的完整行分别映射。
+    fn collect(&self, visible: std::ops::Range<usize>, shift: Option<Shift>, out: &mut Vec<Point>) {
+        let mut part = |range: std::ops::Range<usize>, start: usize| {
+            if range.is_empty() {
+                return;
+            }
+            let end = start + range.len();
+            let first = self
+                .hunks
+                .partition_point(|h| h.new.start + h.new.len().max(1) <= start);
+            for h in self.hunks[first..].iter().take_while(|h| h.new.start < end) {
+                let moved = |line: usize| range.start + line.clamp(start, end) - start;
+                endpoints(
+                    out,
+                    &LineHunk {
+                        old: h.old.clone(),
+                        new: moved(h.new.start)..moved(h.new.end),
+                    },
+                );
+            }
+        };
+        if let Some(shift) = shift {
+            let edited = shift.edited();
+            part(visible.start..visible.end.min(edited.start), visible.start);
+            let tail = visible.start.max(edited.end);
+            if tail < visible.end
+                && let Some((at, _)) = shift.map(tail)
+            {
+                part(tail..visible.end, at);
+            }
+        } else {
+            part(visible.clone(), visible.start);
+        }
+    }
+}
+
+/// 后台构建的路径树由发起构建的进程接收。
+pub(super) type Building = std::sync::mpsc::Receiver<(FileMarks, usize, usize)>;
+
+impl FileMarks {
+    fn update(&mut self, root: Option<PathBuf>, update: FileMarksUpdate) -> (bool, usize, usize) {
+        let host = root
+            .as_deref()
+            .and_then(winc_backend::locate)
+            .map(|at| at.target);
+        let local = root
+            .as_deref()
+            .filter(|root| !winc_backend::is_remote(root));
+        let mut unreachable = 0;
+        let marks = (update.marks.into_iter()).filter_map(|(file, mark)| {
+            let path = match file {
+                FileRef::Local(path) => {
+                    let path = local
+                        .filter(|root| root.as_os_str().len() <= MAX_PATH)
+                        .map_or_else(|| PathBuf::from(&path), |root| root.join(&path));
+                    Some(path).filter(|path| path.is_absolute())
+                }
+                FileRef::Remote { host: at, path } => (Target::new(&at))
+                    .filter(|target| host.as_ref() == Some(target))
+                    .map(|target| winc_backend::virtual_path(&target, path.as_bytes())),
+            };
+            unreachable += usize::from(path.is_none());
+            Some((path?, mark))
+        });
+        let (changed, refused) = self.apply(marks, update.replace);
+        (changed, refused, unreachable)
+    }
 }
 
 impl App {
@@ -433,29 +498,6 @@ impl App {
     /// 的位置须在本窗口工作区所在的主机上。无法换算的位置和超出数量上限的标记写入输出记录。
     pub(super) fn code_set_file_marks(&mut self, plugin: &str, update: FileMarksUpdate) {
         let root = self.editor.root().map(Path::to_path_buf);
-        let host = root
-            .as_deref()
-            .and_then(winc_backend::locate)
-            .map(|at| at.target);
-        let local = root
-            .as_deref()
-            .filter(|root| !winc_backend::is_remote(root));
-        let mut unreachable = 0;
-        let marks = (update.marks.into_iter()).filter_map(|(file, mark)| {
-            let path = match file {
-                FileRef::Local(path) => {
-                    let path = local
-                        .filter(|root| root.as_os_str().len() <= MAX_PATH)
-                        .map_or_else(|| PathBuf::from(&path), |root| root.join(&path));
-                    Some(path).filter(|path| path.is_absolute())
-                }
-                FileRef::Remote { host: at, path } => (Target::new(&at))
-                    .filter(|target| host.as_ref() == Some(target))
-                    .map(|target| winc_backend::virtual_path(&target, path.as_bytes())),
-            };
-            unreachable += usize::from(path.is_none());
-            Some((path?, mark))
-        });
         let Some(process) = self
             .plugins
             .as_mut()
@@ -463,7 +505,54 @@ impl App {
         else {
             return;
         };
-        let (changed, refused) = process.marks.apply(marks, update.replace);
+        if update.replace {
+            let (tx, rx) = std::sync::mpsc::channel();
+            process.building = Some(rx);
+            let proxy = self.link.proxy.clone();
+            let name = plugin.to_owned();
+            winc_editor::background::spawn_blocking(move || {
+                let mut next = FileMarks::default();
+                let (_, refused, unreachable) = next.update(root, update);
+                if tx.send((next, refused, unreachable)).is_ok()
+                    && let Some(proxy) = proxy
+                {
+                    let _ = proxy.send_event(UserEvent::CodePlugin(name));
+                }
+            });
+            return;
+        }
+        let (changed, refused, unreachable) = process.marks.update(root, update);
+        self.report_marks(plugin, changed, refused, unreachable);
+    }
+
+    /// 替换期间保留原树，发布新树后在后台释放原树。
+    pub(super) fn publish_marks(&mut self, plugin: &str) {
+        let Some(process) = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.code.running.get_mut(plugin))
+        else {
+            return;
+        };
+        let Some(rx) = &process.building else {
+            return;
+        };
+        let (next, refused, unreachable) = match rx.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                process.building = None;
+                process.phase = Phase::Failed;
+                return;
+            }
+        };
+        process.building = None;
+        let old = std::mem::replace(&mut process.marks, next);
+        winc_editor::background::spawn_blocking(move || drop(old));
+        self.report_marks(plugin, true, refused, unreachable);
+    }
+
+    fn report_marks(&mut self, plugin: &str, changed: bool, refused: usize, unreachable: usize) {
         if unreachable > 0 {
             let text = t!("plugin-log-code-marks-unreachable", count = unreachable);
             self.code_log(plugin, &text);
@@ -547,7 +636,7 @@ impl App {
                     hunks,
                 },
             );
-            marks.visible.get_mut().0 = None;
+            marks.visible.get_mut().stamp = None;
         }
         self.request_redraw();
     }
@@ -565,43 +654,62 @@ impl App {
             })
     }
 
-    /// 文档 `id` 在边栏中绘制的插件行标记，没有时为 `None`。标记的版本落后时按其后的修改移动，
-    /// 碰到修改的标记不绘制，无法换算时为空。
-    pub(crate) fn plugin_line_hunks(&self, id: DocumentId) -> Option<Ref<'_, [LineHunk]>> {
+    /// 汇总可见行及相邻行的改动，保留跨越视口边缘的连续色条。
+    pub(crate) fn visible_line_hunks(
+        &self,
+        id: DocumentId,
+        segments: &[std::ops::Range<usize>],
+    ) -> Option<Ref<'_, [LineHunk]>> {
         let code = &self.plugins.as_ref()?.code;
         let marks = code.line_marks.get(&id)?;
         let doc = self.editor.document(id)?;
         let stamp = (doc.revision, code.mark_epoch);
-        if marks.visible.borrow().0 != Some(stamp) {
-            let mut providers = marks
-                .providers
-                .values()
-                .filter(|p| p.owner.strong_count() != 0)
-                .peekable();
-            providers.peek()?;
-            let hunks = providers.flat_map(|provider| {
-                let current = provider.revision == doc.revision;
-                let shift = if current {
-                    None
-                } else {
-                    doc.byte_span_since(provider.revision)
-                        .and_then(|edit| Shift::new(doc.text().rope()?, &edit, provider.lines))
-                };
-                provider.hunks.iter().filter_map(move |h| {
-                    if current {
-                        Some(h.clone())
+        {
+            let mut cache = marks.visible.borrow_mut();
+            if cache.stamp != Some(stamp) || cache.segments != segments {
+                let mut providers = marks
+                    .providers
+                    .values()
+                    .filter(|p| p.owner.strong_count() != 0)
+                    .peekable();
+                providers.peek()?;
+                let Visible { points, hunks, .. } = &mut *cache;
+                points.clear();
+                for provider in providers {
+                    let shift = if provider.revision == doc.revision {
+                        None
                     } else {
-                        shifted(h, &shift?)
+                        let Some(shift) = doc
+                            .byte_span_since(provider.revision)
+                            .and_then(|edit| Shift::new(doc.text().rope()?, &edit, provider.lines))
+                        else {
+                            continue;
+                        };
+                        Some(shift)
+                    };
+                    for r in segments {
+                        provider.collect(
+                            r.start.saturating_sub(1)..r.end.saturating_add(1),
+                            shift,
+                            points,
+                        );
                     }
-                })
-            });
-            let visible = if marks.providers.len() == 1 {
-                hunks.collect()
-            } else {
-                merged(hunks)
-            };
-            *marks.visible.borrow_mut() = (Some(stamp), visible);
+                }
+                merge_points(points, hunks);
+                cache.segments.clear();
+                cache.segments.extend_from_slice(segments);
+                cache.stamp = Some(stamp);
+            }
         }
-        Some(Ref::map(marks.visible.borrow(), |cache| cache.1.as_slice()))
+        Some(Ref::map(marks.visible.borrow(), |cache| {
+            cache.hunks.as_slice()
+        }))
+    }
+
+    /// 返回全文的行标记。
+    #[cfg(test)]
+    pub(crate) fn plugin_line_hunks(&self, id: DocumentId) -> Option<Ref<'_, [LineHunk]>> {
+        let all = 0..self.editor.document(id)?.text().line_count();
+        self.visible_line_hunks(id, std::slice::from_ref(&all))
     }
 }

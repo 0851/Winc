@@ -8,7 +8,7 @@ use super::messages::{self, Inbound, Parsed, Reason, Request};
 use super::place::{self, FileRef};
 use super::{targets, *};
 use crate::app::plugins::logs::stamped;
-use crate::app::plugins::pages::PluginPage;
+use std::collections::HashSet;
 
 /// 核对编辑权限时各自检查的页面数与文档数上限。
 pub(super) const MAX_TABS: usize = 1024;
@@ -20,6 +20,9 @@ const PROTOCOL: f64 = 1.0;
 pub(super) fn params<const N: usize>(pairs: [(&str, &str); N]) -> Json {
     Json::object(pairs.map(|(key, value)| (key, Json::String(value.to_owned()))))
 }
+
+mod broadcast;
+pub(super) use broadcast::Broadcast;
 
 #[cfg(test)]
 mod tests;
@@ -197,6 +200,7 @@ impl App {
             retitled.insert(page.page.clone());
             process.reopen.push_back(page.doc);
         }
+        plugins.pages.index_files();
         plugins.code.begin(self.editor.root(), plugin, process);
         let started = t!("plugin-log-code-started", command = command);
         self.start_plugin_log(plugin, generation, &started);
@@ -252,6 +256,7 @@ impl App {
             any = true;
         }
         if any {
+            plugins.pages.index_files();
             self.request_redraw();
         }
     }
@@ -379,12 +384,15 @@ impl App {
     /// [`BATCH`] 条，还有剩余时再唤醒一次。有消息在等待读取全文时不取新消息，等待结束后由
     /// [`App::code_tick`] 接着处理。
     pub(in crate::app) fn code_wake(&mut self, plugin: &str) {
+        self.publish_marks(plugin);
         self.code_take_replies(plugin);
         self.code_take_diffs(plugin);
         self.code_take_openings(plugin);
         let mut items = Vec::new();
         let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
-        let Some(process) = process.filter(|p| p.backlog.is_empty()) else {
+        let Some(process) = process
+            .filter(|p| p.building.is_none() && p.broadcast.is_none() && p.backlog.is_empty())
+        else {
             return;
         };
         let generation = process.generation;
@@ -394,7 +402,7 @@ impl App {
         let more = peer.drain(BATCH, &mut items);
         // 连续的标准错误行合成一次写入记录。
         let mut stderr = String::new();
-        let mut changed = Vec::new();
+        let mut changed = HashSet::new();
         for item in items {
             if !matches!(&item, Incoming::Message(parsed) if matches!(parsed.inbound, Inbound::Update { .. }))
             {
@@ -451,7 +459,7 @@ impl App {
     /// 要等到 [`READ_RATE`] 允许时才处理，在它之后收到的消息依次排在它后面。
     #[cfg(test)]
     pub(super) fn code_inbound(&mut self, plugin: &str, inbound: Parsed) {
-        let mut changed = Vec::new();
+        let mut changed = HashSet::new();
         self.dispatch_inbound(plugin, inbound, &mut changed);
         self.finish_updates(&mut changed);
     }
@@ -484,7 +492,7 @@ impl App {
         &mut self,
         plugin: &str,
         mut parsed: Parsed,
-        changed: &mut Vec<DocumentId>,
+        changed: &mut HashSet<DocumentId>,
     ) {
         let now = Instant::now();
         if let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
@@ -497,7 +505,11 @@ impl App {
                     ..
                 }
             );
-            if !process.backlog.is_empty() || (reads && now < process.read_ready) {
+            if process.building.is_some()
+                || process.broadcast.is_some()
+                || !process.backlog.is_empty()
+                || (reads && now < process.read_ready)
+            {
                 process.backlog.push_back(parsed);
                 return;
             }
@@ -560,6 +572,16 @@ impl App {
                 | Inbound::SetInput { .. }
                 | Inbound::Dirty { .. }
         ) {
+            if let Inbound::Update {
+                page,
+                tab,
+                id,
+                node: None,
+            } = &inbound
+                && let Some(plugins) = self.plugins.as_mut()
+            {
+                plugins.pages.remap_selection(plugin, page, *tab, id);
+            }
             if self.replaces_composition(plugin, &inbound) {
                 self.prepare_page_save();
             } else {
@@ -590,7 +612,7 @@ impl App {
                 id,
                 node,
             } => {
-                self.code_update(plugin, (&page, tab), &id, node.map(|n| *n), changed);
+                self.code_update(plugin, (&page, tab), id, node, changed);
             }
             Inbound::PutImage { key, blob } => self.code_put_image(plugin, &key, blob),
             Inbound::Notify { message, error } => self.code_notify(plugin, &message, error),
@@ -636,7 +658,8 @@ impl App {
                     .as_mut()
                     .and_then(|p| p.code.running.get_mut(plugin));
                 if let Some(process) = process {
-                    process.send(messages::method_not_found(id), now);
+                    let bytes = id.as_str().map_or(0, str::len) + 256;
+                    process.send_with(bytes, now, move || messages::method_not_found(id));
                 }
             }
             Inbound::Call {
@@ -723,9 +746,11 @@ impl App {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
-        let docs: Vec<_> = (plugins.pages.of_plugin_mut(plugin))
-            .filter(|open| open.page == page && tab.is_none_or(|tab| open.doc.0 == tab))
-            .map(|open| (open.doc, open.file.clone()))
+        let docs: Vec<_> = plugins
+            .pages
+            .targets(plugin, page, tab)
+            .into_iter()
+            .filter_map(|doc| Some((doc, plugins.pages.get(doc)?.file.clone())))
             .collect();
         let mut changed = false;
         for (doc, file) in docs {
@@ -838,28 +863,17 @@ impl App {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
-        let target = |open: &PluginPage| {
-            !open.detached() && open.page == page && tab.is_none_or(|tab| open.doc.0 == tab)
-        };
-        // 复用内容相同的树，确保所有目标标签共用同一份图片。
+        let docs = plugins.pages.targets(plugin, page, tab);
         let hash = tree.hash();
-        let tree = plugins
-            .pages
+        let tree = docs
             .iter()
-            .find_map(|open| match &open.state {
-                PageState::Ready(old)
-                    if open.plugin == plugin && target(open) && old.hash() == hash =>
-                {
-                    Some(Arc::clone(old))
-                }
+            .find_map(|doc| match &plugins.pages.get(*doc)?.state {
+                PageState::Ready(old) if old.hash() == hash => Some(old.clone()),
                 _ => None,
             })
             .unwrap_or(tree);
-        let accounted = |open: &PluginPage| {
-            target(open) || matches!(&open.state, PageState::Ready(old) if Arc::ptr_eq(old, &tree))
-        };
         if tree.image_bytes() != 0
-            && tree.image_bytes() + plugins.pages.retained_bytes(plugin, accounted)
+            && tree.image_bytes() + plugins.pages.retained_bytes(plugin, &docs)
                 > plugins
                     .code
                     .running
@@ -869,26 +883,8 @@ impl App {
             self.code_log(plugin, &t!("plugin-log-code-page-images", page = page));
             return;
         }
-        let mut changed = Vec::new();
-        for open in plugins
-            .pages
-            .of_plugin_mut(plugin)
-            .filter(|open| target(open))
-        {
-            let patched = !open.controls.patches.is_empty();
-            open.controls.rendered(&tree, None);
-            if matches!(&open.state, PageState::Ready(old) if Arc::ptr_eq(old, &tree)) {
-                if patched {
-                    changed.push(open.doc);
-                }
-                continue;
-            }
-            if matches!(&open.state, PageState::Ready(old) if old.image_bytes() != 0) {
-                self.preview.pages.forget(open.doc);
-            }
-            open.state = PageState::Ready(Arc::clone(&tree));
-            changed.push(open.doc);
-        }
+        let mut changed = HashSet::new();
+        self.publish_pages(plugin, Broadcast::render(tree, docs), &mut changed);
         self.finish_updates(&mut changed);
     }
 
@@ -900,27 +896,26 @@ impl App {
         &mut self,
         plugin: &str,
         (page, tab): (&str, Option<u64>),
-        id: &str,
-        node: Option<PageNode>,
-        changed: &mut Vec<DocumentId>,
+        id: String,
+        node: Option<Box<PageNode>>,
+        changed: &mut HashSet<DocumentId>,
     ) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
-        let target = |open: &PluginPage| {
-            !open.detached()
-                && open.page == page
-                && tab.is_none_or(|tab| open.doc.0 == tab)
-                && matches!(&open.state, PageState::Ready(tree) if tree.contains(id))
-        };
+        let mut targets = plugins.pages.targets(plugin, page, tab);
+        targets.retain(|doc| {
+            plugins.pages.get(*doc).is_some_and(
+                |open| matches!(&open.state, PageState::Ready(tree) if tree.contains(&id)),
+            )
+        });
         let mut groups = std::collections::HashMap::new();
-        let mut bytes = plugins.pages.retained_bytes(plugin, target);
+        let mut bytes = plugins.pages.retained_bytes(plugin, &targets);
         let mut refused = false;
-        for open in plugins
-            .pages
-            .iter()
-            .filter(|open| open.plugin == plugin && target(open))
-        {
+        for &doc in &targets {
+            let Some(open) = plugins.pages.get(doc) else {
+                continue;
+            };
             let PageState::Ready(tree) = &open.state else {
                 continue;
             };
@@ -928,7 +923,7 @@ impl App {
                 .entry(tree.revision)
                 .or_insert_with(|| (tree.clone(), Vec::new()));
             if docs.is_empty() {
-                match tree.check_update(id, node.as_ref()) {
+                match tree.check_update(&id, node.as_deref()) {
                     Ok(total) => bytes += total,
                     Err(_) => {
                         refused = true;
@@ -957,59 +952,12 @@ impl App {
             self.code_log(plugin, &t!("plugin-log-code-page-images", page = page));
             return;
         }
-        // 全部标签通过校验后释放旧引用，独占的树可原地修改。
-        for open in plugins
-            .pages
-            .of_plugin_mut(plugin)
-            .filter(|open| target(open))
-        {
-            open.state = PageState::Starting;
-        }
-        let mut node = node;
-        let mut groups = groups.into_values();
-        while let Some((mut tree, docs)) = groups.next() {
-            let fields = tree.find(id).is_some_and(|n| n.has_inputs())
-                || node.as_ref().is_some_and(|n| n.has_inputs());
-            let discard_media = tree.find(id).is_some_and(|n| n.has_images());
-            let removal = node.is_none().then(|| tree.tab_removal(id)).flatten();
-            // 新标识与子树以外的节点重复时，替换后的根节点仍沿用原标识。
-            let root = node
-                .as_ref()
-                .and_then(|n| n.id.clone())
-                .filter(|own| !tree.contains(own) || tree.under(id, own));
-            let replacement = if groups.len() == 0 {
-                node.take()
-            } else {
-                node.clone()
-            };
-            let result = Arc::make_mut(&mut tree).update(id, replacement);
-            for doc in docs {
-                let Some(open) = plugins.pages.get_mut(doc) else {
-                    continue;
-                };
-                open.state = PageState::Ready(Arc::clone(&tree));
-                if result.is_ok() {
-                    if discard_media {
-                        self.preview.pages.forget(doc);
-                    }
-                    if let Some(removal) = &removal {
-                        open.view.removed(removal);
-                    }
-                    open.controls
-                        .rendered(&tree, Some(root.as_deref().unwrap_or(id)));
-                    if fields {
-                        open.sync_fields();
-                    }
-                    if !changed.contains(&doc) {
-                        changed.push(doc);
-                    }
-                }
-            }
-        }
+        let delivery = Broadcast::update(id, node, groups.into_values().collect());
+        self.publish_pages(plugin, delivery, changed);
     }
 
     /// 连续替换按到达顺序修改索引，在下一条其他消息之前统一核对输入、计时器和显示状态。
-    fn finish_updates(&mut self, changed: &mut Vec<DocumentId>) {
+    fn finish_updates(&mut self, changed: &mut HashSet<DocumentId>) {
         for &doc in changed.iter() {
             self.sync_page_inputs(doc);
         }
@@ -1018,7 +966,7 @@ impl App {
     }
 
     /// 内容变化的页面 `changed` 中有显示在窗格或侧栏中的时重绘。
-    fn code_pages_changed(&mut self, changed: &[DocumentId]) {
+    fn code_pages_changed(&mut self, changed: &HashSet<DocumentId>) {
         if changed.is_empty() {
             return;
         }
@@ -1054,10 +1002,11 @@ impl App {
             return;
         };
         let mut found = false;
-        let shown =
-            |open: &&mut PluginPage| open.page == page && tab.is_none_or(|tab| open.doc.0 == tab);
-        for open in (plugins.pages.of_plugin_mut(plugin)).filter(shown) {
-            found |= open.set_input(id, value);
+        for doc in plugins.pages.targets(plugin, page, tab) {
+            found |= plugins
+                .pages
+                .get_mut(doc)
+                .is_some_and(|open| open.set_input(id, value));
         }
         if found {
             self.request_redraw();
@@ -1193,7 +1142,14 @@ impl App {
                 replies.push(id.clone());
                 due(now + documents::RETRY);
             }
-            if !process.backlog.is_empty() {
+            if process.building.is_some() {
+                if self.link.proxy.is_none() {
+                    replies.push(id.clone());
+                    due(now + documents::RETRY);
+                }
+            } else if process.broadcast.is_some() {
+                resume.push(id.clone());
+            } else if !process.backlog.is_empty() {
                 if now < process.read_ready {
                     due(process.read_ready);
                 } else {
@@ -1228,6 +1184,7 @@ impl App {
             }
         }
         for id in replies {
+            self.publish_marks(&id);
             self.code_take_replies(&id);
         }
         for id in terminated {
@@ -1268,8 +1225,26 @@ impl App {
     fn code_resume(&mut self, plugin: &str) -> Option<Instant> {
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))?;
         let generation = process.generation;
+        let mut changed = HashSet::new();
+        if let Some(delivery) = process.broadcast.take() {
+            if delivery.replaces_input(self) {
+                self.prepare_page_save();
+                if !self.code_dispatching(plugin, generation) {
+                    return None;
+                }
+            }
+            self.publish_pages(plugin, *delivery, &mut changed);
+            self.finish_updates(&mut changed);
+            if !self.code_dispatching(plugin, generation) {
+                return None;
+            }
+            let process = self.plugins.as_mut()?.code.running.get_mut(plugin)?;
+            if process.broadcast.is_some() {
+                return Some(Instant::now());
+            }
+        }
+        let process = self.plugins.as_mut()?.code.running.get_mut(plugin)?;
         let waiting = std::mem::take(&mut process.backlog);
-        let mut changed = Vec::new();
         for inbound in waiting {
             if !matches!(inbound.inbound, Inbound::Update { .. }) {
                 self.finish_updates(&mut changed);
@@ -1288,6 +1263,12 @@ impl App {
         let process = plugins.code.running.get(plugin)?;
         if process.generation != generation || process.phase != Phase::Running {
             return None;
+        }
+        if process.broadcast.is_some() {
+            return Some(Instant::now());
+        }
+        if process.building.is_some() {
+            return Some(Instant::now() + documents::RETRY);
         }
         if !process.backlog.is_empty() {
             return Some(process.read_ready);

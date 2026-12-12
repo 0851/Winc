@@ -3,7 +3,7 @@
 use super::super::pages::{PluginPage, controls::Widget};
 use super::*;
 use crate::app::plugins::pages::{Anim, AnimState, PluginPages};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 use winc_config::Json;
 
@@ -37,15 +37,28 @@ pub(in crate::app::plugins) struct Timers {
     drawn: Playing,
     /// 打开页面中的播放控件，按标签和标识记录间隔和下一次递增时刻。
     players: HashMap<DocumentId, HashMap<Arc<str>, (Duration, Instant)>>,
+    deadlines: BTreeSet<(Instant, u64)>,
 }
 
 impl Timers {
+    /// 移除页面的播放时钟及对应的唤醒时刻。
+    pub(in crate::app::plugins) fn take_players(
+        &mut self,
+        doc: DocumentId,
+    ) -> HashMap<Arc<str>, (Duration, Instant)> {
+        let old = self.players.remove(&doc).unwrap_or_default();
+        if let Some(at) = old.values().map(|v| v.1).min() {
+            self.deadlines.remove(&(at, doc.0));
+        }
+        old
+    }
+
     /// 渲染或手动切换播放后校准时钟，间隔未变时保留原定时刻。
     pub(in crate::app::plugins) fn sync_play(&mut self, page: &PluginPage) {
+        let mut old = self.take_players(page.doc);
         let PageState::Ready(tree) = &page.state else {
             return;
         };
-        let mut old = self.players.remove(&page.doc).unwrap_or_default();
         if tree.players.is_empty() {
             return;
         }
@@ -66,7 +79,8 @@ impl Timers {
                 clocks.insert(id.clone(), (dur, next));
             }
         }
-        if !clocks.is_empty() {
+        if let Some(at) = clocks.values().map(|v| v.1).min() {
+            self.deadlines.insert((at, page.doc.0));
             self.players.insert(page.doc, clocks);
         }
     }
@@ -74,8 +88,23 @@ impl Timers {
     /// 每次唤醒至多前进一步。关闭的页面和停止的控件不再安排唤醒。
     fn step(&mut self, pages: &mut PluginPages, now: Instant) -> (bool, Option<Instant>) {
         let mut redraw = false;
-        let mut wake: Option<Instant> = None;
-        self.players.retain(|&doc, clocks| {
+        // 按最早到期时间处理，每轮至多推进一页的控件配额。
+        let mut budget = super::super::pages::MAX_CONTROLS;
+        while let Some(&(at, tab)) = self.deadlines.first() {
+            if at > now {
+                break;
+            }
+            let doc = DocumentId(tab);
+            let Some(clocks) = self.players.get_mut(&doc) else {
+                self.deadlines.pop_first();
+                continue;
+            };
+            if clocks.len() > budget {
+                break;
+            }
+            budget -= clocks.len();
+            self.deadlines.pop_first();
+            let mut wake: Option<Instant> = None;
             clocks.retain(|id, (dur, due)| {
                 let Some(page) = pages.get_mut(doc) else {
                     return false;
@@ -118,9 +147,13 @@ impl Timers {
                 wake = Some(wake.map_or(*due, |at| at.min(*due)));
                 true
             });
-            !clocks.is_empty()
-        });
-        (redraw, wake)
+            if let Some(next) = wake {
+                self.deadlines.insert((next, tab));
+            } else {
+                self.players.remove(&doc);
+            }
+        }
+        (redraw, self.deadlines.first().map(|&(at, _)| at))
     }
 
     /// 动画离开可视区域时取消换帧时刻，返回时从原帧继续。

@@ -5,7 +5,7 @@
 //! 页面、不同节点中相同的图片共用一个槽位，矢量图的 `currentColor` 在解析时定下，槽位名里
 //! 带着颜色。
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, mpsc};
 
 use winc_editor::DocumentId;
@@ -66,8 +66,6 @@ pub(crate) struct PageImages {
     slots: HashMap<ImageId, ImageSlot>,
     /// 尚未解码的来源，任务开始后由后台持有。
     sources: HashMap<ImageId, Source>,
-    /// 槽位读取完成（成功或失败）时更换的版本号，布局据此判断图片节点是否要重排。
-    revision: u64,
     /// 当前布局中需要尺寸的图片，按文档登记。
     layouts: HashMap<DocumentId, HashSet<ImageId>>,
     docs: HashSet<DocumentId>,
@@ -75,8 +73,6 @@ pub(crate) struct PageImages {
     remaining: usize,
     /// 上帧显示、刚加载或不再参与排版的图片，只有这些槽位需要核对。
     release: HashSet<ImageId>,
-    /// 等待解码的槽位。绘制当前可见的图片优先。
-    queue: VecDeque<ImageId>,
     /// 已交给后台的解码任务。
     loading: HashSet<ImageId>,
     jobs: usize,
@@ -88,7 +84,6 @@ impl std::fmt::Debug for PageImages {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PageImages")
             .field("slots", &self.slots.len())
-            .field("revision", &self.revision)
             .finish_non_exhaustive()
     }
 }
@@ -99,13 +94,11 @@ impl Default for PageImages {
         Self {
             slots: HashMap::new(),
             sources: HashMap::new(),
-            revision: 0,
             layouts: HashMap::new(),
             docs: HashSet::new(),
             shown: HashMap::new(),
             remaining: PIXEL_BYTES,
             release: HashSet::new(),
-            queue: VecDeque::new(),
             loading: HashSet::new(),
             jobs: 0,
             sender,
@@ -131,7 +124,6 @@ impl PageImages {
         }
         self.slots.insert(path, ImageSlot::Loading);
         self.sources.insert(path, source);
-        self.queue.push_back(path);
     }
 
     fn start(&mut self, proxy: Option<WindowProxy>) {
@@ -141,7 +133,7 @@ impl PageImages {
             .filter(|p| matches!(self.slots.get(*p), Some(ImageSlot::Loading)))
             .copied();
         while self.jobs < JOBS {
-            let Some(path) = visible.next().or_else(|| self.queue.pop_front()) else {
+            let Some(path) = visible.next() else {
                 break;
             };
             if self.loading.contains(&path) {
@@ -220,7 +212,7 @@ impl PageImages {
     }
 
     /// 接收后台完成的结果，返回是否有变化。
-    fn poll(&mut self) -> bool {
+    fn poll(&mut self, layouts: &mut crate::layout::PageLayouts) -> bool {
         if self.jobs == 0 {
             return false;
         }
@@ -247,9 +239,7 @@ impl PageImages {
                         },
                         Err(_) => ImageSlot::Failed,
                     };
-                    if self.layouts.values().any(|paths| paths.contains(&path)) {
-                        self.revision += 1;
-                    }
+                    layouts.invalidate_image(path);
                     self.release.insert(path);
                     self.slots.insert(path, slot);
                 }
@@ -258,8 +248,11 @@ impl PageImages {
                         pixels, drawing, ..
                     }) = self.slots.get_mut(&path)
                     {
-                        self.release.insert(path);
                         let size = (drawn.width, drawn.height);
+                        if !drawing.contains(&size) {
+                            continue;
+                        }
+                        self.release.insert(path);
                         drawing.retain(|&d| d != size);
                         pixels.retain(|p| (p.width, p.height) != size);
                         pixels.insert(0, drawn);
@@ -277,7 +270,7 @@ impl PageImages {
     }
 
     /// 所有窗格和侧栏都绘制完后统一释放像素，避免不同页面互相清除缓存。
-    fn finish(&mut self, proxy: Option<WindowProxy>) {
+    fn finish(&mut self, proxy: Option<WindowProxy>, layouts: &mut crate::layout::PageLayouts) {
         self.layouts.retain(|doc, paths| {
             if self.docs.contains(doc) {
                 return true;
@@ -286,13 +279,13 @@ impl PageImages {
             false
         });
         self.docs.clear();
-        let mut removed = false;
         for path in self.release.drain() {
             let shown = self.shown.contains_key(&path);
             if !shown && !self.layouts.values().any(|paths| paths.contains(&path)) {
                 self.sources.remove(&path);
-                self.slots.remove(&path);
-                removed = true;
+                if self.slots.remove(&path).is_some() {
+                    layouts.invalidate_image(path);
+                }
                 continue;
             }
             if let Some(ImageSlot::Ready {
@@ -306,9 +299,6 @@ impl PageImages {
                 });
                 *picture = None;
             }
-        }
-        if removed {
-            self.queue.retain(|path| self.slots.contains_key(path));
         }
         self.start(proxy);
         self.release
@@ -337,12 +327,7 @@ impl App {
     }
 
     /// 记录本帧显示的页面，在重排或页面重新出现后更新依赖的图片。
-    pub(crate) fn page_image_layout(
-        &mut self,
-        plugin: &str,
-        layout: &crate::layout::PageLayout,
-        rebuilt: bool,
-    ) {
+    pub(crate) fn page_image_layout(&mut self, layout: &crate::layout::PageLayout, rebuilt: bool) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
@@ -351,29 +336,18 @@ impl App {
         if !rebuilt && plugins.images.layouts.contains_key(&doc) {
             return;
         }
-        let mut paths = HashSet::new();
-        for block in &layout.blocks {
-            for (path, source) in &block.laid.images {
-                if paths.insert(*path)
-                    && self
-                        .page_image_slots()
-                        .is_some_and(|slots| !slots.contains_key(path))
-                    && let Some(source) = self.page_source(plugin, source)
-                    && let Some(plugins) = self.plugins.as_mut()
-                {
-                    plugins.images.request(*path, source);
-                }
-            }
-        }
-        if let Some(plugins) = self.plugins.as_mut() {
-            let images = &mut plugins.images;
-            if let Some(old) = images.layouts.insert(doc, paths)
-                && let Some(current) = images.layouts.get(&doc)
-            {
-                images
-                    .release
-                    .extend(old.into_iter().filter(|path| !current.contains(path)));
-            }
+        let paths = layout
+            .blocks
+            .iter()
+            .flat_map(|block| block.laid.images.keys().copied())
+            .collect();
+        let images = &mut plugins.images;
+        if let Some(old) = images.layouts.insert(doc, paths)
+            && let Some(current) = images.layouts.get(&doc)
+        {
+            images
+                .release
+                .extend(old.into_iter().filter(|path| !current.contains(path)));
         }
     }
 
@@ -388,6 +362,7 @@ impl App {
         let path = source.id();
         let images = &mut self.plugins.as_mut()?.images;
         if !images.slots.contains_key(&path) {
+            images.release.insert(path);
             images.request(path, source.clone());
         }
         images.request_pixels(&path, size, source, self.link.proxy.clone());
@@ -400,15 +375,18 @@ impl App {
             return;
         };
         if !plugins.images.layouts.is_empty() || !plugins.images.slots.is_empty() {
-            plugins.images.finish(self.link.proxy.clone());
+            plugins
+                .images
+                .finish(self.link.proxy.clone(), &mut self.preview.pages);
         }
+        self.preview.pages.finish();
         plugins.timers.finish(&mut plugins.pages);
     }
 
     /// 接收后台完成的页面图片，有变化时重绘。
     pub(crate) fn poll_page_images(&mut self) {
         if let Some(plugins) = self.plugins.as_mut()
-            && plugins.images.poll()
+            && plugins.images.poll(&mut self.preview.pages)
         {
             self.request_redraw();
         }
@@ -417,13 +395,5 @@ impl App {
     /// 页面图片的槽位。
     pub(crate) fn page_image_slots(&self) -> Option<&HashMap<ImageId, ImageSlot>> {
         Some(&self.plugins.as_ref()?.images.slots)
-    }
-
-    /// 排版所用图片和进程图片库的版本号。
-    pub(crate) fn page_images_revision(&self, plugin: &str) -> (u64, u64) {
-        (
-            self.plugins.as_ref().map_or(0, |p| p.images.revision),
-            self.page_assets_revision(plugin),
-        )
     }
 }

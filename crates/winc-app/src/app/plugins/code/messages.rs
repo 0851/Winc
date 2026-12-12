@@ -30,6 +30,8 @@ const MAX_BODY: usize = 4 << 20;
 pub(super) const MAX_MESSAGE: u64 = MAX_BODY as u64;
 /// [`LARGE_METHODS`] 以外的消息正文的字节数上限（1 MiB）。
 const MAX_OTHER: usize = 1 << 20;
+/// 请求字符串标识的字节上限。
+const MAX_REQUEST_ID: usize = 1024;
 /// 正文可以超过 [`MAX_OTHER`] 的方法。
 const LARGE_METHODS: &[&str] = &["winc/render", "winc/update", "winc/putImage"];
 /// 标题、按钮文字和列表项最多保留的字符数。
@@ -382,6 +384,13 @@ fn parse_message(body: &str) -> Result<Inbound, Reason> {
             .ok_or(reason);
     }
     let message = Json::parse(body).ok_or(Reason::NotJson)?;
+    if message
+        .get("id")
+        .and_then(Json::as_str)
+        .is_some_and(|id| id.len() > MAX_REQUEST_ID)
+    {
+        return Err(Reason::BadId);
+    }
     if message.get("method").is_none()
         && body.len() <= MAX_OTHER
         && let Some(id) = integer(message.get("id"), 1.0, MAX_INTEGER)

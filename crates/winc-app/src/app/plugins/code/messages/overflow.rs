@@ -2,7 +2,9 @@
 
 use std::io::{self, Read};
 
-use super::{Json, MAX_OTHER};
+use super::{Json, MAX_REQUEST_ID};
+
+const TOKEN_BYTES: usize = 6 * MAX_REQUEST_ID + 2;
 
 /// 只解析顶层字段名、方法和标识，字符串中的括号和转义引号不改变层次。
 ///
@@ -17,7 +19,7 @@ pub(super) fn request_id(reader: &mut dyn Read) -> io::Result<Option<Json>> {
     let mut field = None;
     let (mut id, mut method) = (None, false);
     let parse = |bytes: &[u8]| {
-        if bytes.len() > MAX_OTHER {
+        if bytes.len() > TOKEN_BYTES {
             return None;
         }
         Json::parse(std::str::from_utf8(bytes).ok()?)
@@ -58,8 +60,10 @@ pub(super) fn request_id(reader: &mut dyn Read) -> io::Result<Option<Json>> {
                     b',' | b'}' if depth == 1 => {
                         match field.take().as_ref().and_then(Json::as_str) {
                             Some("id") => {
-                                id = parse(&token)
-                                    .filter(|v| matches!(v, Json::String(_) | Json::Number(_)))
+                                id = parse(&token).filter(|v| {
+                                    matches!(v, Json::Number(_))
+                                        || v.as_str().is_some_and(|s| s.len() <= MAX_REQUEST_ID)
+                                })
                             }
                             Some("method") => method = token.first() == Some(&b'"'),
                             _ => {}
@@ -74,7 +78,7 @@ pub(super) fn request_id(reader: &mut dyn Read) -> io::Result<Option<Json>> {
                     _ => {}
                 }
             }
-            if depth == 1 && token.len() <= MAX_OTHER {
+            if depth == 1 && token.len() <= TOKEN_BYTES {
                 token.push(byte);
             }
         }

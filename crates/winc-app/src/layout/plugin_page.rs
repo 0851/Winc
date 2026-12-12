@@ -50,7 +50,7 @@ pub(crate) const LIST_GAP: f32 = 4.0;
 pub(crate) const LIST_MARKER_GAP: f32 = 8.0;
 /// 进度条的高度（逻辑像素）。
 pub(crate) const PROGRESS_H: f32 = 6.0;
-/// 同时缓存布局的页面数上限。
+/// 当前帧没有显示的布局数上限。
 const CACHED: usize = 4;
 
 /// 排版时量取文字宽度和多行输入框高度的一方。
@@ -254,7 +254,7 @@ impl PageRow {
             RowKind::AccordionHead {
                 key: own, cursor, ..
             } => *cursor && **own == *key,
-            RowKind::Rich(lines) => lines.keys.iter().flatten().any(|own| **own == *key),
+            RowKind::Rich(lines) => lines.focused_span(key).is_some(),
             RowKind::Typeset(row) => row.links.iter().any(|(_, k)| &**k == key),
             _ => false,
         }
@@ -270,6 +270,16 @@ impl PageRow {
                 self.y + (usize::from(at) / columns) as f32 * BUTTON_H,
                 BUTTON_H,
             ));
+        }
+        if let RowKind::Rich(lines) = &self.kind {
+            let span = lines.focused_span(key)?;
+            let at = lines
+                .lines
+                .iter()
+                .position(|runs| runs.iter().any(|run| run.span == span))?;
+            let pad = if lines.tone.is_some() { TONE_PAD } else { 0.0 };
+            let h = (self.h - 2.0 * pad) / lines.lines.len() as f32;
+            return Some((self.y + pad + h * at as f32, h));
         }
         if let RowKind::Anim(id, ..) = &self.kind {
             return (&**id == key).then_some((self.y + self.h - BUTTON_H, BUTTON_H));
@@ -301,6 +311,8 @@ pub(crate) enum Gap {
 pub(crate) struct Laid {
     /// 各行，位置相对块的上沿。
     pub rows: Vec<PageRow>,
+    /// 按绘制顺序分组的纵向范围，横排子列的行可以重叠。
+    bounds: Vec<(f32, f32)>,
     /// 这个块依赖的图片，重用排版结果时一并保留。
     pub images: HashMap<ImageId, MediaSource>,
     /// 块的高度（逻辑像素）。
@@ -308,6 +320,50 @@ pub(crate) struct Laid {
 }
 
 impl Laid {
+    fn bounds(rows: &[PageRow]) -> Vec<(f32, f32)> {
+        if rows.len() <= 16 {
+            return Vec::new();
+        }
+        let leaves = rows.len().div_ceil(16).next_power_of_two();
+        let mut bounds = vec![(f32::INFINITY, f32::NEG_INFINITY); leaves * 2];
+        for (slot, group) in bounds[leaves..].iter_mut().zip(rows.chunks(16)) {
+            for row in group {
+                slot.0 = slot.0.min(row.y);
+                slot.1 = slot.1.max(row.y + row.h);
+            }
+        }
+        for at in (1..leaves).rev() {
+            let (a, b) = (bounds[2 * at], bounds[2 * at + 1]);
+            bounds[at] = (a.0.min(b.0), a.1.max(b.1));
+        }
+        bounds
+    }
+
+    /// 按原绘制顺序访问与视口相交的行。
+    pub(crate) fn visible(&self, top: f32, bottom: f32, mut draw: impl FnMut(&PageRow)) {
+        self.visit(1, top, bottom, &mut draw);
+    }
+
+    fn visit(&self, at: usize, top: f32, bottom: f32, draw: &mut impl FnMut(&PageRow)) {
+        if let Some(&(lo, hi)) = self.bounds.get(at)
+            && (lo >= bottom || hi <= top)
+        {
+            return;
+        }
+        let leaves = (self.bounds.len() / 2).max(1);
+        if at < leaves {
+            self.visit(at * 2, top, bottom, draw);
+            self.visit(at * 2 + 1, top, bottom, draw);
+        } else {
+            let first = (at - leaves) * 16;
+            for row in &self.rows[first..(first + 16).min(self.rows.len())] {
+                if row.y < bottom && row.y + row.h > top {
+                    draw(row);
+                }
+            }
+        }
+    }
+
     /// 各行用到的排版缓存条目，见 [`Memo::sweep`]。
     fn memo_keys(&self) -> impl Iterator<Item = &[u64]> + Clone {
         self.rows.iter().filter_map(|row| match &row.kind {
@@ -354,8 +410,8 @@ pub(crate) struct LayoutKey {
     pub font: PageFont,
     /// 配色的标识：排版引擎把颜色算进了排版结果，换配色时随之重排。
     pub theme: u64,
-    /// 图片尺寸和进程图片库的版本号。
-    pub images: (u64, u64),
+    /// 进程图片库的版本号。
+    pub images: u64,
 }
 
 /// 排版时一个多行输入框的宽度和高度。
@@ -391,6 +447,8 @@ pub(crate) struct FieldLines {
 /// 由窗格布局持有的输入框绘制缓存。
 #[derive(Debug, Default)]
 pub(crate) struct FieldPaint {
+    /// 此输入框在标签中的位置。
+    pub index: usize,
     /// 折行结果。
     pub lines: Option<FieldLines>,
     /// 文字版本、语言与逐字节词法类别。
@@ -408,6 +466,10 @@ pub(crate) struct PageLayout {
     pub background: Option<winc_editor::panes::PaneId>,
     /// 各输入框的绘制缓存。
     pub wraps: HashMap<String, FieldPaint>,
+    /// 仅保存当前布局中需要截短的标签，按可用宽度和原文查找。
+    pub labels: HashMap<u32, HashMap<String, String>>,
+    /// 滑块和播放控件的读数按取值缓存。
+    pub readouts: HashMap<Arc<str>, (crate::app::plugins::pages::controls::Thumbs, String)>,
     /// 绘制时可见项序号的缓冲区。
     pub shown: Vec<u32>,
     /// 排版所依据的内容和尺寸。
@@ -418,6 +480,8 @@ pub(crate) struct PageLayout {
     pub blocks: Vec<TopBlock>,
     /// 可以重用的块，键为块的内容散列。
     cache: HashMap<u64, Arc<Laid>>,
+    dependencies: HashMap<ImageId, Vec<u64>>,
+    drawn: bool,
     /// 排版引擎的排版缓存，宽度、字体和配色都不变时跨次排版保留。
     memo: PageMemo,
     /// 全部块的总高度（逻辑像素），不含上下留白。
@@ -484,6 +548,7 @@ impl PageLayout {
         };
         let mut fresh: HashMap<u64, Arc<Laid>> = HashMap::new();
         let mut blocks = Vec::new();
+        let mut dependencies: HashMap<ImageId, Vec<u64>> = HashMap::new();
         let (mut y, mut prev) = (0.0, None);
         for range in block_ranges(&tree.roots) {
             let hash = block_key(&tree.roots, range.clone(), view, key.images);
@@ -496,6 +561,9 @@ impl PageLayout {
                 Some(laid) => Arc::clone(laid),
                 None => Arc::new(flow.block(&tree.roots, range)),
             };
+            for path in laid.images.keys() {
+                dependencies.entry(*path).or_default().extend(hash);
+            }
             if let Some(hash) = hash {
                 fresh.insert(hash, Arc::clone(&laid));
             }
@@ -514,10 +582,14 @@ impl PageLayout {
             doc,
             background: None,
             wraps: HashMap::new(),
+            labels: HashMap::new(),
+            readouts: HashMap::new(),
             shown: Vec::new(),
             key,
             fields,
             blocks,
+            dependencies,
+            drawn: false,
             cache: fresh,
             memo,
             height: y,
@@ -557,12 +629,40 @@ impl PageLayouts {
         Some(self.entries.remove(index))
     }
 
-    /// 放回页面的布局，缓存满时丢弃最久没有放回的一份。
-    pub(crate) fn put(&mut self, layout: PageLayout) {
-        if self.entries.len() >= CACHED {
-            self.entries.remove(0);
-        }
+    /// 绘制结束后再清理本帧未用的布局。
+    pub(crate) fn put(&mut self, mut layout: PageLayout) {
+        layout.drawn = true;
         self.entries.push(layout);
+    }
+
+    /// 保留各个可见窗格的布局及最近用过的少量后台布局。
+    pub(crate) fn finish(&mut self) {
+        let mut drop = self
+            .entries
+            .iter()
+            .filter(|l| !l.drawn)
+            .count()
+            .saturating_sub(CACHED);
+        self.entries.retain_mut(|layout| {
+            if !layout.drawn && drop != 0 {
+                drop -= 1;
+                return false;
+            }
+            layout.drawn = false;
+            true
+        });
+    }
+
+    /// 仅使使用该图片尺寸的布局及其对应块失效。
+    pub(crate) fn invalidate_image(&mut self, path: ImageId) {
+        for layout in &mut self.entries {
+            if let Some(keys) = layout.dependencies.get(&path) {
+                layout.key.revision = 0;
+                for key in keys {
+                    layout.cache.remove(key);
+                }
+            }
+        }
     }
 
     /// 丢弃页面 `doc` 的布局。

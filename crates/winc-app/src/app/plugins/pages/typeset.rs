@@ -74,6 +74,48 @@ pub(crate) struct TableSpec {
     pub body: Vec<Vec<Cell>>,
 }
 
+/// 按排版时的矩形范围计量表格，包含折叠和嵌套的内容。
+fn table_cells(blocks: &[Block]) -> Option<usize> {
+    let mut total = 0;
+    for block in blocks {
+        total += match block {
+            Block::Table(align, rows, _) => {
+                let cols = rows
+                    .iter()
+                    .map(Vec::len)
+                    .max()
+                    .unwrap_or(0)
+                    .max(align.len());
+                let cells = cols.checked_mul(rows.len())?;
+                if cols > MAX_TABLE_COLUMNS
+                    || cells > MAX_TABLE_CELLS
+                    || rows
+                        .iter()
+                        .flatten()
+                        .any(|cell| cell.text.chars().nth(MAX_CELL_TEXT).is_some())
+                {
+                    return None;
+                }
+                cells
+            }
+            Block::Details { blocks, .. }
+            | Block::Quote(_, blocks)
+            | Block::Footnote(_, blocks) => table_cells(blocks)?,
+            Block::List(_, items) => {
+                for item in items {
+                    total += table_cells(&item.blocks)?;
+                }
+                0
+            }
+            _ => 0,
+        };
+        if total > MAX_PAGE_CELLS {
+            return None;
+        }
+    }
+    Some(total)
+}
+
 impl Typeset {
     /// 由块 `blocks` 创建内容，`chars` 是文字的字符数，`cells` 是表格的单元格数。
     fn new(blocks: Vec<Block>, chars: usize, cells: usize) -> Self {
@@ -90,9 +132,10 @@ impl Typeset {
     }
 
     /// 解析 Markdown 文字 `source`，段落中的单个换行按空格连接。
-    pub(crate) fn markdown(source: &str) -> Self {
+    pub(crate) fn markdown(source: &str) -> Option<Self> {
         let blocks = parse_with(source, SoftBreaks::Joined).blocks;
-        Self::new(blocks, source.chars().count(), 0)
+        let cells = table_cells(&blocks)?;
+        Some(Self::new(blocks, source.chars().count(), cells))
     }
 
     /// 公式 `tex`：`display` 为真时单独成块，否则放在一个段落里，与正文同样的字号。

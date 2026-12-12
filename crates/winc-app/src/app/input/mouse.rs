@@ -17,7 +17,7 @@ use target::*;
 pub(in crate::app) struct DeferredPress {
     at: (f32, f32),
     target: Target,
-    page: Option<(crate::app::plugins::page_input::PageHit, Option<u64>)>,
+    page: Option<(cpui_render::Rect, crate::app::plugins::page_input::PageHit)>,
 }
 
 use std::time::Instant;

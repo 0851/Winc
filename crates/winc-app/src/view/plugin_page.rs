@@ -130,6 +130,7 @@ fn push_hit(
     kind: HitKind,
 ) {
     let hit = PageHit {
+        stamp: app.page_hit_stamp(doc),
         doc,
         id,
         url: None,
@@ -161,10 +162,10 @@ impl PageMeasure for Measurer<'_, '_> {
 
     fn field(&mut self, id: &str, width: f32) -> f32 {
         let room = (width - 2.0 * DIALOG_FIELD_INSET).max(1.0);
-        let Some(input) = self.inputs.iter_mut().find(|input| input.id == id) else {
+        let Some(cache) = self.wraps.get_mut(id) else {
             return 0.0;
         };
-        let Some(cache) = self.wraps.get_mut(id) else {
+        let Some(input) = self.inputs.get_mut(cache.index) else {
             return 0.0;
         };
         cache.height(self.app, self.frame, room, input, self.typing == Some(id))
@@ -201,6 +202,10 @@ impl PageMeasure for Measurer<'_, '_> {
 struct RowPaint {
     doc: DocumentId,
     plugin: String,
+    stamp: (u64, u64, u64, u32),
+    controls: crate::app::plugins::pages::controls::Controls,
+    labels: HashMap<u32, HashMap<String, String>>,
+    readouts: HashMap<Arc<str>, (crate::app::plugins::pages::controls::Thumbs, String)>,
     /// 正文列的左边。
     left: f32,
     /// 绘制范围。
@@ -218,6 +223,27 @@ struct RowPaint {
     hscroll: HashMap<(u64, u16), f32>,
     /// 排好的内容中看得见的项，每个排好的内容借用一次。
     shown: Vec<u32>,
+}
+
+/// 同一布局的字号固定，截短后保留结果，避免滚动时重复分割字素。
+fn clipped<'a>(
+    labels: &'a mut HashMap<u32, HashMap<String, String>>,
+    frame: &mut Frame<'_>,
+    text: &'a str,
+    size: f32,
+    width: f32,
+) -> &'a str {
+    if text.is_empty() || frame.measure(Font::ui(size), text) <= width {
+        return text;
+    }
+    let at_width = labels.entry(width.to_bits()).or_default();
+    if !at_width.contains_key(text) {
+        at_width.insert(
+            text.to_owned(),
+            ellipsize(frame, text, size, width).into_owned(),
+        );
+    }
+    &at_width[text]
 }
 
 impl RowPaint {
@@ -260,6 +286,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     let focus = focused.then(|| page.focus.take()).flatten();
     let typing = typing.then(|| page.focus.take()).flatten();
     let mut inputs = std::mem::take(&mut page.inputs);
+    let controls = std::mem::take(&mut page.controls);
     let hscroll = std::mem::take(&mut view.hscroll);
     let mut wraps = cached
         .as_mut()
@@ -269,12 +296,10 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         .as_ref()
         .is_none_or(|old| old.key.revision != tree.revision)
     {
-        wraps.retain(|id, _| inputs.iter().any(|input| input.id == *id));
-        for input in &inputs {
-            if !wraps.contains_key(&input.id) {
-                wraps.insert(input.id.clone(), FieldPaint::default());
-            }
+        for (index, input) in inputs.iter().enumerate() {
+            wraps.entry(input.id.clone()).or_default().index = index;
         }
+        wraps.retain(|id, cache| inputs.get(cache.index).is_some_and(|input| input.id == *id));
     }
     if background.is_some() {
         exchange_geometry(&mut inputs, &mut wraps);
@@ -289,7 +314,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         width,
         font,
         theme: typeset::theme_key(&app.palette, base),
-        images: app.page_images_revision(&plugin),
+        images: app.page_assets_revision(&plugin),
     };
     let mut measure = Measurer {
         plugin: &plugin,
@@ -317,7 +342,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         }
     };
     layout.background = background;
-    app.page_image_layout(&plugin, &layout, rebuilt);
+    app.page_image_layout(&layout, rebuilt);
     layout.max_scroll = (layout.height + 2.0 * pad - area.h).max(0.0);
     let scroll = match app.plugin_page_mut(doc) {
         Some(page) => {
@@ -335,6 +360,10 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     let top = area.y + pad - scroll;
     let mut paint = RowPaint {
         doc,
+        stamp: app.page_hit_stamp(doc),
+        controls,
+        labels: std::mem::take(&mut layout.labels),
+        readouts: std::mem::take(&mut layout.readouts),
         plugin,
         left,
         area,
@@ -352,17 +381,15 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         if y >= area.bottom() {
             break;
         }
-        for row in &block.laid.rows {
-            let row_y = y + row.y;
-            if row_y < area.bottom() && row_y + row.h > area.y {
-                draw_row(app, frame, &mut paint, row, row_y, &block.laid.images);
-            }
-        }
+        block.laid.visible(area.y - y, area.bottom() - y, |row| {
+            draw_row(app, frame, &mut paint, row, y + row.y, &block.laid.images);
+        });
     }
     if background.is_some() {
         exchange_geometry(&mut paint.inputs, &mut paint.wraps);
     }
     if let Some(page) = app.plugin_page_mut(doc) {
+        page.controls = paint.controls;
         page.inputs = paint.inputs;
         page.plugin = paint.plugin;
         page.view.hscroll = paint.hscroll;
@@ -370,6 +397,8 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
             page.focus = Some(focus);
         }
     }
+    layout.labels = paint.labels;
+    layout.readouts = paint.readouts;
     layout.wraps = paint.wraps;
     layout.shown = paint.shown;
     if rebuilt && background.is_none() {
@@ -503,14 +532,15 @@ fn draw_row(
                 false => ButtonRole::Normal,
             };
             let room = (rect.w - 2.0 * DIALOG_BUTTON_PAD).max(0.0);
-            let label = ellipsize(frame, text, size, room);
-            draw_action_button(app, frame, rect, &label, role, !disabled, hovered);
+            let label = clipped(&mut paint.labels, frame, text, size, room);
+            draw_action_button(app, frame, rect, label, role, !disabled, hovered);
             if paint.focused(id) {
                 let ring = rect.inset(-2.0, -2.0);
                 let accent = app.palette.accent;
                 super::dialog::focus_outline(frame, ring, RADIUS_ROW + 2.0, accent, area);
             }
             let hit = PageHit {
+                stamp: app.page_hit_stamp(doc),
                 doc,
                 id: Arc::clone(id),
                 url: None,
@@ -532,8 +562,8 @@ fn draw_row(
         } => {
             let rect = controls::label(app, frame, paint, caption, *label, rect);
             let focused = !caption.disabled && paint.typing.as_deref() == Some(&**id);
-            if let Some(input) = paint.inputs.iter_mut().find(|input| input.id == **id)
-                && let Some(cache) = paint.wraps.get_mut(&**id)
+            if let Some(cache) = paint.wraps.get_mut(&**id)
+                && let Some(input) = paint.inputs.get_mut(cache.index)
             {
                 draw_input(
                     app,
@@ -570,13 +600,19 @@ fn draw_row(
     }
 }
 
+fn empty_id() -> Arc<str> {
+    static EMPTY: std::sync::OnceLock<Arc<str>> = std::sync::OnceLock::new();
+    EMPTY.get_or_init(Arc::default).clone()
+}
+
 /// 记下本帧链接 `target` 的命中范围 `rect`（裁剪到 `area`）。
 fn push_link(app: &mut App, (rect, area): (Rect, Rect), doc: DocumentId, target: &LinkTarget) {
     let (id, url) = match target {
         LinkTarget::Click(id) => (id.clone(), None),
-        LinkTarget::Url(url) => (Arc::default(), Some(url.clone())),
+        LinkTarget::Url(url) => (empty_id(), Some(url.clone())),
     };
     let hit = PageHit {
+        stamp: app.page_hit_stamp(doc),
         doc,
         id,
         url,

@@ -15,11 +15,14 @@ use winc_preview::markdown::Inline;
 
 use super::{Cx, Flow, Item, Para, Span};
 
-/// 清理前允许保留的旧条目数（条）。
-///
-/// 缓存条目超过当前排版使用的条目数加上该值时清理。每条平均约 0.6 KB（观测值），旧条目
-/// 最多占用约 0.6 MB。
+/// 允许保留的旧条目数。
 const SLACK: usize = 1024;
+/// 排版缓存的总字节上限。
+const BUDGET: usize = 16 << 20;
+/// 单条排版结果的字节上限。
+const PIECE_LIMIT: usize = 512 << 10;
+/// 测量结果及散列表的预留字节。
+const MEASURE_BYTES: usize = 64;
 
 /// 跨次排版留着的排版缓存，见模块说明。
 #[derive(Default)]
@@ -32,6 +35,8 @@ pub struct Memo {
     pub(crate) lines: HashMap<u64, Arc<Piece>>,
     /// 量出的（最长词宽，整段宽，最宽的不可拆分单元宽），都是逻辑像素。
     pub(crate) measures: HashMap<u64, (f32, f32, f32)>,
+    /// 段落和代码行的缓存占用。
+    bytes: usize,
     /// 上次调用 [`Memo::take_touched`] 之后读取或写入的条目。
     touched: Vec<u64>,
     /// 当前排版中图片的逻辑边长上限。
@@ -39,6 +44,35 @@ pub struct Memo {
 }
 
 impl Memo {
+    fn reserve(&mut self, bytes: usize) -> bool {
+        if bytes > PIECE_LIMIT {
+            return false;
+        }
+        if self.bytes + self.measures.len() * MEASURE_BYTES + bytes > BUDGET {
+            self.flows.clear();
+            self.lines.clear();
+            self.measures.clear();
+            self.bytes = 0;
+        }
+        true
+    }
+
+    /// 缓存一个段落或代码行，超过单条上限时只用于本次排版。
+    pub(crate) fn remember(&mut self, key: u64, piece: &Arc<Piece>, line: bool) {
+        let bytes = piece.bytes();
+        if self.reserve(bytes) {
+            let map = if line {
+                &mut self.lines
+            } else {
+                &mut self.flows
+            };
+            if let Some(old) = map.insert(key, Arc::clone(piece)) {
+                self.bytes -= old.bytes();
+            }
+            self.bytes += bytes;
+        }
+    }
+
     /// 限制图片的逻辑边长，在准备本次排版之后设置。
     pub fn limit_image_edge(&mut self, edge: u16) {
         self.image_edge = Some(edge.max(1));
@@ -97,6 +131,12 @@ impl Memo {
         self.flows.retain(|k, _| live.contains(k));
         self.lines.retain(|k, _| live.contains(k));
         self.measures.retain(|k, _| live.contains(k));
+        self.bytes = self
+            .flows
+            .values()
+            .chain(self.lines.values())
+            .map(|p| p.bytes())
+            .sum();
         self.flows.shrink_to_fit();
         self.lines.shrink_to_fit();
         self.measures.shrink_to_fit();
@@ -114,6 +154,46 @@ pub struct Piece {
     pub(crate) first_baseline: Option<f32>,
     /// 排这段时它在原文中的位置（相对顶层块）；移动到其他位置时，文字的原文位置按差值平移。
     pub(crate) source: u32,
+}
+
+impl Piece {
+    /// 共享的段落文字与块文字分别计量，其他共享数据按每次引用计量。
+    fn bytes(&self) -> usize {
+        size_of::<Self>()
+            + 80
+            + 2 * self.text.capacity()
+            + self.items.capacity() * (size_of::<Item>() + 64)
+            + self
+                .items
+                .iter()
+                .map(|item| match item {
+                    Item::Text { text, span, .. } => {
+                        text.len()
+                            + span.as_ref().map_or(0, |s| {
+                                size_of_val(s.advances.as_ref())
+                                    + s.jumps.as_deref().map_or(0, size_of_val)
+                            })
+                    }
+                    Item::Link {
+                        url, text, title, ..
+                    } => {
+                        url.len()
+                            + text.as_deref().map_or(0, str::len)
+                            + title.as_deref().map_or(0, str::len)
+                    }
+                    Item::Image { path, title, .. } => {
+                        path.capacity() + title.as_deref().map_or(0, str::len)
+                    }
+                    Item::Code { text, .. } => text.len(),
+                    Item::Table { cols, rows, .. } => {
+                        size_of_val(cols.as_ref()) + size_of_val(rows.as_ref())
+                    }
+                    Item::Path { strokes, .. } => size_of_val(strokes.as_ref()),
+                    Item::Polygon { points, .. } => size_of_val(points.as_ref()),
+                    _ => 0,
+                })
+                .sum::<usize>()
+    }
 }
 
 /// 用 `f` 写入的内容算出一个哈希值。
@@ -353,7 +433,7 @@ impl Cx<'_, '_> {
                     self.isolated(|cx, out| cx.flow_at(inline, 0.0, 0.0, width, para, out));
                 piece.source = source;
                 let piece = Arc::new(piece);
-                self.memo.flows.insert(key, Arc::clone(&piece));
+                self.memo.remember(key, &piece, false);
                 piece
             }
         };
@@ -378,6 +458,7 @@ impl Cx<'_, '_> {
             return hit;
         }
         let measured = self.measure_raw(inline, para);
+        self.memo.reserve(MEASURE_BYTES);
         self.memo.measures.insert(key, measured);
         measured
     }

@@ -236,6 +236,9 @@ impl App {
             return false;
         };
         let id = focus.strip_suffix(HIGH).unwrap_or(focus);
+        if page.action_of(focus) != Some(PageAction::Control) {
+            return false;
+        }
         let high = id != focus;
         let Some(mut widget) = page.widget(id).cloned() else {
             return false;

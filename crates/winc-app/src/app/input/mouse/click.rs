@@ -39,12 +39,7 @@ impl App {
             if self.page_press_immediate(index) {
                 return None;
             }
-            let (_, hit) = self.page_hit_at(index, at)?;
-            let revision = match &self.plugin_page(hit.doc)?.state {
-                crate::app::plugins::pages::PageState::Ready(tree) => Some(tree.revision),
-                _ => None,
-            };
-            Some((hit, revision))
+            Some(self.page_hit_at(index, at)?)
         } else if matches!(
             target,
             Target::NoticeButton(..)

@@ -8,7 +8,7 @@ fn column(id: Option<&str>, children: Vec<PageNode>) -> PageNode {
     let kind = NodeKind::Box {
         row: false,
         gap: None,
-        children,
+        children: children.into(),
     };
     PageNode::new(id.map(Arc::from), kind)
 }
