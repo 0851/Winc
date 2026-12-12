@@ -2,6 +2,28 @@
 
 use super::*;
 
+impl SourceMap {
+    /// 截取一段文字的对照，文字位置从零起算，原文位置仍相对原块。
+    pub fn section(&self, range: Range<usize>) -> Self {
+        let mut map = Self::default();
+        let start = self
+            .0
+            .partition_point(|a| (a.text as usize) <= range.start)
+            .saturating_sub(1);
+        for a in &self.0[start..] {
+            let at = a.text as usize;
+            if at > range.end {
+                break;
+            }
+            let left = at.max(range.start);
+            let end = (at + a.len as usize).min(range.end);
+            let source = a.source as usize + (left - at).min(a.len as usize);
+            map.push(left - range.start, source, end.saturating_sub(left));
+        }
+        map
+    }
+}
+
 pub(super) fn build(text: &str, options: Options, limit: usize) -> Option<Builder<'_>> {
     let mut builder = Builder {
         source: text,

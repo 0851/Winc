@@ -9,6 +9,7 @@ use crate::app::plugins::pages::{MAX_NODES, PluginPage, PluginPages};
 pub(super) struct Work {
     /// 本轮结束时需要同步的标签。
     pub(super) changed: HashSet<DocumentId>,
+    pub(super) composing: bool,
     scanned: usize,
     delivered: usize,
     validated: usize,
@@ -35,7 +36,7 @@ impl Work {
 /// 需要按标签顺序分批处理的页面操作。
 pub(super) enum Operation {
     Render(Arc<PageTree>),
-    Update(String, Option<Box<PageNode>>, bool),
+    Update(String, Option<Arc<PageNode>>, bool),
     Title(String),
     Input {
         id: String,
@@ -185,10 +186,12 @@ impl Broadcast {
             .as_deref()
             .map_or(MAX_NODES, PageNode::nodes)
             .max(tree.find(id).map_or(1, PageNode::nodes));
-        if work.replaced + cost > MAX_NODES {
+        let bytes = tree.copy_budget(id, node.as_deref());
+        if work.replaced + cost > MAX_NODES || work.bytes != 0 && work.bytes + bytes > 256 * 1024 {
             return;
         }
         work.replaced += cost;
+        work.bytes += bytes;
         let Some((mut tree, docs)) = self.groups.pop() else {
             return;
         };
@@ -203,12 +206,7 @@ impl Broadcast {
             .and_then(|n| n.id.clone())
             .filter(|own| !tree.contains(own) || tree.under(id, own))
             .unwrap_or_else(|| Arc::from(id));
-        let replacement = if self.groups.is_empty() {
-            node.take()
-        } else {
-            node.clone()
-        };
-        let result = Arc::make_mut(&mut tree).update(id, replacement.map(|n| *n));
+        let result = Arc::make_mut(&mut tree).publish(id, node.clone());
         debug_assert!(result.is_ok());
         Arc::make_mut(&mut tree).wide |= *wide;
         self.ready = Some(Delivery {
@@ -262,6 +260,27 @@ impl App {
         work: &mut Work,
     ) {
         let composing = self.composing_page();
+        // 每轮开始时先核对组字位置，尚未交付的页面仍占用原有图片。
+        if let Some(doc) = composing
+            && doc.0 <= broadcast.end
+            && broadcast.tab.is_none_or(|tab| doc.0 == tab)
+            && let Some(plugins) = &mut self.plugins
+            && let Some(open) = plugins.pages.get(doc)
+            && open.plugin == plugin
+            && open.page == broadcast.page
+            && !open.detached()
+            && match &broadcast.operation {
+                Operation::Render(tree) => !open.keeps_input(tree),
+                Operation::Update(id, _, _) => matches!(&open.state,PageState::Ready(old)
+                    if open.focus.as_deref().is_some_and(|focus|old.under(id,focus))),
+                _ => false,
+            }
+            && let Some(process) = plugins.code.running.get_mut(plugin)
+        {
+            work.composing = true;
+            process.broadcast = Some(Box::new(broadcast));
+            return;
+        }
         let mut redraw = false;
         while !broadcast.checked {
             let Some(plugins) = &mut self.plugins else {
@@ -390,16 +409,29 @@ impl App {
                     PageState::Ready(old) => Some(old.nodes()),
                     _ => None,
                 });
-                if !work.deliver(tree.input_bytes(), tree.nodes().max(previous.unwrap_or(0))) {
+                if !work.deliver(
+                    if delivery.fields {
+                        tree.input_bytes()
+                    } else {
+                        0
+                    },
+                    tree.nodes().max(previous.unwrap_or(0)),
+                ) {
+                    break 'publish;
+                }
+                // 校验与投递之间也可能开始组字，保留当前收件位置。
+                if composing == Some(doc)
+                    && pages
+                        .get(doc)
+                        .is_some_and(|p| !p.detached() && !p.keeps_input(tree))
+                {
+                    work.composing = true;
                     break 'publish;
                 }
                 delivery.docs.pop();
                 let Some(open) = pages.get_mut(doc).filter(|p| !p.detached()) else {
                     continue;
                 };
-                if composing == Some(doc) && !open.keeps_input(tree) {
-                    continue;
-                }
                 if let Some(previous) = delivery.previous {
                     if matches!(&open.state, PageState::Ready(old) if old.revision != previous) {
                         continue;
@@ -420,7 +452,13 @@ impl App {
                     }
                     self.preview.pages.forget(doc);
                 }
-                let Some(open) = pages.install(doc, PageState::Ready(tree.clone())) else {
+                let change = match &broadcast.operation {
+                    Operation::Update(id, node, _) => {
+                        Some((id.as_str(), node.as_ref().and(delivery.root.as_deref())))
+                    }
+                    _ => None,
+                };
+                let Some(open) = pages.install(doc, PageState::Ready(tree.clone()), change) else {
                     continue;
                 };
                 if let Some(removal) = &delivery.removal {

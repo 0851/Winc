@@ -174,6 +174,7 @@ pub(super) struct Flow<'a> {
     pub(super) route: [u16; MAX_DEPTH],
     pub(super) sections: HashMap<u64, typeset::Section>,
     pub(super) used: Vec<u64>,
+    pub(super) progress: Progress,
     pub(super) remaining: usize,
     pub(super) pending: bool,
 }
@@ -238,6 +239,9 @@ impl Flow<'_> {
         // 上一个节点是按钮时它的右边和上沿，下一个按钮放得下时接在它右边。
         let mut line: Option<(f32, f32)> = None;
         for at in range {
+            if self.pending {
+                break;
+            }
             let node = &nodes[at];
             path.push(at as u16);
             if let (NodeKind::Button { .. }, Some((right, top))) = (&node.kind, line) {
@@ -317,6 +321,9 @@ impl Flow<'_> {
         }
         let mut top = y;
         for (n, line) in lines.into_iter().enumerate() {
+            if self.pending {
+                break;
+            }
             if n > 0 {
                 top += gap;
             }
@@ -330,6 +337,9 @@ impl Flow<'_> {
             };
             let (mut left, mut tallest) = (x, 0.0f32);
             for at in line {
+                if self.pending {
+                    break;
+                }
                 let w = fixed[at].unwrap_or(fill).min(x + width - left).max(1.0);
                 path.push(at as u16);
                 let h = self.node(&nodes[at], path, (left, top, w), rows);
@@ -350,6 +360,9 @@ impl Flow<'_> {
         pos: (f32, f32, f32),
         rows: &mut Vec<PageRow>,
     ) -> f32 {
+        if self.pending {
+            return 0.0;
+        }
         let start = rows.len();
         let parent = self.anchor;
         if let Some(id) = &node.id {
@@ -367,7 +380,9 @@ impl Flow<'_> {
             self.anchors[usize::from(index)].h = h;
         }
         self.anchor = parent;
-        if let Some(target) = TextTarget::new(node, path) {
+        if rows.get(start).is_some_and(|r| r.target.is_none())
+            && let Some(target) = TextTarget::new(node, path)
+        {
             for row in &mut rows[start..] {
                 row.target = Some(target.clone());
             }
@@ -385,29 +400,69 @@ impl Flow<'_> {
         if self.pending {
             return 0.0;
         }
+        if !node.kind.is_container() && !matches!(node.kind, NodeKind::Typeset(_)) {
+            if let Some(mut row) = self.progress.next() {
+                if let RowKind::Input { id, label, .. } = &row.kind
+                    && matches!(
+                        node.kind,
+                        NodeKind::Input {
+                            multiline: true,
+                            ..
+                        }
+                    )
+                {
+                    let width = (width - *label).max(1.0);
+                    row.h = self.m.field(id, width);
+                    self.fields.push(FieldSlot {
+                        id: id.clone(),
+                        width,
+                        h: row.h,
+                    });
+                }
+                row.x = x;
+                row.y = y;
+                row.anchor = self.anchor;
+                let h = row.h;
+                rows.push(row);
+                return h;
+            }
+            if self.remaining == 0 {
+                self.pending = true;
+                return 0.0;
+            }
+            let cost = match &node.kind {
+                NodeKind::Text(_)
+                | NodeKind::Heading(_)
+                | NodeKind::Muted(_)
+                | NodeKind::Link { .. }
+                | NodeKind::List { .. }
+                | NodeKind::Progress { .. } => 0,
+                NodeKind::Rich(rich) => rich.text.len().div_ceil(1024).clamp(1, 128),
+                NodeKind::Code { text, .. } => text.len().div_ceil(256).max(1),
+                _ => 1,
+            };
+            if cost > self.remaining {
+                self.pending = true;
+                return 0.0;
+            }
+            self.remaining -= cost;
+        }
         let size = self.size;
         let body = Font::ui(size);
         let heading = Font::ui(heading_size(size)).bold();
         let text_h = text_line(size);
         let (kind, h, w) = match &node.kind {
             NodeKind::Heading(text) => {
-                let lines = wrap_lines(text, width, heading, self.m);
+                let Some(lines) = self.lines(node, text, width, heading) else {
+                    return 0.0;
+                };
                 let h = lines.len() as f32 * heading_line(size);
                 (RowKind::Heading(lines), h, width)
             }
             NodeKind::Text(text) | NodeKind::Muted(text) => {
-                let mut lines = Vec::new();
-                let mut base = 0;
-                for part in text.split('\n') {
-                    let paragraph = part.trim_end_matches('\r');
-                    lines.extend(crate::layout::wrap::wrap_ranges(
-                        paragraph,
-                        width,
-                        |r| self.m.text(body, &paragraph[r]),
-                        |r| (base + r.start, paragraph[r].to_owned()),
-                    ));
-                    base += part.len() + 1;
-                }
+                let Some(lines) = self.lines(node, text, width, body) else {
+                    return 0.0;
+                };
                 let h = lines.len() as f32 * text_h;
                 let kind = if matches!(node.kind, NodeKind::Muted(_)) {
                     RowKind::Muted(lines)
@@ -438,13 +493,13 @@ impl Flow<'_> {
                     (_, Some(id)) => LinkTarget::Click(id.clone()),
                     _ => return 0.0,
                 };
-                let mut lines = wrap_lines(text, width, body, self.m);
-                if lines.is_empty() {
-                    lines.push(String::new());
-                }
+                let Some(lines) = self.lines(node, text, width, body) else {
+                    return 0.0;
+                };
                 let h = lines.len() as f32 * text_h;
-                let widest =
-                    (lines.iter()).fold(0.0f32, |most, line| most.max(self.m.text(body, line)));
+                let widest = lines
+                    .iter()
+                    .fold(0.0f32, |most, (_, line)| most.max(self.m.text(body, line)));
                 let key: Arc<str> = match &target {
                     LinkTarget::Url(_) => Arc::from(link_key(node.scope(path), 0)),
                     LinkTarget::Click(id) => id.clone(),
@@ -452,15 +507,19 @@ impl Flow<'_> {
                 let kind = RowKind::Link { lines, key, target };
                 (kind, h, widest.ceil().min(width))
             }
-            NodeKind::List { items, ordered } => self.list(items, *ordered, width),
+            NodeKind::List { items, ordered } => {
+                let Some(row) = self.list(node, items, *ordered, width) else {
+                    return 0.0;
+                };
+                row
+            }
             NodeKind::Progress {
                 permille,
                 text,
                 tone,
             } => {
-                let caption = match text.is_empty() {
-                    true => Vec::new(),
-                    false => wrap_lines(text, width, body, self.m),
+                let Some(caption) = self.lines(node, text, width, body) else {
+                    return 0.0;
                 };
                 let above = match caption.is_empty() {
                     true => 0.0,
@@ -625,33 +684,6 @@ impl Flow<'_> {
             target: None,
         });
         h
-    }
-
-    /// 排出列表，返回行的内容、高度和宽度。
-    fn list(&mut self, items: &[String], ordered: bool, width: f32) -> (RowKind, f32, f32) {
-        let body = Font::ui(self.size);
-        let markers: Vec<String> = (0..items.len())
-            .map(|i| match ordered {
-                true => format!("{}.", i + 1),
-                false => "•".to_owned(),
-            })
-            .collect();
-        let widest =
-            (markers.iter()).fold(0.0f32, |most, marker| most.max(self.m.text(body, marker)));
-        let indent = (widest + LIST_MARKER_GAP).ceil().min(width / 2.0);
-        let items: Vec<ListItem> = (items.iter().zip(markers))
-            .map(|(item, marker)| {
-                let mut lines = wrap_lines(item, width - indent, body, self.m);
-                if lines.is_empty() {
-                    lines.push(String::new());
-                }
-                ListItem { marker, lines }
-            })
-            .collect();
-        let lines: usize = items.iter().map(|item| item.lines.len()).sum();
-        let gaps = items.len().saturating_sub(1) as f32 * LIST_GAP;
-        let h = lines as f32 * text_line(self.size) + gaps;
-        (RowKind::List { items, indent }, h, width)
     }
 
     /// 排出位置 `path` 上的标签组 `node`：标签条或折叠面板的各标题，以及打开的子节点。

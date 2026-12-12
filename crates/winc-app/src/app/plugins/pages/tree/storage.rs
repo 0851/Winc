@@ -48,6 +48,7 @@ impl Nodes {
             nodes: 0,
             controls: 0,
             inputs: 0,
+            code_inputs: 0,
             text: 0,
             keyed: 0,
             input_bytes: 0,
@@ -69,6 +70,10 @@ impl Nodes {
         self.chunks
             .iter()
             .flat_map(|chunk| chunk.iter().map(AsRef::as_ref))
+    }
+
+    pub(super) fn shared(&self, at: usize) -> Arc<PageNode> {
+        self.chunks[at / WIDTH][at % WIDTH].clone()
     }
 
     pub(super) fn get(&self, at: usize) -> Option<&PageNode> {

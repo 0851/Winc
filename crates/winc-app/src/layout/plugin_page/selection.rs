@@ -31,7 +31,7 @@ impl PageRow {
         match &self.kind {
             RowKind::Text(lines) | RowKind::Muted(lines) => {
                 let i = index(0.0, text_line(size), lines.len())?;
-                let (start, text) = &lines[i];
+                let (start, text) = lines.iter().nth(i)?;
                 Some(start + caret(Font::ui(size), text, 0.0)?)
             }
             RowKind::Rich(lines) => {

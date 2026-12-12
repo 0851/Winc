@@ -32,6 +32,8 @@ pub(crate) const MAX_CELL_TEXT: usize = 2000;
 pub(crate) struct Typeset {
     /// 顶层的块，依次排列。
     pub blocks: Arc<[Block]>,
+    /// 各顶层块排版所需的配额，含内部列表和代码行。
+    pub costs: Arc<[usize]>,
     /// 块中是否有开合状态（`<details>`、Mermaid 图），有时排版结果还取决于页面中的开合记录。
     pub toggles: bool,
     /// 同内容折叠块的出现次序，分批排版时保持不变。
@@ -128,6 +130,58 @@ fn table_cells(blocks: &[Block]) -> Option<usize> {
     Some(total)
 }
 
+/// 嵌套结构由排版引擎整块处理，合并计量其中的代码行。
+fn code_lines(block: &Block) -> usize {
+    match block {
+        Block::Code { text, .. } => text.split('\n').count(),
+        Block::Details { blocks, .. } | Block::Quote(_, blocks) | Block::Footnote(_, blocks) => {
+            blocks.iter().map(code_lines).sum()
+        }
+        Block::List(_, items) => items.iter().flat_map(|i| &i.blocks).map(code_lines).sum(),
+        _ => 0,
+    }
+}
+
+/// 在读取线程按整行拆分长代码块，各段沿用原块起点和原文对照。
+fn sections(blocks: Vec<Block>, starts: &mut Vec<usize>, limit: usize) -> Option<Vec<Block>> {
+    let mut result = Vec::with_capacity(blocks.len());
+    let old = std::mem::take(starts);
+    for (i, block) in blocks.into_iter().enumerate() {
+        let base = old.get(i).copied().unwrap_or_default();
+        if let Block::Code { lang, text, map } = &block
+            && text.split('\n').nth(512).is_some()
+        {
+            let mut start = 0;
+            loop {
+                let end = text[start..]
+                    .match_indices('\n')
+                    .nth(511)
+                    .map_or(text.len(), |(at, _)| start + at);
+                if result.len() >= limit || lang.len() > 1024 {
+                    return None;
+                }
+                result.push(Block::Code {
+                    lang: lang.clone(),
+                    text: text[start..end].to_owned(),
+                    map: map.section(start..end),
+                });
+                starts.push(base);
+                if end == text.len() {
+                    break;
+                }
+                start = end + 1;
+            }
+        } else {
+            if code_lines(&block) > 4096 {
+                return None;
+            }
+            starts.push(base);
+            result.push(block);
+        }
+    }
+    Some(result)
+}
+
 impl Typeset {
     /// 由块 `blocks` 创建内容，`chars` 是文字的字符数，`cells` 是表格的单元格数。
     fn new(blocks: Vec<Block>, chars: usize, cells: usize) -> Self {
@@ -150,9 +204,23 @@ impl Typeset {
             Arc::default()
         };
         let (count, bytes) = storage(&blocks);
+        let costs: Arc<[usize]> = blocks
+            .iter()
+            .map(|b| {
+                let (nested, bytes) = storage(std::slice::from_ref(b));
+                nested
+                    .max(bytes.div_ceil(4096))
+                    .max(code_lines(b).div_ceil(32))
+                    .min(128)
+            })
+            .collect();
         Self {
             toggles,
-            storage: (count, bytes + size_of_val(repeats.as_ref())),
+            storage: (
+                count,
+                bytes + size_of_val(repeats.as_ref()) + size_of_val(costs.as_ref()),
+            ),
+            costs,
             repeats,
             images: images::collect(&blocks).into(),
             blocks: blocks.into(),
@@ -197,6 +265,7 @@ impl Typeset {
     ) -> Option<Self> {
         let mut starts = Vec::new();
         let (blocks, chars) = parse_bounded_at(source, limit, bytes, chars, |at| starts.push(at))?;
+        let blocks = sections(blocks, &mut starts, limit)?;
         let cells = table_cells(&blocks)?;
         let result = Self::new(blocks, chars, cells).with_source(source, starts);
         (result.storage.1 <= bytes).then_some(result)

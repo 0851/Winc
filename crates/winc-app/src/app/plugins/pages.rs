@@ -23,8 +23,9 @@ pub(crate) use media::{
 };
 pub(crate) use shown::{AnimState, MAX_SPAN_LINKS, PageView, link_index, link_key};
 pub(crate) use tree::{
-    MAX_CONTROLS, MAX_DEPTH, MAX_INPUTS, MAX_METADATA, MAX_NODES, MAX_PAGE_TEXT, NodeKind, Nodes,
-    PageNode, PageTree, RichText, Span, SpanColor, SpanStyle, TextTarget, Tone, tabs_key,
+    MAX_CODE_INPUTS, MAX_CONTROLS, MAX_DEPTH, MAX_INPUTS, MAX_METADATA, MAX_NODES, MAX_PAGE_TEXT,
+    NodeKind, Nodes, PageNode, PageTree, RichText, Span, SpanColor, SpanStyle, TextTarget, Tone,
+    tabs_key,
 };
 pub(crate) use typeset::{
     Cell, ImageRef, MAX_BLOCKS, MAX_CELL_TEXT, MAX_MARKDOWN, MAX_MATH, MAX_PAGE_CELLS,
@@ -323,6 +324,12 @@ impl PluginPage {
             }
             keep
         });
+        let indices: HashMap<_, _> = self
+            .inputs
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.id.clone(), i))
+            .collect();
         for (id, node) in tree.inputs() {
             let NodeKind::Input {
                 value,
@@ -345,7 +352,7 @@ impl PluginPage {
                     language.as_ref(),
                 )
             };
-            let Some(input) = self.inputs.iter_mut().find(|input| input.id == id) else {
+            let Some(input) = indices.get(id).and_then(|&i| self.inputs.get_mut(i)) else {
                 self.inputs.push(create());
                 continue;
             };
@@ -380,6 +387,7 @@ impl PluginPage {
         };
         let text = if input.field.is_multiline() {
             self.view.geometry += 1;
+            self.view.revision += 1;
             value
         } else {
             single
@@ -780,12 +788,32 @@ impl PluginPages {
     }
 
     /// 切换页面内容时同步图片用量。
-    pub(super) fn install(&mut self, doc: DocumentId, state: PageState) -> Option<&mut PluginPage> {
+    pub(super) fn install(
+        &mut self,
+        doc: DocumentId,
+        state: PageState,
+        change: Option<(&str, Option<&str>)>,
+    ) -> Option<&mut PluginPage> {
         let at = self.index(doc)?;
         let page = &mut self.pages[at];
         let dir = self.directory.get_mut(&page.plugin)?;
-        dir.attach(&state, !page.detached());
-        dir.detach(&page.state, !page.detached());
+        let full = !page.detached() && change.is_none();
+        if let Some((removed, added)) = change
+            && !page.detached()
+        {
+            if let PageState::Ready(new) = &state
+                && let Some(node) = added.and_then(|id| new.find(id))
+            {
+                dir.usage.visit(node, true);
+            }
+            if let PageState::Ready(old) = &page.state
+                && let Some(node) = old.find(removed)
+            {
+                dir.usage.visit(node, false);
+            }
+        }
+        dir.attach(&state, full);
+        dir.detach(&page.state, full);
         if let Some(selection) = &mut page.view.selection {
             let keep = match (&page.state, &state) {
                 (PageState::Ready(old), PageState::Ready(new)) => {
@@ -813,22 +841,24 @@ impl PluginPages {
         page.frozen = Some(assets);
     }
 
-    /// 路径或标签次序发生变化时重建文件索引。
+    /// 同一进程的全部活动页面停止时一并释放名称索引，冻结页面只保留图片字节。
+    pub(super) fn release_states(&mut self, plugin: &str, states: Vec<PageState>) {
+        if states.is_empty() {
+            return;
+        }
+        if let Some(dir) = self.directory.get_mut(plugin) {
+            for old in &states {
+                dir.detach(old, false);
+            }
+            let usage = std::mem::take(&mut dir.usage);
+            winc_editor::background::spawn(move || drop((states, usage)));
+        }
+    }
+
+    /// 文件路径改变时只重建路径索引。
     pub(super) fn index_files(&mut self) {
         self.files.clear();
-        self.directory.clear();
-        self.positions.clear();
-        self.reindex(0);
         for page in &self.pages {
-            let dir = self.directory.entry(page.plugin.clone()).or_default();
-            dir.tabs
-                .entry(page.page.clone())
-                .or_default()
-                .insert(page.doc.0);
-            dir.attach(&page.state, !page.detached());
-            if let Some(assets) = &page.frozen {
-                dir.retain_assets(assets);
-            }
             if let Some(file) = &page.file {
                 self.files
                     .entry(page.plugin.clone())
@@ -865,6 +895,18 @@ impl PluginPages {
                 pages,
                 ..Self::default()
             };
+            kept.reindex(0);
+            for page in &kept.pages {
+                let dir = kept.directory.entry(page.plugin.clone()).or_default();
+                dir.tabs
+                    .entry(page.page.clone())
+                    .or_default()
+                    .insert(page.doc.0);
+                dir.attach(&page.state, false);
+                if let Some(assets) = &page.frozen {
+                    dir.retain_assets(assets);
+                }
+            }
             kept.index_files();
             kept
         })
@@ -1067,13 +1109,14 @@ impl App {
         title: &str,
     ) -> Option<(DocumentId, bool)> {
         let plugins = self.plugins.as_mut()?;
-        let before = plugins.pages.pages.len();
-        plugins
+        let stale: Vec<_> = plugins
             .pages
-            .pages
-            .retain(|open| open.sidebar || self.editor.page_index(open.doc).is_some());
-        if before != plugins.pages.pages.len() {
-            plugins.pages.index_files();
+            .iter()
+            .filter(|open| !open.sidebar && self.editor.page_index(open.doc).is_none())
+            .map(|open| open.doc)
+            .collect();
+        for doc in stale {
+            plugins.pages.remove(doc);
         }
         let existing = plugins.pages.find(plugin, page, file);
         self.close_settings();

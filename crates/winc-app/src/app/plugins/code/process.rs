@@ -257,7 +257,7 @@ impl App {
             }
             process.reopen.push_back(page.doc);
         }
-        plugins.pages.index_files();
+        plugins.pages.release_states(plugin, old);
         plugins.code.begin(self.editor.root(), plugin, process);
         let source = plugins.code.source.clone();
         let started = t!("plugin-log-code-started", command = command);
@@ -305,9 +305,7 @@ impl App {
             };
             let _ = proxy.send_event(UserEvent::CodePluginStarted(Box::new(started)));
         });
-        if !old.is_empty() {
-            winc_editor::background::spawn(move || drop(old));
-        }
+
         self.request_redraw();
         Ok(true)
     }
@@ -337,8 +335,7 @@ impl App {
             ));
         }
         if !old.is_empty() {
-            winc_editor::background::spawn(move || drop(old));
-            plugins.pages.index_files();
+            plugins.pages.release_states(plugin, old);
             self.request_redraw();
         }
     }
@@ -736,7 +733,13 @@ impl App {
                 node,
                 wide,
             } => {
-                self.broadcast(plugin, page, tab, Operation::Update(id, node, wide), work);
+                self.broadcast(
+                    plugin,
+                    page,
+                    tab,
+                    Operation::Update(id, node.map(Arc::from), wide),
+                    work,
+                );
             }
             Inbound::PutImage { key, blob } => self.code_put_image(plugin, &key, blob),
             Inbound::Notify { message, error } => self.code_notify(plugin, &message, error),
@@ -1265,7 +1268,14 @@ impl App {
             }
             let process = self.plugins.as_mut()?.code.running.get_mut(plugin)?;
             if process.broadcast.is_some() {
-                return Some(Instant::now());
+                return Some(
+                    Instant::now()
+                        + if work.composing {
+                            documents::RETRY
+                        } else {
+                            Duration::ZERO
+                        },
+                );
             }
         }
         let process = self.plugins.as_mut()?.code.running.get_mut(plugin)?;

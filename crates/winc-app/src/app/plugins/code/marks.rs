@@ -313,6 +313,27 @@ pub(super) struct LineMarks {
     visible: RefCell<Visible>,
 }
 
+impl LineMarks {
+    pub(super) fn contains(&self, name: &str) -> bool {
+        self.providers
+            .get(name)
+            .is_some_and(|p| p.owner.strong_count() != 0)
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        // 为视口两端的截断、端点排序和合并结果预留空间。
+        self.providers
+            .iter()
+            .map(|(name, p)| {
+                name.capacity()
+                    + 256
+                    + p.hunks.capacity() * size_of::<LineHunk>()
+                    + p.hunks.len() * 8 * (size_of::<Point>() + size_of::<LineHunk>())
+            })
+            .sum()
+    }
+}
+
 #[derive(Debug)]
 struct Provider {
     owner: std::sync::Weak<()>,
@@ -332,7 +353,7 @@ pub(super) fn forget_line_marks(
 ) {
     if let Some(entry) = marks.get_mut(&id) {
         entry.providers.remove(plugin);
-        entry.visible.get_mut().stamp = None;
+        *entry.visible.get_mut() = Visible::default();
         if entry.providers.is_empty() {
             marks.remove(&id);
         }
@@ -608,6 +629,9 @@ impl App {
             );
             return self.code_log(plugin, &text);
         };
+        if followed.refresh != decorations::Refresh::Current {
+            return;
+        }
         let sent = followed.sent.iter().find(|&&(at, _)| at == update.revision);
         let Some(&(_, count)) = sent else {
             return;
@@ -636,8 +660,9 @@ impl App {
                     hunks,
                 },
             );
-            marks.visible.get_mut().stamp = None;
+            *marks.visible.get_mut() = Visible::default();
         }
+        plugins.code.trim(id, &self.editor);
         self.request_redraw();
     }
 

@@ -233,6 +233,8 @@ impl AreaWrap {
 /// 绘制时记录的几何，供鼠标点击和拖选使用。
 #[derive(Debug, Clone, Default)]
 pub struct FieldView {
+    /// 页面输入框的详细坐标由布局持有，布局回收后自动失效。
+    pub(crate) cached: std::sync::Weak<FieldView>,
     /// 输入框的绘制区域。
     pub area: Rect,
     /// 文字起点的 x 坐标（逻辑像素），已减去横向滚动量。
@@ -269,8 +271,37 @@ pub struct FieldView {
 }
 
 impl FieldView {
+    /// 最后一行的序号，未排版时为零。
+    pub(crate) fn last_row(&self) -> u32 {
+        self.cached
+            .upgrade()
+            .as_deref()
+            .unwrap_or(self)
+            .rows
+            .last()
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn in_row(&self, row: u32) -> &[(usize, f32)] {
+        let start = self.rows.partition_point(|&r| r < row);
+        let end = start + self.rows[start..].partition_point(|&r| r == row);
+        &self.stops[start..end]
+    }
+
+    fn end(&self, row: u32) -> Option<(usize, f32)> {
+        let i = self.ends.partition_point(|&(r, ..)| r < row);
+        self.ends
+            .get(i)
+            .filter(|(r, ..)| *r == row)
+            .map(|&(_, pos, x)| (pos, x))
+    }
+
     /// 返回输入框内横坐标 `x`（逻辑像素）处最近的字素边界的字节偏移。
     pub fn position_at(&self, x: f32) -> usize {
+        if let Some(view) = self.cached.upgrade() {
+            return view.position_at(x);
+        }
         let x = x - self.origin;
         self.stops
             .iter()
@@ -282,6 +313,9 @@ impl FieldView {
     ///
     /// 多行输入框先按 `y` 确定显示行，再在该行内按 `x` 查找；单行输入框只按 `x` 查找。
     pub fn position_at_point(&self, x: f32, y: f32) -> usize {
+        if let Some(view) = self.cached.upgrade() {
+            return view.position_at_point(x, y);
+        }
         if self.rows.is_empty() || self.line_height <= 0.0 {
             return self.position_at(x);
         }
@@ -292,24 +326,21 @@ impl FieldView {
 
     /// 返回多行输入框中第 `row` 个显示行内距 `x`（相对文字起点，逻辑像素）最近的边界。
     fn nearest_in_row(&self, row: u32, x: f32) -> Option<usize> {
-        self.stops
+        self.in_row(row)
             .iter()
-            .zip(&self.rows)
-            .filter(|(_, r)| **r == row)
-            .min_by(|a, b| (a.0.1 - x).abs().total_cmp(&(b.0.1 - x).abs()))
-            .map(|(&(pos, _), _)| pos)
+            .min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs()))
+            .map(|&(pos, _)| pos)
     }
 
     /// 返回第 `row` 个显示行内距 `x` 最近的光标位置：（字节偏移，是否位于该行因折行而成的末尾）。
     ///
     /// 与 [`Self::nearest_in_row`] 相比多一个候选位置：该行因宽度不足而折行时的行尾。
     fn nearest_place(&self, row: u32, x: f32) -> Option<(usize, bool)> {
-        let inner = (self.stops.iter().zip(&self.rows))
-            .filter(|(_, r)| **r == row)
-            .map(|(&(pos, at), _)| (pos, at, false));
-        let end = (self.ends.iter())
-            .filter(|(r, ..)| *r == row)
-            .map(|&(_, pos, at)| (pos, at, true));
+        if let Some(view) = self.cached.upgrade() {
+            return view.nearest_place(row, x);
+        }
+        let inner = self.in_row(row).iter().map(|&(pos, at)| (pos, at, false));
+        let end = self.end(row).map(|(pos, at)| (pos, at, true));
         inner
             .chain(end)
             .min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs()))
@@ -320,22 +351,24 @@ impl FieldView {
     ///
     /// 返回（字节偏移，是否位于该行因折行而成的末尾）；`row` 不存在时返回 `None`。
     fn row_edge(&self, row: u32, forward: bool) -> Option<(usize, bool)> {
-        if forward && let Some(&(_, pos, _)) = self.ends.iter().find(|(r, ..)| *r == row) {
+        if let Some(view) = self.cached.upgrade() {
+            return view.row_edge(row, forward);
+        }
+        if forward && let Some((pos, _)) = self.end(row) {
             return Some((pos, true));
         }
-        let mut inner = (self.stops.iter().zip(&self.rows)).filter(|(_, r)| **r == row);
-        let stop = if forward {
-            inner.next_back()
-        } else {
-            inner.next()
-        };
-        stop.map(|(&(pos, _), _)| (pos, false))
+        let inner = self.in_row(row);
+        let stop = if forward { inner.last() } else { inner.first() };
+        stop.map(|&(pos, _)| (pos, false))
     }
 
     /// 返回多行输入框中 `pos` 所在的显示行号和该处的 x 坐标（逻辑像素，相对文字起点）。
     ///
     /// `pos` 不在字素边界上时取其后第一个边界。
     pub fn row_and_x(&self, pos: usize) -> Option<(u32, f32)> {
+        if let Some(view) = self.cached.upgrade() {
+            return view.row_and_x(pos);
+        }
         let i = self.stops.partition_point(|&(p, _)| p < pos);
         Some((*self.rows.get(i)?, self.stops.get(i)?.1))
     }
@@ -344,6 +377,9 @@ impl FieldView {
     ///
     /// `pos` 没有恰好对应的字素边界时取其后第一个边界。
     pub fn x_of(&self, pos: usize) -> f32 {
+        if let Some(view) = self.cached.upgrade() {
+            return view.x_of(pos);
+        }
         let i = self.stops.partition_point(|&(p, _)| p < pos);
         self.stops.get(i).or(self.stops.last()).map_or(0.0, |s| s.1)
     }
@@ -428,7 +464,8 @@ impl TextField {
     /// 或不是多行输入框时返回 `None`。
     pub fn caret_place(&self) -> Option<(u32, f32)> {
         if self.caret_upstream() {
-            let ends = &self.view.ends;
+            let cache = self.view.cached.upgrade();
+            let ends = &cache.as_deref().unwrap_or(&self.view).ends;
             let i = ends.partition_point(|&(_, pos, _)| pos < self.caret);
             if let Some(&(row, pos, x)) = ends.get(i)
                 && pos == self.caret
@@ -471,7 +508,7 @@ impl TextField {
         };
         let before = (self.caret, self.upstream);
         let x = self.goal_x.unwrap_or(x);
-        let last = self.view.rows.last().copied().unwrap_or(0);
+        let last = self.view.last_row();
         let target = i64::from(row) + delta;
         if target < 0 {
             self.set_caret(0, extend);
@@ -518,6 +555,7 @@ impl TextField {
     }
 
     fn invalidate_geometry(&mut self) {
+        self.view.cached = Default::default();
         self.view.rows.clear();
         self.view.ends.clear();
         self.view.stops.clear();

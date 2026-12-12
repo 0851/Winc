@@ -159,6 +159,17 @@ pub(super) struct Colors {
 }
 
 impl Colors {
+    pub(super) fn belongs(&self, name: &str) -> bool {
+        self.plugin == name && self.owner.strong_count() != 0
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        self.plugin.capacity()
+            + self.tokens.count * size_of::<LineToken>()
+            + self.tokens.blocks.capacity() * (size_of::<Chunk>() + 32)
+            + self.accepted.capacity() * size_of::<(Range<usize>, u64)>()
+    }
+
     fn row(&self, doc: &Document, line: usize) -> &[LineToken] {
         if self.revision == doc.revision {
             return self.tokens.row(line);
@@ -274,6 +285,7 @@ impl App {
         let sent = process
             .followed
             .get(&id)
+            .filter(|f| f.refresh == decorations::Refresh::Current)
             .and_then(|followed| followed.sent.iter().find(|&&(at, _)| at == revision));
         let (Some(rope), Some(&(_, count))) = (doc.text().rope(), sent) else {
             return;
@@ -296,14 +308,13 @@ impl App {
             accepted: Vec::new(),
             shift: Default::default(),
         };
-        let list = plugins.code.colors.entry(id).or_default();
-        let previous = list
-            .iter()
-            .position(|c| c.plugin == plugin && c.owner.strong_count() != 0);
         let range = lines.clone().unwrap_or(0..count);
         let Some(current) = given.forward_lines(doc, range.clone()) else {
             return;
         };
+        let list = plugins.code.colors.entry(id).or_default();
+        list.retain(|c| c.owner.strong_count() != 0);
+        let previous = list.iter().position(|c| c.plugin == plugin);
         if let Some(index) = previous {
             let old = &list[index];
             for (area, at) in &old.accepted {
@@ -366,6 +377,7 @@ impl App {
             given.accepted.push((0..given.lines, newest));
         }
         list.push(given);
+        plugins.code.trim(id, &self.editor);
         self.request_redraw();
     }
 

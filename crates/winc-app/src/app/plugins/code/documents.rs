@@ -5,6 +5,7 @@ use winc_editor::{Document, DocumentId};
 use winc_lsp::{Change, DocumentChanges};
 
 use super::colors::forget_colors;
+use super::decorations::Refresh;
 use super::editor::{describe, text_document};
 use super::marks::forget_line_marks;
 use super::*;
@@ -234,6 +235,7 @@ impl App {
             {
                 forget_colors(&mut code.colors, id, plugin);
                 forget_line_marks(&mut code.line_marks, id, plugin);
+                code.charge(id);
             }
         }
         let mut due = (!code.documents.retired.is_empty()).then_some(now);
@@ -248,9 +250,51 @@ impl App {
         due
     }
 
+    /// 只在窗格切入被回收的文档时排队，沿用订阅的权限检查和写入配额。
+    fn refresh_decorations(&mut self) {
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        let code = &mut plugins.code;
+        if code.running.is_empty() {
+            return;
+        }
+        let visible = self
+            .editor
+            .active()
+            .map(|d| d.id)
+            .into_iter()
+            .chain(self.editor.panes.others.iter().filter_map(|p| p.active));
+        let previous = &mut code.decorations.visible;
+        if previous.iter().copied().eq(visible.clone()) {
+            return;
+        }
+        for id in visible.clone().filter(|id| !previous.contains(id)) {
+            let Some(index) = self.editor.plugin_document_index(id) else {
+                continue;
+            };
+            for (plugin, process) in &mut code.running {
+                if let Some(f) = process.followed.get_mut(&id)
+                    && f.refresh == Refresh::Evicted
+                {
+                    f.refresh = Refresh::Queued;
+                    if process.deliveries.is_empty() {
+                        code.documents
+                            .ready
+                            .push_back((Arc::from(plugin.as_str()), process.generation));
+                    }
+                    process.deliveries.changed(id, Some(index), false, true);
+                }
+            }
+        }
+        previous.clear();
+        previous.extend(visible);
+    }
+
     /// 每轮为新事件保留至少一半的检查次数，阻塞的进程每轮至多重试一次。
     pub(super) fn code_documents_tick(&mut self, now: Instant) -> Option<Instant> {
         let mut due = self.clean_subscriptions(now);
+        self.refresh_decorations();
         let mut bytes = BYTES;
         let retries = self.plugins.as_ref()?.code.documents.ready.len();
         let attempts = retries.min(CHECKS / 2);
@@ -494,6 +538,15 @@ impl App {
                 .sync_document(plugin, doc, item, (wanted, folder), budget, now)
         };
         if let Delivery::Accepted(_) = result
+            && !plugins
+                .code
+                .running
+                .get(plugin)
+                .is_some_and(|p| p.followed.contains_key(&item.id))
+        {
+            plugins.code.charge(item.id);
+        }
+        if let Delivery::Accepted(_) = result
             && let Some(body) = &item.saved
             && let Some(process) = plugins.code.running.get_mut(plugin)
         {
@@ -587,6 +640,7 @@ impl CodeProcesses {
                     source: work.check.as_deref().and_then(scope::Check::identity),
                     sent: VecDeque::from([sent]),
                     marked: None,
+                    refresh: Refresh::Current,
                 },
             );
             return Delivery::Accepted(bytes);
@@ -598,7 +652,13 @@ impl CodeProcesses {
             followed.stamp = doc.disk_stamp();
             followed.source = work.check.as_deref().and_then(scope::Check::identity);
         }
-        let changes = if let Some(changes) = doc.plugin_changes(link) {
+        let refresh = process
+            .followed
+            .get(&id)
+            .is_some_and(|f| f.refresh == Refresh::Queued);
+        let changes = if refresh {
+            DocumentChanges::Full(text.clone())
+        } else if let Some(changes) = doc.plugin_changes(link) {
             changes
         } else if base != revision {
             DocumentChanges::Full(text.clone())
@@ -624,6 +684,10 @@ impl CodeProcesses {
             return Delivery::Full;
         }
         doc.drain_plugin_changes(link);
+        if refresh && let Some(f) = process.followed.get_mut(&id) {
+            f.refresh = Refresh::Current;
+            f.sent.clear();
+        }
         record(process.followed.get_mut(&id), sent);
         Delivery::Accepted(bytes)
     }

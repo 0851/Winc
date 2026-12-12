@@ -156,6 +156,8 @@ pub(crate) struct PageView {
     pub revision: u64,
     /// 输入框高度或表格滚动位置变化后使上次绘制的命中范围失效。
     pub geometry: u64,
+    /// 最近一次本地多行编辑的序号和目标。
+    pub edit: (u64, Option<Arc<str>>),
     /// 点过、和原文开合相反的折叠块，见 `winc_typeset::Cx::toggled`。
     pub toggled: HashMap<u64, HashSet<u64>>,
     /// 只登记实际排出的链接，折行的同一链接只有一个焦点。

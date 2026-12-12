@@ -256,11 +256,12 @@ impl App {
         for id in removed {
             self.code_remove(&id, false);
             if loading && let Some(plugins) = self.plugins.as_mut() {
+                let mut old = Vec::new();
                 for page in plugins.pages.of_plugin_mut(&id) {
                     self.preview.pages.forget(page.doc);
-                    page.state = PageState::Starting;
+                    old.push(std::mem::replace(&mut page.state, PageState::Starting));
                 }
-                plugins.pages.index_files();
+                plugins.pages.release_states(&id, old);
             }
         }
         self.code_subscriptions();

@@ -7,6 +7,7 @@ mod asks;
 pub(super) mod assets;
 mod base64;
 mod colors;
+mod decorations;
 mod diffs;
 mod documents;
 mod editor;
@@ -97,6 +98,8 @@ struct Followed {
     sent: VecDeque<(u64, usize)>,
     /// 清空行标记后仍保留已接收的版本。
     marked: Option<u64>,
+    /// 缓存被回收后，在文档再次显示时发送完整快照。
+    refresh: decorations::Refresh,
 }
 
 type LaunchResult = std::sync::OnceLock<Result<Peer<messages::Parsed>, String>>;
@@ -429,6 +432,7 @@ pub(crate) struct CodeProcesses {
     line_marks: HashMap<DocumentId, marks::LineMarks>,
     /// 进程退出后使已合并的行标记失效。
     mark_epoch: u64,
+    decorations: decorations::Budget,
     /// 最近一次检查时各进程的文件标记总数，变化时重绘。
     marks_count: usize,
     /// 最近告知进程的工作区目录。

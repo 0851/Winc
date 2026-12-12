@@ -71,6 +71,8 @@ fn limits() -> Json {
         ("pageTableCells", number(MAX_PAGE_CELLS)),
         ("cellText", number(MAX_CELL_TEXT)),
         ("inputs", number(pages::MAX_INPUTS)),
+        ("codeInputs", number(pages::MAX_CODE_INPUTS)),
+        ("decorationBytes", number(code::decorations::LIMIT)),
         ("controls", number(pages::MAX_CONTROLS)),
         ("pageText", number(pages::MAX_PAGE_TEXT)),
         ("fieldText", number(MAX_FIELD_TEXT)),
@@ -169,7 +171,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(9.0)),
+        ("revision", Json::Number(10.0)),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
         ("limits", limits()),

@@ -391,7 +391,7 @@ pub(super) fn decode_with_icons(
         check: None,
         received,
         receipt,
-        bytes: body.len() + extra,
+        bytes: size_of::<Parsed>() + body.len() + extra,
         inbound,
     }
 }

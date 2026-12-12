@@ -9,9 +9,7 @@ use winc_config::Json;
 use super::messages::{Inbound, Reason};
 use super::nodes::{decode, image_mime, valid_key};
 use super::*;
-use crate::app::plugins::pages::{
-    Blob, MAX_IMAGE, MAX_SVG, MediaSource, NodeKind, PageNode, PageTree,
-};
+use crate::app::plugins::pages::{Blob, MAX_IMAGE, MAX_SVG, PageNode, PageTree};
 
 /// 一个进程的图片字节数上限（64 MiB），超过时先清除没有页面引用的，仍放不下就拒绝。
 pub(super) const MAX_ASSETS: usize = 64 << 20;
@@ -234,7 +232,7 @@ pub(in crate::app::plugins) struct Usage {
     stamps: HashMap<Arc<str>, (u64, usize)>,
     unused: usize,
     order: BTreeMap<u64, Arc<str>>,
-    trees: HashMap<u64, usize>,
+    groups: HashMap<usize, usize>,
     revision: u64,
 }
 
@@ -268,37 +266,44 @@ impl Usage {
         }
     }
 
-    /// 同一棵树只在首次引用和最后释放时遍历。
+    /// 整页切换时只访问含图片名称的分支。
     pub(in crate::app::plugins) fn change(&mut self, tree: &PageTree, add: bool) {
-        if !tree.has_keys() {
+        if tree.has_keys() {
+            for node in tree.roots.iter() {
+                self.visit(node, add);
+            }
+        }
+    }
+
+    /// 同一组名称只在首次引用和最后释放时更新计数。
+    pub(in crate::app::plugins) fn visit(&mut self, node: &PageNode, add: bool) {
+        if !node.named_images() {
             return;
         }
+        for child in node.children().iter() {
+            self.visit(child, add);
+        }
+        if node.names.is_empty() {
+            return;
+        }
+        let group = node.names.as_ptr() as usize;
         if add {
-            let n = self.trees.entry(tree.asset_revision).or_default();
+            let n = self.groups.entry(group).or_default();
             *n += 1;
             if *n != 1 {
                 return;
             }
         } else {
-            let Some(n) = self.trees.get_mut(&tree.asset_revision) else {
+            let Some(n) = self.groups.get_mut(&group) else {
                 return;
             };
             *n -= 1;
             if *n != 0 {
                 return;
             }
-            self.trees.remove(&tree.asset_revision);
+            self.groups.remove(&group);
         }
-        for node in tree.roots.iter() {
-            self.visit(node, add);
-        }
-    }
-
-    fn visit(&mut self, node: &PageNode, add: bool) {
-        let mut change = |source: &MediaSource| {
-            let MediaSource::Key(name, _) = source else {
-                return;
-            };
+        for name in node.names.iter() {
             if add {
                 let count = self.counts.entry(name.clone()).or_default();
                 *count += 1;
@@ -318,15 +323,6 @@ impl Usage {
                     }
                 }
             }
-        };
-        match &node.kind {
-            NodeKind::Media(m) => change(&m.source),
-            NodeKind::Anim(a) => a.frames.iter().for_each(|m| change(&m.source)),
-            NodeKind::Typeset(t) => t.images.iter().for_each(|i| change(&i.source)),
-            _ => {}
-        }
-        for child in node.children().iter() {
-            self.visit(child, add);
         }
     }
 }

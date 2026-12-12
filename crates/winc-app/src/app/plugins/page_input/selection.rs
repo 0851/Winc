@@ -226,8 +226,7 @@ impl App {
                 return;
             };
             let field = &mut input.field;
-            let height =
-                (field.view.rows.last().copied().unwrap_or(0) + 1) as f32 * field.view.line_height;
+            let height = (field.view.last_row() + 1) as f32 * field.view.line_height;
             let content = Rect::new(bounds.x, field.view.top, bounds.w, height);
             let pos = field
                 .view

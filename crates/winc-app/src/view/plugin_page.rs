@@ -149,6 +149,9 @@ struct Measurer<'a, 'f> {
     inputs: &'a mut [PageField],
     /// 键盘输入所在的输入框。
     typing: Option<&'a str>,
+    reveal: Option<Arc<str>>,
+    resident: &'a mut Vec<Arc<str>>,
+    background: bool,
     /// 页面的底色。
     base: Color,
     /// 各输入框的绘制缓存。
@@ -168,7 +171,17 @@ impl PageMeasure for Measurer<'_, '_> {
         let Some(input) = self.inputs.get_mut(cache.index) else {
             return 0.0;
         };
-        cache.height(self.app, self.frame, room, input, self.typing == Some(id))
+        let focused = self.typing == Some(id);
+        if focused || self.reveal.as_deref() == Some(id) {
+            if self.resident.iter().all(|v| &**v != id) {
+                self.resident.push(Arc::from(id));
+            }
+            cache.used = true;
+            return cache.with_view(input, self.background, |cache, input| {
+                cache.measure(self.app, self.frame, room, input, focused, true)
+            });
+        }
+        cache.measure(self.app, self.frame, room, input, false, false)
     }
 
     fn asset(&self, name: &str) -> Option<u64> {
@@ -229,6 +242,8 @@ struct RowPaint {
     /// 输入框与绘制缓存。
     inputs: Vec<PageField>,
     wraps: HashMap<String, FieldPaint>,
+    resident: Vec<Arc<str>>,
+    background: bool,
     /// 页面的底色。
     base: Color,
     bars: crate::layout::PageBars,
@@ -364,9 +379,10 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         }
         wraps.retain(|id, cache| inputs.get(cache.index).is_some_and(|input| input.id == *id));
     }
-    if background.is_some() {
-        exchange_geometry(&mut inputs, &mut wraps);
-    }
+    let mut resident = cached
+        .as_mut()
+        .map(|l| std::mem::take(&mut l.resident))
+        .unwrap_or_default();
     let base = match sidebar {
         true => app.palette.sidebar_bg,
         false => app.palette.editor_bg,
@@ -376,7 +392,15 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         view: view.revision,
         width,
         font,
-        theme: typeset::theme_key(&app.palette, base),
+        theme: winc_typeset::memo_key(|hasher| {
+            use std::hash::Hash;
+            (
+                typeset::theme_key(&app.palette, base),
+                frame.scale().to_bits(),
+                app.metrics.cell.to_bits(),
+            )
+                .hash(hasher);
+        }),
         images: app.page_assets_revision(doc),
     };
     let mut measure = Measurer {
@@ -386,6 +410,9 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         frame,
         inputs: &mut inputs,
         typing: typing.as_deref(),
+        reveal: view.reveal.as_deref().map(Arc::from),
+        resident: &mut resident,
+        background: background.is_some(),
         base,
         wraps: &mut wraps,
     };
@@ -393,16 +420,35 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     if let Some(old) = &mut cached {
         old.refresh_assets(key.images, &measure);
     }
+    let mut unchanged = true;
+    let mut previous = None;
+    if let Some(old) = &mut cached
+        && old.key == key
+    {
+        previous = old.typing.take();
+        if old.edit != view.edit.0 && old.edit + 1 != view.edit.0 {
+            unchanged = false;
+        }
+        let edited = (old.edit != view.edit.0)
+            .then_some(view.edit.1.as_deref())
+            .flatten();
+        for id in [
+            previous.as_deref(),
+            edited,
+            typing.as_deref(),
+            view.reveal.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Some((_, room, _, _, _, h)) = measure.wraps.get(id).and_then(|c| c.measured) {
+                unchanged &= measure.field(id, room + 2.0 * DIALOG_FIELD_INSET) == h;
+            }
+        }
+    }
     let mut rebuilt = false;
     let mut layout = match cached {
-        Some(layout)
-            if !layout.pending
-                && layout.key == key
-                && (layout.fields.iter())
-                    .all(|slot| measure.field(&slot.id, slot.width) == slot.h) =>
-        {
-            layout
-        }
+        Some(layout) if !layout.pending && layout.key == key && unchanged => layout,
         old => {
             rebuilt = true;
             if primary
@@ -425,6 +471,12 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         app.request_redraw();
     }
     layout.background = background;
+    layout.edit = view.edit.0;
+    layout.typing = if previous.as_deref() == typing.as_deref() {
+        previous
+    } else {
+        typing.as_deref().map(Arc::from)
+    };
     app.page_image_layout(&layout, rebuilt);
     layout.max_scroll = (layout.height + 2.0 * pad - area.h).max(0.0);
     layout.viewport = (area.h, pad);
@@ -479,6 +531,8 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         typing,
         inputs,
         wraps,
+        resident,
+        background: background.is_some(),
         base,
         hscroll,
         shown: std::mem::take(&mut layout.shown),
@@ -498,9 +552,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     }
     paint.bars.finish();
     layout.bars = paint.bars;
-    if background.is_some() {
-        exchange_geometry(&mut paint.inputs, &mut paint.wraps);
-    }
+    layout.resident = paint.resident;
     if let Some(page) = app.plugin_page_mut(doc) {
         page.controls = paint.controls;
         page.inputs = paint.inputs;
@@ -517,15 +569,6 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         typeset::prune(app, doc, &layout);
     }
     app.preview.pages.put(layout);
-}
-
-/// 后台窗格的测量和绘制使用本窗格的输入几何。
-fn exchange_geometry(inputs: &mut [PageField], wraps: &mut HashMap<String, FieldPaint>) {
-    for input in inputs {
-        if let Some(cache) = wraps.get_mut(&input.id) {
-            std::mem::swap(&mut cache.geometry, &mut input.field.view);
-        }
-    }
 }
 
 /// 绘制上沿在 `y` 处的一行 `row`。
@@ -603,7 +646,7 @@ fn draw_row(
             draw_lines(
                 app,
                 frame,
-                (lines, font, heading_line(size)),
+                (lines.iter().map(|(_, text)| text), font, heading_line(size)),
                 (x, y),
                 color,
                 clip,
@@ -624,7 +667,7 @@ fn draw_row(
                 }
                 paint.highlight(
                     frame,
-                    (font, text, *start),
+                    (font, text, start),
                     band,
                     clip,
                     app.palette.selection,
@@ -649,7 +692,7 @@ fn draw_row(
             draw_lines(
                 app,
                 frame,
-                (lines, font, text_line(size)),
+                (lines.iter().map(|(_, text)| text), font, text_line(size)),
                 (x, y),
                 accent,
                 clip,
@@ -672,7 +715,7 @@ fn draw_row(
             draw_lines(
                 app,
                 frame,
-                (caption, font, text_line(size)),
+                (caption.iter().map(|(_, text)| text), font, text_line(size)),
                 (x, y),
                 color,
                 clip,
@@ -770,14 +813,30 @@ fn draw_row(
             if let Some(cache) = paint.wraps.get_mut(&**id)
                 && let Some(input) = paint.inputs.get_mut(cache.index)
             {
-                draw_input(
-                    app,
-                    frame,
-                    (input, cache),
-                    placeholder,
-                    (rect, area),
-                    focused,
-                );
+                if !cache.used && cache.geometry.is_none() && !paint.resident.contains(id) {
+                    paint.resident.push(id.clone());
+                }
+                cache.used = true;
+                cache.with_view(input, paint.background, |cache, input| {
+                    if input.field.is_multiline() {
+                        cache.measure(
+                            app,
+                            frame,
+                            (rect.w - 2.0 * DIALOG_FIELD_INSET).max(1.0),
+                            input,
+                            focused,
+                            true,
+                        );
+                    }
+                    draw_input(
+                        app,
+                        frame,
+                        (input, cache),
+                        placeholder,
+                        (rect, area),
+                        focused,
+                    );
+                });
             }
             controls::hit(app, paint, caption, id, rect, HitKind::Field, None);
             controls::dim(frame, paint, rect, caption.disabled);
@@ -906,12 +965,12 @@ fn draw_list(
     let (font, line) = (Font::ui(size), text_line(size));
     let mut top = y;
     for item in items {
-        let h = item.lines.len() as f32 * line;
+        let h = item.lines.iter().len() as f32 * line;
         if top >= area.bottom() {
             break;
         }
         if top + h > area.y {
-            let marker = std::slice::from_ref(&item.marker);
+            let marker = std::iter::once(item.marker.as_str());
             let at = left + indent - LIST_MARKER_GAP - frame.measure(font, &item.marker);
             draw_lines(
                 app,
@@ -921,7 +980,7 @@ fn draw_list(
                 p.text_muted,
                 area,
             );
-            let body = (&item.lines[..], font, line);
+            let body = (item.lines.iter().map(|(_, text)| text), font, line);
             draw_lines(app, frame, body, (left + indent, top), p.text, area);
         }
         top += h + LIST_GAP;
@@ -929,16 +988,16 @@ fn draw_list(
 }
 
 /// 从 (`left`, `y`) 起逐行绘制 `lines`，每行高 `line` 逻辑像素，只绘制与 `area` 相交的行。
-fn draw_lines(
+fn draw_lines<'a>(
     app: &App,
     frame: &mut Frame<'_>,
-    (lines, font, line): (&[String], Font, f32),
+    (lines, font, line): (impl Iterator<Item = &'a str>, Font, f32),
     (left, y): (f32, f32),
     color: Color,
     area: Rect,
 ) {
     let skipped = ((area.y - y) / line).floor().max(0.0) as usize;
-    for (i, text) in lines.iter().enumerate().skip(skipped) {
+    for (i, text) in lines.enumerate().skip(skipped) {
         let row = Rect::new(left, y + i as f32 * line, area.w, line);
         if row.y >= area.bottom() {
             break;

@@ -17,8 +17,9 @@ pub(in crate::app::plugins) use media::{decode, image_mime, valid_key};
 use super::messages::{MAX_TEXT, clip, openable, plain, valid_id};
 use crate::app::plugins::pages::controls::{HIGH, InputKind};
 use crate::app::plugins::pages::{
-    LinkTarget, MAX_CONTROLS, MAX_DEPTH, MAX_FIELD_TEXT, MAX_INPUTS, MAX_METADATA, MAX_NODES,
-    MAX_PAGE_CELLS, MAX_PAGE_TEXT, NodeKind, PageNode, RichText, Span, SpanColor, SpanStyle, Tone,
+    LinkTarget, MAX_CODE_INPUTS, MAX_CONTROLS, MAX_DEPTH, MAX_FIELD_TEXT, MAX_INPUTS, MAX_METADATA,
+    MAX_NODES, MAX_PAGE_CELLS, MAX_PAGE_TEXT, NodeKind, PageNode, RichText, Span, SpanColor,
+    SpanStyle, Tone,
 };
 use crate::theme::ANSI_KEYS;
 
@@ -109,6 +110,7 @@ pub(super) struct Reader<'a> {
     controls: usize,
     /// 已保留的输入框数。
     inputs: usize,
+    code_inputs: usize,
     /// 已用过的节点标识。
     ids: HashSet<Arc<str>>,
     /// 因无效或超出上限而没有保留的节点数。
@@ -129,6 +131,7 @@ impl<'a> Reader<'a> {
             scanned: 0,
             controls: 0,
             inputs: 0,
+            code_inputs: 0,
             ids: HashSet::new(),
             dropped: 0,
         }
@@ -196,7 +199,15 @@ impl<'a> Reader<'a> {
         if control && self.controls >= MAX_CONTROLS {
             return None;
         }
-        if matches!(kind, NodeKind::Input { .. }) && self.inputs >= MAX_INPUTS {
+        let code = matches!(
+            kind,
+            NodeKind::Input {
+                language: Some(_),
+                ..
+            }
+        );
+        let plain = matches!(kind, NodeKind::Input { language: None, .. });
+        if code && self.code_inputs >= MAX_CODE_INPUTS || plain && self.inputs >= MAX_INPUTS {
             return None;
         }
         let (text, cells) = (
@@ -204,10 +215,13 @@ impl<'a> Reader<'a> {
             self.cells.checked_sub(kind.cell_count())?,
         );
         let blocks = self.blocks.checked_sub(kind.blocks())?;
-        self.metadata = self.metadata.checked_sub(kind.metadata())?;
+        self.metadata = self
+            .metadata
+            .checked_sub(kind.metadata() + PageNode::overhead(id))?;
         self.blocks = blocks;
         (self.text, self.cells) = (text, cells);
-        self.inputs += usize::from(matches!(kind, NodeKind::Input { .. }));
+        self.inputs += usize::from(plain);
+        self.code_inputs += usize::from(code);
         self.controls += usize::from(control);
         self.nodes += 1;
         let id = id
@@ -233,6 +247,7 @@ impl<'a> Reader<'a> {
                 }
                 *children = kept.into();
                 let mut count = items.len().min(MAX_TABS);
+                let titles = Arc::make_mut(titles);
                 titles.truncate(count);
                 for at in skipped.into_iter().rev() {
                     count -= 1;
@@ -526,7 +541,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
             };
             Some(NodeKind::Tabs {
                 accordion,
-                titles,
+                titles: Arc::new(titles),
                 selected,
                 children: Default::default(),
             })

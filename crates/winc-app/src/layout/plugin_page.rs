@@ -16,6 +16,7 @@ mod code;
 mod controls;
 mod flow;
 mod media;
+mod memory;
 mod rich;
 mod selection;
 mod typeset;
@@ -25,13 +26,14 @@ pub(crate) use flow::TAB_PAD;
 pub(crate) use rich::{RichLines, TONE_PAD, rich_font, rich_line};
 pub(crate) use typeset::TypesetRow;
 
-use super::wrap_text;
+mod progress;
 use crate::app::plugins::page_images::ImageId;
 use crate::app::plugins::pages::controls::{Caption, HIGH, Widget};
 use crate::app::plugins::pages::{Anim, ImageRef, Media, MediaSource};
 use crate::app::plugins::pages::{LinkTarget, PageTree, PageView, TextTarget, Tone};
 use crate::app::plugins::pages::{MAX_DEPTH, PageState, PluginPage};
 use flow::{Flow, between, block_key, block_ranges, gap_kind};
+use progress::{Lines, Progress};
 
 /// 正文列的最大宽度（逻辑像素）。
 const MAX_WIDTH: f32 = 720.0;
@@ -102,7 +104,7 @@ pub(crate) struct ListItem {
     /// 记号：圆点或序号。
     pub marker: String,
     /// 折行后的各行文字。
-    pub lines: Vec<String>,
+    pub lines: Lines,
 }
 
 /// 标签条上的一个标题，位置相对标签条的左上角。
@@ -122,11 +124,11 @@ pub(crate) struct TabTitle {
 #[derive(Debug, Clone)]
 pub(crate) enum RowKind {
     /// 标题，值为折行后的各行文字。
-    Heading(Vec<String>),
+    Heading(Lines),
     /// 段落，值为折行后的各行文字。
-    Text(Vec<(usize, String)>),
+    Text(Lines),
     /// 次要颜色的段落，值为折行后的各行文字。
-    Muted(Vec<(usize, String)>),
+    Muted(Lines),
     /// 带样式的段落。
     Rich(RichLines),
     /// 代码块，值为各行，每行是按位置排列的着色段。
@@ -134,7 +136,7 @@ pub(crate) enum RowKind {
     /// 链接。
     Link {
         /// 折行后的各行文字。
-        lines: Vec<String>,
+        lines: Lines,
         /// 键盘焦点键。
         key: Arc<str>,
         /// 点击时的去向。
@@ -152,7 +154,7 @@ pub(crate) enum RowKind {
         /// 进度，千分之几。
         permille: u16,
         /// 条上方折行后的说明，没有说明时为空。
-        caption: Vec<String>,
+        caption: Lines,
         /// 条的色调。
         tone: Option<Tone>,
     },
@@ -494,16 +496,8 @@ pub(crate) struct FieldSlot {
 /// 多行输入框的排版结果。
 #[derive(Debug)]
 pub(crate) struct FieldLines {
-    /// 文字版本号。
-    pub revision: u64,
-    /// 可用宽度。
-    pub width: f32,
     /// 绘制字体。
     pub font: Font,
-    /// 缩放比例。
-    pub scale: f32,
-    /// 字符格宽度。
-    pub cell: f32,
     /// 组字起点、光标位置和文字。
     pub preedit: Option<(usize, Option<usize>, String)>,
     /// 折好的行。
@@ -516,11 +510,15 @@ pub(crate) struct FieldPaint {
     /// 此输入框在标签中的位置。
     pub index: usize,
     /// 折行结果。
-    pub lines: Option<FieldLines>,
+    pub lines: Option<Box<FieldLines>>,
+    /// 按文字版本、宽度、字体、缩放和字宽复用高度。
+    pub measured: Option<(u64, f32, Font, f32, f32, f32)>,
+    /// 本帧需要详细坐标。
+    pub used: bool,
     /// 文字版本、语言与逐字节词法类别。
     pub tokens: Option<(u64, Arc<str>, Vec<winc_syntax::TokenKind>)>,
-    /// 后台窗格的输入几何。
-    pub geometry: crate::field::FieldView,
+    /// 窗格持有几何，输入框只持有弱引用。
+    pub geometry: Option<Arc<crate::field::FieldView>>,
 }
 
 /// 一个页面的布局。
@@ -528,7 +526,7 @@ pub(crate) struct FieldPaint {
 pub(crate) struct PageLayout {
     /// 页面所在标签的文档标识。
     pub doc: DocumentId,
-    /// 后台窗格保留独立的宽度和输入几何，前台使用输入框自身的几何。
+    /// 后台窗格保留独立的宽度和输入几何。
     pub background: Option<winc_editor::panes::PaneId>,
     /// 内容左沿、页面原点及绘制比例。
     pub placement: (f32, f32, f32),
@@ -542,8 +540,15 @@ pub(crate) struct PageLayout {
     pub shown: Vec<u32>,
     /// 排版所依据的内容和尺寸。
     pub key: LayoutKey,
-    /// 排版时各多行输入框的宽度和高度，按文档顺序。
-    pub fields: Vec<FieldSlot>,
+    /// 仅遍历上次和本次可见或有焦点的输入框。
+    pub resident: Vec<Arc<str>>,
+    /// 最后一次核对的输入版本。
+    pub edit: u64,
+    /// 上次绘制时接收输入的控件。
+    pub typing: Option<Arc<str>>,
+    /// 布局与详细坐标保留的字节数。
+    storage: usize,
+    details: usize,
     /// 各块，按位置从上到下排列。
     pub blocks: Vec<TopBlock>,
     /// 可以重用的块，键为块的内容散列。
@@ -552,6 +557,7 @@ pub(crate) struct PageLayout {
     named: HashMap<Arc<str>, Option<u64>>,
     /// 剩余排版块在下一帧继续。
     pub pending: bool,
+    progress: Progress,
     dependencies: HashMap<ImageId, Vec<u64>>,
     drawn: bool,
     /// 排版引擎的排版缓存，宽度、字体和配色都不变时跨次排版保留。
@@ -614,7 +620,19 @@ impl PageLayout {
         old: Option<PageLayout>,
         measure: &mut dyn PageMeasure,
     ) -> PageLayout {
-        let (cache, mut memo, sections) = match old {
+        let mut old = old;
+        let mut progress = Progress::default();
+        let mut partial = None;
+        if let Some(layout) = &mut old
+            && layout.pending
+            && layout.key == key
+            && let Some(block) = layout.blocks.pop()
+            && let Some(laid) = Arc::into_inner(block.laid)
+        {
+            progress = std::mem::take(&mut layout.progress);
+            partial = Some((block.first, laid));
+        }
+        let (mut cache, mut memo, sections) = match old {
             Some(old)
                 if old.key.width == key.width
                     && old.key.font == key.font
@@ -640,11 +658,11 @@ impl PageLayout {
             route: [0; MAX_DEPTH],
             sections,
             used: Vec::new(),
+            progress: Progress::default(),
             remaining: 128,
             pending: false,
         };
         let mut named = HashMap::new();
-        let mut fields = Vec::new();
         let mut live = HashSet::new();
         let mut fresh: HashMap<u64, Arc<Laid>> = HashMap::new();
         let mut blocks = Vec::new();
@@ -678,12 +696,29 @@ impl PageLayout {
                 });
             let laid = match reused {
                 Some(laid) => Arc::clone(laid),
-                None => Arc::new(flow.block(&tree.roots, range)),
+                None => {
+                    // 高度变化时复用同一内容的子行，仅更新输入框高度和各行位置。
+                    let previous = if partial.as_ref().is_some_and(|(first, _)| *first == start) {
+                        flow.progress = std::mem::take(&mut progress);
+                        partial.take().map(|(_, laid)| laid)
+                    } else {
+                        cache.remove(&hash).and_then(Arc::into_inner)
+                    };
+                    let images = previous.map(|mut laid| {
+                        let images = std::mem::take(&mut laid.images);
+                        flow.progress.recover(laid);
+                        images
+                    });
+                    let mut laid = flow.block(&tree.roots, range);
+                    if let Some(images) = images {
+                        laid.images.extend(images);
+                    }
+                    Arc::new(laid)
+                }
             };
             for path in laid.images.keys() {
                 dependencies.entry(*path).or_default().push(hash);
             }
-            fields.extend_from_slice(&laid.fields);
             live.extend(laid.sections.iter().copied());
             if !flow.pending {
                 fresh.insert(hash, Arc::clone(&laid));
@@ -704,11 +739,16 @@ impl PageLayout {
             }
         }
         let pending = flow.pending;
+        let progress = if pending {
+            flow.progress
+        } else {
+            Progress::default()
+        };
         let mut sections = flow.sections;
         sections.retain(|key, _| live.contains(key));
         memo.0
             .sweep(fresh.values().flat_map(|laid| laid.memo_keys()));
-        PageLayout {
+        let mut layout = PageLayout {
             doc,
             background: None,
             placement: (0.0, 0.0, 1.0),
@@ -717,32 +757,28 @@ impl PageLayout {
             readouts: HashMap::new(),
             shown: Vec::new(),
             key,
-            fields,
+            resident: Vec::new(),
+            typing: None,
+            edit: view.edit.0,
+            storage: 0,
+            details: 0,
             blocks,
             dependencies,
             drawn: false,
             cache: fresh,
             named,
             pending,
+            progress,
             sections,
             memo,
             height: y,
             max_scroll: 0.0,
             viewport: (0.0, 0.0),
             bars: PageBars::default(),
-        }
+        };
+        layout.account(tree);
+        layout
     }
-}
-
-/// 把 `text` 按换行分段，每段按宽度 `width` 折成几行。
-fn wrap_lines(text: &str, width: f32, font: Font, measure: &mut dyn PageMeasure) -> Vec<String> {
-    let mut lines = Vec::new();
-    for paragraph in text.split('\n') {
-        let paragraph = paragraph.trim_end_matches('\r');
-        let wrapped = wrap_text(paragraph, width, |piece| measure.text(font, piece));
-        lines.extend(wrapped.into_iter().map(str::to_owned));
-    }
-    lines
 }
 
 /// 各个页面最近一次排好的布局。
@@ -767,12 +803,14 @@ impl PageLayouts {
 
     /// 绘制结束后再清理本帧未用的布局。
     pub(crate) fn put(&mut self, mut layout: PageLayout) {
+        layout.finish_fields();
         layout.drawn = true;
         self.entries.push(layout);
     }
 
     /// 保留各个可见窗格的布局及最近用过的少量后台布局。
     pub(crate) fn finish(&mut self) {
+        self.evict();
         let mut drop = self
             .entries
             .iter()

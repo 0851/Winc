@@ -29,17 +29,56 @@ impl FieldPaint {
         Some((FIELD_PAD + top - scroll, AREA_LINE))
     }
 
-    /// 组字时按临时文字折行，组字结束时恢复正文排版。
-    pub(super) fn height(
+    /// 绘制期间借用布局中的坐标，前台输入框保留滚动位置和坐标的弱引用。
+    pub(super) fn with_view<T>(
+        &mut self,
+        input: &mut PageField,
+        background: bool,
+        action: impl FnOnce(&mut Self, &mut PageField) -> T,
+    ) -> T {
+        let mut geometry = self.geometry.take().unwrap_or_default();
+        let mut saved = std::mem::take(&mut input.field.view);
+        if !background {
+            saved.cached = Default::default();
+        }
+        std::mem::swap(&mut input.field.view, Arc::make_mut(&mut geometry));
+        if !background {
+            input.field.view.scroll = saved.scroll;
+            input.field.view.follow = saved.follow;
+            input.field.view.wheeled = saved.wheeled;
+        }
+        let result = action(self, input);
+        std::mem::swap(&mut input.field.view, Arc::make_mut(&mut geometry));
+        input.field.view = if background {
+            saved
+        } else {
+            FieldView {
+                cached: Arc::downgrade(&geometry),
+                area: geometry.area,
+                origin: geometry.origin,
+                top: geometry.top,
+                scroll: geometry.scroll,
+                line_height: geometry.line_height,
+                follow: geometry.follow,
+                wheeled: geometry.wheeled,
+                ..FieldView::default()
+            }
+        };
+        self.geometry = Some(geometry);
+        result
+    }
+
+    /// 不可见的输入框只保留限高所需的行数，组字时仅更新受影响的行。
+    pub(super) fn measure(
         &mut self,
         app: &App,
         frame: &mut Frame<'_>,
         width: f32,
         input: &mut PageField,
         focused: bool,
+        detail: bool,
     ) -> f32 {
         let code = input.language.is_some();
-        let field = &mut input.field;
         let font = if code {
             Font::mono(code_size(app.fonts.ui))
         } else {
@@ -47,31 +86,55 @@ impl FieldPaint {
         };
         let scale = frame.scale();
         let cell = app.metrics.cell;
-        let text = app.ime.field_preedit.as_str();
-        let preedit =
-            (focused && !text.is_empty()).then(|| (field.caret(), app.preedit_cursor(text), text));
-        if let Some(old) = &self.lines
-            && old.revision == input.revision
-            && (old.width, old.font, old.scale, old.cell) == (width, font, scale, cell)
-            && old
+        let field = &mut input.field;
+        let text = if focused {
+            app.ime.field_preedit.as_str()
+        } else {
+            ""
+        };
+        let preedit = (!text.is_empty()).then(|| (field.caret(), app.preedit_cursor(text), text));
+        let stamp = (input.revision, width, font, scale, cell);
+        let stable = self
+            .measured
+            .is_some_and(|(rev, w, f, s, c, _)| (rev, w, f, s, c) == stamp);
+        if stable && let Some(old) = &mut self.lines {
+            let previous = old
                 .preedit
                 .as_ref()
-                .map(|(at, cursor, s)| (*at, *cursor, s.as_str()))
-                == preedit
-        {
-            return height(&old.wrap, code);
+                .map(|(at, cursor, s)| (*at, *cursor, s.as_str()));
+            if previous == preedit {
+                return height(&old.wrap, code);
+            }
+            if detail && previous.is_none_or(|(at, _, _)| at == field.caret()) {
+                rewrap_preedit(app, frame, (width, font), field, &mut old.wrap, text);
+                old.preedit = preedit.map(|(at, cursor, s)| (at, cursor, s.to_owned()));
+                let h = height(&old.wrap, code);
+                self.measured = Some((input.revision, width, font, scale, cell, h));
+                return h;
+            }
         }
-        let wrap = wrap_area_field(app, frame, width, field, focused, font);
-        let h = height(&wrap, code);
-        self.lines = Some(FieldLines {
-            revision: input.revision,
-            width,
-            font,
-            scale,
-            cell,
-            wrap,
-            preedit: preedit.map(|(at, cursor, s)| (at, cursor, s.to_owned())),
-        });
+        let h = if detail {
+            let wrap = wrap_area_field(app, frame, width, field, focused, font);
+            let h = height(&wrap, code);
+            self.lines = Some(Box::new(FieldLines {
+                font,
+                wrap,
+                preedit: preedit.map(|(at, cursor, s)| (at, cursor, s.to_owned())),
+            }));
+            h
+        } else {
+            if stable
+                && self.lines.is_none()
+                && let Some((.., h)) = self.measured
+            {
+                return h;
+            }
+            self.lines = None;
+            let limit = if code { MAX_LINES } else { FIELD_LINES.1 };
+            let rows = area_rows(frame, font, width, field.text(), limit);
+            rows.max(if code { 1 } else { FIELD_LINES.0 }) as f32 * AREA_LINE + 2.0 * FIELD_PAD
+        };
+        self.measured = Some((input.revision, width, font, scale, cell, h));
         h
     }
 

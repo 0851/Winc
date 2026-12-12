@@ -122,7 +122,7 @@ impl App {
             return false;
         };
         let view = &mut input.field.view;
-        let rows = view.rows.last().copied().unwrap_or(0) + 1;
+        let rows = view.last_row() + 1;
         let max = (rows as f32 * view.line_height - view.area.h).max(0.0);
         let next = (view.scroll - dy).clamp(0.0, max);
         let moved = next != view.scroll;
@@ -336,6 +336,8 @@ impl App {
         }
         input.changed = true;
         if input.field.is_multiline() {
+            let id = Arc::from(input.id.as_str());
+            page.view.edit = (page.view.edit.0 + 1, Some(id));
             page.view.geometry += 1;
         }
         if persistent {

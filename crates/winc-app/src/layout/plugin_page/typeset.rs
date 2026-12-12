@@ -78,9 +78,15 @@ impl Flow<'_> {
         self.used.push(section);
         let cache = &mut self.sections.entry(section).or_default().rows;
         let start = cache.len();
-        let end = (start + self.remaining).min(typeset.blocks.len());
+        let mut end = start;
+        for &cost in &typeset.costs[start..] {
+            if cost > self.remaining {
+                break;
+            }
+            self.remaining -= cost;
+            end += 1;
+        }
         self.pending = end < typeset.blocks.len();
-        self.remaining -= end - start;
         let job = TypesetJob {
             blocks: &typeset.blocks[start..end],
             repeats: typeset.repeats.get(start..end).unwrap_or_default(),
