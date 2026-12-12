@@ -232,6 +232,8 @@ struct RowPaint {
     /// 页面的底色。
     base: Color,
     bars: crate::layout::PageBars,
+    selecting: bool,
+    mark: Option<std::ops::Range<usize>>,
     save_offsets: bool,
     /// 比正文列宽的表格的横向滚动位置。
     hscroll: HashMap<(u64, u16), f32>,
@@ -261,6 +263,37 @@ fn clipped<'a>(
 }
 
 impl RowPaint {
+    fn highlight(
+        &self,
+        frame: &mut Frame<'_>,
+        (font, text, start): (Font, &str, usize),
+        band: Rect,
+        clip: Rect,
+        color: Color,
+    ) {
+        let Some(range) = &self.mark else { return };
+        if text.is_empty() && range.contains(&start) {
+            let blank = Rect::new(band.x, band.y, font.size * 0.5, band.h);
+            frame.rect(blank.intersect(clip), color);
+            return;
+        }
+        let a = range.start.saturating_sub(start);
+        let b = range.end.saturating_sub(start).min(text.len());
+        if a >= b {
+            return;
+        }
+        let dir = cpui_render::Direction::of(text);
+        let left = frame.caret_x(font, text, dir, a);
+        let right = frame.caret_x(font, text, dir, b);
+        let rect = Rect::new(
+            band.x + left.min(right),
+            band.y,
+            (right - left).abs(),
+            band.h,
+        );
+        frame.rect(rect.intersect(clip), color);
+    }
+
     /// 焦点键为 `key` 的节点是否显示焦点。
     fn focused(&self, key: &str) -> bool {
         self.focus.as_deref() == Some(key)
@@ -306,6 +339,11 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         .as_mut()
         .map(|old| std::mem::take(&mut old.bars))
         .unwrap_or_default();
+    let selecting = page
+        .view
+        .selection
+        .as_ref()
+        .is_some_and(|s| !s.range().is_empty());
     let mut view = std::mem::take(&mut page.view);
     let focus = focused.then(|| page.focus.take()).flatten();
     let typing = typing.then(|| page.focus.take()).flatten();
@@ -401,7 +439,10 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     // 滚动位置取整到物理像素，触控板的小数位移不使文字逐帧模糊。
     let scroll = (scroll * frame.scale()).round() / frame.scale();
     let top = area.y + pad - scroll;
+    layout.placement = (left, area.y + pad, frame.scale());
     let mut paint = RowPaint {
+        selecting,
+        mark: None,
         doc,
         stamp: app.page_hit_stamp(doc),
         bars,
@@ -478,6 +519,9 @@ fn draw_row(
     let rect = Rect::new(x, y, row.w, row.h);
     // 横排的容器中各行并排，文字裁剪到自己的宽度，两侧留出字形伸出的余量。
     let clip = Rect::new(x - 2.0, area.y, row.w + 4.0, area.h).intersect(area);
+    if paint.selecting {
+        paint.mark = app.plugin_page(doc).and_then(|page| row.selected(page));
+    }
     match &row.kind {
         RowKind::Container {
             card,
@@ -533,27 +577,30 @@ fn draw_row(
                 clip,
             );
         }
-        RowKind::Text(lines) => {
-            let font = Font::ui(size);
-            draw_lines(
-                app,
-                frame,
-                (lines, font, text_line(size)),
-                (x, y),
-                color,
-                clip,
-            );
-        }
-        RowKind::Muted(lines) => {
-            let (font, muted) = (Font::ui(size), app.palette.text_muted);
-            draw_lines(
-                app,
-                frame,
-                (lines, font, text_line(size)),
-                (x, y),
-                muted,
-                clip,
-            );
+        RowKind::Text(lines) | RowKind::Muted(lines) => {
+            let (font, line) = (Font::ui(size), text_line(size));
+            let ink = if matches!(row.kind, RowKind::Muted(_)) {
+                app.palette.text_muted
+            } else {
+                color
+            };
+            let first = ((clip.y - y) / line).floor().max(0.0) as usize;
+            for (i, (start, text)) in lines.iter().enumerate().skip(first) {
+                let band = Rect::new(x, y + i as f32 * line, clip.w, line);
+                if band.y >= clip.bottom() {
+                    break;
+                }
+                paint.highlight(
+                    frame,
+                    (font, text, *start),
+                    band,
+                    clip,
+                    app.palette.selection,
+                );
+                if !text.is_empty() {
+                    frame.text(font, (x, ui_baseline(app, band, size)), text, ink, clip);
+                }
+            }
         }
         RowKind::Rich(lines) => rich::draw_rich(app, frame, paint, lines, rect),
         RowKind::Typeset(laid) => typeset::draw(app, frame, paint, row, (laid, y), images),
@@ -563,7 +610,7 @@ fn draw_row(
         RowKind::Anim(key, anim, width, scale) => {
             media::animation(app, frame, paint, (key, anim), rect, (*width, *scale))
         }
-        RowKind::Code(runs) => draw_code(app, frame, runs, rect, clip),
+        RowKind::Code(runs) => draw_code(app, frame, paint, runs, rect, clip),
         RowKind::Link { lines, key, target } => {
             let accent = app.palette.accent;
             let font = Font::ui(size);
@@ -783,7 +830,14 @@ fn draw_input(
 }
 
 /// 在 `rect` 内绘制代码块：圆角底色和各行着色的等宽文字，裁剪到 `area`。
-fn draw_code(app: &App, frame: &mut Frame<'_>, runs: &[Vec<CodeRun>], rect: Rect, area: Rect) {
+fn draw_code(
+    app: &App,
+    frame: &mut Frame<'_>,
+    paint: &RowPaint,
+    runs: &[Vec<CodeRun>],
+    rect: Rect,
+    area: Rect,
+) {
     let p = &app.palette;
     // 底色与 Markdown 预览中的代码块相同。
     let fill = p.text.alpha(if p.dark { 0.05 } else { 0.04 });
@@ -800,6 +854,8 @@ fn draw_code(app: &App, frame: &mut Frame<'_>, runs: &[Vec<CodeRun>], rect: Rect
         }
         let baseline = super::baseline_in(row, m.ascent, m.descent);
         for run in runs {
+            let band = Rect::new(x + run.x, row.y, row.w, line);
+            paint.highlight(frame, (font, &run.text, run.start), band, area, p.selection);
             let at = (x + run.x, baseline);
             frame.text(font, at, &run.text, p.token(run.kind), area);
         }

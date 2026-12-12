@@ -4,6 +4,8 @@
 mod controls;
 mod field;
 mod scroll;
+mod selection;
+pub(crate) use selection::PageSelection;
 mod tabs;
 pub(super) mod timers;
 pub(crate) use timers::AnimButton;
@@ -281,11 +283,16 @@ impl App {
             HitKind::Field => {
                 self.focus_page_field(doc, id);
                 let (x, y) = self.pointer.mouse;
-                self.click_field(x, y);
+                if !self.press_page_code(doc) {
+                    self.click_field(x, y);
+                }
                 return;
             }
             HitKind::Inert => return,
             _ => {}
+        }
+        if let Some(page) = self.plugin_page_mut(doc) {
+            page.view.selection = None;
         }
         self.leave_page_field(doc);
         self.set_focus(self.page_home_focus(doc));
@@ -435,6 +442,7 @@ impl App {
             Key::Named(NamedKey::Escape) => {
                 if let Some(page) = self.plugin_page_mut(doc) {
                     page.focus = None;
+                    page.view.selection = None;
                 }
             }
             _ => {}
@@ -469,6 +477,7 @@ impl App {
             self.leave_page_field(doc);
         }
         if let Some(page) = self.plugin_page_mut(doc) {
+            page.view.selection = None;
             page.focus = Some(key.clone());
         }
         self.reveal_page_focus(doc, &key);

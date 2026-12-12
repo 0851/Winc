@@ -16,6 +16,7 @@ mod controls;
 mod flow;
 mod media;
 mod rich;
+mod selection;
 mod typeset;
 
 pub(crate) use code::{CodeRun, code_line, code_size};
@@ -27,7 +28,7 @@ use super::wrap_text;
 use crate::app::plugins::page_images::ImageId;
 use crate::app::plugins::pages::controls::{Caption, HIGH, Widget};
 use crate::app::plugins::pages::{Anim, ImageRef, Media, MediaSource};
-use crate::app::plugins::pages::{LinkTarget, PageTree, PageView, Tone};
+use crate::app::plugins::pages::{LinkTarget, PageTree, PageView, TextTarget, Tone};
 use flow::{Flow, between, block_key, block_ranges, gap_kind};
 
 /// 正文列的最大宽度（逻辑像素）。
@@ -121,9 +122,9 @@ pub(crate) enum RowKind {
     /// 标题，值为折行后的各行文字。
     Heading(Vec<String>),
     /// 段落，值为折行后的各行文字。
-    Text(Vec<String>),
+    Text(Vec<(usize, String)>),
     /// 次要颜色的段落，值为折行后的各行文字。
-    Muted(Vec<String>),
+    Muted(Vec<(usize, String)>),
     /// 带样式的段落。
     Rich(RichLines),
     /// 代码块，值为各行，每行是按位置排列的着色段。
@@ -250,6 +251,7 @@ pub(crate) struct PageRow {
     pub w: f32,
     /// 行的内容。
     pub kind: RowKind,
+    target: Option<Arc<TextTarget>>,
 }
 
 impl PageRow {
@@ -367,10 +369,10 @@ impl Laid {
 
     /// 按原绘制顺序访问与视口相交的行。
     pub(crate) fn visible(&self, top: f32, bottom: f32, mut draw: impl FnMut(&PageRow)) {
-        self.visit(1, top, bottom, &mut draw);
+        self.visit(1, top, bottom, &mut |_, row| draw(row));
     }
 
-    fn visit(&self, at: usize, top: f32, bottom: f32, draw: &mut impl FnMut(&PageRow)) {
+    fn visit(&self, at: usize, top: f32, bottom: f32, draw: &mut impl FnMut(usize, &PageRow)) {
         if let Some(&(lo, hi)) = self.bounds.get(at)
             && (lo >= bottom || hi <= top)
         {
@@ -382,9 +384,12 @@ impl Laid {
             self.visit(at * 2 + 1, top, bottom, draw);
         } else {
             let first = (at - leaves) * 16;
-            for row in &self.rows[first..(first + 16).min(self.rows.len())] {
+            for (i, row) in self.rows[first..(first + 16).min(self.rows.len())]
+                .iter()
+                .enumerate()
+            {
                 if row.y < bottom && row.y + row.h > top {
-                    draw(row);
+                    draw(first + i, row);
                 }
             }
         }
@@ -552,6 +557,8 @@ pub(crate) struct PageLayout {
     pub doc: DocumentId,
     /// 后台窗格保留独立的宽度和输入几何，前台使用输入框自身的几何。
     pub background: Option<winc_editor::panes::PaneId>,
+    /// 内容左沿、页面原点及绘制比例。
+    pub placement: (f32, f32, f32),
     /// 各输入框的绘制缓存。
     pub wraps: HashMap<String, FieldPaint>,
     /// 仅保存当前布局中需要截短的标签，按可用宽度和原文查找。
@@ -755,6 +762,7 @@ impl PageLayout {
         PageLayout {
             doc,
             background: None,
+            placement: (0.0, 0.0, 1.0),
             wraps: HashMap::new(),
             labels: HashMap::new(),
             readouts: HashMap::new(),
@@ -849,6 +857,21 @@ impl PageLayouts {
     /// 丢弃页面 `doc` 的布局。
     pub(crate) fn forget(&mut self, doc: DocumentId) {
         self.entries.retain(|layout| layout.doc != doc);
+    }
+
+    /// 仅在布局版本与当前页面相符时使用缓存的文字坐标。
+    pub(crate) fn text_layout(
+        &mut self,
+        doc: DocumentId,
+        revision: u64,
+        view: u64,
+    ) -> Option<&mut PageLayout> {
+        self.entries.iter_mut().find(|l| {
+            l.doc == doc
+                && l.background.is_none()
+                && l.key.revision == revision
+                && l.key.view == view
+        })
     }
 
     /// 返回页面当前前台布局。

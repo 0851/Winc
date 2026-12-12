@@ -601,6 +601,11 @@ impl App {
             Drag::ImageResize => self.drag_image_resize(x),
             Drag::PageSlider { doc, rect, high } => self.drag_page_slider(doc, rect, high, false),
             Drag::PageScrub { doc, rect } => self.scrub_page(doc, rect, x),
+            Drag::PageText { doc, code } => {
+                if (x, y) != (old_x, old_y) || self.pointer.drag_scrolled_at.is_some() {
+                    self.drag_page_text(doc, code);
+                }
+            }
             Drag::TableCells => self.drag_table(x, y),
             Drag::Field => {
                 if let Some(field) = self.focused_field() {
@@ -786,6 +791,9 @@ impl App {
     /// 是否需要逐帧自动滚动：正在拖选、列选择或拖动文字，鼠标位于编辑区边缘之外，且该方向仍可
     /// 滚动；拖动预览中的块时见 [`App::markdown_drag_autoscrolling`]。
     pub(in crate::app) fn drag_autoscrolling(&self) -> bool {
+        if matches!(self.pointer.drag, Drag::PageText { .. }) {
+            return self.pointer.drag_scrolled_at.is_some();
+        }
         if self.pointer.drag == Drag::MarkdownBlock {
             return self.markdown_drag_autoscrolling();
         }

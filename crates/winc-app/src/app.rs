@@ -695,6 +695,11 @@ enum Drag {
     MarkdownBlock,
     /// 拖动预览中图片的把手调整大小（`App::drag_image_resize`）。
     ImageResize,
+    /// 仅在按下时所在的页面节点内扩展选区。
+    PageText {
+        doc: DocumentId,
+        code: Option<u64>,
+    },
     /// 拖动插件页面动画的进度条。
     PageScrub {
         doc: DocumentId,

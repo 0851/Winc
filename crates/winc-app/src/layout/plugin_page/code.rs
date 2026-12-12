@@ -23,6 +23,8 @@ pub(crate) fn code_line(size: f32) -> f32 {
 pub(crate) struct CodeRun {
     /// 这段文字，制表符已换成空格。
     pub text: String,
+    /// 在代码原文中的起始字节。
+    pub start: usize,
     /// 着色使用的类别，没有指定语言时都是普通文本。
     pub kind: TokenKind,
     /// 左边距这一行起点的距离（逻辑像素）。
@@ -46,8 +48,9 @@ pub(super) fn code_runs(
         .unwrap_or_default();
     let cell = measure(font, "0");
     let mut lines: Vec<Vec<CodeRun>> = Vec::new();
-    for (n, line) in source.split('\n').enumerate() {
-        let chars: Vec<char> = line.chars().collect();
+    let mut base = 0;
+    for (n, line) in text.split('\n').enumerate() {
+        let chars: Vec<_> = line.char_indices().filter(|&(_, c)| c != '\r').collect();
         let mut kinds = vec![TokenKind::Text; chars.len()];
         for token in tokens.get(n).map_or(&[][..], Vec::as_slice) {
             let (start, end) = (token.start.min(chars.len()), token.end.min(chars.len()));
@@ -57,7 +60,17 @@ pub(super) fn code_runs(
         }
         lines.push(Vec::new());
         let mut pen = 0.0;
-        for (&c, &kind) in chars.iter().zip(&kinds) {
+        if chars.is_empty()
+            && let Some(row) = lines.last_mut()
+        {
+            row.push(CodeRun {
+                start: base,
+                text: String::new(),
+                kind: TokenKind::Text,
+                x: 0.0,
+            });
+        }
+        for (&(i, c), &kind) in chars.iter().zip(&kinds) {
             let c = if c == '\t' { ' ' } else { c };
             let w = match c.is_ascii() {
                 true => cell,
@@ -71,15 +84,19 @@ pub(super) fn code_runs(
                 continue;
             };
             match row.last_mut() {
-                Some(run) if run.kind == kind => run.text.push(c),
+                Some(run) if run.kind == kind && run.start + run.text.len() == base + i => {
+                    run.text.push(c)
+                }
                 _ => row.push(CodeRun {
                     text: c.to_string(),
+                    start: base + i,
                     kind,
                     x: pen,
                 }),
             }
             pen += w;
         }
+        base += line.len() + 1;
     }
     lines
 }

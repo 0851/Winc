@@ -167,6 +167,7 @@ impl App {
             return;
         }
         let moved = page.focus.as_deref() != Some(id.as_str());
+        page.view.selection = None;
         page.focus = Some(id);
         if let Some(plugins) = self.plugins.as_mut() {
             plugins.pages.typing = Some(doc);

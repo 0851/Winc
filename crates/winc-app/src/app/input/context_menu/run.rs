@@ -49,6 +49,18 @@ impl App {
         }
 
         match menu.target {
+            MenuTarget::PageCopy(doc, field) => {
+                if command == MenuCommand::Copy
+                    && self.page_visible(doc)
+                    && self.page_copy_target(doc) == Some(MenuTarget::PageCopy(doc, field))
+                {
+                    if field.is_some() {
+                        self.copy_field(false);
+                    } else {
+                        self.page_text_action(doc, false);
+                    }
+                }
+            }
             MenuTarget::PageSelect(doc, id, options, _) => {
                 if let MenuCommand::PageOption(index) = command {
                     self.choose_page_option(doc, &id, &options, index);

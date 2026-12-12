@@ -142,7 +142,9 @@ impl App {
             } else {
                 self.leave_page_field(doc);
                 self.set_focus(self.page_home_focus(doc));
-                self.plugin_page_mut(doc)?.focus = Some(id.clone());
+                let page = self.plugin_page_mut(doc)?;
+                page.view.selection = None;
+                page.focus = Some(id.clone());
             }
             self.report_page_focus();
         }

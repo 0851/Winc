@@ -506,6 +506,13 @@ pub enum Length {
 }
 
 impl Inline {
+    /// 为未经转换的文字建立与原文逐字节对应的位置。
+    pub fn map_verbatim(&mut self, start: usize) {
+        self.source = start;
+        self.map = SourceMap::default();
+        self.map.push(0, 0, self.text.len());
+    }
+
     /// 依次返回各样式段的字节范围和样式。
     pub fn runs(&self) -> impl Iterator<Item = (Range<usize>, Style)> + '_ {
         let mut start = 0;
@@ -1445,7 +1452,7 @@ mod item;
 mod list;
 mod mark;
 mod parse_options;
-pub use budget::{parse_bounded, storage};
+pub use budget::{parse_bounded, parse_bounded_at, storage};
 mod shrink;
 pub mod syntax;
 mod table_math;

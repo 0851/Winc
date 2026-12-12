@@ -113,6 +113,11 @@ impl App {
             .and_then(|(index, _)| self.editor.tabs().get(index));
         let target = if let Some(doc) = tab {
             MenuTarget::Tab(doc.id)
+        } else if self.plugins.is_some()
+            && let Some(doc) = self.page_at(x, y).or_else(|| self.sidebar_page_at(x, y))
+            && let Some(selection) = self.page_copy_target(doc)
+        {
+            selection
         } else if self.tabs.new_tab.contains(x, y) {
             MenuTarget::NewTabContext
         } else if self.panels.sidebar.visible
@@ -208,6 +213,7 @@ impl App {
             return;
         }
         let entries = match &target {
+            MenuTarget::PageCopy(..) => vec![MenuEntry::Item(MenuCommand::Copy, true)],
             MenuTarget::PageSelect(_, _, options, _) => (0..options.len())
                 .map(|i| MenuEntry::Item(MenuCommand::PageOption(i), true))
                 .collect(),
@@ -1117,6 +1123,7 @@ impl App {
                 Context::Markdown
             }
             MenuTarget::Editor(_)
+            | MenuTarget::PageCopy(..)
             | MenuTarget::Diff(..)
             | MenuTarget::DiffGutter(..)
             | MenuTarget::Markdown(_)

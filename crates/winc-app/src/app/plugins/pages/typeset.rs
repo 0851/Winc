@@ -4,7 +4,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use winc_preview::markdown::{Align, Block, Inline, Run, Style, parse_bounded, storage};
+use winc_preview::markdown::{Align, Block, Inline, Run, Style, parse_bounded_at, storage};
 
 use crate::app::preview::markdown::laid::has_toggles;
 
@@ -44,6 +44,12 @@ pub(crate) struct Typeset {
     pub cells: usize,
     /// 嵌套块总数和解析结果占用的字节数。
     pub storage: (usize, usize),
+    /// 可复制的原文。
+    pub source: Option<Arc<str>>,
+    /// 各块在原文中的起始字节。
+    pub starts: Arc<[usize]>,
+    /// 表格标题和单元格中显示时替换的控制字符。
+    pub controls: Vec<(u32, char)>,
     /// 全部块的散列。
     hash: u64,
 }
@@ -152,8 +158,23 @@ impl Typeset {
             blocks: blocks.into(),
             chars,
             cells,
+            source: None,
+            controls: Vec::new(),
+            starts: Arc::default(),
             hash: hasher.finish(),
         }
+    }
+
+    fn with_source(mut self, text: &str, starts: Vec<usize>) -> Self {
+        let mut hash = DefaultHasher::new();
+        (self.hash, text, &starts, &self.controls).hash(&mut hash);
+        self.hash = hash.finish();
+        self.storage.1 += text.len()
+            + size_of_val(starts.as_slice())
+            + self.controls.capacity() * size_of::<(u32, char)>();
+        self.source = Some(text.into());
+        self.starts = starts.into();
+        self
     }
 
     /// 解析 Markdown 文字 `source`，段落中的单个换行按空格连接。
@@ -174,9 +195,11 @@ impl Typeset {
         bytes: usize,
         chars: usize,
     ) -> Option<Self> {
-        let (blocks, chars) = parse_bounded(source, limit, bytes, chars)?;
+        let mut starts = Vec::new();
+        let (blocks, chars) = parse_bounded_at(source, limit, bytes, chars, |at| starts.push(at))?;
         let cells = table_cells(&blocks)?;
-        Some(Self::new(blocks, chars, cells))
+        let result = Self::new(blocks, chars, cells).with_source(source, starts);
+        (result.storage.1 <= bytes).then_some(result)
     }
 
     /// 公式 `tex`：`display` 为真时单独成块，否则放在一个段落里，与正文同样的字号。
@@ -193,14 +216,61 @@ impl Typeset {
     }
 
     /// 转换表格，局部替换时拒绝排放后超出行列或单元格限制的内容。
-    pub(crate) fn table(spec: &TableSpec, strict: bool) -> Option<Self> {
-        let (blocks, cells) = table_blocks(spec, strict)?;
+    pub(crate) fn table(
+        spec: &TableSpec,
+        strict: bool,
+        plain: fn(&str, usize, bool) -> String,
+    ) -> Option<Self> {
+        let (mut blocks, cells) = table_blocks(spec, strict)?;
+        let mut source = String::new();
+        let mut starts = Vec::new();
+        let mut controls = Vec::new();
+        let mut append = |source: &mut String, inline: &mut Inline, base: usize, multiline| {
+            if inline.text.chars().any(char::is_control) {
+                let shown = plain(&inline.text, MAX_CELL_TEXT, multiline);
+                super::record_controls(&mut controls, source.len(), &inline.text, &shown);
+                inline.text = shown;
+                if let Some(run) = inline.runs.first_mut() {
+                    run.end = inline.text.len();
+                }
+            }
+            inline.map_verbatim(source.len() - base);
+            source.push_str(&inline.text);
+        };
+        for block in &mut blocks {
+            if !source.is_empty() {
+                source.push('\n');
+            }
+            let base = source.len();
+            starts.push(base);
+            match block {
+                Block::Paragraph(caption) => {
+                    append(&mut source, caption, base, false);
+                }
+                Block::Table(_, rows, _) => {
+                    for (r, row) in rows.iter_mut().enumerate() {
+                        if r != 0 {
+                            source.push('\n');
+                        }
+                        for (c, cell) in row.iter_mut().enumerate() {
+                            if c != 0 {
+                                source.push('\t');
+                            }
+                            append(&mut source, cell, base, true);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         let cells_text = spec.head.iter().chain(&spec.body).flatten();
         let chars = cells_text
-            .map(|cell| cell.text.chars().count())
+            .map(|cell| cell.text.chars().count() - cell.text.matches("\r\n").count())
             .sum::<usize>()
             + spec.caption.chars().count();
-        Some(Self::new(blocks, chars, cells))
+        let mut result = Self::new(blocks, chars, cells);
+        result.controls = controls;
+        Some(result.with_source(&source, starts))
     }
 }
 

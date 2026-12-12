@@ -29,6 +29,14 @@ impl App {
         if self.lsp_renaming() && !renames_inline(action) {
             self.commit_lsp_rename();
         }
+        if matches!(action, Copy | SelectAll)
+            && self.plugins.is_some()
+            && matches!(self.focus, Focus::Editor | Focus::SidebarPage)
+            && let Some(doc) = self.keyboard_page()
+        {
+            self.page_text_action(doc, action == SelectAll);
+            return true;
+        }
         if self.run_field_action(action) {
             return true;
         }

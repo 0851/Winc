@@ -55,6 +55,17 @@ pub fn parse_bounded(
     bytes: usize,
     chars: usize,
 ) -> Option<(Vec<Block>, usize)> {
+    parse_bounded_at(text, limit, bytes, chars, |_| {})
+}
+
+/// 按配额解析正文，并按顺序记录各顶层块在原文中的起始字节。
+pub fn parse_bounded_at(
+    text: &str,
+    limit: usize,
+    bytes: usize,
+    chars: usize,
+    mut record: impl FnMut(usize),
+) -> Option<(Vec<Block>, usize)> {
     let mut total = text.chars().count();
     let left = chars.checked_sub(total)?;
     if limit == 0 || bytes < size_of::<Block>() {
@@ -83,6 +94,7 @@ pub fn parse_bounded(
             && cost.saturating_sub(size_of::<Block>()) <= (bytes - used) / copies
     })?;
     for (block, range) in blocks.iter_mut().zip(builder.ranges) {
+        record(range.start);
         rebase(block, range.start);
     }
     Some((blocks, total))

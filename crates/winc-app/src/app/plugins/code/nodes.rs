@@ -539,6 +539,7 @@ fn text_kind(item: &Json) -> Option<NodeKind> {
     let (mono, muted, tone) = (flag(item, "mono"), flag(item, "muted"), tone(item));
     let mut rich = RichText {
         text: String::new(),
+        controls: Vec::new(),
         spans: Vec::new(),
         mono,
         muted,
@@ -556,7 +557,7 @@ fn text_kind(item: &Json) -> Option<NodeKind> {
             };
             let piece = plain(text, left, true);
             left -= piece.chars().count();
-            push_span(&mut rich, &piece, style);
+            push_span(&mut rich, text, &piece, style);
             if left == 0 {
                 break;
             }
@@ -574,6 +575,7 @@ fn text_kind(item: &Json) -> Option<NodeKind> {
     }
     push_span(
         &mut rich,
+        text,
         &plain(text, MAX_RICH, true),
         SpanStyle::default(),
     );
@@ -581,10 +583,11 @@ fn text_kind(item: &Json) -> Option<NodeKind> {
 }
 
 /// 在 `rich` 的末尾接上样式为 `style` 的文字 `piece`，与前一段样式相同时并入前一段。
-fn push_span(rich: &mut RichText, piece: &str, style: SpanStyle) {
+fn push_span(rich: &mut RichText, source: &str, piece: &str, style: SpanStyle) {
     if piece.is_empty() {
         return;
     }
+    super::super::pages::record_controls(&mut rich.controls, rich.text.len(), source, piece);
     rich.text.push_str(piece);
     let end = rich.text.len();
     match rich.spans.last_mut() {

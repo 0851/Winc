@@ -16,12 +16,26 @@ pub(crate) const TONE_PAD: f32 = 8.0;
 pub(crate) struct RichRun {
     /// 这段文字。
     pub text: String,
+    /// 在段落中的起始字节。
+    pub start: usize,
     /// 所属的文字段在 [`RichLines::styles`] 中的序号。
     pub span: usize,
     /// 左边距行首的距离（逻辑像素）。
     pub x: f32,
     /// 宽度（逻辑像素）。
     pub w: f32,
+}
+
+impl RichRun {
+    fn blank(start: usize) -> Self {
+        Self {
+            text: String::new(),
+            start,
+            span: 0,
+            x: 0.0,
+            w: 0.0,
+        }
+    }
 }
 
 /// 排好的富文本段落。
@@ -152,12 +166,17 @@ fn prose_lines(
         );
         base += paragraph.len() + 1;
         for line in wrapped {
+            if line.is_empty() {
+                lines.push(vec![RichRun::blank(line.start)]);
+                continue;
+            }
             let mut pen = 0.0;
             let runs = (pieces(rich, line.start, line.end))
                 .map(|(span, from, to)| {
                     let w = width_of(from, to);
                     let run = RichRun {
                         text: text[from..to].to_owned(),
+                        start: from,
                         span,
                         x: pen,
                         w,
@@ -206,12 +225,16 @@ fn mono_lines(
                 }
                 _ => line.push(RichRun {
                     text: c.to_string(),
+                    start: start + at,
                     span,
                     x: pen,
                     w,
                 }),
             }
             pen += w;
+        }
+        if line.is_empty() {
+            line.push(RichRun::blank(start));
         }
         lines.push(line);
         start += paragraph.len() + 1;
@@ -236,6 +259,7 @@ mod tests {
         };
         RichText {
             text: text.into(),
+            controls: Vec::new(),
             spans: vec![
                 Span {
                     end: plain_end,

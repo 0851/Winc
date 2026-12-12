@@ -42,7 +42,7 @@ pub(super) fn math(item: &Json) -> Option<NodeKind> {
 /// 读取 `table` 节点，没有任何单元格时无效。
 pub(super) fn table(item: &Json, strict: bool) -> Option<NodeKind> {
     let caption = (item.get("caption").and_then(Json::as_str))
-        .map_or_else(String::new, |text| plain(text, MAX_CELL_TEXT, false));
+        .map_or_else(String::new, |text| clip(text, MAX_CELL_TEXT));
     let mut left = MAX_TABLE_CELLS;
     let head = rows(item.get("head"), &mut left)?;
     let body = rows(item.get("body"), &mut left)?;
@@ -54,7 +54,7 @@ pub(super) fn table(item: &Json, strict: bool) -> Option<NodeKind> {
         head,
         body,
     };
-    Some(NodeKind::Typeset(Typeset::table(&spec, strict)?))
+    Some(NodeKind::Typeset(Typeset::table(&spec, strict, plain)?))
 }
 
 /// 读取 `value` 中的各行，没有这个字段时为空。最多读 `left` 个单元格，读过的从 `left` 中扣除。
@@ -84,7 +84,15 @@ fn cell(value: &Json) -> Option<Cell> {
         let n = item_number(value, key).unwrap_or(1.0);
         n.clamp(1.0, max as f64) as usize
     };
-    let text = |text: &str| plain(text, MAX_CELL_TEXT, true);
+    // 换行符对在显示时占一个字符，保留原文供复制。
+    let text = |text: &str| {
+        let end = text
+            .char_indices()
+            .filter(|&(i, c)| c != '\n' || !text[..i].ends_with('\r'))
+            .nth(MAX_CELL_TEXT)
+            .map_or(text.len(), |(i, _)| i);
+        text[..end].to_owned()
+    };
     if let Some(text_of) = value.as_str() {
         return Some(Cell {
             text: text(text_of),

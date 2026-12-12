@@ -95,7 +95,11 @@ fn key_walk(
             images(&anim.frames[0].source).hash(hasher);
             tabs_key(node.id.as_ref(), path).hash(hasher);
         }
-        NodeKind::Link { .. } | NodeKind::Rich(_) => {
+        NodeKind::Link { .. }
+        | NodeKind::Rich(_)
+        | NodeKind::Text(_)
+        | NodeKind::Muted(_)
+        | NodeKind::Code { .. } => {
             node.scope(path).hash(hasher);
         }
         NodeKind::Typeset(typeset) => {
@@ -344,6 +348,11 @@ impl Flow<'_> {
     ) -> f32 {
         let start = rows.len();
         let h = self.place(node, path, pos, rows);
+        if let Some(target) = TextTarget::new(node, path) {
+            for row in &mut rows[start..] {
+                row.target = Some(target.clone());
+            }
+        }
         if let Some(id) = &node.id
             && !rows[start..].iter().any(|row| row.holds(id))
         {
@@ -372,15 +381,26 @@ impl Flow<'_> {
                 let h = lines.len() as f32 * heading_line(size);
                 (RowKind::Heading(lines), h, width)
             }
-            NodeKind::Text(text) => {
-                let lines = wrap_lines(text, width, body, self.m);
+            NodeKind::Text(text) | NodeKind::Muted(text) => {
+                let mut lines = Vec::new();
+                let mut base = 0;
+                for part in text.split('\n') {
+                    let paragraph = part.trim_end_matches('\r');
+                    lines.extend(crate::layout::wrap::wrap_ranges(
+                        paragraph,
+                        width,
+                        |r| self.m.text(body, &paragraph[r]),
+                        |r| (base + r.start, paragraph[r].to_owned()),
+                    ));
+                    base += part.len() + 1;
+                }
                 let h = lines.len() as f32 * text_h;
-                (RowKind::Text(lines), h, width)
-            }
-            NodeKind::Muted(text) => {
-                let lines = wrap_lines(text, width, body, self.m);
-                let h = lines.len() as f32 * text_h;
-                (RowKind::Muted(lines), h, width)
+                let kind = if matches!(node.kind, NodeKind::Muted(_)) {
+                    RowKind::Muted(lines)
+                } else {
+                    RowKind::Text(lines)
+                };
+                (kind, h, width)
             }
             NodeKind::Rich(rich) => {
                 let lines = lay_rich(rich, node.scope(path), width, size, &mut |font, text| {
@@ -571,7 +591,14 @@ impl Flow<'_> {
             }
             NodeKind::Tabs { .. } => return self.tabs(node, path, (x, y, width), rows),
         };
-        rows.push(PageRow { x, y, h, w, kind });
+        rows.push(PageRow {
+            x,
+            y,
+            h,
+            w,
+            kind,
+            target: None,
+        });
         h
     }
 
@@ -646,6 +673,7 @@ impl Flow<'_> {
                     cursor: cursor == at,
                 };
                 rows.push(PageRow {
+                    target: None,
                     x,
                     y: top,
                     h: TAB_H,
@@ -686,6 +714,7 @@ impl Flow<'_> {
         };
         let h = line + TAB_H;
         rows.push(PageRow {
+            target: None,
             x,
             y,
             h,

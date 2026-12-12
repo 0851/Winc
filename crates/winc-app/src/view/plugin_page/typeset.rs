@@ -182,6 +182,30 @@ pub(super) fn draw(
         };
         let clip = strip.map_or(clip, |strip| clip.intersect(strip));
         let at = |r: &Rect| Rect::new(left - off + r.x, y + r.y, r.w, r.h);
+        if let Some(range) = &paint.mark
+            && let Item::Text {
+                x,
+                baseline,
+                text,
+                font,
+                span: Some(span),
+                ..
+            } = item
+            && span.source.is_some()
+        {
+            let local = |at: usize| {
+                span.chars_before(text, at.saturating_sub(laid.base))
+                    .min(span.advances.len())
+            };
+            let (a, b) = (local(range.start), local(range.end));
+            if a < b {
+                let x0 = left - off + x + span.advances[..a].iter().sum::<f32>();
+                let width = span.advances[a..b].iter().sum();
+                let (top, h) =
+                    crate::app::preview::markdown::laid::line_box(y + baseline, font.size);
+                frame.rect_clipped(Rect::new(x0, top, width, h), 2.0, p.selection, clip);
+            }
+        }
         match item {
             Item::Link {
                 rect,

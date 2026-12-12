@@ -69,6 +69,108 @@ fn page_nested_scroll_invalidates_hits_and_preserves_the_container() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 兄弟节点更新不影响复制，目标缩短后旧菜单不能复制替换内容。
+#[test]
+fn page_selection_keeps_source_and_rejects_a_stale_copy() {
+    use crate::keymap::Action;
+
+    let (mut app, dir) = page_app("plugin-page-copy");
+    let doc = app.editor.active().unwrap().id;
+    let source = "中文abc\t例\r\n值👩‍💻\n";
+    render_nodes(
+        &mut app,
+        vec![
+            node(
+                "text",
+                &[
+                    ("id", text("out")),
+                    ("text", text(source)),
+                    ("mono", Json::Bool(true)),
+                ],
+            ),
+            node("text", &[("id", text("other")), ("text", text("old"))]),
+        ],
+    );
+    paint(&mut app);
+    let (x, y, _) = app.preview.pages.current(doc).unwrap().placement;
+    let at = (x + 1.0, y + 4.0);
+    click(&mut app, at);
+    app.pointer.last_click.as_mut().unwrap().at = std::time::Instant::now();
+    click(&mut app, at);
+    app.run_action(Action::Copy);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("中文"));
+    app.run_action(Action::SelectAll);
+    update_node(&mut app, "other", node("text", &[("text", text("new"))]));
+    app.run_action(Action::Copy);
+    assert_eq!(app.clipboard.copied.as_deref(), Some(source));
+    right_click(&mut app, at);
+    assert!(menu_commands(&app).contains(&(MenuCommand::Copy, true)));
+    update_node(&mut app, "out", node("text", &[("text", text("甲"))]));
+    app.clipboard.copied = None;
+    app.run_menu_command(MenuCommand::Copy);
+    app.run_action(Action::Copy);
+    assert!(app.clipboard.copied.is_none());
+    assert!(app.plugin_page(doc).unwrap().view.selection.is_none());
+    delete_for_test(&dir).unwrap();
+}
+
+/// 跨块拖选按原文字节复制，表格中重复的单元格不能共用选区位置。
+#[test]
+fn page_selection_uses_the_selected_blocks_and_cells() {
+    use crate::keymap::Action;
+    use crate::layout::RowKind;
+    use winc_typeset::Item;
+
+    let (mut app, dir) = page_app("plugin-page-copy-blocks");
+    let doc = app.editor.active().unwrap().id;
+    let source = "左 **粗体**\n\n第二行";
+    app.code_message(
+        "acme.a",
+        r#"{"method":"winc/render","params":{"page":"main","nodes":[
+        {"type":"markdown","source":"左 **粗体**\n\n第二行"},
+        {"type":"table","body":[["一","重复"],["二\t乙","重复"]]}]}}"#,
+    );
+    paint(&mut app);
+    let layout = app.preview.pages.current(doc).unwrap();
+    let (left, top, _) = layout.placement;
+    let mut runs = Vec::new();
+    for block in &layout.blocks {
+        for row in &block.laid.rows {
+            let RowKind::Typeset(t) = &row.kind else {
+                continue;
+            };
+            for item in &t.laid.items {
+                if let Item::Text {
+                    x,
+                    baseline,
+                    span: Some(s),
+                    ..
+                } = item
+                {
+                    let x = left + row.x + x;
+                    let y = top + block.y + row.y + baseline - 2.0;
+                    runs.push(((x + 0.1, y), (x + s.advances.iter().sum::<f32>() - 0.1, y)));
+                }
+            }
+        }
+    }
+    let mut drag = |(x, y), (a, b)| {
+        app.on_mouse_move(x, y);
+        app.on_mouse_down(MouseButton::Left);
+        app.on_mouse_move(a, b);
+        app.on_mouse_up(MouseButton::Left);
+        app.run_action(Action::Copy);
+        app.clipboard.copied.take()
+    };
+    let table = runs.len() - 4;
+    assert_eq!(drag(runs[0].0, runs[table - 1].1).as_deref(), Some(source));
+    assert_eq!(
+        drag(runs[table + 3].1, runs[table + 2].0).as_deref(),
+        Some("二\t乙\t重复")
+    );
+    delete_for_test(&dir).unwrap();
+}
+
 fn slider_page(name: &str) -> (App, std::path::PathBuf, cpui_render::Rect) {
     let (mut app, dir) = page_app(name);
     render_slider(&mut app, 2.0);

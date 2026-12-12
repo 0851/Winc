@@ -491,10 +491,17 @@ impl App {
         {
             self.page_interaction(Some(doc));
             if !matches!(target, Target::Scrollbar(..)) {
-                self.leave_page_field(doc);
+                if self.press_page_text(doc) {
+                    self.report_page_focus();
+                    return;
+                }
+                if self.focus == Focus::PageField {
+                    return;
+                }
                 self.set_focus(self.page_home_focus(doc));
                 if let Some(page) = self.plugin_page_mut(doc) {
                     page.focus = None;
+                    page.view.selection = None;
                 }
                 self.report_page_focus();
                 self.request_redraw();

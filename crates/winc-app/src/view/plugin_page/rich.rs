@@ -51,6 +51,17 @@ pub(super) fn draw_rich(
             false => ui_baseline(app, row, size),
         };
         for run in runs {
+            if run.text.is_empty() {
+                let font = rich_font(size, lines.mono, &plain);
+                paint.highlight(
+                    frame,
+                    (font, "", run.start),
+                    row,
+                    clip,
+                    app.palette.selection,
+                );
+                continue;
+            }
             let style = lines.styles.get(run.span).unwrap_or(&plain);
             let font = rich_font(size, lines.mono, style);
             let band = Rect::new(x + run.x, row.y, run.w, line);
@@ -62,6 +73,13 @@ pub(super) fn draw_rich(
                 }
                 None => under,
             };
+            paint.highlight(
+                frame,
+                (font, &run.text, run.start),
+                band,
+                clip,
+                app.palette.selection,
+            );
             let fg = text_color(app, lines, style, behind);
             frame.text(font, (band.x, baseline), &run.text, fg, clip);
             if style.underline || style.link.is_some() {

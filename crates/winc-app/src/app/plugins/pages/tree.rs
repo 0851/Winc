@@ -109,6 +109,8 @@ pub(crate) struct Span {
 pub(crate) struct RichText {
     /// 各段文字连在一起的全文，可以含换行。
     pub text: String,
+    /// 显示时被替换的控制字符及其字节位置。
+    pub controls: Vec<(u32, char)>,
     /// 各段，按位置排列，最后一段在全文的结尾结束。
     pub spans: Vec<Span>,
     /// 是否用等宽字体，按字折行。
@@ -416,7 +418,8 @@ impl NodeKind {
         };
         match self {
             Self::Rich(rich) => {
-                rich.spans.capacity() * size_of::<Span>()
+                rich.controls.capacity() * size_of::<(u32, char)>()
+                    + rich.spans.capacity() * size_of::<Span>()
                     + rich
                         .spans
                         .iter()
@@ -492,6 +495,84 @@ pub(crate) enum UpdateError {
     Missing,
     /// 替换后页面会超出节点、层数、文字或控件的上限，值为新节点的节点数。
     TooLarge(usize),
+}
+
+/// 文本节点按标识定位，匿名节点另记树中路径。散列包含节点内容。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TextTarget {
+    id: Option<Arc<str>>,
+    path: Box<[u16]>,
+    hash: u64,
+}
+
+impl TextTarget {
+    /// 仅为可选文字建立定位信息。
+    pub(crate) fn new(node: &PageNode, path: &[u16]) -> Option<Arc<Self>> {
+        node.selectable()?;
+        Some(Arc::new(Self {
+            id: node.id.clone(),
+            path: if node.id.is_some() {
+                Box::default()
+            } else {
+                path.into()
+            },
+            hash: node.hash,
+        }))
+    }
+
+    /// 删除前面的兄弟节点时，沿共享子树核对匿名节点的新位置。
+    pub(super) fn refresh(target: &mut Arc<Self>, old: &PageTree, new: &PageTree) -> bool {
+        if target.id.is_some() {
+            return target.node(new).is_some();
+        }
+        let Some(original) = target.node(old) else {
+            return false;
+        };
+        let mut before = &old.roots;
+        let mut after = &new.roots;
+        for (depth, &index) in target.path.iter().enumerate() {
+            if before.len() == after.len() + 1
+                && let Some(prev) = index.checked_sub(1)
+            {
+                let mut path = target.path.clone();
+                path[depth] = prev;
+                if node_at(&new.roots, &path).is_some_and(|n| std::ptr::eq(n, original)) {
+                    Arc::make_mut(target).path = path;
+                    return true;
+                }
+            }
+            let i = usize::from(index);
+            let Some((a, b)) = before.get(i).zip(after.get(i)) else {
+                return false;
+            };
+            before = a.children();
+            after = b.children();
+        }
+        target.node(new).is_some()
+    }
+
+    /// 核对当前节点，避免使用已经失效的字节位置。
+    pub(crate) fn node<'a>(&self, tree: &'a PageTree) -> Option<&'a PageNode> {
+        let node = match &self.id {
+            Some(id) => tree.find(id)?,
+            None => node_at(&tree.roots, &self.path)?,
+        };
+        (node.hash == self.hash).then_some(node)
+    }
+}
+
+impl PageNode {
+    /// 选区两端的字节偏移所依据的文字。
+    pub(crate) fn selectable(&self) -> Option<&str> {
+        match &self.kind {
+            NodeKind::Text(text) | NodeKind::Muted(text) | NodeKind::Code { text, .. } => {
+                Some(text)
+            }
+            NodeKind::Rich(rich) => Some(&rich.text),
+            NodeKind::Typeset(t) => t.source.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 /// 页面的内容：顶层节点、标识索引、散列和版本号。

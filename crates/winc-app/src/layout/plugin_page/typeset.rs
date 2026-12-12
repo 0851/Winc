@@ -20,6 +20,12 @@ pub(crate) struct TypesetRow {
     pub key: u64,
     /// 所属节点的开合与链接范围。
     pub scope: u64,
+    /// 块在节点原文中的起始字节。
+    pub base: usize,
+    /// 块在同一节点中的序号。
+    pub(super) index: usize,
+    /// 当前已排好的同一节点块数。
+    pub(super) count: usize,
     /// 可聚焦链接的首个绘制项和焦点键。
     pub links: Arc<[(usize, Arc<str>)]>,
 }
@@ -114,6 +120,9 @@ impl Flow<'_> {
                     laid: Arc::new(laid),
                     key,
                     scope: hash,
+                    base: typeset.starts.get(i).copied().unwrap_or_default(),
+                    index: i,
+                    count: 0,
                     links: links.into(),
                 });
             }
@@ -127,11 +136,15 @@ impl Flow<'_> {
             }
             let h = row.laid.height;
             rows.push(PageRow {
+                target: None,
                 x,
                 y: top,
                 h,
                 w: width,
-                kind: RowKind::Typeset(row.clone()),
+                kind: RowKind::Typeset(TypesetRow {
+                    count: cache.len(),
+                    ..row.clone()
+                }),
             });
             top += h;
             below = Some(after);

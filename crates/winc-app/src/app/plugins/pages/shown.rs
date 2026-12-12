@@ -141,6 +141,8 @@ impl AnimState {
 /// 页面在一个标签中的显示状态。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PageView {
+    /// 只读文字的选区，空选区保留单击位置。
+    pub selection: Option<Box<super::super::page_input::PageSelection>>,
     /// 上次核对动画状态时的内容版本号。
     anim_revision: u64,
     /// 各动画的播放状态，键为动画的焦点键。

@@ -257,10 +257,20 @@ impl App {
             self.set_focus(Focus::Editor);
             return;
         };
+        if self.command_held()
+            && !self.pointer.modifiers.alt_key()
+            && !self.pointer.modifiers.shift_key()
+        {
+            match self.key_base(event).as_str() {
+                "c" => return self.page_text_action(doc, false),
+                "a" => return self.page_text_action(doc, true),
+                _ => {}
+            }
+        }
         let key = &event.logical_key;
         let unfocused = self
             .plugin_page(doc)
-            .is_none_or(|page| page.focus.is_none());
+            .is_none_or(|page| page.focus.is_none() && page.view.selection.is_none());
         if unfocused && *key == Key::Named(NamedKey::Escape) {
             self.set_focus(Focus::Editor);
         } else {
