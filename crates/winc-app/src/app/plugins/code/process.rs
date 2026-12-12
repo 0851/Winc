@@ -102,6 +102,42 @@ fn last_line(tail: &str) -> String {
     })
 }
 
+impl Process {
+    /// 按序恢复页面后再投递启动期间的操作。写入队列暂满时保留当前位置。
+    fn flush_startup(
+        &mut self,
+        pages: &super::super::pages::PluginPages,
+        now: Instant,
+    ) -> Option<Instant> {
+        for _ in 0..BATCH {
+            let body = if let Some(&id) = self.reopen.front() {
+                let Some(page) = pages.get(id).filter(|page| !page.detached()) else {
+                    self.reopen.pop_front();
+                    continue;
+                };
+                messages::notification("winc/pageOpened", targets::opened_params(page))
+            } else {
+                self.queue.front()?.clone()
+            };
+            let bytes = body.len();
+            if !self.enqueue(bytes, now, move || body) {
+                let since = *self.stalled.get_or_insert(now);
+                if now.saturating_duration_since(since) >= EXIT_GRACE {
+                    self.phase = Phase::Failed;
+                    return None;
+                }
+                return Some(now + documents::RETRY);
+            }
+            self.stalled = None;
+            if self.reopen.pop_front().is_none() {
+                self.queue.pop_front();
+                self.queued_bytes -= bytes;
+            }
+        }
+        Some(now)
+    }
+}
+
 impl App {
     /// 确保插件 `plugin` 的进程在运行：没有时在后台启动，返回是否新启动了进程。
     ///
@@ -154,28 +190,16 @@ impl App {
         process.generation = generation;
         process.launch = Some(pending);
         process.command.clone_from(&command);
-        let mut retitled = Vec::new();
+        let mut retitled = std::collections::BTreeSet::new();
         for page in plugins.pages.of_plugin_mut(plugin) {
             self.preview.pages.forget(page.doc);
             page.state = PageState::Starting;
-            if !retitled.contains(&page.page) {
-                retitled.push(page.page.clone());
-            }
-            let body = messages::notification("winc/pageOpened", targets::opened_params(page));
-            if !process.send(body, now) {
-                break;
-            }
+            retitled.insert(page.page.clone());
+            process.reopen.push_back(page.doc);
         }
-        let failed = process.phase == Phase::Failed;
         plugins.code.begin(self.editor.root(), plugin, process);
         let started = t!("plugin-log-code-started", command = command);
         self.start_plugin_log(plugin, generation, &started);
-        if failed {
-            let message = t!("plugin-log-code-transport", name = name);
-            self.code_log(plugin, &stamped(&message));
-            self.code_remove(plugin, true);
-            return Err(message);
-        }
         let id = plugin.to_owned();
         winc_editor::background::spawn_blocking(move || {
             let wake = {
@@ -287,9 +311,11 @@ impl App {
         // 工作区所在主机的连接不正常时，紧接着 `winc/initialize` 告知进程。
         let link = (root.and_then(winc_backend::locate))
             .map(|at| (workspace::Link::of(&at.target), at.target))
-            .filter(|(link, _)| *link != workspace::Link::Connected);
-        let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(&plugin))
-        else {
+            .filter(|(link, _)| !matches!(link, workspace::Link::Connected(_)));
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        let Some(process) = plugins.code.running.get_mut(&plugin) else {
             return;
         };
         let failed = result.is_err();
@@ -311,17 +337,16 @@ impl App {
                 let ready = peer.send(hello)
                     && link.is_none_or(|(link, target)| {
                         peer.send(workspace::connection_changed(&target, link))
-                    })
-                    && process.queue.drain(..).all(|body| peer.send(body));
+                    });
                 if !ready {
                     self.code_transport_failed(&plugin);
                     return;
                 }
-                process.queued_bytes = 0;
                 process.peer = Some(peer);
                 process.phase = Phase::Running;
                 process.settings = settings;
                 process.activity = now;
+                process.flush_startup(&plugins.pages, now);
 
                 if self.plugins.as_ref().is_some_and(|p| {
                     p.active
@@ -423,7 +448,7 @@ impl App {
         }
     }
 
-    /// 处理插件 `plugin` 发来的一条已解析的消息。无效的消息只计数。带全文的 `winc/getEditor`
+    /// 处理插件 `plugin` 发来的一条已解析的消息。无效的消息只计数。`winc/getEditor`
     /// 要等到 [`READ_RATE`] 允许时才处理，在它之后收到的消息依次排在它后面。
     #[cfg(test)]
     pub(super) fn code_inbound(&mut self, plugin: &str, inbound: Inbound) {
@@ -464,7 +489,7 @@ impl App {
             let reads = matches!(
                 &inbound,
                 Inbound::Call {
-                    request: Ok(Request::GetEditor { text: true }),
+                    request: Ok(Request::GetEditor { .. }),
                     ..
                 }
             );
@@ -1084,12 +1109,22 @@ impl App {
         let plugins: &mut Plugins = self.plugins.as_mut()?;
         let mut wake = playing.into_iter().chain(documents).chain(saving).min();
         let mut failed = Vec::new();
+        let mut replies = Vec::new();
         let (mut terminated, mut resume) = (Vec::new(), Vec::new());
         let mut due = |at: Instant| wake = Some(wake.map_or(at, |soon| soon.min(at)));
         for (id, process) in &mut plugins.code.running {
+            if process.phase == Phase::Running
+                && let Some(at) = process.flush_startup(&plugins.pages, now)
+            {
+                due(at);
+            }
             if process.phase == Phase::Failed {
                 failed.push(id.clone());
                 continue;
+            }
+            if process.reply_wait.is_some() {
+                replies.push(id.clone());
+                due(now + documents::RETRY);
             }
             if !process.backlog.is_empty() {
                 if now < process.read_ready {
@@ -1125,6 +1160,9 @@ impl App {
                 _ => {}
             }
         }
+        for id in replies {
+            self.code_take_replies(&id);
+        }
         for id in terminated {
             self.code_log(&id, &stamped(t!("plugin-log-code-terminated")));
             self.code_remove(&id, false);
@@ -1145,7 +1183,8 @@ impl App {
         for id in failed {
             self.code_transport_failed(&id);
         }
-        let crashes = &mut self.plugins.as_mut()?.code.crashes;
+        let code = &mut self.plugins.as_mut()?.code;
+        let crashes = &mut code.crashes;
         while crashes
             .front()
             .is_some_and(|(_, at)| now.saturating_duration_since(*at) >= EXIT_WINDOW)

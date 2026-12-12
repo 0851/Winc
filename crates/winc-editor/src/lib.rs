@@ -515,6 +515,21 @@ impl Editor {
         index
     }
 
+    /// 将已恢复的干净文件原位换成页面，保留各窗格中的标签和当前选择。
+    pub fn restore_page(&mut self, index: usize, title: &str) -> bool {
+        let Some(slot) = self.documents.get_mut(index) else {
+            return false;
+        };
+        if slot.path.is_none() || slot.is_dirty() || slot.reading.is_some() {
+            return false;
+        }
+        let fresh = Document::reading(slot.id, title, Reading::Page);
+        replace_document(slot, fresh, self.file_associations.as_deref());
+        // 页面从版本零开始接收编辑，与原文本的修订序号无关。
+        slot.revision = 0;
+        true
+    }
+
     /// 新建终端标签并切换过去，返回标签序号；同名终端仍各占一个标签。
     pub fn new_terminal(&mut self, title: &str) -> usize {
         let id = self.allocate_id();

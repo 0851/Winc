@@ -134,15 +134,16 @@ impl App {
 
     /// 状态栏上代码插件的文字项，按插件标识和设置的先后排列，元素为序号与文字。`left` 为真时
     /// 只取排在右侧一组开头的项，否则只取排在插件按钮旁边的项。
-    pub(crate) fn code_status_items(&self, left: bool) -> Vec<(u64, &str)> {
-        let Some(plugins) = self.plugins.as_ref() else {
-            return Vec::new();
-        };
-        (plugins.code.running.values())
+    pub(crate) fn code_status_items(
+        &self,
+        left: bool,
+    ) -> impl DoubleEndedIterator<Item = (u64, &str)> {
+        self.plugins
+            .iter()
+            .flat_map(|plugins| plugins.code.running.values())
             .flat_map(|process| &process.status)
-            .filter(|entry| entry.shown.left == left)
+            .filter(move |entry| entry.shown.left == left)
             .map(|entry| (entry.serial, entry.shown.text.as_str()))
-            .collect()
     }
 
     /// 序号为 `serial` 的文字项所属的插件和它的项。

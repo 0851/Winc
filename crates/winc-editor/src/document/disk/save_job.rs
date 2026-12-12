@@ -54,6 +54,13 @@ pub struct Saved {
     changed: Option<(Option<Stamp>, u64)>,
 }
 
+impl Saved {
+    /// 后台写入的文本版本。
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+
 /// 交给另一个进程写出的保存（以管理员身份写入），由 [`Document::begin_handed_save`] 创建：内容已
 /// 按文档的编码写进一个临时文件，那个进程把它写进 [`HandedSave::target`]。
 pub struct HandedSave {

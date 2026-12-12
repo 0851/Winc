@@ -365,8 +365,7 @@ impl NodeKind {
             NodeKind::Typeset(typeset) => typeset.chars,
             NodeKind::Media(media) => media.text_len(),
             NodeKind::Anim(anim) => {
-                let labels = anim.labels.iter().map(count).sum::<usize>();
-                labels + anim.frames.iter().map(Media::text_len).sum::<usize>()
+                anim.label_chars + anim.frames.iter().map(Media::text_len).sum::<usize>()
             }
             NodeKind::Separator | NodeKind::Box { .. } => 0,
         }

@@ -83,18 +83,24 @@ impl Editor {
 
     /// 让窗格 `entering` 到前台：它的标签排到 `documents` 的最前面，换上它的视图状态。
     fn enter(&mut self, entering: PaneTabs) {
-        let mut rest = std::mem::take(&mut self.documents);
-        let mut front = Vec::with_capacity(rest.len());
+        let mut shown = 0;
         for id in &entering.tabs {
-            if let Some(at) = rest.iter().position(|d| d.id == *id) {
-                front.push(rest.remove(at));
+            let at = self.plugin_document_index(*id).or_else(|| {
+                self.documents[shown..]
+                    .iter()
+                    .position(|d| d.id == *id)
+                    .map(|offset| shown + offset)
+            });
+            if let Some(at) = at.filter(|&at| at >= shown) {
+                if at != shown {
+                    self.documents.swap(shown, at);
+                    self.plugin_swapped(shown, at);
+                }
+                shown += 1;
             }
         }
-        self.panes.shown = front.len();
+        self.panes.shown = shown;
         self.panes.focused = entering.id;
-        front.extend(rest);
-        self.documents = front;
-        self.plugin_indices_changed(0);
         // 只有也开在别的窗格里的文档需要换视图状态。
         for doc in &mut self.documents[..self.panes.shown] {
             doc.show_in(entering.id, None);

@@ -227,7 +227,19 @@ impl App {
         opened: bool,
     ) {
         match self.code_activate(plugin, false) {
-            Ok(false) if opened => self.code_page_reopened(doc),
+            Ok(false) if opened => {
+                if let Some(process) = self
+                    .plugins
+                    .as_mut()
+                    .and_then(|p| p.code.running.get_mut(plugin))
+                    && (process.phase == Phase::Starting || !process.reopen.is_empty())
+                    && process.queue.is_empty()
+                {
+                    process.reopen.push_back(doc);
+                } else {
+                    self.code_page_reopened(doc);
+                }
+            }
             Ok(_) => {}
             Err(reason) => self.code_fail_pages(plugin, &reason),
         }

@@ -102,15 +102,8 @@ impl App {
             code.crashes.push_back((plugin.to_owned(), Instant::now()));
         }
         if !followed.is_empty() {
-            for doc in &mut self.editor.documents {
-                if followed.contains_key(&doc.id) {
-                    doc.detach_plugin(generation);
-                }
-            }
-            for id in followed.into_keys() {
-                colors::forget_colors(&mut code.colors, id, plugin);
-                marks::forget_line_marks(&mut code.line_marks, id, plugin);
-            }
+            code.mark_epoch = code.mark_epoch.wrapping_add(1);
+            code.documents.retire(plugin, generation, followed);
             self.request_redraw();
         }
         self.code_asks_tick();

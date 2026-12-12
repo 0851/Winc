@@ -189,6 +189,7 @@ editor-file-no-path = The file has no path yet
 editor-original-changed = The file on disk was changed by another program after it was opened
 editor-large-identity = The file has multiple hard links or belongs to another user, and saving a large file replaces it, which would break the links or change the owner
 editor-large-handed-save = Large files can’t be saved as administrator
+editor-remote-path-unavailable = Could not expand $PATH on the remote host
 editor-moved-while-saving = The file was moved while it was being saved
 editor-large-cannot-compare = The file is too large to compare
 editor-compare-no-text = This tab has no text to compare

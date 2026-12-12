@@ -287,11 +287,11 @@ pub fn spawn(dir: &Path, exec: &Exec) -> io::Result<Running> {
         return Err(io::ErrorKind::InvalidInput.into());
     };
     let mut exec = exec.clone();
-    exec.cwd = at.path;
+    let connection = connection(&at.target)?;
+    exec.set_directory(connection.host(), at.path);
     // 输出随到随读的命令没有答复输入请求的一方。
     exec.ask = false;
     exec.paced = true;
-    let connection = connection(&at.target)?;
     let (id, replies) = connection.link.send(kind::EXEC, &exec.encode())?;
     Ok(Running::new(connection, id, replies, exec.limit, None))
 }

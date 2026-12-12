@@ -9,7 +9,8 @@ use super::*;
 #[derive(Debug, Default)]
 pub(crate) struct PageWaits {
     /// 文本标签的文档，以及要换成的页面，为 `None` 时换成打开该文件的第一个页面。
-    items: Vec<(DocumentId, Option<FilePage>)>,
+    items: Vec<DocumentId>,
+    pages: std::collections::HashMap<DocumentId, Option<FilePage>>,
 }
 
 impl App {
@@ -21,7 +22,14 @@ impl App {
         if !self.plugins_enabled() {
             return;
         }
-        self.page_waits.items.extend(items);
+        for (id, page) in items {
+            if let std::collections::hash_map::Entry::Vacant(entry) =
+                self.page_waits.pages.entry(id)
+            {
+                entry.insert(page);
+                self.page_waits.items.push(id);
+            }
+        }
         self.settle_page_waits();
     }
 
@@ -34,22 +42,33 @@ impl App {
             return;
         }
         if !self.plugins_enabled() {
-            self.page_waits.items.clear();
+            self.page_waits = PageWaits::default();
             return;
         }
         if !(self.plugins.as_ref()).is_some_and(|plugins| plugins.settled()) {
             return;
         }
-        let items = std::mem::take(&mut self.page_waits.items);
-        let active = self.editor.active().map(|doc| doc.id);
+        let PageWaits { items, mut pages } = std::mem::take(&mut self.page_waits);
+        if self.contributions().is_none_or(|all| all.opens.is_empty()) {
+            return;
+        }
+        let positions: std::collections::HashMap<_, _> = self
+            .editor
+            .documents
+            .iter()
+            .enumerate()
+            .filter(|(_, doc)| pages.contains_key(&doc.id) && !doc.is_dirty())
+            .map(|(index, doc)| (doc.id, index))
+            .collect();
         let mut replaced = false;
-        for (id, page) in items {
-            let Some(doc) = self.editor.document(id).filter(|doc| !doc.is_dirty()) else {
+        for id in items {
+            let Some(&index) = positions.get(&id) else {
                 continue;
             };
-            let Some(path) = doc.path.clone() else {
+            let Some(path) = self.editor.documents[index].path.clone() else {
                 continue;
             };
+            let page = pages.remove(&id).flatten();
             let pages = self.file_pages_for(&path).into_iter();
             let chosen = match page {
                 Some(page) => pages
@@ -60,10 +79,25 @@ impl App {
             let Some((plugin, page)) = chosen.filter(|_| self.may_be_file(&path)) else {
                 continue;
             };
-            self.replace_with_page(id, (&plugin, &page), &path, active == Some(id));
+            let title = self.code_page_title(&plugin, &page, Some(&path));
+            let Some(plugins) = self.plugins.as_mut() else {
+                break;
+            };
+            if plugins.pages.file_page(&plugin, &path).is_some()
+                || !self.editor.restore_page(index, &title)
+            {
+                continue;
+            }
+            plugins.pages.register_tab(id, &plugin, &page, Some(&path));
+            self.cancel_load(id);
+            self.cancel_format(id);
+            self.forget_git_document(id, Some(&path));
+            self.activate_page(&plugin, id, true);
             replaced = true;
         }
         if replaced {
+            self.lsp_documents_changed();
+            self.relayout();
             self.remember_session();
             self.request_redraw();
         }
@@ -75,7 +109,6 @@ impl App {
         if let Some(open) = self.plugin_page(doc).filter(|open| open.file.is_some()) {
             return Some((open.plugin.clone(), open.page.clone()));
         }
-        let waiting = self.page_waits.items.iter().find(|(id, _)| *id == doc);
-        waiting.and_then(|(_, page)| page.clone())
+        self.page_waits.pages.get(&doc).cloned().flatten()
     }
 }

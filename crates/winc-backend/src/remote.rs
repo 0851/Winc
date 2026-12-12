@@ -67,6 +67,7 @@ impl std::fmt::Debug for Connection {
 
 /// 连接中由发出请求的线程和读取应答的线程共用的部分。
 struct Link {
+    serial: u64,
     /// 写请求的一端；连接中断后为 `None`。
     output: Mutex<Option<BufWriter<Box<dyn Write + Send>>>>,
     waiting: Mutex<Waiting>,
@@ -221,6 +222,7 @@ impl Link {
         if self.stalled.swap(stalled, Ordering::Relaxed) == stalled {
             return;
         }
+        CONNECTION_EPOCH.fetch_add(1, Ordering::Release);
         let hook = self.on_stall.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(hook) = hook.as_ref() {
             hook();
@@ -298,6 +300,7 @@ impl Link {
         {
             let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
             waiting.closed = true;
+            CONNECTION_EPOCH.fetch_add(1, Ordering::Release);
             // 丢弃发送端，等待中的线程从接收端得到「已断开」。
             waiting.replies.clear();
         }
@@ -371,7 +374,9 @@ impl Connection {
         output: impl Write + Send + 'static,
         child: Option<Child>,
     ) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
         let link = Arc::new(Link {
+            serial: NEXT.fetch_add(1, Ordering::Relaxed),
             output: Mutex::new(Some(BufWriter::new(Box::new(output)))),
             waiting: Mutex::default(),
             queued: Default::default(),
@@ -804,6 +809,13 @@ pub struct Ask {
 pub const ASKPASS_SOCKET: &str = "WINC_ASKPASS_SOCKET";
 
 impl Exec {
+    /// 在虚拟根运行内部命令时沿用服务进程的工作目录。
+    fn set_directory(&mut self, host: Host, path: Vec<u8>) {
+        if !(host.is_windows() && path == b"/" && self.program == wire::SELF) {
+            self.cwd = path;
+        }
+    }
+
     /// 创建运行程序 `program` 的命令；`program` 不含 `/` 时在远端的 `PATH` 中查找。
     pub fn new(program: impl AsRef<[u8]>) -> Self {
         Self {
@@ -925,10 +937,7 @@ pub fn exec_asking(
     };
     let mut exec = exec.clone();
     let connection = connection(&at.target)?;
-    // 在虚拟根上查询服务进程自身的环境时不指定工作目录。
-    if !(connection.host().is_windows() && at.path == b"/" && exec.program == wire::SELF) {
-        exec.cwd = at.path;
-    }
+    exec.set_directory(connection.host(), at.path);
     connection.exec(&exec, cancel, answer)
 }
 
@@ -967,6 +976,20 @@ pub(crate) fn unavailable(what: Unavailable) -> io::Error {
     io::Error::new(kind, message)
 }
 
+static CONNECTION_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// 连接登记或状态变化的序号。
+pub fn connection_epoch() -> u64 {
+    CONNECTION_EPOCH.load(Ordering::Acquire)
+}
+
+/// 返回有效连接的序号及是否停滞。
+pub fn connection_state(target: &Target) -> Option<(u64, bool)> {
+    let all = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    let link = &all.as_ref()?.get(target)?.link;
+    (!link.closed()).then(|| (link.serial, link.stalled.load(Ordering::Relaxed)))
+}
+
 /// 进程中已建立的连接，按连接目标登记。
 static CONNECTIONS: Mutex<Option<HashMap<Target, Arc<Connection>>>> = Mutex::new(None);
 
@@ -978,6 +1001,7 @@ pub fn register(target: Target, connection: Connection) {
     let replaced = connections
         .get_or_insert_with(HashMap::new)
         .insert(target, Arc::new(connection));
+    CONNECTION_EPOCH.fetch_add(1, Ordering::Release);
     drop(connections);
     if let Some(replaced) = replaced {
         replaced.shutdown_in_background();
@@ -992,6 +1016,7 @@ pub fn disconnect(target: &Target) {
     forward::stop_forwards(Some(target));
     let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
     let removed = connections.as_mut().and_then(|all| all.remove(target));
+    CONNECTION_EPOCH.fetch_add(1, Ordering::Release);
     drop(connections);
     if let Some(removed) = removed {
         removed.shutdown_in_background();
@@ -1003,6 +1028,7 @@ pub fn disconnect_all() {
     forward::stop_forwards(None);
     let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
     let removed = connections.take();
+    CONNECTION_EPOCH.fetch_add(1, Ordering::Release);
     drop(connections);
     for connection in removed.into_iter().flat_map(HashMap::into_values) {
         connection.shutdown_in_background();

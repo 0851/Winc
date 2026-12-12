@@ -31,19 +31,21 @@ fn live(process: &Process) -> bool {
 
 impl App {
     /// 文档 `id` 保存成功后发出 `winc/documentSaved`。没有进程时立即返回。
-    pub(in crate::app) fn code_document_saved(&mut self, id: DocumentId) {
+    pub(in crate::app) fn code_document_saved(&mut self, id: DocumentId, revision: u64) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
         if !plugins.code.running.values().any(live) {
             return;
         }
-        let Some(doc) = self.editor.document(id) else {
+        let Some(index) = self.editor.index_of(id) else {
             return;
         };
+        let doc = &self.editor.documents[index];
         let (path, remote) = file_fields(doc.path.as_deref());
         let params = Json::object([
             ("document", Json::Number(id.0 as f64)),
+            ("revision", Json::Number(revision as f64)),
             ("path", path),
             ("remote", remote),
             (
@@ -53,8 +55,24 @@ impl App {
         ]);
         let body = messages::notification("winc/documentSaved", params);
         let now = Instant::now();
-        for process in plugins.code.running.values_mut().filter(|p| live(p)) {
-            process.send(body.clone(), now);
+        for (plugin, process) in &mut plugins.code.running {
+            if !live(process) {
+                continue;
+            }
+            if process.followed.contains_key(&id)
+                || plugins
+                    .active
+                    .code
+                    .get(plugin)
+                    .is_some_and(|spec| spec.follows(doc.highlighter.language().id))
+            {
+                plugins
+                    .code
+                    .documents
+                    .saved(plugin, process, id, index, body.clone());
+            } else {
+                process.send(body.clone(), now);
+            }
         }
     }
 

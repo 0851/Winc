@@ -66,6 +66,8 @@ pub(crate) mod kind {
     pub(crate) const CONNECT: u8 = 29;
     /// 限定范围的文件操作，载荷为路径、工作区、大小上限和可选的写入内容。
     pub(crate) const FILE: u8 = 30;
+    /// 有时限的请求，末段附带原类型及剩余纳秒数。
+    pub(crate) const TIMED: u8 = 31;
     /// 读取符号链接的目标：载荷是路径，应答是目标的原始字节。
     pub(crate) const READ_LINK: u8 = 8;
     /// 创建目录：载荷是路径和是否连同各级上级目录一起创建（`u8`），应答为空。
@@ -383,7 +385,7 @@ pub(crate) fn read_kind(byte: u8) -> io::Result<Kind> {
 }
 
 /// 在协议中传递的错误种类，下标即编码；不在表中的种类按第 0 项传递。
-const ERROR_KINDS: [io::ErrorKind; 14] = [
+const ERROR_KINDS: [io::ErrorKind; 15] = [
     io::ErrorKind::Other,
     io::ErrorKind::NotFound,
     io::ErrorKind::PermissionDenied,
@@ -398,6 +400,7 @@ const ERROR_KINDS: [io::ErrorKind; 14] = [
     io::ErrorKind::StorageFull,
     io::ErrorKind::Interrupted,
     io::ErrorKind::FileTooLarge,
+    io::ErrorKind::TimedOut,
 ];
 
 /// 把错误编码为 [`kind::ERROR`] 的载荷：种类和说明。

@@ -78,7 +78,7 @@ impl Session {
         let at = crate::locate(dir)
             .filter(|at| at.target == self.target)
             .ok_or(io::ErrorKind::InvalidInput)?;
-        exec.cwd = at.path;
+        exec.set_directory(self.host(), at.path);
         exec.ask = false;
         exec.paced = true;
         let (id, replies) = self.submit(kind::EXEC, exec.encode(), deadline)?;
@@ -227,7 +227,17 @@ impl Link {
             drop(waiting);
             let (part, later) = rest.split_at(rest.len().min(wire::MAX_READ as usize));
             let code = if later.is_empty() { *kind } else { kind::PART };
-            wire::write_frame(output, code, *id, part)?;
+            if matches!(code, kind::EXEC | kind::FILE) {
+                let left = pending.deadline.saturating_duration_since(Instant::now());
+                let mut timed = part.to_vec();
+                timed.push(code);
+                timed.extend_from_slice(
+                    &(left.as_nanos().min(u128::from(u64::MAX)) as u64).to_le_bytes(),
+                );
+                wire::write_frame(output, kind::TIMED, *id, &timed)?;
+            } else {
+                wire::write_frame(output, code, *id, part)?;
+            }
             output.flush()?;
             if later.is_empty() {
                 return Ok(());

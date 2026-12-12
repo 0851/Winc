@@ -123,6 +123,7 @@ impl App {
         };
         let name = doc.name().into_owned();
         let path = doc.path.clone();
+        let revision = saved.revision();
         match doc.finish_save(saved) {
             Ok(()) => {
                 if !quiet {
@@ -131,7 +132,7 @@ impl App {
                 self.blame_saved(id);
                 self.latex_saved(id);
                 self.lsp_saved(id);
-                self.code_document_saved(id);
+                self.code_document_saved(id, revision);
                 self.run_file_saved(id);
                 self.exclude_file_saved(id);
                 if let Some(checked) = checked {

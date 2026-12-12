@@ -159,6 +159,8 @@ type Running = Arc<Mutex<HashMap<u32, Arc<Job>>>>;
 /// 一条运行中的命令。
 #[derive(Default)]
 pub(super) struct Job {
+    /// 从收到请求末段起计算的执行时限。
+    deadline: Option<Instant>,
     /// 是否已要求强制结束。
     cancelled: AtomicBool,
     /// 命令连同它启动的进程；命令还没有启动时为 `None`。
@@ -183,6 +185,20 @@ pub(super) struct Job {
 }
 
 impl Job {
+    fn expired(&self) -> bool {
+        self.deadline.is_some_and(|until| Instant::now() >= until)
+    }
+
+    fn check(&self) -> io::Result<()> {
+        if self.expired() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        Ok(())
+    }
+
     /// 要求强制结束命令：连同它启动的进程一起结束，唤醒等着对端读走输出的线程。命令还没有
     /// 启动时只记下，启动后随即结束（见 [`exec`]）。
     fn cancel(&self) {
@@ -246,6 +262,21 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
             }
             continue;
         }
+        let mut deadline = None;
+        if frame.kind == kind::TIMED {
+            let Some(end) = frame.payload.len().checked_sub(9) else {
+                break Err(wire::invalid("missing time limit"));
+            };
+            frame.kind = frame.payload[end];
+            if !matches!(frame.kind, kind::EXEC | kind::FILE) {
+                break Err(wire::invalid("invalid timed request"));
+            }
+            let mut bytes = [0; 8];
+            bytes.copy_from_slice(&frame.payload[end + 1..]);
+            let left = Duration::from_nanos(u64::from_le_bytes(bytes));
+            deadline = Some(Instant::now() + left.min(Duration::from_secs(600)));
+            frame.payload.truncate(end);
+        }
         match parts.remove(&frame.id) {
             None => {}
             Some(Some(mut body)) => {
@@ -295,7 +326,7 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
                 Ok(())
             }
             kind::EXEC | kind::FILE => {
-                start(frame, &output, &running);
+                start(frame, &output, &running, deadline);
                 Ok(())
             }
             kind::CONNECT => {
@@ -374,9 +405,10 @@ fn reply(output: &Output, id: u32, result: io::Result<Vec<u8>>) -> io::Result<()
 }
 
 /// 在新线程上运行 `frame` 请求的命令，结束时写出应答。
-fn start(frame: Frame, output: &Output, running: &Running) {
+fn start(frame: Frame, output: &Output, running: &Running, deadline: Option<Instant>) {
     let (sender, receiver) = mpsc::channel();
     let job = Arc::new(Job {
+        deadline,
         input: Mutex::new(Some(sender)),
         queued: Mutex::new(Some(receiver)),
         ..Job::default()
@@ -387,7 +419,9 @@ fn start(frame: Frame, output: &Output, running: &Running) {
         .insert(frame.id, Arc::clone(&job));
     let (output, running) = (Arc::clone(output), Arc::clone(running));
     thread::spawn(move || {
-        let result = if frame.kind == kind::FILE {
+        let result = if let Err(error) = job.check() {
+            Err(error)
+        } else if frame.kind == kind::FILE {
             transfer(&frame, &job, &output)
         } else {
             exec(&frame, &job, &output)
@@ -428,7 +462,9 @@ fn transfer(frame: &Frame, job: &Job, output: &Output) -> io::Result<Vec<u8>> {
         root: root.as_deref(),
         limit,
         session: None,
-        deadline: Instant::now() + Duration::from_secs(60),
+        deadline: job
+            .deadline
+            .unwrap_or_else(|| Instant::now() + Duration::from_secs(60)),
         cancelled: &cancelled,
     };
     let bytes = if tracked {
@@ -437,9 +473,7 @@ fn transfer(frame: &Frame, job: &Job, output: &Output) -> io::Result<Vec<u8>> {
         access.transfer(&target, data)?
     };
     for chunk in bytes.chunks(READ_PART) {
-        if cancelled() {
-            return Err(io::ErrorKind::Interrupted.into());
-        }
+        job.check()?;
         write_frame(output, kind::CHUNK, frame.id, chunk)?;
     }
     Ok(version.map_or_else(Vec::new, |metadata| {
@@ -998,6 +1032,7 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
 
     // 取消时连同命令启动的子进程一起结束，否则子进程继续占着输出的管道。
     Tree::prepare(&mut command);
+    job.check()?;
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1049,7 +1084,24 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
     ];
     drop(progress);
     // 被要求结束时进程组由 `Job::cancel` 结束，这里随之返回。
-    let status = child.wait();
+    let status = if let Some(until) = job.deadline {
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok(status),
+                Err(error) => break Err(error),
+                Ok(None) => {}
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() || cancelled.load(Ordering::Relaxed) {
+                job.cancel();
+                let _ = child.kill();
+                break child.wait();
+            }
+            thread::sleep(left.min(Duration::from_millis(10)));
+        }
+    } else {
+        child.wait()
+    };
     job.reaped.store(true, Ordering::Relaxed);
     drop(
         job.input
@@ -1064,7 +1116,18 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
     let mut killed = false;
     let mut deadline = Instant::now() + GRACE;
     while reading > 0 {
-        let got = if job.starved.load(Ordering::Relaxed) > 0 {
+        if job.expired() {
+            job.cancel();
+            break;
+        }
+        let got = if let Some(until) = job.deadline {
+            let wait = if job.starved.load(Ordering::Relaxed) > 0 {
+                until
+            } else {
+                deadline.min(until)
+            };
+            pumped.recv_timeout(wait.saturating_duration_since(Instant::now()))
+        } else if job.starved.load(Ordering::Relaxed) > 0 {
             pumped
                 .recv()
                 .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
@@ -1096,13 +1159,11 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
     // 命令和它启动的进程到此都已结束：此后的取消不再结束这一组进程。
     *job.tree.lock().unwrap_or_else(PoisonError::into_inner) = None;
     let status = status?;
-    match cancelled.load(Ordering::Relaxed) {
-        true => Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled")),
-        false => Ok(Writer::default()
-            .u8(u8::from(status.code().is_some()))
-            .u32(status.code().unwrap_or(0).cast_unsigned())
-            .finish()),
-    }
+    job.check()?;
+    Ok(Writer::default()
+        .u8(u8::from(status.code().is_some()))
+        .u32(status.code().unwrap_or(0).cast_unsigned())
+        .finish())
 }
 
 /// 按命令实际使用的环境查找程序，带扩展名时只查找原名。

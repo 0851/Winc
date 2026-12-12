@@ -86,17 +86,57 @@ pub(super) struct Reply {
     /// 方法名。
     method: &'static str,
     /// 结果或失败的原因。
-    result: Result<Json, Failure>,
+    result: Result<Payload, Failure>,
 }
 
-/// 工作线程放入、界面线程取走的执行结果。队首为空值表示应答积压超限。
-pub(super) type Replies = Arc<Mutex<VecDeque<Option<Reply>>>>;
+/// 程序输出在写入线程转换为文字，等待投递期间只保留原始字节。
+#[derive(Debug)]
+enum Payload {
+    File(Json),
+    Program(HeadOutput),
+}
+
+impl Payload {
+    fn json(self) -> Json {
+        match self {
+            Self::File(value) => value,
+            Self::Program(output) => program_result(output),
+        }
+    }
+}
+
+/// 工作线程放入、界面线程取走的执行结果。
+pub(super) type Replies = Arc<Mutex<VecDeque<Reply>>>;
+
+/// 按结果在应答队列中占用的最大字节数预留空间。
+fn reservation(method: &str, chunk: Option<Chunk>, id: &Json) -> usize {
+    let payload = match method {
+        "winc/run" => MAX_OUTPUT * 2,
+        "winc/readFile" => chunk.map_or(PLUGIN_TEXT_LIMIT, |c| c.length).div_ceil(3) * 4,
+        _ => 0,
+    };
+    payload + id.as_str().map_or(0, str::len) + 1024
+}
+
+/// 编码完成后再次确认应答所属的连接。
+fn session_response(session: Option<&Session>, id: Json, method: &str, body: String) -> String {
+    if session.is_none_or(Session::current) {
+        return body;
+    }
+    let reason = if method == "winc/writeFile" {
+        t!("plugin-log-code-write-unknown")
+    } else {
+        t!("plugin-log-code-session-lost")
+    };
+    messages::error_response(id, UNREACHABLE, reason)
+}
 
 impl Reply {
-    /// 文件及程序输出均为结果对象的直接字段。
+    /// 统计写入线程接收的结果与请求标识的字节数。
     fn bytes(&self) -> usize {
         let data = match &self.result {
-            Ok(Json::Object(fields)) => {
+            Ok(Payload::Program(output)) => output.stdout.bytes.len() + output.stderr.bytes.len(),
+            Ok(Payload::File(Json::Object(fields))) => {
                 fields.values().filter_map(Json::as_str).map(str::len).sum()
             }
             Err((_, text)) => text.len(),
@@ -113,6 +153,7 @@ pub(super) struct Job {
     token: u64,
     /// 是否为 `winc/run`。
     run: bool,
+    reserved: usize,
     /// 进程停止时用来结束程序。
     cancel: Cancel,
 }
@@ -319,6 +360,11 @@ impl PageFile {
                 (TOO_LARGE, t!("plugin-log-code-file-too-large").to_owned())
             }
             std::io::ErrorKind::PermissionDenied => denied(),
+            std::io::ErrorKind::TimedOut | std::io::ErrorKind::BrokenPipe
+                if access.session.is_some() && data.is_some() =>
+            {
+                (FAILED, t!("plugin-log-code-write-unknown").to_owned())
+            }
             _ => io_failure(path, &error),
         })
     }
@@ -456,7 +502,7 @@ fn run_program(
     session: Option<&Session>,
     grants: &[Permission],
     deadline: Instant,
-) -> Result<Json, Failure> {
+) -> Result<Payload, Failure> {
     let RunRequest {
         argv,
         stdin,
@@ -520,13 +566,17 @@ fn run_program(
         session,
     )
     .map_err(|error| failed(error.to_string()))?;
+    Ok(Payload::Program(output))
+}
+
+fn program_result(output: HeadOutput) -> Json {
     let HeadOutput {
         code,
         timed_out,
         stdout,
         stderr,
     } = output;
-    Ok(Json::object([
+    Json::object([
         (
             "code",
             code.map_or(Json::Null, |code| Json::Number(f64::from(code))),
@@ -536,7 +586,7 @@ fn run_program(
         ("stdoutTruncated", Json::Bool(stdout.truncated)),
         ("stderrTruncated", Json::Bool(stderr.truncated)),
         ("timedOut", Json::Bool(timed_out)),
-    ]))
+    ])
 }
 
 impl App {
@@ -555,6 +605,7 @@ impl App {
             process.jobs.push(Job {
                 token: 1,
                 run: true,
+                reserved: 0,
                 cancel: Cancel::default(),
             });
             Reply {
@@ -563,7 +614,7 @@ impl App {
                 session: None,
                 id: id.clone(),
                 method: "winc/run",
-                result: Ok(Json::Number(value)),
+                result: Ok(Payload::File(Json::Number(value))),
             }
         };
         let late = start(self, 1.0);
@@ -579,11 +630,7 @@ impl App {
             .running
             .get(plugin)
             .unwrap();
-        process
-            .replies
-            .lock()
-            .unwrap()
-            .extend([Some(late), Some(fresh)]);
+        process.replies.lock().unwrap().extend([late, fresh]);
         self.code_wake(plugin);
         assert!(self.code_fake_sent(plugin).is_empty());
         self.code_wake(plugin);
@@ -623,7 +670,7 @@ impl App {
                 return self.code_spawn(
                     plugin,
                     (id, method),
-                    true,
+                    None,
                     connection,
                     move |cancel, session| {
                         run_program(&shell, &place, run, cancel, session, &grants, deadline)
@@ -673,7 +720,7 @@ impl App {
         self.code_spawn(
             plugin,
             (id, method),
-            false,
+            chunk,
             connection,
             move |cancel, session| {
                 let root = if grants.contains(&Permission::AllFiles) {
@@ -691,15 +738,12 @@ impl App {
                     cancelled: &|| cancel.is_cancelled(),
                 };
                 if let Some(chunk) = chunk {
-                    return transfers.ok_or_else(denied)?.part(
-                        &path,
-                        data.as_deref(),
-                        chunk,
-                        &page,
-                        &access,
-                    );
+                    return transfers
+                        .ok_or_else(denied)?
+                        .part(&path, data.as_deref(), chunk, &page, &access)
+                        .map(Payload::File);
                 }
-                transfer(&page, &path, data.as_deref(), &access)
+                transfer(&page, &path, data.as_deref(), &access).map(Payload::File)
             },
         );
     }
@@ -729,18 +773,19 @@ impl App {
         }
     }
 
-    /// 在工作线程上执行插件 `plugin` 的请求 `work`，`call` 为请求的标识和方法名，`run` 为是否是
-    /// `winc/run`。同类请求已有 [`MAX_JOBS`] 个在进行时拒绝。
+    /// 在工作线程上执行插件 `plugin` 的请求 `work`，`call` 为请求的标识和方法名。
+    /// 同类请求已有 [`MAX_JOBS`] 个在进行时拒绝。
     fn code_spawn(
         &mut self,
         plugin: &str,
         (id, method): (Json, &'static str),
-        run: bool,
+        chunk: Option<Chunk>,
         session: Option<Session>,
-        work: impl FnOnce(&Cancel, Option<&Session>) -> Result<Json, Failure> + Send + 'static,
+        work: impl FnOnce(&Cancel, Option<&Session>) -> Result<Payload, Failure> + Send + 'static,
     ) {
         let proxy = self.link.proxy.clone();
         let running = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
+        let run = method == "winc/run";
         let busy = running.map(|process| process.jobs.iter().filter(|job| job.run == run).count());
         if busy.is_some_and(|count| count >= MAX_JOBS) {
             let text = t!("plugin-log-code-busy", count = MAX_JOBS);
@@ -750,12 +795,19 @@ impl App {
         else {
             return;
         };
+        let reserved = reservation(method, chunk, &id);
+        let used = process.jobs.iter().map(|job| job.reserved).sum::<usize>();
+        if reserved > REPLY_BYTES.saturating_sub(used) {
+            let text = t!("plugin-log-code-reply-full").to_owned();
+            return self.code_answer(plugin, id, method, Err((BUSY, text)));
+        }
         process.tokens += 1;
         let token = process.tokens;
         let cancel = Cancel::default();
         process.jobs.push(Job {
             token,
             run,
+            reserved,
             cancel: cancel.clone(),
         });
         let replies = Arc::downgrade(&process.replies);
@@ -777,15 +829,10 @@ impl App {
                 method,
                 result,
             };
-            {
-                let mut ready = replies.lock().unwrap_or_else(PoisonError::into_inner);
-                let total = ready.iter().flatten().map(Reply::bytes).sum::<usize>() + reply.bytes();
-                if total > REPLY_BYTES {
-                    ready.push_front(None);
-                } else {
-                    ready.push_back(Some(reply));
-                }
-            }
+            replies
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push_back(reply);
             if let Some(proxy) = proxy {
                 let _ = proxy.send_event(UserEvent::CodePlugin(name));
             }
@@ -800,8 +847,20 @@ impl App {
         method: &'static str,
         result: Result<Json, Failure>,
     ) {
+        self.code_session_answer(plugin, id, method, result, None);
+    }
+
+    /// 写入应答前核对发起请求时的连接。
+    pub(super) fn code_session_answer(
+        &mut self,
+        plugin: &str,
+        id: Json,
+        method: &'static str,
+        result: Result<Json, Failure>,
+        session: Option<Session>,
+    ) {
         let body = match result {
-            Ok(result) => messages::response(id, result),
+            Ok(result) => messages::response(id.clone(), result),
             Err((code, text)) => {
                 let line = t!(
                     "plugin-log-code-request-failed",
@@ -809,12 +868,14 @@ impl App {
                     reason = text.as_str()
                 );
                 self.code_log(plugin, &line);
-                messages::error_response(id, code, &text)
+                messages::error_response(id.clone(), code, &text)
             }
         };
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
         if let Some(process) = process {
-            process.send(body, Instant::now());
+            process.send_with(body.len(), Instant::now(), move || {
+                session_response(session.as_ref(), id, method, body)
+            });
         }
     }
 
@@ -829,17 +890,31 @@ impl App {
             return;
         }
         let (reply, more) = {
-            let mut done = process
-                .replies
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let Ok(mut done) = process.replies.try_lock() else {
+                return;
+            };
+            if let Some(next) = done.front()
+                && let Some(peer) = &process.peer
+                && next.bytes()
+                    > Peer::<messages::Parsed>::OUTBOX_LIMITS
+                        .1
+                        .saturating_sub(peer.writing_bytes())
+            {
+                if process
+                    .reply_wait
+                    .get_or_insert_with(Instant::now)
+                    .elapsed()
+                    >= EXIT_GRACE
+                {
+                    process.phase = Phase::Failed;
+                }
+                return;
+            }
+            process.reply_wait = None;
             let Some(reply) = done.pop_front() else {
                 return;
             };
             (reply, !done.is_empty())
-        };
-        let Some(reply) = reply else {
-            return self.code_transport_failed(plugin);
         };
         if more && let Some(proxy) = &self.link.proxy {
             let _ = proxy.send_event(UserEvent::CodePlugin(plugin.to_owned()));
@@ -851,25 +926,22 @@ impl App {
             return;
         };
         process.jobs.swap_remove(at);
-        if reply
-            .session
-            .as_ref()
-            .is_some_and(|session| !session.current())
-        {
-            return;
-        }
         let bytes = reply.bytes();
+        let session = reply.session;
+        let method = reply.method;
+        let id = reply.id;
         match reply.result {
             Ok(result) => {
                 process.send_with(bytes, Instant::now(), move || {
-                    messages::response(reply.id, result)
+                    let body = messages::response(id.clone(), result.json());
+                    session_response(session.as_ref(), id, method, body)
                 });
             }
             Err(error) => {
-                if error.0 == CONFLICT {
+                if error.0 == CONFLICT && session.as_ref().is_none_or(Session::current) {
                     self.notify(NoticeKind::Error, t!("plugin-page-conflict"));
                 }
-                self.code_answer(plugin, reply.id, reply.method, Err(error));
+                self.code_session_answer(plugin, id, method, Err(error), session);
             }
         }
     }

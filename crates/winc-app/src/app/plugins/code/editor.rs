@@ -113,6 +113,7 @@ struct Snapshot {
     content: Content,
     selections: Vec<Selection>,
     bytes: usize,
+    with_text: bool,
 }
 
 fn selection_fields(content: &Content, selections: impl Iterator<Item = Selection>) -> Json {
@@ -145,16 +146,13 @@ impl App {
             Err(reason) => Err(Failure::Params(reason)),
             Ok(Request::GetEditor { text }) => match self.code_editor_state(text) {
                 Ok((mut state, snapshot)) => {
-                    let size = match &snapshot {
-                        Some(snapshot) => {
-                            self.code_read(plugin, snapshot.bytes);
-                            snapshot.bytes + snapshot.selections.len() * size_of::<Selection>()
-                        }
-                        None => state
-                            .get("selections")
-                            .and_then(Json::as_array)
-                            .map_or(0, |items| items.len() * 1024),
-                    };
+                    let size = snapshot
+                        .as_ref()
+                        .map_or(0, |s| s.bytes + s.selections.len() * size_of::<Selection>());
+                    let charge = snapshot
+                        .as_ref()
+                        .map_or(0, |s| s.bytes + s.selections.len() * 128);
+                    self.code_read(plugin, charge + 1024);
                     let bytes = size + id.as_str().map_or(0, str::len) + 1024;
                     if let Some(process) = self
                         .plugins
@@ -166,12 +164,14 @@ impl App {
                                 && let Json::Object(fields) = &mut state
                             {
                                 let content = &snapshot.content;
-                                let text = content.substring(0, content.end_pos());
                                 fields.insert(
                                     "selections".into(),
                                     selection_fields(content, snapshot.selections.into_iter()),
                                 );
-                                fields.insert("text".into(), Json::String(text));
+                                if snapshot.with_text {
+                                    let text = content.substring(0, content.end_pos());
+                                    fields.insert("text".into(), Json::String(text));
+                                }
                             }
                             messages::response(id, state)
                         });
@@ -218,19 +218,15 @@ impl App {
         })
     }
 
-    /// 无需全文时只保留当前选区的位置，不保留文档内容。
+    /// 选区与全文共用同一份快照，未请求全文时只换算位置。
     fn code_editor_state(&self, with_text: bool) -> Result<(Json, Option<Snapshot>), Failure> {
         let Some(doc) = self.code_document() else {
             return Ok((Json::Null, None));
         };
-        let mut fields = describe(doc);
+        let fields = describe(doc);
         let content = doc.text();
         let selections =
             std::iter::once(doc.selection).chain(doc.extra_selections().iter().copied());
-        if !with_text {
-            fields.insert("selections".into(), selection_fields(content, selections));
-            return Ok((Json::Object(fields), None));
-        }
         let held = match content {
             Content::Large(text) => text.held_bytes(),
             Content::Rope(_) => 0,
@@ -238,7 +234,11 @@ impl App {
         if held > PLUGIN_TEXT_LIMIT {
             return Err(Failure::TooLarge);
         }
-        let bytes = content.byte_len(0, content.end_pos());
+        let bytes = if with_text {
+            content.byte_len(0, content.end_pos())
+        } else {
+            0
+        };
         if bytes > PLUGIN_TEXT_LIMIT as u64 {
             return Err(Failure::TooLarge);
         }
@@ -252,11 +252,12 @@ impl App {
             content,
             selections: selections.collect(),
             bytes: held.max(bytes as usize),
+            with_text,
         };
         Ok((Json::Object(fields), Some(snapshot)))
     }
 
-    /// 记下插件 `plugin` 刚读取了 `read` 字节的全文：按 [`READ_RATE`] 推迟下一次读取全文。
+    /// 按快照和选区的费用推迟下一次读取。
     fn code_read(&mut self, plugin: &str, read: usize) {
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
         if let Some(process) = process

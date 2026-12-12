@@ -355,9 +355,12 @@ impl App {
         if process.diffs.running == 0 {
             return;
         }
-        let done = std::mem::take(
-            &mut *(process.diffs.done.lock()).unwrap_or_else(PoisonError::into_inner),
-        );
+        let done = {
+            let Ok(mut done) = process.diffs.done.try_lock() else {
+                return;
+            };
+            std::mem::take(&mut *done)
+        };
         process.diffs.running -= done.len();
         let live = process.generation;
         if process.phase != Phase::Running {
@@ -401,19 +404,28 @@ impl App {
             latest.remove(key);
             true
         });
-        if session.is_some_and(|session| !session.current()) {
-            return;
+        if session.as_ref().is_some_and(|session| !session.current()) {
+            let reason = t!("plugin-log-code-session-lost").to_owned();
+            return self.code_answer(plugin, request, method, Err((UNREACHABLE, reason)));
         }
         if !current {
-            return self.code_answer(plugin, request, method, stale());
+            return self.code_session_answer(plugin, request, method, stale(), session);
         }
         let view = match view {
             Ok(view) => view,
-            Err(text) => return self.code_answer(plugin, request, method, Err((FAILED, text))),
+            Err(text) => {
+                return self.code_session_answer(
+                    plugin,
+                    request,
+                    method,
+                    Err((FAILED, text)),
+                    session,
+                );
+            }
         };
         let tab = if let Some(tab) = original {
             let Some((key, revision)) = process.diffs.tabs.get_mut(&tab) else {
-                return self.code_answer(plugin, request, method, stale());
+                return self.code_session_answer(plugin, request, method, stale(), session);
             };
             if *key != id
                 || self
@@ -421,10 +433,10 @@ impl App {
                     .document(tab)
                     .is_none_or(|doc| doc.revision != *revision)
             {
-                return self.code_answer(plugin, request, method, stale());
+                return self.code_session_answer(plugin, request, method, stale(), session);
             }
             let Some(index) = self.editor.replace_diff(tab, &title, view) else {
-                return self.code_answer(plugin, request, method, stale());
+                return self.code_session_answer(plugin, request, method, stale(), session);
             };
             *revision = self.editor.documents[index].revision;
             if self.editor.active == Some(index) {
@@ -457,7 +469,7 @@ impl App {
             }
         }
         let result = Json::object([("tab", Json::Number(tab.0 as f64))]);
-        self.code_answer(plugin, request, method, Ok(result));
+        self.code_session_answer(plugin, request, method, Ok(result), session);
     }
 
     /// 差异标签 `doc` 已关闭：它由插件打开时告诉插件 `winc/diffClosed {tab, id}`。

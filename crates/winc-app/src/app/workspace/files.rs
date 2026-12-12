@@ -1267,6 +1267,7 @@ impl App {
             }
         };
         let name = doc.name().into_owned();
+        let revision = doc.revision;
 
         match result {
             Ok(()) => {
@@ -1277,7 +1278,7 @@ impl App {
                 self.latex_saved(id);
                 let lost_origin = saved_as && self.forget_saved_lsp_origin(id);
                 self.lsp_saved(id);
-                self.code_document_saved(id);
+                self.code_document_saved(id, revision);
                 self.run_file_saved(id);
                 self.exclude_file_saved(id);
                 if let Some(snapshot) = self.config_snapshot(id) {

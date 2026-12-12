@@ -52,9 +52,11 @@ pub(super) fn draw_status_buttons(
     frame: &mut Frame<'_>,
     bar: Rect,
     right: &mut f32,
-) -> Vec<(Rect, usize)> {
+    hits: &mut Vec<(Rect, usize)>,
+) -> bool {
     let location = ButtonLocation::StatusBar;
-    let mut hits = Vec::new();
+    let mut changed = false;
+    let mut count = 0;
     for button in app.visible_plugin_buttons(location) {
         if *right - button.width < bar.x {
             break;
@@ -67,12 +69,22 @@ pub(super) fn draw_status_buttons(
         );
         draw(app, frame, location, button, rect, bar);
         *right -= button.width + TAB_GAP;
-        hits.push((rect, button.index));
+        let hit = (rect, button.index);
+        if let Some(old) = hits.get_mut(count) {
+            changed |= *old != hit;
+            *old = hit;
+        } else {
+            hits.push(hit);
+            changed = true;
+        }
+        count += 1;
     }
-    hits
+    changed |= hits.len() != count;
+    hits.truncate(count);
+    changed
 }
 
-/// 在 `right` 左边依次绘制代码插件的状态栏文字项，样式与只有文字的插件按钮相同，返回各项的
+/// 在 `right` 左边依次绘制代码插件的状态栏文字项，样式与只有文字的插件按钮相同，记录各项的
 /// 范围。`left` 为真时绘制排在右侧一组开头的项，否则绘制排在插件按钮旁边的项。
 pub(super) fn draw_status_texts(
     app: &App,
@@ -80,11 +92,11 @@ pub(super) fn draw_status_texts(
     bar: Rect,
     right: &mut f32,
     left: bool,
-) -> Vec<(Rect, StatusItem)> {
+    hits: &mut Vec<(Rect, StatusItem)>,
+) {
     let p = &app.palette;
     let size = app.fonts.ui_small;
-    let mut hits = Vec::new();
-    for (serial, text) in app.code_status_items(left).into_iter().rev() {
+    for (serial, text) in app.code_status_items(left).rev() {
         let width = (frame.measure(Font::ui(size), text) + TAB_GAP * 2.0).max(BUTTON);
         if *right - width < bar.x {
             break;
@@ -107,7 +119,6 @@ pub(super) fn draw_status_texts(
         *right -= width + TAB_GAP;
         hits.push((rect, item));
     }
-    hits
 }
 
 fn draw(

@@ -295,15 +295,19 @@ impl FileMarks {
     }
 }
 
+/// 文档版本和进程退出序号共同标识一份行标记缓存。
+type MarkStamp = (u64, u64);
+
 /// 文档各插件的行标记及当前版本的合并结果。
 #[derive(Debug, Default)]
 pub(super) struct LineMarks {
     providers: BTreeMap<String, Provider>,
-    visible: RefCell<(Option<u64>, Vec<LineHunk>)>,
+    visible: RefCell<(Option<MarkStamp>, Vec<LineHunk>)>,
 }
 
 #[derive(Debug)]
 struct Provider {
+    owner: std::sync::Weak<()>,
     /// 标记对应的文档版本。
     revision: u64,
     /// 该版本文本的行数。
@@ -505,8 +509,12 @@ impl App {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
-        let followed = (plugins.code.running.get(plugin))
-            .and_then(|process| process.followed.get(&id))
+        let Some(process) = plugins.code.running.get(plugin) else {
+            return;
+        };
+        let followed = process
+            .followed
+            .get(&id)
             .filter(|_| self.editor.document(id).is_some());
         let Some(followed) = followed else {
             let text = t!(
@@ -533,6 +541,7 @@ impl App {
             marks.providers.insert(
                 plugin.to_owned(),
                 Provider {
+                    owner: Arc::downgrade(&process.owner),
                     revision: update.revision,
                     lines: count,
                     hunks,
@@ -545,16 +554,32 @@ impl App {
 
     /// 文档 `id` 是否有插件给出的行标记。
     pub(crate) fn has_plugin_line_marks(&self, id: DocumentId) -> bool {
-        (self.plugins.as_ref()).is_some_and(|p| p.code.line_marks.contains_key(&id))
+        self.plugins
+            .as_ref()
+            .and_then(|p| p.code.line_marks.get(&id))
+            .is_some_and(|marks| {
+                marks
+                    .providers
+                    .values()
+                    .any(|p| p.owner.strong_count() != 0)
+            })
     }
 
     /// 文档 `id` 在边栏中绘制的插件行标记，没有时为 `None`。标记的版本落后时按其后的修改移动，
     /// 碰到修改的标记不绘制，无法换算时为空。
     pub(crate) fn plugin_line_hunks(&self, id: DocumentId) -> Option<Ref<'_, [LineHunk]>> {
-        let marks = self.plugins.as_ref()?.code.line_marks.get(&id)?;
+        let code = &self.plugins.as_ref()?.code;
+        let marks = code.line_marks.get(&id)?;
         let doc = self.editor.document(id)?;
-        if marks.visible.borrow().0 != Some(doc.revision) {
-            let hunks = marks.providers.values().flat_map(|provider| {
+        let stamp = (doc.revision, code.mark_epoch);
+        if marks.visible.borrow().0 != Some(stamp) {
+            let mut providers = marks
+                .providers
+                .values()
+                .filter(|p| p.owner.strong_count() != 0)
+                .peekable();
+            providers.peek()?;
+            let hunks = providers.flat_map(|provider| {
                 let current = provider.revision == doc.revision;
                 let shift = if current {
                     None
@@ -575,7 +600,7 @@ impl App {
             } else {
                 merged(hunks)
             };
-            *marks.visible.borrow_mut() = (Some(doc.revision), visible);
+            *marks.visible.borrow_mut() = (Some(stamp), visible);
         }
         Some(Ref::map(marks.visible.borrow(), |cache| cache.1.as_slice()))
     }

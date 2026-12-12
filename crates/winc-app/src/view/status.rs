@@ -428,7 +428,8 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let combined = app.combined_active();
     let shown = doc.filter(|d| d.shows_text() && !d.is_pending() && !combined);
     let mut right = bar.right() - 14.0;
-    let mut status_hits = Vec::new();
+    let mut status_hits = std::mem::take(&mut app.hits.status);
+    status_hits.clear();
 
     // 最右边始终是设置按钮，不随模块和当前文档变化：悬停时与其他可点击项一样铺按钮底色。
     let item = StatusItem::Settings;
@@ -521,10 +522,23 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     draw_notices_button(app, frame, bar, &mut right, &mut status_hits);
-    let plugin_hits = crate::view::plugin_buttons::draw_status_buttons(app, frame, bar, &mut right);
+    let mut plugin_hits = std::mem::take(&mut app.hits.plugin_status);
+    let changed = crate::view::plugin_buttons::draw_status_buttons(
+        app,
+        frame,
+        bar,
+        &mut right,
+        &mut plugin_hits,
+    );
     // 代码插件的文字项默认紧挨着插件按钮，左对齐的排在右侧一组的开头（见下方）。
-    let texts = crate::view::plugin_buttons::draw_status_texts(app, frame, bar, &mut right, false);
-    status_hits.extend(texts);
+    crate::view::plugin_buttons::draw_status_texts(
+        app,
+        frame,
+        bar,
+        &mut right,
+        false,
+        &mut status_hits,
+    );
 
     // 只读开关位于远程按钮左侧；文档因自身的状态而只读时不显示。
     // 只看 Markdown 预览时没有文本，同一个开关锁定预览里的编辑。
@@ -791,12 +805,19 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             right = chip.x - 10.0;
         }
     }
-    let texts = crate::view::plugin_buttons::draw_status_texts(app, frame, bar, &mut right, true);
-    status_hits.extend(texts);
+    crate::view::plugin_buttons::draw_status_texts(
+        app,
+        frame,
+        bar,
+        &mut right,
+        true,
+        &mut status_hits,
+    );
 
     let left = Rect::new(bar.x, bar.y, (right - 16.0 - bar.x).max(0.0), bar.h);
     let mut x = bar.x + 14.0;
-    let mut hits = Vec::new();
+    let mut hits = std::mem::take(&mut app.hits.crumbs);
+    hits.clear();
 
     // 消息和 Vim 模式的状态先占位，消息最多占左侧的一半；路径和键路径排在余下的宽度内。
     let size = app.fonts.ui_small;
@@ -904,8 +925,8 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.crumbs = hits;
     app.hits.status = status_hits;
     // 状态栏的插件按钮在绘制时才排好，排布变化时插件设置页「按钮与命令」一组随之更新。
-    if app.hits.plugin_status != plugin_hits {
-        app.hits.plugin_status = plugin_hits;
+    app.hits.plugin_status = plugin_hits;
+    if changed {
         app.refresh_plugin_shown();
     }
 }

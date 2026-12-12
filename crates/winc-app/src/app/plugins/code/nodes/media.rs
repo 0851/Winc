@@ -167,10 +167,20 @@ pub(super) fn animation(item: &Json) -> Option<NodeKind> {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    let label_chars = labels.iter().map(|s| s.chars().count()).sum();
+    let labels = (0..frames.len())
+        .map(|i| {
+            labels.get(i).filter(|s| !s.is_empty()).map_or_else(
+                || Arc::from(format!("{} / {}", i + 1, frames.len())),
+                |label| Arc::from(label.as_str()),
+            )
+        })
+        .collect();
     Some(NodeKind::Anim(Anim {
         durations: durations(item.get("durations"), frames.len()).into(),
         frames: frames.into(),
-        labels: labels.into(),
+        labels,
+        label_chars,
         repeat,
         autoplay: flag(item, "autoplay"),
         width: size(item, "width"),

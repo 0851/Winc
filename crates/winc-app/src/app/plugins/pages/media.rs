@@ -141,8 +141,10 @@ pub(crate) struct Anim {
     pub frames: Arc<[Media]>,
     /// 各帧停留的毫秒数，只有一项时各帧相同，帧数多于项数时用最后一项。
     pub durations: Arc<[u32]>,
-    /// 各帧的标签，可以少于帧数。
-    pub labels: Arc<[String]>,
+    /// 各帧的显示文字，缺失的标签使用帧序号。
+    pub labels: Arc<[Arc<str>]>,
+    /// 插件提供的标签字符数。
+    pub label_chars: usize,
     /// 播放到最后一帧之后的行为。
     pub repeat: Repeat,
     /// 显示时是否自动开始播放。
@@ -161,13 +163,5 @@ impl Anim {
             .get(frame.min(last))
             .copied()
             .unwrap_or(DEFAULT_FRAME_MS)
-    }
-
-    /// 第 `frame` 帧的标签，没有时为 `None`。
-    pub(crate) fn label(&self, frame: usize) -> Option<&str> {
-        self.labels
-            .get(frame)
-            .map(String::as_str)
-            .filter(|label| !label.is_empty())
     }
 }

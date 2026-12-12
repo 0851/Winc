@@ -70,9 +70,9 @@ use lifecycle::appearance::{
     editor_font_weight, font_specs, forced_theme, terminal_font_weight, ui_font_weight,
     unusable_font,
 };
-pub(crate) use lifecycle::backup::{
-    Prepared, prepare_restore, restore_at_launch, restore_prepared,
-};
+#[cfg(test)]
+pub(crate) use lifecycle::backup::restore_at_launch;
+pub(crate) use lifecycle::backup::{Prepared, prepare_restore, restore_launch, restore_prepared};
 pub use lifecycle::closing::{CloseRequest, SaveChoice, SavePrompt};
 pub(crate) use lifecycle::notice::NoticeHit;
 pub use lifecycle::notice::{Notice, NoticeAction, NoticeButton, NoticeKey, NoticeKind};

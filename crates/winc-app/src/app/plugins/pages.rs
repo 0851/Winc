@@ -405,6 +405,43 @@ pub(crate) struct PluginPages {
 pub(crate) type PendingChange = (DocumentId, String, String, PageEvent);
 
 impl PluginPages {
+    /// 登记页面，恢复的标签沿用原编号，按编号插入。
+    pub(super) fn register_tab(
+        &mut self,
+        doc: DocumentId,
+        plugin: &str,
+        page: &str,
+        file: Option<&Path>,
+    ) {
+        if let Some(file) = file {
+            self.files
+                .entry(plugin.to_owned())
+                .or_default()
+                .entry(file.to_owned())
+                .or_default()
+                .insert(doc.0);
+        }
+        let index = self.pages.partition_point(|open| open.doc.0 < doc.0);
+        self.pages.insert(
+            index,
+            PluginPage {
+                doc,
+                sidebar: false,
+                plugin: plugin.to_owned(),
+                page: page.to_owned(),
+                file: file.map(Path::to_path_buf),
+                editing: Editing::Inactive,
+                disk: file.map(|_| DiskVersion::default()),
+                state: PageState::Starting,
+                scroll: 0.0,
+                focus: None,
+                inputs: Vec::new(),
+                view: PageView::default(),
+                controls: Controls::default(),
+            },
+        );
+    }
+
     /// 记下标签 `doc` 中控件 `id` 的属性 `property` 改为 `value`，留待合并发送。
     pub(crate) fn queue_change(
         &mut self,
@@ -724,31 +761,7 @@ impl App {
                 let index = self.editor.open_page(title);
                 let doc = self.editor.documents[index].id;
                 let plugins = self.plugins.as_mut()?;
-                if let Some(file) = file {
-                    plugins
-                        .pages
-                        .files
-                        .entry(plugin.to_owned())
-                        .or_default()
-                        .entry(file.to_owned())
-                        .or_default()
-                        .insert(doc.0);
-                }
-                plugins.pages.pages.push(PluginPage {
-                    doc,
-                    sidebar: false,
-                    plugin: plugin.to_owned(),
-                    page: page.to_owned(),
-                    file: file.map(Path::to_path_buf),
-                    editing: Editing::Inactive,
-                    disk: file.map(|_| DiskVersion::default()),
-                    state: PageState::Starting,
-                    scroll: 0.0,
-                    focus: None,
-                    inputs: Vec::new(),
-                    view: PageView::default(),
-                    controls: Controls::default(),
-                });
+                plugins.pages.register_tab(doc, plugin, page, file);
                 (doc, true)
             }
         };

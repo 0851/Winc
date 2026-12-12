@@ -36,6 +36,7 @@ pub(crate) struct Attached {
 struct Link {
     /// 服务器的标识，由调用方分配，在同一文档中唯一。
     server: u64,
+    owner: Option<std::sync::Weak<()>>,
     /// 服务器协商的位置编码。
     encoding: PositionEncoding,
     /// 服务器接受的文本变更同步方式。
@@ -57,6 +58,12 @@ impl Document {
 }
 
 impl Link {
+    fn live(&self) -> bool {
+        self.owner
+            .as_ref()
+            .is_none_or(|owner| owner.strong_count() != 0)
+    }
+
     /// 按修改前的文本记录一处改动。协议端点无法表示时舍弃尚未发送的增量改动，下一次改为发送
     /// 全文。
     fn edit(&mut self, text: Option<&Rope>, start: usize, removed: usize, inserted: &str) {
@@ -113,9 +120,13 @@ impl Attached {
             return;
         }
         let end = start + removed;
-        for link in &mut self.links {
+        self.links.retain_mut(|link| {
+            if !link.live() {
+                return false;
+            }
             link.edit(text, start, removed, inserted);
-        }
+            true
+        });
         if lines_changed(text, start, end, inserted) {
             self.problems.take();
         }
@@ -194,6 +205,18 @@ impl Document {
         )
     }
 
+    /// 将增量跟踪绑定到进程的生命周期，进程结束时立即失效。
+    pub fn follow_plugin(&mut self, plugin: u64, owner: &std::sync::Arc<()>) {
+        self.attach_plugin(plugin);
+        if let Some(link) = self
+            .lsp
+            .as_mut()
+            .and_then(|lsp| lsp.link_mut(plugin | PLUGIN))
+        {
+            link.owner = Some(std::sync::Arc::downgrade(owner));
+        }
+    }
+
     /// 停止为代码插件 `plugin` 跟踪，丢弃尚未取走的改动。
     pub fn detach_plugin(&mut self, plugin: u64) {
         self.detach_lsp(plugin | PLUGIN);
@@ -211,7 +234,7 @@ impl Document {
             .as_ref()?
             .links
             .iter()
-            .find(|l| l.server == plugin | PLUGIN)?;
+            .find(|l| l.server == plugin | PLUGIN && l.live())?;
         if link.full {
             self.text.rope().cloned().map(DocumentChanges::Full)
         } else {
@@ -242,6 +265,7 @@ impl Document {
     ) -> Option<Rope> {
         let link = Link {
             server,
+            owner: None,
             encoding,
             sync,
             pending: Vec::new(),
@@ -251,7 +275,8 @@ impl Document {
         };
         match &mut self.lsp {
             Some(lsp) => {
-                lsp.links.retain(|link| link.server != server);
+                lsp.links
+                    .retain(|link| link.server != server && link.live());
                 lsp.links.push(link);
                 lsp.forget_diagnostics(server);
                 self.recount_run_problems();
@@ -307,7 +332,11 @@ impl Document {
 
     /// 服务器 `server` 是否在跟踪此文档的编辑。
     pub fn lsp_attached_to(&self, server: u64) -> bool {
-        (self.lsp.as_ref()).is_some_and(|lsp| lsp.links.iter().any(|link| link.server == server))
+        (self.lsp.as_ref()).is_some_and(|lsp| {
+            lsp.links
+                .iter()
+                .any(|link| link.server == server && link.live())
+        })
     }
 
     /// 取走服务器 `server` 截至当前版本的改动。需要发送全文时返回当前文本的快照。

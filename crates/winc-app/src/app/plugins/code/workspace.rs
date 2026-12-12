@@ -12,9 +12,9 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Link {
     /// 连接可用。
-    Connected,
+    Connected(u64),
     /// 有请求在等待而对端久无动静。
-    Stalled,
+    Stalled(u64),
     /// 连接已中断或尚未重新建立。
     Lost,
 }
@@ -22,20 +22,18 @@ pub(super) enum Link {
 impl Link {
     /// 主机 `target` 现在的连接状况。
     pub(super) fn of(target: &Target) -> Self {
-        if !remote::is_connected(target) {
-            Self::Lost
-        } else if remote::is_stalled(target) {
-            Self::Stalled
-        } else {
-            Self::Connected
+        match remote::connection_state(target) {
+            None => Self::Lost,
+            Some((id, true)) => Self::Stalled(id),
+            Some((id, false)) => Self::Connected(id),
         }
     }
 
     /// 协议中的名称。
     fn name(self) -> &'static str {
         match self {
-            Self::Connected => "connected",
-            Self::Stalled => "stalled",
+            Self::Connected(_) => "connected",
+            Self::Stalled(_) => "stalled",
             Self::Lost => "lost",
         }
     }
@@ -55,6 +53,7 @@ impl CodeProcesses {
     pub(super) fn begin(&mut self, root: Option<&Path>, plugin: &str, process: Process) {
         if self.running.is_empty() {
             self.workspace = root.map(Path::to_path_buf);
+            self.connection_epoch = remote::connection_epoch();
             self.connection = root.and_then(winc_backend::locate).map(|at| {
                 let link = Link::of(&at.target);
                 (at.target, link)
@@ -89,23 +88,29 @@ impl App {
             code.workspace = root.map(Path::to_path_buf);
             bodies.push(messages::notification("winc/workspaceChanged", place(root)));
         }
-        let target = match (&code.connection, moved) {
-            (Some((target, _)), false) => Some(target.clone()),
-            (None, false) => None,
-            (_, true) => root.and_then(winc_backend::locate).map(|at| at.target),
+        if !moved && code.connection.is_none() {
+            return;
+        }
+        let epoch = remote::connection_epoch();
+        if !moved && code.connection_epoch == epoch {
+            return;
+        }
+        code.connection_epoch = epoch;
+        let previous = code.connection.take();
+        let target = if moved {
+            root.and_then(winc_backend::locate).map(|at| at.target)
+        } else {
+            previous.as_ref().map(|(target, _)| target.clone())
         };
-        let state = target.map(|target| {
+        if let Some(target) = target {
             let link = Link::of(&target);
-            (target, link)
-        });
-        if state != code.connection {
-            let same = matches!((&state, &code.connection), (Some((new, _)), Some((old, _))) if new == old);
-            if let Some((target, link)) = &state
-                && (same || *link != Link::Connected)
+            let old = previous.as_ref().filter(|(host, _)| *host == target);
+            if old.is_some_and(|(_, state)| *state != link)
+                || old.is_none() && !matches!(link, Link::Connected(_))
             {
-                bodies.push(connection_changed(target, *link));
+                bodies.push(connection_changed(&target, link));
             }
-            code.connection = state;
+            code.connection = Some((target, link));
         }
         if bodies.is_empty() {
             return;

@@ -285,18 +285,6 @@ pub(crate) fn prepare_restore(
     Prepared { lock, saved, files }
 }
 
-/// 按上次的现场恢复标签，并把备份中未保存的内容放回文档；就在调用的线程上读磁盘。
-///
-/// 界面线程上换目录时把读交给后台（[`prepare_restore`]），读好后调用 [`restore_prepared`]。
-pub(crate) fn restore_tabs(
-    editor: &mut Editor,
-    session: Option<&Session>,
-    root: Option<&Path>,
-) -> Restored {
-    let prepared = prepare_restore(editor.root(), session, root);
-    restore_prepared(editor, session, prepared)
-}
-
 /// 按上次的现场和读好的 `prepared` 恢复标签，并把备份中未保存的内容放回文档。
 ///
 /// 标签按原来的顺序重新打开，激活当时的标签；现场中没有记录的备份（进程中止前来不及记录现场）
@@ -308,6 +296,7 @@ pub(crate) fn restore_prepared(
     editor: &mut Editor,
     session: Option<&Session>,
     prepared: Prepared,
+    plugins: bool,
 ) -> Restored {
     let Prepared {
         lock,
@@ -373,15 +362,19 @@ pub(crate) fn restore_prepared(
         put_back(editor, backup);
     }
     // 同一个文档在现场中出现不止一次时（文件同时开着文本标签）留作文本标签。
-    let once = |id: &DocumentId| opened.iter().filter(|other| **other == Some(*id)).count() == 1;
-    for page in session.iter().flat_map(|session| &session.page_tabs) {
-        if let Some(&Some(id)) = opened
-            .get(page.tab)
-            .filter(|id| id.as_ref().is_some_and(once))
-        {
-            restored
-                .pages
-                .push((id, (page.plugin.clone(), page.page.clone())));
+    if let Some(session) = session.filter(|s| plugins && !s.page_tabs.is_empty()) {
+        let mut counts = HashMap::<DocumentId, usize>::new();
+        for &id in opened.iter().flatten() {
+            *counts.entry(id).or_default() += 1;
+        }
+        for page in &session.page_tabs {
+            if let Some(&Some(id)) = opened.get(page.tab)
+                && counts.get(&id) == Some(&1)
+            {
+                restored
+                    .pages
+                    .push((id, (page.plugin.clone(), page.page.clone())));
+            }
         }
     }
     editor.set_all_locked(session.is_some_and(|session| session.readonly_all));
@@ -450,20 +443,31 @@ pub(crate) fn restore_prepared(
     restored
 }
 
-/// 启动时恢复上次的现场：同 [`restore_tabs`]，并立即读取当前标签，使第一帧即显示其内容。
+/// 启动时恢复上次的现场，并立即读取当前标签，使第一帧即显示其内容。
 ///
 /// 当前标签是大文件时不读，留给窗口在后台读取（见 [`App::load_at_launch`]）。
-pub(crate) fn restore_at_launch(
+pub(crate) fn restore_launch(
     editor: &mut Editor,
     session: Option<&Session>,
     root: Option<&Path>,
+    plugins: bool,
 ) -> Restored {
-    let restored = restore_tabs(editor, session, root);
+    let prepared = prepare_restore(editor.root(), session, root);
+    let restored = restore_prepared(editor, session, prepared, plugins);
     let path = editor.active().and_then(|d| d.path.as_deref());
     if !path.is_some_and(winc_editor::opens_as_large) {
         editor.load_active();
     }
     restored
+}
+
+#[cfg(test)]
+pub(crate) fn restore_at_launch(
+    editor: &mut Editor,
+    session: Option<&Session>,
+    root: Option<&Path>,
+) -> Restored {
+    restore_launch(editor, session, root, true)
 }
 
 /// 恢复之前在后台一并读好的备份正文和对应文件的上限（字节，按文件大小合计 64 MiB）。
@@ -881,7 +885,7 @@ impl App {
 
     /// 把已写好的备份交给磁盘保管，同时放开备份目录的锁。
     ///
-    /// 本进程不再记着这些备份，之后关闭标签时不会删除，以后打开该目录时由 `restore_tabs` 读回；
+    /// 本进程不再记着这些备份，之后关闭标签时不会删除，以后打开该目录时由 `restore_prepared` 读回；
     /// 锁放开以后，在本进程中重新打开该目录时也能再取到锁。在已记下现场、准备关闭所有标签时
     /// 调用（切换目录或在 macOS 上关闭窗口）。
     pub(super) fn leave_backups_on_disk(&mut self) {

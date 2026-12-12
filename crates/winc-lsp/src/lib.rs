@@ -19,4 +19,4 @@ pub use server::{
     file_uri, language_id, path_uri, root_for, root_markers, server_with_command, servers_for,
     settings_section, uri_path,
 };
-pub use transport::{Control, Exit, Launch, Setup, Spawned};
+pub use transport::{Control, Exit, Launch, OutputReader, Setup, Spawned};

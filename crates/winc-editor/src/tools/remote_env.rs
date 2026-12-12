@@ -87,21 +87,23 @@ pub fn tool_env(dir: &Path, login: bool) -> Vec<(String, String)> {
         return Vec::new();
     };
     let windows = on_windows(&at.target);
-    environment(&at.target, windows, login, || {
+    environment(&at.target, windows, login, false, || {
         match (remote::may_block(), windows) {
             (false, _) => None,
             (true, true) => windows_path(&at.target),
             (true, false) => login_path(dir),
         }
     })
+    .unwrap_or_default()
 }
 
 fn environment(
     target: &Target,
     windows: bool,
     login: bool,
+    strict: bool,
     query: impl FnOnce() -> Option<String>,
-) -> Vec<(String, String)> {
+) -> Option<Vec<(String, String)>> {
     let mut env = Vec::new();
     let configured = remote::env(target);
     let expands = |name: &str, value: &str| {
@@ -111,6 +113,9 @@ fn environment(
     let login = login && !windows;
     let needed = login || configured.iter().any(|(name, value)| expands(name, value));
     let base = needed.then(query).flatten();
+    if strict && base.is_none() && configured.iter().any(|(name, value)| expands(name, value)) {
+        return None;
+    }
     if login && let Some(path) = &base {
         env.push(("PATH".to_owned(), path.clone()));
     }
@@ -123,21 +128,23 @@ fn environment(
             env.push((name, value));
         }
     }
-    env
+    Some(env)
 }
 
 /// 在指定连接上查询程序环境，查询与命令共用时限和取消信号。
+///
+/// # Errors
+///
+/// 目录不在远端或无法展开配置的搜索路径时返回错误。
 pub(crate) fn session_env(
     dir: &Path,
     session: &remote::Session,
     deadline: Instant,
     cancelled: &dyn Fn() -> bool,
-) -> Vec<(String, String)> {
-    let Some(at) = winc_backend::locate(dir) else {
-        return Vec::new();
-    };
+) -> std::io::Result<Vec<(String, String)>> {
+    let at = winc_backend::locate(dir).ok_or(std::io::ErrorKind::InvalidInput)?;
     let windows = session.host().is_windows();
-    environment(&at.target, windows, true, || {
+    environment(&at.target, windows, true, true, || {
         session
             .search_path(|| {
                 let exec = if windows {
@@ -178,6 +185,7 @@ pub(crate) fn session_env(
             })
             .map(str::to_owned)
     })
+    .ok_or_else(|| std::io::Error::other(winc_i18n::t!("editor-remote-path-unavailable")))
 }
 
 /// 返回在 `dir` 所在的远端主机上查找用户的工具所用的 `PATH`，即 [`tool_env`] 最终设置的

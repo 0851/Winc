@@ -132,7 +132,7 @@ fn strip(
     let p = &app.palette;
     let clip = paint.area.intersect(bar);
     let enabled = anim.frames.len() > 1;
-    let hit = |button, tip: &str| PageHit {
+    let hit = |button, tip: &Arc<str>| PageHit {
         doc: paint.doc,
         id: key.clone(),
         url: None,
@@ -141,7 +141,7 @@ fn strip(
         } else {
             HitKind::Inert
         },
-        tip: Some(Arc::from(tip)),
+        tip: Some(Arc::clone(tip)),
     };
     if paint.focused(key) {
         super::super::dialog::focus_outline(
@@ -152,17 +152,25 @@ fn strip(
             paint.area,
         );
     }
-    let toggle = if state.playing {
-        t!("editor-page-pause")
-    } else {
-        t!("editor-page-play")
-    };
+    use std::sync::OnceLock;
+    use winc_i18n::Locale;
+    static TIPS: [OnceLock<[Arc<str>; 4]>; Locale::COUNT] =
+        [const { OnceLock::new() }; Locale::COUNT];
+    let [previous, play, pause, next] = TIPS[winc_i18n::locale().index()].get_or_init(|| {
+        [
+            Arc::from(t!("editor-page-previous-frame")),
+            Arc::from(t!("editor-page-play")),
+            Arc::from(t!("editor-page-pause")),
+            Arc::from(t!("editor-page-next-frame")),
+        ]
+    });
+    let toggle = if state.playing { pause } else { play };
     let width = BUTTON_H.min(bar.w / 5.0);
     let mut x = bar.x;
     for (button, tip) in [
-        (AnimButton::Previous, t!("editor-page-previous-frame")),
+        (AnimButton::Previous, previous),
         (AnimButton::Toggle, toggle),
-        (AnimButton::Next, t!("editor-page-next-frame")),
+        (AnimButton::Next, next),
     ] {
         let rect = Rect::new(x, bar.y, width, bar.h);
         if enabled && app.pointer.hover == Hover::PluginPage(app.hits.plugin_page.len()) {
@@ -197,8 +205,7 @@ fn strip(
         x += width;
     }
     let count = anim.frames.len();
-    let fallback = format!("{} / {count}", state.frame + 1);
-    let label = anim.label(state.frame).unwrap_or(&fallback);
+    let label = &anim.labels[state.frame];
     let room = (bar.right() - x) * 0.4;
     let text = ellipsize(frame, label, app.fonts.ui, room);
     ui_text(

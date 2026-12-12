@@ -408,7 +408,7 @@ fn apply_edit_checks_the_revision_and_is_one_undo_step() {
     delete_for_test(&dir).unwrap();
 }
 
-/// 带全文的读取来得太快时排队等待，后来的消息按顺序排在它后面，不带全文的读取不必等待。
+/// 两类读取共用时限，延迟后仍按请求顺序应答。
 #[test]
 fn reading_the_whole_text_too_soon_waits_and_keeps_the_order() {
     use std::time::{Duration, Instant};
@@ -430,17 +430,27 @@ fn reading_the_whole_text_too_soon_waits_and_keeps_the_order() {
 
     let read = |id: &str, params: &Json| request(text(id), "winc/getEditor", params.clone());
     app.code_message("acme.a", &read("light", &light));
-    assert_eq!(ids(&mut app), vec![(text("light"), false)]);
+    assert!(ids(&mut app).is_empty());
     app.code_message("acme.a", &read("full", &Json::Null));
     app.code_message("acme.a", &read("after", &light));
     assert_eq!(ids(&mut app), vec![]);
     let wake = app.code_tick(Instant::now());
     assert!(wake.is_some_and(|at| at > Instant::now() + Duration::from_secs(60)));
 
-    app.code_fake_read_ready("acme.a", Instant::now());
-    app.code_tick(Instant::now());
-    let replies = vec![(text("full"), true), (text("after"), false)];
-    assert_eq!(ids(&mut app), replies);
+    let mut replies = Vec::new();
+    for _ in 0..3 {
+        app.code_fake_read_ready("acme.a", Instant::now());
+        app.code_tick(Instant::now());
+        replies.extend(ids(&mut app));
+    }
+    assert_eq!(
+        replies,
+        [
+            (text("light"), false),
+            (text("full"), true),
+            (text("after"), false)
+        ]
+    );
     delete_for_test(&dir).unwrap();
 }
 

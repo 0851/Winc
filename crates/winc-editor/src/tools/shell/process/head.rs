@@ -109,7 +109,7 @@ fn remote_head(
     session: &winc_backend::remote::Session,
 ) -> io::Result<HeadOutput> {
     let mut exec = remote_exec(command, input);
-    let env = crate::remote_env::session_env(dir, session, deadline, &|| cancel.is_cancelled());
+    let env = crate::remote_env::session_env(dir, session, deadline, &|| cancel.is_cancelled())?;
     if cancel.is_cancelled() {
         return Err(io::ErrorKind::Interrupted.into());
     }

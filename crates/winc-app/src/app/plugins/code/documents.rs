@@ -21,15 +21,89 @@ pub(super) struct Subscriptions {
     /// 前段为当前订阅，末尾临时保留需要发送关闭通知的插件。
     plugins: Vec<Arc<str>>,
     active: usize,
-    pending: Option<Pending>,
+    pending: Option<(DocumentId, Option<usize>, usize)>,
+    activation: Option<Instant>,
+    ready: VecDeque<(Arc<str>, u64)>,
+    retired: VecDeque<(
+        String,
+        u64,
+        std::collections::hash_map::IntoKeys<DocumentId, Followed>,
+    )>,
 }
 
-#[derive(Debug)]
+/// 一个进程独立的待投递队列和首次写入受阻的时刻。
+#[derive(Default)]
+pub(super) struct Deliveries {
+    queue: VecDeque<Pending>,
+    blocked: Option<Instant>,
+}
+
+impl Deliveries {
+    /// 是否已投递全部文档事件。
+    pub(super) fn is_empty(&self) -> bool {
+        self.queue.is_empty()
+    }
+}
+
 struct Pending {
     id: DocumentId,
     index: Option<usize>,
-    next: usize,
-    blocked: Option<Instant>,
+    saved: Option<String>,
+    rejected: Option<u64>,
+}
+
+impl Subscriptions {
+    /// 将保存通知排在同一文档的文本同步之后。
+    pub(super) fn saved(
+        &mut self,
+        plugin: &str,
+        process: &mut Process,
+        id: DocumentId,
+        index: usize,
+        body: String,
+    ) {
+        self.queue(
+            Arc::from(plugin),
+            process,
+            Pending {
+                id,
+                index: Some(index),
+                saved: Some(body),
+                rejected: None,
+            },
+        );
+    }
+
+    fn queue(&mut self, plugin: Arc<str>, process: &mut Process, item: Pending) {
+        let deliveries = &mut process.deliveries;
+        if deliveries.queue.is_empty() {
+            self.ready.push_back((plugin, process.generation));
+        }
+        if item.saved.is_none()
+            && let Some(last) = deliveries.queue.back_mut()
+            && last.id == item.id
+            && last.saved.is_none()
+        {
+            last.index = item.index;
+            return;
+        }
+        if deliveries.queue.len() >= Peer::<messages::Parsed>::OUTBOX_LIMITS.0 {
+            process.phase = Phase::Failed;
+            return;
+        }
+        deliveries.queue.push_back(item);
+    }
+
+    /// 转交已结束进程的文档索引，供后续分批释放。
+    pub(super) fn retire(
+        &mut self,
+        plugin: &str,
+        generation: u64,
+        followed: HashMap<DocumentId, Followed>,
+    ) {
+        self.retired
+            .push_back((plugin.to_owned(), generation, followed.into_keys()));
+    }
 }
 
 enum Delivery {
@@ -66,94 +140,259 @@ impl App {
         }
         if subscriptions.plugins.is_empty() {
             subscriptions.pending = None;
-        } else if let Some(pending) = &mut subscriptions.pending {
-            pending.next = 0;
-            pending.blocked = None;
+            subscriptions.activation = None;
+        } else if let Some((_, _, next)) = &mut subscriptions.pending {
+            *next = 0;
         }
         self.editor
             .watch_plugin_documents(!subscriptions.plugins.is_empty());
     }
 
-    /// 每次只核对有变化的文档，跨轮保留尚未处理的插件位置。
-    pub(super) fn code_documents_tick(&mut self, now: Instant) -> Option<Instant> {
-        let subscriptions = &mut self.plugins.as_mut()?.code.documents;
-        if subscriptions.plugins.is_empty() {
-            return None;
-        }
-        let mut pending = subscriptions.pending.take();
-        let mut bytes = BYTES;
+    /// 移除已结束订阅的记录，保留后续进程重新登记的颜色和行标记。
+    fn clean_subscriptions(&mut self, now: Instant) -> Option<Instant> {
+        let code = &mut self.plugins.as_mut()?.code;
         for _ in 0..CHECKS {
-            if pending.is_none() {
-                let Some((id, index)) = self.editor.next_plugin_document() else {
-                    let list = &mut self.plugins.as_mut()?.code.documents;
-                    if list.plugins.len() > list.active {
-                        list.plugins.truncate(list.active);
-                        if list.active == 0 {
-                            self.editor.watch_plugin_documents(false);
-                        }
-                    }
-                    return None;
-                };
-                pending = Some(Pending {
-                    id,
-                    index,
-                    next: 0,
-                    blocked: None,
-                });
+            let Some((plugin, generation, ids)) = code.documents.retired.front_mut() else {
+                break;
+            };
+            let Some(id) = ids.next() else {
+                code.documents.retired.pop_front();
+                continue;
+            };
+            if let Some(at) = self.editor.plugin_document_index(id) {
+                self.editor.documents[at].detach_plugin(*generation);
             }
-            let work = pending.as_mut()?;
-            let followers = &self.plugins.as_ref()?.code.documents.plugins;
-            let plugin = Arc::clone(followers.get(work.next)?);
-            let count = followers.len();
-            let doc = work
-                .index
-                .and_then(|i| self.editor.documents.get(i))
-                .filter(|d| d.id == work.id);
-            if work.index.is_some() && doc.is_none() {
-                // 标签调序后编辑器会按新下标重新登记。
-                pending = None;
+            if !code
+                .running
+                .get(plugin)
+                .is_some_and(|p| p.followed.contains_key(&id))
+            {
+                forget_colors(&mut code.colors, id, plugin);
+                forget_line_marks(&mut code.line_marks, id, plugin);
+            }
+        }
+        let mut due = (!code.documents.retired.is_empty()).then_some(now);
+        if let Some(at) = code.documents.activation {
+            if now >= at {
+                code.documents.activation = None;
+                self.editor.watch_plugin_documents(true);
+            } else {
+                due = Some(due.map_or(at, |old| old.min(at)));
+            }
+        }
+        due
+    }
+
+    /// 每轮为新事件保留至少一半的检查次数，阻塞的进程每轮至多重试一次。
+    pub(super) fn code_documents_tick(&mut self, now: Instant) -> Option<Instant> {
+        let mut due = self.clean_subscriptions(now);
+        let mut bytes = BYTES;
+        let retries = self.plugins.as_ref()?.code.documents.ready.len();
+        let attempts = retries.min(CHECKS / 2);
+        for _ in 0..attempts {
+            let code = &mut self.plugins.as_mut()?.code;
+            let (plugin, generation) = code.documents.ready.pop_front()?;
+            let Some(process) = code
+                .running
+                .get_mut(&*plugin)
+                .filter(|p| p.generation == generation)
+            else {
+                continue;
+            };
+            if process.phase == Phase::Starting {
+                code.documents.ready.push_back((plugin, generation));
                 continue;
             }
-            let plugins = self.plugins.as_ref()?;
-            let wanted = doc.is_some_and(|doc| {
-                eligible(doc)
-                    && plugins
-                        .active
-                        .code
-                        .get(&*plugin)
-                        .is_some_and(|c| c.follows(doc.highlighter.language().id))
-            });
-            let process = plugins.code.running.get(&*plugin);
-            if wanted
-                && process.is_none_or(|p| matches!(p.phase, Phase::Exiting(_)))
-                && !plugins.code.crashes.iter().any(|(id, at)| {
-                    id == &*plugin && now.saturating_duration_since(*at) < EXIT_WINDOW
-                })
-            {
-                let _ = self.code_activate(&plugin, false);
-            }
+            let mut item = process.deliveries.queue.pop_front()?;
+            let blocked = process.deliveries.blocked;
+            let result = self.deliver_document(&plugin, &mut item, bytes, now);
             let code = &mut self.plugins.as_mut()?.code;
-            let doc = work.index.and_then(|i| self.editor.documents.get_mut(i));
-            match code.sync_document(&plugin, doc, work, wanted, bytes, now) {
-                Delivery::Accepted(n) => bytes -= n,
-                Delivery::Defer => break,
-                Delivery::Full => {
-                    let since = *work.blocked.get_or_insert(now);
-                    if now.saturating_duration_since(since) < EXIT_GRACE {
-                        code.documents.pending = pending;
-                        return Some(now + RETRY);
-                    }
-                    self.code_transport_failed(&plugin);
+            let process = code.running.get_mut(&*plugin)?;
+            let queue = &mut process.deliveries.queue;
+            match result {
+                Delivery::Accepted(n) => {
+                    bytes -= n;
+                    process.deliveries.blocked = None;
                 }
+                Delivery::Full
+                    if blocked.is_some_and(|since| {
+                        now.saturating_duration_since(since) >= EXIT_GRACE
+                    }) =>
+                {
+                    self.code_transport_failed(&plugin);
+                    continue;
+                }
+                Delivery::Full => {
+                    process.deliveries.blocked.get_or_insert(now);
+                    queue.push_front(item);
+                }
+                Delivery::Defer => queue.push_front(item),
             }
-            work.blocked = None;
-            work.next += 1;
-            if work.next == count {
-                pending = None;
+            if !queue.is_empty() {
+                code.documents.ready.push_back((plugin, generation));
+                let at = if process.deliveries.blocked.is_some() {
+                    now + RETRY
+                } else {
+                    now
+                };
+                due = Some(due.map_or(at, |old| old.min(at)));
             }
         }
-        self.plugins.as_mut()?.code.documents.pending = pending;
+        if retries > attempts {
+            let at = now + RETRY;
+            due = Some(due.map_or(at, |old| old.min(at)));
+        }
+        self.send_documents(now, CHECKS - attempts, bytes, due)
+    }
+
+    fn send_documents(
+        &mut self,
+        now: Instant,
+        checks: usize,
+        mut bytes: usize,
+        mut due: Option<Instant>,
+    ) -> Option<Instant> {
+        for _ in 0..checks {
+            let list = &mut self.plugins.as_mut()?.code.documents;
+            if list.plugins.is_empty() {
+                return due;
+            }
+            let Some((id, index, next)) = list.pending.take().or_else(|| {
+                self.editor
+                    .next_plugin_document()
+                    .map(|(id, index)| (id, index, 0))
+            }) else {
+                if list.plugins.len() > list.active && list.ready.is_empty() {
+                    list.plugins.truncate(list.active);
+                    if list.active == 0 {
+                        self.editor.watch_plugin_documents(false);
+                    }
+                }
+                return due;
+            };
+            let index = index.and_then(|at| {
+                if self.editor.documents.get(at).is_some_and(|d| d.id == id) {
+                    Some(at)
+                } else {
+                    self.editor.plugin_document_index(id)
+                }
+            });
+            let plugin = Arc::clone(list.plugins.get(next)?);
+            if next + 1 < list.plugins.len() {
+                list.pending = Some((id, index, next + 1));
+            }
+            let mut item = Pending {
+                id,
+                index,
+                saved: None,
+                rejected: None,
+            };
+            let plugins = self.plugins.as_ref()?;
+            let process = plugins.code.running.get(&*plugin);
+            if process.is_none_or(|p| matches!(p.phase, Phase::Exiting(_)))
+                && index
+                    .and_then(|at| self.editor.documents.get(at))
+                    .is_some_and(|d| {
+                        d.id == id
+                            && eligible(d)
+                            && plugins
+                                .active
+                                .code
+                                .get(&*plugin)
+                                .is_some_and(|c| c.follows(d.highlighter.language().id))
+                    })
+            {
+                if let Some(at) = plugins
+                    .code
+                    .crashes
+                    .iter()
+                    .rev()
+                    .find(|(name, _)| name == &*plugin)
+                    .map(|(_, at)| *at + EXIT_WINDOW)
+                    .filter(|at| *at > now)
+                {
+                    let next = &mut self.plugins.as_mut()?.code.documents.activation;
+                    *next = Some(next.map_or(at, |old| old.min(at)));
+                    due = Some(due.map_or(at, |old| old.min(at)));
+                } else {
+                    let _ = self.code_activate(&plugin, false);
+                }
+            }
+            let code = &mut self.plugins.as_mut()?.code;
+            let Some(process) = code
+                .running
+                .get_mut(&*plugin)
+                .filter(|p| p.phase == Phase::Running)
+            else {
+                continue;
+            };
+            if process.deliveries.blocked.is_some() {
+                code.documents.queue(plugin, process, item);
+                continue;
+            }
+            let result = self.deliver_document(&plugin, &mut item, bytes, now);
+            if let Delivery::Accepted(n) = result {
+                bytes -= n;
+                continue;
+            }
+            let code = &mut self.plugins.as_mut()?.code;
+            if matches!(result, Delivery::Defer) {
+                code.documents.pending = Some((id, index, next));
+                return Some(now);
+            }
+            let process = code.running.get_mut(&*plugin)?;
+            process.deliveries.blocked = Some(now);
+            let at = now + RETRY;
+            due = Some(due.map_or(at, |old| old.min(at)));
+            code.documents.queue(plugin, process, item);
+        }
         Some(now)
+    }
+
+    fn deliver_document(
+        &mut self,
+        plugin: &str,
+        item: &mut Pending,
+        budget: usize,
+        now: Instant,
+    ) -> Delivery {
+        let Some(plugins) = self.plugins.as_mut() else {
+            return Delivery::Accepted(0);
+        };
+        let index = item.index.and_then(|at| {
+            self.editor
+                .documents
+                .get(at)
+                .filter(|doc| doc.id == item.id)
+                .map(|_| at)
+                .or_else(|| self.editor.plugin_document_index(item.id))
+        });
+        let doc = index.and_then(|at| self.editor.documents.get_mut(at));
+        let wanted = doc.as_ref().is_some_and(|doc| {
+            eligible(doc)
+                && plugins
+                    .active
+                    .code
+                    .get(plugin)
+                    .is_some_and(|c| c.follows(doc.highlighter.language().id))
+        });
+        let revision = doc.as_ref().map(|doc| doc.revision);
+        let result = plugins
+            .code
+            .sync_document(plugin, doc, item, wanted, budget, now);
+        if matches!(result, Delivery::Full) {
+            item.rejected = revision;
+        }
+        if let Delivery::Accepted(_) = result
+            && let Some(body) = &item.saved
+            && let Some(process) = plugins.code.running.get_mut(plugin)
+        {
+            let body = body.clone();
+            if !process.enqueue(body.len(), now, move || body) {
+                return Delivery::Full;
+            }
+        }
+        result
     }
 }
 
@@ -188,11 +427,13 @@ impl CodeProcesses {
         if let Some(previous) = process.followed.get(&id)
             && (!wanted
                 || doc.as_ref().is_none_or(|d| {
-                    previous.language != d.highlighter.language().id || !d.plugin_attached(link)
+                    previous.language != d.highlighter.language().id
+                        || previous.path != d.path
+                        || !d.plugin_attached(link)
                 }))
         {
-            if !process.send(closed(id), now) {
-                return Delivery::Accepted(0);
+            if !process.enqueue(128, now, move || closed(id)) {
+                return Delivery::Full;
             }
             if let Some(doc) = &mut doc {
                 doc.detach_plugin(link);
@@ -226,26 +467,36 @@ impl CodeProcesses {
             }) {
                 return Delivery::Full;
             }
-            doc.attach_plugin(link);
+            doc.follow_plugin(link, &process.owner);
+            forget_colors(&mut self.colors, id, plugin);
+            forget_line_marks(&mut self.line_marks, id, plugin);
             process.followed.insert(
                 id,
                 Followed {
                     language: doc.highlighter.language().id,
+                    path: doc.path.clone(),
                     sent: VecDeque::from([sent]),
                 },
             );
             return Delivery::Accepted(bytes);
         };
-        let changes = if work.blocked.is_some() {
+        let changes = if work.rejected.is_some_and(|rejected| rejected != revision) {
             DocumentChanges::Full(text.clone())
         } else if let Some(changes) = doc.plugin_changes(link) {
             changes
+        } else if base != revision {
+            DocumentChanges::Full(text.clone())
         } else {
             return Delivery::Accepted(0);
         };
         let bytes = match &changes {
             DocumentChanges::Full(text) => text.len_bytes(),
             DocumentChanges::Incremental(items) => items.iter().map(|c| c.text.len() + 128).sum(),
+        };
+        let (changes, bytes) = if bytes > BYTES {
+            (DocumentChanges::Full(text.clone()), text.len_bytes())
+        } else {
+            (changes, bytes)
         };
         if bytes > budget {
             return Delivery::Defer;

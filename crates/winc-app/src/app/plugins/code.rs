@@ -63,7 +63,7 @@ const IGNORED_LIMIT: u32 = 1000;
 const INTERACTION_WINDOW: Duration = Duration::from_secs(5);
 /// 用户操作插件之后，`winc/applyEdit` 在这段时间内有效（30 秒）。
 const EDIT_WINDOW: Duration = Duration::from_secs(30);
-/// 带全文的 `winc/getEditor` 每个插件每秒至多读取的字节数。
+/// `winc/getEditor` 每个插件每秒至多读取的字节数。
 const READ_RATE: u64 = 32 << 20;
 
 /// 进程所处的阶段。
@@ -83,6 +83,7 @@ enum Phase {
 struct Followed {
     /// 发给进程时文档的语言。语言改变后文档对进程先关闭再重新打开。
     language: &'static str,
+    path: Option<PathBuf>,
     /// 最近发给进程的版本及该版本文本的行数，用于换算插件为这些版本给出的颜色。
     sent: VecDeque<(u64, usize)>,
 }
@@ -99,7 +100,9 @@ struct Process {
     /// 启动完成后建立的连接。
     peer: Option<Peer<messages::Parsed>>,
     /// 进程启动之前排入的消息，启动后在 `winc/initialize` 之后依次发出。
-    queue: Vec<String>,
+    queue: VecDeque<String>,
+    reopen: VecDeque<DocumentId>,
+    stalled: Option<Instant>,
     queued_bytes: usize,
     /// 发给进程的最近一份设置值。
     settings: Json,
@@ -115,18 +118,22 @@ struct Process {
     interaction: Option<Instant>,
     /// 最近一次操作的时刻与当时可编辑的文档，成功修改后清空。
     edit_grant: Option<(Instant, Vec<DocumentId>)>,
-    /// 下一次带全文的 `winc/getEditor` 可以处理的时刻，见 [`READ_RATE`]。
+    /// 下一次`winc/getEditor` 可以处理的时刻，见 [`READ_RATE`]。
     read_ready: Instant,
     /// 等待 `read_ready` 的消息，按收到的顺序排列。不为空时后来的消息也排在这里。
     backlog: VecDeque<messages::Inbound>,
     /// 文档订阅以本次启动的序号为标识。
     followed: HashMap<DocumentId, Followed>,
+    owner: Arc<()>,
+    deliveries: documents::Deliveries,
     /// 在工作线程上执行的请求，进程停止时一并结束。
     jobs: Vec<host::Job>,
     /// 已用过的请求序号。
     tokens: u64,
     /// 工作线程执行完的请求，由 [`App::code_wake`] 取走后应答。
     replies: host::Replies,
+    /// 已完成的应答开始等待写入空间的时刻。
+    reply_wait: Option<Instant>,
     /// 分块传输只保留当前进程的读写进度。
     transfers: host::Transfers,
     /// 进程在状态栏上显示的文字项。
@@ -162,7 +169,9 @@ impl Process {
             phase: Phase::Starting,
             launch: None,
             peer: None,
-            queue: Vec::new(),
+            queue: VecDeque::new(),
+            reopen: VecDeque::new(),
+            stalled: None,
             queued_bytes: 0,
             settings: Json::Null,
             activity: now,
@@ -174,9 +183,12 @@ impl Process {
             read_ready: now,
             backlog: VecDeque::new(),
             followed: HashMap::new(),
+            owner: Arc::new(()),
+            deliveries: Default::default(),
             jobs: Vec::new(),
             tokens: 0,
             replies: host::Replies::default(),
+            reply_wait: None,
             transfers: host::Transfers::default(),
             status: Vec::new(),
             asking: None,
@@ -197,6 +209,7 @@ impl Process {
 
     fn idle(&self) -> bool {
         self.followed.is_empty()
+            && self.deliveries.is_empty()
             && self.status.is_empty()
             && self.jobs.is_empty()
             && self.asking.is_none()
@@ -206,10 +219,12 @@ impl Process {
 
     /// 控制消息和应答必须按序送达，无法入队时停止分派。
     fn send(&mut self, body: String, now: Instant) -> bool {
-        if self.phase == Phase::Starting {
+        if self.phase == Phase::Starting
+            || self.phase == Phase::Running && (!self.reopen.is_empty() || !self.queue.is_empty())
+        {
             if self.queue.len() < MAX_QUEUED && body.len() <= STARTUP_BYTES - self.queued_bytes {
                 self.queued_bytes += body.len();
-                self.queue.push(body);
+                self.queue.push_back(body);
                 self.activity = now;
                 return true;
             }
@@ -285,12 +300,15 @@ pub(crate) struct CodeProcesses {
     colors: HashMap<DocumentId, Vec<colors::Colors>>,
     /// 插件为跟踪的文档给出的行标记，每个插件各自更新。
     line_marks: HashMap<DocumentId, marks::LineMarks>,
+    /// 进程退出后使已合并的行标记失效。
+    mark_epoch: u64,
     /// 最近一次检查时各进程的文件标记总数，变化时重绘。
     marks_count: usize,
     /// 最近告知进程的工作区目录。
     workspace: Option<PathBuf>,
     /// 最近告知进程的工作区所在远端主机及其连接状况。
     connection: Option<(winc_backend::Target, workspace::Link)>,
+    connection_epoch: u64,
     /// 已经用过的状态栏文字项序号。
     status_serial: u64,
     /// 最近一次检查时各进程的状态栏文字项总数，变化时重绘状态栏。
@@ -473,7 +491,7 @@ impl App {
             .and_then(|plugins| plugins.code.running.get_mut(plugin))
             .map(|process| {
                 process.queued_bytes = 0;
-                std::mem::take(&mut process.queue)
+                std::mem::take(&mut process.queue).into()
             })
             .unwrap_or_default()
     }

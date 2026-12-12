@@ -149,6 +149,7 @@ impl Chunks {
 #[derive(Debug)]
 pub(super) struct Colors {
     plugin: String,
+    owner: std::sync::Weak<()>,
     revision: u64,
     lines: usize,
     tokens: Chunks,
@@ -265,8 +266,12 @@ impl App {
         let (Some(plugins), Some(doc)) = (self.plugins.as_mut(), self.editor.document(id)) else {
             return;
         };
-        let sent = (plugins.code.running.get(plugin))
-            .and_then(|process| process.followed.get(&id))
+        let Some(process) = plugins.code.running.get(plugin) else {
+            return;
+        };
+        let sent = process
+            .followed
+            .get(&id)
             .and_then(|followed| followed.sent.iter().find(|&&(at, _)| at == revision));
         let (Some(rope), Some(&(_, count))) = (doc.text().rope(), sent) else {
             return;
@@ -282,6 +287,7 @@ impl App {
         }
         let mut given = Colors {
             plugin: plugin.to_owned(),
+            owner: Arc::downgrade(&process.owner),
             revision,
             lines: count,
             tokens,
@@ -339,7 +345,11 @@ impl App {
         merged: &mut Vec<Token>,
     ) {
         let list = (self.plugins.as_ref()).and_then(|p| p.code.colors.get(&doc.id));
-        for colors in list.into_iter().flatten() {
+        for colors in list
+            .into_iter()
+            .flatten()
+            .filter(|c| c.owner.strong_count() != 0)
+        {
             overlay(tokens, merged, colors.row(doc, line), from, len);
         }
     }
