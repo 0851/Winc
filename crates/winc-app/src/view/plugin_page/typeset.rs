@@ -9,7 +9,6 @@ use super::*;
 use crate::app::ScrollArea;
 use crate::app::plugins::page_input::PageTable;
 use crate::app::plugins::pages::MAX_SPAN_LINKS;
-use crate::app::preview::markdown::laid::has_toggles;
 use crate::layout::{TypesetJob, TypesetRow, hscrollbar_thumb};
 use crate::view::preview::markdown::table::draw_table_fades;
 use crate::view::preview::typeset_items::{draw_check, draw_typeset_items};
@@ -125,17 +124,9 @@ pub(super) fn lay(
         color: cx.colors.text,
         depth: 0,
     };
-    // 内容相同、有开合状态的块从第二个起带上序号，各自记录开合状态。
-    let mut repeats: HashMap<u64, u32> = HashMap::new();
     let mut laid = Vec::with_capacity(job.blocks.len());
-    for block in job.blocks {
-        cx.repeat = match has_toggles(block) {
-            true => {
-                let hash = winc_typeset::memo_key(|hasher| std::hash::Hash::hash(block, hasher));
-                *repeats.entry(hash).and_modify(|n| *n += 1).or_insert(0)
-            }
-            false => 0,
-        };
+    for (index, block) in job.blocks.iter().enumerate() {
+        cx.repeat = job.repeats.get(index).copied().unwrap_or(0);
         let mut out = Out::default();
         cx.text.clear();
         cx.chars = 0;
@@ -192,14 +183,19 @@ pub(super) fn draw(
         let clip = strip.map_or(clip, |strip| clip.intersect(strip));
         let at = |r: &Rect| Rect::new(left - off + r.x, y + r.y, r.w, r.h);
         match item {
-            Item::Link { rect, url, .. } => {
+            Item::Link {
+                rect,
+                url,
+                occurrence,
+                ..
+            } => {
                 let rect = at(rect);
                 let visible = rect.intersect(clip);
                 if visible.w <= 0.0 || visible.h <= 0.0 {
                     continue;
                 }
                 let focused = paint.focus.as_deref().is_some_and(|focus| laid.links.iter().any(|(at,key)| {
-                    &**key == focus && matches!(&block.items[*at], Item::Link { url: first, .. } if Arc::ptr_eq(first,url))
+                    &**key == focus && matches!(&block.items[*at], Item::Link { occurrence: first, .. } if first == occurrence)
                 }));
                 if focused {
                     let ring = rect.inset(-2.0, -2.0);

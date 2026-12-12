@@ -216,12 +216,12 @@ impl App {
     }
 
     /// 返回指针所指控件或图片热点的范围和提示。
-    pub(crate) fn page_tip(&self) -> Option<(Rect, String)> {
+    pub(crate) fn page_tip(&self) -> Option<(Rect, Arc<str>)> {
         let Hover::PluginPage(at) = self.pointer.hover else {
             return None;
         };
         let (rect, hit) = self.page_hit_at(at, self.pointer.mouse)?;
-        Some((rect, hit.tip.as_deref()?.to_owned()))
+        Some((rect, hit.tip?))
     }
 
     /// 指针是否停在插件页面的输入框上。

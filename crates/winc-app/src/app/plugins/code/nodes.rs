@@ -48,6 +48,7 @@ pub(super) struct Reader {
     text: usize,
     /// 还可以保留的表格单元格数。
     cells: usize,
+    blocks: usize,
     /// 剩余的元数据字节数。
     metadata: usize,
     /// 已保留的节点数。
@@ -71,6 +72,7 @@ impl Reader {
             strict: false,
             text: MAX_PAGE_TEXT,
             cells: MAX_PAGE_CELLS,
+            blocks: super::super::pages::MAX_BLOCKS,
             metadata: MAX_METADATA,
             nodes: 0,
             scanned: 0,
@@ -122,7 +124,7 @@ impl Reader {
         if self.strict && (item.get("id").is_some() && id.is_none() || exceeds_limits(item)) {
             return None;
         }
-        let mut kind = kind(item, id, self.strict)?;
+        let mut kind = kind(item, id, self)?;
         if kind.is_container() && depth >= MAX_DEPTH {
             return None;
         }
@@ -150,7 +152,9 @@ impl Reader {
             self.text.checked_sub(kind.text_len())?,
             self.cells.checked_sub(kind.cell_count())?,
         );
+        let blocks = self.blocks.checked_sub(kind.blocks())?;
         self.metadata = self.metadata.checked_sub(kind.metadata())?;
+        self.blocks = blocks;
         (self.text, self.cells) = (text, cells);
         self.inputs += usize::from(matches!(kind, NodeKind::Input { .. }));
         self.controls += usize::from(control);
@@ -320,14 +324,15 @@ fn tone(item: &Json) -> Option<Tone> {
 }
 
 /// 读取一个节点的种类和内容，容器的子节点留空。类型未知或缺少必需的字段时为 `None`。
-fn kind(item: &Json, id: Option<&str>, strict: bool) -> Option<NodeKind> {
+fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
+    let strict = reader.strict;
     let kind = item.get("type")?.as_str()?;
     let text = || item.get("text")?.as_str().map(|text| clip(text, MAX_TEXT));
     match kind {
         "heading" => Some(NodeKind::Heading(text()?)),
         "text" => text_kind(item),
         "separator" => Some(NodeKind::Separator),
-        "markdown" => typeset::markdown(item),
+        "markdown" => typeset::markdown(item, reader),
         "math" => typeset::math(item),
         "table" => typeset::table(item, strict),
         "image" => media::image(item),
@@ -346,7 +351,14 @@ fn kind(item: &Json, id: Option<&str>, strict: bool) -> Option<NodeKind> {
                 kind: InputKind::Text,
                 language: Some(language.into()),
                 caption: controls::caption(item),
-                value: clip(item.get("text")?.as_str()?, MAX_CODE_TEXT),
+                value: {
+                    let mut text = clip(item.get("text")?.as_str()?, MAX_CODE_TEXT);
+                    if text.contains('\r') {
+                        text = text.replace("\r\n", "\n").replace('\r', "\n");
+                    }
+                    text.retain(|c| matches!(c, '\n' | '\t') || !c.is_control());
+                    Arc::new(text)
+                },
                 placeholder: String::new(),
                 multiline: true,
             })
@@ -410,7 +422,7 @@ fn kind(item: &Json, id: Option<&str>, strict: bool) -> Option<NodeKind> {
                 kind,
                 language: None,
                 caption: controls::caption(item),
-                value: field("value", MAX_FIELD_TEXT, multiline),
+                value: Arc::new(field("value", MAX_FIELD_TEXT, multiline)),
                 placeholder: field("placeholder", MAX_TEXT, false),
                 multiline,
             })

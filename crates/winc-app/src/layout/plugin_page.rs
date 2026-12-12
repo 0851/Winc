@@ -59,9 +59,13 @@ pub(crate) trait PageMeasure {
     fn text(&mut self, font: Font, text: &str) -> f32;
     /// 标识为 `id` 的多行输入框在宽度 `width` 下按内容折行后的高度（逻辑像素）。
     fn field(&mut self, id: &str, width: f32) -> f32;
-    /// 登记图片并返回按密度换算后的逻辑尺寸。
-    fn image(&mut self, _source: &MediaSource) -> Option<(f32, f32)> {
+    /// 命名图片按实际内容核对版本。
+    fn asset(&self, _name: &str) -> Option<u64> {
         None
+    }
+    /// 登记图片，返回按密度换算后的逻辑尺寸和解码是否失败。
+    fn image(&mut self, _source: &MediaSource) -> (Option<(f32, f32)>, bool) {
+        (None, false)
     }
     /// 取出这个块排版依赖的图片。
     fn take_images(&mut self) -> HashMap<ImageId, MediaSource> {
@@ -75,6 +79,8 @@ pub(crate) trait PageMeasure {
 pub(crate) struct TypesetJob<'a> {
     /// 要排的各块。
     pub blocks: &'a [Block],
+    /// 折叠块的出现次序。
+    pub repeats: &'a [u32],
     /// 在读取线程上解析的图片引用。
     pub images: &'a [ImageRef],
     /// 块的宽度（逻辑像素）。
@@ -309,6 +315,8 @@ pub(crate) enum Gap {
 /// 一个块排好的各行。
 #[derive(Debug)]
 pub(crate) struct Laid {
+    fields: Vec<FieldSlot>,
+    sections: Vec<u64>,
     /// 各行，位置相对块的上沿。
     pub rows: Vec<PageRow>,
     /// 按绘制顺序分组的纵向范围，横排子列的行可以重叠。
@@ -480,6 +488,10 @@ pub(crate) struct PageLayout {
     pub blocks: Vec<TopBlock>,
     /// 可以重用的块，键为块的内容散列。
     cache: HashMap<u64, Arc<Laid>>,
+    sections: HashMap<u64, typeset::Section>,
+    named: HashMap<Arc<str>, Option<u64>>,
+    /// 剩余排版块在下一帧继续。
+    pub pending: bool,
     dependencies: HashMap<ImageId, Vec<u64>>,
     drawn: bool,
     /// 排版引擎的排版缓存，宽度、字体和配色都不变时跨次排版保留。
@@ -514,6 +526,18 @@ pub(crate) fn heading_line(size: f32) -> f32 {
 }
 
 impl PageLayout {
+    /// 图片库变化后只核对本布局引用的名称。
+    pub(crate) fn refresh_assets(&mut self, revision: u64, measure: &dyn PageMeasure) {
+        if self.key.images != revision
+            && self
+                .named
+                .iter()
+                .all(|(name, old)| measure.asset(name) == *old)
+        {
+            self.key.images = revision;
+        }
+    }
+
     /// 按 `key` 中的宽度和字体排出内容 `tree`，标签组按显示状态 `view` 打开子节点。
     ///
     /// `old` 是这个页面上一次的布局，宽度和字体相同时内容散列未变的块直接重用。
@@ -524,15 +548,15 @@ impl PageLayout {
         old: Option<PageLayout>,
         measure: &mut dyn PageMeasure,
     ) -> PageLayout {
-        let (cache, mut memo) = match old {
+        let (cache, mut memo, sections) = match old {
             Some(old)
                 if old.key.width == key.width
                     && old.key.font == key.font
                     && old.key.theme == key.theme =>
             {
-                (old.cache, old.memo)
+                (old.cache, old.memo, old.sections)
             }
-            _ => (HashMap::new(), PageMemo::default()),
+            _ => (HashMap::new(), PageMemo::default(), HashMap::new()),
         };
         memo.0.prepare(winc_typeset::memo_key(|hasher| {
             use std::hash::Hash;
@@ -545,26 +569,53 @@ impl PageLayout {
             size: key.font[0],
             width: key.width,
             fields: Vec::new(),
+            sections,
+            used: Vec::new(),
+            remaining: 128,
+            pending: false,
         };
+        let mut named = HashMap::new();
+        let mut fields = Vec::new();
+        let mut live = HashSet::new();
         let mut fresh: HashMap<u64, Arc<Laid>> = HashMap::new();
         let mut blocks = Vec::new();
         let mut dependencies: HashMap<ImageId, Vec<u64>> = HashMap::new();
         let (mut y, mut prev) = (0.0, None);
         for range in block_ranges(&tree.roots) {
-            let hash = block_key(&tree.roots, range.clone(), view, key.images);
+            let hash = block_key(
+                &tree.roots,
+                range.clone(),
+                view,
+                &mut |source| match source {
+                    MediaSource::Key(name, _) => named
+                        .entry(name.clone())
+                        .or_insert_with(|| flow.m.asset(name))
+                        .unwrap_or_default(),
+                    MediaSource::Blob(blob) => blob.hash,
+                },
+            );
             let (first, last) = (
                 gap_kind(&tree.roots[range.start]),
                 gap_kind(&tree.roots[range.end - 1]),
             );
-            let reused = hash.and_then(|hash| fresh.get(&hash).or_else(|| cache.get(&hash)));
+            let reused = fresh
+                .get(&hash)
+                .or_else(|| cache.get(&hash))
+                .filter(|laid| {
+                    laid.fields
+                        .iter()
+                        .all(|s| flow.m.field(&s.id, s.width) == s.h)
+                });
             let laid = match reused {
                 Some(laid) => Arc::clone(laid),
                 None => Arc::new(flow.block(&tree.roots, range)),
             };
             for path in laid.images.keys() {
-                dependencies.entry(*path).or_default().extend(hash);
+                dependencies.entry(*path).or_default().push(hash);
             }
-            if let Some(hash) = hash {
+            fields.extend_from_slice(&laid.fields);
+            live.extend(laid.sections.iter().copied());
+            if !flow.pending {
                 fresh.insert(hash, Arc::clone(&laid));
             }
             if let Some(prev) = prev {
@@ -574,8 +625,13 @@ impl PageLayout {
             blocks.push(TopBlock { y, laid });
             y += h;
             prev = Some(last);
+            if flow.pending {
+                break;
+            }
         }
-        let fields = flow.fields;
+        let pending = flow.pending;
+        let mut sections = flow.sections;
+        sections.retain(|key, _| live.contains(key));
         memo.0
             .sweep(fresh.values().flat_map(|laid| laid.memo_keys()));
         PageLayout {
@@ -591,6 +647,9 @@ impl PageLayout {
             dependencies,
             drawn: false,
             cache: fresh,
+            named,
+            pending,
+            sections,
             memo,
             height: y,
             max_scroll: 0.0,

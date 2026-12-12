@@ -578,49 +578,9 @@ pub fn parse(text: &str) -> Markdown {
 
 /// 解析 `text`，按 `options` 显示；只给出软换行的显示方式时也可以直接传 [`SoftBreaks`]。
 pub fn parse_with(text: &str, options: impl Into<Options>) -> Markdown {
-    let mut builder = Builder {
-        source: text,
-        options: options.into(),
-        ..Builder::default()
-    };
-    let input = emphasis::Input::new(text);
-    for (event, range) in input.events() {
-        // 顶层段落开头的 1–3 个空格不属于段落（CommonMark 4.8）；段落的范围从行首算起，段首
-        // 输入的空格仍属于该段落，光标在其中有位置。
-        let block_start =
-            if matches!(event, Event::Start(Tag::Paragraph)) && builder.stack.is_empty() {
-                let line_start = text[..range.start].rfind('\n').map_or(0, |n| n + 1);
-                if line_start < range.start
-                    && text[line_start..range.start]
-                        .bytes()
-                        .all(|b| matches!(b, b' ' | b'\t'))
-                {
-                    line_start
-                } else {
-                    range.start
-                }
-            } else {
-                range.start
-            };
-        // 顶层块开始的地方：不在任何容器、段落、代码块、HTML 块里。分隔线没有开始、结束两个
-        // 事件，只有一个。
-        if matches!(event, Event::Start(_) | Event::Rule)
-            && builder.stack.is_empty()
-            && builder.inline.is_none()
-            && builder.code.is_none()
-            && builder.html.is_none()
-        {
-            builder.start_at = block_start;
-        }
-        let is_task_marker = matches!(event, Event::TaskListMarker(_));
-        (builder.start, builder.cursor, builder.end) = (block_start, range.start, range.end);
-        builder.event(event);
-        if builder.inline.is_some() && !is_task_marker {
-            let leaf = builder.leaf.get_or_insert(block_start..range.end);
-            *leaf = leaf.start.min(block_start)..leaf.end.max(range.end);
-        }
-    }
-    builder.finish(text)
+    budget::build(text, options.into(), usize::MAX)
+        .unwrap_or_default()
+        .finish(text)
 }
 
 /// 正在收集行内文字的块。
@@ -653,6 +613,7 @@ enum Container {
 /// 解析过程中逐步收集块和行内文字的状态。
 #[derive(Debug, Default)]
 struct Builder<'s> {
+    placed: usize,
     /// 原文。
     source: &'s str,
     /// 当前事件在原文中的范围（`start..end`），以及在其中已经对照到哪里（见 [`locate`]）。
@@ -891,6 +852,7 @@ impl Builder<'_> {
 
     /// 把块放进最内层的容器；没有打开的容器时作为顶层块。
     fn place(&mut self, block: Block) {
+        self.placed += 1;
         match self.stack.last_mut() {
             Some(
                 Container::Quote(_, blocks)
@@ -1267,7 +1229,7 @@ impl Builder<'_> {
         inline.push(IMAGE_MARK.encode_utf8(&mut [0; 4]), style);
     }
 
-    fn finish(mut self, source: &str) -> Markdown {
+    fn finish_blocks(&mut self, source: &str) -> usize {
         self.finish_inline();
         // 没关上的容器（不会出现，pulldown-cmark 总是成对给出）按顺序收下。
         while !self.stack.is_empty() {
@@ -1298,7 +1260,12 @@ impl Builder<'_> {
                 self.ranges.push(range);
             }
         }
-        let has_toc = toc::contents(&mut self.root[..main]);
+        main
+    }
+
+    fn finish(mut self, source: &str) -> Markdown {
+        let main = self.finish_blocks(source);
+        let has_toc = toc::contents(&mut self.root[..main], |_, _| true).unwrap_or(false);
         for (block, range) in self.root.iter_mut().zip(&self.ranges) {
             rebase(block, range.start);
         }
@@ -1463,6 +1430,7 @@ fn align(align: Alignment) -> Align {
 
 mod autolink;
 mod blank;
+mod budget;
 pub mod cells;
 mod delims;
 mod emoji;
@@ -1477,6 +1445,7 @@ mod item;
 mod list;
 mod mark;
 mod parse_options;
+pub use budget::{parse_bounded, storage};
 mod shrink;
 pub mod syntax;
 mod table_math;

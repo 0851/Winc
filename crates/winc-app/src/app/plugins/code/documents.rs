@@ -51,7 +51,6 @@ struct Pending {
     id: DocumentId,
     index: Option<usize>,
     saved: Option<String>,
-    rejected: Option<u64>,
 }
 
 impl Subscriptions {
@@ -72,7 +71,6 @@ impl Subscriptions {
                 index: Some(index),
                 saved: Some(body),
                 check: None,
-                rejected: None,
             },
         );
     }
@@ -230,7 +228,6 @@ impl App {
                     index: Some(index),
                     saved: None,
                     check: None,
-                    rejected: None,
                 }
             };
             let result = self.deliver_document(&plugin, &mut item, bytes, now);
@@ -300,7 +297,6 @@ impl App {
                 index,
                 saved: None,
                 check: None,
-                rejected: None,
             };
             let plugins = self.plugins.as_ref()?;
             let process = plugins.code.running.get(&*plugin);
@@ -448,13 +444,9 @@ impl App {
             None
         };
         let doc = index.and_then(|at| self.editor.documents.get_mut(at));
-        let revision = doc.as_ref().map(|doc| doc.revision);
         let result = plugins
             .code
             .sync_document(plugin, doc, item, (wanted, folder), budget, now);
-        if matches!(result, Delivery::Full) {
-            item.rejected = revision;
-        }
         if let Delivery::Accepted(_) = result
             && let Some(body) = &item.saved
             && let Some(process) = plugins.code.running.get_mut(plugin)
@@ -551,6 +543,7 @@ impl CodeProcesses {
                     stamp: doc.disk_stamp(),
                     source: work.check.as_deref().and_then(scope::Check::identity),
                     sent: VecDeque::from([sent]),
+                    marked: None,
                 },
             );
             return Delivery::Accepted(bytes);
@@ -562,9 +555,7 @@ impl CodeProcesses {
             followed.stamp = doc.disk_stamp();
             followed.source = work.check.as_deref().and_then(scope::Check::identity);
         }
-        let changes = if work.rejected.is_some_and(|rejected| rejected != revision) {
-            DocumentChanges::Full(text.clone())
-        } else if let Some(changes) = doc.plugin_changes(link) {
+        let changes = if let Some(changes) = doc.plugin_changes(link) {
             changes
         } else if base != revision {
             DocumentChanges::Full(text.clone())

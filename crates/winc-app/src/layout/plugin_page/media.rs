@@ -20,6 +20,7 @@ impl Flow<'_> {
                 let (w, h) = self
                     .m
                     .image(&media.source)
+                    .0
                     .unwrap_or((room, self.size * 2.0));
                 let zoom = width
                     .map(|x| x / w)

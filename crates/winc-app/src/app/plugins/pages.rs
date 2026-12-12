@@ -1,6 +1,5 @@
 //! 代码插件的页面标签：页面内容的模型和窗口中打开的页面。
 
-use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use winc_config::Json;
@@ -27,8 +26,8 @@ pub(crate) use tree::{
     PageNode, PageTree, RichText, Span, SpanColor, SpanStyle, Tone, tabs_key,
 };
 pub(crate) use typeset::{
-    Cell, ImageRef, MAX_CELL_TEXT, MAX_MARKDOWN, MAX_MATH, MAX_PAGE_CELLS, MAX_TABLE_CELLS,
-    MAX_TABLE_COLUMNS, TableSpec, Typeset,
+    Cell, ImageRef, MAX_BLOCKS, MAX_CELL_TEXT, MAX_MARKDOWN, MAX_MATH, MAX_PAGE_CELLS,
+    MAX_TABLE_CELLS, MAX_TABLE_COLUMNS, TableSpec, Typeset,
 };
 
 /// 网址链接的焦点键前缀。按钮和标识链接的焦点键就是插件给出的标识，标识不会以这个字符开头。
@@ -187,20 +186,16 @@ impl PageField {
     /// 创建文字为 `value` 的输入框，`multiline` 为真时可以输入多行。
     fn new(
         id: &str,
-        value: &str,
+        value: &Arc<String>,
         multiline: bool,
         kind: InputKind,
         disabled: bool,
         language: Option<&Arc<str>>,
     ) -> Self {
         let field = if language.is_some() {
-            let mut field = TextField::multiline().keeping_tabs();
-            field.insert(value);
-            field.set_caret(0, false);
-            field.clear_undo();
-            field
+            TextField::multiline().keeping_tabs().shared(value.clone())
         } else {
-            new_field(value, multiline, kind)
+            new_field(value.clone(), multiline, kind)
         };
         Self {
             id: id.to_owned(),
@@ -215,17 +210,16 @@ impl PageField {
 }
 
 /// 返回文字为 `text`、光标在末尾的输入框，`multiline` 为真时可以输入多行。
-fn new_field(text: &str, multiline: bool, kind: InputKind) -> TextField {
+fn new_field(text: Arc<String>, multiline: bool, kind: InputKind) -> TextField {
     let mut field = match kind {
         InputKind::Text if multiline => TextField::multiline(),
         InputKind::Text => TextField::default(),
         InputKind::Password => TextField::masked(),
         InputKind::Int => TextField::with_filter(|c| c.is_ascii_digit() || matches!(c, '-' | '+')),
         InputKind::Float => TextField::with_filter(|c| c.is_ascii_digit() || "-+.eE".contains(c)),
-    };
-    field.set_text(text);
-    field.set_caret(text.len(), false);
-    field.clear_undo();
+    }
+    .shared(text);
+    field.set_caret(field.text().len(), false);
     field
 }
 
@@ -261,6 +255,18 @@ impl PluginPage {
             PageEvent::Click(id) | PageEvent::Submit { id, .. } => self.editing.persists(id, false),
             PageEvent::Change { id, .. } => self.editing.control(id, self.widget(id)),
             _ => false,
+        }
+    }
+
+    /// 删除子节点时换算尚未发出的选择。
+    pub(super) fn remap(&self, id: &str, group: &str, value: &mut Json) {
+        if let PageState::Ready(tree) = &self.state
+            && let Some((parent, at, count, accordion)) = tree.tab_removal(id)
+            && parent == group
+        {
+            let selected = value.as_number().map(|n| n as u16);
+            *value = after_removal(selected, at, count, accordion)
+                .map_or(Json::Null, |i| Json::Number(f64::from(i)));
         }
     }
 
@@ -325,11 +331,11 @@ impl PluginPage {
             input.language.clone_from(language);
             if input.field.is_multiline() != *multiline || input.kind != *kind {
                 let text = match multiline {
-                    true => input.field.text().to_owned(),
-                    false => input.field.text().replace('\n', " "),
+                    true => input.field.snapshot(),
+                    false => Arc::new(input.field.text().replace('\n', " ")),
                 };
                 input.kind = *kind;
-                input.field = new_field(&text, *multiline, *kind);
+                input.field = new_field(text, *multiline, *kind);
                 input.edited();
             }
         }
@@ -337,7 +343,12 @@ impl PluginPage {
 
     /// 把普通输入框 `id` 的文字换成 `value`，尚未发出的改动作废。单行输入框中的换行变为
     /// 空格。标识不存在或指向代码框时返回假。
-    pub(crate) fn set_input(&mut self, id: &str, value: &str) -> bool {
+    pub(crate) fn set_input(
+        &mut self,
+        id: &str,
+        value: &Arc<String>,
+        single: &Arc<String>,
+    ) -> bool {
         let Some(input) = self
             .inputs
             .iter_mut()
@@ -345,16 +356,14 @@ impl PluginPage {
         else {
             return false;
         };
-        let value = match input.field.is_multiline() {
-            true => Cow::Borrowed(value),
-            false => Cow::Owned(value.replace('\n', " ")),
-        };
-        if input.field.is_multiline() {
+        let text = if input.field.is_multiline() {
             self.view.geometry += 1;
-        }
-        input.field.set_text(&value);
+            value
+        } else {
+            single
+        };
+        input.field.set_shared(text.clone());
         input.edited();
-        input.field.set_caret(value.len(), false);
         input.changed = false;
         true
     }
@@ -401,9 +410,7 @@ impl PluginPage {
                 _ => None,
             };
         }
-        let stops = self.focus_stops();
-        let (_, action) = stops.into_iter().find(|(other, _)| other == key)?;
-        Some(action)
+        self.stops(Some(key)).pop().map(|(_, action)| action)
     }
 }
 
@@ -428,14 +435,14 @@ pub(crate) enum PageEvent {
         /// 输入框标识。
         id: String,
         /// 输入框的文字。
-        value: String,
+        value: Arc<String>,
     },
     /// 用户在输入框 `id` 中提交了文字 `value`。
     Submit {
         /// 输入框标识。
         id: String,
         /// 输入框的文字。
-        value: String,
+        value: Arc<String>,
     },
     /// 页面标签已关闭。
     Closed,
@@ -446,6 +453,7 @@ pub(crate) enum PageEvent {
 /// 同一进程下的标签和内嵌图片用量，共用同一棵树时只计一次。
 #[derive(Default, Debug)]
 struct Directory {
+    usage: code::assets::Usage,
     tabs: HashMap<String, BTreeSet<u64>>,
     trees: HashMap<u64, usize>,
     frozen: HashMap<u64, usize>,
@@ -461,7 +469,10 @@ impl Directory {
         *count += 1;
     }
 
-    fn attach(&mut self, state: &PageState) {
+    fn attach(&mut self, state: &PageState, active: bool) {
+        if active && let PageState::Ready(tree) = state {
+            self.usage.change(tree, true);
+        }
         if let PageState::Ready(tree) = state
             && tree.image_bytes() != 0
         {
@@ -473,7 +484,10 @@ impl Directory {
         }
     }
 
-    fn detach(&mut self, state: &PageState) {
+    fn detach(&mut self, state: &PageState, active: bool) {
+        if active && let PageState::Ready(tree) = state {
+            self.usage.change(tree, false);
+        }
         if let PageState::Ready(tree) = state
             && let Some(count) = self.trees.get_mut(&tree.revision)
         {
@@ -604,7 +618,7 @@ impl PluginPages {
                 if std::mem::take(&mut input.changed) {
                     events.push(PageEvent::Input {
                         id: input.id.clone(),
-                        value: input.field.text().to_owned(),
+                        value: input.field.snapshot(),
                     });
                 }
             }
@@ -648,7 +662,9 @@ impl PluginPages {
     }
 
     /// 取出各页面输入框尚未发出的改动：（标签，插件，页面，输入框标识，文字）。
-    pub(crate) fn take_changes(&mut self) -> Vec<(DocumentId, String, String, String, String)> {
+    pub(crate) fn take_changes(
+        &mut self,
+    ) -> Vec<(DocumentId, String, String, String, Arc<String>)> {
         self.pending = false;
         let mut changes = Vec::new();
         for doc in self.edited.drain() {
@@ -661,7 +677,7 @@ impl PluginPages {
             };
             for input in page.inputs.iter_mut().filter(|input| input.changed) {
                 input.changed = false;
-                let text = input.field.text().to_owned();
+                let text = input.field.snapshot();
                 changes.push((
                     page.doc,
                     page.plugin.clone(),
@@ -679,22 +695,15 @@ impl PluginPages {
         if self.queued.is_empty() {
             return;
         }
-        for doc in self.targets(plugin, page, tab) {
-            let Some(PluginPage {
-                state: PageState::Ready(tree),
-                ..
-            }) = self.get(doc)
-            else {
+        for (doc, group, property, value) in &mut self.changes {
+            if *property != "selected" || tab.is_some_and(|id| id != doc.0) {
+                continue;
+            }
+            let Some(open) = self.positions.get(doc).and_then(|&i| self.pages.get(i)) else {
                 continue;
             };
-            let Some((group, at, count, accordion)) = tree.tab_removal(id) else {
-                continue;
-            };
-            if let Some(&pos) = self.queued.get(&(doc, group.into(), "selected")) {
-                let value = &mut self.changes[pos].3;
-                let selected = value.as_number().map(|n| n as u16);
-                *value = after_removal(selected, at, count, accordion)
-                    .map_or(Json::Null, |i| Json::Number(f64::from(i)));
+            if open.plugin == plugin && open.page == page && !open.detached() {
+                open.remap(id, group, value);
             }
         }
     }
@@ -705,46 +714,36 @@ impl PluginPages {
         self.pending = true;
     }
 
-    /// 指定标签直接定位，广播只访问对应声明的标签。
-    pub(super) fn targets(&self, plugin: &str, page: &str, tab: Option<u64>) -> Vec<DocumentId> {
-        let Some(ids) = self.directory.get(plugin).and_then(|d| d.tabs.get(page)) else {
-            return Vec::new();
-        };
-        let active = |id: &DocumentId| self.get(*id).is_some_and(|p| !p.detached());
-        if let Some(id) = tab {
-            return Some(DocumentId(id))
-                .filter(|doc| ids.contains(&id) && active(doc))
-                .into_iter()
-                .collect();
-        }
-        ids.iter().copied().map(DocumentId).filter(active).collect()
+    /// 广播在开始时固定编号上界，分批读取后续标签。
+    pub(super) fn tabs(&self, plugin: &str, page: &str) -> Option<&BTreeSet<u64>> {
+        self.directory.get(plugin)?.tabs.get(page)
     }
 
-    /// 排除即将替换的所有引用后，其余树仍需保留的图片字节数。
-    pub(super) fn retained_bytes(&self, plugin: &str, replacing: &[DocumentId]) -> usize {
-        let Some(dir) = self.directory.get(plugin) else {
-            return 0;
-        };
-        if dir.bytes == 0 || replacing.is_empty() {
-            return dir.bytes;
+    /// 当前进程的图片引用和清理顺序。
+    pub(super) fn asset_usage(&mut self, plugin: &str) -> &mut code::assets::Usage {
+        &mut self.directory.entry(plugin.to_owned()).or_default().usage
+    }
+
+    /// 进程退出时释放没有页面持有的图片索引。
+    pub(super) fn release_assets(&mut self, plugin: &str) -> Option<code::assets::Usage> {
+        if !self.directory.get(plugin)?.tabs.is_empty() {
+            return None;
         }
-        let mut counts = HashMap::new();
-        let mut kept = dir.bytes;
-        for &doc in replacing {
-            if let Some(PluginPage {
-                state: PageState::Ready(tree),
-                ..
-            }) = self.get(doc)
-                && tree.image_bytes() != 0
-            {
-                let n = counts.entry(tree.revision).or_insert(0);
-                *n += 1;
-                if dir.trees.get(&tree.revision) == Some(n) {
-                    kept -= tree.image_bytes();
-                }
-            }
-        }
-        kept
+        Some(self.directory.remove(plugin)?.usage)
+    }
+
+    /// 当前保留的内嵌图片和冻结图片库占用的字节数。
+    pub(super) fn retained_bytes(&self, plugin: &str) -> usize {
+        self.directory.get(plugin).map_or(0, |dir| dir.bytes)
+    }
+
+    /// 同一棵树持有的图片只在最后一个标签替换时释放。
+    pub(super) fn references(&self, plugin: &str, revision: u64) -> usize {
+        self.directory
+            .get(plugin)
+            .and_then(|d| d.trees.get(&revision))
+            .copied()
+            .unwrap_or(0)
     }
 
     /// 切换页面内容时同步图片用量。
@@ -752,8 +751,8 @@ impl PluginPages {
         let at = self.index(doc)?;
         let page = &mut self.pages[at];
         let dir = self.directory.get_mut(&page.plugin)?;
-        dir.detach(&page.state);
-        dir.attach(&state);
+        dir.attach(&state, !page.detached());
+        dir.detach(&page.state, !page.detached());
         page.state = state;
         Some(page)
     }
@@ -764,6 +763,9 @@ impl PluginPages {
         let page = &mut self.pages[at];
         let dir = self.directory.entry(page.plugin.clone()).or_default();
         dir.retain_assets(&assets);
+        if let PageState::Ready(tree) = &page.state {
+            dir.usage.change(tree, false);
+        }
         page.frozen = Some(assets);
     }
 
@@ -779,7 +781,7 @@ impl PluginPages {
                 .entry(page.page.clone())
                 .or_default()
                 .insert(page.doc.0);
-            dir.attach(&page.state);
+            dir.attach(&page.state, !page.detached());
             if let Some(assets) = &page.frozen {
                 dir.retain_assets(assets);
             }
@@ -902,7 +904,7 @@ impl PluginPages {
         self.reindex(at);
         self.edited.remove(&doc);
         if let Some(dir) = self.directory.get_mut(&removed.plugin) {
-            dir.detach(&removed.state);
+            dir.detach(&removed.state, !removed.detached());
             if let Some(assets) = &removed.frozen
                 && let Some(count) = dir.frozen.get_mut(&assets.revision())
             {
@@ -945,7 +947,7 @@ impl PluginPages {
             .entry(page.page.clone())
             .or_default()
             .insert(page.doc.0);
-        dir.attach(&page.state);
+        dir.attach(&page.state, !page.detached());
         self.pages.push(page);
     }
 

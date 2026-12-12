@@ -1,7 +1,7 @@
 //! 插件用 `winc/putImage` 事先送来的图片：每个进程一份，进程停止时随之清空，总量有上限，
 //! 页面中的图片节点按键引用。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use winc_config::Json;
@@ -9,8 +9,9 @@ use winc_config::Json;
 use super::messages::{Inbound, Reason};
 use super::nodes::{decode, image_mime, valid_key};
 use super::*;
-use crate::app::plugins::pages::PageState;
-use crate::app::plugins::pages::{Blob, MAX_IMAGE, MAX_SVG, NodeKind, Nodes};
+use crate::app::plugins::pages::{
+    Blob, MAX_IMAGE, MAX_SVG, MediaSource, NodeKind, PageNode, PageTree,
+};
 
 /// 一个进程的图片字节数上限（64 MiB），超过时先清除没有页面引用的，仍放不下就拒绝。
 pub(super) const MAX_ASSETS: usize = 64 << 20;
@@ -47,8 +48,6 @@ pub(super) struct Refused;
 #[derive(Debug)]
 pub(in crate::app::plugins) struct Assets {
     entries: HashMap<String, Entry>,
-    /// 只在超出预算时按写入顺序查找可清除的图片。
-    order: BTreeMap<u64, String>,
     /// 全部图片的字节数。
     bytes: usize,
     /// 字节数的上限。
@@ -70,7 +69,6 @@ impl Assets {
     fn with_budget(budget: usize) -> Self {
         Self {
             entries: HashMap::new(),
-            order: BTreeMap::new(),
             bytes: 0,
             budget,
             clock: 0,
@@ -100,8 +98,7 @@ impl Assets {
 
     /// 放入键为 `key` 的图片 `blob`，同名的旧图片被替换。
     ///
-    /// 放入后总量超过上限时，先按放入的先后清除 `referenced` 没有列出的图片，`referenced` 只在
-    /// 需要时调用一次。
+    /// 放入后总量超过上限时，按放入的先后清除没有被引用的图片。
     ///
     /// # Errors
     ///
@@ -111,7 +108,7 @@ impl Assets {
         key: &str,
         blob: Blob,
         inline: usize,
-        referenced: impl FnOnce() -> HashSet<String>,
+        usage: &mut Usage,
     ) -> Result<(), Refused> {
         if self.get(key) == Some(&blob) {
             return Ok(());
@@ -122,19 +119,28 @@ impl Assets {
             .get(key)
             .map_or(0, |entry| entry.blob.bytes.len() + overhead(key));
         let kept = self.bytes - old + inline;
-        let mut evict: Vec<String> = Vec::new();
+        let mut evict: Vec<Arc<str>> = Vec::new();
         let count = self.entries.len() + usize::from(old == 0);
         if kept + need > self.budget || count > MAX_ENTRIES {
-            let used = referenced();
+            usage.sync(self);
+            let reclaim = usage.unused
+                - if usage.counts.contains_key(key) {
+                    0
+                } else {
+                    old
+                };
+            if kept + need > self.budget + reclaim {
+                return Err(Refused);
+            }
             let mut total = kept + need;
-            for other in self.order.values() {
+            for other in usage.order.values() {
                 if total <= self.budget && count - evict.len() <= MAX_ENTRIES {
                     break;
                 }
-                if other == key || used.contains(other) {
+                if other.as_ref() == key {
                     continue;
                 }
-                let Some(entry) = self.entries.get(other) else {
+                let Some(entry) = self.entries.get(other.as_ref()) else {
                     continue;
                 };
                 total -= entry.blob.bytes.len() + overhead(other);
@@ -145,8 +151,8 @@ impl Assets {
             }
         }
         for other in evict {
-            if let Some(entry) = self.entries.remove(&other) {
-                self.order.remove(&entry.stamp);
+            if let Some(entry) = self.entries.remove(other.as_ref()) {
+                usage.remove(&other);
                 self.bytes -= entry.blob.bytes.len() + overhead(&other);
             }
         }
@@ -156,20 +162,29 @@ impl Assets {
             stamp: self.clock,
         };
         self.bytes = self.bytes - old + need;
-        if let Some(old) = self.entries.insert(key.to_owned(), entry) {
-            self.order.remove(&old.stamp);
+        if self.entries.insert(key.to_owned(), entry).is_some() {
+            usage.remove(key);
         }
-        self.order.insert(self.clock, key.to_owned());
-        self.revision = next_revision();
+        if usage.revision == self.revision {
+            usage.insert(key, self.clock, need);
+            self.revision = next_revision();
+            usage.revision = self.revision;
+        } else {
+            self.revision = next_revision();
+        }
         Ok(())
     }
 
     /// 去掉键为 `key` 的图片。
-    pub(super) fn remove(&mut self, key: &str) {
+    fn remove(&mut self, key: &str, usage: &mut Usage) {
         if let Some(entry) = self.entries.remove(key) {
-            self.order.remove(&entry.stamp);
+            usage.remove(key);
             self.bytes -= entry.blob.bytes.len() + overhead(key);
+            let synced = usage.revision == self.revision;
             self.revision = next_revision();
+            if synced {
+                usage.revision = self.revision;
+            }
         }
     }
 }
@@ -212,29 +227,107 @@ pub(super) fn put_image(params: &Json) -> Result<Inbound, Reason> {
     })
 }
 
-/// 把 `nodes` 及其子节点引用的图片键记入 `keys`。
-fn collect_keys(nodes: &Nodes, keys: &mut HashSet<String>) {
-    use crate::app::plugins::pages::MediaSource;
-    let add = |keys: &mut HashSet<String>, source: &MediaSource| {
-        if let MediaSource::Key(key, _) = source {
-            keys.insert(key.to_string());
+/// 只在引用数跨过零时调整清理顺序，未入库的名称也参与计数。
+#[derive(Debug, Default)]
+pub(in crate::app::plugins) struct Usage {
+    counts: HashMap<Arc<str>, usize>,
+    stamps: HashMap<Arc<str>, (u64, usize)>,
+    unused: usize,
+    order: BTreeMap<u64, Arc<str>>,
+    trees: HashMap<u64, usize>,
+    revision: u64,
+}
+
+impl Usage {
+    fn sync(&mut self, assets: &Assets) {
+        if self.revision != assets.revision {
+            self.order.clear();
+            self.stamps.clear();
+            self.unused = 0;
+            for (name, entry) in &assets.entries {
+                self.insert(name, entry.stamp, entry.blob.bytes.len() + overhead(name));
+            }
+            self.revision = assets.revision;
         }
-    };
-    for node in nodes.iter() {
-        match &node.kind {
-            NodeKind::Media(media) => add(keys, &media.source),
-            NodeKind::Anim(anim) => anim
-                .frames
-                .iter()
-                .for_each(|frame| add(keys, &frame.source)),
-            NodeKind::Typeset(typeset) => {
-                for image in typeset.images.iter() {
-                    add(keys, &image.source);
+    }
+
+    fn insert(&mut self, name: &str, stamp: u64, bytes: usize) {
+        let key: Arc<str> = Arc::from(name);
+        if !self.counts.contains_key(name) {
+            self.order.insert(stamp, key.clone());
+            self.unused += bytes;
+        }
+        self.stamps.insert(key, (stamp, bytes));
+    }
+
+    fn remove(&mut self, key: &str) {
+        if let Some((stamp, bytes)) = self.stamps.remove(key)
+            && self.order.remove(&stamp).is_some()
+        {
+            self.unused -= bytes;
+        }
+    }
+
+    /// 同一棵树只在首次引用和最后释放时遍历。
+    pub(in crate::app::plugins) fn change(&mut self, tree: &PageTree, add: bool) {
+        if !tree.has_keys() {
+            return;
+        }
+        if add {
+            let n = self.trees.entry(tree.asset_revision).or_default();
+            *n += 1;
+            if *n != 1 {
+                return;
+            }
+        } else {
+            let Some(n) = self.trees.get_mut(&tree.asset_revision) else {
+                return;
+            };
+            *n -= 1;
+            if *n != 0 {
+                return;
+            }
+            self.trees.remove(&tree.asset_revision);
+        }
+        for node in tree.roots.iter() {
+            self.visit(node, add);
+        }
+    }
+
+    fn visit(&mut self, node: &PageNode, add: bool) {
+        let mut change = |source: &MediaSource| {
+            let MediaSource::Key(name, _) = source else {
+                return;
+            };
+            if add {
+                let count = self.counts.entry(name.clone()).or_default();
+                *count += 1;
+                if *count == 1
+                    && let Some((stamp, bytes)) = self.stamps.get(name)
+                {
+                    self.order.remove(stamp);
+                    self.unused -= bytes;
+                }
+            } else if let Some(count) = self.counts.get_mut(name) {
+                *count -= 1;
+                if *count == 0 {
+                    self.counts.remove(name);
+                    if let Some(&(stamp, bytes)) = self.stamps.get(name) {
+                        self.unused += bytes;
+                        self.order.insert(stamp, name.clone());
+                    }
                 }
             }
+        };
+        match &node.kind {
+            NodeKind::Media(m) => change(&m.source),
+            NodeKind::Anim(a) => a.frames.iter().for_each(|m| change(&m.source)),
+            NodeKind::Typeset(t) => t.images.iter().for_each(|i| change(&i.source)),
             _ => {}
         }
-        collect_keys(node.children(), keys);
+        for child in node.children().iter() {
+            self.visit(child, add);
+        }
     }
 }
 
@@ -245,35 +338,24 @@ impl App {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
-        let (pages, code) = (&plugins.pages, &mut plugins.code);
+        let (pages, code) = (&mut plugins.pages, &mut plugins.code);
         let Some(process) = code.running.get_mut(plugin) else {
             return;
         };
         let before = process.assets.revision();
+        let inline = pages.retained_bytes(plugin);
+        let usage = pages.asset_usage(plugin);
         let refused = match blob {
             None => {
-                process.assets.remove(key);
+                process.assets.remove(key, usage);
                 false
             }
-            Some(blob) => (process.assets)
-                .put(key, blob, pages.retained_bytes(plugin, &[]), || {
-                    let mut keys = HashSet::new();
-                    let mut seen = HashSet::new();
-                    for page in pages.of_plugin(plugin).filter(|page| !page.detached()) {
-                        if let PageState::Ready(tree) = &page.state
-                            && seen.insert(tree.revision)
-                        {
-                            collect_keys(&tree.roots, &mut keys);
-                        }
-                    }
-                    keys
-                })
-                .is_err(),
+            Some(blob) => process.assets.put(key, blob, inline, usage).is_err(),
         };
         if refused {
             let text = t!("plugin-log-code-image-refused", key = key);
             self.code_log(plugin, &text);
-        } else if process.assets.revision() != before && pages.any_of(plugin) {
+        } else if process.assets.revision() != before && usage.counts.contains_key(key) {
             self.request_redraw();
         }
     }

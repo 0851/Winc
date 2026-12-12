@@ -23,6 +23,7 @@ pub(super) fn params<const N: usize>(pairs: [(&str, &str); N]) -> Json {
 
 mod broadcast;
 pub(super) use broadcast::Broadcast;
+use broadcast::{Operation, Work};
 
 #[cfg(test)]
 mod tests;
@@ -120,7 +121,17 @@ impl Process {
                 };
                 messages::notification("winc/pageOpened", targets::opened_params(page))
             } else {
-                self.queue.front()?.clone()
+                let bytes = self.queue.front()?.bytes;
+                if !self.ready(bytes) {
+                    return Some(now + documents::RETRY);
+                }
+                let message = self.queue.pop_front()?;
+                self.queued_bytes -= bytes;
+                if !self.write(bytes, now, message.encode) {
+                    self.phase = Phase::Failed;
+                    return None;
+                }
+                continue;
             };
             let bytes = body.len();
             if !self.enqueue(bytes, now, move || body) {
@@ -128,9 +139,6 @@ impl Process {
             }
             if let Some(doc) = self.reopen.pop_front() {
                 self.opened.insert(doc);
-            } else {
-                self.queue.pop_front();
-                self.queued_bytes -= bytes;
             }
         }
         Some(now)
@@ -412,6 +420,10 @@ impl App {
     /// [`BATCH`] 条，还有剩余时再唤醒一次。有消息在等待读取全文时不取新消息，等待结束后由
     /// [`App::code_tick`] 接着处理。
     pub(in crate::app) fn code_wake(&mut self, plugin: &str) {
+        self.drain_code(plugin, &mut Work::default());
+    }
+
+    fn drain_code(&mut self, plugin: &str, work: &mut Work) {
         self.publish_marks(plugin);
         self.code_take_replies(plugin);
         self.code_take_diffs(plugin);
@@ -427,7 +439,6 @@ impl App {
         let mut more = false;
         // 连续的标准错误行合成一次写入记录。
         let mut stderr = String::new();
-        let mut changed = HashSet::new();
         for _ in 0..BATCH {
             let Some(process) = self
                 .plugins
@@ -449,7 +460,7 @@ impl App {
             let Some(item) = items.pop() else { break };
             if !matches!(&item, Incoming::Message(parsed) if matches!(parsed.inbound, Inbound::Update { .. }))
             {
-                self.finish_updates(&mut changed);
+                self.finish_updates(&mut work.changed);
             }
             let current = self
                 .plugins
@@ -481,7 +492,7 @@ impl App {
                 self.code_log(plugin, &std::mem::take(&mut stderr));
             }
             match item {
-                Incoming::Message(parsed) => self.dispatch_inbound(plugin, parsed, &mut changed),
+                Incoming::Message(parsed) => self.dispatch_inbound(plugin, parsed, work),
                 Incoming::Skipped(length) => {
                     self.code_invalid(plugin, &Reason::Skipped(length));
                 }
@@ -489,7 +500,7 @@ impl App {
                 Incoming::Stderr(_) => {}
             }
         }
-        self.finish_updates(&mut changed);
+        self.finish_updates(&mut work.changed);
         if !stderr.is_empty() {
             self.code_log(plugin, &stderr);
         }
@@ -502,17 +513,12 @@ impl App {
     /// 要等到 [`READ_RATE`] 允许时才处理，在它之后收到的消息依次排在它后面。
     #[cfg(test)]
     pub(super) fn code_inbound(&mut self, plugin: &str, inbound: Parsed) {
-        let mut changed = HashSet::new();
-        self.dispatch_inbound(plugin, inbound, &mut changed);
-        self.finish_updates(&mut changed);
+        let mut work = Work::default();
+        self.dispatch_inbound(plugin, inbound, &mut work);
+        self.finish_updates(&mut work.changed);
     }
 
-    fn dispatch_inbound(
-        &mut self,
-        plugin: &str,
-        mut parsed: Parsed,
-        changed: &mut HashSet<DocumentId>,
-    ) {
+    fn dispatch_inbound(&mut self, plugin: &str, mut parsed: Parsed, work: &mut Work) {
         let now = Instant::now();
         if let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
         {
@@ -649,7 +655,7 @@ impl App {
                 dropped,
             } => {
                 self.code_log_dropped(plugin, &page, dropped);
-                self.code_render(plugin, (&page, tab), tree);
+                self.broadcast(plugin, page, tab, Operation::Render(tree), work);
             }
             Inbound::Update {
                 page,
@@ -657,19 +663,19 @@ impl App {
                 id,
                 node,
             } => {
-                self.code_update(plugin, (&page, tab), id, node, changed);
+                self.broadcast(plugin, page, tab, Operation::Update(id, node), work);
             }
             Inbound::PutImage { key, blob } => self.code_put_image(plugin, &key, blob),
             Inbound::Notify { message, error } => self.code_notify(plugin, &message, error),
             Inbound::SetTitle { page, tab, title } => {
-                self.code_set_title(plugin, &page, tab, &title);
+                self.broadcast(plugin, page, tab, Operation::Title(title), work);
             }
             Inbound::SetInput {
                 page,
                 tab,
                 id,
                 value,
-            } => self.code_set_input(plugin, (&page, tab), &id, &value),
+            } => self.broadcast(plugin, page, tab, Operation::input(id, value), work),
             Inbound::Dirty {
                 page,
                 tab,
@@ -801,37 +807,6 @@ impl App {
         false
     }
 
-    /// 把插件 `plugin` 的页面 `page` 在编号为 `tab` 的标签（为 `None` 时每个标签）上的标题设为
-    /// `title`，空串恢复默认的标题：文件页面为文件名，其余为清单中的标题。
-    fn code_set_title(&mut self, plugin: &str, page: &str, tab: Option<u64>, title: &str) {
-        let Some(plugins) = self.plugins.as_mut() else {
-            return;
-        };
-        let docs: Vec<_> = plugins
-            .pages
-            .targets(plugin, page, tab)
-            .into_iter()
-            .filter_map(|doc| Some((doc, plugins.pages.get(doc)?.file.clone())))
-            .collect();
-        let mut changed = false;
-        for (doc, file) in docs {
-            let title = match title {
-                "" => self.code_page_title(plugin, page, file.as_deref()),
-                title => title.to_owned(),
-            };
-            let Some(doc) = self.editor.document_mut(doc) else {
-                continue;
-            };
-            if doc.title.as_deref() != Some(title.as_str()) {
-                doc.title = Some(title);
-                changed = true;
-            }
-        }
-        if changed {
-            self.request_redraw();
-        }
-    }
-
     /// 用系统默认应用打开插件 `plugin` 请求的地址 `url`。
     fn code_open_url(&mut self, plugin: &str, url: &str, received: Instant) {
         if !self.code_allowed(plugin, "winc/openUrl", received) {
@@ -921,105 +896,6 @@ impl App {
         }
     }
 
-    /// 把 `tree` 设为插件 `plugin` 的页面 `page` 在编号为 `tab` 的标签（为 `None` 时每个标签）
-    /// 中的内容，散列相同的内容不替换。只有变化的页面显示在某个窗格中时才重绘。
-    fn code_render(&mut self, plugin: &str, (page, tab): (&str, Option<u64>), tree: Arc<PageTree>) {
-        let Some(plugins) = self.plugins.as_mut() else {
-            return;
-        };
-        let docs = plugins.pages.targets(plugin, page, tab);
-        let hash = tree.hash();
-        let tree = docs
-            .iter()
-            .find_map(|doc| match &plugins.pages.get(*doc)?.state {
-                PageState::Ready(old) if old.hash() == hash => Some(old.clone()),
-                _ => None,
-            })
-            .unwrap_or(tree);
-        if tree.image_bytes() != 0
-            && tree.image_bytes() + plugins.pages.retained_bytes(plugin, &docs)
-                > plugins
-                    .code
-                    .running
-                    .get(plugin)
-                    .map_or(assets::MAX_ASSETS, |p| p.assets.available())
-        {
-            self.code_log(plugin, &t!("plugin-log-code-page-images", page = page));
-            return;
-        }
-        let mut changed = HashSet::new();
-        self.publish_pages(plugin, Broadcast::render(tree, docs), &mut changed);
-        self.finish_updates(&mut changed);
-    }
-
-    /// 把插件 `plugin` 的页面 `page` 在编号为 `tab` 的标签（为 `None` 时每个标签）中标识为 `id`
-    /// 的节点换成 `node`（为 `None` 时去掉）。
-    ///
-    /// 共用同一份内容的标签只改一次。没有这个标识或替换后超出上限时写入输出记录。
-    fn code_update(
-        &mut self,
-        plugin: &str,
-        (page, tab): (&str, Option<u64>),
-        id: String,
-        node: Option<Box<PageNode>>,
-        changed: &mut HashSet<DocumentId>,
-    ) {
-        let Some(plugins) = self.plugins.as_mut() else {
-            return;
-        };
-        let mut targets = plugins.pages.targets(plugin, page, tab);
-        targets.retain(|doc| {
-            plugins.pages.get(*doc).is_some_and(
-                |open| matches!(&open.state, PageState::Ready(tree) if tree.contains(&id)),
-            )
-        });
-        let mut groups = std::collections::HashMap::new();
-        let mut bytes = plugins.pages.retained_bytes(plugin, &targets);
-        let mut refused = false;
-        for &doc in &targets {
-            let Some(open) = plugins.pages.get(doc) else {
-                continue;
-            };
-            let PageState::Ready(tree) = &open.state else {
-                continue;
-            };
-            let (_, docs) = groups
-                .entry(tree.revision)
-                .or_insert_with(|| (tree.clone(), Vec::new()));
-            if docs.is_empty() {
-                match tree.check_update(&id, node.as_deref()) {
-                    Ok(total) => bytes += total,
-                    Err(_) => {
-                        refused = true;
-                        break;
-                    }
-                }
-            }
-            docs.push(open.doc);
-        }
-        if refused {
-            self.code_log_dropped(plugin, page, 1);
-            return;
-        }
-        if groups.is_empty() {
-            let text = t!("plugin-log-code-update-missing", id = id, page = page);
-            self.code_log(plugin, &text);
-            return;
-        }
-        if bytes
-            > plugins
-                .code
-                .running
-                .get(plugin)
-                .map_or(assets::MAX_ASSETS, |p| p.assets.available())
-        {
-            self.code_log(plugin, &t!("plugin-log-code-page-images", page = page));
-            return;
-        }
-        let delivery = Broadcast::update(id, node, groups.into_values().collect());
-        self.publish_pages(plugin, delivery, changed);
-    }
-
     /// 连续替换按到达顺序修改索引，在下一条其他消息之前统一核对输入、计时器和显示状态。
     fn finish_updates(&mut self, changed: &mut HashSet<DocumentId>) {
         for &doc in changed.iter() {
@@ -1050,44 +926,6 @@ impl App {
             });
         if visible {
             self.request_redraw();
-        }
-    }
-
-    /// 把插件 `plugin` 的页面 `page` 在编号为 `tab` 的标签（为 `None` 时每个标签）上输入框 `id`
-    /// 的文字换成 `value`，没有这个输入框时写入输出记录。
-    fn code_set_input(
-        &mut self,
-        plugin: &str,
-        (page, tab): (&str, Option<u64>),
-        id: &str,
-        value: &str,
-    ) {
-        let composing = self.composing_page();
-        let Some(plugins) = self.plugins.as_mut() else {
-            return;
-        };
-        let mut found = false;
-        for doc in plugins.pages.targets(plugin, page, tab) {
-            if composing == Some(doc)
-                && plugins
-                    .pages
-                    .get(doc)
-                    .and_then(|open| open.focus.as_deref())
-                    == Some(id)
-            {
-                found = true;
-                continue;
-            }
-            found |= plugins
-                .pages
-                .get_mut(doc)
-                .is_some_and(|open| open.set_input(id, value));
-        }
-        if found {
-            self.request_redraw();
-        } else {
-            let text = t!("plugin-log-code-no-input", id = id, page = page);
-            self.code_log(plugin, &text);
         }
     }
 
@@ -1306,13 +1144,13 @@ impl App {
     fn code_resume(&mut self, plugin: &str) -> Option<Instant> {
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))?;
         let generation = process.generation;
-        let mut changed = HashSet::new();
+        let mut work = Work::default();
         if let Some(delivery) = process.broadcast.take() {
             if !self.code_dispatching(plugin, generation) {
                 return None;
             }
-            self.publish_pages(plugin, *delivery, &mut changed);
-            self.finish_updates(&mut changed);
+            self.publish_pages(plugin, *delivery, &mut work);
+            self.finish_updates(&mut work.changed);
             if !self.code_dispatching(plugin, generation) {
                 return None;
             }
@@ -1325,18 +1163,18 @@ impl App {
         let waiting = std::mem::take(&mut process.backlog);
         for inbound in waiting {
             if !matches!(inbound.inbound, Inbound::Update { .. }) {
-                self.finish_updates(&mut changed);
+                self.finish_updates(&mut work.changed);
             }
             if !self.code_dispatching(plugin, generation) {
                 return None;
             }
-            self.dispatch_inbound(plugin, inbound, &mut changed);
+            self.dispatch_inbound(plugin, inbound, &mut work);
         }
-        self.finish_updates(&mut changed);
+        self.finish_updates(&mut work.changed);
         if !self.code_dispatching(plugin, generation) {
             return None;
         }
-        self.code_wake(plugin);
+        self.drain_code(plugin, &mut work);
         let plugins = self.plugins.as_ref()?;
         let process = plugins.code.running.get(plugin)?;
         if process.generation != generation || process.phase != Phase::Running {

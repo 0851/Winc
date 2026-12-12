@@ -171,9 +171,18 @@ impl PageMeasure for Measurer<'_, '_> {
         cache.height(self.app, self.frame, room, input, self.typing == Some(id))
     }
 
-    fn image(&mut self, source: &MediaSource) -> Option<(f32, f32)> {
-        let path = self.app.page_image_id(self.doc, source)?;
-        let slot = self.app.page_image_slots()?.get(&path);
+    fn asset(&self, name: &str) -> Option<u64> {
+        self.app.page_asset(self.doc, name).map(|blob| blob.hash)
+    }
+
+    fn image(&mut self, source: &MediaSource) -> (Option<(f32, f32)>, bool) {
+        let Some(path) = self.app.page_image_id(self.doc, source) else {
+            return (None, false);
+        };
+        let slot = self
+            .app
+            .page_image_slots()
+            .and_then(|slots| slots.get(&path));
         self.images.insert(path, source.clone());
         match slot {
             Some(ImageSlot::Ready {
@@ -183,9 +192,13 @@ impl PageMeasure for Measurer<'_, '_> {
                 ..
             }) => {
                 let d = (*density).max(1) as f32;
-                Some(((*width as f32 / d).max(1.0), (*height as f32 / d).max(1.0)))
+                (
+                    Some(((*width as f32 / d).max(1.0), (*height as f32 / d).max(1.0))),
+                    false,
+                )
             }
-            _ => None,
+            Some(ImageSlot::Failed) => (None, true),
+            _ => (None, false),
         }
     }
 
@@ -325,10 +338,14 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         wraps: &mut wraps,
     };
     // 多行输入框的高度随文字变化，按排版时的宽度核对。代码框沿用未失效的折行。
+    if let Some(old) = &mut cached {
+        old.refresh_assets(key.images, &measure);
+    }
     let mut rebuilt = false;
     let mut layout = match cached {
         Some(layout)
-            if layout.key == key
+            if !layout.pending
+                && layout.key == key
                 && (layout.fields.iter())
                     .all(|slot| measure.field(&slot.id, slot.width) == slot.h) =>
         {
@@ -339,6 +356,9 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
             PageLayout::new(doc, (&tree, &view), key, old, &mut measure)
         }
     };
+    if layout.pending {
+        app.request_redraw();
+    }
     layout.background = background;
     app.page_image_layout(&layout, rebuilt);
     layout.max_scroll = (layout.height + 2.0 * pad - area.h).max(0.0);
@@ -346,7 +366,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         Some(page) => {
             page.view = view;
             let scroll = page.scroll.clamp(0.0, layout.max_scroll);
-            if background.is_none() {
+            if background.is_none() && !layout.pending {
                 page.scroll = scroll;
             }
             scroll
@@ -397,7 +417,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     layout.readouts = paint.readouts;
     layout.wraps = paint.wraps;
     layout.shown = paint.shown;
-    if rebuilt && background.is_none() {
+    if rebuilt && !layout.pending && background.is_none() {
         typeset::prune(app, doc, &layout);
     }
     app.preview.pages.put(layout);

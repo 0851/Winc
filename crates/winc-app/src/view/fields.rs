@@ -341,7 +341,9 @@ const MASK_DOT: f32 = 6.0;
 /// 从 `x` 起绘制 `count` 个圆点，返回末尾的横坐标。
 fn draw_mask(frame: &mut Frame<'_>, x: f32, area: Rect, count: usize, color: Color) -> f32 {
     let y = area.y + (area.h - MASK_DOT) / 2.0;
-    for i in 0..count {
+    let first = ((area.x - x) / MASK_W).floor() as usize;
+    let end = ((area.right() - x) / MASK_W).ceil() as usize;
+    for i in first..end.min(count) {
         let dot_x = x + i as f32 * MASK_W + (MASK_W - MASK_DOT) / 2.0;
         let dot = Rect::new(dot_x, y, MASK_DOT, MASK_DOT);
         frame.rect_clipped(dot, MASK_DOT / 2.0, color, area);
@@ -501,7 +503,16 @@ fn draw_single_line_field(
     };
     let (before, after) = text.split_at(field.caret());
     let mut x = if masked {
-        draw_mask(frame, origin, area, count(before), color)
+        draw_mask(
+            frame,
+            origin,
+            area,
+            field
+                .view
+                .stops
+                .partition_point(|&(pos, _)| pos < field.caret()),
+            color,
+        )
     } else {
         put(frame, origin, before, color)
     };
@@ -527,7 +538,13 @@ fn draw_single_line_field(
     }
 
     if masked {
-        draw_mask(frame, x, area, count(after), color);
+        let rest = field.view.stops.len()
+            - 1
+            - field
+                .view
+                .stops
+                .partition_point(|&(pos, _)| pos < field.caret());
+        draw_mask(frame, x, area, rest, color);
     } else {
         put(frame, x, after, color);
     }

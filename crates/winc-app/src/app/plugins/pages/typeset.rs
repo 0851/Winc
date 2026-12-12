@@ -4,7 +4,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use winc_preview::markdown::{Align, Block, Inline, Run, SoftBreaks, Style, parse_with};
+use winc_preview::markdown::{Align, Block, Inline, Run, Style, parse_bounded, storage};
 
 use crate::app::preview::markdown::laid::has_toggles;
 
@@ -14,6 +14,8 @@ pub(crate) use images::ImageRef;
 
 /// 一个 Markdown 节点最多保留的字节数。
 pub(crate) const MAX_MARKDOWN: usize = 256 * 1024;
+/// 全部排版节点的块数上限，包含嵌套块和目录。
+pub(crate) const MAX_BLOCKS: usize = 4096;
 /// 一个公式最多保留的字符数。
 pub(crate) const MAX_MATH: usize = 10_000;
 /// 一张表最多的单元格数，行数乘列数。
@@ -32,12 +34,16 @@ pub(crate) struct Typeset {
     pub blocks: Arc<[Block]>,
     /// 块中是否有开合状态（`<details>`、Mermaid 图），有时排版结果还取决于页面中的开合记录。
     pub toggles: bool,
+    /// 同内容折叠块的出现次序，分批排版时保持不变。
+    pub repeats: Arc<[u32]>,
     /// 块中会加载的图片地址，排版结果还取决于这些图片的读取状态。
     pub images: Arc<[ImageRef]>,
     /// 节点中文字的字符数。
     pub chars: usize,
     /// 节点中表格的单元格数。
     pub cells: usize,
+    /// 嵌套块总数和解析结果占用的字节数。
+    pub storage: (usize, usize),
     /// 全部块的散列。
     hash: u64,
 }
@@ -121,8 +127,27 @@ impl Typeset {
     fn new(blocks: Vec<Block>, chars: usize, cells: usize) -> Self {
         let mut hasher = DefaultHasher::new();
         blocks.hash(&mut hasher);
+        let toggles = blocks.iter().any(has_toggles);
+        let mut counts = std::collections::HashMap::new();
+        let repeats: Arc<[u32]> = if toggles {
+            blocks
+                .iter()
+                .map(|block| {
+                    if !has_toggles(block) {
+                        return 0;
+                    }
+                    let hash = winc_typeset::memo_key(|h| block.hash(h));
+                    *counts.entry(hash).and_modify(|n| *n += 1).or_insert(0)
+                })
+                .collect()
+        } else {
+            Arc::default()
+        };
+        let (count, bytes) = storage(&blocks);
         Self {
-            toggles: blocks.iter().any(has_toggles),
+            toggles,
+            storage: (count, bytes + size_of_val(repeats.as_ref())),
+            repeats,
             images: images::collect(&blocks).into(),
             blocks: blocks.into(),
             chars,
@@ -132,10 +157,26 @@ impl Typeset {
     }
 
     /// 解析 Markdown 文字 `source`，段落中的单个换行按空格连接。
+    #[cfg(test)]
     pub(crate) fn markdown(source: &str) -> Option<Self> {
-        let blocks = parse_with(source, SoftBreaks::Joined).blocks;
+        Self::bounded(
+            source,
+            MAX_BLOCKS,
+            super::MAX_METADATA,
+            super::MAX_PAGE_TEXT,
+        )
+    }
+
+    /// 解析时只使用页面剩余的块数、字节和字符配额。
+    pub(in crate::app::plugins) fn bounded(
+        source: &str,
+        limit: usize,
+        bytes: usize,
+        chars: usize,
+    ) -> Option<Self> {
+        let (blocks, chars) = parse_bounded(source, limit, bytes, chars)?;
         let cells = table_cells(&blocks)?;
-        Some(Self::new(blocks, source.chars().count(), cells))
+        Some(Self::new(blocks, chars, cells))
     }
 
     /// 公式 `tex`：`display` 为真时单独成块，否则放在一个段落里，与正文同样的字号。

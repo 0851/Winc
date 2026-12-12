@@ -157,9 +157,9 @@ const CHANGES: [Change; 5] = [
     Change::Conflicted,
 ];
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Prefix {
-    children: BTreeMap<OsString, Box<Prefix>>,
+    children: BTreeMap<OsString, Arc<Prefix>>,
     mark: Option<FileMark>,
     counts: [u32; CHANGES.len()],
 }
@@ -167,7 +167,7 @@ struct Prefix {
 impl Prefix {
     fn find(&self, path: &Path) -> Option<&Self> {
         path.iter()
-            .try_fold(self, |node, name| node.children.get(name).map(Box::as_ref))
+            .try_fold(self, |node, name| node.children.get(name).map(Arc::as_ref))
     }
 
     /// 沿一条路径调整祖先计数，回溯时回收最后一个标记已移除的分支。
@@ -194,7 +194,7 @@ impl Prefix {
                 self.children.entry(name.to_owned()).or_default()
             }
         };
-        child.change(rest, old, new, usage);
+        Arc::make_mut(child).change(rest, old, new, usage);
         if child.mark.is_none() && child.children.is_empty() {
             self.children.remove(name);
             usage.nodes -= 1;
@@ -203,16 +203,16 @@ impl Prefix {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Usage {
     nodes: usize,
     bytes: usize,
 }
 
 /// 一个插件的路径树，共用前缀只存一份。
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct FileMarks {
-    tree: Prefix,
+    tree: Arc<Prefix>,
     usage: Usage,
     files: usize,
 }
@@ -237,7 +237,7 @@ impl FileMarks {
     }
 
     fn ignored_above(&self, path: &Path) -> bool {
-        let mut node = &self.tree;
+        let mut node = self.tree.as_ref();
         for name in path {
             if node.mark == Some(FileMark::Ignored) {
                 return true;
@@ -267,11 +267,11 @@ impl FileMarks {
                 continue;
             }
             let parts: Vec<_> = path.iter().collect();
-            let mut node = Some(&self.tree);
+            let mut node = Some(self.tree.as_ref());
             let mut bytes = self.usage.bytes;
             let mut nodes = self.usage.nodes;
             for &name in &parts {
-                node = node.and_then(|p| p.children.get(name).map(Box::as_ref));
+                node = node.and_then(|p| p.children.get(name).map(Arc::as_ref));
                 if node.is_none() {
                     nodes += 1;
                     bytes += name.len();
@@ -287,7 +287,7 @@ impl FileMarks {
                 refused += 1;
                 continue;
             }
-            self.tree.change(&parts, old, new, &mut self.usage);
+            Arc::make_mut(&mut self.tree).change(&parts, old, new, &mut self.usage);
             self.files = self.files + usize::from(new.is_some()) - usize::from(old.is_some());
             changed = true;
         }
@@ -430,7 +430,7 @@ impl Provider {
 }
 
 /// 后台构建的路径树由发起构建的进程接收。
-pub(super) type Building = std::sync::mpsc::Receiver<(FileMarks, usize, usize)>;
+pub(super) type Building = std::sync::mpsc::Receiver<(FileMarks, bool, usize, usize)>;
 
 impl FileMarks {
     fn update(&mut self, root: Option<PathBuf>, update: FileMarksUpdate) -> (bool, usize, usize) {
@@ -505,24 +505,20 @@ impl App {
         else {
             return;
         };
-        if update.replace {
-            let (tx, rx) = std::sync::mpsc::channel();
-            process.building = Some(rx);
-            let proxy = self.link.proxy.clone();
-            let name = plugin.to_owned();
-            winc_editor::background::spawn_blocking(move || {
-                let mut next = FileMarks::default();
-                let (_, refused, unreachable) = next.update(root, update);
-                if tx.send((next, refused, unreachable)).is_ok()
-                    && let Some(proxy) = proxy
-                {
-                    let _ = proxy.send_event(UserEvent::CodePlugin(name));
-                }
-            });
-            return;
-        }
-        let (changed, refused, unreachable) = process.marks.update(root, update);
-        self.report_marks(plugin, changed, refused, unreachable);
+        let (tx, rx) = std::sync::mpsc::channel();
+        process.building = Some(rx);
+        let proxy = self.link.proxy.clone();
+        let name = plugin.to_owned();
+        // 旧树继续供绘制读取，工作线程只复制发生变化的分支。
+        let mut next = process.marks.clone();
+        winc_editor::background::spawn_blocking(move || {
+            let (changed, refused, unreachable) = next.update(root, update);
+            if tx.send((next, changed, refused, unreachable)).is_ok()
+                && let Some(proxy) = proxy
+            {
+                let _ = proxy.send_event(UserEvent::CodePlugin(name));
+            }
+        });
     }
 
     /// 替换期间保留原树，发布新树后在后台释放原树。
@@ -537,7 +533,7 @@ impl App {
         let Some(rx) = &process.building else {
             return;
         };
-        let (next, refused, unreachable) = match rx.try_recv() {
+        let (next, changed, refused, unreachable) = match rx.try_recv() {
             Ok(result) => result,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -549,7 +545,7 @@ impl App {
         process.building = None;
         let old = std::mem::replace(&mut process.marks, next);
         winc_editor::background::spawn_blocking(move || drop(old));
-        self.report_marks(plugin, true, refused, unreachable);
+        self.report_marks(plugin, changed, refused, unreachable);
     }
 
     fn report_marks(&mut self, plugin: &str, changed: bool, refused: usize, unreachable: usize) {
@@ -598,12 +594,12 @@ impl App {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
-        let Some(process) = plugins.code.running.get(plugin) else {
+        let Some(process) = plugins.code.running.get_mut(plugin) else {
             return;
         };
         let followed = process
             .followed
-            .get(&id)
+            .get_mut(&id)
             .filter(|_| self.editor.document(id).is_some());
         let Some(followed) = followed else {
             let text = t!(
@@ -616,6 +612,10 @@ impl App {
         let Some(&(_, count)) = sent else {
             return;
         };
+        if followed.marked.is_some_and(|last| update.revision < last) {
+            return;
+        }
+        followed.marked = Some(update.revision);
         let mut hunks = update.marks;
         hunks.retain_mut(|h| {
             let keep = h.new.start < count || (h.new.start == count && h.new.is_empty());
@@ -657,12 +657,11 @@ impl App {
     /// 汇总可见行及相邻行的改动，保留跨越视口边缘的连续色条。
     pub(crate) fn visible_line_hunks(
         &self,
-        id: DocumentId,
+        doc: &winc_editor::Document,
         segments: &[std::ops::Range<usize>],
     ) -> Option<Ref<'_, [LineHunk]>> {
         let code = &self.plugins.as_ref()?.code;
-        let marks = code.line_marks.get(&id)?;
-        let doc = self.editor.document(id)?;
+        let marks = code.line_marks.get(&doc.id)?;
         let stamp = (doc.revision, code.mark_epoch);
         {
             let mut cache = marks.visible.borrow_mut();
@@ -709,7 +708,8 @@ impl App {
     /// 返回全文的行标记。
     #[cfg(test)]
     pub(crate) fn plugin_line_hunks(&self, id: DocumentId) -> Option<Ref<'_, [LineHunk]>> {
-        let all = 0..self.editor.document(id)?.text().line_count();
-        self.visible_line_hunks(id, std::slice::from_ref(&all))
+        let doc = self.editor.document(id)?;
+        let all = 0..doc.text().line_count();
+        self.visible_line_hunks(doc, std::slice::from_ref(&all))
     }
 }

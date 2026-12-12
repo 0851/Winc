@@ -269,11 +269,13 @@ impl Item {
                 title: title.clone(),
             },
             Item::Link {
+                occurrence,
                 rect: r,
                 url,
                 text,
                 title,
             } => Item::Link {
+                occurrence: *occurrence,
                 rect: rect(r),
                 url: Arc::clone(url),
                 text: text.clone(),
@@ -388,10 +390,12 @@ impl Cx<'_, '_> {
     ) {
         let dc = self.chars;
         let ds = i64::from(source) - i64::from(piece.source);
+        let base = out.len();
         out.extend(piece.items.iter().map(|item| {
             let mut item = item.moved(x, y, dc);
             let shifted = |s: u32| u32::try_from(i64::from(s) + ds).unwrap_or(0);
             match &mut item {
+                Item::Link { occurrence, .. } => *occurrence += base,
                 Item::Text {
                     span: Some(span), ..
                 } if ds != 0 => span.source = span.source.map(shifted),

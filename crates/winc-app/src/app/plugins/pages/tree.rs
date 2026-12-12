@@ -194,7 +194,7 @@ pub(crate) enum NodeKind {
         /// 代码框的语言标识，未指定语言时为空串，普通输入框为 `None`。
         language: Option<Arc<str>>,
         /// 插件给出的取值。
-        value: String,
+        value: Arc<String>,
         /// 没有文字时显示的提示，可以为空串。
         placeholder: String,
         /// 是否可以输入多行。
@@ -287,6 +287,16 @@ impl PageNode {
         let mut hasher = DefaultHasher::new();
         (self.hash, path).hash(&mut hasher);
         hasher.finish()
+    }
+
+    /// 解析后计入收件箱的额外字节数。
+    pub(in crate::app::plugins) fn metadata_bytes(&self) -> usize {
+        self.totals.metadata
+    }
+
+    /// 子树节点数。
+    pub(in crate::app::plugins) fn nodes(&self) -> usize {
+        self.totals.nodes
     }
 
     /// 替换含输入框的子树时，须及时清除移走的输入框状态。
@@ -415,13 +425,25 @@ impl NodeKind {
                     + size_of_val(a.durations.as_ref())
                     + a.labels.iter().map(|s| 32 + s.len()).sum::<usize>()
             }
-            Self::Typeset(t) => t
-                .images
-                .iter()
-                .map(|image| {
-                    size_of::<super::ImageRef>() + image.url.capacity() + source(&image.source)
-                })
-                .sum(),
+            Self::Typeset(t) => {
+                t.storage.1
+                    + t.images
+                        .iter()
+                        .map(|image| {
+                            size_of::<super::ImageRef>()
+                                + image.url.capacity()
+                                + source(&image.source)
+                        })
+                        .sum::<usize>()
+            }
+            _ => 0,
+        }
+    }
+
+    /// 排版节点包含的块数。
+    pub(in crate::app::plugins) fn blocks(&self) -> usize {
+        match self {
+            Self::Typeset(t) => t.storage.0,
             _ => 0,
         }
     }
@@ -468,6 +490,8 @@ pub(crate) struct PageTree {
     pub roots: Nodes,
     /// 内容的版本号，每棵新的或改过的树各不相同，布局据此判断是否重排。
     pub revision: u64,
+    /// 未改动图片引用的替换沿用原来的引用版本。
+    pub(in crate::app::plugins) asset_revision: u64,
     /// 内容中是否有动画节点（含未显示的标签页中的），没有时不必为播放做任何事。
     pub animated: bool,
     /// 全部播放控件的标识，含未显示的子节点。
@@ -484,6 +508,7 @@ impl PageTree {
         let mut tree = Self {
             roots: roots.into(),
             revision: 0,
+            asset_revision: 0,
             animated: false,
             players: Vec::new(),
             inputs: Vec::new(),
@@ -504,6 +529,7 @@ impl PageTree {
             path.pop();
         }
         tree.finish();
+        tree.asset_revision = tree.revision;
         tree
     }
 
@@ -569,6 +595,26 @@ impl PageTree {
     /// 是否有标识为 `id` 的节点。
     pub(crate) fn contains(&self, id: &str) -> bool {
         self.ids.contains_key(id)
+    }
+
+    /// 解析后计入收件箱的额外字节数。
+    pub(in crate::app::plugins) fn metadata_bytes(&self) -> usize {
+        self.totals.metadata
+    }
+
+    /// 树中是否引用了图片库中的名称。
+    pub(in crate::app::plugins) fn has_keys(&self) -> bool {
+        self.totals.keyed != 0
+    }
+
+    /// 标签切换内容时需要核对的节点数。
+    pub(in crate::app::plugins) fn nodes(&self) -> usize {
+        self.totals.nodes
+    }
+
+    /// 所有输入框的初始文字字节数。
+    pub(in crate::app::plugins) fn input_bytes(&self) -> usize {
+        self.totals.input_bytes
     }
 
     /// 当前内容中内嵌图片的字节数。
@@ -696,6 +742,7 @@ impl PageTree {
         let at = usize::from(path[0]);
         let before = self.roots[at].totals;
         let removing = node.is_none();
+        let keyed = node.as_ref().is_some_and(|n| n.totals.keyed != 0);
         let old = replace_at(&mut self.roots, &path, node).ok_or(UpdateError::Missing)?;
         let after = if removing && path.len() == 1 {
             Totals::default()
@@ -731,6 +778,9 @@ impl PageTree {
             }
         }
         self.finish();
+        if keyed || old.totals.keyed != 0 {
+            self.asset_revision = self.revision;
+        }
         Ok(())
     }
 }
@@ -868,6 +918,9 @@ struct Totals {
     controls: usize,
     inputs: usize,
     text: usize,
+    keyed: usize,
+    input_bytes: usize,
+    blocks: usize,
     cells: usize,
     animations: usize,
     bytes: usize,
@@ -886,6 +939,23 @@ impl Totals {
             inputs: usize::from(matches!(kind, NodeKind::Input { .. })),
             metadata: kind.metadata(),
             text: kind.text_len(),
+            keyed: usize::from(match kind {
+                NodeKind::Media(m) => matches!(m.source, MediaSource::Key(..)),
+                NodeKind::Anim(a) => a
+                    .frames
+                    .iter()
+                    .any(|m| matches!(m.source, MediaSource::Key(..))),
+                NodeKind::Typeset(t) => t
+                    .images
+                    .iter()
+                    .any(|i| matches!(i.source, MediaSource::Key(..))),
+                _ => false,
+            }),
+            input_bytes: match kind {
+                NodeKind::Input { value, .. } => value.len(),
+                _ => 0,
+            },
+            blocks: kind.blocks(),
             cells: kind.cell_count(),
             animations: usize::from(matches!(kind, NodeKind::Anim(_))),
             bytes: match kind {
@@ -904,6 +974,9 @@ impl Totals {
             inputs: self.inputs - old.inputs + new.inputs,
             metadata: self.metadata - old.metadata + new.metadata,
             text: self.text - old.text + new.text,
+            keyed: self.keyed - old.keyed + new.keyed,
+            input_bytes: self.input_bytes - old.input_bytes + new.input_bytes,
+            blocks: self.blocks - old.blocks + new.blocks,
             cells: self.cells - old.cells + new.cells,
             animations: self.animations - old.animations + new.animations,
             bytes: self.bytes - old.bytes + new.bytes,
@@ -914,6 +987,7 @@ impl Totals {
         self.nodes <= MAX_NODES
             && self.metadata <= MAX_METADATA
             && self.text <= MAX_PAGE_TEXT
+            && self.blocks <= super::MAX_BLOCKS
             && self.cells <= MAX_PAGE_CELLS
             && self.controls <= MAX_CONTROLS
             && self.inputs <= MAX_INPUTS

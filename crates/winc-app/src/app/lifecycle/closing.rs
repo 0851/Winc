@@ -616,6 +616,9 @@ impl App {
         }
         self.close_settings();
         self.leave_lsp();
+        self.hits.plugin_page.clear();
+        self.hits.page_images.clear();
+        self.hits.page_tables.clear();
         self.hide_window();
     }
 

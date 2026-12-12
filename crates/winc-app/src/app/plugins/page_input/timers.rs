@@ -59,7 +59,7 @@ impl Timers {
         let PageState::Ready(tree) = &page.state else {
             return;
         };
-        if tree.players.is_empty() {
+        if page.detached() || tree.players.is_empty() {
             return;
         }
         let now = Instant::now();
@@ -183,7 +183,7 @@ impl App {
         ready: bool,
     ) {
         if let Some(plugins) = &mut self.plugins
-            && let Some(page) = plugins.pages.get_mut(doc)
+            && let Some(page) = plugins.pages.get_mut(doc).filter(|page| !page.detached())
             && let PageState::Ready(tree) = &page.state
         {
             let state = page
@@ -248,7 +248,9 @@ impl App {
             let Some(page) = plugins.pages.get_mut(*doc) else {
                 return false;
             };
-            if !matches!(&page.state, PageState::Ready(tree) if tree.revision == clock.revision) {
+            if page.detached()
+                || !matches!(&page.state, PageState::Ready(tree) if tree.revision == clock.revision)
+            {
                 return false;
             }
             let Some(state) = page.view.anims.get_mut(key) else {

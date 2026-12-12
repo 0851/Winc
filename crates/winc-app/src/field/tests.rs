@@ -3,6 +3,20 @@
 
 use super::*;
 
+#[test]
+fn line_deletion_uses_current_utf8_boundaries_before_repaint() {
+    let mut field = TextField::multiline();
+    field.set_text("a\nxyz");
+    field.view.stops = vec![(0, 0.0), (2, 0.0), (3, 1.0)];
+    field.view.rows = vec![0, 1, 1];
+    field.set_text("中");
+    field.set_caret(3, false);
+    assert!(field.delete(Unit::Line, false));
+    assert_eq!(field.text(), "");
+    assert!(field.undo());
+    assert_eq!(field.text(), "中");
+}
+
 fn field(text: &str) -> TextField {
     let mut field = TextField::default();
     field.insert(text);

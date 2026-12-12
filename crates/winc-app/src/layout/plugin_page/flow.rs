@@ -63,55 +63,45 @@ pub(super) fn block_ranges(roots: &Nodes) -> Vec<Range<usize>> {
 }
 
 /// 顶层节点 `roots[range]` 组成的块的缓存键：各节点的散列，以及其中显示出来的标签组的焦点键、
-/// 打开的子节点和最近打开过的子节点。含多行输入框的块高度随输入而变，不缓存，返回 `None`。
+/// 打开的子节点和最近打开过的子节点。多行输入框另按实测高度核对。
 pub(super) fn block_key(
     roots: &Nodes,
     range: Range<usize>,
     view: &PageView,
-    images: u64,
-) -> Option<u64> {
+    images: &mut dyn FnMut(&MediaSource) -> u64,
+) -> u64 {
     let mut hasher = DefaultHasher::new();
     let mut path = Vec::new();
     for at in range {
         roots[at].hash.hash(&mut hasher);
         path.push(at as u16);
-        let cacheable = key_walk(&roots[at], &mut path, view, images, &mut hasher);
+        key_walk(&roots[at], &mut path, view, images, &mut hasher);
         path.pop();
-        if !cacheable {
-            return None;
-        }
     }
-    Some(hasher.finish())
+    hasher.finish()
 }
 
-/// 把位置 `path` 上的节点 `node` 中显示出来的标签组的状态计入 `hasher`，遇到多行输入框时
-/// 返回假。
+/// 计入可见节点的开合状态和所用图片的版本。
 fn key_walk(
     node: &PageNode,
     path: &mut Vec<u16>,
     view: &PageView,
-    images: u64,
+    images: &mut dyn FnMut(&MediaSource) -> u64,
     hasher: &mut DefaultHasher,
-) -> bool {
+) {
     match &node.kind {
-        NodeKind::Input {
-            multiline: true, ..
-        } => false,
-        NodeKind::Media(_) | NodeKind::Anim(_) => {
-            images.hash(hasher);
-            if matches!(node.kind, NodeKind::Anim(_)) {
-                tabs_key(node.id.as_ref(), path).hash(hasher);
-            }
-            true
+        NodeKind::Media(media) => images(&media.source).hash(hasher),
+        NodeKind::Anim(anim) => {
+            images(&anim.frames[0].source).hash(hasher);
+            tabs_key(node.id.as_ref(), path).hash(hasher);
         }
         NodeKind::Link { .. } | NodeKind::Rich(_) => {
             node.scope(path).hash(hasher);
-            true
         }
         NodeKind::Typeset(typeset) => {
             node.scope(path).hash(hasher);
-            if !typeset.images.is_empty() {
-                images.hash(hasher);
+            for image in typeset.images.iter() {
+                images(&image.source).hash(hasher);
             }
             if typeset.toggles {
                 let scope = node.scope(path);
@@ -121,7 +111,6 @@ fn key_walk(
                     .map(|ids| ids.iter().fold(0u64, |sig, id| sig ^ id));
                 sig.hash(hasher);
             }
-            true
         }
         NodeKind::Tabs {
             accordion,
@@ -135,20 +124,18 @@ fn key_walk(
             open.hash(hasher);
             view.last_open(&key).hash(hasher);
             let Some(at) = open else {
-                return true;
+                return;
             };
             path.push(at as u16);
-            let cacheable = key_walk(&children[at], path, view, images, hasher);
+            key_walk(&children[at], path, view, images, hasher);
             path.pop();
-            cacheable
         }
-        NodeKind::Box { children, .. } => children.iter().enumerate().all(|(at, child)| {
+        NodeKind::Box { children, .. } => children.iter().enumerate().for_each(|(at, child)| {
             path.push(at as u16);
-            let cacheable = key_walk(child, path, view, images, hasher);
+            key_walk(child, path, view, images, hasher);
             path.pop();
-            cacheable
         }),
-        _ => true,
+        _ => {}
     }
 }
 
@@ -166,6 +153,10 @@ pub(super) struct Flow<'a> {
     pub(super) width: f32,
     /// 已排的多行输入框。
     pub(super) fields: Vec<FieldSlot>,
+    pub(super) sections: HashMap<u64, typeset::Section>,
+    pub(super) used: Vec<u64>,
+    pub(super) remaining: usize,
+    pub(super) pending: bool,
 }
 
 impl Flow<'_> {
@@ -182,6 +173,8 @@ impl Flow<'_> {
             &mut rows,
         );
         Laid {
+            fields: std::mem::take(&mut self.fields),
+            sections: std::mem::take(&mut self.used),
             bounds: Laid::bounds(&rows),
             rows,
             h,
@@ -324,6 +317,9 @@ impl Flow<'_> {
         (x, y, width): (f32, f32, f32),
         rows: &mut Vec<PageRow>,
     ) -> f32 {
+        if self.pending {
+            return 0.0;
+        }
         let size = self.size;
         let body = Font::ui(size);
         let heading = Font::ui(heading_size(size)).bold();

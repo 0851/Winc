@@ -106,9 +106,9 @@ impl Scale {
         Number::new(rounded.clamp(self.min.get(), self.max.get()))
     }
 
-    /// 读数按步长保留的小数位数。
+    /// 读数保留步长和起点所需的小数位数。
     pub(crate) fn decimals(self) -> usize {
-        decimals(self.step.get())
+        decimals(self.step.get()).max(decimals(self.min.get()))
     }
 
     /// 将数值换成从起点算起的比例。

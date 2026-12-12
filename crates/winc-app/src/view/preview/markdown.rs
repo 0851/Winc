@@ -620,15 +620,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         url,
                         text,
                         title,
+                        ..
                     } => {
                         let r = at(rect).intersect(area);
                         if r.w > 0.0 && r.h > 0.0 {
-                            app.hits.markdown_links.push((
-                                r,
-                                url.to_string(),
-                                text.clone(),
-                                title.clone(),
-                            ));
+                            let link = (r, url.to_string(), text.clone(), title.clone());
+                            app.hits.markdown_links.push(link);
                         }
                     }
                     Item::Check {

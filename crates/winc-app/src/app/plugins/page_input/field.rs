@@ -328,7 +328,7 @@ impl App {
         let Some(input) = page.focused_input() else {
             return;
         };
-        let (id, value) = (input.id.clone(), input.field.text().to_owned());
+        let (id, value) = (input.id.clone(), input.field.snapshot());
         if std::mem::take(&mut input.changed) {
             let event = PageEvent::Input {
                 id: id.clone(),

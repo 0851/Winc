@@ -41,6 +41,7 @@ fn limits() -> Json {
         ("requestIdBytes", number(MAX_REQUEST_ID)),
         ("imageEntries", number(assets::MAX_ENTRIES)),
         ("pageMetadata", number(pages::MAX_METADATA)),
+        ("pageBlocks", number(pages::MAX_BLOCKS)),
         ("methodLog", number(MAX_METHOD)),
         ("integer", Json::Number(MAX_INTEGER)),
         ("position", number(u32::MAX as usize)),
@@ -168,7 +169,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(4.0)),
+        ("revision", Json::Number(5.0)),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
         ("limits", limits()),

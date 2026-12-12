@@ -7,6 +7,8 @@
 //! 越界时不会 panic。
 
 use cpui_render::Rect;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use unicode_segmentation::UnicodeSegmentation;
 use winc_core::movement::{WordClass, word_class};
 
@@ -41,10 +43,41 @@ pub enum Unit {
     Paragraph,
 }
 
+/// 页面输入框共享初值和待发送的快照，第一次编辑时才分离文字。
+#[derive(Debug, Clone)]
+enum Buffer {
+    Local(String),
+    Shared(Arc<String>),
+}
+
+impl std::ops::Deref for Buffer {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        match self {
+            Self::Local(text) => text,
+            Self::Shared(text) => text,
+        }
+    }
+}
+
+/// 各窗口页面输入框的撤销和重做记录共用字节上限。
+const PAGE_HISTORY: usize = 32 << 20;
+static HISTORY_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Debug)]
+struct Charge(usize);
+
+impl Drop for Charge {
+    fn drop(&mut self) {
+        HISTORY_BYTES.fetch_sub(self.0, Ordering::Relaxed);
+    }
+}
+
 /// 输入框的状态：文字、光标、选区、撤销栈和输入历史。
 #[derive(Debug, Clone)]
 pub struct TextField {
-    text: String,
+    text: Buffer,
     /// 光标位置（字节偏移）。
     caret: usize,
     /// 选区的另一端（字节偏移）；与 `caret` 相等时没有选区。
@@ -145,9 +178,34 @@ impl History {
 /// 撤销栈中的一个快照：某一时刻的文字、光标和选区另一端。
 #[derive(Debug, Clone)]
 struct Snapshot {
-    text: String,
+    text: Buffer,
+    _charge: Option<Arc<Charge>>,
     caret: usize,
     anchor: usize,
+}
+
+impl Snapshot {
+    fn push(stack: &mut Vec<Self>, text: Buffer, caret: usize, anchor: usize) {
+        let charge = match &text {
+            Buffer::Local(_) => None,
+            Buffer::Shared(value) => {
+                let bytes = value.capacity() + size_of::<Self>() + 64;
+                let charge = Charge(bytes);
+                if HISTORY_BYTES.fetch_add(bytes, Ordering::Relaxed) + bytes > PAGE_HISTORY {
+                    // 缺少中间步骤时不能跨过该次修改撤销。
+                    stack.clear();
+                    return;
+                }
+                Some(Arc::new(charge))
+            }
+        };
+        stack.push(Self {
+            text,
+            caret,
+            anchor,
+            _charge: charge,
+        });
+    }
 }
 
 /// 多行输入框折行后的文字和组字位置。
@@ -315,7 +373,7 @@ impl TextField {
     /// [`Self::multiline`]，制表符见 [`Self::keeping_tabs`]）。
     pub fn with_filter(accept: fn(char) -> bool) -> Self {
         Self {
-            text: String::new(),
+            text: Buffer::Local(String::new()),
             caret: 0,
             anchor: 0,
             accept,
@@ -440,7 +498,43 @@ impl TextField {
         let place = self.caret_place().filter(|_| self.multiline);
         place
             .and_then(|(row, _)| self.view.row_edge(row, forward))
+            .filter(|&(pos, _)| self.text.is_char_boundary(pos))
             .unwrap_or_else(|| (self.boundary(self.caret, Unit::Line, forward), false))
+    }
+
+    /// 页面输入框以共享文字开始编辑。
+    pub(crate) fn shared(mut self, value: Arc<String>) -> Self {
+        self.clear_undo();
+        self.text = Buffer::Shared(value);
+        self
+    }
+
+    /// 返回可交给后台编码的文字快照。
+    pub(crate) fn snapshot(&self) -> Arc<String> {
+        match &self.text {
+            Buffer::Shared(value) => value.clone(),
+            Buffer::Local(text) => Arc::new(text.clone()),
+        }
+    }
+
+    fn invalidate_geometry(&mut self) {
+        self.view.rows.clear();
+        self.view.ends.clear();
+        self.view.stops.clear();
+        self.view.measured = None;
+        self.view.follow = None;
+        self.view.wheeled = None;
+    }
+
+    /// 使用共享文字替换页面输入框，保留撤销记录。
+    pub(crate) fn set_shared(&mut self, value: Arc<String>) {
+        self.select_all();
+        if self.text() != value.as_str() {
+            let old = std::mem::replace(&mut self.text, Buffer::Shared(value));
+            self.remember_edit(old);
+            self.invalidate_geometry();
+        }
+        self.set_caret(self.text.len(), false);
     }
 
     /// 返回输入框的文字。
@@ -469,7 +563,7 @@ impl TextField {
     /// 文字与现有的相同时只全选，不记撤销步骤，也不清掉重做记录。
     pub fn set_text(&mut self, text: &str) {
         self.select_all();
-        if text == self.text {
+        if text == self.text() {
             return;
         }
         self.replace_selection(text, false);
@@ -641,7 +735,7 @@ impl TextField {
         };
 
         match text {
-            Some(text) if text != self.text => {
+            Some(text) if text != self.text() => {
                 // `set_text` 会清除翻阅历史的下标，因此在调用前保存，调用后恢复。
                 let cursor = self.history.cursor;
                 self.set_text(&text);
@@ -675,11 +769,9 @@ impl TextField {
             return false;
         };
 
-        to.push(Snapshot {
-            text: std::mem::replace(&mut self.text, snapshot.text),
-            caret: self.caret,
-            anchor: self.anchor,
-        });
+        let old = std::mem::replace(&mut self.text, snapshot.text);
+        Snapshot::push(to, old, self.caret, self.anchor);
+        self.invalidate_geometry();
         self.caret = snapshot.caret;
         self.anchor = snapshot.anchor;
         self.typing = false;
@@ -700,27 +792,30 @@ impl TextField {
         self.replace((0, self.text.len()), text, false)
     }
 
+    fn remember_edit(&mut self, old: Buffer) {
+        self.redo.clear();
+        self.history.cursor = None;
+        Snapshot::push(&mut self.undo, old, self.caret, self.anchor);
+        let mut bytes: usize = self.undo.iter().map(|s| s.text.len()).sum();
+        while self.undo.len() > 1 && (self.undo.len() > UNDO_LIMIT || bytes > UNDO_BYTES) {
+            bytes -= self.undo.remove(0).text.len();
+        }
+    }
+
     fn replace(&mut self, (from, to): (usize, usize), text: &str, typing: bool) -> bool {
         if from == to && text.is_empty() {
             return false;
         }
 
         if !(typing && self.typing) {
-            self.undo.push(Snapshot {
-                text: self.text.clone(),
-                caret: self.caret,
-                anchor: self.anchor,
-            });
-            let mut bytes: usize = self.undo.iter().map(|s| s.text.len()).sum();
-            while self.undo.len() > 1 && (self.undo.len() > UNDO_LIMIT || bytes > UNDO_BYTES) {
-                bytes -= self.undo.remove(0).text.len();
-            }
+            self.remember_edit(self.text.clone());
         }
-
-        self.redo.clear();
-        // 文字由该函数修改后，输入框不再处于翻阅历史的状态。
-        self.history.cursor = None;
-        self.text.replace_range(from..to, text);
+        let buffer = match &mut self.text {
+            Buffer::Local(value) => value,
+            Buffer::Shared(value) => Arc::make_mut(value),
+        };
+        buffer.replace_range(from..to, text);
+        self.invalidate_geometry();
         self.caret = from + text.len();
         self.anchor = self.caret;
         self.typing = typing;

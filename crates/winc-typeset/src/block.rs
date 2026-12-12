@@ -234,6 +234,7 @@ impl Cx<'_, '_> {
         );
         // 整行都能点；排在标题的链接后面，标题里的链接先认。
         out.items.push(Item::Link {
+            occurrence: out.items.len(),
             rect: Rect::new(x, y, width, flow.height),
             url: format!("{DETAILS}{id:x}").into(),
             text: None,

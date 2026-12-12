@@ -340,10 +340,16 @@ impl PluginPage {
     ///
     /// 不可点击的按钮、未打开的标签页和折叠面板的内容不在其中。标签组是一个焦点。
     pub(crate) fn focus_stops(&self) -> Vec<(String, PageAction)> {
+        self.stops(None)
+    }
+
+    /// 指定焦点时只构造与之相符的动作。
+    pub(super) fn stops(&self, target: Option<&str>) -> Vec<(String, PageAction)> {
         let PageState::Ready(tree) = &self.state else {
             return Vec::new();
         };
         let mut stops = Stops {
+            target,
             view: &self.view,
             list: Vec::new(),
             links: 0,
@@ -371,6 +377,7 @@ fn collect_scopes(nodes: &Nodes, path: &mut Vec<u16>, out: &mut HashSet<u64>) {
 
 /// 收集可聚焦节点时的状态。
 struct Stops<'a> {
+    target: Option<&'a str>,
     /// 页面的显示状态。
     view: &'a PageView,
     /// 已收集的焦点。
@@ -382,6 +389,18 @@ struct Stops<'a> {
 impl Stops<'_> {
     /// 收集位置 `path` 上的节点 `node` 及其显示出来的子节点中的焦点。
     fn visit(&mut self, node: &PageNode, path: &mut Vec<u16>) {
+        if self.target.is_some()
+            && (!self.list.is_empty()
+                || matches!(
+                    node.kind,
+                    NodeKind::Button { .. }
+                        | NodeKind::Link { url: None, .. }
+                        | NodeKind::Input { .. }
+                        | NodeKind::Control(..)
+                ))
+        {
+            return;
+        }
         match &node.kind {
             NodeKind::Button {
                 disabled: false, ..
@@ -409,12 +428,19 @@ impl Stops<'_> {
                 }
             }
             NodeKind::Anim(_) => {
-                let key = tabs_key(node.id.as_ref(), path).into_owned();
-                self.list.push((key, PageAction::Anim));
+                let key = tabs_key(node.id.as_ref(), path);
+                if self.target.is_none_or(|wanted| key == wanted) {
+                    self.list.push((key.into_owned(), PageAction::Anim));
+                }
             }
-            NodeKind::Link { url: Some(url), .. } => self
-                .list
-                .push((link_key(node.scope(path), 0), PageAction::Open(url.clone()))),
+            NodeKind::Link { url: Some(url), .. }
+                if self
+                    .target
+                    .is_none_or(|key| link_index(node.scope(path), key) == Some(0)) =>
+            {
+                self.list
+                    .push((link_key(node.scope(path), 0), PageAction::Open(url.clone())))
+            }
             NodeKind::Rich(rich) => {
                 for (i, (_, style)) in rich.runs().enumerate() {
                     let Some(target) = &style.link else {
@@ -424,6 +450,12 @@ impl Stops<'_> {
                         break;
                     }
                     self.links += 1;
+                    if self
+                        .target
+                        .is_some_and(|key| link_index(node.scope(path), key) != Some(i))
+                    {
+                        continue;
+                    }
                     let action = match target {
                         LinkTarget::Url(url) => PageAction::Open(url.to_string()),
                         LinkTarget::Click(id) => PageAction::Click(id.to_string()),
@@ -438,6 +470,9 @@ impl Stops<'_> {
                             break;
                         }
                         self.links += 1;
+                        if self.target.is_some_and(|wanted| wanted != &**key) {
+                            continue;
+                        }
                         let action = if openable_url(url) {
                             PageAction::Open(url.to_string())
                         } else {
@@ -457,7 +492,9 @@ impl Stops<'_> {
                 let open = self
                     .view
                     .open_child(&key, *accordion, *selected, children.len());
-                self.list.push((key.into_owned(), PageAction::Tabs));
+                if self.target.is_none_or(|wanted| key == wanted) {
+                    self.list.push((key.into_owned(), PageAction::Tabs));
+                }
                 if let Some(at) = open {
                     path.push(at as u16);
                     self.visit(&children[at], path);

@@ -2,17 +2,85 @@
 
 use super::*;
 
-type Group = (Arc<PageTree>, Vec<DocumentId>);
+use crate::app::plugins::pages::{MAX_NODES, PluginPage, PluginPages};
 
-/// 一次渲染或节点替换。共享内容的标签只计算一次替换结果。
-pub(in crate::app::plugins::code) struct Broadcast {
-    groups: Vec<Group>,
-    id: String,
-    node: Option<Box<PageNode>>,
-    ready: Option<Delivery>,
+/// 同一轮读取和续传共用配额，单棵树可独占一轮。
+#[derive(Default)]
+pub(super) struct Work {
+    /// 本轮结束时需要同步的标签。
+    pub(super) changed: HashSet<DocumentId>,
+    scanned: usize,
+    delivered: usize,
+    validated: usize,
+    replaced: usize,
+    bytes: usize,
+    nodes: usize,
 }
 
-/// 已完成替换的内容和仍待同步的标签。
+impl Work {
+    fn deliver(&mut self, bytes: usize, nodes: usize) -> bool {
+        if self.delivered >= BATCH
+            || self.nodes + nodes > MAX_NODES
+            || self.bytes != 0 && self.bytes + bytes > 256 * 1024
+        {
+            return false;
+        }
+        self.delivered += 1;
+        self.bytes += bytes;
+        self.nodes += nodes;
+        true
+    }
+}
+
+/// 需要按标签顺序分批处理的页面操作。
+pub(super) enum Operation {
+    Render(Arc<PageTree>),
+    Update(String, Option<Box<PageNode>>),
+    Title(String),
+    Input {
+        id: String,
+        value: Arc<String>,
+        single: Arc<String>,
+        found: bool,
+    },
+}
+
+impl Operation {
+    /// 单行和多行输入框分别共享处理后的取值。
+    pub(super) fn input(id: String, value: String) -> Self {
+        let value = Arc::new(value);
+        let single = if value.contains('\n') {
+            Arc::new(value.replace('\n', " "))
+        } else {
+            value.clone()
+        };
+        Self::Input {
+            id,
+            value,
+            single,
+            found: false,
+        }
+    }
+}
+
+type Group = (Arc<PageTree>, Vec<DocumentId>);
+
+/// 校验阶段只记录目标和用量，全部通过后才发布。
+pub(in crate::app::plugins::code) struct Broadcast {
+    page: String,
+    tab: Option<u64>,
+    range: std::ops::RangeInclusive<u64>,
+    end: u64,
+    operation: Operation,
+    groups: Vec<Group>,
+    indices: HashMap<u64, usize>,
+    counts: HashMap<u64, usize>,
+    retained: usize,
+    added: usize,
+    ready: Option<Delivery>,
+    checked: bool,
+}
+
 struct Delivery {
     tree: Arc<PageTree>,
     docs: Vec<DocumentId>,
@@ -24,92 +92,122 @@ struct Delivery {
 }
 
 impl Broadcast {
-    /// 尚未更新的标签仍按旧顺序报告选择。
-    pub(in crate::app::plugins) fn remap(&self, doc: DocumentId, id: &str, value: &mut Json) {
-        let removal = if let Some(ready) = &self.ready
-            && ready.docs.contains(&doc)
+    /// 已经移除的子节点不再参与换算。
+    pub(in crate::app::plugins) fn remap(&self, open: &PluginPage, id: &str, value: &mut Json) {
+        if open.page == self.page
+            && open.doc.0 <= self.end
+            && self.tab.is_none_or(|tab| tab == open.doc.0)
+            && let Operation::Update(removed, None) = &self.operation
+            && (!self.checked
+                || !self.groups.is_empty()
+                || self.ready.as_ref().is_some_and(|r| r.removal.is_some()))
         {
-            ready.removal.clone()
-        } else if self.node.is_none() {
-            self.groups
-                .iter()
-                .find(|(_, docs)| docs.contains(&doc))
-                .and_then(|(tree, _)| tree.tab_removal(&self.id))
-        } else {
-            None
-        };
-        if let Some((group, at, count, accordion)) = removal
-            && group == id
-        {
-            let selected = value.as_number().map(|n| n as u16);
-            *value = crate::app::plugins::pages::after_removal(selected, at, count, accordion)
-                .map_or(Json::Null, |i| Json::Number(f64::from(i)));
+            open.remap(removed, id, value);
         }
     }
 
-    pub(super) fn render(tree: Arc<PageTree>, docs: Vec<DocumentId>) -> Self {
-        Self {
-            ready: Some(Delivery {
-                tree,
-                docs,
-                previous: None,
-                root: None,
-                removal: None,
-                fields: false,
-                discard_media: false,
-            }),
-            ..Self::update(String::new(), None, Vec::new())
-        }
-    }
-
-    pub(super) fn update(id: String, node: Option<Box<PageNode>>, groups: Vec<Group>) -> Self {
-        Self {
-            groups,
-            id,
-            node,
-            ready: None,
-        }
-    }
-
-    /// 仅在本轮能写入整组时释放页面持有的旧引用，使独占的树可以原地修改。
-    fn prepare(
+    /// 按旧版本分组，共用同一内容的标签只校验一次。
+    fn validate(
         &mut self,
-        pages: &mut crate::app::plugins::pages::PluginPages,
-        budget: usize,
-        composing: Option<DocumentId>,
-    ) {
+        plugin: &str,
+        pages: &PluginPages,
+        open: &PluginPage,
+        work: &mut Work,
+    ) -> Result<bool, ()> {
+        let old = match &open.state {
+            PageState::Ready(tree) => Some(tree),
+            _ => None,
+        };
+        match &mut self.operation {
+            Operation::Render(tree) => {
+                let ready = self.ready.get_or_insert_with(|| Delivery {
+                    tree: tree.clone(),
+                    docs: Vec::new(),
+                    previous: None,
+                    root: None,
+                    removal: None,
+                    fields: false,
+                    discard_media: false,
+                });
+                if let Some(old) = old
+                    && old.hash() == tree.hash()
+                    && Arc::ptr_eq(&ready.tree, tree)
+                {
+                    ready.tree = old.clone();
+                }
+                ready.docs.push(open.doc);
+                self.added = tree.image_bytes();
+            }
+            Operation::Update(id, node) => {
+                let Some(tree) = old.filter(|tree| tree.contains(id)) else {
+                    return Ok(true);
+                };
+                let index = match self.indices.entry(tree.revision) {
+                    std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        let cost = node.as_deref().map_or(1, PageNode::nodes);
+                        if work.validated + cost > MAX_NODES {
+                            return Ok(false);
+                        }
+                        work.validated += cost;
+                        self.added += tree.check_update(id, node.as_deref()).map_err(|_| ())?;
+                        let index = self.groups.len();
+                        entry.insert(index);
+                        self.groups.push((tree.clone(), Vec::new()));
+                        index
+                    }
+                };
+                self.groups[index].1.push(open.doc);
+            }
+            _ => return Ok(true),
+        }
+        if let Some(tree) = old
+            && tree.image_bytes() != 0
+        {
+            let n = self.counts.entry(tree.revision).or_default();
+            *n += 1;
+            if *n == pages.references(plugin, tree.revision) {
+                self.retained = self.retained.saturating_sub(tree.image_bytes());
+            }
+        }
+        Ok(true)
+    }
+
+    /// 按组创建新树，旧树在各标签完成切换前仍可读取。
+    fn prepare(&mut self, work: &mut Work) {
+        let Operation::Update(id, node) = &mut self.operation else {
+            return;
+        };
+        let Some((tree, _)) = self.groups.last() else {
+            return;
+        };
+        let cost = node
+            .as_deref()
+            .map_or(MAX_NODES, PageNode::nodes)
+            .max(tree.find(id).map_or(1, PageNode::nodes));
+        if work.replaced + cost > MAX_NODES {
+            return;
+        }
+        work.replaced += cost;
         let Some((mut tree, docs)) = self.groups.pop() else {
             return;
         };
-        let id = self.id.as_str();
+        let id = id.as_str();
         let previous = tree.revision;
         let discard_media = tree.find(id).is_some_and(PageNode::has_images);
         let fields = tree.find(id).is_some_and(PageNode::has_inputs)
-            || self.node.as_deref().is_some_and(PageNode::has_inputs);
-        let removal = self.node.is_none().then(|| tree.tab_removal(id)).flatten();
-        let root = self
-            .node
+            || node.as_deref().is_some_and(PageNode::has_inputs);
+        let removal = node.is_none().then(|| tree.tab_removal(id)).flatten();
+        let root = node
             .as_ref()
             .and_then(|n| n.id.clone())
             .filter(|own| !tree.contains(own) || tree.under(id, own))
             .unwrap_or_else(|| Arc::from(id));
         let replacement = if self.groups.is_empty() {
-            self.node.take()
+            node.take()
         } else {
-            self.node.clone()
+            node.clone()
         };
-        if docs.len() <= budget {
-            for &doc in &docs {
-                if composing != Some(doc)
-                    && pages.get(doc).is_some_and(|p| {
-                        !p.detached()
-                            && matches!(&p.state, PageState::Ready(old) if old.revision == previous)
-                    })
-                {
-                    pages.install(doc, PageState::Starting);
-                }
-            }
-        }
         let result = Arc::make_mut(&mut tree).update(id, replacement.map(|n| *n));
         debug_assert!(result.is_ok());
         self.ready = Some(Delivery {
@@ -125,31 +223,176 @@ impl Broadcast {
 }
 
 impl App {
-    /// 每轮至多写入一批标签，等待期间已关闭或脱离进程的标签不再接收内容。
+    /// 只向广播开始时已经打开的标签投递。
+    pub(super) fn broadcast(
+        &mut self,
+        plugin: &str,
+        page: String,
+        tab: Option<u64>,
+        operation: Operation,
+        work: &mut Work,
+    ) {
+        let Some(plugins) = &self.plugins else { return };
+        let end = tab
+            .or_else(|| plugins.pages.tabs(plugin, &page)?.last().copied())
+            .unwrap_or(0);
+        let task = Broadcast {
+            page,
+            tab,
+            range: tab.unwrap_or(0)..=end,
+            end,
+            operation,
+            groups: Vec::new(),
+            indices: HashMap::new(),
+            counts: HashMap::new(),
+            retained: plugins.pages.retained_bytes(plugin),
+            added: 0,
+            ready: None,
+            checked: false,
+        };
+        self.publish_pages(plugin, task, work);
+    }
+
+    /// 先完成校验，再写入本轮可处理的标签，未完成的任务由进程保留。
     pub(super) fn publish_pages(
         &mut self,
         plugin: &str,
         mut broadcast: Broadcast,
-        changed: &mut HashSet<DocumentId>,
+        work: &mut Work,
     ) {
         let composing = self.composing_page();
+        let mut redraw = false;
+        while !broadcast.checked {
+            let Some(plugins) = &mut self.plugins else {
+                return;
+            };
+            let pages = &mut plugins.pages;
+            let next = (!broadcast.range.is_empty())
+                .then(|| {
+                    pages
+                        .tabs(plugin, &broadcast.page)
+                        .and_then(|ids| ids.range(broadcast.range.clone()).next().copied())
+                })
+                .flatten();
+            let Some(at) = next else {
+                match &broadcast.operation {
+                    Operation::Update(id, _) if broadcast.groups.is_empty() => {
+                        let text = t!(
+                            "plugin-log-code-update-missing",
+                            id = id,
+                            page = broadcast.page.as_str()
+                        );
+                        return self.code_log(plugin, &text);
+                    }
+                    Operation::Input {
+                        id, found: false, ..
+                    } => {
+                        let text = t!(
+                            "plugin-log-code-no-input",
+                            id = id,
+                            page = broadcast.page.as_str()
+                        );
+                        return self.code_log(plugin, &text);
+                    }
+                    _ => {}
+                }
+                let available = plugins
+                    .code
+                    .running
+                    .get(plugin)
+                    .map_or(assets::MAX_ASSETS, |p| p.assets.available());
+                if broadcast.added != 0 && broadcast.added + broadcast.retained > available {
+                    return self.code_log(
+                        plugin,
+                        &t!(
+                            "plugin-log-code-page-images",
+                            page = broadcast.page.as_str()
+                        ),
+                    );
+                }
+                broadcast.checked = true;
+                break;
+            };
+            if work.scanned >= BATCH {
+                break;
+            }
+            work.scanned += 1;
+            let doc = DocumentId(at);
+            if let Some(open) = pages.get_mut(doc).filter(|p| !p.detached()) {
+                match &mut broadcast.operation {
+                    Operation::Input {
+                        id,
+                        value,
+                        single,
+                        found,
+                    } => {
+                        if !work.deliver(value.len(), 0) {
+                            break;
+                        }
+                        if composing == Some(doc) && open.focus.as_deref() == Some(id) {
+                            *found = true;
+                        } else if open.set_input(id, value, single) {
+                            *found = true;
+                            redraw = true;
+                        }
+                    }
+                    Operation::Title(title) => {
+                        if !work.deliver(0, 0) {
+                            break;
+                        }
+                        if let Some(index) = self.editor.page_index(doc) {
+                            let title = if title.is_empty() {
+                                let file = open.file.clone();
+                                self.code_page_title(plugin, &broadcast.page, file.as_deref())
+                            } else {
+                                title.clone()
+                            };
+                            let current = &mut self.editor.documents[index].title;
+                            if current.as_ref() != Some(&title) {
+                                *current = Some(title);
+                                redraw = true;
+                            }
+                        }
+                    }
+                    _ => {
+                        if let Some(open) = pages.get(doc) {
+                            match broadcast.validate(plugin, pages, open, work) {
+                                Ok(true) => {}
+                                Ok(false) => break,
+                                Err(()) => {
+                                    return self.code_log_dropped(plugin, &broadcast.page, 1);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            broadcast.range = at + 1..=broadcast.end;
+        }
+        if redraw {
+            self.request_redraw();
+        }
         let Some(plugins) = &mut self.plugins else {
             return;
         };
         let pages = &mut plugins.pages;
-        let mut budget = BATCH;
-        while budget > 0 {
+        'publish: while broadcast.checked && work.delivered < BATCH {
             if broadcast.ready.is_none() {
-                broadcast.prepare(pages, budget, composing);
+                broadcast.prepare(work);
             }
             let Some(delivery) = &mut broadcast.ready else {
                 break;
             };
             let tree = &delivery.tree;
-            while budget > 0
-                && let Some(doc) = delivery.docs.pop()
-            {
-                budget -= 1;
+            while let Some(&doc) = delivery.docs.last() {
+                let previous = pages.get(doc).and_then(|page| match &page.state {
+                    PageState::Ready(old) => Some(old.nodes()),
+                    _ => None,
+                });
+                if !work.deliver(tree.input_bytes(), tree.nodes().max(previous.unwrap_or(0))) {
+                    break 'publish;
+                }
+                delivery.docs.pop();
                 let Some(open) = pages.get_mut(doc).filter(|p| !p.detached()) else {
                     continue;
                 };
@@ -162,7 +405,7 @@ impl App {
                     }
                 } else if matches!(&open.state, PageState::Ready(old) if Arc::ptr_eq(old, tree)) {
                     if !open.controls.patches.is_empty() {
-                        changed.insert(doc);
+                        work.changed.insert(doc);
                     }
                     open.controls.rendered(tree, None);
                     continue;
@@ -183,13 +426,13 @@ impl App {
                 if delivery.fields {
                     open.sync_fields();
                 }
-                changed.insert(doc);
+                work.changed.insert(doc);
             }
             if delivery.docs.is_empty() {
                 broadcast.ready = None;
             }
         }
-        if (broadcast.ready.is_some() || !broadcast.groups.is_empty())
+        if (!broadcast.checked || broadcast.ready.is_some() || !broadcast.groups.is_empty())
             && let Some(process) = plugins.code.running.get_mut(plugin)
         {
             process.broadcast = Some(Box::new(broadcast));

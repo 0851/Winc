@@ -92,6 +92,8 @@ struct Followed {
     source: Option<Arc<scope::Identity>>,
     /// 最近发给进程的版本及该版本文本的行数，用于换算插件为这些版本给出的颜色。
     sent: VecDeque<(u64, usize)>,
+    /// 清空行标记后仍保留已接收的版本。
+    marked: Option<u64>,
 }
 
 type LaunchResult = std::sync::OnceLock<Result<Peer<messages::Parsed>, String>>;
@@ -112,7 +114,7 @@ struct Process {
     /// 启动完成后建立的连接。
     peer: Option<Peer<messages::Parsed>>,
     /// 进程启动之前排入的消息，启动后在 `winc/initialize` 之后依次发出。
-    queue: VecDeque<String>,
+    queue: VecDeque<Outgoing>,
     reopen: VecDeque<DocumentId>,
     opened: std::collections::HashSet<DocumentId>,
     queued_bytes: usize,
@@ -247,19 +249,31 @@ impl Process {
 
     /// 控制消息和应答必须按序送达，无法入队时停止分派。
     fn send(&mut self, body: String, now: Instant) -> bool {
+        self.notify_with(body.len(), now, move || body)
+    }
+
+    fn notify_with(
+        &mut self,
+        bytes: usize,
+        now: Instant,
+        encode: impl FnOnce() -> String + Send + 'static,
+    ) -> bool {
         if self.phase == Phase::Starting
             || self.phase == Phase::Running && (!self.reopen.is_empty() || !self.queue.is_empty())
         {
-            if self.queue.len() < MAX_QUEUED && body.len() <= STARTUP_BYTES - self.queued_bytes {
-                self.queued_bytes += body.len();
-                self.queue.push_back(body);
+            if self.queue.len() < MAX_QUEUED && bytes <= STARTUP_BYTES - self.queued_bytes {
+                self.queued_bytes += bytes;
+                self.queue.push_back(Outgoing {
+                    bytes,
+                    encode: Box::new(encode),
+                });
                 self.activity = now;
                 return true;
             }
             self.phase = Phase::Failed;
             return false;
         }
-        self.send_with(body.len(), now, move || body)
+        self.send_with(bytes, now, encode)
     }
 
     fn send_with(
@@ -428,6 +442,7 @@ impl App {
             fields.extend(version.map(|v| ("version", Json::Number(v as f64))));
             Json::object(fields)
         };
+        let submit = matches!(event, PageEvent::Submit { .. });
         match event {
             PageEvent::Change {
                 id,
@@ -441,8 +456,9 @@ impl App {
                         .as_ref()
                         .and_then(|p| p.code.running.get(plugin))
                         .and_then(|process| process.broadcast.as_ref())
+                    && let Some(page) = self.plugin_page(doc)
                 {
-                    broadcast.remap(doc, &id, &mut value);
+                    broadcast.remap(page, &id, &mut value);
                 }
                 // 定时递增也发送改动，操作权限只在手动改变控件时授予。
                 let mut params = with_tab(&[("page", page), ("id", &id), ("property", property)]);
@@ -461,14 +477,28 @@ impl App {
                 let params = with_tab(&[("page", page), ("url", &url)]);
                 self.code_send(plugin, "winc/click", params);
             }
-            PageEvent::Input { id, value } => {
-                let params = with_tab(&[("page", page), ("id", &id), ("value", &value)]);
-                self.code_send(plugin, "winc/input", params);
-            }
-            PageEvent::Submit { id, value } => {
-                self.code_interacted(plugin);
-                let params = with_tab(&[("page", page), ("id", &id), ("value", &value)]);
-                self.code_send(plugin, "winc/submit", params);
+            PageEvent::Input { id, value } | PageEvent::Submit { id, value } => {
+                let method = if submit {
+                    self.code_interacted(plugin);
+                    "winc/submit"
+                } else {
+                    "winc/input"
+                };
+                let mut params = with_tab(&[("page", page), ("id", &id)]);
+                if let Some(process) = self
+                    .plugins
+                    .as_mut()
+                    .and_then(|p| p.code.running.get_mut(plugin))
+                {
+                    let bytes = value.capacity() + page.len() + id.len() + 256;
+                    process.notify_with(bytes, Instant::now(), move || {
+                        if let Json::Object(fields) = &mut params {
+                            fields
+                                .insert("value".into(), Json::String(Arc::unwrap_or_clone(value)));
+                        }
+                        messages::notification(method, params)
+                    });
+                }
             }
             PageEvent::Closed => {
                 if !self
@@ -613,7 +643,11 @@ impl App {
             .and_then(|plugins| plugins.code.running.get_mut(plugin))
             .map(|process| {
                 process.queued_bytes = 0;
-                std::mem::take(&mut process.queue).into()
+                process
+                    .queue
+                    .drain(..)
+                    .map(|message| (message.encode)())
+                    .collect()
             })
             .unwrap_or_default()
     }

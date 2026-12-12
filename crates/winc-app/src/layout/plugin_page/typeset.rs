@@ -21,7 +21,7 @@ pub(crate) struct TypesetRow {
     /// 所属节点的开合与链接范围。
     pub scope: u64,
     /// 可聚焦链接的首个绘制项和焦点键。
-    pub links: Vec<(usize, Arc<str>)>,
+    pub links: Arc<[(usize, Arc<str>)]>,
 }
 
 impl std::fmt::Debug for TypesetRow {
@@ -31,6 +31,12 @@ impl std::fmt::Debug for TypesetRow {
             .field("key", &self.key)
             .finish()
     }
+}
+
+/// 排版块按节点独立保存，每次重排只保留当前布局使用的部分。
+#[derive(Debug, Default)]
+pub(super) struct Section {
+    rows: Vec<TypesetRow>,
 }
 
 impl Flow<'_> {
@@ -46,49 +52,86 @@ impl Flow<'_> {
             return 0.0;
         }
         let empty = Default::default();
+        let toggled = self.view.toggled.get(&hash).unwrap_or(&empty);
+        let section = memo_key(|hasher| {
+            (
+                hash,
+                width.to_bits(),
+                toggled.iter().fold(0u64, |a, b| a ^ b),
+            )
+                .hash(hasher);
+            for image in typeset.images.iter() {
+                let (size, failed) = self.m.image(&image.source);
+                failed.hash(hasher);
+                size.map(|(w, h)| (w.to_bits(), h.to_bits())).hash(hasher);
+                if let super::MediaSource::Key(name, _) = &image.source {
+                    self.m.asset(name).hash(hasher);
+                }
+            }
+        });
+        self.used.push(section);
+        let cache = &mut self.sections.entry(section).or_default().rows;
+        let start = cache.len();
+        let end = (start + self.remaining).min(typeset.blocks.len());
+        self.pending = end < typeset.blocks.len();
+        self.remaining -= end - start;
         let job = TypesetJob {
-            blocks: &typeset.blocks,
+            blocks: &typeset.blocks[start..end],
+            repeats: typeset.repeats.get(start..end).unwrap_or_default(),
             images: &typeset.images,
             width,
             size: self.size,
-            toggled: self.view.toggled.get(&hash).unwrap_or(&empty),
+            toggled,
         };
-        let laid = self.m.typeset(&job, self.memo);
+        if start < end {
+            let mut urls = std::collections::HashSet::<Arc<str>>::new();
+            for (i, mut laid) in (start..end).zip(self.m.typeset(&job, self.memo)) {
+                let key = memo_key(|hasher| (hash, i).hash(hasher));
+                let mut links = Vec::new();
+                let mut previous = None;
+                for (at, item) in laid.items.iter_mut().enumerate() {
+                    let Item::Link {
+                        url, occurrence, ..
+                    } = item
+                    else {
+                        continue;
+                    };
+                    if url.starts_with(DETAILS) || previous == Some(*occurrence) {
+                        continue;
+                    }
+                    previous = Some(*occurrence);
+                    if let Some(shared) = urls.get(url.as_ref()) {
+                        *url = shared.clone();
+                    } else {
+                        urls.insert(url.clone());
+                    }
+                    links.push((at, Arc::from(link_key(key, at))));
+                    if links.len() == MAX_SPAN_LINKS {
+                        break;
+                    }
+                }
+                cache.push(TypesetRow {
+                    laid: Arc::new(laid),
+                    key,
+                    scope: hash,
+                    links: links.into(),
+                });
+            }
+        }
         let mut top = y;
         let mut below: Option<f32> = None;
-        for (i, (block, laid)) in typeset.blocks.iter().zip(laid).enumerate() {
+        for (block, row) in typeset.blocks.iter().zip(cache.iter()) {
             let (before, after) = margins(block, self.size, false);
             if let Some(below) = below {
                 top += below.max(before);
             }
-            let h = laid.height;
-            let key = memo_key(|hasher| (hash, i).hash(hasher));
-            let mut links = Vec::new();
-            let mut previous = None;
-            for (at, item) in laid.items.iter().enumerate() {
-                let Item::Link { url, .. } = item else {
-                    continue;
-                };
-                if url.starts_with(DETAILS) || previous.is_some_and(|old| Arc::ptr_eq(old, url)) {
-                    continue;
-                }
-                previous = Some(url);
-                links.push((at, Arc::from(link_key(key, at))));
-                if links.len() == MAX_SPAN_LINKS {
-                    break;
-                }
-            }
+            let h = row.laid.height;
             rows.push(PageRow {
                 x,
                 y: top,
                 h,
                 w: width,
-                kind: RowKind::Typeset(TypesetRow {
-                    laid: Arc::new(laid),
-                    key,
-                    scope: hash,
-                    links,
-                }),
+                kind: RowKind::Typeset(row.clone()),
             });
             top += h;
             below = Some(after);

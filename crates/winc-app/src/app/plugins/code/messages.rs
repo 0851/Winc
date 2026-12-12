@@ -345,7 +345,7 @@ pub(super) struct Parsed {
     pub(super) check: Option<Box<super::scope::Check>>,
     /// 解析结果。
     pub(super) inbound: Inbound,
-    /// 正文的字节数，计入收件箱的总量上限。
+    /// 正文和解析后元数据的字节数，计入收件箱的总量上限。
     bytes: usize,
 }
 
@@ -367,12 +367,22 @@ impl winc_lsp::Body for Parsed {
 
 /// 解析消息正文 `body`，在读取线程中调用，界面线程只处理解析结果。
 pub(super) fn decode(body: String, source: &super::workspace::Workspace) -> Parsed {
+    let received = std::time::Instant::now();
+    let receipt = source.capture();
+    let inbound = parse(&body);
+    let extra = match &inbound {
+        Inbound::Render { tree, .. } => tree.metadata_bytes(),
+        Inbound::Update {
+            node: Some(node), ..
+        } => node.metadata_bytes(),
+        _ => 0,
+    };
     Parsed {
         check: None,
-        received: std::time::Instant::now(),
-        receipt: source.capture(),
-        bytes: body.len(),
-        inbound: parse(&body),
+        received,
+        receipt,
+        bytes: body.len() + extra,
+        inbound,
     }
 }
 

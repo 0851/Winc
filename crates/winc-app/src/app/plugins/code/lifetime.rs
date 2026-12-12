@@ -82,6 +82,11 @@ impl App {
             {
                 doc.history.mark_unsaved();
                 page.editing = Editing::Detached;
+                plugins.timers.take_players(page.doc);
+                for state in page.view.anims.values_mut() {
+                    state.playing = false;
+                    state.next = None;
+                }
                 retained.push((page.doc, page.plugin.clone()));
             } else {
                 doc.revision = 0;
@@ -132,7 +137,8 @@ impl App {
         };
         let code = &mut plugins.code;
         let removed = code.running.remove(plugin);
-        winc_editor::background::spawn(move || drop(removed));
+        let usage = plugins.pages.release_assets(plugin);
+        winc_editor::background::spawn(move || drop((removed, usage)));
         if crashed {
             if code.crashes.len() == MAX_CRASHES {
                 code.crashes.pop_front();
