@@ -1,4 +1,4 @@
-//! 页面内容先统一校验，再分批写入标签，同一进程的后续消息依次等待。
+//! 页面内容先统一校验，再分批写入标签。组字期间仅推迟受影响标签的投递。
 
 use super::*;
 
@@ -9,7 +9,7 @@ use crate::app::plugins::pages::{MAX_NODES, PluginPage, PluginPages};
 pub(super) struct Work {
     /// 本轮结束时需要同步的标签。
     pub(super) changed: HashSet<DocumentId>,
-    pub(super) composing: bool,
+    replaying: bool,
     scanned: usize,
     delivered: usize,
     validated: usize,
@@ -33,7 +33,97 @@ impl Work {
     }
 }
 
+/// 组字期间按标签保留操作，消息数和字节数共用一份进程配额。
+#[derive(Default)]
+pub(in crate::app::plugins::code) struct Parked {
+    tabs: BTreeMap<u64, VecDeque<(Operation, usize)>>,
+    count: usize,
+    bytes: usize,
+    /// 等待组字结束后再清理进程保留的页面状态。
+    pub(super) exit: Option<Ended>,
+}
+
+impl Parked {
+    /// 是否已完成所有暂缓投递。
+    pub(in crate::app::plugins::code) fn is_empty(&self) -> bool {
+        self.tabs.is_empty()
+    }
+
+    /// 是否有已结束组字的标签等待投递。
+    pub(super) fn ready(&self, composing: Option<DocumentId>) -> bool {
+        self.next(composing).is_some()
+    }
+
+    fn next(&self, composing: Option<DocumentId>) -> Option<u64> {
+        self.tabs
+            .keys()
+            .copied()
+            .find(|&id| Some(DocumentId(id)) != composing)
+    }
+
+    fn push(&mut self, doc: DocumentId, operation: &Operation, bytes: usize) -> bool {
+        let (count, limit) = Peer::<Parsed>::INBOX_LIMITS;
+        let bytes = match operation {
+            Operation::Input { value, single, .. } if !Arc::ptr_eq(value, single) => {
+                bytes + single.len()
+            }
+            _ => bytes,
+        };
+        if self.count >= count || bytes > limit.saturating_sub(self.bytes) {
+            return false;
+        }
+        self.tabs
+            .entry(doc.0)
+            .or_default()
+            .push_back((operation.clone(), bytes));
+        self.count += 1;
+        self.bytes += bytes;
+        true
+    }
+
+    fn pop(&mut self, composing: Option<DocumentId>) -> Option<(u64, Operation, usize)> {
+        let id = self.next(composing)?;
+        let queue = self.tabs.get_mut(&id)?;
+        let (op, bytes) = queue.pop_front()?;
+        if queue.is_empty() {
+            self.tabs.remove(&id);
+        }
+        self.count -= 1;
+        self.bytes -= bytes;
+        Some((id, op, bytes))
+    }
+}
+
+impl App {
+    /// 每轮从可继续的标签中取一条，按该标签的实际内容重新校验。
+    pub(super) fn resume_parked(&mut self, plugin: &str, work: &mut Work) {
+        let composing = self.composing_page();
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        let Some(process) = plugins.code.running.get_mut(plugin) else {
+            return;
+        };
+        let Some((id, operation, bytes)) = process.parked.pop(composing) else {
+            return;
+        };
+        let Some(open) = plugins
+            .pages
+            .get(DocumentId(id))
+            .filter(|p| !p.detached() && p.plugin == plugin)
+        else {
+            return;
+        };
+        let page = open.page.clone();
+        self.flush_page_inputs();
+        work.replaying = true;
+        self.broadcast(plugin, page, Some(id), operation, bytes, work);
+        work.replaying = false;
+    }
+}
+
 /// 需要按标签顺序分批处理的页面操作。
+#[derive(Clone)]
 pub(super) enum Operation {
     Render(Arc<PageTree>),
     Update(String, Option<Arc<PageNode>>, bool),
@@ -73,6 +163,8 @@ pub(in crate::app::plugins::code) struct Broadcast {
     range: std::ops::RangeInclusive<u64>,
     end: u64,
     operation: Operation,
+    bytes: usize,
+    waiting: Vec<DocumentId>,
     groups: Vec<Group>,
     indices: HashMap<u64, usize>,
     counts: HashMap<u64, usize>,
@@ -137,7 +229,9 @@ impl Broadcast {
                     ready.tree = old.clone();
                 }
                 ready.docs.push(open.doc);
-                self.added = tree.image_bytes();
+                if pages.references(plugin, tree.revision) == 0 {
+                    self.added = tree.image_bytes();
+                }
             }
             Operation::Update(id, node, _) => {
                 let Some(tree) = old.filter(|tree| tree.contains(id)) else {
@@ -229,6 +323,7 @@ impl App {
         page: String,
         tab: Option<u64>,
         operation: Operation,
+        bytes: usize,
         work: &mut Work,
     ) {
         let Some(plugins) = &self.plugins else { return };
@@ -241,6 +336,8 @@ impl App {
             range: tab.unwrap_or(0)..=end,
             end,
             operation,
+            bytes,
+            waiting: Vec::new(),
             groups: Vec::new(),
             indices: HashMap::new(),
             counts: HashMap::new(),
@@ -265,28 +362,8 @@ impl App {
             .as_ref()
             .and_then(|p| p.code.running.get(plugin))
             .is_some_and(|process| process.phase == Phase::Draining);
-        // 每轮开始时先核对组字位置，尚未交付的页面仍占用原有图片。
-        if let Some(doc) = composing
-            && doc.0 <= broadcast.end
-            && broadcast.tab.is_none_or(|tab| doc.0 == tab)
-            && let Some(plugins) = &mut self.plugins
-            && let Some(open) = plugins.pages.get(doc)
-            && open.plugin == plugin
-            && open.page == broadcast.page
-            && !open.detached()
-            && match &broadcast.operation {
-                Operation::Render(tree) => !open.keeps_input(tree),
-                Operation::Update(id, _, _) => matches!(&open.state,PageState::Ready(old)
-                    if open.focus.as_deref().is_some_and(|focus|old.under(id,focus))),
-                _ => false,
-            }
-            && let Some(process) = plugins.code.running.get_mut(plugin)
-        {
-            work.composing = true;
-            process.broadcast = Some(Box::new(broadcast));
-            return;
-        }
         let mut redraw = false;
+        let mut overflow = false;
         while !broadcast.checked {
             let Some(plugins) = &mut self.plugins else {
                 return;
@@ -301,7 +378,9 @@ impl App {
                 .flatten();
             let Some(at) = next else {
                 match &broadcast.operation {
-                    Operation::Update(id, _, _) if broadcast.groups.is_empty() => {
+                    Operation::Update(id, _, _)
+                        if broadcast.groups.is_empty() && broadcast.waiting.is_empty() =>
+                    {
                         let text = t!(
                             "plugin-log-code-update-missing",
                             id = id,
@@ -311,7 +390,7 @@ impl App {
                     }
                     Operation::Input {
                         id, found: false, ..
-                    } => {
+                    } if broadcast.waiting.is_empty() => {
                         let text = t!(
                             "plugin-log-code-no-input",
                             id = id,
@@ -335,6 +414,14 @@ impl App {
                         ),
                     );
                 }
+                if let Some(process) = plugins.code.running.get_mut(plugin) {
+                    for doc in broadcast.waiting.drain(..) {
+                        overflow |=
+                            !process
+                                .parked
+                                .push(doc, &broadcast.operation, broadcast.bytes);
+                    }
+                }
                 broadcast.checked = true;
                 break;
             };
@@ -343,7 +430,20 @@ impl App {
             }
             work.scanned += 1;
             let doc = DocumentId(at);
-            if let Some(open) = pages.get_mut(doc).filter(|p| !p.detached()) {
+            let ignore = composing == Some(doc)
+                && matches!(&broadcast.operation, Operation::Input { id, .. }
+                    if pages.get(doc).is_some_and(|p| p.focus.as_ref() == Some(id)));
+            if !ignore
+                && !work.replaying
+                && !matches!(broadcast.operation, Operation::Title(_))
+                && plugins
+                    .code
+                    .running
+                    .get(plugin)
+                    .is_some_and(|p| p.parked.tabs.contains_key(&at))
+            {
+                broadcast.waiting.push(doc);
+            } else if let Some(open) = pages.get_mut(doc).filter(|p| !p.detached()) {
                 match &mut broadcast.operation {
                     Operation::Input {
                         id,
@@ -396,9 +496,6 @@ impl App {
             }
             broadcast.range = at + 1..=broadcast.end;
         }
-        if redraw {
-            self.request_redraw();
-        }
         let Some(plugins) = &mut self.plugins else {
             return;
         };
@@ -426,19 +523,25 @@ impl App {
                 ) {
                     break 'publish;
                 }
-                // 校验与投递之间也可能开始组字，保留当前收件位置。
-                if composing == Some(doc)
-                    && pages
-                        .get(doc)
-                        .is_some_and(|p| !p.detached() && !p.keeps_input(tree))
-                {
-                    work.composing = true;
-                    break 'publish;
-                }
                 delivery.docs.pop();
                 let Some(open) = pages.get_mut(doc).filter(|p| !p.detached()) else {
                     continue;
                 };
+                // 移除前面的标签会改变序号，先按新位置确认输入框是否仍然可见。
+                if composing == Some(doc)
+                    && (!open.keeps_input(tree, delivery.removal.as_ref())
+                        || matches!((&broadcast.operation, &open.state),
+                        (Operation::Update(id, _, _), PageState::Ready(old))
+                        if open.focus.as_deref().is_some_and(|focus| old.under(id, focus))))
+                {
+                    if let Some(process) = plugins.code.running.get_mut(plugin) {
+                        overflow |=
+                            !process
+                                .parked
+                                .push(doc, &broadcast.operation, broadcast.bytes);
+                    }
+                    continue;
+                }
                 // 进程退出后，队列中的输入未必已写入管道。
                 if draining && delivery.fields && open.inputs.iter().any(|field| {
                     field.local && !matches!(tree.find(&field.id).map(|n| &n.kind),
@@ -448,11 +551,15 @@ impl App {
                 }) {
                     continue;
                 }
+                if delivery.previous.is_none() {
+                    open.view.near_end = None;
+                }
                 if let Some(previous) = delivery.previous {
                     if matches!(&open.state, PageState::Ready(old) if old.revision != previous) {
                         continue;
                     }
                 } else if matches!(&open.state, PageState::Ready(old) if Arc::ptr_eq(old, tree)) {
+                    redraw = true;
                     if !open.controls.patches.is_empty() {
                         work.changed.insert(doc);
                     }
@@ -494,6 +601,12 @@ impl App {
             && let Some(process) = plugins.code.running.get_mut(plugin)
         {
             process.broadcast = Some(Box::new(broadcast));
+        }
+        if overflow {
+            self.code_log(plugin, t!("plugin-log-code-composition-full"));
+        }
+        if redraw {
+            self.request_redraw();
         }
     }
 }

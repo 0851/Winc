@@ -1,6 +1,7 @@
 //! 页面的定位权限只属于最近操作的页面。焦点和滚动通知不授予其他操作权限。
 
 use super::super::pages::{NodeKind, PageAction, controls::HIGH};
+use super::editor::Failure;
 use super::*;
 use crate::layout::PageBars;
 
@@ -35,13 +36,18 @@ impl App {
         {
             return;
         }
-        let page = (matches!(
+        self.page_interaction(self.page_with_keyboard());
+    }
+
+    fn page_with_keyboard(&self) -> Option<DocumentId> {
+        if !matches!(
             self.focus,
             Focus::PageField | Focus::Editor | Focus::SidebarPage
-        ) && !self.page_covered())
-        .then(|| self.keyboard_page())
-        .flatten();
-        self.page_interaction(page);
+        ) || self.page_covered()
+        {
+            return None;
+        }
+        self.keyboard_page()
     }
 
     /// 关闭或停止页面时撤销定位权限。
@@ -85,9 +91,13 @@ impl App {
         id: String,
         end: Option<bool>,
         received: Instant,
-    ) -> Option<()> {
-        let (doc, pane, since) = self.plugins.as_ref()?.pages.interaction?;
-        let page = self.plugin_page(doc)?;
+    ) -> Result<(), Failure> {
+        let (doc, pane, since) = self
+            .plugins
+            .as_ref()
+            .and_then(|p| p.pages.interaction)
+            .ok_or(Failure::PageDenied)?;
+        let page = self.plugin_page(doc).ok_or(Failure::PageDenied)?;
         if since > received
             || page.plugin != plugin
             || page.page != name
@@ -95,62 +105,52 @@ impl App {
             || page.detached()
             || self.page_covered()
         {
-            return None;
-        }
-        match pane {
-            None if !self.sidebar_open() || self.shown_sidebar_page() != Some(doc) => return None,
-            Some(pane) if pane == self.editor.panes.focused => {
-                self.editor.active().filter(|d| d.id == doc)?;
-            }
-            Some(pane) => {
-                self.editor
-                    .panes
-                    .others
-                    .iter()
-                    .find(|p| p.id == pane && p.active == Some(doc))?;
-                self.panes
-                    .rects
-                    .iter()
-                    .find(|p| p.id == pane && p.editor.w > 0.0 && p.editor.h > 0.0)?;
-            }
-            None => {}
+            return Err(Failure::PageDenied);
         }
         let PageState::Ready(tree) = &page.state else {
-            return None;
+            return Err(Failure::PageDenied);
         };
-        tree.visible(&id, &page.view)?;
+        if !tree.contains(&id) {
+            return Err(Failure::Params(messages::Reason::BadParams {
+                method: if end.is_some() {
+                    "winc/focus"
+                } else {
+                    "winc/reveal"
+                },
+                field: "id",
+            }));
+        }
+        if !self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty() {
+            return Err(Failure::Composing);
+        }
+        if self.page_with_keyboard() != Some(doc)
+            || pane.is_some_and(|pane| pane != self.editor.panes.focused)
+            || page.sidebar && (!self.sidebar_open() || self.shown_sidebar_page() != Some(doc))
+            || tree.visible(&id, &page.view).is_none()
+        {
+            return Err(Failure::PageDenied);
+        }
         if let Some(end) = end {
-            let action = page.action_of(&id)?;
-            if self.composing_page().is_some() {
-                return None;
-            }
-            if let Some(old) = self.keyboard_page()
-                && self.focus == Focus::PageField
-                && old != doc
-            {
-                self.leave_page_field(old);
-            }
-            if let Some(pane) = pane
-                && pane != self.editor.panes.focused
-            {
-                self.focus_pane(pane);
-            }
+            let action = page.action_of(&id).ok_or(Failure::PageDenied)?;
             if action == PageAction::Field {
                 self.focus_page_field(doc, id.clone());
-                let input = self.focused_page_field()?;
+                let input = self.focused_page_field().ok_or(Failure::PageDenied)?;
                 input.field.move_to_edge(end, false);
             } else {
                 self.leave_page_field(doc);
                 self.set_focus(self.page_home_focus(doc));
-                let page = self.plugin_page_mut(doc)?;
+                let page = self.plugin_page_mut(doc).ok_or(Failure::PageDenied)?;
                 page.view.selection = None;
                 page.focus = Some(id.clone());
             }
             self.report_page_focus();
         }
-        self.plugin_page_mut(doc)?.view.reveal = Some(id);
+        self.plugin_page_mut(doc)
+            .ok_or(Failure::PageDenied)?
+            .view
+            .reveal = Some(id);
         self.request_redraw();
-        Some(())
+        Ok(())
     }
 
     fn page_notice(&mut self, doc: DocumentId, method: &str, field: (&str, Json)) {
@@ -164,16 +164,22 @@ impl App {
         else {
             return;
         };
-        let Some(process) = plugins
-            .code
-            .running
-            .get_mut(&page.plugin)
+        let (plugin, name) = (page.plugin.clone(), page.page.clone());
+        if method == "winc/focused" && plugins.pages.pending {
+            for event in plugins.pages.field_events(doc) {
+                self.page_tab_event(&plugin, &name, Some(doc), event);
+            }
+        }
+        let Some(process) = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.code.running.get_mut(&plugin))
             .filter(|p| p.running())
         else {
             return;
         };
         let params = Json::object([
-            ("page", Json::String(page.page.clone())),
+            ("page", Json::String(name)),
             ("tab", Json::Number(doc.0 as f64)),
             field,
         ]);
@@ -258,20 +264,18 @@ impl App {
         }
     }
 
-    /// 首次布局仅记录状态，跨过一屏的界线时合并短时间内的变化。
+    /// 首次完整布局和重新渲染后报告当前位置，滚动期间合并短时间内的变化。
     pub(crate) fn page_scroll_state(&mut self, doc: DocumentId, near: bool, bars: &mut PageBars) {
         let Some(page) = self.plugin_page_mut(doc) else {
             return;
         };
-        let Some((last, next)) = page.view.near_end else {
-            page.view.near_end = Some((near, Instant::now()));
-            return;
-        };
-        if last == near {
+        if page.view.near_end.is_some_and(|(last, _)| last == near) {
             return;
         }
         let now = Instant::now();
-        if now < next {
+        if let Some((_, next)) = page.view.near_end
+            && now < next
+        {
             bars.schedule(next);
             return;
         }

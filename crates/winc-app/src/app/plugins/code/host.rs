@@ -836,12 +836,7 @@ fn run_program(
     grants: &[Permission],
     deadline: Instant,
 ) -> Result<Payload, Failure> {
-    let RunRequest {
-        argv,
-        stdin,
-        timeout,
-        ..
-    } = request;
+    let RunRequest { argv, stdin, .. } = request;
     let windows = session.map_or(cfg!(windows), |session| session.host().is_windows());
     let program = &argv[0];
     // 请求的各项均为原文，不能将含目录变量的启动方式当作相对路径执行。
@@ -889,11 +884,7 @@ fn run_program(
     let output = winc_editor::shell::capture_head(
         &mut command,
         stdin.into_bytes(),
-        if session.is_some() {
-            deadline
-        } else {
-            Instant::now() + timeout
-        },
+        deadline,
         cancel,
         MAX_OUTPUT,
         session,

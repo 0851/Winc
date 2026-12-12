@@ -270,6 +270,19 @@ impl PageView {
         self.revision += 1;
     }
 
+    /// 仅复制可见性检查所需的选择，按移除后的序号判断组字位置。
+    pub(in crate::app::plugins) fn after_removal(
+        &self,
+        removal: &(String, usize, usize, bool),
+    ) -> Self {
+        let mut view = Self {
+            choices: self.choices.clone(),
+            ..Self::default()
+        };
+        view.removed(removal);
+        view
+    }
+
     /// 同步标签移除后的基准值、选择和键盘位置。
     pub(in crate::app::plugins) fn removed(
         &mut self,

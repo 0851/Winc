@@ -22,6 +22,8 @@ const MAX_QUEUED: usize = 1024;
 const WRITE_BYTES: usize = 32 << 20;
 /// 后台检查进程状态的间隔。
 const EXIT_POLL: Duration = Duration::from_millis(50);
+/// 单次写入允许连续没有进展的时间。
+const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 /// 进程退出后等待两个输出管道读完的最长时间。
 ///
 /// 其他进程仍持有管道时到达时限，此时放弃等待，不再延迟报告退出。
@@ -194,6 +196,7 @@ struct Shared<M> {
     exit_queued: AtomicBool,
     draining_done: AtomicBool,
     writing: AtomicUsize,
+    progress: AtomicU64,
     slots: AtomicUsize,
     send: Mutex<Option<SyncSender<Output>>>,
     control: Mutex<Option<Box<dyn Control>>>,
@@ -255,6 +258,23 @@ impl<M: Body> Shared<M> {
         if wake && !self.stopping.load(Ordering::Relaxed) {
             (self.wake)();
         }
+    }
+}
+
+/// 管道分次接受同一帧时，每次成功写入都延长等待时间。
+struct Progress<'a, W>(W, &'a AtomicU64);
+
+impl<W: io::Write> io::Write for Progress<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let count = self.0.write(bytes)?;
+        if count != 0 {
+            self.1.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(count)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
     }
 }
 
@@ -332,6 +352,7 @@ impl<M: Body + Send + 'static> Peer<M> {
             exit_queued: AtomicBool::new(false),
             draining_done: AtomicBool::new(false),
             writing: AtomicUsize::new(0),
+            progress: AtomicU64::new(0),
             slots: AtomicUsize::new(0),
             send: Mutex::new(Some(send)),
             control: Mutex::new(Some(control)),
@@ -346,7 +367,7 @@ impl<M: Body + Send + 'static> Peer<M> {
         let write_thread = std::thread::Builder::new()
             .name("winc-rpc-writer".into())
             .spawn(move || {
-                let mut stdin = BufWriter::new(stdin);
+                let mut stdin = BufWriter::new(Progress(stdin, &writer.progress));
                 while let Ok(output) = recv.recv() {
                     if writer.stopping.load(Ordering::Relaxed)
                         || writer.ended.load(Ordering::Acquire)
@@ -581,6 +602,8 @@ fn read_frames<M: Body>(
 /// 独立检查进程退出，终止遗留的子进程，给两个管道共用一段收尾时间。
 fn finish<M>(shared: &Shared<M>) -> Ended {
     let mut eof = None;
+    let mut writing = None;
+    let mut progress = 0;
     let exit = loop {
         let status = {
             let mut guard = lock(&shared.control);
@@ -598,6 +621,16 @@ fn finish<M>(shared: &Shared<M>) -> Ended {
                 break None;
             }
             Ok(None) => {
+                let current = shared.progress.load(Ordering::Relaxed);
+                if shared.slots.load(Ordering::Acquire) == 0 || current != progress {
+                    writing = None;
+                    progress = current;
+                }
+                if shared.slots.load(Ordering::Acquire) != 0
+                    && writing.get_or_insert_with(Instant::now).elapsed() >= WRITE_TIMEOUT
+                {
+                    break None;
+                }
                 if lock(&shared.log).stdout_closed
                     && eof.get_or_insert_with(Instant::now).elapsed() >= EXIT_POLL
                 {

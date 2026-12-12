@@ -150,6 +150,8 @@ struct Process {
     backlog: VecDeque<messages::Parsed>,
     /// 已通过校验、等待分批写入各标签的页面内容。
     broadcast: Option<Box<process::Broadcast>>,
+    /// 仅阻塞正在组字的标签，其余标签继续接收消息。
+    parked: process::Parked,
     opening: VecDeque<scope::Opening>,
     /// 文档订阅以本次启动的序号为标识。
     followed: HashMap<DocumentId, Followed>,
@@ -217,6 +219,7 @@ impl Process {
             read_ready: now,
             backlog: VecDeque::new(),
             broadcast: None,
+            parked: Default::default(),
             opening: VecDeque::new(),
             followed: HashMap::new(),
             owner: Arc::new(()),
@@ -287,6 +290,7 @@ impl Process {
             && !self.diffs.pending()
             && self.building.is_none()
             && self.broadcast.is_none()
+            && self.parked.is_empty()
             && self.backlog.is_empty()
             && self.outgoing.is_empty()
     }

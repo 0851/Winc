@@ -367,6 +367,25 @@ fn run_local(
     watch: [Option<Watch>; 2],
     limits: [Option<usize>; 2],
 ) -> (Result<ExitStatus, RunError>, [Vec<u8>; 2]) {
+    run_local_until(
+        command,
+        feed,
+        || Instant::now() + timeout,
+        cancel,
+        watch,
+        limits,
+    )
+}
+
+/// 普通命令从启动后计时，已有截止时刻的请求沿用原时限。
+fn run_local_until(
+    command: &mut Command,
+    feed: Feed,
+    deadline: impl FnOnce() -> Instant,
+    cancel: &Cancel,
+    watch: [Option<Watch>; 2],
+    limits: [Option<usize>; 2],
+) -> (Result<ExitStatus, RunError>, [Vec<u8>; 2]) {
     let failed = |error| (Err(error), Default::default());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(command, 0);
@@ -391,7 +410,7 @@ fn run_local(
         Err(error) => return failed(RunError::Spawn(error)),
     };
     let pid = child.id();
-    let deadline = Instant::now() + timeout;
+    let deadline = deadline();
     let too_large = Arc::new(AtomicBool::new(false));
 
     if !cancel.started(pid) {

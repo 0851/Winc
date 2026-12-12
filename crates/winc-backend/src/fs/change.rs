@@ -31,17 +31,20 @@ impl Destination {
         }
     }
 
-    /// 同一连接上改名后只读取目标标识，不传输文件内容。
+    /// 仅在需要核对目标时通过改名所用的连接读取标识，不传输文件内容。
     ///
     /// # Errors
     ///
     /// 改名失败时返回文件系统或连接错误。
-    pub fn rename(from: &Path, path: std::path::PathBuf) -> io::Result<Self> {
+    pub fn rename(from: &Path, path: std::path::PathBuf, resolve: bool) -> io::Result<Self> {
         let Some((connection, source, target)) = remote::pair(from, &path)? else {
             std::fs::rename(from, &path)?;
             return Ok(Self::unchanged(path));
         };
         connection.rename(&source, &target)?;
+        if !resolve {
+            return Ok(Self::unchanged(path));
+        }
         let resolved = connection
             .open(&target, 0)
             .ok()

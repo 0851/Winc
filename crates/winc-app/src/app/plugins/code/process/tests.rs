@@ -49,7 +49,7 @@ fn detached_page_edits_survive_exit_and_pending_discard() {
         ID,
         r#"{"method":"winc/render","params":{"page":"list","nodes":[]}}"#,
     );
-    assert!(process(&mut app).broadcast.is_some());
+    assert!(!process(&mut app).parked.is_empty());
     process(&mut app).drain_after_exit();
     app.on_ime(Ime::Commit("汉".into()));
     app.code_tick(Instant::now());
@@ -108,16 +108,68 @@ fn page_focus_is_bound_to_the_last_visible_tab_and_preserves_preedit() {
         app.plugin_page(second).unwrap().inputs[0].field.text(),
         "拼"
     );
+    app.page_field_key(&Key::Named(NamedKey::Escape), false);
     let sent = app.code_fake_sent(ID);
+    let input = sent
+        .iter()
+        .position(|body| body.contains("winc/input"))
+        .unwrap();
+    let blur = sent
+        .iter()
+        .position(|body| body.contains("winc/focused") && body.contains(r#""id":null"#))
+        .unwrap();
+    assert!(input < blur);
     assert_eq!(
         sent.iter().filter(|body| body.contains("-32010")).count(),
-        3,
+        2,
         "{sent:?}"
     );
+    assert_eq!(
+        sent.iter().filter(|body| body.contains("-32011")).count(),
+        1
+    );
+    app.set_focus(Focus::Terminal);
+    app.code_message(ID, focus);
+    assert_eq!(app.focus, Focus::Terminal);
+    app.focus_page_field(second, "a".into());
     app.code_message(ID, focus);
     assert_eq!(app.focused_page_field().unwrap().id, "b");
     assert_eq!(app.focused_field().unwrap().caret(), 0);
     assert!(app.plugin_page(first).unwrap().focus.is_none());
+}
+
+/// 一个标签组字时，另一标签的保存应答仍能及时确认，后续更新按原顺序生效。
+#[test]
+fn page_composition_does_not_block_another_save() {
+    use winit::event::Ime;
+
+    let mut app = running();
+    let a = file_page(&mut app, ID, "saved.py");
+    let b = file_page(&mut app, ID, "typing.py");
+    app.code_message(ID, r#"{"method":"winc/render","params":{"page":"list","nodes":[{"type":"input","id":"old"}]}}"#);
+    app.page_dirty(ID, "list", a, true, (None, None), None);
+    app.save_page(a, None, None);
+    assert!(app.page_request_pending(a));
+    let id = process(&mut app).tokens;
+    app.focus_page_field(b, "old".into());
+    app.on_ime(Ime::Preedit("字".into(), None));
+    app.code_message(ID, r#"{"method":"winc/render","params":{"page":"list","nodes":[{"type":"input","id":"new"}]}}"#);
+    app.code_message(
+        ID,
+        r#"{"method":"winc/setInput","params":{"page":"list","id":"new","value":"新值"}}"#,
+    );
+    app.code_message(
+        ID,
+        &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":true}}"#),
+    );
+    assert!(!app.page_request_pending(a));
+    assert!(!app.editor.document(a).unwrap().is_dirty());
+    assert_eq!(app.plugin_page(a).unwrap().inputs[0].field.text(), "新值");
+    assert_eq!(app.focused_page_field().unwrap().id, "old");
+    app.on_ime(Ime::Commit("字".into()));
+    app.code_tick(Instant::now());
+    app.code_tick(Instant::now());
+    assert_eq!(app.plugin_page(b).unwrap().inputs[0].field.text(), "新值");
 }
 
 /// 退出后跳过限速中的请求，保留其后的未保存内容。

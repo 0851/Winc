@@ -3,8 +3,10 @@
 mod inlays;
 
 use std::cell::OnceCell;
+use std::collections::BTreeMap;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock, PoisonError, Weak};
 
 use ropey::Rope;
 use winc_core::text::Gaps;
@@ -36,7 +38,7 @@ pub(crate) struct Attached {
 struct Link {
     /// 服务器的标识，由调用方分配，在同一文档中唯一。
     server: u64,
-    owner: Option<std::sync::Weak<()>>,
+    owner: Option<Box<Subscription>>,
     /// 服务器协商的位置编码。
     encoding: PositionEncoding,
     /// 服务器接受的文本变更同步方式。
@@ -57,11 +59,68 @@ impl Document {
     pub const PLUGIN_CHANGES: usize = 256;
 }
 
+/// 各窗口的远端订阅按路径排列，文件操作线程只核对移动范围内的订阅。
+type RemotePaths = Mutex<BTreeMap<PathBuf, Vec<Weak<()>>>>;
+static REMOTE: OnceLock<RemotePaths> = OnceLock::new();
+
+struct Subscription {
+    owner: Weak<()>,
+    remote: Option<PathBuf>,
+}
+
+impl Subscription {
+    fn new(owner: Weak<()>, path: Option<&Path>) -> Self {
+        let remote = path
+            .filter(|p| winc_backend::is_remote(p))
+            .map(Path::to_owned);
+        if let Some(path) = &remote {
+            REMOTE
+                .get_or_init(Default::default)
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(path.clone())
+                .or_default()
+                .push(owner.clone());
+        }
+        Self { owner, remote }
+    }
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        let Some(path) = &self.remote else { return };
+        let Some(paths) = REMOTE.get() else { return };
+        let mut paths = paths.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(owners) = paths.get_mut(path)
+            && let Some(at) = owners.iter().position(|owner| owner.ptr_eq(&self.owner))
+        {
+            owners.swap_remove(at);
+            if owners.is_empty() {
+                paths.remove(path);
+            }
+        }
+    }
+}
+
+/// 仅在移动范围内仍有活动订阅时读取远端目标的文件标识。
+pub(crate) fn followed_under(path: &Path) -> bool {
+    use std::ops::Bound::{Included, Unbounded};
+    let Some(paths) = REMOTE.get() else {
+        return false;
+    };
+    paths
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .range::<Path, _>((Included(path), Unbounded))
+        .take_while(|(file, _)| file.starts_with(path))
+        .any(|(_, owners)| owners.iter().any(|owner| owner.strong_count() != 0))
+}
+
 impl Link {
     fn live(&self) -> bool {
         self.owner
             .as_ref()
-            .is_none_or(|owner| owner.strong_count() != 0)
+            .is_none_or(|link| link.owner.strong_count() != 0)
     }
 
     /// 按修改前的文本记录一处改动。协议端点无法表示时舍弃尚未发送的增量改动，下一次改为发送
@@ -213,7 +272,22 @@ impl Document {
             .as_mut()
             .and_then(|lsp| lsp.link_mut(plugin | PLUGIN))
         {
-            link.owner = Some(std::sync::Arc::downgrade(owner));
+            link.owner = Some(Box::new(Subscription::new(
+                std::sync::Arc::downgrade(owner),
+                self.path.as_deref(),
+            )));
+        }
+    }
+
+    /// 文档路径改变时同步活动订阅，覆盖连续的目录移动。
+    pub(super) fn move_subscriptions(&mut self, path: &Path) {
+        let Some(lsp) = &mut self.lsp else { return };
+        for link in &mut lsp.links {
+            if let Some(sub) = &mut link.owner
+                && sub.owner.strong_count() != 0
+            {
+                **sub = Subscription::new(sub.owner.clone(), Some(path));
+            }
         }
     }
 

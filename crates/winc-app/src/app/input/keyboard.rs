@@ -70,11 +70,11 @@ impl App {
     /// 处理顺序：取消文件树拖动、关闭「⋯」菜单、设置浮层（模态）、键位表中的快捷键，
     /// 最后按焦点分发。
     pub(in crate::app) fn on_key(&mut self, event: &KeyEvent) {
+        self.key_pressed(event);
+        self.settle_tree();
         if self.plugins.is_some() && event.state == ElementState::Pressed {
             self.keyboard_page_interaction();
         }
-        self.key_pressed(event);
-        self.settle_tree();
     }
 
     /// [`Self::on_key`] 中按键本身的处理。

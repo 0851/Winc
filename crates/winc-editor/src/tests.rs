@@ -99,6 +99,10 @@ fn remote_source_follows_moves_and_save_as() {
     doc.save_as(remote("alias/c.py")).unwrap();
     assert_eq!(doc.file_source().unwrap().0, remote("lib/c.py"));
     let original = doc.file_source().unwrap().1;
+    let owner = std::sync::Arc::new(());
+    doc.follow_plugin(1, &owner);
+    assert!(crate::document::lsp::followed_under(&remote("alias")));
+    assert!(!crate::document::lsp::followed_under(&remote("lib")));
     let moved = rename_at(&remote("alias"), &remote("alias/c.py"), "d.py").unwrap();
     editor.moved_to(&remote("alias/c.py"), &moved);
     let doc = editor.active_mut().unwrap();
@@ -106,6 +110,8 @@ fn remote_source_follows_moves_and_save_as() {
         doc.file_source(),
         Some((remote("lib/d.py").as_path(), original))
     );
+    drop(owner);
+    assert!(!crate::document::lsp::followed_under(&remote("alias")));
     let job = doc.begin_save().unwrap().unwrap();
     doc.finish_save(job.run()).unwrap();
     let written = winc_backend::fs::metadata(remote("lib/d.py"))

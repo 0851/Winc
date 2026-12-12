@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use super::{Cancel, Feed, RunError, Watch, remote_exec, run_local};
+use super::{Cancel, Feed, RunError, Watch, remote_exec, run_local_until};
 
 /// 一路输出的开头部分。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -65,6 +65,12 @@ pub fn capture_head(
         let session = session.ok_or(io::ErrorKind::NotConnected)?;
         return remote_head(command, dir, input, (deadline, cancel), cap, session);
     }
+    if Instant::now() >= deadline {
+        return Ok(HeadOutput {
+            timed_out: true,
+            ..HeadOutput::default()
+        });
+    }
     let heads = [(); 2].map(|()| Arc::new(Mutex::new(Head::default())));
     let watch = heads.clone().map(|head| {
         let watch: Watch = Arc::new(move |data: &[u8]| {
@@ -73,10 +79,10 @@ pub fn capture_head(
         Some(watch)
     });
     command.stderr(Stdio::piped());
-    let (status, _) = run_local(
+    let (status, _) = run_local_until(
         command,
         Feed::Once(input),
-        deadline.saturating_duration_since(Instant::now()),
+        || deadline,
         cancel,
         watch,
         [None; 2],

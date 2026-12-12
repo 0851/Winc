@@ -236,11 +236,15 @@ impl Link {
     /// 只持有连接的弱引用：连接被丢弃后下一次检查时退出。
     fn watch(link: std::sync::Weak<Self>) {
         let mut probed = None;
+        let mut ping = None;
         loop {
             thread::sleep(PROBE);
             let Some(link) = link.upgrade() else {
                 return;
             };
+            if let Some(id) = ping.take() {
+                link.forget(id);
+            }
             let waiting = {
                 let waiting = link.waiting.lock().unwrap_or_else(PoisonError::into_inner);
                 if waiting.closed {
@@ -260,10 +264,16 @@ impl Link {
             if stalled {
                 link.set_stalled(true);
             }
-            // 运行很久而没有输出的命令也让对端安静：探测的应答把它与连接停滞区分开。应答
-            // 不必等待，接收端随即丢弃。
-            if probe {
-                let _ = link.send(kind::PING, &[]);
+            // 探测复用有界写入队列，检查线程不等待管道，每轮只保留一次探测。
+            if probe && let Ok((id, _)) = link.reserve() {
+                if link
+                    .enqueue(kind::PING, id, Vec::new(), now + PROBE)
+                    .is_ok()
+                {
+                    ping = Some(id);
+                } else {
+                    link.forget(id);
+                }
             }
         }
     }

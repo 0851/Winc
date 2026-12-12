@@ -22,7 +22,7 @@ const READ_ONLY: i32 = -32003;
 const NO_INTERACTION: i32 = -32004;
 
 /// 请求失败的原因。
-enum Failure {
+pub(super) enum Failure {
     /// 参数有误。
     Params(Reason),
     /// 文档超过 [`PLUGIN_TEXT_LIMIT`]。
@@ -35,6 +35,8 @@ enum Failure {
     NoInteraction,
     /// 页面不可见或不再是最近操作的目标。
     PageDenied,
+    /// 输入法仍在组字。
+    Composing,
 }
 
 impl Failure {
@@ -47,6 +49,7 @@ impl Failure {
             Self::ReadOnly(_) => READ_ONLY,
             Self::NoInteraction => NO_INTERACTION,
             Self::PageDenied => host::DENIED,
+            Self::Composing => -32011,
         }
     }
 
@@ -58,6 +61,7 @@ impl Failure {
             Self::Changed => t!("plugin-log-code-document-changed").to_owned(),
             Self::ReadOnly(reason) => (*reason).to_owned(),
             Self::PageDenied => t!("plugin-page-navigation-denied").to_owned(),
+            Self::Composing => t!("plugin-page-navigation-composing").to_owned(),
             Self::NoInteraction => t!("plugin-log-code-edit-no-interaction").to_owned(),
         }
     }
@@ -186,8 +190,7 @@ impl App {
             },
             Ok(Request::Navigate { page, tab, id, end }) => self
                 .navigate_page(plugin, &page, tab, id, end, received)
-                .map(|()| Json::Null)
-                .ok_or(Failure::PageDenied),
+                .map(|()| Json::Null),
             Ok(Request::ApplyEdit(edit)) => self.code_apply_edit(plugin, &edit, received, receipt),
             Ok(Request::Host(request)) => {
                 return self.code_host(plugin, id, method, request, received, receipt);

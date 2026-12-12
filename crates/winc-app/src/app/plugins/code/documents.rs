@@ -15,8 +15,6 @@ pub(super) const SENT_REVISIONS: usize = 64;
 pub(super) const CHECKS: usize = 32;
 pub(super) const BYTES: usize = PLUGIN_TEXT_LIMIT;
 pub(super) const RETRY: Duration = Duration::from_millis(20);
-/// 写入连续受阻的时限，不计入权限核对与等待下一轮配额的时间。
-const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// 文档订阅列表及跨轮保留的投递进度。
 #[derive(Debug, Default)]
@@ -43,7 +41,6 @@ pub(super) struct Deliveries {
     /// 保存的版本和路径不能合并，按发生顺序保留，正文由各进程共享。
     saves: VecDeque<Pending>,
     saved_bytes: usize,
-    blocked: Option<Instant>,
 }
 
 impl Deliveries {
@@ -83,21 +80,13 @@ impl Deliveries {
         Some(Pending::new(editor.documents[index].id, Some(index)))
     }
 
-    fn defer(&mut self, item: Pending, result: &Delivery, now: Instant) -> Option<Instant> {
+    fn defer(&mut self, item: Pending, result: &Delivery, now: Instant) -> Instant {
         self.retry = Some(item);
-        if matches!(result, Delivery::Full) {
-            let since = *self.blocked.get_or_insert(now);
-            if now.saturating_duration_since(since) >= WRITE_TIMEOUT {
-                return None;
-            }
-        } else {
-            self.blocked = None;
-        }
-        Some(if matches!(result, Delivery::Defer) {
+        if matches!(result, Delivery::Defer) {
             now
         } else {
             now + RETRY
-        })
+        }
     }
 }
 
@@ -385,13 +374,9 @@ impl App {
                 if let Delivery::Accepted(n) = result {
                     bytes -= n;
                     work.saved_bytes -= item.save_bytes();
-                    work.blocked = None;
                     continue;
                 }
-                let Some(at) = work.defer(item, &result, now) else {
-                    process.phase = Phase::Failed;
-                    break;
-                };
+                let at = work.defer(item, &result, now);
                 due = Some(due.map_or(at, |old| old.min(at)));
                 if matches!(result, Delivery::Defer) {
                     // 下一轮先给未取得足够文本配额的订阅方投递。
@@ -501,12 +486,9 @@ impl App {
             }
             let code = &mut self.plugins.as_mut()?.code;
             let process = code.running.get_mut(&*plugin)?;
-            if let Some(at) = process.deliveries.defer(item, &result, now) {
-                due = Some(due.map_or(at, |old| old.min(at)));
-                code.documents.ready.push_back((plugin, process.generation));
-            } else {
-                process.phase = Phase::Failed;
-            }
+            let at = process.deliveries.defer(item, &result, now);
+            due = Some(due.map_or(at, |old| old.min(at)));
+            code.documents.ready.push_back((plugin, process.generation));
         }
         Some(now)
     }

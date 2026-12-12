@@ -22,7 +22,7 @@ pub(super) fn params<const N: usize>(pairs: [(&str, &str); N]) -> Json {
 }
 
 mod broadcast;
-pub(super) use broadcast::Broadcast;
+pub(super) use broadcast::{Broadcast, Parked};
 use broadcast::{Operation, Work};
 
 #[cfg(test)]
@@ -560,7 +560,18 @@ impl App {
                 Incoming::Skipped(length) => {
                     self.code_invalid(plugin, &Reason::Skipped(length));
                 }
-                Incoming::Exited(code) => return self.code_exited(plugin, code),
+                Incoming::Exited(code) => {
+                    if let Some(process) = self
+                        .plugins
+                        .as_mut()
+                        .and_then(|p| p.code.running.get_mut(plugin))
+                        && !process.parked.is_empty()
+                    {
+                        process.parked.exit = Some(code);
+                        break;
+                    }
+                    return self.code_exited(plugin, code);
+                }
                 Incoming::Stderr(_) => {}
             }
         }
@@ -689,6 +700,7 @@ impl App {
                 }
             }
         }
+        let bytes = winc_lsp::Body::bytes(&parsed);
         let Parsed {
             inbound,
             received,
@@ -731,7 +743,7 @@ impl App {
                 dropped,
             } => {
                 self.code_log_dropped(plugin, &page, dropped);
-                self.broadcast(plugin, page, tab, Operation::Render(tree), work);
+                self.broadcast(plugin, page, tab, Operation::Render(tree), bytes, work);
             }
             Inbound::Update {
                 page,
@@ -745,20 +757,21 @@ impl App {
                     page,
                     tab,
                     Operation::Update(id, node.map(Arc::from), wide),
+                    bytes,
                     work,
                 );
             }
             Inbound::PutImage { key, blob } => self.code_put_image(plugin, &key, blob),
             Inbound::Notify { message, error } => self.code_notify(plugin, &message, error),
             Inbound::SetTitle { page, tab, title } => {
-                self.broadcast(plugin, page, tab, Operation::Title(title), work);
+                self.broadcast(plugin, page, tab, Operation::Title(title), bytes, work);
             }
             Inbound::SetInput {
                 page,
                 tab,
                 id,
                 value,
-            } => self.broadcast(plugin, page, tab, Operation::input(id, value), work),
+            } => self.broadcast(plugin, page, tab, Operation::input(id, value), bytes, work),
             Inbound::Dirty {
                 page,
                 tab,
@@ -1122,6 +1135,7 @@ impl App {
         self.code_active_tick(now);
         self.code_status_tick();
         self.code_marks_tick();
+        let composing = self.composing_page();
         let plugins: &mut Plugins = self.plugins.as_mut()?;
         let mut wake = playing.into_iter().chain(documents).chain(saving).min();
         let mut failed = Vec::new();
@@ -1131,8 +1145,9 @@ impl App {
         let mut due = |at: Instant| wake = Some(wake.map_or(at, |soon| soon.min(at)));
         for (id, process) in &mut plugins.code.running {
             process.observe_exit();
+            let parked = process.parked.ready(composing);
             if process.phase == Phase::Draining {
-                if process.broadcast.is_some() || !process.backlog.is_empty() {
+                if parked || process.broadcast.is_some() || !process.backlog.is_empty() {
                     resume.push(id.clone());
                 }
                 continue;
@@ -1173,7 +1188,7 @@ impl App {
                     replies.push(id.clone());
                     due(now + documents::RETRY);
                 }
-            } else if process.broadcast.is_some() {
+            } else if parked || process.broadcast.is_some() {
                 resume.push(id.clone());
             } else if !process.backlog.is_empty() {
                 if now < process.read_ready {
@@ -1274,19 +1289,24 @@ impl App {
             if !self.code_receiving(plugin, generation) {
                 return None;
             }
-            let process = self.plugins.as_mut()?.code.running.get_mut(plugin)?;
-            if process.broadcast.is_some() {
-                return Some(
-                    Instant::now()
-                        + if work.composing {
-                            documents::RETRY
-                        } else {
-                            Duration::ZERO
-                        },
-                );
+            let process = self.plugins.as_ref()?.code.running.get(plugin)?;
+            if process.broadcast.is_some() || process.parked.ready(self.composing_page()) {
+                return Some(Instant::now());
             }
+        } else if !process.parked.is_empty() {
+            self.resume_parked(plugin, &mut work);
+            self.finish_updates(&mut work.changed);
         }
         let process = self.plugins.as_mut()?.code.running.get_mut(plugin)?;
+        if process.broadcast.is_some() {
+            return Some(Instant::now());
+        }
+        if process.parked.is_empty()
+            && let Some(exit) = process.parked.exit.take()
+        {
+            self.code_exited(plugin, exit);
+            return None;
+        }
         let waiting = std::mem::take(&mut process.backlog);
         for inbound in waiting {
             if !matches!(inbound.inbound, Inbound::Update { .. }) {
@@ -1307,7 +1327,7 @@ impl App {
         if process.generation != generation || !process.receiving() {
             return None;
         }
-        if process.broadcast.is_some() {
+        if process.broadcast.is_some() || process.parked.ready(self.composing_page()) {
             return Some(Instant::now());
         }
         if process.building.is_some() {

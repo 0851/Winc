@@ -914,6 +914,7 @@ impl Document {
         }
         if self.path.as_ref() != Some(&path) {
             self.clear_plugin_diagnostics();
+            self.move_subscriptions(&path);
             self.path = Some(path);
             self.plugin_changed();
         }

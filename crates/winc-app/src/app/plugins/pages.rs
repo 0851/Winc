@@ -266,7 +266,12 @@ fn new_field(text: Arc<String>, multiline: bool, kind: InputKind) -> TextField {
 
 impl PluginPage {
     /// 新内容须保留正在组字的输入框、输入类型和可见性。
-    pub(super) fn keeps_input(&self, tree: &PageTree) -> bool {
+    pub(super) fn keeps_input(
+        &self,
+        tree: &PageTree,
+        removal: Option<&(String, usize, usize, bool)>,
+    ) -> bool {
+        let shifted = removal.map(|r| self.view.after_removal(r));
         let Some(id) = self.focus.as_deref() else {
             return false;
         };
@@ -276,7 +281,9 @@ impl PluginPage {
             multiline,
             language,
             ..
-        }) = tree.visible(id, &self.view).map(|node| &node.kind)
+        }) = tree
+            .visible(id, shifted.as_ref().unwrap_or(&self.view))
+            .map(|node| &node.kind)
         else {
             return false;
         };
@@ -660,12 +667,13 @@ impl PluginPages {
         self.pending = true;
     }
 
-    /// 只取出即将关闭的页面上的事件，其他页面继续合并。
-    fn closing_events(&mut self, doc: DocumentId) -> Vec<PageEvent> {
+    /// 只取出指定标签的文字输入，控件拖动仍按帧合并。
+    pub(super) fn field_events(&mut self, doc: DocumentId) -> Vec<PageEvent> {
         let mut events = Vec::new();
         if !self.pending {
             return events;
         }
+        self.edited.remove(&doc);
         if let Some(page) = self.get_mut(doc) {
             for input in &mut page.inputs {
                 if std::mem::take(&mut input.changed) {
@@ -675,6 +683,16 @@ impl PluginPages {
                     });
                 }
             }
+        }
+        self.pending = !self.edited.is_empty() || !self.changes.is_empty();
+        events
+    }
+
+    /// 只取出即将关闭的页面上的事件，其他页面继续合并。
+    fn closing_events(&mut self, doc: DocumentId) -> Vec<PageEvent> {
+        let mut events = self.field_events(doc);
+        if self.changes.is_empty() {
+            return events;
         }
         self.changes.retain(|(owner, id, property, value)| {
             if *owner != doc {
@@ -1170,11 +1188,11 @@ impl App {
             return;
         };
         let (plugin, name) = (page.plugin.clone(), page.page.clone());
-        let events = plugins.pages.closing_events(doc);
         self.clear_page_target(doc);
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
+        let events = plugins.pages.closing_events(doc);
         if plugins.pages.typing == Some(doc) {
             plugins.pages.typing = None;
             self.leave_page_field(doc);

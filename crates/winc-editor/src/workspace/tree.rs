@@ -1175,10 +1175,11 @@ pub fn rename_at(
         ));
     }
 
+    let resolve = crate::document::lsp::followed_under(path);
     if case_only {
-        rename_case(path, target)
+        rename_case(path, target, resolve)
     } else {
-        Destination::rename(path, target)
+        Destination::rename(path, target, resolve)
     }
 }
 
@@ -1213,21 +1214,26 @@ pub fn move_at(root: &Path, path: &Path, dir: &Path) -> io::Result<winc_backend:
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, message));
     }
 
-    winc_backend::fs::Destination::rename(path, target)
+    let resolve = crate::document::lsp::followed_under(path);
+    winc_backend::fs::Destination::rename(path, target, resolve)
 }
 
 /// 只改大小写的改名：先改成同一目录下的临时名字，再改成 `target`。
 ///
 /// 不区分大小写的文件系统上，有的环境（部分网络位置、Wine）把只改大小写的改名当作改成自己，
 /// 名字不变也不报错。临时名字换不成 `target` 时改回原来的名字。
-fn rename_case(path: &Path, target: PathBuf) -> io::Result<winc_backend::fs::Destination> {
+fn rename_case(
+    path: &Path,
+    target: PathBuf,
+    resolve: bool,
+) -> io::Result<winc_backend::fs::Destination> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy())
         .unwrap_or_default();
     let temp = path.with_file_name(format!(".{name}.{}.rename", std::process::id()));
     winc_backend::fs::rename(path, &temp)?;
-    winc_backend::fs::Destination::rename(&temp, target).inspect_err(|_| {
+    winc_backend::fs::Destination::rename(&temp, target, resolve).inspect_err(|_| {
         let _ = winc_backend::fs::rename(&temp, path);
     })
 }
