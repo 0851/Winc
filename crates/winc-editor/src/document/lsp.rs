@@ -321,6 +321,15 @@ impl Document {
         self.drain_lsp_changes(plugin | PLUGIN)
     }
 
+    /// 仅释放所属进程已终止的同步记录。
+    pub(crate) fn retire_plugins(&mut self) {
+        let Some(lsp) = &mut self.lsp else { return };
+        lsp.links.retain(Link::live);
+        if lsp.links.is_empty() {
+            self.lsp = None;
+        }
+    }
+
     /// 停止为全部代码插件跟踪。
     pub fn detach_plugins(&mut self) {
         let Some(lsp) = &mut self.lsp else { return };

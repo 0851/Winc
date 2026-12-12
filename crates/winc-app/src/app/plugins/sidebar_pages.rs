@@ -77,7 +77,9 @@ impl App {
         let line = match icon {
             Some(PageIcon::Svg(svg)) => {
                 let edge = (VIEW_ICON_EDGE * frame.scale()).round().max(1.0) as u32;
-                let pixels = svg.coloured(edge, color);
+                let Some(pixels) = svg.coloured(self, edge, color) else {
+                    return;
+                };
                 let scale = VIEW_ICON_EDGE / pixels.width.max(pixels.height).max(1) as f32;
                 let (w, h) = (pixels.width as f32 * scale, pixels.height as f32 * scale);
                 let rect = Rect::new(center.0 - w / 2.0, center.1 - h / 2.0, w, h);

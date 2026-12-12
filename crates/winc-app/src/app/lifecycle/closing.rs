@@ -354,14 +354,24 @@ impl App {
         if let CloseRequest::Tabs(pane, ids) = &mut request
             && (self.editor.panes.is_split() || *pane != self.editor.panes.focused)
         {
-            let present: HashSet<_> = if *pane == self.editor.panes.focused {
-                self.editor.tabs().iter().map(|d| d.id).collect()
-            } else if let Some(other) = self.editor.panes.other(*pane) {
-                other.tabs.iter().copied().collect()
+            if ids.len() <= 1 {
+                if *pane == self.editor.panes.focused {
+                    ids.retain(|id| self.editor.tabs().iter().any(|doc| doc.id == *id));
+                } else if let Some(other) = self.editor.panes.other(*pane) {
+                    ids.retain(|id| other.tabs.contains(id));
+                } else {
+                    return;
+                }
             } else {
-                return;
-            };
-            ids.retain(|id| present.contains(id));
+                let present: HashSet<_> = if *pane == self.editor.panes.focused {
+                    self.editor.tabs().iter().map(|d| d.id).collect()
+                } else if let Some(other) = self.editor.panes.other(*pane) {
+                    other.tabs.iter().copied().collect()
+                } else {
+                    return;
+                };
+                ids.retain(|id| present.contains(id));
+            }
         }
         if self.format.then_close.is_some() || self.defer_page_close(&mut request) {
             return;

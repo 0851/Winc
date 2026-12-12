@@ -12,6 +12,8 @@ impl FieldLines {
             font,
             preedit: None,
             widths: Vec::new(),
+            spans: None,
+            needed: 0,
             tail: None,
             wrap: AreaWrap {
                 display: String::new(),
@@ -71,7 +73,7 @@ impl FieldLines {
         }
         let start = old.row_starts.get(first).copied().unwrap_or(0);
         let delta = display.len() as isize - old_len as isize;
-        let view = &mut field.view;
+        self.spans = None;
         let after = old_len - suffix;
         let past = old
             .row_starts
@@ -80,32 +82,14 @@ impl FieldLines {
             })
             .max(first + 1);
         self.tail = if old.end == old_len && past < old.lines() {
-            let a = view.rows.partition_point(|&r| (r as usize) < past);
-            let b = view.ends.partition_point(|&(r, ..)| (r as usize) < past);
             let mut starts = old.row_starts.split_off(past);
             for p in &mut starts {
                 *p = p.saturating_add_signed(delta);
             }
-            Some(Box::new(FieldTail {
-                first: past as u32,
-                starts,
-                shift: (display.len() - composing.len()) as isize
-                    - (old_len - old.preedit) as isize,
-                view: FieldView {
-                    rows: view.rows.split_off(a),
-                    stops: view.stops.split_off(a),
-                    ends: view.ends.split_off(b),
-                    ..Default::default()
-                },
-            }))
+            Some(Box::new(FieldTail { starts }))
         } else {
             None
         };
-        let a = view.rows.partition_point(|&r| (r as usize) < first);
-        view.rows.truncate(a);
-        view.stops.truncate(a);
-        view.ends
-            .truncate(view.ends.partition_point(|&(r, ..)| (r as usize) < first));
         old.row_starts.truncate(first);
         // 重新量取改动两侧相邻的文字，保留其余字素的字距。
         let keep = self
@@ -114,10 +98,14 @@ impl FieldLines {
             .map_or(suffix.saturating_sub(64), |tail| {
                 display.len() - tail.starts[0]
             });
-        self.widths.splice(
-            start..old_len - keep,
-            std::iter::repeat_n(-1.0, display.len() - keep - start),
-        );
+        if self.widths.len() == old_len && keep > 0 {
+            self.widths.splice(
+                start..old_len - keep,
+                std::iter::repeat_n(-1.0, display.len() - keep - start),
+            );
+        } else {
+            self.widths.truncate(start);
+        }
         old.display = display;
         old.end = start;
         old.preedit = composing.len();
@@ -127,12 +115,7 @@ impl FieldLines {
     }
 
     /// 一次只量取有变化的段落片段，续排时从尚未确定的行首开始。
-    pub(in crate::view) fn advance(
-        &mut self,
-        frame: &mut Frame<'_>,
-        width: f32,
-        view: &mut FieldView,
-    ) {
+    pub(in crate::view) fn advance(&mut self, frame: &mut Frame<'_>, width: f32) {
         let wrap = &mut self.wrap;
         let start = wrap.end;
         let rest = &wrap.display[start..];
@@ -142,6 +125,11 @@ impl FieldLines {
             .and_then(|tail| tail.starts.get(1))
             .filter(|&&next| next > start)
             .map_or(BATCH, |&next| (next - start + 128).clamp(512, BATCH));
+        let batch = if self.needed != usize::MAX && start == 0 && rest.len() > BATCH {
+            1024
+        } else {
+            batch
+        };
         let len = if rest.len() <= batch {
             rest.len()
         } else {
@@ -154,6 +142,9 @@ impl FieldLines {
         let mut local = FieldView::default();
         {
             let shown = &rest[..len];
+            if self.widths.len() < start + len {
+                self.widths.resize(start + len, -1.0);
+            }
             let cache = &mut self.widths[start..start + len];
             measure(frame, self.font, shown, cache);
             let widths = shown.grapheme_indices(true).map(|(at, _)| cache[at]);
@@ -162,10 +153,11 @@ impl FieldLines {
                 .as_ref()
                 .map_or(&[][..], |tail| tail.starts.as_slice());
             let mut at = starts.partition_point(|&p| p <= start);
+            let mut remaining = self.needed.saturating_sub(wrap.lines());
             part = wrap_display(
                 widths,
                 width,
-                &mut local,
+                self.preedit.is_some().then_some(&mut local),
                 shown.to_owned(),
                 (0, 0, None),
                 |pos| {
@@ -175,36 +167,31 @@ impl FieldLines {
                     if starts.get(at) == Some(&(start + pos)) {
                         stable = Some(at);
                     }
-                    stable.is_some()
+                    remaining = remaining.saturating_sub(1);
+                    stable.is_some() || remaining == 0
                 },
             );
             if len < rest.len() && part.lines() == 1 {
                 // 单行超出批次时保留末尾字素，下一批从该边界继续。
                 part.row_starts.push(len);
-                if let Some(row) = local.rows.last_mut() {
-                    *row = 1;
-                }
-                local
-                    .ends
-                    .push((0, len, local.stops.last().map_or(0.0, |p| p.1)));
             }
         }
         let first = wrap.lines() as u32;
         let rows = part.lines() - usize::from(stable.is_some() || len < rest.len());
+        let rows = if stable.is_none() && self.needed != usize::MAX {
+            rows.min(self.needed.saturating_sub(wrap.lines()).max(1))
+        } else {
+            rows
+        };
         let end = start + part.row_starts.get(rows).copied().unwrap_or(len);
+        let rows = if end == wrap.display.len() && rows < part.lines() && stable.is_none() {
+            part.lines()
+        } else {
+            rows
+        };
         wrap.row_starts
             .extend(part.row_starts[..rows].iter().map(|&p| start + p));
-        let caret = self.preedit.as_ref().map_or(0, |p| p.0);
         let pl = wrap.preedit;
-        let field_pos = |at| {
-            if at <= caret {
-                Some(at)
-            } else if at <= caret + pl {
-                None
-            } else {
-                Some(at - pl)
-            }
-        };
         if let Some((at, cursor, _)) = self.preedit.as_ref() {
             let place = |pos: usize| {
                 if pos < start || pos > end || pos == end && end < wrap.display.len() {
@@ -222,52 +209,77 @@ impl FieldLines {
                 wrap.caret = Some(p);
             }
         }
-        for (r, (p, x)) in local
-            .rows
-            .into_iter()
-            .zip(local.stops)
-            .take_while(|(r, _)| (*r as usize) < rows)
-        {
-            if let Some(pos) = field_pos(start + p) {
-                view.rows.push(first + r);
-                view.stops.push((pos, x));
-            }
-        }
-        view.ends.extend(
-            local
-                .ends
-                .into_iter()
-                .take_while(|&(r, ..)| (r as usize) < rows)
-                .filter_map(|(r, p, x)| Some((first + r, field_pos(start + p)?, x))),
-        );
+        self.spans = None;
         wrap.end = end;
         if let Some(at) = stable
             && let Some(tail) = self.tail.take()
         {
-            let old_row = tail.first + at as u32;
-            let new_row = wrap.lines() as u32;
             wrap.row_starts.extend_from_slice(&tail.starts[at..]);
-            let i = tail.view.rows.partition_point(|&r| r < old_row);
-            let j = tail.view.ends.partition_point(|&(r, ..)| r < old_row);
-            view.rows
-                .extend(tail.view.rows[i..].iter().map(|&r| new_row + (r - old_row)));
-            view.stops.extend(
-                tail.view.stops[i..]
-                    .iter()
-                    .map(|&(p, x)| (p.saturating_add_signed(tail.shift), x)),
-            );
-            view.ends
-                .extend(tail.view.ends[j..].iter().map(|&(r, p, x)| {
-                    (
-                        new_row + (r - old_row),
-                        p.saturating_add_signed(tail.shift),
-                        x,
-                    )
-                }));
             wrap.end = wrap.display.len();
         }
         if wrap.end == wrap.display.len() {
             self.tail = None;
+        }
+    }
+
+    /// 可见区用于命中，光标前后一屏用于上下移动和翻页。
+    pub(in crate::view) fn materialise(&mut self, field: &mut TextField, rows: usize) {
+        let wrap = &self.wrap;
+        let caret = field.caret();
+        let count = wrap.lines();
+        let line = wrap
+            .row_starts
+            .partition_point(|&p| p <= caret)
+            .saturating_sub(1);
+        let view = &mut field.view;
+        let top = (view.scroll / AREA_LINE) as usize;
+        let a = (
+            top.saturating_sub(1).min(count),
+            (top + rows + 2).min(count),
+        );
+        let b = (line.saturating_sub(rows + 1), (line + rows + 2).min(count));
+        let spans = if a.0 <= b.0 { [a, b] } else { [b, a] };
+        if self.spans == Some(spans) {
+            return;
+        }
+        self.spans = Some(spans);
+        view.laid_rows = count as u32;
+        view.stops.clear();
+        view.rows.clear();
+        view.ends.clear();
+        let pos = |at: usize| {
+            if at <= caret {
+                Some(at)
+            } else if at <= caret + wrap.preedit {
+                None
+            } else {
+                Some(at - wrap.preedit)
+            }
+        };
+        let mut last = 0;
+        for (from, to) in spans {
+            for row in from.max(last)..to {
+                let start = wrap.row_starts[row];
+                let end = wrap.row_starts.get(row + 1).copied().unwrap_or(wrap.end);
+                let text = &wrap.display[start..end];
+                let mut x = 0.0;
+                for (at, _) in text.grapheme_indices(true) {
+                    if let Some(p) = pos(start + at) {
+                        view.stops.push((p, x));
+                        view.rows.push(row as u32);
+                    }
+                    x += self.widths[start + at];
+                }
+                if let Some(p) = pos(end) {
+                    if row + 1 == count && end == wrap.display.len() {
+                        view.rows.push(row as u32);
+                        view.stops.push((p, x));
+                    } else if !text.ends_with('\n') {
+                        view.ends.push((row as u32, p, x));
+                    }
+                }
+            }
+            last = last.max(to);
         }
     }
 }

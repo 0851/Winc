@@ -46,6 +46,7 @@ pub(super) const MAX_GAP: f64 = 64.0;
 #[derive(Debug, Default)]
 pub(super) struct PageIcons {
     folder: Option<PathBuf>,
+    bytes: std::cell::Cell<usize>,
     current: RefCell<HashMap<String, Option<ButtonImage>>>,
     previous: RefCell<HashMap<String, Option<ButtonImage>>>,
 }
@@ -77,13 +78,17 @@ impl PageIcons {
                     .unwrap_or_else(|| std::path::Path::new("")),
                 &icon,
             )?;
-            image.mask(16);
-            image.mask(32);
-            Some(image)
+            (image.bytes() <= MAX_METADATA).then_some(image)
         });
-        if current.len() == 128 {
+        let bytes = name.len() + 128 + icon.as_ref().map_or(0, ButtonImage::bytes);
+        if current.len() == 128 || self.bytes.get() + bytes > MAX_METADATA {
             *previous = std::mem::take(&mut *current);
+            self.bytes.set(0);
         }
+        if bytes > MAX_METADATA {
+            return icon;
+        }
+        self.bytes.set(self.bytes.get() + bytes);
         current.insert(name.to_owned(), icon.clone());
         icon
     }

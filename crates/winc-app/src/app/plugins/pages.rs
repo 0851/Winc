@@ -34,6 +34,8 @@ pub(crate) use typeset::{
 
 /// 网址链接的焦点键前缀。按钮和标识链接的焦点键就是插件给出的标识，标识不会以这个字符开头。
 pub(crate) const URL_KEY: char = '\0';
+/// 窗口内各标签的输入框按当前文字分别计量。
+pub(super) const WINDOW_FIELD_CHARS: usize = 16 * MAX_PAGE_TEXT;
 /// 普通输入框的字符数上限。
 pub(crate) const MAX_FIELD_TEXT: usize = 10_000;
 /// 代码框语法着色的字符数上限。
@@ -113,7 +115,7 @@ pub(crate) enum PageState {
     /// 插件发来的页面内容，同一页面的各标签共用一份。
     Ready(Arc<PageTree>),
     /// 插件进程已退出或无法启动，值为说明文字。
-    Failed(String),
+    Failed(Arc<str>),
 }
 
 #[cfg(test)]
@@ -203,6 +205,8 @@ pub(crate) struct PageField {
     pub id: String,
     /// 输入框的文字、光标和撤销记录。
     pub field: TextField,
+    /// 已计入窗口用量的字符数。
+    pub(crate) chars: usize,
     /// 文字在上次发出 `winc/input` 之后是否被用户改过。
     pub changed: bool,
     /// 尚未确认保存的本地输入，进程退出时保留。
@@ -227,6 +231,7 @@ impl PageField {
     fn new(
         id: &str,
         value: &Arc<String>,
+        chars: usize,
         multiline: bool,
         kind: InputKind,
         disabled: bool,
@@ -239,6 +244,7 @@ impl PageField {
         };
         Self {
             id: id.to_owned(),
+            chars,
             field,
             language: language.cloned(),
             revision: tree::next_revision(),
@@ -323,6 +329,34 @@ impl PluginPage {
         matches!(self.editing, Editing::Detached)
     }
 
+    fn live_chars(&self) -> usize {
+        self.inputs.iter().map(|f| f.chars).sum()
+    }
+
+    fn static_chars(&self) -> usize {
+        match &self.state {
+            PageState::Ready(tree) => tree.text_usage().0,
+            _ => 0,
+        }
+    }
+
+    /// 先按同步规则计算将保留的输入，超额时仍允许缩减内容。
+    pub(super) fn field_budget(&self, tree: &PageTree, window: usize) -> Option<usize> {
+        let (fixed, mut next) = tree.text_usage();
+        let old = self.live_chars();
+        for field in &self.inputs {
+            if matches!(tree.find(&field.id).map(|n| &n.kind),
+                Some(NodeKind::Input { language, .. }) if field.language.is_some() == language.is_some())
+            {
+                next = next - tree.initial_chars(&field.id) + field.chars;
+            }
+        }
+        let total = window - old + next;
+        (fixed + next <= MAX_PAGE_TEXT.max(self.static_chars() + old)
+            && total <= WINDOW_FIELD_CHARS.max(window))
+        .then_some(total)
+    }
+
     /// 核对输入框的标识和类型，移除后重新出现的同名输入框使用新的初值。
     pub(super) fn sync_fields(&mut self) {
         let PageState::Ready(tree) = &self.state else {
@@ -360,6 +394,7 @@ impl PluginPage {
                 PageField::new(
                     id,
                     value,
+                    tree.initial_chars(id),
                     *multiline,
                     *kind,
                     caption.disabled,
@@ -385,20 +420,28 @@ impl PluginPage {
     }
 
     /// 把普通输入框 `id` 的文字换成 `value`，尚未发出的改动作废。单行输入框中的换行变为
-    /// 空格。标识不存在或指向代码框时返回假。
+    /// 空格。找不到普通输入框时返回空，超出文字限额时返回假。
     pub(crate) fn set_input(
         &mut self,
         id: &str,
         value: &Arc<String>,
         single: &Arc<String>,
-    ) -> bool {
-        let Some(input) = self
+        window: &mut usize,
+    ) -> Option<bool> {
+        let page = self.static_chars() + self.live_chars();
+        let input = self
             .inputs
             .iter_mut()
-            .find(|input| input.id == id && input.language.is_none())
-        else {
-            return false;
-        };
+            .find(|input| input.id == id && input.language.is_none())?;
+        let chars = value.chars().count();
+        if chars > input.chars
+            && (page - input.chars + chars > MAX_PAGE_TEXT
+                || *window - input.chars + chars > WINDOW_FIELD_CHARS)
+        {
+            return Some(false);
+        }
+        *window = *window - input.chars + chars;
+        input.chars = chars;
         let text = if input.field.is_multiline() {
             self.view.geometry += 1;
             self.view.revision += 1;
@@ -410,7 +453,7 @@ impl PluginPage {
         input.edited();
         input.changed = false;
         input.local = false;
-        true
+        Some(true)
     }
 
     /// 键盘焦点所在的输入框，焦点不在输入框上时返回 `None`。
@@ -555,6 +598,8 @@ impl Directory {
 #[derive(Debug, Default)]
 pub(crate) struct PluginPages {
     pages: Vec<PluginPage>,
+    /// 当前窗口各标签所保留的输入文字总量。
+    pub(super) field_chars: usize,
     positions: HashMap<DocumentId, usize>,
     directory: HashMap<String, Directory>,
     edited: HashSet<DocumentId>,
@@ -780,7 +825,8 @@ impl PluginPages {
     }
 
     /// 登记有文字变化的页面。
-    pub(super) fn field_changed(&mut self, doc: DocumentId) {
+    pub(super) fn field_changed(&mut self, doc: DocumentId, old: usize, new: usize) {
+        self.field_chars = self.field_chars - old + new;
         self.edited.insert(doc);
         self.pending = true;
     }
@@ -790,15 +836,23 @@ impl PluginPages {
         self.directory.get(plugin)?.tabs.get(page)
     }
 
+    /// 各批次共用节点和图片名称的处理限额。
+    pub(super) fn advance_assets(&mut self, plugin: &str, spent: &mut usize) -> bool {
+        self.directory
+            .get_mut(plugin)
+            .is_none_or(|dir| dir.usage.advance(spent))
+    }
+
     /// 当前进程的图片引用和清理顺序。
     pub(super) fn asset_usage(&mut self, plugin: &str) -> &mut code::assets::Usage {
         &mut self.directory.entry(plugin.to_owned()).or_default().usage
     }
 
-    /// 进程退出时释放没有页面持有的图片索引。
+    /// 进程退出时一次取走该进程的名称索引，保留页面和图片字节记录。
     pub(super) fn release_assets(&mut self, plugin: &str) -> Option<code::assets::Usage> {
-        if !self.directory.get(plugin)?.tabs.is_empty() {
-            return None;
+        let dir = self.directory.get_mut(plugin)?;
+        if !dir.tabs.is_empty() {
+            return Some(std::mem::take(&mut dir.usage));
         }
         Some(self.directory.remove(plugin)?.usage)
     }
@@ -865,13 +919,10 @@ impl PluginPages {
         let page = &mut self.pages[at];
         let dir = self.directory.entry(page.plugin.clone()).or_default();
         dir.retain_assets(&assets);
-        if let PageState::Ready(tree) = &page.state {
-            dir.usage.change(tree, false);
-        }
         page.frozen = Some(assets);
     }
 
-    /// 同一进程的全部活动页面停止时一并释放名称索引，冻结页面只保留图片字节。
+    /// 同一进程的全部活动页面停止时归还内嵌图片的字节。
     pub(super) fn release_states(&mut self, plugin: &str, states: Vec<PageState>) {
         if states.is_empty() {
             return;
@@ -880,8 +931,7 @@ impl PluginPages {
             for old in &states {
                 dir.detach(old, false);
             }
-            let usage = std::mem::take(&mut dir.usage);
-            winc_editor::background::spawn(move || drop((states, usage)));
+            winc_editor::background::spawn(move || drop(states));
         }
     }
 
@@ -927,6 +977,7 @@ impl PluginPages {
             };
             kept.reindex(0);
             for page in &kept.pages {
+                kept.field_chars += page.live_chars();
                 let dir = kept.directory.entry(page.plugin.clone()).or_default();
                 dir.tabs
                     .entry(page.page.clone())
@@ -1017,6 +1068,7 @@ impl PluginPages {
     pub(crate) fn remove(&mut self, doc: DocumentId) -> Option<PluginPage> {
         let at = self.positions.remove(&doc)?;
         let removed = self.pages.remove(at);
+        self.field_chars -= removed.live_chars();
         self.reindex(at);
         self.edited.remove(&doc);
         if let Some(dir) = self.directory.get_mut(&removed.plugin) {
@@ -1036,8 +1088,10 @@ impl PluginPages {
                     dir.tabs.remove(&removed.page);
                 }
             }
-            if dir.tabs.is_empty() {
-                self.directory.remove(&removed.plugin);
+            if dir.tabs.is_empty()
+                && let Some(directory) = self.directory.remove(&removed.plugin)
+            {
+                winc_editor::background::spawn(move || drop(directory));
             }
         }
         if let Some(path) = &removed.file

@@ -56,6 +56,7 @@ pub(in crate::app) struct WindowInterface {
     /// 打开着的「更多」菜单各项所指按钮的标识，下标即菜单项的参数。
     pub(super) overflow_menu: Vec<super::ButtonKey>,
     pressed: Option<ButtonId>,
+    pub(super) rasters: std::sync::OnceLock<Arc<Mutex<super::icons::Rasters>>>,
     scale: u32,
     icon_request: Option<Instant>,
     masks: [Vec<Option<Arc<Pixels>>>; ButtonLocation::COUNT],

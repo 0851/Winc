@@ -80,14 +80,52 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
             let name = app.plugin_display_name(&plugin.unwrap_or_default());
             draw_starting(app, frame, &name, area);
         }
-        Err(Some(message)) => draw_failed(app, frame, doc, &message, area),
+        Err(Some(message)) => draw_failed(app, frame, doc, message, area),
     }
 }
 
+/// 同一失败说明在不同宽度的窗格间复用，原文或显示参数改变时重新截短。
+pub(super) fn failure_label(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    doc: DocumentId,
+    message: Arc<str>,
+    width: f32,
+) -> Arc<str> {
+    let size = app.fonts.ui;
+    let key = [width, size, frame.scale()];
+    let Some(page) = app.plugin_page_mut(doc) else {
+        return message;
+    };
+    let cache = page.view.failure.get_or_insert_with(Default::default);
+    if !Arc::ptr_eq(&cache.message, &message) {
+        cache.message = message.clone();
+        cache.labels.clear();
+    }
+    if let Some((_, label)) = cache.labels.iter().find(|(k, _)| *k == key) {
+        return label.clone();
+    }
+    let label = match ellipsize(frame, &message, size, width) {
+        Cow::Borrowed(_) => message,
+        Cow::Owned(s) => Arc::from(s),
+    };
+    if cache.labels.len() == 8 {
+        cache.labels.remove(0);
+    }
+    cache.labels.push((key, label.clone()));
+    label
+}
+
 /// 在 `area` 中绘制进程已退出的侧栏页面 `doc`：淡色的原因 `message` 和重新启动按钮。
-fn draw_failed(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, message: &str, area: Rect) {
+fn draw_failed(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    doc: DocumentId,
+    message: Arc<str>,
+    area: Rect,
+) {
     let (left, width, pad) = page_column(area, false);
-    let message = ellipsize(frame, message, app.fonts.ui, width);
+    let message = failure_label(app, frame, doc, message, width);
     let row = Rect::new(left, area.y + pad, width, 20.0);
     ui_text(
         frame,
@@ -103,7 +141,14 @@ fn draw_failed(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, message: &
     let rect = Rect::new(left, row.bottom() + 8.0, w, BUTTON_H);
     let hovered = app.pointer.hover == Hover::PluginPage(app.hits.plugin_page.len());
     draw_action_button(app, frame, rect, label, ButtonRole::Normal, true, hovered);
-    push_hit(app, (rect, area), doc, Arc::from(""), HitKind::Button);
+    static RESTART: std::sync::LazyLock<Arc<str>> = std::sync::LazyLock::new(|| Arc::from(""));
+    push_hit(
+        app,
+        (rect, area),
+        doc,
+        Arc::clone(&RESTART),
+        HitKind::Button,
+    );
 }
 
 /// 在 `area` 正中绘制一行淡色的提示：插件 `name` 正在启动。
@@ -151,6 +196,7 @@ struct Measurer<'a, 'f> {
     typing: Option<&'a str>,
     reveal: Option<Arc<str>>,
     resident: &'a mut Vec<Arc<str>>,
+    room: &'a mut usize,
     background: bool,
     /// 页面的底色。
     base: Color,
@@ -172,15 +218,19 @@ impl PageMeasure for Measurer<'_, '_> {
             return 0.0;
         };
         let focused = self.typing == Some(id);
-        if focused || self.reveal.as_deref() == Some(id) {
+        if (focused || self.reveal.as_deref() == Some(id))
+            && cache.reserve(input, &self.app.ime.field_preedit, self.room)
+        {
             if self.resident.iter().all(|v| &**v != id) {
                 self.resident.push(Arc::from(id));
             }
-            return cache.with_view(input, self.background, |cache, input| {
-                cache.measure(self.app, self.frame, room, input, focused, true)
+            let height = cache.with_view(input, self.background, |cache, input| {
+                cache.measure(self.app, self.frame, room, input, focused, Some(true))
             });
+            *self.room = self.room.saturating_sub(cache.bytes());
+            return height;
         }
-        cache.measure(self.app, self.frame, room, input, false, false)
+        cache.measure(self.app, self.frame, room, input, false, None)
     }
 
     fn asset(&self, name: &str) -> Option<u64> {
@@ -242,6 +292,9 @@ struct RowPaint {
     inputs: Vec<PageField>,
     wraps: HashMap<String, FieldPaint>,
     resident: Vec<Arc<str>>,
+    room: usize,
+    /// 绘制到焦点所在的输入框前，其他行不能使用这部分空间。
+    editing_room: usize,
     background: bool,
     /// 页面的底色。
     base: Color,
@@ -341,6 +394,11 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
             .iter()
             .any(|p| p.active == Some(doc));
     let mut cached = app.preview.pages.take(doc, background);
+    let priority = typing
+        || app
+            .plugin_page(doc)
+            .is_some_and(|page| page.view.reveal.is_some());
+    let (mut room, reserve) = app.preview.pages.field_room(cached.as_mut(), priority);
     let Some(page) = app.plugin_page_mut(doc) else {
         return;
     };
@@ -411,6 +469,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         typing: typing.as_deref(),
         reveal: view.reveal.as_deref().map(Arc::from),
         resident: &mut resident,
+        room: &mut room,
         background: background.is_some(),
         base,
         wraps: &mut wraps,
@@ -568,6 +627,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     let scroll = (scroll * frame.scale()).round() / frame.scale();
     let top = area.y + pad - scroll;
     layout.placement = (left, area.y + pad, frame.scale());
+    let editing_room = typing.as_ref().map_or(0, |_| room.min(reserve));
     let mut paint = RowPaint {
         selecting,
         mark: None,
@@ -585,6 +645,8 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         inputs,
         wraps,
         resident,
+        room: room - editing_room,
+        editing_room,
         background: background.is_some(),
         base,
         hscroll,
@@ -811,8 +873,9 @@ fn draw_row(
                 true => ButtonRole::Primary,
                 false => ButtonRole::Normal,
             };
-            if let Some(icon) = icon {
-                let (fill, ink) = action_colours(&app.palette, role, !disabled, hovered);
+            let (fill, ink) = action_colours(&app.palette, role, !disabled, hovered);
+            let edge = (16.0 * frame.scale()).round().max(1.0) as u32;
+            if let Some(pixels) = icon.as_ref().and_then(|icon| icon.coloured(app, edge, ink)) {
                 frame.rect_clipped(rect, RADIUS_ROW, fill, area);
                 let (cx, cy) = center(rect);
                 let mut left = cx - 8.0;
@@ -830,8 +893,6 @@ fn draw_row(
                         rect.intersect(area),
                     );
                 }
-                let edge = (16.0 * frame.scale()).round().max(1.0) as u32;
-                let pixels = icon.coloured(edge, ink);
                 let scale = 16.0 / pixels.width.max(pixels.height).max(1) as f32;
                 let (w, h) = (pixels.width as f32 * scale, pixels.height as f32 * scale);
                 let dest = Rect::new(left + 8.0 - w / 2.0, cy - h / 2.0, w, h);
@@ -878,6 +939,38 @@ fn draw_row(
             if let Some(cache) = paint.wraps.get_mut(&**id)
                 && let Some(input) = paint.inputs.get_mut(cache.index)
             {
+                if !focused
+                    && input.field.is_multiline()
+                    && rect.inset(0.0, FIELD_PAD).intersect(area).h <= 0.0
+                {
+                    frame.within(area, |frame| {
+                        field_box(app, frame, rect, app.palette.editor_bg, false, false)
+                    });
+                    return;
+                }
+                let preedit = if focused {
+                    app.ime.field_preedit.as_str()
+                } else {
+                    ""
+                };
+                if focused {
+                    paint.room += std::mem::take(&mut paint.editing_room);
+                }
+                if !cache.reserve(input, preedit, &mut paint.room) {
+                    let label = if caption.disabled {
+                        t!("plugin-page-field-deferred")
+                    } else {
+                        t!("plugin-page-field-show")
+                    };
+                    frame.within(area, |frame| {
+                        field_box(app, frame, rect, app.palette.editor_bg, false, false);
+                        let text = rect.inset(DIALOG_FIELD_INSET, 0.0);
+                        ui_text(frame, app, text.x, text, label, app.palette.text_dim, text);
+                    });
+                    let pane = paint.background.then_some(app.editor.panes.focused);
+                    controls::hit(app, paint, caption, id, rect, HitKind::Field(pane), None);
+                    return;
+                }
                 if !cache.used && cache.geometry.is_none() && !paint.resident.contains(id) {
                     paint.resident.push(id.clone());
                 }
@@ -889,7 +982,7 @@ fn draw_row(
                             (rect.w - 2.0 * DIALOG_FIELD_INSET).max(1.0),
                             input,
                             focused,
-                            true,
+                            Some(focused),
                         );
                     }
                     cache.used = true;
@@ -902,6 +995,7 @@ fn draw_row(
                         focused,
                     );
                 });
+                paint.room = paint.room.saturating_sub(cache.bytes());
             }
             let pane = paint.background.then_some(app.editor.panes.focused);
             controls::hit(app, paint, caption, id, rect, HitKind::Field(pane), None);

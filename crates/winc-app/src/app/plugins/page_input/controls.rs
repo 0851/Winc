@@ -30,6 +30,10 @@ impl App {
         let Some(page) = plugins.pages.get_mut(doc) else {
             return;
         };
+        if property == "playing" && value == Json::Bool(true) && plugins.timers.full() {
+            self.notify(NoticeKind::Error, t!("plugin-page-players-full"));
+            return;
+        }
         let id = Arc::<str>::from(id);
         let persistent = page.editing.control(&id, Some(&widget));
         if persistent {

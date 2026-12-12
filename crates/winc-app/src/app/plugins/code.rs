@@ -173,8 +173,6 @@ struct Process {
     asking: Option<asks::Asking>,
     /// 最近告知进程的当前文本文档，尚未告知过时为 `None`。
     active: Option<events::Active>,
-    /// 进程给出的文件标记。
-    marks: marks::FileMarks,
     building: Option<marks::Building>,
     /// 进程打开的差异标签和正在准备的差异。
     diffs: diffs::Diffs,
@@ -232,7 +230,6 @@ impl Process {
             status: Vec::new(),
             asking: None,
             active: None,
-            marks: marks::FileMarks::default(),
             building: None,
             diffs: diffs::Diffs::default(),
             assets: assets::Assets::default(),
@@ -441,8 +438,8 @@ pub(crate) struct CodeProcesses {
     /// 进程退出后使已合并的行标记失效。
     mark_epoch: u64,
     decorations: decorations::Budget,
-    /// 最近一次检查时各进程的文件标记总数，变化时重绘。
-    marks_count: usize,
+    /// 仅登记提供文件标记的进程，按插件标识确定优先顺序。
+    file_marks: BTreeMap<String, marks::FileMarks>,
     /// 最近告知进程的工作区目录。
     workspace: Option<PathBuf>,
     source: workspace::Workspace,

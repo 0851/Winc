@@ -14,8 +14,9 @@ struct Svg {
     text: String,
     hash: u64,
     drawing: Drawing,
-    masks: Mutex<BTreeMap<u32, Arc<Pixels>>>,
-    colours: Mutex<Vec<(u32, Color, Arc<Pixels>)>>,
+    id: u64,
+    bytes: usize,
+    last: Mutex<Option<(u32, std::sync::Weak<Pixels>)>>,
 }
 
 /// 可按尺寸和颜色复用的插件图标。
@@ -37,9 +38,9 @@ impl PartialEq for Icon {
 }
 
 impl Icon {
-    /// 图标源文件占用的字节数。
+    /// 原文和解析后图元的存储用量。
     pub(in crate::app::plugins) fn bytes(&self) -> usize {
-        self.0.text.len()
+        self.0.bytes
     }
 
     /// 在插件目录中解析图标。
@@ -97,52 +98,139 @@ impl Icon {
         use std::hash::{Hash, Hasher};
         let mut hash = std::hash::DefaultHasher::new();
         text.hash(&mut hash);
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Some(Self(Arc::new(Svg {
+            id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            bytes: size_of::<Svg>() + 32 + text.capacity() + drawing.storage(),
             hash: hash.finish(),
             text,
             drawing,
-            masks: Mutex::default(),
-            colours: Mutex::default(),
+            last: Mutex::default(),
         })))
     }
 
-    /// 保留最近使用的四种尺寸与颜色组合。
-    pub(crate) fn coloured(&self, edge: u32, colour: Color) -> Arc<Pixels> {
-        let mut cache = self
+    /// 工具栏和页面共用仍在使用的同尺寸蒙版，图标本身不持有像素。
+    pub(super) fn mask(&self, edge: u32) -> Arc<Pixels> {
+        let mut last = self
             .0
-            .colours
+            .last
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((_, _, pixels)) = cache
-            .iter()
-            .find(|(size, c, _)| *size == edge && *c == colour)
+        if let Some((size, weak)) = &*last
+            && *size == edge
+            && let Some(pixels) = weak.upgrade()
         {
-            return pixels.clone();
+            return pixels;
         }
-        if cache.len() == 4 {
-            cache.remove(0);
-        }
-        let pixels = Arc::new(tinted(&self.mask(edge), colour));
-        cache.push((edge, colour, pixels.clone()));
+        let svg = &self.0.drawing;
+        let longest = svg.width.max(svg.height);
+        let dimension = |side: f32| ((side / longest) * edge as f32).round().max(1.0) as u32;
+        let (width, height) = (dimension(svg.width), dimension(svg.height));
+        let pixels = Arc::new(svg.render(width, height));
+        *last = Some((edge, Arc::downgrade(&pixels)));
         pixels
     }
 
-    pub(in crate::app::plugins) fn mask(&self, edge: u32) -> Arc<Pixels> {
-        let mut masks = self
-            .0
-            .masks
+    /// 根据当前显示比例在后台生成蒙版和着色结果。未完成时由窗口接收重绘请求。
+    pub(crate) fn coloured(&self, app: &App, edge: u32, colour: Color) -> Option<Arc<Pixels>> {
+        let cache = app
+            .plugins
+            .as_ref()?
+            .interface
+            .rasters
+            .get_or_init(Default::default);
+        let edge = edge.clamp(1, 256);
+        let tint = [colour.r, colour.g, colour.b, colour.a].map(f32::to_bits);
+        let key = (self.0.id, edge, tint);
+        let mut store = cache
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if masks.len() >= 4 && !masks.contains_key(&edge) {
-            masks.pop_first();
+        let rasters = &mut *store;
+        let frame = app.frame.presented;
+        if let Some(entry) = rasters.ready.get_mut(&key) {
+            entry.frame = frame;
+            return Some(entry.pixels.clone());
         }
-        Arc::clone(masks.entry(edge).or_insert_with(|| {
-            let svg = &self.0.drawing;
-            let scale = edge as f32 / svg.width.max(svg.height);
-            let width = (svg.width * scale).round().max(1.0) as u32;
-            let height = (svg.height * scale).round().max(1.0) as u32;
-            Arc::new(svg.render(width, height))
-        }))
+        if rasters.pending.len() >= 4 || rasters.pending.contains(&key) {
+            return None;
+        }
+        let cost = 512 + edge as usize * edge as usize * 8;
+        if !rasters.reserve(key, frame, cost) {
+            return None;
+        }
+        let window = app.window.handle.as_ref().map(Arc::downgrade);
+        rasters.pending.insert(key);
+        let cache = Arc::clone(cache);
+        let icon = self.clone();
+        winc_editor::background::spawn(move || {
+            let mask = icon.mask(edge);
+            let pixels = Arc::new(tinted(&mask, colour));
+            let mut rasters = cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            rasters.pending.remove(&key);
+            rasters.ready.insert(
+                key,
+                Raster {
+                    _mask: mask,
+                    pixels,
+                    cost,
+                    frame,
+                },
+            );
+            drop(rasters);
+            if let Some(window) = window.and_then(|w| w.upgrade()) {
+                window.request_redraw();
+            }
+        });
+        None
+    }
+}
+
+type RasterKey = (u64, u32, [u32; 4]);
+
+#[derive(Debug)]
+struct Raster {
+    // 同尺寸的其他颜色通过图标内的弱引用取得此蒙版。
+    _mask: Arc<Pixels>,
+    pixels: Arc<Pixels>,
+    cost: usize,
+    frame: usize,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Rasters {
+    ready: std::collections::HashMap<RasterKey, Raster>,
+    order: std::collections::VecDeque<RasterKey>,
+    pending: HashSet<RasterKey>,
+    bytes: usize,
+}
+
+impl Rasters {
+    /// 按正方形上界预留两份像素，保留本帧和上一帧访问的条目。
+    fn reserve(&mut self, key: RasterKey, frame: usize, cost: usize) -> bool {
+        for _ in 0..self.order.len().min(32) {
+            if self.bytes + cost <= 32 << 20 {
+                break;
+            }
+            let Some(old) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(raster) = self.ready.get(&old)
+                && frame.saturating_sub(raster.frame) > 1
+            {
+                self.bytes -= raster.cost;
+                self.ready.remove(&old);
+            } else {
+                self.order.push_back(old);
+            }
+        }
+        if self.bytes + cost > 32 << 20 {
+            return false;
+        }
+        self.bytes += cost;
+        self.order.push_back(key);
+        true
     }
 }
 
@@ -209,20 +297,15 @@ pub struct IconResult {
 
 pub(in crate::app::plugins) fn tinted(mask: &Pixels, color: Color) -> Pixels {
     let rgb = [color.r, color.g, color.b].map(|part| (part * 255.0).round() as u8);
-    let rgba = mask
-        .rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .flat_map(|pixel| {
-            [
-                rgb[0],
-                rgb[1],
-                rgb[2],
-                (pixel[3] as f32 * color.a).round() as u8,
-            ]
-        })
-        .collect();
+    let mut rgba = Vec::with_capacity(mask.rgba.len());
+    for pixel in mask.rgba.as_chunks::<4>().0 {
+        rgba.extend_from_slice(&[
+            rgb[0],
+            rgb[1],
+            rgb[2],
+            (pixel[3] as f32 * color.a).round() as u8,
+        ]);
+    }
     Pixels {
         width: mask.width,
         height: mask.height,

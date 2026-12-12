@@ -3,6 +3,7 @@
 use super::super::pages::{PluginPage, controls::Widget};
 use super::*;
 use crate::app::plugins::pages::{Anim, AnimState, PluginPages};
+use crate::app::plugins::pages::{NodeKind, PageTree};
 use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 use winc_config::Json;
@@ -30,83 +31,183 @@ struct Clock {
 
 type Playing = HashMap<(DocumentId, Arc<str>), Clock>;
 
-/// 播放控件按打开的页面计时，动画只在可见时计时。
+/// 每个窗口最多同时播放一整页的控件。
+pub(in crate::app::plugins) const MAX_PLAYERS: usize = super::super::pages::MAX_CONTROLS;
+
+type Player = (u64, Arc<str>);
+
+/// 相同间隔共用一个到期时刻，按标签和控件标识分批推进。
+#[derive(Debug)]
+struct Schedule {
+    due: Instant,
+    members: BTreeSet<Player>,
+    cursor: Option<Player>,
+}
+
 #[derive(Debug, Default)]
 pub(in crate::app::plugins) struct Timers {
     playing: Playing,
     drawn: Playing,
-    /// 打开页面中的播放控件，按标签和标识记录间隔和下一次递增时刻。
-    players: HashMap<DocumentId, HashMap<Arc<str>, (Duration, Instant)>>,
-    deadlines: BTreeSet<(Instant, u64, Arc<str>)>,
+    players: HashMap<DocumentId, HashMap<Arc<str>, u32>>,
+    schedules: HashMap<u32, Schedule>,
+    deadlines: BTreeSet<(Instant, u32)>,
+    count: usize,
 }
 
 impl Timers {
-    /// 移除页面的播放时钟及对应的唤醒时刻。
-    pub(in crate::app::plugins) fn take_players(
+    /// 同一进程的动画队列只清理一次。
+    pub(in crate::app::plugins) fn retire_animations(
         &mut self,
-        doc: DocumentId,
-    ) -> HashMap<Arc<str>, (Duration, Instant)> {
-        let old = self.players.remove(&doc).unwrap_or_default();
-        for (id, &(_, at)) in &old {
-            self.deadlines.remove(&(at, doc.0, id.clone()));
+        pages: &PluginPages,
+        plugin: Option<&str>,
+    ) {
+        for clocks in [&mut self.playing, &mut self.drawn] {
+            clocks.retain(|(doc, _), _| {
+                pages
+                    .get(*doc)
+                    .is_some_and(|page| plugin.is_some_and(|id| id != page.plugin))
+            });
         }
-        old
     }
 
-    /// 渲染或手动切换播放后校准时钟，间隔未变时保留原定时刻。
-    pub(in crate::app::plugins) fn sync_play(&mut self, page: &PluginPage) {
-        let mut old = self.take_players(page.doc);
-        let PageState::Ready(tree) = &page.state else {
+    /// 新的手动播放是否会超出窗口限额。
+    pub(super) fn full(&self) -> bool {
+        self.count >= MAX_PLAYERS
+    }
+
+    /// 局部替换保留范围外的手动播放状态。
+    pub(in crate::app::plugins) fn accepts(
+        &self,
+        page: &PluginPage,
+        tree: &PageTree,
+        root: Option<&str>,
+    ) -> bool {
+        let slots = MAX_PLAYERS - self.count + self.players.get(&page.doc).map_or(0, HashMap::len);
+        tree.players.len() <= slots
+            || tree
+                .players
+                .iter()
+                .filter(|id| {
+                    let Some(NodeKind::Control(caption, widget)) =
+                        tree.find(id).map(|node| &node.kind)
+                    else {
+                        return false;
+                    };
+                    let current = if root.is_some_and(|root| !tree.under(root, id)) {
+                        page.controls.patches.get(*id).unwrap_or(widget)
+                    } else {
+                        widget
+                    };
+                    !caption.disabled && matches!(current, Widget::Play { playing: true, .. })
+                })
+                .take(slots + 1)
+                .count()
+                <= slots
+    }
+
+    fn remove(&mut self, doc: DocumentId, id: Arc<str>, interval: u32) {
+        let Some(group) = self.schedules.get_mut(&interval) else {
             return;
         };
-        if page.detached() || tree.players.is_empty() {
-            return;
+        if group.members.remove(&(doc.0, id)) {
+            self.count -= 1;
         }
-        let now = Instant::now();
-        let mut clocks = HashMap::new();
-        for id in &tree.players {
-            if let Some(Widget::Play {
+        if group.members.is_empty() {
+            self.deadlines.remove(&(group.due, interval));
+            self.schedules.remove(&interval);
+        }
+    }
+
+    /// 标签关闭或进程停止时撤销所有播放时刻。
+    pub(in crate::app::plugins) fn take_players(&mut self, doc: DocumentId) {
+        if let Some(old) = self.players.remove(&doc) {
+            for (id, interval) in old {
+                self.remove(doc, id, interval);
+            }
+        }
+    }
+
+    /// 未改变间隔的控件保留原时刻和批次位置。
+    pub(in crate::app::plugins) fn sync_play(&mut self, page: &PluginPage) {
+        let doc = page.doc;
+        let PageState::Ready(tree) = &page.state else {
+            return self.take_players(doc);
+        };
+        if page.detached() || tree.players.is_empty() {
+            return self.take_players(doc);
+        }
+        let interval_of = |id: &str| match page.widget(id) {
+            Some(Widget::Play {
                 interval,
                 playing: true,
                 ..
-            }) = page.widget(id)
-            {
-                let dur = Duration::from_millis(u64::from(*interval));
-                let next = old
-                    .remove(id)
-                    .filter(|(d, _)| *d == dur)
-                    .map_or(now + dur, |(_, at)| at);
-                clocks.insert(id.clone(), (dur, next));
+            }) => Some(*interval),
+            _ => None,
+        };
+        let mut clocks = self.players.remove(&doc).unwrap_or_default();
+        clocks.retain(|id, interval| {
+            let keep = interval_of(id) == Some(*interval);
+            if !keep {
+                self.remove(doc, id.clone(), *interval);
             }
+            keep
+        });
+        let now = Instant::now();
+        for id in &tree.players {
+            if self.full() {
+                break;
+            }
+            let Some(interval) = interval_of(id) else {
+                continue;
+            };
+            if clocks.contains_key(id) {
+                continue;
+            }
+            let group = self.schedules.entry(interval).or_insert_with(|| {
+                let due = now + Duration::from_millis(interval.into());
+                self.deadlines.insert((due, interval));
+                Schedule {
+                    due,
+                    members: BTreeSet::new(),
+                    cursor: None,
+                }
+            });
+            group.members.insert((doc.0, id.clone()));
+            clocks.insert(id.clone(), interval);
+            self.count += 1;
         }
         if !clocks.is_empty() {
-            self.deadlines.extend(
-                clocks
-                    .iter()
-                    .map(|(id, &(_, at))| (at, page.doc.0, id.clone())),
-            );
-            self.players.insert(page.doc, clocks);
+            if clocks.capacity() > 4 * clocks.len().max(16) {
+                clocks.shrink_to_fit();
+            }
+            self.players.insert(doc, clocks);
         }
     }
 
-    /// 每次唤醒至多前进一步。关闭的页面和停止的控件不再安排唤醒。
+    /// 一轮最多处理 512 个控件，同一间隔的其余控件留到下一轮。
     fn step(&mut self, pages: &mut PluginPages, now: Instant) -> (bool, Option<Instant>) {
+        use std::ops::Bound::{Excluded, Unbounded};
         let mut redraw = false;
-        // 按控件到期时间分批推进，同一页面的其余时钟留到下轮。
         for _ in 0..512 {
-            if self.deadlines.first().is_none_or(|entry| entry.0 > now) {
-                break;
-            }
-            let Some((_, tab, id)) = self.deadlines.pop_first() else {
+            let Some(&(_, interval)) = self.deadlines.first().filter(|(at, _)| *at <= now) else {
                 break;
             };
+            let Some(group) = self.schedules.get_mut(&interval) else {
+                break;
+            };
+            let next = match &group.cursor {
+                None => group.members.first(),
+                Some(last) => group.members.range((Excluded(last), Unbounded)).next(),
+            };
+            let Some((tab, id)) = next.cloned() else {
+                self.deadlines.pop_first();
+                group.due = now + Duration::from_millis(interval.into());
+                group.cursor = None;
+                self.deadlines.insert((group.due, interval));
+                continue;
+            };
+            group.cursor = Some((tab, id.clone()));
             let doc = DocumentId(tab);
-            let Some(clocks) = self.players.get_mut(&doc) else {
-                continue;
-            };
-            let Some((dur, due)) = clocks.get_mut(&id) else {
-                continue;
-            };
             let running = (|| {
                 let Some(page) = pages.get_mut(doc) else {
                     return false;
@@ -114,46 +215,45 @@ impl Timers {
                 let Some(widget @ Widget::Play { playing: true, .. }) = page.widget(&id) else {
                     return false;
                 };
-                if *due <= now {
-                    let mut patch = widget.clone();
-                    let Widget::Play {
-                        scale,
-                        value,
-                        playing,
-                        repeat,
-                        ..
-                    } = &mut patch
-                    else {
-                        return false;
-                    };
-                    let old = *value;
-                    if old == scale.max && *repeat {
-                        *value = scale.min;
-                    } else {
-                        let n = old.get() + scale.step.get();
-                        *value = scale.round(n, old.get());
-                    }
-                    *playing = (*repeat || *value != scale.max) && old != *value;
-                    let (next, running) = (*value, *playing);
-                    page.controls.patches.insert(id.clone(), patch);
-                    if next != old {
-                        pages.queue_change(doc, id.clone(), "value", Json::Number(next.get()));
-                    }
-                    redraw = true;
-                    if !running {
-                        pages.queue_change(doc, id.clone(), "playing", Json::Bool(false));
-                        return false;
-                    }
-                    *due = now + *dur;
+                let mut patch = widget.clone();
+                let Widget::Play {
+                    scale,
+                    value,
+                    playing,
+                    repeat,
+                    ..
+                } = &mut patch
+                else {
+                    return false;
+                };
+                let old = *value;
+                if old == scale.max && *repeat {
+                    *value = scale.min;
+                } else {
+                    let n = old.get() + scale.step.get();
+                    *value = scale.round(n, old.get());
                 }
+                *playing = (*repeat || *value != scale.max) && old != *value;
+                let (next, running) = (*value, *playing);
+                page.controls.patches.insert(id.clone(), patch);
+                if next != old {
+                    pages.queue_change(doc, id.clone(), "value", Json::Number(next.get()));
+                }
+                redraw = true;
+                if !running {
+                    pages.queue_change(doc, id.clone(), "playing", Json::Bool(false));
+                    return false;
+                }
+
                 true
             })();
-            if running {
-                self.deadlines.insert((*due, tab, id));
-            } else {
-                clocks.remove(&id);
-                if clocks.is_empty() {
-                    self.players.remove(&doc);
+            if !running {
+                self.remove(doc, id.clone(), interval);
+                if let Some(clocks) = self.players.get_mut(&doc) {
+                    clocks.remove(&id);
+                    if clocks.is_empty() {
+                        self.players.remove(&doc);
+                    }
                 }
             }
         }

@@ -76,15 +76,30 @@ impl Editor {
     pub fn watch_plugin_documents(&mut self, enabled: bool) {
         if enabled {
             self.plugin_events.get_or_insert_with(Default::default).scan = 0;
-        } else {
-            if let Some(events) = self.plugin_events.take() {
-                crate::background::spawn(move || drop(events));
-            }
+        } else if let Some(events) = self.plugin_events.take() {
+            self.retiring_plugins = Some(0);
+            crate::background::spawn(move || drop(events));
         }
+    }
+
+    /// 分批清除已失效的插件订阅及待发文字，返回是否需要继续清理。
+    pub fn retire_plugin_links(&mut self) -> bool {
+        let Some(start) = self.retiring_plugins else {
+            return false;
+        };
+        let end = (start + 64).min(self.documents.len());
+        for doc in &mut self.documents[start.min(end)..end] {
+            doc.retire_plugins();
+        }
+        self.retiring_plugins = (end < self.documents.len()).then_some(end);
+        self.retiring_plugins.is_some()
     }
 
     /// 标签顺序改变时，从最早受影响的位置继续登记。
     pub(crate) fn plugin_indices_changed(&mut self, start: usize) {
+        if let Some(next) = &mut self.retiring_plugins {
+            *next = (*next).min(start);
+        }
         if let Some(events) = &mut self.plugin_events {
             events.scan = events.scan.min(start);
         }
@@ -92,6 +107,12 @@ impl Editor {
 
     /// 窗格交换只更新位置。扫描尚未完成时单独记录跨过扫描位置的文档。
     pub(crate) fn plugin_swapped(&mut self, a: usize, b: usize) {
+        if let Some(next) = self.retiring_plugins
+            && a.min(b) < next
+            && a.max(b) >= next
+        {
+            self.documents[a.min(b)].retire_plugins();
+        }
         if !self.page_slots.is_empty() {
             for index in [a, b] {
                 if let Some(slot) = self.page_slots.get_mut(&self.documents[index].id) {

@@ -271,18 +271,22 @@ impl App {
         match kind {
             HitKind::Field(pane) => {
                 let (revision, view, ..) = hit.stamp;
-                let Some(geometry) = self
+                let Some(paint) = self
                     .preview
                     .pages
                     .text_layout(doc, pane, revision, view)
                     .and_then(|layout| layout.wraps.get(&id))
-                    .and_then(|paint| paint.geometry.as_ref())
-                    .map(crate::field::FieldView::linked)
                 else {
                     self.request_redraw();
                     return;
                 };
+                let geometry = paint.geometry.as_ref().map(crate::field::FieldView::linked);
                 self.focus_page_field(doc, id);
+                // 尚未量取坐标时先显示内容，保留原光标位置。
+                let Some(geometry) = geometry else {
+                    self.request_redraw();
+                    return;
+                };
                 let Some(input) = self.focused_page_field() else {
                     return;
                 };

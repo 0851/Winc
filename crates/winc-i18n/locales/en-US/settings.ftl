@@ -992,6 +992,10 @@ plugin-log-code-dropped =
     }
 plugin-log-code-update-missing = Ignored winc/update: page "{ $page }" has no open node "{ $id }"
 plugin-log-code-too-large = { $method } accepts messages of up to 1 MiB ({ $length } bytes)
+plugin-page-field-deferred = Field display limit reached
+plugin-page-field-show = Click to show field contents
+plugin-page-players-full = This window has reached the playback limit.
+plugin-log-code-page-budget = Page { $page } exceeded the text or playback limit. Winc kept the affected tab unchanged.
 plugin-log-code-page-images = page { $page } would exceed the shared 64 MiB image budget
 plugin-log-code-image-refused = image { $key } exceeds the 64 MiB store budget after eviction
 plugin-log-code-image-too-large = the image contains { $length } bytes and the limit is { $limit } bytes

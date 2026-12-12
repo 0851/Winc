@@ -17,7 +17,8 @@ impl FieldPaint {
             .is_some_and(|lines| lines.wrap.end < lines.wrap.display.len())
     }
 
-    fn bytes(&self) -> usize {
+    /// 统计坐标、折行和着色缓存的实际容量。
+    pub(crate) fn bytes(&self) -> usize {
         let Some(view) = &self.geometry else { return 0 };
         size_of_val(&**view)
             + 64
@@ -30,13 +31,9 @@ impl FieldPaint {
                 size_of::<FieldLines>()
                     + l.wrap.display.capacity()
                     + bytes(&l.widths)
-                    + l.tail.as_ref().map_or(0, |tail| {
-                        size_of_val(&**tail)
-                            + bytes(&tail.starts)
-                            + bytes(&tail.view.stops)
-                            + bytes(&tail.view.rows)
-                            + bytes(&tail.view.ends)
-                    })
+                    + l.tail
+                        .as_ref()
+                        .map_or(0, |tail| size_of_val(&**tail) + bytes(&tail.starts))
                     + bytes(&l.wrap.row_starts)
                     + l.preedit.as_ref().map_or(0, |(_, _, s)| s.capacity())
             })
@@ -155,6 +152,25 @@ impl PageLayout {
 }
 
 impl PageLayouts {
+    /// 在量取坐标之前按窗口结算已有缓存，优先保证正在编辑和定位的输入框。
+    pub(crate) fn field_room(
+        &mut self,
+        current: Option<&mut PageLayout>,
+        priority: bool,
+    ) -> (usize, usize) {
+        let reserve = if priority { 12 << 20 } else { 0 };
+        let mut room = FIELD_BYTES - reserve;
+        if let Some(layout) = current {
+            layout.trim_fields(room);
+            room -= layout.details;
+        }
+        for layout in self.entries.iter_mut().rev() {
+            layout.trim_fields(room);
+            room -= layout.details;
+        }
+        (room + reserve, reserve)
+    }
+
     pub(super) fn evict(&mut self) {
         let (mut space, mut fields) = (LAYOUT_BYTES, FIELD_BYTES);
         // 刚绘制的窗格位于末尾，优先保留较新的布局。

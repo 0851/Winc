@@ -218,11 +218,6 @@ pub(super) struct FileMarks {
 }
 
 impl FileMarks {
-    /// 标记的文件数。
-    pub(super) fn len(&self) -> usize {
-        self.files
-    }
-
     fn get(&self, path: &Path, root: Option<&Path>) -> Option<FileMark> {
         let node = self.tree.find(path)?;
         node.mark.or_else(|| {
@@ -487,8 +482,11 @@ impl App {
     /// 插件为 `path` 给出的标记，多个插件同时标记时按插件标识升序取第一个。
     fn plugin_file_mark(&self, path: &Path) -> Option<FileMark> {
         let plugins = self.plugins.as_ref()?;
-        (plugins.code.running.values())
-            .find_map(|process| process.marks.get(path, self.editor.root()))
+        plugins
+            .code
+            .file_marks
+            .values()
+            .find_map(|marks| marks.get(path, self.editor.root()))
     }
 
     /// 文件树、标签标题中 `path` 显示的改动：插件给出的标记优先，其次是 Git 的状态。
@@ -505,12 +503,12 @@ impl App {
         match self.plugin_file_mark(path) {
             Some(mark) => mark == FileMark::Ignored,
             None => {
-                let plugins = self.plugins.as_ref();
-                let running = plugins.into_iter().flat_map(|p| p.code.running.values());
-                running
-                    .into_iter()
-                    .any(|process| process.marks.ignored_above(path))
-                    || self.git.is_ignored(path)
+                self.plugins.as_ref().is_some_and(|p| {
+                    p.code
+                        .file_marks
+                        .values()
+                        .any(|marks| marks.ignored_above(path))
+                }) || self.git.is_ignored(path)
             }
         }
     }
@@ -519,11 +517,10 @@ impl App {
     /// 的位置须在本窗口工作区所在的主机上。无法换算的位置和超出数量上限的标记写入输出记录。
     pub(super) fn code_set_file_marks(&mut self, plugin: &str, update: FileMarksUpdate) {
         let root = self.editor.root().map(Path::to_path_buf);
-        let Some(process) = self
-            .plugins
-            .as_mut()
-            .and_then(|p| p.code.running.get_mut(plugin))
-        else {
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        let Some(process) = plugins.code.running.get_mut(plugin) else {
             return;
         };
         let (tx, rx) = std::sync::mpsc::channel();
@@ -531,7 +528,12 @@ impl App {
         let proxy = self.link.proxy.clone();
         let name = plugin.to_owned();
         // 旧树继续供绘制读取，工作线程只复制发生变化的分支。
-        let mut next = process.marks.clone();
+        let mut next = plugins
+            .code
+            .file_marks
+            .get(plugin)
+            .cloned()
+            .unwrap_or_default();
         winc_editor::background::spawn_blocking(move || {
             let (changed, refused, unreachable) = next.update(root, update);
             if tx.send((next, changed, refused, unreachable)).is_ok()
@@ -544,11 +546,10 @@ impl App {
 
     /// 替换期间保留原树，发布新树后在后台释放原树。
     pub(super) fn publish_marks(&mut self, plugin: &str) {
-        let Some(process) = self
-            .plugins
-            .as_mut()
-            .and_then(|p| p.code.running.get_mut(plugin))
-        else {
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        let Some(process) = plugins.code.running.get_mut(plugin) else {
             return;
         };
         let Some(rx) = &process.building else {
@@ -564,7 +565,11 @@ impl App {
             }
         };
         process.building = None;
-        let old = std::mem::replace(&mut process.marks, next);
+        let old = if next.files == 0 {
+            plugins.code.file_marks.remove(plugin)
+        } else {
+            plugins.code.file_marks.insert(plugin.to_owned(), next)
+        };
         winc_editor::background::spawn_blocking(move || drop(old));
         self.report_marks(plugin, changed, refused, unreachable);
     }
@@ -583,28 +588,7 @@ impl App {
             self.code_log(plugin, &text);
         }
         if changed {
-            self.code_marks_changed();
-        }
-    }
-
-    /// 文件标记变了：记下标记总数并重绘。
-    fn code_marks_changed(&mut self) {
-        if let Some(plugins) = self.plugins.as_mut() {
-            let code = &mut plugins.code;
-            code.marks_count = code.running.values().map(|p| p.marks.len()).sum();
-        }
-        self.request_redraw();
-    }
-
-    /// 文件标记的总数变化时（例如进程停止后它的标记被清空）重绘。
-    pub(super) fn code_marks_tick(&mut self) {
-        let Some(plugins) = self.plugins.as_ref() else {
-            return;
-        };
-        let code = &plugins.code;
-        let count: usize = code.running.values().map(|p| p.marks.len()).sum();
-        if count != code.marks_count {
-            self.code_marks_changed();
+            self.request_redraw();
         }
     }
 

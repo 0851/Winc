@@ -75,6 +75,11 @@ fn limits() -> Json {
         ("decorationBytes", number(code::decorations::LIMIT)),
         ("controls", number(pages::MAX_CONTROLS)),
         ("pageText", number(pages::MAX_PAGE_TEXT)),
+        ("windowFieldText", number(pages::WINDOW_FIELD_CHARS)),
+        (
+            "playTimers",
+            number(crate::app::plugins::page_input::timers::MAX_PLAYERS),
+        ),
         ("fieldText", number(MAX_FIELD_TEXT)),
         ("codeText", number(pages::MAX_CODE_TEXT)),
         ("codeHighlight", number(pages::MAX_HIGHLIGHT)),
@@ -171,7 +176,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(15.0)),
+        ("revision", Json::Number(16.0)),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
         ("limits", limits()),

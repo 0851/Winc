@@ -57,7 +57,7 @@ pub(super) fn wrap_area_field(
     wrap_display(
         widths.into_iter(),
         width,
-        &mut field.view,
+        Some(&mut field.view),
         display,
         (caret, pl, app.preedit_cursor(preedit)),
         |_| false,
@@ -67,7 +67,7 @@ pub(super) fn wrap_area_field(
 fn wrap_display(
     widths: impl Iterator<Item = f32>,
     width: f32,
-    view: &mut FieldView,
+    mut view: Option<&mut FieldView>,
     display: String,
     (caret, pl, cursor): (usize, usize, Option<usize>),
     mut stable: impl FnMut(usize) -> bool,
@@ -75,13 +75,11 @@ fn wrap_display(
     let to_field = |pos: usize| if pos <= caret { pos } else { pos - pl };
     let in_preedit = |pos: usize| pos > caret && pos <= caret + pl;
 
-    // 复用上一帧的三张表，不必每帧重新分配。
-    let mut stops = std::mem::take(&mut view.stops);
-    let mut rows = std::mem::take(&mut view.rows);
-    let mut ends = std::mem::take(&mut view.ends);
-    stops.clear();
-    rows.clear();
-    ends.clear();
+    if let Some(view) = view.as_deref_mut() {
+        view.stops.clear();
+        view.rows.clear();
+        view.ends.clear();
+    }
     let (mut x, mut row) = (0.0, 0u32);
     let mut all = vec![Boundary { pos: 0, x, row }];
     // 每个显示行的起点（排版文字里的字节偏移）。
@@ -114,8 +112,10 @@ fn wrap_display(
             let last = all.len() - 1;
             let at = opportunity.filter(|&i| all[i].x > 0.0).unwrap_or(last);
             let shift = all[at].x;
-            if !in_preedit(all[at].pos) {
-                ends.push((row, to_field(all[at].pos), shift));
+            if !in_preedit(all[at].pos)
+                && let Some(view) = view.as_deref_mut()
+            {
+                view.ends.push((row, to_field(all[at].pos), shift));
             }
             row += 1;
             row_starts.push(all[at].pos);
@@ -136,13 +136,12 @@ fn wrap_display(
         let found = all.get(all.partition_point(|b| b.pos < pos)).or(all.last());
         found.map_or((0, 0.0), |b| (b.row, b.x))
     };
-    for boundary in all.iter().filter(|b| !in_preedit(b.pos)) {
-        stops.push((to_field(boundary.pos), boundary.x));
-        rows.push(boundary.row);
+    if let Some(view) = view {
+        for boundary in all.iter().filter(|b| !in_preedit(b.pos)) {
+            view.stops.push((to_field(boundary.pos), boundary.x));
+            view.rows.push(boundary.row);
+        }
     }
-    view.stops = stops;
-    view.rows = rows;
-    view.ends = ends;
     AreaWrap {
         end: display.len(),
         display,
@@ -260,7 +259,7 @@ pub(super) fn draw_area_field(
     let caret_row = caret.unwrap_or(pre_end).0;
     let visible = (area.h / AREA_LINE).floor().max(1.0) as u32;
     let last_row = row_starts.len() as u32 - 1;
-    let follow = (field.caret(), display.len());
+    let follow = (field.caret(), wrap.display.len());
     let mut scroll = field.view.scroll;
     if field.view.follow != Some(follow) {
         let caret_top = caret_row as f32 * AREA_LINE;

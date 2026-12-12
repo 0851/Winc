@@ -88,6 +88,58 @@ pub struct Drawing {
     pub missing: Vec<&'static str>,
 }
 
+impl Drawing {
+    /// 返回图元及其附属数据的堆空间上界，共享的资源按引用分别计量。
+    pub fn storage(&self) -> usize {
+        fn bytes<T>(v: &Vec<T>) -> usize {
+            v.capacity() * size_of::<T>()
+        }
+        fn clip(c: &Clip) -> usize {
+            32 + size_of::<Clip>()
+                + bytes(&c.shapes)
+                + c.shapes.iter().map(|(path, ..)| bytes(path)).sum::<usize>()
+                + c.clip.as_deref().map_or(0, clip)
+        }
+        fn mask(m: &MaskRef) -> usize {
+            32 + size_of::<MaskRef>()
+                + items(&m.items)
+                + clip(&m.region)
+                + m.mask.as_deref().map_or(0, mask)
+        }
+        fn paint(p: &Paint) -> usize {
+            match p {
+                Paint::Solid(_) => 0,
+                Paint::Gradient(g) => size_of::<Gradient>() + 64 + size_of_val(&*g.table),
+                Paint::Pattern(p) => size_of::<Pattern>() + 32 + items(&p.items),
+            }
+        }
+        fn items(list: &Vec<Item>) -> usize {
+            bytes(list)
+                + list
+                    .iter()
+                    .map(|item| match item {
+                        Item::Shape(s) => {
+                            bytes(&s.path)
+                                + s.fill.as_ref().map_or(0, |(p, _)| paint(p))
+                                + s.stroke.as_ref().map_or(0, |(p, style)| {
+                                    paint(p) + 32 + size_of_val(&*style.dashes)
+                                })
+                        }
+                        Item::Image(i) => 32 + size_of::<Pixels>() + bytes(&i.pixels.rgba),
+                        Item::Group(g) => {
+                            size_of::<Group>()
+                                + items(&g.items)
+                                + g.clip.as_deref().map_or(0, clip)
+                                + g.mask.as_deref().map_or(0, mask)
+                                + g.filter.as_ref().map_or(0, |f| 32 + f.storage())
+                        }
+                    })
+                    .sum::<usize>()
+        }
+        items(&self.items) + bytes(&self.missing)
+    }
+}
+
 /// 读取一张 SVG 用于预览。
 ///
 /// `base` 是 SVG 文件所在的目录，`<image>` 引用同目录的位图时从这里查找；

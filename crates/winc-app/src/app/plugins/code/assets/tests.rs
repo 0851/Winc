@@ -1,5 +1,45 @@
 use super::*;
 
+/// 另一标签仍在组字时，替换共享图片不能提前扣除旧图片的用量。
+#[test]
+fn page_image_overlap_keeps_both_tabs_intact_when_full() {
+    use winit::event::Ime;
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.plugins = Some(Box::default());
+    let id = "acme.a";
+    app.code_fake_start(id, "test");
+    let (first, _) = app
+        .open_page_tab(id, "list", Some(Path::new("a")), "A")
+        .unwrap();
+    let (second, _) = app
+        .open_page_tab(id, "list", Some(Path::new("b")), "B")
+        .unwrap();
+    app.plugins
+        .as_mut()
+        .unwrap()
+        .code
+        .running
+        .get_mut(id)
+        .unwrap()
+        .assets = Assets::with_budget(12);
+    app.code_message(
+        id,
+        r#"{"method":"winc/render","params":{"page":"list","nodes":[
+        {"type":"input","id":"entry"},{"type":"svg","source":"<svg/>"}]}}"#,
+    );
+    app.focus_page_field(second, "entry".into());
+    app.on_ime(Ime::Preedit("字".into(), None));
+    app.code_message(
+        id,
+        r#"{"method":"winc/render","params":{"page":"list","nodes":[
+        {"type":"svg","source":"<svg> </svg>"}]}}"#,
+    );
+    assert_eq!(app.plugins.as_ref().unwrap().pages.retained_bytes(id), 6);
+    for doc in [first, second] {
+        assert_eq!(app.plugin_page(doc).unwrap().inputs[0].id, "entry");
+    }
+}
+
 fn blob(len: usize, seed: u8) -> Blob {
     Blob::new(vec![seed; len], "image/png")
 }

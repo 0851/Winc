@@ -159,9 +159,20 @@ impl std::ops::Deref for Reveal {
     }
 }
 
+/// 不同窗格宽度下截短的退出说明。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FailureLabels {
+    /// 进程退出时的原文。
+    pub message: Arc<str>,
+    /// 每项记录宽度、字号、缩放比例和截短后的文字。
+    pub labels: Vec<([f32; 3], Arc<str>)>,
+}
+
 /// 页面在一个标签中的显示状态。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PageView {
+    /// 进程退出后的说明文字。
+    pub failure: Option<Box<FailureLabels>>,
     /// 只读文字的选区，空选区保留单击位置。
     pub selection: Option<Box<super::super::page_input::PageSelection>>,
     /// 上次核对动画状态时的内容版本号。

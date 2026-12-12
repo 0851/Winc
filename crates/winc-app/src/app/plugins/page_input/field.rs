@@ -334,6 +334,8 @@ impl App {
         if input.language.is_none() {
             clip_field(&mut input.field, MAX_FIELD_TEXT);
         }
+        let chars = input.field.text().chars().count();
+        let old = std::mem::replace(&mut input.chars, chars);
         input.changed = true;
         input.local = true;
         if input.field.is_multiline() {
@@ -346,7 +348,7 @@ impl App {
             self.page_modified(doc);
         }
         if let Some(plugins) = self.plugins.as_mut() {
-            plugins.pages.field_changed(doc);
+            plugins.pages.field_changed(doc, old, chars);
         }
     }
 

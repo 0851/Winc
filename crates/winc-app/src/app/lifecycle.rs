@@ -54,7 +54,7 @@ pub(crate) struct FrameState {
     /// 帧日志（`WINC_FRAME_LOG`）。
     frame_log: crate::frame_log::FrameLog,
     /// 已呈现的帧数，供测量钩子使用。
-    presented: usize,
+    pub(in crate::app) presented: usize,
     /// 是否需要重新绘制。
     pub(in crate::app) dirty: bool,
     /// 等下一帧画好以后要做的事，见 [`App::paint_then`]。新的请求覆盖没来得及执行的旧请求。

@@ -335,11 +335,13 @@ impl App {
             return;
         }
         let mut old = Vec::new();
+        let message = Arc::<str>::from(message);
         for page in plugins.pages.of_plugin_mut(plugin) {
+            plugins.timers.take_players(page.doc);
             self.preview.pages.forget(page.doc);
             old.push(std::mem::replace(
                 &mut page.state,
-                PageState::Failed(message.to_owned()),
+                PageState::Failed(message.clone()),
             ));
         }
         if !old.is_empty() {
@@ -475,6 +477,16 @@ impl App {
     }
 
     fn drain_code(&mut self, plugin: &str, work: &mut Work) {
+        if self
+            .plugins
+            .as_mut()
+            .is_some_and(|p| !p.pages.advance_assets(plugin, &mut work.nodes))
+        {
+            if let Some(proxy) = &self.link.proxy {
+                let _ = proxy.send_event(UserEvent::CodePlugin(plugin.to_owned()));
+            }
+            return;
+        }
         let Some(process) = self
             .plugins
             .as_mut()
@@ -995,7 +1007,7 @@ impl App {
         }
     }
 
-    /// 连续替换按到达顺序修改索引，在下一条其他消息之前统一核对输入、计时器和显示状态。
+    /// 连续替换按到达顺序修改索引，在下一条其他消息之前统一核对输入和显示状态。
     fn finish_updates(&mut self, changed: &mut HashSet<DocumentId>) {
         for &doc in changed.iter() {
             self.sync_page_inputs(doc);
@@ -1009,20 +1021,15 @@ impl App {
         if changed.is_empty() {
             return;
         }
-        if let Some(plugins) = self.plugins.as_mut() {
-            for &doc in changed {
-                if let Some(page) = plugins.pages.get(doc) {
-                    plugins.timers.sync_play(page);
-                }
-            }
-        }
-        let panes = self.editor.panes.tree.panes();
-        let sidebar = self.shown_sidebar_page();
-        let visible = sidebar.is_some_and(|doc| changed.contains(&doc))
-            || (panes.into_iter()).any(|pane| {
-                let shown = self.editor.pane_tabs(pane).1;
-                shown.is_some_and(|doc| changed.contains(&doc))
-            });
+        let shown = |doc: Option<DocumentId>| doc.is_some_and(|doc| changed.contains(&doc));
+        let visible = shown(self.shown_sidebar_page())
+            || shown(self.editor.active().map(|doc| doc.id))
+            || self
+                .editor
+                .panes
+                .others
+                .iter()
+                .any(|pane| shown(pane.active));
         if visible {
             self.request_redraw();
         }
@@ -1122,8 +1129,9 @@ impl App {
     /// 发出页面输入框尚未发出的改动和当前文档的变化，回收没有页面、跟踪的文档和状态栏文字项
     /// 且久未往来的进程，返回下一次需要处理的时刻。没有进程时不做什么。
     pub(in crate::app) fn code_tick(&mut self, now: Instant) -> Option<Instant> {
+        let cleanup = self.editor.retire_plugin_links().then_some(now);
         if self.plugins.is_none() || self.window.hidden {
-            return None;
+            return cleanup;
         }
         self.code_asks_tick();
         self.report_page_focus();
@@ -1134,17 +1142,26 @@ impl App {
         self.code_watch_host();
         self.code_active_tick(now);
         self.code_status_tick();
-        self.code_marks_tick();
         let composing = self.composing_page();
         let plugins: &mut Plugins = self.plugins.as_mut()?;
-        let mut wake = playing.into_iter().chain(documents).chain(saving).min();
+        let mut wake = playing
+            .into_iter()
+            .chain(documents)
+            .chain(saving)
+            .chain(cleanup)
+            .min();
         let mut failed = Vec::new();
         let mut actions = Vec::new();
         let mut replies = Vec::new();
         let (mut terminated, mut resume) = (Vec::new(), Vec::new());
         let mut due = |at: Instant| wake = Some(wake.map_or(at, |soon| soon.min(at)));
+        let mut assets = 0;
         for (id, process) in &mut plugins.code.running {
             process.observe_exit();
+            if process.broadcast.is_none() && !plugins.pages.advance_assets(id, &mut assets) {
+                due(now);
+                continue;
+            }
             let parked = process.parked.ready(composing);
             if process.phase == Phase::Draining {
                 if parked || process.broadcast.is_some() || !process.backlog.is_empty() {

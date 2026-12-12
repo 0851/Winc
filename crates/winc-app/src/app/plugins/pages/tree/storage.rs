@@ -52,6 +52,8 @@ impl Nodes {
             text: 0,
             keyed: 0,
             input_bytes: 0,
+            field_chars: 0,
+            code_chars: 0,
             blocks: 0,
             cells: 0,
             animations: 0,

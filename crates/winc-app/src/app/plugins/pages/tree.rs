@@ -764,6 +764,11 @@ impl PageTree {
         None
     }
 
+    /// 输入框初值的字符数在读取节点时计算。
+    pub(super) fn initial_chars(&self, id: &str) -> usize {
+        self.find(id).map_or(0, |node| node.totals.field_chars)
+    }
+
     /// 标识是否属于指定的子树。
     pub(in crate::app::plugins) fn under(&self, root: &str, id: &str) -> bool {
         self.ids
@@ -799,6 +804,14 @@ impl PageTree {
     /// 核对输入框时为控件状态、标识和临时索引预留空间。
     pub(in crate::app::plugins) fn input_bytes(&self) -> usize {
         self.totals.input_bytes + self.inputs.len() * (size_of::<super::PageField>() + 128)
+    }
+
+    /// 静态文字与输入框初值分开计量，已存在的输入框按当前内容计量。
+    pub(super) fn text_usage(&self) -> (usize, usize) {
+        (
+            self.totals.text - self.totals.code_chars,
+            self.totals.field_chars,
+        )
     }
 
     /// 当前内容中内嵌图片的字节数。
@@ -1120,6 +1133,8 @@ struct Totals {
     text: usize,
     keyed: usize,
     input_bytes: usize,
+    field_chars: usize,
+    code_chars: usize,
     blocks: usize,
     cells: usize,
     animations: usize,
@@ -1158,6 +1173,18 @@ impl Totals {
                     .any(|i| matches!(i.source, MediaSource::Key(..))),
                 _ => false,
             }),
+            field_chars: match kind {
+                NodeKind::Input { value, .. } => value.chars().count(),
+                _ => 0,
+            },
+            code_chars: match kind {
+                NodeKind::Input {
+                    value,
+                    language: Some(_),
+                    ..
+                } => value.chars().count(),
+                _ => 0,
+            },
             input_bytes: match kind {
                 NodeKind::Input { value, .. } => value.len(),
                 _ => 0,
@@ -1183,6 +1210,8 @@ impl Totals {
             metadata: self.metadata - old.metadata + new.metadata,
             text: self.text - old.text + new.text,
             keyed: self.keyed - old.keyed + new.keyed,
+            field_chars: self.field_chars - old.field_chars + new.field_chars,
+            code_chars: self.code_chars - old.code_chars + new.code_chars,
             input_bytes: self.input_bytes - old.input_bytes + new.input_bytes,
             blocks: self.blocks - old.blocks + new.blocks,
             cells: self.cells - old.cells + new.cells,

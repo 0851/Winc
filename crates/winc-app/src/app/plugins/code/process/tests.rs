@@ -141,6 +141,52 @@ fn page_focus_is_bound_to_the_last_visible_tab_and_preserves_preedit() {
     assert!(app.plugin_page(first).unwrap().focus.is_none());
 }
 
+/// 重绘和局部替换按实际文字计量，超额时保留原输入，删除后释放用量。
+#[test]
+fn page_retained_fields_keep_local_edits_at_the_window_limit() {
+    use crate::app::plugins::pages::WINDOW_FIELD_CHARS;
+    let mut app = running();
+    let (doc, _) = app.open_plugin_page(ID, "list", "A").unwrap();
+    app.code_message(
+        ID,
+        r#"{"method":"winc/render","params":{"page":"list","nodes":[
+        {"type":"code","id":"c","editable":true,"text":"汉"},{"type":"input","id":"i"}]}}"#,
+    );
+    app.focus_page_field(doc, "c".into());
+    app.insert_field_text("拼");
+    let pages = &mut app.plugins.as_mut().unwrap().pages;
+    assert_eq!(pages.field_chars, 2);
+    // 其余标签占用剩余空间。
+    pages.field_chars = WINDOW_FIELD_CHARS;
+    app.code_message(
+        ID,
+        r#"{"method":"winc/render","params":{"page":"list","nodes":[
+        {"type":"code","id":"c","editable":true,"text":""},{"type":"input","id":"i"},
+        {"type":"code","id":"new","editable":true,"text":"字"}]}}"#,
+    );
+    app.code_message(
+        ID,
+        r#"{"method":"winc/setInput","params":{"page":"list","id":"i","value":"字"}}"#,
+    );
+    let page = app.plugin_page(doc).unwrap();
+    assert_eq!(page.inputs.len(), 2);
+    assert_eq!(page.inputs[0].field.text(), "拼汉");
+    assert_eq!(page.inputs[1].field.text(), "");
+    app.code_message(
+        ID,
+        r#"{"method":"winc/update","params":{"page":"list","id":"c","node":null}}"#,
+    );
+    app.code_message(
+        ID,
+        r#"{"method":"winc/setInput","params":{"page":"list","id":"i","value":"字"}}"#,
+    );
+    assert_eq!(app.plugin_page(doc).unwrap().inputs[0].field.text(), "字");
+    assert_eq!(
+        app.plugins.as_ref().unwrap().pages.field_chars,
+        WINDOW_FIELD_CHARS - 1
+    );
+}
+
 /// 一个标签组字时，另一标签的保存应答仍能及时确认，后续更新按原顺序生效。
 #[test]
 fn page_composition_does_not_block_another_save() {

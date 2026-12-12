@@ -202,21 +202,23 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
             winc_editor::Reading::Page => {
                 let id = app.editor.documents[index].id;
                 // 插件功能关闭后页面的记录随之去掉，标签只说明插件不可用。
-                let failed = match app.plugin_page(id).map(|page| &page.state) {
-                    Some(PageState::Failed(message)) => Some((message.clone(), true)),
-                    Some(_) => None,
-                    None => Some((t!("editor-page-gone").to_owned(), false)),
-                };
-                match failed {
-                    Some((message, restart)) => {
+                match app.plugin_page(id).map(|page| &page.state) {
+                    Some(PageState::Failed(message)) => {
+                        let message = super::plugin_page::failure_label(
+                            app,
+                            frame,
+                            id,
+                            message.clone(),
+                            app.layout.editor.w - 48.0,
+                        );
                         let actions = [
                             (PlaceholderAction::RestartPlugin, t!("editor-page-restart")),
                             (PlaceholderAction::ShowPluginLog, t!("editor-page-show-log")),
                         ];
-                        let actions = if restart { &actions[..] } else { &[] };
-                        draw_placeholder(app, frame, message, actions);
+                        draw_placeholder(app, frame, message, &actions);
                     }
-                    None => super::plugin_page::draw(app, frame, index),
+                    Some(_) => super::plugin_page::draw(app, frame, index),
+                    None => draw_placeholder(app, frame, t!("editor-page-gone"), &[]),
                 }
             }
         }

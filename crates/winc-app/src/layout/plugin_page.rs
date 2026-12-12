@@ -516,21 +516,19 @@ pub(crate) struct FieldLines {
     pub wrap: crate::field::AreaWrap,
     /// 按字节起点缓存字素宽度。
     pub widths: Vec<f32>,
+    /// 已生成坐标的可见行和光标邻域。
+    pub spans: Option<[(usize, usize); 2]>,
+    /// 下一次绘制需要覆盖的行数。
+    pub needed: usize,
     /// 断行稳定后可以接回的末段。
     pub tail: Option<Box<FieldTail>>,
 }
 
-/// 旧坐标暂时与绘制坐标分开，避免命中尚未排好的行。
+/// 旧行首在新文字中的偏移，断行稳定后复用。
 #[derive(Debug)]
 pub(crate) struct FieldTail {
-    /// 原行号和各行在新文字中的起点。
-    pub first: u32,
     /// 可复用行的起点。
     pub starts: Vec<usize>,
-    /// 旧坐标及正文的字节偏移变化。
-    pub view: crate::field::FieldView,
-    /// 正文字节偏移的变化量。
-    pub shift: isize,
 }
 
 /// 由窗格布局持有的输入框绘制缓存。
@@ -866,10 +864,15 @@ impl PageLayouts {
             if !layout.drawn {
                 layout.bars = PageBars::default();
             } else {
-                resume |= layout
-                    .resident
-                    .iter()
-                    .any(|id| layout.wraps.get(&**id).is_some_and(FieldPaint::wrapping));
+                resume |= layout.resident.iter().any(|id| {
+                    layout.wraps.get(&**id).is_some_and(|field| {
+                        field.wrapping()
+                            && field
+                                .lines
+                                .as_ref()
+                                .is_some_and(|lines| lines.wrap.lines() < lines.needed)
+                    })
+                });
             }
             layout.drawn = false;
             true

@@ -12,7 +12,13 @@ impl FieldPaint {
         let wrap = &self.lines.as_ref()?.wrap;
         let field = &mut input.field;
         let row = if wrap.preedit == 0 {
-            field.caret_place()?.0
+            let line = wrap
+                .row_starts
+                .partition_point(|&p| p <= field.caret())
+                .saturating_sub(1);
+            let previous =
+                field.caret_upstream() && wrap.row_starts.get(line) == Some(&field.caret());
+            line.saturating_sub(usize::from(previous)) as u32
         } else {
             wrap.caret.unwrap_or(wrap.preedit_span.1).0
         };
@@ -27,6 +33,30 @@ impl FieldPaint {
             .clamp(0.0, max);
         field.view.scroll = scroll;
         Some((FIELD_PAD + top - scroll, AREA_LINE))
+    }
+
+    /// 预留新增坐标、行首、字距、组字和着色的空间，量取后按实际容量结算。
+    pub(super) fn reserve(&self, input: &PageField, preedit: &str, room: &mut usize) -> bool {
+        let chars = input.chars + preedit.chars().count() + 1;
+        let bytes = input.field.text().len() + preedit.len();
+        let cost = if input.field.is_multiline() {
+            // 每个字素最多一个坐标和一个行首，折行末端只保留光标和可见行附近的坐标。
+            let measured = self.lines.as_ref().map_or(0, |lines| lines.wrap.end);
+            let span = if self.lines.as_ref().is_some_and(|l| l.tail.is_some()) {
+                chars
+            } else {
+                chars.min(measured + 8192)
+            };
+            8192 + span * 64 + bytes * 12
+        } else {
+            1024 + chars * 32 + bytes
+        };
+        let available = *room + self.bytes();
+        if available < cost {
+            return false;
+        }
+        *room = available;
+        true
     }
 
     /// 绘制期间借用布局中的坐标，前台输入框保留滚动位置和坐标的弱引用。
@@ -66,7 +96,7 @@ impl FieldPaint {
         width: f32,
         input: &mut PageField,
         focused: bool,
-        detail: bool,
+        detail: Option<bool>,
     ) -> f32 {
         let code = input.language.is_some();
         let font = if code {
@@ -87,7 +117,7 @@ impl FieldPaint {
             .measured
             .is_some_and(|(_, w, f, s, c, _)| (w, f, s, c) == (width, font, scale, cell));
         let stable = compatible && self.measured.is_some_and(|(rev, ..)| rev == input.revision);
-        let h = if detail {
+        let h = if let Some(complete) = detail {
             if !compatible {
                 self.lines = None;
             }
@@ -103,11 +133,22 @@ impl FieldPaint {
                 lines.change(field, preedit, stable && !lines.wrap.row_starts.is_empty());
                 self.follow = None;
             }
-            if changed || !self.used && lines.wrap.end < lines.wrap.display.len() {
-                lines.advance(frame, width, &mut field.view);
+            let limit = if code { MAX_LINES } else { FIELD_LINES.1 };
+            if !self.used || changed {
+                lines.needed = if complete || field.caret() > lines.wrap.end {
+                    usize::MAX
+                } else {
+                    (field.view.scroll / AREA_LINE) as usize + 2 * limit + 2
+                };
+                if changed
+                    || lines.wrap.end < lines.wrap.display.len()
+                        && lines.wrap.lines() < lines.needed
+                {
+                    lines.advance(frame, width);
+                }
             }
             self.used = true;
-            let limit = if code { MAX_LINES } else { FIELD_LINES.1 };
+            lines.materialise(field, limit);
             if lines.wrap.end < lines.wrap.display.len() && lines.wrap.lines() < limit {
                 let rows = area_rows(frame, font, width, &lines.wrap.display, limit);
                 rows.max(if code { 1 } else { FIELD_LINES.0 }) as f32 * AREA_LINE + 2.0 * FIELD_PAD

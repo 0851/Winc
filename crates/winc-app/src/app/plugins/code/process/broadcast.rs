@@ -15,7 +15,7 @@ pub(super) struct Work {
     validated: usize,
     replaced: usize,
     bytes: usize,
-    nodes: usize,
+    pub(super) nodes: usize,
 }
 
 impl Work {
@@ -167,7 +167,9 @@ pub(in crate::app::plugins::code) struct Broadcast {
     waiting: Vec<DocumentId>,
     groups: Vec<Group>,
     indices: HashMap<u64, usize>,
-    counts: HashMap<u64, usize>,
+    targets: usize,
+    credit: usize,
+    refused: bool,
     retained: usize,
     added: usize,
     ready: Option<Delivery>,
@@ -229,9 +231,11 @@ impl Broadcast {
                     ready.tree = old.clone();
                 }
                 ready.docs.push(open.doc);
-                if pages.references(plugin, tree.revision) == 0 {
-                    self.added = tree.image_bytes();
-                }
+                self.added = if pages.references(plugin, ready.tree.revision) == 0 {
+                    tree.image_bytes()
+                } else {
+                    0
+                };
             }
             Operation::Update(id, node, _) => {
                 let Some(tree) = old.filter(|tree| tree.contains(id)) else {
@@ -256,14 +260,12 @@ impl Broadcast {
             }
             _ => return Ok(true),
         }
+        // 只有单标签独占的旧树能与新树同时结算，跨批次投递期间两棵树都可能存活。
+        self.targets += 1;
         if let Some(tree) = old
-            && tree.image_bytes() != 0
+            && pages.references(plugin, tree.revision) == 1
         {
-            let n = self.counts.entry(tree.revision).or_default();
-            *n += 1;
-            if *n == pages.references(plugin, tree.revision) {
-                self.retained = self.retained.saturating_sub(tree.image_bytes());
-            }
+            self.credit = tree.image_bytes();
         }
         Ok(true)
     }
@@ -340,7 +342,9 @@ impl App {
             waiting: Vec::new(),
             groups: Vec::new(),
             indices: HashMap::new(),
-            counts: HashMap::new(),
+            targets: 0,
+            credit: 0,
+            refused: false,
             retained: plugins.pages.retained_bytes(plugin),
             added: 0,
             ready: None,
@@ -405,7 +409,13 @@ impl App {
                     .running
                     .get(plugin)
                     .map_or(assets::MAX_ASSETS, |p| p.assets.available());
-                if broadcast.added != 0 && broadcast.added + broadcast.retained > available {
+                let credit = if broadcast.targets == 1 {
+                    broadcast.credit
+                } else {
+                    0
+                };
+                if broadcast.added != 0 && broadcast.added + broadcast.retained > available + credit
+                {
                     return self.code_log(
                         plugin,
                         &t!(
@@ -430,6 +440,7 @@ impl App {
             }
             work.scanned += 1;
             let doc = DocumentId(at);
+            let mut window = pages.field_chars;
             let ignore = composing == Some(doc)
                 && matches!(&broadcast.operation, Operation::Input { id, .. }
                     if pages.get(doc).is_some_and(|p| p.focus.as_ref() == Some(id)));
@@ -458,9 +469,13 @@ impl App {
                             || draining && open.inputs.iter().any(|f| f.local && f.id == *id)
                         {
                             *found = true;
-                        } else if open.set_input(id, value, single) {
+                        } else if let Some(accepted) =
+                            open.set_input(id, value, single, &mut window)
+                        {
                             *found = true;
-                            redraw = true;
+                            pages.field_chars = window;
+                            broadcast.refused |= !accepted;
+                            redraw |= accepted;
                         }
                     }
                     Operation::Title(title) => {
@@ -501,6 +516,9 @@ impl App {
         };
         let pages = &mut plugins.pages;
         'publish: while broadcast.checked && work.delivered < BATCH {
+            if !pages.advance_assets(plugin, &mut work.nodes) {
+                break;
+            }
             if broadcast.ready.is_none() {
                 broadcast.prepare(work);
             }
@@ -524,6 +542,7 @@ impl App {
                     break 'publish;
                 }
                 delivery.docs.pop();
+                let window = pages.field_chars;
                 let Some(open) = pages.get_mut(doc).filter(|p| !p.detached()) else {
                     continue;
                 };
@@ -551,6 +570,14 @@ impl App {
                 }) {
                     continue;
                 }
+                let Some(total) = open.field_budget(tree, window) else {
+                    broadcast.refused = true;
+                    continue;
+                };
+                if !plugins.timers.accepts(open, tree, delivery.root.as_deref()) {
+                    broadcast.refused = true;
+                    continue;
+                }
                 if delivery.previous.is_none() {
                     open.view.near_end = None;
                 }
@@ -564,6 +591,7 @@ impl App {
                         work.changed.insert(doc);
                     }
                     open.controls.rendered(tree, None);
+                    plugins.timers.sync_play(open);
                     continue;
                 }
                 if delivery.discard_media
@@ -581,6 +609,7 @@ impl App {
                     }
                     _ => None,
                 };
+                pages.field_chars = total;
                 let Some(open) = pages.install(doc, PageState::Ready(tree.clone()), change) else {
                     continue;
                 };
@@ -591,16 +620,28 @@ impl App {
                 if delivery.fields {
                     open.sync_fields();
                 }
+                plugins.timers.sync_play(open);
                 work.changed.insert(doc);
+                if !pages.advance_assets(plugin, &mut work.nodes) {
+                    break 'publish;
+                }
             }
             if delivery.docs.is_empty() {
                 broadcast.ready = None;
             }
         }
-        if (!broadcast.checked || broadcast.ready.is_some() || !broadcast.groups.is_empty())
-            && let Some(process) = plugins.code.running.get_mut(plugin)
-        {
-            process.broadcast = Some(Box::new(broadcast));
+        if !broadcast.checked || broadcast.ready.is_some() || !broadcast.groups.is_empty() {
+            if let Some(process) = plugins.code.running.get_mut(plugin) {
+                process.broadcast = Some(Box::new(broadcast));
+            }
+        } else if broadcast.refused {
+            self.code_log(
+                plugin,
+                &t!(
+                    "plugin-log-code-page-budget",
+                    page = broadcast.page.as_str()
+                ),
+            );
         }
         if overflow {
             self.code_log(plugin, t!("plugin-log-code-composition-full"));

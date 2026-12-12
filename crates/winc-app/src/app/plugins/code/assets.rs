@@ -225,6 +225,8 @@ pub(super) fn put_image(params: &Json) -> Result<Inbound, Reason> {
     })
 }
 
+type NameGroup = Arc<[Arc<str>]>;
+
 /// 只在引用数跨过零时调整清理顺序，未入库的名称也参与计数。
 #[derive(Debug, Default)]
 pub(in crate::app::plugins) struct Usage {
@@ -233,6 +235,8 @@ pub(in crate::app::plugins) struct Usage {
     unused: usize,
     order: BTreeMap<u64, Arc<str>>,
     groups: HashMap<usize, usize>,
+    pending: VecDeque<(NameGroup, bool)>,
+    offset: usize,
     revision: u64,
 }
 
@@ -303,8 +307,19 @@ impl Usage {
             }
             self.groups.remove(&group);
         }
-        for name in node.names.iter() {
-            if add {
+        self.pending.push_back((node.names.clone(), add));
+    }
+
+    /// 整组名称按顺序分批增减，完成前不允许下一条消息修改图片库。
+    pub(in crate::app::plugins) fn advance(&mut self, spent: &mut usize) -> bool {
+        use crate::app::plugins::pages::MAX_NODES;
+        while let Some((names, add)) = self.pending.front() {
+            if *spent >= MAX_NODES {
+                return false;
+            }
+            *spent += 1;
+            let name = &names[self.offset];
+            if *add {
                 let count = self.counts.entry(name.clone()).or_default();
                 *count += 1;
                 if *count == 1
@@ -323,7 +338,13 @@ impl Usage {
                     }
                 }
             }
+            self.offset += 1;
+            if self.offset == names.len() {
+                self.pending.pop_front();
+                self.offset = 0;
+            }
         }
+        true
     }
 }
 

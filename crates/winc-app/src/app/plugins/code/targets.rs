@@ -286,7 +286,7 @@ impl App {
                     .is_some_and(|p| p.phase == Phase::Draining) =>
             {
                 if opened && let Some(page) = self.plugin_page_mut(doc) {
-                    page.state = PageState::Failed(reason);
+                    page.state = PageState::Failed(reason.into());
                     self.request_redraw();
                 }
             }

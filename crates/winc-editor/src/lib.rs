@@ -115,6 +115,8 @@ pub struct Editor {
     /// [`PreviewKind::ALL`] 的顺序；默认为源代码。
     pub preview_defaults: [PreviewMode; PreviewKind::ALL.len()],
     plugin_events: Option<Box<plugin_events::Events>>,
+    /// 停止订阅后，下一批需要清理失效链接的文档下标。
+    retiring_plugins: Option<usize>,
     page_slots: std::collections::HashMap<DocumentId, usize>,
     next_id: u64,
     file_associations: Option<Box<winc_syntax::FileAssociations>>,
@@ -141,6 +143,7 @@ impl Default for Editor {
             folds: FoldMap::new(),
             preview_defaults: [PreviewMode::Source; PreviewKind::ALL.len()],
             plugin_events: None,
+            retiring_plugins: None,
             page_slots: Default::default(),
             next_id: 0,
             file_associations: None,

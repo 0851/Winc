@@ -91,6 +91,7 @@ impl App {
         let Some(plugins) = &mut self.plugins else {
             return;
         };
+        plugins.timers.retire_animations(&plugins.pages, plugin);
         let mut retained = Vec::new();
         let mut released = Vec::new();
         for page in plugins
@@ -99,6 +100,7 @@ impl App {
             .filter(|page| !page.detached() && plugin.is_none_or(|id| id == page.plugin))
         {
             page.focus = None;
+            plugins.timers.take_players(page.doc);
             let index = page
                 .file
                 .as_ref()
@@ -110,7 +112,6 @@ impl App {
             }) {
                 self.editor.documents[index].history.mark_unsaved();
                 page.editing = Editing::Detached;
-                plugins.timers.take_players(page.doc);
                 for state in page.view.anims.values_mut() {
                     state.playing = false;
                     state.next = None;
@@ -130,6 +131,11 @@ impl App {
             }
         }
         if !released.is_empty() {
+            plugins.pages.field_chars -= released
+                .iter()
+                .flat_map(|(fields, _)| fields)
+                .map(|field| field.chars)
+                .sum::<usize>();
             winc_editor::background::spawn(move || drop(released));
         }
         if !retained.is_empty() {
@@ -167,8 +173,10 @@ impl App {
         };
         let code = &mut plugins.code;
         let removed = code.running.remove(plugin);
+        let marks = code.file_marks.remove(plugin);
+        let repaint = marks.is_some();
         let usage = plugins.pages.release_assets(plugin);
-        winc_editor::background::spawn(move || drop((removed, usage)));
+        winc_editor::background::spawn(move || drop((removed, usage, marks)));
         if crashed {
             if code.crashes.len() == MAX_CRASHES {
                 code.crashes.pop_front();
@@ -181,6 +189,8 @@ impl App {
             code.mark_epoch = code.mark_epoch.wrapping_add(1);
             code.documents.retire(plugin, generation, followed);
             self.request_redraw();
+        } else if repaint {
+            self.request_redraw();
         }
         self.code_asks_tick();
     }
@@ -190,8 +200,10 @@ impl App {
         let Some(plugins) = &mut self.plugins else {
             return;
         };
-        for process in plugins.code.running.values_mut() {
+        let mut usage = Vec::new();
+        for (id, process) in &mut plugins.code.running {
             process.stop();
+            usage.extend(plugins.pages.release_assets(id));
         }
         let mut code = std::mem::take(&mut plugins.code);
         code.saving.clear();
@@ -200,7 +212,7 @@ impl App {
             || !code.line_marks.is_empty()
             || !code.documents.retired.is_empty()
         {
-            winc_editor::background::spawn(move || drop(code));
+            winc_editor::background::spawn(move || drop((code, usage)));
         }
         plugins.images = Default::default();
         plugins.timers = Default::default();

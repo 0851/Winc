@@ -247,6 +247,8 @@ pub struct FieldView {
     pub stops: Vec<(usize, f32)>,
     /// 多行输入框：每个边界在第几个显示行（与 `stops` 一一对应）；单行输入框为空。
     pub rows: Vec<u32>,
+    /// 多行输入框仅保存可见区坐标时，仍保留已排版的总行数。
+    pub(crate) laid_rows: u32,
     /// 多行输入框：因宽度不足而折行的各显示行的末尾，每项是（显示行号，折行处的字节偏移，
     /// 该行末尾的 x 坐标）。
     ///
@@ -290,14 +292,13 @@ impl FieldView {
 
     /// 最后一行的序号，未排版时为零。
     pub(crate) fn last_row(&self) -> u32 {
-        self.cached
-            .upgrade()
-            .as_deref()
-            .unwrap_or(self)
-            .rows
+        let cached = self.cached.upgrade();
+        let view = cached.as_deref().unwrap_or(self);
+        view.rows
             .last()
             .copied()
             .unwrap_or(0)
+            .max(view.laid_rows.saturating_sub(1))
     }
 
     fn in_row(&self, row: u32) -> &[(usize, f32)] {
