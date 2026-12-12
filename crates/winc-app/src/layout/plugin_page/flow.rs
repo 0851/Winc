@@ -374,16 +374,31 @@ impl Flow<'_> {
                 h: 0.0,
                 route: self.route,
             });
+            if node.kind.activatable() {
+                rows.push(PageRow {
+                    anchor: self.anchor,
+                    target: None,
+                    x: pos.0,
+                    y: pos.1,
+                    w: pos.2,
+                    h: 0.0,
+                    kind: RowKind::Activation(id.clone()),
+                });
+            }
         }
+        let content = rows.len();
         let h = self.place(node, path, pos, rows);
+        if content != start {
+            rows[start].h = h;
+        }
         if let Some(index) = self.anchor.filter(|_| node.id.is_some()) {
             self.anchors[usize::from(index)].h = h;
         }
         self.anchor = parent;
-        if rows.get(start).is_some_and(|r| r.target.is_none())
+        if rows.get(content).is_some_and(|r| r.target.is_none())
             && let Some(target) = TextTarget::new(node, path)
         {
-            for row in &mut rows[start..] {
+            for row in &mut rows[content..] {
                 row.target = Some(target.clone());
             }
         }
@@ -617,6 +632,7 @@ impl Flow<'_> {
                 card,
                 max_height,
                 anchor_end,
+                ..
             } => {
                 let gap = gap.map(f32::from);
                 let mut layout = |flow: &mut Self, pos, out: &mut Vec<PageRow>| match row {

@@ -6,6 +6,7 @@ fn text(id: Option<&str>, value: &str) -> PageNode {
 
 fn column(id: Option<&str>, children: Vec<PageNode>) -> PageNode {
     let kind = NodeKind::Box {
+        activate: false,
         row: false,
         gap: None,
         card: None,

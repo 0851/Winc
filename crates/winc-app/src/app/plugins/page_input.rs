@@ -180,18 +180,13 @@ impl App {
         }
     }
 
-    /// 指针是否停在插件页面的链接上。
+    /// 链接和可点击的控件显示手形指针。
     pub(in crate::app) fn page_link_hovered(&self) -> bool {
         let Hover::PluginPage(at) = self.pointer.hover else {
             return false;
         };
         self.page_hit_at(at, self.pointer.mouse)
-            .is_some_and(|(_, hit)| {
-                matches!(
-                    hit.kind,
-                    HitKind::Link | HitKind::Details(_) | HitKind::Hotspot | HitKind::Anim(_)
-                )
-            })
+            .is_some_and(|(_, hit)| !matches!(hit.kind, HitKind::Field | HitKind::Inert))
     }
 
     /// 按横向滚动量 `dx`（逻辑像素，向右滚动为负）滚动页面 `doc` 中位于 (`x`, `y`) 的比正文列
@@ -226,14 +221,6 @@ impl App {
         };
         let (rect, hit) = self.page_hit_at(at, self.pointer.mouse)?;
         Some((rect, hit.tip?))
-    }
-
-    /// 指针是否停在插件页面的输入框上。
-    pub(in crate::app) fn page_field_hovered(&self) -> bool {
-        let Hover::PluginPage(at) = self.pointer.hover else {
-            return false;
-        };
-        self.page_hit_is_field(at)
     }
 
     /// 输入框、下拉菜单和拖动条在按下时立即处理。
@@ -360,7 +347,11 @@ impl App {
                     );
                 }
             }
-            PageAction::Control | PageAction::Field | PageAction::Tabs | PageAction::Anim => {}
+            PageAction::Activate
+            | PageAction::Control
+            | PageAction::Field
+            | PageAction::Tabs
+            | PageAction::Anim => {}
         }
     }
 
@@ -385,8 +376,8 @@ impl App {
     /// 或 `⌘` 的按键和其余按键都不做任何事，也不再交给编辑区。
     ///
     /// 上下键滚动两行，翻页键和空格滚动编辑区高度的九成，`Home` 和 `End` 到两端。`Tab` 和
-    /// `⇧Tab` 在按钮、链接、输入框和标签组之间按文档顺序循环移动焦点，回车和空格激活焦点所在的
-    /// 节点，左右键在焦点所在的标签组中切换子节点，`Esc` 去掉焦点。
+    /// `⇧Tab` 按文档顺序循环移动焦点。回车激活焦点节点，空格在可激活的容器和 Markdown
+    /// 节点上仍滚动页面。左右键在焦点所在的标签组中切换子节点，`Esc` 去掉焦点。
     pub(in crate::app) fn page_key(&mut self, key: &Key) -> bool {
         let Some(doc) = (self.editor.active())
             .filter(|doc| is_page(doc))
@@ -436,7 +427,7 @@ impl App {
                 self.click_focused_page_button(doc);
             }
             _ if space => {
-                if self.click_focused_page_button(doc).is_none() {
+                if self.press_focused_page_node(doc, false).is_none() {
                     self.scroll_page_by(doc, if back { page } else { -page });
                 }
             }
@@ -509,12 +500,17 @@ impl App {
         }
     }
 
-    /// 激活页面 `doc` 中键盘焦点所在的按钮、链接或折叠面板，返回它的焦点键（按钮和标识链接即
-    /// 发回插件的标识），没有焦点时返回 `None`。焦点在标签组上时不做什么，同样返回焦点键。
+    /// 回车激活页面 `doc` 上的焦点节点，返回其焦点键。
     pub(in crate::app) fn click_focused_page_button(&mut self, doc: DocumentId) -> Option<String> {
+        self.press_focused_page_node(doc, true)
+    }
+
+    fn press_focused_page_node(&mut self, doc: DocumentId, enter: bool) -> Option<String> {
         let page = self.plugin_page(doc)?;
         let key = page.focus.clone()?;
         match page.action_of(&key)? {
+            PageAction::Activate if !enter => return None,
+            PageAction::Activate => self.send_page_event(doc, PageEvent::Activate(key.clone())),
             PageAction::Tabs => self.toggle_page_tab(doc, &key),
             action => self.run_page_action(doc, action),
         }

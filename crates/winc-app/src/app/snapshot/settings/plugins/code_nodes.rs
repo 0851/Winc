@@ -192,6 +192,77 @@ fn page_anchor_end_keeps_hits_on_the_visible_button() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 嵌套滚动后只激活可见的内层节点，按钮仍收到点击，键盘激活只作用于焦点节点。
+#[test]
+fn page_activation_targets_the_visible_node_or_focused_parent() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let mut app = blank_app(false);
+    app.plugins = Some(Box::default());
+    let (doc, _) = app.open_plugin_page("acme.a", "main", "A").unwrap();
+    app.code_fake_start("acme.a", "test");
+    app.code_message(
+        "acme.a",
+        r#"{"method":"winc/render","params":{"page":"main","nodes":[
+        {"type":"box","id":"card","style":"card","activate":true,"maxHeight":128,"children":[
+            {"type":"box","id":"inner","maxHeight":80,"anchor":"end","children":[
+                {"type":"markdown","id":"old","activate":true,"source":"一\n\n二\n\n三"},
+                {"type":"markdown","id":"note","activate":true,"source":"中文"},
+                {"type":"button","id":"run","text":"Run"}]}]}]}}"#,
+    );
+    paint(&mut app);
+    let button = app.hits.plugin_page[0].0;
+    let at = (button.x + 3.0, button.y - 20.0);
+    click(&mut app, at);
+    app.pointer.last_click.as_mut().unwrap().at = std::time::Instant::now();
+    click(&mut app, at);
+    assert!(
+        app.plugin_page(doc)
+            .unwrap()
+            .view
+            .selection
+            .as_ref()
+            .unwrap()
+            .range()
+            .is_empty()
+    );
+    app.page_key_in(doc, &Key::Named(NamedKey::Tab));
+    app.page_key_in(doc, &Key::Named(NamedKey::Enter));
+    let at = (button.x + 3.0, button.y + 3.0);
+    click(&mut app, at);
+    click(&mut app, at);
+    let events: Vec<_> = app
+        .code_fake_sent("acme.a")
+        .iter()
+        .filter_map(|body| Json::parse(body))
+        .filter_map(|msg| {
+            let method = msg.get("method")?.as_str()?;
+            let params = msg.get("params")?;
+            matches!(method, "winc/activate" | "winc/click")
+                .then(|| (method.to_owned(), params.clone()))
+        })
+        .collect();
+    let event = |method: &str, id: &str| {
+        (
+            method.to_owned(),
+            Json::object([
+                ("page", text("main")),
+                ("tab", Json::Number(doc.0 as f64)),
+                ("id", text(id)),
+            ]),
+        )
+    };
+    assert_eq!(
+        events,
+        [
+            event("winc/activate", "note"),
+            event("winc/activate", "card"),
+            event("winc/click", "run"),
+            event("winc/click", "run")
+        ]
+    );
+}
+
 /// 兄弟节点更新不影响复制，目标缩短后旧菜单不能复制替换内容。
 #[test]
 fn page_selection_keeps_source_and_rejects_a_stale_copy() {

@@ -30,6 +30,8 @@ pub(crate) const MAX_CELL_TEXT: usize = 2000;
 /// 排好版之前的节点内容：块、图片来源，以及计入页面上限的字数和单元格数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Typeset {
+    /// Markdown 节点是否接受激活。
+    pub activate: bool,
     /// 顶层的块，依次排列。
     pub blocks: Arc<[Block]>,
     /// 各顶层块排版所需的配额，含内部列表和代码行。
@@ -59,6 +61,7 @@ pub(crate) struct Typeset {
 impl Hash for Typeset {
     fn hash<H: Hasher>(&self, state: &mut H) {
         state.write_u64(self.hash);
+        self.activate.hash(state);
     }
 }
 
@@ -215,6 +218,7 @@ impl Typeset {
             })
             .collect();
         Self {
+            activate: false,
             toggles,
             storage: (
                 count,

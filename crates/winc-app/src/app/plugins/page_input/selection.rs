@@ -94,6 +94,27 @@ fn unit(text: &str, at: usize, count: u8) -> Range<usize> {
 }
 
 impl App {
+    /// 悬停沿用已绘制窗格的排版和各层滚动偏移。
+    pub(in crate::app) fn page_text_hovered(&mut self) -> bool {
+        let (x, y) = self.pointer.mouse;
+        let Some(doc) = self.page_at(x, y).or_else(|| self.sidebar_page_at(x, y)) else {
+            return false;
+        };
+        let area = self.page_area(doc);
+        let (revision, view, ..) = self.page_hit_stamp(doc);
+        let background = self
+            .showing_background_pane()
+            .then_some(self.editor.panes.focused);
+        let Some(page) = self.plugins.as_ref().and_then(|p| p.pages.get(doc)) else {
+            return false;
+        };
+        self.preview
+            .pages
+            .text_layout(doc, background, revision, view)
+            .and_then(|layout| layout.text_at(page, &self.frame.fonts, area, (x, y), None, true))
+            .is_some_and(|hit| hit.text.is_some())
+    }
+
     /// 在页面正文中放置选区，容器留白不属于文字。
     pub(in crate::app) fn press_page_text(&mut self, doc: DocumentId) -> bool {
         let mouse = self.pointer.mouse;
@@ -104,21 +125,30 @@ impl App {
             let page = plugins.pages.get(doc)?;
             self.preview
                 .pages
-                .text_layout(doc, revision, view)?
+                .text_layout(doc, None, revision, view)?
                 .text_at(
                     page,
                     &self.frame.fonts,
                     area,
                     mouse,
-                    &mut route,
+                    Some(&mut route),
                     self.focus == Focus::PageField,
                 )
         });
-        let Some((target, at, ..)) = hit else {
+        let Some(hit) = hit else {
             return false;
         };
         let shift = self.pointer.modifiers.shift_key();
         let count = self.click_count(mouse.0, mouse.1);
+        if count == 2
+            && let Some(id) = hit.activate
+        {
+            self.send_page_event(doc, PageEvent::Activate(id.to_string()));
+            return true;
+        }
+        let Some((target, at, ..)) = hit.text else {
+            return false;
+        };
         let Some(page) = self.plugin_page(doc) else {
             return false;
         };
@@ -237,7 +267,7 @@ impl App {
             let Some(page) = self.plugins.as_mut().and_then(|p| p.pages.get_mut(doc)) else {
                 return;
             };
-            let Some(layout) = self.preview.pages.text_layout(doc, revision, view) else {
+            let Some(layout) = self.preview.pages.text_layout(doc, None, revision, view) else {
                 return;
             };
             let Some(mut selection) = page.view.selection.take() else {
@@ -248,11 +278,11 @@ impl App {
                 &self.frame.fonts,
                 area,
                 (x, y),
-                &mut selection.route,
+                Some(&mut selection.route),
                 false,
             );
             page.view.selection = Some(selection);
-            let Some((target, at, bounds, clip)) = hit else {
+            let Some((target, at, bounds, clip)) = hit.and_then(|hit| hit.text) else {
                 return;
             };
             let Some(selection) = page.view.selection.as_mut().filter(|s| s.target == target)

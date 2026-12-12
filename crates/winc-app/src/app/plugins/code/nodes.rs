@@ -504,6 +504,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
                 Some(gap) => Some(gap.as_number().filter(|gap| gap.is_finite())?),
             };
             Some(NodeKind::Box {
+                activate: flag(item, "activate"),
                 card: (item.get("style").and_then(Json::as_str) == Some("card"))
                     .then(|| flag(item, "selected")),
                 anchor_end: item.get("anchor").and_then(Json::as_str) == Some("end"),

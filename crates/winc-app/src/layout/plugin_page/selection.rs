@@ -23,6 +23,9 @@ impl PageRow {
             if pick.strict && (x < left || x > left + pick.fonts.measure(font, text)) {
                 return None;
             }
+            if pick.hover {
+                return (!text.is_empty()).then_some(0);
+            }
             Some(
                 pick.fonts
                     .index_at(font, text, Direction::of(text), x - left),
@@ -70,6 +73,8 @@ impl PageRow {
 }
 
 struct Pick<'a> {
+    hover: bool,
+    activate: Option<Arc<str>>,
     page: &'a PluginPage,
     fonts: &'a FontSystem,
     size: f32,
@@ -149,6 +154,9 @@ impl Pick<'_> {
             if d >= distance || self.strict && d != (0.0, 0.0) {
                 continue;
             }
+            if self.hover {
+                return Some(0);
+            }
             let mut pen = 0.0;
             let n = span
                 .advances
@@ -169,22 +177,32 @@ impl Pick<'_> {
         &mut self,
         laid: &Laid,
         mut top: f32,
-        route: &mut Vec<usize>,
+        mut route: Option<&mut Vec<usize>>,
         depth: usize,
     ) -> Option<(Arc<TextTarget>, usize, Rect)> {
         let (x, y) = self.mouse;
-        let dragging = route.len() > depth;
-        let index = if dragging {
-            route[depth]
+        let saved = route.as_ref().and_then(|r| r.get(depth)).copied();
+        let dragging = saved.is_some();
+        let index = if let Some(i) = saved {
+            i
         } else {
             let mut hit = None;
             laid.visit(1, y - top, y - top + 0.01, &mut |i, row| {
                 if (self.left + row.x..self.left + row.x + row.w).contains(&x) {
-                    hit = Some(i);
+                    // 外层范围先于内层范围，后命中的节点更接近指针。
+                    if let RowKind::Activation(id) = &row.kind {
+                        if !self.hover {
+                            self.activate = Some(id.clone());
+                        }
+                    } else {
+                        hit = Some(i);
+                    }
                 }
             });
             let i = hit?;
-            route.push(i);
+            if let Some(r) = &mut route {
+                r.push(i);
+            }
             i
         };
         let row = laid.rows.get(index)?;
@@ -246,27 +264,42 @@ impl Pick<'_> {
     }
 }
 
+/// 节点留白可以激活，只有文字参与选区定位。
+pub(crate) struct PagePoint {
+    /// 节点、原文字节位置、节点范围和各级视口的交集。
+    pub text: Option<(Arc<TextTarget>, usize, Rect, Rect)>,
+    /// 指针下最内层的可激活节点。
+    pub activate: Option<Arc<str>>,
+}
+
 impl PageLayout {
-    /// 返回节点、原文字节位置、节点范围和各级视口的交集。
+    /// 悬停时不记录路径，只检查文字范围。
     pub(crate) fn text_at(
         &mut self,
         page: &PluginPage,
         fonts: &FontSystem,
         area: Rect,
         mouse: (f32, f32),
-        route: &mut Vec<usize>,
+        mut route: Option<&mut Vec<usize>>,
         strict: bool,
-    ) -> Option<(Arc<TextTarget>, usize, Rect, Rect)> {
+    ) -> Option<PagePoint> {
         let (left, origin, scale) = self.placement;
         let top = origin - (page.scroll.clamp(0.0, self.max_scroll) * scale).round() / scale;
-        if route.is_empty() {
+        let index = if let Some(&i) = route.as_ref().and_then(|r| r.first()) {
+            i
+        } else {
             let i = self
                 .blocks
                 .partition_point(|b| top + b.y + b.laid.h <= mouse.1);
-            route.push(i);
-        }
-        let block = self.blocks.get(route[0])?;
+            if let Some(r) = &mut route {
+                r.push(i);
+            }
+            i
+        };
+        let block = self.blocks.get(index)?;
         let mut pick = Pick {
+            hover: route.is_none(),
+            activate: None,
             page,
             fonts,
             size: self.key.font[0],
@@ -277,7 +310,12 @@ impl PageLayout {
             clip: area,
             strict,
         };
-        let (target, byte, bounds) = pick.row(&block.laid, top + block.y, route, 1)?;
-        Some((target, byte, bounds, pick.clip))
+        let text = pick
+            .row(&block.laid, top + block.y, route, 1)
+            .map(|(target, byte, bounds)| (target, byte, bounds, pick.clip));
+        (text.is_some() || pick.activate.is_some()).then_some(PagePoint {
+            text,
+            activate: pick.activate,
+        })
     }
 }

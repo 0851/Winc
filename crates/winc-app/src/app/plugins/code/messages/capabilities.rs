@@ -171,7 +171,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(10.0)),
+        ("revision", Json::Number(11.0)),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
         ("limits", limits()),
@@ -197,6 +197,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/pageClosed",
                 "winc/pageMoved",
                 "winc/click",
+                "winc/activate",
                 "winc/focused",
                 "winc/scrolled",
                 "winc/input",
@@ -239,7 +240,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "play",
                     "id label tooltip disabled min max step value interval playing repeat showRepeat",
                 ),
-                ("markdown", "id source"),
+                ("markdown", "id source activate"),
                 ("math", "id latex display"),
                 ("table", "id caption head body"),
                 ("image", "id key mime data alt width height hotspots"),
@@ -250,7 +251,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "box",
-                    "id direction gap children style selected maxHeight anchor",
+                    "id direction gap children style selected maxHeight anchor activate",
                 ),
                 ("tabs", "id kind titles children selected"),
             ]),
@@ -279,6 +280,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/pageClosed", "tab"),
                 ("winc/pageMoved", "page tab path remote"),
                 ("winc/click", "tab id url version"),
+                ("winc/activate", "page tab id"),
                 ("winc/submit", "tab version"),
                 ("winc/input", "tab version"),
                 ("winc/change", "tab version"),

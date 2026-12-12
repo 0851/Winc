@@ -87,6 +87,8 @@ pub(crate) enum LinkTarget {
 /// 激活一个可聚焦的节点所做的事。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PageAction {
+    /// 聚焦后按回车时通知插件。
+    Activate,
     /// 把标识发回插件。
     Click(String),
     /// 打开网址。
@@ -440,6 +442,7 @@ impl PluginPage {
                 }
                 NodeKind::Tabs { .. } if id == key => Some(PageAction::Tabs),
                 NodeKind::Anim(_) if id == key => Some(PageAction::Anim),
+                kind if id == key && kind.activatable() => Some(PageAction::Activate),
                 _ => None,
             };
         }
@@ -450,6 +453,8 @@ impl PluginPage {
 /// 页面标签发给插件的事件。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PageEvent {
+    /// 双击或按回车激活的节点标识。
+    Activate(String),
     /// 用户改动了控件 `id` 的属性 `property`，`value` 为改动后的值。
     Change {
         /// 控件标识。

@@ -123,6 +123,8 @@ pub(crate) struct TabTitle {
 /// 页面中一行的内容。
 #[derive(Debug, Clone)]
 pub(crate) enum RowKind {
+    /// 可激活节点的完整范围，排在内容之前，包含内边距和行间空白。
+    Activation(Arc<str>),
     /// 标题，值为折行后的各行文字。
     Heading(Lines),
     /// 段落，值为折行后的各行文字。
@@ -281,7 +283,8 @@ impl PageRow {
                 !caption.disabled
                     && (**id == *key || widget.range() && key.strip_suffix(HIGH) == Some(id))
             }
-            RowKind::Anim(own, ..)
+            RowKind::Activation(own)
+            | RowKind::Anim(own, ..)
             | RowKind::Link { key: own, .. }
             | RowKind::TabStrip { key: own, .. } => **own == *key,
             RowKind::AccordionHead {
@@ -851,12 +854,13 @@ impl PageLayouts {
     pub(crate) fn text_layout(
         &mut self,
         doc: DocumentId,
+        background: Option<winc_editor::panes::PaneId>,
         revision: u64,
         view: u64,
     ) -> Option<&mut PageLayout> {
         self.entries.iter_mut().find(|l| {
             l.doc == doc
-                && l.background.is_none()
+                && l.background == background
                 && l.key.revision == revision
                 && l.key.view == view
         })

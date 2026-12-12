@@ -18,6 +18,12 @@ impl App {
             self.set_cursor_icon(CursorIcon::Default);
             return;
         }
+        if matches!(self.pointer.drag, Drag::PageText { .. })
+            || matches!(self.pointer.drag, Drag::Field) && self.focus == Focus::PageField
+        {
+            self.set_cursor_icon(CursorIcon::Text);
+            return;
+        }
         if matches!(self.pointer.drag, Drag::DiffSplit { .. }) {
             self.set_cursor_icon(CursorIcon::ColResize);
             return;
@@ -162,7 +168,10 @@ impl App {
             && matches!(target, Target::Editor | Target::InlineBlame(_));
         // 日志详情中可选择的文字上（不含可点击的提交号和文件）显示文本光标。
         let in_field = self.field_at(x, y).is_some()
-            || self.page_field_hovered()
+            || matches!(target, Target::PluginPage(at) if self.page_hit_is_field(at))
+            || (self.plugins.is_some()
+                && matches!(target, Target::None | Target::Editor | Target::Tree(_))
+                && self.page_text_hovered())
             || matches!(
                 self.pointer.drag,
                 Drag::LogText

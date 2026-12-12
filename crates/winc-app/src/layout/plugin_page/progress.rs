@@ -64,7 +64,10 @@ impl Progress {
                         self.recover(inner);
                     }
                 }
-                RowKind::TabStrip { .. } | RowKind::AccordionHead { .. } | RowKind::Typeset(_) => {}
+                RowKind::Activation(_)
+                | RowKind::TabStrip { .. }
+                | RowKind::AccordionHead { .. }
+                | RowKind::Typeset(_) => {}
                 _ => self.completed.push_back(row),
             }
         }

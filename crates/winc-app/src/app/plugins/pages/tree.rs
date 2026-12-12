@@ -219,6 +219,8 @@ pub(crate) enum NodeKind {
     Anim(Anim),
     /// 把子节点排成一列或一行的容器。
     Box {
+        /// 双击或聚焦后按回车时通知插件。
+        activate: bool,
         /// 是否横排。横排时放不下的子节点换到下一行。
         row: bool,
         /// 子节点之间的间距（逻辑像素），没有时按节点种类而定。
@@ -386,17 +388,26 @@ impl NodeKind {
         matches!(self, Self::Box { .. } | Self::Tabs { .. })
     }
 
-    /// 是否为计入 [`MAX_CONTROLS`] 的控件。
-    pub(crate) fn is_control(&self) -> bool {
+    /// 是否接受双击和回车激活。
+    pub(crate) fn activatable(&self) -> bool {
         matches!(
             self,
-            Self::Button { .. }
-                | Self::Input { .. }
-                | Self::Control(..)
-                | Self::Tabs { .. }
-                | Self::Anim(_)
-                | Self::Link { url: None, .. }
+            Self::Box { activate: true, .. } | Self::Typeset(Typeset { activate: true, .. })
         )
+    }
+
+    /// 是否为计入 [`MAX_CONTROLS`] 的控件。
+    pub(crate) fn is_control(&self) -> bool {
+        self.activatable()
+            || matches!(
+                self,
+                Self::Button { .. }
+                    | Self::Input { .. }
+                    | Self::Control(..)
+                    | Self::Tabs { .. }
+                    | Self::Anim(_)
+                    | Self::Link { url: None, .. }
+            )
     }
 
     /// 节点自身的文字（不含子节点）的字符数，计入页面的文字总量。

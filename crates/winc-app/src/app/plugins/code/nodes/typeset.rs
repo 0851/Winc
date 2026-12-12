@@ -22,12 +22,9 @@ fn clip_bytes(text: &str, max: usize) -> &str {
 /// 读取 `markdown` 节点：`source` 是 Markdown 文字，超过 [`MAX_MARKDOWN`] 字节的部分被截去。
 pub(super) fn markdown(item: &Json, reader: &super::Reader) -> Option<NodeKind> {
     let source = clip_bytes(item.get("source")?.as_str()?, MAX_MARKDOWN);
-    Some(NodeKind::Typeset(Typeset::bounded(
-        source,
-        reader.blocks,
-        reader.metadata,
-        reader.text,
-    )?))
+    let mut content = Typeset::bounded(source, reader.blocks, reader.metadata, reader.text)?;
+    content.activate = flag(item, "activate");
+    Some(NodeKind::Typeset(content))
 }
 
 /// 读取 `math` 节点：`latex` 是公式，`display` 为真时单独成块。

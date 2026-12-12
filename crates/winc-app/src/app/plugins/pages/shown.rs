@@ -454,6 +454,12 @@ impl Stops<'_> {
         {
             return;
         }
+        if self.target.is_none()
+            && node.kind.activatable()
+            && let Some(id) = &node.id
+        {
+            self.list.push((id.to_string(), PageAction::Activate));
+        }
         match &node.kind {
             NodeKind::Button {
                 disabled: false, ..

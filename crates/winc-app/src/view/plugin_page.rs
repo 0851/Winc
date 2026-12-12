@@ -589,6 +589,18 @@ fn draw_row(
         paint.mark = app.plugin_page(doc).and_then(|page| row.selected(page));
     }
     match &row.kind {
+        RowKind::Activation(id) => {
+            if paint.focused(id) {
+                let ring = rect.inset(-2.0, -2.0);
+                super::dialog::focus_outline(
+                    frame,
+                    ring,
+                    RADIUS_ROW + 2.0,
+                    app.palette.accent,
+                    area,
+                );
+            }
+        }
         RowKind::Container {
             end,
             card,

@@ -510,6 +510,11 @@ impl App {
                 }
                 self.code_send(plugin, "winc/change", params);
             }
+            PageEvent::Activate(id) => {
+                self.code_interacted(plugin);
+                let params = with_tab(&[("page", page), ("id", &id)]);
+                self.code_send(plugin, "winc/activate", params);
+            }
             PageEvent::Click(id) => {
                 self.code_interacted(plugin);
                 let params = with_tab(&[("page", page), ("id", &id)]);
