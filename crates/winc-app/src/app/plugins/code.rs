@@ -115,6 +115,8 @@ struct Process {
     peer: Option<Peer<messages::Parsed>>,
     /// 进程启动之前排入的消息，启动后在 `winc/initialize` 之后依次发出。
     queue: VecDeque<Outgoing>,
+    /// 等待页面首次渲染后再判定是否修改文档的操作。
+    actions: Vec<targets::PendingAction>,
     reopen: VecDeque<DocumentId>,
     opened: std::collections::HashSet<DocumentId>,
     queued_bytes: usize,
@@ -190,6 +192,7 @@ impl Process {
             launch: None,
             peer: None,
             queue: VecDeque::new(),
+            actions: Vec::new(),
             reopen: VecDeque::new(),
             opened: Default::default(),
             queued_bytes: 0,
@@ -261,7 +264,9 @@ impl Process {
         if self.phase == Phase::Starting
             || self.phase == Phase::Running && (!self.reopen.is_empty() || !self.queue.is_empty())
         {
-            if self.queue.len() < MAX_QUEUED && bytes <= STARTUP_BYTES - self.queued_bytes {
+            if self.queue.len() + self.actions.len() < MAX_QUEUED
+                && bytes <= STARTUP_BYTES - self.queued_bytes
+            {
                 self.queued_bytes += bytes;
                 self.queue.push_back(Outgoing {
                     bytes,
@@ -426,14 +431,17 @@ impl App {
         event: PageEvent,
     ) {
         let open = tab.and_then(|id| self.plugin_page(id));
-        let detached = open.is_some_and(|page| page.detached());
+        if open.is_some_and(|p| p.detached() || p.plugin != plugin || p.page != page)
+            || (tab.is_some()
+                && !matches!(event, PageEvent::Closed | PageEvent::Restart)
+                && !open.is_some_and(|p| matches!(p.state, PageState::Ready(_))))
+        {
+            return;
+        }
         let version = open
             .filter(|page| page.edits(&event))
             .map(|page| page.doc)
             .and_then(|doc| self.next_page_version(doc));
-        if detached {
-            return;
-        }
         let with_tab = |pairs: &[(&str, &str)]| {
             let mut fields: Vec<(&str, Json)> = (pairs.iter())
                 .map(|&(key, value)| (key, Json::String(value.to_owned())))
@@ -505,7 +513,12 @@ impl App {
                     .plugins
                     .as_mut()
                     .and_then(|p| p.code.running.get_mut(plugin))
-                    .is_some_and(|process| tab.is_some_and(|id| process.opened.remove(&id)))
+                    .is_some_and(|process| {
+                        tab.is_some_and(|id| {
+                            process.cancel_page_actions(id);
+                            process.opened.remove(&id)
+                        })
+                    })
                 {
                     return;
                 }
@@ -642,7 +655,7 @@ impl App {
         (self.plugins.as_mut())
             .and_then(|plugins| plugins.code.running.get_mut(plugin))
             .map(|process| {
-                process.queued_bytes = 0;
+                process.queued_bytes -= process.queue.iter().map(|m| m.bytes).sum::<usize>();
                 process
                     .queue
                     .drain(..)

@@ -21,6 +21,17 @@ pub(super) struct Source {
 }
 
 impl Source {
+    /// 按实际移动的路径更新远端来源，符号链接改名不改变其指向的文件。
+    pub(super) fn moved(&mut self, from: &Path, to: &Path) {
+        if let Some(path) = self
+            .remote
+            .as_deref()
+            .and_then(|p| crate::rebase(p, from, to))
+        {
+            self.remote = Some(Arc::from(path));
+        }
+    }
+
     pub(super) fn opened(opened: &winc_backend::fs::Opened) -> Self {
         Self::new(opened.remote_source().map(Arc::from), &opened.metadata)
     }
@@ -34,6 +45,20 @@ impl Source {
 }
 
 impl Document {
+    /// 文档路径和远端解析出的来源路径分别跟随所在目录的移动。
+    pub(crate) fn moved_under(&mut self, from: &Path, to: &Path) {
+        if let Some(source) = &mut self.source {
+            source.moved(from, to);
+        }
+        if let Some(path) = self
+            .path
+            .as_deref()
+            .and_then(|p| crate::rebase(p, from, to))
+        {
+            self.set_path(path);
+        }
+    }
+
     /// 返回文本载入或成功写入时对应的路径及可用的设备号和文件号。
     pub fn file_source(&self) -> Option<(&Path, Option<(u64, u64)>)> {
         let source = self.source.as_ref()?;
@@ -41,19 +66,5 @@ impl Document {
             source.remote.as_deref().or(self.path.as_deref())?,
             source.inode,
         ))
-    }
-
-    pub(super) fn written_source(&mut self, metadata: &winc_backend::fs::Metadata) {
-        let remote = self
-            .path
-            .as_deref()
-            .filter(|p| winc_backend::is_remote(p))
-            .map(|path| {
-                self.source
-                    .as_ref()
-                    .and_then(|s| s.remote.clone())
-                    .unwrap_or_else(|| Arc::from(path))
-            });
-        self.source = Some(Source::new(remote, metadata));
     }
 }

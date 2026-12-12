@@ -41,6 +41,21 @@ pub(crate) const MAX_LINES: usize = 30;
 /// 可编辑代码框的字符数上限。
 pub(crate) const MAX_CODE_TEXT: usize = 100_000;
 
+/// 返回可原样编辑的代码字符数，超长或含不支持的控制字符时拒绝整段文字。
+pub(super) fn code_length(text: &str) -> Option<usize> {
+    if text.len() > 4 * MAX_CODE_TEXT {
+        return None;
+    }
+    let mut count = 0;
+    for c in text.chars() {
+        count += 1;
+        if count > MAX_CODE_TEXT || (c.is_control() && !matches!(c, '\n' | '\t')) {
+            return None;
+        }
+    }
+    Some(count)
+}
+
 /// 链接被点击时的去向。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum LinkTarget {
@@ -150,7 +165,7 @@ pub(crate) struct PluginPage {
     /// 键盘焦点所在节点的焦点键（见 [`PluginPage::focus_stops`]），内容中没有这个节点时视为
     /// 没有焦点。
     pub focus: Option<String>,
-    /// 内容中各输入框的状态，与内容的对应见 [`PluginPage::sync_inputs`]。
+    /// 内容中各输入框的状态，与内容的对应见 [`PluginPage::sync_fields`]。
     pub inputs: Vec<PageField>,
     /// 用户在标签组中的选择。
     pub view: PageView,
@@ -275,27 +290,20 @@ impl PluginPage {
         matches!(self.editing, Editing::Detached)
     }
 
-    /// 让输入框的状态与内容对应：新出现的标识按取值创建输入框，内容中已没有的标识去掉输入框。
-    ///
-    /// 已有的输入框保留用户的文字和撤销记录，内容中的取值只用作初始文字，插件要改写文字时用
-    /// [`PluginPage::set_input`]。单行与多行切换时按现有文字重建输入框，换成单行时换行变为
-    /// 空格。未显示的标签页中的输入框同样保留。作废的标签组选择一并去掉（见
-    /// [`PluginPage::sync_view`]）。页面没有内容时不做什么。
-    pub(crate) fn sync_inputs(&mut self) {
-        self.sync_view();
-        self.sync_fields();
-    }
-
     /// 核对输入框的标识和类型，移除后重新出现的同名输入框使用新的初值。
     pub(super) fn sync_fields(&mut self) {
         let PageState::Ready(tree) = &self.state else {
             return;
         };
         self.inputs.retain(|input| {
-            matches!(
+            let keep = matches!(
                 tree.find(&input.id).map(|n| &n.kind),
-                Some(NodeKind::Input { .. })
-            )
+                Some(NodeKind::Input { language, .. }) if input.language.is_some() == language.is_some()
+            );
+            if !keep && self.focus.as_deref() == Some(&input.id) {
+                self.focus = None;
+            }
+            keep
         });
         for (id, node) in tree.inputs() {
             let NodeKind::Input {
@@ -324,10 +332,6 @@ impl PluginPage {
                 continue;
             };
             input.disabled = caption.disabled;
-            if input.language.is_some() != language.is_some() {
-                *input = create();
-                continue;
-            }
             input.language.clone_from(language);
             if input.field.is_multiline() != *multiline || input.kind != *kind {
                 let text = match multiline {
@@ -370,6 +374,9 @@ impl PluginPage {
 
     /// 键盘焦点所在的输入框，焦点不在输入框上时返回 `None`。
     pub(crate) fn focused_input(&mut self) -> Option<&mut PageField> {
+        if !matches!(self.state, PageState::Ready(_)) {
+            return None;
+        }
         let focus = self.focus.as_deref()?;
         self.inputs
             .iter_mut()
@@ -1033,10 +1040,11 @@ impl App {
         }
         let existing = plugins.pages.find(plugin, page, file);
         self.close_settings();
-        let (doc, opened) = match existing.and_then(|doc| self.editor.page_index(doc)) {
-            Some(index) => {
+        let (doc, opened) = match existing.and_then(|doc| Some((doc, self.editor.page_index(doc)?)))
+        {
+            Some((doc, index)) => {
                 self.activate_tab(index);
-                (self.editor.documents[index].id, false)
+                (doc, false)
             }
             None => {
                 if self.plugins.as_ref()?.pages.full() {
@@ -1070,7 +1078,12 @@ impl App {
             return;
         };
         let (plugin, name) = (page.plugin.clone(), page.page.clone());
-        for event in plugins.pages.closing_events(doc) {
+        let events = plugins.pages.closing_events(doc);
+        if plugins.pages.typing == Some(doc) {
+            plugins.pages.typing = None;
+            self.leave_page_field(doc);
+        }
+        for event in events {
             self.page_tab_event(&plugin, &name, Some(doc), event);
         }
         let Some(page) = self.plugins.as_mut().and_then(|p| {

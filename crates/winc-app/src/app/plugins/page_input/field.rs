@@ -127,6 +127,9 @@ impl App {
     /// 键盘作用的插件页面（见 [`App::keyboard_page`]）上焦点所在的输入框，焦点不在输入框上时
     /// 返回 `None`。
     pub(in crate::app) fn focused_page_field(&mut self) -> Option<&mut PageField> {
+        if self.focus != Focus::PageField {
+            return None;
+        }
         let doc = self.keyboard_page()?;
         self.plugin_page_mut(doc)?.focused_input()
     }
@@ -148,14 +151,15 @@ impl App {
 
     /// 把页面 `doc` 的焦点交给输入框 `id`，键盘输入进入输入框。
     pub(in crate::app) fn focus_page_field(&mut self, doc: DocumentId, id: String) {
-        let typing = self.focus == Focus::PageField;
+        let typing = self.focus == Focus::PageField && self.keyboard_page() == Some(doc);
         let Some(page) = self.plugin_page_mut(doc) else {
             return;
         };
-        if !page
-            .inputs
-            .iter()
-            .any(|input| input.id == id && !input.disabled)
+        if !matches!(page.state, PageState::Ready(_))
+            || !page
+                .inputs
+                .iter()
+                .any(|input| input.id == id && !input.disabled)
         {
             return;
         }
@@ -181,6 +185,9 @@ impl App {
             page.focus = None;
         }
         if self.focus == Focus::PageField {
+            if let Some(plugins) = &mut self.plugins {
+                plugins.pages.typing = None;
+            }
             self.ime.field_preedit.clear();
             self.set_focus(self.page_home_focus(doc));
         }
@@ -190,8 +197,12 @@ impl App {
     /// 交给输入框。输入框已不在页面上时键盘输入回到页面，按键交给页面所在的编辑区或侧栏页面。
     pub(in crate::app) fn on_key_page_field(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
         if !self.page_field_shown() {
-            let home =
-                (self.keyboard_page()).map_or(Focus::Editor, |doc| self.page_home_focus(doc));
+            let Some(doc) = self.keyboard_page() else {
+                self.ime.field_preedit.clear();
+                self.set_focus(Focus::Editor);
+                return;
+            };
+            let home = self.page_home_focus(doc);
             self.set_focus(home);
             match home {
                 Focus::SidebarPage => self.on_key_sidebar_page(event),
@@ -269,7 +280,30 @@ impl App {
         true
     }
 
-    /// 页面输入框的文字变了：超出上限时截去多余的字符，记下改动，留待合并发送。
+    /// 代码框在替换选区之前核对整次输入，避免写入不完整的源代码。
+    pub(in crate::app) fn insert_field_text(&mut self, text: &str) {
+        if self.focus == Focus::PageField
+            && let Some(input) = self
+                .focused_page_field()
+                .filter(|input| input.language.is_some())
+        {
+            let field = &input.field;
+            let (from, to) = field.selection();
+            let current = field.text();
+            let fits = super::super::pages::code_length(text).is_some_and(|n| {
+                current.len() - (to - from) + n <= MAX_CODE_TEXT
+                    || current[..from].chars().count() + current[to..].chars().count() + n
+                        <= MAX_CODE_TEXT
+            });
+            if !fits {
+                self.notify(NoticeKind::Error, t!("plugin-page-code-rejected"));
+                return;
+            }
+        }
+        self.edit_field(|field| field.insert(text));
+    }
+
+    /// 记下输入框的改动，留待合并发送。普通输入框按字符数截取。
     pub(in crate::app) fn page_field_edited(&mut self) {
         let Some(doc) = self.keyboard_page() else {
             return;
@@ -285,12 +319,9 @@ impl App {
             return;
         };
         input.edited();
-        let limit = if input.language.is_some() {
-            MAX_CODE_TEXT
-        } else {
-            MAX_FIELD_TEXT
-        };
-        clip_field(&mut input.field, limit);
+        if input.language.is_none() {
+            clip_field(&mut input.field, MAX_FIELD_TEXT);
+        }
         input.changed = true;
         if input.field.is_multiline() {
             page.view.geometry += 1;
@@ -342,11 +373,10 @@ impl App {
     /// 内容改变时核对焦点，原输入框消失或被禁用时将键盘交还页面。
     pub(in crate::app::plugins) fn sync_page_inputs(&mut self, doc: DocumentId) {
         let typing = self.focus == Focus::PageField && self.keyboard_page() == Some(doc);
-        let home = self.page_home_focus(doc);
         let Some(page) = self.plugin_page_mut(doc) else {
             return;
         };
-        page.sync_inputs();
+        page.sync_view();
         if page
             .focus
             .as_deref()
@@ -355,8 +385,7 @@ impl App {
             page.focus = None;
         }
         if typing && page.focused_input().is_none() {
-            self.ime.field_preedit.clear();
-            self.set_focus(home);
+            self.leave_page_field(doc);
         }
     }
 }

@@ -188,7 +188,10 @@ impl FileAccess<'_> {
             let options = SaveOptions::default();
             let write = |out: &mut dyn std::io::Write| out.write_all(bytes);
             let written = if expected.is_none() && protected.is_empty() {
-                save::save_local(target, &options, write, &check)
+                save::save_local_with(target, &options, write, |tmp, dest| {
+                    check()?;
+                    std::fs::rename(tmp, dest)
+                })
             } else {
                 save::save_local_with(target, &options, write, |tmp, dest| {
                     if expected == Some(None) {

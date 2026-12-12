@@ -224,7 +224,7 @@ impl Connection {
         bom: bool,
         in_memory: bool,
         write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-    ) -> Result<Metadata, SaveError> {
+    ) -> Result<(Metadata, Option<Vec<u8>>), SaveError> {
         let begin = Writer::default()
             .bytes(path)
             .flag(bom)
@@ -237,7 +237,13 @@ impl Connection {
             pending: Vec::new(),
         };
         let written = write(&mut upload).and_then(|()| upload.flush());
-        let end = Writer::default().flag(written.is_ok()).finish();
+        let end = Writer::default()
+            .u8(if written.is_ok() {
+                kind::SAVE_RESOLVED
+            } else {
+                0
+            })
+            .finish();
         self.link.write(kind::SAVE_END, id, &end)?;
         let reply = match replies.recv() {
             Ok(frame) => finish(frame),
@@ -250,8 +256,17 @@ impl Connection {
         match reply.u8()? {
             kind::SAVED => {
                 let metadata = wire::read_metadata(&mut reply)?;
+                let real = if reply.has_more() {
+                    let path = reply.bytes()?;
+                    if !path.starts_with(b"/") || path.contains(&0) {
+                        return Err(wire::invalid("invalid saved path").into());
+                    }
+                    Some(path.to_vec())
+                } else {
+                    None
+                };
                 reply.finish()?;
-                Ok(metadata)
+                Ok((metadata, real))
             }
             kind::SAVE_READ_ONLY => Err(SaveError::ReadOnly),
             kind::SAVE_IDENTITY => Err(SaveError::IdentityWouldChange),

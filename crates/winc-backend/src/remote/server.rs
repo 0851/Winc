@@ -160,7 +160,7 @@ type Running = Arc<Mutex<HashMap<u32, Arc<Job>>>>;
 /// 一条运行中的命令。
 #[derive(Default)]
 pub(super) struct Job {
-    /// 从收到请求末段起计算的执行时限。
+    /// 服务端单调时钟上的截止时刻。
     deadline: Option<Instant>,
     /// 是否已要求强制结束。
     cancelled: AtomicBool,
@@ -300,15 +300,19 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
                 continue;
             }
         }
-        if frame.kind == kind::EXEC_UNTIL {
+        if matches!(frame.kind, kind::EXEC_UNTIL | kind::FILE_UNTIL) {
             let Some(end) = frame.payload.len().checked_sub(8) else {
-                break Err(wire::invalid("missing command deadline"));
+                break Err(wire::invalid("missing request deadline"));
             };
             let mut bytes = [0; 8];
             bytes.copy_from_slice(&frame.payload[end..]);
             let until = Duration::from_nanos(u64::from_le_bytes(bytes));
             deadline = Some(started + until.min(started.elapsed() + Duration::from_secs(600)));
-            frame.kind = kind::EXEC;
+            frame.kind = if frame.kind == kind::FILE_UNTIL {
+                kind::FILE
+            } else {
+                kind::EXEC
+            };
             frame.payload.truncate(end);
         }
         let sent = match frame.kind {
@@ -830,10 +834,10 @@ impl Upload {
 /// 开始一帧。
 fn finish_upload(upload: Option<Upload>, payload: &[u8]) -> io::Result<Vec<u8>> {
     let mut input = Reader::new(payload);
-    let commit = input.u8()? != 0;
+    let commit = input.u8()?;
     input.finish()?;
     let upload = upload.ok_or_else(|| wire::invalid("save was not started"))?;
-    if !commit {
+    if commit == 0 {
         return Err(io::Error::new(io::ErrorKind::Interrupted, "save abandoned"));
     }
     let mut upload = upload;
@@ -847,8 +851,9 @@ fn finish_upload(upload: Option<Upload>, payload: &[u8]) -> io::Result<Vec<u8>> 
     };
     // 符号链接写入其指向的文件，不替换链接本身；文件尚不存在时按原路径新建。
     let path = host_path::native(&upload.path)?;
-    let target = real_path(&path).unwrap_or(path);
-    let saved = crate::fs::save(&target, &options, |out| match &mut upload.spilled {
+    let resolved = real_path(&path).ok();
+    let target = resolved.as_deref().unwrap_or(&path);
+    let saved = crate::fs::save(target, &options, |out| match &mut upload.spilled {
         Some(file) => {
             use std::io::Seek;
             file.rewind()?;
@@ -858,7 +863,12 @@ fn finish_upload(upload: Option<Upload>, payload: &[u8]) -> io::Result<Vec<u8>> 
     });
     let result = match saved {
         Ok(metadata) => {
-            return Ok(wire::write_metadata(Writer::default().u8(kind::SAVED), &metadata).finish());
+            let mut reply = wire::write_metadata(Writer::default().u8(kind::SAVED), &metadata);
+            if commit == kind::SAVE_RESOLVED {
+                let resolved = resolved.or_else(|| real_path(&path).ok()).unwrap_or(path);
+                reply = reply.bytes(&host_path::wire(&resolved));
+            }
+            return Ok(reply.finish());
         }
         Err(crate::fs::SaveError::ReadOnly) => kind::SAVE_READ_ONLY,
         Err(crate::fs::SaveError::IdentityWouldChange) => kind::SAVE_IDENTITY,

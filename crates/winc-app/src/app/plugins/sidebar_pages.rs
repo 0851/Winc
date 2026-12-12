@@ -214,19 +214,34 @@ impl App {
     /// 键盘作用的插件页面：焦点在侧栏页面或它的输入框上时为侧栏中的页面，否则为当前标签中的
     /// 页面。都不是时为 `None`。
     pub(crate) fn keyboard_page(&self) -> Option<DocumentId> {
-        let sidebar = self.shown_sidebar_page();
-        let typing = (self.plugins.as_ref()).and_then(|plugins| plugins.pages.typing);
-        let in_sidebar = match self.focus {
-            Focus::SidebarPage => true,
-            Focus::PageField => sidebar.is_some() && typing == sidebar,
-            _ => false,
-        };
-        if in_sidebar {
-            return sidebar;
+        if self.focus == Focus::PageField {
+            let doc = self.plugins.as_ref()?.pages.typing?;
+            let page = self.plugin_page(doc)?;
+            return (matches!(page.state, PageState::Ready(_))
+                && if page.sidebar {
+                    self.sidebar_open() && self.shown_sidebar_page() == Some(doc)
+                } else {
+                    self.editor.active().is_some_and(|active| active.id == doc)
+                })
+            .then_some(doc);
+        }
+        if self.focus == Focus::SidebarPage {
+            return self.shown_sidebar_page();
         }
         (self.editor.active())
             .filter(|doc| page_input::is_page(doc))
             .map(|doc| doc.id)
+    }
+
+    /// 隐藏侧栏页面时结束所属输入框的组字和键盘焦点。
+    pub(in crate::app) fn blur_sidebar_page(&mut self) {
+        if self.focus == Focus::PageField
+            && let Some(doc) = self.plugins.as_ref().and_then(|p| p.pages.typing)
+            && self.plugin_page(doc).is_some_and(|page| page.sidebar)
+        {
+            self.leave_page_field(doc);
+            self.set_focus(Focus::Editor);
+        }
     }
 
     /// 页面 `doc` 是否正在显示：它是当前标签，或是侧栏正在显示的页面。

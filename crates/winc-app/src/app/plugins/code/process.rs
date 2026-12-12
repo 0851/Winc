@@ -1038,6 +1038,7 @@ impl App {
         let plugins: &mut Plugins = self.plugins.as_mut()?;
         let mut wake = playing.into_iter().chain(documents).chain(saving).min();
         let mut failed = Vec::new();
+        let mut actions = Vec::new();
         let mut replies = Vec::new();
         let (mut terminated, mut resume) = (Vec::new(), Vec::new());
         let mut due = |at: Instant| wake = Some(wake.map_or(at, |soon| soon.min(at)));
@@ -1056,6 +1057,18 @@ impl App {
             if process.phase == Phase::Failed {
                 failed.push(id.clone());
                 continue;
+            }
+            if process.phase == Phase::Running
+                && process.queue.is_empty()
+                && process.reopen.is_empty()
+                && process.actions.iter().any(|a| {
+                    plugins
+                        .pages
+                        .get(a.doc)
+                        .is_none_or(|p| !matches!(p.state, PageState::Starting))
+                })
+            {
+                actions.push(id.clone());
             }
             if process.reply_wait {
                 replies.push(id.clone());
@@ -1121,6 +1134,11 @@ impl App {
                 .is_some_and(|p| p.phase == Phase::Failed)
             {
                 failed.push(id);
+            }
+        }
+        for id in actions {
+            if self.flush_page_actions(&id) {
+                wake = Some(now);
             }
         }
         for id in failed {

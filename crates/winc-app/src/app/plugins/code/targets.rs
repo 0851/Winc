@@ -29,6 +29,28 @@ pub(in crate::app) enum CodeSource {
     Palette,
 }
 
+/// 页面操作保留触发时的标签及文件，不能随焦点移动。
+pub(super) struct PendingAction {
+    pub(super) doc: DocumentId,
+    file: Option<PathBuf>,
+    action: String,
+    context: Json,
+    bytes: usize,
+}
+
+impl Process {
+    /// 标签关闭或换绑文件时撤销尚未交付的操作，释放启动队列占用的额度。
+    pub(super) fn cancel_page_actions(&mut self, doc: DocumentId) {
+        self.actions.retain(|a| {
+            if a.doc == doc {
+                self.queued_bytes -= a.bytes;
+                return false;
+            }
+            true
+        });
+    }
+}
+
 impl CodeSource {
     /// 协议中的名称。
     fn name(self) -> &'static str {
@@ -142,11 +164,9 @@ impl App {
                 if page.is_some_and(PluginPage::detached) {
                     return false;
                 }
-                let edit = page
-                    .filter(|p| p.editing.persists(action, false))
-                    .map(|p| p.doc);
                 let context = self.code_context(source, at);
-                self.run_code_action(plugin, action, context, edit);
+                let doc = page.map(|p| p.doc);
+                self.run_code_action(plugin, action, context, doc);
             }
         }
         true
@@ -308,27 +328,122 @@ impl App {
         plugin: &str,
         action: &str,
         context: Json,
-        edit: Option<DocumentId>,
+        doc: Option<DocumentId>,
     ) {
-        // 修改只交给声明该操作的运行中进程。
-        if edit.is_some() {
-            if !self
-                .plugins
-                .as_ref()
-                .and_then(|p| p.code.running.get(plugin))
-                .is_some_and(|p| p.phase == Phase::Running)
-            {
-                return;
-            }
-        } else if let Err(reason) = self.code_activate(plugin, false) {
+        if !self
+            .plugins
+            .as_ref()
+            .and_then(|p| p.code.running.get(plugin))
+            .is_some_and(|p| matches!(p.phase, Phase::Starting | Phase::Running))
+            && let Err(reason) = self.code_activate(plugin, false)
+        {
             return self.code_failed(plugin, &reason);
         }
         self.code_interacted(plugin);
+        let Some(doc) = doc else {
+            return self.send_action(plugin, action, context, None);
+        };
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        let Some(process) = plugins.code.running.get_mut(plugin) else {
+            return;
+        };
+        let Some(page) = plugins.pages.get(doc) else {
+            return;
+        };
+        if process.phase == Phase::Running
+            && process.reopen.is_empty()
+            && process.queue.is_empty()
+            && !process.actions.iter().any(|a| a.doc == doc)
+            && process.opened.contains(&doc)
+            && matches!(page.state, PageState::Ready(_))
+            && self.editor.page_index(doc).is_some()
+        {
+            let edit = page.editing.persists(action, false).then_some(doc);
+            return self.send_action(plugin, action, context, edit);
+        }
+        let bytes = action.len()
+            + context.compact().len()
+            + page.file.as_ref().map_or(0, |p| p.as_os_str().len())
+            + 256;
+        if process.queue.len() + process.actions.len() >= MAX_QUEUED
+            || bytes > STARTUP_BYTES - process.queued_bytes
+        {
+            process.phase = Phase::Failed;
+            return;
+        }
+        process.queued_bytes += bytes;
+        process.actions.push(PendingAction {
+            doc,
+            file: page.file.clone(),
+            action: action.into(),
+            context,
+            bytes,
+        });
+    }
+
+    /// 同一标签的操作按触发顺序处理，尚未渲染的页面不阻塞其他标签。
+    pub(super) fn flush_page_actions(&mut self, plugin: &str) -> bool {
+        let Some(plugins) = &mut self.plugins else {
+            return false;
+        };
+        let Some(process) = plugins.code.running.get_mut(plugin) else {
+            return false;
+        };
+        if process.phase != Phase::Running
+            || !process.reopen.is_empty()
+            || !process.queue.is_empty()
+        {
+            return false;
+        }
+        let due = process.actions.extract_if(.., |action| {
+            plugins
+                .pages
+                .get(action.doc)
+                .is_none_or(|p| !matches!(p.state, PageState::Starting))
+        });
+        let ready: Vec<_> = due.take(BATCH).collect();
+        let more = ready.len() == BATCH;
+        for pending in &ready {
+            process.queued_bytes -= pending.bytes;
+        }
+        for pending in ready {
+            let doc = pending.doc;
+            let Some(plugins) = &self.plugins else { break };
+            let Some(process) = plugins
+                .code
+                .running
+                .get(plugin)
+                .filter(|p| p.phase == Phase::Running)
+            else {
+                break;
+            };
+            let Some(page) = plugins.pages.get(doc).filter(|p| {
+                p.plugin == plugin
+                    && !p.detached()
+                    && p.file == pending.file
+                    && matches!(p.state, PageState::Ready(_))
+                    && process.opened.contains(&doc)
+                    && self.editor.page_index(doc).is_some()
+            }) else {
+                continue;
+            };
+            let edit = page.editing.persists(&pending.action, false).then_some(doc);
+            self.send_action(plugin, &pending.action, pending.context, edit);
+        }
+        more
+    }
+
+    fn send_action(&mut self, plugin: &str, action: &str, context: Json, edit: Option<DocumentId>) {
         let mut fields = vec![
             ("action", Json::String(action.to_owned())),
             ("context", context),
         ];
-        if let Some(version) = edit.and_then(|id| self.next_page_version(id)) {
+        if let Some(id) = edit {
+            let Some(version) = self.next_page_version(id) else {
+                return;
+            };
             fields.push(("version", Json::Number(version as f64)));
         }
         self.code_send(plugin, "winc/action", Json::object(fields));

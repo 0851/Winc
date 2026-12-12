@@ -64,23 +64,38 @@ impl App {
     pub(in crate::app::plugins) fn detach_pages(&mut self, plugin: Option<&str>) {
         self.flush_page_inputs();
         let composing = self.composing_page();
+        if let Some(id) = self.plugins.as_ref().and_then(|p| p.pages.typing)
+            && self
+                .plugin_page(id)
+                .is_some_and(|p| plugin.is_none_or(|name| p.plugin == name))
+        {
+            if self.focus == Focus::PageField {
+                self.leave_page_field(id);
+            } else if let Some(plugins) = &mut self.plugins {
+                plugins.pages.typing = None;
+            }
+        }
         let Some(plugins) = &mut self.plugins else {
             return;
         };
         let mut retained = Vec::new();
         let mut released = Vec::new();
-        for page in plugins.pages.iter_mut().filter(|page| {
-            !page.detached() && page.file.is_some() && plugin.is_none_or(|id| id == page.plugin)
-        }) {
-            let Some(index) = self.editor.page_index(page.doc) else {
-                continue;
-            };
-            let doc = &mut self.editor.documents[index];
-            if doc.is_dirty()
-                || composing == Some(page.doc)
-                || plugins.code.saving.iter().any(|p| p.tab == page.doc)
-            {
-                doc.history.mark_unsaved();
+        for page in plugins
+            .pages
+            .iter_mut()
+            .filter(|page| !page.detached() && plugin.is_none_or(|id| id == page.plugin))
+        {
+            page.focus = None;
+            let index = page
+                .file
+                .as_ref()
+                .and_then(|_| self.editor.page_index(page.doc));
+            if let Some(index) = index.filter(|&i| {
+                self.editor.documents[i].is_dirty()
+                    || composing == Some(page.doc)
+                    || plugins.code.saving.iter().any(|p| p.tab == page.doc)
+            }) {
+                self.editor.documents[index].history.mark_unsaved();
                 page.editing = Editing::Detached;
                 plugins.timers.take_players(page.doc);
                 for state in page.view.anims.values_mut() {
@@ -89,14 +104,16 @@ impl App {
                 }
                 retained.push((page.doc, page.plugin.clone()));
             } else {
-                doc.revision = 0;
+                if let Some(index) = index {
+                    self.editor.documents[index].revision = 0;
+                }
                 released.push((
                     std::mem::take(&mut page.inputs),
                     std::mem::take(&mut page.controls),
                 ));
                 page.checkpoint = None;
                 page.editing = Editing::Inactive;
-                page.disk = Some(Default::default());
+                page.disk = page.file.as_ref().map(|_| Default::default());
             }
         }
         if !released.is_empty() {

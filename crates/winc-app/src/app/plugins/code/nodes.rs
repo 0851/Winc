@@ -14,9 +14,8 @@ pub(in crate::app::plugins) use media::{decode, image_mime, valid_key};
 use super::messages::{MAX_TEXT, clip, openable, plain, valid_id};
 use crate::app::plugins::pages::controls::{HIGH, InputKind};
 use crate::app::plugins::pages::{
-    LinkTarget, MAX_CODE_TEXT, MAX_CONTROLS, MAX_DEPTH, MAX_FIELD_TEXT, MAX_INPUTS, MAX_METADATA,
-    MAX_NODES, MAX_PAGE_CELLS, MAX_PAGE_TEXT, NodeKind, PageNode, RichText, Span, SpanColor,
-    SpanStyle, Tone,
+    LinkTarget, MAX_CONTROLS, MAX_DEPTH, MAX_FIELD_TEXT, MAX_INPUTS, MAX_METADATA, MAX_NODES,
+    MAX_PAGE_CELLS, MAX_PAGE_TEXT, NodeKind, PageNode, RichText, Span, SpanColor, SpanStyle, Tone,
 };
 use crate::theme::ANSI_KEYS;
 
@@ -235,15 +234,7 @@ fn exceeds_limits(item: &Json) -> bool {
         }
         "text" => over("text", MAX_RICH),
         "code" => {
-            over("language", MAX_LANGUAGE)
-                || over(
-                    "text",
-                    if flag(item, "editable") {
-                        MAX_CODE_TEXT
-                    } else {
-                        MAX_TEXT
-                    },
-                )
+            over("language", MAX_LANGUAGE) || (!flag(item, "editable") && over("text", MAX_TEXT))
         }
         "heading" | "button" | "progress" | "link" => over("text", MAX_TEXT),
         "list" => strings("items", MAX_LIST_ITEMS, MAX_TEXT),
@@ -347,18 +338,19 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
                     language,
                 });
             }
+            let source = item.get("text")?.as_str()?;
+            if super::super::pages::code_length(source).is_none() {
+                let label = winc_i18n::t!("plugin-page-code-preview");
+                return Some(NodeKind::Code {
+                    text: format!("{label}\n{}", clip(source, MAX_TEXT)),
+                    language,
+                });
+            }
             Some(NodeKind::Input {
                 kind: InputKind::Text,
                 language: Some(language.into()),
                 caption: controls::caption(item),
-                value: {
-                    let mut text = clip(item.get("text")?.as_str()?, MAX_CODE_TEXT);
-                    if text.contains('\r') {
-                        text = text.replace("\r\n", "\n").replace('\r', "\n");
-                    }
-                    text.retain(|c| matches!(c, '\n' | '\t') || !c.is_control());
-                    Arc::new(text)
-                },
+                value: Arc::new(source.to_owned()),
                 placeholder: String::new(),
                 multiline: true,
             })

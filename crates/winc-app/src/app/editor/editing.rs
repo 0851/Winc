@@ -755,7 +755,7 @@ impl App {
         match self.focus {
             focus if focus.is_field() => {
                 if let Some(content) = self.clipboard_text() {
-                    self.edit_field(|field| field.insert(&content));
+                    self.insert_field_text(&content);
                 }
             }
             Focus::Editor => self.paste_into_editor(),

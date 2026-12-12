@@ -76,6 +76,43 @@ fn connected_session(name: &str) -> (Target, Session) {
     (target, session)
 }
 
+/// 到达服务端时已经过期的写入不能覆盖文件，后续有效写入仍可使用同一连接。
+#[cfg(unix)]
+#[test]
+fn expired_file_frame_cannot_replace_the_target() {
+    use std::os::unix::ffi::OsStrExt;
+    let (target, session) = connected_session("file-deadline");
+    let connection = connection(&target).unwrap();
+    let dir = std::env::temp_dir();
+    let (path, file) = crate::local::create_temporary(&dir, "deadline", false).unwrap();
+    drop(file);
+    let native = path.as_os_str().as_bytes();
+    let clock = connection.request(kind::CLOCK, &[]).unwrap();
+    let payload = Writer::default()
+        .bytes(native)
+        .bytes(&[])
+        .u64(64)
+        .flag(true)
+        .bytes(b"expired")
+        .u64(u64::from_le_bytes(clock.try_into().unwrap()))
+        .finish();
+    assert!(connection.request(kind::FILE_UNTIL, &payload).is_err());
+    assert!(std::fs::read(&path).unwrap().is_empty());
+    let access = crate::fs::FileAccess {
+        session: Some(&session),
+        deadline: Instant::now() + Duration::from_secs(5),
+        root: None,
+        limit: 64,
+        cancelled: &|| false,
+    };
+    access
+        .transfer(&crate::virtual_path(&target, native), Some(b"current"))
+        .unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"current");
+    disconnect(&target);
+    std::fs::remove_file(path).unwrap();
+}
+
 /// 写入端被占用时仍按时返回，更换连接后旧会话不能再发起请求。
 #[test]
 fn queued_requests_expire_and_cannot_cross_a_reconnect() {

@@ -420,7 +420,7 @@ impl Editor {
     ///
     /// 已存在标题相同且没有对应文件的标签时，替换其内容而不新开标签。返回标签序号（从 0 起）。
     pub fn show_output(&mut self, title: &str, text: &str) -> usize {
-        self.show_readonly(title, None, |id| Document::output(id, title, text))
+        self.open_output(self.output_named(title), title, text)
     }
 
     /// 更新标题为 `title` 的输出标签，不切换标签：`more` 有值时接在末尾（光标和滚动位置不动），
@@ -428,19 +428,15 @@ impl Editor {
     ///
     /// 用于输出在标签开着的时候有了新内容：标签已经关闭时不再打开。
     pub fn refresh_output(&mut self, title: &str, more: Option<&str>, text: &str) -> bool {
-        let found = (self.documents.iter_mut())
-            .find(|d| !d.terminal && d.path.is_none() && d.title.as_deref() == Some(title));
-        let Some(slot) = found else {
-            return false;
-        };
-        match more {
-            Some(more) => slot.append_output(more),
-            None => {
-                let fresh = Document::output(slot.id, title, text);
-                replace_document(slot, fresh, self.file_associations.as_deref());
-            }
-        }
-        true
+        self.output_named(title)
+            .is_some_and(|id| self.refresh_output_at(id, title, more, text))
+    }
+
+    fn output_named(&self, title: &str) -> Option<DocumentId> {
+        self.documents
+            .iter()
+            .find(|d| Self::is_output(d) && d.title.as_deref() == Some(title))
+            .map(|d| d.id)
     }
 
     /// 在文档标识为 `id` 的输出标签中显示 `text`，标题改为 `title`，并切换到该标签。`id` 为
@@ -453,6 +449,11 @@ impl Editor {
         title: &str,
         text: &str,
     ) -> DocumentId {
+        let index = self.open_output(id, title, text);
+        self.documents[index].id
+    }
+
+    fn open_output(&mut self, id: Option<DocumentId>, title: &str, text: &str) -> usize {
         let existing = id.and_then(|id| self.output_index(id));
         let index = match existing {
             Some(index) => {
@@ -467,7 +468,7 @@ impl Editor {
             }
         };
         self.active = Some(index);
-        self.documents[index].id
+        index
     }
 
     /// 更新文档标识为 `id` 的输出标签，不切换标签：标题改为 `title`，`more` 有值时接在末尾
@@ -500,15 +501,18 @@ impl Editor {
 
     /// 返回文档标识为 `id` 的输出标签的序号，这个文档不是输出标签时为 `None`。
     fn output_index(&self, id: DocumentId) -> Option<usize> {
-        self.documents.iter().position(|d| {
-            d.id == id
-                && !d.terminal
-                && d.path.is_none()
-                && d.title.is_some()
-                && d.reading.is_none()
-                && d.diff.is_none()
-                && d.log.is_none()
-        })
+        self.documents
+            .iter()
+            .position(|d| d.id == id && Self::is_output(d))
+    }
+
+    fn is_output(d: &Document) -> bool {
+        !d.terminal
+            && d.path.is_none()
+            && d.title.is_some()
+            && d.reading.is_none()
+            && d.diff.is_none()
+            && d.log.is_none()
     }
 
     /// 在只读的阅读标签中显示 `reading`，标签标题为 `title`，并切换到该标签。
@@ -1072,9 +1076,7 @@ impl Editor {
         // 磁盘上已不存在，`canonical_path` 会改为规范化 `from` 所在的目录。
         let (from, to) = (self.document_path(from), self.document_path(to));
         for doc in &mut self.documents {
-            if let Some(path) = doc.path.as_deref().and_then(|p| rebase(p, &from, &to)) {
-                doc.moved_to(path);
-            }
+            doc.moved_under(&from, &to);
             let opened = doc.opened_path.as_deref();
             if let Some(path) = opened.and_then(|p| rebase(p, tree_from, tree_to)) {
                 doc.opened_path = (doc.path.as_ref() != Some(&path)).then_some(path);

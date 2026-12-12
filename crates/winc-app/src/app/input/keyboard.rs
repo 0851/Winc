@@ -1230,7 +1230,7 @@ impl App {
                     && let Some(text) = &event.text
                     && !text.chars().any(char::is_control)
                 {
-                    self.edit_field(|f| f.insert(text));
+                    self.insert_field_text(text);
                 }
             }
         }

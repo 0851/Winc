@@ -11,11 +11,6 @@ use super::{Winc, WindowKey};
 pub(super) struct Quitting {
     asking: Option<Asking>,
     rest: Vec<WindowKey>,
-    /// 已同意退出的各窗口同意时会丢失的修改（[`App::unsaved_on_quit`]）。
-    ///
-    /// 别的窗口还在询问时，已同意退出的窗口仍可编辑；全部同意后与当时比较，又有修改的窗口
-    /// 重新询问。
-    agreed: Vec<(WindowKey, Vec<(winc_editor::DocumentId, u64)>)>,
 }
 
 /// 正在请其退出的窗口。
@@ -54,23 +49,12 @@ impl Winc {
                 .map(|slot| slot.key)
                 .collect();
             rest.sort_by_key(|key| Some(*key) != active);
-            let (asking, agreed) = (None, Vec::new());
-            self.quitting = Some(Quitting {
-                asking,
-                rest,
-                agreed,
-            });
+            self.quitting = Some(Quitting { asking: None, rest });
         }
         loop {
             let Some(quitting) = &mut self.quitting else {
                 return false;
             };
-            for slot in &self.windows {
-                let known = quitting.agreed.iter().any(|(key, _)| *key == slot.key);
-                if slot.app.closing.quit_requested && !known {
-                    (quitting.agreed).push((slot.key, slot.app.unsaved_on_quit()));
-                }
-            }
             if let Some(asking) = quitting.asking {
                 let Some(app) = self.windows.iter().find(|s| s.key == asking.key) else {
                     quitting.asking = None;
@@ -94,11 +78,11 @@ impl Winc {
             }
             let Some(key) = quitting.rest.pop() else {
                 // 同意之后又有修改的窗口：撤回它的同意，重新询问。
-                let edited = quitting.agreed.iter().position(|(key, unsaved)| {
-                    let slot = self.windows.iter().find(|slot| slot.key == *key);
-                    slot.is_some_and(|slot| slot.app.unsaved_on_quit() != *unsaved)
+                let edited = self.windows.iter_mut().find(|slot| {
+                    slot.app.closing.quit_requested
+                        && slot.app.unsaved_on_quit() != slot.app.closing.approved
                 });
-                let Some(edited) = edited else {
+                let Some(slot) = edited else {
                     if let Some(slot) = self.windows.first_mut() {
                         slot.app.stop_all_lsp();
                     }
@@ -112,10 +96,9 @@ impl Winc {
                     }
                     return !running;
                 };
-                let (key, _) = quitting.agreed.remove(edited);
-                if let Some(slot) = self.windows.iter_mut().find(|slot| slot.key == key) {
-                    slot.app.closing.quit_requested = false;
-                }
+                let key = slot.key;
+                slot.app.closing.quit_requested = false;
+                slot.app.closing.approved.clear();
                 self.ask_to_quit(key);
                 continue;
             };
@@ -175,6 +158,7 @@ impl Winc {
         crate::updates::cancel_restart();
         for slot in &mut self.windows {
             slot.app.closing.quit_requested = false;
+            slot.app.closing.approved.clear();
         }
     }
 

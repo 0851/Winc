@@ -568,6 +568,7 @@ impl App {
             // 退出时不关闭标签：退出前还需要把标签记入现场。
             CloseRequest::Quit => {
                 self.quit_backups();
+                self.closing.approved = self.unsaved_on_quit();
                 self.closing.quit_requested = true;
             }
             CloseRequest::CloseWindow => self.close_window_now(),
@@ -707,6 +708,7 @@ impl App {
         }
         if let Some(doc) = self.editor.close(index) {
             self.lsp_documents_changed();
+            self.http.responses.remove(&doc.id);
             self.cancel_load(doc.id);
             self.forget_git_document(doc.id, doc.path.as_deref());
             self.preview.markdown.forget(doc.id);
@@ -745,6 +747,7 @@ impl App {
             if doc.terminal {
                 self.close_editor_terminal_session(doc.id);
             }
+            self.http.responses.remove(&doc.id);
             self.cancel_load(doc.id);
             self.forget_git_document(doc.id, doc.path.as_deref());
             self.preview.markdown.forget(doc.id);
@@ -831,6 +834,8 @@ pub struct Closing {
     pub(crate) confirming: Option<CloseRequest>,
     /// 退出前的处理均已完成；当前一轮事件处理结束后退出。
     pub(crate) quit_requested: bool,
+    /// 同意退出时允许放弃的文档及其版本。
+    pub(crate) approved: Vec<(DocumentId, u64)>,
 }
 
 /// 退出在开始之前被取消（关闭前确认、终端确认中选了取消）：之后的退出不再重新启动，也不再

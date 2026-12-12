@@ -277,9 +277,9 @@ impl Document {
 
         // 符号链接写入其指向的文件，不替换链接本身。
         let target = winc_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
-        let written = self.write_content(&target, private)?;
+        let (written, remote) = self.write_content(&target, private)?;
         self.history.mark_saved();
-        self.written_source(&written);
+        self.source = Some(loaded::Source::new(remote.map(Arc::from), &written));
         (self.disk_mtime, self.disk_len) = (written.modified, written.len);
         self.conflict = false;
         self.deleted_on_disk = false;
@@ -299,7 +299,11 @@ impl Document {
     }
 
     /// 把文档的内容按当前的编码写到 `target`，先写临时文件再改名替换，返回写入后的文件信息。
-    fn write_content(&self, target: &Path, private: bool) -> io::Result<Metadata> {
+    fn write_content(
+        &self,
+        target: &Path,
+        private: bool,
+    ) -> io::Result<(Metadata, Option<PathBuf>)> {
         let bom = self.encoding == Encoding::Utf8Bom;
 
         let written = match &self.text {
@@ -787,6 +791,11 @@ impl Document {
     ///
     /// 按新文件名重新识别语言，内容、撤销记录和修改状态保持不变。
     pub fn moved_to(&mut self, path: PathBuf) {
+        if let Some(old) = self.path.as_deref()
+            && let Some(source) = &mut self.source
+        {
+            source.moved(old, &path);
+        }
         self.set_path(path);
     }
 

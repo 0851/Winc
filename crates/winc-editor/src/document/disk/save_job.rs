@@ -83,6 +83,7 @@ impl HandedSave {
             let metadata = winc_backend::fs::metadata(&self.target)?;
             Ok(Written {
                 fresh: None,
+                remote: None,
                 metadata,
             })
         });
@@ -100,6 +101,7 @@ impl HandedSave {
 struct Written {
     /// 重新打开的刚写好的文件；打不开时为 `None`，继续引用原来的原文件。
     fresh: Option<LargeText>,
+    remote: Option<PathBuf>,
     metadata: Metadata,
 }
 
@@ -122,7 +124,8 @@ impl SaveJob {
                 self.private,
                 |out| text.write_as(out, *encoding),
             )
-            .map(|written| Written {
+            .map(|(written, remote)| Written {
+                remote,
                 fresh: winc_backend::fs::open(&self.target, 0)
                     .and_then(|opened| read_large(&self.target, opened, Some(*encoding), None))
                     .inspect_err(|e| {
@@ -148,12 +151,13 @@ impl SaveJob {
                     Err(io::Error::other(t!("editor-original-changed")))
                 } else {
                     let origin = origin.as_deref();
-                    write_rope(&self.target, rope, *encoding, origin, self.private).map(|written| {
-                        Written {
+                    write_rope(&self.target, rope, *encoding, origin, self.private).map(
+                        |(written, remote)| Written {
+                            remote,
                             fresh: None,
                             metadata: written,
-                        }
-                    })
+                        },
+                    )
                 }
             }
         };
@@ -268,7 +272,10 @@ impl Document {
         } else {
             self.history.mark_saved_version(saved.version);
         }
-        self.written_source(&written.metadata);
+        self.source = Some(loaded::Source::new(
+            written.remote.map(Arc::from),
+            &written.metadata,
+        ));
         self.disk_mtime = written.metadata.modified;
         self.disk_len = written.metadata.len;
         self.conflict = false;
@@ -292,7 +299,7 @@ pub(in crate::document) fn write_atomic(
     in_memory: bool,
     private: bool,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-) -> io::Result<Metadata> {
+) -> io::Result<(Metadata, Option<PathBuf>)> {
     let in_distro = crate::wsl::locate_here(path).is_some();
     let keep_identity = |target: &Path, temp: &Path| crate::wsl::keep_identity(target, temp);
     let options = SaveOptions {
@@ -302,7 +309,7 @@ pub(in crate::document) fn write_atomic(
         prefer_in_place: in_distro,
         before_replace: in_distro.then_some(&keep_identity),
     };
-    match winc_backend::fs::save(path, &options, write) {
+    match winc_backend::fs::save_resolved(path, &options, write) {
         Ok(written) => Ok(written),
         Err(SaveError::ReadOnly) => Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -326,7 +333,7 @@ pub(super) fn write_rope(
     encoding: Encoding,
     origin: Option<&charset::EscapeOrigin>,
     private: bool,
-) -> io::Result<Metadata> {
+) -> io::Result<(Metadata, Option<PathBuf>)> {
     if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
         return write_atomic(
             target,

@@ -126,7 +126,7 @@ impl Broadcast {
                     previous: None,
                     root: None,
                     removal: None,
-                    fields: false,
+                    fields: true,
                     discard_media: false,
                 });
                 if let Some(old) = old

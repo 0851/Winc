@@ -74,6 +74,8 @@ pub(crate) mod kind {
     pub(crate) const EXEC_UNTIL: u8 = 33;
     /// 同一次打开返回真实路径、文件信息和首段内容。
     pub(crate) const OPEN: u8 = 34;
+    /// 文件写入的末段附带服务端单调时钟上的截止时刻。
+    pub(crate) const FILE_UNTIL: u8 = 35;
     /// 读取符号链接的目标：载荷是路径，应答是目标的原始字节。
     pub(crate) const READ_LINK: u8 = 8;
     /// 创建目录：载荷是路径和是否连同各级上级目录一起创建（`u8`），应答为空。
@@ -98,6 +100,8 @@ pub(crate) mod kind {
     /// 结束一次保存：载荷是是否写入（`u8`，为 0 时丢弃已收到的内容）。应答是结果（`u8`，见
     /// [`SAVED`] 等）；为 [`SAVED`] 时其后是写入后的文件信息。
     pub(crate) const SAVE_END: u8 = 18;
+    /// 提交保存并在文件信息后返回解析出的路径，普通提交仍用一。
+    pub(crate) const SAVE_RESOLVED: u8 = 2;
     /// 删除文件，或目录连同其中的全部内容：载荷是路径，应答为空。
     pub(crate) const REMOVE_ALL: u8 = 19;
     /// 设置文件的权限位：载荷是路径和权限位（`u32`，只取低 12 位），应答为空。

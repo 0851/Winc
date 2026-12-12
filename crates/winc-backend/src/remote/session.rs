@@ -89,17 +89,7 @@ impl Session {
         exec.set_directory(self.host(), at.path);
         exec.ask = false;
         exec.paced = true;
-        // 应答传输只会缩短有效期，命令帧在途中停留不会推迟截止时刻。
-        let (probe, clock) = self.submit(kind::CLOCK, Vec::new(), deadline)?;
-        let sample = receive(&clock, deadline, cancelled).and_then(finish);
-        if sample.is_err() {
-            self.connection.link.forget(probe);
-        }
-        let bytes = sample?
-            .try_into()
-            .map_err(|_| wire::invalid("invalid clock"))?;
-        let left = deadline.saturating_duration_since(Instant::now());
-        let until = u64::from_le_bytes(bytes).saturating_add(left.as_nanos() as u64);
+        let until = self.server_deadline(deadline, cancelled)?;
         let mut payload = exec.encode();
         payload.extend_from_slice(&until.to_le_bytes());
         if cancelled() {
@@ -113,6 +103,23 @@ impl Session {
             exec.limit,
             Some(deadline),
         ))
+    }
+
+    /// 应答传输只会缩短有效期，请求在途中停留不会推迟截止时刻。
+    fn server_deadline(&self, deadline: Instant, cancelled: &dyn Fn() -> bool) -> io::Result<u64> {
+        let (probe, clock) = self.submit(kind::CLOCK, Vec::new(), deadline)?;
+        let sample = receive(&clock, deadline, cancelled).and_then(finish);
+        if sample.is_err() {
+            self.connection.link.forget(probe);
+        }
+        let bytes = sample?
+            .try_into()
+            .map_err(|_| wire::invalid("invalid clock"))?;
+        let left = deadline.saturating_duration_since(Instant::now());
+        Ok(
+            u64::from_le_bytes(bytes)
+                .saturating_add(left.as_nanos().try_into().unwrap_or(u64::MAX)),
+        )
     }
 
     pub(crate) fn inspect(
@@ -220,10 +227,16 @@ impl Session {
                 payload = payload.bytes(&at.path);
             }
         }
+        let kind = if data.is_some() {
+            payload = payload.u64(self.server_deadline(deadline, cancelled)?);
+            kind::FILE_UNTIL
+        } else {
+            kind::FILE
+        };
         if cancelled() {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        let (id, replies) = self.submit(kind::FILE, payload.finish(), deadline)?;
+        let (id, replies) = self.submit(kind, payload.finish(), deadline)?;
         let result = (|| {
             let mut bytes = Vec::new();
             loop {

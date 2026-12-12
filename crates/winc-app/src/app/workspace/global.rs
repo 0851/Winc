@@ -465,6 +465,7 @@ impl App {
             return;
         }
 
+        self.blur_sidebar_page();
         let from = std::mem::replace(&mut self.panels.sidebar.view, view);
         self.panels.sidebar.view_slide = self
             .clock(crate::app::animation::VIEW_SLIDE)

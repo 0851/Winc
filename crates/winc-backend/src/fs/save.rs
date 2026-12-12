@@ -95,7 +95,19 @@ pub fn save(
     options: &SaveOptions<'_>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> Result<Metadata, SaveError> {
-    let path = path.as_ref();
+    save_resolved(path.as_ref(), options, write).map(|(metadata, _)| metadata)
+}
+
+/// 保存并返回写入后的文件信息和远端主机解析的目标路径。
+///
+/// # Errors
+///
+/// 文件无法写入或远端连接失效时返回保存错误。
+pub fn save_resolved(
+    path: &Path,
+    options: &SaveOptions<'_>,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> Result<(Metadata, Option<std::path::PathBuf>), SaveError> {
     let private = cfg!(unix) && options.private;
     // 远端由服务进程保存；本机专用的私有保存不能降级成普通远端保存。
     if let Some(at) = locate(path) {
@@ -107,13 +119,16 @@ pub fn save(
             .into());
         }
         let connection = remote::connection(&at.target)?;
-        return connection.save(&at.path, options.bom, options.in_memory, write);
+        let (metadata, resolved) =
+            connection.save(&at.path, options.bom, options.in_memory, write)?;
+        let real = resolved.as_deref().unwrap_or(&at.path);
+        return Ok((metadata, Some(crate::virtual_path(&at.target, real))));
     }
     // 符号链接写入其指向的文件，不替换链接本身。调用方已把能解析的路径换成了真实路径；到这里
     // 仍是符号链接的，指向的文件尚不存在，在它指向的位置新建。
     let linked = link_target(path);
     let path = linked.as_deref().unwrap_or(path);
-    save_local(path, options, write, &|| Ok(()))
+    save_local(path, options, write, &|| Ok(())).map(|metadata| (metadata, None))
 }
 
 /// 保存到已解析的本机路径，改名前再次核对目标。

@@ -157,6 +157,9 @@ impl App {
             return;
         }
 
+        if !visible {
+            self.blur_sidebar_page();
+        }
         let from = self.sidebar_shown();
         self.panels.sidebar.visible = visible;
         self.panels.sidebar.motion = self
@@ -198,7 +201,10 @@ impl App {
                 | Focus::CommitMessage
                 | Focus::CommitList
                 | Focus::SidebarPage
-        )
+        ) || (self.focus == Focus::PageField
+            && self
+                .keyboard_page()
+                .is_some_and(|doc| self.page_home_focus(doc) == Focus::SidebarPage))
     }
 
     /// 展开或收起文件树里第 `index` 行的目录，带动画。
