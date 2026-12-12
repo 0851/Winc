@@ -310,9 +310,6 @@ impl Link {
     }
 }
 
-/// 读到的一段数据，以及是否已到文件末尾。
-pub(crate) type Chunk = (Vec<u8>, bool);
-
 /// 把最后一帧换成结果：成功时是载荷，失败时是对端报告的错误。
 fn finish(frame: Frame) -> io::Result<Vec<u8>> {
     match frame.kind {

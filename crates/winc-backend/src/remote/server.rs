@@ -85,7 +85,7 @@ impl Readers {
 /// 线程应答错误。
 fn reads_only(frame: &Frame) -> bool {
     match frame.kind {
-        kind::READ_DIR => true,
+        kind::READ_DIR | kind::OPEN => true,
         kind::BATCH => (|| {
             let mut input = Reader::new(&frame.payload);
             for _ in 0..input.u32()? {
@@ -118,6 +118,7 @@ fn answer_read(frame: &Frame, output: &Output) -> io::Result<()> {
             Err(Failure::Request(error)) => reply(output, frame.id, Err(error)),
             Err(Failure::Output(error)) => Err(error),
         },
+        kind::OPEN => reply(output, frame.id, handle(frame)),
         _ => reply(output, frame.id, batch(&frame.payload)),
     }
 }
@@ -242,6 +243,7 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
         idle: Condvar::new(),
     });
     let running = Running::default();
+    let started = Instant::now();
     let readers = Readers::start(&output);
     let mut uploads: HashMap<u32, Upload> = HashMap::new();
     // 载荷超过一帧的请求：先到的各段按请求号存放；超过上限的内容丢弃，请求到达时应答错误。
@@ -263,12 +265,19 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
             continue;
         }
         let mut deadline = None;
+        if frame.kind == kind::CLOCK {
+            let nanos = started.elapsed().as_nanos() as u64;
+            if let Err(error) = reply(&output, frame.id, Ok(nanos.to_le_bytes().to_vec())) {
+                break Err(error);
+            }
+            continue;
+        }
         if frame.kind == kind::TIMED {
             let Some(end) = frame.payload.len().checked_sub(9) else {
                 break Err(wire::invalid("missing time limit"));
             };
             frame.kind = frame.payload[end];
-            if !matches!(frame.kind, kind::EXEC | kind::FILE) {
+            if frame.kind != kind::FILE {
                 break Err(wire::invalid("invalid timed request"));
             }
             let mut bytes = [0; 8];
@@ -290,6 +299,17 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
                 }
                 continue;
             }
+        }
+        if frame.kind == kind::EXEC_UNTIL {
+            let Some(end) = frame.payload.len().checked_sub(8) else {
+                break Err(wire::invalid("missing command deadline"));
+            };
+            let mut bytes = [0; 8];
+            bytes.copy_from_slice(&frame.payload[end..]);
+            let until = Duration::from_nanos(u64::from_le_bytes(bytes));
+            deadline = Some(started + until.min(started.elapsed() + Duration::from_secs(600)));
+            frame.kind = kind::EXEC;
+            frame.payload.truncate(end);
         }
         let sent = match frame.kind {
             kind::CANCEL => {
@@ -456,8 +476,11 @@ fn transfer(frame: &Frame, job: &Job, output: &Output) -> io::Result<Vec<u8>> {
         None
     };
     // 仅解析位置的请求在空版本标记后附加一个标记，不传输文件内容。
-    let resolve =
-        tracked && version.is_none() && data.is_none() && input.has_more() && input.u8()? == 1;
+    let resolve = if tracked && version.is_none() && data.is_none() && input.has_more() {
+        input.u8()?
+    } else {
+        0
+    };
     let mut protected = Vec::new();
     if data.is_some() && input.has_more() {
         if input.u8()? != 2 {
@@ -486,7 +509,17 @@ fn transfer(frame: &Frame, job: &Job, output: &Output) -> io::Result<Vec<u8>> {
             .unwrap_or_else(|| Instant::now() + Duration::from_secs(60)),
         cancelled: &cancelled,
     };
-    if resolve {
+    if resolve == 3 {
+        let (real, metadata) = crate::fs::FileAccess {
+            limit: usize::MAX,
+            ..access
+        }
+        .inspect(&target)?;
+        return Ok(wire::write_metadata(Writer::default(), &metadata)
+            .bytes(&host_path::wire(&real))
+            .finish());
+    }
+    if resolve == 1 {
         return Ok(host_path::wire(&access.resolve_file(&target)?));
     }
     let bytes = if let Some(data) = data {
@@ -549,6 +582,23 @@ fn handle(frame: &Frame) -> io::Result<Vec<u8>> {
                 Wire::Path(path) => crate::fs::symlink_metadata(path)?,
             };
             Ok(wire::write_metadata(Writer::default(), &metadata).finish())
+        }
+        kind::OPEN => {
+            let name = path(&mut input)?;
+            let len = input.u32()?.min(wire::MAX_READ) as usize;
+            input.finish()?;
+            let real = real_path(&name)?;
+            let mut metadata = crate::fs::metadata(&real)?;
+            let mut data = Vec::new();
+            if metadata.is_file() {
+                let opened = crate::fs::open(&real, len)?;
+                metadata = opened.metadata;
+                data = opened.head;
+            }
+            Ok(wire::write_metadata(Writer::default(), &metadata)
+                .bytes(&host_path::wire(&real))
+                .bytes(&data)
+                .finish())
         }
         kind::READ => {
             let (data, end) = read(&frame.payload)?;

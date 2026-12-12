@@ -502,6 +502,6 @@ impl App {
             return;
         };
         let (plugin, page) = (page.plugin.clone(), page.page.clone());
-        self.plugin_page_event(&plugin, &page, PageEvent::Restart);
+        self.page_tab_event(&plugin, &page, Some(doc), PageEvent::Restart);
     }
 }

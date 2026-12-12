@@ -8,6 +8,78 @@ use winc_backend::remote;
 use super::place::place;
 use super::*;
 
+/// 工作区切换时替换整份记录，旧请求不能跨越目录切换。
+#[derive(Debug, Default, Clone)]
+pub(super) struct Workspace(Option<Arc<std::sync::Mutex<Arc<Location>>>>);
+
+#[derive(Debug, Default)]
+struct Location {
+    root: Option<PathBuf>,
+    target: Option<Target>,
+}
+
+/// 读取线程收到消息时的工作区与连接。
+#[derive(Debug, Default)]
+pub(super) struct Receipt {
+    location: Arc<Location>,
+    session: Option<remote::Session>,
+}
+
+impl Workspace {
+    fn change(&mut self, root: Option<&Path>) {
+        let location = Location {
+            root: root.map(Path::to_owned),
+            target: root.and_then(winc_backend::locate).map(|at| at.target),
+        };
+        let location = Arc::new(location);
+        if let Some(current) = &self.0 {
+            *current
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = location;
+        } else {
+            self.0 = Some(Arc::new(std::sync::Mutex::new(location)));
+        }
+    }
+
+    pub(super) fn capture(&self) -> Receipt {
+        let Some(current) = &self.0 else {
+            return Receipt::default();
+        };
+        let location = current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let session = location.target.as_ref().and_then(remote::Session::capture);
+        Receipt { location, session }
+    }
+}
+
+impl Receipt {
+    pub(super) fn current(&self, code: &CodeProcesses, root: Option<&Path>) -> bool {
+        self.location.root.as_deref() == root
+            && code.source.0.as_ref().is_some_and(|current| {
+                Arc::ptr_eq(
+                    &self.location,
+                    &current
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                )
+            })
+    }
+
+    pub(super) fn session(&self, path: &Path) -> Result<Option<remote::Session>, (i32, String)> {
+        let Some(at) = winc_backend::locate(path) else {
+            return Ok(None);
+        };
+        self.session
+            .as_ref()
+            .filter(|s| self.location.target.as_ref() == Some(&at.target) && s.current())
+            .cloned()
+            .map(Some)
+            .ok_or_else(host::lost)
+    }
+}
+
 /// 工作区所在主机的连接状况。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Link {
@@ -53,6 +125,7 @@ impl CodeProcesses {
     pub(super) fn begin(&mut self, root: Option<&Path>, plugin: &str, process: Process) {
         if self.running.is_empty() {
             self.workspace = root.map(Path::to_path_buf);
+            self.source.change(root);
             self.connection_epoch = remote::connection_epoch();
             self.connection = root.and_then(winc_backend::locate).map(|at| {
                 let link = Link::of(&at.target);
@@ -86,6 +159,7 @@ impl App {
         let moved = code.workspace.as_deref() != root;
         if moved {
             code.workspace = root.map(Path::to_path_buf);
+            code.source.change(root);
             bodies.push(messages::notification("winc/workspaceChanged", place(root)));
         }
         if !moved && code.connection.is_none() {

@@ -116,7 +116,7 @@ fn remote_head(
     for (name, value) in env {
         exec = exec.env(name, value);
     }
-    let mut running = match session.spawn(dir, exec, deadline) {
+    let mut running = match session.spawn(dir, exec, deadline, &|| cancel.is_cancelled()) {
         Ok(running) => running,
         Err(error) if error.kind() == io::ErrorKind::TimedOut => {
             return Ok(HeadOutput {

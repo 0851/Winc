@@ -124,6 +124,22 @@ pub(super) fn read_file_ref(
     }
 }
 
+/// 文件操作与文件标记共用主机的盘符表示。
+pub(super) fn remote_path(target: &Target, path: &str) -> Option<PathBuf> {
+    if remote::host(target).is_some_and(remote::Host::is_windows) {
+        if path.contains('\\') {
+            return None;
+        }
+        if let Some(wire) = winc_backend::host_path::windows_text(path.as_bytes())
+            .as_deref()
+            .and_then(winc_backend::host_path::from_windows_text)
+        {
+            return Some(winc_backend::virtual_path(target, &wire));
+        }
+    }
+    Some(winc_backend::virtual_path(target, path.as_bytes()))
+}
+
 impl App {
     /// 本窗口工作区所在的远端主机，连接可用时才返回。工作区在本机或没有工作区时为 `None`。
     pub(super) fn code_connected_host(&self) -> Option<Target> {
@@ -142,19 +158,7 @@ impl App {
                 let target = Target::new(host)
                     .filter(|target| self.code_connected_host().as_ref() == Some(target));
                 let target = target.ok_or_else(|| Unreachable::Host(host.clone()))?;
-                if remote::host(&target).is_some_and(remote::Host::is_windows) {
-                    if path.contains('\\') {
-                        return Err(Unreachable::Host(host.clone()));
-                    }
-                    let native = winc_backend::host_path::windows_text(path.as_bytes());
-                    if let Some(wire) = native
-                        .as_deref()
-                        .and_then(winc_backend::host_path::from_windows_text)
-                    {
-                        return Ok(winc_backend::virtual_path(&target, &wire));
-                    }
-                }
-                Ok(winc_backend::virtual_path(&target, path.as_bytes()))
+                remote_path(&target, path).ok_or_else(|| Unreachable::Host(host.clone()))
             }
         }
     }

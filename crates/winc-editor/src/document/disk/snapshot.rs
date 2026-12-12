@@ -33,7 +33,12 @@ impl Document {
 
 impl Opened {
     /// 在工作线程上解码完整的文件快照，保留读取时的磁盘版本。
-    pub fn from_snapshot(path: &Path, bytes: &[u8], metadata: Metadata) -> Self {
+    pub fn from_snapshot(
+        path: &Path,
+        bytes: &[u8],
+        metadata: Metadata,
+        access: &winc_backend::fs::FileAccess<'_>,
+    ) -> Self {
         let mtime = metadata.modified;
         let len = metadata.len;
         let content = content(
@@ -47,6 +52,10 @@ impl Opened {
                 let decoded = charset::decode(bytes);
                 let rope = Rope::from_str(&decoded.text);
                 let loaded = Loaded {
+                    source: Some(loaded::Source::new(
+                        winc_backend::is_remote(path).then(|| Arc::from(path)),
+                        &metadata,
+                    )),
                     line_ending: LineEnding::detect(&rope),
                     text: Content::Rope(rope),
                     encoding: decoded.encoding,
@@ -59,7 +68,7 @@ impl Opened {
         );
         Self {
             content,
-            config: editorconfig::lookup(path),
+            config: editorconfig::scoped(path, access),
         }
     }
 }

@@ -123,7 +123,9 @@ fn session_response(session: Option<&Session>, id: Json, method: &str, body: Str
     if session.is_none_or(Session::current) {
         return body;
     }
-    let reason = if method == "winc/writeFile" {
+    let reason = if method == "winc/run" {
+        t!("plugin-log-code-run-unknown")
+    } else if method == "winc/writeFile" {
         t!("plugin-log-code-write-unknown")
     } else {
         t!("plugin-log-code-session-lost")
@@ -142,7 +144,7 @@ impl Reply {
             Err((_, text)) => text.len(),
             _ => 0,
         };
-        data + self.id.as_str().map_or(0, str::len) + 256
+        data + self.id.as_str().map_or(0, str::len) + 1024
     }
 }
 
@@ -324,6 +326,11 @@ pub(super) fn io_failure(path: &Path, error: &std::io::Error) -> Failure {
 /// 返回文件或程序未获授权的错误。
 pub(super) fn denied() -> Failure {
     (DENIED, t!("plugin-log-code-denied").to_owned())
+}
+
+/// 工作区或连接已变更。
+pub(super) fn lost() -> Failure {
+    (UNREACHABLE, t!("plugin-log-code-session-lost").to_owned())
 }
 
 /// 固定远端请求使用的连接，本机请求不占用连接。
@@ -528,7 +535,7 @@ fn expired_or_foreign_page_save_cannot_write() {
     let (tab, _) = app
         .open_page_tab(plugin, "grid", Some(&path), "grid")
         .unwrap();
-    app.page_dirty(plugin, "grid", tab, true, None, None);
+    app.page_dirty(plugin, "grid", tab, true, (None, None), None);
     app.save_page(tab, Some(dest.clone()), None);
     let save = Json::parse(&app.code_fake_sent(plugin).pop().unwrap()).unwrap();
     let token = save
@@ -763,7 +770,23 @@ fn run_program(
         MAX_OUTPUT,
         session,
     )
-    .map_err(|error| failed(error.to_string()))?;
+    .map_err(|error| {
+        if session.is_some()
+            && matches!(
+                error.kind(),
+                std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::TimedOut
+                    | std::io::ErrorKind::UnexpectedEof
+            )
+        {
+            (UNREACHABLE, t!("plugin-log-code-run-unknown").to_owned())
+        } else {
+            failed(error.to_string())
+        }
+    })?;
+    if session.is_some() && output.timed_out {
+        return Err((FAILED, t!("plugin-log-code-run-unknown").to_owned()));
+    }
     Ok(Payload::Program(output))
 }
 
@@ -846,6 +869,7 @@ impl App {
         method: &'static str,
         request: HostRequest,
         received: Instant,
+        receipt: &workspace::Receipt,
     ) {
         let Some(code) = self.contributions().and_then(|all| all.code.get(plugin)) else {
             return self.code_answer(plugin, id, method, Err(denied()));
@@ -858,14 +882,14 @@ impl App {
                     Err(error) => return self.code_answer(plugin, id, method, Err(error)),
                 };
                 let connection = match &place {
-                    Place::Remote(dir) => match session(dir) {
+                    Place::Remote(dir) => match receipt.session(dir) {
                         Ok(session) => session,
                         Err(error) => return self.code_answer(plugin, id, method, Err(error)),
                     },
                     Place::Local(_) => None,
                 };
                 let shell = self.format.formatter.shell().clone();
-                let deadline = Instant::now() + run.timeout;
+                let deadline = received + run.timeout;
                 return self.code_spawn(
                     plugin,
                     (id, method),
@@ -899,7 +923,7 @@ impl App {
             Ok(page) => page,
             Err(error) => return self.code_answer(plugin, id, method, Err(error)),
         };
-        let connection = match session(&path) {
+        let connection = match receipt.session(&path) {
             Ok(session) => session,
             Err(error) => return self.code_answer(plugin, id, method, Err(error)),
         };
@@ -1086,23 +1110,12 @@ impl App {
                 return;
             };
             if let Some(next) = done.front()
-                && let Some(peer) = &process.peer
-                && next.bytes()
-                    > Peer::<messages::Parsed>::OUTBOX_LIMITS
-                        .1
-                        .saturating_sub(peer.writing_bytes())
+                && !process.ready(next.bytes())
             {
-                if process
-                    .reply_wait
-                    .get_or_insert_with(Instant::now)
-                    .elapsed()
-                    >= EXIT_GRACE
-                {
-                    process.phase = Phase::Failed;
-                }
+                process.reply_wait = true;
                 return;
             }
-            process.reply_wait = None;
+            process.reply_wait = false;
             let Some(reply) = done.pop_front() else {
                 return;
             };

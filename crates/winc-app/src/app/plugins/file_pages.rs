@@ -129,7 +129,7 @@ impl App {
         origin: OpenOrigin,
     ) -> Option<(DocumentId, bool)> {
         let shown = self.show_code_page(plugin, page, Some(file))?;
-        if origin == OpenOrigin::User {
+        if origin == OpenOrigin::User && !self.plugin_page(shown.0).is_some_and(|p| p.detached()) {
             self.code_interacted(plugin);
         }
         Some(shown)

@@ -143,7 +143,7 @@ fn push_hit(
 /// 排版时量取文字和多行输入框：输入框已从页面中取出，折好的行留给绘制使用。
 struct Measurer<'a, 'f> {
     app: &'a App,
-    plugin: &'a str,
+    doc: DocumentId,
     images: HashMap<ImageId, MediaSource>,
     frame: &'a mut Frame<'f>,
     inputs: &'a mut [PageField],
@@ -172,7 +172,7 @@ impl PageMeasure for Measurer<'_, '_> {
     }
 
     fn image(&mut self, source: &MediaSource) -> Option<(f32, f32)> {
-        let path = self.app.page_image_id(self.plugin, source)?;
+        let path = self.app.page_image_id(self.doc, source)?;
         let slot = self.app.page_image_slots()?.get(&path);
         self.images.insert(path, source.clone());
         match slot {
@@ -201,7 +201,6 @@ impl PageMeasure for Measurer<'_, '_> {
 /// 绘制各行时共用的状态。
 struct RowPaint {
     doc: DocumentId,
-    plugin: String,
     stamp: (u64, u64, u64, u32),
     controls: crate::app::plugins::pages::controls::Controls,
     labels: HashMap<u32, HashMap<String, String>>,
@@ -282,7 +281,6 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     };
     let (tree, sidebar) = (Arc::clone(tree), page.sidebar);
     let mut view = std::mem::take(&mut page.view);
-    let plugin = std::mem::take(&mut page.plugin);
     let focus = focused.then(|| page.focus.take()).flatten();
     let typing = typing.then(|| page.focus.take()).flatten();
     let mut inputs = std::mem::take(&mut page.inputs);
@@ -314,10 +312,10 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         width,
         font,
         theme: typeset::theme_key(&app.palette, base),
-        images: app.page_assets_revision(&plugin),
+        images: app.page_assets_revision(doc),
     };
     let mut measure = Measurer {
-        plugin: &plugin,
+        doc,
         images: HashMap::new(),
         app,
         frame,
@@ -364,7 +362,6 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         controls,
         labels: std::mem::take(&mut layout.labels),
         readouts: std::mem::take(&mut layout.readouts),
-        plugin,
         left,
         area,
         focus,
@@ -391,7 +388,6 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     if let Some(page) = app.plugin_page_mut(doc) {
         page.controls = paint.controls;
         page.inputs = paint.inputs;
-        page.plugin = paint.plugin;
         page.view.hscroll = paint.hscroll;
         if let Some(focus) = paint.focus.or(paint.typing) {
             page.focus = Some(focus);

@@ -243,6 +243,9 @@ pub enum Launch {
     Spawned(Spawned),
 }
 
+/// 后台回收时中断管道操作。
+pub(crate) type Interrupt = Box<dyn FnOnce() + Send>;
+
 /// 可读的进程输出，支持在回收阶段中断本机套接字读取。
 pub trait OutputReader: Read + Send {
     /// 返回用于唤醒阻塞读取的操作。
@@ -346,37 +349,54 @@ impl Process {
     ///
     /// 进程无法启动或无法创建管道时返回错误。
     pub fn spawn(command: &mut Command) -> io::Result<Self> {
-        Self::spawn_with(command, Stdio::piped(), Stdio::piped())
+        Self::spawn_with(command, Stdio::piped(), Stdio::piped(), Stdio::piped())
     }
 
-    /// 两路输出使用独立的流，回收进程时可从监控线程关闭读取端。
+    /// 三路管道使用独立的流，回收进程时可从监控线程中断读写。
     ///
     /// # Errors
     ///
     /// 无法创建套接字或启动进程时返回错误。
     #[cfg(unix)]
-    pub(crate) fn rpc(command: &mut Command) -> io::Result<Spawned> {
+    pub(crate) fn rpc(command: &mut Command) -> io::Result<(Spawned, Option<Interrupt>)> {
         use std::os::fd::OwnedFd;
         use std::os::unix::net::UnixStream;
 
+        struct Input(std::sync::Arc<UnixStream>);
+        impl Write for Input {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                (&*self.0).write(bytes)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                (&*self.0).flush()
+            }
+        }
+
+        let (stdin, input) = UnixStream::pair()?;
+        let stdin = std::sync::Arc::new(stdin);
+        let cancel = std::sync::Arc::downgrade(&stdin);
         let (stdout, out) = UnixStream::pair()?;
         let (stderr, err) = UnixStream::pair()?;
-        let mut process = Self::spawn_with(
+        let process = Self::spawn_with(
             command,
+            OwnedFd::from(input).into(),
             OwnedFd::from(out).into(),
             OwnedFd::from(err).into(),
         )?;
-        let stdin = process
-            .0
-            .stdin
-            .take()
-            .ok_or_else(|| io::Error::other("Missing server stdin"))?;
-        Ok(Spawned {
-            stdin: Box::new(stdin),
-            stdout: Box::new(stdout),
-            stderr: Box::new(stderr),
-            control: Box::new(process),
-        })
+        Ok((
+            Spawned {
+                stdin: Box::new(Input(stdin)),
+                stdout: Box::new(stdout),
+                stderr: Box::new(stderr),
+                control: Box::new(process),
+            },
+            Some(Box::new(move || {
+                if let Some(stream) = cancel.upgrade() {
+                    let _ = stream.shutdown(std::net::Shutdown::Write);
+                }
+            })),
+        ))
     }
 
     /// 启动经管道通信的进程。
@@ -385,11 +405,16 @@ impl Process {
     ///
     /// 无法创建管道或启动进程时返回错误。
     #[cfg(not(unix))]
-    pub(crate) fn rpc(command: &mut Command) -> io::Result<Spawned> {
-        local(Self::spawn(command)?)
+    pub(crate) fn rpc(command: &mut Command) -> io::Result<(Spawned, Option<Interrupt>)> {
+        Ok((local(Self::spawn(command)?)?, None))
     }
 
-    fn spawn_with(command: &mut Command, stdout: Stdio, stderr: Stdio) -> io::Result<Self> {
+    fn spawn_with(
+        command: &mut Command,
+        stdin: Stdio,
+        stdout: Stdio,
+        stderr: Stdio,
+    ) -> io::Result<Self> {
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(command, 0);
         // 服务器在后台运行，不需要控制台窗口，也不接收发给应用控制台的 Ctrl+C。
@@ -399,11 +424,7 @@ impl Process {
             windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP
                 | windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
         );
-        let child = command
-            .stdin(Stdio::piped())
-            .stdout(stdout)
-            .stderr(stderr)
-            .spawn()?;
+        let child = command.stdin(stdin).stdout(stdout).stderr(stderr).spawn()?;
         #[cfg(windows)]
         let job = job_for(&child);
         Ok(Self(

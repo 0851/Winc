@@ -28,13 +28,14 @@ fn limits() -> Json {
     Json::object([
         ("message", number(MAX_BODY)),
         ("pages", number(winc_config::plugin::MAX_PAGES)),
+        ("pageTabs", number(code::MAX_PAGES)),
+        ("checkpointBytes", number(code::saving::MAX_CHECKPOINT)),
         ("pageOpens", number(winc_config::plugin::MAX_PAGE_OPENS)),
         (
             "documentLanguages",
             number(winc_config::plugin::MAX_DOCUMENT_LANGUAGES),
         ),
         ("retryMs", number(documents::RETRY.as_millis() as usize)),
-        ("retrySeconds", number(code::EXIT_GRACE.as_secs() as usize)),
         ("messageOther", number(MAX_OTHER)),
         ("oversizedIdBytes", number(MAX_REQUEST_ID)),
         ("requestIdBytes", number(MAX_REQUEST_ID)),
@@ -167,7 +168,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(3.0)),
+        ("revision", Json::Number(4.0)),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
         ("limits", limits()),
@@ -275,7 +276,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/showPick", "items.detail placeholder selected"),
                 ("winc/showInput", "value placeholder password"),
                 ("winc/run", "cwd stdin timeout"),
-                ("winc/setDirty", "page tab dirty version edits"),
+                ("winc/setDirty", "page tab dirty version edits checkpoint"),
                 ("winc/setFileMarks", "replace"),
                 ("winc/save", "page tab path remote version saveToken"),
                 ("winc/readFile", "offset length tab"),

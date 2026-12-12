@@ -109,10 +109,11 @@ fn queued_requests_expire_and_cannot_cross_a_reconnect() {
     let id = connection.link.waiting.lock().unwrap().next;
     let dir = crate::virtual_path(&target, b"/");
     let deadline = Instant::now() + Duration::from_millis(50);
-    let mut running = session.spawn(&dir, Exec::new("unused"), deadline).unwrap();
-    let error = running.read_cancellable(&mut [0], &|| false).unwrap_err();
+    let error = session
+        .spawn(&dir, Exec::new("unused"), deadline, &|| false)
+        .err()
+        .unwrap();
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-    drop(running);
     assert!(
         !connection
             .link
@@ -127,7 +128,11 @@ fn queued_requests_expire_and_cannot_cross_a_reconnect() {
     assert!(!session.current());
     assert!(replacement.current());
     let deadline = Instant::now() + Duration::from_secs(1);
-    assert!(session.spawn(&dir, Exec::new("unused"), deadline).is_err());
+    assert!(
+        session
+            .spawn(&dir, Exec::new("unused"), deadline, &|| false)
+            .is_err()
+    );
     disconnect(&target);
 }
 

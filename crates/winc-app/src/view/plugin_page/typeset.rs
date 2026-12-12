@@ -59,7 +59,7 @@ pub(super) fn lay(
     let mut images = HashMap::new();
     let mut refs = HashMap::new();
     for image in job.images {
-        if let Some(id) = app.page_image_id(measure.plugin, &image.source) {
+        if let Some(id) = app.page_image_id(measure.doc, &image.source) {
             let path = std::path::PathBuf::from(id.to_string());
             {
                 let size = match slots.get(&id).unwrap_or(&ImageSlot::Loading) {
@@ -234,7 +234,7 @@ pub(super) fn draw(
                     && let Some(id) = path.to_str().and_then(|s| s.parse::<ImageId>().ok())
                     && let Some(source) = images.get(&id)
                 {
-                    media::pixels(app, frame, (&paint.plugin, source), rect, clip, true);
+                    media::pixels(app, frame, (paint.doc, source), rect, clip, true);
                 }
             }
             Item::Check { rect, checked, .. } => draw_check(frame, p, at(rect), *checked, clip),

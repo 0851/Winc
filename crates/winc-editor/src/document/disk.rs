@@ -279,6 +279,7 @@ impl Document {
         let target = winc_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
         let written = self.write_content(&target, private)?;
         self.history.mark_saved();
+        self.written_source(&written);
         (self.disk_mtime, self.disk_len) = (written.modified, written.len);
         self.conflict = false;
         self.deleted_on_disk = false;
@@ -516,6 +517,7 @@ impl Document {
             self.selection = after.clamped(self.text.end_pos());
         }
         self.encoding = loaded.encoding;
+        self.source = loaded.source;
         self.escape_origin = loaded.origin;
         self.line_ending = loaded.line_ending;
         self.disk_mtime = loaded.mtime;
@@ -1020,6 +1022,7 @@ impl Document {
         }
         self.replace_text(loaded.text, loaded.line_ending);
         self.encoding = loaded.encoding;
+        self.source = loaded.source;
         self.escape_origin = loaded.origin;
         self.disk_mtime = loaded.mtime;
         self.disk_len = loaded.len;
@@ -1096,6 +1099,7 @@ fn load_as(
     let (text, damaged) = charset::decode_as(&bytes, base);
     let rope = Rope::from_str(&text);
     let loaded = Loaded {
+        source: Some(loaded::Source::opened(&opened)),
         line_ending: LineEnding::detect(&rope),
         text: Content::Rope(rope),
         encoding: if damaged { Encoding::Lossy } else { base },
@@ -1233,6 +1237,7 @@ impl Document {
             mtime: self.disk_mtime,
             len: self.disk_len,
             origin: converted.2,
+            source: self.source.clone(),
         });
     }
 }
@@ -1417,6 +1422,7 @@ fn load_with(
 
     let line_ending = LineEnding::detect(&rope);
     Ok(Loaded {
+        source: Some(loaded::Source::opened(&opened)),
         text: Content::Rope(rope),
         encoding,
         line_ending,
@@ -1434,8 +1440,10 @@ fn load_large(
     progress: Option<&ReadProgress>,
 ) -> Result<Loaded, OpenError> {
     let (len, mtime) = (opened.metadata.len, opened.metadata.modified);
+    let source = Some(loaded::Source::opened(&opened));
     let (large, encoding) = read_large(path, opened, chosen, progress)?;
     Ok(Loaded {
+        source,
         line_ending: if large.is_crlf() {
             LineEnding::CrLf
         } else {

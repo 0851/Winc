@@ -35,7 +35,8 @@ impl Winc {
     /// 进行其他询问（关闭标签时的保存确认）时，等该询问结束后再请求它退出。
     pub(super) fn advance_quit(&mut self) -> bool {
         if self.left_screen {
-            return !self.shared.lsp.borrow().running();
+            return !self.shared.lsp.borrow().running()
+                && !crate::app::plugins::code::launching_plugins();
         }
         if self.quitting.is_none() {
             if !self
@@ -101,7 +102,11 @@ impl Winc {
                     if let Some(slot) = self.windows.first_mut() {
                         slot.app.stop_all_lsp();
                     }
-                    let running = self.shared.lsp.borrow().running();
+                    for slot in &mut self.windows {
+                        slot.app.stop_code_plugins();
+                    }
+                    let running = self.shared.lsp.borrow().running()
+                        || crate::app::plugins::code::launching_plugins();
                     if running {
                         self.leave_screen();
                     }

@@ -92,6 +92,8 @@ pub enum NoticeAction {
     PluginLog(String),
     /// 「查看跳过项」：在只读标签中打开导入快捷键时跳过的项列表。
     ShowSkippedKeymap(String),
+    /// 将已脱离进程的页面恢复文本打开为未命名文档。
+    RecoverPage(DocumentId),
     /// 「打开设置」：打开插件设置页并定位到该设置，参数为插件标识和设置的键。
     ShowPluginSetting(Box<(String, String)>),
 }
@@ -130,6 +132,7 @@ impl NoticeAction {
         match self {
             NoticeAction::LspFailure { .. } => t!("lsp-show-log"),
             NoticeAction::OpenConfig(..) => t!("config-open"),
+            NoticeAction::RecoverPage(_) => t!("plugin-page-open-recovery"),
             NoticeAction::EnableLsp(_) => t!("lsp-enable"),
             NoticeAction::InstallLsp { label, .. } => label,
             NoticeAction::ShowOutput(_) | NoticeAction::GitOutput | NoticeAction::PluginLog(_) => {
@@ -493,6 +496,14 @@ impl App {
             NoticeAction::GrantPluginPermissions(grant) => {
                 let (approval, added) = *grant;
                 self.grant_plugin_permissions(approval, added);
+            }
+            NoticeAction::RecoverPage(id) => {
+                if let Some(text) = self
+                    .plugin_page(id)
+                    .and_then(|page| page.checkpoint.as_ref())
+                {
+                    self.new_file_with_text(text.to_string(), None);
+                }
             }
             NoticeAction::PluginLog(plugin) => self.show_plugin_log(&plugin),
             NoticeAction::ShowPluginSetting(setting) => {

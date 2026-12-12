@@ -33,7 +33,7 @@ impl App {
         let id = Arc::<str>::from(id);
         let persistent = page.editing.control(&id, Some(&widget));
         page.controls.patches.insert(id.clone(), widget);
-        let plugin = page.plugin.clone();
+        let plugin = (!page.detached()).then(|| page.plugin.clone());
         if property == "playing" {
             plugins.timers.sync_play(page);
         }
@@ -41,7 +41,9 @@ impl App {
         if persistent {
             self.page_modified(doc);
         }
-        self.code_interacted(&plugin);
+        if let Some(plugin) = plugin {
+            self.code_interacted(&plugin);
+        }
         self.request_redraw();
     }
 

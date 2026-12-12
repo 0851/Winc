@@ -68,6 +68,12 @@ pub(crate) mod kind {
     pub(crate) const FILE: u8 = 30;
     /// 有时限的请求，末段附带原类型及剩余纳秒数。
     pub(crate) const TIMED: u8 = 31;
+    /// 查询服务进程启动以来的纳秒数。
+    pub(crate) const CLOCK: u8 = 32;
+    /// 末段附带服务端单调时钟上的截止时刻。
+    pub(crate) const EXEC_UNTIL: u8 = 33;
+    /// 同一次打开返回真实路径、文件信息和首段内容。
+    pub(crate) const OPEN: u8 = 34;
     /// 读取符号链接的目标：载荷是路径，应答是目标的原始字节。
     pub(crate) const READ_LINK: u8 = 8;
     /// 创建目录：载荷是路径和是否连同各级上级目录一起创建（`u8`），应答为空。

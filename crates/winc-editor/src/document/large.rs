@@ -99,7 +99,7 @@ struct EncodedOriginal {
     file: Handle,
     size: u64,
     mtime: Option<Stamp>,
-    tail: Vec<u8>,
+    tail: Arc<Vec<u8>>,
 }
 
 /// 大文件的文本：原文留在磁盘上按需读取，内存里只保存新增的文字和片段表。
@@ -844,10 +844,12 @@ impl LargeText {
             .read_full(original.base + new_len - check as u64, &mut tail)
             .is_ok()
         {
-            original.tail = tail;
+            original.tail = Arc::new(tail);
         }
-        original.checkpoints.retain(|c| c.byte < line_byte);
-        original.marks.retain(|m| m.byte < line_byte);
+        let checkpoints = Arc::make_mut(&mut original.checkpoints);
+        let marks = Arc::make_mut(&mut original.marks);
+        checkpoints.retain(|c| c.byte < line_byte);
+        marks.retain(|m| m.byte < line_byte);
         segment.checkpoints[0] = Checkpoint {
             line: 0,
             byte: line_byte,
@@ -858,10 +860,8 @@ impl LargeText {
             byte: c.byte,
             char: start.char + c.char,
         };
-        original
-            .checkpoints
-            .extend(segment.checkpoints.iter().map(shift));
-        original.marks.extend(segment.marks.iter().map(shift));
+        checkpoints.extend(segment.checkpoints.iter().map(shift));
+        marks.extend(segment.marks.iter().map(shift));
         original.len = segment.end;
         original.chars = start.char + segment.chars;
         original.newlines = start.line + segment.newlines;
@@ -892,7 +892,19 @@ impl LargeText {
         let pieces = self.pieces.capacity() * size_of::<Piece>();
         let index =
             (self.chars_before.capacity() + self.lines_before.capacity()) * size_of::<u64>();
-        self.added.capacity() + pieces + index
+        let original = &self.original;
+        let checkpoints =
+            (original.checkpoints.capacity() + original.marks.capacity()) * size_of::<Checkpoint>();
+        self.added.capacity()
+            + pieces
+            + index
+            + checkpoints
+            + original.tail.capacity()
+            + self
+                .decoded_from
+                .as_ref()
+                .map_or(0, |raw| raw.tail.capacity())
+            + size_of::<Self>()
     }
 
     /// 返回 `from` 到 `to`（字符偏移）之间的字节数，用于复制之前判断是否超过上限。

@@ -140,6 +140,10 @@ pub(crate) struct PluginPage {
     pub(super) editing: Editing,
     /// 首次读取文件时记录版本，成功写入后更新。
     pub(super) disk: Option<DiskVersion>,
+    /// 同一次运行留下的页面共享停止时的图片库。
+    pub(super) frozen: Option<Arc<code::assets::Assets>>,
+    /// 插件最近提交的恢复文本。
+    pub(in crate::app) checkpoint: Option<Arc<str>>,
     /// 页面的状态。
     pub state: PageState,
     /// 内容向上滚动的距离（像素）。
@@ -444,10 +448,19 @@ pub(crate) enum PageEvent {
 struct Directory {
     tabs: HashMap<String, BTreeSet<u64>>,
     trees: HashMap<u64, usize>,
+    frozen: HashMap<u64, usize>,
     bytes: usize,
 }
 
 impl Directory {
+    fn retain_assets(&mut self, assets: &code::assets::Assets) {
+        let count = self.frozen.entry(assets.revision()).or_default();
+        if *count == 0 {
+            self.bytes += assets.bytes();
+        }
+        *count += 1;
+    }
+
     fn attach(&mut self, state: &PageState) {
         if let PageState::Ready(tree) = state
             && tree.image_bytes() != 0
@@ -502,6 +515,11 @@ pub(crate) struct PluginPages {
 pub(crate) type PendingChange = (DocumentId, String, String, PageEvent);
 
 impl PluginPages {
+    /// 限制本窗口同时保留的页面和恢复副本总数。
+    pub(super) fn full(&self) -> bool {
+        self.pages.len() >= code::MAX_PAGES
+    }
+
     /// 登记页面，恢复的标签沿用原编号，按编号插入。
     pub(super) fn register_tab(
         &mut self,
@@ -536,6 +554,8 @@ impl PluginPages {
                 file: file.map(Path::to_path_buf),
                 editing: Editing::Inactive,
                 disk: file.map(|_| DiskVersion::default()),
+                frozen: None,
+                checkpoint: None,
                 state: PageState::Starting,
                 scroll: 0.0,
                 focus: None,
@@ -738,6 +758,15 @@ impl PluginPages {
         Some(page)
     }
 
+    /// 同一次运行的图片库只计费一次，最后一个引用关闭时释放。
+    pub(super) fn freeze(&mut self, doc: DocumentId, assets: Arc<code::assets::Assets>) {
+        let Some(at) = self.index(doc) else { return };
+        let page = &mut self.pages[at];
+        let dir = self.directory.entry(page.plugin.clone()).or_default();
+        dir.retain_assets(&assets);
+        page.frozen = Some(assets);
+    }
+
     /// 路径或标签次序发生变化时重建文件索引。
     pub(super) fn index_files(&mut self) {
         self.files.clear();
@@ -751,6 +780,9 @@ impl PluginPages {
                 .or_default()
                 .insert(page.doc.0);
             dir.attach(&page.state);
+            if let Some(assets) = &page.frozen {
+                dir.retain_assets(assets);
+            }
             if let Some(file) = &page.file {
                 self.files
                     .entry(page.plugin.clone())
@@ -832,6 +864,7 @@ impl PluginPages {
     }
 
     /// 返回插件 `plugin` 的页面 `page` 最先打开的标签。
+    #[cfg(test)]
     pub(crate) fn first_of(&self, plugin: &str, page: &str) -> Option<DocumentId> {
         (self.pages.iter())
             .find(|open| open.plugin == plugin && open.page == page)
@@ -870,6 +903,15 @@ impl PluginPages {
         self.edited.remove(&doc);
         if let Some(dir) = self.directory.get_mut(&removed.plugin) {
             dir.detach(&removed.state);
+            if let Some(assets) = &removed.frozen
+                && let Some(count) = dir.frozen.get_mut(&assets.revision())
+            {
+                *count -= 1;
+                if *count == 0 {
+                    dir.frozen.remove(&assets.revision());
+                    dir.bytes -= assets.bytes();
+                }
+            }
             if let Some(ids) = dir.tabs.get_mut(&removed.page) {
                 ids.remove(&doc.0);
                 if ids.is_empty() {
@@ -979,25 +1021,29 @@ impl App {
         title: &str,
     ) -> Option<(DocumentId, bool)> {
         let plugins = self.plugins.as_mut()?;
-        let documents = &self.editor.documents;
         let before = plugins.pages.pages.len();
         plugins
             .pages
             .pages
-            .retain(|open| open.sidebar || documents.iter().any(|doc| doc.id == open.doc));
+            .retain(|open| open.sidebar || self.editor.page_index(open.doc).is_some());
         if before != plugins.pages.pages.len() {
             plugins.pages.index_files();
         }
         let existing = plugins.pages.find(plugin, page, file);
         self.close_settings();
-        let (doc, opened) = match existing
-            .and_then(|doc| (self.editor.documents.iter()).position(|d| d.id == doc))
-        {
+        let (doc, opened) = match existing.and_then(|doc| self.editor.page_index(doc)) {
             Some(index) => {
                 self.activate_tab(index);
                 (self.editor.documents[index].id, false)
             }
             None => {
+                if self.plugins.as_ref()?.pages.full() {
+                    self.notify(
+                        NoticeKind::Error,
+                        t!("plugin-page-limit", count = code::MAX_PAGES),
+                    );
+                    return None;
+                }
                 let index = self.editor.open_page(title);
                 let doc = self.editor.documents[index].id;
                 let plugins = self.plugins.as_mut()?;

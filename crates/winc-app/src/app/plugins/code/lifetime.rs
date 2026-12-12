@@ -6,6 +6,19 @@ use crate::app::plugins::pages::Editing;
 
 pub(super) const MAX_CRASHES: usize = 256;
 
+impl Process {
+    /// 同步撤销授权并发出终止信号，容器交给后台回收。
+    fn stop(&mut self) {
+        self.phase = Phase::Failed;
+        if let Some(peer) = &self.peer {
+            peer.terminate();
+        }
+        self.launch.take();
+        self.jobs.clear();
+        self.owner = Arc::new(());
+    }
+}
+
 impl App {
     /// 只允许当前运行的进程分派消息。
     pub(super) fn code_dispatching(&self, plugin: &str, generation: u64) -> bool {
@@ -35,8 +48,8 @@ impl App {
                 .filter(|page| affected(page))
                 .any(|page| {
                     self.editor
-                        .document(page.doc)
-                        .is_some_and(|doc| doc.is_dirty())
+                        .page_index(page.doc)
+                        .is_some_and(|i| self.editor.documents[i].is_dirty())
                         || composing == Some(page.doc)
                         || self.page_request_pending(page.doc)
                 })
@@ -54,29 +67,46 @@ impl App {
         let Some(plugins) = &mut self.plugins else {
             return;
         };
-        let mut retained = false;
+        let mut retained = Vec::new();
+        let mut released = Vec::new();
         for page in plugins.pages.iter_mut().filter(|page| {
             !page.detached() && page.file.is_some() && plugin.is_none_or(|id| id == page.plugin)
         }) {
-            let Some(doc) = self.editor.document_mut(page.doc) else {
+            let Some(index) = self.editor.page_index(page.doc) else {
                 continue;
             };
+            let doc = &mut self.editor.documents[index];
             if doc.is_dirty()
                 || composing == Some(page.doc)
                 || plugins.code.saving.iter().any(|p| p.tab == page.doc)
             {
                 doc.history.mark_unsaved();
                 page.editing = Editing::Detached;
-                retained = true;
+                retained.push((page.doc, page.plugin.clone()));
             } else {
                 doc.revision = 0;
-                page.inputs.clear();
-                page.controls = Default::default();
+                released.push((
+                    std::mem::take(&mut page.inputs),
+                    std::mem::take(&mut page.controls),
+                ));
+                page.checkpoint = None;
                 page.editing = Editing::Inactive;
                 page.disk = Some(Default::default());
             }
         }
-        if retained {
+        if !released.is_empty() {
+            winc_editor::background::spawn(move || drop(released));
+        }
+        if !retained.is_empty() {
+            let mut frozen = HashMap::new();
+            for (doc, name) in retained {
+                if let Some(process) = plugins.code.running.get_mut(&name) {
+                    let assets = frozen
+                        .entry(name)
+                        .or_insert_with(|| Arc::new(std::mem::take(&mut process.assets)));
+                    plugins.pages.freeze(doc, Arc::clone(assets));
+                }
+            }
             self.notify(NoticeKind::Error, t!("plugin-page-detached"));
         }
     }
@@ -87,25 +117,29 @@ impl App {
             return;
         };
         let code = &mut plugins.code;
-        let Some(mut process) = code.running.remove(plugin) else {
+        let Some(process) = code.running.get_mut(plugin) else {
             return;
         };
         for pending in code.saving.iter_mut().filter(|p| p.plugin == plugin) {
             pending.until = Instant::now();
         }
+        process.stop();
         let generation = process.generation;
         let followed = std::mem::take(&mut process.followed);
-        drop(process);
         self.detach_pages(Some(plugin));
         let Some(plugins) = &mut self.plugins else {
             return;
         };
         let code = &mut plugins.code;
+        let removed = code.running.remove(plugin);
+        winc_editor::background::spawn(move || drop(removed));
         if crashed {
             if code.crashes.len() == MAX_CRASHES {
                 code.crashes.pop_front();
             }
-            code.crashes.push_back((plugin.to_owned(), Instant::now()));
+            let now = Instant::now();
+            code.crashes.push_back((plugin.to_owned(), now));
+            code.documents.reconsider(now);
         }
         if !followed.is_empty() {
             code.mark_epoch = code.mark_epoch.wrapping_add(1);
@@ -116,11 +150,22 @@ impl App {
     }
 
     /// 关闭窗口或停用模块时撤销所有启动、任务及文档订阅。
-    pub(in crate::app) fn stop_code_plugins(&mut self) {
+    pub(crate) fn stop_code_plugins(&mut self) {
         let Some(plugins) = &mut self.plugins else {
             return;
         };
-        plugins.code = CodeProcesses::default();
+        for process in plugins.code.running.values_mut() {
+            process.stop();
+        }
+        let mut code = std::mem::take(&mut plugins.code);
+        code.saving.clear();
+        if !code.running.is_empty()
+            || !code.colors.is_empty()
+            || !code.line_marks.is_empty()
+            || !code.documents.retired.is_empty()
+        {
+            winc_editor::background::spawn(move || drop(code));
+        }
         plugins.images = Default::default();
         plugins.timers = Default::default();
         self.preview.pages = Default::default();

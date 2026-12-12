@@ -309,11 +309,11 @@ impl PageImages {
 
 impl App {
     /// 解析节点的图片引用。矢量图的前景色取页面正文颜色。
-    fn page_source(&self, plugin: &str, source: &MediaSource) -> Option<Source> {
+    fn page_source(&self, doc: DocumentId, source: &MediaSource) -> Option<Source> {
         let blob = match source {
             MediaSource::Blob(blob) => blob.clone(),
             MediaSource::Key(key, svg) => self
-                .page_asset(plugin, key)
+                .page_asset(doc, key)
                 .filter(|blob| !svg || blob.mime == "image/svg+xml")?,
         };
         let c = self.palette.text;
@@ -322,8 +322,8 @@ impl App {
     }
 
     /// 解析排版用的图片槽位名。
-    pub(crate) fn page_image_id(&self, plugin: &str, source: &MediaSource) -> Option<ImageId> {
-        Some(self.page_source(plugin, source)?.id())
+    pub(crate) fn page_image_id(&self, doc: DocumentId, source: &MediaSource) -> Option<ImageId> {
+        Some(self.page_source(doc, source)?.id())
     }
 
     /// 记录本帧显示的页面，在重排或页面重新出现后更新依赖的图片。
@@ -354,11 +354,11 @@ impl App {
     /// 登记本帧用到的显示尺寸，缺少像素时直接从当前页面取图片字节。
     pub(crate) fn request_page_pixels(
         &mut self,
-        plugin: &str,
+        doc: DocumentId,
         media: &MediaSource,
         size: (u32, u32),
     ) -> Option<ImageId> {
-        let source = self.page_source(plugin, media)?;
+        let source = self.page_source(doc, media)?;
         let path = source.id();
         let images = &mut self.plugins.as_mut()?.images;
         if !images.slots.contains_key(&path) {

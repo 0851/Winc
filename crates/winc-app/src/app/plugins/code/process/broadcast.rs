@@ -24,6 +24,29 @@ struct Delivery {
 }
 
 impl Broadcast {
+    /// 尚未更新的标签仍按旧顺序报告选择。
+    pub(in crate::app::plugins) fn remap(&self, doc: DocumentId, id: &str, value: &mut Json) {
+        let removal = if let Some(ready) = &self.ready
+            && ready.docs.contains(&doc)
+        {
+            ready.removal.clone()
+        } else if self.node.is_none() {
+            self.groups
+                .iter()
+                .find(|(_, docs)| docs.contains(&doc))
+                .and_then(|(tree, _)| tree.tab_removal(&self.id))
+        } else {
+            None
+        };
+        if let Some((group, at, count, accordion)) = removal
+            && group == id
+        {
+            let selected = value.as_number().map(|n| n as u16);
+            *value = crate::app::plugins::pages::after_removal(selected, at, count, accordion)
+                .map_or(Json::Null, |i| Json::Number(f64::from(i)));
+        }
+    }
+
     pub(super) fn render(tree: Arc<PageTree>, docs: Vec<DocumentId>) -> Self {
         Self {
             ready: Some(Delivery {

@@ -45,7 +45,7 @@ pub(super) struct Refused;
 
 /// 一个插件进程送来的图片，键为插件起的名字。
 #[derive(Debug)]
-pub(super) struct Assets {
+pub(in crate::app::plugins) struct Assets {
     entries: HashMap<String, Entry>,
     /// 只在超出预算时按写入顺序查找可清除的图片。
     order: BTreeMap<u64, String>,
@@ -88,8 +88,13 @@ impl Assets {
         self.budget.saturating_sub(self.bytes)
     }
 
-    /// 内容的版本号。
-    pub(super) fn revision(&self) -> u64 {
+    /// 条目占用的总字节数。
+    pub(in crate::app::plugins) fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// 图片库的内容版本。
+    pub(in crate::app::plugins) fn revision(&self) -> u64 {
         self.revision
     }
 
@@ -254,7 +259,7 @@ impl App {
                 .put(key, blob, pages.retained_bytes(plugin, &[]), || {
                     let mut keys = HashSet::new();
                     let mut seen = HashSet::new();
-                    for page in pages.of_plugin(plugin) {
+                    for page in pages.of_plugin(plugin).filter(|page| !page.detached()) {
                         if let PageState::Ready(tree) = &page.state
                             && seen.insert(tree.revision)
                         {
@@ -273,17 +278,23 @@ impl App {
         }
     }
 
-    /// 插件 `plugin` 用 `winc/putImage` 送来的键为 `key` 的图片。
-    pub(crate) fn page_asset(&self, plugin: &str, key: &str) -> Option<Blob> {
-        let process = self.plugins.as_ref()?.code.running.get(plugin)?;
-        process.assets.get(key).cloned()
+    fn page_assets(&self, doc: DocumentId) -> Option<&Assets> {
+        let plugins = self.plugins.as_ref()?;
+        let page = plugins.pages.get(doc)?;
+        if page.detached() {
+            return page.frozen.as_deref();
+        }
+        Some(&plugins.code.running.get(&page.plugin)?.assets)
     }
 
-    /// 插件 `plugin` 的图片库的版本号，没有进程时为 0。
-    pub(crate) fn page_assets_revision(&self, plugin: &str) -> u64 {
-        (self.plugins.as_ref())
-            .and_then(|plugins| plugins.code.running.get(plugin))
-            .map_or(0, |process| process.assets.revision())
+    /// 标签所属进程的图片。
+    pub(crate) fn page_asset(&self, doc: DocumentId, key: &str) -> Option<Blob> {
+        self.page_assets(doc)?.get(key).cloned()
+    }
+
+    /// 标签所属图片库的版本号。
+    pub(crate) fn page_assets_revision(&self, doc: DocumentId) -> u64 {
+        self.page_assets(doc).map_or(0, Assets::revision)
     }
 }
 

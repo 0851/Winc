@@ -73,7 +73,7 @@ impl App {
         };
         page.focus = Some(key.to_owned());
         page.view.choose(key, info.rendered, value);
-        let plugin = page.plugin.clone();
+        let plugin = (!page.detached()).then(|| page.plugin.clone());
         if let (Some(id), Some(plugins)) = (info.id, self.plugins.as_mut()) {
             let value = value.map_or(Json::Null, |at| Json::Number(f64::from(at)));
             let persistent = plugins
@@ -84,7 +84,9 @@ impl App {
             if persistent {
                 self.page_modified(doc);
             }
-            self.code_interacted(&plugin);
+            if let Some(plugin) = plugin {
+                self.code_interacted(&plugin);
+            }
         }
         self.request_redraw();
     }

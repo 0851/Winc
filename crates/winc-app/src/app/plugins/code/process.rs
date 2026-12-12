@@ -68,13 +68,22 @@ pub(super) fn program_path(
     found.ok_or_else(|| t!("settings-plugin-code-program-missing", program = program))
 }
 
-/// 按 `launch` 启动进程，`wake` 在有消息到达时调用。要等待用户 shell 的环境，在后台线程调用。
-fn launch_process(
+/// 仅覆盖启动子进程至移交句柄之间的时间，不包含查找程序的等待。
+static LAUNCHES: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// 所有窗口撤销启动请求后，检查已通过取消检查的启动任务是否已释放句柄。
+pub(crate) fn launching_plugins() -> bool {
+    matches!(
+        LAUNCHES.try_write(),
+        Err(std::sync::TryLockError::WouldBlock)
+    )
+}
+
+/// 在后台等待环境并展开程序和参数。
+fn launch_command(
     shell: &winc_editor::shell::Shell,
     launch: &CodeLaunch,
-    cancelled: impl Fn() -> bool,
-    wake: impl Fn() + Send + Sync + 'static,
-) -> Result<Peer<Parsed>, String> {
+) -> Result<std::process::Command, String> {
     let (program, args) = (launch.words.split_first())
         .ok_or_else(|| t!("settings-plugin-code-program-missing", program = ""))?;
     let path = program_path(shell, &expand(program, &launch.folder))?;
@@ -82,16 +91,7 @@ fn launch_process(
     command
         .args(args.iter().map(|arg| expand(arg, &launch.folder)))
         .current_dir(&launch.folder);
-    if cancelled() {
-        return Err(String::new());
-    }
-    Peer::start_with(
-        Launch::Command(command),
-        messages::MAX_MESSAGE,
-        messages::decode,
-        wake,
-    )
-    .map_err(|error| error.to_string())
+    Ok(command)
 }
 
 /// 返回标准错误末尾的最后一行有内容的文字，过长时截短。
@@ -124,15 +124,11 @@ impl Process {
             };
             let bytes = body.len();
             if !self.enqueue(bytes, now, move || body) {
-                let since = *self.stalled.get_or_insert(now);
-                if now.saturating_duration_since(since) >= EXIT_GRACE {
-                    self.phase = Phase::Failed;
-                    return None;
-                }
                 return Some(now + documents::RETRY);
             }
-            self.stalled = None;
-            if self.reopen.pop_front().is_none() {
+            if let Some(doc) = self.reopen.pop_front() {
+                self.opened.insert(doc);
+            } else {
                 self.queue.pop_front();
                 self.queued_bytes -= bytes;
             }
@@ -193,15 +189,30 @@ impl App {
         process.generation = generation;
         process.launch = Some(pending);
         process.command.clone_from(&command);
-        let mut retitled = std::collections::BTreeSet::new();
+        let mut old = Vec::new();
         for page in plugins.pages.of_plugin_mut(plugin) {
             self.preview.pages.forget(page.doc);
-            page.state = PageState::Starting;
-            retitled.insert(page.page.clone());
+            old.push(std::mem::replace(&mut page.state, PageState::Starting));
+            if let Some(at) = self.editor.page_index(page.doc) {
+                let title = page.file.as_deref().map_or_else(
+                    || {
+                        plugins
+                            .active
+                            .code_title(&CodeTarget::Page {
+                                plugin: plugin.into(),
+                                page: page.page.clone(),
+                            })
+                            .to_owned()
+                    },
+                    |file| winc_editor::display_name(file).into_owned(),
+                );
+                self.editor.documents[at].title = Some(title);
+            }
             process.reopen.push_back(page.doc);
         }
         plugins.pages.index_files();
         plugins.code.begin(self.editor.root(), plugin, process);
+        let source = plugins.code.source.clone();
         let started = t!("plugin-log-code-started", command = command);
         self.start_plugin_log(plugin, generation, &started);
         let id = plugin.to_owned();
@@ -215,19 +226,33 @@ impl App {
             if weak.strong_count() == 0 {
                 return;
             }
-            let result = launch_process(&shell, &launch, || weak.strong_count() == 0, wake);
-            let Some(slot) = weak.upgrade() else { return };
-            let _ = slot.set(result);
-            drop(slot);
+            let command = launch_command(&shell, &launch);
+            let guard = LAUNCHES
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if weak.strong_count() != 0 {
+                let result = command.and_then(|command| {
+                    Peer::start_with(
+                        Launch::Command(command),
+                        messages::MAX_MESSAGE,
+                        move |body| messages::decode(body, &source),
+                        wake,
+                    )
+                    .map_err(|error| error.to_string())
+                });
+                if let Some(slot) = weak.upgrade() {
+                    let _ = slot.set(result);
+                }
+            }
+            drop(guard);
             let started = CodeStarted {
                 plugin: id,
                 generation,
             };
             let _ = proxy.send_event(UserEvent::CodePluginStarted(Box::new(started)));
         });
-        // 上一个进程用 `winc/setTitle` 改过的标题不再适用，新进程启动时恢复清单中的标题。
-        for page in retitled {
-            self.code_set_title(plugin, &page, None, "");
+        if !old.is_empty() {
+            winc_editor::background::spawn(move || drop(old));
         }
         self.request_redraw();
         Ok(true)
@@ -249,13 +274,16 @@ impl App {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
-        let mut any = false;
+        let mut old = Vec::new();
         for page in plugins.pages.of_plugin_mut(plugin) {
             self.preview.pages.forget(page.doc);
-            page.state = PageState::Failed(message.to_owned());
-            any = true;
+            old.push(std::mem::replace(
+                &mut page.state,
+                PageState::Failed(message.to_owned()),
+            ));
         }
-        if any {
+        if !old.is_empty() {
+            winc_editor::background::spawn(move || drop(old));
             plugins.pages.index_files();
             self.request_redraw();
         }
@@ -396,14 +424,29 @@ impl App {
             return;
         };
         let generation = process.generation;
-        let Some(peer) = process.peer.as_ref() else {
-            return;
-        };
-        let more = peer.drain(BATCH, &mut items);
+        let mut more = false;
         // 连续的标准错误行合成一次写入记录。
         let mut stderr = String::new();
         let mut changed = HashSet::new();
-        for item in items {
+        for _ in 0..BATCH {
+            let Some(process) = self
+                .plugins
+                .as_ref()
+                .and_then(|p| p.code.running.get(plugin))
+                .filter(|p| p.generation == generation)
+            else {
+                return;
+            };
+            if process.building.is_some()
+                || process.broadcast.is_some()
+                || !process.backlog.is_empty()
+            {
+                more = false;
+                break;
+            }
+            let Some(peer) = &process.peer else { break };
+            more = peer.drain(1, &mut items);
+            let Some(item) = items.pop() else { break };
             if !matches!(&item, Incoming::Message(parsed) if matches!(parsed.inbound, Inbound::Update { .. }))
             {
                 self.finish_updates(&mut changed);
@@ -496,6 +539,25 @@ impl App {
             request: Ok(request),
         } = &parsed.inbound
         {
+            if !matches!(request, Request::Ask(_))
+                && !self
+                    .plugins
+                    .as_ref()
+                    .is_some_and(|p| parsed.receipt.current(&p.code, self.editor.root()))
+            {
+                return self.code_answer(plugin, id.clone(), method, Err(host::lost()));
+            }
+            if let Request::GetEditor { text } = request
+                && !self.editor_ready(plugin, *text, id)
+                && let Some(process) = self
+                    .plugins
+                    .as_mut()
+                    .and_then(|p| p.code.running.get_mut(plugin))
+            {
+                process.read_ready = now + documents::RETRY;
+                process.backlog.push_back(parsed);
+                return;
+            }
             let target = match request {
                 Request::GetEditor { .. } => self.code_document().map(|doc| doc.id),
                 Request::ApplyEdit(edit) => Some(DocumentId(edit.document)),
@@ -514,11 +576,19 @@ impl App {
                     .get(plugin)
                     .map_or(&[][..], |c| &c.grants);
                 if let Some(doc) = self.editor.document(document) {
+                    if let Some(path) = doc.path.as_deref()
+                        && winc_backend::is_remote(path)
+                        && !grants.contains(&Permission::AllFiles)
+                        && parsed.receipt.session(path).is_err()
+                    {
+                        return self.code_answer(plugin, id.clone(), method, Err(host::lost()));
+                    }
                     match scope::Check::permitted(
                         &mut parsed.check,
                         grants,
                         self.editor.root(),
                         doc,
+                        Some(&parsed.receipt),
                     ) {
                         None => {
                             process.read_ready = process.read_ready.max(now + documents::RETRY);
@@ -539,7 +609,10 @@ impl App {
             }
         }
         let Parsed {
-            inbound, received, ..
+            inbound,
+            received,
+            receipt,
+            ..
         } = parsed;
         if matches!(
             inbound,
@@ -601,9 +674,17 @@ impl App {
                 page,
                 tab,
                 dirty,
+                checkpoint,
                 version,
                 edits,
-            } => self.page_dirty(plugin, &page, DocumentId(tab), dirty, version, edits),
+            } => self.page_dirty(
+                plugin,
+                &page,
+                DocumentId(tab),
+                dirty,
+                (version, checkpoint),
+                edits,
+            ),
             Inbound::PageReply { id, success } => self.page_reply(plugin, id, success, received),
             Inbound::SetStatus(update) => self.code_set_status(plugin, update),
             Inbound::SetFileMarks(update) => self.code_set_file_marks(plugin, update),
@@ -621,7 +702,15 @@ impl App {
                 line,
                 column,
                 text,
-            } => self.code_open_file(plugin, &file, (line, column), text, received),
+            } => {
+                if self
+                    .plugins
+                    .as_ref()
+                    .is_some_and(|p| receipt.current(&p.code, self.editor.root()))
+                {
+                    self.code_open_file(plugin, &file, (line, column), text, (received, &receipt));
+                }
+            }
             Inbound::Request { id, method } => {
                 let text = t!("plugin-log-code-request", method = method);
                 self.code_log(plugin, &text);
@@ -638,7 +727,7 @@ impl App {
                 id,
                 method,
                 request,
-            } => self.code_request(plugin, id, method, request, received),
+            } => self.code_request(plugin, id, method, request, received, &receipt),
             Inbound::Oversized(id, reason) => {
                 if let Some(process) = self
                     .plugins
@@ -678,7 +767,7 @@ impl App {
             .pages
             .iter()
             .take(MAX_TABS)
-            .filter(|page| page.plugin == plugin)
+            .filter(|page| page.plugin == plugin && !page.detached())
             .filter_map(|page| page.file.as_deref())
             .collect();
         let mut documents: Vec<_> = self.editor.active().map(|doc| doc.id).into_iter().collect();
@@ -769,7 +858,7 @@ impl App {
         file: &FileRef,
         (line, column): (Option<usize>, Option<usize>),
         text: bool,
-        received: Instant,
+        (received, receipt): (Instant, &workspace::Receipt),
     ) {
         let reached = match file {
             FileRef::Local(path) => {
@@ -791,13 +880,16 @@ impl App {
                 return;
             }
         };
+        let Ok(session) = receipt.session(&path) else {
+            return self.code_log(plugin, t!("plugin-log-code-session-lost"));
+        };
         if !self.code_allowed(plugin, "winc/openFile", received) {
             return;
         }
         match self.code_file_root(plugin) {
             Err((_, reason)) => return self.code_log(plugin, &reason),
             Ok(Some(root)) => {
-                return self.code_open_scoped(plugin, root, path, (line, column), text);
+                return self.code_open_scoped(plugin, root, path, (line, column), text, session);
             }
             Ok(None) => {}
         }
@@ -1112,6 +1204,12 @@ impl App {
         let (mut terminated, mut resume) = (Vec::new(), Vec::new());
         let mut due = |at: Instant| wake = Some(wake.map_or(at, |soon| soon.min(at)));
         for (id, process) in &mut plugins.code.running {
+            if !process.outgoing.is_empty() {
+                process.flush_outgoing(now);
+                if !process.outgoing.is_empty() {
+                    due(now + documents::RETRY);
+                }
+            }
             if process.phase == Phase::Running
                 && let Some(at) = process.flush_startup(&plugins.pages, now)
             {
@@ -1121,7 +1219,7 @@ impl App {
                 failed.push(id.clone());
                 continue;
             }
-            if process.reply_wait.is_some() {
+            if process.reply_wait {
                 replies.push(id.clone());
                 due(now + documents::RETRY);
             }
@@ -1210,7 +1308,6 @@ impl App {
         let generation = process.generation;
         let mut changed = HashSet::new();
         if let Some(delivery) = process.broadcast.take() {
-            self.flush_page_inputs();
             if !self.code_dispatching(plugin, generation) {
                 return None;
             }

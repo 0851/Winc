@@ -230,7 +230,9 @@ impl App {
     ) -> Option<(DocumentId, bool)> {
         let title = self.code_page_title(plugin, page, file);
         let (doc, opened) = self.open_page_tab(plugin, page, file, &title)?;
-        self.activate_page(plugin, doc, opened);
+        if !self.plugin_page(doc).is_some_and(PluginPage::detached) {
+            self.activate_page(plugin, doc, opened);
+        }
         Some((doc, opened))
     }
 
@@ -269,7 +271,17 @@ impl App {
             return;
         }
         let (plugin, params) = (page.plugin.clone(), opened_params(page));
-        self.code_send(&plugin, "winc/pageOpened", params);
+        if let Some(process) = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.code.running.get_mut(&plugin))
+            && process.send(
+                messages::notification("winc/pageOpened", params),
+                Instant::now(),
+            )
+        {
+            process.opened.insert(doc);
+        }
     }
 
     /// 插件 `plugin` 的页面 `page` 的标签默认的标题：文件页面为文件 `file` 的名字，其余为清单中

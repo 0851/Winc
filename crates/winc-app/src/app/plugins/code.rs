@@ -4,7 +4,7 @@
 //! 过代码插件的窗口不创建线程，也不占用额外的内存。
 
 mod asks;
-mod assets;
+pub(super) mod assets;
 mod base64;
 mod colors;
 mod diffs;
@@ -35,7 +35,7 @@ use super::pages::{PageEvent, PageNode, PageState, PageTree};
 use super::*;
 
 pub(crate) use asks::PluginPick;
-pub(crate) use process::CodeStarted;
+pub(crate) use process::{CodeStarted, launching_plugins};
 pub(in crate::app::plugins) use spec::PageIcon;
 pub(in crate::app) use spec::{Blocked, CodeLaunch, CodePage, CodePlugin, CodeTarget, resolve};
 pub(super) use targets::opened_params;
@@ -54,6 +54,8 @@ const MAX_QUEUED: usize = 256;
 const STARTUP_BYTES: usize = 16 << 20;
 /// 每次处理插件消息的条数上限，其余留给下一轮，界面线程不会被一个插件占满。
 const BATCH: usize = 64;
+/// 单个窗口同时持有的插件页面上限。
+pub(super) const MAX_PAGES: usize = process::MAX_TABS;
 /// 一个插件在 [`NOTICE_WINDOW`] 内最多显示的通知数。
 const NOTICE_LIMIT: usize = 5;
 /// 统计通知数的时间范围（10 秒）。
@@ -87,11 +89,18 @@ struct Followed {
     path: Option<PathBuf>,
     folder: Option<PathBuf>,
     stamp: (Option<fs::Stamp>, u64),
+    source: Option<Arc<scope::Identity>>,
     /// 最近发给进程的版本及该版本文本的行数，用于换算插件为这些版本给出的颜色。
     sent: VecDeque<(u64, usize)>,
 }
 
 type LaunchResult = std::sync::OnceLock<Result<Peer<messages::Parsed>, String>>;
+
+/// 受写入容量限制而暂缓发送的消息。
+struct Outgoing {
+    bytes: usize,
+    encode: Box<dyn FnOnce() -> String + Send>,
+}
 
 /// 一个插件在本窗口中的进程及其记录。
 struct Process {
@@ -105,8 +114,10 @@ struct Process {
     /// 进程启动之前排入的消息，启动后在 `winc/initialize` 之后依次发出。
     queue: VecDeque<String>,
     reopen: VecDeque<DocumentId>,
-    stalled: Option<Instant>,
+    opened: std::collections::HashSet<DocumentId>,
     queued_bytes: usize,
+    outgoing: VecDeque<Outgoing>,
+    deferred_bytes: usize,
     /// 发给进程的最近一份设置值。
     settings: Json,
     /// 最近一次与进程往来的时刻。
@@ -138,8 +149,8 @@ struct Process {
     tokens: u64,
     /// 工作线程执行完的请求，由 [`App::code_wake`] 取走后应答。
     replies: host::Replies,
-    /// 已完成的应答开始等待写入空间的时刻。
-    reply_wait: Option<Instant>,
+    /// 已完成的应答正在等待写入空间。
+    reply_wait: bool,
     /// 分块传输只保留当前进程的读写进度。
     transfers: host::Transfers,
     /// 进程在状态栏上显示的文字项。
@@ -178,8 +189,10 @@ impl Process {
             peer: None,
             queue: VecDeque::new(),
             reopen: VecDeque::new(),
-            stalled: None,
+            opened: Default::default(),
             queued_bytes: 0,
+            outgoing: VecDeque::new(),
+            deferred_bytes: 0,
             settings: Json::Null,
             activity: now,
             notices: Vec::new(),
@@ -197,7 +210,7 @@ impl Process {
             jobs: Vec::new(),
             tokens: 0,
             replies: host::Replies::default(),
-            reply_wait: None,
+            reply_wait: false,
             transfers: host::Transfers::default(),
             status: Vec::new(),
             asking: None,
@@ -229,6 +242,7 @@ impl Process {
             && self.building.is_none()
             && self.broadcast.is_none()
             && self.backlog.is_empty()
+            && self.outgoing.is_empty()
     }
 
     /// 控制消息和应答必须按序送达，无法入队时停止分派。
@@ -257,11 +271,51 @@ impl Process {
         if self.phase != Phase::Running {
             return false;
         }
-        if self.enqueue(bytes, now, encode) {
-            return true;
+        if self.ready(bytes) {
+            return self.enqueue(bytes, now, encode);
         }
-        self.phase = Phase::Failed;
-        false
+        let (count, limit) = Peer::<messages::Parsed>::OUTBOX_LIMITS;
+        if self.outgoing.len() == count || bytes > limit.saturating_sub(self.deferred_bytes) {
+            self.phase = Phase::Failed;
+            return false;
+        }
+        self.deferred_bytes += bytes;
+        self.outgoing.push_back(Outgoing {
+            bytes,
+            encode: Box::new(encode),
+        });
+        true
+    }
+
+    fn ready(&self, bytes: usize) -> bool {
+        self.outgoing.is_empty()
+            && self
+                .peer
+                .as_ref()
+                .is_none_or(|p| p.ended() || p.can_send(bytes))
+    }
+
+    fn flush_outgoing(&mut self, now: Instant) {
+        for _ in 0..BATCH {
+            let Some(item) = self.outgoing.front() else {
+                break;
+            };
+            if self
+                .peer
+                .as_ref()
+                .is_some_and(|p| !p.ended() && !p.can_send(item.bytes))
+            {
+                break;
+            }
+            let Some(item) = self.outgoing.pop_front() else {
+                break;
+            };
+            self.deferred_bytes -= item.bytes;
+            if !self.write(item.bytes, now, item.encode) {
+                self.phase = Phase::Failed;
+                break;
+            }
+        }
     }
 
     /// 文档快照未入队时可在下轮重试。
@@ -271,8 +325,17 @@ impl Process {
         now: Instant,
         encode: impl FnOnce() -> String + Send + 'static,
     ) -> bool {
+        self.ready(bytes) && self.write(bytes, now, encode)
+    }
+
+    fn write(
+        &mut self,
+        bytes: usize,
+        now: Instant,
+        encode: impl FnOnce() -> String + Send + 'static,
+    ) -> bool {
         let accepted = match &self.peer {
-            Some(peer) => peer.send_with(bytes, encode),
+            Some(peer) => peer.ended() || peer.send_with(bytes, encode) || peer.ended(),
             #[cfg(test)]
             None => {
                 self.sent.push(encode());
@@ -320,6 +383,7 @@ pub(crate) struct CodeProcesses {
     marks_count: usize,
     /// 最近告知进程的工作区目录。
     workspace: Option<PathBuf>,
+    source: workspace::Workspace,
     /// 最近告知进程的工作区所在远端主机及其连接状况。
     connection: Option<(winc_backend::Target, workspace::Link)>,
     connection_epoch: u64,
@@ -332,6 +396,7 @@ pub(crate) struct CodeProcesses {
 impl App {
     /// 把插件 `plugin` 的页面 `page` 上发生的 `event` 交给插件进程，事件发生在页面最先打开的
     /// 标签中。
+    #[cfg(test)]
     pub(crate) fn plugin_page_event(&mut self, plugin: &str, page: &str, event: PageEvent) {
         let tab = (self.plugins.as_ref()).and_then(|p| p.pages.first_of(plugin, page));
         self.page_tab_event(plugin, page, tab, event);
@@ -367,8 +432,18 @@ impl App {
             PageEvent::Change {
                 id,
                 property,
-                value,
+                mut value,
             } => {
+                if property == "selected"
+                    && let Some(doc) = tab
+                    && let Some(broadcast) = self
+                        .plugins
+                        .as_ref()
+                        .and_then(|p| p.code.running.get(plugin))
+                        .and_then(|process| process.broadcast.as_ref())
+                {
+                    broadcast.remap(doc, &id, &mut value);
+                }
                 // 定时递增也发送改动，操作权限只在手动改变控件时授予。
                 let mut params = with_tab(&[("page", page), ("id", &id), ("property", property)]);
                 if let Json::Object(fields) = &mut params {
@@ -396,6 +471,14 @@ impl App {
                 self.code_send(plugin, "winc/submit", params);
             }
             PageEvent::Closed => {
+                if !self
+                    .plugins
+                    .as_mut()
+                    .and_then(|p| p.code.running.get_mut(plugin))
+                    .is_some_and(|process| tab.is_some_and(|id| process.opened.remove(&id)))
+                {
+                    return;
+                }
                 let params = with_tab(&[("page", page)]);
                 self.code_send(plugin, "winc/pageClosed", params);
             }
@@ -413,7 +496,14 @@ impl App {
     /// 测试用：登记插件 `plugin` 已启动 `command`，并写入输出记录的开始一行。
     pub(in crate::app) fn code_fake_start(&mut self, plugin: &str, command: &str) {
         let run = self.plugin_command_runs.running.next_run();
+        let opened = self
+            .plugins
+            .iter()
+            .flat_map(|p| p.pages.of_plugin(plugin))
+            .map(|page| page.doc)
+            .collect();
         if let Some(process) = self.code_fake_entry(plugin) {
+            process.opened = opened;
             process.generation = run;
             process.command = command.to_owned();
             process.phase = Phase::Running;
@@ -508,7 +598,13 @@ impl App {
 
     /// 测试用：解析并处理插件 `plugin` 发来的消息正文 `body`。
     pub(in crate::app) fn code_message(&mut self, plugin: &str, body: &str) {
-        self.code_inbound(plugin, messages::decode(body.to_owned()));
+        self.code_watch_host();
+        if let Some(plugins) = &self.plugins {
+            self.code_inbound(
+                plugin,
+                messages::decode(body.to_owned(), &plugins.code.source),
+            );
+        }
     }
 
     /// 测试用：取出插件 `plugin` 的进程排队的消息正文。

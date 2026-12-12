@@ -132,6 +132,13 @@ impl App {
                 let Some(plugins) = self.plugins.as_mut() else {
                     return;
                 };
+                if plugins.pages.full() {
+                    self.notify(
+                        NoticeKind::Error,
+                        t!("plugin-page-limit", count = code::MAX_PAGES),
+                    );
+                    return;
+                }
                 plugins.pages.push_sidebar(PluginPage {
                     doc,
                     sidebar: true,
@@ -140,6 +147,8 @@ impl App {
                     file: None,
                     editing: Default::default(),
                     disk: None,
+                    frozen: None,
+                    checkpoint: None,
                     state: PageState::Starting,
                     scroll: 0.0,
                     focus: None,
@@ -324,6 +333,6 @@ impl App {
             return;
         };
         let (plugin, page) = (page.plugin.clone(), page.page.clone());
-        self.plugin_page_event(&plugin, &page, PageEvent::Restart);
+        self.page_tab_event(&plugin, &page, Some(doc), PageEvent::Restart);
     }
 }

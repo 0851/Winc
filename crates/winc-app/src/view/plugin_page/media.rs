@@ -8,7 +8,7 @@ use crate::app::plugins::pages::{Anim, AnimState, MAX_BOX, Media};
 pub(super) fn pixels(
     app: &mut App,
     frame: &mut Frame<'_>,
-    source: (&str, &MediaSource),
+    source: (DocumentId, &MediaSource),
     rect: Rect,
     clip: Rect,
     draw: bool,
@@ -53,7 +53,7 @@ pub(super) fn draw(
     if clip.w <= 0.0 || clip.h <= 0.0 {
         return true;
     }
-    let ready = pixels(app, frame, (&paint.plugin, &media.source), rect, clip, true);
+    let ready = pixels(app, frame, (paint.doc, &media.source), rect, clip, true);
     if ready != Some(true) {
         let alt = clipped(&mut paint.labels, frame, &media.alt, app.fonts.ui, rect.w);
         ui_text(frame, app, rect.x, rect, alt, app.palette.text_muted, clip);
@@ -110,7 +110,7 @@ pub(super) fn animation(
         pixels(
             app,
             frame,
-            (&paint.plugin, &anim.frames[ahead.frame].source),
+            (paint.doc, &anim.frames[ahead.frame].source),
             image,
             paint.area,
             false,

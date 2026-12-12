@@ -452,7 +452,7 @@ impl FileMarks {
                 }
                 FileRef::Remote { host: at, path } => (Target::new(&at))
                     .filter(|target| host.as_ref() == Some(target))
-                    .map(|target| winc_backend::virtual_path(&target, path.as_bytes())),
+                    .and_then(|target| place::remote_path(&target, &path)),
             };
             unreachable += usize::from(path.is_none());
             Some((path?, mark))

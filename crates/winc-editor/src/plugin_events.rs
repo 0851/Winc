@@ -45,12 +45,39 @@ impl Document {
 }
 
 impl Editor {
+    /// 返回插件页面的文档下标，不依赖文本订阅的扫描进度。
+    pub fn page_index(&self, id: DocumentId) -> Option<usize> {
+        let index = *self.page_slots.get(&id)?;
+        self.documents
+            .get(index)
+            .filter(|doc| doc.id == id)
+            .map(|_| index)
+    }
+
+    /// 标签移动时只更新受影响的页面。
+    pub(crate) fn page_moved(&mut self, from: usize, to: usize) {
+        if self.page_slots.is_empty() {
+            return;
+        }
+        for slot in self.page_slots.values_mut() {
+            if *slot == from {
+                *slot = to;
+            } else if (from..=to).contains(slot) {
+                *slot -= 1;
+            } else if (to..=from).contains(slot) {
+                *slot += 1;
+            }
+        }
+    }
+
     /// 有文档订阅时分批核对全部文档，取消订阅时使所有登记失效。
     pub fn watch_plugin_documents(&mut self, enabled: bool) {
         if enabled {
             self.plugin_events.get_or_insert_with(Default::default).scan = 0;
         } else {
-            self.plugin_events = None;
+            if let Some(events) = self.plugin_events.take() {
+                crate::background::spawn(move || drop(events));
+            }
         }
     }
 
@@ -63,6 +90,13 @@ impl Editor {
 
     /// 窗格交换只更新移动的文档。越过登记边界的文档单独加入队列。
     pub(crate) fn plugin_swapped(&mut self, a: usize, b: usize) {
+        if !self.page_slots.is_empty() {
+            for index in [a, b] {
+                if let Some(slot) = self.page_slots.get_mut(&self.documents[index].id) {
+                    *slot = index;
+                }
+            }
+        }
         let Some(events) = &mut self.plugin_events else {
             return;
         };
@@ -84,6 +118,12 @@ impl Editor {
             .get(index)
             .filter(|doc| doc.id == id)
             .map(|_| index)
+    }
+
+    /// 当前已有文档中尚未登记的起始下标。
+    pub fn plugin_scan_position(&self) -> Option<usize> {
+        let scan = self.plugin_events.as_ref()?.scan;
+        (scan < self.documents.len()).then_some(scan)
     }
 
     /// 取出一个需要核对的文档及其当前下标。文档已经关闭时下标为空。
@@ -119,7 +159,7 @@ impl Events {
         if doc
             .plugin_watch
             .as_ref()
-            .is_none_or(|w| w.changes.strong_count() == 0)
+            .is_none_or(|w| !w.changes.ptr_eq(&Arc::downgrade(&self.changes)))
         {
             doc.plugin_watch = Some(Box::new(Watch {
                 changes: Arc::downgrade(&self.changes),

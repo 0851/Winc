@@ -21,27 +21,28 @@ pub(super) struct Subscriptions {
     /// 前段为当前订阅，末尾临时保留需要发送关闭通知的插件。
     plugins: Vec<Arc<str>>,
     active: usize,
-    pending: Option<(DocumentId, Option<usize>, usize)>,
+    pending: Option<(DocumentId, Option<usize>, usize, bool)>,
     activation: Option<Instant>,
     ready: VecDeque<(Arc<str>, u64)>,
-    retired: VecDeque<(
+    pub(super) retired: VecDeque<(
         String,
         u64,
         std::collections::hash_map::IntoKeys<DocumentId, Followed>,
     )>,
 }
 
-/// 一个进程独立的待投递队列和首次写入受阻的时刻。
+/// 每个进程独立维护实时事件和初次登记的进度。
 #[derive(Default)]
 pub(super) struct Deliveries {
     queue: VecDeque<Pending>,
-    blocked: Option<Instant>,
+    /// 登记进度领先于投递时仅保留下标范围，实时事件优先。
+    scan: std::ops::Range<usize>,
 }
 
 impl Deliveries {
     /// 是否已投递全部文档事件。
     pub(super) fn is_empty(&self) -> bool {
-        self.queue.is_empty()
+        self.queue.is_empty() && self.scan.is_empty()
     }
 }
 
@@ -78,7 +79,7 @@ impl Subscriptions {
 
     fn queue(&mut self, plugin: Arc<str>, process: &mut Process, item: Pending) {
         let deliveries = &mut process.deliveries;
-        if deliveries.queue.is_empty() {
+        if deliveries.is_empty() {
             self.ready.push_back((plugin, process.generation));
         }
         if item.saved.is_none()
@@ -94,6 +95,14 @@ impl Subscriptions {
             return;
         }
         deliveries.queue.push_back(item);
+    }
+
+    /// 崩溃等待期结束后，重新检查未发生编辑的文档。
+    pub(super) fn reconsider(&mut self, now: Instant) {
+        if self.active > 0 {
+            let at = now + EXIT_WINDOW;
+            self.activation = Some(self.activation.map_or(at, |old| old.min(at)));
+        }
     }
 
     /// 转交已结束进程的文档索引，供后续分批释放。
@@ -144,7 +153,7 @@ impl App {
         if subscriptions.plugins.is_empty() {
             subscriptions.pending = None;
             subscriptions.activation = None;
-        } else if let Some((_, _, next)) = &mut subscriptions.pending {
+        } else if let Some((_, _, next, _)) = &mut subscriptions.pending {
             *next = 0;
         }
         self.editor
@@ -206,36 +215,35 @@ impl App {
                 code.documents.ready.push_back((plugin, generation));
                 continue;
             }
-            let mut item = process.deliveries.queue.pop_front()?;
-            let blocked = process.deliveries.blocked;
+            let mut item = if let Some(item) = process.deliveries.queue.pop_front() {
+                item
+            } else {
+                let Some(index) = process.deliveries.scan.next() else {
+                    continue;
+                };
+                let Some(doc) = self.editor.documents.get(index) else {
+                    process.deliveries.scan = 0..0;
+                    continue;
+                };
+                Pending {
+                    id: doc.id,
+                    index: Some(index),
+                    saved: None,
+                    check: None,
+                    rejected: None,
+                }
+            };
             let result = self.deliver_document(&plugin, &mut item, bytes, now);
             let code = &mut self.plugins.as_mut()?.code;
             let process = code.running.get_mut(&*plugin)?;
             let queue = &mut process.deliveries.queue;
             match result {
-                Delivery::Accepted(n) => {
-                    bytes -= n;
-                    process.deliveries.blocked = None;
-                }
-                Delivery::Full
-                    if blocked.is_some_and(|since| {
-                        now.saturating_duration_since(since) >= EXIT_GRACE
-                    }) =>
-                {
-                    self.code_transport_failed(&plugin);
-                    continue;
-                }
-                Delivery::Full => {
-                    process.deliveries.blocked.get_or_insert(now);
-                    queue.push_front(item);
-                }
-                Delivery::Checking | Delivery::Defer => queue.push_front(item),
+                Delivery::Accepted(n) => bytes -= n,
+                Delivery::Full | Delivery::Checking | Delivery::Defer => queue.push_front(item),
             }
-            if !queue.is_empty() {
+            if !process.deliveries.is_empty() {
                 code.documents.ready.push_back((plugin, generation));
-                let at = if process.deliveries.blocked.is_some()
-                    || matches!(result, Delivery::Checking)
-                {
+                let at = if matches!(result, Delivery::Checking | Delivery::Full) {
                     now + RETRY
                 } else {
                     now
@@ -262,10 +270,11 @@ impl App {
             if list.plugins.is_empty() {
                 return due;
             }
-            let Some((id, index, next)) = list.pending.take().or_else(|| {
+            let Some((id, index, next, scan)) = list.pending.take().or_else(|| {
+                let scan = self.editor.plugin_scan_position().is_some();
                 self.editor
                     .next_plugin_document()
-                    .map(|(id, index)| (id, index, 0))
+                    .map(|(id, index)| (id, index, 0, scan))
             }) else {
                 if list.plugins.len() > list.active && list.ready.is_empty() {
                     list.plugins.truncate(list.active);
@@ -284,7 +293,7 @@ impl App {
             });
             let plugin = Arc::clone(list.plugins.get(next)?);
             if next + 1 < list.plugins.len() {
-                list.pending = Some((id, index, next + 1));
+                list.pending = Some((id, index, next + 1, scan));
             }
             let mut item = Pending {
                 id,
@@ -333,6 +342,27 @@ impl App {
                 continue;
             };
             if !process.deliveries.is_empty() {
+                if scan && let Some(index) = index {
+                    let range = &mut process.deliveries.scan;
+                    if range.start >= range.end {
+                        *range = index..index + 1;
+                    } else {
+                        range.start = range.start.min(index);
+                        range.end = range.end.max(index + 1);
+                    }
+                    continue;
+                }
+                if !process.followed.contains_key(&id)
+                    && !index
+                        .and_then(|at| self.editor.documents.get(at))
+                        .is_some_and(eligible)
+                {
+                    continue;
+                }
+                if process.deliveries.queue.len() >= Peer::<messages::Parsed>::OUTBOX_LIMITS.0 {
+                    code.documents.pending = Some((id, index, next, scan));
+                    return Some(now + RETRY);
+                }
                 code.documents.queue(plugin, process, item);
                 continue;
             }
@@ -343,13 +373,10 @@ impl App {
             }
             let code = &mut self.plugins.as_mut()?.code;
             if matches!(result, Delivery::Defer) {
-                code.documents.pending = Some((id, index, next));
+                code.documents.pending = Some((id, index, next, scan));
                 return Some(now);
             }
             let process = code.running.get_mut(&*plugin)?;
-            if matches!(result, Delivery::Full) {
-                process.deliveries.blocked = Some(now);
-            }
             let at = now + RETRY;
             due = Some(due.map_or(at, |old| old.min(at)));
             code.documents.queue(plugin, process, item);
@@ -404,9 +431,11 @@ impl App {
                     f.path.as_ref() == Some(path)
                         && f.folder.as_deref() == folder
                         && f.stamp == doc.disk_stamp()
+                        && f.source.as_ref().is_some_and(|source| source.matches(doc))
                 });
             if !attached {
-                let Some(allowed) = scope::Check::permitted(&mut item.check, grants, folder, doc)
+                let Some(allowed) =
+                    scope::Check::permitted(&mut item.check, grants, folder, doc, None)
                 else {
                     return Delivery::Checking;
                 };
@@ -520,6 +549,7 @@ impl CodeProcesses {
                     path: doc.path.clone(),
                     folder,
                     stamp: doc.disk_stamp(),
+                    source: work.check.as_deref().and_then(scope::Check::identity),
                     sent: VecDeque::from([sent]),
                 },
             );
@@ -530,6 +560,7 @@ impl CodeProcesses {
         {
             followed.folder = folder;
             followed.stamp = doc.disk_stamp();
+            followed.source = work.check.as_deref().and_then(scope::Check::identity);
         }
         let changes = if work.rejected.is_some_and(|rejected| rejected != revision) {
             DocumentChanges::Full(text.clone())

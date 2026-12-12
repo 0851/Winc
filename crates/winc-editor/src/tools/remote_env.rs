@@ -155,7 +155,9 @@ pub(crate) fn session_env(
                 let root = winc_backend::virtual_path(&at.target, b"/");
                 let cwd = if windows { dir } else { &root };
                 let until = deadline.min(Instant::now() + TIMEOUT);
-                let mut running = session.spawn(cwd, exec.limit(1 << 20), until).ok()?;
+                let mut running = session
+                    .spawn(cwd, exec.limit(1 << 20), until, cancelled)
+                    .ok()?;
                 let mut bytes = Vec::new();
                 let mut buf = [0; 8192];
                 loop {

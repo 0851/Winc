@@ -31,6 +31,26 @@ pub(super) fn inside(path: &Path, dir: &Path) -> bool {
     path.starts_with(dir) && !path.components().any(|part| part == Component::ParentDir)
 }
 
+/// 仅复用与文档内容来源一致的核对结果。
+#[derive(Debug)]
+pub(super) struct Identity {
+    path: PathBuf,
+    inode: Option<(u64, u64)>,
+}
+
+impl Identity {
+    pub(super) fn from_file((path, metadata): (PathBuf, fs::Metadata)) -> Self {
+        Self {
+            path,
+            inode: metadata.unix.map(|u| (u.dev, u.ino)),
+        }
+    }
+
+    pub(super) fn matches(&self, doc: &Document) -> bool {
+        doc.file_source() == Some((&self.path, self.inode))
+    }
+}
+
 /// 仅在核对期间持有位置与进程所属的连接。
 #[derive(Debug)]
 pub(super) struct Check {
@@ -39,17 +59,28 @@ pub(super) struct Check {
     path: PathBuf,
     folder: PathBuf,
     session: Option<Session>,
-    result: Arc<OnceLock<bool>>,
+    result: Arc<OnceLock<Option<Arc<Identity>>>>,
 }
 
 impl Check {
+    pub(super) fn identity(&self) -> Option<Arc<Identity>> {
+        self.result.get()?.clone()
+    }
+
     /// 未命名文档无磁盘位置。工作区内的文件由所在主机核对，等待期间返回空。
     pub(super) fn permitted(
         slot: &mut Option<Box<Self>>,
         grants: &[Permission],
         folder: Option<&Path>,
         doc: &Document,
+        receipt: Option<&workspace::Receipt>,
     ) -> Option<bool> {
+        if slot
+            .as_ref()
+            .is_some_and(|check| check.document != doc.id || doc.path.is_none())
+        {
+            return Some(false);
+        }
         let Some(path) = doc.path.as_deref() else {
             return Some(true);
         };
@@ -59,8 +90,7 @@ impl Check {
             _ => return Some(false),
         };
         if let Some(check) = slot {
-            if check.document != doc.id
-                || check.stamp != doc.disk_stamp()
+            if check.stamp != doc.disk_stamp()
                 || check.path != path
                 || check.folder != dir
                 || check
@@ -70,9 +100,15 @@ impl Check {
             {
                 return Some(false);
             }
-            return check.result.get().copied();
+            return Some(
+                check
+                    .result
+                    .get()?
+                    .as_ref()
+                    .is_some_and(|file| file.matches(doc)),
+            );
         }
-        let Ok(session) = host::session(path) else {
+        let Ok(session) = receipt.map_or_else(|| host::session(path), |r| r.session(path)) else {
             return Some(false);
         };
         let result = Arc::new(OnceLock::new());
@@ -95,7 +131,11 @@ impl Check {
                 deadline,
                 cancelled: &|| done.strong_count() == 0,
             };
-            let allowed = access.resolve_file(&path).is_ok();
+            let allowed = access
+                .inspect(&path)
+                .ok()
+                .map(Identity::from_file)
+                .map(Arc::new);
             if let Some(done) = done.upgrade() {
                 let _ = done.set(allowed);
             }
@@ -126,10 +166,8 @@ impl App {
         path: PathBuf,
         position: (Option<usize>, Option<usize>),
         text: bool,
+        session: Option<Session>,
     ) {
-        let Ok(session) = host::session(&path) else {
-            return self.code_log(plugin, t!("plugin-log-code-session-lost"));
-        };
         let Some(process) = self
             .plugins
             .as_mut()
@@ -165,7 +203,10 @@ impl App {
                 let mut version = None;
                 let bytes = access.transfer_checked(&file, None, &mut version)?;
                 let version = version.ok_or(std::io::ErrorKind::InvalidData)?;
-                let opened = winc_editor::Opened::from_snapshot(&file, &bytes, version);
+                let opened = winc_editor::Opened::from_snapshot(&file, &bytes, version, &access);
+                if Instant::now() >= deadline {
+                    return Err(std::io::ErrorKind::TimedOut.into());
+                }
                 Ok((file, opened))
             })();
             if sender.send(result).is_err() {

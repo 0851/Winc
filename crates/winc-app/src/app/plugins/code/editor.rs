@@ -112,7 +112,6 @@ fn offset(text: &impl Lines, at: Position) -> Option<usize> {
 struct Snapshot {
     content: Content,
     selections: Vec<Selection>,
-    bytes: usize,
     with_text: bool,
 }
 
@@ -142,19 +141,13 @@ impl App {
         method: &'static str,
         request: Result<Request, Reason>,
         received: Instant,
+        receipt: &workspace::Receipt,
     ) {
         let result = match request {
             Err(reason) => Err(Failure::Params(reason)),
-            Ok(Request::GetEditor { text }) => match self.code_editor_state(text) {
-                Ok((mut state, snapshot)) => {
-                    let size = snapshot
-                        .as_ref()
-                        .map_or(0, |s| s.bytes + s.selections.len() * size_of::<Selection>());
-                    let charge = snapshot
-                        .as_ref()
-                        .map_or(0, |s| s.bytes + s.selections.len() * 128);
-                    self.code_read(plugin, charge + 1024);
-                    let bytes = size + id.as_str().map_or(0, str::len) + 1024;
+            Ok(Request::GetEditor { text }) => match self.code_editor_state(text, &id) {
+                Ok((mut state, snapshot, bytes)) => {
+                    self.code_read(plugin, bytes);
                     if let Some(process) = self
                         .plugins
                         .as_mut()
@@ -183,11 +176,11 @@ impl App {
             },
             Ok(Request::ApplyEdit(edit)) => self.code_apply_edit(plugin, &edit, received),
             Ok(Request::Host(request)) => {
-                return self.code_host(plugin, id, method, request, received);
+                return self.code_host(plugin, id, method, request, received, receipt);
             }
             Ok(Request::Ask(ask)) => return self.code_ask(plugin, id, method, ask, received),
             Ok(Request::Diff(diff)) => {
-                return self.code_show_diff(plugin, id, method, diff, received);
+                return self.code_show_diff(plugin, id, method, diff, received, receipt);
             }
         };
         let result = match result {
@@ -229,31 +222,58 @@ impl App {
         })
     }
 
-    /// 选区与全文共用同一份快照，未请求全文时只换算位置。
-    fn code_editor_state(&self, with_text: bool) -> Result<(Json, Option<Snapshot>), Failure> {
+    /// 预留快照及选区的空间后才能复制文本。元数据应答也会保留文本和原文索引。
+    fn editor_bytes(&self, with_text: bool, id: &Json) -> Result<usize, Failure> {
+        let overhead = id.as_str().map_or(0, str::len) + 1024;
         let Some(doc) = self.code_document() else {
-            return Ok((Json::Null, None));
+            return Ok(overhead);
         };
-        let fields = describe(doc);
-        let content = doc.text();
-        let selections =
-            std::iter::once(doc.selection).chain(doc.extra_selections().iter().copied());
-        let held = match content {
+        let held = match doc.text() {
             Content::Large(text) => text.held_bytes(),
-            Content::Rope(_) => 0,
+            Content::Rope(text) => text.len_bytes(),
         };
         if held > PLUGIN_TEXT_LIMIT {
             return Err(Failure::TooLarge);
         }
-        let bytes = if with_text {
-            content.byte_len(0, content.end_pos())
+        let text = if with_text {
+            doc.text().byte_len(0, doc.text().end_pos())
         } else {
             0
         };
-        if bytes > PLUGIN_TEXT_LIMIT as u64 {
+        let cost = overhead
+            + held.max(text.min(PLUGIN_TEXT_LIMIT as u64) as usize)
+            + (doc.extra_selections().len() + 1) * 128;
+        if text > PLUGIN_TEXT_LIMIT as u64 || cost > Peer::<messages::Parsed>::OUTBOX_LIMITS.1 {
             return Err(Failure::TooLarge);
         }
-        let content = match content {
+        Ok(cost)
+    }
+
+    pub(super) fn editor_ready(&self, plugin: &str, with_text: bool, id: &Json) -> bool {
+        let Some(process) = self
+            .plugins
+            .as_ref()
+            .and_then(|p| p.code.running.get(plugin))
+        else {
+            return false;
+        };
+        self.editor_bytes(with_text, id)
+            .map_or(true, |bytes| process.ready(bytes))
+    }
+
+    fn code_editor_state(
+        &self,
+        with_text: bool,
+        id: &Json,
+    ) -> Result<(Json, Option<Snapshot>, usize), Failure> {
+        let bytes = self.editor_bytes(with_text, id)?;
+        let Some(doc) = self.code_document() else {
+            return Ok((Json::Null, None, bytes));
+        };
+        let fields = describe(doc);
+        let selections =
+            std::iter::once(doc.selection).chain(doc.extra_selections().iter().copied());
+        let content = match doc.text() {
             Content::Rope(text) => Content::Rope(text.clone()),
             Content::Large(text) => {
                 Content::Large(Box::new(text.try_clone().map_err(|_| Failure::Changed)?))
@@ -262,10 +282,9 @@ impl App {
         let snapshot = Snapshot {
             content,
             selections: selections.collect(),
-            bytes: held.max(bytes as usize),
             with_text,
         };
-        Ok((Json::Object(fields), Some(snapshot)))
+        Ok((Json::Object(fields), Some(snapshot), bytes))
     }
 
     /// 按快照和选区的费用推迟下一次读取。

@@ -612,6 +612,7 @@ pub struct Document {
     pub(crate) text: Content,
     /// 最近一次读写时磁盘文件的修改时间。
     disk_mtime: Option<Stamp>,
+    source: Option<loaded::Source>,
     /// 最近一次读写时磁盘文件的大小（字节，含 BOM），用于判断文件是否只在末尾追加了内容。
     disk_len: u64,
     /// 磁盘文件已被其他程序修改，而文档也有未保存的修改：任何一边的内容都不能被静默覆盖。
@@ -641,20 +642,8 @@ pub struct Document {
     escape_origin: Option<std::sync::Arc<charset::EscapeOrigin>>,
 }
 
-/// 从磁盘读出的内容。
-struct Loaded {
-    text: Content,
-    /// 检测到的编码。
-    encoding: Encoding,
-    /// 检测到的换行风格。
-    line_ending: LineEnding,
-    /// 读取时文件的修改时间。
-    mtime: Option<Stamp>,
-    /// 读取时文件的大小（字节）。
-    len: u64,
-    /// 按 Unicode 转义读入时各行原来的写法，见 [`charset::EscapeOrigin`]。
-    origin: Option<std::sync::Arc<charset::EscapeOrigin>>,
-}
+mod loaded;
+use loaded::Loaded;
 
 impl Document {
     /// 创建内容为空、没有路径的文档。
@@ -737,6 +726,7 @@ impl Document {
             edits: EditLog::default(),
             text,
             disk_mtime: None,
+            source: None,
             disk_len: 0,
             conflict: false,
             deleted_on_disk: false,

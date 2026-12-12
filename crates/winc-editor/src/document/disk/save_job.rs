@@ -83,8 +83,7 @@ impl HandedSave {
             let metadata = winc_backend::fs::metadata(&self.target)?;
             Ok(Written {
                 fresh: None,
-                mtime: metadata.modified,
-                len: metadata.len,
+                metadata,
             })
         });
         Saved {
@@ -101,8 +100,7 @@ impl HandedSave {
 struct Written {
     /// 重新打开的刚写好的文件；打不开时为 `None`，继续引用原来的原文件。
     fresh: Option<LargeText>,
-    mtime: Option<Stamp>,
-    len: u64,
+    metadata: Metadata,
 }
 
 impl SaveJob {
@@ -135,8 +133,7 @@ impl SaveJob {
                     })
                     .ok()
                     .and_then(|(text, found)| (found == *encoding).then_some(text)),
-                mtime: written.modified,
-                len: written.len,
+                metadata: written,
             }),
             Snapshot::Rope {
                 rope,
@@ -154,8 +151,7 @@ impl SaveJob {
                     write_rope(&self.target, rope, *encoding, origin, self.private).map(|written| {
                         Written {
                             fresh: None,
-                            mtime: written.modified,
-                            len: written.len,
+                            metadata: written,
                         }
                     })
                 }
@@ -272,8 +268,9 @@ impl Document {
         } else {
             self.history.mark_saved_version(saved.version);
         }
-        self.disk_mtime = written.mtime;
-        self.disk_len = written.len;
+        self.written_source(&written.metadata);
+        self.disk_mtime = written.metadata.modified;
+        self.disk_len = written.metadata.len;
         self.conflict = false;
         self.deleted_on_disk = false;
         Ok(())

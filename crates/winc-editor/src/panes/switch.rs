@@ -137,6 +137,7 @@ impl Editor {
         let mut doc = self.documents.remove(index);
         doc.show_in(self.panes.focused, from);
         self.documents.insert(shown, doc);
+        self.page_moved(index, shown);
         self.plugin_indices_changed(shown);
         self.panes.shown += 1;
         shown
@@ -200,6 +201,7 @@ impl Editor {
                     let mut doc = self.documents.remove(index);
                     doc.show_in(self.panes.focused, Some(pane.id));
                     self.documents.insert(self.panes.shown, doc);
+                    self.page_moved(index, self.panes.shown);
                     self.plugin_indices_changed(self.panes.shown);
                     self.panes.shown += 1;
                 }

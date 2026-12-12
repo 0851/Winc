@@ -83,7 +83,7 @@ struct Tab {
 }
 
 enum Stage {
-    Resolved([Source; 2], [String; 2]),
+    Resolved([Source; 2], [String; 2], [Option<scope::Identity>; 2]),
     Compared([Identity; 2], Box<DiffView>),
 }
 
@@ -254,6 +254,7 @@ impl App {
         method: &'static str,
         request: DiffRequest,
         received: Instant,
+        receipt: &workspace::Receipt,
     ) {
         let running = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
         if running.is_some_and(|process| process.diffs.running >= MAX_RUNNING) {
@@ -305,7 +306,7 @@ impl App {
         let (mut sources, titles) = ([old, new], [old_title, new_title]);
         let session = sources.iter().find_map(|source| match source {
             Source::File(path, _) | Source::Snapshot(path) if winc_backend::is_remote(path) => {
-                Some(host::session(path))
+                Some(receipt.session(path))
             }
             _ => None,
         });
@@ -335,7 +336,9 @@ impl App {
             title,
         };
         self.code_diff_work(plugin, job, move |access| {
-            for source in &mut sources {
+            let mut files = [None, None];
+            for (source, file) in sources.iter_mut().zip(&mut files) {
+                let check = access.root.is_some() && matches!(source, Source::File(..));
                 let (Source::File(path, _) | Source::Snapshot(path)) = source else {
                     continue;
                 };
@@ -346,8 +349,13 @@ impl App {
                         host::io_failure(path, &e)
                     }
                 })?;
+                if check {
+                    *file = Some(scope::Identity::from_file(
+                        access.inspect(path).map_err(|_| host::denied())?,
+                    ));
+                }
             }
-            Ok(Stage::Resolved(sources, titles))
+            Ok(Stage::Resolved(sources, titles, files))
         });
     }
 
@@ -455,6 +463,7 @@ impl App {
         shown: Job,
         mut sources: [Source; 2],
         titles: [String; 2],
+        files: [Option<scope::Identity>; 2],
     ) {
         let identities = sources.each_ref().map(Source::identity);
         if let Some((doc, _)) = shown.original {
@@ -474,7 +483,7 @@ impl App {
                 );
             }
         }
-        for source in &mut sources {
+        for (source, file) in sources.iter_mut().zip(files) {
             if let Source::File(path, opened) = source {
                 // 文件标识保留真实路径，已打开的文档按工作区内的路径匹配。
                 if shown.root.is_none()
@@ -484,9 +493,19 @@ impl App {
                 {
                     *path = logical;
                 }
-                *opened = self
-                    .file_compare_document(path)
-                    .and_then(|doc| Some(((doc.id, doc.revision), doc.text().rope()?.clone())));
+                let doc = self.file_compare_document(path);
+                if let (Some(file), Some(doc)) = (file, doc)
+                    && !file.matches(doc)
+                {
+                    return self.code_answer(
+                        plugin,
+                        shown.request,
+                        shown.method,
+                        Err(host::denied()),
+                    );
+                }
+                *opened =
+                    doc.and_then(|doc| Some(((doc.id, doc.revision), doc.text().rope()?.clone())));
             }
         }
         self.code_diff_work(plugin, shown, move |access| {
@@ -548,8 +567,8 @@ impl App {
             return self.code_session_answer(plugin, job.request, method, stale(), job.session);
         }
         let (sources, view) = match view {
-            Ok(Stage::Resolved(sources, titles)) => {
-                return self.compare_resolved(plugin, job, sources, titles);
+            Ok(Stage::Resolved(sources, titles, files)) => {
+                return self.compare_resolved(plugin, job, sources, titles, files);
             }
             Ok(Stage::Compared(sources, view)) => (sources, *view),
             Err(error) => {

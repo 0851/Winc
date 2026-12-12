@@ -83,7 +83,8 @@ impl App {
             let Some(plugins) = self.plugins.as_mut() else {
                 break;
             };
-            if plugins.pages.file_page(&plugin, &path).is_some()
+            if plugins.pages.full()
+                || plugins.pages.file_page(&plugin, &path).is_some()
                 || !self.editor.restore_page(index, &title)
             {
                 continue;

@@ -24,6 +24,7 @@ struct Discard {
 
 /// 同一窗口同时等待的页面数上限。
 pub(super) const MAX_REQUESTS: usize = 8;
+pub(super) const MAX_CHECKPOINT: usize = 64 << 10;
 
 /// 请求随进程释放。标签、路径和版本必须仍与发出请求时一致。
 #[derive(Debug)]
@@ -100,6 +101,15 @@ pub(super) fn set_dirty(params: &Json) -> Result<Inbound, Reason> {
             .map(Arc::new)
     });
     Ok(Inbound::Dirty {
+        checkpoint: params
+            .get("checkpoint")
+            .map(|text| {
+                text.as_str()
+                    .filter(|s| s.len() <= MAX_CHECKPOINT)
+                    .map(Arc::from)
+                    .ok_or_else(|| bad("checkpoint"))
+            })
+            .transpose()?,
         edits: match edits {
             Some(ids) => Some(ids.ok_or_else(|| bad("edits"))?),
             None => None,
@@ -159,7 +169,7 @@ impl App {
         page: &str,
         id: DocumentId,
         dirty: bool,
-        version: Option<u64>,
+        (version, checkpoint): (Option<u64>, Option<Arc<str>>),
         edits: Option<Arc<std::collections::HashSet<String>>>,
     ) {
         if !dirty && self.discarding_document(id) {
@@ -186,6 +196,9 @@ impl App {
             open.editing = Editing::Active(edits);
         }
         if dirty {
+            if checkpoint.is_some() {
+                open.checkpoint = checkpoint;
+            }
             doc.revision = version.unwrap_or(doc.revision + 1);
             doc.history.mark_unsaved();
             if self.preview_tab == Some(id) {
@@ -195,6 +208,7 @@ impl App {
             if let Some(v) = version {
                 doc.revision = v
             }
+            open.checkpoint = None;
             doc.history.mark_saved();
         }
         self.request_redraw();
@@ -305,6 +319,18 @@ impl App {
         to: Option<PathBuf>,
         then: Option<SavePrompt>,
     ) {
+        if self
+            .plugin_page(tab)
+            .is_some_and(|page| page.detached() && page.checkpoint.is_some())
+        {
+            self.notify_optional(
+                NoticeKind::Warning,
+                t!("plugin-page-recovery"),
+                None,
+                Some(NoticeAction::RecoverPage(tab)),
+            );
+            return;
+        }
         if !self.prepare_page_save(|id| id == tab) {
             return;
         }
@@ -518,6 +544,9 @@ impl App {
         if let After::Discard(batch) = pending.after {
             self.continue_discard(batch);
         } else if success && !expired && current && written {
+            if let Some(page) = self.plugin_page_mut(tab) {
+                page.checkpoint = None;
+            }
             if let Some(doc) = self.editor.document_mut(tab) {
                 doc.history.mark_saved();
                 if let Some(path) = pending.to {

@@ -30,37 +30,19 @@ impl Connection {
         Ok(found)
     }
 
-    /// 取远端文件 `path` 的文件信息，并读出其开头至多 `len` 字节，一次往返；返回文件信息、
-    /// 数据和是否已到文件末尾。`path` 是目录等不能读取的对象时数据是相应的错误。
-    pub(crate) fn open(&self, path: &[u8], len: u32) -> io::Result<(Metadata, io::Result<Chunk>)> {
-        let read = Writer::default().bytes(path).u64(0).u32(len).finish();
-        let requests = [
-            (kind::METADATA, Writer::default().bytes(path).finish()),
-            (kind::READ, read),
-        ];
-        let mut replies = self.batch(&requests)?.into_iter();
-        let (Some(metadata), Some(data)) = (replies.next(), replies.next()) else {
-            return Err(wire::invalid("short batch reply"));
-        };
-        let mut reply_metadata = metadata?;
-        let metadata = {
-            let mut reply = Reader::new(&reply_metadata);
-            let metadata = wire::read_metadata(&mut reply)?;
-            reply.finish()?;
-            reply_metadata.clear();
-            metadata
-        };
-        let data = data.and_then(|reply| {
-            let mut reply = Reader::new(&reply);
-            let data = reply.bytes()?.to_vec();
-            let end = reply.u8()? != 0;
-            reply.finish()?;
-            if data.len() > len as usize {
-                return Err(wire::invalid("read returned more than requested"));
-            }
-            Ok((data, end))
-        });
-        Ok((metadata, data))
+    /// 在同一文件句柄上取得文件信息与首段内容，后续读取沿用解析后的路径。
+    pub(crate) fn open(&self, path: &[u8], len: u32) -> io::Result<(Metadata, Vec<u8>, Vec<u8>)> {
+        let payload = Writer::default().bytes(path).u32(len).finish();
+        let reply = self.request(kind::OPEN, &payload)?;
+        let mut input = Reader::new(&reply);
+        let metadata = wire::read_metadata(&mut input)?;
+        let real = input.bytes()?.to_vec();
+        let data = input.bytes()?.to_vec();
+        input.finish()?;
+        if !real.starts_with(b"/") || real.contains(&0) || data.len() > len as usize {
+            return Err(wire::invalid("invalid open reply"));
+        }
+        Ok((metadata, real, data))
     }
 
     /// 取远端路径 `path` 的文件信息；`follow` 为真时跟随符号链接。

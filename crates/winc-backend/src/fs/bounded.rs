@@ -62,6 +62,29 @@ impl FileAccess<'_> {
         self.transfer_inner(path, Some(data), version, protected)
     }
 
+    /// 核对范围并取得真实路径与文件标识，不读取文件内容。
+    ///
+    /// # Errors
+    ///
+    /// 目标越界、无法取得文件信息或请求失效时返回错误。
+    pub fn inspect(&self, path: &Path) -> io::Result<(PathBuf, Metadata)> {
+        self.check()?;
+        if crate::is_remote(path) {
+            return self
+                .session
+                .ok_or(io::ErrorKind::NotConnected)?
+                .inspect(path, self);
+        }
+        let (target, anchor) = self.target(path, false)?;
+        let file = anchor.as_ref().map_or(&target, |a| &a.path);
+        let metadata = std::fs::symlink_metadata(file)?;
+        self.validate(&metadata)?;
+        self.check()?;
+        #[cfg(windows)]
+        let target = crate::host_path::native(&crate::host_path::wire(&target))?;
+        Ok((target, Metadata::from(&metadata)))
+    }
+
     /// 在文件所在的主机上核对范围，返回普通文件的真实路径。
     ///
     /// # Errors

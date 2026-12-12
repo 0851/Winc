@@ -115,6 +115,7 @@ pub struct Editor {
     /// [`PreviewKind::ALL`] 的顺序；默认为源代码。
     pub preview_defaults: [PreviewMode; PreviewKind::ALL.len()],
     plugin_events: Option<Box<plugin_events::Events>>,
+    page_slots: std::collections::HashMap<DocumentId, usize>,
     next_id: u64,
     file_associations: Option<Box<winc_syntax::FileAssociations>>,
     /// 各语言的编辑器默认值（见 [`Self::set_language_defaults`]）。
@@ -140,6 +141,7 @@ impl Default for Editor {
             folds: FoldMap::new(),
             preview_defaults: [PreviewMode::Source; PreviewKind::ALL.len()],
             plugin_events: None,
+            page_slots: Default::default(),
             next_id: 0,
             file_associations: None,
             language_defaults: None,
@@ -538,6 +540,7 @@ impl Editor {
         replace_document(slot, fresh, self.file_associations.as_deref());
         // 页面从版本零开始接收编辑，与原文本的修订序号无关。
         slot.revision = 0;
+        self.page_slots.insert(slot.id, index);
         true
     }
 
@@ -716,6 +719,14 @@ impl Editor {
         document.claim_view(self.panes.focused);
         let index = self.panes.shown;
         self.plugin_indices_changed(index);
+        if !self.page_slots.is_empty() {
+            for slot in self.page_slots.values_mut() {
+                *slot += usize::from(*slot >= index);
+            }
+        }
+        if document.reading == Some(Reading::Page) {
+            self.page_slots.insert(document.id, index);
+        }
         self.documents.insert(index, document);
         self.panes.shown += 1;
         if let Some(active) = self.active.as_mut().filter(|a| **a >= index) {
@@ -930,6 +941,7 @@ impl Editor {
             let mut document = self.documents.remove(index);
             document.forget_view(self.panes.focused);
             self.documents.push(document);
+            self.page_moved(index, self.documents.len() - 1);
             self.plugin_indices_changed(index);
             None
         } else {
@@ -961,6 +973,12 @@ impl Editor {
     fn forget(&mut self, index: usize) -> Document {
         let mut document = self.documents.remove(index);
         self.plugin_indices_changed(index);
+        if !self.page_slots.is_empty() {
+            self.page_slots.remove(&document.id);
+            for slot in self.page_slots.values_mut() {
+                *slot -= usize::from(*slot > index);
+            }
+        }
         document.plugin_closed();
         if let Some(path) = &document.path
             && !document.bookmarks().is_empty()
@@ -1031,6 +1049,7 @@ impl Editor {
 
         let document = self.documents.remove(from);
         self.documents.insert(to, document);
+        self.page_moved(from, to);
         self.plugin_indices_changed(from.min(to));
 
         self.active = self.active.map(|active| match active {

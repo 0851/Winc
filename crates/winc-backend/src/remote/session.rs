@@ -76,14 +76,36 @@ impl Session {
     /// # Errors
     ///
     /// 目录不属于此连接、连接失效、队列已满或超过时限时返回错误。
-    pub fn spawn(&self, dir: &Path, mut exec: Exec, deadline: Instant) -> io::Result<Running> {
+    pub fn spawn(
+        &self,
+        dir: &Path,
+        mut exec: Exec,
+        deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
+    ) -> io::Result<Running> {
         let at = crate::locate(dir)
             .filter(|at| at.target == self.target)
             .ok_or(io::ErrorKind::InvalidInput)?;
         exec.set_directory(self.host(), at.path);
         exec.ask = false;
         exec.paced = true;
-        let (id, replies) = self.submit(kind::EXEC, exec.encode(), deadline)?;
+        // 应答传输只会缩短有效期，命令帧在途中停留不会推迟截止时刻。
+        let (probe, clock) = self.submit(kind::CLOCK, Vec::new(), deadline)?;
+        let sample = receive(&clock, deadline, cancelled).and_then(finish);
+        if sample.is_err() {
+            self.connection.link.forget(probe);
+        }
+        let bytes = sample?
+            .try_into()
+            .map_err(|_| wire::invalid("invalid clock"))?;
+        let left = deadline.saturating_duration_since(Instant::now());
+        let until = u64::from_le_bytes(bytes).saturating_add(left.as_nanos() as u64);
+        let mut payload = exec.encode();
+        payload.extend_from_slice(&until.to_le_bytes());
+        if cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let (id, replies) = self.submit(kind::EXEC_UNTIL, payload, deadline)?;
         Ok(Running::new(
             Arc::clone(&self.connection),
             id,
@@ -91,6 +113,32 @@ impl Session {
             exec.limit,
             Some(deadline),
         ))
+    }
+
+    pub(crate) fn inspect(
+        &self,
+        path: &Path,
+        access: &crate::fs::FileAccess<'_>,
+    ) -> io::Result<(PathBuf, Metadata)> {
+        let payload = self
+            .file_payload(path, access)?
+            .flag(false)
+            .flag(false)
+            .u8(3);
+        let (id, replies) = self.submit(kind::FILE, payload.finish(), access.deadline)?;
+        let result = receive(&replies, access.deadline, access.cancelled).and_then(finish);
+        if result.is_err() && self.connection.link.forget(id) {
+            self.connection.link.cancel(id);
+        }
+        let data = result?;
+        let mut input = Reader::new(&data);
+        let metadata = wire::read_metadata(&mut input)?;
+        let real = input.bytes()?;
+        input.finish()?;
+        if !real.starts_with(b"/") || real.contains(&0) {
+            return Err(wire::invalid("invalid file path"));
+        }
+        Ok((crate::virtual_path(&self.target, real), metadata))
     }
 
     /// 在指定连接上解析文件位置。
@@ -277,7 +325,7 @@ impl Link {
             drop(waiting);
             let (part, later) = rest.split_at(rest.len().min(wire::MAX_READ as usize));
             let code = if later.is_empty() { *kind } else { kind::PART };
-            if matches!(code, kind::EXEC | kind::FILE) {
+            if code == kind::FILE {
                 let left = pending.deadline.saturating_duration_since(Instant::now());
                 let mut timed = part.to_vec();
                 timed.push(code);

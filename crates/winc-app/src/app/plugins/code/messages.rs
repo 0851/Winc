@@ -298,6 +298,7 @@ pub(super) enum Inbound {
         page: String,
         tab: u64,
         dirty: bool,
+        checkpoint: Option<Arc<str>>,
         version: Option<u64>,
         edits: Option<Arc<std::collections::HashSet<String>>>,
     },
@@ -337,6 +338,7 @@ pub(super) fn parse(body: &str) -> Inbound {
 /// 在读取线程中解析好的一条消息。
 #[derive(Debug)]
 pub(super) struct Parsed {
+    pub(super) receipt: super::workspace::Receipt,
     /// 读取线程收到正文的时刻，排队和解析不改变授权顺序。
     pub(super) received: std::time::Instant,
     /// 等待此消息所指文档的范围核对结果。
@@ -355,6 +357,7 @@ impl winc_lsp::Body for Parsed {
     fn oversized(reader: &mut dyn std::io::Read, length: u64) -> std::io::Result<Option<Self>> {
         Ok(overflow::request_id(reader)?.map(|id| Self {
             check: None,
+            receipt: Default::default(),
             received: std::time::Instant::now(),
             bytes: id.as_str().map_or(0, str::len) + 128,
             inbound: Inbound::Oversized(id, Reason::Skipped(length)),
@@ -363,10 +366,11 @@ impl winc_lsp::Body for Parsed {
 }
 
 /// 解析消息正文 `body`，在读取线程中调用，界面线程只处理解析结果。
-pub(super) fn decode(body: String) -> Parsed {
+pub(super) fn decode(body: String, source: &super::workspace::Workspace) -> Parsed {
     Parsed {
         check: None,
         received: std::time::Instant::now(),
+        receipt: source.capture(),
         bytes: body.len(),
         inbound: parse(&body),
     }
