@@ -172,6 +172,12 @@ pub(crate) struct DocumentSpec {
     pub text: bool,
     /// 允许读取链接。
     pub links: bool,
+    /// 允许查询源文档位置。
+    pub source_map: bool,
+    /// 优先尝试受限矢量页。
+    pub vector: bool,
+    /// 矢量页不可用时允许使用像素。
+    pub raster: bool,
     /// 同时请求的图块数。
     pub parallel: u8,
 }
@@ -182,6 +188,8 @@ pub(crate) struct PluginPage {
     /// 页面所在标签的文档标识。侧栏页面没有标签，值由 [`winc_editor::Editor::allocate_id`]
     /// 分配，不是任何文档的标识。
     pub doc: DocumentId,
+    /// 预览页面跟随的文档，独立于文件页面。
+    pub(super) preview: Option<Box<super::preview_pages::Source>>,
     /// 是否为侧栏页面。
     pub sidebar: bool,
     /// 插件标识。
@@ -684,6 +692,7 @@ impl PluginPages {
             PluginPage {
                 doc,
                 sidebar: false,
+                preview: None,
                 plugin: plugin.to_owned(),
                 page: page.to_owned(),
                 file: file.map(Path::to_path_buf),
@@ -1042,6 +1051,7 @@ impl PluginPages {
         (self.pages.iter())
             .find(|open| {
                 !open.sidebar
+                    && open.preview.is_none()
                     && open.plugin == plugin
                     && open.page == page
                     && open.file.as_deref() == file
@@ -1213,7 +1223,11 @@ impl App {
         let stale: Vec<_> = plugins
             .pages
             .iter()
-            .filter(|open| !open.sidebar && self.editor.page_index(open.doc).is_none())
+            .filter(|open| {
+                !open.sidebar
+                    && open.preview.is_none()
+                    && self.editor.page_index(open.doc).is_none()
+            })
             .map(|open| open.doc)
             .collect();
         for doc in stale {

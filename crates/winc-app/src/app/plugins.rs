@@ -38,6 +38,7 @@ pub(crate) mod page_images;
 pub(crate) mod page_input;
 pub(crate) mod pages;
 mod platforms;
+mod preview_pages;
 pub(in crate::app) mod problems;
 mod provides;
 mod reads;
@@ -423,6 +424,7 @@ pub(crate) struct Plugins {
     docs: docs::DocTabs,
     /// 本窗口打开的插件页面。
     pages: pages::PluginPages,
+    previews: preview_pages::Previews,
     /// 本窗口运行着的代码插件进程。
     code: code::CodeProcesses,
     /// 插件页面中图片的槽位和后台解码。
@@ -592,6 +594,7 @@ impl App {
             }
             self.overlays.parked_plugin_input = None;
             self.close_plugin_input();
+            self.reset_preview_pages();
             self.detach_pages(None);
             self.stop_code_plugins();
             if let Some(mut plugins) = self.plugins.take() {

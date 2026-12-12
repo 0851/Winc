@@ -224,6 +224,16 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
         }
         return None;
     }
+    if let Some(tab) = app.preview_page()
+        && app.display_mode() == Some(winc_editor::PreviewMode::Preview)
+    {
+        let area = app.layout.editor;
+        frame.surface(area, app.palette.editor_bg);
+        frame.within(area, |frame| {
+            super::plugin_page::draw_panel(app, frame, tab, area)
+        });
+        return None;
+    }
     // PDF：逐页显示；打开失败时说明原因。
     if app.editor.documents[index].unsupported == Some(Unsupported::Pdf) {
         match app.preview.pdf.pages.clone() {

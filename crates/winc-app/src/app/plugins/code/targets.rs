@@ -70,7 +70,21 @@ pub(in crate::app::plugins) fn opened_params(page: &PluginPage) -> Json {
         ("page", Json::String(page.page.clone())),
         ("tab", Json::Number(page.doc.0 as f64)),
     ];
-    if let Some(file) = page.file.as_deref() {
+    if let Some(source) = &page.preview {
+        let (path, remote) = file_fields(source.path.as_deref());
+        fields.extend([
+            ("path", path),
+            ("remote", remote),
+            (
+                "preview",
+                Json::object([
+                    ("document", Json::Number(source.doc.0 as f64)),
+                    ("revision", Json::Number(source.revision as f64)),
+                    ("language", Json::String(source.language.into())),
+                ]),
+            ),
+        ]);
+    } else if let Some(file) = page.file.as_deref() {
         let (path, remote) = file_fields(Some(file));
         fields.extend([("path", path), ("remote", remote)]);
     }
@@ -229,6 +243,17 @@ impl App {
 
     /// 打开插件 `plugin` 的页面 `page`，记下用户操作了插件。侧栏页面在侧栏中显示。
     fn open_code_page(&mut self, plugin: &str, page: &str) {
+        if self
+            .contributions()
+            .and_then(|all| all.code.get(plugin))
+            .is_some_and(|code| {
+                code.pages
+                    .iter()
+                    .any(|p| p.id == page && p.preview.is_some())
+            })
+        {
+            return self.choose_plugin_preview(Some((plugin, page)));
+        }
         if self.code_page_in_sidebar(plugin, page) {
             return self.show_plugin_page_view(plugin, page);
         }

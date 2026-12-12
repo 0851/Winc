@@ -371,6 +371,10 @@ cmd-toggle-preview = 切换预览
 cmd-show-preview-source = 仅显示源代码
 cmd-show-preview-split = 分栏显示源代码与预览
 cmd-show-preview-only = 仅显示预览
+cmd-preview-with = 选择预览方式…
+cmd-preview-reveal = 在预览中显示
+cmd-preview-source = 转到源代码
+cmd-preview-builtin = Winc 内置预览
 
 ## 执行命令时的提示
 

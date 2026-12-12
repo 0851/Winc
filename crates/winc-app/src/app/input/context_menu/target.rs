@@ -5,6 +5,11 @@ use super::*;
 /// 菜单所作用的目标：右键点击的位置，或弹出菜单的按钮。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuTarget {
+    /// 菜单打开时的文档和预览提供者。
+    PreviewProviders(
+        DocumentId,
+        std::sync::Arc<[(Option<crate::app::plugins::file_pages::FilePage>, String)]>,
+    ),
     /// 页面文字所在的标签和可选的输入框内容版本。
     PageCopy(DocumentId, Option<u64>),
     /// 插件页面下拉菜单的标签、标识、打开时的选项和选中项。

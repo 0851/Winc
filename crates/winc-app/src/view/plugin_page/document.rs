@@ -95,6 +95,12 @@ pub(super) fn draw(
         };
         ui_text(frame, app, clip.x + 8., clip, label, p.text_dim, clip);
     }
+    if app.preview_page() == Some(paint.doc) {
+        app.preview_errors(paint.doc, id, |r, label| {
+            frame.rect_clipped(r, 0., p.editor_bg, clip);
+            ui_text_small(frame, app, r.x + 8., r, label, p.error, clip);
+        });
+    }
     if let Some((thumb, look)) = paint
         .bars
         .show(app, Some((id, false)), area, clip, scroll, max)

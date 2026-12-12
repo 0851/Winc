@@ -57,7 +57,7 @@ pub use locales::{
     LocaleTable, LocaleTables, MAX_LOCALE_BYTES, MAX_LOCALE_FILES, locale_reference,
     locale_tag_from_file_name, parse_locale_table, parse_locale_tag,
 };
-pub use main::{MAX_DOCUMENT_LANGUAGES, MAX_PAGE_OPENS, MAX_PAGES, MainProcess, Page};
+pub use main::{MAX_DOCUMENT_LANGUAGES, MAX_PAGE_OPENS, MAX_PAGES, MainProcess, Page, Preview};
 pub use permissions::{
     Permission, changes_program_lookup, permits, permits_direct, permits_tool, plain_program,
     windows_program,

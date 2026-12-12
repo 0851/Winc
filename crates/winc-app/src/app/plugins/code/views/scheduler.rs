@@ -59,12 +59,27 @@ impl Job {
             .is_some_and(|p| p.generation == self.launch && p.send(body, Instant::now()))
     }
 
-    fn cancel(&mut self, app: &mut App) {
+    /// 撤销未完成的请求，并释放尚未发布的排版快照。
+    pub(super) fn cancel(&mut self, app: &mut App) {
         if !self.cancelled && matches!(self.stage, Stage::Sent) && self.current(app) {
             app.code_send(
                 &self.plugin,
                 "$/cancelRequest",
                 Json::object([("id", number(self.id))]),
+            );
+        }
+        if !self.cancelled
+            && self.revision.is_some()
+            && matches!(self.kind, Kind::Layout)
+            && self.current(app)
+        {
+            app.code_send(
+                &self.plugin,
+                "winc/releaseView",
+                Json::object([
+                    ("view", number(self.view)),
+                    ("snapshot", number(self.snapshot)),
+                ]),
             );
         }
         self.cancelled = true;
@@ -74,6 +89,15 @@ impl Job {
 impl Mount {
     fn reject(&mut self, app: &mut App, kind: Kind, now: Instant) {
         match kind {
+            Kind::Vector(index) => {
+                self.raster.unsupported.insert(index);
+                if !self.spec.raster {
+                    self.failed = true;
+                    app.notify(NoticeKind::Error, t!("plugin-vector-unsupported"));
+                }
+            }
+            Kind::Map(_) => return,
+            Kind::Layout if self.live.is_some() => self.layout_error(app, live::Failure::generic()),
             Kind::Layout => self.failed = true,
             Kind::Objects(index, ..) => {
                 if let Some(e) = self.edit.as_mut() {
@@ -122,7 +146,8 @@ impl Views {
     }
 
     fn remove(&mut self, app: &mut App, at: usize) {
-        let m = self.mounts.swap_remove(at);
+        let mut m = self.mounts.swap_remove(at);
+        m.clear_diagnostics(app);
         for j in self.jobs.iter_mut().filter(|j| j.view == m.view) {
             j.cancel(app)
         }
@@ -138,6 +163,13 @@ impl Views {
                 Json::object([("view", number(m.view))]),
             );
         }
+        if let Some(l) = &m.live
+            && let Some(scene) = &l.fallback
+            && let Some(t) = scene.iter().find_map(|s| s.0)
+        {
+            self.cache.forget(t.snapshot);
+        }
+        self.vectors.forget(m.snapshot);
         self.cache.forget(m.snapshot);
         self.layers.forget(m.snapshot);
         if self.focus == Some(m.view) {
@@ -146,7 +178,7 @@ impl Views {
         }
     }
 
-    fn next(&self, m: &Mount) -> Option<Kind> {
+    fn next(&self, m: &Mount, now: Instant) -> Option<Kind> {
         if m.failed || self.jobs.len() >= 12 {
             return None;
         }
@@ -174,7 +206,40 @@ impl Views {
             return None;
         }
         let same = |j: &&Job| j.plugin == m.plugin;
-        if m.book.is_none() {
+        if let Some(live) = &m.live {
+            if live.delivered.is_some()
+                && live.attempted != live.delivered
+                && !m.edit.as_ref().is_some_and(|e| e.pending())
+                && !self
+                    .jobs
+                    .iter()
+                    .any(|j| j.view == m.view && matches!(j.kind, Kind::Layout))
+                && self
+                    .jobs
+                    .iter()
+                    .filter(|j| matches!(j.kind, Kind::Layout))
+                    .count()
+                    < 2
+            {
+                return Some(Kind::Layout);
+            }
+            if let Some(q) = live.map.pending
+                && live.map.ready(now)
+                && !self
+                    .jobs
+                    .iter()
+                    .any(|j| j.view == m.view && matches!(j.kind, Kind::Map(_)))
+                && self
+                    .jobs
+                    .iter()
+                    .filter(|j| matches!(j.kind, Kind::Map(_)))
+                    .count()
+                    < 2
+            {
+                return Some(Kind::Map(q));
+            }
+            m.book.as_ref()?;
+        } else if m.book.is_none() {
             return (!self.jobs.iter().any(|j| j.view == m.view)
                 && self
                     .jobs
@@ -184,7 +249,10 @@ impl Views {
                     < 2)
             .then_some(Kind::Layout);
         }
-        let tiles = self.jobs.iter().filter(|j| matches!(j.kind, Kind::Tile(_)));
+        let tiles = self
+            .jobs
+            .iter()
+            .filter(|j| matches!(j.kind, Kind::Tile(_) | Kind::Vector(_)));
         let layer = self
             .jobs
             .iter()
@@ -194,13 +262,22 @@ impl Views {
         let need = room
             .then(|| {
                 m.raster.wanted.iter().find(|d| {
-                    !self
-                        .jobs
-                        .iter()
-                        .any(|j| matches!(j.kind,Kind::Tile(t) if t.tile==d.tile))
+                    !self.jobs.iter().any(|j| {
+                        matches!(j.kind,Kind::Tile(t) if t.tile==d.tile)
+                            || j.view == m.view
+                                && matches!(j.kind,Kind::Vector(i) if i==d.tile.index)
+                    })
                 })
             })
             .flatten();
+        if let Some(d) = need
+            && m.spec.vector
+            && !m.raster.unsupported.contains(&d.tile.index)
+            && d.tile.size.into_iter().max().unwrap_or(0) <= winc_preview::svg::MAX_EDGE
+            && self.vectors.get(m.snapshot, d.tile.index).is_none()
+        {
+            return Some(Kind::Vector(d.tile.index));
+        }
         if let Some(d) = need
             && m.visible.first() == Some(&d.tile.index)
             && !self
@@ -241,7 +318,14 @@ impl Views {
             } else {
                 5
             });
+        let revision = m.live.as_ref().and_then(|l| l.delivered);
         let mut job = Job {
+            revision,
+            snapshot: if layout && m.live.is_some() {
+                serial()
+            } else {
+                m.snapshot
+            },
             view: m.view,
             plugin: m.plugin.clone(),
             launch: m.launch,
@@ -260,7 +344,19 @@ impl Views {
             .get(m.doc)
             .and_then(|page| page.file.as_ref())
             .filter(|_| layout);
-        if file.is_some() || matches!(kind, Kind::Tile(_)) && m.spec.file {
+        if let Kind::Tile(d) = kind
+            && m.spec.vector
+            && d.tile.size.into_iter().max().unwrap_or(0) <= winc_preview::svg::MAX_EDGE
+            && let Some(drawing) = self.vectors.get(m.snapshot, d.tile.index)
+        {
+            job.stage = Stage::Decoding;
+            self.worker(app.link.proxy.clone(), job.token, move || {
+                let [w, h] = d.tile.size;
+                Some(Done::Decoded(Answer::Pixels(
+                    drawing.render_region((w, h), d.tile.rect),
+                )))
+            });
+        } else if file.is_some() || matches!(kind, Kind::Tile(_)) && m.spec.file {
             let input = if let Some(file) = file {
                 let Ok(bound) = plugins.code.source.capture().bind(Some(file)) else {
                     return false;
@@ -289,6 +385,13 @@ impl Views {
         } else if !job.send(app, m) {
             return false;
         }
+        if let Some(live) = &mut self.mounts[at].live {
+            match kind {
+                Kind::Layout => live.attempted = revision,
+                Kind::Map(q) => live.map.sent(q, now),
+                _ => {}
+            }
+        }
         self.jobs.push(job);
         true
     }
@@ -309,7 +412,7 @@ impl Views {
             && self
                 .mounts
                 .iter()
-                .any(|m| m.doc == doc && !m.retired && m.edit.is_some());
+                .any(|m| m.view != job.view && m.doc == doc && !m.retired && m.edit.is_some());
         let Some(m) = self.mounts.get_mut(at) else {
             return;
         };
@@ -361,10 +464,17 @@ impl Views {
                         }
                         m.origin = Some(bound.clone());
                     }
-                    if let Kind::Revert(snapshot, _) = job.kind {
-                        for j in self.jobs.iter_mut().filter(|j| j.view == m.view) {
-                            j.cancel(app)
+                    if reverting || m.live.is_some() {
+                        for other in self.jobs.iter_mut().filter(|j| j.view == m.view) {
+                            other.cancel(app);
                         }
+                        if self.drag.as_ref().is_some_and(|d| d.view == m.view) {
+                            self.drag = None;
+                        }
+                        self.vectors.forget(m.snapshot);
+                        self.layers.forget(m.snapshot);
+                    }
+                    if let Kind::Revert(snapshot, _) = job.kind {
                         app.code_send(
                             &m.plugin,
                             "winc/releaseView",
@@ -374,12 +484,13 @@ impl Views {
                             ]),
                         );
                         self.cache.forget(m.snapshot);
-                        self.layers.forget(m.snapshot);
                         m.snapshot = snapshot;
                         m.visible.clear();
                         m.port = Port::default();
                         m.text = Default::default();
                         m.raster = Default::default();
+                    } else if m.live.is_some() {
+                        m.publish(app, &job);
                     }
                     if let Some((tools, history)) = m.spec.tools.clone().zip(book.history) {
                         let mut e = EditorState::new(tools, history, job.source.is_some());
@@ -390,6 +501,8 @@ impl Views {
                         }
                         m.edit = Some(Box::new(e));
                         m.sync_dirty(app);
+                    } else {
+                        m.edit = None;
                     }
                     m.book = Some(book);
                 }
@@ -435,6 +548,11 @@ impl Views {
                     }
                 }
                 (Answer::Rejected(_), _) => return m.reject(app, job.kind, Instant::now()),
+                (Answer::Error(error), Kind::Layout) => m.layout_error(app, *error),
+                (Answer::Map(reply), Kind::Map(q)) => m.mapped(app, q, *reply),
+                (Answer::Vector(page), Kind::Vector(index)) => {
+                    self.vectors.insert(m.snapshot, index, page);
+                }
                 (Answer::Pixels(px), Kind::Tile(d)) => {
                     if !self.cache.insert(d.tile, px) {
                         m.raster.reject(d.tile, Instant::now());
@@ -496,6 +614,20 @@ impl Views {
             {
                 self.remove(app, at);
                 continue;
+            }
+            if m.live.is_some() {
+                m.sync_live(app, &mut self.jobs, &self.layers, now, &mut due);
+            }
+            // 排版期间开始批注时，保留当前快照，待操作确认后重新排版。
+            if let Some(live) = &mut m.live
+                && m.edit.as_ref().is_some_and(|e| e.pending())
+                && let Some(job) = self
+                    .jobs
+                    .iter_mut()
+                    .find(|j| j.view == m.view && !j.cancelled && matches!(j.kind, Kind::Layout))
+            {
+                job.cancel(app);
+                live.attempted = live.published;
             }
             if let Some(at) = m.port.settle {
                 if at <= now {
@@ -562,7 +694,7 @@ impl Views {
         self.advance_text(app, &mut due);
         let mut budget = 8;
         for at in 0..self.mounts.len() {
-            while let Some(kind) = self.next(&self.mounts[at]) {
+            while let Some(kind) = self.next(&self.mounts[at], now) {
                 if budget == 0 {
                     due(now);
                     return wake;
@@ -641,8 +773,11 @@ impl App {
         for job in &mut views.jobs {
             let mount = views.mounts.iter().find(|m| m.view == job.view);
             let obsolete = match job.kind {
-                Kind::Layout | Kind::Edit(..) | Kind::Revert(..) => false,
+                Kind::Edit(..) | Kind::Revert(..) => false,
                 Kind::Objects(i, ..) => !mount.is_some_and(|m| m.shown && m.visible.contains(&i)),
+                Kind::Vector(i) => !mount
+                    .is_some_and(|m| m.shown && m.raster.wanted.iter().any(|d| d.tile.index == i)),
+                Kind::Layout | Kind::Map(_) => mount.is_some_and(|m| m.live.is_some() && !m.shown),
                 Kind::Tile(d) => {
                     !mount.is_some_and(|m| m.raster.wanted.iter().any(|t| t.tile == d.tile))
                 }
@@ -658,6 +793,12 @@ impl App {
                     && let Some(m) = views.mounts.iter_mut().find(|m| m.view == job.view)
                 {
                     m.text.partial = None
+                }
+                if matches!(job.kind, Kind::Layout)
+                    && let Some(m) = views.mounts.iter_mut().find(|m| m.view == job.view)
+                    && let Some(live) = &mut m.live
+                {
+                    live.attempted = None;
                 }
                 job.cancel(self);
             }
@@ -722,6 +863,7 @@ impl App {
         };
         j.stage = Stage::Decoding;
         let (kind, token, lease, spec) = (j.kind, j.token, j.lease.take(), m.spec.clone());
+        let revision = j.revision;
         let context = m.edit_context(kind);
         let pages = m.book.as_ref().map_or(0, |b| b.pages.len());
         let partial = if matches!(kind, Kind::Layer(_)) {
@@ -730,8 +872,16 @@ impl App {
             None
         };
         views.worker(proxy, token, move || {
-            wire::decode(&body, kind, token, lease, spec, partial, (pages, context))
-                .map(Done::Decoded)
+            wire::decode(
+                &body,
+                (kind, revision),
+                token,
+                lease,
+                spec,
+                partial,
+                (pages, context),
+            )
+            .map(Done::Decoded)
         });
         true
     }

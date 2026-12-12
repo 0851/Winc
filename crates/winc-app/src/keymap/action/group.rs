@@ -249,6 +249,9 @@ impl Action {
             | ShowPreviewSource
             | ShowPreviewSplit
             | ShowPreviewOnly
+            | PreviewWith
+            | RevealInPreview
+            | GoToSource
             | ToggleReadOnly
             | ToggleReadOnlyAll
             | LspStart

@@ -213,6 +213,7 @@ impl App {
         // 两步组合键的第二步仍由键位表处理；Vim 没有带 `Alt` 的命令，应用绑定的 `Alt` 组合归应用。
         // 就地重命名期间按键照常输入，不交给 Vim 层。
         if self.vim.is_some()
+            && !self.preview_has_focus()
             && !self.lsp_renaming()
             && self.pending_chord.is_none()
             && !self.alt_shortcut(event, &base)
@@ -237,6 +238,9 @@ impl App {
         }
 
         match self.focus {
+            Focus::Editor if self.preview_has_focus() => {
+                self.page_key(&event.logical_key);
+            }
             Focus::Editor => self.on_key_editor(&EditorKey::of(event), cmd),
             Focus::Search | Focus::Replace => self.on_key_search(event, &base, cmd),
             Focus::Prompt => self.on_key_prompt(event, &base, cmd),

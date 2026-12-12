@@ -120,7 +120,7 @@ impl App {
 
     /// 在页面正文中放置选区，容器留白不属于文字。
     pub(in crate::app) fn press_page_text(&mut self, doc: DocumentId) -> bool {
-        if self.press_document(doc) {
+        if self.preview_error_input(doc, self.pointer.mouse, None) || self.press_document(doc) {
             return true;
         }
         let mouse = self.pointer.mouse;

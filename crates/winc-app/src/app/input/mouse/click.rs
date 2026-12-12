@@ -50,6 +50,7 @@ impl App {
                 | Target::TreeTool(_)
                 | Target::SidebarButton
                 | Target::NewTab
+                | Target::PreviewProviders
                 | Target::Preview(_)
                 | Target::Browser
                 | Target::RunFile
@@ -479,6 +480,9 @@ impl App {
             }
             target => target,
         };
+        if self.preview_page().is_some() && (l.editor.contains(x, y) || l.split.contains(x, y)) {
+            self.focus_preview(self.preview_page_area().contains(x, y));
+        }
         if self.plugins.is_some()
             && matches!(
                 target,
@@ -610,6 +614,7 @@ impl App {
             Target::SidebarButton => self.toggle_sidebar(),
             Target::NewTab => self.press_new_tab(),
             Target::TabList => self.open_tab_list_menu(),
+            Target::PreviewProviders => self.preview_menu(),
             Target::Preview(mode) => self.choose_preview_mode(mode),
             Target::Browser => self.open_in_browser(),
             Target::RunFile => self.run_active_file(),

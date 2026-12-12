@@ -214,6 +214,9 @@ impl App {
         }
         let entries = match &target {
             MenuTarget::PageCopy(..) => vec![MenuEntry::Item(MenuCommand::Copy, true)],
+            MenuTarget::PreviewProviders(_, options) => (0..options.len())
+                .map(|i| MenuEntry::Item(MenuCommand::PageOption(i), true))
+                .collect(),
             MenuTarget::PageSelect(_, _, options, _) => (0..options.len())
                 .map(|i| MenuEntry::Item(MenuCommand::PageOption(i), true))
                 .collect(),

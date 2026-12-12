@@ -443,10 +443,12 @@ impl App {
                 process.flush_startup(&plugins.pages, now);
 
                 if self.plugins.as_ref().is_some_and(|p| {
-                    p.active
-                        .code
-                        .get(&plugin)
-                        .is_some_and(|c| !c.documents.is_empty())
+                    p.active.code.get(&plugin).is_some_and(|c| {
+                        !c.documents.is_empty()
+                            || p.pages
+                                .of_plugin(&plugin)
+                                .any(|page| page.preview.is_some())
+                    })
                 }) {
                     self.editor.watch_plugin_documents(true);
                 }
@@ -944,7 +946,7 @@ impl App {
     /// 本机的相对路径相对于本机的工作区根目录。远端的位置须在本窗口工作区所在、连接可用的主机上。
     /// `text` 为真时总在文本编辑器中打开，否则按文件树中打开的方式打开：由插件页面打开的文件
     /// 在页面中打开，不跳到指定的位置。
-    fn code_open_file(
+    pub(super) fn code_open_file(
         &mut self,
         plugin: &str,
         file: &FileRef,
@@ -1143,9 +1145,9 @@ impl App {
         self.report_page_focus();
         let playing = self.page_tick(now);
         self.flush_page_inputs();
+        let documents = self.code_documents_tick(now);
         let views = self.document_tick(now);
         let saving = self.page_save_tick(now);
-        let documents = self.code_documents_tick(now);
         self.code_watch_host();
         self.code_active_tick(now);
         self.code_status_tick();

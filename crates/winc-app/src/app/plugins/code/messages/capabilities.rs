@@ -176,7 +176,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(18.0)),
+        ("revision", Json::Number(19.0)),
         ("documentView", code::views::capability()),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
@@ -232,6 +232,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/viewTile",
                 "winc/viewLayer",
                 "winc/viewEdit",
+                "winc/viewMap",
             ]),
         ),
         (
@@ -299,7 +300,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/activeEditorChanged", "plugin page tab path remote"),
                 ("winc/documentChanged", "baseRevision"),
                 ("winc/documentSaved", "revision"),
-                ("winc/pageOpened", "tab path remote"),
+                ("winc/pageOpened", "tab path remote preview"),
                 ("winc/pageClosed", "tab"),
                 ("winc/pageMoved", "page tab path remote"),
                 ("winc/click", "tab id url version"),
@@ -317,6 +318,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "view snapshot index kind start geometry version",
                 ),
                 ("winc/viewEdit", "view snapshot version sequence operation"),
+                ("winc/viewMap", "view snapshot purpose source position"),
                 ("winc/releaseView", "view snapshot"),
                 ("$/cancelRequest", "id"),
                 ("winc/render", "tab width"),

@@ -169,6 +169,11 @@ pub(crate) fn is_page(doc: &winc_editor::Document) -> bool {
 impl App {
     /// 窗口坐标 (`x`, `y`) 落在当前插件页面的编辑区内时返回页面的文档标识。
     pub(in crate::app) fn page_at(&self, x: f32, y: f32) -> Option<DocumentId> {
+        if let Some(tab) = self.preview_page()
+            && self.preview_page_area().contains(x, y)
+        {
+            return Some(tab);
+        }
         let doc = (self.editor.active()).filter(|doc| is_page(doc))?;
         self.layout.editor.contains(x, y).then_some(doc.id)
     }
@@ -409,10 +414,7 @@ impl App {
     /// `⇧Tab` 按文档顺序循环移动焦点。回车激活焦点节点，空格在可激活的容器和 Markdown
     /// 节点上仍滚动页面。左右键在焦点所在的标签组中切换子节点，`Esc` 去掉焦点。
     pub(in crate::app) fn page_key(&mut self, key: &Key) -> bool {
-        let Some(doc) = (self.editor.active())
-            .filter(|doc| is_page(doc))
-            .map(|doc| doc.id)
-        else {
+        let Some(doc) = self.keyboard_page() else {
             return false;
         };
         self.page_key_in(doc, key);

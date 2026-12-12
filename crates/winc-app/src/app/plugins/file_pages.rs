@@ -31,7 +31,7 @@ pub(in crate::app) enum OpenOrigin {
 pub(crate) type FilePage = (String, String);
 
 /// 文件 `path` 所在的系统中文件名是否不区分大小写：Windows 本机和 Windows 远端主机上不区分。
-fn names_ignore_case(path: &Path) -> bool {
+pub(super) fn names_ignore_case(path: &Path) -> bool {
     match winc_backend::locate(path) {
         Some(at) => winc_backend::remote::host(&at.target).is_some_and(Host::is_windows),
         None => cfg!(windows) && winc_editor::wsl::locate_here(path).is_none(),
@@ -260,6 +260,7 @@ impl App {
                 id: page.to_owned(),
                 title: page.to_owned(),
                 opens: opens.iter().map(|&each| each.to_owned()).collect(),
+                preview: None,
                 sidebar: false,
                 icon: None,
             }],

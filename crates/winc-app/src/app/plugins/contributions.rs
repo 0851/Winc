@@ -44,6 +44,8 @@ pub(in crate::app) struct Contributions {
     /// 用来打开文件的页面：插件标识与页面在 [`code::CodePlugin::pages`] 中的序号，按插件在安装
     /// 列表中的顺序和页面在清单中的顺序排列。没有声明 `opens` 或被用户关掉的页面不在其中。
     pub(super) opens: Vec<(String, usize)>,
+    /// 获得批准的预览页面，按声明顺序匹配。
+    pub(super) previews: Vec<(String, usize)>,
     /// 主进程不能使用的代码插件及其原因，键为插件标识。
     pub(super) code_blocked: BTreeMap<String, hidden::Hidden>,
     /// 清单中指向可用页面或主进程动作的键绑定：插件序号、绑定在清单中的序号和目标。
@@ -638,6 +640,15 @@ impl Contributions {
                             .filter(|(_, page)| on(page))
                             .map(|(row, _)| (plugin.id.clone(), row));
                         out.opens.extend(opens);
+                        let room = code::MAX_PAGES.saturating_sub(out.previews.len());
+                        out.previews.extend(
+                            code.pages
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, p)| p.preview.is_some())
+                                .take(room)
+                                .map(|(i, _)| (plugin.id.clone(), i)),
+                        );
                         out.code.insert(plugin.id.clone(), code);
                     }
                     Err(blocked) => {
@@ -1086,6 +1097,7 @@ impl App {
         }
         self.invalidate_plugin_interface();
         self.code_contributions_changed(&old);
+        self.reset_preview_pages();
         self.sidebar_pages_changed();
         let active = self.contributions();
         let file_types = active

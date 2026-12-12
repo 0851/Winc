@@ -183,11 +183,17 @@ impl Job {
     pub fn request(&self, mount: &Mount, page: &PluginPage) -> Option<String> {
         let mut fields = vec![
             ("view", number(self.view)),
-            ("snapshot", number(mount.snapshot)),
+            ("snapshot", number(self.snapshot)),
         ];
         let method = match self.kind {
             Kind::Layout => {
-                let input = if let Some(path) = &page.file {
+                let input = if let Some(source) = &page.preview {
+                    Json::object([
+                        ("kind", string("document")),
+                        ("document", number(source.doc.0)),
+                        ("revision", number(self.revision?)),
+                    ])
+                } else if let Some(path) = &page.file {
                     let (path, remote) = place::file_fields(Some(path));
                     if path == Json::Null && remote == Json::Null {
                         return None;
@@ -229,6 +235,14 @@ impl Job {
                     ("content", self.lease.as_ref()?.json(self.token, true)?),
                 ]);
                 "winc/revert"
+            }
+            Kind::Vector(index) => {
+                fields.extend([("index", number(index as u64)), ("format", string("svg"))]);
+                "winc/viewTile"
+            }
+            Kind::Map(q) => {
+                q.fields(&mut fields, mount.live.as_ref()?.doc, self.revision?);
+                "winc/viewMap"
             }
             Kind::Tile(d) => {
                 fields.extend([
@@ -273,13 +287,16 @@ pub(super) enum Answer {
     Edited(annotations::Change),
     Objects(Arc<Layer>, usize),
     Rejected(String),
+    Vector(vector::Page),
+    Error(Box<live::Failure>),
+    Map(Box<mapping::Response>),
     Pixels(Pixels),
     Text(Box<text::Layer>),
 }
 
 pub(super) fn decode(
     body: &str,
-    kind: Kind,
+    (kind, revision): (Kind, Option<u64>),
     token: u64,
     lease: Option<Lease>,
     spec: DocumentSpec,
@@ -291,6 +308,9 @@ pub(super) fn decode(
         return None;
     }
     if let Some(error) = message.get("error") {
+        if matches!(kind, Kind::Layout) && revision.is_some() {
+            return Some(Answer::Error(Box::new(live::Failure::read(error))));
+        }
         return Some(Answer::Rejected(messages::plain(
             error.get("message")?.as_str()?,
             256,
@@ -306,6 +326,9 @@ pub(super) fn decode(
             }
             context?.decode(kind, result, pages)?
         }
+        Kind::Vector(_) if body.len() <= 1 << 20 => Answer::Vector(vector::Page::parse(result)?),
+        Kind::Vector(_) => return None,
+        Kind::Map(_) => Answer::Map(Box::new(mapping::Response::read(result)?)),
         Kind::Tile(d) => {
             let tile = d.tile;
             let bytes = tile.bytes();

@@ -65,6 +65,16 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     let Some(doc) = app.shown_sidebar_page() else {
         return;
     };
+    draw_panel(app, frame, doc, area);
+}
+
+/// 预览与侧栏共用页面布局和进程状态。
+pub(in crate::view) fn draw_panel(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    doc: DocumentId,
+    area: Rect,
+) {
     if area.w <= 0.0 || area.h <= 0.0 {
         return;
     }

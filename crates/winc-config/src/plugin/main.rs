@@ -36,6 +36,15 @@ pub struct MainProcess {
     pub documents: Vec<String>,
 }
 
+/// 预览页面的语言或文件名匹配条件。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preview {
+    /// 精确匹配的语言标识。
+    pub languages: Vec<String>,
+    /// 只匹配文件名的模式。
+    pub patterns: Vec<String>,
+}
+
 /// 由主进程绘制内容的页面。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Page {
@@ -46,7 +55,9 @@ pub struct Page {
     /// 由这个页面打开的文件的文件名模式，`*` 匹配任意多个字符，`?` 匹配一个字符。为空时页面
     /// 不打开文件。
     pub opens: Vec<String>,
-    /// 页面是否作为侧栏的一个视图显示，否则显示在编辑区的标签中。
+    /// 作为源文档的预览时使用的条件。
+    pub preview: Option<Preview>,
+    /// 是否显示在侧栏。
     pub sidebar: bool,
     /// 侧栏视图切换中的图标。
     pub icon: Option<ButtonIcon>,
@@ -178,9 +189,18 @@ impl Page {
         notes.extend(unknown_keys(item, PAGE_FIELDS));
         let id = super::local_id(item)?;
         let title = text_field(item, "title")?;
-        let opens = read_opens(item).map_err(|issue| issue.at("opens"))?;
-        let sidebar = optional_choice(item, "where", PAGE_PLACES)? == Some("sidebar");
-        if sidebar && !opens.is_empty() {
+        let opens = read_patterns(item, "opens").map_err(|issue| issue.at("opens"))?;
+        let place = optional_choice(item, "where", PAGE_PLACES)?;
+        let sidebar = place == Some("sidebar");
+        let preview = match (place, item.get("preview")) {
+            (Some("preview"), Some(value)) => {
+                Some(read_preview(value, notes).map_err(|i| i.at("preview"))?)
+            }
+            (Some("preview"), None) => return Err(Reason::Missing("preview").into()),
+            (_, Some(_)) => return Err(Issue::from(Reason::Exclusive("where")).at("preview")),
+            _ => None,
+        };
+        if (sidebar || preview.is_some()) && !opens.is_empty() {
             return Err(Issue::from(Reason::Exclusive("where")).at("opens"));
         }
         let icon = (item.get("icon").map(button_icon).transpose()).map_err(|i| i.at("icon"))?;
@@ -188,15 +208,64 @@ impl Page {
             id,
             title,
             opens,
+            preview,
             sidebar,
             icon,
         })
     }
 }
 
-/// 读取页面的 `opens`：1 到 [`MAX_PAGE_OPENS`] 个不重复的文件名模式。没有时为空。
-fn read_opens(item: &Json) -> Result<Vec<String>, Issue> {
-    let Some(value) = item.get("opens") else {
+fn read_preview(item: &Json, notes: &mut Vec<Issue>) -> Result<Preview, Issue> {
+    if item.as_object().is_none() {
+        return Err(Reason::Type(Expected::Object).into());
+    }
+    notes.extend(
+        unknown_keys(item, &["languages", "patterns"])
+            .into_iter()
+            .map(|i| i.at("preview")),
+    );
+    let patterns = read_patterns(item, "patterns").map_err(|i| i.at("patterns"))?;
+    let mut languages = Vec::new();
+    if let Some(value) = item.get("languages") {
+        let items = value
+            .as_array()
+            .ok_or_else(|| Issue::from(Reason::Type(Expected::Strings)).at("languages"))?;
+        if items.is_empty() || items.len() > MAX_PAGE_OPENS {
+            return Err(Issue::from(if items.is_empty() {
+                Reason::Empty
+            } else {
+                Reason::TooMany(MAX_PAGE_OPENS)
+            })
+            .at("languages"));
+        }
+        for (i, value) in items.iter().enumerate() {
+            let s = value
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| {
+                    Issue::from(Reason::Type(Expected::Text))
+                        .index(i)
+                        .at("languages")
+                })?;
+            if languages.iter().any(|lang| lang == s) {
+                return Err(Issue::from(Reason::Duplicate(s.to_owned()))
+                    .index(i)
+                    .at("languages"));
+            }
+            languages.push(s.to_owned());
+        }
+    }
+    if languages.is_empty() && patterns.is_empty() {
+        return Err(Reason::Empty.into());
+    }
+    Ok(Preview {
+        languages,
+        patterns,
+    })
+}
+
+fn read_patterns(item: &Json, field: &str) -> Result<Vec<String>, Issue> {
+    let Some(value) = item.get(field) else {
         return Ok(Vec::new());
     };
     let items = value.as_array().ok_or(Reason::Type(Expected::Strings))?;

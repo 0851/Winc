@@ -360,6 +360,12 @@ pub enum Action {
     ShowPreviewSource,
     ShowPreviewSplit,
     ShowPreviewOnly,
+    /// 选择当前文档的预览提供者。
+    PreviewWith,
+    /// 在预览中定位源文档的插入点。
+    RevealInPreview,
+    /// 返回预览位置对应的源代码。
+    GoToSource,
     /// 把当前标签设为只读或恢复为可以编辑。
     ToggleReadOnly,
     /// 把窗口里的全部标签设为只读或恢复。

@@ -609,10 +609,10 @@ fn draw_tab_button(
 /// 最后一帧的模式，且不响应点击。
 fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
     use winc_editor::PreviewMode::*;
-    let group = app.layout.preview;
-    let present = app.editor.active().is_some_and(|d| d.can_preview());
+    let mut group = app.layout.preview;
+    let present = app.can_show_preview();
     if present {
-        app.motion.module_fx.preview_mode = app.editor.active().map(|d| d.preview_mode());
+        app.motion.module_fx.preview_mode = app.display_mode();
     }
     let Some(current) = app.motion.module_fx.preview_mode.filter(|_| group.w > 0.0) else {
         return;
@@ -620,6 +620,12 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
     let p = &*app.palette;
     let share = app.motion.module_fx.preview.share(present);
     let opacity = app.motion.module_fx.preview.opacity(present);
+    let width = app.provider_width().min(group.w);
+    group.w -= width;
+    if width > 0. {
+        let button = Rect::new(group.right(), group.y, width, group.h);
+        icons::up_down(frame, center(button), p.text_muted, button);
+    }
     let segments = crate::layout::preview_segments(group);
     // 分栏按钮的图标随分栏的方向画成左右或上下两半。
     let rows = app.split_position().vertical();

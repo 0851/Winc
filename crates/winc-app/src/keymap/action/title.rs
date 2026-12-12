@@ -383,6 +383,9 @@ impl Action {
             ShowPreviewSource => t!("cmd-show-preview-source"),
             ShowPreviewSplit => t!("cmd-show-preview-split"),
             ShowPreviewOnly => t!("cmd-show-preview-only"),
+            PreviewWith => t!("cmd-preview-with"),
+            RevealInPreview => t!("cmd-preview-reveal"),
+            GoToSource => t!("cmd-preview-source"),
             ToggleReadOnly => t!("cmd-toggle-read-only"),
             ToggleReadOnlyAll => t!("cmd-toggle-read-only-all"),
         }

@@ -585,6 +585,8 @@ impl App {
             ThemeDark => self.set_theme_choice(ThemeChoice::Dark),
             ToggleStickyScroll => self.settings_toggle(crate::layout::Setting::StickyScroll),
             ToggleVimMode => self.settings_toggle(crate::layout::Setting::VimMode),
+            PreviewWith => self.preview_menu(),
+            GoToSource | RevealInPreview => self.preview_jump(action == RevealInPreview),
             TogglePreview => self.toggle_preview(),
             ShowPreviewSource => self.choose_preview_mode(winc_editor::PreviewMode::Source),
             ShowPreviewSplit => self.choose_preview_mode(winc_editor::PreviewMode::Split),
@@ -858,6 +860,13 @@ impl App {
 
     /// 命令当前是否可用：属于某个模块的命令只在模块开着时可用。
     pub(in crate::app) fn action_available(&self, action: Action) -> bool {
+        if self.focus == Focus::Editor
+            && action.group() == Group::Edit
+            && !matches!(action, Action::Copy | Action::SelectAll)
+            && self.preview_has_focus()
+        {
+            return false;
+        }
         match action {
             Action::Save | Action::SaveWithoutFormatting | Action::SaveAs
                 if self.editor.active().is_some_and(|doc| doc.terminal) =>
@@ -896,8 +905,10 @@ impl App {
                 return true;
             }
             Action::RunCurrentFile if !self.may_run_active_file() => return false,
+            Action::PreviewWith => return self.provider_width() > 0.,
+            Action::GoToSource | Action::RevealInPreview => return self.preview_page().is_some(),
             Action::ShowPreviewSource | Action::ShowPreviewSplit | Action::ShowPreviewOnly => {
-                return self.editor.active().is_some_and(|doc| doc.can_preview());
+                return self.can_show_preview();
             }
             Action::ToggleOtherTerminalPanel
                 if !self

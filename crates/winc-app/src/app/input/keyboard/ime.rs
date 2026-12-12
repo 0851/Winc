@@ -31,6 +31,12 @@ impl App {
     ///
     /// 组字文字和光标暂存用于显示，提交时核对接收位置。
     pub(in crate::app) fn on_ime(&mut self, ime: Ime) {
+        if self.focus == Focus::Editor
+            && self.preview_has_focus()
+            && matches!(ime, Ime::Preedit(..) | Ime::Commit(_))
+        {
+            return;
+        }
         match &ime {
             Ime::Preedit(text, _)
                 if !text.is_empty()
@@ -159,6 +165,7 @@ impl App {
             {
                 false
             }
+            Focus::Editor if self.preview_has_focus() => false,
             Focus::Editor => self.editor.active().is_some_and(|doc| {
                 let diff = doc.diff.as_deref();
                 doc.edits_text() || diff.is_some_and(|v| v.editing || v.read_caret().is_some())

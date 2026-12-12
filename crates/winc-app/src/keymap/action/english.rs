@@ -375,6 +375,9 @@ impl Action {
             ShowPreviewSource => "Show Source Only",
             ShowPreviewSplit => "Show Source and Preview",
             ShowPreviewOnly => "Show Preview Only",
+            PreviewWith => "Preview With…",
+            RevealInPreview => "Reveal in Preview",
+            GoToSource => "Go to Source",
             ToggleReadOnly => "Toggle Read-Only",
             ToggleReadOnlyAll => "Toggle Read-Only for All Files",
         }

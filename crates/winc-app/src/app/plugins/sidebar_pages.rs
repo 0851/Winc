@@ -144,6 +144,7 @@ impl App {
                 plugins.pages.push_sidebar(PluginPage {
                     doc,
                     sidebar: true,
+                    preview: None,
                     plugin: plugin.clone(),
                     page: page.clone(),
                     file: None,
@@ -202,6 +203,7 @@ impl App {
     pub(in crate::app) fn page_area(&self, doc: DocumentId) -> Rect {
         match self.plugin_page(doc).is_some_and(|page| page.sidebar) {
             true => self.sidebar_page_area(),
+            false if self.preview_page() == Some(doc) => self.preview_page_area(),
             false => self.layout.editor,
         }
     }
@@ -224,12 +226,15 @@ impl App {
                 && if page.sidebar {
                     self.sidebar_open() && self.shown_sidebar_page() == Some(doc)
                 } else {
-                    self.editor.active().is_some_and(|active| active.id == doc)
+                    self.page_visible(doc)
                 })
             .then_some(doc);
         }
         if self.focus == Focus::SidebarPage {
             return self.shown_sidebar_page();
+        }
+        if self.preview_has_focus() {
+            return self.preview_page();
         }
         (self.editor.active())
             .filter(|doc| page_input::is_page(doc))
@@ -250,6 +255,7 @@ impl App {
     /// 页面 `doc` 是否正在显示：它是当前标签，或是侧栏正在显示的页面。
     pub(in crate::app) fn page_visible(&self, doc: DocumentId) -> bool {
         self.editor.active().is_some_and(|active| active.id == doc)
+            || self.preview_page() == Some(doc)
             || self.shown_sidebar_page() == Some(doc)
     }
 

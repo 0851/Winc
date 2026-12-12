@@ -165,6 +165,13 @@ impl Layer {
                     if end <= start || end > limit || self.glyphs.len() >= CLUSTERS {
                         return None;
                     }
+                    // 零宽字符保留逻辑偏移，不参与命中。
+                    if let [_, a, b] = a
+                        && coord(a)? == coord(b)?
+                    {
+                        start = end;
+                        continue;
+                    }
                     self.glyphs.push(Glyph {
                         start,
                         end,

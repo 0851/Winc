@@ -16,11 +16,18 @@ pub(super) const CHECKS: usize = 32;
 pub(super) const BYTES: usize = PLUGIN_TEXT_LIMIT;
 pub(super) const RETRY: Duration = Duration::from_millis(20);
 
+#[derive(Debug, Default)]
+struct Follower {
+    count: usize,
+    denied: bool,
+}
+
 /// 文档订阅列表及跨轮保留的投递进度。
 #[derive(Debug, Default)]
 pub(super) struct Subscriptions {
     /// 前段为当前订阅，末尾临时保留需要发送关闭通知的插件。
     plugins: Vec<Arc<str>>,
+    previews: HashMap<String, HashMap<DocumentId, Follower>>,
     active: usize,
     pending: Option<(DocumentId, Option<usize>, usize, bool)>,
     activation: Option<Instant>,
@@ -136,6 +143,14 @@ impl Pending {
 }
 
 impl Subscriptions {
+    /// 预览所需的文档是否未通过权限检查。
+    pub(super) fn denied(&self, plugin: &str, id: DocumentId) -> bool {
+        self.previews
+            .get(plugin)
+            .and_then(|docs| docs.get(&id))
+            .is_some_and(|f| f.denied)
+    }
+
     /// 将保存通知排在同一文档的文本同步之后。
     pub(super) fn saved(
         &mut self,
@@ -226,6 +241,37 @@ enum Delivery {
 }
 
 impl App {
+    /// 多处预览共享进程中的同一条文档事件流。
+    pub(in crate::app::plugins) fn follow_preview(
+        &mut self,
+        plugin: &str,
+        doc: DocumentId,
+        open: bool,
+    ) {
+        let Some(p) = self.plugins.as_mut() else {
+            return;
+        };
+        let list = &mut p.code.documents.previews;
+        if open {
+            list.entry(plugin.into())
+                .or_default()
+                .entry(doc)
+                .or_default()
+                .count += 1;
+        } else if let Some(docs) = list.get_mut(plugin) {
+            if let Some(n) = docs.get_mut(&doc) {
+                n.count -= 1;
+                if n.count == 0 {
+                    docs.remove(&doc);
+                }
+            }
+            if docs.is_empty() {
+                list.remove(plugin);
+            }
+        }
+        self.code_subscriptions();
+    }
+
     /// 声明变化时才更新订阅列表。原有订阅仍需发送关闭通知。
     pub(in crate::app) fn code_subscriptions(&mut self) {
         let Some(plugins) = &mut self.plugins else {
@@ -235,13 +281,14 @@ impl App {
         let subscriptions = &mut code.documents;
         subscriptions.plugins.clear();
         for (id, spec) in &plugins.active.code {
-            if !spec.documents.is_empty() {
+            if !spec.documents.is_empty() || subscriptions.previews.contains_key(id) {
                 subscriptions.plugins.push(Arc::from(id.as_str()));
             }
         }
         subscriptions.active = subscriptions.plugins.len();
         for (id, process) in &code.running {
             if !process.followed.is_empty()
+                && !subscriptions.previews.contains_key(id)
                 && plugins
                     .active
                     .code
@@ -530,11 +577,15 @@ impl App {
         });
         let mut wanted = doc.is_some_and(|doc| {
             eligible(doc)
-                && plugins
-                    .active
-                    .code
-                    .get(plugin)
-                    .is_some_and(|c| c.follows(doc.highlighter.language().id))
+                && plugins.active.code.get(plugin).is_some_and(|c| {
+                    c.follows(doc.highlighter.language().id)
+                        || plugins
+                            .code
+                            .documents
+                            .previews
+                            .get(plugin)
+                            .is_some_and(|docs| docs.contains_key(&doc.id))
+                })
         });
         if retained.is_none()
             && wanted
@@ -567,6 +618,16 @@ impl App {
                 };
                 wanted = allowed;
             }
+        }
+        if retained.is_none()
+            && let Some(f) = plugins
+                .code
+                .documents
+                .previews
+                .get_mut(plugin)
+                .and_then(|docs| docs.get_mut(&item.id))
+        {
+            f.denied = !wanted;
         }
         let result = if let Some(saved) = retained {
             let grants = plugins

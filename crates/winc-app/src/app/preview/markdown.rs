@@ -1494,7 +1494,7 @@ pub(super) fn preview_line(
 }
 
 /// 返回显示行 `row` 对应的原文行号（小数：自动换行折成多段的行按段数等分）。
-pub(super) fn text_line(doc: &winc_editor::Document, row: f64) -> f32 {
+pub(in crate::app) fn text_line(doc: &winc_editor::Document, row: f64) -> f32 {
     let row = row.max(0.0);
     let (line, part) = doc.line_and_part(row as usize);
     let rows = doc.rows_of(line).max(1) as f64;

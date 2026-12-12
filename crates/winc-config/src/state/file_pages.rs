@@ -75,12 +75,13 @@ pub(super) fn page_tabs_json(tabs: &[PageTab]) -> Option<Json> {
 pub(super) struct DefaultPage {
     pattern: String,
     provider: Option<(String, String)>,
+    mode: Option<String>,
 }
 
 const MAX_DEFAULTS: usize = 256;
 
-pub(super) fn defaults(root: &BTreeMap<String, Json>) -> Vec<DefaultPage> {
-    let Some(items) = root.get("filePageDefaults").and_then(Json::as_array) else {
+pub(super) fn defaults(root: &BTreeMap<String, Json>, field: &str) -> Vec<DefaultPage> {
+    let Some(items) = root.get(field).and_then(Json::as_array) else {
         return Vec::new();
     };
     items
@@ -99,7 +100,16 @@ pub(super) fn defaults(root: &BTreeMap<String, Json>) -> Vec<DefaultPage> {
             } else {
                 Some((name(p.get("plugin")?)?, name(p.get("page")?)?))
             };
-            Some(DefaultPage { pattern, provider })
+            let mode = item
+                .get("mode")
+                .and_then(Json::as_str)
+                .filter(|s| matches!(*s, "source" | "split" | "preview"))
+                .map(str::to_owned);
+            Some(DefaultPage {
+                pattern,
+                provider,
+                mode,
+            })
         })
         .collect()
 }
@@ -116,10 +126,14 @@ pub(super) fn defaults_json(list: &[DefaultPage]) -> Option<Json> {
                         ]),
                         None => Json::object([("builtIn", Json::Bool(true))]),
                     };
-                    Json::object([
+                    let mut fields = vec![
                         ("pattern", Json::String(d.pattern.clone())),
                         ("provider", provider),
-                    ])
+                    ];
+                    if let Some(mode) = &d.mode {
+                        fields.push(("mode", Json::String(mode.clone())));
+                    }
+                    Json::object(fields)
                 })
                 .collect(),
         )
@@ -127,6 +141,37 @@ pub(super) fn defaults_json(list: &[DefaultPage]) -> Option<Json> {
 }
 
 impl State {
+    /// 按扩展名或语言读取预览方式，内层为空表示内置预览。
+    pub fn preview_default(&self, pattern: &str) -> Option<(Option<(&str, &str)>, &str)> {
+        let d = self
+            .preview_defaults
+            .iter()
+            .find(|d| d.pattern == pattern)?;
+        Some((
+            d.provider.as_ref().map(|(p, id)| (p.as_str(), id.as_str())),
+            d.mode.as_deref()?,
+        ))
+    }
+
+    /// 保存预览方式，独立于文件的打开方式。
+    pub fn set_preview_default(
+        &mut self,
+        pattern: String,
+        provider: Option<(String, String)>,
+        mode: &str,
+    ) {
+        self.preview_defaults.retain(|d| d.pattern != pattern);
+        self.preview_defaults.insert(
+            0,
+            DefaultPage {
+                pattern,
+                provider,
+                mode: Some(mode.into()),
+            },
+        );
+        self.preview_defaults.truncate(MAX_DEFAULTS);
+    }
+
     /// 查询显式设置的默认打开方式，内层为空表示内置查看器。
     pub fn file_page_default(&self, name: &str, ignore_case: bool) -> Option<Option<(&str, &str)>> {
         let d = self
@@ -139,8 +184,14 @@ impl State {
     /// 保存指定模式的首选打开方式。
     pub fn set_file_page_default(&mut self, pattern: String, provider: Option<(String, String)>) {
         self.file_page_defaults.retain(|d| d.pattern != pattern);
-        self.file_page_defaults
-            .insert(0, DefaultPage { pattern, provider });
+        self.file_page_defaults.insert(
+            0,
+            DefaultPage {
+                pattern,
+                provider,
+                mode: None,
+            },
+        );
         self.file_page_defaults.truncate(MAX_DEFAULTS);
     }
 

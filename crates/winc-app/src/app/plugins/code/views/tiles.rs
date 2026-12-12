@@ -118,8 +118,31 @@ pub(super) struct Demand {
     priority: f32,
 }
 
+/// 按绘制顺序记录页底和缓存中的图块。
+pub(super) type Scene = Vec<(Option<Tile>, Rect)>;
+
+impl Cache {
+    /// 仅重绘缓存仍持有的图块。
+    pub(super) fn replay(&mut self, scene: &Scene, mut paint: impl FnMut(Rect, Paint<'_>)) {
+        for &(tile, r) in scene {
+            if let Some(t) = tile {
+                if let Some(entry) = self.items.get_mut(&t) {
+                    entry.used = self.frame;
+                    paint(r, Paint::Pixels(&entry.pixels));
+                }
+            } else {
+                paint(r, Paint::Page);
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Raster {
+    /// 本帧可见的预览画面。
+    pub scene: Scene,
+    /// 当前快照中不能使用矢量格式的页号。
+    pub unsupported: std::collections::HashSet<usize>,
     pub wanted: Vec<Demand>,
     pub failed: Vec<(Tile, Instant)>,
     ready: Vec<(Tile, Rect)>,
@@ -170,6 +193,7 @@ impl Mount {
             raster.stable = exact
         }
         raster.wanted.clear();
+        raster.scene.clear();
         self.visible.clear();
         let mut drawn = 0;
         let ready = &mut raster.ready;
@@ -183,11 +207,19 @@ impl Mount {
             let seen = page.bottom() > clip.y && page.y < clip.bottom();
             if seen {
                 self.visible.push(i);
+                if self.live.is_some() {
+                    raster.scene.push((None, page));
+                }
                 paint(i, page, None);
             }
             let p = book.pages[i];
             let longest = p.width.max(p.height);
-            let sharp = exact.min(f64::from(PIXEL) / longest);
+            let edge = if self.spec.vector && !self.spec.raster {
+                winc_preview::svg::MAX_EDGE
+            } else {
+                PIXEL
+            };
+            let sharp = exact.min(f64::from(edge) / longest);
             let coarse = sharp.min(f64::from(side) / longest);
             let size = |scale: f64| {
                 [p.width, p.height].map(|v| (v * scale).round().clamp(1., f64::from(PIXEL)) as u32)
@@ -297,6 +329,9 @@ impl Mount {
                 if let Some(entry) = cache.items.get_mut(&tile) {
                     if tile.size == size(sharp) {
                         entry.used = cache.frame;
+                    }
+                    if self.live.is_some() {
+                        raster.scene.push((Some(tile), dst));
                     }
                     drawn += 1;
                     paint(i, dst, Some(&entry.pixels));

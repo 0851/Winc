@@ -18,6 +18,8 @@ pub(super) struct Book {
     pub text: bool,
     pub links: bool,
     pub history: Option<annotations::History>,
+    /// 节点和排版结果均支持源位置映射。
+    pub mapped: bool,
 }
 
 impl Book {
@@ -59,6 +61,7 @@ impl Book {
             width,
             text: spec.text && has("text"),
             links: spec.links && has("links"),
+            mapped: spec.source_map && has("sourceMap"),
         })
     }
 }
@@ -96,7 +99,8 @@ impl Default for Port {
 }
 
 impl Port {
-    fn top(&self, book: &Book, i: usize) -> f64 {
+    /// 页顶相对于整个视图内容的纵坐标。
+    pub(super) fn top(&self, book: &Book, i: usize) -> f64 {
         PAD + book.pages[i].before * self.scale + i as f64 * f64::from(GAP)
     }
 

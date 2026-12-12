@@ -371,6 +371,10 @@ cmd-toggle-preview = Toggle Preview
 cmd-show-preview-source = Show Source Only
 cmd-show-preview-split = Show Source and Preview
 cmd-show-preview-only = Show Preview Only
+cmd-preview-with = Preview With…
+cmd-preview-reveal = Reveal in Preview
+cmd-preview-source = Go to Source
+cmd-preview-builtin = Winc built-in preview
 
 ## Command feedback
 

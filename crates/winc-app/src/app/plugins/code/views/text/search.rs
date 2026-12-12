@@ -278,7 +278,7 @@ impl Views {
 impl App {
     /// 在当前只读文档内启动查找或移动到相邻匹配。
     pub(in crate::app) fn document_find(&mut self, step: Option<bool>) -> bool {
-        let Some(doc) = self.editor.active().map(|d| d.id) else {
+        let Some(doc) = self.keyboard_page() else {
             return false;
         };
         let Some(view) = self.active_view(doc) else {
@@ -337,7 +337,7 @@ impl App {
 
     /// 返回文档匹配总数、当前序号、未完成标志、截断标志和查询错误标志。
     pub(crate) fn document_count(&self) -> Option<(usize, Option<usize>, bool, bool, bool)> {
-        let view = self.active_view(self.editor.active()?.id)?;
+        let view = self.active_view(self.keyboard_page()?)?;
         let q = self
             .views()?
             .mounts

@@ -227,6 +227,7 @@ pub struct State {
     /// 用户关掉的插件文件页面，每项为插件标识、点号和页面标识。
     file_pages_off: std::collections::BTreeSet<String>,
     file_page_defaults: Vec<file_pages::DefaultPage>,
+    preview_defaults: Vec<file_pages::DefaultPage>,
     /// 用户信任了配置的 Git 仓库（根目录）和当时配置的指纹，最近的在前，最多
     /// [`MAX_TOOL_CHOICES`] 项。
     ///
@@ -543,7 +544,8 @@ impl State {
                 .unwrap_or(false),
             plugin_inputs,
             file_pages_off: read_file_pages_off(root),
-            file_page_defaults: file_pages::defaults(root),
+            file_page_defaults: file_pages::defaults(root, "filePageDefaults"),
+            preview_defaults: file_pages::defaults(root, "previewDefaults"),
             trusted_repos,
             remote_keys,
             vim_marks,
@@ -952,6 +954,9 @@ impl State {
         if let Some(inputs) = plugin_inputs_json(&self.plugin_inputs) {
             fields.push(("pluginInputs", inputs));
         }
+        fields.extend(
+            file_pages::defaults_json(&self.preview_defaults).map(|v| ("previewDefaults", v)),
+        );
         fields.extend(
             file_pages::defaults_json(&self.file_page_defaults).map(|v| ("filePageDefaults", v)),
         );

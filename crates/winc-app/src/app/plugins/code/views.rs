@@ -9,9 +9,12 @@ use annotations::EditorState;
 pub(crate) use annotations::{Button, Tool, Toolbar};
 use objects::{Layer, Mark};
 mod input;
+mod live;
+mod mapping;
 mod scheduler;
 mod text;
 mod tiles;
+mod vector;
 pub(super) mod wire;
 
 use super::*;
@@ -47,15 +50,28 @@ fn includes(v: &Json, name: &str) -> bool {
         .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(name)))
 }
 
-/// 协商文档图层与批注编辑能力。
+/// 协商文档视图的显示位置、图层、批注编辑与源位置映射能力。
 pub(super) fn capability() -> Json {
-    let features = vec![string("text"), string("links"), string("annotations")];
+    let features = vec![
+        string("text"),
+        string("links"),
+        string("annotations"),
+        string("sourceMap"),
+    ];
     Json::object([
         ("version", number(1)),
+        (
+            "placements",
+            Json::Array(vec![string("tab"), string("sidebar"), string("preview")]),
+        ),
         ("features", Json::Array(features)),
         (
             "formats",
-            Json::Array(vec![string("rgbaFile"), string("rgbaBase64")]),
+            Json::Array(vec![
+                string("rgbaFile"),
+                string("rgbaBase64"),
+                string("svg"),
+            ]),
         ),
         (
             "limits",
@@ -89,7 +105,10 @@ pub(super) fn declaration(
     }
     let formats = v.get("formats")?;
     let file = includes(formats, "rgbaFile");
-    if !file && !includes(formats, "rgbaBase64") {
+    let raster = file || includes(formats, "rgbaBase64");
+    let vector =
+        includes(formats, "svg") && (!raster || formats.as_array()?.first()?.as_str()? == "svg");
+    if !raster && !vector {
         return None;
     }
     for list in [Some(formats), v.get("features")].into_iter().flatten() {
@@ -117,6 +136,9 @@ pub(super) fn declaration(
         parallel,
         text: has("text"),
         links: has("links"),
+        source_map: has("sourceMap"),
+        vector,
+        raster,
     })
 }
 
@@ -134,6 +156,7 @@ struct Mount {
     snapshot: u64,
     spec: DocumentSpec,
     book: Option<Book>,
+    live: Option<Box<live::Live>>,
     failed: bool,
     retired: bool,
     alive: Arc<()>,
@@ -164,7 +187,9 @@ impl Mount {
 #[derive(Clone, Copy)]
 enum Kind {
     Layout,
+    Map(mapping::Query),
     Tile(Demand),
+    Vector(usize),
     Layer(text::Key),
     Objects(usize, u64, usize),
     Edit(u64, u64),
@@ -178,6 +203,8 @@ enum Stage {
 }
 
 struct Job {
+    snapshot: u64,
+    revision: Option<u64>,
     token: u64,
     view: u64,
     plugin: Arc<str>,
@@ -203,6 +230,7 @@ pub(super) struct Views {
     mounts: Vec<Mount>,
     jobs: Vec<Job>,
     cache: Cache,
+    vectors: vector::Pages,
     layers: text::Layers,
     tx: mpsc::Sender<(u64, Done)>,
     rx: mpsc::Receiver<(u64, Done)>,
@@ -340,6 +368,7 @@ impl Default for Views {
             mounts: Vec::new(),
             jobs: Vec::new(),
             cache: Cache::default(),
+            vectors: Default::default(),
             layers: Default::default(),
             tx,
             rx,
@@ -420,6 +449,10 @@ impl App {
                 view,
                 snapshot: serial(),
                 book: None,
+                live: page
+                    .preview
+                    .as_ref()
+                    .map(|s| Box::new(live::Live::new(s.doc))),
                 failed: false,
                 retired: false,
                 alive: Arc::new(()),
@@ -434,27 +467,49 @@ impl App {
         };
         let m = &mut views.mounts[at];
         m.seen = true;
+        m.port.clip = clip;
         let Some(book) = &m.book else {
             return Some((
                 0.,
                 0.,
-                if m.failed {
+                if m.live.as_ref().is_some_and(|l| l.has_error()) {
+                    Status::Ready
+                } else if m.failed {
                     Status::Failed
                 } else {
                     Status::Loading
                 },
             ));
         };
-        m.port.clip = clip;
         m.port.dpr = dpr;
         m.port
             .sync(book, area, page.view.offset(id, m.port.max, false));
         let scroll = m.port.y as f32;
         let max = m.port.max;
         page.view.set_offset(id, scroll, max, false);
+        let replacing = m.live.as_ref().is_some_and(|l| l.fallback.is_some());
         m.raster(&mut views.cache, |_, r, p| {
-            draw(r, p.map_or(Paint::Page, Paint::Pixels))
+            if !replacing {
+                draw(r, p.map_or(Paint::Page, Paint::Pixels))
+            }
         });
+        if replacing
+            && let Some(l) = &mut m.live
+            && let Some(scene) = &l.fallback
+        {
+            if m.raster.scene.iter().all(|s| s.0.is_none())
+                && m.raster.failed.is_empty()
+                && !m.raster.wanted.is_empty()
+            {
+                views.cache.replay(scene, draw);
+                return Some((scroll, max, Status::Ready));
+            }
+            if let Some(t) = scene.iter().find_map(|s| s.0) {
+                views.cache.forget(t.snapshot);
+            }
+            l.fallback = None;
+            views.cache.replay(&m.raster.scene, &mut draw);
+        }
         m.highlights(&mut views.layers, |r, a, b| draw(r, Paint::Mark(a, b)));
         Some((
             scroll,

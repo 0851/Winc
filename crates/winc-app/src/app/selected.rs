@@ -105,6 +105,10 @@ impl App {
                     _ => Picked::Nothing,
                 }
             }
+            Focus::Editor if self.preview_has_focus() => self
+                .preview_page()
+                .and_then(|tab| self.document_selection(tab).map(|n| Picked::View(tab, n)))
+                .unwrap_or(Picked::Nothing),
             Focus::Editor => match self.editor.active() {
                 Some(doc) if crate::app::plugins::page_input::is_page(doc) => self
                     .document_selection(doc.id)

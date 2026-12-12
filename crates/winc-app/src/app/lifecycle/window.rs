@@ -595,12 +595,14 @@ impl App {
 
     /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。
     pub(in crate::app) fn place_editor_parts(&mut self) {
+        self.prepare_preview();
         self.place_terminal_return();
         self.place_preview_button();
         self.place_browser_button();
         self.place_run_button();
         self.place_plugin_buttons();
         self.place_split();
+        self.place_preview_page();
         self.place_merge_panes();
         self.place_minimap();
     }
@@ -632,11 +634,12 @@ impl App {
     /// 在可预览与不可预览的文件之间切换时，按钮组按比例从右侧展开或收起，标签栏随之让出或
     /// 收回空间。
     fn place_preview_button(&mut self) {
-        let present = self.editor.active().is_some_and(|d| d.can_preview());
+        let present = self.can_show_preview();
+        let extra = self.provider_width();
         let share = self.motion.module_fx.preview.share(present);
         let l = &mut self.layout;
         l.preview = Rect::default();
-        let full = crate::layout::PREVIEW_GROUP_W;
+        let full = crate::layout::PREVIEW_GROUP_W + extra;
         if share <= 0.0 || l.tabs.w < full * 2.0 {
             return;
         }
@@ -699,7 +702,7 @@ impl App {
             doc.shows_text()
                 && doc.diff.is_none()
                 && doc.log.is_none()
-                && doc.preview_mode() != winc_editor::PreviewMode::Preview
+                && self.display_mode() != Some(winc_editor::PreviewMode::Preview)
         }) && !self.combined_active();
         let l = &mut self.layout;
         if self.config.minimap != Some(true) || !shows_code || l.editor.w < MINIMAP_MIN {
@@ -726,10 +729,11 @@ impl App {
         const GRIP: f32 = 4.0;
         let share = self.preview.split_share.unwrap_or(0.5);
         let position = self.split_position();
+        let split = self.display_mode();
         let l = &mut self.layout;
         l.split = Rect::default();
         l.split_divider = Rect::default();
-        let split = self.editor.active().map(|d| d.preview_mode());
+
         let total = if position.vertical() {
             l.editor.h
         } else {

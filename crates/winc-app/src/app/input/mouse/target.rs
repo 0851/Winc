@@ -150,7 +150,7 @@ impl App {
                 .iter()
                 .map(|h| h.tab.intersect(self.tabs.view)),
         );
-        if self.editor.active().is_some_and(|d| d.can_preview()) {
+        if self.can_show_preview() {
             controls.push(l.preview);
         }
         if self.may_run_active_file() {
@@ -313,6 +313,7 @@ impl App {
             Target::SidebarButton => Hover::SidebarButton,
             Target::NewTab => Hover::NewTab,
             Target::TabList => Hover::TabList,
+            Target::PreviewProviders => Hover::Preview(winc_editor::PreviewMode::Preview),
             Target::Preview(mode) => Hover::Preview(mode),
             Target::Browser => Hover::Browser,
             Target::RunFile => Hover::RunFile,
@@ -624,9 +625,14 @@ impl App {
             return Target::TabList;
         }
         // 切换到不可预览的文件后，三段切换收起的动画过程中不响应点击。
-        if l.preview.contains(x, y) && self.editor.active().is_some_and(|d| d.can_preview()) {
+        if l.preview.contains(x, y) && self.can_show_preview() {
             use winc_editor::PreviewMode::*;
-            let segments = crate::layout::preview_segments(l.preview);
+            let mut group = l.preview;
+            group.w = (group.w - self.provider_width()).max(0.);
+            if x >= group.right() && self.provider_width() > 0. {
+                return Target::PreviewProviders;
+            }
+            let segments = crate::layout::preview_segments(group);
             // 按钮之间的空隙归属于距离较近的一段，否则点击空隙时没有响应。
             let gap = |s: &cpui_render::Rect| (s.x - x).max(x - s.right()).max(0.0);
             let at = (0..3)
@@ -1230,6 +1236,8 @@ pub(super) enum Target {
     NewTab,
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」。
     TabList,
+    /// 打开预览提供者列表。
+    PreviewProviders,
     /// 标签栏右端「源代码 / 分栏 / 预览」三段切换中的一段。
     Preview(winc_editor::PreviewMode),
     /// 标签栏右端「在浏览器中打开」。

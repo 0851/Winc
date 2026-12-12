@@ -7,13 +7,15 @@ use winit::keyboard::{Key, NamedKey};
 pub(super) struct Gesture {
     pub(super) view: u64,
     start: (f32, f32),
+    extending: bool,
     link: Option<(usize, usize, Link)>,
     pub(super) moved: bool,
     pub(super) count: u8,
 }
 
 impl Mount {
-    fn point(&self, (x, y): (f32, f32)) -> Option<(usize, f32, f32)> {
+    /// 将指针位置换算为页号和页内坐标。
+    pub(super) fn point(&self, (x, y): (f32, f32)) -> Option<(usize, f32, f32)> {
         let book = self.book.as_ref()?;
         let i = self.port.first(book, y);
         let rect = self.port.rect(book, i);
@@ -223,6 +225,7 @@ impl App {
                 m.doc == doc
                     && m.shown
                     && m.port.clip.contains(point.0, point.1)
+                    && m.live.as_ref().is_none_or(|l| l.fallback.is_none())
                     && m.matches(page)
                     && tree.visible(&m.id, &page.view).is_some()
             })
@@ -307,6 +310,7 @@ impl App {
         v.drag = Some(Gesture {
             view,
             start: pos,
+            extending: shift,
             link: if count == 1 && !shift {
                 m.link(&v.layers, pos)
             } else {
@@ -379,10 +383,18 @@ impl App {
         {
             return;
         }
+        let shift = self.pointer.modifiers.shift_key();
         let Some(v) = self.views_mut() else { return };
         let Some(m) = v.mounts.iter_mut().find(|m| m.view == d.view) else {
             return;
         };
+        if d.link.is_none() && !d.extending && !shift {
+            if m.jump_at(pos) {
+                let plugin = m.plugin.clone();
+                self.code_interacted(&plugin);
+            }
+            return;
+        }
         let Some((_, _, link)) = d
             .link
             .filter(|l| m.link(&v.layers, pos).as_ref() == Some(l))
@@ -473,7 +485,10 @@ impl App {
             return false;
         }
         let pos = self.pointer.mouse;
-        let Some(doc) = self.keyboard_page() else {
+        let Some(doc) = pinch
+            .and_then(|_| self.page_at(pos.0, pos.1))
+            .or_else(|| self.keyboard_page())
+        else {
             return false;
         };
         let view = if pinch.is_some() {
@@ -626,9 +641,8 @@ impl App {
 
     /// 当前标签中的文档是否接受查找操作。
     pub(in crate::app) fn document_findable(&self) -> bool {
-        self.editor
-            .active()
-            .and_then(|doc| self.active_view(doc.id))
+        self.keyboard_page()
+            .and_then(|doc| self.active_view(doc))
             .is_some()
     }
 }

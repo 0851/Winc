@@ -61,6 +61,16 @@ impl App {
                     }
                 }
             }
+            MenuTarget::PreviewProviders(doc, choices) => {
+                if self.editor.active().is_some_and(|d| d.id == doc)
+                    && let MenuCommand::PageOption(i) = command
+                    && let Some((choice, _)) = choices.get(i)
+                {
+                    self.choose_plugin_preview(
+                        choice.as_ref().map(|(p, id)| (p.as_str(), id.as_str())),
+                    );
+                }
+            }
             MenuTarget::PageSelect(doc, id, options, _) => {
                 if let MenuCommand::PageOption(index) = command {
                     self.choose_page_option(doc, &id, &options, index);

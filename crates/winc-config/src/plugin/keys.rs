@@ -333,10 +333,10 @@ pub const DIALOG_FOOTER_ACTIONS: &[&str] = &["apply"];
 pub const MAIN_FIELDS: &[&str] = &["command", "platforms", "documents"];
 
 /// 页面条目的键。
-pub const PAGE_FIELDS: &[&str] = &["id", "title", "opens", "where", "icon"];
+pub const PAGE_FIELDS: &[&str] = &["id", "title", "opens", "where", "icon", "preview"];
 
 /// 页面 `where` 的取值。
-pub const PAGE_PLACES: &[&str] = &["tab", "sidebar"];
+pub const PAGE_PLACES: &[&str] = &["tab", "sidebar", "preview"];
 
 /// `platforms` 中的系统名称。
 pub const PLATFORM_NAMES: &[&str] = &["macos", "linux", "windows"];

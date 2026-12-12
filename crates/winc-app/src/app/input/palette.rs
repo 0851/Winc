@@ -255,9 +255,12 @@ impl App {
             }
             let pages_base = dialogs_base + dialogs.len();
             for index in 0..pages {
-                let Some((_, code, page)) = self.plugin_code_page(index) else {
+                let Some((plugin, code, page)) = self.plugin_code_page(index) else {
                     continue;
                 };
+                if page.preview.is_some() && !self.matches_preview(plugin, &page.id) {
+                    continue;
+                }
                 let title = t!(
                     "settings-plugin-page-palette",
                     name = code.name.as_ref(),

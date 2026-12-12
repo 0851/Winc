@@ -27,7 +27,9 @@ pub(in crate::app) struct CodePage {
     pub(in crate::app) title: String,
     /// 由这个页面打开的文件的文件名模式，为空时页面不打开文件。
     pub(in crate::app) opens: Vec<String>,
-    /// 是否显示在侧栏中，否则显示在编辑区的标签中。
+    /// 源文档预览的匹配条件。
+    pub(in crate::app) preview: Option<winc_config::plugin::Preview>,
+    /// 是否显示在侧栏中。
     pub(in crate::app) sidebar: bool,
     /// 侧栏视图切换中的图标，没有或无法读取时为 `None`。
     pub(in crate::app::plugins) icon: Option<PageIcon>,
@@ -119,6 +121,7 @@ pub(in crate::app) fn resolve(
                 id: page.id.clone(),
                 title: page.title.clone(),
                 opens: page.opens.clone(),
+                preview: page.preview.clone(),
                 sidebar: page.sidebar,
                 icon: page_icon(installed, row, page.icon.as_ref()),
             })
