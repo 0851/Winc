@@ -643,6 +643,7 @@ impl App {
     pub(in crate::app) fn document_findable(&self) -> bool {
         self.keyboard_page()
             .and_then(|doc| self.active_view(doc))
-            .is_some()
+            .and_then(|id| self.views()?.mounts.iter().find(|m| m.view == id))
+            .is_some_and(|m| m.book.as_ref().is_some_and(|book| book.text))
     }
 }

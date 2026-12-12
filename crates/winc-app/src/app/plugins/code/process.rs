@@ -1029,15 +1029,14 @@ impl App {
         if changed.is_empty() {
             return;
         }
-        let shown = |doc: Option<DocumentId>| doc.is_some_and(|doc| changed.contains(&doc));
-        let visible = shown(self.shown_sidebar_page())
-            || shown(self.editor.active().map(|doc| doc.id))
-            || self
-                .editor
-                .panes
-                .others
-                .iter()
-                .any(|pane| shown(pane.active));
+        let visible = self
+            .shown_sidebar_page()
+            .is_some_and(|doc| changed.contains(&doc))
+            || self.plugins.as_ref().is_some_and(|p| {
+                p.previews
+                    .visible(&self.editor)
+                    .any(|doc| changed.contains(&doc))
+            });
         if visible {
             self.request_redraw();
         }

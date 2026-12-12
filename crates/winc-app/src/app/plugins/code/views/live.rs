@@ -211,7 +211,7 @@ impl Mount {
     }
 
     /// 替换快照时清除旧文字的几何信息和选择范围。
-    pub(super) fn publish(&mut self, app: &mut App, j: &Job) {
+    pub(super) fn publish(&mut self, app: &mut App, j: &Job, cache: &mut Cache) {
         self.clear_diagnostics(app);
         let Some(l) = &mut self.live else { return };
         if self.book.is_some() {
@@ -224,7 +224,16 @@ impl Mount {
                 ]),
             );
             if self.raster.scene.iter().any(|s| s.0.is_some()) {
+                if let Some(tile) = l
+                    .fallback
+                    .as_ref()
+                    .and_then(|scene| scene.iter().find_map(|s| s.0))
+                {
+                    cache.forget(tile.snapshot);
+                }
                 l.fallback = Some(std::mem::take(&mut self.raster.scene));
+            } else {
+                cache.forget(self.snapshot);
             }
         }
         l.published = j.revision;
@@ -264,13 +273,14 @@ impl Mount {
             self.clear_diagnostics(app);
             let Some(l) = &mut self.live else { return };
             self.failed = false;
+            self.retry = None;
             l.delivered = delivered;
             l.attempted = l.published;
             l.map.reset();
             for job in jobs.iter_mut().filter(|j| {
                 j.view == self.view && !j.cancelled && matches!(j.kind, Kind::Layout | Kind::Map(_))
             }) {
-                job.cancel(app);
+                job.cancel(app, now);
             }
         }
         if delivered.is_none()

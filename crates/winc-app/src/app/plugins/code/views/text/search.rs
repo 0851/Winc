@@ -293,7 +293,9 @@ impl App {
         else {
             return false;
         };
-        let Some(book) = &m.book else { return false };
+        let Some(book) = m.book.as_ref().filter(|book| book.text) else {
+            return false;
+        };
         if key.0.is_empty() || !open && step.is_none() {
             m.text.query = None;
             m.text.urgent = None;

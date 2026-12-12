@@ -25,6 +25,23 @@ pub(super) struct Previews {
     entries: BTreeMap<u64, Entry>,
 }
 
+impl Previews {
+    /// 枚举各窗格显示的文档和独立预览页面。
+    pub(super) fn visible<'a>(
+        &'a self,
+        editor: &'a Editor,
+    ) -> impl Iterator<Item = DocumentId> + 'a {
+        editor
+            .active()
+            .map(|d| d.id)
+            .into_iter()
+            .chain(editor.panes.others.iter().filter_map(|pane| pane.active))
+            .flat_map(|doc| {
+                std::iter::once(doc).chain(self.entries.get(&doc.0).and_then(|e| e.page))
+            })
+    }
+}
+
 #[derive(Debug)]
 struct Entry {
     source: Source,

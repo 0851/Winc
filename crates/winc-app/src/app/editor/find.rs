@@ -96,12 +96,12 @@ impl App {
             let text = self.markdown_selected_text()?;
             return (text.chars().count() < 200 && !text.contains('\n')).then_some(text);
         }
-        let active = self.editor.active()?;
         if self.document_findable() {
-            let text = self.document_selected(active.id)?;
+            let text = self.document_selected(self.keyboard_page()?)?;
             return (text.chars().count() < 200 && !text.contains(['\n', '\r'])).then_some(text);
         }
         // 差异中取只读一侧的选区，光标在右侧文件中时取该文件的选区。
+        let active = self.editor.active()?;
         let doc = match active.diff.as_deref() {
             Some(view) => match self.diff_editing_doc(view) {
                 Some(source) => source,

@@ -337,18 +337,10 @@ impl App {
         }
         let hidden = self.settings.open || self.unseen();
         let sidebar = self.shown_sidebar_page();
-        let active = self.editor.active().map(|doc| doc.id);
-        let visible = |doc| {
-            sidebar == Some(doc)
-                || active == Some(doc)
-                || self
-                    .editor
-                    .panes
-                    .others
-                    .iter()
-                    .any(|pane| pane.active == Some(doc))
-        };
         let plugins = self.plugins.as_mut()?;
+        let visible = |doc| {
+            sidebar == Some(doc) || plugins.previews.visible(&self.editor).any(|id| id == doc)
+        };
         if hidden {
             plugins.timers.finish(&mut plugins.pages);
             return None;

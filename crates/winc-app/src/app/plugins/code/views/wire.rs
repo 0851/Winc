@@ -288,7 +288,7 @@ pub(super) enum Answer {
     Objects(Arc<Layer>, usize),
     Rejected(String),
     Vector(vector::Page),
-    Error(Box<live::Failure>),
+    Error(Box<live::Failure>, Option<f64>),
     Map(Box<mapping::Response>),
     Pixels(Pixels),
     Text(Box<text::Layer>),
@@ -309,7 +309,10 @@ pub(super) fn decode(
     }
     if let Some(error) = message.get("error") {
         if matches!(kind, Kind::Layout) {
-            return Some(Answer::Error(Box::new(live::Failure::read(error))));
+            return Some(Answer::Error(
+                Box::new(live::Failure::read(error)),
+                error.get("code").and_then(Json::as_number),
+            ));
         }
         return Some(Answer::Rejected(messages::plain(
             error.get("message")?.as_str()?,

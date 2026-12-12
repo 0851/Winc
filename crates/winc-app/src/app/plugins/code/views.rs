@@ -38,6 +38,12 @@ const TEXT: usize = 262144;
 const CLUSTERS: usize = 65536;
 const LINKS: usize = 4096;
 const PARALLEL: u8 = 4;
+const MOUNTS: usize = 32;
+const LAYOUT_SECONDS: u64 = 60;
+const EDIT_SECONDS: u64 = 30;
+const READ_SECONDS: u64 = 5;
+const GRACE_SECONDS: u64 = 120;
+const HIDDEN_SECONDS: u64 = 5;
 
 fn number(n: u64) -> Json {
     Json::Number(n as f64)
@@ -76,6 +82,12 @@ pub(super) fn capability() -> Json {
         (
             "limits",
             Json::object([
+                ("mounts", number(MOUNTS as u64)),
+                ("layoutSeconds", number(LAYOUT_SECONDS)),
+                ("editSeconds", number(EDIT_SECONDS)),
+                ("readSeconds", number(READ_SECONDS)),
+                ("cancelGraceSeconds", number(GRACE_SECONDS)),
+                ("hiddenSeconds", number(HIDDEN_SECONDS)),
                 ("pages", number(PAGES as u64)),
                 ("pageSide", Json::Number(SIDE)),
                 ("pixelSide", number(PIXEL.into())),
@@ -147,6 +159,23 @@ pub(super) fn serial() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+impl DocumentSpec {
+    fn compatible(&self, other: &Self) -> bool {
+        self.file == other.file
+            && self.raster == other.raster
+            && self.vector == other.vector
+            && self.text == other.text
+            && self.links == other.links
+            && self.source_map == other.source_map
+            && self.tools.is_some() == other.tools.is_some()
+    }
+}
+
+enum Retry {
+    Busy(Instant, Duration),
+    Capacity,
+}
+
 struct Mount {
     plugin: Arc<str>,
     launch: u64,
@@ -165,6 +194,9 @@ struct Mount {
     visible: Vec<usize>,
     seen: bool,
     shown: bool,
+    hidden_since: Option<Instant>,
+    retry: Option<Retry>,
+    released: u64,
     text: text::State,
     edit: Option<Box<EditorState>>,
     origin: Option<workspace::Receipt>,
@@ -179,7 +211,7 @@ impl Mount {
             && !page.detached()
             && page.plugin == *self.plugin
             && tree.find(&self.id).is_some_and(
-                |node| matches!(&node.kind,NodeKind::DocumentView(spec) if spec==&self.spec),
+                |node| matches!(&node.kind,NodeKind::DocumentView(spec) if self.spec.compatible(spec)),
             )
     }
 }
@@ -268,7 +300,7 @@ impl Views {
                     e.history.dirty || e.pending() || e.revert.is_some() || e.bar.busy
                 })
                 && !tree.find(&m.id).is_some_and(
-                    |node| matches!(&node.kind,NodeKind::DocumentView(s) if s==&m.spec),
+                    |node| matches!(&node.kind,NodeKind::DocumentView(s) if m.spec.compatible(s)),
                 )
         })
     }
@@ -356,6 +388,18 @@ impl Views {
         for m in self.mounts.iter_mut().filter(|m| m.doc == page.doc) {
             if !m.matches(page) {
                 m.retired = true
+            } else if let PageState::Ready(tree) = &page.state
+                && let Some(NodeKind::DocumentView(spec)) = tree.find(&m.id).map(|node| &node.kind)
+            {
+                if m.spec.tools != spec.tools
+                    && let (Some(e), Some(tools)) = (&mut m.edit, &spec.tools)
+                {
+                    let active = e.bar.tools[e.bar.active].kind;
+                    e.bar.active = tools.iter().position(|t| t.kind == active).unwrap_or(0);
+                    e.bar.focus = None;
+                    e.bar.tools = tools.clone();
+                }
+                m.spec = spec.clone();
             }
         }
     }
@@ -428,13 +472,28 @@ impl App {
             m.doc == doc
                 && m.id == *id
                 && (page.detached() || Some(m.launch) == launch)
-                && &m.spec == spec
+                && m.spec.compatible(spec)
                 && !m.retired
         });
         let at = if let Some(i) = at {
             i
         } else {
-            if views.mounts.len() >= 32 || page.detached() {
+            if page.detached()
+                || views.mounts.len() >= MOUNTS
+                    && views
+                        .mounts
+                        .iter()
+                        .filter(|m| {
+                            !m.retired
+                                && plugins
+                                    .code
+                                    .running
+                                    .get(&*m.plugin)
+                                    .is_some_and(|p| p.generation == m.launch)
+                        })
+                        .count()
+                        >= MOUNTS
+            {
                 return None;
             }
             let view = serial();
@@ -461,6 +520,9 @@ impl App {
                 visible: Vec::new(),
                 seen: false,
                 shown: false,
+                hidden_since: None,
+                retry: None,
+                released: 0,
                 text: Default::default(),
             });
             views.mounts.len() - 1
@@ -482,8 +544,12 @@ impl App {
             ));
         };
         m.port.dpr = dpr;
-        m.port
-            .sync(book, area, page.view.offset(id, m.port.max, false));
+        let max = if m.port.area.w == 0. {
+            f32::MAX
+        } else {
+            m.port.max
+        };
+        m.port.sync(book, area, page.view.offset(id, max, false));
         let scroll = m.port.y as f32;
         let max = m.port.max;
         page.view.set_offset(id, scroll, max, false);
