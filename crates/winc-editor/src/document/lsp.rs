@@ -49,6 +49,13 @@ struct Link {
     result_id: Option<String>,
 }
 
+impl Document {
+    /// 插件增量同步允许积压的文本字节数。
+    pub const PLUGIN_CHANGE_BYTES: usize = 64 << 10;
+    /// 插件增量同步允许积压的修改数。
+    pub const PLUGIN_CHANGES: usize = 256;
+}
+
 impl Link {
     /// 按修改前的文本记录一处改动。协议端点无法表示时舍弃尚未发送的增量改动，下一次改为发送
     /// 全文。
@@ -59,7 +66,9 @@ impl Link {
             // 插件积压大量编辑时直接发送快照，限制复制和定位的开销。
             if self.server & PLUGIN != 0 {
                 self.pending_bytes = self.pending_bytes.saturating_add(inserted.len());
-                if self.pending_bytes > 64 << 10 || self.pending.len() >= 256 {
+                if self.pending_bytes > Document::PLUGIN_CHANGE_BYTES
+                    || self.pending.len() >= Document::PLUGIN_CHANGES
+                {
                     self.pending.clear();
                     self.full = true;
                     return;

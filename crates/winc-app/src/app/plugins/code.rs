@@ -18,6 +18,7 @@ mod messages;
 pub(in crate::app::plugins) mod nodes;
 mod place;
 mod process;
+mod saving;
 mod spec;
 mod status;
 mod targets;
@@ -125,6 +126,8 @@ struct Process {
     tokens: u64,
     /// 工作线程执行完的请求，由 [`App::code_wake`] 取走后应答。
     replies: host::Replies,
+    /// 分块传输只保留当前进程的读写进度。
+    transfers: host::Transfers,
     /// 进程在状态栏上显示的文字项。
     status: Vec<status::StatusEntry>,
     /// 正在等待用户选择或输入的请求。
@@ -173,6 +176,7 @@ impl Process {
             jobs: Vec::new(),
             tokens: 0,
             replies: host::Replies::default(),
+            transfers: host::Transfers::default(),
             status: Vec::new(),
             asking: None,
             active: None,
@@ -269,6 +273,8 @@ impl Process {
 #[derive(Debug, Default)]
 pub(crate) struct CodeProcesses {
     running: BTreeMap<String, Process>,
+    /// 与窗口关闭流程共用的文件页面请求。
+    saving: Option<saving::Pending>,
     /// 只记录近期的意外退出，按发生顺序淘汰。
     crashes: VecDeque<(String, Instant)>,
     /// 等待项目设置生效后再打开的页面所属插件。
@@ -276,7 +282,7 @@ pub(crate) struct CodeProcesses {
     documents: documents::Subscriptions,
     /// 插件为跟踪的文档给出的颜色，每个文档按插件分开保存。
     colors: HashMap<DocumentId, Vec<colors::Colors>>,
-    /// 插件为跟踪的文档给出的行标记，每个文档只保留最近给出的一份。
+    /// 插件为跟踪的文档给出的行标记，每个插件各自更新。
     line_marks: HashMap<DocumentId, marks::LineMarks>,
     /// 最近一次检查时各进程的文件标记总数，变化时重绘。
     marks_count: usize,
@@ -307,11 +313,17 @@ impl App {
         tab: Option<DocumentId>,
         event: PageEvent,
     ) {
+        let version = if matches!(event, PageEvent::Change { .. } | PageEvent::Input { .. }) {
+            tab.and_then(|id| self.page_edited(id))
+        } else {
+            None
+        };
         let with_tab = |pairs: &[(&str, &str)]| {
             let mut fields: Vec<(&str, Json)> = (pairs.iter())
                 .map(|&(key, value)| (key, Json::String(value.to_owned())))
                 .collect();
             fields.extend(tab.map(|tab| ("tab", Json::Number(tab.0 as f64))));
+            fields.extend(version.map(|v| ("version", Json::Number(v as f64))));
             Json::object(fields)
         };
         match event {

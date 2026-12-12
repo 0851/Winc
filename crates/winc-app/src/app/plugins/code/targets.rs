@@ -55,6 +55,15 @@ pub(in crate::app::plugins) fn opened_params(page: &PluginPage) -> Json {
     Json::object(fields)
 }
 
+/// 标签作为动作目标或焦点时共用的页面字段。
+pub(super) fn page_target(page: &PluginPage) -> BTreeMap<String, Json> {
+    let Json::Object(mut fields) = opened_params(page) else {
+        return BTreeMap::new();
+    };
+    fields.insert("plugin".into(), Json::String(page.plugin.clone()));
+    fields
+}
+
 /// `path` 是否为本机的绝对路径或远端的路径。
 fn locatable(path: &Path) -> bool {
     path.is_absolute() || winc_backend::is_remote(path)
@@ -134,6 +143,19 @@ impl App {
     /// 没有文件的对象不带这两项，既不是本机绝对路径也不在远端的路径被略去。Git 菜单的对象另带
     /// 仓库和对象的字段（见 [`git_fields`]）。
     pub(in crate::app) fn code_context(&self, source: CodeSource, at: PluginTarget<'_>) -> Json {
+        let target = match at {
+            PluginTarget::Active => self.editor.active().map(|doc| ("editor", doc.id)),
+            PluginTarget::Tab(id) => Some(("tab", id)),
+            _ => None,
+        };
+        if let Some((kind, id)) = target
+            && let Some(page) = self.plugin_page(id)
+        {
+            let mut fields = page_target(page);
+            fields.insert("source".into(), Json::String(source.name().into()));
+            fields.insert("target".into(), Json::String(kind.into()));
+            return Json::Object(fields);
+        }
         let (kind, path): (&str, Option<&Path>) = match at {
             PluginTarget::Active => {
                 let doc = (self.editor.active()).filter(|d| !d.is_new_file() && !d.is_pending());

@@ -1,6 +1,5 @@
 //! 代码插件为跟踪的文档给出的颜色，叠加在词法和语义标记的着色之上。
 
-use std::cell::Cell;
 use std::ops::Range;
 
 use winc_editor::{Document, DocumentId};
@@ -11,63 +10,187 @@ use crate::app::lsp::{LineToken, Shift, overlay};
 use super::*;
 
 /// 一个插件为一个文档保存的颜色段数上限。
-const MAX_STORED: usize = 500_000;
+pub(super) const MAX_STORED: usize = 500_000;
 
-/// 一次换算的结果，键为颜色的版本和文档的版本。
-type ShiftMemo = ((u64, u64), Option<Shift>);
+/// 分块时不拆分同一行。平移整块只需改首行号。
+const BLOCK: usize = 512;
+
+#[derive(Debug, Clone, PartialEq)]
+struct Chunk {
+    first: usize,
+    tokens: Arc<[LineToken]>,
+}
+
+impl Chunk {
+    fn line(&self, token: &LineToken) -> usize {
+        self.first + (token.line - self.tokens[0].line)
+    }
+
+    fn cut(&self, at: usize) -> usize {
+        self.tokens.partition_point(|token| self.line(token) < at)
+    }
+
+    fn slice(&self, range: Range<usize>, first: usize) -> Self {
+        let tokens = if range.len() == self.tokens.len() {
+            Arc::clone(&self.tokens)
+        } else {
+            Arc::from(&self.tokens[range])
+        };
+        Self { first, tokens }
+    }
+}
+
+/// 按首行排序的颜色块，保留实际段数用于更新前校验。
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(super) struct Chunks {
+    blocks: Vec<Chunk>,
+    count: usize,
+}
+
+impl Chunks {
+    /// 合并相邻的小块，避免多次单行更新使分块数量与行数相同。
+    fn push(&mut self, chunk: Chunk) {
+        self.count += chunk.tokens.len();
+        if let Some(last) = self.blocks.last_mut()
+            && last.tokens.len() + chunk.tokens.len() <= BLOCK
+        {
+            let absolute = |c: &Chunk, t: &LineToken| LineToken {
+                line: c.line(t),
+                ..*t
+            };
+            last.tokens = last
+                .tokens
+                .iter()
+                .map(|t| absolute(last, t))
+                .chain(chunk.tokens.iter().map(|t| absolute(&chunk, t)))
+                .collect();
+        } else {
+            self.blocks.push(chunk);
+        }
+    }
+
+    /// 在读取线程中按完整行分块。
+    pub(super) fn read(tokens: &[LineToken]) -> Self {
+        let mut result = Self::default();
+        let mut start = 0;
+        while start < tokens.len() {
+            let mut end = (start + BLOCK).min(tokens.len());
+            if end < tokens.len() && tokens[end].line == tokens[end - 1].line {
+                let first = tokens[start..end].partition_point(|t| t.line < tokens[end].line);
+                end = if first == 0 {
+                    end + tokens[end..].partition_point(|t| t.line == tokens[start].line)
+                } else {
+                    start + first
+                };
+            }
+            result.push(Chunk {
+                first: tokens[start].line,
+                tokens: Arc::from(&tokens[start..end]),
+            });
+            start = end;
+        }
+        result
+    }
+
+    /// 只复制跨过边界的块，其余复用原有存储。
+    fn append(&mut self, source: &Self, lines: Range<usize>, shift: Option<Shift>) {
+        let from = source
+            .blocks
+            .partition_point(|b| b.first <= lines.start)
+            .saturating_sub(1);
+        let to = source.blocks.partition_point(|b| b.first < lines.end);
+        for (i, block) in source.blocks[from..to].iter().enumerate() {
+            let start = if i == 0 { block.cut(lines.start) } else { 0 };
+            let end = if i + from + 1 == to {
+                block.cut(lines.end)
+            } else {
+                block.tokens.len()
+            };
+            if start < end {
+                let line = block.line(&block.tokens[start]);
+                let first = shift.and_then(|s| s.forward(line)).map_or(line, |p| p.0);
+                self.push(block.slice(start..end, first));
+            }
+        }
+    }
+
+    fn row(&self, line: usize) -> &[LineToken] {
+        let end = self.blocks.partition_point(|b| b.first <= line);
+        let Some(block) = self.blocks[..end].last() else {
+            return &[];
+        };
+        &block.tokens[block.cut(line)..block.cut(line + 1)]
+    }
+
+    fn count_in(&self, range: &Range<usize>) -> usize {
+        self.blocks
+            .iter()
+            .filter(|b| b.first < range.end)
+            .map(|b| b.cut(range.end) - b.cut(range.start))
+            .sum()
+    }
+
+    fn replace(&mut self, range: Range<usize>, given: &Self) -> bool {
+        if self.count + given.count > MAX_STORED
+            && self.count - self.count_in(&range) + given.count_in(&range) > MAX_STORED
+        {
+            return false;
+        }
+        let mut next = Self::default();
+        next.append(self, 0..range.start, None);
+        next.append(given, range.clone(), None);
+        next.append(self, range.end..usize::MAX, None);
+        *self = next;
+        true
+    }
+}
 
 /// 一个插件为一个文档给出的颜色。
 #[derive(Debug)]
 pub(super) struct Colors {
-    /// 给出颜色的插件。
     plugin: String,
-    /// 颜色对应的文档版本。
     revision: u64,
-    /// 该版本文本的行数，用于换算其后修改增减的行。
     lines: usize,
-    /// 按行和列排序、互不重叠的各段颜色。
-    tokens: Vec<LineToken>,
-    /// 最近一次换算的修改，绘制每行时复用。
-    shift: Cell<Option<ShiftMemo>>,
+    tokens: Chunks,
+    shift: std::cell::Cell<Option<(u64, Option<Shift>)>>,
 }
 
 impl Colors {
-    /// 文档 `doc` 第 `line` 行可用的颜色。颜色的版本落后时按其后的修改平移，修改所在的行只保留
-    /// 修改之前的部分，修改覆盖的行和无法换算时没有颜色。
     fn row(&self, doc: &Document, line: usize) -> &[LineToken] {
-        let (line, limit) = if self.revision == doc.revision {
-            (line, usize::MAX)
-        } else {
-            match self.shift(doc).and_then(|shift| shift.map(line)) {
-                Some(mapped) => mapped,
-                None => return &[],
-            }
+        if self.revision == doc.revision {
+            return self.tokens.row(line);
+        }
+        let Some((at, limit)) = self.shift(doc).and_then(|s| s.map(line)) else {
+            return &[];
         };
-        let start = self.tokens.partition_point(|token| token.line < line);
-        let end = self.tokens.partition_point(|token| token.line <= line);
-        let row = &self.tokens[start..end];
+        let row = self.tokens.row(at);
         &row[..row.partition_point(|token| token.token.end <= limit)]
     }
 
-    /// 换算到文档 `doc` 当前版本的颜色。修改覆盖的行和修改开始一行中修改之后的部分没有颜色，
-    /// 无法换算时为空。
-    fn rebased(self, doc: &Document) -> Vec<LineToken> {
-        if self.revision == doc.revision {
-            return self.tokens;
-        }
+    /// 修改前后的完整行分段平移，修改开始的行只保留未变的前缀。
+    fn rebased(&self, doc: &Document) -> Chunks {
+        let mut next = Chunks::default();
         let Some(shift) = self.shift(doc) else {
-            return Vec::new();
+            return next;
         };
-        (self.tokens.into_iter())
-            .filter_map(|token| {
-                let (line, limit) = shift.forward(token.line)?;
-                (token.token.end <= limit).then_some(LineToken { line, ..token })
-            })
-            .collect()
+        let edited = shift.edited();
+        next.append(&self.tokens, 0..edited.start, None);
+        let Some((suffix, _)) = shift.map(edited.end) else {
+            return next;
+        };
+        if suffix > edited.start {
+            let row = self.row(doc, edited.start);
+            if !row.is_empty() {
+                next.push(Chunk {
+                    first: edited.start,
+                    tokens: Arc::from(row),
+                });
+            }
+        }
+        next.append(&self.tokens, suffix..usize::MAX, Some(shift));
+        next
     }
 
-    /// 颜色版本中的行 `lines` 在文档 `doc` 当前文本中对应的行，含其后修改覆盖的行。无法换算时
-    /// 为 `None`。
     fn forward_lines(&self, doc: &Document, lines: Range<usize>) -> Option<Range<usize>> {
         if self.revision == doc.revision || lines.is_empty() {
             return Some(lines);
@@ -77,21 +200,22 @@ impl Colors {
         let start = shift
             .forward(lines.start)
             .map_or(edited.start, |(line, _)| line);
-        let end = (shift.forward(lines.end - 1)).map_or(edited.end, |(line, _)| line + 1);
+        let end = shift
+            .forward(lines.end - 1)
+            .map_or(edited.end, |(line, _)| line + 1);
         Some(start..end.max(start))
     }
 
-    /// 颜色的版本之后文档 `doc` 经过的修改，多处修改取覆盖各处的范围。
     fn shift(&self, doc: &Document) -> Option<Shift> {
-        let key = (self.revision, doc.revision);
         if let Some((seen, shift)) = self.shift.get()
-            && seen == key
+            && seen == doc.revision
         {
             return shift;
         }
-        let shift = (doc.byte_span_since(self.revision))
+        let shift = doc
+            .byte_span_since(self.revision)
             .and_then(|edit| Shift::new(doc.text().rope()?, &edit, self.lines));
-        self.shift.set(Some((key, shift)));
+        self.shift.set(Some((doc.revision, shift)));
         shift
     }
 }
@@ -122,7 +246,7 @@ impl App {
         plugin: &str,
         (document, revision): (u64, u64),
         lines: Option<Range<usize>>,
-        mut tokens: Vec<LineToken>,
+        mut tokens: Chunks,
         dropped: usize,
     ) {
         let id = DocumentId(document);
@@ -147,57 +271,59 @@ impl App {
         let (Some(rope), Some(&(_, count))) = (doc.text().rope(), sent) else {
             return;
         };
-        tokens.retain(|token| token.line < count && token.token.start < token.token.end);
-        tokens.sort_unstable_by_key(|token| (token.line, token.token.start));
-        let mut kept: Vec<LineToken> = Vec::with_capacity(tokens.len());
-        for token in tokens {
-            let overlaps = kept.last().is_some_and(|last: &LineToken| {
-                last.line == token.line && last.token.end > token.token.start
-            });
-            if !overlaps {
-                kept.push(token);
-            }
+        if tokens
+            .blocks
+            .last()
+            .is_some_and(|b| b.tokens.last().is_some_and(|t| b.line(t) >= count))
+        {
+            let mut clipped = Chunks::default();
+            clipped.append(&tokens, 0..count, None);
+            tokens = clipped;
         }
-        let given = Colors {
+        let mut given = Colors {
             plugin: plugin.to_owned(),
             revision,
             lines: count,
-            tokens: kept,
-            shift: Cell::new(None),
+            tokens,
+            shift: Default::default(),
         };
         let list = plugins.code.colors.entry(id).or_default();
-        let earlier = (list.iter().position(|colors| colors.plugin == plugin))
-            .map(|index| list.swap_remove(index));
-        let colors = match lines.map(|lines| given.forward_lines(doc, lines)) {
-            None => given,
-            Some(None) => {
-                list.extend(earlier);
+        let previous = list.iter().position(|c| c.plugin == plugin);
+        if let Some(lines) = lines
+            && let Some(index) = previous
+        {
+            let Some(range) = given.forward_lines(doc, lines) else {
+                return;
+            };
+            if given.revision != doc.revision {
+                given.tokens = given.rebased(doc);
+            }
+            let old = &mut list[index];
+            let mut moved;
+            let base = if old.revision == doc.revision {
+                &mut old.tokens
+            } else {
+                moved = old.rebased(doc);
+                &mut moved
+            };
+            if !base.replace(range, &given.tokens) {
+                let text = t!("plugin-log-code-colors-too-many", count = MAX_STORED);
+                self.code_log(plugin, &text);
                 return;
             }
-            Some(Some(lines)) => {
-                let mut tokens = earlier.map_or_else(Vec::new, |earlier| earlier.rebased(doc));
-                let from = tokens.partition_point(|token| token.line < lines.start);
-                let to = tokens.partition_point(|token| token.line < lines.end);
-                tokens.splice(from..to, given.rebased(doc));
-                Colors {
-                    plugin: plugin.to_owned(),
-                    revision: doc.revision,
-                    lines: rope.len_lines(),
-                    tokens,
-                    shift: Cell::new(None),
-                }
-            }
-        };
-        let stored = colors.tokens.len();
-        if (1..=MAX_STORED).contains(&stored) {
-            list.push(colors);
+            given.tokens = std::mem::take(base);
+            given.lines = rope.len_lines();
+            given.revision = doc.revision;
+            given.shift.set(None);
+        }
+        if let Some(index) = previous {
+            list.remove(index);
+        }
+        if given.tokens.count > 0 {
+            list.push(given);
         }
         if list.is_empty() {
             plugins.code.colors.remove(&id);
-        }
-        if stored > MAX_STORED {
-            let text = t!("plugin-log-code-colors-too-many", count = MAX_STORED);
-            self.code_log(plugin, &text);
         }
         self.request_redraw();
     }

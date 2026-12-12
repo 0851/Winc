@@ -13,11 +13,11 @@ use crate::app::plugins::inputs::{PluginFieldKind, PluginInputField, PluginInput
 use crate::app::plugins::pages::MAX_FIELD_TEXT;
 
 /// `winc/showPick` 最多的项数。
-const MAX_ITEMS: usize = 1000;
+pub(super) const MAX_ITEMS: usize = 1000;
 /// 标题最多保留的字符数。
-const MAX_TITLE: usize = 100;
+pub(super) const MAX_TITLE: usize = 100;
 /// 每项的文字和说明、输入框的提示最多保留的字符数。
-const MAX_LABEL: usize = 200;
+pub(super) const MAX_LABEL: usize = 200;
 /// 插件已有选择或输入在等待用户、或 Winc 正显示别的列表或对话框时返回的错误码。
 const ASK_BUSY: i32 = -32008;
 

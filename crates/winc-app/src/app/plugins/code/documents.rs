@@ -9,11 +9,11 @@ use super::editor::{describe, text_document};
 use super::marks::forget_line_marks;
 use super::*;
 
-const SENT_REVISIONS: usize = 64;
+pub(super) const SENT_REVISIONS: usize = 64;
 /// 每轮最多核对的订阅数及允许提交的文本字节数。
-const CHECKS: usize = 32;
-const BYTES: usize = PLUGIN_TEXT_LIMIT;
-const RETRY: Duration = Duration::from_millis(20);
+pub(super) const CHECKS: usize = 32;
+pub(super) const BYTES: usize = PLUGIN_TEXT_LIMIT;
+pub(super) const RETRY: Duration = Duration::from_millis(20);
 
 /// 文档订阅列表及跨轮保留的投递进度。
 #[derive(Debug, Default)]

@@ -34,6 +34,10 @@ pub(crate) use typeset::{
 pub(crate) const URL_KEY: char = '\0';
 /// 普通输入框的字符数上限。
 pub(crate) const MAX_FIELD_TEXT: usize = 10_000;
+/// 代码框语法着色的字符数上限。
+pub(crate) const MAX_HIGHLIGHT: usize = 50_000;
+/// 代码框显示的行数上限。
+pub(crate) const MAX_LINES: usize = 30;
 /// 可编辑代码框的字符数上限。
 pub(crate) const MAX_CODE_TEXT: usize = 100_000;
 
@@ -98,6 +102,8 @@ pub(crate) struct PluginPage {
     pub page: String,
     /// 文件页面所示的文件（编辑器中的文档路径），不是文件页面时为 `None`。
     pub file: Option<PathBuf>,
+    /// 文件页面已声明参与保存和放弃修改。
+    pub(super) editable: bool,
     /// 页面的状态。
     pub state: PageState,
     /// 内容向上滚动的距离（像素）。
@@ -609,6 +615,7 @@ impl App {
                     plugin: plugin.to_owned(),
                     page: page.to_owned(),
                     file: file.map(Path::to_path_buf),
+                    editable: false,
                     state: PageState::Starting,
                     scroll: 0.0,
                     focus: None,

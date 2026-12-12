@@ -738,7 +738,8 @@ impl App {
                     .all(crate::app::workspace::tab_windows::movable);
                 let savable = |doc: &winc_editor::Document| {
                     !doc.terminal
-                        && (self.reading_stdin(doc.id)
+                        && (self.editable_page(doc.id)
+                            || self.reading_stdin(doc.id)
                             || (doc.title.is_none() && doc.unwritable_reason().is_none()))
                 };
                 let save = (targets.iter().filter_map(|&t| self.editor.document(t))).any(savable);

@@ -20,21 +20,21 @@ pub(super) const FILE_TIMEOUT: Duration = Duration::from_secs(60);
 /// 缺少批准的权限。
 const DENIED: i32 = -32010;
 /// 每路输出保留的字节数（4 MiB）。
-const MAX_OUTPUT: usize = 4 << 20;
+pub(super) const MAX_OUTPUT: usize = 4 << 20;
 /// `winc/run` 的标准输入的字节数上限（512 KiB）。远端的命令连同参数和环境变量要放进一帧。
-const MAX_STDIN: usize = 512 << 10;
+pub(super) const MAX_STDIN: usize = 512 << 10;
 /// `winc/run` 的参数个数上限。
-const MAX_ARGS: usize = 1024;
+pub(super) const MAX_ARGS: usize = 1024;
 /// `winc/run` 默认的时限（60 秒）。
-const DEFAULT_TIMEOUT: f64 = 60.0;
+pub(super) const DEFAULT_TIMEOUT: f64 = 60.0;
 /// `winc/run` 的时限上限（600 秒）。
-const MAX_TIMEOUT: f64 = 600.0;
+pub(super) const MAX_TIMEOUT: f64 = 600.0;
 /// 一个插件同时进行的 `winc/run` 数，以及同时进行的文件请求数的上限。
-const MAX_JOBS: usize = 8;
+pub(super) const MAX_JOBS: usize = 8;
 /// 等待转交写入线程的应答总量上限。
-const REPLY_BYTES: usize = 32 << 20;
+pub(super) const REPLY_BYTES: usize = 32 << 20;
 /// 文件超过 [`PLUGIN_TEXT_LIMIT`] 时返回的错误码，与文档过大相同。
-const TOO_LARGE: i32 = -32001;
+pub(super) const TOO_LARGE: i32 = -32001;
 /// 同时进行的请求过多时返回的错误码。
 pub(super) const BUSY: i32 = -32005;
 /// 位置不在本机，也不在本窗口工作区所在、连接可用的主机上时返回的错误码。
@@ -61,9 +61,9 @@ pub(super) enum HostRequest {
     /// `winc/run`。
     Run(RunRequest),
     /// `winc/readFile`。
-    Read(FileRef),
+    Read(FileRef, Option<Chunk>),
     /// `winc/writeFile`：位置与要写入的内容。
-    Write(FileRef, Vec<u8>),
+    Write(FileRef, Vec<u8>, Option<Chunk>),
 }
 
 /// 请求失败时的错误码和说明。
@@ -154,10 +154,56 @@ pub(super) fn run(params: &Json) -> Result<Request, Reason> {
     })))
 }
 
+/// 单个分块解码后的字节数上限。
+pub(super) const MAX_CHUNK: usize = 512 << 10;
+
+/// 分块的起点及读取长度或写入总长度，均按字节计。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Chunk {
+    offset: usize,
+    length: usize,
+}
+
+fn chunk(
+    params: &Json,
+    method: &'static str,
+    write: Option<usize>,
+) -> Result<Option<Chunk>, Reason> {
+    if params.get("offset").is_none() && params.get("length").is_none() {
+        return Ok(None);
+    }
+    let read = |field, max| {
+        messages::integer(params.get(field), 0.0, max as f64)
+            .map(|n| n as usize)
+            .ok_or(Reason::BadParams { method, field })
+    };
+    let offset = read("offset", PLUGIN_TEXT_LIMIT)?;
+    let length = read(
+        "length",
+        if write.is_some() {
+            PLUGIN_TEXT_LIMIT
+        } else {
+            MAX_CHUNK
+        },
+    )?;
+    if write.map_or(length == 0, |n| {
+        n > MAX_CHUNK || offset + n > length || (n == 0 && length > 0)
+    }) {
+        return Err(Reason::BadParams {
+            method,
+            field: "length",
+        });
+    }
+    Ok(Some(Chunk { offset, length }))
+}
+
 /// 读取 `winc/readFile` 的参数。
 pub(super) fn read_file(params: &Json) -> Result<Request, Reason> {
     let file = read_file_ref(params, "winc/readFile", None)?;
-    Ok(Request::Host(HostRequest::Read(file)))
+    Ok(Request::Host(HostRequest::Read(
+        file,
+        chunk(params, "winc/readFile", None)?,
+    )))
 }
 
 /// 读取 `winc/writeFile` 的参数：位置，以及 `text` 或 `base64` 二者之一。
@@ -173,7 +219,8 @@ pub(super) fn write_file(params: &Json) -> Result<Request, Reason> {
     if data.len() > PLUGIN_TEXT_LIMIT {
         return Err(bad("text"));
     }
-    Ok(Request::Host(HostRequest::Write(file, data)))
+    let chunk = chunk(params, method, Some(data.len()))?;
+    Ok(Request::Host(HostRequest::Write(file, data, chunk)))
 }
 
 /// 返回 `bytes` 的标准 base64 编码，补齐 `=`。
@@ -229,12 +276,12 @@ pub(super) fn session(path: &Path) -> Result<Option<Session>, Failure> {
     })
 }
 
-fn transfer(
+fn file_bytes(
     path: &Path,
     data: Option<&[u8]>,
     access: &fs::FileAccess<'_>,
-) -> Result<Json, Failure> {
-    let bytes = access
+) -> Result<Vec<u8>, Failure> {
+    access
         .transfer(path, data)
         .map_err(|error| match error.kind() {
             std::io::ErrorKind::FileTooLarge => {
@@ -242,7 +289,108 @@ fn transfer(
             }
             std::io::ErrorKind::PermissionDenied => denied(),
             _ => io_failure(path, &error),
-        })?;
+        })
+}
+
+/// 按进程各保留一份读取快照和一份尚未写出的内容。
+#[derive(Default, Clone)]
+pub(super) struct Transfers {
+    read: Arc<Mutex<Option<Sequence>>>,
+    write: Arc<Mutex<Option<Sequence>>>,
+}
+
+struct Sequence {
+    path: PathBuf,
+    root: Option<PathBuf>,
+    session: Option<Session>,
+    bytes: Vec<u8>,
+    next: usize,
+    total: usize,
+}
+
+impl Transfers {
+    /// 只在工作线程执行。各分块必须连续，收齐后才一次性替换文件。
+    fn part(
+        &self,
+        path: &Path,
+        data: Option<&[u8]>,
+        chunk: Chunk,
+        access: &fs::FileAccess<'_>,
+    ) -> Result<Json, Failure> {
+        let Chunk { offset, length } = chunk;
+        let slot = if data.is_some() {
+            &self.write
+        } else {
+            &self.read
+        };
+        let mut pending = slot
+            .try_lock()
+            .map_err(|_| (BUSY, t!("plugin-log-code-busy", count = 1).to_owned()))?;
+        let invalid = || {
+            (
+                messages::INVALID_PARAMS,
+                t!("plugin-log-code-chunk").to_owned(),
+            )
+        };
+        if offset == 0 {
+            *pending = None;
+            let bytes = if data.is_some() {
+                Vec::new()
+            } else {
+                file_bytes(path, None, access)?
+            };
+            *pending = Some(Sequence {
+                path: path.to_owned(),
+                root: access.root.map(Path::to_owned),
+                session: access.session.cloned(),
+                next: 0,
+                total: length,
+                bytes,
+            });
+        }
+        let sequence = pending
+            .as_mut()
+            .filter(|s| {
+                s.path == path
+                    && s.next == offset
+                    && s.root.as_deref() == access.root
+                    && s.session.as_ref().is_none_or(Session::current)
+            })
+            .ok_or_else(invalid)?;
+        if let Some(data) = data {
+            if length != sequence.total {
+                return Err(invalid());
+            }
+            sequence.bytes.extend_from_slice(data);
+            sequence.next += data.len();
+            let done = sequence.next == length;
+            if done {
+                let complete = pending.take().ok_or_else(invalid)?;
+                file_bytes(path, Some(&complete.bytes), access)?;
+            }
+            return Ok(Json::object([("written", Json::Bool(done))]));
+        }
+        sequence.next = (offset + length).min(sequence.bytes.len());
+        let result = Json::object([
+            (
+                "base64",
+                Json::String(encode_base64(&sequence.bytes[offset..sequence.next])),
+            ),
+            ("length", Json::Number(sequence.bytes.len() as f64)),
+        ]);
+        if sequence.next == sequence.bytes.len() {
+            *pending = None
+        }
+        Ok(result)
+    }
+}
+
+fn transfer(
+    path: &Path,
+    data: Option<&[u8]>,
+    access: &fs::FileAccess<'_>,
+) -> Result<Json, Failure> {
+    let bytes = file_bytes(path, data, access)?;
     if data.is_some() {
         return Ok(Json::object([("written", Json::Bool(true))]));
     }
@@ -351,6 +499,59 @@ fn run_program(
 }
 
 impl App {
+    /// 在两次运行中复用请求标识和序号，让旧应答先进入新进程的应答箱。
+    #[cfg(all(test, unix))]
+    pub(in crate::app) fn check_late_reply(&mut self, plugin: &str, id: Json) {
+        let start = |app: &mut App, value| {
+            let process = app
+                .plugins
+                .as_mut()
+                .unwrap()
+                .code
+                .running
+                .get_mut(plugin)
+                .unwrap();
+            process.jobs.push(Job {
+                token: 1,
+                run: true,
+                cancel: Cancel::default(),
+            });
+            Reply {
+                token: 1,
+                generation: process.generation,
+                session: None,
+                id: id.clone(),
+                method: "winc/run",
+                result: Ok(Json::Number(value)),
+            }
+        };
+        let late = start(self, 1.0);
+        self.code_fake_stop(plugin);
+        self.code_fake_start(plugin, "python3 main.py");
+        let fresh = start(self, 2.0);
+        assert_ne!(late.generation, fresh.generation);
+        let process = self
+            .plugins
+            .as_ref()
+            .unwrap()
+            .code
+            .running
+            .get(plugin)
+            .unwrap();
+        process
+            .replies
+            .lock()
+            .unwrap()
+            .extend([Some(late), Some(fresh)]);
+        self.code_wake(plugin);
+        assert!(self.code_fake_sent(plugin).is_empty());
+        self.code_wake(plugin);
+        assert_eq!(
+            self.code_fake_sent(plugin),
+            [messages::response(id, Json::Number(2.0))]
+        );
+    }
+
     /// 处理插件 `plugin` 的请求 `id`（方法 `method`）：检查位置之后交给工作线程执行。
     pub(super) fn code_host(
         &mut self,
@@ -363,7 +564,7 @@ impl App {
             return self.code_answer(plugin, id, method, Err(denied()));
         };
         let grants = Arc::clone(&code.grants);
-        let (file, data) = match request {
+        let (file, data, chunk) = match request {
             HostRequest::Run(run) => {
                 let place = match self.code_run_place(run.cwd.as_ref()) {
                     Ok(place) => place,
@@ -388,8 +589,8 @@ impl App {
                     },
                 );
             }
-            HostRequest::Read(file) => (file, None),
-            HostRequest::Write(file, data) => (file, Some(data)),
+            HostRequest::Read(file, chunk) => (file, None, chunk),
+            HostRequest::Write(file, data, chunk) => (file, Some(data), chunk),
         };
         let path = match self.code_reach(&file) {
             Ok(path) => path,
@@ -402,6 +603,11 @@ impl App {
             Err(error) => return self.code_answer(plugin, id, method, Err(error)),
         };
         let root = self.editor.root().map(Path::to_owned);
+        let transfers = self
+            .plugins
+            .as_ref()
+            .and_then(|p| p.code.running.get(plugin))
+            .map(|process| process.transfers.clone());
         let deadline = Instant::now() + FILE_TIMEOUT;
         self.code_spawn(
             plugin,
@@ -423,6 +629,14 @@ impl App {
                     deadline,
                     cancelled: &|| cancel.is_cancelled(),
                 };
+                if let Some(chunk) = chunk {
+                    return transfers.ok_or_else(denied)?.part(
+                        &path,
+                        data.as_deref(),
+                        chunk,
+                        &access,
+                    );
+                }
                 transfer(&path, data.as_deref(), &access)
             },
         );

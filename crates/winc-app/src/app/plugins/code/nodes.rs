@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use winc_config::Json;
 
-mod controls;
-mod media;
+pub(super) mod controls;
+pub(super) mod media;
 mod typeset;
 
 pub(in crate::app::plugins) use media::{decode, image_mime, valid_key};
@@ -20,23 +20,23 @@ use crate::app::plugins::pages::{
 use crate::theme::ANSI_KEYS;
 
 /// 一条消息中最多检查的节点数，无效节点和嵌套的节点也计入。
-const MAX_SCANNED: usize = 4 * MAX_NODES;
+pub(super) const MAX_SCANNED: usize = 4 * MAX_NODES;
 /// 节点标识最多的字符数，更长的标识被忽略。
 pub(super) const MAX_ID: usize = 128;
 /// 段落最多保留的字符数。
-const MAX_RICH: usize = 100_000;
+pub(super) const MAX_RICH: usize = 100_000;
 /// 一个段落最多的文字段数。
-const MAX_SPANS: usize = 10_000;
+pub(super) const MAX_SPANS: usize = 10_000;
 /// 悬停提示最多保留的字符数。
-const MAX_TOOLTIP: usize = 500;
+pub(super) const MAX_TOOLTIP: usize = 500;
 /// 代码块的语言标识最多保留的字符数。
-const MAX_LANGUAGE: usize = 32;
+pub(super) const MAX_LANGUAGE: usize = 32;
 /// 列表最多的项数，更长的列表被忽略。
-const MAX_LIST_ITEMS: usize = 100;
+pub(super) const MAX_LIST_ITEMS: usize = 100;
 /// 标签组最多的子节点数，更多的子节点被略去。
-const MAX_TABS: usize = 64;
+pub(super) const MAX_TABS: usize = 64;
 /// 容器子节点之间间距的上限（逻辑像素）。
-const MAX_GAP: f64 = 64.0;
+pub(super) const MAX_GAP: f64 = 64.0;
 
 /// 读取节点时的计数：各项上限剩余的量和已用过的标识。
 #[derive(Debug)]

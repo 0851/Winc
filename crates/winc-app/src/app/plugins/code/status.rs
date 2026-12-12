@@ -6,12 +6,14 @@ use super::messages::{Inbound, Reason, plain, valid_id};
 use super::*;
 use crate::app::StatusItem;
 
+/// 状态项标识的字符数上限。
+pub(super) const MAX_ID: usize = 64;
 /// 一个插件最多显示的文字项数，更多的被拒绝并写入输出记录。
-const MAX_ITEMS: usize = 4;
+pub(super) const MAX_ITEMS: usize = 4;
 /// 文字项最多显示的字符数，更长的截短并以省略号结尾。
-const MAX_TEXT: usize = 48;
+pub(super) const MAX_TEXT: usize = 48;
 /// 悬停提示最多保留的字符数。
-const MAX_TOOLTIP: usize = 500;
+pub(super) const MAX_TOOLTIP: usize = 500;
 
 /// `winc/setStatus` 的内容。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,7 +63,7 @@ pub(super) fn set_status(params: &Json) -> Result<Inbound, Reason> {
         field,
     };
     let id = (params.get("id").and_then(Json::as_str))
-        .filter(|id| valid_id(id) && id.chars().nth(64).is_none())
+        .filter(|id| valid_id(id) && id.chars().nth(MAX_ID).is_none())
         .ok_or_else(|| bad("id"))?;
     let text = match params.get("text") {
         Some(Json::Null) => None,

@@ -4,10 +4,7 @@ use super::*;
 use crate::layout::{FieldLines, FieldPaint};
 use winc_syntax::TokenKind;
 
-/// 超过此字符数时只绘制普通文字。
-const MAX_HIGHLIGHT: usize = 50_000;
-/// 代码框最多显示的行数，超过后在框内滚动。
-const MAX_LINES: usize = 30;
+use crate::app::plugins::pages::{MAX_HIGHLIGHT, MAX_LINES};
 
 impl FieldPaint {
     /// 组字时按临时文字折行，组字结束时恢复正文排版。

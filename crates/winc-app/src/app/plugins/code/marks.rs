@@ -4,7 +4,8 @@
 //! 保存，文档关闭或进程停止时去掉，有行标记的文档不再绘制 Git 和未保存修改的改动标记。没有代码
 //! 插件进程时文件树和边栏只多一次空表的查询。
 
-use std::borrow::Cow;
+use std::cell::{Ref, RefCell};
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use winc_backend::Target;
@@ -17,9 +18,9 @@ use super::*;
 use crate::app::lsp::Shift;
 
 /// 一条消息中最多的标记数。
-const MAX_PER_MESSAGE: usize = 10_000;
+pub(super) const MAX_PER_MESSAGE: usize = 10_000;
 /// 一个插件最多保存的文件标记数，更多的被拒绝并写入输出记录。
-const MAX_FILE_MARKS: usize = 100_000;
+pub(super) const MAX_FILE_MARKS: usize = 100_000;
 
 /// 一个文件的标记。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,22 +46,11 @@ fn file_kind(kind: &str) -> Option<FileMark> {
     Some(FileMark::Change(change))
 }
 
-/// 行标记的种类。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LineKind {
-    /// 新加的行。
-    Added,
-    /// 修改过的行。
-    Modified,
-    /// 在这一行之上删去了行。
-    Deleted,
-}
-
 /// `winc/setFileMarks` 的内容。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FileMarksUpdate {
     /// 各文件及其标记，尚未换算为编辑器中的路径。
-    marks: Vec<(FileRef, FileMark)>,
+    marks: Vec<(FileRef, Option<FileMark>)>,
     /// 是否先清空此前的标记。
     replace: bool,
 }
@@ -72,8 +62,8 @@ pub(super) struct LineMarksUpdate {
     document: u64,
     /// 标记对应的文档版本。
     revision: u64,
-    /// 各标记：开始行和结束行（从 1 起，含结束行）与种类。
-    marks: Vec<(usize, usize, LineKind)>,
+    /// 读取线程已按位置合并的各段改动。
+    marks: Vec<LineHunk>,
 }
 
 /// 读取 `params` 中名为 `field` 的标记列表，至多 [`MAX_PER_MESSAGE`] 项。
@@ -96,8 +86,11 @@ pub(super) fn set_file_marks(params: &Json) -> Result<Inbound, Reason> {
     };
     let marks = (mark_list(params, METHOD, "marks")?.iter())
         .map(|mark| {
-            let kind = mark.get("kind").and_then(Json::as_str).and_then(file_kind);
-            let kind = kind.ok_or_else(|| bad("marks"))?;
+            let kind = match mark.get("kind") {
+                Some(Json::Null) => None,
+                Some(Json::String(kind)) => Some(file_kind(kind).ok_or_else(|| bad("marks"))?),
+                _ => return Err(bad("marks")),
+            };
             Ok((read_file_ref(mark, METHOD, Some("marks"))?, kind))
         })
         .collect::<Result<Vec<_>, Reason>>()?;
@@ -122,138 +115,195 @@ pub(super) fn set_line_marks(params: &Json) -> Result<Inbound, Reason> {
         integer(params.get("revision"), 0.0, MAX_INTEGER).ok_or_else(|| bad("revision"))?;
     let marks = (mark_list(params, METHOD, "marks")?.iter())
         .map(|mark| {
-            let line = |key| integer(mark.get(key), 1.0, MAX_INTEGER).map(|n| n as usize);
-            let kind = match mark.get("kind").and_then(Json::as_str) {
-                Some("added") => LineKind::Added,
-                Some("modified") => LineKind::Modified,
-                Some("deleted") => LineKind::Deleted,
+            let line = |key| {
+                integer(mark.get(key), 1.0, MAX_INTEGER).and_then(|n| usize::try_from(n).ok())
+            };
+            let start = line("start").ok_or_else(|| bad("marks"))? - 1;
+            let (old, new) = match mark.get("kind").and_then(Json::as_str) {
+                Some("deleted") => (0..1, start..start),
+                Some(kind @ ("added" | "modified")) => {
+                    let end = line("end")
+                        .filter(|&end| end > start)
+                        .ok_or_else(|| bad("marks"))?;
+                    (0..usize::from(kind == "modified"), start..end)
+                }
                 _ => return Err(bad("marks")),
             };
-            let start = line("start").ok_or_else(|| bad("marks"))?;
-            let end = match kind {
-                LineKind::Deleted => start,
-                _ => line("end")
-                    .filter(|&end| end >= start)
-                    .ok_or_else(|| bad("marks"))?,
-            };
-            Ok((start, end, kind))
+            Ok(LineHunk { old, new })
         })
         .collect::<Result<Vec<_>, Reason>>()?;
     Ok(Inbound::SetLineMarks(LineMarksUpdate {
         document,
         revision,
-        marks,
+        marks: merged(marks.into_iter()),
     }))
 }
 
-/// 一个插件给出的文件标记，以及由此得出的各级目录的状态。
+/// 换算后单条路径的字节数上限。
+pub(super) const MAX_PATH: usize = 4096;
+/// 单条路径的分量数上限。
+pub(super) const MAX_COMPONENTS: usize = 128;
+/// 单个插件路径树的节点数上限。
+pub(super) const MAX_PREFIXES: usize = 200_000;
+/// 路径树中各节点名称的总字节数上限。
+pub(super) const MAX_PATH_BYTES: usize = 16 << 20;
+
+/// 目录中各类改动的计数按显示优先级排列，删除与忽略不向上汇总。
+const CHANGES: [Change; 5] = [
+    Change::Untracked,
+    Change::Added,
+    Change::Renamed,
+    Change::Modified,
+    Change::Conflicted,
+];
+
+#[derive(Debug, Default)]
+struct Prefix {
+    children: BTreeMap<OsString, Box<Prefix>>,
+    mark: Option<FileMark>,
+    counts: [u32; CHANGES.len()],
+}
+
+impl Prefix {
+    fn find(&self, path: &Path) -> Option<&Self> {
+        path.iter()
+            .try_fold(self, |node, name| node.children.get(name).map(Box::as_ref))
+    }
+
+    /// 沿一条路径调整祖先计数，回溯时回收最后一个标记已移除的分支。
+    fn change(
+        &mut self,
+        parts: &[&OsStr],
+        old: Option<FileMark>,
+        new: Option<FileMark>,
+        usage: &mut Usage,
+    ) {
+        let Some((&name, rest)) = parts.split_first() else {
+            self.mark = new;
+            return;
+        };
+        for (count, change) in self.counts.iter_mut().zip(CHANGES) {
+            let mark = Some(FileMark::Change(change));
+            *count = *count + u32::from(new == mark) - u32::from(old == mark);
+        }
+        let child = match self.children.get_mut(name) {
+            Some(child) => child,
+            None => {
+                usage.nodes += 1;
+                usage.bytes += name.len();
+                self.children.entry(name.to_owned()).or_default()
+            }
+        };
+        child.change(rest, old, new, usage);
+        if child.mark.is_none() && child.children.is_empty() {
+            self.children.remove(name);
+            usage.nodes -= 1;
+            usage.bytes -= name.len();
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Usage {
+    nodes: usize,
+    bytes: usize,
+}
+
+/// 一个插件的路径树，共用前缀只存一份。
 #[derive(Debug, Default)]
 pub(super) struct FileMarks {
-    /// 各文件的标记。
-    files: HashMap<PathBuf, FileMark>,
-    /// 各级目录中最显眼的改动，删除的文件和不受版本管理的文件不计入，到工作区根目录为止。
-    folders: HashMap<PathBuf, Change>,
-    /// `files` 中不受版本管理的标记数。
-    ignored: usize,
+    tree: Prefix,
+    usage: Usage,
+    files: usize,
 }
 
 impl FileMarks {
     /// 标记的文件数。
     pub(super) fn len(&self) -> usize {
-        self.files.len()
+        self.files
     }
 
-    /// `path` 的标记：文件自己的标记，没有时为其下各项中最显眼的改动。
-    fn get(&self, path: &Path) -> Option<FileMark> {
-        (self.files.get(path).copied())
-            .or_else(|| self.folders.get(path).copied().map(FileMark::Change))
+    fn get(&self, path: &Path, root: Option<&Path>) -> Option<FileMark> {
+        let node = self.tree.find(path)?;
+        node.mark.or_else(|| {
+            if !path.starts_with(root?) {
+                return None;
+            }
+            node.counts
+                .iter()
+                .rposition(|&n| n != 0)
+                .map(|i| FileMark::Change(CHANGES[i]))
+        })
     }
 
-    /// `path` 的某一级上级目录是否标记为不受版本管理。
     fn ignored_above(&self, path: &Path) -> bool {
-        self.ignored > 0
-            && (path.ancestors().skip(1)).any(|dir| self.files.get(dir) == Some(&FileMark::Ignored))
+        let mut node = &self.tree;
+        for name in path {
+            if node.mark == Some(FileMark::Ignored) {
+                return true;
+            }
+            let Some(child) = node.children.get(name) else {
+                break;
+            };
+            node = child;
+        }
+        false
     }
 
-    /// 加入标记 `marks`，`replace` 为真时先清空此前的标记。目录的状态计到根目录 `root` 为止，
-    /// 没有根目录时目录没有状态。返回标记是否有变化和因数量上限被拒绝的标记数。
+    /// 先计算新增前缀的开销，超过任一上限时不改动路径树。
     fn apply(
         &mut self,
-        marks: Vec<(PathBuf, FileMark)>,
+        marks: impl Iterator<Item = (PathBuf, Option<FileMark>)>,
         replace: bool,
-        root: Option<&Path>,
     ) -> (bool, usize) {
-        let mut changed = replace && !self.files.is_empty();
-        let mut rebuild = replace;
+        let mut changed = replace && self.files > 0;
         if replace {
-            self.files.clear();
-            self.ignored = 0;
+            *self = Self::default();
         }
-        let (mut refused, mut added) = (0, Vec::new());
-        for (path, mark) in marks {
-            let ignored = |mark: FileMark| usize::from(mark == FileMark::Ignored);
-            let full = self.files.len() >= MAX_FILE_MARKS;
-            match self.files.get_mut(&path) {
-                Some(old) if *old == mark => {}
-                Some(old) => {
-                    self.ignored = self.ignored - ignored(*old) + ignored(mark);
-                    *old = mark;
-                    (changed, rebuild) = (true, true);
-                }
-                None if full => refused += 1,
-                None => {
-                    self.ignored += ignored(mark);
-                    self.files.insert(path.clone(), mark);
-                    added.push((path, mark));
-                    changed = true;
+        let mut refused = 0;
+        for (path, new) in marks {
+            if path.as_os_str().len() > MAX_PATH || path.iter().nth(MAX_COMPONENTS).is_some() {
+                refused += 1;
+                continue;
+            }
+            let parts: Vec<_> = path.iter().collect();
+            let mut node = Some(&self.tree);
+            let mut bytes = self.usage.bytes;
+            let mut nodes = self.usage.nodes;
+            for &name in &parts {
+                node = node.and_then(|p| p.children.get(name).map(Box::as_ref));
+                if node.is_none() {
+                    nodes += 1;
+                    bytes += name.len();
                 }
             }
-        }
-        if rebuild {
-            self.folders.clear();
-            let all: Vec<_> = (self.files.iter())
-                .map(|(path, mark)| (path.clone(), *mark))
-                .collect();
-            added = all;
-        }
-        for (path, mark) in added {
-            lift(&mut self.folders, &path, mark, root);
+            let old = node.and_then(|p| p.mark);
+            if old == new {
+                continue;
+            }
+            if old.is_none()
+                && (self.files >= MAX_FILE_MARKS || nodes > MAX_PREFIXES || bytes > MAX_PATH_BYTES)
+            {
+                refused += 1;
+                continue;
+            }
+            self.tree.change(&parts, old, new, &mut self.usage);
+            self.files = self.files + usize::from(new.is_some()) - usize::from(old.is_some());
+            changed = true;
         }
         (changed, refused)
     }
 }
 
-/// 把文件 `path` 的标记 `mark` 计入各级上级目录，到根目录 `root` 为止。上级已有同样显眼或
-/// 更显眼的状态时再往上的各级也已经有了。
-fn lift(folders: &mut HashMap<PathBuf, Change>, path: &Path, mark: FileMark, root: Option<&Path>) {
-    let (FileMark::Change(change), Some(root)) = (mark, root) else {
-        return;
-    };
-    if change == Change::Deleted {
-        return;
-    }
-    for dir in path.ancestors().skip(1) {
-        if !dir.starts_with(root) {
-            break;
-        }
-        match folders.get_mut(dir) {
-            Some(slot) if *slot >= change => break,
-            Some(slot) => *slot = change,
-            None => {
-                folders.insert(dir.to_path_buf(), change);
-            }
-        }
-        if dir == root {
-            break;
-        }
-    }
+/// 文档各插件的行标记及当前版本的合并结果。
+#[derive(Debug, Default)]
+pub(super) struct LineMarks {
+    providers: BTreeMap<String, Provider>,
+    visible: RefCell<(Option<u64>, Vec<LineHunk>)>,
 }
 
-/// 一个插件为一个文档给出的行标记。
 #[derive(Debug)]
-pub(super) struct LineMarks {
-    /// 给出标记的插件。
-    plugin: String,
+struct Provider {
     /// 标记对应的文档版本。
     revision: u64,
     /// 该版本文本的行数。
@@ -268,9 +318,57 @@ pub(super) fn forget_line_marks(
     id: DocumentId,
     plugin: &str,
 ) {
-    if marks.get(&id).is_some_and(|marks| marks.plugin == plugin) {
-        marks.remove(&id);
+    if let Some(entry) = marks.get_mut(&id) {
+        entry.providers.remove(plugin);
+        entry.visible.get_mut().0 = None;
+        if entry.providers.is_empty() {
+            marks.remove(&id);
+        }
     }
+}
+
+/// 按端点扫描，修改优先于新增，删除三角在同一位置只保留一个。
+fn merged(hunks: impl Iterator<Item = LineHunk>) -> Vec<LineHunk> {
+    let mut points = Vec::new();
+    for h in hunks {
+        if h.new.is_empty() {
+            points.push((h.new.start, 0, 0, true));
+        } else {
+            let modified = i32::from(!h.old.is_empty());
+            points.push((h.new.start, 1, modified, false));
+            points.push((h.new.end, -1, -modified, false));
+        }
+    }
+    points.sort_unstable_by_key(|p| p.0);
+    let mut result: Vec<LineHunk> = Vec::new();
+    let (mut at, mut active, mut modified) = (0, 0, 0);
+    for group in points.chunk_by(|a, b| a.0 == b.0) {
+        let line = group[0].0;
+        if active > 0 {
+            let old = 0..usize::from(modified > 0);
+            if let Some(last) = result.last_mut()
+                && !last.new.is_empty()
+                && last.new.end == at
+                && last.old == old
+            {
+                last.new.end = line;
+            } else {
+                result.push(LineHunk { old, new: at..line });
+            }
+        }
+        if group.iter().any(|p| p.3) {
+            result.push(LineHunk {
+                old: 0..1,
+                new: line..line,
+            });
+        }
+        for &(_, delta, changed, _) in group {
+            active += delta;
+            modified += changed;
+        }
+        at = line;
+    }
+    result
 }
 
 /// 把标记版本中的一段改动 `hunk` 按其后的修改 `shift` 移到当前文本，碰到修改的改动为 `None`。
@@ -289,17 +387,18 @@ fn shifted(hunk: &LineHunk, shift: &Shift) -> Option<LineHunk> {
         true => edited.contains(&start),
         false => start < edited.end && edited.start < end,
     };
-    (!touched && end - start == hunk.new.len()).then(|| LineHunk {
+    (!touched && end.checked_sub(start) == Some(hunk.new.len())).then(|| LineHunk {
         old: hunk.old.clone(),
         new: start..end,
     })
 }
 
 impl App {
-    /// 插件为 `path` 给出的标记，几个插件都有时取先运行的插件的。
+    /// 插件为 `path` 给出的标记，多个插件同时标记时按插件标识升序取第一个。
     fn plugin_file_mark(&self, path: &Path) -> Option<FileMark> {
         let plugins = self.plugins.as_ref()?;
-        (plugins.code.running.values()).find_map(|process| process.marks.get(path))
+        (plugins.code.running.values())
+            .find_map(|process| process.marks.get(path, self.editor.root()))
     }
 
     /// 文件树、标签标题中 `path` 显示的改动：插件给出的标记优先，其次是 Git 的状态。
@@ -338,31 +437,33 @@ impl App {
             .as_deref()
             .filter(|root| !winc_backend::is_remote(root));
         let mut unreachable = 0;
-        let marks: Vec<(PathBuf, FileMark)> = (update.marks.into_iter())
-            .filter_map(|(file, mark)| {
-                let path = match file {
-                    FileRef::Local(path) => {
-                        let path =
-                            local.map_or_else(|| PathBuf::from(&path), |root| root.join(&path));
-                        Some(path).filter(|path| path.is_absolute())
-                    }
-                    FileRef::Remote { host: at, path } => (Target::new(&at))
-                        .filter(|target| host.as_ref() == Some(target))
-                        .map(|target| winc_backend::virtual_path(&target, path.as_bytes())),
-                };
-                unreachable += usize::from(path.is_none());
-                Some((path?, mark))
-            })
-            .collect();
+        let marks = (update.marks.into_iter()).filter_map(|(file, mark)| {
+            let path = match file {
+                FileRef::Local(path) => {
+                    let path = local
+                        .filter(|root| root.as_os_str().len() <= MAX_PATH)
+                        .map_or_else(|| PathBuf::from(&path), |root| root.join(&path));
+                    Some(path).filter(|path| path.is_absolute())
+                }
+                FileRef::Remote { host: at, path } => (Target::new(&at))
+                    .filter(|target| host.as_ref() == Some(target))
+                    .map(|target| winc_backend::virtual_path(&target, path.as_bytes())),
+            };
+            unreachable += usize::from(path.is_none());
+            Some((path?, mark))
+        });
+        let Some(process) = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.code.running.get_mut(plugin))
+        else {
+            return;
+        };
+        let (changed, refused) = process.marks.apply(marks, update.replace);
         if unreachable > 0 {
             let text = t!("plugin-log-code-marks-unreachable", count = unreachable);
             self.code_log(plugin, &text);
         }
-        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
-        let Some(process) = process else {
-            return;
-        };
-        let (changed, refused) = process.marks.apply(marks, update.replace, root.as_deref());
         if refused > 0 {
             let text = t!(
                 "plugin-log-code-marks-full",
@@ -418,26 +519,27 @@ impl App {
         let Some(&(_, count)) = sent else {
             return;
         };
-        let mut hunks: Vec<LineHunk> = (update.marks.into_iter())
-            .filter_map(|(start, end, kind)| {
-                let (old, new) = match kind {
-                    LineKind::Deleted if start <= count + 1 => (0..1, start - 1..start - 1),
-                    LineKind::Deleted => return None,
-                    _ if start > count => return None,
-                    LineKind::Added => (0..0, start - 1..end.min(count)),
-                    LineKind::Modified => (0..1, start - 1..end.min(count)),
-                };
-                Some(LineHunk { old, new })
-            })
-            .collect();
-        hunks.sort_by_key(|hunk| (hunk.new.start, hunk.new.end));
-        let marks = LineMarks {
-            plugin: plugin.to_owned(),
-            revision: update.revision,
-            lines: count,
-            hunks,
-        };
-        plugins.code.line_marks.insert(id, marks);
+        let mut hunks = update.marks;
+        hunks.retain_mut(|h| {
+            let keep = h.new.start < count || (h.new.start == count && h.new.is_empty());
+            h.new.end = h.new.end.min(count);
+            keep
+        });
+        let all = &mut plugins.code.line_marks;
+        if hunks.is_empty() {
+            forget_line_marks(all, id, plugin);
+        } else {
+            let marks = all.entry(id).or_default();
+            marks.providers.insert(
+                plugin.to_owned(),
+                Provider {
+                    revision: update.revision,
+                    lines: count,
+                    hunks,
+                },
+            );
+            marks.visible.get_mut().0 = None;
+        }
         self.request_redraw();
     }
 
@@ -448,18 +550,33 @@ impl App {
 
     /// 文档 `id` 在边栏中绘制的插件行标记，没有时为 `None`。标记的版本落后时按其后的修改移动，
     /// 碰到修改的标记不绘制，无法换算时为空。
-    pub(crate) fn plugin_line_hunks(&self, id: DocumentId) -> Option<Cow<'_, [LineHunk]>> {
+    pub(crate) fn plugin_line_hunks(&self, id: DocumentId) -> Option<Ref<'_, [LineHunk]>> {
         let marks = self.plugins.as_ref()?.code.line_marks.get(&id)?;
         let doc = self.editor.document(id)?;
-        if marks.revision == doc.revision {
-            return Some(Cow::Borrowed(&marks.hunks));
+        if marks.visible.borrow().0 != Some(doc.revision) {
+            let hunks = marks.providers.values().flat_map(|provider| {
+                let current = provider.revision == doc.revision;
+                let shift = if current {
+                    None
+                } else {
+                    doc.byte_span_since(provider.revision)
+                        .and_then(|edit| Shift::new(doc.text().rope()?, &edit, provider.lines))
+                };
+                provider.hunks.iter().filter_map(move |h| {
+                    if current {
+                        Some(h.clone())
+                    } else {
+                        shifted(h, &shift?)
+                    }
+                })
+            });
+            let visible = if marks.providers.len() == 1 {
+                hunks.collect()
+            } else {
+                merged(hunks)
+            };
+            *marks.visible.borrow_mut() = (Some(doc.revision), visible);
         }
-        let shift = (doc.byte_span_since(marks.revision))
-            .and_then(|edit| Shift::new(doc.text().rope()?, &edit, marks.lines));
-        let Some(shift) = shift else {
-            return Some(Cow::Borrowed(&[]));
-        };
-        let moved = (marks.hunks.iter()).filter_map(|hunk| shifted(hunk, &shift));
-        Some(Cow::Owned(moved.collect()))
+        Some(Ref::map(marks.visible.borrow(), |cache| cache.1.as_slice()))
     }
 }

@@ -6,9 +6,12 @@ use crate::app::plugins::pages::controls::{
 };
 
 /// 非下拉选择控件的选项数上限。
-pub(super) const MAX_OPTIONS: usize = 100;
+pub(in crate::app::plugins::code) const MAX_OPTIONS: usize = 100;
 /// 下拉菜单的选项数上限。
-pub(super) const MAX_DROPDOWN: usize = 1000;
+pub(in crate::app::plugins::code) const MAX_DROPDOWN: usize = 1000;
+
+/// 自动播放的最短间隔，单位为毫秒。
+pub(in crate::app::plugins::code) const MIN_PLAY_MS: u32 = 30;
 
 pub(super) fn caption(item: &Json) -> Caption {
     Caption {
@@ -152,7 +155,7 @@ pub(super) fn read(item: &Json, name: &str) -> Option<NodeKind> {
             Widget::Play {
                 scale,
                 value: Number::new(n.clamp(scale.min.get(), scale.max.get())),
-                interval: (interval as u32).max(30),
+                interval: (interval as u32).max(MIN_PLAY_MS),
                 playing: flag(item, "playing"),
                 repeat: flag(item, "repeat"),
                 show_repeat: item

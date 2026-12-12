@@ -191,7 +191,8 @@ impl App {
     ///
     /// 应用层据此判断一次 ⌘Q 是还在进行还是被取消了。
     pub(crate) fn closing_pending(&self) -> bool {
-        self.closing.prompt.is_some()
+        self.page_saving(false)
+            || self.closing.prompt.is_some()
             || self.closing.continuation.is_some()
             || self.format.then_close.is_some()
             || self.closing.confirming.is_some()
@@ -203,7 +204,8 @@ impl App {
             p.as_ref()
                 .is_some_and(|p| p.request == Some(CloseRequest::Quit))
         };
-        quits(&self.closing.prompt)
+        self.page_saving(true)
+            || quits(&self.closing.prompt)
             || quits(&self.closing.continuation)
             || quits(&self.format.then_close)
             || self.closing.confirming == Some(CloseRequest::Quit)
@@ -226,7 +228,7 @@ impl App {
     /// 开了 `editor.closeWithoutSaving` 时不询问，与在提示框中选择「不保存」相同。
     pub(in crate::app) fn request_close(&mut self, request: CloseRequest) {
         // 正在为关闭而保存或格式化时，等待其完成，不重复处理。
-        if self.format.then_close.is_some() {
+        if self.format.then_close.is_some() || self.defer_page_close(&request) {
             return;
         }
         // 后台在存的文档先存完：要不要问、备份哪些，都按存完以后的样子算。只关几个标签时只等
@@ -244,6 +246,7 @@ impl App {
         }
 
         // 已备份的文档在下次启动或再次打开原目录时恢复。没有打开目录的窗口单独关闭时逐个询问。
+        self.prepare_page_save();
         let backed_up = match request {
             CloseRequest::Quit => self.back_up_for_quit(),
             CloseRequest::CloseWindow | CloseRequest::Switch(_)
@@ -262,7 +265,11 @@ impl App {
             .editor
             .documents
             .iter()
-            .filter(|d| !discards && d.is_dirty() && !backed_up.contains(&d.id))
+            .filter(|d| {
+                d.is_dirty()
+                    && !backed_up.contains(&d.id)
+                    && (!discards || self.editable_page(d.id))
+            })
             .filter(|d| match &request {
                 // 其他窗格里还开着的文档只是去掉这里的标签，不用询问。
                 CloseRequest::Tabs(ids) => {
@@ -295,6 +302,13 @@ impl App {
             return;
         }
 
+        if discards {
+            self.discard_pages(SavePrompt {
+                request: Some(request),
+                dirty,
+            });
+            return;
+        }
         self.closing.prompt = Some(SavePrompt {
             request: Some(request),
             dirty,
@@ -374,9 +388,8 @@ impl App {
         match choice {
             SaveChoice::Cancel => {}
             SaveChoice::Discard => {
-                if let Some(request) = prompt.request {
-                    self.finish_close(request);
-                }
+                self.prepare_page_save();
+                self.discard_pages(prompt);
             }
             SaveChoice::Save => self.save_then_close(prompt),
         }
@@ -401,9 +414,14 @@ impl App {
         if self.closing_pending() {
             return;
         }
+        self.prepare_page_save();
         let (named, untitled): (Vec<&Document>, Vec<&Document>) = (self.editor.documents.iter())
-            .filter(|doc| ids.contains(&doc.id) && doc.is_dirty() && doc.title.is_none())
-            .partition(|doc| doc.path.is_some());
+            .filter(|doc| {
+                ids.contains(&doc.id)
+                    && doc.is_dirty()
+                    && (doc.title.is_none() || self.editable_page(doc.id))
+            })
+            .partition(|doc| doc.path.is_some() || self.editable_page(doc.id));
         let dirty: Vec<DocumentId> = named
             .into_iter()
             .chain(untitled)
@@ -427,6 +445,10 @@ impl App {
                 continue;
             };
 
+            if doc.reading == Some(winc_editor::Reading::Page) {
+                self.save_page(id, None, Some(prompt));
+                return;
+            }
             if doc.path.is_none() {
                 self.closing.continuation = Some(prompt);
                 self.pick(Pick::SaveAs(id));
@@ -450,7 +472,11 @@ impl App {
     }
 
     /// 在所有未保存的修改都已保存或放弃之后，执行 `request` 对应的关闭。
-    fn finish_close(&mut self, request: CloseRequest) {
+    pub(in crate::app) fn finish_close(&mut self, request: CloseRequest) {
+        if self.page_changed_before_close(&request) {
+            self.notify(NoticeKind::Error, t!("plugin-page-save-failed"));
+            return;
+        }
         match request {
             CloseRequest::Tabs(ids) => {
                 self.remove_tabs(&ids);

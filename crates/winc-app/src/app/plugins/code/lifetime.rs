@@ -3,7 +3,7 @@
 use super::*;
 use crate::app::plugins::logs::stamped;
 
-const MAX_CRASHES: usize = 256;
+pub(super) const MAX_CRASHES: usize = 256;
 
 impl App {
     /// 只允许当前运行的进程分派消息。
@@ -23,6 +23,9 @@ impl App {
         let Some(mut process) = code.running.remove(plugin) else {
             return;
         };
+        if code.saving.as_ref().is_some_and(|p| p.plugin == plugin) {
+            code.saving = None;
+        }
         let generation = process.generation;
         let followed = std::mem::take(&mut process.followed);
         drop(process);

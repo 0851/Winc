@@ -19,15 +19,15 @@ use crate::app::{App, UserEvent};
 use crate::winc::WindowProxy;
 
 /// 每张图保留的不同显示大小的数量。
-const SIZES: usize = 4;
+pub(super) const SIZES: usize = 4;
 /// 同时提交的解码和绘制任务总数。
-const JOBS: usize = 4;
+pub(super) const JOBS: usize = 4;
 
 /// 位图按内容散列索引，矢量图还计入前景色。
 pub(crate) type ImageId = u128;
 
 /// 一帧登记的各尺寸像素合计最多占用 128 MiB。
-const PIXEL_BYTES: usize = 128 << 20;
+pub(super) const PIXEL_BYTES: usize = 128 << 20;
 
 /// 一个槽位的来源：解码用的字节，以及矢量图的 `currentColor`。
 #[derive(Debug, Clone)]

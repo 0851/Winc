@@ -138,6 +138,7 @@ impl App {
                     plugin: plugin.clone(),
                     page: page.clone(),
                     file: None,
+                    editable: false,
                     state: PageState::Starting,
                     scroll: 0.0,
                     focus: None,

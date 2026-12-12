@@ -16,7 +16,7 @@ use super::{ContextVariable, KeybindingTarget, Platforms, Plugin, Reference, ref
 pub const MAX_PAGES: usize = 32;
 
 /// `main.documents` 最多列出的语言数。
-const MAX_DOCUMENT_LANGUAGES: usize = 64;
+pub const MAX_DOCUMENT_LANGUAGES: usize = 64;
 
 /// 单个页面的 `opens` 最多列出的文件名模式数。
 pub const MAX_PAGE_OPENS: usize = 32;

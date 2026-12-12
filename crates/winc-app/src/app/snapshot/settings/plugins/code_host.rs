@@ -65,6 +65,70 @@ fn a_remote_file_has_no_local_path_and_names_its_host() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 超长帧末尾的标识仍可应答，乱序写入不会截断文件，分块读取始终使用同一快照。
+#[test]
+fn oversized_request_and_atomic_chunk_round_trip() {
+    let dir = sample_folder("settings-plugin-chunks");
+    let mut app = app_with_plugin(&dir);
+    app.code_fake_grants("acme.a", &[winc_config::plugin::Permission::WorkspaceFiles]);
+    let body = format!(
+        r#"{{"params":{{"id":0,"text":"{}"}},"method":"winc/writeFile","id":"large"}}"#,
+        "x".repeat(4 << 20)
+    );
+    app.code_message("acme.a", &body);
+    let reply = reply_to(&mut app, "large", Duration::from_secs(1)).unwrap();
+    assert_eq!(
+        reply.get("error").unwrap().get("code"),
+        Some(&Json::Number(-32001.0))
+    );
+    let file = dir.join("short.rs");
+    let old = winc_backend::fs::read(&file).unwrap();
+    let mut part = |offset, bytes: Option<&str>| {
+        let mut params = vec![
+            ("path", text(file.to_str().unwrap())),
+            ("offset", Json::Number(offset)),
+        ];
+        let method = if let Some(bytes) = bytes {
+            params.extend([("base64", text(bytes)), ("length", Json::Number(4.0))]);
+            "winc/writeFile"
+        } else {
+            params.push(("length", Json::Number(2.0)));
+            "winc/readFile"
+        };
+        app.code_message(
+            "acme.a",
+            &request(text("part"), method, Json::object(params)),
+        );
+        reply_to(&mut app, "part", Duration::from_secs(3)).unwrap()
+    };
+    assert_eq!(
+        part(0.0, Some("/wA="))
+            .get("result")
+            .unwrap()
+            .get("written"),
+        Some(&Json::Bool(false))
+    );
+    assert!(part(1.0, Some("YWI=")).get("error").is_some());
+    assert_eq!(winc_backend::fs::read(&file).unwrap(), old);
+    assert_eq!(
+        part(2.0, Some("YWI="))
+            .get("result")
+            .unwrap()
+            .get("written"),
+        Some(&Json::Bool(true))
+    );
+    assert_eq!(
+        part(0.0, None).get("result").unwrap().get("base64"),
+        Some(&text("/wA="))
+    );
+    winc_backend::fs::write(&file, b"replaced").unwrap();
+    assert_eq!(
+        part(2.0, None).get("result").unwrap().get("base64"),
+        Some(&text("YWI="))
+    );
+    delete_for_test(&dir).unwrap();
+}
+
 /// 取走插件 `acme.a` 收到的消息，直到有一条的标识为 `id` 或过了 `wait`。
 fn reply_to(app: &mut App, id: &str, wait: Duration) -> Option<Json> {
     let until = Instant::now() + wait;
@@ -106,11 +170,7 @@ fn run_replies_to_its_request_and_not_after_a_restart() {
     assert_eq!(result.get("stderr"), Some(&text("err")));
     assert_eq!(result.get("stdoutTruncated"), Some(&Json::Bool(false)));
 
-    let late = run("sleep 0.3; printf late");
-    app.code_message("acme.a", &request(text("r2"), "winc/run", late));
-    app.code_fake_stop("acme.a");
-    app.code_fake_start("acme.a", "python3 main.py");
-    assert_eq!(reply_to(&mut app, "r2", Duration::from_secs(1)), None);
+    app.check_late_reply("acme.a", text("r2"));
     delete_for_test(&dir).unwrap();
 }
 

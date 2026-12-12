@@ -1,5 +1,7 @@
 //! 代码插件消息的编码与解码：校验插件发来的内容并按上限截取。
 
+mod overflow;
+
 use std::sync::Arc;
 
 use winc_config::Json;
@@ -88,6 +90,7 @@ const NOTIFICATIONS: &[(&str, Handler)] = &[
     ("winc/putImage", assets::put_image),
     ("winc/notify", notify),
     ("winc/setTitle", set_title),
+    ("winc/setDirty", super::saving::set_dirty),
     ("winc/openUrl", open_url),
     ("winc/openFile", open_file),
     ("winc/setInput", set_input),
@@ -112,49 +115,8 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/showDiff", diffs::show_diff),
 ];
 
-/// 返回 `winc/initialize` 中的 `capabilities`：接受的节点类型、通知、请求和各项上限。
-pub(super) fn capabilities() -> Json {
-    let names = |names: Vec<&str>| {
-        Json::Array(
-            names
-                .into_iter()
-                .map(|n| Json::String(n.to_owned()))
-                .collect(),
-        )
-    };
-    let number = |n: usize| Json::Number(n as f64);
-    let limits = Json::object([
-        ("message", number(MAX_BODY)),
-        ("messageOther", number(MAX_OTHER)),
-        ("image", number(MAX_IMAGE)),
-        ("images", number(MAX_ASSETS)),
-        ("svg", number(MAX_SVG)),
-        ("imagePixels", number(MAX_PIXELS as usize)),
-        ("imageBox", number(usize::from(MAX_BOX))),
-        ("hotspots", number(MAX_HOTSPOTS)),
-        ("frames", number(MAX_FRAMES)),
-        ("frameMs", number(MIN_FRAME_MS as usize)),
-        ("nodes", number(MAX_NODES)),
-        ("depth", number(MAX_DEPTH)),
-        ("markdown", number(MAX_MARKDOWN)),
-        ("tableCells", number(MAX_TABLE_CELLS)),
-        ("tableColumns", number(MAX_TABLE_COLUMNS)),
-        ("pageTableCells", number(MAX_PAGE_CELLS)),
-        ("cellText", number(MAX_CELL_TEXT)),
-    ]);
-    Json::object([
-        ("limits", limits),
-        ("nodes", names(NODE_TYPES.to_vec())),
-        (
-            "notifications",
-            names(NOTIFICATIONS.iter().map(|(name, _)| *name).collect()),
-        ),
-        (
-            "requests",
-            names(REQUESTS.iter().map(|(name, _)| *name).collect()),
-        ),
-    ])
-}
+mod capabilities;
+pub(super) use capabilities::capabilities;
 
 /// 消息被忽略的原因。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -323,12 +285,21 @@ pub(super) enum Inbound {
         /// 只替换这些行（从 0 起）的颜色，`None` 时替换全部。
         lines: Option<std::ops::Range<usize>>,
         /// 各段颜色：行号与列号从 0 起，列按字符计。
-        tokens: Vec<LineToken>,
+        tokens: super::colors::Chunks,
         /// 种类无法识别而被略去的段数。
         dropped: usize,
     },
     /// 设置或移去状态栏上的一个文字项。
     SetStatus(StatusUpdate),
+    /// 文件页面的修改状态。
+    Dirty {
+        page: String,
+        tab: u64,
+        dirty: bool,
+        version: Option<u64>,
+    },
+    /// 页面保存或放弃修改的应答。
+    PageReply { id: u64, success: bool },
     /// 文件的改动标记。
     SetFileMarks(marks::FileMarksUpdate),
     /// 文档中各行的改动标记。
@@ -349,6 +320,8 @@ pub(super) enum Inbound {
         /// 读取的参数，有误时为原因。
         request: Result<Request, Reason>,
     },
+    /// 超出正文上限的请求，只保留标识和原因。
+    Oversized(Json, Reason),
     /// 无法解析或不属于协议的消息。
     Invalid(Reason),
 }
@@ -371,6 +344,13 @@ impl winc_lsp::Body for Parsed {
     fn bytes(&self) -> usize {
         self.bytes
     }
+
+    fn oversized(reader: &mut dyn std::io::Read, length: u64) -> std::io::Result<Option<Self>> {
+        Ok(overflow::request_id(reader)?.map(|id| Self {
+            bytes: id.as_str().map_or(0, str::len) + 128,
+            inbound: Inbound::Oversized(id, Reason::Skipped(length)),
+        }))
+    }
 }
 
 /// 解析消息正文 `body`，在读取线程中调用，界面线程只处理解析结果。
@@ -385,15 +365,33 @@ pub(super) fn decode(body: String) -> Parsed {
 /// 时无效。
 fn parse_message(body: &str) -> Result<Inbound, Reason> {
     if body.len() > MAX_BODY {
-        return Err(Reason::Skipped(body.len() as u64));
+        let reason = Reason::Skipped(body.len() as u64);
+        return overflow::request_id(&mut body.as_bytes())
+            .ok()
+            .flatten()
+            .map(|id| Inbound::Oversized(id, reason.clone()))
+            .ok_or(reason);
     }
     let message = Json::parse(body).ok_or(Reason::NotJson)?;
+    if message.get("method").is_none()
+        && body.len() <= MAX_OTHER
+        && let Some(id) = integer(message.get("id"), 1.0, MAX_INTEGER)
+        && (message.get("result").is_some() || message.get("error").is_some())
+    {
+        let success =
+            message.get("error").is_none() && message.get("result") == Some(&Json::Bool(true));
+        return Ok(Inbound::PageReply { id, success });
+    }
     let method = (message.get("method").and_then(Json::as_str)).ok_or(Reason::NoMethod)?;
     if body.len() > MAX_OTHER && !LARGE_METHODS.contains(&method) {
-        return Err(Reason::TooLarge {
+        let reason = Reason::TooLarge {
             method: clip(method, MAX_METHOD),
             length: body.len(),
-        });
+        };
+        if let Some(id @ (Json::Number(_) | Json::String(_))) = message.get("id") {
+            return Ok(Inbound::Oversized(id.clone(), reason));
+        }
+        return Err(reason);
     }
     match message.get("id") {
         None | Some(Json::Null) => {}
@@ -592,7 +590,9 @@ fn set_colors(params: &Json) -> Result<Inbound, Reason> {
     let lines = match params.get("lines") {
         None => None,
         Some(lines) => {
-            let line = |key| integer(lines.get(key), 1.0, MAX_INTEGER).map(|n| n as usize);
+            let line = |key| {
+                integer(lines.get(key), 1.0, MAX_INTEGER).and_then(|n| usize::try_from(n).ok())
+            };
             let range = (line("start").zip(line("end"))).filter(|(start, end)| start <= end);
             let (start, end) = range.ok_or_else(|| bad("lines"))?;
             Some(start - 1..end)
@@ -611,12 +611,10 @@ fn set_colors(params: &Json) -> Result<Inbound, Reason> {
     let mut tokens = Vec::with_capacity(data.len() / 4);
     let mut dropped = 0;
     for item in data.as_chunks::<4>().0 {
-        let value = |index: usize, max: f64| integer(Some(&item[index]), 1.0, max);
-        let (Some(line), Some(column), Some(length)) = (
-            value(0, MAX_INTEGER),
-            value(1, MAX_INTEGER),
-            value(2, MAX_INTEGER),
-        ) else {
+        let value = |index: usize| {
+            integer(Some(&item[index]), 1.0, MAX_INTEGER).and_then(|n| usize::try_from(n).ok())
+        };
+        let (Some(line), Some(column), Some(length)) = (value(0), value(1), value(2)) else {
             return Err(bad("data"));
         };
         let kind =
@@ -625,24 +623,35 @@ fn set_colors(params: &Json) -> Result<Inbound, Reason> {
             dropped += 1;
             continue;
         };
-        let start = column as usize - 1;
-        if (lines.as_ref()).is_some_and(|lines| !lines.contains(&(line as usize - 1))) {
+        let start = column - 1;
+        if (lines.as_ref()).is_some_and(|lines| !lines.contains(&(line - 1))) {
             return Err(bad("data"));
         }
         tokens.push(LineToken {
-            line: line as usize - 1,
+            line: line - 1,
             token: Token {
                 start,
-                end: start.saturating_add(length as usize),
+                end: start.saturating_add(length),
                 kind,
             },
         });
     }
+    tokens.sort_unstable_by_key(|token| (token.line, token.token.start));
+    let mut last = None;
+    tokens.retain(|t| {
+        if t.token.start >= t.token.end
+            || last.is_some_and(|(line, end)| line == t.line && end > t.token.start)
+        {
+            return false;
+        }
+        last = Some((t.line, t.token.end));
+        true
+    });
     Ok(Inbound::SetColors {
         document,
         revision,
         lines,
-        tokens,
+        tokens: super::colors::Chunks::read(&tokens),
         dropped,
     })
 }

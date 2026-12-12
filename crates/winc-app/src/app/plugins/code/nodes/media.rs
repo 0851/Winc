@@ -13,13 +13,13 @@ use crate::app::plugins::pages::{
 };
 
 /// 图片键最多的字符数。
-const MAX_KEY: usize = 128;
+pub(in crate::app::plugins::code) const MAX_KEY: usize = 128;
 /// 动画帧标签最多保留的字符数。
-pub(super) const MAX_LABEL: usize = 200;
+pub(in crate::app::plugins::code) const MAX_LABEL: usize = 200;
 /// 动画每帧停留时间的上限（毫秒）。
-const MAX_FRAME_MS: f64 = u32::MAX as f64;
+pub(in crate::app::plugins::code) const MAX_FRAME_MS: f64 = u32::MAX as f64;
 /// 点击区域坐标的绝对值上限（逻辑像素）。
-const MAX_COORD: f64 = 100_000.0;
+pub(in crate::app::plugins::code) const MAX_COORD: f64 = 100_000.0;
 
 /// 读取 `image` 节点：`key` 指向事先送来的图片，或用 `mime` 和 `data` 自带图片。
 pub(super) fn image(item: &Json) -> Option<NodeKind> {

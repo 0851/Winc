@@ -10,6 +10,9 @@ use super::{targets, *};
 use crate::app::plugins::logs::stamped;
 use crate::app::plugins::pages::PluginPage;
 
+/// 核对编辑权限时各自检查的页面数与文档数上限。
+pub(super) const MAX_TABS: usize = 1024;
+
 /// 协议版本。
 const PROTOCOL: f64 = 1.0;
 
@@ -475,6 +478,13 @@ impl App {
                 id,
                 value,
             } => self.code_set_input(plugin, (&page, tab), &id, &value),
+            Inbound::Dirty {
+                page,
+                tab,
+                dirty,
+                version,
+            } => self.page_dirty(plugin, &page, DocumentId(tab), dirty, version),
+            Inbound::PageReply { id, success } => self.page_reply(plugin, id, success),
             Inbound::SetStatus(update) => self.code_set_status(plugin, update),
             Inbound::SetFileMarks(update) => self.code_set_file_marks(plugin, update),
             Inbound::SetLineMarks(update) => self.code_set_line_marks(plugin, update),
@@ -508,6 +518,19 @@ impl App {
                 method,
                 request,
             } => self.code_request(plugin, id, method, request),
+            Inbound::Oversized(id, reason) => {
+                if let Some(process) = self
+                    .plugins
+                    .as_mut()
+                    .and_then(|p| p.code.running.get_mut(plugin))
+                {
+                    let size = id.as_str().map_or(0, str::len) + 256;
+                    process.send_with(size, now, move || {
+                        messages::error_response(id, host::TOO_LARGE, "Message too large")
+                    });
+                }
+                self.code_invalid(plugin, &reason);
+            }
             Inbound::Invalid(reason) => self.code_invalid(plugin, &reason),
         }
     }
@@ -530,7 +553,6 @@ impl App {
         };
         let now = Instant::now();
         // 当前文档始终计入，其他文档和文件页面只核对有限数量。
-        const MAX_TABS: usize = 1024;
         let files: std::collections::HashSet<_> = plugins
             .pages
             .iter()
@@ -1005,13 +1027,14 @@ impl App {
         self.code_asks_tick();
         let playing = self.page_tick(now);
         self.flush_page_inputs();
+        let saving = self.page_save_tick(now);
         let documents = self.code_documents_tick(now);
         self.code_watch_host();
         self.code_active_tick(now);
         self.code_status_tick();
         self.code_marks_tick();
         let plugins: &mut Plugins = self.plugins.as_mut()?;
-        let mut wake = playing.into_iter().chain(documents).min();
+        let mut wake = playing.into_iter().chain(documents).chain(saving).min();
         let mut failed = Vec::new();
         let (mut terminated, mut resume) = (Vec::new(), Vec::new());
         let mut due = |at: Instant| wake = Some(wake.map_or(at, |soon| soon.min(at)));

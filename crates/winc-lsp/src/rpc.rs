@@ -59,6 +59,18 @@ pub enum Ended {
 pub trait Body {
     /// 消息所占的字节数，通常为转换之前正文的长度。
     fn bytes(&self) -> usize;
+
+    /// 从超长帧中提取应答所需的信息，默认跳过整帧。
+    ///
+    /// # Errors
+    ///
+    /// 读取失败时返回错误。
+    fn oversized(_reader: &mut dyn io::Read, _length: u64) -> io::Result<Option<Self>>
+    where
+        Self: Sized,
+    {
+        Ok(None)
+    }
 }
 
 impl Body for String {
@@ -260,6 +272,15 @@ impl Peer {
 }
 
 impl<M: Body + Send + 'static> Peer<M> {
+    /// 收件箱的条目数与字节数上限。
+    pub const INBOX_LIMITS: (usize, usize) = (MAX_ITEMS, MAX_BYTES);
+    /// 写出队列的条目数与字节数上限。
+    pub const OUTBOX_LIMITS: (usize, usize) = (MAX_QUEUED, WRITE_BYTES);
+    /// 单行标准错误的字节数上限。
+    pub const LOG_LINE_BYTES: usize = MAX_LINE;
+    /// 进程退出后等待输出结束的时限。
+    pub const DRAIN_TIMEOUT: Duration = DRAIN_WAIT;
+
     /// 同 [`Peer::start`]，每条正文在读取线程中经 `decode` 转换后入队。
     ///
     /// # Errors
@@ -432,14 +453,26 @@ fn read_frames<M: Body>(
         if shared.stopping.load(Ordering::Relaxed) || lock(&shared.inbox).ended {
             return Ok(());
         }
-        match transport::read_limited(&mut stdout, &mut body, max_message)? {
+        let mut overflow = None;
+        let frame = transport::read_with_overflow(
+            &mut stdout,
+            &mut body,
+            max_message,
+            |reader, length| {
+                overflow = M::oversized(reader, length)?;
+                Ok(())
+            },
+        )?;
+        match frame {
             Frame::Message => match String::from_utf8(std::mem::take(&mut body)) {
                 Ok(text) => shared.push(Incoming::Message(decode(text))),
                 Err(error) => shared.push(Incoming::Skipped(
                     u64::try_from(error.as_bytes().len()).unwrap_or(u64::MAX),
                 )),
             },
-            Frame::Skipped(length) => shared.push(Incoming::Skipped(length)),
+            Frame::Skipped(length) => {
+                shared.push(overflow.map_or(Incoming::Skipped(length), Incoming::Message))
+            }
             Frame::End => return Ok(()),
         }
     }

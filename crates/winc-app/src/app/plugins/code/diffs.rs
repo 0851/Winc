@@ -19,9 +19,9 @@ use crate::app::workspace::compare::{
 };
 
 /// 一个插件同时准备的差异数的上限。
-const MAX_RUNNING: usize = 8;
+pub(super) const MAX_RUNNING: usize = 8;
 /// `id` 最多的字符数。
-const MAX_ID: usize = 256;
+pub(super) const MAX_ID: usize = 256;
 /// 用户最近没有使用插件，不打开新的差异标签。
 const NOT_ALLOWED: i32 = -32009;
 
@@ -29,6 +29,7 @@ const NOT_ALLOWED: i32 = -32009;
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Content {
     Text(String),
+    Snapshot(FileRef),
     File(FileRef),
 }
 
@@ -53,6 +54,7 @@ pub(super) struct DiffRequest {
 /// 交给工作线程的一侧：文字，或文件及其已打开的文档。
 enum Source {
     Text(String),
+    Snapshot(PathBuf),
     File(PathBuf, Option<OpenedText>),
 }
 
@@ -96,7 +98,7 @@ impl Diffs {
     }
 }
 
-/// 读取一侧 `field`：`text` 字符串，或 `path`、`remote` 给出的文件，以及可选的 `title`。
+/// 读取一侧的文字、只读文件快照或文件位置，以及可选的标题。
 fn side(params: &Json, field: &'static str) -> Result<SideRequest, Reason> {
     let method = "winc/showDiff";
     let bad = Reason::BadParams { method, field };
@@ -109,12 +111,16 @@ fn side(params: &Json, field: &'static str) -> Result<SideRequest, Reason> {
     };
     let content = match object.get("text") {
         None | Some(Json::Null) => Content::File(read_file_ref(object, method, Some(field))?),
-        Some(Json::String(text)) if text.len() <= PLUGIN_TEXT_LIMIT => {
-            let file = |key| object.get(key).is_some_and(|value| *value != Json::Null);
-            if file("path") || file("remote") {
-                return Err(bad);
-            }
-            Content::Text(text.clone())
+        Some(_)
+            if ["path", "remote"]
+                .iter()
+                .any(|key| object.get(key).is_some_and(|value| *value != Json::Null)) =>
+        {
+            return Err(bad);
+        }
+        Some(Json::String(text)) if text.len() <= PLUGIN_TEXT_LIMIT => Content::Text(text.clone()),
+        Some(file @ Json::Object(_)) => {
+            Content::Snapshot(read_file_ref(file, method, Some(field))?)
         }
         Some(_) => return Err(bad),
     };
@@ -167,7 +173,7 @@ fn build(
     };
     let path = |source: &Source| match source {
         Source::File(path, _) => Some(path.clone()),
-        Source::Text(_) => None,
+        Source::Text(_) | Source::Snapshot(_) => None,
     };
     let (old_path, new_path) = (path(&left), path(&right));
     let plain_text = winc_syntax::detect("");
@@ -184,7 +190,7 @@ fn build(
     let text = |source: Source| match source {
         Source::Text(text) => Ok(text),
         Source::File(_, Some((_, rope))) => Ok(rope.to_string()),
-        Source::File(path, None) => read_for_compare(&path, Some(access)),
+        Source::File(path, None) | Source::Snapshot(path) => read_for_compare(&path, Some(access)),
     };
     let [left_title, right_title] = titles;
     let old = DiffSide::new(left_title, &text(left)?, None, language);
@@ -255,7 +261,9 @@ impl App {
         };
         let (sources, titles) = ([old, new], [old_title, new_title]);
         let session = sources.iter().find_map(|source| match source {
-            Source::File(path, _) if winc_backend::is_remote(path) => Some(host::session(path)),
+            Source::File(path, _) | Source::Snapshot(path) if winc_backend::is_remote(path) => {
+                Some(host::session(path))
+            }
             _ => None,
         });
         let session = match session.transpose() {
@@ -319,6 +327,12 @@ impl App {
         let SideRequest { title, content } = side;
         let file = match content {
             Content::Text(text) => return Ok((Source::Text(text), title.unwrap_or(fallback))),
+            Content::Snapshot(file) => {
+                return Ok((
+                    Source::Snapshot(self.code_reach(&file)?),
+                    title.unwrap_or(fallback),
+                ));
+            }
             Content::File(file) => file,
         };
         let path = self.editor.document_path(&self.code_reach(&file)?);

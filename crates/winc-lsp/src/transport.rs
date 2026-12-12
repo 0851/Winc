@@ -62,6 +62,20 @@ pub(crate) fn read_limited(
     body: &mut Vec<u8>,
     max: u64,
 ) -> io::Result<Frame> {
+    read_with_overflow(reader, body, max, |_, _| Ok(()))
+}
+
+/// 超长帧可先由调用方流式读取，未读完的部分在下一帧之前丢弃。
+///
+/// # Errors
+///
+/// 读取失败、报头无效或帧未读完时返回错误。
+pub(crate) fn read_with_overflow(
+    reader: &mut impl BufRead,
+    body: &mut Vec<u8>,
+    max: u64,
+    overflow: impl FnOnce(&mut dyn Read, u64) -> io::Result<()>,
+) -> io::Result<Frame> {
     body.clear();
     body.shrink_to(RETAINED_BODY);
     let mut header = Vec::new();
@@ -108,6 +122,7 @@ pub(crate) fn read_limited(
     let mut rest = reader.into_inner().take(length);
     // 声明的长度来自服务器，不据此预先分配：缓冲区只随实际到达的字节增长。
     let frame = if length > max {
+        overflow(&mut rest, length)?;
         io::copy(&mut rest, &mut io::sink())?;
         Frame::Skipped(length)
     } else {

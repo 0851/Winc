@@ -10,7 +10,7 @@ use super::editor::{describe, text_document};
 use super::place::file_fields;
 use super::*;
 
-/// 最近告知进程的当前文本文档：标识、路径与语言，没有当前文本文档时为 `None`。
+/// 最近告知进程的标签、路径与语言，页面按标签编号区分。
 pub(super) type Active = Option<(DocumentId, Option<PathBuf>, &'static str)>;
 
 /// 告知过的当前文档 `sent` 是否就是 `now`。从未告知过时为假。
@@ -58,8 +58,7 @@ impl App {
         }
     }
 
-    /// 当前文本文档换了（或换了路径、语言）时向尚未得知的进程发出 `winc/activeEditorChanged`，
-    /// 内容与 `winc/getEditor` 不带全文时的字段相同，没有当前文本文档时为 `{"document": null}`。
+    /// 文档、页面、路径或语言变化时发出 `winc/activeEditorChanged`。
     /// 新启动的进程随即收到一次。没有进程时立即返回。
     pub(super) fn code_active_tick(&mut self, now: Instant) {
         let Some(plugins) = self.plugins.as_mut() else {
@@ -68,8 +67,14 @@ impl App {
         if plugins.code.running.is_empty() {
             return;
         }
-        let doc = self.editor.active().filter(|doc| text_document(doc));
-        let key = doc.map(|doc| (doc.id, doc.path.as_deref(), doc.highlighter.language().id));
+        let active = self.editor.active();
+        let doc = active.filter(|doc| text_document(doc));
+        let page = active
+            .filter(|d| d.reading == Some(winc_editor::Reading::Page))
+            .and_then(|d| plugins.pages.get(d.id));
+        let key = doc
+            .map(|doc| (doc.id, doc.path.as_deref(), doc.highlighter.language().id))
+            .or_else(|| page.map(|p| (p.doc, p.file.as_deref(), "")));
         let mut body = None;
         for process in plugins.code.running.values_mut().filter(|p| live(p)) {
             if same(process.active.as_ref(), key) {
@@ -78,9 +83,14 @@ impl App {
             process.active =
                 Some(key.map(|(id, path, language)| (id, path.map(Path::to_path_buf), language)));
             let body = body.get_or_insert_with(|| {
-                let params = match doc {
-                    Some(doc) => Json::Object(describe(doc)),
-                    None => Json::object([("document", Json::Null)]),
+                let params = match (doc, page) {
+                    (Some(doc), _) => Json::Object(describe(doc)),
+                    (_, Some(page)) => {
+                        let mut fields = targets::page_target(page);
+                        fields.insert("document".into(), Json::Null);
+                        Json::Object(fields)
+                    }
+                    _ => Json::object([("document", Json::Null)]),
                 };
                 messages::notification("winc/activeEditorChanged", params)
             });

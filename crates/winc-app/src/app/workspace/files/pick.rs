@@ -117,9 +117,14 @@ impl App {
         let (name, dir) = match &kind {
             Pick::SaveAs(id) => {
                 let doc = self.editor.document(*id);
-                let name = self.save_name(*id);
-                let dir = doc
-                    .and_then(|d| d.path.as_ref()?.parent().map(Path::to_path_buf))
+                let page = self.plugin_page_file(*id);
+                let name = page.map_or_else(
+                    || self.save_name(*id),
+                    |p| winc_editor::display_name(p).into_owned(),
+                );
+                let dir = page
+                    .or_else(|| doc.and_then(|d| d.path.as_deref()))
+                    .and_then(|path| path.parent().map(Path::to_path_buf))
                     .or_else(|| self.editor.root().map(Path::to_path_buf));
                 (name, dir)
             }
@@ -580,7 +585,9 @@ impl App {
                 PickField::Setting(setting) => self.plugin_setting_picked(*setting, path),
             },
             Pick::SaveAs(id) => {
-                if self.save_picked(id, path)
+                if self.editable_page(id) {
+                    self.save_page(id, Some(path), continuation);
+                } else if self.save_picked(id, path)
                     && let Some(prompt) = continuation
                 {
                     self.save_then_close(prompt);

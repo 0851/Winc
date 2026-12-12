@@ -29,7 +29,9 @@ impl App {
             return;
         };
 
-        if self.reading_stdin(id) {
+        if self.editable_page(id) {
+            self.save_page(id, None, None);
+        } else if self.reading_stdin(id) {
             self.pick(Pick::SaveAs(id));
         } else if doc.title.is_some() {
             // 格式化工具的输出标签只用于查看，不可保存。

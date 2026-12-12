@@ -836,6 +836,10 @@ impl Document {
         let mut document = Document::from_text(id, "");
         document.title = Some(title.to_owned());
         document.readonly = true;
+        // 页面内容由进程保管，空文本缓冲区不表示页面没有修改。
+        if reading == Reading::Page {
+            document.empty_origin = false;
+        }
         document.reading = Some(reading);
         document
     }
