@@ -449,7 +449,7 @@ fn transfer(frame: &Frame, job: &Job, output: &Output) -> io::Result<Vec<u8>> {
         .transpose()?;
     let limit = input.u64()?.min(16 << 20) as usize;
     let data = (input.u8()? != 0).then(|| input.bytes()).transpose()?;
-    let tracked = input.has_more();
+    let mut tracked = input.has_more();
     let mut version = if tracked && input.u8()? != 0 {
         Some(wire::read_metadata(&mut input)?)
     } else {
@@ -458,6 +458,22 @@ fn transfer(frame: &Frame, job: &Job, output: &Output) -> io::Result<Vec<u8>> {
     // 仅解析位置的请求在空版本标记后附加一个标记，不传输文件内容。
     let resolve =
         tracked && version.is_none() && data.is_none() && input.has_more() && input.u8()? == 1;
+    let mut protected = Vec::new();
+    if data.is_some() && input.has_more() {
+        if input.u8()? != 2 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        tracked = input.u8()? != 0;
+        let count = input.u32()?;
+        if count > 1024 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        for _ in 0..count {
+            let other = path(&mut input)?;
+            crate::ensure_local(&other)?;
+            protected.push(other);
+        }
+    }
     input.finish()?;
     crate::ensure_local(&target)?;
     let cancelled = || job.cancelled.load(Ordering::Relaxed);
@@ -473,7 +489,9 @@ fn transfer(frame: &Frame, job: &Job, output: &Output) -> io::Result<Vec<u8>> {
     if resolve {
         return Ok(host_path::wire(&access.resolve_file(&target)?));
     }
-    let bytes = if tracked {
+    let bytes = if let Some(data) = data {
+        access.write_excluding(&target, data, tracked.then_some(&mut version), &protected)?
+    } else if tracked {
         access.transfer_checked(&target, data, &mut version)?
     } else {
         access.transfer(&target, data)?

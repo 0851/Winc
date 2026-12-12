@@ -167,7 +167,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(2.0)),
+        ("revision", Json::Number(3.0)),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
         ("limits", limits()),
@@ -253,7 +253,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
             fields(&[
                 (
                     "winc/action",
-                    "context.plugin context.page context.tab context.path context.remote",
+                    "context.plugin context.page context.tab context.path context.remote version",
                 ),
                 ("winc/activeEditorChanged", "plugin page tab path remote"),
                 ("winc/documentChanged", "baseRevision"),
@@ -277,8 +277,9 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/run", "cwd stdin timeout"),
                 ("winc/setDirty", "page tab dirty version edits"),
                 ("winc/setFileMarks", "replace"),
-                ("winc/readFile", "offset length"),
-                ("winc/writeFile", "offset length"),
+                ("winc/save", "page tab path remote version saveToken"),
+                ("winc/readFile", "offset length tab"),
+                ("winc/writeFile", "offset length saveToken"),
                 (
                     "winc/showDiff",
                     "title id left.text.path left.text.remote right.text.path right.text.remote",

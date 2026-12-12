@@ -130,8 +130,23 @@ impl App {
         match target {
             CodeTarget::Page { plugin, page } => self.open_code_page(plugin, page),
             CodeTarget::Main { plugin, action } => {
+                self.flush_page_inputs();
+                let tab = match at {
+                    PluginTarget::Active => self.editor.active().map(|doc| doc.id),
+                    PluginTarget::Tab(id) => Some(id),
+                    _ => None,
+                };
+                let page = tab
+                    .and_then(|id| self.plugin_page(id))
+                    .filter(|p| p.plugin == *plugin);
+                if page.is_some_and(PluginPage::detached) {
+                    return false;
+                }
+                let edit = page
+                    .filter(|p| p.editing.persists(action, false))
+                    .map(|p| p.doc);
                 let context = self.code_context(source, at);
-                self.run_code_action(plugin, action, context);
+                self.run_code_action(plugin, action, context, edit);
             }
         }
         true
@@ -276,18 +291,35 @@ impl App {
     }
 
     /// 把动作 `action` 和 `context` 交给插件 `plugin` 的进程。
-    fn run_code_action(&mut self, plugin: &str, action: &str, context: Json) {
-        match self.code_activate(plugin, false) {
-            Ok(_) => {
-                self.code_interacted(plugin);
-                let body = Json::object([
-                    ("action", Json::String(action.to_owned())),
-                    ("context", context),
-                ]);
-                self.code_send(plugin, "winc/action", body);
+    fn run_code_action(
+        &mut self,
+        plugin: &str,
+        action: &str,
+        context: Json,
+        edit: Option<DocumentId>,
+    ) {
+        // 修改只交给声明该操作的运行中进程。
+        if edit.is_some() {
+            if !self
+                .plugins
+                .as_ref()
+                .and_then(|p| p.code.running.get(plugin))
+                .is_some_and(|p| p.phase == Phase::Running)
+            {
+                return;
             }
-            Err(reason) => self.code_failed(plugin, &reason),
+        } else if let Err(reason) = self.code_activate(plugin, false) {
+            return self.code_failed(plugin, &reason);
         }
+        self.code_interacted(plugin);
+        let mut fields = vec![
+            ("action", Json::String(action.to_owned())),
+            ("context", context),
+        ];
+        if let Some(version) = edit.and_then(|id| self.next_page_version(id)) {
+            fields.push(("version", Json::Number(version as f64)));
+        }
+        self.code_send(plugin, "winc/action", Json::object(fields));
     }
 
     /// 返回命令面板中第 `index` 个页面条目：插件标识、插件和页面。

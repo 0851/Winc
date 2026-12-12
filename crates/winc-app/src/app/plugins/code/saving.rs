@@ -19,7 +19,6 @@ enum After {
 #[derive(Debug)]
 struct Discard {
     prompt: SavePrompt,
-    approved: HashMap<DocumentId, u64>,
     until: Instant,
 }
 
@@ -41,23 +40,37 @@ pub(super) struct Pending {
     after: After,
     deferred: Option<CloseRequest>,
     disk: DiskVersion,
+    token: Option<String>,
+    /// 仅请求持有强引用，请求结束时工作线程失去写入资格。
     written: Arc<AtomicBool>,
 }
 
 impl Pending {
-    /// 保存目标使用独立的磁盘版本，放弃操作不授权写入。
-    pub(super) fn destination(
+    /// 放弃操作不占用保存目标。
+    pub(super) fn destination(&self) -> Option<&Path> {
+        self.token
+            .as_ref()
+            .map(|_| self.to.as_deref().unwrap_or(&self.file))
+    }
+
+    /// 保存标识、所属进程、文件和有效期必须同时匹配。
+    pub(super) fn writer(
         &self,
         plugin: &str,
+        token: &str,
         path: &Path,
         received: Instant,
-    ) -> Option<(DiskVersion, Arc<AtomicBool>)> {
-        (self.plugin == plugin
-            && self.to.as_deref().unwrap_or(&self.file) == path
-            && self.started <= received
-            && Instant::now() < self.until
-            && !matches!(self.after, After::Discard(_)))
-        .then(|| (self.disk.clone(), self.written.clone()))
+    ) -> Option<(DiskVersion, std::sync::Weak<AtomicBool>, Instant)> {
+        if self.plugin != plugin
+            || self.token.as_deref() != Some(token)
+            || self.destination() != Some(path)
+            || self.started > received
+            || Instant::now() >= self.until
+        {
+            return None;
+        }
+        self.written.store(false, Ordering::Release);
+        Some((self.disk.clone(), Arc::downgrade(&self.written), self.until))
     }
 }
 
@@ -132,6 +145,13 @@ impl App {
         Some(doc)
     }
 
+    /// 在发送修改事件之前为对应标签分配版本。
+    pub(super) fn next_page_version(&mut self, id: DocumentId) -> Option<u64> {
+        let doc = self.page_modified(id)?;
+        doc.revision += 1;
+        Some(doc.revision)
+    }
+
     /// 只接受文件页面所属进程报告的当前版本或更新版本。
     pub(super) fn page_dirty(
         &mut self,
@@ -142,7 +162,7 @@ impl App {
         version: Option<u64>,
         edits: Option<Arc<std::collections::HashSet<String>>>,
     ) {
-        if self.discarding_document(id) {
+        if !dirty && self.discarding_document(id) {
             return;
         }
         let Some(plugins) = self.plugins.as_mut() else {
@@ -180,25 +200,38 @@ impl App {
         self.request_redraw();
     }
 
-    /// 可编辑页面尚有未提交的组字。
-    pub(in crate::app) fn page_composing(&self) -> bool {
-        self.focus == Focus::PageField
-            && !self.ime.field_preedit.is_empty()
-            && self
-                .keyboard_page()
-                .is_some_and(|id| self.editable_page(id))
+    /// 正在接收输入法组字的页面。
+    pub(in crate::app::plugins) fn composing_page(&self) -> Option<DocumentId> {
+        if self.focus == Focus::PageField && !self.ime.field_preedit.is_empty() {
+            self.keyboard_page()
+        } else {
+            None
+        }
     }
 
-    /// 提交正在组字的页面输入并按顺序发送本帧改动。
-    pub(in crate::app) fn prepare_page_save(&mut self) {
+    /// 可编辑页面尚有未提交的组字。
+    pub(in crate::app) fn page_composing(&self) -> bool {
+        self.composing_page()
+            .is_some_and(|id| self.editable_page(id))
+    }
+
+    /// 只发送已提交的输入，涉及组字所在标签的操作等输入法结束后再执行。
+    pub(in crate::app) fn prepare_page_save(
+        &mut self,
+        affects: impl FnOnce(DocumentId) -> bool,
+    ) -> bool {
         if self.plugins.is_none() {
-            return;
-        }
-        if self.page_composing() {
-            let text = std::mem::take(&mut self.ime.field_preedit);
-            self.edit_field(|field| field.insert(&text));
+            return true;
         }
         self.flush_page_inputs();
+        if self
+            .composing_page()
+            .is_some_and(|id| self.editable_page(id) && affects(id))
+        {
+            self.notify(NoticeKind::Error, t!("plugin-page-composing"));
+            return false;
+        }
+        true
     }
 
     /// 同一批次内等待放弃的文档不参与自动保存。
@@ -207,7 +240,7 @@ impl App {
             return false;
         };
         plugins.code.saving.iter().any(|pending| {
-            matches!(&pending.after, After::Discard(batch) if batch.approved.contains_key(&id))
+            matches!(&pending.after, After::Discard(batch) if batch.prompt.revisions.contains_key(&id))
         })
     }
 
@@ -240,14 +273,16 @@ impl App {
         };
         for pending in &mut plugins.code.saving {
             match request {
-                CloseRequest::Tabs(ids) => {
-                    if !ids.contains(&pending.tab) || self.editor.panes.elsewhere(pending.tab) {
+                CloseRequest::Tabs(pane, ids) => {
+                    if !ids.contains(&pending.tab)
+                        || Self::tab_survives(&self.editor, *pane, pending.tab)
+                    {
                         continue;
                     }
                     ids.retain(|id| *id != pending.tab);
                     pending
                         .deferred
-                        .get_or_insert_with(|| CloseRequest::Tabs(vec![pending.tab]));
+                        .get_or_insert_with(|| CloseRequest::Tabs(*pane, vec![pending.tab]));
                     if ids.is_empty() {
                         return true;
                     }
@@ -270,7 +305,9 @@ impl App {
         to: Option<PathBuf>,
         then: Option<SavePrompt>,
     ) {
-        self.prepare_page_save();
+        if !self.prepare_page_save(|id| id == tab) {
+            return;
+        }
         if self
             .begin_page_request(tab, to, then.map_or(After::Done, After::Save))
             .is_some()
@@ -281,20 +318,8 @@ impl App {
 
     /// 放弃只需本地确认，进程可以在短暂的等待期内恢复自己的状态。
     pub(in crate::app) fn discard_pages(&mut self, prompt: SavePrompt) {
-        if self.plugins.is_none() || !prompt.dirty.iter().any(|&id| self.editable_page(id)) {
-            if let Some(request) = prompt.request {
-                self.finish_close(request);
-            }
-            return;
-        }
-        let approved = prompt
-            .dirty
-            .iter()
-            .filter_map(|&id| self.editor.document(id).map(|doc| (id, doc.revision)))
-            .collect();
         self.continue_discard(Discard {
             prompt,
-            approved,
             until: Instant::now() + Duration::from_secs(2),
         });
     }
@@ -303,9 +328,16 @@ impl App {
         while Instant::now() < batch.until
             && let Some(tab) = batch.prompt.dirty.pop()
         {
+            if self.composing_page() == Some(tab)
+                || matches!(&batch.prompt.request, Some(CloseRequest::Tabs(pane, _))
+                    if Self::tab_survives(&self.editor, *pane, tab))
+            {
+                batch.prompt.revisions.remove(&tab);
+                continue;
+            }
             if !self.editable_page(tab)
                 || self.editor.document(tab).is_none_or(|doc| {
-                    !doc.is_dirty() || batch.approved.get(&tab) != Some(&doc.revision)
+                    !doc.is_dirty() || batch.prompt.revisions.get(&tab) != Some(&doc.revision)
                 })
             {
                 continue;
@@ -318,7 +350,7 @@ impl App {
             batch = rest;
         }
         if let Some(request) = batch.prompt.request {
-            self.close_checked(request, Some(&batch.approved));
+            self.close_checked(request, Some(&batch.prompt.revisions));
         }
     }
 
@@ -361,6 +393,14 @@ impl App {
         let target = to.as_ref().unwrap_or(file);
         let mut direct = false;
         if !matches!(after, After::Discard(_)) {
+            if plugins
+                .code
+                .saving
+                .iter()
+                .any(|request| request.destination() == Some(target))
+            {
+                return Some(after);
+            }
             let Some(spec) = plugins.active.code.get(&open.plugin) else {
                 return Some(after);
             };
@@ -375,25 +415,27 @@ impl App {
             return Some(after);
         }
         let version = doc.revision;
-        let params = Json::object([
+        let mut fields = vec![
             ("page", Json::String(open.page.clone())),
             ("tab", Json::Number(tab.0 as f64)),
             ("path", path),
             ("remote", remote),
             ("version", Json::Number(version as f64)),
-        ]);
-        let method = if matches!(after, After::Discard(_)) {
-            "winc/revert"
-        } else {
-            "winc/save"
-        };
+        ];
         process.tokens += 1;
         let id = process.tokens;
+        let (method, token) = if matches!(after, After::Discard(_)) {
+            ("winc/revert", None)
+        } else {
+            let token = format!("{}:{id}", process.generation);
+            fields.push(("saveToken", Json::String(token.clone())));
+            ("winc/save", Some(token))
+        };
         let body = Json::object([
             ("jsonrpc", Json::String("2.0".into())),
             ("id", Json::Number(id as f64)),
             ("method", Json::String(method.into())),
-            ("params", params),
+            ("params", Json::object(fields)),
         ])
         .compact();
         let now = Instant::now();
@@ -416,6 +458,7 @@ impl App {
         plugins.code.saving.push(Pending {
             deferred: None,
             disk,
+            token,
             written: Arc::new(AtomicBool::new(direct)),
             plugin: open.plugin.clone(),
             tab,
@@ -462,7 +505,9 @@ impl App {
     }
 
     fn complete_page_request(&mut self, pending: Pending, success: bool, expired: bool) {
-        self.prepare_page_save();
+        let written = pending.written.load(Ordering::Acquire);
+        drop(pending.written);
+        self.flush_page_inputs();
         let tab = pending.tab;
         let current = self.plugin_page_file(tab) == Some(pending.file.as_path())
             && self
@@ -472,7 +517,7 @@ impl App {
         let mut retry = pending.deferred;
         if let After::Discard(batch) = pending.after {
             self.continue_discard(batch);
-        } else if success && !expired && current && pending.written.load(Ordering::Acquire) {
+        } else if success && !expired && current && written {
             if let Some(doc) = self.editor.document_mut(tab) {
                 doc.history.mark_saved();
                 if let Some(path) = pending.to {

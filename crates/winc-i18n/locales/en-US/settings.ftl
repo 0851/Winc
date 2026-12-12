@@ -951,6 +951,7 @@ plugin-log-code-colors-dropped = Skipped colored ranges with an unknown kind: { 
 plugin-log-code-colors-too-many = Removed the plugin’s colors for this document: they were over the limit of { $count } ranges
 plugin-log-code-request-failed = { $method } failed: { $reason }
 plugin-log-code-status-full = Ignored winc/setStatus: a plugin shows at most { $count } status items
+plugin-page-composing = Finish composing text before saving or closing this page.
 plugin-page-save-failed = The file page could not confirm the current changes. The tab remains open.
 plugin-page-finish-editing = Save or close the edited file pages first. Wait for any saves to finish.
 plugin-page-detached = The plugin stopped. Your unsaved pages remain open. Copy your changes before closing them. A new process cannot save them.

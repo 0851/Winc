@@ -226,6 +226,30 @@ fn new_field(text: &str, multiline: bool, kind: InputKind) -> TextField {
 }
 
 impl PluginPage {
+    /// 新内容须保留正在组字的输入框、输入类型和可见性。
+    pub(super) fn keeps_input(&self, tree: &PageTree) -> bool {
+        let Some(id) = self.focus.as_deref() else {
+            return false;
+        };
+        let Some(NodeKind::Input {
+            caption,
+            kind,
+            multiline,
+            language,
+            ..
+        }) = tree.visible(id, &self.view).map(|node| &node.kind)
+        else {
+            return false;
+        };
+        !caption.disabled
+            && self.inputs.iter().any(|field| {
+                field.id == id
+                    && field.kind == *kind
+                    && field.field.is_multiline() == *multiline
+                    && field.language.is_some() == language.is_some()
+            })
+    }
+
     /// 事件是否修改持久内容。
     pub(super) fn edits(&self, event: &PageEvent) -> bool {
         match event {
@@ -736,6 +760,14 @@ impl PluginPages {
                     .insert(page.doc.0);
             }
         }
+    }
+
+    /// 未指定标签时只能为唯一的文件页面记录读取版本。
+    pub(super) fn unique_file(&self, plugin: &str, file: &Path) -> bool {
+        self.files
+            .get(plugin)
+            .and_then(|files| files.get(file))
+            .is_none_or(|tabs| tabs.len() == 1)
     }
 
     /// 按发起请求的进程和文件位置查找页面。

@@ -144,7 +144,11 @@ impl App {
             return;
         };
         let doc = &self.editor.documents[to];
-        if old == new || doc.is_dirty() || self.page_request_pending(old) {
+        if old == new
+            || doc.is_dirty()
+            || self.page_request_pending(old)
+            || (self.page_composing() && self.keyboard_page() == Some(old))
+        {
             return;
         }
         if doc.is_pinned()
@@ -165,7 +169,7 @@ impl App {
         if !any {
             return;
         }
-        self.prepare_page_save();
+        self.flush_page_inputs();
         // 页面所示的文件是文档路径的写法，`from` 和 `to` 换成同一写法后再做前缀比较。
         let (from, to) = (
             self.editor.document_path(from),
@@ -238,15 +242,17 @@ impl App {
 
     /// 返回文件页面标签中所示文件位于 `deleted` 之中某一项之下的标签。
     pub(in crate::app) fn page_tabs_under(&mut self, deleted: &[PathBuf]) -> Vec<DocumentId> {
-        self.prepare_page_save();
+        self.flush_page_inputs();
         let Some(plugins) = self.plugins.as_ref() else {
             return Vec::new();
         };
+        let composing = self.composing_page();
         let under = |file: &Path| deleted.iter().any(|gone| file.starts_with(gone));
         (plugins.pages.iter())
             .filter(|open| open.file.as_deref().is_some_and(under))
             .filter(|open| {
-                !self.page_request_pending(open.doc)
+                composing != Some(open.doc)
+                    && !self.page_request_pending(open.doc)
                     && self
                         .editor
                         .document(open.doc)

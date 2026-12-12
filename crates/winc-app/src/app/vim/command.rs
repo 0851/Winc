@@ -581,10 +581,11 @@ impl App {
             return;
         }
         self.wait_for_saves();
-        let request = CloseRequest::Tabs(vec![id]);
+        let request = CloseRequest::Tabs(self.editor.panes.focused, vec![id]);
         self.save_then_close(SavePrompt {
             request: Some(request),
             dirty: vec![id],
+            revisions: Default::default(),
         });
     }
 

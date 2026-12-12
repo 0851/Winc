@@ -123,6 +123,23 @@ pub(super) fn save_local(
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     check: &dyn Fn() -> io::Result<()>,
 ) -> Result<Metadata, SaveError> {
+    save_local_with(path, options, write, |tmp, dest| {
+        check()?;
+        replace_file(tmp, dest)
+    })
+}
+
+/// 保存到已解析的本机路径，由调用方决定如何发布写好的临时文件。
+///
+/// # Errors
+///
+/// 目标不可写、写入失败或发布失败时返回错误。
+pub(super) fn save_local_with(
+    path: &Path,
+    options: &SaveOptions<'_>,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    publish: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> Result<Metadata, SaveError> {
     let private = cfg!(unix) && options.private;
     let dir = path.parent().unwrap_or(Path::new("."));
     let name = path
@@ -185,8 +202,7 @@ pub(super) fn save_local(
         // 其他程序不会在此期间修改它；改名不改变文件信息。
         drop(file);
         let written = Metadata::from(&std::fs::metadata(&tmp)?);
-        check()?;
-        replace_file(&tmp, path)?;
+        publish(&tmp, path)?;
         sync_dir(dir);
         Ok(written)
     })();

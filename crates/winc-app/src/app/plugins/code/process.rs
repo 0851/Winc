@@ -464,30 +464,6 @@ impl App {
         self.finish_updates(&mut changed);
     }
 
-    /// 节点替换会销毁输入框时，先提交其中正在组字的内容。
-    fn replaces_composition(&self, plugin: &str, message: &Inbound) -> bool {
-        if !self.page_composing() {
-            return false;
-        }
-        let Some(open) = self.keyboard_page().and_then(|doc| self.plugin_page(doc)) else {
-            return false;
-        };
-        let (Some(focus), PageState::Ready(old)) = (&open.focus, &open.state) else {
-            return false;
-        };
-        let target = |page: &str, tab: Option<u64>| {
-            open.plugin == plugin && open.page == page && tab.is_none_or(|id| id == open.doc.0)
-        };
-        match message {
-            Inbound::Render {
-                page, tab, tree, ..
-            } => target(page, *tab) && !tree.contains(focus),
-            Inbound::Update { page, tab, id, .. } => target(page, *tab) && old.under(id, focus),
-            Inbound::SetInput { page, tab, id, .. } => target(page, *tab) && id == focus,
-            _ => false,
-        }
-    }
-
     fn dispatch_inbound(
         &mut self,
         plugin: &str,
@@ -582,11 +558,7 @@ impl App {
             {
                 plugins.pages.remap_selection(plugin, page, *tab, id);
             }
-            if self.replaces_composition(plugin, &inbound) {
-                self.prepare_page_save();
-            } else {
-                self.flush_page_inputs();
-            }
+            self.flush_page_inputs();
             if self
                 .plugins
                 .as_ref()
@@ -998,11 +970,22 @@ impl App {
         id: &str,
         value: &str,
     ) {
+        let composing = self.composing_page();
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
         let mut found = false;
         for doc in plugins.pages.targets(plugin, page, tab) {
+            if composing == Some(doc)
+                && plugins
+                    .pages
+                    .get(doc)
+                    .and_then(|open| open.focus.as_deref())
+                    == Some(id)
+            {
+                found = true;
+                continue;
+            }
             found |= plugins
                 .pages
                 .get_mut(doc)
@@ -1227,11 +1210,9 @@ impl App {
         let generation = process.generation;
         let mut changed = HashSet::new();
         if let Some(delivery) = process.broadcast.take() {
-            if delivery.replaces_input(self) {
-                self.prepare_page_save();
-                if !self.code_dispatching(plugin, generation) {
-                    return None;
-                }
+            self.flush_page_inputs();
+            if !self.code_dispatching(plugin, generation) {
+                return None;
             }
             self.publish_pages(plugin, *delivery, &mut changed);
             self.finish_updates(&mut changed);

@@ -4,7 +4,7 @@
 //! 应答箱并唤醒窗口，[`App::code_wake`] 取走后按请求的标识应答，界面线程不等待。
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use winc_backend::remote::Session;
 use winc_config::plugin::{Permission, permits_direct};
@@ -65,9 +65,9 @@ pub(super) enum HostRequest {
     /// `winc/run`。
     Run(RunRequest),
     /// `winc/readFile`。
-    Read(FileRef, Option<Chunk>),
+    Read(FileRef, Option<Chunk>, Option<DocumentId>),
     /// `winc/writeFile`：位置与要写入的内容。
-    Write(FileRef, Vec<u8>, Option<Chunk>),
+    Write(FileRef, Vec<u8>, Option<Chunk>, Option<String>),
 }
 
 /// 请求失败时的错误码和说明。
@@ -245,9 +245,21 @@ fn chunk(
 /// 读取 `winc/readFile` 的参数。
 pub(super) fn read_file(params: &Json) -> Result<Request, Reason> {
     let file = read_file_ref(params, "winc/readFile", None)?;
+    let tab = params
+        .get("tab")
+        .map(|value| {
+            messages::integer(Some(value), 0.0, messages::MAX_INTEGER)
+                .map(DocumentId)
+                .ok_or(Reason::BadParams {
+                    method: "winc/readFile",
+                    field: "tab",
+                })
+        })
+        .transpose()?;
     Ok(Request::Host(HostRequest::Read(
         file,
         chunk(params, "winc/readFile", None)?,
+        tab,
     )))
 }
 
@@ -265,7 +277,12 @@ pub(super) fn write_file(params: &Json) -> Result<Request, Reason> {
         return Err(bad("text"));
     }
     let chunk = chunk(params, method, Some(data.len()))?;
-    Ok(Request::Host(HostRequest::Write(file, data, chunk)))
+    let token = match params.get("saveToken") {
+        None => None,
+        Some(Json::String(token)) if (1..=64).contains(&token.len()) => Some(token.clone()),
+        _ => return Err(bad("saveToken")),
+    };
+    Ok(Request::Host(HostRequest::Write(file, data, chunk, token)))
 }
 
 /// 返回 `bytes` 的标准 base64 编码，补齐 `=`。
@@ -326,30 +343,157 @@ pub(super) fn session(path: &Path) -> Result<Option<Session>, Failure> {
 #[derive(Default)]
 struct PageFile {
     disk: Option<DiskVersion>,
-    written: Option<Arc<AtomicBool>>,
+    save: Option<SaveWrite>,
+    protected: Vec<PathBuf>,
+}
+
+/// 保存结束时写入资格随请求释放，所有分块共用同一个截止时间。
+struct SaveWrite {
+    written: Weak<AtomicBool>,
+    until: Instant,
 }
 
 impl PageFile {
+    fn read(
+        app: &App,
+        plugin: &str,
+        path: &Path,
+        tab: Option<DocumentId>,
+    ) -> Result<Self, Failure> {
+        let pages = &app.plugins.as_ref().ok_or_else(denied)?.pages;
+        let open = if let Some(tab) = tab {
+            Some(
+                pages
+                    .get(tab)
+                    .filter(|p| {
+                        p.plugin == plugin && p.file.as_deref() == Some(path) && !p.detached()
+                    })
+                    .ok_or_else(denied)?,
+            )
+        } else {
+            if !pages.unique_file(plugin, path) {
+                return Err(denied());
+            }
+            pages.file_page(plugin, path).filter(|p| !p.detached())
+        };
+        Ok(Self {
+            disk: open.and_then(|p| p.disk.clone()),
+            ..Self::default()
+        })
+    }
+
+    fn write(
+        app: &App,
+        plugin: &str,
+        path: &Path,
+        token: Option<&str>,
+        received: Instant,
+    ) -> Result<Self, Failure> {
+        let plugins = app.plugins.as_ref().ok_or_else(denied)?;
+        let code = &plugins.code;
+        let mut page = Self::default();
+        let owner = if let Some(token) = token {
+            let (tab, (disk, written, until)) = code
+                .saving
+                .iter()
+                .find_map(|p| {
+                    p.writer(plugin, token, path, received)
+                        .map(|write| (p.tab, write))
+                })
+                .ok_or_else(denied)?;
+            page.disk = Some(disk);
+            page.save = Some(SaveWrite { written, until });
+            Some(tab)
+        } else {
+            None
+        };
+        if plugins.pages.iter().next().is_none() && code.saving.is_empty() {
+            return Ok(page);
+        }
+        // 仅豁免已核实没有修改的标签。超出扫描范围的文件页面仍受保护。
+        let clean: std::collections::HashSet<_> = app
+            .editor
+            .documents
+            .iter()
+            .take(process::MAX_TABS)
+            .filter(|doc| doc.reading == Some(winc_editor::Reading::Page) && !doc.is_dirty())
+            .map(|doc| doc.id)
+            .collect();
+        let protected = &mut page.protected;
+        let target = winc_backend::locate(path).map(|at| at.target);
+        let mut remaining = 256 << 10;
+        let mut protect = |other: &Path| -> Result<(), Failure> {
+            if other == path
+                || protected.len() == process::MAX_TABS
+                || other.as_os_str().len() > remaining
+            {
+                return Err(denied());
+            }
+            remaining -= other.as_os_str().len();
+            if winc_backend::locate(other).map(|at| at.target) == target {
+                protected.push(other.to_owned());
+            }
+            Ok(())
+        };
+        for (index, open) in plugins.pages.iter().enumerate() {
+            if index == process::MAX_TABS {
+                return Err(denied());
+            }
+            if Some(open.doc) != owner
+                && let Some(file) = &open.file
+                && (!clean.contains(&open.doc) || app.page_request_pending(open.doc))
+            {
+                protect(file)?;
+            }
+        }
+        for pending in &code.saving {
+            if Some(pending.tab) != owner
+                && let Some(dest) = pending.destination()
+            {
+                protect(dest)?;
+            }
+        }
+        Ok(page)
+    }
+
     fn bytes(
         &self,
         path: &Path,
         data: Option<&[u8]>,
         access: &fs::FileAccess<'_>,
     ) -> Result<Vec<u8>, Failure> {
+        let access = fs::FileAccess {
+            deadline: self
+                .save
+                .as_ref()
+                .map_or(access.deadline, |save| save.until),
+            cancelled: &|| {
+                (access.cancelled)()
+                    || self
+                        .save
+                        .as_ref()
+                        .is_some_and(|save| save.written.strong_count() == 0)
+            },
+            ..*access
+        };
         let result = if let Some(disk) = &self.disk {
             let mut version = disk
                 .try_lock()
                 .map_err(|_| (BUSY, t!("plugin-log-code-busy", count = 1).to_owned()))?;
-            if data.is_none() && version.is_some() {
+            if let Some(bytes) = data {
+                access.write_excluding(path, bytes, Some(&mut version), &self.protected)
+            } else if version.is_some() {
                 access.transfer(path, data)
             } else {
                 access.transfer_checked(path, data, &mut version)
             }
+        } else if let Some(bytes) = data {
+            access.write_excluding(path, bytes, None, &self.protected)
         } else {
-            access.transfer(path, data)
+            access.transfer(path, None)
         };
         if result.is_ok()
-            && let Some(done) = &self.written
+            && let Some(done) = self.save.as_ref().and_then(|save| save.written.upgrade())
         {
             done.store(true, Ordering::Release);
         }
@@ -371,6 +515,52 @@ impl PageFile {
     }
 }
 
+/// 保存标识不能跨进程或目标使用，过期后已受理的写入也必须失效。
+#[test]
+fn expired_or_foreign_page_save_cannot_write() {
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.plugins = Some(Box::default());
+    let plugin = "acme.a";
+    app.code_fake_start(plugin, "test");
+    app.code_fake_file_page(plugin, "grid", &["*.csv"]);
+    let path = std::env::temp_dir().join(format!("winc-page-{}.csv", std::process::id()));
+    let dest = path.with_extension("new");
+    let (tab, _) = app
+        .open_page_tab(plugin, "grid", Some(&path), "grid")
+        .unwrap();
+    app.page_dirty(plugin, "grid", tab, true, None, None);
+    app.save_page(tab, Some(dest.clone()), None);
+    let save = Json::parse(&app.code_fake_sent(plugin).pop().unwrap()).unwrap();
+    let token = save
+        .get("params")
+        .unwrap()
+        .get("saveToken")
+        .unwrap()
+        .as_str();
+    let write = |app: &App, plugin: &str, file: &Path, token| {
+        PageFile::write(app, plugin, file, token, Instant::now())
+    };
+    assert!(write(&app, "acme.b", &dest, token).is_err());
+    assert!(write(&app, plugin, &path, token).is_err());
+    assert!(write(&app, plugin, &dest, None).is_err());
+    let pending = write(&app, plugin, &dest, token).unwrap();
+    app.page_save_tick(pending.save.as_ref().unwrap().until);
+    let access = fs::FileAccess {
+        root: None,
+        limit: 1024,
+        session: None,
+        deadline: Instant::now() + FILE_TIMEOUT,
+        cancelled: &|| false,
+    };
+    assert!(pending.bytes(&dest, Some(b"late"), &access).is_err());
+    fs::create_new(&dest, b"other").unwrap();
+    assert!(write(&app, plugin, &dest, token).is_err());
+    assert!(write(&app, plugin, &path, None).is_err());
+    assert!(write(&app, plugin, &dest, None).is_ok());
+    assert_eq!(fs::read(&dest).unwrap(), b"other");
+    fs::remove_file(dest).unwrap();
+}
+
 /// 按进程各保留一份读取快照和一份尚未写出的内容。
 #[derive(Default, Clone)]
 pub(super) struct Transfers {
@@ -379,7 +569,8 @@ pub(super) struct Transfers {
 }
 
 struct Sequence {
-    page: Option<Arc<AtomicBool>>,
+    page: Option<Weak<AtomicBool>>,
+    disk: Option<DiskVersion>,
     path: PathBuf,
     root: Option<PathBuf>,
     session: Option<Session>,
@@ -421,7 +612,8 @@ impl Transfers {
                 page.bytes(path, None, access)?
             };
             *pending = Some(Sequence {
-                page: page.written.clone(),
+                page: page.save.as_ref().map(|s| s.written.clone()),
+                disk: page.disk.clone(),
                 path: path.to_owned(),
                 root: access.root.map(Path::to_owned),
                 session: access.session.cloned(),
@@ -434,9 +626,14 @@ impl Transfers {
             .as_mut()
             .filter(|s| {
                 s.path == path
-                    && match (&s.page, &page.written) {
+                    && match (&s.disk, &page.disk) {
                         (None, None) => true,
                         (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                        _ => false,
+                    }
+                    && match (&s.page, &page.save) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => Weak::ptr_eq(a, &b.written),
                         _ => false,
                     }
                     && s.next == offset
@@ -654,7 +851,7 @@ impl App {
             return self.code_answer(plugin, id, method, Err(denied()));
         };
         let grants = Arc::clone(&code.grants);
-        let (file, data, chunk) = match request {
+        let (file, write, chunk, tab) = match request {
             HostRequest::Run(run) => {
                 let place = match self.code_run_place(run.cwd.as_ref()) {
                     Ok(place) => place,
@@ -679,8 +876,10 @@ impl App {
                     },
                 );
             }
-            HostRequest::Read(file, chunk) => (file, None, chunk),
-            HostRequest::Write(file, data, chunk) => (file, Some(data), chunk),
+            HostRequest::Read(file, chunk, tab) => (file, None, chunk, tab),
+            HostRequest::Write(file, data, chunk, token) => {
+                (file, Some((data, token)), chunk, None)
+            }
         };
         let path = match self.code_reach(&file) {
             Ok(path) => path,
@@ -688,26 +887,18 @@ impl App {
                 return self.code_answer(plugin, id, method, Err((UNREACHABLE, error.text())));
             }
         };
-        let mut page = PageFile::default();
-        if let Some(plugins) = &self.plugins {
-            if data.is_some()
-                && let Some((disk, done)) = plugins
-                    .code
-                    .saving
-                    .iter()
-                    .find_map(|pending| pending.destination(plugin, &path, received))
-            {
-                done.store(false, Ordering::Release);
-                page.disk = Some(disk);
-                page.written = Some(done);
-            } else if let Some(open) = plugins.pages.file_page(plugin, &path) {
-                if data.is_some() && !matches!(open.editing, super::super::pages::Editing::Inactive)
-                {
-                    return self.code_answer(plugin, id, method, Err(denied()));
-                }
-                page.disk = open.disk.clone();
-            }
-        }
+        let deadline = Instant::now() + FILE_TIMEOUT;
+        let (data, page) = match write {
+            Some((data, token)) => (
+                Some(data),
+                PageFile::write(self, plugin, &path, token.as_deref(), received),
+            ),
+            None => (None, PageFile::read(self, plugin, &path, tab)),
+        };
+        let page = match page {
+            Ok(page) => page,
+            Err(error) => return self.code_answer(plugin, id, method, Err(error)),
+        };
         let connection = match session(&path) {
             Ok(session) => session,
             Err(error) => return self.code_answer(plugin, id, method, Err(error)),
@@ -718,7 +909,6 @@ impl App {
             .as_ref()
             .and_then(|p| p.code.running.get(plugin))
             .map(|process| process.transfers.clone());
-        let deadline = Instant::now() + FILE_TIMEOUT;
         self.code_spawn(
             plugin,
             (id, method),

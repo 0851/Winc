@@ -351,11 +351,7 @@ impl App {
         let version = open
             .filter(|page| page.edits(&event))
             .map(|page| page.doc)
-            .and_then(|doc| self.page_modified(doc))
-            .map(|doc| {
-                doc.revision += 1;
-                doc.revision
-            });
+            .and_then(|doc| self.next_page_version(doc));
         if detached {
             return;
         }

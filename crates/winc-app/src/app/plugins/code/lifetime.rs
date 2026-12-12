@@ -26,7 +26,8 @@ impl App {
         if !plugins.pages.iter().any(affected) {
             return false;
         }
-        self.prepare_page_save();
+        self.flush_page_inputs();
+        let composing = self.composing_page();
         let keep = self.plugins.as_ref().is_some_and(|plugins| {
             plugins
                 .pages
@@ -36,6 +37,7 @@ impl App {
                     self.editor
                         .document(page.doc)
                         .is_some_and(|doc| doc.is_dirty())
+                        || composing == Some(page.doc)
                         || self.page_request_pending(page.doc)
                 })
         });
@@ -47,7 +49,8 @@ impl App {
 
     /// 权限或进程失效后保留未保存的内容，后续进程不能接管这些标签。
     pub(in crate::app::plugins) fn detach_pages(&mut self, plugin: Option<&str>) {
-        self.prepare_page_save();
+        self.flush_page_inputs();
+        let composing = self.composing_page();
         let Some(plugins) = &mut self.plugins else {
             return;
         };
@@ -58,7 +61,10 @@ impl App {
             let Some(doc) = self.editor.document_mut(page.doc) else {
                 continue;
             };
-            if doc.is_dirty() || plugins.code.saving.iter().any(|p| p.tab == page.doc) {
+            if doc.is_dirty()
+                || composing == Some(page.doc)
+                || plugins.code.saving.iter().any(|p| p.tab == page.doc)
+            {
                 doc.history.mark_unsaved();
                 page.editing = Editing::Detached;
                 retained = true;

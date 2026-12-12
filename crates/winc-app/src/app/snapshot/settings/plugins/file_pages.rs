@@ -140,6 +140,39 @@ fn editable(app: &mut App, dir: &Path) -> winc_editor::DocumentId {
     id
 }
 
+/// 放弃普通文档后重新询问新增的页面修改，提示期间再次修改也不能撤销。
+#[test]
+fn discard_rechecks_new_and_revised_pages() {
+    use crate::app::{CloseRequest, SaveChoice};
+    let dir = sample_folder("plugin-page-discard");
+    let mut app = app_with_file_page(&dir);
+    let id = editable(&mut app, &dir);
+    app.open_path(&dir.join("short.rs"));
+    app.run(Command::Insert("x".into()));
+    app.request_close(CloseRequest::CloseFolder);
+    assert!(!app.closing.prompt.as_ref().unwrap().dirty.contains(&id));
+    let dirty = notification(
+        "winc/setDirty",
+        Json::object([
+            ("page", text("outline")),
+            ("tab", Json::Number(id.0 as f64)),
+            ("dirty", Json::Bool(true)),
+        ]),
+    );
+    for _ in 0..2 {
+        app.code_message("acme.a", &dirty);
+        app.answer_save_prompt(SaveChoice::Discard);
+        assert_eq!(app.closing.prompt.as_ref().unwrap().dirty, [id]);
+        assert!(!app.page_request_pending(id));
+    }
+    app.answer_save_prompt(SaveChoice::Discard);
+    assert!(app.page_request_pending(id));
+    app.code_message("acme.a", &dirty);
+    app.code_tick(std::time::Instant::now() + std::time::Duration::from_secs(3));
+    assert_eq!(app.closing.prompt.as_ref().unwrap().dirty, [id]);
+    delete_for_test(&dir).unwrap();
+}
+
 /// 停用时保留本地内容，替代进程不能覆盖或保存旧页面。
 #[test]
 fn disabled_plugin_retains_unsaved_page_without_transferring_ownership() {

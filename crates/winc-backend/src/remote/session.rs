@@ -145,6 +145,7 @@ impl Session {
         access: &crate::fs::FileAccess<'_>,
         data: Option<&[u8]>,
         version: Option<&mut Option<Metadata>>,
+        protected: &[PathBuf],
     ) -> io::Result<Vec<u8>> {
         let (limit, deadline, cancelled) = (access.limit, access.deadline, access.cancelled);
         let mut payload = self.file_payload(path, access)?.flag(data.is_some());
@@ -156,6 +157,23 @@ impl Session {
             if let Some(metadata) = previous {
                 payload = wire::write_metadata(payload, metadata);
             }
+        }
+        if data.is_some() && (version.is_some() || !protected.is_empty()) {
+            // 保留空版本的位置，附加写入约束。无法识别约束的服务端会拒绝多余字段。
+            if version.is_none() {
+                payload = payload.flag(false);
+            }
+            let count = u32::try_from(protected.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
+            payload = payload.u8(2).flag(version.is_some()).u32(count);
+            for other in protected {
+                let at = crate::locate(other)
+                    .filter(|at| at.target == self.target)
+                    .ok_or(io::ErrorKind::PermissionDenied)?;
+                payload = payload.bytes(&at.path);
+            }
+        }
+        if cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
         }
         let (id, replies) = self.submit(kind::FILE, payload.finish(), deadline)?;
         let result = (|| {

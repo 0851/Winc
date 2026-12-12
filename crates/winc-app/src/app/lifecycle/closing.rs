@@ -1,7 +1,9 @@
 //! 关闭标签、切换目录和退出，以及有未保存修改时的「保存」「不保存」「取消」选择；「全部保存」
 //! 使用同一条依次保存的流程。
 
+use std::collections::{HashMap, HashSet};
 use winc_editor::Document;
+use winc_editor::panes::PaneId;
 use winc_i18n::t;
 
 use crate::app::git::form::FormKind;
@@ -13,7 +15,7 @@ use super::*;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloseRequest {
     /// 指定的几个标签。
-    Tabs(Vec<DocumentId>),
+    Tabs(PaneId, Vec<DocumentId>),
     /// 退出：关闭所有标签。
     Quit,
     /// 关闭窗口而不退出应用（macOS）：关闭所有标签和目录，隐藏窗口。
@@ -58,6 +60,8 @@ pub struct SavePrompt {
     pub request: Option<CloseRequest>,
     /// 有未保存修改、需要询问的文档，按保存顺序排列。
     pub dirty: Vec<DocumentId>,
+    /// 提示框列出文档时的版本，保存流程不使用此表。
+    pub(in crate::app) revisions: HashMap<DocumentId, u64>,
 }
 
 impl App {
@@ -66,7 +70,7 @@ impl App {
         if let Some(doc) = self.editor.documents.get(index) {
             let ids = [doc.id];
             if !self.confirm_editor_terminal_tabs(&ids) {
-                self.request_close(CloseRequest::Tabs(ids.to_vec()));
+                self.request_close(CloseRequest::Tabs(self.editor.panes.focused, ids.to_vec()));
             }
         }
     }
@@ -74,7 +78,7 @@ impl App {
     /// 一次关闭多个标签：没有修改的直接关闭，有修改的合并为一次询问。
     pub(in crate::app) fn close_tabs(&mut self, ids: Vec<DocumentId>) {
         if !self.confirm_editor_terminal_tabs(&ids) {
-            self.request_close(CloseRequest::Tabs(ids));
+            self.request_close(CloseRequest::Tabs(self.editor.panes.focused, ids));
         }
     }
 
@@ -242,19 +246,65 @@ impl App {
         self.close_checked(request, None);
     }
 
+    /// 关闭后台窗格的标签时保留其他窗格的副本。
+    fn remove_requested(&mut self, pane: PaneId, ids: &[DocumentId]) {
+        if pane == self.editor.panes.focused {
+            self.remove_tabs(ids);
+            return;
+        }
+        let mut last = Vec::new();
+        for &id in ids {
+            self.editor.remove_from_pane(pane, id);
+            if !self.editor.panes.elsewhere(id) && !self.editor.tabs().iter().any(|d| d.id == id) {
+                last.push(id);
+            }
+        }
+        self.remove_tabs(&last);
+        self.forget_closed_panes();
+    }
+
+    /// 只在移除指定窗格中的标签后仍有副本时跳过保存。
+    pub(in crate::app) fn tab_survives(
+        editor: &winc_editor::Editor,
+        pane: PaneId,
+        id: DocumentId,
+    ) -> bool {
+        let panes = &editor.panes;
+        if pane == panes.focused {
+            return panes.elsewhere(id);
+        }
+        editor.tabs().iter().any(|doc| doc.id == id)
+            || panes
+                .others
+                .iter()
+                .any(|p| p.id != pane && p.tabs.contains(&id))
+    }
+
     /// 异步应答后重新检查所有文档和备份，只跳过已明确放弃的版本。
     pub(in crate::app) fn close_checked(
         &mut self,
         mut request: CloseRequest,
-        discarded: Option<&std::collections::HashMap<DocumentId, u64>>,
+        discarded: Option<&HashMap<DocumentId, u64>>,
     ) {
+        if let CloseRequest::Tabs(pane, ids) = &mut request
+            && (self.editor.panes.is_split() || *pane != self.editor.panes.focused)
+        {
+            let present: HashSet<_> = if *pane == self.editor.panes.focused {
+                self.editor.tabs().iter().map(|d| d.id).collect()
+            } else if let Some(other) = self.editor.panes.other(*pane) {
+                other.tabs.iter().copied().collect()
+            } else {
+                return;
+            };
+            ids.retain(|id| present.contains(id));
+        }
         if self.format.then_close.is_some() || self.defer_page_close(&mut request) {
             return;
         }
         // 后台在存的文档先存完：要不要问、备份哪些，都按存完以后的样子算。只关几个标签时只等
         // 这几个文档：别的文档的保存（经远端连接的、在等系统授权的）不应拦住无关的标签。
         match &request {
-            CloseRequest::Tabs(ids) => ids
+            CloseRequest::Tabs(_, ids) => ids
                 .clone()
                 .into_iter()
                 .for_each(|id| self.wait_for_save(id)),
@@ -266,7 +316,12 @@ impl App {
         }
 
         // 已备份的文档在下次启动或再次打开原目录时恢复。没有打开目录的窗口单独关闭时逐个询问。
-        self.prepare_page_save();
+        if !self.prepare_page_save(|id| match &request {
+            CloseRequest::Tabs(_, ids) => ids.contains(&id),
+            _ => true,
+        }) {
+            return;
+        }
         let backed_up = match request {
             CloseRequest::Quit => self.back_up_for_quit(),
             CloseRequest::CloseWindow | CloseRequest::Switch(_)
@@ -279,8 +334,9 @@ impl App {
                 Default::default()
             }
         };
-        let discards = matches!(request, CloseRequest::Tabs(_))
+        let discards = matches!(request, CloseRequest::Tabs(..))
             && self.config.close_without_saving == Some(true);
+        let mut revisions = HashMap::new();
         let dirty: Vec<DocumentId> = self
             .editor
             .documents
@@ -288,32 +344,35 @@ impl App {
             .filter(|d| {
                 d.is_dirty()
                     && !backed_up.contains(&d.id)
-                    && !discarded.is_some_and(|versions| versions.get(&d.id) == Some(&d.revision))
                     && (!discards || self.editable_page(d.id))
             })
             .filter(|d| match &request {
                 // 其他窗格里还开着的文档只是去掉这里的标签，不用询问。
-                CloseRequest::Tabs(ids) => {
-                    ids.contains(&d.id) && !self.editor.panes.elsewhere(d.id)
+                CloseRequest::Tabs(pane, ids) => {
+                    ids.contains(&d.id) && !Self::tab_survives(&self.editor, *pane, d.id)
                 }
                 CloseRequest::Quit
                 | CloseRequest::CloseWindow
                 | CloseRequest::Switch(_)
                 | CloseRequest::CloseFolder => true,
             })
-            .map(|d| d.id)
+            .filter_map(|d| {
+                revisions.insert(d.id, d.revision);
+                let confirmed = discarded.is_some_and(|old| old.get(&d.id) == Some(&d.revision));
+                (!confirmed).then_some(d.id)
+            })
             .collect();
 
         // 没有修改的标签先关闭，只有剩下的才需要询问。
         let request = match request {
-            CloseRequest::Tabs(ids) => {
+            CloseRequest::Tabs(pane, ids) => {
                 let clean: Vec<_> = ids
                     .iter()
                     .copied()
                     .filter(|id| !dirty.contains(id))
                     .collect();
-                self.remove_tabs(&clean);
-                CloseRequest::Tabs(dirty.clone())
+                self.remove_requested(pane, &clean);
+                CloseRequest::Tabs(pane, dirty.clone())
             }
             other => other,
         };
@@ -323,18 +382,17 @@ impl App {
             return;
         }
 
-        if discards {
-            self.discard_pages(SavePrompt {
-                request: Some(request),
-                dirty,
-            });
-            return;
-        }
-        self.closing.prompt = Some(SavePrompt {
+        let prompt = SavePrompt {
             request: Some(request),
             dirty,
-        });
-        self.show_save_prompt();
+            revisions,
+        };
+        if discards {
+            self.discard_pages(prompt);
+        } else {
+            self.closing.prompt = Some(prompt);
+            self.show_save_prompt();
+        }
     }
 
     /// 弹出保存提示框。
@@ -409,7 +467,7 @@ impl App {
         match choice {
             SaveChoice::Cancel => {}
             SaveChoice::Discard => {
-                self.prepare_page_save();
+                self.flush_page_inputs();
                 self.discard_pages(prompt);
             }
             SaveChoice::Save => self.save_then_close(prompt),
@@ -435,7 +493,9 @@ impl App {
         if self.close_dialog_pending() {
             return;
         }
-        self.prepare_page_save();
+        if !self.prepare_page_save(|id| ids.contains(&id)) {
+            return;
+        }
         let (named, untitled): (Vec<&Document>, Vec<&Document>) = (self.editor.documents.iter())
             .filter(|doc| {
                 ids.contains(&doc.id)
@@ -452,6 +512,7 @@ impl App {
         self.save_then_close(SavePrompt {
             request: None,
             dirty,
+            revisions: HashMap::new(),
         });
     }
 
@@ -496,8 +557,8 @@ impl App {
     /// 在所有未保存的修改都已保存或放弃之后，执行 `request` 对应的关闭。
     pub(in crate::app) fn finish_close(&mut self, request: CloseRequest) {
         match request {
-            CloseRequest::Tabs(ids) => {
-                self.remove_tabs(&ids);
+            CloseRequest::Tabs(pane, ids) => {
+                self.remove_requested(pane, &ids);
                 // 没有打开目录的窗口关掉了最后一个标签：开了「自动关闭空窗口」时随之关闭。
                 let empty = self.editor.workspace.is_none() && self.editor.documents.is_empty();
                 if empty && self.config.close_when_empty == Some(true) {

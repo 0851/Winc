@@ -938,6 +938,7 @@ plugin-log-code-colors-dropped = 已略去 { $count } 段种类无法识别的�
 plugin-log-code-colors-too-many = 已清除插件给此文档的颜色：总数超过 { $count } 段的上限
 plugin-log-code-request-failed = { $method } 失败：{ $reason }
 plugin-log-code-status-full = 已忽略 winc/setStatus：一个插件最多显示 { $count } 个状态栏项
+plugin-page-composing = 请先完成输入法组字，再保存或关闭此页面。
 plugin-page-save-failed = 文件页面未能确认当前修改，标签已保留。
 plugin-page-finish-editing = 请先保存或关闭已修改的文件页面，并等待保存完成。
 plugin-page-detached = 插件已停止。未保存的页面仍然打开，新进程无法保存这些页面。请在关闭前复制修改的内容。

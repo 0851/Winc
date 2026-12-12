@@ -48,34 +48,13 @@ impl Broadcast {
         }
     }
 
-    /// 等待期间开始的组字只在即将替换对应输入框时提交。
-    pub(super) fn replaces_input(&self, app: &App) -> bool {
-        if !app.page_composing() {
-            return false;
-        }
-        let Some(page) = app.keyboard_page().and_then(|doc| app.plugin_page(doc)) else {
-            return false;
-        };
-        let (Some(id), PageState::Ready(old)) = (&page.focus, &page.state) else {
-            return false;
-        };
-        let ready = self.ready.iter().flat_map(|d| d.docs.iter().rev());
-        let waiting = self
-            .groups
-            .iter()
-            .rev()
-            .flat_map(|(_, docs)| docs.iter().rev());
-        if !ready.chain(waiting).take(BATCH).any(|doc| *doc == page.doc) {
-            return false;
-        }
-        match &self.ready {
-            Some(d) if d.previous.is_none() => !d.tree.contains(id),
-            _ => old.under(&self.id, id),
-        }
-    }
-
     /// 仅在本轮能写入整组时释放页面持有的旧引用，使独占的树可以原地修改。
-    fn prepare(&mut self, pages: &mut crate::app::plugins::pages::PluginPages, budget: usize) {
+    fn prepare(
+        &mut self,
+        pages: &mut crate::app::plugins::pages::PluginPages,
+        budget: usize,
+        composing: Option<DocumentId>,
+    ) {
         let Some((mut tree, docs)) = self.groups.pop() else {
             return;
         };
@@ -98,10 +77,12 @@ impl Broadcast {
         };
         if docs.len() <= budget {
             for &doc in &docs {
-                if pages.get(doc).is_some_and(|p| {
-                    !p.detached()
-                        && matches!(&p.state, PageState::Ready(old) if old.revision == previous)
-                }) {
+                if composing != Some(doc)
+                    && pages.get(doc).is_some_and(|p| {
+                        !p.detached()
+                            && matches!(&p.state, PageState::Ready(old) if old.revision == previous)
+                    })
+                {
                     pages.install(doc, PageState::Starting);
                 }
             }
@@ -128,6 +109,7 @@ impl App {
         mut broadcast: Broadcast,
         changed: &mut HashSet<DocumentId>,
     ) {
+        let composing = self.composing_page();
         let Some(plugins) = &mut self.plugins else {
             return;
         };
@@ -135,7 +117,7 @@ impl App {
         let mut budget = BATCH;
         while budget > 0 {
             if broadcast.ready.is_none() {
-                broadcast.prepare(pages, budget);
+                broadcast.prepare(pages, budget, composing);
             }
             let Some(delivery) = &mut broadcast.ready else {
                 break;
@@ -148,6 +130,9 @@ impl App {
                 let Some(open) = pages.get_mut(doc).filter(|p| !p.detached()) else {
                     continue;
                 };
+                if composing == Some(doc) && !open.keeps_input(tree) {
+                    continue;
+                }
                 if let Some(previous) = delivery.previous {
                     if matches!(&open.state, PageState::Ready(old) if old.revision != previous) {
                         continue;

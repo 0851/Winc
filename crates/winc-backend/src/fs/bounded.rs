@@ -30,7 +30,7 @@ impl FileAccess<'_> {
     ///
     /// 目标越界、文件过大、读写失败、超时或取消时返回错误。
     pub fn transfer(&self, path: &Path, data: Option<&[u8]>) -> io::Result<Vec<u8>> {
-        self.transfer_inner(path, data, None)
+        self.transfer_inner(path, data, None, &[])
     }
 
     /// 读取时记录文件版本，写入时核对并更新版本。没有版本时只能新建文件。
@@ -44,7 +44,22 @@ impl FileAccess<'_> {
         data: Option<&[u8]>,
         version: &mut Option<Metadata>,
     ) -> io::Result<Vec<u8>> {
-        self.transfer_inner(path, data, Some(version))
+        self.transfer_inner(path, data, Some(version), &[])
+    }
+
+    /// 写入时排除其他页面保留的文件及其别名。
+    ///
+    /// # Errors
+    ///
+    /// 目标受保护或无法核对时拒绝写入，其他错误与普通传输相同。
+    pub fn write_excluding(
+        &self,
+        path: &Path,
+        data: &[u8],
+        version: Option<&mut Option<Metadata>>,
+        protected: &[PathBuf],
+    ) -> io::Result<Vec<u8>> {
+        self.transfer_inner(path, Some(data), version, protected)
     }
 
     /// 在文件所在的主机上核对范围，返回普通文件的真实路径。
@@ -101,6 +116,7 @@ impl FileAccess<'_> {
         path: &Path,
         data: Option<&[u8]>,
         version: Option<&mut Option<Metadata>>,
+        protected: &[PathBuf],
     ) -> io::Result<Vec<u8>> {
         self.check()?;
         if data.is_some_and(|bytes| bytes.len() > self.limit) {
@@ -108,7 +124,7 @@ impl FileAccess<'_> {
         }
         if crate::is_remote(path) {
             let session = self.session.ok_or(io::ErrorKind::NotConnected)?;
-            return session.file(path, self, data, version);
+            return session.file(path, self, data, version, protected);
         }
         let (resolved, anchor) = self.target(path, data.is_some())?;
         let target = anchor.as_ref().map_or(&resolved, |a| &a.path);
@@ -124,26 +140,54 @@ impl FileAccess<'_> {
             }
             let current = match std::fs::symlink_metadata(target) {
                 Ok(metadata) => {
+                    if expected == Some(None) {
+                        return Err(io::ErrorKind::AlreadyExists.into());
+                    }
                     self.validate(&metadata)?;
-                    Some(Metadata::from(&metadata))
+                    Some(metadata)
                 }
                 Err(error) if data.is_some() && error.kind() == io::ErrorKind::NotFound => None,
                 Err(error) => return Err(error),
             };
-            if expected.is_some_and(|old| old != current) {
+            for other in protected {
+                self.check()?;
+                if aliases(&resolved, current.as_ref(), other)? {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+            }
+            if expected.is_some_and(|old| old != current.as_ref().map(Metadata::from)) {
                 return Err(io::ErrorKind::AlreadyExists.into());
             }
-            Ok(())
+            self.check()
         };
         check()?;
         if let Some(bytes) = data {
-            let written = save::save_local(
-                target,
-                &SaveOptions::default(),
-                |out| out.write_all(bytes),
-                &check,
-            )
+            let options = SaveOptions::default();
+            let write = |out: &mut dyn std::io::Write| out.write_all(bytes);
+            let written = if expected.is_none() && protected.is_empty() {
+                save::save_local(target, &options, write, &check)
+            } else {
+                save::save_local_with(target, &options, write, |tmp, dest| {
+                    if expected == Some(None) {
+                        // 用硬链接发布完整内容，目标名称已被占用时保留原文件。
+                        check()?;
+                        std::fs::hard_link(tmp, dest)?;
+                        let _ = std::fs::remove_file(tmp);
+                        return Ok(());
+                    }
+                    // 同一进程的受保护写入依次核对并替换，不在重试中复用检查结果。
+                    static PUBLISH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                    let _guard = PUBLISH
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    check()?;
+                    std::fs::rename(tmp, dest)
+                })
+            }
             .map_err(|error| match error {
+                SaveError::ReadOnly | SaveError::IdentityWouldChange if expected == Some(None) => {
+                    io::ErrorKind::AlreadyExists.into()
+                }
                 SaveError::Io(error) => error,
                 other => io::Error::other(other),
             })?;
@@ -219,6 +263,40 @@ impl FileAccess<'_> {
             return Err(io::ErrorKind::TimedOut.into());
         }
         Ok(())
+    }
+}
+
+/// 同时核对解析后的路径和文件身份，覆盖符号链接、硬链接及大小写别名。
+fn aliases(resolved: &Path, current: Option<&std::fs::Metadata>, other: &Path) -> io::Result<bool> {
+    crate::ensure_local(other)?;
+    let real = match resolve(other, true) {
+        Ok(path) => path,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if resolved == real {
+        return Ok(true);
+    }
+    let Some(current) = current else {
+        return Ok(false);
+    };
+    let metadata = match std::fs::metadata(real) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok((current.dev(), current.ino()) == (metadata.dev(), metadata.ino()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // 无法区分创建时间、修改时间和长度均相同的文件时拒绝替换。
+        Ok(current.creation_time() == metadata.creation_time()
+            && current.last_write_time() == metadata.last_write_time()
+            && current.file_size() == metadata.file_size())
     }
 }
 
