@@ -296,7 +296,7 @@ pub(super) fn prune(app: &mut App, doc: DocumentId, layout: &PageLayout) {
     };
     page.view.links.clear();
     let mut remaining = MAX_SPAN_LINKS;
-    for row in layout.blocks.iter().flat_map(|block| &block.laid.rows) {
+    for row in layout.blocks.iter().flat_map(|block| block.laid.all_rows()) {
         if remaining == 0 {
             break;
         }
@@ -318,7 +318,7 @@ pub(super) fn prune(app: &mut App, doc: DocumentId, layout: &PageLayout) {
     }
     let mut alive: HashSet<u64> = HashSet::new();
     for block in &layout.blocks {
-        for row in &block.laid.rows {
+        for row in block.laid.all_rows() {
             if let RowKind::Typeset(typeset) = &row.kind
                 && !typeset.laid.scrolls.is_empty()
             {

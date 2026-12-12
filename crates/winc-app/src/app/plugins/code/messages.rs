@@ -12,7 +12,7 @@ use super::assets::{self, MAX_ASSETS};
 use super::diffs;
 use super::host::{self, HostRequest};
 use super::marks;
-use super::nodes::{MAX_ID, Reader};
+use super::nodes::{MAX_ID, PageIcons, Reader};
 use super::place::{FileRef, read_file_ref};
 use super::status::{self, StatusUpdate};
 use crate::app::lsp::{LineToken, token_kind};
@@ -86,9 +86,10 @@ pub(super) const NODE_TYPES: &[&str] = &[
 type Handler = fn(&Json) -> Result<Inbound, Reason>;
 
 /// 插件发给 Winc 的通知：方法名与解析函数，在 `winc/initialize` 中告知插件。
+type PageHandler = fn(&Json, &PageIcons) -> Result<Inbound, Reason>;
+const PAGE_NOTIFICATIONS: &[(&str, PageHandler)] =
+    &[("winc/render", render), ("winc/update", update)];
 const NOTIFICATIONS: &[(&str, Handler)] = &[
-    ("winc/render", render),
-    ("winc/update", update),
     ("winc/putImage", assets::put_image),
     ("winc/notify", notify),
     ("winc/setTitle", set_title),
@@ -107,6 +108,8 @@ type RequestHandler = fn(&Json) -> Result<Request, Reason>;
 
 /// Winc 应答的请求：方法名与解析函数，在 `winc/initialize` 中告知插件。
 const REQUESTS: &[(&str, RequestHandler)] = &[
+    ("winc/focus", |params| navigate(params, true)),
+    ("winc/reveal", |params| navigate(params, false)),
     ("winc/getEditor", get_editor),
     ("winc/applyEdit", apply_edit),
     ("winc/run", host::run),
@@ -227,6 +230,8 @@ pub(super) enum Inbound {
         id: String,
         /// 通过完整校验的新节点。
         node: Option<Box<PageNode>>,
+        /// 是否将正文列改为宽列。
+        wide: bool,
     },
     /// 放入键为 `key` 的图片，`blob` 为 `None` 时删除这个键的图片。
     PutImage {
@@ -330,11 +335,6 @@ pub(super) enum Inbound {
     Invalid(Reason),
 }
 
-/// 解析插件发来的消息正文 `body`。
-pub(super) fn parse(body: &str) -> Inbound {
-    parse_message(body).unwrap_or_else(Inbound::Invalid)
-}
-
 /// 在读取线程中解析好的一条消息。
 #[derive(Debug)]
 pub(super) struct Parsed {
@@ -366,10 +366,20 @@ impl winc_lsp::Body for Parsed {
 }
 
 /// 解析消息正文 `body`，在读取线程中调用，界面线程只处理解析结果。
+#[cfg(test)]
 pub(super) fn decode(body: String, source: &super::workspace::Workspace) -> Parsed {
+    decode_with_icons(body, source, &PageIcons::default())
+}
+
+/// 使用进程的图标缓存解析一条消息。
+pub(super) fn decode_with_icons(
+    body: String,
+    source: &super::workspace::Workspace,
+    icons: &PageIcons,
+) -> Parsed {
     let received = std::time::Instant::now();
     let receipt = source.capture();
-    let inbound = parse(&body);
+    let inbound = parse_message(&body, icons).unwrap_or_else(Inbound::Invalid);
     let extra = match &inbound {
         Inbound::Render { tree, .. } => tree.metadata_bytes(),
         Inbound::Update {
@@ -388,7 +398,7 @@ pub(super) fn decode(body: String, source: &super::workspace::Workspace) -> Pars
 
 /// 解析消息正文 `body`，无效时返回原因。[`LARGE_METHODS`] 以外的方法正文超过 [`MAX_OTHER`]
 /// 时无效。
-fn parse_message(body: &str) -> Result<Inbound, Reason> {
+fn parse_message(body: &str, icons: &PageIcons) -> Result<Inbound, Reason> {
     if body.len() > MAX_BODY {
         let reason = Reason::Skipped(body.len() as u64);
         return overflow::request_id(&mut body.as_bytes())
@@ -445,6 +455,9 @@ fn parse_message(body: &str) -> Result<Inbound, Reason> {
         Some(_) => return Err(Reason::BadId),
     }
     let params = message.get("params").ok_or(Reason::NoParams)?;
+    if let Some((_, handler)) = PAGE_NOTIFICATIONS.iter().find(|(name, _)| *name == method) {
+        return handler(params, icons);
+    }
     match NOTIFICATIONS.iter().find(|(name, _)| *name == method) {
         Some((_, handler)) => handler(params),
         None => Err(Reason::UnknownMethod(clip(method, MAX_METHOD))),
@@ -460,7 +473,7 @@ pub(super) fn clip(text: &str, max: usize) -> String {
 }
 
 /// 读取 `winc/render` 的参数。
-fn render(params: &Json) -> Result<Inbound, Reason> {
+fn render(params: &Json, icons: &PageIcons) -> Result<Inbound, Reason> {
     let bad = |field| Reason::BadParams {
         method: "winc/render",
         field,
@@ -468,18 +481,19 @@ fn render(params: &Json) -> Result<Inbound, Reason> {
     let page = (params.get("page").and_then(Json::as_str)).ok_or_else(|| bad("page"))?;
     let tab = read_tab(params).ok_or_else(|| bad("tab"))?;
     let items = (params.get("nodes").and_then(Json::as_array)).ok_or_else(|| bad("nodes"))?;
-    let mut reader = Reader::new();
-    let nodes = reader.list(items, 0);
+    let mut reader = Reader::new(icons);
+    let mut tree = PageTree::new(reader.list(items, 0));
+    tree.wide = params.get("width").and_then(Json::as_str) == Some("wide");
     Ok(Inbound::Render {
         page: page.to_owned(),
         tab,
-        tree: Arc::new(PageTree::new(nodes)),
+        tree: Arc::new(tree),
         dropped: reader.dropped,
     })
 }
 
 /// 读取 `winc/update` 的参数。`node` 为 `null` 时去掉节点，节点本身无效时参数有误。
-fn update(params: &Json) -> Result<Inbound, Reason> {
+fn update(params: &Json, icons: &PageIcons) -> Result<Inbound, Reason> {
     let bad = |field| Reason::BadParams {
         method: "winc/update",
         field,
@@ -489,7 +503,7 @@ fn update(params: &Json) -> Result<Inbound, Reason> {
     let id = (params.get("id").and_then(Json::as_str))
         .filter(|id| valid_id(id))
         .ok_or_else(|| bad("id"))?;
-    let mut reader = Reader::replacement();
+    let mut reader = Reader::replacement(icons);
     let node = match params.get("node").ok_or_else(|| bad("node"))? {
         Json::Null => None,
         item => Some(Box::new(
@@ -500,6 +514,7 @@ fn update(params: &Json) -> Result<Inbound, Reason> {
         )),
     };
     Ok(Inbound::Update {
+        wide: params.get("width").and_then(Json::as_str) == Some("wide"),
         page: page.to_owned(),
         tab,
         id: id.to_owned(),
@@ -732,6 +747,13 @@ fn open_file(params: &Json) -> Result<Inbound, Reason> {
 /// Winc 应答的请求及其参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Request {
+    /// 定位页面节点，未指定光标方向时只滚动。
+    Navigate {
+        page: String,
+        tab: Option<u64>,
+        id: String,
+        end: Option<bool>,
+    },
     /// `winc/getEditor`：读取当前文本文档，`text` 为假时不带全文。
     GetEditor {
         /// 是否返回全文。
@@ -778,7 +800,41 @@ pub(super) struct Position {
     pub(super) column: usize,
 }
 
-/// 读取 `winc/getEditor` 的参数：可选的 `text` 为假时不返回全文，其余参数被忽略。
+/// 读取页面标识、可选的标签编号和光标方向。
+fn navigate(params: &Json, focus: bool) -> Result<Request, Reason> {
+    let method = if focus { "winc/focus" } else { "winc/reveal" };
+    let bad = |field| Reason::BadParams { method, field };
+    let page = params
+        .get("page")
+        .and_then(Json::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| bad("page"))?
+        .to_owned();
+    let id = params
+        .get("id")
+        .and_then(Json::as_str)
+        .filter(|s| valid_id(s))
+        .ok_or_else(|| bad("id"))?
+        .to_owned();
+    let end = if focus {
+        Some(match params.get("at") {
+            None => true,
+            Some(Json::String(s)) if s == "end" => true,
+            Some(Json::String(s)) if s == "start" => false,
+            _ => return Err(bad("at")),
+        })
+    } else {
+        None
+    };
+    Ok(Request::Navigate {
+        page,
+        tab: read_tab(params).ok_or_else(|| bad("tab"))?,
+        id,
+        end,
+    })
+}
+
+/// 读取 `winc/getEditor` 的参数，可选的 `text` 为假时不返回全文。
 fn get_editor(params: &Json) -> Result<Request, Reason> {
     let text = match params.get("text") {
         None => true,

@@ -14,6 +14,7 @@ mod tree;
 pub(super) use tree::after_removal;
 mod typeset;
 
+pub(crate) use super::interface::Icon as ButtonImage;
 use controls::{Controls, InputKind};
 
 pub(crate) use media::{
@@ -522,6 +523,14 @@ pub(crate) struct PluginPages {
     pub pending: bool,
     /// 最近获得键盘输入的页面输入框所在的页面，侧栏页面据此与当前标签中的页面区分。
     pub typing: Option<DocumentId>,
+    /// 上次操作的页面、所在窗格和进入该页面的时刻。
+    pub(super) interaction: Option<(
+        DocumentId,
+        Option<winc_editor::panes::PaneId>,
+        std::time::Instant,
+    )>,
+    /// 最近告知进程的控件焦点。
+    pub(super) reported: Option<(DocumentId, Arc<str>)>,
     /// 按声明顺序排列的侧栏视图和各视图的页面。
     pub(super) sidebar_views: Vec<crate::layout::SidebarView>,
     /// 按视图序号查找插件标识和页面声明。
@@ -1079,6 +1088,10 @@ impl App {
         };
         let (plugin, name) = (page.plugin.clone(), page.page.clone());
         let events = plugins.pages.closing_events(doc);
+        self.clear_page_target(doc);
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
         if plugins.pages.typing == Some(doc) {
             plugins.pages.typing = None;
             self.leave_page_field(doc);

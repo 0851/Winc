@@ -72,6 +72,8 @@ fn render_messages_fill_only_the_senders_page_and_obey_the_caps() {
         content[0].kind,
         NodeKind::Button {
             text: edge_id,
+            icon: None,
+            compact: false,
             primary: true,
             disabled: false,
             tooltip: None,

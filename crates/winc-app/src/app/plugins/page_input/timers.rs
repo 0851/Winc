@@ -208,15 +208,22 @@ impl App {
 
     /// 推进打开页面中的播放控件和可见动画，返回最近的唤醒时刻。
     pub(in crate::app::plugins) fn page_tick(&mut self, now: Instant) -> Option<Instant> {
+        let (redraw, bars) = self.preview.pages.bar_tick(now);
+        if redraw {
+            self.request_redraw();
+        }
         let plugins = self.plugins.as_mut()?;
         if plugins.timers.players.is_empty() {
-            return self.animation_tick(now);
+            return bars.into_iter().chain(self.animation_tick(now)).min();
         }
         let (redraw, wake) = plugins.timers.step(&mut plugins.pages, now);
         if redraw {
             self.request_redraw();
         }
-        wake.into_iter().chain(self.animation_tick(now)).min()
+        wake.into_iter()
+            .chain(bars)
+            .chain(self.animation_tick(now))
+            .min()
     }
 
     /// 推进可见动画，返回最近的换帧时刻。

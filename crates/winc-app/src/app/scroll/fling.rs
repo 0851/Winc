@@ -109,7 +109,7 @@ impl App {
             )),
             ScrollTarget::Page(id) => {
                 let page = self.plugin_page(id)?;
-                Some((f64::from(page.scroll), 0.0))
+                Some((f64::from(page.scroll), page.view.geometry as f64))
             }
             ScrollTarget::Pdf => Some((
                 f64::from(self.preview.pdf.scroll),

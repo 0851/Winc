@@ -3,6 +3,7 @@
 
 mod controls;
 mod field;
+mod scroll;
 mod tabs;
 pub(super) mod timers;
 pub(crate) use timers::AnimButton;
@@ -275,6 +276,7 @@ impl App {
         ) {
             return self.restart_sidebar_page(doc);
         }
+        self.page_interaction(Some(doc));
         match kind {
             HitKind::Field => {
                 self.focus_page_field(doc, id);
@@ -307,8 +309,20 @@ impl App {
             | HitKind::Repeat => self.click_control(doc, &id, kind, rect),
             HitKind::Tab(at) => self.click_page_tab(doc, &id, at),
             HitKind::Details(scope) => self.toggle_page_details(doc, scope, &id),
-            _ => self.run_page_action(doc, action),
+            _ => {
+                if let Some(page) = self.plugin_page_mut(doc) {
+                    page.focus = match kind {
+                        HitKind::Button => Some(id),
+                        HitKind::Link if hit.url.is_none() && page.action_of(&id).is_some() => {
+                            Some(id)
+                        }
+                        _ => None,
+                    };
+                }
+                self.run_page_action(doc, action);
+            }
         }
+        self.request_redraw();
     }
 
     /// 从内部地址读取十六进制标识，翻转对应折叠块的开合状态。
@@ -378,6 +392,7 @@ impl App {
 
     /// 处理页面 `doc` 上的按键 `key`，规则见 [`Self::page_key`]，翻页的高度按页面所在的区域。
     pub(in crate::app) fn page_key_in(&mut self, doc: DocumentId, key: &Key) {
+        self.page_interaction(Some(doc));
         let modifiers = self.pointer.modifiers;
         if modifiers.control_key() || modifiers.alt_key() || modifiers.super_key() {
             return;
@@ -424,6 +439,7 @@ impl App {
             }
             _ => {}
         }
+        self.report_page_focus();
     }
 
     /// 把页面 `doc` 的键盘焦点移到下一个（`back` 为真时上一个）按钮、链接或输入框并滚动到
@@ -459,25 +475,23 @@ impl App {
         if lands {
             self.focus_page_field(doc, key);
         }
+        self.report_page_focus();
     }
 
     /// 长列表和分段按钮只需让当前选项完整显示。
     fn reveal_page_focus(&mut self, doc: DocumentId, key: &str) {
-        let Some(page) = self.plugin_page(doc) else {
+        let area = self.page_area(doc);
+        let Some(page) = self.plugins.as_mut().and_then(|p| p.pages.get_mut(doc)) else {
             return;
         };
-        let area = self.page_area(doc);
-        let size = (area.h, page_column(area).2);
-        let option = page.option_cursor(key);
-        let shown = self
-            .preview
-            .pages
-            .scroll_to_show(doc, key, option, size, page.scroll);
-        let max = self.preview.pages.max_scroll(doc);
-        if let Some(scroll) = shown
-            && let Some(page) = self.plugin_page_mut(doc)
+        if let Some(layout) = self.preview.pages.current(doc)
+            && !layout.pending
+            && layout.key.view == page.view.revision
+            && matches!(&page.state, PageState::Ready(tree) if tree.revision == layout.key.revision)
         {
-            page.scroll = scroll.clamp(0.0, max);
+            layout.reveal(page, key, false, (area.h, page_column(area, false).2));
+        } else {
+            page.view.reveal = Some((key.to_owned(), false));
         }
     }
 

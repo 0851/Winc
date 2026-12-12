@@ -18,6 +18,8 @@ fn button(id: &str, text: &str, primary: bool) -> PageNode {
         Some(id.into()),
         NodeKind::Button {
             text: text.into(),
+            icon: None,
+            compact: false,
             primary,
             disabled: false,
             tooltip: None,

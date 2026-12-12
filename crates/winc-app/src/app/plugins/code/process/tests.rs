@@ -21,6 +21,52 @@ fn process(app: &mut App) -> &mut Process {
         .unwrap()
 }
 
+/// 延迟的定位请求不能借用另一标签的操作，也不能把正在组字的文字送往别处。
+#[test]
+fn page_focus_is_bound_to_the_last_visible_tab_and_preserves_preedit() {
+    use winit::event::Ime;
+    use winit::keyboard::{Key, NamedKey};
+
+    let mut app = running();
+    let (first, _) = app
+        .open_page_tab(ID, "list", Some(Path::new("a")), "A")
+        .unwrap();
+    let (second, _) = app
+        .open_page_tab(ID, "list", Some(Path::new("b")), "B")
+        .unwrap();
+    app.code_message(ID, r#"{"method":"winc/render","params":{"page":"list","nodes":[{"type":"input","id":"a"},{"type":"code","id":"b","editable":true,"text":"内容"}]}}"#);
+    let focus = r#"{"id":1,"method":"winc/focus","params":{"page":"list","id":"b","at":"start"}}"#;
+    let delayed = messages::decode(focus.into(), &app.plugins.as_ref().unwrap().code.source);
+    app.page_key_in(second, &Key::Named(NamedKey::Tab));
+    app.code_inbound(ID, delayed);
+    assert_eq!(app.plugin_page(second).unwrap().focus.as_deref(), Some("a"));
+    app.code_message(
+        ID,
+        &format!(
+            r#"{{"id":2,"method":"winc/reveal","params":{{"page":"list","tab":{},"id":"b"}}}}"#,
+            first.0
+        ),
+    );
+    assert!(app.plugin_page(first).unwrap().view.reveal.is_none());
+    app.on_ime(Ime::Preedit("拼".into(), None));
+    app.code_message(ID, focus);
+    app.on_ime(Ime::Commit("拼".into()));
+    assert_eq!(
+        app.plugin_page(second).unwrap().inputs[0].field.text(),
+        "拼"
+    );
+    let sent = app.code_fake_sent(ID);
+    assert_eq!(
+        sent.iter().filter(|body| body.contains("-32010")).count(),
+        3,
+        "{sent:?}"
+    );
+    app.code_message(ID, focus);
+    assert_eq!(app.focused_page_field().unwrap().id, "b");
+    assert_eq!(app.focused_field().unwrap().caret(), 0);
+    assert!(app.plugin_page(first).unwrap().focus.is_none());
+}
+
 /// 退出后跳过限速中的请求，保留其后的未保存内容。
 #[test]
 fn exit_releases_grants_and_retains_the_queued_page_checkpoint() {

@@ -15,6 +15,7 @@ mod host;
 mod lifetime;
 mod marks;
 mod messages;
+mod navigation;
 pub(in crate::app::plugins) mod nodes;
 mod place;
 mod process;

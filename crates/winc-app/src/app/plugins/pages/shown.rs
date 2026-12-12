@@ -157,6 +157,12 @@ pub(crate) struct PageView {
     pub links: LinkStops,
     /// 比正文列宽的表格的横向滚动位置（逻辑像素），键为表格所在行的标识和表格在其中的序号。
     pub hscroll: HashMap<(u64, u16), f32>,
+    /// 容器的纵向滚动量，按节点标识保存。
+    pub offsets: HashMap<Arc<str>, f32>,
+    /// 等待新布局完成后定位的节点和是否定位到末尾。
+    pub reveal: Option<(String, bool)>,
+    /// 最近报告的页尾状态和下次允许发送的时刻。
+    pub(in crate::app::plugins) near_end: Option<(bool, Instant)>,
 }
 
 /// 页面中的一个标签组。
@@ -267,6 +273,17 @@ impl PluginPage {
         let PageState::Ready(tree) = &self.state else {
             return;
         };
+        if self.view.anim_revision != tree.revision {
+            self.view.offsets.retain(|id, _| {
+                matches!(
+                    tree.find(id).map(|node| &node.kind),
+                    Some(NodeKind::Box {
+                        max_height: Some(_),
+                        ..
+                    })
+                )
+            });
+        }
         if !self.view.toggled.is_empty() || !self.view.links.is_empty() {
             let mut live = HashSet::new();
             collect_scopes(&tree.roots, &mut Vec::new(), &mut live);

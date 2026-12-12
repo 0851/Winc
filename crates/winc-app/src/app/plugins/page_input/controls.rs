@@ -70,6 +70,7 @@ impl App {
             && index < options.len()
             && page.action_of(id) == Some(PageAction::Control)
         {
+            self.page_interaction(Some(doc));
             self.choose_option(doc, id, index as u16);
         }
     }
@@ -257,12 +258,8 @@ impl App {
                 .get();
                 let step = scale.step.get();
                 let n = match key {
-                    Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowDown) => old - step,
-                    Key::Named(NamedKey::ArrowRight | NamedKey::ArrowUp) => old + step,
-                    Key::Named(NamedKey::PageDown) => old - step * 10.0,
-                    Key::Named(NamedKey::PageUp) => old + step * 10.0,
-                    Key::Named(NamedKey::Home) => scale.min.get(),
-                    Key::Named(NamedKey::End) => scale.max.get(),
+                    Key::Named(NamedKey::ArrowLeft) => old - step,
+                    Key::Named(NamedKey::ArrowRight) => old + step,
                     _ => return false,
                 };
                 let before = *value;

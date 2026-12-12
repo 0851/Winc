@@ -193,7 +193,7 @@ impl Tween {
 
 /// 一个区域的滚动条显示状态。
 #[derive(Debug, Clone, Copy, Default)]
-struct Reveal {
+pub(crate) struct Reveal {
     /// 上一帧绘制时区域中显示的对象和滚动位置，用来发现滚动。
     seen: Option<(u64, f32)>,
     /// 开始计时的时刻：最近一次滚动，或鼠标离开、拖动结束的时刻。
@@ -207,6 +207,18 @@ struct Reveal {
     opacity: Tween,
     /// 颜色加深程度的过渡。
     heat: Tween,
+}
+
+impl Reveal {
+    /// 返回保持显示的截止时刻。
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        self.since.map(|since| since + SCROLLBAR_HOLD)
+    }
+
+    /// 滑块是否仍在淡入、淡出或变色。
+    pub(crate) fn animating(&self) -> bool {
+        self.opacity.running() || self.heat.running()
+    }
 }
 
 /// 编辑区窗格里的滚动条：拆分后每个窗格各有一份显示状态。
@@ -286,11 +298,25 @@ impl App {
         scroll: f32,
         rect: Option<Rect>,
     ) -> ThumbLook {
-        let now = Instant::now();
         let active = area.bar().is_some_and(|bar| self.scrollbar_active(bar));
         let held = self.scroll.bars.hovered == Some(area) || active;
-        let reveal = &mut self.scroll.bars.reveals[area as usize];
+        let mut reveal = self.scroll.bars.reveals[area as usize];
+        let look = self.thumb_look(&mut reveal, owner, scroll, rect, held, active);
+        self.scroll.bars.reveals[area as usize] = reveal;
+        look
+    }
 
+    /// 固定区域与页面内的滚动条共用显示时长和过渡曲线。
+    pub(crate) fn thumb_look(
+        &mut self,
+        reveal: &mut Reveal,
+        owner: u64,
+        scroll: f32,
+        rect: Option<Rect>,
+        held: bool,
+        active: bool,
+    ) -> ThumbLook {
+        let now = Instant::now();
         let changed = reveal.seen.is_some_and(|(o, _)| o != owner);
         let scrolled = matches!(reveal.seen, Some((o, s)) if o == owner && s != scroll);
         // 换了显示的对象（例如切换文档）时，上一个对象的滚动条立即隐藏，不做过渡。鼠标离开或
@@ -316,7 +342,6 @@ impl App {
         let opacity = self.retarget(opacity, if visible { 1.0 } else { 0.0 }, duration);
         let heat = self.retarget(heat, if active { 1.0 } else { 0.0 }, SCROLLBAR_HEAT);
 
-        let reveal = &mut self.scroll.bars.reveals[area as usize];
         reveal.opacity = opacity;
         reveal.heat = heat;
         ThumbLook {
@@ -437,10 +462,6 @@ impl App {
 
     /// 是否有滚动条正在淡入、淡出或变色，需要逐帧重绘。
     pub(in crate::app) fn scrollbars_animating(&self) -> bool {
-        self.scroll
-            .bars
-            .reveals
-            .iter()
-            .any(|reveal| reveal.opacity.running() || reveal.heat.running())
+        self.scroll.bars.reveals.iter().any(Reveal::animating)
     }
 }

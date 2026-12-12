@@ -44,7 +44,7 @@ pub use editor::folding::FoldMotion;
 pub(crate) use editor::folding::fold_column;
 pub use editor::format::{FormatState, ToolAnswer};
 pub use editor::hint::NameHint;
-pub(crate) use editor::scrollbar::{ScrollArea, Scrollbars, ThumbLook};
+pub(crate) use editor::scrollbar::{Reveal, ScrollArea, Scrollbars, ThumbLook};
 pub use editor::sticky::StickyRow;
 pub(crate) use editor::sticky::{place_sticky_rows, sticky_limit};
 pub(crate) use git::branch::picker::{GitAnchor, PickerPart};

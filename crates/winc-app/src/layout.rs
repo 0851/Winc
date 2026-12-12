@@ -25,9 +25,9 @@ pub use overlays::*;
 pub use plugin_input::*;
 pub(crate) use plugin_page::{
     BUTTON_H, CodeRun, FieldLines, FieldPaint, LIST_GAP, LIST_MARKER_GAP, LayoutKey, ListItem,
-    PROGRESS_H, PageLayout, PageLayouts, PageMeasure, PageRow, RichLines, RowKind, TAB_H, TAB_PAD,
-    TONE_PAD, TabTitle, TypesetJob, TypesetRow, code_line, code_size, heading_line, heading_size,
-    page_column, rich_font, rich_line, text_line,
+    PROGRESS_H, PageBars, PageLayout, PageLayouts, PageMeasure, PageRow, RichLines, RowKind, TAB_H,
+    TAB_PAD, TONE_PAD, TabTitle, TypesetJob, TypesetRow, code_line, code_size, heading_line,
+    heading_size, page_column, rich_font, rich_line, text_line,
 };
 pub use settings::*;
 pub use workspace::panel::*;
@@ -537,6 +537,8 @@ pub fn in_control_column(controls: &[Rect], gap: f32, x: f32) -> bool {
 /// 可以拖动的滚动条。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scrollbar {
+    /// 页面或其容器的滚动条，按显示实例区分。
+    Page(u64),
     /// 编辑区的竖直滚动条。
     Editor,
     /// 编辑区的水平滚动条。

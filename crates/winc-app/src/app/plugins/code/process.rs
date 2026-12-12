@@ -237,6 +237,8 @@ impl App {
         let mut old = Vec::new();
         for page in plugins.pages.of_plugin_mut(plugin) {
             self.preview.pages.forget(page.doc);
+            page.view.near_end = None;
+            page.view.reveal = None;
             old.push(std::mem::replace(&mut page.state, PageState::Starting));
             if let Some(at) = self.editor.page_index(page.doc) {
                 let title = page.file.as_deref().map_or_else(
@@ -283,10 +285,11 @@ impl App {
             .enter();
             if weak.strong_count() != 0 {
                 let result = command.and_then(|command| {
+                    let icons = nodes::PageIcons::new(launch.folder);
                     Peer::start_with(
                         Launch::Command(command),
                         messages::MAX_MESSAGE,
-                        move |body| messages::decode(body, &source),
+                        move |body| messages::decode_with_icons(body, &source, &icons),
                         wake,
                     )
                     .map_err(|error| error.to_string())
@@ -700,6 +703,7 @@ impl App {
                 tab,
                 id,
                 node: None,
+                ..
             } = &inbound
                 && let Some(plugins) = self.plugins.as_mut()
             {
@@ -730,8 +734,9 @@ impl App {
                 tab,
                 id,
                 node,
+                wide,
             } => {
-                self.broadcast(plugin, page, tab, Operation::Update(id, node), work);
+                self.broadcast(plugin, page, tab, Operation::Update(id, node, wide), work);
             }
             Inbound::PutImage { key, blob } => self.code_put_image(plugin, &key, blob),
             Inbound::Notify { message, error } => self.code_notify(plugin, &message, error),
@@ -1098,6 +1103,7 @@ impl App {
             return None;
         }
         self.code_asks_tick();
+        self.report_page_focus();
         let playing = self.page_tick(now);
         self.flush_page_inputs();
         let saving = self.page_save_tick(now);

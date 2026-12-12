@@ -130,11 +130,20 @@ fn key_walk(
             key_walk(&children[at], path, view, images, hasher);
             path.pop();
         }
-        NodeKind::Box { children, .. } => children.iter().enumerate().for_each(|(at, child)| {
-            path.push(at as u16);
-            key_walk(child, path, view, images, hasher);
-            path.pop();
-        }),
+        NodeKind::Box {
+            children,
+            max_height,
+            ..
+        } => {
+            if max_height.is_some() && node.id.is_none() {
+                path.hash(hasher);
+            }
+            children.iter().enumerate().for_each(|(at, child)| {
+                path.push(at as u16);
+                key_walk(child, path, view, images, hasher);
+                path.pop();
+            });
+        }
         _ => {}
     }
 }
@@ -153,6 +162,8 @@ pub(super) struct Flow<'a> {
     pub(super) width: f32,
     /// 已排的多行输入框。
     pub(super) fields: Vec<FieldSlot>,
+    /// 没有可聚焦行的节点在当前容器中的位置。
+    pub(super) anchors: Vec<(Arc<str>, f32, f32)>,
     pub(super) sections: HashMap<u64, typeset::Section>,
     pub(super) used: Vec<u64>,
     pub(super) remaining: usize,
@@ -174,6 +185,7 @@ impl Flow<'_> {
         );
         Laid {
             fields: std::mem::take(&mut self.fields),
+            anchors: std::mem::take(&mut self.anchors),
             sections: std::mem::take(&mut self.used),
             bounds: Laid::bounds(&rows),
             rows,
@@ -183,9 +195,22 @@ impl Flow<'_> {
     }
 
     /// 返回文字为 `text` 的按钮在宽度 `width` 中的宽度。
-    fn button_width(&mut self, text: &str, width: f32) -> f32 {
-        let w =
-            (self.m.text(Font::ui(self.size), text) + 2.0 * DIALOG_BUTTON_PAD).max(DIALOG_BUTTON_W);
+    fn button_width(&mut self, kind: &NodeKind, width: f32) -> f32 {
+        let NodeKind::Button {
+            text,
+            compact,
+            icon,
+            ..
+        } = kind
+        else {
+            return width;
+        };
+        if *compact {
+            return BUTTON_H.min(width);
+        }
+        let extra = if icon.is_some() { 22.0 } else { 0.0 };
+        let w = (self.m.text(Font::ui(self.size), text) + extra + 2.0 * DIALOG_BUTTON_PAD)
+            .max(DIALOG_BUTTON_W);
         w.min(width).ceil()
     }
 
@@ -207,8 +232,8 @@ impl Flow<'_> {
         for at in range {
             let node = &nodes[at];
             path.push(at as u16);
-            if let (NodeKind::Button { text, .. }, Some((right, top))) = (&node.kind, line) {
-                let w = self.button_width(text, width);
+            if let (NodeKind::Button { .. }, Some((right, top))) = (&node.kind, line) {
+                let w = self.button_width(&node.kind, width);
                 if right + BUTTON_GAP + w <= x + width {
                     let left = right + BUTTON_GAP;
                     self.node(node, path, (left, top, w), rows);
@@ -248,7 +273,7 @@ impl Flow<'_> {
         let fixed: Vec<Option<f32>> = nodes
             .iter()
             .map(|node| match &node.kind {
-                NodeKind::Button { text, .. } => Some(self.button_width(text, width)),
+                NodeKind::Button { .. } => Some(self.button_width(&node.kind, width)),
                 NodeKind::Control(caption, widget) => {
                     Some(self.control_size(caption, widget, width).0)
                 }
@@ -311,6 +336,23 @@ impl Flow<'_> {
 
     /// 把位置 `path` 上的节点 `node` 排在左边为 `x`、宽 `width` 的范围中，从 `y` 起，返回高度。
     fn node(
+        &mut self,
+        node: &PageNode,
+        path: &mut Vec<u16>,
+        pos: (f32, f32, f32),
+        rows: &mut Vec<PageRow>,
+    ) -> f32 {
+        let start = rows.len();
+        let h = self.place(node, path, pos, rows);
+        if let Some(id) = &node.id
+            && !rows[start..].iter().any(|row| row.holds(id))
+        {
+            self.anchors.push((id.clone(), pos.1, h));
+        }
+        h
+    }
+
+    fn place(
         &mut self,
         node: &PageNode,
         path: &mut Vec<u16>,
@@ -402,15 +444,22 @@ impl Flow<'_> {
                 primary,
                 disabled,
                 tooltip,
+                icon,
+                compact,
             } => {
-                let w = self.button_width(text, width);
+                let w = self.button_width(&node.kind, width);
                 let Some(id) = &node.id else { return 0.0 };
                 let kind = RowKind::Button {
                     id: id.clone(),
                     text: text.clone(),
                     primary: *primary,
                     disabled: *disabled,
-                    tip: tooltip.as_deref().map(Arc::from),
+                    icon: icon.clone(),
+                    compact: *compact,
+                    tip: tooltip
+                        .as_deref()
+                        .or_else(|| compact.then_some(text.as_str()))
+                        .map(Arc::from),
                 };
                 (kind, BUTTON_H, w)
             }
@@ -468,15 +517,57 @@ impl Flow<'_> {
             NodeKind::Typeset(typeset) => {
                 return self.typeset(node.scope(path), typeset, (x, y, width), rows);
             }
-            NodeKind::Box { row, gap, children } => {
+            NodeKind::Box {
+                row,
+                gap,
+                children,
+                card,
+                max_height,
+            } => {
                 let gap = gap.map(f32::from);
-                return match row {
-                    true => self.row(children, path, (x, y, width), gap.unwrap_or(ROW_GAP), rows),
-                    false => {
-                        let range = 0..children.len();
-                        self.column(children, range, path, (x, y, width), gap, rows)
-                    }
+                let mut layout = |flow: &mut Self, pos, out: &mut Vec<PageRow>| match row {
+                    true => flow.row(children, path, pos, gap.unwrap_or(ROW_GAP), out),
+                    false => flow.column(children, 0..children.len(), path, pos, gap, out),
                 };
+                if card.is_none() && max_height.is_none() {
+                    return layout(self, (x, y, width), rows);
+                }
+                let limit = max_height.map_or(f32::INFINITY, |h| h as f32);
+                let pad = if card.is_some() {
+                    12.0_f32.min((limit - 1.0) / 2.0)
+                } else {
+                    0.0
+                };
+                let inset = pad.min((width - 1.0) / 2.0);
+                let gutter = if max_height.is_some() {
+                    crate::theme::SCROLLBAR_HIT
+                } else {
+                    0.0
+                };
+                let inner = (width - inset - inset.max(gutter)).max(1.0);
+                let mut nested = Vec::new();
+                let outer = std::mem::take(&mut self.anchors);
+                let h = layout(self, (x + inset, 0.0, inner), &mut nested);
+                let content = Laid {
+                    anchors: std::mem::replace(&mut self.anchors, outer),
+                    bounds: Laid::bounds(&nested),
+                    rows: nested,
+                    h,
+                    fields: Vec::new(),
+                    sections: Vec::new(),
+                    images: HashMap::new(),
+                };
+                let key = max_height.map(|_| Arc::from(&*tabs_key(node.id.as_ref(), path)));
+                (
+                    RowKind::Container {
+                        key,
+                        card: *card,
+                        pad,
+                        content: Arc::new(content),
+                    },
+                    (h + 2.0 * pad).min(limit),
+                    width,
+                )
             }
             NodeKind::Tabs { .. } => return self.tabs(node, path, (x, y, width), rows),
         };

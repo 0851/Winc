@@ -35,7 +35,7 @@ impl Work {
 /// 需要按标签顺序分批处理的页面操作。
 pub(super) enum Operation {
     Render(Arc<PageTree>),
-    Update(String, Option<Box<PageNode>>),
+    Update(String, Option<Box<PageNode>>, bool),
     Title(String),
     Input {
         id: String,
@@ -97,7 +97,7 @@ impl Broadcast {
         if open.page == self.page
             && open.doc.0 <= self.end
             && self.tab.is_none_or(|tab| tab == open.doc.0)
-            && let Operation::Update(removed, None) = &self.operation
+            && let Operation::Update(removed, None, _) = &self.operation
             && (!self.checked
                 || !self.groups.is_empty()
                 || self.ready.as_ref().is_some_and(|r| r.removal.is_some()))
@@ -138,7 +138,7 @@ impl Broadcast {
                 ready.docs.push(open.doc);
                 self.added = tree.image_bytes();
             }
-            Operation::Update(id, node) => {
+            Operation::Update(id, node, _) => {
                 let Some(tree) = old.filter(|tree| tree.contains(id)) else {
                     return Ok(true);
                 };
@@ -175,7 +175,7 @@ impl Broadcast {
 
     /// 按组创建新树，旧树在各标签完成切换前仍可读取。
     fn prepare(&mut self, work: &mut Work) {
-        let Operation::Update(id, node) = &mut self.operation else {
+        let Operation::Update(id, node, wide) = &mut self.operation else {
             return;
         };
         let Some((tree, _)) = self.groups.last() else {
@@ -210,6 +210,7 @@ impl Broadcast {
         };
         let result = Arc::make_mut(&mut tree).update(id, replacement.map(|n| *n));
         debug_assert!(result.is_ok());
+        Arc::make_mut(&mut tree).wide |= *wide;
         self.ready = Some(Delivery {
             tree,
             docs,
@@ -276,7 +277,7 @@ impl App {
                 .flatten();
             let Some(at) = next else {
                 match &broadcast.operation {
-                    Operation::Update(id, _) if broadcast.groups.is_empty() => {
+                    Operation::Update(id, _, _) if broadcast.groups.is_empty() => {
                         let text = t!(
                             "plugin-log-code-update-missing",
                             id = id,

@@ -86,7 +86,7 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
 
 /// 在 `area` 中绘制进程已退出的侧栏页面 `doc`：淡色的原因 `message` 和重新启动按钮。
 fn draw_failed(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, message: &str, area: Rect) {
-    let (left, width, pad) = page_column(area);
+    let (left, width, pad) = page_column(area, false);
     let message = ellipsize(frame, message, app.fonts.ui, width);
     let row = Rect::new(left, area.y + pad, width, 20.0);
     ui_text(
@@ -231,6 +231,8 @@ struct RowPaint {
     wraps: HashMap<String, FieldPaint>,
     /// 页面的底色。
     base: Color,
+    bars: crate::layout::PageBars,
+    save_offsets: bool,
     /// 比正文列宽的表格的横向滚动位置。
     hscroll: HashMap<(u64, u16), f32>,
     /// 排好的内容中看得见的项，每个排好的内容借用一次。
@@ -278,13 +280,19 @@ impl RowPaint {
 fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect) {
     let size = app.fonts.ui;
     let font = [size, app.metrics.ui.cap_height];
-    let (left, width, pad) = page_column(area);
     let typing = app.focus == Focus::PageField && app.keyboard_page() == Some(doc);
     let focused = app.focus == app.page_home_focus(doc);
     let background = app
         .panes
         .drawing_background
         .then_some(app.editor.panes.focused);
+    let primary = background.is_none()
+        || !app
+            .editor
+            .panes
+            .others
+            .iter()
+            .any(|p| p.active == Some(doc));
     let mut cached = app.preview.pages.take(doc, background);
     let Some(page) = app.plugin_page_mut(doc) else {
         return;
@@ -293,11 +301,16 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         return;
     };
     let (tree, sidebar) = (Arc::clone(tree), page.sidebar);
+    let (left, width, pad) = page_column(area, tree.wide);
+    let mut bars = cached
+        .as_mut()
+        .map(|old| std::mem::take(&mut old.bars))
+        .unwrap_or_default();
     let mut view = std::mem::take(&mut page.view);
     let focus = focused.then(|| page.focus.take()).flatten();
     let typing = typing.then(|| page.focus.take()).flatten();
     let mut inputs = std::mem::take(&mut page.inputs);
-    let controls = std::mem::take(&mut page.controls);
+    bars.begin(app);
     let hscroll = std::mem::take(&mut view.hscroll);
     let mut wraps = cached
         .as_mut()
@@ -362,23 +375,37 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     layout.background = background;
     app.page_image_layout(&layout, rebuilt);
     layout.max_scroll = (layout.height + 2.0 * pad - area.h).max(0.0);
+    let mut controls = Default::default();
     let scroll = match app.plugin_page_mut(doc) {
         Some(page) => {
             page.view = view;
+            if primary
+                && !layout.pending
+                && let Some((id, end)) = page.view.reveal.take()
+            {
+                layout.reveal(page, &id, end, (area.h, pad));
+            }
+            controls = std::mem::take(&mut page.controls);
             let scroll = page.scroll.clamp(0.0, layout.max_scroll);
-            if background.is_none() && !layout.pending {
+            if primary && !layout.pending {
                 page.scroll = scroll;
             }
             scroll
         }
         None => 0.0,
     };
+    if primary && !layout.pending {
+        app.page_scroll_state(doc, layout.max_scroll - scroll <= area.h, &mut bars);
+    }
+    let thumb = bars.show(app, None, area, area, scroll, layout.max_scroll);
     // 滚动位置取整到物理像素，触控板的小数位移不使文字逐帧模糊。
     let scroll = (scroll * frame.scale()).round() / frame.scale();
     let top = area.y + pad - scroll;
     let mut paint = RowPaint {
         doc,
         stamp: app.page_hit_stamp(doc),
+        bars,
+        save_offsets: primary && !layout.pending,
         controls,
         labels: std::mem::take(&mut layout.labels),
         readouts: std::mem::take(&mut layout.readouts),
@@ -402,6 +429,11 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
             draw_row(app, frame, &mut paint, row, y + row.y, &block.laid.images);
         });
     }
+    if let Some((thumb, look)) = thumb {
+        draw_thumb(frame, &app.palette, thumb, look);
+    }
+    paint.bars.finish();
+    layout.bars = paint.bars;
     if background.is_some() {
         exchange_geometry(&mut paint.inputs, &mut paint.wraps);
     }
@@ -447,6 +479,49 @@ fn draw_row(
     // 横排的容器中各行并排，文字裁剪到自己的宽度，两侧留出字形伸出的余量。
     let clip = Rect::new(x - 2.0, area.y, row.w + 4.0, area.h).intersect(area);
     match &row.kind {
+        RowKind::Container {
+            card,
+            key,
+            pad,
+            content,
+        } => {
+            let base = paint.base;
+            if let Some(selected) = card {
+                let p = &app.palette;
+                paint.base = base.mix(p.text, if p.dark { 0.05 } else { 0.035 });
+                let border = if *selected { p.accent } else { p.popup_border };
+                frame.rect_clipped(rect, 8.0, paint.base, area);
+                frame.stroke_rounded(rect, 8.0, cpui_render::StrokeStyle::new(1.0), border, area);
+            }
+            let track = rect.inset(0.0, *pad);
+            let max = (content.h - track.h).max(0.0);
+            let offset = key
+                .as_ref()
+                .and_then(|key| app.plugin_page_mut(doc)?.view.offsets.get_mut(key))
+                .map_or(0.0, |at| {
+                    let offset = at.clamp(0.0, max);
+                    if paint.save_offsets {
+                        *at = offset;
+                    }
+                    offset
+                });
+            let top = track.y - (offset * frame.scale()).round() / frame.scale();
+            let clip = track.intersect(area);
+            paint.area = clip;
+            frame.within(clip, |frame| {
+                content.visible(clip.y - top, clip.bottom() - top, |child| {
+                    draw_row(app, frame, paint, child, top + child.y, images);
+                });
+                if let Some(key) = key
+                    && let Some((thumb, look)) =
+                        paint.bars.show(app, Some(key), track, clip, offset, max)
+                {
+                    draw_thumb(frame, &app.palette, thumb, look);
+                }
+            });
+            paint.area = area;
+            paint.base = base;
+        }
         RowKind::Heading(lines) => {
             let font = Font::ui(heading_size(size)).bold();
             draw_lines(
@@ -539,6 +614,8 @@ fn draw_row(
             primary,
             disabled,
             tip,
+            icon,
+            compact,
         } => {
             let rect = Rect::new(x, y, row.w, BUTTON_H);
             let at = app.hits.plugin_page.len();
@@ -547,9 +624,42 @@ fn draw_row(
                 true => ButtonRole::Primary,
                 false => ButtonRole::Normal,
             };
-            let room = (rect.w - 2.0 * DIALOG_BUTTON_PAD).max(0.0);
-            let label = clipped(&mut paint.labels, frame, text, size, room);
-            draw_action_button(app, frame, rect, label, role, !disabled, hovered);
+            if let Some(icon) = icon {
+                let (fill, ink) = action_colours(&app.palette, role, !disabled, hovered);
+                frame.rect_clipped(rect, RADIUS_ROW, fill, area);
+                let (cx, cy) = center(rect);
+                let mut left = cx - 8.0;
+                if !compact {
+                    let room = (rect.w - 2.0 * DIALOG_BUTTON_PAD - 22.0).max(0.0);
+                    let label = clipped(&mut paint.labels, frame, text, size, room);
+                    left = (cx - (frame.measure(Font::ui(size), label) + 22.0) / 2.0).round();
+                    ui_text(
+                        frame,
+                        app,
+                        left + 22.0,
+                        rect,
+                        label,
+                        ink,
+                        rect.intersect(area),
+                    );
+                }
+                let edge = (16.0 * frame.scale()).round().max(1.0) as u32;
+                let pixels = icon.coloured(edge, ink);
+                let scale = 16.0 / pixels.width.max(pixels.height).max(1) as f32;
+                let (w, h) = (pixels.width as f32 * scale, pixels.height as f32 * scale);
+                let dest = Rect::new(left + 8.0 - w / 2.0, cy - h / 2.0, w, h);
+                frame.pixels_scaled(
+                    dest,
+                    pixels.width,
+                    pixels.height,
+                    &pixels.rgba,
+                    rect.intersect(area),
+                );
+            } else {
+                let room = (rect.w - 2.0 * DIALOG_BUTTON_PAD).max(0.0);
+                let label = clipped(&mut paint.labels, frame, text, size, room);
+                draw_action_button(app, frame, rect, label, role, !disabled, hovered);
+            }
             if paint.focused(id) {
                 let ring = rect.inset(-2.0, -2.0);
                 let accent = app.palette.accent;

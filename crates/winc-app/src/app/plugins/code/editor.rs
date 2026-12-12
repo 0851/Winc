@@ -33,6 +33,8 @@ enum Failure {
     ReadOnly(&'static str),
     /// 没有可用的用户操作。
     NoInteraction,
+    /// 页面不可见或不再是最近操作的目标。
+    PageDenied,
 }
 
 impl Failure {
@@ -44,6 +46,7 @@ impl Failure {
             Self::Changed => DOCUMENT_CHANGED,
             Self::ReadOnly(_) => READ_ONLY,
             Self::NoInteraction => NO_INTERACTION,
+            Self::PageDenied => host::DENIED,
         }
     }
 
@@ -54,6 +57,7 @@ impl Failure {
             Self::TooLarge => t!("plugin-log-code-document-too-large").to_owned(),
             Self::Changed => t!("plugin-log-code-document-changed").to_owned(),
             Self::ReadOnly(reason) => (*reason).to_owned(),
+            Self::PageDenied => t!("plugin-page-navigation-denied").to_owned(),
             Self::NoInteraction => t!("plugin-log-code-edit-no-interaction").to_owned(),
         }
     }
@@ -174,6 +178,10 @@ impl App {
                 }
                 Err(failure) => Err(failure),
             },
+            Ok(Request::Navigate { page, tab, id, end }) => self
+                .navigate_page(plugin, &page, tab, id, end, received)
+                .map(|()| Json::Null)
+                .ok_or(Failure::PageDenied),
             Ok(Request::ApplyEdit(edit)) => self.code_apply_edit(plugin, &edit, received),
             Ok(Request::Host(request)) => {
                 return self.code_host(plugin, id, method, request, received, receipt);

@@ -12,13 +12,23 @@ pub(crate) const ICON_EDGE: f32 = 16.0;
 #[derive(Debug)]
 struct Svg {
     text: String,
+    hash: u64,
     drawing: Drawing,
     masks: Mutex<BTreeMap<u32, Arc<Pixels>>>,
     colours: Mutex<Vec<(u32, Color, Arc<Pixels>)>>,
 }
 
+/// 可按尺寸和颜色复用的插件图标。
 #[derive(Debug, Clone)]
-pub(in crate::app::plugins) struct Icon(Arc<Svg>);
+pub(crate) struct Icon(Arc<Svg>);
+
+impl Eq for Icon {}
+
+impl std::hash::Hash for Icon {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_u64(self.0.hash);
+    }
+}
 
 impl PartialEq for Icon {
     fn eq(&self, other: &Self) -> bool {
@@ -27,8 +37,13 @@ impl PartialEq for Icon {
 }
 
 impl Icon {
-    /// 读取按钮图标：插件目录中的 SVG 文件，或 Winc 内置图标。
-    fn of(folder: &Path, icon: &ButtonIcon) -> Option<Self> {
+    /// 图标源文件占用的字节数。
+    pub(in crate::app::plugins) fn bytes(&self) -> usize {
+        self.0.text.len()
+    }
+
+    /// 在插件目录中解析图标。
+    pub(in crate::app::plugins) fn of(folder: &Path, icon: &ButtonIcon) -> Option<Self> {
         match icon {
             ButtonIcon::File(path) => Self::load(folder, path),
             ButtonIcon::Builtin(name) => {
@@ -79,7 +94,11 @@ impl Icon {
         if !drawing.width.is_finite() || !drawing.height.is_finite() {
             return None;
         }
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::hash::DefaultHasher::new();
+        text.hash(&mut hash);
         Some(Self(Arc::new(Svg {
+            hash: hash.finish(),
             text,
             drawing,
             masks: Mutex::default(),
@@ -88,7 +107,7 @@ impl Icon {
     }
 
     /// 保留最近使用的四种尺寸与颜色组合。
-    pub(in crate::app::plugins) fn coloured(&self, edge: u32, colour: Color) -> Arc<Pixels> {
+    pub(crate) fn coloured(&self, edge: u32, colour: Color) -> Arc<Pixels> {
         let mut cache = self
             .0
             .colours

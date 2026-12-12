@@ -910,6 +910,17 @@ impl App {
                 len / 2.0
             }
         };
+        if self.plugins.is_some()
+            && let Some(doc) = self.page_at(x, y).or_else(|| self.sidebar_page_at(x, y))
+        {
+            let (revision, view, ..) = self.page_hit_stamp(doc);
+            return self
+                .preview
+                .pages
+                .bars(doc, revision, view)
+                .find(|b| b.clip.contains(x, y) && x >= b.track.right() - SCROLLBAR_HIT)
+                .map(|b| (b.bar, grab(y, b.thumb.y, b.thumb.h)));
+        }
         // 搜索视图的结果列表与文件树占用侧栏中的同一区域，先判断结果列表。
         if self.panel_shown() {
             let results = self.panel_parts().results;

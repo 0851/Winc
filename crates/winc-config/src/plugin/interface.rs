@@ -113,6 +113,13 @@ pub enum ButtonIcon {
     Builtin(&'static str),
 }
 
+impl ButtonIcon {
+    /// 按插件清单的规则校验内置图标名称或相对路径。
+    pub fn from_json(value: &Json) -> Option<Self> {
+        button_icon(value).ok()
+    }
+}
+
 /// 插件按钮及其显示条件。
 #[derive(Debug, Clone)]
 pub struct Button {

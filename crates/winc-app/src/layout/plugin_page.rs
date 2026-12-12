@@ -9,6 +9,8 @@ use winc_editor::DocumentId;
 use winc_preview::markdown::Block;
 use winc_typeset::{LaidBlock, Memo};
 
+mod bars;
+pub(crate) use bars::PageBars;
 mod code;
 mod controls;
 mod flow;
@@ -151,12 +153,27 @@ pub(crate) enum RowKind {
         /// 条的色调。
         tone: Option<Tone>,
     },
+    /// 独立裁剪的容器，子行纵坐标从内边距下沿算起。
+    Container {
+        /// 卡片的选中状态。
+        card: Option<bool>,
+        /// 上下内边距。
+        pad: f32,
+        /// 可滚动容器的标识。
+        key: Option<Arc<str>>,
+        /// 子行及其纵向索引。
+        content: Arc<Laid>,
+    },
     /// 按钮。
     Button {
         /// 点击时发回插件的标识。
         id: Arc<str>,
         /// 按钮文字。
         text: String,
+        /// 已解析的图标。
+        icon: Option<crate::app::plugins::pages::ButtonImage>,
+        /// 是否只绘制图标。
+        compact: bool,
         /// 是否用强调色绘制。
         primary: bool,
         /// 是否不可点击。
@@ -315,6 +332,7 @@ pub(crate) enum Gap {
 /// 一个块排好的各行。
 #[derive(Debug)]
 pub(crate) struct Laid {
+    anchors: Vec<(Arc<str>, f32, f32)>,
     fields: Vec<FieldSlot>,
     sections: Vec<u64>,
     /// 各行，位置相对块的上沿。
@@ -372,9 +390,71 @@ impl Laid {
         }
     }
 
+    /// 按文档顺序遍历各级容器内的行，用于核对排版缓存和链接。
+    pub(crate) fn all_rows(&self) -> impl Iterator<Item = &PageRow> + Clone {
+        let mut rows = self.rows.iter();
+        let mut parents = Vec::new();
+        std::iter::from_fn(move || {
+            loop {
+                if let Some(row) = rows.next() {
+                    if let RowKind::Container { content, .. } = &row.kind {
+                        parents.push(rows.clone());
+                        rows = content.rows.iter();
+                    }
+                    return Some(row);
+                }
+                rows = parents.pop()?;
+            }
+        })
+    }
+
+    /// 从内到外调整滚动位置，将目标在容器内可见的部分交给外层。
+    fn locate(
+        &self,
+        key: &str,
+        option: Option<u16>,
+        view: &mut PageView,
+        end: bool,
+    ) -> Option<(f32, f32)> {
+        for row in &self.rows {
+            if let RowKind::Container {
+                key: id,
+                content,
+                pad,
+                ..
+            } = &row.kind
+            {
+                let Some((top, h)) = content.locate(key, option, view, end) else {
+                    continue;
+                };
+                let room = row.h - 2.0 * pad;
+                let max = (content.h - room).max(0.0);
+                let mut offset = 0.0;
+                if let Some(id) = id
+                    && max > 0.0
+                {
+                    let old = view.offsets.get(id).copied().unwrap_or_default();
+                    offset = expose(old, top, h, room, end).clamp(0.0, max);
+                    if old != offset {
+                        view.offsets.insert(id.clone(), offset);
+                        view.geometry += 1;
+                    }
+                }
+                return Some((row.y + pad + (top - offset).max(0.0), h.min(room)));
+            }
+            if let Some(span) = row.focus_box(key, option) {
+                return Some(span);
+            }
+        }
+        self.anchors
+            .iter()
+            .find(|(id, ..)| &**id == key)
+            .map(|&(_, y, h)| (y, h))
+    }
+
     /// 各行用到的排版缓存条目，见 [`Memo::sweep`]。
     fn memo_keys(&self) -> impl Iterator<Item = &[u64]> + Clone {
-        self.rows.iter().filter_map(|row| match &row.kind {
+        self.all_rows().filter_map(|row| match &row.kind {
             RowKind::Typeset(row) => Some(&*row.laid.memo),
             _ => None,
         })
@@ -500,12 +580,16 @@ pub(crate) struct PageLayout {
     pub height: f32,
     /// 上次绘制时内容滚动的上限（逻辑像素）。
     pub max_scroll: f32,
+    /// 页面和各层容器的可见滚动条。
+    pub bars: PageBars,
 }
 
 /// 返回编辑区 `area` 中正文列的左边、宽度和上下留白（逻辑像素）。
-pub(crate) fn page_column(area: Rect) -> (f32, f32, f32) {
+pub(crate) fn page_column(area: Rect, wide: bool) -> (f32, f32, f32) {
     let pad = if area.w >= 600.0 { PAD } else { PAD_NARROW };
-    let width = (area.w - pad * 2.0).clamp(1.0, MAX_WIDTH).floor();
+    let width = (area.w - pad * 2.0)
+        .clamp(1.0, if wide { 1200.0 } else { MAX_WIDTH })
+        .floor();
     let left = (area.x + (area.w - width) / 2.0).round();
     (left, width, pad)
 }
@@ -525,7 +609,40 @@ pub(crate) fn heading_line(size: f32) -> f32 {
     (heading_size(size) * HEADING_LEADING).round()
 }
 
+fn expose(scroll: f32, top: f32, height: f32, room: f32, end: bool) -> f32 {
+    let bottom = top + height - room;
+    if end && bottom > top {
+        bottom
+    } else {
+        scroll.max(bottom).min(top)
+    }
+}
+
 impl PageLayout {
+    /// 根据当前布局定位节点，必要时先滚动各级容器。
+    pub(crate) fn reveal(
+        &self,
+        page: &mut crate::app::plugins::pages::PluginPage,
+        key: &str,
+        end: bool,
+        (height, pad): (f32, f32),
+    ) {
+        let option = page.option_cursor(key);
+        for block in &self.blocks {
+            if let Some((y, h)) = block.laid.locate(key, option, &mut page.view, end) {
+                page.scroll = expose(
+                    page.scroll,
+                    block.y + y,
+                    h,
+                    (height - 2.0 * pad).max(1.0),
+                    end,
+                )
+                .clamp(0.0, self.max_scroll);
+                break;
+            }
+        }
+    }
+
     /// 图片库变化后只核对本布局引用的名称。
     pub(crate) fn refresh_assets(&mut self, revision: u64, measure: &dyn PageMeasure) {
         if self.key.images != revision
@@ -569,6 +686,7 @@ impl PageLayout {
             size: key.font[0],
             width: key.width,
             fields: Vec::new(),
+            anchors: Vec::new(),
             sections,
             used: Vec::new(),
             remaining: 128,
@@ -653,6 +771,7 @@ impl PageLayout {
             memo,
             height: y,
             max_scroll: 0.0,
+            bars: PageBars::default(),
         }
     }
 }
@@ -707,6 +826,9 @@ impl PageLayouts {
                 drop -= 1;
                 return false;
             }
+            if !layout.drawn {
+                layout.bars = PageBars::default();
+            }
             layout.drawn = false;
             true
         });
@@ -729,41 +851,15 @@ impl PageLayouts {
         self.entries.retain(|layout| layout.doc != doc);
     }
 
-    /// 返回使页面 `doc` 中焦点键为 `key` 的节点完整落在可视范围内的滚动位置（逻辑像素），
-    /// 已在范围内时返回 `scroll` 本身。
-    ///
-    /// `view_h` 是编辑区的高度，`pad` 是正文列上下的留白，节点与可视范围的边缘至少相距 `pad`。
-    /// 页面还没有布局，或没有这个节点时返回 `None`。
-    pub(crate) fn scroll_to_show(
-        &self,
-        doc: DocumentId,
-        key: &str,
-        option: Option<u16>,
-        (view_h, pad): (f32, f32),
-        scroll: f32,
-    ) -> Option<f32> {
-        let layout = self
-            .entries
+    /// 返回页面当前前台布局。
+    pub(crate) fn current(&self, doc: DocumentId) -> Option<&PageLayout> {
+        self.entries
             .iter()
-            .find(|layout| layout.doc == doc && layout.background.is_none())?;
-        let (top, h) = (layout.blocks.iter()).find_map(|block| {
-            let (top, h) = block
-                .laid
-                .rows
-                .iter()
-                .find_map(|row| row.focus_box(key, option))?;
-            Some((block.y + top, h))
-        })?;
-        let lowest = top + h + 2.0 * pad - view_h;
-        Some(scroll.max(lowest).min(top))
+            .find(|layout| layout.doc == doc && layout.background.is_none())
     }
 
     /// 返回页面 `doc` 内容滚动的上限（逻辑像素），还没有绘制过时为 0。
     pub(crate) fn max_scroll(&self, doc: DocumentId) -> f32 {
-        let found = self
-            .entries
-            .iter()
-            .find(|layout| layout.doc == doc && layout.background.is_none());
-        found.map_or(0.0, |layout| layout.max_scroll)
+        self.current(doc).map_or(0.0, |layout| layout.max_scroll)
     }
 }

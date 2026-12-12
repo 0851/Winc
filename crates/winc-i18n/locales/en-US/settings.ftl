@@ -839,6 +839,7 @@ settings-plugin-error = Error
 settings-plugin-provides-files = File access
 settings-plugin-permission-workspace = Read and write files in the workspace folder
 settings-plugin-permission-all-files = Read and write all accessible files locally and on the workspace SSH host
+plugin-page-navigation-denied = Winc could not move to that control. Check that the page is visible, that you last used this page and that the target is available.
 plugin-log-code-denied = The plugin does not have permission for this request.
 plugin-log-code-session-lost = The SSH connection changed. The request was cancelled.
 plugin-log-code-run-unknown = Winc could not confirm whether the SSH command ran. Check its effects before retrying.

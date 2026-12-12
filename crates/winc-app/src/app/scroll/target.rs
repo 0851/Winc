@@ -355,7 +355,7 @@ impl App {
                 if (sx == 0.0 || !self.scroll_page_table(id, (x, y), sx))
                     && !self.scroll_code_cell(id, (x, y), dy)
                 {
-                    self.scroll_page_by(id, dy);
+                    self.scroll_page_boxes(id, (x, y), dy);
                 }
             }
             ScrollTarget::Editor(id) => self.scroll_editor_by_pixels(id, sx, sy),

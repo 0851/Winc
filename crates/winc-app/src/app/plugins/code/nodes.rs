@@ -1,6 +1,9 @@
 //! 页面节点的读取：校验插件给出的节点树，按上限截取，标识去重。在读取线程中调用。
 
-use std::collections::HashSet;
+use crate::app::plugins::pages::ButtonImage;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use winc_config::Json;
@@ -38,9 +41,57 @@ pub(super) const MAX_TABS: usize = 64;
 /// 容器子节点之间间距的上限（逻辑像素）。
 pub(super) const MAX_GAP: f64 = 64.0;
 
+/// 图标在每个进程的读取线程中解析，最多保留两代，每代至多 128 项。
+#[derive(Debug, Default)]
+pub(super) struct PageIcons {
+    folder: Option<PathBuf>,
+    current: RefCell<HashMap<String, Option<ButtonImage>>>,
+    previous: RefCell<HashMap<String, Option<ButtonImage>>>,
+}
+
+impl PageIcons {
+    /// 以插件目录为起点读取相对路径。
+    pub(super) fn new(folder: PathBuf) -> Self {
+        Self {
+            folder: Some(folder),
+            ..Self::default()
+        }
+    }
+
+    fn get(&self, value: &Json) -> Option<ButtonImage> {
+        let name = value.as_str().filter(|s| s.len() <= 1024)?;
+        let mut current = self.current.borrow_mut();
+        if let Some(icon) = current.get(name) {
+            return icon.clone();
+        }
+        let mut previous = self.previous.borrow_mut();
+        let icon = previous.remove(name).unwrap_or_else(|| {
+            let icon = winc_config::plugin::ButtonIcon::from_json(value)?;
+            if self.folder.is_none() && matches!(icon, winc_config::plugin::ButtonIcon::File(_)) {
+                return None;
+            }
+            let image = ButtonImage::of(
+                self.folder
+                    .as_deref()
+                    .unwrap_or_else(|| std::path::Path::new("")),
+                &icon,
+            )?;
+            image.mask(16);
+            image.mask(32);
+            Some(image)
+        });
+        if current.len() == 128 {
+            *previous = std::mem::take(&mut *current);
+        }
+        current.insert(name.to_owned(), icon.clone());
+        icon
+    }
+}
+
 /// 读取节点时的计数：各项上限剩余的量和已用过的标识。
 #[derive(Debug)]
-pub(super) struct Reader {
+pub(super) struct Reader<'a> {
+    icons: &'a PageIcons,
     /// 局部替换不允许截断内容。
     strict: bool,
     /// 还可以保留的文字字符数。
@@ -64,10 +115,11 @@ pub(super) struct Reader {
     pub(super) dropped: usize,
 }
 
-impl Reader {
+impl<'a> Reader<'a> {
     /// 各项上限都未使用的计数。
-    pub(super) fn new() -> Self {
+    pub(super) fn new(icons: &'a PageIcons) -> Self {
         Self {
+            icons,
             strict: false,
             text: MAX_PAGE_TEXT,
             cells: MAX_PAGE_CELLS,
@@ -83,10 +135,10 @@ impl Reader {
     }
 
     /// 读取局部替换的完整子树。
-    pub(super) fn replacement() -> Self {
+    pub(super) fn replacement(icons: &'a PageIcons) -> Self {
         Self {
             strict: true,
-            ..Self::new()
+            ..Self::new(icons)
         }
     }
 
@@ -395,8 +447,17 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
             let tooltip = (item.get("tooltip").and_then(Json::as_str))
                 .map(|tip| plain(tip, MAX_TOOLTIP, true))
                 .filter(|tip| !tip.trim().is_empty());
+            let compact = flag(item, "compact");
+            let text = if compact || item.get("icon").is_some() {
+                text()?
+            } else {
+                text().unwrap_or_else(|| id.to_owned())
+            };
+            let icon = item.get("icon").and_then(|value| reader.icons.get(value));
             Some(NodeKind::Button {
-                text: text().unwrap_or_else(|| id.to_owned()),
+                text,
+                compact: compact && icon.is_some(),
+                icon,
                 primary: flag(item, "primary"),
                 disabled: flag(item, "disabled"),
                 tooltip,
@@ -428,6 +489,13 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
                 Some(gap) => Some(gap.as_number().filter(|gap| gap.is_finite())?),
             };
             Some(NodeKind::Box {
+                card: (item.get("style").and_then(Json::as_str) == Some("card"))
+                    .then(|| flag(item, "selected")),
+                max_height: item
+                    .get("maxHeight")
+                    .and_then(Json::as_number)
+                    .filter(|n| n.is_finite() && *n > 0.0)
+                    .map(|n| n.round().max(1.0) as u32),
                 row: item.get("direction").and_then(Json::as_str) == Some("row"),
                 gap: gap.map(|gap| gap.clamp(0.0, MAX_GAP).round() as u16),
                 children: Default::default(),

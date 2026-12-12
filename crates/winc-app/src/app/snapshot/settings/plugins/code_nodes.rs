@@ -23,6 +23,52 @@ fn page_app(name: &str) -> (App, std::path::PathBuf) {
     (app, dir)
 }
 
+/// 滚动嵌套容器后旧按钮坐标立即失效，局部更新保留偏移，定位只移动目标所在的容器。
+#[test]
+fn page_nested_scroll_invalidates_hits_and_preserves_the_container() {
+    let (mut app, dir) = page_app("settings-plugin-page-box");
+    let doc = app.editor.active().unwrap().id;
+    app.code_message(
+        "acme.a",
+        r#"{"method":"winc/render","params":{"page":"main","width":"wide","nodes":[
+        {"type":"box","id":"outer","maxHeight":120,"style":"card","selected":true,"children":[
+            {"type":"box","id":"inner","maxHeight":80,"children":[
+                {"type":"button","id":"run","text":"Run","icon":"winc:run","compact":true},
+                {"type":"text","id":"out","text":"一\n二\n三\n四\n五\n六\n七\n八\n九"},
+                {"type":"input","id":"name"}]},
+            {"type":"text","text":"下\n一\n行"}]}]}}"#,
+    );
+    paint(&mut app);
+    let (rect, hit) = &app.hits.plugin_page[0];
+    assert_eq!(&*hit.id, "run");
+    assert_eq!(rect.w, rect.h);
+    let at = (rect.x + 4.0, rect.y + 4.0);
+    app.scroll_target_by(crate::app::ScrollTarget::Page(doc), at, false, (0.0, -48.0));
+    assert!(app.page_hit_at(0, at).is_none());
+    update_node(
+        &mut app,
+        "out",
+        node(
+            "text",
+            &[("text", text("新\n一\n二\n三\n四\n五\n六\n七\n八\n九"))],
+        ),
+    );
+    paint(&mut app);
+    let offsets = &app.plugin_page(doc).unwrap().view.offsets;
+    assert_eq!(offsets["inner"], 48.0);
+    assert!(!offsets.contains_key("outer"));
+    assert!(!app.hits.plugin_page.iter().any(|(_, h)| &*h.id == "name"));
+    app.page_interaction(Some(doc));
+    app.code_message(
+        "acme.a",
+        r#"{"id":1,"method":"winc/focus","params":{"page":"main","id":"name"}}"#,
+    );
+    paint(&mut app);
+    assert!(app.hits.plugin_page.iter().any(|(_, h)| &*h.id == "name"));
+    assert_eq!(app.focused_page_field().unwrap().id, "name");
+    delete_for_test(&dir).unwrap();
+}
+
 fn slider_page(name: &str) -> (App, std::path::PathBuf, cpui_render::Rect) {
     let (mut app, dir) = page_app(name);
     render_slider(&mut app, 2.0);

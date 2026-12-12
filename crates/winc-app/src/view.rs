@@ -886,9 +886,16 @@ fn draw_action_button(
     enabled: bool,
     hovered: bool,
 ) {
-    let p = &*app.palette;
+    let (fill, color) = action_colours(&app.palette, role, enabled, hovered);
+    frame.rounded(rect, RADIUS_ROW, fill);
+    let w = frame.measure(Font::ui(app.fonts.ui), text);
+    let at = (center(rect).0 - w / 2.0).round();
+    ui_text(frame, app, at, rect, text, color, rect);
+}
+
+fn action_colours(p: &Palette, role: ButtonRole, enabled: bool, hovered: bool) -> (Color, Color) {
     let hovered = enabled && hovered;
-    let (fill, color) = match (role, enabled, hovered) {
+    match (role, enabled, hovered) {
         (_, false, _) => (p.hover, p.text_dim),
         (ButtonRole::Primary, true, false) => (p.accent_fill, p.text_on_accent),
         (ButtonRole::Primary, true, true) => (p.accent_fill.alpha(0.85), p.text_on_accent),
@@ -898,11 +905,7 @@ fn draw_action_button(
         (ButtonRole::Normal, true, true) => (p.selected_inactive, p.text),
         (ButtonRole::Destructive, true, false) => (p.hover, p.error),
         (ButtonRole::Destructive, true, true) => (p.selected_inactive, p.error),
-    };
-    frame.rounded(rect, RADIUS_ROW, fill);
-    let w = frame.measure(Font::ui(app.fonts.ui), text);
-    let at = (center(rect).0 - w / 2.0).round();
-    ui_text(frame, app, at, rect, text, color, rect);
+    }
 }
 
 /// 绘制显示进度的主按钮，文字居中：灰底上从左向右铺强调色，宽度占按钮的 `fraction`（0 到 1）。

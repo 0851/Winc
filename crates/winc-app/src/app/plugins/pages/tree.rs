@@ -176,6 +176,10 @@ pub(crate) enum NodeKind {
     Button {
         /// 按钮文字。
         text: String,
+        /// 由读取线程解析的图标。
+        icon: Option<super::ButtonImage>,
+        /// 是否只显示图标。
+        compact: bool,
         /// 是否用强调色绘制。
         primary: bool,
         /// 是否不可点击。
@@ -214,6 +218,10 @@ pub(crate) enum NodeKind {
         row: bool,
         /// 子节点之间的间距（逻辑像素），没有时按节点种类而定。
         gap: Option<u16>,
+        /// 卡片的选中状态，普通容器没有此值。
+        card: Option<bool>,
+        /// 容器的高度上限，单位为逻辑像素。
+        max_height: Option<u32>,
         /// 子节点。
         children: Nodes,
     },
@@ -418,6 +426,9 @@ impl NodeKind {
                         })
                         .sum::<usize>()
             }
+            Self::Button {
+                icon: Some(icon), ..
+            } => icon.bytes(),
             Self::Link { url: Some(url), .. } => url.capacity(),
             Self::Media(m) => media(m),
             Self::Anim(a) => {
@@ -488,6 +499,8 @@ pub(crate) enum UpdateError {
 pub(crate) struct PageTree {
     /// 顶层的节点，自上而下排列。
     pub roots: Nodes,
+    /// 是否使用宽正文列。
+    pub wide: bool,
     /// 内容的版本号，每棵新的或改过的树各不相同，布局据此判断是否重排。
     pub revision: u64,
     /// 未改动图片引用的替换沿用原来的引用版本。
@@ -507,6 +520,7 @@ impl PageTree {
     pub(crate) fn new(roots: Vec<PageNode>) -> Self {
         let mut tree = Self {
             roots: roots.into(),
+            wide: false,
             revision: 0,
             asset_revision: 0,
             animated: false,
@@ -536,6 +550,7 @@ impl PageTree {
     /// 仅在比对整页渲染结果时合并顶层散列。
     pub(in crate::app::plugins) fn hash(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
+        self.wide.hash(&mut hasher);
         self.roots.hash(&mut hasher);
         hasher.finish()
     }
@@ -558,7 +573,11 @@ impl PageTree {
     }
 
     /// 沿索引路径检查各级标签组，仅返回当前展开的节点。
-    pub(super) fn visible(&self, id: &str, view: &super::PageView) -> Option<&PageNode> {
+    pub(in crate::app::plugins) fn visible(
+        &self,
+        id: &str,
+        view: &super::PageView,
+    ) -> Option<&PageNode> {
         let path = self.ids.get(id)?;
         let mut nodes = &self.roots;
         for (level, &at) in path.iter().enumerate() {

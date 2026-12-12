@@ -70,6 +70,13 @@ impl App {
     pub(in crate::app::plugins) fn detach_pages(&mut self, plugin: Option<&str>) {
         self.flush_page_inputs();
         let composing = self.composing_page();
+        if let Some((doc, _, _)) = self.plugins.as_ref().and_then(|p| p.pages.interaction)
+            && self
+                .plugin_page(doc)
+                .is_some_and(|p| plugin.is_none_or(|name| p.plugin == name))
+        {
+            self.clear_page_target(doc);
+        }
         if let Some(id) = self.plugins.as_ref().and_then(|p| p.pages.typing)
             && self
                 .plugin_page(id)

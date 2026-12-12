@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// 读写文件或准备差异的时限。
 pub(super) const FILE_TIMEOUT: Duration = Duration::from_secs(60);
 /// 缺少批准的权限。
-const DENIED: i32 = -32010;
+pub(super) const DENIED: i32 = -32010;
 /// 文件版本与页面读入时不符。
 const CONFLICT: i32 = -32011;
 /// 每路输出保留的字节数（4 MiB）。

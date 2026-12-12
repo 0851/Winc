@@ -169,12 +169,20 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(7.0)),
+        ("revision", Json::Number(8.0)),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
         ("limits", limits()),
         ("nodes", names(NODE_TYPES.iter().copied())),
-        ("notifications", names(NOTIFICATIONS.iter().map(|p| p.0))),
+        (
+            "notifications",
+            names(
+                PAGE_NOTIFICATIONS
+                    .iter()
+                    .map(|p| p.0)
+                    .chain(NOTIFICATIONS.iter().map(|p| p.0)),
+            ),
+        ),
         ("requests", names(REQUESTS.iter().map(|p| p.0))),
         (
             "events",
@@ -187,6 +195,8 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/pageClosed",
                 "winc/pageMoved",
                 "winc/click",
+                "winc/focused",
+                "winc/scrolled",
                 "winc/input",
                 "winc/change",
                 "winc/submit",
@@ -208,7 +218,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("heading", "id text"),
                 ("text", "id text muted spans mono tone"),
                 ("separator", "id"),
-                ("button", "id text primary disabled tooltip"),
+                ("button", "id text primary disabled tooltip icon compact"),
                 ("code", "id text language editable label disabled tooltip"),
                 ("link", "id text url"),
                 ("list", "id items ordered"),
@@ -236,7 +246,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "animation",
                     "id frames width height autoplay loop durations labels",
                 ),
-                ("box", "id direction gap children"),
+                ("box", "id direction gap children style selected maxHeight"),
                 ("tabs", "id kind titles children selected"),
             ]),
         ),
@@ -267,8 +277,12 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/submit", "tab version"),
                 ("winc/input", "tab version"),
                 ("winc/change", "tab version"),
-                ("winc/render", "tab"),
-                ("winc/update", "tab"),
+                ("winc/render", "tab width"),
+                ("winc/update", "tab width"),
+                ("winc/focus", "page tab id at"),
+                ("winc/reveal", "page tab id"),
+                ("winc/focused", "page tab id"),
+                ("winc/scrolled", "page tab nearEnd"),
                 ("winc/setTitle", "tab"),
                 ("winc/setInput", "tab"),
                 ("winc/notify", "level"),

@@ -11,6 +11,9 @@ impl App {
     pub(in crate::app) fn on_mouse_down(&mut self, button: MouseButton) {
         // 上一次按下没有收到松开：不再等它。
         self.pointer.deferred_press = None;
+        if self.plugins.is_some() {
+            self.page_interaction(None);
+        }
         if button == MouseButton::Left
             && let Some(press) = self.deferred_target(self.pointer.mouse)
         {
@@ -476,6 +479,28 @@ impl App {
             }
             target => target,
         };
+        if self.plugins.is_some()
+            && matches!(
+                target,
+                Target::None
+                    | Target::Editor
+                    | Target::Tree(_)
+                    | Target::Scrollbar(Scrollbar::Page(_), _)
+            )
+            && let Some(doc) = self.page_at(x, y).or_else(|| self.sidebar_page_at(x, y))
+        {
+            self.page_interaction(Some(doc));
+            if !matches!(target, Target::Scrollbar(..)) {
+                self.leave_page_field(doc);
+                self.set_focus(self.page_home_focus(doc));
+                if let Some(page) = self.plugin_page_mut(doc) {
+                    page.focus = None;
+                }
+                self.report_page_focus();
+                self.request_redraw();
+                return;
+            }
+        }
         // 点在快速打开、名字输入框以外：先收尾，再按点到的部件处理这次按下。
         if self.settles_outside_press(&target) {
             self.settle_outside_press();
@@ -630,6 +655,9 @@ impl App {
                     self.tabs.rename_pending = can_rename.then_some(id).flatten();
                     self.pointer.pressed_tab = id;
                     self.press_tab(index, (x, y));
+                    if self.plugins.is_some() && self.editor.active == Some(index) {
+                        self.page_interaction(id);
+                    }
                     if double && preview {
                         self.keep_tab(index);
                     } else if double
@@ -652,7 +680,10 @@ impl App {
             Target::ResizeEdge(direction) => self.start_resize(direction),
             Target::Tree(_) => self.click_tree(x, y),
             Target::Placeholder(action) => self.run_placeholder_action(action),
-            Target::PluginPage(index) => self.click_page_button(index),
+            Target::PluginPage(index) => {
+                self.click_page_button(index);
+                self.report_page_focus();
+            }
             Target::Suggest(row) => self.accept_suggest(row),
             Target::SelectionTool(tool) => self.run_selection_tool(tool),
             // 文件栏的右边缘：双击恢复默认宽度，否则开始拖动。

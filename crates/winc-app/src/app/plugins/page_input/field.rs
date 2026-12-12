@@ -103,7 +103,10 @@ impl App {
         dy: f32,
     ) -> bool {
         let Some((_, hit)) = self.hits.plugin_page.iter().find(|(rect, hit)| {
-            hit.doc == doc && hit.kind == HitKind::Field && rect.contains(at.0, at.1)
+            hit.doc == doc
+                && hit.kind == HitKind::Field
+                && rect.contains(at.0, at.1)
+                && hit.stamp == self.page_hit_stamp(doc)
         }) else {
             return false;
         };
@@ -224,6 +227,7 @@ impl App {
         let Some(doc) = self.keyboard_page() else {
             return false;
         };
+        self.page_interaction(Some(doc));
         let shift = self.pointer.modifiers.shift_key();
         let Some(input) = self.focused_page_field() else {
             return false;
@@ -267,6 +271,7 @@ impl App {
                 if let Some(page) = self.plugin_page_mut(doc) {
                     page.focus = Some(anchor);
                 }
+                self.report_page_focus();
             }
             Key::Named(NamedKey::Enter) if code && !shift && !cmd => self.edit_field(newline),
             Key::Named(NamedKey::Enter) if code => self.submit_page_field(doc),
