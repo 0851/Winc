@@ -1102,7 +1102,7 @@ impl App {
         else {
             return;
         };
-        if process.jobs.is_empty() || process.phase != Phase::Running {
+        if process.jobs.is_empty() || !process.running() {
             return;
         }
         let (reply, more) = {

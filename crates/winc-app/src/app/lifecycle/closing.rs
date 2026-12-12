@@ -82,10 +82,11 @@ impl App {
         }
     }
 
-    /// 直接退出前检查终端、未备份文档和仍在编辑或保存的页面。
+    /// 直接退出前检查终端、插件进程、未备份文档和仍在编辑或保存的页面。
     pub(crate) fn asks_before_quit(&self) -> bool {
         self.config.confirm_close == Some(true)
             || self.terminal_busy()
+            || self.has_code_processes()
             || self.plugins.is_some() && (self.page_saving(false) || self.page_composing())
             || !self.unsaved_on_quit().is_empty()
     }

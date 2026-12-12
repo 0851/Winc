@@ -127,6 +127,14 @@ pub(super) struct Diffs {
 }
 
 impl Diffs {
+    /// 释放后台比较持有的弱引用所对应的结果队列。
+    pub(super) fn cancel(&mut self) {
+        if self.pending() {
+            self.done = Arc::default();
+            self.running = 0;
+        }
+    }
+
     /// 是否还有未应答的差异请求。
     pub(super) fn pending(&self) -> bool {
         self.running > 0

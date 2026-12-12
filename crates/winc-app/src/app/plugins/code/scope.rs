@@ -228,7 +228,7 @@ impl App {
             else {
                 return;
             };
-            if process.phase != Phase::Running {
+            if !process.running() {
                 return;
             }
             let Some(open) = process.opening.pop_front() else {

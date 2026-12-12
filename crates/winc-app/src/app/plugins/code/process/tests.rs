@@ -21,6 +21,68 @@ fn process(app: &mut App) -> &mut Process {
         .unwrap()
 }
 
+/// 退出后跳过限速中的请求，保留其后的未保存内容。
+#[test]
+fn exit_releases_grants_and_retains_the_queued_page_checkpoint() {
+    let mut app = running();
+    let (tab, _) = app
+        .open_page_tab(ID, "list", Some(Path::new("a.py")), "a")
+        .unwrap();
+    app.code_interacted(ID);
+    assert!(process(&mut app).edit_grant.is_some());
+    assert!(process(&mut app).interaction.is_some());
+    let now = Instant::now();
+    app.code_fake_read_ready(ID, now + Duration::from_secs(60));
+    app.code_message(ID, r#"{"id":1,"method":"winc/getEditor","params":{}}"#);
+    app.code_message(ID, &format!(r#"{{"method":"winc/setDirty","params":{{"page":"list","tab":{},"dirty":true,"checkpoint":"新内容"}}}}"#, tab.0));
+    assert_eq!(process(&mut app).backlog.len(), 2);
+    process(&mut app).drain_after_exit();
+    app.code_tick(now);
+    assert!(process(&mut app).edit_grant.is_none());
+    assert!(process(&mut app).interaction.is_none());
+    assert!(app.code_fake_sent(ID).is_empty());
+    app.code_fake_stop(ID);
+    let page = app.plugin_page(tab).unwrap();
+    assert!(page.detached());
+    assert_eq!(page.checkpoint.as_deref(), Some("新内容"));
+}
+
+/// 一个订阅方暂缓投递时，另一个继续接收改动，恢复投递后两个文档均已登记。
+#[test]
+fn delayed_discovery_follows_both_documents_across_a_pane_swap() {
+    let mut app = running();
+    let other = "acme.b";
+    app.code_fake_start(other, "test");
+    for plugin in [ID, other] {
+        app.code_fake_documents(plugin, &["*"]);
+    }
+    app.editor.new_untitled();
+    app.editor.new_untitled();
+    let a = app.editor.documents[0].id;
+    let b = app.editor.documents[1].id;
+    let now = Instant::now();
+    process(&mut app).outgoing.push_back(Outgoing {
+        bytes: 0,
+        encode: Box::new(String::new),
+    });
+    app.code_documents_tick(now);
+    assert!(process(&mut app).followed.is_empty());
+    assert_eq!(app.code_fake_sent(other).len(), 2);
+    app.editor.split(winc_editor::panes::Axis::Row).unwrap();
+    assert_eq!(app.editor.documents[0].id, b);
+    assert_eq!(app.editor.documents[1].id, a);
+    assert!(app.editor.documents[1].replace_text_range(0..0, "字".into(), Selection::point(1)));
+    app.code_documents_tick(now);
+    assert!(app.code_fake_sent(other)[0].contains("winc/documentChanged"));
+    process(&mut app).outgoing.clear();
+    for _ in 0..4 {
+        app.code_documents_tick(now + documents::RETRY);
+    }
+    let followed = &process(&mut app).followed;
+    assert!(followed.contains_key(&a) && followed.contains_key(&b));
+    assert_eq!(app.code_fake_sent(ID).len(), 2);
+}
+
 /// 在远端工作区收到的命令不能在切换后的本机启动。
 #[test]
 fn queued_run_cannot_move_to_local_host() {

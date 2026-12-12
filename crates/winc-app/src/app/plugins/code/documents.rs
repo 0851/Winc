@@ -14,6 +14,8 @@ pub(super) const SENT_REVISIONS: usize = 64;
 pub(super) const CHECKS: usize = 32;
 pub(super) const BYTES: usize = PLUGIN_TEXT_LIMIT;
 pub(super) const RETRY: Duration = Duration::from_millis(20);
+/// 写入连续受阻的时限，不计入权限核对与等待下一轮配额的时间。
+const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// 文档订阅列表及跨轮保留的投递进度。
 #[derive(Debug, Default)]
@@ -31,18 +33,70 @@ pub(super) struct Subscriptions {
     )>,
 }
 
-/// 每个进程独立维护实时事件和初次登记的进度。
+/// 每个进程只保留一个正在核对的文档，后续事件按文档合并。
 #[derive(Default)]
 pub(super) struct Deliveries {
-    queue: VecDeque<Pending>,
-    /// 登记进度领先于投递时仅保留下标范围，实时事件优先。
+    retry: Option<Pending>,
+    changes: BTreeMap<u64, Option<usize>>,
     scan: std::ops::Range<usize>,
+    /// 保存的版本和路径不能合并，按发生顺序保留，正文由各进程共享。
+    saves: VecDeque<Pending>,
+    saved_bytes: usize,
+    blocked: Option<Instant>,
 }
 
 impl Deliveries {
     /// 是否已投递全部文档事件。
     pub(super) fn is_empty(&self) -> bool {
-        self.queue.is_empty() && self.scan.is_empty()
+        self.retry.is_none()
+            && self.changes.is_empty()
+            && self.scan.is_empty()
+            && self.saves.is_empty()
+    }
+
+    fn changed(&mut self, id: DocumentId, index: Option<usize>, scan: bool, followed: bool) {
+        if let Some(index) = index {
+            if !scan && self.changes.len() < Peer::<messages::Parsed>::OUTBOX_LIMITS.0 {
+                self.changes.insert(id.0, Some(index));
+            } else if self.scan.is_empty() {
+                self.scan = index..index + 1;
+            } else {
+                self.scan.start = self.scan.start.min(index);
+                self.scan.end = self.scan.end.max(index + 1);
+            }
+        } else if followed || self.changes.contains_key(&id.0) {
+            // 关闭后无法再按下标发现，每个已跟踪的文档至多保留一个关闭事件。
+            self.changes.insert(id.0, None);
+        }
+    }
+
+    fn next(&mut self, editor: &Editor) -> Option<Pending> {
+        if let Some(item) = self.retry.take().or_else(|| self.saves.pop_front()) {
+            return Some(item);
+        }
+        if let Some((id, index)) = self.changes.pop_first() {
+            return Some(Pending::new(DocumentId(id), index));
+        }
+        self.scan.end = self.scan.end.min(editor.documents.len());
+        let index = self.scan.next()?;
+        Some(Pending::new(editor.documents[index].id, Some(index)))
+    }
+
+    fn defer(&mut self, item: Pending, result: &Delivery, now: Instant) -> Option<Instant> {
+        self.retry = Some(item);
+        if matches!(result, Delivery::Full) {
+            let since = *self.blocked.get_or_insert(now);
+            if now.saturating_duration_since(since) >= WRITE_TIMEOUT {
+                return None;
+            }
+        } else {
+            self.blocked = None;
+        }
+        Some(if matches!(result, Delivery::Defer) {
+            now
+        } else {
+            now + RETRY
+        })
     }
 }
 
@@ -50,7 +104,24 @@ struct Pending {
     check: Option<Box<scope::Check>>,
     id: DocumentId,
     index: Option<usize>,
-    saved: Option<String>,
+    saved: Option<Arc<str>>,
+}
+
+impl Pending {
+    fn new(id: DocumentId, index: Option<usize>) -> Self {
+        Self {
+            id,
+            index,
+            saved: None,
+            check: None,
+        }
+    }
+
+    fn save_bytes(&self) -> usize {
+        self.saved
+            .as_ref()
+            .map_or(0, |body| body.len() + std::mem::size_of::<Self>())
+    }
 }
 
 impl Subscriptions {
@@ -61,38 +132,22 @@ impl Subscriptions {
         process: &mut Process,
         id: DocumentId,
         index: usize,
-        body: String,
+        body: Arc<str>,
     ) {
-        self.queue(
-            Arc::from(plugin),
-            process,
-            Pending {
-                id,
-                index: Some(index),
-                saved: Some(body),
-                check: None,
-            },
-        );
-    }
-
-    fn queue(&mut self, plugin: Arc<str>, process: &mut Process, item: Pending) {
-        let deliveries = &mut process.deliveries;
-        if deliveries.is_empty() {
-            self.ready.push_back((plugin, process.generation));
-        }
-        if item.saved.is_none()
-            && let Some(last) = deliveries.queue.back_mut()
-            && last.id == item.id
-            && last.saved.is_none()
-        {
-            last.index = item.index;
-            return;
-        }
-        if deliveries.queue.len() >= Peer::<messages::Parsed>::OUTBOX_LIMITS.0 {
+        let work = &mut process.deliveries;
+        let mut item = Pending::new(id, Some(index));
+        item.saved = Some(body);
+        let size = item.save_bytes();
+        if size > Peer::<messages::Parsed>::OUTBOX_LIMITS.1 - work.saved_bytes {
             process.phase = Phase::Failed;
             return;
         }
-        deliveries.queue.push_back(item);
+        if work.is_empty() {
+            self.ready
+                .push_back((Arc::from(plugin), process.generation));
+        }
+        work.saved_bytes += size;
+        work.saves.push_back(item);
     }
 
     /// 崩溃等待期结束后，重新检查未发生编辑的文档。
@@ -199,6 +254,8 @@ impl App {
         let mut bytes = BYTES;
         let retries = self.plugins.as_ref()?.code.documents.ready.len();
         let attempts = retries.min(CHECKS / 2);
+        let share = CHECKS / 2 / attempts.max(1);
+        let mut checks = CHECKS;
         for _ in 0..attempts {
             let code = &mut self.plugins.as_mut()?.code;
             let (plugin, generation) = code.documents.ready.pop_front()?;
@@ -213,46 +270,51 @@ impl App {
                 code.documents.ready.push_back((plugin, generation));
                 continue;
             }
-            let mut item = if let Some(item) = process.deliveries.queue.pop_front() {
-                item
-            } else {
-                let Some(index) = process.deliveries.scan.next() else {
-                    continue;
-                };
-                let Some(doc) = self.editor.documents.get(index) else {
-                    process.deliveries.scan = 0..0;
-                    continue;
-                };
-                Pending {
-                    id: doc.id,
-                    index: Some(index),
-                    saved: None,
-                    check: None,
-                }
-            };
-            let result = self.deliver_document(&plugin, &mut item, bytes, now);
-            let code = &mut self.plugins.as_mut()?.code;
-            let process = code.running.get_mut(&*plugin)?;
-            let queue = &mut process.deliveries.queue;
-            match result {
-                Delivery::Accepted(n) => bytes -= n,
-                Delivery::Full | Delivery::Checking | Delivery::Defer => queue.push_front(item),
+            if !process.running() {
+                continue;
             }
-            if !process.deliveries.is_empty() {
-                code.documents.ready.push_back((plugin, generation));
-                let at = if matches!(result, Delivery::Checking | Delivery::Full) {
-                    now + RETRY
-                } else {
-                    now
+            for _ in 0..share {
+                let process = self.plugins.as_mut()?.code.running.get_mut(&*plugin)?;
+                let Some(mut item) = process.deliveries.next(&self.editor) else {
+                    break;
+                };
+                checks -= 1;
+                let result = self.deliver_document(&plugin, &mut item, bytes, now);
+                let code = &mut self.plugins.as_mut()?.code;
+                let process = code.running.get_mut(&*plugin)?;
+                let work = &mut process.deliveries;
+                if let Delivery::Accepted(n) = result {
+                    bytes -= n;
+                    work.saved_bytes -= item.save_bytes();
+                    work.blocked = None;
+                    continue;
+                }
+                let Some(at) = work.defer(item, &result, now) else {
+                    process.phase = Phase::Failed;
+                    break;
                 };
                 due = Some(due.map_or(at, |old| old.min(at)));
+                if matches!(result, Delivery::Defer) {
+                    // 下一轮先给未取得足够文本配额的订阅方投递。
+                    code.documents.ready.push_front((plugin, generation));
+                    return self.send_documents(now, checks, bytes, Some(now));
+                }
+                break;
+            }
+            let code = &mut self.plugins.as_mut()?.code;
+            let process = code.running.get(&*plugin)?;
+            if process.running() && !process.deliveries.is_empty() {
+                if process.deliveries.retry.is_none() {
+                    due = Some(now);
+                }
+                code.documents.ready.push_back((plugin, generation));
             }
         }
         if retries > attempts {
             let at = now + RETRY;
             due = Some(due.map_or(at, |old| old.min(at)));
         }
-        self.send_documents(now, CHECKS - attempts, bytes, due)
+        self.send_documents(now, checks, bytes, due)
     }
 
     fn send_documents(
@@ -292,12 +354,7 @@ impl App {
             if next + 1 < list.plugins.len() {
                 list.pending = Some((id, index, next + 1, scan));
             }
-            let mut item = Pending {
-                id,
-                index,
-                saved: None,
-                check: None,
-            };
+            let mut item = Pending::new(id, index);
             let plugins = self.plugins.as_ref()?;
             let process = plugins.code.running.get(&*plugin);
             if process.is_none_or(|p| matches!(p.phase, Phase::Exiting(_)))
@@ -330,36 +387,12 @@ impl App {
                 }
             }
             let code = &mut self.plugins.as_mut()?.code;
-            let Some(process) = code
-                .running
-                .get_mut(&*plugin)
-                .filter(|p| p.phase == Phase::Running)
-            else {
+            let Some(process) = code.running.get_mut(&*plugin).filter(|p| p.running()) else {
                 continue;
             };
             if !process.deliveries.is_empty() {
-                if scan && let Some(index) = index {
-                    let range = &mut process.deliveries.scan;
-                    if range.start >= range.end {
-                        *range = index..index + 1;
-                    } else {
-                        range.start = range.start.min(index);
-                        range.end = range.end.max(index + 1);
-                    }
-                    continue;
-                }
-                if !process.followed.contains_key(&id)
-                    && !index
-                        .and_then(|at| self.editor.documents.get(at))
-                        .is_some_and(eligible)
-                {
-                    continue;
-                }
-                if process.deliveries.queue.len() >= Peer::<messages::Parsed>::OUTBOX_LIMITS.0 {
-                    code.documents.pending = Some((id, index, next, scan));
-                    return Some(now + RETRY);
-                }
-                code.documents.queue(plugin, process, item);
+                let followed = process.followed.contains_key(&id);
+                process.deliveries.changed(id, index, scan, followed);
                 continue;
             }
             let result = self.deliver_document(&plugin, &mut item, bytes, now);
@@ -368,14 +401,13 @@ impl App {
                 continue;
             }
             let code = &mut self.plugins.as_mut()?.code;
-            if matches!(result, Delivery::Defer) {
-                code.documents.pending = Some((id, index, next, scan));
-                return Some(now);
-            }
             let process = code.running.get_mut(&*plugin)?;
-            let at = now + RETRY;
-            due = Some(due.map_or(at, |old| old.min(at)));
-            code.documents.queue(plugin, process, item);
+            if let Some(at) = process.deliveries.defer(item, &result, now) {
+                due = Some(due.map_or(at, |old| old.min(at)));
+                code.documents.ready.push_back((plugin, process.generation));
+            } else {
+                process.phase = Phase::Failed;
+            }
         }
         Some(now)
     }
@@ -390,6 +422,15 @@ impl App {
         let Some(plugins) = self.plugins.as_mut() else {
             return Delivery::Accepted(0);
         };
+        if let Some(body) = &item.saved
+            && plugins
+                .code
+                .running
+                .get(plugin)
+                .is_some_and(|p| !p.ready(body.len()))
+        {
+            return Delivery::Full;
+        }
         let index = item.index.and_then(|at| {
             self.editor
                 .documents
@@ -444,15 +485,21 @@ impl App {
             None
         };
         let doc = index.and_then(|at| self.editor.documents.get_mut(at));
-        let result = plugins
-            .code
-            .sync_document(plugin, doc, item, (wanted, folder), budget, now);
+        let result = if item.saved.is_some() && doc.is_none() {
+            // 保存后已关闭的文档仍按原顺序投递保存和关闭通知。
+            Delivery::Accepted(0)
+        } else {
+            plugins
+                .code
+                .sync_document(plugin, doc, item, (wanted, folder), budget, now)
+        };
         if let Delivery::Accepted(_) = result
             && let Some(body) = &item.saved
             && let Some(process) = plugins.code.running.get_mut(plugin)
         {
-            let body = body.clone();
-            if !process.enqueue(body.len(), now, move || body) {
+            // 文本刚好占用最后一个写入槽时，保存通知排在其后，下一项等待写入恢复。
+            let body = Arc::clone(body);
+            if !process.send_with(body.len(), now, move || body.to_string()) {
                 return Delivery::Full;
             }
         }
@@ -479,11 +526,7 @@ impl CodeProcesses {
         budget: usize,
         now: Instant,
     ) -> Delivery {
-        let Some(process) = self
-            .running
-            .get_mut(plugin)
-            .filter(|p| p.phase == Phase::Running)
-        else {
+        let Some(process) = self.running.get_mut(plugin).filter(|p| p.running()) else {
             return Delivery::Accepted(0);
         };
         let id = work.id;

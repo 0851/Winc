@@ -334,16 +334,15 @@ pub(crate) struct Process(
     pub Child,
     /// 是否已经终止过。整组终止后不会再有进程加入，再次发信号只会作用于复用了组号的进程。
     bool,
-    /// 服务器所在的作业对象。无法建立时为空，此时只能终止服务器本身。
+    /// 服务器所在的作业对象。
     #[cfg(windows)]
-    Option<std::os::windows::io::OwnedHandle>,
+    std::os::windows::io::OwnedHandle,
 );
 
 impl Process {
     /// 启动服务器，将标准输入、标准输出和标准错误接至管道。
     ///
-    /// Unix 上为服务器建立独立进程组。Windows 上不为服务器新建控制台窗口，并把它放进作业对象：
-    /// 启动后才能放入，服务器在此之前启动的进程不在其中。
+    /// Unix 上为服务器建立独立进程组。Windows 上将挂起的进程加入作业后再恢复执行。
     ///
     /// # Errors
     ///
@@ -399,12 +398,34 @@ impl Process {
         ))
     }
 
+    /// 使用同步管道，监控线程可按工作线程取消尚未完成的读写。
+    ///
+    /// # Errors
+    ///
+    /// 无法创建管道或启动进程时返回错误。
+    #[cfg(windows)]
+    pub(crate) fn rpc(command: &mut Command) -> io::Result<(Spawned, Option<Interrupt>)> {
+        let (input, stdin) = io::pipe()?;
+        let (stdout, out) = io::pipe()?;
+        let (stderr, err) = io::pipe()?;
+        let process = Self::spawn_with(command, input.into(), out.into(), err.into())?;
+        Ok((
+            Spawned {
+                stdin: Box::new(stdin),
+                stdout: Box::new(stdout),
+                stderr: Box::new(stderr),
+                control: Box::new(process),
+            },
+            None,
+        ))
+    }
+
     /// 启动经管道通信的进程。
     ///
     /// # Errors
     ///
     /// 无法创建管道或启动进程时返回错误。
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     pub(crate) fn rpc(command: &mut Command) -> io::Result<(Spawned, Option<Interrupt>)> {
         Ok((local(Self::spawn(command)?)?, None))
     }
@@ -422,11 +443,20 @@ impl Process {
         std::os::windows::process::CommandExt::creation_flags(
             command,
             windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP
+                | windows_sys::Win32::System::Threading::CREATE_SUSPENDED
                 | windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
         );
         let child = command.stdin(stdin).stdout(stdout).stderr(stderr).spawn()?;
         #[cfg(windows)]
-        let job = job_for(&child);
+        let job = match job_for(&child) {
+            Ok(job) => job,
+            Err(error) => {
+                let mut child = child;
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        };
         Ok(Self(
             child,
             false,
@@ -452,11 +482,14 @@ impl Process {
             unsafe { libc::kill(-group, libc::SIGKILL) };
         }
         #[cfg(windows)]
-        if let Some(job) = &self.2 {
+        {
             use std::os::windows::io::AsRawHandle;
-            // SAFETY: 作业句柄由 `self` 持有，调用期间有效；终止作业只影响其中的进程。
+            // SAFETY: 作业句柄由当前对象持有，调用期间有效。
             unsafe {
-                windows_sys::Win32::System::JobObjects::TerminateJobObject(job.as_raw_handle(), 1)
+                windows_sys::Win32::System::JobObjects::TerminateJobObject(
+                    self.2.as_raw_handle(),
+                    1,
+                )
             };
         }
         if !reaped {
@@ -505,28 +538,36 @@ fn may_signal_group(group: libc::pid_t, reaped: bool) -> bool {
             && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH))
 }
 
-/// 新建关闭时结束其中进程的作业对象，并把 `child` 放入其中。失败时返回 `None`。
+/// 在挂起的进程加入作业后恢复初始线程。
 #[cfg(windows)]
 #[allow(unsafe_code, reason = "调用 Windows API 建立作业对象并放入服务器进程")]
-fn job_for(child: &Child) -> Option<std::os::windows::io::OwnedHandle> {
+fn job_for(child: &Child) -> io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
         SetInformationJobObject,
     };
+    use windows_sys::Win32::System::Threading::{
+        GetProcessIdOfThread, OpenThread, ResumeThread, THREAD_QUERY_LIMITED_INFORMATION,
+        THREAD_SUSPEND_RESUME,
+    };
 
     // SAFETY: 两个参数均可为空，表示默认的安全属性且不命名；失败时返回空句柄。
     let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
     if raw.is_null() {
-        return None;
+        return Err(io::Error::last_os_error());
     }
     // SAFETY: `raw` 是刚建立、未交给他处的有效句柄，此后由 `OwnedHandle` 负责关闭。
     let job = unsafe { OwnedHandle::from_raw_handle(raw) };
     // SAFETY: 全零是该结构的合法值，表示没有任何限制。
     let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    let size = u32::try_from(std::mem::size_of_val(&limits)).ok()?;
+    let size = u32::try_from(std::mem::size_of_val(&limits)).map_err(io::Error::other)?;
     // SAFETY: 指针指向大小为 `size` 的有效结构，调用期间不被修改。
     let set = unsafe {
         SetInformationJobObject(
@@ -539,7 +580,45 @@ fn job_for(child: &Child) -> Option<std::os::windows::io::OwnedHandle> {
     // SAFETY: 作业句柄由 `job` 持有，进程句柄由 `child` 持有，调用期间都有效。
     let assigned = set != 0
         && unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } != 0;
-    assigned.then_some(job)
+    if !assigned {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: 只查询线程列表，失败时返回无效句柄。
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: 快照句柄有效且仅由此处接管。
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
+    // SAFETY: 线程记录仅含整数，读取前填写结构大小。
+    let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+    entry.dwSize = u32::try_from(std::mem::size_of_val(&entry)).map_err(io::Error::other)?;
+    // SAFETY: 快照在遍历期间有效，记录可写。
+    let mut found = unsafe { Thread32First(snapshot.as_raw_handle(), &mut entry) };
+    while found != 0 && entry.th32OwnerProcessID != child.id() {
+        // SAFETY: 沿用同一快照和记录。
+        found = unsafe { Thread32Next(snapshot.as_raw_handle(), &mut entry) };
+    }
+    if found == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let access = THREAD_SUSPEND_RESUME | THREAD_QUERY_LIMITED_INFORMATION;
+    // SAFETY: 按快照中的线程号打开，失败时返回空句柄。
+    let thread = unsafe { OpenThread(access, 0, entry.th32ThreadID) };
+    if thread.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: 线程句柄有效且仅由此处接管。
+    let thread = unsafe { OwnedHandle::from_raw_handle(thread) };
+    // SAFETY: 持有进程和线程句柄，恢复前再次核对线程所属的进程。
+    if unsafe { GetProcessIdOfThread(thread.as_raw_handle()) } != child.id() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    // SAFETY: 句柄指向已加入作业的子进程的线程，具有恢复权限。
+    if unsafe { ResumeThread(thread.as_raw_handle()) } != 1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(job)
 }
 
 #[cfg(test)]

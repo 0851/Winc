@@ -69,15 +69,45 @@ pub(super) fn program_path(
     found.ok_or_else(|| t!("settings-plugin-code-program-missing", program = program))
 }
 
-/// 仅覆盖启动子进程至移交句柄之间的时间，不包含查找程序的等待。
-static LAUNCHES: std::sync::RwLock<()> = std::sync::RwLock::new(());
+/// 仅登记已进入创建阶段且尚未移交或释放句柄的启动任务。
+struct Launching {
+    window: Option<crate::winc::WindowKey>,
+    plugin: String,
+    generation: u64,
+}
+
+static LAUNCHES: std::sync::Mutex<Vec<Launching>> = std::sync::Mutex::new(Vec::new());
+static RELEASED: std::sync::Condvar = std::sync::Condvar::new();
+
+impl Launching {
+    /// 仅后台线程等待同一窗口、同一插件的上一次启动结束。
+    fn enter(self) -> impl Drop {
+        use std::sync::PoisonError;
+
+        struct Guard(Option<crate::winc::WindowKey>, u64);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let mut active = LAUNCHES.lock().unwrap_or_else(PoisonError::into_inner);
+                active.retain(|run| (run.window, run.generation) != (self.0, self.1));
+                RELEASED.notify_all();
+            }
+        }
+        let active = LAUNCHES.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut active = RELEASED
+            .wait_while(active, |runs| {
+                runs.iter()
+                    .any(|run| run.window == self.window && run.plugin == self.plugin)
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        let guard = Guard(self.window, self.generation);
+        active.push(self);
+        guard
+    }
+}
 
 /// 所有窗口撤销启动请求后，检查已通过取消检查的启动任务是否已释放句柄。
 pub(crate) fn launching_plugins() -> bool {
-    matches!(
-        LAUNCHES.try_write(),
-        Err(std::sync::TryLockError::WouldBlock)
-    )
+    !LAUNCHES.try_lock().is_ok_and(|active| active.is_empty())
 }
 
 /// 在后台等待环境并展开程序和参数。
@@ -128,7 +158,10 @@ impl Process {
                 let message = self.queue.pop_front()?;
                 self.queued_bytes -= bytes;
                 if !self.write(bytes, now, message.encode) {
-                    self.phase = Phase::Failed;
+                    self.observe_exit();
+                    if self.phase != Phase::Draining {
+                        self.phase = Phase::Failed;
+                    }
                     return None;
                 }
                 continue;
@@ -170,6 +203,10 @@ impl App {
         let now = Instant::now();
         let plugins = self.plugins.as_mut().ok_or_else(unavailable)?;
         if let Some(process) = plugins.code.running.get_mut(plugin) {
+            process.observe_exit();
+            if process.phase == Phase::Draining {
+                return Err(unavailable());
+            }
             if matches!(process.phase, Phase::Starting | Phase::Running) {
                 process.activity = now;
                 return Ok(false);
@@ -224,6 +261,9 @@ impl App {
         let started = t!("plugin-log-code-started", command = command);
         self.start_plugin_log(plugin, generation, &started);
         let id = plugin.to_owned();
+        let window = self.link.key;
+        self.ask_on_quit
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         winc_editor::background::spawn_blocking(move || {
             let wake = {
                 let (proxy, id) = (proxy.clone(), id.clone());
@@ -235,9 +275,12 @@ impl App {
                 return;
             }
             let command = launch_command(&shell, &launch);
-            let guard = LAUNCHES
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let guard = Launching {
+                window,
+                plugin: id.clone(),
+                generation,
+            }
+            .enter();
             if weak.strong_count() != 0 {
                 let result = command.and_then(|command| {
                     Peer::start_with(
@@ -424,10 +467,20 @@ impl App {
     }
 
     fn drain_code(&mut self, plugin: &str, work: &mut Work) {
-        self.publish_marks(plugin);
-        self.code_take_replies(plugin);
-        self.code_take_diffs(plugin);
-        self.code_take_openings(plugin);
+        let Some(process) = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.code.running.get_mut(plugin))
+        else {
+            return;
+        };
+        process.observe_exit();
+        if process.running() {
+            self.publish_marks(plugin);
+            self.code_take_replies(plugin);
+            self.code_take_diffs(plugin);
+            self.code_take_openings(plugin);
+        }
         let mut items = Vec::new();
         let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
         let Some(process) = process
@@ -469,7 +522,7 @@ impl App {
             let Some(process) = current.filter(|p| p.generation == generation) else {
                 return;
             };
-            if process.phase != Phase::Running {
+            if !process.receiving() {
                 if matches!(process.phase, Phase::Exiting(_))
                     && let Incoming::Exited(code) = item
                 {
@@ -522,6 +575,21 @@ impl App {
         let now = Instant::now();
         if let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
         {
+            process.observe_exit();
+            if process.phase == Phase::Draining
+                && !matches!(
+                    parsed.inbound,
+                    Inbound::Render { .. }
+                        | Inbound::Update { .. }
+                        | Inbound::SetInput { .. }
+                        | Inbound::SetTitle { .. }
+                        | Inbound::PutImage { .. }
+                        | Inbound::Dirty { .. }
+                        | Inbound::PageReply { .. }
+                )
+            {
+                return;
+            }
             process.activity = now;
             let reads = matches!(
                 &parsed.inbound,
@@ -767,6 +835,9 @@ impl App {
         let Some(process) = plugins.code.running.get_mut(plugin) else {
             return;
         };
+        if process.phase != Phase::Starting && !process.running() {
+            return;
+        }
         let now = Instant::now();
         // 当前文档始终计入，其他文档和文件页面只核对有限数量。
         let files: std::collections::HashSet<_> = plugins
@@ -1043,6 +1114,13 @@ impl App {
         let (mut terminated, mut resume) = (Vec::new(), Vec::new());
         let mut due = |at: Instant| wake = Some(wake.map_or(at, |soon| soon.min(at)));
         for (id, process) in &mut plugins.code.running {
+            process.observe_exit();
+            if process.phase == Phase::Draining {
+                if process.broadcast.is_some() || !process.backlog.is_empty() {
+                    resume.push(id.clone());
+                }
+                continue;
+            }
             if !process.outgoing.is_empty() {
                 process.flush_outgoing(now);
                 if !process.outgoing.is_empty() {
@@ -1157,6 +1235,13 @@ impl App {
             .min()
     }
 
+    fn code_receiving(&self, plugin: &str, generation: u64) -> bool {
+        self.plugins
+            .as_ref()
+            .and_then(|p| p.code.running.get(plugin))
+            .is_some_and(|p| p.generation == generation && p.receiving())
+    }
+
     /// 依次处理插件 `plugin` 排队等待的消息，又遇到需要等待的读取时停下并返回可以继续的时刻。
     /// 排队的消息都处理完后接着取进程发来的新消息。
     fn code_resume(&mut self, plugin: &str) -> Option<Instant> {
@@ -1164,12 +1249,12 @@ impl App {
         let generation = process.generation;
         let mut work = Work::default();
         if let Some(delivery) = process.broadcast.take() {
-            if !self.code_dispatching(plugin, generation) {
+            if !self.code_receiving(plugin, generation) {
                 return None;
             }
             self.publish_pages(plugin, *delivery, &mut work);
             self.finish_updates(&mut work.changed);
-            if !self.code_dispatching(plugin, generation) {
+            if !self.code_receiving(plugin, generation) {
                 return None;
             }
             let process = self.plugins.as_mut()?.code.running.get_mut(plugin)?;
@@ -1183,19 +1268,19 @@ impl App {
             if !matches!(inbound.inbound, Inbound::Update { .. }) {
                 self.finish_updates(&mut work.changed);
             }
-            if !self.code_dispatching(plugin, generation) {
+            if !self.code_receiving(plugin, generation) {
                 return None;
             }
             self.dispatch_inbound(plugin, inbound, &mut work);
         }
         self.finish_updates(&mut work.changed);
-        if !self.code_dispatching(plugin, generation) {
+        if !self.code_receiving(plugin, generation) {
             return None;
         }
         self.drain_code(plugin, &mut work);
         let plugins = self.plugins.as_ref()?;
         let process = plugins.code.running.get(plugin)?;
-        if process.generation != generation || process.phase != Phase::Running {
+        if process.generation != generation || !process.receiving() {
             return None;
         }
         if process.broadcast.is_some() {

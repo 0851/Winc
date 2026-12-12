@@ -300,9 +300,7 @@ impl App {
     /// 注册 macOS 的系统回调：菜单栏的「设置…」「更新日志」、右键菜单和目录菜单的选中项、`⌘Q`
     /// 和应用内更新（菜单中的「检查更新」、定时检查）。
     ///
-    /// 回调只向事件循环发送一个事件，由事件循环处理。没有需要询问的内容（未保存的修改、终端中
-    /// 运行的程序）时，`⌘Q` 的拦截回调返回 `true`，允许退出；否则返回 `false` 取消本次退出，并
-    /// 发送 `QuitRequested`，由事件循环询问。
+    /// 需要询问或等待插件停止时，退出请求交给事件循环统一处理。
     pub(super) fn install_system_hooks(&mut self) {
         // 其他平台：以 AppImage 运行或由安装包安装时由应用自行更新（`updates.rs`），
         // 结果同样交给应用层。
@@ -397,7 +395,7 @@ impl App {
 
             let ask = Arc::clone(&self.ask_on_quit);
             crate::macos::intercept_quit(move || {
-                if !ask.load(Ordering::Relaxed) {
+                if !ask.load(Ordering::Relaxed) && !crate::app::plugins::code::launching_plugins() {
                     return true;
                 }
 

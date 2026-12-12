@@ -188,7 +188,9 @@ struct Shared<M> {
     log_closed: Condvar,
     /// 句柄已释放，后台线程应尽快结束且不再唤醒调用方。
     stopping: AtomicBool,
+    /// 已检测到退出或传输中断，停止写入，仍可接收剩余的输出。
     ended: AtomicBool,
+    exit_queued: AtomicBool,
     draining_done: AtomicBool,
     writing: AtomicUsize,
     slots: AtomicUsize,
@@ -198,12 +200,21 @@ struct Shared<M> {
     wake: Box<dyn Fn() + Send + Sync>,
 }
 
+impl<M> Shared<M> {
+    /// 即使调用方正在等待先前消息，也要单独通知其停止写入。
+    fn end(&self) {
+        if !self.ended.swap(true, Ordering::AcqRel) && !self.stopping.load(Ordering::Acquire) {
+            (self.wake)();
+        }
+    }
+}
+
 impl<M: Body> Shared<M> {
     /// 标准错误行可以舍弃，协议消息无法入队时结束会话。结束事件只投递一次。
     fn push(&self, mut item: Incoming<M>) {
         let wake = {
             let mut inbox = lock(&self.inbox);
-            if self.ended.load(Ordering::Relaxed)
+            if self.exit_queued.load(Ordering::Relaxed)
                 || self.stopping.load(Ordering::Relaxed)
                 || self.draining_done.load(Ordering::Relaxed)
                     && !matches!(item, Incoming::Exited(_))
@@ -227,12 +238,14 @@ impl<M: Body> Shared<M> {
                     item = Incoming::Exited(Ended::Transport);
                 }
             }
-            if matches!(item, Incoming::Exited(_)) {
+            let exit = matches!(item, Incoming::Exited(_));
+            if exit {
+                self.exit_queued.store(true, Ordering::Release);
                 self.ended.store(true, Ordering::Release);
             }
             inbox.bytes += item.size();
             inbox.items.push_back(item);
-            !std::mem::replace(&mut inbox.waking, true)
+            !std::mem::replace(&mut inbox.waking, true) || exit
         };
         if wake && !self.stopping.load(Ordering::Relaxed) {
             (self.wake)();
@@ -258,7 +271,7 @@ pub struct Peer<M = String> {
 impl Peer {
     /// 按 `launch` 启动进程，接收的单条正文上限为 `max_message` 字节，正文原样取出。
     ///
-    /// `wake` 在后台线程中调用，表示有新条目可取。取空之前至多调用一次。
+    /// `wake` 在后台线程中调用，收件箱非空时合并唤醒，检测到退出时单独唤醒。
     ///
     /// # Errors
     ///
@@ -310,6 +323,7 @@ impl<M: Body + Send + 'static> Peer<M> {
             log_closed: Condvar::new(),
             stopping: AtomicBool::new(false),
             ended: AtomicBool::new(false),
+            exit_queued: AtomicBool::new(false),
             draining_done: AtomicBool::new(false),
             writing: AtomicUsize::new(0),
             slots: AtomicUsize::new(0),
@@ -329,7 +343,7 @@ impl<M: Body + Send + 'static> Peer<M> {
                 let mut stdin = BufWriter::new(stdin);
                 while let Ok(output) = recv.recv() {
                     if writer.stopping.load(Ordering::Relaxed)
-                        || writer.draining_done.load(Ordering::Acquire)
+                        || writer.ended.load(Ordering::Acquire)
                     {
                         break;
                     }
@@ -337,6 +351,7 @@ impl<M: Body + Send + 'static> Peer<M> {
                     writer.writing.fetch_sub(output.bytes, Ordering::Relaxed);
                     writer.slots.fetch_sub(1, Ordering::Release);
                     if result.is_err() {
+                        writer.end();
                         if let Some(control) = lock(&writer.control).as_mut() {
                             control.kill();
                         }
@@ -354,6 +369,8 @@ impl<M: Body + Send + 'static> Peer<M> {
                         log_shared.push(Incoming::Stderr(line));
                     }
                 };
+                #[cfg(windows)]
+                let stderr = PipeReader(stderr, &log_shared.draining_done);
                 transport::read_chunks(stderr, |chunk| {
                     transport::retain_tail(&mut lock(&log_shared.log).bytes, chunk);
                     lines.feed(chunk, &mut emit);
@@ -366,6 +383,8 @@ impl<M: Body + Send + 'static> Peer<M> {
         let read_thread = std::thread::Builder::new()
             .name("winc-rpc-reader".into())
             .spawn(move || {
+                #[cfg(windows)]
+                let stdout = PipeReader(stdout, &reader.draining_done);
                 if read_frames(stdout, max_message, &reader, &decode).is_err()
                     && !reader.draining_done.load(Ordering::Acquire)
                 {
@@ -388,7 +407,10 @@ impl<M: Body + Send + 'static> Peer<M> {
                 if let Some(mut control) = control {
                     let _ = control.wait();
                 }
-                for worker in [read_thread, log_thread, write_thread] {
+                let workers = [read_thread, log_thread, write_thread];
+                #[cfg(windows)]
+                cancel_io(&workers);
+                for worker in workers {
                     let _ = worker.join();
                 }
             })?;
@@ -400,14 +422,15 @@ impl<M: Body + Send + 'static> Peer<M> {
         self.shared.writing.load(Ordering::Relaxed)
     }
 
-    /// 退出事件已入队，调用方仍需依次消费在它之前收到的消息。
+    /// 已检测到退出，调用方仍需依次读取剩余的输出和退出事件。
     pub fn ended(&self) -> bool {
         self.shared.ended.load(Ordering::Acquire)
     }
 
     /// 检查单个生产者能否提交下一条消息，计入正在写入的条目。
     pub fn can_send(&self, bytes: usize) -> bool {
-        self.shared.slots.load(Ordering::Acquire) < MAX_QUEUED
+        !self.ended()
+            && self.shared.slots.load(Ordering::Acquire) < MAX_QUEUED
             && bytes <= WRITE_BYTES.saturating_sub(self.writing_bytes())
     }
 
@@ -429,7 +452,7 @@ impl<M: Body + Send + 'static> Peer<M> {
             return false;
         };
         let writing = &self.shared.writing;
-        if !self.can_send(bytes) || self.shared.ended.load(Ordering::Acquire) {
+        if !self.can_send(bytes) {
             return false;
         }
         self.shared.slots.fetch_add(1, Ordering::Relaxed);
@@ -514,7 +537,7 @@ fn read_frames<M: Body>(
     let mut body = Vec::new();
     loop {
         if shared.stopping.load(Ordering::Relaxed)
-            || shared.ended.load(Ordering::Acquire)
+            || shared.exit_queued.load(Ordering::Acquire)
             || shared.draining_done.load(Ordering::Acquire)
         {
             return Ok(());
@@ -574,6 +597,7 @@ fn finish<M>(shared: &Shared<M>) -> Ended {
             Err(_) => break None,
         }
     };
+    shared.end();
     // 进程留下的子进程可能仍持有输出管道。
     if let Some(control) = lock(&shared.control).as_mut() {
         control.kill();
@@ -593,6 +617,36 @@ fn finish<M>(shared: &Shared<M>) -> Ended {
     }
     drop(log);
     exit.as_ref().map_or(Ended::Transport, ended)
+}
+
+/// 管道持续有数据时，两次读取之间也检查收尾时限。
+#[cfg(windows)]
+struct PipeReader<'a, R>(R, &'a AtomicBool);
+
+#[cfg(windows)]
+impl<R: io::Read> io::Read for PipeReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.1.load(Ordering::Acquire) {
+            return Ok(0);
+        }
+        self.0.read(buf)
+    }
+}
+
+/// 线程可能刚通过停止检查，须覆盖检查后才开始的同步读写。
+#[cfg(windows)]
+#[allow(unsafe_code, reason = "取消指定工作线程的同步管道读写")]
+fn cancel_io(workers: &[std::thread::JoinHandle<()>]) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::IO::CancelSynchronousIo;
+
+    while workers.iter().any(|worker| !worker.is_finished()) {
+        for worker in workers.iter().filter(|worker| !worker.is_finished()) {
+            // SAFETY: 线程句柄由监控线程持有，取消操作不转移所有权。
+            unsafe { CancelSynchronousIo(worker.as_raw_handle()) };
+        }
+        std::thread::sleep(EXIT_POLL);
+    }
 }
 
 /// 由退出状态的描述得出结束的方式：`exit status: 1` 为退出码，`signal: 15 (SIGTERM)` 为信号。

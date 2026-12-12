@@ -76,6 +76,8 @@ enum Phase {
     Starting,
     /// 已启动并收到 `winc/initialize`。
     Running,
+    /// 进程已结束，仅按原顺序接收剩余的页面状态。
+    Draining,
     /// 已请求退出，值为到期终止的时刻。
     Exiting(Instant),
     /// 消息未能交付，等待清理。
@@ -229,6 +231,38 @@ impl Process {
         }
     }
 
+    fn running(&self) -> bool {
+        self.phase == Phase::Running && !self.peer.as_ref().is_some_and(Peer::ended)
+    }
+
+    fn receiving(&self) -> bool {
+        matches!(self.phase, Phase::Running | Phase::Draining)
+    }
+
+    /// 终止任务与撤销权限不等待收件箱排空。
+    fn revoke(&mut self) {
+        self.jobs.clear();
+        self.owner = Arc::new(());
+        self.interaction = None;
+        self.edit_grant = None;
+        self.asking = None;
+        self.reply_wait = false;
+        self.building = None;
+        self.opening.clear();
+        self.diffs.cancel();
+    }
+
+    fn observe_exit(&mut self) {
+        if self.phase == Phase::Running && !self.running() {
+            self.drain_after_exit();
+        }
+    }
+
+    fn drain_after_exit(&mut self) {
+        self.phase = Phase::Draining;
+        self.revoke();
+    }
+
     /// 仅取用收到消息之前的操作，后续操作保留给新的消息。
     fn take_interaction(&mut self, received: Instant) -> bool {
         self.interaction
@@ -261,6 +295,7 @@ impl Process {
         now: Instant,
         encode: impl FnOnce() -> String + Send + 'static,
     ) -> bool {
+        self.observe_exit();
         if self.phase == Phase::Starting
             || self.phase == Phase::Running && (!self.reopen.is_empty() || !self.queue.is_empty())
         {
@@ -287,7 +322,7 @@ impl Process {
         now: Instant,
         encode: impl FnOnce() -> String + Send + 'static,
     ) -> bool {
-        if self.phase != Phase::Running {
+        if !self.running() {
             return false;
         }
         if self.ready(bytes) {
@@ -307,11 +342,7 @@ impl Process {
     }
 
     fn ready(&self, bytes: usize) -> bool {
-        self.outgoing.is_empty()
-            && self
-                .peer
-                .as_ref()
-                .is_none_or(|p| p.ended() || p.can_send(bytes))
+        self.outgoing.is_empty() && self.peer.as_ref().is_none_or(|p| p.can_send(bytes))
     }
 
     fn flush_outgoing(&mut self, now: Instant) {
@@ -319,11 +350,7 @@ impl Process {
             let Some(item) = self.outgoing.front() else {
                 break;
             };
-            if self
-                .peer
-                .as_ref()
-                .is_some_and(|p| !p.ended() && !p.can_send(item.bytes))
-            {
+            if self.peer.as_ref().is_some_and(|p| !p.can_send(item.bytes)) {
                 break;
             }
             let Some(item) = self.outgoing.pop_front() else {
@@ -331,7 +358,10 @@ impl Process {
             };
             self.deferred_bytes -= item.bytes;
             if !self.write(item.bytes, now, item.encode) {
-                self.phase = Phase::Failed;
+                self.observe_exit();
+                if self.phase != Phase::Draining {
+                    self.phase = Phase::Failed;
+                }
                 break;
             }
         }
@@ -354,7 +384,7 @@ impl Process {
         encode: impl FnOnce() -> String + Send + 'static,
     ) -> bool {
         let accepted = match &self.peer {
-            Some(peer) => peer.ended() || peer.send_with(bytes, encode) || peer.ended(),
+            Some(peer) => peer.send_with(bytes, encode),
             #[cfg(test)]
             None => {
                 self.sent.push(encode());

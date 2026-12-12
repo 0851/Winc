@@ -88,7 +88,7 @@ impl Editor {
         }
     }
 
-    /// 窗格交换只更新移动的文档。越过登记边界的文档单独加入队列。
+    /// 窗格交换后，已登记的两个位置都可能跨过不同订阅方的投递进度。
     pub(crate) fn plugin_swapped(&mut self, a: usize, b: usize) {
         if !self.page_slots.is_empty() {
             for index in [a, b] {
@@ -105,9 +105,9 @@ impl Editor {
             if events.positions.contains_key(&doc.id) || index < events.scan {
                 events.register(doc, index);
             }
-        }
-        if a < events.scan && b >= events.scan {
-            self.documents[a].plugin_changed();
+            if index < events.scan {
+                doc.plugin_changed();
+            }
         }
     }
 

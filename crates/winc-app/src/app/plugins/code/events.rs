@@ -26,7 +26,7 @@ fn same(sent: Option<&Active>, now: Option<(DocumentId, Option<&Path>, &'static 
 
 /// 进程是否在启动中或运行中，发给它的消息会送达。
 fn live(process: &Process) -> bool {
-    matches!(process.phase, Phase::Starting | Phase::Running)
+    process.phase == Phase::Starting || process.running()
 }
 
 impl App {
@@ -53,25 +53,12 @@ impl App {
                 Json::String(doc.highlighter.language().id.to_owned()),
             ),
         ]);
-        let body = messages::notification("winc/documentSaved", params);
-        let now = Instant::now();
-        for (plugin, process) in &mut plugins.code.running {
-            if !live(process) {
-                continue;
-            }
-            if process.followed.contains_key(&id)
-                || plugins
-                    .active
-                    .code
-                    .get(plugin)
-                    .is_some_and(|spec| spec.follows(doc.highlighter.language().id))
-            {
-                plugins
-                    .code
-                    .documents
-                    .saved(plugin, process, id, index, body.clone());
-            } else {
-                process.send(body.clone(), now);
+        let body: Arc<str> = messages::notification("winc/documentSaved", params).into();
+        let code = &mut plugins.code;
+        for (plugin, process) in &mut code.running {
+            if live(process) {
+                code.documents
+                    .saved(plugin, process, id, index, Arc::clone(&body));
             }
         }
     }

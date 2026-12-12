@@ -14,18 +14,24 @@ impl Process {
             peer.terminate();
         }
         self.launch.take();
-        self.jobs.clear();
-        self.owner = Arc::new(());
+        self.revoke();
     }
 }
 
 impl App {
+    /// 退出前需要统一停止的插件，包括仍在查找程序的启动任务。
+    pub(in crate::app) fn has_code_processes(&self) -> bool {
+        self.plugins
+            .as_ref()
+            .is_some_and(|p| !p.code.running.is_empty())
+    }
+
     /// 只允许当前运行的进程分派消息。
     pub(super) fn code_dispatching(&self, plugin: &str, generation: u64) -> bool {
         self.plugins
             .as_ref()
             .and_then(|p| p.code.running.get(plugin))
-            .is_some_and(|p| p.phase == Phase::Running && p.generation == generation)
+            .is_some_and(|p| p.running() && p.generation == generation)
     }
 
     /// 有未保存的文件页面时暂停主动停止操作。
