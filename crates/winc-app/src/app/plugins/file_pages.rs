@@ -23,6 +23,7 @@ pub(crate) use waits::PageWaits;
 pub(in crate::app) enum OpenOrigin {
     User,
     Plugin,
+    Checked,
 }
 
 /// 一个文件页面：插件标识和页面标识。
@@ -86,10 +87,14 @@ impl App {
         let Some((plugin, page)) = self.file_page_for(path) else {
             return false;
         };
-        if !self.may_be_file(path) {
-            return false;
-        }
-        let file = self.editor.document_path(path);
+        let file = if origin == OpenOrigin::Checked {
+            path.to_owned()
+        } else {
+            if !self.may_be_file(path) {
+                return false;
+            }
+            self.editor.document_path(path)
+        };
         let target = match self.file_page_tab(&file) {
             Some((_, open)) => open,
             None if (self.editor.documents.iter()).any(|doc| doc.path.as_ref() == Some(&file)) => {
@@ -99,12 +104,9 @@ impl App {
         };
         let replace = (preview.then(|| self.preview_index()).flatten())
             .map(|index| self.editor.documents[index].id);
-        let Some((doc, opened)) = self.show_code_page(&target.0, &target.1, Some(&file)) else {
+        let Some((doc, opened)) = self.show_file_page(&target.0, &target.1, &file, origin) else {
             return false;
         };
-        if origin == OpenOrigin::User {
-            self.code_interacted(&target.0);
-        }
         if opened && preview {
             let old = replace.and_then(|id| self.editor.index_of(id));
             if let (Some(old), Some(new)) = (old, self.editor.index_of(doc)) {
@@ -118,25 +120,19 @@ impl App {
         true
     }
 
-    /// 用页面 `page` 的新标签替换标签 `old`：新标签移到原位置，原标签关闭。`activate` 为假时
-    /// 原来的当前标签仍是当前标签。返回新标签。
-    ///
-    /// 原标签有未保存的修改时不关闭它，新标签开在最后。
-    fn replace_with_page(
+    /// 页面激活后才登记本次操作，插件发起的跳转不授予权限。
+    fn show_file_page(
         &mut self,
-        old: DocumentId,
-        (plugin, page): (&str, &str),
+        plugin: &str,
+        page: &str,
         file: &Path,
-        activate: bool,
-    ) -> Option<DocumentId> {
-        let active = self.editor.active().map(|doc| doc.id);
-        let (doc, _) = self.show_code_page(plugin, page, Some(file))?;
-        self.put_in_place(old, doc);
-        let keep = active.filter(|&id| !activate && id != old);
-        if let Some(index) = keep.or(Some(doc)).and_then(|id| self.editor.index_of(id)) {
-            self.activate_tab(index);
+        origin: OpenOrigin,
+    ) -> Option<(DocumentId, bool)> {
+        let shown = self.show_code_page(plugin, page, Some(file))?;
+        if origin == OpenOrigin::User {
+            self.code_interacted(plugin);
         }
-        Some(doc)
+        Some(shown)
     }
 
     /// 把标签 `new` 移到标签 `old` 的位置并关闭 `old`，`old` 固定时 `new` 也固定。`old` 有未保存
@@ -219,7 +215,7 @@ impl App {
     pub(in crate::app) fn code_fake_file_page(&mut self, plugin: &str, page: &str, opens: &[&str]) {
         let code = code::CodePlugin {
             name: std::sync::Arc::from(plugin),
-            grants: Default::default(),
+            grants: std::sync::Arc::from([Permission::AllFiles]),
             launch: code::CodeLaunch {
                 folder: PathBuf::new(),
                 words: vec!["python3".to_owned()],

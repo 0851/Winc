@@ -55,6 +55,7 @@ fn app_with_plugin(dir: &Path) -> App {
         &[],
         || true,
     ))));
+    app.code_fake_grants("acme.a", &[winc_config::plugin::Permission::WorkspaceFiles]);
     app.code_fake_start("acme.a", "python3 main.py");
     app
 }

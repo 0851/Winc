@@ -46,6 +46,7 @@ impl Deliveries {
 }
 
 struct Pending {
+    check: Option<Box<scope::Check>>,
     id: DocumentId,
     index: Option<usize>,
     saved: Option<String>,
@@ -69,6 +70,7 @@ impl Subscriptions {
                 id,
                 index: Some(index),
                 saved: Some(body),
+                check: None,
                 rejected: None,
             },
         );
@@ -107,6 +109,7 @@ impl Subscriptions {
 }
 
 enum Delivery {
+    Checking,
     Accepted(usize),
     Defer,
     Full,
@@ -226,11 +229,13 @@ impl App {
                     process.deliveries.blocked.get_or_insert(now);
                     queue.push_front(item);
                 }
-                Delivery::Defer => queue.push_front(item),
+                Delivery::Checking | Delivery::Defer => queue.push_front(item),
             }
             if !queue.is_empty() {
                 code.documents.ready.push_back((plugin, generation));
-                let at = if process.deliveries.blocked.is_some() {
+                let at = if process.deliveries.blocked.is_some()
+                    || matches!(result, Delivery::Checking)
+                {
                     now + RETRY
                 } else {
                     now
@@ -285,6 +290,7 @@ impl App {
                 id,
                 index,
                 saved: None,
+                check: None,
                 rejected: None,
             };
             let plugins = self.plugins.as_ref()?;
@@ -326,7 +332,7 @@ impl App {
             else {
                 continue;
             };
-            if process.deliveries.blocked.is_some() {
+            if !process.deliveries.is_empty() {
                 code.documents.queue(plugin, process, item);
                 continue;
             }
@@ -341,7 +347,9 @@ impl App {
                 return Some(now);
             }
             let process = code.running.get_mut(&*plugin)?;
-            process.deliveries.blocked = Some(now);
+            if matches!(result, Delivery::Full) {
+                process.deliveries.blocked = Some(now);
+            }
             let at = now + RETRY;
             due = Some(due.map_or(at, |old| old.min(at)));
             code.documents.queue(plugin, process, item);
@@ -367,8 +375,9 @@ impl App {
                 .map(|_| at)
                 .or_else(|| self.editor.plugin_document_index(item.id))
         });
-        let doc = index.and_then(|at| self.editor.documents.get_mut(at));
-        let wanted = doc.as_ref().is_some_and(|doc| {
+        let folder = self.editor.root();
+        let doc = index.and_then(|at| self.editor.documents.get(at));
+        let mut wanted = doc.is_some_and(|doc| {
             eligible(doc)
                 && plugins
                     .active
@@ -376,10 +385,44 @@ impl App {
                     .get(plugin)
                     .is_some_and(|c| c.follows(doc.highlighter.language().id))
         });
+        if wanted
+            && let Some(doc) = doc
+            && let Some(path) = &doc.path
+        {
+            let grants = plugins
+                .active
+                .code
+                .get(plugin)
+                .map_or(&[][..], |code| &code.grants);
+            let followed = plugins
+                .code
+                .running
+                .get(plugin)
+                .and_then(|p| p.followed.get(&doc.id));
+            let attached = grants.contains(&Permission::AllFiles)
+                || followed.is_some_and(|f| {
+                    f.path.as_ref() == Some(path)
+                        && f.folder.as_deref() == folder
+                        && f.stamp == doc.disk_stamp()
+                });
+            if !attached {
+                let Some(allowed) = scope::Check::permitted(&mut item.check, grants, folder, doc)
+                else {
+                    return Delivery::Checking;
+                };
+                wanted = allowed;
+            }
+        }
+        let folder = if item.check.is_some() {
+            folder.map(Path::to_owned)
+        } else {
+            None
+        };
+        let doc = index.and_then(|at| self.editor.documents.get_mut(at));
         let revision = doc.as_ref().map(|doc| doc.revision);
         let result = plugins
             .code
-            .sync_document(plugin, doc, item, wanted, budget, now);
+            .sync_document(plugin, doc, item, (wanted, folder), budget, now);
         if matches!(result, Delivery::Full) {
             item.rejected = revision;
         }
@@ -411,7 +454,7 @@ impl CodeProcesses {
         plugin: &str,
         mut doc: Option<&mut Document>,
         work: &Pending,
-        wanted: bool,
+        (wanted, folder): (bool, Option<PathBuf>),
         budget: usize,
         now: Instant,
     ) -> Delivery {
@@ -475,11 +518,19 @@ impl CodeProcesses {
                 Followed {
                     language: doc.highlighter.language().id,
                     path: doc.path.clone(),
+                    folder,
+                    stamp: doc.disk_stamp(),
                     sent: VecDeque::from([sent]),
                 },
             );
             return Delivery::Accepted(bytes);
         };
+        if let Some(followed) = process.followed.get_mut(&id)
+            && work.check.is_some()
+        {
+            followed.folder = folder;
+            followed.stamp = doc.disk_stamp();
+        }
         let changes = if work.rejected.is_some_and(|rejected| rejected != revision) {
             DocumentChanges::Full(text.clone())
         } else if let Some(changes) = doc.plugin_changes(link) {

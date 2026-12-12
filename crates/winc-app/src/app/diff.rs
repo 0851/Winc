@@ -128,6 +128,8 @@ const REDIFF_IN_PLACE: usize = 3000;
 
 /// 后台重新比较的一次结果。
 pub(crate) struct Rediffed {
+    /// 开始比较时差异标签的版本。
+    tab_revision: u64,
     /// 所属的差异标签。
     id: DocumentId,
     /// 右侧的文件：「未提交的更改」标签里按它找到是哪一段。
@@ -635,6 +637,7 @@ impl App {
             return;
         };
         let id = self.editor.documents[index].id;
+        let tab_revision = self.editor.documents[index].revision;
         let Some(view) = self.editor.documents[index].diff.as_deref_mut() else {
             return;
         };
@@ -663,6 +666,7 @@ impl App {
         background::spawn(move || {
             let compared = Compared::new_with(&old, &rope, indent_heuristic);
             let _ = sender.send(Rediffed {
+                tab_revision,
                 id,
                 path,
                 old,
@@ -683,7 +687,10 @@ impl App {
         while let Ok(done) = self.diff.rediff.results.1.try_recv() {
             self.diff.rediff.running.remove(&done.id);
             // 「未提交的更改」中一段的差异只在换进标签时才挂在文档上，平时按文件找到那一段。
-            let in_tab = (self.editor.document(done.id)).is_some_and(|d| d.diff.is_some());
+            let tab = (self.editor.document(done.id)).filter(|d| d.revision == done.tab_revision);
+            let Some(in_tab) = tab.map(|d| d.diff.is_some()) else {
+                continue;
+            };
             let view = if in_tab {
                 (self.editor.document_mut(done.id)).and_then(|d| d.diff.as_deref_mut())
             } else {

@@ -167,7 +167,14 @@ pub(super) fn show_input(params: &Json) -> Result<Request, Reason> {
 
 impl App {
     /// 处理插件 `plugin` 的请求 `id`（方法 `method`）：显示面板或对话框，等用户选择或输入后应答。
-    pub(super) fn code_ask(&mut self, plugin: &str, id: Json, method: &'static str, ask: Ask) {
+    pub(super) fn code_ask(
+        &mut self,
+        plugin: &str,
+        id: Json,
+        method: &'static str,
+        ask: Ask,
+        received: Instant,
+    ) {
         let Some(process) = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin)) else {
             return;
         };
@@ -193,7 +200,7 @@ impl App {
         else {
             return;
         };
-        if !process.take_interaction(Instant::now()) {
+        if !process.take_interaction(received) {
             let text = t!("plugin-log-code-no-interaction", method = method);
             return self.code_answer(plugin, id, method, Err((ASK_BUSY, text)));
         }

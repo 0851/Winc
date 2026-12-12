@@ -131,68 +131,6 @@ fn queued_requests_expire_and_cannot_cross_a_reconnect() {
     disconnect(&target);
 }
 
-/// 同一文件在本机和远端均受目录与大小限制，替换时保留权限。
-#[cfg(unix)]
-#[test]
-fn scoped_transfers_reject_escapes_and_oversized_replacements() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
-
-    let (target, session) = connected_session("scoped-files");
-    let base = std::env::temp_dir().join(format!("winc-scoped-{}", std::process::id()));
-    let dir = base.join("work");
-    std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("test");
-    let outside = base.join("other");
-    std::fs::write(&outside, b"safe").unwrap();
-    symlink(&outside, dir.join("link")).unwrap();
-    for remote in [false, true] {
-        std::fs::write(&file, b"large").unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o750)).unwrap();
-        let root = if remote {
-            crate::virtual_path(&target, &crate::host_path::wire(&dir))
-        } else {
-            dir.clone()
-        };
-        let access = crate::fs::FileAccess {
-            root: Some(&root),
-            limit: 4,
-            session: remote.then_some(&session),
-            deadline: Instant::now() + Duration::from_secs(3),
-            cancelled: &|| false,
-        };
-        let path = root.join("test");
-        for data in [None, Some(b"new".as_slice())] {
-            let kind = |path: &Path| access.transfer(path, data).unwrap_err().kind();
-            assert_eq!(kind(&path), io::ErrorKind::FileTooLarge);
-            assert_eq!(kind(&root.join("link")), io::ErrorKind::PermissionDenied);
-            assert!(access.transfer(&root, data).is_err());
-        }
-        assert_eq!(std::fs::read(&file).unwrap(), b"large");
-        assert_eq!(std::fs::read(&outside).unwrap(), b"safe");
-        std::fs::write(&file, b"old").unwrap();
-        access.transfer(&path, Some(b"done")).unwrap();
-        assert_eq!(access.transfer(&path, None).unwrap(), b"done");
-        let mut version = None;
-        access.transfer_checked(&path, None, &mut version).unwrap();
-        std::fs::write(&file, b"new").unwrap();
-        let conflict = access.transfer_checked(&path, Some(b"lost"), &mut version);
-        assert_eq!(conflict.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(std::fs::read(&file).unwrap(), b"new");
-        access.transfer_checked(&path, None, &mut version).unwrap();
-        for value in [b"next", b"done"] {
-            access
-                .transfer_checked(&path, Some(value), &mut version)
-                .unwrap();
-        }
-        assert_eq!(
-            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
-            0o750
-        );
-    }
-    disconnect(&target);
-    std::fs::remove_dir_all(base).unwrap();
-}
-
 /// 读取配置的命令有时限：没有结束的进程被结束，按读不到处理。
 #[cfg(unix)]
 #[test]

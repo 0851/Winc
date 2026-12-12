@@ -125,13 +125,12 @@ impl App {
         let Some((plugin, page, _)) = self.file_pages_for(&file).into_iter().nth(index - 1) else {
             return;
         };
-        self.code_interacted(&plugin);
-        match old {
-            Some(old) => {
-                self.replace_with_page(old, (&plugin, &page), &file, true);
-            }
-            None => {
-                self.show_code_page(&plugin, &page, Some(&file));
+        if let Some((doc, _)) = self.show_file_page(&plugin, &page, &file, OpenOrigin::User)
+            && let Some(old) = old
+        {
+            self.put_in_place(old, doc);
+            if let Some(index) = self.editor.index_of(doc) {
+                self.activate_tab(index);
             }
         }
         self.request_redraw();

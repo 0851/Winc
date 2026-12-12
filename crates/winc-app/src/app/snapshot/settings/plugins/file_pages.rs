@@ -197,18 +197,26 @@ fn open_with_swaps_in_place_and_a_missing_page_keeps_the_text_tab() {
     let text_doc = app.editor.tabs()[0].id;
     assert_eq!(app.editor.tabs()[0].path.as_deref(), Some(file.as_path()));
 
-    app.run_open_with(&MenuTarget::Tab(text_doc), 1);
-    let page = app.editor.tabs()[0].id;
-    assert!(app.plugin_page(page).is_some());
-    assert!(app.editor.document(text_doc).is_none());
-    assert_eq!(app.editor.tab_count(), 2);
+    let mut back = text_doc;
+    for starting in [true, false] {
+        if starting {
+            app.code_fake_starting("acme.a");
+        } else {
+            app.code_fake_start("acme.a", "python3 main.py");
+        }
+        app.run_open_with(&MenuTarget::Tab(back), 1);
+        let page = app.editor.tabs()[0].id;
+        assert!(app.plugin_page(page).is_some());
+        assert!(app.editor.document(back).is_none());
+        assert_eq!(app.editor.tab_count(), 2);
+        assert!(app.code_fake_page_grant("acme.a", page));
 
-    app.run_open_with(&MenuTarget::Tab(page), 0);
-    let back = &app.editor.tabs()[0];
-    assert_eq!(back.path.as_deref(), Some(file.as_path()));
-    assert!(app.plugin_page(page).is_none() && app.editor.tab_count() == 2);
-
-    let back = back.id;
+        app.run_open_with(&MenuTarget::Tab(page), 0);
+        let tab = &app.editor.tabs()[0];
+        assert_eq!(tab.path.as_deref(), Some(file.as_path()));
+        assert!(app.plugin_page(page).is_none() && app.editor.tab_count() == 2);
+        back = tab.id;
+    }
     let gone = ("acme.a".to_owned(), "gone".to_owned());
     app.wait_for_pages(vec![(back, Some(gone))]);
     assert_eq!(app.editor.tabs()[0].id, back);

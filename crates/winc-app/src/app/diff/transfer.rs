@@ -56,6 +56,8 @@ struct Transfer {
 
 /// 后台比较好的两个文件。
 pub(crate) struct PairRediffed {
+    /// 开始比较时差异标签的版本。
+    tab_revision: u64,
     /// 比较标签。
     id: DocumentId,
     /// 开始比较时视图记录的两侧版本；视图在此期间换过内容时丢弃结果。
@@ -110,6 +112,7 @@ impl App {
         });
         let base = pair.versions;
         let id = self.editor.documents[index].id;
+        let tab_revision = self.editor.documents[index].revision;
         let lines = texts[LEFT].len_lines() + texts[RIGHT].len_lines();
         let Some(proxy) = (self.link.proxy.clone()).filter(|_| !now && lines > REDIFF_IN_PLACE)
         else {
@@ -125,6 +128,7 @@ impl App {
         background::spawn(move || {
             let compared = Compared::new_with(&texts[LEFT], &texts[RIGHT], indent_heuristic);
             let _ = sender.send(PairRediffed {
+                tab_revision,
                 id,
                 base,
                 sides: updates,
@@ -138,8 +142,9 @@ impl App {
     pub(super) fn poll_pair_rediffs(&mut self) {
         while let Ok(done) = self.diff.rediff.pairs.1.try_recv() {
             self.diff.rediff.running.remove(&done.id);
-            let Some(view) =
-                (self.editor.document_mut(done.id)).and_then(|d| d.diff.as_deref_mut())
+            let Some(view) = (self.editor.document_mut(done.id))
+                .filter(|doc| doc.revision == done.tab_revision)
+                .and_then(|d| d.diff.as_deref_mut())
             else {
                 continue;
             };

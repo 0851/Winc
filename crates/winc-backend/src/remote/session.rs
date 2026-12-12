@@ -1,5 +1,7 @@
 //! 将有时限的请求固定在受理请求时的连接上。
 
+use std::path::PathBuf;
+
 use super::*;
 
 /// 同一目标重新连接时，即使主机名不变也不复用先前的会话。
@@ -91,11 +93,52 @@ impl Session {
         ))
     }
 
-    /// 在指定连接上收发一次文件请求。
+    /// 在指定连接上解析文件位置。
     ///
     /// # Errors
     ///
     /// 路径不属于本连接、传输失败、超出限制或请求已取消时返回错误。
+    pub(crate) fn resolve_file(
+        &self,
+        path: &Path,
+        access: &crate::fs::FileAccess<'_>,
+    ) -> io::Result<PathBuf> {
+        let payload = self
+            .file_payload(path, access)?
+            .flag(false)
+            .flag(false)
+            .flag(true);
+        let (id, replies) = self.submit(kind::FILE, payload.finish(), access.deadline)?;
+        let result = receive(&replies, access.deadline, access.cancelled).and_then(finish);
+        if result.is_err() && self.connection.link.forget(id) {
+            self.connection.link.cancel(id);
+        }
+        let real = result?;
+        if !real.starts_with(b"/") || real.contains(&0) {
+            return Err(wire::invalid("invalid file path"));
+        }
+        Ok(crate::virtual_path(&self.target, &real))
+    }
+
+    fn file_payload(&self, path: &Path, access: &crate::fs::FileAccess<'_>) -> io::Result<Writer> {
+        let native = |path: &Path| {
+            crate::locate(path)
+                .filter(|at| at.target == self.target)
+                .map(|at| at.path)
+                .ok_or(io::ErrorKind::PermissionDenied)
+        };
+        let root = access.root.map(native).transpose()?.unwrap_or_default();
+        Ok(Writer::default()
+            .bytes(&native(path)?)
+            .bytes(&root)
+            .u64(access.limit as u64))
+    }
+
+    /// 经当前连接读写范围内的文件。
+    ///
+    /// # Errors
+    ///
+    /// 连接失效、超时或文件操作失败时返回错误。
     pub(crate) fn file(
         &self,
         path: &Path,
@@ -104,18 +147,7 @@ impl Session {
         version: Option<&mut Option<Metadata>>,
     ) -> io::Result<Vec<u8>> {
         let (limit, deadline, cancelled) = (access.limit, access.deadline, access.cancelled);
-        let native = |path: &Path| {
-            crate::locate(path)
-                .filter(|at| at.target == self.target)
-                .map(|at| at.path)
-                .ok_or(io::ErrorKind::PermissionDenied)
-        };
-        let root = access.root.map(native).transpose()?.unwrap_or_default();
-        let mut payload = Writer::default()
-            .bytes(&native(path)?)
-            .bytes(&root)
-            .u64(limit as u64)
-            .flag(data.is_some());
+        let mut payload = self.file_payload(path, access)?.flag(data.is_some());
         if let Some(data) = data {
             payload = payload.bytes(data);
         }

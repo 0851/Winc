@@ -141,6 +141,7 @@ impl App {
         id: Json,
         method: &'static str,
         request: Result<Request, Reason>,
+        received: Instant,
     ) {
         let result = match request {
             Err(reason) => Err(Failure::Params(reason)),
@@ -180,10 +181,14 @@ impl App {
                 }
                 Err(failure) => Err(failure),
             },
-            Ok(Request::ApplyEdit(edit)) => self.code_apply_edit(plugin, &edit),
-            Ok(Request::Host(request)) => return self.code_host(plugin, id, method, request),
-            Ok(Request::Ask(ask)) => return self.code_ask(plugin, id, method, ask),
-            Ok(Request::Diff(diff)) => return self.code_show_diff(plugin, id, method, diff),
+            Ok(Request::ApplyEdit(edit)) => self.code_apply_edit(plugin, &edit, received),
+            Ok(Request::Host(request)) => {
+                return self.code_host(plugin, id, method, request, received);
+            }
+            Ok(Request::Ask(ask)) => return self.code_ask(plugin, id, method, ask, received),
+            Ok(Request::Diff(diff)) => {
+                return self.code_show_diff(plugin, id, method, diff, received);
+            }
         };
         let body = match result {
             Ok(result) => messages::response(id, result),
@@ -209,7 +214,7 @@ impl App {
     }
 
     /// 返回插件读写的文档：当前标签是文本文档时为它，否则为本窗口最近使用过的文本文档。
-    fn code_document(&self) -> Option<&Document> {
+    pub(super) fn code_document(&self) -> Option<&Document> {
         let active = self.editor.active().filter(|doc| text_document(doc));
         active.or_else(|| {
             (self.tab_switch.recent().iter())
@@ -272,7 +277,12 @@ impl App {
     /// 最后一处修改插入的文字末尾。
     ///
     /// 检查都通过之后才用掉用户操作的编辑许可。
-    fn code_apply_edit(&mut self, plugin: &str, request: &EditRequest) -> Result<Json, Failure> {
+    fn code_apply_edit(
+        &mut self,
+        plugin: &str,
+        request: &EditRequest,
+        received: Instant,
+    ) -> Result<Json, Failure> {
         let id = DocumentId(request.document);
         let doc = (self.editor.document(id))
             .filter(|doc| text_document(doc))
@@ -286,10 +296,9 @@ impl App {
             .as_mut()
             .and_then(|p| p.code.running.get_mut(plugin))
             .ok_or(Failure::NoInteraction)?;
-        let allowed = process
-            .edit_grant
-            .as_ref()
-            .is_some_and(|(at, documents)| at.elapsed() <= EDIT_WINDOW && documents.contains(&id));
+        let allowed = process.edit_grant.as_ref().is_some_and(|(at, documents)| {
+            *at <= received && at.elapsed() <= EDIT_WINDOW && documents.contains(&id)
+        });
         if !allowed {
             return Err(Failure::NoInteraction);
         }

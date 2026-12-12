@@ -293,8 +293,8 @@ enum Place {
     Remote(PathBuf),
 }
 
-/// 读写文件失败时的说明：位置 `path` 与错误 `error`。
-fn io_failure(path: &Path, error: &std::io::Error) -> Failure {
+/// 返回读写失败的文件位置和错误说明。
+pub(super) fn io_failure(path: &Path, error: &std::io::Error) -> Failure {
     let target = winc_backend::display(path).unwrap_or_else(|| path.to_string_lossy().into_owned());
     let text = t!(
         "plugin-log-code-io-failed",
@@ -304,7 +304,8 @@ fn io_failure(path: &Path, error: &std::io::Error) -> Failure {
     (FAILED, text)
 }
 
-fn denied() -> Failure {
+/// 返回文件或程序未获授权的错误。
+pub(super) fn denied() -> Failure {
     (DENIED, t!("plugin-log-code-denied").to_owned())
 }
 
@@ -647,6 +648,7 @@ impl App {
         id: Json,
         method: &'static str,
         request: HostRequest,
+        received: Instant,
     ) {
         let Some(code) = self.contributions().and_then(|all| all.code.get(plugin)) else {
             return self.code_answer(plugin, id, method, Err(denied()));
@@ -693,7 +695,7 @@ impl App {
                     .code
                     .saving
                     .iter()
-                    .find_map(|pending| pending.destination(plugin, &path))
+                    .find_map(|pending| pending.destination(plugin, &path, received))
             {
                 done.store(false, Ordering::Release);
                 page.disk = Some(disk);
@@ -723,13 +725,7 @@ impl App {
             chunk,
             connection,
             move |cancel, session| {
-                let root = if grants.contains(&Permission::AllFiles) {
-                    None
-                } else if grants.contains(&Permission::WorkspaceFiles) {
-                    Some(root.as_deref().ok_or_else(denied)?)
-                } else {
-                    return Err(denied());
-                };
+                let root = scope::root(&grants, root.as_deref())?;
                 let access = fs::FileAccess {
                     root,
                     limit: PLUGIN_TEXT_LIMIT,

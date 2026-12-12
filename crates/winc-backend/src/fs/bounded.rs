@@ -1,5 +1,7 @@
 //! 在文件所在的主机上核对访问范围和文件大小。
 
+mod anchor;
+
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -45,6 +47,55 @@ impl FileAccess<'_> {
         self.transfer_inner(path, data, Some(version))
     }
 
+    /// 在文件所在的主机上核对范围，返回普通文件的真实路径。
+    ///
+    /// # Errors
+    ///
+    /// 文件不可访问、越界、超限或请求失效时返回错误。
+    pub fn resolve_file(&self, path: &Path) -> io::Result<PathBuf> {
+        self.check()?;
+        if crate::is_remote(path) {
+            return self
+                .session
+                .ok_or(io::ErrorKind::NotConnected)?
+                .resolve_file(path, self);
+        }
+        let (target, anchor) = self.target(path, false)?;
+        let file = anchor.as_ref().map_or(&target, |a| &a.path);
+        self.validate(&std::fs::symlink_metadata(file)?)?;
+        self.check()?;
+        if let Some(root) = self.root {
+            let base = canonical(root)?;
+            let relative = target
+                .strip_prefix(base)
+                .map_err(|_| io::ErrorKind::PermissionDenied)?;
+            return Ok(root.join(relative));
+        }
+        #[cfg(windows)]
+        let target = crate::host_path::native(&crate::host_path::wire(&target))?;
+        Ok(target)
+    }
+
+    fn target(&self, path: &Path, create: bool) -> io::Result<(PathBuf, Option<anchor::Anchor>)> {
+        let Some(root) = self.root else {
+            let target = resolve(path, create)?;
+            crate::ensure_local(&target)?;
+            return Ok((target, None));
+        };
+        anchor::check_path(path, root)?;
+        #[cfg(windows)]
+        let anchor = anchor::pin(path)?;
+        let dir = canonical(root)?;
+        let target = resolve(path, create)?;
+        crate::ensure_local(&target)?;
+        if !target.starts_with(&dir) || target == dir {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        #[cfg(unix)]
+        let anchor = anchor::pin(&target)?;
+        Ok((target, Some(anchor)))
+    }
+
     fn transfer_inner(
         &self,
         path: &Path,
@@ -59,22 +110,19 @@ impl FileAccess<'_> {
             let session = self.session.ok_or(io::ErrorKind::NotConnected)?;
             return session.file(path, self, data, version);
         }
-        if self.root.is_some_and(crate::is_remote) {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        let target = resolve(path, data.is_some())?;
-        crate::ensure_local(&target)?;
-        let root = self.root.map(canonical).transpose()?;
-        if root.is_some_and(|dir| !target.starts_with(dir)) {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
+        let (resolved, anchor) = self.target(path, data.is_some())?;
+        let target = anchor.as_ref().map_or(&resolved, |a| &a.path);
         let expected = version.as_deref().copied().filter(|_| data.is_some());
         let check = || {
             self.check()?;
-            if resolve(path, data.is_some())? != target {
+            if resolve(path, data.is_some())? != resolved
+                || self
+                    .root
+                    .is_some_and(|root| !canonical(root).is_ok_and(|dir| resolved.starts_with(dir)))
+            {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
-            let current = match std::fs::symlink_metadata(&target) {
+            let current = match std::fs::symlink_metadata(target) {
                 Ok(metadata) => {
                     self.validate(&metadata)?;
                     Some(Metadata::from(&metadata))
@@ -90,7 +138,7 @@ impl FileAccess<'_> {
         check()?;
         if let Some(bytes) = data {
             let written = save::save_local(
-                &target,
+                target,
                 &SaveOptions::default(),
                 |out| out.write_all(bytes),
                 &check,
@@ -111,9 +159,25 @@ impl FileAccess<'_> {
             use std::os::unix::fs::OpenOptionsExt;
             options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
         }
-        let file = options.open(&target)?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.custom_flags(
+                windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
+            );
+        }
+        let file = options.open(target)?;
+        check()?;
         let metadata = file.metadata()?;
         self.validate(&metadata)?;
+        #[cfg(unix)]
+        if anchor.is_some() {
+            use std::os::unix::fs::MetadataExt;
+            let current = std::fs::symlink_metadata(&resolved)?;
+            if (metadata.dev(), metadata.ino()) != (current.dev(), current.ino()) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+        }
         let mut input = file.take((self.limit as u64).saturating_add(1));
         let mut bytes = Vec::new();
         let mut buffer = vec![0; 64 << 10];

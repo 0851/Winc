@@ -381,6 +381,7 @@ impl App {
     pub(in crate::app) fn code_wake(&mut self, plugin: &str) {
         self.code_take_replies(plugin);
         self.code_take_diffs(plugin);
+        self.code_take_openings(plugin);
         let mut items = Vec::new();
         let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
         let Some(process) = process.filter(|p| p.backlog.is_empty()) else {
@@ -429,9 +430,7 @@ impl App {
                 self.code_log(plugin, &std::mem::take(&mut stderr));
             }
             match item {
-                Incoming::Message(parsed) => {
-                    self.dispatch_inbound(plugin, parsed.inbound, &mut changed)
-                }
+                Incoming::Message(parsed) => self.dispatch_inbound(plugin, parsed, &mut changed),
                 Incoming::Skipped(length) => {
                     self.code_invalid(plugin, &Reason::Skipped(length));
                 }
@@ -451,7 +450,7 @@ impl App {
     /// 处理插件 `plugin` 发来的一条已解析的消息。无效的消息只计数。`winc/getEditor`
     /// 要等到 [`READ_RATE`] 允许时才处理，在它之后收到的消息依次排在它后面。
     #[cfg(test)]
-    pub(super) fn code_inbound(&mut self, plugin: &str, inbound: Inbound) {
+    pub(super) fn code_inbound(&mut self, plugin: &str, inbound: Parsed) {
         let mut changed = Vec::new();
         self.dispatch_inbound(plugin, inbound, &mut changed);
         self.finish_updates(&mut changed);
@@ -481,23 +480,79 @@ impl App {
         }
     }
 
-    fn dispatch_inbound(&mut self, plugin: &str, inbound: Inbound, changed: &mut Vec<DocumentId>) {
+    fn dispatch_inbound(
+        &mut self,
+        plugin: &str,
+        mut parsed: Parsed,
+        changed: &mut Vec<DocumentId>,
+    ) {
         let now = Instant::now();
         if let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
         {
             process.activity = now;
             let reads = matches!(
-                &inbound,
+                &parsed.inbound,
                 Inbound::Call {
                     request: Ok(Request::GetEditor { .. }),
                     ..
                 }
             );
             if !process.backlog.is_empty() || (reads && now < process.read_ready) {
-                process.backlog.push_back(inbound);
+                process.backlog.push_back(parsed);
                 return;
             }
         }
+        if let Inbound::Call {
+            id,
+            method,
+            request: Ok(request),
+        } = &parsed.inbound
+        {
+            let target = match request {
+                Request::GetEditor { .. } => self.code_document().map(|doc| doc.id),
+                Request::ApplyEdit(edit) => Some(DocumentId(edit.document)),
+                _ => None,
+            };
+            if let Some(document) = target {
+                let Some(plugins) = self.plugins.as_mut() else {
+                    return;
+                };
+                let Some(process) = plugins.code.running.get_mut(plugin) else {
+                    return;
+                };
+                let grants = plugins
+                    .active
+                    .code
+                    .get(plugin)
+                    .map_or(&[][..], |c| &c.grants);
+                if let Some(doc) = self.editor.document(document) {
+                    match scope::Check::permitted(
+                        &mut parsed.check,
+                        grants,
+                        self.editor.root(),
+                        doc,
+                    ) {
+                        None => {
+                            process.read_ready = process.read_ready.max(now + documents::RETRY);
+                            process.backlog.push_back(parsed);
+                            return;
+                        }
+                        Some(false) => {
+                            return self.code_answer(
+                                plugin,
+                                id.clone(),
+                                method,
+                                Err(host::denied()),
+                            );
+                        }
+                        Some(true) => {}
+                    }
+                }
+            }
+        }
+        let Parsed {
+            inbound, received, ..
+        } = parsed;
         if matches!(
             inbound,
             Inbound::Render { .. }
@@ -555,7 +610,7 @@ impl App {
                 version,
                 edits,
             } => self.page_dirty(plugin, &page, DocumentId(tab), dirty, version, edits),
-            Inbound::PageReply { id, success } => self.page_reply(plugin, id, success),
+            Inbound::PageReply { id, success } => self.page_reply(plugin, id, success, received),
             Inbound::SetStatus(update) => self.code_set_status(plugin, update),
             Inbound::SetFileMarks(update) => self.code_set_file_marks(plugin, update),
             Inbound::SetLineMarks(update) => self.code_set_line_marks(plugin, update),
@@ -566,13 +621,13 @@ impl App {
                 tokens,
                 dropped,
             } => self.code_set_colors(plugin, (document, revision), lines, tokens, dropped),
-            Inbound::OpenUrl { url } => self.code_open_url(plugin, &url),
+            Inbound::OpenUrl { url } => self.code_open_url(plugin, &url, received),
             Inbound::OpenFile {
                 file,
                 line,
                 column,
                 text,
-            } => self.code_open_file(plugin, &file, (line, column), text),
+            } => self.code_open_file(plugin, &file, (line, column), text, received),
             Inbound::Request { id, method } => {
                 let text = t!("plugin-log-code-request", method = method);
                 self.code_log(plugin, &text);
@@ -588,7 +643,7 @@ impl App {
                 id,
                 method,
                 request,
-            } => self.code_request(plugin, id, method, request),
+            } => self.code_request(plugin, id, method, request, received),
             Inbound::Oversized(id, reason) => {
                 if let Some(process) = self
                     .plugins
@@ -648,10 +703,14 @@ impl App {
     /// 取用插件 `plugin` 的用户操作，方法 `method` 因此被允许时返回真。
     ///
     /// 不被允许时把原因写入输出记录并计数。
-    pub(super) fn code_allowed(&mut self, plugin: &str, method: &'static str) -> bool {
-        let now = Instant::now();
+    pub(super) fn code_allowed(
+        &mut self,
+        plugin: &str,
+        method: &'static str,
+        received: Instant,
+    ) -> bool {
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
-        if process.is_some_and(|process| process.take_interaction(now)) {
+        if process.is_some_and(|process| process.take_interaction(received)) {
             return true;
         }
         self.code_invalid(plugin, &Reason::NoInteraction(method));
@@ -688,8 +747,8 @@ impl App {
     }
 
     /// 用系统默认应用打开插件 `plugin` 请求的地址 `url`。
-    fn code_open_url(&mut self, plugin: &str, url: &str) {
-        if !self.code_allowed(plugin, "winc/openUrl") {
+    fn code_open_url(&mut self, plugin: &str, url: &str, received: Instant) {
+        if !self.code_allowed(plugin, "winc/openUrl", received) {
             return;
         }
         if let Err(error) = crate::system::open_url(url) {
@@ -713,6 +772,7 @@ impl App {
         file: &FileRef,
         (line, column): (Option<usize>, Option<usize>),
         text: bool,
+        received: Instant,
     ) {
         let reached = match file {
             FileRef::Local(path) => {
@@ -734,8 +794,15 @@ impl App {
                 return;
             }
         };
-        if !self.code_allowed(plugin, "winc/openFile") {
+        if !self.code_allowed(plugin, "winc/openFile", received) {
             return;
+        }
+        match self.code_file_root(plugin) {
+            Err((_, reason)) => return self.code_log(plugin, &reason),
+            Ok(Some(root)) => {
+                return self.code_open_scoped(plugin, root, path, (line, column), text);
+            }
+            Ok(None) => {}
         }
         if !self.may_be_file(&path) {
             let shown =
@@ -1204,7 +1271,7 @@ impl App {
         let waiting = std::mem::take(&mut process.backlog);
         let mut changed = Vec::new();
         for inbound in waiting {
-            if !matches!(inbound, Inbound::Update { .. }) {
+            if !matches!(inbound.inbound, Inbound::Update { .. }) {
                 self.finish_updates(&mut changed);
             }
             if !self.code_dispatching(plugin, generation) {

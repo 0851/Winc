@@ -10,6 +10,7 @@ use super::progress::{Counted, ReadProgress};
 
 mod append;
 mod save_job;
+mod snapshot;
 pub(super) use save_job::write_atomic;
 use save_job::write_rope;
 pub use save_job::{HandedSave, SaveJob, Saved};
@@ -947,20 +948,9 @@ impl Document {
                 .and_then(|m| m.modified)
         };
         let content = || {
-            if !as_text && winc_preview::image::is_image(path) {
-                OpenedContent::Image(mtime())
-            } else if !as_text && winc_preview::table::is_workbook(path) {
-                OpenedContent::Workbook(mtime())
-            } else if !as_text && winc_preview::docx::is_docx(path) {
-                OpenedContent::Docx(mtime())
-            } else if !as_text && winc_preview::epub::is_epub(path) {
-                OpenedContent::Epub(mtime())
-            } else if !as_text && winc_preview::pdf::is_pdf(path) {
-                OpenedContent::Pdf(mtime())
-            } else {
-                let loaded = load_chosen(path, encoding, as_text, Encoding::Utf8, progress);
-                OpenedContent::Text(loaded)
-            }
+            snapshot::content(path, as_text, mtime, || {
+                load_chosen(path, encoding, as_text, Encoding::Utf8, progress)
+            })
         };
         // 远端的文件：内容和 `.editorconfig` 各要一次往返，互不依赖，同时进行。
         let remote = winc_backend::is_remote(path);

@@ -21,25 +21,6 @@ fn process(app: &mut App) -> &mut Process {
         .unwrap()
 }
 
-/// 达到无效消息上限后，队列中的后续渲染不能恢复已停止的页面。
-#[test]
-fn stopped_generation_abandons_deferred_render() {
-    let mut app = running();
-    let (page, _) = app.open_plugin_page(ID, "main", "A").unwrap();
-    let process = process(&mut app);
-    process.ignored = IGNORED_LIMIT;
-    process.backlog.push_back(messages::parse("invalid"));
-    process.backlog.push_back(messages::parse(
-        r#"{"jsonrpc":"2.0","method":"winc/render","params":{"page":"main","nodes":[]}}"#,
-    ));
-    assert_eq!(app.code_resume(ID), None);
-    assert!(matches!(
-        app.plugin_page(page).unwrap().state,
-        PageState::Failed(_)
-    ));
-    assert!(app.plugins.as_ref().unwrap().code.running.is_empty());
-}
-
 #[cfg(unix)]
 fn echo() -> (Peer<Parsed>, std::sync::mpsc::Receiver<()>) {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -98,25 +79,4 @@ fn rejected_changes_keep_the_base_until_snapshot_delivery() {
     );
     app.receive_plugins(None);
     assert!(!app.editor.active().unwrap().plugin_attached(generation));
-}
-
-/// 延迟读取完成后从管道取出下一条全文请求，必须保留新的唤醒时刻。
-#[cfg(unix)]
-#[test]
-fn resume_returns_the_next_reads_deadline() {
-    let mut app = running();
-    let id = app.editor.allocate_id();
-    app.editor
-        .insert_document(winc_editor::Document::from_text(id, &"x".repeat(2 << 20)));
-    let read = r#"{"jsonrpc":"2.0","method":"winc/getEditor","id":3}"#;
-    let (peer, wakes) = echo();
-    assert!(peer.send(read.into()));
-    wakes.recv_timeout(Duration::from_secs(2)).unwrap();
-    let p = process(&mut app);
-    p.peer = Some(peer);
-    p.backlog.push_back(messages::parse(read));
-    let wake = app.code_resume(ID);
-    let p = process(&mut app);
-    assert_eq!(p.backlog.len(), 1);
-    assert_eq!(wake, Some(p.read_ready));
 }

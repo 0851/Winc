@@ -347,17 +347,28 @@ impl App {
             return;
         }
 
-        self.open_file_tab(path, preview, new, opened, lsp_source);
+        self.open_text_tab(preview, opened, lsp_source, |editor| {
+            if new {
+                editor.open_tab_or_new(path)
+            } else {
+                editor.open_tab(path)
+            }
+        });
     }
 
-    /// 打开已知是文件的路径，无须再查询它是否为目录。
-    pub(in crate::app) fn open_file_tab(
+    /// 直接使用在工作线程核对的路径和同一次读取的内容。
+    pub(in crate::app) fn open_checked_text(&mut self, path: &Path, opened: winc_editor::Opened) {
+        self.open_text_tab(false, Some(opened), None, |editor| {
+            editor.open_resolved(path)
+        });
+    }
+
+    fn open_text_tab(
         &mut self,
-        path: &Path,
         preview: bool,
-        new: bool,
         opened: Option<winc_editor::Opened>,
         lsp_source: Option<LspSource>,
+        open: impl FnOnce(&mut Editor) -> usize,
     ) {
         let replace = self.preview_index();
         if replace.is_none()
@@ -370,10 +381,7 @@ impl App {
         let startup = self.startup_file_index();
         self.auto_save_active();
         let count = self.editor.tab_count();
-        let index = match new {
-            true => self.editor.open_tab_or_new(path),
-            false => self.editor.open_tab(path),
-        };
+        let index = open(&mut self.editor);
         let id = self.editor.documents[index].id;
         let added = self.editor.tab_count() > count;
         if added && let Some(source) = lsp_source {

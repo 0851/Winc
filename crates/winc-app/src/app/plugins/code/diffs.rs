@@ -58,8 +58,42 @@ enum Source {
     File(PathBuf, Option<OpenedText>),
 }
 
+/// 区分快照和可编辑文件，换侧也视为更换来源。
+#[derive(Clone, PartialEq, Eq)]
+enum Identity {
+    Text,
+    Snapshot(PathBuf),
+    File(PathBuf),
+}
+
+impl Source {
+    fn identity(&self) -> Identity {
+        match self {
+            Self::Text(_) => Identity::Text,
+            Self::Snapshot(path) => Identity::Snapshot(path.clone()),
+            Self::File(path, _) => Identity::File(path.clone()),
+        }
+    }
+}
+
+struct Tab {
+    key: Option<String>,
+    revision: u64,
+    sources: [Identity; 2],
+}
+
+enum Stage {
+    Resolved([Source; 2], [String; 2]),
+    Compared([Identity; 2], Box<DiffView>),
+}
+
 /// 工作线程准备好的差异。
-pub(super) struct Shown {
+struct Shown {
+    job: Job,
+    view: Result<Stage, (i32, String)>,
+}
+
+struct Job {
     /// 发起请求时进程的启动序号。
     generation: u64,
     /// 请求的标识。
@@ -71,18 +105,19 @@ pub(super) struct Shown {
     /// 标签标题。
     title: String,
     /// 刷新只作用于受理时的标签。
-    original: Option<DocumentId>,
+    original: Option<(DocumentId, u64)>,
+    received: Instant,
+    root: Option<PathBuf>,
+    deadline: Instant,
     sequence: u64,
     session: Option<winc_backend::remote::Session>,
-    /// 差异，或无法比较的原因。
-    view: Result<DiffView, String>,
 }
 
 /// 进程打开的差异标签和正在准备的差异。
 #[derive(Default)]
 pub(super) struct Diffs {
     /// 标识、标签及替换后的版本。同名标签被其他比较替换时版本递增。
-    tabs: HashMap<DocumentId, (Option<String>, u64)>,
+    tabs: HashMap<DocumentId, Tab>,
     /// 每个标识只保留尚未完成的最新请求，条目数不超过并发上限。
     latest: HashMap<String, u64>,
     /// 正在工作线程上准备的差异数。
@@ -218,6 +253,7 @@ impl App {
         id: Json,
         method: &'static str,
         request: DiffRequest,
+        received: Instant,
     ) {
         let running = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
         if running.is_some_and(|process| process.diffs.running >= MAX_RUNNING) {
@@ -231,20 +267,27 @@ impl App {
         } = request;
         let original = running.and_then(|process| {
             let key = key.as_ref()?;
-            process
-                .diffs
-                .tabs
-                .iter()
-                .find_map(|(doc, (own, revision))| {
-                    (own.as_ref() == Some(key)
-                        && self
-                            .editor
-                            .document(*doc)
-                            .is_some_and(|doc| doc.diff.is_some() && doc.revision == *revision))
-                    .then_some(*doc)
-                })
+            process.diffs.tabs.iter().find_map(|(doc, tab)| {
+                (tab.key.as_ref() == Some(key)
+                    && self
+                        .editor
+                        .document(*doc)
+                        .is_some_and(|doc| doc.diff.is_some() && doc.revision == tab.revision))
+                .then_some((*doc, tab.revision))
+            })
         });
-        if original.is_none() && !self.code_allowed(plugin, method) {
+        let root = if matches!(
+            (&left.content, &right.content),
+            (Content::Text(_), Content::Text(_))
+        ) {
+            None
+        } else {
+            match self.code_file_root(plugin) {
+                Ok(root) => root,
+                Err(error) => return self.code_answer(plugin, id, method, Err(error)),
+            }
+        };
+        if original.is_none() && !self.code_allowed(plugin, method, received) {
             let text = Reason::NoInteraction(method).text();
             return self.code_answer(plugin, id, method, Err((NOT_ALLOWED, text)));
         }
@@ -259,7 +302,7 @@ impl App {
                 return self.code_answer(plugin, id, method, failure);
             }
         };
-        let (sources, titles) = ([old, new], [old_title, new_title]);
+        let (mut sources, titles) = ([old, new], [old_title, new_title]);
         let session = sources.iter().find_map(|source| match source {
             Source::File(path, _) | Source::Snapshot(path) if winc_backend::is_remote(path) => {
                 Some(host::session(path))
@@ -272,43 +315,75 @@ impl App {
         };
         let deadline = Instant::now() + host::FILE_TIMEOUT;
         let title = title.unwrap_or_else(|| title_of(&titles));
-        let proxy = self.link.proxy.clone();
         let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
         else {
             return;
         };
-        process.diffs.running += 1;
         process.tokens += 1;
         let sequence = process.tokens;
-        if let Some(key) = &key {
-            process.diffs.latest.insert(key.clone(), sequence);
+        let job = Job {
+            original,
+            received,
+            root,
+            deadline,
+            sequence,
+            generation: process.generation,
+            session,
+            request: id,
+            method,
+            id: key,
+            title,
+        };
+        self.code_diff_work(plugin, job, move |access| {
+            for source in &mut sources {
+                let (Source::File(path, _) | Source::Snapshot(path)) = source else {
+                    continue;
+                };
+                *path = access.resolve_file(path).map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::PermissionDenied {
+                        host::denied()
+                    } else {
+                        host::io_failure(path, &e)
+                    }
+                })?;
+            }
+            Ok(Stage::Resolved(sources, titles))
+        });
+    }
+
+    fn code_diff_work(
+        &mut self,
+        plugin: &str,
+        job: Job,
+        work: impl FnOnce(&fs::FileAccess<'_>) -> Result<Stage, (i32, String)> + Send + 'static,
+    ) {
+        let Some(process) = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.code.running.get_mut(plugin))
+        else {
+            return;
+        };
+        process.diffs.running += 1;
+        if let Some(key) = &job.id {
+            process.diffs.latest.insert(key.clone(), job.sequence);
         }
         let done = Arc::downgrade(&process.diffs.done);
-        let generation = process.generation;
         let name = plugin.to_owned();
+        let proxy = self.link.proxy.clone();
         winc_editor::background::spawn_blocking(move || {
             if done.strong_count() == 0 {
                 return;
             }
             let access = fs::FileAccess {
-                root: None,
+                root: job.root.as_deref(),
                 limit: PLUGIN_TEXT_LIMIT,
-                session: session.as_ref(),
-                deadline,
+                session: job.session.as_ref(),
+                deadline: job.deadline,
                 cancelled: &|| done.strong_count() == 0,
             };
-            let view = build(sources, titles, &access);
-            let shown = Shown {
-                original,
-                sequence,
-                session,
-                generation,
-                request: id,
-                method,
-                id: key,
-                title,
-                view,
-            };
+            let view = work(&access);
+            let shown = Shown { job, view };
             let Some(done) = done.upgrade() else { return };
             (done.lock().unwrap_or_else(PoisonError::into_inner)).push(shown);
             if let Some(proxy) = proxy {
@@ -318,7 +393,7 @@ impl App {
     }
 
     /// 返回一侧 `side` 交给工作线程的内容和栏标题。文字一侧没有标题时为 `fallback`，文件一侧
-    /// 为相对于打开的目录的路径。文件已打开时取文档的内容。
+    /// 为相对于打开的目录的路径。
     fn code_diff_source(
         &self,
         side: SideRequest,
@@ -335,15 +410,11 @@ impl App {
             }
             Content::File(file) => file,
         };
-        let path = self.editor.document_path(&self.code_reach(&file)?);
+        let path = self.code_reach(&file)?;
         let title = title.unwrap_or_else(|| {
             (self.relative_path(&path)).unwrap_or_else(|| path.to_string_lossy().into_owned())
         });
-        let opened = self.file_compare_document(&path).and_then(|doc| {
-            let text = doc.text().rope()?.clone();
-            Some(((doc.id, doc.revision), text))
-        });
-        Ok((Source::File(path, opened), title))
+        Ok((Source::File(path, None), title))
     }
 
     /// 打开插件 `plugin` 准备好的差异并应答。请求发出之后进程停止或重新启动过的被丢弃。
@@ -366,7 +437,10 @@ impl App {
         if process.phase != Phase::Running {
             return;
         }
-        for shown in done.into_iter().filter(|shown| shown.generation == live) {
+        for shown in done
+            .into_iter()
+            .filter(|shown| shown.job.generation == live)
+        {
             if !self.code_dispatching(plugin, live) {
                 break;
             }
@@ -374,20 +448,67 @@ impl App {
         }
     }
 
+    /// 两侧位置核对完成后才取文档快照，随后在工作线程上比较。
+    fn compare_resolved(
+        &mut self,
+        plugin: &str,
+        shown: Job,
+        mut sources: [Source; 2],
+        titles: [String; 2],
+    ) {
+        let identities = sources.each_ref().map(Source::identity);
+        if let Some((doc, _)) = shown.original {
+            let changed = self
+                .plugins
+                .as_ref()
+                .and_then(|p| p.code.running.get(plugin))
+                .and_then(|p| p.diffs.tabs.get(&doc))
+                .is_none_or(|tab| tab.sources != identities);
+            if changed && !self.code_allowed(plugin, shown.method, shown.received) {
+                let text = Reason::NoInteraction(shown.method).text();
+                return self.code_answer(
+                    plugin,
+                    shown.request,
+                    shown.method,
+                    Err((NOT_ALLOWED, text)),
+                );
+            }
+        }
+        for source in &mut sources {
+            if let Source::File(path, opened) = source {
+                // 文件标识保留真实路径，已打开的文档按工作区内的路径匹配。
+                if shown.root.is_none()
+                    && let Some(workspace) = &self.editor.workspace
+                    && let Some(logical) = workspace.links().logical(path)
+                    && self.file_compare_document(&logical).is_some()
+                {
+                    *path = logical;
+                }
+                *opened = self
+                    .file_compare_document(path)
+                    .and_then(|doc| Some(((doc.id, doc.revision), doc.text().rope()?.clone())));
+            }
+        }
+        self.code_diff_work(plugin, shown, move |access| {
+            build(sources, titles, access)
+                .map(|view| Stage::Compared(identities, Box::new(view)))
+                .map_err(|text| (FAILED, text))
+        });
+    }
+
     /// 在差异标签中打开 `shown` 并应答 `{tab}`。插件给的标识已有仍打开着的差异标签时在原处
     /// 更新它，保留滚动位置。
     fn code_open_diff(&mut self, plugin: &str, shown: Shown) {
-        let Shown {
-            request,
-            method,
+        let Shown { job, view } = shown;
+        let method = job.method;
+        let Job {
             id,
-            title,
             original,
             sequence,
             session,
-            view,
+            root,
             ..
-        } = shown;
+        } = &job;
         let Some(process) = self
             .plugins
             .as_mut()
@@ -398,7 +519,7 @@ impl App {
         let stale = || Err((FAILED, t!("plugin-log-code-stale-diff").to_owned()));
         let latest = &mut process.diffs.latest;
         let current = id.as_ref().is_none_or(|key| {
-            if latest.get(key) != Some(&sequence) {
+            if latest.get(key) != Some(sequence) {
                 return false;
             }
             latest.remove(key);
@@ -406,39 +527,55 @@ impl App {
         });
         if session.as_ref().is_some_and(|session| !session.current()) {
             let reason = t!("plugin-log-code-session-lost").to_owned();
-            return self.code_answer(plugin, request, method, Err((UNREACHABLE, reason)));
+            return self.code_answer(plugin, job.request, method, Err((UNREACHABLE, reason)));
         }
-        if !current {
-            return self.code_session_answer(plugin, request, method, stale(), session);
+        if !current
+            || root
+                .as_deref()
+                .is_some_and(|dir| self.editor.root() != Some(dir))
+            || original.is_some_and(|(doc, revision)| {
+                process
+                    .diffs
+                    .tabs
+                    .get(&doc)
+                    .is_none_or(|tab| tab.key != *id || tab.revision != revision)
+                    || self
+                        .editor
+                        .document(doc)
+                        .is_none_or(|d| d.revision != revision || d.diff.is_none())
+            })
+        {
+            return self.code_session_answer(plugin, job.request, method, stale(), job.session);
         }
-        let view = match view {
-            Ok(view) => view,
-            Err(text) => {
+        let (sources, view) = match view {
+            Ok(Stage::Resolved(sources, titles)) => {
+                return self.compare_resolved(plugin, job, sources, titles);
+            }
+            Ok(Stage::Compared(sources, view)) => (sources, *view),
+            Err(error) => {
                 return self.code_session_answer(
                     plugin,
-                    request,
+                    job.request,
                     method,
-                    Err((FAILED, text)),
-                    session,
+                    Err(error),
+                    job.session,
                 );
             }
         };
-        let tab = if let Some(tab) = original {
-            let Some((key, revision)) = process.diffs.tabs.get_mut(&tab) else {
-                return self.code_session_answer(plugin, request, method, stale(), session);
-            };
-            if *key != id
-                || self
-                    .editor
-                    .document(tab)
-                    .is_none_or(|doc| doc.revision != *revision)
-            {
-                return self.code_session_answer(plugin, request, method, stale(), session);
-            }
+        let Job {
+            request,
+            method,
+            id,
+            title,
+            original,
+            session,
+            ..
+        } = job;
+        let tab = if let Some((tab, _)) = original {
             let Some(index) = self.editor.replace_diff(tab, &title, view) else {
                 return self.code_session_answer(plugin, request, method, stale(), session);
             };
-            *revision = self.editor.documents[index].revision;
+
             if self.editor.active == Some(index) {
                 self.relayout();
                 self.clamp_scroll();
@@ -454,18 +591,27 @@ impl App {
             self.sync_diff_source(index);
         }
         // 按标题替换的标签可能属于另一个插件或另一个标识。
-        if original.is_none()
-            && let Some(plugins) = self.plugins.as_mut()
-        {
-            for process in plugins.code.running.values_mut() {
-                process.diffs.tabs.remove(&tab);
+        if let Some(plugins) = self.plugins.as_mut() {
+            if original.is_none() {
+                for process in plugins.code.running.values_mut() {
+                    process.diffs.tabs.remove(&tab);
+                }
             }
             if let Some(process) = plugins.code.running.get_mut(plugin)
                 && let Some(doc) = self.editor.document(tab)
             {
                 let tabs = &mut process.diffs.tabs;
-                tabs.retain(|_, (key, _)| key.is_none() || *key != id);
-                tabs.insert(tab, (id, doc.revision));
+                if original.is_none() {
+                    tabs.retain(|_, tab| tab.key.is_none() || tab.key != id);
+                }
+                tabs.insert(
+                    tab,
+                    Tab {
+                        key: id,
+                        revision: doc.revision,
+                        sources,
+                    },
+                );
             }
         }
         let result = Json::object([("tab", Json::Number(tab.0 as f64))]);
@@ -478,7 +624,7 @@ impl App {
             return;
         };
         let owner = (plugins.code.running.iter_mut()).find_map(|(plugin, process)| {
-            let (id, _) = process.diffs.tabs.remove(&doc)?;
+            let id = process.diffs.tabs.remove(&doc)?.key;
             Some((plugin.clone(), id))
         });
         let Some((plugin, id)) = owner else {

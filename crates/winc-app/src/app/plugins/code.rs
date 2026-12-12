@@ -19,6 +19,7 @@ pub(in crate::app::plugins) mod nodes;
 mod place;
 mod process;
 mod saving;
+mod scope;
 mod spec;
 mod status;
 mod targets;
@@ -84,6 +85,8 @@ struct Followed {
     /// 发给进程时文档的语言。语言改变后文档对进程先关闭再重新打开。
     language: &'static str,
     path: Option<PathBuf>,
+    folder: Option<PathBuf>,
+    stamp: (Option<fs::Stamp>, u64),
     /// 最近发给进程的版本及该版本文本的行数，用于换算插件为这些版本给出的颜色。
     sent: VecDeque<(u64, usize)>,
 }
@@ -121,7 +124,8 @@ struct Process {
     /// 下一次`winc/getEditor` 可以处理的时刻，见 [`READ_RATE`]。
     read_ready: Instant,
     /// 等待 `read_ready` 的消息，按收到的顺序排列。不为空时后来的消息也排在这里。
-    backlog: VecDeque<messages::Inbound>,
+    backlog: VecDeque<messages::Parsed>,
+    opening: VecDeque<scope::Opening>,
     /// 文档订阅以本次启动的序号为标识。
     followed: HashMap<DocumentId, Followed>,
     owner: Arc<()>,
@@ -182,6 +186,7 @@ impl Process {
             edit_grant: None,
             read_ready: now,
             backlog: VecDeque::new(),
+            opening: VecDeque::new(),
             followed: HashMap::new(),
             owner: Arc::new(()),
             deliveries: Default::default(),
@@ -201,10 +206,11 @@ impl Process {
         }
     }
 
-    /// 取用最近一次用户操作：它在 [`INTERACTION_WINDOW`] 之内时返回真，无论是否有效都已用掉。
-    fn take_interaction(&mut self, now: Instant) -> bool {
-        (self.interaction.take())
-            .is_some_and(|at| now.saturating_duration_since(at) <= INTERACTION_WINDOW)
+    /// 仅取用收到消息之前的操作，后续操作保留给新的消息。
+    fn take_interaction(&mut self, received: Instant) -> bool {
+        self.interaction
+            .take_if(|at| *at <= received)
+            .is_some_and(|at| at.elapsed() <= INTERACTION_WINDOW)
     }
 
     fn idle(&self) -> bool {
@@ -212,6 +218,7 @@ impl Process {
             && self.deliveries.is_empty()
             && self.status.is_empty()
             && self.jobs.is_empty()
+            && self.opening.is_empty()
             && self.asking.is_none()
             && !self.diffs.pending()
             && self.backlog.is_empty()
@@ -440,6 +447,22 @@ impl App {
         }
     }
 
+    /// 确认操作发生在页面激活后，并取走本次导航权限。
+    pub(in crate::app) fn code_fake_page_grant(&mut self, plugin: &str, page: DocumentId) -> bool {
+        let Some(process) = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.code.running.get_mut(plugin))
+        else {
+            return false;
+        };
+        process.take_interaction(Instant::now())
+            && process
+                .edit_grant
+                .as_ref()
+                .is_some_and(|(_, ids)| ids.contains(&page))
+    }
+
     /// 测试用：登记插件 `plugin` 的进程并记下当前的工作区，与 [`App::code_activate`] 相同。
     fn code_fake_entry(&mut self, plugin: &str) -> Option<&mut Process> {
         let code = &mut self.plugins.as_mut()?.code;
@@ -453,7 +476,7 @@ impl App {
     pub(in crate::app) fn code_fake_documents(&mut self, plugin: &str, documents: &[&str]) {
         let code = spec::CodePlugin {
             name: Arc::from(plugin),
-            grants: Default::default(),
+            grants: Arc::from([Permission::AllFiles]),
             launch: spec::CodeLaunch {
                 folder: std::path::PathBuf::new(),
                 words: vec!["python3".to_owned()],
@@ -482,7 +505,7 @@ impl App {
 
     /// 测试用：解析并处理插件 `plugin` 发来的消息正文 `body`。
     pub(in crate::app) fn code_message(&mut self, plugin: &str, body: &str) {
-        self.code_inbound(plugin, messages::parse(body));
+        self.code_inbound(plugin, messages::decode(body.to_owned()));
     }
 
     /// 测试用：取出插件 `plugin` 的进程排队的消息正文。

@@ -251,6 +251,17 @@ impl Editor {
     pub fn open_pending(&mut self, path: &Path) -> usize {
         let canonical = self.document_path(path);
         let opened_path = (path != canonical).then(|| path.to_path_buf());
+        self.pending_at(canonical, opened_path)
+    }
+
+    /// 使用已核对的文档路径打开标签，不再解析符号链接。
+    pub fn open_resolved(&mut self, path: &Path) -> usize {
+        let index = self.pending_at(path.to_owned(), None);
+        self.active = Some(index);
+        index
+    }
+
+    fn pending_at(&mut self, canonical: PathBuf, opened_path: Option<PathBuf>) -> usize {
         if let Some(index) = self
             .documents
             .iter()

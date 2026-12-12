@@ -36,6 +36,7 @@ pub(super) struct Pending {
     file: PathBuf,
     to: Option<PathBuf>,
     version: u64,
+    started: Instant,
     pub(super) until: Instant,
     after: After,
     deferred: Option<CloseRequest>,
@@ -49,9 +50,11 @@ impl Pending {
         &self,
         plugin: &str,
         path: &Path,
+        received: Instant,
     ) -> Option<(DiskVersion, Arc<AtomicBool>)> {
         (self.plugin == plugin
             && self.to.as_deref().unwrap_or(&self.file) == path
+            && self.started <= received
             && Instant::now() < self.until
             && !matches!(self.after, After::Discard(_)))
         .then(|| (self.disk.clone(), self.written.clone()))
@@ -355,7 +358,19 @@ impl App {
         else {
             return Some(after);
         };
-        let (path, remote) = place::file_fields(Some(to.as_ref().unwrap_or(file)));
+        let target = to.as_ref().unwrap_or(file);
+        let mut direct = false;
+        if !matches!(after, After::Discard(_)) {
+            let Some(spec) = plugins.active.code.get(&open.plugin) else {
+                return Some(after);
+            };
+            match scope::root(&spec.grants, self.editor.root()) {
+                Ok(None) => direct = disk.try_lock().is_ok_and(|version| version.is_none()),
+                Ok(Some(dir)) if scope::inside(target, dir) => {}
+                _ => return Some(after),
+            }
+        }
+        let (path, remote) = place::file_fields(Some(target));
         if path == Json::Null && remote == Json::Null {
             return Some(after);
         }
@@ -389,8 +404,7 @@ impl App {
             After::Discard(batch) => batch.until,
             _ => now + host::FILE_TIMEOUT,
         };
-        // 已经通过主机读取的文件必须等主机确认写入，独立读写的页面沿用进程应答。
-        let direct = disk.try_lock().is_ok_and(|version| version.is_none());
+        // 工作区权限下的保存必须等主机核对范围并完成写入。
         let disk = if to.as_ref().is_some_and(|path| path != file) {
             DiskVersion::default()
         } else {
@@ -410,6 +424,7 @@ impl App {
             file: file.clone(),
             to,
             after,
+            started: now,
             until,
         });
         self.request_redraw();
@@ -430,14 +445,14 @@ impl App {
     }
 
     /// 过期的应答不能清除后来产生的改动或继续关闭。
-    pub(super) fn page_reply(&mut self, plugin: &str, id: u64, success: bool) {
+    pub(super) fn page_reply(&mut self, plugin: &str, id: u64, success: bool, received: Instant) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
         let pending = &mut plugins.code.saving;
         let Some(at) = pending
             .iter()
-            .position(|p| p.plugin == plugin && p.id == id)
+            .position(|p| p.plugin == plugin && p.id == id && p.started <= received)
         else {
             return;
         };

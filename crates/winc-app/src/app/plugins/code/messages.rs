@@ -335,6 +335,10 @@ pub(super) fn parse(body: &str) -> Inbound {
 /// 在读取线程中解析好的一条消息。
 #[derive(Debug)]
 pub(super) struct Parsed {
+    /// 读取线程收到正文的时刻，排队和解析不改变授权顺序。
+    pub(super) received: std::time::Instant,
+    /// 等待此消息所指文档的范围核对结果。
+    pub(super) check: Option<Box<super::scope::Check>>,
     /// 解析结果。
     pub(super) inbound: Inbound,
     /// 正文的字节数，计入收件箱的总量上限。
@@ -348,6 +352,8 @@ impl winc_lsp::Body for Parsed {
 
     fn oversized(reader: &mut dyn std::io::Read, length: u64) -> std::io::Result<Option<Self>> {
         Ok(overflow::request_id(reader)?.map(|id| Self {
+            check: None,
+            received: std::time::Instant::now(),
             bytes: id.as_str().map_or(0, str::len) + 128,
             inbound: Inbound::Oversized(id, Reason::Skipped(length)),
         }))
@@ -357,6 +363,8 @@ impl winc_lsp::Body for Parsed {
 /// 解析消息正文 `body`，在读取线程中调用，界面线程只处理解析结果。
 pub(super) fn decode(body: String) -> Parsed {
     Parsed {
+        check: None,
+        received: std::time::Instant::now(),
         bytes: body.len(),
         inbound: parse(&body),
     }

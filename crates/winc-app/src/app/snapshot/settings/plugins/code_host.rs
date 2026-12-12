@@ -40,6 +40,7 @@ fn app_with_plugin(dir: &Path) -> App {
 fn a_remote_file_has_no_local_path_and_names_its_host() {
     let dir = sample_folder("settings-plugin-code-remote-place");
     let mut app = app_with_plugin(&dir);
+    app.code_fake_grants("acme.a", &[winc_config::plugin::Permission::AllFiles]);
     let target = winc_backend::Target::new("devbox").unwrap();
     let remote = winc_backend::virtual_path(&target, b"/srv/app/main.rs");
     app.open_path(&dir.join("short.rs"));

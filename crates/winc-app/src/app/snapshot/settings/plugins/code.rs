@@ -152,6 +152,7 @@ fn open_file_needs_a_fresh_interaction_and_is_used_once() {
         || true,
     ))));
     app.code_fake_start("acme.a", "python3 main.py");
+    app.code_fake_grants("acme.a", &[winc_config::plugin::Permission::AllFiles]);
     let open = |name: &str| {
         let path = Json::String(dir.join(name).to_string_lossy().into_owned());
         let params = Json::object([("path", path)]);
@@ -338,6 +339,7 @@ fn editor_with_plugin(dir: &Path) -> (App, Json, f64) {
         &[],
         || true,
     ))));
+    app.code_fake_grants("acme.a", &[winc_config::plugin::Permission::AllFiles]);
     app.open_path(&dir.join("short.rs"));
     app.code_fake_start("acme.a", "python3 main.py");
     app.code_message(

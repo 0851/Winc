@@ -455,6 +455,9 @@ fn transfer(frame: &Frame, job: &Job, output: &Output) -> io::Result<Vec<u8>> {
     } else {
         None
     };
+    // 仅解析位置的请求在空版本标记后附加一个标记，不传输文件内容。
+    let resolve =
+        tracked && version.is_none() && data.is_none() && input.has_more() && input.u8()? == 1;
     input.finish()?;
     crate::ensure_local(&target)?;
     let cancelled = || job.cancelled.load(Ordering::Relaxed);
@@ -467,6 +470,9 @@ fn transfer(frame: &Frame, job: &Job, output: &Output) -> io::Result<Vec<u8>> {
             .unwrap_or_else(|| Instant::now() + Duration::from_secs(60)),
         cancelled: &cancelled,
     };
+    if resolve {
+        return Ok(host_path::wire(&access.resolve_file(&target)?));
+    }
     let bytes = if tracked {
         access.transfer_checked(&target, data, &mut version)?
     } else {
