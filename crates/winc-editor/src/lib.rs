@@ -1087,8 +1087,18 @@ impl Editor {
         // 是符号链接时，文档路径位于链接目标目录内）；两者换成同一写法后再做前缀比较。`from` 在
         // 磁盘上已不存在，`canonical_path` 会改为规范化 `from` 所在的目录。
         let (from, to) = (self.document_path(from), self.document_path(to));
+        let source_dir = destination
+            .source_parent
+            .as_ref()
+            .zip(tree_from.file_name())
+            .map(|(parent, name)| parent.join(name));
         for doc in &mut self.documents {
-            doc.moved_under(&from, &to, destination.resolved.as_ref());
+            doc.moved_under(
+                &from,
+                &to,
+                destination.resolved.as_ref(),
+                source_dir.as_deref(),
+            );
             let opened = doc.opened_path.as_deref();
             if let Some(path) = opened.and_then(|p| rebase(p, tree_from, tree_to)) {
                 doc.opened_path = (doc.path.as_ref() != Some(&path)).then_some(path);

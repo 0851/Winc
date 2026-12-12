@@ -113,6 +113,55 @@ fn expired_file_frame_cannot_replace_the_target() {
     std::fs::remove_file(path).unwrap();
 }
 
+/// 分段保存不能发布缺失的内容，也不能覆盖受保护或已被替换的文件。
+#[cfg(unix)]
+#[test]
+fn checked_upload_preserves_the_destination_on_failure() {
+    use std::io::Read;
+    let (target, session) = connected_session("checked-upload");
+    let (path, file) =
+        crate::local::create_temporary(&std::env::temp_dir(), "upload", false).unwrap();
+    drop(file);
+    std::fs::write(&path, b"original").unwrap();
+    let remote = crate::virtual_path(&target, path.as_os_str().as_encoded_bytes());
+    let access = crate::fs::FileAccess {
+        session: Some(&session),
+        deadline: Instant::now() + Duration::from_secs(5),
+        root: None,
+        limit: UPLOAD_CHUNK + 1,
+        cancelled: &|| false,
+    };
+    let mut version = None;
+    access
+        .read_into_checked(&remote, &mut io::sink(), &mut version)
+        .unwrap();
+    let save = |source: &mut dyn io::Read, len, protected: &[std::path::PathBuf]| {
+        let mut expected = version;
+        access
+            .write_from_checked(&remote, source, len, &mut expected, protected)
+            .unwrap_err()
+            .kind()
+    };
+    assert_eq!(
+        save(
+            &mut io::repeat(1).take(UPLOAD_CHUNK as u64),
+            UPLOAD_CHUNK + 1,
+            &[]
+        ),
+        io::ErrorKind::UnexpectedEof
+    );
+    assert_eq!(
+        save(&mut &b"x"[..], 1, std::slice::from_ref(&remote)),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"original");
+    std::fs::write(&path, b"changed").unwrap();
+    assert_eq!(save(&mut &b"x"[..], 1, &[]), io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&path).unwrap(), b"changed");
+    disconnect(&target);
+    std::fs::remove_file(path).unwrap();
+}
+
 /// 写入端被占用时仍按时返回，更换连接后旧会话不能再发起请求。
 #[test]
 fn queued_requests_expire_and_cannot_cross_a_reconnect() {

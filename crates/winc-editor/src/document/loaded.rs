@@ -51,6 +51,7 @@ impl Document {
         from: &Path,
         to: &Path,
         resolved: Option<&(PathBuf, winc_backend::fs::Metadata)>,
+        source_dir: Option<&Path>,
     ) {
         if let Some(source) = &mut self.source {
             if let Some((real, metadata)) = resolved
@@ -59,12 +60,8 @@ impl Document {
             {
                 if metadata.is_dir() {
                     // 目录内指向外部的符号链接不随所在目录改变真实位置。
-                    if let Some(previous) = source.remote.as_deref() {
-                        let new = crate::rebase(previous, from, real)
-                            .or_else(|| previous.ends_with(rest).then(|| real.join(rest)));
-                        if let Some(new) = new {
-                            source.remote = Some(Arc::from(new));
-                        }
+                    if let Some(base) = source_dir {
+                        source.moved(base, real);
                     }
                 } else if rest.as_os_str().is_empty()
                     && source.inode == metadata.unix.map(|u| (u.dev, u.ino))

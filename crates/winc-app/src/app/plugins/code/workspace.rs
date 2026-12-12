@@ -96,8 +96,12 @@ impl Receipt {
 
     /// 目录切换后即使重新打开原路径也不能恢复旧请求的权限。
     pub(super) fn valid(&self) -> bool {
+        self.workspace_valid() && self.session.as_ref().is_none_or(remote::Session::current)
+    }
+
+    /// 已完成的快照可在原工作区内通过新的连接保存。
+    pub(super) fn workspace_valid(&self) -> bool {
         !self.location.revoked.load(Ordering::Acquire)
-            && self.session.as_ref().is_none_or(remote::Session::current)
     }
 }
 

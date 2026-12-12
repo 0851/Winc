@@ -1093,10 +1093,15 @@ impl App {
             Ok(page) => page,
             Err(error) => return self.code_answer(plugin, id, method, Err(error)),
         };
-        if staged && let Some((tab, disk)) = tab.zip(page.disk.clone()) {
-            return self.stage_content(plugin, id, tab, path, disk, bound);
-        }
-        let root = self.editor.root().map(Path::to_owned);
+        // 本页读取和持有效保存凭据的写入由页面授权，其他路径按清单核对。
+        let scope = if let Some(disk) = &page.disk {
+            if staged && let Some(tab) = tab {
+                return self.stage_content(plugin, id, tab, path, disk.clone(), bound);
+            }
+            None
+        } else {
+            Some((grants, self.editor.root().map(Path::to_owned)))
+        };
         let transfers = self
             .plugins
             .as_ref()
@@ -1109,7 +1114,10 @@ impl App {
             page.save.is_some(),
             bound,
             move |cancel, bound| {
-                let root = scope::root(&grants, root.as_deref())?;
+                let root = match &scope {
+                    Some((grants, dir)) => scope::root(grants, dir.as_deref())?,
+                    None => None,
+                };
                 let access = fs::FileAccess {
                     root,
                     limit: PLUGIN_TEXT_LIMIT,
@@ -1332,8 +1340,16 @@ impl App {
         match reply.result {
             Ok(result) => {
                 process.send_with(bytes, Instant::now(), move || {
-                    let body = messages::response(id.clone(), result.json());
-                    session_response(&receipt, id, method, body)
+                    let result = result.json();
+                    let published = method == "winc/writeFile"
+                        && receipt.session.is_none()
+                        && result.get("written") == Some(&Json::Bool(true));
+                    let body = messages::response(id.clone(), result);
+                    if published {
+                        body
+                    } else {
+                        session_response(&receipt, id, method, body)
+                    }
                 });
             }
             Err(error) => {

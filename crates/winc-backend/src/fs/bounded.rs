@@ -214,6 +214,12 @@ impl FileAccess<'_> {
         if length > self.limit {
             return Err(io::ErrorKind::FileTooLarge.into());
         }
+        if crate::is_remote(path) {
+            return self
+                .session
+                .ok_or(io::ErrorKind::NotConnected)?
+                .upload(path, self, source, length, version, protected);
+        }
         let copy = |out: &mut dyn io::Write| {
             let mut buf = vec![0; 64 << 10];
             let mut left = length;
@@ -229,14 +235,6 @@ impl FileAccess<'_> {
             }
             Ok(())
         };
-        if crate::is_remote(path) {
-            let mut bytes = Vec::with_capacity(length);
-            let mut copy = copy;
-            copy(&mut bytes)?;
-            return self
-                .write_excluding(path, &bytes, Some(version), protected)
-                .map(drop);
-        }
         self.local(path, Some(copy), Some(version), protected, None)
             .map(drop)
     }

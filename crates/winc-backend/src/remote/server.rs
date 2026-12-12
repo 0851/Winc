@@ -20,6 +20,7 @@ use super::wire::{self, Frame, Reader, Writer, kind};
 use crate::host_path::{self, Wire};
 
 mod relay;
+mod transfer;
 pub(super) mod tree;
 
 use relay::Relay;
@@ -257,7 +258,7 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
         if frame.kind == kind::PART {
             let body = parts.entry(frame.id).or_insert_with(|| Some(Vec::new()));
             match body {
-                Some(sofar) if sofar.len() + frame.payload.len() <= (257 << 20) => {
+                Some(sofar) if sofar.len() + frame.payload.len() <= UPLOAD_MAX => {
                     sofar.extend_from_slice(&frame.payload);
                 }
                 _ => *body = None,
@@ -286,14 +287,9 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
             deadline = Some(Instant::now() + left.min(Duration::from_secs(600)));
             frame.payload.truncate(end);
         }
-        let size_limit = if frame.kind == kind::FILE_UNTIL {
-            257 << 20
-        } else {
-            UPLOAD_MAX
-        };
         match parts.remove(&frame.id) {
             None => {}
-            Some(Some(mut body)) if body.len() + frame.payload.len() <= size_limit => {
+            Some(Some(mut body)) if body.len() + frame.payload.len() <= UPLOAD_MAX => {
                 body.extend_from_slice(&frame.payload);
                 frame.payload = body;
             }
@@ -305,7 +301,11 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
                 continue;
             }
         }
-        if matches!(frame.kind, kind::EXEC_UNTIL | kind::FILE_UNTIL) {
+        let checked = frame.kind == kind::SAVE_END
+            && uploads
+                .get(&frame.id)
+                .is_some_and(|u| u.remaining.is_some());
+        if checked || matches!(frame.kind, kind::EXEC_UNTIL | kind::FILE_UNTIL) {
             let Some(end) = frame.payload.len().checked_sub(8) else {
                 break Err(wire::invalid("missing request deadline"));
             };
@@ -313,7 +313,9 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
             bytes.copy_from_slice(&frame.payload[end..]);
             let until = Duration::from_nanos(u64::from_le_bytes(bytes));
             deadline = Some(started + until.min(started.elapsed() + Duration::from_secs(600)));
-            frame.kind = if frame.kind == kind::FILE_UNTIL {
+            frame.kind = if checked {
+                kind::SAVE_END
+            } else if frame.kind == kind::FILE_UNTIL {
                 kind::FILE
             } else {
                 kind::EXEC
@@ -322,6 +324,7 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
         }
         let sent = match frame.kind {
             kind::CANCEL => {
+                uploads.remove(&frame.id);
                 let running = running.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(job) = running.get(&frame.id) {
                     job.cancel();
@@ -355,7 +358,7 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
                 Ok(())
             }
             kind::EXEC | kind::FILE => {
-                start(frame, &output, &running, deadline);
+                start(frame, &output, &running, deadline, None);
                 Ok(())
             }
             kind::CONNECT => {
@@ -398,12 +401,22 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
             kind::SAVE_DATA => {
                 if let Some(upload) = uploads.get_mut(&frame.id) {
                     upload.push(&frame.payload, frame.id);
+                    if upload.remaining.is_some()
+                        && let Err(error) = write_frame(&output, kind::CHUNK, frame.id, &[])
+                    {
+                        break Err(error);
+                    }
                 }
                 Ok(())
             }
             kind::SAVE_END => {
                 let upload = uploads.remove(&frame.id);
-                reply(&output, frame.id, finish_upload(upload, &frame.payload))
+                if checked {
+                    start(frame, &output, &running, deadline, upload);
+                    Ok(())
+                } else {
+                    reply(&output, frame.id, finish_upload(upload, &frame.payload))
+                }
             }
             // 含修改的成批请求按顺序在这里执行。
             kind::BATCH => reply(&output, frame.id, batch(&frame.payload)),
@@ -434,7 +447,13 @@ fn reply(output: &Output, id: u32, result: io::Result<Vec<u8>>) -> io::Result<()
 }
 
 /// 在新线程上运行 `frame` 请求的命令，结束时写出应答。
-fn start(frame: Frame, output: &Output, running: &Running, deadline: Option<Instant>) {
+fn start(
+    frame: Frame,
+    output: &Output,
+    running: &Running,
+    deadline: Option<Instant>,
+    upload: Option<Upload>,
+) {
     let (sender, receiver) = mpsc::channel();
     let job = Arc::new(Job {
         deadline,
@@ -450,8 +469,8 @@ fn start(frame: Frame, output: &Output, running: &Running, deadline: Option<Inst
     thread::spawn(move || {
         let result = if let Err(error) = job.check() {
             Err(error)
-        } else if frame.kind == kind::FILE {
-            transfer(&frame, &job, &output)
+        } else if frame.kind == kind::FILE || upload.is_some() {
+            transfer::run(&frame, &job, &output, upload)
         } else {
             exec(&frame, &job, &output)
         };
@@ -466,89 +485,6 @@ fn start(frame: Frame, output: &Output, running: &Running, deadline: Option<Inst
         // 写不出去说明连接已断开，读取请求的线程会随之结束。
         let _ = reply(&output, frame.id, result);
     });
-}
-
-/// 在服务进程中打开一次文件，分段返回读取结果。
-fn transfer(frame: &Frame, job: &Job, output: &Output) -> io::Result<Vec<u8>> {
-    let mut input = Reader::new(&frame.payload);
-    let target = path(&mut input)?;
-    let root = input.bytes()?;
-    let root = (!root.is_empty())
-        .then(|| host_path::native(root))
-        .transpose()?;
-    let requested = input.u64()?;
-    let data = (input.u8()? != 0).then(|| input.bytes()).transpose()?;
-    let mut limit = requested.min(256 << 20) as usize;
-    let mut tracked = input.has_more();
-    let mut version = if tracked && input.u8()? != 0 {
-        Some(wire::read_metadata(&mut input)?)
-    } else {
-        None
-    };
-    // 仅解析位置的请求在空版本标记后附加一个标记，不传输文件内容。
-    let resolve = if tracked && version.is_none() && data.is_none() && input.has_more() {
-        input.u8()?
-    } else {
-        0
-    };
-    let mut protected = Vec::new();
-    if data.is_some() && input.has_more() {
-        if input.u8()? != 2 {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        tracked = input.u8()? != 0;
-        let count = input.u32()?;
-        if count > 1024 {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        for _ in 0..count {
-            let other = path(&mut input)?;
-            crate::ensure_local(&other)?;
-            protected.push(other);
-        }
-    }
-    input.finish()?;
-    if data.is_some() && (!tracked || job.deadline.is_none()) {
-        limit = limit.min(16 << 20);
-    }
-    crate::ensure_local(&target)?;
-    let cancelled = || job.cancelled.load(Ordering::Relaxed);
-    let access = crate::fs::FileAccess {
-        root: root.as_deref(),
-        limit,
-        session: None,
-        deadline: job
-            .deadline
-            .unwrap_or_else(|| Instant::now() + Duration::from_secs(60)),
-        cancelled: &cancelled,
-    };
-    if resolve == 3 {
-        let (real, metadata) = crate::fs::FileAccess {
-            limit: usize::MAX,
-            ..access
-        }
-        .inspect(&target)?;
-        return Ok(wire::write_metadata(Writer::default(), &metadata)
-            .bytes(&host_path::wire(&real))
-            .finish());
-    }
-    if resolve == 1 {
-        return Ok(host_path::wire(&access.resolve_file(&target)?));
-    }
-    let bytes = if let Some(data) = data {
-        access.write_excluding(&target, data, tracked.then_some(&mut version), &protected)?
-    } else if tracked {
-        access.transfer_checked(&target, data, &mut version)?
-    } else {
-        access.transfer(&target, data)?
-    };
-    for chunk in bytes.chunks(READ_PART) {
-        job.check()?;
-        write_frame(output, kind::CHUNK, frame.id, chunk)?;
-    }
-    Ok(version.map_or_else(Vec::new, |metadata| {
-        wire::write_metadata(Writer::default(), &metadata).finish()
-    }))
 }
 
 /// 强制结束所有运行中的命令，并等待它们的线程退出，最长 [`DRAIN`]。
@@ -767,6 +703,8 @@ const UPLOAD_MAX: usize = 64 << 20;
 
 /// 正在接收的一次保存。
 struct Upload {
+    /// 受版本约束的保存还需接收的字节数。
+    remaining: Option<u64>,
     path: Vec<u8>,
     bom: bool,
     in_memory: bool,
@@ -784,8 +722,10 @@ impl Upload {
         let mut input = Reader::new(payload);
         let path = input.bytes()?.to_vec();
         let (bom, in_memory) = (input.u8()? != 0, input.u8()? != 0);
+        let remaining = input.has_more().then(|| input.u64()).transpose()?;
         input.finish()?;
         Ok(Self {
+            remaining,
             path,
             bom,
             in_memory,
@@ -798,6 +738,13 @@ impl Upload {
     fn push(&mut self, data: &[u8], id: u32) {
         if self.failed.is_some() {
             return;
+        }
+        if let Some(left) = &mut self.remaining {
+            if *left > 256 << 20 || data.len() as u64 > *left {
+                self.failed = Some(io::ErrorKind::FileTooLarge.into());
+                return;
+            }
+            *left -= data.len() as u64;
         }
         if self.spilled.is_none() && self.content.len() + data.len() <= UPLOAD_MAX {
             self.content.extend_from_slice(data);

@@ -9,18 +9,64 @@ use winc_preview::image::Pixels;
 use std::sync::atomic::AtomicUsize;
 
 #[derive(Debug)]
-pub(in crate::app::plugins::code) struct Reservation(Arc<AtomicUsize>, usize);
+pub(in crate::app::plugins::code) struct Reservation(
+    Arc<AtomicUsize>,
+    usize,
+    Option<crate::winc::WindowProxy>,
+);
 impl Drop for Reservation {
     fn drop(&mut self) {
         self.0.fetch_sub(self.1, Ordering::Relaxed);
+        if let Some(proxy) = &self.2 {
+            let _ = proxy.send_event(crate::app::UserEvent::ImageReady);
+        }
     }
 }
 impl CodeProcesses {
+    /// 输入快照与图块共用额度，发布文件单独计量。
     pub(in crate::app::plugins::code) fn reserve_stage(&self, n: usize) -> Option<Reservation> {
-        let used = self.staging.get_or_init(Default::default);
-        let old = used.fetch_add(n, Ordering::Relaxed);
-        (old + n <= 512 << 20).then_some(Reservation(used.clone(), n))
+        Reservation::take(self.staging.get_or_init(Default::default), n, None)
     }
+
+    /// 发布文件释放空间后唤醒等待保存的页面。
+    pub(in crate::app::plugins::code) fn reserve_output(
+        &self,
+        proxy: Option<crate::winc::WindowProxy>,
+    ) -> Option<Reservation> {
+        Reservation::take(self.publication.get_or_init(Default::default), FILE, proxy)
+    }
+}
+
+impl Reservation {
+    fn take(
+        used: &Arc<AtomicUsize>,
+        bytes: usize,
+        proxy: Option<crate::winc::WindowProxy>,
+    ) -> Option<Self> {
+        if used.fetch_add(bytes, Ordering::Relaxed) + bytes > 512 << 20 {
+            used.fetch_sub(bytes, Ordering::Relaxed);
+            return None;
+        }
+        Some(Self(used.clone(), bytes, proxy))
+    }
+}
+
+/// 已知版本按文件长度预留空间，首次读取按文件上限预留。
+pub(in crate::app::plugins::code) fn input_size(
+    disk: Option<&crate::app::plugins::pages::DiskVersion>,
+) -> usize {
+    disk.and_then(|d| {
+        d.try_lock()
+            .ok()?
+            .as_ref()
+            .map(|v| v.len.min(FILE as u64) as usize)
+    })
+    .unwrap_or(FILE)
+}
+
+/// 远端传输每兆字节另留两秒。
+pub(in crate::app::plugins::code) fn allowance(bytes: usize) -> Duration {
+    Duration::from_secs(2 * bytes.div_ceil(1 << 20) as u64)
 }
 
 #[derive(Debug)]
@@ -34,7 +80,7 @@ pub(in crate::app::plugins::code) struct Lease {
 
 impl Lease {
     /// 在私有目录中准备输入快照或空的输出文件。
-    pub fn new(input: Option<Input>) -> Option<Self> {
+    fn new(input: Option<Input>, limit: usize) -> Option<Self> {
         let mut builder = tempfile::Builder::new();
         #[cfg(unix)]
         {
@@ -47,7 +93,7 @@ impl Lease {
         let bytes = if let Some(input) = input {
             fs::FileAccess {
                 root: input.root.as_deref(),
-                limit: FILE,
+                limit,
                 session: input.bound.session.as_ref(),
                 deadline: input.deadline,
                 cancelled: &|| !input.bound.valid() || input.alive.strong_count() == 0,
@@ -72,7 +118,7 @@ impl Lease {
     }
 
     pub fn reserved(input: Option<Input>, mut reservation: Reservation) -> Option<Self> {
-        let mut lease = Self::new(input)?;
+        let mut lease = Self::new(input, reservation.1)?;
         if lease.version.is_some() {
             reservation
                 .0
@@ -370,7 +416,7 @@ fn truncated_output_cannot_replace_the_open_file() {
     let file = NamedTempFile::new().unwrap();
     fs::write(file.path(), b"original").unwrap();
     let mut version = Some(fs::metadata(file.path()).unwrap());
-    let lease = Lease::new(None).unwrap();
+    let lease = Lease::new(None, FILE).unwrap();
     let reply = Json::object([("token", number(1)), ("bytes", number(4))]);
     lease.file.as_file().set_len(4).unwrap();
     let mut source = lease.verified(&reply, 1, 4).unwrap();
@@ -395,7 +441,7 @@ fn truncated_output_cannot_replace_the_open_file() {
 fn tile_lease_rejects_crossed_tokens_and_short_writes() {
     let reply = Json::object([("token", number(23)), ("bytes", number(4))]);
     for (n, token) in [(4, 22), (3, 23), (4, 23)] {
-        let lease = Lease::new(None).unwrap();
+        let lease = Lease::new(None, FILE).unwrap();
         let path = lease.file.path().to_owned();
         lease.file.as_file().set_len(n).unwrap();
         assert_eq!(

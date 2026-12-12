@@ -28,7 +28,7 @@ impl Process {
 
 impl Content {
     pub(in crate::app::plugins::code) fn ready(&self) -> bool {
-        self.bound.valid()
+        self.bound.workspace_valid()
     }
     pub(in crate::app::plugins::code) fn release(&self) {
         if let Ok(mut f) = self.file.try_lock()
@@ -68,7 +68,8 @@ impl App {
         {
             return self.code_answer(plugin, id, method, Err(write_conflict()));
         }
-        let Some(room) = code.reserve_stage(views::FILE) else {
+        let size = views::wire::input_size(Some(&disk));
+        let Some(room) = code.reserve_stage(size) else {
             return self.code_answer(
                 plugin,
                 id,
@@ -88,7 +89,13 @@ impl App {
         let input = Input {
             path,
             root: None,
-            deadline: Instant::now() + FILE_TIMEOUT,
+            deadline: Instant::now()
+                + FILE_TIMEOUT
+                + if bound.session.is_some() {
+                    views::wire::allowance(size)
+                } else {
+                    Duration::ZERO
+                },
             bound: bound.clone(),
             alive: Arc::downgrade(&state.alive),
         };

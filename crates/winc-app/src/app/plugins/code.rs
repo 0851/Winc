@@ -427,6 +427,7 @@ pub(crate) struct CodeProcesses {
     views: Option<Box<views::Views>>,
     staged: HashMap<DocumentId, host::Content>,
     staging: std::sync::OnceLock<Arc<std::sync::atomic::AtomicUsize>>,
+    publication: std::sync::OnceLock<Arc<std::sync::atomic::AtomicUsize>>,
     /// 与窗口关闭流程共用的文件页面请求。
     saving: Vec<saving::Pending>,
     writes: host::Writes,

@@ -550,13 +550,9 @@ impl App {
             let Some(spec) = plugins.active.code.get(&open.plugin) else {
                 return Some(after);
             };
-            if !staged {
-                match scope::root(&spec.grants, self.editor.root()) {
-                    Ok(None) => direct = disk.try_lock().is_ok_and(|version| version.is_none()),
-                    Ok(Some(dir)) if scope::inside(target, dir) => {}
-                    _ => return Some(after),
-                }
-            }
+            direct = !staged
+                && spec.grants.contains(&Permission::AllFiles)
+                && disk.try_lock().is_ok_and(|version| version.is_none());
         }
         let (path, remote) = place::file_fields(Some(target));
         if path == Json::Null && remote == Json::Null {
@@ -597,7 +593,7 @@ impl App {
             After::Discard(batch) => batch.until,
             _ => now + host::FILE_TIMEOUT,
         };
-        // 工作区权限下的保存必须等主机核对范围并完成写入。
+        // 另存为新目标时不沿用原文件的版本。
         let disk = if to.as_ref().is_some_and(|path| path != file) {
             DiskVersion::default()
         } else {

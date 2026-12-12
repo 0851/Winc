@@ -189,6 +189,114 @@ impl Session {
             .u64(access.limit as u64))
     }
 
+    fn policy(
+        &self,
+        mut payload: Writer,
+        writing: bool,
+        version: Option<&Option<Metadata>>,
+        protected: &[PathBuf],
+    ) -> io::Result<Writer> {
+        if let Some(previous) = version {
+            payload = payload.flag(previous.is_some());
+            if let Some(metadata) = previous {
+                payload = wire::write_metadata(payload, metadata);
+            }
+        }
+        if writing && (version.is_some() || !protected.is_empty()) {
+            // 保留空版本的位置，附加写入约束。无法识别约束的服务端会拒绝多余字段。
+            if version.is_none() {
+                payload = payload.flag(false);
+            }
+            let count = u32::try_from(protected.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
+            payload = payload.u8(2).flag(version.is_some()).u32(count);
+            for other in protected {
+                let at = crate::locate(other)
+                    .filter(|at| at.target == self.target)
+                    .ok_or(io::ErrorKind::PermissionDenied)?;
+                payload = payload.bytes(&at.path);
+            }
+        }
+        Ok(payload)
+    }
+
+    /// 分段发送已打开的文件，读到末尾并核实长度后才提交替换请求。
+    ///
+    /// # Errors
+    ///
+    /// 连接失效、内容变化、请求失效或目标冲突时返回错误。
+    pub(crate) fn upload(
+        &self,
+        path: &Path,
+        access: &crate::fs::FileAccess<'_>,
+        source: &mut dyn io::Read,
+        length: usize,
+        version: &mut Option<Metadata>,
+        protected: &[PathBuf],
+    ) -> io::Result<()> {
+        let (deadline, cancelled) = (access.deadline, access.cancelled);
+        let header = self.file_payload(path, access)?.flag(true).bytes(&[]);
+        let policy = self.policy(header, true, Some(version), protected)?;
+        let end = policy
+            .u64(self.server_deadline(deadline, cancelled)?)
+            .finish();
+        let native = crate::locate(path).ok_or(io::ErrorKind::InvalidInput)?;
+        let begin = Writer::default()
+            .bytes(&native.path)
+            .flag(false)
+            .flag(false)
+            .u64(length as u64)
+            .finish();
+        let (id, replies) = self.submit(kind::SAVE_BEGIN, begin, deadline)?;
+        let link = &self.connection.link;
+        let ack = || {
+            let frame = receive(&replies, deadline, cancelled)?;
+            if frame.kind == kind::CHUNK && frame.payload.is_empty() {
+                return Ok(());
+            }
+            finish(frame)?;
+            Err(wire::invalid("missing upload acknowledgement"))
+        };
+        let result = (|| {
+            // 限制在途数据量，同时允许其他请求在各段之间发送。
+            let mut pending = 0;
+            let mut left = length;
+            while left != 0 {
+                if pending == 4 {
+                    ack()?;
+                    pending -= 1;
+                }
+                let mut part = vec![0; left.min(UPLOAD_CHUNK)];
+                source.read_exact(&mut part)?;
+                if cancelled() {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                left -= part.len();
+                link.enqueue(kind::SAVE_DATA, id, part, deadline)?;
+                pending += 1;
+            }
+            for _ in 0..pending {
+                ack()?;
+            }
+            if source.read(&mut [0])? != 0 {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            if cancelled() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            link.enqueue(kind::SAVE_END, id, end, deadline)?;
+            let bytes = finish(receive(&replies, deadline, cancelled)?)?;
+            let mut input = Reader::new(&bytes);
+            let written = wire::read_metadata(&mut input)?;
+            input.finish()?;
+            *version = Some(written);
+            Ok(())
+        })();
+        if result.is_err() && link.forget(id) {
+            link.cancel(id);
+        }
+        result
+    }
+
     /// 经当前连接读写范围内的文件。
     ///
     /// # Errors
@@ -208,26 +316,7 @@ impl Session {
         if let Some(data) = data {
             payload = payload.bytes(data);
         }
-        if let Some(previous) = version.as_deref() {
-            payload = payload.flag(previous.is_some());
-            if let Some(metadata) = previous {
-                payload = wire::write_metadata(payload, metadata);
-            }
-        }
-        if data.is_some() && (version.is_some() || !protected.is_empty()) {
-            // 保留空版本的位置，附加写入约束。无法识别约束的服务端会拒绝多余字段。
-            if version.is_none() {
-                payload = payload.flag(false);
-            }
-            let count = u32::try_from(protected.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
-            payload = payload.u8(2).flag(version.is_some()).u32(count);
-            for other in protected {
-                let at = crate::locate(other)
-                    .filter(|at| at.target == self.target)
-                    .ok_or(io::ErrorKind::PermissionDenied)?;
-                payload = payload.bytes(&at.path);
-            }
-        }
+        payload = self.policy(payload, data.is_some(), version.as_deref(), protected)?;
         let kind = if data.is_some() {
             payload = payload.u64(self.server_deadline(deadline, cancelled)?);
             kind::FILE_UNTIL
@@ -357,6 +446,9 @@ impl Link {
                 wire::write_frame(output, code, *id, part)?;
             }
             output.flush()?;
+            if code != kind::PING {
+                *self.heard.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+            }
             if later.is_empty() {
                 return Ok(());
             }

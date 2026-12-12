@@ -133,7 +133,7 @@ impl Pending {
             return Some(false);
         }
         if matches!(output.phase, Phase::Waiting) {
-            let reservation = code.reserve_stage(FILE)?;
+            let reservation = code.reserve_output(app.link.proxy.clone())?;
             output.phase = Phase::Preparing(worker(app.link.proxy.clone(), move || {
                 Lease::reserved(None, reservation)
             }));
@@ -308,6 +308,11 @@ impl App {
                     return None;
                 }
                 let count = integer(result.get("bytes"), minimum, FILE as f64)? as usize;
+                let deadline = if bound.session.is_some() {
+                    deadline + views::wire::allowance(count)
+                } else {
+                    deadline
+                };
                 let mut data = lease.verified(result, token, count)?;
                 let mut version = disk.try_lock().ok()?;
                 let access = fs::FileAccess {

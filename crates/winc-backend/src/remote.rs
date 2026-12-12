@@ -154,7 +154,11 @@ impl Link {
             return Err(unavailable(Unavailable::Lost));
         };
         wire::write_frame(output, kind, id, payload)?;
-        output.flush()
+        output.flush()?;
+        if kind != kind::PING {
+            *self.heard.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+        }
+        Ok(())
     }
 
     /// 在后台线程上通知对端取消请求 `id`，调用方不等待：写入一端可能正被停滞的网络占着，
@@ -259,6 +263,11 @@ impl Link {
             // 先取当前时刻，再读 `heard`：两次读取之间到达的帧使 `heard` 不早于 `now`，不会
             // 被当作探测之前收到的帧。
             let now = Instant::now();
+            // 写入期间对端尚未收到完整请求，等待应答的时间从写完后计算。
+            if link.output.try_lock().is_err() {
+                probed = None;
+                continue;
+            }
             let heard = *link.heard.lock().unwrap_or_else(PoisonError::into_inner);
             let (stalled, probe) = check(heard, &mut probed, now);
             if stalled {

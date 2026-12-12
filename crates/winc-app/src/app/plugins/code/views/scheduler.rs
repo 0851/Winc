@@ -430,11 +430,8 @@ impl Views {
             source: None,
             until,
         };
-        let file = plugins
-            .pages
-            .get(m.doc)
-            .and_then(|page| page.file.as_ref())
-            .filter(|_| layout);
+        let page = plugins.pages.get(m.doc);
+        let file = page.and_then(|page| page.file.as_ref()).filter(|_| layout);
         if let Kind::Tile(d) = kind
             && m.spec.vector
             && d.tile.size.into_iter().max().unwrap_or(0) <= winc_preview::svg::MAX_EDGE
@@ -448,24 +445,28 @@ impl Views {
                 )))
             });
         } else if file.is_some() || matches!(kind, Kind::Tile(_)) && m.spec.file {
+            let bytes = match kind {
+                Kind::Tile(d) => d.tile.bytes(),
+                Kind::Layout => wire::input_size(page.and_then(|p| p.disk.as_ref())),
+                _ => FILE,
+            };
             let input = if let Some(file) = file {
                 let Ok(bound) = plugins.code.source.capture().bind(Some(file)) else {
                     return false;
                 };
+                if bound.session.is_some() {
+                    job.until += wire::allowance(bytes);
+                }
                 job.source = Some((file.clone(), bound.clone()));
                 Some(wire::Input {
                     path: file.clone(),
                     root: None,
                     bound,
-                    deadline: until,
+                    deadline: job.until,
                     alive: Arc::downgrade(&m.alive),
                 })
             } else {
                 None
-            };
-            let bytes = match kind {
-                Kind::Tile(d) => d.tile.bytes(),
-                _ => FILE,
             };
             let Some(reservation) = plugins.code.reserve_stage(bytes) else {
                 return true;

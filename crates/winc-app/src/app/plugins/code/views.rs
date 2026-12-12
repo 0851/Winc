@@ -319,7 +319,9 @@ impl Views {
             valid: !e.uncertain
                 && !m.failed
                 && e.revert.is_none()
-                && m.origin.as_ref().is_some_and(workspace::Receipt::valid),
+                && m.origin
+                    .as_ref()
+                    .is_some_and(workspace::Receipt::workspace_valid),
         })
     }
     pub(super) fn reported(&mut self, doc: DocumentId, dirty: bool, version: Option<u64>) -> bool {
