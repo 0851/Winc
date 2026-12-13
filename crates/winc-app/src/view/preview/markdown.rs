@@ -921,6 +921,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 和编辑区的滚动条一样：平时隐藏，滚动、悬停时显示，可以拖动。
     let owner = app.editor.active().map_or(0, |doc| doc.id.0);
     let content = app.preview.markdown.height;
+    if let Some(rows) = app.markdown_find_marks() {
+        use crate::layout::{MARK_LANE, Ruler};
+        let ruler = Ruler::new(area, content.round() as usize);
+        ruler.runs(frame, MARK_LANE, rows.iter().copied(), p.search_current);
+    }
     crate::view::draw_scrollbar(
         app,
         frame,

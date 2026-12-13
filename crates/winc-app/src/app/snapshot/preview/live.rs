@@ -107,3 +107,22 @@ fn deleting_selected_link_label_in_live_preview_removes_whole_link() {
     assert!(!app.markdown_key(&Key::Named(NamedKey::Delete), false));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 多字节原文中的匹配应落在对应段落，等量的新结果不能沿用旧位置。
+#[test]
+fn live_find_marks_follow_source_bytes_and_query_changes() {
+    let text = "开头的中文段落\n\n第一处\n\n第二处\n";
+    let (mut app, dir) = live_doc("md-find-marks", text);
+    assert!(app.run_action(crate::keymap::Action::Find));
+    for query in ["第一处", "第二处"] {
+        app.bars.find.input.set_text(query);
+        app.bars.search.query = query.into();
+        app.search_changed();
+        settle(&mut app);
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let (_, y, _) = laid.caret_point(text.find(query).unwrap()).unwrap();
+        let row = y.round() as usize;
+        assert_eq!(app.markdown_find_marks(), Some(&[row][..]));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -106,6 +106,8 @@ pub struct Search {
     base: usize,
     /// 匹配的位置范围（`char` 偏移，左闭右开），按位置排序、互不重叠。
     matches: Vec<(usize, usize)>,
+    /// 清空或截短匹配窗口时递增，区分长度相同的不同结果。
+    window_revision: u64,
     /// 上次取出之后经 [`Self::matches_in`] 查询过的位置范围的并集，即绘制过的范围。
     queried: Cell<Option<(usize, usize)>>,
     /// 已找到的匹配总数。
@@ -207,6 +209,11 @@ impl Search {
     /// 返回已保存的匹配范围（`char` 偏移），按起点排序、互不重叠。
     pub fn matches(&self) -> &[(usize, usize)] {
         &self.matches
+    }
+
+    /// 返回匹配窗口的版本和长度，追加结果只改变长度，切换当前匹配不改变两者。
+    pub fn matches_revision(&self) -> (u64, usize) {
+        (self.window_revision, self.matches.len())
     }
 
     /// 准备多选所需的首个窗口，返回当前是否已经可以读取其范围。
@@ -386,6 +393,7 @@ impl Search {
                 return;
             }
         }
+        self.window_revision = self.window_revision.wrapping_add(1);
         self.matches.truncate(matches);
         let lines = self.lines.partition_point(|&l| l < line);
         self.lines.truncate(lines);
@@ -404,6 +412,7 @@ impl Search {
 
     /// 清空结果，下次 [`Self::update`] 从第 0 行开始搜索。
     fn restart(&mut self) {
+        self.window_revision = self.window_revision.wrapping_add(1);
         self.matches.clear();
         self.total = 0;
         self.base = 0;
@@ -718,6 +727,7 @@ impl Search {
     fn refill(&mut self, checkpoint: usize) {
         let Checkpoint { resume, line_byte } = self.checkpoints[checkpoint];
         self.base = checkpoint * CHECKPOINT_INTERVAL;
+        self.window_revision = self.window_revision.wrapping_add(1);
         self.matches.clear();
         self.refilling = true;
         self.resume = Some(resume);
