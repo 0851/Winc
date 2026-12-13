@@ -474,3 +474,39 @@ fn eslint_fixes_come_from_its_json_results() {
     );
     assert!(matches!(fix("let a;\n"), Err(FormatError::Tool { .. })));
 }
+
+#[cfg(unix)]
+#[test]
+fn markdown_selection_uses_fragment_instead_of_prettier_range_args() {
+    let dir = scratch("md-range");
+    let bin = dir.join("bin");
+    // 确认未收到 `--range-start`，且只收到选中的表格片段。
+    fake_tool(
+        &bin,
+        "prettier",
+        r#"case "$*" in *--range-start*) exit 2;; esac; sed 's/|a|b|/| a | b |/g'"#,
+    );
+    let formatter = formatter(&bin);
+    let file = dir.join("doc.md");
+    let raw = "# Title\n\n|a|b|\n|---|---|\n|1|2|\n\nTail\n";
+    let text = Rope::from_str(raw);
+    let start = raw.find("|a|b|").unwrap();
+    let end = raw.find("\n\nTail").unwrap();
+    let range = FormatRange::new(&text, start, end);
+
+    let mut plan = Plan::new(language("markdown"), &file, None, None).unwrap();
+    plan.restrict(&range).unwrap();
+    let out = formatter
+        .run(
+            Job {
+                plan,
+                text,
+                line_ending: LineEnding::Lf,
+                timeout: TOOL_TIMEOUT,
+            },
+            &Cancel::default(),
+        )
+        .unwrap();
+    assert!(!out.changes.is_empty());
+    assert_eq!(out.changes[0].inserted, "| a | b |\n");
+}

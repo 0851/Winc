@@ -6,9 +6,7 @@ use winc_backend::remote;
 use winc_config::ForwardPort;
 use winc_i18n::t;
 
-use super::passwords::Passwords;
 use crate::app::{App, NoticeKind, UserEvent};
-use crate::askpass::Listener;
 use crate::system;
 
 /// 指向本机回环地址的网址：`http://localhost:5173/a?b`。
@@ -103,35 +101,11 @@ impl App {
 
     /// 在后台把 `target` 上的端口转发到本机，完成后交给 [`App::port_forwarded`]。
     pub(in crate::app) fn start_forward(&mut self, target: Target, job: PortJob) {
-        let allowed = self.config.remote_remember_passwords == Some(true);
         let work = move || {
-            // 不复用连接时另起的 `ssh` 只用保存的密码登录，不再弹出对话框。
-            let passwords = Passwords::new(target.as_str(), allowed);
-            let listener = match passwords.saved() {
-                true => Listener::bind(false, move |question| drop(passwords.screen(question))),
-                false => None,
-            };
-            // 端点在登录期间要在：`listener` 留到转发完成。
-            let askpass = listener.as_ref().and_then(Listener::askpass);
-            let options = remote::Ssh {
-                batch: askpass.is_none(),
-                ..remote::Ssh::filling(&target)
-            };
-            let prepare = |command: &mut std::process::Command| {
-                if let Some(askpass) = &askpass {
-                    command
-                        .env("SSH_ASKPASS", &askpass.program)
-                        .env("SSH_ASKPASS_REQUIRE", "force")
-                        .env(winc_editor::git::ASKPASS_ENDPOINT, &askpass.endpoint);
-                }
-            };
             let local = match &job {
-                PortJob::Open(url) => {
-                    remote::forward_port(&target, &url.host, url.port, options, &prepare)
-                }
+                PortJob::Open(url) => remote::forward_port(&target, &url.host, url.port),
                 PortJob::Manual(port) | PortJob::Restore(port) => {
-                    let (host, local) = (&port.host, port.local);
-                    remote::forward_manual(&target, host, port.port, local, options, &prepare)
+                    remote::forward_manual(&target, &port.host, port.port, port.local)
                 }
             };
             Forwarded { target, job, local }

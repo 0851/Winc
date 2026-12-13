@@ -16,7 +16,7 @@ use crate::fs::{Kind, Metadata, Stamp, Unix};
 /// 不一致说明远端的程序不是这一版安装包上传的。
 ///
 /// 只在已发布的版本之后帧的格式或含义有变化时加一，与本程序的版本号无关。
-pub(crate) const VERSION: u32 = 3;
+pub(crate) const VERSION: u32 = 4;
 /// 输出按需发送的命令尚未被读走的标准输出的上限（字节，2 MiB）。
 ///
 /// 对端发出该字节数之后等本机读走再发（[`kind::CREDIT`]），未读的输出不会在本机越积越多。取值
@@ -60,6 +60,10 @@ pub(crate) mod kind {
     pub(crate) const INPUT: u8 = 27;
     /// 关闭请求号相同、保持输入打开的 [`EXEC`] 的标准输入：没有载荷，没有应答。
     pub(crate) const INPUT_END: u8 = 28;
+    /// 建立到远端主机 `host:port` 的 TCP 隧道：载荷是主机（UTF-8 字节串）与端口（`u32`）。
+    /// 建立成功后以若干 [`CHUNK`] 返回远端发来的数据（受 [`CREDIT`] 流控），收到远端 EOF 后
+    /// 应答 [`OK`]；客户端发来的数据与半关闭沿用 [`INPUT`] / [`INPUT_END`]，中止沿用 [`CANCEL`]。
+    pub(crate) const CONNECT: u8 = 29;
     /// 读取符号链接的目标：载荷是路径，应答是目标的原始字节。
     pub(crate) const READ_LINK: u8 = 8;
     /// 创建目录：载荷是路径和是否连同各级上级目录一起创建（`u8`），应答为空。

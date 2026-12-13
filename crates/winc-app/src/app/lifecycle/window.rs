@@ -354,6 +354,7 @@ impl App {
         }
         // 关着时系统当它看不见；显示之前先画好一帧，不等 `Occluded(false)`。
         self.set_occluded(false);
+        self.ensure_open_terminal_tab();
         self.relayout();
         self.request_redraw();
         self.redraw();

@@ -1,27 +1,21 @@
-//! 端口转发：把远端主机上本机回环地址的一个端口转发到本机，供浏览器打开远端终端里启动的开发
-//! 服务器。也可以由用户指定远端的端口，或远端主机能连到的其他主机上的端口。
+//! 端口转发：把远端主机上本机回环地址（或远端可达主机）的一个端口转发到本机，供浏览器打开
+//! 远端终端里启动的开发服务器。
 //!
-//! 先经连接在远端查出有程序监听的回环地址。连接以可复用的方式建立时（见 `Ssh::share`），转发
-//! 挂在这条连接上（`ssh -O forward`），不再登录，连接结束时随之消失，单独停止时撤下
-//! （`ssh -O cancel`）。否则另起一个只转发端口的 `ssh -N`，停止转发或断开连接时结束它。本机
-//! 一侧只监听回环地址，其他机器连不上。
+//! 本机直接监听回环地址（IPv4 与 IPv6），每条接入的 TCP 连接经已建立的 `winc-server`
+//! 多路复用帧通道（[`kind::CONNECT`]）转发到远端，每条连接独立双向流控与 TCP 半关闭，
+//! 不依赖 `ssh -L`（避免 Windows OpenSSH `-L` 在 HTTP/1.1 Keep-Alive 与流式连接下的挂死
+//! 与句柄滞留，也不必另起 `ssh -N` 子进程）。
 
-use std::io::{self, Read};
-use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
-use std::process::{Child, Command, Stdio};
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Exec, Ssh, Unavailable, is_connected, shared, ssh_options, unavailable};
+use super::wire::{self, Writer, kind};
+use super::{Connection, Exec, connection};
 use crate::Target;
-
-/// 等待转发就绪的最长时间（30 秒）：另起 `ssh` 时含连接和登录，不复用连接时可能要等用户的
-/// 密钥代理确认。
-const READY: Duration = Duration::from_secs(30);
-
-/// 检查转发是否就绪的间隔（毫秒）。
-const POLL: Duration = Duration::from_millis(50);
 
 /// 在远端查询监听的地址等待的最长时间（10 秒）：每个地址最多 3 秒，另加一次往返。
 const LISTENING: Duration = Duration::from_secs(10);
@@ -29,11 +23,8 @@ const LISTENING: Duration = Duration::from_secs(10);
 /// 服务进程的 `listening` 查询在各地址上都没有程序监听时的退出码。
 const NOT_LISTENING: i32 = 3;
 
-/// 本机的端口在选好之后、`ssh` 监听之前被占用时，最多选几次端口。
-const BIND_ATTEMPTS: usize = 3;
-
-/// 留下的 `ssh` 错误输出的字节数上限：只用于说明失败的原因。
-const STDERR_KEEP: usize = 4096;
+/// 单次从本机连接读取的缓冲区大小（64 KiB）。
+const READ_CHUNK: usize = 64 << 10;
 
 /// 网址中可以写的回环地址：远端一侧是这些主机时，先查出有程序监听的地址。
 const LOOPBACK: [&str; 5] = ["localhost", "127.0.0.1", "0.0.0.0", "::1", "::"];
@@ -74,13 +65,13 @@ struct Forward {
     local: u16,
     /// 从哪里来：同一个端口先经网址、后由用户转发时改为 [`Origin::Manual`]。
     origin: Origin,
-    /// `-L` 的值：挂在复用的连接上时撤下转发要用到它。
-    spec: String,
-    /// 只转发端口的 `ssh`；挂在复用的连接上时为 `None`。
-    child: Option<Child>,
-    /// Windows 上放着 `child` 的作业对象：本程序意外结束、句柄随之关闭时系统结束 `ssh`。
-    #[cfg(windows)]
-    _job: Option<std::os::windows::io::OwnedHandle>,
+    /// 停止标志：置真后各监听线程与活跃隧道立即退出。
+    stopped: Arc<AtomicBool>,
+    /// 本机监听的地址（IPv4 与可选的 IPv6）：停止时各连一次以唤醒 `accept`。
+    addrs: Vec<SocketAddr>,
+    /// 所属远端连接及当前活跃的隧道请求号：停止转发时立刻取消所有在途长连接。
+    conn: Arc<Connection>,
+    active: Arc<Mutex<Vec<u32>>>,
 }
 
 /// 进程中已建立的转发。
@@ -93,25 +84,14 @@ static ESTABLISHING: Mutex<()> = Mutex::new(());
 /// `port` 转发到本机，返回本机的端口：端口空闲时与远端相同，否则另选一个空闲的端口。同一个
 /// 端口已经转发过时沿用。
 ///
-/// 服务监听的是 IPv4 还是 IPv6 的回环地址，从网址上看不出（`localhost`），各主机上的 `sshd`
-/// 解析 `localhost` 的结果也不同：先在远端查出有程序监听的地址（服务进程的 `listening`
-/// 查询），转发到这个地址。不复用连接时按 `options` 另起 `ssh`（不让它成为被复用的一方），
-/// `prepare` 为它补上环境变量（输入请求的通道）。会等待网络，不能在界面线程上调用。
+/// 会等待远端监听查询，不能在界面线程上调用。
 ///
 /// # Errors
 ///
 /// 没有到 `target` 的连接时返回连接的错误；远端没有程序在这个端口上监听时返回
-/// [`io::ErrorKind::ConnectionRefused`]；`ssh` 无法转发时返回它报告的原因；超过等待时间时
-/// 返回 [`io::ErrorKind::TimedOut`]。
-pub fn forward_port(
-    target: &Target,
-    host: &str,
-    port: u16,
-    options: Ssh,
-    prepare: &dyn Fn(&mut Command),
-) -> io::Result<u16> {
-    let request = (host, port, None, Origin::Link);
-    forward(target, request, options, prepare)
+/// [`io::ErrorKind::ConnectionRefused`]；本机无法绑定端口时返回对应的 `io::Error`。
+pub fn forward_port(target: &Target, host: &str, port: u16) -> io::Result<u16> {
+    forward(target, (host, port, None, Origin::Link))
 }
 
 /// 按用户的指定把 `target` 上 `host` 的端口 `port` 转发到本机，返回本机的端口。`host` 可以是
@@ -130,29 +110,20 @@ pub fn forward_manual(
     host: &str,
     port: u16,
     local: Option<u16>,
-    options: Ssh,
-    prepare: &dyn Fn(&mut Command),
 ) -> io::Result<u16> {
-    let request = (host, port, local, Origin::Manual);
-    forward(target, request, options, prepare)
+    forward(target, (host, port, local, Origin::Manual))
 }
 
-/// 建立转发：`request` 是远端的主机、端口，指定的本机端口和来源。参数和错误见
-/// [`forward_port`] 和 [`forward_manual`]。
+/// 建立转发：`request` 是远端的主机、端口，指定的本机端口和来源。
 fn forward(
     target: &Target,
     (host, port, wanted, origin): (&str, u16, Option<u16>, Origin),
-    options: Ssh,
-    prepare: &dyn Fn(&mut Command),
 ) -> io::Result<u16> {
-    if !is_connected(target) {
-        return Err(unavailable(Unavailable::NotConnected));
-    }
+    let conn = connection(target)?;
     let _establishing = ESTABLISHING.lock().unwrap_or_else(PoisonError::into_inner);
     let remote = (host.to_owned(), port);
     let replaced = {
         let mut forwards = lock();
-        prune(&mut forwards);
         let found = (forwards.iter_mut()).find(|f| f.target == *target && f.remote == remote);
         match found {
             Some(found) if wanted.is_none_or(|local| local == found.local) => {
@@ -171,30 +142,30 @@ fn forward(
     let address = match origin {
         Origin::Link => listening(target, host, port)?,
         Origin::Manual if !is_loopback(host) => host.to_owned(),
-        // 暂时没有程序监听，或查不出来：交给远端的 `sshd` 在连接时解析。
+        // 暂时没有程序监听，或查不出来：连接时交由远端解析。
         Origin::Manual => listening(target, host, port).unwrap_or_else(|_| match host {
             "0.0.0.0" | "::" => "localhost".to_owned(),
             host => host.to_owned(),
         }),
     };
-    let (local, child, spec) = establish(target, &address, port, wanted, options, prepare)?;
+    let (local, listeners) = bind_listeners(wanted, port)?;
+    let (addrs, stopped, active) = spawn_listeners(listeners, &conn, &address, port);
     lock().push(Forward {
         target: target.clone(),
         remote,
         local,
         origin,
-        spec,
-        #[cfg(windows)]
-        _job: child.as_ref().and_then(super::server::tree::job_for),
-        child,
+        stopped,
+        addrs,
+        conn,
+        active,
     });
     Ok(local)
 }
 
 /// 列出到 `target` 的连接上已建立的转发，按建立的先后排列。只查看本进程中的记录，不等待网络。
 pub fn port_forwards(target: &Target) -> Vec<PortForward> {
-    let mut forwards = lock();
-    prune(&mut forwards);
+    let forwards = lock();
     (forwards.iter())
         .filter(|f| f.target == *target)
         .map(|f| PortForward {
@@ -217,75 +188,202 @@ pub fn stop_port_forward(target: &Target, host: &str, port: u16) -> bool {
     true
 }
 
-/// 去掉已经结束的 `ssh` 承载的转发。
-fn prune(forwards: &mut Vec<Forward>) {
-    forwards.retain_mut(|f| (f.child.as_mut()).is_none_or(|c| matches!(c.try_wait(), Ok(None))));
-}
-
 /// 从 `forwards` 中取出 `target` 上远端为 `remote` 的转发。
 fn take(forwards: &mut Vec<Forward>, target: &Target, remote: &(String, u16)) -> Option<Forward> {
     let index = (forwards.iter()).position(|f| f.target == *target && f.remote == *remote)?;
     Some(forwards.remove(index))
 }
 
-/// 撤下一个转发并等它结束：另起的 `ssh` 直接结束，挂在复用的连接上的经控制套接字撤下，连接
-/// 已经结束时什么也不做。
-fn release(mut forward: Forward) {
-    if let Some(mut child) = forward.child.take() {
-        end(&mut child);
-        let _ = child.wait();
-    } else if let Some(shared) = shared(&forward.target) {
-        let _ = control(&forward.target, &shared, "cancel", &forward.spec);
+/// 为一组本机监听套接字启动转发线程，返回它们的监听地址、停止标志与活跃隧道表。
+fn spawn_listeners(
+    listeners: Vec<TcpListener>,
+    conn: &Arc<Connection>,
+    address: &str,
+    port: u16,
+) -> (Vec<SocketAddr>, Arc<AtomicBool>, Arc<Mutex<Vec<u32>>>) {
+    let addrs = listeners
+        .iter()
+        .filter_map(|l| l.local_addr().ok())
+        .collect();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let active = Arc::new(Mutex::new(Vec::new()));
+    for listener in listeners {
+        let conn = Arc::clone(conn);
+        let address = address.to_owned();
+        let stopped = Arc::clone(&stopped);
+        let active = Arc::clone(&active);
+        thread::spawn(move || accept_loop(listener, conn, address, port, stopped, active));
+    }
+    (addrs, stopped, active)
+}
+
+/// 撤下一个转发：置停止标志、取消活跃隧道并唤醒监听线程，释放本机端口。
+fn release(forward: Forward) {
+    stop_listeners(
+        &forward.stopped,
+        &forward.active,
+        &forward.conn,
+        &forward.addrs,
+    );
+}
+
+/// 置停止标志、取消全部活跃隧道并唤醒各监听线程。
+fn stop_listeners(
+    stopped: &AtomicBool,
+    active: &Mutex<Vec<u32>>,
+    conn: &Connection,
+    addrs: &[SocketAddr],
+) {
+    stopped.store(true, Ordering::Relaxed);
+    let ids = std::mem::take(&mut *active.lock().unwrap_or_else(PoisonError::into_inner));
+    for id in ids {
+        let _ = conn.link.write(kind::CANCEL, id, &[]);
+    }
+    for &addr in addrs {
+        let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(50));
     }
 }
 
-/// 把 `target` 上的 `address:port` 转发到本机的端口 `wanted`（`None` 时为空闲的端口），返回
-/// 本机的端口、不复用连接时另起的 `ssh`，以及 `-L` 的值。参数见 [`forward_manual`]。
-fn establish(
-    target: &Target,
+/// 在监听套接字上接受本机连接，每条连接在独立线程上经 `winc-server` 隧道转发。
+fn accept_loop(
+    listener: TcpListener,
+    conn: Arc<Connection>,
+    address: String,
+    port: u16,
+    stopped: Arc<AtomicBool>,
+    active: Arc<Mutex<Vec<u32>>>,
+) {
+    while let Ok((stream, _)) = listener.accept() {
+        if stopped.load(Ordering::Relaxed) {
+            break;
+        }
+        let _ = stream.set_nodelay(true);
+        let (conn, address, stopped, active) = (
+            Arc::clone(&conn),
+            address.clone(),
+            Arc::clone(&stopped),
+            Arc::clone(&active),
+        );
+        thread::spawn(move || tunnel(conn, stream, &address, port, stopped, active));
+    }
+}
+
+/// 将单条本机 TCP 连接通过 `winc-server` 隧道双向转发到 `address:port`。
+fn tunnel(
+    conn: Arc<Connection>,
+    mut stream: TcpStream,
     address: &str,
     port: u16,
-    wanted: Option<u16>,
-    options: Ssh,
-    prepare: &dyn Fn(&mut Command),
-) -> io::Result<(u16, Option<Child>, String)> {
-    // 远端的 IPv6 地址写在方括号中；本机监听 `localhost` 的 IPv4 和 IPv6 回环地址。
-    let address = match address.contains(':') {
-        true => format!("[{address}]"),
-        false => address.to_owned(),
+    stopped: Arc<AtomicBool>,
+    active: Arc<Mutex<Vec<u32>>>,
+) {
+    let payload = Writer::default()
+        .bytes(address.as_bytes())
+        .u32(u32::from(port))
+        .finish();
+    let Ok((id, replies)) = conn.link.send(kind::CONNECT, &payload) else {
+        let _ = stream.shutdown(Shutdown::Both);
+        return;
     };
-    let mut attempts = 0;
-    loop {
-        let local = match wanted {
-            Some(local) => bindable(local)?,
-            None => free_port(port)?,
-        };
-        let spec = format!("localhost:{local}:{address}:{port}");
-        let established = match shared(target) {
-            Some(shared) => control(target, &shared, "forward", &spec).map(|()| None),
-            None => {
-                let options = Ssh {
-                    share: false,
-                    ..options
-                };
-                let mut command = ssh_options(target, options);
-                command.args(["-N", "-o", "ExitOnForwardFailure=yes", "-L", &spec]);
-                command.arg(&*target.host());
-                prepare(&mut command);
-                start(command, local).map(Some)
-            }
-        };
-        attempts += 1;
-        match established {
-            Ok(child) => return Ok((local, child, spec)),
-            // 选好的端口在 `ssh` 监听之前被别的程序占用了：换一个再试。指定的端口不换。
-            Err(_)
-                if wanted.is_none()
-                    && attempts < BIND_ATTEMPTS
-                    && free_port(local).ok() != Some(local) => {}
-            Err(error) => return Err(error),
+    active
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(id);
+    let mut run = || {
+        if stopped.load(Ordering::Relaxed) {
+            let _ = conn.link.write(kind::CANCEL, id, &[]);
+            let _ = stream.shutdown(Shutdown::Both);
+            return;
         }
-    }
+        let Ok(mut local_read) = stream.try_clone() else {
+            let _ = conn.link.write(kind::CANCEL, id, &[]);
+            return;
+        };
+        // Windows 上 `shutdown(Both)` 不一定唤醒阻塞中的 `recv`，设短超时以便及时感知退出。
+        let _ = local_read.set_read_timeout(Some(Duration::from_millis(200)));
+        let up_conn = Arc::clone(&conn);
+        let up_stopped = Arc::clone(&stopped);
+        let done = Arc::new(AtomicBool::new(false));
+        let up_done = Arc::clone(&done);
+        let uploader = thread::spawn(move || {
+            let mut buf = vec![0u8; READ_CHUNK];
+            loop {
+                match local_read.read(&mut buf) {
+                    Ok(0) => {
+                        let _ = up_conn.link.write(kind::INPUT_END, id, &[]);
+                        break;
+                    }
+                    Ok(n) => {
+                        if up_stopped.load(Ordering::Relaxed)
+                            || up_done.load(Ordering::Relaxed)
+                            || up_conn.link.write(kind::INPUT, id, &buf[..n]).is_err()
+                        {
+                            let _ = up_conn.link.write(kind::CANCEL, id, &[]);
+                            break;
+                        }
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(err)
+                        if matches!(
+                            err.kind(),
+                            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                        ) =>
+                    {
+                        if up_stopped.load(Ordering::Relaxed) || up_done.load(Ordering::Relaxed) {
+                            break;
+                        }
+                    }
+                    Err(_) => {
+                        let _ = up_conn.link.write(kind::CANCEL, id, &[]);
+                        break;
+                    }
+                }
+            }
+        });
+
+        let mut taken = 0usize;
+        let mut clean_eof = false;
+        while let Ok(frame) = replies.recv() {
+            if stopped.load(Ordering::Relaxed) {
+                break;
+            }
+            match frame.kind {
+                kind::CHUNK => {
+                    if stream.write_all(&frame.payload).is_err() {
+                        break;
+                    }
+                    taken += frame.payload.len();
+                    if taken >= wire::WINDOW / 2 {
+                        let credit = Writer::default().u32(taken as u32).finish();
+                        if conn.link.write(kind::CREDIT, id, &credit).is_err() {
+                            break;
+                        }
+                        taken = 0;
+                    }
+                }
+                kind::OK => {
+                    clean_eof = true;
+                    let _ = stream.shutdown(Shutdown::Write);
+                    break;
+                }
+                _ => {
+                    let _ = stream.shutdown(Shutdown::Both);
+                    break;
+                }
+            }
+        }
+        if !clean_eof {
+            done.store(true, Ordering::Relaxed);
+            let _ = conn.link.write(kind::CANCEL, id, &[]);
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+        let _ = uploader.join();
+    };
+    run();
+    active
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .retain(|&x| x != id);
 }
 
 /// 在 `target` 上查出有程序在端口 `port` 上监听的回环地址：网址的主机 `host` 是 `localhost`
@@ -318,12 +416,12 @@ fn listening(target: &Target, host: &str, port: u16) -> io::Result<String> {
     }
 }
 
-/// 停止全部转发：本程序退出时调用，另起的 `ssh` 不留在后台。
+/// 停止全部转发：本程序退出时调用，释放全部本机监听端口。
 pub fn stop_port_forwards() {
     stop_forwards(None);
 }
 
-/// 停止转发：`target` 为 `None` 时停止全部。挂在复用的连接上的转发随连接结束，不另行处理。
+/// 停止转发：`target` 为 `None` 时停止全部。
 pub(super) fn stop_forwards(target: Option<&Target>) {
     let mut forwards = lock();
     let (stopped, kept) = std::mem::take(&mut *forwards)
@@ -331,15 +429,15 @@ pub(super) fn stop_forwards(target: Option<&Target>) {
         .partition(|f| target.is_none_or(|target| f.target == *target));
     *forwards = kept;
     drop(forwards);
-    let mut children: Vec<Child> = (stopped.into_iter()).filter_map(|f| f.child).collect();
-    if children.is_empty() {
+    if stopped.is_empty() {
         return;
     }
-    // 立即结束（本程序随后可能退出），在后台回收，不在调用的线程上等待。
-    children.iter_mut().for_each(end);
+    for forward in &stopped {
+        forward.stopped.store(true, Ordering::Relaxed);
+    }
     thread::spawn(move || {
-        for mut child in children {
-            let _ = child.wait();
+        for forward in stopped {
+            release(forward);
         }
     });
 }
@@ -348,165 +446,29 @@ fn lock() -> std::sync::MutexGuard<'static, Vec<Forward>> {
     FORWARDS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// 返回本机空闲的端口：`preferred` 在 IPv4 和 IPv6 的回环地址上都空闲时取它，否则由系统另选。
-///
-/// 没有 IPv6 时只看 IPv4。端口在检查之后、`ssh` 监听之前被占用时，转发失败并报告原因。
-fn free_port(preferred: u16) -> io::Result<u16> {
-    // 系统另选的端口在 IPv6 上可能已被占用：多试几次。
-    bindable(preferred).or_else(|_| {
+/// 绑定本机监听套接字：`wanted` 指定端口时只绑该端口，否则先试 `preferred`，被占用则由系统另选。
+fn bind_listeners(wanted: Option<u16>, preferred: u16) -> io::Result<(u16, Vec<TcpListener>)> {
+    if let Some(port) = wanted {
+        return bind_pair(port);
+    }
+    bind_pair(preferred).or_else(|_| {
         (0..8)
-            .find_map(|_| bindable(0).ok())
+            .find_map(|_| bind_pair(0).ok())
             .ok_or(io::ErrorKind::AddrInUse.into())
     })
 }
 
-/// 本机的端口 `port` 在 IPv4 和 IPv6 的回环地址上都空闲时返回它，`0` 时返回系统选的端口。
-///
-/// # Errors
-///
-/// 端口被占用时返回 [`io::ErrorKind::AddrInUse`]，其他无法监听的原因原样返回。
-fn bindable(port: u16) -> io::Result<u16> {
+/// 同时在 IPv4 与（可用的）IPv6 回环地址上绑定同一端口；IPv6 该端口已被占用时返回 `AddrInUse`。
+fn bind_pair(port: u16) -> io::Result<(u16, Vec<TcpListener>)> {
     let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
     let port = v4.local_addr()?.port();
+    let mut listeners = vec![v4];
     match TcpListener::bind((Ipv6Addr::LOCALHOST, port)) {
-        Err(error) if error.kind() == io::ErrorKind::AddrInUse => Err(error),
-        _ => Ok(port),
+        Ok(v6) => listeners.push(v6),
+        Err(error) if error.kind() == io::ErrorKind::AddrInUse => return Err(error),
+        Err(_) => {}
     }
-}
-
-/// 在复用的连接上加上（`operation` 为 `forward`）或撤下（`cancel`）一个转发，`spec` 是 `-L`
-/// 的值，`shared` 是复用连接的选项（见 [`shared`]）。等 `ssh -O` 结束。
-///
-/// # Errors
-///
-/// 无法运行、超过等待时间，或以失败结束时返回错误，后者带着 `ssh` 报告的原因。
-fn control(target: &Target, shared: &[String], operation: &str, spec: &str) -> io::Result<()> {
-    let mut command = ssh_options(target, Ssh::default());
-    command.args(shared).args(["-O", operation, "-L", spec]);
-    command.arg(&*target.host());
-    let mut child = (command.stdin(Stdio::null()).stdout(Stdio::null()))
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let stderr = collect(child.stderr.take());
-    let deadline = Instant::now() + READY;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return match status.success() {
-                true => Ok(()),
-                false => Err(failed(&stderr)),
-            };
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::ErrorKind::TimedOut.into());
-        }
-        thread::sleep(POLL);
-    }
-}
-
-/// 启动只转发端口的 `ssh`，等本机的端口可以连接时返回它。
-///
-/// Unix 上由 `sh` 看管：`sh` 的标准输入是本程序持有的管道，本程序退出（包括意外结束）时
-/// 管道关闭，`sh` 随即结束 `ssh`，不留在后台。Windows 上由作业对象做同样的事（见
-/// `Forward::_job`）。
-///
-/// # Errors
-///
-/// 无法启动、在就绪之前结束或超过等待时间时返回错误，前者带着 `ssh` 报告的原因。
-fn start(command: Command, local: u16) -> io::Result<Child> {
-    let mut command = guarded(command);
-    let mut child = (command.stdout(Stdio::null()))
-        .stderr(Stdio::piped())
-        .spawn()?;
-    // 一直读走错误输出：浏览器连到远端没有监听的端口时 `ssh` 每次都写一行，管道写满会使它停住。
-    let stderr = collect(child.stderr.take());
-    let deadline = Instant::now() + READY;
-    let address = (Ipv4Addr::LOCALHOST, local).into();
-    loop {
-        if child.try_wait()?.is_some() {
-            end(&mut child);
-            // 留给读线程读完最后的输出。
-            thread::sleep(POLL);
-            return Err(failed(&stderr));
-        }
-        if TcpStream::connect_timeout(&address, POLL).is_ok() {
-            return Ok(child);
-        }
-        if Instant::now() >= deadline {
-            end(&mut child);
-            let _ = child.wait();
-            return Err(io::ErrorKind::TimedOut.into());
-        }
-        thread::sleep(POLL);
-    }
-}
-
-/// 读到本程序的管道关闭就结束 `ssh` 的脚本：`ssh` 是脚本的参数，退出码同 `ssh`。
-///
-/// 非交互的 `sh` 把后台命令的标准输入换成 `/dev/null`，因此先把管道留在 3 号描述符上。
-#[cfg(unix)]
-const GUARD: &str = concat!(
-    r#"exec 3<&0; "$@" </dev/null 3<&- & s=$!; "#,
-    r#"{ read -r _ <&3; kill "$s"; } 2>/dev/null & wait "$s""#,
-);
-
-/// 返回在 `sh` 的看管下运行 `command` 的命令（见 [`start`]），标准输入是管道。
-#[cfg(unix)]
-fn guarded(command: Command) -> Command {
-    let mut guard = Command::new("sh");
-    guard.args(["-c", GUARD, "sh"]).arg(command.get_program());
-    guard.args(command.get_args());
-    for (key, value) in command.get_envs() {
-        match value {
-            Some(value) => guard.env(key, value),
-            None => guard.env_remove(key),
-        };
-    }
-    guard.stdin(Stdio::piped());
-    guard
-}
-
-/// Windows 上由作业对象看管，命令不变。
-#[cfg(not(unix))]
-fn guarded(mut command: Command) -> Command {
-    command.stdin(Stdio::null());
-    command
-}
-
-/// 结束 `start` 启动的 `ssh`：Unix 上关掉看管它的 `sh` 的标准输入，`sh` 随即结束 `ssh`。
-fn end(child: &mut Child) {
-    drop(child.stdin.take());
-    let _ = child.kill();
-}
-
-/// 在后台读完 `stream`，留下最后 [`STDERR_KEEP`] 字节。
-fn collect(stream: Option<impl Read + Send + 'static>) -> Arc<Mutex<Vec<u8>>> {
-    let kept = Arc::new(Mutex::new(Vec::new()));
-    if let Some(mut stream) = stream {
-        let into = Arc::clone(&kept);
-        thread::spawn(move || {
-            let mut buf = [0; 1024];
-            while let Ok(n) = stream.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
-                let mut kept = into.lock().unwrap_or_else(PoisonError::into_inner);
-                kept.extend_from_slice(&buf[..n]);
-                let over = kept.len().saturating_sub(STDERR_KEEP);
-                kept.drain(..over);
-            }
-        });
-    }
-    kept
-}
-
-/// `ssh` 失败的错误：取它报告的最后一行。
-fn failed(stderr: &Mutex<Vec<u8>>) -> io::Error {
-    let stderr = stderr.lock().unwrap_or_else(PoisonError::into_inner);
-    let text = String::from_utf8_lossy(&stderr);
-    let line = text.lines().map(str::trim).rfind(|l| !l.is_empty());
-    io::Error::other(line.unwrap_or("ssh exited").to_owned())
+    Ok((port, listeners))
 }
 
 #[cfg(test)]

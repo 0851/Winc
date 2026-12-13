@@ -180,6 +180,17 @@ impl Default for OutlineState {
     }
 }
 
+impl OutlineState {
+    /// 恢复目录现场中记录的大纲展开状态与高度，不播过渡动画。
+    pub(in crate::app) fn restore(&mut self, open: bool, height: f32) {
+        self.open = open;
+        self.motion = None;
+        if height > 0.0 {
+            self.height = height;
+        }
+    }
+}
+
 /// 记录收起状态时区分文档的键。
 ///
 /// 已保存的文件按路径区分，关闭后重新打开、重新启动后仍能对应；未保存过的文档按文档标识区分。
@@ -363,6 +374,7 @@ impl App {
         }
         self.relayout();
         self.sync_outline(Instant::now());
+        self.remember_session();
         self.request_redraw();
     }
 

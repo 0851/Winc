@@ -276,6 +276,10 @@ pub struct Session {
     pub readonly_all: bool,
     /// 侧栏是否收起；没有记录过的目录为 `false`，打开时显示文件树。
     pub sidebar_hidden: bool,
+    /// 左侧文件树下方的大纲是否展开；没有记录过的目录为 `false`。
+    pub outline_open: bool,
+    /// 左侧大纲展开时的高度（逻辑像素）；0 表示默认值。
+    pub outline_height: f32,
     /// 开着这个目录的窗口关闭时的大小和位置；没有记录时用 [`State::window`]。
     pub window: Option<WindowFrame>,
     /// 编辑区拆分成的窗格；没有拆分时为 `None`。
