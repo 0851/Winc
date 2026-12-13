@@ -59,7 +59,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let mut grid_tip: Option<(Rect, String)> = None;
     for l in 0..popup.levels.len() {
         let lead = lead(&popup, l);
-        let (w, content) = measure(app, frame, &popup.levels[l].rows, lead.0 + lead.1);
+        let (w, content) = measure(app, frame, &popup.levels[l].rows, lead);
         let w = if l == 0 { w.max(popup.min_width) } else { w };
         // 宽高不超过窗口减去两侧的边距；窗口比两侧边距还小时为 0。
         let w = w.min(window.w - 2.0 * MARGIN).max(0.0);
@@ -134,8 +134,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     }
 }
 
-/// 第 `l` 级菜单文字左侧两列的宽度（逻辑像素）：打勾的一列（不留时为 [`TEXT_INSET`]）和图标的
-/// 一列（没有图标时为 0）。
+/// 第 `l` 级菜单文字左侧两列的宽度（逻辑像素）：打勾的一列（不留时为 [`TEXT_INSET`]）和整级
+/// 共享的图标对齐列（仅全部菜单项均带图标时为 [`ICON_COLUMN`]，否则为 0）。
 ///
 /// 按筛选前的全部行决定：键入文字筛选时各行不左右移动。
 fn lead(popup: &PopupMenu, l: usize) -> (f32, f32) {
@@ -187,17 +187,22 @@ fn grid_height(cells: &[PopupCell]) -> f32 {
     grid_height_for(cells.len())
 }
 
-/// 一级菜单需要的宽度和内容高度（逻辑像素）；`lead` 为文字左侧两列的宽度。
+/// 一级菜单需要的宽度和内容高度（逻辑像素）；`(check, icons)` 分别为打勾列宽和整级对齐图标列宽。
 ///
 /// 宽度向上取整到整数：绘制时按菜单的位置减出文字可用的宽度，舍入误差不会使最宽的一行被截短。
-fn measure(app: &App, frame: &mut Frame<'_>, rows: &[PopupRow], lead: f32) -> (f32, f32) {
+fn measure(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rows: &[PopupRow],
+    (check, icons): (f32, f32),
+) -> (f32, f32) {
     let size = app.fonts.ui;
     let small = app.fonts.ui_small;
     let mut w: f32 = 0.0;
     let mut h = 2.0 * POPUP_PAD;
     for row in rows {
         h += row_height(row);
-        let text = match row {
+        let (row_lead, text) = match row {
             PopupRow::Separator => continue,
             PopupRow::Grid(_) => {
                 w = w.max(grid_width());
@@ -214,33 +219,56 @@ fn measure(app: &App, frame: &mut Frame<'_>, rows: &[PopupRow], lead: f32) -> (f
                 } else {
                     KEY_GAP + frame.measure(Font::ui(small), key)
                 };
-                title.max(subtitle) + key
+                (check + row_icon_width(row), title.max(subtitle) + key)
             }
-            PopupRow::Submenu { label, .. } => {
-                frame.measure(Font::ui(size), &label.title) + KEY_GAP
-            }
+            PopupRow::Submenu { label, .. } => (
+                check + row_icon_width(row),
+                frame.measure(Font::ui(size), &label.title) + KEY_GAP,
+            ),
             PopupRow::Entry { name, dir, .. } => {
                 let arrow = if *dir { KEY_GAP } else { 0.0 };
-                frame.measure(Font::ui(size), name) + arrow
+                (
+                    check + row_icon_width(row),
+                    frame.measure(Font::ui(size), name) + arrow,
+                )
             }
-            PopupRow::Query(query) => frame.measure(Font::ui(size), query),
+            PopupRow::Query(query) => (check + icons, frame.measure(Font::ui(size), query)),
         };
-        w = w.max(lead + text + RIGHT_PAD);
+        w = w.max(row_lead + text + RIGHT_PAD);
     }
     (w.ceil().clamp(WIDTH.0, WIDTH.1), h)
 }
 
-/// 图标那一列的宽度：有一行带图标时为 [`ICON_COLUMN`]，否则为 0，文字紧接打勾的一列。
+/// 单行图标占用的宽度：该行自身带图标时为 [`ICON_COLUMN`]，否则为 0。
+///
+/// 无图标的行不预留图标列，文字直接从打勾列右侧开始，与图标左缘对齐（与 macOS `NSMenu` 一致）。
+fn row_icon_width(row: &PopupRow) -> f32 {
+    match row {
+        PopupRow::Item { icon: Some(_), .. }
+        | PopupRow::Submenu { icon: Some(_), .. }
+        | PopupRow::Entry { .. } => ICON_COLUMN,
+        _ => 0.0,
+    }
+}
+
+/// 整级菜单共享的图标对齐列宽：用于 `PopupRow::Query` 和 [`PopupMenu::text_x`] 对齐。
+///
+/// 全部菜单项都带图标时返回 [`ICON_COLUMN`]（如目录菜单），混合或无图标菜单返回 0。
 fn icon_column(rows: &[PopupRow]) -> f32 {
-    let any = rows.iter().any(|row| {
-        matches!(
-            row,
-            PopupRow::Item { icon: Some(_), .. }
-                | PopupRow::Submenu { icon: Some(_), .. }
-                | PopupRow::Entry { .. }
-        )
-    });
-    if any { ICON_COLUMN } else { 0.0 }
+    let mut has_item = false;
+    for row in rows {
+        match row {
+            PopupRow::Item { icon, .. } | PopupRow::Submenu { icon, .. } => {
+                has_item = true;
+                if icon.is_none() {
+                    return 0.0;
+                }
+            }
+            PopupRow::Entry { .. } => has_item = true,
+            PopupRow::Separator | PopupRow::Query(_) | PopupRow::Grid(_) => {}
+        }
+    }
+    if has_item { ICON_COLUMN } else { 0.0 }
 }
 
 /// 一行的高度。
@@ -284,7 +312,8 @@ fn separator_y(app: &App, frame: &Frame<'_>, level: &PopupLevel, i: usize, rect:
 }
 
 /// 绘制一级菜单：卡片、图标网格、各行的悬停底色、勾、文字、快捷键和子菜单箭头。`(check, icons)`
-/// 为文字左侧打勾一列和图标一列的宽度。悬停在图标网格按钮上时返回其提示锚点与标题。
+/// 分别为打勾列宽和整级对齐图标列宽（普通行仅在自身有图标时缩进 [`ICON_COLUMN`]）。悬停在图标
+/// 网格按钮上时返回其提示锚点与标题。
 fn draw_level(
     app: &App,
     frame: &mut Frame<'_>,
@@ -444,7 +473,7 @@ fn draw_level(
             let at = (rect.x + check + (ICON_COLUMN - 6.0 - w) / 2.0, cy - h / 2.0);
             app.draw_menu_icon_tinted(frame, icon, at, icon_tint, clip);
         }
-        let text_x = rect.x + check + icons;
+        let text_x = rect.x + check + if icon.is_some() { ICON_COLUMN } else { 0.0 };
         let right = rect.right() - RIGHT_PAD;
         let mut room = right - text_x;
         if !key.is_empty() {
@@ -467,4 +496,41 @@ fn draw_level(
     }
     level.cell_rects = cell_rects;
     grid_tip
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::MenuLabel;
+
+    fn item(icon: Option<MenuIcon>) -> PopupRow {
+        PopupRow::Item {
+            label: MenuLabel {
+                title: "Item".to_owned(),
+                subtitle: None,
+                tooltip: None,
+            },
+            icon,
+            key: String::new(),
+            enabled: true,
+            checked: false,
+            checkable: false,
+            danger: false,
+            tag: 1,
+        }
+    }
+
+    #[test]
+    fn iconless_rows_do_not_reserve_icon_column_in_mixed_menus() {
+        let with_icon = item(Some(MenuIcon::Folder));
+        let without_icon = item(None);
+        assert_eq!(row_icon_width(&with_icon), ICON_COLUMN);
+        assert_eq!(row_icon_width(&without_icon), 0.0);
+
+        let mixed = [with_icon, PopupRow::Separator, without_icon];
+        assert_eq!(icon_column(&mixed), 0.0);
+
+        let all_icons = [item(Some(MenuIcon::Folder)), item(Some(MenuIcon::Folders))];
+        assert_eq!(icon_column(&all_icons), ICON_COLUMN);
+    }
 }
