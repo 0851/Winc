@@ -1033,6 +1033,10 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             crate::app::rulers_text(&app.config.editor_rulers),
             t!("settings-editor-rulers-none"),
         ),
+        Setting::WordSeparators => (
+            app.config.word_separators.clone(),
+            winc_core::movement::DEFAULT_WORD_SEPARATORS,
+        ),
         Setting::FilesExclude => (
             crate::app::exclude_text(&app.config.files_exclude),
             t!("settings-files-exclude-none"),

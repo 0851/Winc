@@ -175,6 +175,9 @@ impl App {
         {
             winc_editor::proxy::configure(&self.config);
         }
+        if old.word_separators != self.config.word_separators {
+            winc_core::movement::set_word_separators(self.config.word_separators.as_deref());
+        }
         if images {
             self.preview.markdown.forget_images();
         }

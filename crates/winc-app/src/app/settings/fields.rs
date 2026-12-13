@@ -38,7 +38,11 @@ impl App {
             _ if self.plugin_value_multiline(setting) => TextField::multiline(),
             _ => TextField::default(),
         };
-        field.set_text(current.as_deref().unwrap_or(""));
+        let initial = current.as_deref().unwrap_or(match setting {
+            Setting::WordSeparators => winc_core::movement::DEFAULT_WORD_SEPARATORS,
+            _ => "",
+        });
+        field.set_text(initial);
         field.select_all();
 
         self.settings.selected = setting;
@@ -164,9 +168,21 @@ impl App {
                 self.settings.editing_original = None;
                 self.settings.error = None;
                 self.set_focus(Focus::Settings);
+                let value = if setting == Setting::WordSeparators
+                    && value.as_deref() == Some(winc_core::movement::DEFAULT_WORD_SEPARATORS)
+                {
+                    None
+                } else {
+                    value
+                };
                 let field = plain_text(&mut self.config, setting);
                 if *field != value {
                     *field = value;
+                    if setting == Setting::WordSeparators {
+                        winc_core::movement::set_word_separators(
+                            self.config.word_separators.as_deref(),
+                        );
+                    }
                     self.save_config();
                 }
                 self.request_redraw();
@@ -221,6 +237,7 @@ fn plain_text(config: &mut Config, setting: Setting) -> &mut Option<String> {
         Setting::MarkdownImageFolder => &mut config.markdown_image_folder,
         Setting::MarkdownImageName => &mut config.markdown_image_name,
         Setting::TerminalStartFolder => &mut config.terminal_start_folder,
+        Setting::WordSeparators => &mut config.word_separators,
         _ => &mut config.ai_api_key,
     }
 }

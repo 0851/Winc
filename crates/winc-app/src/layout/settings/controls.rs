@@ -12,6 +12,7 @@ impl Setting {
                 | Setting::LatexPath
                 | Setting::TerminalStartFolder
                 | Setting::EditorRulers
+                | Setting::WordSeparators
                 | Setting::FilesExclude
                 | Setting::AiHeader(_)
                 | Setting::GithubToken
@@ -33,7 +34,9 @@ impl Setting {
 
     /// 是否为照原样保存在配置中、提交时不做检查的文本设置。
     pub fn is_plain_text(self) -> bool {
-        self.is_ai_text() || self.is_markdown_image() || self == Setting::TerminalStartFolder
+        self.is_ai_text()
+            || self.is_markdown_image()
+            || matches!(self, Setting::TerminalStartFolder | Setting::WordSeparators)
     }
 
     /// 是否为插件的文件或文件夹设置：输入框右端带「浏览」按钮。
@@ -228,6 +231,7 @@ impl Setting {
             | Setting::MarkdownImageName
             | Setting::TerminalStartFolder
             | Setting::EditorRulers
+            | Setting::WordSeparators
             | Setting::FilesExclude
             | Setting::AiBaseUrl
             | Setting::AiModel
