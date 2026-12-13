@@ -26,6 +26,9 @@ pub fn replace_file(temp: &Path, path: &Path) -> std::io::Result<()> {
     loop {
         match std::fs::rename(temp, path) {
             Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied => {
+                if path.is_dir() {
+                    return Err(e);
+                }
                 if tries >= 20 {
                     return replace_aside(temp, path).map_err(|_| e);
                 }

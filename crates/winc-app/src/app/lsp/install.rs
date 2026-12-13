@@ -440,7 +440,7 @@ fn an_install_notice_does_not_follow_a_renamed_document() {
 
     let dir = std::env::temp_dir().join(format!("winc-lsp-install-notice-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(dir).unwrap();
+    let dir = winc_config::files::canonicalize(dir).unwrap();
     let path = dir.join("main.go");
     let renamed = dir.join("notes.txt");
     std::fs::write(&path, "package main\n").unwrap();
@@ -617,7 +617,7 @@ fn successful_install_retries_an_approved_server_that_failed_to_start() {
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(dir).unwrap();
+    let dir = winc_config::files::canonicalize(dir).unwrap();
     let program = dir.join("rust-analyzer");
     let trace = dir.join("protocol.txt");
     winc_backend::testing::write_script(&program, "#!/bin/sh\nexit 1\n");
