@@ -226,6 +226,7 @@ jobs:
     name: Windows x64
     needs: [prepare, remote-servers, windows-servers]
     permissions:
+      actions: read
       contents: read
       id-token: write
       attestations: write
@@ -239,6 +240,7 @@ jobs:
     name: Windows arm64
     needs: [prepare, remote-servers, windows-servers]
     permissions:
+      actions: read
       contents: read
       id-token: write
       attestations: write
