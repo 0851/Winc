@@ -239,16 +239,16 @@ impl CommandChange<'_> {
             }
         }
         let members = object.members()?;
-        let language = if path.is_empty() {
-            members
-                .iter()
-                .filter(|m| winc_syntax::find(&m.key).is_some_and(|l| l.id == self.language))
-                .map(|m| m.key.as_str())
-                .max()
-                .unwrap_or(self.language)
-        } else {
-            self.language
-        };
+        let aliases: Vec<_> = members
+            .iter()
+            .filter(|member| {
+                path.is_empty()
+                    && winc_syntax::find(&member.key)
+                        .is_some_and(|language| language.id == self.language)
+            })
+            .map(|member| member.key.as_str())
+            .collect();
+        let language = aliases.iter().copied().max().unwrap_or(self.language);
         let old = path.is_empty().then(|| object.get(language)).flatten();
         if let Some(new) = self.new {
             if let Some(old) = old {
@@ -280,8 +280,8 @@ impl CommandChange<'_> {
                 }
                 insert(object, field, &mut edits)?;
             }
-        } else if old.is_some() {
-            remove(text, object, &[language], &mut edits)?;
+        } else if !aliases.is_empty() {
+            remove(text, object, &aliases, &mut edits)?;
         }
         checked(text, &mut edits)
     }
@@ -302,6 +302,9 @@ fn update_value(
         && let [head, rest @ ..] = after
         && first == head
         && !rest.is_empty()
+        && Json::parse_jsonc(&text[old.start..old.end]).is_some_and(|(value, _)| {
+            LspCommand::parse(&value, &mut crate::problem::Pending::default().root()).is_some()
+        })
     {
         edits.push((old.start..old.start, "[".into()));
         edits.push((
@@ -311,7 +314,7 @@ fn update_value(
         return Some(());
     }
     if let [entry] = after {
-        return update_entry(text, old, entry, edits);
+        return update_entry(text, old, before.first(), entry, edits);
     }
     None
 }
@@ -420,28 +423,42 @@ fn write_commands(out: &mut String, value: &Json, indent: usize, path: &[Option<
     }
 }
 
-/// 对象只改命令和参数，保留环境变量及未识别字段。
-fn update_entry(text: &str, node: &Node, entry: &LspCommand, edits: &mut Vec<Edit>) -> Option<()> {
+/// 修改命令和参数；仅在本次明确修改环境变量时写回 `env`，保留其他字段和注释。
+fn update_entry(
+    text: &str,
+    node: &Node,
+    before: Option<&LspCommand>,
+    entry: &LspCommand,
+    edits: &mut Vec<Edit>,
+) -> Option<()> {
     let json = entry.json();
     if node.members().is_none() || json.as_object().is_none() {
         edits.push((node.start..node.end, command_text(entry, None)));
         return Some(());
     }
-    for name in ["command", "args"] {
+    let env_changed = before.is_none_or(|old| old.env != entry.env);
+    let mut removed = Vec::new();
+    let mut inserted = Vec::new();
+    for name in ["command", "args"]
+        .into_iter()
+        .chain(env_changed.then_some("env"))
+    {
         match (node.get(name), json.get(name)) {
             (Some(old), Some(value)) => {
                 if Json::parse_jsonc(&text[old.start..old.end])?.0 != *value {
                     edits.push((old.start..old.end, value.compact()));
                 }
             }
-            (Some(_), None) => remove(text, node, &[name], edits)?,
-            (None, Some(value)) => insert(
-                node,
-                format!("{}: {}", quoted(name), value.compact()),
-                edits,
-            )?,
+            (Some(_), None) => removed.push(name),
+            (None, Some(value)) => inserted.push(format!("{}: {}", quoted(name), value.compact())),
             _ => {}
         }
+    }
+    if !removed.is_empty() {
+        remove(text, node, &removed, edits)?;
+    }
+    if !inserted.is_empty() {
+        insert(node, inserted.join(", "), edits)?;
     }
     Some(())
 }
@@ -479,10 +496,7 @@ fn update_array(
             if let Some(i) = slot
                 && before[i] != after[i]
             {
-                if before[i].env != after[i].env {
-                    return None;
-                }
-                update_entry(text, node, &after[i], edits)?;
+                update_entry(text, node, Some(&before[i]), &after[i], edits)?;
             }
         }
     } else if let Some(added) = after.strip_prefix(before) {

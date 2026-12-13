@@ -741,6 +741,10 @@ impl App {
             change(&mut self.state);
             return;
         };
+        // 状态文件损坏时用内存中的状态恢复，不能把另一个窗口的旧许可写回。
+        if let Some(policy) = self.link.shared.lsp_policy.get() {
+            self.state.lsp.clone_from(&policy.borrow());
+        }
         let Some(proxy) = self.link.proxy.clone() else {
             let (state, result) = State::update(&path, &self.state, change);
             let changed = system_recents_changed(&self.state, &state);

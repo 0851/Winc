@@ -43,6 +43,8 @@ use crate::layout::{KeyRows, KeysLayout, Listed, SettingsText, SettingsView, the
 /// 设置浮层的状态。
 #[derive(Debug, Default)]
 pub struct SettingsState {
+    /// 独立设置窗口所依据的编辑窗口和目录，用于按实际主机检查和安装语言服务器。
+    pub(crate) lsp_context: Option<(crate::winc::WindowKey, PathBuf)>,
     /// 上次打开导入菜单时找到的 VS Code 配色主题。
     pub(crate) theme_sources: Vec<crate::theme::vscode::Source>,
     /// 保存前只在外观页绘制这套配色。
@@ -252,6 +254,16 @@ impl App {
         self.open_settings_local(target);
     }
 
+    pub(crate) fn set_lsp_settings_context(
+        &mut self,
+        context: Option<(crate::winc::WindowKey, PathBuf)>,
+    ) {
+        if self.settings.lsp_context != context {
+            self.settings.lsp_context = context;
+            self.reset_lsp_settings();
+        }
+    }
+
     /// 在本窗口内打开设置（若已打开则直接定位）并切换到 `target` 指定的分类页、设置项或插件页。
     pub(crate) fn open_settings_local(&mut self, target: crate::winc::SettingsTarget) {
         self.open_settings_now();
@@ -340,7 +352,7 @@ impl App {
     /// 关闭设置浮层。
     ///
     /// 正在编辑的字体名按 `Esc` 处理：没有按回车确认就不生效。
-    pub(super) fn close_settings(&mut self) {
+    pub(crate) fn close_settings(&mut self) {
         if !self.settings.open {
             return;
         }

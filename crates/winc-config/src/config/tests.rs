@@ -112,7 +112,10 @@ fn project_configs_accept_format_and_file_settings_and_reject_editor_settings() 
     )
     .unwrap();
     let (config, problems) = Config::load_project(&dir).unwrap();
-    assert_eq!((config.format_on_save, problems.len()), (Some(false), 0));
+    assert_eq!(
+        (config.unwrap().format_on_save, problems.len()),
+        (Some(false), 0)
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -457,7 +460,8 @@ fn saving_a_server_preserves_comments_and_other_entries_without_a_backup() {
     two.save_to(&path, &base).unwrap();
     let added = std::fs::read_to_string(&path).unwrap();
     let source = r#"{"lsp":{"commands":{"cpp":[" "], /* 保留 */
-        "go":["a",{"command":"b","extra":1},{"command":"c","extra":2}],"C":"one"}}}"#;
+        "go":["a",{"command":"b","extra":1},{"command":"c","extra":2}],"C":"one",
+        "JSON":"one", "json":" "}}}"#;
     std::fs::write(&path, source).unwrap();
     let mut base = Config::parse(source).0;
     let mut promoted = base.clone();
@@ -466,7 +470,11 @@ fn saving_a_server_preserves_comments_and_other_entries_without_a_backup() {
     let saved = promoted.save_to(&path, &base).unwrap();
     assert_eq!(saved.config, promoted);
     base = saved.config;
-    for (id, lines) in [("cpp", &["clangd"][..]), ("c", &["one", "two"])] {
+    for (id, lines) in [
+        ("cpp", &["clangd"][..]),
+        ("c", &["one", "two"]),
+        ("json", &["one", "two"]),
+    ] {
         let mut config = base.clone();
         let commands = lines
             .iter()
@@ -500,4 +508,53 @@ fn saving_a_server_preserves_comments_and_other_entries_without_a_backup() {
             .replace("\"args\":[]", r#""args":["--stdio"]"#)
     );
     assert_eq!(result, changed.replace("remote --stdio", "changed"));
+}
+
+#[test]
+fn saving_lsp_commands_updates_environment_and_removes_language_aliases() {
+    let dir = std::env::temp_dir().join(format!("winc-lsp-alias-write-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.json");
+    let text = r#"{"lsp":{"commands":{"JSON":"old","json":{"command":"new","env":{"FIXTURE":"before"}}}}}"#;
+    std::fs::write(&path, text).unwrap();
+    let base = Config::parse(text).0;
+    let mut config = base.clone();
+    config.lsp_commands.get_mut("json").unwrap()[0].env[0].1 = "after".into();
+    let saved = config.save_to(&path, &base).unwrap();
+    assert_eq!(saved.config, config);
+    let base = saved.config;
+    config.lsp_commands.remove("json");
+    let saved = config.save_to(&path, &base).unwrap();
+    assert_eq!(saved.config, config);
+    assert!(saved.backup.is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn structured_lsp_commands_preserve_program_boundaries_with_or_without_empty_args() {
+    let (config, problems) = Config::parse(
+        r#"{"lsp":{"commands":{
+        "rust":{"command":"/opt/Test Tools/ls"},
+        "go":{"command":"/opt/Test Tools/ls","args":[]}
+    }}}"#,
+    );
+    assert!(problems.is_empty());
+    for id in ["rust", "go"] {
+        assert_eq!(
+            crate::split_tool_command(&config.lsp_commands[id][0].line, None).unwrap(),
+            ["/opt/Test Tools/ls"]
+        );
+    }
+}
+
+#[test]
+fn configuration_diagnostics_hide_malformed_credential_values() {
+    let (_, problems) = Config::parse_at(
+        Path::new("config.json"),
+        r#"{"ai":{"apiKey":1234567890123456}}"#,
+        false,
+    );
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].field, "ai.apiKey");
+    assert!(!problems[0].message.contains("1234567890123456"));
 }

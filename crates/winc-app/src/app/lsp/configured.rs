@@ -48,7 +48,7 @@ struct Project {
     recheck: bool,
     early_remote: bool,
     options: Option<ProjectServers>,
-    waiting: HashMap<DocumentId, bool>,
+    waiting: HashMap<DocumentId, ProbeRequest>,
 }
 
 /// 后台核对项目文件的结果，文件未变时省略配置内容。
@@ -189,27 +189,29 @@ impl App {
     }
 
     /// 首次查找服务器前等待读取项目配置，多个文档共用一次读取。
-    pub(super) fn wait_for_project(&mut self, root: PathBuf, id: DocumentId, start: bool) {
+    pub(super) fn wait_for_project(
+        &mut self,
+        root: PathBuf,
+        id: DocumentId,
+        request: ProbeRequest,
+    ) {
         let first = !self.lsp.projects.folders.contains_key(&root);
         let project = self.lsp.projects.folders.entry(root.clone()).or_default();
-        *project.waiting.entry(id).or_default() |= start;
-        if first {
-            if winc_backend::is_remote(&root) {
-                project.early_remote = true;
-                self.read_remote_project(&root);
-            } else {
-                self.read_lsp_project(root, None);
-            }
+        project
+            .waiting
+            .entry(id)
+            .and_modify(|old| {
+                if request.start {
+                    *old = request;
+                }
+            })
+            .or_insert(request);
+        if first && winc_backend::is_remote(&root) {
+            project.early_remote = true;
+            self.read_remote_project(&root);
+        } else if first || (request.start && project.read.is_none()) {
+            self.read_lsp_project(root, None);
         }
-    }
-
-    /// 文档是否已在等待该目录的首次读取。
-    pub(super) fn waiting_for_project(&self, root: &Path, id: DocumentId) -> bool {
-        self.lsp
-            .projects
-            .folders
-            .get(root)
-            .is_some_and(|p| p.waiting.contains_key(&id))
     }
 
     /// 该目录是否尚未取得项目配置。
@@ -303,10 +305,13 @@ impl App {
             } else if stamp == ProjectStamp::Missing {
                 (Some(Servers::default()), Some(Vec::new()))
             } else {
-                let (servers, problems) = winc_config::Config::load_project(&root)
-                    .map(|(config, problems)| (config.lsp_servers, problems))
-                    .unwrap_or_default();
-                (Some(servers), Some(problems))
+                match winc_config::Config::load_project(&root) {
+                    Some((config, problems)) => (config.map(|c| c.lsp_servers), Some(problems)),
+                    None => {
+                        stamp = ProjectStamp::Missing;
+                        (Some(Servers::default()), Some(Vec::new()))
+                    }
+                }
             };
             Loaded {
                 root,
@@ -378,7 +383,7 @@ impl App {
                     .iter()
                     .filter_map(|doc| {
                         let path = doc.path.as_deref()?;
-                        if !path.starts_with(root) {
+                        if !path.starts_with(root) || waiting.contains_key(&doc.id) {
                             return None;
                         }
                         let stale = self.lsp.probes.get(&doc.id).is_some_and(|probe| {
@@ -393,8 +398,8 @@ impl App {
                     self.reprobe_lsp_documents(ids);
                 }
             }
-            for (id, start) in waiting {
-                self.probe_lsp(id, start);
+            for (id, request) in waiting {
+                self.probe_lsp_requested(id, request);
             }
         }
         if recheck {
@@ -554,7 +559,7 @@ mod tests {
     fn project_options_cannot_replace_launch_commands_or_environment() {
         use winc_config::Config;
         let user = Config::parse(
-            r#"{"lsp":{"commands":{"python":{"command":"ruff server","env":{"A":"entry"}}},
+            r#"{"lsp":{"commands":{"python":{"command":"ruff","args":["server"],"env":{"A":"entry"}}},
             "servers":{"ruff":{"settings":{"a":{"x":1,"y":2}},"env":{"A":"user","B":"keep"},
             "initializationOptions":{"a":[1,2],"b":3}}}}}"#,
         )
@@ -598,11 +603,11 @@ mod tests {
         );
         assert_eq!(launch.user_options.as_deref(), Some(r#"{"a":[4],"b":3}"#));
 
-        let mut state = winc_config::State::default();
-        state.lsp_approved.push(old.record());
+        let mut state = winc_config::LspState::default();
+        state.approved.push(old.record());
         assert!(old.may_auto_start(&state, false));
         assert!(!launch.may_auto_start(&state, true));
-        prompt::remember_approval(&mut state, launch.record());
+        prompt::remember_approval(&mut state, &launch.root, &launch.record());
         let configured = |x: u8, a: u8| {
             let source = r#"{"lsp":{"servers":{"other":{"settings":{"k":true}},
                 "ruff":{"initializationOptions":{"a":[A]},"settings":{"a":{"x":X}}}}}}"#
@@ -615,7 +620,7 @@ mod tests {
         assert!(!configured(1, 4).may_auto_start(&state, true));
         let changed = configured(0, 5);
         assert!(!changed.may_auto_start(&state, true));
-        prompt::remember_approval(&mut state, changed.record());
+        prompt::remember_approval(&mut state, &changed.root, &changed.record());
         assert!(old.approved(&state));
         assert!(changed.approved(&state));
         assert!(!launch.may_auto_start(&state, true));

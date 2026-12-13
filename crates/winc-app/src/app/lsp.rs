@@ -51,6 +51,13 @@ use hub::{Delivery, Owner, Server};
 pub use install::Install;
 pub(crate) use rename::RenameMarks;
 
+/// 发出查找时的用户意图，等待读取项目配置时也保留原序号。
+#[derive(Clone, Copy)]
+struct ProbeRequest {
+    start: bool,
+    epoch: u64,
+}
+
 /// 工作区内的一种服务器命令。共享可执行文件的语言可以使用同一个进程。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ServerKey {
@@ -291,6 +298,15 @@ impl App {
         if !self.lsp_enabled() {
             return;
         }
+        let epoch = self.link.shared.lsp.borrow().project_epoch();
+        self.probe_lsp_requested(id, ProbeRequest { start, epoch });
+    }
+
+    fn probe_lsp_requested(&mut self, id: DocumentId, request: ProbeRequest) {
+        let ProbeRequest { start, epoch } = request;
+        if !self.lsp_enabled() {
+            return;
+        }
         let Some(doc) = self.editor.document(id).filter(|doc| doc.supports_lsp()) else {
             return;
         };
@@ -340,9 +356,7 @@ impl App {
                 .max_by_key(|folder| folder.components().count())
         }) && self.needs_project(project)
         {
-            if start || !self.waiting_for_project(project, id) {
-                self.wait_for_project(project.to_path_buf(), id, start);
-            }
+            self.wait_for_project(project.to_path_buf(), id, request);
             return;
         }
         let configured = configured.cloned();
@@ -356,10 +370,7 @@ impl App {
         let shell = self.format.formatter.shell().clone();
         let settings = self.config.lsp_servers.clone();
         let project_options = self.lsp.projects.for_path(&path).cloned();
-        let (failed, epoch) = {
-            let hub = self.link.shared.lsp.borrow();
-            (hub.failed_programs(), hub.project_epoch())
-        };
+        let failed = self.link.shared.lsp.borrow().failed_programs();
         let work = move || {
             // 主目录按文件所在的主机取：远端的文件不受本机主目录的限制。
             let home = match winc_backend::is_remote(&path) {
@@ -514,29 +525,29 @@ impl App {
         if let Some(Some(wake)) = fell_back {
             self.lsp_failure(wake, probe.keys().next());
         }
-        if !start
+        let warnings = if !start
             && fell_back.is_none()
             && missing.is_none()
-            && !self
-                .state
-                .lsp_ignored
-                .iter()
-                .any(|root| probe.path.starts_with(root))
+            && !self.ignored_lsp_path(&probe.path)
         {
             // 可以安装的服务器由安装提示说明。
-            for found in &probe.servers {
-                if let Err(error) = &found.server
-                    && found.install.is_none()
-                    && !self.lsp.probes.values().any(|p| {
-                        p.servers
-                            .iter()
-                            .any(|f| f.server.as_ref().err() == Some(error))
-                    })
-                {
-                    self.notify(crate::app::NoticeKind::Warning, error.clone());
-                }
-            }
-        }
+            probe
+                .servers
+                .iter()
+                .filter_map(|found| {
+                    let error = found.server.as_ref().err()?;
+                    (found.install.is_none()
+                        && !self.lsp.probes.values().any(|p| {
+                            p.servers
+                                .iter()
+                                .any(|f| f.server.as_ref().err() == Some(error))
+                        }))
+                    .then(|| error.clone())
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
         let startup = self.install_lsp_probe(probe);
         // 打开文件时自动查找的服务器对每个程序只提示一次，用户要求启动时每次都提示。
         match (missing, startup) {
@@ -544,6 +555,9 @@ impl App {
             (Some(need), Startup::Automatic) => self.notify_missing_program_once(&need),
             (Some(need), _) => self.notify_missing_program(&need),
             (None, Startup::Automatic) => {
+                for error in warnings {
+                    self.notify(crate::app::NoticeKind::Warning, error);
+                }
                 self.offer_missing_lsp(id);
                 let keys: Vec<_> = {
                     let hub = self.link.shared.lsp.borrow();
@@ -573,14 +587,14 @@ impl App {
         let owner = self.lsp_owner();
         let hub = self.lsp_hub();
         let mut hub = hub.borrow_mut();
-        let ignored = &self.state.lsp_ignored;
+        let policy = self.link.shared.lsp_policy(&self.state).borrow();
         for probe in self.lsp.probes.values_mut() {
             for found in &mut probe.servers {
                 let Ok(key) = &found.server else { continue };
                 if found.guarded() {
                     continue;
                 }
-                if ignored.contains(&key.root) {
+                if policy.ignores(&key.root) {
                     found.reuse = None;
                     continue;
                 }
@@ -651,7 +665,8 @@ impl App {
             return;
         }
         for key in keys {
-            if key.project.is_some() && !key.approved(&self.state) {
+            let policy = self.link.shared.lsp_policy(&self.state);
+            if key.project.is_some() && !key.approved(&policy.borrow()) {
                 self.offer_lsp(key.clone());
                 continue;
             }
@@ -673,6 +688,9 @@ impl App {
     ///
     /// 服务器由各窗口共用，使用它的其他窗口同样解除关联。
     pub(super) fn stop_lsp(&mut self, key: &ServerKey, restart: bool) {
+        if restart && self.lsp_project_ignored(&key.root) {
+            return;
+        }
         let start = (self.lsp_hub().borrow_mut()).stop(key, self.lsp_owner(), restart);
         if start {
             self.start_lsp(key.clone());
@@ -939,6 +957,7 @@ impl App {
         let mut elsewhere = std::collections::HashSet::new();
         let mut detached = Vec::new();
         let probes = &self.lsp.probes;
+        let policy = self.link.shared.lsp_policy(&self.state).borrow();
         let host = self.workspace_host();
         let host = host.as_ref().map(winc_backend::Target::as_str);
         let config = &self.config;
@@ -964,6 +983,9 @@ impl App {
                     return false;
                 };
                 probe.keys().any(|k| *k == key)
+                    && !probe
+                        .project_root()
+                        .is_some_and(|root| policy.ignores(root))
                     && doc.path.as_ref() == Some(&probe.path)
                     && doc.highlighter.language().id == probe.language
                     && probe.configured.as_ref() == command(probe)
@@ -1046,6 +1068,7 @@ impl App {
             }
         }
         drop(hub);
+        drop(policy);
         self.lsp.elsewhere = elsewhere;
         for id in detached {
             self.forget_lsp_features(id);

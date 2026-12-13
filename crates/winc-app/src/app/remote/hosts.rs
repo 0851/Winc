@@ -50,7 +50,12 @@ impl App {
     /// 选用的命令（见 [`Config::lsp_command`]）以它为准。
     pub(in crate::app) fn workspace_host(&self) -> Option<Target> {
         let active = || self.editor.active()?.path.as_deref()?.parent();
-        let dir = self.editor.root().or_else(active)?;
+        let dir = self.editor.root().or_else(active).or_else(|| {
+            self.settings
+                .lsp_context
+                .as_ref()
+                .map(|(_, dir)| dir.as_path())
+        })?;
         winc_backend::locate(dir).map(|at| at.target)
     }
 

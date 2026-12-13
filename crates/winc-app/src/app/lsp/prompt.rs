@@ -3,30 +3,28 @@
 //! 语言服务器可能运行项目中的代码。项目指定的服务器选项需由用户确认，选项改变后重新询问。
 //! 启用记录持久保存，暂不启用只在本次运行中有效。
 
+use std::path::Path;
+
+use winc_config::{Json, LspState};
+
 use crate::app::{NoticeAction, NoticeKind};
 
 use super::*;
 
 impl ServerKey {
     /// 当前项目是否已启用此命令及其项目选项。
-    pub(super) fn approved(&self, state: &winc_config::State) -> bool {
-        state.lsp_approved.contains(&self.record())
+    pub(super) fn approved(&self, policy: &LspState) -> bool {
+        policy.approved.contains(&self.record())
     }
 
-    /// 项目指定选项时只允许已启用的命令自动启动。
-    pub(super) fn may_auto_start(&self, state: &winc_config::State, auto: bool) -> bool {
-        auto && self.project.is_none() || self.approved(state)
+    /// 已停用的项目不自动启动；项目指定选项时仍须确认此命令及其选项。
+    pub(super) fn may_auto_start(&self, policy: &LspState, auto: bool) -> bool {
+        !policy.ignores(&self.root) && (auto && self.project.is_none() || self.approved(policy))
     }
 
     /// 编码根目录、可执行文件和参数，项目指定选项时附加摘要。
     pub(super) fn record(&self) -> String {
-        use winc_config::Json;
-        let path = |path: &std::path::Path| {
-            Json::String(
-                winc_lsp::file_uri(path).unwrap_or_else(|| path.to_string_lossy().into_owned()),
-            )
-        };
-        let mut identity = vec![path(&self.root), path(&self.program)];
+        let mut identity = vec![path_identity(&self.root), path_identity(&self.program)];
         identity.extend(
             self.args
                 .iter()
@@ -43,25 +41,45 @@ impl ServerKey {
     }
 }
 
-/// 仅从带项目选项摘要的启用记录中取出根目录、程序和参数。
-fn project_command(record: &str) -> Option<Vec<winc_config::Json>> {
-    let winc_config::Json::Array(mut fields) = winc_config::Json::parse(record)? else {
+/// 取带项目选项摘要的记录中不含摘要的命令标识。
+fn project_command(record: &str) -> Option<Vec<Json>> {
+    let Json::Array(mut fields) = Json::parse(record)? else {
         return None;
     };
     fields.pop()?.get("projectOptions")?.as_str()?;
     Some(fields)
 }
 
-/// 同一根目录和命令只保留最新的项目选项摘要，不带摘要的记录单独保留。
-pub(super) fn remember_approval(state: &mut winc_config::State, record: String) {
-    if let Some(command) = project_command(&record) {
-        state
-            .lsp_approved
-            .retain(|old| old == &record || project_command(old).as_ref() != Some(&command));
+fn superseded_approvals(record: &str) -> Option<impl Fn(&str) -> bool> {
+    let command = project_command(record)?;
+    Some(move |old: &str| old != record && project_command(old).as_ref() == Some(&command))
+}
+
+/// 恢复此项目的自动启动许可，且同一命令只保留最近确认的项目选项摘要。
+pub(super) fn remember_approval(policy: &mut LspState, root: &Path, record: &str) -> bool {
+    let before = (policy.approved.len(), policy.ignored.len());
+    if let Some(superseded) = superseded_approvals(record) {
+        policy.approved.retain(|old| !superseded(old));
     }
-    if !state.lsp_approved.contains(&record) {
-        state.lsp_approved.push(record);
+    policy.ignored.retain(|path| path != root);
+    if !policy.approved.iter().any(|old| old == record) {
+        policy.approved.push(record.to_owned());
+        return true;
     }
+    (policy.approved.len(), policy.ignored.len()) != before
+}
+
+fn path_identity(path: &Path) -> Json {
+    Json::String(winc_lsp::file_uri(path).unwrap_or_else(|| path.to_string_lossy().into_owned()))
+}
+
+fn record_in_projects(record: &str, projects: &[Json]) -> bool {
+    Json::parse(record).is_some_and(|value| {
+        value
+            .as_array()
+            .and_then(|fields| fields.first())
+            .is_some_and(|root| projects.contains(root))
+    })
 }
 
 impl App {
@@ -82,13 +100,8 @@ impl App {
     pub(super) fn offer_lsp(&mut self, key: ServerKey) {
         let record = key.record();
         if self.link.shared.lsp.borrow().known(&key)
-            || self.state.lsp_ignored.contains(&key.root)
-            || !self
-                .link
-                .shared
-                .lsp_asked
-                .borrow_mut()
-                .insert(record.clone())
+            || self.lsp_project_ignored(&key.root)
+            || !self.link.shared.lsp_asked.borrow_mut().insert(record)
         {
             return;
         }
@@ -102,10 +115,10 @@ impl App {
     /// 启动失败或异常退出的服务器不再自动启动，避免每打开一个文件就重试一次。由用户启动或重新
     /// 启动时再次尝试。
     pub(super) fn auto_starts_lsp(&self, key: &ServerKey) -> bool {
+        let policy = self.link.shared.lsp_policy(&self.state).borrow();
         self.lsp_enabled()
-            && !self.state.lsp_ignored.contains(&key.root)
             && key.may_auto_start(
-                &self.state,
+                &policy,
                 self.config.lsp_auto_start == Some(true) && !self.project_lsp_program(key),
             )
             && !(self.link.shared.lsp.borrow().get(key))
@@ -122,23 +135,38 @@ impl App {
 
     /// 记下用户为该项目启用了 `key`，之后需要时直接启动。
     pub(super) fn approve_lsp(&mut self, key: &ServerKey) {
-        let record = key.record();
-        let command = key.project.as_ref().and_then(|_| project_command(&record));
-        let superseded =
-            |old: &String| old != &record && command.is_some() && project_command(old) == command;
-        if self.state.lsp_approved.contains(&record)
-            && !self.state.lsp_approved.iter().any(superseded)
-        {
-            return;
-        }
-        if command.is_some() {
+        let (root, record) = (key.root.clone(), key.record());
+        if let Some(superseded) = superseded_approvals(&record) {
             self.link
                 .shared
                 .lsp_asked
                 .borrow_mut()
                 .retain(|old| !superseded(old));
         }
-        self.update_state(move |state| remember_approval(state, record));
+        self.update_lsp_policy(move |policy| remember_approval(policy, &root, &record));
+    }
+
+    /// 先更新共享许可，再把同一个修改交给状态写入线程。
+    fn update_lsp_policy(
+        &mut self,
+        change: impl Fn(&mut LspState) -> bool + Clone + Send + 'static,
+    ) {
+        if change(&mut self.link.shared.lsp_policy(&self.state).borrow_mut()) {
+            self.update_state(move |state| {
+                change(&mut state.lsp);
+            });
+        }
+    }
+
+    pub(super) fn lsp_project_ignored(&self, root: &Path) -> bool {
+        let policy = self.link.shared.lsp_policy(&self.state).borrow();
+        policy.ignores(root)
+    }
+
+    /// 查找失败时尚无服务器根目录，按文件所在路径判断是否显示自动提示。
+    pub(super) fn ignored_lsp_path(&self, path: &Path) -> bool {
+        let policy = self.link.shared.lsp_policy(&self.state).borrow();
+        policy.ignored.iter().any(|root| path.starts_with(root))
     }
 
     /// 开关语言服务器模块后更新本窗口。
@@ -306,7 +334,7 @@ impl App {
         }
         if !self.lsp_enabled()
             || self.link.shared.lsp.borrow().known(&key)
-            || (!requested && self.state.lsp_ignored.contains(&key.root))
+            || (!requested && self.lsp_project_ignored(&key.root))
             || !self
                 .editor
                 .documents
@@ -326,66 +354,86 @@ impl App {
         self.notify_detailed(NoticeKind::Info, text, trust, NoticeAction::EnableLsp(key));
     }
 
-    /// 借用导航来源时只返回本项目的服务器，否则同时返回当前服务器和本项目的服务器。
-    fn lsp_keys(&self, id: DocumentId) -> Vec<&ServerKey> {
-        let mut keys: Vec<_> = self.lsp.project_servers(id).collect();
-        for own in self.lsp.own_keys(id) {
-            if !keys.contains(&own) {
-                keys.push(own);
+    /// 项目是否已允许自动启动此文档查找到的服务器。
+    pub(super) fn lsp_approved(&self, id: DocumentId) -> bool {
+        let policy = self.link.shared.lsp_policy(&self.state).borrow();
+        self.lsp.own_keys(id).any(|key| key.approved(&policy))
+    }
+
+    /// 停用对应的项目，清除许可；全局自动启动不能覆盖此选择。
+    pub(super) fn revoke_lsp(&mut self, id: DocumentId) {
+        let mut roots: Vec<_> = self.lsp.own_keys(id).map(|key| key.root.clone()).collect();
+        roots.sort_unstable();
+        roots.dedup();
+        self.exclude_lsp_projects(roots, true);
+    }
+
+    /// 不再为此项目自动启动或询问，不撤销已保存的许可。
+    pub(super) fn silence_lsp(&mut self, key: ServerKey) {
+        self.exclude_lsp_projects(vec![key.root], false);
+    }
+
+    fn exclude_lsp_projects(&mut self, roots: Vec<PathBuf>, revoke: bool) {
+        if roots.is_empty() {
+            return;
+        }
+        let projects: Vec<_> = roots.iter().map(|root| path_identity(root)).collect();
+        if revoke {
+            self.link
+                .shared
+                .lsp_asked
+                .borrow_mut()
+                .retain(|record| !record_in_projects(record, &projects));
+        }
+        let excluded = roots.clone();
+        self.update_lsp_policy(move |policy| {
+            let before = (policy.approved.len(), policy.ignored.len());
+            if revoke {
+                policy
+                    .approved
+                    .retain(|record| !record_in_projects(record, &projects));
+            }
+            for root in &excluded {
+                if !policy.ignores(root) {
+                    policy.ignored.push(root.clone());
+                }
+            }
+            (policy.approved.len(), policy.ignored.len()) != before
+        });
+        {
+            let mut hub = self.link.shared.lsp.borrow_mut();
+            for root in &roots {
+                hub.record_project_revocation(root);
+            }
+            if revoke {
+                let keys: Vec<_> = hub
+                    .servers()
+                    .filter(|(key, _)| roots.contains(&key.root))
+                    .map(|(key, _)| key.clone())
+                    .collect();
+                for key in &keys {
+                    hub.revoke(key, self.lsp_owner());
+                }
             }
         }
-        keys
+        self.receive_disabled_lsp_projects(&roots);
+        self.link
+            .shared
+            .request(crate::winc::Request::LspProjectsDisabled(
+                self.link.key,
+                roots,
+            ));
     }
 
-    /// 是否用户为文档 `id` 的项目启用过它使用的服务器或项目自身的服务器。
-    pub(super) fn lsp_approved(&self, id: DocumentId) -> bool {
-        (self.lsp_keys(id).iter()).any(|key| self.state.lsp_approved.contains(&key.record()))
-    }
-
-    /// 停用文档 `id` 的服务器：停止服务器并移除其记录，清除启用记录和本次运行的已询问记录。
-    ///
-    /// 服务器由各窗口共用，其他窗口同样停止使用。之后查找到该服务器时重新给出启用提示。
-    pub(super) fn revoke_lsp(&mut self, id: DocumentId) {
-        let keys = self.lsp_keys(id);
-        let roots: std::collections::HashSet<_> = keys.iter().map(|key| key.root.clone()).collect();
-        let records: Vec<String> = keys.into_iter().map(ServerKey::record).collect();
-        let mut asked = self.link.shared.lsp_asked.borrow_mut();
-        for record in &records {
-            asked.remove(record);
-        }
-        drop(asked);
-        if (self.state.lsp_approved.iter()).any(|record| records.contains(record)) {
-            self.update_state(move |state| {
-                state
-                    .lsp_approved
-                    .retain(|record| !records.contains(record));
-            });
-        }
-        let used: Vec<ServerKey> = self.lsp.project_servers(id).cloned().collect();
-        for key in &used {
-            self.lsp_hub().borrow_mut().revoke(key, self.lsp_owner());
-        }
-        let mut detached = false;
-        for root in roots {
-            detached |= self.disable_lsp_project(&root);
-        }
-        if detached && !self.lsp_hub().borrow().has_mail(self.lsp_owner()) {
-            self.sync_lsp_documents();
-        } else if !used.is_empty() {
+    /// 更新窗口中的导航关联和启用提示；共享许可在通知之前已生效。
+    pub(crate) fn receive_disabled_lsp_projects(&mut self, roots: &[PathBuf]) {
+        self.lsp.disable_projects(roots);
+        self.close_lsp_offers(|key| roots.contains(&key.root));
+        if self.link.shared.lsp.borrow().has_mail(self.lsp_owner()) {
             self.receive_lsp();
+        } else {
+            self.sync_lsp_documents();
         }
         self.request_redraw();
-    }
-
-    /// 写入本项目不再询问的选择。
-    pub(super) fn silence_lsp(&mut self, key: ServerKey) {
-        let root = key.root;
-        self.disable_lsp_project(&root);
-        self.close_lsp_offers(|offered| offered.root == root);
-        self.update_state(move |state| {
-            if !state.lsp_ignored.contains(&root) {
-                state.lsp_ignored.push(root);
-            }
-        });
     }
 }

@@ -61,7 +61,7 @@ impl NavigationOrigin {
         probe: &Probe,
         hub: &Hub,
         owner: Owner,
-        ignored: &[PathBuf],
+        policy: &winc_config::LspState,
         revoked: u64,
     ) -> bool {
         if revoked > self.opened {
@@ -73,7 +73,7 @@ impl NavigationOrigin {
         }
         let allowed = probe
             .project_root()
-            .is_some_and(|root| !ignored.iter().any(|p| p == root));
+            .is_some_and(|root| !policy.ignores(root));
         let mut compatible = probe
             .servers
             .iter()
@@ -166,7 +166,7 @@ impl Found {
 }
 
 impl Probe {
-    fn project_root(&self) -> Option<&Path> {
+    pub(super) fn project_root(&self) -> Option<&Path> {
         self.servers
             .iter()
             .find_map(|found| found.server.as_ref().ok())
@@ -288,20 +288,20 @@ impl Manager {
         }
     }
 
-    fn disable_project(&mut self, root: &Path) -> bool {
-        self.project_starts.retain(|key, _| key.root != root);
-        let mut detached = false;
+    pub(super) fn disable_projects(&mut self, roots: &[PathBuf]) {
+        self.project_starts
+            .retain(|key, _| !roots.contains(&key.root));
         for (&id, origin) in &mut self.origins {
             if let Some(probe) = self.probes.get_mut(&id)
                 && probe.path == origin.path
-                && probe.project_root() == Some(root)
+                && probe
+                    .project_root()
+                    .is_some_and(|root| roots.iter().any(|path| path == root))
             {
                 origin.detach_project();
                 probe.refresh_navigation(Some(origin));
-                detached = true;
             }
         }
-        detached
     }
 }
 
@@ -361,15 +361,6 @@ impl App {
         self.start_lsp_servers(keys);
     }
 
-    pub(super) fn disable_lsp_project(&mut self, root: &Path) -> bool {
-        self.link
-            .shared
-            .lsp
-            .borrow_mut()
-            .record_project_revocation(root);
-        self.lsp.disable_project(root)
-    }
-
     pub(super) fn install_lsp_probe(&mut self, mut probe: Probe) -> Startup {
         let id = probe.id;
         let origin = self
@@ -416,7 +407,13 @@ impl App {
         {
             let hub = self.link.shared.lsp.borrow();
             if origin.path == probe.path
-                && origin.resolve(probe, &hub, owner, &self.state.lsp_ignored, revoked)
+                && origin.resolve(
+                    probe,
+                    &hub,
+                    owner,
+                    &self.link.shared.lsp_policy(&self.state).borrow(),
+                    revoked,
+                )
             {
                 probe.refresh_navigation(Some(origin));
                 return Startup::Silent;
@@ -496,7 +493,14 @@ mod tests {
 
     #[test]
     fn a_navigation_without_its_source_does_not_offer_another_server() {
-        let (mut app, target) = pending_navigation();
+        let (mut app, mut target) = pending_navigation();
+        target.servers.push(Found {
+            server: Err("missing executable".into()),
+            vue: false,
+            reuse: None,
+            project: false,
+            install: None,
+        });
         let id = target.id;
         app.lsp_probed(target);
         assert!(app.lsp.keys(id).next().is_none());
@@ -526,7 +530,7 @@ mod tests {
         app.lsp_probed(target);
         app.lsp_probed(sibling);
         assert!(app.lsp.keys(id).next().is_none());
-        assert!(app.state.lsp_approved.is_empty());
+        assert!(app.state.lsp.approved.is_empty());
         assert!(!app.lsp_running());
     }
 }

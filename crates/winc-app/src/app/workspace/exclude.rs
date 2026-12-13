@@ -17,7 +17,7 @@ use crate::app::lsp::ProjectStamp;
 type Read = (
     PathBuf,
     Option<(Arc<()>, ProjectStamp)>,
-    Option<(Config, Vec<ConfigProblem>)>,
+    Option<(Option<Config>, Vec<ConfigProblem>)>,
 );
 
 /// 远端目录的项目配置，在后台经连接读取。
@@ -74,7 +74,9 @@ impl App {
             (self.remote_project(root)).and_then(|config| config.files_exclude.clone())
         } else {
             let started = self.lsp_enabled().then(std::time::SystemTime::now);
-            let mut config = self.local_project(root);
+            let read = Config::load_project(root);
+            let missing = read.is_none();
+            let mut config = self.project_read(root, read);
             if let Some(started) = started {
                 if let Some(config) = &mut config {
                     let servers = std::mem::take(&mut config.lsp_servers);
@@ -84,8 +86,12 @@ impl App {
                     self.accept_lsp_project(
                         root,
                         &ticket,
-                        ProjectStamp::Missing,
-                        Some(Default::default()),
+                        if missing {
+                            ProjectStamp::Missing
+                        } else {
+                            ProjectStamp::Unknown
+                        },
+                        missing.then(Default::default),
                     );
                 }
             }
@@ -135,11 +141,11 @@ impl App {
             if let Some((ticket, stamp)) = ticket
                 && self.lsp_enabled()
             {
-                let servers = config
-                    .as_ref()
-                    .map(|(c, _)| c.lsp_servers.clone())
-                    .unwrap_or_default();
-                if !self.accept_lsp_project(&root, &ticket, stamp, Some(servers)) {
+                let servers = match &config {
+                    Some((config, _)) => config.as_ref().map(|c| c.lsp_servers.clone()),
+                    None => Some(Default::default()),
+                };
+                if !self.accept_lsp_project(&root, &ticket, stamp, servers) {
                     continue;
                 }
             }
@@ -198,7 +204,7 @@ impl App {
     fn project_read(
         &mut self,
         root: &Path,
-        read: Option<(Config, Vec<ConfigProblem>)>,
+        read: Option<(Option<Config>, Vec<ConfigProblem>)>,
     ) -> Option<Config> {
         let (config, problems) = read.unzip();
         if !winc_backend::is_remote(root)
@@ -211,6 +217,6 @@ impl App {
         {
             self.project_problems(root, problems.as_deref().unwrap_or_default());
         }
-        config
+        config.flatten()
     }
 }

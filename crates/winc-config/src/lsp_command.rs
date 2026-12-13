@@ -12,12 +12,11 @@ pub struct LspCommand {
     form: Form,
 }
 
-/// 命令的原有写法，区分字符串、命令行对象和带参数列表的对象。
+/// 原有写法：字符串命令行或对象；对象的空参数列表只在原文写过时保留。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Form {
     String,
-    Line,
-    Args,
+    Object { explicit_args: bool },
 }
 
 impl From<String> for LspCommand {
@@ -31,19 +30,20 @@ impl From<String> for LspCommand {
 }
 
 impl LspCommand {
-    /// 解析单条命令，显式参数按原有边界保留。
+    /// 对象中的 `command` 是程序，省略 `args` 与空数组含义相同。
     pub(crate) fn parse(item: &Json, problems: &mut Problems) -> Option<Self> {
         if let Some(line) = item.as_str() {
             let line = line.trim();
             return (!line.is_empty()).then(|| Self::from(line.to_owned()));
         }
         let (command, args, env) = run::command_fields(item, run::SERVER_FIELDS, problems)?;
-        let (line, form) = if item.get("args").is_some() {
-            (literal_line(&command, &args), Form::Args)
-        } else {
-            (command.trim().to_owned(), Form::Line)
-        };
-        Some(Self { line, env, form })
+        Some(Self {
+            line: literal_line(&command, &args),
+            env,
+            form: Form::Object {
+                explicit_args: item.get("args").is_some(),
+            },
+        })
     }
 
     /// 沿用原有写法和环境变量，新增的命令写成字符串。
@@ -51,17 +51,14 @@ impl LspCommand {
         let Some(mut command) = previous.cloned() else {
             return line.into();
         };
-        if command.form == Form::Args
-            && let (Ok(literal), Ok(expanded)) = (
-                split_tool_command(&line, None),
-                split_tool_command(&line, Some(std::path::Path::new("/"))),
-            )
-            && (literal.get(1..) != expanded.get(1..)
-                || literal.first().is_some_and(|p| p.starts_with("~/")) && literal == expanded)
+        command.line = if matches!(command.form, Form::Object { .. })
+            && let Ok(words) = split_tool_command(&line, None)
+            && let Some((program, args)) = words.split_first()
         {
-            command.form = Form::Line;
-        }
-        command.line = line;
+            literal_line(program, args)
+        } else {
+            line
+        };
         command
     }
 
@@ -72,15 +69,23 @@ impl LspCommand {
         }
         let mut fields = std::collections::BTreeMap::new();
         let mut command = self.line.clone();
-        if self.form == Form::Args
-            && let Ok(words) = split_tool_command(&self.line, None)
+        if let Ok(words) = split_tool_command(&self.line, None)
             && let Some((name, args)) = words.split_first()
         {
             command = name.clone();
-            fields.insert(
-                "args".into(),
-                Json::Array(args.iter().cloned().map(Json::String).collect()),
-            );
+            if !args.is_empty()
+                || matches!(
+                    self.form,
+                    Form::Object {
+                        explicit_args: true
+                    }
+                )
+            {
+                fields.insert(
+                    "args".into(),
+                    Json::Array(args.iter().cloned().map(Json::String).collect()),
+                );
+            }
         }
         fields.insert("command".into(), Json::String(command));
         if !self.env.is_empty() {

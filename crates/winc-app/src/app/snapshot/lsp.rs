@@ -344,7 +344,7 @@ fn lsp_approved_servers_start_without_asking() {
     wait_for(&mut app, |app| {
         app.editor.active().unwrap().lsp_diagnostics(0..2).count() == 2
     });
-    assert_eq!(app.state.lsp_approved.len(), 1);
+    assert_eq!(app.state.lsp.approved.len(), 1);
     app.stop_all_lsp();
     wait_for(&mut app, |app| !app.lsp_running());
 
@@ -653,8 +653,53 @@ fn plugin_servers_found_in_project_folders_ask_before_starting() {
     wait_for(&mut app, |app| {
         app.editor.active().unwrap().lsp_diagnostics(0..2).count() == 2
     });
-    assert_eq!(app.state.lsp_approved.len(), 1);
+    assert_eq!(app.state.lsp.approved.len(), 1);
     app.stop_all_lsp();
     wait_for(&mut app, |app| !app.lsp_running());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn invalid_project_config_keeps_the_last_approved_server_options() {
+    let (mut app, dir, _, trace) = server_app("lsp-invalid-project-config", false);
+    app.config.lsp_auto_start = Some(true);
+    let project = winc_config::project_config_path(&dir);
+    let file = dir.join("short.rs");
+    std::fs::create_dir_all(project.parent().unwrap()).unwrap();
+    std::fs::write(
+        &project,
+        r#"{"lsp":{"servers":{"fake-ls":{"initializationOptions":{"fixture":true}}}}}"#,
+    )
+    .unwrap();
+    app.lsp_projects_changed(true, std::slice::from_ref(&project));
+    assert!(!app.lsp_running());
+    app.run_top_notice_action();
+    wait_for(&mut app, |_| opened_on(&trace, &dir, &file));
+    let frames = std::fs::read_to_string(&trace).unwrap();
+    assert!(frames.contains(r#""initializationOptions":{"fixture":true}"#));
+
+    std::fs::write(&project, "{").unwrap();
+    app.lsp_projects_changed(true, std::slice::from_ref(&project));
+    assert!(app.editor.active().unwrap().lsp_attached());
+    assert_eq!(starts(&trace), 1);
+    assert!(app.notices.cards().iter().any(|card| matches!(
+        &card.action, Some(crate::app::NoticeAction::OpenConfig(path, ..)) if path == &project
+    )));
+
+    std::fs::remove_file(&project).unwrap();
+    app.lsp_projects_changed(true, std::slice::from_ref(&project));
+    assert!(!app.editor.active().unwrap().lsp_attached());
+    wait_for(&mut app, |app| {
+        app.editor.active().unwrap().lsp_diagnostics(0..2).count() == 2
+    });
+    // 两个测试进程同时追加日志，关闭消息可能插入初始化消息的一行。
+    let frames = std::fs::read_to_string(&trace).unwrap();
+    assert_eq!(frames.matches(r#""method":"initialize""#).count(), 2);
+    assert_eq!(
+        frames
+            .matches(r#""initializationOptions":{"fixture":true}"#)
+            .count(),
+        1
+    );
+    finish_server_fixture(app, dir);
 }

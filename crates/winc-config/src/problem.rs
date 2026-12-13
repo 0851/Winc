@@ -249,7 +249,7 @@ fn sensitive(step: &Step) -> bool {
 }
 
 fn preview_value(raw: &str, steps: &[Step]) -> String {
-    if raw.starts_with('"') && steps.iter().any(sensitive) {
+    if steps.iter().any(sensitive) {
         return t!("config-value-hidden").into();
     }
     match raw.as_bytes().first() {

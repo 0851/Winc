@@ -400,7 +400,7 @@ impl App {
     /// 返回自动选择工具时用于判断项目在用什么工具的目录。
     ///
     /// 优先取已打开的目录；没有时取当前文件所在的目录，再没有则为 `/`。
-    pub(in crate::app) fn format_dir(&self) -> PathBuf {
+    pub(crate) fn format_dir(&self) -> PathBuf {
         self.editor
             .root()
             .map(Path::to_path_buf)

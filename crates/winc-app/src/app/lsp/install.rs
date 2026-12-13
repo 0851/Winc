@@ -39,7 +39,7 @@ impl Install {
         } else {
             root.to_path_buf()
         };
-        if ToolPlace::of(&dir) != place {
+        if !ToolPlace::of(&dir).same(&place) {
             return None;
         }
         Some(Box::new(Self {
@@ -49,17 +49,23 @@ impl Install {
         }))
     }
 
-    pub(super) fn on_host(&self, path: &Path) -> bool {
-        ToolPlace::of(&self.dir) == ToolPlace::of(path)
+    pub(crate) fn on_host(&self, path: &Path) -> bool {
+        ToolPlace::of(&self.dir).same(&ToolPlace::of(path))
     }
 
     fn detail(&self) -> String {
         let command = self.recipe.command;
-        if ToolPlace::of(&self.dir) == ToolPlace::Local {
-            return command.to_owned();
+        let mut detail = if ToolPlace::of(&self.dir) == ToolPlace::Local {
+            command.to_owned()
+        } else {
+            let dir = winc_editor::display_path(&self.dir, None);
+            format!("{dir}\n{command}")
+        };
+        if let Some(note) = self.recipe.note() {
+            detail.push('\n');
+            detail.push_str(note);
         }
-        let dir = winc_editor::display_path(&self.dir, None);
-        format!("{dir}\n{command}")
+        detail
     }
 
     pub(super) fn instructions(&self) -> String {
@@ -124,13 +130,7 @@ impl App {
         let Some(probe) = self.lsp.probes.get(&id) else {
             return;
         };
-        if probe.keys().next().is_some()
-            || self
-                .state
-                .lsp_ignored
-                .iter()
-                .any(|root| probe.path.starts_with(root))
-        {
+        if probe.keys().next().is_some() || self.ignored_lsp_path(&probe.path) {
             return;
         }
         if let Some((error, install)) = probe
@@ -188,7 +188,25 @@ impl App {
         }
     }
 
-    pub(super) fn install_lsp(&mut self, install: Install, enable_terminal: bool) {
+    /// 在独立设置窗口中把安装交给编辑窗口，避免在设置窗口自己的终端中执行。
+    pub(super) fn install_from_settings(&mut self, install: Install) {
+        let enable_terminal = !self.terminal_enabled();
+        if self.is_settings_window() {
+            if let Some(settings) = self.link.key {
+                self.link.shared.request(crate::winc::Request::InstallLsp {
+                    settings,
+                    editor: self.settings.lsp_context.as_ref().map(|(key, _)| *key),
+                    install: Box::new(install),
+                    enable_terminal,
+                });
+            }
+            return;
+        }
+        self.close_settings();
+        self.install_lsp(install, enable_terminal);
+    }
+
+    pub(crate) fn install_lsp(&mut self, install: Install, enable_terminal: bool) {
         if !self.lsp_enabled() || !install.recipe.available {
             return;
         }
@@ -284,7 +302,7 @@ impl App {
                                 && result.server.languages.contains(&probe.language)
                     })
                 });
-                (matches && ToolPlace::of(&probe.path) == result.place).then_some(id)
+                (matches && result.place.same(&ToolPlace::of(&probe.path))).then_some(id)
             })
             .collect();
         for id in ids {
@@ -293,4 +311,47 @@ impl App {
         }
         self.request_redraw();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn standalone_settings_routes_install_to_its_editor_window() {
+    use crate::winc::{Request, Winc};
+
+    let blank = || {
+        App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        )
+    };
+    let mut winc = Winc::new(None, None);
+    let editor = winc.add_detached(blank());
+    let settings = winc.add_detached(blank());
+    let app = winc.app(settings);
+    app.window.settings_only = true;
+    app.settings.open = true;
+    app.config.lsp_enabled = Some(true);
+    app.config.terminal_enabled = Some(false);
+    let dir = std::env::temp_dir();
+    app.set_lsp_settings_context(Some((editor, dir.clone())));
+    let install = Install {
+        recipe: LspInstall {
+            server: winc_lsp::servers_for("go").next().unwrap(),
+            via: "true",
+            command: "true",
+            available: true,
+        },
+        platform: program_platform(Some(&dir)).unwrap(),
+        dir,
+    };
+    app.install_from_settings(install.clone());
+    assert!(!app.window.hidden);
+    assert!(app.terminal.queued_run_configs().is_empty());
+    let (requests, _) = winc.settle_for_test();
+    assert!(requests.contains(&Request::InstallLsp {
+        settings,
+        editor: Some(editor),
+        install: Box::new(install),
+        enable_terminal: true,
+    }));
 }

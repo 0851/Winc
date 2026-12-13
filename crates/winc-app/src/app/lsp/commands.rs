@@ -340,9 +340,11 @@ impl App {
         let errors: Vec<_> = (probe.servers.iter())
             .filter_map(|found| Some((found.server.as_ref().err()?.clone(), found.install.clone())))
             .collect();
-        let (offered, keys): (Vec<_>, Vec<_>) = keys
-            .into_iter()
-            .partition(|key| key.project.is_some() && !key.approved(&self.state));
+        let (offered, keys): (Vec<_>, Vec<_>) = {
+            let policy = self.link.shared.lsp_policy(&self.state).borrow();
+            keys.into_iter()
+                .partition(|key| key.project.is_some() && !key.approved(&policy))
+        };
         for key in offered {
             self.lsp.requested = Some(key.clone());
             self.post_lsp_offer(key);

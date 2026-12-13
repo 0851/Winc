@@ -1234,21 +1234,22 @@ impl Config {
     /// 读取 `root` 下的 `.winc/config.json`，采用格式化、文件及语言服务器的项目设置。
     /// 插件设置由 [`Config::load_project_plugins`] 读取。
     ///
-    /// 文件不存在时返回 `None`；无法读取或无法理解的部分与用户配置相同，退回默认值并报告。
+    /// 文件不存在时返回 `None`；文件存在但无法读取或解析时仅返回问题，不提供配置。
     /// `root` 在远端主机上时经连接读取，须在后台线程调用。
-    pub fn load_project(root: &Path) -> Option<(Config, Vec<ConfigProblem>)> {
+    pub fn load_project(root: &Path) -> Option<(Option<Config>, Vec<ConfigProblem>)> {
         let path = project_config_path(root);
         match winc_backend::fs::read_to_string(&path) {
             Ok(text) => {
-                let (config, problems) = Self::parse_at(&path, &text, true);
-                let mut config = config.unwrap_or_default();
-                config.plugins_active.clear();
+                let (mut config, problems) = Self::parse_at(&path, &text, true);
+                if let Some(config) = &mut config {
+                    config.plugins_active.clear();
+                }
                 Some((config, problems))
             }
             Err(e) if winc_backend::fs::is_absent(&e) => None,
             Err(e) => {
                 let message = t!("config-project-read-failed", error = e.to_string());
-                Some((Config::default(), vec![ConfigProblem::file(&path, message)]))
+                Some((None, vec![ConfigProblem::file(&path, message)]))
             }
         }
     }

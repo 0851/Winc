@@ -2,6 +2,7 @@
 
 use super::{INSTALLS, Install, Path, Platform, Way, fits_platform, way};
 use crate::format::{Formatter, ToolPlace, command};
+use winc_i18n::t;
 use winc_lsp::Server;
 
 const fn server(program: &'static str, ways: &'static [Way], url: &'static str) -> Install {
@@ -59,14 +60,17 @@ const SERVERS: &[Install] = &[
         &[way("go", "go install golang.org/x/tools/gopls@latest")],
         "https://go.dev/gopls/",
     ),
-    server(
-        winc_lsp::TYPESCRIPT_SERVER,
-        &[way(
+    Install {
+        program: winc_lsp::TYPESCRIPT_SERVER,
+        // 服务需要 TypeScript 6 的 tsserver.js；TypeScript 7 使用自己的语言服务器。
+        ways: &[way(
             "npm",
-            "npm install -g typescript-language-server typescript",
+            "npm install -g typescript-language-server typescript@6",
         )],
-        "https://github.com/typescript-language-server/typescript-language-server",
-    ),
+        note: Some(|| t!("lsp-install-note-typescript")),
+        url: "https://github.com/typescript-language-server/typescript-language-server",
+        package: None,
+    },
     server(
         "oxlint",
         &[way("npm", "npm install -g oxlint")],
@@ -108,6 +112,21 @@ pub struct LspInstall {
     pub available: bool,
 }
 
+impl LspInstall {
+    /// 返回安装前应告知用户的补充说明，按当前语言生成。
+    #[must_use]
+    pub fn note(&self) -> Option<&'static str> {
+        install_of(self.server)?.note.map(|note| note())
+    }
+}
+
+fn install_of(server: &Server) -> Option<&'static Install> {
+    SERVERS
+        .iter()
+        .chain(INSTALLS)
+        .find(|install| install.program == server.name)
+}
+
 fn candidates(language: &str, configured: Option<&str>, platform: Platform) -> Vec<LspInstall> {
     let mut choices = Vec::new();
     let explicit = configured.and_then(|line| {
@@ -124,11 +143,7 @@ fn candidates(language: &str, configured: Option<&str>, platform: Platform) -> V
     let automatic = winc_lsp::auto_servers(language).filter(|_| configured.is_none());
     for server in explicit.into_iter().chain(automatic) {
         // 同时提供格式化功能的服务器共用安装方式。
-        let Some(install) = SERVERS
-            .iter()
-            .chain(INSTALLS)
-            .find(|i| i.program == server.name)
-        else {
+        let Some(install) = install_of(server) else {
             continue;
         };
         for way in install

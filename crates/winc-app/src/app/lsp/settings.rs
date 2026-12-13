@@ -196,7 +196,7 @@ impl App {
         }
         let round = checks.round;
         // 与格式化页一样按所依据的目录所在的主机检查：远端和发行版中的服务器在那里查找。
-        let dir = self.format_dir();
+        let dir = self.lsp_settings_dir();
         let formatter = self.format.formatter.clone();
         // 共用同一组内置服务器的语言（例如 C 与 C++）解析结果相同，只检查一次：查询版本要启动进程。
         let mut known: HashMap<Same, ServerResult> = HashMap::new();
@@ -307,16 +307,22 @@ impl App {
         self.lsp.checks.done.get(&key)?.install.as_deref()
     }
 
+    fn lsp_settings_dir(&self) -> PathBuf {
+        self.settings
+            .lsp_context
+            .as_ref()
+            .map_or_else(|| self.format_dir(), |(_, dir)| dir.clone())
+    }
+
     pub(in crate::app) fn settings_install_lsp(&mut self, id: &'static str, slot: usize) {
         let Some(install) = self.lsp_row_install(id, slot).cloned() else {
             return;
         };
-        if !install.on_host(&self.format_dir()) {
+        if !install.on_host(&self.lsp_settings_dir()) {
             self.reset_lsp_settings();
             return;
         }
-        self.close_settings();
-        self.install_lsp(install, !self.terminal_enabled());
+        self.install_from_settings(install);
     }
 
     /// 计算语言 `id` 第 `slot` 个服务器一行上显示的内容：按钮上是所用的服务器，名称下方是程序
@@ -343,7 +349,7 @@ impl App {
         };
         let unset = configured.is_none() && server.is_none();
         let custom = configured.filter(|_| server.is_none());
-        let (detail, warning) =
+        let (detail, mut warning) =
             match self
                 .lsp
                 .checks
@@ -365,6 +371,9 @@ impl App {
         let detail = match self.lsp_row_install(id, slot) {
             Some(offer) if offer.recipe.available => {
                 install.push(offer.recipe.server.name.to_owned());
+                if let Some(note) = offer.recipe.note() {
+                    warning = Some(note.to_owned());
+                }
                 configured
                     .cloned()
                     .unwrap_or_else(|| offer.recipe.server.command_line())
@@ -596,7 +605,7 @@ impl App {
         command: Option<String>,
     ) {
         let setting = Setting::LspCommand(id, slot);
-        let dir = self.format_dir();
+        let dir = self.lsp_settings_dir();
         let valid = |command: &str| winc_editor::shell::validate_lsp_command(command, &dir);
         if let Some(Err(error)) = command.as_deref().map(valid) {
             self.settings.error = Some((setting, error));
