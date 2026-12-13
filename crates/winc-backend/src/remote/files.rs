@@ -235,22 +235,21 @@ impl Connection {
             link: &self.link,
             id,
             pending: Vec::new(),
+            replies: &replies,
+            bytes: 0,
+            outstanding: 0,
         };
-        let written = write(&mut upload).and_then(|()| upload.flush());
-        let end = Writer::default()
-            .u8(if written.is_ok() {
-                kind::SAVE_RESOLVED
-            } else {
-                0
-            })
-            .finish();
+        if let Err(error) = write(&mut upload).and_then(|()| upload.flush()) {
+            self.link.forget(id);
+            self.link.cancel(id);
+            return Err(error.into());
+        }
+        let end = Writer::default().u8(kind::SAVE_RESOLVED).finish();
         self.link.write(kind::SAVE_END, id, &end)?;
         let reply = match replies.recv() {
             Ok(frame) => finish(frame),
             Err(_) => Err(unavailable(Unavailable::Lost)),
         };
-        // 本机一侧的错误（例如内容无法按所选的编码写出）优先于对端对「放弃」的应答。
-        written?;
         let reply = reply?;
         let mut reply = Reader::new(&reply);
         match reply.u8()? {

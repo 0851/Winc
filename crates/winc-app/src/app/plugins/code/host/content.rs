@@ -10,6 +10,7 @@ pub(in crate::app::plugins::code) struct Content {
     pub(super) tab: DocumentId,
     file: Arc<Mutex<Option<Lease>>>,
     alive: Arc<()>,
+    accepted: Arc<AtomicBool>,
 }
 
 impl Process {
@@ -27,8 +28,22 @@ impl Process {
 }
 
 impl Content {
+    pub(super) fn registration(&self) -> impl FnOnce(&Receipt) -> bool + Send + use<> {
+        let file = self.file.clone();
+        let accepted = self.accepted.clone();
+        let alive = Arc::downgrade(&self.alive);
+        move |receipt| {
+            if receipt.valid() && alive.upgrade().is_some() {
+                accepted.store(true, Ordering::Release);
+                true
+            } else {
+                drop(file.lock().unwrap_or_else(PoisonError::into_inner).take());
+                false
+            }
+        }
+    }
     pub(in crate::app::plugins::code) fn ready(&self) -> bool {
-        self.bound.workspace_valid()
+        self.accepted.load(Ordering::Acquire) && self.bound.workspace_valid()
     }
     pub(in crate::app::plugins::code) fn release(&self) {
         if let Ok(mut f) = self.file.try_lock()
@@ -83,6 +98,7 @@ impl App {
             tab,
             file: Default::default(),
             alive: Arc::new(()),
+            accepted: Default::default(),
         };
         let holder = state.file.clone();
 

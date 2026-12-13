@@ -62,37 +62,35 @@ impl Laid {
             + bytes(&self.anchors)
             + bytes(&self.sections)
             + self.images.capacity() * 128
-            + self
-                .rows
-                .iter()
-                .map(|r| {
-                    128 + match &r.kind {
-                        RowKind::Text(lines)
-                        | RowKind::Muted(lines)
-                        | RowKind::Heading(lines)
-                        | RowKind::Link { lines, .. }
-                        | RowKind::Progress { caption: lines, .. } => lines.bytes(),
-                        RowKind::Container { content, .. } => content.bytes(),
-                        RowKind::Rich(r) => r.bytes(),
-                        RowKind::Code(lines) => {
-                            bytes(lines) + lines.iter().map(bytes).sum::<usize>()
-                        }
-                        RowKind::List { items, .. } => {
-                            bytes(items) + items.iter().map(|i| i.lines.bytes() + 32).sum::<usize>()
-                        }
-                        RowKind::Typeset(t) => {
-                            let block = &t.laid;
-                            block.text.len() * 8
-                                + bytes(&block.items)
-                                + block.items.capacity() * 96
-                                + size_of_val(block.memo.as_ref())
-                                + t.links.len() * 96
-                        }
-                        RowKind::TabStrip { titles, .. } => bytes(titles),
-                        _ => 0,
-                    }
-                })
-                .sum::<usize>()
+            + self.rows.iter().map(PageRow::extra_bytes).sum::<usize>()
+    }
+}
+
+impl PageRow {
+    pub(super) fn extra_bytes(&self) -> usize {
+        128 + match &self.kind {
+            RowKind::Text(lines)
+            | RowKind::Muted(lines)
+            | RowKind::Heading(lines)
+            | RowKind::Link { lines, .. }
+            | RowKind::Progress { caption: lines, .. } => lines.bytes(),
+            RowKind::Container { content, .. } => content.bytes(),
+            RowKind::Rich(r) => r.bytes(),
+            RowKind::Code(lines) => lines.bytes(),
+            RowKind::List { items, .. } => {
+                bytes(items) + items.iter().map(|i| i.lines.bytes() + 32).sum::<usize>()
+            }
+            RowKind::Typeset(t) => {
+                let block = &t.laid;
+                block.text.len() * 8
+                    + bytes(&block.items)
+                    + block.items.capacity() * 96
+                    + size_of_val(block.memo.as_ref())
+                    + t.links.len() * 96
+            }
+            RowKind::TabStrip { titles, .. } => bytes(titles),
+            _ => 0,
+        }
     }
 }
 
@@ -193,7 +191,8 @@ impl PageLayouts {
         }
     }
 
-    pub(super) fn evict(&mut self) {
+    pub(super) fn evict(&mut self) -> bool {
+        let mut redraw = false;
         self.charged.clear();
         let (mut space, mut fields) = (LAYOUT_BYTES, FIELD_BYTES);
         let mut working = LAYOUT_BYTES;
@@ -221,7 +220,29 @@ impl PageLayouts {
             layout.trim_fields(allowance.saturating_sub(base));
             let charge = base + layout.details;
             if charge > *allowance {
-                layout.storage = 0;
+                if layout.drawn {
+                    redraw |= !layout.too_large;
+                    layout.too_large = true;
+                    layout.pending = false;
+                    layout.progress = Progress::default();
+                    layout.memo = PageMemo::default();
+                    layout.named = HashMap::new();
+                    layout.labels = HashMap::new();
+                    layout.readouts = HashMap::new();
+                    layout.blocks = Vec::new();
+                    layout.cache = HashMap::new();
+                    layout.sections = HashMap::new();
+                    layout.dependencies = HashMap::new();
+                    layout.wraps = HashMap::new();
+                    layout.resident = Vec::new();
+                    layout.shown = Vec::new();
+                    layout.height = 0.;
+                    layout.details = 0;
+                    layout.storage = size_of::<PageLayout>();
+                    layout.geometry_bytes = Arc::new(0);
+                } else {
+                    layout.storage = 0;
+                }
             } else {
                 self.charged.insert(group);
                 *allowance -= charge;
@@ -229,5 +250,6 @@ impl PageLayouts {
             }
         }
         self.entries.retain(|layout| layout.storage != 0);
+        redraw
     }
 }

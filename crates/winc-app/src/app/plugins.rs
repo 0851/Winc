@@ -615,6 +615,9 @@ impl App {
                 }
             }
         }
+        if self.plugins.is_none() {
+            self.resume_page_close();
+        }
         self.carry_development_approvals();
         self.forget_plugin_log_tabs();
         self.refresh_plugins();
@@ -996,6 +999,29 @@ impl App {
     }
 
     pub(super) fn set_plugin(&mut self, index: usize, on: bool) {
+        let Some(plugin) = self.plugin_at(index) else {
+            return;
+        };
+        let Some(approval) = plugin.approval() else {
+            return;
+        };
+        if !on {
+            let id = approval.id.clone();
+            self.after_page_messages(Some(&approval.id), None, move |app| {
+                if app
+                    .plugin_at(index)
+                    .and_then(|p| p.approval())
+                    .is_some_and(|a| a.id == id)
+                {
+                    app.apply_plugin_switch(index, false);
+                }
+            });
+            return;
+        }
+        self.apply_plugin_switch(index, true);
+    }
+
+    fn apply_plugin_switch(&mut self, index: usize, on: bool) {
         let Some(plugin) = self.plugin_at(index) else {
             return;
         };

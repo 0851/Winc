@@ -114,7 +114,12 @@ impl Pending {
             {
                 return Some(false);
             }
-            if !now.ready {
+            if !now.ready
+                || app
+                    .editor
+                    .document(self.tab)
+                    .is_some_and(|doc| doc.revision > now.version)
+            {
                 return None;
             }
             self.version = now.version;
@@ -358,6 +363,16 @@ impl App {
             ("saved", Json::Bool(saved)),
         ];
         if !saved {
+            fields.push((
+                "reason",
+                string(if Instant::now() >= req.until {
+                    "timeout"
+                } else if !req.receipt.valid() {
+                    "sessionLost"
+                } else {
+                    "saveFailed"
+                }),
+            ));
             fields.push((
                 "message",
                 string(

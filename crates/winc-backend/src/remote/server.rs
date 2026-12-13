@@ -22,10 +22,12 @@ use crate::host_path::{self, Wire};
 mod relay;
 mod transfer;
 pub(super) mod tree;
+mod upload;
 
 use relay::Relay;
 pub use relay::answer_from_server;
 use tree::Tree;
+use upload::{Upload, finish_upload};
 
 /// 连接断开后查询运行中的命令是否都已结束的间隔（毫秒）：只在 [`DRAIN`] 之内使用。
 const DRAIN_POLL: Duration = Duration::from_millis(5);
@@ -246,7 +248,7 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
     let running = Running::default();
     let started = Instant::now();
     let readers = Readers::start(&output);
-    let mut uploads: HashMap<u32, Upload> = HashMap::new();
+    let mut uploads: HashMap<u32, transfer::Incoming> = HashMap::new();
     // 载荷超过一帧的请求：先到的各段按请求号存放；超过上限的内容丢弃，请求到达时应答错误。
     let mut parts: HashMap<u32, Option<Vec<u8>>> = HashMap::new();
     let result = loop {
@@ -304,7 +306,7 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
         let checked = frame.kind == kind::SAVE_END
             && uploads
                 .get(&frame.id)
-                .is_some_and(|u| u.remaining.is_some());
+                .is_some_and(transfer::Incoming::checked);
         if checked || matches!(frame.kind, kind::EXEC_UNTIL | kind::FILE_UNTIL) {
             let Some(end) = frame.payload.len().checked_sub(8) else {
                 break Err(wire::invalid("missing request deadline"));
@@ -393,27 +395,37 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
             }
             // 保存的内容分多帧到达，先按请求号存起来，收到结束的一帧才写入并应答。
             kind::SAVE_BEGIN => {
-                if let Ok(upload) = Upload::begin(&frame.payload) {
-                    uploads.insert(frame.id, upload);
+                match Upload::begin(&frame.payload).map(transfer::Incoming::Memory) {
+                    Ok(upload) => {
+                        uploads.insert(frame.id, upload);
+                        Ok(())
+                    }
+                    Err(error) => reply(&output, frame.id, Err(error)),
                 }
-                Ok(())
             }
             kind::SAVE_DATA => {
-                if let Some(upload) = uploads.get_mut(&frame.id) {
-                    upload.push(&frame.payload, frame.id);
-                    if upload.remaining.is_some()
-                        && let Err(error) = write_frame(&output, kind::CHUNK, frame.id, &[])
-                    {
-                        break Err(error);
+                let Some(upload) = uploads.remove(&frame.id) else {
+                    continue;
+                };
+                match upload.push(frame.payload, frame.id, &output) {
+                    Ok(upload) => {
+                        uploads.insert(frame.id, upload);
+                        Ok(())
                     }
+                    Err(error) => reply(&output, frame.id, Err(error)),
                 }
-                Ok(())
             }
             kind::SAVE_END => {
-                let upload = uploads.remove(&frame.id);
+                let upload = uploads
+                    .remove(&frame.id)
+                    .and_then(transfer::Incoming::finish);
                 if checked {
-                    start(frame, &output, &running, deadline, upload);
-                    Ok(())
+                    if let Some(upload) = upload {
+                        start(frame, &output, &running, deadline, Some(upload));
+                        Ok(())
+                    } else {
+                        reply(&output, frame.id, Err(io::ErrorKind::UnexpectedEof.into()))
+                    }
                 } else {
                     reply(&output, frame.id, finish_upload(upload, &frame.payload))
                 }
@@ -699,140 +711,7 @@ fn read_apart(frame: Frame, output: &Output) {
 /// 全部在内存中的文档不超过 `LARGE_FILE`（16 MiB），按其他编码写出时可能更大（UTF-16 至多为
 /// UTF-8 的两倍）；取其四倍，文档的保存都在内存中收齐。更大的内容（传到这台主机上的文件）
 /// 写进目标目录里的临时文件，对方无法让本进程无限占用内存。
-const UPLOAD_MAX: usize = 64 << 20;
-
-/// 正在接收的一次保存。
-struct Upload {
-    /// 受版本约束的保存还需接收的字节数。
-    remaining: Option<u64>,
-    path: Vec<u8>,
-    bom: bool,
-    in_memory: bool,
-    content: Vec<u8>,
-    /// 超过 [`UPLOAD_MAX`] 之后存放内容的临时文件：已从目录中删除，只由这个句柄引用，关闭后
-    /// 占用的空间随即释放。
-    spilled: Option<std::fs::File>,
-    /// 转存或写入临时文件时的错误：之后的内容不再保留，结束时报告它。
-    failed: Option<io::Error>,
-}
-
-impl Upload {
-    /// 解析 [`kind::SAVE_BEGIN`] 的载荷。
-    fn begin(payload: &[u8]) -> io::Result<Self> {
-        let mut input = Reader::new(payload);
-        let path = input.bytes()?.to_vec();
-        let (bom, in_memory) = (input.u8()? != 0, input.u8()? != 0);
-        let remaining = input.has_more().then(|| input.u64()).transpose()?;
-        input.finish()?;
-        Ok(Self {
-            remaining,
-            path,
-            bom,
-            in_memory,
-            content: Vec::new(),
-            spilled: None,
-            failed: None,
-        })
-    }
-
-    fn push(&mut self, data: &[u8], id: u32) {
-        if self.failed.is_some() {
-            return;
-        }
-        if let Some(left) = &mut self.remaining {
-            if *left > 256 << 20 || data.len() as u64 > *left {
-                self.failed = Some(io::ErrorKind::FileTooLarge.into());
-                return;
-            }
-            *left -= data.len() as u64;
-        }
-        if self.spilled.is_none() && self.content.len() + data.len() <= UPLOAD_MAX {
-            self.content.extend_from_slice(data);
-            return;
-        }
-        let written = match &mut self.spilled {
-            Some(file) => file.write_all(data),
-            None => self.spill(id).and_then(|mut file| {
-                file.write_all(&std::mem::take(&mut self.content))?;
-                file.write_all(data)?;
-                self.spilled = Some(file);
-                Ok(())
-            }),
-        };
-        if let Err(error) = written {
-            (self.content, self.spilled, self.failed) = (Vec::new(), None, Some(error));
-        }
-    }
-
-    /// 在目标所在的目录里建一个只有本进程能访问的临时文件并立即从目录中删除；`id` 是这次
-    /// 保存的请求号，用来区分同时进行的几次保存。与目标在同一个文件系统上：那里原本就要有
-    /// 放下这些内容的空间。
-    fn spill(&self, id: u32) -> io::Result<std::fs::File> {
-        let target = host_path::native(&self.path)?;
-        let dir = target.parent().unwrap_or(&target);
-        let name = format!(".winc-upload-{}-{id}", std::process::id());
-        let path = dir.join(name);
-        let mut options = std::fs::OpenOptions::new();
-        options.read(true).write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let file = options.open(&path)?;
-        // Windows 上打开着的文件不能从目录中删除，改为关闭后由系统删除。
-        #[cfg(unix)]
-        std::fs::remove_file(&path)?;
-        #[cfg(windows)]
-        crate::local::delete_on_close(&path);
-        Ok(file)
-    }
-}
-
-/// 结束一次保存：`payload` 是 [`kind::SAVE_END`] 的载荷；`upload` 为 `None` 说明没有收到合法的
-/// 开始一帧。
-fn finish_upload(upload: Option<Upload>, payload: &[u8]) -> io::Result<Vec<u8>> {
-    let mut input = Reader::new(payload);
-    let commit = input.u8()?;
-    input.finish()?;
-    let upload = upload.ok_or_else(|| wire::invalid("save was not started"))?;
-    if commit == 0 {
-        return Err(io::Error::new(io::ErrorKind::Interrupted, "save abandoned"));
-    }
-    let mut upload = upload;
-    if let Some(error) = upload.failed.take() {
-        return Err(error);
-    }
-    let options = crate::fs::SaveOptions {
-        bom: upload.bom,
-        in_memory: upload.in_memory,
-        ..Default::default()
-    };
-    // 符号链接写入其指向的文件，不替换链接本身；文件尚不存在时按原路径新建。
-    let path = host_path::native(&upload.path)?;
-    let resolved = real_path(&path).ok();
-    let target = resolved.as_deref().unwrap_or(&path);
-    let saved = crate::fs::save(target, &options, |out| match &mut upload.spilled {
-        Some(file) => {
-            use std::io::Seek;
-            file.rewind()?;
-            io::copy(file, out).map(drop)
-        }
-        None => out.write_all(&upload.content),
-    });
-    let result = match saved {
-        Ok(metadata) => {
-            let mut reply = wire::write_metadata(Writer::default().u8(kind::SAVED), &metadata);
-            if commit == kind::SAVE_RESOLVED {
-                let resolved = resolved.or_else(|| real_path(&path).ok()).unwrap_or(path);
-                reply = reply.bytes(&host_path::wire(&resolved));
-            }
-            return Ok(reply.finish());
-        }
-        Err(crate::fs::SaveError::ReadOnly) => kind::SAVE_READ_ONLY,
-        Err(crate::fs::SaveError::IdentityWouldChange) => kind::SAVE_IDENTITY,
-        Err(crate::fs::SaveError::TemporaryFile) => kind::SAVE_TEMPORARY,
-        Err(crate::fs::SaveError::Io(error)) => return Err(error),
-    };
-    Ok(Writer::default().u8(result).finish())
-}
+use wire::UPLOAD_MAX;
 
 /// 读出请求中的路径，换算为主机上的路径（见 [`host_path::native`]）。
 fn path(input: &mut Reader<'_>) -> io::Result<PathBuf> {

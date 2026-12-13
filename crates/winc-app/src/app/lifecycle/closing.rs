@@ -229,7 +229,6 @@ impl App {
     pub(in crate::app) fn close_dialog_pending(&self) -> bool {
         self.closing.waiting.is_some()
             || self.closing.prompt.is_some()
-            || self.closing.paced.is_some()
             || self.closing.continuation.is_some()
             || self.format.then_close.is_some()
             || self.closing.confirming.is_some()
@@ -248,7 +247,6 @@ impl App {
                 .as_ref()
                 .is_some_and(|w| w.request == CloseRequest::Quit)
             || quits(&self.closing.prompt)
-            || quits(&self.closing.paced)
             || quits(&self.closing.continuation)
             || quits(&self.format.then_close)
             || self.closing.confirming == Some(CloseRequest::Quit)
@@ -314,10 +312,7 @@ impl App {
         mut discarded: Vec<(DocumentId, (u64, u64))>,
     ) {
         discarded.sort_unstable_by_key(|(id, _)| id.0);
-        if self.closing.waiting.is_some()
-            || self.closing.prompt.is_some()
-            || self.closing.paced.is_some()
-        {
+        if self.closing.waiting.is_some() || self.closing.prompt.is_some() {
             return;
         }
         if self.plugins.is_some() {
@@ -343,19 +338,59 @@ impl App {
         })
     }
 
+    /// 固定操作开始时的收件位置，后续消息不延长等待。
+    pub(in crate::app) fn after_page_messages(
+        &mut self,
+        plugin: Option<&str>,
+        replaced: Option<DocumentId>,
+        action: impl FnOnce(&mut App) + Send + 'static,
+    ) {
+        if self.plugins.is_none() {
+            action(self);
+            return;
+        }
+        let mut limits = self.page_inbox(&CloseRequest::Quit);
+        limits.retain(|(name, _, _)| plugin.is_none_or(|id| id == name));
+        if limits.is_empty() {
+            action(self);
+        } else {
+            // 同一标签或进程只保留最后一次请求，旧位置不能覆盖后续选择。
+            self.closing
+                .actions
+                .retain(|a| a.replaced != replaced || a.owner.as_deref() != plugin);
+            self.closing.actions.push_back(PageAction {
+                replaced,
+                owner: plugin.map(str::to_owned),
+                limits,
+                run: Box::new(action),
+            });
+            self.request_redraw();
+        }
+    }
+
     /// 收件箱仍按通常的配额分批处理，到达确认位置后只复核一次。
     pub(in crate::app) fn resume_page_close(&mut self) {
-        if self.closing.paced.is_some()
-            && !self.pause_document_saves()
-            && let Some(prompt) = self.closing.paced.take()
-        {
-            self.save_then_close(prompt);
-        }
         if let Some(waiting) = &self.closing.waiting
             && !self.page_inbox_pending(&waiting.limits)
             && let Some(waiting) = self.closing.waiting.take()
         {
             self.check_documents(waiting.request, waiting.discarded);
+        }
+        if self.plugins.is_none() {
+            self.closing.actions.clear();
+            return;
+        }
+        if let Some(i) = self
+            .closing
+            .actions
+            .iter()
+            .position(|next| !self.page_inbox_pending(&next.limits))
+            && let Some(next) = self.closing.actions.remove(i)
+        {
+            (next.run)(self);
+            if !self.closing.actions.is_empty() {
+                self.request_redraw();
+            }
         }
     }
 
@@ -619,11 +654,6 @@ impl App {
                 self.save_page(id, None, Some(prompt));
                 return;
             }
-            if self.pause_document_saves() {
-                self.closing.paced = Some(prompt);
-                self.request_redraw();
-                return;
-            }
             if doc.path.is_none() {
                 self.closing.continuation = Some(prompt);
                 self.pick(Pick::SaveAs(id));
@@ -805,7 +835,6 @@ impl App {
             self.forget_git_document(doc.id, doc.path.as_deref());
             self.preview.markdown.forget(doc.id);
             self.preview.latex.forget(doc.id);
-            self.preview.pages.forget(doc.id);
             self.forget_plugin_page(doc.id);
         }
         self.bars.search.current = None;
@@ -844,7 +873,6 @@ impl App {
             self.forget_git_document(doc.id, doc.path.as_deref());
             self.preview.markdown.forget(doc.id);
             self.preview.latex.forget(doc.id);
-            self.preview.pages.forget(doc.id);
             self.forget_plugin_page(doc.id);
         }
         self.bars.search.current = None;
@@ -912,6 +940,13 @@ impl App {
     }
 }
 
+struct PageAction {
+    replaced: Option<DocumentId>,
+    owner: Option<String>,
+    limits: Vec<(String, u64, u64)>,
+    run: Box<dyn FnOnce(&mut App) + Send>,
+}
+
 struct Waiting {
     request: CloseRequest,
     discarded: Vec<(DocumentId, (u64, u64))>,
@@ -921,8 +956,8 @@ struct Waiting {
 /// 关闭与退出流程的状态，包括进行中的确认和退出条件。
 #[derive(Default)]
 pub struct Closing {
+    actions: std::collections::VecDeque<PageAction>,
     waiting: Option<Box<Waiting>>,
-    paced: Option<SavePrompt>,
     /// 正在询问「要保存修改吗」。
     pub(crate) prompt: Option<SavePrompt>,
     /// 已选择「保存」、正在等待另存为面板：保存完成后继续处理余下的步骤。

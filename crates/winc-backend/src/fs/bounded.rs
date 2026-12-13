@@ -239,7 +239,7 @@ impl FileAccess<'_> {
             .map(drop)
     }
 
-    fn transfer_inner(
+    pub(crate) fn transfer_inner(
         &self,
         path: &Path,
         data: Option<&[u8]>,

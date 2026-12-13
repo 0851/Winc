@@ -215,8 +215,18 @@ impl Subscriptions {
             }));
         }
         let size = item.save_bytes();
-        if size > Peer::<messages::Parsed>::OUTBOX_LIMITS.1 - work.saved_bytes {
-            process.phase = Phase::Failed;
+        if work.saves.len() >= Peer::<messages::Parsed>::OUTBOX_LIMITS.0
+            || size > Peer::<messages::Parsed>::OUTBOX_LIMITS.1 - work.saved_bytes
+        {
+            // 丢弃超额的保存快照，已订阅的文档在队列排空后按当前正文重新同步。
+            if let Some(followed) = process.followed.get_mut(&id) {
+                followed.refresh = Refresh::Queued;
+                if work.is_empty() {
+                    self.ready
+                        .push_back((Arc::from(plugin), process.generation));
+                }
+                work.changed(id, Some(index), true, true);
+            }
             return;
         }
         if work.is_empty() {
@@ -406,17 +416,6 @@ impl App {
         }
         previous.clear();
         previous.extend(visible);
-    }
-
-    /// 为下一份完整快照及其路径和保存通知预留空间。
-    pub(in crate::app) fn pause_document_saves(&self) -> bool {
-        self.plugins.as_ref().is_some_and(|p| {
-            p.code.running.values().any(|process| {
-                let work = &process.deliveries;
-                (process.phase == Phase::Starting || process.running())
-                    && (work.saves.len() >= CHECKS || work.saved_bytes > BYTES / 2)
-            })
-        })
     }
 
     /// 每轮为新事件保留至少一半的检查次数，阻塞的进程每轮至多重试一次。

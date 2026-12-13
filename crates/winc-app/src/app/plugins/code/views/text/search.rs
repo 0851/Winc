@@ -15,12 +15,15 @@ pub(in crate::app::plugins::code::views) struct CopyJob {
 type Batch = Vec<(usize, usize)>;
 type Pattern = (String, bool, bool, bool);
 
+type MatchRange = std::cell::Cell<Option<(usize, usize, usize)>>;
+
 pub(in crate::app::plugins::code::views) struct Query {
     key: Pattern,
     matcher: Option<Arc<TextSearch>>,
     page: usize,
     remaining: usize,
     matches: Vec<(usize, usize, usize)>,
+    ranges: Box<[MatchRange]>,
     current: Option<usize>,
     jump: bool,
     incomplete: bool,
@@ -35,10 +38,35 @@ impl Query {
     }
 
     /// 查询字形覆盖的首个匹配是否为当前匹配。
-    pub fn hit(&self, index: usize, g: &Glyph) -> Option<bool> {
-        let first = self
-            .matches
-            .partition_point(|&(i, _, b)| (i, b) <= (index, g.start));
+    pub fn hit(&self, index: usize, g: &Glyph, cursor: &mut usize) -> Option<bool> {
+        let slot = &self.ranges[index % self.ranges.len()];
+        let (start, end) = match slot.get() {
+            Some((page, a, b)) if page == index => (a, b),
+            _ => {
+                let a = self.matches.partition_point(|m| m.0 < index);
+                let b = self.matches.partition_point(|m| m.0 <= index);
+                slot.set(Some((index, a, b)));
+                (a, b)
+            }
+        };
+        if start == end {
+            return None;
+        }
+        *cursor = (*cursor).clamp(start, end);
+        let before = |&(i, _, b): &(usize, usize, usize)| (i, b) <= (index, g.start);
+        if cursor
+            .checked_sub(1)
+            .and_then(|n| self.matches.get(n))
+            .is_some_and(|m| !before(m))
+            || self.matches.get(*cursor + 8).is_some_and(before)
+        {
+            *cursor = start + self.matches[start..end].partition_point(before);
+        } else {
+            while self.matches.get(*cursor).is_some_and(before) {
+                *cursor += 1;
+            }
+        }
+        let first = *cursor;
         let &(i, a, _) = self.matches.get(first)?;
         (i == index && a < g.end).then_some(self.current == Some(first))
     }
@@ -46,6 +74,9 @@ impl Query {
     fn advance(&mut self, batch: Batch, pages: usize) {
         let pos = self.matches.partition_point(|&(i, _, _)| i <= self.page);
         let len = batch.len();
+        if len != 0 {
+            self.ranges.fill(std::cell::Cell::new(None));
+        }
         self.matches
             .splice(pos..pos, batch.into_iter().map(|(a, b)| (self.page, a, b)));
         if let Some(current) = &mut self.current {
@@ -317,6 +348,7 @@ impl App {
                     q.remaining = book.pages.len();
                     q.current = None;
                     q.matches.clear();
+                    q.ranges.fill(std::cell::Cell::new(None));
                     m.text.search_id = serial();
                 } else {
                     q.current = Some(if back { (i + n - 1) % n } else { (i + 1) % n });
@@ -331,6 +363,7 @@ impl App {
                 page: m.port.first(book, m.port.area.y),
                 remaining: book.pages.len(),
                 matches: Vec::new(),
+                ranges: vec![std::cell::Cell::new(None); 64].into_boxed_slice(),
                 current: None,
                 jump: false,
                 incomplete: false,

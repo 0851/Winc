@@ -40,7 +40,7 @@ impl App {
             return false;
         };
         let affected = |page: &super::super::pages::PluginPage| {
-            matches!(page.editing, Editing::Active(_)) && plugin.is_none_or(|id| id == page.plugin)
+            page.file.is_some() && !page.detached() && plugin.is_none_or(|id| id == page.plugin)
         };
         if !plugins.pages.iter().any(affected) {
             return false;
@@ -146,13 +146,17 @@ impl App {
             winc_editor::background::spawn(move || drop(released));
         }
         if !retained.is_empty() {
-            let mut frozen = HashMap::new();
-            for (doc, name) in retained {
-                if let Some(process) = plugins.code.running.get_mut(&name) {
-                    let assets = frozen
-                        .entry(name)
-                        .or_insert_with(|| Arc::new(std::mem::take(&mut process.assets)));
-                    plugins.pages.freeze(doc, Arc::clone(assets));
+            for (_, name) in retained {
+                if let Some(process) = plugins.code.running.get_mut(&name)
+                    && process.assets.bytes() != 0
+                {
+                    let task = assets::Freezing::start(
+                        std::mem::take(&mut process.assets),
+                        &plugins.pages,
+                        &name,
+                        self.link.proxy.clone(),
+                    );
+                    plugins.pages.freezing.push(task);
                 }
             }
             self.notify(NoticeKind::Error, t!("plugin-page-detached"));

@@ -138,6 +138,21 @@ pub(super) fn set_dirty(params: &Json) -> Result<Inbound, Reason> {
 }
 
 impl App {
+    pub(in crate::app) fn page_messages_pending(&self, doc: DocumentId) -> bool {
+        let Some(page) = self
+            .plugin_page(doc)
+            .filter(|p| p.file.is_some() && !p.detached())
+        else {
+            return false;
+        };
+        self.plugins
+            .as_ref()
+            .and_then(|p| p.code.running.get(&page.plugin))
+            .is_some_and(|p| {
+                p.receiving() && p.peer.as_ref().is_some_and(|peer| p.read < peer.received())
+            })
+    }
+
     /// 只等待本轮确认前已入队的协议消息，后续输出不延长等待。
     pub(crate) fn page_inbox(&self, request: &CloseRequest) -> Vec<(String, u64, u64)> {
         let owners = if let CloseRequest::Tabs(pane, ids) = request {
@@ -262,6 +277,14 @@ impl App {
         let pending = plugins.code.saving.iter().find(|p| p.tab == id);
         let barrier = plugins.code.views.as_ref().and_then(|v| v.barrier(id));
         if !dirty && let Some(request) = pending {
+            if let Some(v) = version
+                && let Some(b) = barrier
+                && b.version < v
+                && open.fields_dirty
+                && let Some(views) = plugins.code.views.as_mut()
+            {
+                views.reported(id, true, Some(v));
+            }
             if let Some(v) = version
                 && request.stage.is_some()
                 && barrier.is_none()
@@ -529,7 +552,8 @@ impl App {
         if barrier.is_some_and(|b| !saving || !b.valid) {
             return Some(after);
         }
-        let staged = barrier.is_some() || saving && plugins.code.staged.contains_key(&tab);
+        let staged =
+            barrier.is_some() || saving && plugins.code.staged.get(&tab).is_some_and(|c| c.ready());
         let Some(process) = plugins
             .code
             .running

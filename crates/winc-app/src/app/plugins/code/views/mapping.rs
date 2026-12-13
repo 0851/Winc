@@ -177,7 +177,7 @@ impl Response {
         } else {
             None
         };
-        let point = v.get("position").and_then(Point::read);
+        let point = Point::read(v.get("position").unwrap_or(v));
         if point.is_some() == source.is_some() {
             return None;
         }
@@ -196,7 +196,10 @@ impl Response {
                     break;
                 }
                 n(item, "column")?;
-                anchors.push((n(item, "line")? as f64, Point::read(item)?));
+                anchors.push((
+                    n(item, "line")? as f64,
+                    Point::read(item.get("position").unwrap_or(item))?,
+                ));
             }
         }
         Some(Self {

@@ -427,6 +427,32 @@ impl App {
     pub(in crate::app) fn replace_preview_tab(&mut self, old: usize, new: usize) {
         let id = self.editor.documents[new].id;
         let replaced = self.editor.documents[old].id;
+        if self.plugins.is_some() && self.page_messages_pending(replaced) {
+            let pane = self.editor.panes.focused;
+            let owner = self.plugin_page(replaced).map(|p| p.plugin.clone());
+            self.after_page_messages(owner.as_deref(), Some(replaced), move |app| {
+                if app.editor.panes.focused == pane
+                    && let Some(old) = app.editor.index_of(replaced)
+                    && let Some(new) = app.editor.index_of(id)
+                    && old < app.editor.tab_count()
+                    && new < app.editor.tab_count()
+                    && !app.editor.documents[old].is_dirty()
+                    && !app.page_request_pending(replaced)
+                    && !(app.page_composing() && app.keyboard_page() == Some(replaced))
+                {
+                    app.finish_tab_replacement(old, new);
+                    app.remember_session();
+                    app.request_redraw();
+                }
+            });
+            return;
+        }
+        self.finish_tab_replacement(old, new);
+    }
+
+    fn finish_tab_replacement(&mut self, old: usize, new: usize) {
+        let id = self.editor.documents[new].id;
+        let replaced = self.editor.documents[old].id;
         self.editor.move_document(new, old);
         // 标签栏将新标签视为原标签，不播放打开动画。
         if let Some(known) = &mut self.tabs.known

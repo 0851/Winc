@@ -887,7 +887,7 @@ impl TextField {
     ///
     /// `pos` 总在字符边界上（由 [`Self::set_caret`] 保证），按字节切片不会 panic。
     fn boundary(&self, pos: usize, unit: Unit, forward: bool) -> usize {
-        let graphemes = self.text.grapheme_indices(true);
+        let mut cursor = unicode_segmentation::GraphemeCursor::new(pos, self.text.len(), true);
 
         match (unit, forward) {
             (Unit::Line | Unit::Paragraph, true) if self.multiline => self.text[pos..]
@@ -898,19 +898,20 @@ impl TextField {
             }
             (Unit::Line | Unit::Paragraph, true) => self.text.len(),
             (Unit::Line | Unit::Paragraph, false) => 0,
-            (Unit::Char, true) => graphemes
-                .map(|(start, g)| start + g.len())
-                .find(|&end| end > pos)
+            (Unit::Char, true) => cursor
+                .next_boundary(&self.text, 0)
+                .ok()
+                .flatten()
                 .unwrap_or(self.text.len()),
-            (Unit::Char, false) => graphemes
-                .map(|(start, _)| start)
-                .take_while(|&start| start < pos)
-                .last()
+            (Unit::Char, false) => cursor
+                .prev_boundary(&self.text, 0)
+                .ok()
+                .flatten()
                 .unwrap_or(0),
             // 按词移动：先跳过空白类字素，再取同一类字素的末尾。
             (Unit::Word, true) => {
-                let mut rest = graphemes
-                    .filter(|&(start, _)| start >= pos)
+                let mut rest = self.text[pos..]
+                    .grapheme_indices(true)
                     .skip_while(|&(_, g)| class_of(g) == WordClass::Space)
                     .peekable();
                 let Some(&(_, first)) = rest.peek() else {
@@ -919,22 +920,21 @@ impl TextField {
                 let class = class_of(first);
                 rest.take_while(|&(_, g)| class_of(g) == class)
                     .last()
-                    .map_or(self.text.len(), |(start, g)| start + g.len())
+                    .map_or(self.text.len(), |(start, g)| pos + start + g.len())
             }
             (Unit::Word, false) => {
-                let before: Vec<_> = graphemes.take_while(|&(start, _)| start < pos).collect();
-                let mut rest = before
-                    .iter()
+                let mut rest = self.text[..pos]
+                    .grapheme_indices(true)
                     .rev()
-                    .skip_while(|&&(_, g)| class_of(g) == WordClass::Space)
+                    .skip_while(|&(_, g)| class_of(g) == WordClass::Space)
                     .peekable();
-                let Some(&&(_, first)) = rest.peek() else {
+                let Some(&(_, first)) = rest.peek() else {
                     return 0;
                 };
                 let class = class_of(first);
-                rest.take_while(|&&(_, g)| class_of(g) == class)
+                rest.take_while(|&(_, g)| class_of(g) == class)
                     .last()
-                    .map_or(0, |&(start, _)| start)
+                    .map_or(0, |(start, _)| start)
             }
         }
     }

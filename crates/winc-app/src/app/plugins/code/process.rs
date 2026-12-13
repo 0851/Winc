@@ -760,6 +760,12 @@ impl App {
                         job.cancel_request(&id);
                     }
                     process.diffs.cancel_request(&id);
+                    if process.asking.as_ref().is_some_and(|a| a.id == id) {
+                        process.asking = None;
+                        let (code, message) = host::cancelled();
+                        process.send(messages::error_response(id, code, &message), now);
+                        self.code_asks_tick();
+                    }
                 }
             }
             Inbound::Render {
@@ -814,7 +820,7 @@ impl App {
                 edits,
             ),
             Inbound::PageReply { id, success, body } => {
-                if !self.view_reply(plugin, id, body.clone())
+                if !self.view_reply(plugin, id, Some(body.clone()))
                     && !self.staged_reply(plugin, id, body, received)
                 {
                     self.page_reply(plugin, id, success, received)
@@ -862,6 +868,24 @@ impl App {
                 method,
                 request,
             } => self.code_request(plugin, id, method, request, received, &receipt),
+            Inbound::OversizedReply(id, reason) => {
+                self.code_log(
+                    plugin,
+                    &t!("plugin-log-code-invalid", reason = reason.text()),
+                );
+                if self.view_reply(plugin, id, None) {
+                    return;
+                }
+                let body = messages::error_response(
+                    Json::Number(id as f64),
+                    host::TOO_LARGE,
+                    &reason.text(),
+                )
+                .into();
+                if !self.staged_reply(plugin, id, body, received) {
+                    self.page_reply(plugin, id, false, received)
+                }
+            }
             Inbound::Oversized(id, reason) => {
                 if let Some(process) = self
                     .plugins
@@ -1154,6 +1178,7 @@ impl App {
         }
         self.code_asks_tick();
         self.report_page_focus();
+        self.finish_frozen_assets();
         let playing = self.page_tick(now);
         self.flush_page_inputs();
         let documents = self.code_documents_tick(now);

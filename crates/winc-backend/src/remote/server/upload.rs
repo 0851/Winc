@@ -1,0 +1,123 @@
+//! 分段接收的保存：收齐内容后写入目标文件。
+
+use super::*;
+
+/// 正在接收的一次保存。
+pub(super) struct Upload {
+    /// 受版本约束的保存还需接收的字节数。
+    pub(super) remaining: Option<u64>,
+    pub(super) path: Vec<u8>,
+    pub(super) bom: bool,
+    pub(super) in_memory: bool,
+    pub(super) content: Vec<u8>,
+    /// 超过 [`UPLOAD_MAX`] 之后存放内容的临时文件：已从目录中删除，只由这个句柄引用，关闭后
+    /// 占用的空间随即释放。
+    pub(super) spilled: Option<std::fs::File>,
+}
+
+impl Upload {
+    /// 解析 [`kind::SAVE_BEGIN`] 的载荷。
+    pub(super) fn begin(payload: &[u8]) -> io::Result<Self> {
+        let mut input = Reader::new(payload);
+        let path = input.bytes()?.to_vec();
+        let (bom, in_memory) = (input.u8()? != 0, input.u8()? != 0);
+        let remaining = input.has_more().then(|| input.u64()).transpose()?;
+        input.finish()?;
+        Ok(Self {
+            remaining,
+            path,
+            bom,
+            in_memory,
+            content: Vec::new(),
+            spilled: None,
+        })
+    }
+
+    pub(super) fn accept(&mut self, count: usize) -> io::Result<()> {
+        if let Some(left) = &mut self.remaining {
+            if *left > 256 << 20 || count as u64 > *left {
+                return Err(io::ErrorKind::FileTooLarge.into());
+            }
+            *left -= count as u64;
+        }
+        Ok(())
+    }
+
+    pub(super) fn append(&mut self, data: &[u8], id: u32) -> io::Result<()> {
+        self.accept(data.len())?;
+        if let Some(file) = &mut self.spilled {
+            return file.write_all(data);
+        }
+        let mut file = self.spill(id)?;
+        file.write_all(&std::mem::take(&mut self.content))?;
+        file.write_all(data)?;
+        self.spilled = Some(file);
+        Ok(())
+    }
+
+    /// 在目标所在的目录里建一个只有本进程能访问的临时文件并立即从目录中删除；`id` 是这次
+    /// 保存的请求号，用来区分同时进行的几次保存。与目标在同一个文件系统上：那里原本就要有
+    /// 放下这些内容的空间。
+    pub(super) fn spill(&self, id: u32) -> io::Result<std::fs::File> {
+        let target = host_path::native(&self.path)?;
+        let dir = target.parent().unwrap_or(&target);
+        let name = format!(".winc-upload-{}-{id}", std::process::id());
+        let path = dir.join(name);
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(&path)?;
+        // Windows 上打开着的文件不能从目录中删除，改为关闭后由系统删除。
+        #[cfg(unix)]
+        std::fs::remove_file(&path)?;
+        #[cfg(windows)]
+        crate::local::delete_on_close(&path);
+        Ok(file)
+    }
+}
+
+/// 结束一次保存：`payload` 是 [`kind::SAVE_END`] 的载荷；`upload` 为 `None` 说明没有收到合法的
+/// 开始一帧。
+pub(super) fn finish_upload(upload: Option<Upload>, payload: &[u8]) -> io::Result<Vec<u8>> {
+    let mut input = Reader::new(payload);
+    let commit = input.u8()?;
+    input.finish()?;
+    let upload = upload.ok_or_else(|| wire::invalid("save was not started"))?;
+    if commit == 0 {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "save abandoned"));
+    }
+    let mut upload = upload;
+    let options = crate::fs::SaveOptions {
+        bom: upload.bom,
+        in_memory: upload.in_memory,
+        ..Default::default()
+    };
+    // 符号链接写入其指向的文件，不替换链接本身；文件尚不存在时按原路径新建。
+    let path = host_path::native(&upload.path)?;
+    let resolved = real_path(&path).ok();
+    let target = resolved.as_deref().unwrap_or(&path);
+    let saved = crate::fs::save(target, &options, |out| match &mut upload.spilled {
+        Some(file) => {
+            use std::io::Seek;
+            file.rewind()?;
+            io::copy(file, out).map(drop)
+        }
+        None => out.write_all(&upload.content),
+    });
+    let result = match saved {
+        Ok(metadata) => {
+            let mut reply = wire::write_metadata(Writer::default().u8(kind::SAVED), &metadata);
+            if commit == kind::SAVE_RESOLVED {
+                let resolved = resolved.or_else(|| real_path(&path).ok()).unwrap_or(path);
+                reply = reply.bytes(&host_path::wire(&resolved));
+            }
+            return Ok(reply.finish());
+        }
+        Err(crate::fs::SaveError::ReadOnly) => kind::SAVE_READ_ONLY,
+        Err(crate::fs::SaveError::IdentityWouldChange) => kind::SAVE_IDENTITY,
+        Err(crate::fs::SaveError::TemporaryFile) => kind::SAVE_TEMPORARY,
+        Err(crate::fs::SaveError::Io(error)) => return Err(error),
+    };
+    Ok(Writer::default().u8(result).finish())
+}

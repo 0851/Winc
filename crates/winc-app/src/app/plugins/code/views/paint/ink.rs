@@ -11,14 +11,14 @@ type Image = OnceLock<Option<Vec<u8>>>;
 struct Entry {
     layer: Weak<Layer>,
     hidden: Arc<[Arc<str>]>,
-    scale: f64,
+    retries: u8,
     image: Arc<Image>,
     used: u64,
 }
 
 #[derive(Default)]
 pub(super) struct Grid {
-    items: HashMap<tiles::Tile, Entry>,
+    items: HashMap<(tiles::Tile, u64), Entry>,
     bytes: usize,
     frame: u64,
 }
@@ -43,9 +43,19 @@ impl Grid {
         self.frame += 1;
     }
 
+    pub(super) fn forget(&mut self, snapshot: u64) {
+        self.items.retain(|(tile, _), _| {
+            if tile.snapshot == snapshot {
+                self.bytes -= tile.bytes();
+                false
+            } else {
+                true
+            }
+        })
+    }
     fn room(&mut self, bytes: usize) -> bool {
         if self.items.len() >= 512 || self.bytes + bytes > LIMIT {
-            self.items.retain(|tile, entry| {
+            self.items.retain(|(tile, _), entry| {
                 if entry.used + 1 < self.frame || entry.layer.strong_count() == 0 {
                     self.bytes -= tile.bytes();
                     return false;
@@ -93,18 +103,25 @@ impl Grid {
                     break;
                 }
                 let [_, _, width, height] = tile.rect;
-                if let Some(entry) = self.items.get_mut(&tile)
+                let key = (tile, scale.to_bits());
+                let mut retries = 0;
+                if let Some(entry) = self.items.get_mut(&key)
                     && entry.layer.as_ptr() == Arc::as_ptr(layer)
-                    && entry.scale == scale
                     && entry.hidden.iter().eq(hidden(edit))
                 {
                     entry.used = self.frame;
                     if let Some(Some(bytes)) = entry.image.get() {
                         canvas.frame.pixels_scaled(dst, width, height, bytes, clip);
                     }
-                    continue;
+                    if !matches!(entry.image.get(), Some(None))
+                        || entry.retries >= 2
+                        || !tasks.available()
+                    {
+                        continue;
+                    }
+                    retries = entry.retries + 1;
                 }
-                if self.items.remove(&tile).is_some() {
+                if self.items.remove(&key).is_some() {
                     self.bytes -= tile.bytes()
                 }
                 if !tasks.available() || !self.room(tile.bytes()) {
@@ -113,7 +130,7 @@ impl Grid {
                 let entry = Entry {
                     layer: Arc::downgrade(layer),
                     hidden: hidden(edit).cloned().collect(),
-                    scale,
+                    retries,
                     image: Arc::new(OnceLock::new()),
                     used: self.frame,
                 };
@@ -124,7 +141,7 @@ impl Grid {
                     let _ = result.set(render(tile, scale, &source, &skip));
                 }) {
                     self.bytes += tile.bytes();
-                    self.items.insert(tile, entry);
+                    self.items.insert(key, entry);
                 }
             }
         }

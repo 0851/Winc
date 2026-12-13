@@ -206,15 +206,6 @@ impl Ordinary {
         publish: impl FnOnce(&fs::FileAccess<'_>, &[PathBuf]) -> io::Result<T>,
     ) -> io::Result<T> {
         self.wait(access)?;
-        let remote = if access.session.is_some() {
-            match access.inspect(path) {
-                Ok((real, _)) => Some(real),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-                Err(e) => return Err(e),
-            }
-        } else {
-            None
-        };
         let (epoch, protected) = self.protected(reserved)?;
         let checked = std::cell::Cell::new(epoch);
         let conflict = std::cell::Cell::new(false);
@@ -228,7 +219,7 @@ impl Ordinary {
             let blocked = if access.session.is_none() {
                 access.check_local_write(path, &paths).is_err()
             } else {
-                remote.as_ref().is_some_and(|real| paths.contains(real))
+                paths.iter().any(|p| !protected.contains(p))
             };
             checked.set(now);
             blocked || self.state.epoch.load(Ordering::Acquire) != now

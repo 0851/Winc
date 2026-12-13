@@ -224,6 +224,7 @@ impl Layer {
                         Link::Url(Arc::from(s))
                     }
                     "page" => {
+                        let t = t.get("position").unwrap_or(t);
                         let index =
                             messages::integer(t.get("index"), 0., pages.checked_sub(1)? as f64)?
                                 as usize;
@@ -559,6 +560,7 @@ impl Mount {
         let scale = self.port.scale as f32;
         let mut budget = 2048;
         let mut inspected = CLUSTERS;
+        let mut cursor = 0;
         for &i in &self.port.visible {
             let Some((used, l)) = layers.items.get_mut(&(self.snapshot, i)) else {
                 continue;
@@ -595,7 +597,11 @@ impl Mount {
             {
                 inspected -= 1;
                 let selected = range.is_some_and(|(a, b)| a < (i, g.end) && (i, g.start) < b);
-                let found = self.text.query.as_ref().and_then(|q| q.hit(i, g));
+                let found = self
+                    .text
+                    .query
+                    .as_ref()
+                    .and_then(|q| q.hit(i, g, &mut cursor));
                 if selected || found.is_some() {
                     let r = g.bounds;
                     let current = found == Some(true);

@@ -62,7 +62,7 @@ pub(super) struct Asking {
     /// 请求在进程中的序号，面板或对话框据此对应到请求。
     token: u64,
     /// 请求的标识。
-    id: Json,
+    pub(super) id: Json,
     /// 是否为 `winc/showPick`，否则为 `winc/showInput`。
     pick: bool,
 }

@@ -11,10 +11,11 @@ const TOKEN_BYTES: usize = 6 * MAX_REQUEST_ID + 2;
 /// # Errors
 ///
 /// 帧读取失败时返回错误。
-pub(super) fn request_id(reader: &mut dyn Read) -> io::Result<Option<Json>> {
+pub(super) fn request_id(reader: &mut dyn Read) -> io::Result<Option<(Json, bool)>> {
     let mut buf = [0; 8192];
     let mut depth = 0usize;
     let (mut quoted, mut escape) = (false, false);
+    let mut response = false;
     let mut token = Vec::new();
     let mut field = None;
     let (mut id, mut method) = (None, false);
@@ -60,11 +61,12 @@ pub(super) fn request_id(reader: &mut dyn Read) -> io::Result<Option<Json>> {
                     b',' | b'}' if depth == 1 => {
                         match field.take().as_ref().and_then(Json::as_str) {
                             Some("id") => id = parse(&token).filter(super::valid_request_id),
+                            Some("result" | "error") => response = true,
                             Some("method") => method = token.first() == Some(&b'"'),
                             _ => {}
                         }
                         if byte == b'}' {
-                            return Ok(id.filter(|_| method));
+                            return Ok(id.filter(|_| method || response).map(|id| (id, !method)));
                         }
                         token.clear();
                         continue;

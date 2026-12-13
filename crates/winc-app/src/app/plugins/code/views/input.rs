@@ -423,9 +423,14 @@ impl App {
                 let position = Json::object([
                     ("view", number(view)),
                     ("snapshot", number(m.snapshot)),
-                    ("index", number(index as u64)),
-                    ("x", Json::Number(x.into())),
-                    ("y", Json::Number(y.into())),
+                    (
+                        "position",
+                        Json::object([
+                            ("index", number(index as u64)),
+                            ("x", Json::Number(x.into())),
+                            ("y", Json::Number(y.into())),
+                        ]),
+                    ),
                 ]);
                 self.send_page_event(m.doc, PageEvent::ViewClick(id.to_string(), position));
             }

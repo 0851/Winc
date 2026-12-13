@@ -45,7 +45,7 @@ struct Issue {
 
 /// 错误栏及可滚动的诊断列表。
 pub(super) struct Failure {
-    title: String,
+    pub(super) title: String,
     issues: Vec<Issue>,
     expanded: bool,
     first: usize,
@@ -176,6 +176,7 @@ impl Mount {
     pub(super) fn layout_error(&mut self, app: &mut App, mut error: Failure) {
         let Some(l) = &self.live else {
             self.failed = true;
+            self.error = Some(Arc::from(error.title.as_str()));
             app.notify(NoticeKind::Error, error.title);
             return;
         };

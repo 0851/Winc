@@ -17,6 +17,8 @@ use crate::fs::{Kind, Metadata, Stamp, Unix};
 ///
 /// 只在已发布的版本之后帧的格式或含义有变化时加一，与本程序的版本号无关。
 pub(crate) const VERSION: u32 = 4;
+/// 普通保存超过此字节数后，双方启用分块确认。
+pub(super) const UPLOAD_MAX: usize = 64 << 20;
 /// 输出按需发送的命令尚未被读走的输出的上限（字节，2 MiB）。
 ///
 /// 对端发出该字节数之后等本机读走再发（[`kind::CREDIT`]），未读的输出不会在本机越积越多。取值
@@ -96,7 +98,7 @@ pub(crate) mod kind {
     /// 受版本约束的保存另附内容长度（`u64`）。
     /// 没有应答，其后是同一请求号的若干 [`SAVE_DATA`] 和一个 [`SAVE_END`]。
     pub(crate) const SAVE_BEGIN: u8 = 16;
-    /// 保存的一段内容。受版本约束时以空的 `CHUNK` 确认收到该段。
+    /// 保存的一段内容。受版本约束或超过内存额度时以空的 `CHUNK` 确认收到该段。
     pub(crate) const SAVE_DATA: u8 = 17;
     /// 结束一次保存：载荷是是否写入（`u8`，为 0 时丢弃已收到的内容）。应答是结果（`u8`，见
     /// [`SAVED`] 等）。为 [`SAVED`] 时其后是写入后的文件信息。

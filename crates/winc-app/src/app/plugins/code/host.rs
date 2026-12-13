@@ -333,7 +333,7 @@ pub(super) fn write_file(params: &Json) -> Result<Request, Reason> {
 }
 
 /// 返回 `bytes` 的标准 base64 编码，补齐 `=`。
-fn encode_base64(bytes: &[u8]) -> String {
+pub(super) fn encode_base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
@@ -1340,6 +1340,7 @@ impl App {
         if job.cancel.is_cancelled() && reply.receipt.valid() && job.request.is_some() {
             return self.code_answer(plugin, reply.id, reply.method, Err(cancelled()));
         }
+        let mut registration = None;
         if let Some(stage) = job.stage.take()
             && reply.result.is_ok()
             && reply.receipt.valid()
@@ -1353,6 +1354,7 @@ impl App {
             {
                 return self.code_answer(plugin, reply.id, reply.method, Err(write_conflict()));
             }
+            registration = Some(stage.registration());
             plugins.code.staged.insert(stage.tab, *stage);
         }
         let bytes = reply.bytes();
@@ -1367,7 +1369,17 @@ impl App {
                         && receipt.session.is_none()
                         && result.get("written") == Some(&Json::Bool(true));
                     let body = messages::response(id.clone(), result);
-                    if published {
+                    if let Some(register) = registration {
+                        if register(&receipt) {
+                            body
+                        } else {
+                            messages::error_response(
+                                id,
+                                UNREACHABLE,
+                                t!("plugin-log-code-session-lost"),
+                            )
+                        }
+                    } else if published {
                         body
                     } else {
                         session_response(&receipt, id, method, body)

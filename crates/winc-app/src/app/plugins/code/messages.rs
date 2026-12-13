@@ -346,6 +346,7 @@ pub(super) enum Inbound {
     },
     /// 超出正文上限的请求，只保留标识和原因。
     Oversized(Json, Reason),
+    OversizedReply(u64, Reason),
     /// 无法解析或不属于协议的消息。
     Invalid(Reason),
 }
@@ -370,16 +371,22 @@ impl winc_lsp::Body for Parsed {
     }
 
     fn oversized(reader: &mut dyn std::io::Read, length: u64) -> std::io::Result<Option<Self>> {
-        Ok(overflow::request_id(reader)?.map(|id| Self {
+        Ok(overflow::request_id(reader)?.map(|(id, response)| Self {
             check: None,
             receipt: Default::default(),
             received: std::time::Instant::now(),
             bytes: id.as_str().map_or(0, str::len) + 128,
-            inbound: Inbound::Oversized(id, Reason::Skipped(length)),
+            inbound: oversized(id, response, Reason::Skipped(length)),
         }))
     }
 }
 
+fn oversized(id: Json, response: bool, reason: Reason) -> Inbound {
+    if response && let Some(n) = integer(Some(&id), 1., MAX_INTEGER) {
+        return Inbound::OversizedReply(n, reason);
+    }
+    Inbound::Oversized(id, reason)
+}
 fn valid_request_id(id: &Json) -> bool {
     match id {
         Json::String(s) => s.len() <= MAX_REQUEST_ID,
@@ -427,7 +434,7 @@ fn parse_message(body: &str, icons: &PageIcons) -> Result<Inbound, Reason> {
         return overflow::request_id(&mut body.as_bytes())
             .ok()
             .flatten()
-            .map(|id| Inbound::Oversized(id, reason.clone()))
+            .map(|(id, response)| oversized(id, response, reason.clone()))
             .ok_or(reason);
     }
     let message = Json::parse(body).ok_or(Reason::NotJson)?;
@@ -438,10 +445,15 @@ fn parse_message(body: &str, icons: &PageIcons) -> Result<Inbound, Reason> {
         return Err(Reason::BadId);
     }
     if message.get("method").is_none()
-        && body.len() <= MAX_OTHER
         && let Some(id) = integer(message.get("id"), 1.0, MAX_INTEGER)
         && (message.get("result").is_some() || message.get("error").is_some())
     {
+        if body.len() > MAX_OTHER {
+            return Ok(Inbound::OversizedReply(
+                id,
+                Reason::Skipped(body.len() as u64),
+            ));
+        }
         let success =
             message.get("error").is_none() && message.get("result") == Some(&Json::Bool(true));
         return Ok(Inbound::PageReply {

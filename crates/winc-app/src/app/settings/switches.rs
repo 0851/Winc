@@ -148,6 +148,16 @@ impl App {
     }
 
     pub(super) fn settings_set_switch(&mut self, setting: Setting, on: bool) {
+        if !on && matches!(setting, Setting::PluginsModule) {
+            self.after_page_messages(None, None, |app| {
+                app.apply_switch(Setting::PluginsModule, false)
+            });
+            return;
+        }
+        self.apply_switch(setting, on);
+    }
+
+    fn apply_switch(&mut self, setting: Setting, on: bool) {
         if self.switch_on(setting) == on {
             return;
         }

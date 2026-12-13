@@ -482,8 +482,9 @@ impl App {
     /// 可聚焦的节点时不做什么。
     fn move_page_focus(&mut self, doc: DocumentId, back: bool) {
         let Some((key, leaves, lands)) = self
-            .plugin_page_mut(doc)
-            .and_then(|page| page.focus_stops(back))
+            .plugins
+            .as_mut()
+            .and_then(|p| p.pages.next_focus(doc, back))
         else {
             return;
         };

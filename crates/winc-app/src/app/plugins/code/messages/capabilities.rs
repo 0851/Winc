@@ -176,7 +176,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(24.0)),
+        ("revision", Json::Number(25.0)),
         ("documentView", code::views::capability()),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
@@ -303,7 +303,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/pageOpened", "tab path remote preview"),
                 ("winc/pageClosed", "tab"),
                 ("winc/pageMoved", "page tab path remote"),
-                ("winc/click", "tab id url version view snapshot index x y"),
+                ("winc/click", "tab id url version view snapshot position"),
                 ("winc/activate", "page tab id version"),
                 ("winc/submit", "tab version"),
                 ("winc/input", "tab version"),
@@ -341,7 +341,10 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "winc/save",
                     "page tab path remote version saveToken view snapshot output",
                 ),
-                ("winc/saveFinished", "page tab version token saved message"),
+                (
+                    "winc/saveFinished",
+                    "page tab version token saved message reason",
+                ),
                 (
                     "winc/revert",
                     "page tab path remote version view snapshot content",

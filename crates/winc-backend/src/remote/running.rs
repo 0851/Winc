@@ -107,7 +107,7 @@ impl Running {
         let credit = Writer::default().u32(self.taken as u32).finish();
         let link = &self.connection.link;
         if let Some(deadline) = self.submission {
-            link.enqueue(kind::CREDIT, self.id, credit, deadline)?;
+            link.enqueue(kind::CREDIT, self.id, credit, deadline, &|| false)?;
         } else {
             link.write(kind::CREDIT, self.id, &credit)?;
         }

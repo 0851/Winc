@@ -347,7 +347,6 @@ impl App {
 
     /// 去掉侧栏页面 `doc`，并告诉插件页面已关闭。
     fn close_sidebar_page(&mut self, doc: DocumentId) {
-        self.preview.pages.forget(doc);
         self.forget_plugin_page(doc);
     }
 

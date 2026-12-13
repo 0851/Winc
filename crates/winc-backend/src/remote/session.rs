@@ -52,6 +52,7 @@ impl Session {
         kind: u8,
         payload: Vec<u8>,
         deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
     ) -> io::Result<(u32, mpsc::Receiver<Frame>)> {
         if !may_block() {
             return Err(io::ErrorKind::WouldBlock.into());
@@ -64,7 +65,7 @@ impl Session {
             return Err(io::ErrorKind::TimedOut.into());
         }
         let (id, replies) = link.reserve()?;
-        if let Err(error) = link.enqueue(kind, id, payload, deadline) {
+        if let Err(error) = link.enqueue(kind, id, payload, deadline, cancelled) {
             link.forget(id);
             return Err(error);
         }
@@ -75,7 +76,7 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// 目录不属于此连接、连接失效、队列已满或超过时限时返回错误。
+    /// 目录不属于此连接、连接失效或超过时限时返回错误。
     pub fn spawn(
         &self,
         dir: &Path,
@@ -92,10 +93,7 @@ impl Session {
         let until = self.server_deadline(deadline, cancelled)?;
         let mut payload = exec.encode();
         payload.extend_from_slice(&until.to_le_bytes());
-        if cancelled() {
-            return Err(io::ErrorKind::Interrupted.into());
-        }
-        let (id, replies) = self.submit(kind::EXEC_UNTIL, payload, deadline)?;
+        let (id, replies) = self.submit(kind::EXEC_UNTIL, payload, deadline, cancelled)?;
         Ok(Running::new(
             Arc::clone(&self.connection),
             id,
@@ -107,7 +105,7 @@ impl Session {
 
     /// 应答传输只会缩短有效期，请求在途中停留不会推迟截止时刻。
     fn server_deadline(&self, deadline: Instant, cancelled: &dyn Fn() -> bool) -> io::Result<u64> {
-        let (probe, clock) = self.submit(kind::CLOCK, Vec::new(), deadline)?;
+        let (probe, clock) = self.submit(kind::CLOCK, Vec::new(), deadline, cancelled)?;
         let sample = receive(&clock, deadline, cancelled).and_then(finish);
         if sample.is_err() {
             self.connection.link.forget(probe);
@@ -132,7 +130,12 @@ impl Session {
             .flag(false)
             .flag(false)
             .u8(3);
-        let (id, replies) = self.submit(kind::FILE, payload.finish(), access.deadline)?;
+        let (id, replies) = self.submit(
+            kind::FILE,
+            payload.finish(),
+            access.deadline,
+            access.cancelled,
+        )?;
         let result = receive(&replies, access.deadline, access.cancelled).and_then(finish);
         if result.is_err() && self.connection.link.forget(id) {
             self.connection.link.cancel(id);
@@ -163,7 +166,12 @@ impl Session {
             .flag(false)
             .flag(false)
             .flag(true);
-        let (id, replies) = self.submit(kind::FILE, payload.finish(), access.deadline)?;
+        let (id, replies) = self.submit(
+            kind::FILE,
+            payload.finish(),
+            access.deadline,
+            access.cancelled,
+        )?;
         let result = receive(&replies, access.deadline, access.cancelled).and_then(finish);
         if result.is_err() && self.connection.link.forget(id) {
             self.connection.link.cancel(id);
@@ -246,7 +254,7 @@ impl Session {
             .flag(false)
             .u64(length as u64)
             .finish();
-        let (id, replies) = self.submit(kind::SAVE_BEGIN, begin, deadline)?;
+        let (id, replies) = self.submit(kind::SAVE_BEGIN, begin, deadline, cancelled)?;
         let link = &self.connection.link;
         let ack = || {
             let frame = receive(&replies, deadline, cancelled)?;
@@ -267,11 +275,8 @@ impl Session {
                 }
                 let mut part = vec![0; left.min(UPLOAD_CHUNK)];
                 source.read_exact(&mut part)?;
-                if cancelled() {
-                    return Err(io::ErrorKind::Interrupted.into());
-                }
                 left -= part.len();
-                link.enqueue(kind::SAVE_DATA, id, part, deadline)?;
+                link.enqueue(kind::SAVE_DATA, id, part, deadline, cancelled)?;
                 pending += 1;
             }
             for _ in 0..pending {
@@ -280,10 +285,7 @@ impl Session {
             if source.read(&mut [0])? != 0 {
                 return Err(io::ErrorKind::InvalidData.into());
             }
-            if cancelled() {
-                return Err(io::ErrorKind::Interrupted.into());
-            }
-            link.enqueue(kind::SAVE_END, id, end, deadline)?;
+            link.enqueue(kind::SAVE_END, id, end, deadline, cancelled)?;
             let bytes = finish(receive(&replies, deadline, cancelled)?)?;
             let mut input = Reader::new(&bytes);
             let written = wire::read_metadata(&mut input)?;
@@ -291,7 +293,8 @@ impl Session {
             *version = Some(written);
             Ok(())
         })();
-        if result.is_err() && link.forget(id) {
+        if result.is_err() {
+            link.forget(id);
             link.cancel(id);
         }
         result
@@ -323,13 +326,11 @@ impl Session {
         } else {
             kind::FILE
         };
-        if cancelled() {
-            return Err(io::ErrorKind::Interrupted.into());
-        }
-        let (id, replies) = self.submit(kind, payload.finish(), deadline)?;
+        let (id, replies) = self.submit(kind, payload.finish(), deadline, cancelled)?;
         let result = (|| {
             let mut bytes = Vec::new();
             let mut count = 0;
+            let mut consumed = 0;
             loop {
                 let frame = receive(&replies, deadline, cancelled)?;
                 if frame.kind != kind::CHUNK {
@@ -348,11 +349,22 @@ impl Session {
                 if frame.payload.len() > limit - count || data.is_some() {
                     return Err(wire::invalid("invalid file data"));
                 }
+                consumed += frame.payload.len();
                 count += frame.payload.len();
                 if let Some(dest) = &mut out {
                     dest.write_all(&frame.payload)?
                 } else {
                     bytes.extend(frame.payload);
+                }
+                if consumed >= wire::WINDOW / 2 {
+                    self.connection.link.enqueue(
+                        kind::CREDIT,
+                        id,
+                        (consumed as u32).to_le_bytes().to_vec(),
+                        deadline,
+                        cancelled,
+                    )?;
+                    consumed = 0;
                 }
             }
         })();
@@ -400,6 +412,7 @@ impl Link {
         id: u32,
         payload: Vec<u8>,
         deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
     ) -> io::Result<()> {
         let queue = self.queued.get_or_init(|| {
             let (tx, rx) = mpsc::sync_channel::<Pending>(16);
@@ -415,9 +428,33 @@ impl Link {
             tx
         });
         let frame = Frame { kind, id, payload };
-        queue
-            .try_send(Pending { frame, deadline })
-            .map_err(|_| io::ErrorKind::WouldBlock.into())
+        let mut pending = Pending { frame, deadline };
+        loop {
+            if cancelled() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            match queue.try_send(pending) {
+                Ok(()) => return Ok(()),
+                Err(mpsc::TrySendError::Disconnected(_)) => {
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                Err(mpsc::TrySendError::Full(p)) if kind != kind::PING => pending = p,
+                Err(_) => return Err(io::ErrorKind::WouldBlock.into()),
+            }
+            if Instant::now() >= deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            if !self
+                .waiting
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .replies
+                .contains_key(&id)
+            {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
     }
 
     /// 取得写锁后再次检查请求。取消时已发出的分段由取消帧清除。
@@ -441,13 +478,9 @@ impl Link {
                 timed.extend_from_slice(
                     &(left.as_nanos().min(u128::from(u64::MAX)) as u64).to_le_bytes(),
                 );
-                wire::write_frame(output, kind::TIMED, *id, &timed)?;
+                self.write_locked(output, kind::TIMED, *id, &timed)?;
             } else {
-                wire::write_frame(output, code, *id, part)?;
-            }
-            output.flush()?;
-            if code != kind::PING {
-                *self.heard.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+                self.write_locked(output, code, *id, part)?;
             }
             if later.is_empty() {
                 return Ok(());

@@ -21,7 +21,7 @@ mod rich;
 mod selection;
 mod typeset;
 
-pub(crate) use code::{CodeRun, code_line, code_size};
+pub(crate) use code::{CodeLines, code_line, code_size};
 pub(crate) use flow::TAB_PAD;
 pub(crate) use rich::{RichLines, TONE_PAD, rich_font, rich_line};
 pub(crate) use typeset::TypesetRow;
@@ -136,7 +136,7 @@ pub(crate) enum RowKind {
     /// 带样式的段落。
     Rich(RichLines),
     /// 代码块，值为各行，每行是按位置排列的着色段。
-    Code(Vec<Vec<CodeRun>>),
+    Code(CodeLines),
     /// 链接。
     Link {
         /// 折行后的各行文字。
@@ -596,6 +596,8 @@ pub(crate) struct PageLayout {
     named: HashMap<Arc<str>, Option<u64>>,
     /// 剩余排版块在下一帧继续。
     pub pending: bool,
+    /// 该版本的可见布局超过窗口额度。
+    pub too_large: bool,
     progress: Progress,
     dependencies: HashMap<ImageId, Vec<u64>>,
     drawn: bool,
@@ -820,6 +822,7 @@ impl PageLayout {
             cache: fresh,
             named,
             pending,
+            too_large: false,
             progress,
             sections,
             memo,
@@ -863,8 +866,7 @@ impl PageLayouts {
 
     /// 清理离屏布局后，只有可继续排版的可见输入框才需要下一帧。
     pub(crate) fn finish(&mut self) -> bool {
-        let mut resume = false;
-        self.evict();
+        let mut resume = self.evict();
         let mut drop = self
             .entries
             .iter()
@@ -935,7 +937,22 @@ impl PageLayouts {
 
     /// 丢弃页面 `doc` 的布局。
     pub(crate) fn forget(&mut self, doc: DocumentId) {
-        self.entries.retain(|layout| layout.doc != doc);
+        self.retire(doc, |_, layout| {
+            winc_editor::background::spawn(move || drop(layout))
+        });
+    }
+
+    /// 各窗格归还布局时同时归还所占额度。
+    pub(crate) fn retire(&mut self, doc: DocumentId, mut retire: impl FnMut(usize, PageLayout)) {
+        for i in (0..self.entries.len()).rev() {
+            if self.entries[i].doc == doc {
+                let layout = self.entries.remove(i);
+                retire(
+                    layout.storage + layout.details + *layout.geometry_bytes,
+                    layout,
+                );
+            }
+        }
     }
 
     /// 仅在布局版本与当前页面相符时使用缓存的文字坐标。

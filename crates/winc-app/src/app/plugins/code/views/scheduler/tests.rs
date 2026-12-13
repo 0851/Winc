@@ -106,7 +106,7 @@ fn saved_undo_stays_dirty_on_either_side_of_decode_completion() {
             app.page_dirty(PLUGIN, "list", doc, false, (Some(2), None), None);
         }
         let reply = r#"{"jsonrpc":"2.0","result":{"sequence":1,"version":2,"dirty":false,"canUndo":false,"canRedo":true,"changes":[]}}"#;
-        assert!(app.view_reply(PLUGIN, id, reply.into()));
+        assert!(app.view_reply(PLUGIN, id, Some(reply.into())));
         if !before {
             app.page_dirty(PLUGIN, "list", doc, false, (Some(2), None), None);
         }
@@ -122,4 +122,36 @@ fn saved_undo_stays_dirty_on_either_side_of_decode_completion() {
         let e = app.views().unwrap().mounts[0].edit.as_ref().unwrap();
         assert!(e.queue.is_empty() && e.history.version == 2 && e.history.dirty);
     }
+}
+
+#[test]
+fn exit_after_edit_reply_before_decode_preserves_operation() {
+    let (mut app, doc) = page();
+    let e = app.views_mut().unwrap().mounts[0].edit.as_mut().unwrap();
+    let mut mark = e.bar.tools[0].mark();
+    mark.kind = "rectangle";
+    mark.rect = [10., 20., 30., 40.];
+    assert!(e.push(Operation {
+        kind: "add",
+        index: 0,
+        mark: Some(Arc::new(mark)),
+        delta: (0., 0.),
+    }));
+    app.mark_page_unsaved(doc);
+    let id = send(&mut app, 0);
+    let reply = r#"{"jsonrpc":"2.0","result":{"sequence":1,"version":1,
+        "dirty":true,"canUndo":true,"canRedo":false,"changes":[]}}"#;
+    assert!(app.view_reply(PLUGIN, id, Some(reply.into())));
+    app.plugins
+        .as_mut()
+        .unwrap()
+        .code
+        .running
+        .get_mut(PLUGIN)
+        .unwrap()
+        .phase = Phase::Draining;
+    app.code_fake_stop(PLUGIN);
+    finish(&mut app);
+    let p = app.plugin_page(doc).unwrap();
+    assert!(p.detached() && p.checkpoint.as_deref().unwrap().contains("rectangle"));
 }

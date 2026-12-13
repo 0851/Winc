@@ -435,7 +435,7 @@ impl App {
         {
             page.focus = None;
         }
-        if typing && page.focused_input().is_none() {
+        if typing && page.focused_input().is_none() && !self.ink_typing(doc) {
             self.leave_page_field(doc);
         }
     }

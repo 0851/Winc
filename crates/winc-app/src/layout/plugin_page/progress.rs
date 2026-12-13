@@ -85,6 +85,11 @@ impl Progress {
 
     pub(super) fn bytes(&self) -> usize {
         self.completed.capacity() * size_of::<PageRow>()
+            + self
+                .completed
+                .iter()
+                .map(PageRow::extra_bytes)
+                .sum::<usize>()
             + self.rich.as_ref().map_or(0, rich::Wrapping::bytes)
             + self.ranges.capacity() * 8
             + self

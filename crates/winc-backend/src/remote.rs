@@ -83,6 +83,7 @@ struct Link {
     on_close: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// 最近一次收到对端的帧，或从没有请求变为有请求在等待的时刻：对端没有动静的时间由此算起。
     heard: Mutex<Instant>,
+    writing: Mutex<Option<Instant>>,
     /// 是否有请求在等待而对端迟迟没有动静（见 [`is_stalled`]）。
     stalled: AtomicBool,
     /// 上一项变化时调用的函数（见 [`Connection::on_stall`]）。
@@ -153,12 +154,22 @@ impl Link {
         let Some(output) = output.as_mut() else {
             return Err(unavailable(Unavailable::Lost));
         };
-        wire::write_frame(output, kind, id, payload)?;
-        output.flush()?;
-        if kind != kind::PING {
-            *self.heard.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
-        }
-        Ok(())
+        self.write_locked(output, kind, id, payload)
+    }
+
+    fn write_locked(
+        &self,
+        mut output: &mut dyn Write,
+        kind: u8,
+        id: u32,
+        payload: &[u8],
+    ) -> io::Result<()> {
+        let writing = || self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        *writing() = Some(Instant::now());
+        let result =
+            wire::write_frame(&mut output, kind, id, payload).and_then(|()| output.flush());
+        *writing() = None;
+        result
     }
 
     /// 在后台线程上通知对端取消请求 `id`，调用方不等待：写入一端可能正被停滞的网络占着，
@@ -186,7 +197,9 @@ impl Link {
         // 读到不合协议的帧、输入结束、读取出错：都无法继续使用该连接。
         while let Ok(Some(frame)) = wire::read_frame(&mut input) {
             *self.heard.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
-            self.set_stalled(false);
+            if self.stalled.load(Ordering::Relaxed) && !self.write_blocked(Instant::now()) {
+                self.set_stalled(false);
+            }
             let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
             // 输出的一段、输入请求之后还有后续的帧，保留接收端；其余类型是最后一帧。
             let sender = if matches!(frame.kind, kind::CHUNK | kind::ASK) {
@@ -233,9 +246,25 @@ impl Link {
         }
     }
 
+    fn write_blocked(&self, now: Instant) -> bool {
+        self.writing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|start| now.saturating_duration_since(start) >= STALL)
+    }
+
+    fn check_progress(&self, now: Instant, probed: &mut Option<Instant>) -> bool {
+        let heard = *self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        let (stalled, probe) = check(heard, probed, now);
+        if stalled || self.write_blocked(now) {
+            self.set_stalled(true);
+        }
+        probe
+    }
+
     /// 每隔 [`PROBE`] 检查一次，直到连接中断：有请求在等待而对端没有动静时发出探测，探测
-    /// 之后仍没有动静、达到 [`STALL`] 时记为没有响应（见 [`check`]）。收到任何一帧（包括探测
-    /// 的应答）即恢复。
+    /// 之后仍没有动静、达到 [`STALL`] 时记为没有响应（见 [`check`]）。
+    /// 写入未阻塞时收到任何一帧即恢复。
     ///
     /// 只持有连接的弱引用：连接被丢弃后下一次检查时退出。
     fn watch(link: std::sync::Weak<Self>) {
@@ -263,20 +292,11 @@ impl Link {
             // 先取当前时刻，再读 `heard`：两次读取之间到达的帧使 `heard` 不早于 `now`，不会
             // 被当作探测之前收到的帧。
             let now = Instant::now();
-            // 写入期间对端尚未收到完整请求，等待应答的时间从写完后计算。
-            if link.output.try_lock().is_err() {
-                probed = None;
-                continue;
-            }
-            let heard = *link.heard.lock().unwrap_or_else(PoisonError::into_inner);
-            let (stalled, probe) = check(heard, &mut probed, now);
-            if stalled {
-                link.set_stalled(true);
-            }
+            let probe = link.check_progress(now, &mut probed);
             // 探测复用有界写入队列，检查线程不等待管道，每轮只保留一次探测。
             if probe && let Ok((id, _)) = link.reserve() {
                 if link
-                    .enqueue(kind::PING, id, Vec::new(), now + PROBE)
+                    .enqueue(kind::PING, id, Vec::new(), now + PROBE, &|| false)
                     .is_ok()
                 {
                     ping = Some(id);
@@ -401,6 +421,7 @@ impl Connection {
             shutting: AtomicBool::new(false),
             sent: AtomicU64::new(0),
             on_close: Mutex::default(),
+            writing: Mutex::default(),
             heard: Mutex::new(Instant::now()),
             stalled: AtomicBool::new(false),
             on_stall: Mutex::default(),
@@ -712,24 +733,56 @@ struct Upload<'a> {
     link: &'a Link,
     id: u32,
     pending: Vec<u8>,
+    replies: &'a mpsc::Receiver<Frame>,
+    bytes: usize,
+    outstanding: usize,
+}
+
+impl Upload<'_> {
+    fn acknowledge(&mut self) -> io::Result<()> {
+        let frame = self
+            .replies
+            .recv()
+            .map_err(|_| unavailable(Unavailable::Lost))?;
+        if frame.kind != kind::CHUNK || !frame.payload.is_empty() {
+            finish(frame)?;
+            return Err(wire::invalid("missing upload acknowledgement"));
+        }
+        self.outstanding -= 1;
+        Ok(())
+    }
+    fn send_part(&mut self) -> io::Result<()> {
+        if self.outstanding == 4 {
+            self.acknowledge()?;
+        }
+        self.link.write(kind::SAVE_DATA, self.id, &self.pending)?;
+        self.bytes += self.pending.len();
+        if self.bytes > wire::UPLOAD_MAX {
+            self.outstanding += 1;
+        }
+        Ok(())
+    }
 }
 
 impl Write for Upload<'_> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        self.pending.extend_from_slice(data);
-        while self.pending.len() >= UPLOAD_CHUNK {
-            let rest = self.pending.split_off(UPLOAD_CHUNK);
-            self.link.write(kind::SAVE_DATA, self.id, &self.pending)?;
-            self.pending = rest;
+        let n = data.len().min(UPLOAD_CHUNK - self.pending.len());
+        self.pending.extend_from_slice(&data[..n]);
+        if self.pending.len() == UPLOAD_CHUNK {
+            self.send_part()?;
+            self.pending.clear();
         }
-        Ok(data.len())
+        Ok(n)
     }
 
     /// 发出尚未攒够一段的内容。
     fn flush(&mut self) -> io::Result<()> {
         if !self.pending.is_empty() {
-            self.link.write(kind::SAVE_DATA, self.id, &self.pending)?;
+            self.send_part()?;
             self.pending.clear();
+        }
+        while self.outstanding != 0 {
+            self.acknowledge()?;
         }
         Ok(())
     }

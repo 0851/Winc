@@ -22,6 +22,13 @@ impl Cache {
     pub(super) fn advance(&mut self) {
         self.grid.advance();
     }
+    pub fn forget(&mut self, view: u64, snapshot: u64) {
+        if self.view == view || self.view == 0 {
+            self.pixels = Default::default();
+            self.invalidate(view);
+        }
+        self.grid.forget(snapshot);
+    }
     pub fn invalidate(&mut self, view: u64) {
         if self.view == view {
             self.view = 0;
@@ -246,9 +253,7 @@ impl App {
             .filter(|d| !d.moving && !d.erase && d.mark.stroke());
         let count = stroke.map_or(0, |d| d.mark.samples.len());
         let tiled = e.layers.values().map(|l| l.bytes).sum::<usize>() > 65536;
-        let density = port
-            .dpr
-            .min((6_000_000. / (clip.w * clip.h).max(1.)).sqrt());
+        let density = port.dpr.min(v.density);
         let keep = count >= 65
             && !tiled
             && clip.w * clip.h * port.dpr * port.dpr <= 6_000_000.

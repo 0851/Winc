@@ -1050,6 +1050,12 @@ impl App {
         }
     }
 
+    /// 测量结束后退出：按已同意退出处理当前的修改，退出时不再询问保存。
+    fn finish_bench(&mut self) {
+        self.closing.approved = self.unsaved_on_quit();
+        self.closing.quit_requested = true;
+    }
+
     /// 绘制一帧并提交。
     ///
     /// 窗口看不见时跳过绘制；当前标签还在后台读取时保留上一帧；绘制后重新判断悬停目标，
@@ -1148,7 +1154,7 @@ impl App {
         match next {
             Next::Continue => {}
             // 应用层看到以后结束事件循环（测量时只有一个窗口）。
-            Next::Exit => self.closing.quit_requested = true,
+            Next::Exit => self.finish_bench(),
             // 当前显示 Markdown 预览时滚动预览，到达末尾后回到开头。
             Next::Scroll if self.preview.markdown.area.h > 0.0 => {
                 let before = self.preview.markdown.scroll();
@@ -1232,11 +1238,11 @@ impl App {
         let searching = self.bars.find.open || self.bars.find.pending_jump.is_some();
         let done = !self.caches.highlight_pending && (!searching || self.bars.search.is_complete());
         if self.frame.bench.on_progress(done) {
-            self.closing.quit_requested = true;
+            self.finish_bench();
         }
         let scroll = self.editor.active().map_or(0.0, |doc| doc.scroll_line);
         if self.frame.bench.on_wheel_frame(scroll) {
-            self.closing.quit_requested = true;
+            self.finish_bench();
         }
     }
 

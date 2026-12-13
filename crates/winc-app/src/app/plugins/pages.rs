@@ -292,9 +292,9 @@ impl PageField {
 /// 返回文字为 `text`、光标在末尾的输入框，`multiline` 为真时可以输入多行。
 fn new_field(text: Arc<String>, multiline: bool, kind: InputKind) -> TextField {
     let mut field = match kind {
-        InputKind::Text if multiline => TextField::multiline(),
-        InputKind::Text => TextField::default(),
-        InputKind::Password => TextField::masked(),
+        InputKind::Text if multiline => TextField::multiline().keeping_tabs(),
+        InputKind::Text => TextField::default().keeping_tabs(),
+        InputKind::Password => TextField::masked().keeping_tabs(),
         InputKind::Int => TextField::with_filter(|c| c.is_ascii_digit() || matches!(c, '-' | '+')),
         InputKind::Float => TextField::with_filter(|c| c.is_ascii_digit() || "-+.eE".contains(c)),
     }
@@ -579,6 +579,8 @@ impl Directory {
 #[derive(Debug, Default)]
 pub(crate) struct PluginPages {
     pages: Vec<PluginPage>,
+    focus_owner: Option<DocumentId>,
+    pub(super) freezing: Vec<code::assets::Freezing>,
     /// 当前窗口各标签所保留的输入文字总量。
     pub(super) field_chars: usize,
     /// 页面树与输入结构共用的窗口额度。
@@ -923,6 +925,9 @@ impl PluginPages {
         let Some(at) = self.index(doc) else { return };
         let page = &mut self.pages[at];
         let dir = self.directory.entry(page.plugin.clone()).or_default();
+        if !dir.frozen.contains_key(&assets.revision()) {
+            self.storage.bytes += assets.bytes();
+        }
         dir.retain_assets(&assets);
         page.frozen = Some(assets);
     }
@@ -979,6 +984,7 @@ impl PluginPages {
         (!pages.is_empty()).then(|| {
             let mut kept = Self {
                 pages,
+                freezing: self.freezing,
                 ..Self::default()
             };
             kept.reindex(0);
@@ -993,6 +999,9 @@ impl PluginPages {
                     .insert(page.doc.0);
                 dir.attach(&page.state, false);
                 if let Some(assets) = &page.frozen {
+                    if !dir.frozen.contains_key(&assets.revision()) {
+                        kept.storage.bytes += assets.bytes();
+                    }
                     dir.retain_assets(assets);
                 }
             }
@@ -1073,10 +1082,28 @@ impl PluginPages {
         self.of_plugin(plugin).any(|page| !page.detached())
     }
 
-    /// 去掉标签 `doc` 中的页面并返回它。
+    /// 只保留最近使用的焦点索引。
+    pub(super) fn next_focus(
+        &mut self,
+        doc: DocumentId,
+        back: bool,
+    ) -> Option<(String, bool, bool)> {
+        if let Some(old) = self.focus_owner.replace(doc)
+            && old != doc
+            && let Some(page) = self.get_mut(old)
+        {
+            page.view.clear_focus_index();
+        }
+        let result = self.get_mut(doc)?.focus_stops(back);
+        if self.get(doc)?.view.focus_bytes() > self.field_room_without_focus() {
+            self.get_mut(doc)?.view.clear_focus_index();
+        }
+        result
+    }
+    /// 去掉标签并在后台释放页面树。
     pub(crate) fn remove(&mut self, doc: DocumentId) -> Option<PluginPage> {
         let at = self.positions.remove(&doc)?;
-        let removed = self.pages.remove(at);
+        let mut removed = self.pages.remove(at);
         self.field_chars -= removed.live_chars();
         self.storage.detach(&removed.state);
         self.storage.bytes -= removed.field_bytes;
@@ -1091,6 +1118,7 @@ impl PluginPages {
                 if *count == 0 {
                     dir.frozen.remove(&assets.revision());
                     dir.bytes -= assets.bytes();
+                    self.storage.bytes -= assets.bytes();
                 }
             }
             if let Some(ids) = dir.tabs.get_mut(&removed.page) {
@@ -1117,6 +1145,8 @@ impl PluginPages {
                 self.files.remove(&removed.plugin);
             }
         }
+        self.storage
+            .retire(std::mem::replace(&mut removed.state, PageState::Starting));
         Some(removed)
     }
 
@@ -1272,6 +1302,9 @@ impl App {
         }
         let Some(page) = self.plugins.as_mut().and_then(|p| {
             p.timers.take_players(doc);
+            self.preview
+                .pages
+                .retire(doc, |bytes, layout| p.pages.storage.release(bytes, layout));
             p.pages.remove(doc)
         }) else {
             return;

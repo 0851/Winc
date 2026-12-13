@@ -171,8 +171,8 @@ pub(crate) struct FailureLabels {
 #[derive(Debug, Clone)]
 struct FocusIndex {
     revision: u64,
-    order: Vec<(String, bool)>,
-    positions: HashMap<String, usize>,
+    order: Vec<(Arc<str>, bool)>,
+    positions: HashMap<Arc<str>, usize>,
 }
 
 /// 页面在一个标签中的显示状态。
@@ -231,6 +231,12 @@ pub(crate) struct TabsInfo {
 }
 
 impl PageView {
+    /// 焦点顺序和反向索引共用节点标识。
+    pub(super) fn focus_bytes(&self) -> usize {
+        self.focus_index.as_ref().map_or(0, |idx| {
+            idx.order.capacity() * 32 + idx.positions.capacity() * 48 + idx.order.len() * 64
+        })
+    }
     /// 排版链接或页面内容改变时清除焦点顺序。
     pub(crate) fn clear_focus_index(&mut self) {
         self.focus_index = None;
@@ -451,9 +457,9 @@ impl PluginPage {
         &mut self,
         back: bool,
     ) -> Option<(String, bool, bool)> {
-        if !matches!(self.state, PageState::Ready(_)) {
+        let PageState::Ready(_) = &self.state else {
             return None;
-        }
+        };
         if self
             .view
             .focus_index
@@ -484,7 +490,7 @@ impl PluginPage {
         let current = self
             .focus
             .as_ref()
-            .and_then(|k| index.positions.get(k))
+            .and_then(|k| index.positions.get(k.as_str()))
             .copied();
         let next = if back {
             (current.unwrap_or(0) + count - 1) % count
@@ -493,14 +499,14 @@ impl PluginPage {
         };
         let (key, lands) = &index.order[next];
         Some((
-            key.clone(),
+            key.to_string(),
             current.is_some_and(|i| index.order[i].1),
             *lands,
         ))
     }
 
     /// 指定焦点时只构造与之相符的动作。
-    pub(super) fn stops(&self, target: Option<&str>) -> Vec<(String, PageAction)> {
+    pub(super) fn stops(&self, target: Option<&str>) -> Vec<(Arc<str>, PageAction)> {
         let PageState::Ready(tree) = &self.state else {
             return Vec::new();
         };
@@ -537,7 +543,7 @@ struct Stops<'a> {
     /// 页面的显示状态。
     view: &'a PageView,
     /// 已收集的焦点。
-    list: Vec<(String, PageAction)>,
+    list: Vec<(Arc<str>, PageAction)>,
     /// 已收集的文字段链接数。
     links: usize,
 }
@@ -561,7 +567,7 @@ impl Stops<'_> {
             && node.kind.activatable()
             && let Some(id) = &node.id
         {
-            self.list.push((id.to_string(), PageAction::Activate));
+            self.list.push((id.clone(), PageAction::Activate));
         }
         match &node.kind {
             NodeKind::Button {
@@ -570,20 +576,20 @@ impl Stops<'_> {
             | NodeKind::Link { url: None, .. } => {
                 if let Some(id) = &node.id {
                     self.list
-                        .push((id.to_string(), PageAction::Click(id.to_string())));
+                        .push((id.clone(), PageAction::Click(id.to_string())));
                 }
             }
             NodeKind::Input { caption, .. } if !caption.disabled => {
                 if let Some(id) = &node.id {
-                    self.list.push((id.to_string(), PageAction::Field));
+                    self.list.push((id.clone(), PageAction::Field));
                 }
             }
             NodeKind::Control(caption, widget) if !caption.disabled => {
                 if let Some(id) = &node.id {
-                    self.list.push((id.to_string(), PageAction::Control));
+                    self.list.push((id.clone(), PageAction::Control));
                     if widget.range() {
                         self.list.push((
-                            format!("{id}{}", super::controls::HIGH),
+                            format!("{id}{}", super::controls::HIGH).into(),
                             PageAction::Control,
                         ));
                     }
@@ -592,7 +598,10 @@ impl Stops<'_> {
             NodeKind::Anim(_) => {
                 let key = tabs_key(node.id.as_ref(), path);
                 if self.target.is_none_or(|wanted| key == wanted) {
-                    self.list.push((key.into_owned(), PageAction::Anim));
+                    self.list.push((
+                        node.id.clone().unwrap_or_else(|| Arc::from(key.as_ref())),
+                        PageAction::Anim,
+                    ));
                 }
             }
             NodeKind::Link { url: Some(url), .. }
@@ -600,8 +609,10 @@ impl Stops<'_> {
                     .target
                     .is_none_or(|key| link_index(node.scope(path), key) == Some(0)) =>
             {
-                self.list
-                    .push((link_key(node.scope(path), 0), PageAction::Open(url.clone())))
+                self.list.push((
+                    link_key(node.scope(path), 0).into(),
+                    PageAction::Open(url.clone()),
+                ))
             }
             NodeKind::Rich(rich) => {
                 for &i in &node.linked {
@@ -622,7 +633,8 @@ impl Stops<'_> {
                         LinkTarget::Url(url) => PageAction::Open(url.to_string()),
                         LinkTarget::Click(id) => PageAction::Click(id.to_string()),
                     };
-                    self.list.push((link_key(node.scope(path), i), action));
+                    self.list
+                        .push((link_key(node.scope(path), i).into(), action));
                 }
             }
             NodeKind::Typeset(_) => {
@@ -640,7 +652,7 @@ impl Stops<'_> {
                         } else {
                             PageAction::ClickUrl(url.to_string())
                         };
-                        self.list.push((key.to_string(), action));
+                        self.list.push((Arc::clone(key), action));
                     }
                 }
             }
@@ -655,7 +667,10 @@ impl Stops<'_> {
                     .view
                     .open_child(&key, *accordion, *selected, children.len());
                 if self.target.is_none_or(|wanted| key == wanted) {
-                    self.list.push((key.into_owned(), PageAction::Tabs));
+                    self.list.push((
+                        node.id.clone().unwrap_or_else(|| Arc::from(key.as_ref())),
+                        PageAction::Tabs,
+                    ));
                 }
                 if let Some(at) = open {
                     path.push(at as u16);

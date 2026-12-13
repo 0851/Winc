@@ -540,6 +540,26 @@ impl App {
     ///
     /// 插件的页面回到启动中的状态。无法启动时页面显示原因，没有页面时显示通知。
     pub(in crate::app) fn code_restart(&mut self, plugin: &str) {
+        let id = plugin.to_owned();
+        let generation = self
+            .plugins
+            .as_ref()
+            .and_then(|p| p.code.running.get(plugin))
+            .map(|p| p.generation);
+        self.after_page_messages(Some(plugin), None, move |app| {
+            if app
+                .plugins
+                .as_ref()
+                .and_then(|p| p.code.running.get(&id))
+                .map(|p| p.generation)
+                == generation
+            {
+                app.restart_after_messages(&id);
+            }
+        });
+    }
+
+    fn restart_after_messages(&mut self, plugin: &str) {
         if self.keep_editing_pages(Some(plugin)) {
             return;
         }

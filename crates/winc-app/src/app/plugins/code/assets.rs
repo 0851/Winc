@@ -74,6 +74,29 @@ impl Assets {
         }
     }
 
+    fn frozen(&mut self, trees: impl Iterator<Item = Arc<PageTree>>, mut room: usize) -> Self {
+        let mut usage = Usage::default();
+        let mut seen = std::collections::HashSet::new();
+        let trees: Vec<_> = trees.filter(|t| seen.insert(t.revision)).collect();
+        for tree in &trees {
+            usage.change(tree, true);
+        }
+        while !usage.advance(&mut 0) {}
+        let mut frozen = Self::default();
+        for name in usage.counts.keys() {
+            if let Some((name, entry)) = self.entries.remove_entry(name.as_ref()) {
+                let size = overhead(&name) + entry.blob.bytes.len();
+                self.bytes -= size;
+                if size <= room {
+                    room -= size;
+                    frozen.bytes += size;
+                    frozen.entries.insert(name, entry);
+                }
+            }
+        }
+        frozen
+    }
+
     /// 键为 `key` 的图片。
     pub(super) fn get(&self, key: &str) -> Option<&Blob> {
         self.entries.get(key).map(|entry| &entry.blob)
@@ -184,6 +207,88 @@ impl Assets {
                 usage.revision = self.revision;
             }
         }
+    }
+}
+
+/// 在后台筛选脱离进程的页面仍引用的图片。
+#[derive(Debug)]
+pub(in crate::app::plugins) struct Freezing {
+    docs: Vec<DocumentId>,
+    result: Arc<std::sync::OnceLock<Assets>>,
+}
+
+impl Freezing {
+    pub(super) fn start(
+        mut assets: Assets,
+        pages: &super::super::pages::PluginPages,
+        plugin: &str,
+        proxy: Option<crate::winc::WindowProxy>,
+    ) -> Self {
+        let (docs, trees): (Vec<_>, Vec<_>) = pages
+            .of_plugin(plugin)
+            .filter(|p| {
+                p.detached()
+                    && p.frozen.is_none()
+                    && !pages.freezing.iter().any(|f| f.docs.contains(&p.doc))
+            })
+            .filter_map(|p| match &p.state {
+                PageState::Ready(t) if t.has_keys() => Some((p.doc, t.clone())),
+                _ => None,
+            })
+            .unzip();
+        let result = Arc::new(std::sync::OnceLock::new());
+        let out = result.clone();
+        let room = pages.field_room() * 4;
+        winc_editor::background::spawn(move || {
+            let _ = out.set(assets.frozen(trees.into_iter(), room));
+            drop(out);
+            if let Some(proxy) = proxy {
+                let _ = proxy.send_event(crate::app::UserEvent::ImageReady);
+            }
+        });
+        Self { docs, result }
+    }
+}
+
+impl App {
+    pub(super) fn finish_frozen_assets(&mut self) {
+        let Some(pages) = self.plugins.as_mut().map(|p| &mut p.pages) else {
+            return;
+        };
+        let Some(i) = pages
+            .freezing
+            .iter()
+            .position(|f| Arc::strong_count(&f.result) == 1)
+        else {
+            return;
+        };
+        let task = pages.freezing.swap_remove(i);
+        let Some(mut assets) = Arc::into_inner(task.result).and_then(|r| r.into_inner()) else {
+            return;
+        };
+        let mut room = pages.field_room() * 4;
+        if assets.bytes > room {
+            assets.bytes = 0;
+            assets.entries.retain(|name, entry| {
+                let n = overhead(name) + entry.blob.bytes.len();
+                if n > room {
+                    return false;
+                }
+                assets.bytes += n;
+                room -= n;
+                true
+            });
+        }
+        let assets = Arc::new(assets);
+        for doc in task.docs {
+            if pages
+                .get(doc)
+                .is_some_and(|p| p.detached() && p.frozen.is_none())
+            {
+                pages.freeze(doc, assets.clone());
+            }
+        }
+        self.request_redraw();
     }
 }
 

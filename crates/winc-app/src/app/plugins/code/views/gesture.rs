@@ -307,12 +307,11 @@ impl App {
         v.drag = None;
         e.bar.focus = None;
         e.bar.confirm = None;
-        if e.revert.is_some()
-            || e.uncertain
-            || e.bar.locked
-            || e.submitted.is_some()
-            || e.caption.is_some()
-        {
+        if e.caption.is_some() {
+            self.focus_caption(doc);
+            return true;
+        }
+        if e.revert.is_some() || e.uncertain || e.bar.locked || e.submitted.is_some() {
             return true;
         }
         let i = m.port.first(book, pos.1);

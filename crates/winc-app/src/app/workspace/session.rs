@@ -194,13 +194,15 @@ impl App {
             }
             // 没有打开目录时启动、尚未输入过内容的终端由该目录的终端替换，用过的保留。
             None => {
-                if self.keep_editing_pages(None) {
-                    return;
-                }
-                if self.terminals_untouched() {
-                    self.close_all_terminal_tabs();
-                }
-                self.open_folder_now(&target);
+                self.after_page_messages(None, None, move |app| {
+                    if app.editor.root().is_some() || app.keep_editing_pages(None) {
+                        return;
+                    }
+                    if app.terminals_untouched() {
+                        app.close_all_terminal_tabs();
+                    }
+                    app.open_folder_now(&target);
+                });
             }
         }
     }

@@ -44,7 +44,9 @@ const LAYOUT_SECONDS: u64 = 60;
 const EDIT_SECONDS: u64 = 30;
 const READ_SECONDS: u64 = 5;
 const GRACE_SECONDS: u64 = 120;
-const HIDDEN_SECONDS: u64 = 5;
+const INCOMPLETE: &str = "{\"incomplete\":true}\n";
+const JOURNAL_BYTES: usize = saving::MAX_CHECKPOINT - INCOMPLETE.len();
+const HIDDEN_SECONDS: u64 = 300;
 
 fn number(n: u64) -> Json {
     Json::Number(n as f64)
@@ -177,6 +179,10 @@ enum Retry {
     Capacity,
 }
 
+struct SavedPorts {
+    tools: Option<(Arc<[Tool]>, usize)>,
+    offsets: Vec<(PaneId, f32, f64, f64)>,
+}
 struct Mount {
     plugin: Arc<str>,
     launch: u64,
@@ -187,10 +193,12 @@ struct Mount {
     spec: DocumentSpec,
     book: Option<Book>,
     live: Option<Box<live::Live>>,
+    error: Option<Arc<str>>,
     failed: bool,
     retired: bool,
     alive: Arc<()>,
     pane: PaneId,
+    density: f32,
     parked: Vec<(PaneId, Port)>,
     port: Port,
     raster: Raster,
@@ -252,6 +260,7 @@ struct Job {
     version: Option<fs::Metadata>,
     source: Option<(PathBuf, workspace::Receipt)>,
     until: Instant,
+    expiry_read: Option<u64>,
 }
 
 enum Done {
@@ -263,6 +272,8 @@ enum Done {
 /// 同一窗口内的调度额度与缓存由全部可见视口共享。
 pub(super) struct Views {
     mounts: Vec<Mount>,
+    density: f32,
+    saved_ports: HashMap<(DocumentId, Arc<str>), SavedPorts>,
     jobs: Vec<Job>,
     cache: Cache,
     vectors: vector::Pages,
@@ -359,6 +370,9 @@ impl Views {
             .edit
             .as_ref()?;
         let mut text = String::new();
+        if e.incomplete {
+            text.push_str(INCOMPLETE);
+        }
         for entry in &e.journal {
             text.push_str(entry);
             text.push('\n');
@@ -371,6 +385,8 @@ impl Views {
             let input = c.input.field.text();
             if text.len() + input.len() <= saving::MAX_CHECKPOINT {
                 text.push_str(input)
+            } else if !e.incomplete {
+                text.insert_str(0, INCOMPLETE);
             }
         }
         (!text.is_empty()).then(|| text.into())
@@ -381,7 +397,18 @@ impl Views {
                 && let Some(e) = &mut m.edit
             {
                 m.origin = Some(bound.clone());
+                e.published = Some(version);
+                // 发布前已发出的编辑应答可能仍基于旧磁盘版本。
+                e.crossed_save =
+                    self.jobs.iter().any(|j| {
+                        j.view == m.view && matches!(j.kind, Kind::Edit(..)) && !j.cancelled
+                    }) && e.after_reply.is_none();
+                e.after_reply = None;
+                if e.history.version > version {
+                    e.history.dirty = true;
+                }
                 if e.history.version == version {
+                    e.incomplete = false;
                     e.history.dirty = false;
                     e.journal.clear()
                 }
@@ -390,6 +417,10 @@ impl Views {
     }
     /// 发布成功后立即标记已替换的节点，后续同名节点不能复用旧会话。
     pub(super) fn reconcile(&mut self, page: &PluginPage) {
+        self.saved_ports.retain(|(doc, id), _| {
+            *doc != page.doc
+                || matches!(&page.state,PageState::Ready(tree) if tree.find(id).is_some())
+        });
         for m in self.mounts.iter_mut().filter(|m| m.doc == page.doc) {
             if !m.matches(page) {
                 m.retired = true
@@ -415,6 +446,8 @@ impl Default for Views {
         let (tx, rx) = mpsc::channel();
         Self {
             mounts: Vec::new(),
+            density: f32::MAX,
+            saved_ports: Default::default(),
             jobs: Vec::new(),
             cache: Cache::default(),
             vectors: Default::default(),
@@ -431,7 +464,7 @@ impl Default for Views {
 }
 
 /// 一次裁剪绘制中可见的内容。
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum Status {
     /// 正在准备快照。
     Loading,
@@ -439,6 +472,8 @@ pub(crate) enum Status {
     Ready,
     /// 无法显示快照。
     Failed,
+    /// 插件返回的错误。
+    Message(Arc<str>),
 }
 
 /// 一次裁剪绘制中的纸张、图块或文字标记。
@@ -491,6 +526,11 @@ impl App {
         }
     }
 
+    /// 仅在存在文档视图时按窗格判定触摸目标。
+    pub(in crate::app) fn has_document_views(&self) -> bool {
+        self.views().is_some_and(|v| !v.mounts.is_empty())
+    }
+
     fn views(&self) -> Option<&Views> {
         self.plugins.as_ref()?.code.views.as_deref()
     }
@@ -508,6 +548,15 @@ impl App {
         mut draw: impl FnMut(Rect, Paint<'_>),
     ) -> Option<(f32, f32, Status)> {
         let (area, clip, dpr) = position;
+        if let Some(v) = self.views()
+            && v.mounts.len() >= MOUNTS
+            && !v.mounts.iter().any(|m| m.doc == doc && m.id == *id)
+            && let Some(i) = v.mounts.iter().position(|m| m.releasable(self))
+            && let Some(mut views) = self.plugins.as_mut()?.code.views.take()
+        {
+            views.remove(self, i);
+            self.plugins.as_mut()?.code.views = Some(views);
+        }
         let plugins = self.plugins.as_mut()?;
         let page = plugins.pages.get_mut(doc)?;
         let launch = plugins.code.running.get(&page.plugin).map(|p| p.generation);
@@ -541,6 +590,24 @@ impl App {
                 return None;
             }
             let view = serial();
+            let mut port = Port::default();
+            let mut parked = Vec::new();
+            if let Some(saved) = views.saved_ports.get_mut(&(doc, id.clone())) {
+                for (pane, offset, x, zoom) in saved.offsets.drain(..) {
+                    let p = Port {
+                        offset,
+                        x,
+                        zoom,
+                        ..Default::default()
+                    };
+                    if pane == self.editor.panes.focused {
+                        page.view.offsets.insert(id.clone(), offset);
+                        port = p;
+                    } else if self.editor.panes.tree.contains(pane) {
+                        parked.push((pane, p))
+                    }
+                }
+            }
             views.mounts.push(Mount {
                 plugin: Arc::from(page.plugin.as_str()),
                 launch: launch?,
@@ -556,12 +623,14 @@ impl App {
                     .preview
                     .as_ref()
                     .map(|s| Box::new(live::Live::new(s.doc))),
+                error: None,
                 failed: false,
                 retired: false,
                 alive: Arc::new(()),
                 pane: self.editor.panes.focused,
-                parked: Vec::new(),
-                port: Port::default(),
+                parked,
+                port,
+                density: views.density,
                 raster: Raster::default(),
                 visible: Vec::new(),
                 seen: false,
@@ -588,13 +657,14 @@ impl App {
                 if m.live.as_ref().is_some_and(|l| l.has_error()) {
                     Status::Ready
                 } else if m.failed {
-                    Status::Failed
+                    m.error.clone().map_or(Status::Failed, Status::Message)
                 } else {
                     Status::Loading
                 },
             ));
         };
         m.port.dpr = dpr;
+        m.density = views.density;
         let max = if m.port.area.w == 0. {
             f32::MAX
         } else {
@@ -633,7 +703,7 @@ impl App {
             scroll,
             max,
             if m.failed {
-                Status::Failed
+                m.error.clone().map_or(Status::Failed, Status::Message)
             } else {
                 Status::Ready
             },

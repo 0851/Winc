@@ -354,7 +354,9 @@ pub(super) fn decode(
         return None;
     }
     if let Some(error) = message.get("error") {
-        if matches!(kind, Kind::Layout) {
+        if matches!(kind, Kind::Layout)
+            || error.get("code").and_then(Json::as_number) == Some(f64::from(host::BUSY))
+        {
             return Some(Answer::Error(
                 Box::new(live::Failure::read(error)),
                 error.get("code").and_then(Json::as_number),

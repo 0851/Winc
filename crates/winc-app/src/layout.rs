@@ -24,7 +24,7 @@ pub use dialog::*;
 pub use overlays::*;
 pub use plugin_input::*;
 pub(crate) use plugin_page::{
-    BUTTON_H, CodeRun, FieldLines, FieldPaint, FieldTail, LIST_GAP, LIST_MARKER_GAP, LayoutKey,
+    BUTTON_H, CodeLines, FieldLines, FieldPaint, FieldTail, LIST_GAP, LIST_MARKER_GAP, LayoutKey,
     ListItem, PROGRESS_H, PageBars, PageLayout, PageLayouts, PageMeasure, PageRow, RichLines,
     RowKind, TAB_H, TAB_PAD, TONE_PAD, TabTitle, TypesetJob, TypesetRow, code_line, code_size,
     heading_line, heading_size, page_column, rich_font, rich_line, text_line,

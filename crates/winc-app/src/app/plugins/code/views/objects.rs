@@ -182,7 +182,7 @@ impl Mark {
         }
         Json::object(f)
     }
-    fn hit(&self, (x, y): Point, t: f64) -> bool {
+    fn hit(&self, (x, y): Point, t: f64, blocks: &[[f64; 4]]) -> bool {
         let [a, b, w, h] = self.rect;
         let t = t + if self.kind == "text" {
             0.
@@ -203,12 +203,23 @@ impl Mark {
         if self.samples.len() == 1 {
             return (x - a).hypot(y - b) <= t;
         }
-        self.samples.windows(2).any(|pair| {
-            let (a, b, _) = pair[0];
-            let (dx, dy) = (pair[1].0 - a, pair[1].1 - b);
-            let k = (((x - a) * dx + (y - b) * dy) / (dx * dx + dy * dy).max(1e-15)).clamp(0., 1.);
-            (x - a - k * dx).hypot(y - b - k * dy) <= t
-        })
+        blocks
+            .iter()
+            .enumerate()
+            .any(|(i, &[left, top, right, bottom])| {
+                if x + t < left || x - t > right || y + t < top || y - t > bottom {
+                    return false;
+                }
+                self.samples[i * 32..self.samples.len().min(i * 32 + 33)]
+                    .windows(2)
+                    .any(|pair| {
+                        let (a, b, _) = pair[0];
+                        let (dx, dy) = (pair[1].0 - a, pair[1].1 - b);
+                        let k = (((x - a) * dx + (y - b) * dy) / (dx * dx + dy * dy).max(1e-15))
+                            .clamp(0., 1.);
+                        (x - a - k * dx).hypot(y - b - k * dy) <= t
+                    })
+            })
     }
 }
 
@@ -216,6 +227,8 @@ impl Mark {
 pub(super) struct Layer {
     pub items: Vec<Arc<Mark>>,
     rows: [Vec<u16>; 16],
+    segments: Vec<[f64; 4]>,
+    starts: Vec<usize>,
     pub bytes: usize,
     pub next: Option<usize>,
 }
@@ -229,7 +242,16 @@ impl Layer {
             return None;
         }
         let mut ids = HashSet::new();
-        self.bytes = 1024;
+        self.segments = Vec::with_capacity(
+            self.items
+                .iter()
+                .map(|m| m.samples.len().saturating_sub(1).div_ceil(32))
+                .sum(),
+        );
+        self.starts = Vec::with_capacity(self.items.len() + 1);
+        self.starts.push(0);
+        self.bytes =
+            1024 + self.segments.capacity() * 32 + self.starts.capacity() * size_of::<usize>();
         for row in &mut self.rows {
             row.clear()
         }
@@ -238,6 +260,19 @@ impl Layer {
             if self.bytes > 8 << 20 || !ids.insert(&m.id) {
                 return None;
             }
+            for start in (0..m.samples.len().saturating_sub(1)).step_by(32) {
+                let mut bounds = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+                for &(x, y, _) in &m.samples[start..m.samples.len().min(start + 33)] {
+                    bounds = [
+                        bounds[0].min(x),
+                        bounds[1].min(y),
+                        bounds[2].max(x),
+                        bounds[3].max(y),
+                    ];
+                }
+                self.segments.push(bounds);
+            }
+            self.starts.push(self.segments.len());
             let [_, y, _, h] = m.rect;
             for r in band(y - m.weight, page.height)..=band(y + h + m.weight, page.height) {
                 self.rows[r].push(i as u16)
@@ -247,12 +282,19 @@ impl Layer {
     }
     pub fn hit(&self, height: f64, point: Point, t: f64) -> Option<Arc<Mark>> {
         let range = band(point.1 - t, height)..=band(point.1 + t, height);
+        let mut checked = [0_u64; 32];
         self.rows[range]
             .iter()
             .filter_map(|row| {
-                row.iter()
-                    .rev()
-                    .find(|&&i| self.items[i as usize].hit(point, t))
+                row.iter().rev().find(|&&i| {
+                    let i = i as usize;
+                    let mask = 1_u64 << (i % 64);
+                    if checked[i / 64] & mask != 0 {
+                        return false;
+                    }
+                    checked[i / 64] |= mask;
+                    self.items[i].hit(point, t, &self.segments[self.starts[i]..self.starts[i + 1]])
+                })
             })
             .max()
             .map(|&i| self.items[i as usize].clone())

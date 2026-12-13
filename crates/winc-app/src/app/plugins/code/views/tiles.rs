@@ -184,6 +184,55 @@ impl Raster {
     }
 }
 
+impl Views {
+    /// 按裁剪区覆盖的完整图块计费，包含跨过视口边缘的部分。
+    pub(super) fn visible_density(&self) -> f32 {
+        let mut density = self
+            .mounts
+            .iter()
+            .flat_map(|m| std::iter::once(&m.port).chain(m.parked.iter().map(|p| &p.1)))
+            .filter(|p| p.seen)
+            .fold(1_f32, |d, p| d.max(p.dpr));
+        for _ in 0..16 {
+            let mut pixels = 0_u64;
+            let mut count = 0_u64;
+            for m in &self.mounts {
+                let Some(book) = &m.book else { continue };
+                for port in std::iter::once(&m.port)
+                    .chain(m.parked.iter().map(|p| &p.1))
+                    .filter(|p| p.seen)
+                {
+                    for &i in &port.visible {
+                        let page = port.rect(book, i);
+                        let clip = port.clip.intersect(page);
+                        if clip.w <= 0. || clip.h <= 0. {
+                            continue;
+                        }
+                        let d = density.min(port.dpr).min(PIXEL as f32 / page.w.max(page.h));
+                        let span = |at: f32, length: f32, size: f32| {
+                            let start = (at * d).max(0.) as u64 / u64::from(TILE);
+                            let end = (((at + length) * d).ceil() as u64).div_ceil(u64::from(TILE));
+                            (end * u64::from(TILE))
+                                .min((size * d).ceil() as u64)
+                                .saturating_sub(start * u64::from(TILE))
+                        };
+                        let w = span(clip.x - page.x, clip.w, page.w);
+                        let h = span(clip.y - page.y, clip.h, page.h);
+                        pixels += w * h;
+                        let side = u64::from(if m.spec.file { TILE } else { INLINE });
+                        count += w.div_ceil(side) * h.div_ceil(side);
+                    }
+                }
+            }
+            if pixels * 4 <= CACHE as u64 && count <= 512 {
+                break;
+            }
+            density *= 0.75;
+        }
+        density
+    }
+}
+
 impl Mount {
     /// 先收集命中的图块，再按覆盖范围选择要绘制的分辨率。
     pub fn raster(
@@ -205,7 +254,7 @@ impl Mount {
         let dpr = port.dpr;
         // 可见图块留出边界与预取空间，防止高分辨率视口连续逐出自身图块。
         let area = f64::from(clip.w) * f64::from(clip.h);
-        let density = f64::from(dpr).min(((TOTAL / 8) as f64 / area).sqrt());
+        let density = f64::from(dpr.min(self.density)).min(((TOTAL / 8) as f64 / area).sqrt());
         let exact = port.scale * density;
         let raster = &mut self.raster;
         if exact != port.current {

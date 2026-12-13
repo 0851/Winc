@@ -340,7 +340,16 @@ impl App {
         {
             self.pointer.last_click = None;
         }
-        let ink = self.plugins.is_some() && self.touch_ink(touch.force.map(|v| v.normalized()));
+        let ink = self.has_document_views() && {
+            let pressure = touch.force.map(|v| v.normalized());
+            if touch.phase == TouchPhase::Started
+                && let Some(pane) = self.background_pane_at(point.0, point.1)
+            {
+                self.with_pane(pane, |app| app.touch_ink(pressure))
+            } else {
+                self.touch_ink(pressure)
+            }
+        };
         let direct = touch.phase == TouchPhase::Started
             && !self.touch.active()
             && (ink || self.touch_drag_at(point.0, point.1));

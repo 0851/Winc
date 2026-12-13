@@ -219,7 +219,6 @@ impl App {
         if let Some(plugin) = plugin {
             self.follow_preview(&plugin, DocumentId(id), false);
         }
-        self.preview.pages.forget(tab);
     }
 
     /// 声明更新后按新条件重新匹配。

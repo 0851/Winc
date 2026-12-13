@@ -74,6 +74,7 @@ pub(super) fn draw(
             && !paint.background;
         app.paint_ink(view, frame, |app, frame, rect, clip, input, cache| {
             cache.with_view(input, paint.background, |cache, input| {
+                cache.used = false;
                 cache.measure(
                     app,
                     frame,
@@ -82,13 +83,18 @@ pub(super) fn draw(
                     focused,
                     Some(true),
                 );
+                if cache.wrapping() {
+                    app.request_redraw();
+                }
                 draw_input(app, frame, (input, cache), "", (rect, clip), focused)
             })
         })
     }
     let (scroll, max, status) = state.unwrap_or((0., 0., Status::Failed));
     if !matches!(status, Status::Ready) {
-        let label = if matches!(status, Status::Loading) {
+        let label = if let Status::Message(ref message) = status {
+            message.as_ref()
+        } else if matches!(status, Status::Loading) {
             t!("plugin-view-loading")
         } else {
             t!("plugin-view-failed")

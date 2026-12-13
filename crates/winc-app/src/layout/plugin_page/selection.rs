@@ -62,7 +62,10 @@ impl PageRow {
                     return None;
                 }
                 let i = index(size, code_line(size), lines.len())?;
-                let runs = &lines[i];
+                let runs = lines.row(i);
+                if runs.is_empty() {
+                    return (!pick.strict).then(|| lines.start(i));
+                }
                 let k = runs
                     .partition_point(|run| size + run.x <= x)
                     .saturating_sub(1);

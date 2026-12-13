@@ -27,7 +27,7 @@ use crate::app::Focus;
 use crate::app::plugins::page_input::{HitKind, PageHit};
 use crate::app::plugins::pages::{LinkTarget, PageField, PageState, Reveal, Tone};
 use crate::layout::{
-    BUTTON_H, CodeRun, LIST_GAP, LIST_MARKER_GAP, LayoutKey, ListItem, PROGRESS_H, PageLayout,
+    BUTTON_H, CodeLines, LIST_GAP, LIST_MARKER_GAP, LayoutKey, ListItem, PROGRESS_H, PageLayout,
     PageMeasure, PageRow, RowKind, TypesetJob, code_line, code_size, heading_line, heading_size,
     page_column, text_line,
 };
@@ -526,7 +526,9 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     }
     let mut rebuilt = false;
     let mut layout = match cached {
-        Some(layout) if !layout.pending && layout.key == key && unchanged => layout,
+        Some(layout) if !layout.pending && layout.key == key && (unchanged || layout.too_large) => {
+            layout
+        }
         old => {
             rebuilt = true;
             if primary
@@ -676,6 +678,17 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         hscroll,
         shown: std::mem::take(&mut layout.shown),
     };
+    if layout.too_large {
+        ui_text(
+            frame,
+            app,
+            area.x + 8.,
+            area,
+            t!("plugin-layout-limit"),
+            app.palette.error,
+            area,
+        );
+    }
     let first = (layout.blocks).partition_point(|block| top + block.y + block.laid.h <= area.y);
     for block in &layout.blocks[first..] {
         let y = top + block.y;
@@ -1110,7 +1123,7 @@ fn draw_code(
     app: &App,
     frame: &mut Frame<'_>,
     paint: &RowPaint,
-    runs: &[Vec<CodeRun>],
+    runs: &CodeLines,
     rect: Rect,
     area: Rect,
 ) {

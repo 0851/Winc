@@ -187,7 +187,17 @@ impl Storage {
 impl PluginPages {
     /// 可用于增加输入文字的字符数。
     pub(in crate::app::plugins) fn field_room(&self) -> usize {
-        (LIMIT.saturating_sub(self.storage.bytes) / 4).saturating_sub(self.field_chars)
+        self.field_room_without_focus()
+            .saturating_sub(self.focus_bytes())
+            / 4
+    }
+    fn focus_bytes(&self) -> usize {
+        self.focus_owner
+            .and_then(|doc| self.get(doc))
+            .map_or(0, |page| page.view.focus_bytes())
+    }
+    pub(super) fn field_room_without_focus(&self) -> usize {
+        LIMIT.saturating_sub(self.storage.bytes + self.field_chars * 4)
     }
     /// 共享树只计一次，各标签分别预留控件和可变文字的空间。
     pub(in crate::app::plugins) fn fits(
@@ -199,7 +209,8 @@ impl PluginPages {
         let Some(page) = self.get(doc) else {
             return false;
         };
-        let mut bytes = self.storage.bytes - page.field_bytes + tree.input_bytes();
+        let mut bytes =
+            self.storage.bytes + self.focus_bytes() - page.field_bytes + tree.input_bytes();
         if let PageState::Ready(old) = &page.state
             && old.revision != tree.revision
             && self.storage.trees.get(&old.revision) == Some(&1)
@@ -222,11 +233,14 @@ impl Storage {
         let PageState::Ready(tree) = state else {
             return;
         };
-        let charge = tree.metadata_bytes().max(512 << 10);
+        self.release(tree.metadata_bytes(), tree);
+    }
+    pub(super) fn release(&self, bytes: usize, item: impl Send + 'static) {
+        let charge = bytes.max(512 << 10);
         let counter = self.retired.clone();
         counter.fetch_add(charge, Ordering::Relaxed);
         winc_editor::background::spawn(move || {
-            drop(tree);
+            drop(item);
             counter.fetch_sub(charge, Ordering::Release);
         });
     }

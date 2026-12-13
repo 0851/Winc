@@ -176,6 +176,34 @@ impl Operation {
             .as_ref()
             .map_or(0, |m| m.bytes() + m.samples.len() * 64 + m.text.len() * 6)
     }
+    pub(super) fn recovery(self) -> String {
+        if let Some(mark) = &self.mark
+            && mark.stroke()
+            && matches!(self.kind, "add" | "replace")
+        {
+            let mut bytes = Vec::with_capacity(mark.samples.len() * 10);
+            for &(x, y, p) in &mark.samples {
+                bytes.extend((x as f32).to_le_bytes());
+                bytes.extend((y as f32).to_le_bytes());
+                bytes.extend(
+                    p.map_or(u16::MAX, |v| (v * 65534.).round() as u16)
+                        .to_le_bytes(),
+                );
+            }
+            return Json::object([
+                ("kind", string(self.kind)),
+                ("index", number(self.index as u64)),
+                ("id", string(&mark.id)),
+                ("tool", string(mark.kind)),
+                ("width", Json::Number(mark.weight)),
+                ("rgb", number(mark.rgb.into())),
+                ("opacity", Json::Number(mark.opacity)),
+                ("xyF32PressureU16LE", string(&host::encode_base64(&bytes))),
+            ])
+            .compact();
+        }
+        self.json().compact()
+    }
     fn json(self) -> Json {
         let mut f = vec![("kind", string(self.kind))];
         if let Some(m) = self.mark {
@@ -231,6 +259,10 @@ pub(super) struct EditorState {
     pub history: History,
     pub seq: u64,
     pub queue: VecDeque<Operation>,
+    pub published: Option<u64>,
+    pub crossed_save: bool,
+    pub retrying: bool,
+    pub incomplete: bool,
     pub journal: VecDeque<String>,
     pub missing: HashSet<usize>,
     pub layers: HashMap<usize, Arc<Layer>>,
@@ -264,6 +296,10 @@ impl EditorState {
             },
             seq: 0,
             queue: VecDeque::new(),
+            published: None,
+            crossed_save: false,
+            retrying: false,
+            incomplete: false,
             journal: VecDeque::new(),
             layers: HashMap::new(),
             missing: HashSet::new(),
@@ -281,6 +317,15 @@ impl EditorState {
         if self.revert.is_some() || self.uncertain || version < self.history.version {
             return false;
         }
+        if self.crossed_save && self.published.is_some_and(|v| version > v) {
+            self.crossed_save = false;
+            if !dirty {
+                return false;
+            }
+        }
+        if self.retrying && !decoding {
+            return false;
+        }
         if decoding {
             if self.after_reply.is_none_or(|(n, _)| version >= n) {
                 self.after_reply = Some((version, dirty));
@@ -288,7 +333,11 @@ impl EditorState {
             }
             return false;
         }
-        if version == self.history.version && !dirty && self.history.dirty {
+        if version == self.history.version
+            && !dirty
+            && self.history.dirty
+            && self.published.is_none()
+        {
             return false;
         }
         if version > self.history.version {
@@ -302,10 +351,28 @@ impl EditorState {
     }
 
     pub fn complete_edit(&mut self, seq: u64, history: Option<History>) -> bool {
+        self.retrying = false;
         self.seq = seq;
         self.queue.pop_front();
         if let Some(history) = history {
             self.history = history;
+            if self.published.is_some_and(|v| history.version > v) {
+                self.history.dirty = true;
+            }
+        } else {
+            self.crossed_save = false;
+            while self
+                .queue
+                .front()
+                .is_some_and(|op| matches!(op.kind, "undo" | "redo"))
+            {
+                self.queue.pop_front();
+                if let Some((n, _)) = &mut self.submitted
+                    && *n > seq
+                {
+                    *n -= 1;
+                }
+            }
         }
         if let Some((version, dirty)) = self.after_reply.take() {
             self.report(version, dirty, false);
@@ -337,13 +404,19 @@ impl EditorState {
     pub fn record(&mut self, entry: String) {
         if !self.history.dirty {
             self.journal.clear();
+            self.incomplete = false;
+            return;
+        }
+        if entry.len() + 1 > JOURNAL_BYTES {
+            self.incomplete = true;
             return;
         }
         let mut bytes = self.journal.iter().map(|s| s.len() + 1).sum::<usize>() + entry.len() + 1;
-        while bytes > saving::MAX_CHECKPOINT {
+        while bytes > JOURNAL_BYTES {
             let Some(old) = self.journal.pop_front() else {
                 return;
             };
+            self.incomplete = true;
             bytes -= old.len() + 1;
         }
         self.journal.push_back(entry);
@@ -445,7 +518,7 @@ impl Context {
             return None;
         }
         let mut change = Change {
-            record: self.operation?.json().compact(),
+            record: self.operation?.recovery(),
             history,
             put: None,
             invalidate: Vec::new(),

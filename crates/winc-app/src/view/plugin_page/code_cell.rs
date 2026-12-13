@@ -112,7 +112,8 @@ impl FieldPaint {
         } else {
             ""
         };
-        let preedit = (!text.is_empty()).then(|| (field.caret(), app.preedit_cursor(text), text));
+        let preedit =
+            (!code && !text.is_empty()).then(|| (field.caret(), app.preedit_cursor(text), text));
         let compatible = self
             .measured
             .is_some_and(|(_, w, f, s, c, _)| (w, f, s, c) == (width, font, scale, cell));
@@ -230,7 +231,27 @@ impl FieldPaint {
                 .token(kinds.get(at).copied().unwrap_or(TokenKind::Text))
         };
         let style: AreaStyle<'_> = (layout.font, "", (!kinds.is_empty()).then_some(&colour));
-        draw_area_field(app, frame, area, field, &layout.wrap, focused, style)
+        let mut caret = draw_area_field(app, frame, area, field, &layout.wrap, focused, style)?;
+        let text = &app.ime.field_preedit;
+        if !text.is_empty() {
+            let width = frame.measure(layout.font, text);
+            let x = caret.x.min((area.right() - width).max(area.x));
+            let row = Rect::new(x, caret.y - 2., width, AREA_LINE);
+            frame.rect_clipped(row, 0., app.palette.editor_bg, area);
+            let metrics = frame.metrics(layout.font);
+            let baseline = super::super::baseline_in(row, metrics.ascent, metrics.descent);
+            frame.text(layout.font, (x, baseline), text, app.palette.text, area);
+            frame.rect_clipped(
+                Rect::new(x, row.bottom() - 1., width, 1.),
+                0.,
+                app.palette.accent,
+                area,
+            );
+            let at = app.preedit_cursor(text).unwrap_or(text.len());
+            caret.x = x + frame.measure(layout.font, text.get(..at).unwrap_or(text));
+            frame.rect_clipped(caret, 0., app.palette.caret, area);
+        }
+        Some(caret)
     }
 }
 
