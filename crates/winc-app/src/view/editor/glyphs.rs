@@ -55,6 +55,30 @@ impl<'a> Fade<'a> {
     }
 }
 
+/// 按升序排列的彩虹括号列与颜色；列须按升序查询。
+struct BracketColor<'a> {
+    entries: &'a [(usize, Color)],
+    next: usize,
+}
+
+impl<'a> BracketColor<'a> {
+    fn new(entries: &'a [(usize, Color)]) -> Self {
+        Self { entries, next: 0 }
+    }
+
+    /// 返回第 `col` 列的彩虹括号颜色（若有），以及下一处括号颜色变化的列（用于限制连字边界）。
+    fn at(&mut self, col: usize) -> (Option<Color>, usize) {
+        while self.entries.get(self.next).is_some_and(|&(c, _)| c < col) {
+            self.next += 1;
+        }
+        match self.entries.get(self.next) {
+            Some(&(c, color)) if c == col => (Some(color), col + 1),
+            Some(&(c, _)) => (None, c),
+            None => (None, usize::MAX),
+        }
+    }
+}
+
 /// 控制字符标签的字号与代码字号之比（取自调参）：2 至 3 个大写字母能居中落在对应列宽内，
 /// 两侧仍留出底色的边距。
 const CONTROL_SCALE: f32 = 0.72;
@@ -120,20 +144,33 @@ fn draw_control_badge(
     draw_control_label(app, frame, (x, y, width), label, color, clip);
 }
 
+/// 一行文字的着色信息：语法记号、淡化列范围（未使用的诊断）与彩虹括号颜色覆盖。
+#[derive(Clone, Copy)]
+pub(in crate::view) struct LineStyle<'a> {
+    pub(in crate::view) tokens: &'a [winc_syntax::Token],
+    pub(in crate::view) faded: &'a [Range<usize>],
+    pub(in crate::view) brackets: &'a [(usize, Color)],
+}
+
 /// 绘制自动换行时一行中的一段（`range` 范围内的字符），从第 `start` 格开始（后续各段先留出缩进），
-/// 基线为 `baseline`，返回绘制结束时的格数。`faded` 中的列改用 [`Palette::text_dim`]；各字符之前
-/// 留出虚拟宽度 `gaps`（内联提示另行绘制）。
+/// 基线为 `baseline`，返回绘制结束时的格数。`style` 中的 `faded` 列改用 [`Palette::text_dim`]，
+/// `brackets` 列覆盖为彩虹括号颜色；各字符之前留出虚拟宽度 `gaps`（内联提示另行绘制）。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_glyph_run(
     app: &App,
     frame: &mut Frame<'_>,
     (chars, range): (&[char], Range<usize>),
-    (tokens, faded): (&[winc_syntax::Token], &[Range<usize>]),
+    style: LineStyle<'_>,
     (origin_x, start, baseline): (f32, usize, f32),
     tab_width: usize,
     gaps: text::Gaps<'_>,
     clip: Rect,
 ) -> usize {
+    let LineStyle {
+        tokens,
+        faded,
+        brackets,
+    } = style;
     let p = &*app.palette;
     let cell = app.metrics.cell;
     let rule = app.cell_rule(tab_width);
@@ -146,6 +183,7 @@ pub(super) fn draw_glyph_run(
     // 需要整形的一段文字绘制到本段末尾为止，下一段从断开处接着绘制。
     let segment = &chars[..range.end];
     let mut fade = Fade::new(faded);
+    let mut bracket = BracketColor::new(brackets);
     let mut gap = text::GapCursor::new(gaps, range.start);
     for col in range {
         let c = chars[col];
@@ -182,9 +220,10 @@ pub(super) fn draw_glyph_run(
             .filter(|t| t.start <= col)
             .map_or(TokenKind::Text, |t| t.kind);
         let font = (token_font(kind, app.fonts.code, italic_comments), cell);
-        let color = match dim {
-            true => p.text_dim,
-            false => p.token(kind),
+        let color = if dim {
+            p.text_dim
+        } else {
+            bracket.at(col).0.unwrap_or_else(|| p.token(kind))
         };
         joined = col + draw_grid_char(frame, font, (x, baseline), (segment, col), color, clip);
     }
@@ -329,24 +368,34 @@ pub(in crate::view) fn draw_glyphs(
     tab_width: usize,
     clip: Rect,
 ) -> usize {
-    let text = (chars, tokens, &[][..]);
+    let style = LineStyle {
+        tokens,
+        faded: &[],
+        brackets: &[],
+    };
     let layout = (tab_width, text::Gaps::NONE);
-    draw_faded_glyphs(app, frame, text, (origin_x, baseline), layout, clip)
+    draw_faded_glyphs(app, frame, chars, style, (origin_x, baseline), layout, clip)
 }
 
-/// 绘制一行的字符，按 `tokens` 着色，`faded`（升序且互不重叠的列范围）中的列改用
-/// [`Palette::text_dim`]；各字符之前留出虚拟宽度 `gaps`（内联提示另行绘制）。返回本行占用的格数，
-/// 含行尾的虚拟宽度。
+/// 绘制一行的字符，按 `style` 着色；各字符之前留出虚拟宽度 `gaps`（内联提示另行绘制）。返回本行
+/// 占用的格数，含行尾的虚拟宽度。
 pub(in crate::view) fn draw_faded_glyphs(
     app: &App,
     frame: &mut Frame<'_>,
-    (chars, tokens, faded): (&[char], &[winc_syntax::Token], &[Range<usize>]),
+    chars: &[char],
+    style: LineStyle<'_>,
     (origin_x, baseline): (f32, f32),
     (tab_width, gaps): (usize, text::Gaps<'_>),
     clip: Rect,
 ) -> usize {
+    let LineStyle {
+        tokens,
+        faded,
+        brackets,
+    } = style;
     let p = &*app.palette;
     let mut fade = Fade::new(faded);
+    let mut bracket = BracketColor::new(brackets);
     let cell = app.metrics.cell;
     let rule = app.cell_rule(tab_width);
     let ligatures = app.config.editor_font_ligatures == Some(true);
@@ -406,15 +455,21 @@ pub(in crate::view) fn draw_faded_glyphs(
         let current = tokens.get(token).filter(|t| t.start <= col);
         let kind = current.map_or(TokenKind::Text, |t| t.kind);
         let font = (token_font(kind, app.fonts.code, italic_comments), cell);
-        let color = if dim { p.text_dim } else { p.token(kind) };
+        let (bracket_color, bracket_end) = bracket.at(col);
+        let color = if dim {
+            p.text_dim
+        } else {
+            bracket_color.unwrap_or_else(|| p.token(kind))
+        };
         let at = (x, baseline);
-        // 连字只在同一种颜色之内：到所在记号的末尾，或到下一个记号的开头；也不跨过变淡的边界和
-        // 内联提示。
+        // 连字只在同一种颜色之内：到所在记号的末尾，或到下一个记号的开头；也不跨过变淡的边界、
+        // 彩虹括号和内联提示。
         let limit = match current {
             Some(t) => t.end,
             None => tokens.get(token).map_or(chars.len(), |t| t.start),
         }
         .min(fade_end)
+        .min(bracket_end)
         .min(next_gap(gaps, col));
         if ligatures && let Some(end) = ligature_run(chars, col, limit) {
             let run: String = chars[col..end].iter().collect();

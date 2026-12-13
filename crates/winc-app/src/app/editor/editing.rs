@@ -68,6 +68,11 @@ impl App {
         text::CellRule::new(tab_width, self.render_control_characters())
     }
 
+    /// 是否按嵌套层级为配对括号着色（彩虹括号）。
+    pub(crate) fn bracket_pair_colorization(&self) -> bool {
+        self.config.bracket_pair_colorization != Some(false)
+    }
+
     /// 返回竖向括号对引导线的显示方式。
     pub(crate) fn bracket_pair_guides(&self) -> winc_config::BracketGuides {
         self.config.bracket_pair_guides.unwrap_or_default()
@@ -869,6 +874,12 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
+        if doc.is_large() && doc.selection.is_empty() && doc.can_format_large() {
+            let id = doc.id;
+            self.set_focus(Focus::Editor);
+            self.format_large_json(id, layout == JsonLayout::Compact);
+            return;
+        }
         // 文档不可编辑时由 [`App::run`] 说明原因。
         if doc.edits_text()
             && doc.edit_blocked(&command).is_none()

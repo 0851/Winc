@@ -153,6 +153,7 @@ pub fn run() {
         .unwrap_or_default();
     let locale = config.language.unwrap_or_default().resolve();
     set_locale(locale);
+    winc_core::movement::set_word_separators(config.word_separators.as_deref());
     let shortcuts = keymap::install_from(&config);
     if let Some(path) = &config_path {
         if locale != system && !problems.is_empty() && !source.is_empty() {
@@ -414,6 +415,7 @@ pub fn run() {
     (app.editor).set_align_columns(app.config.align_columns != Some(false));
     (app.editor).set_render_controls(app.render_control_characters());
     app.editor.diff_collapse = app.config.diff_collapse_unchanged != Some(false);
+    app.editor.diff_indent_heuristic = app.config.diff_indent_heuristic != Some(false);
     app.state = state;
     app.vim_restore_history();
     if restored_folder {

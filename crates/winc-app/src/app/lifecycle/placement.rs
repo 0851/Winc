@@ -13,9 +13,9 @@ pub(super) const DEFAULT_WIDTH: f64 = 1280.0;
 /// 窗口内容区的默认高度（逻辑像素）。
 pub(super) const DEFAULT_HEIGHT: f64 = 820.0;
 /// 窗口内容区的最小宽度（逻辑像素）。
-pub(in crate::app) const MIN_WIDTH: f64 = 640.0;
+pub(in crate::app) const MIN_WIDTH: f64 = 420.0;
 /// 窗口内容区的最小高度（逻辑像素）。
-pub(in crate::app) const MIN_HEIGHT: f64 = 420.0;
+pub(in crate::app) const MIN_HEIGHT: f64 = 300.0;
 /// 默认大小最多占可用区域的比例：四周留出边距，看得出不是最大化的窗口；由系统决定位置时窗口
 /// 从可用区域的左上角往右下错开，仍在可用区域以内。
 ///
@@ -253,6 +253,17 @@ impl App {
         if cfg!(windows) {
             self.note_window_frame();
         }
+        let maximized_changed = self.window.handle.as_ref().is_some_and(|window| {
+            let now = window.is_maximized();
+            now || self
+                .window
+                .persisted_frame
+                .as_ref()
+                .is_some_and(|(_, frame)| frame.maximized != now)
+        });
+        if maximized_changed {
+            self.persist_window_frame();
+        }
         self.window.frame_due = Some(Instant::now() + FRAME_SETTLE);
     }
 
@@ -343,8 +354,25 @@ impl App {
         if self.config.restore_window == Some(false) || self.window.hidden {
             return None;
         }
-        let (window, frame) = (self.window.handle.as_ref()?, self.window.frame?);
+        let window = self.window.handle.as_ref()?;
         let maximized = window.is_maximized();
+        // 全屏期间关闭窗口时，仍保存临时还原前的最大化状态。
+        #[cfg(windows)]
+        let effective_maximized = maximized || self.window.fullscreen_was_maximized;
+        #[cfg(not(windows))]
+        let effective_maximized = maximized;
+        let frame = match self.window.frame {
+            Some(frame) => frame,
+            // 窗口初始即为最大化且尚未记录正常大小时，仍需保存最大化状态。
+            None if effective_maximized => WindowFrame {
+                position: None,
+                width: DEFAULT_WIDTH,
+                height: DEFAULT_HEIGHT,
+                scale: window.scale_factor(),
+                maximized: true,
+            },
+            None => return None,
+        };
         // 拖到屏幕顶边最大化时，最后一次移动停在拖动途中，外框的顶边可能已越出屏幕；还原后的
         // 位置以系统记录的为准。
         #[cfg(windows)]
@@ -355,10 +383,10 @@ impl App {
             },
             _ => frame,
         };
-        // 全屏期间关闭窗口时，仍保存临时还原前的最大化状态。
-        #[cfg(windows)]
-        let maximized = maximized || self.window.fullscreen_was_maximized;
-        Some(WindowFrame { maximized, ..frame })
+        Some(WindowFrame {
+            maximized: effective_maximized,
+            ..frame
+        })
     }
 
     /// 返回窗口此刻要记下的大小和位置，含是否最大化；不记录窗口位置或窗口隐藏时为 `None`。
@@ -377,7 +405,8 @@ impl App {
     ///
     /// 进程被结束或关机后再次启动，多窗口各自的最大化状态仍可恢复；与上次写入相同时跳过。
     pub(crate) fn persist_window_frame(&mut self) {
-        if self.frame.bench.silent() || self.store.state_path.is_none() {
+        if self.frame.bench.silent() || self.store.state_path.is_none() || self.is_settings_window()
+        {
             return;
         }
         let Some(frame) = self.current_window_frame() else {

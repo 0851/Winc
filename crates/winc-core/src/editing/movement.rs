@@ -2,6 +2,8 @@
 //!
 //! 位置都是 `char` 偏移，行号从 0 起。
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::{CellLayout, Lines, leading_whitespace};
@@ -110,6 +112,35 @@ impl WordClass {
     }
 }
 
+/// 默认的 ASCII 分词符集合（与 VS Code `editor.wordSeparators` 默认值及内置规则一致）。
+pub const DEFAULT_WORD_SEPARATORS: &str = "`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?";
+
+/// 是否启用了自定义分词符（`editor.wordSeparators`）。
+static CUSTOM_SEPARATORS: AtomicBool = AtomicBool::new(false);
+/// 自定义模式下各 ASCII 字符是否为分词符（`WordClass::Punct`）。
+static ASCII_SEPARATORS: [AtomicBool; 128] = [const { AtomicBool::new(false) }; 128];
+
+/// 设置自定义分词符集合；传入 `None` 或空字符串时恢复内置分词规则。
+///
+/// 空白字符始终归为 [`WordClass::Space`]；非 ASCII 标点与中日韩文字保留既有边界规则，
+/// 避免直接粘贴纯 ASCII 分词符字符串时破坏中文等语言的分词体验。
+pub fn set_word_separators(separators: Option<&str>) {
+    let Some(separators) = separators.filter(|s| !s.is_empty()) else {
+        CUSTOM_SEPARATORS.store(false, Ordering::Release);
+        return;
+    };
+    let mut table = [false; 128];
+    for ch in separators.chars() {
+        if ch.is_ascii() && !ch.is_whitespace() {
+            table[ch as usize] = true;
+        }
+    }
+    for (slot, flag) in ASCII_SEPARATORS.iter().zip(table) {
+        slot.store(flag, Ordering::Relaxed);
+    }
+    CUSTOM_SEPARATORS.store(true, Ordering::Release);
+}
+
 /// 返回字符 `c` 按词移动时所属的类别。
 ///
 /// 各类文字的码位区间依据 Unicode 的区块划分（`Blocks.txt`），只对字母和数字生效，区块中的标点
@@ -118,7 +149,15 @@ pub fn word_class(c: char) -> WordClass {
     if c.is_whitespace() {
         return WordClass::Space;
     }
-    if c.is_ascii_alphanumeric() || c == '_' {
+    if CUSTOM_SEPARATORS.load(Ordering::Acquire) {
+        if c.is_ascii() {
+            return if ASCII_SEPARATORS[c as usize].load(Ordering::Relaxed) {
+                WordClass::Punct
+            } else {
+                WordClass::Word
+            };
+        }
+    } else if c.is_ascii_alphanumeric() || c == '_' {
         return WordClass::Word;
     }
     if !c.is_alphanumeric() {

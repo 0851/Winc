@@ -27,38 +27,61 @@ impl ApplicationHandler<UserEvent> for App {
         let scale = screen.map_or(1.0, |screen| screen.scale_factor() as f32);
         self.request_wallpaper(((expected.0 as f32, expected.1 as f32), scale));
 
-        let title = (self.window_title()).unwrap_or_else(|| crate::layout::PRODUCT_NAME.to_owned());
-        let saved = self.saved_window_frame();
-        // 从已有窗口打开的新窗口使用记录的大小（没有记录时使用默认大小），位置相对来源窗口向
-        // 右下方偏移。偏移后的位置与记录的位置都按当前显示器校验，不在任何显示器上时由系统决定。
-        let cascade = self.opening.cascade.take().map(|(at, scale)| WindowFrame {
-            position: Some(at),
-            scale,
-            maximized: false,
-            ..saved.unwrap_or(WindowFrame {
-                position: None,
-                width: DEFAULT_WIDTH,
-                height: DEFAULT_HEIGHT,
+        let (title, saved, frame, width, height, min_w, min_h) = if self.is_settings_window() {
+            let w = f64::from(crate::theme::SETTINGS_W + 60.0);
+            let h = f64::from(crate::theme::SETTINGS_H + 60.0);
+            (
+                winc_i18n::t!("settings-title").to_owned(),
+                None,
+                None,
+                w,
+                h,
+                660.0_f64,
+                480.0_f64,
+            )
+        } else {
+            let title =
+                (self.window_title()).unwrap_or_else(|| crate::layout::PRODUCT_NAME.to_owned());
+            let saved = self.saved_window_frame();
+            // 从已有窗口打开的新窗口使用记录的大小（没有记录时使用默认大小），位置相对来源窗口向
+            // 右下方偏移。偏移后的位置与记录的位置都按当前显示器校验，不在任何显示器上时由系统决定。
+            let cascade = self.opening.cascade.take().map(|(at, scale)| WindowFrame {
+                position: Some(at),
                 scale,
                 maximized: false,
-            })
-        });
-        let frame = cascade.or(saved);
-        let screens = screens(event_loop);
-        let placed = frame.map_or_else(|| place_default(&screens), |f| place(&f, &screens));
-        let (width, height) = (placed.width, placed.height);
+                ..saved.unwrap_or(WindowFrame {
+                    position: None,
+                    width: DEFAULT_WIDTH,
+                    height: DEFAULT_HEIGHT,
+                    scale,
+                    maximized: false,
+                })
+            });
+            let frame = cascade.or(saved);
+            let screens = screens(event_loop);
+            let placed = frame.map_or_else(|| place_default(&screens), |f| place(&f, &screens));
+            (
+                title,
+                saved,
+                frame.map(|f| (f, placed.position)),
+                placed.width,
+                placed.height,
+                MIN_WIDTH,
+                MIN_HEIGHT,
+            )
+        };
         // 建窗口之前能定下的外观；X11、Wayland 上总能定下。
         let theme = forced_theme(&self.theme_choice).or_else(|| self.system_theme());
         let mut attributes = Window::default_attributes()
             .with_title(&title)
             .with_inner_size(LogicalSize::new(width, height))
-            .with_min_inner_size(LogicalSize::new(MIN_WIDTH, MIN_HEIGHT))
+            .with_min_inner_size(LogicalSize::new(min_w, min_h))
             .with_theme(theme)
             .with_visible(false);
-        if let Some(frame) = frame {
+        if let Some((frame, position)) = frame {
             // Windows 上窗口在遮蔽之后最大化（见下文 `show_cloaked`）。
             attributes = attributes.with_maximized(frame.maximized && cfg!(not(windows)));
-            if let Some(at) = placed.position {
+            if let Some(at) = position {
                 attributes = attributes.with_position(window_position(at, frame.scale));
             }
         }
@@ -140,7 +163,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.window.corners_supported,
                 self.window.controls,
             );
-            let maximized = frame.is_some_and(|frame| frame.maximized);
+            let maximized = frame.is_some_and(|(frame, _)| frame.maximized);
             self.window.cloaked = crate::windows::show_cloaked(&window, maximized);
         }
 

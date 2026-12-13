@@ -713,15 +713,11 @@ pub const SIDEBAR_FIRST: f32 = SIDEBAR_GAP - (SIDEBAR_HEADER - BUTTON_SMALL) / 2
 pub const SIDEBAR_LIST_GAP: f32 = SIDEBAR_GAP / 2.0;
 /// 侧栏的默认宽度。
 pub const DEFAULT_PANEL_WIDTH: f32 = 300.0;
-/// 侧栏的最小宽度。
+/// 侧栏的基础最小宽度（逻辑像素）。
 ///
-/// macOS 上要恰好放下顶部的红绿灯（右端 80）、侧栏开关和靠右的视图切换（文件、搜索、提交三段
-/// 的分段控件，由 `layout::view_tabs` 计算）：开关右端 118，隔 `SEGMENT_GAP` 6，底槽
-/// 3 × `SEGMENT_W` + 2 × `SEGMENT_SPACING` + 4 = 92，离侧栏右边 8，再加 `ISLAND_GAP` / 2，
-/// 合计 227；取 230 留出余量。
-///
-/// 应用在顶栏左端绘制窗口按钮的窗口按 [`crate::layout::min_panel_width`] 另行加宽。
-pub const MIN_PANEL_WIDTH: f32 = 230.0;
+/// 顶栏左端没有窗口按钮（如 Windows 与按钮在右侧的 Linux）时取此值；macOS 顶栏左端有红绿灯
+/// 或应用在顶栏左端绘制窗口按钮时，由 [`crate::layout::min_panel_width`] 按实际控件宽度另行加宽。
+pub const MIN_PANEL_WIDTH: f32 = 170.0;
 /// 专注模式中光标所在段落以外的内容的不透明度：文字仍能看清，又明显淡于正在写的段落。
 pub const FOCUS_DIM: f32 = 0.35;
 /// 文件树一行的高度。
@@ -829,12 +825,14 @@ pub const SETTINGS_MARGIN: f32 = 32.0;
 ///
 /// 取自调参：放得下图标、最长的分类名和搜索框的占位文字，其余宽度留给右侧的设置项。
 pub const SETTINGS_NAV_W: f32 = 200.0;
-/// 分类栏中每一项的高度。
-pub const SETTINGS_NAV_ROW: f32 = 32.0;
+/// 分类栏中每一项的高度（与顶部搜索框 [`SETTINGS_CONTROL_H`] 一致）。
+pub const SETTINGS_NAV_ROW: f32 = SETTINGS_CONTROL_H;
 /// 分类栏中相邻两项之间的间距。
-pub const SETTINGS_NAV_GAP: f32 = 4.0;
+pub const SETTINGS_NAV_GAP: f32 = 3.0;
 /// 右侧顶部标题行（「设置 › 外观」和关闭按钮）的高度。
 pub const SETTINGS_HEADER: f32 = 52.0;
+/// macOS 独立设置窗口顶部标题带的高度（与系统交通灯水平居中对齐）。
+pub const SETTINGS_STANDALONE_HEADER: f32 = 46.0;
 /// 组与右栏左右边缘的距离；行内的名称和控件再向内缩进 `SETTINGS_INSET`。
 pub const SETTINGS_PAD: f32 = 20.0;
 /// 行内名称和控件相对组边缘的内缩距离。

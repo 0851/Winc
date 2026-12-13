@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use ropey::{Rope, RopeSlice};
-use winc_core::diff::{LineHunk, line_hunks};
+use winc_core::diff::{LineHunk, line_hunks_with};
 
 use super::*;
 
@@ -378,7 +378,13 @@ pub struct SideAlign {
 
 impl SideAlign {
     /// 计算文件 `text`（其中的冲突为 `conflicts`）与 `pick` 这一侧的版本 `side` 的对应关系。
-    pub fn new(text: &Rope, conflicts: &[Conflict], side: &str, pick: Pick) -> SideAlign {
+    pub fn new(
+        text: &Rope,
+        conflicts: &[Conflict],
+        side: &str,
+        pick: Pick,
+        indent_heuristic: bool,
+    ) -> SideAlign {
         let mut resolved = String::new();
         let mut aligned = Vec::with_capacity(conflicts.len());
         let (mut at, mut count) = (0, 0);
@@ -407,7 +413,7 @@ impl SideAlign {
         copy(at..text.len_lines(), &mut resolved);
         let mut align = SideAlign {
             conflicts: aligned,
-            hunks: line_hunks(&resolved, side),
+            hunks: line_hunks_with(&resolved, side, indent_heuristic),
             blocks: Vec::new(),
             segments: Vec::new(),
         };
@@ -426,8 +432,8 @@ impl SideAlign {
     /// 与 [`SideAlign::new`] 的区别是没有冲突标记可依据：两侧按逐行差异对齐，段就是各段改动。
     /// 审阅历史合并时用：中间是提交里的结果，这一侧是两个父提交之一。冲突（或自动合并）归哪一侧
     /// 不再是已知条件，交错的两侧改动由 [`SideAlign::mark_resolved`] 在两侧的对应关系上标出。
-    pub fn between(result: &Rope, side: &str) -> SideAlign {
-        let hunks = line_hunks(&result.to_string(), side);
+    pub fn between(result: &Rope, side: &str, indent_heuristic: bool) -> SideAlign {
+        let hunks = line_hunks_with(&result.to_string(), side, indent_heuristic);
         let segments = (hunks.iter())
             .map(|hunk| AlignSegment {
                 file: hunk.old.clone(),

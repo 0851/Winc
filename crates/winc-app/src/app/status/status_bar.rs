@@ -319,6 +319,15 @@ impl App {
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
+        if doc.is_large() {
+            if let Some(reason) = doc.readonly_reason() {
+                self.flash(reason);
+                return;
+            }
+            let (id, size) = (doc.id, doc.indent_size(tab_width));
+            self.convert_large_indentation(id, to_tabs, size);
+            return;
+        }
         match doc.convert_indentation(to_tabs, tab_width) {
             Ok(()) => self.after_whole_file_edit(),
             Err(reason) => self.flash(reason),
@@ -342,6 +351,15 @@ impl App {
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
+        if doc.is_large() {
+            if let Some(reason) = doc.readonly_reason() {
+                self.flash(reason);
+                return;
+            }
+            let id = doc.id;
+            self.convert_large_line_ending(id, eol);
+            return;
+        }
         match doc.change_line_ending(eol) {
             Ok(()) => self.after_whole_file_edit(),
             Err(reason) => self.flash(reason),

@@ -144,6 +144,8 @@ struct SidesAligned {
     doc: DocumentId,
     /// 计算时的文档版本号。
     revision: u64,
+    /// 计算时使用的缩进启发式开关。
+    indent_heuristic: bool,
     /// 当前与对方的对齐。
     aligned: [SideAlign; 2],
 }
@@ -300,6 +302,9 @@ impl App {
             .map(|(_, results)| results.try_iter().collect())
             .unwrap_or_default();
         for result in finished {
+            if result.indent_heuristic != self.editor.diff_indent_heuristic {
+                continue;
+            }
             if let Some(panes) = self
                 .git
                 .merge
@@ -649,25 +654,39 @@ impl App {
         panes.aligning = Some(revision);
         let sides = [panes.sides[0].text.clone(), panes.sides[1].text.clone()];
         let sender = self.git.merge.aligned.get_or_insert_with(channel).0.clone();
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_then(UserEvent::GitMergeSides, move || {
             let [ours, theirs] = sides;
             let aligned = if review {
                 // 没有冲突标记可依据：两侧各按与结果的逐行差异对齐，再把落在同一处的改动标成
                 // 手工解决的冲突。
-                let mut first = SideAlign::between(&rope, &ours.to_string());
-                let mut second = SideAlign::between(&rope, &theirs.to_string());
+                let mut first = SideAlign::between(&rope, &ours.to_string(), indent_heuristic);
+                let mut second = SideAlign::between(&rope, &theirs.to_string(), indent_heuristic);
                 first.mark_resolved(&second);
                 second.mark_resolved(&first);
                 [first, second]
             } else {
                 [
-                    SideAlign::new(&rope, &conflicts, &ours.to_string(), Pick::Ours),
-                    SideAlign::new(&rope, &conflicts, &theirs.to_string(), Pick::Theirs),
+                    SideAlign::new(
+                        &rope,
+                        &conflicts,
+                        &ours.to_string(),
+                        Pick::Ours,
+                        indent_heuristic,
+                    ),
+                    SideAlign::new(
+                        &rope,
+                        &conflicts,
+                        &theirs.to_string(),
+                        Pick::Theirs,
+                        indent_heuristic,
+                    ),
                 ]
             };
             let _ = sender.send(SidesAligned {
                 doc: id,
                 revision,
+                indent_heuristic,
                 aligned,
             });
         });
@@ -830,7 +849,7 @@ impl App {
                 format!("{who} · {label}")
             }
         };
-        let view = DiffView::new(
+        let view = DiffView::new_with(
             DiffSide::new(
                 side(&conflict.ours_label, t!("git-merge-side-current")),
                 &lines(conflict.ours()),
@@ -843,6 +862,7 @@ impl App {
                 None,
                 language,
             ),
+            self.editor.diff_indent_heuristic,
         );
         let title = t!("git-merge-compare-title", name = name, index = i + 1);
         self.editor.show_diff(&title, view);

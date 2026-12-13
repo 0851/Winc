@@ -202,6 +202,10 @@ pub struct Config {
     ///
     /// 各项的可用范围见 [`Config::RULER_RANGE`]。
     pub editor_rulers: Vec<usize>,
+    /// 括号对着色（彩虹括号）：按嵌套层级为配对的括号着色，未配对的括号以错误色标出；默认为是。
+    pub bracket_pair_colorization: Option<bool>,
+    /// 自定义按词移动与双击选词的分词符集合；未设置或为空时使用内置规则。
+    pub word_separators: Option<String>,
     /// 竖向括号对引导线：`false` 不显示，`"active"` 只显示光标所在的括号对，`true` 显示所有
     /// 括号对；默认为不显示。
     pub bracket_pair_guides: Option<BracketGuides>,
@@ -215,6 +219,8 @@ pub struct Config {
     pub diff_inline: Option<bool>,
     /// 差异中较长的未更改内容折叠为一行，默认为是；关闭后差异打开时就是全部展开的。
     pub diff_collapse_unchanged: Option<bool>,
+    /// 差异按缩进启发式切分纯新增/纯删除，默认为是（与 `git diff --indent-heuristic` 一致）。
+    pub diff_indent_heuristic: Option<bool>,
     /// 在行号栏显示行号，默认为是；关闭后折叠箭头、书签和改动标记仍然显示。
     pub line_numbers: Option<bool>,
     /// 显示窗口底部的状态栏，默认为是。

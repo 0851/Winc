@@ -168,6 +168,9 @@ format-eslint-parse-error = Parsing error
 format-eslint-fatal = { $message } ({ $line }:{ $column })
 format-error-position = { " " }({ $line }:{ $column })
 format-file-too-large = The file is too large
+format-json-syntax-error = Invalid JSON at line { $line }, column { $column }
+format-json-depth-limit = JSON nesting is too deep
+format-json-builtin = built-in JSON
 
 ## Installation guide.
 

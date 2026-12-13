@@ -91,6 +91,7 @@ fn compare_view(
     paths: [PathBuf; 2],
     titles: [String; 2],
     opened: [Option<OpenedText>; 2],
+    indent_heuristic: bool,
 ) -> Result<DiffView, String> {
     let versions = opened
         .each_ref()
@@ -104,9 +105,10 @@ fn compare_view(
     let new = read(new, &paths[1])?;
     let language = winc_syntax::detect(&display_name(&paths[1]));
     let [left_title, right_title] = titles;
-    let mut view = DiffView::new(
+    let mut view = DiffView::new_with(
         DiffSide::new(left_title, &old, None, language),
         DiffSide::new(right_title, &new, None, language),
+        indent_heuristic,
     );
     if paths[0] != paths[1] {
         view.file_pair = Some(FilePair { paths, versions });
@@ -198,11 +200,13 @@ impl App {
         let language = right.highlighter.language();
         let sender = self.disk.compares.results.0.clone();
         let titles = names.clone();
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_then(UserEvent::FilesCompared, move || {
             let [old_title, new_title] = titles;
-            let view = DiffView::new(
+            let view = DiffView::new_with(
                 DiffSide::new(old_title, &old.to_string(), None, language),
                 DiffSide::new(new_title, &new.to_string(), None, language),
+                indent_heuristic,
             );
             let origin = Origin::Tree;
             let _ = sender.send(Compared {
@@ -240,9 +244,10 @@ impl App {
             })
             .collect();
         let sender = self.disk.compares.results.0.clone();
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_then(UserEvent::FilesCompared, move || {
             for (left, right, titles, paths, opened) in titled {
-                let view = compare_view(paths, titles, opened);
+                let view = compare_view(paths, titles, opened, indent_heuristic);
                 let names = [&left, &right].map(|path| display_name(path).into_owned());
                 let compared = Compared {
                     origin,

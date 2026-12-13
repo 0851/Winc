@@ -236,6 +236,8 @@ impl App {
                 self.dismiss_lsp_completion();
                 return None;
             };
+            let edited = before
+                .is_some_and(|(doc, revision, _)| doc == cursor.doc && revision != cursor.revision);
             let typed = before.is_some_and(|(doc, revision, head)| {
                 doc == cursor.doc && revision != cursor.revision && head < cursor.head
             });
@@ -250,35 +252,40 @@ impl App {
                 .list
                 .as_ref()
                 .is_some_and(|list| list.incomplete);
-            if valid && !incomplete {
+            if valid {
+                // `isIncomplete` 为真时先保留并过滤已有候选，同时在后台防抖刷新，避免每次击键先收起再弹出导致闪烁。
                 self.show_completion_rows(cursor);
-                return None;
-            }
-            self.dismiss_lsp_completion();
-            if typed {
-                let doc = self.editor.active()?;
-                let after = cursor
-                    .head
-                    .checked_sub(1)
-                    .and_then(|at| doc.text().rope()?.get_char(at));
-                let after = after.map(|ch| ch.to_string());
-                let trigger = self.lsp_find(|_, caps| {
-                    let triggers = &caps.completion.as_ref()?.trigger_characters;
-                    triggers
-                        .iter()
-                        .find(|t| after.as_ref() == Some(*t))
-                        .cloned()
-                });
-                let quote = after.as_deref() == Some("\"") && self.is_manifest(cursor.doc);
-                if trigger.is_some() || quote || cursor.head > cursor.start {
-                    let trigger = if valid && incomplete {
-                        CompletionTrigger::Incomplete
-                    } else if let Some(trigger) = trigger {
-                        CompletionTrigger::Character(trigger)
-                    } else {
-                        CompletionTrigger::Invoked
-                    };
-                    self.lsp.completion.due = Some((now + DEBOUNCE, trigger));
+                if !incomplete {
+                    return None;
+                }
+                if edited {
+                    self.lsp.completion.due = Some((now + DEBOUNCE, CompletionTrigger::Incomplete));
+                }
+            } else {
+                self.dismiss_lsp_completion();
+                if typed {
+                    let doc = self.editor.active()?;
+                    let after = cursor
+                        .head
+                        .checked_sub(1)
+                        .and_then(|at| doc.text().rope()?.get_char(at));
+                    let after = after.map(|ch| ch.to_string());
+                    let trigger = self.lsp_find(|_, caps| {
+                        let triggers = &caps.completion.as_ref()?.trigger_characters;
+                        triggers
+                            .iter()
+                            .find(|t| after.as_ref() == Some(*t))
+                            .cloned()
+                    });
+                    let quote = after.as_deref() == Some("\"") && self.is_manifest(cursor.doc);
+                    if trigger.is_some() || quote || cursor.head > cursor.start {
+                        let trigger = if let Some(trigger) = trigger {
+                            CompletionTrigger::Character(trigger)
+                        } else {
+                            CompletionTrigger::Invoked
+                        };
+                        self.lsp.completion.due = Some((now + DEBOUNCE, trigger));
+                    }
                 }
             }
         }

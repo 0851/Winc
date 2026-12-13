@@ -7,9 +7,14 @@
 
 use std::path::Path;
 
+mod filter;
 mod source;
 mod xlsx;
 
+pub use filter::{
+    ColumnFilter, MAX_UNIQUE_VALUES, SheetFilter, SortOrder, UniqueValues, ValueSelection,
+    contains_ignore_case, parse_numeric, unique_values,
+};
 pub use source::{field_at, field_start};
 
 /// 每张工作表最多读的行数（行）：xlsx 格式规定的行数上限，csv、tsv 取同一个值。
@@ -277,10 +282,27 @@ impl Sheet {
         if single || self.merges.contains(&area) {
             return self.cell(area.top, area.left).to_owned();
         }
+        self.copy_row_iter(area.top..=area.bottom, area.left, area.right)
+    }
+
+    /// 复制指定的可见行序列 `rows` 中 `left..=right` 列的文字（用于筛选/排序后的选区复制）。
+    pub fn copy_rows(&self, rows: &[usize], left: usize, right: usize) -> String {
+        if rows.len() == 1 && left == right {
+            return self.cell(rows[0], left).to_owned();
+        }
+        self.copy_row_iter(rows.iter().copied(), left, right)
+    }
+
+    fn copy_row_iter(
+        &self,
+        rows: impl Iterator<Item = usize>,
+        left: usize,
+        right: usize,
+    ) -> String {
         let mut out = String::new();
-        for row in area.top..=area.bottom {
-            for column in area.left..=area.right {
-                if column > area.left {
+        for row in rows {
+            for column in left..=right {
+                if column > left {
                     out.push('\t');
                 }
                 let text = self.cell(row, column);

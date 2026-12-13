@@ -429,6 +429,7 @@ impl App {
                     .contains(&doc.text().line_of(doc.selection.head));
                 let markdown = doc.preview_kind() == Some(winc_editor::PreviewKind::Markdown);
                 let in_repo = doc.path.as_deref().is_some_and(|p| self.in_repo(p));
+                let editable = doc.readonly_reason().is_none();
                 let active = self.editor.active().is_some_and(|doc| doc.id == *id);
                 let navigation = [
                     NavigationKind::Implementation,
@@ -438,7 +439,7 @@ impl App {
                 .into_iter()
                 .filter(|&kind| active && self.lsp_navigation_available(kind));
                 let mut menu = editor_menu(
-                    doc.readonly_reason().is_none(),
+                    (editable, editable || doc.can_format_large()),
                     !doc.selection.is_empty(),
                     bookmarked,
                     markdown,
@@ -764,14 +765,14 @@ impl App {
                 let Some(doc) = self.editor.document(*id) else {
                     return;
                 };
-                let editable = doc.readonly_reason().is_none() && !doc.is_large();
+                let editable = doc.readonly_reason().is_none();
                 indent_menu(indent_size_title(doc.indent()), editable)
             }
             MenuTarget::LineEnding(id) => {
                 let Some(doc) = self.editor.document(*id) else {
                     return;
                 };
-                let editable = doc.readonly_reason().is_none() && !doc.is_large();
+                let editable = doc.readonly_reason().is_none();
                 line_ending_menu(doc.line_ending, editable)
             }
             MenuTarget::Encoding(id) => {

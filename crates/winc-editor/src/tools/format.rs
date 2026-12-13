@@ -8,6 +8,7 @@ pub(super) mod command;
 mod discover;
 mod fragment;
 mod install;
+pub mod json;
 mod place;
 mod required;
 mod temp;
@@ -47,6 +48,7 @@ use winc_i18n::t;
 use winc_syntax::Language;
 
 use crate::document::content::Content;
+use crate::document::large::LargeText;
 use crate::tools::shell::process::{self, MAX_OUTPUT, RunError};
 use crate::tools::shell::{Shell, is_executable};
 use crate::{Document, display_name};
@@ -366,9 +368,13 @@ impl Plan {
                     Origin::Settings,
                 )
                 .ok()?;
-                plan.range = self.range.clone();
                 plan.language = self.language;
                 plan.task = self.task;
+                if let Some(range) = &self.range
+                    && let Err(e) = plan.restrict(range)
+                {
+                    return Some(Err(e));
+                }
                 return Some(Ok(plan));
             }
         }
@@ -415,7 +421,9 @@ impl Plan {
         if !self.is_guess()
             && let Err(unsupported) = self.range_args()
         {
-            if self.auto.is_some() || self.args.iter().any(|a| a == ESLINT_DRY_RUN) {
+            if (self.auto.is_some() && self.language != "Markdown")
+                || self.args.iter().any(|a| a == ESLINT_DRY_RUN)
+            {
                 return Err(unsupported);
             }
             if passes_file(&self.args) || uses_temp_file(&self.args) {
@@ -437,6 +445,14 @@ impl Plan {
     /// 返回只格式化一部分时加在命令末尾的参数；工具不支持时返回原因。
     fn range_args(&self) -> Result<&'static [&'static str], FormatError> {
         let tool = self.tool();
+        // Prettier 的 `--range-start`/`--range-end` 不支持 Markdown（返回原文不变），
+        // 交由调用方按片段切出所选内容格式化。
+        if tool == "prettier" && self.language == "Markdown" {
+            return Err(FormatError::Unavailable(t!(
+                "format-no-range",
+                tool = tool.as_ref()
+            )));
+        }
         tools::range_args(&tool, &self.args)
             .ok_or_else(|| FormatError::Unavailable(t!("format-no-range", tool = tool.as_ref())))
     }
@@ -671,6 +687,28 @@ pub struct Job {
     pub timeout: Duration,
 }
 
+/// 一次大文件流式格式化任务：原文流式喂给外部工具，输出流式落盘并重新建索引。
+pub struct LargeJob {
+    /// 要运行的命令计划。
+    pub plan: Plan,
+    /// 送去格式化的大文件副本。
+    pub text: LargeText,
+    /// 文档的换行风格，工具输出的换行符统一转换为它。
+    pub line_ending: LineEnding,
+    /// 允许工具运行的最长时间，超时后连同子进程一起终止。
+    pub timeout: Duration,
+}
+
+/// 大文件流式格式化的结果。
+pub struct LargeFormatted {
+    /// 格式化并重建索引后的新 [`LargeText`]（保留原文件版本信息供保存前冲突检查）。
+    pub text: LargeText,
+    /// 格式化后的总行数。
+    pub lines: u64,
+    /// 使用的工具名。
+    pub tool: String,
+}
+
 /// 格式化的结果。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Formatted {
@@ -852,6 +890,85 @@ impl Formatter {
         path
     }
 
+    /// 定位计划要运行的程序；找不到时返回带预设提示的 [`FormatError`]。
+    fn locate_program(&self, plan: &Plan, tool: &str) -> Result<PathBuf, FormatError> {
+        self.locate_for(plan)
+            .ok_or_else(unknown_tool_status)?
+            .ok_or_else(|| {
+                let message = match &plan.auto {
+                    Some((preset, Some(reason))) => {
+                        let (preset, reason) = (*preset, reason.as_str());
+                        t!(
+                            "format-preset-tool-not-found",
+                            preset = preset,
+                            reason = reason,
+                            tool = tool
+                        )
+                    }
+                    _ => t!("format-tool-not-found", tool = tool),
+                };
+                match &plan.program {
+                    Program::Search(name) => FormatError::missing(message, name),
+                    _ => FormatError::missing(message, ""),
+                }
+            })
+    }
+
+    /// 展开命令参数并构造本机/WSL/远端可执行命令。
+    fn build_command(
+        &self,
+        plan: &Plan,
+        program: &Path,
+        file: &Path,
+        temp: Option<&Path>,
+        range_args: &[String],
+        place: Option<&crate::wsl::Location>,
+    ) -> (std::process::Command, Vec<OsString>) {
+        let remote = winc_backend::is_remote(&plan.file);
+        let dir = plan.file.parent().unwrap_or(Path::new("/"));
+        let edition = plan
+            .args
+            .iter()
+            .any(|arg| arg.contains(command::RUST_EDITION))
+            .then(|| tools::rust_edition(dir))
+            .flatten();
+        let args: Vec<_> = plan.args[1..]
+            .iter()
+            .chain(range_args)
+            .map(|arg| command::expand(arg, file, temp, edition.as_deref()))
+            .collect();
+        let cwd = dir
+            .ancestors()
+            .find(|d| winc_backend::fs::is_dir(d))
+            .unwrap_or(Path::new("/"));
+
+        let mut command = match place.zip(crate::wsl::locate_here(cwd)) {
+            Some((place, cwd)) => {
+                let mut command = self.0.shell.command(Path::new("wsl.exe"));
+                let path = crate::wsl::login_path(&place.distro);
+                crate::wsl::enter_login(&mut command, &place.distro, &cwd.path, path.as_deref());
+                command.env("WSLENV", crate::wsl::FORMAT_ENV).arg(program);
+                command
+            }
+            None if remote => {
+                let mut command = std::process::Command::new(program);
+                command.current_dir(cwd);
+                command.envs(crate::remote_env::tool_env(cwd, true));
+                command
+            }
+            None => {
+                let mut command = self.0.shell.command(program);
+                command.current_dir(cwd);
+                command
+            }
+        };
+        command
+            .args(&args)
+            .env("WINC_FILE", file)
+            .stderr(Stdio::piped());
+        (command, args)
+    }
+
     /// 运行格式化工具，检查并整理输出，算出逐行的修改。
     ///
     /// 会阻塞到工具结束、超时或被取消，应在后台线程调用。
@@ -868,27 +985,7 @@ impl Formatter {
             }
             _ => Vec::new(),
         };
-        let program = self
-            .locate_for(plan)
-            .ok_or_else(unknown_tool_status)?
-            .ok_or_else(|| {
-                let message = match &plan.auto {
-                    Some((preset, Some(reason))) => {
-                        let (preset, reason, tool) = (*preset, reason.as_str(), tool.as_str());
-                        t!(
-                            "format-preset-tool-not-found",
-                            preset = preset,
-                            reason = reason,
-                            tool = tool
-                        )
-                    }
-                    _ => t!("format-tool-not-found", tool = tool.as_str()),
-                };
-                match &plan.program {
-                    Program::Search(name) => FormatError::missing(message, name),
-                    _ => FormatError::missing(message, ""),
-                }
-            })?;
+        let program = self.locate_program(plan, &tool)?;
 
         // 发行版内的工具只接受发行版内的路径，远端主机上的工具只接受那台主机上的路径。
         let remote = winc_backend::is_remote(&plan.file);
@@ -927,96 +1024,22 @@ impl Formatter {
         let on_disk = (passes_file(&plan.args) && !remote && place.is_none())
             .then(|| winc_backend::fs::read(&plan.file).ok())
             .flatten();
-        let dir = plan.file.parent().unwrap_or(Path::new("/"));
-        let edition = plan
-            .args
-            .iter()
-            .any(|arg| arg.contains(command::RUST_EDITION))
-            .then(|| tools::rust_edition(dir))
-            .flatten();
-        let args: Vec<_> = plan.args[1..]
-            .iter()
-            .chain(&range_args)
-            .map(|arg| {
-                let temp = temp.as_ref().map(temp::TempFile::path);
-                command::expand(arg, &file, temp, edition.as_deref())
-            })
-            .collect();
-        // 工作目录取文件所在的目录（工具从这里向上查找配置）；该目录已被删除时取向上第一个
-        // 仍存在的目录。
-        let cwd = dir
-            .ancestors()
-            .find(|d| winc_backend::fs::is_dir(d))
-            .unwrap_or(Path::new("/"));
-
-        let mut command = match place.zip(crate::wsl::locate_here(cwd)) {
-            Some((place, cwd)) => {
-                let mut command = self.0.shell.command(Path::new("wsl.exe"));
-                let path = crate::wsl::login_path(&place.distro);
-                crate::wsl::enter_login(&mut command, &place.distro, &cwd.path, path.as_deref());
-                command.env("WSLENV", crate::wsl::FORMAT_ENV).arg(&program);
-                command
-            }
-            // 远端的工具在那台主机上运行（工作目录在远端时由 `process::run` 交给远端）：不带
-            // 本机的环境，`PATH` 用那台主机上登录 shell 的，工具由此找到它依赖的程序。用户为
-            // 那台主机设置的变量随后加上。
-            None if remote => {
-                let mut command = std::process::Command::new(&program);
-                command.current_dir(cwd);
-                command.envs(crate::remote_env::tool_env(cwd, true));
-                command
-            }
-            None => {
-                let mut command = self.0.shell.command(&program);
-                command.current_dir(cwd);
-                command
-            }
-        };
-        command
-            .args(&args)
-            .env("WINC_FILE", &file)
-            .stderr(Stdio::piped());
+        let (mut command, args) = self.build_command(
+            plan,
+            &program,
+            &file,
+            temp.as_ref().map(temp::TempFile::path),
+            &range_args,
+            place.as_ref(),
+        );
 
         let input = if temp.is_some() {
             Vec::new()
         } else {
             input.into_bytes()
         };
-        let output = match process::run(&mut command, input, job.timeout, cancel) {
-            Ok(output) => output,
-            Err(RunError::Spawn(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-                let message = t!("format-tool-not-found", tool = tool.as_str());
-                return Err(FormatError::missing(message, &tool));
-            }
-            Err(RunError::Spawn(e)) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                return Err(FormatError::Failed(t!(
-                    "format-no-permission",
-                    tool = tool.as_str()
-                )));
-            }
-            Err(RunError::Spawn(e)) => {
-                let (tool, error) = (tool.as_str(), e.to_string());
-                return Err(FormatError::Failed(t!(
-                    "format-spawn-failed",
-                    tool = tool,
-                    error = error
-                )));
-            }
-            Err(RunError::Timeout) => {
-                let (tool, count) = (tool.as_str(), job.timeout.as_secs_f32().round() as u64);
-                return Err(FormatError::Failed(t!(
-                    "format-timeout",
-                    tool = tool,
-                    count = count
-                )));
-            }
-            Err(RunError::TooLarge) => {
-                let (tool, size) = (tool.as_str(), MAX_OUTPUT >> 20);
-                let message = t!("format-output-too-large", tool = tool, size = size);
-                return Err(FormatError::Failed(message));
-            }
-            Err(RunError::Cancelled) => return Err(FormatError::Cancelled),
-        };
+        let output = process::run(&mut command, input, job.timeout, cancel)
+            .map_err(|e| map_run_error(e, &tool, job.timeout))?;
 
         if on_disk.is_some_and(|before| winc_backend::fs::read(&plan.file).ok() != Some(before)) {
             return Err(FormatError::Failed(t!(
@@ -1027,43 +1050,20 @@ impl Formatter {
 
         let stderr = String::from_utf8_lossy(&output.stderr);
         let name = display_name(&plan.file);
-        let transcript = || {
-            let status = match output.status.code() {
-                Some(code) => t!("format-exit-code", code = code),
-                None => t!("format-killed-by-signal").to_owned(),
-            };
-            let command = std::iter::once(tool.as_str().into())
-                .chain(args.iter().map(|a| a.to_string_lossy()))
-                .map(|a| {
-                    if a.contains(' ') {
-                        format!("'{a}'").into()
-                    } else {
-                        a
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(" ");
-            let note = t!("format-transcript-note", status = status);
-            format!("$ {command} < {name}\n{note}\n\n{stderr}")
-        };
+        let transcript = || build_transcript(&tool, &args, &name, output.status, &stderr);
         // ESLint 不直接输出修复后的内容，见 `eslint_output`。仍有无法自动修复的问题时退出码是 1，
         // 不算失败。按参数 `--fix-dry-run` 识别，而不是按程序名：项目里的路径是
         // `node_modules/.bin/eslint`，Windows 上是 `eslint.cmd`，用户也可能在外面套一层 `npx`。
         let eslint = plan.args.iter().any(|a| a == ESLINT_DRY_RUN);
         let finished = output.status.success() || (eslint && output.status.code() == Some(1));
         if !finished {
-            for line in stderr.lines() {
-                eprintln!("winc: {tool}: {line}");
-            }
-            let message =
-                summary(&stderr, &tool, &name).unwrap_or_else(|| match output.status.code() {
-                    Some(code) => t!("format-tool-error", tool = tool.as_str(), code = code),
-                    None => t!("format-tool-exited", tool = tool.as_str()),
-                });
-            return Err(FormatError::Tool {
-                message,
-                output: transcript(),
-            });
+            return Err(tool_failed(
+                &tool,
+                &name,
+                output.status,
+                &stderr,
+                transcript(),
+            ));
         }
         // 用临时文件的命令在标准输出里只打印处理情况，结果在临时文件里。
         let stdout = match &temp {
@@ -1106,6 +1106,453 @@ impl Formatter {
             lines,
             tool,
         })
+    }
+
+    /// 以流式 I/O 运行外部格式化工具处理大文件（> 16 MiB），不把全文载入内存，也不受 64 MiB
+    /// `MAX_OUTPUT` 缓冲上限约束。
+    ///
+    /// 原文通过 [`LargeText::write_to`] 边读边写进子进程标准输入（或同目录临时文件），子进程
+    /// 标准输出边校验 UTF-8、去 BOM、统一换行符，边落盘到缓存目录匿名临时文件，结束后并行
+    /// 建索引为新的 [`LargeText`]。
+    ///
+    /// # Errors
+    ///
+    /// 远端大文件、ESLint 报告模式、找不到程序、工具出错/超时/取消或输出不是合法 UTF-8 时
+    /// 返回 [`FormatError`]。
+    pub fn run_large(
+        &self,
+        job: LargeJob,
+        cancel: &Cancel,
+    ) -> Result<Option<LargeFormatted>, FormatError> {
+        use std::io::{Read, Write};
+
+        let plan = &self.resolve(&job.plan)?;
+        let tool = plan.tool().into_owned();
+        if plan.args.iter().any(|a| a == ESLINT_DRY_RUN) {
+            return Err(FormatError::Unavailable(
+                t!("format-file-too-large").to_owned(),
+            ));
+        }
+        let remote = winc_backend::is_remote(&plan.file);
+        if remote {
+            return Err(FormatError::Unavailable(
+                t!("format-file-too-large").to_owned(),
+            ));
+        }
+
+        let program = self.locate_program(plan, &tool)?;
+
+        let place = crate::wsl::locate_here(&plan.file);
+        let file = match &place {
+            Some(place) => PathBuf::from(&place.path),
+            None => plan.file.clone(),
+        };
+        let temp = if uses_temp_file(&plan.args) {
+            if place.is_some() {
+                let message = t!("format-temp-file-local-only", tool = tool.as_str());
+                return Err(FormatError::Failed(message));
+            }
+            let created = temp::TempFile::create_with(&plan.file, |f| {
+                let mut writer = std::io::BufWriter::with_capacity(128 << 10, f);
+                job.text.write_to(&mut writer)?;
+                writer.flush()
+            });
+            Some(created.map_err(|e| temp_file_failed(&e))?)
+        } else {
+            None
+        };
+
+        let (mut command, args) = self.build_command(
+            plan,
+            &program,
+            &file,
+            temp.as_ref().map(temp::TempFile::path),
+            &[],
+            place.as_ref(),
+        );
+
+        let stdin_writer: Option<process::StdinWriter> = if temp.is_some() {
+            None
+        } else {
+            let input_text = job
+                .text
+                .try_clone()
+                .map_err(|e| FormatError::Failed(e.to_string()))?;
+            Some(Box::new(move |stdin| {
+                let mut writer = std::io::BufWriter::with_capacity(128 << 10, stdin);
+                let _ = input_text.write_to(&mut writer);
+                let _ = writer.flush();
+            }))
+        };
+
+        let max_output = job.text.total_bytes().saturating_mul(4).max(256 << 20);
+        let scratch =
+            LargeText::open_formatted_scratch().map_err(|e| FormatError::Failed(e.to_string()))?;
+        let norm = Arc::new(Mutex::new(Some(NormalizeWriter::new(
+            scratch,
+            job.line_ending,
+            max_output,
+        ))));
+        let sink_norm = Arc::clone(&norm);
+        let use_temp = temp.is_some();
+        let stdout_sink: process::StdoutSink = if use_temp {
+            Box::new(|_| Ok(()))
+        } else {
+            Box::new(move |chunk| {
+                let mut guard = sink_norm.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(writer) = guard.as_mut() {
+                    writer.push(chunk)?;
+                }
+                Ok(())
+            })
+        };
+
+        let (status, stderr_bytes) =
+            process::run_streaming(&mut command, stdin_writer, stdout_sink, job.timeout, cancel)
+                .map_err(|e| match e {
+                    RunError::TooLarge => FormatError::Failed(t!(
+                        "format-output-too-large",
+                        tool = tool.as_str(),
+                        size = max_output >> 20
+                    )),
+                    other => map_run_error(other, &tool, job.timeout),
+                })?;
+
+        let stderr = String::from_utf8_lossy(&stderr_bytes);
+        let name = display_name(&plan.file);
+        let transcript = || build_transcript(&tool, &args, &name, status, &stderr);
+
+        if !status.success() {
+            return Err(tool_failed(&tool, &name, status, &stderr, transcript()));
+        }
+
+        let mut writer = norm
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .ok_or_else(|| FormatError::Failed(t!("format-no-output", tool = tool.as_str())))?;
+
+        if let Some(temp) = &temp {
+            let mut reader = temp.open().map_err(|e| temp_file_failed(&e))?;
+            let mut buf = vec![0u8; 128 << 10];
+            loop {
+                let n = reader.read(&mut buf).map_err(|e| temp_file_failed(&e))?;
+                if n == 0 {
+                    break;
+                }
+                writer.push(&buf[..n]).map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::FileTooLarge {
+                        FormatError::Failed(t!(
+                            "format-output-too-large",
+                            tool = tool.as_str(),
+                            size = max_output >> 20
+                        ))
+                    } else {
+                        FormatError::Failed(e.to_string())
+                    }
+                })?;
+            }
+        }
+
+        let (out, bytes, lines, not_utf8) = writer
+            .finish()
+            .map_err(|e| FormatError::Failed(e.to_string()))?;
+
+        if not_utf8 {
+            return Err(FormatError::Failed(t!(
+                "format-output-not-utf8",
+                tool = tool.as_str()
+            )));
+        }
+        if bytes == 0 {
+            let message = t!("format-no-output", tool = tool.as_str());
+            return Err(if stderr.trim().is_empty() {
+                FormatError::Failed(message)
+            } else {
+                FormatError::Tool {
+                    message,
+                    output: transcript(),
+                }
+            });
+        }
+        if job.text.original_changed() {
+            return Err(FormatError::Failed(
+                t!("editor-original-changed").to_owned(),
+            ));
+        }
+
+        let mut out = out;
+        if bytes == job.text.total_bytes() {
+            out.flush()
+                .map_err(|e| FormatError::Failed(e.to_string()))?;
+            let mut file = out
+                .into_inner()
+                .map_err(|e| FormatError::Failed(e.into_error().to_string()))?;
+            if job
+                .text
+                .equals_file(&mut file)
+                .map_err(|e| FormatError::Failed(e.to_string()))?
+            {
+                return Ok(None);
+            }
+            out = std::io::BufWriter::with_capacity(128 << 10, file);
+        }
+
+        let formatted = job
+            .text
+            .finish_formatted(out)
+            .map_err(|e| FormatError::Failed(e.to_string()))?;
+        Ok(Some(LargeFormatted {
+            text: formatted,
+            lines,
+            tool,
+        }))
+    }
+}
+
+/// 把底层进程运行错误转换为面向用户的 [`FormatError`]。
+fn map_run_error(err: RunError, tool: &str, timeout: Duration) -> FormatError {
+    match err {
+        RunError::Spawn(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let message = t!("format-tool-not-found", tool = tool);
+            FormatError::missing(message, tool)
+        }
+        RunError::Spawn(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            FormatError::Failed(t!("format-no-permission", tool = tool))
+        }
+        RunError::Spawn(e) => {
+            let error = e.to_string();
+            FormatError::Failed(t!("format-spawn-failed", tool = tool, error = error))
+        }
+        RunError::Timeout => {
+            let count = timeout.as_secs_f32().round() as u64;
+            FormatError::Failed(t!("format-timeout", tool = tool, count = count))
+        }
+        RunError::TooLarge => {
+            let size = MAX_OUTPUT >> 20;
+            FormatError::Failed(t!("format-output-too-large", tool = tool, size = size))
+        }
+        RunError::Cancelled => FormatError::Cancelled,
+    }
+}
+
+/// 构造外部工具非零退出时的 [`FormatError::Tool`] 并输出标准错误到日志。
+fn tool_failed(
+    tool: &str,
+    name: &str,
+    status: std::process::ExitStatus,
+    stderr: &str,
+    output: String,
+) -> FormatError {
+    for line in stderr.lines() {
+        eprintln!("winc: {tool}: {line}");
+    }
+    let message = summary(stderr, tool, name).unwrap_or_else(|| match status.code() {
+        Some(code) => t!("format-tool-error", tool = tool, code = code),
+        None => t!("format-tool-exited", tool = tool),
+    });
+    FormatError::Tool { message, output }
+}
+
+/// 拼装外部工具的完整错误记录，供「查看输出」面板展示。
+fn build_transcript(
+    tool: &str,
+    args: &[OsString],
+    name: &str,
+    status: std::process::ExitStatus,
+    stderr: &str,
+) -> String {
+    let status = match status.code() {
+        Some(code) => t!("format-exit-code", code = code),
+        None => t!("format-killed-by-signal").to_owned(),
+    };
+    let command = std::iter::once(Cow::Borrowed(tool))
+        .chain(args.iter().map(|a| a.to_string_lossy()))
+        .map(|a| {
+            if a.contains(' ') {
+                format!("'{a}'").into()
+            } else {
+                a
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let note = t!("format-transcript-note", status = status);
+    format!("$ {command} < {name}\n{note}\n\n{stderr}")
+}
+
+/// 流式规范化外部工具输出：跳过开头可选 UTF-8 BOM、跨块校验 UTF-8、统一换行符并统计行数。
+struct NormalizeWriter<W: std::io::Write> {
+    out: W,
+    target: &'static [u8],
+    max_bytes: u64,
+    bom_pos: u8,
+    utf8_tail: [u8; 4],
+    utf8_tail_len: usize,
+    pending_cr: bool,
+    not_utf8: bool,
+    bytes: u64,
+    lines: u64,
+}
+
+impl<W: std::io::Write> NormalizeWriter<W> {
+    fn new(out: W, ending: LineEnding, max_bytes: u64) -> Self {
+        Self {
+            out,
+            target: ending.as_str().as_bytes(),
+            max_bytes,
+            bom_pos: 0,
+            utf8_tail: [0; 4],
+            utf8_tail_len: 0,
+            pending_cr: false,
+            not_utf8: false,
+            bytes: 0,
+            lines: 0,
+        }
+    }
+
+    fn push(&mut self, mut chunk: &[u8]) -> std::io::Result<()> {
+        if self.not_utf8 || chunk.is_empty() {
+            return Ok(());
+        }
+        if self.bom_pos < 3 {
+            const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
+            while !chunk.is_empty() && (self.bom_pos as usize) < 3 {
+                if chunk[0] == BOM[self.bom_pos as usize] {
+                    self.bom_pos += 1;
+                    chunk = &chunk[1..];
+                } else {
+                    let prefix = &BOM[..self.bom_pos as usize];
+                    self.bom_pos = 3;
+                    if !prefix.is_empty() {
+                        self.push_utf8(prefix)?;
+                    }
+                    break;
+                }
+            }
+            if chunk.is_empty() {
+                return Ok(());
+            }
+        }
+        self.push_utf8(chunk)
+    }
+
+    fn push_utf8(&mut self, chunk: &[u8]) -> std::io::Result<()> {
+        let mut slice = chunk;
+        if self.utf8_tail_len > 0 {
+            let mut combined = [0u8; 8];
+            combined[..self.utf8_tail_len].copy_from_slice(&self.utf8_tail[..self.utf8_tail_len]);
+            let take = slice.len().min(4);
+            combined[self.utf8_tail_len..self.utf8_tail_len + take].copy_from_slice(&slice[..take]);
+            let total = self.utf8_tail_len + take;
+            let complete = crate::document::large::complete_prefix(&combined[..total]);
+            if complete == 0 {
+                if total >= 4 {
+                    self.not_utf8 = true;
+                    return Ok(());
+                }
+                self.utf8_tail[..total].copy_from_slice(&combined[..total]);
+                self.utf8_tail_len = total;
+                return Ok(());
+            }
+            if std::str::from_utf8(&combined[..complete]).is_err() {
+                self.not_utf8 = true;
+                return Ok(());
+            }
+            self.write_normalized(&combined[..complete])?;
+            let consumed_from_slice = complete.saturating_sub(self.utf8_tail_len);
+            self.utf8_tail_len = 0;
+            slice = &slice[consumed_from_slice..];
+        }
+
+        let complete = crate::document::large::complete_prefix(slice);
+        let head = &slice[..complete];
+        let tail = &slice[complete..];
+        if !head.is_empty() {
+            if std::str::from_utf8(head).is_err() {
+                self.not_utf8 = true;
+                return Ok(());
+            }
+            self.write_normalized(head)?;
+        }
+        if !tail.is_empty() {
+            if tail.len() >= 4 {
+                self.not_utf8 = true;
+                return Ok(());
+            }
+            self.utf8_tail[..tail.len()].copy_from_slice(tail);
+            self.utf8_tail_len = tail.len();
+        }
+        Ok(())
+    }
+
+    fn write_normalized(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        let mut start = 0;
+        for (i, &b) in bytes.iter().enumerate() {
+            if self.pending_cr {
+                self.pending_cr = false;
+                if b == b'\n' {
+                    self.emit_newline()?;
+                    start = i + 1;
+                    continue;
+                }
+                self.emit_newline()?;
+            }
+            if b == b'\r' {
+                if i > start {
+                    self.emit_raw(&bytes[start..i])?;
+                }
+                self.pending_cr = true;
+                start = i + 1;
+            } else if b == b'\n' {
+                if i > start {
+                    self.emit_raw(&bytes[start..i])?;
+                }
+                self.emit_newline()?;
+                start = i + 1;
+            }
+        }
+        if start < bytes.len() {
+            self.emit_raw(&bytes[start..])?;
+        }
+        Ok(())
+    }
+
+    fn emit_raw(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        let next = self.bytes.saturating_add(bytes.len() as u64);
+        if next > self.max_bytes {
+            return Err(std::io::Error::from(std::io::ErrorKind::FileTooLarge));
+        }
+        self.out.write_all(bytes)?;
+        self.bytes = next;
+        Ok(())
+    }
+
+    fn emit_newline(&mut self) -> std::io::Result<()> {
+        let next = self.bytes.saturating_add(self.target.len() as u64);
+        if next > self.max_bytes {
+            return Err(std::io::Error::from(std::io::ErrorKind::FileTooLarge));
+        }
+        self.out.write_all(self.target)?;
+        self.bytes = next;
+        self.lines += 1;
+        Ok(())
+    }
+
+    fn finish(mut self) -> std::io::Result<(W, u64, u64, bool)> {
+        if self.bom_pos > 0 && self.bom_pos < 3 {
+            self.not_utf8 = true;
+        }
+        if self.utf8_tail_len > 0 {
+            self.not_utf8 = true;
+        }
+        if !self.not_utf8 && self.pending_cr {
+            self.emit_newline()?;
+        }
+        if self.bytes > 0 {
+            self.lines = self.lines.max(1);
+        }
+        Ok((self.out, self.bytes, self.lines, self.not_utf8))
     }
 }
 
@@ -1271,6 +1718,65 @@ impl Document {
             Content::Rope(rope) => Ok(rope.clone()),
             Content::Large(_) => Err(t!("format-file-too-large").to_owned()),
         }
+    }
+
+    /// 当前大文件是否允许仅因「超长行」只读而被内置流式格式化器改写。
+    fn large_format_allowed(&self) -> bool {
+        self.is_overlong_large_only() || self.readonly_reason().is_none()
+    }
+
+    /// 是否支持流式格式化当前大文档（含仅因超长行只读打开的单行大文件）。
+    pub fn can_format_large(&self) -> bool {
+        matches!(&self.text, Content::Large(large) if large.is_utf8())
+            && self.large_format_allowed()
+    }
+
+    /// 返回要交给内置流式格式化器的大文件内容（深拷贝文件句柄和片段表）。
+    ///
+    /// 允许仅因「存在超长行」而只读打开的 UTF-8 大文件（如单行压缩 JSON）直接格式化，格式化
+    /// 换行后自动恢复可编辑；其他只读原因（用户锁定、二进制、非 UTF-8 等）仍拒绝。
+    ///
+    /// # Errors
+    ///
+    /// 文档不可格式化、不是 UTF-8 大文件或复制文件句柄失败时返回原因。
+    pub fn large_format_source(&self) -> Result<LargeText, String> {
+        if !self.large_format_allowed()
+            && let Some(reason) = self.readonly_reason()
+        {
+            return Err(reason.to_owned());
+        }
+        match &self.text {
+            Content::Large(large) if large.is_utf8() => {
+                large.try_clone().map_err(|e| e.to_string())
+            }
+            Content::Large(_) => Err(t!("editor-readonly-not-utf8").to_owned()),
+            Content::Rope(_) => Err(t!("format-file-too-large").to_owned()),
+        }
+    }
+
+    /// 用流式格式化产生的新 [`LargeText`] 替换当前大文件内容，并标记为未保存。
+    ///
+    /// 文档版本号与发起格式化时的 `expected_revision` 不一致、或期间被锁定为只读时不做改动，
+    /// 返回 `false`。替换后按新内容重算只读状态（超长行拆开后自动恢复可编辑）。
+    pub fn apply_formatted_large(
+        &mut self,
+        expected_revision: u64,
+        formatted: LargeText,
+        line_ending: LineEnding,
+    ) -> bool {
+        if self.revision != expected_revision || self.is_user_locked() {
+            return false;
+        }
+        let readonly = formatted.has_overlong_lines() || !formatted.is_utf8();
+        self.replace_text(Content::Large(Box::new(formatted)), line_ending);
+        self.readonly = readonly;
+        self.history.clear();
+        self.forget_replaced();
+        self.history.mark_unsaved();
+        self.selection = Selection::point(0);
+        self.goal_cell = None;
+        self.after_change(0);
+        true
     }
 
     /// 用格式化的结果替换内容：算一次修改，⌘Z 一次还原；选区跟随原来的文字移动，并重新检测缩进。

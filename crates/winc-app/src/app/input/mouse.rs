@@ -138,11 +138,20 @@ impl App {
                 | Drag::OutlineDivider { .. }
                 | Drag::CommitDrawerDivider { .. }
         );
+        let persist_layout = matches!(
+            self.pointer.drag,
+            Drag::TerminalDivider { .. }
+                | Drag::TerminalListEdge { .. }
+                | Drag::OutlineDivider { .. }
+        );
         if matches!(self.pointer.drag, Drag::TerminalDivider { .. }) {
             self.terminal_dragging(false);
         }
         if matches!(self.pointer.drag, Drag::Splitter { .. }) {
             self.remember_panel_width();
+        }
+        if persist_layout {
+            self.remember_session();
         }
         if matches!(self.pointer.drag, Drag::ImageResize) {
             self.finish_image_resize();

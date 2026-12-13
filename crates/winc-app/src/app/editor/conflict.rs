@@ -101,7 +101,7 @@ impl App {
         let mine = doc.text_range(0, usize::MAX).unwrap_or_default();
         let language = doc.highlighter.language();
         let path = doc.path.clone();
-        let view = DiffView::new(
+        let view = DiffView::new_with(
             DiffSide::new(
                 t!("git-disk-conflict-side-disk"),
                 &disk,
@@ -109,6 +109,7 @@ impl App {
                 language,
             ),
             DiffSide::new(t!("git-disk-conflict-side-unsaved"), &mine, None, language),
+            self.editor.diff_indent_heuristic,
         );
         if view.is_identical() {
             self.take_disk_version(id);

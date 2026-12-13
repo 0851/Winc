@@ -38,10 +38,11 @@ impl App {
             rev = short(&rev)
         );
         let sender = self.git.log.results.0.clone();
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let view = tool
                 .map_err(|e| unusable(&e))
-                .and_then(|git| local_diff(&git, &root, &rev, &path))
+                .and_then(|git| local_diff(&git, &root, &rev, &path, indent_heuristic))
                 .map(Box::new);
             let _ = sender.send(Loaded::LocalDiff { title, view });
         });

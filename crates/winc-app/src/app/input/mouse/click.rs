@@ -276,6 +276,14 @@ impl App {
                 self.close_color_picker(false);
             }
         }
+        if self.preview.table_layout.filter_popover.is_some() {
+            if button == MouseButton::Left && self.press_table_filter(x, y) {
+                return;
+            }
+            if button != MouseButton::Left {
+                self.close_table_filter();
+            }
+        }
         if self.git.log.refs_popover.is_some() && button == MouseButton::Left {
             let double = self.click_count(x, y) == 2;
             if self.click_log_refs_popover(x, y, double) {
@@ -383,6 +391,9 @@ impl App {
             {
                 return;
             }
+            if self.right_click_table_header(x, y) {
+                return;
+            }
             self.context_click(x, y);
             return;
         }
@@ -411,8 +422,20 @@ impl App {
             self.click_plugin_input(x, y);
             return;
         }
-        // 设置浮层位于最上层，打开时所有点击都先交给它。
+        // 设置浮层位于最上层，打开时所有点击都先交给它；独立设置窗口先响应无边框缩放与窗口按钮。
         if self.settings.open {
+            if self.is_settings_window() {
+                if let Some(direction) = self.resize_edge_at(x, y) {
+                    if let Some(window) = &self.window.handle {
+                        let _ = window.drag_resize_window(direction);
+                    }
+                    return;
+                }
+                if let Some(control) = self.window_control_at(x, y) {
+                    self.pointer.control_pressed = Some(control);
+                    return;
+                }
+            }
             self.click_settings(x, y);
             return;
         }

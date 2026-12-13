@@ -82,13 +82,16 @@ impl Setting {
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
             Setting::DiffCollapse => Some(t!("settings-diff-collapse-desc")),
+            Setting::DiffIndentHeuristic => Some(t!("settings-diff-indent-heuristic-desc")),
             Setting::RenderWhitespace => Some(t!("settings-render-whitespace-desc")),
+            Setting::BracketColorization => Some(t!("settings-bracket-colorization-desc")),
             Setting::BracketGuides => Some(t!("settings-bracket-guides-desc")),
             Setting::BracketGuidesHorizontal => Some(t!("settings-bracket-guides-horizontal-desc")),
             Setting::HighlightActiveBracketPair => {
                 Some(t!("settings-highlight-active-bracket-pair-desc"))
             }
             Setting::EditorRulers => Some(t!("settings-editor-rulers-desc")),
+            Setting::WordSeparators => Some(t!("settings-editor-word-separators-desc")),
             Setting::StatusBar => Some(t!("settings-status-bar-desc")),
             Setting::FullTabNames => Some(t!("settings-full-tab-names-desc")),
             Setting::CloseTabOnDoubleClick => Some(t!("settings-close-tab-on-double-click-desc")),

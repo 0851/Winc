@@ -1380,9 +1380,10 @@ impl App {
         self.git.log.diff_request += 1;
         let request = self.git.log.diff_request;
         let sender = self.git.log.results.0.clone();
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let view = match tool {
-                Ok(git) => prepare_log_file(&git, &source, i),
+                Ok(git) => prepare_log_file(&git, &source, i, indent_heuristic),
                 Err(e) => Err(unusable(&e)),
             };
             let _ = sender.send(Loaded::Diff {

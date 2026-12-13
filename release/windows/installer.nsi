@@ -498,13 +498,30 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
     FileClose $0
 !macroend
 
+; Requests a graceful close (WM_CLOSE) for every Winc window running from $INSTDIR, then waits
+; briefly for winc.exe and winc-pty.exe to exit. Never force-kills: if Winc stays open (for
+; example, waiting on an unsaved-file or busy-terminal prompt), WaitForWinc falls back to asking
+; the user to close Winc manually.
+!macro RequestCloseWinc
+  System::Call 'Kernel32::SetEnvironmentVariable(t "WINC_CLOSE_DIR", t "$INSTDIR")'
+  nsExec::Exec 'powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$$d = [IO.Path]::GetFullPath($$env:WINC_CLOSE_DIR).TrimEnd([char]92) + [char]92; $$sent = New-Object System.Collections.Generic.HashSet[IntPtr]; $$deadline = [DateTime]::UtcNow.AddSeconds(5); while ([DateTime]::UtcNow -lt $$deadline) { $$winc = @(Get-Process -Name winc -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and $$_.Path.StartsWith($$d, [StringComparison]::OrdinalIgnoreCase) }); foreach ($$p in $$winc) { if ($$p.MainWindowHandle -ne [IntPtr]::Zero -and $$sent.Add($$p.MainWindowHandle)) { $$null = $$p.CloseMainWindow() } }; $$alive = @(Get-Process -Name winc,winc-pty -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and $$_.Path.StartsWith($$d, [StringComparison]::OrdinalIgnoreCase) }); if ($$alive.Count -eq 0) { break }; Start-Sleep -Milliseconds 200 }"'
+  Pop $0
+  System::Call 'Kernel32::SetEnvironmentVariable(t "WINC_CLOSE_DIR", p 0)'
+!macroend
+
 ; While Winc runs from the installation folder, winc.exe and winc-pty.exe stay open: File would
 ; stop on them with an error, or skip them in a silent installation and leave a mix of versions,
-; and Delete would leave them behind. The terminal helper winc-pty.exe outlives winc.exe briefly
-; while it closes the shells, so a silent run waits up to 5 s for them and then fails before
-; changing anything; an interactive one asks to close Winc.
+; and Delete would leave them behind. First ask running Winc windows in $INSTDIR to close
+; gracefully and wait up to 5 s; if either executable is still locked, a silent run waits up to
+; another 5 s and fails before changing anything, while an interactive run asks the user to close
+; Winc and retry.
 !macro WaitForWinc UN
   Function ${UN}WaitForWinc
+    ClearErrors
+    !insertmacro CheckClosed "winc.exe"
+    !insertmacro CheckClosed "winc-pty.exe"
+    IfErrors 0 closed
+    !insertmacro RequestCloseWinc
     StrCpy $1 0
     check:
       ClearErrors
