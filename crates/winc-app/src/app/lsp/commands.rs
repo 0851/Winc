@@ -16,7 +16,9 @@ const MENU_PROBLEMS: usize = 200;
 
 /// 打开问题菜单时保存的一条诊断位置。
 pub(super) struct Problem {
-    /// 本机文件路径。
+    /// 提供未打开文件诊断的服务器。
+    source: Option<LspSource>,
+    /// 文件路径。
     path: PathBuf,
     /// 协议位置。
     position: Position,
@@ -77,11 +79,37 @@ impl App {
     }
 
     /// 返回状态项的悬停提示：状态栏省略的原因、进度标题、诊断条数和失败原因。文档使用多个
-    /// 服务器时每个服务器一行，找不到的命令同样列出原因。
+    /// 服务器时逐一列出。导航目标在状态下方注明所用服务器的项目。
     pub(crate) fn lsp_status_tip(&self) -> Option<String> {
         let doc = self.editor.active()?;
         let (state, _) = self.lsp_state()?;
         let probe = self.lsp.probes.get(&doc.id);
+        let origin = self
+            .lsp
+            .navigation_origin(doc.id)
+            .and_then(NavigationOrigin::borrowed_source)
+            .map(|key| key.as_ref())
+            .filter(|key| self.lsp.uses(doc.id, key));
+        let status_for = |key: &ServerKey| {
+            let state = self.server_state(doc, key);
+            let status = state_tip(&state).unwrap_or_else(|| state_text(&state));
+            if origin == Some(key) {
+                let project = winc_editor::display_path(&key.root, None);
+                let source = t!("lsp-origin-project", project = project.as_str());
+                format!("{status}\n{source}")
+            } else {
+                status
+            }
+        };
+        if origin.is_some() {
+            return Some(
+                self.lsp
+                    .keys(doc.id)
+                    .map(status_for)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        }
         let several = probe.is_some_and(|probe| probe.servers.len() > 1);
         if !several {
             return Some(match state {
@@ -95,16 +123,13 @@ impl App {
                 state => state_tip(&state).unwrap_or_else(|| state_text(&state)),
             });
         }
-        let lines = probe
-            .into_iter()
-            .flat_map(|p| &p.servers)
-            .map(|found| match &found.server {
-                Ok(key) => {
-                    let state = self.server_state(doc, key);
-                    state_tip(&state).unwrap_or_else(|| state_text(&state))
-                }
-                Err(error) => error.clone(),
-            });
+        let lines = probe.into_iter().flat_map(|p| &p.servers).map(|found| {
+            match (&found.server, found.selected()) {
+                (_, Some(key)) => status_for(key),
+                (Err(error), _) => error.clone(),
+                (Ok(key), None) => state_text(&LspState::Idle(Some(key))),
+            }
+        });
         Some(lines.collect::<Vec<_>>().join("\n"))
     }
 
@@ -132,6 +157,8 @@ impl App {
         if keys.is_empty() {
             let state = if self.lsp.pending.contains_key(&doc.id) {
                 LspState::Searching
+            } else if let Some(key) = self.lsp.own_keys(doc.id).next() {
+                LspState::Idle(Some(key))
             } else if self.lsp.probes.contains_key(&doc.id) {
                 LspState::Missing
             } else {
@@ -190,7 +217,7 @@ impl App {
         }
     }
 
-    /// 构造状态栏菜单或编辑区的启停子菜单。启停作用于文档使用的全部服务器。
+    /// 构造语言服务器菜单。借用导航来源时启动本项目的服务器，停止和重启作用于当前进程。
     ///
     /// 状态栏菜单末尾一组是对本项目的选择：服务器在运行或项目已启用时列出「停用此项目的语言
     /// 服务器」，以及「不再为此项目询问」。文档使用多个服务器时，日志按服务器列在子菜单中。
@@ -208,9 +235,12 @@ impl App {
         let running = servers
             .iter()
             .any(|s| s.is_some_and(|s| s.client.is_some() && !s.stopping));
-        let stopped = servers
-            .iter()
-            .any(|s| s.is_none_or(|s| s.client.is_none() && s.error.is_none()));
+        let guarded = self.lsp.navigation_origin(id).is_some();
+        let can_adopt = guarded && self.lsp.own_keys(id).any(|key| !keys.contains(&key));
+        let stopped = self.lsp.project_servers(id).any(|key| {
+            hub.get(key)
+                .is_none_or(|s| s.client.is_none() && (guarded || s.error.is_none()))
+        });
         let failed = servers.iter().any(|s| s.is_some_and(|s| s.error.is_some()));
         let logged: Vec<bool> = servers.iter().map(Option::is_some).collect();
         drop(hub);
@@ -218,7 +248,7 @@ impl App {
         let mut entries = vec![
             MenuEntry::Item(
                 MenuCommand::LspStart,
-                eligible && (keys.is_empty() || stopped),
+                eligible && (keys.is_empty() || stopped || can_adopt),
             ),
             MenuEntry::Item(MenuCommand::LspStop, running),
             MenuEntry::Item(MenuCommand::LspRestart, eligible && (running || failed)),
@@ -295,19 +325,21 @@ impl App {
         true
     }
 
-    /// 用新的查找结果启动文档使用的各服务器，找不到命令时显示查找失败的原因。
+    /// 启动查找到的服务器。导航目标手动启动时只使用本项目的命令。
     pub(super) fn lsp_start_found(&mut self, id: DocumentId) {
         let Some(probe) = self.lsp.probes.get(&id) else {
             return;
         };
-        let keys: Vec<ServerKey> = probe.keys().cloned().collect();
+        let epoch = probe.epoch;
+        let mut keys: Vec<ServerKey> = self.lsp.project_servers(id).cloned().collect();
+        {
+            let hub = self.link.shared.lsp.borrow();
+            keys.retain(|key| hub.project_revocation(&key.root) <= epoch);
+        }
         let errors: Vec<String> = (probe.servers.iter())
             .filter_map(|found| found.server.as_ref().err().cloned())
             .collect();
-        for key in keys {
-            self.approve_lsp(&key);
-            self.start_lsp(key);
-        }
+        self.start_project_servers(&keys, Some(id));
         for error in errors {
             self.notify(crate::app::NoticeKind::Error, error);
         }
@@ -352,6 +384,7 @@ impl App {
                 continue;
             }
             let documents = self.lsp.sessions.get(key).map(|s| &s.documents);
+            let source = hub.running_key(key).map(LspSource);
             for diagnostics in server.diagnostics.values() {
                 // 其他窗口打开的文件按该窗口中的文本定位，由该窗口列出。
                 if hub
@@ -373,6 +406,7 @@ impl App {
                     }
                     for (range, item) in doc.lsp_diagnostics(0..usize::MAX) {
                         problems.push(Problem {
+                            source: None,
                             path: path.clone(),
                             position: doc
                                 .text()
@@ -393,6 +427,7 @@ impl App {
                     };
                     for item in &diagnostics.items {
                         problems.push(Problem {
+                            source: source.clone(),
                             path: path.clone(),
                             position: item.range.start,
                             offset: None,
@@ -413,6 +448,7 @@ impl App {
             for (range, item) in doc.plugin_diagnostics(0..usize::MAX) {
                 let encoding = PositionEncoding::Utf32;
                 problems.push(Problem {
+                    source: None,
                     path: path.clone(),
                     position: doc
                         .text()
@@ -430,6 +466,7 @@ impl App {
         for (path, item) in self.plugin_problem_items() {
             if !open_paths.contains(path) {
                 problems.push(Problem {
+                    source: None,
                     path: path.to_path_buf(),
                     position: item.range.start,
                     offset: None,
@@ -545,7 +582,7 @@ impl App {
             problem.offset,
             problem.revision,
         );
-        self.open_path_then(&path, move |app| {
+        self.open_lsp_path_then(&path, problem.source.clone(), move |app| {
             let Some(doc) = app.editor.active() else {
                 return;
             };
@@ -565,7 +602,7 @@ impl App {
 
 /// 当前文档的语言服务器状态，供状态栏文案和悬停提示使用。
 enum LspState<'a> {
-    /// 文档不适合交给服务器（远程文件、大文件）。
+    /// 文档不符合语言服务器的使用条件。
     Unavailable,
     /// 正在查找服务器。
     Searching,

@@ -267,14 +267,43 @@ impl App {
         }
     }
 
+    fn worktree_main_path(&self) -> Option<&Path> {
+        (self.git.worktrees.first().map(|w| w.path.as_path())).or(self.git.root.as_deref())
+    }
+
     /// 给分支 `branch` 新建的工作树放在哪里（[`winc_editor::git::worktree_dir`]）；不在仓库里时
     /// 为 `None`。
     pub(crate) fn new_worktree_dir(&self, branch: &str) -> Option<PathBuf> {
-        let main =
-            (self.git.worktrees.first().map(|w| w.path.as_path())).or(self.git.root.as_deref())?;
+        let main = self.worktree_main_path()?;
         let folder = self.config.git_worktree_root.as_deref();
         let home = self.git.home.as_deref();
         Some(winc_editor::git::worktree_dir(main, folder, home, branch))
+    }
+
+    /// 预览新工作树的存放路径：远端路径不访问远端文件系统，避免渲染与悬停提示在界面线程发同步 RPC。
+    pub(crate) fn preview_worktree_dir(
+        &self,
+        folder: Option<&Path>,
+        branch: &str,
+    ) -> Option<PathBuf> {
+        let local = if branch.is_empty() { "…" } else { branch };
+        if let Some(folder) = folder {
+            return Some(if winc_backend::is_remote(folder) {
+                folder.join(local.replace('/', "-"))
+            } else {
+                winc_editor::git::unique_dir(folder, local)
+            });
+        }
+        let main = self.worktree_main_path()?;
+        if winc_backend::is_remote(main) {
+            let parent = winc_editor::git::worktree_parent(
+                main,
+                self.config.git_worktree_root.as_deref(),
+                self.git.home.as_deref(),
+            );
+            return Some(parent.join(local.replace('/', "-")));
+        }
+        self.new_worktree_dir(local)
     }
 
     /// 分支操作菜单、日志菜单的悬停提示里写的新工作树的位置：默认位置写相对于仓库（子模块是最外层的
@@ -283,13 +312,16 @@ impl App {
     ///
     /// 还没输入名字时最后一级写「…」。
     pub(crate) fn worktree_dir_hint(&self, branch: &str) -> String {
-        let Some(dir) = self.new_worktree_dir(if branch.is_empty() { "…" } else { branch })
-        else {
+        let Some(dir) = self.preview_worktree_dir(None, branch) else {
             return String::new();
         };
-        let main =
-            (self.git.worktrees.first().map(|w| w.path.as_path())).or(self.git.root.as_deref());
-        let anchor = main.map(winc_editor::git::worktree_anchor);
+        let anchor = self.worktree_main_path().map(|m| {
+            if winc_backend::is_remote(m) {
+                m.to_path_buf()
+            } else {
+                winc_editor::git::worktree_anchor(m)
+            }
+        });
         match anchor.as_deref().and_then(Path::parent) {
             Some(parent) if self.config.git_worktree_root.is_none() => {
                 worktree_display_path(&dir, Some(parent))

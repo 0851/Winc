@@ -92,6 +92,7 @@ impl App {
         self.git.generation += 1;
         if let Some(kept) = self.git.kept.remove(&root) {
             self.git.branches = kept.branches;
+            self.git.refs_version += 1;
             self.git.stashes = kept.stashes;
             self.git.worktrees = kept.worktrees;
             self.git.commit.last = kept.last;

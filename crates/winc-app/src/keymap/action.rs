@@ -21,6 +21,10 @@ pub enum Action {
     GoToDefinition,
     /// 转到光标处符号的实现，只由语言服务器查找。
     GoToImplementation,
+    /// 转到光标处符号的声明。
+    GoToDeclaration,
+    /// 转到光标处符号的类型定义。
+    GoToTypeDefinition,
     OpenLink,
     FindReferences,
     GoBack,
@@ -583,7 +587,10 @@ impl Action {
     pub(crate) fn unbound_scope(self) -> super::When {
         match self {
             Self::CopyAsPrompt => super::When::Tree,
-            Self::DiffCopyToLeft | Self::DiffCopyToRight => super::When::Editor,
+            Self::DiffCopyToLeft
+            | Self::DiffCopyToRight
+            | Self::GoToDeclaration
+            | Self::GoToTypeDefinition => super::When::Editor,
             _ => super::When::Global,
         }
     }

@@ -172,10 +172,45 @@ pub struct Capabilities {
     pub references: bool,
     /// 是否支持查找实现（`implementationProvider`）。
     pub implementation: bool,
+    /// 是否支持查找声明。
+    pub declaration: bool,
+    /// 是否支持查找类型定义。
+    pub type_definition: bool,
     /// 补全能力。
     pub completion: Option<CompletionOptions>,
     /// 格式化、重命名、语义标记及其他交互功能。
     pub interactive: InteractiveOptions,
+}
+
+/// 仅使用语言服务器结果的符号跳转目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavigationKind {
+    /// 符号的实现。
+    Implementation,
+    /// 符号的声明。
+    Declaration,
+    /// 符号的类型定义。
+    TypeDefinition,
+}
+
+impl NavigationKind {
+    /// 服务器是否支持此跳转。
+    pub fn supported(self, caps: &Capabilities) -> bool {
+        match self {
+            Self::Implementation => caps.implementation,
+            Self::Declaration => caps.declaration,
+            Self::TypeDefinition => caps.type_definition,
+        }
+    }
+
+    /// 返回跳转请求的协议方法名。
+    pub(crate) fn method(self) -> &'static str {
+        match self {
+            Self::Implementation => "textDocument/implementation",
+            Self::Declaration => "textDocument/declaration",
+            Self::TypeDefinition => "textDocument/typeDefinition",
+        }
+    }
 }
 
 /// 服务器支持的补全操作。
@@ -524,6 +559,8 @@ pub(crate) fn capabilities(value: Value<'_>) -> Option<Capabilities> {
         definition: provider("definitionProvider"),
         references: provider("referencesProvider"),
         implementation: provider("implementationProvider"),
+        declaration: provider("declarationProvider"),
+        type_definition: provider("typeDefinitionProvider"),
         completion: caps
             .field("completionProvider")
             .filter(|p| p.0.starts_with('{'))
@@ -580,7 +617,7 @@ fn hover_markup(value: Value<'_>) -> Option<Markup> {
     markup(value)
 }
 
-/// 解码定义、实现或引用的位置列表。单个位置包装成列表，`null` 表示没有位置。
+/// 解码导航结果的位置列表。单个位置包装成列表，`null` 表示没有位置。
 pub(crate) fn locations(value: Value<'_>) -> Option<Vec<Location>> {
     if value.is_null() {
         Some(Vec::new())

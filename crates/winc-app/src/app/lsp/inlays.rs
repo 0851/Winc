@@ -185,7 +185,9 @@ impl App {
             let Some(encoding) = self.inlay_encoding(inlay.server) else {
                 return true;
             };
-            if let Some(place) = self.lsp_place(location, encoding, &name) {
+            if let Some(place) =
+                self.lsp_place(location, self.lsp_source(inlay.server), encoding, &name)
+            {
                 self.open_place(&place, &name);
             }
             return true;
@@ -235,7 +237,7 @@ impl App {
             .or(inlay.hint.tooltip.clone());
         let (at, server, hint) = (inlay.at, inlay.server, inlay.hint.clone());
         if let Some(tooltip) = tooltip {
-            self.show_inlay_tip(at, &tooltip);
+            self.show_inlay_tip(server, at, &tooltip);
             return true;
         }
         let Some(doc) = self.editor.document(spot.doc) else {

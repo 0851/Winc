@@ -226,6 +226,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     workspace::panel::draw_result_overflow_closing(app, frame);
     workspace::panel::draw_result_overflow(app, frame);
     git::changes::draw_change_popup(app, frame);
+    git::log::draw_refs_popover(app, frame);
     editor::color_picker::draw_color_picker(app, frame);
 
     if layout.search.h > 0.0 {

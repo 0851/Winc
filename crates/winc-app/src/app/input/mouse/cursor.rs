@@ -45,6 +45,17 @@ impl App {
             self.set_cursor_icon(CursorIcon::Pointer);
             return;
         }
+        if let Some(popover) = &self.git.log.refs_popover
+            && popover.rect.contains(x, y)
+        {
+            let on_hit = popover.hits.iter().any(|(r, _)| r.contains(x, y));
+            self.set_cursor_icon(if on_hit {
+                CursorIcon::Pointer
+            } else {
+                CursorIcon::Default
+            });
+            return;
+        }
         if let Some(icon) = self.dialog_cursor_icon(x, y) {
             self.set_cursor_icon(icon);
             return;
@@ -195,19 +206,26 @@ impl App {
                 | Drag::LogBranches { .. }
                 | Drag::DiffFiles { .. }
                 | Drag::LogColumn { .. }
+                | Drag::LogRefsColumn { .. }
         ) || matches!(
             self.pointer.hover,
             Hover::Splitter
                 | Hover::Log(crate::app::git::log::LogTarget::Divider)
                 | Hover::Log(crate::app::git::log::LogTarget::BranchesEdge)
                 | Hover::Log(crate::app::git::log::LogTarget::AuthorEdge)
+                | Hover::Log(crate::app::git::log::LogTarget::RefsEdge)
                 | Hover::Diff(crate::app::DiffTarget::FilesEdge | crate::app::DiffTarget::Split)
         ) {
             CursorIcon::ColResize
         } else if matches!(
             self.pointer.hover,
-            Hover::Log(crate::app::git::log::LogTarget::Line(..))
-                | Hover::TerminalBlock(_)
+            Hover::Log(
+                crate::app::git::log::LogTarget::Line(..)
+                    | crate::app::git::log::LogTarget::RefBadge(..)
+                    | crate::app::git::log::LogTarget::RefsMore(_)
+                    | crate::app::git::log::LogTarget::CopyRef(_)
+                    | crate::app::git::log::LogTarget::ToggleBranches
+            ) | Hover::TerminalBlock(_)
                 | Hover::Diff(crate::app::DiffTarget::Sticky(..))
                 | Hover::MarkdownLink(_)
                 | Hover::MarkdownInsert(..)

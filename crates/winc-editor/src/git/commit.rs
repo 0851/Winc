@@ -179,6 +179,8 @@ impl Git {
         commits: usize,
         own: usize,
     ) -> Result<RecentHistory, String> {
+        use std::collections::HashSet;
+
         let cancel = Cancel::default();
         let mut command = self.command(root);
         command.args(["config", "user.email"]);
@@ -186,29 +188,58 @@ impl Git {
             .run(&mut command, STATUS_TIMEOUT, &cancel)
             .unwrap_or_default();
         let me = String::from_utf8_lossy(&me).trim().to_lowercase();
-        let mut command = self.command(root);
-        let count = format!("--max-count={commits}");
-        command.args(["log", "--no-merges", "--format=%aN <%aE>%x00%B%x1e", &count]);
-        let stdout = self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
         let mut history = RecentHistory {
             me: me.clone(),
             ..RecentHistory::default()
         };
-        for record in String::from_utf8_lossy(&stdout).split('\x1e') {
-            let Some((author, message)) = record.trim_start_matches('\n').split_once('\0') else {
+
+        // 只扫描最近 `commits` 条非合并提交的哈希与作者（不拉取可能长达数 MB 的 `%B`），
+        // 避免在百万提交大仓库里因 `--author` 找不到匹配而向历史深处扫描全库。
+        let mut command = self.command(root);
+        let count = format!("--max-count={commits}");
+        command.args(["log", "--no-merges", "--format=%H%x00%aN <%aE>", &count]);
+        let stdout = self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+        let me_suffix = (!me.is_empty()).then(|| format!("<{me}>"));
+        let mut seen_authors: HashSet<String> = HashSet::new();
+        let mut own_oids: Vec<String> = Vec::new();
+        let max_own_oids = own.saturating_mul(2);
+        for line in String::from_utf8_lossy(&stdout).lines() {
+            let Some((oid, author)) = line.split_once('\0') else {
                 continue;
             };
-            let mine = !me.is_empty() && author.to_lowercase().ends_with(&format!("<{me}>"));
-            if !mine {
-                if !author.is_empty() && !history.authors.iter().any(|a| a == author) {
-                    history.authors.push(author.to_owned());
+            if author.is_empty() {
+                continue;
+            }
+            if me_suffix
+                .as_deref()
+                .is_some_and(|suffix| author.to_lowercase().ends_with(suffix))
+            {
+                if own_oids.len() < max_own_oids && is_commit_hash(oid) {
+                    own_oids.push(oid.to_owned());
                 }
                 continue;
             }
-            let message = message.trim_end();
-            let known = history.own.iter().any(|m| m == message);
-            if !message.is_empty() && !known && history.own.len() < own {
-                history.own.push(message.to_owned());
+            if seen_authors.insert(author.to_owned()) {
+                history.authors.push(author.to_owned());
+            }
+        }
+
+        // 只为命中的本人提交单独取 `%B`；在大仓库中没有本人提交时跳过第二次进程调用。
+        if !own_oids.is_empty() && own > 0 {
+            let mut command = self.command(root);
+            command.args(["show", "-s", "--format=%B%x1e", "--end-of-options"]);
+            command.args(&own_oids);
+            if let Ok(stdout) = self.run(&mut command, STATUS_TIMEOUT, &cancel) {
+                let mut seen_own: HashSet<String> = HashSet::new();
+                for record in String::from_utf8_lossy(&stdout).split('\x1e') {
+                    let message = record.trim_start_matches('\n').trim_end();
+                    if !message.is_empty() && seen_own.insert(message.to_owned()) {
+                        history.own.push(message.to_owned());
+                        if history.own.len() >= own {
+                            break;
+                        }
+                    }
+                }
             }
         }
         Ok(history)

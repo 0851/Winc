@@ -58,6 +58,11 @@ pub(super) struct Snapshot {
     language: &'static winc_syntax::Language,
 }
 
+use super::combined::{FileStamp, file_stamp};
+
+type EntryStatus = (Option<Change>, Option<Change>);
+type DiffFingerprint = (Option<String>, Option<EntryStatus>, Option<FileStamp>);
+
 /// 已打开的 Git 差异标签。
 pub(super) struct DiffTab {
     /// 比较的文件。
@@ -66,12 +71,26 @@ pub(super) struct DiffTab {
     oid: Option<String>,
     /// 比较的两份内容。
     pub(super) kind: DiffKind,
+    /// 打开或上次刷新时该文件在 `git status` 中的状态；用于跳过无关刷新。
+    entry: Option<EntryStatus>,
+    /// 本地磁盘文件的轻量指纹（未在编辑器打开时用于检测磁盘变化）。
+    disk_stamp: Option<FileStamp>,
+    /// 本地仓库 `.git/index` 的轻量指纹（暂存/未暂存差异用于检测暂存区变化）。
+    index_stamp: Option<FileStamp>,
 }
 
 impl DiffTab {
     /// 文件 `path` 的差异标签：左侧取自提交 `oid`，比较 `kind`。
     pub(super) fn new(path: PathBuf, oid: Option<String>, kind: DiffKind) -> DiffTab {
-        DiffTab { path, oid, kind }
+        let disk_stamp = file_stamp(&path);
+        DiffTab {
+            path,
+            oid,
+            kind,
+            entry: None,
+            disk_stamp,
+            index_stamp: None,
+        }
     }
 }
 
@@ -327,21 +346,46 @@ impl App {
         }
     }
 
+    /// 读取文件 `path` 在仓库 `root` 当前状态中的 `(HEAD OID, 条目状态, .git/index 指纹)`。
+    fn diff_status_fingerprint(&self, root: &Path, path: &Path) -> DiffFingerprint {
+        self.status_in(root, |s| {
+            let entry = s
+                .entries
+                .iter()
+                .find(|e| e.path == path)
+                .map(|e| (e.staged, e.unstaged));
+            let index_stamp = s
+                .git_dir
+                .as_deref()
+                .and_then(|dir| file_stamp(&dir.join("index")));
+            (s.oid.clone(), entry, index_stamp)
+        })
+        .unwrap_or((None, None, None))
+    }
+
     /// 重新比较已过时的差异标签：`others` 为真时只看其他仓库中的文件，否则只看当前仓库中的文件。
     fn refresh_diff_tabs(&mut self, others: bool) {
         let editor = &self.editor;
         self.git
             .diff_tabs
             .retain(|id, _| editor.document(*id).is_some_and(|d| d.diff.is_some()));
-        // 各标签按文件所在仓库的提交号比较；其他仓库还没有读到状态时没有提交号。
+        // 各标签按文件所在仓库的提交号、文件状态与本地文件/索引指纹判断是否真正过期，
+        // 避免其他工作树或无关文件的状态刷新导致已打开的差异标签反复 `git show` 与重算。
         let current = self.git.root.clone();
-        let heads: Vec<(DocumentId, Option<PathBuf>, Option<String>)> = (self.git.diff_tabs.iter())
+        type TabMeta = (
+            DocumentId,
+            Option<PathBuf>,
+            Option<String>,
+            Option<EntryStatus>,
+            Option<FileStamp>,
+        );
+        let heads: Vec<TabMeta> = (self.git.diff_tabs.iter())
             .map(|(id, tab)| {
                 let root = self.repo_of(&tab.path).map(|(root, _)| root);
-                let oid = (root.as_deref())
-                    .and_then(|root| self.status_in(root, |s| s.oid.clone()))
-                    .flatten();
-                (*id, root, oid)
+                let (oid, entry, index_stamp) = root.as_deref().map_or((None, None, None), |r| {
+                    self.diff_status_fingerprint(r, &tab.path)
+                });
+                (*id, root, oid, entry, index_stamp)
             })
             .collect();
         let head_of = |id: &DocumentId| heads.iter().find(|(i, ..)| i == id);
@@ -363,13 +407,23 @@ impl App {
             .diff_tabs
             .iter()
             .filter(|(id, tab)| {
-                let Some((_, root, oid)) = head_of(id) else {
+                let Some((_, root, oid, entry, index_stamp)) = head_of(id) else {
                     return false;
                 };
                 if root.is_none() || (*root != current) != others {
                     return false;
                 }
-                tab.kind != DiffKind::Whole || tab.oid != *oid || !follows_editor(**id)
+                if tab.oid != *oid || tab.entry != *entry {
+                    return true;
+                }
+                if winc_backend::is_remote(&tab.path) {
+                    return tab.kind != DiffKind::Whole || !follows_editor(**id);
+                }
+                let index_changed = tab.kind != DiffKind::Whole && tab.index_stamp != *index_stamp;
+                let disk_changed = tab.kind != DiffKind::Staged
+                    && !follows_editor(**id)
+                    && tab.disk_stamp != file_stamp(&tab.path);
+                index_changed || disk_changed
             })
             .map(|(id, tab)| (*id, tab.path.clone(), tab.kind))
             .collect();
@@ -439,10 +493,16 @@ impl App {
             {
                 continue;
             }
+            let (_, entry, index_stamp) =
+                self.diff_status_fingerprint(&prepared.root, &prepared.path);
+            let disk_stamp = file_stamp(&prepared.path);
             let tab = DiffTab {
                 path: prepared.path,
                 oid: prepared.oid,
                 kind: prepared.kind,
+                entry,
+                disk_stamp,
+                index_stamp,
             };
             let view = match prepared.view {
                 Ok(view) => view,

@@ -645,13 +645,7 @@ impl App {
     fn worktree_plan(&self, dialog: &FormDialog) -> FormPlan {
         let name = dialog.name.text().trim();
         let base = self.base_label(dialog.base.as_deref());
-        let dir = |local: &str| {
-            let local = if local.is_empty() { "…" } else { local };
-            match &dialog.folder {
-                Some(folder) => Some(unique_dir(folder, local)),
-                None => self.new_worktree_dir(local),
-            }
-        };
+        let dir = |local: &str| self.preview_worktree_dir(dialog.folder.as_deref(), local);
         let plan = |problem: Option<String>| FormPlan {
             enabled: problem.is_none(),
             problem,

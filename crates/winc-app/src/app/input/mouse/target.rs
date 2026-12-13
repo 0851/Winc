@@ -238,6 +238,7 @@ impl App {
                 | Target::Log(crate::app::git::log::LogTarget::Divider)
                 | Target::Log(crate::app::git::log::LogTarget::BranchesEdge)
                 | Target::Log(crate::app::git::log::LogTarget::AuthorEdge)
+                | Target::Log(crate::app::git::log::LogTarget::RefsEdge)
                 | Target::Diff(crate::app::DiffTarget::FilesEdge | crate::app::DiffTarget::Split)
         )
     }

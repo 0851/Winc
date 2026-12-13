@@ -308,7 +308,13 @@ impl Git {
     /// Git 查询失败时返回原因。
     pub fn in_log(&self, root: &Path, oid: &str, cancel: &Cancel) -> Result<bool, String> {
         let mut command = self.command(root);
-        command.args(["for-each-ref", "--format=%(refname)", "--contains"]);
+        // 只需要知道是否至少有一个引用包含该提交：`--count=1` 命中首个分支即停止，避免遍历上千标签。
+        command.args([
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname)",
+            "--contains",
+        ]);
         command.args([oid, "refs/heads", "refs/remotes", "refs/tags"]);
         if !self.run(&mut command, SHOW_TIMEOUT, cancel)?.is_empty() {
             return Ok(true);
@@ -607,11 +613,13 @@ impl Git {
         cancel: &Cancel,
     ) -> Result<Vec<CommitFile>, String> {
         // 文件和行数一次取齐：`--raw` 的各条在前，`--numstat` 的各条按同样的顺序跟在后面。
+        // `-l200` 限定重命名检测上限，避免万级文件改动的大提交触发 O(N²) 耗时超时。
         let mut command = self.command(root);
         command.args([
             "diff-tree",
             "-r",
             "-M",
+            "-l200",
             "-z",
             "--no-commit-id",
             "--raw",

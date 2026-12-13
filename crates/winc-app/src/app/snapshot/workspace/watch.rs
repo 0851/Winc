@@ -23,6 +23,7 @@ fn changes(dir: &Path, paths: &[&str]) -> Changes {
         rescan: false,
         git: false,
         repository: false,
+        git_config: false,
     }
 }
 

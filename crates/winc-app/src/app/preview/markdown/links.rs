@@ -202,9 +202,14 @@ impl App {
     /// 打开地址 `url`：维基链接按名字查找文件，`#标题` 跳到该标题，本地文件在编辑器中打开，
     /// 其余交给系统。
     pub(crate) fn open_link(&mut self, url: &str) {
+        self.open_link_from(url, None);
+    }
+
+    /// 打开链接，文件链接沿用提供说明的服务器。
+    pub(in crate::app) fn open_link_from(&mut self, url: &str, source: Option<LspSource>) {
         if let Some(name) = url.strip_prefix(WIKI) {
             match self.wiki_target(name) {
-                Some(path) => self.open_markdown_file(&path, name),
+                Some(path) => self.open_markdown_file(&path, name, None),
                 None => self.flash(t!("preview-markdown-link-file-not-found")),
             }
             return;
@@ -223,7 +228,7 @@ impl App {
             && !system::openable_url(url)
         {
             match crate::app::plugins::confined_file(&root, url) {
-                Some(path) => self.open_markdown_file(&path, url),
+                Some(path) => self.open_markdown_file(&path, url, source),
                 None => self.flash(t!("preview-markdown-link-file-not-found")),
             }
             return;
@@ -234,7 +239,7 @@ impl App {
             .and_then(|d| d.path.as_deref())
             .and_then(|path| local_target(path, url));
         match local {
-            Some(path) if self.may_be_file(&path) => self.open_markdown_file(&path, url),
+            Some(path) if self.may_be_file(&path) => self.open_markdown_file(&path, url, source),
             Some(_) => self.flash(t!("preview-markdown-link-file-not-found")),
             None => {
                 if let Err(e) = system::open_url(url) {

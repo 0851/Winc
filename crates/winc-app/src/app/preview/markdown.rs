@@ -25,6 +25,7 @@ use targets::{download, is_remote, load_downloaded};
 pub(crate) use targets::{image_path, local_target, percent_decode};
 use winit::keyboard::{Key, NamedKey};
 
+use crate::app::lsp::LspSource;
 use crate::app::{App, Focus, UserEvent};
 use crate::system;
 
@@ -930,14 +931,14 @@ impl App {
     ///
     /// 目标同为 Markdown 时沿用当前的显示方式（分栏或只看预览）；`其他.md#标题` 在排版完成后
     /// 滚动到该标题。
-    fn open_markdown_file(&mut self, path: &Path, url: &str) {
+    fn open_markdown_file(&mut self, path: &Path, url: &str, lsp_source: Option<LspSource>) {
         let source = self.editor.active().map(|d| (d.id, d.preview_mode()));
         let count = self.editor.documents.len();
         let anchor = url
             .split_once('#')
             .map(|(_, anchor)| anchor.to_owned())
             .filter(|a| !a.is_empty());
-        self.open_path_then(path, move |app| {
+        self.open_lsp_path_then(path, lsp_source, move |app| {
             let Some(doc) = app.editor.active() else {
                 return;
             };

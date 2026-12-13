@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use winc_editor::DocumentId;
 use winc_i18n::t;
@@ -76,8 +77,8 @@ pub(super) struct Server {
 pub(super) enum Delivery {
     /// 服务器就绪、进度变化或已重新启动：窗口重绘并关联文档。
     Changed(ServerKey),
-    /// 服务器开始关闭或已经退出：窗口解除与之关联的文档。
-    Detached(ServerKey),
+    /// 服务器开始关闭或已经退出：窗口解除文档关联，显式重启时保留对进程的选择。
+    Detached { key: ServerKey, restart: bool },
     /// 本窗口文档的诊断。
     Diagnostics(ServerKey, Diagnostics),
     /// 本窗口发起的请求的应答。
@@ -127,9 +128,12 @@ pub(super) enum Delivery {
 #[derive(Default)]
 pub(crate) struct Hub {
     /// 已登记的服务器，包括已退出但保留错误与日志的。
-    servers: HashMap<ServerKey, Server>,
+    servers: HashMap<Arc<ServerKey>, Server>,
     /// 最近分配的唤醒标识。
     last_wake: u64,
+    /// 序列化手动启动和停用，避免后台查找撤销较新的用户决定。
+    project_epoch: u64,
+    project_revocations: HashMap<std::path::PathBuf, u64>,
     /// 最近分配的编辑请求编号（见 [`Delivery::ApplyEdit`]）。
     last_edit: u64,
     /// 当前活动的进程数，包含正在启动或关闭的进程。
@@ -156,9 +160,31 @@ impl Server {
     pub(super) fn live(&self) -> bool {
         self.client.is_some() && !self.stopping
     }
+
+    /// 是否仍在运行，或将在关停后重启。
+    pub(super) fn live_or_restarting(&self) -> bool {
+        self.client.is_some() && (!self.stopping || self.restart.is_some())
+    }
 }
 
 impl Hub {
+    pub(super) fn project_epoch(&self) -> u64 {
+        self.project_epoch
+    }
+
+    pub(super) fn next_project_epoch(&mut self) -> u64 {
+        self.project_epoch += 1;
+        self.project_epoch
+    }
+
+    pub(super) fn record_project_revocation(&mut self, root: &Path) {
+        let epoch = self.next_project_epoch();
+        self.project_revocations.insert(root.to_owned(), epoch);
+    }
+
+    pub(super) fn project_revocation(&self, root: &Path) -> u64 {
+        self.project_revocations.get(root).copied().unwrap_or(0)
+    }
     /// 是否有服务器进程在运行或进行关闭握手。
     pub(crate) fn running(&self) -> bool {
         self.running != 0
@@ -169,6 +195,11 @@ impl Hub {
         self.servers.get(key)
     }
 
+    pub(super) fn running_key(&self, key: &ServerKey) -> Option<Arc<ServerKey>> {
+        let (key, server) = self.servers.get_key_value(key)?;
+        server.live().then(|| Arc::clone(key))
+    }
+
     /// 返回 `key` 的服务器。
     pub(super) fn get_mut(&mut self, key: &ServerKey) -> Option<&mut Server> {
         self.servers.get_mut(key)
@@ -176,12 +207,15 @@ impl Hub {
 
     /// 返回此次运行的唤醒标识为 `wake`、仍可使用的服务器。
     pub(super) fn find(&self, wake: u64) -> Option<(&ServerKey, &Server)> {
-        (self.servers.iter()).find(|(_, server)| server.wake == wake && server.live())
+        self.servers()
+            .find(|(_, server)| server.wake == wake && server.live())
     }
 
     /// 返回全部服务器。
     pub(super) fn servers(&self) -> impl Iterator<Item = (&ServerKey, &Server)> {
-        self.servers.iter()
+        self.servers
+            .iter()
+            .map(|(key, server)| (key.as_ref(), server))
     }
 
     /// 记下当前窗口。
@@ -189,23 +223,30 @@ impl Hub {
         self.focused = owner;
     }
 
-    /// 返回可以代替 `key` 的运行中服务器：`key` 尚未运行，另一个服务器的命令、参数和用户设置的
-    /// 启动方式（初始化选项、环境变量）与之相同，根目录包含 `path`。有几个时取根目录最深的。只
-    /// 比较路径前缀，不访问磁盘。
-    pub(super) fn containing(&self, key: &ServerKey, path: &Path) -> Option<ServerKey> {
+    /// 保存本窗口收到结果的服务器键，而不是稍后再按此次运行的编号查找。
+    pub(super) fn navigation_source(&self, wake: u64, owner: Owner) -> Option<Arc<ServerKey>> {
+        self.servers
+            .iter()
+            .find(|(_, server)| server.wake == wake && server.users.contains(&owner))
+            .map(|(key, _)| Arc::clone(key))
+    }
+
+    /// 同一项目和配置仍在本窗口中可用。正在重启的进程就绪后再关联文档。
+    pub(super) fn navigation_available(&self, key: &ServerKey, owner: Owner) -> bool {
+        self.get(key)
+            .is_some_and(|server| server.users.contains(&owner) && server.live_or_restarting())
+    }
+
+    /// 选取根目录包含文件且层级最深的同命令服务器。
+    pub(super) fn containing(&self, key: &ServerKey, path: &Path) -> Option<Arc<ServerKey>> {
         if self.servers.get(key).is_some_and(Server::live) {
             return None;
         }
         let found = self.servers.iter().filter(|(other, server)| {
-            server.live()
-                && other.program == key.program
-                && other.args == key.args
-                && other.user_options == key.user_options
-                && other.env == key.env
-                && path.starts_with(&other.root)
+            server.live() && other.same_command(key) && path.starts_with(&other.root)
         });
         let deepest = found.max_by_key(|(other, _)| other.root.components().count());
-        deepest.map(|(other, _)| other.clone())
+        deepest.map(|(other, _)| Arc::clone(other))
     }
 
     /// 把窗口 `owner` 记为 `key` 的使用者。
@@ -277,7 +318,7 @@ impl Hub {
                 Err(error)
             }
         };
-        self.servers.insert(key.clone(), server);
+        self.servers.insert(Arc::new(key.clone()), server);
         self.broadcast(key, || Delivery::Changed(key.clone()));
         result
     }
@@ -332,9 +373,18 @@ impl Hub {
         }
         self.unqueue(key);
         if !user {
-            self.post(by, Delivery::Detached(key.clone()));
+            self.post(
+                by,
+                Delivery::Detached {
+                    key: key.clone(),
+                    restart,
+                },
+            );
         }
-        self.broadcast(key, || Delivery::Detached(key.clone()));
+        self.broadcast(key, || Delivery::Detached {
+            key: key.clone(),
+            restart,
+        });
         false
     }
 
@@ -355,9 +405,7 @@ impl Hub {
     /// 关闭全部仍在运行的服务器。
     pub(super) fn stop_all(&mut self, by: Owner) {
         let keys: Vec<_> = (self.servers.iter())
-            .filter(|(_, server)| {
-                server.client.is_some() && (!server.stopping || server.restart.is_some())
-            })
+            .filter(|(_, server)| server.live_or_restarting())
             .map(|(key, _)| key.clone())
             .collect();
         for key in keys {
@@ -791,7 +839,10 @@ impl Hub {
             self.answer(&from, &request, None);
         }
         self.unqueue(key);
-        self.broadcast(key, || Delivery::Detached(key.clone()));
+        self.broadcast(key, || Delivery::Detached {
+            key: key.clone(),
+            restart: restart.is_some(),
+        });
         if empty {
             self.servers.remove(key);
             return;
@@ -809,7 +860,8 @@ impl Hub {
     /// 把 Vue 服务器 `from` 的 tsserver 命令交给同一根目录下加载了 Vue 插件的 TypeScript 服务器；
     /// 该服务器正在启动时排队等待，未运行时立即以空结果回复：Vue 服务器等到回复才继续处理。
     fn bridge(&mut self, from: &ServerKey, request: TsserverRequest) {
-        let target = (self.servers.iter())
+        let target = self
+            .servers()
             .find(|(key, server)| key.root == from.root && vue::hosts_plugin(key) && server.live())
             .map(|(key, server)| (key.clone(), server.caps.is_some()));
         match target {

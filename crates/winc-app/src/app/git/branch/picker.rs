@@ -1310,13 +1310,17 @@ impl App {
     fn toggle_branch_folder(&mut self, remote: bool, path: String) {
         let before = self.picker_fold_before();
         let key = (remote, path);
-        let folders = if self.picker_chooses_form_base() {
+        let form_base = self.picker_chooses_form_base();
+        let folders = if form_base {
             &mut self.overlays.picker.form_branch_folders
         } else {
             &mut self.git.branch_folders
         };
         if !folders.remove(&key) {
             folders.insert(key);
+        }
+        if !form_base {
+            self.git.refs_version += 1;
         }
         let branches = self.git.branches.clone();
         self.keep_branch_selection(&branches);

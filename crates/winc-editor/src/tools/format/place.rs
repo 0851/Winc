@@ -38,7 +38,8 @@ impl ToolPlace {
     }
 
     /// 是否与 `other` 是同一位置：发行版名称不区分大小写。
-    pub(super) fn same(&self, other: &Self) -> bool {
+    #[must_use]
+    pub fn same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Wsl(a), Self::Wsl(b)) => a.eq_ignore_ascii_case(b),
             _ => self == other,

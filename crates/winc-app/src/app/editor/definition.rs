@@ -19,7 +19,19 @@ use winc_i18n::t;
 use winc_syntax::{Language, Token};
 
 use super::*;
+use crate::app::lsp::LspSource;
 use crate::layout::SidebarView;
+
+/// 协议位置及其来源，打开目标文档后按约定的编码换算为字符偏移。
+#[derive(Debug, Clone)]
+pub struct ProtocolRange {
+    /// 提供位置的服务器，保留到此结果被选用。
+    pub(crate) source: Option<LspSource>,
+    /// 服务器协商的位置编码。
+    pub encoding: winc_lsp::PositionEncoding,
+    /// 目标文档中的选区。
+    pub range: winc_lsp::Range,
+}
 
 /// 一处定义的位置。
 #[derive(Debug, Clone)]
@@ -32,8 +44,8 @@ pub struct Place {
     pub line: usize,
     /// 名字在该行的列（字符偏移，从 0 起）；为 `None` 时打开后按定义的写法在该行里找。
     pub col: Option<usize>,
-    /// 语言服务器返回的范围及其编码，打开目标文档后换算为字符偏移。
-    pub protocol_range: Option<(winc_lsp::PositionEncoding, winc_lsp::Range)>,
+    /// 由语言服务器提供的目标位置。
+    pub protocol_range: Option<ProtocolRange>,
     /// 该行的内容（去掉行首空白）。
     pub preview: String,
     /// 名字在 `preview` 中出现的各个范围（字符偏移），浮窗中铺上底色；书签没有。
@@ -49,6 +61,10 @@ pub enum PlacesKind {
     Definitions,
     /// 多处实现（语言服务器查找的接口、抽象方法等的实现）。
     Implementations,
+    /// 多处声明。
+    Declarations,
+    /// 多处类型定义。
+    TypeDefinitions,
     /// 一个名字的多处用法（在定义上转到定义时）。
     Usages,
     /// 整个工作区的书签。
@@ -65,6 +81,8 @@ impl PlacesKind {
         match self {
             PlacesKind::Definitions => t!("editor-places-definitions"),
             PlacesKind::Implementations => t!("editor-places-implementations"),
+            PlacesKind::Declarations => t!("editor-places-declarations"),
+            PlacesKind::TypeDefinitions => t!("editor-places-type-definitions"),
             PlacesKind::Usages => t!("editor-places-usages"),
             PlacesKind::Bookmarks => t!("editor-places-bookmarks"),
             PlacesKind::JumpHistory => t!("editor-places-jump-history"),
@@ -77,6 +95,8 @@ impl PlacesKind {
         match self {
             PlacesKind::Definitions => t!("editor-places-definitions-count", count = n),
             PlacesKind::Implementations => t!("editor-places-implementations-count", count = n),
+            PlacesKind::Declarations => t!("editor-places-declarations-count", count = n),
+            PlacesKind::TypeDefinitions => t!("editor-places-type-definitions-count", count = n),
             PlacesKind::Usages => t!("editor-places-usages-count", count = n),
             PlacesKind::Bookmarks => t!("editor-places-bookmarks-count", count = n),
             PlacesKind::JumpHistory => t!("editor-places-jump-history-count", count = n),
@@ -738,8 +758,13 @@ impl App {
                 return;
             }
         }
-        if let Some((encoding, range)) = place.protocol_range {
-            self.open_path_then(&place.path, move |app| {
+        if let Some(ProtocolRange {
+            source,
+            encoding,
+            range,
+        }) = place.protocol_range.clone()
+        {
+            self.open_lsp_path_then(&place.path, source, move |app| {
                 let Some(rope) = app.editor.active().and_then(|doc| doc.text().rope()) else {
                     return;
                 };

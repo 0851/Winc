@@ -12,6 +12,7 @@ use cpui_render::Snapshot;
 use winc_core::{Indent, LineEnding};
 use winc_editor::format::{Auto, PRESETS, Task};
 use winc_editor::{DocumentId, EntryKind};
+use winc_lsp::NavigationKind;
 
 use super::*;
 use crate::app::git::location_picker::Place;
@@ -44,6 +45,15 @@ pub(crate) use popup::{
     CHECK_COLUMN, GRID_COLS, ICON_COLUMN, POPUP_PAD, PopupCell, PopupLevel, PopupMenu, PopupRow,
     folder_level, grid_below, grid_from_below,
 };
+
+/// 返回跳转目标对应的快捷键命令。
+fn navigation_action(kind: NavigationKind) -> Action {
+    match kind {
+        NavigationKind::Implementation => Action::GoToImplementation,
+        NavigationKind::Declaration => Action::GoToDeclaration,
+        NavigationKind::TypeDefinition => Action::GoToTypeDefinition,
+    }
+}
 
 /// 菜单项上显示的文字：标题、标题下方的一行小字，以及悬停提示。
 #[derive(Debug, Clone, PartialEq)]
@@ -356,8 +366,8 @@ pub enum MenuCommand {
     /// 远端的文件树：把这一项（多选时选中的各项）下载到本机的一个目录。
     Download,
     GoToDefinition,
-    /// 转到光标处符号的实现，只在当前文档有支持查找实现的语言服务器时列出。
-    GoToImplementation,
+    /// 转到当前文档的语言服务器支持的符号位置。
+    LspNavigate(NavigationKind),
     /// 打开光标处的链接。
     OpenLink,
     FindReferences,
@@ -662,6 +672,8 @@ pub enum MenuCommand {
     LogGoTo,
     /// 日志里的提交：与输入的提交号、分支或标签比较。
     LogCompareRevision,
+    /// 日志里的提交：在弹窗中展示全部引用（分支与标签）。
+    LogShowRefs,
     /// 提交历史里的提交：在日志中选中它。
     LogShowInLog,
     /// 编辑区：开关逐行追溯（开着时打勾）。
@@ -903,7 +915,7 @@ impl MenuCommand {
             MenuCommand::GitOpenFile => Action::ChangesOpenSource,
             MenuCommand::GitRollbackFile => Action::ChangesRollback,
             MenuCommand::GoToDefinition => Action::GoToDefinition,
-            MenuCommand::GoToImplementation => Action::GoToImplementation,
+            MenuCommand::LspNavigate(kind) => navigation_action(kind),
             MenuCommand::OpenLink => Action::OpenLink,
             MenuCommand::FindReferences => Action::FindReferences,
             MenuCommand::LspCodeActions => Action::LspCodeActions,

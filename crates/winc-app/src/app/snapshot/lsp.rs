@@ -23,12 +23,13 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 /// 固定应答初始化、打开文档和关闭请求的测试服务器。
 ///
 /// 代码操作依次为来源、重构（不可用）和快速修复三类，菜单按类别分组后快速修复在前。
-/// 在退出前将收到的消息逐条记录，供测试核对同步顺序。第三个参数为 `every` 时为每个打开的文档
+/// 逐条记录收到的消息及进程号，供测试核对同步顺序。第三个参数为 `every` 时为每个打开的文档
 /// 发布诊断，否则只为第一个参数的 URI 发布；为 `quiet` 时悬停没有结果，补全只有一个候选；
 /// 为 `inlay` 时另外提供内联提示：第 0 行 `()` 之后的返回类型，带说明和写进代码的修改。为 `pull`
 /// 时不发布诊断，改为声明拉取诊断：首次请求返回结果 `r1`，带上 `r1` 的请求返回未变。保存后
 /// 要求客户端刷新诊断，此后的请求返回新的结果 `r2`。文档路径含 `lsp-modified-nav` 时，第一个
 /// 定义或引用请求以 `ContentModified` 拒绝；含 `lsp-stuck-nav` 时每个都拒绝。
+/// 第四个参数可指定定义所在的文件；第五个参数为 `list` 时另外返回当前文件中的一处位置。
 const SERVER: &str = r#"#!/bin/sh
 export LC_ALL=C
 uri=$1
@@ -52,7 +53,7 @@ reject() {
 }
 while IFS=' ' read -r header length && IFS= read -r blank; do
     body=$(/bin/dd bs=1 count="${length%?}" 2>/dev/null)
-    printf '%s\n' "$body" >> "$trace"
+    printf '{"testPid":"%s",%s\n' "$$" "${body#\{}" >> "$trace"
     case "$body" in
         *'"method":"initialize"'*)
             if [ "$fail" = fail ]; then
@@ -101,7 +102,8 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
             esac
             ;;
         *'"method":"textDocument/definition"'*|*'"method":"textDocument/references"'*)
-            target="{\"uri\":\"$uri\",\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":7}}}"
+            target="{\"uri\":\"${4:-$uri}\",\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":7}}}"
+            if [ -n "$4" ] && [ "$5" != list ]; then reply "$target"; continue; fi
             second="{\"uri\":\"$uri\",\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":11}}}"
             whole='{"start":{"line":0,"character":0},"end":{"line":3,"character":0}}'
             case "$uri" in
@@ -264,6 +266,53 @@ fn starts(trace: &Path) -> usize {
     methods(trace).iter().filter(|m| *m == "initialize").count()
 }
 
+/// 最新的 `root` 服务器是否收到了 `file` 的打开通知，且尚未关闭它。
+fn opened_on(trace: &Path, root: &Path, file: &Path) -> bool {
+    let Ok(frames) = std::fs::read_to_string(trace) else {
+        return false;
+    };
+    let root = winc_lsp::file_uri(root).unwrap();
+    let uri = winc_lsp::file_uri(file).unwrap();
+    let mut server = None;
+    let mut open = false;
+    for frame in frames.lines().filter_map(winc_config::Json::parse) {
+        let Some(pid) = frame
+            .get("testPid")
+            .and_then(winc_config::Json::as_str)
+            .and_then(|pid| pid.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let method = frame.get("method").and_then(winc_config::Json::as_str);
+        let params = frame.get("params");
+        if method == Some("initialize")
+            && params
+                .and_then(|params| params.get("rootUri"))
+                .and_then(winc_config::Json::as_str)
+                == Some(root.as_str())
+        {
+            server = Some(pid);
+            open = false;
+        } else if server == Some(pid) {
+            if method == Some("shutdown") {
+                open = false;
+            } else if params
+                .and_then(|params| params.get("textDocument"))
+                .and_then(|doc| doc.get("uri"))
+                .and_then(winc_config::Json::as_str)
+                == Some(uri.as_str())
+            {
+                match method {
+                    Some("textDocument/didOpen") => open = true,
+                    Some("textDocument/didClose") => open = false,
+                    _ => {}
+                }
+            }
+        }
+    }
+    open
+}
+
 /// 是否正在显示 `key` 的启用提示。
 fn offers(app: &App, key: &ServerKey) -> bool {
     let action = Some(crate::app::NoticeAction::EnableLsp(key.clone()));
@@ -324,6 +373,196 @@ fn lsp_approved_servers_start_without_asking() {
     assert!(!app.lsp_running());
     assert_eq!(starts(&trace), 3);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 提供含两条服务器命令的项目，以及定义指向的外部项目。
+fn external_definition_app(name: &str) -> (App, PathBuf, PathBuf, PathBuf, PathBuf) {
+    let (mut app, source, _, trace) = server_app(name, false);
+    let project = sample_folder(&format!("{name}-project"));
+    let uri = winc_lsp::file_uri(&project.join("short.rs")).unwrap();
+    let other_trace = source.join("other-messages.jsonl");
+    let commands = app.config.lsp_commands.get_mut("rust").unwrap();
+    let other = commands[0].replace(trace.to_str().unwrap(), other_trace.to_str().unwrap());
+    commands[0].push_str(&format!(" \"{uri}\""));
+    commands.push(other);
+    app.config.lsp_auto_start = Some(true);
+    next_run(&mut app);
+    let source_id = app.editor.active().unwrap().id;
+    app.probe_lsp(source_id, false);
+    let file = source.join("short.rs");
+    wait_for(&mut app, |_| {
+        opened_on(&trace, &source, &file) && opened_on(&other_trace, &source, &file)
+    });
+    (app, source, project, trace, other_trace)
+}
+
+/// 依赖随来源重启；配置更新取消旧的重启，直到目标项目被明确选用。
+#[test]
+fn external_definition_uses_only_its_source_until_the_project_is_started() {
+    use crate::app::input::context_menu::MenuCommand;
+
+    let (mut app, source, project, trace, other_trace) =
+        external_definition_app("lsp-definition-source");
+    let path = project.join("short.rs");
+    let original = source.join("short.rs");
+
+    app.jump_to(0, 3, 0);
+    app.go_to_definition();
+    wait_for(&mut app, |app| {
+        app.editor.active().unwrap().path.as_ref() == Some(&path)
+            && opened_on(&trace, &source, &path)
+    });
+    let id = app.editor.active().unwrap().id;
+    app.run_lsp_command(MenuCommand::LspRestart, id);
+    wait_for(&mut app, |_| {
+        starts(&trace) == 2 && opened_on(&trace, &source, &path)
+    });
+
+    app.run_lsp_command(MenuCommand::LspRestart, id);
+    let mut config = app.config.clone();
+    config.lsp_auto_start = Some(false);
+    config
+        .lsp_servers
+        .entry("fake-ls".into())
+        .or_default()
+        .env
+        .insert("FAKE_LEVEL".into(), "2".into());
+    app.adopt_config(config.clone());
+    wait_for(&mut app, |app| !app.lsp_running());
+    assert_eq!((starts(&trace), starts(&other_trace)), (2, 1));
+
+    config.lsp_auto_start = Some(true);
+    app.adopt_config(config);
+    app.auto_start_lsp();
+    wait_for(&mut app, |_| {
+        opened_on(&trace, &source, &original) && opened_on(&other_trace, &source, &original)
+    });
+    assert!(!app.editor.document(id).unwrap().lsp_attached());
+    assert_eq!((starts(&trace), starts(&other_trace)), (3, 2));
+    assert!(app.notices.is_empty());
+
+    // 在同一项目的另一标签明确启动，依赖标签随项目恢复，而不再复用旧来源。
+    app.config.lsp_auto_start = Some(false);
+    app.open_path(&project.join("src/main.rs"));
+    let sibling = app.editor.active().unwrap().id;
+    // 查找重新进行时，当前标签可能只有导航记录，还没有可用的查找结果。
+    app.forget_lsp_probes();
+    app.run_lsp_command(MenuCommand::LspStart, sibling);
+    wait_for(&mut app, |_| {
+        opened_on(&trace, &project, &path) && opened_on(&other_trace, &project, &path)
+    });
+    assert_eq!((starts(&trace), starts(&other_trace)), (4, 3));
+    finish_server_fixture(app, source);
+    std::fs::remove_dir_all(project).unwrap();
+}
+
+/// 保留目标已运行的其他命令，同时复用来源；明确选择本项目时不重新启动现有进程。
+#[test]
+fn external_definition_keeps_other_running_servers_and_can_adopt_its_project() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+
+    let (mut app, source, project, trace, other_trace) =
+        external_definition_app("lsp-definition-with-project-server");
+    let other = app.config.lsp_commands["rust"][1].clone();
+    app.config.lsp_commands.insert("c".into(), vec![other]);
+    let c = project.join("helper.c");
+    std::fs::write(&c, "int main(void) { return 0; }\n").unwrap();
+    app.open_path(&c);
+    wait_for(&mut app, |_| opened_on(&other_trace, &project, &c));
+
+    app.open_path(&source.join("short.rs"));
+    app.jump_to(0, 3, 0);
+    app.go_to_definition();
+    let path = project.join("short.rs");
+    wait_for(&mut app, |app| {
+        app.editor.active().unwrap().path.as_ref() == Some(&path)
+            && opened_on(&trace, &source, &path)
+            && opened_on(&other_trace, &project, &path)
+    });
+    let id = app.editor.active().unwrap().id;
+    assert_eq!((starts(&trace), starts(&other_trace)), (1, 2));
+
+    app.open_path(&c);
+    let other = app.editor.active().unwrap().id;
+    app.run_lsp_command(MenuCommand::LspStart, other);
+    let sibling = project.join("src/main.rs");
+    app.open_path(&sibling);
+    wait_for(&mut app, |_| opened_on(&trace, &project, &sibling));
+    assert!(opened_on(&trace, &source, &path));
+    app.open_path(&path);
+    assert!(
+        app.lsp_menu(id, true)
+            .iter()
+            .any(|entry| matches!(entry, MenuEntry::Item(MenuCommand::LspStart, true)))
+    );
+    app.run_lsp_command(MenuCommand::LspStart, id);
+    wait_for(&mut app, |_| {
+        opened_on(&trace, &project, &path)
+            && opened_on(&other_trace, &project, &path)
+            && !opened_on(&trace, &source, &path)
+    });
+    assert_eq!((starts(&trace), starts(&other_trace)), (2, 2));
+    finish_server_fixture(app, source);
+    std::fs::remove_dir_all(project).unwrap();
+}
+
+/// 优先使用目标项目已运行的同类服务器，这次导航仍不得启动或询问其他命令。
+#[test]
+fn navigation_to_a_running_project_server_does_not_offer_other_commands() {
+    let (mut app, source, project, trace, other_trace) =
+        external_definition_app("lsp-definition-compatible-project-server");
+    let compatible = app.config.lsp_commands["rust"][0].clone();
+    app.config.lsp_commands.insert("c".into(), vec![compatible]);
+    let c = project.join("helper.c");
+    std::fs::write(&c, "int main(void) { return 0; }\n").unwrap();
+    app.open_path(&c);
+    wait_for(&mut app, |_| opened_on(&trace, &project, &c));
+
+    app.config.lsp_auto_start = Some(false);
+    app.open_path(&source.join("short.rs"));
+    app.jump_to(0, 3, 0);
+    app.go_to_definition();
+    let target = project.join("short.rs");
+    wait_for(&mut app, |app| {
+        app.editor.active().unwrap().path.as_ref() == Some(&target)
+            && opened_on(&trace, &project, &target)
+    });
+    assert!(app.notices.is_empty());
+    assert!(!opened_on(&trace, &source, &target));
+    assert_eq!((starts(&trace), starts(&other_trace)), (2, 1));
+    finish_server_fixture(app, source);
+    std::fs::remove_dir_all(project).unwrap();
+}
+
+/// 跳到已经按普通方式打开、尚未读取完的文件时，不改变项目选择。
+#[test]
+fn navigation_keeps_the_project_of_a_file_already_loading() {
+    let (mut app, source, project, trace, other_trace) =
+        external_definition_app("lsp-definition-already-loading");
+    let path = project.join("short.rs");
+    let index = app.editor.open_tab(&path);
+    let id = app.editor.documents[index].id;
+    let job = app.editor.begin_load(index).unwrap();
+    let ticket = app.disk.loads.tickets.issue(id);
+
+    app.open_path(&source.join("short.rs"));
+    app.jump_to(0, 3, 0);
+    app.go_to_definition();
+    wait_for(&mut app, |app| app.editor.active().unwrap().id == id);
+    assert!(app.editor.active().unwrap().is_pending());
+    app.disk
+        .loads
+        .results
+        .0
+        .send((id, ticket, job.run()))
+        .unwrap();
+    app.poll_loads();
+    wait_for(&mut app, |_| {
+        opened_on(&trace, &project, &path) && opened_on(&other_trace, &project, &path)
+    });
+    assert_eq!((starts(&trace), starts(&other_trace)), (2, 2));
+    finish_server_fixture(app, source);
+    std::fs::remove_dir_all(project).unwrap();
 }
 
 /// 停止测试服务器并等到其进程退出，再删除记录和样本文件。

@@ -93,7 +93,11 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
         Hover::RulerChange(_) | Hover::MarkdownInsert(..) => TipPlace::Beside,
         // 列表的一行：提示从开始悬停时鼠标的位置开始。
         Hover::Log(
-            LogTarget::Row(_) | LogTarget::Refs(_) | LogTarget::BranchRow(_) | LogTarget::File(_),
+            LogTarget::Row(_)
+            | LogTarget::RefBadge(..)
+            | LogTarget::RefsMore(_)
+            | LogTarget::BranchRow(_)
+            | LogTarget::File(_),
         )
         | Hover::TreeRow(_)
         | Hover::Result(_)
@@ -335,10 +339,29 @@ fn log_tip(app: &App) -> Option<(Rect, String)> {
                 _ => return None,
             }
         }
-        // 日志列表中截短或合并的引用：提示全部名称。
-        Hover::Log(target @ crate::app::git::log::LogTarget::Refs(i)) => {
+        // 日志列表中名称被截短的单个引用徽章：提示完整名称。
+        Hover::Log(target @ crate::app::git::log::LogTarget::RefBadge(i, idx)) => {
+            if !app.git.log.truncated_badges.contains(&(i, idx)) {
+                return None;
+            }
             let hit = app.hits.log.iter().find(|(_, t)| *t == target)?;
             let commit = app.log_view()?.commits.get(i)?;
+            let (r, remote) = *commit.labels().get(idx)?;
+            (hit.0, r.label(remote))
+        }
+        // 日志列表中收起的「+N」引用：弹窗未打开时提示全部名称。
+        Hover::Log(target @ crate::app::git::log::LogTarget::RefsMore(i)) => {
+            let hit = app.hits.log.iter().find(|(_, t)| *t == target)?;
+            let commit = app.log_view()?.commits.get(i)?;
+            if app
+                .git
+                .log
+                .refs_popover
+                .as_ref()
+                .is_some_and(|p| p.oid == commit.oid)
+            {
+                return None;
+            }
             let names: Vec<String> = (commit.labels().into_iter())
                 .map(|(r, remote)| r.label(remote))
                 .collect();
@@ -385,13 +408,13 @@ fn log_tip(app: &App) -> Option<(Rect, String)> {
                 .log
                 .iter()
                 .find(|(_, t)| *t == LogTarget::BranchRow(i));
-            let row = app.log_branch_rows().into_iter().nth(i);
-            let name = match row {
+            let rows = app.log_branch_rows();
+            let name = match rows.get(i) {
                 Some(BranchRow::Branch { index, .. }) => {
-                    app.git.branches.get(index).map(|b| b.name.clone())
+                    app.git.branches.get(*index).map(|b| b.name.clone())
                 }
-                Some(BranchRow::Tag(index)) => app.git.tags.get(index).cloned(),
-                Some(BranchRow::Folder { path, .. }) => Some(path),
+                Some(BranchRow::Tag(index)) => app.git.tags.get(*index).cloned(),
+                Some(BranchRow::Folder { path, .. }) => Some(path.clone()),
                 _ => None,
             };
             match (hit, name) {

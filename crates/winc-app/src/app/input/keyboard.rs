@@ -96,6 +96,9 @@ impl App {
                 _ => {}
             }
         }
+        if event.logical_key == Key::Named(NamedKey::Escape) && self.close_log_refs_popover() {
+            return;
+        }
         self.dismiss_hover_card();
 
         let m = self.pointer.modifiers;

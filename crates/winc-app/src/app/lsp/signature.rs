@@ -34,6 +34,8 @@ struct Caret {
 /// 签名帮助的可见结果和待处理的输入。
 #[derive(Default)]
 pub(super) struct SignatureState {
+    /// 提供当前签名的服务器唤醒标识。
+    pub(super) wake: u64,
     /// 上一次观察到的光标。
     last: Option<Caret>,
     /// 当前调用的左括号位置。
@@ -153,7 +155,7 @@ impl App {
     }
 
     /// 保存签名及活动参数的说明。
-    pub(super) fn lsp_signature_result(&mut self, signature: Option<Signature>) {
+    pub(super) fn lsp_signature_result(&mut self, wake: u64, signature: Option<Signature>) {
         let Some(signature) = signature else {
             self.dismiss_lsp_signature();
             return;
@@ -162,6 +164,7 @@ impl App {
         if state.call.is_none() {
             return;
         }
+        state.wake = wake;
         state.parameter = signature.parameter;
         state.lines = vec![HoverLine::code(signature.label, None, true)];
         if let Some(description) = signature.documentation {

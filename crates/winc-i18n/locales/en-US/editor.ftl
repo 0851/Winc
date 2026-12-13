@@ -75,7 +75,11 @@ editor-usages-not-found = No other usages of “{ $name }” found
 editor-definition-at-caret = The cursor is already at the definition of “{ $name }”
 editor-definition-not-found = No definition of “{ $name }” found
 editor-implementation-not-found = No implementation of “{ $name }” found
+editor-declaration-not-found = No declaration of “{ $name }” found
+editor-type-definition-not-found = No type definition of “{ $name }” found
 editor-implementation-unavailable = The language server can’t find implementations
+editor-declaration-unavailable = The language server can’t find declarations
+editor-type-definition-unavailable = The language server can’t find type definitions
 editor-open-folder-first = Open a folder first
 editor-places-definitions-count = { $count ->
         [one] { $count } definition
@@ -88,6 +92,14 @@ editor-places-usages-count = { $count ->
 editor-places-implementations-count = { $count ->
         [one] { $count } implementation
        *[other] { $count } implementations
+    }
+editor-places-declarations-count = { $count ->
+        [one] { $count } declaration
+       *[other] { $count } declarations
+    }
+editor-places-type-definitions-count = { $count ->
+        [one] { $count } type definition
+       *[other] { $count } type definitions
     }
 editor-places-bookmarks-count = { $count ->
         [one] { $count } bookmark
@@ -105,8 +117,12 @@ editor-places-no-match = No matching locations
 editor-places-usages-suffix = { " " }usages
 editor-places-definitions-suffix = { " " }definitions
 editor-places-implementations-suffix = { " " }implementations
+editor-places-declarations-suffix = { " " }declarations
+editor-places-type-definitions-suffix = { " " }type definitions
 editor-places-definitions = Definitions
 editor-places-implementations = Implementations
+editor-places-declarations = Declarations
+editor-places-type-definitions = Type Definitions
 editor-places-usages = Usages
 editor-places-bookmarks = Bookmarks
 editor-places-jump-history = Jump History

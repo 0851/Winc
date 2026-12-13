@@ -5,6 +5,7 @@
 use winc_core::transform::{Case, JsonLayout};
 use winc_editor::panes::Axis;
 use winc_editor::{Command, EntryKind, FoldCommand};
+use winc_lsp::NavigationKind::{Declaration, Implementation, TypeDefinition};
 use winc_preview::markdown::paragraph::Kind;
 use winit::keyboard::NamedKey;
 
@@ -94,7 +95,9 @@ impl App {
             GoToSymbol => self.open_symbols(),
             GoToLine => self.open_goto(),
             GoToDefinition => self.go_to_definition(),
-            GoToImplementation => self.go_to_implementation(),
+            GoToImplementation => self.go_to_lsp_symbol(Implementation),
+            GoToDeclaration => self.go_to_lsp_symbol(Declaration),
+            GoToTypeDefinition => self.go_to_lsp_symbol(TypeDefinition),
             OpenLink => self.open_caret_link(),
             FindReferences => self.find_references(),
             GoBack => self.navigate_history(false),
@@ -903,8 +906,16 @@ impl App {
             }
             // 没有支持代码操作的服务器时不可用：IDEA 方案中同一个键 `⌥↩` 选中全部匹配。
             Action::LspCodeActions if !self.lsp_code_actions_available() => return false,
-            // 没有支持查找实现的服务器时不可用，命令面板中不列出。
-            Action::GoToImplementation if !self.lsp_implementation_available() => return false,
+            // 命令面板只列出当前文档的服务器支持的跳转。
+            Action::GoToImplementation if !self.lsp_navigation_available(Implementation) => {
+                return false;
+            }
+            Action::GoToDeclaration if !self.lsp_navigation_available(Declaration) => {
+                return false;
+            }
+            Action::GoToTypeDefinition if !self.lsp_navigation_available(TypeDefinition) => {
+                return false;
+            }
             // Git 面板中的日志获得焦点时，编辑、查找文字的命令不作用于编辑区的文档；复制和查找
             // 按日志处理（复制提交号、筛选），日志自己的命令照常执行。
             _ if self.focus == Focus::GitPanel

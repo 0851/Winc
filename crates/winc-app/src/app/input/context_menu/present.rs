@@ -84,6 +84,13 @@ impl App {
             return;
         }
 
+        // 完整引用弹窗打开时优先响应弹窗内右键（否则先关闭弹窗）。
+        if let Some(target) = self.log_ref_context_target(x, y) {
+            self.open_context_menu(target, (x, y));
+            return;
+        }
+        self.close_log_refs_popover();
+
         // Git 面板最大化时盖在侧栏、编辑区和终端上面：面板中只有日志的菜单。
         if self.in_git_panel(x, y) {
             let target = if let Some((i, path)) = self.log_file_context_target(x, y) {
@@ -423,23 +430,23 @@ impl App {
                 let markdown = doc.preview_kind() == Some(winc_editor::PreviewKind::Markdown);
                 let in_repo = doc.path.as_deref().is_some_and(|p| self.in_repo(p));
                 let editable = doc.readonly_reason().is_none();
+                let active = self.editor.active().is_some_and(|doc| doc.id == *id);
+                let navigation = [
+                    NavigationKind::Implementation,
+                    NavigationKind::Declaration,
+                    NavigationKind::TypeDefinition,
+                ]
+                .into_iter()
+                .filter(|&kind| active && self.lsp_navigation_available(kind));
                 let mut menu = editor_menu(
-                    editable,
-                    editable || doc.can_format_large(),
+                    (editable, editable || doc.can_format_large()),
                     !doc.selection.is_empty(),
                     bookmarked,
                     markdown,
                     doc.path.is_some(),
                     in_repo,
+                    navigation,
                 );
-                // 当前文档有支持查找实现的服务器时，「转到实现」紧随「转到定义」。
-                let active = self.editor.active().is_some_and(|doc| doc.id == *id);
-                if active && self.lsp_implementation_available() {
-                    let definition = (menu.iter())
-                        .position(|e| matches!(e, MenuEntry::Item(MenuCommand::GoToDefinition, _)));
-                    let at = definition.map_or(0, |i| i + 1);
-                    menu.insert(at, MenuEntry::Item(MenuCommand::GoToImplementation, true));
-                }
                 // 光标在链接上时第一项是「打开链接」。
                 if self.link_at_caret().is_some() {
                     menu.insert(0, MenuEntry::Item(MenuCommand::OpenLink, true));

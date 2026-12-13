@@ -9,6 +9,7 @@ use winc_config::AutoSave;
 use winc_i18n::t;
 
 use super::*;
+use crate::app::lsp::LspSource;
 use crate::system;
 
 mod pick;
@@ -159,7 +160,7 @@ impl App {
     }
 
     pub(in crate::app) fn open_preloaded_path(&mut self, path: &Path, opened: winc_editor::Opened) {
-        self.open_file(path, false, false, Some(opened));
+        self.open_file(path, false, false, Some(opened), None);
     }
 
     /// 打开文件或目录 `path`（拖入窗口的，或在「打开」面板中选择的）。
@@ -168,13 +169,13 @@ impl App {
     /// 不把它所在的目录当作项目打开（那可能是「下载」或主目录）。目录见 [`Self::open_folder`]。
     /// 文件在预览标签中时，该标签成为普通标签。
     pub(crate) fn open_path(&mut self, path: &Path) {
-        self.open_file(path, false, false, None);
+        self.open_file(path, false, false, None, None);
     }
 
     /// 打开命令行给出的文件或目录 `path`，同 [`Self::open_path`]；文件不存在时打开对应该路径的
     /// 新文件，保存时才写入磁盘（见 [`winc_editor::Editor::open_tab_or_new`]）。
     pub(in crate::app) fn open_path_or_new(&mut self, path: &Path) {
-        self.open_file(path, false, true, None);
+        self.open_file(path, false, true, None, None);
     }
 
     /// 从窗口外（命令行、文件管理器、程序坞、拖入、「打开」面板）或最近列表打开了文件
@@ -196,7 +197,7 @@ impl App {
     ///
     /// 文件已打开时切换到其标签；否则替换现有的预览标签，没有预览标签时新建一个。
     pub(in crate::app) fn preview_path(&mut self, path: &Path) {
-        self.open_file(path, true, false, None);
+        self.open_file(path, true, false, None, None);
     }
 
     /// 设置中是否启用了预览标签（`tree.previewOnClick`）。
@@ -302,12 +303,13 @@ impl App {
 
     /// 打开文件或目录 `path`；`preview` 为真时在预览标签中打开文件（见 [`Self::preview_path`]），
     /// `new` 为真时文件不存在则打开新文件（见 [`Self::open_path_or_new`]）。
-    fn open_file(
+    pub(super) fn open_file(
         &mut self,
         path: &Path,
         preview: bool,
         new: bool,
         opened: Option<winc_editor::Opened>,
+        lsp_source: Option<LspSource>,
     ) {
         if self.is_folder(path) {
             self.open_folder(path);
@@ -331,6 +333,9 @@ impl App {
         };
         let id = self.editor.documents[index].id;
         let added = self.editor.tab_count() > count;
+        if added && let Some(source) = lsp_source {
+            self.record_lsp_origin(id, source);
+        }
         if let Some(old) = startup.filter(|_| added) {
             self.replace_preview_tab(old, index);
         }
@@ -1191,6 +1196,7 @@ impl App {
                 }
                 self.blame_saved(id);
                 self.latex_saved(id);
+                let lost_origin = saved_as && self.forget_saved_lsp_origin(id);
                 self.lsp_saved(id);
                 self.run_file_saved(id);
                 self.exclude_file_saved(id);
@@ -1199,6 +1205,9 @@ impl App {
                 if saved_as {
                     if let Some((other, _)) = other {
                         self.close_documents(&[other]);
+                    }
+                    if lost_origin {
+                        self.lsp_opened(id);
                     }
                     let path = self.editor.document(id).and_then(|d| d.path.clone());
                     if let (Some(ws), Some(path)) = (&mut self.editor.workspace, &path) {

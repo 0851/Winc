@@ -11,6 +11,7 @@ fn definition(app: &mut App, path: &Path, range: Range) {
     app.lsp_navigation_result(
         Goal::Definition,
         "main".into(),
+        0,
         PositionEncoding::Utf16,
         Ok(Response::Definition(vec![Location {
             uri,

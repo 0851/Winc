@@ -58,6 +58,26 @@ impl App {
                 self.request_redraw();
             }
         }
+        // 完整引用弹窗的悬停行与复制按钮随指针变化重绘；指针位于弹窗内时不穿透到下方列表行。
+        if let Some(popover) = &self.git.log.refs_popover {
+            let hit_at = |px, py| {
+                popover
+                    .hits
+                    .iter()
+                    .find(|(r, _)| r.contains(px, py))
+                    .map(|(_, t)| *t)
+            };
+            let changed = hit_at(old_x, old_y) != hit_at(x, y);
+            let inside = popover.rect.contains(x, y);
+            if changed {
+                self.request_redraw();
+            }
+            if inside {
+                self.pointer.mouse = (x, y);
+                self.update_cursor_icon();
+                return;
+            }
+        }
         self.pointer.mouse = (x, y);
         self.update_scrollbar_hover(x, y);
         self.track_pdf_tools(x, y);
@@ -315,6 +335,10 @@ impl App {
                 start_x,
                 start_width,
             } => self.drag_log_author_edge(x, (start_x, start_width)),
+            Drag::LogRefsColumn {
+                start_x,
+                start_width,
+            } => self.drag_log_refs_edge(x, (start_x, start_width)),
             Drag::LogDivider {
                 start_x,
                 start_width,

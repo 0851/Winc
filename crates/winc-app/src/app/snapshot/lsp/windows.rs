@@ -202,3 +202,55 @@ fn edits_to_files_open_in_another_window_are_refused_even_when_not_attached() {
     assert!(text(winc.app(b)).starts_with("xfn main("));
     finish(winc, ws);
 }
+
+/// 已列出的导航位置在共用服务器重启后仍沿用同一项目，不为依赖目录启动进程。
+#[test]
+fn a_listed_definition_keeps_its_source_after_restart_in_another_window() {
+    use crate::keymap::Action;
+
+    let mut ws = workspace("lsp-definition-source-restarted");
+    let project = sample_folder("lsp-definition-source-restarted-target");
+    let path = project.join("short.rs");
+    let uri = winc_lsp::file_uri(&path).unwrap();
+    ws.key.args.push(uri.clone().into());
+    ws.key.args.push("list".into());
+    ws.command.push_str(&format!(" \"{uri}\" list"));
+
+    let mut winc = Winc::new(None, None);
+    let a = window(&mut winc, &ws, &ws.dir, &ws.dir.join("short.rs"));
+    let b = window(&mut winc, &ws, &ws.dir, &ws.dir.join("src/main.rs"));
+    winc.app(a).enable_lsp(ws.key.clone());
+    wait(&mut winc, |winc| diagnosed(winc.app(a)));
+    winc.app(b).sync_lsp_documents();
+    wait(&mut winc, |winc| diagnosed(winc.app(b)));
+    let app = winc.app(a);
+    app.config.lsp_auto_start = Some(true);
+    app.jump_to(0, 3, 0);
+    app.go_to_definition();
+    wait(&mut winc, |winc| {
+        winc.app(a)
+            .overlays
+            .picker
+            .places
+            .as_ref()
+            .is_some_and(|places| places.items.len() == 2)
+    });
+    winc.app(a).focus_changed(false);
+    winc.app(b).focus_changed(true);
+    assert!(winc.app(b).run_action(Action::LspRestart));
+    wait(&mut winc, |_| {
+        starts(&ws.trace) == 2 && opened_on(&ws.trace, &ws.dir, &ws.dir.join("short.rs"))
+    });
+    winc.app(b).focus_changed(false);
+    winc.app(a).focus_changed(true);
+    let app = winc.app(a);
+    app.overlays.picker.selected = 0;
+    app.places_accept();
+    wait(&mut winc, |winc| {
+        let doc = winc.app(a).editor.active().unwrap();
+        doc.path.as_ref() == Some(&path) && opened_on(&ws.trace, &ws.dir, &path)
+    });
+    assert_eq!(starts(&ws.trace), 2);
+    finish(winc, ws);
+    std::fs::remove_dir_all(project).unwrap();
+}

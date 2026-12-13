@@ -83,7 +83,9 @@ impl CloneProgress {
         let before = self.percent;
         for &byte in bytes {
             if byte != b'\r' && byte != b'\n' {
-                self.partial.push(byte);
+                if self.partial.len() < 4096 {
+                    self.partial.push(byte);
+                }
                 continue;
             }
             let part = String::from_utf8_lossy(&self.partial).into_owned();
@@ -277,6 +279,9 @@ impl Git {
         let args = [
             "-c",
             "protocol.ext.allow=never",
+            // 克隆大仓库时顺带生成 commit-graph，后续 `git log --date-order` 与 `--contains` 提速数十倍。
+            "-c",
+            "fetch.writeCommitGraph=true",
             "clone",
             "--progress",
             "--",

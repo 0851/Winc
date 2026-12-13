@@ -241,6 +241,10 @@ fn draw_branch_row(
                 _ => t!("git-log-all-branches"),
             };
             ui_text(frame, app, text, band, title, p.text, line.clip);
+            if matches!(row, BranchRow::RemoteAll) {
+                let divider = Rect::new(band.x + 8.0, band.bottom() - 1.0, band.w - 16.0, 1.0);
+                frame.rect_clipped(divider, 0.0, p.separator, line.clip);
+            }
             BranchOut {
                 spill: None,
                 cut: false,
@@ -307,7 +311,7 @@ fn draw_branch_row(
             let out = draw_ref_name(app, frame, line, (key, false, text), (icon, depth), &counts);
             let at = (icon + icons::FOLDER_WIDTH / 2.0, cy);
             match branch {
-                Some(b) if b.current => icons::check(frame, at, 9.0, p.text, line.clip),
+                Some(b) if b.current => icons::check(frame, at, 9.0, p.accent, line.clip),
                 Some(b) => {
                     let mark = match b.remote {
                         true => icons::RefMark::Remote,

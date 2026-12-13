@@ -24,6 +24,7 @@ lsp-progress-title = { $server } · { $title }
 lsp-progress-title-percent = { $server } · { $title } · { $percent }%
 lsp-failed-reason = 无法启动「{ $server }」：{ $error }
 lsp-elsewhere = 此文件在另一个窗口中由语言服务器提供功能
+lsp-origin-project = 使用「{ $project }」的语言服务器
 
 ## 状态栏菜单和问题列表。
 

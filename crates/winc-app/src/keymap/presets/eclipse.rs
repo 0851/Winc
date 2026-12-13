@@ -18,6 +18,7 @@ pub(in crate::keymap) const RESERVED: (&[&str], &[&str]) = (
         "cmd+j",
         "cmd+b",
         "alt+cmd+b",
+        "shift+cmd+b",
     ],
     &[
         "ctrl+t",
@@ -28,6 +29,7 @@ pub(in crate::keymap) const RESERVED: (&[&str], &[&str]) = (
         "ctrl+j",
         "ctrl+b",
         "ctrl+alt+b",
+        "ctrl+shift+b",
         "f11",
     ],
 );

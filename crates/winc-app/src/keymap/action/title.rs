@@ -15,6 +15,8 @@ impl Action {
             GoToLine => t!("cmd-go-to-line"),
             GoToDefinition => t!("cmd-go-to-definition"),
             GoToImplementation => t!("cmd-go-to-implementation"),
+            GoToDeclaration => t!("cmd-go-to-declaration"),
+            GoToTypeDefinition => t!("cmd-go-to-type-definition"),
             OpenLink => t!("cmd-open-link"),
             FindReferences => t!("cmd-find-references"),
             GoBack => t!("cmd-go-back"),

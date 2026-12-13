@@ -16,12 +16,21 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     (
         GoToDefinition,
         &["GotoDeclaration"],
-        &["editor.action.revealDefinition"],
+        &[
+            "editor.action.revealDefinition",
+            "editor.action.goToDeclaration",
+        ],
     ),
     (
         GoToImplementation,
         &["GotoImplementation"],
         &["editor.action.goToImplementation"],
+    ),
+    (GoToDeclaration, &[], &["editor.action.revealDeclaration"]),
+    (
+        GoToTypeDefinition,
+        &["GotoTypeDeclaration"],
+        &["editor.action.goToTypeDefinition"],
     ),
     (
         FindReferences,

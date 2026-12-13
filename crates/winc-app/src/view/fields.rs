@@ -437,7 +437,8 @@ fn draw_single_line_field(
     let caret_rect = |x: f32| Rect::new(x, area.y + (area.h - 16.0) / 2.0, 2.0, 16.0);
 
     if text.is_empty() && preedit.is_empty() {
-        ui_text(frame, app, area.x, area, placeholder, p.text_dim, area);
+        let shown = fit(frame, placeholder, app.fonts.ui, area.w, false);
+        ui_text(frame, app, area.x, area, &shown, p.text_dim, area);
 
         // 没有文本时，光标绘制在占位文本左侧，不覆盖占位文本的第一个字符。
         if focused && app.blink.visible {

@@ -59,13 +59,95 @@ impl App {
         });
     }
 
+    /// 根据引用本身解析对应的右键菜单目标（分支操作或标签操作）；不属于当前仓库的分支/标签或分离
+    /// `HEAD` 时返回 `None`。
+    pub(in crate::app) fn menu_target_for_ref(&self, reference: &Ref) -> Option<MenuTarget> {
+        if self.active_log_root() != self.git.root.as_deref() {
+            return None;
+        }
+        match reference {
+            Ref::Head(name) | Ref::Branch(name) => self
+                .git
+                .branches
+                .iter()
+                .position(|b| !b.remote && b.name == *name)
+                .map(MenuTarget::BranchOps),
+            Ref::Remote(name) => self
+                .git
+                .branches
+                .iter()
+                .position(|b| b.remote && b.name == *name)
+                .map(MenuTarget::BranchOps),
+            Ref::Tag(name) => self
+                .git
+                .tags
+                .iter()
+                .position(|t| t == name)
+                .map(MenuTarget::TagOps),
+            Ref::Detached => None,
+        }
+    }
+
+    /// 右键点在日志提交行的分支/标签徽章，或完整引用弹窗的某一行上：返回该分支/标签专属菜单目标。
+    pub(in crate::app) fn log_ref_context_target(&mut self, x: f32, y: f32) -> Option<MenuTarget> {
+        if !self.log_active() {
+            return None;
+        }
+        if let Some(popover) = self.git.log.refs_popover.clone()
+            && popover.rect.contains(x, y)
+        {
+            let hit = popover
+                .hits
+                .iter()
+                .find(|(rect, _)| rect.contains(x, y))
+                .map(|(_, t)| *t)?;
+            let idx = match hit {
+                RefPopoverHit::Row(i) | RefPopoverHit::Copy(i) => i,
+            };
+            let reference = self
+                .log_view()?
+                .commits
+                .iter()
+                .find(|c| c.oid == popover.oid)?
+                .labels()
+                .get(idx)
+                .map(|(r, _)| (*r).clone())?;
+            return self.menu_target_for_ref(&reference);
+        }
+        let reference = match crate::layout::hit(&self.hits.log, x, y)? {
+            LogTarget::RefBadge(row, idx) => {
+                self.set_focus(self.log_focus());
+                self.select_log_row(row);
+                self.log_view()?
+                    .commits
+                    .get(row)?
+                    .labels()
+                    .get(idx)
+                    .map(|(r, _)| (*r).clone())?
+            }
+            LogTarget::CopyRef(idx) => {
+                self.set_focus(self.log_focus());
+                let view = self.log_view()?;
+                view.commits
+                    .get(view.selected?)?
+                    .labels()
+                    .get(idx)
+                    .map(|(r, _)| (*r).clone())?
+            }
+            _ => return None,
+        };
+        self.menu_target_for_ref(&reference)
+    }
+
     /// 右键点在日志的一个提交上：选中它，返回它的提交号。
     pub(in crate::app) fn log_context_target(&mut self, x: f32, y: f32) -> Option<String> {
         if !self.log_active() {
             return None;
         }
-        let (LogTarget::Row(row) | LogTarget::Avatar(row) | LogTarget::Refs(row)) =
-            crate::layout::hit(&self.hits.log, x, y)?
+        let (LogTarget::Row(row)
+        | LogTarget::Avatar(row)
+        | LogTarget::RefBadge(row, _)
+        | LogTarget::RefsMore(row)) = crate::layout::hit(&self.hits.log, x, y)?
         else {
             return None;
         };
@@ -85,8 +167,10 @@ impl App {
         if !self.log_active() {
             return None;
         }
-        let (LogTarget::Row(row) | LogTarget::Avatar(row) | LogTarget::Refs(row)) =
-            crate::layout::hit(&self.hits.log, x, y)?
+        let (LogTarget::Row(row)
+        | LogTarget::Avatar(row)
+        | LogTarget::RefBadge(row, _)
+        | LogTarget::RefsMore(row)) = crate::layout::hit(&self.hits.log, x, y)?
         else {
             return None;
         };
@@ -251,6 +335,7 @@ impl App {
                 | MenuCommand::LogGoToChild
                 | MenuCommand::LogGoToParent
                 | MenuCommand::LogCompareRevision
+                | MenuCommand::LogShowRefs
         );
         if !reads && in_log {
             self.follow_log_root();
@@ -349,6 +434,7 @@ impl App {
                 }
             }
             MenuCommand::LogCompareRevision => self.open_compare_revision(oid),
+            MenuCommand::LogShowRefs => self.open_log_refs_popover_for_oid(&oid),
             MenuCommand::LogCopyPatch => {
                 let root = match in_log {
                     true => self.active_log_root().map(Path::to_path_buf),

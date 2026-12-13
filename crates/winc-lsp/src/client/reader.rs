@@ -232,7 +232,7 @@ fn decode(value: Value<'_>, kind: ResponseKind, resolve: bool) -> Option<Respons
         ResponseKind::Hover if value.is_null() => Response::Hover(None),
         ResponseKind::Hover => Response::Hover(Some(protocol::hover(value)?)),
         ResponseKind::Definition => Response::Definition(protocol::locations(value)?),
-        ResponseKind::Implementation => Response::Implementation(protocol::locations(value)?),
+        ResponseKind::Navigation => Response::Navigation(protocol::locations(value)?),
         ResponseKind::References => Response::References(protocol::locations(value)?),
         ResponseKind::Completion if value.is_null() => Response::Completion(None),
         ResponseKind::Completion if resolve => {

@@ -224,7 +224,13 @@ fn draw_commit_row(
         right -= w + TIME_GAP;
     }
     let room = (right - text_x).max(0.0);
-    let fitted = fit_badges(app, frame, &badges(p, commit), room * HISTORY_BADGE_SHARE);
+    let compact_remote = app.git.remotes.len() <= 1;
+    let fitted = fit_badges(
+        app,
+        frame,
+        &badges(p, commit, compact_remote),
+        room * HISTORY_BADGE_SHARE,
+    );
     let badges_w = badges_width(app, frame, &fitted);
     let gap = if fitted.is_empty() { 0.0 } else { BADGE_GAP };
     let subject_room = (room - badges_w - gap).max(0.0);
