@@ -20,19 +20,19 @@ pub struct BraceKey {
     pub head: usize,
 }
 
-/// 返回一行开头 [`MAX_LINE_CHARS`] 个字符占的显示列数。
+/// 返回一行开头 [`MAX_LINE_CHARS`] 个字符的定点宽度。
 ///
 /// 开头全是可打印 ASCII 字符时直接取字节数，无需逐字符测量；
 /// 实测一屏数十条超长行逐字符测量约需 1.5 ms。
-fn head_cells(line: ropey::RopeSlice<'_>, rule: text::CellRule) -> usize {
+fn head_units(line: ropey::RopeSlice<'_>, rule: text::CellRule) -> usize {
     let Some(text) = line.as_str() else {
-        return text::col_to_cell(line, MAX_LINE_CHARS, rule);
+        return text::text_units(line.chars().take(MAX_LINE_CHARS), 0, rule);
     };
     let head = &text.as_bytes()[..text.len().min(MAX_LINE_CHARS)];
     if head.iter().all(|b| (b' '..=b'~').contains(b)) {
-        return head.len();
+        return head.len() * text::SUB;
     }
-    text::text_cells(text.chars().take(MAX_LINE_CHARS), 0, rule)
+    text::text_units(text.chars().take(MAX_LINE_CHARS), 0, rule)
 }
 
 impl App {
@@ -66,6 +66,7 @@ impl App {
     /// 返回制表位宽度为 `tab_width`、按当前设置决定控制字符宽度的列宽规则。
     pub(crate) fn cell_rule(&self, tab_width: usize) -> text::CellRule {
         text::CellRule::new(tab_width, self.render_control_characters())
+            .with_advance(self.metrics.advance)
     }
 
     /// 是否按嵌套层级为配对括号着色（彩虹括号）。
@@ -401,6 +402,15 @@ impl App {
     ///
     /// 位置在最后一个显示行之下时返回文档末尾；没有打开文档时返回 `None`。
     pub(in crate::app) fn pos_at(&self, x: f32, y: f32) -> Option<usize> {
+        self.text_hit(x, y, false)
+    }
+
+    /// 返回指针覆盖的字符位置，供悬停和文字拖动使用。
+    pub(in crate::app) fn pos_under(&self, x: f32, y: f32) -> Option<usize> {
+        self.text_hit(x, y, true)
+    }
+
+    fn text_hit(&self, x: f32, y: f32, under: bool) -> Option<usize> {
         let doc = self.editor.active()?;
         let t = self.layout.text;
         let row = (f64::from((y - t.y) / self.fonts.line_height) + doc.scroll_line)
@@ -410,14 +420,24 @@ impl App {
         if row >= doc.row_count() {
             return Some(doc.text().end_pos());
         }
-        let cell = ((x - (t.x + self.text_pad() - doc.scroll_x)) / self.metrics.cell)
-            .round()
-            .max(0.0) as usize;
+        let units = self
+            .metrics
+            .text_x(t.x + self.text_pad() - doc.scroll_x)
+            .units(x);
+        let tab = self.editor.active_tab_width();
         if doc.is_wrapping() {
-            return Some(doc.pos_in_row(row, cell, self.editor.active_tab_width()));
+            return Some(if under {
+                doc.pos_under_x(row, units, tab)
+            } else {
+                doc.pos_in_row_x(row, units, tab)
+            });
         }
         let line = doc.line_of_row(row);
-        let col = doc.cell_to_col(line, cell, self.editor.active_tab_width());
+        let col = if under {
+            doc.col_under(line, units, tab)
+        } else {
+            doc.x_to_col(line, units, tab)
+        };
         let pos = doc.text().line_col_to_pos(line, col);
         Some(winc_core::movement::snap_to_grapheme(doc.text(), pos))
     }
@@ -464,6 +484,7 @@ impl App {
             width: width.to_bits(),
             pad: pad.to_bits(),
             cell: cell.to_bits(),
+            advance: self.metrics.advance,
             epoch: doc.long_lines_epoch(),
             inlays: doc.inlay_epoch(),
         };
@@ -511,33 +532,41 @@ impl App {
             })
         };
         for line in segments.into_iter().flatten() {
-            let cells = match widths.1.get(&line) {
-                Some(&cells) => cells,
+            let units = match widths.1.get(&line) {
+                Some(&units) => units,
                 None => {
-                    let (cells, exact) = match doc.whole_line_cells(line, tab_width) {
+                    let (units, exact) = match doc.whole_line_units(line, tab_width) {
                         Some(width) => width,
                         None => {
                             let content = doc.text().line_prefix(line, MAX_LINE_BYTES);
                             let slice = content.slice();
                             let cut = slice.len_chars() > MAX_LINE_CHARS;
                             let note = if cut { note_cells() } else { 0 };
-                            let inlays = doc.inlay_gaps(line).before(usize::MAX);
-                            (
-                                head_cells(slice, doc.cell_rule(tab_width)) + inlays + note,
-                                true,
-                            )
+                            let gaps = doc.inlay_gaps(line);
+                            let mut rule = doc.cell_rule(tab_width);
+                            if columns.is_some() {
+                                rule = rule.with_advance(text::Advance::GRID);
+                            }
+                            let units = if gaps.is_empty() {
+                                head_units(slice, rule)
+                            } else {
+                                use text::CellLayout;
+                                text::Units { rule, gaps }.col_to_cell(slice, MAX_LINE_CHARS)
+                                    + gaps.at(slice.len_chars()) * text::SUB
+                            };
+                            (units + note * text::SUB, true)
                         }
                     };
                     // 展开的行在列索引延伸到行尾之前只有估计的宽度，不缓存。
                     if exact {
-                        widths.1.insert(line, cells);
+                        widths.1.insert(line, units);
                     }
-                    cells
+                    units
                 }
             };
-            widest = widest.max(shift + cells);
+            widest = widest.max(shift * text::SUB + units);
         }
-        let max_x = (widest as f32 * cell - width + pad + cell * 8.0).max(0.0);
+        let max_x = (self.metrics.text_x(0.0).x(widest) - width + pad + cell * 8.0).max(0.0);
         self.caches.max_scroll_x = Some((key, max_x));
         max_x
     }
@@ -959,6 +988,7 @@ pub(crate) struct MaxScrollKey {
     width: u32,
     pad: u32,
     cell: u32,
+    advance: text::Advance,
     /// 超长行列索引的计数：展开的行的宽度随之变化，见 `Document::long_lines_epoch`。
     epoch: u64,
     /// 内联提示的变化计数：提示改变行宽，见 `Document::inlay_epoch`。
@@ -970,6 +1000,5 @@ pub(crate) struct MaxScrollKey {
 /// 只需覆盖近期滚动经过的行，取值远大于一屏的行数。
 const LINE_WIDTHS_MAX: usize = 8192;
 
-/// 各行的显示宽度（显示列），以行号为键；第一项为（文档，版本号，Tab 宽度，内联提示的变化计数），
-/// 变化时清空。
+/// 各行的定点宽度以行号为键，文档、版本、制表位或虚拟宽度变化时更新。
 pub(crate) type LineWidths = ((DocumentId, u64, usize, u64), HashMap<usize, usize>);

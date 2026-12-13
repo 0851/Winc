@@ -679,7 +679,15 @@ pub(super) fn draw_preedit(
         if col >= joined {
             let at = (px, baseline);
             let drawn = crate::view::editor::draw_grid_char;
-            joined = col + drawn(frame, font, at, (&chars, col), p.text, clip);
+            joined = col
+                + drawn(
+                    frame,
+                    (font.0, cell, width as f32 * cell),
+                    at,
+                    (&chars, col),
+                    p.text,
+                    clip,
+                );
         }
         px += width as f32 * cell;
     }

@@ -173,20 +173,21 @@ impl App {
     ///
     /// 列按鼠标横坐标计算，可以超过行尾；位置在最后一行之下时取最后一行。
     /// 自动换行时换算为整行中的显示列，列选择以整行为单位。
-    pub(in crate::app) fn line_cell_at(&self, x: f32, y: f32) -> Option<(usize, usize)> {
+    pub(in crate::app) fn line_at_units(&self, x: f32, y: f32) -> Option<(usize, usize)> {
         let doc = self.editor.active()?;
         let t = self.layout.text;
         let row = (f64::from((y - t.y) / self.fonts.line_height) + doc.scroll_line)
             .floor()
             .max(0.0) as usize;
         let row = row.min(doc.row_count().saturating_sub(1));
-        let cell = ((x - (t.x + self.text_pad() - doc.scroll_x)) / self.metrics.cell)
-            .round()
-            .max(0.0) as usize;
+        let units = self
+            .metrics
+            .text_x(t.x + self.text_pad() - doc.scroll_x)
+            .units(x);
         if doc.is_wrapping() {
-            return Some(doc.column_in_row(row, cell, self.editor.active_tab_width()));
+            return Some(doc.column_in_row_units(row, units, self.editor.active_tab_width()));
         }
-        Some((doc.line_of_row(row), cell))
+        Some((doc.line_of_row(row), units))
     }
 
     /// 处理列选择的拖动：从按下处 `anchor`（行，显示列）选到鼠标所在处；拖出边缘时自动滚动。
@@ -194,12 +195,12 @@ impl App {
         let t = self.layout.text;
         let scrolled = self.scroll_while_dragging(Some(x), y);
         let tab_width = self.editor.active_tab_width();
-        if let Some(head) = self.line_cell_at(
+        if let Some(head) = self.line_at_units(
             x.clamp(t.x, t.right()),
             y.clamp(t.y, (t.bottom() - 1.0).max(t.y)),
         ) && let Some(doc) = self.editor.active_mut()
         {
-            doc.select_columns(anchor, head, tab_width);
+            doc.select_columns_units(anchor, head, tab_width);
         }
         self.tell_cursors_capped();
         if scrolled {

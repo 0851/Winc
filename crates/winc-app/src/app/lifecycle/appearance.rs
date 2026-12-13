@@ -42,6 +42,7 @@ impl App {
             .as_ref()
             .map_or(1.0, |renderer| renderer.scale());
         self.metrics = TextMetrics::of(&self.frame.fonts, &self.fonts, scale);
+        self.editor.set_advance(self.metrics.advance);
     }
 
     /// 按配置应用新的字号（逻辑像素）。

@@ -15,7 +15,7 @@ use winc_i18n::t;
 use crate::app::{ChangeTarget, fold_column};
 use crate::icons::Direction;
 use crate::view::diff::hunk_shade;
-use crate::view::editor::draw_glyphs;
+use crate::view::editor::{LineStyle, draw_glyph_run};
 use crate::view::*;
 
 /// 标题栏的最小高度（逻辑像素）；绘制时向上取整到行高的整数倍，使卡片覆盖整数行。
@@ -227,20 +227,26 @@ pub(in crate::view) fn draw_change_popup(app: &mut App, frame: &mut Frame<'_>) {
             let sign = (sign_x, center(row).1);
             icons::minus(frame, sign, sign_w, removed.mark, card);
             let rule = app.cell_rule(tab);
+            let layout = text::RowX::of(&line.chars, 0, rule, text::Gaps::NONE);
+            let axis = app.metrics.text_x(code_x);
             for range in &line.words {
-                let x0 = code_x + cells(&line.chars, range.start, rule) as f32 * cell;
-                let x1 = code_x + cells(&line.chars, range.end, rule) as f32 * cell;
+                let x0 = axis.x(layout.x_of(range.start));
+                let x1 = axis.x(layout.x_of(range.end));
                 let word = Rect::new(x0, row.y + 2.0, (x1 - x0).max(2.0), lh - 4.0);
                 frame.rect_clipped(word, 3.0, removed.word, clip);
             }
-            draw_glyphs(
+            let style = LineStyle {
+                tokens: &line.tokens,
+                faded: &[],
+                brackets: &[],
+            };
+            draw_glyph_run(
                 app,
                 frame,
-                &line.chars,
-                &line.tokens,
-                code_x,
-                baseline,
-                tab,
+                (&line.chars, 0..line.chars.len()),
+                style,
+                (code_x, baseline),
+                (&layout, text::Gaps::NONE),
                 clip,
             );
         }
@@ -253,9 +259,4 @@ pub(in crate::view) fn draw_change_popup(app: &mut App, frame: &mut Frame<'_>) {
 
     app.hits.changes = hits;
     app.hits.changes_card = Some(card);
-}
-
-/// 返回 `chars` 的前 `col` 个字符占用的显示列数。
-fn cells(chars: &[char], col: usize, rule: text::CellRule) -> usize {
-    text::slice_cells(&chars[..col.min(chars.len())], 0, rule)
 }

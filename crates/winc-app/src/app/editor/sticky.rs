@@ -215,14 +215,18 @@ impl App {
     pub(in crate::app) fn click_sticky(&mut self, row: StickyRow, x: f32) {
         let tab_width = self.editor.active_tab_width();
         let origin = self.layout.text.x + self.text_pad();
-        let cell = self.metrics.cell;
         let max = self.max_scroll_line();
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
         let content = doc.text().line_content(row.line);
-        let cells = ((x - origin + doc.scroll_x) / cell).round().max(0.0) as usize;
-        let col = text::cell_to_col(content.slice(), cells, doc.cell_rule(tab_width));
+        use text::CellLayout;
+        let units = self.metrics.text_x(origin - doc.scroll_x).units(x);
+        let col = text::Units {
+            rule: doc.cell_rule(tab_width),
+            gaps: text::Gaps::NONE,
+        }
+        .cell_to_col(content.slice(), units);
         let pos = doc.text().line_col_to_pos(row.line, col);
         doc.selection = Selection::point(winc_core::movement::snap_to_grapheme(doc.text(), pos));
         doc.goal_cell = None;

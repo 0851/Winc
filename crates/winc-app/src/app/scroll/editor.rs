@@ -297,7 +297,10 @@ impl App {
         // 不换行时每行只显示前 `MAX_LINE_CHARS` 个字符；光标超出时滚动到显示部分的末尾，
         // 避免文本区滚动到没有内容的位置。
         let col = col.min(doc.line_limit(line));
-        let caret_x = doc.col_to_cell(line, col, tab_width) as f32 * cell;
+        let caret_x = self
+            .metrics
+            .text_x(0.0)
+            .x(doc.col_to_x(line, col, tab_width));
         let margin = cell * 4.0;
         let right = width - pad - margin - SCROLLBAR_HIT;
 

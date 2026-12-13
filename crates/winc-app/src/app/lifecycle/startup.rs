@@ -46,6 +46,7 @@ impl App {
         let font_system = fonts;
         let fonts = ViewFonts::of(&config);
         let metrics = crate::app::lifecycle::TextMetrics::of(&font_system, &fonts, 1.0);
+        editor.set_advance(metrics.advance);
         let panel_visible = editor.workspace.is_some();
         // 主题以配置为准；配置中没有时参考环境变量 `WINC_THEME`（见 `forced_theme`）。
         let theme_choice = config.theme.unwrap_or(ThemeChoice::Auto);

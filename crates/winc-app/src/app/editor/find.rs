@@ -581,7 +581,7 @@ impl App {
 
         let visible = self.visible_lines() as f64;
         let (bar, text, lh) = (self.layout.search, self.layout.text, self.fonts.line_height);
-        let (tab_width, cell) = (self.editor.active_tab_width(), self.metrics.cell);
+        let tab_width = self.editor.active_tab_width();
         let origin = text.x + self.text_pad();
         let Some(doc) = self.editor.active_mut() else {
             return;
@@ -589,8 +589,10 @@ impl App {
         let line = doc.text().line_of(start);
         let (end_line, end_col) = doc.text().pos_to_line_col(end);
         let end_col = end_col.min(doc.line_limit(end_line));
-        let right =
-            origin + doc.col_to_cell(end_line, end_col, tab_width) as f32 * cell - doc.scroll_x;
+        let right = self
+            .metrics
+            .text_x(origin - doc.scroll_x)
+            .x(doc.x_in_row_units(end_line, end_col, tab_width));
         let row = doc.row_at(start) as f64;
         // 匹配横向位于查找条下方时，查找条遮挡的行同样视为不可见。
         let covered = if bar.h > 0.0 && right > bar.x {

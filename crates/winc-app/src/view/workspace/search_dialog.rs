@@ -596,7 +596,11 @@ fn draw_context(
     );
     // 最长的一行刚好露出时的滚动量；行尾多留一格。各行的 Tab 按 4 格计，同绘制。
     let cells = |text: &str| {
-        winc_core::text::text_cells(text.replace('\t', "    ").chars(), 0, 4) as f32 * cell
+        app.metrics.text_x(0.0).x(winc_core::text::text_units(
+            text.replace('\t', "    ").chars(),
+            0,
+            winc_core::text::CellRule::plain(4).with_advance(app.metrics.advance),
+        ))
     };
     let widest = lines.iter().map(|text| cells(text)).fold(0.0, f32::max);
     let max = (widest + cell - code.w).max(0.0);

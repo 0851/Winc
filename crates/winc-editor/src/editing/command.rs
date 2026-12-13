@@ -400,14 +400,27 @@ impl Document {
                 self.goal_cell,
                 Aligned {
                     columns: &columns,
-                    rule,
+                    rule: rule.with_advance(winc_core::text::Advance::GRID),
                 },
             ),
             // 内联提示和色块的宽度因行而异，按各行自己的显示列换算。
-            None if !self.inlays.is_empty() => self.inlay_vertical(delta, tab_width),
-            None => {
-                movement::vertical(&self.text, self.selection.head, delta, self.goal_cell, rule)
+            None if !self.inlays.is_empty()
+                || self.shows_whole_line(self.text.line_of(before))
+                || self
+                    .shows_whole_line(self.text.line_of(before).saturating_add_signed(delta)) =>
+            {
+                self.indexed_vertical(delta, tab_width)
             }
+            None => movement::vertical(
+                &self.text,
+                self.selection.head,
+                delta,
+                self.goal_cell,
+                winc_core::text::Units {
+                    rule,
+                    gaps: winc_core::text::Gaps::NONE,
+                },
+            ),
         };
         self.goal_cell = Some(goal);
         self.selection = self.selection.moved_to(pos, extend);
@@ -416,16 +429,16 @@ impl Document {
 
     /// 返回光标上下移动 `delta` 行后的（位置，目标显示列），显示列计入各行的内联提示；越过首尾
     /// 的规则见 [`movement::vertical`]。
-    fn inlay_vertical(&self, delta: isize, tab_width: usize) -> (usize, usize) {
+    fn indexed_vertical(&self, delta: isize, tab_width: usize) -> (usize, usize) {
         let (line, col) = self.text.pos_to_line_col(self.selection.head);
-        let goal = (self.goal_cell).unwrap_or_else(|| self.col_to_cell(line, col, tab_width));
+        let goal = (self.goal_cell).unwrap_or_else(|| self.col_to_x(line, col, tab_width));
         let Some(target) = line.checked_add_signed(delta) else {
             return (0, goal);
         };
         if target >= self.text.line_count() {
             return (self.text.end_pos(), goal);
         }
-        let col = self.cell_to_col(target, goal, tab_width);
+        let col = self.x_to_col(target, goal, tab_width);
         let pos = self.text.line_col_to_pos(target, col);
         (movement::snap_to_grapheme(&self.text, pos), goal)
     }

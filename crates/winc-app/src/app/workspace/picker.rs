@@ -370,8 +370,11 @@ impl App {
         let row = doc.row_at(pos) as f64;
         let y = text.y + (row - doc.scroll_line) as f32 * self.fonts.line_height;
         let (line, col) = doc.text().pos_to_line_col(pos);
-        let cell = doc.col_to_cell(line, col, self.editor.active_tab_width());
-        let x = text.x + self.text_pad() - doc.scroll_x + cell as f32 * self.metrics.cell;
+        let units = doc.x_in_row_units(line, col, self.editor.active_tab_width());
+        let x = self
+            .metrics
+            .text_x(text.x + self.text_pad() - doc.scroll_x)
+            .x(units);
         Some((x, y))
     }
 

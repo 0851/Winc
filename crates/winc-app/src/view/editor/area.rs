@@ -6,6 +6,7 @@
 mod gutter;
 mod inline_diagnostics;
 mod line;
+mod place;
 
 pub(in crate::view) use gutter::{blame_ages, draw_blame_cell};
 pub(super) use line::{collect_bracket_colors, supports_bracket_colorization};
@@ -575,7 +576,6 @@ struct Row<'r> {
     /// 行号、书签、折叠箭头在行号栏中的顶边和基线（见 `Screen::draw_line`）。
     gutter_y: f32,
     gutter_baseline: f32,
-    slice: RopeSlice<'r>,
     /// 整行的开头部分，用于计算缩进。
     head: RopeSlice<'r>,
     /// 绘制的字符（过长的行只取开头部分），以及是否已截断。
@@ -591,9 +591,9 @@ struct Row<'r> {
     gaps: text::Gaps<'r>,
     /// 本行是否已折叠。
     collapsed: bool,
-    /// 第 `i` 项是 `chars` 的前 `i` 个字符末尾所在的单元格（含 `base` 和内联提示，不含第 `i` 列
-    /// 之前的提示）；首次使用时计算（见 `Screen::place`），一行中的标记无论多少只计算一次。
-    prefix: std::cell::OnceCell<Vec<usize>>,
+    /// 各段首次查询时建立位置表，单段行无需分配段索引。
+    prefix: std::cell::OnceCell<text::RowX>,
+    following: Vec<std::cell::OnceCell<text::RowX>>,
 }
 
 impl Row<'_> {

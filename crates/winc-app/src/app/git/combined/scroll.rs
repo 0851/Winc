@@ -4,6 +4,36 @@ use super::*;
 use crate::app::diff::DiffHScroll;
 
 impl App {
+    /// 按各段的文字区宽度和当前字体断行，保持视口顶边的内容不动。
+    pub(super) fn sync_combined_wrap(&mut self) {
+        if self.editor_covered() {
+            return;
+        }
+        let wrap = self.config.word_wrap == Some(true);
+        let tab_width = self.editor.active_tab_width();
+        let (body, cell) = (self.combined_parts().body, self.metrics.cell);
+        let anchor = self.combined_anchor();
+        let controls = self.render_control_characters();
+        let Some(tab) = self.git.combined.as_mut() else {
+            return;
+        };
+        let mut changed = false;
+        for section in &mut tab.sections {
+            let Body::Ready(view) = &mut section.body else {
+                continue;
+            };
+            view.set_render_controls(controls);
+            changed |= view.cell_rule(tab_width).advance != self.metrics.advance;
+            view.set_advance(self.metrics.advance);
+            let parts = diff_parts(body, view, cell, self.diff.split_share);
+            let cols = parts.wrap_columns(cell);
+            changed |= view.set_wrap(wrap.then_some((cols, tab_width)));
+        }
+        if changed && let Some(anchor) = anchor {
+            self.combined_restore(anchor);
+        }
+    }
+
     /// 返回合并差异标签的横向滚动范围和轨道；当前文档不是该标签或没有差异时返回 `None`。
     ///
     /// 换进某一段处理时（见 [`App::with_combined_section`]）范围仍取各段中最宽的，其中的滚动

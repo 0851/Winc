@@ -153,18 +153,10 @@ impl App {
             row - view.side_scroll(side, pos, f64::from(parts.body.h / lh))
         };
         let y = parts.body.y + top as f32 * lh;
-        let text = &view.side(side).text;
-        let cell = match view.is_wrapping() {
-            true => 0,
-            false => winc_core::text::col_to_cell(
-                text.line(line),
-                col,
-                view.cell_rule(self.editor.tab_width),
-            ),
-        };
+        let units = view.row_x_units(side, line, col, self.editor.active_tab_width());
         let x = parts.panes[side].text.x + DIFF_TEXT_PAD - doc.scroll_x;
         let shown = y >= parts.body.y && y + lh <= parts.body.bottom();
-        shown.then_some((x + cell as f32 * self.metrics.cell, y))
+        shown.then_some((self.metrics.text_x(x).x(units), y))
     }
 
     /// 当前标签是否为右侧显示文件 `path` 的差异。

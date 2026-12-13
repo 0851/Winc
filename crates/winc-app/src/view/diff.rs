@@ -757,7 +757,7 @@ fn draw_body(
     let lh = app.fonts.line_height;
     let body = parts.body;
     let (ascent, descent) = (app.metrics.mono.ascent, app.metrics.mono.descent);
-    let tab_width = app.editor.tab_width;
+    let tab_width = app.editor.active_tab_width();
     let brace = code_fold::matching_brace(view, edit);
     // 光标只在编辑区有焦点时绘制。
     let carets_shown = edit.editing && app.focus == Focus::Editor;
@@ -824,7 +824,6 @@ fn draw_body(
     // 同一行的各段共用字符、分段和着色，切换到另一行时才重新读取。
     let mut loaded = None;
     let mut breaks = Breaks::default();
-    let mut prefix = std::cell::OnceCell::new();
     for &DrawnRow {
         side,
         row,
@@ -970,22 +969,24 @@ fn draw_body(
                 Some((width, tab)) => wrap::breaks(&chars, width, app.cell_rule(tab)),
                 None => Breaks::default(),
             };
-            prefix = std::cell::OnceCell::new();
             text_side
                 .highlighter
                 .tokens(&text_side.text, line, &mut tokens);
         }
-        // 本行各字符之前的格数在首次使用时计算一次，改动的字符、查找结果、选区、光标均按列查表。
-        // 本段之外的列限制到本段的两端，绘制宽度为 0。
-        let range = breaks.range(part.min(breaks.rows() - 1), chars.len());
+        // 段内的制表位从缩进处起算，文字与所有标记共用同一张位置表。
+        let part = part.min(breaks.rows() - 1);
+        let range = breaks.range(part, chars.len());
         let last = range.end == chars.len();
         let rule = view.cell_rule(tab_width);
-        let cells = |col: usize| {
-            prefix.get_or_init(|| text::prefix_cells(&chars, rule))[col.min(chars.len())]
-        };
-        let lead = breaks.indent_of(part) as f32 - cells(range.start) as f32;
-        let at = |col: usize| cells(col.clamp(range.start, range.end)) as f32 + lead;
+        let row_x = text::RowX::of(
+            &chars[range.clone()],
+            breaks.indent_units(part),
+            rule,
+            text::Gaps::NONE,
+        );
         let origin_x = pane.text.x + DIFF_TEXT_PAD - scroll.x;
+        let axis = app.metrics.text_x(origin_x);
+        let at = |col: usize| axis.x(row_x.x_of(col.saturating_sub(range.start)));
 
         // 改动的字符：含文字的改动不带首尾的空白，只含空白的改动照常标出。
         if let (Some(h), Some(shade)) = (hunk, shade)
@@ -1015,8 +1016,8 @@ fn draw_body(
                 if to <= range.start || from >= range.end {
                     continue;
                 }
-                let x0 = origin_x + at(from) * app.metrics.cell;
-                let x1 = origin_x + at(to) * app.metrics.cell;
+                let x0 = at(from);
+                let x1 = at(to);
                 let rect = Rect::new(x0, y + 2.0, (x1 - x0).max(2.0), lh - 4.0);
                 frame.rect_clipped(rect, 3.0, word, pane.text);
             }
@@ -1038,8 +1039,8 @@ fn draw_body(
                 if !visible {
                     continue;
                 }
-                let x0 = origin_x + at(a) * app.metrics.cell;
-                let x1 = origin_x + at(b) * app.metrics.cell;
+                let x0 = at(a);
+                let x1 = at(b);
                 find::mark(app, frame, (from, to), (x0, x1, y), pane.text);
             }
         }
@@ -1056,9 +1057,8 @@ fn draw_body(
         for &((l0, c0), (l1, c1)) in selections[skip..].iter().take_while(|s| s.0.0 <= line) {
             let from = if line == l0 { c0 } else { 0 };
             let to = if line == l1 { c1 } else { chars.len() + 1 };
-            let x0 = origin_x + at(from) * app.metrics.cell;
-            let x1 = origin_x
-                + at(to) * app.metrics.cell
+            let x0 = at(from);
+            let x1 = at(to)
                 + if to > chars.len() && last {
                     app.metrics.cell * 0.5
                 } else {
@@ -1075,16 +1075,12 @@ fn draw_body(
         let shown = if app.word_highlights.is_empty() {
             0..0
         } else {
-            let prefix = prefix.get_or_init(|| text::prefix_cells(&chars, rule));
-            let cell_at = |x: f32| ((x - origin_x) / app.metrics.cell - lead).max(0.0) as usize;
-            let (left, right) = (cell_at(pane.text.x), cell_at(pane.text.right()) + 1);
-            let first = prefix.partition_point(|&c| c <= left).saturating_sub(1);
-            let last = prefix.partition_point(|&c| c <= right);
-            first.max(range.start)..last.min(range.end).max(first.max(range.start))
+            let under = |x| range.start + row_x.col_under(axis.units(x));
+            under(pane.text.x)..(under(pane.text.right()) + 1).min(range.end)
         };
         for (from, to, color) in marked_occurrences(app, &chars, shown) {
-            let x0 = origin_x + at(from) * app.metrics.cell;
-            let x1 = origin_x + at(to) * app.metrics.cell;
+            let x0 = at(from);
+            let x1 = at(to);
             let rect = Rect::new(x0, y + 1.0, (x1 - x0).max(2.0), lh - 2.0);
             frame.rect_clipped(rect, 3.0, color, pane.text);
         }
@@ -1097,18 +1093,18 @@ fn draw_body(
         {
             let col = pos.saturating_sub(line_start);
             if pos >= line_start && col < chars.len() && range.contains(&col) {
-                let x = origin_x + at(col) * app.metrics.cell;
-                let rect = Rect::new(x, y + 1.0, app.metrics.cell, lh - 2.0);
+                let x = at(col);
+                let rect = Rect::new(x, y + 1.0, (at(col + 1) - x).max(1.0), lh - 2.0);
                 frame.rect_clipped(rect, 3.0, p.match_brace, pane.text);
             }
         }
 
-        // 整行从行首绘制（制表符的宽度取决于其在行内的位置），只显示本段的范围。
+        // 只显示本段的范围。
         let clip = if breaks.starts.is_empty() {
             pane.text
         } else {
-            let from = origin_x + at(range.start) * app.metrics.cell;
-            let to = origin_x + at(range.end) * app.metrics.cell;
+            let from = at(range.start);
+            let to = at(range.end);
             Rect::new(from, pane.text.y, (to - from).max(0.0), pane.text.h).intersect(pane.text)
         };
 
@@ -1126,36 +1122,40 @@ fn draw_body(
                 };
                 let outside = [None, None];
                 if whitespace_shown(whitespace, &chars, col, boundary, outside, in_selection) {
-                    let x = origin_x + at(col) * app.metrics.cell;
+                    let x = at(col);
                     if x > clip.right() {
                         break;
                     }
-                    let width = (at(col + 1) - at(col)) * app.metrics.cell;
+                    let width = at(col + 1) - at(col);
                     draw_whitespace_mark(app, frame, c, (x, y), width, clip);
                 }
             }
         }
 
-        let cells = draw_glyphs(
+        let style = super::editor::LineStyle {
+            tokens: &tokens,
+            faded: &[],
+            brackets: &[],
+        };
+        super::editor::draw_glyph_run(
             app,
             frame,
-            &chars,
-            &tokens,
-            origin_x + lead * app.metrics.cell,
-            baseline,
-            tab_width,
+            (&chars, range.clone()),
+            style,
+            (origin_x, baseline),
+            (&row_x, text::Gaps::NONE),
             clip,
         );
 
         if last && view.collapsed_code_fold(side, line).is_some() {
-            let x = (origin_x + (cells + 1) as f32 * app.metrics.cell).round();
+            let x = axis.x(row_x.end() + text::SUB);
             code_fold::draw_ellipsis(app, frame, (side, line), (x, y), pane.text, hits);
         }
 
         // 光标处字符的位置与宽度；行尾与空行上的光标占一格。
         let place = |col: usize| {
-            let width = Some((at(col + 1) - at(col)) * app.metrics.cell).filter(|w| *w > 0.0);
-            let x = origin_x + at(col) * app.metrics.cell;
+            let width = Some(at(col + 1) - at(col)).filter(|w| *w > 0.0);
+            let x = at(col);
             (x, y, width.unwrap_or(app.metrics.cell))
         };
 
@@ -1187,7 +1187,7 @@ fn draw_body(
             && caret_line == line
             && breaks.row_of(col) == part
         {
-            let x = origin_x + at(col) * app.metrics.cell;
+            let x = at(col);
             caret_bar(app, frame, x, y, pane.text);
         }
     }

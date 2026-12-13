@@ -92,12 +92,9 @@ impl Screen<'_> {
         // 不换行时显示整行的超长行只取屏幕上可见的列。
         let span = (long && !self.doc.is_wrapping() && self.columns.is_none())
             .then(|| {
-                let from = ((text_rect.x - self.origin_x) / self.cell).floor().max(0.0);
-                let to = ((text_rect.right() - self.origin_x) / self.cell)
-                    .ceil()
-                    .max(0.0);
-                let cells = from as usize..to as usize + 1;
-                self.doc.long_line_span(line, cells, self.tab_width)
+                let axis = self.app.metrics.text_x(self.origin_x);
+                let range = axis.units(text_rect.x)..axis.units(text_rect.right()) + text::SUB;
+                self.doc.long_line_span_units(line, range, self.tab_width)
             })
             .flatten();
         let (chars, slice, breaks, truncated) = match (&window, &span) {
@@ -115,9 +112,11 @@ impl Screen<'_> {
         };
         let (x0, base) = match &span {
             Some(s) => {
-                let base = s.cell % self.tab_width.max(1);
-                let before = (s.cell - base) as f64 * f64::from(self.cell);
-                ((f64::from(self.origin_x) + before) as f32, base)
+                let base = s.units % (self.tab_width.max(1) * text::SUB);
+                (
+                    self.app.metrics.text_x(self.origin_x).x(s.units - base),
+                    base,
+                )
             }
             None => (self.origin_x, 0),
         };
@@ -132,7 +131,13 @@ impl Screen<'_> {
         let rule = self.doc.cell_rule(self.tab_width);
         let aligned = self.columns.map(|c| {
             let fields = Some(&mut *column_fields);
-            c.layout(slice, rule, chars.len(), column_cells, fields);
+            c.layout(
+                slice,
+                rule.with_advance(text::Advance::GRID),
+                chars.len(),
+                column_cells,
+                fields,
+            );
             (&column_cells[..], &column_fields[..], c.separator)
         });
 
@@ -155,11 +160,13 @@ impl Screen<'_> {
             baseline: (baseline + down) as f32,
             gutter_y: (y + gutter_shift) as f32,
             gutter_baseline: (baseline + gutter_shift) as f32,
-            slice,
             head: RopeSlice::from(content),
             chars,
             truncated,
             parts,
+            following: (1..breaks.rows())
+                .map(|_| std::cell::OnceCell::new())
+                .collect(),
             breaks,
             aligned,
             // 窗口和可见列只在长行上使用，长行不显示提示。
@@ -207,7 +214,7 @@ impl Screen<'_> {
             faded,
             brackets: bracket_colors,
         };
-        let cells = self.draw_content(frame, &row, style);
+        let units = self.draw_content_units(frame, &row, style);
         self.draw_inlays(frame, &row, inlay_hits);
         self.draw_swatches(frame, &row);
         self.draw_line_ending(frame, &row);
@@ -215,10 +222,10 @@ impl Screen<'_> {
             .then(|| self.draw_diagnostics(frame, (&row, tokens), lsp_hits))
             .flatten();
         let message_end = worst
-            .and_then(|worst| self.draw_inline_diagnostic(frame, (&row, cells), worst, lsp_hits));
+            .and_then(|worst| self.draw_inline_diagnostic(frame, (&row, units), worst, lsp_hits));
         self.draw_tail(
             frame,
-            (&row, cells, message_end),
+            (&row, units, message_end),
             (folded_hits, long_hits, inline_blame_hit),
         );
         self.draw_carets(frame, &row, ime_cursor, caret);
@@ -300,57 +307,6 @@ impl Screen<'_> {
         }
     }
 
-    /// 返回位置 `pos` 在本行中的段号（从 0 起）和 x 坐标。
-    fn place(&self, row: &Row<'_>, pos: usize) -> (usize, f32) {
-        let (origin_x, cell) = (self.origin_x, self.cell);
-        let rule = self.doc.cell_rule(self.tab_width);
-        let col = (pos - row.line_start).min(row.chars.len());
-        if row.breaks.rows() > 1 {
-            let part = row.breaks.row_of(col);
-            let gaps = row.gaps;
-            let cells =
-                winc_core::wrap::cell_in_row_gapped(row.slice, &row.breaks, col, rule, gaps);
-            return (part, origin_x + cells as f32 * cell);
-        }
-        let cells = match &row.aligned {
-            Some((positions, ..)) => positions[col.min(positions.len() - 1)],
-            None => row.prefix.get_or_init(|| {
-                let mut cells = text::prefix_cells_gapped(row.chars, rule, row.gaps);
-                // 制表符的宽度取决于所在的显示列，不从 0 起时逐个计算。
-                if row.base > 0 {
-                    let mut at = row.base;
-                    let mut behind = text::Behind::default();
-                    cells[0] = at;
-                    for (cell, &c) in cells[1..].iter_mut().zip(row.chars) {
-                        at += behind.cells(c, at, rule);
-                        *cell = at;
-                    }
-                }
-                cells
-            })[col],
-        };
-        (0, row.x0 + cells as f32 * cell)
-    }
-
-    /// 对文本范围 `start..end` 在屏幕上占据的每一块调用 `f(y, x0, x1)`；跨段时每段一块。
-    fn spans(&self, row: &Row<'_>, start: usize, end: usize, f: &mut dyn FnMut(f32, f32, f32)) {
-        if row.breaks.rows() == 1 {
-            f(row.y, self.place(row, start).1, self.place(row, end).1);
-            return;
-        }
-        let (origin_x, cell, lh) = (self.origin_x, self.cell, self.lh);
-        let rule = self.doc.cell_rule(self.tab_width);
-        let (chars, breaks) = (row.chars, &row.breaks);
-        let cols = (
-            start.saturating_sub(row.line_start),
-            end.saturating_sub(row.line_start),
-        );
-        wrapped_spans(chars, breaks, cols, (rule, row.gaps), |part, a, b| {
-            let x = |cells: usize| origin_x + cells as f32 * cell;
-            f(row.y + part as f32 * lh, x(a), x(b));
-        });
-    }
-
     /// 绘制缩进参考线和括号对引导线。
     ///
     /// 同一列上两者都要画时只画括号对引导线。空行的缩进参考线沿用上一行的缩进 `guide_indent`。
@@ -376,7 +332,7 @@ impl Screen<'_> {
             let x = (self.origin_x + level as f32 * self.cell).round();
             // 折成多段且后续各段与第一段缩进相同时，参考线绘制到最后一段；后续各段不缩进时
             // 只绘制在整行的第一段上。
-            let spanned = match (level < breaks.indent, row.first_part) {
+            let spanned = match (level < breaks.indent / text::SUB, row.first_part) {
                 (true, _) => breaks.rows(),
                 (false, 0) => 1,
                 (false, _) => 0,
@@ -398,7 +354,7 @@ impl Screen<'_> {
 
         // 括号对竖线穿过本行显示的各段，软换行的后续各段也延续竖线。
         for guide in vertical.iter() {
-            let x = self.guide_x(row, guide.cells);
+            let x = self.guide_x(guide.cells);
             for part in row.parts.clone() {
                 let y = row.y + part as f32 * self.lh;
                 let line = Rect::new(x, y, 1.0, self.lh);
@@ -478,7 +434,7 @@ impl Screen<'_> {
             let Some((part, x)) = self.bracket_at(row, guide.open.col) else {
                 continue;
             };
-            let guide_x = self.guide_x(row, guide.cells);
+            let guide_x = self.guide_x(guide.cells);
             let y = row.y + part as f32 * self.lh + self.lh - 1.0;
             horizontal.push(HorizontalGuide {
                 x0: guide_x.min(x),
@@ -503,7 +459,7 @@ impl Screen<'_> {
                 && !guide.close_aligned()
                 && let Some((part, x, bottom)) = self.close_position(brackets, row, &guide)
             {
-                let guide_x = self.guide_x(row, guide.cells);
+                let guide_x = self.guide_x(guide.cells);
                 let y = row.y + part as f32 * self.lh;
                 let y = if bottom { y + self.lh - 1.0 } else { y };
                 horizontal.push(HorizontalGuide {
@@ -579,8 +535,8 @@ impl Screen<'_> {
     /// 返回显示列 `cells` 处的横坐标。
     ///
     /// 长行只显示可见的列时以行内窗口的起点计算，避免由数千万像素之外的行首算起的精度损失。
-    fn guide_x(&self, row: &Row<'_>, cells: u32) -> f32 {
-        (row.x0 + (cells as f32 - row.base as f32) * self.cell).round()
+    fn guide_x(&self, cells: u32) -> f32 {
+        (self.origin_x + cells as f32 * self.cell).round()
     }
 
     /// 绘制查找结果、光标所在词或重命名符号的其他出现和配对的括号。
@@ -693,77 +649,46 @@ impl Screen<'_> {
             .filter(|p| (line_start..line_end).contains(p))
         {
             let (part, x) = self.place(row, pos);
-            let rect = Rect::new(x, row.y + part as f32 * lh + 1.0, self.cell, lh - 2.0);
+            let width = self.char_width(row, part, pos - line_start);
+            let rect = Rect::new(x, row.y + part as f32 * lh + 1.0, width, lh - 2.0);
             frame.rect_clipped(rect, 3.0, p.match_brace, text_rect);
         }
     }
 
-    /// 绘制文字，按 `style` 着色；返回最后一段绘制到的单元格数。
-    ///
-    /// 按列对齐的表格不支持语言服务器，不处理 `faded`。
-    fn draw_content(&self, frame: &mut Frame<'_>, row: &Row<'_>, style: LineStyle<'_>) -> usize {
-        let (app, origin_x, tab_width, text_rect) =
-            (self.app, self.origin_x, self.tab_width, self.text_rect);
-        let (chars, breaks) = (row.chars, &row.breaks);
-        if breaks.rows() > 1 {
-            let len = chars.len();
-            let mut last = 0;
-            for part in 0..breaks.rows() {
-                // 一行可以断成上百段，只绘制与编辑区相交的段。返回值仅用于在最后一段之后绘制
-                // 说明；最后一段不在编辑区内时，说明同样不在编辑区内。
-                let top = row.y + part as f32 * self.lh;
-                if top >= text_rect.bottom() {
-                    break;
-                }
-                if top + self.lh <= text_rect.y {
-                    continue;
-                }
-                let range = breaks.range(part, len);
-                let base = row.baseline + part as f32 * self.lh;
-                last = draw_glyph_run(
-                    app,
-                    frame,
-                    (chars, range),
-                    style,
-                    (origin_x, breaks.indent_of(part), base),
-                    tab_width,
-                    row.gaps,
-                    text_rect,
-                );
-            }
-            // 折叠标记 `⋯` 和截断说明绘制在最后一段之后。
-            last
-        } else {
-            match &row.aligned {
-                Some((positions, fields, separator)) => draw_columns(
-                    app,
-                    frame,
-                    (chars, positions, fields, *separator),
-                    origin_x,
-                    row.baseline,
-                    text_rect,
-                ),
-                None if row.base > 0 => draw_glyph_run(
-                    app,
-                    frame,
-                    (chars, 0..chars.len()),
-                    style,
-                    (row.x0, row.base, row.baseline),
-                    tab_width,
-                    text::Gaps::NONE,
-                    text_rect,
-                ),
-                None => draw_faded_glyphs(
-                    app,
-                    frame,
-                    chars,
-                    style,
-                    (row.x0, row.baseline),
-                    (tab_width, row.gaps),
-                    text_rect,
-                ),
-            }
+    /// 绘制可见段并返回最后一段的末尾定点位置。
+    fn draw_content_units(
+        &self,
+        frame: &mut Frame<'_>,
+        row: &Row<'_>,
+        style: LineStyle<'_>,
+    ) -> usize {
+        if let Some((positions, fields, separator)) = row.aligned {
+            return draw_columns(
+                self.app,
+                frame,
+                (row.chars, positions, fields, separator),
+                row.x0,
+                row.baseline,
+                self.text_rect,
+            ) * text::SUB;
         }
+        let mut end = 0;
+        for part in row.parts.clone() {
+            let range = row.breaks.range(part, row.chars.len());
+            let layout = self.row_x(row, part);
+            let baseline = row.baseline + part as f32 * self.lh;
+            draw_glyph_run(
+                self.app,
+                frame,
+                (row.chars, range),
+                style,
+                (row.x0, baseline),
+                (layout, row.gaps),
+                self.text_rect,
+            );
+            end = layout.end();
+        }
+        end + row.gaps.at(row.chars.len()) * text::SUB
     }
 
     /// 在内联提示的虚拟宽度内绘制本行的提示：浅底圆角小块，文字小一号、淡色，悬停时加深；记录
@@ -923,12 +848,7 @@ impl Screen<'_> {
             if x > self.text_rect.right() && row.breaks.rows() == 1 {
                 break;
             }
-            let (next_part, next) = self.place(row, pos + 1);
-            let width = if next_part == part {
-                next - x
-            } else {
-                self.cell
-            };
+            let width = self.char_width(row, part, col);
             let y = row.y + part as f32 * self.lh;
             draw_whitespace_mark(self.app, frame, c, (x, y), width, self.text_rect);
         }
@@ -983,12 +903,12 @@ impl Screen<'_> {
     /// 在最后一段之后绘制截断说明和「显示整行」，以及折叠行的小块；两者的点击区域分别记录到
     /// `long_hits`、`folded_hits`。
     ///
-    /// `cells` 是最后一段绘制到的单元格数，`message_end` 是行内诊断说明的右端，没有写时为
+    /// `units` 是最后一段的末尾定点位置，`message_end` 是行内诊断说明的右端，没有写时为
     /// `None`。
     fn draw_tail(
         &self,
         frame: &mut Frame<'_>,
-        (row, cells, message_end): (&Row<'_>, usize, Option<f32>),
+        (row, units, message_end): (&Row<'_>, usize, Option<f32>),
         (folded_hits, long_hits, inline_blame_hit): (
             &mut LineHits,
             &mut LineHits,
@@ -1002,7 +922,7 @@ impl Screen<'_> {
         let tail_baseline = row.baseline + (row.breaks.rows() - 1) as f32 * self.lh;
 
         if row.truncated {
-            let x = origin_x + cells as f32 * self.cell + 4.0;
+            let x = app.metrics.text_x(origin_x).x(units) + 4.0;
             let size = app.fonts.ui_small;
             let note = t!("editor-line-truncated", count = MAX_LINE_CHARS);
             let x = frame.text(
@@ -1032,7 +952,7 @@ impl Screen<'_> {
             && !row.truncated
             && !row.collapsed
         {
-            let x = origin_x + (cells + 2) as f32 * self.cell;
+            let x = app.metrics.text_x(origin_x).x(units + 2 * text::SUB);
             let x = message_end.map_or(x, |end| x.max(end + 2.0 * self.cell));
             let right = self.tail_right();
             if x >= text_rect.x && right - x >= INLINE_BLAME_MIN {
@@ -1055,7 +975,7 @@ impl Screen<'_> {
 
         // 折叠行之后绘制一个含三个点的圆角小块，点击后展开。
         if row.collapsed && row.ends {
-            let x = (origin_x + (cells + 1) as f32 * self.cell).round();
+            let x = app.metrics.text_x(origin_x).x(units + text::SUB);
             let chip = Rect::new(x, tail_y + 3.0, 22.0, app.fonts.line_height - 6.0);
             frame.rect_clipped(chip, 4.0, p.selected_inactive, text_rect);
             if app.pointer.hover == Hover::Folded(row.line) {
@@ -1177,7 +1097,7 @@ impl Screen<'_> {
     /// 绘制 Vim 模式或 `editor.cursorStyle` 设定的光标：覆盖位置 `pos` 上字符的块、字符下方的
     /// 横线，或空心的块。
     ///
-    /// 块的宽度是字符的显示宽度（宽字符两格，行尾与空行一格）；实心块之下的字符用背景色重画。
+    /// 块覆盖当前字符，行尾与空行占一格。实心块上的字符用背景色重画。
     /// 实心块与横线随光标闪烁，空心块不闪烁。
     fn draw_shaped_caret(
         &self,
@@ -1189,14 +1109,9 @@ impl Screen<'_> {
         let (app, lh, clip) = (self.app, self.lh, self.text_rect);
         let (part, x) = self.place(row, pos);
         let y = row.y + part as f32 * lh;
-        let c = row.chars.get(pos - row.line_start).copied();
-        let width = match c {
-            Some(_) => match self.place(row, pos + 1) {
-                (next, right) if next == part && right > x => right - x,
-                _ => self.cell,
-            },
-            None => self.cell,
-        };
+        let col = pos - row.line_start;
+        let x = x + row.gaps.at(col) as f32 * self.cell;
+        let width = self.char_width(row, part, col);
         let baseline = row.baseline + part as f32 * lh;
         let under = Some((row.chars, pos - row.line_start));
         draw_modal_caret(app, frame, (x, y, width), under, baseline, shape, clip);

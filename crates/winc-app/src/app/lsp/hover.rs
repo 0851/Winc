@@ -273,7 +273,7 @@ impl App {
         if self.lsp_inlay_tip(x, y) {
             return None;
         }
-        let at = self.pos_at(x, y)?;
+        let at = self.pos_under(x, y)?;
         let range = name_range(self.editor.active()?, at)?;
         self.request_hover(range.start, Some((range.start, range.end)));
         None
@@ -295,7 +295,7 @@ impl App {
     /// 鼠标位置 `point` 是否落在名字 `word`（起点，终点）上；终点处也算在内。
     fn on_word(&self, point: Option<(f32, f32)>, (start, end): (usize, usize)) -> bool {
         point
-            .and_then(|(x, y)| self.pos_at(x, y))
+            .and_then(|(x, y)| self.pos_under(x, y))
             .is_some_and(|at| (start..=end).contains(&at))
     }
 

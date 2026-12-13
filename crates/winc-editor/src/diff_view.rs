@@ -383,6 +383,8 @@ pub struct DiffView {
     wrap: Option<([usize; 2], usize)>,
     /// 是否用标签显示不可见的控制字符。
     render_controls: bool,
+    /// 两侧共用的宽字符步进。
+    advance: text::Advance,
     /// 最近一次跳转到的改动序号，以及跳转后的滚动位置。
     ///
     /// 滚动位置未变时，「上一处」「下一处」和当前序号按该记录计算：最后几段改动无法滚动到顶部
@@ -480,6 +482,7 @@ impl DiffView {
             unified: false,
             wrap: None,
             render_controls: true,
+            advance: text::Advance::GRID,
             focus: None,
             expanded: Vec::new(),
             code_folds: Vec::new(),
@@ -617,6 +620,7 @@ impl DiffView {
         self.unified = old.unified;
         self.wrap = old.wrap;
         self.render_controls = old.render_controls;
+        self.advance = old.advance;
         self.keep_blame(old);
         if old.hunks.len() == self.hunks.len() {
             self.expanded = old.expanded.clone();
@@ -638,7 +642,18 @@ impl DiffView {
 
     /// 返回按 `tab_width` 与当前控制字符显示开关构成的列宽规则。
     pub fn cell_rule(&self, tab_width: usize) -> text::CellRule {
-        text::CellRule::new(tab_width, self.render_controls)
+        text::CellRule::new(tab_width, self.render_controls).with_advance(self.advance)
+    }
+
+    /// 更新两侧的宽字符步进，并重新计算断行与滚动宽度。
+    pub fn set_advance(&mut self, advance: text::Advance) {
+        if self.advance != advance {
+            self.advance = advance;
+            self.widest.set(None);
+            if self.wrap.is_some() {
+                self.layout();
+            }
+        }
     }
 
     /// 设置是否用标签显示不可见的控制字符；开启自动换行时重新计算各行分段。
@@ -713,18 +728,18 @@ impl DiffView {
         }
     }
 
-    /// 把第 `side` 侧显示行 `row` 中的显示列 `cell` 换算为整行的显示列。
+    /// 把第 `side` 侧显示行内的定点位置换算为整行的定点位置。
     ///
     /// 超出该段时停在该段最后一个字符之前，不进入下一段。
-    pub fn cell_in_row(&self, side: usize, row: usize, cell: usize) -> usize {
+    pub fn line_x_units(&self, side: usize, row: usize, units: usize) -> usize {
         let (Some((_, tab_width)), Some(SideRow::Line { line, part, .. })) =
             (self.wrap(side), self.rows[side].get(row))
         else {
-            return cell;
+            return units;
         };
         let breaks = self.breaks(side, *line);
         if breaks.starts.is_empty() {
-            return cell;
+            return units;
         }
         let text = if side == LEFT {
             &self.old.text
@@ -737,15 +752,32 @@ impl DiffView {
             .take_while(|c| *c != '\n' && *c != '\r')
             .take(MAX_LINE_CHARS)
             .collect();
-        let prefix = text::prefix_cells(&chars, self.cell_rule(tab_width));
+        let rule = self.cell_rule(tab_width);
         let range = breaks.range(*part, chars.len());
-        let inner = cell.saturating_sub(breaks.indent_of(*part));
-        let end = if range.end < chars.len() {
-            prefix[range.end.saturating_sub(1).max(range.start)]
-        } else {
-            prefix[range.end]
-        };
-        (prefix[range.start] + inner).min(end)
+        let segment = text::RowX::of(
+            &chars[range.clone()],
+            breaks.indent_units(*part),
+            rule,
+            text::Gaps::NONE,
+        );
+        let mut col = range.start + segment.col_at(units);
+        if range.end < chars.len() {
+            col = col.min(range.end.saturating_sub(1).max(range.start));
+        }
+        text::text_units(chars[..col].iter().copied(), 0, rule)
+    }
+
+    /// 返回指定字符在差异显示行中的定点位置。
+    pub fn row_x_units(&self, side: usize, line: usize, col: usize, tab_width: usize) -> usize {
+        let breaks = self.breaks(side, line);
+        let slice = self.side(side).text.line(line);
+        winc_core::wrap::row_units(
+            slice,
+            &breaks,
+            col.min(slice.len_chars()),
+            self.cell_rule(tab_width),
+            text::Gaps::NONE,
+        )
     }
 
     /// 返回右侧的显示行数。
@@ -1243,26 +1275,30 @@ impl DiffView {
         Some(i.saturating_sub(1))
     }
 
-    /// 返回两侧最长一行的显示宽度（显示列），用于限制横向滚动。
+    /// 返回两侧最长一行的定点宽度，用于限制横向滚动。
     ///
     /// 按列宽规则缓存。
-    pub fn widest(&self, tab_width: usize) -> usize {
+    pub fn widest_units(&self, tab_width: usize) -> usize {
         let rule = self.cell_rule(tab_width);
-        if let Some((cached, cells)) = self.widest.get()
+        if let Some((cached, units)) = self.widest.get()
             && cached == rule
         {
-            return cells;
+            return units;
         }
-        let cells = self.measure_widest(rule);
-        self.widest.set(Some((rule, cells)));
-        cells
+        let units = self.measure_widest_units(rule);
+        self.widest.set(Some((rule, units)));
+        units
     }
 
-    fn measure_widest(&self, rule: text::CellRule) -> usize {
+    fn measure_widest_units(&self, rule: text::CellRule) -> usize {
         let widest = |text: &Rope| {
             let mut widest = 0;
             let _ = text.visit_lines(0, text::MAX_LINE_BYTES, |_, _, content| {
-                widest = widest.max(text::col_to_cell(content.into(), MAX_LINE_CHARS, rule));
+                widest = widest.max(text::text_units(
+                    content.chars().take(MAX_LINE_CHARS),
+                    0,
+                    rule,
+                ));
                 std::ops::ControlFlow::Continue(())
             });
             widest

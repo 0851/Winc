@@ -9,14 +9,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use winc_core::Lines;
-use winc_core::text::{Behind, CellRule, MAX_LINE_CHARS};
+use winc_core::text::{Behind, CellRule, Gaps, MAX_LINE_CHARS, SUB, Units};
 
 use crate::document::Document;
 use crate::navigation::bookmarks::Bookmarks;
 
 /// 列索引的间隔（字符）。
 ///
-/// 取自调参：读取屏幕上的列时最多多读两个间隔的字符；每条记录 8 字节，每 MB 文字约占 8 KB。
+/// 取自调参：每条记录保存逻辑列与定点位置，窗口最多多读两个间隔。
 const COL_STRIDE: usize = 1024;
 
 /// 列索引一次至少向后延伸的字符数（字符），是 [`COL_STRIDE`] 的整数倍。
@@ -138,6 +138,10 @@ struct LongCols {
     done: usize,
     /// 已扫描的部分占用的显示列数。
     cells: usize,
+    /// 已扫描部分的定点宽度。
+    units: usize,
+    /// 各记录处的定点位置。
+    offsets: Vec<usize>,
     /// 第 `k` 项是前 `(k + 1) * COL_STRIDE` 个字符占用的显示列数。
     stops: Vec<usize>,
     /// 已扫描部分末尾的两个字符，用于判断其后的字符是否属于 emoji 序列。
@@ -151,6 +155,11 @@ impl LongCols {
             Some(i) => ((i + 1) * COL_STRIDE, self.stops[i]),
             None => (0, 0),
         }
+    }
+
+    /// 第 k 处记录的定点位置，零表示行首。
+    fn stop_units(&self, k: usize) -> usize {
+        k.checked_sub(1).map_or(0, |i| self.offsets[i])
     }
 
     /// 不晚于第 `col` 个字符的最近一处记录。
@@ -179,12 +188,15 @@ impl LongCols {
                 .unwrap_or(room);
             let step = match (plain, rest.chars().next()) {
                 (0, Some(c)) => {
-                    self.cells += self.behind.cells(c, self.cells, rule);
+                    let mut logical = self.behind;
+                    self.cells += logical.cells(c, self.cells, rule);
+                    self.units += self.behind.units(c, self.units, rule);
                     self.done += 1;
                     c.len_utf8()
                 }
                 _ => {
                     self.cells += plain;
+                    self.units += plain * SUB;
                     self.done += plain;
                     // 这串 ASCII 字符的末尾两个记入状态（键帽接在数字之后）。
                     for &b in &rest.as_bytes()[plain.saturating_sub(2)..plain] {
@@ -196,6 +208,7 @@ impl LongCols {
             rest = &rest[step..];
             if self.done.is_multiple_of(COL_STRIDE) {
                 self.stops.push(self.cells);
+                self.offsets.push(self.units);
             }
         }
     }
@@ -208,6 +221,8 @@ enum Until {
     Col(usize),
     /// 超过这个显示列。
     Cell(usize),
+    /// 超过指定的定点位置。
+    X(usize),
 }
 
 /// 列索引缓存的键：（行号，列宽规则）。
@@ -223,6 +238,8 @@ pub struct LineSpan {
     pub col: usize,
     /// 第一个字符之前的文字占用的显示列数。
     pub cell: usize,
+    /// 首字符之前的定点位置。
+    pub units: usize,
     /// 这段文字。
     pub text: String,
     /// 这段文字的字符，与 `text` 相同。
@@ -269,7 +286,7 @@ impl Document {
                 whole: Some(&self.whole),
                 inlays: Some(&self.inlays),
             };
-            let rule = CellRule::new(tab_width, self.render_controls());
+            let rule = self.cell_rule(tab_width);
             self.folds
                 .set_wrap(&self.text, Some((width, rule)), limits, self.revision);
         }
@@ -334,6 +351,8 @@ impl Document {
                     len,
                     done,
                     cells,
+                    units: 0,
+                    offsets: Vec::new(),
                     stops,
                     behind: Behind::default(),
                 };
@@ -347,7 +366,8 @@ impl Document {
             let want = match until {
                 Until::Col(col) => col.min(cols.len).saturating_sub(cols.done),
                 Until::Cell(cell) if cols.cells <= cell => cell - cols.cells + 1,
-                Until::Cell(_) => 0,
+                Until::X(x) if cols.units <= x => (x - cols.units) / SUB + 1,
+                Until::X(_) | Until::Cell(_) => 0,
             };
             if want == 0 || cols.done == cols.len {
                 break;
@@ -376,13 +396,45 @@ impl Document {
         cells: Range<usize>,
         tab_width: usize,
     ) -> Option<Arc<LineSpan>> {
+        self.indexed_span(line, cells, tab_width, false)
+    }
+
+    /// 返回覆盖定点位置范围的长行窗口。
+    pub fn long_line_span_units(
+        &self,
+        line: usize,
+        range: Range<usize>,
+        tab_width: usize,
+    ) -> Option<Arc<LineSpan>> {
+        self.indexed_span(line, range, tab_width, true)
+    }
+
+    fn indexed_span(
+        &self,
+        line: usize,
+        cells: Range<usize>,
+        tab_width: usize,
+        units: bool,
+    ) -> Option<Arc<LineSpan>> {
         let key = (line, self.cell_rule(tab_width));
-        let until = Until::Cell(cells.end);
-        let (from, to, ends, start) = self.with_cols(key, until, |cols, start| {
-            let from = cols.before_cell(cells.start);
-            let last = cols.stops.partition_point(|&c| c < cells.end);
+        let until = if units {
+            Until::X(cells.end)
+        } else {
+            Until::Cell(cells.end)
+        };
+        let (from, to, ends, start, units) = self.with_cols(key, until, |cols, start| {
+            let stops = if units { &cols.offsets } else { &cols.stops };
+            let first = stops.partition_point(|&c| c <= cells.start);
+            let from = cols.stop(first);
+            let last = stops.partition_point(|&c| c < cells.end);
             let to = ((last + 1) * COL_STRIDE).min(cols.done);
-            (from, to.max(from.0), to == cols.len, start)
+            (
+                from,
+                to.max(from.0),
+                to == cols.len,
+                start,
+                cols.stop_units(first),
+            )
         })?;
         let (col, cell) = from;
         let key = (key, col, to);
@@ -397,6 +449,7 @@ impl Document {
         let span = Arc::new(LineSpan {
             col,
             cell,
+            units,
             chars: text.chars().collect(),
             text,
             ends,
@@ -418,6 +471,72 @@ impl Document {
             Until::Col(0),
             |cols, _| cols.width(),
         )
+    }
+
+    /// 返回长行的定点宽度及其是否准确，尚未读取的字符按一格估计。
+    pub fn whole_line_units(&self, line: usize, tab_width: usize) -> Option<(usize, bool)> {
+        self.with_cols(
+            (line, self.cell_rule(tab_width)),
+            Until::Col(0),
+            |cols, _| {
+                (
+                    cols.units + (cols.len - cols.done) * SUB,
+                    cols.done == cols.len,
+                )
+            },
+        )
+    }
+
+    /// 从最近的索引记录换算长行中的定点位置。
+    pub(crate) fn long_col_units(
+        &self,
+        line: usize,
+        col: usize,
+        tab_width: usize,
+    ) -> Option<usize> {
+        let rule = self.cell_rule(tab_width);
+        let (from, to, start, mut x) =
+            self.with_cols((line, rule), Until::Col(col), |cols, start| {
+                let from = cols.before_col(col).0;
+                (
+                    from,
+                    col.min(cols.len),
+                    start,
+                    cols.stop_units(from / COL_STRIDE),
+                )
+            })?;
+        let mut behind = self.behind_at(start, from);
+        for c in self.text.substring(start + from, start + to).chars() {
+            x += behind.units(c, x, rule);
+        }
+        Some(x)
+    }
+
+    /// 在目标定点位置所在的索引间隔内查找行内列。
+    pub(crate) fn long_x_to_col(
+        &self,
+        line: usize,
+        x: usize,
+        tab_width: usize,
+        under: bool,
+    ) -> Option<usize> {
+        let rule = self.cell_rule(tab_width);
+        let (from, to, start, at) = self.with_cols((line, rule), Until::X(x), |cols, start| {
+            let k = cols.offsets.partition_point(|&at| at <= x);
+            let from = k * COL_STRIDE;
+            (
+                from,
+                (from + COL_STRIDE).min(cols.len),
+                start,
+                cols.stop_units(k),
+            )
+        })?;
+        let layout = Units {
+            rule,
+            gaps: Gaps::NONE,
+        };
+        let text = self.text.substring(start + from, start + to);
+        Some(from + layout.locate(text.chars(), at, self.behind_at(start, from), x, under))
     }
 
     /// 同 [`Document::col_to_cell`]，用于显示整行的超长行；其他行返回 `None`。

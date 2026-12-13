@@ -180,7 +180,7 @@ pub(crate) struct LongRows {
     pub line: usize,
     /// 该行参与断行的字符数（字符）。
     pub len: usize,
-    /// 后续各段的缩进宽度（显示列）。
+    /// 后续各段的定点缩进宽度。
     pub indent: usize,
     /// 第 `k` 项是第 `(k + 1) * ROW_STRIDE` 段开头的字符序号（行内，从 0 起）。
     pub stops: Vec<usize>,

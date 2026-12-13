@@ -682,7 +682,11 @@ pub(in crate::view) fn language_anchor(app: &App, at: usize) -> Option<Rect> {
     if !app.layout.text.contains(x, y + app.fonts.line_height / 2.0) {
         return None;
     }
-    Some(Rect::new(x, y, app.metrics.cell, app.fonts.line_height))
+    let width = app
+        .anchor_point(at + 1)
+        .filter(|&(right, top)| top == y && right > x)
+        .map_or(app.metrics.cell, |(right, _)| right - x);
+    Some(Rect::new(x, y, width, app.fonts.line_height))
 }
 
 /// 根据代码块围栏语言或当前文档语言解析词法高亮规则。

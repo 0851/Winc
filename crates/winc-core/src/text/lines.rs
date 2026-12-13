@@ -5,6 +5,7 @@
 
 use std::ops::{ControlFlow, Range};
 
+use super::Advance;
 use ropey::{Rope, RopeSlice};
 use unicode_width::UnicodeWidthChar;
 
@@ -457,6 +458,8 @@ pub struct CellRule {
     pub tab_width: usize,
     /// 为真时控制字符按 [`control_label`] 的字符数计宽，为假时占 0 列。
     pub controls: bool,
+    /// 宽字符的水平步进。
+    pub advance: Advance,
 }
 
 impl CellRule {
@@ -464,6 +467,7 @@ impl CellRule {
     pub const fn new(tab_width: usize, controls: bool) -> Self {
         Self {
             tab_width,
+            advance: Advance::GRID,
             controls,
         }
     }
@@ -472,8 +476,15 @@ impl CellRule {
     pub const fn plain(tab_width: usize) -> Self {
         Self {
             tab_width,
+            advance: Advance::GRID,
             controls: false,
         }
+    }
+
+    /// 指定宽字符的水平步进，保留逻辑列宽规则。
+    pub const fn with_advance(mut self, advance: Advance) -> Self {
+        self.advance = advance;
+        self
     }
 
     /// 单个字符（含制表符、宽字符和按标签显示的控制字符）最多占用的显示列数（显示列）。
