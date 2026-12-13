@@ -360,6 +360,10 @@ impl App {
         // 恢复的面板直接到位，没有打开动画。
         self.terminal.primary.motion = None;
         self.terminal.other.motion = None;
+        self.panels.outline.restore(
+            session.as_ref().is_some_and(|s| s.outline_open),
+            session.as_ref().map_or(0.0, |s| s.outline_height),
+        );
         self.restore_aux_session(session.as_ref().and_then(|s| s.aux.as_ref()));
         let run = session
             .as_ref()
@@ -645,6 +649,8 @@ impl App {
             project = session.project.clone();
         }
         let sidebar_hidden = !self.panels.sidebar.visible;
+        let outline_open = self.panels.outline.open;
+        let outline_height = self.panels.outline.height;
         let locked = (self.editor.documents.iter()).filter(|doc| doc.is_locked());
         let readonly = locked.filter_map(|doc| doc.path.clone()).collect();
         let readonly_all = self.editor.all_locked();
@@ -696,6 +702,8 @@ impl App {
                 encodings,
                 readonly_all,
                 sidebar_hidden,
+                outline_open,
+                outline_height,
                 window,
                 panes,
                 repositories,

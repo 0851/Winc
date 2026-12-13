@@ -587,6 +587,11 @@ impl TermTab {
             let text = block.text.trim();
             return Some(if text.is_empty() { &self.process } else { text });
         }
+        if self.remote_target.is_some() {
+            // 远端 SSH 会话的本机前台进程总是 `ssh`，停在远端提示符时不视为有程序运行；
+            // 仅在 shell 集成上报了运行中的命令块或任务终端时才需要确认。
+            return None;
+        }
         let process = self.process.trim_start_matches('-');
         (!process.is_empty() && !SHELLS.contains(&process)).then_some(process)
     }

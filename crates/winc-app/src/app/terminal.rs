@@ -614,6 +614,7 @@ impl App {
         }
         self.reset_blink();
         self.relayout();
+        self.remember_session();
         self.request_redraw();
     }
 
@@ -628,14 +629,26 @@ impl App {
         if self.terminal.height <= 0.0 {
             self.terminal.height = DEFAULT_HEIGHT;
         }
-        if !self.terminal.dock_has_tabs(Dock::Primary) {
-            let t = &mut self.terminal;
-            t.want_groups.resize(t.want.len(), t.group_at);
-            t.want_groups.push(group);
-            t.want.push(Vec::new());
-            t.want_active = None;
-        }
+        self.ensure_open_terminal_tab();
         self.set_focus(Focus::Terminal);
+        self.start_terminal();
+    }
+
+    /// 终端面板处于展开状态且没有任何终端或待建终端时，在当前目录补建一个默认终端。
+    pub(in crate::app) fn ensure_open_terminal_tab(&mut self) {
+        if !self.terminal.primary.open
+            || self.terminal.dock_has_tabs(Dock::Primary)
+            || !self.terminal.want.is_empty()
+            || self.shown_aux_tab_in(Dock::Primary).is_some()
+        {
+            return;
+        }
+        let group = self.ensure_terminal_panel_group();
+        let t = &mut self.terminal;
+        t.want_groups.resize(t.want.len(), t.group_at);
+        t.want_groups.push(group);
+        t.want.push(Vec::new());
+        t.want_active = None;
         self.start_terminal();
     }
 

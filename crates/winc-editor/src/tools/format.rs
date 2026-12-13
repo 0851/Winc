@@ -368,9 +368,13 @@ impl Plan {
                     Origin::Settings,
                 )
                 .ok()?;
-                plan.range = self.range.clone();
                 plan.language = self.language;
                 plan.task = self.task;
+                if let Some(range) = &self.range
+                    && let Err(e) = plan.restrict(range)
+                {
+                    return Some(Err(e));
+                }
                 return Some(Ok(plan));
             }
         }
@@ -417,7 +421,9 @@ impl Plan {
         if !self.is_guess()
             && let Err(unsupported) = self.range_args()
         {
-            if self.auto.is_some() || self.args.iter().any(|a| a == ESLINT_DRY_RUN) {
+            if (self.auto.is_some() && self.language != "Markdown")
+                || self.args.iter().any(|a| a == ESLINT_DRY_RUN)
+            {
                 return Err(unsupported);
             }
             if passes_file(&self.args) || uses_temp_file(&self.args) {
@@ -439,6 +445,14 @@ impl Plan {
     /// 返回只格式化一部分时加在命令末尾的参数；工具不支持时返回原因。
     fn range_args(&self) -> Result<&'static [&'static str], FormatError> {
         let tool = self.tool();
+        // Prettier 的 `--range-start`/`--range-end` 不支持 Markdown（返回原文不变），
+        // 交由调用方按片段切出所选内容格式化。
+        if tool == "prettier" && self.language == "Markdown" {
+            return Err(FormatError::Unavailable(t!(
+                "format-no-range",
+                tool = tool.as_ref()
+            )));
+        }
         tools::range_args(&tool, &self.args)
             .ok_or_else(|| FormatError::Unavailable(t!("format-no-range", tool = tool.as_ref())))
     }

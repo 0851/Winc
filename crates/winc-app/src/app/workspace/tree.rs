@@ -170,11 +170,19 @@ impl App {
     ///
     /// 侧栏直接到位，没有收起动画。
     pub(in crate::app) fn restore_sidebar_for_window(&mut self) {
-        let session = self.current_session();
-        if session.is_some_and(|session| session.sidebar_hidden) {
+        let Some(session) = self.current_session() else {
+            return;
+        };
+        let (hidden, outline_open, outline_height) = (
+            session.sidebar_hidden,
+            session.outline_open,
+            session.outline_height,
+        );
+        if hidden {
             self.panels.sidebar.visible = false;
             self.panels.sidebar.motion = None;
         }
+        self.panels.outline.restore(outline_open, outline_height);
     }
 
     /// 焦点是否在侧栏里（文件树、搜索面板或提交视图）。
@@ -391,6 +399,7 @@ impl App {
     /// 隐藏时焦点回到编辑区。
     pub(in crate::app) fn toggle_sidebar(&mut self) {
         self.set_sidebar(!self.panels.sidebar.visible);
+        self.remember_session();
         if self.focus.in_terminal() {
             return;
         }

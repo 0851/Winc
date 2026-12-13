@@ -4,6 +4,7 @@
 #![allow(unsafe_code)]
 
 use std::io;
+use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr::{null, null_mut};
 
@@ -28,8 +29,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 pub(crate) fn open_in_browser(path: &Path) -> io::Result<()> {
     if let Some(browser) = associated_string("https", ASSOCF_IS_PROTOCOL, ASSOCSTR_PROGID) {
         let path = std::path::absolute(path)?;
-        let url = winc_lsp::file_uri(&path).ok_or(io::ErrorKind::InvalidInput)?;
-        return open_with_class(&url, &browser);
+        return open_with_class(&path, &browser);
     }
 
     if let Some(extension) = path.extension().and_then(|extension| extension.to_str())
@@ -83,8 +83,8 @@ fn associated_string(association: &str, flags: ASSOCF, kind: ASSOCSTR) -> Option
         .filter(|text| !text.is_empty())
 }
 
-fn open_with_class(url: &str, class: &str) -> io::Result<()> {
-    let file: Vec<u16> = url.encode_utf16().chain([0]).collect();
+fn open_with_class(path: &Path, class: &str) -> io::Result<()> {
+    let file: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     let class: Vec<u16> = class.encode_utf16().chain([0]).collect();
     // SAFETY: 结构体只含整数、原始指针及由它们组成的联合体，均可置零。
     let mut execute: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
@@ -99,7 +99,8 @@ fn open_with_class(url: &str, class: &str) -> io::Result<()> {
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }
         .ok()
         .map_err(io::Error::other)?;
-    // 由外壳使用指定的关联展开命令或激活打包应用，文件 URI 单独传入。
+    // 由外壳使用指定的关联展开命令或激活打包应用，本地路径直接传入（避免百分号编码的
+    // `file://` URI 被外壳按路径校验时对非 ASCII 路径返回 `ERROR_FILE_NOT_FOUND`）。
     // SAFETY: 结构体和其中以 NUL 结尾的字符串在同步调用期间有效。
     let result = if unsafe { ShellExecuteExW(&mut execute) } != 0 {
         Ok(())
