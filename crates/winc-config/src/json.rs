@@ -267,7 +267,7 @@ pub(crate) fn write_object<'k, V>(
 
 /// 写出多行的数组或对象：`brackets` 是首尾的括号，每项单独一行，比括号深一层缩进；没有项时写成
 /// `[]`、`{}`。
-fn write_block<T>(
+pub(crate) fn write_block<T>(
     out: &mut String,
     indent: usize,
     brackets: [char; 2],

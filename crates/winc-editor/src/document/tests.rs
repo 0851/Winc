@@ -23,7 +23,7 @@ fn atomic_writes_use_a_fresh_private_temporary_file() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
 
     // 临时文件新建时只有所有者可读写，写入完成后改为原文件的权限。
-    write_atomic(&path, false, true, |out| {
+    write_atomic(&path, false, true, false, |out| {
         let tmp = fs::read_dir(&dir)
             .unwrap()
             .flatten()

@@ -32,6 +32,8 @@ pub(super) struct Manifests {
     decided: HashMap<DocumentId, Option<PathBuf>>,
     /// 按插件清单处理的文档。
     docs: HashMap<DocumentId, Watch>,
+    /// 各配置文档中可移动的服务器选项。
+    pub(super) fixes: HashMap<DocumentId, super::config_fix::Fixes>,
 }
 
 /// 一个清单文档的检查进度。
@@ -58,6 +60,7 @@ pub(crate) struct ManifestResult {
 impl App {
     /// 判断文档是否按插件清单处理，是时立即检查一次，不再是时清除清单诊断。
     pub(in crate::app) fn decide_manifest(&mut self, id: DocumentId) {
+        self.config_opened(id);
         let Some(doc) = self.editor.document(id) else {
             return;
         };
@@ -96,6 +99,9 @@ impl App {
         manifests
             .docs
             .retain(|id, _| editor.index_of(*id).is_some());
+        manifests
+            .fixes
+            .retain(|id, _| editor.index_of(*id).is_some());
         let moved: Vec<DocumentId> = (editor.documents.iter())
             .filter(|doc| match manifests.decided.get(&doc.id) {
                 Some(path) => *path != doc.path,
@@ -125,6 +131,13 @@ impl App {
     /// 文档是否按插件清单处理。
     pub(super) fn is_manifest(&self, id: DocumentId) -> bool {
         self.lsp.manifests.docs.contains_key(&id)
+            || self.lsp_enabled()
+                && self
+                    .editor
+                    .document(id)
+                    .and_then(|doc| doc.path.as_deref())
+                    .and_then(|path| self.config_kind(path))
+                    .is_some()
     }
 
     /// 当前文档是否按插件清单处理。
@@ -223,7 +236,16 @@ impl App {
             .filter(|doc| self.is_manifest(doc.id))?;
         let rope = doc.text().rope()?;
         let head = rope.char_to_byte(doc.selection.head);
-        let completion = authoring::complete(&rope.to_string(), head)?;
+        let text = rope.to_string();
+        let completion = if let Some(kind) = doc.path.as_deref().and_then(|p| self.config_kind(p)) {
+            kind.complete(
+                &text,
+                head,
+                winc_lsp::SERVERS.iter().map(|server| server.name),
+            )?
+        } else {
+            authoring::complete(&text, head)?
+        };
         let range = completion.range;
         let range = rope.byte_to_char(range.start)..rope.byte_to_char(range.end);
         Some((range, completion.items))

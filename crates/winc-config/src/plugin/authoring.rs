@@ -8,10 +8,11 @@ use std::ops::Range;
 use super::issue::Step;
 
 mod check;
-mod complete;
+pub(crate) mod complete;
 mod schema;
 mod targets;
-mod tree;
+pub(crate) mod tree;
+pub(crate) use check::locate;
 
 pub use check::{check, check_with, locale_references, missing_files};
 pub use complete::complete;
@@ -116,15 +117,18 @@ fn collect_duplicates(node: &tree::Node, path: &mut Vec<Step>, out: &mut Vec<(Ve
 }
 
 /// 字节位置与行列的换算。
-struct Lines<'a> {
+pub(crate) struct Lines<'a> {
     text: &'a str,
     starts: Vec<usize>,
 }
 
 impl<'a> Lines<'a> {
-    fn new(text: &'a str) -> Self {
+    /// 记录每行起点，连续的回车和换行只计一次。
+    pub(crate) fn new(text: &'a str) -> Self {
         let starts = std::iter::once(0)
-            .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+            .chain(text.match_indices(['\n', '\r']).filter_map(|(at, ch)| {
+                (ch == "\n" || text.as_bytes().get(at + 1) != Some(&b'\n')).then_some(at + 1)
+            }))
             .collect();
         Self { text, starts }
     }
@@ -155,7 +159,7 @@ impl<'a> Lines<'a> {
     }
 
     /// 把范围截到起始行之内，没有内容时延伸到行尾。
-    fn problem(&self, span: Range<usize>, error: bool, message: String) -> Problem {
+    pub(crate) fn problem(&self, span: Range<usize>, error: bool, message: String) -> Problem {
         let line = self.line(self.line_of(span.start.min(self.text.len())));
         let start = span.start.clamp(line.start, line.end);
         let mut end = span.end.min(line.end);
@@ -172,7 +176,7 @@ impl<'a> Lines<'a> {
 }
 
 /// 把文字转成代码片段中的字面内容。
-fn snippet_literal(text: &str) -> String {
+pub(crate) fn snippet_literal(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if matches!(c, '$' | '}' | '\\') {

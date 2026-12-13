@@ -7,7 +7,7 @@ const MAX_DEPTH: usize = 128;
 
 /// 一个值及其在文本中的字节范围。
 #[derive(Debug)]
-pub(super) struct Node {
+pub(crate) struct Node {
     /// 起始字节位置。
     pub start: usize,
     /// 结束字节位置，不含。
@@ -18,7 +18,7 @@ pub(super) struct Node {
 
 /// 值的内容。
 #[derive(Debug)]
-pub(super) enum Value {
+pub(crate) enum Value {
     /// 对象的成员，以及是否有结尾的 `}`。
     Object(Vec<Member>, bool),
     /// 数组的元素，以及是否有结尾的 `]`。
@@ -31,7 +31,7 @@ pub(super) enum Value {
 
 /// 对象中的一个成员。
 #[derive(Debug)]
-pub(super) struct Member {
+pub(crate) struct Member {
     /// 解码后的键。
     pub key: String,
     /// 键的起始字节位置，带引号时含引号。
@@ -48,7 +48,7 @@ pub(super) struct Member {
 
 /// 值的种类，供结构说明判断类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     /// 对象。
     Object,
     /// 数组。
@@ -130,7 +130,7 @@ impl Member {
 }
 
 /// 读取文本中的第一个值，没有值时返回 `None`。
-pub(super) fn parse(text: &str) -> Option<Node> {
+pub(crate) fn parse(text: &str) -> Option<Node> {
     let mut reader = Reader { text, pos: 0 };
     reader.skip_trivia();
     reader.value(0)

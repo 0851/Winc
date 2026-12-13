@@ -92,7 +92,7 @@ impl App {
             .filter(|key| self.lsp.uses(doc.id, key));
         let status_for = |key: &ServerKey| {
             let state = self.server_state(doc, key);
-            let status = state_tip(&state).unwrap_or_else(|| state_text(&state));
+            let status = state_tip(self, &state).unwrap_or_else(|| state_text(&state));
             if origin == Some(key) {
                 let project = winc_editor::display_path(&key.root, None);
                 let source = t!("lsp-origin-project", project = project.as_str());
@@ -120,7 +120,7 @@ impl App {
                     }) => error.clone(),
                     _ => t!("lsp-missing").to_owned(),
                 },
-                state => state_tip(&state).unwrap_or_else(|| state_text(&state)),
+                state => state_tip(self, &state).unwrap_or_else(|| state_text(&state)),
             });
         }
         let lines = probe.into_iter().flat_map(|p| &p.servers).map(|found| {
@@ -153,8 +153,9 @@ impl App {
         if !doc.supports_lsp() {
             return Some((LspState::Unavailable, 0));
         }
-        let keys: Vec<&ServerKey> = self.lsp.keys(doc.id).collect();
-        if keys.is_empty() {
+        let keys = self.lsp.keys(doc.id);
+        let mut states = keys.map(|key| self.server_state(doc, key)).peekable();
+        if states.peek().is_none() {
             let state = if self.lsp.pending.contains_key(&doc.id) {
                 LspState::Searching
             } else if let Some(key) = self.lsp.own_keys(doc.id).next() {
@@ -166,11 +167,11 @@ impl App {
             };
             return Some((state, 0));
         }
-        let others = keys.len() - 1;
-        let states = keys.into_iter().map(|key| self.server_state(doc, key));
+        let mut total = 0;
         let mut counts = (0, 0);
         let mut shown: Option<LspState<'_>> = None;
         for state in states {
+            total += 1;
             if let LspState::Ready(_, (errors, warnings)) = state {
                 counts = (counts.0 + errors, counts.1 + warnings);
             }
@@ -182,7 +183,7 @@ impl App {
             LspState::Ready(key, _) => LspState::Ready(key, counts),
             state => state,
         };
-        Some((shown, others))
+        Some((shown, total - 1))
     }
 
     /// 返回文档 `doc` 与服务器 `key` 之间的状态。
@@ -191,8 +192,8 @@ impl App {
         let Some(server) = hub.get(key) else {
             return LspState::Idle(Some(key));
         };
-        if let Some(error) = &server.error {
-            LspState::Failed(key, error.clone())
+        if server.error.is_some() {
+            LspState::Failed(key, server.failed_start.is_none())
         } else if server.client.is_none() {
             LspState::Idle(Some(key))
         } else if server.stopping {
@@ -336,17 +337,29 @@ impl App {
             let hub = self.link.shared.lsp.borrow();
             keys.retain(|key| hub.project_revocation(&key.root) <= epoch);
         }
-        let errors: Vec<String> = (probe.servers.iter())
-            .filter_map(|found| found.server.as_ref().err().cloned())
+        let errors: Vec<_> = (probe.servers.iter())
+            .filter_map(|found| Some((found.server.as_ref().err()?.clone(), found.install.clone())))
             .collect();
+        let (offered, keys): (Vec<_>, Vec<_>) = {
+            let policy = self.link.shared.lsp_policy(&self.state).borrow();
+            keys.into_iter()
+                .partition(|key| key.project.is_some() && !key.approved(&policy))
+        };
+        for key in offered {
+            self.post_lsp_offer(key, true);
+        }
         self.start_project_servers(&keys, Some(id));
-        for error in errors {
-            self.notify(crate::app::NoticeKind::Error, error);
+        for (error, install) in errors {
+            if let Some(install) = install {
+                self.notify_lsp_install(error, install);
+            } else {
+                self.notify(crate::app::NoticeKind::Error, error);
+            }
         }
     }
 
     /// 将协议日志、标准错误和退出说明放入只读标签。
-    fn show_lsp_log(&mut self, key: &ServerKey) {
+    pub(super) fn show_lsp_log(&mut self, key: &ServerKey) {
         let hub = self.lsp_hub();
         let hub = hub.borrow();
         let Some(server) = hub.get(key) else {
@@ -611,7 +624,7 @@ enum LspState<'a> {
     /// 服务器未启动；尚未确定服务器时为 `None`。
     Idle(Option<&'a ServerKey>),
     /// 服务器启动失败或异常退出，附带原因。
-    Failed(&'a ServerKey, String),
+    Failed(&'a ServerKey, bool),
     /// 正在关闭。
     Stopping(&'a ServerKey),
     /// 同一文件已在另一个窗口中由该服务器提供功能，本窗口中的文档未关联。
@@ -648,7 +661,8 @@ fn state_text(state: &LspState<'_>) -> String {
         LspState::Missing => t!("lsp-status-missing").to_owned(),
         LspState::Idle(None) => t!("lsp-idle").to_owned(),
         LspState::Idle(Some(key)) => t!("lsp-idle-name", server = key.name()),
-        LspState::Failed(key, _) => t!("lsp-failed", server = key.name()),
+        LspState::Failed(key, true) => t!("lsp-status-crashed", server = key.name()),
+        LspState::Failed(key, false) => t!("lsp-failed", server = key.name()),
         LspState::Elsewhere(key) => t!("lsp-elsewhere-short", server = key.name()),
         LspState::Stopping(key) => t!("lsp-stopping", server = key.name()),
         LspState::Progress(key, _, Some(percent)) => t!(
@@ -663,14 +677,12 @@ fn state_text(state: &LspState<'_>) -> String {
 }
 
 /// 返回状态 `state` 在悬停提示中的文案；与状态栏相同的返回 `None`。
-fn state_tip(state: &LspState<'_>) -> Option<String> {
+fn state_tip(app: &App, state: &LspState<'_>) -> Option<String> {
     Some(match state {
-        LspState::Failed(key, error) => {
-            t!(
-                "lsp-failed-reason",
-                server = key.name(),
-                error = error.as_str()
-            )
+        LspState::Failed(key, crashed) => {
+            let hub = app.link.shared.lsp.borrow();
+            let error = hub.get(key)?.error.as_deref()?;
+            format!("{}\n{error}", failure::title(key, *crashed))
         }
         LspState::Elsewhere(_) => t!("lsp-elsewhere").to_owned(),
         LspState::Progress(key, title, Some(percent)) => t!(

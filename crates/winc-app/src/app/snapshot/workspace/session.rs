@@ -508,9 +508,9 @@ fn only_the_latest_stored_state_replaces_the_one_in_memory() {
     app.store.state_requests = 2;
     let mut stored = app.state.clone();
     stored.commit_reformat = true;
-    app.state_stored(1, stored.clone());
+    app.state_stored(1, stored.clone(), None);
     assert!(!app.state.commit_reformat);
-    app.state_stored(2, stored);
+    app.state_stored(2, stored, None);
     assert!(app.state.commit_reformat);
 }
 

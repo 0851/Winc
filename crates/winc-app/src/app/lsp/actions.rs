@@ -69,12 +69,12 @@ impl App {
 
     /// 当前文档是否关联了支持代码操作的已就绪服务器。
     pub(in crate::app) fn lsp_code_actions_available(&self) -> bool {
-        self.lsp_any(|caps| caps.interactive.code_actions)
+        self.active_config_fix().is_some() || self.lsp_any(|caps| caps.interactive.code_actions)
     }
 
     /// 由快捷键、菜单或行号栏灯泡打开代码操作菜单。
     pub(in crate::app) fn show_lsp_actions(&mut self) {
-        if !self.lsp_any(|caps| caps.interactive.code_actions) {
+        if !self.lsp_code_actions_available() {
             self.hint_at_name(t!("lsp-no-actions"));
             return;
         }
@@ -110,6 +110,14 @@ impl App {
 
     /// 查询光标或选区，附上和该位置重叠的诊断。
     fn request_actions(&mut self) -> bool {
+        if self.active_config_fix().is_some() {
+            let mut action = CodeAction::default();
+            action.title = t!("config-move-options").into();
+            action.kind = Some("quickfix".into());
+            action.preferred = true;
+            self.lsp_actions_result(vec![(0, action)]);
+            return true;
+        }
         self.request_lsp(Feature::Actions, |doc, caps| {
             caps.interactive.code_actions.then_some(())?;
             actions_request(doc, caps, doc.selection.range())
@@ -160,7 +168,7 @@ impl App {
         let anchor = self.lsp.actions.anchor?;
         let doc = self.editor.active()?;
         if self.lsp.actions.anchor != self.actions_anchor()
-            || !doc.lsp_attached()
+            || !doc.lsp_attached() && self.active_config_fix().is_none()
             || !self
                 .lsp
                 .actions
@@ -251,6 +259,12 @@ impl App {
         else {
             return;
         };
+        if wake == 0 {
+            if let Some(server) = self.active_config_fix().map(str::to_owned) {
+                self.move_options(&server);
+            }
+            return;
+        }
         let key = self
             .lsp_hub()
             .borrow()
@@ -301,7 +315,7 @@ impl App {
         if self.editor.active().is_none_or(|active| active.id != doc) {
             return Vec::new();
         }
-        let actions = self.lsp_any(|caps| caps.interactive.code_actions);
+        let actions = self.lsp_code_actions_available();
         let rename = self.lsp_any(|caps| caps.interactive.rename);
         [
             (MenuCommand::LspCodeActions, actions),

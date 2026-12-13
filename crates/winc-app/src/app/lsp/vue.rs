@@ -78,6 +78,9 @@ pub(super) fn companion(shell: &Shell, root: &Path, vue: &Path) -> Result<Server
         args: args.into_iter().map(Into::into).collect(),
         options: Some(options),
         user_options: None,
+        overrides: Vec::new(),
+        plugin_env: false,
+        project: None,
         env: Vec::new(),
     })
 }

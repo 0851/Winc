@@ -397,15 +397,16 @@ impl App {
     }
 
     /// 是否需要在保存（`⌘S`）前先修复或格式化文档 `id`。
-    pub(in crate::app) fn prepares_on_save(&self, id: DocumentId) -> bool {
+    pub(in crate::app) fn prepares_on_save(&mut self, id: DocumentId) -> bool {
         let project = self.project_format();
         self.on_save_with(project.as_ref(), Task::Fix, id)
             || self.on_save_with(project.as_ref(), Task::Format, id)
     }
 
     /// 是否需要在保存（`⌘S`）前对文档 `id` 先执行 `task`（见 [`App::on_save_with`]）。
-    fn on_save(&self, task: Task, id: DocumentId) -> bool {
-        self.on_save_with(self.project_format().as_ref(), task, id)
+    fn on_save(&mut self, task: Task, id: DocumentId) -> bool {
+        let project = self.project_format();
+        self.on_save_with(project.as_ref(), task, id)
     }
 
     /// 是否需要在保存（`⌘S`）前对文档 `id` 先执行 `task`；`project` 是项目设置。
@@ -487,19 +488,14 @@ impl App {
 
     /// 返回已打开目录中的格式化设置（`.winc/config.json` 的 `format` 一节）。
     ///
-    /// 未打开目录或没有该文件时返回 `None`，无法识别的内容在标准错误输出中提示。远端目录的项目
-    /// 配置经连接读取，不在界面线程上等待：用打开目录、保存项目配置时在后台读到的（见
-    /// [`App::remote_project`]）。
-    pub(in crate::app) fn project_format(&self) -> Option<Config> {
+    /// 本机目录直接读取配置，远端目录使用最近一次后台读取的结果。
+    pub(in crate::app) fn project_format(&mut self) -> Option<Config> {
         let root = self.editor.root()?;
         if winc_backend::is_remote(root) {
             return self.remote_project(root).cloned();
         }
-        let (config, problems) = Config::load_project(root)?;
-        for problem in problems {
-            eprintln!("winc: .winc/config.json：{problem}");
-        }
-        Some(config)
+        let root = root.to_path_buf();
+        self.local_project(&root)
     }
 
     /// 执行保存时的修复和格式化，之后保存。

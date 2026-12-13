@@ -8,6 +8,10 @@ use std::path::{Path, PathBuf};
 use winc_i18n::t;
 
 use crate::json::Json;
+use crate::{
+    ConfigProblem,
+    problem::{self, Problems},
+};
 
 mod detect;
 
@@ -63,13 +67,14 @@ pub fn run_configs_path(root: &Path) -> PathBuf {
 ///
 /// 文件不存在时两者都为空。单项无效时跳过该项，其余仍可使用。`root` 可以在远端主机上，这时读取
 /// 那台主机上的文件，要等待网络。
-pub fn load_run_configs(root: &Path) -> (Vec<RunConfig>, Vec<String>) {
-    match winc_backend::fs::read_to_string(run_configs_path(root)) {
-        Ok(text) => parse(&text),
+pub fn load_run_configs(root: &Path) -> (Vec<RunConfig>, Vec<ConfigProblem>) {
+    let path = run_configs_path(root);
+    match winc_backend::fs::read_to_string(&path) {
+        Ok(text) => parse_run_configs(&path, &text),
         Err(e) if winc_backend::fs::is_absent(&e) => (Vec::new(), Vec::new()),
         Err(e) => {
             let problem = t!("config-run-read-failed", error = e.to_string());
-            (Vec::new(), vec![problem])
+            (Vec::new(), vec![ConfigProblem::file(&path, problem)])
         }
     }
 }
@@ -149,79 +154,153 @@ fn template(root: &Path) -> String {
     format!("{{\n  // {note}\n  \"configurations\": [\n{items}\n  ]\n}}\n")
 }
 
-fn parse(text: &str) -> (Vec<RunConfig>, Vec<String>) {
-    let root = Json::parse_jsonc(text);
-    let Some(object) = root.as_ref().and_then(|(root, _)| root.as_object()) else {
-        return (Vec::new(), vec![t!("config-run-invalid-json").to_owned()]);
+/// 解析运行配置，独立检查每一项的所有字段。
+pub fn parse_run_configs(path: &Path, source: &str) -> (Vec<RunConfig>, Vec<ConfigProblem>) {
+    let root = match problem::root(path, source) {
+        Ok(root) => root,
+        Err(problems) => return (Vec::new(), problems),
     };
-    let mut problems = Vec::new();
+    let mut pending = problem::Pending::default();
+    let mut problems = pending.root();
     let mut configs: Vec<RunConfig> = Vec::new();
-    for (key, value) in object {
-        if key != "configurations" {
-            problems.push(t!("config-run-unsupported-key", key = key.as_str()));
+    for (key, value) in root.as_object().into_iter().flatten() {
+        let problems = &mut problems.key(key);
+        if key != CONFIGURATIONS {
+            problems.unknown(
+                key,
+                [CONFIGURATIONS],
+                t!("config-run-unsupported-key", key = key.as_str()),
+            );
             continue;
         }
         let Some(items) = value.as_array() else {
-            problems.push(t!("config-run-invalid-json").to_owned());
+            problems.push(t!("config-not-array", name = key.as_str()));
             continue;
         };
         for (index, item) in items.iter().enumerate() {
-            match config(item, &mut problems) {
-                None => problems.push(t!("config-run-invalid-entry", index = index + 1)),
-                Some(config) if configs.iter().any(|c| c.name == config.name) => {
-                    problems.push(t!("config-run-duplicate-name", name = config.name.as_str()));
-                }
-                Some(config) => configs.push(config),
+            let problems = &mut problems.index(index);
+            let Some(config) = config(item, problems) else {
+                continue;
+            };
+            if configs.iter().any(|c| c.name == config.name) {
+                problems
+                    .key("name")
+                    .with_value(t!("config-run-duplicate-name", name = config.name.as_str()));
+            } else {
+                configs.push(config)
             }
         }
     }
-    (configs, problems)
+    (configs, pending.finish(path, source))
 }
 
-/// 解析一项配置；缺少名字或命令、字段类型不对时返回 `None`。
-fn config(item: &Json, problems: &mut Vec<String>) -> Option<RunConfig> {
-    let name = text(item.get("name")?).filter(|s| !s.trim().is_empty())?;
-    parse_fields(item, name, false, problems)
-}
-
-pub(crate) fn parse_fields(
-    item: &Json,
-    name: String,
-    plugin: bool,
-    problems: &mut Vec<String>,
-) -> Option<RunConfig> {
-    let object = item.as_object()?;
-    let mut config = RunConfig {
-        name,
-        command: text(object.get("command")?).filter(|s| !s.trim().is_empty())?,
-        args: Vec::new(),
-        cwd: None,
-        env: Vec::new(),
+fn required(item: &Json, key: &str, problems: &mut Problems) -> Option<String> {
+    let problems = &mut problems.key(key);
+    let Some(value) = item.get(key) else {
+        problems.on_key(t!("config-missing-field", key = key));
+        return None;
     };
+    let result = text(value).filter(|s| !s.trim().is_empty());
+    if result.is_none() {
+        problems.push(t!("config-run-required", name = key))
+    }
+    result
+}
+
+fn config(item: &Json, problems: &mut Problems) -> Option<RunConfig> {
+    if item.as_object().is_none() {
+        problems.push(t!("config-not-object", name = "configurations[]"));
+        return None;
+    }
+    let name = required(item, "name", problems);
+    let command = command_fields(item, FIELDS, problems);
+    let cwd = if let Some(value) = item.get("cwd") {
+        let cwd = text(value);
+        if cwd.is_none() {
+            problems
+                .key("cwd")
+                .push(t!("config-run-string", name = "cwd"));
+            return None;
+        }
+        cwd
+    } else {
+        None
+    };
+    let (command, args, env) = command?;
+    Some(RunConfig {
+        name: name?,
+        command,
+        args,
+        cwd,
+        env,
+    })
+}
+
+pub(crate) const CONFIGURATIONS: &str = "configurations";
+pub(crate) const FIELDS: &[&str] = &["name", "command", "args", "cwd", "env"];
+pub(crate) const SERVER_FIELDS: &[&str] = &["command", "args", "env"];
+type CommandFields = (String, Vec<String>, Vec<(String, String)>);
+
+/// 读取运行配置与语言服务器共用的命令、参数和环境变量。
+pub(crate) fn command_fields(
+    item: &Json,
+    fields: &'static [&'static str],
+    problems: &mut Problems,
+) -> Option<CommandFields> {
+    let object = item.as_object()?;
+    let command = required(item, "command", problems);
+    let mut args = Vec::new();
+    let mut env = Vec::new();
+    let mut valid = true;
     for (key, value) in object {
+        let problems = &mut problems.key(key);
         match key.as_str() {
-            "name" | "command" => {}
-            "id" | "title" | "in" | "platforms" | "stdin" | "output" | "save"
-            | "problemPattern" | "runOnSave"
-                if plugin => {}
-            "cwd" if plugin && *value == Json::Null => {}
+            "command" => {}
             "args" => {
-                let args = value.as_array()?.iter().map(text);
-                config.args = args.collect::<Option<_>>()?;
-            }
-            "cwd" => config.cwd = Some(text(value)?),
-            "env" => {
-                for (name, value) in value.as_object()? {
-                    if name.is_empty() || name.contains(['=', '\0']) {
-                        return None;
+                let Some(values) = value.as_array() else {
+                    problems.push(t!("config-not-array", name = "args"));
+                    valid = false;
+                    continue;
+                };
+                for (index, arg) in values.iter().enumerate() {
+                    if let Some(arg) = text(arg) {
+                        args.push(arg)
+                    } else {
+                        problems
+                            .index(index)
+                            .push(t!("config-run-string", name = "args"));
+                        valid = false
                     }
-                    config.env.push((name.clone(), text(value)?));
                 }
             }
-            _ => problems.push(t!("config-run-unsupported-key", key = key.as_str())),
+            "env" => {
+                let Some(values) = value.as_object() else {
+                    problems.push(t!("config-not-object", name = "env"));
+                    valid = false;
+                    continue;
+                };
+                for (name, value) in values {
+                    let problems = &mut problems.key(name);
+                    if name.is_empty() || name.contains(['=', '\0']) {
+                        problems.on_key(t!("config-env-name-invalid", name = name.as_str()));
+                        valid = false;
+                    } else if let Some(value) = text(value) {
+                        env.push((name.clone(), value));
+                    } else {
+                        problems.push(t!("config-run-string", name = name.as_str()));
+                        valid = false
+                    }
+                }
+            }
+            name if fields.contains(&name) => {}
+            _ => problems.unknown(
+                key,
+                fields.iter().copied(),
+                t!("config-run-unsupported-key", key = key.as_str()),
+            ),
         }
     }
-    Some(config)
+    valid.then_some((command?, args, env))
 }
 
 /// 返回字符串的内容；不是字符串或含 NUL（无法传给操作系统）时返回 `None`。

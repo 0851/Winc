@@ -1,14 +1,15 @@
 ## 读取配置文件时发现的问题。
 
 config-read-failed = 无法读取配置文件（{ $error }），已使用默认设置
-config-invalid-json = 配置文件不是有效的 JSON，已使用默认设置
-config-root-not-object = 配置文件的顶层应为对象，已使用默认设置
 config-unknown-key = 无法识别 { $key }，已忽略
+config-unknown-key-suggest = 无法识别 { $key }，已忽略。是否应为「{ $suggestion }」？
+config-missing-field = 缺少必填字段 { $key }
+config-json-error = JSON 格式有误（{ $error }）
+config-lsp-server-suggest = { $message }。是否应为「{ $suggestion }」？
 config-lsp-server-unknown-key = 无法识别 { $key }，已忽略。服务器自己的选项应写在 { $settings } 中
 config-lsp-server-unknown-key-section = 无法识别 { $key }，已忽略。服务器自己的选项应写在 settings 中，请写在 { $path } 中
 config-project-read-failed = 无法读取（{ $error }），已忽略
-config-project-invalid-json = 不是有效的 JSON 对象，已忽略
-config-project-unsupported-key = 项目设置仅支持 format 和 files，已忽略 { $key }
+config-project-unsupported-key = 项目设置仅支持 format、files、plugins.active 和 lsp.servers，已忽略 { $key }
 
 ## 用户主题（themes/*.json）。
 
@@ -23,9 +24,7 @@ config-custom-theme-invalid-color = { $name } 应为 #RRGGBB 或 #RGB 格式的�
 ## 运行配置（.winc/run.json）。
 
 config-run-read-failed = 无法读取（{ $error }），已忽略
-config-run-invalid-json = 文件格式无效，应为包含 configurations 数组的 JSON 对象，已忽略
 config-run-unsupported-key = 不支持字段 { $key }，已忽略
-config-run-invalid-entry = 第 { $index } 项无效，已忽略：name 和 command 必须是非空字符串，args 必须是字符串数组，env 必须是值为字符串的对象
 config-run-duplicate-name = 配置名「{ $name }」重复，已忽略后一项
 config-run-template-note = 每项需要 name 和 command；args、cwd、env 为可选项。
 
@@ -66,7 +65,7 @@ config-outline-position-invalid = { $name } 的值只能是 sidebar、bottom 或
 config-language-invalid = { $name } 的值只能是 auto、zh-CN 或 en-US，已忽略
 config-not-integer = { $name } 应为整数（当前为 { $value }），已忽略
 config-not-string = { $name } 应为字符串，已忽略
-config-not-string-or-array = { $name } 应为字符串或字符串数组，已忽略
+config-not-string-or-array = { $name } 应为命令字符串、命令对象、由两者组成的数组或 false
 config-terminal-position-invalid = { $name } 应为 "bottom" 或 "right"，已忽略
 config-title-bar-style-invalid = { $name } 应为 "custom" 或 "native"，已忽略
 config-option-as-meta-invalid = { $name } 应为 "left"、"right"、"both" 或 "none"，已忽略
@@ -83,7 +82,7 @@ config-remote-host-duplicate = { $name }：与前面的一项是同一台主机�
 config-env-name-invalid = { $name }：变量名不能为空，也不能含有等号，已忽略
 config-forward-port-invalid = { $name }：应写成端口（如 5432）、主机和端口（如 db.internal:5432），或带有 remote 和 local 的对象，已忽略
 config-duplicate-language = { $name } 中「{ $language }」与另一项指向同一种语言，已使用「{ $language }」
-config-unknown-language = { $name } 中有无法识别的语言「{ $language }」，已忽略
+config-unknown-language = { $name } 中的语言「{ $language }」无法识别。请点击状态栏中的语言名称查看可用语言。
 config-invalid-extension = { $name } 中的「{ $extension }」不是扩展名，已忽略
 config-empty = { $name } 为空，已忽略
 config-not-bool = { $name } 应为 true 或 false，已忽略
@@ -269,3 +268,21 @@ config-json-bad-number = 数字无效
 config-json-unclosed-comment = 块注释没有结束
 config-json-trailing = 文档结束后还有多余的内容
 config-json-too-deep = 嵌套层数过多
+config-found-value = { $message }。实际值为 { $value }
+config-value-hidden = （已隐藏）
+config-language-suggest = 无法识别语言「{ $language }」，是否应为「{ $suggestion }」？
+config-format-command-type = { $name } 应为命令字符串或 false
+config-run-required = { $name } 应为非空字符串，且不能包含空字符
+config-run-string = { $name } 中只能使用不含空字符的字符串
+config-run-entry = 「{ $name }」· { $message }
+config-problems = 发现 { $count } 处配置问题
+config-open = 打开
+config-details = 查看全部问题
+config-plugin-dev-path = { $name } 中的每一项都应为表示本机绝对路径的字符串
+config-local-port = local 字段应为 1 至 65535 之间的整数
+config-remote-port = remote 字段应为端口号或「db.internal:5432」这样的字符串
+config-lsp-command-location = 请在 lsp.commands 中为相应语言设置 { $key }
+config-lsp-command-item = { $name } 中的每一项应为命令字符串或命令对象
+config-lsp-edit-conflict = 「{ $field }」已在磁盘上更改。请重新读取配置后再编辑。
+config-project-user-only = 请在用户配置文件 config.json 中设置 { $key }。项目配置不能设置服务器的命令、参数或环境变量
+config-move-options = 移动服务器选项

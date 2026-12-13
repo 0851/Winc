@@ -384,6 +384,16 @@ fn run_fields(item: &Json, name: String) -> Result<RunConfig, Issue> {
         None | Some(Json::Null) => None,
         Some(value) => Some(string(value).map_err(|issue| issue.at("cwd"))?),
     };
+    Ok(RunConfig {
+        name,
+        command,
+        args,
+        cwd,
+        env: environment(item)?,
+    })
+}
+
+pub(super) fn environment(item: &Json) -> Result<Vec<(String, String)>, Issue> {
     let mut env = Vec::new();
     if let Some(value) = item.get("env") {
         let object = value
@@ -398,13 +408,7 @@ fn run_fields(item: &Json, name: String) -> Result<RunConfig, Issue> {
             env.push((key.clone(), value));
         }
     }
-    Ok(RunConfig {
-        name,
-        command,
-        args,
-        cwd,
-        env,
-    })
+    Ok(env)
 }
 
 impl CommandOutput {

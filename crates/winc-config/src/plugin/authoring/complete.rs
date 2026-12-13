@@ -15,8 +15,41 @@ use super::{Completion, CompletionItem, snippet_literal};
 /// 键或字符串只替换到光标为止。
 pub fn complete(text: &str, offset: usize) -> Option<Completion> {
     let root = super::tree::parse(text)?;
-    let mut node = &root;
+    let cursor = cursor(&root, text, offset)?;
     let mut schemas = vec![schema::root()];
+    for parent in cursor.path {
+        schemas = match parent {
+            Parent::Member(members, member, skip) => {
+                schema::view(&schemas, members, skip).child(&member.key)
+            }
+            Parent::Array => schema::items(&schemas),
+        };
+    }
+    match cursor.object {
+        Some((members, skip, colon)) => keys(&schemas, members, skip, cursor.range, colon),
+        None => values(&schemas, cursor.range),
+    }
+}
+
+pub(crate) enum Parent<'a> {
+    Member(&'a [Member], &'a Member, Option<usize>),
+    Array,
+}
+
+pub(crate) struct Cursor<'a> {
+    pub path: Vec<Parent<'a>>,
+    pub range: Range<usize>,
+    pub object: Option<(&'a [Member], Option<usize>, bool)>,
+}
+
+/// 沿光标所在的嵌套结构定位待补全的键或值。
+pub(crate) fn cursor<'a>(
+    root: &'a super::tree::Node,
+    text: &str,
+    offset: usize,
+) -> Option<Cursor<'a>> {
+    let mut node = root;
+    let mut path = Vec::new();
     loop {
         match &node.value {
             Value::Object(members, _) => {
@@ -34,7 +67,11 @@ pub fn complete(text: &str, offset: usize) -> Option<Completion> {
                         };
                         let range = member.key_start..end;
                         let colon = member.colon.is_some();
-                        return keys(&schemas, members, Some(index), range, colon);
+                        return Some(Cursor {
+                            path,
+                            range,
+                            object: Some((members, Some(index), colon)),
+                        });
                     }
                     if let Some(value) = member.value.as_ref().filter(|v| v.contains(offset)) {
                         next = Some((index, value));
@@ -43,31 +80,53 @@ pub fn complete(text: &str, offset: usize) -> Option<Completion> {
                 }
                 let Some((index, value)) = next else {
                     if let Some(member) = awaiting_value(text, members, offset) {
-                        let view = schema::view(&schemas, members, None);
-                        return values(&view.child(&member.key), offset..offset);
+                        path.push(Parent::Member(members, member, None));
+                        return Some(Cursor {
+                            path,
+                            range: offset..offset,
+                            object: None,
+                        });
                     }
-                    return keys(&schemas, members, None, offset..offset, false);
+                    return Some(Cursor {
+                        path,
+                        range: offset..offset,
+                        object: Some((members, None, false)),
+                    });
                 };
-                let view = schema::view(&schemas, members, Some(index));
-                schemas = view.child(&members[index].key);
+                path.push(Parent::Member(members, &members[index], Some(index)));
                 node = value;
             }
             Value::Array(items, _) => {
                 if !node.contains(offset) {
                     return None;
                 }
-                let element = schema::items(&schemas);
+                path.push(Parent::Array);
                 match items.iter().find(|item| item.contains(offset)) {
                     Some(item) => {
-                        schemas = element;
                         node = item;
                     }
-                    None => return values(&element, offset..offset),
+                    None => {
+                        return Some(Cursor {
+                            path,
+                            range: offset..offset,
+                            object: None,
+                        });
+                    }
                 }
             }
-            Value::String(_, false) => return values(&schemas, node.start..offset),
+            Value::String(_, false) => {
+                return Some(Cursor {
+                    path,
+                    range: node.start..offset,
+                    object: None,
+                });
+            }
             Value::String(..) | Value::Word => {
-                return values(&schemas, node.start..node.end);
+                return Some(Cursor {
+                    path,
+                    range: node.start..node.end,
+                    object: None,
+                });
             }
         }
     }

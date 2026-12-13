@@ -7,6 +7,7 @@ pub(super) const NETWORK: &[Field] = &[
     bool_field!("systemProxy", system_proxy),
     Field {
         key: "proxy",
+        hint: Hint::String,
         read: |config, value, name, problems| {
             if let Some(address) = value.as_str() {
                 if !address.is_empty() && Config::proxy_address(address).is_none() {

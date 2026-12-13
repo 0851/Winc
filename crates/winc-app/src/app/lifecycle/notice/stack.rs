@@ -5,6 +5,7 @@
 //! 提示超过 [`MAX_SHOWN`] 条时，最早的一条有期限的提示提前收起。没有来源的提示记入历史；警告
 //! 和出错未经查看即收起时记为错过。时刻和动画时钟由调用方传入。
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -38,6 +39,14 @@ pub enum NoticeKey {
     Flash,
 }
 
+/// 当前宽度和字号下各行在说明中的字节范围。
+#[derive(Debug, Clone, Copy)]
+struct Wrapped {
+    room: f32,
+    size: f32,
+    rows: [(usize, usize); 9],
+}
+
 /// 栈中的一条提示。
 #[derive(Debug, Clone)]
 pub struct Notice {
@@ -61,9 +70,28 @@ pub struct Notice {
     pub leaving: Option<Clock>,
     /// 指针是否在提示上停留过。
     seen: bool,
+    wrapped: Cell<Option<Wrapped>>,
 }
 
 impl Notice {
+    /// 只在说明、可用宽度或字号变化时重新计算换行位置。
+    pub(crate) fn wrapped_rows(
+        &self,
+        room: f32,
+        size: f32,
+        measure: impl FnOnce(&str) -> [(usize, usize); 9],
+    ) -> [(usize, usize); 9] {
+        if let Some(cached) = self.wrapped.get()
+            && cached.room == room
+            && cached.size == size
+        {
+            return cached.rows;
+        }
+        let rows = measure(self.detail.as_deref().unwrap_or_default());
+        self.wrapped.set(Some(Wrapped { room, size, rows }));
+        rows
+    }
+
     /// 是否正在显示：没有在淡出。
     pub fn live(&self) -> bool {
         self.leaving.is_none()
@@ -134,6 +162,9 @@ impl Notices {
             card.live()
                 && match posted.key {
                     Some(key) => card.key == Some(key),
+                    None if matches!(posted.action, Some(NoticeAction::OpenConfig(..))) => {
+                        matches!(card.action, Some(NoticeAction::OpenConfig(..)))
+                    }
                     None => {
                         card.key.is_none()
                             && card.kind == posted.kind
@@ -147,7 +178,10 @@ impl Notices {
         if let Some(card) = self.cards.iter_mut().find(same) {
             card.kind = posted.kind;
             card.text = posted.text;
-            card.detail = posted.detail;
+            if card.detail != posted.detail {
+                card.wrapped.set(None);
+                card.detail = posted.detail;
+            }
             card.action = posted.action;
             card.until = until;
             return card.id;
@@ -176,6 +210,7 @@ impl Notices {
                 entering: enter,
                 leaving: None,
                 seen: false,
+                wrapped: Cell::new(None),
             },
         );
         let timed = |card: &Notice| card.live() && card.until.is_some();

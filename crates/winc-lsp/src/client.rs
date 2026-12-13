@@ -172,6 +172,12 @@ pub struct Client {
 }
 
 impl Client {
+    /// 返回停止原因与退出码。准备命令失败时保留原始错误，不指定类别。
+    pub fn termination(&self) -> (Option<Failure>, Option<i32>) {
+        let state = lock(&self.shared.state);
+        (state.failure, state.code)
+    }
+
     /// 在后台准备并启动服务器，按 `setup` 初始化。每组待取事件只调用一次唤醒回调。
     ///
     /// `launch` 在后台调用，可在其中解析登录环境与查找程序；给出本机命令时以项目根目录为工作
@@ -449,9 +455,30 @@ impl Pending {
     }
 }
 
+/// 服务器停止的原因，原始错误另随停止事件返回。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// 操作系统无法启动进程。
+    Launch,
+    /// 初始化或关闭握手超时。
+    Timeout,
+    /// 服务器拒绝初始化。
+    Rejected,
+    /// 初始化应答没有有效的能力声明。
+    Capabilities,
+    /// 协议帧或关闭应答无效。
+    Protocol,
+    /// 进程退出或关闭输出。
+    Exited,
+    /// 读写或进程监控失败。
+    Transport,
+}
+
 /// 客户端与工作线程共同维护的连接状态。
 #[derive(Default)]
 struct State {
+    failure: Option<Failure>,
+    code: Option<i32>,
     /// 正在运行的子进程号。
     pid: Option<u32>,
     /// 尚未响应、取消或超时的普通请求，按协议标识索引。
@@ -598,9 +625,9 @@ enum Input {
     /// 开始关闭握手。
     Shutdown,
     /// 初始化响应解出的服务器能力或错误说明。
-    Initialized(Result<Capabilities, String>),
+    Initialized(Result<Capabilities, (Failure, String)>),
     /// 关闭响应的确认或错误说明。
-    ShutdownReply(Result<(), String>),
+    ShutdownReply(Result<(), (Failure, String)>),
     /// 要发给服务器的请求响应或通知，已编码为 JSON。
     Reply(String),
     /// 待编码的工作区编辑应答。

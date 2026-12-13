@@ -21,36 +21,82 @@ pub struct Custom {
     plugins: BTreeMap<String, Vec<String>>,
 }
 
+/// 快捷键错误及其所属的命令和按键序号。
+#[derive(Debug)]
+pub struct ShortcutProblem {
+    command: String,
+    index: Option<usize>,
+    message: String,
+}
+
+impl std::fmt::Display for ShortcutProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+/// 按原文定位快捷键问题并合并到配置问题列表中。
+pub fn locate_shortcuts(
+    path: &std::path::Path,
+    text: &str,
+    problems: &mut Vec<winc_config::ConfigProblem>,
+    errors: Vec<ShortcutProblem>,
+) {
+    if errors.is_empty() {
+        return;
+    }
+    problems.extend(winc_config::ConfigProblem::shortcuts(
+        path,
+        text,
+        errors.into_iter().map(|e| (e.command, e.index, e.message)),
+    ));
+    problems.sort_by_key(|p| (p.line, p.column));
+}
+
 impl Custom {
     /// 读入配置文件中的 `shortcuts`（命令名 → 按键写法），返回改过的键和读入时的问题。
     ///
     /// 不认识的命令名、写法不对的插件目标和写法不对的键记入问题后跳过。插件目标的条目原样保留，
     /// 其中写法不对的键同样记入问题。插件是否提供该目标要等插件读入后判断。
-    pub fn from_config(map: &BTreeMap<String, Vec<String>>) -> (Custom, Vec<String>) {
+    pub fn from_config(map: &BTreeMap<String, Vec<String>>) -> (Custom, Vec<ShortcutProblem>) {
         let mut custom = Custom::default();
         let mut problems = Vec::new();
         for (id, specs) in map {
+            let problem = |index, message| ShortcutProblem {
+                command: id.clone(),
+                index,
+                message,
+            };
             let action = match parse_target(id) {
                 Target::Action(action) => Some(action),
                 Target::Plugin(_) => None,
                 Target::Unknown => {
-                    problems.push(t!("config-shortcut-unknown-command", name = id.as_str()));
+                    problems.push(problem(
+                        None,
+                        t!("config-shortcut-unknown-command", name = id.as_str()),
+                    ));
                     continue;
                 }
                 Target::Malformed => {
-                    problems.push(t!("config-shortcut-invalid-target", name = id.as_str()));
+                    problems.push(problem(
+                        None,
+                        t!("config-shortcut-invalid-target", name = id.as_str()),
+                    ));
                     continue;
                 }
             };
             let mut keys = Vec::new();
-            for spec in specs {
+            for (index, spec) in specs.iter().enumerate() {
                 match parse_spec(spec) {
                     Some(parsed) if !keys.contains(&parsed) => keys.push(parsed),
                     Some(_) => {}
-                    None => problems.push(t!(
-                        "config-shortcut-invalid-key",
-                        name = id.as_str(),
-                        key = spec.as_str()
+                    None => problems.push(problem(
+                        Some(index),
+                        t!(
+                            "config-shortcut-invalid-key",
+                            name = id.as_str(),
+                            key = spec.as_str()
+                        ),
                     )),
                 }
             }
@@ -169,7 +215,7 @@ impl Custom {
 }
 
 /// 按配置 `config` 中的键位方案和改过的快捷键安装键位表（见 [`install`]），返回读入时的问题。
-pub fn install_from(config: &winc_config::Config) -> Vec<String> {
+pub fn install_from(config: &winc_config::Config) -> Vec<ShortcutProblem> {
     let preset = (config.keymap.as_deref())
         .and_then(Preset::from_key)
         .unwrap_or_default();

@@ -631,6 +631,8 @@ impl App {
             }
             UserEvent::Lsp(wake) => self.poll_lsp(Some(wake)),
             UserEvent::LspTask(task) => self.lsp_task(*task),
+            UserEvent::LspInstallChecked(result) => self.lsp_installed(&result),
+            UserEvent::ConfigChecked(id, checked) => self.config_checked(id, checked, false),
             UserEvent::FilesChanged => self.files_changed(),
             UserEvent::GitQuestion => self.poll_git_questions(),
             UserEvent::RemoteQuestion => self.poll_remote_questions(),
@@ -725,7 +727,9 @@ impl App {
             },
             UserEvent::CloseConfirmed(ok) => self.close_confirmed(ok),
             UserEvent::ClearRecent => self.clear_recent(),
-            UserEvent::StateStored(request, state) => self.state_stored(request, *state),
+            UserEvent::StateStored(request, state, lsp_ticket) => {
+                self.state_stored(request, *state, lsp_ticket);
+            }
             UserEvent::LatexRc(approved) => {
                 let (doc, dir, text) = *approved;
                 self.latex_rc_approved(doc, &dir, &text);

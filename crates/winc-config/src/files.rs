@@ -198,7 +198,7 @@ fn simplify_verbatim(path: PathBuf) -> PathBuf {
 ///
 /// 目录创建失败、临时文件写入或落盘失败、改名失败时返回对应的 `std::io::Error`。
 pub(crate) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
-    write_atomic_as(path, text, false)
+    write_atomic_as(path, text.as_bytes(), false)
 }
 
 /// 同 [`write_atomic`]，但文件只有本人可以读写（Unix 上权限为 `0600`），无论原文件的权限如何：
@@ -207,11 +207,11 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
 /// # Errors
 ///
 /// 同 [`write_atomic`]。
-pub(crate) fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
-    write_atomic_as(path, text, true)
+pub(crate) fn write_private(path: &Path, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
+    write_atomic_as(path, contents.as_ref(), true)
 }
 
-fn write_atomic_as(path: &Path, text: &str, private: bool) -> std::io::Result<()> {
+fn write_atomic_as(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
     use std::io::Write;
 
     let path = canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -223,7 +223,7 @@ fn write_atomic_as(path: &Path, text: &str, private: bool) -> std::io::Result<()
     let existing = std::fs::metadata(&path).ok();
     let (temp, mut file) = create_temporary(dir, &name, private || existing.is_some())?;
     let result = (|| {
-        file.write_all(text.as_bytes())?;
+        file.write_all(bytes)?;
         sync_file(&file)?;
         if let Some(metadata) = existing.as_ref().filter(|_| !private) {
             file.set_permissions(metadata.permissions())?;

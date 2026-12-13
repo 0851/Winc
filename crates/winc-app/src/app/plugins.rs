@@ -433,6 +433,7 @@ impl Plugins {
 /// 后台读取项目的插件设置所得的结果。
 #[derive(Debug)]
 pub struct ProjectPlugins {
+    problems: Vec<winc_config::ConfigProblem>,
     root: PathBuf,
     requested: Instant,
     active: BTreeMap<String, bool>,
@@ -619,6 +620,7 @@ impl App {
             .is_none_or(|project| project.root != root)
         {
             plugins.project = Some(ProjectPlugins {
+                problems: Vec::new(),
                 root: root.clone(),
                 requested,
                 active: BTreeMap::new(),
@@ -633,10 +635,8 @@ impl App {
         }
         let load = move || {
             let (active, problems) = Config::load_project_plugins(&root);
-            for problem in problems {
-                eprintln!("winc: .winc/config.json：{problem}");
-            }
             ProjectPlugins {
+                problems,
                 root,
                 requested,
                 active,
@@ -652,14 +652,17 @@ impl App {
         }
     }
 
-    pub(super) fn project_plugins_loaded(&mut self, project: ProjectPlugins) {
+    pub(super) fn project_plugins_loaded(&mut self, mut project: ProjectPlugins) {
         if let Some(plugins) = &mut self.plugins
             && plugins
                 .project
                 .as_ref()
                 .is_some_and(|old| old.root == project.root && old.requested == project.requested)
         {
+            let problems = std::mem::take(&mut project.problems);
+            let root = project.root.clone();
             plugins.project = Some(project);
+            self.project_problems(&root, &problems);
             self.refresh_plugins();
         }
     }

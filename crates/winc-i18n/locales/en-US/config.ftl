@@ -1,14 +1,15 @@
 ## Problems found while reading the configuration file.
 
 config-read-failed = Couldn’t read the configuration file ({ $error }); using default settings
-config-invalid-json = The configuration file isn’t valid JSON; using default settings
-config-root-not-object = The top level of the configuration file should be an object; using default settings
 config-unknown-key = Unknown setting { $key }; ignored
+config-unknown-key-suggest = Unknown setting { $key }, ignored. Did you mean “{ $suggestion }”?
+config-missing-field = Missing required field { $key }
+config-json-error = Invalid JSON ({ $error })
+config-lsp-server-suggest = { $message }. Did you mean “{ $suggestion }”?
 config-lsp-server-unknown-key = Unknown server setting { $key }, ignored. The server’s own options belong in { $settings }
 config-lsp-server-unknown-key-section = Unknown server setting { $key }, ignored. The server’s own options belong in settings. Put it in { $path }
 config-project-read-failed = Couldn’t read ({ $error }); ignored
-config-project-invalid-json = Not a valid JSON object; ignored
-config-project-unsupported-key = Project settings support only format and files; ignored { $key }
+config-project-unsupported-key = Project settings support only format, files, plugins.active and lsp.servers. Ignored { $key }
 
 ## 用户主题（themes/*.json）。
 
@@ -23,9 +24,7 @@ config-custom-theme-invalid-color = { $name } should be a #RRGGBB or #RGB color;
 ## 运行配置（.winc/run.json）。
 
 config-run-read-failed = Couldn’t read ({ $error }); ignored
-config-run-invalid-json = Invalid file format: expected a JSON object with a configurations array; ignored
 config-run-unsupported-key = Unsupported field { $key }; ignored
-config-run-invalid-entry = Entry { $index } is invalid and was ignored: name and command must be non-empty strings, args an array of strings, and env an object of strings
 config-run-duplicate-name = Duplicate configuration name “{ $name }”; later entries were ignored
 config-run-template-note = Each entry requires name and command; args, cwd, and env are optional.
 
@@ -66,7 +65,7 @@ config-outline-position-invalid = { $name } must be sidebar, bottom, or right an
 config-language-invalid = { $name } must be auto, zh-CN, or en-US; ignored
 config-not-integer = { $name } should be an integer (currently { $value }); ignored
 config-not-string = { $name } should be a string; ignored
-config-not-string-or-array = { $name } should be a string or an array of strings; ignored
+config-not-string-or-array = { $name } must be a command string, a command object, an array of either or false
 config-terminal-position-invalid = { $name } should be "bottom" or "right"; ignored
 config-title-bar-style-invalid = { $name } should be "custom" or "native"; ignored
 config-option-as-meta-invalid = { $name } should be "left", "right", "both", or "none"; ignored
@@ -83,7 +82,7 @@ config-remote-host-duplicate = { $name } names the same host as an earlier entry
 config-env-name-invalid = { $name }: a variable name cannot be empty or contain an equals sign; ignored
 config-forward-port-invalid = { $name } should be a port such as 5432, a host and port such as db.internal:5432, or an object with remote and local, so it was ignored
 config-duplicate-language = “{ $language }” in { $name } refers to the same language as another entry; using “{ $language }”
-config-unknown-language = Unknown language “{ $language }” in { $name }; ignored
+config-unknown-language = Unknown language “{ $language }” in { $name }. See the language list in the status bar.
 config-invalid-extension = “{ $extension }” in { $name } is not a file extension; ignored
 config-empty = { $name } is empty; ignored
 config-not-bool = { $name } should be true or false; ignored
@@ -269,3 +268,21 @@ config-json-bad-number = invalid number
 config-json-unclosed-comment = the block comment is not closed
 config-json-trailing = unexpected content after the end of the document
 config-json-too-deep = nesting is too deep
+config-found-value = { $message }. Found { $value }
+config-value-hidden = (value hidden)
+config-language-suggest = Unknown language “{ $language }”. Did you mean “{ $suggestion }”?
+config-format-command-type = { $name } must be a command string or false
+config-run-required = { $name } must be a non-empty string without NUL characters
+config-run-string = { $name } must contain only strings without NUL characters
+config-run-entry = “{ $name }” · { $message }
+config-problems = Configuration problems ({ $count })
+config-open = Open
+config-details = Show All Problems
+config-plugin-dev-path = { $name } expects an absolute local path as a string
+config-local-port = The local field must be a whole number from 1 to 65535
+config-remote-port = The remote field must be a port number or a string such as “db.internal:5432”
+config-lsp-command-location = Set { $key } in lsp.commands for the language
+config-lsp-command-item = Each entry in { $name } must be a command string or object
+config-lsp-edit-conflict = “{ $field }” changed on disk. Reload the configuration and try the edit again.
+config-project-user-only = Set { $key } in your user config.json. Projects cannot set server commands, arguments or environment variables
+config-move-options = Move server options

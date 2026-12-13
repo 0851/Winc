@@ -36,6 +36,35 @@ fn importing_replaces_the_config_file_and_keeps_a_backup() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn importing_and_exporting_use_private_files_even_when_replacing_public_ones() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = scratch("private");
+    let config = dir.join("config.json");
+    let from = dir.join("settings.json");
+    let backup = config.with_extension("json.bak");
+    let exported = dir.join("export.json");
+    for path in [&config, &backup, &exported] {
+        std::fs::write(path, "{}\n").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    let text = r#"{"lsp":{"commands":{"rust":{"command":"fake-ls","env":{"FIXTURE":"private"}}}}}"#;
+    write_private(&from, text).unwrap();
+    let imported = import_config(&from, &config).unwrap();
+    assert_eq!(imported.backup.as_deref(), Some(backup.as_path()));
+    export_config(&config, &exported).unwrap();
+    assert_eq!(std::fs::read_to_string(&exported).unwrap(), text);
+    for path in [&config, &backup, &exported] {
+        assert_eq!(
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn a_file_that_is_not_a_json_object_is_not_imported() {
     let dir = scratch("invalid");

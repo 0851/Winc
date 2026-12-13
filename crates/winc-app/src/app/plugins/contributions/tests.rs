@@ -88,7 +88,10 @@ fn platform_disjoint_entries_coexist_and_only_overlapping_entries_conflict() {
         (Platform::Windows, "rust-win"),
     ] {
         let (commands, _) = tool_on(&active.lsp, "rust", Some(platform)).unwrap();
-        assert_eq!(commands, &[server]);
+        assert_eq!(
+            commands,
+            &[winc_config::LspCommand::from(server.to_owned())]
+        );
     }
     assert!(
         active

@@ -150,6 +150,8 @@ pub struct Tool {
     pub language: String,
     /// 工具命令行。
     pub command: String,
+    /// 此服务器进程的环境变量。
+    pub env: Vec<(String, String)>,
     /// 工具可运行的系统。
     pub platforms: Platforms,
     /// 格式化命令条目要求该语言保存时是否先格式化（`formatOnSave`），其他条目为 `None`。
@@ -402,7 +404,7 @@ impl Plugin {
             contributes,
             "languageServers",
             report,
-            tool(ToolKind::Server, keys::TOOL_FIELDS),
+            tool(ToolKind::Server, keys::SERVER_FIELDS),
         );
         let formatters = items(
             contributes,
@@ -846,6 +848,27 @@ fn tool(
     notes.extend(unknown_keys(item, fields));
     let language = language_field(item, "language")?;
     let mut command = text_field(item, "command")?;
+    let mut env = Vec::new();
+    if kind == ToolKind::Server {
+        if item.get("args").is_some() {
+            let args = strings(item, "args")?;
+            for (i, arg) in args.iter().enumerate() {
+                scope
+                    .tool_references(arg, kind)
+                    .map_err(|issue| issue.index(i).at("args"))?;
+            }
+            command = crate::lsp_command::literal_line(&command, &args);
+        }
+        env = command::environment(item)?;
+        for (key, _) in &env {
+            if changes_program_lookup(key) && !scope.permissions.contains(&Permission::Process) {
+                return Err(Issue::from(Reason::LookupEnv(key.clone()))
+                    .at(key)
+                    .at("env")
+                    .on_key());
+            }
+        }
+    }
     if kind == ToolKind::Formatter {
         command = command.replace("${file:path}", "{file}");
     }
@@ -881,6 +904,7 @@ fn tool(
     when.check_settings(scope.settings)
         .map_err(|issue| issue.at("when"))?;
     Ok(Tool {
+        env,
         language,
         command,
         platforms,

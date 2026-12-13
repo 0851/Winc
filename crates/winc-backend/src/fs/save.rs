@@ -32,6 +32,8 @@ pub struct SaveOptions<'a> {
     /// 是否全部内容都在内存中：为真时，改名替换不可行或会改变文件属性的情况改为原地写入；
     /// 为假时内容引用着目标文件本身（大文件的片段），无法原地写入，这些情况返回错误。
     pub in_memory: bool,
+    /// 在本机 Unix 上用私有权限原子替换，不继承原权限或改用原地写入。
+    pub private: bool,
     /// 是否在目标已存在且 `in_memory` 为真时直接原地写入：改名替换会丢失文件属性的文件系统使用。
     pub prefer_in_place: bool,
     /// 替换已有文件之前调用，用于把目标文件的属性复制到临时文件；返回错误时放弃保存。
@@ -94,9 +96,16 @@ pub fn save(
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> Result<Metadata, SaveError> {
     let path = path.as_ref();
-    // 远端：内容传给服务进程，由它在文件所在的机器上执行下面的同一套流程。两个只用于 WSL
-    // 的选项不传递。
+    let private = cfg!(unix) && options.private;
+    // 远端由服务进程保存；本机专用的私有保存不能降级成普通远端保存。
     if let Some(at) = locate(path) {
+        if private {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "private save requires a local file",
+            )
+            .into());
+        }
         let connection = remote::connection(&at.target)?;
         return connection.save(&at.path, options.bom, options.in_memory, write);
     }
@@ -120,20 +129,20 @@ pub fn save(
     {
         return Err(SaveError::ReadOnly);
     }
-    let in_place = options.in_memory && existing.is_some();
+    let in_place = !private && options.in_memory && existing.is_some();
     // 桌面上图标的位置按目录项记录：改名替换删除原有的目录项，图标会移到第一个空位。
     if in_place && (options.prefer_in_place || is_desktop(dir)) {
         return Ok(write_in_place(path, options.bom, write)?);
     }
     if existing.as_ref().is_some_and(rename_changes_identity) {
-        if options.in_memory {
+        if in_place {
             return Ok(write_in_place(path, options.bom, write)?);
         }
         return Err(SaveError::IdentityWouldChange);
     }
     // 临时文件名带随机后缀且只新建、不跟随符号链接（`create_new`）：目录其他用户也能写时，
     // 对方预先放一个同名的符号链接就能让保存写进链接指向的文件。
-    let (tmp, file) = match create_temporary(dir, &name, existing.is_some()) {
+    let (tmp, file) = match create_temporary(dir, &name, private || existing.is_some()) {
         Ok(created) => created,
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(SaveError::TemporaryFile),
         // 目录不可写而文件可写：无法创建临时文件，改为原地写入。
@@ -144,7 +153,7 @@ pub fn save(
     };
     let result = (|| {
         let file = write_content(file, options.bom, write)?;
-        if let Some(metadata) = &existing {
+        if let Some(metadata) = existing.as_ref().filter(|_| !private) {
             // 新文件的属组是当前用户的默认组（macOS 上是目录的属组），改回原文件的属组；当前用户
             // 不在该组里时系统拒绝，沿用新文件的属组。改属组会清掉 setuid、setgid 位，所以要先于
             // 恢复权限。

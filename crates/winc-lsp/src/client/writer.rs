@@ -64,10 +64,21 @@ pub(super) fn process(
         stderr,
         control: process,
     } = match launch {
-        Launch::Command(mut command) => local(Process::spawn(command.current_dir(&root))?)?,
+        Launch::Command(mut command) => {
+            let process = Process::spawn(command.current_dir(&root)).inspect_err(|_| {
+                lock(&shared.state).failure = Some(Failure::Launch);
+            })?;
+            local(process).inspect_err(|_| {
+                lock(&shared.state).failure = Some(Failure::Transport);
+            })?
+        }
         Launch::Spawned(spawned) => spawned,
     };
-    lock(&shared.state).pid = process.id();
+    {
+        let mut state = lock(&shared.state);
+        state.pid = process.id();
+        state.failure = Some(Failure::Transport);
+    }
 
     let read_shared = Arc::clone(shared);
     let read_send = send.clone();
@@ -93,13 +104,24 @@ pub(super) fn process(
     let watched = watcher
         .join()
         .map_err(|_| io::Error::other("Language server watcher failed"))?;
+    if watched
+        .as_ref()
+        .is_err_and(|e| e.kind() == io::ErrorKind::TimedOut)
+    {
+        lock(&shared.state).failure = Some(Failure::Timeout);
+    }
     if wait_stderr_closed(shared) {
         let _ = stderr_reader.join();
     }
     if reader.is_finished() {
         let _ = reader.join();
     }
-    watched.and(result)
+    match (watched, result) {
+        (Err(watch), Err(write)) if watch.to_string() != write.to_string() => {
+            Err(io::Error::new(watch.kind(), format!("{watch}\n{write}")))
+        }
+        (watch, write) => watch.and(write),
+    }
 }
 
 /// 取出本机子进程的三个管道，与进程一起作为已启动的服务器。
@@ -186,6 +208,12 @@ fn watch(mut process: Box<dyn Control>, send: &Sender<Input>, shared: &Shared) -
                     return finish_exited(status, writer_done, send, shared);
                 }
                 Ok(None) if writer_done == Some(false) => {
+                    // 输出管道可先于退出状态到达，短暂等待以保留进程的实际退出码。
+                    std::thread::sleep(EXIT_POLL);
+                    if let Ok(Some(status)) = process.try_wait() {
+                        process.kill();
+                        return finish_exited(status, writer_done, send, shared);
+                    }
                     process.kill();
                     let _ = process.wait();
                     return Ok(());
@@ -254,6 +282,12 @@ fn finish_exited(
             let _ = send.send(Input::Closed(Ok(())));
         }
     }
+    let mut state = lock(&shared.state);
+    state.code = status.code;
+    if matches!(state.failure, Some(Failure::Transport)) {
+        state.failure = Some(Failure::Exited)
+    }
+    drop(state);
     if status.success {
         Ok(())
     } else {
@@ -335,15 +369,27 @@ pub(super) fn run(
         out.clear();
         match input {
             Input::Closed(result) => {
-                result?;
+                if let Err(error) = result {
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+                    ) {
+                        lock(&shared.state).failure = Some(Failure::Protocol);
+                    }
+                    return Err(error);
+                }
                 return if exit_sent {
                     Ok(())
                 } else {
+                    lock(&shared.state).failure = Some(Failure::Exited);
                     Err(io::Error::other("Language server closed its output"))
                 };
             }
             Input::Initialized(result) if caps.is_none() => {
-                let ready = result.map_err(io::Error::other)?;
+                let ready = result.map_err(|(kind, message)| {
+                    lock(&shared.state).failure = Some(kind);
+                    io::Error::other(message)
+                })?;
                 transport::write(
                     &mut output,
                     r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#,
@@ -382,7 +428,10 @@ pub(super) fn run(
                 }
             }
             Input::ShutdownReply(result) if stopping && caps.is_some() && !exit_sent => {
-                result.map_err(io::Error::other)?;
+                result.map_err(|(kind, message)| {
+                    lock(&shared.state).failure = Some(kind);
+                    io::Error::other(message)
+                })?;
                 out.push_str(r#"{"jsonrpc":"2.0","method":"exit"}"#);
                 exit_sent = true;
             }

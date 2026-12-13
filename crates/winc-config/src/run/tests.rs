@@ -5,7 +5,8 @@ use super::*;
 /// 无效的项和重名的项被跳过并报告，其余仍可用。
 #[test]
 fn bad_entries_are_skipped_and_reported() {
-    let (configs, problems) = parse(
+    let (configs, problems) = parse_run_configs(
+        Path::new(".winc/run.json"),
         r#"{"configurations": [
             {"name": "ok", "command": "a"},
             {"name": "ok", "command": "b"},

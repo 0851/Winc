@@ -32,7 +32,9 @@ fn servers_for_a_remote_project_run_over_the_connection() {
         script.display(),
         trace.display()
     );
-    app.config.lsp_commands.insert("rust".into(), vec![command]);
+    app.config
+        .lsp_commands
+        .insert("rust".into(), vec![command.into()]);
     app.open_folder(&root);
     winc_backend::remote::allow_blocking(|| app.open_path(&file));
     wait_for(&mut app, |app| {

@@ -161,6 +161,15 @@ impl App {
         let Some(host) = self.settings.listed.remote_host else {
             return false;
         };
+        self.update_host_at(host, edit)
+    }
+
+    /// 修改明确指定的主机；调用方决定要编辑的上下文。
+    pub(in crate::app) fn update_host_at(
+        &mut self,
+        host: &str,
+        edit: impl FnOnce(&mut RemoteHost),
+    ) -> bool {
         let mut hosts = self.config.remote_hosts.clone();
         let entry = hosts.entry(host.to_owned()).or_default();
         edit(entry);

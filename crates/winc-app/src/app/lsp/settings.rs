@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use winc_config::{Json, LspServer};
+use winc_config::{Json, LspCommand, LspServer};
 use winc_core::Lines;
 use winc_editor::shell::{LspCheck, VersionCheck};
 use winc_lsp::{SERVERS, Server, settings_section};
@@ -42,7 +42,13 @@ fn same_check(key: &CheckKey) -> Same {
 
 /// 后台送回的一条检查结果：发出检查时的轮次（见 [`ServerChecks::round`]）、命令和结果。
 #[derive(Debug)]
-pub struct Checked(u64, CheckKey, LspCheck);
+pub struct Checked(u64, CheckKey, ServerResult);
+
+#[derive(Debug, Clone)]
+struct ServerResult {
+    check: LspCheck,
+    install: Option<Box<Install>>,
+}
 
 /// 语言服务器页各行的检查结果：在后台线程上得出，界面线程只读取，尚未得出的显示为正在查找。
 ///
@@ -54,7 +60,7 @@ pub(crate) struct ServerChecks {
     /// 本次打开设置后是否已开始检查。
     started: bool,
     /// 已得出的结果。
-    done: HashMap<CheckKey, LspCheck>,
+    done: HashMap<CheckKey, ServerResult>,
     /// 已交给后台、尚未送回的命令。
     pending: HashSet<CheckKey>,
 }
@@ -67,7 +73,9 @@ impl ServerChecks {
         configured: Option<&String>,
         plugin: Option<PluginHost>,
     ) -> Option<&LspCheck> {
-        self.done.get(&(id, configured.cloned(), plugin))
+        self.done
+            .get(&(id, configured.cloned(), plugin))
+            .map(|result| &result.check)
     }
 }
 
@@ -88,7 +96,7 @@ impl App {
         let checks = &mut self.lsp.checks;
         checks.round += 1;
         checks.pending.clear();
-        checks.done.retain(|_, check| {
+        checks.done.retain(|_, ServerResult { check, .. }| {
             check.program.is_ok() && !matches!(check.version, VersionCheck::Failed(_))
         });
         self.refresh_lsp_rows();
@@ -141,7 +149,7 @@ impl App {
         let tools = &mut self.settings.tool_rows;
         tools.retain(|(setting, _)| !matches!(setting, Setting::LspCommand(..)));
         tools.extend(rows);
-        if self.lsp.checks.started {
+        if self.lsp.checks.started && self.lsp_enabled() {
             self.check_lsp_servers();
         }
     }
@@ -188,24 +196,34 @@ impl App {
         }
         let round = checks.round;
         // 与格式化页一样按所依据的目录所在的主机检查：远端和发行版中的服务器在那里查找。
-        let dir = self.format_dir();
-        let shell = self.format.formatter.shell().clone();
+        let dir = self.lsp_settings_dir();
+        let formatter = self.format.formatter.clone();
         // 共用同一组内置服务器的语言（例如 C 与 C++）解析结果相同，只检查一次：查询版本要启动进程。
-        let mut known: HashMap<Same, LspCheck> = HashMap::new();
+        let mut known: HashMap<Same, ServerResult> = HashMap::new();
         let mut check = move |key: CheckKey| {
             let same = same_check(&key);
             let result = known
                 .entry(same)
-                .or_insert_with(|| match (&key.1, &key.2) {
-                    (Some(command), Some((folder, _, bins))) => LspCheck {
-                        program: shell
-                            .lsp_plugin_program(key.0, folder, command, bins.as_deref())
-                            .map(|(program, ..)| program)
-                            .map_err(|error| error.to_string()),
-                        server: winc_lsp::server_with_command(key.0, command),
-                        version: VersionCheck::Skipped,
-                    },
-                    _ => shell.check_lsp(key.0, &dir, key.1.as_deref()),
+                .or_insert_with(|| {
+                    let shell = formatter.shell();
+                    let check = match (&key.1, &key.2) {
+                        (Some(command), Some((folder, _, bins))) => LspCheck {
+                            program: shell
+                                .lsp_plugin_program(key.0, folder, command, bins.as_deref())
+                                .map(|(program, ..)| program)
+                                .map_err(|error| error.to_string()),
+                            server: winc_lsp::server_with_command(key.0, command),
+                            version: VersionCheck::Skipped,
+                            missing: false,
+                        },
+                        _ => shell.check_lsp(key.0, &dir, key.1.as_deref()),
+                    };
+                    let install = if check.missing && key.2.is_none() {
+                        Install::find(&formatter, &dir, key.0, key.1.as_deref())
+                    } else {
+                        None
+                    };
+                    ServerResult { check, install }
                 })
                 .clone();
             Background::Checked(Checked(round, key, result))
@@ -243,15 +261,13 @@ impl App {
         }
     }
 
-    /// 返回语言 `id` 不配置命令时使用的内置服务器：按顺序找到的第一个；尚未检查或都未安装时为
-    /// 第一个候选，没有内置服务器时为 `None`。
+    /// 未配置命令时，依次取找到的服务器、推荐安装的服务器或首个自动候选。
     fn lsp_default_server(&self, id: &'static str) -> Option<&'static Server> {
-        let found = self
-            .lsp
-            .checks
-            .get(id, None, None)
-            .and_then(|check| check.server);
-        found.or_else(|| winc_lsp::auto_servers(id).next())
+        let result = self.lsp.checks.done.get(&(id, None, None));
+        result
+            .and_then(|r| r.check.server)
+            .or_else(|| Some(result?.install.as_ref()?.recipe.server))
+            .or_else(|| winc_lsp::auto_servers(id).next())
     }
 
     /// 语言 `id` 的主服务器是否已确定：配置了命令，或内置服务器已找到。只有此时可以添加同时
@@ -265,6 +281,7 @@ impl App {
     fn lsp_configured(&self, id: &str, slot: usize) -> Option<&String> {
         self.effective_lsp_commands(id)?
             .get(slot)
+            .map(|entry| &entry.line)
             .filter(|command| !command.is_empty())
     }
 
@@ -276,6 +293,36 @@ impl App {
             None if slot == 0 && !self.lsp_off(id) => self.lsp_default_server(id),
             None => None,
         }
+    }
+
+    fn lsp_row_install(&self, id: &'static str, slot: usize) -> Option<&Install> {
+        if !self.lsp_enabled() || self.lsp_off(id) {
+            return None;
+        }
+        let command = self.lsp_configured(id, slot);
+        if slot > 0 && command.is_none() {
+            return None;
+        }
+        let key = (id, command.cloned(), self.lsp_check_host(id, slot));
+        self.lsp.checks.done.get(&key)?.install.as_deref()
+    }
+
+    pub(super) fn lsp_settings_dir(&self) -> PathBuf {
+        self.settings
+            .lsp_context
+            .as_ref()
+            .map_or_else(|| self.format_dir(), |(_, dir)| dir.clone())
+    }
+
+    pub(in crate::app) fn settings_install_lsp(&mut self, id: &'static str, slot: usize) {
+        let Some(install) = self.lsp_row_install(id, slot).cloned() else {
+            return;
+        };
+        if !install.on_host(&self.lsp_settings_dir()) {
+            self.reset_lsp_settings();
+            return;
+        }
+        self.install_from_settings(install);
     }
 
     /// 计算语言 `id` 第 `slot` 个服务器一行上显示的内容：按钮上是所用的服务器，名称下方是程序
@@ -320,6 +367,17 @@ impl App {
             .map_or(detail, |(_, name)| {
                 t!("settings-tool-from-plugin", name = name)
             });
+        let mut install = Vec::new();
+        let detail = match self.lsp_row_install(id, slot) {
+            Some(offer) if offer.recipe.available() => {
+                install.push(offer.recipe.server.name.to_owned());
+                configured
+                    .cloned()
+                    .unwrap_or_else(|| offer.recipe.server.command_line())
+            }
+            Some(offer) => offer.recipe.instructions(),
+            None => detail,
+        };
         FormatRow {
             tool: tool.to_owned(),
             unset,
@@ -327,7 +385,7 @@ impl App {
             auto: None,
             project: None,
             warning,
-            install: Vec::new(),
+            install,
             removal: Some(self.lsp_removal(id, slot)),
         }
     }
@@ -480,14 +538,23 @@ impl App {
     /// 设置节（[`Server::section`]）时写成 `{"settings": {"<设置节>": {}}}`，否则写成
     /// `{"settings": {}}`，光标放在最内层的 `{}` 之间，可以直接填写服务器的选项。
     fn settings_edit_lsp_server(&mut self, id: &'static str, slot: usize) {
-        let (Some(name), Some(path)) = (
-            self.lsp_server_name(id, slot),
-            self.store.config_path.clone(),
-        ) else {
+        let Some(name) = self.lsp_server_name(id, slot) else {
             return;
         };
+        if self.is_settings_window() {
+            self.request_lsp_from_settings(crate::winc::LspSettingsAction::Edit(name));
+        } else {
+            self.open_lsp_server_settings(name);
+        }
+    }
+
+    pub(crate) fn open_lsp_server_settings(&mut self, name: String) {
+        let Some(path) = self.store.config_path.clone() else {
+            return;
+        };
+        self.close_settings();
         let section = settings_section(&name);
-        let created = !self.config.lsp_servers.contains_key(&name);
+        let created = !self.store.saved_config.lsp_servers.contains_key(&name);
         if created {
             let empty = || Json::Object(Default::default());
             let settings = match section {
@@ -498,37 +565,42 @@ impl App {
                 settings: Some(settings),
                 ..Default::default()
             };
-            self.config.lsp_servers.insert(name.clone(), server);
-            self.save_config();
+            let mut next = self.store.saved_config.clone();
+            next.lsp_servers.insert(name.clone(), server);
+            let result = next.save_to(&path, &self.store.saved_config);
+            let Some(saved) = self.report_config_write(result) else {
+                return;
+            };
+            self.apply_saved_config(saved);
         }
-        self.close_settings();
         self.open_path_then(&path, move |app| {
             let Some(doc) = app.editor.active() else {
                 return;
             };
             let text = doc.text().substring(0, doc.text().end_pos());
-            let key = format!("\"{name}\"");
-            let section = section.map(|section| format!("\"{section}\""));
-            let mut words = vec!["\"lsp\"", "\"servers\"", key.as_str()];
+            let mut keys = Vec::new();
             if created {
-                words.push("\"settings\"");
-                words.extend(section.as_deref());
-                words.push("{");
+                keys.push("settings");
+                keys.extend(section);
             }
-            let found = (words.iter())
-                .try_fold(0, |from, word| text[from..].find(word).map(|at| from + at));
-            if let Some(at) = found {
-                // 新写入的一项把光标放在 `{` 之后，已有的一项选中服务器的名字。
-                let (at, len) = if created {
-                    (at + 1, 0)
-                } else {
-                    (at, key.chars().count())
-                };
-                let start = text[..at].chars().count();
+            if let Some(span) = winc_config::server_settings_span(&text, &name, &keys) {
+                let start = text[..span.start].chars().count();
+                let len = text[span].chars().count();
                 let (line, col) = doc.text().pos_to_line_col(start);
                 app.go_to(line, col, len);
             }
         });
+    }
+
+    pub(super) fn request_lsp_from_settings(&self, action: crate::winc::LspSettingsAction) {
+        if let Some(settings) = self.link.key {
+            let editor = self.settings.lsp_context.as_ref().map(|(key, _)| *key);
+            self.link
+                .shared
+                .request(crate::winc::Request::LspFromSettings(
+                    settings, editor, action,
+                ));
+        }
     }
 
     /// 提交语言 `id` 第 `slot` 个服务器的命令并写回配置；`command` 为 `None`（清空）时主服务器按
@@ -544,7 +616,7 @@ impl App {
         command: Option<String>,
     ) {
         let setting = Setting::LspCommand(id, slot);
-        let dir = self.format_dir();
+        let dir = self.lsp_settings_dir();
         let valid = |command: &str| winc_editor::shell::validate_lsp_command(command, &dir);
         if let Some(Err(error)) = command.as_deref().map(valid) {
             self.settings.error = Some((setting, error));
@@ -558,15 +630,21 @@ impl App {
         let default = self.lsp_default_server(id).map(Server::command_line);
         let mut list = match self.lsp_commands_for(id) {
             Some(list) => list.clone(),
-            None => default.iter().cloned().collect(),
+            None => default.iter().cloned().map(LspCommand::from).collect(),
         };
         match command {
-            Some(command) if slot < list.len() => list[slot] = command,
-            Some(command) => list.push(command),
+            Some(command) if slot < list.len() => {
+                list[slot] = LspCommand::edited(
+                    self.lsp_commands_for(id)
+                        .and_then(|entries| entries.get(slot)),
+                    command,
+                )
+            }
+            Some(command) => list.push(LspCommand::edited(None, command)),
             // 清空主服务器时改回内置的选择；没有内置服务器时由下一个服务器接替。同时运行的
             // 服务器保留。
             None if slot == 0 => match &default {
-                Some(default) if !list.is_empty() => list[0] = default.clone(),
+                Some(default) if !list.is_empty() => list[0] = default.clone().into(),
                 _ if !list.is_empty() => {
                     list.remove(0);
                 }
@@ -577,7 +655,7 @@ impl App {
             }
             None => {}
         }
-        let mut kept: Vec<String> = Vec::new();
+        let mut kept: Vec<LspCommand> = Vec::new();
         for command in list {
             if !kept.contains(&command) {
                 kept.push(command);
@@ -643,9 +721,9 @@ impl App {
         let default = self.lsp_default_server(id).map(Server::command_line);
         let list = match self.lsp_commands_for(id) {
             Some(list) => list.clone(),
-            None => default.iter().cloned().collect(),
+            None => default.iter().cloned().map(LspCommand::from).collect(),
         };
-        let rest: Vec<String> = list.into_iter().skip(1).collect();
+        let rest: Vec<LspCommand> = list.into_iter().skip(1).collect();
         self.settings_forget_row(Setting::LspCommand(id, 0));
         if !rest.is_empty() {
             // 后面的各行前移一行，原来的最后一行不再列出。
@@ -688,20 +766,20 @@ impl App {
 
     /// 返回不写语言 `id` 的服务器命令时所用的命令：打开的目录在远端主机上时为全局的设置，否则
     /// （或全局没有写时）为内置的服务器 `default`。没有时返回 `None`。
-    fn lsp_fallback(&self, id: &str, default: Option<String>) -> Option<Vec<String>> {
-        let global = (self.settings.listed.remote_host).and(self.config.lsp_commands.get(id));
+    fn lsp_fallback(&self, id: &str, default: Option<String>) -> Option<Vec<LspCommand>> {
+        let global = self.workspace_host().and(self.config.lsp_commands.get(id));
         global
             .cloned()
-            .or_else(|| default.map(|default| vec![default]))
+            .or_else(|| default.map(|default| vec![default.into()]))
     }
 
     /// 把语言 `id` 的服务器命令写成 `commands`，`None` 表示去掉这一项，改变时写回配置。
     ///
     /// 打开的目录在远端主机上时写入这台主机的 `lspCommands`，去掉后改用全局的设置，否则写入
     /// 全局的 `lsp.commands`。
-    fn write_lsp_commands(&mut self, id: &str, commands: Option<Vec<String>>) {
-        if self.settings.listed.remote_host.is_some() {
-            self.update_host(|host| {
+    fn write_lsp_commands(&mut self, id: &str, commands: Option<Vec<LspCommand>>) {
+        if let Some(host) = self.workspace_host() {
+            self.update_host_at(host.as_str(), |host| {
                 match commands {
                     Some(commands) => host.lsp_commands.insert(id.to_owned(), commands),
                     None => host.lsp_commands.remove(id),
@@ -748,8 +826,8 @@ impl App {
 }
 
 /// 返回一种语言的服务器命令 `commands` 中第 `slot` 个，未配置时为 `None`。
-fn configured(commands: Option<&Vec<String>>, slot: usize) -> Option<&String> {
-    commands?.get(slot)
+fn configured(commands: Option<&Vec<LspCommand>>, slot: usize) -> Option<&String> {
+    commands?.get(slot).map(|entry| &entry.line)
 }
 
 /// 返回检查结果 `check` 在名称下方的说明和提醒。

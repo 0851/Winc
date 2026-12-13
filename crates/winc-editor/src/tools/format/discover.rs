@@ -87,6 +87,13 @@ impl Places {
     }
 }
 
+impl ToolPlace {
+    /// 在后台取得目录所在主机的用户主目录。
+    pub fn home_dir(&self, dir: &Path) -> Option<PathBuf> {
+        Host::new(self, dir).home()
+    }
+}
+
 impl Formatter {
     /// 在 `place` 上列出与文件模式 `files` 或 `PATH` 中程序名模式 `names` 相符的文件，并检查
     /// 当前值 `stored`。

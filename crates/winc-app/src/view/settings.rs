@@ -926,11 +926,15 @@ fn two_lines(row: Rect) -> (Rect, Rect) {
 /// 空间不足时先截短前面的说明文本，警告本身放不下时在末尾截短。说明为空时警告从行首开始。
 fn draw_tool_detail(app: &mut App, frame: &mut Frame<'_>, setting: Setting, line: Rect) {
     let p = &*app.palette;
-    let Some(row) = app.settings.tool_row(setting).cloned() else {
+    let Some(row) = app.settings.tool_row(setting) else {
         return;
     };
     let size = app.fonts.ui_small;
-    let link = t!("format-install-link");
+    let link = match setting {
+        Setting::LspCommand(..) if !app.terminal_enabled() => t!("lsp-install-with-terminal"),
+        Setting::LspCommand(..) => t!("lsp-install"),
+        _ => t!("format-install-link"),
+    };
     // 说明、警告、链接之间的间距（逻辑像素）。
     const GAP: f32 = 10.0;
 

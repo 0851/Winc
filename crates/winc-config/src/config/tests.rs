@@ -67,14 +67,17 @@ fn remote_local_folders_are_normalised_and_checked() {
 }
 
 #[test]
-fn project_configs_only_read_the_format_and_files_sections() {
-    let (config, problems) = Config::parse_project(
+fn project_configs_accept_format_and_file_settings_and_reject_editor_settings() {
+    let (config, problems) = Config::parse_at(
+        Path::new(".winc/config.json"),
         r#"{
                 "format": { "onSave": true, "commands": { "TypeScript": "biome format --stdin-file-path={file}" } },
                 "files": { "exclude": ["**/.vscode", 3] },
                 "editor": { "size": 30 }
             }"#,
+        true,
     );
+    let config = config.unwrap();
     assert_eq!(config.files_exclude, Some(vec!["**/.vscode".to_owned()]));
     assert_eq!(config.format_on_save, Some(true));
     assert_eq!(
@@ -83,11 +86,21 @@ fn project_configs_only_read_the_format_and_files_sections() {
     );
     assert_eq!(config.editor_size, None, "项目改不了编辑器的字号");
     let expected = [
-        "项目设置仅支持 format 和 files，已忽略 editor",
-        "files.exclude 中的项应为字符串，已忽略",
+        "files.exclude 中的项应为字符串，已忽略。实际值为 3",
+        "项目设置仅支持 format、files、plugins.active 和 lsp.servers，已忽略 editor",
     ];
-    assert_eq!(problems, expected);
-    assert!(!Config::parse_project("[]").1.is_empty());
+    assert_eq!(
+        problems
+            .iter()
+            .map(|p| p.message.as_str())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert!(
+        !Config::parse_at(Path::new(".winc/config.json"), "[]", true)
+            .1
+            .is_empty()
+    );
 
     let dir = std::env::temp_dir().join(format!("winc-project-config-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -99,7 +112,10 @@ fn project_configs_only_read_the_format_and_files_sections() {
     )
     .unwrap();
     let (config, problems) = Config::load_project(&dir).unwrap();
-    assert_eq!((config.format_on_save, problems.len()), (Some(false), 0));
+    assert_eq!(
+        (config.unwrap().format_on_save, problems.len()),
+        (Some(false), 0)
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -195,8 +211,8 @@ fn saving_over_an_unreadable_file_backs_it_up_first() {
     let path = dir.join("config.json");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    // 缺少右括号：整份文件无法解析，读入时退回默认设置。
-    let broken = "{\"editor\": {\"font\": \"Menlo\"}";
+    // 文件无法解码，备份仍须保留原始字节。
+    let broken = b"{\"editor\": {\"font\": \"Menlo\"}\xff";
     std::fs::write(&path, broken).unwrap();
 
     let (mut config, problems) = Config::load_from(&path);
@@ -208,7 +224,7 @@ fn saving_over_an_unreadable_file_backs_it_up_first() {
 
     assert_eq!(backup.path, path.with_extension("json.bak"));
     assert!(!backup.comments);
-    assert_eq!(std::fs::read_to_string(&backup.path).unwrap(), broken);
+    assert_eq!(std::fs::read(&backup.path).unwrap(), broken);
     assert_eq!(Config::load_from(&path), (config.clone(), Vec::new()));
     // 新文件能读懂，之后的保存不再备份。
     assert_eq!(config.save_to(&path, &config).unwrap().backup, None);
@@ -250,15 +266,19 @@ fn configs_are_read_as_jsonc_and_comments_are_kept_aside_when_writing() {
     std::fs::write(&path, "{\"editor\": {\"size\": 16,},}").unwrap();
     assert_eq!(config.save_to(&path, &config).unwrap().backup, None);
 
-    let (project, problems) =
-        Config::parse_project("{\n  // 团队用的\n  \"format\": {\"onSave\": true,},\n}");
+    let (project, problems) = Config::parse_at(
+        Path::new(".winc/config.json"),
+        "{\n  // 团队用的\n  \"format\": {\"onSave\": true,},\n}",
+        true,
+    );
+    let project = project.unwrap();
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(project.format_on_save, Some(true));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 写有接口密钥或代理地址的配置文件只有本人可以读写；都没有时保持原有的权限。
+/// 无凭据时保持原有权限，写出可能含凭据的最终配置时使用私有权限。
 #[cfg(unix)]
 #[test]
 fn a_config_with_credentials_is_private() {
@@ -291,6 +311,19 @@ fn a_config_with_credentials_is_private() {
         ..plain.clone()
     };
     proxied.save_to(&path, &plain).unwrap();
+    assert_eq!(mode(&path), 0o600);
+
+    // 编辑设置期间，磁盘上新加入的服务器环境变量仍须受保护。
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::write(
+        &path,
+        r#"{"lsp":{"commands":{"rust":{"command":"fake-ls","env":{"FIXTURE":"value"}}}}}"#,
+    )
+    .unwrap();
+    let mut edited = plain.clone();
+    edited.tab_width = Some(4);
+    let saved = edited.save_to(&path, &plain).unwrap();
+    assert_eq!(saved.config.lsp_commands["rust"][0].env[0].1, "value");
     assert_eq!(mode(&path), 0o600);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -361,4 +394,309 @@ fn forwarded_ports_are_parsed_from_their_remote_side() {
     }
     assert_eq!(ForwardPort::parse("[::1]:80").unwrap().remote(), "[::1]:80");
     assert_eq!(ForwardPort::parse("localhost:80").unwrap().remote(), "80");
+}
+
+#[test]
+fn server_option_fix_preserves_conflicts_comments_and_other_servers() {
+    let text = r#"{"lsp":{"servers":{
+        "basedpyright-langserver":{"mode":1, /* 保留 */ "settings":{"basedpyright":{"mode":2}},
+        "analysis":{"a":true}, "paths":[1,2]},
+        "custom":{"setting":1}
+    }}}"#;
+    let edits =
+        edit::move_options_into(text, "basedpyright-langserver", false, Some("basedpyright"));
+    let mut fixed = text.to_owned();
+    for (span, insert) in edits {
+        fixed.replace_range(span, &insert);
+    }
+    assert!(fixed.contains("/* 保留 */"));
+    assert!(fixed.contains(r#""custom":{"setting":1}"#));
+    let entry = Json::parse_jsonc(&fixed).unwrap().0;
+    let entry = entry
+        .get("lsp")
+        .unwrap()
+        .get("servers")
+        .unwrap()
+        .get("basedpyright-langserver")
+        .unwrap();
+    assert_eq!(entry.get("mode").unwrap().as_number(), Some(1.0));
+    assert_eq!(
+        entry.get("settings").unwrap().compact(),
+        r#"{"basedpyright":{"analysis":{"a":true},"mode":2,"paths":[1,2]}}"#
+    );
+    for (span, insert) in edit::move_options_into(&fixed, "custom", false, None) {
+        fixed.replace_range(span, &insert);
+    }
+    assert!(fixed.contains(r#""custom":{"settings": {"setting":1}}"#));
+}
+
+#[test]
+fn saving_a_server_preserves_comments_and_other_entries_without_a_backup() {
+    use crate::LspCommand;
+    let text = r#"{
+      // 自定义
+      "lsp":{"commands":{"Python":["ruff server", " ", "ruff server", /* 保留 */
+        {"command":"old","args":[],"env":{"A":"1"}}],
+        "Rust":false, "go":[], "C":["clangd"], "json":"one", "unknown":{"x":1}}},
+      "remote":{"hosts":{"devbox":{"lspCommands":{"Python":"remote --stdio","Rust":[]}}}}
+    }"#;
+    let dir = std::env::temp_dir().join(format!("winc-lsp-write-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.json");
+    std::fs::write(&path, text).unwrap();
+    let mut config = Config::parse(text).0;
+    let base = config.clone();
+    let list = config.lsp_commands.get_mut("python").unwrap();
+    list[1] = LspCommand::edited(Some(&list[1]), "new --stdio".into());
+    let saved = config.save_to(&path, &base).unwrap();
+    let changed = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.backup.is_none());
+    assert!(!path.with_extension("json.bak").exists());
+    let mut remote = saved.config.clone();
+    remote
+        .remote_hosts
+        .get_mut("devbox")
+        .unwrap()
+        .lsp_commands
+        .get_mut("python")
+        .unwrap()[0] = "changed".to_owned().into();
+    remote.save_to(&path, &saved.config).unwrap();
+    let result = std::fs::read_to_string(&path).unwrap();
+    let single = r#"{"lsp":{"commands":{"python":{"command":"one",/* 保留 */"env":{"A":"B"}}}}}"#;
+    std::fs::write(&path, single).unwrap();
+    let base = Config::parse(single).0;
+    let mut two = base.clone();
+    two.lsp_commands
+        .get_mut("python")
+        .unwrap()
+        .push(LspCommand::edited(None, "two --stdio".into()));
+    two.save_to(&path, &base).unwrap();
+    let added = std::fs::read_to_string(&path).unwrap();
+    let source = r#"{"lsp":{"commands":{"cpp":[" "], /* 保留 */
+        "go":["a",{"command":"b","extra":1},{"command":"c","extra":2}],"C":"one",
+        "JSON":"one", "json":" "}}}"#;
+    std::fs::write(&path, source).unwrap();
+    let mut base = Config::parse(source).0;
+    let mut promoted = base.clone();
+    let go = promoted.lsp_commands.get_mut("go").unwrap();
+    go[0] = go.pop().unwrap();
+    let saved = promoted.save_to(&path, &base).unwrap();
+    assert_eq!(saved.config, promoted);
+    base = saved.config;
+    for (id, lines) in [
+        ("cpp", &["clangd"][..]),
+        ("c", &["one", "two"]),
+        ("json", &["one", "two"]),
+    ] {
+        let mut config = base.clone();
+        let commands = lines
+            .iter()
+            .map(|line| LspCommand::edited(None, (*line).into()))
+            .collect();
+        config.lsp_commands.insert(id.into(), commands);
+        let saved = config.save_to(&path, &base).unwrap();
+        assert_eq!(saved.config, config);
+        base = saved.config;
+    }
+    let final_text = std::fs::read_to_string(&path).unwrap();
+    assert!(final_text.contains("/* 保留 */"));
+    assert!(final_text.contains(r#"[{"command":"c","extra":2}, {"command":"b","extra":1}]"#));
+    assert!(final_text.contains(r#""C":["one", "two"]"#));
+    assert!(!path.with_extension("json.bak").exists());
+    std::fs::write(&path, "{").unwrap();
+    let mut removed = base.clone();
+    removed.lsp_commands.remove("go");
+    let saved = removed.save_to(&path, &base).unwrap();
+    let backup = saved.backup.unwrap();
+    assert!(!backup.comments);
+    assert_eq!(std::fs::read_to_string(backup.path).unwrap(), "{");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), removed.to_json());
+    assert_eq!(saved.config, removed);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(added.contains(r#"[{"command":"one",/* 保留 */"env":{"A":"B"}},"#));
+    assert_eq!(Config::parse(&added).0, two);
+    assert_eq!(
+        changed,
+        text.replace("\"old\"", "\"new\"")
+            .replace("\"args\":[]", r#""args":["--stdio"]"#)
+    );
+    assert_eq!(result, changed.replace("remote --stdio", "changed"));
+}
+
+#[test]
+fn saving_lsp_commands_updates_environment_and_removes_language_aliases() {
+    let dir = std::env::temp_dir().join(format!("winc-lsp-alias-write-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.json");
+    let text = r#"{"lsp":{"commands":{"JSON":"old","json":{"command":"new","env":{"FIXTURE":"before"}}}}}"#;
+    std::fs::write(&path, text).unwrap();
+    let base = Config::parse(text).0;
+    let mut config = base.clone();
+    config.lsp_commands.get_mut("json").unwrap()[0].env[0].1 = "after".into();
+    let saved = config.save_to(&path, &base).unwrap();
+    assert_eq!(saved.config, config);
+    let base = saved.config;
+    config.lsp_commands.remove("json");
+    let saved = config.save_to(&path, &base).unwrap();
+    assert_eq!(saved.config, config);
+    assert!(saved.backup.is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn saving_lsp_command_edits_merges_environment_changes_and_preserves_conflicts() {
+    let dir = std::env::temp_dir().join(format!("winc-lsp-write-conflict-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.json");
+    let text = r#"{"lsp":{"commands":{"python":[
+        {"command":"old", /* keep */ "env":{"FIXTURE":"before"}}, "other"
+    ]}}}"#;
+    let base = Config::parse(text).0;
+    let edit = |base: &Config, line: &str| {
+        let mut config = base.clone();
+        let entry = &mut config.lsp_commands.get_mut("python").unwrap()[0];
+        *entry = crate::LspCommand::edited(Some(entry), line.to_owned());
+        config
+    };
+    std::fs::write(&path, text.replace("before", "updated")).unwrap();
+    let saved = edit(&base, "new").save_to(&path, &base).unwrap();
+    let entry = &saved.config.lsp_commands["python"][0];
+    assert_eq!(entry.line, "new");
+    assert_eq!(entry.env[0].1, "updated");
+    assert!(saved.backup.is_none());
+    let merged = std::fs::read_to_string(&path).unwrap();
+    assert!(merged.contains("/* keep */"));
+
+    let disk = merged.replace("\"new\"", "\"external\"");
+    std::fs::write(&path, &disk).unwrap();
+    assert!(
+        edit(&saved.config, "ours")
+            .save_to(&path, &saved.config)
+            .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), disk);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn structured_lsp_commands_preserve_program_boundaries_with_or_without_empty_args() {
+    let (config, problems) = Config::parse(
+        r#"{"lsp":{"commands":{
+        "rust":{"command":"/opt/Test Tools/ls"},
+        "go":{"command":"/opt/Test Tools/ls","args":[]}
+    }}}"#,
+    );
+    assert!(problems.is_empty());
+    for id in ["rust", "go"] {
+        assert_eq!(
+            crate::split_tool_command(&config.lsp_commands[id][0].line, None).unwrap(),
+            ["/opt/Test Tools/ls"]
+        );
+    }
+}
+
+#[test]
+fn configuration_diagnostics_hide_malformed_credential_values() {
+    let (_, problems) = Config::parse_at(
+        Path::new("config.json"),
+        r#"{"ai":{"apiKey":1234567890123456}}"#,
+        false,
+    );
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].field, "ai.apiKey");
+    assert!(!problems[0].message.contains("1234567890123456"));
+}
+
+#[test]
+fn saving_server_settings_preserves_other_servers_and_reports_same_entry_conflicts() {
+    let dir =
+        std::env::temp_dir().join(format!("winc-server-settings-merge-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.json");
+    let base = Config::parse(r#"{"lsp":{"servers":{"gopls":{}}}}"#).0;
+    let edited = Config::parse(r#"{"lsp":{"servers":{"gopls":{"settings":{}},"ruff":{}}}}"#).0;
+    std::fs::write(
+        &path,
+        r#"{"lsp":{"servers":{"gopls":{"future":true,"env":{}},"clangd":{"initializationOptions":{"current":true}}}}}"#,
+    )
+    .unwrap();
+    let saved = edited.save_to(&path, &base).unwrap();
+    assert!(saved.config.lsp_servers.contains_key("ruff"));
+    assert!(saved.config.lsp_servers["gopls"].settings.is_some());
+    assert!(
+        saved.config.lsp_servers["clangd"]
+            .initialization_options
+            .is_some()
+    );
+    let written = std::fs::read_to_string(&path).unwrap();
+    let raw = Json::parse(&written).unwrap();
+    assert_eq!(
+        raw.get("lsp")
+            .unwrap()
+            .get("servers")
+            .unwrap()
+            .get("gopls")
+            .unwrap()
+            .get("future"),
+        Some(&Json::Bool(true))
+    );
+
+    let disk = r#"{"lsp":{"servers":{"gopls":{"settings":{"current":true}},"ruff":{}}}}"#;
+    std::fs::write(&path, disk).unwrap();
+    let mut remove = saved.config.clone();
+    remove.lsp_servers.remove("gopls");
+    assert!(remove.save_to(&path, &saved.config).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), disk);
+
+    // 有效 JSON 中未完成的手工编辑，也不能被新增条目覆盖。
+    for disk in [
+        r#"{"lsp":{"servers":{"gopls":{},"ruff":["unfinished"]}}}"#,
+        r#"{"lsp":{"servers":{"gopls":{"settings":"unfinished"}}}}"#,
+        r#"{"lsp":{"servers":["unfinished"]}}"#,
+    ] {
+        std::fs::write(&path, disk).unwrap();
+        assert!(edited.save_to(&path, &base).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), disk);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn command_writes_do_not_replace_unreadable_raw_entries() {
+    let dir = std::env::temp_dir().join(format!("winc-lsp-raw-command-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.json");
+    let edited = Config::parse(r#"{"lsp":{"commands":{"rust":"new-server"}}}"#).0;
+    let remote =
+        Config::parse(r#"{"remote":{"hosts":{"me@build":{"lspCommands":{"rust":"new-server"}}}}}"#)
+            .0;
+    for (base, edited, disk) in [
+        ("{}", &edited, r#"{"lsp":{"commands":{"rust":42}}}"#),
+        (
+            r#"{"lsp":{"commands":{"rust":"server"}}}"#,
+            &edited,
+            r#"{"lsp":{"commands":{"rust":["server",42]}}}"#,
+        ),
+        (
+            "{}",
+            &remote,
+            r#"{"remote":{"hosts":{"me@build":{"lspCommands":{"rust":42}}}}}"#,
+        ),
+    ] {
+        std::fs::write(&path, disk).unwrap();
+        assert!(edited.save_to(&path, &Config::parse(base).0).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), disk);
+        assert!(!path.with_extension("json.bak").exists());
+    }
+
+    let disk = r#"{"lsp":{"commands":{"go":42}}}"#;
+    std::fs::write(&path, disk).unwrap();
+    let result = edited.save_to(&path, &Config::default()).unwrap();
+    assert!(result.config.lsp_commands.contains_key("rust"));
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains(r#""go":42"#)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
 }

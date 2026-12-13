@@ -284,12 +284,15 @@ impl App {
     ///
     /// 光标正好在卡片位置时使用光标处的查询结果，否则使用卡片自己的查询；尚未应答时为假。
     pub(crate) fn lsp_quick_fix_ready(&self, card: &DiagnosticCard) -> bool {
-        self.card_actions(card.doc, card.revision, card.at)
-            .is_some_and(|actions| {
-                actions.iter().any(|(_, action)| {
-                    action.disabled.is_none() && ActionGroup::of(action) == ActionGroup::QuickFix
+        self.config_fix_at(card.doc, card.at).is_some()
+            || self
+                .card_actions(card.doc, card.revision, card.at)
+                .is_some_and(|actions| {
+                    actions.iter().any(|(_, action)| {
+                        action.disabled.is_none()
+                            && ActionGroup::of(action) == ActionGroup::QuickFix
+                    })
                 })
-            })
     }
 
     /// 返回位置 `at` 上已经查询到的代码操作。
@@ -373,6 +376,10 @@ impl App {
         self.set_focus(crate::app::Focus::Editor);
         if (self.editor.active()).is_some_and(|active| active.selection.range() != (at..at)) {
             self.select(at, at);
+        }
+        if self.active_config_fix().is_some() {
+            self.show_lsp_actions();
+            return;
         }
         match found {
             Some(found) => self.show_found_actions(found),

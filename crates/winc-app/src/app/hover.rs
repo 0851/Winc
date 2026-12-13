@@ -133,7 +133,7 @@ pub enum Hover {
     /// 提示条，参数是提示的编号。
     Notice(u64),
     /// 提示条上的按钮，参数是提示的编号。
-    NoticeButton(u64),
+    NoticeButton(u64, crate::app::NoticeButton),
     /// 提示条上的关闭按钮，参数是提示的编号。
     NoticeClose(u64),
     /// 冲突卡片上的按钮。

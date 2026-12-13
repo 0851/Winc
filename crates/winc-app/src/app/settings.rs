@@ -7,6 +7,7 @@ pub(crate) mod about;
 mod adopt;
 mod card;
 mod choices;
+pub(in crate::app) mod diagnostics;
 mod fields;
 mod fonts;
 mod formatters;
@@ -42,6 +43,8 @@ use crate::layout::{KeyRows, KeysLayout, Listed, SettingsText, SettingsView, the
 /// 设置浮层的状态。
 #[derive(Debug, Default)]
 pub struct SettingsState {
+    /// 独立设置窗口所依据的编辑窗口和目录，用于按实际主机检查和安装语言服务器。
+    pub(crate) lsp_context: Option<(crate::winc::WindowKey, PathBuf)>,
     /// 上次打开导入菜单时找到的 VS Code 配色主题。
     pub(crate) theme_sources: Vec<crate::theme::vscode::Source>,
     /// 保存前只在外观页绘制这套配色。
@@ -223,6 +226,19 @@ fn tool_setting(setting: Setting) -> Option<(Task, &'static str)> {
 pub(crate) const ZOOM_STEPS: [u16; 9] = [70, 80, 90, 100, 110, 125, 150, 175, 200];
 
 impl App {
+    /// 独立设置不绘制编辑器的通知栈，失败时用窗口内提示框说明原因。
+    pub(crate) fn show_settings_error(&mut self, message: &str) {
+        use crate::app::lifecycle::alert::AlertButton;
+        self.show_in_app_alert(
+            message,
+            "",
+            vec![AlertButton::cancel(t!("common-close"))],
+            None,
+            false,
+            |_, _| None,
+        );
+    }
+
     /// 从设置里打开一个可编辑文件：独立设置窗口路由到最近活跃的主编辑窗口，浮层模式关闭设置并在当前窗口打开。
     pub(in crate::app) fn open_from_settings(&mut self, path: PathBuf) {
         if self.is_settings_window() {
@@ -249,6 +265,20 @@ impl App {
             return;
         }
         self.open_settings_local(target);
+    }
+
+    pub(crate) fn set_lsp_settings_context(
+        &mut self,
+        context: Option<(crate::winc::WindowKey, PathBuf)>,
+    ) {
+        if self.settings.lsp_context != context {
+            self.settings_cancel_field();
+            self.settings.lsp_context = context;
+            self.settings.cache = None;
+            self.settings.error = None;
+            self.refresh_host_rows();
+            self.reset_lsp_settings();
+        }
     }
 
     /// 在本窗口内打开设置（若已打开则直接定位）并切换到 `target` 指定的分类页、设置项或插件页。
@@ -339,7 +369,7 @@ impl App {
     /// 关闭设置浮层。
     ///
     /// 正在编辑的字体名按 `Esc` 处理：没有按回车确认就不生效。
-    pub(super) fn close_settings(&mut self) {
+    pub(crate) fn close_settings(&mut self) {
         if !self.settings.open {
             return;
         }
@@ -1076,29 +1106,7 @@ impl App {
         }
     }
 
-    /// 在编辑器中保存了文档 `id` 之后：它是配置文件时重新读入，改动随即生效，并发给其他窗口。
-    ///
-    /// 文件不是有效的 JSON 对象时保留现有设置；能读入时，无法理解的部分忽略，提示第一处。
-    pub(in crate::app) fn config_file_saved(&mut self, id: DocumentId) {
-        let path = self.editor.document(id).and_then(|doc| doc.path.as_ref());
-        let Some(path) = path.filter(|path| self.store.config_path.as_ref() == Some(*path)) else {
-            return;
-        };
-        let Some((config, problems)) = Config::reload_from(path) else {
-            self.notify(NoticeKind::Warning, t!("settings-config-reload-invalid"));
-            return;
-        };
-        if let Some(problem) = problems.first() {
-            let more = problems.len() - 1;
-            self.notify(
-                NoticeKind::Warning,
-                t!(
-                    "settings-config-problems",
-                    problem = problem.as_str(),
-                    more = more
-                ),
-            );
-        }
+    pub(super) fn apply_saved_config(&mut self, config: Config) {
         self.store.saved_config = config.clone();
         if config != self.config {
             self.store.config_rev += 1;
@@ -1115,7 +1123,21 @@ impl App {
             return;
         };
 
-        match self.config.save_to(path, &self.store.saved_config) {
+        let result = self.config.save_to(path, &self.store.saved_config);
+        if let Some(config) = self.report_config_write(result) {
+            self.store.saved_config = config.clone();
+            if config != self.config {
+                self.adopt_config(config);
+            }
+        }
+    }
+
+    /// 显示写入结果；只把已经落盘的配置交给调用方使用。
+    pub(super) fn report_config_write(
+        &mut self,
+        result: std::io::Result<winc_config::Saved>,
+    ) -> Option<Config> {
+        match result {
             Ok(saved) => {
                 if let Some(backup) = saved.backup {
                     let path = backup.path.display().to_string();
@@ -1128,21 +1150,25 @@ impl App {
                         },
                     );
                 }
-                self.store.saved_config = saved.config.clone();
-                if saved.config != self.config {
-                    self.adopt_config(saved.config);
-                }
+                Some(saved.config)
             }
-            Err(e) => self.notify(
-                NoticeKind::Error,
-                t!("settings-config-write-failed", error = e.to_string()),
-            ),
+            Err(e) => {
+                let message = t!("settings-config-write-failed", error = e.to_string());
+                if self.is_settings_window() {
+                    self.show_settings_error(&message);
+                } else {
+                    self.notify(NoticeKind::Error, message);
+                }
+                None
+            }
         }
     }
 }
 
 /// 配置与状态文件的写回：文件的路径、配置文件当前的内容和配置的版本号。
 pub(crate) struct Store {
+    /// 用户配置和当前工作区各配置文件最近一次读到的问题。
+    pub(in crate::app) problems: Vec<winc_config::ConfigProblem>,
     /// 配置文件当前的内容，即上次读入或写出时的配置。
     ///
     /// 写回时只写入 `config` 中与本字段不同的项，

@@ -306,7 +306,9 @@ impl App {
         let g = completion_active
             .then(|| self.lsp_completion_doc_tick(now))
             .flatten();
-        let d = actions.then(|| self.lsp_action_tick(now)).flatten();
+        let d = (actions || self.lsp_enabled() && self.active_config_fix().is_some())
+            .then(|| self.lsp_action_tick(now))
+            .flatten();
         let e = semantic.then(|| self.lsp_semantic_tick(now)).flatten();
         let f = symbols.then(|| self.lsp_symbols_tick(now)).flatten();
         let h = (inlays && self.lsp_inlays_enabled())

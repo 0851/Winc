@@ -10,7 +10,7 @@ use super::Config;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RemoteHost {
     /// 这台主机上各语言的服务器命令，按语言代替 [`Config::lsp_commands`] 中的同一项，写法相同。
-    pub lsp_commands: BTreeMap<String, Vec<String>>,
+    pub lsp_commands: BTreeMap<String, Vec<crate::LspCommand>>,
     /// 这台主机上各语言的格式化命令，按语言代替 [`Config::format_commands`] 中的同一项，写法
     /// 相同。
     pub format_commands: BTreeMap<String, String>,
@@ -88,7 +88,11 @@ impl Config {
 
     /// 返回在主机 `host` 上运行时 `language` 的服务器命令：主机的设置写了这种语言时用它，否则用
     /// 全局的设置。`host` 为 `None` 表示本机。都没写时返回 `None`，自动选择服务器。
-    pub fn lsp_command(&self, language: &str, host: Option<&str>) -> Option<&Vec<String>> {
+    pub fn lsp_command(
+        &self,
+        language: &str,
+        host: Option<&str>,
+    ) -> Option<&Vec<crate::LspCommand>> {
         let own = host.and_then(|host| self.host(host)?.lsp_commands.get(language));
         own.or_else(|| self.lsp_commands.get(language))
     }

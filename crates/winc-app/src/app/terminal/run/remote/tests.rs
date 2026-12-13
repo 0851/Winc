@@ -59,3 +59,13 @@ fn windows_commands_escape_special_characters() {
         "set A=a^&b^%c&& make \"a b\""
     );
 }
+
+#[test]
+fn windows_cmd_installer_runs_with_the_resolved_path() {
+    let at = at(b"/home/me");
+    let path = r"C:\Tool Cache\Go;C:\Windows\System32";
+    let mut task = config(&[("PATH", path)]);
+    task.command = "go".to_owned();
+    task.args = vec!["version".to_owned()];
+    assert_eq!(cmd(&at, &task), format!("set PATH={path}&& go version"));
+}

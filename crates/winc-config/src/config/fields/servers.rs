@@ -4,6 +4,38 @@ use std::sync::OnceLock;
 
 use super::*;
 
+/// 语言服务器的用户配置，命令按语言标识保存。
+pub(super) const LSP: &[Field] = &[
+    bool_field!("enabled", lsp_enabled),
+    bool_field!("autoStart", lsp_auto_start),
+    bool_field!("inlayHints", lsp_inlay_hints),
+    Field {
+        key: "commands",
+        hint: Hint::Object,
+        read: |config, value, name, problems| {
+            read_server_commands(value, name, &mut config.lsp_commands, problems)
+        },
+        write: |config| server_commands_json(&config.lsp_commands),
+    },
+    Field {
+        key: "servers",
+        hint: Hint::Object,
+        read: |config, value, name, problems| {
+            read_servers(value, name, &mut config.lsp_servers, problems, false)
+        },
+        write: |config| servers_json(&config.lsp_servers),
+    },
+];
+
+pub(super) const PROJECT_LSP: &[Field] = &[Field {
+    key: "servers",
+    hint: Hint::Object,
+    read: |config, value, name, problems| {
+        read_servers(value, name, &mut config.lsp_servers, problems, true)
+    },
+    write: |config| servers_json(&config.lsp_servers),
+}];
+
 /// 按服务器名查询设置节的函数，由 [`set_settings_sections`] 设定。
 static SETTINGS_SECTION: OnceLock<fn(&str) -> Option<&'static str>> = OnceLock::new();
 
@@ -15,6 +47,13 @@ pub fn set_settings_sections(lookup: fn(&str) -> Option<&'static str>) {
     let _ = SETTINGS_SECTION.set(lookup);
 }
 
+pub(in crate::config) const USER: &[&str] = &["settings", "initializationOptions", "env"];
+pub(in crate::config) const PROJECT: &[&str] = &["settings", "initializationOptions"];
+
+pub(in crate::config) fn section(server: &str) -> Option<&'static str> {
+    SETTINGS_SECTION.get().and_then(|lookup| lookup(server))
+}
+
 /// 把「服务器 → 设置」的对象读入 `out`，无法理解的地方记入 `problems`，文案中用 `name` 指代
 /// 这一项。
 ///
@@ -24,13 +63,15 @@ pub(super) fn read_servers(
     value: &Json,
     name: &str,
     out: &mut BTreeMap<String, LspServer>,
-    problems: &mut Vec<String>,
+    problems: &mut Problems,
+    project: bool,
 ) {
     let Some(servers) = value.as_object() else {
         problems.push(t!("config-not-object", name = name));
         return;
     };
     for (server, value) in servers {
+        let problems = &mut problems.key(server);
         let entry = format!("{name}.{server}");
         let Some(fields) = value.as_object().filter(|_| !server.trim().is_empty()) else {
             problems.push(t!("config-not-object", name = entry));
@@ -38,16 +79,44 @@ pub(super) fn read_servers(
         };
         let mut read = LspServer::default();
         for (key, value) in fields {
+            let problems = &mut problems.key(key);
             let item = format!("{entry}.{key}");
             match key.as_str() {
                 "settings" if value.as_object().is_some() => read.settings = Some(value.clone()),
                 "settings" => problems.push(t!("config-not-object", name = item)),
                 "initializationOptions" => read.initialization_options = Some(value.clone()),
-                "env" => match string_map(value) {
-                    Some(env) => read.env = env,
-                    None => problems.push(t!("config-not-string-map", name = item)),
-                },
-                _ => problems.push(unknown_key(server, &entry, &item)),
+                _ if project && user_only(key) => {
+                    problems.on_key(t!("config-project-user-only", key = item))
+                }
+                "command" | "args" => {
+                    problems.on_key(t!("config-lsp-command-location", key = item))
+                }
+                "env" => read.env = string_map(value, &item, problems).unwrap_or_default(),
+                _ => {
+                    let allowed = if project { PROJECT } else { USER };
+                    let mut message = unknown_key(server, &entry, &item);
+                    if let Some(suggestion) =
+                        crate::plugin::issue::suggestion(key, allowed.iter().copied())
+                    {
+                        message = t!(
+                            "config-lsp-server-suggest",
+                            message = message,
+                            suggestion = suggestion
+                        );
+                    }
+                    let settings = fields.get("settings");
+                    let target = match section(server) {
+                        Some(section) => settings.and_then(|s| s.get(section)),
+                        None => settings,
+                    };
+                    if settings.is_none_or(|s| s.as_object().is_some())
+                        && target.is_none_or(|t| t.as_object().is_some() && t.get(key).is_none())
+                    {
+                        problems.misplaced(message, server);
+                    } else {
+                        problems.on_key(message);
+                    }
+                }
             }
         }
         out.insert(server.clone(), read);
@@ -57,7 +126,7 @@ pub(super) fn read_servers(
 /// 返回服务器 `server`（在配置中写作 `entry`）的一项中无法识别的键 `item` 的提示：服务器自身的
 /// 选项应写在 `settings` 中，知道设置节时给出完整的位置。
 fn unknown_key(server: &str, entry: &str, item: &str) -> String {
-    let section = SETTINGS_SECTION.get().and_then(|lookup| lookup(server));
+    let section = section(server);
     match section {
         Some(section) => t!(
             "config-lsp-server-unknown-key-section",
@@ -73,31 +142,51 @@ fn unknown_key(server: &str, entry: &str, item: &str) -> String {
 }
 
 /// 值都是字符串的对象转成映射；不是这样的对象时返回 `None`。
-pub(super) fn string_map(value: &Json) -> Option<BTreeMap<String, String>> {
-    (value.as_object()?.iter())
-        .map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
-        .collect()
+pub(super) fn string_map(
+    value: &Json,
+    name: &str,
+    problems: &mut Problems,
+) -> Option<BTreeMap<String, String>> {
+    let Some(object) = value.as_object() else {
+        problems.push(t!("config-not-string-map", name = name));
+        return None;
+    };
+    let mut map = BTreeMap::new();
+    for (key, value) in object {
+        if let Some(text) = value.as_str() {
+            map.insert(key.clone(), text.to_owned());
+        } else {
+            problems
+                .key(key)
+                .push(t!("config-not-string", name = format!("{name}.{key}")));
+        }
+    }
+    (map.len() == object.len()).then_some(map)
 }
 
 /// 返回 `lsp.servers` 要写出的值；没有任何一项时不写出。
 pub(super) fn servers_json(servers: &BTreeMap<String, LspServer>) -> Option<Json> {
-    let entry = |server: &LspServer| {
-        let env = (!server.env.is_empty()).then(|| {
-            let pairs = server
-                .env
-                .iter()
-                .map(|(k, v)| (k.as_str(), Json::String(v.clone())));
-            ("env", Json::object(pairs))
-        });
-        let fields = [
-            server.settings.clone().map(|value| ("settings", value)),
-            (server.initialization_options.clone()).map(|value| ("initializationOptions", value)),
-            env,
-        ];
-        Json::object(fields.into_iter().flatten())
-    };
     let pairs = servers
         .iter()
-        .map(|(name, server)| (name.as_str(), entry(server)));
+        .map(|(name, server)| (name.as_str(), server_json(server)));
     (!servers.is_empty()).then(|| Json::object(pairs))
+}
+
+pub(in crate::config) fn server_json(server: &LspServer) -> Json {
+    let env = (!server.env.is_empty()).then(|| {
+        let pairs = server
+            .env
+            .iter()
+            .map(|(k, v)| (k.as_str(), Json::String(v.clone())));
+        ("env", Json::object(pairs))
+    });
+    let fields = [
+        server.settings.clone().map(|value| ("settings", value)),
+        server
+            .initialization_options
+            .clone()
+            .map(|value| ("initializationOptions", value)),
+        env,
+    ];
+    Json::object(fields.into_iter().flatten())
 }

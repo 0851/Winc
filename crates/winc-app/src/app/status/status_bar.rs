@@ -295,6 +295,15 @@ impl App {
 
     /// 将当前文档的保存编码改为 `encoding`，并立即保存。
     pub(super) fn save_with_encoding(&mut self, encoding: Encoding) {
+        if self
+            .editor
+            .active()
+            .and_then(|doc| doc.path.as_deref())
+            .is_some_and(|path| self.is_user_config(path))
+            && !self.check_user_config_encoding(encoding)
+        {
+            return;
+        }
         let Some(doc) = self.editor.active_mut() else {
             return;
         };

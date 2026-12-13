@@ -316,6 +316,18 @@ impl App {
             return;
         }
 
+        self.open_file_tab(path, preview, new, opened, lsp_source);
+    }
+
+    /// 打开已知是文件的路径，无须再查询它是否为目录。
+    pub(in crate::app) fn open_file_tab(
+        &mut self,
+        path: &Path,
+        preview: bool,
+        new: bool,
+        opened: Option<winc_editor::Opened>,
+        lsp_source: Option<LspSource>,
+    ) {
         let replace = self.preview_index();
         if replace.is_none()
             && let Some(id) = self.preview_tab.take()
@@ -1109,6 +1121,14 @@ impl App {
             return false;
         }
 
+        let Some(doc) = self.editor.document(id) else {
+            return false;
+        };
+        let target = to.as_deref().or(doc.path.as_deref());
+        let user_config = target.is_some_and(|path| self.is_user_config(path));
+        if user_config && !self.check_user_config_encoding(doc.encoding) {
+            return false;
+        }
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };
@@ -1164,7 +1184,10 @@ impl App {
         };
         if (background || remote) && to.is_none() {
             match doc.begin_save() {
-                Ok(Some(job)) => {
+                Ok(Some(mut job)) => {
+                    if user_config {
+                        job.require_private_permissions();
+                    }
                     self.save_in_background(id, job, quiet);
                     if background {
                         return true;
@@ -1183,9 +1206,13 @@ impl App {
                 }
             }
         }
-        let result = match to {
-            Some(path) => doc.save_as(path),
-            None => doc.save(),
+        let result = if user_config {
+            doc.save_private(to)
+        } else {
+            match to {
+                Some(path) => doc.save_as(path),
+                None => doc.save(),
+            }
         };
         let name = doc.name().into_owned();
 
@@ -1200,7 +1227,9 @@ impl App {
                 self.lsp_saved(id);
                 self.run_file_saved(id);
                 self.exclude_file_saved(id);
-                self.config_file_saved(id);
+                if let Some(snapshot) = self.config_snapshot(id) {
+                    self.config_checked(id, snapshot.check(), true)
+                }
                 self.snippet_file_saved(id);
                 if saved_as {
                     if let Some((other, _)) = other {

@@ -15,6 +15,7 @@ mod place;
 mod typescript;
 
 pub use place::{LspPlace, lsp_local_path, lsp_native_path, lsp_path, lsp_uri};
+pub(in crate::tools) use typescript::project_has_tsserver;
 
 use super::process::{self, Cancel};
 use super::{Shell, is_executable, names_a_path};
@@ -35,6 +36,8 @@ pub struct LspCheck {
     pub server: Option<&'static Server>,
     /// 查询版本的结果。
     pub version: VersionCheck,
+    /// 已确认程序或其工具链组件不存在，区别于命令无效或主机无法查询。
+    pub missing: bool,
 }
 
 impl LspCheck {
@@ -48,6 +51,7 @@ impl LspCheck {
             _ => error.to_string(),
         };
         Self {
+            missing: error.kind() == ErrorKind::NotFound,
             program: Err(reason),
             server,
             version: VersionCheck::Skipped,
@@ -188,6 +192,11 @@ impl Shell {
             None => VersionCheck::Skipped,
         };
         LspCheck {
+            missing: resolved
+                .server
+                .is_some_and(|server| server.name == "rust-analyzer")
+                && matches!(version, VersionCheck::Failed(_))
+                && self.rustup_missing_analyzer(&resolved.program),
             program: Ok(resolved.program),
             server: resolved.server,
             version,
@@ -223,10 +232,14 @@ impl Shell {
             self.find(&name)
         };
         let program = program.ok_or_else(|| {
-            Error::new(
-                ErrorKind::NotFound,
-                t!("lsp-command-not-found", command = name.as_str()),
-            )
+            if path.is_absolute() {
+                Error::new(
+                    ErrorKind::NotFound,
+                    t!("lsp-command-not-found", command = name.as_str()),
+                )
+            } else {
+                LspPlace::Local.missing(&name)
+            }
         })?;
         Ok(Resolved {
             program,
@@ -282,17 +295,62 @@ impl Shell {
             .filter(|native| !failed.contains(&native.program));
         native.or(first_failed).ok_or_else(|| match skipped {
             true => Error::new(ErrorKind::Unsupported, t!("lsp-typescript-no-tsserver")),
-            false => Error::new(ErrorKind::NotFound, t!("lsp-missing")),
+            false => {
+                let servers = winc_lsp::servers_for(language)
+                    .filter(|s| s.auto || s.name == winc_lsp::TYPESCRIPT_NATIVE)
+                    .map(|s| s.name)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                LspPlace::Local.missing(&servers)
+            }
         })
     }
 
-    /// 以 `args` 运行 `program` 查询版本，按退出状态判断能否运行。
-    fn query_version(&self, program: &Path, args: &[&str]) -> VersionCheck {
+    /// 同一工具目录的 rustup 可为未安装组件的代理提供安装入口。查询失败时保留原有版本错误。
+    fn rustup_missing_analyzer(&self, program: &Path) -> bool {
+        let Some(rustup) = self
+            .find("rustup")
+            .filter(|rustup| rustup.parent() == program.parent())
+        else {
+            return false;
+        };
+        let mut command = self.lsp_inspect_command(&rustup, &["component", "list", "--installed"]);
+        command.env("RUSTUP_AUTO_INSTALL", "0");
+        let Ok(output) = process::run(
+            &mut command,
+            Vec::new(),
+            VERSION_TIMEOUT,
+            &Cancel::default(),
+        ) else {
+            return false;
+        };
+        let Ok(installed) = std::str::from_utf8(&output.stdout) else {
+            return false;
+        };
+        let mut components = installed
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .peekable();
+        output.status.success()
+            && components.peek().is_some()
+            && !components.any(|component| {
+                component == "rust-analyzer" || component.starts_with("rust-analyzer-")
+            })
+    }
+
+    fn lsp_inspect_command(&self, program: &Path, args: &[&str]) -> Command {
         let mut command = self.command(program);
         command
             .args(args)
             .current_dir(std::env::temp_dir())
             .stderr(Stdio::piped());
+        command
+    }
+
+    /// 以 `args` 运行 `program` 查询版本，按退出状态判断能否运行。
+    fn query_version(&self, program: &Path, args: &[&str]) -> VersionCheck {
+        let mut command = self.lsp_inspect_command(program, args);
         let output = match process::run(
             &mut command,
             Vec::new(),

@@ -16,11 +16,35 @@ pub(in crate::app) mod stack;
 use stack::Posted;
 pub use stack::{Logged, Notice, NoticeKey, Notices};
 
+/// 提示条上的可用操作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NoticeButton {
+    /// 首个操作。
+    Primary,
+    /// 第二个操作。
+    Secondary,
+    /// 移动服务器选项。
+    MoveOptions,
+}
+
 /// 点击提示条按钮后执行的操作。
 #[derive(Debug, Clone, PartialEq)]
 pub enum NoticeAction {
+    /// 打开配置文件并定位到问题所在的行列。
+    OpenConfig(PathBuf, usize, usize, Option<String>),
+    /// 查看服务器日志或重新启动该服务器。
+    LspFailure {
+        key: crate::app::lsp::ServerKey,
+        wake: u64,
+    },
     /// 启用提示中列出的服务器。
     EnableLsp(crate::app::lsp::ServerKey),
+    /// 在目标主机的终端中安装内置语言服务器。
+    InstallLsp {
+        install: Box<crate::app::lsp::Install>,
+        label: String,
+        enable_terminal: bool,
+    },
     /// 「查看输出」：在只读标签中打开格式化工具的完整输出。
     ShowOutput(String),
     /// 「安装方法」：在只读标签中打开各个格式化工具的安装说明。
@@ -92,10 +116,22 @@ impl NoticeAction {
         matches!(self, NoticeAction::CancelConnect | NoticeAction::CancelCopy)
     }
 
-    /// 按钮上显示的文字。
-    pub fn label(&self) -> &'static str {
+    /// 第二个按钮的文字，没有此按钮时返回空值。
+    pub(crate) fn secondary_label(&self) -> Option<&'static str> {
         match self {
+            Self::LspFailure { .. } => Some(t!("lsp-retry")),
+            Self::OpenConfig(..) => Some(t!("config-details")),
+            _ => None,
+        }
+    }
+
+    /// 按钮上显示的文字。
+    pub fn label(&self) -> &str {
+        match self {
+            NoticeAction::LspFailure { .. } => t!("lsp-show-log"),
+            NoticeAction::OpenConfig(..) => t!("config-open"),
             NoticeAction::EnableLsp(_) => t!("lsp-enable"),
+            NoticeAction::InstallLsp { label, .. } => label,
             NoticeAction::ShowOutput(_) | NoticeAction::GitOutput | NoticeAction::PluginLog(_) => {
                 t!("workspace-notice-show-output")
             }
@@ -354,7 +390,7 @@ impl App {
     pub(in crate::app) fn notice_tick(&mut self, now: Instant) -> Option<Instant> {
         if matches!(
             self.pointer.hover,
-            Hover::Notice(_) | Hover::NoticeButton(_) | Hover::NoticeClose(_)
+            Hover::Notice(_) | Hover::NoticeButton(..) | Hover::NoticeClose(_)
         ) {
             self.notices.hold(now);
         }
@@ -370,6 +406,22 @@ impl App {
         if let Some(action) = self.notices.take_action(id) {
             self.perform_notice_action(action);
         }
+    }
+
+    pub(in crate::app) fn secondary_notice_action(&mut self, id: u64) {
+        let Some(card) = self.notices.cards().iter().find(|c| c.id == id && c.live()) else {
+            return;
+        };
+        match &card.action {
+            Some(NoticeAction::LspFailure { key, wake }) => {
+                let (key, wake) = (key.clone(), *wake);
+                self.close_notice(id);
+                self.lsp_failure_action(&key, wake, true);
+            }
+            Some(NoticeAction::OpenConfig(..)) => self.show_config_problems(),
+            _ => {}
+        }
+        self.request_redraw();
     }
 
     /// 在编辑器的只读标签页中打开输出文本；在独立设置窗口中触发时转发到编辑窗口。
@@ -391,7 +443,16 @@ impl App {
     /// 执行提示上的按钮 `action` 对应的操作。
     pub(in crate::app) fn perform_notice_action(&mut self, action: NoticeAction) {
         match action {
+            NoticeAction::LspFailure { key, wake } => self.lsp_failure_action(&key, wake, false),
+            NoticeAction::OpenConfig(target, line, column, _) => {
+                self.open_config_problem(&target, line, column, None);
+            }
             NoticeAction::EnableLsp(key) => self.enable_lsp(key),
+            NoticeAction::InstallLsp {
+                install,
+                enable_terminal,
+                ..
+            } => self.install_offered_lsp(*install, enable_terminal),
             NoticeAction::ShowOutput(text) => {
                 self.show_output_tab(t!("workspace-format-output-title"), &text);
             }
@@ -467,6 +528,10 @@ pub(crate) struct NoticeHit {
     pub(crate) card: Rect,
     /// 按钮的矩形；没有按钮时为 `None`。
     pub(crate) button: Option<Rect>,
+    /// 第二个按钮的点击区域。
+    pub(crate) secondary: Option<Rect>,
+    /// 移动服务器选项按钮的点击区域。
+    pub(crate) fix: Option<Rect>,
     /// 关闭按钮的矩形；正在进行的事情的提示没有关闭按钮，为 `None`。
     pub(crate) close: Option<Rect>,
 }

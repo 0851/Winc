@@ -116,7 +116,7 @@ pub fn tool_env(dir: &Path, login: bool) -> Vec<(String, String)> {
 
 /// 返回在 `dir` 所在的远端主机上查找用户的工具所用的 `PATH`，即 [`tool_env`] 最终设置的
 /// `PATH`，不设置时返回 `None`，沿用服务进程的。
-fn search_path(dir: &Path) -> Option<String> {
+pub fn search_path(dir: &Path) -> Option<String> {
     (tool_env(dir, true).into_iter().rev())
         .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
         .map(|(_, value)| value)

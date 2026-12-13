@@ -22,7 +22,6 @@ lsp-unavailable = 此文档无法使用语言服务器
 lsp-ready = { $server } · { $errors } 个错误、{ $warnings } 个警告
 lsp-progress-title = { $server } · { $title }
 lsp-progress-title-percent = { $server } · { $title } · { $percent }%
-lsp-failed-reason = 无法启动「{ $server }」：{ $error }
 lsp-elsewhere = 此文件在另一个窗口中由语言服务器提供功能
 lsp-origin-project = 使用「{ $project }」的语言服务器
 
@@ -41,6 +40,7 @@ lsp-silence = 不再为此项目询问
 ## 启用提示。
 
 lsp-offer = 要为「{ $project }」启用「{ $server }」吗？
+lsp-offer-project-options = 此项目指定了服务器选项。语言服务器可能运行项目中的代码。
 lsp-offer-trust = 语言服务器可能运行此项目中的代码
 lsp-enable = 启用
 
@@ -50,9 +50,10 @@ lsp-exited = 语言服务器已退出
 lsp-command-empty = 语言服务器命令为空
 lsp-command-relative = 语言服务器命令须为绝对路径或程序名
 lsp-command-invalid = 语言服务器命令无效：{ $error }
-lsp-command-not-found = 未找到语言服务器命令「{ $command }」
+lsp-command-not-found = 在本机路径「{ $command }」下未找到可执行文件
 lsp-host-unavailable = 无法查询语言服务器所在的主机
-lsp-start-failed = 无法启动语言服务器：{ $error }
+lsp-install-window-unavailable = 请在所选主机上打开编辑窗口，再重试安装。
+lsp-start-failed = 无法启动「{ $server }」
 lsp-fell-back = 「{ $from }」无法启动：{ $reason }。可改用「{ $to }」
 lsp-typescript-no-tsserver = TypeScript 7 不再提供「typescript-language-server」所需的 tsserver.js。请在项目中或全局安装 typescript 7 以使用它自带的语言服务器（「tsc --lsp --stdio」），或安装 5.x 或 6.x 版本的 typescript
 lsp-vue-typescript-missing = Vue 的脚本功能需要「typescript-language-server」，请先安装
@@ -77,3 +78,30 @@ lsp-rename-hint = { common-key-enter } 重命名 · Esc 取消
 lsp-renaming = 正在重命名…
 lsp-rename-unavailable = 语言服务器无法重命名此位置的符号
 lsp-edit-failed = 无法应用语言服务器返回的修改
+
+lsp-missing-local = 在本机登录环境的 PATH 中未找到 { $servers }
+lsp-missing-wsl = 在 WSL 发行版「{ $distro }」中未找到 { $servers }
+lsp-missing-ssh = 在 SSH 主机「{ $host }」上未找到 { $servers }
+lsp-status-crashed = { $server } · 已停止
+lsp-crashed = 「{ $server }」意外退出
+lsp-launch-error = 请检查程序路径是否正确，以及是否有执行权限。
+lsp-timeout-command = 服务器响应超时。请在终端运行「{ $command }」，检查工具链或版本是否匹配。
+lsp-timeout = 服务器响应超时。请在终端运行服务器的版本查询命令，检查工具链或版本是否匹配。
+lsp-invalid-capabilities = 服务器返回的能力声明无效，请尝试更新服务器。
+lsp-protocol-error = 服务器返回的消息不符合协议，请尝试更新服务器。
+lsp-rejected = 服务器拒绝了请求，请检查服务器设置和日志。
+lsp-transport-error = 与服务器的通信中断，请查看日志。
+lsp-exited-early = 服务器在就绪前已退出。
+lsp-exit-code = 退出码 { $code }
+lsp-show-log = 查看日志
+lsp-retry = 重新启动
+
+## 安装语言服务器
+
+lsp-install = 安装
+lsp-install-server = 安装 { $server }
+lsp-install-enable-terminal = 启用终端并安装 { $server }
+lsp-install-requires = 请先安装 { $tool }，再运行「{ $command }」
+lsp-install-typescript-guide = TypeScript 7 请选择「tsc --lsp --stdio」。如要使用旧版服务器，请在项目中使用 TypeScript 5 或 6，再运行「{ $command }」。
+lsp-install-path = 安装命令已执行完毕，但 Winc 未找到「{ $server }」。请检查其所在目录是否已加入 PATH。
+lsp-install-with-terminal = 启用终端并安装

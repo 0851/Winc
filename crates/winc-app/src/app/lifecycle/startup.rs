@@ -59,6 +59,7 @@ impl App {
             run: terminal::run::RunConfigs::default(),
             remote_projects: Default::default(),
             store: crate::app::settings::Store {
+                problems: Vec::new(),
                 saved_config: config.clone(),
                 config_path: None,
                 state_path: None,

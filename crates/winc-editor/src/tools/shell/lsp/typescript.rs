@@ -33,12 +33,17 @@ fn project_lib(dir: &Path) -> Option<PathBuf> {
     })
 }
 
+/// 仅查询项目文件，可用于本机、发行版和远端目录，不运行项目代码。
+pub(in crate::tools) fn project_has_tsserver(root: &Path) -> bool {
+    project_lib(root).is_some_and(|lib| fs::is_file(lib.join("tsserver.js")))
+}
+
 /// 根目录为 `root` 时，位于 `server` 的 typescript-language-server 能否找到 `tsserver.js`。
 ///
 /// 项目安装的 TypeScript 有该文件时可以使用。否则看它随自身安装位置找到的 TypeScript：找到且
 /// 有该文件时可以使用，找到但没有时不能使用，安装方式无法识别时按可以使用处理。
 pub(super) fn tsserver_usable(root: &Path, server: &Path) -> bool {
-    if project_lib(root).is_some_and(|lib| fs::is_file(lib.join("tsserver.js"))) {
+    if project_has_tsserver(root) {
         return true;
     }
     let Some(package) = server_package(server) else {

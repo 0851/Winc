@@ -96,6 +96,12 @@ impl App {
         &mut self,
         jumps: Vec<(DocumentId, winc_editor::goto::TargetPos)>,
     ) {
+        for index in 0..self.editor.documents.len() {
+            let doc = &self.editor.documents[index];
+            if !doc.is_pending() {
+                self.config_opened(doc.id);
+            }
+        }
         for (id, pos) in jumps {
             let then: Then = Box::new(move |app| app.jump_to_target(pos));
             self.disk.loads.then.push((id, then));

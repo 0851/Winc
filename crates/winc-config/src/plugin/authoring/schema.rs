@@ -28,7 +28,11 @@ pub(super) fn resolve(mut schema: &'static Json) -> &'static Json {
         else {
             break;
         };
-        match root().get("$defs").and_then(|defs| defs.get(name)) {
+        match name
+            .split('/')
+            .try_fold(root().get("$defs").unwrap_or(&Json::Null), |node, key| {
+                node.get(key)
+            }) {
             Some(target) => schema = target,
             None => break,
         }

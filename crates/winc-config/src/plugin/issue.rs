@@ -1257,11 +1257,14 @@ impl Reason {
 }
 
 /// 返回 `allowed` 中与 `key` 拼写相近的键：只差大小写，或编辑距离不超过 2。
-pub(crate) fn suggestion(key: &str, allowed: &'static [&'static str]) -> Option<&'static str> {
+pub(crate) fn suggestion(
+    key: &str,
+    allowed: impl IntoIterator<Item = &'static str>,
+) -> Option<&'static str> {
     let lower = key.to_ascii_lowercase();
     allowed
-        .iter()
-        .copied()
+        .into_iter()
+        .filter(|name| lower.len().abs_diff(name.len()) <= 2 || !key.is_ascii())
         .map(|name| (distance(&lower, &name.to_ascii_lowercase()), name))
         .filter(|(distance, name)| *distance <= 2.min(name.len() / 2))
         .min_by_key(|(distance, _)| *distance)
@@ -1295,9 +1298,12 @@ pub(crate) fn unknown_keys(item: &Json, allowed: &'static [&'static str]) -> Vec
         .keys()
         .filter(|key| !allowed.contains(&key.as_str()))
         .map(|key| {
-            Issue::from(Reason::UnknownKey(suggestion(key, allowed), allowed))
-                .at(key)
-                .on_key()
+            Issue::from(Reason::UnknownKey(
+                suggestion(key, allowed.iter().copied()),
+                allowed,
+            ))
+            .at(key)
+            .on_key()
         })
         .collect()
 }

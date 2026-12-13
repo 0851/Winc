@@ -10,7 +10,9 @@ fn start_mode(name: &str, mode: &str) -> (App, PathBuf, PathBuf) {
     let uri = key.args[0].to_string_lossy();
     let program = key.program.display();
     let command = format!("\"{program}\" \"{uri}\" \"{}\" {mode}", trace.display());
-    app.config.lsp_commands.insert("rust".into(), vec![command]);
+    app.config
+        .lsp_commands
+        .insert("rust".into(), vec![command.into()]);
     app.config.lsp_auto_start = Some(true);
     app.forget_lsp_probes();
     let id = app.editor.active().unwrap().id;

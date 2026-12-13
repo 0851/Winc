@@ -306,6 +306,9 @@ impl App {
             }
             Some(SettingsPart::Copy(setting)) => self.settings_copy_value(setting),
             Some(SettingsPart::Link(setting)) => self.settings_open_link(setting),
+            Some(SettingsPart::Install(crate::layout::Setting::LspCommand(id, slot))) => {
+                self.settings_install_lsp(id, slot);
+            }
             Some(SettingsPart::Install(id)) => {
                 self.settings_choose_tool(id, MenuCommand::ToolInstall);
             }

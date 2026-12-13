@@ -10,18 +10,20 @@ pub fn plugins_dir() -> Option<PathBuf> {
 
 const PLUGIN_ACTIVE: Field = Field {
     key: "active",
+    hint: Hint::Object,
     read: |config, value, name, problems| {
         let Some(items) = value.as_object() else {
-            problems.push(t!("config-plugin-invalid", field = name));
+            problems.push(t!("config-not-object", name = name));
             return;
         };
         for (id, active) in items {
+            let problems = &mut problems.key(id);
             if crate::plugin::valid_id(id) {
                 if let Some(active) = read_bool(active, id, problems) {
                     config.plugins_active.insert(id.clone(), active);
                 }
             } else {
-                problems.push(t!("config-plugin-invalid", field = id.as_str()));
+                problems.on_key(t!("config-plugin-invalid", field = id.as_str()));
             }
         }
     },
@@ -34,16 +36,20 @@ const PLUGIN_ACTIVE: Field = Field {
 
 const PLUGIN_SETTINGS: Field = Field {
     key: "settings",
+    hint: Hint::Object,
     read: |config, value, name, problems| {
         let Some(plugins) = value.as_object() else {
-            problems.push(t!("config-plugin-invalid", field = name));
+            problems.push(t!("config-not-object", name = name));
             return;
         };
         for (id, values) in plugins {
-            if let Some(values) = values.as_object().filter(|_| crate::plugin::valid_id(id)) {
+            let problems = &mut problems.key(id);
+            if !crate::plugin::valid_id(id) {
+                problems.on_key(t!("config-plugin-invalid", field = id.as_str()));
+            } else if let Some(values) = values.as_object() {
                 config.plugins_settings.insert(id.clone(), values.clone());
             } else {
-                problems.push(t!("config-plugin-invalid", field = id.as_str()));
+                problems.push(t!("config-not-object", name = id.as_str()));
             }
         }
     },
@@ -61,12 +67,14 @@ const PLUGIN_SETTINGS: Field = Field {
 
 const PLUGIN_DEV: Field = Field {
     key: "dev",
+    hint: Hint::Array,
     read: |config, value, name, problems| {
         let Some(paths) = value.as_array() else {
-            problems.push(t!("config-plugin-invalid", field = name));
+            problems.push(t!("config-not-array", name = name));
             return;
         };
-        for path in paths {
+        for (index, path) in paths.iter().enumerate() {
+            let problems = &mut problems.index(index);
             if let Some(path) = crate::run::text(path)
                 .map(std::path::PathBuf::from)
                 .filter(|path| path.is_absolute() && !winc_backend::is_remote(path))
@@ -75,7 +83,7 @@ const PLUGIN_DEV: Field = Field {
                     config.plugins_dev.push(path);
                 }
             } else {
-                problems.push(t!("config-plugin-invalid", field = name));
+                problems.push(t!("config-plugin-dev-path", name = name));
             }
         }
     },
@@ -95,6 +103,7 @@ const PLUGIN_DEV: Field = Field {
 pub(super) const PLUGINS: &[Field] = &[
     Field {
         key: "enabled",
+        hint: Hint::Bool,
         read: |config, value, name, problems| {
             config.plugins_enabled = read_bool(value, name, problems)
         },
@@ -105,6 +114,7 @@ pub(super) const PLUGINS: &[Field] = &[
     PLUGIN_DEV,
     Field {
         key: "checkUpdates",
+        hint: Hint::Bool,
         read: |config, value, name, problems| {
             config.plugins_check_updates = read_bool(value, name, problems)
         },

@@ -683,7 +683,7 @@ settings-zoom = Zoom { $zoom }%
 settings-config-backed-up = The configuration file couldn’t be parsed; it was saved as { $path } and the new settings were written
 settings-config-comments-backed-up = Comments in the configuration file can’t be kept when writing settings; the original was saved as { $path }
 settings-config-write-failed = Couldn’t write the configuration file: { $error }
-settings-config-reload-invalid = The configuration file isn’t a valid JSON object; settings are unchanged
+settings-editor-unavailable = An editor window is required to open the configuration file.
 settings-config-problems = { $problem }{ $more ->
     [0] {""}
    *[other] {" "}({ $more } more)

@@ -153,7 +153,7 @@ fn collect_references(node: &Node, path: &mut Vec<Step>, out: &mut Vec<(Vec<Step
 }
 
 /// 返回位置在清单文字中的字节范围。
-fn locate(text: &str, tree: Option<&Node>, spot: &Spot) -> Range<usize> {
+pub(crate) fn locate(text: &str, tree: Option<&Node>, spot: &Spot) -> Range<usize> {
     if let Some(offset) = spot.offset {
         return tree
             .and_then(|tree| key_at(tree, offset))

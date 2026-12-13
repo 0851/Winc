@@ -44,6 +44,9 @@ fn workspace(name: &str) -> Workspace {
         args: vec![uri.into(), trace.clone().into_os_string(), "every".into()],
         options: None,
         user_options: None,
+        overrides: Vec::new(),
+        plugin_env: false,
+        project: None,
         env: Vec::new(),
     };
     Workspace {
@@ -59,7 +62,7 @@ fn window(winc: &mut Winc, ws: &Workspace, folder: &Path, file: &Path) -> Window
     let key = winc.add_detached(blank_app(false));
     let app = winc.app(key);
     app.config.lsp_enabled = Some(true);
-    (app.config.lsp_commands).insert("rust".into(), vec![ws.command.clone()]);
+    (app.config.lsp_commands).insert("rust".into(), vec![ws.command.clone().into()]);
     app.open_path(folder);
     app.open_path(file);
     let id = app.editor.active().unwrap().id;
@@ -119,7 +122,7 @@ fn a_file_open_in_two_windows_is_served_in_one_and_handed_over_on_close() {
     let b = winc.add_detached(blank_app(false));
     let app = winc.app(b);
     app.config.lsp_enabled = Some(true);
-    (app.config.lsp_commands).insert("rust".into(), vec![ws.command.clone()]);
+    (app.config.lsp_commands).insert("rust".into(), vec![ws.command.clone().into()]);
     app.open_path(&file);
     let id = app.editor.active().unwrap().id;
     app.probe_lsp(id, false);
@@ -253,4 +256,307 @@ fn a_listed_definition_keeps_its_source_after_restart_in_another_window() {
     assert_eq!(starts(&ws.trace), 2);
     finish(winc, ws);
     std::fs::remove_dir_all(project).unwrap();
+}
+
+#[test]
+fn an_initial_project_read_keeps_the_order_of_start_and_revocation() {
+    use crate::app::input::context_menu::MenuCommand;
+    use crate::app::lsp::ProjectStamp;
+
+    let ws = workspace("lsp-project-read-revocation");
+    let mut winc = Winc::new(None, None);
+    let a = window(&mut winc, &ws, &ws.dir, &ws.dir.join("short.rs"));
+    winc.app(a).enable_lsp(ws.key.clone());
+    wait(&mut winc, |winc| diagnosed(winc.app(a)));
+
+    let b = winc.add_detached(blank_app(false));
+    let app = winc.app(b);
+    app.config.lsp_enabled = Some(false);
+    app.open_folder_now(&ws.dir);
+    app.open_path(&ws.dir.join("src/main.rs"));
+    app.config.lsp_enabled = Some(true);
+    app.config
+        .lsp_commands
+        .insert("rust".into(), vec![ws.command.clone().into()]);
+    let ticket = app.begin_lsp_project(&ws.dir);
+    let waiting = app.editor.active().unwrap().id;
+    app.run_lsp_command(MenuCommand::LspStart, waiting);
+
+    let app = winc.app(a);
+    let id = app.editor.active().unwrap().id;
+    app.run_lsp_command(MenuCommand::LspRevoke, id);
+    wait(&mut winc, |winc| !winc.lsp_running_for_test());
+    let app = winc.app(b);
+    assert!(app.accept_lsp_project(
+        &ws.dir,
+        &ticket,
+        ProjectStamp::Missing,
+        Some(Default::default())
+    ));
+    assert!(!app.lsp_running());
+    assert_eq!(starts(&ws.trace), 1);
+
+    app.run_lsp_command(MenuCommand::LspStart, waiting);
+    wait(&mut winc, |winc| diagnosed(winc.app(b)));
+    assert_eq!(starts(&ws.trace), 2);
+    finish(winc, ws);
+}
+
+#[test]
+fn a_waiting_start_does_not_follow_save_as_to_another_project() {
+    use crate::app::input::context_menu::MenuCommand;
+    use crate::app::lsp::ProjectStamp;
+
+    let ws = workspace("lsp-start-before-save-as");
+    let other = workspace("lsp-start-after-save-as");
+    let file = other.dir.join("copied.rs");
+    let mut winc = Winc::new(None, None);
+    let key = winc.add_detached(blank_app(false));
+    let app = winc.app(key);
+    app.config.lsp_enabled = Some(false);
+    app.open_folder_now(&ws.dir);
+    app.open_path(&ws.dir.join("short.rs"));
+    app.config.lsp_enabled = Some(true);
+    app.config
+        .lsp_commands
+        .insert("rust".into(), vec![ws.command.clone().into()]);
+    let ticket = app.begin_lsp_project(&ws.dir);
+    let id = app.editor.active().unwrap().id;
+    app.run_lsp_command(MenuCommand::LspStart, id);
+    assert!(app.save_document(id, Some(file.clone())));
+    assert!(app.accept_lsp_project(
+        &ws.dir,
+        &ticket,
+        ProjectStamp::Missing,
+        Some(Default::default())
+    ));
+    assert!(!app.lsp_running());
+    assert!(app.state.lsp.approved.is_empty());
+
+    app.run_lsp_command(MenuCommand::LspStart, id);
+    wait(&mut winc, |_| opened_on(&ws.trace, &other.dir, &file));
+    assert_eq!(starts(&ws.trace), 1);
+    finish(winc, ws);
+    std::fs::remove_dir_all(other.dir).unwrap();
+}
+
+#[test]
+fn disabling_a_project_overrides_auto_start_in_other_windows() {
+    use crate::app::input::context_menu::MenuCommand;
+    use winc_config::State;
+
+    let ws = workspace("lsp-windows-project-disabled");
+    let state_path = ws.dir.join("state.json");
+    let mut winc = Winc::new(None, None);
+    let a = window(&mut winc, &ws, &ws.dir, &ws.dir.join("short.rs"));
+    winc.app(a).store.state_path = Some(state_path.clone());
+    winc.app(a).enable_lsp(ws.key.clone());
+    wait(&mut winc, |winc| diagnosed(winc.app(a)));
+    let previous = State::load_from(&state_path);
+    let previous_ticket = winc.app(a).link.shared.lsp_policy.ticket();
+    assert!(!previous.lsp.approved.is_empty());
+
+    let b = window(&mut winc, &ws, &ws.dir, &ws.dir.join("src/main.rs"));
+    wait(&mut winc, |winc| diagnosed(winc.app(b)));
+    let app = winc.app(a);
+    let id = app.editor.active().unwrap().id;
+    app.run_lsp_command(MenuCommand::LspRevoke, id);
+    winc.settle_for_test();
+    wait(&mut winc, |winc| !winc.lsp_running_for_test());
+    let disabled = State::load_from(&state_path);
+    assert!(disabled.lsp.is_disabled(&ws.dir));
+    assert!(disabled.lsp.approved.is_empty());
+
+    let app = winc.app(b);
+    app.store.state_path = Some(state_path.clone());
+    app.config.lsp_auto_start = Some(true);
+    // 已经发给另一个窗口的状态回执不能恢复项目授权。
+    app.state_stored(app.store.state_requests, previous, Some(previous_ticket));
+    app.forget_lsp_probes();
+    let id = app.editor.active().unwrap().id;
+    app.probe_lsp(id, false);
+    assert!(!winc.lsp_running_for_test());
+    assert_eq!(starts(&ws.trace), 1);
+
+    winc.app(b).run_lsp_command(MenuCommand::LspStart, id);
+    wait(&mut winc, |winc| diagnosed(winc.app(b)));
+    assert_eq!(starts(&ws.trace), 2);
+    let enabled = State::load_from(&state_path);
+    assert!(!enabled.lsp.excludes(&ws.dir));
+    assert!(!enabled.lsp.approved.is_empty());
+    finish(winc, ws);
+}
+
+#[test]
+fn reloading_state_stops_a_running_server_only_when_the_project_is_disabled() {
+    use winc_config::State;
+
+    let ws = workspace("lsp-reload-revocation");
+    let state_path = ws.dir.join("state.json");
+    let mut winc = Winc::new(None, None);
+    let a = window(&mut winc, &ws, &ws.dir, &ws.dir.join("short.rs"));
+    winc.app(a).store.state_path = Some(state_path.clone());
+    winc.app(a).enable_lsp(ws.key.clone());
+    wait(&mut winc, |winc| diagnosed(winc.app(a)));
+
+    let (_, written) = State::update(&state_path, &State::default(), |state| {
+        state.lsp.ignored.push(ws.dir.clone());
+    });
+    written.unwrap();
+    winc.app(a).reload_state();
+    winc.poll_lsp_for_test();
+    assert!(winc.app(a).editor.active().unwrap().lsp_attached());
+    assert!(!methods(&ws.trace).iter().any(|method| method == "shutdown"));
+
+    let (_, written) = State::update(&state_path, &State::default(), |state| {
+        state.lsp.approved.clear();
+        state.lsp.ignored.clear();
+        state.lsp.disabled.push(ws.dir.clone());
+    });
+    written.unwrap();
+
+    winc.app(a).reload_state();
+    wait(&mut winc, |winc| !winc.lsp_running_for_test());
+    assert!(methods(&ws.trace).iter().any(|method| method == "shutdown"));
+    let app = winc.app(a);
+    assert!(!app.editor.active().unwrap().lsp_attached());
+    app.config.lsp_auto_start = Some(true);
+    app.forget_lsp_probes();
+    let id = app.editor.active().unwrap().id;
+    app.probe_lsp(id, false);
+    assert!(!winc.lsp_running_for_test());
+    assert_eq!(starts(&ws.trace), 1);
+    finish(winc, ws);
+}
+
+#[test]
+fn unrelated_failed_save_does_not_discard_a_successful_permission_reload() {
+    use winc_config::State;
+
+    let ws = workspace("lsp-revoke-before-failed-recents-save");
+    let path = ws.dir.join("state.json");
+    let mut winc = Winc::new(None, None);
+    let key = window(&mut winc, &ws, &ws.dir, &ws.dir.join("short.rs"));
+    winc.app(key).store.state_path = Some(path.clone());
+    winc.app(key).enable_lsp(ws.key.clone());
+    wait(&mut winc, |winc| diagnosed(winc.app(key)));
+    let (_, result) = State::update(&path, &State::default(), |state| {
+        state.lsp.approved.clear();
+        state.lsp.disabled.push(ws.dir.clone());
+    });
+    result.unwrap();
+
+    let app = winc.app(key);
+    let reloaded = State::read(&path).unwrap().unwrap();
+    let previous = app.state.clone();
+    let ticket = app.link.shared.lsp_policy.ticket();
+    app.store.state_requests += 2;
+    let latest = app.store.state_requests;
+    // 回读成功，但回执送达前已提交另一次普通状态写入，且该写入失败。
+    app.state_stored(latest - 1, reloaded, Some(ticket));
+    app.state_stored(latest, previous, None);
+
+    wait(&mut winc, |winc| !winc.lsp_running_for_test());
+    assert!(methods(&ws.trace).iter().any(|m| m == "shutdown"));
+    finish(winc, ws);
+}
+
+#[test]
+fn failed_project_state_write_does_not_block_another_projects_revocation() {
+    use crate::app::input::context_menu::MenuCommand;
+    use winc_config::State;
+
+    let running = workspace("lsp-revoke-after-write-failure");
+    let unrelated = workspace("lsp-project-write-failure");
+    let path = running.dir.join("state.json");
+    let mut winc = Winc::new(None, None);
+    let a = window(
+        &mut winc,
+        &running,
+        &running.dir,
+        &running.dir.join("short.rs"),
+    );
+    winc.app(a).store.state_path = Some(path.clone());
+    winc.app(a).enable_lsp(running.key.clone());
+    wait(&mut winc, |winc| diagnosed(winc.app(a)));
+    let old = std::fs::read(&path).unwrap();
+
+    let b = window(
+        &mut winc,
+        &unrelated,
+        &unrelated.dir,
+        &unrelated.dir.join("short.rs"),
+    );
+    let app = winc.app(b);
+    app.store.state_path = Some(path.clone());
+    let id = app.editor.active().unwrap().id;
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    app.run_lsp_command(MenuCommand::LspSilence, id);
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, old).unwrap();
+    let (_, written) = State::update(&path, &State::default(), |state| {
+        state.lsp.approved.clear();
+        state.lsp.disabled.push(running.dir.clone());
+    });
+    written.unwrap();
+
+    winc.app(a).reload_state();
+    wait(&mut winc, |winc| !winc.lsp_running_for_test());
+    assert!(
+        methods(&running.trace)
+            .iter()
+            .any(|method| method == "shutdown")
+    );
+    let app = winc.app(b);
+    app.config.lsp_auto_start = Some(true);
+    app.forget_lsp_probes();
+    app.probe_lsp(id, false);
+    assert!(!winc.lsp_running_for_test());
+    finish(winc, running);
+    std::fs::remove_dir_all(unrelated.dir).unwrap();
+}
+
+#[test]
+fn a_new_local_lsp_choice_does_not_mask_a_read_for_another_project() {
+    use crate::app::input::context_menu::MenuCommand;
+    use winc_config::State;
+
+    let a = workspace("lsp-permission-read-before-other-project-choice");
+    let b = workspace("lsp-other-project-write-failure");
+    let path = a.dir.join("state.json");
+    let blocked = b.dir.join("state.json");
+    std::fs::create_dir(&blocked).unwrap();
+    let mut winc = Winc::new(None, None);
+    let wa = window(&mut winc, &a, &a.dir, &a.dir.join("short.rs"));
+    winc.app(wa).store.state_path = Some(path.clone());
+    winc.app(wa).enable_lsp(a.key.clone());
+    wait(&mut winc, |winc| diagnosed(winc.app(wa)));
+    let wb = window(&mut winc, &b, &b.dir, &b.dir.join("short.rs"));
+    let (_, written) = State::update(&path, &State::default(), |state| {
+        state.lsp.approved.clear();
+        state.lsp.disabled.push(a.dir.clone());
+    });
+    written.unwrap();
+    let read = State::read(&path).unwrap().unwrap();
+    let ticket = winc.app(wa).link.shared.lsp_policy.ticket();
+    let app = winc.app(wb);
+    app.store.state_path = Some(blocked);
+    let id = app.editor.active().unwrap().id;
+    app.run_lsp_command(MenuCommand::LspSilence, id);
+    let app = winc.app(wa);
+    app.state_stored(app.store.state_requests, read, Some(ticket));
+
+    wait(&mut winc, |winc| !winc.lsp_running_for_test());
+    assert!(methods(&a.trace).iter().any(|method| method == "shutdown"));
+    let app = winc.app(wb);
+    assert!(
+        app.link
+            .shared
+            .lsp_policy(&app.state)
+            .borrow()
+            .excludes(&b.dir)
+    );
+    finish(winc, a);
+    std::fs::remove_dir_all(b.dir).unwrap();
 }

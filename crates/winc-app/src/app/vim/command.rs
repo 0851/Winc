@@ -548,8 +548,15 @@ impl App {
             self.save_document(id, Some(to));
             return;
         }
+        let private = self.is_user_config(&to);
+        if private && !self.check_user_config_encoding(doc.encoding) {
+            return;
+        }
+        let Some(doc) = self.vim_document() else {
+            return;
+        };
         let name = winc_editor::display_name(&to).into_owned();
-        match doc.write_copy(&to) {
+        match doc.write_copy(&to, private) {
             Ok(()) => {
                 if let Some(workspace) = &mut self.editor.workspace {
                     workspace.refresh_paths(std::slice::from_ref(&to));

@@ -268,7 +268,7 @@
         "languageServers": {
           "description": "Language server commands.",
           "type": "array",
-          "items": { "$ref": "#/$defs/tool" }
+          "items": { "$ref": "#/$defs/languageServer" }
         },
         "formatters": {
           "description": "Formatter commands that read the document on standard input.",
@@ -457,6 +457,19 @@
           "description": "Whether documents are formatted when saved.",
           "type": "boolean"
         }
+      }
+    },
+    "languageServer": {
+      "type": "object",
+      "required": ["language", "command"],
+      "properties": {
+        "language": { "$ref": "#/$defs/identifier" },
+        "command": { "type": "string", "minLength": 1 },
+        "args": { "$ref": "#/$defs/stringList" },
+        "env": { "type": "object", "additionalProperties": { "type": "string" } },
+        "platforms": { "$ref": "#/$defs/platforms" },
+        "localBin": { "$ref": "#/$defs/tool/properties/localBin" },
+        "when": { "$ref": "#/$defs/tool/properties/when" }
       }
     },
     "tool": {

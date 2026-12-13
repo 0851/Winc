@@ -192,6 +192,8 @@ pub trait Control: Send {
 /// 服务器的退出状态。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exit {
+    /// 进程退出码，信号终止或连接中断时没有退出码。
+    pub code: Option<i32>,
     /// 是否正常退出（退出码为 0）。
     pub success: bool,
     /// 用于错误说明的状态描述，例如 `exit status: 1`。
@@ -201,6 +203,7 @@ pub struct Exit {
 impl From<std::process::ExitStatus> for Exit {
     fn from(status: std::process::ExitStatus) -> Self {
         Self {
+            code: status.code(),
             success: status.success(),
             text: status.to_string(),
         }

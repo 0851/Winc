@@ -342,6 +342,9 @@ impl App {
         }
 
         self.run_configs_changed(changes.rescan, &changes.paths);
+        if self.lsp_enabled() {
+            self.lsp_projects_changed(changes.rescan, &changes.paths);
+        }
         if self.plugins_enabled()
             && self.editor.root().is_some_and(|root| {
                 changes.rescan

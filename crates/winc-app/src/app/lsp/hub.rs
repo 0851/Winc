@@ -5,9 +5,10 @@
 //! 收件箱；窗口的文档关联、未完成的请求和界面状态由各窗口的 [`super::Manager`] 保存。
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use winc_editor::DocumentId;
 use winc_i18n::t;
@@ -32,6 +33,8 @@ pub(super) struct Launch {
     pub(super) proxy: Option<crate::winc::WindowProxy>,
     /// 服务器查询的设置的 JSON 原文（见 [`winc_lsp::Setup::settings`]）。
     pub(super) settings: Option<String>,
+    /// 启动时提供项目选项的工作区目录，即使该目录未配置此服务器也记录。
+    pub(super) project_scope: Option<PathBuf>,
 }
 
 /// 一个服务器进程及各窗口共用的会话状态。
@@ -52,7 +55,9 @@ pub(super) struct Server {
     restart: Option<Owner>,
     /// 启动、传输或退出错误。
     pub(super) error: Option<String>,
-    /// 进程没来得及就绪就退出或无法启动时的原因（有错误输出时取其第一行）；就绪过的为 `None`。
+    /// 同一服务器上次显示崩溃提示的时间。
+    last_crash: Option<Instant>,
+    /// 就绪前退出时的原因。
     pub(super) failed_start: Option<String>,
     /// 最近的协议日志。
     pub(super) log: Vec<String>,
@@ -120,8 +125,8 @@ pub(super) enum Delivery {
     InlayRefresh(ServerKey),
     /// 服务器要求重新请求诊断：窗口重新拉取该服务器文档的诊断。
     DiagnosticRefresh(ServerKey),
-    /// 本窗口发起的重新启动未能启动进程，附带原因。
-    Failed(String),
+    /// 仅交给一个使用窗口的失败提示，附该次运行的标识。
+    Failed(u64),
 }
 
 /// 进程内全部语言服务器，每个根目录和命令一个进程。
@@ -156,6 +161,10 @@ impl std::fmt::Debug for Hub {
 }
 
 impl Server {
+    pub(super) fn project_scope(&self) -> Option<&Path> {
+        self.launch.project_scope.as_deref()
+    }
+
     /// 是否有可用的进程且未在关闭。
     pub(super) fn live(&self) -> bool {
         self.client.is_some() && !self.stopping
@@ -243,7 +252,11 @@ impl Hub {
             return None;
         }
         let found = self.servers.iter().filter(|(other, server)| {
-            server.live() && other.same_command(key) && path.starts_with(&other.root)
+            server.live()
+                && other.same_command(key)
+                && other.project == key.project
+                && (key.project.is_none() || other.root == key.root)
+                && path.starts_with(&other.root)
         });
         let deepest = found.max_by_key(|(other, _)| other.root.components().count());
         deepest.map(|(other, _)| Arc::clone(other))
@@ -262,13 +275,13 @@ impl Hub {
     ///
     /// # Errors
     ///
-    /// 无法创建后台线程时返回原因，服务器记为启动失败。
+    /// 无法创建后台线程时返回该次运行的标识，服务器记为启动失败。
     pub(super) fn start(
         &mut self,
         key: &ServerKey,
         owner: Owner,
         launch: Launch,
-    ) -> Result<(), String> {
+    ) -> Result<(), u64> {
         if let Some(server) = self.servers.get_mut(key).filter(|s| s.client.is_some()) {
             if server.stopping {
                 server.restart.get_or_insert(owner);
@@ -279,10 +292,10 @@ impl Hub {
         self.last_wake += 1;
         let wake = self.last_wake;
         let client = spawn(key, wake, &launch);
-        let users = self
+        let (users, last_crash) = self
             .servers
             .remove(key)
-            .map(|s| s.users)
+            .map(|s| (s.users, s.last_crash))
             .unwrap_or_default();
         let mut server = Server {
             client: None,
@@ -294,6 +307,7 @@ impl Hub {
             restart: None,
             error: None,
             failed_start: None,
+            last_crash,
             log: Vec::new(),
             users,
             owners: HashMap::new(),
@@ -315,7 +329,8 @@ impl Hub {
             Err(error) => {
                 server.error = Some(error.clone());
                 server.failed_start = Some(error.clone());
-                Err(error)
+                server.log.push(error);
+                Err(wake)
             }
         };
         self.servers.insert(Arc::new(key.clone()), server);
@@ -334,9 +349,16 @@ impl Hub {
 
     /// 各服务器改用设置 `servers` 中的 `settings`：有变化的通知运行中的进程，之后重新启动时
     /// 同样使用。
-    pub(super) fn configure(&mut self, servers: &super::configured::Servers) {
+    pub(super) fn configure(
+        &mut self,
+        owner: Owner,
+        settings_for: impl Fn(&ServerKey) -> Option<String>,
+    ) {
         for (key, server) in &mut self.servers {
-            let settings = super::configured::settings_of(servers, key);
+            if !server.users.contains(&owner) {
+                continue;
+            }
+            let settings = settings_for(key);
             if server.launch.settings != settings {
                 if let Some(client) = &server.client {
                     client.configure(settings.clone());
@@ -500,6 +522,22 @@ impl Hub {
     /// 移除已经退出的服务器记录，之后重新查找时可以再次给出启用提示。
     pub(super) fn forget_exited(&mut self) {
         self.servers.retain(|_, server| server.client.is_some());
+    }
+
+    /// 安装通过检查后，只忘记这台主机上对应程序的启动失败，不重启用户停下的会话。
+    pub(super) fn recover_installed(
+        &mut self,
+        matches: impl Fn(&ServerKey) -> bool,
+    ) -> Vec<ServerKey> {
+        let mut recovered = Vec::new();
+        self.servers.retain(|key, server| {
+            let retry = server.client.is_none() && server.failed_start.is_some() && matches(key);
+            if retry {
+                recovered.push(key.as_ref().clone());
+            }
+            !retry
+        });
+        recovered
     }
 
     /// 返回打开 `uri` 的窗口和文档。
@@ -704,16 +742,49 @@ impl Hub {
                 }
                 Event::Stopped { error } => {
                     let stderr = client.stderr();
-                    let first = (stderr.lines().map(str::trim))
-                        .find(|line| !line.is_empty())
-                        .map(str::to_owned);
+                    let ready = server.caps.is_some();
+                    if !server.stopping || error.is_some() {
+                        let (kind, code) = client.termination();
+                        server.error = Some(super::failure::detail(
+                            key,
+                            kind,
+                            error.as_deref(),
+                            code,
+                            &stderr,
+                            ready,
+                        ));
+                    }
+                    if let Some(error) = error {
+                        server.log.push(error);
+                    }
+                    if !server.stopping {
+                        if !ready {
+                            server.failed_start = stderr
+                                .lines()
+                                .map(str::trim)
+                                .find(|line| !line.is_empty())
+                                .or_else(|| server.error.as_deref()?.lines().next())
+                                .map(str::to_owned);
+                        }
+                        let now = Instant::now();
+                        let due = server
+                            .last_crash
+                            .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(30));
+                        if (!ready || due)
+                            && let Some(&owner) = server
+                                .users
+                                .iter()
+                                .find(|&&o| o == self.focused)
+                                .or_else(|| server.users.first())
+                        {
+                            if ready {
+                                server.last_crash = Some(now)
+                            }
+                            mail.push((owner, Delivery::Failed(server.wake)));
+                        }
+                    }
                     if !stderr.is_empty() {
                         server.log.push(stderr);
-                    }
-                    server.error =
-                        error.or_else(|| (!server.stopping).then(|| t!("lsp-exited").to_owned()));
-                    if server.caps.is_none() && !server.stopping {
-                        server.failed_start = first.or_else(|| server.error.clone());
                     }
                     stopped = true;
                 }
@@ -849,8 +920,8 @@ impl Hub {
         }
         if let Some(by) = restart {
             let launch = self.servers[key].launch.clone();
-            if let Err(error) = self.start(key, by, launch) {
-                self.post(by, Delivery::Failed(error));
+            if let Err(wake) = self.start(key, by, launch) {
+                self.post(by, Delivery::Failed(wake));
             }
         }
     }

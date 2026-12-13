@@ -386,7 +386,6 @@ fn resolve_at(
     let Some(found) = found else {
         return Ok(None);
     };
-    let first = names.first().map(String::as_str).unwrap_or_default();
     let installed: Vec<Resolved> = (found.into_iter().zip(candidates))
         .filter_map(|(program, candidate)| {
             Some(Resolved {
@@ -401,7 +400,7 @@ fn resolve_at(
         .unwrap_or(0);
     (installed.into_iter().nth(at))
         .map(Some)
-        .ok_or_else(|| missing(configured, first))
+        .ok_or_else(|| place.missing(&names.join(", ")))
 }
 
 /// 检查发行版或远端主机 `place`（项目根目录 `root` 所在）上 `language` 的服务器命令，见
@@ -417,6 +416,7 @@ pub(super) fn check_at(
     configured: Option<&str>,
 ) -> LspCheck {
     let unknown = |server| LspCheck {
+        missing: false,
         program: Err(t!("format-tool-status-unknown").to_owned()),
         server,
         version: VersionCheck::Skipped,
@@ -440,13 +440,14 @@ pub(super) fn check_at(
             Some(true) => {}
             Some(false) => {
                 let name = resolved.program.to_string_lossy();
-                let error = missing(configured, &name);
+                let error = place.missing(&name);
                 return LspCheck::failed(language, configured, &error);
             }
             None => return unknown(resolved.server),
         }
     }
     LspCheck {
+        missing: false,
         program: Ok(resolved.program),
         server: resolved.server,
         version: VersionCheck::Skipped,
@@ -462,13 +463,23 @@ fn runnable(root: &Path, native: &Path) -> Option<bool> {
     }
 }
 
-/// 找不到服务器程序时的错误：配置了命令时写明程序名 `name`，否则说明未找到内置服务器。
-fn missing(configured: Option<&str>, name: &str) -> Error {
-    let reason = match configured {
-        Some(_) => t!("lsp-command-not-found", command = name),
-        None => t!("lsp-missing").to_owned(),
-    };
-    Error::new(ErrorKind::NotFound, reason)
+impl LspPlace {
+    pub(super) fn missing(&self, servers: &str) -> Error {
+        let reason = match self {
+            Self::Local => t!("lsp-missing-local", servers = servers),
+            Self::Wsl(at) => t!(
+                "lsp-missing-wsl",
+                servers = servers,
+                distro = at.distro.as_str()
+            ),
+            Self::Remote(at) => t!(
+                "lsp-missing-ssh",
+                servers = servers,
+                host = at.target.as_str()
+            ),
+        };
+        Error::new(ErrorKind::NotFound, reason)
+    }
 }
 
 /// 在 `root` 所在的远端主机上启动保持标准输入打开的 `exec`，作为语言服务器的进程。
@@ -522,6 +533,7 @@ impl Exited {
 fn exit_of(code: Option<i32>) -> Exit {
     Exit {
         success: code == Some(0),
+        code,
         text: match code {
             Some(code) => format!("exit status: {code}"),
             None => "no exit status".to_owned(),

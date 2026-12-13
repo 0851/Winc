@@ -105,7 +105,7 @@ fn lsp_commands_use_formatter_environment_and_override_arguments() {
             .lsp_command("lua", &root, None)
             .unwrap_err()
             .to_string(),
-        winc_i18n::t!("lsp-missing")
+        winc_i18n::t!("lsp-missing-local", servers = "lua-language-server")
     );
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -183,4 +183,26 @@ fn windows_plugin_path_lookup_uses_only_the_effective_file_name() {
     assert_eq!(lookup("prettier.cmd"), Some(first.join("prettier.cmd")));
     assert_eq!(lookup("prettier"), None);
     assert_eq!(lookup("missing.exe"), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unavailable_rustup_component_can_be_installed_but_other_version_failures_cannot() {
+    let root = scratch("lsp-rustup-component");
+    let bin = root.join("bin");
+    let analyzer = fake_tool(&bin, "rust-analyzer", "exit 1");
+    let rustup = fake_tool(&bin, "rustup", "printf '%s\\n' rustc-example-target");
+    let shell = Shell::with_vars(vec![("PATH".into(), bin.into_os_string())]);
+    let check = || shell.check_lsp("rust", &root, Some("rust-analyzer"));
+    let missing = check();
+    assert_eq!(missing.program.unwrap(), analyzer);
+    assert!(missing.missing);
+    winc_backend::testing::write_script(
+        &rustup,
+        "#!/bin/sh\nprintf '%s\\n' rustc-example-target rust-analyzer-example-target\n",
+    );
+    assert!(!check().missing);
+    winc_backend::testing::write_script(&rustup, "#!/bin/sh\nexit 1\n");
+    assert!(!check().missing);
+    std::fs::remove_dir_all(root).unwrap();
 }

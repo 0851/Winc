@@ -14,9 +14,10 @@ impl App {
 
         let current = match tool_setting(setting) {
             Some((task, id)) => self.user_command(task, id),
-            None if let Setting::LspCommand(id, slot) = setting => {
-                (self.lsp_commands_for(id)).and_then(|list| list.get(slot).cloned())
-            }
+            None if let Setting::LspCommand(id, slot) = setting => self
+                .lsp_commands_for(id)
+                .and_then(|list| list.get(slot))
+                .map(|entry| entry.line.clone()),
             None if self.plugin_value_secret(setting).is_some() => None,
             None if setting == Setting::GithubToken => None,
             None if matches!(setting, Setting::PluginValue(..)) => self.plugin_value_text(setting),

@@ -276,7 +276,7 @@ impl App {
 }
 
 /// 应用以字符为单位的修改，让选区随原文本移动。
-fn apply(doc: &mut Document, changes: Vec<winc_core::Change>) {
+pub(super) fn apply(doc: &mut Document, changes: Vec<winc_core::Change>) {
     if !changes.is_empty() {
         let before = doc.selection;
         let mapped = winc_core::diff::map_positions(&changes, &[before.anchor, before.head]);
