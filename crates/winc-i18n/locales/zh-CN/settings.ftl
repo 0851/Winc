@@ -679,6 +679,7 @@ settings-zoom = 界面缩放 { $zoom }%
 settings-config-backed-up = 原配置文件无法解析，已另存为 { $path } 后写入新设置
 settings-config-comments-backed-up = 写入设置时无法保留配置文件中的注释，原文件已另存为 { $path }
 settings-config-write-failed = 无法写入配置文件：{ $error }
+settings-editor-unavailable = 需要在编辑窗口中打开配置文件。
 settings-config-problems = { $problem }{ $more ->
     [0] {""}
    *[other] （另有 { $more } 处）

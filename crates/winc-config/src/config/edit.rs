@@ -1,6 +1,6 @@
 //! 在原配置的字节范围内修改服务器配置，保留其他条目和注释。
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::ops::Range;
 
@@ -191,6 +191,82 @@ fn host_commands(config: &Config) -> impl Iterator<Item = (&str, &Commands)> {
 
 fn conflict(field: &str) -> io::Error {
     io::Error::other(t!("config-lsp-edit-conflict", field = field))
+}
+
+/// 对 `lsp.servers` 按服务器合并，保留文件中其他服务器以及原有的未知字段。
+pub(super) fn merge_lsp_server_settings(
+    config: &Config,
+    base: &Config,
+    root: &BTreeMap<String, Json>,
+) -> io::Result<Option<BTreeMap<String, Json>>> {
+    if config.lsp_servers == base.lsp_servers {
+        return Ok(None);
+    }
+    let section = match root.get("lsp") {
+        Some(Json::Object(lsp)) => lsp.get("servers"),
+        Some(_) => return Err(conflict("lsp")),
+        None => None,
+    };
+    let mut merged = match section {
+        Some(Json::Object(servers)) => servers.clone(),
+        Some(_) => return Err(conflict("lsp.servers")),
+        None => BTreeMap::new(),
+    };
+    let names: BTreeSet<_> = base
+        .lsp_servers
+        .keys()
+        .chain(config.lsp_servers.keys())
+        .collect();
+    for name in names {
+        let before = base.lsp_servers.get(name);
+        let after = config.lsp_servers.get(name);
+        if before == after {
+            continue;
+        }
+        let before = before.map(servers::server_json);
+        let after = after.map(servers::server_json);
+        let current = match merged.get(name) {
+            Some(Json::Object(fields)) => {
+                Some(Json::object(servers::USER.iter().filter_map(|&key| {
+                    let value = fields.get(key)?;
+                    // 空的环境变量表与省略该字段等价；其他原始值用于发现无效但仍存在的编辑。
+                    if key == "env" && value.as_object().is_some_and(BTreeMap::is_empty) {
+                        return None;
+                    }
+                    Some((key, value.clone()))
+                })))
+            }
+            Some(_) => return Err(conflict(&format!("lsp.servers.{name}"))),
+            None => None,
+        };
+        if current == after {
+            continue;
+        }
+        if current != before {
+            return Err(conflict(&format!("lsp.servers.{name}")));
+        }
+        let mut raw = match merged.remove(name) {
+            Some(Json::Object(fields)) => fields,
+            _ => BTreeMap::new(),
+        };
+        let Some(after) = after else { continue };
+        for &field in servers::USER {
+            let value = after.get(field);
+            if before.as_ref().and_then(|value| value.get(field)) == value {
+                continue;
+            }
+            match value {
+                Some(value) => {
+                    raw.insert(field.to_owned(), value.clone());
+                }
+                None => {
+                    raw.remove(field);
+                }
+            }
+        }
+        merged.insert(name.clone(), Json::Object(raw));
+    }
+    Ok(Some(merged))
 }
 
 /// 设置页每次只修改一种语言。文件中的主机名和语言名沿用原文。

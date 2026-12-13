@@ -113,17 +113,27 @@ impl App {
             kind,
             title(key, crashed),
             detail.clone(),
-            NoticeAction::LspFailure(key.clone()),
+            NoticeAction::LspFailure {
+                key: key.clone(),
+                wake,
+            },
         );
     }
 
-    /// 按服务器标识操作当前实例，重启前核对窗口和启动设置。
-    pub(in crate::app) fn lsp_failure_action(&mut self, key: &ServerKey, restart: bool) {
+    /// 提示的日志和重启只用于发出该提示的失败实例。
+    pub(in crate::app) fn lsp_failure_action(&mut self, key: &ServerKey, wake: u64, restart: bool) {
+        let current = self.lsp_hub().borrow().get(key).is_some_and(|server| {
+            server.wake == wake && server.error.is_some() && !server.live_or_restarting()
+        });
+        if !current {
+            return;
+        }
         if !restart {
             self.show_lsp_log(key);
-        } else if self.lsp_enabled()
-            && self.lsp_hub().borrow().uses(key, self.lsp_owner())
-            && key.launches_with(&self.config.lsp_servers)
+        } else if self.lsp_hub().borrow().uses(key, self.lsp_owner())
+            && self.lsp.probes.values().any(|probe| {
+                self.current_lsp_probe(probe) && probe.keys().any(|selected| selected == key)
+            })
         {
             self.stop_lsp(key, true);
         }

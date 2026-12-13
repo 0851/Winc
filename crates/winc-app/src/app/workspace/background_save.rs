@@ -175,10 +175,20 @@ impl App {
             name = name,
             error = error.to_string()
         );
-        let doc = self.editor.document(id).filter(|doc| !doc.is_large());
-        let path = doc.and_then(|doc| doc.path.as_deref());
-        if path.is_some_and(|path| crate::elevated::can_retry(path, error)) {
-            self.notify_with(NoticeKind::Error, message, NoticeAction::SaveAsAdmin(id));
+        let path = self
+            .editor
+            .document(id)
+            .filter(|doc| !doc.is_large())
+            .and_then(|doc| doc.path.as_deref());
+        if let Some(path) = path.filter(|path| crate::elevated::can_retry(path, error)) {
+            if cfg!(unix) && self.is_user_config(path) {
+                self.notify(
+                    NoticeKind::Error,
+                    winc_i18n::t!("workspace-save-config-private"),
+                );
+            } else {
+                self.notify_with(NoticeKind::Error, message, NoticeAction::SaveAsAdmin(id));
+            }
         } else {
             self.notify(NoticeKind::Error, message);
         }
@@ -192,6 +202,24 @@ impl App {
     pub(in crate::app) fn save_as_admin(&mut self, id: DocumentId) {
         if self.saving(id) {
             return;
+        }
+        if let Some(doc) = self.editor.document(id)
+            && doc
+                .path
+                .as_deref()
+                .is_some_and(|path| self.is_user_config(path))
+        {
+            // 管理员写入原地保留权限，不能用来替代配置文件的私有写入。
+            if cfg!(unix) {
+                self.notify(
+                    NoticeKind::Error,
+                    winc_i18n::t!("workspace-save-config-private"),
+                );
+                return;
+            }
+            if !self.check_user_config_encoding(doc.encoding) {
+                return;
+            }
         }
         let Some(doc) = self.editor.document_mut(id) else {
             return;

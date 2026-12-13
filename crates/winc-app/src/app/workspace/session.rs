@@ -1,7 +1,6 @@
 //! 目录的打开、切换和关闭，最近打开的目录，以及每个目录的现场（标签和当前标签）。
 
 use std::sync::PoisonError;
-use std::sync::atomic::Ordering;
 
 use super::*;
 
@@ -738,20 +737,21 @@ impl App {
         &mut self,
         change: impl FnOnce(&mut State) + Clone + Send + 'static,
     ) {
-        self.store_state(change, false);
+        self.store_state(change, Vec::new());
     }
 
     pub(in crate::app) fn update_lsp_state(
         &mut self,
+        roots: Vec<PathBuf>,
         change: impl FnOnce(&mut State) + Clone + Send + 'static,
     ) {
-        self.store_state(change, true);
+        self.store_state(change, roots);
     }
 
     fn store_state(
         &mut self,
         change: impl FnOnce(&mut State) + Clone + Send + 'static,
-        lsp_write: bool,
+        roots: Vec<PathBuf>,
     ) {
         let Some(path) = self.store.state_path.clone() else {
             change(&mut self.state);
@@ -761,12 +761,15 @@ impl App {
         let policy = &self.link.shared.lsp_policy;
         policy.recover_into(&mut self.state.lsp);
         let ticket = policy.ticket();
-        let failed = lsp_write.then(|| policy.write_failed.clone());
+        let failed = (!roots.is_empty()).then(|| policy.failed_writes.clone());
         let persisted = move |result: &std::io::Result<()>| {
             if result.is_err()
                 && let Some(failed) = &failed
             {
-                failed.store(true, Ordering::Release);
+                failed
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .extend(roots);
             }
             result.is_ok().then_some(ticket)
         };
@@ -831,11 +834,12 @@ impl App {
         state: State,
         lsp_ticket: Option<u64>,
     ) {
-        if request != self.store.state_requests {
-            return;
-        }
+        // 共享许可用自己的顺序；窗口之后的普通状态写入失败时也须采用这次成功回读。
         if let Some(ticket) = lsp_ticket {
             self.observe_lsp_state(ticket, &state.lsp);
+        }
+        if request != self.store.state_requests {
+            return;
         }
         let alias_changed = self
             .session_path()

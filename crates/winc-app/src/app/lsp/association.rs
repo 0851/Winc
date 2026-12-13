@@ -138,11 +138,15 @@ impl ServerKey {
 }
 
 impl Found {
+    pub(super) fn resolved(&self) -> Option<&ServerKey> {
+        self.server.as_ref().ok()
+    }
+
     pub(super) fn selected(&self) -> Option<&ServerKey> {
         match &self.reuse {
             Some(Reuse::Containing(key)) => Some(key),
             Some(Reuse::Navigation(key)) => key.as_deref(),
-            None => self.server.as_ref().ok(),
+            None => self.resolved(),
         }
     }
 
@@ -211,18 +215,15 @@ impl Manager {
 
     /// 导航目标的启动和停用只涉及它自己的项目，不涉及借用的服务器。
     pub(super) fn project_servers(&self, id: DocumentId) -> impl Iterator<Item = &ServerKey> {
-        let navigation = self.navigation_origin(id).is_some();
+        let select: fn(&Found) -> Option<&ServerKey> = if self.navigation_origin(id).is_some() {
+            Found::resolved
+        } else {
+            Found::selected
+        };
         self.probes
             .get(&id)
             .into_iter()
-            .flat_map(|probe| &probe.servers)
-            .filter_map(move |found| {
-                if navigation {
-                    found.server.as_ref().ok()
-                } else {
-                    found.selected()
-                }
-            })
+            .flat_map(move |probe| probe.keys_for(select))
     }
 
     pub(super) fn automatic_servers(&self, id: DocumentId) -> impl Iterator<Item = &ServerKey> {
@@ -390,6 +391,10 @@ impl App {
         });
         probe.navigated = origin.is_some();
         let link = origin.is_none_or(|origin| matches!(origin.phase, Phase::Pending));
+        if project && !adopted {
+            // 确认之前保留导航选择；手动启动仍只从文档所属项目取服务器。
+            probe.refresh_navigation(origin);
+        }
         if adopted {
             self.lsp.origins.remove(&id);
             self.lsp.trim_project_starts();

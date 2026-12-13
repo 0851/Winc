@@ -78,11 +78,11 @@ pub(super) fn remember_approval(policy: &mut LspState, root: &Path, record: &str
     ) != before
 }
 
-fn path_identity(path: &Path) -> Json {
+pub(super) fn path_identity(path: &Path) -> Json {
     Json::String(winc_lsp::file_uri(path).unwrap_or_else(|| path.to_string_lossy().into_owned()))
 }
 
-fn record_in_projects(record: &str, projects: &[Json]) -> bool {
+pub(super) fn record_in_projects(record: &str, projects: &[Json]) -> bool {
     Json::parse(record).is_some_and(|value| {
         value
             .as_array()
@@ -101,7 +101,6 @@ impl App {
             Background::Manifest(result) => self.manifest_checked(result),
             Background::Workspace(result) => self.finish_lsp_workspace(result),
             Background::Checked(checked) => self.lsp_checked(checked),
-            Background::Installed(result) => self.lsp_installed(result),
         }
     }
 
@@ -114,7 +113,7 @@ impl App {
         {
             return;
         }
-        self.post_lsp_offer(key);
+        self.post_lsp_offer(key, false);
     }
 
     /// 是否不经询问直接启动 `key`：模块开启，项目未设为不再询问，且用户为该项目启用过同一服务器
@@ -152,16 +151,19 @@ impl App {
                 .borrow_mut()
                 .retain(|old| !superseded(old));
         }
-        self.update_lsp_policy(move |policy| remember_approval(policy, &root, &record));
+        self.update_lsp_policy(std::slice::from_ref(&key.root), move |policy| {
+            remember_approval(policy, &root, &record)
+        });
     }
 
     /// 先更新共享许可，再把同一个修改交给状态写入线程。
     fn update_lsp_policy(
         &mut self,
+        roots: &[PathBuf],
         change: impl Fn(&mut LspState) -> bool + Clone + Send + 'static,
     ) {
         if self.link.shared.lsp_policy.change(&self.state.lsp, &change) {
-            self.update_lsp_state(move |state| {
+            self.update_lsp_state(roots.to_vec(), move |state| {
                 change(&mut state.lsp);
             });
         }
@@ -214,7 +216,6 @@ impl App {
         self.lsp.probes.clear();
         self.lsp.pending.clear();
         self.lsp.project_starts.clear();
-        self.lsp.requested = None;
         self.link.shared.lsp.borrow_mut().forget_exited();
         self.request_redraw();
     }
@@ -251,14 +252,6 @@ impl App {
             unused.remove(key);
         }
         self.close_lsp_offers(|key| unused.contains(key));
-        if self
-            .lsp
-            .requested
-            .as_ref()
-            .is_some_and(|key| unused.contains(key))
-        {
-            self.lsp.requested = None;
-        }
         self.sync_lsp_documents();
         let owner = self.lsp_owner();
         let hub = self.lsp_hub();
@@ -326,8 +319,7 @@ impl App {
                 matches!(&notice.action, Some(NoticeAction::EnableLsp(offered)) if *offered == key)
             });
             if !showing {
-                self.lsp.requested = Some(key.clone());
-                self.post_lsp_offer(key);
+                self.post_lsp_offer(key, true);
             }
         }
         true
@@ -336,19 +328,10 @@ impl App {
     /// 在提示栈中给出启用服务器的选择，说明一行写明服务器可能运行项目中的代码。
     ///
     /// 关闭提示或提示到期即为暂不启用。
-    pub(super) fn post_lsp_offer(&mut self, key: ServerKey) {
-        let requested = self.lsp.requested.as_ref() == Some(&key);
-        if requested {
-            self.lsp.requested = None;
-        }
-        if !self.lsp_enabled()
-            || self.link.shared.lsp.borrow().known(&key)
+    pub(super) fn post_lsp_offer(&mut self, key: ServerKey, requested: bool) {
+        if self.link.shared.lsp.borrow().known(&key)
             || (!requested && self.lsp_project_excluded(&key.root))
-            || !self
-                .editor
-                .documents
-                .iter()
-                .any(|doc| self.lsp.uses(doc.id, &key))
+            || self.lsp_offer_target(&key).is_none()
         {
             return;
         }
@@ -390,7 +373,7 @@ impl App {
         }
         let projects: Vec<_> = roots.iter().map(|root| path_identity(root)).collect();
         let excluded = roots.clone();
-        self.update_lsp_policy(move |policy| {
+        self.update_lsp_policy(&roots, move |policy| {
             let before = (
                 policy.approved.len(),
                 policy.ignored.len(),

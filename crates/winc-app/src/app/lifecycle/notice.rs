@@ -33,7 +33,10 @@ pub enum NoticeAction {
     /// 打开配置文件并定位到问题所在的行列。
     OpenConfig(PathBuf, usize, usize, Option<String>),
     /// 查看服务器日志或重新启动该服务器。
-    LspFailure(crate::app::lsp::ServerKey),
+    LspFailure {
+        key: crate::app::lsp::ServerKey,
+        wake: u64,
+    },
     /// 启用提示中列出的服务器。
     EnableLsp(crate::app::lsp::ServerKey),
     /// 在目标主机的终端中安装内置语言服务器。
@@ -114,7 +117,7 @@ impl NoticeAction {
     /// 第二个按钮的文字，没有此按钮时返回空值。
     pub(crate) fn secondary_label(&self) -> Option<&'static str> {
         match self {
-            Self::LspFailure(_) => Some(t!("lsp-retry")),
+            Self::LspFailure { .. } => Some(t!("lsp-retry")),
             Self::OpenConfig(..) => Some(t!("config-details")),
             _ => None,
         }
@@ -123,7 +126,7 @@ impl NoticeAction {
     /// 按钮上显示的文字。
     pub fn label(&self) -> &str {
         match self {
-            NoticeAction::LspFailure(_) => t!("lsp-show-log"),
+            NoticeAction::LspFailure { .. } => t!("lsp-show-log"),
             NoticeAction::OpenConfig(..) => t!("config-open"),
             NoticeAction::EnableLsp(_) => t!("lsp-enable"),
             NoticeAction::InstallLsp { label, .. } => label,
@@ -407,10 +410,10 @@ impl App {
             return;
         };
         match &card.action {
-            Some(NoticeAction::LspFailure(key)) => {
-                let key = key.clone();
+            Some(NoticeAction::LspFailure { key, wake }) => {
+                let (key, wake) = (key.clone(), *wake);
                 self.close_notice(id);
-                self.lsp_failure_action(&key, true);
+                self.lsp_failure_action(&key, wake, true);
             }
             Some(NoticeAction::OpenConfig(..)) => self.show_config_problems(),
             _ => {}
@@ -421,7 +424,7 @@ impl App {
     /// 执行提示上的按钮 `action` 对应的操作。
     pub(in crate::app) fn perform_notice_action(&mut self, action: NoticeAction) {
         match action {
-            NoticeAction::LspFailure(key) => self.lsp_failure_action(&key, false),
+            NoticeAction::LspFailure { key, wake } => self.lsp_failure_action(&key, wake, false),
             NoticeAction::OpenConfig(target, line, column, _) => {
                 self.open_file_tab(&target, false, false, None, None);
                 self.when_loaded(move |app| {

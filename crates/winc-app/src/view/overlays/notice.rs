@@ -40,7 +40,7 @@ pub(super) fn draw_notice(
     let detail = notice.detail.as_deref().unwrap_or_default();
     let wrap = matches!(
         notice.action,
-        Some(NoticeAction::OpenConfig(..) | NoticeAction::LspFailure(_))
+        Some(NoticeAction::OpenConfig(..) | NoticeAction::LspFailure { .. })
     );
     let rows = wrap
         .then(|| notice.wrapped_rows(room, small, |text| detail_rows(frame, text, small, room)));

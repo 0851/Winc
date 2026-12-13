@@ -157,6 +157,8 @@ pub enum UserEvent {
     Lsp(u64),
     /// 后台完成服务器查找、项目估算或进程采样。
     LspTask(Box<lsp::Background>),
+    /// 终端安装结束后，在原主机重新检查语言服务器。
+    LspInstallChecked(lsp::Installed),
 
     /// 打开或另存为面板已关闭；取消时路径为 `None`。
     Picked(Pick, Option<PathBuf>),

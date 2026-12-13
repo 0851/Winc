@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use winc_config::RunConfig;
 use winc_config::plugin::Platform;
 use winc_editor::format::{Formatter, LspInstall, ToolPlace};
+use winc_editor::shell::{Shell, VersionCheck};
 use winc_i18n::t;
 use winc_lsp::Server;
 
-use super::Background;
 use crate::app::plugins::program_platform;
 use crate::app::terminal::run::RunEntry;
 use crate::app::{App, NoticeAction, NoticeKind, UserEvent};
@@ -88,7 +88,18 @@ impl Install {
 pub struct Installed {
     server: &'static Server,
     place: ToolPlace,
-    found: bool,
+    pub(crate) found: bool,
+}
+
+impl Installed {
+    fn check(shell: &Shell, server: &'static Server, dir: &Path) -> Self {
+        let check = shell.check_lsp(server.languages[0], dir, Some(&server.command_line()));
+        Self {
+            server,
+            place: ToolPlace::of(dir),
+            found: check.program.is_ok() && !matches!(check.version, VersionCheck::Failed(_)),
+        }
+    }
 }
 
 impl App {
@@ -161,15 +172,13 @@ impl App {
 
     /// 提示历史中的操作只对仍缺少该服务器的文档有效。
     pub(in crate::app) fn install_offered_lsp(&mut self, install: Install, enable_terminal: bool) {
-        if self.lsp_enabled()
-            && self.lsp.probes.values().any(|probe| {
-                !self.lsp_off(probe.language)
-                    && probe
-                        .servers
-                        .iter()
-                        .any(|found| found.install.as_deref() == Some(&install))
-            })
-        {
+        if self.lsp.probes.values().any(|probe| {
+            self.current_lsp_probe(probe)
+                && probe
+                    .servers
+                    .iter()
+                    .any(|found| found.install.as_deref() == Some(&install))
+        }) {
             self.install_lsp(install, enable_terminal);
         }
     }
@@ -178,14 +187,10 @@ impl App {
     pub(super) fn install_from_settings(&mut self, install: Install) {
         let enable_terminal = !self.terminal_enabled();
         if self.is_settings_window() {
-            if let Some(settings) = self.link.key {
-                self.link.shared.request(crate::winc::Request::InstallLsp {
-                    settings,
-                    editor: self.settings.lsp_context.as_ref().map(|(key, _)| *key),
-                    install: Box::new(install),
-                    enable_terminal,
-                });
-            }
+            self.request_lsp_from_settings(crate::winc::LspSettingsAction::Install(
+                Box::new(install),
+                enable_terminal,
+            ));
             return;
         }
         self.close_settings();
@@ -249,19 +254,13 @@ impl App {
         };
         let shell = self.format.formatter.shell().clone();
         winc_editor::background::spawn_blocking(move || {
-            let found = shell
-                .lsp_program(server.languages[0], &dir, Some(&server.command_line()), &[])
-                .is_ok();
-            let result = Installed {
-                server,
-                place: ToolPlace::of(&dir),
-                found,
-            };
-            let _ = proxy.send_event(UserEvent::LspTask(Box::new(Background::Installed(result))));
+            let _ = proxy.send_event(UserEvent::LspInstallChecked(Installed::check(
+                &shell, server, &dir,
+            )));
         });
     }
 
-    pub(super) fn lsp_installed(&mut self, result: Installed) {
+    pub(crate) fn lsp_installed(&mut self, result: &Installed) {
         if !self.lsp_enabled() {
             return;
         }
@@ -272,25 +271,38 @@ impl App {
             );
             return;
         }
-        self.format.formatter.forget_tools();
-        self.reset_lsp_settings();
+        let settings = result.place.same(&ToolPlace::of(&self.lsp_settings_dir()));
         // 沿用打开文档时的确认流程，安装不授予项目权限。
         let ids: Vec<_> = self
             .lsp
             .probes
             .iter()
             .filter_map(|(&id, probe)| {
+                if !result.place.same(&ToolPlace::of(&probe.path)) {
+                    return None;
+                }
                 let matches = probe.servers.iter().any(|found| {
-                    found.install.as_ref().is_some_and(|install| {
-                        install.recipe.server == result.server
-                            || probe.configured.is_none()
-                                && result.server.auto
-                                && result.server.languages.contains(&probe.language)
-                    })
-                });
-                (matches && result.place.same(&ToolPlace::of(&probe.path))).then_some(id)
+                    found
+                        .install
+                        .as_ref()
+                        .is_some_and(|install| install.recipe.server == result.server)
+                }) || probe.keys().next().is_none()
+                    && probe.configured.is_none()
+                    && result.server.auto
+                    && result.server.languages.contains(&probe.language);
+                (matches && self.current_lsp_probe(probe)).then_some(id)
             })
             .collect();
+        if !settings && ids.is_empty() {
+            return;
+        }
+        self.format.formatter.forget_tools();
+        if settings {
+            self.reset_lsp_settings();
+        }
+        self.close_lsp_installs(|offer| {
+            offer.recipe.server == result.server && result.place.same(&ToolPlace::of(&offer.dir))
+        });
         for id in ids {
             self.lsp.probes.remove(&id);
             self.probe_lsp(id, false);
@@ -302,7 +314,7 @@ impl App {
 #[cfg(test)]
 #[test]
 fn standalone_settings_routes_install_to_its_editor_window() {
-    use crate::winc::{Request, Winc};
+    use crate::winc::{LspSettingsAction, Request, Winc};
 
     let blank = || {
         App::for_test(
@@ -334,10 +346,169 @@ fn standalone_settings_routes_install_to_its_editor_window() {
     assert!(!app.window.hidden);
     assert!(app.terminal.queued_run_configs().is_empty());
     let (requests, _) = winc.settle_for_test();
-    assert!(requests.contains(&Request::InstallLsp {
+    let action = LspSettingsAction::Install(Box::new(install), true);
+    assert!(requests.contains(&Request::LspFromSettings(
         settings,
-        editor: Some(editor),
-        install: Box::new(install),
-        enable_terminal: true,
-    }));
+        Some(editor),
+        action.clone()
+    )));
+
+    // 窗口失效时不能把同一请求悄悄交给另一窗口，也不能丢掉说明。
+    winc.app(editor).window.hidden = true;
+    winc.lsp_from_settings(None, settings, Some(editor), action);
+    let app = winc.app(settings);
+    assert!(!app.window.hidden);
+    assert_eq!(
+        app.overlays.alert.as_ref().unwrap().message,
+        t!("lsp-install-window-unavailable")
+    );
+    assert!(app.terminal.queued_run_configs().is_empty());
+}
+
+#[test]
+fn an_install_notice_does_not_follow_a_renamed_document() {
+    use super::{Found, Probe};
+    use winc_editor::format::LspInstallStatus;
+
+    let dir = std::env::temp_dir().join(format!("winc-lsp-install-notice-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = std::fs::canonicalize(dir).unwrap();
+    let path = dir.join("main.go");
+    let renamed = dir.join("notes.txt");
+    std::fs::write(&path, "package main\n").unwrap();
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    app.config.lsp_enabled = Some(true);
+    app.config.terminal_enabled = Some(true);
+    app.open_path(&path);
+    let id = app.editor.active().unwrap().id;
+    let install = Install {
+        recipe: LspInstall {
+            server: winc_lsp::servers_for("go").next().unwrap(),
+            via: "true",
+            command: "true",
+            status: LspInstallStatus::Available,
+        },
+        platform: program_platform(Some(&dir)).unwrap(),
+        dir: dir.clone(),
+    };
+    app.lsp.probes.insert(
+        id,
+        Probe {
+            id,
+            path: path.clone(),
+            language: "go",
+            folder: None,
+            configured: None,
+            plugin: false,
+            platform: None,
+            epoch: 0,
+            start: false,
+            navigated: false,
+            missing: None,
+            servers: vec![Found {
+                server: Err("fixture".into()),
+                vue: false,
+                reuse: None,
+                project: false,
+                install: Some(Box::new(install.clone())),
+            }],
+        },
+    );
+    assert!(app.current_lsp_probe(&app.lsp.probes[&id]));
+    app.post_lsp_install(NoticeKind::Info, "fixture".into(), Box::new(install));
+    let notice = app.notices.top().unwrap().id;
+    std::fs::rename(&path, &renamed).unwrap();
+    app.paths_moved(&path, &renamed);
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&renamed));
+    // 关闭终端后，有效的旧按钮只会再次提示开启终端，不会执行命令。
+    app.config.terminal_enabled = Some(false);
+    app.run_notice_action(notice);
+    assert!(!app.notices.cards().iter().any(|card| card.live()
+        && matches!(card.action, Some(NoticeAction::InstallLsp { .. }))));
+    assert!(app.terminal.queued_run_configs().is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_ready_install_refreshes_every_window_on_its_host() {
+    use crate::winc::{Recipient, Winc};
+    use winc_editor::format::LspInstallStatus;
+
+    let dir = std::env::temp_dir().join(format!("winc-lsp-install-shared-{}", std::process::id()));
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let vars = vec![("PATH".into(), bin.clone().into_os_string())];
+    let blank = || {
+        let mut app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+        app.config.lsp_enabled = Some(true);
+        app.config.lsp_auto_start = Some(false);
+        app.format.formatter = Formatter::with_vars(vars.clone());
+        app
+    };
+    let mut winc = Winc::new(None, None);
+    let owner = winc.add_detached(blank());
+    let locals = [winc.add_detached(blank()), winc.add_detached(blank())];
+    let remote = winc.add_detached(blank());
+    let server = winc_lsp::servers_for("go").next().unwrap();
+    for (i, key) in locals.into_iter().enumerate() {
+        let path = dir.join(format!("main{i}.go"));
+        std::fs::write(&path, "package main\n").unwrap();
+        let app = winc.app(key);
+        app.open_path(&path);
+        let id = app.editor.active().unwrap().id;
+        app.probe_lsp(id, false);
+        assert!(app.lsp.keys(id).next().is_none());
+    }
+    let host = winc_backend::Target::new("fixture@example.invalid").unwrap();
+    let remote_dir = winc_backend::virtual_path(&host, b"/project");
+    let app = winc.app(remote);
+    app.set_lsp_settings_context(Some((remote, remote_dir.clone())));
+    let install = Install {
+        recipe: LspInstall {
+            server,
+            via: "true",
+            command: "true",
+            status: LspInstallStatus::Available,
+        },
+        platform: program_platform(Some(&dir)).unwrap(),
+        dir: remote_dir,
+    };
+    app.post_lsp_install(NoticeKind::Info, "fixture".into(), Box::new(install));
+
+    let program = bin.join(server.name);
+    let shell = Shell::with_vars(vars);
+    winc_backend::testing::write_script(&program, "#!/bin/sh\nexit 1\n");
+    assert!(!Installed::check(&shell, server, &dir).found);
+    winc_backend::testing::write_script(&program, "#!/bin/sh\nprintf 'gopls fixture\\n'\n");
+    let ready = Installed::check(&shell, server, &dir);
+    assert!(ready.found);
+    winc.app(owner).window.hidden = true;
+    winc.settle_for_test();
+    assert!(!winc.keys().contains(&owner));
+    winc.lsp_install_checked(Recipient::Window(owner), &ready);
+
+    let mut offered = false;
+    for key in locals {
+        let app = winc.app(key);
+        let id = app.editor.active().unwrap().id;
+        assert!(app.lsp.keys(id).any(|key| key.program == program));
+        offered |= app.notices.cards().iter().any(|card| card.live()
+            && matches!(&card.action, Some(NoticeAction::EnableLsp(key)) if key.program == program));
+        assert!(app.state.lsp.approved.is_empty());
+    }
+    assert!(offered);
+    assert!(
+        winc.app(remote)
+            .notices
+            .top()
+            .is_some_and(|card| card.live())
+    );
+    std::fs::remove_dir_all(dir).unwrap();
 }

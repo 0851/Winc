@@ -49,7 +49,7 @@ pub(crate) use completion::{CompletionRow, symbol_kind};
 pub(super) use configured::{ProjectLspUpdate, ProjectStamp};
 pub(crate) use hub::Hub;
 use hub::{Delivery, Owner, Server};
-pub use install::Install;
+pub use install::{Install, Installed};
 pub(crate) use policy::Policy;
 pub(crate) use rename::RenameMarks;
 
@@ -156,7 +156,28 @@ impl Probe {
 
     /// 按顺序返回查找到的服务器。
     fn keys(&self) -> impl Iterator<Item = &ServerKey> {
-        self.servers.iter().filter_map(Found::selected)
+        self.keys_for(Found::selected)
+    }
+
+    fn own_keys(&self) -> impl Iterator<Item = &ServerKey> {
+        self.keys_for(Found::resolved)
+    }
+
+    /// 多条配置可能解析到同一服务器；保留第一次出现的顺序。
+    fn keys_for(
+        &self,
+        select: fn(&Found) -> Option<&ServerKey>,
+    ) -> impl Iterator<Item = &ServerKey> {
+        self.servers
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, found)| {
+                let key = select(found)?;
+                (!self.servers[..index]
+                    .iter()
+                    .any(|previous| select(previous) == Some(key)))
+                .then_some(key)
+            })
     }
 }
 
@@ -256,8 +277,6 @@ pub(crate) struct Manager {
     pull: pull::PullState,
     /// 供符号列表、大纲与粘滞滚动共用的缓存。
     symbols: symbols::Symbols,
-    /// 用户从状态栏要求显示启用提示的服务器，提示不受本项目不再询问的限制。
-    requested: Option<ServerKey>,
     /// 正在后台读取预览行的定义或引用列表。
     previews: Option<navigation::PlacePreviews>,
     /// 按插件清单检查的文档。
@@ -273,8 +292,7 @@ impl Manager {
 
     /// 返回各条命令原先查找到的服务器，复用其他服务器时仍返回原查找结果。
     fn own_keys(&self, id: DocumentId) -> impl Iterator<Item = &ServerKey> {
-        let servers = self.probes.get(&id).into_iter().flat_map(|p| &p.servers);
-        servers.filter_map(|found| found.server.as_ref().ok())
+        self.probes.get(&id).into_iter().flat_map(Probe::own_keys)
     }
 
     /// 文档 `id` 是否使用服务器 `key`。
@@ -500,7 +518,7 @@ impl App {
                 || probe.platform == super::plugins::program_platform(Some(&probe.path)))
             && probe.launches_with(&self.config.lsp_servers)
             && probe
-                .keys()
+                .own_keys()
                 .all(|key| self.lsp.projects.matches(key, &probe.path))
     }
 
@@ -633,14 +651,29 @@ impl App {
         }
     }
 
+    /// 只为仍有有效查找结果的文档显示和接受启用提示。
+    fn lsp_offer_target(&self, key: &ServerKey) -> Option<DocumentId> {
+        let eligible = |doc: &Document| {
+            self.lsp
+                .project_servers(doc.id)
+                .any(|candidate| candidate == key)
+                && self
+                    .lsp
+                    .probes
+                    .get(&doc.id)
+                    .is_some_and(|probe| self.current_lsp_probe(probe))
+        };
+        self.editor
+            .active()
+            .filter(|doc| eligible(doc))
+            .or_else(|| self.editor.documents.iter().find(|doc| eligible(doc)))
+            .map(|doc| doc.id)
+    }
+
     /// 接受启用提示，文档仍在窗口中时启动所列服务器。
     pub(in crate::app) fn enable_lsp(&mut self, key: ServerKey) {
-        let present =
-            self.editor.documents.iter().any(|doc| {
-                doc.supports_lsp() && self.lsp.automatic_servers(doc.id).any(|k| k == &key)
-            });
-        if present {
-            self.start_project_servers(&[key], None);
+        if let Some(id) = self.lsp_offer_target(&key) {
+            self.start_project_servers(&[key], Some(id));
         }
     }
 
@@ -736,12 +769,13 @@ impl App {
         let projects = &self.lsp.projects;
         let mut unused = std::collections::HashSet::new();
         self.lsp.probes.retain(|_, probe| {
-            let mut keep = probe.launches_with(settings);
-            for key in probe.keys() {
-                if !key.launches_with(settings) || !projects.matches(key, &probe.path) {
-                    unused.insert(key.clone());
-                    keep = false;
-                }
+            let keep = probe.launches_with(settings)
+                && probe
+                    .own_keys()
+                    .all(|key| projects.matches(key, &probe.path))
+                && probe.keys().all(|key| key.launches_with(settings));
+            if !keep {
+                unused.extend(probe.keys().cloned());
             }
             keep
         });
@@ -1386,7 +1420,6 @@ pub enum Background {
     Project(configured::Loaded),
     /// 设置页中一条服务器命令的检查结果。
     Checked(settings::Checked),
-    Installed(install::Installed),
     /// 后台读取完毕的工作区编辑。
     Workspace(workspace::WorkspaceResult),
     /// 已从协议列换算为字符列的语义标记。

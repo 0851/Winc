@@ -166,23 +166,27 @@ pub(super) fn string_map(
 
 /// 返回 `lsp.servers` 要写出的值；没有任何一项时不写出。
 pub(super) fn servers_json(servers: &BTreeMap<String, LspServer>) -> Option<Json> {
-    let entry = |server: &LspServer| {
-        let env = (!server.env.is_empty()).then(|| {
-            let pairs = server
-                .env
-                .iter()
-                .map(|(k, v)| (k.as_str(), Json::String(v.clone())));
-            ("env", Json::object(pairs))
-        });
-        let fields = [
-            server.settings.clone().map(|value| ("settings", value)),
-            (server.initialization_options.clone()).map(|value| ("initializationOptions", value)),
-            env,
-        ];
-        Json::object(fields.into_iter().flatten())
-    };
     let pairs = servers
         .iter()
-        .map(|(name, server)| (name.as_str(), entry(server)));
+        .map(|(name, server)| (name.as_str(), server_json(server)));
     (!servers.is_empty()).then(|| Json::object(pairs))
+}
+
+pub(in crate::config) fn server_json(server: &LspServer) -> Json {
+    let env = (!server.env.is_empty()).then(|| {
+        let pairs = server
+            .env
+            .iter()
+            .map(|(k, v)| (k.as_str(), Json::String(v.clone())));
+        ("env", Json::object(pairs))
+    });
+    let fields = [
+        server.settings.clone().map(|value| ("settings", value)),
+        server
+            .initialization_options
+            .clone()
+            .map(|value| ("initializationOptions", value)),
+        env,
+    ];
+    Json::object(fields.into_iter().flatten())
 }

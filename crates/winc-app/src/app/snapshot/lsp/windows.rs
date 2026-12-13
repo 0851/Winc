@@ -428,3 +428,91 @@ fn reloading_state_stops_a_running_server_only_when_the_project_is_disabled() {
     assert_eq!(starts(&ws.trace), 1);
     finish(winc, ws);
 }
+
+#[test]
+fn unrelated_failed_save_does_not_discard_a_successful_permission_reload() {
+    use winc_config::State;
+
+    let ws = workspace("lsp-revoke-before-failed-recents-save");
+    let path = ws.dir.join("state.json");
+    let mut winc = Winc::new(None, None);
+    let key = window(&mut winc, &ws, &ws.dir, &ws.dir.join("short.rs"));
+    winc.app(key).store.state_path = Some(path.clone());
+    winc.app(key).enable_lsp(ws.key.clone());
+    wait(&mut winc, |winc| diagnosed(winc.app(key)));
+    let (_, result) = State::update(&path, &State::default(), |state| {
+        state.lsp.approved.clear();
+        state.lsp.disabled.push(ws.dir.clone());
+    });
+    result.unwrap();
+
+    let app = winc.app(key);
+    let reloaded = State::read(&path).unwrap().unwrap();
+    let previous = app.state.clone();
+    let ticket = app.link.shared.lsp_policy.ticket();
+    app.store.state_requests += 2;
+    let latest = app.store.state_requests;
+    // 回读成功，但回执送达前已提交另一次普通状态写入，且该写入失败。
+    app.state_stored(latest - 1, reloaded, Some(ticket));
+    app.state_stored(latest, previous, None);
+
+    wait(&mut winc, |winc| !winc.lsp_running_for_test());
+    assert!(methods(&ws.trace).iter().any(|m| m == "shutdown"));
+    finish(winc, ws);
+}
+
+#[test]
+fn failed_project_state_write_does_not_block_another_projects_revocation() {
+    use crate::app::input::context_menu::MenuCommand;
+    use winc_config::State;
+
+    let running = workspace("lsp-revoke-after-write-failure");
+    let unrelated = workspace("lsp-project-write-failure");
+    let path = running.dir.join("state.json");
+    let mut winc = Winc::new(None, None);
+    let a = window(
+        &mut winc,
+        &running,
+        &running.dir,
+        &running.dir.join("short.rs"),
+    );
+    winc.app(a).store.state_path = Some(path.clone());
+    winc.app(a).enable_lsp(running.key.clone());
+    wait(&mut winc, |winc| diagnosed(winc.app(a)));
+    let old = std::fs::read(&path).unwrap();
+
+    let b = window(
+        &mut winc,
+        &unrelated,
+        &unrelated.dir,
+        &unrelated.dir.join("short.rs"),
+    );
+    let app = winc.app(b);
+    app.store.state_path = Some(path.clone());
+    let id = app.editor.active().unwrap().id;
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    app.run_lsp_command(MenuCommand::LspSilence, id);
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, old).unwrap();
+    let (_, written) = State::update(&path, &State::default(), |state| {
+        state.lsp.approved.clear();
+        state.lsp.disabled.push(running.dir.clone());
+    });
+    written.unwrap();
+
+    winc.app(a).reload_state();
+    wait(&mut winc, |winc| !winc.lsp_running_for_test());
+    assert!(
+        methods(&running.trace)
+            .iter()
+            .any(|method| method == "shutdown")
+    );
+    let app = winc.app(b);
+    app.config.lsp_auto_start = Some(true);
+    app.forget_lsp_probes();
+    app.probe_lsp(id, false);
+    assert!(!winc.lsp_running_for_test());
+    finish(winc, running);
+    std::fs::remove_dir_all(unrelated.dir).unwrap();
+}

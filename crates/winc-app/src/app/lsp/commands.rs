@@ -346,8 +346,7 @@ impl App {
                 .partition(|key| key.project.is_some() && !key.approved(&policy))
         };
         for key in offered {
-            self.lsp.requested = Some(key.clone());
-            self.post_lsp_offer(key);
+            self.post_lsp_offer(key, true);
         }
         self.start_project_servers(&keys, Some(id));
         for (error, install) in errors {

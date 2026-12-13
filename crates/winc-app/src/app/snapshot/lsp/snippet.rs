@@ -82,3 +82,41 @@ fn snippet_lsp_inserts_before_resolve_and_adds_late_imports() {
         finish_server_fixture(app, dir);
     }
 }
+
+#[test]
+fn equivalent_command_forms_request_completion_once() {
+    use winc_config::{Config, Json};
+
+    let (mut app, dir, key, trace) = server_app("lsp-completion-command-forms", false);
+    let line = app.config.lsp_commands["rust"][0].line.clone();
+    let argv = winc_config::split_tool_command(&line, None).unwrap();
+    let structured = Json::object([
+        ("command", Json::String(argv[0].clone())),
+        (
+            "args",
+            Json::Array(argv[1..].iter().cloned().map(Json::String).collect()),
+        ),
+    ]);
+    let text = format!(
+        r#"{{"lsp":{{"commands":{{"rust":[{},{}]}}}}}}"#,
+        Json::String(line).compact(),
+        structured.compact()
+    );
+    app.config.lsp_commands = Config::parse(&text).0.lsp_commands;
+    next_run(&mut app);
+    let id = app.editor.active().unwrap().id;
+    app.probe_lsp(id, false);
+    let mut app = attach(app, key);
+    app.show_lsp_completion();
+    wait_for(&mut app, |app| {
+        !app.preview.markdown.suggest.hits.is_empty()
+    });
+    assert_eq!(
+        methods(&trace)
+            .iter()
+            .filter(|m| m.as_str() == "textDocument/completion")
+            .count(),
+        1
+    );
+    finish_server_fixture(app, dir);
+}

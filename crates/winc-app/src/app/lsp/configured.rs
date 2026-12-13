@@ -114,6 +114,8 @@ pub(super) type ProjectServers = BTreeMap<String, Arc<ProjectOptions>>;
 /// 与启用记录绑定的项目选项，运行中的服务器只使用已确认的版本。
 #[derive(Debug)]
 pub(crate) struct ProjectOptions {
+    /// 提供选项的工作区目录，不一定等于服务器的项目根目录。
+    source: PathBuf,
     pub(super) digest: String,
     settings: Option<Json>,
     initialization: Option<Json>,
@@ -121,7 +123,7 @@ pub(crate) struct ProjectOptions {
 
 impl PartialEq for ProjectOptions {
     fn eq(&self, other: &Self) -> bool {
-        self.digest == other.digest
+        self.source == other.source && self.digest == other.digest
     }
 }
 
@@ -129,12 +131,13 @@ impl Eq for ProjectOptions {}
 
 impl std::hash::Hash for ProjectOptions {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.source.hash(state);
         self.digest.hash(state);
     }
 }
 
 /// 为指定了项目选项的服务器分别计算启用记录所用的摘要。
-fn project_servers(options: Servers) -> ProjectServers {
+fn project_servers(source: &Path, options: Servers) -> ProjectServers {
     options
         .into_iter()
         .filter_map(|(name, server)| {
@@ -155,6 +158,7 @@ fn project_servers(options: Servers) -> ProjectServers {
             Some((
                 name,
                 Arc::new(ProjectOptions {
+                    source: source.to_owned(),
                     digest,
                     settings,
                     initialization,
@@ -428,17 +432,18 @@ impl App {
             return false;
         }
         project.read = None;
-        project.stamp = stamp;
         let recheck = std::mem::take(&mut project.recheck);
         if let Some(update) = options {
-            let mut options = project_servers(update.servers);
+            // 只缓存已采用的配置；取得文件信息不代表内容已成功读取。
+            project.stamp = stamp;
+            let mut options = project_servers(root, update.servers);
             for name in update.invalid {
                 if let Some(previous) = project.options.as_ref().and_then(|old| old.get(&name)) {
                     options.insert(name, Arc::clone(previous));
                 }
             }
             let changed = project.options.as_ref() != Some(&options);
-            project.options = Some(options);
+            let previous = project.options.replace(options);
             let mut waiting = std::mem::take(&mut project.waiting);
             waiting.retain(|id, pending| {
                 self.editor.document(*id).is_some_and(|doc| {
@@ -447,6 +452,9 @@ impl App {
                         && self.project_for_lsp(&pending.path) == Some(root)
                 })
             });
+            if changed && let Some(previous) = &previous {
+                self.retire_stale_project_servers(root, previous);
+            }
             if changed && (!self.lsp.probes.is_empty() || !self.lsp.pending.is_empty()) {
                 let ids = self
                     .editor
@@ -457,11 +465,10 @@ impl App {
                         if !path.starts_with(root) || waiting.contains_key(&doc.id) {
                             return None;
                         }
-                        let stale = self.lsp.probes.get(&doc.id).is_some_and(|probe| {
-                            probe
-                                .keys()
-                                .any(|key| !self.lsp.projects.matches(key, path))
-                        });
+                        let stale = self
+                            .lsp
+                            .own_keys(doc.id)
+                            .any(|key| !self.lsp.projects.matches(key, path));
                         (stale || self.lsp.pending.contains_key(&doc.id)).then_some(doc.id)
                     })
                     .collect::<Vec<_>>();
@@ -477,6 +484,37 @@ impl App {
             self.read_lsp_project(root.to_owned(), None);
         }
         true
+    }
+
+    /// 停止该项目刚换掉的选项所对应的进程，包括仍被导航文档借用的进程。
+    fn retire_stale_project_servers(&mut self, root: &Path, previous: &ProjectServers) {
+        let Some(options) = self
+            .lsp
+            .projects
+            .folders
+            .get(root)
+            .and_then(|project| project.options.as_ref())
+        else {
+            return;
+        };
+        let hub = self.lsp_hub();
+        let mut hub = hub.borrow_mut();
+        let stale: Vec<_> = hub
+            .servers()
+            .filter_map(|(key, _)| {
+                let project = key.project.as_ref()?;
+                let name = server_name(&key.program);
+                (previous.get(&name) == Some(project) && options.get(&name) != Some(project))
+                    .then(|| key.clone())
+            })
+            .collect();
+        for key in &stale {
+            hub.revoke(key, self.lsp_owner());
+        }
+        drop(hub);
+        if !stale.is_empty() {
+            self.receive_lsp();
+        }
     }
 }
 
@@ -575,6 +613,29 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn a_failed_content_read_does_not_cache_the_project_file_stamp() {
+        let root = std::env::temp_dir().join(format!(
+            "winc-lsp-project-read-retry-{}",
+            std::process::id()
+        ));
+        let path = project_config_path(&root);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"lsp":{"servers":{"gopls":{"settings":{}}}}}"#).unwrap();
+        let mut app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+        let ticket = app.begin_lsp_project(&root);
+        let stamp = ProjectStamp::read(&root);
+        assert!(matches!(stamp, ProjectStamp::File(_)));
+        assert!(app.accept_lsp_project(&root, &ticket, stamp, None));
+        assert!(app.needs_project(&root));
+        app.read_lsp_project(root.clone(), None);
+        assert!(!app.needs_project(&root));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// 程序为 `program`、带有 Winc 自己的选项 `own` 的服务器。
     fn key(program: &str, own: Option<&str>) -> ServerKey {
         ServerKey {
@@ -661,7 +722,7 @@ mod tests {
         let mut plugin = old.clone();
         plugin.plugin_env = true;
         assert_eq!(plugin.configured(servers, None).env[0].1, "user");
-        let options = project_servers(project.lsp_servers);
+        let options = project_servers(&old.root, project.lsp_servers);
         let launch = old.clone().configured(servers, Some(&options));
         assert_eq!(
             launch.env,
@@ -684,7 +745,7 @@ mod tests {
                 "ruff":{"initializationOptions":{"a":[A]},"settings":{"a":{"x":X}}}}}}"#
                 .replace('A', &a.to_string())
                 .replace('X', &x.to_string());
-            let options = project_servers(Config::parse(&source).0.lsp_servers);
+            let options = project_servers(&old.root, Config::parse(&source).0.lsp_servers);
             old.clone().configured(servers, Some(&options))
         };
         assert!(configured(0, 4).may_auto_start(&state, true));

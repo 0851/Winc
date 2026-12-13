@@ -1121,6 +1121,14 @@ impl App {
             return false;
         }
 
+        let Some(doc) = self.editor.document(id) else {
+            return false;
+        };
+        let target = to.as_deref().or(doc.path.as_deref());
+        let user_config = target.is_some_and(|path| self.is_user_config(path));
+        if user_config && !self.check_user_config_encoding(doc.encoding) {
+            return false;
+        }
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };
@@ -1176,7 +1184,10 @@ impl App {
         };
         if (background || remote) && to.is_none() {
             match doc.begin_save() {
-                Ok(Some(job)) => {
+                Ok(Some(mut job)) => {
+                    if user_config {
+                        job.require_private_permissions();
+                    }
                     self.save_in_background(id, job, quiet);
                     if background {
                         return true;
@@ -1195,9 +1206,13 @@ impl App {
                 }
             }
         }
-        let result = match to {
-            Some(path) => doc.save_as(path),
-            None => doc.save(),
+        let result = if user_config {
+            doc.save_private(to)
+        } else {
+            match to {
+                Some(path) => doc.save_as(path),
+                None => doc.save(),
+            }
         };
         let name = doc.name().into_owned();
 

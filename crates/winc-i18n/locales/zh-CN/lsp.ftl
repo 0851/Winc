@@ -52,6 +52,7 @@ lsp-command-relative = 语言服务器命令须为绝对路径或程序名
 lsp-command-invalid = 语言服务器命令无效：{ $error }
 lsp-command-not-found = 在本机路径「{ $command }」下未找到可执行文件
 lsp-host-unavailable = 无法查询语言服务器所在的主机
+lsp-install-window-unavailable = 请在所选主机上打开编辑窗口，再重试安装。
 lsp-start-failed = 无法启动「{ $server }」
 lsp-fell-back = 「{ $from }」无法启动：{ $reason }。可改用「{ $to }」
 lsp-typescript-no-tsserver = TypeScript 7 不再提供「typescript-language-server」所需的 tsserver.js。请在项目中或全局安装 typescript 7 以使用它自带的语言服务器（「tsc --lsp --stdio」），或安装 5.x 或 6.x 版本的 typescript

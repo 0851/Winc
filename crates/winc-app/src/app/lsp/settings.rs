@@ -307,7 +307,7 @@ impl App {
         self.lsp.checks.done.get(&key)?.install.as_deref()
     }
 
-    fn lsp_settings_dir(&self) -> PathBuf {
+    pub(super) fn lsp_settings_dir(&self) -> PathBuf {
         self.settings
             .lsp_context
             .as_ref()
@@ -538,10 +538,18 @@ impl App {
     /// 设置节（[`Server::section`]）时写成 `{"settings": {"<设置节>": {}}}`，否则写成
     /// `{"settings": {}}`，光标放在最内层的 `{}` 之间，可以直接填写服务器的选项。
     fn settings_edit_lsp_server(&mut self, id: &'static str, slot: usize) {
-        let (Some(name), Some(path)) = (
-            self.lsp_server_name(id, slot),
-            self.store.config_path.clone(),
-        ) else {
+        let Some(name) = self.lsp_server_name(id, slot) else {
+            return;
+        };
+        if self.is_settings_window() {
+            self.request_lsp_from_settings(crate::winc::LspSettingsAction::Edit(name));
+        } else {
+            self.open_lsp_server_settings(name);
+        }
+    }
+
+    pub(crate) fn open_lsp_server_settings(&mut self, name: String) {
+        let Some(path) = self.store.config_path.clone() else {
             return;
         };
         let section = settings_section(&name);
@@ -587,6 +595,17 @@ impl App {
                 app.go_to(line, col, len);
             }
         });
+    }
+
+    pub(super) fn request_lsp_from_settings(&self, action: crate::winc::LspSettingsAction) {
+        if let Some(settings) = self.link.key {
+            let editor = self.settings.lsp_context.as_ref().map(|(key, _)| *key);
+            self.link
+                .shared
+                .request(crate::winc::Request::LspFromSettings(
+                    settings, editor, action,
+                ));
+        }
     }
 
     /// 提交语言 `id` 第 `slot` 个服务器的命令并写回配置；`command` 为 `None`（清空）时主服务器按
@@ -753,7 +772,7 @@ impl App {
     /// 返回不写语言 `id` 的服务器命令时所用的命令：打开的目录在远端主机上时为全局的设置，否则
     /// （或全局没有写时）为内置的服务器 `default`。没有时返回 `None`。
     fn lsp_fallback(&self, id: &str, default: Option<String>) -> Option<Vec<LspCommand>> {
-        let global = (self.settings.listed.remote_host).and(self.config.lsp_commands.get(id));
+        let global = self.workspace_host().and(self.config.lsp_commands.get(id));
         global
             .cloned()
             .or_else(|| default.map(|default| vec![default.into()]))
@@ -764,8 +783,8 @@ impl App {
     /// 打开的目录在远端主机上时写入这台主机的 `lspCommands`，去掉后改用全局的设置，否则写入
     /// 全局的 `lsp.commands`。
     fn write_lsp_commands(&mut self, id: &str, commands: Option<Vec<LspCommand>>) {
-        if self.settings.listed.remote_host.is_some() {
-            self.update_host(|host| {
+        if let Some(host) = self.workspace_host() {
+            self.update_host_at(host.as_str(), |host| {
                 match commands {
                     Some(commands) => host.lsp_commands.insert(id.to_owned(), commands),
                     None => host.lsp_commands.remove(id),

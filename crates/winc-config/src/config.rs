@@ -1105,7 +1105,7 @@ impl Config {
     ///
     /// 各节和各项按固定顺序写出，按严格 JSON 编码，不写注释。
     pub fn to_json(&self) -> String {
-        self.render(None)
+        self.render(None, None)
     }
 
     /// 名为 `name` 的设置（节名加键名如 `editor.size`，或顶层的键如 `theme`）是否写了值；
@@ -1140,7 +1140,11 @@ impl Config {
     /// - 相对 `base` 修改过的项写 `self` 中的值，`self` 中没有值的项不写出。
     /// - 没有修改的项和节按原文件写出，包括读入时报告并忽略的值（例如超出范围的值）。
     /// - 不认识的键原样保留：节内的键写在该节已知的项之后，顶层的键写在最后。
-    fn render(&self, original: Option<(&BTreeMap<String, Json>, &Config)>) -> String {
+    fn render(
+        &self,
+        original: Option<(&BTreeMap<String, Json>, &Config)>,
+        mut servers: Option<BTreeMap<String, Json>>,
+    ) -> String {
         /// 顶层的一项：按固定顺序写出的一节，或单个值。
         enum Entry<'a> {
             Section(&'a str, Vec<(&'a str, Json)>),
@@ -1179,7 +1183,12 @@ impl Config {
             let mut items: Vec<(&str, Json)> = fields
                 .iter()
                 .filter_map(|field| {
-                    let current = if name == "plugins" && changed(field) {
+                    let current = if name == "lsp"
+                        && field.key == "servers"
+                        && let Some(servers) = servers.take()
+                    {
+                        (!servers.is_empty()).then_some(Json::Object(servers))
+                    } else if name == "plugins" && changed(field) {
                         original.map_or_else(
                             || (field.write)(self),
                             |(_, base)| {
@@ -1315,23 +1324,31 @@ impl Config {
         let original = root.as_ref().and_then(|(root, _)| root.as_object());
         let comments = root.as_ref().is_some_and(|&(_, comments)| comments);
 
-        let edited = if let Some(source) = original.and(std::str::from_utf8(&old).ok()) {
-            let source = if source.trim().is_empty() {
-                "{}\n"
+        let (edited, servers) =
+            if let Some((root, source)) = original.zip(std::str::from_utf8(&old).ok()) {
+                let source = if source.trim().is_empty() {
+                    "{}\n"
+                } else {
+                    source
+                };
+                let edited = edit::prepare_command_save(self, base, source)?;
+                let servers = if edited.is_none() {
+                    edit::merge_lsp_server_settings(self, base, root)?
+                } else {
+                    None
+                };
+                (edited, servers)
             } else {
-                source
+                (None, None)
             };
-            edit::prepare_command_save(self, base, source)?
-        } else {
-            None
-        };
         let mut backup = None;
         if edited.is_none() && (original.is_none() || comments) {
             let path = path.with_extension("json.bak");
             write_private(&path, old)?;
             backup = Some(Backup { path, comments });
         }
-        let text = edited.unwrap_or_else(|| self.render(original.map(|root| (root, base))));
+        let text =
+            edited.unwrap_or_else(|| self.render(original.map(|root| (root, base)), servers));
         let config = Config::parse(&text).0;
         if config.has_credentials() {
             write_private(path, text)?;

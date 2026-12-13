@@ -61,6 +61,7 @@ lsp-command-relative = The language server command must be an absolute path or a
 lsp-command-invalid = Invalid language server command: { $error }
 lsp-command-not-found = No executable at “{ $command }” on this machine
 lsp-host-unavailable = Cannot query the language server’s host
+lsp-install-window-unavailable = Open an editor window on the selected host and try installing again.
 lsp-start-failed = Could not start “{ $server }”
 lsp-fell-back = “{ $from }” could not start: { $reason }. “{ $to }” is available instead
 lsp-typescript-no-tsserver = TypeScript 7 no longer includes the tsserver.js that “typescript-language-server” needs. Install typescript 7 in the project or globally to use its own language server (“tsc --lsp --stdio”), or install typescript 5.x or 6.x

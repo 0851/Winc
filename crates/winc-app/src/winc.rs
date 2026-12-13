@@ -9,6 +9,7 @@ mod plugin_runs;
 mod plugin_watch;
 mod quit;
 mod settings;
+pub use settings::LspSettingsAction;
 mod theme_watch;
 
 use std::cell::{Cell, RefCell};
@@ -112,17 +113,8 @@ pub enum Request {
     NewWindowFile(PathBuf),
     /// 打开或聚焦全局单例的独立「设置」窗口。
     OpenSettings(SettingsTarget),
-    /// 从独立设置窗口在对应编辑窗口的可见终端中安装语言服务器。
-    InstallLsp {
-        /// 发起安装的设置窗口。
-        settings: WindowKey,
-        /// 打开设置时依据的编辑窗口。
-        editor: Option<WindowKey>,
-        /// 在目标主机已核对的安装方式。
-        install: Box<crate::app::lsp::Install>,
-        /// 是否可以同时开启终端模块。
-        enable_terminal: bool,
-    },
+    /// 从独立设置窗口把语言服务器操作交给编辑窗口。
+    LspFromSettings(WindowKey, Option<WindowKey>, LspSettingsAction),
     /// 从设置窗口在最近活跃的主编辑窗口中打开文件（没有主编辑窗口时新建一个）。
     OpenInEditor(PathBuf),
     /// 从设置窗口在最近活跃的主编辑窗口中打开插件只读文档标签。
@@ -921,18 +913,9 @@ impl Winc {
                     Request::OpenSettings(target) => {
                         self.open_settings_window(event_loop, target);
                     }
-                    Request::InstallLsp {
-                        settings,
-                        editor,
-                        install,
-                        enable_terminal,
-                    } => self.install_lsp_from_settings(
-                        event_loop,
-                        settings,
-                        editor,
-                        *install,
-                        enable_terminal,
-                    ),
+                    Request::LspFromSettings(settings, editor, action) => {
+                        self.lsp_from_settings(Some(event_loop), settings, editor, action);
+                    }
                     Request::OpenInEditor(file) => {
                         if let Some(key) = self.editor_window_for_settings(event_loop)
                             && let Some(app) = self.by_key(key)
@@ -1403,6 +1386,7 @@ impl ApplicationHandler<Envelope> for Winc {
             }
             // 语言服务器由各窗口共用：取出事件后在收尾时交给各窗口。
             UserEvent::Lsp(wake) => self.shared.lsp.borrow_mut().drain(Some(wake)),
+            UserEvent::LspInstallChecked(result) => self.lsp_install_checked(envelope.to, &result),
             UserEvent::PluginCommandFinished(done) => {
                 self.plugin_command_finished(event_loop, envelope.to, done);
             }

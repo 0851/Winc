@@ -226,6 +226,19 @@ fn tool_setting(setting: Setting) -> Option<(Task, &'static str)> {
 pub(crate) const ZOOM_STEPS: [u16; 9] = [70, 80, 90, 100, 110, 125, 150, 175, 200];
 
 impl App {
+    /// 独立设置不绘制编辑器的通知栈，失败时用窗口内提示框说明原因。
+    pub(crate) fn show_settings_error(&mut self, message: &str) {
+        use crate::app::lifecycle::alert::AlertButton;
+        self.show_in_app_alert(
+            message,
+            "",
+            vec![AlertButton::cancel(t!("common-close"))],
+            None,
+            false,
+            |_, _| None,
+        );
+    }
+
     /// 从设置里打开一个可编辑文件：独立设置窗口路由到最近活跃的主编辑窗口，浮层模式关闭设置并在当前窗口打开。
     pub(in crate::app) fn open_from_settings(&mut self, path: PathBuf) {
         if self.is_settings_window() {
@@ -259,7 +272,11 @@ impl App {
         context: Option<(crate::winc::WindowKey, PathBuf)>,
     ) {
         if self.settings.lsp_context != context {
+            self.settings_cancel_field();
             self.settings.lsp_context = context;
+            self.settings.cache = None;
+            self.settings.error = None;
+            self.refresh_host_rows();
             self.reset_lsp_settings();
         }
     }
@@ -1124,10 +1141,14 @@ impl App {
                     self.adopt_config(saved.config);
                 }
             }
-            Err(e) => self.notify(
-                NoticeKind::Error,
-                t!("settings-config-write-failed", error = e.to_string()),
-            ),
+            Err(e) => {
+                let message = t!("settings-config-write-failed", error = e.to_string());
+                if self.is_settings_window() {
+                    self.show_settings_error(&message);
+                } else {
+                    self.notify(NoticeKind::Error, message);
+                }
+            }
         }
     }
 }

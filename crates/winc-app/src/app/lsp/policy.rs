@@ -1,21 +1,23 @@
 //! 同一进程的语言服务器许可，以及状态文件回执的顺序。
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use winc_config::LspState;
+use winc_config::{Json, LspState};
 
 use crate::app::App;
+
+use super::prompt::{path_identity, record_in_projects};
 
 #[derive(Debug, Default)]
 pub(crate) struct Policy {
     value: OnceCell<RefCell<LspState>>,
     next: Cell<u64>,
     applied: Cell<u64>,
-    /// 未落盘的许可变更仍在本进程有效，磁盘中的旧值不能将其撤销。
-    pub(crate) write_failed: Arc<AtomicBool>,
+    /// 未落盘的项目；写入线程须在回执送达前登记失败。
+    pub(crate) failed_writes: Arc<Mutex<BTreeSet<PathBuf>>>,
 }
 
 impl Policy {
@@ -54,15 +56,8 @@ impl Policy {
             return Vec::new();
         }
         let mut current = self.state(initial).borrow_mut();
-        if *current == *stored {
-            // 其他写入已使磁盘与内存一致，可重新接收后续变更。
-            self.applied.set(ticket);
-            self.write_failed.store(false, Ordering::Release);
-            return Vec::new();
-        }
-        if self.write_failed.load(Ordering::Acquire) {
-            return Vec::new();
-        }
+        let mut stored = stored.clone();
+        self.preserve_failed_projects(&current, &mut stored);
         self.applied.set(ticket);
         // 项目此前已免提示也可能刚被停用；两种决定不能按同一例外去重。
         let excluded = stored
@@ -77,9 +72,49 @@ impl Policy {
             )
             .cloned()
             .collect();
-        current.clone_from(stored);
+        *current = stored;
         excluded
     }
+
+    /// 只保留未落盘项目的本地决定；别的项目继续采用文件中的状态。
+    fn preserve_failed_projects(&self, current: &LspState, stored: &mut LspState) {
+        let mut failed = self
+            .failed_writes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        failed.retain(|root| {
+            let project = [path_identity(root)];
+            let local = project_approvals(current, &project);
+            if local == project_approvals(stored, &project)
+                && current.ignored.contains(root) == stored.ignored.contains(root)
+                && current.disabled.contains(root) == stored.disabled.contains(root)
+            {
+                return false;
+            }
+            stored
+                .approved
+                .retain(|record| !record_in_projects(record, &project));
+            stored.approved.extend(local.into_iter().cloned());
+            for (local, disk) in [
+                (&current.ignored, &mut stored.ignored),
+                (&current.disabled, &mut stored.disabled),
+            ] {
+                disk.retain(|path| path != root);
+                if local.contains(root) {
+                    disk.push(root.clone());
+                }
+            }
+            true
+        });
+    }
+}
+
+fn project_approvals<'a>(state: &'a LspState, project: &[Json]) -> BTreeSet<&'a String> {
+    state
+        .approved
+        .iter()
+        .filter(|record| record_in_projects(record, project))
+        .collect()
 }
 
 impl App {

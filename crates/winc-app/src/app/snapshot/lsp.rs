@@ -235,6 +235,39 @@ fn server_app(name: &str, fail: bool) -> (App, PathBuf, ServerKey, PathBuf) {
     (app, dir, key, trace)
 }
 
+#[test]
+fn a_failure_notice_does_not_restart_a_recovered_server() {
+    use crate::app::{NoticeAction, input::context_menu::MenuCommand};
+
+    let (mut app, dir, key, trace) = server_app("lsp-old-failure-notice", true);
+    app.run_top_notice_action();
+    let failure = |card: &crate::app::Notice| {
+        card.live()
+            && matches!(&card.action, Some(NoticeAction::LspFailure { key: failed, .. }) if *failed == key)
+    };
+    wait_for(&mut app, |app| app.notices.cards().iter().any(&failure));
+    let notice = app
+        .notices
+        .cards()
+        .iter()
+        .find(|card| failure(card))
+        .unwrap()
+        .id;
+    winc_backend::testing::write_script(&key.program, &SERVER.replace("= fail ]", "= never ]"));
+    let id = app.editor.active().unwrap().id;
+    app.run_lsp_command(MenuCommand::LspRestart, id);
+    wait_for(&mut app, |app| {
+        app.editor.active().unwrap().lsp_diagnostics(0..2).count() == 2
+    });
+    assert_eq!(starts(&trace), 2);
+
+    app.secondary_notice_action(notice);
+    assert!(app.editor.active().unwrap().lsp_attached());
+    assert_eq!(starts(&trace), 2);
+    assert!(!methods(&trace).iter().any(|method| method == "shutdown"));
+    finish_server_fixture(app, dir);
+}
+
 /// 轮询应用接收的协议事件，直到断言条件满足。
 ///
 /// 超时时报告状态项及其悬停提示，提示中含启动失败的原因。
@@ -521,6 +554,55 @@ fn external_definition_reuses_its_source_with_project_initialization_options() {
     });
     assert!(opened_on(&trace, &source, &path));
     assert_eq!(starts(&trace), 1);
+
+    let id = app.editor.active().unwrap().id;
+    std::fs::write(
+        &options,
+        r#"{"lsp":{"servers":{"fake-ls":{"initializationOptions":{"fixture":false}}}}}"#,
+    )
+    .unwrap();
+    app.lsp_projects_changed(true, std::slice::from_ref(&options));
+    wait_for(&mut app, |app| !app.lsp_running());
+    assert!(!app.editor.document(id).unwrap().lsp_attached());
+    assert!(methods(&trace).iter().any(|method| method == "shutdown"));
+    finish_server_fixture(app, source);
+    std::fs::remove_dir_all(target).unwrap();
+}
+
+#[test]
+fn confirming_a_navigation_targets_project_options_starts_its_server() {
+    use crate::app::{NoticeAction, input::context_menu::MenuCommand};
+
+    let (mut app, source, target, trace, other_trace) =
+        external_definition_app("lsp-enable-navigation-target");
+    let config = winc_config::project_config_path(&target);
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(
+        &config,
+        r#"{"lsp":{"servers":{"fake-ls":{"settings":{"fixture":true}}}}}"#,
+    )
+    .unwrap();
+    app.read_lsp_project(target.clone(), None);
+    let path = target.join("short.rs");
+    app.jump_to(0, 3, 0);
+    app.go_to_definition();
+    wait_for(&mut app, |app| {
+        app.editor.active().unwrap().path.as_ref() == Some(&path)
+            && opened_on(&trace, &source, &path)
+    });
+    let id = app.editor.active().unwrap().id;
+    app.run_lsp_command(MenuCommand::LspStart, id);
+    assert!(app.editor.document(id).unwrap().lsp_attached());
+    assert!(opened_on(&trace, &source, &path));
+    let notice = app.notices.cards().iter().find(|notice| {
+        notice.live() && matches!(&notice.action, Some(NoticeAction::EnableLsp(key)) if key.root == target && key.project.is_some())
+    }).unwrap().id;
+    app.run_notice_action(notice);
+    wait_for(&mut app, |_| {
+        (opened_on(&trace, &target, &path) || opened_on(&other_trace, &target, &path))
+            && !opened_on(&trace, &source, &path)
+    });
+    assert!(!app.state.lsp.approved.is_empty());
     finish_server_fixture(app, source);
     std::fs::remove_dir_all(target).unwrap();
 }

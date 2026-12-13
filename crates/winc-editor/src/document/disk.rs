@@ -3,13 +3,15 @@
 
 use super::*;
 
-use winc_backend::fs::{Metadata, SaveError, SaveOptions, Stamp};
+use winc_backend::fs::{Metadata, Stamp};
 use winc_i18n::t;
 
 use super::progress::{Counted, ReadProgress};
 
 mod append;
 mod save_job;
+pub(super) use save_job::write_atomic;
+use save_job::write_rope;
 pub use save_job::{HandedSave, SaveJob, Saved};
 
 /// [`Document::check_disk`] 的结果。
@@ -245,6 +247,22 @@ impl Document {
     /// 文档没有路径或只读、文本含当前编码无法表示的字符、大文件的原文件在打开后被其他程序
     /// 修改，或写入失败时返回 `std::io::Error`。
     pub fn save(&mut self) -> io::Result<()> {
+        self.save_with_privacy(false)
+    }
+
+    /// 保存用户配置；本机 Unix 上的目标以私有权限原子替换。
+    ///
+    /// # Errors
+    ///
+    /// 与普通保存相同；无法私有地替换目标时不写入。
+    pub fn save_private(&mut self, to: Option<PathBuf>) -> io::Result<()> {
+        match to {
+            Some(path) => self.save_as_with_privacy(path, true),
+            None => self.save_with_privacy(true),
+        }
+    }
+
+    fn save_with_privacy(&mut self, private: bool) -> io::Result<()> {
         let Some(path) = &self.path else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -258,7 +276,7 @@ impl Document {
 
         // 符号链接写入其指向的文件，不替换链接本身。
         let target = winc_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
-        let written = self.write_content(&target)?;
+        let written = self.write_content(&target, private)?;
         self.history.mark_saved();
         (self.disk_mtime, self.disk_len) = (written.modified, written.len);
         self.conflict = false;
@@ -273,17 +291,21 @@ impl Document {
     /// `std::io::Error`。
     pub fn write_copy(&self, path: &Path) -> io::Result<()> {
         let target = winc_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        self.write_content(&target).map(drop)
+        self.write_content(&target, false).map(drop)
     }
 
     /// 把文档的内容按当前的编码写到 `target`，先写临时文件再改名替换，返回写入后的文件信息。
-    fn write_content(&self, target: &Path) -> io::Result<Metadata> {
+    fn write_content(&self, target: &Path, private: bool) -> io::Result<Metadata> {
         let bom = self.encoding == Encoding::Utf8Bom;
 
         let written = match &self.text {
-            Content::Rope(rope) => {
-                write_rope(target, rope, self.encoding, self.escape_origin.as_deref())?
-            }
+            Content::Rope(rope) => write_rope(
+                target,
+                rope,
+                self.encoding,
+                self.escape_origin.as_deref(),
+                private,
+            )?,
             Content::Large(large) => {
                 // 改动表中的片段引用原文件的字节范围；原文件被其他程序原地修改后，按这些范围
                 // 写出的内容是错误的。
@@ -292,7 +314,9 @@ impl Document {
                 }
 
                 // 片段引用原文件的字节范围，原地写入会在读取这些片段之前截断原文件。
-                write_atomic(target, bom, false, |out| large.write_as(out, self.encoding))?
+                write_atomic(target, bom, false, private, |out| {
+                    large.write_as(out, self.encoding)
+                })?
                 // 继续引用被替换掉的原文件（打开着的句柄仍指向原来的内容），与新文件内容相同：
                 // 重新打开要按文件大小重建行索引，同步保存在界面线程上执行（另存为、关闭前保存），
                 // 不在这里做。原文件占的磁盘空间在文档关闭或重新载入时释放。
@@ -310,6 +334,10 @@ impl Document {
     ///
     /// 与 [`Document::save`] 相同。
     pub fn save_as(&mut self, path: PathBuf) -> io::Result<()> {
+        self.save_as_with_privacy(path, false)
+    }
+
+    fn save_as_with_privacy(&mut self, path: PathBuf, private: bool) -> io::Result<()> {
         let before = (
             self.path.clone(),
             self.highlighter.clone(),
@@ -317,7 +345,7 @@ impl Document {
             self.editorconfig.clone(),
         );
         self.set_path(path);
-        let result = self.save();
+        let result = self.save_with_privacy(private);
         if result.is_err() {
             (
                 self.path,
@@ -1425,64 +1453,6 @@ fn read_large(
         None if raw.has_bom() => Ok((raw, Encoding::Lossy)),
         _ => raw.decode_file(chosen, progress),
     }
-}
-
-/// 把 `write` 写出的内容原子地保存到 `path`，返回写入后的文件信息，见 [`winc_backend::fs::save`]。
-///
-/// `bom` 为 `true` 时先写入 UTF-8 BOM；`in_memory` 为 `true` 时写出的内容全部在内存中，改名替换
-/// 不可行或会改变文件属性的情况改为原地写入。WSL 发行版中的文件经 Windows 改名替换会丢失 Linux
-/// 权限和属主：内存中的内容原地写入，大文件由发行版把权限复制到临时文件。
-///
-/// # Errors
-///
-/// 目标文件只读、改名替换会改变文件身份，或写入失败时返回 `std::io::Error`。
-pub(super) fn write_atomic(
-    path: &Path,
-    bom: bool,
-    in_memory: bool,
-    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-) -> io::Result<Metadata> {
-    let in_distro = crate::wsl::locate_here(path).is_some();
-    let keep_identity = |target: &Path, temp: &Path| crate::wsl::keep_identity(target, temp);
-    let options = SaveOptions {
-        bom,
-        in_memory,
-        prefer_in_place: in_distro,
-        before_replace: in_distro.then_some(&keep_identity),
-    };
-    match winc_backend::fs::save(path, &options, write) {
-        Ok(written) => Ok(written),
-        Err(SaveError::ReadOnly) => Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            t!("editor-file-read-only"),
-        )),
-        Err(SaveError::IdentityWouldChange) => Err(io::Error::other(t!("editor-large-identity"))),
-        Err(SaveError::TemporaryFile) => Err(io::Error::other(t!("editor-temp-file-failed"))),
-        Err(SaveError::Io(error)) => Err(error),
-    }
-}
-
-/// 把 `rope` 按编码 `encoding` 写到 `target`，先写临时文件再改名替换，返回写入后的文件信息。
-///
-/// 非 UTF-8 编码（GBK、UTF-16 等）按原编码写回；遇到该编码无法表示的字符时不写入，并在错误
-/// 信息中指出该字符。
-///
-/// 按 Unicode 转义保存时未修改的行按 `origin` 中原来的写法写回。
-fn write_rope(
-    target: &Path,
-    rope: &Rope,
-    encoding: Encoding,
-    origin: Option<&charset::EscapeOrigin>,
-) -> io::Result<Metadata> {
-    if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
-        return write_atomic(target, encoding == Encoding::Utf8Bom, true, |out| {
-            rope.chunks()
-                .try_for_each(|chunk| out.write_all(chunk.as_bytes()))
-        });
-    }
-    let bytes = charset::encode_with(&rope.to_string(), encoding, origin)
-        .map_err(|c| unencodable(c, encoding))?;
-    write_atomic(target, false, true, |out| out.write_all(&bytes))
 }
 
 pub(super) fn unencodable(c: char, encoding: Encoding) -> io::Error {

@@ -606,3 +606,57 @@ fn configuration_diagnostics_hide_malformed_credential_values() {
     assert_eq!(problems[0].field, "ai.apiKey");
     assert!(!problems[0].message.contains("1234567890123456"));
 }
+
+#[test]
+fn saving_server_settings_preserves_other_servers_and_reports_same_entry_conflicts() {
+    let dir =
+        std::env::temp_dir().join(format!("winc-server-settings-merge-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.json");
+    let base = Config::parse(r#"{"lsp":{"servers":{"gopls":{}}}}"#).0;
+    let edited = Config::parse(r#"{"lsp":{"servers":{"gopls":{"settings":{}},"ruff":{}}}}"#).0;
+    std::fs::write(
+        &path,
+        r#"{"lsp":{"servers":{"gopls":{"future":true,"env":{}},"clangd":{"initializationOptions":{"current":true}}}}}"#,
+    )
+    .unwrap();
+    let saved = edited.save_to(&path, &base).unwrap();
+    assert!(saved.config.lsp_servers.contains_key("ruff"));
+    assert!(saved.config.lsp_servers["gopls"].settings.is_some());
+    assert!(
+        saved.config.lsp_servers["clangd"]
+            .initialization_options
+            .is_some()
+    );
+    let written = std::fs::read_to_string(&path).unwrap();
+    let raw = Json::parse(&written).unwrap();
+    assert_eq!(
+        raw.get("lsp")
+            .unwrap()
+            .get("servers")
+            .unwrap()
+            .get("gopls")
+            .unwrap()
+            .get("future"),
+        Some(&Json::Bool(true))
+    );
+
+    let disk = r#"{"lsp":{"servers":{"gopls":{"settings":{"current":true}},"ruff":{}}}}"#;
+    std::fs::write(&path, disk).unwrap();
+    let mut remove = saved.config.clone();
+    remove.lsp_servers.remove("gopls");
+    assert!(remove.save_to(&path, &saved.config).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), disk);
+
+    // 有效 JSON 中未完成的手工编辑，也不能被新增条目覆盖。
+    for disk in [
+        r#"{"lsp":{"servers":{"gopls":{},"ruff":["unfinished"]}}}"#,
+        r#"{"lsp":{"servers":{"gopls":{"settings":"unfinished"}}}}"#,
+        r#"{"lsp":{"servers":["unfinished"]}}"#,
+    ] {
+        std::fs::write(&path, disk).unwrap();
+        assert!(edited.save_to(&path, &base).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), disk);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -2,6 +2,7 @@
 
 use super::*;
 use winc_config::ConfigProblem;
+use winc_editor::Encoding;
 use winc_lsp::{Diagnostic, Position, Range, Severity};
 
 const SOURCE: u64 = u64::MAX - 1;
@@ -54,11 +55,33 @@ impl Snapshot {
 }
 
 impl App {
+    /// 统一配置保存、诊断和管理员重试对用户配置路径的判断。
+    pub(in crate::app) fn is_user_config(&self, path: &Path) -> bool {
+        self.store
+            .config_path
+            .as_deref()
+            .is_some_and(|config| config == path || self.editor.document_path(config) == path)
+    }
+
+    /// 用户配置的编码必须和启动时的读取方式一致。
+    pub(in crate::app) fn check_user_config_encoding(&mut self, encoding: Encoding) -> bool {
+        if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
+            true
+        } else {
+            self.notify(NoticeKind::Error, t!("workspace-save-config-utf8"));
+            false
+        }
+    }
+
     /// 仅为支持检查的配置文件保留快照。
     pub(in crate::app) fn config_snapshot(&self, id: DocumentId) -> Option<Snapshot> {
         let doc = self.editor.document(id)?;
         let path = doc.path.as_ref()?;
-        let kind = self.config_kind(path)?;
+        let kind = if self.is_user_config(path) {
+            Kind::User
+        } else {
+            self.config_kind(path)?
+        };
         Some(Snapshot {
             kind,
             path: path.clone(),
@@ -121,7 +144,7 @@ impl App {
             self.set_config_fixes(id, revision, &problems);
             self.plugin_diagnostics_changed();
         }
-        let saved_user = saved && self.store.config_path.as_ref() == Some(&path);
+        let saved_user = saved && self.is_user_config(&path);
         if saved_user || (loaded && self.store.problems.iter().any(|p| p.path == path)) {
             self.update_config_notice(&problems, |p| p.path == path);
         }
