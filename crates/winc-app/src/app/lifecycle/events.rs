@@ -403,7 +403,11 @@ impl App {
                 // Animation 事务提交。在此同步绘制，新画面在同一事务中提交；只标记待重绘则绘制推迟
                 // 到之后的事件循环，其间显示固定在左上角的上一帧画面。
                 self.request_redraw();
-                self.redraw();
+                // Wayland 上改由随后的 `RedrawRequested` 绘制：它在合成器发出帧回调之后才送达，
+                // 窗口被遮挡时不会在这里等合成器释放缓冲。
+                if !self.waits_for_callback() {
+                    self.redraw();
+                }
             }
             WindowEvent::ThemeChanged(theme) => self.system_theme_changed(theme),
             WindowEvent::Focused(focused) => {
@@ -575,6 +579,7 @@ impl App {
         if !focused {
             self.cancel_touch();
             self.set_recording(false);
+            self.frame.after_paint = None;
         }
 
         if focused {

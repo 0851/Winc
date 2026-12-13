@@ -89,8 +89,7 @@ impl App {
             | CommitTarget::OtherDirStage(..) => self.press_other_action(target),
             CommitTarget::OtherBranch(repo) => {
                 self.press_other(CommitTarget::OtherRepository(repo));
-                self.paint_now();
-                self.open_branch_picker(GitAnchor::Branch);
+                self.paint_then(|app| app.open_branch_picker(GitAnchor::Branch));
             }
             CommitTarget::OtherGroupCheck(_)
             | CommitTarget::OtherGroupFiles(..)
