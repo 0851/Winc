@@ -109,7 +109,7 @@ impl App {
                 language,
             ),
             DiffSide::new(t!("git-disk-conflict-side-unsaved"), &mine, None, language),
-            self.editor.indent_heuristic,
+            self.editor.diff_indent_heuristic,
         );
         if view.is_identical() {
             self.take_disk_version(id);

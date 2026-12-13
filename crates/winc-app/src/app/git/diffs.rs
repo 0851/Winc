@@ -462,7 +462,7 @@ impl App {
         let oid = self.status_in(&root, |s| s.oid.clone()).flatten();
         let sender = self.git.prepared.0.clone();
         let links = self.editor.folder_links();
-        let indent_heuristic = self.editor.indent_heuristic;
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_git(UserEvent::GitContent, move |tool| {
             let view = match &tool {
                 Ok(git) => prepare(

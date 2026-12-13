@@ -53,7 +53,7 @@ impl App {
         let exclude = old.files_exclude != new.files_exclude;
         let diff_layout = old.diff_inline != new.diff_inline;
         let diff_collapse = old.diff_collapse_unchanged != new.diff_collapse_unchanged;
-        let indent_heuristic = old.indent_heuristic != new.indent_heuristic;
+        let diff_indent = old.diff_indent_heuristic != new.diff_indent_heuristic;
         let staging_view = old.git_staging_area != new.git_staging_area;
         let combined_view = old.git_combined_diff != new.git_combined_diff;
         let language = old.language != new.language;
@@ -149,8 +149,8 @@ impl App {
         if diff_collapse {
             self.apply_diff_collapse();
         }
-        if indent_heuristic {
-            self.apply_indent_heuristic();
+        if diff_indent {
+            self.apply_diff_indent_heuristic();
         }
         if diff_layout {
             self.apply_diff_layout();

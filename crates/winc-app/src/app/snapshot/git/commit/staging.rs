@@ -39,12 +39,9 @@ fn file_state(app: &App, path: &Path) -> Option<bool> {
 fn picks(app: &App) -> Vec<winc_core::diff::Pick> {
     let view = app.editor.active().unwrap().diff.as_deref().unwrap();
     let entry = app.diff_entry(view).unwrap();
-    app.git.commit.hunk_inclusions(
-        entry,
-        view,
-        app.active_diff_kind(),
-        app.editor.indent_heuristic,
-    )
+    app.git
+        .commit
+        .hunk_inclusions(entry, view, app.active_diff_kind())
 }
 
 /// 没有暂存任何内容时提交全部更改（含未跟踪的文件）：先询问，确认后暂存再提交；勾选「不再

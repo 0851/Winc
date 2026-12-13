@@ -801,7 +801,7 @@ impl App {
         let revision = snapshot.as_ref().map(|s| s.revision);
         let oid = tab.oid.clone();
         let links = self.editor.folder_links();
-        let indent_heuristic = self.editor.indent_heuristic;
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_git(UserEvent::GitCombined, move |tool| {
             // 先取大小和修改时间再读：读的时候文件又变了，下次刷新时仍看得出来。
             let stamp = (kind == DiffKind::Whole && revision.is_none())
@@ -1083,8 +1083,7 @@ impl App {
         self.combined_restore_head(anchor);
     }
 
-    /// 缩进启发式变了（`editor.indentHeuristic`）：合并差异视图里各段按新开关重新比较，
-    /// 视口顶边所在的段停在原处。
+    /// 差异缩进启发式变了（`editor.diffIndentHeuristic`）：各段重新计算，视口顶边所在的段停在原处。
     pub(in crate::app) fn apply_combined_indent_heuristic(&mut self, on: bool) {
         let anchor = self.combined_anchor();
         let Some(tab) = self.git.combined.as_mut() else {

@@ -554,7 +554,7 @@ impl App {
             &head,
             &index,
             &work,
-            self.editor.indent_heuristic,
+            self.editor.diff_indent_heuristic,
             std::slice::from_ref(&target),
         );
         let staged = match (&pick[0], line) {
@@ -692,8 +692,12 @@ impl App {
             let Some(view) = view else {
                 continue;
             };
-            // 比较期间左侧已变化（`HEAD` 变化、标签内容被替换），或已应用更新的结果时，丢弃该结果。
-            if view.source.is_some_and(|s| s >= done.revision) || view.old.text != done.old {
+            // 比较期间左侧已变化（`HEAD` 变化、标签内容被替换）、缩进启发式开关已变，或已应用
+            // 更新的结果时，丢弃该结果。
+            if view.source.is_some_and(|s| s >= done.revision)
+                || view.old.text != done.old
+                || done.compared.indent_heuristic() != view.indent_heuristic()
+            {
                 continue;
             }
             view.apply(done.new, done.compared);
@@ -1176,20 +1180,22 @@ impl App {
         self.request_redraw();
     }
 
-    /// 使所有已打开和之后打开的差异按设置（`indentHeuristic`）切分改动。
-    ///
-    /// 开关改变后重新比较各差异标签；改动段数变化时已展开的折叠和聚焦作废（与
-    /// [`DiffView::set_indent_heuristic`] 相同）。
-    pub(in crate::app) fn apply_indent_heuristic(&mut self) {
-        let on = self.config.indent_heuristic != Some(false);
-        self.editor.indent_heuristic = on;
+    /// 切换差异缩进启发式（`editor.diffIndentHeuristic`）：更新所有已打开的差异标签、
+    /// 合并差异视图和三栏合并视图的对齐结果。
+    pub(in crate::app) fn apply_diff_indent_heuristic(&mut self) {
+        let on = self.config.diff_indent_heuristic != Some(false);
+        self.editor.diff_indent_heuristic = on;
         for doc in &mut self.editor.documents {
-            let Some(view) = doc.diff.as_deref_mut() else {
-                continue;
-            };
-            view.set_indent_heuristic(on);
+            if let Some(view) = doc.diff.as_deref_mut() {
+                view.set_indent_heuristic(on);
+            }
         }
         self.apply_combined_indent_heuristic(on);
+        self.git.changes.recompute_marks();
+        if let Some(panes) = self.git.merge.panes.as_mut() {
+            panes.aligned = None;
+            panes.aligning = None;
+        }
         self.relayout();
         self.clamp_scroll();
         self.request_redraw();

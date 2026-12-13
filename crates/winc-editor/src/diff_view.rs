@@ -244,16 +244,16 @@ pub struct Compared {
     hunks: Vec<LineHunk>,
     inline: Vec<Option<InlineMarks>>,
     keys: Vec<u64>,
+    indent_heuristic: bool,
 }
 
 impl Compared {
-    /// 比较 `old` 和 `new`，缩进启发式默认开启（git 的 `--indent-heuristic` 默认行为）。
+    /// 比较 `old` 和 `new`（默认启用缩进启发式）。
     pub fn new(old: &Rope, new: &Rope) -> Compared {
-        Compared::new_with(old, new, true)
+        Self::new_with(old, new, true)
     }
 
-    /// 比较 `old` 和 `new`，`indent_heuristic` 为真时把纯新增/纯删除挪到缩进更自然的位置
-    /// （[`winc_core::diff::line_hunks_with`]）。
+    /// 比较 `old` 和 `new`，`indent_heuristic` 为真时按缩进启发式切分纯新增/纯删除。
     ///
     /// 按块提交用的 key 直接由比较时切分的行计算（切分方式同 `diff::pick_changes`），不必把每段
     /// 改动的每一行另行复制为 `String`。
@@ -275,7 +275,13 @@ impl Compared {
             hunks,
             inline,
             keys,
+            indent_heuristic,
         }
+    }
+
+    /// 返回计算该结果时使用的缩进启发式开关。
+    pub fn indent_heuristic(&self) -> bool {
+        self.indent_heuristic
     }
 }
 
@@ -368,7 +374,7 @@ pub struct DiffView {
     hunk_knots: Vec<usize>,
     /// 是否折叠长段未改动的内容。
     collapse: bool,
-    /// 是否把纯新增/纯删除挪到缩进更自然的位置（`editor.indentHeuristic`）；影响比较时的切分。
+    /// 是否按缩进启发式切分纯新增/纯删除（`editor.diffIndentHeuristic`）。
     indent_heuristic: bool,
     /// 是否单栏显示：未改动的行只显示一次，每段改动先排左侧的行，再排右侧的行。
     unified: bool,
@@ -449,12 +455,13 @@ impl DiffView {
         Self::new_with(old, new, true)
     }
 
-    /// 同 [`DiffView::new`]，但比较时按 `indent_heuristic` 决定是否启用缩进启发式。
+    /// 同 [`DiffView::new`]，按 `indent_heuristic` 决定是否启用缩进启发式。
     pub fn new_with(old: DiffSide, new: DiffSide, indent_heuristic: bool) -> DiffView {
         let Compared {
             hunks,
             inline,
             keys,
+            ..
         } = Compared::new_with(&old.text, &new.text, indent_heuristic);
         let mut view = DiffView {
             old,
@@ -552,7 +559,7 @@ impl DiffView {
         self.take_compared(compared);
     }
 
-    /// 改变缩进启发式开关并按新开关重新比较两侧（`editor.indentHeuristic`）；开关相同时不做任何事。
+    /// 切换缩进启发式并按新开关重新比较两侧；开关未变时不做任何事。
     pub fn set_indent_heuristic(&mut self, on: bool) {
         if self.indent_heuristic == on {
             return;
@@ -562,7 +569,7 @@ impl DiffView {
         self.take_compared(compared);
     }
 
-    /// 本视图比较时使用的缩进启发式开关（`editor.indentHeuristic`）。
+    /// 返回当前视图使用的缩进启发式开关。
     pub fn indent_heuristic(&self) -> bool {
         self.indent_heuristic
     }

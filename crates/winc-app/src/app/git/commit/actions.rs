@@ -929,9 +929,9 @@ impl App {
             return;
         }
         let sender = self.git.commit.results.0.clone();
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.git.commit.busy |= current;
         let unchecked: Vec<PathBuf> = partial.iter().map(|(path, _)| path.clone()).collect();
-        let indent_heuristic = self.editor.indent_heuristic;
         self.spawn_git(UserEvent::GitCommit, move |tool| {
             let result = tool.as_ref().map_err(unusable).and_then(|git| {
                 match to {

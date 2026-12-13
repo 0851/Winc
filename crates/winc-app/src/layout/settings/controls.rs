@@ -153,7 +153,7 @@ impl Setting {
             | Setting::LineNumbers
             | Setting::DiffInline
             | Setting::DiffCollapse
-            | Setting::IndentHeuristic
+            | Setting::DiffIndentHeuristic
             | Setting::StatusBar
             | Setting::FullTabNames
             | Setting::CloseTabOnDoubleClick

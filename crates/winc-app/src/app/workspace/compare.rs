@@ -200,7 +200,7 @@ impl App {
         let language = right.highlighter.language();
         let sender = self.disk.compares.results.0.clone();
         let titles = names.clone();
-        let indent_heuristic = self.editor.indent_heuristic;
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_then(UserEvent::FilesCompared, move || {
             let [old_title, new_title] = titles;
             let view = DiffView::new_with(
@@ -244,7 +244,7 @@ impl App {
             })
             .collect();
         let sender = self.disk.compares.results.0.clone();
-        let indent_heuristic = self.editor.indent_heuristic;
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_then(UserEvent::FilesCompared, move || {
             for (left, right, titles, paths, opened) in titled {
                 let view = compare_view(paths, titles, opened, indent_heuristic);

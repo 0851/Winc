@@ -29,6 +29,8 @@ pub(super) enum StageJob {
         on: bool,
         /// `hunk` 所在的差异：分开显示时它是「暂存区 ↔ 工作区」或「上次提交 ↔ 暂存区」的一段。
         kind: DiffKind,
+        /// 计算 `hunk` 时使用的缩进启发式开关。
+        indent_heuristic: bool,
     },
 }
 
@@ -153,7 +155,7 @@ impl App {
         on: bool,
     ) {
         let [head, index, work] = texts;
-        let indent_heuristic = self.editor.indent_heuristic;
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         let next = if on {
             stage(head, index, work, indent_heuristic, &hunk, line)
         } else {
@@ -170,8 +172,6 @@ impl App {
         };
         // `HEAD` 中没有的文件：暂存区中有内容时是新增，全部取消暂存后恢复为未跟踪。
         let fresh = entry.untracked() || entry.staged == Some(Change::Added);
-        // 这里只问「有没有改动」，不问改动切在哪里，所以用不带缩进启发式的 `line_hunks`
-        // 就够：启发式只挪动切分位置，不会把有改动变成没有改动。
         let staged = !line_hunks(head, &next).is_empty();
         let unstaged = !line_hunks(&next, work).is_empty();
         shown.staged = match (staged, fresh) {
@@ -194,6 +194,7 @@ impl App {
             line,
             on,
             kind: DiffKind::Whole,
+            indent_heuristic,
         });
     }
 
@@ -214,8 +215,8 @@ impl App {
             return;
         };
         let (old, new) = (view.old.text.to_string(), view.new.text.to_string());
+        let indent_heuristic = view.indent_heuristic();
         let staging = kind == DiffKind::Unstaged;
-        let indent_heuristic = self.editor.indent_heuristic;
         let next = if staging {
             take_hunk(&old, &new, indent_heuristic, &hunk, line)
         } else {
@@ -280,12 +281,14 @@ impl App {
             .commit
             .set_index_text(entry.path.clone(), Some(next));
         let path = entry.path.clone();
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.push_staging(StageJob::Part {
             path,
             hunk,
             line,
             on,
             kind,
+            indent_heuristic,
         });
     }
 
@@ -393,7 +396,6 @@ impl App {
         };
         self.git.commit.staging_running = true;
         let sender = self.git.commit.results.0.clone();
-        let indent_heuristic = self.editor.indent_heuristic;
         self.run_git_job(move |git, root| {
             let result = git.and_then(|git| match job {
                 StageJob::Add(paths) => git.stage(root, &paths).map(drop),
@@ -404,6 +406,7 @@ impl App {
                     line,
                     on,
                     kind,
+                    indent_heuristic,
                 } => write_part(
                     git,
                     root,

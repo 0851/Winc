@@ -43,29 +43,28 @@ pub struct LineHunk {
 /// `\r`）不算改动，有无换行符不同仍算改动。差异太大、超出逐行差分的上限时，首尾相同的行之间
 /// 整段算作一处改动。
 pub fn line_hunks(old: &str, new: &str) -> Vec<LineHunk> {
+    line_hunks_with(old, new, false)
+}
+
+/// 返回从 `old` 到 `new` 的各段改动；`indent_heuristic` 为真时启用缩进启发式，将纯新增/纯删除
+/// 滑动到更符合代码缩进结构的切分位置。
+pub fn line_hunks_with(old: &str, new: &str, indent_heuristic: bool) -> Vec<LineHunk> {
     let (a, b) = (lines(old), lines(new));
-    hunks(&eol_free(&a), &eol_free(&b))
+    hunks_with(&a, &b, indent_heuristic)
         .into_iter()
         .map(|(old, new)| LineHunk { old, new })
         .collect()
 }
 
-/// 返回从 `old` 到 `new` 的各段改动，`indent_heuristic` 为真时按缩进挑选切分位置。
-pub fn line_hunks_with(old: &str, new: &str, indent_heuristic: bool) -> Vec<LineHunk> {
-    if !indent_heuristic {
-        return line_hunks(old, new);
-    }
-    let (a, b) = (lines(old), lines(new));
-    let (ea, eb) = (eol_free(&a), eol_free(&b));
+/// 逐行比较 `a` 与 `b`，`indent_heuristic` 为真时在 Myers 之后执行改动组滑动与缩进启发式。
+fn hunks_with(a: &[&str], b: &[&str], indent_heuristic: bool) -> Vec<Hunk> {
+    let (ea, eb) = (eol_free(a), eol_free(b));
     let found = hunks(&ea, &eb);
-    // 缩进只看行的内容，换行符有没有、写成什么都不影响缩进。
-    fn contents<'a>(eol: &'a [(&'a str, bool)]) -> Vec<&'a str> {
-        eol.iter().map(|(text, _)| *text).collect()
+    if indent_heuristic {
+        compact::compact_hunks(&ea, &eb, &found)
+    } else {
+        found
     }
-    compact_hunks(&contents(&ea), &contents(&eb), &found, indent_heuristic)
-        .into_iter()
-        .map(|(old, new)| LineHunk { old, new })
-        .collect()
 }
 
 /// 返回一段改动的旧内容 `old` 和新内容 `new` 之间按词比较的结果：两侧各自改动了的字符区间
@@ -524,8 +523,7 @@ fn rebuild(
         lines.iter().for_each(|line| out.push_str(line));
     };
     let (mut at, mut bt) = (0, 0);
-    for hunk in line_hunks_with(old, new, indent_heuristic) {
-        let (o, n) = (hunk.old, hunk.new);
+    for (o, n) in hunks_with(&a, &b, indent_heuristic) {
         same(&mut out, at..o.start, bt..n.start);
         let key = hunk_key(a[o.clone()].iter().copied(), b[n.clone()].iter().copied());
         match pick(key, o.clone(), n.clone()) {
@@ -678,9 +676,6 @@ fn diff<T: PartialEq>(a: &[T], b: &[T]) -> Option<Vec<Hunk>> {
 }
 
 mod compact;
-
-pub use compact::compact_hunks;
-
 mod staging;
 
 pub use staging::{StageLine, drop_hunk, stage, staged_picks, take_hunk, unstage};

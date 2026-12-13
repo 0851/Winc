@@ -176,7 +176,7 @@ impl App {
             None => (None, winc_syntax::detect(&name)),
         };
         let sender = self.caches.compares.results.0.clone();
-        let indent_heuristic = self.editor.indent_heuristic;
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_git(UserEvent::Compared, move |tool| {
             let view = tool
                 .map_err(|e| crate::app::git::unusable(&e))
@@ -264,7 +264,7 @@ impl App {
             }
         };
         let sender = self.caches.compares.results.0.clone();
-        let indent_heuristic = self.editor.indent_heuristic;
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_then(UserEvent::Compared, move || {
             let view = compare(left, right, language, &name, indent_heuristic);
             let compared = Compared {

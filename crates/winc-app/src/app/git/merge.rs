@@ -144,6 +144,8 @@ struct SidesAligned {
     doc: DocumentId,
     /// 计算时的文档版本号。
     revision: u64,
+    /// 计算时使用的缩进启发式开关。
+    indent_heuristic: bool,
     /// 当前与对方的对齐。
     aligned: [SideAlign; 2],
 }
@@ -300,6 +302,9 @@ impl App {
             .map(|(_, results)| results.try_iter().collect())
             .unwrap_or_default();
         for result in finished {
+            if result.indent_heuristic != self.editor.diff_indent_heuristic {
+                continue;
+            }
             if let Some(panes) = self
                 .git
                 .merge
@@ -649,7 +654,7 @@ impl App {
         panes.aligning = Some(revision);
         let sides = [panes.sides[0].text.clone(), panes.sides[1].text.clone()];
         let sender = self.git.merge.aligned.get_or_insert_with(channel).0.clone();
-        let indent_heuristic = self.editor.indent_heuristic;
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_then(UserEvent::GitMergeSides, move || {
             let [ours, theirs] = sides;
             let aligned = if review {
@@ -681,6 +686,7 @@ impl App {
             let _ = sender.send(SidesAligned {
                 doc: id,
                 revision,
+                indent_heuristic,
                 aligned,
             });
         });
@@ -856,7 +862,7 @@ impl App {
                 None,
                 language,
             ),
-            self.editor.indent_heuristic,
+            self.editor.diff_indent_heuristic,
         );
         let title = t!("git-merge-compare-title", name = name, index = i + 1);
         self.editor.show_diff(&title, view);

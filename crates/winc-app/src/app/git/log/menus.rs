@@ -38,7 +38,7 @@ impl App {
             rev = short(&rev)
         );
         let sender = self.git.log.results.0.clone();
-        let indent_heuristic = self.editor.indent_heuristic;
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let view = tool
                 .map_err(|e| unusable(&e))

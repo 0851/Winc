@@ -126,8 +126,8 @@ pub(in crate::app) fn commit_diff(
         root,
         (old_rev, new_rev),
         files,
-        &Cancel::default(),
         indent_heuristic,
+        &Cancel::default(),
         |_, v| view = v,
     );
     view
@@ -144,8 +144,8 @@ pub(in crate::app) fn commit_diffs(
     root: &Path,
     (old, new): (Option<&str>, &str),
     files: &[CommitFile],
-    cancel: &Cancel,
     indent_heuristic: bool,
+    cancel: &Cancel,
     mut each: impl FnMut(&CommitFile, Result<DiffView, String>),
 ) {
     let old_path = |file: &CommitFile| file.from.clone().unwrap_or_else(|| file.path.clone());

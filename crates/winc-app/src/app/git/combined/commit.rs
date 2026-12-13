@@ -220,7 +220,7 @@ impl App {
             });
         }
         let sender = tab.results.0.clone();
-        let indent_heuristic = self.editor.indent_heuristic;
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_git(UserEvent::GitCombined, move |tool| {
             let root = source.root.clone();
             let send = |path: &Path, view| {
@@ -242,8 +242,8 @@ impl App {
                         &root,
                         revs,
                         &files,
-                        &cancel,
                         indent_heuristic,
+                        &cancel,
                         |f, v| {
                             send(&f.path, v);
                         },
@@ -288,7 +288,7 @@ impl App {
         };
         let (oid, parent) = (source.oid.clone(), source.parent.clone());
         let sender = tab.results.0.clone();
-        let indent_heuristic = self.editor.indent_heuristic;
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_git(UserEvent::GitCombined, move |tool| {
             let view = match &tool {
                 Ok(git) => crate::app::git::log::commit_diff(

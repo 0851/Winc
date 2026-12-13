@@ -161,8 +161,8 @@ impl App {
             no_verify: state.no_verify,
         };
         let sender = state.results.0.clone();
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.git.commit.busy = true;
-        let indent_heuristic = self.editor.indent_heuristic;
         self.run_git_job(move |git, root| {
             // 先提交当前仓库，再依次提交其他仓库勾上的文件；其中一个失败就停下，已经提交的保留。
             let work = |git: &Git| {

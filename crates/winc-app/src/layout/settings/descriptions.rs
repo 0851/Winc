@@ -82,7 +82,7 @@ impl Setting {
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
             Setting::DiffCollapse => Some(t!("settings-diff-collapse-desc")),
-            Setting::IndentHeuristic => Some(t!("settings-diff-indent-heuristic-desc")),
+            Setting::DiffIndentHeuristic => Some(t!("settings-diff-indent-heuristic-desc")),
             Setting::RenderWhitespace => Some(t!("settings-render-whitespace-desc")),
             Setting::BracketColorization => Some(t!("settings-bracket-colorization-desc")),
             Setting::BracketGuides => Some(t!("settings-bracket-guides-desc")),

@@ -109,16 +109,7 @@ impl CommitState {
     /// [`Pick::Apply`] 为已暂存，[`Pick::Skip`] 为未暂存，[`Pick::Lines`] 列出未暂存的行。该文件
     /// 只能按文件暂存（见 [`stages_by_hunk`]）、暂存区中的内容不是文本时为空。分开显示时，「更改」
     /// 中的各段都未暂存，「暂存的更改」中的各段都已暂存。
-    ///
-    /// 缓存不含 `indent_heuristic`：开关改变时必须让缓存失效（如 `apply_indent_heuristic`），
-    /// 否则可能返回按旧开关算出的结果。
-    pub fn hunk_inclusions(
-        &self,
-        entry: &Entry,
-        view: &DiffView,
-        kind: DiffKind,
-        indent_heuristic: bool,
-    ) -> Vec<Pick> {
+    pub fn hunk_inclusions(&self, entry: &Entry, view: &DiffView, kind: DiffKind) -> Vec<Pick> {
         let count = view.hunks.len();
         match kind {
             DiffKind::Whole => {}
@@ -149,14 +140,18 @@ impl CommitState {
         let all: HunkIds = (view.keys.iter().zip(&view.hunks))
             .map(|(&key, hunk)| (key, hunk.old.clone()))
             .collect();
+        let indent_heuristic = view.indent_heuristic();
         let mut cached = index.picks.borrow_mut();
-        if let Some((_, picks)) = cached.as_ref().filter(|(of, _)| *of == all) {
+        if let Some((_, _, picks)) = cached
+            .as_ref()
+            .filter(|(of, ih, _)| *of == all && *ih == indent_heuristic)
+        {
             return picks.clone();
         }
         let (head, work) = (view.old.text.to_string(), view.new.text.to_string());
         let picks =
             winc_core::diff::staged_picks(&head, text, &work, indent_heuristic, &view.hunks);
-        *cached = Some((all, picks.clone()));
+        *cached = Some((all, indent_heuristic, picks.clone()));
         picks
     }
 
@@ -437,8 +432,8 @@ impl CommitState {
 pub(in crate::app::git) struct IndexText {
     /// 暂存区中的内容；不是 UTF-8 文本时为 `None`，该文件只能按文件暂存。
     text: Option<String>,
-    /// 最近一次算出的暂存状态，以及当时的各段改动。
-    picks: RefCell<Option<(HunkIds, Vec<Pick>)>>,
+    /// 最近一次算出的暂存状态、各段改动与当时的缩进启发式开关。
+    picks: RefCell<Option<(HunkIds, bool, Vec<Pick>)>>,
 }
 
 /// 一份差异中各段改动的键和在上次提交中的行区间：两者都相同时差异没有变化。
