@@ -373,17 +373,39 @@ impl App {
 
     /// 从来源 `source` 导入快捷键：改用其键位方案，改过的键全部换成它的；结果用提示说明。
     pub(in crate::app) fn import_keymap_from(&mut self, source: &keymap::import::Source) {
-        match keymap::import::read(source, Os::CURRENT) {
+        let result = keymap::import::read(source, Os::CURRENT);
+        self.finish_keymap_import(&source.name, result);
+    }
+
+    /// 从独立的键位方案文件 `path`（`JetBrains` XML 或 VS Code `keybindings.json`）导入快捷键。
+    pub(in crate::app) fn import_keymap_file(&mut self, path: &std::path::Path) {
+        let name = winc_editor::display_name(path);
+        let result = keymap::import::read_file(path, Os::CURRENT);
+        self.finish_keymap_import(&name, result);
+    }
+
+    /// 应用导入结果：无跳过项时给出完成提示；存在跳过项时给出带「查看跳过项」按钮的通知，
+    /// 点击后在只读标签页中展示完整清单（支持滚动、搜索与复制）。
+    fn finish_keymap_import(
+        &mut self,
+        name: &str,
+        result: Result<keymap::import::Imported, String>,
+    ) {
+        match result {
             Ok(imported) => {
                 self.adopt_imported_keymap(&imported);
-                let name = source.name.as_str();
-                match imported.skipped {
-                    0 => self.notify(NoticeKind::Done, t!("settings-keys-imported", name = name)),
-                    n => self.notify(
-                        NoticeKind::Warning,
-                        t!("settings-keys-imported-skipped", name = name, count = n),
-                    ),
+                if imported.skipped.is_empty() {
+                    self.notify(NoticeKind::Done, t!("settings-keys-imported", name = name));
+                    return;
                 }
+                let count = imported.skipped.len();
+                let summary = t!("settings-keys-imported-skipped", name = name, count = count);
+                let report = format!("{summary}\n\n{}\n", imported.skipped.join("\n"));
+                self.notify_with(
+                    NoticeKind::Warning,
+                    summary,
+                    NoticeAction::ShowSkippedKeymap(report),
+                );
             }
             Err(reason) => self.notify(NoticeKind::Error, reason),
         }

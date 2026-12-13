@@ -115,6 +115,8 @@ pub enum Request {
     OpenInEditor(PathBuf),
     /// 从设置窗口在最近活跃的主编辑窗口中打开插件只读文档标签。
     OpenPluginDoc(PathBuf, crate::layout::PluginDoc),
+    /// 从设置窗口在最近活跃的主编辑窗口中打开只读输出标签（标题、正文）。
+    ShowOutput(String, String),
     /// 「打开」面板选中了不在本窗口目录中的文件，按 [`Winc::window_for`] 另选窗口打开它。
     OpenOutside(PathBuf),
     /// 新建一个窗口，把窗口 `.0` 交出的文档 `.1` 放进去；不能新建窗口时交还窗口 `.0`。
@@ -902,6 +904,15 @@ impl Winc {
                             && let Some(app) = self.by_key(key)
                         {
                             app.open_plugin_doc(&folder, kind);
+                            app.raise();
+                            self.activate(key);
+                        }
+                    }
+                    Request::ShowOutput(title, text) => {
+                        if let Some(key) = self.editor_window_for_settings(event_loop)
+                            && let Some(app) = self.by_key(key)
+                        {
+                            app.show_output_tab(&title, &text);
                             app.raise();
                             self.activate(key);
                         }

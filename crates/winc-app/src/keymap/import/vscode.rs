@@ -22,10 +22,33 @@ pub(super) fn read(dir: &Path, os: Os) -> Result<Imported, String> {
         }
         Err(e) => {
             let error = e.to_string();
-            return Err(t!("keymap-import-read-failed", path = shown, error = error));
+            return Err(t!(
+                "keymap-import-read-failed",
+                path = shown.as_str(),
+                error = error
+            ));
         }
     };
-    let entries = Json::parse_jsonc(&text).and_then(|(json, _)| match json {
+    parse_text(&text, &shown, os)
+}
+
+/// 读取独立的 VS Code `keybindings.json` 文件 `path`。
+pub(super) fn read_file(path: &Path, os: Os) -> Result<Imported, String> {
+    let shown = path.display().to_string();
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        let error = e.to_string();
+        t!(
+            "keymap-import-read-failed",
+            path = shown.as_str(),
+            error = error
+        )
+    })?;
+    parse_text(&text, &shown, os)
+}
+
+/// 解析 `keybindings.json` 文本内容并合入 VS Code 方案。
+pub(super) fn parse_text(text: &str, shown: &str, os: Os) -> Result<Imported, String> {
+    let entries = Json::parse_jsonc(text).and_then(|(json, _)| match json {
         Json::Array(entries) => Some(entries),
         _ => None,
     });
@@ -40,12 +63,16 @@ fn parse(entries: &[Json], os: Os) -> Imported {
     let table = Preset::VsCode.bindings(os);
     // 改动过的命令、方案中的键和改动后的全部键。
     let mut changed: Vec<(Action, Vec<Keys>, Vec<Keys>)> = Vec::new();
-    let mut skipped = 0;
+    let mut skipped: Vec<String> = Vec::new();
+    let mut record_skip = |item: String| {
+        if !skipped.iter().any(|s| s == &item) {
+            skipped.push(item);
+        }
+    };
     for entry in entries {
         let object = entry.as_object();
         let field = |name| object.and_then(|o| o.get(name)).and_then(Json::as_str);
         let Some(command) = field("command") else {
-            skipped += 1;
             continue;
         };
         let (remove, id) = match command.strip_prefix('-') {
@@ -54,13 +81,14 @@ fn parse(entries: &[Json], os: Os) -> Imported {
         };
         let actions = ids::from_vscode(id);
         if actions.is_empty() {
-            skipped += 1;
+            record_skip(id.to_owned());
             continue;
         }
-        let key = match field("key").map(parse_spec) {
+        let raw_key = field("key");
+        let key = match raw_key.map(parse_spec) {
             Some(Some(key)) => Some(key),
             Some(None) => {
-                skipped += 1;
+                record_skip(format!("{id} ({})", raw_key.unwrap_or_default()));
                 continue;
             }
             None => None,

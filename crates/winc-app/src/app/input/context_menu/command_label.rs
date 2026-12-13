@@ -116,6 +116,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::LspRename => t!("cmd-lsp-rename"),
         MenuCommand::LatexRunRc => t!("latex-rc-run"),
         MenuCommand::ClearRecent => t!("menu-clear-recent"),
+        MenuCommand::ImportKeymapFile => t!("settings-keys-import-file"),
         MenuCommand::RemoveRecentFolder(_)
         | MenuCommand::OpenRecent(_)
         | MenuCommand::ImportKeymap(_)
