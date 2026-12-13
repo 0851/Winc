@@ -1637,7 +1637,6 @@ fn search_editor_title(query: &str) -> String {
 fn open_search_results_in_editor_preserves_full_lines_and_deduplicates_matches() {
     use winc_editor::{FileResult, LineMatch};
 
-    winc_i18n::set_locale(winc_i18n::Locale::EnUs);
     let dir = tempfile::tempdir().unwrap();
     let app_log = dir.path().join("app.log");
     let long_tail = format!("{} status=500", "x".repeat(200));
@@ -1686,12 +1685,21 @@ fn open_search_results_in_editor_preserves_full_lines_and_deduplicates_matches()
     let doc = app.editor.active().unwrap();
     assert!(!doc.readonly);
     assert!(!doc.is_dirty());
-    assert_eq!(doc.name(), "Search: ERROR");
+    assert_eq!(
+        doc.name(),
+        t!("workspace-search-editor-title", query = "ERROR")
+    );
+    let summary = t!(
+        "workspace-search-summary",
+        files = 2usize,
+        total = 3usize,
+        more = ""
+    );
     let text = doc.text().substring(0, doc.text().end_pos());
     assert_eq!(
         text,
         format!(
-            "# 3 results in 2 files — ERROR\n\nlogs/app.log:\n  12: {full_line}\n\nlogs/missing.log:\n   5: ERROR: fallback preview\n"
+            "# {summary} — ERROR\n\nlogs/app.log:\n  12: {full_line}\n\nlogs/missing.log:\n   5: ERROR: fallback preview\n"
         )
     );
 }
