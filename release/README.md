@@ -21,7 +21,7 @@ of releasing it again. To retry a failed build, rerun the Release workflow on th
 | `release/macos/` | `package.sh` (app, dmg, appcast), `verify.sh`, and Apple signing setup |
 | `release/linux/` | `package.sh` (AppImage and deb), the glibc baseline (`baseline.*`), pinned packaging tools, desktop entry and AppRun |
 | `release/linux/arch/` | Arch package recipe, repository staging and installer template |
-| `release/windows/` | `package.ps1` (NSIS, MSI, portable zip), `sign.ps1`, `verify.ps1`, installer templates |
+| `release/windows/` | `package.ps1` (NSIS, MSI, portable zip), `sign.ps1`, `signpath.ps1`, `verify.ps1`, installer templates |
 | `release/common/` | Shared by all platforms: version, build config, update signing, remote servers, asset staging, publication |
 
 ## Version and source
@@ -56,12 +56,16 @@ approval before the platform builds start, and the Arch repository run waits aga
 | `WINC_UPDATE_PRIVATE_KEY` | Required: contents of a current Sparkle exported key file, base64 encoding a 32-byte Ed25519 seed |
 | `SIGN_AND_NOTARIZE_SCRIPT_URL`, `SIGN_AND_NOTARIZE_BASE_URL`, `SIGN_AND_NOTARIZE_API_TOKEN`, `SIGN_AND_NOTARIZE_HELPER_URL` | Optional external Apple signing provider; configure all four together |
 | `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD` | Optional local Apple Developer ID provider; certificate is a base64-encoded P12 |
-| `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | Optional Windows Authenticode provider; certificate is a base64-encoded PFX |
+| `SIGNPATH_API_TOKEN` | Optional Windows Authenticode provider via [SignPath](https://signpath.io); pair with `release` environment Variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, and optional `SIGNPATH_SIGNING_POLICY` (defaults to `release-signing`) |
+| `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | Optional local Windows Authenticode provider; certificate is a base64-encoded PFX |
 
 The four external signing Secrets already configured for Winc retain their original names and
-meaning. A complete external provider takes priority over local Apple credentials. Partial provider
-configuration fails; with no Apple provider, packages are ad-hoc signed. Without a Windows
-certificate, installers are unsigned. Updater signatures remain mandatory on every platform.
+meaning. A complete external provider takes priority over local Apple credentials, and a complete
+SignPath configuration takes priority over a local Windows PFX certificate (signing `winc.exe` and
+`winc-pty.exe` via the `winc-binaries` artifact configuration before packaging, then signing the
+NSIS and MSI installers via `winc-installers`). Partial provider configuration fails; with no Apple
+provider, packages are ad-hoc signed. Without a Windows signing provider, installers are unsigned.
+Updater signatures remain mandatory on every platform.
 
 `WINC_UPDATE_PRIVATE_KEY` is a **Sparkle seed** that signs every update package and appcast. Store
 it in the `release` environment; it is never shared with other projects. With the pinned Sparkle

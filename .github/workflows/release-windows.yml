@@ -12,6 +12,7 @@ on:
         type: string
 
 permissions:
+  actions: read
   contents: read
   id-token: write
   attestations: write
@@ -24,7 +25,7 @@ jobs:
     environment:
       name: release
       deployment: false
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       CARGO_INCREMENTAL: 0
       ARCH: ${{ inputs.arch }}
@@ -44,16 +45,36 @@ jobs:
         with:
           target: ${{ env.TARGET }}
           source-sha: ${{ inputs.source-sha }}
+      - name: Select Windows signing provider
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+        run: |
+          if [[ -n "$SIGNPATH_API_TOKEN" || -n "$SIGNPATH_ORGANIZATION_ID" || -n "$SIGNPATH_PROJECT_SLUG" ]]; then
+            if [[ -z "$SIGNPATH_API_TOKEN" || -z "$SIGNPATH_ORGANIZATION_ID" || -z "$SIGNPATH_PROJECT_SLUG" ]]; then
+              echo "::error::Incomplete SignPath configuration: set SIGNPATH_API_TOKEN, SIGNPATH_ORGANIZATION_ID, and SIGNPATH_PROJECT_SLUG together"
+              exit 1
+            fi
+            {
+              echo "WINDOWS_SIGNING_PROVIDER=signpath"
+              echo "SIGNPATH_POLICY=${SIGNPATH_SIGNING_POLICY:-release-signing}"
+            } >> "$GITHUB_ENV"
+          elif [[ -n "$WINDOWS_CERTIFICATE" ]]; then
+            echo "WINDOWS_SIGNING_PROVIDER=pfx" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No Windows signing provider configured; building an unsigned Windows installer"
+            echo "WINDOWS_SIGNING_PROVIDER=none" >> "$GITHUB_ENV"
+          fi
       - name: Import Windows code-signing certificate
+        if: env.WINDOWS_SIGNING_PROVIDER == 'pfx'
         shell: pwsh
         env:
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
-          if (-not $env:WINDOWS_CERTIFICATE) {
-            Write-Host "::warning::WINDOWS_CERTIFICATE not set; building an unsigned Windows installer"
-            exit 0
-          }
           $pfx = Join-Path $env:RUNNER_TEMP "codesign.pfx"
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
           $secure = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
@@ -103,16 +124,78 @@ jobs:
         run: |
           choco install nsis --version=3.11 --allow-downgrade --yes --no-progress
           choco install wixtoolset --version=3.14.1 --allow-downgrade --yes --no-progress
-      - name: Sign executables
-        if: env.WINDOWS_CERTIFICATE_THUMBPRINT != ''
+      - name: Sign executables (PFX)
+        if: env.WINDOWS_SIGNING_PROVIDER == 'pfx'
         shell: pwsh
         run: ./release/windows/sign.ps1 -Target $env:TARGET
+      - name: Stage unsigned executables for SignPath
+        if: env.WINDOWS_SIGNING_PROVIDER == 'signpath'
+        shell: pwsh
+        run: ./release/windows/signpath.ps1 -Phase stage-binaries -Target $env:TARGET
+      - name: Upload unsigned executables for SignPath
+        id: upload-unsigned-binaries
+        if: env.WINDOWS_SIGNING_PROVIDER == 'signpath'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-windows-binaries-${{ inputs.arch }}
+          path: ${{ runner.temp }}/unsigned-binaries
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+      - name: Sign executables with SignPath
+        if: env.WINDOWS_SIGNING_PROVIDER == 'signpath'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
+          artifact-configuration-slug: winc-binaries
+          github-artifact-id: ${{ steps.upload-unsigned-binaries.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: ${{ runner.temp }}/signed-binaries
+      - name: Apply SignPath-signed executables
+        if: env.WINDOWS_SIGNING_PROVIDER == 'signpath'
+        shell: pwsh
+        run: ./release/windows/signpath.ps1 -Phase apply-binaries -Target $env:TARGET
       - name: Bundle NSIS and MSI installers
         run: |
           pwsh -NoProfile -File release/windows/package.ps1 -Phase installers -Target "$TARGET"
       - name: Package portable
         shell: pwsh
         run: ./release/windows/package.ps1 -Phase portable -Target $env:TARGET
+      - name: Stage unsigned installers for SignPath
+        if: env.WINDOWS_SIGNING_PROVIDER == 'signpath'
+        shell: pwsh
+        run: ./release/windows/signpath.ps1 -Phase stage-installers -Target $env:TARGET
+      - name: Upload unsigned installers for SignPath
+        id: upload-unsigned-installers
+        if: env.WINDOWS_SIGNING_PROVIDER == 'signpath'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-windows-installers-${{ inputs.arch }}
+          path: ${{ runner.temp }}/unsigned-installers
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+      - name: Sign installers with SignPath
+        if: env.WINDOWS_SIGNING_PROVIDER == 'signpath'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
+          artifact-configuration-slug: winc-installers
+          github-artifact-id: ${{ steps.upload-unsigned-installers.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: ${{ runner.temp }}/signed-installers
+      - name: Apply SignPath-signed installers
+        if: env.WINDOWS_SIGNING_PROVIDER == 'signpath'
+        shell: pwsh
+        run: ./release/windows/signpath.ps1 -Phase apply-installers -Target $env:TARGET
       - name: Sign the update feed
         env:
           WINC_UPDATE_PRIVATE_KEY: ${{ secrets.WINC_UPDATE_PRIVATE_KEY }}
@@ -132,13 +215,16 @@ jobs:
           )
           $files += Get-ChildItem "$root/bundle/nsis/*-setup.exe", "$root/bundle/msi/*.msi" |
             ForEach-Object FullName
-          $required = [bool]$env:WINDOWS_CERTIFICATE_THUMBPRINT
+          $required = $env:WINDOWS_SIGNING_PROVIDER -ne 'none'
+          $testCert = $env:WINDOWS_SIGNING_PROVIDER -eq 'signpath' -and $env:SIGNPATH_POLICY -eq 'test-signing'
           $failed = $false
           foreach ($file in $files) {
             $sig = Get-AuthenticodeSignature -FilePath $file
             $line = "$($sig.Status): $file ($($sig.SignerCertificate.Subject))"
             if ($sig.Status -eq 'Valid') {
               Write-Host $line
+            } elseif ($testCert -and $sig.SignerCertificate) {
+              Write-Host "::warning::Test certificate signature: $line"
             } elseif ($required) {
               Write-Host "::error::$line"
               $failed = $true

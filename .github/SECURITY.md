@@ -39,3 +39,16 @@ Out of scope:
 
 Security fixes go into the latest release. Update to the newest version through the in-app updater
 or from [winc.si](https://winc.si/#download).
+
+## Code Signing Policy
+
+Windows release binaries and installers are built from source in GitHub Actions and signed via
+[SignPath.io](https://signpath.io) with a certificate provided by the
+[SignPath Foundation](https://signpath.org).
+
+- **Committers and reviewers**: repository maintainers review pull requests before merging to `dev`
+  and `main`.
+- **Approvers**: release signing requests require maintainer approval in SignPath before a release
+  certificate is applied.
+- **Privacy**: Winc does not collect or transmit personal telemetry; see the source code and release
+  workflows for the exact contents of each package.
