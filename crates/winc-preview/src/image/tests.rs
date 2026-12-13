@@ -109,3 +109,72 @@ fn malformed_headers_do_not_panic() {
     let picture = decoded("c.ico", &ico).unwrap();
     assert_eq!(raster(&picture), [30, 20, 10, 0]);
 }
+
+/// 帧偏移和透明像素不能破坏保留区域，恢复前一帧和清除背景只影响后续画面。
+#[test]
+fn gif_composites_offsets_and_disposal() {
+    use gif::DisposalMethod::{Background, Keep, Previous};
+    let mut bytes = Vec::new();
+    {
+        let mut encoder =
+            gif::Encoder::new(&mut bytes, 3, 2, &[0, 0, 0, 255, 0, 0, 0, 255, 0]).unwrap();
+        encoder.set_repeat(gif::Repeat::Finite(1)).unwrap();
+        for (left, top, dispose, delay, data) in [
+            (0, 1, Keep, 0, vec![1, 1]),
+            (1, 1, Previous, 1, vec![2, 2]),
+            (0, 1, Background, 2, vec![2, 0]),
+            (2, 0, Keep, 3, vec![1]),
+        ] {
+            let frame = gif::Frame {
+                left,
+                top,
+                width: data.len() as u16,
+                height: 1,
+                dispose,
+                delay,
+                transparent: Some(0),
+                buffer: data.into(),
+                ..Default::default()
+            };
+            encoder.write_frame(&frame).unwrap();
+        }
+    }
+    let path = std::env::temp_dir().join(format!("winc-animation-{}.gif", std::process::id()));
+    fs::write(&path, &bytes).unwrap();
+    let (first, gif) = load_tab(&path).unwrap();
+    let mut gif = gif.unwrap();
+    let blank = [0u8; 4];
+    let red = [255, 0, 0, 255];
+    let green = [0, 255, 0, 255];
+    let frames = [
+        (100, [blank, blank, blank, red, red, blank]),
+        (100, [blank, blank, blank, red, green, green]),
+        (20, [blank, blank, blank, green, red, blank]),
+        (30, [blank, blank, red, blank, blank, blank]),
+    ];
+    assert_eq!(raster(&first), frames[0].1.as_flattened());
+    for _ in 0..2 {
+        for (ms, expected) in frames {
+            let (picture, delay) = gif.next_frame().unwrap();
+            assert_eq!(raster(&picture), expected.as_flattened());
+            assert_eq!(delay.as_millis(), ms);
+        }
+    }
+    assert!(gif.next_frame().is_none());
+
+    // 暂停释放后再次播放，从首帧重新开始。
+    assert!(gif.next_frame().is_some());
+    gif.release();
+    assert_eq!(
+        raster(&gif.next_frame().unwrap().0),
+        frames[0].1.as_flattened()
+    );
+    gif.release();
+
+    // 再次播放时，画布尺寸改变或文件已删除都应停止播放。
+    bytes[6..8].copy_from_slice(&4u16.to_le_bytes());
+    fs::write(&path, bytes).unwrap();
+    assert!(gif.next_frame().is_none());
+    fs::remove_file(path).unwrap();
+    assert!(gif.next_frame().is_none());
+}

@@ -218,3 +218,18 @@ fn assigning_the_selection_drops_the_other_cursors() {
     d.apply(t);
     assert!(!d.has_cursors());
 }
+
+#[test]
+fn vertical_motion_and_rectangles_follow_wide_character_boundaries() {
+    let mut d = doc("中文\nabcd", &[2]);
+    d.set_advance(winc_core::text::Advance::measured(77., 64., 1.));
+    d.move_vertically(1, false, 4);
+    assert_eq!(d.selection.head, 5);
+    d.move_vertically(-1, false, 4);
+    assert_eq!(d.selection.head, 2);
+    d.select_columns_units((0, 77), (1, 154), 4);
+    assert_eq!(
+        d.selections().0,
+        [Selection::new(1, 2), Selection::new(4, 5)]
+    );
+}

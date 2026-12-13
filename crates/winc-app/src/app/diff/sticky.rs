@@ -23,7 +23,9 @@ impl App {
             return;
         };
         let row = view.row_of(side, line);
-        let cell = self.diff_cell_at(view, side, row, x);
+        let scroll = self.editor.documents[index].scroll_x;
+        let origin = self.diff_parts(view).panes[side].text.x + DIFF_TEXT_PAD - scroll;
+        let units = self.metrics.text_x(origin).units(x);
         let source = view
             .new
             .path
@@ -33,15 +35,16 @@ impl App {
         if let Some(source) = source {
             let tab_width = self.editor.active_tab_width();
             let doc = &mut self.editor.documents[source];
-            let col = doc.cell_to_col(line, cell, tab_width);
+            let col = doc.x_to_col(line, units, tab_width);
             let pos = doc.text().line_col_to_pos(line, col);
             doc.collapse_selections();
-            doc.selection = Selection::point(pos);
+            doc.selection =
+                Selection::point(winc_core::movement::snap_to_grapheme(doc.text(), pos));
             doc.goal_cell = None;
         }
         let read = source
             .is_none()
-            .then(|| self.diff_read_pos(side, line, cell))
+            .then(|| self.diff_read_pos(side, line, units))
             .flatten();
         let doc = &mut self.editor.documents[index];
         let Some(view) = doc.diff.as_deref_mut() else {
@@ -77,7 +80,7 @@ impl App {
         if self.config.sticky_scroll == Some(false) {
             return 0.0;
         }
-        let tab_width = self.editor.tab_width;
+        let tab_width = self.editor.active_tab_width();
         let lh = self.fonts.line_height;
         let editor = self.layout.editor;
         let cell = self.metrics.cell;

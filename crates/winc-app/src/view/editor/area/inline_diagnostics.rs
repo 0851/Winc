@@ -77,11 +77,11 @@ impl Screen<'_> {
     ///
     /// 说明在内联提示和换行符之后，隔开 [`MESSAGE_GAP`] 个单元格。放不下时截短并以「…」结尾，余下
     /// 不足 [`MESSAGE_MIN`] 个单元格时不写。截断、折叠或只取了一部分的行，行尾另有内容或不在屏幕
-    /// 上，不写。`cells` 是最后一段绘制到的单元格数。
+    /// 上，不写。`units` 是最后一段的末尾定点位置。
     pub(super) fn draw_inline_diagnostic(
         &self,
         frame: &mut Frame<'_>,
-        (row, cells): (&Row<'_>, usize),
+        (row, units): (&Row<'_>, usize),
         worst: Worst<'_>,
         hits: &mut Vec<DiagnosticHit>,
     ) -> Option<f32> {
@@ -95,7 +95,10 @@ impl Screen<'_> {
         let ending = app.config.render_line_endings == Some(true)
             && row.aligned.is_none()
             && self.doc.text().line_span(row.line).end > row.line_end;
-        let x = row.x0 + (cells + usize::from(ending) + MESSAGE_GAP) as f32 * cell;
+        let x = app
+            .metrics
+            .text_x(row.x0)
+            .x(units + (usize::from(ending) + MESSAGE_GAP) * text::SUB);
         let right = self.tail_right();
         let tail = (row.breaks.rows() - 1) as f32 * self.lh;
         let (y, baseline) = (row.y + tail, row.baseline + tail);

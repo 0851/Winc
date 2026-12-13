@@ -91,7 +91,7 @@ fn pinned_rows(
         _ => 0,
     };
     let partial = part > 0 || top.fract() > 0.0;
-    let tab_width = app.editor.tab_width;
+    let tab_width = app.editor.active_tab_width();
     let (scopes, settled) = view
         .side_mut(side)
         .sticky_scopes(&lines, partial, max, tab_width);
@@ -146,7 +146,7 @@ fn draw_side(
 ) {
     let pane = parts.panes[side];
     let source = view.side(side);
-    let tab_width = app.editor.tab_width;
+    let tab_width = app.editor.active_tab_width();
     let origin_x = pane.text.x + DIFF_TEXT_PAD - scroll_x;
     let (mut chars, mut tokens, mut number) = (Vec::new(), Vec::new(), String::new());
     let hovered =

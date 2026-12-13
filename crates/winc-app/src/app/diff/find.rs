@@ -73,7 +73,7 @@ impl App {
             self.combined_reveal_match(start, end);
             return;
         }
-        let tab_width = self.editor.tab_width;
+        let tab_width = self.editor.active_tab_width();
         let Some(index) = self.editor.active else {
             return;
         };
@@ -99,15 +99,18 @@ impl App {
         let share = self.diff.split_share;
         let parts = diff_parts(self.layout.editor, view, self.metrics.cell, share);
         let pane = parts.panes[side].text;
-        let rule = view.cell_rule(tab_width);
-        let cells = |col: usize| winc_core::text::col_to_cell(text.line(line), col, rule);
-        let x = cells(col) as f32 * self.metrics.cell;
+        let at = |col| {
+            self.metrics
+                .text_x(0.0)
+                .x(view.row_x_units(side, line, col, tab_width))
+        };
+        let x = at(col);
         // 跨行的匹配只按第一行计算右端。
         let end_col = match text.pos_to_line_col(end) {
             (end_line, end_col) if end_line == line => end_col,
             _ => text.line(line).len_chars(),
         };
-        let x_end = (cells(end_col) as f32 * self.metrics.cell).max(x + self.metrics.cell);
+        let x_end = at(end_col).max(x + self.metrics.cell);
         let visible = f64::from(parts.body.h / self.fonts.line_height);
         let covered = if self.layout.search.x < pane.right() && self.layout.search.h > 0.0 {
             f64::from((self.layout.search.bottom() - parts.body.y) / self.fonts.line_height)

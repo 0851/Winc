@@ -395,7 +395,7 @@ pub(super) fn draw_minimap(app: &mut App, frame: &mut Frame<'_>, index: usize) {
                 glyphs(
                     (line_chars, &tokens),
                     segment,
-                    doc.cell_rule(tab_width),
+                    doc.cell_rule(tab_width).with_advance(text::Advance::GRID),
                     columns,
                     |glyph| {
                         row_glyphs.push(glyph);

@@ -4,7 +4,7 @@ use super::*;
 
 use std::sync::Arc;
 
-use winc_core::text::{CellRule, GapCursor, Gaps, MAX_CONTROL_CELLS};
+use winc_core::text::{CellRule, Gaps, MAX_CONTROL_CELLS, RowX, SUB};
 
 use crate::LargeText;
 use crate::document::content::Content;
@@ -40,16 +40,17 @@ pub(super) fn breaks_of<I: Iterator<Item = char>>(
     limit: usize,
 ) -> Breaks {
     // 先做粗略估计：按单个字符的最大宽度估算仍可容纳的行无需逐字符测量。
-    if len.saturating_mul(rule.max_cell_step()) <= width {
+    let room = width.max(1).saturating_mul(SUB);
+    if len.saturating_mul(rule.max_step_units()) <= room {
         return Breaks::default();
     }
     // 该上界偏保守（Tab 宽度越大，越容易判为不可容纳），而多数行实际可以容纳：因此遍历时累计
     // 宽度，确认不可容纳时才取出字符精确计算，避免为同一行建立两次字符表。
-    let mut cells = 0;
+    let mut units = 0;
     let mut behind = winc_core::text::Behind::default();
     let fits = chars().take(limit).all(|c| {
-        cells += behind.cells(c, cells, rule);
-        cells <= width.max(1)
+        units += behind.units(c, units, rule);
+        units <= room
     });
     if fits {
         return Breaks::default();
@@ -267,12 +268,12 @@ pub struct LineWindow {
 }
 
 impl LineWindow {
-    /// 返回该行第 `part` 段在窗口中的字符范围（相对窗口的开头）和缩进宽度（显示列）；
+    /// 返回该行第 `part` 段在窗口中的字符范围（相对窗口的开头）和定点缩进宽度，
     /// `part` 不在窗口内时取窗口中最近的一段。
     pub fn row(&self, part: usize) -> (std::ops::Range<usize>, usize) {
         let local = part.saturating_sub(self.part).min(self.breaks.rows() - 1);
         let range = self.breaks.range(local, self.chars.len());
-        (range, self.breaks.indent_of(local))
+        (range, self.breaks.indent_units(local))
     }
 
     /// 是否第 `part` 段为该行的最后一段。
@@ -294,7 +295,7 @@ impl Document {
     /// 原先未换行时暂不换行，可由 [`Document::preview_wrap`] 预先断开屏幕上的行。
     pub fn ensure_wrap(&mut self, width: Option<usize>, tab_width: usize) -> bool {
         let width = width.filter(|_| self.shows_text() && self.columns(tab_width).is_none());
-        let rule = CellRule::new(tab_width, self.render_controls());
+        let rule = self.cell_rule(tab_width);
         let fresh = match (self.folds.wrap(), width) {
             (None, None) => true,
             (Some(w), Some(width)) => {
@@ -323,6 +324,14 @@ impl Document {
                 .set_wrap(&self.text, width.map(|w| (w, rule)), limits, revision);
         }
         self.is_wrapping()
+    }
+
+    /// 更换宽字符步进时同步更新尚未完成的断行请求。
+    pub(crate) fn refresh_advance_wrap(&mut self) {
+        let wanted = self.wrap_wanted.map(|key| (key.width, key.rule.tab_width));
+        if let Some((width, tab)) = wanted.or_else(|| self.wrap_width()) {
+            self.ensure_wrap(Some(width), tab);
+        }
     }
 
     /// 返回需要在后台运行的断行任务；没有需要计算的断行，或已有任务尚未完成时返回 `None`。
@@ -376,7 +385,11 @@ impl Document {
             return false;
         };
         let same = |w: &Wrap| (w.width, w.rule, w.revision) == (key.width, key.rule, key.revision);
-        if self.folds.wrap().is_some_and(|w| !w.partial || same(w)) {
+        if self
+            .folds
+            .wrap()
+            .is_some_and(|w| (!w.partial && w.rule.advance == key.rule.advance) || same(w))
+        {
             return false;
         }
         let end = (first + PREVIEW_LINES).min(self.text.line_count());
@@ -607,12 +620,34 @@ impl Document {
         let window = self.window_at(line, part);
         let (range, indent) = window.row(part);
         let end = col.saturating_sub(window.col).clamp(range.start, range.end);
-        let cell = self.row_cells(line, &window, range.start..end, indent, tab_width);
+        let rule = self
+            .cell_rule(tab_width)
+            .with_advance(winc_core::text::Advance::GRID);
+        let units = RowX::segment(
+            &window.chars[range.start..end],
+            indent,
+            rule,
+            self.inlay_gaps(line),
+            window.col + range.start,
+        )
+        .end();
         let last = self.row_count().saturating_sub(1);
         let row = (self.folds.row_of(line) + part)
             .saturating_add_signed(delta)
             .min(last);
-        Some(self.pos_in_row(row, cell, tab_width))
+        Some(self.row_hit(row, units, rule, false))
+    }
+
+    /// 返回字符在显示行内的定点位置，长行只读取所在窗口。
+    pub fn x_in_row_units(&self, line: usize, col: usize, tab_width: usize) -> usize {
+        if self.rows_of(line) == 1 {
+            return self.col_to_x(line, col, tab_width);
+        }
+        let part = self.part_of(line, col);
+        let window = self.window_at(line, part);
+        let (range, indent) = window.row(part);
+        let end = col.saturating_sub(window.col).clamp(range.start, range.end);
+        self.row_units(line, &window, range.start..end, indent, tab_width)
     }
 
     /// 返回位置 `pos`（字符偏移）所在的显示行号（从 0 起）。
@@ -626,28 +661,39 @@ impl Document {
     ///
     /// 不是该行最后一段时，结果最多取到该段最后一个字符之前，否则光标会绘制在下一段的开头。
     pub fn pos_in_row(&self, row: usize, cell: usize, tab_width: usize) -> usize {
+        self.row_hit(
+            row,
+            cell * SUB,
+            self.cell_rule(tab_width)
+                .with_advance(winc_core::text::Advance::GRID),
+            false,
+        )
+    }
+
+    /// 返回显示行内距离定点位置最近的光标位置。
+    pub fn pos_in_row_x(&self, row: usize, x: usize, tab_width: usize) -> usize {
+        self.row_hit(row, x, self.cell_rule(tab_width), false)
+    }
+
+    /// 返回显示行内覆盖定点位置的字符位置。
+    pub fn pos_under_x(&self, row: usize, x: usize, tab_width: usize) -> usize {
+        self.row_hit(row, x, self.cell_rule(tab_width), true)
+    }
+
+    fn row_hit(&self, row: usize, x: usize, rule: CellRule, under: bool) -> usize {
         let (line, part) = self.line_and_part(row);
         let window = self.window_at(line, part);
         let (range, indent) = window.row(part);
-        let chars = &window.chars;
         let last = window.is_last(part);
-        let mut at = indent;
-        let mut col = range.start;
-        let rule = CellRule::new(tab_width, self.render_controls());
-        let mut behind = winc_core::text::Behind::before(chars, col);
-        let mut gaps = GapCursor::new(self.inlay_gaps(line), window.col + col);
-        while col < range.end {
-            let gap = gaps.at(window.col + col);
-            let w = gap + behind.cells(chars[col], at + gap, rule);
-            if at + w > cell {
-                if cell - at.min(cell) > (at + w - cell) && (last || col + 1 < range.end) {
-                    col += 1;
-                }
-                break;
-            }
-            at += w;
-            col += 1;
-        }
+        let gaps = self.inlay_gaps(line);
+        let offset = window.col + range.start;
+        let layout = RowX::segment(&window.chars[range.clone()], indent, rule, gaps, offset);
+        let mut col = range.start
+            + if under {
+                layout.col_under(x)
+            } else {
+                layout.segment_col(x, gaps, offset)
+            };
         if !last {
             col = col.min(range.end.saturating_sub(1)).max(range.start);
         }
@@ -655,22 +701,22 @@ impl Document {
         winc_core::movement::snap_to_grapheme(&self.text, pos)
     }
 
-    /// 返回第 `row` 个显示行中距行首 `cell` 个显示列处的（行号，整行中的显示列），用于列选择。
+    /// 将段内定点位置换算为行号和整行内的定点位置，供列选择使用。
     ///
     /// 与 [`Self::pos_in_row`] 不同，行的最后一段中超出行尾的列予以保留。
-    pub fn column_in_row(&self, row: usize, cell: usize, tab_width: usize) -> (usize, usize) {
+    pub fn column_in_row_units(&self, row: usize, x: usize, tab_width: usize) -> (usize, usize) {
         let (line, col) = self
             .text
-            .pos_to_line_col(self.pos_in_row(row, cell, tab_width));
-        let at = self.col_to_cell(line, col, tab_width);
+            .pos_to_line_col(self.pos_in_row_x(row, x, tab_width));
+        let at = self.col_to_x(line, col, tab_width);
         let (_, part) = self.line_and_part(row);
         let window = self.window_at(line, part);
         if !window.is_last(part) {
             return (line, at);
         }
         let (range, indent) = window.row(part);
-        let end = self.row_cells(line, &window, range, indent, tab_width);
-        (line, at + cell.saturating_sub(end))
+        let end = self.row_units(line, &window, range, indent, tab_width);
+        (line, at + x.saturating_sub(end))
     }
 
     /// 自动换行时上下移动 `delta` 个显示行，返回（新位置（字符偏移），目标显示列 `goal`），
@@ -681,12 +727,9 @@ impl Document {
         let head = self.selection.head;
         let (line, col) = self.text.pos_to_line_col(head);
         let part = self.part_of(line, col);
-        let goal = self.goal_cell.unwrap_or_else(|| {
-            let window = self.window_at(line, part);
-            let (range, indent) = window.row(part);
-            let end = col.saturating_sub(window.col).clamp(range.start, range.end);
-            self.row_cells(line, &window, range.start..end, indent, tab_width)
-        });
+        let goal = self
+            .goal_cell
+            .unwrap_or_else(|| self.x_in_row_units(line, col, tab_width));
         let row = self.folds.row_of(line) as isize + part as isize + delta;
         if row < 0 {
             return Some((0, goal));
@@ -694,12 +737,11 @@ impl Document {
         if row as usize >= self.row_count() {
             return Some((self.text.end_pos(), goal));
         }
-        Some((self.pos_in_row(row as usize, goal, tab_width), goal))
+        Some((self.pos_in_row_x(row as usize, goal, tab_width), goal))
     }
 
-    /// 返回第 `line` 行窗口 `window` 中字符 `chars`（相对窗口开头）从段内显示列 `indent` 起排下
-    /// 之后到达的显示列，计入其间的内联提示。
-    fn row_cells(
+    /// 返回段内指定范围的末尾定点位置，包含缩进和内联提示。
+    fn row_units(
         &self,
         line: usize,
         window: &LineWindow,
@@ -707,15 +749,12 @@ impl Document {
         indent: usize,
         tab_width: usize,
     ) -> usize {
-        let mut cell = indent;
-        let rule = CellRule::new(tab_width, self.render_controls());
-        let mut behind = winc_core::text::Behind::default();
-        let mut gaps = GapCursor::new(self.inlay_gaps(line), window.col + chars.start);
-        for col in chars {
-            cell += gaps.at(window.col + col);
-            cell += behind.cells(window.chars[col], cell, rule);
-        }
-        cell
+        let offset = window.col + chars.start;
+        let layout = winc_core::text::Units {
+            rule: self.cell_rule(tab_width),
+            gaps: self.inlay_gaps(line),
+        };
+        layout.end_units(window.chars[chars].iter().copied(), indent, offset)
     }
 
     /// 返回自动换行时「行首」「行尾」命令（`end` 为 `true` 时是行尾）的目标位置（字符偏移）。
@@ -740,7 +779,8 @@ impl Document {
             if window.is_last(part) {
                 return None;
             }
-            let stop = range.end - 1;
+            let stop =
+                winc_core::movement::snap_to_grapheme(&self.text, start + range.end - 1) - start;
             return Some(if col == stop {
                 self.text.line_end(line)
             } else {

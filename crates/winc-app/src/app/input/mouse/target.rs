@@ -319,6 +319,7 @@ impl App {
             Target::MarkdownText(None) | Target::PdfThumb(_) | Target::Picture | Target::Table => {
                 Hover::None
             }
+            Target::GifToggle => Hover::GifToggle,
             Target::PdfTool(tool) => Hover::PdfTool(tool),
             Target::LatexStatus => Hover::LatexStatus,
             Target::LatexProblem(line) => Hover::LatexProblem(line),
@@ -822,6 +823,9 @@ impl App {
         {
             return Target::MarkdownLink(link);
         }
+        if self.hits.gif_toggle.contains(x, y) && self.gif_playing().is_some() {
+            return Target::GifToggle;
+        }
         if let Some(tool) = hit(&self.hits.pdf_tools, x, y) {
             return Target::PdfTool(tool);
         }
@@ -1173,6 +1177,8 @@ pub(super) enum Target {
     Panel(Hover),
     /// PDF 预览缩略图栏中的一页，参数为点击后正文滚动到的位置（逻辑像素）。
     PdfThumb(f32),
+    /// 图片标签右下角的 GIF 播放与暂停按钮。
+    GifToggle,
     /// PDF 预览右下角工具栏上的按钮。
     PdfTool(crate::app::preview::pdf::PdfTool),
     /// LaTeX 预览右上角的编译状态：点击列出各处错误。

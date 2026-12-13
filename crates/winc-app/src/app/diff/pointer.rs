@@ -98,7 +98,7 @@ impl App {
     ///
     /// 位于最后一行下方时取最后一行，`past_end` 为 `true`。`open` 为 `true` 时，
     /// 文件尚未打开则在后台打开。
-    fn diff_line_cell_at(&mut self, x: f32, y: f32, open: bool) -> Option<DiffSpot> {
+    fn diff_line_spot(&mut self, x: f32, y: f32, open: bool) -> Option<DiffSpot> {
         let index = self.editor.active?;
         let doc = self.editor.documents.get(index)?;
         let view = doc.diff.as_deref()?;
@@ -116,13 +116,13 @@ impl App {
             Some(SideRow::Fold { .. }) => return None,
             None => (usize::MAX, true),
         };
-        let cell = self.diff_cell_at(view, RIGHT, row, x);
+        let units = self.diff_at_units(view, RIGHT, row, x);
         let source = self.diff_source(&path, open)?;
         let lines = self.editor.documents[source].text().line_count();
         Some(DiffSpot {
             source,
             line: line.min(lines.saturating_sub(1)),
-            cell,
+            units,
             past_end,
         })
     }
@@ -131,16 +131,17 @@ impl App {
     ///
     /// 位于最后一行下方时取文本末尾。
     ///
-    /// `open` 同 [`App::diff_line_cell_at`]。
+    /// `open` 同 [`App::diff_line_spot`]。
     fn diff_pos_at(&mut self, x: f32, y: f32, open: bool) -> Option<(usize, usize)> {
-        let spot = self.diff_line_cell_at(x, y, open)?;
+        let spot = self.diff_line_spot(x, y, open)?;
         let tab_width = self.editor.active_tab_width();
         let doc = &self.editor.documents[spot.source];
         if spot.past_end {
             return Some((spot.source, doc.text().end_pos()));
         }
-        let col = doc.cell_to_col(spot.line, spot.cell, tab_width);
-        Some((spot.source, doc.text().line_col_to_pos(spot.line, col)))
+        let col = doc.x_to_col(spot.line, spot.units, tab_width);
+        let pos = doc.text().line_col_to_pos(spot.line, col);
+        Some((spot.source, movement::snap_to_grapheme(doc.text(), pos)))
     }
 
     /// 处理差异文字上的点击，返回是否已处理。
@@ -409,7 +410,7 @@ impl App {
     pub(in crate::app) fn start_diff_columns(&mut self, x: f32, y: f32) {
         self.set_focus(Focus::Editor);
         self.ime.preedit.clear();
-        let Some(spot) = self.diff_line_cell_at(x, y, true) else {
+        let Some(spot) = self.diff_line_spot(x, y, true) else {
             return;
         };
         self.editor.documents[spot.source].record_cursors();
@@ -417,7 +418,7 @@ impl App {
             view.editing = true;
             view.read_selection = None;
         }
-        let anchor = (spot.line, spot.cell);
+        let anchor = (spot.line, spot.units);
         self.pointer.drag = crate::app::Drag::DiffColumns { anchor };
         self.drag_diff_columns(x, y, anchor);
     }
@@ -426,10 +427,10 @@ impl App {
     pub(in crate::app) fn drag_diff_columns(&mut self, x: f32, y: f32, anchor: (usize, usize)) {
         let (x, y) = self.diff_drag_scroll(RIGHT, x, y, true);
         let tab_width = self.editor.active_tab_width();
-        if let Some(spot) = self.diff_line_cell_at(x, y, false) {
-            self.editor.documents[spot.source].select_columns(
+        if let Some(spot) = self.diff_line_spot(x, y, false) {
+            self.editor.documents[spot.source].select_columns_units(
                 anchor,
-                (spot.line, spot.cell),
+                (spot.line, spot.units),
                 tab_width,
             );
             self.reset_blink();
@@ -453,23 +454,24 @@ impl App {
             Some(SideRow::Fold { .. }) => return None,
             None => return Some(view.side(side).text.len_chars()),
         };
-        let cell = self.diff_cell_at(view, side, row, x);
-        self.diff_read_pos(side, line, cell)
+        let units = self.diff_at_units(view, side, row, x);
+        self.diff_read_pos(side, line, units)
     }
 
     /// 返回窗口横坐标 `x` 在第 `side` 侧显示行 `row` 中对应的显示列（自动换行时从该行的
     /// 开头算起）。
-    pub(super) fn diff_cell_at(&self, view: &DiffView, side: usize, row: usize, x: f32) -> usize {
+    pub(super) fn diff_at_units(&self, view: &DiffView, side: usize, row: usize, x: f32) -> usize {
         let scroll_x = self.editor.active().map_or(0.0, |doc| doc.scroll_x);
         let pane = self.diff_parts(view).panes[side];
-        let cell = ((x - pane.text.x - DIFF_TEXT_PAD + scroll_x) / self.metrics.cell)
-            .round()
-            .max(0.0) as usize;
-        view.cell_in_row(side, row, cell)
+        let units = self
+            .metrics
+            .text_x(pane.text.x + DIFF_TEXT_PAD - scroll_x)
+            .units(x);
+        view.line_x_units(side, row, units)
     }
 
-    /// 返回第 `side` 侧第 `line` 行显示列 `cell` 处的位置（字符偏移），不超过该行的末尾。
-    pub(super) fn diff_read_pos(&self, side: usize, line: usize, cell: usize) -> Option<usize> {
+    /// 返回第 `side` 侧第 `line` 行定点位置 `units` 处的位置（字符偏移），不超过该行的末尾。
+    pub(super) fn diff_read_pos(&self, side: usize, line: usize, units: usize) -> Option<usize> {
         let view = self.editor.active()?.diff.as_deref()?;
         let text = &view.side(side).text;
         let slice = text.line(line);
@@ -479,12 +481,15 @@ impl App {
                 .reversed()
                 .take_while(|c| matches!(c, '\n' | '\r'))
                 .count();
-        let col = winc_core::text::cell_to_col(
-            slice,
-            cell,
-            view.cell_rule(self.editor.active_tab_width()),
-        );
-        Some(text.line_to_char(line) + col.min(content))
+        use winc_core::text::{CellLayout, Gaps, Units};
+        let rule = view.cell_rule(self.editor.active_tab_width());
+        let col = Units {
+            rule,
+            gaps: Gaps::NONE,
+        }
+        .cell_to_col(slice, units);
+        let pos = text.line_to_char(line) + col.min(content);
+        Some(winc_core::movement::snap_to_grapheme(text, pos))
     }
 
     /// 在只读一侧拖选：按按下时的单位从 `origin` 扩展到鼠标处。

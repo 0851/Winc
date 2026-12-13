@@ -894,6 +894,8 @@ impl App {
             UserEvent::ReopenEncoding(id, encoding) => self.reopen_with_encoding(id, encoding),
             UserEvent::ShowHex(id) => self.show_hex_now(id),
             UserEvent::ImageReady => self.poll_images(),
+            // 帧由定时处理统一接收，暂停期间无需重绘。
+            UserEvent::GifReady => {}
             UserEvent::Terminal => self.poll_terminal(),
         }
     }
@@ -952,6 +954,7 @@ impl App {
         earliest(&mut wake, held);
         let mapping = self.vim_tick(now);
         earliest(&mut wake, mapping);
+        earliest(&mut wake, self.gif_tick(now));
         let pdf_tools = self.pdf_tools_tick(now);
         earliest(&mut wake, pdf_tools);
         let copied = self.markdown_copied_tick(now);

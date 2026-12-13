@@ -282,6 +282,8 @@ pub(crate) struct MarkdownPreview {
     pub find_doc: Option<winc_editor::Document>,
     /// `find_doc` 的装入次数：每次装入使用新的文档标识，原有的查找结果随之作废。
     find_serial: u64,
+    /// 查找匹配在滚动条上对应的内容位置。
+    find_marks: Option<scroll::FindMarks>,
     /// 分栏时上一次两侧对齐的状态：文档、源代码的滚动行、预览的总高度。
     ///
     /// 左侧滚动（滚轮、光标移出屏幕、输入）或预览重排后，下一帧按左侧重新对齐右侧；
@@ -469,6 +471,7 @@ impl Default for MarkdownPreview {
             menu_source: None,
             find_doc: None,
             find_serial: 0,
+            find_marks: None,
             synced: None,
             live_drag: None,
             goal: None,
@@ -561,6 +564,7 @@ impl MarkdownPreview {
         self.layout = None;
         self.memo = Default::default();
         self.find_doc = None;
+        self.find_marks = None;
         self.motion = None;
         self.drag = drag::DragState::default();
         self.forget_images();

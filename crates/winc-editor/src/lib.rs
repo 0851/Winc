@@ -90,6 +90,8 @@ pub struct Editor {
     align_columns: bool,
     /// 是否用标签显示不可见的控制字符（见 [`Self::set_render_controls`]）。
     render_controls: bool,
+    /// 窗口中当前字体的宽字符步进。
+    advance: winc_core::text::Advance,
     /// 默认的制表符显示宽度（列）。
     ///
     /// 只作用于未设置制表符宽度的文档。文档可经状态栏、`.editorconfig` 或语言的编辑器默认值
@@ -127,6 +129,7 @@ impl Default for Editor {
             all_locked: false,
             align_columns: true,
             render_controls: true,
+            advance: winc_core::text::Advance::GRID,
             tab_width: 4,
             diff_unified: false,
             diff_collapse: true,
@@ -661,6 +664,7 @@ impl Editor {
         document.set_all_locked(self.all_locked);
         document.set_align_columns(self.align_columns);
         document.set_render_controls(self.render_controls);
+        document.set_advance(self.advance);
         document.set_language_defaults(self.language_defaults.clone());
         document.claim_view(self.panes.focused);
         let index = self.panes.shown;
@@ -822,6 +826,14 @@ impl Editor {
         self.align_columns = align;
         for document in &mut self.documents {
             document.set_align_columns(align);
+        }
+    }
+
+    /// 更新窗口中现有文档和随后打开的文档的宽字符步进。
+    pub fn set_advance(&mut self, advance: winc_core::text::Advance) {
+        self.advance = advance;
+        for document in &mut self.documents {
+            document.set_advance(advance);
         }
     }
 
@@ -1236,6 +1248,7 @@ fn replace_document(
     fresh.set_all_locked(slot.all_locked());
     fresh.set_align_columns(slot.aligns_columns());
     fresh.set_render_controls(slot.render_controls());
+    fresh.set_advance(slot.advance());
     fresh.set_language_defaults(slot.language_defaults().cloned());
     fresh.adopt_parked(slot);
     *slot = fresh;

@@ -24,8 +24,7 @@ impl App {
         {
             return false;
         }
-        // `pos_at` 取离指针最近的字符边界；左移半个字符宽，取到的是指针所压字符的起点。
-        let Some(at) = self.pos_at(x - self.metrics.cell / 2.0, y) else {
+        let Some(at) = self.pos_under(x, y) else {
             return false;
         };
         selection.from() <= at && at < selection.to()

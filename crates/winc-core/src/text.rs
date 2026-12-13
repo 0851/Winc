@@ -3,6 +3,7 @@
 //! `lines` 里的条目直接从这里导出（[`Lines`]、[`LineEnding`]），[`wrap`]、[`indent`] 在 crate 根上
 //! 同样导出。
 
+mod advance;
 pub mod fence;
 mod gaps;
 pub mod indent;
@@ -10,5 +11,6 @@ mod lines;
 pub mod shaping;
 pub mod wrap;
 
+pub use advance::*;
 pub use gaps::*;
 pub use lines::*;

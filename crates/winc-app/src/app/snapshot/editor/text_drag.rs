@@ -22,15 +22,23 @@ fn over(app: &App, line: usize, col: usize) -> (f32, f32) {
     let t = app.layout.text;
     let doc = app.editor.active().unwrap();
     (
-        t.x + TEXT_PAD - doc.scroll_x + (col as f32 + 0.5) * app.metrics.cell,
+        {
+            let axis = app.metrics.text_x(t.x + TEXT_PAD - doc.scroll_x);
+            let at = |c| axis.x(doc.col_to_x(line, c, app.editor.active_tab_width()));
+            (at(col) + at(col + 1)) / 2.0
+        },
         t.y + ((line as f64 - doc.scroll_line) as f32 + 0.5) * app.fonts.line_height,
     )
 }
 
 /// 第 `line` 行第 `col` 列之前的字符边界的窗口坐标。
 fn before(app: &App, line: usize, col: usize) -> (f32, f32) {
-    let (x, y) = over(app, line, col);
-    (x - app.metrics.cell / 2.0, y)
+    let doc = app.editor.active().unwrap();
+    let x = doc.col_to_x(line, col, app.editor.active_tab_width());
+    let axis = app
+        .metrics
+        .text_x(app.layout.text.x + TEXT_PAD - doc.scroll_x);
+    (axis.x(x), over(app, line, col).1)
 }
 
 fn text(app: &App) -> String {

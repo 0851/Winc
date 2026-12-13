@@ -73,9 +73,43 @@ pub(crate) struct TextMetrics {
     pub terminal: Metrics,
     /// 终端里一个字符格的宽度（逻辑像素）。
     pub terminal_cell: f32,
+    /// 代码字体的宽字符步进。
+    pub advance: winc_core::text::Advance,
+    /// 每个逻辑像素对应的物理像素数。
+    scale: f32,
+}
+
+/// 一行文字的定点位置与窗口横坐标之间的换算。
+#[derive(Clone, Copy)]
+pub(crate) struct TextX {
+    origin: f64,
+    unit: f64,
+    scale: f64,
+}
+
+impl TextX {
+    /// 先加上行首坐标再对齐物理像素，避免长行滚动时丢失精度。
+    pub(crate) fn x(self, units: usize) -> f32 {
+        let x = self.origin + self.unit * units as f64;
+        ((x * self.scale).round() / self.scale) as f32
+    }
+
+    /// 返回横坐标相对行首的定点位置。
+    pub(crate) fn units(self, x: f32) -> usize {
+        ((f64::from(x) - self.origin) / self.unit).round() as usize
+    }
 }
 
 impl TextMetrics {
+    /// 以指定的逻辑横坐标作为行首。
+    pub(crate) fn text_x(&self, origin: f32) -> TextX {
+        TextX {
+            origin: origin.into(),
+            unit: f64::from(self.cell) / winc_core::text::SUB as f64,
+            scale: self.scale.into(),
+        }
+    }
+
     /// 返回字体 `fonts` 按字号 `sizes` 在缩放比例 `scale` 下的度量；等宽与终端字符格宽对齐到
     /// 整数物理像素（[`Metrics::on_pixel_grid`]）。
     pub(in crate::app) fn of(fonts: &FontSystem, sizes: &ViewFonts, scale: f32) -> Self {
@@ -87,6 +121,15 @@ impl TextMetrics {
             ui: fonts.metrics(Font::ui(sizes.ui)),
             mono,
             cell: mono.cell,
+            scale,
+            #[cfg(test)]
+            advance: winc_core::text::Advance::GRID,
+            #[cfg(not(test))]
+            advance: winc_core::text::Advance::measured(
+                fonts.measure(Font::mono(sizes.code), "中"),
+                mono.cell,
+                scale,
+            ),
             terminal,
             terminal_cell: terminal.cell,
         }

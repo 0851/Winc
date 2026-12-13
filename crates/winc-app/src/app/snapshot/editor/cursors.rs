@@ -67,3 +67,35 @@ fn copy_and_paste_with_several_cursors() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn wide_click_and_block_caret_use_the_same_boundaries() {
+    use winc_core::text::{Advance, Gaps, RowX};
+    let mut app = blank_app(false);
+    app.metrics.advance = Advance::measured(77., 64., 1.);
+    app.editor.set_advance(app.metrics.advance);
+    app.editor.open_untitled_with("wide", "中文中文");
+    app.focus = Focus::Editor;
+    app.window.focused = true;
+    app.config.cursor_style = Some(winc_config::CursorStyle::Block);
+    paint(&mut app);
+    let row = RowX::of(&['中', '文', '中', '文'], 0, app.cell_rule(4), Gaps::NONE);
+    let axis = app.metrics.text_x(app.layout.text.x + app.text_pad());
+    let (left, right) = (axis.x(row.x_of(2)), axis.x(row.x_of(3)));
+    let y = app.layout.text.y + app.fonts.line_height / 2.;
+    click(&mut app, (left, y));
+    assert_eq!(app.editor.active().unwrap().selection.head, 2);
+
+    // 对比光标亮灭时同一条扫描线的像素，验证块的左右边界。
+    let scan = |app: &mut App, visible| {
+        app.blink.visible = visible;
+        draw(app);
+        let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+        let start = ((app.layout.text.y + 2.) * SCALE).round() as usize * image.width as usize;
+        let x = (left * SCALE) as usize;
+        image.pixels[start + x - 1..start + (right * SCALE) as usize + 1].to_vec()
+    };
+    let (on, off) = (scan(&mut app, true), scan(&mut app, false));
+    let changed: Vec<_> = (0..on.len()).filter(|&i| on[i] != off[i]).collect();
+    assert_eq!(changed, (1..on.len() - 1).collect::<Vec<_>>());
+}

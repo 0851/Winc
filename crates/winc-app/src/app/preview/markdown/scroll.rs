@@ -71,7 +71,92 @@ impl TocList {
     }
 }
 
+impl MarkdownPreview {
+    /// 将原文字符位置映射到预览行顶和行高。批量定位时共用行号对应表。
+    fn source_position(
+        &self,
+        doc: &winc_editor::Document,
+        pos: usize,
+        points: &mut Option<Vec<(f32, f32)>>,
+    ) -> Option<(f32, f32)> {
+        let laid = self.layout.as_ref()?;
+        let text = doc.text();
+        let pos = pos.min(text.end_pos());
+        let current = self.checked == Some(doc.revision);
+        let exact = (doc.preview_kind() == Some(PreviewKind::Markdown) && current)
+            .then(|| text.rope())
+            .flatten()
+            .and_then(|rope| laid.caret_point(rope.char_to_byte(pos)))
+            .map(|(_, y, h)| (y, h));
+        // 块的排版结果已释放、或预览由转换得到时，按原文的行在两侧的对应位置估算。
+        Some(exact.unwrap_or_else(|| {
+            let row = doc.row_of(text.line_of(pos)) as f64;
+            let (line, total) = preview_line(doc, self.lines.as_deref(), row);
+            let points = points.get_or_insert_with(|| laid.sync_points(total));
+            (laid::interpolate(points, line, false), 0.0)
+        }))
+    }
+}
+
+/// 按内容纵坐标缓存标记，滚动和改变视口高度时沿用。
+pub(super) struct FindMarks {
+    target: DocumentId,
+    revision: (u64, usize),
+    checked: Option<u64>,
+    height: f32,
+    rows: Vec<usize>,
+}
+
 impl App {
+    /// 返回预览查找结果的纵坐标，单位为逻辑像素。
+    pub(crate) fn markdown_find_marks(&mut self) -> Option<&[usize]> {
+        if self.layout.search.h <= 0.0 && !self.vim_highlights() {
+            return None;
+        }
+        let md = &self.preview.markdown;
+        let live = self.markdown_live();
+        let doc = if live {
+            self.editor.active()?
+        } else {
+            md.find_doc.as_ref()?
+        };
+        let search = &self.bars.search;
+        if !search.is_for(doc) {
+            return None;
+        }
+        let (target, revision, checked, height) =
+            (doc.id, search.matches_revision(), md.checked, md.height);
+        let cached = md.find_marks.as_ref().is_some_and(|m| {
+            m.target == target
+                && m.revision == revision
+                && m.checked == checked
+                && m.height == height
+        });
+        if !cached {
+            let mut points = None;
+            let row = |&(pos, _)| {
+                let y = if live {
+                    md.source_position(doc, pos, &mut points)?.0
+                } else {
+                    laid::offset_top(self, pos)?
+                };
+                Some(y.round() as usize)
+            };
+            // 脚注等内容在预览中的顺序与原文不同，合并标记前按纵坐标排序。
+            let mut rows: Vec<_> = search.matches().iter().filter_map(row).collect();
+            rows.sort_unstable();
+            rows.dedup();
+            self.preview.markdown.find_marks = Some(FindMarks {
+                target,
+                revision,
+                checked,
+                height,
+                rows,
+            });
+        }
+        Some(&self.preview.markdown.find_marks.as_ref()?.rows)
+    }
+
     /// 拖动标题列表的滚动条：鼠标的纵坐标为 `y`，按下处距滑块上边 `grab`（逻辑像素）。
     pub(crate) fn drag_toc_scrollbar(&mut self, y: f32, grab: f32) {
         let list = &mut self.preview.markdown.toc_list;
@@ -294,24 +379,12 @@ impl App {
         let Some((_, pos)) = md.target.take_if(|(id, _)| md.doc == Some(*id)) else {
             return;
         };
-        let (Some(laid), Some(doc)) = (md.layout.as_ref(), self.editor.active()) else {
+        let Some(doc) = self.editor.active() else {
             return;
         };
-        let text = doc.text();
-        let pos = pos.min(text.end_pos());
-        let current = md.checked == Some(doc.revision);
-        let exact = (doc.preview_kind() == Some(PreviewKind::Markdown) && current)
-            .then(|| text.rope())
-            .flatten()
-            .and_then(|rope| laid.caret_point(rope.char_to_byte(pos)))
-            .map(|(_, y, h)| (y, h));
-        // 块的排版结果已释放、或预览由转换得到时，按原文的行在两侧的对应位置估算。
-        let (y, h) = exact.unwrap_or_else(|| {
-            let row = doc.row_of(text.line_of(pos)) as f64;
-            let (line, total) = preview_line(doc, md.lines.as_deref(), row);
-            (laid.y_of_line(line, total), 0.0)
-        });
-        let md = &mut self.preview.markdown;
+        let Some((y, h)) = md.source_position(doc, pos, &mut None) else {
+            return;
+        };
         let (scroll, view) = (md.scroll(), md.area.h);
         if y < scroll || y + h > scroll + view {
             md.scroll_to(y + h / 2.0 - view / 2.0);

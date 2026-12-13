@@ -1008,35 +1008,6 @@ impl App {
         self.request_redraw();
     }
 
-    /// 按设置给各段断行（`editor.wordWrap`），宽度按各段的文字区算；断行变了时视口顶边的内容
-    /// 不动。
-    fn sync_combined_wrap(&mut self) {
-        if self.editor_covered() {
-            return;
-        }
-        let wrap = self.config.word_wrap == Some(true);
-        let tab_width = self.editor.active_tab_width();
-        let (body, cell) = (self.combined_parts().body, self.metrics.cell);
-        let anchor = self.combined_anchor();
-        let controls = self.render_control_characters();
-        let Some(tab) = self.git.combined.as_mut() else {
-            return;
-        };
-        let mut changed = false;
-        for section in &mut tab.sections {
-            let Body::Ready(view) = &mut section.body else {
-                continue;
-            };
-            view.set_render_controls(controls);
-            let parts = diff_parts(body, view, cell, self.diff.split_share);
-            let cols = parts.wrap_columns(cell);
-            changed |= view.set_wrap(wrap.then_some((cols, tab_width)));
-        }
-        if changed && let Some(anchor) = anchor {
-            self.combined_restore(anchor);
-        }
-    }
-
     /// 各段是否折叠未更改的行：工具栏上的开关据此换图标。没有比较完的段时按打开算。
     pub(crate) fn combined_collapses(&self) -> bool {
         let views = self.combined_tab().into_iter().flat_map(|t| &t.sections);
