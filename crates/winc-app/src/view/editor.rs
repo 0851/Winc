@@ -79,8 +79,13 @@ pub(in crate::view) fn severity_color(p: &Palette, severity: Option<winc_lsp::Se
 
 /// 每帧最多解析括号对的行数（行）。
 ///
-/// 取自调参：跳到长文件靠后的位置时解析分多帧完成，期间界面保持响应。
-pub(super) const BRACKET_BUDGET: usize = 4_000;
+/// 取自调参：控制在约 1 ms 内完成一片，避免分帧构建括号树期间拖慢 120 Hz 滚动。
+pub(super) const BRACKET_BUDGET: usize = 1_000;
+
+/// 全文括号对解析的文件字节上限（512 KiB，与 `winc_syntax` 精确词法分析上限对齐）。
+///
+/// 超过该上限的文件（如数 MB 生成代码）跳过全文括号树构建，避免触发全文词法缓存与高内存占用。
+pub(super) const BRACKET_MAX_BYTES: usize = 512 * 1024;
 
 /// 查找匹配括号时，向前或向后最多扫描的字符数（字符）。
 ///
