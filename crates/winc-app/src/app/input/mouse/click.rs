@@ -576,6 +576,7 @@ impl App {
                 }
             }
             Target::PdfThumb(to) => self.scroll_pdf_to(to),
+            Target::GifToggle => self.toggle_gif(),
             Target::PdfTool(tool) => self.press_pdf_tool(tool),
             Target::LatexStatus => self.open_latex_problems(),
             Target::LatexProblem(line) => self.go_to_latex_problem_line(line),

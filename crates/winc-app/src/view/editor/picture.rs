@@ -125,6 +125,29 @@ pub(super) fn draw_picture(
         Source::Raster(pixels) => draw_raster(app, frame, (id, picture), pixels, (&shown, &goal)),
         Source::Vector(_) => draw_vector(app, frame, (id, picture), (&shown, &goal)),
     }
+    if let Some(playing) = app.gif_playing() {
+        draw_gif_toolbar(app, frame, editor, playing);
+    }
+}
+
+/// 在图片区域右下角绘制播放与暂停按钮。
+fn draw_gif_toolbar(app: &mut App, frame: &mut Frame<'_>, area: Rect, playing: bool) {
+    let p = &*app.palette;
+    let x = (area.right() - 16.0 - 36.0).round();
+    let y = (area.bottom() - 16.0 - 36.0).round();
+    let bar = Rect::new(x, y, 36.0, 36.0);
+    crate::view::draw_floating_bar(frame, p, bar, area);
+    let button = bar.inset(4.0, 4.0);
+    app.hits.gif_toggle = button.intersect(area);
+    if app.pointer.hover == Hover::GifToggle {
+        frame.rect_clipped(button, crate::theme::RADIUS_POPUP - 4.0, p.hover, area);
+    }
+    let icon = if playing {
+        crate::icons::pause
+    } else {
+        crate::icons::play
+    };
+    icon(frame, (x + 18.0, y + 18.0), p.text_muted, area);
 }
 
 /// 图片在窗口中的位置，对齐到物理像素。

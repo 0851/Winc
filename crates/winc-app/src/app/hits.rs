@@ -216,6 +216,8 @@ pub struct Hits {
     pub(crate) markdown_numbers: f32,
     /// PDF 预览缩略图栏中各页的位置，以及点击后正文滚动到的位置（逻辑像素）。
     pub(crate) pdf_thumbs: Vec<(Rect, f32)>,
+    /// 图片标签右下角播放与暂停按钮的位置。
+    pub(crate) gif_toggle: Rect,
     /// PDF 预览右下角工具栏上各按钮的位置。
     pub(crate) pdf_tools: Vec<(Rect, crate::app::preview::pdf::PdfTool)>,
     /// LaTeX 预览右上角编译状态的位置；没有错误时为空矩形。
@@ -303,6 +305,7 @@ impl Hits {
             selection_card,
             selection_tools,
             pdf_thumbs,
+            gif_toggle,
             pdf_tools,
             latex_status,
             install_links,
@@ -375,6 +378,7 @@ impl Hits {
         markdown_toc_tops.clear();
         markdown_toc_blocks.clear();
         pdf_thumbs.clear();
+        *gif_toggle = Rect::default();
         pdf_tools.clear();
         *latex_status = Rect::default();
         install_links.clear();

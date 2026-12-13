@@ -207,6 +207,15 @@ fn button_tip(app: &App) -> Option<(Rect, String)> {
             app.layout.sidebar_button,
             crate::layout::with_key(t!("cmd-toggle-sidebar"), Some(Action::ToggleSidebar)),
         ),
+        Hover::GifToggle => (
+            app.hits.gif_toggle,
+            if app.gif_playing()? {
+                t!("preview-gif-pause")
+            } else {
+                t!("preview-gif-play")
+            }
+            .to_owned(),
+        ),
         Hover::Browser => (app.layout.browser, t!("preview-browser-open").to_owned()),
         Hover::RunFile => (
             app.layout.run_file,
