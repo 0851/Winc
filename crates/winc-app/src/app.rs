@@ -56,6 +56,8 @@ pub(crate) use git::commit::{
     PeekView, StashLine, SyncState, WorktreeLine,
 };
 pub use hover::Hover;
+#[cfg(test)]
+pub(crate) use input::context_menu::MenuLabel;
 pub(crate) use input::context_menu::{
     CHECK_COLUMN, GRID_COLS, ICON_COLUMN, MenuIcon, POPUP_PAD, PopupCell, PopupLevel, PopupMenu,
     PopupRow, folder_level, grid_below, grid_from_below,
