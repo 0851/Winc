@@ -506,7 +506,7 @@ fn supports(caps: &Capabilities, request: &Request) -> bool {
         Request::Interactive(request) => request.supported(&caps.interactive),
         Request::Hover(_) => caps.hover,
         Request::Definition(_) => caps.definition,
-        Request::Navigate(kind, _) => kind.supported(caps),
+        Request::Navigate(kind, _) => kind.method().is_some() && kind.supported(caps),
         Request::References { .. } => caps.references,
         Request::Completion { .. } => caps.completion.is_some(),
         Request::Resolve(item) => {
@@ -661,7 +661,10 @@ fn encode_request(out: &mut String, id: RequestId, uri: &str, request: Request) 
         }
         Request::Hover(pos) => ("textDocument/hover", *pos),
         Request::Definition(pos) => ("textDocument/definition", *pos),
-        Request::Navigate(kind, pos) => (kind.method(), *pos),
+        Request::Navigate(kind, pos) => match kind.method() {
+            Some(method) => (method, *pos),
+            None => return,
+        },
         Request::References { position, .. } => ("textDocument/references", *position),
         Request::Completion { position, .. } => ("textDocument/completion", *position),
         Request::Resolve(item) => {
@@ -778,7 +781,7 @@ pub(super) fn initialize(
         r#""textDocument":{"publishDiagnostics":{"versionSupport":true,"tagSupport":{"valueSet":[1,2]}},"#,
         r#""diagnostic":{"dynamicRegistration":false,"relatedDocumentSupport":false},"#,
         r#""definition":{"linkSupport":true},"implementation":{"linkSupport":true},"#,
-        r#""declaration":{"linkSupport":true},"typeDefinition":{"linkSupport":true},"#,
+        r#""declaration":{"linkSupport":true},"typeDefinition":{"linkSupport":true},"typeHierarchy":{"dynamicRegistration":false},"#,
         r#""documentSymbol":{"hierarchicalDocumentSymbolSupport":true},"#,
         r#""rename":{"prepareSupport":true},"documentHighlight":{},"#,
         r#""signatureHelp":{"contextSupport":true,"signatureInformation":{"documentationFormat":["plaintext","markdown"],"parameterInformation":{"labelOffsetSupport":true},"activeParameterSupport":true}},"#,

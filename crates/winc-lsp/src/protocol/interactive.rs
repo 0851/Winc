@@ -31,6 +31,8 @@ pub struct InteractiveOptions {
     pub inlay_hints: Option<bool>,
     /// 拉取诊断（`diagnosticProvider`）：不支持时为 `None`。
     pub diagnostic: Option<DiagnosticOptions>,
+    /// 是否支持类型层次结构（`typeHierarchyProvider`）。
+    pub type_hierarchy: bool,
 }
 
 /// 服务器声明的拉取诊断选项。
@@ -345,6 +347,7 @@ pub(super) fn options(caps: Value<'_>, provider: impl Fn(&str) -> bool) -> Inter
                 identifier: v.field("identifier").and_then(Value::text),
                 inter_file: flag(v, "interFileDependencies"),
             }),
+        type_hierarchy: provider("typeHierarchyProvider"),
         semantic: caps.field("semanticTokensProvider").and_then(|v| {
             let legend = v.field("legend")?;
             let enabled = |key| {
@@ -638,6 +641,19 @@ pub enum InteractiveRequest {
     ResolveInlay(Box<InlayHint>),
     /// 拉取文档的诊断。
     Diagnostics(DiagnosticQuery),
+    /// 准备该位置的类型层次结构项（`textDocument/prepareTypeHierarchy`）。
+    PrepareTypeHierarchy(Position),
+    /// 查询类型层次结构项的父级类型与接口（`typeHierarchy/supertypes`）。
+    TypeHierarchySupertypes(TypeHierarchyItem),
+}
+
+/// 准备得到的类型层次结构项，供后续 `supertypes` 请求原样回传。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeHierarchyItem {
+    /// 服务器报告的类型名称。
+    pub name: String,
+    /// 服务器返回的原始 JSON，用于保留 `data` 等私有字段。
+    pub(crate) original: String,
 }
 
 /// 其他交互请求的应答。
@@ -673,6 +689,10 @@ pub enum InteractiveResponse {
     ResolvedInlay(Box<InlayHint>),
     /// 文档的诊断结果。
     Diagnostics(DiagnosticReport),
+    /// 准备得到的类型层次结构项，供后续 `supertypes` 请求回传。
+    TypeHierarchyItems(Vec<TypeHierarchyItem>),
+    /// 父级类型与接口的位置列表。
+    Locations(Vec<Location>),
 }
 
 /// 服务器发起的请求标识，保留字符串或整数的协议写法。
@@ -712,6 +732,10 @@ pub(crate) enum InteractiveKind {
     ResolvedInlay,
     /// 文档诊断。
     Diagnostics,
+    /// 准备类型层次结构。
+    PrepareTypeHierarchy,
+    /// 查询父级类型。
+    TypeHierarchySupertypes,
 }
 
 impl InteractiveRequest {
@@ -734,6 +758,8 @@ impl InteractiveRequest {
             Self::InlayHints(_) => K::InlayHints,
             Self::ResolveInlay(_) => K::ResolvedInlay,
             Self::Diagnostics(_) => K::Diagnostics,
+            Self::PrepareTypeHierarchy(_) => K::PrepareTypeHierarchy,
+            Self::TypeHierarchySupertypes(_) => K::TypeHierarchySupertypes,
         }
     }
 
@@ -759,6 +785,7 @@ impl InteractiveRequest {
             Self::InlayHints(_) => caps.inlay_hints.is_some(),
             Self::ResolveInlay(hint) => caps.inlay_hints == Some(true) && hint.resolvable(),
             Self::Diagnostics(_) => caps.diagnostic.is_some(),
+            Self::PrepareTypeHierarchy(_) | Self::TypeHierarchySupertypes(_) => caps.type_hierarchy,
         }
     }
 }
@@ -789,7 +816,49 @@ pub(crate) fn interactive_response(
         K::InlayHints => R::InlayHints(value.array()?.filter_map(inlay_hint).collect()),
         K::ResolvedInlay => R::ResolvedInlay(Box::new(inlay_hint(value)?)),
         K::Diagnostics => R::Diagnostics(report(value)?),
+        K::PrepareTypeHierarchy => R::TypeHierarchyItems(type_hierarchy_items(value)?),
+        K::TypeHierarchySupertypes => R::Locations(type_hierarchy_locations(value)?),
     })
+}
+
+/// 解码 `textDocument/prepareTypeHierarchy` 的结果，保留每个项的原始 JSON 以便后续回传。
+fn type_hierarchy_items(value: Value<'_>) -> Option<Vec<TypeHierarchyItem>> {
+    if value.is_null() {
+        return Some(Vec::new());
+    }
+    Some(
+        value
+            .array()?
+            .filter(|item| item.0.starts_with('{'))
+            .map(|item| TypeHierarchyItem {
+                name: item.field("name").and_then(Value::text).unwrap_or_default(),
+                original: item.0.to_owned(),
+            })
+            .collect(),
+    )
+}
+
+/// 解码 `typeHierarchy/supertypes` 返回的类型项为跳转位置。
+fn type_hierarchy_locations(value: Value<'_>) -> Option<Vec<Location>> {
+    if value.is_null() {
+        return Some(Vec::new());
+    }
+    Some(
+        value
+            .array()?
+            .filter_map(|item| {
+                let uri = item.field("uri")?.text()?;
+                let span = range(item.field("range")?)?;
+                let selection = item.field("selectionRange").and_then(range).unwrap_or(span);
+                Some(Location {
+                    uri,
+                    range: span,
+                    selection,
+                    origin: None,
+                })
+            })
+            .collect(),
+    )
 }
 
 /// 解码文档诊断结果。`relatedDocuments` 不解码：客户端没有声明支持。

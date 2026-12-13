@@ -187,6 +187,8 @@ pub struct Capabilities {
 pub enum NavigationKind {
     /// 符号的实现。
     Implementation,
+    /// 符号的父级类型或接口（通过类型层次结构查询）。
+    Supertypes,
     /// 符号的声明。
     Declaration,
     /// 符号的类型定义。
@@ -198,17 +200,19 @@ impl NavigationKind {
     pub fn supported(self, caps: &Capabilities) -> bool {
         match self {
             Self::Implementation => caps.implementation,
+            Self::Supertypes => caps.interactive.type_hierarchy,
             Self::Declaration => caps.declaration,
             Self::TypeDefinition => caps.type_definition,
         }
     }
 
-    /// 返回跳转请求的协议方法名。
-    pub(crate) fn method(self) -> &'static str {
+    /// 返回单步跳转请求的协议方法名；需要多步查询的目标返回 `None`。
+    pub(crate) fn method(self) -> Option<&'static str> {
         match self {
-            Self::Implementation => "textDocument/implementation",
-            Self::Declaration => "textDocument/declaration",
-            Self::TypeDefinition => "textDocument/typeDefinition",
+            Self::Implementation => Some("textDocument/implementation"),
+            Self::Supertypes => None,
+            Self::Declaration => Some("textDocument/declaration"),
+            Self::TypeDefinition => Some("textDocument/typeDefinition"),
         }
     }
 }

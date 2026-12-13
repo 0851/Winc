@@ -61,6 +61,8 @@ pub enum PlacesKind {
     Definitions,
     /// 多处实现（语言服务器查找的接口、抽象方法等的实现）。
     Implementations,
+    /// 多处父级类型或接口（语言服务器按类型层次结构查找的父类型）。
+    Supertypes,
     /// 多处声明。
     Declarations,
     /// 多处类型定义。
@@ -81,6 +83,7 @@ impl PlacesKind {
         match self {
             PlacesKind::Definitions => t!("editor-places-definitions"),
             PlacesKind::Implementations => t!("editor-places-implementations"),
+            PlacesKind::Supertypes => t!("editor-places-supertypes"),
             PlacesKind::Declarations => t!("editor-places-declarations"),
             PlacesKind::TypeDefinitions => t!("editor-places-type-definitions"),
             PlacesKind::Usages => t!("editor-places-usages"),
@@ -95,6 +98,7 @@ impl PlacesKind {
         match self {
             PlacesKind::Definitions => t!("editor-places-definitions-count", count = n),
             PlacesKind::Implementations => t!("editor-places-implementations-count", count = n),
+            PlacesKind::Supertypes => t!("editor-places-supertypes-count", count = n),
             PlacesKind::Declarations => t!("editor-places-declarations-count", count = n),
             PlacesKind::TypeDefinitions => t!("editor-places-type-definitions-count", count = n),
             PlacesKind::Usages => t!("editor-places-usages-count", count = n),

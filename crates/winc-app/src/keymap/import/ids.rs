@@ -26,6 +26,11 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["GotoImplementation"],
         &["editor.action.goToImplementation"],
     ),
+    (
+        GoToSupertypes,
+        &["GotoSuperMethod"],
+        &["editor.showSupertypes"],
+    ),
     (GoToDeclaration, &[], &["editor.action.revealDeclaration"]),
     (
         GoToTypeDefinition,

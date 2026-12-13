@@ -21,6 +21,8 @@ pub enum Action {
     GoToDefinition,
     /// 转到光标处符号的实现，只由语言服务器查找。
     GoToImplementation,
+    /// 转到光标处符号的父级类型或接口，只由语言服务器查找。
+    GoToSupertypes,
     /// 转到光标处符号的声明。
     GoToDeclaration,
     /// 转到光标处符号的类型定义。
@@ -589,6 +591,7 @@ impl Action {
             Self::CopyAsPrompt => super::When::Tree,
             Self::DiffCopyToLeft
             | Self::DiffCopyToRight
+            | Self::GoToSupertypes
             | Self::GoToDeclaration
             | Self::GoToTypeDefinition
             | Self::SendToTerminal => super::When::Editor,

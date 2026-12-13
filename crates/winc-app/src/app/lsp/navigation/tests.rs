@@ -6,9 +6,24 @@ use winc_lsp::{Location, Position, PositionEncoding, Range, Response};
 
 use super::*;
 
+fn test_server() -> ServerKey {
+    ServerKey {
+        root: "/work".into(),
+        program: "server".into(),
+        args: Vec::new(),
+        options: None,
+        user_options: None,
+        env: Vec::new(),
+        overrides: Vec::new(),
+        plugin_env: false,
+        project: None,
+    }
+}
+
 fn definition(app: &mut App, path: &Path, range: Range) {
     let uri = winc_lsp::file_uri(path).unwrap();
     app.lsp_navigation_result(
+        test_server(),
         Goal::Definition,
         "main".into(),
         0,
@@ -76,4 +91,76 @@ fn lsp_definition_checks_the_target_line_after_opening_the_file() {
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.path.as_deref(), Some(path.as_path()));
     assert_eq!(doc.selection.head, 0);
+}
+
+#[test]
+fn lsp_supertypes_jumps_to_single_target_and_lists_multiple() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = dir.path().join("child.ts");
+    let base = dir.path().join("base.ts");
+    std::fs::write(&child, "class Child extends Base implements Reader {}").unwrap();
+    std::fs::write(&base, "interface Base {}\ninterface Reader {}\n").unwrap();
+    let base_path = winc_config::files::canonicalize(&base).unwrap();
+    let base_uri = winc_lsp::file_uri(&base_path).unwrap();
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.open_path(&child);
+
+    let loc = |uri: &str, range, selection| Location {
+        uri: uri.into(),
+        range,
+        selection,
+        origin: None,
+    };
+    let send = |app: &mut App, places| {
+        app.lsp_navigation_result(
+            test_server(),
+            Goal::Symbol(NavigationKind::Supertypes),
+            "Child".into(),
+            0,
+            PositionEncoding::Utf16,
+            Ok(Response::Interactive(
+                winc_lsp::InteractiveResponse::Locations(places),
+            )),
+        );
+    };
+
+    // 单个父级类型直接跳转并选中其名称。
+    send(
+        &mut app,
+        vec![loc(&base_uri, span(0, 0, 17), span(0, 10, 14))],
+    );
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path.as_deref(), Some(base_path.as_path()));
+    assert_eq!(
+        doc.text_range(doc.selection.from(), doc.selection.to())
+            .unwrap(),
+        "Base"
+    );
+
+    // 多个父级类型在位置列表中展示。
+    send(
+        &mut app,
+        vec![
+            loc(&base_uri, span(0, 0, 17), span(0, 10, 14)),
+            loc(&base_uri, span(1, 0, 19), span(1, 10, 16)),
+        ],
+    );
+    let places = app.overlays.picker.places.as_ref().unwrap();
+    assert_eq!(places.kind, PlacesKind::Supertypes);
+    assert_eq!(places.items.len(), 2);
+
+    // 仅返回光标自身位置时不原地静默跳转，改为清空并提示未找到。
+    app.open_path(&child);
+    app.jump_to(0, 7, 0);
+    let child_path = winc_config::files::canonicalize(&child).unwrap();
+    let child_uri = winc_lsp::file_uri(&child_path).unwrap();
+    send(
+        &mut app,
+        vec![loc(&child_uri, span(0, 0, 46), span(0, 6, 11))],
+    );
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(child_path.as_path())
+    );
+    assert!(app.jumps.name_hint.is_some());
 }

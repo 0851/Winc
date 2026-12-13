@@ -13,6 +13,7 @@ impl Action {
             | GoToLine
             | GoToDefinition
             | GoToImplementation
+            | GoToSupertypes
             | GoToDeclaration
             | GoToTypeDefinition
             | OpenLink
@@ -450,6 +451,7 @@ impl Action {
             | Action::EditSnippets
             | Action::EditProjectSnippets => Some(Module::Plugins),
             Action::GoToImplementation
+            | Action::GoToSupertypes
             | Action::GoToDeclaration
             | Action::GoToTypeDefinition
             | Action::LspStart
