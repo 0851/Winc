@@ -1003,6 +1003,9 @@ pub(in crate::view) fn tree_overflow(app: &App, frame: &mut Frame<'_>) -> Option
             .0
         }
     };
+    if row.y < tree.y || row.bottom() > tree.bottom() {
+        return None;
+    }
     let shift = -app.panels.tree.scroll_x;
     let end = tree_label_x(row, entry.depth, shift) + label_width(app, frame, entry);
 
@@ -1088,6 +1091,9 @@ fn draw_overflow_band(
     let p = &*app.palette;
     let tree = app.layout.tree;
     let row = Rect::new(tree.x, rect.y - 1.0, tree.w, rect.h + 2.0);
+    if row.y < tree.y || row.bottom() > tree.bottom() {
+        return;
+    }
     let x = tree_label_x(row, entry.depth, -app.panels.tree.scroll_x);
     // 命中范围按完整宽度计算，绘制时才按当前宽度露出：过渡途中鼠标移过去不会落空。
     let right = view.map_or(rect.right(), |v| rect.right().min(x + v.width + 8.0));

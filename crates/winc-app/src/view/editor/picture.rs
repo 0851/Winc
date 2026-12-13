@@ -121,12 +121,20 @@ pub(super) fn draw_picture(
         };
         frame.checker(shown.whole(), CHECKER, (tinted, base), editor);
     }
+    let gif_playing = app.gif_playing_for(id, picture);
     match &picture.source {
-        Source::Raster(pixels) => draw_raster(app, frame, (id, picture), pixels, (&shown, &goal)),
+        Source::Raster(pixels) => draw_raster(
+            app,
+            frame,
+            (id, picture),
+            pixels,
+            (&shown, &goal),
+            gif_playing == Some(true),
+        ),
         Source::Vector(_) => draw_vector(app, frame, (id, picture), (&shown, &goal)),
     }
     if editor == app.layout.editor
-        && let Some(playing) = app.gif_playing_for(id, picture)
+        && let Some(playing) = gif_playing
     {
         draw_gif_toolbar(app, frame, editor, playing);
     }
@@ -264,6 +272,7 @@ fn draw_raster(
     (id, picture): (winc_editor::DocumentId, &Arc<winc_preview::image::Picture>),
     pixels: &Pixels,
     (shown, goal): (&Placed, &Placed),
+    animating: bool,
 ) {
     let size = goal.size;
     let (width, height) = (pixels.width, pixels.height);
@@ -271,7 +280,9 @@ fn draw_raster(
     let enlarged = |size: (u32, u32)| size.0 >= width && size.1 >= height;
     let zoom = PIXEL_ZOOM * goal.scale;
     let inspected = size.0 as f32 >= width as f32 * zoom && size.1 as f32 >= height as f32 * zoom;
-    if size == (width, height) || inspected {
+    // 动画播放期间每帧寿命很短：直接缩放绘制，避免每帧在最近邻与后台双线性缓存之间来回切换
+    // 造成闪烁，同时省去逐帧分配缩放缓存和后台线程开销；暂停后立即恢复高质量插值缓存。
+    if animating || size == (width, height) || inspected {
         app.preview.picture_cache = None;
         return blit(frame, shown.whole(), shown.size, pixels, shown.clip);
     }

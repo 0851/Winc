@@ -49,7 +49,8 @@ pub(in crate::view) fn commit_overflow(app: &App, frame: &mut Frame<'_>) -> Opti
     let list = app.commit_parts().list;
     let y = row_top(app, &rows, row, list);
     let mouse_y = app.mouse().1;
-    if !(y..y + COMMIT_ROW).contains(&mouse_y) {
+    // 只在列表内完整露出的行才伸出侧栏，避免边缘只露半截时浮层被横腰裁断并与底部淡出层割裂。
+    if y < list.y || y + COMMIT_ROW > list.bottom() || !(y..y + COMMIT_ROW).contains(&mouse_y) {
         return None;
     }
     let band = Rect::new(list.x + 8.0, y, list.w - 16.0, COMMIT_ROW);
@@ -137,6 +138,9 @@ pub(in crate::view) fn draw_commit_overflow(app: &App, frame: &mut Frame<'_>) {
         return;
     };
     let list = app.commit_parts().list;
+    if y < list.y || y + COMMIT_ROW > list.bottom() {
+        return;
+    }
     let band = Rect::new(list.x + 8.0, y, list.w - 16.0, COMMIT_ROW);
     let x = band.x + text.offset;
     let actions = row_actions(app, &rows, row).map(|targets| {
@@ -154,7 +158,7 @@ pub(in crate::view) fn draw_commit_overflow(app: &App, frame: &mut Frame<'_>) {
     // 这一行绘制在最上层：底色从滚动条的可点击范围开始，覆盖这一行高度内的滚动条，滚动条不会
     // 穿过全名；滚动条在这一行上下的部分正常显示。
     let left = list.right() - SCROLLBAR_HIT;
-    let spill = Rect::new(left, spill.y, right - left, spill.h);
+    let spill = Rect::new(left, y + 1.0, right - left, COMMIT_ROW - 2.0);
     let radii = [0.0, RADIUS_ROW, RADIUS_ROW, 0.0];
     // 先垫一层侧栏底色，再叠当前仓库一节的底色（多仓库时）和半透明的悬停色，与列表里那一行的
     // 底色相同。
@@ -209,6 +213,9 @@ pub(in crate::view) fn draw_commit_overflow_closing(app: &App, frame: &mut Frame
             continue;
         };
         let y = row_top(app, &rows, row, list);
+        if y < list.y || y + COMMIT_ROW > list.bottom() {
+            continue;
+        }
         let band = Rect::new(list.x + 8.0, y, list.w - 16.0, COMMIT_ROW);
         let x = band.x + text.offset;
         let right = (x + view.width + 8.0).min(window);

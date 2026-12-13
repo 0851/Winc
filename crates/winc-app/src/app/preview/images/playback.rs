@@ -134,10 +134,20 @@ impl App {
                     gif.due = None;
                     return true;
                 };
-                // 每帧使用新的图片标识，缩放缓存与仍在绘制的旧帧均不能用于新帧。
+                // 每帧使用新的图片标识，缩放缓存与仍在绘制的旧帧均不能用于新帧；
+                // 刚退出的上一帧无人再持有时回收其像素缓冲，避免每帧重复分配整张画布。
                 let picture = Arc::new(picture);
                 gif.picture = Arc::downgrade(&picture);
-                doc.picture = Some(PictureState::Ready(picture));
+                if let Some(PictureState::Ready(old)) =
+                    doc.picture.replace(PictureState::Ready(picture))
+                    && let Ok(Picture {
+                        source: winc_preview::image::Source::Raster(pixels),
+                        ..
+                    }) = Arc::try_unwrap(old)
+                    && let Some(decoder) = &mut gif.decoder
+                {
+                    decoder.recycle(pixels.rgba);
+                }
                 gif.due = Some(now + delay);
                 gif.decode(&self.link.proxy);
             }
