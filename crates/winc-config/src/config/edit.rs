@@ -79,6 +79,22 @@ fn checked(text: &str, edits: &mut [Edit]) -> Option<String> {
     Some(out)
 }
 
+/// 在 JSONC 原文中选择服务器键；指定子键时，把光标放在相应对象的起始花括号后。
+#[must_use]
+pub fn server_settings_span(text: &str, server: &str, inside: &[&str]) -> Option<Range<usize>> {
+    let root = tree::parse(text)?;
+    let entry = root.get("lsp")?.get("servers")?.member(server)?;
+    if inside.is_empty() {
+        return Some(entry.key_start..entry.key_end);
+    }
+    let object = inside
+        .iter()
+        .try_fold(entry.value.as_ref()?, |node, key| node.get(key))?;
+    object.members()?;
+    let start = object.start + 1;
+    Some(start..start)
+}
+
 /// 移动指定服务器的选项，返回按字节位置倒序排列的修改。目标已存在时保留原项。
 pub fn move_server_options(text: &str, server: &str, project: bool) -> Vec<Edit> {
     move_options_into(text, server, project, servers::section(server))
@@ -159,6 +175,7 @@ struct CommandChange<'a> {
 pub(super) fn prepare_command_save(
     config: &Config,
     base: &Config,
+    root: &BTreeMap<String, Json>,
     text: &str,
 ) -> io::Result<Option<String>> {
     let global = config.lsp_commands != base.lsp_commands;
@@ -167,20 +184,104 @@ pub(super) fn prepare_command_save(
         return Ok(None);
     }
     let disk = Config::parse(text).0;
-    if let Some(change) = command_change(config, base)
-        && let Some(edited) = change.apply(text, &disk)?
-    {
-        return Ok(Some(edited));
+    if let Some(change) = command_change(config, base) {
+        if let Some(host) = change.host {
+            check_raw_host_commands(root, Some(host), Some(change.language))?;
+        } else {
+            check_raw_global_commands(root, Some(change.language))?;
+        }
+        if let Some(edited) = change.apply(text, &disk)? {
+            return Ok(Some(edited));
+        }
     }
-    if global && disk.lsp_commands != base.lsp_commands && disk.lsp_commands != config.lsp_commands
-    {
-        return Err(conflict("lsp.commands"));
+    if global {
+        check_raw_global_commands(root, None)?;
+        if disk.lsp_commands != base.lsp_commands && disk.lsp_commands != config.lsp_commands {
+            return Err(conflict("lsp.commands"));
+        }
     }
-    if remote && disk.remote_hosts != base.remote_hosts && disk.remote_hosts != config.remote_hosts
-    {
-        return Err(conflict("remote.hosts"));
+    if remote {
+        check_raw_host_commands(root, None, None)?;
+        if disk.remote_hosts != base.remote_hosts && disk.remote_hosts != config.remote_hosts {
+            return Err(conflict("remote.hosts"));
+        }
     }
     Ok(None)
+}
+
+fn check_raw_global_commands(
+    root: &BTreeMap<String, Json>,
+    language: Option<&str>,
+) -> io::Result<()> {
+    let lsp = object_or_absent(root.get("lsp"), "lsp")?;
+    check_raw_command_table(
+        lsp.and_then(|lsp| lsp.get("commands")),
+        language,
+        "lsp.commands",
+    )
+}
+
+fn check_raw_host_commands(
+    root: &BTreeMap<String, Json>,
+    host: Option<&str>,
+    language: Option<&str>,
+) -> io::Result<()> {
+    let remote = object_or_absent(root.get("remote"), "remote")?;
+    let hosts = object_or_absent(
+        remote.and_then(|remote| remote.get("hosts")),
+        "remote.hosts",
+    )?;
+    for (name, value) in hosts.into_iter().flatten() {
+        if host.is_some_and(|host| host != name.trim()) {
+            continue;
+        }
+        let field = format!("remote.hosts.{name}");
+        let entry = object_or_absent(Some(value), &field)?;
+        check_raw_command_table(
+            entry.and_then(|entry| entry.get("lspCommands")),
+            language,
+            &format!("{field}.lspCommands"),
+        )?;
+    }
+    Ok(())
+}
+
+fn object_or_absent<'a>(
+    value: Option<&'a Json>,
+    field: &str,
+) -> io::Result<Option<&'a BTreeMap<String, Json>>> {
+    value
+        .map(|value| value.as_object().ok_or_else(|| conflict(field)))
+        .transpose()
+}
+
+/// 类型化结果会跳过未完成的命令；写回前检查实际要替换的原始范围。
+fn check_raw_command_table(
+    raw: Option<&Json>,
+    language: Option<&str>,
+    field: &str,
+) -> io::Result<()> {
+    let readable = |value: &Json| {
+        value.as_str().is_some()
+            || value.as_object().is_some()
+                && LspCommand::parse(value, &mut crate::problem::Pending::default().root())
+                    .is_some()
+    };
+    for (name, value) in object_or_absent(raw, field)?.into_iter().flatten() {
+        if language
+            .is_some_and(|language| winc_syntax::find(name).is_none_or(|lang| lang.id != language))
+        {
+            continue;
+        }
+        if !(matches!(value, Json::Bool(false))
+            || value
+                .as_array()
+                .map_or_else(|| readable(value), |list| list.iter().all(readable)))
+        {
+            return Err(conflict(&format!("{field}.{name}")));
+        }
+    }
+    Ok(())
 }
 
 fn host_commands(config: &Config) -> impl Iterator<Item = (&str, &Commands)> {
@@ -202,16 +303,10 @@ pub(super) fn merge_lsp_server_settings(
     if config.lsp_servers == base.lsp_servers {
         return Ok(None);
     }
-    let section = match root.get("lsp") {
-        Some(Json::Object(lsp)) => lsp.get("servers"),
-        Some(_) => return Err(conflict("lsp")),
-        None => None,
-    };
-    let mut merged = match section {
-        Some(Json::Object(servers)) => servers.clone(),
-        Some(_) => return Err(conflict("lsp.servers")),
-        None => BTreeMap::new(),
-    };
+    let lsp = object_or_absent(root.get("lsp"), "lsp")?;
+    let mut merged = object_or_absent(lsp.and_then(|lsp| lsp.get("servers")), "lsp.servers")?
+        .cloned()
+        .unwrap_or_default();
     let names: BTreeSet<_> = base
         .lsp_servers
         .keys()

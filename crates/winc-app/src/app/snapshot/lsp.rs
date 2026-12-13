@@ -570,10 +570,122 @@ fn external_definition_reuses_its_source_with_project_initialization_options() {
 }
 
 #[test]
+fn adding_the_first_project_options_retires_the_borrowed_default_process() {
+    use crate::app::NoticeAction;
+
+    let (mut app, source, _, trace) = server_app("lsp-add-project-options", false);
+    let target = sample_folder("lsp-add-project-options-target");
+    let path = target.join("short.rs");
+    let uri = winc_lsp::file_uri(&path).unwrap();
+    let original = source.join("short.rs");
+    app.config.lsp_commands.get_mut("rust").unwrap()[0]
+        .line
+        .push_str(&format!(" \"{uri}\""));
+    app.read_lsp_project(source.clone(), None);
+    next_run(&mut app);
+    app.config.lsp_auto_start = Some(true);
+    let id = app.editor.active().unwrap().id;
+    app.probe_lsp(id, false);
+    wait_for(&mut app, |_| opened_on(&trace, &source, &original));
+    app.jump_to(0, 3, 0);
+    app.go_to_definition();
+    wait_for(&mut app, |app| {
+        app.editor.active().unwrap().path.as_ref() == Some(&path)
+            && opened_on(&trace, &source, &path)
+    });
+    let external = app.editor.active().unwrap().id;
+    let options = winc_config::project_config_path(&source);
+    std::fs::create_dir_all(options.parent().unwrap()).unwrap();
+    std::fs::write(
+        &options,
+        r#"{"lsp":{"servers":{"fake-ls":{"initializationOptions":{"fixture":true}}}}}"#,
+    )
+    .unwrap();
+    app.lsp_projects_changed(true, std::slice::from_ref(&options));
+    wait_for(&mut app, |app| !app.lsp_running());
+    assert!(methods(&trace).iter().any(|method| method == "shutdown"));
+    assert!(!app.editor.document(external).unwrap().lsp_attached());
+    assert!(app.notices.cards().iter().any(|card| card.live()
+        && matches!(&card.action,
+        Some(NoticeAction::EnableLsp(key)) if key.root == source && key.project.is_some())));
+    assert_eq!(starts(&trace), 1);
+    finish_server_fixture(app, source);
+    std::fs::remove_dir_all(target).unwrap();
+}
+
+#[test]
+fn starting_a_second_server_keeps_the_borrowed_server_while_awaiting_approval() {
+    use crate::app::{NoticeAction, input::context_menu::MenuCommand};
+
+    let (mut app, source, key, trace) = server_app("lsp-mixed-navigation-confirmation", false);
+    let target = sample_folder("lsp-mixed-navigation-target");
+    let path = target.join("short.rs");
+    let uri = winc_lsp::file_uri(&path).unwrap();
+    let other_trace = source.join("other.jsonl");
+    let other_program = source.join("other-ls");
+    winc_backend::testing::write_script(&other_program, SERVER);
+    let commands = app.config.lsp_commands.get_mut("rust").unwrap();
+    let alt = commands[0]
+        .line
+        .replace(
+            key.program.to_str().unwrap(),
+            other_program.to_str().unwrap(),
+        )
+        .replace(trace.to_str().unwrap(), other_trace.to_str().unwrap());
+    commands[0].line.push_str(&format!(" \"{uri}\""));
+    commands.push(alt.into());
+    let options = winc_config::project_config_path(&target);
+    std::fs::create_dir_all(options.parent().unwrap()).unwrap();
+    std::fs::write(
+        &options,
+        r#"{"lsp":{"servers":{"fake-ls":{"settings":{"fixture":true}}}}}"#,
+    )
+    .unwrap();
+    app.read_lsp_project(target.clone(), None);
+    next_run(&mut app);
+    app.config.lsp_auto_start = Some(true);
+    let id = app.editor.active().unwrap().id;
+    app.probe_lsp(id, false);
+    let original = source.join("short.rs");
+    wait_for(&mut app, |_| {
+        opened_on(&trace, &source, &original) && opened_on(&other_trace, &source, &original)
+    });
+    app.jump_to(0, 3, 0);
+    app.go_to_definition();
+    wait_for(&mut app, |app| {
+        app.editor.active().unwrap().path.as_ref() == Some(&path)
+            && opened_on(&trace, &source, &path)
+    });
+    let id = app.editor.active().unwrap().id;
+    app.run_lsp_command(MenuCommand::LspStart, id);
+    let offer = app
+        .notices
+        .cards()
+        .iter()
+        .find(|card| {
+            card.live()
+                && matches!(&card.action,
+        Some(NoticeAction::EnableLsp(key)) if key.root == target && key.project.is_some())
+        })
+        .unwrap()
+        .id;
+    wait_for(&mut app, |_| opened_on(&other_trace, &target, &path));
+    assert!(opened_on(&trace, &source, &path));
+    assert_eq!(starts(&trace), 1);
+    app.run_notice_action(offer);
+    wait_for(&mut app, |_| {
+        opened_on(&trace, &target, &path) && !opened_on(&trace, &source, &path)
+    });
+    assert!(opened_on(&other_trace, &target, &path));
+    finish_server_fixture(app, source);
+    std::fs::remove_dir_all(target).unwrap();
+}
+
+#[test]
 fn confirming_a_navigation_targets_project_options_starts_its_server() {
     use crate::app::{NoticeAction, input::context_menu::MenuCommand};
 
-    let (mut app, source, target, trace, other_trace) =
+    let (mut app, source, target, trace, _) =
         external_definition_app("lsp-enable-navigation-target");
     let config = winc_config::project_config_path(&target);
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
@@ -594,13 +706,22 @@ fn confirming_a_navigation_targets_project_options_starts_its_server() {
     app.run_lsp_command(MenuCommand::LspStart, id);
     assert!(app.editor.document(id).unwrap().lsp_attached());
     assert!(opened_on(&trace, &source, &path));
-    let notice = app.notices.cards().iter().find(|notice| {
-        notice.live() && matches!(&notice.action, Some(NoticeAction::EnableLsp(key)) if key.root == target && key.project.is_some())
-    }).unwrap().id;
+    let uri = winc_lsp::file_uri(&path).unwrap();
+    let notice = app
+        .notices
+        .cards()
+        .iter()
+        .find(|notice| {
+            notice.live()
+                && matches!(&notice.action, Some(NoticeAction::EnableLsp(key))
+                    if key.root == target && key.project.is_some()
+                        && key.args.last().and_then(|arg| arg.to_str()) == Some(uri.as_str()))
+        })
+        .unwrap()
+        .id;
     app.run_notice_action(notice);
     wait_for(&mut app, |_| {
-        (opened_on(&trace, &target, &path) || opened_on(&other_trace, &target, &path))
-            && !opened_on(&trace, &source, &path)
+        opened_on(&trace, &target, &path) && !opened_on(&trace, &source, &path)
     });
     assert!(!app.state.lsp.approved.is_empty());
     finish_server_fixture(app, source);

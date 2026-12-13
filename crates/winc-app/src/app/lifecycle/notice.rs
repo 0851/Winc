@@ -426,12 +426,7 @@ impl App {
         match action {
             NoticeAction::LspFailure { key, wake } => self.lsp_failure_action(&key, wake, false),
             NoticeAction::OpenConfig(target, line, column, _) => {
-                self.open_file_tab(&target, false, false, None, None);
-                self.when_loaded(move |app| {
-                    if app.editor.active().and_then(|doc| doc.path.as_ref()) == Some(&target) {
-                        app.go_to(line - 1, column - 1, 0);
-                    }
-                });
+                self.open_config_problem(&target, line, column, None);
             }
             NoticeAction::EnableLsp(key) => self.enable_lsp(key),
             NoticeAction::InstallLsp {

@@ -71,3 +71,38 @@ fn writing_to_a_path_leaves_the_document_where_it_is() {
     assert_eq!(std::fs::read_to_string(&named).unwrap(), "new");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn writing_a_copy_to_user_config_uses_private_permissions_and_requires_utf8() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let content =
+        r#"{"lsp":{"commands":{"rust":{"command":"fixture","env":{"DUMMY":"test-only"}}}}}"#;
+    let (mut app, dir) = vim_app("vim-write-copy-config", content);
+    let config = dir.join("config.json");
+    app.store.config_path = Some(config.clone());
+    std::fs::write(&config, "{}").unwrap();
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(
+        app.editor
+            .active_mut()
+            .unwrap()
+            .set_save_encoding(winc_editor::Encoding::Utf16Le)
+    );
+    ex(&mut app, "w! config.json");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), "{}");
+    assert!(
+        app.editor
+            .active_mut()
+            .unwrap()
+            .set_save_encoding(winc_editor::Encoding::Utf8)
+    );
+    ex(&mut app, "w! config.json");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), content);
+    assert_eq!(
+        std::fs::metadata(&config).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

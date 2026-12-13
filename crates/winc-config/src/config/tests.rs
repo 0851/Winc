@@ -660,3 +660,43 @@ fn saving_server_settings_preserves_other_servers_and_reports_same_entry_conflic
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn command_writes_do_not_replace_unreadable_raw_entries() {
+    let dir = std::env::temp_dir().join(format!("winc-lsp-raw-command-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.json");
+    let edited = Config::parse(r#"{"lsp":{"commands":{"rust":"new-server"}}}"#).0;
+    let remote =
+        Config::parse(r#"{"remote":{"hosts":{"me@build":{"lspCommands":{"rust":"new-server"}}}}}"#)
+            .0;
+    for (base, edited, disk) in [
+        ("{}", &edited, r#"{"lsp":{"commands":{"rust":42}}}"#),
+        (
+            r#"{"lsp":{"commands":{"rust":"server"}}}"#,
+            &edited,
+            r#"{"lsp":{"commands":{"rust":["server",42]}}}"#,
+        ),
+        (
+            "{}",
+            &remote,
+            r#"{"remote":{"hosts":{"me@build":{"lspCommands":{"rust":42}}}}}"#,
+        ),
+    ] {
+        std::fs::write(&path, disk).unwrap();
+        assert!(edited.save_to(&path, &Config::parse(base).0).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), disk);
+        assert!(!path.with_extension("json.bak").exists());
+    }
+
+    let disk = r#"{"lsp":{"commands":{"go":42}}}"#;
+    std::fs::write(&path, disk).unwrap();
+    let result = edited.save_to(&path, &Config::default()).unwrap();
+    assert!(result.config.lsp_commands.contains_key("rust"));
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains(r#""go":42"#)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

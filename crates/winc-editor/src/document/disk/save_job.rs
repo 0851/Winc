@@ -229,7 +229,7 @@ impl Document {
         if let Some(reason) = self.unwritable_reason() {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, reason));
         }
-        self.write_copy(copy)?;
+        self.write_copy(copy, true)?;
         Ok(HandedSave {
             target: winc_config::files::canonicalize(&path).unwrap_or_else(|_| path.clone()),
             path,

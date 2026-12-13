@@ -516,3 +516,47 @@ fn failed_project_state_write_does_not_block_another_projects_revocation() {
     finish(winc, running);
     std::fs::remove_dir_all(unrelated.dir).unwrap();
 }
+
+#[test]
+fn a_new_local_lsp_choice_does_not_mask_a_read_for_another_project() {
+    use crate::app::input::context_menu::MenuCommand;
+    use winc_config::State;
+
+    let a = workspace("lsp-permission-read-before-other-project-choice");
+    let b = workspace("lsp-other-project-write-failure");
+    let path = a.dir.join("state.json");
+    let blocked = b.dir.join("state.json");
+    std::fs::create_dir(&blocked).unwrap();
+    let mut winc = Winc::new(None, None);
+    let wa = window(&mut winc, &a, &a.dir, &a.dir.join("short.rs"));
+    winc.app(wa).store.state_path = Some(path.clone());
+    winc.app(wa).enable_lsp(a.key.clone());
+    wait(&mut winc, |winc| diagnosed(winc.app(wa)));
+    let wb = window(&mut winc, &b, &b.dir, &b.dir.join("short.rs"));
+    let (_, written) = State::update(&path, &State::default(), |state| {
+        state.lsp.approved.clear();
+        state.lsp.disabled.push(a.dir.clone());
+    });
+    written.unwrap();
+    let read = State::read(&path).unwrap().unwrap();
+    let ticket = winc.app(wa).link.shared.lsp_policy.ticket();
+    let app = winc.app(wb);
+    app.store.state_path = Some(blocked);
+    let id = app.editor.active().unwrap().id;
+    app.run_lsp_command(MenuCommand::LspSilence, id);
+    let app = winc.app(wa);
+    app.state_stored(app.store.state_requests, read, Some(ticket));
+
+    wait(&mut winc, |winc| !winc.lsp_running_for_test());
+    assert!(methods(&a.trace).iter().any(|method| method == "shutdown"));
+    let app = winc.app(wb);
+    assert!(
+        app.link
+            .shared
+            .lsp_policy(&app.state)
+            .borrow()
+            .excludes(&b.dir)
+    );
+    finish(winc, a);
+    std::fs::remove_dir_all(b.dir).unwrap();
+}

@@ -5,7 +5,7 @@
 //! 收件箱；窗口的文档关联、未完成的请求和界面状态由各窗口的 [`super::Manager`] 保存。
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -33,6 +33,8 @@ pub(super) struct Launch {
     pub(super) proxy: Option<crate::winc::WindowProxy>,
     /// 服务器查询的设置的 JSON 原文（见 [`winc_lsp::Setup::settings`]）。
     pub(super) settings: Option<String>,
+    /// 启动时提供项目选项的工作区目录，即使该目录未配置此服务器也记录。
+    pub(super) project_scope: Option<PathBuf>,
 }
 
 /// 一个服务器进程及各窗口共用的会话状态。
@@ -159,6 +161,10 @@ impl std::fmt::Debug for Hub {
 }
 
 impl Server {
+    pub(super) fn project_scope(&self) -> Option<&Path> {
+        self.launch.project_scope.as_deref()
+    }
+
     /// 是否有可用的进程且未在关闭。
     pub(super) fn live(&self) -> bool {
         self.client.is_some() && !self.stopping
@@ -516,6 +522,22 @@ impl Hub {
     /// 移除已经退出的服务器记录，之后重新查找时可以再次给出启用提示。
     pub(super) fn forget_exited(&mut self) {
         self.servers.retain(|_, server| server.client.is_some());
+    }
+
+    /// 安装通过检查后，只忘记这台主机上对应程序的启动失败，不重启用户停下的会话。
+    pub(super) fn recover_installed(
+        &mut self,
+        matches: impl Fn(&ServerKey) -> bool,
+    ) -> Vec<ServerKey> {
+        let mut recovered = Vec::new();
+        self.servers.retain(|key, server| {
+            let retry = server.client.is_none() && server.failed_start.is_some() && matches(key);
+            if retry {
+                recovered.push(key.as_ref().clone());
+            }
+            !retry
+        });
+        recovered
     }
 
     /// 返回打开 `uri` 的窗口和文档。

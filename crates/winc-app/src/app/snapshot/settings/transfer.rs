@@ -224,7 +224,7 @@ fn standalone_lsp_settings_open_the_selected_entry_in_the_editor() {
 
     let dir = sample_folder("settings-server-config-location");
     let path = dir.join("config.json");
-    let source = r#"{"lsp":{"commands":{"go":"gopls"},"servers":{"gopls":{}}}}"#;
+    let source = "// \"lsp\" / \"servers\" / \"gopls\"\n{\"lsp\":{\"commands\":{\"go\":\"gopls\"},\"servers\":{\"gopls\":{}}}}\n";
     std::fs::write(&path, source).unwrap();
     let mut winc = Winc::new(None, None);
     let editor = winc.add_detached(app_with_config(&dir));
@@ -248,10 +248,83 @@ fn standalone_lsp_settings_open_the_selected_entry_in_the_editor() {
     assert!(winc.app(settings).window.hidden);
     let doc = winc.app(editor).editor.active().unwrap();
     assert_eq!(doc.path.as_ref(), Some(&path));
+    assert_eq!(doc.selection.from(), source.rfind("\"gopls\"").unwrap());
     assert_eq!(
         doc.text()
             .substring(doc.selection.from(), doc.selection.to()),
         "\"gopls\""
     );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_failed_server_settings_creation_can_be_retried() {
+    let dir = sample_folder("settings-server-config-retry");
+    let path = dir.join("config.json");
+    let backup = dir.join("config.json.bak");
+    let source = "{\n // user comment\n \"lsp\": {\"commands\": {\"go\": \"gopls\"}}\n}\n";
+    std::fs::write(&path, source).unwrap();
+    std::fs::create_dir(&backup).unwrap();
+    let mut app = app_with_config(&dir);
+    app.config = Config::parse(source).0;
+    app.store.saved_config = app.config.clone();
+
+    app.open_lsp_server_settings("gopls".into());
+    assert_eq!(app.notices.kind(), Some(NoticeKind::Error));
+    assert!(!app.config.lsp_servers.contains_key("gopls"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    std::fs::remove_dir(&backup).unwrap();
+
+    app.open_lsp_server_settings("gopls".into());
+    assert!(
+        Config::load_from(&path).0.lsp_servers["gopls"]
+            .settings
+            .is_some()
+    );
+    let doc = app.editor.active().unwrap();
+    let caret = doc.selection.head;
+    assert_eq!(doc.path.as_ref(), Some(&path));
+    assert_eq!(doc.text().substring(caret - 1, caret), "{");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn config_notices_open_and_fix_the_loaded_target_of_a_symbolic_link() {
+    let dir = sample_folder("settings-config-link-target");
+    let path = dir.join("config.json");
+    let target = dir.join("prefs.json");
+    let text = "{\n \"lsp\": {\"servers\": {\"gopls\": {\"usePlaceholders\": true}}}\n}\n";
+    std::fs::write(&target, text).unwrap();
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+    let (_, problems) = Config::load_from(&path);
+    assert!(problems[0].move_server.is_some());
+    for fix in [false, true] {
+        let mut app = app_with_config(&dir);
+        app.config_notice(&problems);
+        let notice = app.notices.top().unwrap().id;
+        if fix {
+            app.fix_config_notice(notice);
+        } else {
+            app.run_notice_action(notice);
+        }
+        let doc = app.editor.active().unwrap();
+        assert_eq!(doc.path.as_ref(), Some(&target));
+        if fix {
+            let text = doc.text().substring(0, doc.text().end_pos());
+            assert!(doc.is_dirty());
+            assert!(
+                Config::parse(&text).0.lsp_servers["gopls"]
+                    .settings
+                    .is_some()
+            );
+        } else {
+            assert_eq!(
+                doc.selection.head,
+                text.find("\"usePlaceholders\"").unwrap()
+            );
+        }
+    }
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), text);
     std::fs::remove_dir_all(dir).unwrap();
 }

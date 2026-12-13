@@ -284,14 +284,15 @@ impl Document {
     }
 
     /// 把文档的内容按当前的编码写到 `path`，文档对应的路径与保存状态不变。
+    /// `private` 为真时，Unix 上使用私有权限原子替换目标。
     ///
     /// # Errors
     ///
     /// 文本含当前编码无法表示的字符、大文件的原文件在打开后被其他程序修改，或写入失败时返回
     /// `std::io::Error`。
-    pub fn write_copy(&self, path: &Path) -> io::Result<()> {
+    pub fn write_copy(&self, path: &Path, private: bool) -> io::Result<()> {
         let target = winc_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        self.write_content(&target, false).map(drop)
+        self.write_content(&target, private).map(drop)
     }
 
     /// 把文档的内容按当前的编码写到 `target`，先写临时文件再改名替换，返回写入后的文件信息。

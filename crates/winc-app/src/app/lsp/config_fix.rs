@@ -70,15 +70,25 @@ impl App {
         else {
             return;
         };
-        self.open_file_tab(&path, false, false, None, None);
-        self.when_loaded(move |app| {
-            if app
-                .editor
-                .active()
-                .is_some_and(|d| d.path.as_ref() == Some(&path) && !d.is_dirty())
-            {
-                app.go_to(line - 1, column - 1, 0);
-                app.move_options(&server);
+        self.open_config_problem(&path, line, column, Some(server));
+    }
+
+    pub(in crate::app) fn open_config_problem(
+        &mut self,
+        path: &std::path::Path,
+        line: usize,
+        column: usize,
+        fix: Option<String>,
+    ) {
+        let target = self.editor.document_path(path);
+        self.open_path_then(path, move |app| {
+            if app.editor.active().is_some_and(|d| {
+                d.path.as_ref() == Some(&target) && (fix.is_none() || !d.is_dirty())
+            }) {
+                app.go_to(line.saturating_sub(1), column.saturating_sub(1), 0);
+                if let Some(server) = fix {
+                    app.move_options(&server);
+                }
             }
         });
     }
@@ -94,8 +104,10 @@ impl App {
         else {
             return;
         };
-        let Some(kind @ (ConfigFile::User | ConfigFile::Project)) =
-            doc.path.as_deref().and_then(|p| self.config_kind(p))
+        let Some(kind @ (ConfigFile::User | ConfigFile::Project)) = doc
+            .path
+            .as_deref()
+            .and_then(|p| self.config_document_kind(p))
         else {
             return;
         };

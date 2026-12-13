@@ -245,12 +245,34 @@ impl Manager {
             let Some(probe) = self.probes.get_mut(id) else {
                 return true;
             };
-            if origin.path != probe.path
-                || !probe.servers.iter().any(|found| {
-                    (requested == Some(*id) || origin.accepts_project_server(found))
-                        && found.server.as_ref().is_ok_and(|key| keys.contains(key))
+            if origin.path != probe.path {
+                return true;
+            }
+            let starting: Vec<_> = probe
+                .servers
+                .iter()
+                .filter_map(|found| {
+                    let key = found.resolved()?;
+                    ((requested == Some(*id) || origin.accepts_project_server(found))
+                        && keys.contains(key))
+                    .then_some(key)
+                })
+                .collect();
+            if starting.is_empty() {
+                return true;
+            }
+            if let Some(source) = origin.borrowed_source()
+                && probe.servers.iter().any(|found| {
+                    found.selected() == Some(source.as_ref())
+                        && !found.resolved().is_some_and(|key| starting.contains(&key))
                 })
             {
+                // 只切换这次获准启动的命令；另一条命令仍在确认时保留已经借用的进程。
+                for key in starting {
+                    origin.retained.retain(|(own, _)| own != key);
+                    origin.retained.push((key.clone(), Arc::new(key.clone())));
+                }
+                probe.refresh_navigation(Some(origin));
                 return true;
             }
             probe.refresh_navigation(None);
@@ -360,7 +382,7 @@ impl App {
         for key in keys {
             self.approve_lsp(key);
         }
-        self.start_lsp_servers(keys);
+        self.start_lsp_servers(keys, requested);
     }
 
     pub(super) fn install_lsp_probe(&mut self, mut probe: Probe) -> Startup {

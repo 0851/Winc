@@ -552,8 +552,9 @@ impl App {
         let Some(path) = self.store.config_path.clone() else {
             return;
         };
+        self.close_settings();
         let section = settings_section(&name);
-        let created = !self.config.lsp_servers.contains_key(&name);
+        let created = !self.store.saved_config.lsp_servers.contains_key(&name);
         if created {
             let empty = || Json::Object(Default::default());
             let settings = match section {
@@ -564,33 +565,27 @@ impl App {
                 settings: Some(settings),
                 ..Default::default()
             };
-            self.config.lsp_servers.insert(name.clone(), server);
-            self.save_config();
+            let mut next = self.store.saved_config.clone();
+            next.lsp_servers.insert(name.clone(), server);
+            let result = next.save_to(&path, &self.store.saved_config);
+            let Some(saved) = self.report_config_write(result) else {
+                return;
+            };
+            self.apply_saved_config(saved);
         }
-        self.close_settings();
         self.open_path_then(&path, move |app| {
             let Some(doc) = app.editor.active() else {
                 return;
             };
             let text = doc.text().substring(0, doc.text().end_pos());
-            let key = format!("\"{name}\"");
-            let section = section.map(|section| format!("\"{section}\""));
-            let mut words = vec!["\"lsp\"", "\"servers\"", key.as_str()];
+            let mut keys = Vec::new();
             if created {
-                words.push("\"settings\"");
-                words.extend(section.as_deref());
-                words.push("{");
+                keys.push("settings");
+                keys.extend(section);
             }
-            let found = (words.iter())
-                .try_fold(0, |from, word| text[from..].find(word).map(|at| from + at));
-            if let Some(at) = found {
-                // 新写入的一项把光标放在 `{` 之后，已有的一项选中服务器的名字。
-                let (at, len) = if created {
-                    (at + 1, 0)
-                } else {
-                    (at, key.chars().count())
-                };
-                let start = text[..at].chars().count();
+            if let Some(span) = winc_config::server_settings_span(&text, &name, &keys) {
+                let start = text[..span.start].chars().count();
+                let len = text[span].chars().count();
                 let (line, col) = doc.text().pos_to_line_col(start);
                 app.go_to(line, col, len);
             }

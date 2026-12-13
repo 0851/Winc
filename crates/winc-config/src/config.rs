@@ -9,7 +9,7 @@ use completion::Hint;
 mod display;
 mod edit;
 mod fields;
-pub use edit::move_server_options;
+pub use edit::{move_server_options, server_settings_span};
 mod plugins;
 mod proxy;
 mod remote_host;
@@ -1331,7 +1331,7 @@ impl Config {
                 } else {
                     source
                 };
-                let edited = edit::prepare_command_save(self, base, source)?;
+                let edited = edit::prepare_command_save(self, base, root, source)?;
                 let servers = if edited.is_none() {
                     edit::merge_lsp_server_settings(self, base, root)?
                 } else {

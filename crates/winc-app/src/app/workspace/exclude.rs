@@ -13,17 +13,20 @@ use winc_i18n::t;
 use super::*;
 use crate::app::lsp::{ProjectLspUpdate, ProjectStamp};
 
-/// 远端目录项目配置的一次读取结果：目录和其中的项目配置，没有项目配置时为 `None`。
-type Read = (
-    PathBuf,
-    Option<(Arc<()>, ProjectStamp)>,
-    Option<(Option<Config>, Vec<ConfigProblem>)>,
-);
+/// 远端配置读取的通用票据与语言服务器缓存的票据相互独立。
+struct Read {
+    root: PathBuf,
+    ticket: Arc<()>,
+    lsp: Option<(Arc<()>, ProjectStamp)>,
+    config: Option<(Option<Config>, Vec<ConfigProblem>)>,
+}
 
 /// 远端目录的项目配置，在后台经连接读取。
 pub(crate) struct RemoteProjects {
     /// 各目录最近一次读到的项目配置。
     configs: HashMap<PathBuf, Config>,
+    /// 各目录最近一次通用读取；切换 LSP 模块不影响这份记录。
+    reading: HashMap<PathBuf, Arc<()>>,
     /// 读取结果的通道：发送端交给工作线程，接收端由界面线程轮询。
     results: (mpsc::Sender<Read>, mpsc::Receiver<Read>),
 }
@@ -32,6 +35,7 @@ impl Default for RemoteProjects {
     fn default() -> Self {
         Self {
             configs: HashMap::new(),
+            reading: HashMap::new(),
             results: mpsc::channel(),
         }
     }
@@ -55,11 +59,20 @@ impl App {
     /// 远端项目配置由排除规则和等待该目录的语言服务器共用。
     pub(in crate::app) fn read_remote_project(&mut self, root: &Path) {
         let (sender, root) = (self.remote_projects.results.0.clone(), root.to_path_buf());
-        let ticket = self.lsp_enabled().then(|| self.begin_lsp_project(&root));
+        let ticket = Arc::new(());
+        self.remote_projects
+            .reading
+            .insert(root.clone(), ticket.clone());
+        let lsp = self.lsp_enabled().then(|| self.begin_lsp_project(&root));
         self.spawn_blocking_then(UserEvent::ProjectConfigRead, move || {
-            let ticket = ticket.map(|t| (t, ProjectStamp::read(&root)));
+            let lsp = lsp.map(|ticket| (ticket, ProjectStamp::read(&root)));
             let config = Config::load_project(&root);
-            let _ = sender.send((root, ticket, config));
+            let _ = sender.send(Read {
+                root,
+                ticket,
+                lsp,
+                config,
+            });
         });
     }
 
@@ -141,8 +154,22 @@ impl App {
     /// 收取后台读到的远端项目配置并留存，排除规则变化时重新登记并列出。
     pub(in crate::app) fn poll_remote_projects(&mut self) {
         let mut changed = false;
-        while let Ok((root, ticket, config)) = self.remote_projects.results.1.try_recv() {
-            if let Some((ticket, stamp)) = ticket
+        while let Ok(Read {
+            root,
+            ticket,
+            lsp,
+            config,
+        }) = self.remote_projects.results.1.try_recv()
+        {
+            let reading = &mut self.remote_projects.reading;
+            if !reading
+                .get(&root)
+                .is_some_and(|current| Arc::ptr_eq(current, &ticket))
+            {
+                continue;
+            }
+            reading.remove(&root);
+            if let Some((ticket, stamp)) = lsp
                 && self.lsp_enabled()
             {
                 let lsp = match &config {
@@ -151,9 +178,7 @@ impl App {
                     }),
                     None => Some(Default::default()),
                 };
-                if !self.accept_lsp_project(&root, &ticket, stamp, lsp) {
-                    continue;
-                }
+                self.accept_lsp_project(&root, &ticket, stamp, lsp);
             }
             let config = self.project_read(&root, config);
             let known = &mut self.remote_projects.configs;
@@ -225,4 +250,38 @@ impl App {
         }
         config.flatten()
     }
+}
+
+#[cfg(test)]
+#[test]
+fn remote_project_excludes_survive_lsp_toggling_during_a_read() {
+    let host = winc_backend::Target::new("fixture@lsp-reload.invalid").unwrap();
+    let root = winc_backend::virtual_path(&host, b"/project");
+    let mut app = App::for_test(winc_editor::Editor::default(), Config::default());
+    app.config.lsp_enabled = Some(true);
+    let lsp = app.begin_lsp_project(&root);
+    let ticket = Arc::new(());
+    app.remote_projects
+        .reading
+        .insert(root.clone(), ticket.clone());
+    app.config.lsp_enabled = Some(false);
+    app.lsp_module_changed();
+    app.config.lsp_enabled = Some(true);
+    app.lsp_module_changed();
+    let config = Config {
+        files_exclude: Some(vec!["private-fixture/**".into()]),
+        ..Config::default()
+    };
+    app.remote_projects
+        .results
+        .0
+        .send(Read {
+            root: root.clone(),
+            ticket,
+            lsp: Some((lsp, ProjectStamp::Unknown)),
+            config: Some((Some(config.clone()), Vec::new())),
+        })
+        .unwrap();
+    app.poll_remote_projects();
+    assert_eq!(app.remote_project(&root), Some(&config));
 }

@@ -34,7 +34,7 @@ mod workspace;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use winc_editor::{Document, DocumentId};
@@ -58,6 +58,14 @@ pub(crate) use rename::RenameMarks;
 struct ProbeRequest {
     start: bool,
     epoch: u64,
+}
+
+/// 一次在途查找；重新查找同一个文件时也只接受最后提交的结果。
+struct Lookup {
+    ticket: std::sync::Arc<()>,
+    path: PathBuf,
+    language: &'static str,
+    request: ProbeRequest,
 }
 
 /// 工作区内的一种服务器命令。共享可执行文件的语言可以使用同一个进程。
@@ -240,7 +248,7 @@ pub(crate) struct Manager {
     /// 本窗口手动选用的项目服务器；查找还未完成的导航文档稍后按同一选择接入。
     project_starts: HashMap<ServerKey, u64>,
     /// 正在查找的文档身份，避免重复提交后台任务。
-    pending: HashMap<DocumentId, (PathBuf, &'static str)>,
+    pending: HashMap<DocumentId, Lookup>,
     /// 同一文件已由另一个窗口向服务器打开、因而未关联的文档。每次同步文档时重建。
     elsewhere: std::collections::HashSet<DocumentId>,
     /// 上一次为它查找服务器的活动文档。
@@ -366,7 +374,7 @@ impl App {
                 .lsp
                 .pending
                 .get(&id)
-                .is_some_and(|p| &p.0 == path && p.1 == language)
+                .is_some_and(|p| &p.path == path && p.language == language)
         {
             return;
         }
@@ -383,7 +391,16 @@ impl App {
         let (needs, formatter) = (needs.flatten(), self.format.formatter.clone());
         let path = path.clone();
         let folder = folder.map(PathBuf::from);
-        self.lsp.pending.insert(id, (path.clone(), language));
+        let ticket = std::sync::Arc::new(());
+        self.lsp.pending.insert(
+            id,
+            Lookup {
+                ticket: ticket.clone(),
+                path: path.clone(),
+                language,
+                request,
+            },
+        );
         let shell = self.format.formatter.shell().clone();
         let settings = self.config.lsp_servers.clone();
         let project_options = self.lsp.projects.for_path(&path).cloned();
@@ -497,10 +514,13 @@ impl App {
         };
         if let Some(proxy) = self.link.proxy.clone() {
             winc_editor::background::spawn(move || {
-                let _ = proxy.send_event(UserEvent::LspTask(Box::new(Background::Probe(work()))));
+                let _ = proxy.send_event(UserEvent::LspTask(Box::new(Background::Probe(
+                    ticket,
+                    work(),
+                ))));
             });
         } else {
-            self.lsp_probed(work());
+            self.finish_lsp_lookup(ticket, work());
         }
     }
 
@@ -522,18 +542,22 @@ impl App {
                 .all(|key| self.lsp.projects.matches(key, &probe.path))
     }
 
+    fn finish_lsp_lookup(&mut self, ticket: std::sync::Arc<()>, probe: Probe) {
+        if self
+            .lsp
+            .pending
+            .get(&probe.id)
+            .is_some_and(|pending| std::sync::Arc::ptr_eq(&pending.ticket, &ticket))
+        {
+            self.lsp.pending.remove(&probe.id);
+            self.lsp_probed(probe);
+        }
+    }
+
     /// 接收后台查找结果。文档、语言和配置均未改变时才使用。
     pub(in crate::app) fn lsp_probed(&mut self, probe: Probe) {
         let id = probe.id;
         let fell_back = self.lsp.fell_back.remove(&id);
-        if self
-            .lsp
-            .pending
-            .get(&id)
-            .is_some_and(|p| p.0 == probe.path && p.1 == probe.language)
-        {
-            self.lsp.pending.remove(&id);
-        }
         if !self.current_lsp_probe(&probe) {
             return;
         }
@@ -586,7 +610,7 @@ impl App {
                 };
                 for key in keys {
                     if self.auto_starts_lsp(&key) {
-                        self.start_lsp(key);
+                        self.start_lsp(key, Some(id));
                     } else {
                         self.offer_lsp(key);
                     }
@@ -688,15 +712,19 @@ impl App {
     }
 
     /// 启动指定会话。运行中的会话保持原状，语言服务器模块关闭时不启动。
-    fn start_lsp(&mut self, key: ServerKey) {
-        self.start_lsp_servers(&[key]);
+    fn start_lsp(&mut self, key: ServerKey, document: Option<DocumentId>) {
+        self.start_lsp_servers(&[key], document);
     }
 
     /// 启动全部指定进程后再同步文档，避免尚未启动的命令改用上级目录的服务器。
-    fn start_lsp_servers(&mut self, keys: &[ServerKey]) {
+    fn start_lsp_servers(&mut self, keys: &[ServerKey], document: Option<DocumentId>) {
         if !self.lsp_enabled() {
             return;
         }
+        let project_scope = document
+            .and_then(|id| self.editor.document(id)?.path.as_deref())
+            .and_then(|path| self.project_for_lsp(path))
+            .map(Path::to_path_buf);
         for key in keys {
             let policy = self.link.shared.lsp_policy(&self.state);
             if key.project.is_some() && !key.approved(&policy.borrow()) {
@@ -707,6 +735,14 @@ impl App {
                 shell: self.format.formatter.shell().clone(),
                 proxy: self.link.proxy.clone(),
                 settings: configured::settings_of(&self.config.lsp_servers, key),
+                project_scope: if document.is_some() {
+                    project_scope.clone()
+                } else {
+                    self.lsp_hub()
+                        .borrow()
+                        .get(key)
+                        .and_then(|server| server.project_scope().map(Path::to_path_buf))
+                },
             };
             let result = (self.lsp_hub().borrow_mut()).start(key, self.lsp_owner(), launch);
             if let Err(wake) = result {
@@ -733,7 +769,7 @@ impl App {
         }
         let start = (self.lsp_hub().borrow_mut()).stop(key, self.lsp_owner(), restart);
         if start {
-            self.start_lsp(key.clone());
+            self.start_lsp(key.clone(), None);
             return;
         }
         self.receive_lsp();
@@ -1415,7 +1451,7 @@ fn home_spellings(home: Option<PathBuf>) -> Vec<PathBuf> {
 #[derive(Debug)]
 pub enum Background {
     /// 文档的服务器查找结果。
-    Probe(Probe),
+    Probe(std::sync::Arc<()>, Probe),
     /// 后台读到的项目服务器选项和配置问题。
     Project(configured::Loaded),
     /// 设置页中一条服务器命令的检查结果。

@@ -86,12 +86,13 @@ impl Winc {
 
     /// 成功安装影响同一主机上的探测，与发起安装的窗口是否仍打开无关。
     pub(crate) fn lsp_install_checked(&mut self, owner: Recipient, result: &Installed) {
-        if result.found {
+        if result.ready() {
+            let recovered = result.recover(&mut self.shared.lsp.borrow_mut());
             for slot in &mut self.windows {
-                slot.app.lsp_installed(result);
+                slot.app.refresh_lsp_after_install(result, &recovered);
             }
         } else if let Some(app) = self.recipient(owner) {
-            app.lsp_installed(result);
+            app.refresh_lsp_after_install(result, &[]);
         }
     }
 

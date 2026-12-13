@@ -96,7 +96,7 @@ impl App {
     pub(in crate::app) fn lsp_task(&mut self, task: Background) {
         match task {
             Background::Project(result) => self.lsp_project_loaded(result),
-            Background::Probe(probe) => self.lsp_probed(probe),
+            Background::Probe(ticket, probe) => self.finish_lsp_lookup(ticket, probe),
             Background::Semantic(result) => self.accept_lsp_semantic(result),
             Background::Manifest(result) => self.manifest_checked(result),
             Background::Workspace(result) => self.finish_lsp_workspace(result),
@@ -162,7 +162,12 @@ impl App {
         roots: &[PathBuf],
         change: impl Fn(&mut LspState) -> bool + Clone + Send + 'static,
     ) {
-        if self.link.shared.lsp_policy.change(&self.state.lsp, &change) {
+        if self
+            .link
+            .shared
+            .lsp_policy
+            .change(&self.state.lsp, roots, &change)
+        {
             self.update_lsp_state(roots.to_vec(), move |state| {
                 change(&mut state.lsp);
             });
@@ -282,7 +287,7 @@ impl App {
     /// 打开「启动所有项目的语言服务器」时，为窗口中已找到服务器的文档启动服务器，并收起这些
     /// 服务器的启用提示。
     pub(in crate::app) fn auto_start_lsp(&mut self) {
-        let mut keys: Vec<ServerKey> = Vec::new();
+        let mut keys: Vec<(ServerKey, DocumentId)> = Vec::new();
         for doc in self
             .editor
             .documents
@@ -290,14 +295,14 @@ impl App {
             .filter(|doc| doc.supports_lsp())
         {
             for key in self.lsp.automatic_servers(doc.id) {
-                if self.auto_starts_lsp(key) && !keys.contains(key) {
-                    keys.push(key.clone());
+                if self.auto_starts_lsp(key) && !keys.iter().any(|(found, _)| found == key) {
+                    keys.push((key.clone(), doc.id));
                 }
             }
         }
-        self.close_lsp_offers(|offered| keys.contains(offered));
-        for key in keys {
-            self.start_lsp(key);
+        self.close_lsp_offers(|offered| keys.iter().any(|(key, _)| key == offered));
+        for (key, id) in keys {
+            self.start_lsp(key, Some(id));
         }
     }
 

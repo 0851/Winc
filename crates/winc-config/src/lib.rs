@@ -26,7 +26,7 @@ pub use config::{
     SearchStyle, SmoothCaret, SplitPosition, StartupView, TerminalRightClick, TextWidth,
     ThemeChoice, TreeSortOrder, VimClipboard, VimMapMode, VimMapping, WorktreeOpen, config_path,
     export_config, import_config, move_server_options, plugins_dir, project_config_path,
-    set_settings_sections, themes_dir,
+    server_settings_span, set_settings_sections, themes_dir,
 };
 pub use font::{FontRequest, font_list, resolve_font, resolve_font_list};
 pub use json::Json;

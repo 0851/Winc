@@ -77,17 +77,22 @@ impl App {
     pub(in crate::app) fn config_snapshot(&self, id: DocumentId) -> Option<Snapshot> {
         let doc = self.editor.document(id)?;
         let path = doc.path.as_ref()?;
-        let kind = if self.is_user_config(path) {
-            Kind::User
-        } else {
-            self.config_kind(path)?
-        };
+        let kind = self.config_document_kind(path)?;
         Some(Snapshot {
             kind,
             path: path.clone(),
             revision: doc.revision,
             rope: doc.text().rope()?.clone(),
         })
+    }
+
+    /// 直接操作配置文档时，也接受用户配置的符号链接目标。
+    pub(in crate::app) fn config_document_kind(&self, path: &Path) -> Option<Kind> {
+        if self.is_user_config(path) {
+            Some(Kind::User)
+        } else {
+            self.config_kind(path)
+        }
     }
 
     pub(in crate::app) fn config_kind(&self, path: &Path) -> Option<Kind> {
@@ -266,9 +271,9 @@ impl App {
 }
 
 fn diagnostic(problem: &ConfigProblem) -> Diagnostic {
-    let position = |column| Position {
-        line: problem.line - 1,
-        character: column - 1,
+    let position = |column: usize| Position {
+        line: problem.line.saturating_sub(1),
+        character: column.saturating_sub(1),
     };
     Diagnostic {
         range: Range {

@@ -501,11 +501,15 @@ impl App {
         let mut hub = hub.borrow_mut();
         let stale: Vec<_> = hub
             .servers()
-            .filter_map(|(key, _)| {
-                let project = key.project.as_ref()?;
+            .filter_map(|(key, server)| {
                 let name = server_name(&key.program);
-                (previous.get(&name) == Some(project) && options.get(&name) != Some(project))
-                    .then(|| key.clone())
+                let before = previous.get(&name);
+                let after = options.get(&name);
+                let used_previous = match key.project.as_ref() {
+                    Some(project) => before == Some(project),
+                    None => before.is_none() && server.project_scope() == Some(root),
+                };
+                (used_previous && before != after).then(|| key.clone())
             })
             .collect();
         for key in &stale {

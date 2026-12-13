@@ -1123,7 +1123,21 @@ impl App {
             return;
         };
 
-        match self.config.save_to(path, &self.store.saved_config) {
+        let result = self.config.save_to(path, &self.store.saved_config);
+        if let Some(config) = self.report_config_write(result) {
+            self.store.saved_config = config.clone();
+            if config != self.config {
+                self.adopt_config(config);
+            }
+        }
+    }
+
+    /// 显示写入结果；只把已经落盘的配置交给调用方使用。
+    pub(super) fn report_config_write(
+        &mut self,
+        result: std::io::Result<winc_config::Saved>,
+    ) -> Option<Config> {
+        match result {
             Ok(saved) => {
                 if let Some(backup) = saved.backup {
                     let path = backup.path.display().to_string();
@@ -1136,10 +1150,7 @@ impl App {
                         },
                     );
                 }
-                self.store.saved_config = saved.config.clone();
-                if saved.config != self.config {
-                    self.adopt_config(saved.config);
-                }
+                Some(saved.config)
             }
             Err(e) => {
                 let message = t!("settings-config-write-failed", error = e.to_string());
@@ -1148,6 +1159,7 @@ impl App {
                 } else {
                     self.notify(NoticeKind::Error, message);
                 }
+                None
             }
         }
     }
