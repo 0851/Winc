@@ -15,6 +15,7 @@ mod place;
 mod typescript;
 
 pub use place::{LspPlace, lsp_local_path, lsp_native_path, lsp_path, lsp_uri};
+pub(in crate::tools) use typescript::project_has_tsserver;
 
 use super::process::{self, Cancel};
 use super::{Shell, is_executable, names_a_path};

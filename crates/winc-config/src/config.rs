@@ -1281,7 +1281,7 @@ impl Config {
     ///
     /// # Errors
     ///
-    /// 原文件无法读取、备份失败、目录创建失败、没有写权限或磁盘错误时返回 `std::io::Error`。
+    /// 原文件无法读取、命令编辑与磁盘上的修改冲突、备份失败、目录创建失败或写入失败时返回错误。
     pub fn save_to(&self, path: &Path, base: &Config) -> std::io::Result<Saved> {
         let old = match std::fs::read(path) {
             Ok(bytes) => bytes,
@@ -1296,15 +1296,16 @@ impl Config {
         let original = root.as_ref().and_then(|(root, _)| root.as_object());
         let comments = root.as_ref().is_some_and(|&(_, comments)| comments);
 
-        let edited = original.and_then(|_| {
-            let change = edit::command_change(self, base)?;
-            let source = std::str::from_utf8(&old).ok()?;
-            change.apply(if source.trim().is_empty() {
+        let edited = if let Some(source) = original.and(std::str::from_utf8(&old).ok()) {
+            let source = if source.trim().is_empty() {
                 "{}\n"
             } else {
                 source
-            })
-        });
+            };
+            edit::prepare_command_save(self, base, source)?
+        } else {
+            None
+        };
         let mut backup = None;
         if edited.is_none() && (original.is_none() || comments) {
             let path = path.with_extension("json.bak");

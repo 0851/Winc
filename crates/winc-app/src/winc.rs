@@ -11,7 +11,7 @@ mod quit;
 mod settings;
 mod theme_watch;
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -137,8 +137,8 @@ pub enum Request {
     Focus(WindowKey, Option<String>),
     /// 窗口 `.0` 修改了最近列表（见 `App::change_recent`）：其他窗口做同样的修改。
     Recent(Option<WindowKey>, crate::app::RecentChange),
-    /// 通知其他窗口更新已经停用的语言服务器项目的关联和提示。
-    LspProjectsDisabled(Option<WindowKey>, Vec<PathBuf>),
+    /// 通知其他窗口更新语言服务器项目的自动启动例外。
+    LspProjectsExcluded(Option<WindowKey>, Vec<PathBuf>),
     /// 文件或目录从 `.0` 移到了 `.1`（在一个窗口剪切、到另一个窗口粘贴）：各窗口里打开的
     /// 文件、最近的文件、文件树跟着更新。
     Moved(PathBuf, PathBuf),
@@ -247,8 +247,8 @@ pub struct Shared {
     pub(crate) lsp_asked: RefCell<std::collections::HashSet<String>>,
     /// 各窗口共用的语言服务器进程：每个根目录和命令只启动一个进程。
     pub(crate) lsp: Rc<RefCell<crate::app::lsp::Hub>>,
-    /// 各窗口共同使用的语言服务器许可，不由窗口收到的状态文件回执替换。
-    pub(crate) lsp_policy: OnceCell<RefCell<winc_config::LspState>>,
+    /// 各窗口共同使用的语言服务器许可。
+    pub(crate) lsp_policy: crate::app::lsp::Policy,
     /// 各窗口共用的保存后命令运行记录。
     pub(crate) plugin_save_runs: RefCell<crate::app::plugins::save_commands::SaveRuns>,
     /// 各窗口打开的目录；每处理完一个事件刷新一次。
@@ -313,8 +313,7 @@ pub(crate) fn real_path(path: &Path) -> PathBuf {
 impl Shared {
     /// 首次从启动状态取得许可；之后所有窗口共用同一份内存状态。
     pub(crate) fn lsp_policy(&self, state: &State) -> &RefCell<winc_config::LspState> {
-        self.lsp_policy
-            .get_or_init(|| RefCell::new(state.lsp.clone()))
+        self.lsp_policy.state(&state.lsp)
     }
 
     /// 记下事件循环结束后进程以失败状态退出，例如 `--wait` 没有可等的标签。
@@ -692,10 +691,10 @@ impl Winc {
         // 变化。放下之后切到放下的窗口：移动前的确认、之后的操作都在那里进行。
         let mut dropped = None;
         requests.retain(|request| match request {
-            Request::LspProjectsDisabled(from, roots) => {
+            Request::LspProjectsExcluded(from, roots) => {
                 for slot in &mut self.windows {
                     if Some(slot.key) != *from {
-                        slot.app.receive_disabled_lsp_projects(roots);
+                        slot.app.receive_lsp_project_exclusions(roots);
                     }
                 }
                 false
@@ -976,7 +975,7 @@ impl Winc {
                     }
                     // 已在 `settle` 里处理。
                     Request::Recent(..)
-                    | Request::LspProjectsDisabled(..)
+                    | Request::LspProjectsExcluded(..)
                     | Request::Moved(..)
                     | Request::DragOver(..)
                     | Request::DropOn(..) => {}

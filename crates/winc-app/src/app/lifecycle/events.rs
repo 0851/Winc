@@ -726,7 +726,9 @@ impl App {
             },
             UserEvent::CloseConfirmed(ok) => self.close_confirmed(ok),
             UserEvent::ClearRecent => self.clear_recent(),
-            UserEvent::StateStored(request, state) => self.state_stored(request, *state),
+            UserEvent::StateStored(request, state, lsp_ticket) => {
+                self.state_stored(request, *state, lsp_ticket);
+            }
             UserEvent::LatexRc(approved) => {
                 let (doc, dir, text) = *approved;
                 self.latex_rc_approved(doc, &dir, &text);

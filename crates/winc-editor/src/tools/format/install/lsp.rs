@@ -2,6 +2,7 @@
 
 use super::{INSTALLS, Install, Path, Platform, Way, fits_platform, way};
 use crate::format::{Formatter, ToolPlace, command};
+use crate::tools::shell::project_has_tsserver;
 use winc_i18n::t;
 use winc_lsp::Server;
 
@@ -60,17 +61,11 @@ const SERVERS: &[Install] = &[
         &[way("go", "go install golang.org/x/tools/gopls@latest")],
         "https://go.dev/gopls/",
     ),
-    Install {
-        program: winc_lsp::TYPESCRIPT_SERVER,
-        // 服务需要 TypeScript 6 的 tsserver.js；TypeScript 7 使用自己的语言服务器。
-        ways: &[way(
-            "npm",
-            "npm install -g typescript-language-server typescript@6",
-        )],
-        note: Some(|| t!("lsp-install-note-typescript")),
-        url: "https://github.com/typescript-language-server/typescript-language-server",
-        package: None,
-    },
+    server(
+        winc_lsp::TYPESCRIPT_SERVER,
+        &[way("npm", "npm install -g typescript-language-server")],
+        "https://github.com/typescript-language-server/typescript-language-server",
+    ),
     server(
         "oxlint",
         &[way("npm", "npm install -g oxlint")],
@@ -99,7 +94,7 @@ const SERVERS: &[Install] = &[
     ),
 ];
 
-/// 缺少内置服务器时可用的安装方式。包管理器不存在时只显示命令。
+/// 缺少内置服务器时的安装方式及目标主机上的前置条件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LspInstall {
     /// 要安装的内置服务器。
@@ -108,15 +103,40 @@ pub struct LspInstall {
     pub via: &'static str,
     /// 供用户查看并在终端执行的命令。
     pub command: &'static str,
-    /// 目标主机上是否已找到所需程序。
-    pub available: bool,
+    /// 是否能直接执行安装。
+    pub status: LspInstallStatus,
+}
+
+/// 安装命令的可用性；缺少前置条件时只给出操作说明。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LspInstallStatus {
+    /// 目标主机上已找到安装工具，且已满足所需条件。
+    Available,
+    /// 找不到包管理器。
+    MissingTool,
+    /// 未确认项目有旧版 TypeScript 服务器依赖的 `tsserver.js`。
+    NeedsTypeScript,
 }
 
 impl LspInstall {
-    /// 返回安装前应告知用户的补充说明，按当前语言生成。
+    /// 目标主机已满足直接安装的条件。
     #[must_use]
-    pub fn note(&self) -> Option<&'static str> {
-        install_of(self.server)?.note.map(|note| note())
+    pub fn available(&self) -> bool {
+        self.status == LspInstallStatus::Available
+    }
+
+    /// 未满足自动安装的前置条件时，说明如何继续。
+    #[must_use]
+    pub fn instructions(&self) -> String {
+        if self.status == LspInstallStatus::NeedsTypeScript {
+            t!("lsp-install-typescript-guide", command = self.command)
+        } else {
+            t!(
+                "lsp-install-requires",
+                tool = self.via,
+                command = self.command
+            )
+        }
     }
 }
 
@@ -155,7 +175,7 @@ fn candidates(language: &str, configured: Option<&str>, platform: Platform) -> V
                 server,
                 via: way.via,
                 command: way.command,
-                available: false,
+                status: LspInstallStatus::MissingTool,
             });
         }
     }
@@ -172,28 +192,69 @@ impl Formatter {
         configured: Option<&str>,
         platform: Platform,
     ) -> Option<LspInstall> {
-        let choices = candidates(language, configured, platform);
+        let mut choices = candidates(language, configured, platform);
+        let legacy = |choice: &LspInstall| choice.server.name == winc_lsp::TYPESCRIPT_SERVER;
+        if choices.iter().any(legacy) && !project_has_tsserver(dir) {
+            for choice in choices.iter_mut().filter(|choice| legacy(choice)) {
+                choice.status = LspInstallStatus::NeedsTypeScript;
+            }
+        }
         let fallback = *choices.first()?;
         let mut names = Vec::new();
-        for choice in &choices {
+        for choice in choices
+            .iter()
+            .filter(|c| c.status == LspInstallStatus::MissingTool)
+        {
             if !names.iter().any(|name| name == choice.via) {
                 names.push(choice.via.to_owned());
             }
         }
+        if names.is_empty() {
+            return Some(fallback);
+        }
         let paths = self.search(&ToolPlace::of(dir), &names)?;
         let mut choices = choices.into_iter();
         let found = choices.find(|choice| {
-            names
-                .iter()
-                .zip(&paths)
-                .any(|(name, path)| name == choice.via && path.is_some())
+            choice.status == LspInstallStatus::MissingTool
+                && names
+                    .iter()
+                    .zip(&paths)
+                    .any(|(name, path)| name == choice.via && path.is_some())
         });
         Some(match found {
             Some(choice) => LspInstall {
-                available: true,
+                status: LspInstallStatus::Available,
                 ..choice
             },
             None => fallback,
         })
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn typescript_install_requires_a_project_runtime_and_only_installs_the_server() {
+    use winc_backend::{fs, testing};
+
+    let dir = std::env::temp_dir().join(format!(
+        "winc-lsp-typescript-install-{}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    testing::write_script(&dir.join("npm"), "#!/bin/sh\nexit 0\n");
+    let formatter = Formatter::with_vars(vec![("PATH".into(), dir.clone().into_os_string())]);
+    let plan = || {
+        formatter
+            .lsp_install(&dir, "typescript", None, Platform::Linux)
+            .unwrap()
+    };
+    assert_eq!(plan().status, LspInstallStatus::NeedsTypeScript);
+
+    let lib = dir.join("node_modules/typescript/lib");
+    fs::create_dir_all(&lib).unwrap();
+    fs::write(lib.join("tsserver.js"), b"").unwrap();
+    let install = plan();
+    assert!(install.available());
+    assert_eq!(install.command, "npm install -g typescript-language-server");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

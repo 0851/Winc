@@ -315,6 +315,7 @@ fn disabling_a_project_overrides_auto_start_in_other_windows() {
     winc.app(a).enable_lsp(ws.key.clone());
     wait(&mut winc, |winc| diagnosed(winc.app(a)));
     let previous = State::load_from(&state_path);
+    let previous_ticket = winc.app(a).link.shared.lsp_policy.ticket();
     assert!(!previous.lsp.approved.is_empty());
 
     let b = window(&mut winc, &ws, &ws.dir, &ws.dir.join("src/main.rs"));
@@ -325,14 +326,14 @@ fn disabling_a_project_overrides_auto_start_in_other_windows() {
     winc.settle_for_test();
     wait(&mut winc, |winc| !winc.lsp_running_for_test());
     let disabled = State::load_from(&state_path);
-    assert!(disabled.lsp.ignores(&ws.dir));
+    assert!(disabled.lsp.is_disabled(&ws.dir));
     assert!(disabled.lsp.approved.is_empty());
 
     let app = winc.app(b);
     app.store.state_path = Some(state_path.clone());
     app.config.lsp_auto_start = Some(true);
     // 已经发给另一个窗口的状态回执不能恢复项目授权。
-    app.state_stored(app.store.state_requests, previous);
+    app.state_stored(app.store.state_requests, previous, Some(previous_ticket));
     app.forget_lsp_probes();
     let id = app.editor.active().unwrap().id;
     app.probe_lsp(id, false);
@@ -343,7 +344,49 @@ fn disabling_a_project_overrides_auto_start_in_other_windows() {
     wait(&mut winc, |winc| diagnosed(winc.app(b)));
     assert_eq!(starts(&ws.trace), 2);
     let enabled = State::load_from(&state_path);
-    assert!(!enabled.lsp.ignores(&ws.dir));
+    assert!(!enabled.lsp.excludes(&ws.dir));
     assert!(!enabled.lsp.approved.is_empty());
+    finish(winc, ws);
+}
+
+#[test]
+fn reloading_state_stops_a_running_server_only_when_the_project_is_disabled() {
+    use winc_config::State;
+
+    let ws = workspace("lsp-reload-revocation");
+    let state_path = ws.dir.join("state.json");
+    let mut winc = Winc::new(None, None);
+    let a = window(&mut winc, &ws, &ws.dir, &ws.dir.join("short.rs"));
+    winc.app(a).store.state_path = Some(state_path.clone());
+    winc.app(a).enable_lsp(ws.key.clone());
+    wait(&mut winc, |winc| diagnosed(winc.app(a)));
+
+    let (_, written) = State::update(&state_path, &State::default(), |state| {
+        state.lsp.ignored.push(ws.dir.clone());
+    });
+    written.unwrap();
+    winc.app(a).reload_state();
+    winc.poll_lsp_for_test();
+    assert!(winc.app(a).editor.active().unwrap().lsp_attached());
+    assert!(!methods(&ws.trace).iter().any(|method| method == "shutdown"));
+
+    let (_, written) = State::update(&state_path, &State::default(), |state| {
+        state.lsp.approved.clear();
+        state.lsp.ignored.clear();
+        state.lsp.disabled.push(ws.dir.clone());
+    });
+    written.unwrap();
+
+    winc.app(a).reload_state();
+    wait(&mut winc, |winc| !winc.lsp_running_for_test());
+    assert!(methods(&ws.trace).iter().any(|method| method == "shutdown"));
+    let app = winc.app(a);
+    assert!(!app.editor.active().unwrap().lsp_attached());
+    app.config.lsp_auto_start = Some(true);
+    app.forget_lsp_probes();
+    let id = app.editor.active().unwrap().id;
+    app.probe_lsp(id, false);
+    assert!(!winc.lsp_running_for_test());
+    assert_eq!(starts(&ws.trace), 1);
     finish(winc, ws);
 }

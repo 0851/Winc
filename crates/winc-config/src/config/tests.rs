@@ -531,6 +531,41 @@ fn saving_lsp_commands_updates_environment_and_removes_language_aliases() {
 }
 
 #[test]
+fn saving_lsp_command_edits_merges_environment_changes_and_preserves_conflicts() {
+    let dir = std::env::temp_dir().join(format!("winc-lsp-write-conflict-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.json");
+    let text = r#"{"lsp":{"commands":{"python":[
+        {"command":"old", /* keep */ "env":{"FIXTURE":"before"}}, "other"
+    ]}}}"#;
+    let base = Config::parse(text).0;
+    let edit = |base: &Config, line: &str| {
+        let mut config = base.clone();
+        let entry = &mut config.lsp_commands.get_mut("python").unwrap()[0];
+        *entry = crate::LspCommand::edited(Some(entry), line.to_owned());
+        config
+    };
+    std::fs::write(&path, text.replace("before", "updated")).unwrap();
+    let saved = edit(&base, "new").save_to(&path, &base).unwrap();
+    let entry = &saved.config.lsp_commands["python"][0];
+    assert_eq!(entry.line, "new");
+    assert_eq!(entry.env[0].1, "updated");
+    assert!(saved.backup.is_none());
+    let merged = std::fs::read_to_string(&path).unwrap();
+    assert!(merged.contains("/* keep */"));
+
+    let disk = merged.replace("\"new\"", "\"external\"");
+    std::fs::write(&path, &disk).unwrap();
+    assert!(
+        edit(&saved.config, "ours")
+            .save_to(&path, &saved.config)
+            .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), disk);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn structured_lsp_commands_preserve_program_boundaries_with_or_without_empty_args() {
     let (config, problems) = Config::parse(
         r#"{"lsp":{"commands":{

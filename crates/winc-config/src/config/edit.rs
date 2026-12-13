@@ -1,6 +1,10 @@
 //! 在原配置的字节范围内修改服务器配置，保留其他条目和注释。
 
+use std::collections::HashSet;
+use std::io;
 use std::ops::Range;
+
+use winc_i18n::t;
 
 use super::{Config, Json, fields::servers};
 use crate::LspCommand;
@@ -143,18 +147,54 @@ pub(super) fn move_options_into(
 
 type Commands = std::collections::BTreeMap<String, Vec<LspCommand>>;
 
-pub(super) struct CommandChange<'a> {
+#[derive(Clone, Copy)]
+struct CommandChange<'a> {
     host: Option<&'a str>,
     language: &'a str,
     old: Option<&'a Vec<LspCommand>>,
     new: Option<&'a Vec<LspCommand>>,
 }
 
+/// 先按磁盘现状合并单条服务器编辑；不能就地写回时不覆盖同时修改过的配置项。
+pub(super) fn prepare_command_save(
+    config: &Config,
+    base: &Config,
+    text: &str,
+) -> io::Result<Option<String>> {
+    let global = config.lsp_commands != base.lsp_commands;
+    let remote = !host_commands(config).eq(host_commands(base));
+    if !global && !remote {
+        return Ok(None);
+    }
+    let disk = Config::parse(text).0;
+    if let Some(change) = command_change(config, base)
+        && let Some(edited) = change.apply(text, &disk)?
+    {
+        return Ok(Some(edited));
+    }
+    if global && disk.lsp_commands != base.lsp_commands && disk.lsp_commands != config.lsp_commands
+    {
+        return Err(conflict("lsp.commands"));
+    }
+    if remote && disk.remote_hosts != base.remote_hosts && disk.remote_hosts != config.remote_hosts
+    {
+        return Err(conflict("remote.hosts"));
+    }
+    Ok(None)
+}
+
+fn host_commands(config: &Config) -> impl Iterator<Item = (&str, &Commands)> {
+    config.remote_hosts.iter().filter_map(|(name, host)| {
+        (!host.lsp_commands.is_empty()).then_some((name.as_str(), &host.lsp_commands))
+    })
+}
+
+fn conflict(field: &str) -> io::Error {
+    io::Error::other(t!("config-lsp-edit-conflict", field = field))
+}
+
 /// 设置页每次只修改一种语言。文件中的主机名和语言名沿用原文。
-pub(super) fn command_change<'a>(
-    config: &'a Config,
-    base: &'a Config,
-) -> Option<CommandChange<'a>> {
+fn command_change<'a>(config: &'a Config, base: &'a Config) -> Option<CommandChange<'a>> {
     if config.lsp_commands == base.lsp_commands && config.remote_hosts == base.remote_hosts {
         return None;
     }
@@ -210,7 +250,89 @@ pub(super) fn command_change<'a>(
 }
 
 impl CommandChange<'_> {
-    pub(super) fn apply(&self, text: &str) -> Option<String> {
+    fn entries<'a>(&self, config: &'a Config) -> Option<&'a Vec<LspCommand>> {
+        let commands = match self.host {
+            None => &config.lsp_commands,
+            Some(host) => &config.host(host)?.lsp_commands,
+        };
+        commands.get(self.language)
+    }
+
+    fn conflict(&self) -> io::Error {
+        let field = match self.host {
+            None => format!("lsp.commands.{}", self.language),
+            Some(host) => format!("remote.hosts.{host}.lspCommands.{}", self.language),
+        };
+        conflict(&field)
+    }
+
+    fn apply(&self, text: &str, disk: &Config) -> io::Result<Option<String>> {
+        let current = self.entries(disk);
+        let merged;
+        let change = if current == self.old {
+            *self
+        } else if current == self.new {
+            return Ok(Some(text.to_owned()));
+        } else {
+            merged = self.merge_entries(current).ok_or_else(|| self.conflict())?;
+            CommandChange {
+                old: current,
+                new: Some(&merged),
+                ..*self
+            }
+        };
+        let Some(out) = change.edit_text(text) else {
+            return if current == self.old {
+                Ok(None)
+            } else {
+                Err(self.conflict())
+            };
+        };
+        let parsed = Config::parse(&out).0;
+        match (change.new, change.entries(&parsed)) {
+            (None, None) => Ok(Some(out)),
+            (Some(expected), Some(actual))
+                if expected
+                    .iter()
+                    .map(|e| (&e.line, &e.env))
+                    .eq(actual.iter().map(|e| (&e.line, &e.env))) =>
+            {
+                Ok(Some(out))
+            }
+            _ => Err(self.conflict()),
+        }
+    }
+
+    /// 命令及原写法可唯一对应时，合并互不冲突的环境变量编辑。
+    fn merge_entries(&self, disk: Option<&Vec<LspCommand>>) -> Option<Vec<LspCommand>> {
+        let (before, disk, after) = (self.old?, disk?, self.new?);
+        if before.len() != disk.len() || (before.len() != after.len() && !after.starts_with(before))
+        {
+            return None;
+        }
+        let mut lines = HashSet::new();
+        if !before
+            .iter()
+            .zip(disk)
+            .all(|(old, current)| old.same_command(current) && lines.insert(old.line.as_str()))
+        {
+            return None;
+        }
+        let mut merged = after.clone();
+        for ((old, current), entry) in before.iter().zip(disk).zip(&mut merged) {
+            if entry.line != old.line && lines.contains(entry.line.as_str()) {
+                return None;
+            }
+            if entry.env == old.env {
+                entry.env.clone_from(&current.env);
+            } else if current.env != old.env && current.env != entry.env {
+                return None;
+            }
+        }
+        Some(merged)
+    }
+
+    fn edit_text(&self, text: &str) -> Option<String> {
         let root = tree::parse(text)?;
         let mut path = if let Some(host) = self.host {
             let name = root

@@ -283,5 +283,6 @@ config-local-port = The local field must be a whole number from 1 to 65535
 config-remote-port = The remote field must be a port number or a string such as “db.internal:5432”
 config-lsp-command-location = Set { $key } in lsp.commands for the language
 config-lsp-command-item = Each entry in { $name } must be a command string or object
+config-lsp-edit-conflict = “{ $field }” changed on disk. Reload the configuration and try the edit again.
 config-project-user-only = Set { $key } in your user config.json. Projects cannot set server commands, arguments or environment variables
 config-move-options = Move server options

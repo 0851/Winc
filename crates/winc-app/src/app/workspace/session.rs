@@ -1,6 +1,7 @@
 //! 目录的打开、切换和关闭，最近打开的目录，以及每个目录的现场（标签和当前标签）。
 
 use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
 
 use super::*;
 
@@ -737,16 +738,43 @@ impl App {
         &mut self,
         change: impl FnOnce(&mut State) + Clone + Send + 'static,
     ) {
+        self.store_state(change, false);
+    }
+
+    pub(in crate::app) fn update_lsp_state(
+        &mut self,
+        change: impl FnOnce(&mut State) + Clone + Send + 'static,
+    ) {
+        self.store_state(change, true);
+    }
+
+    fn store_state(
+        &mut self,
+        change: impl FnOnce(&mut State) + Clone + Send + 'static,
+        lsp_write: bool,
+    ) {
         let Some(path) = self.store.state_path.clone() else {
             change(&mut self.state);
             return;
         };
-        // 状态文件损坏时用内存中的状态恢复，不能把另一个窗口的旧许可写回。
-        if let Some(policy) = self.link.shared.lsp_policy.get() {
-            self.state.lsp.clone_from(&policy.borrow());
-        }
+        // 恢复损坏的状态文件时，不写回当前窗口持有的旧许可。
+        let policy = &self.link.shared.lsp_policy;
+        policy.recover_into(&mut self.state.lsp);
+        let ticket = policy.ticket();
+        let failed = lsp_write.then(|| policy.write_failed.clone());
+        let persisted = move |result: &std::io::Result<()>| {
+            if result.is_err()
+                && let Some(failed) = &failed
+            {
+                failed.store(true, Ordering::Release);
+            }
+            result.is_ok().then_some(ticket)
+        };
         let Some(proxy) = self.link.proxy.clone() else {
             let (state, result) = State::update(&path, &self.state, change);
+            if let Some(ticket) = persisted(&result) {
+                self.observe_lsp_state(ticket, &state.lsp);
+            }
             let changed = system_recents_changed(&self.state, &state);
             self.state = state;
             report_state_error(&result);
@@ -764,7 +792,8 @@ impl App {
         let request = self.store.state_requests;
         winc_config::state_writer::update(path, current, change, move |state, result| {
             report_state_error(result);
-            let stored = UserEvent::StateStored(request, Box::new(state.clone()));
+            let stored =
+                UserEvent::StateStored(request, Box::new(state.clone()), persisted(result));
             let _ = proxy.send_event(stored);
         });
     }
@@ -774,8 +803,10 @@ impl App {
         let Some(path) = self.store.state_path.clone() else {
             return;
         };
+        let ticket = self.link.shared.lsp_policy.ticket();
         let Some(proxy) = self.link.proxy.clone() else {
             if let Ok(Some(state)) = State::read(&path) {
+                self.observe_lsp_state(ticket, &state.lsp);
                 self.state = state;
             }
             return;
@@ -783,16 +814,28 @@ impl App {
         self.store.state_requests += 1;
         let request = self.store.state_requests;
         winc_config::state_writer::reload(path, move |state| {
-            let _ = proxy.send_event(UserEvent::StateStored(request, Box::new(state)));
+            let _ = proxy.send_event(UserEvent::StateStored(
+                request,
+                Box::new(state),
+                Some(ticket),
+            ));
         });
     }
 
     /// 后台读写完了状态文件：内存中的状态换成文件里的，其中有其他 winc 进程写入的内容。
     ///
     /// 之后又提交过读写时不换：文件里还没有那些修改，等最后一次的结果。
-    pub(in crate::app) fn state_stored(&mut self, request: u64, state: State) {
+    pub(in crate::app) fn state_stored(
+        &mut self,
+        request: u64,
+        state: State,
+        lsp_ticket: Option<u64>,
+    ) {
         if request != self.store.state_requests {
             return;
+        }
+        if let Some(ticket) = lsp_ticket {
+            self.observe_lsp_state(ticket, &state.lsp);
         }
         let alias_changed = self
             .session_path()

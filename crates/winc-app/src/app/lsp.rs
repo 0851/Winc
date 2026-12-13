@@ -18,6 +18,7 @@ mod inlays;
 mod install;
 mod manifest;
 mod navigation;
+mod policy;
 mod prompt;
 mod pull;
 mod rename;
@@ -49,6 +50,7 @@ pub(super) use configured::ProjectStamp;
 pub(crate) use hub::Hub;
 use hub::{Delivery, Owner, Server};
 pub use install::Install;
+pub(crate) use policy::Policy;
 pub(crate) use rename::RenameMarks;
 
 /// 发出查找时的用户意图，等待读取项目配置时也保留原序号。
@@ -528,7 +530,7 @@ impl App {
         let warnings = if !start
             && fell_back.is_none()
             && missing.is_none()
-            && !self.ignored_lsp_path(&probe.path)
+            && !self.excluded_lsp_path(&probe.path)
         {
             // 可以安装的服务器由安装提示说明。
             probe
@@ -582,7 +584,7 @@ impl App {
     }
 
     /// 本项目的服务器未运行时，改用根目录包含文件的同命令服务器。
-    /// 本项目设为不再询问时解除此类关联，导航来源的选择保持不变。
+    /// 停用时解除关联；不再询问时不建立新的关联，保留已经建立的关联。
     fn link_lsp_probes(&mut self) {
         let owner = self.lsp_owner();
         let hub = self.lsp_hub();
@@ -594,11 +596,12 @@ impl App {
                 if found.guarded() {
                     continue;
                 }
-                if policy.ignores(&key.root) {
+                if policy.is_disabled(&key.root) {
                     found.reuse = None;
                     continue;
                 }
                 if found.reuse.is_none()
+                    && !policy.excludes(&key.root)
                     && let Some(running) = hub.containing(key, &probe.path)
                     && (!probe.navigated || key.same_host(&running))
                 {
@@ -688,7 +691,14 @@ impl App {
     ///
     /// 服务器由各窗口共用，使用它的其他窗口同样解除关联。
     pub(super) fn stop_lsp(&mut self, key: &ServerKey, restart: bool) {
-        if restart && self.lsp_project_ignored(&key.root) {
+        if restart
+            && self
+                .link
+                .shared
+                .lsp_policy(&self.state)
+                .borrow()
+                .is_disabled(&key.root)
+        {
             return;
         }
         let start = (self.lsp_hub().borrow_mut()).stop(key, self.lsp_owner(), restart);
@@ -985,7 +995,7 @@ impl App {
                 probe.keys().any(|k| *k == key)
                     && !probe
                         .project_root()
-                        .is_some_and(|root| policy.ignores(root))
+                        .is_some_and(|root| policy.is_disabled(root))
                     && doc.path.as_ref() == Some(&probe.path)
                     && doc.highlighter.language().id == probe.language
                     && probe.configured.as_ref() == command(probe)

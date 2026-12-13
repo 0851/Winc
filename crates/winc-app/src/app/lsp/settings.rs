@@ -349,7 +349,7 @@ impl App {
         };
         let unset = configured.is_none() && server.is_none();
         let custom = configured.filter(|_| server.is_none());
-        let (detail, mut warning) =
+        let (detail, warning) =
             match self
                 .lsp
                 .checks
@@ -369,16 +369,13 @@ impl App {
             });
         let mut install = Vec::new();
         let detail = match self.lsp_row_install(id, slot) {
-            Some(offer) if offer.recipe.available => {
+            Some(offer) if offer.recipe.available() => {
                 install.push(offer.recipe.server.name.to_owned());
-                if let Some(note) = offer.recipe.note() {
-                    warning = Some(note.to_owned());
-                }
                 configured
                     .cloned()
                     .unwrap_or_else(|| offer.recipe.server.command_line())
             }
-            Some(offer) => offer.instructions(),
+            Some(offer) => offer.recipe.instructions(),
             None => detail,
         };
         FormatRow {

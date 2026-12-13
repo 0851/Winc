@@ -34,7 +34,7 @@ impl Install {
         let platform = program_platform(Some(root))?;
         let recipe = formatter.lsp_install(root, language, command, platform)?;
         let place = ToolPlace::of(root);
-        let dir = if recipe.available {
+        let dir = if recipe.available() {
             place.home_dir(root)?
         } else {
             root.to_path_buf()
@@ -55,25 +55,11 @@ impl Install {
 
     fn detail(&self) -> String {
         let command = self.recipe.command;
-        let mut detail = if ToolPlace::of(&self.dir) == ToolPlace::Local {
-            command.to_owned()
-        } else {
-            let dir = winc_editor::display_path(&self.dir, None);
-            format!("{dir}\n{command}")
-        };
-        if let Some(note) = self.recipe.note() {
-            detail.push('\n');
-            detail.push_str(note);
+        if ToolPlace::of(&self.dir) == ToolPlace::Local {
+            return command.to_owned();
         }
-        detail
-    }
-
-    pub(super) fn instructions(&self) -> String {
-        t!(
-            "lsp-install-requires",
-            tool = self.recipe.via,
-            command = self.recipe.command
-        )
+        let dir = winc_editor::display_path(&self.dir, None);
+        format!("{dir}\n{command}")
     }
 
     fn label(&self) -> String {
@@ -130,14 +116,14 @@ impl App {
         let Some(probe) = self.lsp.probes.get(&id) else {
             return;
         };
-        if probe.keys().next().is_some() || self.ignored_lsp_path(&probe.path) {
+        if probe.keys().next().is_some() || self.excluded_lsp_path(&probe.path) {
             return;
         }
         if let Some((error, install)) = probe
             .servers
             .iter()
             .filter_map(|found| Some((found.server.as_ref().err()?, found.install.as_ref()?)))
-            .min_by_key(|(_, install)| !install.recipe.available)
+            .min_by_key(|(_, install)| !install.recipe.available())
             && self.first_lsp_install_offer(install)
         {
             self.post_lsp_install(NoticeKind::Info, error.clone(), install.clone());
@@ -149,11 +135,11 @@ impl App {
     }
 
     fn post_lsp_install(&mut self, kind: NoticeKind, message: String, install: Box<Install>) {
-        let (detail, action) = if install.recipe.available {
+        let (detail, action) = if install.recipe.available() {
             let detail = install.detail();
             (detail, Some(install.action(!self.terminal_enabled())))
         } else {
-            (install.instructions(), None)
+            (install.recipe.instructions(), None)
         };
         self.notify_optional(kind, message, Some(detail), action);
     }
@@ -207,7 +193,7 @@ impl App {
     }
 
     pub(crate) fn install_lsp(&mut self, install: Install, enable_terminal: bool) {
-        if !self.lsp_enabled() || !install.recipe.available {
+        if !self.lsp_enabled() || !install.recipe.available() {
             return;
         }
         if program_platform(Some(&install.dir)) != Some(install.platform) {
@@ -339,7 +325,7 @@ fn standalone_settings_routes_install_to_its_editor_window() {
             server: winc_lsp::servers_for("go").next().unwrap(),
             via: "true",
             command: "true",
-            available: true,
+            status: winc_editor::format::LspInstallStatus::Available,
         },
         platform: program_platform(Some(&dir)).unwrap(),
         dir,

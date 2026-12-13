@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 mod lsp;
-pub use lsp::LspInstall;
+pub use lsp::{LspInstall, LspInstallStatus};
 
 use winc_config::Json;
 use winc_config::plugin::Platform;

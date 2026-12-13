@@ -46,6 +46,11 @@ impl LspCommand {
         })
     }
 
+    /// 比较命令及其写法，忽略可独立修改的环境变量。
+    pub(crate) fn same_command(&self, other: &Self) -> bool {
+        self.line == other.line && self.form == other.form
+    }
+
     /// 沿用原有写法和环境变量，新增的命令写成字符串。
     pub fn edited(previous: Option<&Self>, line: String) -> Self {
         let Some(mut command) = previous.cloned() else {

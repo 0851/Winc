@@ -14,12 +14,12 @@ use super::*;
 impl ServerKey {
     /// 当前项目是否已启用此命令及其项目选项。
     pub(super) fn approved(&self, policy: &LspState) -> bool {
-        policy.approved.contains(&self.record())
+        !policy.is_disabled(&self.root) && policy.approved.contains(&self.record())
     }
 
     /// 已停用的项目不自动启动；项目指定选项时仍须确认此命令及其选项。
     pub(super) fn may_auto_start(&self, policy: &LspState, auto: bool) -> bool {
-        !policy.ignores(&self.root) && (auto && self.project.is_none() || self.approved(policy))
+        !policy.excludes(&self.root) && (auto && self.project.is_none() || self.approved(policy))
     }
 
     /// 编码根目录、可执行文件和参数，项目指定选项时附加摘要。
@@ -57,16 +57,25 @@ fn superseded_approvals(record: &str) -> Option<impl Fn(&str) -> bool> {
 
 /// 恢复此项目的自动启动许可，且同一命令只保留最近确认的项目选项摘要。
 pub(super) fn remember_approval(policy: &mut LspState, root: &Path, record: &str) -> bool {
-    let before = (policy.approved.len(), policy.ignored.len());
+    let before = (
+        policy.approved.len(),
+        policy.ignored.len(),
+        policy.disabled.len(),
+    );
     if let Some(superseded) = superseded_approvals(record) {
         policy.approved.retain(|old| !superseded(old));
     }
     policy.ignored.retain(|path| path != root);
+    policy.disabled.retain(|path| path != root);
     if !policy.approved.iter().any(|old| old == record) {
         policy.approved.push(record.to_owned());
         return true;
     }
-    (policy.approved.len(), policy.ignored.len()) != before
+    (
+        policy.approved.len(),
+        policy.ignored.len(),
+        policy.disabled.len(),
+    ) != before
 }
 
 fn path_identity(path: &Path) -> Json {
@@ -100,7 +109,7 @@ impl App {
     pub(super) fn offer_lsp(&mut self, key: ServerKey) {
         let record = key.record();
         if self.link.shared.lsp.borrow().known(&key)
-            || self.lsp_project_ignored(&key.root)
+            || self.lsp_project_excluded(&key.root)
             || !self.link.shared.lsp_asked.borrow_mut().insert(record)
         {
             return;
@@ -151,22 +160,22 @@ impl App {
         &mut self,
         change: impl Fn(&mut LspState) -> bool + Clone + Send + 'static,
     ) {
-        if change(&mut self.link.shared.lsp_policy(&self.state).borrow_mut()) {
-            self.update_state(move |state| {
+        if self.link.shared.lsp_policy.change(&self.state.lsp, &change) {
+            self.update_lsp_state(move |state| {
                 change(&mut state.lsp);
             });
         }
     }
 
-    pub(super) fn lsp_project_ignored(&self, root: &Path) -> bool {
+    pub(super) fn lsp_project_excluded(&self, root: &Path) -> bool {
         let policy = self.link.shared.lsp_policy(&self.state).borrow();
-        policy.ignores(root)
+        policy.excludes(root)
     }
 
     /// 查找失败时尚无服务器根目录，按文件所在路径判断是否显示自动提示。
-    pub(super) fn ignored_lsp_path(&self, path: &Path) -> bool {
+    pub(super) fn excluded_lsp_path(&self, path: &Path) -> bool {
         let policy = self.link.shared.lsp_policy(&self.state).borrow();
-        policy.ignored.iter().any(|root| path.starts_with(root))
+        policy.excluded_roots().any(|root| path.starts_with(root))
     }
 
     /// 开关语言服务器模块后更新本窗口。
@@ -334,7 +343,7 @@ impl App {
         }
         if !self.lsp_enabled()
             || self.link.shared.lsp.borrow().known(&key)
-            || (!requested && self.lsp_project_ignored(&key.root))
+            || (!requested && self.lsp_project_excluded(&key.root))
             || !self
                 .editor
                 .documents
@@ -370,45 +379,70 @@ impl App {
 
     /// 不再为此项目自动启动或询问，不撤销已保存的许可。
     pub(super) fn silence_lsp(&mut self, key: ServerKey) {
-        self.exclude_lsp_projects(vec![key.root], false);
+        if !self.lsp_project_excluded(&key.root) {
+            self.exclude_lsp_projects(vec![key.root], false);
+        }
     }
 
-    fn exclude_lsp_projects(&mut self, roots: Vec<PathBuf>, revoke: bool) {
+    fn exclude_lsp_projects(&mut self, roots: Vec<PathBuf>, disable: bool) {
         if roots.is_empty() {
             return;
         }
         let projects: Vec<_> = roots.iter().map(|root| path_identity(root)).collect();
-        if revoke {
-            self.link
-                .shared
-                .lsp_asked
-                .borrow_mut()
-                .retain(|record| !record_in_projects(record, &projects));
-        }
         let excluded = roots.clone();
         self.update_lsp_policy(move |policy| {
-            let before = (policy.approved.len(), policy.ignored.len());
-            if revoke {
+            let before = (
+                policy.approved.len(),
+                policy.ignored.len(),
+                policy.disabled.len(),
+            );
+            if disable {
                 policy
                     .approved
                     .retain(|record| !record_in_projects(record, &projects));
-            }
-            for root in &excluded {
-                if !policy.ignores(root) {
-                    policy.ignored.push(root.clone());
+                policy.ignored.retain(|root| !excluded.contains(root));
+                for root in &excluded {
+                    if !policy.is_disabled(root) {
+                        policy.disabled.push(root.clone());
+                    }
+                }
+            } else {
+                for root in &excluded {
+                    if !policy.excludes(root) {
+                        policy.ignored.push(root.clone());
+                    }
                 }
             }
-            (policy.approved.len(), policy.ignored.len()) != before
+            (
+                policy.approved.len(),
+                policy.ignored.len(),
+                policy.disabled.len(),
+            ) != before
         });
+        self.apply_lsp_project_exclusions(roots);
+    }
+
+    fn disabled_projects(&self, roots: &[PathBuf]) -> Vec<PathBuf> {
+        let policy = self.link.shared.lsp_policy(&self.state).borrow();
+        roots
+            .iter()
+            .filter(|root| policy.is_disabled(root))
+            .cloned()
+            .collect()
+    }
+
+    /// 令较早的启动请求失效；只有明确停用才关闭运行中的进程。
+    pub(super) fn apply_lsp_project_exclusions(&mut self, roots: Vec<PathBuf>) {
+        let disabled = self.disabled_projects(&roots);
         {
             let mut hub = self.link.shared.lsp.borrow_mut();
             for root in &roots {
                 hub.record_project_revocation(root);
             }
-            if revoke {
+            if !disabled.is_empty() {
                 let keys: Vec<_> = hub
                     .servers()
-                    .filter(|(key, _)| roots.contains(&key.root))
+                    .filter(|(key, _)| disabled.contains(&key.root))
                     .map(|(key, _)| key.clone())
                     .collect();
                 for key in &keys {
@@ -416,23 +450,34 @@ impl App {
                 }
             }
         }
-        self.receive_disabled_lsp_projects(&roots);
+        if !disabled.is_empty() {
+            let projects: Vec<_> = disabled.iter().map(|root| path_identity(root)).collect();
+            self.link
+                .shared
+                .lsp_asked
+                .borrow_mut()
+                .retain(|record| !record_in_projects(record, &projects));
+        }
+        self.receive_lsp_project_exclusions(&roots);
         self.link
             .shared
-            .request(crate::winc::Request::LspProjectsDisabled(
+            .request(crate::winc::Request::LspProjectsExcluded(
                 self.link.key,
                 roots,
             ));
     }
 
-    /// 更新窗口中的导航关联和启用提示；共享许可在通知之前已生效。
-    pub(crate) fn receive_disabled_lsp_projects(&mut self, roots: &[PathBuf]) {
-        self.lsp.disable_projects(roots);
+    /// 免提示只收起提示，停用还需解除此项目的导航关联。
+    pub(crate) fn receive_lsp_project_exclusions(&mut self, roots: &[PathBuf]) {
         self.close_lsp_offers(|key| roots.contains(&key.root));
-        if self.link.shared.lsp.borrow().has_mail(self.lsp_owner()) {
-            self.receive_lsp();
-        } else {
-            self.sync_lsp_documents();
+        let disabled = self.disabled_projects(roots);
+        if !disabled.is_empty() {
+            self.lsp.disable_projects(&disabled);
+            if self.link.shared.lsp.borrow().has_mail(self.lsp_owner()) {
+                self.receive_lsp();
+            } else {
+                self.sync_lsp_documents();
+            }
         }
         self.request_redraw();
     }

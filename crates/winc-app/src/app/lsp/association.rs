@@ -73,7 +73,7 @@ impl NavigationOrigin {
         }
         let allowed = probe
             .project_root()
-            .is_some_and(|root| !policy.ignores(root));
+            .is_some_and(|root| !policy.excludes(root));
         let mut compatible = probe
             .servers
             .iter()

@@ -70,15 +70,31 @@ impl State {
 pub struct LspState {
     /// 用户允许自动启动的项目、可执行文件、参数和项目选项摘要（如有）的标识。
     pub approved: Vec<String>,
-    /// 不自动启动语言服务器或显示启用提示的项目根目录。
+    /// 不再自动启动或询问的项目，不影响正在运行的服务器。
     pub ignored: Vec<PathBuf>,
+    /// 用户明确停用的项目：停止现有服务器并禁止自动启动，直到用户重新启用。
+    pub disabled: Vec<PathBuf>,
 }
 
 impl LspState {
+    /// 不自动启动或询问的项目，包含已停用的项目。
+    pub fn excluded_roots(&self) -> impl Iterator<Item = &Path> {
+        self.ignored
+            .iter()
+            .chain(&self.disabled)
+            .map(PathBuf::as_path)
+    }
+
     /// 项目禁止自动启动及启用提示时返回真。
     #[must_use]
-    pub fn ignores(&self, root: &Path) -> bool {
-        self.ignored.iter().any(|path| path == root)
+    pub fn excludes(&self, root: &Path) -> bool {
+        self.excluded_roots().any(|path| path == root)
+    }
+
+    /// 项目被明确停用时返回真。
+    #[must_use]
+    pub fn is_disabled(&self, root: &Path) -> bool {
+        self.disabled.iter().any(|path| path == root)
     }
 }
 
@@ -530,14 +546,17 @@ impl State {
             .filter_map(Json::as_str)
             .map(str::to_owned)
             .collect();
-        state.lsp.ignored = root
-            .get("lspIgnored")
-            .and_then(Json::as_array)
-            .unwrap_or_default()
-            .iter()
-            .filter_map(Json::as_str)
-            .map(PathBuf::from)
-            .collect();
+        let project_paths = |key| {
+            root.get(key)
+                .and_then(Json::as_array)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(Json::as_str)
+                .map(PathBuf::from)
+                .collect()
+        };
+        state.lsp.ignored = project_paths("lspIgnored");
+        state.lsp.disabled = project_paths("lspDisabled");
         // 目录的现场：没有记目录的不认。
         let folder_session = |value: &Json, earlier: &mut Vec<_>| {
             let folder = value.get("folder")?.as_str().filter(|f| !f.is_empty())?;
@@ -738,11 +757,13 @@ impl State {
                 ),
             ));
         }
-        if !self.lsp.ignored.is_empty() {
-            fields.push((
-                "lspIgnored",
-                Json::Array(self.lsp.ignored.iter().map(path).collect()),
-            ));
+        for (key, roots) in [
+            ("lspIgnored", &self.lsp.ignored),
+            ("lspDisabled", &self.lsp.disabled),
+        ] {
+            if !roots.is_empty() {
+                fields.push((key, Json::Array(roots.iter().map(path).collect())));
+            }
         }
         if !self.recent_files.is_empty() {
             let files = self.recent_files.iter().map(path).collect();
