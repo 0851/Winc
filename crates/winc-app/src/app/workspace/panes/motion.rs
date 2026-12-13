@@ -21,7 +21,13 @@ impl PaneMotion {
 
 impl App {
     /// 窗格增减之前调用：动态效果开着时把现在的画面画一遍，存下编辑区卡片，开始过渡。
+    ///
+    /// 需要等帧回调且窗口没有键盘焦点时（见 [`App::waits_for_callback`]）不画：这样的窗口可能被
+    /// 遮挡，同步绘制会等合成器释放缓冲，布局直接变化，没有过渡。
     pub(in crate::app) fn capture_panes(&mut self) {
+        if self.waits_for_callback() && !self.window.focused {
+            return;
+        }
         let Some(clock) = self.pane_clock() else {
             return;
         };

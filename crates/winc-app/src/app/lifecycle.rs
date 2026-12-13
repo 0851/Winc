@@ -30,6 +30,9 @@ pub(super) mod window;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod window_icon;
 
+/// 下一帧画好以后执行的操作，见 [`App::paint_then`]。
+pub(in crate::app) type AfterPaint = Box<dyn FnOnce(&mut App)>;
+
 /// 帧的绘制与呈现：渲染器、下一帧的安排和测量。
 pub(crate) struct FrameState {
     /// 渲染器；尚未创建时为 `None`。
@@ -54,6 +57,8 @@ pub(crate) struct FrameState {
     presented: usize,
     /// 是否需要重新绘制。
     pub(in crate::app) dirty: bool,
+    /// 等下一帧画好以后要做的事，见 [`App::paint_then`]。新的请求覆盖没来得及执行的旧请求。
+    pub(in crate::app) after_paint: Option<AfterPaint>,
 }
 
 /// 各字体的行高、基线等尺寸和字符格的宽度（逻辑像素），随字体设置和缩放比例更新。

@@ -937,6 +937,31 @@ impl App {
         }
     }
 
+    /// 同步绘制是否要改为等合成器的帧回调：Wayland 上合成器还占着窗口的缓冲时，呈现会一直等到
+    /// 它释放，而所有窗口共用一个界面线程。收到帧回调后的重绘（`RedrawRequested`）不会遇到这种
+    /// 等待。
+    pub(in crate::app) fn waits_for_callback(&self) -> bool {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if let Some(window) = &self.window.handle {
+            return crate::wayland::is_wayland(window);
+        }
+        false
+    }
+
+    /// 先画一帧再执行 `then`：做 `then` 需要这一帧留下的布局和命中区域。
+    ///
+    /// 需要等帧回调时（见 [`App::waits_for_callback`]）改为请求重绘，`then` 在下一帧画好后
+    /// 执行。
+    pub(in crate::app) fn paint_then(&mut self, then: impl FnOnce(&mut App) + 'static) {
+        if self.waits_for_callback() {
+            self.frame.after_paint = Some(Box::new(then));
+            self.request_redraw();
+        } else {
+            self.paint_now();
+            then(self);
+        }
+    }
+
     /// 绘制一帧并提交。
     ///
     /// 窗口看不见时跳过绘制；当前标签还在后台读取时保留上一帧；绘制后重新判断悬停目标，
@@ -998,6 +1023,9 @@ impl App {
             (self.frame.frame_log).record(elapsed, refresh, size, reclaimed);
         }
         self.refresh_hover();
+        if let Some(then) = self.frame.after_paint.take() {
+            then(self);
+        }
         // 命中测试区域随本帧的布局更新；两帧之间的落指与抬手由 `on_touch` 另行同步。
         #[cfg(windows)]
         self.sync_window_input();
