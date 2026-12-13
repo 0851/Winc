@@ -143,10 +143,13 @@ impl App {
         {
             self.ime.last_area = Some(area);
             let zoom = f64::from(self.zoom());
+            let position = LogicalPosition::new(f64::from(area.x) * zoom, f64::from(area.y) * zoom);
             window.set_ime_cursor_area(
-                LogicalPosition::new(f64::from(area.x) * zoom, f64::from(area.y) * zoom),
+                position,
                 LogicalSize::new(f64::from(area.w) * zoom, f64::from(area.h) * zoom),
             );
+            #[cfg(windows)]
+            crate::windows::set_ime_composition_position(window, position);
         }
     }
 }
