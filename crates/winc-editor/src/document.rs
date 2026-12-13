@@ -1138,13 +1138,35 @@ impl Document {
         self.all_locked = locked;
     }
 
+    /// 是否被用户或预览模式锁定为只读。
+    pub(crate) fn is_user_locked(&self) -> bool {
+        self.locked || self.all_locked || (self.preview_locked && self.rendered)
+    }
+
+    /// 是否是仅因「存在超长行」而只读打开的 UTF-8 大文件（不含用户锁定、预览、二进制等情况）。
+    pub(crate) fn is_overlong_large_only(&self) -> bool {
+        matches!(&self.text, Content::Large(large) if large.has_overlong_lines() && large.is_utf8())
+            && !self.pending
+            && self.unsupported.is_none()
+            && !self.previewing()
+            && self.title.is_none()
+            && self.hex.is_none()
+            && self.encoding != Encoding::Binary
+            && !self.is_user_locked()
+    }
+
     /// 返回文档不能编辑的原因（显示给用户）；可以编辑时返回 `None`。
     pub fn readonly_reason(&self) -> Option<&'static str> {
+        let overlong = || {
+            matches!(&self.text, Content::Large(large) if large.has_overlong_lines())
+                .then(|| t!("editor-readonly-long-lines"))
+        };
         let locked = || self.locked.then(|| t!("editor-readonly-locked"));
         let all = || self.all_locked.then(|| t!("editor-readonly-all"));
         let preview =
             || (self.preview_locked && self.rendered).then(|| t!("editor-readonly-preview-locked"));
         self.unwritable_reason()
+            .or_else(overlong)
             .or_else(locked)
             .or_else(all)
             .or_else(preview)
@@ -1171,7 +1193,7 @@ impl Document {
             _ if self.hex.is_some() => Some(t!("editor-readonly-hex")),
             _ if self.encoding == Encoding::Binary => Some(t!("editor-readonly-binary")),
             Content::Large(large) if large.has_overlong_lines() => {
-                Some(t!("editor-readonly-long-lines"))
+                (!self.is_dirty()).then(|| t!("editor-readonly-long-lines"))
             }
             _ => Some(t!("editor-readonly-not-utf8")),
         }

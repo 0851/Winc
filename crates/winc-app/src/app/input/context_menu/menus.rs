@@ -746,7 +746,7 @@ pub fn hex_menu(selected: bool) -> Vec<MenuEntry> {
 /// 已保存的版本比较；`in_repo` 为真时可与分支比较。无法格式化、修复时点击后说明原因；没有选区时
 /// 剪切、复制作用于整行。「粘贴」「与剪贴板比较」不检查剪贴板：弹出菜单不应读取其他应用的内容。
 pub fn editor_menu(
-    editable: bool,
+    (editable, formattable): (bool, bool),
     selected: bool,
     bookmarked: bool,
     markdown: bool,
@@ -769,7 +769,7 @@ pub fn editor_menu(
         Item(RemoveBookmark, bookmarked),
         Item(ListBookmarks, true),
         Separator,
-        Item(Format, editable),
+        Item(Format, formattable),
     ]);
     if selected {
         menu.push(Item(FormatSelection, editable));
