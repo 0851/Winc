@@ -13,6 +13,7 @@ impl Action {
             GoToLine => "Go to Line",
             GoToDefinition => "Go to Definition",
             GoToImplementation => "Go to Implementation",
+            GoToSupertypes => "Go to Supertypes",
             GoToDeclaration => "Go to Declaration",
             GoToTypeDefinition => "Go to Type Definition",
             OpenLink => "Open Link",

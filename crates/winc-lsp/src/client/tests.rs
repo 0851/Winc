@@ -557,3 +557,97 @@ fn a_stalled_process_is_killed_even_when_stdin_is_blocked() {
     assert_eq!(stderr.len(), LOG_BYTES);
     assert!(stderr.ends_with("tail"));
 }
+
+/// 类型层次结构两步查询：先准备项并保留 `data`，再查询父级类型并解码为跳转位置。
+#[test]
+fn type_hierarchy_supertypes_round_trip() {
+    use crate::{InteractiveRequest, InteractiveResponse, NavigationKind};
+
+    let (mut client, mut server, wakes) = Fake::start();
+    server.initialize(r#"{"typeHierarchyProvider":true}"#);
+    let caps = match events(&client, &wakes).pop().unwrap() {
+        Event::Ready(caps) => caps,
+        other => panic!("unexpected event: {other:?}"),
+    };
+    assert!(NavigationKind::Supertypes.supported(&caps));
+
+    let pos = Position {
+        line: 3,
+        character: 6,
+    };
+    let prepare_id = client
+        .request(
+            URI.into(),
+            1,
+            Request::Interactive(InteractiveRequest::PrepareTypeHierarchy(pos)),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+    let prepare_req = server.receive("textDocument/prepareTypeHierarchy");
+    assert_eq!(
+        Value::parse(&prepare_req)
+            .unwrap()
+            .field("id")
+            .unwrap()
+            .number::<i32>(),
+        Some(prepare_id)
+    );
+    let raw_item = r#"{"name":"DiskStorage","kind":23,"uri":"file:///work/a.rs","range":{"start":{"line":3,"character":0},"end":{"line":5,"character":1}},"selectionRange":{"start":{"line":3,"character":6},"end":{"line":3,"character":17}},"data":{"token":42}}"#;
+    server.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":{prepare_id},"result":[{raw_item}]}}"#
+    ));
+    let items = match events(&client, &wakes).pop().unwrap() {
+        Event::Response {
+            id,
+            result: Ok(Response::Interactive(InteractiveResponse::TypeHierarchyItems(items))),
+            ..
+        } => {
+            assert_eq!(id, prepare_id);
+            items
+        }
+        other => panic!("unexpected event: {other:?}"),
+    };
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].name, "DiskStorage");
+
+    let super_id = client
+        .request(
+            URI.into(),
+            1,
+            Request::Interactive(InteractiveRequest::TypeHierarchySupertypes(
+                items.into_iter().next().unwrap(),
+            )),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+    let super_req = server.receive("typeHierarchy/supertypes");
+    assert_eq!(
+        params(&super_req)
+            .field("item")
+            .unwrap()
+            .field("data")
+            .unwrap()
+            .field("token")
+            .unwrap()
+            .number::<u32>(),
+        Some(42)
+    );
+    server.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":{super_id},"result":[{{"name":"Storage","kind":11,"uri":"file:///work/base.rs","range":{{"start":{{"line":0,"character":0}},"end":{{"line":4,"character":1}}}},"selectionRange":{{"start":{{"line":0,"character":10}},"end":{{"line":0,"character":17}}}}}}]}}"#
+    ));
+    match events(&client, &wakes).pop().unwrap() {
+        Event::Response {
+            id,
+            result: Ok(Response::Interactive(InteractiveResponse::Locations(locations))),
+            ..
+        } => {
+            assert_eq!(id, super_id);
+            assert_eq!(locations.len(), 1);
+            assert_eq!(locations[0].uri, "file:///work/base.rs");
+            assert_eq!(locations[0].selection.start.line, 0);
+            assert_eq!(locations[0].selection.start.character, 10);
+            assert_eq!(locations[0].selection.end.character, 17);
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+}

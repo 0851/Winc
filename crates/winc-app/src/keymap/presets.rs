@@ -356,6 +356,7 @@ pub(super) const IDEA: &[PresetRow] = &[
     row(GoToLine, Global, &["cmd+l"], &["ctrl+g"]),
     row(GoToDefinition, Editor, &["cmd+b"], &["ctrl+b"]),
     row(GoToImplementation, Editor, &["alt+cmd+b"], &["ctrl+alt+b"]),
+    row(GoToSupertypes, Editor, &["cmd+u"], &["ctrl+u"]),
     row(
         GoToTypeDefinition,
         Editor,

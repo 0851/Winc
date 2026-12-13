@@ -433,6 +433,7 @@ impl App {
                 let active = self.editor.active().is_some_and(|doc| doc.id == *id);
                 let navigation = [
                     NavigationKind::Implementation,
+                    NavigationKind::Supertypes,
                     NavigationKind::Declaration,
                     NavigationKind::TypeDefinition,
                 ]

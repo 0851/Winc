@@ -89,6 +89,7 @@ impl App {
         if !self.lsp_navigation_available(kind) {
             self.hint_at_name(match kind {
                 NavigationKind::Implementation => t!("editor-implementation-unavailable"),
+                NavigationKind::Supertypes => t!("editor-supertypes-unavailable"),
                 NavigationKind::Declaration => t!("editor-declaration-unavailable"),
                 NavigationKind::TypeDefinition => t!("editor-type-definition-unavailable"),
             });
@@ -109,11 +110,14 @@ impl App {
         if !self.editor.active().is_some_and(Document::lsp_attached) {
             return false;
         }
-        let Some(name) = self
+        let name = self
             .name_span()
-            .and_then(|(start, end)| self.editor.active()?.text_range(start, end))
-        else {
-            return false;
+            .and_then(|(start, end)| self.editor.active()?.text_range(start, end));
+        let name = match (goal, name) {
+            (_, Some(name)) => name,
+            // 类型层次结构允许光标停在声明空白或符号上，由服务器在 `prepareTypeHierarchy` 中解析类型名。
+            (Goal::Symbol(NavigationKind::Supertypes), None) => String::new(),
+            (_, None) => return false,
         };
         self.request_lsp(Feature::Navigate { goal, name }, move |doc, caps| {
             let position = caps
@@ -129,6 +133,11 @@ impl App {
                 Goal::Definition if caps.definition => {
                     Some(winc_lsp::Request::Definition(position))
                 }
+                Goal::Symbol(NavigationKind::Supertypes) if caps.interactive.type_hierarchy => {
+                    Some(winc_lsp::Request::Interactive(
+                        winc_lsp::InteractiveRequest::PrepareTypeHierarchy(position),
+                    ))
+                }
                 Goal::Symbol(kind) if kind.supported(caps) => {
                     Some(winc_lsp::Request::Navigate(kind, position))
                 }
@@ -143,20 +152,51 @@ impl App {
     /// 查询失败或没有结果时，定义和引用回退到文本查找，其余查询只显示提示。
     pub(super) fn lsp_navigation_result(
         &mut self,
+        key: ServerKey,
         goal: Goal,
         name: String,
         wake: u64,
         encoding: winc_lsp::PositionEncoding,
         result: Result<winc_lsp::Response, winc_lsp::RequestError>,
     ) {
-        use winc_lsp::Response;
+        use winc_lsp::{InteractiveRequest, InteractiveResponse, Request, Response};
 
         self.lsp.previews = None;
         let mut locations = match result {
+            Ok(Response::Interactive(InteractiveResponse::TypeHierarchyItems(items))) => {
+                if let Some(item) = items.into_iter().next()
+                    && let Some(id) = self.editor.active().map(|doc| doc.id)
+                {
+                    let display = if item.name.is_empty() {
+                        name.clone()
+                    } else {
+                        item.name.clone()
+                    };
+                    if self.request_lsp_to(
+                        id,
+                        key,
+                        features::Feature::Navigate {
+                            goal,
+                            name: display,
+                        },
+                        move |_, caps| {
+                            caps.interactive.type_hierarchy.then(|| {
+                                Request::Interactive(InteractiveRequest::TypeHierarchySupertypes(
+                                    item.clone(),
+                                ))
+                            })
+                        },
+                    ) {
+                        return;
+                    }
+                }
+                Vec::new()
+            }
             Ok(
                 Response::Definition(locations)
                 | Response::Navigation(locations)
-                | Response::References(locations),
+                | Response::References(locations)
+                | Response::Interactive(InteractiveResponse::Locations(locations)),
             ) => locations,
             _ => Vec::new(),
         };
@@ -166,6 +206,11 @@ impl App {
             let start = location.selection.start;
             seen.insert((location.uri.clone(), start.line, start.character))
         });
+        if goal == Goal::Symbol(NavigationKind::Supertypes)
+            && self.lsp_points_at_caret(&locations, encoding)
+        {
+            locations.clear();
+        }
         if goal == Goal::Definition && self.lsp_points_at_caret(&locations, encoding) {
             if !self.lsp_request_places(Goal::Usages) {
                 self.text_definition();
@@ -189,6 +234,13 @@ impl App {
                     NavigationKind::Implementation => {
                         t!("editor-implementation-not-found", name = name)
                     }
+                    NavigationKind::Supertypes => {
+                        if name.is_empty() {
+                            t!("editor-definition-no-name").to_owned()
+                        } else {
+                            t!("editor-supertypes-not-found", name = name)
+                        }
+                    }
                     NavigationKind::Declaration => t!("editor-declaration-not-found", name = name),
                     NavigationKind::TypeDefinition => {
                         t!("editor-type-definition-not-found", name = name)
@@ -201,6 +253,7 @@ impl App {
         let kind = match goal {
             Goal::Definition => PlacesKind::Definitions,
             Goal::Symbol(NavigationKind::Implementation) => PlacesKind::Implementations,
+            Goal::Symbol(NavigationKind::Supertypes) => PlacesKind::Supertypes,
             Goal::Symbol(NavigationKind::Declaration) => PlacesKind::Declarations,
             Goal::Symbol(NavigationKind::TypeDefinition) => PlacesKind::TypeDefinitions,
             Goal::References | Goal::Usages => PlacesKind::Usages,
