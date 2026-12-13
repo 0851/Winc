@@ -62,6 +62,7 @@ impl Screen<'_> {
             lsp_hits,
             inlay_hits,
             faded,
+            bracket_colors,
             lsp_actions,
             ime_cursor,
             caret,
@@ -190,7 +191,23 @@ impl Screen<'_> {
         if self.doc.lsp_attached() {
             self.faded_columns(&row, faded);
         }
-        let cells = self.draw_content(frame, &row, (tokens, faded));
+        bracket_colors.clear();
+        if self.app.bracket_pair_colorization() && supports_bracket_colorization(self.doc) {
+            collect_bracket_colors(
+                self.doc,
+                &self.app.palette,
+                row.line,
+                first_col,
+                row.chars.len(),
+                bracket_colors,
+            );
+        }
+        let style = LineStyle {
+            tokens,
+            faded,
+            brackets: bracket_colors,
+        };
+        let cells = self.draw_content(frame, &row, style);
         self.draw_inlays(frame, &row, inlay_hits);
         self.draw_swatches(frame, &row);
         self.draw_line_ending(frame, &row);
@@ -545,20 +562,13 @@ impl Screen<'_> {
         Some((part, x, bottom))
     }
 
-    /// 返回括号对引导线的颜色：按嵌套层级在 6 种语法色中循环取用。
+    /// 返回括号对引导线的颜色：按嵌套层级复用彩虹括号的 6 色循环。
     ///
-    /// 引导线借用主题已有的语法色，不单独定义颜色。不透明度取自调参：普通色低于文字、高于缩进
-    /// 参考线（`indent_guide`），激活色接近文字。
+    /// 引导线与彩虹括号共用主题已有的语法色，不单独定义颜色。不透明度取自调参：普通色低于文字、
+    /// 高于缩进参考线（`indent_guide`），激活色接近文字。
     fn bracket_guide_color(&self, level: u32, active: bool) -> Color {
         let p = &*self.app.palette;
-        let base = match level as usize % 6 {
-            0 => p.syntax_keyword,
-            1 => p.syntax_builtin,
-            2 => p.syntax_string,
-            3 => p.syntax_number,
-            4 => p.syntax_function,
-            _ => p.syntax_property,
-        };
+        let base = bracket_level_color(p, level);
         if active && self.app.highlight_active_bracket_pair() {
             base.alpha(0.9)
         } else {
@@ -688,16 +698,10 @@ impl Screen<'_> {
         }
     }
 
-    /// 绘制文字，`tokens` 是本行的高亮结果，`faded` 中的列改用 [`Palette::text_dim`]；返回最后
-    /// 一段绘制到的单元格数。
+    /// 绘制文字，按 `style` 着色；返回最后一段绘制到的单元格数。
     ///
     /// 按列对齐的表格不支持语言服务器，不处理 `faded`。
-    fn draw_content(
-        &self,
-        frame: &mut Frame<'_>,
-        row: &Row<'_>,
-        (tokens, faded): (&[Token], &[Range<usize>]),
-    ) -> usize {
+    fn draw_content(&self, frame: &mut Frame<'_>, row: &Row<'_>, style: LineStyle<'_>) -> usize {
         let (app, origin_x, tab_width, text_rect) =
             (self.app, self.origin_x, self.tab_width, self.text_rect);
         let (chars, breaks) = (row.chars, &row.breaks);
@@ -720,7 +724,7 @@ impl Screen<'_> {
                     app,
                     frame,
                     (chars, range),
-                    (tokens, faded),
+                    style,
                     (origin_x, breaks.indent_of(part), base),
                     tab_width,
                     row.gaps,
@@ -743,7 +747,7 @@ impl Screen<'_> {
                     app,
                     frame,
                     (chars, 0..chars.len()),
-                    (tokens, faded),
+                    style,
                     (row.x0, row.base, row.baseline),
                     tab_width,
                     text::Gaps::NONE,
@@ -752,7 +756,8 @@ impl Screen<'_> {
                 None => draw_faded_glyphs(
                     app,
                     frame,
-                    (chars, tokens, faded),
+                    chars,
+                    style,
                     (row.x0, row.baseline),
                     (tab_width, row.gaps),
                     text_rect,
@@ -1396,5 +1401,52 @@ impl Screen<'_> {
                 _ => out.push(start..end),
             }
         }
+    }
+}
+
+/// 返回文档是否应启用彩虹括号着色：跳过纯文本、Markdown 与分隔符表格，避免正文括号误着色。
+pub(in crate::view::editor) fn supports_bracket_colorization(doc: &Document) -> bool {
+    doc.delimiter().is_none() && !matches!(doc.highlighter.language().id, "text" | "markdown")
+}
+
+/// 收集第 `line` 行在 `[first_col, first_col + len)` 范围内的彩虹括号列（相对 `first_col`）与颜色。
+pub(in crate::view::editor) fn collect_bracket_colors(
+    doc: &Document,
+    p: &Palette,
+    line: usize,
+    first_col: usize,
+    len: usize,
+    out: &mut Vec<(usize, Color)>,
+) {
+    let Some(brackets) = doc.brackets() else {
+        return;
+    };
+    let end_col = first_col + len;
+    for (col, level, matched) in brackets.line_brackets(line) {
+        if col < first_col {
+            continue;
+        }
+        if col >= end_col {
+            break;
+        }
+        let color = if matched {
+            bracket_level_color(p, level)
+        } else {
+            p.error
+        };
+        out.push((col - first_col, color));
+    }
+}
+
+/// 返回嵌套深度 `level` 对应的括号颜色：在 6 种与错误色区分度高的主题色中循环取用，
+/// 彩虹括号与括号对引导线共用。
+fn bracket_level_color(p: &Palette, level: u32) -> Color {
+    match level as usize % 6 {
+        0 => p.warning,
+        1 => p.syntax_number,
+        2 => p.syntax_function,
+        3 => p.syntax_builtin,
+        4 => p.syntax_string,
+        _ => p.syntax_property,
     }
 }
