@@ -46,7 +46,7 @@ use super::{App, UserEvent};
 pub(crate) use association::LspSource;
 use association::{NavigationOrigin, Reuse, Startup};
 pub(crate) use completion::{CompletionRow, symbol_kind};
-pub(super) use configured::ProjectStamp;
+pub(super) use configured::{ProjectLspUpdate, ProjectStamp};
 pub(crate) use hub::Hub;
 use hub::{Delivery, Owner, Server};
 pub use install::Install;
@@ -352,13 +352,10 @@ impl App {
         {
             return;
         }
-        if let Some(project) = self.editor.workspace.as_ref().and_then(|ws| {
-            ws.folders()
-                .filter(|folder| path.starts_with(folder))
-                .max_by_key(|folder| folder.components().count())
-        }) && self.needs_project(project)
+        if let Some(project) = self.project_for_lsp(path)
+            && self.needs_project(project)
         {
-            self.wait_for_project(project.to_path_buf(), id, request);
+            self.wait_for_project(project.to_path_buf(), id, path.clone(), language, request);
             return;
         }
         let configured = configured.cloned();

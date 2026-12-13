@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::Config;
-use crate::files::write_atomic;
+use crate::files::write_private;
 
 /// [`import_config`] 的结果。
 #[derive(Debug)]
@@ -21,21 +21,23 @@ pub struct Imported {
 }
 
 /// 把配置文件 `config` 原样写入 `to`，保留注释；`config` 不存在时写入空对象，即全部为默认值。
+/// Unix 上的导出文件使用私有权限。
 ///
 /// # Errors
 ///
 /// `config` 无法读取、`to` 无法写入时返回对应的 `io::Error`。
 pub fn export_config(config: &Path, to: &Path) -> io::Result<()> {
-    let text = match std::fs::read_to_string(config) {
-        Ok(text) => text,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => "{}\n".to_owned(),
+    let bytes = match std::fs::read(config) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => b"{}\n".to_vec(),
         Err(e) => return Err(e),
     };
-    write_atomic(to, &text)
+    write_private(to, bytes)
 }
 
 /// 用文件 `from` 替换配置文件 `config`：原样写入，保留注释；原文件先另存为同目录下的
 /// `config.json.bak`。
+/// Unix 上的导入目标和备份均使用私有权限。
 ///
 /// 无法识别的项与读入配置时相同，忽略并列在 [`Imported::problems`] 中。
 ///
@@ -52,14 +54,14 @@ pub fn import_config(from: &Path, config: &Path) -> io::Result<Imported> {
     let backup = match std::fs::read(config) {
         Ok(old) if !old.trim_ascii().is_empty() => {
             let path = config.with_extension("json.bak");
-            std::fs::write(&path, old)?;
+            write_private(&path, old)?;
             Some(path)
         }
         Ok(_) => None,
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
-    write_atomic(config, text)?;
+    write_private(config, bytes)?;
     Ok(Imported {
         config: parsed,
         problems: problems.iter().map(ToString::to_string).collect(),

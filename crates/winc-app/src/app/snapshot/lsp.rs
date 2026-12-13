@@ -482,6 +482,49 @@ fn external_definition_uses_only_its_source_until_the_project_is_started() {
     std::fs::remove_dir_all(project).unwrap();
 }
 
+#[test]
+fn external_definition_reuses_its_source_with_project_initialization_options() {
+    let (mut app, source, _, trace) = server_app("lsp-options-navigation", false);
+    let target = sample_folder("lsp-options-target");
+    let path = target.join("short.rs");
+    let uri = winc_lsp::file_uri(&path).unwrap();
+    app.config.lsp_commands.get_mut("rust").unwrap()[0]
+        .line
+        .push_str(&format!(" \"{uri}\""));
+    let options = winc_config::project_config_path(&source);
+    std::fs::create_dir_all(options.parent().unwrap()).unwrap();
+    std::fs::write(
+        &options,
+        r#"{"lsp":{"servers":{"fake-ls":{"initializationOptions":{"fixture":true}}}}}"#,
+    )
+    .unwrap();
+    next_run(&mut app);
+    app.config.lsp_auto_start = Some(true);
+    app.read_lsp_project(source.clone(), None);
+    let id = app.editor.active().unwrap().id;
+    app.probe_lsp(id, false);
+    assert!(!app.lsp_running());
+    app.run_top_notice_action();
+    wait_for(&mut app, |_| {
+        opened_on(&trace, &source, &source.join("short.rs"))
+    });
+    assert!(
+        std::fs::read_to_string(&trace)
+            .unwrap()
+            .contains(r#""initializationOptions":{"fixture":true}"#)
+    );
+
+    app.jump_to(0, 3, 0);
+    app.go_to_definition();
+    wait_for(&mut app, |_| {
+        opened_on(&trace, &source, &path) || opened_on(&trace, &target, &path)
+    });
+    assert!(opened_on(&trace, &source, &path));
+    assert_eq!(starts(&trace), 1);
+    finish_server_fixture(app, source);
+    std::fs::remove_dir_all(target).unwrap();
+}
+
 /// 保留目标已运行的其他命令，同时复用来源；明确选择本项目时不重新启动现有进程。
 #[test]
 fn external_definition_keeps_other_running_servers_and_can_adopt_its_project() {
@@ -678,13 +721,19 @@ fn invalid_project_config_keeps_the_last_approved_server_options() {
     let frames = std::fs::read_to_string(&trace).unwrap();
     assert!(frames.contains(r#""initializationOptions":{"fixture":true}"#));
 
-    std::fs::write(&project, "{").unwrap();
-    app.lsp_projects_changed(true, std::slice::from_ref(&project));
-    assert!(app.editor.active().unwrap().lsp_attached());
-    assert_eq!(starts(&trace), 1);
-    assert!(app.notices.cards().iter().any(|card| matches!(
-        &card.action, Some(crate::app::NoticeAction::OpenConfig(path, ..)) if path == &project
-    )));
+    for invalid in [
+        "{",
+        r#"{"lsp":{"servers":{"fake-ls":17}}}"#,
+        r#"{"lsp":{"servers":17}}"#,
+    ] {
+        std::fs::write(&project, invalid).unwrap();
+        app.lsp_projects_changed(true, std::slice::from_ref(&project));
+        assert!(app.editor.active().unwrap().lsp_attached(), "{invalid}");
+        assert_eq!(starts(&trace), 1);
+        assert!(app.notices.cards().iter().any(|card| matches!(
+            &card.action, Some(crate::app::NoticeAction::OpenConfig(path, ..)) if path == &project
+        )));
+    }
 
     std::fs::remove_file(&project).unwrap();
     app.lsp_projects_changed(true, std::slice::from_ref(&project));

@@ -12,7 +12,7 @@ mod font;
 mod json;
 pub mod plugin;
 mod problem;
-pub use problem::ConfigProblem;
+pub use problem::{ConfigProblem, LspOptionsError};
 mod project;
 mod run;
 pub use run::split_tool_command;

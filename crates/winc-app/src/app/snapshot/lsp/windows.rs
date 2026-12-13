@@ -303,6 +303,44 @@ fn an_initial_project_read_keeps_the_order_of_start_and_revocation() {
 }
 
 #[test]
+fn a_waiting_start_does_not_follow_save_as_to_another_project() {
+    use crate::app::input::context_menu::MenuCommand;
+    use crate::app::lsp::ProjectStamp;
+
+    let ws = workspace("lsp-start-before-save-as");
+    let other = workspace("lsp-start-after-save-as");
+    let file = other.dir.join("copied.rs");
+    let mut winc = Winc::new(None, None);
+    let key = winc.add_detached(blank_app(false));
+    let app = winc.app(key);
+    app.config.lsp_enabled = Some(false);
+    app.open_folder_now(&ws.dir);
+    app.open_path(&ws.dir.join("short.rs"));
+    app.config.lsp_enabled = Some(true);
+    app.config
+        .lsp_commands
+        .insert("rust".into(), vec![ws.command.clone().into()]);
+    let ticket = app.begin_lsp_project(&ws.dir);
+    let id = app.editor.active().unwrap().id;
+    app.run_lsp_command(MenuCommand::LspStart, id);
+    assert!(app.save_document(id, Some(file.clone())));
+    assert!(app.accept_lsp_project(
+        &ws.dir,
+        &ticket,
+        ProjectStamp::Missing,
+        Some(Default::default())
+    ));
+    assert!(!app.lsp_running());
+    assert!(app.state.lsp.approved.is_empty());
+
+    app.run_lsp_command(MenuCommand::LspStart, id);
+    wait(&mut winc, |_| opened_on(&ws.trace, &other.dir, &file));
+    assert_eq!(starts(&ws.trace), 1);
+    finish(winc, ws);
+    std::fs::remove_dir_all(other.dir).unwrap();
+}
+
+#[test]
 fn disabling_a_project_overrides_auto_start_in_other_windows() {
     use crate::app::input::context_menu::MenuCommand;
     use winc_config::State;

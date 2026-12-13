@@ -8,7 +8,7 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 
 use winc_backend::fs::Metadata;
-use winc_config::{Json, LspServer, project_config_path};
+use winc_config::{ConfigProblem, Json, LspOptionsError, LspServer, project_config_path};
 
 use super::*;
 
@@ -48,7 +48,43 @@ struct Project {
     recheck: bool,
     early_remote: bool,
     options: Option<ProjectServers>,
-    waiting: HashMap<DocumentId, ProbeRequest>,
+    waiting: HashMap<DocumentId, WaitingProbe>,
+}
+
+/// 读取项目期间等候的查找只适用于当时的文档路径和语言。
+struct WaitingProbe {
+    path: PathBuf,
+    language: &'static str,
+    request: ProbeRequest,
+}
+
+/// 项目服务器表的一次有效读取；结构无效的单条记录保留上次有效值。
+#[derive(Debug, Default)]
+pub(in crate::app) struct ProjectLspUpdate {
+    servers: Servers,
+    invalid: Vec<String>,
+}
+
+impl ProjectLspUpdate {
+    pub(in crate::app) fn checked(
+        mut servers: Servers,
+        problems: &[ConfigProblem],
+    ) -> Option<Self> {
+        let mut invalid = Vec::new();
+        for error in problems
+            .iter()
+            .filter_map(|problem| problem.lsp_options_error.as_ref())
+        {
+            match error {
+                LspOptionsError::Section => return None,
+                LspOptionsError::Server(server) => {
+                    servers.remove(server);
+                    invalid.push(server.clone());
+                }
+            }
+        }
+        Some(Self { servers, invalid })
+    }
 }
 
 /// 后台核对项目文件的结果，文件未变时省略配置内容。
@@ -57,8 +93,8 @@ pub struct Loaded {
     root: PathBuf,
     ticket: Arc<()>,
     stamp: ProjectStamp,
-    options: Option<Servers>,
-    problems: Option<Vec<winc_config::ConfigProblem>>,
+    options: Option<ProjectLspUpdate>,
+    problems: Option<Vec<ConfigProblem>>,
 }
 
 /// 递归合并对象，其他值由项目配置替换。
@@ -188,24 +224,42 @@ impl App {
         }
     }
 
+    /// 包含文件的最深工作区目录，供项目配置读取和回执校验共用。
+    pub(super) fn project_for_lsp(&self, path: &Path) -> Option<&Path> {
+        self.editor
+            .workspace
+            .as_ref()?
+            .folders()
+            .filter(|folder| path.starts_with(folder))
+            .max_by_key(|folder| folder.components().count())
+    }
+
     /// 首次查找服务器前等待读取项目配置，多个文档共用一次读取。
     pub(super) fn wait_for_project(
         &mut self,
         root: PathBuf,
         id: DocumentId,
+        path: PathBuf,
+        language: &'static str,
         request: ProbeRequest,
     ) {
         let first = !self.lsp.projects.folders.contains_key(&root);
         let project = self.lsp.projects.folders.entry(root.clone()).or_default();
-        project
-            .waiting
-            .entry(id)
-            .and_modify(|old| {
-                if request.start {
-                    *old = request;
-                }
-            })
-            .or_insert(request);
+        if request.start
+            || project
+                .waiting
+                .get(&id)
+                .is_none_or(|old| old.path != path || old.language != language)
+        {
+            project.waiting.insert(
+                id,
+                WaitingProbe {
+                    path,
+                    language,
+                    request,
+                },
+            );
+        }
         if first && winc_backend::is_remote(&root) {
             project.early_remote = true;
             self.read_remote_project(&root);
@@ -284,7 +338,7 @@ impl App {
     pub(in crate::app) fn read_lsp_project(
         &mut self,
         root: PathBuf,
-        shared: Option<(std::time::SystemTime, Servers)>,
+        shared: Option<(std::time::SystemTime, ProjectLspUpdate)>,
     ) {
         let ticket = self.begin_lsp_project(&root);
         let project = &self.lsp.projects.folders[&root];
@@ -292,24 +346,29 @@ impl App {
         let remote = winc_backend::is_remote(&root);
         let work = move || {
             let mut stamp = ProjectStamp::read(&root);
-            let (options, problems) = if let Some((started, servers)) = shared {
+            let (options, problems) = if let Some((started, update)) = shared {
                 // 读取后又写入的文件不能用新时间标记旧内容。
                 let started = started.into();
                 stamp = match stamp {
                     ProjectStamp::File(info) if info.modified.is_none_or(|t| t <= started) => stamp,
                     _ => ProjectStamp::Unknown,
                 };
-                (Some(servers), None)
+                (Some(update), None)
             } else if known == stamp && stamp != ProjectStamp::Unknown {
                 (None, None)
             } else if stamp == ProjectStamp::Missing {
-                (Some(Servers::default()), Some(Vec::new()))
+                (Some(ProjectLspUpdate::default()), Some(Vec::new()))
             } else {
                 match winc_config::Config::load_project(&root) {
-                    Some((config, problems)) => (config.map(|c| c.lsp_servers), Some(problems)),
+                    Some((config, problems)) => {
+                        let options = config.and_then(|config| {
+                            ProjectLspUpdate::checked(config.lsp_servers, &problems)
+                        });
+                        (options, Some(problems))
+                    }
                     None => {
                         stamp = ProjectStamp::Missing;
-                        (Some(Servers::default()), Some(Vec::new()))
+                        (Some(ProjectLspUpdate::default()), Some(Vec::new()))
                     }
                 }
             };
@@ -356,7 +415,7 @@ impl App {
         root: &Path,
         ticket: &Arc<()>,
         stamp: ProjectStamp,
-        options: Option<Servers>,
+        options: Option<ProjectLspUpdate>,
     ) -> bool {
         let Some(project) = self.lsp.projects.folders.get_mut(root) else {
             return false;
@@ -371,11 +430,23 @@ impl App {
         project.read = None;
         project.stamp = stamp;
         let recheck = std::mem::take(&mut project.recheck);
-        if let Some(options) = options {
-            let options = project_servers(options);
+        if let Some(update) = options {
+            let mut options = project_servers(update.servers);
+            for name in update.invalid {
+                if let Some(previous) = project.options.as_ref().and_then(|old| old.get(&name)) {
+                    options.insert(name, Arc::clone(previous));
+                }
+            }
             let changed = project.options.as_ref() != Some(&options);
             project.options = Some(options);
-            let waiting = std::mem::take(&mut project.waiting);
+            let mut waiting = std::mem::take(&mut project.waiting);
+            waiting.retain(|id, pending| {
+                self.editor.document(*id).is_some_and(|doc| {
+                    doc.path.as_ref() == Some(&pending.path)
+                        && doc.highlighter.language().id == pending.language
+                        && self.project_for_lsp(&pending.path) == Some(root)
+                })
+            });
             if changed && (!self.lsp.probes.is_empty() || !self.lsp.pending.is_empty()) {
                 let ids = self
                     .editor
@@ -398,8 +469,8 @@ impl App {
                     self.reprobe_lsp_documents(ids);
                 }
             }
-            for (id, request) in waiting {
-                self.probe_lsp_requested(id, request);
+            for (id, pending) in waiting {
+                self.probe_lsp_requested(id, pending.request);
             }
         }
         if recheck {

@@ -211,8 +211,8 @@ fn saving_over_an_unreadable_file_backs_it_up_first() {
     let path = dir.join("config.json");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    // 缺少右括号：整份文件无法解析，读入时退回默认设置。
-    let broken = "{\"editor\": {\"font\": \"Menlo\"}";
+    // 文件无法解码，备份仍须保留原始字节。
+    let broken = b"{\"editor\": {\"font\": \"Menlo\"}\xff";
     std::fs::write(&path, broken).unwrap();
 
     let (mut config, problems) = Config::load_from(&path);
@@ -224,7 +224,7 @@ fn saving_over_an_unreadable_file_backs_it_up_first() {
 
     assert_eq!(backup.path, path.with_extension("json.bak"));
     assert!(!backup.comments);
-    assert_eq!(std::fs::read_to_string(&backup.path).unwrap(), broken);
+    assert_eq!(std::fs::read(&backup.path).unwrap(), broken);
     assert_eq!(Config::load_from(&path), (config.clone(), Vec::new()));
     // 新文件能读懂，之后的保存不再备份。
     assert_eq!(config.save_to(&path, &config).unwrap().backup, None);
@@ -278,7 +278,7 @@ fn configs_are_read_as_jsonc_and_comments_are_kept_aside_when_writing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 写有接口密钥或代理地址的配置文件只有本人可以读写；都没有时保持原有的权限。
+/// 无凭据时保持原有权限，写出可能含凭据的最终配置时使用私有权限。
 #[cfg(unix)]
 #[test]
 fn a_config_with_credentials_is_private() {
@@ -311,6 +311,19 @@ fn a_config_with_credentials_is_private() {
         ..plain.clone()
     };
     proxied.save_to(&path, &plain).unwrap();
+    assert_eq!(mode(&path), 0o600);
+
+    // 编辑设置期间，磁盘上新加入的服务器环境变量仍须受保护。
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::write(
+        &path,
+        r#"{"lsp":{"commands":{"rust":{"command":"fake-ls","env":{"FIXTURE":"value"}}}}}"#,
+    )
+    .unwrap();
+    let mut edited = plain.clone();
+    edited.tab_width = Some(4);
+    let saved = edited.save_to(&path, &plain).unwrap();
+    assert_eq!(saved.config.lsp_commands["rust"][0].env[0].1, "value");
     assert_eq!(mode(&path), 0o600);
     let _ = std::fs::remove_dir_all(&dir);
 }

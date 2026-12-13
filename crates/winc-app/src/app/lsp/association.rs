@@ -55,7 +55,7 @@ impl NavigationOrigin {
         lost_source || before != self.retained.len()
     }
 
-    /// 为已验证的导航选定关联。仅在来源可用但不兼容时按普通文件处理。
+    /// 为已验证的导航选定现有进程；不兼容时也不为目标另起服务器。
     fn resolve(
         &mut self,
         probe: &Probe,
@@ -63,13 +63,13 @@ impl NavigationOrigin {
         owner: Owner,
         policy: &winc_config::LspState,
         revoked: u64,
-    ) -> bool {
+    ) {
         if revoked > self.opened {
             self.detach_project();
-            return true;
+            return;
         }
         if matches!(self.phase, Phase::ExistingOnly) {
-            return true;
+            return;
         }
         let allowed = probe
             .project_root()
@@ -83,12 +83,9 @@ impl NavigationOrigin {
             if compatible.peek().is_none() {
                 self.phase = Phase::ExistingOnly;
             }
-            return true;
+            return;
         }
         let available = hub.navigation_available(&self.key, owner);
-        if available && compatible.peek().is_none() {
-            return false;
-        }
         // 已运行的同类项目进程优先，但不会因此允许其他命令自行启动。
         let borrow = available
             && compatible.any(|found| {
@@ -109,7 +106,6 @@ impl NavigationOrigin {
         } else {
             Phase::ExistingOnly
         };
-        true
     }
 }
 
@@ -129,10 +125,11 @@ pub(super) enum Reuse {
 
 impl ServerKey {
     pub(super) fn same_command(&self, other: &Self) -> bool {
-        self.program == other.program
-            && self.args == other.args
-            && self.user_options == other.user_options
-            && self.env == other.env
+        self.same_invocation(other) && self.user_options == other.user_options
+    }
+
+    fn same_invocation(&self, other: &Self) -> bool {
+        self.program == other.program && self.args == other.args && self.env == other.env
     }
 
     pub(super) fn same_host(&self, other: &Self) -> bool {
@@ -154,7 +151,11 @@ impl Found {
         !self.vue
             && self.server.as_ref().is_ok_and(|own| {
                 !vue::hosts_plugin(own)
-                    && own.same_command(origin)
+                    // 已验证的来源继续使用自己的项目选项；目标没有选项不代表来源失效。
+                    && (own.same_command(origin)
+                        || own.project.is_none()
+                            && origin.project.is_some()
+                            && own.same_invocation(origin))
                     && own.options == origin.options
                     && own.same_host(origin)
             })
@@ -405,16 +406,15 @@ impl App {
         if let Some(origin) = self.lsp.origins.get_mut(&id)
             && let Some(probe) = self.lsp.probes.get_mut(&id)
         {
-            let hub = self.link.shared.lsp.borrow();
-            if origin.path == probe.path
-                && origin.resolve(
+            if origin.path == probe.path {
+                let hub = self.link.shared.lsp.borrow();
+                origin.resolve(
                     probe,
                     &hub,
                     owner,
                     &self.link.shared.lsp_policy(&self.state).borrow(),
                     revoked,
-                )
-            {
+                );
                 probe.refresh_navigation(Some(origin));
                 return Startup::Silent;
             }

@@ -25,6 +25,17 @@ pub struct ConfigProblem {
     pub message: String,
     /// 可将此项移入设置的服务器名。
     pub move_server: Option<String>,
+    /// 无效的 LSP 选项范围；项目热重读时应保留该范围内的上次有效值。
+    pub lsp_options_error: Option<LspOptionsError>,
+}
+
+/// LSP 选项的结构或类型错误范围。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LspOptionsError {
+    /// 整个 LSP 节或其服务器表不是对象。
+    Section,
+    /// 一个服务器的条目或 `settings` 不是有效对象。
+    Server(String),
 }
 
 impl std::fmt::Display for ConfigProblem {
@@ -71,6 +82,7 @@ impl ConfigProblem {
             end_column: 1,
             field: "$".into(),
             move_server: None,
+            lsp_options_error: None,
             message,
         }
     }
@@ -213,6 +225,11 @@ impl Pending {
                 field,
                 message: problem.message,
                 move_server,
+                lsp_options_error: if spot.key {
+                    None
+                } else {
+                    lsp_options_error(&spot.steps)
+                },
             });
         }
         out.sort_by_key(|p| (p.line, p.column));
@@ -237,6 +254,25 @@ fn field_path(steps: &[Step]) -> String {
         "$".into()
     } else {
         display(steps)
+    }
+}
+
+fn lsp_options_error(steps: &[Step]) -> Option<LspOptionsError> {
+    match steps {
+        [Step::Key(section)] if section == "lsp" => Some(LspOptionsError::Section),
+        [Step::Key(section), Step::Key(field), rest @ ..]
+            if section == "lsp" && field == "servers" =>
+        {
+            match rest {
+                [] => Some(LspOptionsError::Section),
+                [Step::Key(server)] => Some(LspOptionsError::Server(server.clone())),
+                [Step::Key(server), Step::Key(field)] if field == "settings" => {
+                    Some(LspOptionsError::Server(server.clone()))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }
 
@@ -300,6 +336,7 @@ pub(crate) fn root(path: &Path, text: &str) -> Result<Json, Vec<ConfigProblem>> 
                 path: path.into(),
                 line: error.line,
                 move_server: None,
+                lsp_options_error: None,
                 column: error.column,
                 end_column: error.column + 1,
                 field: field_path(&steps),

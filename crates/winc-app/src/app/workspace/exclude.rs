@@ -11,7 +11,7 @@ use winc_editor::{DEFAULT_EXCLUDE, rules_for, set_exclude};
 use winc_i18n::t;
 
 use super::*;
-use crate::app::lsp::ProjectStamp;
+use crate::app::lsp::{ProjectLspUpdate, ProjectStamp};
 
 /// 远端目录项目配置的一次读取结果：目录和其中的项目配置，没有项目配置时为 `None`。
 type Read = (
@@ -74,13 +74,17 @@ impl App {
             (self.remote_project(root)).and_then(|config| config.files_exclude.clone())
         } else {
             let started = self.lsp_enabled().then(std::time::SystemTime::now);
-            let read = Config::load_project(root);
+            let mut read = Config::load_project(root);
             let missing = read.is_none();
-            let mut config = self.project_read(root, read);
+            let lsp = started.and_then(|_| {
+                let (config, problems) = read.as_mut()?;
+                let servers = std::mem::take(&mut config.as_mut()?.lsp_servers);
+                ProjectLspUpdate::checked(servers, problems)
+            });
+            let config = self.project_read(root, read);
             if let Some(started) = started {
-                if let Some(config) = &mut config {
-                    let servers = std::mem::take(&mut config.lsp_servers);
-                    self.read_lsp_project(root.to_owned(), Some((started, servers)));
+                if let Some(update) = lsp {
+                    self.read_lsp_project(root.to_owned(), Some((started, update)));
                 } else {
                     let ticket = self.begin_lsp_project(root);
                     self.accept_lsp_project(
@@ -141,11 +145,13 @@ impl App {
             if let Some((ticket, stamp)) = ticket
                 && self.lsp_enabled()
             {
-                let servers = match &config {
-                    Some((config, _)) => config.as_ref().map(|c| c.lsp_servers.clone()),
+                let lsp = match &config {
+                    Some((config, problems)) => config.as_ref().and_then(|config| {
+                        ProjectLspUpdate::checked(config.lsp_servers.clone(), problems)
+                    }),
                     None => Some(Default::default()),
                 };
-                if !self.accept_lsp_project(&root, &ticket, stamp, servers) {
+                if !self.accept_lsp_project(&root, &ticket, stamp, lsp) {
                     continue;
                 }
             }

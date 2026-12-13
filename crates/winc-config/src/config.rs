@@ -1269,15 +1269,34 @@ impl Config {
         (config.unwrap_or_default().plugins_active, problems)
     }
 
-    /// 是否写有可能含凭据的设置：接口密钥、请求头，以及可能带用户名和密码的代理地址。
+    /// 是否写有凭据或可能含凭据的进程环境与服务器选项。
     fn has_credentials(&self) -> bool {
-        self.ai_api_key.is_some() || !self.ai_headers.is_empty() || self.network_proxy.is_some()
+        let command_env = |commands: &BTreeMap<String, Vec<crate::LspCommand>>| {
+            commands
+                .values()
+                .flatten()
+                .any(|command| !command.env.is_empty())
+        };
+        self.ai_api_key.is_some()
+            || !self.ai_headers.is_empty()
+            || self.network_proxy.is_some()
+            || command_env(&self.lsp_commands)
+            || self.lsp_servers.values().any(|server| {
+                !server.env.is_empty()
+                    || server.settings.is_some()
+                    || server.initialization_options.is_some()
+            })
+            || self
+                .remote_hosts
+                .values()
+                .any(|host| !host.env.is_empty() || command_env(&host.lsp_commands))
     }
 
     /// 把相对 `base`（上次读入或写出该文件时的配置）修改过的项写入指定文件，目录不存在时先创建。
     ///
     /// 单独修改服务器命令时优先编辑对应的条目，保留注释。需要整份写出且原文件无法解析
     /// 或含有注释时，先原样另存为同目录下的 `config.json.bak`。
+    /// Unix 上的备份使用私有权限；最终配置可能含凭据时也采用私有权限。
     ///
     /// # Errors
     ///
@@ -1309,19 +1328,17 @@ impl Config {
         let mut backup = None;
         if edited.is_none() && (original.is_none() || comments) {
             let path = path.with_extension("json.bak");
-            write_backup(&path, &old, base.has_credentials())?;
+            write_private(&path, old)?;
             backup = Some(Backup { path, comments });
         }
         let text = edited.unwrap_or_else(|| self.render(original.map(|root| (root, base))));
-        if self.has_credentials() {
-            write_private(path, &text)?;
+        let config = Config::parse(&text).0;
+        if config.has_credentials() {
+            write_private(path, text)?;
         } else {
             write_atomic(path, &text)?;
         }
-        Ok(Saved {
-            config: Config::parse(&text).0,
-            backup,
-        })
+        Ok(Saved { config, backup })
     }
 }
 
@@ -1343,32 +1360,6 @@ pub struct Backup {
     pub path: PathBuf,
     /// 原文件可以解析且含有注释时为真，普通保存会丢失注释。原文件无法解析时为假。
     pub comments: bool,
-}
-
-/// 把 `bytes` 写入备份文件 `path`；`secret` 为真（配置含有凭据）时文件只有本人可以读写，同一台机器
-/// 上的其他用户读不到；其他平台上不做处理。权限在写入内容之前设好，已有的备份文件也一样。
-///
-/// # Errors
-///
-/// 创建、修改权限或写入失败时返回 `std::io::Error`。
-fn write_backup(path: &Path, bytes: &[u8], secret: bool) -> std::io::Result<()> {
-    #[cfg(unix)]
-    if secret {
-        use std::io::Write;
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(path)?;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        file.set_len(0)?;
-        return file.write_all(bytes);
-    }
-    #[cfg(not(unix))]
-    let _ = secret;
-    std::fs::write(path, bytes)
 }
 
 /// 返回用户级配置文件的路径；无法确定用户目录时返回 `None`。
