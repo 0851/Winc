@@ -193,6 +193,8 @@ pub struct Config {
     ///
     /// 各项的可用范围见 [`Config::RULER_RANGE`]。
     pub editor_rulers: Vec<usize>,
+    /// 括号对着色（彩虹括号）：按嵌套层级为配对的括号着色，未配对的括号以错误色标出；默认为是。
+    pub bracket_pair_colorization: Option<bool>,
     /// 竖向括号对引导线：`false` 不显示，`"active"` 只显示光标所在的括号对，`true` 显示所有
     /// 括号对；默认为不显示。
     pub bracket_pair_guides: Option<BracketGuides>,

@@ -220,6 +220,7 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("inlineDiagnostics", inline_diagnostics),
     bool_field!("hoverAbove", hover_above),
     bool_field!("colorDecorators", color_decorators),
+    bool_field!("bracketPairColorization", bracket_pair_colorization),
     Field {
         key: "bracketPairGuides",
         read: |config, value, name, problems| {

@@ -241,6 +241,7 @@ impl SettingsPage {
                 group(
                     t!("settings-group-brackets"),
                     vec![
+                        S::BracketColorization,
                         S::BracketGuides,
                         S::BracketGuidesHorizontal,
                         S::HighlightActiveBracketPair,
@@ -620,9 +621,10 @@ impl Setting {
             | S::RenderWhitespace
             | S::RenderLineEndings
             | S::RenderControlCharacters => SettingsPage::Editor,
-            S::BracketGuides | S::BracketGuidesHorizontal | S::HighlightActiveBracketPair => {
-                SettingsPage::Editor
-            }
+            S::BracketColorization
+            | S::BracketGuides
+            | S::BracketGuidesHorizontal
+            | S::HighlightActiveBracketPair => SettingsPage::Editor,
             S::UnsavedChanges | S::InlineDiagnostics | S::ColorDecorators => SettingsPage::Editor,
             S::HoverAbove => SettingsPage::Editor,
             S::WholeLines | S::CursorStyle | S::SmoothCaret => SettingsPage::Editor,

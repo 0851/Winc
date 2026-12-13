@@ -161,6 +161,8 @@ pub enum Setting {
     DiffCollapse,
     /// 何时显示空格和制表符。
     RenderWhitespace,
+    /// 按嵌套层级为括号对着色的彩虹括号（`editor.bracketPairColorization`）。
+    BracketColorization,
     /// 竖向括号对引导线（`editor.bracketPairGuides`）。
     BracketGuides,
     /// 横向括号对引导线（`editor.bracketPairGuidesHorizontal`）。

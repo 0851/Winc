@@ -149,6 +149,10 @@ pub struct TableView {
     pub bar_scroll: f32,
     /// 当前工作表的标签是否已滚入标签栏的可见范围。
     pub bar_revealed: bool,
+    /// 各工作表的筛选与排序条件（工作表序号 -> 条件），仅作用于预览，不修改源文件。
+    pub filters: std::collections::HashMap<usize, winc_preview::table::SheetFilter>,
+    /// 当前工作表应用筛选/排序后的可见行映射（显示行号 -> 原始行号）；未启用筛选排序时为 `None`。
+    pub visible_rows: Option<Vec<usize>>,
 }
 
 impl TableView {
@@ -164,6 +168,8 @@ impl TableView {
             card_closed: false,
             bar_scroll: 0.0,
             bar_revealed: false,
+            filters: std::collections::HashMap::new(),
+            visible_rows: None,
         })
     }
 
@@ -173,6 +179,50 @@ impl TableView {
             TableState::Ready(table) => Some(table),
             _ => None,
         }
+    }
+
+    /// 返回当前显示的总行数（含表头）。
+    pub fn display_row_count(&self, sheet: &winc_preview::table::Sheet) -> usize {
+        self.visible_rows
+            .as_ref()
+            .map_or_else(|| sheet.row_count(), Vec::len)
+    }
+
+    /// 将显示行号映射为原始工作表中的行号。
+    pub fn sheet_row(&self, display_row: usize) -> usize {
+        self.visible_rows.as_ref().map_or(display_row, |rows| {
+            rows.get(display_row).copied().unwrap_or(display_row)
+        })
+    }
+
+    /// 当前工作表是否处于筛选或排序状态。
+    pub fn is_filtered_or_sorted(&self) -> bool {
+        self.visible_rows.is_some()
+    }
+
+    /// 返回当前工作表的筛选与排序条件（若有）。
+    pub fn active_filter(&self) -> Option<&winc_preview::table::SheetFilter> {
+        self.filters.get(&self.sheet)
+    }
+
+    /// 按当前工作表的筛选与排序条件重建可见行映射，并修正越界的选区。
+    pub fn rebuild_visible_rows(&mut self) {
+        let rows = self
+            .table()
+            .and_then(|t| t.sheets.get(self.sheet))
+            .and_then(|sheet| {
+                self.filters
+                    .get(&self.sheet)
+                    .and_then(|f| f.compute_rows(sheet))
+            });
+        self.visible_rows = rows;
+        let max_row = self
+            .table()
+            .and_then(|t| t.sheets.get(self.sheet))
+            .map(|s| self.display_row_count(s).saturating_sub(1))
+            .unwrap_or(0);
+        self.selection.0.0 = self.selection.0.0.min(max_row);
+        self.selection.1.0 = self.selection.1.0.min(max_row);
     }
 }
 

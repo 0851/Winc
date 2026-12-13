@@ -208,6 +208,7 @@ impl Document {
             }
             Err(reason) => TableState::Failed(reason),
         };
+        view.rebuild_visible_rows();
         true
     }
 }

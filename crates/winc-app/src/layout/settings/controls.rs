@@ -142,6 +142,7 @@ impl Setting {
             | Setting::ColorDecorators
             | Setting::InlineDiagnostics
             | Setting::HoverAbove
+            | Setting::BracketColorization
             | Setting::HighlightActiveBracketPair
             | Setting::CursorBlinking
             | Setting::EditorLigatures
