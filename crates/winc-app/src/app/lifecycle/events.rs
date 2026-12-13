@@ -1107,6 +1107,8 @@ impl App {
             }
         }
 
+        earliest(&mut wake, self.unseen_reclaim_tick(now));
+
         earliest(&mut wake, self.scrollbar_tick(now));
 
         earliest(&mut wake, self.settings_scroll_tick(now));
