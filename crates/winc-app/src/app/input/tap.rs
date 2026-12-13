@@ -54,7 +54,7 @@ impl App {
         if self.overlays.alert.is_some()
             || self.overlays.context_menu.is_some()
             || self.overlays.has_dialog()
-            || (self.settings.open && editing.is_none())
+            || (self.settings.open && editing.is_none() && !self.settings.recording)
         {
             self.taps.last = None;
             return;
@@ -71,6 +71,9 @@ impl App {
                 if let Some(edit) = &mut self.settings.key_edit {
                     edit.recorded = Some((stroke, Some(stroke)));
                     self.request_redraw();
+                } else if self.settings.recording {
+                    self.record_stroke(stroke);
+                    self.record_stroke(stroke);
                 } else if let Lookup::Run(actions) = self.lookup_shortcut(stroke, Some(stroke)) {
                     let _ = (actions.into_iter()).any(|a| self.run_action(self.keyboard_action(a)));
                 }

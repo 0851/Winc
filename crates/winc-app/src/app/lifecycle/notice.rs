@@ -90,6 +90,8 @@ pub enum NoticeAction {
     ),
     /// 「查看输出」：在只读标签中打开该插件后台命令的输出记录，参数为插件标识。
     PluginLog(String),
+    /// 「查看跳过项」：在只读标签中打开导入快捷键时跳过的项列表。
+    ShowSkippedKeymap(String),
     /// 「打开设置」：打开插件设置页并定位到该设置，参数为插件标识和设置的键。
     ShowPluginSetting(Box<(String, String)>),
 }
@@ -133,6 +135,7 @@ impl NoticeAction {
             NoticeAction::ShowOutput(_) | NoticeAction::GitOutput | NoticeAction::PluginLog(_) => {
                 t!("workspace-notice-show-output")
             }
+            NoticeAction::ShowSkippedKeymap(_) => t!("settings-keys-view-skipped"),
             NoticeAction::Install { .. } | NoticeAction::OpenUrl(_) => {
                 t!("workspace-notice-install")
             }
@@ -421,6 +424,22 @@ impl App {
         self.request_redraw();
     }
 
+    /// 在编辑器的只读标签页中打开输出文本；在独立设置窗口中触发时转发到编辑窗口。
+    pub(crate) fn show_output_tab(&mut self, title: &str, text: &str) {
+        if self.is_settings_window() {
+            self.link.shared.request(crate::winc::Request::ShowOutput(
+                title.to_owned(),
+                text.to_owned(),
+            ));
+            return;
+        }
+        self.close_settings();
+        self.editor.show_output(title, text);
+        self.set_focus(Focus::Editor);
+        self.relayout();
+        self.ensure_caret_visible();
+    }
+
     /// 执行提示上的按钮 `action` 对应的操作。
     pub(in crate::app) fn perform_notice_action(&mut self, action: NoticeAction) {
         match action {
@@ -435,11 +454,10 @@ impl App {
                 ..
             } => self.install_offered_lsp(*install, enable_terminal),
             NoticeAction::ShowOutput(text) => {
-                self.editor
-                    .show_output(t!("workspace-format-output-title"), &text);
-                self.set_focus(Focus::Editor);
-                self.relayout();
-                self.ensure_caret_visible();
+                self.show_output_tab(t!("workspace-format-output-title"), &text);
+            }
+            NoticeAction::ShowSkippedKeymap(text) => {
+                self.show_output_tab(t!("settings-keys-skipped-title"), &text);
             }
             NoticeAction::Install { tools, dir } => self.show_install_guide(&tools, &dir),
             NoticeAction::OpenUrl(url) => {

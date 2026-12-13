@@ -250,6 +250,8 @@ pub enum MenuCommand {
     KeymapPreset(crate::keymap::Preset),
     /// 「快捷键」页：从第几处来源（`SettingsState::import_sources` 的下标）导入快捷键。
     ImportKeymap(usize),
+    /// 「快捷键」页：选择独立的键位方案文件导入。
+    ImportKeymapFile,
     /// 「快捷键」页：恢复全部命令的默认快捷键。
     ResetAllShortcuts,
     /// 「外观」页：在编辑区打开用户主题的文件。

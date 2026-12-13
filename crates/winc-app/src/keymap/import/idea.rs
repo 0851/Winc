@@ -22,9 +22,47 @@ struct Keymap {
     actions: Vec<Shortcuts>,
 }
 
-/// 读取配置目录 `dir` 中当前使用的键位方案；按键写法取 `os` 上的。
-pub(super) fn read(dir: &Path, os: Os) -> Result<Imported, String> {
-    let Some(mut name) = active_keymap(dir, os) else {
+/// 列出配置目录 `dir` 的 `keymaps` 中所有自定方案名及是否为当前激活方案（当前激活的排最前）。
+pub(super) fn list_profiles(dir: &Path, os: Os) -> Vec<(String, bool)> {
+    let active = active_keymap(dir, os);
+    let Ok(entries) = std::fs::read_dir(dir.join("keymaps")) else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "xml") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if let Some((name, _)) = parse_keymap(&text)
+            && !names.contains(&name)
+        {
+            names.push(name);
+        }
+    }
+    names.sort_by(|a, b| {
+        let a_active = active.as_deref() == Some(a.as_str());
+        let b_active = active.as_deref() == Some(b.as_str());
+        b_active.cmp(&a_active).then_with(|| a.cmp(b))
+    });
+    names
+        .into_iter()
+        .map(|name| {
+            let is_active = active.as_deref() == Some(name.as_str());
+            (name, is_active)
+        })
+        .collect()
+}
+
+/// 读取配置目录 `dir` 中指定或当前激活的键位方案；按键写法取 `os` 上的。
+pub(super) fn read(dir: &Path, profile: Option<&str>, os: Os) -> Result<Imported, String> {
+    let Some(mut name) = profile
+        .map(str::to_owned)
+        .or_else(|| active_keymap(dir, os))
+    else {
         return Ok(Imported::default());
     };
     // 从当前方案沿继承链往上，直到内置的方案。
@@ -44,38 +82,103 @@ pub(super) fn read(dir: &Path, os: Os) -> Result<Imported, String> {
         name = keymap.parent.clone();
         chain.push(keymap);
     };
+    Ok(apply_chain(preset, &chain))
+}
+
+/// 读取独立的 `JetBrains` XML 键位方案文件 `path`。
+pub(super) fn read_file(path: &Path) -> Result<Imported, String> {
+    let shown = path.display().to_string();
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        let error = e.to_string();
+        t!(
+            "keymap-import-read-failed",
+            path = shown.as_str(),
+            error = error
+        )
+    })?;
+    parse_file_text(&text, &shown, path.parent())
+}
+
+/// 解析独立的 `JetBrains` XML 键位方案文本 `text`。
+pub(super) fn parse_file_text(
+    text: &str,
+    shown: &str,
+    siblings: Option<&Path>,
+) -> Result<Imported, String> {
+    let Some((_, keymap)) = parse_keymap(text) else {
+        return Err(t!("keymap-import-invalid", path = shown));
+    };
+    let mut chain = vec![keymap];
+    let mut parent = chain[0].parent.clone();
+    let preset = loop {
+        match builtin(&parent) {
+            Some(Some(preset)) => break preset,
+            Some(None) => return Err(t!("keymap-import-unsupported", name = parent)),
+            None => {}
+        }
+        if chain.len() >= MAX_DEPTH {
+            return Err(t!("keymap-import-unsupported", name = parent));
+        }
+        let next = siblings.and_then(|dir| custom_keymap_in(dir, &parent));
+        let Some(next) = next else {
+            // 独立导出的 XML 可能找不到父级自定方案，回退到 IDEA 默认基线。
+            break Preset::Idea;
+        };
+        parent = next.parent.clone();
+        chain.push(next);
+    };
+    Ok(apply_chain(preset, &chain))
+}
+
+/// 按继承链（从上层父方案到当前方案）合入所有操作，并记录跳过的操作标识。
+fn apply_chain(preset: Preset, chain: &[Keymap]) -> Imported {
     let mut custom = Custom::default();
-    let mut skipped = 0;
-    // 继承的方案先合入，下层方案改过的操作取代上层的。同一层中对应同一个命令的几个操作，
-    // 键合在一起。
+    let mut skipped: Vec<String> = Vec::new();
     for keymap in chain.iter().rev() {
         let mut layer: Vec<(Action, Vec<Keys>)> = Vec::new();
         for (id, shortcuts) in &keymap.actions {
-            let Some(action) = ids::from_idea(id) else {
-                skipped += 1;
-                continue;
-            };
-            let index = match layer.iter().position(|(a, _)| *a == action) {
-                Some(index) => index,
-                None => {
-                    layer.push((action, Vec::new()));
-                    layer.len() - 1
+            let actions = ids::from_idea(id);
+            if actions.is_empty() {
+                if !skipped.iter().any(|s| s == id) {
+                    skipped.push(id.clone());
                 }
-            };
-            let keys = &mut layer[index].1;
+                continue;
+            }
+            let mut parsed_keys = Vec::new();
             for (first, second) in shortcuts {
-                let first = stroke(first);
-                let second = second.as_deref().map(stroke);
-                let parsed = match (first, second) {
+                let first_s = stroke(first);
+                let second_s = second.as_deref().map(stroke);
+                let parsed = match (first_s, second_s) {
                     (Some(first), None) => (first, None),
                     (Some(first), Some(Some(second))) => (first, Some(second)),
                     _ => {
-                        skipped += 1;
+                        let label = match second {
+                            Some(s) => format!("{id} ({first}, {s})"),
+                            None => format!("{id} ({first})"),
+                        };
+                        if !skipped.iter().any(|s| s == &label) {
+                            skipped.push(label);
+                        }
                         continue;
                     }
                 };
-                if !keys.contains(&parsed) {
-                    keys.push(parsed);
+                if !parsed_keys.contains(&parsed) {
+                    parsed_keys.push(parsed);
+                }
+            }
+            for action in actions {
+                let index = match layer.iter().position(|(a, _)| *a == action) {
+                    Some(index) => index,
+                    None => {
+                        layer.push((action, Vec::new()));
+                        layer.len() - 1
+                    }
+                };
+                let keys = &mut layer[index].1;
+                for &parsed in &parsed_keys {
+                    if !keys.contains(&parsed) {
+                        keys.push(parsed);
+                    }
                 }
             }
         }
@@ -83,11 +186,11 @@ pub(super) fn read(dir: &Path, os: Os) -> Result<Imported, String> {
             custom.set(action, keys);
         }
     }
-    Ok(Imported {
+    Imported {
         preset,
         custom,
         skipped,
-    })
+    }
 }
 
 /// 返回内置方案 `name` 对应的键位方案：IDEA 的默认方案为 [`Preset::Idea`]，VS Code、Eclipse
@@ -144,7 +247,12 @@ fn active_keymap(dir: &Path, os: Os) -> Option<String> {
 
 /// 读取配置目录 `dir` 的 `keymaps` 中名为 `name` 的自定方案；找不到或读不了时返回 `None`。
 fn custom_keymap(dir: &Path, name: &str) -> Option<Keymap> {
-    let entries = std::fs::read_dir(dir.join("keymaps")).ok()?;
+    custom_keymap_in(&dir.join("keymaps"), name)
+}
+
+/// 在目录 `dir` 中查找名为 `name` 的自定方案 XML；找不到或读不了时返回 `None`。
+fn custom_keymap_in(dir: &Path, name: &str) -> Option<Keymap> {
+    let entries = std::fs::read_dir(dir).ok()?;
     entries.flatten().find_map(|entry| {
         let path = entry.path();
         if path.extension().is_none_or(|ext| ext != "xml") {
@@ -241,7 +349,7 @@ fn key_code(name: &str) -> Option<KeyCode> {
             .map(KeyCode::Numpad);
     }
     if let Some(n) = name.strip_prefix('F').and_then(|n| n.parse::<u8>().ok()) {
-        return (1..=12).contains(&n).then_some(KeyCode::F(n));
+        return (1..=24).contains(&n).then_some(KeyCode::F(n));
     }
     Some(match name {
         "ENTER" => KeyCode::Enter,

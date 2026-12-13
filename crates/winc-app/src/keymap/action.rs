@@ -590,7 +590,19 @@ impl Action {
             Self::DiffCopyToLeft
             | Self::DiffCopyToRight
             | Self::GoToDeclaration
-            | Self::GoToTypeDefinition => super::When::Editor,
+            | Self::GoToTypeDefinition
+            | Self::SendToTerminal => super::When::Editor,
+            Self::RenameTerminal
+            | Self::SplitTerminal
+            | Self::MoveTerminalToGroup
+            | Self::MoveTerminalToOtherDock
+            | Self::MoveTerminalToEditor
+            | Self::MoveTerminalToPanel
+            | Self::NextTerminalPane
+            | Self::PreviousTerminalPane
+            | Self::MaximizeTerminal
+            | Self::ToggleTerminalPosition => super::When::Terminal,
+            _ if self.group() == super::Group::Edit => super::When::Editor,
             _ => super::When::Global,
         }
     }

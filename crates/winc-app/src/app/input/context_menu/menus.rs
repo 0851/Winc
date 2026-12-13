@@ -196,10 +196,11 @@ pub fn keymap_menu(sources: usize, customized: bool) -> Vec<MenuEntry> {
     let mut entries: Vec<MenuEntry> = (crate::keymap::Preset::ALL.into_iter())
         .map(|preset| MenuEntry::Item(MenuCommand::KeymapPreset(preset), true))
         .collect();
+    entries.push(MenuEntry::Separator);
     if sources > 0 {
-        entries.push(MenuEntry::Separator);
         entries.extend((0..sources).map(|i| MenuEntry::Item(MenuCommand::ImportKeymap(i), true)));
     }
+    entries.push(MenuEntry::Item(MenuCommand::ImportKeymapFile, true));
     entries.push(MenuEntry::Separator);
     entries.push(MenuEntry::Item(MenuCommand::ResetAllShortcuts, customized));
     entries

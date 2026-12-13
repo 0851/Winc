@@ -31,6 +31,10 @@ impl App {
                 self.key_edit_stroke(stroke);
                 return true;
             }
+            if self.settings.recording {
+                self.record_stroke(stroke);
+                return true;
+            }
             return false;
         }
         if self.overlays.has_dialog() {

@@ -65,3 +65,142 @@ fn plugin_targets_in_shortcuts_parse_and_stay_as_written() {
     assert_eq!(written["dialog:acme.keys.main"], ["ctrl+alt+b"]);
     assert!(!written.contains_key("snippet:acme.keys.wrap"));
 }
+
+#[test]
+fn vscode_linux_navigation_and_f13_to_f24_parse_roundtrip() {
+    let bindings_of = |all: &[Binding], action: Action| -> Vec<(Stroke, Option<Stroke>)> {
+        all.iter()
+            .filter(|b| b.action == action)
+            .map(|b| (b.first, b.second))
+            .collect()
+    };
+    let linux = Custom::default().apply(Preset::VsCode, Os::Linux);
+    assert_eq!(
+        bindings_of(&linux, Action::GoBack),
+        vec![
+            parse_spec("alt+left").unwrap(),
+            parse_spec("ctrl+alt+-").unwrap(),
+            (
+                Stroke {
+                    key: KeyCode::MouseBack,
+                    mods: Mods::NONE,
+                },
+                None
+            ),
+        ]
+    );
+    assert_eq!(
+        bindings_of(&linux, Action::GoForward),
+        vec![
+            parse_spec("alt+right").unwrap(),
+            parse_spec("ctrl+shift+-").unwrap(),
+            (
+                Stroke {
+                    key: KeyCode::MouseForward,
+                    mods: Mods::NONE,
+                },
+                None
+            ),
+        ]
+    );
+    let mac_vs = Custom::default().apply(Preset::VsCode, Os::Mac);
+    assert_eq!(
+        bindings_of(&mac_vs, Action::ToggleBlockComment),
+        vec![parse_spec("shift+alt+a").unwrap()]
+    );
+    assert_eq!(
+        bindings_of(&mac_vs, Action::ToggleTerminalPanel),
+        vec![parse_spec("cmd+j").unwrap()]
+    );
+    let win_vs = Custom::default().apply(Preset::VsCode, Os::Windows);
+    assert_eq!(
+        bindings_of(&win_vs, Action::ToggleBlockComment),
+        vec![parse_spec("shift+alt+a").unwrap()]
+    );
+    assert_eq!(
+        bindings_of(&linux, Action::ToggleBlockComment),
+        vec![parse_spec("ctrl+shift+a").unwrap()]
+    );
+    for n in 13..=24 {
+        let spec = format!("ctrl+f{n}");
+        let binding = parse_spec(&spec).unwrap_or_else(|| panic!("failed to parse {spec}"));
+        assert_eq!(binding_spec(binding.0, binding.1, Os::Linux), spec);
+    }
+}
+
+#[test]
+fn jetbrains_import_supports_multi_profile_standalone_xml_and_skipped_list() {
+    let bindings_of = |all: &[Binding], action: Action| -> Vec<(Stroke, Option<Stroke>)> {
+        all.iter()
+            .filter(|b| b.action == action)
+            .map(|b| (b.first, b.second))
+            .collect()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("IntelliJIdea2025.3");
+    let options = root.join("options");
+    let keymaps = root.join("keymaps");
+    std::fs::create_dir_all(&options).unwrap();
+    std::fs::create_dir_all(&keymaps).unwrap();
+    std::fs::write(
+        options.join("keymap.xml"),
+        r#"<application><component name="KeymapManager"><active_keymap name="Beta" /></component></application>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        keymaps.join("Alpha.xml"),
+        r#"<keymap version="1" name="Alpha" parent="$default">
+            <action id="RenameElement"><keyboard-shortcut first-keystroke="ctrl alt r" /></action>
+            <action id="Unknown.CustomAction"><keyboard-shortcut first-keystroke="ctrl alt k" /></action>
+        </keymap>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        keymaps.join("Beta.xml"),
+        r#"<keymap version="1" name="Beta" parent="VSCode">
+            <action id="GotoTypeDeclaration"><keyboard-shortcut first-keystroke="F13" /></action>
+        </keymap>"#,
+    )
+    .unwrap();
+
+    // Standalone XML file import resolves shared non-overlapping actions and records exact skipped IDs.
+    let imported = import::read_file(&keymaps.join("Alpha.xml"), Os::Linux).unwrap();
+    assert_eq!(imported.preset, Preset::Idea);
+    assert_eq!(imported.skipped, vec!["Unknown.CustomAction"]);
+    let applied = imported.custom.apply(imported.preset, Os::Linux);
+    let expected = parse_spec("ctrl+alt+r").unwrap();
+    assert_eq!(bindings_of(&applied, Action::RenameFile), vec![expected]);
+    assert_eq!(bindings_of(&applied, Action::LspRename), vec![expected]);
+
+    // Standalone VS Code keybindings.json import also works through the unified file importer.
+    let vs_file = dir.path().join("keybindings.json");
+    std::fs::write(
+        &vs_file,
+        r#"[
+            { "key": "ctrl+alt+p", "command": "workbench.action.quickOpen" },
+            { "key": "ctrl+alt+u", "command": "unknown.custom.command" }
+        ]"#,
+    )
+    .unwrap();
+    let imported = import::read_file(&vs_file, Os::Linux).unwrap();
+    assert_eq!(imported.preset, Preset::VsCode);
+    assert_eq!(imported.skipped, vec!["unknown.custom.command"]);
+    let applied = imported.custom.apply(imported.preset, Os::Linux);
+    assert!(bindings_of(&applied, Action::QuickOpen).contains(&parse_spec("ctrl+alt+p").unwrap()));
+
+    // Profile selection reads the chosen profile and F13 binding.
+    let beta = import::Source {
+        kind: import::Editor::Idea,
+        name: "IntelliJ IDEA 2025.3 · Beta".into(),
+        dir: root,
+        profile: Some("Beta".into()),
+    };
+    let imported = import::read(&beta, Os::Linux).unwrap();
+    assert_eq!(imported.preset, Preset::VsCode);
+    assert!(imported.skipped.is_empty());
+    let applied = imported.custom.apply(imported.preset, Os::Linux);
+    assert_eq!(
+        bindings_of(&applied, Action::GoToTypeDefinition),
+        vec![parse_spec("f13").unwrap()]
+    );
+}

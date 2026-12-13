@@ -1,7 +1,7 @@
 //! 从本机安装的 IDEA 系列编辑器或 VS Code 导入快捷键：取得它们当前使用的键位方案，以及用户在
 //! 方案之上改过的键。
 //!
-//! 只读取用户目录中的配置文件，不修改。认不出的操作和按键跳过，导入结果中记有跳过的项数。
+//! 只读取用户目录中的配置文件，不修改。认不出的操作和按键跳过，导入结果中记有跳过的项列表。
 
 mod idea;
 mod ids;
@@ -16,10 +16,12 @@ use super::*;
 pub struct Source {
     /// 来源的编辑器。
     pub kind: Editor,
-    /// 显示的名称，如「IntelliJ IDEA 2025.3」。
+    /// 显示的名称，如「IntelliJ IDEA 2025.3」或「IntelliJ IDEA 2025.3 · My Keymap」。
     pub name: String,
     /// 配置所在的目录。
     pub dir: PathBuf,
+    /// IDEA 系列编辑器指定的自定方案名；`None` 时读取当前激活方案。
+    pub profile: Option<String>,
 }
 
 /// 导入快捷键的编辑器。
@@ -31,15 +33,15 @@ pub enum Editor {
     VsCode,
 }
 
-/// 导入的结果：使用的键位方案、在方案之上改过的键和跳过的项数。
+/// 导入的结果：使用的键位方案、在方案之上改过的键和跳过的项列表。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Imported {
     /// 键位方案。
     pub preset: Preset,
     /// 改过的键。
     pub custom: Custom,
-    /// 认不出的操作或按键的项数。
-    pub skipped: usize,
+    /// 认不出的操作或按键标识。
+    pub skipped: Vec<String>,
 }
 
 /// IDEA 系列编辑器的配置目录名前缀和显示的名称，目录名中前缀之后是版本号（如 `2025.3`）。
@@ -78,6 +80,7 @@ pub fn find_sources() -> Vec<Source> {
                 kind: Editor::VsCode,
                 name: name.to_owned(),
                 dir,
+                profile: None,
             });
         }
     }
@@ -112,19 +115,85 @@ fn idea_sources(root: &Path) -> Vec<Source> {
         }
     }
     newest.sort_by_key(|(product, ..)| *product);
-    (newest.into_iter())
-        .map(|(product, _, version, dir)| Source {
-            kind: Editor::Idea,
-            name: format!("{} {version}", IDEA_PRODUCTS[product].1),
-            dir,
-        })
-        .collect()
+    let mut out = Vec::new();
+    for (product, _, version, dir) in newest {
+        let base = format!("{} {version}", IDEA_PRODUCTS[product].1);
+        let profiles = idea::list_profiles(&dir, Os::CURRENT);
+        if profiles.is_empty() {
+            out.push(Source {
+                kind: Editor::Idea,
+                name: base,
+                dir,
+                profile: None,
+            });
+            continue;
+        }
+        let has_active = profiles.iter().any(|(_, active)| *active);
+        if profiles.len() == 1 && has_active {
+            let (profile, _) = profiles.into_iter().next().unwrap();
+            out.push(Source {
+                kind: Editor::Idea,
+                name: format!("{base} · {profile}"),
+                dir,
+                profile: Some(profile),
+            });
+            continue;
+        }
+        if !has_active {
+            out.push(Source {
+                kind: Editor::Idea,
+                name: base.clone(),
+                dir: dir.clone(),
+                profile: None,
+            });
+        }
+        for (profile, _) in profiles {
+            out.push(Source {
+                kind: Editor::Idea,
+                name: format!("{base} · {profile}"),
+                dir: dir.clone(),
+                profile: Some(profile),
+            });
+        }
+    }
+    out
 }
 
 /// 读取来源 `source` 中的快捷键，按键写法取 `os` 上的；读不了时返回界面语言的原因。
 pub fn read(source: &Source, os: Os) -> Result<Imported, String> {
     match source.kind {
-        Editor::Idea => idea::read(&source.dir, os),
+        Editor::Idea => idea::read(&source.dir, source.profile.as_deref(), os),
         Editor::VsCode => vscode::read(&source.dir, os),
+    }
+}
+
+/// 读取独立的键位方案文件 `path`（支持 `JetBrains` XML 与 VS Code `keybindings.json`）。
+pub fn read_file(path: &Path, os: Os) -> Result<Imported, String> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    match ext.as_deref() {
+        Some("xml") => idea::read_file(path),
+        Some("json" | "jsonc") => vscode::read_file(path, os),
+        _ => {
+            let shown = path.display().to_string();
+            let text = std::fs::read_to_string(path).map_err(|e| {
+                let error = e.to_string();
+                winc_i18n::t!(
+                    "keymap-import-read-failed",
+                    path = shown.as_str(),
+                    error = error
+                )
+            })?;
+            match text.trim_start().as_bytes().first() {
+                Some(b'<') => idea::parse_file_text(&text, &shown, path.parent()),
+                Some(b'[' | b'/') => vscode::parse_text(&text, &shown, os),
+                _ => Err(winc_i18n::t!(
+                    "keymap-import-invalid",
+                    path = shown.as_str()
+                )),
+            }
+        }
     }
 }

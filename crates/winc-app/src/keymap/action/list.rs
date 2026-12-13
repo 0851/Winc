@@ -327,6 +327,7 @@ pub const ACTIONS: &[Action] = {
         UninstallShellCommand,
         RenameTerminal,
         CloseTerminal,
+        NewEditorTerminal,
         NextTerminal,
         PreviousTerminal,
         SplitTerminal,
