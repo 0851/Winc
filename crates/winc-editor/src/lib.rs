@@ -841,6 +841,18 @@ impl Editor {
         index
     }
 
+    /// 新建一个带初始内容与标题的可编辑未命名文档并切换到对应标签，返回标签序号（从 0 起）。
+    ///
+    /// 初始内容作为保存基线：未修改时关闭不询问是否保存。
+    pub fn open_untitled_with(&mut self, title: &str, text: &str) -> usize {
+        let id = self.allocate_id();
+        let mut document = Document::output(id, title, text);
+        document.make_untitled();
+        let index = self.insert_tab(document);
+        self.active = Some(index);
+        index
+    }
+
     /// 关闭第 `index` 个标签并返回其文档；`index` 越界时返回 `None`。
     ///
     /// 关闭活动标签后返回打开它的来源标签（见 [`Self::set_tab_opener`]）；没有来源时切换到右侧

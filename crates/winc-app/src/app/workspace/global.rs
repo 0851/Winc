@@ -709,6 +709,7 @@ impl App {
                 g.due = None;
                 self.set_focus(Focus::GlobalQuery);
             }
+            PanelButton::Tool(PanelTool::OpenInEditor) => self.open_search_results_in_editor(),
             PanelButton::Tool(PanelTool::OpenDialog) => self.open_search_dialog_from_panel(),
             PanelButton::Tool(PanelTool::Layout) => self.toggle_search_tree(),
             PanelButton::Tool(PanelTool::CollapseAll) => self.toggle_all_results(),
@@ -1431,6 +1432,7 @@ impl App {
             MenuCommand::Copy => self.copy_result_line(index),
             MenuCommand::ReplaceResult(_) => self.replace_row(index),
             MenuCommand::DismissResult => self.dismiss_row(index),
+            MenuCommand::OpenSearchInEditor => self.open_search_results_in_editor(),
             _ => {}
         }
     }
@@ -1450,6 +1452,105 @@ impl App {
             .unwrap_or_else(|| found.preview.clone());
         self.set_clipboard(text, false);
         self.flash(t!("workspace-search-line-copied"));
+    }
+
+    /// 将当前全局搜索结果按文件与行号整理后打开到新的可编辑未命名标签页，便于二次搜索、编辑或保存。
+    ///
+    /// 已打开文档和较小的本地文件会读出完整行文（避免日志长行被侧栏预览截断），远端或超大文件
+    /// 回退到预览文本，不阻塞界面线程。
+    pub(in crate::app) fn open_search_results_in_editor(&mut self) {
+        let engine = &self.panels.global.engine;
+        if !engine.results.iter().any(|f| !f.matches.is_empty()) {
+            return;
+        }
+        let query = self.panels.global.query.text().to_owned();
+        let text = self.format_search_results(&query);
+        let title = search_editor_title(&query);
+        self.editor.open_untitled_with(&title, &text);
+        self.set_focus(Focus::Editor);
+        self.relayout();
+        self.ensure_caret_visible();
+        self.request_redraw();
+    }
+
+    /// 将当前全局搜索结果整理为按文件分组、行号右对齐的纯文本（同一行多处匹配仅输出一次）。
+    fn format_search_results(&self, query: &str) -> String {
+        use std::fmt::Write;
+
+        const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+        const MAX_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
+
+        let engine = &self.panels.global.engine;
+        let files = engine
+            .results
+            .iter()
+            .filter(|f| !f.matches.is_empty())
+            .count();
+        let total: usize = engine.results.iter().map(|f| f.matches.len()).sum();
+        let more = if engine.is_truncated() || engine.gave_up() || engine.remote_failed() {
+            "+"
+        } else {
+            ""
+        };
+        let summary = t!(
+            "workspace-search-summary",
+            files = files,
+            total = total,
+            more = more
+        );
+        let mut out = String::new();
+        let single = query.replace('\r', "").replace('\n', "↵");
+        if single.is_empty() {
+            let _ = writeln!(out, "# {summary}");
+        } else {
+            let _ = writeln!(out, "# {summary} — {single}");
+        }
+        let mut budget = MAX_TOTAL_BYTES;
+        for file in &engine.results {
+            if file.matches.is_empty() {
+                continue;
+            }
+            out.push('\n');
+            let _ = writeln!(out, "{}:", file.relative);
+            let max_line = file.matches.last().map_or(1, |m| m.line + 1);
+            let width = max_line.to_string().len().max(2);
+            let open_rope = self
+                .result_document(&file.path)
+                .and_then(|doc| doc.text().rope());
+            let disk_text = if open_rope.is_none()
+                && untitled_id(&file.path).is_none()
+                && !winc_backend::is_remote(&file.path)
+            {
+                winc_backend::fs::metadata(&file.path)
+                    .ok()
+                    .filter(|meta| meta.len <= MAX_FILE_BYTES && meta.len <= budget)
+                    .and_then(|meta| {
+                        let bytes = winc_backend::fs::read(&file.path).ok()?;
+                        budget = budget.saturating_sub(meta.len);
+                        Some(winc_editor::encoding::decode_unknown(&bytes).0)
+                    })
+            } else {
+                None
+            };
+            let disk_lines: Option<Vec<&str>> = disk_text.as_deref().map(|t| t.lines().collect());
+            let mut last_line = None;
+            for m in &file.matches {
+                if last_line == Some(m.line) {
+                    continue;
+                }
+                last_line = Some(m.line);
+                let line = if let Some(rope) = open_rope {
+                    (m.line < rope.len_lines()).then(|| line_slice(rope, m.line).to_string())
+                } else if let Some(lines) = &disk_lines {
+                    lines.get(m.line).map(|s| (*s).to_owned())
+                } else {
+                    None
+                };
+                let text = line.as_deref().unwrap_or(&m.preview);
+                let _ = writeln!(out, "  {:>width$}: {text}", m.line + 1);
+            }
+        }
+        out
     }
 
     /// 返回文件 `path` 第 `line` 行（从 0 起）的文字，不带行尾；见 [`Self::copy_result_line`]。
@@ -1511,4 +1612,94 @@ impl App {
         self.reset_blink();
         self.request_redraw();
     }
+}
+
+/// 生成搜索结果标签页的标题：把多行查询压为单行，并在过长时截断。
+fn search_editor_title(query: &str) -> String {
+    const MAX_CHARS: usize = 24;
+    let single = query.replace(['\r', '\n'], " ");
+    let trimmed = single.trim();
+    if trimmed.is_empty() {
+        return t!("workspace-sidebar-search").to_owned();
+    }
+    let mut chars = trimmed.chars();
+    let short: String = chars.by_ref().take(MAX_CHARS).collect();
+    let shown = if chars.next().is_some() {
+        format!("{short}…")
+    } else {
+        short
+    };
+    t!("workspace-search-editor-title", query = shown)
+}
+
+#[cfg(test)]
+#[test]
+fn open_search_results_in_editor_preserves_full_lines_and_deduplicates_matches() {
+    use winc_editor::{FileResult, LineMatch};
+
+    let dir = tempfile::tempdir().unwrap();
+    let app_log = dir.path().join("app.log");
+    let long_tail = format!("{} status=500", "x".repeat(200));
+    let full_line = format!("ERROR: upstream ERROR {long_tail}");
+    std::fs::write(&app_log, format!("{}{full_line}\n", "\n".repeat(11))).unwrap();
+
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    app.panels.global.query.set_text("ERROR");
+    app.panels.global.engine.results = vec![
+        FileResult {
+            path: app_log,
+            relative: "logs/app.log".into(),
+            matches: vec![
+                LineMatch {
+                    line: 11,
+                    cols: 0..5,
+                    preview: "ERROR: upstream ERROR xxx…".into(),
+                    highlight: 0..5,
+                },
+                LineMatch {
+                    line: 11,
+                    cols: 16..21,
+                    preview: "ERROR: upstream ERROR xxx…".into(),
+                    highlight: 16..21,
+                },
+            ],
+            lossy: false,
+        },
+        FileResult {
+            path: dir.path().join("missing.log"),
+            relative: "logs/missing.log".into(),
+            matches: vec![LineMatch {
+                line: 4,
+                cols: 0..5,
+                preview: "ERROR: fallback preview".into(),
+                highlight: 0..5,
+            }],
+            lossy: false,
+        },
+    ];
+
+    app.open_search_results_in_editor();
+    let doc = app.editor.active().unwrap();
+    assert!(!doc.readonly);
+    assert!(!doc.is_dirty());
+    assert_eq!(
+        doc.name(),
+        t!("workspace-search-editor-title", query = "ERROR")
+    );
+    let summary = t!(
+        "workspace-search-summary",
+        files = 2usize,
+        total = 3usize,
+        more = ""
+    );
+    let text = doc.text().substring(0, doc.text().end_pos());
+    assert_eq!(
+        text,
+        format!(
+            "# {summary} — ERROR\n\nlogs/app.log:\n  12: {full_line}\n\nlogs/missing.log:\n   5: ERROR: fallback preview\n"
+        )
+    );
 }
