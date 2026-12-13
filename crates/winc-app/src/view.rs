@@ -157,6 +157,14 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if settings::draw_cached(app, frame) {
         return;
     }
+    if app.is_settings_window() {
+        app.hits.clear();
+        app.begin_scrollbars();
+        settings::draw_standalone(app, frame);
+        draw_window_controls(app, frame);
+        draw_over_settings(app, frame);
+        return;
+    }
     // 滚动期间只重绘卡片，卡片之上的输入对话框与窗口内菜单仍需每帧绘制。
     if settings::draw_scrolling(app, frame) {
         draw_over_settings(app, frame);

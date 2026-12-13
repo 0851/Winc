@@ -145,7 +145,13 @@ pub(super) fn draw_toolbar(
     clip: Rect,
 ) -> Option<Rect> {
     let focused = app.focus == Focus::PluginSearch;
-    let area = draw_search_box(app, frame, plugin_search_rect(row), focused);
+    let area = draw_search_box(
+        app,
+        frame,
+        plugin_search_rect(row),
+        app.palette.editor_bg,
+        focused,
+    );
     let mut field = std::mem::take(&mut app.settings.plugin_query);
     let caret = crate::view::draw_form_field(
         app,

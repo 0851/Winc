@@ -377,7 +377,8 @@ impl App {
     ///
     /// 进程被结束或关机后再次启动，多窗口各自的最大化状态仍可恢复；与上次写入相同时跳过。
     pub(crate) fn persist_window_frame(&mut self) {
-        if self.frame.bench.silent() || self.store.state_path.is_none() {
+        if self.frame.bench.silent() || self.store.state_path.is_none() || self.is_settings_window()
+        {
             return;
         }
         let Some(frame) = self.current_window_frame() else {

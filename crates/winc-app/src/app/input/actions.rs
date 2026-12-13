@@ -109,8 +109,7 @@ impl App {
             ReleaseNotes => self.open_release_notes(crate::release_notes::Scope::All),
             RecentNotices => self.open_notice_history(),
             KeyboardShortcuts => {
-                self.open_settings();
-                self.settings_show_page(SettingsPage::Keys);
+                self.open_settings_target(crate::winc::SettingsTarget::Page(SettingsPage::Keys));
             }
             RecordKeys if self.settings.open => self.toggle_recording(),
             RecordKeys => return false,

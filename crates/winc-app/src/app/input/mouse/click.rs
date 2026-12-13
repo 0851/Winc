@@ -411,8 +411,20 @@ impl App {
             self.click_plugin_input(x, y);
             return;
         }
-        // 设置浮层位于最上层，打开时所有点击都先交给它。
+        // 设置浮层位于最上层，打开时所有点击都先交给它；独立设置窗口先响应无边框缩放与窗口按钮。
         if self.settings.open {
+            if self.is_settings_window() {
+                if let Some(direction) = self.resize_edge_at(x, y) {
+                    if let Some(window) = &self.window.handle {
+                        let _ = window.drag_resize_window(direction);
+                    }
+                    return;
+                }
+                if let Some(control) = self.window_control_at(x, y) {
+                    self.pointer.control_pressed = Some(control);
+                    return;
+                }
+            }
             self.click_settings(x, y);
             return;
         }

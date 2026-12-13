@@ -5,6 +5,10 @@ use crate::layout::{plugin_header_menu_rect, plugin_row_menu_rect};
 
 impl App {
     pub(in crate::app) fn open_plugin_settings(&mut self, index: usize) {
+        self.open_settings_target(crate::winc::SettingsTarget::Plugin(index));
+    }
+
+    pub(in crate::app) fn open_plugin_settings_local(&mut self, index: usize) {
         let Some(folder) = self.plugin_at(index).map(|entry| entry.folder.clone()) else {
             return;
         };
@@ -12,7 +16,7 @@ impl App {
             .plugin_at(index)
             .and_then(|entry| entry.manifest.as_ref().ok());
         self.look_up_plugin_secrets(owner.and_then(secrets::secret_owner));
-        self.open_settings();
+        self.open_settings_local(crate::winc::SettingsTarget::Default);
         self.settings_leave_field();
         if self.settings.plugin_page.is_none()
             && self.settings.selected.page() == SettingsPage::Plugins
