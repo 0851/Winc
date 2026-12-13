@@ -175,6 +175,9 @@ impl App {
     /// 窗口变得完全看不见或又看得见（`WindowEvent::Occluded`）。
     pub(super) fn set_occluded(&mut self, occluded: bool) {
         self.window.occluded = occluded;
+        if occluded {
+            self.frame.after_paint = None;
+        }
         let unseen = self.unseen();
         if let Some(renderer) = &mut self.frame.renderer {
             renderer.set_occluded(unseen);
@@ -967,8 +970,9 @@ impl App {
     /// 窗口看不见时跳过绘制；当前标签还在后台读取时保留上一帧；绘制后重新判断悬停目标，
     /// 并安排下一帧。
     pub(super) fn redraw(&mut self) {
-        // 看不见时不画（`dirty` 留着），又看得见时再画。
+        // 看不见时不画（`dirty` 留着），又看得见时再画；不再保留过期的帧后回调。
         if self.unseen() {
+            self.frame.after_paint = None;
             return;
         }
         // 切换标签的路径很多，个别没经过 `activate_tab` 的也在绘制之前开始读（见
@@ -1328,5 +1332,25 @@ fn place_split_rows(l: &mut Layout, preview_top: bool, first: f32) {
     };
     for rect in [&mut l.editor, &mut l.gutter, &mut l.text] {
         rect.h = height;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn after_paint_is_cleared_on_blur_and_occlusion() {
+        let mut app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+        app.frame.after_paint = Some(Box::new(|_| {}));
+        app.focus_changed(false);
+        assert!(app.frame.after_paint.is_none());
+
+        app.frame.after_paint = Some(Box::new(|_| {}));
+        app.set_occluded(true);
+        assert!(app.frame.after_paint.is_none());
     }
 }

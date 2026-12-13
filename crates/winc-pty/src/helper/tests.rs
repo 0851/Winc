@@ -129,3 +129,20 @@ fn the_shell_environment_drops_the_outer_session_and_declares_utf8() {
     let env = environment(vec![pair("LANG", "zh_CN.UTF-8")]);
     assert_eq!(lookup(&env, b"LC_CTYPE"), None);
 }
+
+#[cfg(unix)]
+#[test]
+fn background_budget_caps_feed_work_per_turn() {
+    let payload = vec![b'x'; BACKGROUND_BUDGET * 3];
+
+    let mut bg = Terminal::new(80, 24, 100);
+    let mut total = 0;
+    let fed_bg = feed(&mut bg, &payload, &mut total, BACKGROUND_BUDGET);
+    assert_eq!(fed_bg, BACKGROUND_BUDGET);
+    assert_eq!(total, BACKGROUND_BUDGET);
+
+    let mut fg = Terminal::new(80, 24, 100);
+    let mut total = 0;
+    let fed_fg = feed(&mut fg, &payload, &mut total, READ_BUDGET);
+    assert_eq!(fed_fg, payload.len());
+}

@@ -579,6 +579,7 @@ impl App {
         if !focused {
             self.cancel_touch();
             self.set_recording(false);
+            self.frame.after_paint = None;
         }
 
         if focused {
