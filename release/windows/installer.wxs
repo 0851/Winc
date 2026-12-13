@@ -24,12 +24,17 @@
 <?define CodeTypes = ADA;ADB;ADS;ASD;ASL;ASM;BAS;BB;CJ;CL;CLJ;CLJC;CLJS;CMAKE;COMP;CS;CSX;CUE;D;DART;DI;DPK;DPR;DTS;DTSI;EDN;EL;ELM;ERL;ESCRIPT;ETS;EX;EXS;F;F03;F08;F18;F77;F90;F95;FOR;FRAG;FS;FSI;FSX;FX;FXH;G4;GD;GEMSPEC;GEOM;GLEAM;GLSL;GQL;GRADLE;GRAPHQL;GRAPHQLS;GROOVY;HCL;HLSL;HLSLI;HRL;HS;HSC;HTTP;JAI;JAVA;JBUILDER;JL;JQ;KT;KTS;LEAN;LISP;LL;LPR;LSP;LUA;LUAU;M;MBT;MBTI;MERMAID;ML;MLI;MLL;MLY;MM;MMD;NASM;NIM;NIMBLE;NIMS;NIX;NOMAD;ODIN;PAS;PHP;PHP3;PHP4;PHP5;PHP8;PHPS;PHTML;PL;PLG;PM;POD;PODSPEC;PP;PRISMA;PROLOG;PROTO;PSGI;R;RAKE;RB;RBI;REST;RKT;ROCKSPEC;RPROFILE;RQ;S;SBT;SC;SCALA;SCM;SLD;SOL;SPARQL;SQL;SS;SV;SVH;SWIFT;T;TCL;TESC;TESE;TF;TFTEST;TFVARS;THRIFT;TK;TYP;V;VALA;VAPI;VB;VERT;VH;VHD;VHDL;WAST;WAT;WGSL;WXS;ZIG;ZON?>
 <?define IconNames = markdown;json;config;markup;style;script;table;text;javascript;typescript;python;rust;go;c;code;project;file?>
 <?define FileTypes = $(var.MarkdownTypes);$(var.JsonTypes);$(var.ConfigTypes);$(var.MarkupTypes);$(var.StyleTypes);$(var.ScriptTypes);$(var.TableTypes);$(var.TextTypes);$(var.JavascriptTypes);$(var.TypescriptTypes);$(var.PythonTypes);$(var.RustTypes);$(var.GoTypes);$(var.CTypes);$(var.CodeTypes);$(var.ProjectTypes)?>
-<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
+     xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
   <!-- UUIDv5(DNS, com.deeix.winc); keep this product family stable across releases. -->
   <Product Id="*" Name="Winc" Language="1033" Version="$(var.Version)" Manufacturer="DEEIX"
            UpgradeCode="00FDC6A5-D527-59AE-B4A5-E051B25222F3">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"/>
     <MajorUpgrade AllowDowngrades="yes" Schedule="afterInstallInitialize"/>
+    <!-- Gracefully close running Winc windows (WM_CLOSE) before InstallValidate and wait for
+         winc-pty.exe to finish exiting so neither file is deferred until reboot. -->
+    <util:CloseApplication Id="CloseWinc" CloseMessage="yes" Target="winc.exe" RebootPrompt="no" Timeout="10"/>
+    <util:CloseApplication Id="WaitWincPty" Target="winc-pty.exe" RebootPrompt="no" Timeout="5"/>
     <Property Id="REINSTALLMODE" Value="amus"/>
     <MediaTemplate EmbedCab="yes"/>
     <Icon Id="WincIcon" SourceFile="$(var.Source)\winc.ico"/>
