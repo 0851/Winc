@@ -1348,8 +1348,10 @@ impl Winc {
 
     /// 各窗口下一次要醒来的时刻里最早的一个。
     fn next_wake(&mut self) -> Option<Instant> {
+        let lsp = self.shared.lsp.borrow_mut().stop_idle(Instant::now());
+        self.deliver_lsp();
         let wakes = self.windows.iter_mut().filter_map(|slot| slot.app.tick());
-        wakes.min()
+        wakes.chain(lsp).min()
     }
 }
 

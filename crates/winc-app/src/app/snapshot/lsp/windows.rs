@@ -560,3 +560,90 @@ fn a_new_local_lsp_choice_does_not_mask_a_read_for_another_project() {
     finish(winc, a);
     std::fs::remove_dir_all(b.dir).unwrap();
 }
+
+#[test]
+fn idle_server_shuts_down_after_last_document_closes_and_restarts_on_demand() {
+    use crate::app::lsp::IDLE_SHUTDOWN_AFTER;
+    use crate::keymap::Action;
+    use std::time::{Duration, Instant};
+
+    let ws = workspace("lsp-idle-shutdown");
+    let first = ws.dir.join("short.rs");
+    let second = ws.dir.join("src/main.rs");
+    let mut winc = Winc::new(None, None);
+    let a = window(&mut winc, &ws, &ws.dir, &first);
+    let b = window(&mut winc, &ws, &ws.dir, &second);
+    winc.app(a).enable_lsp(ws.key.clone());
+    wait(&mut winc, |winc| diagnosed(winc.app(a)));
+    winc.app(b).sync_lsp_documents();
+    wait(&mut winc, |winc| diagnosed(winc.app(b)));
+
+    // 关闭窗口 A 的文档时，窗口 B 仍开着关联文档，服务器不进入空闲计时。
+    assert!(winc.app(a).run_action(Action::CloseTab));
+    let t0 = Instant::now();
+    assert_eq!(winc.app(a).link.shared.lsp.borrow_mut().stop_idle(t0), None);
+    assert!(winc.lsp_running_for_test());
+
+    // 关闭窗口 B 的最后一个关联文档后开始空闲计时，到期前保持运行。
+    assert!(winc.app(b).run_action(Action::CloseTab));
+    assert_eq!(
+        winc.app(a).link.shared.lsp.borrow_mut().stop_idle(t0),
+        Some(t0 + IDLE_SHUTDOWN_AFTER)
+    );
+    assert!(winc.lsp_running_for_test());
+
+    // 到期前重新打开文件，空闲计时清零且不关闭进程。
+    winc.app(a).open_path(&first);
+    wait(&mut winc, |winc| diagnosed(winc.app(a)));
+    assert_eq!(
+        winc.app(a)
+            .link
+            .shared
+            .lsp
+            .borrow_mut()
+            .stop_idle(t0 + IDLE_SHUTDOWN_AFTER - Duration::from_secs(1)),
+        None
+    );
+    assert_eq!(starts(&ws.trace), 1);
+
+    // 再次关闭所有关联文档并超过空闲时间后，服务器优雅退出且不报错误。
+    assert!(winc.app(a).run_action(Action::CloseTab));
+    let t1 = t0 + IDLE_SHUTDOWN_AFTER;
+    assert_eq!(
+        winc.app(a).link.shared.lsp.borrow_mut().stop_idle(t1),
+        Some(t1 + IDLE_SHUTDOWN_AFTER)
+    );
+    assert_eq!(
+        winc.app(a)
+            .link
+            .shared
+            .lsp
+            .borrow_mut()
+            .stop_idle(t1 + IDLE_SHUTDOWN_AFTER),
+        None
+    );
+    wait(&mut winc, |winc| !winc.lsp_running_for_test());
+    assert!(methods(&ws.trace).iter().any(|method| method == "shutdown"));
+    assert!(
+        winc.app(a)
+            .notices
+            .cards()
+            .iter()
+            .all(|n| n.kind != crate::app::NoticeKind::Error)
+    );
+
+    // 再次打开关联文件时按需自动重启并恢复诊断。
+    winc.app(a).open_path(&first);
+    let id = winc.app(a).editor.active().unwrap().id;
+    winc.app(a).probe_lsp(id, false);
+    wait(&mut winc, |winc| {
+        starts(&ws.trace) == 2 && diagnosed(winc.app(a))
+    });
+
+    // 关闭目录（或在同一窗口切换目录）时，无其他窗口使用的语言服务器立即停止，不等空闲超时。
+    assert!(winc.app(a).run_action(Action::CloseTab));
+    winc.app(a).close_folder_now();
+    winc.app(b).close_folder_now();
+    wait(&mut winc, |winc| !winc.lsp_running_for_test());
+    finish(winc, ws);
+}

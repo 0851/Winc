@@ -48,6 +48,8 @@ use association::{NavigationOrigin, Reuse, Startup};
 pub(crate) use completion::{CompletionRow, symbol_kind};
 pub(super) use configured::{ProjectLspUpdate, ProjectStamp};
 pub(crate) use hub::Hub;
+#[cfg(all(test, unix))]
+pub(crate) use hub::IDLE_SHUTDOWN_AFTER;
 use hub::{Delivery, Owner, Server};
 pub use install::{Install, Installed};
 pub(crate) use policy::Policy;

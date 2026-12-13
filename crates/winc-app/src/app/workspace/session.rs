@@ -459,6 +459,10 @@ impl App {
         self.panels.tree.scroll_x = 0.0;
         self.history.closed.clear();
         self.jumps.navigation.clear();
+        // 旧目录的标签都已关闭时立即解除本窗口对旧目录语言服务器的占用，不再等到空闲超时。
+        if self.editor.documents.is_empty() {
+            self.leave_lsp();
+        }
     }
 
     /// 把当前项目（见 [`App::session_key`]）记为上次的目录，移到最近列表的最前面，并立即写入
