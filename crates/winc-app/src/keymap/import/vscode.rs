@@ -52,10 +52,11 @@ fn parse(entries: &[Json], os: Os) -> Imported {
             Some(id) => (true, id),
             None => (false, command),
         };
-        let Some(action) = ids::from_vscode(id) else {
+        let actions = ids::from_vscode(id);
+        if actions.is_empty() {
             skipped += 1;
             continue;
-        };
+        }
         let key = match field("key").map(parse_spec) {
             Some(Some(key)) => Some(key),
             Some(None) => {
@@ -64,25 +65,27 @@ fn parse(entries: &[Json], os: Os) -> Imported {
             }
             None => None,
         };
-        let index = match changed.iter().position(|(a, ..)| *a == action) {
-            Some(index) => index,
-            None => {
-                let mut keys: Vec<Keys> = Vec::new();
-                for b in table.iter().filter(|b| b.action == action) {
-                    if !keys.contains(&(b.first, b.second)) {
-                        keys.push((b.first, b.second));
+        for action in actions {
+            let index = match changed.iter().position(|(a, ..)| *a == action) {
+                Some(index) => index,
+                None => {
+                    let mut keys: Vec<Keys> = Vec::new();
+                    for b in table.iter().filter(|b| b.action == action) {
+                        if !keys.contains(&(b.first, b.second)) {
+                            keys.push((b.first, b.second));
+                        }
                     }
+                    changed.push((action, keys.clone(), keys));
+                    changed.len() - 1
                 }
-                changed.push((action, keys.clone(), keys));
-                changed.len() - 1
+            };
+            let keys = &mut changed[index].2;
+            match (remove, key) {
+                (true, Some(key)) => keys.retain(|k| *k != key),
+                (true, None) => keys.clear(),
+                (false, Some(key)) if !keys.contains(&key) => keys.push(key),
+                (false, _) => {}
             }
-        };
-        let keys = &mut changed[index].2;
-        match (remove, key) {
-            (true, Some(key)) => keys.retain(|k| *k != key),
-            (true, None) => keys.clear(),
-            (false, Some(key)) if !keys.contains(&key) => keys.push(key),
-            (false, _) => {}
         }
     }
     // 增删之后与方案相同的命令不算改过。

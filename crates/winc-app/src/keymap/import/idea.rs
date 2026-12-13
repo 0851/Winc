@@ -51,18 +51,12 @@ pub(super) fn read(dir: &Path, os: Os) -> Result<Imported, String> {
     for keymap in chain.iter().rev() {
         let mut layer: Vec<(Action, Vec<Keys>)> = Vec::new();
         for (id, shortcuts) in &keymap.actions {
-            let Some(action) = ids::from_idea(id) else {
+            let actions = ids::from_idea(id);
+            if actions.is_empty() {
                 skipped += 1;
                 continue;
-            };
-            let index = match layer.iter().position(|(a, _)| *a == action) {
-                Some(index) => index,
-                None => {
-                    layer.push((action, Vec::new()));
-                    layer.len() - 1
-                }
-            };
-            let keys = &mut layer[index].1;
+            }
+            let mut parsed_keys = Vec::new();
             for (first, second) in shortcuts {
                 let first = stroke(first);
                 let second = second.as_deref().map(stroke);
@@ -74,8 +68,23 @@ pub(super) fn read(dir: &Path, os: Os) -> Result<Imported, String> {
                         continue;
                     }
                 };
-                if !keys.contains(&parsed) {
-                    keys.push(parsed);
+                if !parsed_keys.contains(&parsed) {
+                    parsed_keys.push(parsed);
+                }
+            }
+            for action in actions {
+                let index = match layer.iter().position(|(a, _)| *a == action) {
+                    Some(index) => index,
+                    None => {
+                        layer.push((action, Vec::new()));
+                        layer.len() - 1
+                    }
+                };
+                let keys = &mut layer[index].1;
+                for &parsed in &parsed_keys {
+                    if !keys.contains(&parsed) {
+                        keys.push(parsed);
+                    }
                 }
             }
         }
