@@ -303,6 +303,7 @@ impl App {
             self.show_global_search(false, seed);
             return;
         }
+        self.sync_search_history_fields();
         let dir = (self.editor.active()).and_then(|doc| {
             doc.path
                 .as_deref()?
@@ -357,6 +358,8 @@ impl App {
     pub(in crate::app) fn close_search_dialog(&mut self) {
         self.search_dialog.open = false;
         self.search_dialog.query.remember();
+        let query = self.search_dialog.query.text().to_owned();
+        self.record_search_history(&query);
         if matches!(self.focus, Focus::SearchDialog | Focus::SearchMask) {
             self.set_focus(Focus::Editor);
         }

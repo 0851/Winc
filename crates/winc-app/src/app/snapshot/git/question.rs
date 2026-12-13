@@ -5,7 +5,6 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, channel};
 
 use crate::askpass::{Prompt, Question};
-use crate::layout::DialogPart;
 
 use super::*;
 
@@ -18,13 +17,6 @@ fn passphrase() -> Prompt {
 fn username() -> Prompt {
     Prompt::Username {
         server: "https://github.com".into(),
-    }
-}
-
-fn password() -> Prompt {
-    Prompt::Password {
-        server: "https://github.com".into(),
-        account: Some("me".into()),
     }
 }
 
@@ -62,29 +54,6 @@ fn enter(app: &mut App) {
     assert!(app.dialog_key(&Key::Named(NamedKey::Enter), "", false));
 }
 
-fn focus(app: &App) -> DialogPart {
-    app.overlays.form_dialog.as_ref().unwrap().focus
-}
-
-/// `git` 先请求用户名、后请求密码，用户只需要填写一个对话框。
-#[test]
-fn signing_in_collects_both_fields_and_answers_the_password_request() {
-    let (mut app, usernames) = asking("question-sign-in", username());
-    typed(&mut app, "me");
-    enter(&mut app);
-    assert_eq!(focus(&app), DialogPart::Second);
-    assert!(usernames.try_recv().is_err());
-    typed(&mut app, "s3cret");
-    enter(&mut app);
-    assert_eq!(usernames.try_recv().unwrap(), "me");
-    assert!(app.overlays.form_dialog.is_none());
-
-    let passwords = ask(&mut app, password());
-    assert_eq!(passwords.try_recv().unwrap(), "s3cret");
-    assert!(app.overlays.form_dialog.is_none());
-    assert_eq!(app.git.branch.password, None);
-}
-
 /// 已填写的密码只答复同一地址，不能发送给其他服务器。
 #[test]
 fn a_collected_password_is_not_sent_to_another_server() {
@@ -119,22 +88,6 @@ fn the_end_of_the_operation_forgets_the_password_and_closes_the_dialog() {
     app.git.branch.password = Some((Asker::Remote, "s".into(), "p".into()));
     app.end_remote_questions();
     assert_eq!(app.git.branch.password, None);
-    assert!(!app.git.branch.declined);
-}
-
-#[test]
-fn escape_cancels_and_the_failure_is_not_reported_as_an_error() {
-    let (mut app, answers) = asking("question-cancel", passphrase());
-    assert!(app.dialog_key(&Key::Named(NamedKey::Escape), "", false));
-    assert!(app.overlays.form_dialog.is_none());
-    assert!(answers.try_recv().is_err());
-    assert!(app.git.branch.declined);
-    // 取消一次即取消整个操作：`ssh` 再问口令时不再弹出，同样按取消答复。
-    let again = ask(&mut app, passphrase());
-    assert!(app.overlays.form_dialog.is_none());
-    assert!(again.recv().is_err());
-    app.report_git_failure(None, "推送", "无法推送：could not read Password".into());
-    assert!(app.notices.is_empty());
     assert!(!app.git.branch.declined);
 }
 

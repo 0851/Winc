@@ -226,9 +226,10 @@ pub(in crate::view) fn draw_change_popup(app: &mut App, frame: &mut Frame<'_>) {
             }
             let sign = (sign_x, center(row).1);
             icons::minus(frame, sign, sign_w, removed.mark, card);
+            let rule = app.cell_rule(tab);
             for range in &line.words {
-                let x0 = code_x + cells(&line.chars, range.start, tab) as f32 * cell;
-                let x1 = code_x + cells(&line.chars, range.end, tab) as f32 * cell;
+                let x0 = code_x + cells(&line.chars, range.start, rule) as f32 * cell;
+                let x1 = code_x + cells(&line.chars, range.end, rule) as f32 * cell;
                 let word = Rect::new(x0, row.y + 2.0, (x1 - x0).max(2.0), lh - 4.0);
                 frame.rect_clipped(word, 3.0, removed.word, clip);
             }
@@ -254,7 +255,7 @@ pub(in crate::view) fn draw_change_popup(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.changes_card = Some(card);
 }
 
-/// 返回 `chars` 的前 `col` 个字符占用的显示列数（制表符按 `tab` 列宽展开）。
-fn cells(chars: &[char], col: usize, tab: usize) -> usize {
-    text::slice_cells(&chars[..col.min(chars.len())], 0, tab)
+/// 返回 `chars` 的前 `col` 个字符占用的显示列数。
+fn cells(chars: &[char], col: usize, rule: text::CellRule) -> usize {
+    text::slice_cells(&chars[..col.min(chars.len())], 0, rule)
 }

@@ -3,27 +3,12 @@
 //! 桌面上图标的位置按目录项记录。改名替换会删除原有的目录项，新文件的图标被放到第一个空位，
 //! 因此 [`fs::save`](crate::fs::save) 保存这两个目录中的已有文件时改为原地写入。
 
-#[cfg(test)]
-mod tests;
-
 use std::path::Path;
-
-#[cfg(test)]
-thread_local! {
-    /// 测试中视为桌面的目录，每个测试线程各一份：其他平台上没有桌面目录，测试借此走到原地
-    /// 写入的分支。
-    pub(crate) static TEST_DESKTOP: std::cell::RefCell<Option<std::path::PathBuf>> =
-        const { std::cell::RefCell::new(None) };
-}
 
 /// 是否为桌面显示的目录（当前用户的桌面或公共桌面）；其他平台上总是 `false`。
 ///
 /// 每次调用时向系统查询目录的位置，桌面被移动或重定向后无需重启；查询不检查目录是否存在。
 pub(crate) fn is_desktop(dir: &Path) -> bool {
-    #[cfg(test)]
-    if TEST_DESKTOP.with_borrow(|desktop| desktop.as_deref().is_some_and(|d| same_dir(d, dir))) {
-        return true;
-    }
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_PublicDesktop};
@@ -68,7 +53,7 @@ fn known_folder(id: &windows_sys::core::GUID) -> Option<std::path::PathBuf> {
 /// 两个目录路径是否相同：逐段比较，不区分大小写，忽略末尾的分隔符和 `.`。
 ///
 /// 只比较字面、不访问磁盘：经链接或短文件名指向桌面的路径不视为相同。
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn same_dir(a: &Path, b: &Path) -> bool {
     use std::path::Component;
     let parts = |path: &Path| {

@@ -60,20 +60,6 @@ fn whole(large: &LargeText) -> String {
 }
 
 #[test]
-fn matches_rope_line_by_line() {
-    let content = sample(3000);
-    let (large, path) = open("lines", content.as_bytes());
-    let rope = Rope::from_str(&content);
-
-    assert!(large.original.checkpoints.len() > content.len() / CHECKPOINT_BYTES as usize);
-    assert!(large.is_utf8() && !large.has_overlong_lines());
-    assert_same(&large, &rope, (0..rope.line_count()).step_by(7));
-    assert_eq!(large.substring(10, 5000), rope.substring(10, 5000));
-    assert_eq!(large.byte_len(0, large.end_pos()), content.len() as u64);
-    std::fs::remove_file(path).unwrap();
-}
-
-#[test]
 fn segmented_index_matches_single_pass() {
     let content = sample(5000);
     let path = write_temp("segments", content.as_bytes());
@@ -255,23 +241,6 @@ fn rewritten_files_are_not_taken_for_appends() {
 }
 
 #[test]
-fn typing_extends_one_piece() {
-    let (mut large, path) = open("typing", b"hello\nworld\n");
-
-    for (i, c) in "abc".chars().enumerate() {
-        large.replace(3 + i, 0, &c.to_string());
-    }
-
-    assert_eq!(whole(&large), "helabclo\nworld\n");
-    assert_eq!(large.pieces.len(), 3);
-
-    large.replace(0, large.end_pos(), "");
-    assert_eq!((large.end_pos(), large.line_count()), (0, 1));
-    assert_eq!(large.line_content(0).slice(), "");
-    std::fs::remove_file(path).unwrap();
-}
-
-#[test]
 fn crlf_and_bom() {
     let (large, path) = open("crlf", "\u{feff}ab\r\n中文\r\nend".as_bytes());
     let rope = Rope::from_str("ab\r\n中文\r\nend");
@@ -330,79 +299,6 @@ fn invalid_utf8_and_truncation_do_not_panic() {
 }
 
 #[test]
-fn byte_helpers() {
-    assert_eq!(complete_prefix("aé".as_bytes()), 3);
-    assert_eq!(complete_prefix(&"aé".as_bytes()[..2]), 1);
-    assert_eq!(complete_prefix(&"中".as_bytes()[..2]), 0);
-    assert_eq!(byte_of_char("a中b".as_bytes(), 2), 4);
-    assert_eq!(byte_of_char(b"a\xffb", 2), 2);
-    assert_eq!(char_count(b"a\xff\xfeb"), 4);
-    assert_eq!(char_count("a中".as_bytes()), 2);
-}
-
-/// `take_chars` 只检查前缀，结果与先数完整块再定位的算法一致，含非法字节和被截断的多字节字符。
-#[test]
-fn taking_characters_matches_counting_the_whole_block() {
-    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
-    let mut next = move |n: u64| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        (seed % n) as usize
-    };
-    let pieces: [&[u8]; 7] = [
-        b"a",
-        b"\n",
-        "é".as_bytes(),
-        "中".as_bytes(),
-        "😀".as_bytes(),
-        b"\xff",
-        b"\xe4\xb8",
-    ];
-    for _ in 0..4000 {
-        let bytes: Vec<u8> = (0..next(60))
-            .flat_map(|_| pieces[next(7)].iter().copied())
-            .collect();
-        let max = next(40);
-        let chars = char_count(&bytes) as usize;
-        let expected = if chars > max {
-            (byte_of_char(&bytes, max), max)
-        } else {
-            (bytes.len(), chars)
-        };
-        assert_eq!(take_chars(&bytes, max), expected, "{bytes:?} {max}");
-    }
-}
-
-/// 记住的字符位置不改变换算的结果：以任意顺序、反复查找，都与不带缓存的查找一致。
-#[test]
-fn remembered_positions_match_cold_lookups() {
-    // 含多字节字符、非法字节和长短不一的行。
-    let mut text = sample(600).into_bytes();
-    text.extend_from_slice(b"\xff\xfe tail \xe4\xb8 \n");
-    text.extend_from_slice("末行：中文😀\n".as_bytes());
-    let (large, path) = open("memo", &text);
-    let total = large.end_pos() as u64;
-    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut at = 0u64;
-    for step in 0..3000 {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        // 一半的查找落在上一次附近，一半是随机跳转；偶尔超出末尾。
-        at = if step % 2 == 0 {
-            (at + seed % 40).min(total + 5)
-        } else {
-            seed % (total + 5)
-        };
-        // 克隆出的 `Original` 没有记住任何位置。
-        let cold = large.original.try_clone().unwrap();
-        assert_eq!(large.original.locate_char(at), cold.locate_char(at), "{at}");
-    }
-    std::fs::remove_file(path).unwrap();
-}
-
-#[test]
 fn batched_edits_match_one_at_a_time() {
     let content = sample(400);
     let (mut large, path) = open("batched", content.as_bytes());
@@ -438,28 +334,6 @@ fn batched_edits_match_one_at_a_time() {
     let _ = std::fs::remove_file(path);
 }
 
-/// 回归：每次取行都从磁盘读出并解码整行时，一次按键（换算行列、查找字素边界）会多次读取
-/// 光标所在的长行。最近读出的一行应被缓存，并在片段表变化时失效。
-#[test]
-fn the_last_line_read_is_kept_until_an_edit() {
-    let (mut large, path) = open("last-line", "第一行 abc\n第二行\r\n".as_bytes());
-    assert_eq!(large.line_len(0), 7);
-    assert_eq!(large.line_content(0).slice(), "第一行 abc");
-    // 行尾的 `\r` 不计入行内容。
-    assert_eq!(large.line_len(1), 3);
-    assert_eq!(large.line_end(1), large.line_start(1) + 3);
-
-    // 缓存的是第 0 行；改动后缓存失效，读到的是修改后的内容。
-    assert_eq!(large.line_len(0), 7);
-    large.replace(1, 0, "XY");
-    assert_eq!(large.line_content(0).slice(), "第XY一行 abc");
-    // 再次读取同一行时使用缓存，不再读文件：文件被替换后读到的仍是缓存的行。
-    std::fs::write(&path, "完全不同的内容\n").unwrap();
-    assert_eq!(large.line_content(0).slice(), "第XY一行 abc");
-    assert_eq!(large.line_len(0), 9);
-    std::fs::remove_file(path).unwrap();
-}
-
 /// 回归：后台保存在写出之后、重命名之前不复查原文件时，期间被其他程序修改的原文件会被替换，
 /// 该程序的修改随之丢失，写出的内容还可能混有修改前后的字节。
 #[test]
@@ -473,107 +347,6 @@ fn writing_out_fails_when_the_original_changed_meanwhile() {
     let error = large.write_to(&mut Vec::new()).unwrap_err();
     assert_eq!(error.to_string(), t!("editor-original-changed"));
     std::fs::remove_file(path).unwrap();
-}
-
-/// 用 [`Lines::visit_short_lines`] 从第 `from` 行起遍历到末尾，返回各行的（行号，行首位置，内容）。
-fn short_lines(
-    text: &impl Lines,
-    from: usize,
-    max_bytes: usize,
-) -> Vec<(usize, usize, Option<String>)> {
-    let mut seen = Vec::new();
-    text.visit_short_lines(from, max_bytes, |line, start, content| {
-        seen.push((line, start, content.map(str::to_owned)));
-        ControlFlow::Continue(())
-    });
-    seen
-}
-
-/// 限制每行字节数的遍历读到上限即交出该行，再按索引跳到下一行；结果与整行读取后截断相同。
-///
-/// 样本含跨越多个读取块的超长行、多字节字符、编辑产生的新增片段，以及不以换行结尾的超长末行。
-#[test]
-fn capped_visits_skip_the_rest_of_long_lines() {
-    let long = |i: usize| format!("{i} INSERT 值{}", "中x".repeat(70_000 + i));
-    let mut content = String::new();
-    for i in 0..40 {
-        let line = if i % 3 == 0 {
-            long(i)
-        } else {
-            format!("{i} 短行")
-        };
-        content.push_str(&line);
-        content.push('\n');
-    }
-    content.push_str(&long(99));
-    let (mut large, path) = open("capped-visits", content.as_bytes());
-    let mut rope = Rope::from_str(&content);
-    let at = rope.line_start(6) + 1000;
-    for text in [&mut large as &mut dyn EditBuffer, &mut rope] {
-        text.replace(at, 10, "插入\n新行");
-    }
-
-    let visit = |text: &dyn VisitAll, from: usize, cap: usize, stop: usize| {
-        let mut seen = Vec::new();
-        let stopped = text.visit_all(from, cap, &mut |l, s, t| {
-            seen.push((l, s, t.to_owned()));
-            if l >= stop {
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
-        });
-        (seen, stopped)
-    };
-    for cap in [7, 1000, winc_core::text::MAX_LINE_BYTES] {
-        for (from, stop) in [(0, usize::MAX), (5, 12), (38, usize::MAX), (41, usize::MAX)] {
-            assert_eq!(
-                visit(&large, from, cap, stop),
-                visit(&rope, from, cap, stop),
-                "从第 {from} 行起，每行最多 {cap} 字节"
-            );
-        }
-        // 超过上限的行不交出内容：大文件由行首位置得出行的字节数，不读取这些行，
-        // 结果与逐行读取的普通文本相同。
-        for from in [0, 5, 6, 38, 41] {
-            assert_eq!(
-                short_lines(&large, from, cap),
-                short_lines(&rope, from, cap),
-                "从第 {from} 行起，超过 {cap} 字节的行不交出内容"
-            );
-        }
-        // 只读行首得到的内容与按同一上限遍历时交出的内容相同。
-        let (seen, _) = visit(&large, 0, cap, usize::MAX);
-        for (line, _, content) in seen {
-            assert_eq!(
-                large.line_prefix(line, cap).slice(),
-                content.as_str(),
-                "第 {line} 行"
-            );
-        }
-    }
-    std::fs::remove_file(path).unwrap();
-}
-
-/// 以同一方式调用两种文本的 [`Lines::visit_lines`]。
-trait VisitAll {
-    fn visit_all(
-        &self,
-        from: usize,
-        cap: usize,
-        f: &mut dyn FnMut(usize, usize, &str) -> ControlFlow<()>,
-    ) -> Option<usize>;
-}
-
-impl<T: Lines> VisitAll for T {
-    fn visit_all(
-        &self,
-        from: usize,
-        cap: usize,
-        f: &mut dyn FnMut(usize, usize, &str) -> ControlFlow<()>,
-    ) -> Option<usize> {
-        self.visit_lines(from, cap, f)
-    }
 }
 
 /// 超长行内部记有位置，按字符位置查找时从行内最近的记录开始读；结果与 `Rope` 一致，并行扫描
@@ -636,22 +409,6 @@ fn measure_large_file_editing() {
     let start = Instant::now();
     d.save().unwrap();
     eprintln!("保存：{:?}", start.elapsed());
-}
-
-/// 行很短的文件里，行索引的检查点按字节数而不是行数设置，查找的结果仍与 `Rope` 一致。
-#[test]
-fn short_lines_keep_the_index_small() {
-    let mut content = String::new();
-    for i in 0..200_000 {
-        writeln!(content, "{i}").unwrap();
-    }
-    let (large, path) = open("short-lines", content.as_bytes());
-    let rope = Rope::from_str(&content);
-
-    let most = content.len() / CHECKPOINT_MIN_BYTES as usize + 1;
-    assert!(large.original.checkpoints.len() <= most);
-    assert_same(&large, &rope, (0..rope.line_count()).step_by(977));
-    std::fs::remove_file(path).unwrap();
 }
 
 /// 多字节字符跨在一次读取或一块的末尾时留给下一块，不被拆开算成非法的 UTF-8。

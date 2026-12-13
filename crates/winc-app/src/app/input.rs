@@ -90,6 +90,10 @@ pub(crate) struct Overlays {
     pub menu_button: Option<MenuButton>,
     /// 悬停提示的计时状态。
     pub tooltip: animation::Tooltip,
+    /// 颜色装饰器的交互式取色器浮窗；未打开时为 `None`。
+    pub(crate) color_picker: Option<super::editor::color_picker::ColorPicker>,
+    /// 本帧编辑区绘制的所有颜色色块命中矩形，供点击与悬停检测。
+    pub(crate) swatch_hits: std::cell::RefCell<Vec<super::editor::color_picker::SwatchHit>>,
 }
 
 impl Overlays {

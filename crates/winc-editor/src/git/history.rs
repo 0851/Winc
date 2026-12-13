@@ -102,11 +102,13 @@ impl Git {
             None => {}
         }
         add_revisions(&mut command, query);
+        // `--` 分隔版本与路径：存在与分支同名的目录或文件时，`git` 不会因无法区分版本与路径而
+        // 报错；以 `-` 开头的路径规格也不会被当作选项。
+        command.arg("--");
         if let Some(path) = query.path.as_ref().filter(|_| range.is_none()) {
-            command.arg("--").arg(slash_path(root, path)?);
-        } else if query.path.is_none() && !query.paths.is_empty() {
-            // 路径规格写在 `--` 之后：以 `-` 开头的也不会被当成选项。
-            command.arg("--").args(&query.paths);
+            command.arg(slash_path(root, path)?);
+        } else if query.path.is_none() {
+            command.args(&query.paths);
         }
         // 按提交号找到的提交固定排在最前面，打乱了父子顺序，不画图。
         let links = match query.skips_commits() && !query.graphless() && pinned.is_none() {
@@ -306,7 +308,13 @@ impl Git {
     /// Git 查询失败时返回原因。
     pub fn in_log(&self, root: &Path, oid: &str, cancel: &Cancel) -> Result<bool, String> {
         let mut command = self.command(root);
-        command.args(["for-each-ref", "--format=%(refname)", "--contains"]);
+        // 只需要知道是否至少有一个引用包含该提交：`--count=1` 命中首个分支即停止，避免遍历上千标签。
+        command.args([
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname)",
+            "--contains",
+        ]);
         command.args([oid, "refs/heads", "refs/remotes", "refs/tags"]);
         if !self.run(&mut command, SHOW_TIMEOUT, cancel)?.is_empty() {
             return Ok(true);
@@ -605,11 +613,13 @@ impl Git {
         cancel: &Cancel,
     ) -> Result<Vec<CommitFile>, String> {
         // 文件和行数一次取齐：`--raw` 的各条在前，`--numstat` 的各条按同样的顺序跟在后面。
+        // `-l200` 限定重命名检测上限，避免万级文件改动的大提交触发 O(N²) 耗时超时。
         let mut command = self.command(root);
         command.args([
             "diff-tree",
             "-r",
             "-M",
+            "-l200",
             "-z",
             "--no-commit-id",
             "--raw",
@@ -621,9 +631,7 @@ impl Git {
             // 根提交和空树比；不写空树的对象号：SHA-1 和 SHA-256 的仓库里该对象号不同。
             None => command.args(["--root", "--end-of-options", oid]),
         };
-        if !specs.is_empty() {
-            command.arg("--").args(specs);
-        }
+        command.arg("--").args(specs);
         let stdout = self.run(&mut command, SHOW_TIMEOUT, cancel)?;
         Ok(parse_diff_tree(&stdout, root))
     }

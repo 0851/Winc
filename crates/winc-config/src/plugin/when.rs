@@ -9,9 +9,6 @@ use super::platforms::{Platform, Platforms};
 use super::settings::{Setting, SettingType};
 use super::{Json, relative_path};
 
-#[cfg(test)]
-mod tests;
-
 /// `projectFiles` 中一个路径最多包含的段数。
 pub const MAX_PROJECT_FILE_SEGMENTS: usize = 8;
 

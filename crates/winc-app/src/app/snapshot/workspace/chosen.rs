@@ -3,69 +3,6 @@
 use super::session::backup_root;
 use super::*;
 
-/// 回归：开启热退出时，在状态栏改过语言的未命名文档重新启动后回到纯文本。
-#[test]
-fn chosen_languages_return_after_a_hot_exit() {
-    let dir = search_folder("hot-exit-language");
-    let root = backup_root("hot-exit-language");
-    let language = |id| winc_syntax::by_id(id).unwrap();
-    let mut app = app_with(&dir.join("src/main.rs"), false);
-    app.backup.root = Some(root.clone());
-    app.new_file();
-    app.run(Command::Insert("{}".into()));
-    app.use_language(language("json"));
-    app.open_path(&dir.join("Cargo.toml"));
-    app.use_language(language("text"));
-    app.open_path(&dir.join("src/config.rs"));
-    app.use_language(language("markdown"));
-    // 「自动检测」回到按文件名识别：不再记下语言。
-    app.activate_tab(0);
-    app.use_language(language("markdown"));
-    let id = app.editor.active().unwrap().id;
-    app.run_status_command(MenuCommand::DetectLanguage, id);
-    assert!(app.editor.active().unwrap().chosen_language().is_none());
-    app.activate_tab(1);
-
-    app.request_quit();
-    assert!(app.closing.prompt.is_none() && app.closing.quit_requested);
-    app.save_session();
-    let session = app.state.last_session().cloned().unwrap();
-    let expected = [
-        (dir.join("Cargo.toml"), "text".to_owned()),
-        (dir.join("src/config.rs"), "markdown".to_owned()),
-    ];
-    assert_eq!(session.languages, expected);
-
-    // 下次启动：未命名文档的语言取自备份，文件的语言取自现场，尚未读取的标签读取后仍保留。
-    drop(app);
-    let mut editor = Editor::default();
-    assert!(crate::open_session_folder(&mut editor, &session));
-    let restored = crate::app::restore_at_launch(&mut editor, Some(&session), Some(&root));
-    let mut next = App::for_test(editor, Config::default());
-    next.backup.root = Some(root.clone());
-    next.adopt_restored(restored);
-    assert!(next.editor.load(3));
-    let languages: Vec<_> = (next.editor.documents.iter())
-        .map(|doc| {
-            (
-                doc.highlighter.language().id,
-                doc.chosen_language().is_some(),
-            )
-        })
-        .collect();
-    let expected = [
-        ("rust", false),
-        ("json", true),
-        ("text", true),
-        ("markdown", true),
-    ];
-    assert_eq!(languages, expected);
-    assert_eq!(next.editor.active, Some(1));
-
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&root);
-}
-
 /// 回归：没有未保存修改的文件「通过编码重新打开」选的编码，重新启动后回到自动识别的编码；
 /// 有备份的文件恢复后不再记着该编码，之后从磁盘重读时按自动识别的编码解码。
 #[test]

@@ -394,27 +394,131 @@ pub fn line_slice(text: &Rope, line: usize) -> RopeSlice<'_> {
     slice.slice(..slice.len_chars() - ending_of(slice))
 }
 
-/// 返回字符 `c` 从显示列 `cell` 起占用的显示列数。
+/// 控制字符显示为标签时最多占用的显示列数（列）。
 ///
-/// 制表符补齐到下一个制表位；没有显示宽度的字符（如控制字符）返回 0。
+/// [`control_label`] 返回的全部 ASCII 缩写均为 2 或 3 个字符，最大值为 3。
+pub const MAX_CONTROL_CELLS: usize = 3;
+
+/// 返回控制字符 `c` 显示为标签时的 ASCII 缩写；非控制字符及制表符、换行符返回 `None`。
 ///
-/// # Panics
-///
-/// `c` 是制表符且 `tab_width` 为 0 时 panic。
-#[inline(always)]
-pub fn char_cells(c: char, cell: usize, tab_width: usize) -> usize {
-    match c {
-        '\t' => tab_width - cell % tab_width,
-        // 可打印 ASCII 字符占 1 个显示列，无需查 Unicode 宽度表。断行与测宽都逐字符调用本函数，
-        // 该分支随调用方内联，查表放在单独的函数中。
-        ' '..='~' => 1,
-        _ => table_cells(c),
+/// 覆盖 C0 控制字符（`\t`、`\n`、`\r` 除外）、`DEL`（U+007F）和 C1 控制字符（U+0080–U+009F）。
+pub fn control_label(c: char) -> Option<&'static str> {
+    const C0: [Option<&str>; 32] = [
+        Some("NUL"),
+        Some("SOH"),
+        Some("STX"),
+        Some("ETX"),
+        Some("EOT"),
+        Some("ENQ"),
+        Some("ACK"),
+        Some("BEL"),
+        Some("BS"),
+        None,
+        None,
+        Some("VT"),
+        Some("FF"),
+        None,
+        Some("SO"),
+        Some("SI"),
+        Some("DLE"),
+        Some("DC1"),
+        Some("DC2"),
+        Some("DC3"),
+        Some("DC4"),
+        Some("NAK"),
+        Some("SYN"),
+        Some("ETB"),
+        Some("CAN"),
+        Some("EM"),
+        Some("SUB"),
+        Some("ESC"),
+        Some("FS"),
+        Some("GS"),
+        Some("RS"),
+        Some("US"),
+    ];
+    const C1: [&str; 32] = [
+        "PAD", "HOP", "BPH", "NBH", "IND", "NEL", "SSA", "ESA", "HTS", "HTJ", "VTS", "PLD", "PLU",
+        "RI", "SS2", "SS3", "DCS", "PU1", "PU2", "STS", "CCH", "MW", "SPA", "EPA", "SOS", "SGC",
+        "SCI", "CSI", "ST", "OSC", "PM", "APC",
+    ];
+    match c as u32 {
+        code @ 0x00..=0x1F => C0[code as usize],
+        0x7F => Some("DEL"),
+        code @ 0x80..=0x9F => Some(C1[(code - 0x80) as usize]),
+        _ => None,
     }
 }
 
-/// 按 Unicode 宽度表返回 `c` 占的显示列数；没有显示宽度的字符返回 0。
+/// 测宽与断行的列宽规则：制表位宽度，以及是否把控制字符按标签宽度计入显示列。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CellRule {
+    /// 制表位宽度（显示列）。
+    pub tab_width: usize,
+    /// 为真时控制字符按 [`control_label`] 的字符数计宽，为假时占 0 列。
+    pub controls: bool,
+}
+
+impl CellRule {
+    /// 返回制表位宽度为 `tab_width`、控制字符按 `controls` 计宽的规则。
+    pub const fn new(tab_width: usize, controls: bool) -> Self {
+        Self {
+            tab_width,
+            controls,
+        }
+    }
+
+    /// 返回制表位宽度为 `tab_width`、控制字符占 0 列的规则。
+    pub const fn plain(tab_width: usize) -> Self {
+        Self {
+            tab_width,
+            controls: false,
+        }
+    }
+
+    /// 单个字符（含制表符、宽字符和按标签显示的控制字符）最多占用的显示列数（显示列）。
+    pub const fn max_cell_step(self) -> usize {
+        let non_tab = if self.controls { MAX_CONTROL_CELLS } else { 2 };
+        if self.tab_width > non_tab {
+            self.tab_width
+        } else {
+            non_tab
+        }
+    }
+}
+
+impl From<usize> for CellRule {
+    fn from(tab_width: usize) -> Self {
+        Self::plain(tab_width)
+    }
+}
+
+/// 返回字符 `c` 从显示列 `cell` 起占用的显示列数。
+///
+/// 制表符补齐到下一个制表位；控制字符按 `rule.controls` 计宽或返回 0；其余没有显示宽度的字符
+/// 返回 0。
+///
+/// # Panics
+///
+/// `c` 是制表符且 `rule.tab_width` 为 0 时 panic。
+#[inline(always)]
+pub fn char_cells(c: char, cell: usize, rule: impl Into<CellRule>) -> usize {
+    let rule = rule.into();
+    match c {
+        '\t' => rule.tab_width - cell % rule.tab_width,
+        // 可打印 ASCII 字符占 1 个显示列，无需查 Unicode 宽度表。断行与测宽都逐字符调用本函数，
+        // 该分支随调用方内联，查表放在单独的函数中。
+        ' '..='~' => 1,
+        _ => table_cells(c, rule.controls),
+    }
+}
+
+/// 按规则返回非可打印 ASCII 字符 `c` 占的显示列数；没有显示宽度的字符返回 0。
 #[inline(never)]
-fn table_cells(c: char) -> usize {
+fn table_cells(c: char, controls: bool) -> usize {
+    if controls && let Some(label) = control_label(c) {
+        return label.len();
+    }
     c.width().unwrap_or(0)
 }
 
@@ -454,29 +558,33 @@ impl Behind {
     ///
     /// # Panics
     ///
-    /// `c` 是制表符且 `tab_width` 为 0 时 panic。
+    /// `c` 是制表符且 `rule.tab_width` 为 0 时 panic。
     #[inline(always)]
-    pub fn cells(&mut self, c: char, cell: usize, tab_width: usize) -> usize {
+    pub fn cells(&mut self, c: char, cell: usize, rule: impl Into<CellRule>) -> usize {
+        let rule = rule.into();
         let width = match c {
-            '\t' => tab_width - cell % tab_width,
+            '\t' => rule.tab_width - cell % rule.tab_width,
             // 可打印 ASCII 字符占 1 个显示列，不属于任何序列。
             ' '..='~' => 1,
-            _ => self.wide(c),
+            _ => self.wide(c, rule.controls),
         };
         self.earlier = self.previous;
         self.previous = Some(c);
         width
     }
 
-    /// 返回非 ASCII 字符 `c` 占的显示列数，见 [`Behind`]。
+    /// 返回非可打印 ASCII 字符 `c` 占的显示列数，见 [`Behind`]。
     #[inline(never)]
-    fn wide(&self, c: char) -> usize {
+    fn wide(&self, c: char, controls: bool) -> usize {
+        if controls && let Some(label) = control_label(c) {
+            return label.len();
+        }
         if !winc_emoji::joined((self.earlier, self.previous), c) {
-            return table_cells(c);
+            return table_cells(c, false);
         }
         // 选择符、修饰符接在占 1 列的符号之后时补 1 列；经连接符并入的符号不占列，不再补。ASCII
         // 字符只在组成键帽时按 emoji 显示，由键帽补 1 列。
-        let narrow = |p: char| table_cells(p) == 1 && self.earlier != Some(winc_emoji::ZWJ);
+        let narrow = |p: char| table_cells(p, false) == 1 && self.earlier != Some(winc_emoji::ZWJ);
         let widens = match c {
             winc_emoji::KEYCAP => true,
             winc_emoji::VS16 => self.previous.is_some_and(|p| !p.is_ascii() && narrow(p)),
@@ -493,25 +601,26 @@ impl Behind {
 ///
 /// # Panics
 ///
-/// 开头的字符是制表符且 `tab_width` 为 0 时 panic。
+/// 开头的字符是制表符且 `rule.tab_width` 为 0 时 panic。
 pub fn sequence_cells(
     chars: impl IntoIterator<Item = char>,
     cell: usize,
-    tab_width: usize,
+    rule: impl Into<CellRule>,
 ) -> usize {
+    let rule = rule.into();
     let mut chars = chars.into_iter();
     let Some(base) = chars.next() else {
         return 0;
     };
     let mut behind = Behind::default();
-    let mut width = behind.cells(base, cell, tab_width);
+    let mut width = behind.cells(base, cell, rule);
     let mut previous = base;
     for c in chars {
         let pair = winc_emoji::regional(previous) && winc_emoji::regional(c) && width == 1;
         if !pair && !winc_emoji::joined((behind.earlier, behind.previous), c) {
             break;
         }
-        width += behind.cells(c, cell + width, tab_width);
+        width += behind.cells(c, cell + width, rule);
         previous = c;
     }
     width
@@ -521,21 +630,26 @@ pub fn sequence_cells(
 ///
 /// # Panics
 ///
-/// `chars` 中含制表符且 `tab_width` 为 0 时 panic。
-pub fn text_cells(chars: impl IntoIterator<Item = char>, start: usize, tab_width: usize) -> usize {
+/// `chars` 中含制表符且 `rule.tab_width` 为 0 时 panic。
+pub fn text_cells(
+    chars: impl IntoIterator<Item = char>,
+    start: usize,
+    rule: impl Into<CellRule>,
+) -> usize {
+    let rule = rule.into();
     let mut behind = Behind::default();
     chars
         .into_iter()
-        .fold(start, |cell, c| cell + behind.cells(c, cell, tab_width))
+        .fold(start, |cell, c| cell + behind.cells(c, cell, rule))
 }
 
 /// 返回 `line` 前 `col` 个字符占用的显示宽度（显示列数）。
 ///
 /// # Panics
 ///
-/// `line` 的前 `col` 个字符中含制表符且 `tab_width` 为 0 时 panic。
-pub fn col_to_cell(line: RopeSlice<'_>, col: usize, tab_width: usize) -> usize {
-    text_cells(line.chars().take(col), 0, tab_width)
+/// `line` 的前 `col` 个字符中含制表符且 `rule.tab_width` 为 0 时 panic。
+pub fn col_to_cell(line: RopeSlice<'_>, col: usize, rule: impl Into<CellRule>) -> usize {
+    text_cells(line.chars().take(col), 0, rule)
 }
 
 /// 返回 `chars` 从显示列 `start` 起依次排下之后到达的显示列。
@@ -545,9 +659,9 @@ pub fn col_to_cell(line: RopeSlice<'_>, col: usize, tab_width: usize) -> usize {
 ///
 /// # Panics
 ///
-/// `chars` 中含制表符且 `tab_width` 为 0 时 panic。
-pub fn slice_cells(chars: &[char], start: usize, tab_width: usize) -> usize {
-    text_cells(chars.iter().copied(), start, tab_width)
+/// `chars` 中含制表符且 `rule.tab_width` 为 0 时 panic。
+pub fn slice_cells(chars: &[char], start: usize, rule: impl Into<CellRule>) -> usize {
+    text_cells(chars.iter().copied(), start, rule)
 }
 
 /// 返回 `chars` 中每个字符起始处的显示列，共 `chars.len() + 1` 项。
@@ -557,8 +671,9 @@ pub fn slice_cells(chars: &[char], start: usize, tab_width: usize) -> usize {
 ///
 /// # Panics
 ///
-/// `chars` 中含制表符且 `tab_width` 为 0 时 panic。
-pub fn prefix_cells(chars: &[char], tab_width: usize) -> Vec<usize> {
+/// `chars` 中含制表符且 `rule.tab_width` 为 0 时 panic。
+pub fn prefix_cells(chars: &[char], rule: impl Into<CellRule>) -> Vec<usize> {
+    let rule = rule.into();
     if chars.iter().all(|c| (' '..='~').contains(c)) {
         return (0..=chars.len()).collect();
     }
@@ -567,7 +682,7 @@ pub fn prefix_cells(chars: &[char], tab_width: usize) -> Vec<usize> {
     let mut out = Vec::with_capacity(chars.len() + 1);
     out.push(0);
     for &c in chars {
-        cell += behind.cells(c, cell, tab_width);
+        cell += behind.cells(c, cell, rule);
         out.push(cell);
     }
     out
@@ -575,13 +690,22 @@ pub fn prefix_cells(chars: &[char], tab_width: usize) -> Vec<usize> {
 
 /// 行内列与显示列的换算方式。
 ///
-/// `usize` 的实现把自身当作制表位宽度，按 [`col_to_cell`] 换算；CSV、TSV 按列对齐时使用
-/// [`Aligned`]。
+/// [`CellRule`] 与 `usize` 的实现按 [`col_to_cell`] 换算；CSV、TSV 按列对齐时使用 [`Aligned`]。
 pub trait CellLayout {
     /// 返回 `line` 前 `col` 个字符占用的显示宽度（显示列数）。
     fn col_to_cell(&self, line: RopeSlice<'_>, col: usize) -> usize;
     /// 把显示列 `cell` 转换为 `line` 的行内列；落在字符中间时取距离更近的一侧。
     fn cell_to_col(&self, line: RopeSlice<'_>, cell: usize) -> usize;
+}
+
+impl CellLayout for CellRule {
+    fn col_to_cell(&self, line: RopeSlice<'_>, col: usize) -> usize {
+        col_to_cell(line, col, *self)
+    }
+
+    fn cell_to_col(&self, line: RopeSlice<'_>, cell: usize) -> usize {
+        cell_to_col(line, cell, *self)
+    }
 }
 
 impl CellLayout for usize {
@@ -628,9 +752,9 @@ impl Columns {
     pub fn measure<'a>(
         separator: char,
         chunks: impl IntoIterator<Item = &'a str>,
-        tab_width: usize,
+        rule: impl Into<CellRule>,
     ) -> Columns {
-        ColumnWidths::measure(separator, chunks, tab_width).columns()
+        ColumnWidths::measure(separator, chunks, rule).columns()
     }
 
     /// 计算 `line` 前 `limit` 个字符的排布，写入调用方给出的缓冲区（先清空）。
@@ -643,11 +767,12 @@ impl Columns {
     pub fn layout(
         &self,
         line: RopeSlice<'_>,
-        tab_width: usize,
+        rule: impl Into<CellRule>,
         limit: usize,
         cells: &mut Vec<usize>,
         mut fields: Option<&mut Vec<usize>>,
     ) {
+        let rule = rule.into();
         cells.clear();
         if let Some(fields) = fields.as_deref_mut() {
             fields.clear();
@@ -669,7 +794,7 @@ impl Columns {
                     cell = cell.max(start);
                 }
             } else {
-                cell += behind.cells(c, cell, tab_width);
+                cell += behind.cells(c, cell, rule);
             }
         }
         cells.push(cell);
@@ -683,13 +808,13 @@ impl Columns {
 fn for_each_field<'a>(
     chunks: impl IntoIterator<Item = &'a str>,
     separator: char,
-    tab_width: usize,
+    rule: CellRule,
     mut f: impl FnMut(usize, usize),
 ) {
     let (mut field, mut width, mut quoted) = (0, 0, false);
     for chunk in chunks {
-        // ASCII 字节无需解码和查宽度表：0x20 及以上的可打印字符占 1 个显示列，其余控制字符占
-        // 0 个显示列（制表符和换行在下面单独处理）。
+        // ASCII 字节无需解码和查宽度表：0x20 至 0x7E 的可打印字符占 1 个显示列，其余控制字符按
+        // `rule` 计宽（制表符和换行在下面单独处理）。
         for (i, &b) in chunk.as_bytes().iter().enumerate() {
             if b >= 0x80 {
                 // 只处理多字节字符的首字节（0xC0 及以上），续字节（0x80 至 0xBF）跳过。
@@ -704,7 +829,7 @@ fn for_each_field<'a>(
                         // 序列中的字符按它前面的两个字符计（键帽之前是 ASCII 数字）。
                         let mut back = chunk[..i].chars().rev();
                         let (previous, earlier) = (back.next(), back.next());
-                        width += Behind::after(earlier, previous).cells(c, width, tab_width);
+                        width += Behind::after(earlier, previous).cells(c, width, rule);
                     }
                 }
                 continue;
@@ -723,9 +848,13 @@ fn for_each_field<'a>(
                 field += 1;
                 width = 0;
             } else if c == '\t' {
-                width += char_cells(c, width, tab_width);
-            } else {
-                width += usize::from(b >= 0x20);
+                width += char_cells(c, width, rule);
+            } else if (0x20..=0x7E).contains(&b) {
+                width += 1;
+            } else if rule.controls
+                && let Some(label) = control_label(c)
+            {
+                width += label.len();
             }
         }
     }
@@ -741,8 +870,8 @@ fn for_each_field<'a>(
 pub struct ColumnWidths {
     /// 分隔各列的字符。
     pub separator: char,
-    /// 制表位宽度（显示列）。
-    pub tab_width: usize,
+    /// 列宽计算规则。
+    pub rule: CellRule,
     /// 各列最宽的字段的显示宽度。
     widths: Vec<usize>,
     /// 各列中宽度等于该列最大宽度的字段个数。
@@ -754,11 +883,11 @@ impl ColumnWidths {
     pub fn measure<'a>(
         separator: char,
         chunks: impl IntoIterator<Item = &'a str>,
-        tab_width: usize,
+        rule: impl Into<CellRule>,
     ) -> ColumnWidths {
         let mut widths = ColumnWidths {
             separator,
-            tab_width,
+            rule: rule.into(),
             widths: Vec::new(),
             holders: Vec::new(),
         };
@@ -779,7 +908,7 @@ impl ColumnWidths {
         self.add(inserted);
         let (widths, holders) = (&self.widths, &mut self.holders);
         let mut exact = true;
-        for_each_field(removed, self.separator, self.tab_width, |field, width| {
+        for_each_field(removed, self.separator, self.rule, |field, width| {
             if widths.get(field) == Some(&width) {
                 holders[field] = holders[field].saturating_sub(1);
                 exact &= holders[field] > 0;
@@ -790,7 +919,7 @@ impl ColumnWidths {
 
     fn add<'a>(&mut self, chunks: impl IntoIterator<Item = &'a str>) {
         let (widths, holders) = (&mut self.widths, &mut self.holders);
-        for_each_field(chunks, self.separator, self.tab_width, |field, width| {
+        for_each_field(chunks, self.separator, self.rule, |field, width| {
             if field >= widths.len() {
                 widths.resize(field + 1, 0);
                 holders.resize(field + 1, 0);
@@ -827,22 +956,21 @@ impl ColumnWidths {
 pub struct Aligned<'a> {
     /// 各列的起始显示列。
     pub columns: &'a Columns,
-    /// 制表位宽度（显示列）。
-    pub tab_width: usize,
+    /// 列宽计算规则。
+    pub rule: CellRule,
 }
 
 impl CellLayout for Aligned<'_> {
     fn col_to_cell(&self, line: RopeSlice<'_>, col: usize) -> usize {
         let mut cells = Vec::new();
-        self.columns
-            .layout(line, self.tab_width, col, &mut cells, None);
+        self.columns.layout(line, self.rule, col, &mut cells, None);
         cells[cells.len() - 1]
     }
 
     fn cell_to_col(&self, line: RopeSlice<'_>, cell: usize) -> usize {
         let mut cells = Vec::new();
         self.columns
-            .layout(line, self.tab_width, usize::MAX, &mut cells, None);
+            .layout(line, self.rule, usize::MAX, &mut cells, None);
         nearest_col(&cells, cell)
     }
 }
@@ -875,13 +1003,14 @@ pub(crate) fn nearest_col(positions: &[usize], cell: usize) -> usize {
 ///
 /// # Panics
 ///
-/// 在到达目标列之前遇到制表符且 `tab_width` 为 0 时 panic。
-pub fn cell_to_col(line: RopeSlice<'_>, target: usize, tab_width: usize) -> usize {
+/// 在到达目标列之前遇到制表符且 `rule.tab_width` 为 0 时 panic。
+pub fn cell_to_col(line: RopeSlice<'_>, target: usize, rule: impl Into<CellRule>) -> usize {
+    let rule = rule.into();
     let mut cell = 0;
     let mut behind = Behind::default();
 
     for (col, c) in line.chars().enumerate() {
-        let width = behind.cells(c, cell, tab_width);
+        let width = behind.cells(c, cell, rule);
 
         if cell + width > target {
             return if target - cell > width / 2 {
@@ -908,7 +1037,7 @@ pub fn leading_whitespace(line: RopeSlice<'_>) -> usize {
 ///
 /// 行首含制表符且 `tab_width` 为 0 时 panic。
 pub fn indent_cells(line: RopeSlice<'_>, tab_width: usize) -> usize {
-    col_to_cell(line, leading_whitespace(line), tab_width)
+    col_to_cell(line, leading_whitespace(line), CellRule::plain(tab_width))
 }
 
 /// 是否整行只由空格和制表符组成。

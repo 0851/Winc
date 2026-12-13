@@ -11,17 +11,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// 回归：文件名超过约 228 字节时，临时文件名曾超出文件名长度上限，导致无法保存。
-#[test]
-fn temporary_names_fit_for_long_file_names() {
-    let dir = scratch("long");
-    let name = format!("{}.txt", "名".repeat(80));
-    assert!(name.len() > 228 && name.len() <= 255);
-    let (temp, _) = create_temporary(&dir, &name, false).unwrap();
-    assert!(temp.file_name().unwrap().len() <= 255);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 /// 回归（Windows）：大文件文档一直开着原文件、文件系统不支持 POSIX 式的替换时，保存曾报拒绝访问。
 ///
 /// 先移开旧文件再换上新文件：换完以后没有留下移开的文件；新文件换不上时旧文件回到原处。

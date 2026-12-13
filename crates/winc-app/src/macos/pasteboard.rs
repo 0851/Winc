@@ -155,6 +155,3 @@ unsafe fn data_bytes(data: &AnyObject) -> Vec<u8> {
         std::slice::from_raw_parts(bytes.cast::<u8>(), length).to_vec()
     }
 }
-
-#[cfg(test)]
-mod tests;

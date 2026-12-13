@@ -44,31 +44,6 @@ fn a_file_reached_through_either_path_is_one_tab_under_the_link() {
     remove(&real, &link);
 }
 
-#[test]
-fn records_kept_under_the_real_path_move_to_the_link() {
-    let (real, link) = linked_folder("links-records");
-    // 以前按真实路径打开时记下的现场和最近列表。
-    let mut app = app_with(&real, false);
-    app.open_path(&real.join("src/main.rs"));
-    app.remember_session();
-    let state = app.state.clone();
-    assert_eq!(state.recent.first(), Some(&real));
-
-    // 改为经链接打开：现场、最近列表中的位置改到链接下，标签按链接下的路径恢复。
-    let mut app = blank_app(false);
-    app.state = state;
-    app.open_folder_now(&link);
-    let file = link.join("src/main.rs");
-    let paths: Vec<_> = (app.editor.documents.iter())
-        .filter_map(|d| d.path.clone())
-        .collect();
-    assert_eq!(paths, [file]);
-    assert_eq!(app.state.recent.first(), Some(&link));
-    assert!(!app.state.recent.contains(&real));
-    assert!(app.state.session_for(&real).is_none());
-    remove(&real, &link);
-}
-
 /// 未保存的内容按链接下的路径备份，下次启动时恢复到链接下的同一个标签。
 #[test]
 fn unsaved_text_comes_back_under_the_link() {

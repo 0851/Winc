@@ -23,6 +23,10 @@ impl App {
     /// 处理鼠标移动到窗口坐标 (`x`, `y`)（逻辑像素）：更新悬停、指针样式和进行中的拖动。
     pub(in crate::app) fn on_mouse_move(&mut self, x: f32, y: f32) {
         let moved = self.pointer.mouse != (x, y);
+        if self.drag_color_picker(x, y) {
+            self.pointer.mouse = (x, y);
+            return;
+        }
         self.follow_pointer(x, y);
         if moved {
             self.restart_blame_hover();
@@ -52,6 +56,26 @@ impl App {
             };
             if part(old_x, old_y) != part(x, y) {
                 self.request_redraw();
+            }
+        }
+        // 完整引用弹窗的悬停行与复制按钮随指针变化重绘；指针位于弹窗内时不穿透到下方列表行。
+        if let Some(popover) = &self.git.log.refs_popover {
+            let hit_at = |px, py| {
+                popover
+                    .hits
+                    .iter()
+                    .find(|(r, _)| r.contains(px, py))
+                    .map(|(_, t)| *t)
+            };
+            let changed = hit_at(old_x, old_y) != hit_at(x, y);
+            let inside = popover.rect.contains(x, y);
+            if changed {
+                self.request_redraw();
+            }
+            if inside {
+                self.pointer.mouse = (x, y);
+                self.update_cursor_icon();
+                return;
             }
         }
         self.pointer.mouse = (x, y);
@@ -219,6 +243,11 @@ impl App {
                 }
             }
             Drag::OutlineDivider { start, size } => self.drag_outline_divider(start, size, y),
+            Drag::CommitDrawerDivider {
+                drawer,
+                start,
+                size,
+            } => self.drag_commit_drawer(drawer, start, size, y),
             Drag::AuxTab { tab, from, moving } => {
                 // 拖出一小段距离后才算拖动，点击标签不受影响。
                 let far = (x - from.0).abs().max((y - from.1).abs()) > 4.0;
@@ -306,6 +335,10 @@ impl App {
                 start_x,
                 start_width,
             } => self.drag_log_author_edge(x, (start_x, start_width)),
+            Drag::LogRefsColumn {
+                start_x,
+                start_width,
+            } => self.drag_log_refs_edge(x, (start_x, start_width)),
             Drag::LogDivider {
                 start_x,
                 start_width,

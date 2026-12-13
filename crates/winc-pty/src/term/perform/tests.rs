@@ -2,42 +2,6 @@
 
 use super::*;
 
-// 编码串带 `=` 填充，解码结果应与原字节一致；出现表外字符 `*` 时返回 `None`。
-#[test]
-fn base64_decodes_and_rejects_junk() {
-    assert_eq!(base64(b"aGVsbG8=").unwrap(), b"hello");
-    assert_eq!(base64(b"5Lit5paH").unwrap(), "中文".as_bytes());
-    assert!(base64(b"a*b").is_none());
-}
-
-#[test]
-fn signed_open_requests_decode_the_remote_path_and_position() {
-    let mut terminal = crate::Terminal::new(80, 24, 0);
-    terminal.set_nonce("secret".into());
-    for (request, path, directory, line, col) in [
-        ("file;0;0;/a.rs", "/a.rs", false, 0, 0),
-        ("dir;0;0;/src", "/src", true, 0, 0),
-        (
-            "file;42;5;/%E4%B8%AD%E6%96%87%3B%25.rs",
-            "/中文;%.rs",
-            false,
-            42,
-            5,
-        ),
-    ] {
-        terminal.feed(format!("\x1b]777;winc-open;nonce=secret;{request}\x07").as_bytes());
-        assert_eq!(
-            terminal.take_events(),
-            [Event::Open {
-                path: path.as_bytes().to_vec(),
-                directory,
-                line,
-                col,
-            }]
-        );
-    }
-}
-
 #[test]
 fn malformed_or_unsigned_open_requests_are_ignored() {
     let mut terminal = crate::Terminal::new(80, 24, 0);

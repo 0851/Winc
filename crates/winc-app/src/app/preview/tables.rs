@@ -2,7 +2,10 @@
 //!
 //! 与图片相同，只读当前标签；不在屏幕上的标签释放读好的表格（见 `release_hidden_pictures`）。
 
+mod filter;
 mod split;
+
+pub(crate) use filter::TableFilterPopover;
 
 use std::collections::HashSet;
 use std::sync::mpsc;
@@ -160,6 +163,16 @@ impl App {
     /// 上时滚动卡片中的文字，在底部的标签栏上时横向滚动标签；只取主方向，触控板竖直滑动时
     /// 不会同时左右移动。
     pub(crate) fn scroll_table(&mut self, dx: f32, dy: f32, (x, y): (f32, f32)) {
+        if self.table_filter_open()
+            && let Some(popover) = self.preview.table_layout.filter_popover.as_mut()
+            && popover.rect.contains(x, y)
+        {
+            if popover.list_rect.contains(x, y) {
+                popover.scroll = (popover.scroll - dy).clamp(0.0, popover.list_max_scroll);
+                self.request_redraw();
+            }
+            return;
+        }
         let layout = &self.preview.table_layout;
         let (max_x, max_y) = layout.max_scroll;
         let (in_card, card_max) = (layout.card.contains(x, y), layout.card_max);
@@ -213,6 +226,20 @@ impl App {
     /// 底部的工作表标签换工作表；单元格、行号、列名选中该格、整行、整列，按着 `⇧` 时从原来
     /// 的起点扩大到该处；按在单元格上可以拖着选。点在当前格的卡片上不改选区。
     pub(crate) fn click_table(&mut self, x: f32, y: f32) -> bool {
+        if self.preview.table_layout.clear_filters_btn.contains(x, y) {
+            self.clear_table_filters();
+            return true;
+        }
+        if let Some(&(column, _)) = self
+            .preview
+            .table_layout
+            .header_filters
+            .iter()
+            .find(|(_, r)| r.contains(x, y))
+        {
+            self.toggle_table_filter(column);
+            return true;
+        }
         if self.preview.table_layout.card.contains(x, y) {
             return true;
         }
@@ -223,6 +250,7 @@ impl App {
             .iter()
             .position(|r| r.contains(x, y))
         {
+            self.preview.table_layout.filter_popover = None;
             let Some(view) = self.active_table_mut() else {
                 return false;
             };
@@ -231,6 +259,7 @@ impl App {
                 view.scroll = (0.0, 0.0);
                 view.selection = ((0, 0), (0, 0));
                 view.card_scroll = 0.0;
+                view.rebuild_visible_rows();
             }
             // 只露出一部分的标签被点中后完整滚入可见范围。
             view.bar_revealed = false;
@@ -277,9 +306,17 @@ impl App {
     ///
     /// 只选一格且落在合并区域中时，选中的是区域的左上角（卡片显示该格的文字）。
     fn set_table_selection(&mut self, anchor: (usize, usize), head: (usize, usize), reveal: bool) {
-        let merged = self
-            .active_sheet()
-            .and_then(|(table, sheet)| table.sheets[sheet].merge_at(head.0, head.1));
+        let filtered = self
+            .editor
+            .active()
+            .and_then(|d| d.table.as_deref())
+            .is_some_and(|v| v.is_filtered_or_sorted());
+        let merged = if filtered {
+            None
+        } else {
+            self.active_sheet()
+                .and_then(|(table, sheet)| table.sheets[sheet].merge_at(head.0, head.1))
+        };
         let (anchor, head) = match merged {
             Some(m) if anchor == head => ((m.top, m.left), (m.top, m.left)),
             _ => (anchor, head),
@@ -321,19 +358,23 @@ impl App {
             return false;
         };
         let sheet = &table.sheets[sheet];
-        let (rows, columns) = (sheet.row_count(), sheet.columns);
-        if rows == 0 || columns == 0 {
-            return false;
-        }
         let Some(view) = self.editor.active().and_then(|d| d.table.as_deref()) else {
             return false;
         };
+        let (rows, columns) = (view.display_row_count(sheet), sheet.columns);
+        if rows == 0 || columns == 0 {
+            return false;
+        }
         let (anchor, head) = view.selection;
         let shift = self.pointer.modifiers.shift_key();
         // 从合并区域中移出时从区域的边上走：向右从最右一列的下一列开始，依此类推。
-        let merge = sheet
-            .merge_at(head.0, head.1)
-            .unwrap_or(Area::spanning(head, head));
+        let merge = if view.is_filtered_or_sorted() {
+            Area::spanning(head, head)
+        } else {
+            sheet
+                .merge_at(head.0, head.1)
+                .unwrap_or(Area::spanning(head, head))
+        };
         let page = ((self.preview.table_layout.body.h / self.preview.table_layout.row_h.max(1.0))
             as usize)
             .saturating_sub(1)
@@ -393,7 +434,11 @@ impl App {
     pub(crate) fn table_select_all(&mut self) {
         let (rows, columns) = self
             .active_sheet()
-            .map(|(table, sheet)| (table.sheets[sheet].row_count(), table.sheets[sheet].columns))
+            .zip(self.editor.active().and_then(|d| d.table.as_deref()))
+            .map(|((table, sheet), view)| {
+                let s = &table.sheets[sheet];
+                (view.display_row_count(s), s.columns)
+            })
             .unwrap_or_default();
         if rows > 0 && columns > 0 {
             self.set_table_selection((0, 0), (rows - 1, columns - 1), false);
@@ -410,11 +455,19 @@ impl App {
             return;
         };
         let sheet = &table.sheets[sheet];
-        if sheet.row_count() == 0 || sheet.columns == 0 {
+        let total_rows = view.display_row_count(sheet);
+        if total_rows == 0 || sheet.columns == 0 {
             return;
         }
-        let area = sheet.cover_merges(Area::spanning(view.selection.0, view.selection.1));
-        let text = sheet.copy_text(area);
+        let text = if let Some(visible) = &view.visible_rows {
+            let area = Area::spanning(view.selection.0, view.selection.1);
+            let top = area.top.min(visible.len().saturating_sub(1));
+            let bottom = area.bottom.min(visible.len().saturating_sub(1));
+            sheet.copy_rows(&visible[top..=bottom], area.left, area.right)
+        } else {
+            let area = sheet.cover_merges(Area::spanning(view.selection.0, view.selection.1));
+            sheet.copy_text(area)
+        };
         self.set_clipboard(text, false);
         self.flash(winc_i18n::t!("editor-selection-copied"));
     }
@@ -459,6 +512,12 @@ pub(crate) struct TableLayout {
     pub(crate) focused: bool,
     /// 上次与左侧文字同步时的状态，见 [`split::Synced`]；变化时才再同步。
     pub(crate) synced: Option<split::Synced>,
+    /// 列名行中各可见列的筛选/排序按钮区域 `(列号, 矩形)`。
+    pub(crate) header_filters: Vec<(usize, Rect)>,
+    /// 底部状态栏中的「清除筛选」按钮区域（无筛选时为空矩形）。
+    pub(crate) clear_filters_btn: Rect,
+    /// 当前打开的列筛选与排序弹窗（若有）。
+    pub(crate) filter_popover: Option<TableFilterPopover>,
 }
 
 /// 表格上一点对应的位置，见 [`TableLayout::hit`]。

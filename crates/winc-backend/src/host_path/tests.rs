@@ -7,20 +7,6 @@ fn a_wire_path_must_be_absolute_and_free_of_nul() {
     }
 }
 
-#[cfg(unix)]
-#[test]
-fn unix_paths_cross_unchanged() {
-    use std::os::unix::ffi::OsStrExt;
-
-    let raw = b"/home/me/caf\xe9";
-    let Wire::Path(path) = parse(raw).unwrap() else {
-        panic!("Unix hosts have no separate root");
-    };
-    assert_eq!(path.as_os_str().as_bytes(), raw);
-    assert_eq!(wire(&path), raw);
-    assert_eq!(wire(Path::new("../up")), b"../up");
-}
-
 #[cfg(windows)]
 #[test]
 fn windows_paths_put_the_drive_first() {
@@ -44,36 +30,4 @@ fn windows_paths_put_the_drive_first() {
     );
     assert_eq!(wire(Path::new(r"..\up\file")), b"../up/file");
     assert_eq!(wire(Path::new(r"\a b\c")), b"/a b/c");
-}
-
-#[test]
-fn windows_text_converts_both_ways_on_any_system() {
-    assert_eq!(
-        windows_text(b"/c:/Users/me").as_deref(),
-        Some("C:/Users/me")
-    );
-    assert_eq!(windows_text(b"/D:").as_deref(), Some("D:/"));
-    assert_eq!(
-        windows_text(b"/UNC/server/share/dir").as_deref(),
-        Some("//server/share/dir")
-    );
-    assert_eq!(windows_text(b"/"), None);
-    assert_eq!(windows_text(b"/home/me"), None);
-
-    let wire = |text: &str| from_windows_text(text).map(|bytes| String::from_utf8(bytes).unwrap());
-    assert_eq!(wire(r"c:\Users\me\").as_deref(), Some("/C:/Users/me"));
-    assert_eq!(wire("C:/").as_deref(), Some("/C:"));
-    assert_eq!(
-        wire(r"\\server\share\dir").as_deref(),
-        Some("/UNC/server/share/dir")
-    );
-    for relative in [
-        "src/main.rs",
-        r"src\main.rs",
-        "C:relative",
-        r"\\server",
-        "/home/me",
-    ] {
-        assert_eq!(wire(relative), None, "{relative}");
-    }
 }

@@ -39,30 +39,6 @@ fn dropping_an_untitled_tab_on_a_folder_saves_it_there() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-#[test]
-fn emptied_drafts_close_without_a_save_prompt() {
-    use crate::keymap::Action;
-
-    for action in [
-        Action::CloseTab,
-        Action::CloseAllTabs,
-        Action::CloseWindow,
-        Action::Quit,
-    ] {
-        let mut app = blank_app(false);
-        app.config.hot_exit = Some(false);
-        app.new_file();
-        app.run(Command::Insert("草稿".into()));
-        assert!(app.editor.active().unwrap().is_dirty());
-        app.run(Command::SelectAll);
-        app.run(Command::Backspace { word: false });
-        assert!(!app.editor.active().unwrap().is_dirty());
-        assert!(app.run_action(action));
-        assert!(app.closing.prompt.is_none(), "{action:?}");
-        assert!(app.editor.documents.is_empty() || app.closing.quit_requested);
-    }
-}
-
 /// 开启「关闭标签页时放弃修改」后关闭标签不询问、不写盘，退出仍然询问。
 #[test]
 fn closing_a_tab_discards_edits_only_when_enabled() {

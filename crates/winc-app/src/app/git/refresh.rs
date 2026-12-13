@@ -40,6 +40,41 @@ impl App {
         self.git.recheck_due
     }
 
+    /// 驱动文件监视合并刷新（`refresh_due`）与后台日志重拉合并（`log_reload_due`）。
+    ///
+    /// 当用户正在执行分支切换/合并/变基（`git.branch.running`）或暂存操作时，推迟后台刷新，
+    /// 避免与前台 Git 操作争抢 `.git` 锁和磁盘 I/O。
+    pub(in crate::app) fn git_coalesce_tick(&mut self, now: Instant) -> Option<Instant> {
+        let mut next: Option<Instant> = None;
+        if let Some(due) = self.git.refresh_due {
+            if now >= due {
+                if self.git.running.is_some() {
+                    // 已有刷新在运行：交由 `poll_git` 结束后接力，不再空转定时器。
+                    self.git.again = true;
+                    self.git.refresh_due = None;
+                } else if self.git.branch.running.is_none() && !self.git.commit.staging_active() {
+                    self.git.refresh_due = None;
+                    self.git_refresh_status();
+                } else {
+                    let retry = now + super::WATCH_COALESCE;
+                    self.git.refresh_due = Some(retry);
+                    next = Some(retry);
+                }
+            } else {
+                next = Some(due);
+            }
+        }
+        if let Some(due) = self.git.log_reload_due {
+            if now >= due {
+                self.git.log_reload_due = None;
+                self.reload_logs();
+            } else {
+                next = Some(next.map_or(due, |n| n.min(due)));
+            }
+        }
+        next
+    }
+
     /// 当前仓库的 `.git` 是否在可靠的目录监视范围内：仓库根位于监视的目录中，`.git` 是目录。
     ///
     /// 工作树、子模块的 `.git` 是文件，真正的目录在其他位置；`.git` 的位置取自上一次读到的

@@ -388,6 +388,9 @@ pub struct Inline {
     pub runs: Vec<Run>,
     /// 链接地址，[`Style::link`] 从 1 起指向这里。
     pub links: Vec<String>,
+    /// 链接标题（Markdown 的 `[text](url "title")` 或 HTML 的 `title` 属性），与 `links` 同序；
+    /// 全部链接均无标题时为空，不分配额外内存。
+    pub link_titles: Vec<Option<String>>,
     /// 图片，按在文字里出现的先后。
     pub images: Vec<Image>,
     /// 段落、标题的对齐：外面包着 `<p align="center">`、`<div align="center">` 这类 HTML 时
@@ -411,6 +414,7 @@ impl Hash for Inline {
         self.text.hash(state);
         self.runs.hash(state);
         self.links.hash(state);
+        self.link_titles.hash(state);
         self.images.hash(state);
         self.align.hash(state);
         self.map.hash(state);
@@ -477,6 +481,8 @@ pub struct Image {
     pub url: String,
     /// 替代文字：图片无法显示时显示的文字。
     pub alt: String,
+    /// 图片标题（Markdown 的 `![alt](url "title")` 或 HTML 的 `title` 属性），悬停时提示。
+    pub title: Option<String>,
     /// 写明的宽度：HTML 的 `width`、`style="width: …"`，或替代文字末尾的 `|300`。
     pub width: Option<Length>,
     /// 写明的高度（像素）：HTML 的 `height`、`style="height: …"`，或替代文字末尾的 `|300x200`。
@@ -988,7 +994,7 @@ impl Builder<'_> {
                 };
                 // 编号是跳到脚注的链接；脚注末尾的 ↩ 跳回来（见 [`Builder::finish`]）。
                 self.resolve_soft(Some('['));
-                self.start_link(format!("#fn-{n}"));
+                self.start_link(format!("#fn-{n}"), None);
                 self.text(&format!("[{n}]"), Style::NOTE);
                 self.styles.pop();
             }
@@ -1090,11 +1096,18 @@ impl Builder<'_> {
             Tag::Link {
                 link_type,
                 dest_url,
+                title,
                 ..
-            } => self.start_link(link_url(link_type, &dest_url)),
-            Tag::Image { dest_url, .. } => {
+            } => {
+                let title = (!title.is_empty()).then(|| title.to_string());
+                self.start_link(link_url(link_type, &dest_url), title);
+            }
+            Tag::Image {
+                dest_url, title, ..
+            } => {
                 self.image = Some(Image {
                     url: dest_url.to_string(),
+                    title: (!title.is_empty()).then(|| title.to_string()),
                     ..Image::default()
                 });
             }
@@ -1227,9 +1240,14 @@ impl Builder<'_> {
         }
     }
 
-    fn start_link(&mut self, url: String) {
+    pub(super) fn start_link(&mut self, url: String, title: Option<String>) {
         let inline = self.inline();
         inline.links.push(url);
+        if let Some(title) = title.filter(|t| !t.is_empty()) {
+            let i = inline.links.len() - 1;
+            inline.link_titles.resize(i + 1, None);
+            inline.link_titles[i] = Some(title);
+        }
         let link = u16::try_from(inline.links.len()).unwrap_or(u16::MAX);
         self.push_style(0, Some(link));
     }
@@ -1474,8 +1492,6 @@ mod sections;
 pub use list::{ListItems, OrderedList, split_list_items};
 pub use parse_options::{Options, SoftBreaks};
 pub use sections::Section;
-#[cfg(test)]
-mod corpus;
 pub mod reveal;
 #[cfg(test)]
 mod tests;

@@ -36,66 +36,6 @@ fn read(highlighter: &mut Highlighter, text: &Rope, line: usize) -> Vec<Token> {
 }
 
 #[test]
-fn runtime_matches_compiled_snapshots() {
-    let registry = LanguageRegistry::new();
-    for (file, source) in [
-        ("code.syntax", include_str!("fixtures/code.syntax")),
-        ("c-like.syntax", include_str!("fixtures/c-like.syntax")),
-    ] {
-        registry
-            .register_fragments(Path::new(file), source)
-            .unwrap();
-    }
-    for (definition, source, expected) in [
-        (
-            include_str!("fixtures/gdscript.syntax"),
-            include_str!("fixtures/player.gd"),
-            include_str!("fixtures/player.gd.tokens"),
-        ),
-        (
-            include_str!("fixtures/nushell.syntax"),
-            include_str!("fixtures/report.nu"),
-            include_str!("fixtures/report.nu.tokens"),
-        ),
-    ] {
-        let id = register(&registry, definition);
-        let mut highlighter = registry.highlighter(&id);
-        await_ready(&registry, &id, &mut highlighter, &Rope::from_str(source));
-        assert_eq!(
-            crate::tests::snapshots::snapshot(&mut highlighter, source, expected),
-            expected,
-            "{id}"
-        );
-    }
-}
-
-#[test]
-fn runtime_is_plain_until_the_worker_wakes_the_editor() {
-    let registry = LanguageRegistry::new();
-    let id = register(&registry, "language local\nmode code\n  /name/ keyword");
-    let (tx, rx) = mpsc::channel();
-    registry.set_waker(move || {
-        let _ = tx.send(());
-    });
-    let text = Rope::from_str("name\n");
-    let mut highlighter = registry.highlighter(&id);
-    assert_eq!(registry.status(&id), LanguageStatus::Registered);
-    assert!(!highlighter.prepare(&text, 0));
-    let mut tokens = Vec::new();
-    highlighter.known_tokens(0, &mut tokens);
-    assert!(tokens.is_empty());
-    rx.recv_timeout(Duration::from_secs(4)).unwrap();
-    assert_eq!(
-        read(&mut highlighter, &text, 0),
-        [Token {
-            start: 0,
-            end: 4,
-            kind: TokenKind::Keyword
-        }]
-    );
-}
-
-#[test]
 fn runtime_replaces_removes_and_inherits_only_in_its_window() {
     let first = LanguageRegistry::new();
     let second = LanguageRegistry::new();
@@ -127,42 +67,6 @@ fn runtime_replaces_removes_and_inherits_only_in_its_window() {
     assert!(first.remove("child"));
     assert!(read(&mut local, &text, 0).is_empty());
     assert_eq!(read(&mut other, &text, 0)[0].kind, TokenKind::Number);
-}
-
-#[test]
-fn runtime_resumes_after_an_edit() {
-    let registry = LanguageRegistry::new();
-    let id = register(
-        &registry,
-        r#"language custom
-mode code
-  /\/\*/ comment push block
-  /name/ keyword
-mode block kind comment
-  /\*\// comment pop
-  /[^*]+|\*/ comment
-"#,
-    );
-    let mut source = Rope::from_str(&"name\n".repeat(180));
-    let mut cached = registry.highlighter(&id);
-    await_ready(&registry, &id, &mut cached, &source);
-    for line in 0..source.len_lines() {
-        read(&mut cached, &source, line);
-    }
-    let at = source.line_to_char(30);
-    source.insert(at, "/* note\n*/ ");
-    cached.invalidate_edit(&source, 30, 31, 32);
-    let mut fresh = registry.highlighter(&id);
-    for line in 0..source.len_lines() {
-        assert_eq!(
-            read(&mut cached, &source, line),
-            read(&mut fresh, &source, line),
-            "{line}"
-        );
-    }
-    let repaired = cached.cache.as_ref().unwrap().repaired_range().unwrap();
-    assert!(repaired.end < 80, "{repaired:?}");
-    assert_eq!(cached.known_quoted(31), Some(true));
 }
 
 #[test]

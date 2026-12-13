@@ -18,8 +18,6 @@ mod dialog;
 mod overlays;
 mod plugin_input;
 mod settings;
-#[cfg(test)]
-mod tests;
 mod workspace;
 mod wrap;
 

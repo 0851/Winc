@@ -307,7 +307,16 @@ impl App {
     /// 在只读的阅读标签中打开插件目录 `folder` 中的 `kind` 文件，已打开时切换到该标签。
     ///
     /// 文件只在本机，打开时再确认一次它仍是普通文件且不超过这类文件的大小上限。
-    pub(in crate::app) fn open_plugin_doc(&mut self, folder: &Path, kind: PluginDoc) {
+    pub(crate) fn open_plugin_doc(&mut self, folder: &Path, kind: PluginDoc) {
+        if self.is_settings_window() {
+            self.link
+                .shared
+                .request(crate::winc::Request::OpenPluginDoc(
+                    folder.to_path_buf(),
+                    kind,
+                ));
+            return;
+        }
         let Some(plugin) = self.plugin_in(folder) else {
             return;
         };

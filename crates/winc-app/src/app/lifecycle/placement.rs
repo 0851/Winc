@@ -157,7 +157,7 @@ fn below_minimum(size: PhysicalSize<u32>, scale: f64) -> bool {
 
 /// 返回缩放比例为 `scale` 时窗口正常显示的内容区大小（物理像素）：`frame` 记录的大小，没有记录
 /// 时为默认大小，均不小于最小尺寸。
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn normal_size(frame: Option<&WindowFrame>, scale: f64) -> PhysicalSize<u32> {
     let (width, height) = frame.map_or((DEFAULT_WIDTH, DEFAULT_HEIGHT), |f| (f.width, f.height));
     winit::dpi::LogicalSize::new(width.max(MIN_WIDTH), height.max(MIN_HEIGHT)).to_physical(scale)
@@ -168,7 +168,7 @@ fn normal_size(frame: Option<&WindowFrame>, scale: f64) -> PhysicalSize<u32> {
 /// winit 按换算之前的内容区大小 `current`（物理像素）等比换算。窗口最小化，或 `current` 小于
 /// 缩放比例为 100%（Windows 的最小缩放比例）时的最小尺寸时，`current` 不是窗口正常显示的大小，
 /// 改用 [`normal_size`]。
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 pub(super) fn rescaled_size(
     current: PhysicalSize<u32>,
     minimized: bool,
@@ -180,7 +180,7 @@ pub(super) fn rescaled_size(
 
 /// 返回窗口从最小化还原后内容区应使用的大小（物理像素）：`current` 小于缩放比例为 `scale` 时的
 /// 最小尺寸时为 [`normal_size`]，否则为 `None`。
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 pub(super) fn restored_size(
     current: PhysicalSize<u32>,
     scale: f64,
@@ -244,20 +244,20 @@ pub(super) fn screens(event_loop: &ActiveEventLoop) -> Vec<Screen> {
 }
 
 impl App {
-    /// 窗口移动或改变大小时调用：记录窗口的大小和位置，或安排在 [`FRAME_SETTLE`] 之后记录，在此
-    /// 之前再次调用时推迟到新的时刻。
+    /// 窗口移动或改变大小时调用：Windows 上立即记录正常窗口的大小和位置，并在 [`FRAME_SETTLE`]
+    /// 之后落盘；其他平台在 [`FRAME_SETTLE`] 之后一并记录并落盘。在此之前再次调用时推迟到新的时刻。
     ///
     /// Windows 上立即记录：等待期间窗口被最大化或最小化时，正常窗口的大小和位置已无从读取；
     /// 最大化后的大小盖满可用区域（见 [`covers`]），不会被当作正常大小记下。
     pub(in crate::app) fn window_frame_changed(&mut self) {
         if cfg!(windows) {
             self.note_window_frame();
-        } else {
-            self.window.frame_due = Some(Instant::now() + FRAME_SETTLE);
         }
+        self.window.frame_due = Some(Instant::now() + FRAME_SETTLE);
     }
 
-    /// 到达安排的时刻时记录窗口的大小和位置，返回下一次唤醒的时刻；没有待记录的变化时返回 `None`。
+    /// 到达安排的时刻时记录并持久化窗口的大小、位置和最大化状态，返回下一次唤醒的时刻；
+    /// 没有待记录的变化时返回 `None`。
     pub(in crate::app) fn window_frame_tick(&mut self, now: Instant) -> Option<Instant> {
         let due = self.window.frame_due?;
         if now < due {
@@ -265,6 +265,7 @@ impl App {
         }
         self.window.frame_due = None;
         self.note_window_frame();
+        self.persist_window_frame();
         None
     }
 
@@ -337,14 +338,10 @@ impl App {
         }
     }
 
-    /// 返回窗口此刻要记下的大小和位置，含是否最大化；不记录窗口位置或窗口隐藏时为 `None`。
-    pub(in crate::app) fn window_frame_now(&mut self) -> Option<WindowFrame> {
+    /// 计算窗口此刻的大小、位置和最大化状态（不触发延迟记录）；不记录窗口位置或窗口隐藏时为 `None`。
+    fn current_window_frame(&self) -> Option<WindowFrame> {
         if self.config.restore_window == Some(false) || self.window.hidden {
             return None;
-        }
-        // 最后一次变化距今不足 `FRAME_SETTLE` 时尚未记录，在此立即记录。
-        if self.window.frame_due.take().is_some() {
-            self.note_window_frame();
         }
         let (window, frame) = (self.window.handle.as_ref()?, self.window.frame?);
         let maximized = window.is_maximized();
@@ -362,6 +359,52 @@ impl App {
         #[cfg(windows)]
         let maximized = maximized || self.window.fullscreen_was_maximized;
         Some(WindowFrame { maximized, ..frame })
+    }
+
+    /// 返回窗口此刻要记下的大小和位置，含是否最大化；不记录窗口位置或窗口隐藏时为 `None`。
+    pub(in crate::app) fn window_frame_now(&mut self) -> Option<WindowFrame> {
+        if self.config.restore_window == Some(false) || self.window.hidden {
+            return None;
+        }
+        // 最后一次变化距今不足 `FRAME_SETTLE` 时尚未记录，在此立即记录。
+        if self.window.frame_due.take().is_some() {
+            self.note_window_frame();
+        }
+        self.current_window_frame()
+    }
+
+    /// 运行期间将窗口的大小、位置和最大化状态写入状态文件（全局与当前目录的现场）。
+    ///
+    /// 进程被结束或关机后再次启动，多窗口各自的最大化状态仍可恢复；与上次写入相同时跳过。
+    pub(crate) fn persist_window_frame(&mut self) {
+        if self.frame.bench.silent() || self.store.state_path.is_none() || self.is_settings_window()
+        {
+            return;
+        }
+        let Some(frame) = self.current_window_frame() else {
+            return;
+        };
+        let folder = self.session_key();
+        let key = (folder.clone(), frame);
+        if self.window.persisted_frame.as_ref() == Some(&key) {
+            return;
+        }
+        self.window.persisted_frame = Some(key);
+        self.update_state(move |state| {
+            state.window = Some(frame);
+            if let Some(folder) = folder {
+                let mut session =
+                    state
+                        .session_for(&folder)
+                        .cloned()
+                        .unwrap_or_else(|| winc_config::Session {
+                            folder,
+                            ..winc_config::Session::default()
+                        });
+                session.window = Some(frame);
+                state.set_session(session);
+            }
+        });
     }
 
     /// 窗口要关了：记下它的大小和位置；有多个窗口时最后关闭的算数。

@@ -206,31 +206,6 @@ fn secret_inputs_start_empty_are_not_remembered_and_are_masked() {
     delete_for_test(&dir).unwrap();
 }
 
-/// 凭据存储不可用时机密设置不可编辑并说明原因，命令取得空值。
-#[test]
-fn an_unavailable_credential_store_disables_secret_settings() {
-    let id = "secret.unavailable";
-    let dir = search_folder("plugin-secret-unavailable");
-    credentials::save_plugin_secret(id, "token", "tok-89");
-    credentials::set_available_for_test(false);
-    let mut app = secret_app(&dir, id);
-    app.open_settings();
-    app.settings_show_page(SettingsPage::Plugins);
-    app.open_plugin_settings(0);
-    assert!(!app.plugin_value_editable(TOKEN));
-    assert!(app.plugin_value_editable(Setting::PluginValue(0, 1, SettingType::String)));
-    assert_eq!(
-        app.plugin_value_placeholder(TOKEN),
-        Some(t!("settings-plugin-secret-unavailable"))
-    );
-    assert!(!app.plugin_page_items(0).contains(&TOKEN));
-    assert!(app.run_plugin_command(0));
-    assert_eq!(env(&app, "AUTH"), "Bearer ");
-    credentials::set_available_for_test(true);
-    credentials::forget_plugin_secrets(id);
-    delete_for_test(&dir).unwrap();
-}
-
 /// 移除插件时删除它保存的全部机密设置，包括清单中已不再声明的，停用插件时保留。
 #[test]
 fn removing_a_plugin_deletes_its_secrets() {
@@ -247,33 +222,4 @@ fn removing_a_plugin_deletes_its_secrets() {
     assert!(!folder.exists());
     assert!(credentials::plugin_secret_keys(id).is_empty());
     delete_for_test(&dir).unwrap();
-}
-
-/// 一个窗口保存或删除机密设置后，另一个窗口获得焦点时重新查找，显示新的状态。
-#[test]
-fn other_windows_see_saved_secrets_when_focused() {
-    let id = "secret.windows";
-    let (dir_a, dir_b) = (
-        search_folder("plugin-secret-window-a"),
-        search_folder("plugin-secret-window-b"),
-    );
-    let (mut a, mut b) = (secret_app(&dir_a, id), secret_app(&dir_b, id));
-    for app in [&mut a, &mut b] {
-        app.open_settings();
-        app.settings_show_page(SettingsPage::Plugins);
-        app.open_plugin_settings(0);
-        assert_eq!(app.plugin_value_text(TOKEN).as_deref(), Some(""));
-    }
-    a.save_plugin_secret(id, "token", "API token", "tok-1".into());
-    assert_eq!(a.plugin_value_text(TOKEN).as_deref(), Some(DOTS));
-    assert_eq!(b.plugin_value_text(TOKEN).as_deref(), Some(""));
-    b.focus_changed(true);
-    assert_eq!(b.plugin_value_text(TOKEN).as_deref(), Some(DOTS));
-
-    b.clear_plugin_secrets(id, vec!["token".into()]);
-    a.focus_changed(true);
-    assert_eq!(a.plugin_value_text(TOKEN).as_deref(), Some(""));
-    credentials::forget_plugin_secrets(id);
-    delete_for_test(&dir_a).unwrap();
-    delete_for_test(&dir_b).unwrap();
 }

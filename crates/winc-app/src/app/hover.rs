@@ -45,6 +45,8 @@ pub enum Hover {
     SelectionTool(crate::app::preview::markdown::toolbar::Tool),
     /// 可编辑的 Markdown 预览中鼠标下的链接（单击放置光标，`⌘` 单击才打开）。
     MarkdownLinkText(usize),
+    /// Markdown 预览中带有 `title` 属性的图片（`hits.markdown_image_titles` 的下标）。
+    MarkdownImage(usize),
     /// 终端中鼠标下的链接：（绝对行号，起始格）。
     TerminalLink(u64, usize),
     /// 可编辑的 Markdown 预览中图片的把手。
@@ -77,6 +79,8 @@ pub enum Hover {
     GitPanel(git::panel::PanelHit),
     /// 文件视图中大纲标题行的上沿（上下拖动可调整大纲的高度）。
     OutlineDivider,
+    /// 提交视图中工作树或储藏区域的上沿分隔线（上下拖动可调整该区域的高度）。
+    CommitDrawerDivider(git::commit::CommitDrawer),
     /// 分栏预览中间的分隔线（左右拖动可调整两侧的宽度）。
     SplitDivider,
     /// 编辑区窗格之间的第几道分隔线（拖动可调整两侧的大小）。
@@ -209,6 +213,7 @@ impl Hover {
                 | Hover::MarkdownInsert(..)
                 | Hover::MarkdownLink(_)
                 | Hover::MarkdownLinkText(_)
+                | Hover::MarkdownImage(_)
                 | Hover::TerminalLink(..)
                 | Hover::Search(_)
                 | Hover::Panel(
@@ -216,6 +221,7 @@ impl Hover {
                         | PanelButton::Tool(_)
                         | PanelButton::Details
                         | PanelButton::Expand
+                        | PanelButton::History
                         | PanelButton::Case
                         | PanelButton::Word
                         | PanelButton::Regex
@@ -244,7 +250,8 @@ impl Hover {
                         | git::log::LogTarget::DetailsToggle
                         | git::log::LogTarget::FilesFoldAll
                         | git::log::LogTarget::Avatar(_)
-                        | git::log::LogTarget::Refs(_)
+                        | git::log::LogTarget::RefBadge(..)
+                        | git::log::LogTarget::RefsMore(_)
                         | git::log::LogTarget::CopyRef(_)
                         | git::log::LogTarget::Row(_)
                         | git::log::LogTarget::File(_)

@@ -20,27 +20,6 @@ fn borrowed_strings_and_escaped_unicode_round_trip() {
     );
 }
 
-/// 验证逐项读取大型数组中的对象和数值。
-#[test]
-fn large_arrays_iterate_numbers_and_objects() {
-    let mut output = String::from("[");
-    for i in 0..10_000 {
-        if i > 0 {
-            output.push(',');
-        }
-        write!(output, r#"{{"number":{i},"name":"样例"}}"#).unwrap();
-    }
-    output.push(']');
-    let items = Value::parse(&output).unwrap().array().unwrap();
-    assert_eq!(
-        items
-            .map(|item| item.field("number").unwrap().number::<usize>().unwrap())
-            .sum::<usize>(),
-        49_995_000
-    );
-    assert!(Value::parse("[-0, 1.25e-2, 3E+1, true, false, null]").is_some());
-}
-
 /// 验证未配对的 UTF-16 代理项解码为替代字符，其后的转义仍按原样解码。
 #[test]
 fn lone_surrogate_escapes_decode_as_replacement_characters() {

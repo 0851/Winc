@@ -71,10 +71,13 @@ pub(crate) struct TextMetrics {
 }
 
 impl TextMetrics {
-    /// 返回字体 `fonts` 按字号 `sizes` 的度量。
-    pub(in crate::app) fn of(fonts: &FontSystem, sizes: &ViewFonts) -> Self {
-        let mono = fonts.metrics(Font::mono(sizes.code));
-        let terminal = fonts.metrics(Font::new(TERMINAL_FONT, sizes.terminal));
+    /// 返回字体 `fonts` 按字号 `sizes` 在缩放比例 `scale` 下的度量；等宽与终端字符格宽对齐到
+    /// 整数物理像素（[`Metrics::on_pixel_grid`]）。
+    pub(in crate::app) fn of(fonts: &FontSystem, sizes: &ViewFonts, scale: f32) -> Self {
+        let mono = fonts.metrics(Font::mono(sizes.code)).on_pixel_grid(scale);
+        let terminal = fonts
+            .metrics(Font::new(TERMINAL_FONT, sizes.terminal))
+            .on_pixel_grid(scale);
         Self {
             ui: fonts.metrics(Font::ui(sizes.ui)),
             mono,

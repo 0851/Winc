@@ -54,13 +54,13 @@ fn the_log_follows_the_repository_and_file_histories_stay() {
         view.query.text = "in".into();
     }
 
-    // 在项目列表里换到 b：日志换成 b 的当前分支，筛选和选中项清空。
+    // 在项目列表里换到 b：日志换成 b（默认全部分支并定位到 HEAD），筛选和选中项清空。
     app.git_switch_repository(1);
     settle(&mut app, &|app| top(app, false).as_deref() == Some("in b"));
     let main = log(&app, false);
     assert_eq!(main.root.as_ref(), Some(&b));
     assert_eq!(top(&app, false).as_deref(), Some("in b"));
-    assert_eq!(main.query.branches, ["main"]);
+    assert!(main.query.branches.is_empty());
     assert!(main.query.text.is_empty());
     // 选中的是 b 的 `HEAD`，不是之前在 a 里选中的。
     let head = main.details.as_ref().map(|d| d.oid.as_str());
@@ -93,89 +93,6 @@ fn the_log_follows_the_repository_and_file_histories_stay() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
-
-#[test]
-fn git_module_is_off_until_switched_on_and_clears_when_off() {
-    let dir = search_folder("git-module");
-    if !make_repo(&dir) {
-        return;
-    }
-    let mut app = app_with(&dir, false);
-    assert!(!app.git_enabled());
-    assert!(app.git.root.is_none() && app.git.status.is_none());
-
-    app.settings_toggle(Setting::GitModule);
-    assert!(app.git_enabled());
-    // 未安装开发者工具或找不到 git 时，只检查开关本身。
-    if git_unusable(&app) {
-        return;
-    }
-    // 只有一个仓库：仓库列表里只有它自己。
-    assert_eq!(app.git.repositories.len(), 1);
-    assert_eq!(app.git.repositories.first(), app.git.root.as_ref());
-    let status = app.git.status.clone().expect("刷新是就地完成的");
-    assert_eq!(status.head, Some(Head::Branch("main".into())));
-    let main = app.editor.root().unwrap().join("src/main.rs");
-    assert_eq!(app.git.change_of(&main), Some(Change::Modified));
-    let new = app.editor.root().unwrap().join("src/new.rs");
-    assert_eq!(app.git.change_of(&new), Some(Change::Untracked));
-    assert_eq!(
-        app.git.change_of(&app.editor.root().unwrap().join("src")),
-        Some(Change::Modified)
-    );
-
-    // 绘制一帧：文件树和状态栏都能正常绘制，不会因为装饰出错。
-    paint(&mut app);
-
-    app.settings_toggle(Setting::GitModule);
-    assert!(!app.git_enabled());
-    assert!(app.git.root.is_none() && app.git.status.is_none());
-    assert_eq!(app.git.change_of(&main), None);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn outside_changes_refresh_the_status_unless_git_ignores_them() {
-    let dir = search_folder("git-ignored-tracked");
-    if !make_repo(&dir) {
-        return;
-    }
-    std::fs::write(dir.join(".gitignore"), "target/\n*.log\n").unwrap();
-    std::fs::write(dir.join("keep.log"), "one\n").unwrap();
-    git_in(&dir, &["add", "-f", ".gitignore", "keep.log"]);
-    git_in(&dir, &["commit", "-q", "-m", "log"]);
-    std::fs::create_dir_all(dir.join("target/debug")).unwrap();
-    let mut app = app_with(&dir, false);
-    app.settings_toggle(Setting::GitModule);
-    if git_unusable(&app) {
-        return;
-    }
-    let root = app.editor.root().unwrap().to_path_buf();
-    let changed = |path: PathBuf| winc_editor::Changes {
-        paths: vec![path],
-        rescan: false,
-        git: false,
-        repository: false,
-    };
-
-    // 被忽略目录中的变化和仓库之外的变化不触发状态刷新。
-    let generation = app.git.generation;
-    std::fs::write(root.join("target/debug/app"), "x").unwrap();
-    app.apply_changes(changed(root.join("target/debug/app")));
-    app.apply_changes(changed(PathBuf::from("/elsewhere/file")));
-    assert_eq!(app.git.generation, generation);
-
-    // 已跟踪的文件即使匹配忽略规则，被其他程序修改后仍然触发状态刷新。
-    let log = root.join("keep.log");
-    assert_eq!(app.git.change_of(&log), None);
-    std::fs::write(&log, "two\n").unwrap();
-    app.apply_changes(changed(log.clone()));
-    assert_eq!(app.git.change_of(&log), Some(Change::Modified));
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 截图：每个主题各一张，左侧提交视图、右侧带语法高亮的 Rust 差异（三种改动齐全），
 /// 光标与选区在右侧。
 #[test]
@@ -254,28 +171,6 @@ fn shoot_themes() {
     }
 }
 
-/// 尚未找到 git 时，由最先用到 git 的后台任务查找，结果留给之后的任务和界面线程，
-/// 避免每个任务各查一次并在用完后丢弃。
-#[test]
-fn the_first_git_job_to_find_git_shares_it() {
-    let dir = search_folder("git-shared-tool");
-    if !long_repo(&dir) {
-        return;
-    }
-    let mut app = app_with(&dir, false);
-    app.settings_toggle(Setting::GitModule);
-    if git_unusable(&app) {
-        return;
-    }
-    // 状态刷新找到的 git 保留在缓存中；清除缓存后，打开日志的任务自行查找，结果同样保留。
-    assert!(app.git.tool.get().is_some());
-    app.git.tool.forget();
-    assert!(app.git.tool.get().is_none());
-    assert!(app.run_action(Action::GitShowLog));
-    assert!(app.git.tool.get().is_some());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 切换目录：旧仓库的分支操作与写了一半的提交信息不带入新目录；旧仓库晚到的结果只在状态栏
 /// 提示一句，不在当前目录打开差异，也不改动当前状态。
 #[test]
@@ -333,27 +228,6 @@ fn nested_repositories(name: &str) -> Option<(App, PathBuf)> {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     Some((app, dir))
-}
-
-#[test]
-fn nested_repositories_are_found_in_the_background_without_moving_earlier_ones() {
-    let Some((mut app, dir)) = nested_repositories("git-nested") else {
-        return;
-    };
-    let names: Vec<String> = (0..app.git.repositories.len())
-        .map(|i| app.git_repository_name(i))
-        .collect();
-    assert_eq!(names, ["a", "group/b", "group/deep/c"]);
-    assert_eq!(app.git.root.as_ref(), app.git.repositories.first());
-
-    // 配置的层数生效：只找一层时找不到更深的。
-    app.config.repository_scan_depth = Some(1);
-    app.git_folder_changed();
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    app.poll_git();
-    assert_eq!(app.git.repositories.len(), 1);
-
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

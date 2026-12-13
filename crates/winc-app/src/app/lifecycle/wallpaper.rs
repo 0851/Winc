@@ -148,6 +148,11 @@ fn fit_of(fit: BackgroundFit) -> WallpaperFit {
 }
 
 impl App {
+    /// 当前是否正在显示窗口背景图。
+    pub(crate) fn has_wallpaper(&self) -> bool {
+        self.wallpaper.shown.is_some()
+    }
+
     /// 配置的背景图由什么生成；没有配置，或不透明度为 0（图片不可见）时为 `None`。
     ///
     /// 测量时不显示背景图，测量结果不随用户的配置变化。
@@ -336,6 +341,3 @@ fn make(source: &Source, window: Window, cache: Option<&Path>) -> Made {
     }
     Ok((wallpaper, full))
 }
-
-#[cfg(test)]
-mod tests;

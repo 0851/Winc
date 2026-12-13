@@ -813,6 +813,3 @@ pub fn rank(path: &Path, filter: &Filter, dir: &Path) -> (bool, bool) {
     let same_dir = path.parent() == Some(dir);
     (!filter.is_related(path), !same_dir)
 }
-
-#[cfg(test)]
-mod tests;

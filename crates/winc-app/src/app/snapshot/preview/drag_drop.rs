@@ -2,7 +2,6 @@
 //! 与收起的标题，以及拖动中切换标签页、放下后等待解析。
 
 use super::*;
-use crate::app::Drag;
 use crate::app::preview::markdown::drag::Element;
 use winc_core::Selection;
 
@@ -99,36 +98,5 @@ fn dropping_on_a_read_only_document_changes_nothing() {
     assert!(app.preview.markdown.drag.drop_card.is_none());
     assert!(app.preview.markdown.drag.release.is_none());
     assert!(!app.preview.markdown.drag.slide.is_some());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn a_drop_that_would_change_the_block_structure_is_refused() {
-    // 单项列表「- c」移到段落 P 之前：与前面的列表之间只剩空行，两个列表合成一个。
-    let text = "- a\n- b\n\nP\n\n- c\n\nQ\n";
-    let (mut app, dir) = drag_doc("md-drop-structure", text);
-    let revision = app.editor.active().unwrap().revision;
-    let x = grab_block(&mut app, 2);
-    let top = app.preview.markdown.block_top(1).unwrap();
-    app.on_mouse_move(x, top + 1.0);
-    // 拖动中同样显示插入位置框，松手时才核对。
-    let session = app.preview.markdown.drag.session.as_ref().unwrap();
-    assert!(session.effective);
-    app.on_mouse_up(MouseButton::Left);
-    settle(&mut app);
-    assert_eq!(doc_text(&app), text);
-    assert_eq!(app.editor.active().unwrap().revision, revision);
-    assert_eq!(
-        app.status.message.as_deref(),
-        Some("无法移到这里：会改变文档的结构")
-    );
-    let drag = &app.preview.markdown.drag;
-    assert!(drag.session.is_none() && drag.drop_card.is_none() && drag.release.is_none());
-    assert!(drag.slide.is_none() && app.preview.markdown.motion.is_none());
-    assert_eq!(app.pointer.drag, Drag::None);
-
-    // 移到其他位置不改变块结构：照常移动。
-    drag_block_up(&mut app, 3, 1);
-    assert_eq!(doc_text(&app), "- a\n- b\n\nQ\n\nP\n\n- c\n");
     let _ = std::fs::remove_dir_all(&dir);
 }

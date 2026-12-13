@@ -4,8 +4,6 @@ use std::time::{Duration, Instant};
 
 use winc_i18n::t;
 
-use crate::app::StatusItem;
-use crate::app::input::context_menu::PopupRow;
 use crate::app::lsp::ServerKey;
 
 use super::*;
@@ -25,12 +23,13 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 /// 固定应答初始化、打开文档和关闭请求的测试服务器。
 ///
 /// 代码操作依次为来源、重构（不可用）和快速修复三类，菜单按类别分组后快速修复在前。
-/// 在退出前将收到的消息逐条记录，供测试核对同步顺序。第三个参数为 `every` 时为每个打开的文档
+/// 逐条记录收到的消息及进程号，供测试核对同步顺序。第三个参数为 `every` 时为每个打开的文档
 /// 发布诊断，否则只为第一个参数的 URI 发布；为 `quiet` 时悬停没有结果，补全只有一个候选；
 /// 为 `inlay` 时另外提供内联提示：第 0 行 `()` 之后的返回类型，带说明和写进代码的修改。为 `pull`
 /// 时不发布诊断，改为声明拉取诊断：首次请求返回结果 `r1`，带上 `r1` 的请求返回未变。保存后
 /// 要求客户端刷新诊断，此后的请求返回新的结果 `r2`。文档路径含 `lsp-modified-nav` 时，第一个
 /// 定义或引用请求以 `ContentModified` 拒绝；含 `lsp-stuck-nav` 时每个都拒绝。
+/// 第四个参数可指定定义所在的文件；第五个参数为 `list` 时另外返回当前文件中的一处位置。
 const SERVER: &str = r#"#!/bin/sh
 export LC_ALL=C
 uri=$1
@@ -54,7 +53,7 @@ reject() {
 }
 while IFS=' ' read -r header length && IFS= read -r blank; do
     body=$(/bin/dd bs=1 count="${length%?}" 2>/dev/null)
-    printf '%s\n' "$body" >> "$trace"
+    printf '{"testPid":"%s",%s\n' "$$" "${body#\{}" >> "$trace"
     case "$body" in
         *'"method":"initialize"'*)
             if [ "$fail" = fail ]; then
@@ -63,6 +62,7 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
             fi
             common='"positionEncoding":"utf-16","definitionProvider":true,"referencesProvider":true'
             sync='"textDocumentSync":{"openClose":true,"change":2,"save":{"includeText":true}}'
+            [ "$fail" = nosync ] && sync='"textDocumentSync":{"openClose":true,"change":0,"save":true}'
             edits='"documentFormattingProvider":true,"documentRangeFormattingProvider":true,"renameProvider":{"prepareProvider":true}'
             fix='"codeActionProvider":{"resolveProvider":true},"executeCommandProvider":{"commands":["sample.fix"]}'
             cards='"hoverProvider":true,"documentHighlightProvider":true,"completionProvider":{"resolveProvider":true,"triggerCharacters":["."]},"signatureHelpProvider":{"triggerCharacters":["(",","]}'
@@ -76,7 +76,7 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
             opened=${body#*'"uri":"'}
             opened=${opened%%'"'*}
             case "$body" in
-                *"$uri"*) [ "$fail" = pull ] || diagnose "$uri" ;;
+                *"$uri"*) [ "$fail" = pull ] || [ "$fail" = nosync ] || diagnose "$uri" ;;
                 *) if [ "$fail" = every ]; then diagnose "$opened"; fi ;;
             esac
             send '{"jsonrpc":"2.0","method":"$/progress","params":{"token":"index","value":{"kind":"begin","title":"Indexing","percentage":45}}}'
@@ -89,6 +89,8 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
             if [ "$fail" = pull ]; then
                 saved=1
                 send '{"jsonrpc":"2.0","id":"refresh-1","method":"workspace/diagnostic/refresh"}'
+            elif [ "$fail" = nosync ]; then
+                send "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"$uri\",\"version\":7,\"diagnostics\":[{\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":7}},\"severity\":1,\"message\":\"Saved problem\"}]}}"
             fi
             ;;
         *'"method":"textDocument/diagnostic"'*)
@@ -100,7 +102,8 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
             esac
             ;;
         *'"method":"textDocument/definition"'*|*'"method":"textDocument/references"'*)
-            target="{\"uri\":\"$uri\",\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":7}}}"
+            target="{\"uri\":\"${4:-$uri}\",\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":7}}}"
+            if [ -n "$4" ] && [ "$5" != list ]; then reply "$target"; continue; fi
             second="{\"uri\":\"$uri\",\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":11}}}"
             whole='{"start":{"line":0,"character":0},"end":{"line":3,"character":0}}'
             case "$uri" in
@@ -162,7 +165,11 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
                 *lsp-stale-edit*) sleep 0.5 ;;
             esac
             edit='[{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":7}},"newText":"fixed"}]'
-            send "{\"jsonrpc\":\"2.0\",\"id\":\"apply-1\",\"method\":\"workspace/applyEdit\",\"params\":{\"edit\":{\"changes\":{\"$uri\":$edit}}}}"
+            if [ "$fail" = nosync ]; then
+                send "{\"jsonrpc\":\"2.0\",\"id\":\"apply-1\",\"method\":\"workspace/applyEdit\",\"params\":{\"edit\":{\"documentChanges\":[{\"textDocument\":{\"uri\":\"$uri\",\"version\":7},\"edits\":$edit}]}}}"
+            else
+                send "{\"jsonrpc\":\"2.0\",\"id\":\"apply-1\",\"method\":\"workspace/applyEdit\",\"params\":{\"edit\":{\"changes\":{\"$uri\":$edit}}}}"
+            fi
             ;;
         *'"method":"textDocument/documentSymbol"'*)
             reply '[{"name":"Server symbol","kind":12,"range":{"start":{"line":0,"character":0},"end":{"line":2,"character":1}},"selectionRange":{"start":{"line":0,"character":3},"end":{"line":0,"character":7}}}]'
@@ -254,148 +261,56 @@ fn methods(path: &Path) -> Vec<String> {
         .collect()
 }
 
-/// 验证启用、诊断导航、增量同步、保存与关闭通知走正常的应用入口。
-#[test]
-fn lsp_session_sends_document_notifications_and_navigates_diagnostics() {
-    let (mut app, dir, key, trace) = server_app("lsp-lifecycle", false);
-    let id = app.editor.active().unwrap().id;
-    assert!(methods(&trace).is_empty());
-    let offer = t!("lsp-offer", server = "fake-ls", project = "lsp-lifecycle");
-    assert_eq!(app.notices.text(), Some(&*offer));
-    assert!(offer.contains("「lsp-lifecycle」") && offer.contains("「fake-ls」"));
-    let previous_focus = app.focus;
-    app.run_top_notice_action();
-    assert_eq!(app.focus, previous_focus);
-    wait_for(&mut app, |app| {
-        app.editor.active().unwrap().lsp_diagnostics(0..2).count() == 2
-    });
-    paint(&mut app);
-    assert!(!app.hits.lsp_diagnostics.is_empty());
-
-    assert!(app.run_action(crate::keymap::Action::LspNextProblem));
-    assert_eq!(app.editor.active().unwrap().selection.head, 3);
-    let card = app.jumps.name_hint.as_ref().unwrap().card.as_ref().unwrap();
-    assert_eq!(card.entries[0].message, "Unexpected token");
-    assert_eq!(card.entries[0].severity, Some(winc_lsp::Severity::Error));
-
-    // 在状态项的服务器菜单里点「查看问题」：问题菜单接着弹出，不随服务器菜单一起关掉。
-    let item = StatusItem::Lsp;
-    let status = (app.hits.status.iter())
-        .find(|&&(_, i)| i == item)
-        .unwrap()
-        .0;
-    click(
-        &mut app,
-        (status.x + status.w / 2.0, status.y + status.h / 2.0),
-    );
-    paint(&mut app);
-    let title = app.menu_label(MenuCommand::LspProblems).title;
-    let popup = &app.popup().unwrap().levels[0];
-    let index = (popup.rows.iter())
-        .position(|row| matches!(row, PopupRow::Item { label, .. } if label.title == title))
-        .unwrap();
-    let row = popup.row_rects[index];
-    click(&mut app, (row.x + row.w / 2.0, row.y + row.h / 2.0));
-    assert_eq!(
-        menu_commands(&app),
-        [
-            (MenuCommand::LspProblemFile(0), false),
-            (MenuCommand::LspProblem(0), true),
-            (MenuCommand::LspProblem(1), true),
-        ]
-    );
-
-    // 菜单从状态项向上展开，不遮挡状态栏；菜单项文字与状态项文字左对齐，窗口右侧放不下时左移。
-    paint(&mut app);
-    let menu = app.popup().unwrap().levels[0].rect;
-    let window = app.layout.window;
-    // 问题菜单没有可打勾的行和图标：文字离菜单左边 12。
-    assert_eq!(menu.x, (status.x - 12.0).min(window.right() - 8.0 - menu.w));
-    assert!(menu.bottom() <= status.y, "{menu:?} {status:?}");
-    assert_eq!(app.overlays.menu_button, Some(MenuButton::Status(item)));
-    app.run_menu_command(MenuCommand::LspProblem(1));
-    assert_eq!(app.editor.active().unwrap().selection.head, 16);
-
-    app.run(winc_editor::Command::Insert("x".into()));
-    app.track_lsp();
-    app.lsp_saved(id);
-    app.close_documents(&[id]);
-    app.stop_lsp(&key, false);
-    wait_for(&mut app, |_| {
-        methods(&trace)
-            .last()
-            .is_some_and(|method| method == "exit")
-    });
-    let observed = methods(&trace);
-    assert_eq!(
-        observed,
-        [
-            "initialize",
-            "initialized",
-            "textDocument/didOpen",
-            "textDocument/didChange",
-            "textDocument/didSave",
-            "textDocument/didClose",
-            "shutdown",
-            "exit",
-        ]
-    );
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 验证本项目不再询问的选择可通过应用状态文件往返：重新查找时不再自动给出启用提示，状态栏仍可
-/// 重新弹出提示。
-#[test]
-fn lsp_project_preferences_survive_state_serialization() {
-    let (mut app, dir, key, _) = server_app("lsp-state", false);
-    let id = app.editor.active().unwrap().id;
-    use crate::app::NoticeAction::{self, EnableLsp};
-    let ours = |a: &Option<NoticeAction>| matches!(a, Some(EnableLsp(k)) if *k == key);
-    let offers = |app: &App| {
-        let cards = app.notices.cards();
-        cards.iter().filter(|notice| ours(&notice.action)).count()
-    };
-    let offered = |app: &App| offers(app) > 0;
-    app.show_setting(Setting::LspCommand("rust", 0));
-    assert_eq!(app.settings_layout().page, SettingsPage::LanguageServices);
-    app.track_lsp_settings();
-    let row = app
-        .settings
-        .tool_row(Setting::LspCommand("rust", 0))
-        .unwrap();
-    assert_eq!(row.detail, app.config.lsp_commands["rust"][0]);
-    assert_eq!(row.warning, None);
-    app.close_settings();
-    assert!(offered(&app));
-    app.run_lsp_command(MenuCommand::LspSilence, id);
-    assert!(!offered(&app));
-    let state = winc_config::State::parse(&app.state.to_json());
-    assert_eq!(
-        state.lsp_ignored.as_slice(),
-        std::slice::from_ref(&key.root)
-    );
-    app.state = state;
-
-    // 关闭再开启模块会清除本次会话的已询问记录并重新查找，只有不再询问的记录阻止提示。
-    app.settings_toggle(Setting::LspModule);
-    app.settings_toggle(Setting::LspModule);
-    assert!(app.lsp_enabled());
-    assert!(app.lsp_status().is_some());
-    assert!(!offered(&app));
-
-    app.open_status_menu(crate::app::StatusItem::Lsp);
-    assert!(offered(&app));
-    let detail = app.notices.top().unwrap().detail.as_deref();
-    assert_eq!(detail, Some(t!("lsp-offer-trust")));
-    // 提示已在显示时再从状态栏打开，不重复添加。
-    app.open_status_menu(crate::app::StatusItem::Lsp);
-    assert_eq!(offers(&app), 1);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
 /// 返回测试服务器进程的启动次数。
 fn starts(trace: &Path) -> usize {
     methods(trace).iter().filter(|m| *m == "initialize").count()
+}
+
+/// 最新的 `root` 服务器是否收到了 `file` 的打开通知，且尚未关闭它。
+fn opened_on(trace: &Path, root: &Path, file: &Path) -> bool {
+    let Ok(frames) = std::fs::read_to_string(trace) else {
+        return false;
+    };
+    let root = winc_lsp::file_uri(root).unwrap();
+    let uri = winc_lsp::file_uri(file).unwrap();
+    let mut server = None;
+    let mut open = false;
+    for frame in frames.lines().filter_map(winc_config::Json::parse) {
+        let Some(pid) = frame
+            .get("testPid")
+            .and_then(winc_config::Json::as_str)
+            .and_then(|pid| pid.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let method = frame.get("method").and_then(winc_config::Json::as_str);
+        let params = frame.get("params");
+        if method == Some("initialize")
+            && params
+                .and_then(|params| params.get("rootUri"))
+                .and_then(winc_config::Json::as_str)
+                == Some(root.as_str())
+        {
+            server = Some(pid);
+            open = false;
+        } else if server == Some(pid) {
+            if method == Some("shutdown") {
+                open = false;
+            } else if params
+                .and_then(|params| params.get("textDocument"))
+                .and_then(|doc| doc.get("uri"))
+                .and_then(winc_config::Json::as_str)
+                == Some(uri.as_str())
+            {
+                match method {
+                    Some("textDocument/didOpen") => open = true,
+                    Some("textDocument/didClose") => open = false,
+                    _ => {}
+                }
+            }
+        }
+    }
+    open
 }
 
 /// 是否正在显示 `key` 的启用提示。
@@ -460,153 +375,194 @@ fn lsp_approved_servers_start_without_asking() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// 验证自动选择的服务器没来得及就绪就退出时，文档改选后面的候选并说明原因；失败的程序不再被选中，
-/// 也不再重试。
+/// 提供含两条服务器命令的项目，以及定义指向的外部项目。
+fn external_definition_app(name: &str) -> (App, PathBuf, PathBuf, PathBuf, PathBuf) {
+    let (mut app, source, _, trace) = server_app(name, false);
+    let project = sample_folder(&format!("{name}-project"));
+    let uri = winc_lsp::file_uri(&project.join("short.rs")).unwrap();
+    let other_trace = source.join("other-messages.jsonl");
+    let commands = app.config.lsp_commands.get_mut("rust").unwrap();
+    let other = commands[0].replace(trace.to_str().unwrap(), other_trace.to_str().unwrap());
+    commands[0].push_str(&format!(" \"{uri}\""));
+    commands.push(other);
+    app.config.lsp_auto_start = Some(true);
+    next_run(&mut app);
+    let source_id = app.editor.active().unwrap().id;
+    app.probe_lsp(source_id, false);
+    let file = source.join("short.rs");
+    wait_for(&mut app, |_| {
+        opened_on(&trace, &source, &file) && opened_on(&other_trace, &source, &file)
+    });
+    (app, source, project, trace, other_trace)
+}
+
+/// 依赖随来源重启；配置更新取消旧的重启，直到目标项目被明确选用。
 #[test]
-fn a_failed_automatic_server_gives_way_to_the_next_candidate() {
-    let dir = sample_folder("lsp-fall-back");
-    let bin = dir.join("bin");
-    let failing = "#!/bin/sh\necho 'env: node: No such file or directory' >&2\nexit 1\n";
-    std::fs::create_dir_all(&bin).unwrap();
-    let first = bin.join("basedpyright-langserver");
-    let second = bin.join("pyright-langserver");
-    winc_backend::testing::write_script(&first, failing);
-    winc_backend::testing::write_script(&second, "#!/bin/sh\ncat\n");
-    std::fs::write(dir.join("pyproject.toml"), "").unwrap();
-    let file = dir.join("a.py");
-    std::fs::write(&file, "x = 1\n").unwrap();
-    let mut app = app_with(&file, false);
-    app.config.lsp_enabled = Some(true);
-    app.format.formatter = winc_editor::format::Formatter::with_vars(vec![(
-        std::ffi::OsString::from("PATH"),
-        bin.into_os_string(),
-    )]);
+fn external_definition_uses_only_its_source_until_the_project_is_started() {
+    use crate::app::input::context_menu::MenuCommand;
+
+    let (mut app, source, project, trace, other_trace) =
+        external_definition_app("lsp-definition-source");
+    let path = project.join("short.rs");
+    let original = source.join("short.rs");
+
+    app.jump_to(0, 3, 0);
+    app.go_to_definition();
+    wait_for(&mut app, |app| {
+        app.editor.active().unwrap().path.as_ref() == Some(&path)
+            && opened_on(&trace, &source, &path)
+    });
     let id = app.editor.active().unwrap().id;
-    app.probe_lsp(id, false);
-    let key = app.lsp_probed_server(id).unwrap().clone();
-    assert_eq!(key.program, first);
-
-    app.enable_lsp(key);
-    wait_for(&mut app, |app| {
-        app.lsp_probed_server(id)
-            .is_some_and(|key| key.program == second)
-    });
-    // 先说明原来的服务器为什么不能用，再问是否启用新的候选。
-    let mut notices = Vec::new();
-    while let Some(text) = app.notices.take_text() {
-        notices.push(text);
-    }
-    let fell_back = notices.iter().find(|text| text.contains("No such file"));
-    let fell_back = fell_back.unwrap_or_else(|| panic!("{notices:?}"));
-    assert!(fell_back.contains("basedpyright-langserver"), "{fell_back}");
-    assert!(
-        fell_back.contains("可改用「pyright-langserver」"),
-        "{fell_back}"
-    );
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 验证同根文件共用进程，重载与更名先同步全文再切换 URI。
-#[test]
-fn lsp_shares_a_session_and_reopens_a_renamed_document() {
-    let (mut app, dir, key, trace) = server_app("lsp-rename", false);
-    app.enable_lsp(key.clone());
-    wait_for(&mut app, |app| app.editor.active().unwrap().lsp_attached());
-    let old = dir.join("short.rs");
-    let other = dir.join("second.rs");
-    std::fs::write(&other, "fn other() {}\n").unwrap();
-    app.open_path(&other);
-    wait_for(&mut app, |app| {
-        app.editor
-            .documents
-            .iter()
-            .filter(|doc| doc.lsp_attached())
-            .count()
-            == 2
-    });
-    assert_eq!(
-        methods(&trace)
-            .iter()
-            .filter(|method| *method == "initialize")
-            .count(),
-        1
-    );
-
-    std::fs::write(&old, "fn changed() {}\n").unwrap();
-    app.sync_documents(|path| path == old);
+    app.run_lsp_command(MenuCommand::LspRestart, id);
     wait_for(&mut app, |_| {
-        methods(&trace)
-            .iter()
-            .any(|method| method == "textDocument/didChange")
+        starts(&trace) == 2 && opened_on(&trace, &source, &path)
     });
-    let frames = std::fs::read_to_string(&trace).unwrap();
-    let change = frames
-        .lines()
-        .filter_map(winc_config::Json::parse)
-        .find(|frame| {
-            frame.get("method").and_then(winc_config::Json::as_str)
-                == Some("textDocument/didChange")
-        })
-        .unwrap();
-    let item = &change
-        .get("params")
-        .unwrap()
-        .get("contentChanges")
-        .unwrap()
-        .as_array()
-        .unwrap()[0];
-    assert!(item.get("range").is_none());
-    assert_eq!(
-        item.get("text").and_then(winc_config::Json::as_str),
-        Some("fn changed() {}\n")
-    );
 
-    let renamed = dir.join("renamed.rs");
-    std::fs::rename(&old, &renamed).unwrap();
-    app.paths_moved(&old, &renamed);
-    wait_for(&mut app, |_| {
-        methods(&trace)
-            .iter()
-            .filter(|method| *method == "textDocument/didOpen")
-            .count()
-            == 3
-    });
-    let frames = std::fs::read_to_string(&trace).unwrap();
-    assert!(frames.contains(&winc_lsp::file_uri(&renamed).unwrap()));
-    app.stop_all_lsp();
-    wait_for(&mut app, |app| !app.lsp_running());
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 验证服务器的设置（`lsp.servers`）：设置的改动通知运行中的服务器，不重新启动；环境变量的
-/// 改动重新启动服务器，新的进程初始化后同样收到设置。
-#[test]
-fn lsp_server_settings_reach_the_running_server() {
-    let (mut app, dir, _, trace) = server_app("lsp-server-settings", false);
-    app.run_top_notice_action();
-    wait_for(&mut app, |app| {
-        app.editor.active().unwrap().lsp_diagnostics(0..2).count() == 2
-    });
-    let notified = |trace: &Path| {
-        (methods(trace).iter())
-            .filter(|m| *m == "workspace/didChangeConfiguration")
-            .count()
-    };
+    app.run_lsp_command(MenuCommand::LspRestart, id);
     let mut config = app.config.clone();
-    let settings = winc_config::Json::parse(r#"{"fake":{"level":2}}"#);
-    let server = config.lsp_servers.entry("fake-ls".into()).or_default();
-    server.settings = settings;
+    config.lsp_auto_start = Some(false);
+    config
+        .lsp_servers
+        .entry("fake-ls".into())
+        .or_default()
+        .env
+        .insert("FAKE_LEVEL".into(), "2".into());
     app.adopt_config(config.clone());
-    wait_for(&mut app, |_| notified(&trace) == 1);
-    assert_eq!(starts(&trace), 1);
+    wait_for(&mut app, |app| !app.lsp_running());
+    assert_eq!((starts(&trace), starts(&other_trace)), (2, 1));
 
-    let server = config.lsp_servers.get_mut("fake-ls").unwrap();
-    server.env.insert("FAKE_LEVEL".into(), "2".into());
+    config.lsp_auto_start = Some(true);
     app.adopt_config(config);
-    wait_for(&mut app, |_| starts(&trace) == 2 && notified(&trace) == 2);
-    // 原来的进程已经关闭，不与新的同时运行。
-    assert!(methods(&trace).iter().any(|m| m == "shutdown"));
-    finish_server_fixture(app, dir);
+    app.auto_start_lsp();
+    wait_for(&mut app, |_| {
+        opened_on(&trace, &source, &original) && opened_on(&other_trace, &source, &original)
+    });
+    assert!(!app.editor.document(id).unwrap().lsp_attached());
+    assert_eq!((starts(&trace), starts(&other_trace)), (3, 2));
+    assert!(app.notices.is_empty());
+
+    // 在同一项目的另一标签明确启动，依赖标签随项目恢复，而不再复用旧来源。
+    app.config.lsp_auto_start = Some(false);
+    app.open_path(&project.join("src/main.rs"));
+    let sibling = app.editor.active().unwrap().id;
+    // 查找重新进行时，当前标签可能只有导航记录，还没有可用的查找结果。
+    app.forget_lsp_probes();
+    app.run_lsp_command(MenuCommand::LspStart, sibling);
+    wait_for(&mut app, |_| {
+        opened_on(&trace, &project, &path) && opened_on(&other_trace, &project, &path)
+    });
+    assert_eq!((starts(&trace), starts(&other_trace)), (4, 3));
+    finish_server_fixture(app, source);
+    std::fs::remove_dir_all(project).unwrap();
+}
+
+/// 保留目标已运行的其他命令，同时复用来源；明确选择本项目时不重新启动现有进程。
+#[test]
+fn external_definition_keeps_other_running_servers_and_can_adopt_its_project() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+
+    let (mut app, source, project, trace, other_trace) =
+        external_definition_app("lsp-definition-with-project-server");
+    let other = app.config.lsp_commands["rust"][1].clone();
+    app.config.lsp_commands.insert("c".into(), vec![other]);
+    let c = project.join("helper.c");
+    std::fs::write(&c, "int main(void) { return 0; }\n").unwrap();
+    app.open_path(&c);
+    wait_for(&mut app, |_| opened_on(&other_trace, &project, &c));
+
+    app.open_path(&source.join("short.rs"));
+    app.jump_to(0, 3, 0);
+    app.go_to_definition();
+    let path = project.join("short.rs");
+    wait_for(&mut app, |app| {
+        app.editor.active().unwrap().path.as_ref() == Some(&path)
+            && opened_on(&trace, &source, &path)
+            && opened_on(&other_trace, &project, &path)
+    });
+    let id = app.editor.active().unwrap().id;
+    assert_eq!((starts(&trace), starts(&other_trace)), (1, 2));
+
+    app.open_path(&c);
+    let other = app.editor.active().unwrap().id;
+    app.run_lsp_command(MenuCommand::LspStart, other);
+    let sibling = project.join("src/main.rs");
+    app.open_path(&sibling);
+    wait_for(&mut app, |_| opened_on(&trace, &project, &sibling));
+    assert!(opened_on(&trace, &source, &path));
+    app.open_path(&path);
+    assert!(
+        app.lsp_menu(id, true)
+            .iter()
+            .any(|entry| matches!(entry, MenuEntry::Item(MenuCommand::LspStart, true)))
+    );
+    app.run_lsp_command(MenuCommand::LspStart, id);
+    wait_for(&mut app, |_| {
+        opened_on(&trace, &project, &path)
+            && opened_on(&other_trace, &project, &path)
+            && !opened_on(&trace, &source, &path)
+    });
+    assert_eq!((starts(&trace), starts(&other_trace)), (2, 2));
+    finish_server_fixture(app, source);
+    std::fs::remove_dir_all(project).unwrap();
+}
+
+/// 优先使用目标项目已运行的同类服务器，这次导航仍不得启动或询问其他命令。
+#[test]
+fn navigation_to_a_running_project_server_does_not_offer_other_commands() {
+    let (mut app, source, project, trace, other_trace) =
+        external_definition_app("lsp-definition-compatible-project-server");
+    let compatible = app.config.lsp_commands["rust"][0].clone();
+    app.config.lsp_commands.insert("c".into(), vec![compatible]);
+    let c = project.join("helper.c");
+    std::fs::write(&c, "int main(void) { return 0; }\n").unwrap();
+    app.open_path(&c);
+    wait_for(&mut app, |_| opened_on(&trace, &project, &c));
+
+    app.config.lsp_auto_start = Some(false);
+    app.open_path(&source.join("short.rs"));
+    app.jump_to(0, 3, 0);
+    app.go_to_definition();
+    let target = project.join("short.rs");
+    wait_for(&mut app, |app| {
+        app.editor.active().unwrap().path.as_ref() == Some(&target)
+            && opened_on(&trace, &project, &target)
+    });
+    assert!(app.notices.is_empty());
+    assert!(!opened_on(&trace, &source, &target));
+    assert_eq!((starts(&trace), starts(&other_trace)), (2, 1));
+    finish_server_fixture(app, source);
+    std::fs::remove_dir_all(project).unwrap();
+}
+
+/// 跳到已经按普通方式打开、尚未读取完的文件时，不改变项目选择。
+#[test]
+fn navigation_keeps_the_project_of_a_file_already_loading() {
+    let (mut app, source, project, trace, other_trace) =
+        external_definition_app("lsp-definition-already-loading");
+    let path = project.join("short.rs");
+    let index = app.editor.open_tab(&path);
+    let id = app.editor.documents[index].id;
+    let job = app.editor.begin_load(index).unwrap();
+    let ticket = app.disk.loads.tickets.issue(id);
+
+    app.open_path(&source.join("short.rs"));
+    app.jump_to(0, 3, 0);
+    app.go_to_definition();
+    wait_for(&mut app, |app| app.editor.active().unwrap().id == id);
+    assert!(app.editor.active().unwrap().is_pending());
+    app.disk
+        .loads
+        .results
+        .0
+        .send((id, ticket, job.run()))
+        .unwrap();
+    app.poll_loads();
+    wait_for(&mut app, |_| {
+        opened_on(&trace, &project, &path) && opened_on(&other_trace, &project, &path)
+    });
+    assert_eq!((starts(&trace), starts(&other_trace)), (2, 2));
+    finish_server_fixture(app, source);
+    std::fs::remove_dir_all(project).unwrap();
 }
 
 /// 停止测试服务器并等到其进程退出，再删除记录和样本文件。

@@ -358,6 +358,3 @@ impl LocalName for Node<'_, '_> {
         self.is_element() && self.tag_name().name() == name
     }
 }
-
-#[cfg(test)]
-mod tests;

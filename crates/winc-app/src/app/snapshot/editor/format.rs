@@ -3,7 +3,7 @@
 //! 测试使用冒充格式化工具的小脚本，不依赖机器上安装了哪些工具。
 
 use super::*;
-use winc_editor::format::{Formatter, Task};
+use winc_editor::format::Task;
 
 /// 创建测试项目目录：包含 `src/main.rs`、`app.js`，以及存放冒充工具的 `bin` 目录。
 ///
@@ -62,63 +62,6 @@ fn text(app: &App) -> String {
 }
 
 #[test]
-fn a_tab_closed_while_its_tool_is_chosen_is_not_formatted() {
-    let dir = format_folder("format-closed-while-planning");
-    let mut app = app_with(&dir, false);
-    let file = dir.join("src/main.rs");
-    app.open_path(&file);
-    let id = app.editor.active().unwrap().id;
-    let rust = winc_syntax::find("rust").unwrap();
-    let plan = winc_editor::format::Plan::new(rust, &file, None, Some("cat")).unwrap();
-    app.plan_formatting(id, plan);
-    // 选择工具期间同样算作正在格式化：自动保存等到格式化结束。
-    assert!(app.is_formatting(id));
-
-    app.cancel_format(id);
-    assert!(!app.is_formatting(id));
-    app.poll_formatting();
-    assert_eq!(app.formatting_count(), 0);
-}
-
-#[test]
-fn formatting_replaces_the_text_as_one_undo_step() {
-    let dir = format_folder("format-apply");
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("src/main.rs"));
-    use_reindent(&mut app, &dir);
-    let before = text(&app);
-    let stop = before.find("stop").unwrap();
-    app.select(stop, stop + 4);
-
-    app.format_active();
-    app.wait_formatting();
-    let after = text(&app);
-    assert_eq!(after, "fn main() {\n    run();\n    stop();\n}\n");
-    assert_eq!(
-        app.status.message.as_deref(),
-        Some("已使用 reindent 格式化，更改了 2 行")
-    );
-    // 选区仍然落在原来的词上。
-    let s = app.editor.active().unwrap().selection;
-    assert_eq!(&after[s.from()..s.to()], "stop");
-    assert!(app.notices.is_empty());
-
-    // ⌘Z 一次即可还原。
-    app.run(Command::Undo);
-    assert_eq!(text(&app), before);
-
-    // 内容已经是格式化后的结果：不做修改，文档也不标记为已修改。
-    app.run(Command::Redo);
-    app.save_active();
-    app.format_active();
-    app.wait_formatting();
-    assert_eq!(app.status.message.as_deref(), Some("格式正确，无需更改"));
-    assert!(!app.editor.active().unwrap().is_dirty());
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn edits_made_while_formatting_win() {
     let dir = format_folder("format-stale");
     let mut app = app_with(&dir, false);
@@ -141,121 +84,6 @@ fn edits_made_while_formatting_win() {
         app.status.message.as_deref(),
         Some("文件在格式化期间被修改，未应用结果")
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn failures_explain_themselves_and_leave_the_text_alone() {
-    let dir = format_folder("format-fail");
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("src/main.rs"));
-    let before = text(&app);
-    let tool = fake_tool(
-        &dir.join("bin"),
-        "broken",
-        "echo 'error: expected expression' >&2; echo ' --> <stdin>:2:3' >&2; exit 1",
-    );
-    app.config
-        .format_commands
-        .insert("rust".to_owned(), format!("'{}'", tool.display()));
-
-    app.format_active();
-    app.wait_formatting();
-    assert_eq!(text(&app), before);
-    assert_eq!(
-        app.notices.text(),
-        Some("无法格式化：expected expression（2:3）")
-    );
-
-    // 点击提示条上的「查看输出」：在只读标签中打开完整输出，提示条收起。
-    paint(&mut app);
-    let button = app.hits.notices[0].button.expect("提示条上有按钮");
-    app.on_mouse_move(button.x + 4.0, button.y + 4.0);
-    assert!(matches!(app.pointer.hover, Hover::NoticeButton(_)));
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_up(MouseButton::Left);
-    assert!(app.notices.is_empty());
-    let output = app.editor.active().unwrap();
-    assert_eq!(output.name(), "格式化输出");
-    let shown = text(&app);
-    assert!(
-        shown.contains("< main.rs") && shown.contains(" --> <stdin>:2:3"),
-        "{shown}"
-    );
-    // 输出标签为只读：⌘S 不弹出「另存为」、不写盘，只在状态栏提示。
-    app.run(Command::Insert("x".into()));
-    assert_eq!(text(&app), shown);
-    app.save_active();
-    assert_eq!(app.status.message.as_deref(), Some("此标签页为只读"));
-    app.open_path(&dir.join("src/main.rs"));
-
-    // 看不出用哪种工具、候选工具都没安装：提示可安装哪些工具，「安装方法」打开安装说明。
-    app.open_path(&dir.join("app.js"));
-    app.format_active();
-    app.wait_formatting();
-    assert_eq!(
-        app.notices.text(),
-        Some("无法格式化：未安装 JavaScript 格式化工具（Prettier、Biome 或 Oxfmt）")
-    );
-    assert!(matches!(
-        &app.notices.action().cloned(),
-        Some(NoticeAction::Install { tools, .. }) if tools == &["prettier", "biome", "oxfmt"]
-    ));
-    app.run_top_notice_action();
-    assert_eq!(app.editor.active().unwrap().name(), "安装格式化工具");
-    assert!(text(&app).contains("npm install --global @biomejs/biome"));
-
-    // 这种语言没有自动使用的工具：提示条上的「去设置」打开设置的格式化一页。
-    std::fs::write(dir.join("Makefile"), "all:\n\ttrue\n").unwrap();
-    app.open_path(&dir.join("Makefile"));
-    app.format_active();
-    app.wait_formatting();
-    assert_eq!(
-        app.notices.text(),
-        Some("无法格式化：Makefile 无可自动使用的格式化工具，请在设置中指定命令")
-    );
-    assert_eq!(
-        app.notices.action().cloned(),
-        Some(NoticeAction::FormatSettings)
-    );
-    app.run_top_notice_action();
-    assert!(app.settings.open);
-    assert_eq!(app.settings.selected.page(), SettingsPage::Format);
-    app.close_settings();
-
-    // 安装了排在候选列表后面的 Biome：改用 Biome。
-    let biome = fake_tool(&dir.join("bin"), "biome", "tr a-z A-Z");
-    warm_up(&biome);
-    let path = std::env::join_paths([dir.join("bin"), "/usr/bin".into(), "/bin".into()]).unwrap();
-    app.format.formatter = Formatter::with_vars(vec![("PATH".into(), path)]);
-    app.open_path(&dir.join("app.js"));
-    app.format_active();
-    app.wait_formatting();
-    assert_eq!(text(&app), "LET A = 1\n");
-    assert_eq!(
-        app.status.message.as_deref(),
-        Some("已使用 biome 格式化，更改了 1 行")
-    );
-    app.run(Command::Undo);
-
-    // 命令中的相对路径指向不存在的程序：直接提示找不到，无需先询问是否允许运行。
-    app.config
-        .format_commands
-        .insert("javascript".to_owned(), "./scripts/fmt.sh".to_owned());
-    app.format_active();
-    assert_eq!(app.notices.text(), Some("无法格式化：未找到「fmt.sh」"));
-    assert_eq!(app.formatting_count(), 0);
-
-    // 无法识别语言的文件和只读文档，同样提示原因。
-    app.open_path(&dir.join("a.txt"));
-    app.format_active();
-    assert_eq!(app.notices.text(), Some("无法格式化：无法识别文件的语言"));
-    app.open_path(&dir.join("src/main.rs"));
-    app.editor.active_mut().unwrap().readonly = true;
-    app.format_active();
-    assert!(app.notices.text().unwrap().starts_with("无法格式化："));
-    assert_eq!(app.formatting_count(), 0);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

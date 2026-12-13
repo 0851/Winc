@@ -316,6 +316,3 @@ fn fold_of(side: usize, start: usize, ranges: &[FoldRange]) -> CodeFold {
         .map_or(start, |r| r.end);
     CodeFold { side, start, end }
 }
-
-#[cfg(test)]
-mod tests;

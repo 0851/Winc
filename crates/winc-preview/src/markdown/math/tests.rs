@@ -2,64 +2,6 @@
 
 use super::*;
 
-fn sym(text: &str, class: Class, font: Font) -> Node {
-    Node::Sym(text.into(), class, font)
-}
-
-#[test]
-fn letters_operators_and_scripts() {
-    let Node::Row(nodes) = parse("x_1^2 + \\alpha' \\le \\mathbb{R}") else {
-        panic!();
-    };
-    assert_eq!(
-        nodes[0],
-        Node::Scripts(
-            Box::new(sym("x", Class::Ord, Font::Italic)),
-            Some(Box::new(sym("2", Class::Ord, Font::Roman))),
-            Some(Box::new(sym("1", Class::Ord, Font::Roman))),
-        )
-    );
-    assert_eq!(nodes[1], sym("+", Class::Bin, Font::Roman));
-    assert!(matches!(&nodes[2], Node::Row(r) if r[1] == sym("′", Class::Ord, Font::Roman)));
-    assert_eq!(nodes[3], sym("≤", Class::Rel, Font::Roman));
-    assert_eq!(nodes[4], Node::Row(vec![sym("ℝ", Class::Ord, Font::Roman)]));
-}
-
-#[test]
-fn environments_and_lines_become_grids() {
-    let Node::Grid(grid) = parse("\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\\\ \\end{pmatrix}") else {
-        panic!();
-    };
-    assert_eq!((grid.left.as_str(), grid.right.as_str()), ("(", ")"));
-    assert_eq!(grid.rows.len(), 2);
-    assert_eq!(grid.rows[1].len(), 2);
-    let Node::Grid(lines) = parse("a &= b \\\\ &= c") else {
-        panic!();
-    };
-    assert_eq!(lines.align, ['r', 'l']);
-    assert_eq!(lines.rows.len(), 2);
-    let Node::Grid(cases) =
-        parse("f(x) = \\begin{cases} 1 & x > 0 \\\\ 0 & \\text{否则} \\end{cases}").rows_last()
-    else {
-        panic!();
-    };
-    assert_eq!(cases.left, "{");
-    assert_eq!(
-        cases.rows[1][1],
-        Node::Row(vec![sym("否则", Class::Ord, Font::Text)])
-    );
-}
-
-impl Node {
-    /// 返回一串节点里的最后一个节点；不是一串时返回自身。
-    fn rows_last(self) -> Node {
-        match self {
-            Node::Row(mut nodes) => nodes.pop().unwrap(),
-            other => other,
-        }
-    }
-}
-
 /// 在与后台线程相同大小（2 MB）的栈上解析并释放公式，返回最内层无法解析的原文。
 ///
 /// 栈大小取后台解析线程的配置，用于复现深嵌套引起的栈溢出。

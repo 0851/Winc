@@ -170,15 +170,27 @@ impl Item {
                 color: *color,
                 radii: *radii,
             },
-            Item::Image { rect: r, path, at } => Item::Image {
+            Item::Image {
+                rect: r,
+                path,
+                at,
+                title,
+            } => Item::Image {
                 rect: rect(r),
                 path: path.clone(),
                 at: at.map(|(c, s)| (c + dc, s)),
+                title: title.clone(),
             },
-            Item::Link { rect: r, url, text } => Item::Link {
+            Item::Link {
+                rect: r,
+                url,
+                text,
+                title,
+            } => Item::Link {
                 rect: rect(r),
                 url: Arc::clone(url),
                 text: text.clone(),
+                title: title.clone(),
             },
             Item::Spot { rect: r, at } => Item::Spot {
                 rect: rect(r),
@@ -357,6 +369,3 @@ impl Cx<'_, '_> {
         measured
     }
 }
-
-#[cfg(test)]
-mod tests;

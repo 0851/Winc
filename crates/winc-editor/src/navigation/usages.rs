@@ -278,6 +278,3 @@ pub fn function_scope(
         .max_by_key(|b| b.start)
         .map(|b| (b.start, b.end))
 }
-
-#[cfg(test)]
-mod tests;

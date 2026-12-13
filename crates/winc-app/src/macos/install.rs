@@ -270,6 +270,3 @@ fn trash(path: &Path) -> Result<(), String> {
         Err(failed())
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -41,7 +41,7 @@ impl App {
             self.raise();
         }
         let selection = request.selection;
-        self.open_path_then(&path, move |app| {
+        self.open_lsp_path_then(&path, self.lsp_source(wake), move |app| {
             let Some(range) = selection else {
                 return;
             };

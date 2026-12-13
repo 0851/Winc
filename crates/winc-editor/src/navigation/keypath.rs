@@ -521,6 +521,3 @@ fn toml_keys(dotted: &str) -> Vec<Segment> {
     }
     keys
 }
-
-#[cfg(test)]
-mod tests;

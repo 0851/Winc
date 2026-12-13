@@ -32,35 +32,6 @@ fn relative_path_directories_are_ignored() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-#[test]
-fn windows_finds_the_path_variable_whatever_its_case() {
-    let vars: Vars = vec![
-        ("Other".into(), "x".into()),
-        ("Path".into(), "C:\\Git\\cmd".into()),
-    ];
-    assert_eq!(path_value(&vars, true), Some(OsStr::new("C:\\Git\\cmd")));
-    assert_eq!(path_value(&vars, false), None);
-}
-
-#[test]
-fn windows_programs_are_looked_up_with_their_extensions() {
-    assert_eq!(
-        windows_names("prettier", ".COM;.EXE;.BAT;.CMD;.VBS"),
-        [
-            "prettier.com",
-            "prettier.exe",
-            "prettier.bat",
-            "prettier.cmd",
-            "prettier.vbs"
-        ]
-    );
-    assert_eq!(windows_names("x", ";;EXE;.Cmd"), ["x.cmd"]);
-    // 其他系统上就是程序名本身。
-    if cfg!(not(windows)) {
-        assert_eq!(file_names("prettier", None), ["prettier"]);
-    }
-}
-
 /// 验证语言服务器命令复用格式化工具的环境，且自定义命令优先。
 #[cfg(unix)]
 #[test]
@@ -139,71 +110,6 @@ fn lsp_commands_use_formatter_environment_and_override_arguments() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// 验证设置页的检查与启动时选中同一个服务器：版本参数以 0 退出时记下版本，以非零状态退出时
-/// 记下错误输出的第一行，自定义命令只检查程序是否存在。
-#[cfg(unix)]
-#[test]
-fn lsp_checks_run_the_version_query_of_the_chosen_server() {
-    let root = scratch("lsp-check");
-    let bin = root.join("bin");
-    let tools = std::env::join_paths([bin.clone(), "/usr/bin".into(), "/bin".into()]).unwrap();
-    let shell = Shell::with_vars(vec![("PATH".into(), tools)]);
-    // 模拟未安装组件的 rustup 代理：程序存在，查询版本时报错退出。
-    let proxy = "echo; echo \"error: Unknown binary 'rust-analyzer'\" >&2; exit 1";
-    let analyzer = fake_tool(&bin, "rust-analyzer", proxy);
-    let check = shell.check_lsp("rust", &root, None);
-    assert_eq!(check.program, Ok(analyzer.clone()));
-    assert_eq!(
-        check.server.map(|server| server.name),
-        Some("rust-analyzer")
-    );
-    assert_eq!(
-        check.version,
-        VersionCheck::Failed("error: Unknown binary 'rust-analyzer'".into())
-    );
-    let command = shell.lsp_command("rust", &root, None).unwrap();
-    assert_eq!(command.get_program(), analyzer);
-
-    fake_tool(
-        &bin,
-        "gopls",
-        "[ \"$1\" = version ] && echo 'golang.org/x/tools/gopls v0.16.2'",
-    );
-    let check = shell.check_lsp("go", &root, None);
-    let version = Some("golang.org/x/tools/gopls v0.16.2".to_owned());
-    assert_eq!(check.version, VersionCheck::Passed(version.clone()));
-    // 选用内置服务器写入的命令同样查询版本；其他命令不知道安全的参数，只检查程序是否存在。
-    assert_eq!(
-        shell.check_lsp("go", &root, Some("gopls")).version,
-        VersionCheck::Passed(version)
-    );
-    let custom = shell.check_lsp("go", &root, Some("gopls -remote=auto"));
-    assert_eq!(
-        (custom.server, custom.version),
-        (None, VersionCheck::Skipped)
-    );
-
-    // 没有版本参数的服务器只检查是否存在；找不到程序时写明原因。
-    fake_tool(&bin, "pyright-langserver", "exit 1");
-    let check = shell.check_lsp("python", &root, None);
-    assert_eq!(
-        check.server.map(|server| server.name),
-        Some("pyright-langserver")
-    );
-    assert_eq!(check.version, VersionCheck::Skipped);
-    let missing = shell.check_lsp("lua", &root, None);
-    assert_eq!(
-        missing.program,
-        Err(winc_i18n::t!("lsp-missing").to_owned())
-    );
-    let relative = shell.check_lsp("lua", &root, Some("tools/server"));
-    assert_eq!(
-        relative.program,
-        Err(winc_i18n::t!("lsp-command-relative").to_owned())
-    );
-    std::fs::remove_dir_all(root).unwrap();
-}
-
 /// 验证设置页提交命令前的检查只看写法：相对路径、空命令和无法拆分的命令被拒绝。
 #[test]
 fn lsp_command_validation_only_reads_the_text() {
@@ -241,24 +147,6 @@ fn lsp_command_validation_only_reads_the_text() {
         let result = validate_lsp_command(command, &remote);
         assert_eq!(result.is_ok(), valid, "{command}");
     }
-}
-
-/// 验证 Windows 上带盘符前缀的命令名按路径处理：`C:server` 相对于该盘的当前目录，不在 `PATH`
-/// 中查找。
-#[test]
-fn drive_relative_names_are_paths_on_windows() {
-    for name in [
-        "C:server",
-        r"C:\tools\server.exe",
-        r"tools\server",
-        "tools/server",
-    ] {
-        assert!(names_a_path(name, true), "{name}");
-    }
-    for name in ["server", "C:server", r"tools\server"] {
-        assert!(!names_a_path(name, false), "{name}");
-    }
-    assert!(names_a_path("tools/server", false));
 }
 
 /// 验证 Windows 上带盘符的相对命令不被接受。

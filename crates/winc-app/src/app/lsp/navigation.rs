@@ -1,4 +1,4 @@
-//! 在诊断之间跳转，以及转到定义、转到实现、查找引用的协议结果。
+//! 在诊断之间跳转，处理符号导航的协议结果。
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -7,10 +7,10 @@ use std::sync::mpsc;
 use ropey::Rope;
 use winc_core::Lines;
 use winc_editor::LARGE_FILE;
-use winc_lsp::Severity;
+use winc_lsp::{NavigationKind, Severity};
 
 use super::*;
-use crate::app::editor::definition::{Place, PlacesKind, local_place, merge_lines};
+use crate::app::editor::definition::{Place, PlacesKind, ProtocolRange, local_place, merge_lines};
 
 impl App {
     /// 跳到下一处或上一处非提示级诊断，越过文档边界时从另一端继续。
@@ -54,8 +54,8 @@ impl App {
 pub(super) enum Goal {
     /// 转到定义。
     Definition,
-    /// 转到实现：只以服务器的结果为准，没有结果时提示，不回退到文本查找。
-    Implementation,
+    /// 仅使用服务器返回的目标位置。
+    Symbol(NavigationKind),
     /// 查找引用（`⇧F12`）。
     References,
     /// 光标原本就在定义上时转到定义：列出用法，没有用法时提示，不回退到文本查找。
@@ -84,21 +84,25 @@ impl App {
         })
     }
 
-    /// 转到光标处符号的实现。只由语言服务器查找，同名但无关的文本不算实现。
-    pub(in crate::app) fn go_to_implementation(&mut self) {
-        if !self.lsp_implementation_available() {
-            self.hint_at_name(t!("editor-implementation-unavailable"));
-        } else if !self.lsp_request_places(Goal::Implementation) {
+    /// 查询光标处符号的目标位置，没有结果时显示提示。
+    pub(in crate::app) fn go_to_lsp_symbol(&mut self, kind: NavigationKind) {
+        if !self.lsp_navigation_available(kind) {
+            self.hint_at_name(match kind {
+                NavigationKind::Implementation => t!("editor-implementation-unavailable"),
+                NavigationKind::Declaration => t!("editor-declaration-unavailable"),
+                NavigationKind::TypeDefinition => t!("editor-type-definition-unavailable"),
+            });
+        } else if !self.lsp_request_places(Goal::Symbol(kind)) {
             self.hint_at_name(t!("editor-definition-no-name"));
         }
     }
 
-    /// 当前文档是否关联了支持查找实现的已就绪服务器。
-    pub(in crate::app) fn lsp_implementation_available(&self) -> bool {
-        self.lsp_any(|caps| caps.implementation)
+    /// 当前文档是否关联了支持此跳转的已就绪服务器。
+    pub(in crate::app) fn lsp_navigation_available(&self, kind: NavigationKind) -> bool {
+        self.lsp_any(|caps| kind.supported(caps))
     }
 
-    /// 按 `goal` 向服务器查询光标处名字的定义、实现或引用，返回是否已发出请求。
+    /// 向服务器查询光标处符号的位置，返回是否已发出请求。
     fn lsp_request_places(&mut self, goal: Goal) -> bool {
         use features::Feature;
 
@@ -125,8 +129,8 @@ impl App {
                 Goal::Definition if caps.definition => {
                     Some(winc_lsp::Request::Definition(position))
                 }
-                Goal::Implementation if caps.implementation => {
-                    Some(winc_lsp::Request::Implementation(position))
+                Goal::Symbol(kind) if kind.supported(caps) => {
+                    Some(winc_lsp::Request::Navigate(kind, position))
                 }
                 _ => None,
             }
@@ -135,12 +139,13 @@ impl App {
 
     /// 处理服务器报告的位置：只有一处时直接跳转，多处时列出供选择。
     ///
-    /// 定义只指向光标所在的名字时改为查询用法。查询失败或没有结果时，定义和引用回退到文本查找；
-    /// 实现和从定义上发起的用法查询以服务器为准，只提示没有结果。
+    /// 定义只指向光标所在的名字时改为查询用法。
+    /// 查询失败或没有结果时，定义和引用回退到文本查找，其余查询只显示提示。
     pub(super) fn lsp_navigation_result(
         &mut self,
         goal: Goal,
         name: String,
+        wake: u64,
         encoding: winc_lsp::PositionEncoding,
         result: Result<winc_lsp::Response, winc_lsp::RequestError>,
     ) {
@@ -150,7 +155,7 @@ impl App {
         let mut locations = match result {
             Ok(
                 Response::Definition(locations)
-                | Response::Implementation(locations)
+                | Response::Navigation(locations)
                 | Response::References(locations),
             ) => locations,
             _ => Vec::new(),
@@ -167,9 +172,10 @@ impl App {
             }
             return;
         }
+        let source = self.lsp_source(wake);
         let items: Vec<_> = locations
             .into_iter()
-            .filter_map(|location| self.lsp_place(location, encoding, &name))
+            .filter_map(|location| self.lsp_place(location, source.clone(), encoding, &name))
             .collect();
         match (goal, items.as_slice()) {
             (Goal::Definition, []) => return self.text_definition(),
@@ -177,16 +183,26 @@ impl App {
             (Goal::Usages, []) => {
                 return self.hint_at_name(t!("editor-usages-not-found", name = name.as_str()));
             }
-            (Goal::Implementation, []) => {
-                let hint = t!("editor-implementation-not-found", name = name.as_str());
-                return self.hint_at_name(hint);
+            (Goal::Symbol(kind), []) => {
+                let name = name.as_str();
+                return self.hint_at_name(match kind {
+                    NavigationKind::Implementation => {
+                        t!("editor-implementation-not-found", name = name)
+                    }
+                    NavigationKind::Declaration => t!("editor-declaration-not-found", name = name),
+                    NavigationKind::TypeDefinition => {
+                        t!("editor-type-definition-not-found", name = name)
+                    }
+                });
             }
             (_, [only]) => return self.open_place(only, &name),
             _ => {}
         }
         let kind = match goal {
             Goal::Definition => PlacesKind::Definitions,
-            Goal::Implementation => PlacesKind::Implementations,
+            Goal::Symbol(NavigationKind::Implementation) => PlacesKind::Implementations,
+            Goal::Symbol(NavigationKind::Declaration) => PlacesKind::Declarations,
+            Goal::Symbol(NavigationKind::TypeDefinition) => PlacesKind::TypeDefinitions,
             Goal::References | Goal::Usages => PlacesKind::Usages,
         };
         if items.iter().all(|place| place.col.is_some()) {
@@ -237,13 +253,16 @@ impl App {
 
     /// 列出协议导航的多处结果。
     ///
-    /// 用法按当前文件在前、其余按路径和行号排列，同一行的几处合并成一项；合并后只剩一处时直接
-    /// 跳转。定义和实现保持服务器给出的顺序。
+    /// 用法按当前文件在前、其余按路径和行号排列，同一行的几处合并成一项。
+    /// 合并后只剩一处时直接跳转。其他结果保持服务器给出的顺序。
     fn list_lsp_places(&mut self, kind: PlacesKind, name: String, mut items: Vec<Place>) {
         if kind == PlacesKind::Usages {
             let from = self.editor.active().and_then(|doc| doc.path.clone());
             let key = |p: &Place| {
-                let range = p.protocol_range.map(|(_, range)| range.start);
+                let range = p
+                    .protocol_range
+                    .as_ref()
+                    .map(|location| location.range.start);
                 (
                     Some(&p.path) != from.as_ref(),
                     p.relative.clone(),
@@ -287,11 +306,16 @@ impl App {
     pub(super) fn lsp_place(
         &self,
         location: winc_lsp::Location,
+        source: Option<LspSource>,
         encoding: winc_lsp::PositionEncoding,
         name: &str,
     ) -> Option<Place> {
         let path = self.lsp_uri_path(&location.uri)?;
-        let range = location.selection;
+        let target = ProtocolRange {
+            source,
+            encoding,
+            range: location.selection,
+        };
         let relative = winc_editor::display_path(&path, self.editor.root());
         // 待加载标签也有空的占位 Rope，预览和行号校验需要文件的实际内容。
         if let Some(rope) = self
@@ -301,38 +325,33 @@ impl App {
             .find(|doc| !doc.is_pending() && doc.path.as_ref() == Some(&path))
             .and_then(|doc| doc.text().rope())
         {
-            return place_in(&path, &relative, rope, encoding, range);
+            return place_in(&path, &relative, rope, target);
         }
         Some(Place {
             path,
             relative,
-            line: range.start.line,
+            line: target.range.start.line,
             col: None,
-            protocol_range: Some((encoding, range)),
+            protocol_range: Some(target),
             preview: name.to_owned(),
             marks: Vec::new(),
         })
     }
 }
 
-/// 返回内容为 `text` 的文件中协议范围 `range` 所在的位置，预览是范围起点所在的那一行。
-fn place_in(
-    path: &Path,
-    relative: &str,
-    text: &Rope,
-    encoding: winc_lsp::PositionEncoding,
-    range: winc_lsp::Range,
-) -> Option<Place> {
+/// 返回协议位置及其起点所在行的预览。
+fn place_in(path: &Path, relative: &str, text: &Rope, target: ProtocolRange) -> Option<Place> {
+    let range = target.range;
     let line = range.start.line;
     // 范围的终点可以指向文件末尾，预览的起点必须位于实际存在的行。
     if line >= text.len_lines() {
         return None;
     }
-    let chars = encoding.char_range(text, range)?;
+    let chars = target.encoding.char_range(text, range)?;
     let col = chars.start - text.line_to_char(line);
     let end = chars.end.min(text.line_to_char(line + 1));
     let mut place = local_place(path, relative, text, line, col, end - chars.start);
-    place.protocol_range = Some((encoding, range));
+    place.protocol_range = Some(target);
     Some(place)
 }
 
@@ -344,7 +363,10 @@ fn read_previews(items: Vec<Place>) -> Vec<Place> {
     items
         .into_iter()
         .map(|place| {
-            let Some((encoding, range)) = place.protocol_range.filter(|_| place.col.is_none())
+            let Some(target) = place
+                .protocol_range
+                .as_ref()
+                .filter(|_| place.col.is_none())
             else {
                 return place;
             };
@@ -352,7 +374,7 @@ fn read_previews(items: Vec<Place>) -> Vec<Place> {
                 .entry(place.path.clone())
                 .or_insert_with(|| read_text(&place.path));
             text.as_ref()
-                .and_then(|text| place_in(&place.path, &place.relative, text, encoding, range))
+                .and_then(|text| place_in(&place.path, &place.relative, text, target.clone()))
                 .unwrap_or(place)
         })
         .collect()

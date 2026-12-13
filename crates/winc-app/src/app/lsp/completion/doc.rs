@@ -30,6 +30,8 @@ enum Watched {
 pub(super) struct DocState {
     /// 选中候选的来源标识，列表关闭时为 `None`。
     watched: Option<Watched>,
+    /// 当前显示的说明所属的服务器候选，等待新说明时保留原下标。
+    shown: Option<usize>,
     /// 请求获取选中候选说明的时间；无需获取时为 `None`。
     due: Option<Instant>,
     /// 卡片显示的说明行，为空时不显示卡片。
@@ -133,6 +135,17 @@ impl App {
             .then_some((&doc.lines, &doc.layout))
     }
 
+    /// 返回提供当前补全说明的服务器唤醒标识。
+    pub(in crate::app::lsp) fn lsp_completion_doc_wake(&self) -> Option<u64> {
+        let completion = &self.lsp.completion;
+        let (key, _) = completion
+            .list
+            .as_ref()?
+            .sources
+            .get(completion.doc.shown?)?;
+        Some(self.link.shared.lsp.borrow().get(key)?.wake)
+    }
+
     /// 返回说明卡片的排版缓存。
     pub(in crate::app::lsp) fn lsp_completion_doc_layout(&self) -> &RefCell<TipLayout> {
         &self.lsp.completion.doc.layout
@@ -183,6 +196,7 @@ impl App {
             return;
         };
         let lines = doc_lines(item.detail.as_deref(), item.documentation.as_ref());
+        self.lsp.completion.doc.shown = Some(index);
         self.lsp.completion.doc.lines = lines;
         self.request_redraw();
     }
@@ -200,6 +214,7 @@ impl App {
             return;
         };
         let preview = self.preview_snippet(entry.body());
+        self.lsp.completion.doc.shown = None;
         self.lsp.completion.doc.lines = snippet_doc_lines(&entry.description, &preview);
         self.request_redraw();
     }

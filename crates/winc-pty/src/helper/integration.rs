@@ -17,14 +17,14 @@ use std::path::Path;
 use winc_pty::scripts::{BASH, FISH, PYTHON, ZSH};
 
 /// 在 WSL 发行版内启动 shell 并注入集成脚本的脚本。
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 const WSL: &[(&str, &str)] = winc_pty::scripts::LAUNCH;
 
 /// 在发行版内运行 `WSL` 脚本的命令，`$0` 是脚本目录的 Windows 路径。
 ///
 /// 命令写成单行，避免换行符经 `wsl.exe` 的命令行传递时发生变化。脚本不可读时（如发行版未挂载
 /// Windows 磁盘）启动不带集成的 shell，终端仍可使用。
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 const WSL_RUN: &str = r#"d=$(wslpath -u "$0" 2>/dev/null) && [ -r "$d/wsl.sh" ] && exec sh "$d/wsl.sh" "$d"; unset WINC_NONCE WINC_PYTHON; exec "${SHELL:-/bin/sh}" -l"#;
 
 /// 通过 `WSLENV` 从 Windows 传给发行版的环境变量：集成脚本用到的变量，以及程序据此判断终端能力的

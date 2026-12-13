@@ -71,6 +71,9 @@ common-dialog-branch-name = branch-name
 common-dialog-copy-ignored = Copy Ignored Files
 common-dialog-open-in-new-window = Open in New Window
 common-dialog-checkout-after-create = Check Out After Creating
+common-dialog-track-remote = Track Selected Remote Branch
+common-dialog-upstream-hint = Upstream: {$upstream}
+common-dialog-no-upstream-hint = No upstream
 common-dialog-creating = Creating…
 
 ## Move to the Applications folder

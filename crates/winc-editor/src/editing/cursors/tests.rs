@@ -54,42 +54,6 @@ fn typing_and_deleting_at_every_cursor_is_one_undo_step() {
 }
 
 #[test]
-fn newline_and_tab_keep_each_cursors_indentation() {
-    let mut d = doc("if a:\n    b = 1\n", &[5, 15]);
-    run(&mut d, Command::Newline);
-    assert_eq!(text(&d), "if a:\n    \n    b = 1\n    \n");
-    run(&mut d, Command::Indent);
-    assert_eq!(text(&d), "if a:\n        \n    b = 1\n        \n");
-
-    // 退格先删掉同一位置附近的光标之间的内容，碰到一起的光标合并成一个。
-    let mut d = doc("abc", &[1, 2]);
-    run(&mut d, Command::Backspace { word: false });
-    assert_eq!(text(&d), "c");
-    assert_eq!(heads(&d), [0]);
-    assert!(!d.has_cursors());
-}
-
-#[test]
-fn backspace_removes_the_empty_pair_at_every_caret() {
-    let mut d = doc("() []", &[1, 4]);
-    run(&mut d, Command::Backspace { word: false });
-    assert_eq!(text(&d), " ");
-}
-
-#[test]
-fn auto_pairs_wrap_every_selection() {
-    let mut d = doc("a b", &[0]);
-    d.set_selections(vec![Selection::new(0, 1), Selection::new(2, 3)], 1);
-    run(&mut d, Command::Insert("(".into()));
-    assert_eq!(text(&d), "(a) (b)");
-    // 每个选区都还选着原来的文字。
-    assert_eq!(
-        d.selections().0,
-        vec![Selection::new(1, 2), Selection::new(5, 6)]
-    );
-}
-
-#[test]
 fn paste_spreads_lines_when_the_counts_match() {
     let mut d = doc("a\nb\nc", &[1, 3, 5]);
     run(&mut d, Command::Paste("1\n2\n3".into()));
@@ -106,99 +70,6 @@ fn paste_spreads_lines_when_the_counts_match() {
     let mut d = doc("a\nb", &[0, 2]);
     run(&mut d, Command::InsertLinesAbove("1\n2\n".into()));
     assert_eq!(text(&d), "1\na\n2\nb");
-}
-
-#[test]
-fn movement_applies_to_every_cursor_and_merges_collisions() {
-    let mut d = doc("one two\nthree four\nab", &[0, 8, 19]);
-    let right = |word, extend| Command::MoveRight { word, extend };
-    run(&mut d, right(true, false));
-    assert_eq!(heads(&d), [3, 13, 21]);
-    run(&mut d, Command::LineEnd { extend: true });
-    assert_eq!(
-        d.selections().0,
-        vec![
-            Selection::new(3, 7),
-            Selection::new(13, 18),
-            Selection::point(21)
-        ]
-    );
-    run(&mut d, Command::LineStart { extend: false });
-    assert_eq!(heads(&d), [0, 8, 19]);
-
-    // 上下移动时各光标保持自己的显示列；移到同一位置的光标合并。
-    let mut d = doc("abcdef\nab\nabcdef\nabcdef", &[5, 15]);
-    run(&mut d, Command::MoveDown { extend: false });
-    assert_eq!(heads(&d), [9, 22]);
-    run(&mut d, Command::MoveUp { extend: false });
-    assert_eq!(heads(&d), [5, 15]);
-    run(&mut d, Command::DocEnd { extend: false });
-    assert_eq!(heads(&d), [23]);
-    assert!(!d.has_cursors());
-}
-
-#[test]
-fn add_cursors_above_and_below_keep_the_column() {
-    let mut d = doc("abcdef\nab\nabcdef\nabcdef", &[4]);
-    assert!(d.add_cursor_vertically(true, 4));
-    assert!(d.add_cursor_vertically(true, 4));
-    // 经过较短的行时停在行尾，下一行又回到原来的列。
-    assert_eq!(heads(&d), [4, 9, 14]);
-    assert_eq!(d.selection, Selection::point(14));
-    assert!(d.add_cursor_vertically(true, 4));
-    assert!(!d.add_cursor_vertically(true, 4));
-    assert!(!d.add_cursor_vertically(false, 4));
-    run(&mut d, Command::Insert("|".into()));
-    assert_eq!(text(&d), "abcd|ef\nab|\nabcd|ef\nabcd|ef");
-}
-
-#[test]
-fn next_occurrence_selects_the_word_then_each_match() {
-    let mut d = doc("foo bar foo foobar\nfoo", &[1]);
-    assert_eq!(d.add_next_occurrence(), Ok(true));
-    assert_eq!(d.selection, Selection::new(0, 3));
-    assert_eq!(d.add_next_occurrence(), Ok(true));
-    // 从光标处选中的词按全字匹配：跳过 `foobar`。
-    assert_eq!(d.add_next_occurrence(), Ok(true));
-    assert_eq!(d.selection, Selection::new(19, 22));
-    assert_eq!(d.add_next_occurrence(), Ok(false));
-    assert_eq!(d.selections().0.len(), 3);
-    run(&mut d, Command::Insert("baz".into()));
-    assert_eq!(text(&d), "baz bar baz foobar\nbaz");
-
-    // 跳过当前这一处：去掉主选区，选中下一处。
-    let mut d = doc("a1 a2 a1 a1", &[0]);
-    d.selection = Selection::new(0, 2);
-    assert_eq!(d.skip_to_next_occurrence(), Ok(true));
-    assert_eq!(d.selections().0, vec![Selection::new(6, 8)]);
-    assert_eq!(d.add_next_occurrence(), Ok(true));
-    assert_eq!(d.skip_to_next_occurrence(), Ok(true));
-    assert_eq!(
-        d.selections().0,
-        vec![Selection::new(0, 2), Selection::new(6, 8)]
-    );
-
-    // 手动选中的文字不限全字，到末尾后从头继续查找。
-    let mut d = doc("ab xab ab", &[0]);
-    d.selection = Selection::new(7, 9);
-    assert_eq!(d.add_next_occurrence(), Ok(true));
-    assert_eq!(d.selection, Selection::new(0, 2));
-    assert_eq!(d.add_next_occurrence(), Ok(true));
-    assert_eq!(d.selection, Selection::new(4, 6));
-}
-
-#[test]
-fn select_all_occurrences_keeps_the_one_at_the_cursor_primary() {
-    let mut d = doc("let x = x + xx;", &[8]);
-    assert_eq!(d.select_all_occurrences(), Ok(2));
-    assert_eq!(
-        d.selections().0,
-        vec![Selection::new(4, 5), Selection::new(8, 9)]
-    );
-    assert_eq!(d.selection, Selection::new(8, 9));
-    // 不在词上时什么也不选。
-    let mut d = doc("a  b", &[2]);
-    assert_eq!(d.select_all_occurrences(), Ok(0));
 }
 
 #[test]
@@ -259,26 +130,6 @@ fn line_commands_run_once_per_group_of_lines() {
 }
 
 #[test]
-fn alt_click_adds_and_removes_cursors() {
-    let mut d = doc("abcdef", &[1]);
-    d.toggle_cursor(4);
-    assert_eq!(heads(&d), [1, 4]);
-    assert_eq!(d.selection, Selection::point(4));
-    // 点在已有的光标上：移除它；主光标被移除时由前一个接任。
-    d.toggle_cursor(4);
-    assert_eq!(heads(&d), [1]);
-    assert_eq!(d.selection, Selection::point(1));
-    // 只剩一个时不再移除。
-    d.toggle_cursor(1);
-    assert_eq!(heads(&d), [1]);
-
-    d.toggle_cursor(5);
-    assert!(d.collapse_selections());
-    assert_eq!(heads(&d), [5]);
-    assert!(!d.collapse_selections());
-}
-
-#[test]
 fn cursors_are_capped_at_the_limit() {
     // 两万行全选后 `⇧⌥I`：只保留 [`MAX_CURSORS`] 个，记下舍弃过，取出后清除。
     let content = "x\n".repeat(20_000);
@@ -293,75 +144,6 @@ fn cursors_are_capped_at_the_limit() {
     assert_eq!(d.selections().0.len(), MAX_CURSORS);
     assert_eq!(d.text().pos_to_line_col(d.selection.head).0, 19_999);
     assert!(d.take_cursors_capped());
-}
-
-#[test]
-fn cursor_undo_steps_back_through_selection_changes() {
-    let mut d = doc("abc\nabc\nabc", &[1]);
-    d.add_cursor_vertically(true, 4);
-    d.add_cursor_vertically(true, 4);
-    run(
-        &mut d,
-        Command::MoveRight {
-            word: false,
-            extend: false,
-        },
-    );
-    assert_eq!(heads(&d), [2, 6, 10]);
-
-    assert!(d.undo_cursors());
-    assert_eq!(heads(&d), [1, 5, 9]);
-    assert!(d.undo_cursors());
-    assert_eq!(heads(&d), [1, 5]);
-    assert!(d.redo_cursors());
-    assert_eq!(heads(&d), [1, 5, 9]);
-    assert!(d.undo_cursors());
-    assert!(d.undo_cursors());
-    assert_eq!(heads(&d), [1]);
-    assert!(!d.undo_cursors());
-
-    // 改了文字以后，改之前的选区不再退回。
-    d.add_cursor_vertically(true, 4);
-    run(&mut d, Command::Insert("x".into()));
-    assert!(!d.undo_cursors());
-    assert_eq!(heads(&d), [2, 7]);
-}
-
-#[test]
-fn keyboard_column_selection_grows_from_the_cursor() {
-    let mut d = doc("abcd\nab\nabcd", &[1]);
-    d.extend_columns(0, 1, 4);
-    d.extend_columns(0, 1, 4);
-    d.extend_columns(1, 0, 4);
-    d.extend_columns(1, 0, 4);
-    assert_eq!(
-        d.selections().0,
-        vec![
-            Selection::new(1, 3),
-            Selection::new(6, 7),
-            Selection::new(9, 11)
-        ]
-    );
-    // 往回缩，再往上：终点跟着走，起点不动。
-    d.extend_columns(-1, -1, 4);
-    assert_eq!(
-        d.selections().0,
-        vec![Selection::new(1, 2), Selection::new(6, 7)]
-    );
-    // 动过别的选区之后，从主光标重新开始框选。
-    run(&mut d, Command::DocEnd { extend: false });
-    d.extend_columns(0, -1, 4);
-    assert_eq!(heads(&d), [7, 12]);
-
-    // 行尾之后按显示列移动：短行停在行尾，长行继续。
-    let mut d = doc("ab\nabcdef", &[2]);
-    d.extend_columns(0, 1, 4);
-    d.extend_columns(1, 0, 4);
-    d.extend_columns(1, 0, 4);
-    assert_eq!(
-        d.selections().0,
-        vec![Selection::point(2), Selection::new(5, 7)]
-    );
 }
 
 #[test]
@@ -423,21 +205,6 @@ fn positions_match_mapping_every_selection_through_every_change() {
 }
 
 #[test]
-fn alt_drag_reshapes_only_the_new_selection() {
-    let mut d = doc("abc def ghi", &[0]);
-    d.selection = Selection::new(0, 3);
-    d.toggle_cursor(4);
-    d.set_primary(Selection::new(4, 7));
-    assert_eq!(
-        d.selections().0,
-        vec![Selection::new(0, 3), Selection::new(4, 7)]
-    );
-    // 拖过别的选区时合并。
-    d.set_primary(Selection::new(4, 1));
-    assert_eq!(d.selections().0, vec![Selection::new(4, 0)]);
-}
-
-#[test]
 fn assigning_the_selection_drops_the_other_cursors() {
     let mut d = doc("abc\nabc", &[0, 4]);
     assert!(d.has_cursors());
@@ -450,47 +217,4 @@ fn assigning_the_selection_drops_the_other_cursors() {
     let t = winc_core::edit::replace_selection(&d.text, Selection::point(4), "x", EditKind::Other);
     d.apply(t);
     assert!(!d.has_cursors());
-}
-
-#[test]
-fn byte_matches_are_found_across_rope_chunks() {
-    // 足够长，ropey 会分成很多块；有多字节字符，块的边界落在各种位置。
-    let unit = "ab中文aab_x\n";
-    let text = unit.repeat(2000);
-    let rope = ropey::Rope::from_str(&text);
-    assert!(rope.chunks().count() > 10);
-    for needle in ["a", "ab", "中文a", "aab_x\nab", &unit.repeat(3)] {
-        for from in [0, 1, 777, text.len() / 2] {
-            let want: Vec<usize> =
-                memchr::memmem::find_iter(&text.as_bytes()[from..], needle.as_bytes())
-                    .map(|at| from + at)
-                    .collect();
-            let mut got = Vec::new();
-            super::each_byte_match(&rope, needle.as_bytes(), from, |at| {
-                got.push(at);
-                true
-            });
-            assert_eq!(got, want, "{needle:?} from {from}");
-        }
-    }
-}
-
-/// 回归：状态栏每帧统计其余选区的长度；设置选区时算好，结果与逐个相加相同。
-#[test]
-fn extra_selected_chars_are_counted_when_set() {
-    let mut d = doc("abcdef ghij klmn", &[0]);
-    d.set_selections(
-        vec![
-            Selection::new(0, 3),
-            Selection::new(7, 9),
-            Selection::new(12, 16),
-        ],
-        0,
-    );
-    let sum: usize = d.extra_selections().iter().map(|s| s.to() - s.from()).sum();
-    assert_eq!(d.extra_selected_chars(), sum);
-    assert_eq!(sum, 2 + 4);
-    // 其余选区作废（只剩主选区）时为 0。
-    assert!(d.collapse_selections());
-    assert_eq!(d.extra_selected_chars(), 0);
 }

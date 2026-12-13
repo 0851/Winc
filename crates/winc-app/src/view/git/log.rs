@@ -10,6 +10,7 @@ mod branches;
 mod details;
 pub(in crate::view) mod files;
 mod graph;
+mod refs_popover;
 
 use badges::*;
 pub(in crate::view::git) use badges::{badges, badges_width, draw_badges, fit_badges};
@@ -18,6 +19,7 @@ use details::*;
 use files::*;
 use graph::*;
 pub(in crate::view::git) use graph::{GraphStyle, draw_graph_row};
+pub(in crate::view) use refs_popover::draw_refs_popover;
 
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::ops::Range;
@@ -62,18 +64,14 @@ const GRAPH_FADED: f32 = 0.55;
 const MAX_LANES: usize = 10;
 /// 时间一列中时间左边的留白（逻辑像素），与作者一列隔开。
 const DATE_PAD: f32 = 12.0;
-/// 一行徽章放不下全名时单个引用徽章的最大宽度（逻辑像素）；更长的名字从末尾截短，悬停时和
-/// 详情中显示全名。
-const BADGE_MAX: f32 = 140.0;
-/// 单个引用徽章在任何情况下的最大宽度（逻辑像素）：约 36 个字符，常见的分支名可以写全，
-/// 更长的名字不随列表变宽而占满一行。
-const BADGE_CAP: f32 = 260.0;
+/// 一行徽章放不下全名时单个引用徽章的最小上限（逻辑像素）；列表宽且空间足够时按全名绘制。
+const BADGE_MAX: f32 = 160.0;
 /// 截短后徽章的最小宽度（逻辑像素）；更窄时无法辨认引用名，改为计入「+N」。
 const BADGE_MIN: f32 = 64.0;
 /// 一行中引用徽章占说明区宽度的最大比例（0 到 1）。
 ///
 /// 多个分支、远程分支、标签指向同一提交时，说明仍保留足够的宽度；放不下的徽章合并为「+N」。
-pub(in crate::view::git) const BADGE_SHARE: f32 = 0.45;
+pub(in crate::view::git) const BADGE_SHARE: f32 = 0.50;
 /// 相邻两个徽章之间、徽章与说明之间的间隔（逻辑像素）。
 pub(in crate::view::git) const BADGE_GAP: f32 = 6.0;
 /// 提交图各颜色序号对应的调色板下标。
@@ -104,8 +102,10 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
     let mut hits = Vec::new();
     let mut clipped = None;
     let mut author_room = 0.0;
+    let mut refs_room = 0.0;
     let mut long_files = Vec::new();
     let mut long_branches = Vec::new();
+    let mut truncated_badges = Vec::new();
     let mut runs = Vec::new();
     let details_bottom;
     let branches_max;
@@ -154,7 +154,12 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
         };
         draw_header(app, frame, view, &parts, (search, &pills), &mut hits);
         draw_branches_button(app, frame, &parts, &mut hits);
-        let measured = (&mut clipped, &mut author_room);
+        let measured = (
+            &mut clipped,
+            &mut author_room,
+            &mut refs_room,
+            &mut truncated_badges,
+        );
         draw_list(app, frame, view, &parts, scroll, &mut hits, measured);
         // 分支面板放不下的名字可以伸到提交列表上面，后画。
         branches_max = draw_branches(app, frame, view, &parts, (&mut hits, &mut long_branches));
@@ -206,7 +211,9 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
     app.hits.log = hits;
     app.git.log.clipped = clipped;
     app.git.log.author_room = author_room;
+    app.git.log.refs_room = refs_room;
     app.git.log.long_files = long_files;
+    app.git.log.truncated_badges = truncated_badges;
     app.git.log.runs = runs;
 
     // 列表的滚动条紧贴列表右边缘。
@@ -234,11 +241,19 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
 
 /// 绘制列表标题栏的提交筛选输入框，返回其位置（窗口坐标，逻辑像素）。
 fn draw_search(app: &mut App, frame: &mut Frame<'_>, parts: &LogParts) -> Rect {
+    let search = parts.search();
     let placeholder = match keymap::shortcut(Action::Find) {
-        Some(key) => t!("git-log-filter-placeholder-key", key = key),
+        Some(key) => {
+            let with_key = t!("git-log-filter-placeholder-key", key = key);
+            let room = (search.w - 32.0).max(0.0);
+            if frame.measure(Font::ui(app.fonts.ui), &with_key) <= room {
+                with_key
+            } else {
+                t!("git-log-filter-placeholder").to_owned()
+            }
+        }
         None => t!("git-log-filter-placeholder").to_owned(),
     };
-    let search = parts.search();
     let mut field = std::mem::take(&mut app.git.log.filter);
     let base = app.palette.editor_bg;
     let focus = Focus::LogFilter;
@@ -621,7 +636,12 @@ fn draw_list(
     parts: &LogParts,
     scroll: f64,
     hits: &mut Vec<(Rect, LogTarget)>,
-    (clipped, author_room): (&mut Option<usize>, &mut f32),
+    (clipped, author_room, refs_room, truncated_badges): (
+        &mut Option<usize>,
+        &mut f32,
+        &mut f32,
+        &mut Vec<(usize, usize)>,
+    ),
 ) {
     let p = &*app.palette;
     let list = parts.list;
@@ -686,8 +706,23 @@ fn draw_list(
     };
     let author_w = columns.author.map_or(0.0, |w| log_author_width(w, show));
     let author_x = date_x - author_w;
-    let subject_end = author_x - 12.0;
+    // 独立分支列开启时排在说明与作者之间，左边缘可拖动调整宽度；给说明留出至少 120px，确保三栏同开
+    // 时独立分支列仍有充足空间展示长分支名。
+    let refs_col = app.log_column_shown(LogColumn::Refs);
+    *refs_room = (author_x - text_x - 120.0 - 16.0).max(100.0);
+    let refs_col_w = if refs_col {
+        app.log_refs_width().min(*refs_room)
+    } else {
+        0.0
+    };
+    let refs_x = author_x - 12.0 - refs_col_w;
+    let subject_end = if refs_col {
+        refs_x - 10.0
+    } else {
+        author_x - 12.0
+    };
     let spill_end = list.right() - SCROLLBAR_HIT - 4.0;
+    let compact_remote = app.git.remotes.len() <= 1;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
@@ -742,7 +777,15 @@ fn draw_list(
         let row = Rect::new(list.x, y, list.w, lh);
         let band = Rect::new(list.x + 4.0, y, list.w - 8.0, lh);
         let selected = is_selected(i);
-        let hovered = matches!(app.pointer.hover, Hover::Log(LogTarget::Row(r) | LogTarget::Avatar(r) | LogTarget::Refs(r)) if r == i);
+        let hovered = matches!(
+            app.pointer.hover,
+            Hover::Log(
+                LogTarget::Row(r)
+                    | LogTarget::Avatar(r)
+                    | LogTarget::RefBadge(r, _)
+                    | LogTarget::RefsMore(r)
+            ) if r == i
+        );
         let fill = row_color(p, selected, focused, hovered);
         if let Some(color) = fill {
             // 相邻的选中行连成一块：与上一行、下一行相接的一侧不留圆角。
@@ -772,37 +815,74 @@ fn draw_list(
             );
         }
 
-        // 说明从提交图右侧的同一列开始，引用徽章靠右排在说明区末尾，使各行说明对齐，便于逐行
-        // 浏览。徽章占说明右侧的空位，说明较长时仍可占说明区宽度的 `BADGE_SHARE`（45%）。
+        // 说明从提交图右侧的同一列开始。独立分支列开启时徽章固定排在独立列内；默认内联模式下
+        // 徽章靠右排在说明区末尾，悬停行（或完整引用弹窗锚定在此行）时若说明或徽章有截短，
+        // 同步扩展到 `spill_end` 释放更多宽度展示完整分支名与提交说明。
         let x = text_x;
         let full = frame.measure(Font::ui(app.fonts.ui), &commit.subject);
-        let spare = subject_end - text_x - full - BADGE_GAP * 2.0;
-        let room = ((subject_end - text_x) * BADGE_SHARE).max(spare).max(0.0);
-        let refs = badges(p, commit);
-        let fitted = fit_badges(app, frame, &refs, room);
-        let badges_w = badges_width(app, frame, &fitted);
-        let gap = if fitted.is_empty() {
-            0.0
-        } else {
-            BADGE_GAP * 2.0
-        };
+        let popover_here = app
+            .git
+            .log
+            .refs_popover
+            .as_ref()
+            .is_some_and(|p| p.oid == commit.oid);
+        let refs = badges(p, commit, compact_remote);
         let merge = commit.parents.len() > 1;
         let color = if merge { p.text_muted } else { p.text };
-        // 悬停的行说明放不下时，说明延伸到列表右边缘，覆盖该行的作者和时间（详情中仍可查看），
-        // 徽章随之右移；仍放不下时，悬停片刻后提示整句（`clipped`）。
-        let spill = hovered && x + full + gap + badges_w > subject_end;
-        let row_end = if spill { spill_end } else { subject_end };
-        let badges_x = row_end - badges_w;
-        let end = badges_x - gap;
+
+        let (fitted, badges_x, end, row_end, spill) = if refs_col {
+            let col_pad = 8.0;
+            let col_room = (refs_col_w - col_pad).max(0.0);
+            let fitted = fit_badges(app, frame, &refs, col_room);
+            let badges_left = refs_x + col_pad;
+            let expand = hovered || popover_here;
+            if expand && fitted != refs {
+                let expanded_room = (spill_end - badges_left).max(col_room);
+                let expanded = fit_badges(app, frame, &refs, expanded_room);
+                (expanded, badges_left, subject_end, spill_end, true)
+            } else if expand && x + full > subject_end && refs.is_empty() {
+                // 该行没有分支标签时，悬停可直接向右展开长提交说明，不被空的独立分支列截断。
+                (fitted, spill_end, spill_end, spill_end, true)
+            } else {
+                (fitted, badges_left, subject_end, author_x - 12.0, false)
+            }
+        } else {
+            let layout_inline = |frame: &mut Frame<'_>, right: f32| {
+                let spare = right - text_x - full - BADGE_GAP * 2.0;
+                let room = ((right - text_x) * BADGE_SHARE).max(spare).max(0.0);
+                let fitted = fit_badges(app, frame, &refs, room);
+                let bw = badges_width(app, frame, &fitted);
+                let gap = if fitted.is_empty() {
+                    0.0
+                } else {
+                    BADGE_GAP * 2.0
+                };
+                (fitted, bw, gap)
+            };
+            let (fitted, bw, gap) = layout_inline(frame, subject_end);
+            let spill =
+                (hovered || popover_here) && (x + full + gap + bw > subject_end || fitted != refs);
+            if spill {
+                let (fitted, bw, gap) = layout_inline(frame, spill_end);
+                let bx = spill_end - bw;
+                (fitted, bx, bx - gap, spill_end, true)
+            } else {
+                let bx = subject_end - bw;
+                (fitted, bx, bx - gap, subject_end, false)
+            }
+        };
         if spill && x + full > end {
             *clipped = Some(i);
         }
         let badge_clip = Rect::new(list.x, y, row_end - list.x, lh).intersect(list);
-        draw_badges(app, frame, (badges_x, row), &fitted, badge_clip);
-        if fitted != refs {
-            let rect = Rect::new(badges_x, y, badges_w, lh).intersect(badge_clip);
-            hits.push((rect, LogTarget::Refs(i)));
+        for badge in &fitted {
+            if badge.truncated
+                && let Some(idx) = badge.label_index
+            {
+                truncated_badges.push((i, idx));
+            }
         }
+        draw_log_badges(app, frame, (badges_x, row, i), &fitted, badge_clip, hits);
         let clip = Rect::new(list.x, y, end - list.x, lh).intersect(list);
         let room = (end - x).max(0.0);
         let subject = truncate_end(frame, &commit.subject, app.fonts.ui, room);
@@ -859,6 +939,21 @@ fn draw_list(
             frame.rect(Rect::new(author_x - 1.0, list.y, 2.0, list.h), p.accent);
         }
         hits.insert(0, (edge, LogTarget::AuthorEdge));
+    }
+    // 独立分支列的左边缘：平时绘制淡色细分隔线，悬停或拖动时高亮为强调色，支持拖动调整宽度。
+    if refs_col {
+        let edge = Rect::new(refs_x - 4.0, list.y, 8.0, list.h);
+        let active =
+            app.log_refs_dragging() || app.pointer.hover == Hover::Log(LogTarget::RefsEdge);
+        if active {
+            frame.rect(Rect::new(refs_x - 1.0, list.y, 2.0, list.h), p.accent);
+        } else {
+            frame.rect(
+                Rect::new(refs_x, list.y, 1.0, list.h),
+                p.separator.alpha(p.separator.a * 0.6),
+            );
+        }
+        hits.insert(0, (edge, LogTarget::RefsEdge));
     }
 }
 
@@ -1010,9 +1105,6 @@ pub(in crate::view) fn wrap<'a>(
 ) -> Vec<&'a str> {
     crate::layout::wrap_text(text, width, |s| frame.measure(Font::ui(size), s))
 }
-
-#[cfg(test)]
-mod tests;
 
 /// 返回 `text` 中不区分大小写匹配 `needle` 的各段（字节范围，互不重叠）；`needle` 为空时返回空。
 fn matches(text: &str, needle: &str) -> Vec<Range<usize>> {

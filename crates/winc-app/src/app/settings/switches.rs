@@ -37,9 +37,11 @@ impl App {
             Setting::Minimap => self.config.minimap == Some(true),
             Setting::UnsavedChanges => self.marks_unsaved_changes(),
             Setting::RenderLineEndings => self.config.render_line_endings == Some(true),
+            Setting::RenderControlCharacters => self.render_control_characters(),
             Setting::ColorDecorators => self.config.color_decorators != Some(false),
             Setting::InlineDiagnostics => self.config.inline_diagnostics == Some(true),
             Setting::HoverAbove => self.config.hover_above == Some(true),
+            Setting::BracketColorization => self.bracket_pair_colorization(),
             Setting::HighlightActiveBracketPair => self.highlight_active_bracket_pair(),
             Setting::CursorBlinking => self.config.cursor_blinking != Some(false),
             Setting::EditorLigatures => self.config.editor_font_ligatures == Some(true),
@@ -94,6 +96,7 @@ impl App {
             Setting::GitCommitHistory => self.config.git_commit_history == Some(true),
             Setting::GitLineCounts => self.config.git_line_counts != Some(false),
             Setting::GitAutoFetch => self.config.git_auto_fetch == Some(true),
+            Setting::GitLogAllBranches => self.config.git_log_all_branches != Some(false),
             Setting::GitGenerateCommitMessage => {
                 self.config.git_generate_commit_message == Some(true)
             }
@@ -193,9 +196,17 @@ impl App {
             Setting::Minimap => self.config.minimap = Some(on),
             Setting::UnsavedChanges => self.config.mark_unsaved_changes = Some(on),
             Setting::RenderLineEndings => self.config.render_line_endings = Some(on),
+            Setting::RenderControlCharacters => {
+                self.config.render_control_characters = Some(on);
+                self.editor.set_render_controls(on);
+                self.caches.sticky_cache = None;
+                self.relayout();
+                self.clamp_scroll();
+            }
             Setting::ColorDecorators => self.config.color_decorators = Some(on),
             Setting::InlineDiagnostics => self.config.inline_diagnostics = Some(on),
             Setting::HoverAbove => self.config.hover_above = Some(on),
+            Setting::BracketColorization => self.config.bracket_pair_colorization = Some(on),
             Setting::HighlightActiveBracketPair => {
                 self.config.highlight_active_bracket_pair = Some(on)
             }
@@ -266,6 +277,7 @@ impl App {
             Setting::GitCommitHistory => self.config.git_commit_history = Some(on),
             Setting::GitLineCounts => self.config.git_line_counts = Some(on),
             Setting::GitAutoFetch => self.config.git_auto_fetch = Some(on),
+            Setting::GitLogAllBranches => self.config.git_log_all_branches = Some(on),
             Setting::GitGenerateCommitMessage => self.config.git_generate_commit_message = Some(on),
             Setting::TerminalModule => self.config.terminal_enabled = Some(on),
             Setting::RemoteModule => self.config.remote_enabled = Some(on),

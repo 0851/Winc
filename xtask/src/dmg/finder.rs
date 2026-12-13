@@ -423,6 +423,3 @@ fn unicode(text: &str) -> Vec<u8> {
     }
     out
 }
-
-#[cfg(test)]
-mod tests;

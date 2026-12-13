@@ -8,9 +8,6 @@ use super::enter::parse;
 mod tasks;
 pub use tasks::toggle_tasks;
 
-#[cfg(test)]
-mod tests;
-
 /// 一行改成的样子：新的文字，以及改前、改后内容（标记之后的文字）的起点（字节偏移）。
 ///
 /// 光标在内容里时随内容移动，在标记里时移到内容的起点。

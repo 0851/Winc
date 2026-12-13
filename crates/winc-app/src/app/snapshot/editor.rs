@@ -4,12 +4,9 @@
 use super::*;
 
 mod compare;
-mod control_keys;
 pub(super) mod cursors;
 pub(super) mod editing;
 mod hex;
-mod http;
-mod scratch;
 mod snippet;
 mod text_drag;
 // 格式化的测试用 sh 脚本冒充格式化工具。

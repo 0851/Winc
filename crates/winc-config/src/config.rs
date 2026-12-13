@@ -181,6 +181,8 @@ pub struct Config {
     pub render_whitespace: Option<RenderWhitespace>,
     /// 在行尾标出该行的换行符（LF、CRLF 或 CR），默认为否。
     pub render_line_endings: Option<bool>,
+    /// 用标签标出不可见的控制字符（如 VT、FS、STX 等），默认为是。
+    pub render_control_characters: Option<bool>,
     /// 在错误和警告所在行的行尾显示说明，并为该行铺一层浅色，默认为否。
     pub inline_diagnostics: Option<bool>,
     /// 悬停说明和诊断卡片优先放在所在行的上方，上方放不下时放在下方，默认为否。
@@ -191,6 +193,8 @@ pub struct Config {
     ///
     /// 各项的可用范围见 [`Config::RULER_RANGE`]。
     pub editor_rulers: Vec<usize>,
+    /// 括号对着色（彩虹括号）：按嵌套层级为配对的括号着色，未配对的括号以错误色标出；默认为是。
+    pub bracket_pair_colorization: Option<bool>,
     /// 竖向括号对引导线：`false` 不显示，`"active"` 只显示光标所在的括号对，`true` 显示所有
     /// 括号对；默认为不显示。
     pub bracket_pair_guides: Option<BracketGuides>,
@@ -444,6 +448,8 @@ pub struct Config {
     /// 是否定时在后台获取远程仓库的更新，默认为否：获取会连接远程，需要认证的远程可能每次都
     /// 要求操作。
     pub git_auto_fetch: Option<bool>,
+    /// 打开 Git 日志时是否默认显示全部分支并自动定位到当前分支 HEAD，默认为是。
+    pub git_log_all_branches: Option<bool>,
     /// 自建平台的域名（小写）→ 平台（`github`、`gitlab`、`bitbucket`、`gitea`），决定提交、分支的
     /// 网页链接怎么写；没写的域名按名字判断。
     pub git_forges: BTreeMap<String, String>,

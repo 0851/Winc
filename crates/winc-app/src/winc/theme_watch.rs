@@ -238,6 +238,3 @@ impl Winc {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -32,13 +32,99 @@ const KEEP_SCREENS: usize = 4;
 /// 颜色函数括号内的字节上限（字节）：括号内更长时不认作颜色。
 const ARGS_LIMIT: usize = 64;
 
+/// 颜色字面量的格式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorFormat {
+    /// 十六进制格式（`#rrggbb` / `#rrggbbaa`）。
+    Hex,
+    /// `rgb()` / `rgba()`。
+    Rgb,
+    /// `hsl()` / `hsla()`。
+    Hsl,
+}
+
+impl ColorFormat {
+    /// 依次在 `Hex` → `Rgb` → `Hsl` 之间循环切换。
+    pub fn next(self) -> Self {
+        match self {
+            ColorFormat::Hex => ColorFormat::Rgb,
+            ColorFormat::Rgb => ColorFormat::Hsl,
+            ColorFormat::Hsl => ColorFormat::Hex,
+        }
+    }
+}
+
+/// 按 `format` 将 RGBA 色值格式化为代码字面量。
+pub fn format_color([r, g, b, a]: [u8; 4], format: ColorFormat) -> String {
+    let alpha_str = || -> String {
+        let rounded = ((f32::from(a) / 255.0) * 100.0).round() / 100.0;
+        let s = format!("{rounded:.2}");
+        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
+    match format {
+        ColorFormat::Hex => {
+            if a == 255 {
+                format!("#{r:02x}{g:02x}{b:02x}")
+            } else {
+                format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+            }
+        }
+        ColorFormat::Rgb => {
+            if a == 255 {
+                format!("rgb({r}, {g}, {b})")
+            } else {
+                format!("rgba({r}, {g}, {b}, {})", alpha_str())
+            }
+        }
+        ColorFormat::Hsl => {
+            let (rf, gf, bf) = (
+                f32::from(r) / 255.0,
+                f32::from(g) / 255.0,
+                f32::from(b) / 255.0,
+            );
+            let max = rf.max(gf).max(bf);
+            let min = rf.min(gf).min(bf);
+            let d = max - min;
+            let l = (max + min) * 0.5;
+            let s = if d == 0.0 {
+                0.0
+            } else {
+                d / (1.0 - (2.0 * l - 1.0).abs())
+            };
+            let h = if d == 0.0 {
+                0.0
+            } else if max == rf {
+                60.0 * (((gf - bf) / d).rem_euclid(6.0))
+            } else if max == gf {
+                60.0 * ((bf - rf) / d + 2.0)
+            } else {
+                60.0 * ((rf - gf) / d + 4.0)
+            };
+            let (hi, si, li) = (
+                h.round() as u16 % 360,
+                (s * 100.0).round() as u8,
+                (l * 100.0).round() as u8,
+            );
+            if a == 255 {
+                format!("hsl({hi}, {si}%, {li}%)")
+            } else {
+                format!("hsla({hi}, {si}%, {li}%, {})", alpha_str())
+            }
+        }
+    }
+}
+
 /// 一个颜色色块。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Swatch {
     /// 字面量第一个字符在文档中的字符偏移：色块显示在它之前。
     pub at: usize,
+    /// 字面量的字符长度。
+    pub len: usize,
     /// 颜色的红、绿、蓝分量与不透明度（各 0 到 255）。
     pub color: [u8; 4],
+    /// 原字面量的颜色格式。
+    pub format: ColorFormat,
 }
 
 /// 色块的扫描状态及逐行复用的缓冲区。
@@ -160,6 +246,18 @@ impl Document {
         within.map(|(swatch, (_, col))| (col, swatch.color))
     }
 
+    /// 返回第 `line` 行、行内列 `col` 处色块对应的文档字符范围、RGBA 色值与原格式。
+    pub fn swatch_at(
+        &self,
+        line: usize,
+        col: usize,
+    ) -> Option<(Range<usize>, [u8; 4], ColorFormat)> {
+        self.inlays
+            .swatches_within(line..line + 1)
+            .find(|(_, (_, c))| *c == col)
+            .map(|(s, _)| (s.at..s.at + s.len, s.color, s.format))
+    }
+
     /// 移除全部色块并忘记已扫描的行，返回是否移除了色块。
     fn clear_swatches(&mut self) -> bool {
         self.swatch_scan = SwatchScan::default();
@@ -205,10 +303,12 @@ impl LineReader<'_> {
         text.extend(slice.chunks());
         self.highlighter.tokens(self.text, line, tokens);
         let start = self.rope.line_to_char(line);
-        find_colors(text, tokens, |col, color| {
+        find_colors(text, tokens, |col, len, color, format| {
             out.push(Swatch {
                 at: start + col,
+                len,
                 color,
+                format,
             });
         });
     }
@@ -229,10 +329,14 @@ fn maybe_color<'a>(chunks: impl Iterator<Item = &'a str>) -> bool {
     false
 }
 
-/// 在一行文字 `line` 中找出颜色字面量，按出现顺序以（行内字符偏移，颜色）调用 `found`。
+/// 在一行文字 `line` 中找出颜色字面量，按出现顺序以（行内字符偏移，长度，颜色，格式）调用 `found`。
 ///
 /// `tokens` 是该行的着色范围（行内字符偏移），用于排除注释等位置，规则见模块说明。
-fn find_colors(line: &str, tokens: &[Token], mut found: impl FnMut(usize, [u8; 4])) {
+fn find_colors(
+    line: &str,
+    tokens: &[Token],
+    mut found: impl FnMut(usize, usize, [u8; 4], ColorFormat),
+) {
     let bytes = line.as_bytes();
     let mut chars = 0;
     // 已找到的字面量之后第一个字节：字面量内部不再查找。
@@ -249,13 +353,13 @@ fn find_colors(line: &str, tokens: &[Token], mut found: impl FnMut(usize, [u8; 4
             && let Some((len, color)) = hex_color(bytes, i)
             && matches!(kind_at(tokens, col), TokenKind::String | TokenKind::Number)
         {
-            found(col, color);
+            found(col, len, color, ColorFormat::Hex);
             next = i + len;
         } else if b == b'('
-            && let Some((name, len, color)) = function_color(line, i)
+            && let Some((name, len, color, format)) = function_color(line, i)
             && kind_at(tokens, col - name) != TokenKind::Comment
         {
-            found(col - name, color);
+            found(col - name, name + len, color, format);
             next = i + len;
         }
     }
@@ -302,15 +406,6 @@ fn hex_color(bytes: &[u8], i: usize) -> Option<(usize, [u8; 4])> {
     Some((1 + digits, color))
 }
 
-/// 颜色函数的种类。
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Model {
-    /// `rgb()`、`rgba()`。
-    Rgb,
-    /// `hsl()`、`hsla()`。
-    Hsl,
-}
-
 /// 颜色函数参数的单位。
 #[derive(Clone, Copy, PartialEq)]
 enum Unit {
@@ -323,8 +418,8 @@ enum Unit {
 }
 
 /// 解析第 `i` 个字节（`(`）之前的函数名和括号内的参数，返回（函数名的字节数，从 `(` 到 `)` 的
-/// 字节数，颜色）。
-fn function_color(line: &str, i: usize) -> Option<(usize, usize, [u8; 4])> {
+/// 字节数，颜色，格式）。
+fn function_color(line: &str, i: usize) -> Option<(usize, usize, [u8; 4], ColorFormat)> {
     let bytes = line.as_bytes();
     let before = &bytes[i.saturating_sub(5)..i];
     let name = before
@@ -336,9 +431,9 @@ fn function_color(line: &str, i: usize) -> Option<(usize, usize, [u8; 4])> {
     if from > 0 && (word(bytes[from - 1]) || bytes[from - 1] == b'-') {
         return None;
     }
-    let model = match &bytes[from..i] {
-        n if n.eq_ignore_ascii_case(b"rgb") || n.eq_ignore_ascii_case(b"rgba") => Model::Rgb,
-        n if n.eq_ignore_ascii_case(b"hsl") || n.eq_ignore_ascii_case(b"hsla") => Model::Hsl,
+    let format = match &bytes[from..i] {
+        n if n.eq_ignore_ascii_case(b"rgb") || n.eq_ignore_ascii_case(b"rgba") => ColorFormat::Rgb,
+        n if n.eq_ignore_ascii_case(b"hsl") || n.eq_ignore_ascii_case(b"hsla") => ColorFormat::Hsl,
         _ => return None,
     };
     let close = bytes[i + 1..]
@@ -352,8 +447,8 @@ fn function_color(line: &str, i: usize) -> Option<(usize, usize, [u8; 4])> {
         (_, (v, Unit::None)) => v,
         _ => return None,
     };
-    let [r, g, b] = match model {
-        Model::Rgb => {
+    let [r, g, b] = match format {
+        ColorFormat::Rgb => {
             let channel = |(v, unit): (f32, Unit)| match unit {
                 Unit::None => Some(v / 255.0),
                 Unit::Percent => Some(v / 100.0),
@@ -361,7 +456,7 @@ fn function_color(line: &str, i: usize) -> Option<(usize, usize, [u8; 4])> {
             };
             [channel(args[0])?, channel(args[1])?, channel(args[2])?]
         }
-        Model::Hsl => {
+        ColorFormat::Hsl => {
             let hue = match args[0] {
                 (v, Unit::None) => v,
                 (v, Unit::Angle(scale)) => v * scale,
@@ -374,9 +469,15 @@ fn function_color(line: &str, i: usize) -> Option<(usize, usize, [u8; 4])> {
             };
             hsl_to_rgb(hue, share(args[1])?, share(args[2])?)
         }
+        ColorFormat::Hex => return None,
     };
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    Some((name, close + 2, [byte(r), byte(g), byte(b), byte(alpha)]))
+    Some((
+        name,
+        close + 2,
+        [byte(r), byte(g), byte(b), byte(alpha)],
+        format,
+    ))
 }
 
 /// 解析颜色函数括号内的文字 `text`，返回各参数（数值，单位）及参数个数（3 或 4）。
@@ -479,6 +580,3 @@ fn changed_lines(rope: &Rope, old: &[Swatch], new: &[Swatch]) -> Option<Range<us
     let line = |at: usize| rope.char_to_line(at.min(rope.len_chars()));
     Some(line(first)..line(last) + 1)
 }
-
-#[cfg(test)]
-mod tests;

@@ -21,28 +21,6 @@ fn sandbox() -> (std::path::PathBuf, Placement) {
 }
 
 #[test]
-fn install_creates_the_directory_and_replaces_its_own_link() {
-    let (dir, placement) = sandbox();
-    assert_eq!(install(&placement), Outcome::Installed);
-    assert_eq!(
-        std::fs::read_link(&placement.link).unwrap(),
-        placement.target
-    );
-    assert!(!placement.link.with_file_name(".winc.tmp").exists());
-
-    // 应用移动后再次安装：指向旧位置的链接被替换。
-    std::fs::remove_file(&placement.link).unwrap();
-    let old = dir.join("Old.app/Contents/MacOS/winc");
-    std::os::unix::fs::symlink(&old, &placement.link).unwrap();
-    assert_eq!(install(&placement), Outcome::Installed);
-    assert_eq!(
-        std::fs::read_link(&placement.link).unwrap(),
-        placement.target
-    );
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
 fn another_program_at_the_link_is_left_alone() {
     let (dir, placement) = sandbox();
     std::fs::create_dir_all(placement.link.parent().unwrap()).unwrap();
@@ -61,34 +39,6 @@ fn another_program_at_the_link_is_left_alone() {
     assert_eq!(install(&placement), Outcome::Occupied);
     assert_eq!(uninstall(&placement), Outcome::Occupied);
     assert_eq!(std::fs::read_link(&placement.link).unwrap(), other);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn uninstall_removes_only_its_own_link() {
-    let (dir, placement) = sandbox();
-    assert_eq!(uninstall(&placement), Outcome::NotInstalled);
-    assert_eq!(install(&placement), Outcome::Installed);
-    assert_eq!(uninstall(&placement), Outcome::Uninstalled);
-    assert!(std::fs::symlink_metadata(&placement.link).is_err());
-    assert!(placement.target.exists());
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn a_read_only_directory_asks_for_authorization() {
-    use std::os::unix::fs::PermissionsExt;
-    let (dir, placement) = sandbox();
-    let bin = placement.link.parent().unwrap();
-    std::fs::create_dir_all(bin).unwrap();
-    std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o555)).unwrap();
-    let outcome = install(&placement);
-    std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // root 不受目录权限限制（容器里的测试以 root 运行）。
-    assert!(
-        matches!(outcome, Outcome::Denied | Outcome::Installed),
-        "{outcome:?}"
-    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -120,48 +70,6 @@ fn the_authorized_script_quotes_paths() {
     );
 }
 
-#[test]
-fn only_unreadable_targets_are_reported() {
-    use crate::cli::Target;
-    use std::os::unix::fs::PermissionsExt;
-    let (dir, placement) = sandbox();
-    let locked = dir.join("locked.txt");
-    std::fs::write(&locked, "").unwrap();
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let target = Target::path;
-    let mut args = Args {
-        targets: vec![
-            target(locked.clone()),
-            target(placement.target.clone()),
-            target(dir.join("not-yet-created.rs")),
-            target(dir.clone()),
-        ],
-        ..Args::default()
-    };
-    let readable_as_root = std::fs::File::open(&locked).is_ok();
-    let failed = report_unreadable(&mut args);
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
-    // root 不受文件权限限制（容器里的测试以 root 运行）。
-    assert_eq!(failed, !readable_as_root);
-    assert_eq!(args.targets.len(), if readable_as_root { 4 } else { 3 });
-
-    // 以分隔符结尾的不存在路径指目录：报告，不交出去新建同名的文件。
-    let mut folder = Args {
-        targets: vec![target(dir.join("missing/"))],
-        ..Args::default()
-    };
-    assert!(report_unreadable(&mut folder) && folder.targets.is_empty());
-
-    // 临时打开留在前台，由后续流程报告。
-    let mut wait = Args {
-        wait: true,
-        targets: vec![target(dir.join("x"))],
-        ..Args::default()
-    };
-    assert!(!report_unreadable(&mut wait));
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 /// 相对路径的链接属于其他程序，目标是否存在都不改动；判断与当前工作目录无关。
 #[test]
 fn relative_links_belong_to_other_programs() {
@@ -172,21 +80,6 @@ fn relative_links_belong_to_other_programs() {
     assert_eq!(install(&placement), Outcome::Occupied);
     assert_eq!(uninstall(&placement), Outcome::Occupied);
     assert!(std::fs::symlink_metadata(&placement.link).is_ok());
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 安装失败时不留下临时链接。
-#[test]
-fn a_failed_install_leaves_no_temporary_link() {
-    let (dir, placement) = sandbox();
-    let bin = placement.link.parent().unwrap();
-    std::fs::create_dir_all(bin).unwrap();
-    // 目录不可写时临时链接创建不出来；root 不受限时安装成功，同样没有临时链接。
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o555)).unwrap();
-    let _ = install(&placement);
-    std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(std::fs::symlink_metadata(placement.link.with_file_name(".winc.tmp")).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

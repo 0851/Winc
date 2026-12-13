@@ -23,18 +23,11 @@ mod imp;
 mod imp;
 #[cfg(any(test, not(any(unix, windows))))]
 mod imp {
-    use std::cell::Cell;
     use std::collections::BTreeMap;
     use std::sync::{Mutex, PoisonError};
 
     /// 各条目，键是（服务名，条目名）。
     static ENTRIES: Mutex<BTreeMap<(String, String), String>> = Mutex::new(BTreeMap::new());
-
-    thread_local! {
-        /// 当前线程是否把凭据存储视为不可用。测试在同一线程中完成后台任务，按线程区分可避免
-        /// 并行的测试互相影响。
-        static OFF: Cell<bool> = const { Cell::new(false) };
-    }
 
     fn entries() -> std::sync::MutexGuard<'static, BTreeMap<(String, String), String>> {
         ENTRIES.lock().unwrap_or_else(PoisonError::into_inner)
@@ -44,14 +37,8 @@ mod imp {
         (service.to_owned(), name.to_owned())
     }
 
-    /// 设置当前线程中凭据存储是否可用。
-    #[cfg(test)]
-    pub(super) fn set_available(on: bool) {
-        OFF.set(!on);
-    }
-
     pub(super) fn available() -> bool {
-        cfg!(test) && !OFF.get()
+        cfg!(test)
     }
 
     pub(super) fn get(service: &str, name: &str) -> Option<String> {
@@ -106,12 +93,6 @@ pub(crate) struct Credential {
 /// 是否有可用的系统凭据存储。
 pub(crate) fn available() -> bool {
     imp::available()
-}
-
-/// 设置当前线程中进程内凭据表是否可用，用于测试凭据存储不可用时的行为。
-#[cfg(test)]
-pub(crate) fn set_available_for_test(on: bool) {
-    imp::set_available(on);
 }
 
 /// 返回 `scheme://host` 的条目名；`username` 不为空时是该用户名专用的条目。

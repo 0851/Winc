@@ -508,18 +508,6 @@ impl App {
     }
 
     #[cfg(test)]
-    pub(crate) fn set_plugin_git_progress_for_test(&mut self, percent: u8, cancel: Cancel) {
-        let plugins = self.plugins.get_or_insert_with(Box::default);
-        plugins.git.started += 1;
-        let id = plugins.git.started;
-        plugins.git.progress.store(percent, Ordering::Relaxed);
-        plugins.git.running = Some(PluginGitJob { id, cancel });
-        if let Some(dialog) = &mut self.overlays.form_dialog {
-            dialog.running = Some(id);
-        }
-    }
-
-    #[cfg(test)]
     pub(crate) fn run_plugin_git_local_for_test(
         &mut self,
         git: &Git,

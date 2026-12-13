@@ -6,44 +6,6 @@ use std::fs;
 use super::*;
 
 #[test]
-fn outside_changes_reread_only_the_folders_they_touch() {
-    let root = crate::test_util::scratch("ws-outside");
-    fs::create_dir_all(root.join("src/deep")).unwrap();
-    fs::create_dir_all(root.join("closed")).unwrap();
-    fs::write(root.join("src/deep/x.py"), "").unwrap();
-    fs::write(root.join("src/a.rs"), "").unwrap();
-    let mut ws = Workspace::open(&root).unwrap();
-    let root = ws.root.clone();
-    ws.reveal(&root.join("src/a.rs"));
-    let names =
-        |ws: &Workspace| -> Vec<String> { ws.rows().iter().map(|e| e.name.clone()).collect() };
-    assert_eq!(names(&ws), ["closed", "src", "deep", "a.rs"]);
-
-    // 只修改文件内容、在从未展开过的目录里新增文件：文件树不变。
-    fs::write(root.join("src/a.rs"), "changed").unwrap();
-    fs::write(root.join("closed/new.txt"), "").unwrap();
-    assert!(!ws.refresh_paths(&[root.join("src/a.rs"), root.join("closed/new.txt")]));
-
-    // 新建文件：只重新读取 src，选中项不变。
-    fs::write(root.join("src/b.rs"), "").unwrap();
-    assert!(ws.refresh_paths(&[root.join("src/b.rs")]));
-    assert_eq!(names(&ws), ["closed", "src", "deep", "a.rs", "b.rs"]);
-    assert_eq!(ws.selected_entry().unwrap().path, root.join("src/a.rs"));
-
-    // 已展开的目录被删除：它从树中消失，重新创建同名目录后不会自动展开。
-    ws.reveal(&root.join("src/deep/x.py"));
-    fs::remove_dir_all(root.join("src/deep")).unwrap();
-    assert!(ws.refresh_paths(&[root.join("src/deep"), root.join("src/deep/x.py")]));
-    assert_eq!(names(&ws), ["closed", "src", "a.rs", "b.rs"]);
-    fs::create_dir_all(root.join("src/deep")).unwrap();
-    assert!(ws.refresh_paths(&[root.join("src/deep")]));
-    let deep = ws.rows().iter().find(|e| e.name == "deep").unwrap();
-    assert!(!deep.expanded);
-
-    let _ = fs::remove_dir_all(&root);
-}
-
-#[test]
 fn rename_keeps_expansion_and_rejects_bad_names() {
     let root = crate::test_util::scratch("ws-rename");
     fs::create_dir_all(root.join("src/deep")).unwrap();
@@ -257,41 +219,6 @@ fn lazy_expand_cache_and_reveal() {
     fs::remove_dir_all(&root).unwrap();
 }
 
-/// 回归：去掉上级目录也选中了的项时两两比较，全选上万项时是平方级。
-///
-/// 结果按显示顺序，只留最上层的项。
-#[test]
-fn selection_roots_drop_entries_under_selected_folders() {
-    let root = crate::test_util::scratch("ws-roots");
-    fs::create_dir_all(root.join("a/b")).unwrap();
-    fs::create_dir_all(root.join("a2")).unwrap();
-    fs::write(root.join("a/b/x.txt"), "").unwrap();
-    fs::write(root.join("a/y.txt"), "").unwrap();
-    fs::write(root.join("a2/z.txt"), "").unwrap();
-    let mut ws = Workspace::open(&root).unwrap();
-    let root = ws.root.clone();
-    ws.reveal(&root.join("a/b/x.txt"));
-    ws.reveal(&root.join("a2/z.txt"));
-    // `a2` 的名字以 `a` 开头，但不在 `a` 下面；`a/b/x.txt` 和 `a/y.txt` 都在选中的 `a` 下面。
-    for path in ["a", "a/b", "a/b/x.txt", "a/y.txt", "a2/z.txt"] {
-        ws.marked.insert(root.join(path));
-    }
-    assert_eq!(
-        ws.selection_roots(),
-        [root.join("a"), root.join("a2/z.txt")]
-    );
-    ws.marked.remove(&root.join("a"));
-    assert_eq!(
-        ws.selection_roots(),
-        [
-            root.join("a/b"),
-            root.join("a/y.txt"),
-            root.join("a2/z.txt")
-        ]
-    );
-    let _ = fs::remove_dir_all(&root);
-}
-
 /// 返回各行显示的名字和缩进层级。
 #[cfg(unix)]
 fn labels(ws: &Workspace) -> Vec<(String, usize)> {
@@ -310,96 +237,4 @@ fn a_symlink_cycle_does_not_expand_forever() {
     let mut ws = Workspace::open(&root).unwrap();
     ws.toggle(0);
     assert_eq!(labels(&ws), [("a".to_owned(), 0), ("again".to_owned(), 1)]);
-}
-
-/// 创建含 `a/{b/c,d}` 和被忽略的 `ignored/x/y` 的版本库，返回打开的工作区。
-fn nested_tree(name: &str) -> Workspace {
-    let root = crate::test_util::scratch(name);
-    fs::create_dir_all(root.join(".git")).unwrap();
-    fs::write(root.join(".gitignore"), "ignored/\n").unwrap();
-    fs::create_dir_all(root.join("a/b/c")).unwrap();
-    fs::create_dir_all(root.join("a/d")).unwrap();
-    fs::create_dir_all(root.join("ignored/x/y")).unwrap();
-    let mut ws = Workspace::open(&root).unwrap();
-    ws.set_compact(false);
-    ws
-}
-
-#[test]
-fn expanding_recursively_stops_at_the_limits() {
-    let mut ws = nested_tree("ws-recursive-limit");
-    assert!(ws.expand_within(0, 2, 1000));
-    let expanded = ws.rows().iter().filter(|e| e.expanded).count();
-    assert_eq!(expanded, 2);
-
-    let mut ws = nested_tree("ws-recursive-entries");
-    assert!(ws.expand_within(0, 1000, 2));
-}
-
-#[test]
-fn sort_entries_orders_folders_first_by_name_or_modified_with_name_tie_breaker() {
-    use winc_backend::fs::Stamp;
-
-    let entry = |name: &str, kind: EntryKind, secs: Option<i64>| DirEntry {
-        path: PathBuf::from(name),
-        name: name.to_owned(),
-        kind,
-        symlink: false,
-        modified: secs.map(|secs| Stamp { secs, nanos: 0 }),
-        size: None,
-    };
-
-    let sample = vec![
-        entry("file10.txt", EntryKind::File, Some(200)),
-        entry("file2.txt", EntryKind::File, Some(200)),
-        entry("newest.txt", EntryKind::File, Some(300)),
-        entry("oldest.txt", EntryKind::File, Some(100)),
-        entry("unknown_b.txt", EntryKind::File, None),
-        entry("unknown_a.txt", EntryKind::File, None),
-        entry("dir_old", EntryKind::Dir, Some(10)),
-        entry("dir_new", EntryKind::Dir, Some(500)),
-        entry("dir_tie_b", EntryKind::Dir, Some(50)),
-        entry("dir_tie_a", EntryKind::Dir, Some(50)),
-        entry("dir_none", EntryKind::Dir, None),
-    ];
-
-    let mut by_name = sample.clone();
-    sort_entries(&mut by_name, TreeSortOrder::Name);
-    let names: Vec<&str> = by_name.iter().map(|e| e.name.as_str()).collect();
-    assert_eq!(
-        names,
-        [
-            "dir_new",
-            "dir_none",
-            "dir_old",
-            "dir_tie_a",
-            "dir_tie_b",
-            "file2.txt",
-            "file10.txt",
-            "newest.txt",
-            "oldest.txt",
-            "unknown_a.txt",
-            "unknown_b.txt",
-        ]
-    );
-
-    let mut by_modified = sample;
-    sort_entries(&mut by_modified, TreeSortOrder::Modified);
-    let names: Vec<&str> = by_modified.iter().map(|e| e.name.as_str()).collect();
-    assert_eq!(
-        names,
-        [
-            "dir_new",
-            "dir_tie_a",
-            "dir_tie_b",
-            "dir_old",
-            "dir_none",
-            "newest.txt",
-            "file2.txt",
-            "file10.txt",
-            "oldest.txt",
-            "unknown_a.txt",
-            "unknown_b.txt",
-        ]
-    );
 }

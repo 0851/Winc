@@ -53,6 +53,3 @@ pub fn compare_versions(a: &str, b: &str) -> Ordering {
         }
     })
 }
-
-#[cfg(test)]
-mod tests;

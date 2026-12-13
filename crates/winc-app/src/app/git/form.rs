@@ -57,8 +57,6 @@ pub(crate) enum FormKind {
     AddRepository,
     /// 为指定的最近目录或项目设置别名。
     RenameGroup(PathBuf),
-    /// 给标签对应的磁盘文件改名：输入新的文件名。
-    RenameFile(PathBuf),
     /// 交互式变基。
     Rebase(Box<RebaseForm>),
     /// 连接远端主机：主机、端口，见 [`crate::app::remote`]。
@@ -125,7 +123,6 @@ impl FormKind {
             FormKind::LogPath => Some(QuestionView::log_path()),
             FormKind::AddRepository => Some(QuestionView::add_repository()),
             FormKind::RenameGroup(_) => Some(QuestionView::rename_group()),
-            FormKind::RenameFile(_) => Some(QuestionView::rename_file()),
             FormKind::Worktree
             | FormKind::Branch { .. }
             | FormKind::Clone(_)
@@ -158,6 +155,8 @@ pub(crate) struct FormDialog {
     pub new_window: bool,
     /// 分支建好以后签出它。
     pub checkout: bool,
+    /// 从远程分支新建分支时，是否将其设为新分支的上游。
+    pub track: bool,
     /// 鼠标悬停的部件。
     pub hover: Option<DialogPart>,
     /// 键盘焦点所在的部件。
@@ -369,6 +368,7 @@ impl App {
             copy: true,
             new_window: false,
             checkout: true,
+            track: true,
             hover: None,
             focus,
             running: None,
@@ -456,7 +456,13 @@ impl App {
                 self.question_remembers(),
             ),
             Some(FormKind::Branch { .. }) => {
-                DialogLayout::compute(window, false, &[DialogPart::Checkout])
+                let options: &[DialogPart] =
+                    if dialog.and_then(|d| self.branch_remote_base(d)).is_some() {
+                        &[DialogPart::Track, DialogPart::Checkout]
+                    } else {
+                        &[DialogPart::Checkout]
+                    };
+                DialogLayout::compute(window, false, options)
             }
             // 勾选项借用已有的部件：推送时 `Copy` 是「推送标签」，`NewWindow` 是「不再询问」；
             // 拉取时 `Copy` 是「变基」。推送到某个提交为止总要确认，没有「不再询问」。
@@ -474,6 +480,19 @@ impl App {
             }
             _ => DialogLayout::compute(window, true, &[DialogPart::Copy, DialogPart::NewWindow]),
         }
+    }
+
+    /// 若当前新建分支对话框的「基于」是远程分支，返回该远程分支名（例如 `origin/main`）。
+    pub(crate) fn branch_remote_base<'a>(&self, dialog: &'a FormDialog) -> Option<&'a str> {
+        if !matches!(dialog.kind, FormKind::Branch { at: None }) {
+            return None;
+        }
+        let base = dialog.base.as_deref()?;
+        self.git
+            .branches
+            .iter()
+            .any(|b| b.remote && b.name == base)
+            .then_some(base)
     }
 
     /// 返回「基于」一行要显示的文字：选了起点时是它的名字，否则是当前分支或当前提交。
@@ -524,15 +543,6 @@ impl App {
                 problem_in: None,
                 confirm: t!("workspace-group-rename-button"),
                 enabled: true,
-                base: String::new(),
-                base_enabled: false,
-                dir: None,
-            },
-            FormKind::RenameFile(_) => FormPlan {
-                problem: None,
-                problem_in: None,
-                confirm: t!("workspace-file-rename-button"),
-                enabled: !dialog.name.text().trim().is_empty(),
                 base: String::new(),
                 base_enabled: false,
                 dir: None,
@@ -635,13 +645,7 @@ impl App {
     fn worktree_plan(&self, dialog: &FormDialog) -> FormPlan {
         let name = dialog.name.text().trim();
         let base = self.base_label(dialog.base.as_deref());
-        let dir = |local: &str| {
-            let local = if local.is_empty() { "…" } else { local };
-            match &dialog.folder {
-                Some(folder) => Some(unique_dir(folder, local)),
-                None => self.new_worktree_dir(local),
-            }
-        };
+        let dir = |local: &str| self.preview_worktree_dir(dialog.folder.as_deref(), local);
         let plan = |problem: Option<String>| FormPlan {
             enabled: problem.is_none(),
             problem,
@@ -766,11 +770,6 @@ impl App {
             self.rename_recent(folder, name);
             return;
         }
-        if let FormKind::RenameFile(path) = &dialog.kind {
-            let (path, name) = (path.clone(), dialog.name.text().to_owned());
-            self.submit_rename_file(path, name);
-            return;
-        }
         if matches!(dialog.kind, FormKind::AddRepository) {
             let path = self.repository_input_path(dialog.name.text());
             self.close_form_dialog();
@@ -805,7 +804,8 @@ impl App {
                 let name = dialog.name.text().trim().to_owned();
                 let from = at.or_else(|| dialog.base.clone());
                 let checkout = dialog.checkout;
-                self.git_new_branch(name, from, checkout);
+                let track = self.branch_remote_base(dialog).map(|_| dialog.track);
+                self.git_new_branch(name, from, checkout, track);
             }
             FormKind::Question(..)
             | FormKind::Connect
@@ -815,7 +815,6 @@ impl App {
             | FormKind::GoToRevision
             | FormKind::CompareRevision { .. }
             | FormKind::RenameGroup(_)
-            | FormKind::RenameFile(_)
             | FormKind::LogPath
             | FormKind::AddRepository => {}
             FormKind::Clone(_) => self.submit_clone(),
@@ -1082,11 +1081,12 @@ impl App {
             | DialogPart::RebaseAction(_)
             | DialogPart::RebaseUp
             | DialogPart::RebaseDown) => self.press_rebase_part(part),
-            DialogPart::Copy | DialogPart::NewWindow | DialogPart::Checkout => {
+            DialogPart::Copy | DialogPart::NewWindow | DialogPart::Checkout | DialogPart::Track => {
                 if let Some(dialog) = &mut self.overlays.form_dialog {
                     let option = match part {
                         DialogPart::Copy => &mut dialog.copy,
                         DialogPart::NewWindow => &mut dialog.new_window,
+                        DialogPart::Track => &mut dialog.track,
                         _ => &mut dialog.checkout,
                     };
                     *option = !*option;

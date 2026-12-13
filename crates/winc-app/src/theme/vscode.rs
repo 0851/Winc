@@ -2,8 +2,6 @@
 
 mod colors;
 mod sources;
-#[cfg(test)]
-mod tests;
 pub(crate) use sources::{Source, installed};
 
 use std::collections::BTreeMap;

@@ -344,26 +344,6 @@ impl Client {
         }
     }
 
-    /// 一直接收消息、把帧应用到屏幕上，直到连续 `quiet` 没有新消息：伪终端异步输出（例如改
-    /// 尺寸后的重画）的时长不定，等它停下来比等固定的时长可靠。
-    ///
-    /// # Panics
-    ///
-    /// 超过 [`WAIT`] 消息还没停下来时 panic。
-    pub fn until_quiet(&mut self, quiet: Duration) {
-        let deadline = Instant::now() + WAIT;
-        while let Some(message) = self.recv_within(quiet) {
-            assert!(
-                Instant::now() < deadline,
-                "消息一直没有停下来。\n{}",
-                self.report()
-            );
-            if let FromHelper::Frame { tab, frame } = &message {
-                self.apply(*tab, frame);
-            }
-        }
-    }
-
     /// 等到辅助进程报退出，返回退出码。
     ///
     /// # Panics

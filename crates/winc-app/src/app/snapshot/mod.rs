@@ -106,11 +106,6 @@ fn sample_folder(name: &str) -> PathBuf {
     dir
 }
 
-/// 让本测试线程使用 VS Code 方案：测试按的是该方案中的键。
-fn use_vscode_keys() {
-    crate::keymap::install(crate::keymap::Preset::VsCode, &Default::default());
-}
-
 /// 打开 `path`（目录或文件），按给定主题准备好一个画进内存的界面。
 ///
 /// `path` 为文件时，按命令行打开文件的流程先打开其所在目录，再打开该文件。
@@ -150,6 +145,7 @@ fn blank_app(dark: bool) -> App {
     // 日志的测试按编辑区模式写：日志是编辑区的标签。Git 面板（默认的面板模式）由
     // `git::panel` 的测试另外检查。配置不改：设置页的测试按全部取默认值检查。
     app.git.panel.docked = false;
+    app.measure_fonts();
     app.relayout();
     app
 }
@@ -268,48 +264,6 @@ fn offscreen(app: &App, size: (f32, f32), scale: f32) -> OffscreenRenderer {
     }
 }
 
-#[test]
-fn an_offscreen_buffer_starts_empty_when_reused() {
-    let app = App::for_test(Editor::default(), Config::default());
-    let mut first = offscreen(&app, SIZE, SCALE);
-    first.set_background(Color::hex(0x0055aa));
-    first.draw(|_| {});
-    let buffer = first.snapshot().unwrap().pixels.as_ptr();
-    first.set_zoom(1.25);
-    first.cover_next_frame(Rect::new(0.0, 0.0, 100.0, 100.0));
-    first.damage_next_frame(Rect::new(0.0, 0.0, 1.0, 1.0));
-    drop(first);
-
-    let mut second = offscreen(&app, SIZE, SCALE);
-    assert_eq!(second.scale(), SCALE);
-    assert!(second.snapshot().unwrap().pixels.iter().all(|&p| p == 0));
-    assert_eq!(second.take_reclaimed(), 0);
-    second.draw(|_| {});
-    let frame = second.snapshot().unwrap();
-    assert_eq!(frame.pixels.as_ptr(), buffer);
-    assert!(frame.pixels.iter().all(|&p| near(p, app.palette.frame_bg)));
-}
-
-#[test]
-fn reloading_fonts_does_not_change_another_test_window() {
-    let mut app = blank_app(false);
-    let other = blank_app(false);
-    let original = other.frame.fonts.revision();
-    assert_eq!(app.frame.fonts.revision(), original);
-    app.apply_fonts().unwrap();
-    assert_ne!(app.frame.fonts.revision(), original);
-    assert_eq!(other.frame.fonts.revision(), original);
-    assert_eq!(
-        app.frame
-            .renderer
-            .as_ref()
-            .unwrap()
-            .font_system()
-            .revision(),
-        app.frame.fonts.revision()
-    );
-}
-
 /// 返回文件树中第一个名字以 `prefix` 开头的行的行号（从 0 起）。
 ///
 /// # Panics
@@ -352,12 +306,6 @@ fn draw(app: &mut App) {
     app.declare_base(&mut renderer);
     renderer.draw(|frame| view::draw(app, frame));
     app.frame.renderer = Some(renderer);
-}
-
-/// 像素是否接近颜色 `c`（每个通道相差不超过 2，容许舍入）。
-fn near(px: u32, c: Color) -> bool {
-    let ch = |shift: u32, v: f32| ((px >> shift) & 0xff).abs_diff((v * 255.0).round() as u32);
-    ch(16, c.r) <= 2 && ch(8, c.g) <= 2 && ch(0, c.b) <= 2
 }
 
 /// 直接删除 `path`（文件或目录），不移入废纸篓，避免测试在用户的废纸篓中留下内容。

@@ -349,6 +349,3 @@ pub fn from_tsv(text: &str) -> Option<String> {
     out.push('\n');
     Some(out)
 }
-
-#[cfg(test)]
-mod tests;

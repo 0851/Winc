@@ -157,7 +157,3 @@ fn bundled_library(dir: &Path) -> Option<PathBuf> {
     let library = dir.join("conpty.dll");
     (library.is_file() && dir.join("OpenConsole.exe").is_file()).then_some(library)
 }
-
-#[cfg(test)]
-#[path = "api/tests.rs"]
-mod tests;

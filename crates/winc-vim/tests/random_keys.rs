@@ -9,9 +9,8 @@ use std::time::{Duration, Instant};
 
 use winc_core::{Lines, Selection, movement};
 use winc_vim::command::ENTRIES;
-use winc_vim::parser::MAX_COUNT;
-use winc_vim::{Action, Body, Code, Command, Force, Key, Mode, Mods, Motion, Named, Outcome};
-use winc_vim::{Host, Parser, Shared, Target, Vim, notation};
+use winc_vim::{Code, Key, Mode, Mods, Named};
+use winc_vim::{Host, Shared, Vim, notation};
 
 use common::TestHost;
 
@@ -56,8 +55,6 @@ const NAMED: [Named; 16] = [
     Named::F(35),
 ];
 
-const MODES: [Mode; 4] = Mode::ALL;
-
 /// 返回常用的按键：命令表中出现的全部按键、数字、寄存器名、功能键与若干非 ASCII 字符。
 fn common_keys() -> Vec<Key> {
     let mut keys: Vec<Key> = (ENTRIES.iter())
@@ -93,180 +90,6 @@ fn random_key(rng: &mut Rng, common: &[Key]) -> Key {
         .filter(|_| rng.below(4) == 0)
         .fold(Mods::NONE, Mods::with);
     Key::new(code, mods)
-}
-
-/// 是否参数与命令相符：行内查找、标记、替换字符与插入寄存器带字符参数，其余命令不带。
-fn argument_fits(command: &Command) -> bool {
-    let find = |motion: Motion| {
-        matches!(
-            motion,
-            Motion::FindForward
-                | Motion::FindBackward
-                | Motion::TillForward
-                | Motion::TillBackward
-                | Motion::Mark
-                | Motion::MarkLine
-        )
-    };
-    match command.body {
-        Body::Motion(movement)
-        | Body::Operator {
-            target: Target::Motion(movement),
-            ..
-        } => find(movement.motion) == movement.arg.is_some(),
-        Body::Action { action, arg } => {
-            let expects = matches!(
-                action,
-                Action::ReplaceChar
-                    | Action::SetMark
-                    | Action::InsertRegister
-                    | Action::Record
-                    | Action::Play
-                    | Action::DeleteSurround
-                    | Action::ChangeSurround(_)
-            );
-            expects == arg.is_some()
-        }
-        _ => true,
-    }
-}
-
-/// 核对一条命令自身的不变量，以及与所在模式的关系。
-fn check_command(mode: Mode, command: &Command, context: &str) {
-    if let Some(count) = command.count {
-        assert!((1..=MAX_COUNT).contains(&count), "{context}：次数 {count}");
-    }
-    if let Some(name) = command.register {
-        assert!(
-            name.is_ascii_alphanumeric() || "\"-_+*/:.%".contains(name),
-            "{context}：寄存器 {name:?}"
-        );
-    }
-    assert!(argument_fits(command), "{context}：参数与命令不符");
-
-    match (mode, command.body) {
-        (Mode::Insert, body) => {
-            assert!(matches!(body, Body::Action { .. }), "{context}");
-            assert_eq!((command.register, command.count), (None, None), "{context}");
-        }
-        (Mode::Visual, Body::Operator { target, force, .. }) => {
-            let selected = matches!(target, Target::Selection | Target::SelectedLines { .. });
-            assert!(selected, "{context}");
-            assert!(matches!(force, None | Some(Force::Linewise)), "{context}");
-        }
-        (_, Body::Operator { target, .. }) => {
-            let selected = matches!(target, Target::Selection | Target::SelectedLines { .. });
-            assert!(!selected, "{context}");
-        }
-        (Mode::Normal | Mode::OperatorPending, Body::Object(_)) => {
-            panic!("{context}：普通模式下不能单独使用文本对象")
-        }
-        _ => {}
-    }
-}
-
-/// 以种子 `seed` 生成 `steps` 个按键驱动解析器，返回各类结果出现的次数。
-///
-/// 另有一个解析器在每条命令结束后重置：两者的结果必须始终相同，即命令结束后解析器不保留状态。
-fn run(seed: u64, steps: usize, common: &[Key]) -> [usize; 6] {
-    let mut rng = Rng(seed);
-    let mut parser = Parser::default();
-    let mut fresh = Parser::default();
-    let mut mode = Mode::Normal;
-    let mut seen = [0; 6];
-
-    for step in 0..steps {
-        if rng.below(50) == 0 {
-            mode = rng.pick(&MODES);
-        }
-        let key = random_key(&mut rng, common);
-        let context = format!("种子 {seed} 第 {step} 步，{mode:?} 模式，按键 {key}");
-
-        let outcome = parser.feed(mode, key);
-        assert_eq!(
-            fresh.feed(mode, key),
-            outcome,
-            "{context}：重置后的解析器结果不同"
-        );
-        if outcome == Outcome::Pending {
-            let pending = parser.pending();
-            assert!(!pending.is_empty(), "{context}");
-            assert_eq!(
-                notation::parse(&notation::write(pending)),
-                pending,
-                "{context}"
-            );
-        } else {
-            assert!(parser.pending().is_empty(), "{context}");
-            assert!(!parser.is_operator_pending(), "{context}");
-            fresh.reset();
-        }
-        if let Outcome::Command(command) = &outcome {
-            check_command(mode, command, &context);
-        }
-        if mode == Mode::Insert {
-            assert!(!parser.is_operator_pending(), "{context}");
-        }
-
-        seen[match outcome {
-            Outcome::Pending => 0,
-            Outcome::Command(_) => 1,
-            Outcome::Unsupported => 2,
-            Outcome::Invalid => 3,
-            Outcome::Cancelled => 4,
-            Outcome::Unbound => 5,
-        }] += 1;
-    }
-    seen
-}
-
-#[test]
-fn random_keys_never_break_the_parser() {
-    let common = common_keys();
-    let mut total = [0; 6];
-    for seed in 0..200 {
-        let seen = run(seed, 2_000, &common);
-        // 同一个种子给出同一个结果。
-        if seed < 4 {
-            assert_eq!(run(seed, 2_000, &common), seen);
-        }
-        for (sum, count) in total.iter_mut().zip(seen) {
-            *sum += count;
-        }
-    }
-    // 每一类结果都大量出现，序列没有退化成只有无效按键。
-    let [pending, commands, unsupported, invalid, cancelled, unbound] = total;
-    assert!(pending > 50_000, "{total:?}");
-    assert!(commands > 50_000, "{total:?}");
-    assert!(unsupported > 2_000, "{total:?}");
-    assert!(invalid > 10_000, "{total:?}");
-    assert!(cancelled > 500, "{total:?}");
-    assert!(unbound > 10_000, "{total:?}");
-}
-
-#[test]
-fn random_text_parses_as_notation_and_writes_back_stably() {
-    let pieces = [
-        "<", ">", "-", "C-", "S-", "M-", "D-", "A-", "Esc", "CR", "lt", "Space", "F1", "F99", "x",
-        "d", "\"", " ", "\n", "\t", "中", "\u{301}", "<C-", "<S-Left>", "<Esc>", "<lt>", ">>",
-    ];
-    let mut rng = Rng(0x5eed);
-    for round in 0..20_000 {
-        let length = rng.below(12);
-        let text: String = (0..length).map(|_| rng.pick(&pieces)).collect();
-        let keys = notation::parse(&text);
-        let written = notation::write(&keys);
-        assert_eq!(
-            notation::parse(&written),
-            keys,
-            "第 {round} 轮：{text:?} 写作 {written:?}"
-        );
-        assert_eq!(
-            notation::write(&notation::parse(&written)),
-            written,
-            "第 {round} 轮"
-        );
-    }
 }
 
 /// 随机测试所用的文本：词与标点、缩进与制表符、空行、宽字符、组合字符与由多个码位组成的

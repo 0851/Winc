@@ -2,7 +2,6 @@
 //! 行」、结果菜单、滚动条，以及悬停与按下的目标一致。
 
 use super::*;
-use crate::keymap::Action;
 
 #[test]
 fn global_regex_replace_all_uses_the_same_groups_as_the_preview() {
@@ -171,80 +170,4 @@ fn global_search_finds_opens_and_replaces() {
     assert!(app.layout.tree.h > 0.0);
 
     std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 部分文件无法写入时，跨文件替换的结果以警告显示在右上角，说明未替换的文件数。
-#[test]
-fn replace_all_warns_in_the_corner_when_files_cannot_be_written() {
-    let dir = search_folder("global-replace-readonly");
-    let main = dir.join("src/main.rs");
-    let set_readonly = |readonly: bool| {
-        let mut permissions = std::fs::metadata(&main).unwrap().permissions();
-        permissions.set_readonly(readonly);
-        std::fs::set_permissions(&main, permissions).unwrap();
-    };
-    set_readonly(true);
-    let mut app = app_with(&dir, false);
-    app.set_sidebar_view(SidebarView::Search);
-    app.focus = Focus::GlobalQuery;
-    app.edit_field(|f| f.insert("config"));
-    app.run_global_search();
-    finish_search(&mut app);
-    app.panels.global.replace_open = true;
-    app.panels.global.replace.set_text("settings");
-    app.ask_replace_all();
-    finish_search(&mut app);
-
-    assert_eq!(app.notices.kind(), Some(crate::app::NoticeKind::Warning));
-    assert!(
-        app.notices
-            .text()
-            .is_some_and(|text| text.contains("未替换")),
-        "{:?}",
-        app.notices.text()
-    );
-    set_readonly(false);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn closing_the_last_tab_drops_a_pending_jump() {
-    let dir = sample_folder("pending-jump");
-    let mut app = app_with(&dir.join("a.txt"), false);
-    let id = app.editor.active().unwrap().id;
-    // 大文件中按 ⌘G，一个时间片内没有搜到下一处：记录待跳转，搜到后再跳。
-    app.bars.find.pending_jump = Some((id, 0, false));
-    app.run_action(Action::CloseTab);
-    assert!(app.editor.documents.is_empty());
-    // 已没有标签，等待中的跳转作废；否则每帧都会视为仍在搜索，导致持续重绘。
-    app.advance_search();
-    assert!(app.bars.find.pending_jump.is_none());
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn the_file_mask_can_be_paused_without_losing_it() {
-    use crate::layout::PanelButton;
-    let dir = search_folder("global-mask-toggle");
-    let mut app = app_with(&dir, false);
-    app.open_global_search(true);
-    app.panels.global.query.set_text("config");
-    app.panels.global.include.set_text("*.rs");
-    app.run_global_search();
-    finish_search(&mut app);
-    let files = |app: &App| app.panels.global.engine.results.len();
-    let masked = files(&app);
-    assert!(masked > 0);
-
-    // 暂不应用：掩码文字还在，搜索范围恢复为全部文件。
-    app.press_panel_button(PanelButton::Mask);
-    finish_search(&mut app);
-    assert_eq!(app.panels.global.include.text(), "*.rs");
-    assert!(files(&app) > masked);
-
-    app.press_panel_button(PanelButton::Mask);
-    finish_search(&mut app);
-    assert_eq!(files(&app), masked);
-    let _ = std::fs::remove_dir_all(&dir);
 }

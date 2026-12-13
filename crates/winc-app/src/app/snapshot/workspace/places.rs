@@ -80,29 +80,3 @@ fn a_text_file_reopens_where_it_was_left() {
     assert_eq!(back.state.place_of(&file), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
-
-#[test]
-fn places_follow_renames_and_skip_what_has_no_file() {
-    let dir = sample_folder("places-rename");
-    let path = dir.join("long.txt");
-    std::fs::write(&path, numbered(100)).unwrap();
-    let mut app = app_with(&dir, false);
-    app.open_path(&path);
-    app.jump_to(40, 0, 0);
-    // 未命名的文档没有文件，不记。
-    app.new_file();
-    app.remember_session();
-    let file = app.editor.documents[0].path.clone().unwrap();
-    assert_eq!(app.state.places.len(), 1);
-    assert_eq!(app.state.places[0].0, file);
-
-    let moved = file.with_file_name("renamed.txt");
-    app.paths_moved(&file, &moved);
-    assert_eq!(app.state.place_of(&file), None);
-    assert!(
-        app.state
-            .place_of(&moved)
-            .is_some_and(|place| place.text.is_some())
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}

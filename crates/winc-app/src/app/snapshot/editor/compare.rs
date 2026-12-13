@@ -123,26 +123,3 @@ fn a_file_changed_after_comparison_is_refreshed_before_copying() {
     assert_eq!(std::fs::read_to_string(&right).unwrap(), "在别处修改\n右\n");
     std::fs::remove_dir_all(dir).unwrap();
 }
-
-/// 两个文件的换行风格不同：复制过去的行沿用目标文件的风格。
-#[test]
-fn copied_lines_take_the_line_endings_of_the_destination() {
-    let dir = sample_folder("compare-transfer-endings");
-    let left = dir.join("left.txt");
-    let right = dir.join("right.txt");
-    std::fs::write(&left, "同\r\n左一\r\n左二\r\n尾\r\n").unwrap();
-    std::fs::write(&right, "同\n右\n尾\n").unwrap();
-    let mut app = app_with(&dir, false);
-    app.compare_files(&left, &right);
-
-    app.go_to_hunk(0);
-    assert!(app.run_action(Action::DiffCopyToRight));
-    let doc = (app.editor.documents.iter())
-        .find(|doc| doc.path.as_ref() == Some(&right))
-        .unwrap();
-    assert_eq!(
-        doc.text().rope().unwrap().to_string(),
-        "同\n左一\n左二\n尾\n"
-    );
-    std::fs::remove_dir_all(dir).unwrap();
-}

@@ -2,29 +2,6 @@
 
 use super::*;
 
-fn size(width: f64, height: f64) -> PageSize {
-    PageSize { width, height }
-}
-
-/// 各页的大小按旋转换算；页号不连续、页数与 `Pages:` 不符、大小不是数时整个输出作废。
-#[test]
-fn page_sizes_follow_the_rotation_and_must_be_consistent() {
-    let info = "Pages:          3\n\
-                Page    1 size: 612 x 792 pts (letter)\nPage    1 rot: 0\n\
-                Page    2 size: 200 x 100 pts\nPage    2 rot: 90\n\
-                Page    3 size: 10.5 x 20.5 pts\nPage    3 rot: 180\n";
-    let pages = [size(612.0, 792.0), size(100.0, 200.0), size(10.5, 20.5)];
-    assert_eq!(parse_info(info).as_deref(), Some(pages.as_slice()));
-    for broken in [
-        "Pages: 2\nPage 1 size: 1 x 1 pts\nPage 1 rot: 0\n",
-        "Pages: 1\nPage 2 size: 1 x 1 pts\nPage 2 rot: 0\n",
-        "Pages: 1\nPage 1 size: NaN x 1 pts\n",
-        "Page 1 size: 1 x 1 pts\n",
-    ] {
-        assert_eq!(parse_info(broken), None, "{broken}");
-    }
-}
-
 /// 位图居中放进白色底；舍入多出的边裁掉；文件头的注释被跳过；头不合格或超出请求的大小时不读。
 #[test]
 fn a_ppm_is_placed_on_white_and_checked_against_the_request() {

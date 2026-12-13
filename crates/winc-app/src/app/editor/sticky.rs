@@ -103,7 +103,11 @@ impl App {
         }
         let max = self.sticky_max();
         let tab_width = self.editor.active_tab_width();
-        let Some(doc) = self.editor.active().filter(|d| d.shows_text()) else {
+        let Some(doc) = self
+            .editor
+            .active()
+            .filter(|d| d.shows_text() && !d.folds().is_filtered())
+        else {
             return Vec::new();
         };
         // 顶部显示的文件行：有折叠时行号不连续；自动换行时一行的每个显示行各产生一项，
@@ -169,7 +173,11 @@ impl App {
         }
         let max = self.sticky_max();
         let tab_width = self.editor.active_tab_width();
-        let Some(doc) = self.editor.active_mut().filter(|d| d.shows_text()) else {
+        let Some(doc) = self
+            .editor
+            .active_mut()
+            .filter(|d| d.shows_text() && !d.folds().is_filtered())
+        else {
             return 0;
         };
         doc.scope_depth(line, tab_width).min(max)
@@ -214,7 +222,7 @@ impl App {
         };
         let content = doc.text().line_content(row.line);
         let cells = ((x - origin + doc.scroll_x) / cell).round().max(0.0) as usize;
-        let col = text::cell_to_col(content.slice(), cells, tab_width);
+        let col = text::cell_to_col(content.slice(), cells, doc.cell_rule(tab_width));
         let pos = doc.text().line_col_to_pos(row.line, col);
         doc.selection = Selection::point(winc_core::movement::snap_to_grapheme(doc.text(), pos));
         doc.goal_cell = None;

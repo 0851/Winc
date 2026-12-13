@@ -47,6 +47,10 @@ impl App {
                 self.ime.field_preedit.clear();
                 self.scroll.keyed = true;
 
+                if self.table_filter_commit(&text) {
+                    self.request_redraw();
+                    return;
+                }
                 let focus = self.focus;
                 match focus {
                     focus if focus.is_field() => self.edit_field(|field| field.insert(&text)),
@@ -92,6 +96,9 @@ impl App {
     /// Vim 模式下只有插入模式可以输入文字：其余模式停用输入法，按键以字符送达。查找对话框处于
     /// 普通模式时同样如此。
     pub(in crate::app) fn takes_text(&self) -> bool {
+        if self.table_filter_open() {
+            return true;
+        }
         match self.focus {
             Focus::SearchDialog | Focus::SearchMask if self.search_dialog_normal() => false,
             Focus::Terminal => self.terminal.tab().is_some_and(|t| t.ended.is_none()),

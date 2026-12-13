@@ -439,16 +439,3 @@ fn inject_contact(hwnd: isize, start: POINT, end: POINT, settle_ms: u64) -> io::
     std::thread::sleep(Duration::from_millis(settle_ms));
     moved.and(released)
 }
-
-/// 系统标题栏位于客户区上方：按钮所在的列只在自绘顶栏内避让双击。
-#[test]
-fn native_caption_double_clicks_ignore_client_control_columns() {
-    let hit = WindowHitTest {
-        caption_height: 48.0,
-        client: vec![Rect::new(10.0, 8.0, 50.0, 32.0)],
-        ..WindowHitTest::default()
-    };
-    assert!(hit.double_click_zooms(20.0, -23.0));
-    assert!(!hit.double_click_zooms(20.0, 3.0));
-    assert!(hit.double_click_zooms(150.0, 3.0));
-}

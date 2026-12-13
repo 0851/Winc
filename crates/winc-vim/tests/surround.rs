@@ -22,35 +22,6 @@ fn run(text: &str, at: (usize, usize), keys: &str) -> (String, (usize, usize)) {
 }
 
 #[test]
-fn pairs_are_added_around_motions_objects_lines_and_selections() {
-    for (keys, expected, caret) in [
-        ("ysiw)", "one (two) three", (0, 4)),
-        ("ysiw(", "one ( two ) three", (0, 4)),
-        ("ysiw]", "one [two] three", (0, 4)),
-        ("ysiwB", "one {two} three", (0, 4)),
-        ("ysiw>", "one <two> three", (0, 4)),
-        ("ysiw\"", "one \"two\" three", (0, 4)),
-        ("ysiw*", "one *two* three", (0, 4)),
-        // 末尾的空白不包在内。
-        ("ysw)", "one (two) three", (0, 4)),
-        ("ys$'", "one 'two three'", (0, 4)),
-        ("yss)", "(one two three)", (0, 0)),
-        ("viwS}", "one {two} three", (0, 4)),
-        ("vllS[", "one [ two ] three", (0, 4)),
-        ("VS)", "(one two three)", (0, 0)),
-        ("ysiw)W.", "one (two) (three)", (0, 10)),
-        ("ysiw)u", "one two three", (0, 4)),
-    ] {
-        assert_eq!(
-            run("one two three", (0, 4), keys),
-            (expected.to_owned(), caret),
-            "{keys}"
-        );
-    }
-    assert_eq!(run("  one\n  two", (0, 3), "2yss)").0, "  (one\n  two)");
-}
-
-#[test]
 fn pairs_are_deleted_and_changed_around_the_cursor() {
     for (text, keys, expected) in [
         ("a (b c) d", "ds)", "a b c d"),

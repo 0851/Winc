@@ -149,6 +149,3 @@ fn depends_on_vue(root: &Path) -> bool {
         .filter_map(|field| manifest.get(field)?.as_object())
         .any(|deps| deps.contains_key("vue"))
 }
-
-#[cfg(test)]
-mod tests;

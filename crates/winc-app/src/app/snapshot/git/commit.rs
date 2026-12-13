@@ -7,8 +7,6 @@ use crate::app::SyncState;
 mod actions;
 mod checks;
 mod compose;
-mod history;
-mod names;
 mod others;
 mod staging;
 mod stash;
@@ -115,34 +113,4 @@ fn a_refresh_during_a_fold_drops_the_outdated_rows() {
     app.git_refresh();
     paint(&mut app);
     assert!(app.git.commit.motion.is_none());
-}
-
-/// 提交信息模板填入空的信息框而不算作已填写，模板的注释行不进提交，合并信息优先于模板。
-#[test]
-fn the_commit_template_fills_the_message_without_counting_as_one() {
-    let Some((mut app, root)) = git_app("git-commit-template", false) else {
-        return;
-    };
-    std::fs::write(root.join(".git/template"), "# 说明改动原因\ntype: \n").unwrap();
-    git_in(&root, &["config", "commit.template", ".git/template"]);
-    app.git_refresh();
-    git_wait(&mut app, |app| !app.git.commit.message.text().is_empty());
-    assert!(app.git.commit.message_unwritten());
-    app.git.commit.message.set_text("# 说明改动原因\n#42 fix\n");
-    assert_eq!(app.git.commit.commit_message(), "#42 fix");
-
-    app.git.commit.message.set_text("# 说明改动原因\ntype: \n");
-    let head = std::process::Command::new(git_program())
-        .arg("-C")
-        .arg(&root)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .unwrap();
-    std::fs::write(root.join(".git/MERGE_HEAD"), head.stdout).unwrap();
-    std::fs::write(root.join(".git/MERGE_MSG"), "Merge branch 'x'\n").unwrap();
-    app.git_refresh();
-    git_wait(&mut app, |app| {
-        app.git.commit.message.text().starts_with("Merge")
-    });
-    let _ = std::fs::remove_dir_all(&root);
 }

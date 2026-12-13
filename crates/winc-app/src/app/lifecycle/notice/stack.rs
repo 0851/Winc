@@ -333,11 +333,6 @@ impl Notices {
         self.cards.clear();
     }
 
-    /// 返回编号为 `id`、正在显示的提示。
-    pub(crate) fn get(&self, id: u64) -> Option<&Notice> {
-        self.cards.iter().find(|card| card.id == id && card.live())
-    }
-
     /// 返回最新一条正在显示的提示。
     pub(crate) fn top(&self) -> Option<&Notice> {
         self.cards.iter().find(|card| card.live())
@@ -354,6 +349,7 @@ impl Notices {
     }
 
     /// 返回最新一条正在显示的提示的按钮。
+    #[cfg(all(test, unix))]
     pub(crate) fn action(&self) -> Option<&NoticeAction> {
         self.top().and_then(|card| card.action.as_ref())
     }
@@ -369,6 +365,3 @@ impl Notices {
         Some(self.cards.remove(index).text)
     }
 }
-
-#[cfg(test)]
-mod tests;

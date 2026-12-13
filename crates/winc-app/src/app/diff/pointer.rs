@@ -479,7 +479,11 @@ impl App {
                 .reversed()
                 .take_while(|c| matches!(c, '\n' | '\r'))
                 .count();
-        let col = winc_core::text::cell_to_col(slice, cell, self.editor.active_tab_width());
+        let col = winc_core::text::cell_to_col(
+            slice,
+            cell,
+            view.cell_rule(self.editor.active_tab_width()),
+        );
         Some(text.line_to_char(line) + col.min(content))
     }
 

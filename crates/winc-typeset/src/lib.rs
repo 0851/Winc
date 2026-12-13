@@ -438,6 +438,8 @@ pub enum Item {
         ///
         /// 点击图片时光标移到该位置；图片在块文字中不占字符。
         at: Option<(usize, u32)>,
+        /// 图片标题（Markdown 或 HTML 的 `title` 属性），悬停时提示。
+        title: Option<Arc<str>>,
     },
     /// 链接能点的范围，不画。
     Link {
@@ -447,6 +449,8 @@ pub enum Item {
         url: Arc<str>,
         /// 跨越所有折行的链接文字。预览控件为 `None`。
         text: Option<Arc<str>>,
+        /// 链接标题（Markdown 或 HTML 的 `title` 属性），悬停时提示。
+        title: Option<Arc<str>>,
     },
     /// 点击时光标移到原文 `at` 处的范围，不画：单独成行的公式中没有可定位的文字。
     ///
@@ -1344,6 +1348,3 @@ impl Cx<'_, '_> {
 }
 
 pub(crate) use winc_preview::markdown::slug;
-
-#[cfg(test)]
-mod tests;

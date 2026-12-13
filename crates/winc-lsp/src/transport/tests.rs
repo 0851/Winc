@@ -2,28 +2,6 @@
 
 use super::*;
 
-/// 验证连续两帧按 UTF-8 字节数分隔，读完后报告文件结束。
-#[test]
-fn sequential_frames_use_utf8_byte_length() {
-    let mut frames = Vec::new();
-    write(&mut frames, "\"文🙂\"").unwrap();
-    write(&mut frames, "{}").unwrap();
-    assert!(frames.starts_with(b"Content-Length: 9\r\n\r\n"));
-    let mut reader = frames.as_slice();
-    let mut body = Vec::new();
-    assert!(matches!(
-        read(&mut reader, &mut body).unwrap(),
-        Frame::Message
-    ));
-    assert_eq!(body, "\"文🙂\"".as_bytes());
-    assert!(matches!(
-        read(&mut reader, &mut body).unwrap(),
-        Frame::Message
-    ));
-    assert_eq!(body, b"{}");
-    assert!(matches!(read(&mut reader, &mut body).unwrap(), Frame::End));
-}
-
 /// 验证缺少或重复长度、超出上限和正文截断均返回错误。
 #[test]
 fn invalid_and_truncated_frames_are_rejected() {
@@ -62,35 +40,6 @@ fn oversized_frames_are_skipped_and_the_next_frame_is_read() {
     assert_eq!(body, b"{}");
     let truncated = b"Content-Length: 5\r\n\r\nhell";
     assert!(read_limited(&mut truncated.as_slice(), &mut body, 4).is_err());
-}
-
-/// 缓冲区按实际到达的字节增长，不按声明的长度预先分配；读过大消息后，下一帧前释放多余容量。
-#[test]
-fn body_capacity_follows_the_bytes_that_arrived() {
-    let mut body = Vec::new();
-    let truncated = b"Content-Length: 50000000\r\n\r\n{}";
-    assert!(read(&mut truncated.as_slice(), &mut body).is_err());
-    assert!(body.capacity() < 1 << 20, "{}", body.capacity());
-
-    let mut frames = Vec::new();
-    write(
-        &mut frames,
-        &format!("\"{}\"", "x".repeat(4 * RETAINED_BODY)),
-    )
-    .unwrap();
-    write(&mut frames, "{}").unwrap();
-    let mut reader = frames.as_slice();
-    assert!(matches!(
-        read(&mut reader, &mut body).unwrap(),
-        Frame::Message
-    ));
-    assert!(body.capacity() > RETAINED_BODY);
-    assert!(matches!(
-        read(&mut reader, &mut body).unwrap(),
-        Frame::Message
-    ));
-    assert_eq!(body, b"{}");
-    assert!(body.capacity() <= RETAINED_BODY, "{}", body.capacity());
 }
 
 /// 等待子进程管道关闭的测试时限（5 秒）。

@@ -65,6 +65,9 @@ common-dialog-branch-name = 分支名称
 common-dialog-copy-ignored = 复制被忽略的文件
 common-dialog-open-in-new-window = 在新窗口中打开
 common-dialog-checkout-after-create = 创建后签出
+common-dialog-track-remote = 跟踪所选远程分支
+common-dialog-upstream-hint = 上游：{$upstream}
+common-dialog-no-upstream-hint = 不设置上游
 common-dialog-creating = 正在创建…
 
 ## 移到「应用程序」文件夹

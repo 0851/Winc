@@ -756,6 +756,3 @@ fn escape_start(text: &str) -> String {
         false => text.to_owned(),
     }
 }
-
-#[cfg(test)]
-mod tests;

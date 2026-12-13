@@ -206,6 +206,149 @@ pub(crate) fn run_limited(
     })
 }
 
+/// 流式写入子进程标准输入的回调。
+pub(crate) type StdinWriter = Box<dyn FnOnce(&mut dyn Write) + Send>;
+/// 流式消费子进程标准输出的回调。
+pub(crate) type StdoutSink = Box<dyn FnMut(&[u8]) -> io::Result<()> + Send>;
+
+/// 和 [`run`] 相同，但标准输入由 `stdin_writer` 流式写入、标准输出直接交给 `stdout_sink`
+/// 消费，不把全文加载进内存。仅在本机运行，标准错误仍按 [`MAX_OUTPUT`] 捕获。
+///
+/// # Errors
+///
+/// 同 [`run`]；`stdout_sink` 返回错误时终止进程组并返回 [`RunError::Spawn`]。
+pub(crate) fn run_streaming(
+    command: &mut Command,
+    stdin_writer: Option<StdinWriter>,
+    mut stdout_sink: StdoutSink,
+    timeout: Duration,
+    cancel: &Cancel,
+) -> Result<(ExitStatus, Vec<u8>), RunError> {
+    if cancel.is_cancelled() {
+        return Err(RunError::Cancelled);
+    }
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000);
+    command
+        .stdin(if stdin_writer.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped());
+    let mut child = spawn(command).map_err(RunError::Spawn)?;
+    let pid = child.id();
+    let deadline = Instant::now() + timeout;
+    let too_large = Arc::new(AtomicBool::new(false));
+
+    if !cancel.started(pid) {
+        let _ = child.wait();
+        return Err(RunError::Cancelled);
+    }
+    struct Finished<'a>(&'a Cancel);
+    impl Drop for Finished<'_> {
+        fn drop(&mut self) {
+            self.0.finished();
+        }
+    }
+    let finished = Finished(cancel);
+
+    if let (Some(mut stdin), Some(write_fn)) = (child.stdin.take(), stdin_writer) {
+        thread::spawn(move || {
+            write_fn(&mut stdin);
+        });
+    }
+
+    let (stdout_tx, stdout_rx) = mpsc::channel::<io::Result<()>>();
+    if let Some(mut pipe) = child.stdout.take() {
+        thread::spawn(move || {
+            let mut buf = vec![0u8; 64 << 10];
+            let res = loop {
+                match pipe.read(&mut buf) {
+                    Ok(0) => break Ok(()),
+                    Ok(n) => {
+                        if let Err(err) = stdout_sink(&buf[..n]) {
+                            kill_group(pid);
+                            break Err(err);
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(err) => break Err(err),
+                }
+            };
+            let _ = stdout_tx.send(res);
+        });
+    } else {
+        let _ = stdout_tx.send(Ok(()));
+    }
+
+    let (stderr_tx, stderr_rx) = mpsc::channel::<Vec<u8>>();
+    if let Some(pipe) = child.stderr.take() {
+        let too_large = too_large.clone();
+        thread::spawn(move || {
+            let _ = stderr_tx.send(read_capped(pipe, pid, &too_large, None, Some(MAX_OUTPUT)));
+        });
+    } else {
+        let _ = stderr_tx.send(Vec::new());
+    }
+
+    let (exit_tx, exited) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = exit_tx.send(child.wait());
+    });
+
+    let mut status = match exited.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(status) => status.map_err(RunError::Spawn),
+        Err(_) => {
+            kill_group(pid);
+            let _ = exited.recv();
+            Err(RunError::Timeout)
+        }
+    };
+
+    let stdout_res = match stdout_rx.recv_timeout(GRACE) {
+        Ok(res) => res,
+        Err(_) => {
+            kill_group(pid);
+            let left = deadline.saturating_duration_since(Instant::now());
+            stdout_rx.recv_timeout(left.max(GRACE)).unwrap_or_else(|_| {
+                status = Err(RunError::Timeout);
+                Ok(())
+            })
+        }
+    };
+    let stderr = match stderr_rx.recv_timeout(GRACE) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            kill_group(pid);
+            let left = deadline.saturating_duration_since(Instant::now());
+            stderr_rx.recv_timeout(left.max(GRACE)).unwrap_or_else(|_| {
+                status = Err(RunError::Timeout);
+                Vec::new()
+            })
+        }
+    };
+
+    drop(finished);
+    if cancel.is_cancelled() {
+        return Err(RunError::Cancelled);
+    }
+    if too_large.load(Ordering::Relaxed) {
+        return Err(RunError::TooLarge);
+    }
+    if let Err(err) = stdout_res {
+        return Err(if err.kind() == io::ErrorKind::FileTooLarge {
+            RunError::TooLarge
+        } else {
+            RunError::Spawn(err)
+        });
+    }
+    let status = status?;
+    Ok((status, stderr))
+}
+
 /// 交给程序的标准输入。
 pub enum Feed {
     /// 写入这些字节后关闭，为空时接空设备。

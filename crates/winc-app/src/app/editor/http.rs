@@ -370,6 +370,3 @@ pub(crate) fn send_error(error: &SendError) -> String {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

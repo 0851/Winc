@@ -108,7 +108,7 @@ pub(super) fn draw_heading_folds(
         icons::chevron_turned(frame, (x, cy), ARROW, turned, color, area);
         let hit = Rect::new(x - ARROW - 2.0, cy - 10.0, 2.0 * ARROW + 4.0, 20.0);
         let url = format!("{FOLD}{}", section.key);
-        app.hits.markdown_links.push((hit, url, None));
+        app.hits.markdown_links.push((hit, url, None, None));
         if let Some(&line) = laid.lines.get(i) {
             lines.push(line);
         }

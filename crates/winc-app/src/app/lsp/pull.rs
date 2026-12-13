@@ -277,14 +277,4 @@ impl App {
             self.lsp.pull.docs.remove(&id);
         }
     }
-
-    /// 是否还有待发出或尚未应答的拉取请求。
-    #[cfg(all(test, unix))]
-    pub(crate) fn lsp_pulls_waiting(&self) -> bool {
-        let requests = self.lsp.sessions.values().flat_map(|s| s.requests.values());
-        self.lsp.pull.due.is_some()
-            || requests
-                .into_iter()
-                .any(|p| matches!(p.feature, Feature::PullDiagnostics))
-    }
 }

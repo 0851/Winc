@@ -152,8 +152,17 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
 /// 绘制顺序为：先绘制底色（[`base`]）和侧栏、顶栏、编辑区、状态栏，再绘制查找条、跳转条、
 /// 快速打开卡片、提示条等浮层；设置浮层打开时覆盖整个窗口并直接返回，其余情况最后绘制悬停提示。
 pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
+    app.overlays.swatch_hits.borrow_mut().clear();
     // 设置浮层出现、消失的动画期间，下方的窗口和卡片内容不变，用动画开始时保存的快照绘制。
     if settings::draw_cached(app, frame) {
+        return;
+    }
+    if app.is_settings_window() {
+        app.hits.clear();
+        app.begin_scrollbars();
+        settings::draw_standalone(app, frame);
+        draw_window_controls(app, frame);
+        draw_over_settings(app, frame);
         return;
     }
     // 滚动期间只重绘卡片，卡片之上的输入对话框与窗口内菜单仍需每帧绘制。
@@ -225,6 +234,8 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     workspace::panel::draw_result_overflow_closing(app, frame);
     workspace::panel::draw_result_overflow(app, frame);
     git::changes::draw_change_popup(app, frame);
+    git::log::draw_refs_popover(app, frame);
+    editor::color_picker::draw_color_picker(app, frame);
 
     if layout.search.h > 0.0 {
         draw_search(app, frame);
@@ -840,9 +851,11 @@ fn center(rect: Rect) -> (f32, f32) {
 enum ButtonRole {
     /// 主按钮：强调色实底、白色文字，按回车等同于点击该按钮。
     Primary,
+    /// 默认的危险主按钮（如「移到废纸篓」「删除分支」）：实心错误色配亮字。
+    PrimaryDestructive,
     /// 其他按钮：浅灰底。
     Normal,
-    /// 危险操作（如「不保存」）：浅灰底，文字用错误色。
+    /// 非默认的危险操作（如「不保存」）：浅灰底，文字用错误色。
     Destructive,
 }
 
@@ -867,17 +880,16 @@ fn draw_action_button(
 ) {
     let p = &*app.palette;
     let hovered = enabled && hovered;
-    let ink = match role {
-        ButtonRole::Destructive => p.error,
-        _ => p.text,
-    };
-    let (fill, color) = match (role == ButtonRole::Primary, enabled, hovered) {
-        (true, false, _) => (p.hover, p.text_dim),
-        (true, true, false) => (p.accent_fill, p.text_on_accent),
-        (true, true, true) => (p.accent_fill.alpha(0.85), p.text_on_accent),
-        (false, false, _) => (p.hover, p.text_dim),
-        (false, _, false) => (p.hover, ink),
-        (false, _, true) => (p.selected_inactive, ink),
+    let (fill, color) = match (role, enabled, hovered) {
+        (_, false, _) => (p.hover, p.text_dim),
+        (ButtonRole::Primary, true, false) => (p.accent_fill, p.text_on_accent),
+        (ButtonRole::Primary, true, true) => (p.accent_fill.alpha(0.85), p.text_on_accent),
+        (ButtonRole::PrimaryDestructive, true, false) => (p.error, p.text_on_accent),
+        (ButtonRole::PrimaryDestructive, true, true) => (p.error.alpha(0.85), p.text_on_accent),
+        (ButtonRole::Normal, true, false) => (p.hover, p.text),
+        (ButtonRole::Normal, true, true) => (p.selected_inactive, p.text),
+        (ButtonRole::Destructive, true, false) => (p.hover, p.error),
+        (ButtonRole::Destructive, true, true) => (p.selected_inactive, p.error),
     };
     frame.rounded(rect, RADIUS_ROW, fill);
     let w = frame.measure(Font::ui(app.fonts.ui), text);
@@ -1292,7 +1304,12 @@ const FADE_STOPS: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 
 /// 沿 `angle` 方向（度数，0 向上，顺时针，见 [`GradientShape::Linear`]）绘制渐隐：从 `rect`
 /// 起点一端的 `color` 渐变到另一端的透明，不透明度按平方曲线变化。
-fn fade_along(frame: &mut Frame<'_>, rect: Rect, color: Color, angle: f32) {
+///
+/// 有背景图时跳过纯色渐隐，避免在截断边缘叠出不透明底色光斑；文字由裁剪区域干净截断。
+fn fade_along(wallpaper: bool, frame: &mut Frame<'_>, rect: Rect, color: Color, angle: f32) {
+    if wallpaper {
+        return;
+    }
     let stops = FADE_STOPS.map(|at| {
         let left = 1.0 - at;
         ColorStop::new(color.alpha(color.a * left * left), at)
@@ -1303,18 +1320,24 @@ fn fade_along(frame: &mut Frame<'_>, rect: Rect, color: Color, angle: f32) {
 /// 绘制横向渐隐：从 `rect` 一端的 `color` 渐变到另一端的透明。
 ///
 /// `opaque_left` 为真时左端不透明、右端透明，否则相反。
-fn fade(frame: &mut Frame<'_>, rect: Rect, color: Color, opaque_left: bool) {
-    fade_along(frame, rect, color, if opaque_left { 90.0 } else { 270.0 });
+fn fade(app: &App, frame: &mut Frame<'_>, rect: Rect, color: Color, opaque_left: bool) {
+    fade_along(
+        app.has_wallpaper(),
+        frame,
+        rect,
+        color,
+        if opaque_left { 90.0 } else { 270.0 },
+    );
 }
 
 /// 绘制纵向渐隐：从 `rect` 下端的 `color` 渐变到上端的透明，曲线与 [`fade`] 相同。
-fn fade_up(frame: &mut Frame<'_>, rect: Rect, color: Color) {
-    fade_along(frame, rect, color, 0.0);
+fn fade_up(app: &App, frame: &mut Frame<'_>, rect: Rect, color: Color) {
+    fade_along(app.has_wallpaper(), frame, rect, color, 0.0);
 }
 
 /// 绘制纵向渐隐：从 `rect` 上端的 `color` 渐变到下端的透明，与 [`fade_up`] 方向相反。
-fn fade_down(frame: &mut Frame<'_>, rect: Rect, color: Color) {
-    fade_along(frame, rect, color, 180.0);
+fn fade_down(app: &App, frame: &mut Frame<'_>, rect: Rect, color: Color) {
+    fade_along(app.has_wallpaper(), frame, rect, color, 180.0);
 }
 
 /// 文字装饰线（波浪下划线、删除线）的线宽（逻辑像素，1）。
@@ -1444,6 +1467,3 @@ fn marked_occurrences<'a>(
             .filter(move |&(a, b, _)| a < end && b > start)
     })
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

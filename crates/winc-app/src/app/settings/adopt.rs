@@ -37,6 +37,8 @@ impl App {
             old.sticky_scroll != new.sticky_scroll,
         );
         let align = (old.align_columns != new.align_columns).then_some(new.align_columns);
+        let controls = (old.render_control_characters != new.render_control_characters)
+            .then_some(new.render_control_characters);
         let defaults = old.tab_width != new.tab_width
             || old.word_wrap != new.word_wrap
             || old.editor_rulers != new.editor_rulers
@@ -122,6 +124,12 @@ impl App {
         }
         if let Some(align) = align {
             self.editor.set_align_columns(align != Some(false));
+        }
+        if let Some(controls) = controls {
+            self.editor.set_render_controls(controls != Some(false));
+            self.caches.sticky_cache = None;
+            self.relayout();
+            self.clamp_scroll();
         }
         if minimap {
             self.relayout();

@@ -223,10 +223,57 @@ fn tool_setting(setting: Setting) -> Option<(Task, &'static str)> {
 pub(crate) const ZOOM_STEPS: [u16; 9] = [70, 80, 90, 100, 110, 125, 150, 175, 200];
 
 impl App {
-    /// 打开设置浮层；已经打开时不处理。
-    ///
-    /// 每次打开都从第一页的顶部开始。
+    /// 从设置里打开一个可编辑文件：独立设置窗口路由到最近活跃的主编辑窗口，浮层模式关闭设置并在当前窗口打开。
+    pub(in crate::app) fn open_from_settings(&mut self, path: PathBuf) {
+        if self.is_settings_window() {
+            self.link
+                .shared
+                .request(crate::winc::Request::OpenInEditor(path));
+        } else {
+            self.close_settings();
+            self.open_path(&path);
+        }
+    }
+
+    /// 打开设置；窗口模式下请求打开或聚焦全局单例的独立「设置」窗口，无头测试下在当前窗口内打开浮层。
     pub(crate) fn open_settings(&mut self) {
+        self.open_settings_target(crate::winc::SettingsTarget::Default);
+    }
+
+    /// 打开设置并定位到 `target`；窗口模式下路由到全局单例独立设置窗口，无头测试下在当前窗口打开。
+    pub(crate) fn open_settings_target(&mut self, target: crate::winc::SettingsTarget) {
+        if !self.is_settings_window() && self.window.handle.is_some() {
+            self.link
+                .shared
+                .request(crate::winc::Request::OpenSettings(target));
+            return;
+        }
+        self.open_settings_local(target);
+    }
+
+    /// 在本窗口内打开设置（若已打开则直接定位）并切换到 `target` 指定的分类页、设置项或插件页。
+    pub(crate) fn open_settings_local(&mut self, target: crate::winc::SettingsTarget) {
+        self.open_settings_now();
+        match target {
+            crate::winc::SettingsTarget::Default => {}
+            crate::winc::SettingsTarget::Page(page) => {
+                self.settings_show_page(page);
+            }
+            crate::winc::SettingsTarget::Setting(setting) => {
+                self.settings_show_page(setting.page());
+                self.settings.selected = setting;
+                self.settings.keyboard = true;
+                self.settings_scroll_into_view();
+            }
+            crate::winc::SettingsTarget::Plugin(index) => {
+                self.open_plugin_settings_local(index);
+            }
+        }
+        self.request_redraw();
+    }
+
+    /// 在当前窗口中初始化并打开设置。
+    fn open_settings_now(&mut self) {
         if self.settings.open {
             return;
         }
@@ -240,9 +287,12 @@ impl App {
 
         self.settings.open = true;
         self.settings.custom_commit_prompt = !matches!(self.read_commit_prompt(), Ok(None));
-        self.settings.motion = self
-            .clock(super::animation::DIALOG_IN)
-            .map(|clock| (true, clock));
+        self.settings.motion = if self.is_settings_window() {
+            None
+        } else {
+            self.clock(super::animation::DIALOG_IN)
+                .map(|clock| (true, clock))
+        };
         self.settings.cache = None;
         self.settings.nav_scroll = 0.0;
         self.settings.scroll = 0.0;
@@ -298,6 +348,12 @@ impl App {
         self.cancel_key_edit();
         if self.settings_dragging() {
             self.pointer.drag = Drag::None;
+        }
+        if self.is_settings_window() {
+            self.set_recording(false);
+            self.ime.field_preedit.clear();
+            self.hide_window();
+            return;
         }
         self.settings.open = false;
         if std::mem::take(&mut self.settings.new_terminal_hint) {
@@ -490,6 +546,15 @@ impl App {
             nav_scroll: self.settings.nav_scroll,
             scroll: self.settings.scroll,
             offset: self.settings.offset,
+            standalone: self.is_settings_window(),
+            nav_top: if self.is_settings_window()
+                && cfg!(target_os = "macos")
+                && !self.window.fullscreen
+            {
+                crate::theme::SETTINGS_STANDALONE_HEADER
+            } else {
+                0.0
+            },
         };
         SettingsLayout::compute(
             self.layout.window,
@@ -799,12 +864,7 @@ impl App {
 
     /// 打开设置，切到 `setting` 所在的页，选中并滚动到这一项；选中的一行铺上底色，便于找到。
     pub(in crate::app) fn show_setting(&mut self, setting: Setting) {
-        self.open_settings();
-        self.settings_show_page(setting.page());
-        self.settings.selected = setting;
-        self.settings.keyboard = true;
-        self.settings_scroll_into_view();
-        self.request_redraw();
+        self.open_settings_target(crate::winc::SettingsTarget::Setting(setting));
     }
 
     /// 滚动设置页，使选中的设置项进入可见范围。

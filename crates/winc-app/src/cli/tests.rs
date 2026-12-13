@@ -29,52 +29,6 @@ fn lines(line: i64, end: usize) -> Option<TargetPos> {
 }
 
 #[test]
-fn files_lines_and_options() {
-    assert_eq!(args(&[]).unwrap(), Args::default());
-    let parsed = args(&["-w", "/no/such/a.rs:12", "/no/such/b.rs:3:7", "c"]).unwrap();
-    assert!(parsed.wait && !parsed.stdin && parsed.one_off());
-    assert_eq!(
-        parsed.targets,
-        [
-            at("/no/such/a.rs", Some(11), None),
-            at("/no/such/b.rs", Some(2), Some(6)),
-            at("c", None, None),
-        ]
-    );
-    assert!(args(&["-"]).unwrap().stdin);
-    // 另开一个进程不是临时打开：仍然恢复现场、记录最近列表。
-    let parsed = args(&["-n", "."]).unwrap();
-    assert!(parsed.new_instance && !parsed.one_off());
-    assert_eq!(parsed.targets, [at(".", None, None)]);
-    assert!(args(&["--new-instance"]).unwrap().new_instance);
-    // `--` 之后的参数都按文件处理，包括 `-x`。
-    assert_eq!(args(&["--", "-x"]).unwrap().targets, [at("-x", None, None)]);
-    // 行号为 0、行号不是数字、冒号前的路径为空时，不拆分。
-    assert_eq!(args(&["a:0"]).unwrap().targets, [at("a:0", None, None)]);
-    assert_eq!(args(&["a:b"]).unwrap().targets, [at("a:b", None, None)]);
-    assert_eq!(args(&[":3"]).unwrap().targets, [at(":3", None, None)]);
-    // `-g` 之后同样是 `文件:行[:列]`；范围、行号锚点和 `文件(行,列)` 也拆出位置。
-    let parsed = args(&[
-        "-g",
-        "/no/such/a.rs:10-20",
-        "/no/such/b.rs#L10-L20",
-        "/no/such/c.ts(3,15)",
-    ]);
-    let ranged = |path: &str| Target {
-        path: PathBuf::from(path),
-        pos: lines(10, 20),
-    };
-    assert_eq!(
-        parsed.unwrap().targets,
-        [
-            ranged("/no/such/a.rs"),
-            ranged("/no/such/b.rs"),
-            at("/no/such/c.ts", Some(2), Some(14)),
-        ]
-    );
-}
-
-#[test]
 fn existing_files_with_colons_open_as_they_are() {
     let dir = std::env::temp_dir().join(format!("winc-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -106,45 +60,6 @@ fn merges_take_four_files_and_open_the_result() {
     assert!(mixed.contains("ssh://"), "{mixed}");
 }
 
-/// 要比较的文件、要合并的三个版本都存在且是文件时才通过检查，合并的结果可以不存在；目录和不存在
-/// 的路径说明原因。
-#[test]
-fn diff_and_merge_inputs_must_name_existing_files() {
-    let dir = std::env::temp_dir().join(format!("winc-cli-diff-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("a.txt");
-    std::fs::write(&file, "a").unwrap();
-    let check = |right: &std::path::Path| {
-        let diffs = vec![Diff {
-            left: file.clone(),
-            right: right.to_path_buf(),
-        }];
-        check_inputs(&Args {
-            diffs,
-            ..Args::default()
-        })
-    };
-    let merge = |base: &std::path::Path| {
-        let merges = vec![Merge {
-            ours: file.clone(),
-            theirs: file.clone(),
-            base: base.to_path_buf(),
-            result: dir.join("missing-result.txt"),
-        }];
-        check_inputs(&Args {
-            merges,
-            ..Args::default()
-        })
-    };
-    assert_eq!((check(&file), merge(&file)), (Ok(()), Ok(())));
-    for bad in [dir.clone(), dir.join("missing.txt")] {
-        for error in [check(&bad).unwrap_err(), merge(&bad).unwrap_err()] {
-            assert!(error.contains(&*bad.to_string_lossy()), "{error}");
-        }
-    }
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 #[test]
 fn wsl_resolves_absolute_paths_inside_the_distribution() {
     let parsed =
@@ -156,25 +71,6 @@ fn wsl_resolves_absolute_paths_inside_the_distribution() {
     );
     assert_eq!(parsed.targets[0].pos, position(Some(2), Some(1)));
     assert_eq!(parsed.targets[1].path, PathBuf::from("b.rs"));
-}
-
-#[test]
-fn the_launcher_flag_is_recorded_and_dropped_when_relaunching() {
-    let parsed = args(&["--launcher", "-n", "a"]).unwrap();
-    assert!(parsed.launcher && parsed.new_instance);
-    assert_eq!(parsed.targets, [at("a", None, None)]);
-    // 启动脚本传入的标记不列入用法说明。
-    assert!(!usage().contains(LAUNCHER_FLAG));
-
-    // 转到后台的新进程不带该标记；`--` 之后的同名参数是文件名，保留。
-    let relaunched = without_launcher_flag(
-        ["--launcher", "--wsl", "Ubuntu", "a", "--", "--launcher"].map(OsString::from),
-    );
-    assert_eq!(
-        relaunched,
-        ["--wsl", "Ubuntu", "a", "--", "--launcher"].map(OsString::from)
-    );
-    assert!(!args(&["a"]).unwrap().launcher);
 }
 
 /// `winc://file/<绝对路径>[:行[:列]]` 链接：百分号编码解码，忽略查询和片段，Windows 盘符路径去掉

@@ -138,9 +138,11 @@ impl Setting {
             | Setting::Minimap
             | Setting::UnsavedChanges
             | Setting::RenderLineEndings
+            | Setting::RenderControlCharacters
             | Setting::ColorDecorators
             | Setting::InlineDiagnostics
             | Setting::HoverAbove
+            | Setting::BracketColorization
             | Setting::HighlightActiveBracketPair
             | Setting::CursorBlinking
             | Setting::EditorLigatures
@@ -189,6 +191,7 @@ impl Setting {
             | Setting::GitCommitHistory
             | Setting::GitLineCounts
             | Setting::GitAutoFetch
+            | Setting::GitLogAllBranches
             | Setting::GitTree
             | Setting::GitStagingArea
             | Setting::GitConfirmCommitAll

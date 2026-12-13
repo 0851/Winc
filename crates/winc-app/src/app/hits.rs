@@ -69,6 +69,14 @@ pub(crate) struct SearchPreview {
     pub max: f32,
 }
 
+/// 上一帧在 Markdown 预览中绘制的链接命中项：区域、地址、完整文字与悬停标题。
+pub(crate) type MarkdownLinkHit = (
+    cpui_render::Rect,
+    String,
+    Option<Arc<str>>,
+    Option<Arc<str>>,
+);
+
 /// 本帧绘制时记录的可点击范围与位置。
 #[derive(Default)]
 pub struct Hits {
@@ -160,8 +168,10 @@ pub struct Hits {
     /// 跳转条或 Vim 命令行的位置，绘制时记录。跳转条按前台的布局只绘制一次，其他窗格不能按
     /// 自身的编辑区推算它的位置。
     pub(crate) prompt_bar: Option<Rect>,
-    /// 上一帧绘制的链接：区域、地址和跨越折行的完整文字（预览控件没有文字），点击时据此查找。
-    pub(crate) markdown_links: Vec<(cpui_render::Rect, String, Option<Arc<str>>)>,
+    /// 上一帧绘制的链接：区域、地址、跨越折行的完整文字（预览控件没有文字）与悬停标题。
+    pub(crate) markdown_links: Vec<MarkdownLinkHit>,
+    /// 上一帧绘制的带有 `title` 属性的图片及其标题，悬停时据此提示。
+    pub(crate) markdown_image_titles: Vec<(cpui_render::Rect, Arc<str>)>,
     /// 上一帧在可编辑的预览中绘制的、原文可以改写的图片。
     pub(crate) markdown_images: Vec<crate::app::preview::markdown::resize::ImageAt>,
     /// 上一帧绘制的本地图片及其文件。
@@ -274,6 +284,7 @@ impl Hits {
             status_message,
             prompt_bar,
             markdown_links,
+            markdown_image_titles,
             markdown_images,
             markdown_pictures,
             markdown_codes,
@@ -352,6 +363,7 @@ impl Hits {
         *status_message = None;
         *prompt_bar = None;
         markdown_links.clear();
+        markdown_image_titles.clear();
         markdown_images.clear();
         markdown_pictures.clear();
         markdown_codes.clear();

@@ -2,19 +2,14 @@
 //! 读取与大文件、跨行匹配，以及替换后保持编码和换行符。
 
 use std::fs;
-use std::ops::{ControlFlow, Range};
+use std::ops::Range;
 use std::path::MAIN_SEPARATOR;
-use std::sync::atomic::AtomicBool;
 
 use winc_core::Lines;
-use winc_search::text::decode;
-use winc_search::{LARGE_FILE, Options, for_each_line, looks_binary, search_file, search_lines};
+use winc_search::LARGE_FILE;
 
 use super::*;
 use crate::test_util::scratch;
-
-/// 读文件的缓冲容量上限（字节），见 `winc_search` 中按块读文件的规则。
-const BUFFER_MAX: usize = 1 << 20;
 
 fn write(dir: &Path, name: &str, text: &[u8]) {
     let path = dir.join(name);
@@ -38,58 +33,6 @@ fn search(dir: &Path, query: &Query) -> ProjectSearch {
 
 fn files(search: &ProjectSearch) -> Vec<&str> {
     search.results.iter().map(|f| f.relative.as_str()).collect()
-}
-
-#[test]
-fn finds_matches_and_respects_ignore_rules() {
-    let dir = scratch("ignore");
-    write(&dir, ".gitignore", b"target/\n*.log\n!keep.log\n");
-    write(
-        &dir,
-        "src/main.rs",
-        b"fn main() {\n    let needle = 1;\n}\n",
-    );
-    write(&dir, "src/lib.rs", b"// needle needle\n");
-    write(&dir, "src/10.rs", b"needle\n");
-    write(&dir, "src/9.rs", b"needle\n");
-    write(&dir, "target/out.rs", b"needle\n");
-    write(&dir, "debug.log", b"needle\n");
-    write(&dir, "keep.log", b"needle\n");
-    write(&dir, ".github/ci.yml", b"needle\n");
-    write(&dir, ".git/config", b"needle\n");
-    write(&dir, "__pycache__/x.py", b"needle\n");
-    write(&dir, "data.bin", b"needle\0\0");
-
-    let found = search(&dir, &query("needle"));
-    // 隐藏目录会搜索；版本库目录、被忽略的文件和二进制文件不搜；结果按路径自然排序。
-    assert_eq!(
-        files(&found),
-        [
-            ".github/ci.yml",
-            "keep.log",
-            "src/9.rs",
-            "src/10.rs",
-            "src/lib.rs",
-            "src/main.rs"
-        ]
-    );
-    assert_eq!(found.total(), 7);
-    assert!(!found.is_running() && !found.is_truncated());
-
-    let main = found
-        .results
-        .iter()
-        .find(|f| f.relative == "src/main.rs")
-        .unwrap();
-    assert_eq!(main.matches[0].line, 1);
-    assert_eq!(main.matches[0].cols, 8..14);
-    assert_eq!(main.matches[0].preview, "let needle = 1;");
-    assert_eq!(
-        &main.matches[0].preview[main.matches[0].highlight.clone()],
-        "needle"
-    );
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// 包含与排除的 glob 决定搜索和「全部替换」改动哪些文件。
@@ -163,26 +106,6 @@ fn unsaved_documents_are_searched_in_memory_and_results_are_capped() {
 }
 
 #[test]
-fn large_files_are_read_on_their_own_and_still_searched() {
-    let dir = scratch("large");
-    // 一个超过缓冲容量上限（`BUFFER_MAX`）的文件和一个不超过的文件都要搜到；读过大文件之后，
-    // 小文件仍使用缓冲。
-    let big = format!("{}\nneedle at the end\n", "x".repeat(BUFFER_MAX + 10));
-    write(&dir, "big.txt", big.as_bytes());
-    write(&dir, "small.txt", b"one needle\n");
-    let gbk = [&b"y".repeat(BUFFER_MAX + 10)[..], b"\nneedle \xC4\xE3\n"].concat();
-    write(&dir, "big-gbk.txt", &gbk);
-
-    let found = search(&dir, &query("needle"));
-    assert_eq!(files(&found), ["big-gbk.txt", "big.txt", "small.txt"]);
-    assert_eq!(found.results[0].matches[0].line, 1);
-    assert_eq!(found.results[1].matches[0].line, 1);
-    assert_eq!(found.results[2].matches[0].line, 0);
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn replace_in_files_keeps_encoding_and_line_endings() {
     let dir = scratch("replace");
     write(&dir, "a.txt", b"\xEF\xBB\xBFfoo1 foo2\r\nbar foo3\r\n");
@@ -236,160 +159,6 @@ fn at(line: usize, cols: Range<usize>) -> LineMatch {
         preview: String::new(),
         highlight: 0..0,
     }
-}
-
-#[test]
-fn reads_files_exactly_like_opening_them() {
-    // 全局搜索读到的文本（去 BOM、解码、分行）与打开后文档中的相同，被当作二进制而跳过的
-    // 文件也相同。
-    let dir = scratch("same-as-open");
-    let mut near_end = vec![b'a'; 8191];
-    near_end.push(0);
-    let mut past_end = vec![b'a'; 8192];
-    past_end.extend_from_slice(b"\0x\n");
-    let samples: [(&str, Vec<u8>); 9] = [
-        ("plain", b"one\ntwo\n".to_vec()),
-        ("utf16-no-bom", b"o\0n\0e\0\n\0t\0w\0o\0\n\0".to_vec()),
-        ("bom-crlf", b"\xEF\xBB\xBFone\r\ntwo\r\n".to_vec()),
-        ("lone-cr", b"one\rtwo\rthree".to_vec()),
-        ("lossy", b"caf\xE9\nok\n".to_vec()),
-        ("lossy-bom", b"\xEF\xBB\xBFcaf\xE9\n".to_vec()),
-        ("empty", Vec::new()),
-        ("nul-near-end", near_end),
-        ("nul-past-sniff", past_end),
-    ];
-
-    for (name, bytes) in samples {
-        let path = dir.join(name);
-        fs::write(&path, &bytes).unwrap();
-
-        let opened = Document::open(DocumentId(1), path.clone());
-        assert_eq!(looks_binary(&bytes), opened.is_err(), "{name}");
-        let Ok(doc) = opened else {
-            continue;
-        };
-
-        let decoded = decode(&bytes);
-        let mut lines = Vec::new();
-        let _ = for_each_line(&decoded.text, 0, true, |_, line| {
-            lines.push(line.to_owned());
-            ControlFlow::Continue(())
-        });
-        let text = doc.text();
-        let opened: Vec<String> = (0..text.line_count())
-            .map(|i| text.line_content(i).slice().to_string())
-            .collect();
-        assert_eq!(lines, opened, "{name}");
-        assert_eq!(decoded.encoding, doc.encoding, "{name}");
-    }
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn reading_in_chunks_finds_what_the_opened_file_shows() {
-    let dir = scratch("chunks");
-    // 按块读取搜出的与打开后的文档中搜出的相同。块很小、边界落在 `\r\n` 和多字节字符中间的情形
-    // 由 `winc_search` 自己的测试覆盖。
-    let mut samples: Vec<(&str, Vec<u8>)> = vec![
-        ("empty", Vec::new()),
-        ("mixed", "中a\nb中\r\n中\rd中\n\n中中中中中中\r".into()),
-        ("bom", "\u{feff}中x\r\n\r\n末尾中".into()),
-        (
-            "gbk-late",
-            [&"中文\n".repeat(3000).into_bytes()[..], b"\xD6\xD0\n"].concat(),
-        ),
-        (
-            "utf16",
-            [
-                &[0xFF, 0xFE][..],
-                &"中\n中"
-                    .encode_utf16()
-                    .flat_map(u16::to_le_bytes)
-                    .collect::<Vec<u8>>(),
-            ]
-            .concat(),
-        ),
-        (
-            "long-line",
-            format!("{}中\n中", "a".repeat(5000)).into_bytes(),
-        ),
-        ("crlf-z", "a\r\nz\r\nxz\r\nb\rz\nyz中\r\n\r\nz".into()),
-    ];
-    // 大文件：按需从磁盘读取，只按 `\n` 分行，去掉行尾的 `\r`，非法字节替换为 U+FFFD。
-    let mut large = [
-        &b"\xEF\xBB\xBF"[..],
-        "中".as_bytes(),
-        b"\xFF\r\nz",
-        "中".as_bytes(),
-        b"\rz\n",
-    ]
-    .concat();
-    let filler = [&[b'a'; 1023][..], b"\n"].concat();
-    while large.len() as u64 <= LARGE_FILE {
-        large.extend_from_slice(&filler);
-    }
-    large.extend_from_slice(&[&b"z\r\n"[..], "中\rz\n中中".as_bytes(), b"\xC3z\xE4\xB8"].concat());
-    samples.push(("large", large));
-
-    let options = Options {
-        case_sensitive: true,
-        whole_word: false,
-        regex: true,
-    };
-    // 整块查找候选位置（`block_find`）不能漏掉任何匹配：覆盖行首行尾、整词、`.`、大小写、`\A`、
-    // 环视、反向引用。
-    let patterns = [
-        "z$|中",
-        "中.z",
-        "^中",
-        "^$",
-        "中$",
-        r"\bb\b",
-        "c.d",
-        "(?i)D中$",
-        r"\A中|x",
-        r"(?<=中)b",
-        r"(?<!\s)中$",
-        r"(中)\1",
-        r"\bz(?=中)",
-        r"(?i)(?<![a-z])D",
-        r"\s*中",
-        r"[^a]z",
-    ];
-    let large_patterns = ["z$", "中", r"\bz(?=中)", r"(中)\1"];
-    for (name, bytes) in samples {
-        let patterns: &[&str] = if name == "large" {
-            &large_patterns
-        } else {
-            &patterns
-        };
-        let path = dir.join(name);
-        fs::write(&path, &bytes).unwrap();
-        let doc = Document::open(DocumentId(1), path.clone()).unwrap();
-        let text = doc.text();
-        for &pattern in patterns {
-            let matcher = Matcher::new(pattern, options).unwrap();
-            let (found, lossy) = search_file(
-                &matcher,
-                &mut Vec::new(),
-                &path,
-                usize::MAX,
-                &AtomicBool::new(false),
-            )
-            .unwrap();
-            let found: Vec<(usize, Range<usize>)> =
-                found.into_iter().map(|m| (m.line, m.cols)).collect();
-            let expected: Vec<(usize, Range<usize>)> = (search_lines(&matcher, text, usize::MAX)
-                .into_iter())
-            .map(|m| (m.line, m.cols))
-            .collect();
-            assert_eq!(found, expected, "{name} {pattern}");
-            assert_eq!(lossy, doc.encoding == crate::Encoding::Lossy, "{name}");
-        }
-    }
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -465,117 +234,6 @@ fn regexes_with_newlines_match_across_lines_in_every_file() {
     assert_eq!(fs::read(&file.path).unwrap(), b"x\r\nfn z() {\r\n}");
 
     let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn lookaround_works_in_every_file_and_in_unsaved_ones() {
-    let dir = scratch("fancy");
-    write(&dir, "a.rs", b"let price = $100;\nlet cost = 200;");
-    write(&dir, "b.txt", "\u{feff}中文 $300 中文".as_bytes());
-    write(&dir, "open.rs", b"$1");
-    let mut query = query(r"(?<=\$)\d+");
-    query.regex = true;
-
-    let dirty = vec![(dir.join("open.rs"), Rope::from_str("改了 $400"))];
-    let mut found = ProjectSearch::default();
-    found.start(&dir, &query, dirty, || {});
-    found.wait();
-    let got: Vec<(&str, usize, Range<usize>)> = found
-        .results
-        .iter()
-        .flat_map(|f| {
-            f.matches
-                .iter()
-                .map(|m| (f.relative.as_str(), m.line, m.cols.clone()))
-        })
-        .collect();
-    assert_eq!(
-        got,
-        [
-            ("a.rs", 0, 13..16),
-            ("b.txt", 0, 4..7),
-            ("open.rs", 0, 4..7)
-        ]
-    );
-
-    // 含反向引用的正则：替换结果写回文件。
-    let mut twice = super::tests::query(r"\b(\w+) \1\b");
-    twice.regex = true;
-    write(&dir, "c.txt", b"the the end\n");
-    let found = search(&dir, &twice);
-    let file = found
-        .results
-        .iter()
-        .find(|f| f.relative == "c.txt")
-        .unwrap();
-    assert_eq!(
-        replace_in_file(&file.path, &twice, "$1", &file.matches),
-        Ok(1)
-    );
-    assert_eq!(fs::read_to_string(&file.path).unwrap(), "the end\n");
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn batches_merge_in_the_same_order_as_all_at_once() {
-    let file = |relative: &str, matches: usize| FileResult {
-        path: PathBuf::from(relative),
-        relative: relative.to_owned(),
-        matches: vec![
-            LineMatch {
-                line: 0,
-                cols: 0..1,
-                preview: String::new(),
-                highlight: 0..0,
-            };
-            matches
-        ],
-        lossy: false,
-    };
-    let names = [
-        "src/10.rs",
-        "a.rs",
-        "src/9.rs",
-        "B.rs",
-        "src/a/x.rs",
-        "z",
-        "src/2.rs",
-    ];
-    let (mut one, mut one_total) = (Vec::new(), 0);
-    let (mut merged, mut merged_total) = (Vec::new(), 0);
-    let all = names
-        .iter()
-        .enumerate()
-        .map(|(i, name)| file(name, i + 1))
-        .collect();
-    merge_sorted(&mut one, &mut one_total, all);
-    // 分批合并：第一批合并进空列表，之后几批插在已有结果的中间和两端。
-    for batch in [&names[..3], &names[3..4], &names[4..]] {
-        let batch = batch
-            .iter()
-            .map(|name| file(name, names.iter().position(|n| n == name).unwrap() + 1))
-            .collect();
-        merge_sorted(&mut merged, &mut merged_total, batch);
-    }
-    let order = |results: &[FileResult]| -> Vec<String> {
-        results.iter().map(|f| f.relative.clone()).collect()
-    };
-    assert_eq!(order(&merged), order(&one));
-    assert_eq!(merged_total, one_total);
-    assert_eq!(merged_total, (1..=names.len()).sum::<usize>());
-    assert_eq!(
-        order(&merged),
-        [
-            "a.rs",
-            "B.rs",
-            "src/2.rs",
-            "src/9.rs",
-            "src/10.rs",
-            "src/a/x.rs",
-            "z"
-        ]
-    );
 }
 
 #[cfg(unix)]

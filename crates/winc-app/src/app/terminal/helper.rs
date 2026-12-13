@@ -225,6 +225,7 @@ impl App {
         t.pointed = None;
         t.requests.clear();
         t.resize_due = None;
+        t.held_input = None;
         if self.focus == Focus::TerminalFind {
             self.set_focus(Focus::Terminal);
         }

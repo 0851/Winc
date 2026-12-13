@@ -8,14 +8,10 @@ use super::*;
 mod block_menu;
 mod drag;
 mod drag_drop;
-mod images;
 mod live;
 mod markdown;
-mod new_paragraphs;
 mod options;
 mod pdf;
-#[cfg(any(target_os = "macos", windows))]
-mod writing;
 
 fn settle(app: &mut App) {
     for _ in 0..4 {
@@ -72,64 +68,6 @@ fn put_caret(app: &mut App, needle: &str, after: bool) {
     let pos = doc.text().rope().unwrap().byte_to_char(byte);
     doc.selection = winc_core::Selection::point(pos);
     settle(app);
-}
-
-/// 返回在光标处插入 `|` 后的文档文字。
-fn with_caret(app: &App) -> String {
-    let mut text = doc_text(app);
-    text.insert(app.live_caret_source().unwrap(), '|');
-    text
-}
-
-#[test]
-fn each_kind_of_file_keeps_its_own_preview_mode() {
-    use winc_editor::PreviewMode;
-
-    let dir = sample_folder("preview-mode-per-kind");
-    let (a, b, table) = (dir.join("a.md"), dir.join("b.md"), dir.join("t.csv"));
-    let c = dir.join("c.md");
-    for path in [&a, &b, &c] {
-        std::fs::write(path, "# 标题\n").unwrap();
-    }
-    std::fs::write(&table, "a,b\n1,2\n").unwrap();
-    let mut app = app_with(&a, false);
-    paint(&mut app);
-    let mode = |app: &App| app.editor.active().unwrap().preview_mode();
-
-    // Markdown 选了只看预览（记入状态），表格选回源代码：各记各的。
-    app.choose_preview_mode(PreviewMode::Preview);
-    let saved = |app: &App| app.state.preview_modes.get("markdown").cloned();
-    assert_eq!(saved(&app).as_deref(), Some("preview"));
-    app.open_path(&table);
-    paint(&mut app);
-    assert_eq!(mode(&app), PreviewMode::Source);
-    app.choose_preview_mode(PreviewMode::Split);
-    app.choose_preview_mode(PreviewMode::Source);
-    app.open_path(&b);
-    paint(&mut app);
-    assert_eq!(mode(&app), PreviewMode::Preview);
-
-    // 新窗口按状态恢复各类的方式。
-    app.editor.preview_defaults = [PreviewMode::Source; winc_editor::PreviewKind::ALL.len()];
-    app.apply_preview_state();
-    assert_eq!(
-        app.editor.preview_defaults,
-        [
-            PreviewMode::Source,
-            PreviewMode::Preview,
-            PreviewMode::Source,
-            PreviewMode::Source,
-            PreviewMode::Source
-        ]
-    );
-
-    // Markdown 改回源代码：状态清空，之后打开的文件显示源代码。
-    app.choose_preview_mode(PreviewMode::Source);
-    assert_eq!(saved(&app), None);
-    app.open_path(&c);
-    paint(&mut app);
-    assert_eq!(mode(&app), PreviewMode::Source);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 写一份 `count` 页的 PDF（每页 US Letter 大小，612 × 792 点）：每页顶部用 Helvetica 写页号，

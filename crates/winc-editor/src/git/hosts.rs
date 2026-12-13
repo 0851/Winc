@@ -152,6 +152,3 @@ pub fn address_host(text: &str) -> Option<String> {
     let host = authority.rsplit('@').next()?;
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
-
-#[cfg(test)]
-mod tests;

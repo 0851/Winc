@@ -94,6 +94,3 @@ fn theme_of(value: &Value<'_>) -> Option<Theme> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-mod tests;

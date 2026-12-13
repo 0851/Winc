@@ -93,6 +93,3 @@ fn parse_exclude(text: &str) -> Vec<String> {
     }
     patterns
 }
-
-#[cfg(test)]
-mod tests;

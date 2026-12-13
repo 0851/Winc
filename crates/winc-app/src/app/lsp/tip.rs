@@ -331,14 +331,14 @@ struct Select {
 }
 
 /// 进行中的拖动选择。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 struct TipDrag {
     /// 选择的单位。
     unit: Unit,
     /// 按下时按单位选中的范围（起点不晚于终点）。
     origin: (TipPos, TipPos),
-    /// 按下处链接的地址；松开前没有拖动时打开该链接。
-    link: Option<String>,
+    /// 按下处的链接地址及提供文件链接的服务器。
+    link: Option<(String, Option<LspSource>)>,
     /// 按下后选区是否改变过。
     moved: bool,
 }
@@ -569,7 +569,16 @@ impl App {
         let (anchor, head) = self.tip_unit(&hit, pos, unit);
         let link = (unit == Unit::Char)
             .then(|| self.tip_link(&hit, x, y))
-            .flatten();
+            .flatten()
+            .map(|url| {
+                let wake = match hit.card {
+                    TipCard::Hover | TipCard::Diagnostic => Some(self.lsp.hover.wake),
+                    TipCard::Signature => Some(self.lsp.signature.wake),
+                    TipCard::Completion => self.lsp_completion_doc_wake(),
+                    TipCard::Hint => None,
+                };
+                (url, wake.and_then(|wake| self.lsp_source(wake)))
+            });
         self.lsp.tips.select = Some(Select {
             card: hit.card,
             stamp: hit.stamp,
@@ -588,9 +597,10 @@ impl App {
     /// 拖动选择时鼠标移到窗口坐标 (`x`, `y`)：选区的一端随之移动，越过卡片上下边缘时卡片随之
     /// 滚动。返回是否正在拖动选择。
     pub(in crate::app) fn lsp_tip_drag(&mut self, x: f32, y: f32) -> bool {
-        let (Some(drag), Some(select)) = (self.lsp.tips.drag.clone(), self.lsp.tips.select) else {
+        let (Some(drag), Some(select)) = (self.lsp.tips.drag.as_ref(), self.lsp.tips.select) else {
             return false;
         };
+        let (unit, (start, end)) = (drag.unit, drag.origin);
         let Some(hit) = (self.hits.lsp_tips.iter())
             .find(|hit| hit.card == select.card && hit.stamp == select.stamp)
             .copied()
@@ -613,8 +623,7 @@ impl App {
         let Some(pos) = self.tip_pos(&hit, x, y) else {
             return true;
         };
-        let (from, to) = self.tip_unit(&hit, pos, drag.unit);
-        let (start, end) = drag.origin;
+        let (from, to) = self.tip_unit(&hit, pos, unit);
         let (anchor, head) = if from < start {
             (end, from)
         } else {
@@ -640,11 +649,11 @@ impl App {
             return false;
         };
         if !drag.moved
-            && let Some(url) = drag.link
+            && let Some((url, source)) = drag.link
         {
             self.clear_lsp_tip_selection();
             self.dismiss_lsp_hover();
-            self.open_link(&url);
+            self.open_link_from(&url, source);
         }
         true
     }

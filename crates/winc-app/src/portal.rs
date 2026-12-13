@@ -231,6 +231,3 @@ fn file_path(uri: &str) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStringExt;
     Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
 }
-
-#[cfg(test)]
-mod tests;

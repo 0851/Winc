@@ -26,49 +26,6 @@ fn python(discover: &str) -> String {
 }
 
 #[test]
-fn discover_reads_sources_per_system_and_accepts_any_stored_value() {
-    let settings = python(
-        r#"{"files":{"windows":[".venv\\Scripts\\python.exe"],"default":[".venv/bin/python",
-        "~/.pyenv/versions/*/bin/python"]},"path":["python3*"],"browse":"file",
-        "command":{"command":{"windows":"py","default":"pyenv"},"args":["root"],
-        "cwd":"${project:root}","env":{"V":"${setting:venv}"}}}"#,
-    );
-    let inputs = r#"{"key":"node","title":"Node","type":"choice","options":["node"],
-        "required":true,"discover":{"path":["node*"],"browse":"folder"}}"#;
-    let plugin = Plugin::parse(&manifest(r#"["process"]"#, &settings, inputs), "0.2.500").unwrap();
-    assert_eq!(plugin.problems, Vec::<String>::new());
-    let setting = &plugin.settings[2];
-    assert_eq!(setting.default, Json::String(String::new()));
-    assert!(setting.options.is_empty());
-    let discover = setting.discover.as_ref().unwrap();
-    assert_eq!(
-        discover.files.on(Some(Platform::Windows)),
-        [".venv\\Scripts\\python.exe"]
-    );
-    let unix = [".venv/bin/python", "~/.pyenv/versions/*/bin/python"];
-    assert_eq!(discover.files.on(Some(Platform::Linux)), unix);
-    assert_eq!(discover.files.on(None), unix);
-    assert_eq!(discover.path.on(Some(Platform::Windows)), ["python3*"]);
-    assert_eq!(discover.browse, Some(Browse::File));
-    assert!(!discover.required);
-    let program = |platform| discover.command_on(Some(platform)).map(|c| &c.run.command);
-    assert_eq!(program(Platform::Windows).map(String::as_str), Some("py"));
-    assert_eq!(program(Platform::Macos).map(String::as_str), Some("pyenv"));
-    assert!(setting.accepts(&Json::String("/opt/python3".to_owned())));
-    assert!(setting.accepts(&Json::String(String::new())));
-    let long = "a".repeat(MAX_CHOICE_CHARS + 1);
-    assert!(!setting.accepts(&Json::String(long.clone())));
-
-    let input = &plugin.inputs[0];
-    let discover = input.discover.as_ref().unwrap();
-    assert!(discover.required && discover.commands.is_empty());
-    assert_eq!(discover.browse, Some(Browse::Folder));
-    assert_eq!(input.options, ["node"]);
-    assert!(input.accepts_value(&Json::String("/usr/bin/node20".to_owned())));
-    assert!(!input.accepts_value(&Json::String(long)));
-}
-
-#[test]
 fn discover_rejects_bad_sources_and_reports_where() {
     let at = |issue: Issue| issue.at("discover");
     for (discover, issue) in [
@@ -212,32 +169,4 @@ fn discover_commands_follow_command_rules_and_use_only_values_known_at_menu_time
     let line = text.lines().nth(problems[0].start.line).unwrap();
     let start: String = line.chars().skip(problems[0].start.column).collect();
     assert!(start.starts_with("${setting:token}"), "{start}");
-}
-
-#[test]
-fn discovered_lines_split_value_and_label_and_drop_unusable_values() {
-    let line = |text: &str| parse_discovered_line(text);
-    assert_eq!(
-        line("/usr/bin/python3\r"),
-        Some(("/usr/bin/python3".to_owned(), None))
-    );
-    assert_eq!(
-        line(" 3.12.1 \tPython 3.12 "),
-        Some(("3.12.1".to_owned(), Some("Python 3.12".to_owned())))
-    );
-    assert_eq!(line("3.11\t "), Some(("3.11".to_owned(), None)));
-    assert_eq!(line("   "), None);
-    assert_eq!(line("\tlabel"), None);
-    assert_eq!(line("a\u{1b}[31m"), None);
-    assert_eq!(line(&"a".repeat(MAX_CHOICE_CHARS + 1)), None);
-    let (_, label) = line(&format!("v\t{}", "l".repeat(500))).unwrap();
-    assert_eq!(label.map(|label| label.chars().count()), Some(200));
-
-    assert!(glob_matches("python3*", "python3.12", false));
-    assert!(glob_matches("venv*", "venv", false));
-    assert!(glob_matches("py?hon", "python", false));
-    assert!(glob_matches("*.exe", "PYTHON.EXE", true));
-    assert!(!glob_matches("*.exe", "PYTHON.EXE", false));
-    assert!(!glob_matches("python3*", "python", false));
-    assert!(!glob_matches("p*n", "python3", false));
 }

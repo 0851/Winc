@@ -81,7 +81,8 @@ pub(crate) struct Section {
 }
 
 /// 文件的大小和修改时间：没变时磁盘上的内容不必重新比较。
-type FileStamp = (u64, Option<winc_backend::fs::Stamp>);
+/// 本机文件的大小和修改时间，用于判断磁盘文件或 `.git/index` 自上次比较以来是否变化。
+pub(super) type FileStamp = (u64, Option<winc_backend::fs::Stamp>);
 
 /// `a` 与 `b` 两侧的内容是否都相同。
 fn same_text(a: &DiffView, b: &DiffView) -> bool {
@@ -89,7 +90,7 @@ fn same_text(a: &DiffView, b: &DiffView) -> bool {
 }
 
 /// 本机文件 `path` 现在的大小和修改时间；远端的文件、取不到时为 `None`（每次都重新比较）。
-fn file_stamp(path: &Path) -> Option<FileStamp> {
+pub(super) fn file_stamp(path: &Path) -> Option<FileStamp> {
     if winc_backend::is_remote(path) {
         return None;
     }
@@ -1017,6 +1018,7 @@ impl App {
         let tab_width = self.editor.active_tab_width();
         let (body, cell) = (self.combined_parts().body, self.metrics.cell);
         let anchor = self.combined_anchor();
+        let controls = self.render_control_characters();
         let Some(tab) = self.git.combined.as_mut() else {
             return;
         };
@@ -1025,6 +1027,7 @@ impl App {
             let Body::Ready(view) = &mut section.body else {
                 continue;
             };
+            view.set_render_controls(controls);
             let parts = diff_parts(body, view, cell, self.diff.split_share);
             let cols = parts.wrap_columns(cell);
             changed |= view.set_wrap(wrap.then_some((cols, tab_width)));

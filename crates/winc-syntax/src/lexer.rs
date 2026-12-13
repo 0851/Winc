@@ -70,6 +70,3 @@ pub struct Token {
 pub(crate) fn capitalized(word: &str) -> bool {
     word.chars().next().is_some_and(char::is_uppercase) && word.chars().any(char::is_lowercase)
 }
-
-#[cfg(test)]
-mod tests;

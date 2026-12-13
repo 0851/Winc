@@ -16,12 +16,21 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     (
         GoToDefinition,
         &["GotoDeclaration"],
-        &["editor.action.revealDefinition"],
+        &[
+            "editor.action.revealDefinition",
+            "editor.action.goToDeclaration",
+        ],
     ),
     (
         GoToImplementation,
         &["GotoImplementation"],
         &["editor.action.goToImplementation"],
+    ),
+    (GoToDeclaration, &[], &["editor.action.revealDeclaration"]),
+    (
+        GoToTypeDefinition,
+        &["GotoTypeDeclaration"],
+        &["editor.action.goToTypeDefinition"],
     ),
     (
         FindReferences,
@@ -37,6 +46,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["Forward"],
         &["workbench.action.navigateForward"],
     ),
+    (JumpHistory, &["RecentLocations"], &[]),
     (
         ShowCommands,
         &["GotoAction"],
@@ -375,6 +385,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["EditorUnSelectWord"],
         &["editor.action.smartSelect.shrink"],
     ),
+    (SelectLine, &[], &["expandLineSelection"]),
     (
         AddCursorAbove,
         &["EditorCloneCaretAbove"],

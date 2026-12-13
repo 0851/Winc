@@ -160,7 +160,16 @@ impl<'a, 'input> Parser<'a, 'input> {
                 .max(stops.last().map_or(0.0, |s| s.0));
             let mut stop_color = [0, 0, 0, 255];
             let mut stop_alpha = 1.0;
-            for (name, value) in self.declared(stop) {
+            let declared = self.declared(stop);
+            let vars = declared
+                .iter()
+                .any(|(_, v)| v.contains("var("))
+                .then(|| self.inherited_vars(stop))
+                .flatten();
+            for (name, value) in declared {
+                let Some(value) = style::resolve_vars(value, vars.as_deref()) else {
+                    continue;
+                };
                 match name.as_ref() {
                     "stop-color" => {
                         stop_color = match value.trim() {
@@ -168,7 +177,7 @@ impl<'a, 'input> Parser<'a, 'input> {
                             v => color(v).unwrap_or(stop_color),
                         }
                     }
-                    "stop-opacity" => stop_alpha = opacity(value),
+                    "stop-opacity" => stop_alpha = opacity(&value),
                     _ => {}
                 }
             }

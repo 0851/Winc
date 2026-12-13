@@ -14,13 +14,3 @@ pub(crate) fn named(field: &str, index: usize, name: &str, issue: Issue) -> Stri
         reason = issue.text()
     )
 }
-
-/// 没有名称的贡献条目的问题文字，`index` 从 1 开始。
-pub(crate) fn unnamed(field: &str, index: usize, issue: Issue) -> String {
-    t!(
-        "config-plugin-entry",
-        field = field,
-        index = index,
-        reason = issue.text()
-    )
-}

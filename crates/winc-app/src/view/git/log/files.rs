@@ -423,7 +423,7 @@ pub(super) fn draw_laid(
     if !laid.wanted && left + content > laid.end + 0.5 && reach > 0.0 {
         let solid = shade.map_or(p.editor_bg, |c| over(p.editor_bg, c));
         let edge = Rect::new(laid.end - reach, row.y, reach, row.h);
-        frame.within(clip, |frame| fade(frame, edge, solid, false));
+        frame.within(clip, |frame| fade(app, frame, edge, solid, false));
     }
 }
 

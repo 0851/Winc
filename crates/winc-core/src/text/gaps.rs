@@ -6,7 +6,7 @@
 
 use ropey::RopeSlice;
 
-use super::{Behind, CellLayout};
+use super::{Behind, CellLayout, CellRule};
 
 /// 一行中各列之前的虚拟宽度：`(列, 显示列数)`，列严格递增，显示列数大于 0。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -68,19 +68,19 @@ impl<'a> GapCursor<'a> {
 /// 带虚拟宽度的行内列与显示列的换算，制表位按虚拟宽度之后的位置计算。
 #[derive(Debug, Clone, Copy)]
 pub struct Gapped<'a> {
-    /// 制表位宽度（显示列）。
-    pub tab_width: usize,
+    /// 列宽计算规则。
+    pub rule: CellRule,
     /// 该行的虚拟宽度。
     pub gaps: Gaps<'a>,
 }
 
 impl CellLayout for Gapped<'_> {
     fn col_to_cell(&self, line: RopeSlice<'_>, col: usize) -> usize {
-        col_to_cell_gapped(line, col, self.tab_width, self.gaps)
+        col_to_cell_gapped(line, col, self.rule, self.gaps)
     }
 
     fn cell_to_col(&self, line: RopeSlice<'_>, cell: usize) -> usize {
-        cell_to_col_gapped(line, cell, self.tab_width, self.gaps)
+        cell_to_col_gapped(line, cell, self.rule, self.gaps)
     }
 }
 
@@ -88,19 +88,20 @@ impl CellLayout for Gapped<'_> {
 ///
 /// # Panics
 ///
-/// `line` 的前 `col` 个字符中含制表符且 `tab_width` 为 0 时 panic。
+/// `line` 的前 `col` 个字符中含制表符且 `rule.tab_width` 为 0 时 panic。
 pub fn col_to_cell_gapped(
     line: RopeSlice<'_>,
     col: usize,
-    tab_width: usize,
+    rule: impl Into<CellRule>,
     gaps: Gaps<'_>,
 ) -> usize {
+    let rule = rule.into();
     let mut cell = 0;
     let mut behind = Behind::default();
     let mut cursor = GapCursor::new(gaps, 0);
     for (i, c) in line.chars().take(col).enumerate() {
         cell += cursor.at(i);
-        cell += behind.cells(c, cell, tab_width);
+        cell += behind.cells(c, cell, rule);
     }
     cell
 }
@@ -110,13 +111,14 @@ pub fn col_to_cell_gapped(
 ///
 /// # Panics
 ///
-/// 在到达目标列之前遇到制表符且 `tab_width` 为 0 时 panic。
+/// 在到达目标列之前遇到制表符且 `rule.tab_width` 为 0 时 panic。
 pub fn cell_to_col_gapped(
     line: RopeSlice<'_>,
     target: usize,
-    tab_width: usize,
+    rule: impl Into<CellRule>,
     gaps: Gaps<'_>,
 ) -> usize {
+    let rule = rule.into();
     let mut cell = 0;
     let mut behind = Behind::default();
     let mut cursor = GapCursor::new(gaps, 0);
@@ -125,7 +127,7 @@ pub fn cell_to_col_gapped(
         if target < cell + gap {
             return col;
         }
-        let width = behind.cells(c, cell + gap, tab_width);
+        let width = behind.cells(c, cell + gap, rule);
         let start = cell + gap;
         if start + width > target {
             return if target - start > width / 2 {
@@ -146,10 +148,15 @@ pub fn cell_to_col_gapped(
 ///
 /// # Panics
 ///
-/// `chars` 中含制表符且 `tab_width` 为 0 时 panic。
-pub fn prefix_cells_gapped(chars: &[char], tab_width: usize, gaps: Gaps<'_>) -> Vec<usize> {
+/// `chars` 中含制表符且 `rule.tab_width` 为 0 时 panic。
+pub fn prefix_cells_gapped(
+    chars: &[char],
+    rule: impl Into<CellRule>,
+    gaps: Gaps<'_>,
+) -> Vec<usize> {
+    let rule = rule.into();
     if gaps.is_empty() {
-        return super::prefix_cells(chars, tab_width);
+        return super::prefix_cells(chars, rule);
     }
     let mut cell = 0;
     let mut behind = Behind::default();
@@ -158,7 +165,7 @@ pub fn prefix_cells_gapped(chars: &[char], tab_width: usize, gaps: Gaps<'_>) -> 
     out.push(0);
     for (i, &c) in chars.iter().enumerate() {
         cell += cursor.at(i);
-        cell += behind.cells(c, cell, tab_width);
+        cell += behind.cells(c, cell, rule);
         out.push(cell);
     }
     out

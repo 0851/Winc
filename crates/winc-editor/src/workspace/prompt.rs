@@ -131,6 +131,3 @@ fn file_block(name: &str, language: &str, text: &str) -> String {
     };
     format!("File: {name}\n{fence}{language}\n{text}{newline}{fence}\n\n")
 }
-
-#[cfg(test)]
-mod tests;

@@ -7,6 +7,7 @@ use super::*;
 
 pub(super) mod bookmarks;
 pub(crate) mod clipboard;
+pub(crate) mod color_picker;
 pub(crate) mod compare;
 pub(super) mod conflict;
 pub(super) mod cursors;

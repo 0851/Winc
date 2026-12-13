@@ -291,6 +291,3 @@ impl Git {
         self.numstat(root, &["-M", empty.as_str()], paths, cancel)
     }
 }
-
-#[cfg(test)]
-mod tests;

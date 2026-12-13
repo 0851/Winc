@@ -30,7 +30,7 @@ use stash::STASH_GAP;
 pub(crate) use stash::StashLine;
 pub(crate) use strip::ActionStrip;
 mod drawer;
-pub(crate) use drawer::{DRAWER_CLOSED, DRAWER_TOP, Drawer};
+pub(crate) use drawer::*;
 mod worktrees;
 pub(crate) use worktrees::WorktreeLine;
 mod into;

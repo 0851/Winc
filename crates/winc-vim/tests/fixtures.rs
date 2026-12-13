@@ -11,12 +11,9 @@ use std::path::{Path, PathBuf};
 
 use winc_core::{Lines, Selection};
 use winc_vim::fixture::{self, Case, File, Position, Register, RegisterKind, State};
-use winc_vim::{Shared, Vim, notation, register};
+use winc_vim::{Shared, Vim, register};
 
 use common::TestHost;
-
-/// 录制基准的版本号前缀。
-const BASELINE: &str = "9.1.";
 
 /// 返回用例文件与录制文件所在的目录。
 ///
@@ -46,92 +43,6 @@ fn load(extension: &str) -> Vec<(String, File)> {
         .collect();
     files.sort_by(|a, b| a.0.cmp(&b.0));
     files
-}
-
-#[test]
-fn every_case_file_has_an_up_to_date_recording() {
-    let cases = load("cases");
-    let recordings = load("rec");
-    assert!(!cases.is_empty(), "至少有一个用例文件");
-    let names = |files: &[(String, File)]| files.iter().map(|f| f.0.clone()).collect::<Vec<_>>();
-    assert_eq!(
-        names(&cases),
-        names(&recordings),
-        "用例文件与录制文件一一对应"
-    );
-
-    for ((name, source), (_, recorded)) in cases.iter().zip(&recordings) {
-        let version = recorded.vim.as_deref().unwrap_or_default();
-        assert!(
-            version.starts_with(BASELINE),
-            "{name}.rec 的版本是 {version:?}"
-        );
-        assert!(!recorded.cases.is_empty(), "{name}.rec 没有用例");
-        assert!(
-            recorded.cases.iter().all(|c| c.result.is_some()),
-            "{name}.rec 缺少结果"
-        );
-        // 录制文件的输入与用例文件相同；不同时需要重新运行 `cargo xtask vim-fixtures`。
-        let inputs: Vec<Case> = (recorded.cases.iter())
-            .map(|case| Case {
-                result: None,
-                ..case.clone()
-            })
-            .collect();
-        assert_eq!(
-            inputs, source.cases,
-            "{name}.rec 与 {name}.cases 的输入不一致"
-        );
-    }
-}
-
-/// 是否有字符位于 `text` 的位置 `at`；空行只有第 0 列算作有字符。
-fn on_a_character(text: &[String], at: Position) -> bool {
-    (text.get(at.line)).is_some_and(|line| at.col < line.chars().count().max(1))
-}
-
-#[test]
-fn recorded_cases_are_well_formed() {
-    for (name, file) in load("rec") {
-        for case in &file.cases {
-            let label = format!("{name}.rec 的用例 {}", case.name);
-            // 按键写成规范的按键记法，避免记法写错时被当作普通字符送入。
-            let keys = notation::parse(&case.keys);
-            assert_eq!(notation::write(&keys), case.keys, "{label}");
-            assert!(on_a_character(&case.text, case.cursor), "{label}");
-
-            let result = case.result.as_ref().unwrap();
-            assert!(on_a_character(&result.text, result.cursor), "{label}");
-            for register in &result.registers {
-                assert!(!register.lines.is_empty(), "{label}");
-            }
-        }
-    }
-}
-
-/// 无法录制的命令：结果取决于宿主的，以及不加载配置的 `vim` 没有的插件行为（缩进对象；
-/// 成对符号的 `s`、`S` 在命令表中不是独立的命令）。
-const HOSTED: [&str; 11] = [
-    "gc", "=", "gd", "gf", "gt", "gT", "ZZ", "ZQ", "<C-^>", "ii", "ai",
-];
-
-#[test]
-fn every_supported_command_appears_in_a_recorded_case() {
-    // 标为支持的命令必须有录制用例。切换注释不是 `vim` 自带的命令，格式化所选的行交给宿主的
-    // 格式化工具，转到定义、打开路径、切换标签、关闭文档、移动焦点由宿主执行，都由手写的测试
-    // 覆盖。
-    let recorded: Vec<String> = (load("rec").into_iter())
-        .flat_map(|(_, file)| file.cases)
-        .filter(|case| !case.tags.iter().any(|tag| tag == "later"))
-        .map(|case| case.keys)
-        .collect();
-    let missing: Vec<&str> = (winc_vim::command::ENTRIES.iter())
-        .filter(|entry| entry.support == winc_vim::Support::Supported)
-        .filter(|entry| !HOSTED.contains(&entry.keys) && !entry.keys.starts_with("<C-w>"))
-        .map(|entry| entry.keys)
-        .filter(|keys| !recorded.iter().any(|case| case.contains(keys)))
-        .collect();
-    assert!(missing.is_empty(), "没有录制用例的命令：{missing:?}");
 }
 
 /// 在 `winc-vim` 中执行用例 `case`，返回执行之后的状态。

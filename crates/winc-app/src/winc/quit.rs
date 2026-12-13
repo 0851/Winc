@@ -181,14 +181,14 @@ impl Winc {
         let Some(path) = self.template.as_ref().and_then(|t| t.state_path.clone()) else {
             return;
         };
-        let active = self.active_key();
+        let active = self.active_editor_key();
         let current = self.windows.iter().find(|slot| Some(slot.key) == active);
         let reopen = current.is_none_or(|slot| slot.app.config.restore_folder != Some(false));
         let standalone = current
             .filter(|_| reopen)
             .and_then(|slot| slot.app.standalone_session());
         let others: Vec<PathBuf> = (self.windows.iter())
-            .filter(|slot| reopen && Some(slot.key) != active)
+            .filter(|slot| reopen && !slot.app.is_settings_window() && Some(slot.key) != active)
             .filter_map(|slot| slot.app.session_key())
             .collect();
         let (_, result) = State::update(&path, &State::default(), |state| {
@@ -210,7 +210,7 @@ impl Winc {
         if stored.is_none() || self.quitting.is_some() || self.left_screen {
             return;
         }
-        let active = self.active_key();
+        let active = self.active_editor_key();
         let Some(current) = self.windows.iter().find(|slot| Some(slot.key) == active) else {
             return;
         };
@@ -218,7 +218,7 @@ impl Winc {
         // 当前窗口的目录排在最前，其余按窗口的先后。
         let open = || {
             (self.windows.iter())
-                .filter(|slot| reopen && !slot.app.window.hidden)
+                .filter(|slot| reopen && !slot.app.is_settings_window() && !slot.app.window.hidden)
                 .filter_map(|slot| Some((Some(slot.key) == active, slot.app.session_path()?)))
         };
         let ordered = open()
@@ -231,6 +231,11 @@ impl Winc {
         let head = current.app.session_path().is_some();
         let folders: Vec<PathBuf> = ordered.map(|(_, folder)| folder.to_path_buf()).collect();
         self.recorded_windows.clone_from(&folders);
+        for slot in &mut self.windows {
+            if !slot.app.window.hidden {
+                slot.app.persist_window_frame();
+            }
+        }
         let Some(app) = active.and_then(|key| self.by_key(key)) else {
             return;
         };

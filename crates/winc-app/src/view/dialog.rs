@@ -74,7 +74,13 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     };
     let plan = app.form_plan(dialog);
     let hover = dialog.hover;
-    let (copy, new_window, checkout) = (dialog.copy, dialog.new_window, dialog.checkout);
+    let (copy, new_window, checkout, track) = (
+        dialog.copy,
+        dialog.new_window,
+        dialog.checkout,
+        dialog.track,
+    );
+    let remote_base = app.branch_remote_base(dialog).map(str::to_owned);
     let (running, error, focus) = (dialog.running.is_some(), dialog.error.clone(), dialog.focus);
     let empty = dialog.name.text().trim().is_empty();
     // 推送、拉取对话框：当前分支、会送出或带来的提交的标题和提交数。
@@ -128,7 +134,6 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         | FormKind::GoToRevision
         | FormKind::CompareRevision { .. }
         | FormKind::RenameGroup(_)
-        | FormKind::RenameFile(_)
         | FormKind::LogPath
         | FormKind::AddRepository => {
             return draw_question(app, frame, layout);
@@ -209,9 +214,22 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             (DialogPart::NewWindow, true) => (t!("common-dont-ask"), new_window),
             (DialogPart::Copy, false) => (t!("common-dialog-copy-ignored"), copy),
             (DialogPart::NewWindow, false) => (t!("common-dialog-open-in-new-window"), new_window),
+            (DialogPart::Track, _) => (t!("common-dialog-track-remote"), track),
             _ => (t!("common-dialog-checkout-after-create"), checkout),
         };
         let end = draw_check_option(app, frame, row, text, on);
+        if part == DialogPart::Track
+            && let Some(upstream) = remote_base.as_deref()
+        {
+            let hint = if track {
+                t!("common-dialog-upstream-hint", upstream = upstream)
+            } else {
+                t!("common-dialog-no-upstream-hint").to_owned()
+            };
+            let room = (row.right() - end - 8.0).max(0.0);
+            let hint = ellipsize(frame, &hint, app.fonts.ui_small, room);
+            ui_text_small(frame, app, end + 8.0, row, &hint, p.text_dim, card);
+        }
         if part == DialogPart::Copy && push.is_some() {
             // 名称后面淡淡地说明：推送的是本地的全部标签，变基把本地提交放到拉取的提交之后。
             let hint = match pull {

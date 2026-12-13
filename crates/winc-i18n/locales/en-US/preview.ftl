@@ -87,6 +87,16 @@ preview-table-no-sheets = The workbook has no sheets to show
 preview-table-empty = This sheet is empty
 preview-table-truncated = The table is too large; only the first part is shown
 preview-table-sheet = Sheet { $number }
+preview-table-sort-asc = Sort A → Z
+preview-table-sort-desc = Sort Z → A
+preview-table-filter-placeholder = Filter values…
+preview-table-filter-select-all = Select All
+preview-table-filter-reset = Reset
+preview-table-filter-blanks = (Blanks)
+preview-table-filter-empty = No matching values
+preview-table-filter-truncated = Showing first { $limit } unique values
+preview-table-filter-summary = { $shown } / { $total } rows
+preview-table-filter-clear-all = Clear Filters
 
 ## Open in browser
 preview-browser-open = Open in Browser

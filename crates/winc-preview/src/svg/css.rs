@@ -57,6 +57,8 @@ struct Compound {
     /// 属性选择器，元素为（属性名，值，是否按空白分隔的单词匹配）：`[name]` 的值是 `None`，
     /// `[name=value]` 要求相等，`[name~=value]` 的第三项为 `true`。
     attributes: Vec<(String, Option<String>, bool)>,
+    /// 是否要求是根元素（`:root`）。
+    root: bool,
     /// 是否要求是第一个子元素（`:first-child`）。
     first_child: bool,
     /// 是否要求是最后一个子元素（`:last-child`）。
@@ -160,6 +162,7 @@ fn specificity(selector: &[(Combinator, Compound)]) -> (usize, usize, usize) {
             a + usize::from(s.id.is_some()),
             b + s.classes.len()
                 + s.attributes.len()
+                + usize::from(s.root)
                 + usize::from(s.first_child)
                 + usize::from(s.last_child)
                 + usize::from(s.nth_child.is_some()),
@@ -279,6 +282,7 @@ fn compound(text: &str) -> Option<Compound> {
                 }
                 let end = rest.find(['.', '#', '[', ':']).unwrap_or(rest.len());
                 match &rest[..end] {
+                    "root" => c.root = true,
                     "first-child" => c.first_child = true,
                     "last-child" => c.last_child = true,
                     _ => return None,
@@ -353,6 +357,9 @@ fn matches_compound(c: &Compound, node: Node) -> bool {
             Some(v) if have != v => return false,
             _ => {}
         }
+    }
+    if c.root && node.parent_element().is_some() {
+        return false;
     }
     if c.first_child && node.prev_sibling_element().is_some() {
         return false;
@@ -447,7 +454,7 @@ pub(super) fn declarations(body: &str) -> Vec<(Cow<'_, str>, &str)> {
         .filter_map(|d| d.split_once(':'))
         .map(|(k, v)| {
             let k = k.trim();
-            let k = if k.bytes().any(|b| b.is_ascii_uppercase()) {
+            let k = if !k.starts_with("--") && k.bytes().any(|b| b.is_ascii_uppercase()) {
                 Cow::Owned(k.to_ascii_lowercase())
             } else {
                 Cow::Borrowed(k)

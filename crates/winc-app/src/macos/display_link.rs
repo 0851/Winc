@@ -175,6 +175,3 @@ unsafe extern "C" {
     /// 作为模式，加入的显示链接永远不会被调用。
     static NSRunLoopCommonModes: &'static AnyObject;
 }
-
-#[cfg(test)]
-mod tests;

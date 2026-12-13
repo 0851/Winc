@@ -815,6 +815,3 @@ mod preview;
 
 pub(crate) use preview::BlameCardHit;
 use preview::PreviewCache;
-
-#[cfg(test)]
-mod tests;

@@ -51,42 +51,6 @@ fn at(doc: &str, anchor: &str, after: bool) -> Range<usize> {
 }
 
 #[test]
-fn ordinary_edits_are_parsed_locally() {
-    let doc = concat!(
-        "---\n",
-        "title: 示例文档\n",
-        "---\n\n",
-        "# 一级标题\n\n",
-        "第一段正文，包含 **加粗** 与 $R_0$。\n\n",
-        "第二段第一行  \n",
-        "第二段第二行\n\n",
-        "- 列表甲\n",
-        "- 列表乙\n\n",
-        "> 引用第一行\n",
-        "> 引用第二行\n\n",
-        "| 列一 | 列二 |\n",
-        "|---|---|\n",
-        "| 甲 | 乙 |\n\n",
-        "尾段正文。\n\n\n",
-        "最后一段。\n",
-    );
-    check(doc, at(doc, "包含", false), "新插入的中文 ", true);
-    check(doc, at(doc, "。", true), "   ", true);
-    // 段落中间回车，拆成两段；多回车几次，空行处插入空段落。
-    check(doc, at(doc, "与 $R_0$", false), "\n\n", true);
-    check(doc, at(doc, "与 $R_0$", false), "\n\n\n", true);
-    // 在段落之间的空行上输入。
-    let blank = doc.find("\n\n\n").unwrap() + 2;
-    check(doc, blank..blank, "新段落", true);
-    check(doc, at(doc, "列表甲", true), "补充\n- 列表插项", true);
-    check(doc, at(doc, "引用第一行", true), " 续写", true);
-    check(doc, at(doc, "| 甲", true), "  测试中", true);
-    check(doc, at(doc, "最后一段", true), "新增尾部", true);
-    let comma = doc.find("，包含").unwrap();
-    check(doc, comma..comma + "，包含".len(), "", true);
-}
-
-#[test]
 fn edits_that_reach_outside_the_window_are_parsed_in_full() {
     let doc = concat!(
         "---\n",

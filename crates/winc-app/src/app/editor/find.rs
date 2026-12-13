@@ -38,6 +38,7 @@ impl App {
             return;
         }
         self.finish_name_input();
+        self.sync_search_history_fields();
 
         if !seed {
             self.bars.find.input.set_text("");
@@ -169,6 +170,77 @@ impl App {
     fn remember_search(&mut self) {
         self.bars.find.input.remember();
         self.bars.find.replace_input.remember();
+        let query = self.bars.find.input.text().to_owned();
+        self.record_search_history(&query);
+    }
+
+    /// 将非空搜索词 `query` 持久化到状态文件，并同步给查找条、全局搜索和搜索对话框的历史。
+    pub(in crate::app) fn record_search_history(&mut self, query: &str) {
+        if query.is_empty() {
+            return;
+        }
+        let owned = query.to_owned();
+        self.update_state(move |state| state.remember_search(&owned));
+        self.sync_search_history_fields();
+    }
+
+    /// 用状态文件中的搜索历史同步各搜索输入框（最旧在前，供上下方向键翻阅）。
+    pub(in crate::app) fn sync_search_history_fields(&mut self) {
+        let oldest_first: Vec<String> = self.state.search_history.iter().rev().cloned().collect();
+        self.bars.find.input.set_history(oldest_first.clone());
+        self.panels.global.query.set_history(oldest_first.clone());
+        self.search_dialog.query.set_history(oldest_first);
+    }
+
+    /// 查找条（`global = false`）或全局搜索（`global = true`）的搜索历史下拉菜单是否正打开。
+    pub(crate) fn search_history_open(&self, global: bool) -> bool {
+        self.overlays.context_menu.as_ref().is_some_and(|m| {
+            m.target == crate::app::input::context_menu::MenuTarget::SearchHistory(global)
+        })
+    }
+
+    /// 展开查找条或全局搜索面板的搜索历史下拉菜单；已展开时再次点击收起。
+    pub(in crate::app) fn open_search_history(&mut self, global: bool) {
+        use crate::app::input::context_menu::{MenuButton, MenuTarget, menu_below};
+        let (x, y) = if global {
+            let query = self.panel_parts().query;
+            (query.x, menu_below(query).1)
+        } else {
+            let parts = self.layout.search_parts();
+            (parts.history.x, menu_below(self.layout.search).1)
+        };
+        self.open_button_menu(
+            MenuButton::SearchHistory(global),
+            MenuTarget::SearchHistory(global),
+            (x, y),
+        );
+    }
+
+    /// 从搜索历史菜单中选择第 `index` 条记录并立即重新搜索。
+    pub(in crate::app) fn pick_search_history(&mut self, global: bool, index: usize) {
+        let Some(query) = self.state.search_history.get(index).cloned() else {
+            return;
+        };
+        if global {
+            self.panels.global.query.set_text(&query);
+            self.panels.global.query.set_caret(query.len(), false);
+            self.set_focus(Focus::GlobalQuery);
+            self.global_changed(true);
+        } else {
+            self.bars.find.input.set_text(&query);
+            self.bars.find.input.set_caret(query.len(), false);
+            self.set_focus(Focus::Search);
+            self.search_changed();
+        }
+        self.record_search_history(&query);
+        self.request_redraw();
+    }
+
+    /// 清空全部搜索历史。
+    pub(in crate::app) fn clear_search_history(&mut self) {
+        self.update_state(|state| state.search_history.clear());
+        self.sync_search_history_fields();
+        self.request_redraw();
     }
 
     /// 关闭查找条，并把焦点还给编辑区。Vim 等着的查找在下一次同步时放弃（见 `App::vim_sync`）。
@@ -312,6 +384,7 @@ impl App {
 
                 self.relayout();
             }
+            SearchButton::History => self.open_search_history(false),
             SearchButton::Case => {
                 self.bars.search.case_sensitive = !self.bars.search.case_sensitive
             }
@@ -542,7 +615,7 @@ impl App {
 
     /// 查找下一个匹配（`backwards` 为 `true` 时查找上一个）；查找内容为空时不处理。
     pub(in crate::app) fn find_next(&mut self, backwards: bool) {
-        self.bars.find.input.remember();
+        self.remember_search();
 
         if self.bars.search.query.is_empty() {
             return;
@@ -732,6 +805,7 @@ impl App {
         };
         let (start, end) = target.resolve(doc.text());
         let line = doc.text().line_of(start);
+        self.jumps.navigation.mark_jump();
         self.scroll_to_line(line, 1.0 / 3.0, false);
         self.select(end, start);
         self.reveal_in_preview(start);
@@ -746,6 +820,7 @@ impl App {
             return;
         };
         let start = doc.text().line_col_to_pos(line, col);
+        self.jumps.navigation.mark_jump();
         self.scroll_to_line(line, 1.0 / 3.0, false);
         self.select_target(start, start + len);
     }

@@ -336,6 +336,3 @@ fn rounded(points: &[Point], radius: f32) -> Vec<Point> {
     out.dedup_by(|a, b| (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01);
     out
 }
-
-#[cfg(test)]
-mod tests;

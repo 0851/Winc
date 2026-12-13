@@ -230,6 +230,7 @@ impl SettingsPage {
                         S::UnsavedChanges,
                         S::RenderWhitespace,
                         S::RenderLineEndings,
+                        S::RenderControlCharacters,
                         S::ColorDecorators,
                     ],
                 ),
@@ -240,6 +241,7 @@ impl SettingsPage {
                 group(
                     t!("settings-group-brackets"),
                     vec![
+                        S::BracketColorization,
                         S::BracketGuides,
                         S::BracketGuidesHorizontal,
                         S::HighlightActiveBracketPair,
@@ -403,6 +405,7 @@ impl SettingsPage {
                         S::GitPath,
                         S::GitOpenWorktree,
                         S::GitLogPlacement,
+                        S::GitLogAllBranches,
                         S::GitScanDepth,
                         S::GitTrustAllRepositories,
                     ],
@@ -614,12 +617,15 @@ impl Setting {
             }
             S::LineNumbers | S::WordWrap | S::EditorRulers => SettingsPage::Editor,
             S::AlignColumns => SettingsPage::Editor,
-            S::Minimap | S::StickyScroll | S::RenderWhitespace | S::RenderLineEndings => {
-                SettingsPage::Editor
-            }
-            S::BracketGuides | S::BracketGuidesHorizontal | S::HighlightActiveBracketPair => {
-                SettingsPage::Editor
-            }
+            S::Minimap
+            | S::StickyScroll
+            | S::RenderWhitespace
+            | S::RenderLineEndings
+            | S::RenderControlCharacters => SettingsPage::Editor,
+            S::BracketColorization
+            | S::BracketGuides
+            | S::BracketGuidesHorizontal
+            | S::HighlightActiveBracketPair => SettingsPage::Editor,
             S::UnsavedChanges | S::InlineDiagnostics | S::ColorDecorators => SettingsPage::Editor,
             S::HoverAbove => SettingsPage::Editor,
             S::WholeLines | S::CursorStyle | S::SmoothCaret => SettingsPage::Editor,
@@ -701,9 +707,11 @@ impl Setting {
             | S::DiffCollapse
             | S::IndentHeuristic => SettingsPage::Git,
             S::GitCombinedDiff | S::GitScanDepth => SettingsPage::Git,
-            S::GitInlineBlame | S::GitPullMode | S::GitConfirmPush | S::GitAutoFetch => {
-                SettingsPage::Git
-            }
+            S::GitInlineBlame
+            | S::GitPullMode
+            | S::GitConfirmPush
+            | S::GitAutoFetch
+            | S::GitLogAllBranches => SettingsPage::Git,
             S::GitCommitHistory | S::GitLineCounts => SettingsPage::Git,
             S::GitRememberCredentials | S::GitTrustAllRepositories => SettingsPage::Git,
             S::GitGenerateCommitMessage

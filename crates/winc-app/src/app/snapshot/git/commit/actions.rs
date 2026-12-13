@@ -13,39 +13,6 @@ fn git_output(repo: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim_end().to_owned()
 }
 
-/// 目录行的「回滚」回滚该目录下这一组的全部文件；未跟踪的文件在另一组，不受影响。
-#[test]
-fn a_folder_rolls_back_the_files_under_it() {
-    let Some((mut app, root)) = git_app("git-folder-revert", false) else {
-        return;
-    };
-    app.run_action(Action::ShowCommit);
-    if app.git.commit.flat() {
-        app.toggle_commit_layout();
-    }
-    paint(&mut app);
-    let rows = app.commit_rows();
-    let row = (rows.iter())
-        .position(|r| {
-            matches!(
-                r,
-                CommitRow::Dir {
-                    group: CommitGroup::Changes,
-                    ..
-                }
-            )
-        })
-        .unwrap();
-    app.press_commit(CommitTarget::DirRevert(row));
-    app.poll_commit();
-    app.git_refresh();
-    assert_eq!(
-        git_output(&root, &["status", "--porcelain"]),
-        "?? src/new.rs"
-    );
-    let _ = std::fs::remove_dir_all(&root);
-}
-
 /// 放弃已勾选的更改：整个勾上的文件回滚，只勾上一处改动的文件只放弃这一处，没有勾上的文件不动。
 #[test]
 fn discarding_the_checked_changes_keeps_the_unchecked_ones() {

@@ -16,10 +16,20 @@ pub(super) fn draw_stashes(
     };
     let p = &*app.palette;
     let clip = app.layout.sidebar.intersect(area);
+    let active_divider = app.commit_drawer_divider_active(crate::app::CommitDrawer::Stashes);
     frame.rect_clipped(
-        Rect::new(area.x, area.y, area.w, 1.0),
+        Rect::new(
+            area.x,
+            area.y,
+            area.w,
+            if active_divider { 2.0 } else { 1.0 },
+        ),
         0.0,
-        p.separator,
+        if active_divider {
+            p.accent
+        } else {
+            p.separator
+        },
         clip,
     );
     let size = app.fonts.ui_small;
@@ -80,8 +90,21 @@ pub(super) fn draw_stashes(
         .map_or(0, |d| d.as_secs() as i64);
     let viewing = app.viewed_peek();
     let listed = app.listed_peek();
+    let rows_top = area.y + crate::app::DRAWER_TOP + COMMIT_ROW;
+    let rows_clip = clip.intersect(Rect::new(
+        area.x,
+        rows_top,
+        area.w,
+        (area.bottom() - rows_top).max(0.0),
+    ));
+    let scroll = app.git.commit.stashes.scroll;
     for (n, line) in app.stash_lines().into_iter().enumerate() {
-        let row = band(n + 1);
+        let mut row = band(n + 1);
+        row.y -= scroll;
+        if row.bottom() <= rows_clip.y || row.y >= rows_clip.bottom() {
+            continue;
+        }
+        let hit_row = row.intersect(rows_clip);
         let i = match line {
             StashLine::Stash(i) => i,
             StashLine::File(at) => {
@@ -94,26 +117,26 @@ pub(super) fn draw_stashes(
                         view,
                         at,
                         hovered,
-                        clip,
+                        rows_clip,
                     );
-                    hits.push((row, CommitTarget::StashFile(at)));
+                    hits.push((hit_row, CommitTarget::StashFile(at)));
                 }
                 continue;
             }
             StashLine::MoreFiles(count) => {
                 let text = t!("git-peek-more-files", count = count);
                 let x = row.x + STASH_FILE;
-                ui_text_small(frame, app, x, row, &text, p.text_dim, clip);
+                ui_text_small(frame, app, x, row, &text, p.text_dim, rows_clip);
                 continue;
             }
             StashLine::MoreStashes(rest) => {
                 if app.pointer.hover == Hover::Commit(CommitTarget::StashMore) {
-                    frame.rect_clipped(shade(row), RADIUS_ROW, p.hover, clip);
+                    frame.rect_clipped(shade(row), RADIUS_ROW, p.hover, rows_clip);
                 }
                 let text = t!("git-stash-more", count = rest);
                 let x = row.x + STASH_TITLE;
-                ui_text_small(frame, app, x, row, &text, p.text_muted, clip);
-                hits.push((row, CommitTarget::StashMore));
+                ui_text_small(frame, app, x, row, &text, p.text_muted, rows_clip);
+                hits.push((hit_row, CommitTarget::StashMore));
                 continue;
             }
         };
@@ -126,22 +149,22 @@ pub(super) fn draw_stashes(
         );
         let selected = viewing == Some(stash.oid.as_str());
         if let Some(color) = row_color(p, selected, false, hovered) {
-            frame.rect_clipped(shade(row), RADIUS_ROW, color, clip);
+            frame.rect_clipped(shade(row), RADIUS_ROW, color, rows_clip);
         }
         // 右端：平时是分支和时间，悬停时换成「应用」和「⋯」。
         let mut right = row.right() - END_PAD;
         if hovered {
             let more = end_slot(row);
             let on = app.pointer.hover == Hover::Commit(CommitTarget::StashMenu(i));
-            draw_button(frame, p, more, clip, on, false);
+            draw_button(frame, p, more, rows_clip, on, false);
             let color = if on { p.text } else { p.text_muted };
-            icons::more(frame, center(more), color, clip);
-            hits.push((more, CommitTarget::StashMenu(i)));
+            icons::more(frame, center(more), color, rows_clip);
+            hits.push((more.intersect(rows_clip), CommitTarget::StashMenu(i)));
             let text = t!("git-stash-apply");
             let w = frame.measure(Font::ui(size), text) + 2.0 * STASH_APPLY_PAD;
             let apply = Rect::new(more.x - BUTTON_GAP - w, more.y, w, more.h);
             let on = app.pointer.hover == Hover::Commit(CommitTarget::StashApply(i));
-            draw_button(frame, p, apply, clip, on, false);
+            draw_button(frame, p, apply, rows_clip, on, false);
             ui_text_small(
                 frame,
                 app,
@@ -149,9 +172,9 @@ pub(super) fn draw_stashes(
                 apply,
                 text,
                 p.accent,
-                clip,
+                rows_clip,
             );
-            hits.push((apply, CommitTarget::StashApply(i)));
+            hits.push((apply.intersect(rows_clip), CommitTarget::StashApply(i)));
             right = apply.x - 6.0;
         } else {
             let time = display_local(&stash.local, stash.time, now);
@@ -162,15 +185,15 @@ pub(super) fn draw_stashes(
             let room = (right - row.x - STASH_TITLE) / 2.0;
             let meta = fit(frame, &meta, size, room.max(0.0), false);
             let w = frame.measure(Font::ui(size), &meta);
-            ui_text_small(frame, app, right - w, row, &meta, p.text_dim, clip);
+            ui_text_small(frame, app, right - w, row, &meta, p.text_dim, rows_clip);
             right -= w + 8.0;
         }
         let x = row.x + STASH_TITLE;
         let name = crate::app::git::branch::stash_title(stash);
         let name = fit(frame, &name, app.fonts.ui, (right - x).max(0.0), false);
-        let room = clip.intersect(Rect::new(row.x, row.y, (right - row.x).max(0.0), row.h));
+        let room = rows_clip.intersect(Rect::new(row.x, row.y, (right - row.x).max(0.0), row.h));
         label(frame, app, app.fonts.ui, (x, row), &name, p.text, room);
-        hits.push((row, CommitTarget::Stash(i)));
+        hits.push((hit_row, CommitTarget::Stash(i)));
     }
 }
 

@@ -175,10 +175,16 @@ impl App {
             self.close_settings();
             return;
         }
-        // 顶部一条的空白处：拖动卡片，正在编辑的输入框保持不变。
+        // 顶部一条的空白处：独立窗口调用系统窗口拖动，浮层卡片拖动卡片，正在编辑的输入框保持不变。
         if part.is_none() && layout.title_strip().contains(x, y) {
-            let grab = (x - layout.card.x, y - layout.card.y);
-            self.pointer.drag = Drag::SettingsCard { grab };
+            if self.is_settings_window() {
+                if let Some(window) = &self.window.handle {
+                    let _ = window.drag_window();
+                }
+            } else {
+                let grab = (x - layout.card.x, y - layout.card.y);
+                self.pointer.drag = Drag::SettingsCard { grab };
+            }
             return;
         }
 
@@ -515,6 +521,10 @@ impl App {
             .goto_input
             .as_ref()
             .map(|f| (Focus::Prompt, true, f));
+        let tab_rename = self.tabs.rename.as_ref().map(|(_, field)| {
+            let shown = self.tabs.rename_rect.is_some_and(|r| r.contains(x, y));
+            (Focus::TabRename, shown, field)
+        });
         let rename = self.terminal.rename.as_ref().map(|(id, field)| {
             let shown = if let Some(document) = self.terminal.editor_document() {
                 self.editor.active().is_some_and(|doc| doc.id == document)
@@ -556,6 +566,7 @@ impl App {
         visible
             .into_iter()
             .chain(prompt)
+            .chain(tab_rename)
             .chain(rename)
             .chain(terminal_find)
             .chain(tree_filter)
@@ -595,7 +606,11 @@ impl App {
     /// 这一行。
     pub(super) fn click_tree(&mut self, x: f32, y: f32) {
         self.set_focus(Focus::Tree);
-        let (command, shift) = (self.command_held(), self.pointer.modifiers.shift_key());
+        let (command, shift, alt) = (
+            self.command_held(),
+            self.pointer.modifiers.shift_key(),
+            self.pointer.modifiers.alt_key(),
+        );
 
         // 点在最后一行下面的空白处：不选中任何一项，此时新建的内容放在根目录；
         // 双击则在根目录新建文件。
@@ -630,6 +645,15 @@ impl App {
             ws.select_range(index);
             return;
         }
+        if alt
+            && let Some(row) = ws.rows().get(index)
+            && row.kind != winc_editor::EntryKind::Dir
+        {
+            let path = row.path.clone();
+            ws.select(Some(index));
+            self.open_path_beside(&path);
+            return;
+        }
         if !(ws.multi_selected() && ws.is_selected(index)) {
             ws.select_segment(index, segment.as_deref());
         }
@@ -651,6 +675,10 @@ impl App {
         }
         if self.hex_active() {
             return self.hex_press(x, y);
+        }
+        if let Some(hit) = self.swatch_at(x, y) {
+            self.open_color_picker(hit);
+            return;
         }
         self.set_focus(Focus::Editor);
         self.ime.preedit.clear();

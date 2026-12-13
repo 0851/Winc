@@ -113,7 +113,7 @@ pub(super) enum Feature {
     ResolveInlay(crate::app::hits::InlaySpot),
     /// 以服务器拉取的诊断替换它在文档中的诊断。各服务器、各文档的请求互不替换。
     PullDiagnostics,
-    /// 查找定义、实现或引用，定义和引用失败时执行文本查找。
+    /// 查询符号位置，定义和引用失败时执行文本查找。
     Navigate {
         /// 查询的目的。
         goal: super::navigation::Goal,
@@ -754,7 +754,7 @@ impl App {
             if let Feature::Navigate { goal, name } = pending.feature {
                 self.in_active_diff(|app| {
                     app.in_diff_navigation(|app| {
-                        app.lsp_navigation_result(goal, name, encoding, result)
+                        app.lsp_navigation_result(goal, name, wake, encoding, result)
                     })
                 });
             }
@@ -814,7 +814,7 @@ impl App {
                     }
                     _ => None,
                 };
-                self.lsp_signature_result(signature);
+                self.lsp_signature_result(wake, signature);
             }
 
             Feature::Hover => {
@@ -822,7 +822,7 @@ impl App {
                     Ok(Response::Hover(hover)) => hover,
                     _ => None,
                 };
-                self.lsp_hover_result(encoding, hover);
+                self.lsp_hover_result(wake, encoding, hover);
             }
 
             Feature::Format => {
@@ -835,7 +835,7 @@ impl App {
             }
 
             Feature::Navigate { goal, name } => {
-                self.lsp_navigation_result(goal, name, encoding, result);
+                self.lsp_navigation_result(goal, name, wake, encoding, result);
             }
         }
     }
@@ -851,7 +851,7 @@ fn unanswered(result: &Result<Response, RequestError>) -> bool {
         Ok(Response::Hover(hover)) => hover.is_none(),
         Ok(
             Response::Definition(places)
-            | Response::Implementation(places)
+            | Response::Navigation(places)
             | Response::References(places),
         ) => places.is_empty(),
         Ok(Response::Interactive(InteractiveResponse::Signature(signature))) => signature.is_none(),

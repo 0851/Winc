@@ -314,6 +314,7 @@ impl Cx<'_, '_> {
                 rect: pill,
                 url: format!("{}{id:x}", super::DETAILS).into(),
                 text: None,
+                title: None,
             });
             h + TOGGLE_ROW
         } else {

@@ -156,7 +156,11 @@ impl App {
         let text = &view.side(side).text;
         let cell = match view.is_wrapping() {
             true => 0,
-            false => winc_core::text::col_to_cell(text.line(line), col, self.editor.tab_width),
+            false => winc_core::text::col_to_cell(
+                text.line(line),
+                col,
+                view.cell_rule(self.editor.tab_width),
+            ),
         };
         let x = parts.panes[side].text.x + DIFF_TEXT_PAD - doc.scroll_x;
         let shown = y >= parts.body.y && y + lh <= parts.body.bottom();

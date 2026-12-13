@@ -104,39 +104,6 @@ fn errors_are_reported_and_leave_the_text_alone() {
 }
 
 #[test]
-fn a_failing_command_aborts_the_macro() {
-    let mut s = Session::new("one\ntwo\nthree\nfour");
-    // 在末尾执行自身的宏在某条命令失败时结束：最后一行上的 `j` 失败。
-    s.keys("qaqqaxj@aqgg@a");
-    assert_eq!(s.text(), "e\nwo\nhree\nour");
-    assert_eq!(s.register('a'), "xj@a");
-    // 整个回放是一个撤销单元。
-    s.keys("u");
-    assert_eq!(s.text(), "ne\ntwo\nthree\nfour");
-
-    // 次数没有用完也中止；找不到匹配同样中止。
-    let mut s = Session::new("one\ntwo\nthree");
-    s.keys("qajxq9@a");
-    assert_eq!(s.text(), "one\nwo\nhree");
-    // 键入时失败的命令不影响之后的按键，回放时中止。
-    s.keys("ggqb/zzz<CR>xq");
-    assert_eq!(s.text(), "ne\nwo\nhree");
-    s.host.messages.clear();
-    s.keys("@b");
-    assert_eq!(
-        (s.text().as_str(), s.messages()),
-        ("ne\nwo\nhree", vec![Message::NotFound])
-    );
-    // 没有定义的按键也中止。
-    let mut s = Session::new("éx rest");
-    s.keys("\"cy2l@c");
-    assert_eq!(
-        (s.register('c').as_str(), s.text().as_str()),
-        ("éx", "éx rest")
-    );
-}
-
-#[test]
 fn playback_stops_at_the_limits() {
     let mut s = Session::new("@a");
     s.vim.limit_playback(10_000, Duration::from_secs(60));

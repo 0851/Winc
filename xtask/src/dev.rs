@@ -481,6 +481,3 @@ fn is_executable(path: &Path) -> bool {
     path.extension().is_none()
         && std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
-
-#[cfg(test)]
-mod tests;

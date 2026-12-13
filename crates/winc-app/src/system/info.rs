@@ -98,7 +98,7 @@ fn windows_name(build: u32, release: Option<&str>, update: Option<u32>) -> Strin
 ///
 /// 值的写法依据 os-release(5)：可以用单引号或双引号括起，双引号内的 `\` 转义 `$`、`` ` ``、`"`、
 /// `\`；以 `#` 开头的行是注释。
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[cfg(target_os = "linux")]
 fn os_release_name(text: &str) -> Option<String> {
     let value = |key: &str| {
         let line = text.lines().map(str::trim).find_map(|line| {
@@ -114,7 +114,7 @@ fn os_release_name(text: &str) -> Option<String> {
 }
 
 /// 去掉 os-release 中一个值的引号并处理双引号内的转义；引号不成对时返回 `None`。
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[cfg(target_os = "linux")]
 fn unquote(value: &str) -> Option<String> {
     if let Some(inner) = value.strip_prefix('"') {
         let inner = inner.strip_suffix('"')?;
@@ -155,6 +155,3 @@ fn kernel() -> Option<String> {
     };
     Some(format!("{} {}", text(&info.sysname)?, text(&info.release)?))
 }
-
-#[cfg(test)]
-mod tests;

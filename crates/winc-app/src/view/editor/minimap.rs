@@ -395,7 +395,7 @@ pub(super) fn draw_minimap(app: &mut App, frame: &mut Frame<'_>, index: usize) {
                 glyphs(
                     (line_chars, &tokens),
                     segment,
-                    tab_width,
+                    doc.cell_rule(tab_width),
                     columns,
                     |glyph| {
                         row_glyphs.push(glyph);
@@ -466,7 +466,7 @@ impl MinimapGlyph {
 fn glyphs(
     (chars, tokens): (&[char], &[Token]),
     (range, indent): (Range<usize>, usize),
-    tab_width: usize,
+    rule: text::CellRule,
     columns: usize,
     mut f: impl FnMut(MinimapGlyph),
 ) {
@@ -478,8 +478,24 @@ fn glyphs(
             break;
         }
         let column = cell;
-        let width = behind.cells(c, cell, tab_width);
+        let width = behind.cells(c, cell, rule);
         cell += width;
+        if rule.controls
+            && let Some(label) = text::control_label(c)
+        {
+            for (k, ch) in label.chars().enumerate() {
+                if column + k >= columns {
+                    break;
+                }
+                f(MinimapGlyph {
+                    ch,
+                    column: (column + k) as u16,
+                    width: 1,
+                    kind: TokenKind::Comment,
+                });
+            }
+            continue;
+        }
         if width == 0 || c.is_whitespace() {
             continue;
         }

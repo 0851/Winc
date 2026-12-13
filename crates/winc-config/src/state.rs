@@ -44,6 +44,16 @@ impl State {
         self.commit_messages.truncate(MAX_COMMIT_MESSAGES);
     }
 
+    /// 把搜索词 `query` 记为最新的一条：相同的旧条目移到最前，超过上限时丢掉最旧的。
+    pub fn remember_search(&mut self, query: &str) {
+        if query.is_empty() {
+            return;
+        }
+        self.search_history.retain(|q| q != query);
+        self.search_history.insert(0, query.to_owned());
+        self.search_history.truncate(MAX_COMMIT_MESSAGES);
+    }
+
     /// 语言菜单开头列出的最近使用的语言数（种）：菜单开头的一小组，不必滚动即可看到。
     pub const RECENT_LANGUAGES: usize = 5;
 
@@ -115,6 +125,8 @@ pub struct State {
     /// 提交过的信息，最新的在前，最多 `MAX_COMMIT_MESSAGES` 条。提交信息框里按 `↑` 翻阅，
     /// 提交按钮的菜单里列出最近的几条；所有窗口和仓库共用，下次启动沿用。
     pub commit_messages: Vec<String>,
+    /// 最近使用过的搜索词（最新的在前），查找条与全局搜索共用，重启后保留。
+    pub search_history: Vec<String>,
     /// 提交前检查这次新增的内容里有没有 TODO、FIXME，有时先确认。所有窗口和仓库共用。
     pub commit_check_todo: bool,
     /// 提交前用格式化工具整理要提交的文件。所有窗口和仓库共用。
@@ -561,6 +573,14 @@ impl State {
             .take(MAX_COMMIT_MESSAGES)
             .map(str::to_owned)
             .collect();
+        state.search_history = (root.get("searchHistory").and_then(Json::as_array))
+            .unwrap_or_default()
+            .iter()
+            .filter_map(Json::as_str)
+            .filter(|q| !q.is_empty())
+            .take(MAX_COMMIT_MESSAGES)
+            .map(str::to_owned)
+            .collect();
         state.commit_check_todo = root.get("commitCheckTodo").and_then(Json::as_bool) == Some(true);
         state.commit_reformat = root.get("commitReformat").and_then(Json::as_bool) == Some(true);
         state.commit_fix = root.get("commitFix").and_then(Json::as_bool) == Some(true);
@@ -761,6 +781,10 @@ impl State {
         if !self.commit_messages.is_empty() {
             let messages = self.commit_messages.iter().map(|m| Json::String(m.clone()));
             fields.push(("commitMessages", Json::Array(messages.collect())));
+        }
+        if !self.search_history.is_empty() {
+            let queries = self.search_history.iter().map(|q| Json::String(q.clone()));
+            fields.push(("searchHistory", Json::Array(queries.collect())));
         }
         if self.commit_check_todo {
             fields.push(("commitCheckTodo", Json::Bool(true)));

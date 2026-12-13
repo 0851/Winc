@@ -115,22 +115,6 @@ impl QuestionView {
         }
     }
 
-    /// 返回给标签中的文件改名的对话框内容：一个输入框。
-    pub(super) fn rename_file() -> Self {
-        Self {
-            title: t!("workspace-file-rename-title").to_owned(),
-            message: None,
-            message_lines: 0,
-            values: Vec::new(),
-            inputs: vec![QuestionInput {
-                label: t!("workspace-file-rename-label"),
-                placeholder: t!("workspace-file-rename-placeholder"),
-            }],
-            confirm: t!("workspace-file-rename-button"),
-            remember: "",
-        }
-    }
-
     /// 返回「按路径筛选」对话框的内容：一个输入框。
     pub(super) fn log_path() -> Self {
         Self {

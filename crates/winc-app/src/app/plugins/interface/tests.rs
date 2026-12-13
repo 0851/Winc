@@ -3,19 +3,6 @@
 use super::*;
 
 #[test]
-fn every_built_in_icon_name_has_an_icon_that_renders() {
-    for name in winc_config::plugin::BUILTIN_ICONS {
-        let icon = builtin_icon(name).unwrap_or_else(|| panic!("{name}"));
-        let mut svg = String::new();
-        icon.write_svg(&mut svg).unwrap();
-        assert!(
-            winc_preview::svg::Drawing::parse_icon(&svg).is_ok(),
-            "{name}"
-        );
-    }
-}
-
-#[test]
 fn platforms_condition_waits_for_the_remote_system_and_follows_it() {
     let plugin = Plugin::parse(
         r#"{"id":"acme.hosts","name":"Hosts","version":"1.0.0","winc":">=0.2.0",

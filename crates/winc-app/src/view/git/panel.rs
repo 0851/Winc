@@ -10,6 +10,8 @@ const BUTTON: f32 = 24.0;
 const GAP: f32 = 4.0;
 /// 标签中文字两侧的留白（逻辑像素）。
 const TAB_PAD: f32 = 10.0;
+/// 标签图标占用的宽度（逻辑像素）：图标约 12 宽，与文字相隔 5。
+const TAB_ICON: f32 = 17.0;
 /// 标签上关闭按钮的宽度（逻辑像素）：图标约 7 宽，左右各留约 4。
 const TAB_CLOSE: f32 = 16.0;
 /// 文字与关闭按钮之间、关闭按钮与标签右边之间的空隙（逻辑像素）。
@@ -93,25 +95,26 @@ fn draw_tabs(app: &App, frame: &mut Frame<'_>, area: Rect, hits: &mut Vec<(Rect,
     let p = &*app.palette;
     let size = app.fonts.ui_small;
     let y = area.y + (area.h - BUTTON) / 2.0;
-    let chrome = TAB_PAD + 2.0 * TAB_INNER + TAB_CLOSE;
-    let labels: Vec<(std::borrow::Cow<'_, str>, f32)> = (app.git.panel.docs.iter())
+    let chrome = TAB_PAD + TAB_ICON + 2.0 * TAB_INNER + TAB_CLOSE;
+    let labels: Vec<(std::borrow::Cow<'_, str>, f32, bool)> = (app.git.panel.docs.iter())
         .map(|doc| {
             let title = doc.title.as_deref().unwrap_or_default();
             let text = ellipsize(frame, title, size, TAB_MAX - chrome);
             let w = frame.measure(Font::ui(size), &text) + chrome;
-            (text, w)
+            let is_history = doc.log.as_deref().is_some_and(|v| v.query.path.is_some());
+            (text, w, is_history)
         })
         .collect();
     let shown = app.git.panel.at;
     let room = area.w - 8.0;
     let mut start = shown.min(labels.len().saturating_sub(1));
-    let mut used = labels.get(start).map_or(0.0, |(_, w)| *w);
+    let mut used = labels.get(start).map_or(0.0, |(_, w, _)| *w);
     while start > 0 && used + GAP + labels[start - 1].1 <= room {
         start -= 1;
         used += GAP + labels[start].1;
     }
     let mut x = area.x + 8.0;
-    for (i, (text, w)) in labels.iter().enumerate().skip(start) {
+    for (i, (text, w, is_history)) in labels.iter().enumerate().skip(start) {
         if x + w > area.right() && i != shown {
             break;
         }
@@ -132,8 +135,23 @@ fn draw_tabs(app: &App, frame: &mut Frame<'_>, area: Rect, hits: &mut Vec<(Rect,
         if let Some(fill) = fill {
             frame.rect_clipped(tab, RADIUS_ROW, fill, area);
         }
+        let icon_center = (tab.x + TAB_PAD + 5.0, tab.y + tab.h / 2.0);
+        let icon_color = if i == shown { p.accent } else { p.text_muted };
+        if *is_history {
+            icons::history(frame, icon_center, icon_color, area);
+        } else {
+            icons::branch_small(frame, icon_center, icon_color, area);
+        }
         let color = if i == shown { p.text } else { p.text_muted };
-        ui_text_small(frame, app, tab.x + TAB_PAD, tab, text, color, area);
+        ui_text_small(
+            frame,
+            app,
+            tab.x + TAB_PAD + TAB_ICON,
+            tab,
+            text,
+            color,
+            area,
+        );
         if hovered || i == shown {
             let on = app.pointer.hover == Hover::GitPanel(PanelHit::Close(i));
             if on {

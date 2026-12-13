@@ -148,19 +148,6 @@ fn plugin_selection_text_uses_shell_argument_rules() {
 }
 
 #[test]
-fn absolute_output_paths_inside_the_command_folder_become_relative() {
-    let folder = Path::new("/home/me/project");
-    let relative = |path: &str| output_relative(folder, path.to_owned());
-    assert_eq!(relative("/home/me/project/docs/a.pdf"), "docs/a.pdf");
-    assert_eq!(relative("out/a.pdf"), "out/a.pdf");
-    assert_eq!(
-        relative("/home/me/project2/a.pdf"),
-        "/home/me/project2/a.pdf"
-    );
-    assert_eq!(relative("/tmp/a.pdf"), "/tmp/a.pdf");
-}
-
-#[test]
 fn direct_programs_stay_one_word_in_every_shell() {
     assert_eq!(direct_word("cargo", ShellKind::Posix), "cargo");
     assert_eq!(

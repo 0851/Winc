@@ -1,0 +1,528 @@
+//! 导航关联保存在 `NavigationOrigin` 中，不随查找结果失效。`Probe` 只缓存本次使用的服务器。
+
+use std::path::Path;
+use std::sync::Arc;
+
+use winc_editor::format::ToolPlace;
+
+use super::*;
+
+/// 生成位置时已核对的服务器身份，重启后仍可辨识同一项目、命令与主机。
+#[derive(Debug, Clone)]
+pub(crate) struct LspSource(pub(super) Arc<ServerKey>);
+
+#[derive(Debug)]
+pub(super) struct NavigationOrigin {
+    pub(super) path: PathBuf,
+    key: Arc<ServerKey>,
+    phase: Phase,
+    opened: u64,
+    /// 初次查找时已可用的其他进程，按各条项目命令保留，不再另选。
+    retained: Vec<(ServerKey, Arc<ServerKey>)>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Phase {
+    Pending,
+    Borrowed,
+    /// 不借用来源，仍可使用初次查找时已经运行的项目服务器。
+    ExistingOnly,
+}
+
+impl NavigationOrigin {
+    fn detach_project(&mut self) {
+        self.phase = Phase::ExistingOnly;
+        self.retained.clear();
+    }
+
+    /// 仍可导航时，另一标签启动不相关的服务器不取代现有来源。
+    fn accepts_project_server(&self, found: &Found) -> bool {
+        matches!(self.phase, Phase::ExistingOnly) || found.compatible_origin(&self.key)
+    }
+
+    pub(super) fn borrowed_source(&self) -> Option<&Arc<ServerKey>> {
+        matches!(self.phase, Phase::Borrowed).then_some(&self.key)
+    }
+
+    /// 停止进程后不为此文档另选服务器。返回选择是否已改变。
+    fn server_stopped(&mut self, key: &ServerKey) -> bool {
+        let lost_source = *self.key == *key && matches!(self.phase, Phase::Borrowed);
+        if lost_source {
+            self.phase = Phase::ExistingOnly;
+        }
+        let before = self.retained.len();
+        self.retained.retain(|(_, selected)| **selected != *key);
+        lost_source || before != self.retained.len()
+    }
+
+    /// 为已验证的导航选定关联。仅在来源可用但不兼容时按普通文件处理。
+    fn resolve(
+        &mut self,
+        probe: &Probe,
+        hub: &Hub,
+        owner: Owner,
+        ignored: &[PathBuf],
+        revoked: u64,
+    ) -> bool {
+        if revoked > self.opened {
+            self.detach_project();
+            return true;
+        }
+        if matches!(self.phase, Phase::ExistingOnly) {
+            return true;
+        }
+        let allowed = probe
+            .project_root()
+            .is_some_and(|root| !ignored.iter().any(|p| p == root));
+        let mut compatible = probe
+            .servers
+            .iter()
+            .filter(|found| allowed && found.compatible_origin(&self.key))
+            .peekable();
+        if matches!(self.phase, Phase::Borrowed) {
+            if compatible.peek().is_none() {
+                self.phase = Phase::ExistingOnly;
+            }
+            return true;
+        }
+        let available = hub.navigation_available(&self.key, owner);
+        if available && compatible.peek().is_none() {
+            return false;
+        }
+        // 已运行的同类项目进程优先，但不会因此允许其他命令自行启动。
+        let borrow = available
+            && compatible.any(|found| {
+                !found
+                    .selected()
+                    .is_some_and(|key| hub.get(key).is_some_and(Server::live))
+            });
+        self.retained = probe
+            .servers
+            .iter()
+            .filter_map(|found| {
+                let selected = hub.running_key(found.selected()?)?;
+                Some((found.server.as_ref().ok()?.clone(), selected))
+            })
+            .collect();
+        self.phase = if borrow {
+            Phase::Borrowed
+        } else {
+            Phase::ExistingOnly
+        };
+        true
+    }
+}
+
+pub(super) enum Startup {
+    Automatic,
+    /// 本次不启动，也不发出启用提示。
+    Silent,
+    Manual,
+}
+
+#[derive(Debug)]
+pub(super) enum Reuse {
+    Containing(Arc<ServerKey>),
+    /// 导航已选用的服务器；为空时不另起进程，仍保留项目自己的查找结果。
+    Navigation(Option<Arc<ServerKey>>),
+}
+
+impl ServerKey {
+    pub(super) fn same_command(&self, other: &Self) -> bool {
+        self.program == other.program
+            && self.args == other.args
+            && self.user_options == other.user_options
+            && self.env == other.env
+    }
+
+    pub(super) fn same_host(&self, other: &Self) -> bool {
+        ToolPlace::of(&self.root).same(&ToolPlace::of(&other.root))
+    }
+}
+
+impl Found {
+    pub(super) fn selected(&self) -> Option<&ServerKey> {
+        match &self.reuse {
+            Some(Reuse::Containing(key)) => Some(key),
+            Some(Reuse::Navigation(key)) => key.as_deref(),
+            None => self.server.as_ref().ok(),
+        }
+    }
+
+    /// Vue 与加载 Vue 插件的 TypeScript 服务器必须留在同一项目。
+    fn compatible_origin(&self, origin: &ServerKey) -> bool {
+        !self.vue
+            && self.server.as_ref().is_ok_and(|own| {
+                !vue::hosts_plugin(own)
+                    && own.same_command(origin)
+                    && own.options == origin.options
+                    && own.same_host(origin)
+            })
+    }
+
+    pub(super) fn guarded(&self) -> bool {
+        matches!(self.reuse, Some(Reuse::Navigation(_)))
+    }
+}
+
+impl Probe {
+    fn project_root(&self) -> Option<&Path> {
+        self.servers
+            .iter()
+            .find_map(|found| found.server.as_ref().ok())
+            .map(|key| key.root.as_path())
+    }
+
+    /// 从长期导航选择更新查找缓存；释放选择时只清除导航建立的关联。
+    fn refresh_navigation(&mut self, navigation: Option<&NavigationOrigin>) {
+        let mut source = navigation.and_then(NavigationOrigin::borrowed_source);
+        for found in &mut self.servers {
+            let Some(origin) = navigation else {
+                if found.guarded() {
+                    found.reuse = None;
+                }
+                continue;
+            };
+            let running = origin
+                .retained
+                .iter()
+                .find(|(own, _)| found.server.as_ref().ok() == Some(own));
+            let selected = if let Some((_, key)) = running {
+                Some(Arc::clone(key))
+            } else if let Some(key) = source.filter(|key| found.compatible_origin(key)) {
+                source = None;
+                Some(Arc::clone(key))
+            } else {
+                None
+            };
+            found.reuse = Some(Reuse::Navigation(selected));
+        }
+    }
+}
+
+impl Manager {
+    pub(super) fn navigation_origin(&self, id: DocumentId) -> Option<&NavigationOrigin> {
+        let probe = self.probes.get(&id)?;
+        self.origins
+            .get(&id)
+            .filter(|origin| origin.path == probe.path)
+    }
+
+    /// 导航目标的启动和停用只涉及它自己的项目，不涉及借用的服务器。
+    pub(super) fn project_servers(&self, id: DocumentId) -> impl Iterator<Item = &ServerKey> {
+        let navigation = self.navigation_origin(id).is_some();
+        self.probes
+            .get(&id)
+            .into_iter()
+            .flat_map(|probe| &probe.servers)
+            .filter_map(move |found| {
+                if navigation {
+                    found.server.as_ref().ok()
+                } else {
+                    found.selected()
+                }
+            })
+    }
+
+    pub(super) fn automatic_servers(&self, id: DocumentId) -> impl Iterator<Item = &ServerKey> {
+        let ordinary = self.navigation_origin(id).is_none();
+        self.keys(id).filter(move |_| ordinary)
+    }
+
+    fn use_own_project(&mut self, keys: &[ServerKey], epoch: u64, requested: Option<DocumentId>) {
+        for key in keys {
+            if self
+                .origins
+                .values()
+                .any(|origin| origin.path.starts_with(&key.root))
+            {
+                self.project_starts.insert(key.clone(), epoch);
+            }
+        }
+        self.origins.retain(|id, origin| {
+            let Some(probe) = self.probes.get_mut(id) else {
+                return true;
+            };
+            if origin.path != probe.path
+                || !probe.servers.iter().any(|found| {
+                    (requested == Some(*id) || origin.accepts_project_server(found))
+                        && found.server.as_ref().is_ok_and(|key| keys.contains(key))
+                })
+            {
+                return true;
+            }
+            probe.refresh_navigation(None);
+            false
+        });
+        self.trim_project_starts();
+    }
+
+    pub(super) fn trim_project_starts(&mut self) {
+        self.project_starts.retain(|key, epoch| {
+            self.origins
+                .values()
+                .any(|origin| origin.opened < *epoch && origin.path.starts_with(&key.root))
+        });
+    }
+
+    /// 停止时更新长期选择后刷新缓存，显式重启仍保留同一服务器。
+    pub(super) fn server_stopped(&mut self, key: &ServerKey, restart: bool) {
+        if !restart {
+            for (&id, origin) in &mut self.origins {
+                if origin.server_stopped(key)
+                    && let Some(probe) = self.probes.get_mut(&id)
+                    && probe.path == origin.path
+                {
+                    probe.refresh_navigation(Some(origin));
+                }
+            }
+        }
+        for found in self
+            .probes
+            .values_mut()
+            .flat_map(|probe| &mut probe.servers)
+        {
+            if matches!(&found.reuse, Some(Reuse::Containing(other)) if **other == *key) {
+                found.reuse = None;
+            }
+        }
+    }
+
+    fn disable_project(&mut self, root: &Path) -> bool {
+        self.project_starts.retain(|key, _| key.root != root);
+        let mut detached = false;
+        for (&id, origin) in &mut self.origins {
+            if let Some(probe) = self.probes.get_mut(&id)
+                && probe.path == origin.path
+                && probe.project_root() == Some(root)
+            {
+                origin.detach_project();
+                probe.refresh_navigation(Some(origin));
+                detached = true;
+            }
+        }
+        detached
+    }
+}
+
+impl App {
+    /// 捕获本窗口收到的结果的来源，供之后打开该位置时使用。
+    pub(super) fn lsp_source(&self, wake: u64) -> Option<LspSource> {
+        self.link
+            .shared
+            .lsp
+            .borrow()
+            .navigation_source(wake, self.lsp_owner())
+            .map(LspSource)
+    }
+
+    /// 记录新建导航标签的来源。根目录内的文件按通常方式关联。
+    pub(in crate::app) fn record_lsp_origin(&mut self, id: DocumentId, source: LspSource) {
+        if !self.lsp_enabled() {
+            return;
+        }
+        let Some(doc) = self.editor.document(id) else {
+            return;
+        };
+        let Some(path) = &doc.path else { return };
+        let LspSource(key) = source;
+        if path.starts_with(&key.root) || (!doc.is_pending() && !doc.supports_lsp()) {
+            return;
+        }
+        let opened = self.link.shared.lsp.borrow().project_epoch();
+        self.lsp
+            .origins
+            .entry(id)
+            .or_insert_with(|| NavigationOrigin {
+                path: path.to_owned(),
+                key,
+                phase: Phase::Pending,
+                opened,
+                retained: Vec::new(),
+            });
+    }
+
+    /// 响应用户的启动或启用操作，记下授权并让匹配的导航文档接入本项目。
+    pub(super) fn start_project_servers(
+        &mut self,
+        keys: &[ServerKey],
+        requested: Option<DocumentId>,
+    ) {
+        if keys.is_empty() {
+            return;
+        }
+        if !self.lsp.origins.is_empty() {
+            let epoch = self.link.shared.lsp.borrow_mut().next_project_epoch();
+            self.lsp.use_own_project(keys, epoch, requested);
+        }
+        for key in keys {
+            self.approve_lsp(key);
+        }
+        self.start_lsp_servers(keys);
+    }
+
+    pub(super) fn disable_lsp_project(&mut self, root: &Path) -> bool {
+        self.link
+            .shared
+            .lsp
+            .borrow_mut()
+            .record_project_revocation(root);
+        self.lsp.disable_project(root)
+    }
+
+    pub(super) fn install_lsp_probe(&mut self, mut probe: Probe) -> Startup {
+        let id = probe.id;
+        let origin = self
+            .lsp
+            .origins
+            .get(&id)
+            .filter(|origin| origin.path == probe.path);
+        let revoked = probe.project_root().map_or(0, |root| {
+            self.link.shared.lsp.borrow().project_revocation(root)
+        });
+        let stale = probe.epoch < revoked;
+        let start = probe.start;
+        let project = origin.is_some() && start && !stale;
+        let adopted = origin.is_some_and(|origin| {
+            probe.servers.iter().any(|found| {
+                if !origin.accepts_project_server(found) {
+                    return false;
+                }
+                found
+                    .server
+                    .as_ref()
+                    .ok()
+                    .and_then(|key| self.lsp.project_starts.get(key))
+                    .is_some_and(|epoch| *epoch > origin.opened && *epoch > revoked)
+            })
+        });
+        probe.navigated = origin.is_some();
+        let link = origin.is_none_or(|origin| matches!(origin.phase, Phase::Pending));
+        if adopted {
+            self.lsp.origins.remove(&id);
+            self.lsp.trim_project_starts();
+        }
+        self.lsp.probes.insert(id, probe);
+        if project {
+            // 明确启动导航目标自己的命令，不先选上级项目的进程。
+            return Startup::Manual;
+        }
+        if link || adopted {
+            self.link_lsp_probes();
+        }
+        let owner = self.lsp_owner();
+        if let Some(origin) = self.lsp.origins.get_mut(&id)
+            && let Some(probe) = self.lsp.probes.get_mut(&id)
+        {
+            let hub = self.link.shared.lsp.borrow();
+            if origin.path == probe.path
+                && origin.resolve(probe, &hub, owner, &self.state.lsp_ignored, revoked)
+            {
+                probe.refresh_navigation(Some(origin));
+                return Startup::Silent;
+            }
+            probe.refresh_navigation(None);
+            self.lsp.origins.remove(&id);
+            self.lsp.trim_project_starts();
+        }
+        if stale || adopted {
+            Startup::Silent
+        } else if start {
+            Startup::Manual
+        } else {
+            Startup::Automatic
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn server(root: &str) -> ServerKey {
+        ServerKey {
+            root: root.into(),
+            program: "server".into(),
+            args: Vec::new(),
+            options: None,
+            user_options: None,
+            env: Vec::new(),
+        }
+    }
+
+    fn probe() -> Probe {
+        let root = if cfg!(windows) {
+            r"C:\dependency"
+        } else {
+            "/dependency"
+        };
+        Probe {
+            id: DocumentId(1),
+            path: Path::new(root).join("lib.rs"),
+            language: "rust",
+            folder: None,
+            configured: None,
+            plugin: false,
+            platform: None,
+            epoch: 0,
+            start: false,
+            navigated: false,
+            servers: vec![Found {
+                server: Ok(server(root)),
+                project: false,
+                vue: false,
+                reuse: None,
+            }],
+            missing: None,
+        }
+    }
+
+    fn pending_navigation() -> (App, Probe) {
+        let target = probe();
+        let mut doc = Document::empty(target.id);
+        doc.path = Some(target.path.clone());
+        doc.set_language("lib.rs");
+        let mut editor = winc_editor::Editor::default();
+        editor.insert_document(doc);
+        let mut app = App::for_test(editor, winc_config::Config::default());
+        app.config.lsp_enabled = Some(true);
+        app.record_lsp_origin(target.id, LspSource(Arc::new(server("source"))));
+        (app, target)
+    }
+
+    #[test]
+    fn a_navigation_without_its_source_does_not_offer_another_server() {
+        let (mut app, target) = pending_navigation();
+        let id = target.id;
+        app.lsp_probed(target);
+        assert!(app.lsp.keys(id).next().is_none());
+        assert!(app.lsp.own_keys(id).next().is_some());
+        assert!(app.notices.is_empty());
+    }
+
+    #[test]
+    fn an_in_flight_start_cannot_bypass_project_disablement() {
+        let (mut app, mut target) = pending_navigation();
+        app.lsp_probed(probe());
+        let key = app.lsp.own_keys(target.id).next().unwrap().clone();
+        app.approve_lsp(&key);
+
+        let mut sibling = probe();
+        sibling.id = DocumentId(2);
+        sibling.path = key.root.join("sibling.rs");
+        sibling.start = true;
+        let mut doc = Document::empty(sibling.id);
+        doc.path = Some(sibling.path.clone());
+        doc.set_language("sibling.rs");
+        app.editor.insert_document(doc);
+
+        app.revoke_lsp(target.id);
+        target.start = true;
+        let id = target.id;
+        app.lsp_probed(target);
+        app.lsp_probed(sibling);
+        assert!(app.lsp.keys(id).next().is_none());
+        assert!(app.state.lsp_approved.is_empty());
+        assert!(!app.lsp_running());
+    }
+}

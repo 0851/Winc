@@ -18,6 +18,7 @@ impl App {
         if let Some(lights) = &self.link.traffic_lights {
             lights.set_zoom(f64::from(zoom));
         }
+        self.measure_fonts();
         self.ime.last_area = None;
     }
 
@@ -33,9 +34,14 @@ impl App {
         self.request_redraw();
     }
 
-    /// 按当前字号重新测量字体度量；字号或字体变化后调用。
+    /// 按当前字号与渲染缩放比例重新测量字体度量；字号、字体或缩放比例变化后调用。
     pub(in crate::app) fn measure_fonts(&mut self) {
-        self.metrics = TextMetrics::of(&self.frame.fonts, &self.fonts);
+        let scale = self
+            .frame
+            .renderer
+            .as_ref()
+            .map_or(1.0, |renderer| renderer.scale());
+        self.metrics = TextMetrics::of(&self.frame.fonts, &self.fonts, scale);
     }
 
     /// 按配置应用新的字号（逻辑像素）。

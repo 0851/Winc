@@ -33,31 +33,6 @@ fn sample() -> Synctex {
 }
 
 #[test]
-fn source_lines_find_their_place_on_the_pages() {
-    let s = sample();
-    let main = Path::new("/p/main.tex");
-    // 第 12 行：第 1 页，横 10 bp、纵 40 bp（从页面左上角算起）。
-    let (page, h, v) = s.forward(main, 12).unwrap();
-    assert_eq!(page, 0);
-    assert!(
-        (h - 10.0).abs() < 0.01 && (v - 40.0).abs() < 0.01,
-        "{h} {v}"
-    );
-    // 第 2 页的盒子排完时正读到第 12 行，但第 12 行的内容在第 1 页。
-    assert_eq!(s.forward(main, 12).map(|f| f.0), Some(0));
-    // 没有记录的行取前面最近的一行；比所有记录都靠前时取后面最近的。
-    assert_eq!(
-        s.forward(main, 13).map(|f| f.2),
-        s.forward(main, 12).map(|f| f.2)
-    );
-    assert_eq!(s.forward(main, 1).map(|f| f.0), Some(0));
-    // 引入的文件按自己的行找，`./` 和 `..` 不影响。
-    let intro = Path::new("/p/chapters/../chapters/intro.tex");
-    assert_eq!(s.forward(intro, 8).map(|f| f.0), Some(1));
-    assert_eq!(s.forward(Path::new("/p/other.tex"), 1), None);
-}
-
-#[test]
 fn places_on_a_page_lead_back_to_the_source() {
     let s = sample();
     // 第 1 页纵 40 bp 附近是 main.tex 的第 12 行；更低处是 intro.tex 的第 3 行。

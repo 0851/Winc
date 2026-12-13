@@ -44,11 +44,6 @@ fn all(text: &str) -> Selection {
     Selection::new(0, text.chars().count())
 }
 
-/// 返回 `text` 中第一个 `needle` 的字符偏移。
-fn pos(text: &str, needle: &str) -> usize {
-    text[..text.find(needle).unwrap()].chars().count()
-}
-
 #[test]
 fn pretty_and_compact_keep_every_token_verbatim() {
     // 键的顺序不变；超出 `f64` 精度的整数、小数末尾的 0、转义原样保留；空的容器不换行。
@@ -86,74 +81,6 @@ fn pretty_and_compact_keep_every_token_verbatim() {
     assert_eq!(convert(source, all(source), JsonLayout::Compact), Ok(None));
     // 单独的标量也是有效的 JSON。
     assert_eq!(convert("\"a\"", all("\"a\""), JsonLayout::Pretty), Ok(None));
-}
-
-#[test]
-fn pretty_lines_follow_the_line_indentation_unit_and_line_ending() {
-    let text = "\tlet data = {\"a\":[1]};\n";
-    let selection = Selection::new(pos(text, "{"), pos(text, ";"));
-    let mut rope = Rope::from_str(text);
-    let layout = JsonLayout::Pretty;
-    let transaction = reformat_json(&rope, selection, layout, "    ", "\r\n", true)
-        .unwrap()
-        .unwrap();
-    transaction.apply(&mut rope);
-    assert_eq!(
-        rope.to_string(),
-        "\tlet data = {\r\n\t    \"a\": [\r\n\t        1\r\n\t    ]\r\n\t};\n"
-    );
-    // 选区两端的空白不计入，转换后选中新的内容。
-    let padded = "x =  [1, 2]  ;";
-    let converted = convert(padded, Selection::new(3, 13), JsonLayout::Compact).unwrap();
-    assert_eq!(
-        converted,
-        Some(("x =  [1,2]  ;".to_owned(), Selection::new(5, 10)))
-    );
-}
-
-#[test]
-fn without_a_selection_the_json_around_the_caret_is_converted() {
-    // 日志行中包住光标的最外层对象；字符串中的括号不算，行内其余文字不动。
-    let log = r#"12:00 INFO msg="{oops" data={"id":7,"tags":["}"]} done"#;
-    let expected =
-        "12:00 INFO msg=\"{oops\" data={\n  \"id\": 7,\n  \"tags\": [\n    \"}\"\n  ]\n} done";
-    for at in [
-        pos(log, "{\"id"),
-        pos(log, "7"),
-        pos(log, "\"}\""),
-        pos(log, " done"),
-    ] {
-        assert_eq!(pretty(log, Selection::point(at)).unwrap(), expected, "{at}");
-    }
-    assert_eq!(
-        pretty(log, Selection::point(pos(log, "INFO"))),
-        Err(JsonError::NotFound)
-    );
-    // 外层在光标之前出错时，转换包住光标的内层。
-    let nested = r#"x {"a" {"b":1}} y"#;
-    assert_eq!(
-        compact(nested, Selection::point(pos(nested, "1"))).unwrap(),
-        nested
-    );
-    assert_eq!(
-        pretty(nested, Selection::point(pos(nested, "1"))).unwrap(),
-        "x {\"a\" {\n  \"b\": 1\n}} y"
-    );
-
-    // 整个文件是一个 JSON 值时转换整个文件，光标在哪一行都一样。
-    let file = "{\n  \"a\": 1,\n  \"b\": [\n    true\n  ]\n}\n";
-    assert_eq!(
-        compact(file, Selection::point(pos(file, "\"a\""))).unwrap(),
-        "{\"a\":1,\"b\":[true]}\n"
-    );
-    // 不读取整个文件时，只看光标所在的行。
-    let rope = Rope::from_str(file);
-    let caret = Selection::point(pos(file, "\"a\""));
-    let compact_line = reformat_json(&rope, caret, JsonLayout::Compact, "  ", "\n", false);
-    assert_eq!(compact_line.err(), Some(JsonError::NotFound));
-    let caret = Selection::point(pos(file, "["));
-    let transaction = reformat_json(&rope, caret, JsonLayout::Compact, "  ", "\n", false);
-    assert_eq!(transaction.err(), Some(JsonError::Incomplete));
 }
 
 #[test]

@@ -224,60 +224,13 @@ impl App {
     }
 
     /// 磁盘上的 `path` 已改名为 `target`：文件树和已打开的文档换成新路径。
-    fn renamed_on_disk(&mut self, path: &Path, target: &Path) {
+    pub(in crate::app) fn renamed_on_disk(&mut self, path: &Path, target: &Path) {
         if target != path
             && let Some(ws) = &mut self.editor.workspace
         {
             ws.relocated(path, target);
         }
         self.paths_moved(path, target);
-    }
-
-    /// 打开给 `path` 改名的对话框（标签菜单的「重命名」）：填入原来的名字，选中扩展名之前的部分。
-    ///
-    /// 文件在打开的目录之外、或没有打开目录时同样可以改名，目录里的文件树随之更新。
-    pub(in crate::app) fn ask_rename_file(&mut self, path: PathBuf) {
-        let name = winc_editor::segment_name(&path).into_owned();
-        let mut field = TextField::default();
-        field.set_text(&name);
-        let stem = match name.rfind('.') {
-            Some(dot) if dot > 0 => dot,
-            _ => name.len(),
-        };
-        field.set_caret(0, false);
-        field.set_caret(stem, true);
-        let kind = crate::app::git::form::FormKind::RenameFile(path);
-        self.show_form_dialog(kind, field, crate::layout::DialogPart::Branch);
-    }
-
-    /// 提交标签菜单里的改名：成功时关闭对话框，失败时对话框保留并显示原因。
-    pub(in crate::app) fn submit_rename_file(&mut self, path: PathBuf, name: String) {
-        if !winc_backend::is_remote(&path) {
-            self.wait_for_saves();
-        }
-        // 文件在打开的目录之外（或没有打开目录）时，以它所在的目录为根。
-        let root = (self.folder_root(&path))
-            .filter(|root| path.starts_with(root))
-            .or_else(|| path.parent().map(Path::to_path_buf));
-        let Some(root) = root else {
-            return;
-        };
-        let from = path.clone();
-        let rename = move || winc_editor::rename_at(&root, &from, &name);
-        self.file_work(&path.clone(), rename, move |app, renamed| match renamed {
-            Ok(target) => {
-                app.close_form_dialog();
-                app.renamed_on_disk(&path, &target);
-                app.relayout();
-                app.request_redraw();
-            }
-            Err(e) => {
-                if let Some(dialog) = &mut app.overlays.form_dialog {
-                    dialog.error = Some(e.to_string());
-                }
-                app.request_redraw();
-            }
-        });
     }
 
     /// 删除前先确认（[`App::show_confirm`]），确认后移到废纸篓。

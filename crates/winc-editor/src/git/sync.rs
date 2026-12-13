@@ -541,7 +541,8 @@ impl Git {
         let mut command = self.command(root);
         command
             .args(["log", "--walk-reflogs", "--format=%H", "--end-of-options"])
-            .arg(&branch);
+            .arg(&branch)
+            .arg("--");
         let history = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
         let input: Vec<u8> = String::from_utf8_lossy(&history)
             .lines()

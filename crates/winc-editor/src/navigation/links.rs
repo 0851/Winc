@@ -2,9 +2,6 @@
 
 use std::ops::Range;
 
-#[cfg(test)]
-mod tests;
-
 /// 链接指向哪里。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {

@@ -356,6 +356,12 @@ pub(super) const IDEA: &[PresetRow] = &[
     row(GoToLine, Global, &["cmd+l"], &["ctrl+g"]),
     row(GoToDefinition, Editor, &["cmd+b"], &["ctrl+b"]),
     row(GoToImplementation, Editor, &["alt+cmd+b"], &["ctrl+alt+b"]),
+    row(
+        GoToTypeDefinition,
+        Editor,
+        &["shift+cmd+b"],
+        &["ctrl+shift+b"],
+    ),
     row(FindReferences, Editor, &["alt+f7"], &["alt+f7"]),
     row(
         GoBack,
@@ -369,6 +375,7 @@ pub(super) const IDEA: &[PresetRow] = &[
         &["alt+cmd+right", "cmd+]"],
         &["ctrl+alt+right"],
     ),
+    row(JumpHistory, Global, &["shift+cmd+e"], &["ctrl+shift+e"]),
     row(ShowCommands, Global, &["shift+cmd+a"], &["ctrl+shift+a"]),
     row(Settings, Global, &["cmd+,"], &["ctrl+alt+s"]),
     row(Format, Editor, &["alt+cmd+l"], &["ctrl+alt+l"]),
@@ -700,6 +707,7 @@ pub(super) const VSCODE: &[PresetRow] = &[
         &["ctrl+shift+cmd+left", "ctrl+shift+left"],
         &["shift+alt+left"],
     ),
+    row(SelectLine, Editor, &["cmd+l"], &["ctrl+l"]),
     row(AddCursorAbove, Editor, &["alt+cmd+up"], &["ctrl+alt+up"]),
     row(
         AddCursorBelow,
@@ -781,6 +789,7 @@ pub(super) const VSCODE: &[PresetRow] = &[
     row(GoToLine, Global, &["ctrl+g"], &["ctrl+g"]),
     row(GoBack, Global, &["ctrl+-"], &["alt+left"]),
     row(GoForward, Global, &["ctrl+shift+-"], &["alt+right"]),
+    row(JumpHistory, Global, &["alt+cmd+e"], &["ctrl+alt+e"]),
     row(Settings, Global, &["cmd+,"], &["ctrl+,"]),
     row(
         KeyboardShortcuts,

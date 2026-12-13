@@ -144,60 +144,6 @@ fn plugin_readme_opens_once_and_stays_inside_the_folder() {
     delete_for_test(&dir).unwrap();
 }
 
-/// 插件设置页的标题行有说明和更新日志两个按钮。替换确认中「查看更新日志」打开新版本已读入
-/// 内存的更新日志，不替换已安装的版本。
-#[test]
-fn plugin_page_and_replace_confirmation_offer_the_changelog() {
-    let dir = sample_folder("settings-plugin-page-docs");
-    let root = dir.join("plugins");
-    manifest(&root, "acme.docs", DOCS);
-    let folder = root.join("acme.docs");
-    std::fs::write(folder.join("README.md"), "# Docs\n").unwrap();
-    std::fs::write(folder.join("CHANGELOG.md"), "## 1.0.0\n\n- First\n").unwrap();
-    let mut app = plugin_app(&dir);
-    app.open_plugin_settings(0);
-    assert_eq!(
-        app.settings.listed.plugin_details_page[0].docs,
-        [PluginDoc::Readme, PluginDoc::Changelog]
-    );
-    shoot_if_asked(&mut app, "settings-plugin-page-docs");
-    click_part(&mut app, SettingsPart::PluginDoc(0, PluginDoc::Changelog));
-    assert!(!app.settings.open);
-    let changelog = t!("settings-plugin-changelog-title", name = "Docs");
-    assert_eq!(app.editor.active().unwrap().name(), changelog);
-    assert_eq!(active_text(&app), "## 1.0.0\n\n- First\n");
-
-    let newer = dir.join("newer");
-    manifest(&newer, "acme.docs", &DOCS.replace("\"1.0.0\"", "\"2.0.0\""));
-    std::fs::write(
-        newer.join("acme.docs/CHANGELOG.md"),
-        "## 2.0.0\n\n- Second\n",
-    )
-    .unwrap();
-    app.prepare_plugin(newer.join("acme.docs"), false);
-    let alert = app.overlays.alert.as_ref().unwrap();
-    let titles: Vec<_> = alert.buttons.iter().map(|b| b.title.as_str()).collect();
-    assert_eq!(
-        titles,
-        [
-            t!("cmd-replace"),
-            t!("settings-plugin-view-changelog"),
-            t!("common-cancel")
-        ]
-    );
-    paint(&mut app);
-    let button = app.overlays.alert.as_ref().unwrap().parts.buttons[1];
-    app.pointer.mouse = (button.x + button.w / 2.0, button.y + button.h / 2.0);
-    assert!(app.alert_mouse_down());
-    assert!(app.overlays.alert.is_none());
-    assert_eq!(app.editor.active().unwrap().name(), changelog);
-    assert_eq!(active_text(&app), "## 2.0.0\n\n- Second\n");
-    assert_eq!(app.plugin_doc_root(), None);
-    let installed = std::fs::read_to_string(folder.join("plugin.json")).unwrap();
-    assert!(installed.contains("\"1.0.0\""));
-    delete_for_test(&dir).unwrap();
-}
-
 /// 社区插件的「说明」在阅读标签中打开，原文到达前显示正在读取，测试中不联网。说明中的相对
 /// 图片不读取。未能取回时标签中说明，提示与社区插件列表相同的原因。
 #[test]

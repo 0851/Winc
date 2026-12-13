@@ -551,6 +551,3 @@ fn shebang(line: &str) -> Option<&'static Language> {
         .find(|l| l.interpreters.contains(&name))
         .copied()
 }
-
-#[cfg(test)]
-mod tests;

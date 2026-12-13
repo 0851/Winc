@@ -38,6 +38,8 @@ pub enum PanelButton {
     Tool(PanelTool),
     /// 展开或收起替换输入。
     Expand,
+    /// 搜索历史下拉列表。
+    History,
     /// 区分大小写。
     Case,
     /// 全字匹配。
@@ -98,6 +100,8 @@ pub struct PanelParts {
     pub tools: [(Rect, PanelTool); PanelTool::ALL.len()],
     /// 查找输入框左端的「展开替换」箭头。
     pub expand: Rect,
+    /// 查找输入框左端的「搜索历史」按钮。
+    pub history: Rect,
     /// 查找输入框。
     pub query: Rect,
     /// 查找输入框内的「区分大小写」开关。
@@ -167,6 +171,12 @@ impl PanelParts {
             left + inset,
             y + (heights.0 - PANEL_TOGGLE_H) / 2.0,
             20.0,
+            PANEL_TOGGLE_H,
+        );
+        let history = Rect::new(
+            expand.right() + 1.0,
+            y + inset,
+            PANEL_TOGGLE_H,
             PANEL_TOGGLE_H,
         );
         // 开关、「过滤」在输入框内靠右，从右往左排：都是正方形，彼此相隔 `BUTTON_GAP`。
@@ -241,6 +251,7 @@ impl PanelParts {
             header,
             tools,
             expand,
+            history,
             query,
             case_toggle,
             word_toggle,
@@ -266,6 +277,7 @@ impl PanelParts {
     pub fn button_at(&self, x: f32, y: f32, replace_open: bool) -> Option<PanelButton> {
         [
             (self.expand, PanelButton::Expand),
+            (self.history, PanelButton::History),
             (self.case_toggle, PanelButton::Case),
             (self.word_toggle, PanelButton::Word),
             (self.regex_toggle, PanelButton::Regex),
@@ -279,6 +291,17 @@ impl PanelParts {
         .chain(replace_open.then_some((self.replace_all, PanelButton::ReplaceAll)))
         .find(|(r, _)| r.contains(x, y))
         .map(|(_, b)| b)
+    }
+
+    /// 返回查找输入框中放文字的区域：左侧让出展开替换箭头与搜索历史按钮，右侧让出开关。
+    pub fn query_text_area(&self) -> Rect {
+        let x = self.history.right() + 4.0;
+        Rect::new(
+            x,
+            self.query.y,
+            (self.case_toggle.x - 4.0 - x).max(0.0),
+            self.query.h,
+        )
     }
 
     /// 返回输入框中放文字的区域：从 `PANEL_LEFT` 处的左对齐线开始（左侧让出展开替换的箭头），

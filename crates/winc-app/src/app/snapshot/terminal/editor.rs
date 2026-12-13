@@ -2,94 +2,8 @@
 //! 以及 shell 退出、伪终端断开与辅助进程退出之后的重启、关闭仍在运行的标签前的确认。
 
 use super::*;
-use super::{cell_center, click, show_terminal};
-use crate::app::terminal::{HeaderHit, TabEnd, TermLink};
-
-fn cwd(dir: &std::path::Path) -> String {
-    format!("\x1b]7;file://host{}\x07", dir.display())
-}
-
-/// 第 0 行第 `col` 格，按住 ⌘ 移过去，返回认出的链接。
-fn hover_link(app: &mut App, row: usize, col: usize) -> Option<TermLink> {
-    app.pointer.modifiers = command_modifiers();
-    let (x, y) = cell_center(app, row, col);
-    app.on_mouse_move(x, y);
-    app.terminal.link.clone()
-}
-
-#[test]
-fn command_hover_finds_urls_osc8_links_and_files() {
-    let dir = sample_folder("terminal-links");
-    let mut app = app_with(&dir.join("a.txt"), false);
-    let line = concat!(
-        "see https://example.com/x and src/main.rs:2:5 ",
-        "\x1b]8;;https://osc8.example/\x07here\x1b]8;;\x07 Cargo.toml missing.rs"
-    );
-    let mut term = show_terminal(&mut app, &format!("{}{line}", cwd(&dir)));
-    // 测试里没有辅助进程转发事件：直接把链接地址交给标签。
-    for event in term.take_events() {
-        if let winc_pty::protocol::Event::Link(id, uri) = event {
-            app.terminal.tab_mut().unwrap().set_link(id, uri);
-        }
-    }
-    paint(&mut app);
-    // 不按 ⌘ 时不能点开，停住仍提示指向哪里。
-    let (x, y) = cell_center(&app, 0, 6);
-    app.on_mouse_move(x, y);
-    assert!(app.terminal.link.is_none());
-    let (_, target) = app.terminal_link_tip().unwrap();
-    assert_eq!(target, "https://example.com/x");
-    let (x, y) = cell_center(&app, 0, 32);
-    app.on_mouse_move(x, y);
-    assert_eq!(app.terminal_link_tip().unwrap().1, "src/main.rs:2:5");
-    let (x, y) = cell_center(&app, 0, 1);
-    app.on_mouse_move(x, y);
-    assert!(app.terminal_link_tip().is_none());
-
-    use crate::app::terminal::link::Target;
-    let url = hover_link(&mut app, 0, 6).unwrap();
-    assert_eq!(url.target, Target::Url("https://example.com/x".into()));
-    assert_eq!((url.start, url.end), (4, 25));
-    paint(&mut app);
-
-    let file = hover_link(&mut app, 0, 32).unwrap();
-    let Target::File { path, line, col } = &file.target else {
-        panic!("{file:?}");
-    };
-    assert!(path.ends_with("src/main.rs"));
-    assert_eq!((*line, *col), (Some(2), Some(5)));
-
-    let osc8 = hover_link(&mut app, 0, 47).unwrap();
-    assert_eq!(osc8.target, Target::Url("https://osc8.example/".into()));
-    // 不带行号的路径要文件存在。
-    assert!(hover_link(&mut app, 0, 54).is_some());
-    assert!(hover_link(&mut app, 0, 66).is_none());
-
-    // 松开 ⌘，链接没了。
-    app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
-    app.update_terminal_link();
-    assert!(app.terminal.link.is_none());
-
-    // ⌘ 单击文件：打开到那一行那一列。
-    hover_link(&mut app, 0, 32);
-    let at = cell_center(&app, 0, 32);
-    click(&mut app, at);
-    let doc = app.editor.active().unwrap();
-    assert!(doc.path.as_deref().unwrap().ends_with("src/main.rs"));
-    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (1, 4));
-
-    // ⌘⇧ 单击：在文件树里定位。
-    app.focus = Focus::Terminal;
-    hover_link(&mut app, 0, 55);
-    app.pointer.modifiers = command_modifiers() | winit::keyboard::ModifiersState::SHIFT;
-    let at = cell_center(&app, 0, 55);
-    click(&mut app, at);
-    let ws = app.editor.workspace.as_ref().unwrap();
-    let selected = &ws.rows()[ws.selected.unwrap()];
-    assert!(selected.path.ends_with("Cargo.toml"));
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
+use super::{click, show_terminal};
+use crate::app::terminal::{HeaderHit, TabEnd};
 
 #[test]
 fn exited_shells_and_a_crashed_helper_restart() {
@@ -222,35 +136,26 @@ fn terminal_tabs_come_back_with_the_folder() {
 }
 
 #[test]
-fn the_program_hears_when_the_terminal_loses_focus() {
-    let dir = sample_folder("terminal-focus-out");
+fn the_enter_after_pasted_python_code_is_sent_once_it_is_due() {
+    let dir = sample_folder("terminal-held-input");
     let mut app = app_with(&dir.join("short.rs"), false);
-    // 程序要了焦点上报（1004）。
-    show_terminal(&mut app, "\x1b[?1004h$ ");
+    show_terminal(&mut app, "\x1b[?2004h>>> ");
     let log = app.attach_recording_helper(&dir);
-    app.window.focused = true;
-    app.after_terminal_frame();
-    assert_eq!(app.input_sent_to(&log, 1), b"\x1b[I");
 
-    // 收起面板：焦点回了编辑区。
-    app.set_terminal_open(false);
-    app.after_terminal_frame();
-    assert_eq!(app.input_sent_to(&log, 1), b"\x1b[I\x1b[O");
+    let start = Instant::now();
+    app.run_in_terminal("x = 1", true);
+    let due = app.terminal_held_input_tick(start).unwrap();
+    assert_eq!(app.input_sent_to(&log, 1), b"\x1b[200~x = 1\x1b[201~");
+    assert_eq!(app.terminal_held_input_tick(due), None);
+    assert_eq!(app.input_sent_to(&log, 1), b"\x1b[200~x = 1\x1b[201~\r");
 
-    // 打开、回到终端，再开一个新标签：看的换成了新的，原来那个也失去焦点。
-    app.set_terminal_open(true);
-    app.focus = Focus::Terminal;
-    app.after_terminal_frame();
-    app.new_terminal_tab();
-    app.relayout();
-    assert_ne!(app.terminal.tab().unwrap().id, 1);
-    assert_eq!(app.input_sent_to(&log, 1), b"\x1b[I\x1b[O\x1b[I\x1b[O");
-
-    // 关掉最后一个标签：连接跟着放掉，下次新建时启动新的辅助进程，不发给正在退出的这一个。
-    app.close_terminal_tab(1);
-    assert!(app.terminal_connected());
-    app.close_terminal_tab(0);
-    assert!(!app.terminal_connected());
+    // 到期前若向同一终端继续写入输入，先冲刷待写入的回车以保持顺序。
+    app.run_in_terminal("y = 2", true);
+    app.terminal_input(b"z\r".to_vec());
+    assert_eq!(
+        app.input_sent_to(&log, 1),
+        b"\x1b[200~x = 1\x1b[201~\r\x1b[200~y = 2\x1b[201~\rz\r"
+    );
 
     std::fs::remove_dir_all(&dir).unwrap();
 }

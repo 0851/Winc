@@ -899,12 +899,6 @@ impl TermTab {
         self.layout().top(self)
     }
 
-    /// 网格上的各行，从上到下；下面没有内容的行不在里面。
-    #[cfg(test)]
-    pub fn view(&self) -> Vec<ViewRow> {
-        self.rows_from(self.view_top(), self.grid_rows() as u64)
-    }
-
     /// 从第 `first` 个显示行起的 `count` 行；下面没有内容的行不在里面。
     pub fn rows_from(&self, first: u64, count: u64) -> Vec<ViewRow> {
         let layout = self.layout();

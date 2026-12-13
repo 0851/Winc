@@ -54,6 +54,66 @@ impl Content {
     pub fn text_range(&self, from: usize, to: usize, limit: u64) -> Option<String> {
         (self.byte_len(from, to) <= limit).then(|| self.substring(from, to))
     }
+
+    /// 提取未命名文档首个有效行的精简标题；无有效文本（空内容、仅空白或纯符号）时返回 `None`。
+    pub(crate) fn untitled_title(&self) -> Option<String> {
+        // 扫描上限（行）：跳过文档开头少量空行或分隔符行，同时避免在大文档上逐行扫描。
+        const SCAN_LINES: usize = 16;
+        // 单行读取上限（字节）：足够覆盖 24 个 UTF-8 字符及前后空白，避免读取超长单行。
+        const PREFIX_BYTES: usize = 256;
+        // 标签标题字符上限（字符）：保证未保存标签名称简洁可读，超出时以省略号截断。
+        const MAX_CHARS: usize = 24;
+
+        for i in 0..self.line_count().min(SCAN_LINES) {
+            let line = self.line_prefix(i, PREFIX_BYTES);
+            let mut cleaned = String::new();
+            let mut chars = 0usize;
+            let mut truncated = false;
+            let mut has_alnum = false;
+            let mut pending_space = false;
+            for ch in line.slice().chars() {
+                if ch.is_control() {
+                    continue;
+                }
+                if ch.is_whitespace() {
+                    if !cleaned.is_empty() {
+                        pending_space = true;
+                    }
+                    continue;
+                }
+                if ch.is_alphanumeric() {
+                    has_alnum = true;
+                }
+                if truncated {
+                    continue;
+                }
+                if pending_space {
+                    if chars + 1 >= MAX_CHARS {
+                        truncated = true;
+                        continue;
+                    }
+                    cleaned.push(' ');
+                    chars += 1;
+                    pending_space = false;
+                }
+                if chars >= MAX_CHARS {
+                    truncated = true;
+                    continue;
+                }
+                cleaned.push(ch);
+                chars += 1;
+            }
+            if !has_alnum {
+                continue;
+            }
+            if truncated {
+                cleaned.pop();
+                cleaned.push('…');
+            }
+            return Some(cleaned);
+        }
+        None
+    }
 }
 
 impl Lines for Content {

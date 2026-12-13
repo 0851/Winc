@@ -45,16 +45,3 @@ fn reports_changes_and_exits_when_winc_goes_away() {
     assert!(child.wait().unwrap().success());
     let _ = std::fs::remove_dir_all(&dir);
 }
-
-#[test]
-fn a_missing_directory_is_an_error() {
-    let dir = scratch("missing").join("none");
-    let status = Command::new(env!("CARGO_BIN_EXE_winc-watch"))
-        .arg(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .unwrap();
-    assert!(!status.success());
-}

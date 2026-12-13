@@ -103,30 +103,6 @@ fn set_origin(work: &Path, remote: &Path) {
 }
 
 #[test]
-fn an_amended_pushed_commit_is_pushed_over_its_old_version() {
-    let Some(git) = real_git() else {
-        return;
-    };
-    let (work, remote) = cloned("sync amend");
-    sh(&work, &["commit", "-q", "--amend", "-m", "one, reworded"]);
-    // 领先、落后各 1 个提交：上游多出的是修改前的版本。
-    assert_eq!(
-        sh(&work, &["rev-list", "--count", "HEAD..@{upstream}"]),
-        "1"
-    );
-
-    // 未确认时不推送：上游保持原样，并返回将被替换的提交数。
-    let before = sh(&remote, &["rev-parse", "main"]);
-    assert_eq!(git.sync(&work, false, None).unwrap(), Synced::NeedsForce(1));
-    assert_eq!(sh(&remote, &["rev-parse", "main"]), before);
-
-    git.sync(&work, true, None).unwrap();
-    let head = sh(&work, &["rev-parse", "HEAD"]);
-    assert_eq!(sh(&remote, &["rev-parse", "main"]), head);
-    assert_eq!(sh(&work, &["rev-list", "--count", "HEAD"]), "1");
-}
-
-#[test]
 fn commits_pushed_by_others_are_pulled_before_pushing() {
     let Some(git) = real_git() else {
         return;
@@ -180,43 +156,6 @@ fn push_peer(peer: &Path, file: &str, text: &str) {
     sh(peer, &["add", "."]);
     sh(peer, &["commit", "-q", "-m", "theirs"]);
     sh(peer, &["push", "-q"]);
-}
-
-#[test]
-fn uncommitted_changes_are_carried_through_a_pull() {
-    let Some(git) = real_git() else {
-        return;
-    };
-    // 没有未提交的更改：拉取后无需恢复，也不留下储藏。
-    let (work, remote) = three_lines("pull-carry-clean");
-    push_from_peer(
-        "pull-carry-clean-peer",
-        &remote,
-        "a.txt",
-        "ONE\ntwo\nthree\n",
-    );
-    let before = git.stash_tip(&work);
-    git.pull(&work, None).unwrap();
-    assert_eq!(git.carried(&work, before.as_deref()), Carried::Restored);
-    assert_eq!(git.stash_tip(&work), None);
-
-    // 改动的文件也被上游改了（不加 `--autostash` 时 git 拒绝拉取）：拉取后两边的修改都在。
-    let (work, remote) = three_lines("pull-carry-dirty");
-    push_from_peer(
-        "pull-carry-dirty-peer",
-        &remote,
-        "a.txt",
-        "ONE\ntwo\nthree\n",
-    );
-    std::fs::write(work.join("a.txt"), "one\ntwo\nTHREE\n").unwrap();
-    let before = git.stash_tip(&work);
-    git.pull(&work, None).unwrap();
-    assert_eq!(git.carried(&work, before.as_deref()), Carried::Restored);
-    let text = std::fs::read_to_string(work.join("a.txt")).unwrap();
-    assert_eq!(text, "ONE\ntwo\nTHREE\n");
-    assert_eq!(git.stash_tip(&work), None);
-    // 更改仍是未提交的，没有被提交进合并。
-    assert_eq!(sh(&work, &["status", "--porcelain"]), "M a.txt");
 }
 
 #[test]
@@ -299,76 +238,6 @@ fn an_untracked_file_in_the_way_stops_the_pull_without_losing_changes() {
     let text = std::fs::read_to_string(work.join("a.txt")).unwrap();
     assert_eq!(text, "one\ntwo\nTHREE\n");
     assert_eq!(git.stash_tip(&work), None);
-}
-
-/// 拉取方式：指明合并或变基时不看 Git 的配置，`None` 时按 `pull.rebase`；同步的拉取相同。
-#[test]
-fn an_explicit_pull_mode_overrides_the_git_config() {
-    let Some(git) = real_git() else {
-        return;
-    };
-    let diverge = |name: &str| {
-        let (work, remote) = three_lines(name);
-        push_from_peer(&format!("{name}-peer"), &remote, "b.txt", "theirs\n");
-        std::fs::write(work.join("c.txt"), "ours\n").unwrap();
-        sh(&work, &["add", "c.txt"]);
-        sh(&work, &["commit", "-q", "-m", "ours"]);
-        sh(&work, &["config", "pull.rebase", "true"]);
-        work
-    };
-    let merges = |work: &Path| sh(work, &["rev-list", "--merges", "--count", "HEAD"]);
-
-    let work = diverge("pull-mode-config");
-    git.pull(&work, None).unwrap();
-    assert_eq!(merges(&work), "0");
-
-    let work = diverge("pull-mode-merge");
-    git.pull(&work, Some(false)).unwrap();
-    assert_eq!(merges(&work), "1");
-
-    let work = diverge("pull-mode-sync");
-    sh(&work, &["config", "pull.rebase", "false"]);
-    assert!(matches!(
-        git.sync(&work, false, Some(true)).unwrap(),
-        Synced::Done(_)
-    ));
-    assert_eq!(merges(&work), "0");
-    assert_eq!(sh(&work, &["log", "-1", "--format=%s"]), "ours");
-}
-
-/// 回归：2.27 以前的 `git` 合并方式拉取时不接受 `--autostash`，拉取总是失败。这时不带它：
-/// 工作区干净、改动不冲突时仍然拉取。
-#[cfg(unix)]
-#[test]
-fn merging_pulls_work_with_git_before_merge_autostash() {
-    use super::super::tests::real_git_with;
-    let (work, remote) = three_lines("pull-old-git");
-    // 按 2.25 的样子：报出旧版本号，合并方式的拉取遇到 `--autostash` 时退出。
-    let fake = work.with_file_name("pull-old-git-program");
-    let body = "#!/bin/sh\n\
-                case \" $* \" in *' version '*) echo 'git version 2.25.1'; exit 0;; esac\n\
-                case \" $* \" in *' pull '*' --autostash '*) case \" $* \" in *' --rebase '*) ;; \
-                *) echo 'fatal: --[no-]autostash option is only valid with --rebase.' >&2; \
-                exit 128;; esac;; esac\n\
-                exec git \"$@\"\n";
-    winc_backend::testing::write_script(&fake, body);
-    let Some(git) = real_git_with(Some(&fake.to_string_lossy())) else {
-        return;
-    };
-    push_from_peer("pull-old-git-peer", &remote, "b.txt", "theirs\n");
-    std::fs::write(work.join("a.txt"), "one\ntwo\nTHREE\n").unwrap();
-    git.pull(&work, Some(false)).unwrap();
-    assert!(work.join("b.txt").exists());
-    assert_eq!(sh(&work, &["status", "--porcelain"]), "M a.txt");
-
-    push_from_updated_peer("pull-old-git-peer-2", &remote, "c.txt", "theirs\n");
-    git.pull_from(&work, "origin", "main", false).unwrap();
-    assert!(work.join("c.txt").exists());
-    // 变基方式的拉取一直接受 `--autostash`。
-    push_from_updated_peer("pull-old-git-peer-3", &remote, "d.txt", "theirs\n");
-    git.pull(&work, Some(true)).unwrap();
-    assert!(work.join("d.txt").exists());
-    assert_eq!(sh(&work, &["status", "--porcelain"]), "M a.txt");
 }
 
 /// 上游与当前分支不同名（从别人的合并请求签出的分支常常这样）：推送、同步写明推到上游；

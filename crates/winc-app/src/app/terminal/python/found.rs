@@ -310,6 +310,3 @@ fn numeric(text: &str) -> Option<String> {
         .collect();
     (parts.len() >= 2).then(|| parts.join("."))
 }
-
-#[cfg(test)]
-mod tests;

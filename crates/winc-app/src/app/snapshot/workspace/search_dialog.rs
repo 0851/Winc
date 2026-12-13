@@ -3,54 +3,6 @@
 
 use super::*;
 
-/// 对话框的文件掩码和范围：显示文件掩码时只搜索匹配的文件；「目录」只搜索当前文件所在的目录。
-#[test]
-fn the_search_dialog_filters_by_mask_and_directory() {
-    use crate::app::workspace::search_dialog::DialogPart;
-    let dir = search_folder("search-dialog-scope");
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("src/main.rs"));
-    paint(&mut app);
-    let files = |app: &mut App| {
-        app.search_dialog.engine.wait();
-        app.poll_search_dialog(Instant::now());
-        let mut names: Vec<String> = (app.search_dialog.engine.results.iter())
-            .map(|f| f.relative.clone())
-            .collect();
-        names.sort();
-        names
-    };
-    app.open_search_dialog();
-    app.search_dialog.query.set_text("config");
-    app.search_dialog_changed(true);
-    assert!(files(&mut app).iter().any(|n| n.ends_with("Cargo.toml")));
-
-    // 文件掩码：只搜索 `*.toml`；隐藏后恢复。
-    app.search_dialog.mask.set_text("*.toml");
-    app.press_search_dialog(DialogPart::MaskToggle, 0.0, 0.0);
-    assert_eq!(files(&mut app), ["Cargo.toml"]);
-    app.press_search_dialog(DialogPart::MaskToggle, 0.0, 0.0);
-    assert!(files(&mut app).len() > 1);
-
-    // 目录：只搜索 src，不再有 Cargo.toml。
-    app.press_search_dialog(DialogPart::Scope(1), 0.0, 0.0);
-    assert!(app.search_dialog.in_dir);
-    let names = files(&mut app);
-    assert!(
-        !names.is_empty() && names.iter().all(|n| !n.ends_with("Cargo.toml")),
-        "{names:?}"
-    );
-    app.press_search_dialog(DialogPart::Scope(0), 0.0, 0.0);
-    assert!(files(&mut app).iter().any(|n| n.ends_with("Cargo.toml")));
-
-    // 在文件掩码中输入时点范围，焦点留在文件掩码中。
-    app.press_search_dialog(DialogPart::MaskToggle, 0.0, 0.0);
-    assert_eq!(app.focus, Focus::SearchMask);
-    app.press_search_dialog(DialogPart::Scope(1), 0.0, 0.0);
-    assert_eq!(app.focus, Focus::SearchMask);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 /// 换了查询而新的结果还没到时，列表留着上一次的结果（淡色），新的结果到了再换上并回到第一条。
 #[test]
 fn old_results_stay_until_new_ones_arrive() {

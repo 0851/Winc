@@ -125,6 +125,7 @@ impl App {
         }
         let gather = (!drag.moving && drag.grouped).then_some(drag.id);
         drag.moving = true;
+        self.tabs.rename_pending = None;
         // 双击的第二下按住拖动时只是拖动标签，松开时不切换展开前台窗格。
         self.pointer.expand_tab = None;
         if let Some(id) = gather {
@@ -212,9 +213,12 @@ impl App {
                 self.tabs.marked.clear();
                 self.tabs.anchor = Some(drag.id);
                 self.request_redraw();
+            } else if self.tabs.rename_pending.take() == Some(drag.id) {
+                self.open_tab_rename(drag.id);
             }
             return;
         }
+        self.tabs.rename_pending = None;
         if drag.outside {
             // 松开前才按下或放开 `⌥` 时，放置目标按松开时的重新计算。
             let docs = self.dragged_block(drag);

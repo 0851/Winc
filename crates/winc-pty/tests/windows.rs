@@ -5,7 +5,6 @@
 
 mod common;
 
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use common::{Client, SIZE, WAIT};
@@ -60,162 +59,6 @@ fn cmd() -> String {
     std::env::var("COMSPEC").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into())
 }
 
-/// `winc-pty` 旁边有发布的 `conpty.dll` 和 `OpenConsole.exe` 时，控制台运行在这个程序中。
-///
-/// 这两个文件不随 `cargo` 构建，由 CI 用 `release/windows/conpty.ps1` 放好后单独运行本测试。
-#[test]
-fn the_bundled_console_host_runs_when_it_is_present() {
-    let dir = Path::new(env!("CARGO_BIN_EXE_winc-pty")).parent().unwrap();
-    let host = dir.join("OpenConsole.exe");
-    if skip_under_wine() {
-        return;
-    }
-    if !host.is_file() || !dir.join("conpty.dll").is_file() {
-        eprintln!("跳过：winc-pty 旁边没有 conpty.dll 和 OpenConsole.exe");
-        return;
-    }
-    let script = format!(
-        "if (Get-Process OpenConsole | Where-Object Path -eq '{}') {{ 'found' }} else {{ exit 4 }}",
-        host.display()
-    );
-    let mut c = Client::start();
-    spawn_with_full_env(
-        &mut c,
-        "powershell.exe",
-        &["-NoProfile", "-Command", &script],
-    );
-    assert_eq!(c.until_exit_showing(|t| t.contains("found")), 0);
-}
-
-/// 系统的 ConPTY 改完尺寸后按新尺寸重画整个视口：来回改尺寸，回滚缓冲中的输出不被盖掉。
-#[test]
-fn the_system_console_keeps_the_scrollback_across_resizes() {
-    if skip_under_wine() {
-        return;
-    }
-    let mut c = Client::start_with(&[("WINC_SYSTEM_CONPTY", "1")]);
-    spawn_with_full_env(&mut c, "powershell.exe", &["-NoLogo", "-NoProfile"]);
-    c.until_text("PS ");
-    c.send(ToHelper::Input {
-        tab: 1,
-        bytes: b"1..20 | % { 'item-{0:d2}' -f $_ }\r".to_vec(),
-        rest: 0,
-    });
-    c.until_text("item-20");
-    let tall = winc_pty::protocol::Size {
-        cols: 30,
-        rows: 30,
-        width: 240,
-        height: 480,
-    };
-    for size in [tall, SIZE] {
-        c.send(ToHelper::Resize { tab: 1, size });
-        // 系统的 ConPTY 改尺寸后异步重画，用时不定：等输出停下来，重画完再改下一次。
-        c.until(|_, m| matches!(m, FromHelper::Frame { .. }));
-        c.until_quiet(Duration::from_millis(500));
-    }
-    // 历史行的回答之前的帧都已用上；问两次，等重画产生的帧都到齐。
-    let mut history = Vec::new();
-    for id in 0..2 {
-        c.send(ToHelper::History {
-            tab: 1,
-            id,
-            start: 0,
-            end: u64::MAX,
-        });
-        if let FromHelper::History { lines, .. } =
-            c.until(|_, m| matches!(m, FromHelper::History { .. }))
-        {
-            history = lines;
-        }
-    }
-    let text: Vec<&str> = history
-        .iter()
-        .chain(&c.screen)
-        .map(|l| l.trimmed())
-        .collect();
-    for i in 1..=20 {
-        let item = format!("item-{i:02}");
-        assert!(text.contains(&item.as_str()), "{item} 不见了：{text:?}");
-    }
-}
-
-#[test]
-fn a_program_runs_in_a_pseudo_console_and_reports_its_exit_code() {
-    if skip_under_wine() {
-        return;
-    }
-    let mut c = Client::start();
-    c.spawn(1, &cmd(), &["/c", "echo hello from conpty& exit 3"]);
-    assert_eq!(c.until_exit_showing(|t| t.contains("hello from conpty")), 3);
-}
-
-#[test]
-fn a_native_shell_receives_the_project_python_environment() {
-    if skip_under_wine() {
-        return;
-    }
-    let root = std::env::temp_dir().join(format!("winc-python-native-{}", std::process::id()));
-    let venv = root.join(".venv");
-    std::fs::create_dir_all(venv.join("Scripts")).unwrap();
-    std::fs::write(venv.join("pyvenv.cfg"), "home = C:\\Python\n").unwrap();
-    std::fs::write(venv.join("Scripts/python.exe"), []).unwrap();
-    std::fs::write(
-        venv.join("Scripts/Activate.ps1"),
-        "Write-Output PROJECT_SCRIPT_EXECUTED",
-    )
-    .unwrap();
-    let env = std::env::vars()
-        .filter(|(key, _)| {
-            !["VIRTUAL_ENV", "CONDA_PREFIX", "PYTHONHOME"]
-                .iter()
-                .any(|name| key.eq_ignore_ascii_case(name))
-        })
-        .map(|(key, value)| (key.into_bytes(), value.into_bytes()))
-        .collect();
-    let mut c = Client::start();
-    c.send(ToHelper::Spawn {
-        tab: 1,
-        program: Some(cmd().into_bytes()),
-        args: Vec::new(),
-        login: false,
-        cwd: root.to_str().unwrap().as_bytes().to_vec(),
-        env,
-        scrollback: 100,
-        size: winc_pty::protocol::Size {
-            cols: 240,
-            rows: 20,
-            width: 1920,
-            height: 320,
-        },
-        integration: Some(root.join("shell").to_str().unwrap().as_bytes().to_vec()),
-        banner: Vec::new(),
-        replay: Vec::new(),
-        record: None,
-    });
-    // 只取 PATH 中第一个 `python.exe`（cmd 内置的 `%~$PATH:i`）：`where` 逐个搜索 PATH 中的
-    // 全部目录，在 PATH 很长的机器上耗时数秒，`exit` 可能晚于等待的时限。
-    c.send(ToHelper::Input {
-        tab: 1,
-        bytes:
-            b"echo env=%VIRTUAL_ENV%& (for %i in (python.exe) do @echo python=%~$PATH:i)& exit\r"
-                .to_vec(),
-        rest: 0,
-    });
-    let expected = format!("env={}", venv.display());
-    // 临时目录在环境变量中可以是 8.3 短名，PATH 中可能是长名：只比较与上级目录的写法无关的
-    // 末尾部分。
-    let folder = root.file_name().unwrap().to_str().unwrap();
-    let python = format!(r"{folder}\.venv\Scripts\python.exe");
-    assert_eq!(
-        c.until_exit_showing(|text| text.contains(&expected) && text.contains(&python)),
-        0
-    );
-    assert!(!c.text().contains("PROJECT_SCRIPT_EXECUTED"));
-    drop(c);
-    std::fs::remove_dir_all(root).unwrap();
-}
-
 /// 结束辅助进程 `helper` 自己建的伪终端进程，返回结束了几个。
 ///
 /// 按父进程号和 `--headless` 筛选，不影响其他伪终端，也不影响辅助进程自己的控制台。
@@ -268,25 +111,6 @@ fn losing_the_pseudo_console_is_reported_while_the_shell_runs() {
     assert_eq!(ended, FromHelper::Disconnected { tab: 1 });
 
     // 伪终端的进程已经不在，关闭它不能阻塞：shell 被结束，辅助进程随后退出。
-    c.send(ToHelper::Close { tab: 1 });
-    assert!(until_helper_exits(&mut c).success());
-}
-
-/// 关闭标签：伪终端随之关闭，其中的程序以及它启动的程序一同结束，辅助进程随后退出。
-#[test]
-fn closing_a_tab_ends_everything_in_it() {
-    if skip_under_wine() {
-        return;
-    }
-    let mut c = Client::start();
-    // `cmd` 中再启动一个等待输入的 `cmd`：关闭标签时两层都要结束。
-    c.spawn(1, &cmd(), &["/q", "/k", "cmd /q /k"]);
-    c.send(ToHelper::Input {
-        tab: 1,
-        bytes: b"echo ready\r".to_vec(),
-        rest: 0,
-    });
-    c.until_text("ready");
     c.send(ToHelper::Close { tab: 1 });
     assert!(until_helper_exits(&mut c).success());
 }

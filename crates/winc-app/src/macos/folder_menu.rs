@@ -226,6 +226,3 @@ extern "C-unwind" fn open_item(_this: *mut AnyObject, _cmd: Sel, sender: *mut An
         (handlers.chosen)(path);
     }
 }
-
-#[cfg(test)]
-mod tests;

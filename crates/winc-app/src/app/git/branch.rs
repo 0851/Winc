@@ -985,12 +985,14 @@ impl App {
     }
 
     /// 新建分支 `name`（从 `from` 开始，可以是分支或提交，`None` 是当前分支），`checkout` 为真时
-    /// 切过去。
+    /// 切过去；`track` 为 `Some(true)` 时显式跟踪起点，`Some(false)` 时不设置上游，`None` 时沿用
+    /// Git 默认行为。
     pub(in crate::app) fn git_new_branch(
         &mut self,
         name: String,
         from: Option<String>,
         checkout: bool,
+        track: Option<bool>,
     ) {
         if name.is_empty() {
             return;
@@ -998,12 +1000,21 @@ impl App {
         self.git_operate(
             t!("git-op-new-branch", name = name.as_str()),
             move |git, root| {
-                // `--create` 把下一个参数当作它的值，`--end-of-options` 要放在名字之后。
+                // `--create` 把下一个参数当作它的值，`--end-of-options` 要放在名字与选项之后。
                 let mut args = if checkout {
-                    vec!["switch", "--create", name.as_str(), "--end-of-options"]
+                    vec!["switch", "--create", name.as_str()]
                 } else {
-                    vec!["branch", "--end-of-options", name.as_str()]
+                    vec!["branch"]
                 };
+                match track {
+                    Some(true) => args.push("--track"),
+                    Some(false) => args.push("--no-track"),
+                    None => {}
+                }
+                args.push("--end-of-options");
+                if !checkout {
+                    args.push(name.as_str());
+                }
                 if let Some(from) = from.as_deref() {
                     args.push(from);
                 }

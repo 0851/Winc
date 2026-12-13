@@ -99,7 +99,8 @@ impl App {
         let share = self.diff.split_share;
         let parts = diff_parts(self.layout.editor, view, self.metrics.cell, share);
         let pane = parts.panes[side].text;
-        let cells = |col: usize| winc_core::text::col_to_cell(text.line(line), col, tab_width);
+        let rule = view.cell_rule(tab_width);
+        let cells = |col: usize| winc_core::text::col_to_cell(text.line(line), col, rule);
         let x = cells(col) as f32 * self.metrics.cell;
         // 跨行的匹配只按第一行计算右端。
         let end_col = match text.pos_to_line_col(end) {

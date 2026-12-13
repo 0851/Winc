@@ -50,10 +50,10 @@ pub(crate) use editor::sticky::{place_sticky_rows, sticky_limit};
 pub(crate) use git::branch::picker::{GitAnchor, PickerPart};
 pub(crate) use git::changes::{ChangeTarget, MARK_W, mark_x, ruler_rows};
 pub(crate) use git::commit::{
-    ActionStrip, COMMIT_ROW, CardState, CommitGroup, CommitLabels, CommitName, CommitOverflow,
-    CommitParts, CommitRow, CommitRows, CommitScope, CommitSort, CommitTarget, DRAWER_TOP,
-    HistoryLine, HistoryTarget, MESSAGE_LINE, MESSAGE_PAD, OtherGroup, OtherRow, PeekView,
-    StashLine, SyncState, WorktreeLine,
+    ActionStrip, COMMIT_ROW, CardState, CommitDrawer, CommitGroup, CommitLabels, CommitName,
+    CommitOverflow, CommitParts, CommitRow, CommitRows, CommitScope, CommitSort, CommitTarget,
+    DRAWER_TOP, HistoryLine, HistoryTarget, MESSAGE_LINE, MESSAGE_PAD, OtherGroup, OtherRow,
+    PeekView, StashLine, SyncState, WorktreeLine,
 };
 pub use hover::Hover;
 pub(crate) use input::context_menu::{
@@ -576,6 +576,8 @@ pub enum Focus {
     Dialog,
     /// 插件运行时输入对话框。
     PluginInput,
+    /// 文件标签页上的内联重命名输入框。
+    TabRename,
 }
 
 impl Focus {
@@ -712,6 +714,12 @@ enum Drag {
         start: f32,
         size: f32,
     },
+    /// 拖动提交视图中工作树或储藏区域的上沿分隔线：区域、按下时纵坐标、区域当时的高度（逻辑像素）。
+    CommitDrawerDivider {
+        drawer: git::commit::CommitDrawer,
+        start: f32,
+        size: f32,
+    },
     /// 拖动分栏预览中间的分隔线：按下时的坐标（左右分栏为横坐标，上下分栏为纵坐标）、在前的
     /// 一边（左边或上边）当时的宽度或高度（逻辑像素）。
     SplitDivider {
@@ -758,6 +766,11 @@ enum Drag {
     },
     /// 拖动日志列表里作者一列的左边缘：按下时的横坐标、作者一列当时的宽度。
     LogColumn {
+        start_x: f32,
+        start_width: f32,
+    },
+    /// 拖动日志列表里独立分支列的左边缘：按下时的横坐标、独立分支列当时的宽度。
+    LogRefsColumn {
         start_x: f32,
         start_width: f32,
     },
@@ -1189,6 +1202,11 @@ impl App {
         } else {
             self.pointer.modifiers.control_key()
         }
+    }
+
+    /// 是否按住了「临时在新窗口打开」的修饰键（`⌘`/`Ctrl` 或 `⌥`/`Alt`）。
+    pub(crate) fn new_window_held(&self) -> bool {
+        self.command_held() || self.pointer.modifiers.alt_key()
     }
 
     /// 设置悬停目标。

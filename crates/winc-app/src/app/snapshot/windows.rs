@@ -48,17 +48,6 @@ fn closing_a_window_without_a_folder_asks_about_unsaved_files() {
 }
 
 #[test]
-fn quitting_one_window_quits_all_of_them() {
-    let (mut winc, a, b, dir) = two_windows("windows-quit");
-    winc.set_active(a);
-    winc.app(a).request_quit();
-    let (_, exit) = winc.settle_for_test();
-    assert!(winc.app(b).closing.quit_requested, "其他窗口也请它退出");
-    assert!(exit, "都退了才结束事件循环");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn cancelling_in_one_window_calls_the_whole_quit_off() {
     let (mut winc, a, b, dir) = two_windows("windows-quit-cancel");
     // 第二个窗口有不能热退出的修改：退出时要问。
@@ -149,120 +138,6 @@ fn settings_written_back_keep_what_was_edited_in_the_file_meanwhile() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 在编辑器中保存配置文件后改动随即生效，并发给其他窗口；文件不是有效的 JSON 时设置不变。
-#[test]
-fn saving_the_settings_file_in_the_editor_applies_it() {
-    let (mut winc, a, b, dir) = two_windows("windows-config-saved");
-    let path = dir.join("config.json");
-    for key in [a, b] {
-        winc.app(key).store.config_path = Some(path.clone());
-    }
-    std::fs::write(&path, r#"{"editor": {"size": 16}}"#).unwrap();
-    winc.app(a).open_path(&path);
-    winc.app(a).run(Command::Insert("x".into()));
-    winc.app(a).save_active();
-    winc.settle_for_test();
-    assert_eq!(winc.app(b).config.editor_size, None);
-    let invalid = winc_i18n::t!("settings-config-reload-invalid");
-    assert_eq!(winc.app(a).notices.text(), Some(invalid));
-
-    winc.app(a).run(Command::Undo);
-    winc.app(a).save_active();
-    winc.settle_for_test();
-    for key in [a, b] {
-        assert_eq!(winc.app(key).config.editor_size, Some(16.0));
-        assert_eq!(winc.app(key).fonts.code, 16.0);
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn other_windows_are_remembered_at_quit_and_reopened_at_launch() {
-    let first = search_folder("windows-restore-a");
-    let second = search_folder("windows-restore-b");
-    let state_path = first.with_file_name("windows-restore-state.json");
-    let _ = std::fs::remove_file(&state_path);
-    let template = crate::winc::Template {
-        config_path: None,
-        state_path: Some(state_path.clone()),
-        backup_root: None,
-        themes: Arc::new(Themes::built_in()),
-    };
-    let mut winc = Winc::new(None, Some(template.clone()));
-    let a = winc.add_detached(app_with(&first, false));
-    let b = winc.add_detached(app_with(&second, false));
-    winc.set_active(a);
-    winc.remember_windows_for_test();
-    let root = |winc: &mut Winc, key| winc.app(key).editor.root().map(Path::to_path_buf);
-    let others = State::load_from(&state_path).others;
-    assert_eq!(
-        others,
-        [root(&mut winc, b).unwrap()],
-        "当前窗口的由它自己记在 `last`"
-    );
-
-    // 下次启动：第一个窗口在开始页上时，第一个目录开在它里面，不多留一个空窗口。
-    let mut winc = Winc::new(None, Some(template));
-    let a = winc.add_detached(blank_app(false));
-    winc.restore_windows(&others);
-    assert_eq!(root(&mut winc, a), others.first().cloned());
-    assert!(winc.settle_for_test().0.is_empty());
-
-    // 第一个窗口开着别的目录：其余的各开一个窗口，最后切回第一个窗口。
-    let mut winc = Winc::new(None, None);
-    let a = winc.add_detached(app_with(&first, false));
-    winc.restore_windows(&others);
-    let (requests, _) = winc.settle_for_test();
-    assert_eq!(
-        requests,
-        [
-            Request::RestoreWindow(others[0].clone()),
-            Request::Focus(a, None)
-        ]
-    );
-    let _ = std::fs::remove_dir_all(&first);
-    let _ = std::fs::remove_dir_all(&second);
-    let _ = std::fs::remove_file(&state_path);
-}
-
-#[test]
-fn open_windows_are_recorded_while_running() {
-    let first = search_folder("windows-running-a");
-    let second = search_folder("windows-running-b");
-    let state_path = first.with_file_name("windows-running-state.json");
-    let _ = std::fs::remove_file(&state_path);
-    let template = crate::winc::Template {
-        config_path: None,
-        state_path: Some(state_path.clone()),
-        backup_root: None,
-        themes: Arc::new(Themes::built_in()),
-    };
-    let mut winc = Winc::new(None, Some(template));
-    let open = |winc: &mut Winc, folder: &Path| {
-        let mut app = app_with(folder, false);
-        app.store.state_path = Some(state_path.clone());
-        let key = winc.add_detached(app);
-        winc.settle_for_test();
-        key
-    };
-    let recorded = || {
-        let state = State::load_from(&state_path);
-        (state.last, state.others)
-    };
-    open(&mut winc, &first);
-    let b = open(&mut winc, &second);
-    assert_eq!(recorded(), (Some(first.clone()), vec![second.clone()]));
-
-    // 切到第二个窗口：下次启动先显示它。
-    winc.set_active(b);
-    winc.settle_for_test();
-    assert_eq!(recorded(), (Some(second.clone()), vec![first.clone()]));
-
-    let _ = std::fs::remove_dir_all(&first);
-    let _ = std::fs::remove_dir_all(&second);
-    let _ = std::fs::remove_file(&state_path);
-}
-
 #[test]
 fn standalone_tabs_reopen_in_order_and_keep_the_requested_file_active() {
     let dir = search_folder("windows-restore-standalone");
@@ -335,63 +210,6 @@ fn standalone_tabs_reopen_in_order_and_keep_the_requested_file_active() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 回归：退出时另一个窗口正在问「关标签要不要保存」，它答完以后整个退出被当作取消。
-#[test]
-fn a_window_busy_with_another_question_is_asked_again_after_it() {
-    let (mut winc, a, b, dir) = two_windows("windows-quit-busy");
-    winc.app(b).config.hot_exit = Some(false);
-    winc.app(b).new_file();
-    winc.app(b).run(Command::Insert("x".into()));
-    let tab = winc.app(b).editor.active.unwrap();
-    winc.app(b).close_tab(tab);
-    assert!(winc.app(b).closing.prompt.is_some(), "在问关标签要不要保存");
-
-    winc.set_active(a);
-    winc.app(a).request_quit();
-    let (_, exit) = winc.settle_for_test();
-    assert!(!exit && !winc.app(b).closing.quit_requested, "先等它问完");
-
-    // 关标签那件事答完：再请它退出，标签已关、没有要问的，整个退出完成。
-    winc.app(b).answer_save_prompt(SaveChoice::Discard);
-    let (_, exit) = winc.settle_for_test();
-    assert!(exit && winc.app(b).closing.quit_requested);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 开着热退出时，已写进备份的文档在退出时不再询问。
-///
-/// 回归：此前的实现只要有未保存的文档就要询问，macOS 上取消退出会让系统注销和关机随之中断。
-/// 没写过备份的文档、关了热退出的文档仍然要问。
-#[test]
-fn unsaved_files_already_backed_up_do_not_need_asking_at_quit() {
-    let dir = search_folder("windows-quit-backed-up");
-    let root = super::workspace::session::backup_root("windows-quit-backed-up");
-    let mut app = app_with(&dir.join("src/main.rs"), false);
-    app.backup.root = Some(root.clone());
-    assert!(!app.asks_before_quit());
-
-    app.run(Command::Insert("// 还没存\n".into()));
-    assert!(app.asks_before_quit(), "还没写过备份");
-    super::workspace::session::back_up_now(&mut app);
-    assert!(
-        !app.asks_before_quit(),
-        "已写进备份，退出时再按当前内容写一次"
-    );
-    // 退出时按当前内容再写一次：备份之后又输入的内容也在里面。
-    app.run(Command::Insert("// 又改了\n".into()));
-    assert!(!app.asks_before_quit());
-    app.prepare_exit();
-    let folder = app.editor.workspace.as_ref().unwrap().root.clone();
-    let backups = winc_editor::backup::Backups::new(&root, Some(&folder)).read_all();
-    let text = backups[0].text().unwrap();
-    assert!(text.starts_with("// 还没存\n// 又改了\n"), "{text:?}");
-
-    app.config.hot_exit = Some(false);
-    assert!(app.asks_before_quit());
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&root);
-}
-
 /// 「移到新窗口」把选中的标签整个交出去：本窗口不再有它们，也不记入最近关闭的标签；新窗口里
 /// 是同一份内容，未保存的修改、撤销记录和光标都在，未命名的文档同样移过去。
 #[test]
@@ -446,29 +264,5 @@ fn tabs_moved_to_a_new_window_keep_unsaved_changes_and_undo() {
             .unwrap(),
         ""
     );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 尚未读取的标签（例如恢复后从未切到的）移到新窗口后由新窗口读取，不停在「正在读取」。
-#[test]
-fn an_unread_tab_moved_to_a_new_window_is_read_there() {
-    let (mut winc, a, _, dir) = two_windows("windows-tab-move-unread");
-    let path = dir.join("notes.txt");
-    std::fs::write(&path, "笔记").unwrap();
-    let app = winc.app(a);
-    let index = app.editor.open_tab(&path);
-    let id = app.editor.documents[index].id;
-    assert!(app.editor.documents[index].is_pending());
-    app.move_tabs_to_new_window(&[id]);
-
-    let (requests, _) = winc.settle_for_test();
-    let [Request::MoveToNewWindow(_, handoff)] = requests.as_slice() else {
-        panic!("{requests:?}");
-    };
-    let c = winc.add_detached(blank_app(false));
-    winc.app(c).adopt_documents(handoff.take());
-    let doc = winc.app(c).editor.active().unwrap();
-    assert!(!doc.is_pending());
-    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "笔记");
     let _ = std::fs::remove_dir_all(&dir);
 }

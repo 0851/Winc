@@ -237,6 +237,7 @@ impl Cx<'_, '_> {
             rect: Rect::new(x, y, width, flow.height),
             url: format!("{DETAILS}{id:x}").into(),
             text: None,
+            title: None,
         });
         if !open {
             return flow;

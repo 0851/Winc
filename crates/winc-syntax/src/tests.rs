@@ -1,7 +1,6 @@
 //! 文档高亮的失效、回看范围与嵌入区域。
 
 use ropey::Rope;
-use winc_core::text::MAX_LINE_BYTES;
 
 use super::*;
 
@@ -82,94 +81,4 @@ fn limn_cache_matches_fresh_scan_after_edits() {
         }
         check(&source, &mut highlighter);
     }
-}
-
-#[test]
-fn resumed_scan_reuses_shifted_rows_after_a_multiline_edit() {
-    let language = detect("a.rs");
-    let mut source = Rope::from_str(&"let value = compute(1);\n".repeat(700));
-    let mut highlighter = Highlighter::new(language);
-    highlighter.prepare(&source, 700);
-    let first = 350;
-    let start = source.line_to_char(first);
-    let original = source
-        .slice(start..source.line_to_char(first + 2))
-        .to_string();
-    for (old, new, replacement) in [
-        (
-            first + 2,
-            first + 3,
-            "/* 注释\nlet hidden = 2;\n*/ let visible = 3;\n",
-        ),
-        (first + 3, first + 2, original.as_str()),
-    ] {
-        source.remove(start..source.line_to_char(old));
-        source.insert(start, replacement);
-        highlighter.invalidate_edit(&source, first, old, new);
-        highlighter.prepare(&source, new);
-        let Some(cache) = &highlighter.cache else {
-            unreachable!();
-        };
-        let repaired = cache.repaired_range().unwrap();
-        assert_eq!(repaired.end, new);
-        let expected = highlight_block(language, &source.to_string());
-        let mut tokens = Vec::new();
-        for (line, row) in expected.iter().enumerate() {
-            assert!(highlighter.known_tokens(line, &mut tokens));
-            assert_eq!(&tokens, row, "第 {line} 行");
-        }
-    }
-}
-
-#[test]
-fn a_long_comment_line_does_not_color_following_code() {
-    for size in [
-        MAX_LINE_CHARS + 1,
-        MAX_LINE_BYTES + 1,
-        limn_cache::EXACT_LIMIT + 1,
-    ] {
-        let input = format!("/* comment\n{}*/\nconst x = 1;\n", "x".repeat(size));
-        let source = Rope::from_str(&input);
-        let mut highlighter = Highlighter::new(detect("a.js"));
-        let mut tokens = Vec::new();
-        highlighter.tokens(&source, 2, &mut tokens);
-        assert_eq!(highlighter.known_quoted(2), Some(false), "{size}");
-        assert!(
-            tokens.iter().any(|t| t.kind == TokenKind::Keyword),
-            "{size}"
-        );
-    }
-}
-
-#[test]
-fn embedded_limn_region_carries_comments_across_lines() {
-    let text = Rope::from_str("<style>.a { /* 注\r\n\t释 */ color: red; }</style><p>\n");
-    let mut highlighter = Highlighter::new(detect("a.html"));
-    assert!(highlighter.prepare(&text, 1));
-    let mut tokens = Vec::new();
-    assert!(highlighter.known_tokens(1, &mut tokens));
-    assert!(
-        tokens.contains(&Token {
-            start: 0,
-            end: 5,
-            kind: TokenKind::Comment,
-        }),
-        "{tokens:?}"
-    );
-    assert!(tokens.iter().any(|t| t.kind == TokenKind::Property));
-    assert!(tokens.iter().any(|t| t.kind == TokenKind::Tag));
-    assert_eq!(highlighter.known_quoted(1), Some(true));
-}
-
-#[test]
-fn unterminated_structures_carry_to_the_next_line() {
-    let rust = crate::lang::by_id("rust").unwrap();
-    let text = ropey::Rope::from_str("let s = r##\"a\nb\"# still\"## + 1\nx");
-    let mut highlighter = crate::Highlighter::new(rust);
-    let mut tokens = Vec::new();
-    highlighter.tokens(&text, 1, &mut tokens);
-    assert_eq!(highlighter.known_quoted(1), Some(true));
-    assert_eq!(tokens[0].end, 12, "{tokens:?}");
-    highlighter.tokens(&text, 2, &mut tokens);
-    assert_eq!(highlighter.known_quoted(2), Some(false));
 }

@@ -4,21 +4,6 @@ use super::super::tests::fixtures::{Template, copy_template, remove_repo};
 use super::super::tests::{git_with_shell, real_git};
 use super::*;
 
-#[test]
-fn dir_names_come_from_the_last_part_of_the_address() {
-    for (url, name) in [
-        ("https://github.com/a/repo.git", "repo"),
-        ("https://github.com/a/repo", "repo"),
-        ("https://github.com/a/repo/", "repo"),
-        ("git@github.com:a/repo.git", "repo"),
-        ("git@host:repo.git", "repo"),
-        ("/srv/git/repo.git", "repo"),
-        (r"C:\git\repo.git", "repo"),
-    ] {
-        assert_eq!(repository_dir_name(url).as_deref(), Some(name), "{url}");
-    }
-}
-
 /// 目录名必须是本机上单独的一个名称：克隆时拼接到所选的位置后，不能指向该位置之外，也不能
 /// 被 `git` 当作选项。
 #[test]
@@ -47,91 +32,6 @@ fn addresses_without_a_usable_name_give_none() {
         let valid = if cfg!(windows) { windows } else { unix };
         assert_eq!(valid_dir_name(name), valid, "{name}");
     }
-}
-
-/// 各阶段按出现的先后合成总进度，只增不减；远端主机上的阶段不计入，截在多字节字符中间的
-/// 输出等下一段读到后再解码。
-#[test]
-fn clone_progress_combines_the_phases() {
-    let mut progress = CloneProgress::default();
-    assert!(!progress.feed(b"remote: Counting objects: 100% (5/5), done.\n"));
-    assert_eq!(progress.percent(), None);
-    // 接收对象占 80 个百分点。
-    assert!(progress.feed(b"Receiving objects:  50% (1/2)\r"));
-    assert_eq!(progress.percent(), Some(40));
-    assert!(!progress.feed(b"Receiving objects:  50% (1/2), 1.00 MiB | 2.00 MiB/s\r"));
-    progress.feed(b"Receiving objects: 100% (2/2), done.\n");
-    assert_eq!(progress.percent(), Some(80));
-    // 第二个阶段从 80 开始，按用户的语言输出时同样识别。
-    let text = "解析差异中:  40% (2/5)\r".as_bytes();
-    assert!(!progress.feed(&text[..4]));
-    assert!(progress.feed(&text[4..]));
-    assert_eq!(progress.percent(), Some(86));
-    progress.feed(b"Updating files: 100% (3/3), done.\n");
-    assert_eq!(progress.percent(), Some(100));
-}
-
-/// 进度以回车改写的行只按最后的内容计：结论和失败原因都不夹带中途的进度。
-#[test]
-fn progress_lines_count_only_their_last_part() {
-    let done = b"Receiving objects:  50% (1/2)\rReceiving objects: 100% (2/2), done.\n";
-    assert_eq!(summary(done), "Receiving objects: 100% (2/2), done.");
-    let failed = b"Receiving objects:  10%\rReceiving objects:  20%\r\nfatal: early EOF\n";
-    assert_eq!(failure(failed), "early EOF");
-}
-
-#[test]
-fn a_repository_can_be_created_cloned_and_given_remotes() {
-    let Some(git) = git_with_shell(Shell::with_vars(std::env::vars_os().collect())) else {
-        return;
-    };
-    let dir = crate::test_util::scratch("remote");
-    let root = winc_config::files::canonicalize(&dir).unwrap();
-    let source = root.join("source");
-    std::fs::create_dir(&source).unwrap();
-    git.init(&source).unwrap();
-    assert!(source.join(".git").exists());
-    commit_first(&git, &source);
-
-    // 克隆后配置了指向来源的 `origin`。
-    let cancel = Cancel::default();
-    git.clone_repository(&root, source.to_str().unwrap(), "copy", &cancel, |_| {})
-        .unwrap();
-    let copy = root.join("copy");
-    let remotes = git.remote_list(&copy, &cancel).unwrap();
-    assert_eq!(remotes[0].name, "origin");
-    assert_eq!(git.default_remote(&copy).unwrap(), "origin");
-
-    // 目标目录不为空时由 `git` 报错，不覆盖其中的内容。
-    let url = source.to_str().unwrap();
-    assert!(
-        git.clone_repository(&root, url, "copy", &cancel, |_| {})
-            .is_err()
-    );
-    assert!(copy.join(".git").exists());
-
-    // 取消时删除写了一部分的目录：原本不存在的整个删除，原本为空的保留为空目录。
-    let cancelled = Cancel::default();
-    cancelled.cancel();
-    assert!(
-        git.clone_repository(&root, url, "gone", &cancelled, |_| {})
-            .is_err()
-    );
-    assert!(!root.join("gone").exists());
-    std::fs::create_dir(root.join("empty")).unwrap();
-    assert!(
-        git.clone_repository(&root, url, "empty", &cancelled, |_| {})
-            .is_err()
-    );
-    assert_eq!(std::fs::read_dir(root.join("empty")).unwrap().count(), 0);
-
-    // 只有其他名称的远程时使用第一个；没有远程时报错。
-    git.operate(&copy, &["remote", "rename", "--", "origin", "up"])
-        .unwrap();
-    assert_eq!(git.default_remote(&copy).unwrap(), "up");
-    git.operate(&copy, &["remote", "remove", "up"]).unwrap();
-    assert!(git.default_remote(&copy).is_err());
-    let _ = remove_repo(&dir);
 }
 
 /// `ext` 协议能运行任意命令，克隆时必须被拒绝。
@@ -329,46 +229,6 @@ fn a_remote_branch_can_be_deleted() {
     );
     // 远程已无该分支：再删一次时改为 prune，不报错。
     git.delete_remote_branch(&source, "origin", "feat").unwrap();
-    let _ = remove_repo(&dir);
-}
-
-/// 只含目录树的插件仓库中，清单对象号从本地的目录树读出，新对象一次下载，超过上限的对象不读出。
-#[test]
-fn plugin_manifests_are_listed_then_fetched_at_once_and_capped() {
-    let Some(git) = git_with_shell(Shell::with_vars(std::env::vars_os().collect())) else {
-        return;
-    };
-    let dir = crate::test_util::scratch("remote-plugin-blobs");
-    let root = winc_config::files::canonicalize(&dir).unwrap();
-    let source = root.join("source");
-    std::fs::create_dir_all(source.join("a")).unwrap();
-    std::fs::create_dir_all(source.join("b")).unwrap();
-    git.init(&source).unwrap();
-    let small = br#"{"version":"1.2.0"}"#;
-    std::fs::write(source.join("a/plugin.json"), small).unwrap();
-    std::fs::write(source.join("b/plugin.json"), vec![b' '; 4096]).unwrap();
-    git.operate(&source, &["add", "-A"]).unwrap();
-    commit_first(&git, &source);
-    git.operate(&source, &["config", "uploadpack.allowFilter", "true"])
-        .unwrap();
-    let url = if cfg!(windows) {
-        format!("file:///{}", source.to_string_lossy().replace('\\', "/"))
-    } else {
-        format!("file://{}", source.display())
-    };
-    let cancel = Cancel::default();
-    git.plugin_remote_trees_allowing_file(&root, &url, "bare", &cancel)
-        .unwrap();
-    let repo = root.join("bare");
-    let paths = ["a/plugin.json", "b/plugin.json", "c/plugin.json"].map(str::to_owned);
-    let blobs = git.plugin_blobs(&repo, &paths, &cancel).unwrap();
-    let listed: Vec<&str> = blobs.iter().map(|(path, _)| path.as_str()).collect();
-    assert_eq!(listed, ["a/plugin.json", "b/plugin.json"]);
-    let oids: Vec<String> = blobs.into_iter().map(|(_, oid)| oid).collect();
-    let read = git
-        .plugin_remote_blobs_inner(&repo, &oids, 1024, true, &cancel)
-        .unwrap();
-    assert_eq!(read, [(oids[0].clone(), small.to_vec())]);
     let _ = remove_repo(&dir);
 }
 

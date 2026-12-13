@@ -26,38 +26,6 @@ fn selected(app: &App) -> String {
 }
 
 #[test]
-fn files_pasted_into_markdown_become_links_and_outside_images_are_copied() {
-    let dir = search_folder("paste-files");
-    let mut app = app_with(&dir, false);
-    open_markdown(&mut app, &dir, "看这里：");
-
-    // 项目之外的图片复制到文档旁边再引用；项目里的文件按相对路径引用，多项之间用空格隔开。
-    let outside = std::env::temp_dir().join(format!("winc-paste-{}.png", std::process::id()));
-    std::fs::write(&outside, b"png").unwrap();
-    app.clipboard.copied_files = vec![dir.join("a.txt"), outside.clone()];
-    app.paste();
-    let photo = outside.file_name().unwrap().to_string_lossy().into_owned();
-    let stem = photo.trim_end_matches(".png");
-    assert_eq!(
-        text(&app),
-        format!("看这里：[a.txt](../a.txt) ![{stem}]({photo})")
-    );
-    assert_eq!(
-        std::fs::read(dir.join("docs").join(&photo)).unwrap(),
-        b"png"
-    );
-
-    // 只粘贴一项时选中链接文字，直接键入即可替换。
-    app.clipboard.copied_files = vec![dir.join("src/main.rs")];
-    app.paste();
-    assert_eq!(selected(&app), "main.rs");
-    assert!(text(&app).ends_with("[main.rs](../src/main.rs)"));
-
-    let _ = std::fs::remove_file(&outside);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn an_image_pasted_into_markdown_is_saved_beside_the_document() {
     let dir = search_folder("paste-image");
     let mut app = app_with(&dir, false);

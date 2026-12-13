@@ -722,23 +722,4 @@ impl App {
     ) {
         self.plugins.get_or_insert_with(Box::default).updates.remote = Some(Arc::new(read));
     }
-
-    #[cfg(test)]
-    pub(crate) fn set_plugin_remote_version_for_test(
-        &mut self,
-        read: impl Fn(&str, &str) -> Option<String> + Send + Sync + 'static,
-    ) {
-        self.plugins
-            .get_or_insert_with(Box::default)
-            .updates
-            .version = Some(Arc::new(read));
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_plugin_remote_trees_for_test(
-        &mut self,
-        read: impl Fn(&str) -> Result<PluginTrees, String> + Send + Sync + 'static,
-    ) {
-        self.plugins.get_or_insert_with(Box::default).updates.trees = Some(Arc::new(read));
-    }
 }

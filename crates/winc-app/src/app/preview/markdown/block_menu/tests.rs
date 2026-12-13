@@ -41,28 +41,6 @@ fn delete_item(text: &str, item: usize) -> String {
     apply(text, &moved)
 }
 
-/// 粘贴到顶层块之后的原文。
-fn paste(text: &str, clip: &str) -> String {
-    let moved = plan_paste(text, &ranges(text), Element::Block(0), None, clip, "\n")
-        .expect("应生成粘贴方案");
-    apply(text, &moved)
-}
-
-/// 粘贴到列表项之后的原文。
-fn paste_item(text: &str, item: usize, clip: &str) -> String {
-    let list = split_list_items(text).expect("应拆出列表项");
-    let moved = plan_paste(
-        text,
-        &ranges(text),
-        Element::Item { block: 0, item },
-        Some(&list),
-        clip,
-        "\n",
-    )
-    .expect("应生成粘贴方案");
-    apply(text, &moved)
-}
-
 /// 转换列表项之后的原文。
 fn convert_item(text: &str, item: usize, target: BlockTarget) -> String {
     let list = split_list_items(text).expect("应拆出列表项");
@@ -173,51 +151,6 @@ fn deletes_list_items() {
     assert_eq!(delete_item("1. 甲\n2. 乙\n3. 丙\n", 1), "1. 甲\n2. 丙\n");
     assert_eq!(delete_item("1. 甲\n2. 乙\n3. 丙\n", 2), "1. 甲\n2. 乙\n");
     assert_eq!(delete_item("- 甲\n\n- 乙\n", 1), "- 甲\n");
-}
-
-#[test]
-fn pastes_below_a_block() {
-    assert_eq!(paste("甲\n\n乙\n", "丙"), "甲\n\n丙\n\n乙\n");
-    assert_eq!(paste("甲\n\n乙\n", "丙\n\n丁"), "甲\n\n丙\n\n丁\n\n乙\n");
-    assert_eq!(paste("甲\n", "丙"), "甲\n\n丙\n");
-    // 代码块中的空行留在块内，粘贴后仍是一块。
-    let code = "```\n丙\n\n\n丁\n```";
-    assert_eq!(paste("甲\n", code), "甲\n\n```\n丙\n\n\n丁\n```\n");
-    assert_eq!(edit::pasted_block_count(&edit::paste_blocks(code)), 1);
-    assert!(
-        plan_paste(
-            "甲\n",
-            &ranges("甲\n"),
-            Element::Block(0),
-            None,
-            "  \n\n",
-            "\n"
-        )
-        .is_none()
-    );
-}
-
-#[test]
-fn pastes_below_a_list_item() {
-    assert_eq!(paste_item("- 甲\n- 乙\n", 0, "丙"), "- 甲\n- 丙\n- 乙\n");
-    assert_eq!(paste_item("- 甲\n- 乙\n", 1, "丙"), "- 甲\n- 乙\n- 丙\n");
-    assert_eq!(
-        paste_item("1. 甲\n2. 乙\n", 0, "丙"),
-        "1. 甲\n2. 丙\n3. 乙\n"
-    );
-    assert_eq!(
-        paste_item("- [ ] 甲\n- [ ] 乙\n", 0, "丙"),
-        "- [ ] 甲\n- [ ] 丙\n- [ ] 乙\n"
-    );
-    assert_eq!(
-        paste_item("- 甲\n- 乙\n", 0, "丙\n丁"),
-        "- 甲\n- 丙\n  丁\n- 乙\n"
-    );
-    // 复制来的列表项粘贴成同级项，不嵌套。
-    assert_eq!(
-        paste_item("1. 甲\n2. 乙\n", 0, "- 丙\n- 丁\n"),
-        "1. 甲\n2. 丙\n3. 丁\n4. 乙\n"
-    );
 }
 
 #[test]

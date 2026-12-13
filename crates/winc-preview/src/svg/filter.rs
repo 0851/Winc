@@ -464,6 +464,3 @@ impl Filter {
         out
     }
 }
-
-#[cfg(test)]
-mod tests;

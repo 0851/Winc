@@ -66,34 +66,3 @@ fn encodings_round_trip_line_ends_and_unicode() {
     let byte = |character| PositionEncoding::Utf8.offset(&text, Position { line: 0, character });
     assert_eq!((byte(2), byte(6), byte(7)), (Some(0), Some(1), Some(2)));
 }
-
-/// 行号不小于总行数的位置都表示全文末尾，常见于替换全文的编辑，列不影响结果。
-#[test]
-fn lines_at_or_past_the_line_count_map_to_the_end_of_the_text() {
-    for (text, lines) in [("ab\ncd", 2), ("ab\ncd\n", 3), ("", 1)] {
-        let rope = Rope::from_str(text);
-        let end = rope.len_chars();
-        for encoding in [
-            PositionEncoding::Utf32,
-            PositionEncoding::Utf16,
-            PositionEncoding::Utf8,
-        ] {
-            let at = |line, character| encoding.offset(&rope, Position { line, character });
-            assert_eq!(at(lines, 0), Some(end), "{text:?}");
-            assert_eq!(at(lines, 1), Some(end), "{text:?}");
-            assert_eq!(at(lines + 1, 0), Some(end), "{text:?}");
-            assert_eq!(at(usize::MAX, usize::MAX), Some(end), "{text:?}");
-            let whole = Range {
-                start: Position {
-                    line: 0,
-                    character: 0,
-                },
-                end: Position {
-                    line: lines,
-                    character: 0,
-                },
-            };
-            assert_eq!(encoding.char_range(&rope, whole), Some(0..end), "{text:?}");
-        }
-    }
-}

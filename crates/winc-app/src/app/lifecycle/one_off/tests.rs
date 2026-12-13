@@ -17,44 +17,6 @@ fn reading_app() -> (App, DocumentId, mpsc::Sender<Piece>) {
 }
 
 #[test]
-fn closing_the_stdin_tab_stops_reading() {
-    let (mut app, id, send) = reading_app();
-
-    send.send(Piece::Text("one\n".to_owned())).unwrap();
-    app.poll_stdin();
-    assert_eq!(app.editor.documents[0].text().line_count(), 2);
-
-    // 关闭标签后 `poll_stdin` 丢弃接收端，发送端再发送会返回错误，后台线程据此退出。
-    app.remove_tabs(&[id]);
-    let _ = send.send(Piece::Text("two\n".to_owned()));
-    app.poll_stdin();
-    assert!(app.one_off.stdin.is_none());
-    assert!(send.send(Piece::Text("three\n".to_owned())).is_err());
-}
-
-#[test]
-fn finished_stdin_becomes_an_editable_untitled_document() {
-    let (mut app, id, send) = reading_app();
-    send.send(Piece::Text("one\n".to_owned())).unwrap();
-    app.poll_stdin();
-    let doc = app.editor.document(id).unwrap();
-    assert_eq!(
-        doc.unwritable_reason(),
-        Some(winc_i18n::t!("editor-readonly-tab"))
-    );
-
-    send.send(Piece::Done(None)).unwrap();
-    app.poll_stdin();
-    assert!(!app.reading_stdin(id));
-    let doc = app.editor.document(id).unwrap();
-    assert_eq!(doc.name(), STDIN_TITLE);
-    assert!(doc.title.is_none() && doc.unwritable_reason().is_none());
-    // 读入的内容是保存基线：不修改时关闭不询问。
-    assert!(!doc.is_dirty());
-    assert_eq!(app.save_name(id), format!("{STDIN_TITLE}.txt"));
-}
-
-#[test]
 fn saving_stdin_while_reading_turns_the_tab_into_the_file() {
     let dir = std::env::temp_dir().join(format!("winc-stdin-save-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

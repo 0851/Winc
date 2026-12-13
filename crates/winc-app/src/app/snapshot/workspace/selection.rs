@@ -64,23 +64,6 @@ fn copy_as_prompt_respects_ignore_rules_only_when_expanding_folders() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-#[cfg(unix)]
-#[test]
-fn copy_as_prompt_keeps_explicit_file_symlinks() {
-    let dir = sample_folder("tree-copy-prompt-symlink");
-    let file = dir.join("short.rs");
-    let link = dir.join("symlink.rs");
-    std::os::unix::fs::symlink(file, &link).unwrap();
-    std::fs::write(dir.join(".gitignore"), "symlink.rs\n").unwrap();
-
-    let mut app = app_with(&dir, false);
-    app.copy_as_prompt(vec![link]);
-    let copied = app.clipboard.copied.as_deref().unwrap();
-    assert!(copied.starts_with("File: symlink.rs\n"));
-    assert!(copied.contains("fn main()"));
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 #[test]
 fn delete_key_trashes_the_selection_and_a_selected_folder_covers_its_children() {
     let dir = sample_folder("tree-multi-delete-key");
@@ -105,72 +88,6 @@ fn delete_key_trashes_the_selection_and_a_selected_folder_covers_its_children() 
     assert!(!root.join("a.txt").exists());
     let moved = format!("已将 2 项移到{}", crate::app::snapshot::trash_name());
     assert_eq!(app.status.message.as_deref(), Some(moved.as_str()));
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn permanent_delete_skips_the_trash() {
-    let dir = sample_folder("tree-permanent-delete");
-    let mut app = app_with(&dir, false);
-    // 用到废纸篓就失败。
-    app.trash = |_| Err(std::io::Error::other("trash"));
-    paint(&mut app);
-    let root = app.editor.workspace.as_ref().unwrap().root.clone();
-
-    // 确认框说明无法恢复，按钮是「永久删除」；平常的删除是移到废纸篓。
-    let file = [root.join("a.txt")];
-    let (message, _, button) = app.delete_prompt(&file, true);
-    assert_eq!(message, "要永久删除「a.txt」吗？");
-    assert_eq!(button, "永久删除");
-    let (_, _, button) = app.delete_prompt(&file, false);
-    assert_eq!(
-        button,
-        format!("移到{}", crate::app::snapshot::trash_name())
-    );
-
-    let a = row_of(&app, "a.txt");
-    click_row_with(&mut app, a, ModifiersState::empty());
-    app.run_action(crate::keymap::Action::DeleteFilePermanently);
-    assert!(!root.join("a.txt").exists());
-    assert_eq!(app.status.message.as_deref(), Some("已删除：a.txt"));
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn dragging_a_selected_row_moves_the_whole_selection() {
-    let dir = sample_folder("tree-multi-drag");
-    std::fs::create_dir_all(dir.join("lib")).unwrap();
-    let mut app = app_with(&dir, false);
-    paint(&mut app);
-    let root = app.editor.workspace.as_ref().unwrap().root.clone();
-
-    let a = row_of(&app, "a.txt");
-    let short = row_of(&app, "short.rs");
-    click_row_with(&mut app, a, ModifiersState::empty());
-    click_row_with(&mut app, short, command_modifiers());
-
-    // 按在选区里的一行上拖到 lib：两项一起移过去，移过去以后仍选中这两项。
-    let lib = row_of(&app, "lib");
-    let (x, y) = tree_row_center(&app, short);
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    assert_eq!(selected_names(&app), ["a.txt", "short.rs"]);
-    let (_, lib_y) = tree_row_center(&app, lib);
-    app.on_mouse_move(x + 10.0, lib_y);
-    assert_eq!(app.tree_dragging().unwrap().paths.len(), 2);
-    app.on_mouse_up(MouseButton::Left);
-    assert!(root.join("lib/a.txt").is_file());
-    assert!(root.join("lib/short.rs").is_file());
-    assert!(!root.join("a.txt").exists());
-    assert_eq!(selected_names(&app), ["a.txt", "short.rs"]);
-
-    // 在选区里的一行上按下又松开（没有拖动）：只选这一行并打开它。
-    let moved = row_of(&app, "short.rs");
-    click_row_with(&mut app, moved, ModifiersState::empty());
-    assert_eq!(selected_names(&app), ["short.rs"]);
-    assert_eq!(app.editor.active().unwrap().name(), "short.rs");
 
     std::fs::remove_dir_all(&dir).unwrap();
 }

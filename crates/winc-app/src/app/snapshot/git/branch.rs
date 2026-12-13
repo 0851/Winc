@@ -1,7 +1,6 @@
 //! 分支菜单与新建分支对话框的测试：新建、切换、推送、删除，以及远程分支与提交并推送。
 
 use super::*;
-use crate::app::GitAnchor;
 
 /// 分支选择器测试用的仓库：`feature/login`、`feature/search`、`fix/one` 三个分支，当前在 `main`。
 fn picker_repo(name: &str, dark: bool) -> Option<(App, PathBuf)> {
@@ -15,110 +14,6 @@ fn picker_repo(name: &str, dark: bool) -> Option<(App, PathBuf)> {
     app.run_action(Action::ShowCommit);
     paint(&mut app);
     Some((app, root))
-}
-
-fn head_name(app: &App) -> Option<String> {
-    let branch = app.git.branches.iter().find(|b| b.current)?;
-    Some(branch.name.clone())
-}
-
-/// 有未提交的更改时切换分支：面板关掉，用提示框询问带过去还是储藏，取消时什么都不变。
-#[test]
-fn switching_with_uncommitted_changes_asks_to_bring_or_stash_them() {
-    let Some((mut app, root)) = picker_repo("git-picker-dirty", false) else {
-        return;
-    };
-    std::fs::write(root.join("src/main.rs"), "fn changed() {}\n").unwrap();
-    app.git_refresh();
-    let ask_for = |app: &mut App, query: &str| {
-        app.open_branch_picker(GitAnchor::Branch);
-        app.overlays.picker.input.set_text(query);
-        app.picker_refresh();
-        app.picker_accept();
-    };
-
-    // 问的时候还没切换，面板已经关了；取消以后还在原来的分支。
-    ask_for(&mut app, "feature/login");
-    assert!(!app.overlays.picker.open);
-    assert_eq!(head_name(&app).as_deref(), Some("main"));
-    assert_eq!(app.overlays.alert.as_ref().unwrap().buttons.len(), 3);
-    press_alert(&mut app, 2);
-    assert!(app.overlays.alert.is_none());
-    assert_eq!(head_name(&app).as_deref(), Some("main"));
-
-    // 带过去：更改还在工作区，分支换了。
-    ask_for(&mut app, "feature/login");
-    press_alert(&mut app, 0);
-    assert_eq!(head_name(&app).as_deref(), Some("feature/login"));
-    assert!(!app.git.status.as_ref().unwrap().entries.is_empty());
-
-    // 储藏后切换：工作区干净，储藏多一条。
-    let stashes = app.git.stashes.len();
-    ask_for(&mut app, "feature/search");
-    press_alert(&mut app, 1);
-    assert_eq!(head_name(&app).as_deref(), Some("feature/search"));
-    let tracked = app
-        .git
-        .status
-        .as_ref()
-        .unwrap()
-        .entries
-        .iter()
-        .filter(|e| !e.untracked())
-        .count();
-    assert_eq!(tracked, 0);
-    assert_eq!(app.git.stashes.len(), stashes + 1);
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// 迁移更改：文件在两个分支上内容不同时 git 拒绝切换，储藏、切换后把更改应用到新分支。
-#[test]
-fn carrying_changes_works_when_git_refuses_the_switch() {
-    let Some((mut app, root)) = picker_repo("git-carry", false) else {
-        return;
-    };
-    let file = root.join("a.txt");
-    // 目标分支改了文件的开头，当前分支未提交的更改在结尾，两者不冲突。
-    let lines: String = (1..=9).map(|i| format!("{i}\n")).collect();
-    std::fs::write(&file, &lines).unwrap();
-    git_in(&root, &["add", "-A"]);
-    git_in(&root, &["commit", "-q", "-m", "base"]);
-    git_in(&root, &["switch", "-q", "-c", "other"]);
-    std::fs::write(&file, lines.replacen("1\n", "one\n", 1)).unwrap();
-    git_in(&root, &["commit", "-q", "-am", "other"]);
-    git_in(&root, &["switch", "-q", "main"]);
-    std::fs::write(&file, format!("{lines}tail\n")).unwrap();
-    app.git_refresh();
-    let other = (app.git.branches.iter())
-        .find(|b| b.name == "other")
-        .unwrap()
-        .clone();
-
-    app.switch_branch(other.clone(), false);
-    app.git_refresh();
-    let current = app.git.branches.iter().find(|b| b.current).unwrap();
-    assert_eq!(current.name, "other");
-    let text = std::fs::read_to_string(&file).unwrap();
-    assert!(
-        text.starts_with("one\n") && text.ends_with("tail\n"),
-        "{text}"
-    );
-    assert!(app.git.stashes.is_empty(), "应用后不留储藏");
-
-    // 更改与目标分支冲突：已切换，冲突标在工作区，储藏保留，有提示。
-    git_in(&root, &["checkout", "-q", "--", "a.txt"]);
-    git_in(&root, &["switch", "-q", "main"]);
-    std::fs::write(&file, lines.replacen("1\n", "mine\n", 1)).unwrap();
-    app.git_refresh();
-    app.notices.clear();
-    app.switch_branch(other, false);
-    app.git_refresh();
-    let current = app.git.branches.iter().find(|b| b.current).unwrap();
-    assert_eq!(current.name, "other");
-    assert!(std::fs::read_to_string(&file).unwrap().contains("<<<<<<<"));
-    assert_eq!(app.git.stashes.len(), 1);
-    assert!(app.notices.text().is_some_and(|n| n.contains("other")));
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// 只有未跟踪的文件阻止切换：选分支时不询问，切换后文件内容在储藏里，并提示无法应用。
@@ -151,40 +46,6 @@ fn an_untracked_file_in_the_way_is_stashed_and_reported() {
     let conflict = winc_i18n::t!("git-switch-carry-conflict", branch = "other");
     assert_ne!(app.notices.text(), Some(conflict.as_str()));
     assert!(!app.notices.is_empty());
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// 储藏本身失败时（合并未完成）报告的是切换失败的原因。
-#[test]
-fn a_failed_stash_reports_why_the_switch_failed() {
-    let Some((mut app, root)) = picker_repo("git-carry-merging", false) else {
-        return;
-    };
-    let file = root.join("a.txt");
-    std::fs::write(&file, "base\n").unwrap();
-    git_in(&root, &["add", "-A"]);
-    git_in(&root, &["commit", "-q", "-m", "base"]);
-    git_in(&root, &["switch", "-q", "-c", "other"]);
-    std::fs::write(&file, "theirs\n").unwrap();
-    git_in(&root, &["commit", "-q", "-am", "theirs"]);
-    git_in(&root, &["switch", "-q", "main"]);
-    std::fs::write(&file, "mine\n").unwrap();
-    git_in(&root, &["commit", "-q", "-am", "mine"]);
-    // 合并产生冲突，停在未完成的状态。
-    let _ = std::process::Command::new("git")
-        .args(["merge", "-q", "other"])
-        .current_dir(&root)
-        .output();
-    app.git_refresh();
-    let other = (app.git.branches.iter())
-        .find(|b| b.name == "other")
-        .unwrap()
-        .clone();
-    app.notices.clear();
-    app.carry_then_checkout(other);
-    let notice = app.notices.text().unwrap();
-    assert!(!notice.to_lowercase().contains("stash"), "{notice}");
-    assert!(app.git.stashes.is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
 

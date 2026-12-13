@@ -199,7 +199,7 @@ fn draw_horizontal(
         if hidden > 0.0 {
             let rect = Rect::new(x, y, edge, TAB_H);
             frame.with_opacity((hidden / edge).min(1.0), |frame| {
-                super::fade(frame, rect, p.editor_bg, opaque_left);
+                super::fade(app, frame, rect, p.editor_bg, opaque_left);
             });
         }
     }

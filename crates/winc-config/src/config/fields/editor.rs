@@ -216,9 +216,11 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("minimap", minimap),
     bool_field!("markUnsavedChanges", mark_unsaved_changes),
     bool_field!("renderLineEndings", render_line_endings),
+    bool_field!("renderControlCharacters", render_control_characters),
     bool_field!("inlineDiagnostics", inline_diagnostics),
     bool_field!("hoverAbove", hover_above),
     bool_field!("colorDecorators", color_decorators),
+    bool_field!("bracketPairColorization", bracket_pair_colorization),
     Field {
         key: "bracketPairGuides",
         read: |config, value, name, problems| {

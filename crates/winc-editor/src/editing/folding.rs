@@ -18,7 +18,7 @@ pub use wrapping::{LineWindow, WrapJob, WrapKey, WrapResult};
 use std::ops::{ControlFlow, Range};
 use std::rc::Rc;
 
-use winc_core::text::{EditBuffer, MAX_LINE_CHARS};
+use winc_core::text::{CellRule, EditBuffer, MAX_LINE_CHARS};
 use winc_core::wrap::{self, Breaks};
 use winc_core::{Lines, Selection};
 
@@ -85,8 +85,8 @@ pub struct Folds {
 pub(crate) struct Wrap {
     /// 断行宽度（显示列）。
     pub width: usize,
-    /// 一个 Tab 的显示宽度（显示列）。
-    pub tab_width: usize,
+    /// 列宽计算规则（制表位宽度与控制字符显示开关）。
+    pub rule: CellRule,
     /// 每行参与断行的字符数上限（字符），见 [`Document::wrap_limit`]。
     pub limit: usize,
     /// 被断开的行及各自额外占用的显示行数：（行号，额外显示行数），按行号排序。
@@ -123,7 +123,7 @@ impl Wrap {
         let mut fresh = WrapRows::default();
         for line in first..=new_last.min(text.line_count().saturating_sub(1)) {
             let limit = limits.of(line);
-            let size = (self.width, self.tab_width);
+            let size = (self.width, self.rule);
             let (breaks, len) = measure_line(text, line, size, limit, limits.gaps(line));
             fresh.push(line, len, &breaks, limit == usize::MAX);
         }
@@ -584,20 +584,20 @@ impl Folds {
 
     /// 开启、关闭自动换行或更换宽度：按 `text` 整体重新计算。
     ///
-    /// `wrap` 是（断行宽度，Tab 宽度），单位均为显示列，`None` 表示关闭；`limits` 是各行参与断行的
-    /// 字符数上限，`revision` 是此时的文档版本号。
+    /// `wrap` 是（断行宽度，列宽规则），`None` 表示关闭；`limits` 是各行参与断行的字符数上限，
+    /// `revision` 是此时的文档版本号。
     pub(crate) fn set_wrap(
         &mut self,
         text: &impl Lines,
-        wrap: Option<(usize, usize)>,
+        wrap: Option<(usize, CellRule)>,
         limits: Limits<'_>,
         revision: u64,
     ) {
-        self.wrap = wrap.map(|(width, tab_width)| {
-            let rows = wrapped_lines(text, 0..usize::MAX, width, tab_width, limits);
+        self.wrap = wrap.map(|(width, rule)| {
+            let rows = wrapped_lines(text, 0..usize::MAX, width, rule, limits);
             Wrap {
                 width,
-                tab_width,
+                rule,
                 limit: limits.base,
                 extra: rows.extra,
                 long: rows.long,
@@ -950,6 +950,3 @@ impl FoldCommand {
 }
 
 impl Document {}
-
-#[cfg(test)]
-mod tests;

@@ -2,12 +2,20 @@
 //! （⌃⇧↩）。
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use winc_core::Lines;
 use winc_pty::input;
 use winc_pty::protocol::Modes;
 
-use super::{App, Focus, os_bytes};
+use super::{App, Focus, HeldInput, os_bytes};
+
+/// 向终端写入括号粘贴的代码后，延后写入回车的间隔（30 ms，取自调参；见
+/// [`statement::PythonInput`]）。
+///
+/// Python 3.14 交互式解释器在同一轮输入读取中会将紧接粘贴结束序列到达的回车并入粘贴内容；
+/// 该间隔足以让解释器先读完粘贴序列，同时不产生可察觉的执行延迟。
+const PASTE_SETTLE: Duration = Duration::from_millis(30);
 
 /// 返回拖到终端上的 `path` 插入的文字：见 [`path_text`]，后跟一个空格。
 fn dropped_path_text(path: &Path) -> String {
@@ -150,14 +158,23 @@ impl App {
             self.flash(winc_i18n::t!("terminal-module-disabled"));
             return;
         }
+        // 前一次发送的代码若有尚未写入的回车，先一并写出，避免本次输入插在其前。
+        self.flush_held_terminal_input();
         let text = text.trim_end_matches(['\n', '\r']);
         if text.trim().is_empty() {
             return;
         }
-        let modes = self.terminal.tab().map_or_else(Modes::default, |t| t.modes);
+        let dead =
+            self.terminal.crashed || self.terminal.tab().is_some_and(|tab| tab.ended.is_some());
+        let modes = match dead {
+            true => Modes::default(),
+            false => self.terminal.tab().map_or_else(Modes::default, |t| t.modes),
+        };
         let mut bytes = Vec::new();
+        let mut later = Vec::new();
         if python {
-            bytes = statement::python_bytes(text, modes);
+            let input = statement::python_bytes(text, modes);
+            (bytes, later) = (input.now, input.later);
         } else if text.contains('\n') {
             input::paste(text, modes, &mut bytes);
             bytes.push(b'\r');
@@ -167,10 +184,8 @@ impl App {
         }
 
         let focus = self.focus;
-        let t = &self.terminal;
-        // shell 退出了、伪终端断开了、辅助进程中止了：重新开始，代码等辅助进程启动后再送。
-        let dead = t.crashed || t.tab().is_some_and(|tab| tab.ended.is_some());
-        if t.tabs.is_empty() {
+        // shell 已退出、伪终端已断开或辅助进程已中止：重启终端，代码留待辅助进程就绪后写入。
+        if self.terminal.tabs.is_empty() {
             self.terminal.pending_input = Some(bytes);
             self.new_terminal_tab();
         } else {
@@ -186,10 +201,41 @@ impl App {
                 self.restart_terminal_tab();
             } else {
                 self.terminal_input(bytes);
+                self.hold_terminal_input(later);
             }
         }
         self.set_focus(focus);
         self.request_redraw();
+    }
+
+    /// 将 `bytes` 登记为当前活动终端的延后输入。
+    fn hold_terminal_input(&mut self, bytes: Vec<u8>) {
+        let t = &mut self.terminal;
+        if let (false, Some(tab)) = (bytes.is_empty(), t.tabs.get(t.active)) {
+            let due = Instant::now() + PASTE_SETTLE;
+            t.held_input = Some(HeldInput {
+                tab: tab.id,
+                due,
+                bytes,
+            });
+        }
+    }
+
+    /// 立即写出已登记的延后终端输入。
+    pub(super) fn flush_held_terminal_input(&mut self) {
+        if let Some(held) = self.terminal.held_input.take() {
+            self.terminal.write_input(held.tab, &held.bytes);
+        }
+    }
+
+    /// 在到达预定时刻时写出延后的终端输入；尚未到期时返回唤醒时刻。
+    pub(in crate::app) fn terminal_held_input_tick(&mut self, now: Instant) -> Option<Instant> {
+        let due = self.terminal.held_input.as_ref()?.due;
+        if now < due {
+            return Some(due);
+        }
+        self.flush_held_terminal_input();
+        None
     }
 }
 

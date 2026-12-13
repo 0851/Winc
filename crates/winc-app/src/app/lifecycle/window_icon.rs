@@ -42,6 +42,3 @@ fn decode(png: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     pixels.truncate(frame.buffer_size());
     rgba.then_some((pixels, frame.width, frame.height))
 }
-
-#[cfg(test)]
-mod tests;

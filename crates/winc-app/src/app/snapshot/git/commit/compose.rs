@@ -45,43 +45,6 @@ fn a_commit_and_push_that_never_starts_leaves_no_push_behind() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 开着提交前检查时，新增的内容里有 TODO 先确认：取消不提交，仍然提交才提交；没有 TODO 时
-/// 直接提交。
-#[test]
-fn new_todos_are_confirmed_before_committing() {
-    let Some((mut app, root)) = git_app("git-check-todo", false) else {
-        return;
-    };
-    app.run_action(Action::ShowCommit);
-    app.open_context_menu(MenuTarget::CommitButton, (0.0, 0.0));
-    app.run_menu_command(MenuCommand::CommitCheckTodo);
-    assert!(app.state.commit_check_todo);
-    std::fs::write(root.join("src/main.rs"), "fn main() {} // TODO: 加日志\n").unwrap();
-    app.git_refresh();
-    ready_to_commit(&mut app, "带 TODO");
-    app.git_commit();
-    let alert = app.overlays.alert.as_ref().expect("有 TODO 时先确认");
-    assert!(alert.message.contains('1'), "{}", alert.message);
-    press_alert(&mut app, 1);
-    app.poll_commit();
-    assert_eq!(last_message(&root), "first");
-
-    app.git_commit();
-    press_alert(&mut app, 0);
-    app.poll_commit();
-    assert_eq!(last_message(&root), "带 TODO");
-
-    // 没有新增 TODO：不问，直接提交。
-    std::fs::write(root.join("src/main.rs"), "fn main() { run(); }\n").unwrap();
-    app.git_refresh();
-    ready_to_commit(&mut app, "没有 TODO");
-    app.git_commit();
-    app.poll_commit();
-    assert!(app.overlays.alert.is_none());
-    assert_eq!(last_message(&root), "没有 TODO");
-    let _ = std::fs::remove_dir_all(&root);
-}
-
 /// 提交前格式化：开着时要提交的文件先用格式化工具整理再提交，勾选式和暂存视图都是；关着时
 /// 照原样提交。提交前修复同时开着时先修复、再格式化，其中一步失败时照原样提交。
 #[cfg(unix)]

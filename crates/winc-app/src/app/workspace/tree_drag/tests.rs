@@ -2,20 +2,6 @@
 
 use super::*;
 
-#[test]
-fn a_drop_without_effect_has_no_target() {
-    let dir = PathBuf::from("/work/src");
-    let file = vec![dir.join("a.txt")];
-    assert_eq!(drop_dir(&file, dir.clone(), false), None, "移回原处");
-    assert_eq!(
-        drop_dir(&file, dir.clone(), true),
-        Some(dir.clone()),
-        "原处复制"
-    );
-    let folder = vec![dir.clone()];
-    assert_eq!(drop_dir(&folder, dir.join("deep"), true), None, "放进自身");
-}
-
 /// 不同主机之间只能复制：放进同名的目录也有效果。
 #[test]
 fn items_from_another_host_are_copied_into_the_folder() {

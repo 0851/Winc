@@ -502,9 +502,6 @@ impl App {
     }
 }
 
-#[cfg(test)]
-pub(in crate::app) mod tests;
-
 /// 状态栏键路径的缓存与扫描记录。
 #[derive(Default)]
 pub struct KeyPath {

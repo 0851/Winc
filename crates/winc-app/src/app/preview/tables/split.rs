@@ -126,7 +126,16 @@ impl App {
         };
         let column = field_at(rope.chars_at(start), delimiter, offset);
         let column = column.min(sheet.columns.saturating_sub(1));
-        self.set_table_selection((row, column), (row, column), true);
+        let display_row = match doc.table.as_deref().and_then(|v| v.visible_rows.as_ref()) {
+            Some(visible) => {
+                let Some(pos) = visible.iter().position(|&r| r == row) else {
+                    return;
+                };
+                pos
+            }
+            None => row,
+        };
+        self.set_table_selection((display_row, column), (display_row, column), true);
     }
 
     /// 分栏时在表格中选中了以 `head` 为当前格的单元格：左侧的光标移到该格在文字中的开头，并
@@ -145,7 +154,8 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return;
         };
-        let line = sheet.source_line(row);
+        let raw_row = doc.table.as_deref().map_or(row, |v| v.sheet_row(row));
+        let line = sheet.source_line(raw_row);
         if line >= rope.len_lines() {
             return;
         }

@@ -368,6 +368,8 @@ pub struct TabFileActions {
     pub copy: bool,
     /// 可复制的路径在打开的目录里。
     pub relative: bool,
+    /// 菜单作用的单个标签支持重命名。
+    pub rename: bool,
     /// 系统文件管理器能显示它。
     pub reveal: bool,
 }
@@ -399,6 +401,7 @@ pub fn tab_menu(
         Item(CloseAll, true),
         Separator,
         Item(PinTab(!pinned), true),
+        Item(Rename, file.rename),
         Separator,
         Item(Save, file.save),
         Item(SaveAs, file.save_as),
@@ -412,7 +415,6 @@ pub fn tab_menu(
         Item(CopyPath, file.copy),
         Item(CopyRelativePath, file.relative),
         Item(CopyFileName, file.copy),
-        Item(Rename, file.opened),
         Separator,
         Item(OpenWithDefaultApp, file.opened),
         Item(Reveal, file.reveal),
@@ -444,8 +446,9 @@ pub struct CommitActions {
     pub web: bool,
 }
 
-/// 日志或提交历史里一个提交的右键菜单（见 [`CommitActions::in_log`]），分组和顺序：复制与拣选；
-/// 签出与比较；重置、还原与撤销；改写历史与推送；各分支、标签的子菜单，新建分支、标签；转到。
+/// 日志或提交历史里一个提交的右键菜单（见 [`CommitActions::in_log`]），按高频优先与语义分层组织：
+/// 签出、比较与拣选；复制提交号与复制子菜单；编辑历史子菜单、重置、还原与撤销；各分支、标签的
+/// 子菜单及新建；转到子菜单。
 ///
 /// `actions` 说明哪些操作可用，`branch` 是当前分支名（分离的 `HEAD` 时为「HEAD」），写进重置子菜单
 /// 的标题；`branches` 是指向这个提交的分支及其操作（见 [`crate::app::git::branch::branch_ops`]）。
@@ -470,26 +473,44 @@ pub fn log_commit_menu(
     if !actions.in_log {
         menu.extend([Item(LogShowInLog, true), Separator]);
     }
-    menu.extend([
-        Item(LogCopyOid, true),
-        Item(LogCopyShortOid, true),
-        Item(LogCopyMessage, true),
-        Item(LogCopyPatch, true),
-    ]);
-    if actions.web {
-        menu.extend([Item(LogOpenInBrowser, true), Item(LogCopyWebLink, true)]);
-    }
-    menu.extend([
-        Item(LogCherryPick, enabled && foreign),
-        Separator,
-        Item(LogCheckout, enabled),
-        Item(LogNewWorktree, enabled),
-    ]);
+    menu.push(Item(LogCheckout, enabled));
     if actions.in_log {
         menu.push(Item(LogCompareRevision, true));
     }
+    menu.push(Item(LogCherryPick, enabled && foreign));
+    menu.push(Separator);
+
+    // 高频的「复制提交号」保留在一级，其余复制与网页链接收进「复制」子菜单。
+    let mut copy_items = vec![
+        Item(LogCopyShortOid, true),
+        Item(LogCopyMessage, true),
+        Item(LogCopyPatch, true),
+    ];
+    if actions.web {
+        copy_items.extend([
+            Separator,
+            Item(LogOpenInBrowser, true),
+            Item(LogCopyWebLink, true),
+        ]);
+    }
     menu.extend([
+        Item(LogCopyOid, true),
+        Submenu(t!("menu-log-copy").to_owned(), copy_items),
         Separator,
+    ]);
+
+    // 历史改写、压缩、交互式变基等低频/高危操作收进「编辑历史」子菜单。
+    let edit_history = vec![
+        Item(LogReword, enabled && history),
+        Item(LogFixup, enabled && history && actions.changes),
+        Item(LogSquashInto, enabled && history && actions.changes),
+        Item(LogDropCommit, enabled && history),
+        Item(LogInteractiveRebase, enabled && history),
+        Separator,
+        Item(LogPushUpTo, enabled && history && actions.push),
+    ];
+    menu.extend([
+        Submenu(t!("menu-log-edit-history").to_owned(), edit_history),
         Submenu(
             t!("menu-log-reset-branch", branch = branch),
             vec![
@@ -502,15 +523,12 @@ pub fn log_commit_menu(
         Item(LogRevert, enabled),
         Item(LogUndoCommit, enabled && actions.undo),
         Separator,
-        Item(LogReword, enabled && history),
-        Item(LogFixup, enabled && history && actions.changes),
-        Item(LogSquashInto, enabled && history && actions.changes),
-        Item(LogDropCommit, enabled && history),
-        Item(LogInteractiveRebase, enabled && history),
-        Item(LogPushUpTo, enabled && history && actions.push),
-        Separator,
     ]);
-    // 提交上的分支、标签：每个一个子菜单，多了收进一个子菜单。
+
+    // 提交上的分支、标签：有引用时在日志中可直接打开完整引用弹窗，其余每个一个子菜单，多了收进一个子菜单。
+    if actions.in_log && (!branches.is_empty() || !tags.is_empty()) {
+        menu.push(Item(LogShowRefs, true));
+    }
     let branch_title = |name: &str| t!("menu-log-branch", name = name);
     let group = t!("menu-log-branches");
     menu.extend(ref_submenus(branches, BRANCH_SUBMENUS, branch_title, group));
@@ -527,13 +545,22 @@ pub fn log_commit_menu(
         tag_title,
         t!("menu-log-tags"),
     ));
-    menu.extend([Item(LogNewBranch, enabled), Item(LogNewTag, enabled)]);
+    menu.extend([
+        Item(LogNewBranch, enabled),
+        Item(LogNewTag, enabled),
+        Item(LogNewWorktree, enabled),
+    ]);
     if actions.in_log {
         menu.extend([
             Separator,
-            Item(LogGoTo, true),
-            Item(LogGoToChild, actions.child),
-            Item(LogGoToParent, actions.parent),
+            Submenu(
+                t!("menu-log-navigate").to_owned(),
+                vec![
+                    Item(LogGoTo, true),
+                    Item(LogGoToChild, actions.child),
+                    Item(LogGoToParent, actions.parent),
+                ],
+            ),
         ]);
     }
     menu
@@ -718,26 +745,31 @@ pub fn hex_menu(selected: bool) -> Vec<MenuEntry> {
 /// 已保存的版本比较；`in_repo` 为真时可与分支比较。无法格式化、修复时点击后说明原因；没有选区时
 /// 剪切、复制作用于整行。「粘贴」「与剪贴板比较」不检查剪贴板：弹出菜单不应读取其他应用的内容。
 pub fn editor_menu(
-    editable: bool,
+    (editable, formattable): (bool, bool),
     selected: bool,
     bookmarked: bool,
     markdown: bool,
     saved: bool,
     in_repo: bool,
+    navigation: impl Iterator<Item = NavigationKind>,
 ) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
-    let mut menu = vec![
-        Item(GoToDefinition, true),
+    let capacity =
+        16 + usize::from(selected) + usize::from(markdown) + navigation.size_hint().1.unwrap_or(0);
+    let mut menu = Vec::with_capacity(capacity);
+    menu.push(Item(GoToDefinition, true));
+    menu.extend(navigation.map(|kind| Item(LspNavigate(kind), true)));
+    menu.extend([
         Item(FindReferences, true),
         Separator,
         Item(AddBookmark, !bookmarked),
         Item(RemoveBookmark, bookmarked),
         Item(ListBookmarks, true),
         Separator,
-        Item(Format, editable),
-    ];
+        Item(Format, formattable),
+    ]);
     if selected {
         menu.push(Item(FormatSelection, editable));
     }

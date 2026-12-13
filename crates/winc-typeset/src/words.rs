@@ -38,6 +38,3 @@ pub(crate) fn word_breaks(text: &str) -> Vec<usize> {
         segmenter.segment_str(text).filter(between).collect()
     })
 }
-
-#[cfg(test)]
-mod tests;

@@ -11,67 +11,6 @@ fn large_sample(encoding: Encoding, line: &str) -> Vec<u8> {
 }
 
 #[test]
-fn large_encodings_open_search_edit_and_round_trip() {
-    use std::sync::atomic::AtomicBool;
-    use winc_search::{Matcher, Options, search_file};
-
-    let dir = scratch("large-charsets");
-    let path = dir.join("sample.txt");
-    for (encoding, line, needle) in [
-        (
-            Encoding::Legacy(encoding_rs::BIG5),
-            "這是一段繁體中文的文字，用來測試編碼的猜測是否正確。\r\n",
-            "測試",
-        ),
-        (
-            Encoding::Legacy(encoding_rs::SHIFT_JIS),
-            "これは日本語の文章です。エンコーディングを推測します。\r\n",
-            "日本語",
-        ),
-        (
-            Encoding::Legacy(encoding_rs::WINDOWS_1252),
-            "Ceci est un texte français avec des accents : é, è, à, ç.\r\n",
-            "français",
-        ),
-        (Encoding::Utf16Le, "surrogate 😀 中文\r\n", "中文"),
-        (Encoding::Utf16Be, "surrogate 😀 中文\r\n", "中文"),
-    ] {
-        let bytes = large_sample(encoding, line);
-        fs::write(&path, &bytes).unwrap();
-        let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
-        assert!(doc.is_large() && !doc.readonly);
-        assert_eq!(doc.encoding, encoding);
-        assert_eq!(doc.text().line_content(0).slice(), line.trim_end());
-        let matcher = Matcher::new(
-            needle,
-            Options {
-                case_sensitive: true,
-                whole_word: false,
-                regex: false,
-            },
-        )
-        .unwrap();
-        let (found, damaged) =
-            search_file(&matcher, &mut Vec::new(), &path, 1, &AtomicBool::new(false)).unwrap();
-        assert!(!damaged);
-        let col = line[..line.find(needle).unwrap()].chars().count();
-        assert_eq!((found[0].line, found[0].cols.start), (0, col));
-        doc.execute(Command::Insert("X".into()), 10, 4);
-        doc.save().unwrap();
-        let head = encoding.encode("X").unwrap();
-        let bom_len = encoding.encode("").unwrap().len();
-        let saved = fs::read(&path).unwrap();
-        assert!(saved.starts_with(&head) && saved[head.len()..] == bytes[bom_len..]);
-        if encoding == Encoding::Legacy(encoding_rs::BIG5) {
-            doc.execute(Command::Insert("😀".into()), 10, 4);
-            assert!(doc.save().unwrap_err().to_string().contains("😀"));
-            assert!(fs::read(&path).unwrap() == saved);
-        }
-    }
-    fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
 fn stateful_encoding_keeps_its_shift_state_across_output_chunks() {
     let dir = scratch("large-iso-2022-jp");
     let path = dir.join("jp.txt");

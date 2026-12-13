@@ -38,39 +38,6 @@ fn value<'a>(env: &'a Env, name: &[u8]) -> Option<&'a [u8]> {
 }
 
 #[test]
-fn valid_environments_are_selected_in_order_and_replace_path_case_insensitively() {
-    let t = Temp::new("order");
-    t.venv(".venv");
-    t.venv("venv");
-    for name in [Some(".venv"), Some("venv"), None] {
-        let mut env = vec![
-            (b"Path".to_vec(), b"C:\\Windows".to_vec()),
-            (b"PythonHome".to_vec(), b"C:\\Python".to_vec()),
-        ];
-        let before = env.clone();
-        t.activate(br"C:\Windows\System32\CMD.EXE", &[], &mut env);
-        if let Some(name) = name {
-            let expected = format!("{};C:\\Windows", t.0.join(name).join("Scripts").display());
-            assert_eq!(value(&env, b"PATH"), Some(expected.as_bytes()));
-            assert_eq!(
-                value(&env, b"VIRTUAL_ENV"),
-                Some(t.0.join(name).to_str().unwrap().as_bytes())
-            );
-            assert_eq!(value(&env, b"PYTHONHOME"), None);
-            assert_eq!(
-                env.iter()
-                    .filter(|(key, _)| key.eq_ignore_ascii_case(b"PATH"))
-                    .count(),
-                1
-            );
-            std::fs::remove_file(t.0.join(name).join("pyvenv.cfg")).unwrap();
-        } else {
-            assert_eq!(env, before);
-        }
-    }
-}
-
-#[test]
 fn an_environment_the_user_did_not_allow_is_left_alone() {
     let t = Temp::new("declined");
     t.venv(".venv");

@@ -5,6 +5,7 @@ use super::*;
 /// 画可横向滚动的表格被裁掉一侧的渐隐，提示可以横向滚动：`strip` 是显示区域（窗口坐标），
 /// `off` 是滚动位置。渐隐的强度随离该侧尽头的距离在 [`TABLE_FADE`] 内线性变化，裁剪到 `area` 内。
 pub(super) fn draw_table_fades(
+    wallpaper: bool,
     frame: &mut Frame<'_>,
     p: &Palette,
     scroller: &winc_typeset::Scroller,
@@ -27,11 +28,15 @@ pub(super) fn draw_table_fades(
     frame.within(table.intersect(area), |frame| {
         if left > 0.0 {
             let edge = Rect::new(table.x, table.y, TABLE_FADE, table.h);
-            frame.with_opacity(left, |f| crate::view::fade(f, edge, p.editor_bg, true));
+            frame.with_opacity(left, |f| {
+                crate::view::fade_along(wallpaper, f, edge, p.editor_bg, 90.0)
+            });
         }
         if right > 0.0 {
             let edge = Rect::new(table.right() - TABLE_FADE, table.y, TABLE_FADE, table.h);
-            frame.with_opacity(right, |f| crate::view::fade(f, edge, p.editor_bg, false));
+            frame.with_opacity(right, |f| {
+                crate::view::fade_along(wallpaper, f, edge, p.editor_bg, 270.0)
+            });
         }
     });
 }
@@ -92,7 +97,7 @@ pub(super) fn table_toolbar(
     align: winc_preview::markdown::Align,
     area: Rect,
     mouse: (f32, f32),
-    links: &mut Vec<(Rect, String, Option<std::sync::Arc<str>>)>,
+    links: &mut Vec<crate::app::hits::MarkdownLinkHit>,
 ) {
     use winc_preview::markdown::Align;
     // 工具栏高 26、内边距 3、按钮字号 12（逻辑像素，取自调参）。
@@ -153,7 +158,7 @@ pub(super) fn table_toolbar(
         }
         // 再次点击已选中的对齐方式时取消对齐，使对齐按钮可以切换开关。
         let op = if on { "none" } else { op };
-        links.push((button, format!("{TABLE}{op}"), None));
+        links.push((button, format!("{TABLE}{op}"), None, None));
         x += bw;
     }
 }

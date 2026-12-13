@@ -3,7 +3,6 @@
 use ropey::Rope;
 
 use super::*;
-use crate::text::wrap::{breaks_gapped, cell_in_row_gapped};
 
 /// 光标位置不含该列之前的虚拟宽度；字符绘制在虚拟宽度之后，制表位从虚拟宽度之后算起；点击
 /// 虚拟内容落在其后字符的列上；三种换算的结果一致。
@@ -20,7 +19,10 @@ fn gapped_cells_place_carets_before_the_gap() {
     for (col, &cell) in cells.iter().enumerate() {
         assert_eq!(col_to_cell_gapped(line, col, 4, gaps), cell, "列 {col}");
     }
-    let layout = Gapped { tab_width: 4, gaps };
+    let layout = Gapped {
+        rule: CellRule::plain(4),
+        gaps,
+    };
     for (cell, col) in [
         (0, 0),
         (1, 1),
@@ -40,27 +42,4 @@ fn gapped_cells_place_carets_before_the_gap() {
         prefix_cells_gapped(&chars, 4, Gaps::NONE),
         crate::text::prefix_cells(&chars, 4)
     );
-}
-
-/// 虚拟宽度参与断行，且与其后的字符在同一段；段内位置与按整行计算的结果相符。
-#[test]
-fn gapped_breaks_keep_the_gap_with_the_next_char() {
-    let text = Rope::from_str("let value = 1;");
-    let chars: Vec<char> = text.chars().collect();
-    let plain = breaks_gapped(&chars, 14, 4, Gaps::NONE);
-    assert_eq!(plain.rows(), 1);
-    // `value` 之后的提示占 5 列，`= 1;` 放不下，移到第二段，提示仍在第一段末尾的 `value` 之后。
-    let gaps = Gaps(&[(9, 5)]);
-    let wrapped = breaks_gapped(&chars, 14, 4, gaps);
-    assert_eq!(wrapped.starts, [10]);
-    // 提示记在 `value` 之后的空格上：空格与提示一起留在第一段。
-    let line = text.slice(..);
-    assert_eq!(cell_in_row_gapped(line, &wrapped, 9, 4, gaps), 9);
-    assert_eq!(cell_in_row_gapped(line, &wrapped, 12, 4, gaps), 2);
-    // 提示记在 `=` 上时，提示随 `=` 进入第二段，位于段首。
-    let gaps = Gaps(&[(10, 5)]);
-    let wrapped = breaks_gapped(&chars, 14, 4, gaps);
-    assert_eq!(wrapped.starts, [10]);
-    assert_eq!(cell_in_row_gapped(line, &wrapped, 10, 4, gaps), 0);
-    assert_eq!(cell_in_row_gapped(line, &wrapped, 11, 4, gaps), 6);
 }

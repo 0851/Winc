@@ -8,8 +8,6 @@
 mod tests;
 
 mod desktop;
-#[cfg(test)]
-pub(crate) use desktop::TEST_DESKTOP;
 pub(crate) use desktop::is_desktop;
 
 use std::borrow::Cow;

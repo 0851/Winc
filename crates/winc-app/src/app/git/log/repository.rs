@@ -34,7 +34,7 @@ impl App {
             return;
         }
         let wait = root.is_some() && self.git.branches.is_empty();
-        let branches = self.current_branches();
+        let branches = self.default_log_branches();
         for &id in &ids {
             self.git.log.restarted(id);
             let Some(doc) = self.log_document_mut(id) else {
@@ -49,6 +49,7 @@ impl App {
                 view.complete = true;
                 view.error = Some(t!("git-not-a-repository").to_owned());
             } else if !wait {
+                self.seek_log_head(id);
                 self.load_log(id);
             }
         }
@@ -72,7 +73,7 @@ impl App {
             return;
         }
         let root = self.git.root.clone();
-        let branches = self.current_branches();
+        let branches = self.default_log_branches();
         let ids: Vec<DocumentId> = self
             .log_documents()
             .filter(|d| {
@@ -84,6 +85,7 @@ impl App {
             if let Some(view) = self.log_document_mut(id).and_then(|d| d.log.as_deref_mut()) {
                 view.query.branches = branches.clone();
             }
+            self.seek_log_head(id);
             self.reload_log(id);
         }
         self.request_redraw();
@@ -92,6 +94,24 @@ impl App {
     /// 日志 `view` 是否正在读取提交，或在等新仓库的分支。
     pub(crate) fn log_loading(&self, view: &winc_editor::git::log::LogView) -> bool {
         view.is_loading() || (self.git.log.waiting_branches && view.query.path.is_none())
+    }
+
+    /// 新打开的日志默认显示的分支：开启「日志默认显示全部分支」时为空（全部分支），否则只看当前分支。
+    pub(super) fn default_log_branches(&self) -> Vec<String> {
+        if self.config.git_log_all_branches != Some(false) {
+            Vec::new()
+        } else {
+            self.current_branches()
+        }
+    }
+
+    /// 全部分支模式下自动定位到当前仓库的 `HEAD` 提交。
+    pub(super) fn seek_log_head(&mut self, id: DocumentId) {
+        if self.config.git_log_all_branches != Some(false)
+            && let Some(oid) = self.git.status.as_ref().and_then(|s| s.oid.clone())
+        {
+            self.git.log.seek = Some((id, arrive::SeekTarget::Commit(oid)));
+        }
     }
 
     /// 新打开的日志只看的分支：当前分支；分离 `HEAD` 时为空，即全部分支。

@@ -8,27 +8,23 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use winc_editor::diff_view::RIGHT;
-use winc_editor::git::{Change, Head};
 
 use winit::keyboard::{Key, NamedKey};
 
 use crate::app::git::Target;
 use crate::app::git::commit::CommitGroup;
 use crate::app::git::form::FormKind;
-use crate::app::{ChangeTarget, CommitRow, CommitTarget, DiffTarget};
+use crate::app::{CommitRow, CommitTarget, DiffTarget};
 use crate::keymap::Action;
 
 use super::*;
 
 mod blame;
 mod branch;
-mod changes;
 mod combined;
 mod commit;
 mod diff;
 mod log;
-mod log_details;
-mod log_filters;
 mod merge;
 mod module;
 mod panel;
@@ -38,7 +34,6 @@ mod repo_list;
 mod repository;
 mod rewrite;
 mod trust;
-mod worktree;
 
 /// 机器上没有可用的 git 时跳过该测试并返回 `true`。
 ///

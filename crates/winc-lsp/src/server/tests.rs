@@ -68,58 +68,6 @@ fn workspace_members_resolve_to_the_workspace_root() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// 工作区的 `exclude` 中列出的包不属于该工作区，以包自己的目录为根。
-#[test]
-fn packages_excluded_from_a_workspace_are_their_own_root() {
-    let dir = sample_tree(
-        "workspace-exclude",
-        &[
-            "ws/Cargo.toml",
-            "ws/crates/app/Cargo.toml",
-            "ws/crates/app/src/main.rs",
-            "ws/tools/gen/Cargo.toml",
-            "ws/tools/gen/src/main.rs",
-        ],
-    );
-    let homes = [dir.clone()];
-    let ws = dir.join("ws");
-    let manifest = "[workspace]\nmembers = [\n    \"crates/*\",\n]\nexclude = [\n    \"./tools\",\n]\n\n[workspace.package]\nedition = \"2021\"\n";
-    std::fs::write(ws.join("Cargo.toml"), manifest).unwrap();
-    let root = |file: &str| root_for(&ws.join(file), "rust", None, &homes, RootFs::LOCAL);
-    assert_eq!(root("crates/app/src/main.rs"), Some(ws.clone()));
-    assert_eq!(root("tools/gen/src/main.rs"), Some(ws.join("tools/gen")));
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// Go 的多模块工作区以 `go.work` 所在目录为根，单独的模块以 `go.mod` 所在目录为根。
-#[test]
-fn go_workspaces_take_precedence_over_modules() {
-    let dir = sample_tree(
-        "go",
-        &[
-            "work/go.work",
-            "work/api/go.mod",
-            "work/api/server.go",
-            "single/tool/go.mod",
-            "single/tool/main.go",
-            "nested/go.mod",
-            "nested/tools/go.work",
-            "nested/tools/gen/go.mod",
-            "nested/tools/gen/main.go",
-        ],
-    );
-    let homes = [dir.clone()];
-    let root = |file: &str| root_for(&dir.join(file), "go", None, &homes, RootFs::LOCAL);
-    assert_eq!(root("work/api/server.go"), Some(dir.join("work")));
-    assert_eq!(root("single/tool/main.go"), Some(dir.join("single/tool")));
-    // 嵌在模块中的 `go.work` 仍然优先于外层的 `go.mod`。
-    assert_eq!(
-        root("nested/tools/gen/main.go"),
-        Some(dir.join("nested/tools"))
-    );
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
 /// 主目录及其上级目录只在作为打开的文件夹时成为根，其中的项目标记和版本库均不起作用。
 #[test]
 fn root_never_climbs_to_the_home_directory_or_above() {

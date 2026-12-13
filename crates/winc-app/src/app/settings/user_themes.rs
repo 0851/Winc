@@ -66,8 +66,7 @@ impl App {
                 if let Some(index) = self.themes.index_of(dark, &id) {
                     self.set_named_theme(dark, index);
                 }
-                self.close_settings();
-                self.open_path(&path);
+                self.open_from_settings(path);
             }
             Err(error) => self.notify(
                 NoticeKind::Error,
@@ -79,8 +78,7 @@ impl App {
     /// 在编辑区打开 `dark` 外观第 `index` 个主题的文件；内置主题没有文件，不做任何事。
     pub(in crate::app) fn edit_theme(&mut self, dark: bool, index: usize) {
         if let Some(path) = self.theme_file(dark, index) {
-            self.close_settings();
-            self.open_path(&path);
+            self.open_from_settings(path);
         }
     }
 

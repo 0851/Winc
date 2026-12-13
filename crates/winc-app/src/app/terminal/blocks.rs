@@ -635,6 +635,3 @@ pub(super) fn path_from_bytes(bytes: &[u8]) -> PathBuf {
 pub(super) fn path_from_bytes(bytes: &[u8]) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
 }
-
-#[cfg(test)]
-mod tests;

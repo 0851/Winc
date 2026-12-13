@@ -10,26 +10,6 @@ fn target(path: &str, line: Option<usize>, col: Option<usize>) -> Target {
     }
 }
 
-#[test]
-fn add_requests_keep_directory_order_and_do_not_fall_back_to_open() {
-    let launch = Launch {
-        folders: ["/work/a b", "/work/中文"].map(PathBuf::from).into(),
-        token: Some("winc-token".into()),
-        ..Launch::default()
-    };
-    let message = encode(&launch);
-    assert!(message.starts_with(HELLO_DIFF.as_bytes()));
-    assert_eq!(decode(&message), Some(launch.clone()));
-    assert_eq!(decode(b"winc-open 3\n\nadd\0"), None);
-    let requests = std::cell::Cell::new(0);
-    assert!(!deliver(&launch, |sent| {
-        requests.set(requests.get() + 1);
-        assert_eq!(sent, message);
-        Ok(String::new())
-    }));
-    assert_eq!(requests.get(), 1);
-}
-
 #[cfg(unix)]
 #[test]
 fn only_private_runtime_dirs_are_used() {

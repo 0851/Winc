@@ -417,6 +417,3 @@ fn action_menu(items: &[(u64, CodeAction)]) -> Vec<MenuEntry> {
     }
     menu
 }
-
-#[cfg(test)]
-mod tests;

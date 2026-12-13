@@ -182,6 +182,16 @@ pub(crate) struct PanelMotion {
     pub clock: Clock,
 }
 
+/// 延后写入指定终端的输入字节，见 [`TerminalPanel::held_input`]。
+struct HeldInput {
+    /// 目标终端的编号。
+    tab: u16,
+    /// 预定的写入时刻。
+    due: Instant,
+    /// 待写入的字节。
+    bytes: Vec<u8>,
+}
+
 /// 终端面板的状态。
 #[derive(Default)]
 pub(crate) struct TerminalPanel {
@@ -249,6 +259,9 @@ pub(crate) struct TerminalPanel {
     run_queue: Vec<run::RunStart>,
     /// 新建的标签起来以后先写给它的输入（⌃⇧↩ 发代码时还没有终端）。
     pub pending_input: Option<Vec<u8>>,
+    /// 延后写入终端的输入：Python 交互式解释器会将与括号粘贴紧邻到达的回车并入粘贴内容，发送
+    /// 代码后的回车需延后单独写入。
+    held_input: Option<HeldInput>,
     /// 辅助进程意外退出了：标签和最后一屏还留着，等用户重新启动。
     pub crashed: bool,
     /// 正在询问是否加载的 Python 环境目录；回答之前等着建的标签不建。
@@ -355,13 +368,44 @@ impl TerminalPanel {
 
     /// 编号为 `id` 的终端，可以是拆分出的。
     fn by_id(&mut self, id: u16) -> Option<&mut TermTab> {
-        let index = self.index_of(id)?;
-        let tab = &mut self.tabs[index];
-        if tab.id == id {
-            return Some(tab);
+        Self::find_tab(&mut self.tabs, id)
+    }
+
+    /// 在 `tabs` 中查找编号为 `id` 的终端（含拆分出的终端）。
+    fn find_tab(tabs: &mut [TermTab], id: u16) -> Option<&mut TermTab> {
+        tabs.iter_mut().find_map(|tab| {
+            if tab.id == id {
+                return Some(tab);
+            }
+            let split = tab.split.as_mut()?;
+            split.others.iter_mut().find(|other| other.id == id)
+        })
+    }
+
+    /// 向编号为 `id` 且仍在运行的终端写出 `bytes`，并按需补发帧额度；已写出时返回 `true`。
+    pub(super) fn write_input(&mut self, id: u16, bytes: &[u8]) -> bool {
+        let Some(client) = &self.client else {
+            return false;
+        };
+        let Some(tab) = Self::find_tab(&mut self.tabs, id) else {
+            return false;
+        };
+        if tab.ended.is_some() || bytes.is_empty() {
+            return false;
         }
-        let split = tab.split.as_mut()?;
-        split.others.iter_mut().find(|t| t.id == id)
+        let mut rest = bytes.len() as u64;
+        for chunk in bytes.chunks(INPUT_CHUNK) {
+            rest -= chunk.len() as u64;
+            client.send(&ToHelper::Input {
+                tab: tab.id,
+                bytes: chunk.to_vec(),
+                rest,
+            });
+        }
+        if std::mem::take(&mut tab.credit_due) {
+            client.send(&ToHelper::Credit { tab: tab.id });
+        }
+        true
     }
 
     /// 取出第 `index` 个标签的各个终端，按排列顺序，以及前台终端的位置。
@@ -993,6 +1037,9 @@ impl App {
         }
         if t.pointed.as_ref().is_some_and(|l| l.tab == id) {
             t.pointed = None;
+        }
+        if t.held_input.as_ref().is_some_and(|h| h.tab == id) {
+            t.held_input = None;
         }
         if t.rename.as_ref().is_some_and(|(tab, _)| *tab == id) {
             t.rename = None;

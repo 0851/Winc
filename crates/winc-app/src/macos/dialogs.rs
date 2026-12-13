@@ -632,6 +632,3 @@ pub fn key_equivalent(stroke: crate::keymap::Stroke) -> Option<(String, usize)> 
     }
     Some((key.to_string(), mods))
 }
-
-#[cfg(test)]
-mod tests;

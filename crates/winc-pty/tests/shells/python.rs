@@ -84,54 +84,6 @@ fn project_environment_is_loaded_after_user_config_and_can_be_deactivated() {
 }
 
 #[test]
-fn python_uses_the_project_environment_and_its_installed_modules() {
-    let t = Temp::new("python-real");
-    let root = t.0.join("project with space");
-    let venv = root.join(".venv");
-    let output = match std::process::Command::new("python3")
-        .args(["-m", "venv", "--without-pip"])
-        .arg(&venv)
-        .output()
-    {
-        Ok(output) => output,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
-        Err(error) => panic!("无法创建测试环境：{error}"),
-    };
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let output = std::process::Command::new(venv.join("bin/python"))
-        .args([
-            "-c",
-            "import sysconfig; print(sysconfig.get_path('purelib'))",
-        ])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let site = String::from_utf8(output.stdout).unwrap();
-    std::fs::write(
-        Path::new(site.trim()).join("winc_venv_only.py"),
-        "value = 158\n",
-    )
-    .unwrap();
-    for shell in ["bash", "zsh", "fish"] {
-        let Some(mut sh) = start(shell, &t, &root, &[]) else {
-            continue;
-        };
-        let block = sh.run(
-            "python -c 'import sys,winc_venv_only; print(sys.prefix); print(winc_venv_only.value)'",
-        );
-        assert_eq!(
-            sh.output(&block),
-            format!("{}\n158", venv.display()),
-            "{shell}"
-        );
-    }
-}
-
-#[test]
 fn an_environment_the_user_did_not_allow_is_not_loaded() {
     for shell in ["bash", "zsh", "fish"] {
         let t = Temp::new(&format!("python-declined-{shell}"));

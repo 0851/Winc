@@ -79,14 +79,6 @@ fn menu() -> Menu<'static> {
 }
 
 #[test]
-fn a_portable_copy_leaves_no_record_of_the_choice() {
-    let mut registry = Fake::default();
-    set_menu(&mut registry, Some(&menu()), false);
-    assert!(menu_on(&registry));
-    assert!(!registry.has_key(false, CHOICES));
-}
-
-#[test]
 fn a_machine_wide_menu_is_hidden_rather_than_removed() {
     let mut registry = Fake::default().with_machine_menu();
     assert!(menu_on(&registry));

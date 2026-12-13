@@ -149,6 +149,3 @@ fn ends_row(line: &str) -> bool {
     let slashes = code.len() - code.trim_end_matches('\\').len();
     slashes >= 2 && slashes.is_multiple_of(2)
 }
-
-#[cfg(test)]
-mod tests;

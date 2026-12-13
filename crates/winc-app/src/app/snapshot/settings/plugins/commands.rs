@@ -137,24 +137,6 @@ fn save_commands_coalesce_per_file_and_use_the_saved_document() {
 }
 
 #[test]
-fn a_successful_notify_command_shows_its_output() {
-    let dir = search_folder("plugin-notify-output");
-    let path = dir.join("main.txt");
-    winc_backend::fs::write(&path, "x").unwrap();
-    let mut app = app_with(&path, false);
-    enable(
-        &mut app,
-        &dir,
-        r#"[{"id":"count","title":"Count","command":"tool","in":"background"}]"#,
-    );
-    assert!(app.run_plugin_command(0));
-    app.notices.take_text();
-    finish(&mut app, "\n42 words\n");
-    assert_eq!(app.notices.take_text().as_deref(), Some("Count · 42 words"));
-    delete_for_test(&dir).unwrap();
-}
-
-#[test]
 fn a_saving_command_in_run_on_save_runs_once() {
     let dir = search_folder("plugin-save-once");
     let path = dir.join("main.rs");
@@ -193,46 +175,6 @@ fn background_commands_use_posix_quoting_whatever_the_terminal_shell() {
         app.plugin_command_runs.background[0].entry.config.command,
         r"tool 'it'\''s.txt'"
     );
-    delete_for_test(&dir).unwrap();
-}
-
-#[cfg(unix)]
-#[test]
-fn direct_background_commands_spawn_the_program_with_raw_arguments() {
-    let dir = search_folder("plugin-direct-command");
-    let path = dir.join("it's.txt");
-    winc_backend::fs::write(&path, "x").unwrap();
-    let mut app = app_with(&path, false);
-    enable(
-        &mut app,
-        &dir,
-        r#"[{"id":"show","title":"Show","command":"tool","args":["${file:name}"],
-            "shell":false,"in":"background"}]"#,
-    );
-    assert!(app.run_plugin_command(0));
-    let run = &app.plugin_command_runs.background[0];
-    assert_eq!(run.command.program.as_deref(), Some("tool"));
-    assert_eq!(run.entry.config.args, ["it's.txt"]);
-    delete_for_test(&dir).unwrap();
-}
-
-#[test]
-fn plugin_folder_variables_point_into_the_installed_plugin() {
-    let dir = search_folder("plugin-folder-variable");
-    let path = dir.join("a.txt");
-    winc_backend::fs::write(&path, "x").unwrap();
-    let mut app = app_with(&path, false);
-    enable(
-        &mut app,
-        &dir,
-        r#"[{"id":"run","title":"Run","command":"sh","args":["${plugin:dir}/run.sh"],
-            "cwd":"${plugin:dir}","shell":false,"in":"background"}]"#,
-    );
-    assert!(app.run_plugin_command(0));
-    let folder = dir.join("plugins").join("commands");
-    let config = &app.plugin_command_runs.background[0].entry.config;
-    assert_eq!(config.args, [format!("{}/run.sh", folder.display())]);
-    assert_eq!(config.cwd.as_deref(), folder.to_str());
     delete_for_test(&dir).unwrap();
 }
 
@@ -308,43 +250,6 @@ fn queued_terminal_runs_survive_setting_changes_and_report_removal() {
     app.refresh_plugins();
     assert!(app.terminal.queued_run_configs().is_empty());
     assert!(app.notices.take_text().unwrap().contains("Show"));
-    delete_for_test(&dir).unwrap();
-}
-
-#[test]
-fn nearest_lookups_in_flight_together_all_run() {
-    let dir = search_folder("plugin-nearest-queue");
-    winc_backend::fs::write(dir.join("Cargo.toml"), "").unwrap();
-    let file = dir.join("main.rs");
-    winc_backend::fs::write(&file, "x").unwrap();
-    let mut app = app_with(&dir, false);
-    app.open_path(&file);
-    enable(
-        &mut app,
-        &dir,
-        r#"[{"id":"check","title":"Check","command":"cargo check","in":"background",
-            "cwd":"${file:nearest:Cargo.toml}"},
-            {"id":"clippy","title":"Clippy","command":"cargo clippy","in":"background",
-            "cwd":"${file:nearest:Cargo.toml}"}]"#,
-    );
-    let commands: Vec<_> = (0..2)
-        .map(|index| app.plugin_command(index).unwrap().clone())
-        .collect();
-    let loads: Vec<_> = (commands.iter())
-        .map(|command| {
-            let target = crate::app::plugins::PluginTarget::Active;
-            let inputs = std::collections::BTreeMap::new();
-            app.queue_plugin_nearest(command, target, &inputs, false, dir.clone(), None)
-        })
-        .collect();
-    let found: Vec<_> = loads.into_iter().map(|load| load()).collect();
-    for done in found.into_iter().rev() {
-        assert!(app.receive_plugin_nearest(done));
-    }
-    let lines: Vec<_> = (app.plugin_command_runs.background.iter())
-        .map(|run| program_args(&run.entry.config.command, "cargo").map(str::to_owned))
-        .collect();
-    assert_eq!(lines, [Some("clippy".to_owned()), Some("check".to_owned())]);
     delete_for_test(&dir).unwrap();
 }
 

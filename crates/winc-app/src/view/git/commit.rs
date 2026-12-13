@@ -687,7 +687,7 @@ fn draw_list_fade(app: &App, frame: &mut Frame<'_>, list: Rect, rest: f32) {
     let edge = Rect::new(list.x, list.bottom() - TAB_FADE, list.w, TAB_FADE);
     let color = app.palette.sidebar_bg;
     frame.within(list.intersect(app.layout.sidebar), |frame| {
-        frame.with_opacity(strength, |frame| fade_up(frame, edge, color));
+        frame.with_opacity(strength, |frame| fade_up(app, frame, edge, color));
     });
 }
 

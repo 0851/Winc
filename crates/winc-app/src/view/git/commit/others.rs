@@ -680,7 +680,7 @@ fn draw_other_file(
         };
         let reach = NAME_FADE.min(room);
         let edge = Rect::new(text_end - reach, band.y, reach, COMMIT_ROW);
-        frame.within(clip, |frame| fade(frame, edge, solid, false));
+        frame.within(clip, |frame| fade(app, frame, edge, solid, false));
     }
     hits.push((band.intersect(list), target));
 }

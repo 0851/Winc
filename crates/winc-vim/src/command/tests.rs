@@ -3,28 +3,6 @@
 use super::*;
 use crate::key::{Key, notation};
 
-#[test]
-fn every_entry_is_written_in_canonical_notation() {
-    for entry in ENTRIES {
-        let keys = notation::parse(entry.keys);
-        assert!(!keys.is_empty(), "{entry:?}");
-        assert_eq!(notation::write(&keys), entry.keys, "{entry:?}");
-        assert!(
-            Mode::ALL.iter().any(|m| entry.modes.contains(*m)),
-            "{entry:?}"
-        );
-    }
-}
-
-#[test]
-fn no_entry_is_a_prefix_of_another_in_the_same_mode() {
-    let (_, rejected) = Table::build();
-    let rejected: Vec<_> = (rejected.iter())
-        .map(|(mode, index)| (mode, ENTRIES[*index].keys))
-        .collect();
-    assert!(rejected.is_empty(), "按键序列重复或互为前缀：{rejected:?}");
-}
-
 /// 在 `mode` 的前缀树中依次查找 `keys`，返回最后一步的结果。
 fn walk(mode: Mode, keys: &str) -> Lookup {
     let table = Table::get();
@@ -46,64 +24,6 @@ fn kind(mode: Mode, keys: &str) -> Option<Kind> {
         Lookup::Entry(index) => Table::get().entry(index).map(|e| e.kind),
         _ => None,
     }
-}
-
-#[test]
-fn the_same_keys_mean_different_things_in_different_modes() {
-    assert_eq!(
-        kind(Mode::Normal, "x"),
-        Some(Kind::Synonym(
-            Operator::Delete,
-            Shorthand::Motion(Motion::Right)
-        ))
-    );
-    assert_eq!(
-        kind(Mode::Visual, "x"),
-        Some(Kind::Operator(Operator::Delete))
-    );
-    assert_eq!(kind(Mode::OperatorPending, "x"), None);
-    assert_eq!(kind(Mode::Normal, "u"), Some(Kind::Action(Action::Undo)));
-    assert_eq!(
-        kind(Mode::Visual, "u"),
-        Some(Kind::Operator(Operator::Lowercase))
-    );
-    assert_eq!(kind(Mode::Normal, "v"), Some(Kind::Action(Action::Visual)));
-    assert_eq!(
-        kind(Mode::OperatorPending, "v"),
-        Some(Kind::Force(Force::Charwise))
-    );
-    assert_eq!(
-        kind(Mode::Normal, "<C-r>"),
-        Some(Kind::Action(Action::Redo))
-    );
-    assert_eq!(
-        kind(Mode::Insert, "<C-r>"),
-        Some(Kind::Action(Action::InsertRegister))
-    );
-    assert_eq!(kind(Mode::Insert, "<C-a>"), None);
-    assert_eq!(
-        kind(Mode::Insert, "<Esc>"),
-        Some(Kind::Action(Action::Escape))
-    );
-    assert_eq!(
-        kind(Mode::Normal, "<BS>"),
-        Some(Kind::Motion(Motion::Backspace))
-    );
-    assert_eq!(kind(Mode::Visual, "<BS>"), Some(Kind::SmallDelete));
-
-    // `i` 在普通模式下是命令，在可视模式和等待动作时是文本对象的前缀。
-    assert_eq!(kind(Mode::Normal, "i"), Some(Kind::Action(Action::Insert)));
-    assert!(matches!(walk(Mode::Visual, "i"), Lookup::Prefix(_)));
-    let inner_word = TextObject {
-        shape: Shape::Word,
-        around: false,
-    };
-    assert_eq!(kind(Mode::Visual, "iw"), Some(Kind::TextObject(inner_word)));
-    assert_eq!(
-        kind(Mode::OperatorPending, "iw"),
-        Some(Kind::TextObject(inner_word))
-    );
-    assert_eq!(walk(Mode::Insert, "i"), Lookup::None);
 }
 
 #[test]

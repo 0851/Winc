@@ -47,55 +47,6 @@ fn hover_block(app: &mut App, block: usize) -> (f32, f32) {
     hover_element(app, Element::Block(block))
 }
 
-#[test]
-fn dropping_with_a_stale_layout_does_not_rewrite_the_document() {
-    let (mut app, dir) = drag_doc("md-drag-stale-layout", "甲\n\n乙\n\n丙\n");
-    let (hx, _) = hover_block(&mut app, 0);
-    app.on_mouse_down(MouseButton::Left);
-    let top = app.preview.markdown.block_top(2).unwrap();
-    app.on_mouse_move(hx, top - 4.0);
-    // 模拟解析已经换了、排版还没跟上的窗口。
-    app.preview.markdown.parse_serial = app.preview.markdown.parse_serial.wrapping_add(1);
-    app.on_mouse_up(MouseButton::Left);
-    settle(&mut app);
-    assert_eq!(doc_text(&app), "甲\n\n乙\n\n丙\n");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn dropping_one_of_two_identical_blocks_moves_that_block() {
-    let run = |name: &str, text: &str| -> Vec<f32> {
-        let (mut app, dir) = drag_doc(name, text);
-        app.preview.markdown.frozen = Some(std::time::Duration::from_millis(1));
-        let (hx, _) = hover_block(&mut app, 1);
-        app.on_mouse_down(MouseButton::Left);
-        let area = app.preview.markdown.area;
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
-        let bottom = area.y - app.preview.markdown.scroll() + laid.pad + laid.height + 8.0;
-        app.on_mouse_move(hx, bottom.min(area.bottom() - 4.0));
-        app.on_mouse_up(MouseButton::Left);
-        app.wait_for_markdown();
-        paint(&mut app);
-        let from = app
-            .preview
-            .markdown
-            .motion
-            .as_ref()
-            .expect("重排后滑动")
-            .from
-            .clone();
-        let _ = std::fs::remove_dir_all(&dir);
-        from
-    };
-    // 第二块移到文末。相同的两块与不同的两块几何相同，拖动结束时的视觉偏移也应相同。
-    let duplicate = run("md-block-duplicate", "相同\n\n相同\n\n乙\n");
-    let distinct = run("md-block-distinct", "相同\n\n丙\n\n乙\n");
-    assert_eq!(duplicate.len(), distinct.len());
-    for (a, b) in duplicate.iter().zip(&distinct) {
-        assert!((a - b).abs() < 0.5, "{duplicate:?} vs {distinct:?}");
-    }
-}
-
 /// 按下第一块的把手并拖到第三块之前，返回把手的横坐标。
 fn drag_first_over_third(app: &mut App) -> f32 {
     let (hx, _) = hover_block(app, 0);

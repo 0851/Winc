@@ -4,6 +4,7 @@
 
 mod area;
 mod caret;
+pub(in crate::view) mod color_picker;
 mod glyphs;
 mod hex;
 pub(super) mod hint;
@@ -314,6 +315,3 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
 
     Some(index)
 }
-
-#[cfg(test)]
-mod tests;

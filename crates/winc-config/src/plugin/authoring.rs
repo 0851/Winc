@@ -182,6 +182,3 @@ fn snippet_literal(text: &str) -> String {
     }
     out
 }
-
-#[cfg(test)]
-mod tests;

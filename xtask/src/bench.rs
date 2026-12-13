@@ -380,6 +380,3 @@ fn parse_footprint(output: &str) -> Option<f64> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-mod tests;

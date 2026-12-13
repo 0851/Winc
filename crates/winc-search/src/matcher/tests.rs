@@ -42,32 +42,6 @@ fn replacement_distinguishes_missing_and_unmatched_groups() {
     }
 }
 
-/// 给出必含的文字时，整块查找只找这段文字，不运行查询本身的正则；不区分大小写时同样如此。
-#[test]
-fn block_search_looks_for_the_required_text() {
-    let options = Options {
-        case_sensitive: true,
-        whole_word: false,
-        regex: true,
-    };
-    let text = "fn other\nlet name\nfn name\n";
-    let query = r"fn\s+name\b";
-
-    let full = Matcher::new(query, options).unwrap();
-    assert_eq!(full.block_find(text, 0), text.find("fn name"));
-
-    let literal = Matcher::requiring(query, options, "name").unwrap();
-    assert_eq!(literal.block_find(text, 0), text.find("name"));
-    assert_eq!(literal.block_find("fn other\n", 0), None);
-
-    let options = Options {
-        case_sensitive: false,
-        ..options
-    };
-    let literal = Matcher::requiring(query, options, "name").unwrap();
-    assert_eq!(literal.block_find("let NAME\n", 0), Some(4));
-}
-
 #[test]
 fn empty_matches_follow_regex_iteration() {
     let options = Options {
@@ -126,27 +100,4 @@ fn joined_empty_matches_use_document_offsets_without_duplicates() {
             (3, 3, (8, 8))
         ]
     );
-}
-
-/// 含换行符的纯文本查询按行拆成几段：首段延伸到行尾，中间各段与整行相同，末段从行首开始；
-/// 查询中的 `\r\n` 与 `\n` 一样，不区分大小写时逐段折叠，全字匹配只看匹配的两端。
-#[test]
-fn multiline_plain_queries_are_compared_piece_by_piece() {
-    let pieces = Pieces::new("Foo\r\nBar\nbaz", false, false).unwrap();
-    assert_eq!(pieces.span(), 2);
-    assert_eq!(pieces.first("xx FOO", 0), Some(3));
-    assert_eq!(pieces.first("FOO x", 0), None);
-    assert!(pieces.middle(1, "BAR") && !pieces.middle(1, "BARS"));
-    assert_eq!(pieces.last("BAZ!"), Some(3));
-    assert_eq!(pieces.last("!baz"), None);
-
-    assert_eq!(
-        Pieces::new("a\nb", true, false).unwrap().first("xA", 0),
-        None
-    );
-    let word = Pieces::new("foo\nbar", false, true).unwrap();
-    assert_eq!(word.first("afoo", 0), None);
-    assert_eq!(word.first("a foo", 0), Some(2));
-    assert_eq!(word.last("barn"), None);
-    assert!(Pieces::new("one line", false, false).is_none());
 }

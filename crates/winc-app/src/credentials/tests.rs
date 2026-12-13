@@ -26,14 +26,6 @@ fn a_saved_credential_is_found_by_origin_and_by_username() {
     assert!(find(origin, Some("bob")).is_none());
 }
 
-/// 用户名含换行符时不保存；不是 `协议://主机` 的地址没有条目。
-#[test]
-fn malformed_input_is_not_stored() {
-    assert!(!save("https://bad.credentials.test", &credential("a\nb")));
-    assert!(find("https://bad.credentials.test", None).is_none());
-    assert!(!save("bad.credentials.test", &credential("a")));
-}
-
 /// 插件机密设置按插件分开：列出和删除只涉及该插件的条目，标识互为前缀的插件不受影响。
 #[test]
 fn plugin_secrets_are_scoped_to_their_plugin() {

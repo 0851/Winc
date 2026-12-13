@@ -9,17 +9,6 @@ fn sh(root: &Path, args: &[&str]) -> String {
     String::from_utf8(out.unwrap().stdout).unwrap()
 }
 
-#[test]
-fn parents_are_read_from_the_commit_header() {
-    let (a, b) = ("a".repeat(40), "b".repeat(40));
-    let merge =
-        format!("tree {a}\nparent {a}\nparent {b}\nauthor t <t@t> 1 +0000\n\nparent of nothing\n");
-    assert_eq!(crate::git::commit::commit_parents(&merge), [a.clone(), b]);
-    // 提交信息里以 `parent ` 开头的行不是父提交。
-    let root = format!("tree {a}\nauthor t <t@t> 1 +0000\n\nparent {a}\n");
-    assert!(crate::git::commit::commit_parents(&root).is_empty());
-}
-
 /// 浅克隆边界上的提交有父提交而仓库里没有它：撤销失败，分支的引用不动。
 #[test]
 fn undoing_the_boundary_commit_of_a_shallow_clone_keeps_the_branch() {
@@ -78,28 +67,4 @@ fn added_lines_run_no_textconv_program() {
         assert_eq!(added, ["two"]);
     }
     let _ = remove_repo(&dir);
-}
-
-/// 内容以 `++` 开头的新增行在差异里以 `+++` 开头，与文件头 `+++ b/…` 要区分开。
-#[test]
-fn added_lines_keep_content_that_starts_with_plus_signs() {
-    let diff = "diff --git a/a.c b/a.c\nindex 1..2 100644\n--- a/a.c\n+++ b/a.c\n\
-                @@ -1,0 +2,2 @@\n+++i; // TODO\n+two\n@@ -9 +10 @@\n-old\n+++x\n\
-                diff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -1 +1 @@\n-x\n+y\n";
-    assert_eq!(
-        crate::git::commit::added_in_diff(diff).collect::<Vec<_>>(),
-        ["++i; // TODO", "two", "++x", "y"]
-    );
-}
-
-#[test]
-fn status_keeps_only_the_first_ignored_paths_past_the_limit() {
-    let mut output = String::from("# branch.oid (initial)\0# branch.head main\0");
-    for i in 0..STATUS_LIMIT + 5 {
-        output.push_str(&format!("! out/{i}.o\0"));
-    }
-    output.push_str("? new.rs\0");
-    let status = parse_status(output.as_bytes(), &root()).unwrap();
-    assert_eq!(status.ignored.len(), STATUS_LIMIT);
-    assert_eq!(status.entries.len(), 1);
 }

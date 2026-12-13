@@ -118,6 +118,40 @@ impl App {
                     tooltip: None,
                 }
             }
+            MenuCommand::PickSearchHistory(i) => {
+                let title = self
+                    .state
+                    .search_history
+                    .get(i)
+                    .map(|q| {
+                        let single: String =
+                            q.chars().map(|c| if c == '\n' { '↵' } else { c }).collect();
+                        if single.chars().count() > 48 {
+                            format!("{}…", single.chars().take(48).collect::<String>())
+                        } else {
+                            single
+                        }
+                    })
+                    .unwrap_or_default();
+                MenuLabel {
+                    title,
+                    subtitle: None,
+                    tooltip: None,
+                }
+            }
+            MenuCommand::OpenRecentFile(i) => {
+                let title = self
+                    .state
+                    .recent_files
+                    .get(i)
+                    .map(|p| winc_editor::segment_name(p).into_owned())
+                    .unwrap_or_default();
+                MenuLabel {
+                    title,
+                    subtitle: None,
+                    tooltip: None,
+                }
+            }
             MenuCommand::NewTerminalShell(i) | MenuCommand::NewEditorTerminalShell(i) => {
                 let shell = self.terminal_shell_list().into_iter().nth(i);
                 MenuLabel {

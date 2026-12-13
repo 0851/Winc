@@ -829,12 +829,14 @@ pub const SETTINGS_MARGIN: f32 = 32.0;
 ///
 /// 取自调参：放得下图标、最长的分类名和搜索框的占位文字，其余宽度留给右侧的设置项。
 pub const SETTINGS_NAV_W: f32 = 200.0;
-/// 分类栏中每一项的高度。
-pub const SETTINGS_NAV_ROW: f32 = 32.0;
+/// 分类栏中每一项的高度（与顶部搜索框 [`SETTINGS_CONTROL_H`] 一致）。
+pub const SETTINGS_NAV_ROW: f32 = SETTINGS_CONTROL_H;
 /// 分类栏中相邻两项之间的间距。
-pub const SETTINGS_NAV_GAP: f32 = 4.0;
+pub const SETTINGS_NAV_GAP: f32 = 3.0;
 /// 右侧顶部标题行（「设置 › 外观」和关闭按钮）的高度。
 pub const SETTINGS_HEADER: f32 = 52.0;
+/// macOS 独立设置窗口顶部标题带的高度（与系统交通灯水平居中对齐）。
+pub const SETTINGS_STANDALONE_HEADER: f32 = 46.0;
 /// 组与右栏左右边缘的距离；行内的名称和控件再向内缩进 `SETTINGS_INSET`。
 pub const SETTINGS_PAD: f32 = 20.0;
 /// 行内名称和控件相对组边缘的内缩距离。
@@ -951,6 +953,3 @@ pub const TRAFFIC_LIGHTS_END: f32 = if cfg!(target_os = "macos") {
 /// 与顶栏上并排的两个图标之间的距离相同：14 宽的图标在 `BUTTON` 宽的按钮里两侧各留 7，
 /// 加上按钮间的 `BUTTON_GAP`，共 16。
 pub const LEFT_BUTTONS_GAP: f32 = (BUTTON - 14.0) + BUTTON_GAP;
-
-#[cfg(test)]
-mod tests;

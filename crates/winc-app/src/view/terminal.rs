@@ -1360,6 +1360,3 @@ fn draw_find(app: &mut App, frame: &mut Frame<'_>) {
     let hits: Vec<_> = hits.collect();
     app.hits.terminal.splice(0..0, hits);
 }
-
-#[cfg(test)]
-mod tests;

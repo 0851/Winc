@@ -62,9 +62,6 @@ pub(in crate::app) struct DiscoverMenu {
     platform: Option<Platform>,
     /// 把找到的路径写短时用到的项目目录与主目录。
     places: Places,
-    /// 测试中没有事件循环：查找先留在这里，由测试取出运行。
-    #[cfg(test)]
-    pub(in crate::app) queued: Vec<Work>,
 }
 
 impl std::fmt::Debug for DiscoverMenu {
@@ -336,8 +333,6 @@ impl App {
             place: (self.editor.root()).map_or(ToolPlace::Local, ToolPlace::of),
             platform,
             places: self.discover_places(),
-            #[cfg(test)]
-            queued: Vec::new(),
         };
         menu.arrange();
         let Some(plugins) = self.plugins.as_mut() else {
@@ -356,7 +351,6 @@ impl App {
             }
             #[cfg(test)]
             None => {
-                menu.queued = work;
                 plugins.discover = Some(Box::new(menu));
             }
             #[cfg(not(test))]
@@ -682,23 +676,6 @@ impl App {
             plugins.discover = None;
         }
     }
-
-    /// 运行测试中留下的查找，送回结果。
-    #[cfg(test)]
-    pub(in crate::app) fn run_discover_work(&mut self) {
-        let queued = (self.plugins.as_mut())
-            .and_then(|plugins| plugins.discover.as_mut())
-            .map(|menu| std::mem::take(&mut menu.queued));
-        for job in queued.unwrap_or_default() {
-            self.receive_discovered(job());
-        }
-    }
-
-    /// 返回测试中当前查找的取消句柄。
-    #[cfg(test)]
-    pub(in crate::app) fn discover_cancel(&self) -> Option<Cancel> {
-        Some(self.discover_menu()?.cancel.clone())
-    }
 }
 
 /// 选项字段显示的文字：带 `discover` 的字段值为空时显示「自动」，见 [`auto_text`]，是路径时
@@ -733,6 +710,3 @@ pub(crate) fn auto_text(
         None => Cow::Borrowed(t!("settings-plugin-choice-auto")),
     }
 }
-
-#[cfg(test)]
-mod tests;

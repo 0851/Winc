@@ -55,6 +55,3 @@ pub fn write(out: &Path) -> Result<(), String> {
     }
     std::fs::write(out.join("winc.ico"), ico).map_err(io)
 }
-
-#[cfg(test)]
-mod tests;

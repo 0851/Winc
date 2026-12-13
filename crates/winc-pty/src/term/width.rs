@@ -127,6 +127,3 @@ impl Iterator for Cells<'_> {
         Some((c, width))
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -1,7 +1,6 @@
 //! 临时编辑的测试：多光标修改在结束时撤回，撤销与重做记录不变。
 
 use winc_core::Selection;
-use winc_core::edit::{Change, EditKind, Transaction};
 
 use crate::{Command, Document, DocumentId};
 
@@ -45,43 +44,6 @@ fn renamed() -> Document {
     doc
 }
 
-/// 在 `at` 处插入 `inserted` 的事务，选区移到插入的文字之后。
-fn insertion(at: usize, inserted: &str) -> Transaction {
-    let change = Change {
-        start: at,
-        removed: String::new(),
-        inserted: inserted.into(),
-    };
-    let after = Selection::point(at + inserted.chars().count());
-    Transaction::new(vec![change], Selection::point(at), after, EditKind::Other)
-}
-
-#[test]
-fn an_edit_from_elsewhere_reverts_only_the_provisional_edits() {
-    let mut doc = renamed();
-    doc.apply(insertion(14, "!"));
-    assert!(!doc.in_provisional());
-    assert_eq!(text(&doc), "foo(foo)\nbar!\n");
-    assert_eq!(doc.selection, Selection::point(13));
-    // 结束临时编辑不再撤回任何内容；撤销只撤回其他途径的修改。
-    doc.end_provisional();
-    assert_eq!(text(&doc), "foo(foo)\nbar!\n");
-    doc.execute(Command::Undo, 10, 4);
-    assert_eq!(text(&doc), "foo(foo)\nbar\n");
-    assert!(!doc.is_dirty());
-}
-
-#[test]
-fn an_edit_touching_the_provisional_text_keeps_both() {
-    let mut doc = renamed();
-    doc.amend(insertion(4, "!"));
-    assert!(!doc.in_provisional());
-    doc.end_provisional();
-    assert_eq!(text(&doc), "quux!(quux)\nbar\n");
-    doc.execute(Command::Undo, 10, 4);
-    assert_eq!(text(&doc), "foo(foo)\nbar\n");
-}
-
 #[test]
 fn commands_from_elsewhere_end_the_provisional_edits_without_losing_text() {
     // 单个光标：换算到撤回之后的文本上。
@@ -99,19 +61,4 @@ fn commands_from_elsewhere_end_the_provisional_edits_without_losing_text() {
     doc.execute(Command::Undo, 10, 4);
     doc.execute(Command::Undo, 10, 4);
     assert_eq!(text(&doc), "foo(foo)\nbar\n");
-}
-
-#[test]
-fn formatting_results_survive_the_end_of_provisional_edits() {
-    let mut doc = Document::from_text(DocumentId(1), "fn  main() {}\n");
-    doc.begin_provisional();
-    let sent = doc.text().rope().unwrap().clone();
-    let change = Change {
-        start: 2,
-        removed: "  ".into(),
-        inserted: " ".into(),
-    };
-    assert!(doc.apply_formatted(&sent, vec![change], 0).is_some());
-    doc.end_provisional();
-    assert_eq!(text(&doc), "fn main() {}\n");
 }

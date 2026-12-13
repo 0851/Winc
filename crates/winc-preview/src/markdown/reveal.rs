@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Tag};
+use pulldown_cmark::{Event, Tag, TagEnd};
 
 use super::{Block, Inline, Run, SourceMap, Style, emphasis, parse};
 
@@ -97,6 +97,7 @@ pub fn reveal(text: &str, caret: Option<usize>, insert: Option<&str>) -> Block {
         text: out.text,
         runs: out.runs,
         links: inline.links.clone(),
+        link_titles: inline.link_titles.clone(),
         images: inline.images.clone(),
         align: inline.align,
         map: out.map,
@@ -107,6 +108,60 @@ pub fn reveal(text: &str, caret: Option<usize>, insert: Option<&str>) -> Block {
         Some(level) => Block::Heading(level, inline),
         None => Block::Paragraph(inline),
     }
+}
+
+/// 可编辑预览中删除选区 `selected`（相对 `text` 的字节范围）时，如果选区覆盖了某个链接的
+/// 全部可见文字，则把删除范围扩展到包含该链接隐藏的语法标记（如 `[` 与 `](url)`），避免留下
+/// 空壳链接。无需扩展时返回 `None`。
+pub fn expand_deleted_links(text: &str, selected: Range<usize>) -> Option<Range<usize>> {
+    if selected.is_empty() || selected.end > text.len() {
+        return None;
+    }
+    let mut out = selected.clone();
+    let mut active: Option<(Range<usize>, Option<Range<usize>>)> = None;
+    let input = emphasis::Input::new(text);
+    for (event, range) in input.events() {
+        match event {
+            Event::Start(Tag::Link { .. }) => {
+                active = Some((range, None));
+            }
+            Event::End(TagEnd::Link) => {
+                if let Some((link, Some(visible))) = active.take()
+                    && selected.start <= visible.start
+                    && selected.end >= visible.end
+                {
+                    out.start = out.start.min(link.start);
+                    out.end = out.end.max(link.end);
+                }
+            }
+            Event::Text(_) | Event::Code(_) | Event::SoftBreak | Event::HardBreak => {
+                if let Some((_, visible)) = &mut active {
+                    match visible {
+                        Some(v) => {
+                            v.start = v.start.min(range.start);
+                            v.end = v.end.max(range.end);
+                        }
+                        None => *visible = Some(range),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    // 引用式链接（`[文字][ref]` 或 `[文字][]`）的定义常在文末，单行切片解析不到时按语法补齐。
+    if out == selected {
+        let before = &text[..selected.start];
+        let after = &text[selected.end..];
+        if before.ends_with('[')
+            && !before.ends_with("![")
+            && let Some(rest) = after.strip_prefix("][")
+            && let Some(close) = rest.find(']')
+            && !rest[..close].contains(['[', '\n', '\r'])
+        {
+            return Some(selected.start - 1..selected.end + 2 + close + 1);
+        }
+    }
+    (out != selected).then_some(out)
 }
 
 /// 带标记的行内元素在 `plain` 中的字节范围。

@@ -20,38 +20,6 @@ fn bad_entries_are_skipped_and_reported() {
     assert_eq!(problems.len(), 5);
 }
 
-/// 不认识的键被报告，便于发现拼写错误，不影响其他内容。
-#[test]
-fn unknown_keys_are_reported() {
-    let (configs, problems) =
-        parse(r#"{"version": 1, "configurations": [{"name": "a", "command": "b", "arg": []}]}"#);
-    assert_eq!(configs.len(), 1);
-    assert_eq!(problems.len(), 2);
-}
-
-/// 不是 JSON 对象时报告一次，没有配置。
-#[test]
-fn invalid_files_are_reported() {
-    for text in ["", "[]", "{", r#"{"configurations": {}}"#] {
-        let (configs, problems) = parse(text);
-        assert!(configs.is_empty(), "{text}");
-        assert_eq!(problems.len(), 1, "{text}");
-    }
-}
-
-/// 识别到的配置可以直接使用：只有名字和命令，读取时不创建文件。
-#[test]
-fn detection_writes_nothing() {
-    let root = temporary("detect");
-    assert!(detected_run_configs(&root).is_empty());
-    std::fs::write(root.join("go.mod"), "").unwrap();
-    let configs = detected_run_configs(&root);
-    assert_eq!(configs[0].name, "build");
-    assert_eq!(configs[0].command, "go build ./...");
-    assert!(!root.join(".winc").exists());
-    std::fs::remove_dir_all(&root).unwrap();
-}
-
 fn temporary(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("winc-run-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);

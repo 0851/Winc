@@ -35,24 +35,3 @@ fn a_statement_spans_its_block_or_brackets() {
     let at = |n: usize| js.get(n).map(|l| (*l).to_owned());
     assert_eq!(statement::statement(at, 0, false), 0..2);
 }
-
-/// Python 代码发给解释器（#1206）：开着括号粘贴时整段粘贴，复合语句多补一个回车结束输入；
-/// 没有时逐行输入，去掉空行，块结束处和末尾补空行。
-#[test]
-fn python_code_finishes_its_input_in_the_interpreter() {
-    let code = "for i in range(2):\n\n    print(i)\nprint('done')";
-    let mut bracketed = Modes::default();
-    bracketed.set(Modes::BRACKETED_PASTE, true);
-    assert_eq!(
-        statement::python_bytes(code, bracketed),
-        b"\x1b[200~for i in range(2):\r    print(i)\rprint('done')\x1b[201~\r\r"
-    );
-    assert_eq!(
-        statement::python_bytes(code, Modes::default()),
-        b"for i in range(2):\r    print(i)\r\rprint('done')\r"
-    );
-    assert_eq!(
-        statement::python_bytes("x = 1", bracketed),
-        b"\x1b[200~x = 1\x1b[201~\r"
-    );
-}

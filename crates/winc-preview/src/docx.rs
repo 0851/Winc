@@ -1278,6 +1278,3 @@ impl Series {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

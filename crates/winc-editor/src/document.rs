@@ -16,7 +16,7 @@ use winc_backend::fs::Stamp;
 use ropey::Rope;
 use winc_core::edit::{EditKind, Transaction};
 use winc_core::selection::merge;
-use winc_core::text::{Aligned, CellLayout, ColumnWidths, Columns};
+use winc_core::text::{Aligned, CellLayout, CellRule, ColumnWidths, Columns};
 use winc_core::transform::{JsonError, JsonLayout};
 use winc_core::{History, Indent, LineEnding, Lines, Selection, diff, indent, transform};
 use winc_i18n::t;
@@ -149,6 +149,10 @@ pub struct TableView {
     pub bar_scroll: f32,
     /// 当前工作表的标签是否已滚入标签栏的可见范围。
     pub bar_revealed: bool,
+    /// 各工作表的筛选与排序条件（工作表序号 -> 条件），仅作用于预览，不修改源文件。
+    pub filters: std::collections::HashMap<usize, winc_preview::table::SheetFilter>,
+    /// 当前工作表应用筛选/排序后的可见行映射（显示行号 -> 原始行号）；未启用筛选排序时为 `None`。
+    pub visible_rows: Option<Vec<usize>>,
 }
 
 impl TableView {
@@ -164,6 +168,8 @@ impl TableView {
             card_closed: false,
             bar_scroll: 0.0,
             bar_revealed: false,
+            filters: std::collections::HashMap::new(),
+            visible_rows: None,
         })
     }
 
@@ -173,6 +179,50 @@ impl TableView {
             TableState::Ready(table) => Some(table),
             _ => None,
         }
+    }
+
+    /// 返回当前显示的总行数（含表头）。
+    pub fn display_row_count(&self, sheet: &winc_preview::table::Sheet) -> usize {
+        self.visible_rows
+            .as_ref()
+            .map_or_else(|| sheet.row_count(), Vec::len)
+    }
+
+    /// 将显示行号映射为原始工作表中的行号。
+    pub fn sheet_row(&self, display_row: usize) -> usize {
+        self.visible_rows.as_ref().map_or(display_row, |rows| {
+            rows.get(display_row).copied().unwrap_or(display_row)
+        })
+    }
+
+    /// 当前工作表是否处于筛选或排序状态。
+    pub fn is_filtered_or_sorted(&self) -> bool {
+        self.visible_rows.is_some()
+    }
+
+    /// 返回当前工作表的筛选与排序条件（若有）。
+    pub fn active_filter(&self) -> Option<&winc_preview::table::SheetFilter> {
+        self.filters.get(&self.sheet)
+    }
+
+    /// 按当前工作表的筛选与排序条件重建可见行映射，并修正越界的选区。
+    pub fn rebuild_visible_rows(&mut self) {
+        let rows = self
+            .table()
+            .and_then(|t| t.sheets.get(self.sheet))
+            .and_then(|sheet| {
+                self.filters
+                    .get(&self.sheet)
+                    .and_then(|f| f.compute_rows(sheet))
+            });
+        self.visible_rows = rows;
+        let max_row = self
+            .table()
+            .and_then(|t| t.sheets.get(self.sheet))
+            .map(|s| self.display_row_count(s).saturating_sub(1))
+            .unwrap_or(0);
+        self.selection.0.0 = self.selection.0.0.min(max_row);
+        self.selection.1.0 = self.selection.1.0.min(max_row);
     }
 }
 
@@ -523,6 +573,8 @@ pub struct Document {
     pub(crate) parked: Parked,
     /// CSV、TSV 是否按列对齐显示（见 [`Editor::set_align_columns`](crate::Editor)）。
     align_columns: bool,
+    /// 是否用标签显示不可见的控制字符（见 [`Editor::set_render_controls`](crate::Editor)）。
+    render_controls: bool,
     /// 窗口给出的各语言编辑器默认值，以及按当前语言查得的一项。
     defaults: defaults::Defaults,
     /// 表格的分隔符（[`Document::delimiter`]），按（版本、语言）缓存。
@@ -656,6 +708,7 @@ impl Document {
             marks: Marks::default(),
             parked: Parked::default(),
             align_columns: true,
+            render_controls: true,
             defaults: defaults::Defaults::default(),
             delimiter_memo: Cell::new(None),
             columns: None,
@@ -835,20 +888,19 @@ impl Document {
         let Content::Rope(rope) = &self.text else {
             return None;
         };
+        let rule = self.cell_rule(tab_width);
         let widths = match self.column_widths.take() {
-            Some((old, mut widths))
-                if widths.separator == separator && widths.tab_width == tab_width =>
-            {
+            Some((old, mut widths)) if widths.separator == separator && widths.rule == rule => {
                 let (head, old_end, new_end) = changed_lines(&old, rope);
                 let removed = old.slice(old.line_to_char(head)..old.line_to_char(old_end));
                 let inserted = rope.slice(rope.line_to_char(head)..rope.line_to_char(new_end));
                 if widths.update(removed.chunks(), inserted.chunks()) {
                     widths
                 } else {
-                    ColumnWidths::measure(separator, rope.chunks(), tab_width)
+                    ColumnWidths::measure(separator, rope.chunks(), rule)
                 }
             }
-            _ => ColumnWidths::measure(separator, rope.chunks(), tab_width),
+            _ => ColumnWidths::measure(separator, rope.chunks(), rule),
         };
         let (_, widths) = self.column_widths.insert((rope.clone(), widths));
         Some(widths)
@@ -892,9 +944,10 @@ impl Document {
         }
         let content = self.text.line_content(line);
         let gaps = self.inlay_gaps(line);
+        let rule = self.cell_rule(tab_width);
         match columns {
-            Some(columns) => Aligned { columns, tab_width }.col_to_cell(content.slice(), col),
-            None => winc_core::text::col_to_cell_gapped(content.slice(), col, tab_width, gaps),
+            Some(columns) => Aligned { columns, rule }.col_to_cell(content.slice(), col),
+            None => winc_core::text::col_to_cell_gapped(content.slice(), col, rule, gaps),
         }
     }
 
@@ -924,9 +977,10 @@ impl Document {
         }
         let content = self.text.line_content(line);
         let gaps = self.inlay_gaps(line);
+        let rule = self.cell_rule(tab_width);
         match columns {
-            Some(columns) => Aligned { columns, tab_width }.cell_to_col(content.slice(), cell),
-            None => winc_core::text::cell_to_col_gapped(content.slice(), cell, tab_width, gaps),
+            Some(columns) => Aligned { columns, rule }.cell_to_col(content.slice(), cell),
+            None => winc_core::text::cell_to_col_gapped(content.slice(), cell, rule, gaps),
         }
     }
 
@@ -935,7 +989,11 @@ impl Document {
         let Content::Rope(rope) = &self.text else {
             return None;
         };
-        Some(Columns::measure(separator, rope.chunks(), tab_width))
+        Some(Columns::measure(
+            separator,
+            rope.chunks(),
+            self.cell_rule(tab_width),
+        ))
     }
 
     /// 按列对齐时的分隔符（[`Document::delimiter`]）；关闭了按列对齐、不是表格、是大文件或超过
@@ -997,6 +1055,35 @@ impl Document {
             self.align_columns = align;
             self.columns = None;
             self.column_widths = None;
+        }
+    }
+
+    /// 是否用标签显示不可见的控制字符（见 [`Document::set_render_controls`]）。
+    pub fn render_controls(&self) -> bool {
+        self.render_controls
+    }
+
+    /// 返回按 `tab_width` 与当前控制字符显示开关构成的列宽规则。
+    pub fn cell_rule(&self, tab_width: usize) -> CellRule {
+        CellRule::new(self.tab_width(tab_width), self.render_controls)
+    }
+
+    /// 设置是否用标签显示不可见的控制字符，并失效依赖行宽的缓存与断行结果。
+    pub fn set_render_controls(&mut self, on: bool) {
+        if self.render_controls == on {
+            return;
+        }
+        self.render_controls = on;
+        self.columns = None;
+        self.column_widths = None;
+        self.whole.forget();
+        self.inlay_epoch += 1;
+        if let Some(diff) = &mut self.diff {
+            diff.set_render_controls(on);
+        }
+        if let Some(wrap) = self.folds.wrap() {
+            let (width, tab_width) = (wrap.width, wrap.rule.tab_width);
+            self.ensure_wrap(Some(width), tab_width);
         }
     }
 
@@ -1101,13 +1188,35 @@ impl Document {
         self.all_locked = locked;
     }
 
+    /// 是否被用户或预览模式锁定为只读。
+    pub(crate) fn is_user_locked(&self) -> bool {
+        self.locked || self.all_locked || (self.preview_locked && self.rendered)
+    }
+
+    /// 是否是仅因「存在超长行」而只读打开的 UTF-8 大文件（不含用户锁定、预览、二进制等情况）。
+    pub(crate) fn is_overlong_large_only(&self) -> bool {
+        matches!(&self.text, Content::Large(large) if large.has_overlong_lines() && large.is_utf8())
+            && !self.pending
+            && self.unsupported.is_none()
+            && !self.previewing()
+            && self.title.is_none()
+            && self.hex.is_none()
+            && self.encoding != Encoding::Binary
+            && !self.is_user_locked()
+    }
+
     /// 返回文档不能编辑的原因（显示给用户）；可以编辑时返回 `None`。
     pub fn readonly_reason(&self) -> Option<&'static str> {
+        let overlong = || {
+            matches!(&self.text, Content::Large(large) if large.has_overlong_lines())
+                .then(|| t!("editor-readonly-long-lines"))
+        };
         let locked = || self.locked.then(|| t!("editor-readonly-locked"));
         let all = || self.all_locked.then(|| t!("editor-readonly-all"));
         let preview =
             || (self.preview_locked && self.rendered).then(|| t!("editor-readonly-preview-locked"));
         self.unwritable_reason()
+            .or_else(overlong)
             .or_else(locked)
             .or_else(all)
             .or_else(preview)
@@ -1134,7 +1243,7 @@ impl Document {
             _ if self.hex.is_some() => Some(t!("editor-readonly-hex")),
             _ if self.encoding == Encoding::Binary => Some(t!("editor-readonly-binary")),
             Content::Large(large) if large.has_overlong_lines() => {
-                Some(t!("editor-readonly-long-lines"))
+                (!self.is_dirty()).then(|| t!("editor-readonly-long-lines"))
             }
             _ => Some(t!("editor-readonly-not-utf8")),
         }
@@ -1260,8 +1369,8 @@ impl Document {
         self.text.text_range(from, to, COPY_LIMIT)
     }
 
-    /// 标签上显示的名字：输出标签用 `title`，否则用文件名；未命名文档用 `untitled_name`，没有
-    /// 时是 `untitled`。
+    /// 标签上显示的名字：输出标签用 `title`，否则用文件名；未命名文档有 `untitled_name` 时优先
+    /// 使用它，否则提取正文首个有效行作为标题，无有效内容时回退为 `untitled`。
     pub fn name(&self) -> Cow<'_, str> {
         if let Some(title) = &self.title {
             return Cow::Borrowed(title);
@@ -1269,7 +1378,13 @@ impl Document {
         if let Some(name) = self.path.as_deref().and_then(Path::file_name) {
             return name.to_string_lossy();
         }
-        Cow::Borrowed(self.untitled_name.as_deref().unwrap_or("untitled"))
+        if let Some(name) = &self.untitled_name {
+            return Cow::Borrowed(name);
+        }
+        match self.text.untitled_title() {
+            Some(title) => Cow::Owned(title),
+            None => Cow::Borrowed("untitled"),
+        }
     }
 
     /// 是否有未保存的修改。

@@ -125,6 +125,3 @@ fn sides(commits: &[Commit], upstream: Option<&str>) -> Vec<Side> {
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests;

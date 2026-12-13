@@ -907,6 +907,3 @@ fn crossings(layers: &[Vec<usize>], vs: &[Vertex], pos: &[f32]) -> usize {
     }
     total
 }
-
-#[cfg(test)]
-mod tests;

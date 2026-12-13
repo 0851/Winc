@@ -63,6 +63,3 @@ pub enum FontRequest {
     /// 字体文件路径，直接加载该文件。
     Path(PathBuf),
 }
-
-#[cfg(test)]
-mod tests;

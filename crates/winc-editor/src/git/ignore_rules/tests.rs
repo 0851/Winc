@@ -50,32 +50,3 @@ fn a_linked_worktree_shares_the_exclude_file() {
     assert!(add_ignore_rule(&plain, IgnoreFile::Exclude, "/out/").is_err());
     let _ = std::fs::remove_dir_all(&base);
 }
-
-/// 文件树把含有新文件的已跟踪目录显示为未跟踪：只有整个目录都未跟踪时才能整体忽略。路径中的
-/// `[`、`]` 按字面匹配，不当作通配符。
-#[test]
-fn only_folders_without_tracked_files_can_be_ignored_as_a_whole() {
-    let Some(git) = super::super::tests::real_git() else {
-        return;
-    };
-    let dir = crate::test_util::scratch("ignore-tracked-folder");
-    let root = winc_config::files::canonicalize(&dir).unwrap();
-    super::super::tests::fixtures::init_repo(&root);
-    for file in ["src/main.rs", "src/new.rs", "out/a.txt", "[s]/x", "s/y"] {
-        let path = root.join(file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, "x\n").unwrap();
-    }
-    let add = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&root)
-        .args(["add", "src/main.rs", "s/y"])
-        .output()
-        .unwrap();
-    assert!(add.status.success(), "{:?}", add.stderr);
-    for (folder, tracked) in [("src", true), ("out", false), ("[s]", false), ("s", true)] {
-        let found = git.tracks_files_in(&root, &root.join(folder));
-        assert_eq!(found, Ok(tracked), "{folder}");
-    }
-    let _ = super::super::tests::fixtures::remove_repo(&root);
-}

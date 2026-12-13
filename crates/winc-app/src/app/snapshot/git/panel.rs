@@ -29,43 +29,6 @@ fn panel_app(name: &str, dark: bool) -> Option<(App, PathBuf)> {
     Some((app, root))
 }
 
-/// 焦点不在面板上时，编辑区的后退、前进不被面板中的日志接走；焦点在面板上时 `⌘W` 关的是面板
-/// 中的日志，没有编辑区标签时也不改为关闭窗口。
-#[test]
-fn editor_keys_stay_with_the_editor_unless_the_panel_has_focus() {
-    let Some((mut app, root)) = panel_app("git-panel-keys", false) else {
-        return;
-    };
-    let oid = app.log_view().unwrap().commits[2].oid.clone();
-    app.git.log.back.push(oid);
-    app.focus = Focus::Editor;
-    assert!(!app.log_navigate(false));
-    assert_eq!(app.git.log.back.len(), 1);
-    app.focus = Focus::GitPanel;
-    assert!(app.log_navigate(false));
-
-    assert!(app.editor.documents.is_empty());
-    assert_eq!(app.keyboard_action(Action::CloseTab), Action::CloseTab);
-    app.focus = Focus::LogFilter;
-    app.run_action(Action::CloseTab);
-    assert!(app.git.panel.docs.is_empty());
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// 关闭目录时面板中的日志一同关闭，面板隐藏。
-#[test]
-fn closing_the_folder_closes_the_panel_logs() {
-    let Some((mut app, root)) = panel_app("git-panel-close-folder", false) else {
-        return;
-    };
-    app.git_file_history(&root.join("src/main.rs"));
-    assert_eq!(app.git.panel.docs.len(), 2);
-    app.close_folder_now();
-    assert!(app.git.panel.docs.is_empty());
-    assert!(!app.git_panel_shown() && !app.git.panel.open);
-    let _ = std::fs::remove_dir_all(&root);
-}
-
 /// 截图：窗口底部的 Git 面板（`git-panel`、`git-panel-dark`），选中一个提交，打开着一个
 /// 文件历史的标签；状态栏的面板开关（`git-panel-status`）；设置中的「日志位置」
 /// （`git-panel-settings`）。

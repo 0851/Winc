@@ -259,15 +259,16 @@ pub(in crate::view) fn draw_title(
 ) {
     let p = &*app.palette;
     let mut x = bar.x + PICKER_ICON_X;
+    let name = places.name.as_str();
     let (title, kind) = match places.kind {
-        PlacesKind::Usages => (places.name.as_str(), t!("editor-places-usages-suffix")),
-        PlacesKind::Definitions => (places.name.as_str(), t!("editor-places-definitions-suffix")),
-        PlacesKind::Implementations => {
-            let kind = t!("editor-places-implementations-suffix");
-            (places.name.as_str(), kind)
-        }
+        PlacesKind::Usages => (name, t!("editor-places-usages-suffix")),
+        PlacesKind::Definitions => (name, t!("editor-places-definitions-suffix")),
+        PlacesKind::Implementations => (name, t!("editor-places-implementations-suffix")),
+        PlacesKind::Declarations => (name, t!("editor-places-declarations-suffix")),
+        PlacesKind::TypeDefinitions => (name, t!("editor-places-type-definitions-suffix")),
         PlacesKind::Bookmarks => (t!("editor-places-bookmarks"), ""),
-        PlacesKind::Search => (places.name.as_str(), ""),
+        PlacesKind::JumpHistory => (t!("editor-places-jump-history"), ""),
+        PlacesKind::Search => (name, ""),
     };
     let title = ellipsize(frame, title, app.fonts.ui, (clip.right() - x) * 0.5);
     x = ui_text(frame, app, x, bar, &title, p.text, clip);

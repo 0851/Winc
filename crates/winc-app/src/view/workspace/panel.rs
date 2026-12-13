@@ -152,7 +152,7 @@ pub(super) fn draw_panel(app: &mut App, frame: &mut Frame<'_>) -> Option<Rect> {
     // 绘制时继续使用折好的行。
     let wraps = {
         let parts = app.panel_parts();
-        let width = PanelParts::text_area(parts.query, parts.case_toggle.x).w;
+        let width = parts.query_text_area().w;
         let (query_focused, replace_focused) = (
             app.focus == Focus::GlobalQuery,
             app.focus == Focus::GlobalReplace,
@@ -273,15 +273,23 @@ fn draw_panel_inputs(
         panel,
     );
 
+    crate::view::find_bar::draw_history_button(
+        app,
+        frame,
+        parts.history,
+        panel,
+        hovered(PanelButton::History),
+        true,
+    );
+
     // 过渡途中文字按过渡结束后的高度排版，只绘制在当前的框内。
     let (query_h, replace_h) = g.settled_field_heights();
-    let lines = |field: Rect, right: f32, height: f32| {
-        let area = PanelParts::text_area(field, right);
+    let lines = |area: Rect, height: f32| {
         // 文字行在第一行的高度上居中。
         let pad = (crate::layout::PANEL_FIELD - AREA_LINE) / 2.0;
-        Rect::new(area.x, field.y + pad, area.w, height - 2.0 * pad)
+        Rect::new(area.x, area.y + pad, area.w, height - 2.0 * pad)
     };
-    let area = lines(parts.query, parts.case_toggle.x, query_h);
+    let area = lines(parts.query_text_area(), query_h);
     let mut caret = frame.within(parts.query, |frame| {
         draw_area_field(
             app,
@@ -329,7 +337,10 @@ fn draw_panel_inputs(
             frame.with_opacity(g.replace_share(), |frame| {
                 let focused = app.focus == Focus::GlobalReplace;
                 draw_field_box(app, frame, parts.replace, focused, false);
-                let area = lines(parts.replace, parts.replace_all.x, replace_h);
+                let area = lines(
+                    PanelParts::text_area(parts.replace, parts.replace_all.x),
+                    replace_h,
+                );
                 let c = frame.within(parts.replace, |frame| {
                     draw_area_field(
                         app,
@@ -671,8 +682,13 @@ fn draw_result_row(
             let solid = over(p.sidebar_bg, background);
             let cover = Rect::new(left, pill.y, pill.right() - left, pill.h);
             let r = RADIUS_ROW;
-            frame.rect_clipped(cover, [0.0, r, r, 0.0], solid, area);
+            if app.has_wallpaper() {
+                frame.surface_clipped(cover, 0.0, solid, area);
+            } else {
+                frame.rect_clipped(cover, [0.0, r, r, 0.0], solid, area);
+            }
             fade(
+                app,
                 frame,
                 Rect::new(left - COVER_FADE, pill.y, COVER_FADE, pill.h),
                 solid,
@@ -1351,6 +1367,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         }
         Hover::Panel(
             button @ (PanelButton::Expand
+            | PanelButton::History
             | PanelButton::Case
             | PanelButton::Word
             | PanelButton::Regex
@@ -1360,6 +1377,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             let parts = app.panel_parts();
             let (rect, same) = match button {
                 PanelButton::Expand => (parts.expand, SearchButton::Expand),
+                PanelButton::History => (parts.history, SearchButton::History),
                 PanelButton::Case => (parts.case_toggle, SearchButton::Case),
                 PanelButton::Word => (parts.word_toggle, SearchButton::Word),
                 PanelButton::Regex => (parts.regex_toggle, SearchButton::Regex),

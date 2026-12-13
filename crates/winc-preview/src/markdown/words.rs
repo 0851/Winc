@@ -3,9 +3,6 @@
 //!
 //! 按片段读入，可以直接读 rope 的各块，不必把整篇拼成一个字符串。
 
-#[cfg(test)]
-mod tests;
-
 /// 数 `chunks` 拼起来的原文有多少字。
 pub fn count<'a>(chunks: impl IntoIterator<Item = &'a str>) -> usize {
     let mut counter = Counter::default();

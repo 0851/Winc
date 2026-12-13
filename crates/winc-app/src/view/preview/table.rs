@@ -5,6 +5,8 @@
 //! 合并的单元格画成一格，选中的区域有底色和边框，单选一格时浮出卡片显示完整文字；
 //! 多张工作表或表格被截断时，底部一栏列出各张工作表，超出宽度时可以横向滚动。
 
+mod filter_popover;
+
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -13,9 +15,10 @@ use unicode_segmentation::UnicodeSegmentation;
 use cpui_render::{Font, Frame, Rect};
 use winc_editor::DocumentId;
 use winc_i18n::t;
-use winc_preview::table::{Area, Sheet, Table, column_name};
+use winc_preview::table::{Area, Sheet, SortOrder, Table, column_name, parse_numeric};
 
 use crate::app::App;
+use crate::icons::{self, Direction};
 use crate::layout::drawn_scroll;
 use crate::theme::RADIUS_ROW;
 use crate::view::workspace::top_bar::TAB_FADE;
@@ -59,11 +62,22 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
     let (id, sheet_index, scroll) = (doc.id, view.sheet, view.scroll);
     let (selection, card_scroll, card_closed) =
         (view.selection, view.card_scroll, view.card_closed);
+    let visible_rows = view.visible_rows.clone();
+    let active_filter = view.active_filter().cloned();
     let Some(table) = view.table().map(Arc::clone) else {
         return;
     };
     let Some(sheet) = table.sheets.get(sheet_index) else {
         return;
+    };
+    let filtered = visible_rows.is_some();
+    let display_rows = visible_rows
+        .as_ref()
+        .map_or_else(|| sheet.row_count(), Vec::len);
+    let sheet_row = |display: usize| {
+        visible_rows.as_ref().map_or(display, |rows| {
+            rows.get(display).copied().unwrap_or(display)
+        })
     };
 
     let palette = std::sync::Arc::clone(&app.palette);
@@ -71,7 +85,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
     let p = &*palette;
     app.preview.table_layout.area = area;
     frame.surface(area, p.editor_bg);
-    let bar = (table.sheets.len() > 1 || sheet.truncated)
+    let bar = (table.sheets.len() > 1 || sheet.truncated || filtered)
         .then(|| Rect::new(area.x, area.bottom() - BAR, area.w, BAR));
 
     let head = selection.1;
@@ -104,9 +118,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
     let numbers = Rect::new(grid.x, body.y, numbers_w, body.h);
     let content = (
         edges.last().copied().unwrap_or(0.0),
-        sheet.row_count() as f32 * row_h,
+        display_rows as f32 * row_h,
     );
-    let tall = sheet.row_count() as f64 * f64::from(row_h);
+    let tall = display_rows as f64 * f64::from(row_h);
     let max_scroll = (
         (content.0 - body.w).max(0.0),
         (tall - f64::from(body.h)).max(0.0),
@@ -121,7 +135,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
     layout.header = header;
     layout.numbers = numbers;
     layout.row_h = row_h;
-    layout.size = (sheet.row_count(), sheet.columns);
+    layout.size = (display_rows, sheet.columns);
     // 第 `row` 行上边缘的纵坐标（窗口坐标）：先用 `f64` 求出相对视口的位置，行数很多时不失精度。
     let drawn_sy = sy.round();
     let row_y = |row: usize| body.y + (row as f64 * f64::from(row_h) - drawn_sy) as f32;
@@ -150,7 +164,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
         .collect();
     let (top, row) = (sy, f64::from(row_h));
     let first = (top / row).floor() as usize;
-    let last = (((top + f64::from(body.h)) / row).ceil() as usize).min(sheet.row_count());
+    let last = (((top + f64::from(body.h)) / row).ceil() as usize).min(display_rows);
     let visible = match (columns.first(), columns.last()) {
         (Some(l), Some(r)) if first < last => Some(Area {
             top: first,
@@ -160,24 +174,36 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
         }),
         _ => None,
     };
-    let merges: Vec<Area> = visible.map_or_else(Vec::new, |v| {
-        sheet
-            .merges()
-            .iter()
-            .filter(|m| m.overlaps(&v))
-            .copied()
-            .collect()
-    });
+    let merges: Vec<Area> = if filtered {
+        Vec::new()
+    } else {
+        visible.map_or_else(Vec::new, |v| {
+            sheet
+                .merges()
+                .iter()
+                .filter(|m| m.overlaps(&v))
+                .copied()
+                .collect()
+        })
+    };
 
     // 选中的区域：底色（当前格除外）先铺上，文字画在上面。
-    let selected = sheet.cover_merges(Area::spanning(selection.0, selection.1));
-    let current = sheet
-        .merge_at(head.0, head.1)
-        .unwrap_or(Area::spanning(head, head));
-    let has_cells = sheet.columns > 0 && sheet.row_count() > 0;
+    let selected = if filtered {
+        Area::spanning(selection.0, selection.1)
+    } else {
+        sheet.cover_merges(Area::spanning(selection.0, selection.1))
+    };
+    let current = if filtered {
+        Area::spanning(head, head)
+    } else {
+        sheet
+            .merge_at(head.0, head.1)
+            .unwrap_or(Area::spanning(head, head))
+    };
+    let has_cells = sheet.columns > 0 && display_rows > 0;
     let selected_rect = has_cells.then(|| {
         area_rect(&Area {
-            bottom: selected.bottom.min(sheet.row_count().saturating_sub(1)),
+            bottom: selected.bottom.min(display_rows.saturating_sub(1)),
             right: selected.right.min(sheet.columns - 1),
             ..selected
         })
@@ -192,18 +218,32 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
     // 单元格和格线；合并区域中的格之后整个画。
     for row in first..last {
         let y = row_y(row);
+        let raw_row = sheet_row(row);
+        if filtered && row == 0 {
+            frame.rect_clipped(
+                Rect::new(body.x, y, body.w, row_h),
+                0.0,
+                p.sidebar_bg.alpha(0.5),
+                body,
+            );
+        }
         for &(column, x, w) in &columns {
-            let text = sheet.cell(row, column);
+            let text = sheet.cell(raw_row, column);
             if text.is_empty() || merges.iter().any(|m| m.contains(row, column)) {
                 continue;
             }
             let cell = Rect::new(x, y, w, row_h);
             draw_cell(app, frame, cell, text, cell.intersect(body));
         }
+        let line_color = if filtered && row == 0 {
+            p.border
+        } else {
+            p.separator
+        };
         frame.rect_clipped(
             Rect::new(body.x, y + row_h - 1.0, body.w, 1.0),
             0.0,
-            p.separator,
+            line_color,
             body,
         );
     }
@@ -247,25 +287,109 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
     }
 
     // 列名一行和行号一列：底色遮住滚到下面的单元格，选中的列、行加底色。
+    let (mx, my) = app.mouse_position();
+    let open_filter_col = app
+        .preview
+        .table_layout
+        .filter_popover
+        .as_ref()
+        .filter(|pop| pop.doc == id && pop.sheet == sheet_index)
+        .map(|pop| pop.column);
+    let can_filter = sheet.row_count() > 1;
+    let mut header_filters = Vec::new();
+    let mut popover_anchor = None;
+
+    let popover_blocks_hover = app
+        .preview
+        .table_layout
+        .filter_popover
+        .as_ref()
+        .is_some_and(|pop| pop.doc == id && pop.sheet == sheet_index && pop.rect.contains(mx, my));
+
     frame.surface(header, p.sidebar_bg);
     for &(column, x, w) in &columns {
         let cell = Rect::new(x, grid.y, w, row_h);
         let picked = (selected.left..=selected.right).contains(&column);
-        draw_label(app, frame, cell, header, &column_name(column), picked, true);
+        let sort = active_filter.as_ref().and_then(|f| f.column_sort(column));
+        let col_filtered = active_filter
+            .as_ref()
+            .is_some_and(|f| f.is_column_filtered(column));
+        let is_open = open_filter_col == Some(column);
+        let hovered = !popover_blocks_hover && cell.intersect(header).contains(mx, my);
+        let show_trigger =
+            can_filter && w >= 32.0 && (is_open || hovered || sort.is_some() || col_filtered);
+        // 有筛选/排序图标时列名在左侧余下宽度内居中，避免与图标拥挤。
+        let label_pad = if show_trigger { 18.0 } else { 0.0 };
+        draw_label(
+            app,
+            frame,
+            cell,
+            header,
+            &column_name(column),
+            picked,
+            true,
+            false,
+            label_pad,
+        );
+        if can_filter && w >= 32.0 {
+            let btn_w = 18.0_f32.min(w - 4.0);
+            let trigger = Rect::new(cell.right() - btn_w - 3.0, cell.y + 4.0, btn_w, row_h - 8.0);
+            let visible_trigger = trigger.intersect(header);
+            if visible_trigger.w > 0.0 {
+                header_filters.push((column, visible_trigger));
+                if show_trigger {
+                    if is_open || (!popover_blocks_hover && visible_trigger.contains(mx, my)) {
+                        frame.rect_clipped(trigger, [RADIUS_ROW; 4], p.hover, header);
+                    }
+                    let center = (trigger.x + trigger.w / 2.0, trigger.y + trigger.h / 2.0);
+                    match (sort, col_filtered) {
+                        (Some(order), _) => {
+                            let dir = match order {
+                                SortOrder::Ascending => Direction::Up,
+                                SortOrder::Descending => Direction::Down,
+                            };
+                            icons::chevron(frame, center, 7.0, dir, p.accent, header);
+                            if col_filtered {
+                                let dot =
+                                    Rect::new(trigger.right() - 4.5, trigger.y + 2.5, 3.5, 3.5);
+                                frame.rect_clipped(dot, 1.75, p.accent, header);
+                            }
+                        }
+                        (None, true) => {
+                            filter_popover::draw_funnel(frame, center, p.accent, header);
+                        }
+                        (None, false) => {
+                            let color = if is_open { p.accent } else { p.text_muted };
+                            icons::chevron(frame, center, 6.5, Direction::Down, color, header);
+                        }
+                    }
+                }
+            }
+            if open_filter_col == Some(column) {
+                popover_anchor = Some(cell);
+            }
+        }
     }
+    let has_col_filter = active_filter
+        .as_ref()
+        .is_some_and(|f| f.columns.values().any(|c| c.is_active()));
     frame.surface(numbers, p.sidebar_bg);
     for row in first..last {
         let y = row_y(row);
         let cell = Rect::new(grid.x, y, numbers_w, row_h);
         let picked = (selected.top..=selected.bottom).contains(&row);
+        let raw_row = sheet_row(row);
+        let accent = has_col_filter && row > 0;
         draw_label(
             app,
             frame,
             cell,
             numbers,
-            &(row + 1).to_string(),
+            &(raw_row + 1).to_string(),
             picked,
             false,
+            accent,
+            0.0,
         );
     }
     frame.surface(Rect::new(grid.x, grid.y, numbers_w, row_h), p.sidebar_bg);
@@ -285,7 +409,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
     // 时候、按 Esc 收起以后不显示。
     app.preview.table_layout.card = Rect::default();
     let text = if has_cells {
-        sheet.cell(current.top, current.left)
+        sheet.cell(sheet_row(current.top), current.left)
     } else {
         ""
     };
@@ -293,6 +417,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
     let show_card = has_cells
         && selected == current
         && !card_closed
+        && open_filter_col.is_none()
         && !text.is_empty()
         && !app.table_dragging()
         && cell.intersect(body).w > 0.0
@@ -302,31 +427,46 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
         let key = (
             Arc::as_ptr(&table) as usize,
             sheet_index,
-            (current.top, current.left),
+            (sheet_row(current.top), current.left),
         );
         draw_cell_card(app, frame, (body, cell), (id, key), text, card_scroll);
     }
 
     let content = (body.w + max_scroll.0, body.h + max_scroll.1 as f32);
-    let area = ScrollArea::Table;
-    crate::view::draw_scrollbar(app, frame, area, id.0, body, sy as f32, content.1);
+    let area_scroll = ScrollArea::Table;
+    crate::view::draw_scrollbar(app, frame, area_scroll, id.0, body, sy as f32, content.1);
     let thumb = crate::layout::hscrollbar_thumb(body, sx, content.0);
-    let area = ScrollArea::TableHorizontal;
-    let look = app.scrollbar_look(area, id.0, sx, thumb.map(|_| body));
+    let area_hscroll = ScrollArea::TableHorizontal;
+    let look = app.scrollbar_look(area_hscroll, id.0, sx, thumb.map(|_| body));
     if let Some(thumb) = thumb {
         crate::view::draw_thumb(frame, &app.palette, thumb, look);
     }
 
     let layout = &mut app.preview.table_layout;
     layout.edges = edges;
+    layout.header_filters = header_filters;
+    layout.clear_filters_btn = Rect::default();
     layout.sheets.clear();
     (layout.bar, layout.bar_max) = (Rect::default(), 0.0);
     if let Some(bar) = bar {
-        draw_bar(app, frame, bar, index, &table);
+        let filter_counts = filtered.then(|| {
+            (
+                display_rows.saturating_sub(1),
+                sheet.row_count().saturating_sub(1),
+            )
+        });
+        draw_bar(app, frame, bar, index, &table, filter_counts);
+    }
+
+    if let Some(anchor) = popover_anchor {
+        filter_popover::draw(app, frame, area, anchor, active_filter.as_ref());
+    } else if open_filter_col.is_some() {
+        app.preview.table_layout.filter_popover = None;
     }
 }
 
 /// 绘制列名或行号的一格：`picked` 时加底色；`centered` 时居中（列名），否则靠右（行号）。
+#[allow(clippy::too_many_arguments)]
 fn draw_label(
     app: &App,
     frame: &mut Frame<'_>,
@@ -335,6 +475,8 @@ fn draw_label(
     label: &str,
     picked: bool,
     centered: bool,
+    accent: bool,
+    right_reserve: f32,
 ) {
     let p = &*app.palette;
     let size = app.fonts.ui_small;
@@ -344,12 +486,19 @@ fn draw_label(
     }
     let text_w = frame.measure(Font::ui(size), label);
     let left = if centered {
-        (cell.x + (cell.w - text_w) / 2.0).round()
+        let avail = (cell.w - right_reserve).max(text_w);
+        (cell.x + (avail - text_w) / 2.0).round()
     } else {
         cell.right() - PAD - text_w
     };
     let baseline = ui_baseline(app, cell, size);
-    let color = if picked { p.text } else { p.text_muted };
+    let color = if accent {
+        p.accent
+    } else if picked {
+        p.text
+    } else {
+        p.text_muted
+    };
     frame.text(Font::ui(size), (left, baseline), label, color, clip);
     if centered {
         let line = Rect::new(cell.right() - 1.0, cell.y, 1.0, cell.h);
@@ -502,7 +651,7 @@ fn draw_cell(app: &App, frame: &mut Frame<'_>, cell: Rect, text: &str, clip: Rec
     };
     let fitted = fit(frame, &shown, size, room, false);
     let baseline = ui_baseline(app, cell, size);
-    let left = if !over && is_numeric(first) {
+    let left = if !over && parse_numeric(first).is_some() {
         cell.right() - PAD - frame.measure(Font::ui(size), &fitted)
     } else {
         cell.x + PAD
@@ -518,9 +667,17 @@ fn draw_cell(app: &App, frame: &mut Frame<'_>, cell: Rect, text: &str, clip: Rec
 
 /// 绘制第 `index` 个文档底部的一栏：左边各张工作表的标签（当前的一张有底色），右边说明表格
 /// 是否被截断。标签超出宽度时横向滚动，滚出的一侧渐隐。
-fn draw_bar(app: &mut App, frame: &mut Frame<'_>, bar: Rect, index: usize, table: &Table) {
+fn draw_bar(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    index: usize,
+    table: &Table,
+    filter_counts: Option<(usize, usize)>,
+) {
     let p = &*app.palette;
     let size = app.fonts.ui_small;
+    let (mx, my) = app.mouse_position();
     frame.surface(bar, p.sidebar_bg);
     frame.rect(Rect::new(bar.x, bar.y, bar.w, 1.0), p.border);
     let Some(view) = app.editor.documents[index].table.as_deref() else {
@@ -529,6 +686,38 @@ fn draw_bar(app: &mut App, frame: &mut Frame<'_>, bar: Rect, index: usize, table
     let (current, mut bar_scroll, revealed) = (view.sheet, view.bar_scroll, view.bar_revealed);
 
     let mut right = bar.right() - 12.0;
+    let mut clear_btn = Rect::default();
+    if let Some((shown, total)) = filter_counts {
+        let clear_label = t!("preview-table-filter-clear-all");
+        let clear_w = frame.measure(Font::ui(size), clear_label) + 14.0;
+        let btn = Rect::new(right - clear_w, bar.y + 6.0, clear_w, bar.h - 12.0);
+        if btn.contains(mx, my) {
+            frame.rect_clipped(btn, [RADIUS_ROW; 4], p.hover, bar);
+        }
+        let baseline = ui_baseline(app, btn, size);
+        frame.text(
+            Font::ui(size),
+            (btn.x + 7.0, baseline),
+            clear_label,
+            p.accent,
+            bar,
+        );
+        clear_btn = btn;
+        right = btn.x - 10.0;
+
+        let summary = t!("preview-table-filter-summary", shown = shown, total = total);
+        let sw = frame.measure(Font::ui(size), &summary);
+        right -= sw;
+        let baseline = ui_baseline(app, bar, size);
+        frame.text(
+            Font::ui(size),
+            (right, baseline),
+            &summary,
+            p.text_muted,
+            bar,
+        );
+        right -= 16.0;
+    }
     if table.sheets.get(current).is_some_and(|s| s.truncated) {
         let note = t!("preview-table-truncated");
         let w = frame.measure(Font::ui(size), note);
@@ -538,6 +727,16 @@ fn draw_bar(app: &mut App, frame: &mut Frame<'_>, bar: Rect, index: usize, table
         right -= 16.0;
     }
     let strip = Rect::new(bar.x + 8.0, bar.y, (right - bar.x - 8.0).max(0.0), bar.h);
+
+    // 仅有多张工作表时绘制工作表标签；单表（如 CSV/TSV）只展示右侧的筛选摘要或截断提示。
+    if table.sheets.len() <= 1 {
+        let layout = &mut app.preview.table_layout;
+        layout.sheets.clear();
+        layout.bar = Rect::default();
+        layout.bar_max = 0.0;
+        layout.clear_filters_btn = clear_btn;
+        return;
+    }
 
     // 各标签的名字、宽度和相对第一个标签的偏移。
     let names: Vec<(String, f32)> = (table.sheets.iter().enumerate())
@@ -604,18 +803,19 @@ fn draw_bar(app: &mut App, frame: &mut Frame<'_>, bar: Rect, index: usize, table
     let left = (scroll / TAB_FADE).min(1.0);
     if left > 0.0 {
         let rect = Rect::new(strip.x, bar.y + 1.0, TAB_FADE, fade_h);
-        frame.with_opacity(left, |frame| fade(frame, rect, p.sidebar_bg, true));
+        frame.with_opacity(left, |frame| fade(app, frame, rect, p.sidebar_bg, true));
     }
     let rest = ((max - scroll) / TAB_FADE).min(1.0);
     if rest > 0.0 {
         let rect = Rect::new(strip.right() - TAB_FADE, bar.y + 1.0, TAB_FADE, fade_h);
-        frame.with_opacity(rest, |frame| fade(frame, rect, p.sidebar_bg, false));
+        frame.with_opacity(rest, |frame| fade(app, frame, rect, p.sidebar_bg, false));
     }
 
     let layout = &mut app.preview.table_layout;
     layout.sheets = tabs;
     layout.bar = strip;
     layout.bar_max = max;
+    layout.clear_filters_btn = clear_btn;
 }
 
 /// 返回各列的宽度（逻辑像素），按前 [`MEASURED_ROWS`] 行中最宽的文字确定。
@@ -648,11 +848,4 @@ fn column_widths(
     }
     app.preview.table_layout.widths = Some((key, widths.clone()));
     widths
-}
-
-/// 文字看起来是不是数字（整数、小数、百分比、带千分位），这样的单元格靠右。
-fn is_numeric(text: &str) -> bool {
-    let text = text.trim();
-    let digits = text.strip_suffix('%').unwrap_or(text).replace(',', "");
-    !digits.is_empty() && digits.parse::<f64>().is_ok_and(f64::is_finite)
 }

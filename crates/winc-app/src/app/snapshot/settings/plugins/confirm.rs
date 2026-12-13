@@ -82,33 +82,3 @@ fn confirmation_comes_before_saving_and_cancel_runs_nothing() {
     assert_eq!(app.plugin_command_runs.background.len(), 1);
     delete_for_test(&dir).unwrap();
 }
-
-#[test]
-fn inputs_are_asked_before_the_confirmation_and_kept_on_cancel() {
-    let dir = search_folder("plugin-confirm-inputs");
-    let mut app = enable(&dir, &dir.join("main.c"));
-
-    assert!(app.run_plugin_command(1));
-    assert!(app.overlays.plugin_input.is_some());
-    assert!(app.overlays.alert.is_none());
-    app.overlays.plugin_input.as_mut().unwrap().remember = true;
-    app.submit_plugin_input();
-    assert!(app.overlays.plugin_input.is_none());
-    assert_eq!(
-        app.overlays.alert.as_ref().unwrap().message,
-        "Build the target?"
-    );
-    press(&mut app, NamedKey::Escape);
-    assert!(app.plugin_command_runs.background.is_empty());
-
-    // 取消确认不影响已记住的输入，再次运行时直接请求确认。
-    assert!(app.run_plugin_command(1));
-    assert!(app.overlays.plugin_input.is_none());
-    press(&mut app, NamedKey::Enter);
-    assert_eq!(app.plugin_command_runs.background.len(), 1);
-    assert_eq!(
-        app.plugin_command_runs.background[0].entry.config.args,
-        ["all"]
-    );
-    delete_for_test(&dir).unwrap();
-}

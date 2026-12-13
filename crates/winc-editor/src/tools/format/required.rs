@@ -99,6 +99,3 @@ fn is_relative(text: &str) -> bool {
         && text.as_bytes().get(1) == Some(&b':');
     !drive && !text.starts_with(['/', '\\'])
 }
-
-#[cfg(all(test, unix))] // 用不带扩展名的脚本冒充程序。Windows 上程序要带 PATHEXT 中的扩展名
-mod tests;

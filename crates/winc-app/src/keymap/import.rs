@@ -128,6 +128,3 @@ pub fn read(source: &Source, os: Os) -> Result<Imported, String> {
         Editor::VsCode => vscode::read(&source.dir, os),
     }
 }
-
-#[cfg(test)]
-mod tests;

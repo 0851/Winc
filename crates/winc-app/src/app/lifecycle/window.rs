@@ -12,6 +12,11 @@ use crate::app::scroll::set_scroll_line;
 const BENCH_PREVIEW_STEP: f32 = 60.0;
 
 impl App {
+    /// 当前窗口是否是独立的设置窗口。
+    pub(crate) fn is_settings_window(&self) -> bool {
+        self.window.settings_only
+    }
+
     /// 是否为光标所在位置最上层的窗口。
     ///
     /// 只在 macOS 上查询，见 [`under_cursor`](crate::macos::under_cursor)；其他系统只把鼠标移动
@@ -88,7 +93,7 @@ impl App {
     ///
     /// 全屏的窗口不直接隐藏，否则留下黑色的全屏空间：还有别的窗口时它随后被关掉，由系统退出
     /// 全屏；否则先退出全屏，完成后再隐藏（[`App::finish_hiding`]）。
-    pub(super) fn hide_window(&mut self) {
+    pub(in crate::app) fn hide_window(&mut self) {
         self.window.hidden = true;
         #[cfg(target_os = "macos")]
         if let Some(window) = (self.window.handle.as_ref()).filter(|w| w.fullscreen().is_some())
@@ -1164,12 +1169,16 @@ pub struct WindowState {
     ///
     /// macOS 上关闭窗口不退出应用，点击程序坞中的图标时重新显示窗口。
     pub(crate) hidden: bool,
+    /// 当前窗口是否仅用于承载独立「设置」界面。
+    pub(crate) settings_only: bool,
     /// 窗口正常显示（未最大化、全屏或最小化）时的大小和位置，关闭时记录。
     ///
     /// 最小化期间不更新；从最小化的窗口打开新窗口时按该位置错开（见 `App::cascade_from`）。
     pub(crate) frame: Option<winc_config::WindowFrame>,
     /// 下一次记录 `frame` 的时刻（见 `App::window_frame_tick`）；没有待记录的变化时为 `None`。
     pub(in crate::app) frame_due: Option<Instant>,
+    /// 最近一次已写入状态文件的（目录键，窗口位置与最大化状态），避免未变化时重复写盘。
+    pub(in crate::app) persisted_frame: Option<(Option<PathBuf>, winc_config::WindowFrame)>,
     /// 窗口是否完全不可见（被遮挡、最小化或位于其他桌面）；不可见时不绘制，窗口画面标记为可清除。
     pub(in crate::app) occluded: bool,
     /// 窗口是否因最小化而尺寸为 0：Windows 上最小化时如此，且不发出 `WindowEvent::Occluded`。
@@ -1212,8 +1221,10 @@ impl Default for WindowState {
             buttons: WindowControls::default(),
             focused: true,
             hidden: false,
+            settings_only: false,
             frame: None,
             frame_due: None,
+            persisted_frame: None,
             occluded: false,
             minimized: false,
             #[cfg(target_os = "macos")]

@@ -406,6 +406,3 @@ fn outside(area: Rect, hole: Option<Rect>) -> Vec<Rect> {
         .filter(|strip| strip.w > 0.0 && strip.h > 0.0)
         .collect()
 }
-
-#[cfg(test)]
-mod tests;

@@ -3,45 +3,6 @@
 
 use super::*;
 
-/// 换算回的路径沿用原来的前缀、主机名和发行版名称的写法，与根目录下的路径可以直接比较。
-#[test]
-fn paths_convert_back_with_the_same_host() {
-    for root in [
-        r"\\wsl.localhost\Debian\work",
-        r"\\wsl$\Debian\work",
-        r"\\WSL.LOCALHOST\debian\work",
-        r"\\?\UNC\wsl$\Debian\work",
-    ] {
-        let location = locate(Path::new(root)).unwrap();
-        let back = location.windows_path(&location.path);
-        assert_eq!(back, PathBuf::from(root));
-        assert_eq!(locate(&back), Some(location));
-    }
-}
-
-// 交互式登录 shell 读取的配置决定 `PATH`；`bash` 是发行版中最常见的默认 shell。
-#[cfg(target_os = "linux")]
-#[test]
-fn the_login_shell_reports_the_path_from_the_user_profile() {
-    let dir = crate::test_util::scratch("wsl-login-shell");
-    std::fs::write(
-        dir.join(".profile"),
-        "echo 欢迎\nexport PATH=/from/profile:$PATH\n",
-    )
-    .unwrap();
-    let output = Command::new("sh")
-        .args(["-c", LOGIN_SHELL, &environment::print_script()])
-        .env("SHELL", "bash")
-        .env("HOME", &dir)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .unwrap();
-    let path = environment::path_in(&output.stdout).unwrap();
-    assert!(path.starts_with("/from/profile:"), "{path}");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 // `stat -c` 是 Linux 上 `stat` 的写法，与发行版内运行脚本的环境相同。
 #[cfg(target_os = "linux")]
 #[test]

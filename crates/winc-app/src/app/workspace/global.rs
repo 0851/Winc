@@ -474,6 +474,7 @@ impl App {
     /// 点击侧栏的搜索按钮时不预填：只是切到这一页。
     pub(in crate::app) fn show_global_search(&mut self, replace: bool, seed: Option<String>) {
         self.set_sidebar_view(SidebarView::Search);
+        self.sync_search_history_fields();
 
         if !self.panels.sidebar.visible {
             self.set_sidebar(true);
@@ -483,6 +484,8 @@ impl App {
             && seed != self.panels.global.query.text()
         {
             self.panels.global.query.remember();
+            let q = self.panels.global.query.text().to_owned();
+            self.record_search_history(&q);
             self.panels.global.query.set_text(&seed);
             self.global_changed(true);
         } else {
@@ -679,6 +682,7 @@ impl App {
                 };
                 self.set_focus(focus);
             }
+            PanelButton::History => self.open_search_history(true),
             PanelButton::Case => {
                 g.case_sensitive = !g.case_sensitive;
                 self.global_changed(true);

@@ -151,8 +151,6 @@ impl Json {
 
     /// 是对象且有键 `key` 时返回该键的值，否则返回 `None`。
     pub fn get(&self, key: &str) -> Option<&Json> {
-        #[cfg(test)]
-        reads::note(self, key);
         self.as_object()?.get(key)
     }
 
@@ -761,32 +759,3 @@ impl<'a> Parser<'a> {
 
 #[cfg(test)]
 mod tests;
-
-/// 测试中记录 [`Json::get`] 在哪个值上读取了哪个键。
-#[cfg(test)]
-pub(crate) mod reads {
-    use std::cell::RefCell;
-
-    use super::Json;
-
-    thread_local! {
-        static READS: RefCell<Option<Vec<(usize, String)>>> = const { RefCell::new(None) };
-    }
-
-    /// 运行 `run`，返回其结果和其间每次读取的值地址与键。
-    pub(crate) fn record<T>(run: impl FnOnce() -> T) -> (T, Vec<(usize, String)>) {
-        READS.with_borrow_mut(|reads| *reads = Some(Vec::new()));
-        let value = run();
-        let reads = READS.with_borrow_mut(Option::take).unwrap_or_default();
-        (value, reads)
-    }
-
-    /// 正在记录时记下一次读取。
-    pub(super) fn note(value: &Json, key: &str) {
-        READS.with_borrow_mut(|reads| {
-            if let Some(reads) = reads {
-                reads.push((std::ptr::from_ref(value).addr(), key.to_owned()));
-            }
-        });
-    }
-}

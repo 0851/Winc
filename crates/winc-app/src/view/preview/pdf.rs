@@ -9,7 +9,16 @@ use cpui_render::{Font, Frame, Rect};
 
 use crate::app::preview::pdf::{GAP, PdfTool, ZOOM_RANGE};
 use crate::app::{App, Hover};
-use crate::theme::RADIUS_POPUP;
+use crate::theme::{Palette, RADIUS_POPUP};
+
+/// 页面与缩略图的占位底色：深色主题贴合编辑器底色，浅色主题保持纸张纯白。
+fn page_bg(p: &Palette) -> cpui_render::Color {
+    if p.dark {
+        p.editor_bg
+    } else {
+        cpui_render::Color::hex(0xffffff)
+    }
+}
 
 /// 缩略图栏的宽度（逻辑像素）。
 const STRIP_WIDTH: f32 = 136.0;
@@ -34,6 +43,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let Some(Ok(pages)) = app.preview.pdf.pages.clone() else {
         return;
     };
+    let (border, bg) = (p.border, page_bg(p));
+    app.preview
+        .pdf
+        .sync_dark_theme(p.dark.then_some((p.editor_bg, p.text)));
     let scale = frame.scale();
     // 位图按物理像素对齐：位置和大小都取整到物理像素，绘制时不经插值，线条和文字保持清晰。
     let snap = |v: f32| (v * scale).round() / scale;
@@ -93,8 +106,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             dh as f32 / scale,
         );
         // 页面四周一圈细边框与背景区分，裁剪到正文区域内：滚出顶部的页不画到标签栏上。
-        frame.rect_clipped(page.inset(-1.0, -1.0), 0.0, p.border, body);
-        frame.rect_clipped(page, 0.0, cpui_render::Color::hex(0xffffff), body);
+        frame.rect_clipped(page.inset(-1.0, -1.0), 0.0, border, body);
+        frame.rect_clipped(page, 0.0, bg, body);
         match app.preview.pdf.rendered.get(&i) {
             Some(pixels) if (pixels.width, pixels.height) == (dw, dh) => {
                 frame.pixels((page.x, page.y), dw, dh, &pixels.rgba, body);
@@ -106,7 +119,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 if let Some(reason) = app.preview.pdf.failed.get(&(i, w)) {
                     draw_failure(app, frame, page.intersect(body), reason);
                 } else if let Some(thumb) = app.preview.pdf.thumbs.get(&i) {
-                    // 缩略图栏已有这一页：渲染完成前先放大显示，不显示白色底。
+                    // 缩略图栏已有这一页：渲染完成前先放大显示，不显示空白底。
                     frame.pixels_scaled(page, thumb.width, thumb.height, &thumb.rgba, body);
                 }
             }
@@ -141,10 +154,20 @@ fn draw_strip(
     rects: &[Rect],
     current: usize,
 ) -> Vec<(usize, u32, u32)> {
-    let p = &*app.palette;
-    frame.surface_clipped(strip, 0.0, p.sidebar_bg, visible);
+    let (sidebar_bg, border, accent, text_color, text_muted, thumb_bg) = {
+        let p = &*app.palette;
+        (
+            p.sidebar_bg,
+            p.border,
+            p.accent,
+            p.text,
+            p.text_muted,
+            page_bg(p),
+        )
+    };
+    frame.surface_clipped(strip, 0.0, sidebar_bg, visible);
     let edge = Rect::new(strip.right() - 1.0, strip.y, 1.0, strip.h);
-    frame.rect_clipped(edge, 0.0, p.border, visible);
+    frame.rect_clipped(edge, 0.0, border, visible);
 
     // 各项在栏内的位置（顶部，缩略图高度），相对内容顶部。
     let mut y = THUMB_GAP;
@@ -190,11 +213,11 @@ fn draw_strip(
             continue;
         }
         let (line, color, label) = match i == current {
-            true => (2.0, p.accent, p.text),
-            false => (1.0, p.border, p.text_muted),
+            true => (2.0, accent, text_color),
+            false => (1.0, border, text_muted),
         };
         frame.rect_clipped(thumb.inset(-line, -line), 0.0, color, visible);
-        frame.rect_clipped(thumb, 0.0, cpui_render::Color::hex(0xffffff), visible);
+        frame.rect_clipped(thumb, 0.0, thumb_bg, visible);
         let ready =
             |px: &&std::sync::Arc<winc_preview::image::Pixels>| px.width == w && px.height == h;
         if let Some(pixels) = app.preview.pdf.thumbs.get(&i).filter(ready) {
@@ -233,11 +256,16 @@ fn draw_failure(app: &App, frame: &mut Frame<'_>, page: Rect, reason: &str) {
     let tw = frame.measure(Font::ui(size), &text);
     let row = Rect::new(page.x, page.y + page.h / 2.0 - 12.0, page.w, 24.0);
     let baseline = crate::view::ui_baseline(app, row, size);
+    let color = if app.palette.dark {
+        app.palette.text_muted
+    } else {
+        cpui_render::Color::hex(FAILURE_TEXT)
+    };
     frame.text(
         Font::ui(size),
         ((page.x + (page.w - tw) / 2.0).round(), baseline),
         &text,
-        cpui_render::Color::hex(FAILURE_TEXT),
+        color,
         page,
     );
 }

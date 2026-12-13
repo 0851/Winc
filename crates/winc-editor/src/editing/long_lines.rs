@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use winc_core::Lines;
-use winc_core::text::{Behind, MAX_LINE_CHARS};
+use winc_core::text::{Behind, CellRule, MAX_LINE_CHARS};
 
 use crate::document::Document;
 use crate::navigation::bookmarks::Bookmarks;
@@ -169,7 +169,7 @@ impl LongCols {
     }
 
     /// 扫描紧接已扫描部分的一段文字 `text`。
-    fn scan(&mut self, text: &str, tab_width: usize) {
+    fn scan(&mut self, text: &str, rule: CellRule) {
         let mut rest = text;
         while !rest.is_empty() {
             // 到下一处记录之前的一串可见 ASCII 字符各占一列，整串计入，不逐个查表。
@@ -179,7 +179,7 @@ impl LongCols {
                 .unwrap_or(room);
             let step = match (plain, rest.chars().next()) {
                 (0, Some(c)) => {
-                    self.cells += self.behind.cells(c, self.cells, tab_width);
+                    self.cells += self.behind.cells(c, self.cells, rule);
                     self.done += 1;
                     c.len_utf8()
                 }
@@ -210,8 +210,8 @@ enum Until {
     Cell(usize),
 }
 
-/// 列索引缓存的键：（行号，Tab 宽度）。
-type ColsKey = (usize, usize);
+/// 列索引缓存的键：（行号，列宽规则）。
+type ColsKey = (usize, CellRule);
 
 /// 文字段缓存的键：列索引的键，以及这一段起止处的字符序号。
 type SpanKey = (ColsKey, usize, usize);
@@ -263,14 +263,15 @@ impl Document {
         }
         self.whole.all = all;
         // 大文件换行时原本就按整行断开。
-        if let (Some(wrap), false) = (self.wrap_width(), self.is_large()) {
+        if let (Some((width, tab_width)), false) = (self.wrap_width(), self.is_large()) {
             let limits = Limits {
                 base: self.wrap_limit(),
                 whole: Some(&self.whole),
                 inlays: Some(&self.inlays),
             };
+            let rule = CellRule::new(tab_width, self.render_controls());
             self.folds
-                .set_wrap(&self.text, Some(wrap), limits, self.revision);
+                .set_wrap(&self.text, Some((width, rule)), limits, self.revision);
         }
         true
     }
@@ -293,7 +294,7 @@ impl Document {
         until: Until,
         f: impl FnOnce(&LongCols, usize) -> R,
     ) -> Option<R> {
-        let (line, tab_width) = key;
+        let (line, rule) = key;
         if !self.whole.has(line) {
             return None;
         }
@@ -353,7 +354,7 @@ impl Document {
             }
             let more = want.clamp(EXTEND_MIN, EXTEND_MAX);
             let to = (cols.done + more.next_multiple_of(COL_STRIDE)).min(cols.len);
-            cols.scan(&text.substring(start + cols.done, start + to), tab_width);
+            cols.scan(&text.substring(start + cols.done, start + to), rule);
             // 读到的文字比记录的短（不应出现）时以读到的为准，避免反复读取。
             if cols.done < to {
                 cols.len = cols.done;
@@ -375,7 +376,7 @@ impl Document {
         cells: Range<usize>,
         tab_width: usize,
     ) -> Option<Arc<LineSpan>> {
-        let key = (line, tab_width);
+        let key = (line, self.cell_rule(tab_width));
         let until = Until::Cell(cells.end);
         let (from, to, ends, start) = self.with_cols(key, until, |cols, start| {
             let from = cols.before_cell(cells.start);
@@ -412,7 +413,11 @@ impl Document {
     /// 不读取文字：列索引尚未延伸到行尾时，其后的部分按每个字符一列估计，随索引的延伸
     /// （[`Document::long_lines_epoch`] 变化）趋于准确。
     pub fn whole_line_cells(&self, line: usize, tab_width: usize) -> Option<(usize, bool)> {
-        self.with_cols((line, tab_width), Until::Col(0), |cols, _| cols.width())
+        self.with_cols(
+            (line, self.cell_rule(tab_width)),
+            Until::Col(0),
+            |cols, _| cols.width(),
+        )
     }
 
     /// 同 [`Document::col_to_cell`]，用于显示整行的超长行；其他行返回 `None`。
@@ -422,14 +427,15 @@ impl Document {
         col: usize,
         tab_width: usize,
     ) -> Option<usize> {
-        let key = (line, tab_width);
+        let rule = self.cell_rule(tab_width);
+        let key = (line, rule);
         let (from, to, start) = self.with_cols(key, Until::Col(col), |cols, start| {
             (cols.before_col(col), col.min(cols.len), start)
         })?;
         let (from, mut cells) = from;
         let mut behind = self.behind_at(start, from);
         for c in self.text.substring(start + from, start + to).chars() {
-            cells += behind.cells(c, cells, tab_width);
+            cells += behind.cells(c, cells, rule);
         }
         Some(cells)
     }
@@ -450,7 +456,8 @@ impl Document {
         cell: usize,
         tab_width: usize,
     ) -> Option<usize> {
-        let key = (line, tab_width);
+        let rule = self.cell_rule(tab_width);
+        let key = (line, rule);
         let (from, to, start) = self.with_cols(key, Until::Cell(cell), |cols, start| {
             let from = cols.before_cell(cell);
             (from, (from.0 + COL_STRIDE).min(cols.len), start)
@@ -459,7 +466,7 @@ impl Document {
         let text = self.text.substring(start + from, start + to);
         let mut behind = self.behind_at(start, from);
         for (i, c) in text.chars().enumerate() {
-            let width = behind.cells(c, at, tab_width);
+            let width = behind.cells(c, at, rule);
             if at + width > cell {
                 return Some(from + i + usize::from(cell - at > width / 2));
             }

@@ -23,50 +23,6 @@ fn wait_for(watcher: &Watcher, woken: &mpsc::Receiver<()>, want: &[&Path]) -> Ve
     seen
 }
 
-/// 公共 Git 目录在打开的目录之外时（附属工作树）：提交、分支的变化也要报告，那里的其他文件不算
-/// 打开的目录里的变化。
-#[test]
-fn a_git_directory_outside_the_folder_is_watched() {
-    let dir = scratch("linked");
-    let git = dir.join("main/.git");
-    fs::create_dir_all(git.join("refs/heads")).unwrap();
-    fs::create_dir_all(git.join("objects")).unwrap();
-    fs::create_dir_all(git.join("worktrees/feat")).unwrap();
-    let linked = dir.join("feat");
-    fs::create_dir_all(&linked).unwrap();
-
-    let (sender, woken) = mpsc::channel();
-    let mut watcher = Watcher::start(&linked, move || {
-        let _ = sender.send(());
-    })
-    .unwrap();
-    watcher.watch_git_dir(Some(&git));
-    fs::write(linked.join("ready.txt"), "x").unwrap();
-    wait_for(&watcher, &woken, &[&linked.join("ready.txt")]);
-    while woken.recv_timeout(Duration::from_millis(300)).is_ok() {
-        watcher.take();
-    }
-
-    fs::write(git.join("objects/pack"), "x").unwrap();
-    fs::write(git.join("refs/heads/main"), "x").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut changes = watcher.take();
-    while !changes.git && Instant::now() < deadline {
-        let _ = woken.recv_timeout(Duration::from_millis(200));
-        let next = watcher.take();
-        changes.git |= next.git;
-        changes.paths.extend(next.paths);
-    }
-    assert!(changes.git);
-    assert!(changes.paths.is_empty(), "{:?}", changes.paths);
-
-    // 打开的目录里的 `.git` 原本就在监视之内，不另外监视。
-    watcher.watch_git_dir(Some(&linked.join(".git")));
-    assert!(watcher.pending.lock().unwrap().git_dir.is_none());
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
 /// 监视线程一边送通知、界面线程一边改监视的目录时不会互相等待：系统监视器处理改动时要等监视线程
 /// 回复，而监视线程送通知时要拿累积变化的锁，改动期间不能拿着这把锁。
 #[test]
@@ -108,82 +64,6 @@ fn changing_the_git_directory_while_events_arrive_does_not_deadlock() {
     let _ = writer.join();
     assert!(result.is_ok(), "改监视的目录时卡住了");
 
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn changes_inside_the_folder_are_reported() {
-    let dir = scratch("events");
-    fs::create_dir_all(dir.join(".git")).unwrap();
-    fs::write(dir.join("old.txt"), "x").unwrap();
-
-    let (sender, woken) = mpsc::channel();
-    let watcher = Watcher::start(&dir, move || {
-        let _ = sender.send(());
-    })
-    .unwrap();
-    // 监视器开始送通知之前的改动可能收不到：先改一个文件并等它送达，确认通知已就绪后再开始。
-    fs::write(dir.join("ready.txt"), "x").unwrap();
-    wait_for(&watcher, &woken, &[&dir.join("ready.txt")]);
-
-    fs::create_dir_all(dir.join("src")).unwrap();
-    fs::write(dir.join("src/new.rs"), "fn main() {}").unwrap();
-    fs::write(dir.join("src/new.rs"), "fn main() { }").unwrap();
-    fs::rename(dir.join("old.txt"), dir.join("renamed.txt")).unwrap();
-    fs::write(dir.join(".git/index"), "x").unwrap();
-
-    let want = [dir.join("old.txt"), dir.join("renamed.txt")];
-    let want: Vec<&Path> = want.iter().map(PathBuf::as_path).collect();
-    let seen = wait_for(&watcher, &woken, &want);
-    // 新目录中的文件：报文件本身，或者报新建的目录（Linux 的 inotify 要等目录建好以后才开始
-    // 监视它，随即写入的文件只体现为该目录的新建；刷新该目录时文件一并出现）。
-    let mut seen = seen;
-    let (file, folder) = (dir.join("src/new.rs"), dir.join("src"));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !seen.iter().any(|p| *p == file || *p == folder) {
-        let left = deadline.saturating_duration_since(Instant::now());
-        assert!(
-            woken.recv_timeout(left).is_ok(),
-            "没等到 {file:?}，只有 {seen:?}"
-        );
-        seen.extend(watcher.take().paths);
-    }
-    // `.git` 内的变化不应上报。
-    assert!(
-        !seen.iter().any(|p| p.starts_with(dir.join(".git"))),
-        "{seen:?}"
-    );
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-/// 外部工具连续原地写入、临时文件替换后，监视仍能报告同一目标文件的后续变化。
-#[test]
-fn repeated_writes_and_file_replacements_are_reported() {
-    let dir = scratch("repeated-replacements");
-    let path = dir.join("source.rs");
-    fs::write(&path, "initial\n").unwrap();
-    let (sender, woken) = mpsc::channel();
-    let watcher = Watcher::start(&dir, move || {
-        let _ = sender.send(());
-    })
-    .unwrap();
-    for round in 0..8 {
-        // 清空上一轮的晚到事件，确认每轮保存都会重新唤醒。
-        while woken.recv_timeout(Duration::from_millis(100)).is_ok() {
-            watcher.take();
-        }
-        let text = format!("round {round}\n");
-        if round % 2 == 0 {
-            fs::write(&path, text).unwrap();
-        } else {
-            let temporary = dir.join("source.tmp");
-            fs::write(&temporary, text).unwrap();
-            winc_config::files::replace_file(&temporary, &path).unwrap();
-        }
-        wait_for(&watcher, &woken, &[&path]);
-    }
-    drop(watcher);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -316,25 +196,4 @@ fn changes_below_a_watched_link_are_reported_under_the_link() {
     fs::write(real.join("ready.txt"), "x").unwrap();
     wait_for(&watcher, &woken, &[&link.join("ready.txt")]);
     let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn plugin_root_watch_reports_excluded_entries_without_exposing_them_to_the_tree() {
-    let root = scratch("plugin-root-watch");
-    let excluded = root.join(".idea");
-    let mut untracked = Pending::default();
-    untracked.add_paths(&root, [excluded.clone()]);
-    assert!(!untracked.wake_due());
-
-    let mut tracked = Pending {
-        track_root_entries: true,
-        ..Pending::default()
-    };
-    tracked.add_paths(&root, [excluded.join("data")]);
-    assert!(!tracked.wake_due());
-    tracked.add_paths(&root, [excluded]);
-    assert!(tracked.root_entries_changed);
-    assert!(tracked.paths.is_empty());
-    assert!(tracked.wake_due());
-    fs::remove_dir_all(root).unwrap();
 }

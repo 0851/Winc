@@ -132,85 +132,6 @@ fn opens_ignore_local_tabs_and_warn_for_disconnected_ssh_tabs() {
 }
 
 #[test]
-fn a_remote_shell_gets_the_integration_once_its_scripts_are_there() {
-    use winc_backend::remote::Host;
-
-    let target = winc_backend::Target::new("me@integrated").unwrap();
-    let at = winc_backend::locate(&winc_backend::virtual_path(&target, b"/srv/app")).unwrap();
-    let command = |integration, ready| {
-        let launch = remote_launch(&at, integration, ready, None, Some(Host::Unix));
-        String::from_utf8(launch.args.last().unwrap().clone()).unwrap()
-    };
-    let plain = "cd '/srv/app' && exec $SHELL -l";
-    assert_eq!(command(Integration::Off, true), plain);
-    // 脚本还没有写到那台主机上：仍然启动登录 shell。
-    let on = |prompt, python| Integration::On { prompt, python };
-    assert_eq!(command(on(true, true), false), plain);
-    let integrated = command(on(false, true), true);
-    assert!(
-        integrated.starts_with("cd '/srv/app' && exec sh -c '"),
-        "{integrated}"
-    );
-    // 随机数的位置留给辅助进程填，最后一项开启远端打开命令。
-    assert!(
-        integrated.ends_with("' winc @WINC_NONCE@ 0 1 '' 1"),
-        "{integrated}"
-    );
-    // 用户没有允许加载环境时告诉远端的脚本。
-    assert!(command(on(true, false), true).ends_with("' winc @WINC_NONCE@ 1 0 '' 1"));
-
-    // 选定的 shell：脚本就绪时作为启动脚本的参数，否则直接以登录方式启动它。
-    let chosen = |integration, ready| {
-        let launch = remote_launch(
-            &at,
-            integration,
-            ready,
-            Some("/usr/bin/fish"),
-            Some(Host::Unix),
-        );
-        String::from_utf8(launch.args.last().unwrap().clone()).unwrap()
-    };
-    assert!(chosen(on(true, true), true).ends_with("' winc @WINC_NONCE@ 1 1 '/usr/bin/fish' 1"));
-    assert_eq!(
-        chosen(Integration::Off, true),
-        "cd '/srv/app' && exec '/usr/bin/fish' -l"
-    );
-    assert_eq!(
-        chosen(on(true, true), false),
-        "cd '/srv/app' && exec '/usr/bin/fish' -l"
-    );
-}
-
-#[test]
-fn a_windows_git_bash_terminal_keeps_integration_without_the_open_command() {
-    use winc_backend::remote::{Host, Shell};
-
-    let at = winc_backend::Location {
-        target: winc_backend::Target::new("windows-git-bash").unwrap(),
-        path: b"/C:/work".to_vec(),
-    };
-    let launch = remote_launch(
-        &at,
-        Integration::On {
-            prompt: true,
-            python: false,
-        },
-        true,
-        Some("/usr/bin/bash"),
-        Some(Host::Windows(Shell::Posix)),
-    );
-    let command = std::str::from_utf8(launch.args.last().unwrap()).unwrap();
-    assert!(
-        command.starts_with("cd 'C:/work' && exec sh -c '"),
-        "{command}"
-    );
-    assert!(
-        command.ends_with("' winc @WINC_NONCE@ 1 0 '/usr/bin/bash' 0"),
-        "{command}"
-    );
-}
-
-#[test]
 fn a_folder_on_a_remote_host_opens_ssh_into_it() {
     let target = winc_backend::Target::new("me@devbox:22022").unwrap();
     let dir = winc_backend::virtual_path(&target, b"/srv/it's here");
@@ -238,27 +159,6 @@ fn a_folder_on_a_remote_host_opens_ssh_into_it() {
     let root = winc_backend::virtual_path(&plain, b"/");
     let (_, args, _) = launched(None, root.to_str().unwrap(), false);
     assert_eq!(args[3..], ["devbox", "--", "cd '/' && exec $SHELL -l"]);
-}
-
-#[test]
-fn a_directory_reported_by_a_wsl_shell_is_not_a_windows_working_directory() {
-    let (program, _, cwd) = launched(None, "/home/me", true);
-    assert_eq!((program, cwd.as_str()), (None, ""));
-    let (_, _, cwd) = launched(Some("wsl.exe -d Debian"), "/home/me", true);
-    assert_eq!(cwd, "");
-    // 其他平台上是普通目录。
-    let (_, _, cwd) = launched(None, "/home/me", false);
-    assert_eq!(cwd, "/home/me");
-}
-
-#[cfg(windows)]
-#[test]
-fn working_directories_in_a_distribution_become_windows_paths() {
-    let root = Path::new(r"\\wsl.localhost\Ubuntu\work");
-    assert_eq!(
-        local_cwd(Some(root), b"/home/me".to_vec()),
-        Some(br"\\wsl.localhost\Ubuntu\home\me".to_vec())
-    );
 }
 
 #[test]

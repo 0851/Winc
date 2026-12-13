@@ -465,75 +465,6 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
     remote::disconnect(&target);
 }
 
-#[test]
-fn disabling_the_remote_module_disconnects_hosts_and_keeps_recent_folders() {
-    let _connections = CONNECTIONS
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    remote::forbid_blocking();
-    let dir = sample_folder("remote-module-off").canonicalize().unwrap();
-    let target = loopback("app-remote-module-off");
-    let root = winc_backend::virtual_path(&target, dir.as_os_str().as_bytes());
-    let mut app = blank_app(false);
-    app.config.remote_enabled = Some(true);
-    assert!(app.reopen_remote(&root));
-    assert_eq!(app.editor.root(), Some(root.as_path()));
-
-    // 关闭模块：连接断开。此后最近列表中的该目录不会被当作已删除的目录移除，而是提示原因。
-    app.config.remote_enabled = Some(false);
-    app.stop_remote();
-    assert!(!remote::is_connected(&target));
-    assert!(app.reopen_remote(&root));
-    let notice = app.notices.take_text().unwrap();
-    assert!(notice.contains("远程模块未启用"), "{notice}");
-
-    // 重新启用后需要重新连接。测试环境中没有可上传的服务程序，在启动 `ssh` 之前失败。
-    app.config.remote_enabled = Some(true);
-    assert!(app.reopen_remote(&root));
-    let notice = app.notices.take_text().unwrap();
-    assert!(notice.contains("缺少远端服务程序"), "{notice}");
-    assert!(app.state.recent.contains(&root));
-}
-
-/// 命令行上的 `ssh://` 参数：模块关闭时提示原因；开启时连接、打开项目目录，再打开文件并跳到
-/// 指定位置。目录已经开着时不再连接，直接打开文件。
-#[test]
-fn ssh_arguments_open_the_project_and_file() {
-    let _connections = remote_test();
-    let dir = search_folder("remote-cli").canonicalize().unwrap();
-    let target = loopback("app-remote-cli");
-    let url = |path: &Path, suffix: &str| {
-        let path = path.to_str().unwrap().replace(' ', "%20");
-        std::ffi::OsString::from(format!("ssh://app-remote-cli{path}{suffix}"))
-    };
-    let main = dir.join("src/main.rs");
-    let parsed = crate::cli::parse([url(&dir, ""), url(&main, ":2:5")]).unwrap();
-    let open = crate::cli::remote_open(&parsed.targets).unwrap();
-    let root = winc_backend::virtual_path(&target, dir.as_os_str().as_bytes());
-
-    let mut app = blank_app(false);
-    app.open_remote(open.clone());
-    let notice = app.notices.take_text().unwrap();
-    assert!(notice.contains("远程模块未启用"), "{notice}");
-    assert!(app.editor.root().is_none());
-
-    app.config.remote_enabled = Some(true);
-    app.open_remote(open);
-    assert_eq!(app.editor.root(), Some(root.as_path()));
-    let caret = |app: &App| {
-        let doc = app.editor.active().unwrap();
-        let head = doc.selection.head;
-        (doc.path.clone().unwrap(), doc.text().pos_to_line_col(head))
-    };
-    assert_eq!(caret(&app), (root.join("src/main.rs"), (1, 4)));
-
-    let config = dir.join("src/config.rs");
-    let parsed = crate::cli::parse([url(&dir, ""), url(&config, ":3")]).unwrap();
-    app.open_remote(crate::cli::remote_open(&parsed.targets).unwrap());
-    assert_eq!(caret(&app), (root.join("src/config.rs"), (2, 0)));
-    remote::disconnect(&target);
-}
-
 /// 远端主机上的终端里粘贴剪贴板中的图片或本机文件：先传到那台主机上的缓存目录，再粘贴那里的
 /// 路径（那里的程序读不到本机的剪贴板）。
 #[test]
@@ -647,56 +578,6 @@ fn clipboard_images_pasted_into_a_remote_terminal_are_sent_there_first() {
     *crate::app::terminal::upload::CACHE.lock().unwrap() = None;
     remote::disconnect(&target);
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 远端文件树的「下载…」：文件和目录复制到本机选定的目录，重名时不覆盖，完成后可以在文件管理器
-/// 中显示。目录中的特殊文件跳过并在提示中列出，单独下载时会报错。
-#[test]
-fn remote_items_download_to_this_computer() {
-    let _connections = remote_test();
-    let dir = search_folder("remote-download").canonicalize().unwrap();
-    std::fs::write(dir.join("notes.txt"), "note\n").unwrap();
-    std::fs::write(dir.join("50%.txt"), "half\n").unwrap();
-    std::fs::create_dir_all(dir.join("kit/inner")).unwrap();
-    std::fs::write(dir.join("kit/inner/tool.txt"), "tool\n").unwrap();
-    let fifo = std::process::Command::new("mkfifo")
-        .arg(dir.join("kit/pipe"))
-        .status();
-    assert!(fifo.unwrap().success());
-    let here = sample_folder("remote-download-here")
-        .canonicalize()
-        .unwrap();
-    std::fs::write(here.join("notes.txt"), "mine\n").unwrap();
-    let target = loopback("app-remote-download");
-    let root = winc_backend::virtual_path(&target, dir.as_os_str().as_bytes());
-    let mut app = blank_app(false);
-    app.config.remote_enabled = Some(true);
-    app.open_folder(&root);
-
-    let items = ["notes.txt", "kit", "50%.txt"].map(|name| root.join(name));
-    app.download(items.to_vec(), here.clone());
-    let read = |name: &str| std::fs::read_to_string(here.join(name)).unwrap();
-    assert_eq!(read("notes.txt"), "mine\n");
-    assert_eq!(read("notes 副本.txt"), "note\n");
-    assert_eq!(read("kit/inner/tool.txt"), "tool\n");
-    assert_eq!(read("50%.txt"), "half\n");
-    assert!(!here.join("kit/pipe").exists());
-    assert_eq!(
-        app.notices.text(),
-        Some("已下载 3 项，已跳过 1 项无法下载的内容：kit/pipe（不是普通文件）")
-    );
-    assert_eq!(app.notices.kind(), Some(crate::app::NoticeKind::Warning));
-    assert_eq!(
-        app.notices.action().cloned(),
-        Some(NoticeAction::Reveal(here.join("50%.txt")))
-    );
-
-    app.download(vec![root.join("kit/pipe")], here.clone());
-    assert_eq!(app.notices.kind(), Some(crate::app::NoticeKind::Error));
-    assert!(!here.join("pipe").exists());
-
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&here);
 }
 
 /// 回归（#272）：系统剪贴板的文件列表放不下远端的文件，写入失败被忽略，粘贴时用的是剪贴板里

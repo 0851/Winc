@@ -269,6 +269,8 @@ struct Props {
     filters_linear: bool,
     pixelated: bool,
     font: text::Font,
+    /// CSS 自定义属性（`--*`），随元素树继承；未使用变量时为 `None`，不额外分配。
+    vars: Option<Arc<HashMap<String, String>>>,
 }
 
 impl Default for Props {
@@ -292,6 +294,7 @@ impl Default for Props {
             filters_linear: true,
             pixelated: false,
             font: text::Font::default(),
+            vars: None,
         }
     }
 }

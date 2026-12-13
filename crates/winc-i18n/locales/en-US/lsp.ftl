@@ -30,6 +30,7 @@ lsp-progress-title = { $server } · { $title }
 lsp-progress-title-percent = { $server } · { $title } · { $percent }%
 lsp-failed-reason = Could not start “{ $server }”: { $error }
 lsp-elsewhere = Language server features for this file are provided in another window
+lsp-origin-project = Using the language server from { $project }
 
 ## Status bar menu and problem list.
 

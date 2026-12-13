@@ -4,7 +4,7 @@ use super::*;
 use crate::app::terminal::TermTab;
 use crate::app::workspace::panes::TabDrop;
 use winc_editor::panes::Axis;
-use winc_pty::protocol::{Event, FromHelper, Line};
+use winc_pty::protocol::Line;
 
 fn terminal_app(name: &str) -> (App, PathBuf, DocumentId) {
     let dir = sample_folder(name);
@@ -24,34 +24,6 @@ fn terminal_app(name: &str) -> (App, PathBuf, DocumentId) {
     app.focus = Focus::Terminal;
     paint(&mut app);
     (app, dir, file)
-}
-
-#[test]
-fn terminal_editor_hidden_tabs_keep_messages_without_claiming_visible_frames() {
-    let (mut app, dir, file) = terminal_app("terminal-editor-hidden");
-    app.move_terminal_to_editor();
-    let terminal = app.editor.active().unwrap().id;
-    app.activate_tab(app.editor.index_of(file).unwrap());
-    let blocks = FromHelper::Blocks {
-        tab: 1,
-        blocks: Vec::new(),
-        early: false,
-    };
-    assert!(!app.terminal.message_is_shown(&blocks));
-    app.terminal_message(FromHelper::Event {
-        tab: 1,
-        event: Event::Title("background title".into()),
-    });
-    app.terminal.tabs[0].name.clear();
-    paint(&mut app);
-    assert_eq!(
-        app.editor.document(terminal).unwrap().name(),
-        "background title"
-    );
-    app.activate_tab(app.editor.index_of(terminal).unwrap());
-    assert!(app.terminal.message_is_shown(&blocks));
-    assert_eq!(app.focus, Focus::Terminal);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

@@ -197,6 +197,7 @@ impl Original {
     /// 把内容切成约 `count` 段并行扫描，再按顺序合并各段的检查点。
     fn index(&mut self, count: u64, progress: Option<&ReadProgress>) -> io::Result<()> {
         let bounds = segment_bounds(&self.file, self.base, self.len, count)?;
+        let stride = CheckpointStride::for_len(self.len);
 
         // 每段使用一个后台线程；线程不能借用 `self.file`，因此克隆文件句柄后以 `Arc` 共享。
         let file = Arc::new(self.file.try_clone()?);
@@ -204,7 +205,14 @@ impl Original {
         let bounds: Arc<[u64]> = bounds.into();
         let progress = progress.cloned();
         let segments = crate::background::split(parts, parts, move |i| {
-            scan_segment(&file, base, bounds[i], bounds[i + 1], progress.as_ref())
+            scan_segment(
+                &file,
+                base,
+                bounds[i],
+                bounds[i + 1],
+                stride,
+                progress.as_ref(),
+            )
         })
         .into_iter()
         .collect::<io::Result<Vec<_>>>()?;
@@ -373,7 +381,7 @@ fn segment_bounds(file: &Handle, base: u64, len: u64, count: u64) -> io::Result<
 
     for k in 1..count {
         let last = *bounds.last().expect("至少有起点");
-        let mut at = (len * k / count).max(last);
+        let mut at = (((u128::from(len) * u128::from(k)) / u128::from(count)) as u64).max(last);
 
         while at < len {
             let n = file.read_full(base + at, &mut buf[..(len - at).min(PROBE as u64) as usize])?;
@@ -400,6 +408,26 @@ fn segment_bounds(file: &Handle, base: u64, len: u64, count: u64) -> io::Result<
     Ok(bounds)
 }
 
+/// 检查点步长：4 GiB 以内保持默认 4 KiB / 64 KiB，超大文件按大小自适应放大，
+/// 把检查点内存控制在约 24 MiB 以内（1M 条 × 24 B）。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CheckpointStride {
+    min_bytes: u64,
+    max_bytes: u64,
+}
+
+impl CheckpointStride {
+    pub(super) fn for_len(len: u64) -> Self {
+        const MAX_CHECKPOINTS: u64 = 1 << 20;
+        let min_bytes = (len / MAX_CHECKPOINTS).max(CHECKPOINT_MIN_BYTES);
+        let max_bytes = min_bytes.saturating_mul(16).max(CHECKPOINT_BYTES);
+        Self {
+            min_bytes,
+            max_bytes,
+        }
+    }
+}
+
 /// 扫描内容中 `from..to`（字节偏移）这一段：设置检查点、统计换行和字符、找出最长的行、校验 UTF-8。
 ///
 /// `from` 必须是行首。
@@ -408,10 +436,11 @@ pub(super) fn scan_segment(
     base: u64,
     from: u64,
     to: u64,
+    stride: CheckpointStride,
     progress: Option<&ReadProgress>,
 ) -> io::Result<Segment> {
-    // 相邻检查点至少相距 `CHECKPOINT_MIN_BYTES`，个数不超过这个上界：一次分配到位，不扩容。
-    let mut checkpoints = Vec::with_capacity(((to - from) / CHECKPOINT_MIN_BYTES) as usize + 1);
+    // 相邻检查点至少相距 `stride.min_bytes`，个数不超过这个上界：一次分配到位，不扩容。
+    let mut checkpoints = Vec::with_capacity(((to - from) / stride.min_bytes) as usize + 1);
     let mut last = Checkpoint {
         line: 0,
         byte: from,
@@ -482,9 +511,8 @@ pub(super) fn scan_segment(
                 line_start = at + 1;
 
                 let bytes = line_start - last.byte;
-                if (segment.newlines - last.line >= CHECKPOINT_LINES
-                    && bytes >= CHECKPOINT_MIN_BYTES)
-                    || bytes >= CHECKPOINT_BYTES
+                if (segment.newlines - last.line >= CHECKPOINT_LINES && bytes >= stride.min_bytes)
+                    || bytes >= stride.max_bytes
                 {
                     segment.chars += count(&chunk[counted..=i]);
                     counted = i + 1;
@@ -503,12 +531,12 @@ pub(super) fn scan_segment(
                 progress.add(take as u64);
             }
 
-            // 块尾位于一行中间，且距这一行最近的记录已超过 `CHECKPOINT_BYTES`：在块尾记录位置。
+            // 块尾位于一行中间，且距这一行最近的记录已超过 `stride.max_bytes`：在块尾记录位置。
             let recorded = segment
                 .marks
                 .last()
                 .map_or(last.byte, |m| m.byte.max(last.byte));
-            if segment.end > line_start && segment.end - recorded >= CHECKPOINT_BYTES {
+            if segment.end > line_start && segment.end - recorded >= stride.max_bytes {
                 segment.marks.push(Checkpoint {
                     line: segment.newlines,
                     byte: segment.end,

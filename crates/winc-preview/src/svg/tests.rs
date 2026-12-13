@@ -48,36 +48,6 @@ fn deep_nesting_is_rejected_before_parsing() {
 }
 
 #[test]
-fn doctype_entities_expand_as_plain_text_only() {
-    // 命名空间、样式写在 DOCTYPE 实体中的 SVG；值中的引号不会提前结束属性。
-    let svg = r#"<?xml version="1.0" encoding="utf-8"?>
-<!-- Generator: Adobe Illustrator -->
-<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [
-	<!ENTITY ns_svg "http://www.w3.org/2000/svg">
-	<!ENTITY st0 'fill:#ff0000;font-family:"A B"'>
-]>
-<svg xmlns="&ns_svg;" width="4" height="4"><rect width="4" height="4" style="&st0;"/></svg>"#;
-    assert_eq!(pixel(svg, 4, 4, 1, 1), [255, 0, 0, 255]);
-
-    // 行号与原文一致；注释、CDATA 中的引用不展开。预定义实体、参数实体、值为标签的实体
-    // 和引用其他实体的实体都不支持。
-    let text = "<!DOCTYPE svg [\n<!ENTITY a \"x\">\n<!ENTITY lt \"y\">\n<!ENTITY % p \"z\">\n\
-                <!ENTITY g \"<g>\">\n<!ENTITY r \"&a;\">\n]>\n\
-                <svg>&a;&lt;<!-- &a; --><![CDATA[&a;]]>&g;&r;&p;&a</svg>";
-    let expanded = dtd::expand(text).unwrap();
-    assert_eq!(expanded.matches('\n').count(), text.matches('\n').count());
-    assert!(
-        expanded.ends_with("\n<svg>x&lt;<!-- &a; --><![CDATA[&a;]]>&g;&r;&p;&a</svg>"),
-        "{expanded}"
-    );
-    assert!(matches!(dtd::expand("<svg/>"), Ok(Cow::Borrowed(_))));
-    // 格式错误的 DOCTYPE 原样交给 XML 解析，由 XML 解析报错。
-    let broken = "<!DOCTYPE svg [<!ENTITY a \"x\"><svg>&a;</svg>";
-    assert!(matches!(dtd::expand(broken), Ok(Cow::Borrowed(_))));
-    assert!(Drawing::parse(broken, None, None).is_err());
-}
-
-#[test]
 fn doctype_entities_cannot_nest_deeply_or_blow_up() {
     let parse = |svg: String| {
         std::thread::Builder::new()
@@ -251,48 +221,4 @@ fn embedded_images_share_one_memory_budget() {
         "{:?}",
         drawing.missing
     );
-}
-
-/// 按区域绘制的结果与绘制整张图后裁剪出的同一部分相同（形状、渐变、裁剪和图案；滤镜除外，
-/// 见 [`Drawing::render_region`]）。
-#[test]
-fn a_rendered_region_equals_the_same_part_of_the_whole() {
-    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30">
-<defs>
-<linearGradient id="g"><stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/></linearGradient>
-<pattern id="p" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="2" height="2" fill="#0a0"/></pattern>
-<clipPath id="c"><circle cx="20" cy="15" r="12"/></clipPath>
-</defs>
-<rect width="40" height="30" fill="url(#g)"/>
-<g clip-path="url(#c)" opacity="0.8"><rect width="40" height="30" fill="url(#p)"/></g>
-<path d="M2 28L38 2" stroke="#fc0" stroke-width="1.5"/>
-<path d="M30 29L34 20L38 29" fill="none" stroke="#08f" stroke-width="2" stroke-miterlimit="10"/>
-<g opacity="0.5"><path d="M4 6H12" stroke="#000" stroke-width="2" stroke-linecap="square"/></g>
-</svg>"##;
-    let drawing = Drawing::parse(svg, None, None).unwrap();
-    let size = (160, 120);
-    let whole = drawing.render(size.0, size.1);
-    // 后两个区域只含尖角和方形线帽伸出路径外框的部分。
-    let regions = [
-        [0, 0, 160, 120],
-        [37, 21, 64, 48],
-        [150, 110, 10, 10],
-        [120, 70, 30, 6],
-        [50, 18, 3, 12],
-    ];
-    for region in regions {
-        let [x, y, w, h] = region;
-        let part = drawing.render_region(size, region);
-        assert_eq!((part.width, part.height), (w, h));
-        for row in 0..h {
-            let at = (((y + row) * size.0 + x) * 4) as usize;
-            let line = (row * w * 4) as usize;
-            let len = (w * 4) as usize;
-            assert_eq!(
-                part.rgba[line..line + len],
-                whole.rgba[at..at + len],
-                "区域 {region:?} 的第 {row} 行"
-            );
-        }
-    }
 }

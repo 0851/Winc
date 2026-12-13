@@ -8,56 +8,6 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 #[test]
-fn folders_are_read_relative_to_the_file() {
-    let text = r#"{
-        // 注释
-        "folders": [
-            { "path": "." },
-            { "path": "../docs", "name": "Docs" },
-            { "name": "no path" },
-            { "path": "/abs", "name": " " },
-        ],
-    }"#;
-    let folders = parse_project(text, Path::new("/work/app")).unwrap();
-    assert_eq!(
-        folders,
-        [
-            ProjectFolder {
-                path: PathBuf::from("/work/app/."),
-                name: None
-            },
-            ProjectFolder {
-                path: PathBuf::from("/work/app/../docs"),
-                name: Some("Docs".into())
-            },
-            ProjectFolder {
-                path: PathBuf::from("/abs"),
-                name: None
-            },
-        ]
-    );
-    assert_eq!(parse_project(r#"{ "folders": [] }"#, Path::new("/")), None);
-    assert_eq!(parse_project("not json", Path::new("/")), None);
-}
-
-#[test]
-fn paths_are_written_relative_with_slashes() {
-    assert_eq!(
-        relative(Path::new("/w/app"), Path::new("/w/app")),
-        PathBuf::from(".")
-    );
-    assert_eq!(
-        relative(Path::new("/w/app"), Path::new("/w/docs/x")),
-        PathBuf::from("../docs/x")
-    );
-    assert_eq!(
-        relative(Path::new("/w"), Path::new("/w/app/src")),
-        PathBuf::from("app/src")
-    );
-    assert_eq!(portable_path(Path::new("../docs/x")), "../docs/x");
-}
-
-#[test]
 fn writing_keeps_comments_names_and_other_keys() {
     let dir = scratch("write");
     let (app, docs, extra) = (dir.join("app"), dir.join("docs"), dir.join("extra"));

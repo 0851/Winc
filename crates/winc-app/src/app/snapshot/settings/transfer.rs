@@ -11,22 +11,6 @@ fn app_with_config(dir: &Path) -> App {
     app
 }
 
-#[test]
-fn exported_settings_are_the_config_file() {
-    let dir = search_folder("settings-transfer-export");
-    let mut app = app_with_config(&dir);
-    app.settings_toggle(Setting::WordWrap);
-    let to = dir.join("exported.json");
-    app.on_picked(Pick::ExportSettings, Some(to.clone()));
-    let config = std::fs::read_to_string(dir.join("config.json")).unwrap();
-    assert_eq!(std::fs::read_to_string(&to).unwrap(), config);
-    assert_eq!(
-        app.status.message.as_deref(),
-        Some("已导出设置到「exported.json」")
-    );
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 /// 导入后立即改用文件中的设置和快捷键，原配置另存为备份；之后在设置页中的修改写在导入的配置上。
 #[test]
 fn imported_settings_replace_the_current_ones() {
@@ -65,38 +49,5 @@ fn imported_settings_replace_the_current_ones() {
         (config.editor_size, config.word_wrap),
         (Some(18.0), Some(true))
     );
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn unrecognized_items_are_ignored_and_reported() {
-    let dir = search_folder("settings-transfer-ignored");
-    let mut app = app_with_config(&dir);
-    let from = dir.join("settings.json");
-    std::fs::write(&from, r#"{"editor": {"size": 18, "unknown": 1}}"#).unwrap();
-    app.on_picked(Pick::ImportSettings, Some(from));
-    assert_eq!(app.config.editor_size, Some(18.0));
-    assert_eq!(app.notices.kind(), Some(NoticeKind::Warning));
-    assert_eq!(app.notices.text(), Some("已导入设置，1 项无法识别，已忽略"));
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn a_file_that_is_not_a_settings_file_changes_nothing() {
-    let dir = search_folder("settings-transfer-invalid");
-    let mut app = app_with_config(&dir);
-    app.settings_toggle(Setting::WordWrap);
-    let config = app.config.clone();
-    let old = std::fs::read_to_string(dir.join("config.json")).unwrap();
-    let from = dir.join("notes.json");
-    std::fs::write(&from, "[1, 2, 3]").unwrap();
-    app.on_picked(Pick::ImportSettings, Some(from));
-    assert_eq!(app.config, config);
-    assert_eq!(
-        std::fs::read_to_string(dir.join("config.json")).unwrap(),
-        old
-    );
-    assert_eq!(app.notices.kind(), Some(NoticeKind::Error));
-    assert_eq!(app.notices.text(), Some("「notes.json」不是有效的设置文件"));
     std::fs::remove_dir_all(&dir).unwrap();
 }

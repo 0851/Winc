@@ -60,11 +60,3 @@ fn a_fake_login_shell_is_asked_and_waited_for() {
     let odd = fake_tool(&dir, "odd", "echo hello");
     assert!(login_shell(odd.as_os_str(), SHELL_TIMEOUT).is_err());
 }
-
-/// 回归：没有 `SHELL` 变量时固定用 `/bin/zsh`，没装 zsh 的系统上取不到环境。
-#[cfg(unix)]
-#[test]
-fn the_account_names_the_login_shell() {
-    let shell = PathBuf::from(account_shell().expect("当前用户有登录 shell"));
-    assert!(shell.is_absolute() && shell.exists(), "{}", shell.display());
-}

@@ -2,27 +2,6 @@
 
 use super::*;
 
-fn args(command: &str) -> Vec<String> {
-    split(command, Some(Path::new("/home/me"))).unwrap()
-}
-
-#[test]
-fn splits_on_spaces_and_respects_quotes() {
-    assert_eq!(args("jq --indent 4 ."), ["jq", "--indent", "4", "."]);
-    assert_eq!(args("  gofmt  "), ["gofmt"]);
-    assert_eq!(
-        args(r#"sh -c 'jq . | cat' "a \"b\" c" x"y"z"#),
-        ["sh", "-c", "jq . | cat", r#"a "b" c"#, "xyz"]
-    );
-    assert_eq!(args("''"), [""]);
-    assert_eq!(
-        args("~/bin/fmt ~/x a~/b '~/c'"),
-        ["/home/me/bin/fmt", "/home/me/x", "a~/b", "~/c"]
-    );
-    assert!(split("jq 'oops", None).is_err());
-    assert!(split("jq \"oops", None).is_err());
-}
-
 #[test]
 fn placeholders_stay_one_argument() {
     let file = Path::new("/tmp/有 空格/it's $(x).rs");

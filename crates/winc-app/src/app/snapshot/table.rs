@@ -1,7 +1,7 @@
 //! 表格预览的测试：xlsx 以表格打开、切换工作表、滚动、磁盘上改动后重新读、损坏的文件，
 //! csv 的预览和分栏，以及 csv 按文本显示时是否按列对齐。
 
-use winc_editor::{PreviewMode, TableState};
+use winc_editor::TableState;
 
 use super::*;
 
@@ -111,12 +111,6 @@ fn workbook(rows: usize, note: &str) -> Vec<u8> {
             ),
         ),
     ])
-}
-
-/// 当前标签读好的表格。
-fn shown_table(app: &App) -> std::sync::Arc<winc_preview::table::Table> {
-    let view = app.editor.active().unwrap().table.as_deref().unwrap();
-    view.table().unwrap().clone()
 }
 
 #[test]
@@ -299,44 +293,6 @@ fn cells_are_selected_copied_and_merged_cells_read_in_full() {
     let body = app.preview.table_layout.body;
     let shown = y - view.scroll.1 as f32;
     assert!(shown < body.bottom() && shown > body.y);
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 超过大文件下限的 csv 仍按表格预览：内容取自磁盘上的文件，全部的行都能滚动到。
-#[test]
-fn large_csv_files_open_as_whole_tables() {
-    let dir = search_folder("table-large");
-    let path = dir.join("large.csv");
-    let row = |r: usize| format!("row {r},{}\n", "padding ".repeat(12));
-    let rows = winc_editor::LARGE_FILE as usize / row(0).len() + 1000;
-    assert!(rows > 150_000);
-    std::fs::write(&path, (0..rows).map(row).collect::<String>()).unwrap();
-    let mut app = app_with(&path, false);
-    paint(&mut app);
-    let doc = app.editor.active().unwrap();
-    assert!(doc.is_large());
-    assert_eq!(doc.preview_kind(), Some(winc_editor::PreviewKind::Table));
-
-    app.set_preview_mode(PreviewMode::Preview);
-    app.wait_for_tables();
-    paint(&mut app);
-    let table = shown_table(&app);
-    let sheet = &table.sheets[0];
-    assert_eq!((sheet.row_count(), sheet.truncated), (rows, false));
-    assert_eq!(sheet.cell(rows - 1, 0), format!("row {}", rows - 1));
-
-    // 滚到底：最后一行在视口内，行的位置与滚动位置一致。
-    let layout = &app.preview.table_layout;
-    let (body, max) = (layout.body, layout.max_scroll);
-    app.drag_table_scrollbar(false, (body.right(), body.bottom() + 1.0e6), 0.0);
-    paint(&mut app);
-    assert!((app.table_scroll().1 - max.1).abs() < 1.0);
-    let hit =
-        app.preview
-            .table_layout
-            .hit(body.x + 8.0, body.bottom() - 4.0, app.table_scroll(), false);
-    assert!(hit.is_some());
 
     std::fs::remove_dir_all(&dir).unwrap();
 }

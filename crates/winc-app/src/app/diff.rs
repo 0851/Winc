@@ -891,12 +891,14 @@ impl App {
         let resizing = self.text_width_changing();
         let (editor, cell) = (self.layout.editor, self.metrics.cell);
         let line_height = self.fonts.line_height;
+        let controls = self.render_control_characters();
         let Some(doc) = self.editor.active_mut() else {
             return false;
         };
         let Some(view) = doc.diff.as_deref_mut() else {
             return false;
         };
+        view.set_render_controls(controls);
         if resizing && wrap && view.is_wrapping() {
             return true;
         }

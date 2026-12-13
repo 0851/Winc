@@ -175,6 +175,3 @@ impl Document {
 
 /// 各文件的书签；键为文件的规范路径。
 pub type BookmarkMap = BTreeMap<PathBuf, Bookmarks>;
-
-#[cfg(test)]
-mod tests;

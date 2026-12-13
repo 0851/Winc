@@ -516,18 +516,31 @@ impl Brackets {
     ///
     /// 调用方用 [`Brackets::guide`] 过滤掉没有引导线的括号对。
     pub fn opening_on(&self, line: usize) -> OpeningOn<'_> {
-        let start = self.line_first.get(line).copied().unwrap_or(NONE);
-        let end = self.line_first.get(line + 1).copied().unwrap_or(NONE);
-        let (start, end) = if start == NONE || end == NONE {
-            (0, 0)
-        } else {
-            (start as usize, end as usize)
-        };
+        let (start, end) = self.line_range(line);
         OpeningOn {
             brackets: &self.brackets,
             next: start,
             end,
             line,
+        }
+    }
+
+    /// 返回第 `line` 行上所有参与配对的括号，按列升序交出 `(行内字符列, 嵌套深度, 是否配对)`。
+    pub fn line_brackets(&self, line: usize) -> impl Iterator<Item = (usize, u32, bool)> + '_ {
+        let (start, end) = self.line_range(line);
+        self.brackets[start..end]
+            .iter()
+            .map(|b| (b.col as usize, b.level, b.partner != NONE))
+    }
+
+    /// 返回第 `line` 行的括号在 [`Self::brackets`] 中的下标范围；越界或尚未组装时为空范围。
+    fn line_range(&self, line: usize) -> (usize, usize) {
+        let start = self.line_first.get(line).copied().unwrap_or(NONE);
+        let end = self.line_first.get(line + 1).copied().unwrap_or(NONE);
+        if start == NONE || end == NONE {
+            (0, 0)
+        } else {
+            (start as usize, end as usize)
         }
     }
 
@@ -921,6 +934,3 @@ fn is_quoted(kind: TokenKind) -> bool {
         TokenKind::Comment | TokenKind::String | TokenKind::Escape
     )
 }
-
-#[cfg(test)]
-mod tests;

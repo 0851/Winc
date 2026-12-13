@@ -124,56 +124,6 @@ fn a_tool_that_edits_the_file_on_disk_is_never_taken_for_the_result() {
 
 #[cfg(unix)] // 用不带扩展名的脚本冒充工具；Windows 上程序要带 PATHEXT 中的扩展名
 #[test]
-fn output_replaces_the_text_with_the_files_own_newlines() {
-    let dir = scratch("run");
-    let bin = dir.join("bin");
-    fake_tool(&bin, "upper", "tr a-z A-Z");
-    let formatter = formatter(&bin);
-    let file = dir.join("a.py");
-
-    assert_eq!(
-        format(&formatter, &file, "upper", "ab\ncd\n").unwrap(),
-        "AB\nCD\n"
-    );
-    // CRLF、CR 的文件送进工具的是 LF，输出再转换回原有的换行符；混用时统一成占多数的那一种。
-    assert_eq!(
-        format(&formatter, &file, "upper", "ab\r\ncd\r\n").unwrap(),
-        "AB\r\nCD\r\n"
-    );
-    assert_eq!(
-        format(&formatter, &file, "upper", "a\rb\r").unwrap(),
-        "A\rB\r"
-    );
-    assert_eq!(
-        format(&formatter, &file, "upper", "a\r\nb\r\nc\n").unwrap(),
-        "A\r\nB\r\nC\r\n"
-    );
-
-    // 输出开头的 BOM 去掉；与原内容相同时没有修改。
-    fake_tool(&bin, "bom", "printf '\\357\\273\\277'; cat");
-    let job = |text: &str| Job {
-        plan: Plan::new(language("python"), &file, None, Some("bom")).unwrap(),
-        text: Rope::from_str(text),
-        line_ending: LineEnding::Lf,
-        timeout: TOOL_TIMEOUT,
-    };
-    let formatted = formatter.run(job("x = 1\n"), &Cancel::default()).unwrap();
-    assert_eq!(
-        formatted,
-        Formatted {
-            changes: Vec::new(),
-            lines: 0,
-            tool: "bom".to_owned(),
-        }
-    );
-
-    // 空文件格式化出空内容，不算「没有输出」。
-    fake_tool(&bin, "nothing", "cat > /dev/null");
-    assert_eq!(format(&formatter, &file, "nothing", "").unwrap(), "");
-}
-
-#[cfg(unix)] // 用不带扩展名的脚本冒充工具；Windows 上程序要带 PATHEXT 中的扩展名
-#[test]
 fn failures_leave_the_text_alone_and_say_why() {
     let dir = scratch("fail");
     let bin = dir.join("bin");

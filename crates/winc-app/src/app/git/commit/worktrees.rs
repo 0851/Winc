@@ -19,10 +19,11 @@ pub(crate) enum WorktreeLine {
 }
 
 impl App {
-    /// 返回工作树一组展开时标题下面的各行：最多 [`WORKTREE_ROWS`] 行，其中总包含当前工作树。
+    /// 返回工作树一组展开时标题下面的各行：自动高度时最多 [`WORKTREE_ROWS`] 行（总包含当前工作树）；
+    /// 手动调整高度后列出全部工作树并在组内滚动。
     pub(crate) fn worktree_lines(&self) -> Vec<WorktreeLine> {
         let places = self.worktree_places();
-        if places.len() <= WORKTREE_ROWS {
+        if self.git.commit.worktrees.custom_height.is_some() || places.len() <= WORKTREE_ROWS {
             return (0..places.len()).map(WorktreeLine::Place).collect();
         }
         let room = WORKTREE_ROWS - 1;
@@ -41,6 +42,8 @@ impl App {
     pub(crate) fn track_worktree_height(&mut self) {
         let (settled, clock) = (self.worktree_settled_height(), self.section_clock());
         self.git.commit.worktrees.track(settled, clock);
+        let max_scroll = self.worktree_max_scroll();
+        self.git.commit.worktrees.scroll = self.git.commit.worktrees.scroll.clamp(0.0, max_scroll);
     }
 
     /// 返回底部各组高度过渡所用的时钟；上一帧尚未读到仓库的状态时为 `None`，各组直接到位。
@@ -62,21 +65,42 @@ impl App {
     }
 
     /// 返回工作树一组不在过渡中时的高度（逻辑像素）。
-    fn worktree_settled_height(&self) -> f32 {
+    pub(super) fn worktree_settled_height(&self) -> f32 {
         if !self.git_has_worktrees() {
             return 0.0;
         }
         if self.git.commit.worktrees.open {
-            DRAWER_CLOSED + self.worktree_lines().len() as f32 * COMMIT_ROW
+            self.git
+                .commit
+                .worktrees
+                .custom_height
+                .unwrap_or_else(|| DRAWER_CLOSED + self.worktree_lines().len() as f32 * COMMIT_ROW)
         } else {
             DRAWER_CLOSED
         }
     }
 
+    /// 返回工作树一组展开时标题下方可滚动的行区域；收起或未显示时为 `None`。
+    pub(crate) fn worktree_rows_area(&self) -> Option<Rect> {
+        if !self.git.commit.worktrees.open {
+            return None;
+        }
+        drawer_rows_area(self.commit_parts().worktrees?)
+    }
+
+    /// 返回工作树一组的最大竖直滚动距离（逻辑像素）。
+    pub(crate) fn worktree_max_scroll(&self) -> f32 {
+        let Some(rows) = self.worktree_rows_area() else {
+            return 0.0;
+        };
+        (self.worktree_lines().len() as f32 * COMMIT_ROW - rows.h).max(0.0)
+    }
+
     /// 返回工作树一组标题上箭头的角度比例，见 [`Drawer::chevron`]。
     pub(crate) fn worktree_chevron(&self) -> f32 {
-        let span = self.worktree_lines().len() as f32 * COMMIT_ROW;
-        (self.git.commit.worktrees).chevron(self.worktree_settled_height(), span)
+        let settled = self.worktree_settled_height();
+        let span = (settled - DRAWER_CLOSED).max(0.0);
+        (self.git.commit.worktrees).chevron(settled, span)
     }
 
     /// 收起或展开工作树一组。

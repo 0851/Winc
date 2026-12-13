@@ -87,6 +87,16 @@ preview-table-no-sheets = 工作簿中无可显示的工作表
 preview-table-empty = 此工作表为空
 preview-table-truncated = 表格过大，仅显示前一部分
 preview-table-sheet = 工作表 { $number }
+preview-table-sort-asc = 升序排列
+preview-table-sort-desc = 降序排列
+preview-table-filter-placeholder = 搜索值…
+preview-table-filter-select-all = 全选
+preview-table-filter-reset = 重置
+preview-table-filter-blanks = (空白)
+preview-table-filter-empty = 无匹配项
+preview-table-filter-truncated = 仅列出前 { $limit } 个唯一值
+preview-table-filter-summary = 显示 { $shown } / { $total } 行
+preview-table-filter-clear-all = 清除筛选
 
 ## 在浏览器中打开
 preview-browser-open = 在浏览器中打开

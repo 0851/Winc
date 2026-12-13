@@ -7,6 +7,28 @@ use crate::app::Focus;
 use crate::icons::Direction;
 use crate::layout::SearchButton;
 
+/// 绘制查找条或全局搜索面板的搜索历史下拉按钮。
+pub(super) fn draw_history_button(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    clip: Rect,
+    hovered: bool,
+    global: bool,
+) {
+    let p = &*app.palette;
+    let active = app.search_history_open(global);
+    draw_button(frame, p, rect, clip, hovered, active);
+    let color = if active {
+        p.accent
+    } else if app.state.search_history.is_empty() {
+        p.text_dim
+    } else {
+        p.text_muted
+    };
+    icons::history(frame, center(rect), color, clip);
+}
+
 /// 绘制查找条（⌘F、⌥⌘F）：浮在编辑区右上角，内含查找输入框，展开后含替换输入框。
 pub(super) fn draw_search(app: &mut App, frame: &mut Frame<'_>) {
     // 绘制时需要更新输入框中记录的几何信息：先将输入框从 `app` 中取出，绘制后放回。
@@ -153,6 +175,15 @@ fn draw_search_bar(
             p.text_dim
         },
         bar,
+    );
+
+    draw_history_button(
+        app,
+        frame,
+        parts.history,
+        bar,
+        hovered(SearchButton::History),
+        false,
     );
 
     // 匹配计数靠查找区域右端，在第一行的高度上居中。

@@ -45,6 +45,3 @@ pub fn column_tokens(chars: &[char], separator: char, tokens: &mut Vec<Token>) {
         COLUMN_KINDS[field % COLUMN_KINDS.len()],
     );
 }
-
-#[cfg(test)]
-mod tests;

@@ -66,6 +66,8 @@ pub enum DialogPart {
     NewWindow,
     /// 新建分支的「创建后签出」。
     Checkout,
+    /// 新建分支的「跟踪所选远程分支」。
+    Track,
 }
 
 /// 新建工作树对话框的整套几何；绘制、悬停和点击都从这里取位置。

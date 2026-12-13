@@ -73,12 +73,30 @@ impl App {
             (None, None) => panel.bottom(),
         };
         // 储藏、工作树两组紧贴卡片：标题行到卡片的留白与到上沿分隔线的相同。
-        let h = self.stash_section_height();
+        // 侧栏较矮时两组按剩余空间收束，避免挤压上方改动列表的最小可用高度（`HISTORY_LIST_KEEP`）。
         let stash_bottom = card.map_or(above, |card| card.y);
+        let budget = (stash_bottom - list_y - HISTORY_LIST_KEEP).max(0.0);
+        let worktrees_raw = self.worktree_section_height();
+        let worktrees_min = if worktrees_raw > 0.0 {
+            if self.git.commit.worktrees.open {
+                DRAWER_MIN_OPEN.min(worktrees_raw)
+            } else {
+                DRAWER_CLOSED.min(worktrees_raw)
+            }
+        } else {
+            0.0
+        };
+        let stash_cap = (budget - worktrees_min)
+            .max(DRAWER_CLOSED)
+            .min((stash_bottom - list_y).max(0.0));
+        let h = self.stash_section_height().min(stash_cap);
         let stashes = (h > 0.0).then(|| Rect::new(panel.x, stash_bottom - h, panel.w, h));
         // 工作树一组在储藏上面，两组之间没有间隔。
-        let h = self.worktree_section_height();
         let bottom = stashes.map_or(stash_bottom, |rect| rect.y);
+        let worktree_cap = (bottom - list_y - HISTORY_LIST_KEEP)
+            .max(DRAWER_CLOSED)
+            .min((bottom - list_y).max(0.0));
+        let h = worktrees_raw.min(worktree_cap);
         let worktrees = (h > 0.0).then(|| Rect::new(panel.x, bottom - h, panel.w, h));
         // 提交历史一组在工作树上面，同样没有间隔。侧栏较矮时它先让出高度：给改动列表留足
         // `HISTORY_LIST_KEEP`，组内露出的行变少（可以滚动）；连标题都放不下时不显示。

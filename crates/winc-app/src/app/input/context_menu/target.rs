@@ -161,6 +161,10 @@ pub enum MenuTarget {
     TabList,
     /// 编辑区有终端时标签栏的「+」弹出的菜单：新建文件、新建终端。
     NewTab,
+    /// 右键点击标签栏「+」按钮：新建文件、打开文件/目录、最近打开的文件等。
+    NewTabContext,
+    /// 搜索历史下拉列表：`true` 为全局搜索面板，`false` 为编辑区查找条。
+    SearchHistory(bool),
     /// LaTeX 预览右上角的错误数弹出的错误列表。
     LatexProblems,
     /// 状态栏中的语言服务器菜单。

@@ -286,13 +286,6 @@ impl LineChanges {
         self.oid.as_deref().map(|oid| &oid[..oid.len().min(7)])
     }
 
-    /// 测试用：返回文件 `path` 在 `HEAD` 中的内容（基准）；尚未读取或不显示标记时返回 `None`。
-    /// Git 的界面测试只在 Unix 上运行。
-    #[cfg(all(test, unix))]
-    pub(crate) fn base(&self, path: &std::path::Path) -> Option<&str> {
-        self.bases.get(path)?.as_deref()
-    }
-
     /// 返回文档 `doc` 已计算的改动所依据的基准内容；没有改动或基准已作废时返回 `None`。
     fn base_of(&self, doc: &Document) -> Option<Arc<str>> {
         match self.marks.get(&doc.id)?.base {
@@ -338,13 +331,11 @@ impl App {
         else {
             return BaseState::None;
         };
-        if let Some(root) = self.git.root.as_deref()
-            && path.starts_with(root)
-        {
+        if let Some((root, resolved)) = self.repo_of(&path) {
             match self.git.changes.bases.get(&path) {
                 None => {
                     if self.git.changes.pending.insert(path.clone()) {
-                        self.fetch_base(path, doc.encoding);
+                        self.fetch_base(root, path, resolved, doc.encoding);
                     }
                     return BaseState::Pending;
                 }
@@ -513,16 +504,19 @@ impl App {
         self.git.changes.marks.insert(id, marks);
     }
 
-    fn fetch_base(&mut self, path: PathBuf, encoding: winc_editor::Encoding) {
-        let Some(root) = self.git.root.clone() else {
-            return;
-        };
+    fn fetch_base(
+        &mut self,
+        root: PathBuf,
+        path: PathBuf,
+        resolved: PathBuf,
+        encoding: winc_editor::Encoding,
+    ) {
         let sender = self.git.changes.results.0.clone();
         let epoch = self.git.changes.epoch;
         self.spawn_git(UserEvent::GitBase, move |tool| {
             let text = tool
                 .ok()
-                .and_then(|git| git.head_content(&root, &path, &Cancel::default()).ok())
+                .and_then(|git| git.head_content(&root, &resolved, &Cancel::default()).ok())
                 .flatten()
                 .filter(|bytes| bytes.len() as u64 <= LARGE_FILE && !looks_binary(bytes))
                 .map(|bytes| Arc::from(decode_known(&bytes, encoding)));

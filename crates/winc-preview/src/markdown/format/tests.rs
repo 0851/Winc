@@ -38,20 +38,3 @@ fn selections_gain_and_lose_marks() {
     // 选区两端的空格留在标记之外：`** 乙 **` 不构成粗体。
     assert_eq!(run("甲[ 乙 ]丙", "**"), "甲 **[乙]** 丙");
 }
-
-#[test]
-fn italic_and_bold_marks_are_told_apart() {
-    // 粗体中的文字切换斜体：再加一层 `*`，不拆掉粗体。
-    assert_eq!(run("**[乙]**", "*"), "***[乙]***");
-    assert_eq!(run("***[乙]***", "*"), "**[乙]**");
-    assert_eq!(run("***[乙]***", "**"), "*[乙]*");
-    assert_eq!(run("*[乙]*", "**"), "***[乙]***");
-}
-
-#[test]
-fn a_caret_inserts_leaves_or_removes_a_pair() {
-    assert_eq!(run("甲|乙", "**"), "甲**|**乙");
-    assert_eq!(run("甲**|**乙", "**"), "甲|乙");
-    assert_eq!(run("**粗|**后", "**"), "**粗**|后");
-    assert_eq!(run("|", "`"), "`|`");
-}

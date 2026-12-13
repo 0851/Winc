@@ -54,21 +54,32 @@ pub(super) fn next_code_line(text: impl Fn(usize) -> Option<String>, from: usize
         .map(|(n, _)| n)
 }
 
-/// 把 Python 代码 `code` 发给交互式解释器的字节，末尾带回车。
+/// 发给 Python 交互式解释器的输入字节，分为立即写入与延后写入两段。
+pub(super) struct PythonInput {
+    /// 立即写入的代码字节。
+    pub now: Vec<u8>,
+    /// 延后单独写入的回车字节。Python 3.14 交互式解释器会将与粘贴结束序列紧邻到达的回车当作
+    /// 粘贴内容中的换行，使代码停在输入行不执行。
+    pub later: Vec<u8>,
+}
+
+/// 生成将 Python 代码 `code` 发给交互式解释器执行的字节序列。
 ///
-/// 解释器开着括号粘贴（Python 3.13 起）时整段粘贴，多行或复合语句再补一个回车结束输入；没有
-/// 时逐行输入：去掉空行（块中间的空行会提前结束块），缩进的块结束处和末尾补一个空行。
-pub(super) fn python_bytes(code: &str, modes: Modes) -> Vec<u8> {
+/// 解释器开启括号粘贴（Python 3.13 起）时整段粘贴，多行或复合语句再补一个回车结束输入，回车
+/// 放入 [`PythonInput::later`]；未开启时逐行写入：去除会提前结束缩进块的空行，并在缩进块结束处
+/// 与末尾补空行。
+pub(super) fn python_bytes(code: &str, modes: Modes) -> PythonInput {
     let lines: Vec<&str> = code.lines().filter(|l| !l.trim().is_empty()).collect();
     let compound = lines.len() > 1 || lines.first().is_some_and(|l| l.trim_end().ends_with(':'));
     let mut bytes = Vec::new();
     if modes.has(Modes::BRACKETED_PASTE) {
         input::paste(&lines.join("\n"), modes, &mut bytes);
-        bytes.push(b'\r');
-        if compound {
-            bytes.push(b'\r');
-        }
-        return bytes;
+        let later = if compound {
+            b"\r\r".to_vec()
+        } else {
+            b"\r".to_vec()
+        };
+        return PythonInput { now: bytes, later };
     }
     for (i, line) in lines.iter().enumerate() {
         let word = line.trim_start();
@@ -86,7 +97,10 @@ pub(super) fn python_bytes(code: &str, modes: Modes) -> Vec<u8> {
     {
         bytes.push(b'\r');
     }
-    bytes
+    PythonInput {
+        now: bytes,
+        later: Vec::new(),
+    }
 }
 
 /// 行首空白的宽度（Tab 算一列，同一文件里的缩进只用来比较深浅）。

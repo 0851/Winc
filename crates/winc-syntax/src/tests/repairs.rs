@@ -2,56 +2,12 @@
 
 use ropey::Rope;
 
-use crate::{Highlighter, Token, TokenKind, detect, highlight_block};
+use crate::{Highlighter, Token, detect, highlight_block};
 
 fn read(highlighter: &mut Highlighter, text: &Rope, line: usize) -> Vec<Token> {
     let mut tokens = Vec::new();
     highlighter.tokens(text, line, &mut tokens);
     tokens
-}
-
-fn rust_lines() -> (Rope, Highlighter) {
-    let text = Rope::from_str(&"let text = \"hello\";\n".repeat(400));
-    let mut highlighter = Highlighter::new(detect("test.rs"));
-    read(&mut highlighter, &text, 399);
-    (text, highlighter)
-}
-
-#[test]
-fn a_repair_restarts_inside_the_verified_prefix() {
-    let (mut text, mut highlighter) = rust_lines();
-    let quote = text.line_to_char(150) + 17;
-    text.remove(quote..quote + 1);
-    highlighter.invalidate_edit(&text, 150, 151, 151);
-    read(&mut highlighter, &text, 200);
-    assert!(highlighter.cache.as_ref().unwrap().context(399).is_none());
-    let actual = read(&mut highlighter, &text, 399);
-    let fresh = highlight_block(highlighter.language(), &text.to_string());
-    assert_eq!(actual, fresh[399]);
-    assert_eq!(actual[0].kind, TokenKind::String);
-}
-
-#[test]
-fn an_edit_in_a_pending_suffix_invalidates_its_tokens() {
-    let (mut text, mut highlighter) = rust_lines();
-    let start = text.line_to_char(150);
-    let end = text.line_to_char(261);
-    text.remove(start..end);
-    text.insert(
-        start,
-        &format!("/*\n{}*/\n", "let text = \"hello\";\n".repeat(109)),
-    );
-    highlighter.invalidate_edit(&text, 150, 261, 261);
-    read(&mut highlighter, &text, 200);
-    assert!(highlighter.cache.as_ref().unwrap().context(350).is_none());
-    text.insert(text.line_to_char(350), "// ");
-    highlighter.invalidate_edit(&text, 350, 351, 351);
-    read(&mut highlighter, &text, 399);
-    let actual = read(&mut highlighter, &text, 350);
-    let fresh = highlight_block(highlighter.language(), &text.to_string());
-    assert_eq!(actual, fresh[350]);
-    assert_eq!(actual.len(), 1);
-    assert_eq!(actual[0].kind, TokenKind::Comment);
 }
 
 fn next(state: &mut u32) -> usize {

@@ -49,6 +49,9 @@ pub(super) fn draw_sticky(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     let gutter = Rect::new(layout.gutter.x, area.y, layout.gutter.w, area.h);
     let clip = Rect::new(text_rect.x, area.y, text_rect.w, area.h);
     let mut chars: Vec<char> = Vec::with_capacity(256);
+    let mut bracket_colors: Vec<(usize, Color)> = Vec::new();
+    let colorize_brackets =
+        app.bracket_pair_colorization() && area::supports_bracket_colorization(doc);
 
     let hovered = |row: &StickyRow| app.pointer.hover == Hover::Sticky(row.depth);
     draw_pinned_shadow(app, frame, area, &rows);
@@ -74,8 +77,23 @@ pub(super) fn draw_sticky(app: &mut App, frame: &mut Frame<'_>, index: usize) {
                 .take(MAX_LINE_CHARS),
         );
         let tokens = &row_tokens[i];
-        draw_glyphs(
-            app, frame, &chars, tokens, origin_x, baseline, tab_width, clip,
+        bracket_colors.clear();
+        if colorize_brackets {
+            area::collect_bracket_colors(doc, p, row.line, 0, chars.len(), &mut bracket_colors);
+        }
+        let style = LineStyle {
+            tokens,
+            faded: &[],
+            brackets: &bracket_colors,
+        };
+        draw_faded_glyphs(
+            app,
+            frame,
+            &chars,
+            style,
+            (origin_x, baseline),
+            (tab_width, text::Gaps::NONE),
+            clip,
         );
     });
 }

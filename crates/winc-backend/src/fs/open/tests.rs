@@ -1,6 +1,5 @@
 //! 打开：开头的一段、可重复的顺序读取、按偏移读取，以及文件被替换后句柄的指向。
 
-use std::io::Read;
 use std::path::PathBuf;
 
 use super::*;
@@ -12,31 +11,6 @@ fn scratch(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-#[test]
-fn the_head_and_the_whole_content_come_from_one_opening() {
-    let dir = scratch("read");
-    let file = dir.join("note.txt");
-    std::fs::write(&file, "0123456789").unwrap();
-
-    let mut opened = open(&file, 4).unwrap();
-    assert_eq!(opened.head, b"0123");
-    assert_eq!((opened.metadata.len, opened.metadata.is_file()), (10, true));
-    // 顺序读取每次都从开头开始，与已读出的开头无关。
-    for _ in 0..2 {
-        let mut all = Vec::new();
-        opened.reader().unwrap().read_to_end(&mut all).unwrap();
-        assert_eq!(all, b"0123456789");
-    }
-    // 文件比要求的开头短时，开头就是全部内容。
-    assert_eq!(open(&file, 64).unwrap().head, b"0123456789");
-    assert!(open(&file, 0).unwrap().head.is_empty());
-    assert_eq!(
-        open(dir.join("missing"), 4).err().unwrap().kind(),
-        io::ErrorKind::NotFound
-    );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

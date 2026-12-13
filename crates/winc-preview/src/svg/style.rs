@@ -2,6 +2,112 @@
 
 use super::*;
 
+/// 递归展开 `var()` 的最大嵌套深度，防止循环引用或恶意嵌套。
+const MAX_VAR_DEPTH: usize = 16;
+
+/// 展开 CSS 值中的 `var(--name)` 与 `var(--name, fallback)`。
+///
+/// 不含 `var(` 时零分配直接借用原文；引用未定义且无回退值、或形成循环引用时返回 `None`，
+/// 调用方跳过该声明以保留优先级较低的值。
+pub(super) fn resolve_vars<'v>(
+    value: &'v str,
+    vars: Option<&HashMap<String, String>>,
+) -> Option<Cow<'v, str>> {
+    if !value.contains("var(") {
+        return Some(Cow::Borrowed(value));
+    }
+    let mut active = Vec::new();
+    expand_vars(value, vars, &mut active, 0).map(Cow::Owned)
+}
+
+fn expand_vars<'a>(
+    input: &str,
+    vars: Option<&'a HashMap<String, String>>,
+    active: &mut Vec<&'a str>,
+    depth: usize,
+) -> Option<String> {
+    if depth >= MAX_VAR_DEPTH {
+        return None;
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(pos) = rest.find("var(") {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 4..];
+        let close = matching_paren(after)?;
+        let args = &after[..close];
+        let (name, fallback) = split_var_args(args);
+        let name = name.trim();
+        if !name.starts_with("--") {
+            return None;
+        }
+        let resolved = if let Some((key, val)) = vars.and_then(|m| m.get_key_value(name)) {
+            if active.contains(&key.as_str()) {
+                None
+            } else {
+                active.push(key.as_str());
+                let expanded = expand_vars(val, vars, active, depth + 1);
+                active.pop();
+                expanded
+            }
+        } else {
+            None
+        };
+        match resolved {
+            Some(v) => out.push_str(&v),
+            None => {
+                let fb = fallback?;
+                out.push_str(&expand_vars(fb.trim(), vars, active, depth + 1)?);
+            }
+        }
+        rest = &after[close + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// 返回 `s`（紧跟在 `(` 之后）中与该 `(` 配对的 `)` 的字节偏移。
+fn matching_paren(s: &str) -> Option<usize> {
+    let mut depth = 1usize;
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// 按顶层第一个 `,` 将 `var()` 的参数拆为变量名和可选的回退值。
+fn split_var_args(args: &str) -> (&str, Option<&str>) {
+    let mut depth = 0usize;
+    for (i, c) in args.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => return (&args[..i], Some(&args[i + 1..])),
+            _ => {}
+        }
+    }
+    (args, None)
+}
+
+/// 将声明列表中的自定义属性（`--*`）合入 `vars`，未使用变量时不分配。
+fn collect_vars(declared: &[Declaration], vars: &mut Option<Arc<HashMap<String, String>>>) {
+    for (name, value) in declared {
+        if name.starts_with("--") {
+            let map = Arc::make_mut(vars.get_or_insert_with(Default::default));
+            map.insert(name.as_ref().to_owned(), value.trim().to_owned());
+        }
+    }
+}
+
 impl<'a, 'input> Parser<'a, 'input> {
     /// 计算元素 `node` 的样式。
     ///
@@ -17,10 +123,36 @@ impl<'a, 'input> Parser<'a, 'input> {
     /// [`Parser::declared`] 需要匹配 CSS 规则，同一个元素的继承样式和自有属性共用同一份声明。
     pub(super) fn props_from(&mut self, declared: &[Declaration], parent: &Props) -> Props {
         let mut props = parent.clone();
+        // 先收集当前元素声明的自定义属性（`--*`），使同一元素上的 `var()` 可以引用它们。
+        collect_vars(declared, &mut props.vars);
         for (name, value) in declared {
-            self.apply(&mut props, parent, name, value);
+            if name.starts_with("--")
+                || matches!(
+                    name.as_ref(),
+                    "style" | "d" | "points" | "href" | "xlink:href" | "id" | "class"
+                )
+            {
+                continue;
+            }
+            if let Some(resolved) = resolve_vars(value, props.vars.as_deref()) {
+                self.apply(&mut props, parent, name, &resolved);
+            }
         }
         props
+    }
+
+    /// 收集 `node` 及其祖先上声明的 CSS 自定义属性（`--*`），用于渐变色标等按需解析 `var()`。
+    pub(super) fn inherited_vars(
+        &self,
+        node: Node<'a, 'input>,
+    ) -> Option<Arc<HashMap<String, String>>> {
+        let mut chain: Vec<Node> = node.ancestors().filter(Node::is_element).collect();
+        chain.reverse();
+        let mut vars = None;
+        for n in chain {
+            collect_vars(&self.declared(n), &mut vars);
+        }
+        vars
     }
 
     /// 返回 `node` 从根元素一路继承下来的样式。

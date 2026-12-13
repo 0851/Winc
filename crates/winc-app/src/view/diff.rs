@@ -195,6 +195,7 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     let Some(mut view) = app.editor.documents[index].diff.take() else {
         return;
     };
+    view.set_render_controls(app.render_control_characters());
     let parts = app.diff_parts(&view);
     let doc = &app.editor.documents[index];
     let visible = f64::from(parts.body.h / app.fonts.line_height);
@@ -968,7 +969,7 @@ fn draw_body(
             loaded = Some((side, line));
             line_chars(text_side, line, &mut chars);
             breaks = match view_wrap[side] {
-                Some((width, tab)) => wrap::breaks(&chars, width, tab),
+                Some((width, tab)) => wrap::breaks(&chars, width, app.cell_rule(tab)),
                 None => Breaks::default(),
             };
             prefix = std::cell::OnceCell::new();
@@ -980,8 +981,9 @@ fn draw_body(
         // 本段之外的列限制到本段的两端，绘制宽度为 0。
         let range = breaks.range(part.min(breaks.rows() - 1), chars.len());
         let last = range.end == chars.len();
+        let rule = view.cell_rule(tab_width);
         let cells = |col: usize| {
-            prefix.get_or_init(|| text::prefix_cells(&chars, tab_width))[col.min(chars.len())]
+            prefix.get_or_init(|| text::prefix_cells(&chars, rule))[col.min(chars.len())]
         };
         let lead = breaks.indent_of(part) as f32 - cells(range.start) as f32;
         let at = |col: usize| cells(col.clamp(range.start, range.end)) as f32 + lead;
@@ -1075,7 +1077,7 @@ fn draw_body(
         let shown = if app.word_highlights.is_empty() {
             0..0
         } else {
-            let prefix = prefix.get_or_init(|| text::prefix_cells(&chars, tab_width));
+            let prefix = prefix.get_or_init(|| text::prefix_cells(&chars, rule));
             let cell_at = |x: f32| ((x - origin_x) / app.metrics.cell - lead).max(0.0) as usize;
             let (left, right) = (cell_at(pane.text.x), cell_at(pane.text.right()) + 1);
             let first = prefix.partition_point(|&c| c <= left).saturating_sub(1);

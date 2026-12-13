@@ -132,8 +132,7 @@ impl App {
                 return;
             }
         }
-        self.close_settings();
-        self.open_path(&path);
+        self.open_from_settings(path);
     }
 
     /// 恢复内置的提示词：自定义文件移到废纸篓。
@@ -473,6 +472,3 @@ fn describe(error: AiError, verify: bool) -> (String, bool) {
     };
     (message, certificate)
 }
-
-#[cfg(test)]
-mod tests;

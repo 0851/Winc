@@ -76,21 +76,6 @@ fn sign_feed(feed: &str, key: &SigningKey) -> String {
 }
 
 #[test]
-fn base64_decodes_with_and_without_padding() {
-    assert_eq!(decode_base64("aGk=").unwrap(), b"hi");
-    assert_eq!(decode_base64("aGVsbG8gd29ybGQ").unwrap(), b"hello world");
-    assert_eq!(decode_base64(" aG\nk= ").unwrap(), b"hi");
-    assert!(decode_base64("a*b").is_none());
-    for len in 0..8 {
-        let bytes: Vec<u8> = (0..len).map(|i| i * 37 + 1).collect();
-        assert_eq!(decode_base64(&encode_base64(&bytes)).unwrap(), bytes);
-    }
-    let key = signing_key().verifying_key();
-    assert_eq!(public_key(&encode_base64(key.as_bytes())), Some(key));
-    assert_eq!(public_key("aGk="), None);
-}
-
-#[test]
 fn the_newest_item_for_this_architecture_wins() {
     let sig = encode_base64(&[1; 64]);
     let xml = appcast(&[

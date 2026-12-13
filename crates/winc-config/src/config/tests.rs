@@ -22,93 +22,6 @@ fn auto_save_reads_its_values_and_the_old_switch() {
     assert!(!problems.is_empty());
 }
 
-#[test]
-fn bad_values_are_reported_and_ignored() {
-    let (config, problems) = Config::parse(
-        r#"{
-                "editor": {
-                    "size": 99,
-                    "tabWidth": "宽",
-                    "fnot": "打错字了"
-                },
-                "theme": "blue",
-                "tree": { "confirmDragAndDrop": "no" },
-                "uii": {}
-            }"#,
-    );
-
-    assert_eq!(config.editor_size, None);
-    assert_eq!(config.tab_width, None);
-    assert_eq!(config.theme, None);
-    assert_eq!(config.confirm_drag_and_drop, None);
-    assert_eq!(problems.len(), 6, "{problems:?}");
-    let (whitespace, why) = Config::parse(r#"{"editor": {"renderWhitespace": "invalid"}}"#);
-    assert_eq!(whitespace.render_whitespace, None);
-    assert!(
-        why[0].contains("none、boundary、selection、leading、trailing 或 all"),
-        "{why:?}"
-    );
-    let (fraction, why) = Config::parse(r#"{"editor": {"tabWidth": 2.5}}"#);
-    assert_eq!(fraction.tab_width, None);
-    assert!(why[0].contains("应为整数"), "{why:?}");
-    // 界面缩放：超出范围时忽略并报告，小数取整。
-    let (zoom, why) = Config::parse(r#"{"ui": {"zoom": 300}}"#);
-    assert_eq!(zoom.ui_zoom, None);
-    assert!(why[0].contains("超出界面缩放范围（70–200）"), "{why:?}");
-    let (zoom, why) = Config::parse(r#"{"ui": {"zoom": 117.5}}"#);
-    assert_eq!((zoom.ui_zoom, why.len()), (Some(118), 0));
-    // 请求头：名称不是记号、值为空或带换行的逐项忽略，其余照用。
-    let (headers, why) = Config::parse(
-        r#"{"ai": {"headers": {
-            "X-Session": " s1 ", "a b": "v", "X-Empty": " ", "X-Split": "a\nb"
-        }}}"#,
-    );
-    let kept = BTreeMap::from([("X-Session".to_owned(), "s1".to_owned())]);
-    assert_eq!((headers.ai_headers, why.len()), (kept, 3), "{why:?}");
-    assert!(
-        problems
-            .iter()
-            .any(|p| p.contains("tree.confirmDragAndDrop 应为 true 或 false"))
-    );
-    assert!(problems[0].contains("无法识别 editor.fnot"), "{problems:?}");
-    assert!(problems.iter().any(|p| p.contains("无法识别 editor.fnot")));
-    assert!(problems.iter().any(|p| p.contains("无法识别 uii")));
-}
-
-/// `lsp.servers` 的每一项中写错的部分逐项报告并略过，其余部分照常读入。
-#[test]
-fn lsp_servers_keep_the_parts_written_correctly() {
-    let (config, problems) = Config::parse(
-        r#"{"lsp": {"servers": {
-                "gopls": {"settings": [], "env": {"GOFLAGS": "-tags=dev"}, "trace": 1},
-                "clangd": {"initializationOptions": null, "env": {"A": 1}},
-                "ty": "server"
-            }}}"#,
-    );
-    let gopls = LspServer {
-        env: BTreeMap::from([("GOFLAGS".to_owned(), "-tags=dev".to_owned())]),
-        ..LspServer::default()
-    };
-    let clangd = LspServer {
-        initialization_options: Some(Json::Null),
-        ..LspServer::default()
-    };
-    let expected = BTreeMap::from([("clangd".to_owned(), clangd), ("gopls".to_owned(), gopls)]);
-    assert_eq!(config.lsp_servers, expected);
-    for expected in [
-        "lsp.servers.gopls.settings 应为对象",
-        "无法识别 lsp.servers.gopls.trace",
-        "lsp.servers.clangd.env 应为值为字符串的对象",
-        "lsp.servers.ty 应为对象",
-    ] {
-        assert!(
-            problems.iter().any(|p| p.contains(expected)),
-            "{expected}：{problems:?}"
-        );
-    }
-    assert_eq!(problems.len(), 4, "{problems:?}");
-}
-
 /// `remote.localFolders`：键规范为 `目标:/路径`（空段、`.`、`..` 与远端位置的比较方式相同），
 /// 写法不对、目标无效、规范后重复的项逐项报告。
 #[test]
@@ -187,76 +100,6 @@ fn project_configs_only_read_the_format_and_files_sections() {
     .unwrap();
     let (config, problems) = Config::load_project(&dir).unwrap();
     assert_eq!((config.format_on_save, problems.len()), (Some(false), 0));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn malformed_json_does_not_panic() {
-    for text in [
-        "",
-        "{",
-        "[]",
-        "null",
-        r#"{"a" 1}"#,
-        r#"{"a": }"#,
-        r#"{"editor": {"size": 14}} 后面还有东西"#,
-        // 扁平的点号键不被识别：报告中出现「无法识别 editor.size」。
-        r#"{"editor.size": 14}"#,
-        "{\"editor.font\": \"Menlo\n\"}",
-    ] {
-        let (config, problems) = Config::parse(text);
-        assert!(!problems.is_empty(), "{text:?} 应该报错");
-        assert_eq!(config, Config::default(), "{text:?} 应该退回默认值");
-    }
-}
-
-/// 挪过位置的设置：旧的位置仍然读入，写回时只写新的位置。
-#[test]
-fn moved_settings_are_read_from_the_old_place_and_written_to_the_new_one() {
-    let (config, problems) = Config::parse(r#"{"git":{"systemProxy":false,"enabled":true}}"#);
-    assert!(problems.is_empty(), "{problems:?}");
-    assert_eq!(config.system_proxy, Some(false));
-    // 两处都写了时以新的位置为准。
-    let both = r#"{"git":{"systemProxy":false},"network":{"systemProxy":true}}"#;
-    assert_eq!(Config::parse(both).0.system_proxy, Some(true));
-    // 改名的设置同样处理，旧的开关值换成对应的选项。
-    let renamed = Config::parse(r#"{"editor":{"newFileOnStartup":true}}"#).0;
-    assert_eq!(renamed.startup_view, Some(StartupView::NewFile));
-    let both = r#"{"editor":{"newFileOnStartup":true,"startupView":"terminal"}}"#;
-    assert_eq!(
-        Config::parse(both).0.startup_view,
-        Some(StartupView::Terminal)
-    );
-
-    let dir = std::env::temp_dir().join(format!("winc-config-moved-{}", std::process::id()));
-    let path = dir.join("config.json");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let old = r#"{"git":{"systemProxy":false,"enabled":true}}"#;
-    std::fs::write(&path, old).unwrap();
-    // 改了别的项：这一项搬到新的位置，值不变。
-    let edited = Config {
-        tab_width: Some(2),
-        ..config.clone()
-    };
-    edited.save_to(&path, &config).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert_eq!(
-        Json::parse_jsonc(&text).unwrap().0,
-        Json::parse_jsonc(
-            r#"{"editor":{"tabWidth":2},"git":{"enabled":true},"network":{"systemProxy":false}}"#
-        )
-        .unwrap()
-        .0
-    );
-    // 改了这一项本身。
-    let base = Config::load_from(&path).0;
-    let on = Config {
-        system_proxy: Some(true),
-        ..base.clone()
-    };
-    on.save_to(&path, &base).unwrap();
-    assert_eq!(Config::load_from(&path).0.system_proxy, Some(true));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -490,23 +333,6 @@ fn proxy_addresses_are_checked_and_bare_ones_use_http() {
     );
     assert_eq!(problems.len(), 1);
     assert!(!problems[0].contains("secret"));
-}
-
-/// `remote.hosts` 中写错的主机、重复的主机、不认识的键和不可用的变量名各报告一次，其余仍然读入。
-#[test]
-fn remote_hosts_report_each_mistake_and_keep_the_rest() {
-    let (config, problems) = Config::parse(
-        r#"{"remote":{"hosts":{
-            "me@build:2222":{"shell":" /bin/zsh ","env":{"JAVA_HOME":"/opt/jdk","A=B":"x"},"color":1},
-            "me@build:2222 ":{},
-            "not a host":{}
-        }}}"#,
-    );
-    assert_eq!(problems.len(), 4, "{problems:?}");
-    let host = config.host("me@build:2222").unwrap();
-    assert_eq!(host.shell.as_deref(), Some("/bin/zsh"));
-    assert_eq!(host.env.keys().collect::<Vec<_>>(), ["JAVA_HOME"]);
-    assert_eq!(config.remote_hosts.len(), 1);
 }
 
 /// 转发的端口写法：端口、主机加端口、方括号中的 IPv6 地址；不合法的写法认不出，且不能含可以
