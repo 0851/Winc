@@ -70,9 +70,17 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
     // 主程序不链接 Sparkle，运行时从 `Contents/Frameworks` 加载；没有更新配置时也带着。
     sparkle::embed(&contents)?;
     let updates = sparkle::UpdateConfig::load();
+    // 图标必须在签名之前放进去：签名会封存 Resources 里的全部文件。
+    let icon = contents.join("Resources").join(format!("{ICON_NAME}.icns"));
+    app_icon(&bundle, &icon)?;
+    let has_icon_catalog = app_icon_assets(&bundle, &contents.join("Resources/Assets.car"))?;
+    let project = contents
+        .join("Resources")
+        .join(format!("{PROJECT_ICON}.icns"));
+    project_icon(&bundle, &project)?;
     std::fs::write(
         contents.join("Info.plist"),
-        info_plist(version, &updates, arch),
+        info_plist(version, &updates, arch, has_icon_catalog),
     )
     .map_err(io)?;
     std::fs::write(contents.join("PkgInfo"), "APPL????").map_err(io)?;
@@ -94,13 +102,6 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
     for name in ["LICENSE", "NOTICE"] {
         std::fs::copy(root().join(name), contents.join("Resources").join(name)).map_err(io)?;
     }
-    // 图标必须在签名之前放进去：签名会封存 Resources 里的全部文件。
-    let icon = contents.join("Resources").join(format!("{ICON_NAME}.icns"));
-    app_icon(&bundle, &icon)?;
-    let project = contents
-        .join("Resources")
-        .join(format!("{PROJECT_ICON}.icns"));
-    project_icon(&bundle, &project)?;
 
     // 可执行文件先单独签，应用的签名才包含它们（否则校验报未签名的子组件）。框架保留发布包
     // 自带的签名。
@@ -525,6 +526,9 @@ fn dmg_background(work: &Path, output: &Path) -> Result<(), String> {
 /// 应用图标的源文件，相对 workspace 根目录。
 const ICON_SOURCE: &str = "crates/winc-app/assets/icon.svg";
 
+/// macOS 26 及以上版本的分层应用图标（Icon Composer 打包格式），相对 workspace 根目录。
+const ICON_COMPOSER_SOURCE: &str = "crates/winc-app/assets/winc.icon";
+
 /// 项目文件文档图标的源文件，相对 workspace 根目录：大图，以及边长不超过 40 像素时用的小图
 /// （分界与 Windows 的文档图标相同）。
 const PROJECT_ICON_SOURCES: [&str; 2] = [
@@ -579,6 +583,70 @@ fn app_icon(work: &Path, output: &Path) -> Result<(), String> {
     write_icns(work, ICON_NAME, output, |pixels| {
         macos_icon(&picture, pixels)
     })
+}
+
+/// 用 Xcode 的 `actool` 将 [`ICON_COMPOSER_SOURCE`] 编译成 `Assets.car` 写到 `output`，供 macOS
+/// 26 及以上版本按默认、深色、透明和着色外观绘制 Liquid Glass 图标；旧版 macOS 仍回退到
+/// [`app_icon`] 生成的 `.icns`。
+///
+/// 机器上未安装支持 `.icon` 的 `actool`（例如只装了命令行工具或旧版 Xcode）时跳过并返回
+/// `Ok(false)`，不阻塞本地打包。
+///
+/// # Errors
+///
+/// 创建临时目录或复制生成的 `Assets.car` 失败时返回原因。
+fn app_icon_assets(work: &Path, output: &Path) -> Result<bool, String> {
+    let io = |e: std::io::Error| e.to_string();
+    let source = root().join(ICON_COMPOSER_SOURCE);
+    if !source.is_dir() {
+        return Ok(false);
+    }
+    let stage = work.join("actool-out");
+    let _ = std::fs::remove_dir_all(&stage);
+    std::fs::create_dir_all(&stage).map_err(io)?;
+    let partial = stage.join("partial.plist");
+    let status = Command::new("xcrun")
+        .arg("actool")
+        .arg(&source)
+        .arg("--compile")
+        .arg(&stage)
+        .args([
+            "--platform",
+            "macosx",
+            "--minimum-deployment-target",
+            "11.0",
+            "--app-icon",
+            ICON_NAME,
+        ])
+        .arg("--output-partial-info-plist")
+        .arg(&partial)
+        .args(["--output-format", "human-readable-text", "--errors"])
+        .output();
+    let result = match status {
+        Ok(out) if out.status.success() && stage.join("Assets.car").is_file() => {
+            std::fs::copy(stage.join("Assets.car"), output).map_err(io)?;
+            Ok(true)
+        }
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let detail = if stderr.trim().is_empty() {
+                stdout.trim()
+            } else {
+                stderr.trim()
+            };
+            println!(
+                "跳过 macOS Liquid Glass 图标编译（需要支持 .icon 的 Xcode actool）：{detail}"
+            );
+            Ok(false)
+        }
+        Err(err) => {
+            println!("跳过 macOS Liquid Glass 图标编译（未找到 xcrun/actool）：{err}");
+            Ok(false)
+        }
+    };
+    let _ = std::fs::remove_dir_all(&stage);
+    result
 }
 
 /// 把 [`PROJECT_ICON_SOURCES`] 渲染成项目文件的文档图标，写到 `output`；其余同 [`app_icon`]。
@@ -1123,7 +1191,17 @@ fn document_type<'a>(
 /// `NSServices` 声明一项服务「在 Winc 中打开」（见 [`SERVICE_TITLE`]），只针对文本文件
 /// （`public.text`）和文件夹，由应用委托处理，声明了 `NSRequiredContext`，安装后即启用；不安装
 /// 扩展，也不修改任何文件类型的默认打开方式。
-fn info_plist(version: &str, updates: &sparkle::UpdateConfig, arch: &str) -> String {
+fn info_plist(
+    version: &str,
+    updates: &sparkle::UpdateConfig,
+    arch: &str,
+    has_icon_catalog: bool,
+) -> String {
+    let icon_name = if has_icon_catalog {
+        format!("\n\t<key>CFBundleIconName</key>\n\t<string>{ICON_NAME}</string>")
+    } else {
+        String::new()
+    };
     let updates = updates.plist_entries(arch);
     let types = document_types();
     let exported = exported_types();
@@ -1175,7 +1253,7 @@ fn info_plist(version: &str, updates: &sparkle::UpdateConfig, arch: &str) -> Str
 	<key>CFBundleExecutable</key>
 	<string>winc</string>
 	<key>CFBundleIconFile</key>
-	<string>{ICON_NAME}</string>
+	<string>{ICON_NAME}</string>{icon_name}
 	<key>CFBundleIdentifier</key>
 	<string>{BUNDLE_ID}</string>
 	<key>CFBundleInfoDictionaryVersion</key>

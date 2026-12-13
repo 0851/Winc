@@ -31,6 +31,7 @@ config-run-template-note = 每项需要 name 和 command；args、cwd、env 为�
 ## 各项设置的值不符合要求时。
 
 config-theme-invalid = { $name } 的值只能是 auto、dark 或 light，已忽略
+config-app-icon-invalid = { $name } 不是已有的应用图标，已忽略
 config-render-whitespace-invalid = { $name } 的值只能是 none、boundary、selection、leading、trailing 或 all，已忽略
 config-bracket-guides-invalid = { $name } 的值只能是 false、true 或 "active"，已忽略
 config-cursor-style-invalid = { $name } 的值只能是 line、block 或 underline，已忽略

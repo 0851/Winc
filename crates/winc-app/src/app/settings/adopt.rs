@@ -105,6 +105,9 @@ impl App {
             self.editor.tab_width = width;
             self.ensure_caret_visible();
         }
+        if old.app_icon != self.config.app_icon {
+            self.app_icon_changed();
+        }
         if theme {
             self.apply_theme(self.config.theme.unwrap_or(ThemeChoice::Auto));
         } else if terminal {

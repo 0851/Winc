@@ -34,6 +34,24 @@ pub fn split_preview_position_label(position: winc_config::SplitPosition) -> &'s
     }
 }
 
+/// 返回「应用图标」设置中款式 `icon` 的名字。
+pub fn app_icon_label(icon: winc_config::AppIcon) -> &'static str {
+    use winc_config::AppIcon::{
+        Blue, BlueTeal, GraphiteBlue, GraphiteOrange, WhiteBlue, WhiteBlueDot, WhiteOrange,
+        WhiteTeal,
+    };
+    match icon {
+        Blue => t!("settings-app-icon-blue"),
+        GraphiteOrange => t!("settings-app-icon-graphite-orange"),
+        WhiteOrange => t!("settings-app-icon-white-orange"),
+        WhiteBlueDot => t!("settings-app-icon-white-blue-dot"),
+        BlueTeal => t!("settings-app-icon-blue-teal"),
+        GraphiteBlue => t!("settings-app-icon-graphite-blue"),
+        WhiteBlue => t!("settings-app-icon-white-blue"),
+        WhiteTeal => t!("settings-app-icon-white-teal"),
+    }
+}
+
 /// 返回「大纲位置」设置中选项 `position` 的名字。
 pub fn outline_position_label(position: winc_config::OutlinePosition) -> &'static str {
     use winc_config::OutlinePosition::{Bottom, Right, Sidebar};
