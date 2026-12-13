@@ -672,7 +672,7 @@
           }
         },
         "icon": {
-          "description": "Icon of a sidebar page in the view switcher: an SVG file relative to the plugin folder, or a built-in icon such as winc:git-commit. Without it the view shows winc:layers.",
+          "description": "Icon in the view switcher for sidebar pages and on the tab for tab pages. Use an SVG file relative to the plugin folder or a built-in icon such as winc:git-commit. Without it, sidebar pages show winc:layers and tab pages show a package icon. File pages always show the file's icon.",
           "anyOf": [
             { "type": "string", "pattern": "\\.[sS][vV][gG]$" },
             { "$ref": "#/$defs/builtinIcon" }

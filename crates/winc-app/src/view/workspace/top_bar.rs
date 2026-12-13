@@ -4,6 +4,29 @@ use super::sidebar::git_color;
 use super::*;
 use crate::app::TabHit;
 use crate::app::plugins::page_input::is_page;
+use crate::app::plugins::sidebar_pages::PageTabIcon;
+
+impl App {
+    /// 以 `center` 为中心绘制插件页面的标签图标。
+    pub(crate) fn draw_page_tab_icon(
+        &self,
+        frame: &mut Frame<'_>,
+        doc: &winc_editor::Document,
+        center: (f32, f32),
+        color: Color,
+        clip: Rect,
+    ) {
+        match self.page_tab_icon(doc) {
+            PageTabIcon::Symbol(symbol) => {
+                self.draw_page_tab_symbol(frame, &symbol, center, color, clip);
+            }
+            PageTabIcon::File(name) => {
+                let pos = (center.0 - icons::FILE_WIDTH / 2.0, center.1);
+                draw_file_icon(frame, &self.palette, pos, name, clip);
+            }
+        }
+    }
+}
 
 /// 绘制顶栏：底色与编辑区相同，与下方的代码区之间不绘制分隔线。
 ///
@@ -377,9 +400,9 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
                     clip,
                 );
                 icon.0 + icons::FILE_WIDTH + 7.0
-            } else if ghost.page {
+            } else if let Some(symbol) = &ghost.page {
                 let c = (icon.0 + icons::FILE_WIDTH / 2.0, icon.1);
-                icons::package(frame, c, p.text_muted, clip);
+                app.draw_page_tab_symbol(frame, symbol, c, p.text_muted, clip);
                 icon.0 + icons::FILE_WIDTH + 7.0
             } else {
                 draw_file_icon(frame, p, icon, &ghost.icon, clip) + 7.0
@@ -695,7 +718,7 @@ fn draw_tab(
         icon.0 + icons::FILE_WIDTH + 7.0
     } else if is_page(doc) {
         let c = (icon.0 + icons::FILE_WIDTH / 2.0, icon.1);
-        icons::package(frame, c, p.text_muted, view);
+        app.draw_page_tab_icon(frame, doc, c, p.text_muted, view);
         icon.0 + icons::FILE_WIDTH + 7.0
     } else {
         draw_file_icon(frame, p, icon, &tab_icon_name(doc), view) + 7.0

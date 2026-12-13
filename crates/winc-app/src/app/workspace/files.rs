@@ -134,8 +134,8 @@ pub struct TabGhost {
     pub log: bool,
     /// 是终端标签（画终端图标）。
     pub terminal: bool,
-    /// 是插件页面标签（画插件的图标）。
-    pub page: bool,
+    /// 非文件页面在关闭前使用的图标。
+    pub page: Option<crate::app::plugins::sidebar_pages::PageTabSymbol>,
     /// 关掉时是当前标签（凸起的底色跟着淡出）。
     pub active: bool,
     /// 内容淡出的时钟。

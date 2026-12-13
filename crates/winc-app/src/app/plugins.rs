@@ -49,7 +49,7 @@ mod scaffold;
 pub(crate) mod secrets;
 mod settings;
 mod shortcuts;
-mod sidebar_pages;
+pub(crate) mod sidebar_pages;
 mod snippet_picker;
 mod snippets;
 mod sources;

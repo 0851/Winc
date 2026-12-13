@@ -53,7 +53,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             );
         } else if is_page(doc) {
             let center = (row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0, cy);
-            icons::package(frame, center, p.text_muted, card);
+            app.draw_page_tab_icon(frame, doc, center, p.text_muted, card);
         } else {
             let icon = tab_icon_name(doc);
             draw_file_icon(frame, p, (row.x + PICKER_ICON_X, cy), &icon, card);

@@ -12,8 +12,20 @@ use super::pages::{PageEvent, PageState, PluginPage};
 use super::*;
 use crate::layout::SidebarView;
 
-/// 视图切换中插件页面图标的边长（逻辑像素）。
+/// 插件页面图标的边长（逻辑像素）。
 const VIEW_ICON_EDGE: f32 = 14.0;
+
+/// 页面标签使用文件名或插件页面图标。
+pub(crate) enum PageTabIcon<'a> {
+    /// 文件页面所示文件的名称。
+    File(&'a str),
+    /// 清单图标或缺省的包图标。
+    Symbol(PageTabSymbol),
+}
+
+/// 非文件页面的标签图标，关闭标签时保留至淡出结束。
+#[derive(Debug, Clone)]
+pub(crate) struct PageTabSymbol(Option<PageIcon>);
 
 impl App {
     /// 插件声明的侧栏视图按贡献变化更新。
@@ -74,8 +86,57 @@ impl App {
         let icon = self
             .plugin_view_page(id)
             .and_then(|(_, page)| page.icon.as_ref());
-        let line = match icon {
-            Some(PageIcon::Svg(svg)) => {
+        if let Some(icon) = icon {
+            self.draw_page_icon(frame, icon, center, color, clip);
+        } else if let Some(line) = interface::builtin_icon("layers") {
+            crate::icons::menu(frame, line, center, color, clip);
+        }
+    }
+
+    /// 文件页面按文件名绘制。其余页面使用清单图标，缺省时使用包图标。
+    pub(crate) fn page_tab_icon<'a>(&'a self, doc: &'a winc_editor::Document) -> PageTabIcon<'a> {
+        let page = self.plugin_page(doc.id);
+        if let Some(file) = page.and_then(|page| page.file.as_deref()) {
+            let name = file.file_name().and_then(|name| name.to_str());
+            return PageTabIcon::File(name.or(doc.title.as_deref()).unwrap_or_default());
+        }
+        let icon = page.and_then(|page| {
+            let code = self.contributions()?.code.get(&page.plugin)?;
+            code.pages
+                .iter()
+                .find(|entry| entry.id == page.page)?
+                .icon
+                .clone()
+        });
+        PageTabIcon::Symbol(PageTabSymbol(icon))
+    }
+
+    /// 在标签图标位绘制清单图标或包图标。
+    pub(crate) fn draw_page_tab_symbol(
+        &self,
+        frame: &mut cpui_render::Frame<'_>,
+        symbol: &PageTabSymbol,
+        center: (f32, f32),
+        color: cpui_render::Color,
+        clip: Rect,
+    ) {
+        if let Some(icon) = &symbol.0 {
+            self.draw_page_icon(frame, icon, center, color, clip);
+        } else {
+            crate::icons::package(frame, center, color, clip);
+        }
+    }
+
+    fn draw_page_icon(
+        &self,
+        frame: &mut cpui_render::Frame<'_>,
+        icon: &PageIcon,
+        center: (f32, f32),
+        color: cpui_render::Color,
+        clip: Rect,
+    ) {
+        match icon {
+            PageIcon::Svg(svg) => {
                 let edge = (VIEW_ICON_EDGE * frame.scale()).round().max(1.0) as u32;
                 let Some(pixels) = svg.coloured(self, edge, color) else {
                     return;
@@ -84,13 +145,8 @@ impl App {
                 let (w, h) = (pixels.width as f32 * scale, pixels.height as f32 * scale);
                 let rect = Rect::new(center.0 - w / 2.0, center.1 - h / 2.0, w, h);
                 frame.pixels_scaled(rect, pixels.width, pixels.height, &pixels.rgba, clip);
-                return;
             }
-            Some(PageIcon::Line(line)) => Some(*line),
-            None => interface::builtin_icon("layers"),
-        };
-        if let Some(line) = line {
-            crate::icons::menu(frame, line, center, color, clip);
+            PageIcon::Line(line) => crate::icons::menu(frame, *line, center, color, clip),
         }
     }
 

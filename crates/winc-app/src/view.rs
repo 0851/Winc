@@ -457,14 +457,14 @@ fn draw_tab_drag(app: &App, frame: &mut Frame<'_>) {
         1 => ellipsize(frame, &file, app.fonts.ui, 240.0),
         n => Cow::Owned(t!("workspace-tree-drag-items", count = n)),
     };
-    let (card, icon_x, cy) = if doc.terminal {
-        draw_move_card(app, frame, &name)
-    } else {
-        draw_drag_card(app, frame, name)
-    };
     if doc.terminal {
+        let (card, icon_x, cy) = draw_move_card(app, frame, &name);
         icons::terminal(frame, (icon_x + 6.0, cy), app.palette.text_muted, card);
+    } else if crate::app::plugins::page_input::is_page(doc) {
+        let (card, x, cy) = draw_drag_card(app, frame, name);
+        app.draw_page_tab_icon(frame, doc, (x + 7.5, cy), app.palette.text_muted, card);
     } else {
+        let (card, icon_x, cy) = draw_drag_card(app, frame, name);
         draw_file_icon(frame, &app.palette, (icon_x + 1.5, cy), &file, card);
     }
 }
