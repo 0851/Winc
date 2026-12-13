@@ -159,6 +159,8 @@ pub enum Setting {
     DiffInline,
     /// 差异中折叠较长的未更改内容。
     DiffCollapse,
+    /// 差异按缩进启发式切分纯新增/纯删除（`editor.diffIndentHeuristic`）。
+    DiffIndentHeuristic,
     /// 何时显示空格和制表符。
     RenderWhitespace,
     /// 按嵌套层级为括号对着色的彩虹括号（`editor.bracketPairColorization`）。

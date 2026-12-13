@@ -208,6 +208,8 @@ pub struct Config {
     pub diff_inline: Option<bool>,
     /// 差异中较长的未更改内容折叠为一行，默认为是；关闭后差异打开时就是全部展开的。
     pub diff_collapse_unchanged: Option<bool>,
+    /// 差异按缩进启发式切分纯新增/纯删除，默认为是（与 `git diff --indent-heuristic` 一致）。
+    pub diff_indent_heuristic: Option<bool>,
     /// 在行号栏显示行号，默认为是；关闭后折叠箭头、书签和改动标记仍然显示。
     pub line_numbers: Option<bool>,
     /// 显示窗口底部的状态栏，默认为是。

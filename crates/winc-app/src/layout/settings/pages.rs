@@ -426,6 +426,7 @@ impl SettingsPage {
                         S::GitCombinedDiff,
                         S::DiffInline,
                         S::DiffCollapse,
+                        S::DiffIndentHeuristic,
                         S::GitInlineBlame,
                     ],
                 ),
@@ -703,7 +704,8 @@ impl Setting {
             | S::GitConfirmCommitAll
             | S::GitTree
             | S::DiffInline
-            | S::DiffCollapse => SettingsPage::Git,
+            | S::DiffCollapse
+            | S::DiffIndentHeuristic => SettingsPage::Git,
             S::GitCombinedDiff | S::GitScanDepth => SettingsPage::Git,
             S::GitInlineBlame
             | S::GitPullMode

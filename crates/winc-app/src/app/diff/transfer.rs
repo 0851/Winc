@@ -121,8 +121,9 @@ impl App {
             return;
         }
         let sender = self.diff.rediff.pairs.0.clone();
+        let indent_heuristic = view.indent_heuristic();
         background::spawn(move || {
-            let compared = Compared::new(&texts[LEFT], &texts[RIGHT]);
+            let compared = Compared::new_with(&texts[LEFT], &texts[RIGHT], indent_heuristic);
             let _ = sender.send(PairRediffed {
                 id,
                 base,
@@ -142,11 +143,12 @@ impl App {
             else {
                 continue;
             };
-            // 比较期间视图已立即换过内容（复制之后）时丢弃。
+            // 比较期间视图已立即换过内容（复制之后）或缩进启发式开关已变时丢弃。
             if view
                 .file_pair
                 .as_ref()
                 .is_none_or(|pair| pair.versions != done.base)
+                || done.compared.indent_heuristic() != view.indent_heuristic()
             {
                 continue;
             }

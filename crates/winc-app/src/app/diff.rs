@@ -550,8 +550,13 @@ impl App {
             None if entry.unstaged.is_none() => work.clone(),
             None => return,
         };
-        let pick =
-            winc_core::diff::staged_picks(&head, &index, &work, std::slice::from_ref(&target));
+        let pick = winc_core::diff::staged_picks(
+            &head,
+            &index,
+            &work,
+            self.editor.diff_indent_heuristic,
+            std::slice::from_ref(&target),
+        );
         let staged = match (&pick[0], line) {
             (Pick::Apply, _) => true,
             (Pick::Skip, _) | (Pick::Lines(_), None) => false,
@@ -654,8 +659,9 @@ impl App {
         }
         let old = view.old.text.clone();
         let sender = self.diff.rediff.results.0.clone();
+        let indent_heuristic = view.indent_heuristic();
         background::spawn(move || {
-            let compared = Compared::new(&old, &rope);
+            let compared = Compared::new_with(&old, &rope, indent_heuristic);
             let _ = sender.send(Rediffed {
                 id,
                 path,
@@ -686,8 +692,12 @@ impl App {
             let Some(view) = view else {
                 continue;
             };
-            // 比较期间左侧已变化（`HEAD` 变化、标签内容被替换），或已应用更新的结果时，丢弃该结果。
-            if view.source.is_some_and(|s| s >= done.revision) || view.old.text != done.old {
+            // 比较期间左侧已变化（`HEAD` 变化、标签内容被替换）、缩进启发式开关已变，或已应用
+            // 更新的结果时，丢弃该结果。
+            if view.source.is_some_and(|s| s >= done.revision)
+                || view.old.text != done.old
+                || done.compared.indent_heuristic() != view.indent_heuristic()
+            {
                 continue;
             }
             view.apply(done.new, done.compared);
@@ -1165,6 +1175,27 @@ impl App {
             set_scroll_line(doc, scroll);
         }
         self.apply_combined_layout(on);
+        self.relayout();
+        self.clamp_scroll();
+        self.request_redraw();
+    }
+
+    /// 切换差异缩进启发式（`editor.diffIndentHeuristic`）：更新所有已打开的差异标签、
+    /// 合并差异视图和三栏合并视图的对齐结果。
+    pub(in crate::app) fn apply_diff_indent_heuristic(&mut self) {
+        let on = self.config.diff_indent_heuristic != Some(false);
+        self.editor.diff_indent_heuristic = on;
+        for doc in &mut self.editor.documents {
+            if let Some(view) = doc.diff.as_deref_mut() {
+                view.set_indent_heuristic(on);
+            }
+        }
+        self.apply_combined_indent_heuristic(on);
+        self.git.changes.recompute_marks();
+        if let Some(panes) = self.git.merge.panes.as_mut() {
+            panes.aligned = None;
+            panes.aligning = None;
+        }
         self.relayout();
         self.clamp_scroll();
         self.request_redraw();

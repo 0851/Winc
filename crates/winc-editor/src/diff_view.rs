@@ -244,16 +244,22 @@ pub struct Compared {
     hunks: Vec<LineHunk>,
     inline: Vec<Option<InlineMarks>>,
     keys: Vec<u64>,
+    indent_heuristic: bool,
 }
 
 impl Compared {
-    /// 比较 `old` 和 `new`。
+    /// 比较 `old` 和 `new`（默认启用缩进启发式）。
+    pub fn new(old: &Rope, new: &Rope) -> Compared {
+        Self::new_with(old, new, true)
+    }
+
+    /// 比较 `old` 和 `new`，`indent_heuristic` 为真时按缩进启发式切分纯新增/纯删除。
     ///
     /// 按块提交用的 key 直接由比较时切分的行计算（切分方式同 `diff::pick_changes`），不必把每段
     /// 改动的每一行另行复制为 `String`。
-    pub fn new(old: &Rope, new: &Rope) -> Compared {
+    pub fn new_with(old: &Rope, new: &Rope, indent_heuristic: bool) -> Compared {
         let (a, b) = (old.to_string(), new.to_string());
-        let hunks = diff::line_hunks(&a, &b);
+        let hunks = diff::line_hunks_with(&a, &b, indent_heuristic);
         let inline = hunks.iter().map(|h| inline_marks(old, new, h)).collect();
         let (la, lb) = (diff::lines(&a), diff::lines(&b));
         let keys = hunks
@@ -269,7 +275,13 @@ impl Compared {
             hunks,
             inline,
             keys,
+            indent_heuristic,
         }
+    }
+
+    /// 返回计算该结果时使用的缩进启发式开关。
+    pub fn indent_heuristic(&self) -> bool {
+        self.indent_heuristic
     }
 }
 
@@ -362,6 +374,8 @@ pub struct DiffView {
     hunk_knots: Vec<usize>,
     /// 是否折叠长段未改动的内容。
     collapse: bool,
+    /// 是否按缩进启发式切分纯新增/纯删除（`editor.diffIndentHeuristic`）。
+    indent_heuristic: bool,
     /// 是否单栏显示：未改动的行只显示一次，每段改动先排左侧的行，再排右侧的行。
     unified: bool,
     /// 自动换行的（[左侧断行宽度，右侧断行宽度]，Tab 宽度），单位是显示列。
@@ -438,11 +452,17 @@ impl DiffView {
     ///
     /// 长段未改动的内容默认折叠。
     pub fn new(old: DiffSide, new: DiffSide) -> DiffView {
+        Self::new_with(old, new, true)
+    }
+
+    /// 同 [`DiffView::new`]，按 `indent_heuristic` 决定是否启用缩进启发式。
+    pub fn new_with(old: DiffSide, new: DiffSide, indent_heuristic: bool) -> DiffView {
         let Compared {
             hunks,
             inline,
             keys,
-        } = Compared::new(&old.text, &new.text);
+            ..
+        } = Compared::new_with(&old.text, &new.text, indent_heuristic);
         let mut view = DiffView {
             old,
             new,
@@ -456,6 +476,7 @@ impl DiffView {
             knots: Arc::from([]),
             hunk_knots: Vec::new(),
             collapse: true,
+            indent_heuristic,
             unified: false,
             wrap: None,
             render_controls: true,
@@ -485,7 +506,7 @@ impl DiffView {
     ///
     /// 改动的段数不变时，已展开的折叠保持展开。
     pub fn set_new_text(&mut self, text: Rope) {
-        let compared = Compared::new(&self.old.text, &text);
+        let compared = Compared::new_with(&self.old.text, &text, self.indent_heuristic);
         self.apply(text, compared);
     }
 
@@ -533,9 +554,24 @@ impl DiffView {
 
     /// 把左侧替换为 `text` 并重新比较：左侧是暂存区的差异在暂存一段之后使用。
     pub fn set_old_text(&mut self, text: Rope) {
-        let compared = Compared::new(&text, &self.new.text);
+        let compared = Compared::new_with(&text, &self.new.text, self.indent_heuristic);
         self.replace_old(text);
         self.take_compared(compared);
+    }
+
+    /// 切换缩进启发式并按新开关重新比较两侧；开关未变时不做任何事。
+    pub fn set_indent_heuristic(&mut self, on: bool) {
+        if self.indent_heuristic == on {
+            return;
+        }
+        self.indent_heuristic = on;
+        let compared = Compared::new_with(&self.old.text, &self.new.text, on);
+        self.take_compared(compared);
+    }
+
+    /// 返回当前视图使用的缩进启发式开关。
+    pub fn indent_heuristic(&self) -> bool {
+        self.indent_heuristic
     }
 
     /// 把左侧的文本换成 `text`，更新高亮和折叠，不重新比较。

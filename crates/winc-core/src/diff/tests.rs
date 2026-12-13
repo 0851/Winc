@@ -46,6 +46,11 @@ fn random_texts_round_trip() {
         let (old, new) = (text(&mut rng), text(&mut rng));
         let changes = line_changes(&old, &new);
         assert_eq!(apply(&old, &changes), new, "{old:?} → {new:?}");
+        assert_eq!(
+            pick_changes(&old, &new, true, |_, _| Pick::Apply),
+            new,
+            "indent heuristic round-trip failed: {old:?} → {new:?}"
+        );
         // 修改按从后往前的顺序排列，前后两处互不重叠。
         for pair in changes.windows(2) {
             assert!(pair[1].start + pair[1].removed.chars().count() <= pair[0].start);
@@ -102,11 +107,9 @@ fn drop_changes_keeps_only_the_unchosen_changes() {
     let new = "a\r\nB\r\nC\r\nD\r\nz\r\nY\r\n";
     let last = |o: &Range<usize>| o.start == 4;
     let drop = |pick: Pick| {
-        drop_changes(
-            old,
-            new,
-            |_, o| if last(&o) { Pick::Skip } else { pick.clone() },
-        )
+        drop_changes(old, new, true, |_, o| {
+            if last(&o) { Pick::Skip } else { pick.clone() }
+        })
     };
     assert_eq!(drop(Pick::Apply), "a\r\nb\nc\nz\r\nY\r\n");
     assert_eq!(drop(Pick::Skip), new);
@@ -121,16 +124,62 @@ fn drop_changes_keeps_only_the_unchosen_changes() {
 fn pick_changes_keeps_kept_lines_apart_at_the_end_of_the_file() {
     // 旧文本末尾没有换行符，保留它之后再接新行时需要补上。
     assert_eq!(
-        pick_changes("a\nb", "a\nc\n", |_, _| skipping(&[0], &[])),
+        pick_changes("a\nb", "a\nc\n", true, |_, _| skipping(&[0], &[])),
         "a\nb\nc\n"
     );
     assert_eq!(
-        pick_changes("a\r\nb", "a\r\nc\r\n", |_, _| skipping(&[0], &[])),
+        pick_changes("a\r\nb", "a\r\nc\r\n", true, |_, _| skipping(&[0], &[])),
         "a\r\nb\r\nc\r\n"
     );
     // 新文本末尾没有换行符，未加入最后一行时前面的行保持原样。
     assert_eq!(
-        pick_changes("a\n", "a\nb\nc", |_, _| skipping(&[], &[1])),
+        pick_changes("a\n", "a\nb\nc", true, |_, _| skipping(&[], &[1])),
         "a\nb\n"
+    );
+}
+
+#[test]
+fn indent_heuristic_splits_inserted_and_deleted_blocks_at_block_boundaries() {
+    // 顶部有一处无关改动，避免公共前缀直接吃掉重复的 `}`，让 Myers 真正面临两个等价切分点：
+    // 切在 `if a` 的 `}` 之前（4..7），还是切在完整块 `if b { ... }`（5..8）。
+    let old =
+        "head\nfn main() {\n    if a {\n        x();\n    }\n    if c {\n        z();\n    }\n}\n";
+    let new = "HEAD\nfn main() {\n    if a {\n        x();\n    }\n    if b {\n        y();\n    }\n    if c {\n        z();\n    }\n}\n";
+
+    let ins_on = line_hunks_with(old, new, true);
+    let ins_off = line_hunks_with(old, new, false);
+    assert_ne!(ins_on, ins_off);
+    assert_eq!(
+        ins_on[1],
+        LineHunk {
+            old: 5..5,
+            new: 5..8,
+        }
+    );
+
+    let del_on = line_hunks_with(new, old, true);
+    let del_off = line_hunks_with(new, old, false);
+    assert_ne!(del_on, del_off);
+    assert_eq!(
+        del_on[1],
+        LineHunk {
+            old: 5..8,
+            new: 5..5,
+        }
+    );
+}
+
+#[test]
+fn compact_aligns_with_single_line_opposite_hunk() {
+    // 对侧存在单行改动时，滑动遇到它应与之对齐合并为单段，不能把单行对侧组错判为空。
+    let old = "a\nX\n}\nb\n";
+    let new = "a\n}\nY\n}\nb\n";
+    let hunks = line_hunks_with(old, new, true);
+    assert_eq!(
+        hunks,
+        vec![LineHunk {
+            old: 1..2,
+            new: 1..3,
+        }]
     );
 }

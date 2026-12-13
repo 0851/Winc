@@ -1360,6 +1360,7 @@ impl Winc {
         (app.editor).set_align_columns(app.config.align_columns != Some(false));
         (app.editor).set_render_controls(app.render_control_characters());
         app.editor.diff_collapse = app.config.diff_collapse_unchanged != Some(false);
+        app.editor.diff_indent_heuristic = app.config.diff_indent_heuristic != Some(false);
         app.apply_preview_state();
         app.store.state_path = template.state_path;
         app.backup.root = template.backup_root;

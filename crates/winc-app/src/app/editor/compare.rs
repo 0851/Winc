@@ -176,6 +176,7 @@ impl App {
             None => (None, winc_syntax::detect(&name)),
         };
         let sender = self.caches.compares.results.0.clone();
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_git(UserEvent::Compared, move |tool| {
             let view = tool
                 .map_err(|e| crate::app::git::unusable(&e))
@@ -188,6 +189,7 @@ impl App {
                         (&name, &right_title),
                         right_buffer,
                         language,
+                        indent_heuristic,
                     )
                 });
             let _ = sender.send(Compared {
@@ -262,8 +264,9 @@ impl App {
             }
         };
         let sender = self.caches.compares.results.0.clone();
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_then(UserEvent::Compared, move || {
-            let view = compare(left, right, language, &name);
+            let view = compare(left, right, language, &name, indent_heuristic);
             let compared = Compared {
                 reference,
                 selection,
@@ -335,6 +338,7 @@ fn compare(
     right: Right,
     language: &'static winc_syntax::Language,
     name: &str,
+    indent_heuristic: bool,
 ) -> Result<DiffView, String> {
     let (title, text) = match left {
         Left::Text(text) => (t!("editor-compare-side-clipboard"), text),
@@ -349,12 +353,13 @@ fn compare(
     let old = DiffSide::new(title, &text, None, language);
     let path = right.source.as_ref().map(|(path, _)| path.clone());
     let new = DiffSide::new(right.title, &right.text.to_string(), path, language);
-    let mut view = DiffView::new(old, new);
+    let mut view = DiffView::new_with(old, new, indent_heuristic);
     view.source = right.source.map(|(_, revision)| revision);
     Ok(view)
 }
 
 /// 在后台读取文件在指定分支中的内容并与当前内容构造并排差异。
+#[allow(clippy::too_many_arguments)]
 fn compare_branch(
     git: &winc_editor::git::Git,
     root: &Path,
@@ -363,6 +368,7 @@ fn compare_branch(
     (name, right_title): (&str, &str),
     right_buffer: Option<(Rope, u64)>,
     language: &'static winc_syntax::Language,
+    indent_heuristic: bool,
 ) -> Result<DiffView, String> {
     let cancel = Cancel::default();
     let old_text = revision_text(git, (root, rev, path), name, &cancel)?
@@ -381,7 +387,7 @@ fn compare_branch(
     let right_path = revision.map(|_| path.to_path_buf());
     let new_side = DiffSide::new(right_title.to_owned(), &new_text, right_path, language)
         .with_blame(blame(None));
-    let mut view = DiffView::new(old_side, new_side);
+    let mut view = DiffView::new_with(old_side, new_side, indent_heuristic);
     view.source = revision;
     if revision.is_none() {
         view.snapshot_path = Some(path.to_path_buf());

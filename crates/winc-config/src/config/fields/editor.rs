@@ -300,6 +300,7 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("cursorBlinking", cursor_blinking),
     bool_field!("diffInline", diff_inline),
     bool_field!("diffCollapseUnchanged", diff_collapse_unchanged),
+    bool_field!("diffIndentHeuristic", diff_indent_heuristic),
     bool_field!("lineNumbers", line_numbers),
     bool_field!("statusBar", status_bar),
     bool_field!("fullTabNames", full_tab_names),

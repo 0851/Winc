@@ -244,6 +244,12 @@ impl LineChanges {
     pub(super) fn forget(&mut self) {
         self.bases.clear();
         self.pending.clear();
+        self.recompute_marks();
+    }
+
+    /// 保留已读基准，作废缓存的改动标记和卡片（差异计算选项变化时）。
+    pub(in crate::app) fn recompute_marks(&mut self) {
+        self.pending.clear();
         self.marks.clear();
         self.computing.clear();
         self.popup = None;
@@ -396,8 +402,9 @@ impl App {
         };
         self.git.changes.computing.insert(id, revision);
         let sender = self.git.changes.computed.0.clone();
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_then(UserEvent::GitBase, move || {
-            let hunks = compare(&base, &rope);
+            let hunks = compare(&base, &rope, indent_heuristic);
             let _ = sender.send(Computed {
                 id,
                 revision,
@@ -494,7 +501,7 @@ impl App {
         let Some(rope) = doc.text().rope().filter(|_| doc.holds_file_text()) else {
             return;
         };
-        let hunks = compare(&base, rope);
+        let hunks = compare(&base, rope, self.editor.diff_indent_heuristic);
         let marks = Marks {
             revision,
             epoch,
@@ -933,8 +940,8 @@ fn current_lines(doc: &winc_editor::Document, hunk: &LineHunk) -> String {
         .unwrap_or_default()
 }
 
-fn compare(base: &str, rope: &Rope) -> Vec<LineHunk> {
-    diff::line_hunks(base, &rope.to_string())
+fn compare(base: &str, rope: &Rope, indent_heuristic: bool) -> Vec<LineHunk> {
+    diff::line_hunks_with(base, &rope.to_string(), indent_heuristic)
 }
 
 /// 将 `doc` 的第 `lines` 行（含换行符）替换为 `inserted`，作为一步可撤销的编辑；光标不变。

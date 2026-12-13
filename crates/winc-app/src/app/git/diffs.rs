@@ -98,6 +98,7 @@ impl DiffTab {
 /// 中的快照，未打开时读取磁盘（「暂存的更改」时是暂存区中的版本，只读）。
 ///
 /// 右侧可编辑时记下的文件路径按 `links` 换成文档路径的写法（见 [`FolderLinks::document_path`]）。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(
     git: &Git,
     root: &Path,
@@ -106,6 +107,7 @@ pub(super) fn prepare(
     oid: Option<&str>,
     kind: DiffKind,
     links: &FolderLinks,
+    indent_heuristic: bool,
 ) -> Result<DiffView, String> {
     let name = winc_editor::display_name(path).into_owned();
     if winc_backend::fs::is_dir(path) {
@@ -214,7 +216,7 @@ pub(super) fn prepare(
     if worktree {
         right = right.with_blame(blame(None));
     }
-    let mut view = DiffView::new(left, right);
+    let mut view = DiffView::new_with(left, right, indent_heuristic);
     view.source = revision.filter(|_| worktree);
     view.repo_path = Some(path.to_path_buf());
     Ok(view)
@@ -460,9 +462,19 @@ impl App {
         let oid = self.status_in(&root, |s| s.oid.clone()).flatten();
         let sender = self.git.prepared.0.clone();
         let links = self.editor.folder_links();
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_git(UserEvent::GitContent, move |tool| {
             let view = match &tool {
-                Ok(git) => prepare(git, &root, &path, snapshot, oid.as_deref(), kind, &links),
+                Ok(git) => prepare(
+                    git,
+                    &root,
+                    &path,
+                    snapshot,
+                    oid.as_deref(),
+                    kind,
+                    &links,
+                    indent_heuristic,
+                ),
                 Err(e) => Err(unusable(e)),
             };
             let _ = sender.send(Prepared {

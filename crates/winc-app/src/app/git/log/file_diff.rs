@@ -23,10 +23,11 @@ pub(in crate::app) fn prepare_log_file(
     git: &Git,
     source: &LogDiffSource,
     file: usize,
+    indent_heuristic: bool,
 ) -> Result<Prepared, String> {
     let (old, new) = source.revs(file);
     let file = &source.files[file];
-    let view = commit_diff(git, &source.root, old, new, file)?;
+    let view = commit_diff(git, &source.root, old, new, file, indent_heuristic)?;
     Ok(match merge_review(git, source, file) {
         Some(review) => Prepared::Review(Box::new(view), Box::new(review)),
         None => Prepared::Diff(Box::new(view)),
@@ -116,6 +117,7 @@ pub(in crate::app) fn commit_diff(
     old_rev: Option<&str>,
     new_rev: &str,
     file: &CommitFile,
+    indent_heuristic: bool,
 ) -> Result<DiffView, String> {
     let mut view = Err(t!("git-run-failed").to_owned());
     let files = std::slice::from_ref(file);
@@ -124,6 +126,7 @@ pub(in crate::app) fn commit_diff(
         root,
         (old_rev, new_rev),
         files,
+        indent_heuristic,
         &Cancel::default(),
         |_, v| view = v,
     );
@@ -141,6 +144,7 @@ pub(in crate::app) fn commit_diffs(
     root: &Path,
     (old, new): (Option<&str>, &str),
     files: &[CommitFile],
+    indent_heuristic: bool,
     cancel: &Cancel,
     mut each: impl FnMut(&CommitFile, Result<DiffView, String>),
 ) {
@@ -183,6 +187,7 @@ pub(in crate::app) fn commit_diffs(
                 (old, new),
                 (from, file),
                 (old_text, new_text),
+                indent_heuristic,
             ))
         });
         each(file, view);
@@ -206,6 +211,7 @@ fn revisions_view(
     (old, new): (Option<&str>, &str),
     (from, file): (&Path, &CommitFile),
     (old_text, new_text): (Option<String>, Option<String>),
+    indent_heuristic: bool,
 ) -> DiffView {
     let name = winc_editor::display_name(&file.path);
     let language = winc_syntax::detect(&name);
@@ -229,7 +235,7 @@ fn revisions_view(
     if let Some(rev) = old {
         old_side = old_side.with_blame(blame(rev, from));
     }
-    let mut view = DiffView::new(
+    let mut view = DiffView::new_with(
         old_side,
         DiffSide::new(
             side_title(Some(new), new_text.is_some()),
@@ -239,6 +245,7 @@ fn revisions_view(
         )
         .with_missing(new_text.is_none())
         .with_blame(blame(new, &file.path)),
+        indent_heuristic,
     );
     view.snapshot_path = Some(file.path.clone());
     view
@@ -250,6 +257,7 @@ pub(super) fn local_diff(
     root: &Path,
     rev: &str,
     path: &Path,
+    indent_heuristic: bool,
 ) -> Result<DiffView, String> {
     let name = winc_editor::display_name(path).into_owned();
     let old = revision_text(git, (root, rev, path), &name, &Cancel::default())?;
@@ -264,11 +272,12 @@ pub(super) fn local_diff(
         path: path.to_path_buf(),
         rev: rev.map(str::to_owned),
     };
-    let mut view = DiffView::new(
+    let mut view = DiffView::new_with(
         DiffSide::new(old_title, old.as_deref().unwrap_or(""), None, language)
             .with_missing(old.is_none())
             .with_blame(blame(Some(rev))),
         DiffSide::new(t!("git-diff-side-worktree"), &new, None, language).with_blame(blame(None)),
+        indent_heuristic,
     );
     view.snapshot_path = Some(path.to_path_buf());
     Ok(view)
