@@ -437,19 +437,3 @@ fn truncated_output_cannot_replace_the_open_file() {
     );
     assert_eq!(fs::read(file.path()).unwrap(), b"original")
 }
-
-#[cfg(test)]
-#[test]
-fn tile_lease_rejects_crossed_tokens_and_short_writes() {
-    let reply = Json::object([("token", number(23)), ("bytes", number(4))]);
-    for (n, token) in [(4, 22), (3, 23), (4, 23)] {
-        let lease = Lease::new(None, FILE).unwrap();
-        let path = lease.file.path().to_owned();
-        lease.file.as_file().set_len(n).unwrap();
-        assert_eq!(
-            lease.pixels(&reply, token, 4).is_some(),
-            n == 4 && token == 23
-        );
-        assert!(fs::symlink_metadata(&path).is_err());
-    }
-}

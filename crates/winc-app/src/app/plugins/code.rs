@@ -707,19 +707,4 @@ impl App {
             );
         }
     }
-
-    /// 测试用：取出插件 `plugin` 的进程排队的消息正文。
-    pub(in crate::app) fn code_take_queued(&mut self, plugin: &str) -> Vec<String> {
-        (self.plugins.as_mut())
-            .and_then(|plugins| plugins.code.running.get_mut(plugin))
-            .map(|process| {
-                process.queued_bytes -= process.queue.iter().map(|m| m.bytes).sum::<usize>();
-                process
-                    .queue
-                    .drain(..)
-                    .map(|message| (message.encode)())
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
 }

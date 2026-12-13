@@ -195,14 +195,3 @@ impl App {
         }
     }
 }
-
-#[cfg(test)]
-impl App {
-    /// 测试用：返回插件 `plugin` 的文字项的标识。
-    pub(in crate::app) fn code_fake_status(&self, plugin: &str) -> Vec<String> {
-        (self.plugins.as_ref())
-            .and_then(|plugins| plugins.code.running.get(plugin))
-            .map(|process| process.status.iter().map(|e| e.id.clone()).collect())
-            .unwrap_or_default()
-    }
-}

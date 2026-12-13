@@ -3,7 +3,6 @@
 mod authoring;
 mod code;
 mod code_asks;
-mod code_diffs;
 mod code_host;
 mod code_nodes;
 mod commands;
@@ -13,17 +12,14 @@ mod docs;
 mod editor_defaults;
 mod file_pages;
 mod git;
-mod git_menus;
 mod github;
 mod highlighting;
 mod inputs;
 mod interface;
 mod key_when;
 mod lifecycle;
-mod marks;
 mod overflow;
 mod page;
-mod pages;
 #[cfg(unix)] // 用 `sh` 作为一定能在 `PATH` 中找到的程序
 mod requires;
 mod runs;

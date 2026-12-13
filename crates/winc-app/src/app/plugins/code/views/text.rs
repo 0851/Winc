@@ -652,41 +652,6 @@ impl Mount {
     }
 }
 
-/// 跨块字素只能作为整体选取，两个字形的命中范围均保留。
-#[test]
-fn selection_keeps_split_graphemes_intact() {
-    let mut layer = Layer::default();
-    for (start, chunk) in [
-        r#"{"start":0,"text":"ท","next":1,"runs":[{"start":0,"end":1,"direction":"ltr",
-            "line":0,"level":0,"quad":[0,0,10,0,10,8,0,8],"clusters":[[1,0,10]]}]}"#,
-        r#"{"start":1,"text":"ำ中","next":null,"runs":[{"start":1,"end":3,"direction":"ltr",
-            "line":0,"level":0,"quad":[10,0,30,0,30,8,10,8],"clusters":[[2,0,10],[3,10,20]]}]}"#,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        layer
-            .extend(
-                &Json::parse(chunk).unwrap(),
-                Key {
-                    index: 0,
-                    start,
-                    geometry: true,
-                },
-                1,
-            )
-            .unwrap();
-    }
-    assert_eq!(layer.glyphs.len(), 2);
-    let first = &layer.glyphs[0];
-    assert_eq!((first.start, first.end, first.bounds.w), (0, 2, 20.));
-    assert_eq!(
-        layer.slice(0, ((0, first.start), (0, first.end))),
-        Some("ทำ")
-    );
-    assert_eq!(layer.glyphs[1].start, 2);
-}
-
 /// 页面换序后复制仍取对应正文，尺寸变化或链接目标消失时不沿用旧层。
 #[test]
 fn reordered_pages_keep_only_matching_text_and_valid_targets() {

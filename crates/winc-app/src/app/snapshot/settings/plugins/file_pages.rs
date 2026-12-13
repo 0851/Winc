@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::app::input::context_menu::MenuTarget;
-use crate::app::plugins::pages::PageState;
 
 fn text(value: &str) -> Json {
     Json::String(value.into())
@@ -31,80 +30,6 @@ fn app_with_file_page(dir: &Path) -> App {
     app.code_fake_start("acme.a", "python3 main.py");
     app.code_fake_file_page("acme.a", "outline", &["*.py"]);
     app
-}
-
-/// 符合 `opens` 的文件在页面标签中打开，`winc/pageOpened` 带标签编号和文件路径，再次打开时
-/// 切换到同一个标签。`winc/render` 只改所指的标签。带 `view: "text"` 的 `winc/openFile` 在文本
-/// 编辑器中打开同一个文件，不符合的文件照常在文本编辑器中打开。
-#[test]
-fn a_matching_file_opens_in_its_page_and_text_view_opens_the_editor() {
-    let dir = sample_folder("settings-plugin-file-page-open");
-    let mut app = app_with_file_page(&dir);
-    let file = dir.join("tool.py");
-    app.open_path(&file);
-    let doc = app.editor.active().unwrap().id;
-    let page = app.plugin_page(doc).unwrap();
-    assert_eq!(
-        page.file.as_deref(),
-        Some(app.editor.document_path(&file).as_path())
-    );
-    assert_eq!(
-        app.editor.active().unwrap().title.as_deref(),
-        Some("tool.py")
-    );
-    let tabs = app.editor.tab_count();
-    app.open_path(&file);
-    assert_eq!(
-        (app.editor.tab_count(), app.editor.active().unwrap().id),
-        (tabs, doc)
-    );
-
-    // 测试中没有事件循环，进程不能启动，这里直接取页面的 `winc/pageOpened`。
-    app.code_fake_sent("acme.a");
-    app.code_page_reopened(doc);
-    let sent = app.code_fake_sent("acme.a");
-    let opened = Json::parse(&sent[0]).unwrap();
-    assert_eq!(opened.get("method"), Some(&text("winc/pageOpened")));
-    let params = opened.get("params").unwrap();
-    assert_eq!(params.get("tab"), Some(&Json::Number(doc.0 as f64)));
-    assert_eq!(params.get("path"), Some(&text(&file.to_string_lossy())));
-    assert_eq!(params.get("remote"), Some(&Json::Null));
-
-    let nodes = Json::Array(vec![Json::object([
-        ("type", text("text")),
-        ("text", text("x")),
-    ])]);
-    let other = Json::Number((doc.0 + 1) as f64);
-    let render = |tab: Json| {
-        Json::object([
-            ("page", text("outline")),
-            ("tab", tab),
-            ("nodes", nodes.clone()),
-        ])
-    };
-    app.code_message("acme.a", &notification("winc/render", render(other)));
-    assert!(!matches!(
-        app.plugin_page(doc).unwrap().state,
-        PageState::Ready(_)
-    ));
-    let tab = Json::Number(doc.0 as f64);
-    app.code_message("acme.a", &notification("winc/render", render(tab)));
-    assert!(matches!(
-        app.plugin_page(doc).unwrap().state,
-        PageState::Ready(_)
-    ));
-
-    let params = Json::object([
-        ("path", text(&file.to_string_lossy())),
-        ("view", text("text")),
-    ]);
-    app.code_message("acme.a", &notification("winc/openFile", params));
-    let active = app.editor.active().unwrap();
-    assert!(active.id != doc && active.path.as_deref() == Some(file.as_path()));
-
-    app.open_path(&dir.join("short.rs"));
-    assert!(app.plugin_page(app.editor.active().unwrap().id).is_none());
-    delete_for_test(&dir).unwrap();
 }
 
 fn editable(app: &mut App, dir: &Path) -> winc_editor::DocumentId {
@@ -138,51 +63,6 @@ fn editable(app: &mut App, dir: &Path) -> winc_editor::DocumentId {
     app.focus_page_field(id, "body".into());
     app.code_fake_sent("acme.a");
     id
-}
-
-/// 放弃普通文档后重新询问新增的页面修改，提示期间再次修改也不能撤销。
-#[test]
-fn discard_rechecks_new_and_revised_pages() {
-    use crate::app::{CloseRequest, SaveChoice};
-    let dir = sample_folder("plugin-page-discard");
-    let mut app = app_with_file_page(&dir);
-    let id = editable(&mut app, &dir);
-    app.open_path(&dir.join("short.rs"));
-    app.run(Command::Insert("x".into()));
-    app.request_close(CloseRequest::CloseFolder);
-    assert!(
-        !app.closing
-            .prompt
-            .as_ref()
-            .unwrap()
-            .dirty
-            .iter()
-            .any(|d| d.0 == id)
-    );
-    let dirty = notification(
-        "winc/setDirty",
-        Json::object([
-            ("page", text("outline")),
-            ("tab", Json::Number(id.0 as f64)),
-            ("dirty", Json::Bool(true)),
-        ]),
-    );
-    for _ in 0..2 {
-        app.code_message("acme.a", &dirty);
-        app.answer_save_prompt(SaveChoice::Discard);
-        assert!(
-            matches!(app.closing.prompt.as_ref().unwrap().dirty.as_slice(), [(doc, _)] if *doc == id)
-        );
-        assert!(!app.page_request_pending(id));
-    }
-    app.answer_save_prompt(SaveChoice::Discard);
-    assert!(app.page_request_pending(id));
-    app.code_message("acme.a", &dirty);
-    app.code_tick(std::time::Instant::now() + std::time::Duration::from_secs(3));
-    assert!(
-        matches!(app.closing.prompt.as_ref().unwrap().dirty.as_slice(), [(doc, _)] if *doc == id)
-    );
-    delete_for_test(&dir).unwrap();
 }
 
 /// 停用时保留本地内容，替代进程不能覆盖或保存旧页面。

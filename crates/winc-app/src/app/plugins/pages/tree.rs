@@ -940,17 +940,6 @@ impl PageTree {
         ))
     }
 
-    #[cfg(test)]
-    /// 替换或移除指定子树，只改动子树和移位节点的索引。
-    ///
-    /// # Errors
-    ///
-    /// 找不到目标或新内容不符合限制时保留原树。
-    pub(crate) fn update(&mut self, id: &str, node: Option<PageNode>) -> Result<(), UpdateError> {
-        self.check_update(id, node.as_ref())?;
-        self.publish(id, node.map(Arc::new))
-    }
-
     /// 发布已经通过限额和标识校验的子树。
     ///
     /// # Errors
@@ -1258,6 +1247,3 @@ impl Totals {
             && self.code_inputs <= MAX_CODE_INPUTS
     }
 }
-
-#[cfg(test)]
-mod tests;

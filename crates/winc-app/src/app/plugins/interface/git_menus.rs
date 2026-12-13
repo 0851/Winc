@@ -207,14 +207,4 @@ impl App {
         let (at, location) = self.plugin_menu_target(menu)?;
         Some(f(at, location))
     }
-
-    /// 测试用：打开着的菜单中插件菜单项的 `main:` 动作收到的 `winc/action` 上下文。
-    #[cfg(test)]
-    pub(in crate::app) fn plugin_menu_code_context(&self) -> Option<winc_config::Json> {
-        let menu = self.overlays.context_menu.as_ref()?;
-        let lists = (menu.branches.as_slice(), menu.stashes.as_slice());
-        self.with_plugin_menu_target(self.contributions()?, &menu.target, lists, |at, _| {
-            self.code_context(code::CodeSource::Menu, at)
-        })
-    }
 }

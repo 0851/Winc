@@ -713,12 +713,4 @@ impl App {
             cache.hunks.as_slice()
         }))
     }
-
-    /// 返回全文的行标记。
-    #[cfg(test)]
-    pub(crate) fn plugin_line_hunks(&self, id: DocumentId) -> Option<Ref<'_, [LineHunk]>> {
-        let doc = self.editor.document(id)?;
-        let all = 0..doc.text().line_count();
-        self.visible_line_hunks(doc, std::slice::from_ref(&all))
-    }
 }

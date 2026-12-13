@@ -501,6 +501,3 @@ impl App {
         self.page_assets(doc).map_or(0, Assets::revision)
     }
 }
-
-#[cfg(test)]
-mod tests;

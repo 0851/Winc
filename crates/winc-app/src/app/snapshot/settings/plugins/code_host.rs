@@ -202,7 +202,7 @@ fn reply_to(app: &mut App, id: &str, wait: Duration) -> Option<Json> {
         if found.is_some() {
             return found;
         }
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(1));
     }
     None
 }

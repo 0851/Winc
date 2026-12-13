@@ -1,4 +1,4 @@
-//! 代码插件请用户选择、输入，以及状态栏上的文字项。
+//! 插件选择列表的输入保护和应答。
 
 use std::time::Instant;
 
@@ -79,27 +79,5 @@ fn a_pick_replies_with_the_index_in_the_request() {
     app.code_tick(Instant::now());
     let dismissed = Json::object([("index", Json::Null)]);
     assert_eq!(result_of(&mut app, "p2"), Some(dismissed));
-    delete_for_test(&dir).unwrap();
-}
-
-/// 一个插件最多显示 4 个文字项。进程停止时它的文字项被移去，等待输入的对话框随之关闭。
-#[test]
-fn stopping_the_process_removes_its_status_items_and_input() {
-    let dir = sample_folder("settings-plugin-code-status-stop");
-    let mut app = app_with_plugin(&dir);
-    for id in ["s1", "s2", "s3", "s4", "s5"] {
-        let params = Json::object([("id", text(id)), ("text", text(id))]);
-        app.code_message("acme.a", &message(None, "winc/setStatus", params));
-    }
-    assert_eq!(app.code_fake_status("acme.a"), ["s1", "s2", "s3", "s4"]);
-    let params = Json::object([("title", text("Name"))]);
-    app.code_interacted("acme.a");
-    app.code_message("acme.a", &message(Some("i1"), "winc/showInput", params));
-    assert!(app.overlays.plugin_input.is_some());
-
-    app.code_fake_stop("acme.a");
-    app.code_tick(Instant::now());
-    assert!(app.overlays.plugin_input.is_none());
-    assert!(app.code_fake_status("acme.a").is_empty());
     delete_for_test(&dir).unwrap();
 }

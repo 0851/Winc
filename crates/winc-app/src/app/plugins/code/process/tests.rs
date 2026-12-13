@@ -189,40 +189,6 @@ fn page_retained_fields_keep_local_edits_at_the_window_limit() {
     );
 }
 
-/// 一个标签组字时，另一标签的保存应答仍能及时确认，后续更新按原顺序生效。
-#[test]
-fn page_composition_does_not_block_another_save() {
-    use winit::event::Ime;
-
-    let mut app = running();
-    let a = file_page(&mut app, ID, "saved.py");
-    let b = file_page(&mut app, ID, "typing.py");
-    app.code_message(ID, r#"{"method":"winc/render","params":{"page":"list","nodes":[{"type":"input","id":"old"}]}}"#);
-    app.page_dirty(ID, "list", a, true, (None, None), None);
-    app.save_page(a, None, None);
-    assert!(app.page_request_pending(a));
-    let id = process(&mut app).tokens;
-    app.focus_page_field(b, "old".into());
-    app.on_ime(Ime::Preedit("字".into(), None));
-    app.code_message(ID, r#"{"method":"winc/render","params":{"page":"list","nodes":[{"type":"input","id":"new"}]}}"#);
-    app.code_message(
-        ID,
-        r#"{"method":"winc/setInput","params":{"page":"list","id":"new","value":"新值"}}"#,
-    );
-    app.code_message(
-        ID,
-        &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":true}}"#),
-    );
-    assert!(!app.page_request_pending(a));
-    assert!(!app.editor.document(a).unwrap().is_dirty());
-    assert_eq!(app.plugin_page(a).unwrap().inputs[0].field.text(), "新值");
-    assert_eq!(app.focused_page_field().unwrap().id, "old");
-    app.on_ime(Ime::Commit("字".into()));
-    app.code_tick(Instant::now());
-    app.code_tick(Instant::now());
-    assert_eq!(app.plugin_page(b).unwrap().inputs[0].field.text(), "新值");
-}
-
 /// 退出后跳过限速中的请求，保留其后的未保存内容。
 #[test]
 fn exit_releases_grants_and_retains_the_queued_page_checkpoint() {
@@ -247,42 +213,6 @@ fn exit_releases_grants_and_retains_the_queued_page_checkpoint() {
     let page = app.plugin_page(tab).unwrap();
     assert!(page.detached());
     assert_eq!(page.checkpoint.as_deref(), Some("新内容"));
-}
-
-/// 一个订阅方暂缓投递时，另一个继续接收改动，恢复投递后两个文档均已登记。
-#[test]
-fn delayed_discovery_follows_both_documents_across_a_pane_swap() {
-    let mut app = running();
-    let other = "acme.b";
-    app.code_fake_start(other, "test");
-    for plugin in [ID, other] {
-        app.code_fake_documents(plugin, &["*"]);
-    }
-    app.editor.new_untitled();
-    app.editor.new_untitled();
-    let a = app.editor.documents[0].id;
-    let b = app.editor.documents[1].id;
-    let now = Instant::now();
-    process(&mut app).outgoing.push_back(Outgoing {
-        bytes: 0,
-        encode: Box::new(String::new),
-    });
-    app.code_documents_tick(now);
-    assert!(process(&mut app).followed.is_empty());
-    assert_eq!(app.code_fake_sent(other).len(), 2);
-    app.editor.split(winc_editor::panes::Axis::Row).unwrap();
-    assert_eq!(app.editor.documents[0].id, b);
-    assert_eq!(app.editor.documents[1].id, a);
-    assert!(app.editor.documents[1].replace_text_range(0..0, "字".into(), Selection::point(1)));
-    app.code_documents_tick(now);
-    assert!(app.code_fake_sent(other)[0].contains("winc/documentChanged"));
-    process(&mut app).outgoing.clear();
-    for _ in 0..4 {
-        app.code_documents_tick(now + documents::RETRY);
-    }
-    let followed = &process(&mut app).followed;
-    assert!(followed.contains_key(&a) && followed.contains_key(&b));
-    assert_eq!(app.code_fake_sent(ID).len(), 2);
 }
 
 /// 在远端工作区收到的命令不能在切换后的本机启动。

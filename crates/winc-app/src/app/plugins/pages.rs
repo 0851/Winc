@@ -120,14 +120,6 @@ pub(crate) enum PageState {
     Failed(Arc<str>),
 }
 
-#[cfg(test)]
-impl PageState {
-    /// 内容为顶层节点 `nodes` 的状态，节点的标识须已去重。
-    pub(crate) fn ready(nodes: Vec<PageNode>) -> Self {
-        Self::Ready(Arc::new(PageTree::new(nodes)))
-    }
-}
-
 /// 文件页面的编辑归属。脱离进程的页面只保留本地内容。
 #[derive(Debug, Clone, Default)]
 pub(super) enum Editing {

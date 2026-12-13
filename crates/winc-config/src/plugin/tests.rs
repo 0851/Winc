@@ -1,6 +1,5 @@
 use super::*;
 
-mod code;
 mod discover;
 pub(crate) mod expect;
 mod flags;

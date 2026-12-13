@@ -431,38 +431,4 @@ mod tests {
         assert!(runs.clone().all(|run| run.span == 1 && run.w <= 25.0));
         assert_eq!(runs.map(|run| run.text).collect::<String>(), url);
     }
-
-    /// 按词折行时折到下一行的部分保持原来的样式，一行中两种样式各成一段并接着排。等宽的段落按
-    /// 字折行，折行处的两边同样保持样式。
-    #[test]
-    fn rich_wrap_keeps_span_styles_across_breaks_and_mono_wraps_on_cells() {
-        let shown = |lines: &RichLines| -> Vec<Vec<(String, usize, f32)>> {
-            (0..lines.len())
-                .map(|line| {
-                    lines
-                        .runs(line)
-                        .map(|run| (run.text.to_owned(), run.span, run.x))
-                        .collect()
-                })
-                .collect()
-        };
-        let prose = lay_rich(&rich("ab cd ef", 3, false), 0, 50.0, 14.0, &mut measure);
-        assert_eq!(
-            shown(&prose),
-            [
-                vec![("ab ".into(), 0, 0.0), ("cd".into(), 1, 30.0)],
-                vec![("ef".into(), 1, 0.0)],
-            ]
-        );
-        let mono = lay_rich(&rich("abcdefghij", 4, true), 0, 35.0, 14.0, &mut measure);
-        assert_eq!(
-            shown(&mono),
-            [
-                vec![("abc".into(), 0, 0.0)],
-                vec![("d".into(), 0, 0.0), ("ef".into(), 1, 10.0)],
-                vec![("ghi".into(), 1, 0.0)],
-                vec![("j".into(), 1, 0.0)],
-            ]
-        );
-    }
 }

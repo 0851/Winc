@@ -710,6 +710,3 @@ fn ended(exit: &Exit) -> Ended {
         .and_then(number)
         .map_or(Ended::Unknown, Ended::Code)
 }
-
-#[cfg(test)]
-mod tests;

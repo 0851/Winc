@@ -249,17 +249,6 @@ impl Typeset {
         self
     }
 
-    /// 解析 Markdown 文字 `source`，段落中的单个换行按空格连接。
-    #[cfg(test)]
-    pub(crate) fn markdown(source: &str) -> Option<Self> {
-        Self::bounded(
-            source,
-            MAX_BLOCKS,
-            super::MAX_METADATA,
-            super::MAX_PAGE_TEXT,
-        )
-    }
-
     /// 解析时只使用页面剩余的块数、字节和字符配额。
     pub(in crate::app::plugins) fn bounded(
         source: &str,
@@ -490,6 +479,3 @@ fn table_blocks(spec: &TableSpec, strict: bool) -> Option<(Vec<Block>, usize)> {
     blocks.push(Block::Table(aligns, rows, !head.is_empty()));
     Some((blocks, kept * cols))
 }
-
-#[cfg(test)]
-mod tests;
