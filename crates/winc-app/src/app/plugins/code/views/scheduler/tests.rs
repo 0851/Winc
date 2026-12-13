@@ -42,6 +42,38 @@ fn page() -> (App, DocumentId) {
     (app, doc)
 }
 
+/// 窗格宽度不同时，首个批注落点和两组图块均属于同一个快照。
+#[test]
+fn pane_switch_preserves_ink_coordinates_and_both_tile_sizes() {
+    let (mut app, doc) = page();
+    let first = app.editor.panes.focused;
+    let spec = app.views().unwrap().mounts[0].spec.clone();
+    let draw = |app: &mut App, x, width| {
+        let area = Rect::new(x, 0., width, 320.);
+        app.paint_document(doc, &"ink".into(), &spec, (area, area, 1.), |_, _| {})
+            .unwrap();
+    };
+    draw(&mut app, 0., 364.);
+    app.editor.split(winc_editor::panes::Axis::Row).unwrap();
+    app.select_document_pane();
+    draw(&mut app, 364., 664.);
+    app.finish_document_frame();
+    assert!(app.switch_pane(first));
+    let views = app.views().unwrap();
+    assert_eq!(views.mounts.len(), 1);
+    let m = &views.mounts[0];
+    assert_eq!(app.under(doc, (82., 82.)), Some(m.view));
+    assert_eq!(m.point((82., 82.)), Some((0, 100., 100.)));
+    for width in [300, 600] {
+        assert!(
+            m.raster
+                .wanted
+                .iter()
+                .any(|d| d.tile.size[0] == width && d.tile.snapshot == m.snapshot)
+        );
+    }
+}
+
 fn send(app: &mut App, version: u64) -> u64 {
     let mut views = app.plugins.as_mut().unwrap().code.views.take().unwrap();
     assert!(views.start(app, 0, Kind::Edit(version, 1), Instant::now()));

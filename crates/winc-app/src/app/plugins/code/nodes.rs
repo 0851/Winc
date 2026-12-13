@@ -495,16 +495,13 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
         "input" => {
             let kind = controls::input_kind(item)?;
             let multiline = flag(item, "multiline") && kind == InputKind::Text;
-            let field = |key, max, multiline| {
-                (item.get(key).and_then(Json::as_str))
-                    .map_or_else(String::new, |text| plain(text, max, multiline))
-            };
+            let field = |key| item.get(key).and_then(Json::as_str).unwrap_or_default();
             Some(NodeKind::Input {
                 kind,
                 language: None,
                 caption: controls::caption(item),
-                value: Arc::new(field("value", MAX_FIELD_TEXT, multiline)),
-                placeholder: field("placeholder", MAX_TEXT, false),
+                value: Arc::new(super::messages::input_text(field("value"), multiline)),
+                placeholder: plain(field("placeholder"), MAX_TEXT, false),
                 multiline,
             })
         }

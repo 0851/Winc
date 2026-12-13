@@ -525,6 +525,14 @@ impl App {
                 let params = with_tab(&[("page", page), ("id", &id)]);
                 self.code_send(plugin, "winc/activate", params);
             }
+            PageEvent::ViewClick(id, position) => {
+                self.code_interacted(plugin);
+                let mut params = with_tab(&[("page", page), ("id", &id)]);
+                if let (Json::Object(fields), Json::Object(position)) = (&mut params, position) {
+                    fields.extend(position);
+                }
+                self.code_send(plugin, "winc/click", params);
+            }
             PageEvent::Click(id) => {
                 self.code_interacted(plugin);
                 let params = with_tab(&[("page", page), ("id", &id)]);

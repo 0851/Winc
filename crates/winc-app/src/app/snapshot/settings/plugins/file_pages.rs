@@ -150,7 +150,15 @@ fn discard_rechecks_new_and_revised_pages() {
     app.open_path(&dir.join("short.rs"));
     app.run(Command::Insert("x".into()));
     app.request_close(CloseRequest::CloseFolder);
-    assert!(!app.closing.prompt.as_ref().unwrap().dirty.contains(&id));
+    assert!(
+        !app.closing
+            .prompt
+            .as_ref()
+            .unwrap()
+            .dirty
+            .iter()
+            .any(|d| d.0 == id)
+    );
     let dirty = notification(
         "winc/setDirty",
         Json::object([
@@ -162,14 +170,18 @@ fn discard_rechecks_new_and_revised_pages() {
     for _ in 0..2 {
         app.code_message("acme.a", &dirty);
         app.answer_save_prompt(SaveChoice::Discard);
-        assert_eq!(app.closing.prompt.as_ref().unwrap().dirty, [id]);
+        assert!(
+            matches!(app.closing.prompt.as_ref().unwrap().dirty.as_slice(), [(doc, _)] if *doc == id)
+        );
         assert!(!app.page_request_pending(id));
     }
     app.answer_save_prompt(SaveChoice::Discard);
     assert!(app.page_request_pending(id));
     app.code_message("acme.a", &dirty);
     app.code_tick(std::time::Instant::now() + std::time::Duration::from_secs(3));
-    assert_eq!(app.closing.prompt.as_ref().unwrap().dirty, [id]);
+    assert!(
+        matches!(app.closing.prompt.as_ref().unwrap().dirty.as_slice(), [(doc, _)] if *doc == id)
+    );
     delete_for_test(&dir).unwrap();
 }
 

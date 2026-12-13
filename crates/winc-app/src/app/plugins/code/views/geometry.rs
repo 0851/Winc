@@ -97,6 +97,26 @@ impl Book {
 }
 
 pub(super) struct Port {
+    /// 切换窗格前记录的滚动条位置。
+    pub offset: f32,
+    /// 按绘制顺序排列的可见页号。
+    pub visible: Vec<usize>,
+    /// 键盘选中的链接仅在当前窗格生效。
+    pub link: Option<(usize, usize, text::Link)>,
+    /// 当前帧已绘制。
+    pub seen: bool,
+    /// 上一帧可见。
+    pub shown: bool,
+    /// 本次排版的可见画面。
+    pub scene: tiles::Scene,
+    /// 首个新图块就绪前保留的旧画面。
+    pub fallback: Option<tiles::Scene>,
+    /// 最近一次缩放结束后的像素比例。
+    pub stable: f64,
+    /// 缩放期间可复用的图块比例。
+    pub previous: f64,
+    /// 当前目标像素比例。
+    pub current: f64,
     pub area: Rect,
     pub clip: Rect,
     pub scale: f64,
@@ -113,6 +133,16 @@ pub(super) struct Port {
 impl Default for Port {
     fn default() -> Self {
         Self {
+            offset: 0.,
+            visible: Vec::new(),
+            link: None,
+            seen: false,
+            shown: false,
+            scene: Vec::new(),
+            fallback: None,
+            stable: 0.,
+            previous: 0.,
+            current: 0.,
             area: Rect::default(),
             clip: Rect::default(),
             scale: 1.,

@@ -96,18 +96,24 @@ impl MainProcess {
         let mut platforms = Platforms::read(item, scope.platforms)?;
         let mut commands = Vec::new();
         let command = if let Some(map) = item.get("command").filter(|v| v.as_object().is_some()) {
-            if let Some(issue) = unknown_keys(map, super::keys::PLATFORM_NAMES)
+            if let Some(issue) = unknown_keys(map, super::keys::PLATFORM_VALUE_KEYS)
                 .into_iter()
                 .next()
             {
                 return Err(issue.at("command"));
             }
+            if map.get("default").is_some() {
+                text_field(map, "default").map_err(|i| i.at("command"))?;
+            }
             let mut available = Platforms::default();
             for platform in Platforms::ALL.iter() {
-                let name = platform.key();
-                if map.get(name).is_none() {
+                let name = if map.get(platform.key()).is_some() {
+                    platform.key()
+                } else if platforms.contains(platform) && map.get("default").is_some() {
+                    "default"
+                } else {
                     continue;
-                }
+                };
                 if !platforms.contains(platform) {
                     return Err(Issue::from(Reason::UndeclaredPlatform(name.into()))
                         .at(name)

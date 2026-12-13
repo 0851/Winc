@@ -91,6 +91,14 @@ type PageHandler = fn(&Json, &PageIcons) -> Result<Inbound, Reason>;
 const PAGE_NOTIFICATIONS: &[(&str, PageHandler)] =
     &[("winc/render", render), ("winc/update", update)];
 const NOTIFICATIONS: &[(&str, Handler)] = &[
+    ("$/cancelRequest", |params| {
+        params
+            .get("id")
+            .filter(|id| valid_request_id(id))
+            .cloned()
+            .map(Inbound::Cancel)
+            .ok_or(Reason::BadId)
+    }),
     ("winc/putImage", assets::put_image),
     ("winc/notify", notify),
     ("winc/setTitle", set_title),
@@ -131,7 +139,7 @@ pub(super) enum Reason {
     NotJson,
     /// 没有字符串类型的 `method`。
     NoMethod,
-    /// `id` 不是数字、字符串或空值。
+    /// 请求标识的类型、数值范围或字符串长度无效。
     BadId,
     /// 没有 `params`。
     NoParams,
@@ -210,6 +218,8 @@ impl Reason {
 /// 插件发来的一条消息。
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Inbound {
+    /// 取消本进程发起的异步请求。
+    Cancel(Json),
     /// 页面 `page` 的新内容。
     Render {
         /// 插件内的页面标识。
@@ -370,6 +380,14 @@ impl winc_lsp::Body for Parsed {
     }
 }
 
+fn valid_request_id(id: &Json) -> bool {
+    match id {
+        Json::String(s) => s.len() <= MAX_REQUEST_ID,
+        Json::Number(n) => n.fract() == 0. && n.abs() <= MAX_INTEGER,
+        _ => false,
+    }
+}
+
 /// 解析消息正文 `body`，在读取线程中调用，界面线程只处理解析结果。
 #[cfg(test)]
 pub(super) fn decode(body: String, source: &super::workspace::Workspace) -> Parsed {
@@ -415,8 +433,7 @@ fn parse_message(body: &str, icons: &PageIcons) -> Result<Inbound, Reason> {
     let message = Json::parse(body).ok_or(Reason::NotJson)?;
     if message
         .get("id")
-        .and_then(Json::as_str)
-        .is_some_and(|id| id.len() > MAX_REQUEST_ID)
+        .is_some_and(|id| *id != Json::Null && !valid_request_id(id))
     {
         return Err(Reason::BadId);
     }
@@ -545,6 +562,15 @@ fn read_tab(params: &Json) -> Option<Option<u64>> {
 /// 把 `text` 中的控制字符换成空格，截取前 `max` 个字符。`multiline` 为真时保留换行，`\r\n`
 /// 和单独的 `\r` 都换成 `\n`。
 pub(super) fn plain(text: &str, max: usize, multiline: bool) -> String {
+    clean_text(text, max, multiline, false)
+}
+
+/// 输入框保留制表符。
+pub(super) fn input_text(text: &str, multiline: bool) -> String {
+    clean_text(text, MAX_FIELD_TEXT, multiline, true)
+}
+
+fn clean_text(text: &str, max: usize, multiline: bool, tabs: bool) -> String {
     let mut chars = text.chars().peekable();
     let mut kept = String::new();
     for _ in 0..max {
@@ -557,6 +583,7 @@ pub(super) fn plain(text: &str, max: usize, multiline: bool) -> String {
                 '\n'
             }
             '\n' if multiline => '\n',
+            '\t' if tabs => '\t',
             c if c.is_control() => ' ',
             c => c,
         });
@@ -626,11 +653,14 @@ fn set_input(params: &Json) -> Result<Inbound, Reason> {
         .filter(|id| valid_id(id))
         .ok_or_else(|| bad("id"))?;
     let value = (params.get("value").and_then(Json::as_str)).ok_or_else(|| bad("value"))?;
+    if value.chars().nth(MAX_FIELD_TEXT).is_some() {
+        return Err(bad("value"));
+    }
     Ok(Inbound::SetInput {
         page: page.to_owned(),
         tab,
         id: id.to_owned(),
-        value: plain(value, MAX_FIELD_TEXT, true),
+        value: input_text(value, true),
     })
 }
 

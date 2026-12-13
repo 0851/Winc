@@ -254,11 +254,14 @@ impl Views {
                 Json::object([("view", number(m.view))]),
             );
         }
-        if let Some(l) = &m.live
-            && let Some(scene) = &l.fallback
-            && let Some(t) = scene.iter().find_map(|s| s.0)
-        {
-            self.cache.forget(t.snapshot);
+        for port in std::iter::once(&m.port).chain(m.parked.iter().map(|p| &p.1)) {
+            if let Some(t) = port
+                .fallback
+                .as_ref()
+                .and_then(|s| s.iter().find_map(|s| s.0))
+            {
+                self.cache.forget(t.snapshot);
+            }
         }
         self.vectors.forget(m.snapshot);
         self.cache.forget(m.snapshot);
@@ -615,6 +618,7 @@ impl Views {
                         m.snapshot = snapshot;
                         m.visible.clear();
                         m.port = Port::default();
+                        m.parked.clear();
                         m.text = Default::default();
                         m.raster = Default::default();
                     } else if m.live.is_some() {
@@ -738,11 +742,18 @@ impl Views {
                     m.raster.wanted.retain(|t| t.tile != d.tile);
                     if !m.shown
                         || m.book.as_ref().is_none_or(|book| {
-                            let hit = d
-                                .tile
-                                .destination(m.port.rect(book, d.tile.index), m.port.dpr)
-                                .intersect(m.port.clip);
-                            hit.w <= 0. || hit.h <= 0.
+                            !std::iter::once(&m.port)
+                                .chain(m.parked.iter().map(|p| &p.1))
+                                .any(|port| {
+                                    if !port.shown {
+                                        return false;
+                                    }
+                                    let hit = d
+                                        .tile
+                                        .destination(port.rect(book, d.tile.index), port.dpr)
+                                        .intersect(port.clip);
+                                    hit.w > 0. && hit.h > 0.
+                                })
                         })
                     {
                         return;
@@ -815,12 +826,14 @@ impl Views {
                 job.cancel(app, now);
                 live.attempted = live.published;
             }
-            if let Some(at) = m.port.settle {
-                if at <= now {
-                    m.port.settle = None;
-                    app.request_redraw()
-                } else {
-                    due(at)
+            for port in std::iter::once(&mut m.port).chain(m.parked.iter_mut().map(|p| &mut p.1)) {
+                if let Some(at) = port.settle {
+                    if at <= now {
+                        port.settle = None;
+                        app.request_redraw()
+                    } else {
+                        due(at)
+                    }
                 }
             }
             m.raster.failed.retain(|(_, at)| {
@@ -949,6 +962,20 @@ impl App {
         views.cache.advance();
         views.ink.advance();
         for m in &mut views.mounts {
+            m.parked
+                .retain(|(id, _)| self.editor.panes.tree.contains(*id));
+            for port in std::iter::once(&mut m.port).chain(m.parked.iter_mut().map(|p| &mut p.1)) {
+                port.shown = std::mem::take(&mut port.seen);
+                if !port.shown {
+                    port.visible.clear();
+                    port.fallback = None;
+                }
+            }
+            if !m.parked.is_empty() {
+                m.visible.sort_unstable();
+                m.visible.dedup();
+                m.raster.prioritise();
+            }
             let shown = std::mem::take(&mut m.seen);
             if shown {
                 m.hidden_since = None;

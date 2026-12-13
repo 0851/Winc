@@ -1,7 +1,7 @@
 //! 关闭标签、切换目录和退出，以及有未保存修改时的「保存」「不保存」「取消」选择；「全部保存」
 //! 使用同一条依次保存的流程。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use winc_editor::Document;
 use winc_editor::panes::PaneId;
 use winc_i18n::t;
@@ -58,10 +58,10 @@ impl SaveChoice {
 pub struct SavePrompt {
     /// 全部保存后要执行的关闭请求；「全部保存」只保存、不关闭任何内容时为 `None`。
     pub request: Option<CloseRequest>,
-    /// 有未保存修改、需要询问的文档，按保存顺序排列。
-    pub dirty: Vec<DocumentId>,
-    /// 提示框列出文档时的版本，保存流程不使用此表。
-    pub(in crate::app) revisions: HashMap<DocumentId, (u64, u64)>,
+    /// 按保存顺序记录文档和提示时的版本。
+    pub dirty: Vec<(DocumentId, (u64, u64))>,
+    /// 同一次关闭中已经确认放弃且版本未变的文档。
+    pub(in crate::app) confirmed: Vec<(DocumentId, (u64, u64))>,
 }
 
 impl App {
@@ -270,7 +270,7 @@ impl App {
     /// 退出、关闭目录窗口或切换目录时先备份未保存的内容，已备份的文档不再询问。只关闭标签且
     /// 开了 `editor.closeWithoutSaving` 时不询问，与在提示框中选择「不保存」相同。
     pub(in crate::app) fn request_close(&mut self, request: CloseRequest) {
-        self.close_checked(request, HashMap::new());
+        self.close_checked(request, Vec::new());
     }
 
     /// 关闭后台窗格的标签时保留其他窗格的副本。
@@ -311,8 +311,9 @@ impl App {
     pub(in crate::app) fn close_checked(
         &mut self,
         request: CloseRequest,
-        discarded: HashMap<DocumentId, (u64, u64)>,
+        mut discarded: Vec<(DocumentId, (u64, u64))>,
     ) {
+        discarded.sort_unstable_by_key(|(id, _)| id.0);
         if self.closing.waiting.is_some()
             || self.closing.prompt.is_some()
             || self.closing.paced.is_some()
@@ -335,10 +336,11 @@ impl App {
 
     /// 等待已收到的消息期间，仍须暂停已确认放弃的文档的自动保存。
     pub(in crate::app) fn awaiting_discard(&self, id: DocumentId) -> bool {
-        self.closing
-            .waiting
-            .as_ref()
-            .is_some_and(|w| w.discarded.contains_key(&id))
+        self.closing.waiting.as_ref().is_some_and(|w| {
+            w.discarded
+                .binary_search_by_key(&id.0, |(d, _)| d.0)
+                .is_ok()
+        })
     }
 
     /// 收件箱仍按通常的配额分批处理，到达确认位置后只复核一次。
@@ -360,7 +362,7 @@ impl App {
     fn check_documents(
         &mut self,
         mut request: CloseRequest,
-        discarded: HashMap<DocumentId, (u64, u64)>,
+        discarded: Vec<(DocumentId, (u64, u64))>,
     ) {
         if let CloseRequest::Tabs(pane, ids) = &mut request
             && (self.editor.panes.is_split() || *pane != self.editor.panes.focused)
@@ -422,8 +424,7 @@ impl App {
         };
         let discards = matches!(request, CloseRequest::Tabs(..))
             && self.config.close_without_saving == Some(true);
-        let mut revisions = HashMap::new();
-        let dirty: Vec<DocumentId> = self
+        let (confirmed, dirty): (Vec<_>, Vec<_>) = self
             .editor
             .documents
             .iter()
@@ -442,13 +443,12 @@ impl App {
                 | CloseRequest::Switch(_)
                 | CloseRequest::CloseFolder => true,
             })
-            .filter_map(|d| {
-                let revision = self.close_revision(d);
-                revisions.insert(d.id, revision);
-                let confirmed = discarded.get(&d.id) == Some(&revision);
-                (!confirmed).then_some(d.id)
-            })
-            .collect();
+            .map(|d| (d.id, self.close_revision(d)))
+            .partition(|(id, revision)| {
+                discarded
+                    .binary_search_by_key(&id.0, |(d, _)| d.0)
+                    .is_ok_and(|at| discarded[at].1 == *revision)
+            });
 
         // 没有修改的标签先关闭，只有剩下的才需要询问。
         let request = match request {
@@ -456,10 +456,10 @@ impl App {
                 let clean: Vec<_> = ids
                     .iter()
                     .copied()
-                    .filter(|id| !dirty.contains(id))
+                    .filter(|id| !dirty.iter().any(|(doc, _)| doc == id))
                     .collect();
                 self.remove_requested(pane, &clean);
-                CloseRequest::Tabs(pane, dirty.clone())
+                CloseRequest::Tabs(pane, dirty.iter().map(|d| d.0).collect())
             }
             other => other,
         };
@@ -471,8 +471,8 @@ impl App {
 
         let prompt = SavePrompt {
             request: Some(request),
+            confirmed,
             dirty,
-            revisions,
         };
         if discards {
             self.discard_pages(prompt);
@@ -492,7 +492,7 @@ impl App {
         let names: Vec<String> = prompt
             .dirty
             .iter()
-            .filter_map(|&id| self.editor.document(id))
+            .filter_map(|&(id, _)| self.editor.document(id))
             .map(|d| d.name().into_owned())
             .collect();
 
@@ -591,15 +591,15 @@ impl App {
                         || self.editable_page(doc.id) && !self.page_request_pending(doc.id))
             })
             .partition(|doc| doc.path.is_some() || self.editable_page(doc.id));
-        let dirty: Vec<DocumentId> = named
+        let dirty = named
             .into_iter()
             .chain(untitled)
-            .map(|doc| doc.id)
+            .map(|doc| (doc.id, self.close_revision(doc)))
             .collect();
         self.save_then_close(SavePrompt {
             request: None,
+            confirmed: Vec::new(),
             dirty,
-            revisions: HashMap::new(),
         });
     }
 
@@ -609,7 +609,7 @@ impl App {
     /// 格式化的文档先格式化，格式化并保存完成后由 `save_with_note` 回到这里。保存失败时中止，
     /// 不关闭。
     pub(in crate::app) fn save_then_close(&mut self, mut prompt: SavePrompt) {
-        while let Some(&id) = prompt.dirty.first() {
+        while let Some(&(id, _)) = prompt.dirty.first() {
             let Some(doc) = self.editor.document(id).filter(|d| d.is_dirty()) else {
                 prompt.dirty.remove(0);
                 continue;
@@ -914,7 +914,7 @@ impl App {
 
 struct Waiting {
     request: CloseRequest,
-    discarded: HashMap<DocumentId, (u64, u64)>,
+    discarded: Vec<(DocumentId, (u64, u64))>,
     limits: Vec<(String, u64, u64)>,
 }
 

@@ -16,6 +16,7 @@ const BENCH_PREVIEW_STEP: f32 = 60.0;
 /// 60 秒长于常规窗口切换（`Cmd+Tab`），避免切回时闪烁；长时间放后台时释放 PDF、Markdown 图片
 /// 与大图缩放等位图缓存。
 const UNSEEN_RECLAIM_DELAY: Duration = Duration::from_secs(60);
+const SPLIT_MIN: f32 = 240.;
 
 impl App {
     /// 当前窗口是否是独立的设置窗口。
@@ -595,6 +596,7 @@ impl App {
 
     /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。
     pub(in crate::app) fn place_editor_parts(&mut self) {
+        self.select_document_pane();
         self.prepare_preview();
         self.place_terminal_return();
         self.place_preview_button();
@@ -717,14 +719,23 @@ impl App {
         );
     }
 
+    /// 分栏时两侧都须容纳最小宽度或高度。
+    pub(in crate::app) fn preview_fits(&self, area: Rect) -> bool {
+        let span = if self.split_position().vertical() {
+            area.h
+        } else {
+            area.w
+        };
+        span >= SPLIT_MIN * 2.
+    }
+
     /// 分栏预览：编辑区按 [`App::split_position`] 左右或上下分开，一边是行号栏和文字，另一边
     /// 画预览，中间一道分隔线。
     ///
     /// 在前的一边（左边或上边）占的比例按 `split_share`（默认各占一半），两边都至少留
     /// `SPLIT_MIN`。编辑区太窄（上下分栏时太矮）、两边都放不下 `SPLIT_MIN` 时不分，只显示源代码。
     fn place_split(&mut self) {
-        // 分栏时每一边的最小宽度或高度（逻辑像素，取自调参）。
-        const SPLIT_MIN: f32 = 240.0;
+        let fits = self.preview_fits(self.layout.editor);
         // 分隔线两侧各放宽的可拖动范围（逻辑像素，取自调参）。
         const GRIP: f32 = 4.0;
         let share = self.preview.split_share.unwrap_or(0.5);
@@ -739,7 +750,7 @@ impl App {
         } else {
             l.editor.w
         };
-        if split != Some(winc_editor::PreviewMode::Split) || total < SPLIT_MIN * 2.0 {
+        if split != Some(winc_editor::PreviewMode::Split) || !fits {
             return;
         }
         let first = (total * share).round().clamp(SPLIT_MIN, total - SPLIT_MIN);

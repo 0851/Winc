@@ -70,7 +70,9 @@ fn detached_page_edits_survive_exit_and_pending_discard() {
     app.focus_page_field(tab, "a".into());
     app.edit_field(|field| field.insert("字"));
     app.code_tick(Instant::now() + Duration::from_secs(3));
-    assert_eq!(app.closing.prompt.as_ref().unwrap().dirty, [tab]);
+    assert!(
+        matches!(app.closing.prompt.as_ref().unwrap().dirty.as_slice(), [(doc, _)] if *doc == tab)
+    );
     assert_eq!(app.plugin_page(tab).unwrap().inputs[0].field.text(), "汉字");
 }
 
@@ -307,19 +309,4 @@ fn queued_run_cannot_move_to_local_host() {
         [messages::error_response(Json::Number(1.0), code, &reason)]
     );
     assert!(process(&mut app).jobs.is_empty());
-}
-
-#[cfg(unix)]
-fn echo() -> (Peer<Parsed>, std::sync::mpsc::Receiver<()>) {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let peer = Peer::start_with(
-        Launch::Command(std::process::Command::new("cat")),
-        messages::MAX_MESSAGE,
-        |body| messages::decode(body, &workspace::Workspace::default()),
-        move || {
-            let _ = tx.send(());
-        },
-    )
-    .unwrap();
-    (peer, rx)
 }

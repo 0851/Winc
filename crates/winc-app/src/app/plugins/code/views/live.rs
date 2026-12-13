@@ -16,8 +16,6 @@ pub(super) struct Live {
     /// 当前版本的位置映射。
     pub map: mapping::Mapping,
     error: Option<Failure>,
-    /// 新图块到达前单独绘制的旧画面。
-    pub fallback: Option<tiles::Scene>,
 }
 
 impl Live {
@@ -35,7 +33,6 @@ impl Live {
             published: None,
             map: Default::default(),
             error: None,
-            fallback: None,
         }
     }
 }
@@ -223,16 +220,27 @@ impl Mount {
                     ("snapshot", number(self.snapshot)),
                 ]),
             );
-            if self.raster.scene.iter().any(|s| s.0.is_some()) {
-                if let Some(tile) = l
+            let mut retained = false;
+            for port in
+                std::iter::once(&mut self.port).chain(self.parked.iter_mut().map(|p| &mut p.1))
+            {
+                if let Some(tile) = port
                     .fallback
-                    .as_ref()
+                    .take()
                     .and_then(|scene| scene.iter().find_map(|s| s.0))
                 {
                     cache.forget(tile.snapshot);
                 }
-                l.fallback = Some(std::mem::take(&mut self.raster.scene));
-            } else {
+                if port.shown && port.scene.iter().any(|s| s.0.is_some()) {
+                    port.fallback = Some(std::mem::take(&mut port.scene));
+                    retained = true;
+                }
+                port.visible.clear();
+                port.link = None;
+                port.jump = None;
+                port.area.w = 0.;
+            }
+            if !retained {
                 cache.forget(self.snapshot);
             }
         }
@@ -242,8 +250,6 @@ impl Mount {
         self.raster = Raster::default();
         self.text = Default::default();
         self.visible.clear();
-        self.port.jump = None;
-        self.port.area.w = 0.;
     }
 
     /// 按投递进度撤销过期排版和映射。
@@ -355,7 +361,7 @@ impl App {
             return false;
         };
         let Some((m, l)) = v.mounts.iter_mut().find_map(|m| {
-            if m.doc != tab || !m.shown || m.retired || !m.port.clip.contains(pos.0, pos.1) {
+            if m.doc != tab || !m.port.shown || m.retired || !m.port.clip.contains(pos.0, pos.1) {
                 return None;
             }
             let l = m.live.as_mut()?;

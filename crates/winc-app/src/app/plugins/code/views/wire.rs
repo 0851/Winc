@@ -296,7 +296,7 @@ impl Job {
                     ("size", array(d.tile.size)),
                     ("rect", array(d.tile.rect)),
                     ("scale", Json::Number(d.scale)),
-                    ("devicePixelRatio", Json::Number(f64::from(mount.port.dpr))),
+                    ("devicePixelRatio", Json::Number(f64::from(d.dpr))),
                 ]);
                 if mount.spec.file {
                     fields.push(("format", string("rgbaFile")));

@@ -164,12 +164,28 @@ impl Reply {
 pub(super) struct Job {
     /// 请求在进程中的序号。
     token: u64,
+    request: Option<Json>,
     /// 是否为 `winc/run`。
     run: bool,
     reserved: usize,
     stage: Option<Box<Content>>,
     /// 进程停止或工作区切换时取消任务。
     pub(super) cancel: Cancel,
+}
+
+impl Job {
+    /// 同时释放暂存输入的存活凭据，使正在复制的文件停止读取。
+    pub(super) fn cancel_request(&mut self, id: &Json) {
+        if self.request.as_ref() == Some(id) {
+            self.cancel.cancel();
+            self.stage = None;
+        }
+    }
+}
+
+/// 已取消请求的应答。
+pub(super) fn cancelled() -> Failure {
+    (-32800, t!("plugin-log-code-cancelled").to_owned())
 }
 
 impl Drop for Job {
@@ -591,6 +607,7 @@ fn reopened_folder_rejects_a_queued_file_reply() {
         .get_mut("acme.a")
         .unwrap();
     process.jobs.push(Job {
+        request: None,
         token: 1,
         run: false,
         reserved: 0,
@@ -977,6 +994,7 @@ impl App {
                 .get_mut(plugin)
                 .unwrap();
             process.jobs.push(Job {
+                request: None,
                 token: 1,
                 run: true,
                 reserved: 0,
@@ -1194,6 +1212,7 @@ impl App {
         let token = process.tokens;
         let cancel = Cancel::default();
         process.jobs.push(Job {
+            request: (run || method == "winc/readFile").then(|| id.clone()),
             token,
             run,
             reserved,
@@ -1318,6 +1337,9 @@ impl App {
             return;
         };
         let mut job = process.jobs.swap_remove(at);
+        if job.cancel.is_cancelled() && reply.receipt.valid() && job.request.is_some() {
+            return self.code_answer(plugin, reply.id, reply.method, Err(cancelled()));
+        }
         if let Some(stage) = job.stage.take()
             && reply.result.is_ok()
             && reply.receipt.valid()

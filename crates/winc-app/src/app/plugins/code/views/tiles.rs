@@ -129,6 +129,7 @@ impl Cache {
 pub(super) struct Demand {
     pub tile: Tile,
     pub scale: f64,
+    pub dpr: f32,
     priority: f32,
 }
 
@@ -153,19 +154,27 @@ impl Cache {
 
 #[derive(Default)]
 pub(super) struct Raster {
-    /// 本帧可见的预览画面。
-    pub scene: Scene,
+    /// 单个窗格按优先级截取的图块需求。
+    pub local: Vec<Demand>,
     /// 当前快照中不能使用矢量格式的页号。
     pub unsupported: std::collections::HashSet<usize>,
     pub wanted: Vec<Demand>,
     pub failed: Vec<(Tile, Instant)>,
     ready: Vec<(Tile, Rect)>,
-    stable: f64,
-    previous: f64,
-    current: f64,
 }
 
 impl Raster {
+    /// 每个窗格独立选取图块，合并后再按可见性和距离调度。
+    pub(super) fn collect(&mut self) {
+        self.wanted.extend_from_slice(&self.local);
+    }
+
+    /// 优先请求各窗格可见的图块。
+    pub(super) fn prioritise(&mut self) {
+        self.wanted
+            .sort_unstable_by(|a, b| a.priority.total_cmp(&b.priority));
+    }
+
     pub(super) fn reject(&mut self, tile: Tile, now: Instant) {
         if self.failed.len() == 64 {
             self.failed.remove(0);
@@ -183,7 +192,7 @@ impl Mount {
         mut paint: impl FnMut(usize, Rect, Option<&Pixels>),
     ) {
         let Some(book) = &self.book else { return };
-        let port = &self.port;
+        let port = &mut self.port;
         let clip = port.clip;
         let extra = clip.h / 2.;
         let top = if port.down { clip.y } else { clip.y - extra };
@@ -199,16 +208,16 @@ impl Mount {
         let density = f64::from(dpr).min(((TOTAL / 8) as f64 / area).sqrt());
         let exact = port.scale * density;
         let raster = &mut self.raster;
-        if exact != raster.current {
-            raster.previous = raster.stable;
-            raster.current = exact;
+        if exact != port.current {
+            port.previous = port.stable;
+            port.current = exact;
         }
         if port.settle.is_none() {
-            raster.stable = exact
+            port.stable = exact
         }
-        raster.wanted.clear();
-        raster.scene.clear();
-        self.visible.clear();
+        raster.local.clear();
+        port.scene.clear();
+        port.visible.clear();
         let mut drawn = 0;
         let ready = &mut raster.ready;
         let mut remaining = 512;
@@ -220,9 +229,9 @@ impl Mount {
             }
             let seen = page.bottom() > clip.y && page.y < clip.bottom();
             if seen {
-                self.visible.push(i);
+                port.visible.push(i);
                 if self.live.is_some() {
-                    raster.scene.push((None, page));
+                    port.scene.push((None, page));
                 }
                 paint(i, page, None);
             }
@@ -244,7 +253,7 @@ impl Mount {
             let mut sharp_start = 0;
             let coarse_only = size(sharp) == size(coarse);
             let mut fallback = None;
-            for (pass, scale) in [coarse, raster.previous, sharp].into_iter().enumerate() {
+            for (pass, scale) in [coarse, port.previous, sharp].into_iter().enumerate() {
                 if pass == 1 && (!seen || scale <= coarse || size(scale) == size(sharp)) {
                     continue;
                 }
@@ -315,16 +324,17 @@ impl Mount {
                             } else {
                                 1e6
                             };
-                        let at = raster.wanted.partition_point(|d| d.priority <= priority);
+                        let at = raster.local.partition_point(|d| d.priority <= priority);
                         if at < 64 {
-                            if raster.wanted.len() == 64 {
-                                raster.wanted.pop();
+                            if raster.local.len() == 64 {
+                                raster.local.pop();
                             }
-                            raster.wanted.insert(
+                            raster.local.insert(
                                 at,
                                 Demand {
                                     tile,
                                     scale,
+                                    dpr,
                                     priority,
                                 },
                             );
@@ -334,7 +344,7 @@ impl Mount {
             }
             // 精细图块覆盖视口时只绘制一层，透明区域不会叠加旧像素。
             if complete && let Some(tile) = fallback {
-                raster.wanted.retain(|d| d.tile != tile)
+                raster.local.retain(|d| d.tile != tile)
             }
             for &(tile, dst) in ready.iter().skip(if complete { sharp_start } else { 0 }) {
                 if drawn >= 256 {
@@ -345,7 +355,7 @@ impl Mount {
                         entry.used = cache.frame;
                     }
                     if self.live.is_some() {
-                        raster.scene.push((Some(tile), dst));
+                        port.scene.push((Some(tile), dst));
                     }
                     drawn += 1;
                     paint(i, dst, Some(&entry.pixels));

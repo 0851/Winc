@@ -20,6 +20,8 @@ pub(super) struct Key {
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Link {
+    /// 由插件处理的页面内链接。
+    Id(Arc<str>),
     Url(Arc<str>),
     Page(usize, f32, f32),
 }
@@ -39,7 +41,6 @@ pub(super) type Selection = (Point, Point);
 #[derive(Default)]
 pub(super) struct State {
     pub selection: Option<Selection>,
-    pub link: Option<(usize, usize, Link)>,
     pub partial: Option<(Key, Box<Layer>)>,
     unavailable: HashSet<usize>,
     pub copy: Option<CopyJob>,
@@ -200,6 +201,17 @@ impl Layer {
                 let rect = bounds(quad(l.get("quad")?)?)?;
                 let t = l.get("target")?;
                 let link = match t.get("kind")?.as_str()? {
+                    "id" => {
+                        let Some(id) = t
+                            .get("id")
+                            .and_then(Json::as_str)
+                            .filter(|s| messages::valid_id(s))
+                        else {
+                            continue;
+                        };
+                        self.bytes += id.len() + 32;
+                        Link::Id(Arc::from(id))
+                    }
                     "url" => {
                         let s = t.get("url")?.as_str()?;
                         if s.chars().count() > 2048
@@ -230,16 +242,29 @@ impl Layer {
             self.offsets.push(self.raw.len() as u32);
             self.offsets.shrink_to_fit();
             self.raw.shrink_to_fit();
-            let mut breaks = vec![false; self.raw.len() + 1];
-            for (i, _) in self.raw.grapheme_indices(true) {
-                breaks[i] = true
-            }
-            breaks[self.raw.len()] = true;
-            for g in &self.glyphs {
-                if !breaks[self.byte(g.start)?] || !breaks[self.byte(g.end)?] {
-                    return None;
+            // 按完整页的字素边界向外对齐，合并跨区块或跨文字段的重叠范围。
+            let mut boundaries = self.raw.graphemes(true).map(|g| g.chars().count());
+            let (mut left, mut right) = (0, 0);
+            for glyph in &mut self.glyphs {
+                while right <= glyph.start {
+                    left = right;
+                    right += boundaries.next()?;
                 }
+                glyph.start = left;
+                while right < glyph.end {
+                    left = right;
+                    right += boundaries.next()?;
+                }
+                glyph.end = right;
             }
+            self.glyphs.dedup_by(|next, prev| {
+                if next.start >= prev.end {
+                    return false;
+                }
+                prev.end = next.end;
+                prev.bounds = enclosing(prev.bounds, next.bounds);
+                true
+            });
             self.order = (0..self.glyphs.len()).collect();
             self.order.sort_unstable_by(|&a, &b| {
                 let x = &self.glyphs[a];
@@ -534,14 +559,14 @@ impl Mount {
         let scale = self.port.scale as f32;
         let mut budget = 2048;
         let mut inspected = CLUSTERS;
-        for &i in &self.visible {
+        for &i in &self.port.visible {
             let Some((used, l)) = layers.items.get_mut(&(self.snapshot, i)) else {
                 continue;
             };
             *used = serial();
             let range = self.range();
             let page = self.port.rect(book, i);
-            if let Some((index, n, link)) = &self.text.link
+            if let Some((index, n, link)) = &self.port.link
                 && *index == i
                 && let Some((r, target)) = l.links.get(*n)
                 && target == link
@@ -578,14 +603,7 @@ impl Mount {
                         && (*line, *vertical, *sel, *hit) == (g.line, g.vertical, selected, current)
                         && adjacent(*prev, r, g.vertical)
                     {
-                        let x = prev.x.min(r.x);
-                        let y = prev.y.min(r.y);
-                        *prev = Rect::new(
-                            x,
-                            y,
-                            prev.right().max(r.right()) - x,
-                            prev.bottom().max(r.bottom()) - y,
-                        );
+                        *prev = enclosing(*prev, r);
                         continue;
                     }
                     if let Some((p, _, _, s, h)) =
@@ -626,6 +644,41 @@ impl Mount {
             }
         }
     }
+}
+
+/// 跨块字素只能作为整体选取，两个字形的命中范围均保留。
+#[test]
+fn selection_keeps_split_graphemes_intact() {
+    let mut layer = Layer::default();
+    for (start, chunk) in [
+        r#"{"start":0,"text":"ท","next":1,"runs":[{"start":0,"end":1,"direction":"ltr",
+            "line":0,"level":0,"quad":[0,0,10,0,10,8,0,8],"clusters":[[1,0,10]]}]}"#,
+        r#"{"start":1,"text":"ำ中","next":null,"runs":[{"start":1,"end":3,"direction":"ltr",
+            "line":0,"level":0,"quad":[10,0,30,0,30,8,10,8],"clusters":[[2,0,10],[3,10,20]]}]}"#,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        layer
+            .extend(
+                &Json::parse(chunk).unwrap(),
+                Key {
+                    index: 0,
+                    start,
+                    geometry: true,
+                },
+                1,
+            )
+            .unwrap();
+    }
+    assert_eq!(layer.glyphs.len(), 2);
+    let first = &layer.glyphs[0];
+    assert_eq!((first.start, first.end, first.bounds.w), (0, 2, 20.));
+    assert_eq!(
+        layer.slice(0, ((0, first.start), (0, first.end))),
+        Some("ทำ")
+    );
+    assert_eq!(layer.glyphs[1].start, 2);
 }
 
 /// 页面换序后复制仍取对应正文，尺寸变化或链接目标消失时不沿用旧层。
@@ -679,6 +732,17 @@ fn reordered_pages_keep_only_matching_text_and_valid_targets() {
         layers.items[&(2, 2)].1.slice(2, ((2, 0), (2, 1))),
         Some("甲")
     );
+}
+
+fn enclosing(a: Rect, b: Rect) -> Rect {
+    let x = a.x.min(b.x);
+    let y = a.y.min(b.y);
+    Rect::new(
+        x,
+        y,
+        a.right().max(b.right()) - x,
+        a.bottom().max(b.bottom()) - y,
+    )
 }
 
 fn adjacent(a: Rect, b: Rect, vertical: bool) -> bool {

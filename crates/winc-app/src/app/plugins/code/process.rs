@@ -750,6 +750,18 @@ impl App {
             }
         }
         match inbound {
+            Inbound::Cancel(id) => {
+                if let Some(process) = self
+                    .plugins
+                    .as_mut()
+                    .and_then(|p| p.code.running.get_mut(plugin))
+                {
+                    for job in &mut process.jobs {
+                        job.cancel_request(&id);
+                    }
+                    process.diffs.cancel_request(&id);
+                }
+            }
             Inbound::Render {
                 page,
                 tab,

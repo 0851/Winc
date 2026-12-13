@@ -242,7 +242,7 @@ impl Mount {
         if let Some(l) = &mut self.live
             && l.published.is_some()
             && l.published == l.delivered
-            && l.fallback.is_none()
+            && self.port.fallback.is_none()
             && self
                 .book
                 .as_ref()

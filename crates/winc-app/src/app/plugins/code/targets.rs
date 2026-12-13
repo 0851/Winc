@@ -332,6 +332,7 @@ impl App {
             .plugins
             .as_mut()
             .and_then(|p| p.code.running.get_mut(&plugin))
+            && !process.reopen.contains(&doc)
             && process.send(
                 messages::notification("winc/pageOpened", params),
                 Instant::now(),

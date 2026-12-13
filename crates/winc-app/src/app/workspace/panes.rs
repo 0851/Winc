@@ -329,6 +329,7 @@ impl App {
             None => ParkedPane::new(pane),
         };
         self.exchange_pane_ui(&mut parked);
+        self.select_document_pane();
         parked.id = old;
         parked.controls = controls;
         self.panes.parked.push(parked);

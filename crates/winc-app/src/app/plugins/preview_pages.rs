@@ -171,7 +171,9 @@ impl App {
 
     /// 返回当前预览页面的编号。
     pub(crate) fn preview_page(&self) -> Option<DocumentId> {
-        self.placement()?.page
+        self.placement()?
+            .page
+            .filter(|_| self.preview_page_area().w > 0.)
     }
 
     /// 预览页面在当前窗格中的位置。
@@ -185,8 +187,11 @@ impl App {
 
     /// 预览独占窗格或最近一次点击落在预览中时接收键盘输入。
     pub(crate) fn preview_has_focus(&self) -> bool {
-        self.placement()
-            .is_some_and(|e| e.page.is_some() && (e.focused || e.mode == PreviewMode::Preview))
+        self.placement().is_some_and(|e| {
+            e.page.is_some()
+                && self.preview_page_area().w > 0.
+                && (e.focused || e.mode == PreviewMode::Preview)
+        })
     }
 
     /// 只在编辑区内部的点击改变焦点归属。
@@ -286,8 +291,16 @@ impl App {
     pub(in crate::app) fn place_preview_page(&mut self) {
         let Some(e) = self.placement() else { return };
         let id = e.source.doc.0;
-        if e.selected.is_none() || e.mode == PreviewMode::Source || self.preview_page_area().w <= 0.
-        {
+        let visible = self.preview_page_area().w > 0.
+            || self.editor.panes.others.iter().any(|pane| {
+                pane.active == Some(e.source.doc)
+                    && self.panes.rects.iter().any(|r| {
+                        r.id == pane.id
+                            && r.editor.w > 0.
+                            && (e.mode != PreviewMode::Split || self.preview_fits(r.editor))
+                    })
+            });
+        if e.selected.is_none() || e.mode == PreviewMode::Source || !visible {
             if e.page.is_some() {
                 self.close_preview(id);
             }

@@ -339,7 +339,10 @@ impl PluginPage {
     pub(super) fn edits(&self, event: &PageEvent) -> bool {
         match event {
             PageEvent::Input { id, .. } => self.editing.persists(id, true),
-            PageEvent::Click(id) | PageEvent::Submit { id, .. } => self.editing.persists(id, false),
+            PageEvent::Activate(id)
+            | PageEvent::ViewClick(id, _)
+            | PageEvent::Click(id)
+            | PageEvent::Submit { id, .. } => self.editing.persists(id, false),
             PageEvent::Change { id, .. } => self.editing.control(id, self.widget(id)),
             _ => false,
         }
@@ -485,6 +488,8 @@ impl PluginPage {
 /// 页面标签发给插件的事件。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PageEvent {
+    /// 文档链接的标识、快照和页内位置。
+    ViewClick(String, Json),
     /// 双击或按回车激活的节点标识。
     Activate(String),
     /// 用户改动了控件 `id` 的属性 `property`，`value` 为改动后的值。

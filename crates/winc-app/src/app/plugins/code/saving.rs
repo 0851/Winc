@@ -19,6 +19,7 @@ enum After {
 /// 只放弃选择时已确认的版本，整批共用一个截止时间。
 #[derive(Debug)]
 struct Discard {
+    remaining: usize,
     prompt: SavePrompt,
     until: Instant,
 }
@@ -365,7 +366,7 @@ impl App {
             return false;
         };
         self.awaiting_discard(id) || plugins.code.saving.iter().any(|pending| {
-            matches!(&pending.after, After::Discard(batch) if batch.prompt.revisions.contains_key(&id))
+            matches!(&pending.after, After::Discard(batch) if batch.prompt.dirty.iter().any(|d| d.0 == id))
         })
     }
 
@@ -454,29 +455,32 @@ impl App {
     }
 
     /// 放弃只需本地确认，进程可以在短暂的等待期内恢复自己的状态。
-    pub(in crate::app) fn discard_pages(&mut self, prompt: SavePrompt) {
+    pub(in crate::app) fn discard_pages(&mut self, mut prompt: SavePrompt) {
+        let remaining = prompt.dirty.len();
+        prompt.dirty.append(&mut prompt.confirmed);
         self.continue_discard(Discard {
+            remaining,
             prompt,
             until: Instant::now() + Duration::from_secs(2),
         });
     }
 
     fn continue_discard(&mut self, mut batch: Discard) {
-        while Instant::now() < batch.until
-            && let Some(tab) = batch.prompt.dirty.pop()
-        {
+        while batch.remaining > 0 && Instant::now() < batch.until {
+            batch.remaining -= 1;
+            let (tab, revision) = batch.prompt.dirty[batch.remaining];
             if self.composing_page() == Some(tab)
                 || matches!(&batch.prompt.request, Some(CloseRequest::Tabs(pane, _))
                     if Self::tab_survives(&self.editor, *pane, tab))
             {
-                batch.prompt.revisions.remove(&tab);
+                batch.prompt.dirty.swap_remove(batch.remaining);
                 continue;
             }
             if !self.editable_page(tab)
-                || self.editor.document(tab).is_none_or(|doc| {
-                    !doc.is_dirty()
-                        || batch.prompt.revisions.get(&tab) != Some(&self.close_revision(doc))
-                })
+                || self
+                    .editor
+                    .document(tab)
+                    .is_none_or(|doc| !doc.is_dirty() || revision != self.close_revision(doc))
             {
                 continue;
             }
@@ -488,7 +492,7 @@ impl App {
             batch = rest;
         }
         if let Some(request) = batch.prompt.request {
-            self.close_checked(request, batch.prompt.revisions);
+            self.close_checked(request, batch.prompt.dirty);
         }
     }
 

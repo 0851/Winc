@@ -755,7 +755,7 @@ impl SavedText {
             DocumentChanges::Incremental(items) => DocumentChanges::Incremental(items.clone()),
         };
         if !process.enqueue(bytes + 256, now, move || {
-            changed(id, revision, false, base, changes)
+            changed(id, revision, false, base, changes, false)
         }) {
             return Delivery::Full;
         }
@@ -890,7 +890,14 @@ impl CodeProcesses {
         }
         let modified = doc.is_dirty();
         if !process.enqueue(bytes + 256, now, move || {
-            changed(id, revision, modified, base, changes)
+            changed(
+                id,
+                revision,
+                modified,
+                base,
+                changes,
+                refresh && base == revision,
+            )
         }) {
             return Delivery::Full;
         }
@@ -930,6 +937,7 @@ fn changed(
     modified: bool,
     base: u64,
     changes: DocumentChanges,
+    refresh: bool,
 ) -> String {
     let incremental = matches!(changes, DocumentChanges::Incremental(_));
     let field = match changes {
@@ -947,6 +955,9 @@ fn changed(
     ]);
     if incremental && let Json::Object(fields) = &mut params {
         fields.insert("baseRevision".into(), Json::Number(base as f64));
+    }
+    if refresh && let Json::Object(fields) = &mut params {
+        fields.insert("refresh".into(), Json::Bool(true));
     }
     messages::notification("winc/documentChanged", params)
 }

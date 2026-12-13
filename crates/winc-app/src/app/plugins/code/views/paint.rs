@@ -254,7 +254,7 @@ impl App {
             && clip.w * clip.h * port.dpr * port.dpr <= 6_000_000.
             && m.text.query.is_none()
             && m.text.selection.is_none()
-            && m.text.link.is_none()
+            && m.port.link.is_none()
             && e.drag.as_ref().is_none_or(|d| !d.moving && !d.erase);
         let reuse = keep
             && cache.view == view
@@ -272,7 +272,7 @@ impl App {
         }
         let end = count.saturating_sub(1) / 64 * 64;
         let mut input = None;
-        for &i in &m.visible {
+        for &i in &port.visible {
             let page = port.rect(book, i);
             let mut canvas = Canvas {
                 frame,

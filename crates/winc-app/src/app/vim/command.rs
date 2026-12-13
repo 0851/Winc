@@ -584,8 +584,13 @@ impl App {
         let request = CloseRequest::Tabs(self.editor.panes.focused, vec![id]);
         self.save_then_close(SavePrompt {
             request: Some(request),
-            dirty: vec![id],
-            revisions: Default::default(),
+            confirmed: Vec::new(),
+            dirty: vec![(
+                id,
+                self.editor
+                    .document(id)
+                    .map_or((0, 0), |d| self.close_revision(d)),
+            )],
         });
     }
 

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use winc_editor::diff_view::{DiffSide, DiffView};
 use winc_editor::display_name;
-use winc_editor::shell::PLUGIN_TEXT_LIMIT;
+use winc_editor::shell::{Cancel, PLUGIN_TEXT_LIMIT};
 
 use super::host::{BUSY, FAILED, UNREACHABLE};
 use super::messages::{MAX_TITLE, Reason, Request, plain};
@@ -143,6 +143,7 @@ struct Shown {
 }
 
 struct Job {
+    cancel: Cancel,
     /// 发起请求时进程的启动序号。
     generation: u64,
     /// 请求的标识。
@@ -169,8 +170,8 @@ pub(super) struct Diffs {
     tabs: HashMap<DocumentId, Tab>,
     /// 每个标识只保留尚未完成的最新请求，条目数不超过并发上限。
     latest: HashMap<String, u64>,
-    /// 正在工作线程上准备的差异数。
-    running: usize,
+    /// 后台比较的序号、请求标识和取消凭据。
+    running: Vec<(u64, Json, Cancel)>,
     /// 准备好的差异，由 [`App::code_take_diffs`] 取走。
     done: Arc<Mutex<Vec<Shown>>>,
 }
@@ -180,13 +181,23 @@ impl Diffs {
     pub(super) fn cancel(&mut self) {
         if self.pending() {
             self.done = Arc::default();
-            self.running = 0;
+            self.running.clear();
+            self.latest.clear();
         }
     }
 
     /// 是否还有未应答的差异请求。
     pub(super) fn pending(&self) -> bool {
-        self.running > 0
+        !self.running.is_empty()
+    }
+
+    /// 文件解析和内容比较沿用同一请求标识和取消凭据。
+    pub(super) fn cancel_request(&self, id: &Json) {
+        for (_, request, cancel) in &self.running {
+            if request == id {
+                cancel.cancel();
+            }
+        }
     }
 }
 
@@ -314,7 +325,7 @@ impl App {
         receipt: &workspace::Receipt,
     ) {
         let running = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
-        if running.is_some_and(|process| process.diffs.running >= MAX_RUNNING) {
+        if running.is_some_and(|process| process.diffs.running.len() >= MAX_RUNNING) {
             let text = t!("plugin-log-code-busy", count = MAX_RUNNING);
             return self.code_answer(plugin, id, method, Err((BUSY, text)));
         }
@@ -380,6 +391,7 @@ impl App {
         process.tokens += 1;
         let sequence = process.tokens;
         let job = Job {
+            cancel: Cancel::default(),
             original,
             received,
             root,
@@ -432,7 +444,10 @@ impl App {
         else {
             return;
         };
-        process.diffs.running += 1;
+        process
+            .diffs
+            .running
+            .push((job.sequence, job.request.clone(), job.cancel.clone()));
         if let Some(key) = &job.id {
             process.diffs.latest.insert(key.clone(), job.sequence);
         }
@@ -448,7 +463,9 @@ impl App {
                 limit: PLUGIN_TEXT_LIMIT,
                 session: job.receipt.session.as_ref(),
                 deadline: job.deadline,
-                cancelled: &|| done.strong_count() == 0 || !job.receipt.valid(),
+                cancelled: &|| {
+                    job.cancel.is_cancelled() || done.strong_count() == 0 || !job.receipt.valid()
+                },
             };
             let view = work(&access);
             let shown = Shown { job, view };
@@ -491,7 +508,7 @@ impl App {
         else {
             return;
         };
-        if process.diffs.running == 0 {
+        if process.diffs.running.is_empty() {
             return;
         }
         let done = {
@@ -500,7 +517,10 @@ impl App {
             };
             std::mem::take(&mut *done)
         };
-        process.diffs.running -= done.len();
+        process
+            .diffs
+            .running
+            .retain(|(seq, _, _)| !done.iter().any(|s| s.job.sequence == *seq));
         let live = process.generation;
         if process.phase != Phase::Running {
             return;
@@ -647,6 +667,9 @@ impl App {
             latest.remove(key);
             true
         });
+        if job.cancel.is_cancelled() {
+            return self.code_answer(plugin, job.request, method, Err(host::cancelled()));
+        }
         if !receipt.valid() {
             let reason = t!("plugin-log-code-session-lost").to_owned();
             return self.code_answer(plugin, job.request, method, Err((UNREACHABLE, reason)));

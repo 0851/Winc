@@ -395,7 +395,7 @@ impl App {
         }
         e.drag = Some(drag);
         m.text.selection = None;
-        m.text.link = None;
+        m.port.link = None;
         self.pointer.drag = Drag::PageText { doc, code: None };
         self.changed_ink(view, true);
         true

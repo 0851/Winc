@@ -396,7 +396,7 @@ impl App {
     }
 
     /// 把页面 `doc` 上的点击事件 `event` 交给页面所属的插件，输入框尚未发出的改动先发出。
-    fn send_page_event(&mut self, doc: DocumentId, event: PageEvent) {
+    pub(super) fn send_page_event(&mut self, doc: DocumentId, event: PageEvent) {
         self.flush_page_inputs();
         let Some(page) = self.plugin_page(doc) else {
             return;

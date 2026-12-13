@@ -59,12 +59,7 @@ pub(super) fn request_id(reader: &mut dyn Read) -> io::Result<Option<Json>> {
                     }
                     b',' | b'}' if depth == 1 => {
                         match field.take().as_ref().and_then(Json::as_str) {
-                            Some("id") => {
-                                id = parse(&token).filter(|v| {
-                                    matches!(v, Json::Number(_))
-                                        || v.as_str().is_some_and(|s| s.len() <= MAX_REQUEST_ID)
-                                })
-                            }
+                            Some("id") => id = parse(&token).filter(super::valid_request_id),
                             Some("method") => method = token.first() == Some(&b'"'),
                             _ => {}
                         }

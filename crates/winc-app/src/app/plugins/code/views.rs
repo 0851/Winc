@@ -25,6 +25,7 @@ use std::sync::{
     mpsc,
 };
 use tiles::{Cache, Demand, Raster};
+use winc_editor::panes::PaneId;
 use wire::{Answer, Lease};
 
 pub(super) const FILE: usize = 256 << 20;
@@ -189,6 +190,8 @@ struct Mount {
     failed: bool,
     retired: bool,
     alive: Arc<()>,
+    pane: PaneId,
+    parked: Vec<(PaneId, Port)>,
     port: Port,
     raster: Raster,
     visible: Vec<usize>,
@@ -449,6 +452,45 @@ pub(crate) enum Paint<'a> {
 }
 
 impl App {
+    /// 切换窗格时同步页面滚动条和文档的命中区域，侧栏始终使用同一视口。
+    pub(in crate::app) fn select_document_pane(&mut self) {
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        let Some(views) = plugins.code.views.as_mut() else {
+            return;
+        };
+        let panes = &self.editor.panes;
+        for m in &mut views.mounts {
+            if m.pane == panes.focused || m.retired {
+                continue;
+            }
+            let Some(page) = plugins.pages.get_mut(m.doc).filter(|p| !p.sidebar) else {
+                continue;
+            };
+            m.port.offset = page.view.offset(&m.id, f32::MAX, false);
+            let next = m
+                .parked
+                .iter()
+                .position(|(id, _)| *id == panes.focused)
+                .map(|i| m.parked.swap_remove(i).1)
+                .unwrap_or_default();
+            if panes.tree.contains(m.pane) {
+                m.parked
+                    .push((m.pane, std::mem::replace(&mut m.port, next)));
+            } else {
+                m.port = next;
+            }
+            m.pane = panes.focused;
+            // 恢复已绘制的视口不改变页面内容和命中版本。
+            if let Some(offset) = page.view.offsets.get_mut(&m.id) {
+                *offset = m.port.offset;
+            } else if m.port.offset > 0. {
+                page.view.offsets.insert(m.id.clone(), m.port.offset);
+            }
+        }
+    }
+
     fn views(&self) -> Option<&Views> {
         self.plugins.as_ref()?.code.views.as_deref()
     }
@@ -517,6 +559,8 @@ impl App {
                 failed: false,
                 retired: false,
                 alive: Arc::new(()),
+                pane: self.editor.panes.focused,
+                parked: Vec::new(),
                 port: Port::default(),
                 raster: Raster::default(),
                 visible: Vec::new(),
@@ -530,7 +574,12 @@ impl App {
             views.mounts.len() - 1
         };
         let m = &mut views.mounts[at];
+        if !m.seen {
+            m.raster.wanted.clear();
+            m.visible.clear();
+        }
         m.seen = true;
+        m.port.seen = true;
         m.port.clip = clip;
         let Some(book) = &m.book else {
             return Some((
@@ -555,28 +604,29 @@ impl App {
         let scroll = m.port.y as f32;
         let max = m.port.max;
         page.view.set_offset(id, scroll, max, false);
-        let replacing = m.live.as_ref().is_some_and(|l| l.fallback.is_some());
+        let replacing = m.port.fallback.is_some();
         m.raster(&mut views.cache, |_, r, p| {
             if !replacing {
                 draw(r, p.map_or(Paint::Page, Paint::Pixels))
             }
         });
-        if replacing
-            && let Some(l) = &mut m.live
-            && let Some(scene) = &l.fallback
-        {
-            if m.raster.scene.iter().all(|s| s.0.is_none())
+        m.visible.extend_from_slice(&m.port.visible);
+        m.raster.collect();
+        if let Some(scene) = &m.port.fallback {
+            if m.port.scene.iter().all(|s| s.0.is_none())
                 && m.raster.failed.is_empty()
-                && !m.raster.wanted.is_empty()
+                && !m.raster.local.is_empty()
             {
                 views.cache.replay(scene, draw);
                 return Some((scroll, max, Status::Ready));
             }
-            if let Some(t) = scene.iter().find_map(|s| s.0) {
+            if let Some(t) = scene.iter().find_map(|s| s.0)
+                && m.parked.iter().all(|(_, p)| p.fallback.is_none())
+            {
                 views.cache.forget(t.snapshot);
             }
-            l.fallback = None;
-            views.cache.replay(&m.raster.scene, &mut draw);
+            m.port.fallback = None;
+            views.cache.replay(&m.port.scene, &mut draw);
         }
         m.highlights(&mut views.layers, |r, a, b| draw(r, Paint::Mark(a, b)));
         Some((

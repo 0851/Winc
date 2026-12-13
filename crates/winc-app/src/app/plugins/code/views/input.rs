@@ -6,6 +6,7 @@ use winit::keyboard::{Key, NamedKey};
 
 pub(super) struct Gesture {
     pub(super) view: u64,
+    snapshot: u64,
     start: (f32, f32),
     extending: bool,
     link: Option<(usize, usize, Link)>,
@@ -146,10 +147,10 @@ impl Mount {
 
     fn focus_link(&mut self, layers: &text::Layers, back: bool) -> bool {
         let Some(book) = &self.book else { return false };
-        let current = self.text.link.as_ref().map(|(i, n, _)| (*i, *n));
+        let current = self.port.link.as_ref().map(|(i, n, _)| (*i, *n));
         let mut next = None;
         let mut first = None;
-        for &i in &self.visible {
+        for &i in &self.port.visible {
             let Some(l) = layers.get(self, i) else {
                 continue;
             };
@@ -171,8 +172,8 @@ impl Mount {
                 }
             }
         }
-        self.text.link = next.or(first);
-        self.text.link.is_some()
+        self.port.link = next.or(first);
+        self.port.link.is_some()
     }
 
     fn copy_cached(&self, layers: &text::Layers, (a, b): Selection) -> Option<String> {
@@ -203,7 +204,7 @@ impl App {
             .iter()
             .find(|m| {
                 m.doc == doc
-                    && m.shown
+                    && m.port.shown
                     && m.matches(page)
                     && (m.spec.height.is_none()
                         || views.focus == Some(m.view)
@@ -223,9 +224,9 @@ impl App {
             .iter()
             .find(|m| {
                 m.doc == doc
-                    && m.shown
+                    && m.port.shown
                     && m.port.clip.contains(point.0, point.1)
-                    && m.live.as_ref().is_none_or(|l| l.fallback.is_none())
+                    && m.port.fallback.is_none()
                     && m.matches(page)
                     && tree.visible(&m.id, &page.view).is_some()
             })
@@ -309,6 +310,7 @@ impl App {
         v.focus = Some(view);
         v.drag = Some(Gesture {
             view,
+            snapshot: m.snapshot,
             start: pos,
             extending: shift,
             link: if count == 1 && !shift {
@@ -319,7 +321,7 @@ impl App {
             moved: false,
             count,
         });
-        m.text.link = None;
+        m.port.link = None;
         if !shift {
             m.text.selection = None
         }
@@ -388,6 +390,9 @@ impl App {
         let Some(m) = v.mounts.iter_mut().find(|m| m.view == d.view) else {
             return;
         };
+        if m.snapshot != d.snapshot {
+            return;
+        }
         if d.link.is_none() && !d.extending && !shift {
             if m.jump_at(pos) {
                 let plugin = m.plugin.clone();
@@ -401,11 +406,29 @@ impl App {
         else {
             return;
         };
-        self.follow_document_link(d.view, link);
+        if let Some(point) = m.point(pos) {
+            self.follow_document_link(d.view, link, point);
+        }
     }
 
-    fn follow_document_link(&mut self, view: u64, link: Link) {
+    fn follow_document_link(&mut self, view: u64, link: Link, (index, x, y): (usize, f32, f32)) {
         match link {
+            Link::Id(id) => {
+                let Some(m) = self
+                    .views()
+                    .and_then(|v| v.mounts.iter().find(|m| m.view == view))
+                else {
+                    return;
+                };
+                let position = Json::object([
+                    ("view", number(view)),
+                    ("snapshot", number(m.snapshot)),
+                    ("index", number(index as u64)),
+                    ("x", Json::Number(x.into())),
+                    ("y", Json::Number(y.into())),
+                ]);
+                self.send_page_event(m.doc, PageEvent::ViewClick(id.to_string(), position));
+            }
             Link::Page(i, x, y) => {
                 if let Some(m) = self
                     .views_mut()
@@ -551,7 +574,7 @@ impl App {
             && let Some(m) = v
                 .mounts
                 .iter()
-                .find(|m| m.doc == doc && m.shown && m.edit.is_some() && !m.failed)
+                .find(|m| m.doc == doc && m.port.shown && m.edit.is_some() && !m.failed)
         {
             v.focus = Some(m.view)
         }
@@ -580,18 +603,17 @@ impl App {
             return true;
         }
         if matches!(key, Key::Named(NamedKey::Enter))
-            && let Some((i, n, link)) = &m.text.link
-            && m.visible.contains(i)
-            && v.layers
-                .get(m, *i)
-                .and_then(|l| l.links.get(*n))
-                .is_some_and(|(_, target)| target == link)
+            && let Some((i, n, link)) = &m.port.link
+            && m.port.visible.contains(i)
+            && let Some((rect, target)) = v.layers.get(m, *i).and_then(|l| l.links.get(*n))
+            && target == link
         {
+            let point = (*i, rect.x + rect.w / 2., rect.y + rect.h / 2.);
             let link = link.clone();
-            self.follow_document_link(view, link);
+            self.follow_document_link(view, link, point);
             return true;
         }
-        m.text.link = None;
+        m.port.link = None;
         if back
             && matches!(key, Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight))
             && m.book.as_ref().is_some_and(|b| b.text)
