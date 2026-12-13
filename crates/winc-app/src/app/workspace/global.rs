@@ -90,7 +90,6 @@ impl ReplaceTally {
 }
 
 /// 全局搜索面板的状态。
-#[derive(Default)]
 pub struct GlobalSearch {
     /// 后台项目搜索引擎，同时保存搜索结果。
     pub engine: ProjectSearch,
@@ -162,6 +161,46 @@ pub struct GlobalSearch {
     pub(crate) overflow: Option<ResultOverflow>,
     /// 各文件行名字随鼠标展开、收回的过渡，与文件树相同，按文件路径区分。
     pub(crate) names: crate::app::TreeLabels,
+}
+
+impl Default for GlobalSearch {
+    fn default() -> Self {
+        Self {
+            engine: ProjectSearch::default(),
+            query: TextField::multiline().keeping_tabs(),
+            replace: TextField::multiline().keeping_tabs(),
+            include: TextField::default(),
+            exclude: TextField::default(),
+            case_sensitive: false,
+            whole_word: false,
+            regex: false,
+            include_ignored: false,
+            open_only: false,
+            mask_off: false,
+            field_lines: (0, 0),
+            field_motion: None,
+            replace_open: false,
+            details_open: false,
+            replace_fx: Presence::default(),
+            details_fx: Presence::default(),
+            fx_primed: false,
+            motion: None,
+            collapsed: HashSet::new(),
+            layout: ResultLayout::default(),
+            tree: None,
+            scroll: 0.0,
+            selected: None,
+            due: None,
+            browse: None,
+            replacing: None,
+            row_replacing: Vec::new(),
+            rows: Vec::new(),
+            rows_key: None,
+            preview: None,
+            overflow: None,
+            names: crate::app::TreeLabels::default(),
+        }
+    }
 }
 
 /// 搜索结果中写全名的文件行，见 [`GlobalSearch::overflow`]。
