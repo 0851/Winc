@@ -99,6 +99,17 @@ impl App {
         if event.logical_key == Key::Named(NamedKey::Escape) && self.close_log_refs_popover() {
             return;
         }
+        if self.preview.table_layout.filter_popover.is_some() {
+            let m = self.pointer.modifiers;
+            let cmd = if cfg!(target_os = "macos") {
+                m.super_key()
+            } else {
+                m.control_key()
+            };
+            if self.table_filter_key(&event.logical_key, cmd) {
+                return;
+            }
+        }
         self.dismiss_hover_card();
 
         let m = self.pointer.modifiers;

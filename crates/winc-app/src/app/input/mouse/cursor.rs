@@ -45,6 +45,36 @@ impl App {
             self.set_cursor_icon(CursorIcon::Pointer);
             return;
         }
+        if self.table_filter_open()
+            && let Some(popover) = &self.preview.table_layout.filter_popover
+            && popover.rect.contains(x, y)
+        {
+            let icon = if popover.search_rect.contains(x, y) {
+                CursorIcon::Text
+            } else if popover.sort_asc.contains(x, y)
+                || popover.sort_desc.contains(x, y)
+                || popover.toggle_all_rect.contains(x, y)
+                || popover.reset_rect.contains(x, y)
+                || popover.item_rects.iter().any(|(r, _)| r.contains(x, y))
+            {
+                CursorIcon::Pointer
+            } else {
+                CursorIcon::Default
+            };
+            self.set_cursor_icon(icon);
+            return;
+        }
+        if self.preview.table_layout.clear_filters_btn.contains(x, y)
+            || self
+                .preview
+                .table_layout
+                .header_filters
+                .iter()
+                .any(|(_, r)| r.contains(x, y))
+        {
+            self.set_cursor_icon(CursorIcon::Pointer);
+            return;
+        }
         if let Some(popover) = &self.git.log.refs_popover
             && popover.rect.contains(x, y)
         {

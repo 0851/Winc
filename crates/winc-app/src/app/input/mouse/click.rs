@@ -276,6 +276,14 @@ impl App {
                 self.close_color_picker(false);
             }
         }
+        if self.preview.table_layout.filter_popover.is_some() {
+            if button == MouseButton::Left && self.press_table_filter(x, y) {
+                return;
+            }
+            if button != MouseButton::Left {
+                self.close_table_filter();
+            }
+        }
         if self.git.log.refs_popover.is_some() && button == MouseButton::Left {
             let double = self.click_count(x, y) == 2;
             if self.click_log_refs_popover(x, y, double) {
@@ -381,6 +389,9 @@ impl App {
                 .as_ref()
                 .is_some_and(|v| v.area.contains(x, y))
             {
+                return;
+            }
+            if self.right_click_table_header(x, y) {
                 return;
             }
             self.context_click(x, y);
