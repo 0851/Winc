@@ -711,9 +711,13 @@ impl App {
     /// 处理侧栏搜索面板四个输入框中的按键。
     fn on_key_panel_field(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
         let shift = self.pointer.modifiers.shift_key();
+        let multiline = matches!(self.focus, Focus::GlobalQuery | Focus::GlobalReplace);
 
         match &event.logical_key {
             Key::Named(NamedKey::Escape) => self.leave_panel(),
+            Key::Named(NamedKey::ArrowUp) if cmd => self.step_panel_focus(true),
+            Key::Named(NamedKey::ArrowDown) if cmd => self.step_panel_focus(false),
+            key if multiline && self.find_field_key(key) => {}
             // 替换输入框中 `↩` 执行替换；其余输入框中 `↩` 跳到下一处，`⇧↩` 跳到上一处。
             Key::Named(NamedKey::Enter) => {
                 if let Some(field) = self.focused_field() {
@@ -725,8 +729,6 @@ impl App {
                     _ => self.step_from_field(shift),
                 }
             }
-            Key::Named(NamedKey::ArrowUp) if cmd => self.step_panel_focus(true),
-            Key::Named(NamedKey::ArrowDown) if cmd => self.step_panel_focus(false),
             Key::Named(NamedKey::ArrowUp) if !shift => self.edit_field(|f| f.recall(true)),
             Key::Named(NamedKey::ArrowDown) if !shift => self.edit_field(|f| f.recall(false)),
             Key::Named(NamedKey::Tab) => self.cycle_panel_focus(shift),

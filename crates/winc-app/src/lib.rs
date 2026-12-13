@@ -148,6 +148,7 @@ pub fn run() {
     winc_i18n::set_locale(winc_i18n::Locale::system());
     let (config, mut problems) = Config::load();
     set_locale(config.language.unwrap_or_default().resolve());
+    winc_core::movement::set_word_separators(config.word_separators.as_deref());
     problems.extend(keymap::install_from(&config));
     app::install_extension_languages(&config);
     app::remote::hosts::install(&config);

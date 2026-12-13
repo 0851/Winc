@@ -166,13 +166,8 @@ impl PanelParts {
 
         let query = Rect::new(left, y, width, heights.0);
         let inset = (PANEL_FIELD - PANEL_TOGGLE_H) / 2.0;
-        // 箭头在输入框的高度上居中，其余按钮留在第一行。
-        let expand = Rect::new(
-            left + inset,
-            y + (heights.0 - PANEL_TOGGLE_H) / 2.0,
-            20.0,
-            PANEL_TOGGLE_H,
-        );
+        // 展开箭头、历史按钮与右侧开关统一留在第一行，多行增高时保持水平对齐。
+        let expand = Rect::new(left + inset, y + inset, 20.0, PANEL_TOGGLE_H);
         let history = Rect::new(
             expand.right() + 1.0,
             y + inset,

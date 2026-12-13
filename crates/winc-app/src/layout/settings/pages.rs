@@ -218,6 +218,7 @@ impl SettingsPage {
                         S::WholeLines,
                         S::AlignColumns,
                         S::DragAndDrop,
+                        S::WordSeparators,
                     ],
                 ),
                 group(
@@ -615,7 +616,9 @@ impl Setting {
             S::EditorLigatures | S::ItalicComments | S::WheelZoom | S::HttpResponseBeside => {
                 SettingsPage::Editor
             }
-            S::LineNumbers | S::WordWrap | S::EditorRulers => SettingsPage::Editor,
+            S::LineNumbers | S::WordWrap | S::EditorRulers | S::WordSeparators => {
+                SettingsPage::Editor
+            }
             S::AlignColumns => SettingsPage::Editor,
             S::Minimap
             | S::StickyScroll

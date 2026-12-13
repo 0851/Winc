@@ -13,9 +13,9 @@ pub(super) const DEFAULT_WIDTH: f64 = 1280.0;
 /// 窗口内容区的默认高度（逻辑像素）。
 pub(super) const DEFAULT_HEIGHT: f64 = 820.0;
 /// 窗口内容区的最小宽度（逻辑像素）。
-pub(in crate::app) const MIN_WIDTH: f64 = 640.0;
+pub(in crate::app) const MIN_WIDTH: f64 = 420.0;
 /// 窗口内容区的最小高度（逻辑像素）。
-pub(in crate::app) const MIN_HEIGHT: f64 = 420.0;
+pub(in crate::app) const MIN_HEIGHT: f64 = 300.0;
 /// 默认大小最多占可用区域的比例：四周留出边距，看得出不是最大化的窗口；由系统决定位置时窗口
 /// 从可用区域的左上角往右下错开，仍在可用区域以内。
 ///

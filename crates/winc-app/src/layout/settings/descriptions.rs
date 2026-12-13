@@ -91,6 +91,7 @@ impl Setting {
                 Some(t!("settings-highlight-active-bracket-pair-desc"))
             }
             Setting::EditorRulers => Some(t!("settings-editor-rulers-desc")),
+            Setting::WordSeparators => Some(t!("settings-editor-word-separators-desc")),
             Setting::StatusBar => Some(t!("settings-status-bar-desc")),
             Setting::FullTabNames => Some(t!("settings-full-tab-names-desc")),
             Setting::CloseTabOnDoubleClick => Some(t!("settings-close-tab-on-double-click-desc")),
