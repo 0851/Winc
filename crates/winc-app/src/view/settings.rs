@@ -108,6 +108,19 @@ fn draw_motion(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     super::blend_card(frame, p, (layout.card, &cache.card), RADIUS_CARD, curve);
 }
 
+/// 绘制独立设置窗口：铺满整个窗口，左侧分类栏与右侧内容区以细分隔线相接，不画遮罩与卡片阴影。
+pub(super) fn draw_standalone(app: &mut App, frame: &mut Frame<'_>) {
+    let layout = layout(app, frame);
+    let p = &*app.palette;
+    frame.rect(layout.card, p.editor_bg);
+    frame.rect(layout.nav, p.group_bg);
+    frame.rect(
+        Rect::new(layout.nav.right() - 1.0, layout.card.y, 1.0, layout.card.h),
+        p.separator,
+    );
+    draw_dialog_contents(app, frame, &layout);
+}
+
 /// 绘制设置卡片：两栏、标题和当前页的内容。
 fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let p = &*app.palette;
@@ -116,7 +129,11 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     frame.rounded(layout.card, RADIUS_CARD, p.editor_bg);
     let r = RADIUS_CARD;
     frame.rect_clipped(layout.nav, [r, 0.0, 0.0, r], p.group_bg, layout.card);
+    draw_dialog_contents(app, frame, layout);
+}
 
+/// 绘制设置两栏内的搜索框、分类导航、标题栏与正文内容（卡片模式与独立窗口共用）。
+fn draw_dialog_contents(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let search_caret = draw_search(app, frame, layout);
     frame.within(layout.nav_body, |frame| draw_nav(app, frame, layout));
     // 分类放不下时，列表右侧的滚动条与正文的相同：滚动时或鼠标移到右边缘时显示。
@@ -146,7 +163,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 
 fn draw_search(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> Option<Rect> {
     let focused = app.focus == Focus::SettingsSearch;
-    let area = draw_search_box(app, frame, layout.search, focused);
+    let area = draw_search_box(app, frame, layout.search, app.palette.group_bg, focused);
     let mut field = std::mem::take(&mut app.settings.search);
     let placeholder = t!("settings-search-placeholder");
     let caret = crate::view::draw_bar_field(app, frame, area, &mut field, placeholder, focused);
@@ -155,15 +172,15 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) ->
 }
 
 /// 绘制搜索框的边框和图标，返回输入文字的区域。
-fn draw_search_box(app: &App, frame: &mut Frame<'_>, search: Rect, focused: bool) -> Rect {
+fn draw_search_box(
+    app: &App,
+    frame: &mut Frame<'_>,
+    search: Rect,
+    base: Color,
+    focused: bool,
+) -> Rect {
     let p = &*app.palette;
-    if focused {
-        frame.rounded(search.inset(-1.5, -1.5), RADIUS_ROW + 1.5, p.accent);
-    }
-    frame.rounded(search, RADIUS_ROW, p.editor_bg);
-    if !focused {
-        keys::outline(frame, p.border, search);
-    }
+    field_box(app, frame, search, base, focused, false);
     let cy = search.y + search.h / 2.0;
     icons::magnifier(frame, (search.x + 14.0, cy), p.text_dim, search);
     let x = search.x + 26.0;
@@ -272,9 +289,17 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     }
 
     let close = layout.close;
-    let hovered = app.settings.hover == Some(SettingsPart::Close);
-    draw_button(frame, p, close, layout.card, hovered, false);
-    icons::close(frame, center(close), 7.0, p.text_muted, close);
+    if close.w > 0.0 {
+        let hovered = app.settings.hover == Some(SettingsPart::Close);
+        draw_button(frame, p, close, layout.card, hovered, false);
+        icons::close(frame, center(close), 7.0, p.text_muted, close);
+    }
+    if app.is_settings_window() && app.settings.scroll > 0.5 {
+        frame.rect(
+            Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0),
+            p.separator,
+        );
+    }
 }
 
 /// 绘制标题下方的各组设置：组上方是小标题，每组一块圆角底色，行与行之间一条细线。
@@ -630,7 +655,15 @@ fn draw_action(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let button = ActionButton::new(row.setting, &app.settings.listed);
     let rect = row.row;
     let size = app.fonts.ui;
-    let color = app.palette.accent;
+    let color = if row.setting == Setting::CancelTheme {
+        if app.settings.hover == Some(SettingsPart::Action(row.setting)) {
+            app.palette.text
+        } else {
+            app.palette.text_muted
+        }
+    } else {
+        app.palette.accent
+    };
     if button.plus {
         let center = (rect.x + SETTINGS_INSET, icon_center_y(app, rect, size));
         icons::plus(frame, center, ActionButton::PLUS, color, clip);

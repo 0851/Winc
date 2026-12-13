@@ -175,10 +175,16 @@ impl App {
             self.close_settings();
             return;
         }
-        // 顶部一条的空白处：拖动卡片，正在编辑的输入框保持不变。
+        // 顶部一条的空白处：独立窗口调用系统窗口拖动，浮层卡片拖动卡片，正在编辑的输入框保持不变。
         if part.is_none() && layout.title_strip().contains(x, y) {
-            let grab = (x - layout.card.x, y - layout.card.y);
-            self.pointer.drag = Drag::SettingsCard { grab };
+            if self.is_settings_window() {
+                if let Some(window) = &self.window.handle {
+                    let _ = window.drag_window();
+                }
+            } else {
+                let grab = (x - layout.card.x, y - layout.card.y);
+                self.pointer.drag = Drag::SettingsCard { grab };
+            }
             return;
         }
 

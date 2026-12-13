@@ -596,6 +596,10 @@ pub struct SettingsView<'a> {
     pub scroll: f32,
     /// 卡片相对窗口中央的偏移（逻辑像素），见 [`settings_card`]。
     pub offset: (f32, f32),
+    /// 是否作为独立设置窗口铺满整个窗口，不画模态卡片边距与关闭按钮。
+    pub standalone: bool,
+    /// 独立窗口左侧分类栏顶部为系统交通灯留出的高度（逻辑像素）。
+    pub nav_top: f32,
 }
 
 /// 返回设置卡片在窗口 `window` 中的位置：从中央移动 `offset`，四周至少留出 `SETTINGS_MARGIN`。
@@ -706,13 +710,19 @@ impl SettingsLayout {
             nav_scroll,
             scroll,
             offset,
+            standalone,
+            nav_top,
         } = view;
         let searching = !query.trim().is_empty();
-        let card = settings_card(window, offset);
+        let card = if standalone {
+            window
+        } else {
+            settings_card(window, offset)
+        };
 
         let nav = Rect::new(card.x, card.y, SETTINGS_NAV_W.min(card.w), card.h);
         let right = Rect::new(nav.right(), card.y, (card.w - nav.w).max(0.0), card.h);
-        let (header, close, search_x) = header::parts(card, right, close_on_left);
+        let (header, close, search_x) = header::parts(card, right, close_on_left, standalone);
         // 「语言服务器」「Git」「终端」「远程」四项的高度按显示比例收放，下方各项随之滑动。
         let nav::NavParts {
             search,
@@ -720,7 +730,7 @@ impl SettingsLayout {
             scroll: nav_scroll,
             max_scroll: nav_max_scroll,
             pages,
-        } = nav::NavParts::compute(nav, search_x, nav_scroll, |page| match page {
+        } = nav::NavParts::compute(nav, search_x, nav_top, nav_scroll, |page| match page {
             SettingsPage::Terminal => terminal,
             SettingsPage::Git => git,
             SettingsPage::Remote => remote,
@@ -739,10 +749,13 @@ impl SettingsLayout {
             (right.bottom() - header.bottom()).max(0.0),
         );
 
-        let (x, group_w) = (
-            body.x + SETTINGS_PAD,
-            (body.w - SETTINGS_PAD * 2.0).max(0.0),
-        );
+        let avail_w = (body.w - SETTINGS_PAD * 2.0).max(0.0);
+        let group_w = if standalone {
+            avail_w.min(680.0)
+        } else {
+            avail_w
+        };
+        let x = body.x + ((body.w - group_w) / 2.0).round();
         let mut y = body.y - super::drawn_scroll(scroll);
         let mut groups = Vec::new();
         let mut headings = Vec::new();

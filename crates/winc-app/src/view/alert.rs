@@ -136,12 +136,12 @@ fn draw_contents(
         };
         let enabled = alert.button_enabled(i);
         let hovered = enabled && alert.hover == Some(AlertPart::Button(i));
-        let role = if i == 0 && button.key.is_none() {
-            ButtonRole::Primary
-        } else if button.destructive {
-            ButtonRole::Destructive
-        } else {
-            ButtonRole::Normal
+        let primary = i == 0 && button.key.is_none();
+        let role = match (primary, button.destructive) {
+            (true, true) => ButtonRole::PrimaryDestructive,
+            (true, false) => ButtonRole::Primary,
+            (false, true) => ButtonRole::Destructive,
+            (false, false) => ButtonRole::Normal,
         };
         draw_action_button(app, frame, rect, &title, role, enabled, hovered);
         buttons.push(rect);

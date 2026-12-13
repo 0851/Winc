@@ -13,7 +13,21 @@ const SEARCH_INSET: f32 = 8.0;
 ///
 /// `close_on_left` 为真时关闭按钮在卡片的左上角（桌面把窗口的关闭按钮放在左边时），分类栏的
 /// 搜索框让到它右边；否则关闭按钮在标题行的右端，与卡片的右边缘相隔 [`HEADER_INSET`]。
-pub(super) fn parts(card: Rect, right: Rect, close_on_left: bool) -> (Rect, Rect, f32) {
+pub(super) fn parts(
+    card: Rect,
+    right: Rect,
+    close_on_left: bool,
+    standalone: bool,
+) -> (Rect, Rect, f32) {
+    if standalone {
+        let header_h = if cfg!(target_os = "macos") {
+            SETTINGS_STANDALONE_HEADER
+        } else {
+            SETTINGS_HEADER
+        };
+        let header = Rect::new(right.x, right.y, right.w, header_h.min(right.h));
+        return (header, Rect::default(), card.x + 10.0);
+    }
     let header = Rect::new(right.x, right.y, right.w, SETTINGS_HEADER.min(right.h));
     let y = header.y + (header.h - BUTTON) / 2.0;
     let close = if close_on_left {

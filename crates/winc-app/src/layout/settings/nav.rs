@@ -23,26 +23,33 @@ impl NavParts {
     pub(super) fn compute(
         nav: Rect,
         search_x: f32,
+        nav_top: f32,
         scroll: f32,
         share: impl Fn(SettingsPage) -> f32,
     ) -> Self {
+        let row_inset = if nav_top > 0.0 { 10.0 } else { 8.0 };
+        let search_y = if nav_top > 0.0 {
+            nav.y + nav_top
+        } else {
+            nav.y + (SETTINGS_HEADER - SETTINGS_CONTROL_H) / 2.0
+        };
         let search = Rect::new(
             search_x,
-            nav.y + (SETTINGS_HEADER - SETTINGS_CONTROL_H) / 2.0,
-            (nav.right() - 8.0 - search_x).max(0.0),
+            search_y,
+            (nav.right() - row_inset - search_x).max(0.0),
             SETTINGS_CONTROL_H,
         );
         let top = (search.bottom() + 4.0).min(nav.bottom());
         let list = Rect::new(nav.x, top, nav.w, (nav.bottom() - top - 4.0).max(0.0));
-        let mut y = search.bottom() + 8.0;
+        let mut y = search.bottom() + if nav_top > 0.0 { 10.0 } else { 8.0 };
         let mut pages: Vec<_> = SettingsPage::ALL
             .into_iter()
             .filter_map(|page| {
                 let share = share(page);
                 let row = Rect::new(
-                    nav.x + 8.0,
+                    nav.x + row_inset,
                     y,
-                    (nav.w - 16.0).max(0.0),
+                    (nav.w - 2.0 * row_inset).max(0.0),
                     SETTINGS_NAV_ROW * share,
                 );
                 y += (SETTINGS_NAV_ROW + SETTINGS_NAV_GAP) * share;
