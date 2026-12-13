@@ -80,12 +80,16 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     let span = (origin_x, layout.text.right(), app.metrics.cell);
     let read_cap = line_read_cap(doc, columns.is_some(), span, (layout.text.x, tab_width));
     // 括号对解析在开启彩虹括号（非纯文本/Markdown/CSV）或括号对引导线时构建，每帧最多分析
-    // `BRACKET_BUDGET` 行；大文件不解析，也不绘制彩虹括号和引导线。
+    // `BRACKET_BUDGET` 行；大文件及超过 `BRACKET_MAX_BYTES` 的文件不构建全文括号树。
     let vertical_guides = app.config.bracket_pair_guides.unwrap_or_default();
     let colorize_brackets = app.config.bracket_pair_colorization != Some(false)
         && line::supports_bracket_colorization(doc);
     let need_brackets = colorize_brackets || vertical_guides != BracketGuides::Off;
-    if !need_brackets || doc.is_large() {
+    let within_bracket_limit = doc
+        .text()
+        .rope()
+        .is_some_and(|r| r.len_bytes() <= BRACKET_MAX_BYTES);
+    if !need_brackets || !within_bracket_limit {
         doc.clear_brackets();
     } else {
         app.caches.highlight_pending |= doc.update_brackets(tab_width, BRACKET_BUDGET);

@@ -350,6 +350,22 @@ impl PdfPreview {
         }
     }
 
+    /// 是否有可释放的已渲染正文页或缩略图位图。
+    pub(crate) fn has_reclaimable_bitmaps(&self) -> bool {
+        !self.rendered.is_empty() || !self.thumbs.is_empty()
+    }
+
+    /// 释放已渲染的正文页与缩略图位图，保留已打开的文档、目录与阅读位置；再次绘制时按视口重绘。
+    pub(crate) fn release_bitmaps(&mut self) {
+        self.rendered.clear();
+        self.thumbs.clear();
+        self.requested.clear();
+        self.wanted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
     /// 结束渲染线程，释放各页的位图，回到没有文档的状态；当前文档的阅读位置记入 `places`。
     fn reset(&mut self) {
         if let (Some(path), Some(place)) = (self.path.take(), self.place.take()) {
