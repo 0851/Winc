@@ -6,7 +6,11 @@
 //! 带着颜色。
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, mpsc};
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicUsize, Ordering},
+    mpsc,
+};
 
 use winc_editor::DocumentId;
 use winc_preview::image::{self, Picture, Pixels};
@@ -52,6 +56,7 @@ impl Source {
 
 /// 后台任务的结果。
 enum Done {
+    Painted,
     /// 槽位、解码结果。
     Loaded(ImageId, Result<Arc<Picture>, String>),
     /// 槽位、按显示大小（物理像素）绘制的像素。
@@ -76,6 +81,7 @@ pub(crate) struct PageImages {
     /// 已交给后台的解码任务。
     loading: HashSet<ImageId>,
     jobs: usize,
+    painting: OnceLock<Arc<AtomicUsize>>,
     sender: mpsc::Sender<Done>,
     receiver: mpsc::Receiver<Done>,
 }
@@ -101,6 +107,7 @@ impl Default for PageImages {
             release: HashSet::new(),
             loading: HashSet::new(),
             jobs: 0,
+            painting: Default::default(),
             sender,
             receiver,
         }
@@ -213,14 +220,26 @@ impl PageImages {
 
     /// 接收后台完成的结果，返回是否有变化。
     fn poll(&mut self, layouts: &mut crate::layout::PageLayouts) -> bool {
-        if self.jobs == 0 {
+        if self.jobs == 0
+            && self
+                .painting
+                .get()
+                .is_none_or(|n| n.load(Ordering::Acquire) == 0)
+        {
             return false;
         }
         let mut changed = false;
         while let Ok(done) = self.receiver.try_recv() {
-            self.jobs -= 1;
             changed = true;
+            if !matches!(done, Done::Painted) {
+                self.jobs -= 1;
+            }
             match done {
+                Done::Painted => {
+                    if let Some(n) = self.painting.get() {
+                        n.fetch_sub(1, Ordering::Release);
+                    }
+                }
                 Done::Loaded(path, result) => {
                     self.loading.remove(&path);
                     self.sources.remove(&path);
@@ -307,7 +326,47 @@ impl PageImages {
     }
 }
 
+/// 页面绘制任务共享窗口额度，后台结果通过原有图片事件唤醒窗口。
+pub(crate) struct Painting {
+    count: Arc<AtomicUsize>,
+    sender: mpsc::Sender<Done>,
+    proxy: Option<WindowProxy>,
+}
+impl Painting {
+    /// 是否还有空闲的后台任务位置。
+    pub(crate) fn available(&self) -> bool {
+        self.count.load(Ordering::Acquire) < JOBS
+    }
+    /// 任务满额时等上一个结果唤醒窗口后重试。
+    pub(crate) fn start(&self, task: impl FnOnce() + Send + 'static) -> bool {
+        if !self.available() {
+            return false;
+        }
+        self.count.fetch_add(1, Ordering::Release);
+        let sender = self.sender.clone();
+        let proxy = self.proxy.clone();
+        winc_editor::background::spawn(move || {
+            task();
+            if sender.send(Done::Painted).is_ok()
+                && let Some(proxy) = proxy
+            {
+                let _ = proxy.send_event(UserEvent::ImageReady);
+            }
+        });
+        true
+    }
+}
+
 impl App {
+    /// 按需取得代码着色与批注绘制共用的任务入口。
+    pub(crate) fn page_painting(&self) -> Option<Painting> {
+        let images = &self.plugins.as_ref()?.images;
+        Some(Painting {
+            count: images.painting.get_or_init(Default::default).clone(),
+            sender: images.sender.clone(),
+            proxy: self.link.proxy.clone(),
+        })
+    }
     /// 解析节点的图片引用。矢量图的前景色取页面正文颜色。
     fn page_source(&self, doc: DocumentId, source: &MediaSource) -> Option<Source> {
         let blob = match source {

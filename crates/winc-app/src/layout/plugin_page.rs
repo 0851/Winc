@@ -469,6 +469,7 @@ impl std::fmt::Debug for PageMemo {
 #[derive(Debug, Clone)]
 pub(crate) struct TopBlock {
     first: usize,
+    media: Option<u64>,
     hash: u64,
     /// 上沿距正文列上沿的距离（逻辑像素）。
     pub y: f32,
@@ -515,9 +516,9 @@ pub(crate) struct FieldLines {
     /// 组字起点、光标位置和文字。
     pub preedit: Option<(usize, Option<usize>, String)>,
     /// 折好的行。
-    pub wrap: crate::field::AreaWrap,
+    pub wrap: crate::field::AreaWrap<crate::field::Rows>,
     /// 按字节起点缓存字素宽度。
-    pub widths: Vec<f32>,
+    pub widths: std::collections::VecDeque<f32>,
     /// 已生成坐标的可见行和光标邻域。
     pub spans: Option<[(usize, usize); 2]>,
     /// 下一次绘制需要覆盖的行数。
@@ -530,8 +531,14 @@ pub(crate) struct FieldLines {
 #[derive(Debug)]
 pub(crate) struct FieldTail {
     /// 可复用行的起点。
-    pub starts: Vec<usize>,
+    pub starts: crate::field::Rows,
 }
+
+type CellTokens = (
+    u64,
+    Arc<str>,
+    Arc<std::sync::OnceLock<Vec<winc_syntax::TokenKind>>>,
+);
 
 /// 由窗格布局持有的输入框绘制缓存。
 #[derive(Debug, Default)]
@@ -545,7 +552,7 @@ pub(crate) struct FieldPaint {
     /// 本帧需要详细坐标。
     pub used: bool,
     /// 文字版本、语言与逐字节词法类别。
-    pub tokens: Option<(u64, Arc<str>, Vec<winc_syntax::TokenKind>)>,
+    pub tokens: Option<CellTokens>,
     /// 上次在各层容器内定位的文字版本、光标位置和折行方向。
     pub follow: Option<(u64, usize, bool)>,
     /// 窗格持有几何，输入框只持有弱引用。
@@ -579,6 +586,7 @@ pub(crate) struct PageLayout {
     pub typing: Option<Arc<str>>,
     /// 布局与详细坐标保留的字节数。
     storage: usize,
+    geometry_bytes: Arc<usize>,
     details: usize,
     /// 各块，按位置从上到下排列。
     pub blocks: Vec<TopBlock>,
@@ -768,6 +776,9 @@ impl PageLayout {
             let h = laid.h;
             blocks.push(TopBlock {
                 first: start,
+                media: tree.roots[start]
+                    .has_images()
+                    .then_some(tree.roots[start].hash),
                 hash,
                 y,
                 laid,
@@ -801,6 +812,7 @@ impl PageLayout {
             typing: None,
             edit: view.edit.0,
             storage: 0,
+            geometry_bytes: Default::default(),
             details: 0,
             blocks,
             dependencies,
@@ -825,6 +837,7 @@ impl PageLayout {
 #[derive(Debug, Default)]
 pub(crate) struct PageLayouts {
     entries: Vec<PageLayout>,
+    charged: HashSet<usize>,
 }
 
 impl PageLayouts {
@@ -895,6 +908,28 @@ impl PageLayouts {
                     }
                 }
             }
+        }
+    }
+
+    /// 立即释放被替换的内嵌图片，保留其他顶层块和正在续排的行。
+    pub(crate) fn replace_media(&mut self, doc: DocumentId, new: &PageTree) {
+        for layout in self.entries.iter_mut().filter(|l| l.doc == doc) {
+            let mut last = layout.blocks.len();
+            layout.blocks.retain(|block| {
+                last -= 1;
+                let at = block.first;
+                if let Some(hash) = block.media
+                    && (at >= new.roots.len() || hash != new.roots[at].hash)
+                {
+                    layout.cache.remove(&block.hash);
+                    if last == 0 && layout.pending {
+                        layout.pending = false;
+                        layout.progress = Progress::default();
+                    }
+                    return false;
+                }
+                true
+            });
         }
     }
 

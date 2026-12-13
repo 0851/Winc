@@ -9,6 +9,8 @@ use super::*;
 
 pub(crate) mod controls;
 mod media;
+mod retained;
+pub(crate) use retained::Slot;
 mod shown;
 mod tree;
 pub(super) use tree::after_removal;
@@ -218,7 +220,11 @@ pub(crate) struct PluginPage {
     /// 没有焦点。
     pub focus: Option<String>,
     /// 内容中各输入框的状态，与内容的对应见 [`PluginPage::sync_fields`]。
-    pub inputs: Vec<PageField>,
+    pub inputs: Vec<Slot>,
+    /// 标签输入框的合计字符数和结构预留。
+    pub(super) live: usize,
+    /// 输入结构的预留字节数。
+    pub(super) field_bytes: usize,
     /// 用户在标签组中的选择。
     pub view: PageView,
     /// 本标签的控件状态。
@@ -357,7 +363,7 @@ impl PluginPage {
     }
 
     fn live_chars(&self) -> usize {
-        self.inputs.iter().map(|f| f.chars).sum()
+        self.live
     }
 
     fn static_chars(&self) -> usize {
@@ -375,75 +381,13 @@ impl PluginPage {
             if matches!(tree.find(&field.id).map(|n| &n.kind),
                 Some(NodeKind::Input { language, .. }) if field.language.is_some() == language.is_some())
             {
-                next = next - tree.initial_chars(&field.id) + field.chars;
+                next = next - tree.initial_chars(&field.id) + field.count();
             }
         }
         let total = window - old + next;
         (fixed + next <= MAX_PAGE_TEXT.max(self.static_chars() + old)
             && total <= WINDOW_FIELD_CHARS.max(window))
         .then_some(total)
-    }
-
-    /// 核对输入框的标识和类型，移除后重新出现的同名输入框使用新的初值。
-    pub(super) fn sync_fields(&mut self) {
-        let PageState::Ready(tree) = &self.state else {
-            return;
-        };
-        self.inputs.retain(|input| {
-            let keep = matches!(
-                tree.find(&input.id).map(|n| &n.kind),
-                Some(NodeKind::Input { language, .. }) if input.language.is_some() == language.is_some()
-            );
-            if !keep && self.focus.as_deref() == Some(&input.id) {
-                self.focus = None;
-            }
-            keep
-        });
-        let indices: HashMap<_, _> = self
-            .inputs
-            .iter()
-            .enumerate()
-            .map(|(i, f)| (f.id.clone(), i))
-            .collect();
-        for (id, node) in tree.inputs() {
-            let NodeKind::Input {
-                value,
-                multiline,
-                kind,
-                language,
-                caption,
-                ..
-            } = node
-            else {
-                continue;
-            };
-            let create = || {
-                PageField::new(
-                    id,
-                    value,
-                    tree.initial_chars(id),
-                    *multiline,
-                    *kind,
-                    caption.disabled,
-                    language.as_ref(),
-                )
-            };
-            let Some(input) = indices.get(id).and_then(|&i| self.inputs.get_mut(i)) else {
-                self.inputs.push(create());
-                continue;
-            };
-            input.disabled = caption.disabled;
-            input.language.clone_from(language);
-            if input.field.is_multiline() != *multiline || input.kind != *kind {
-                let text = match multiline {
-                    true => input.field.snapshot(),
-                    false => Arc::new(input.field.text().replace('\n', " ")),
-                };
-                input.kind = *kind;
-                input.field = new_field(text, *multiline, *kind);
-                input.edited();
-            }
-        }
     }
 
     /// 把普通输入框 `id` 的文字换成 `value`，尚未发出的改动作废。单行输入框中的换行变为
@@ -454,20 +398,24 @@ impl PluginPage {
         value: &Arc<String>,
         single: &Arc<String>,
         window: &mut usize,
+        room: usize,
     ) -> Option<bool> {
         let page = self.static_chars() + self.live_chars();
         let input = self
             .inputs
             .iter_mut()
             .find(|input| input.id == id && input.language.is_none())?;
+        let input = &mut **input;
         let chars = value.chars().count();
         if chars > input.chars
             && (page - input.chars + chars > MAX_PAGE_TEXT
-                || *window - input.chars + chars > WINDOW_FIELD_CHARS)
+                || *window - input.chars + chars > WINDOW_FIELD_CHARS
+                || chars - input.chars > room)
         {
             return Some(false);
         }
         *window = *window - input.chars + chars;
+        self.live = self.live - input.chars + chars;
         input.chars = chars;
         let text = if input.field.is_multiline() {
             self.view.geometry += 1;
@@ -492,6 +440,7 @@ impl PluginPage {
         self.inputs
             .iter_mut()
             .find(|input| input.id == focus && !input.disabled)
+            .map(|s| &mut **s)
     }
 
     /// 焦点键为 `key` 的节点激活时所做的事，它不是显示出来的可聚焦节点时返回 `None`。
@@ -627,6 +576,8 @@ pub(crate) struct PluginPages {
     pages: Vec<PluginPage>,
     /// 当前窗口各标签所保留的输入文字总量。
     pub(super) field_chars: usize,
+    /// 页面树与输入结构共用的窗口额度。
+    pub(super) storage: retained::Storage,
     positions: HashMap<DocumentId, usize>,
     directory: HashMap<String, Directory>,
     edited: HashSet<DocumentId>,
@@ -708,6 +659,8 @@ impl PluginPages {
                 scroll: 0.0,
                 focus: None,
                 inputs: Vec::new(),
+                live: 0,
+                field_bytes: 0,
                 view: PageView::default(),
                 controls: Controls::default(),
             },
@@ -749,7 +702,7 @@ impl PluginPages {
         }
         self.edited.remove(&doc);
         if let Some(page) = self.get_mut(doc) {
-            for input in &mut page.inputs {
+            for input in page.active_inputs() {
                 if std::mem::take(&mut input.changed) {
                     events.push(PageEvent::Input {
                         id: input.id.clone(),
@@ -820,7 +773,12 @@ impl PluginPages {
             else {
                 continue;
             };
-            for input in page.inputs.iter_mut().filter(|input| input.changed) {
+            for input in page
+                .inputs
+                .iter_mut()
+                .filter_map(Slot::active_mut)
+                .filter(|input| input.changed)
+            {
                 input.changed = false;
                 let text = input.field.snapshot();
                 changes.push((
@@ -856,6 +814,9 @@ impl PluginPages {
     /// 登记有文字变化的页面。
     pub(super) fn field_changed(&mut self, doc: DocumentId, old: usize, new: usize) {
         self.field_chars = self.field_chars - old + new;
+        if let Some(page) = self.get_mut(doc) {
+            page.live = page.live - old + new;
+        }
         self.edited.insert(doc);
         self.pending = true;
     }
@@ -938,7 +899,17 @@ impl PluginPages {
                 page.view.selection = None;
             }
         }
-        page.state = state;
+        page.view.clear_focus_index();
+        self.storage.detach(&page.state);
+        self.storage.attach(&state);
+        self.storage.bytes -= page.field_bytes;
+        page.field_bytes = match &state {
+            PageState::Ready(tree) => tree.input_bytes(),
+            _ => 0,
+        };
+        self.storage.bytes += page.field_bytes;
+        self.storage
+            .retire(std::mem::replace(&mut page.state, state));
         Some(page)
     }
 
@@ -959,6 +930,7 @@ impl PluginPages {
         if let Some(dir) = self.directory.get_mut(plugin) {
             for old in &states {
                 dir.detach(old, false);
+                self.storage.detach(old);
             }
             winc_editor::background::spawn(move || drop(states));
         }
@@ -1007,6 +979,8 @@ impl PluginPages {
             kept.reindex(0);
             for page in &kept.pages {
                 kept.field_chars += page.live_chars();
+                kept.storage.attach(&page.state);
+                kept.storage.bytes += page.field_bytes;
                 let dir = kept.directory.entry(page.plugin.clone()).or_default();
                 dir.tabs
                     .entry(page.page.clone())
@@ -1099,6 +1073,8 @@ impl PluginPages {
         let at = self.positions.remove(&doc)?;
         let removed = self.pages.remove(at);
         self.field_chars -= removed.live_chars();
+        self.storage.detach(&removed.state);
+        self.storage.bytes -= removed.field_bytes;
         self.reindex(at);
         self.edited.remove(&doc);
         if let Some(dir) = self.directory.get_mut(&removed.plugin) {

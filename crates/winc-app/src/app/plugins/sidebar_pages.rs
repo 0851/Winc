@@ -158,6 +158,8 @@ impl App {
                     scroll: 0.0,
                     focus: None,
                     inputs: Vec::new(),
+                    live: 0,
+                    field_bytes: 0,
                     view: Default::default(),
                     controls: Default::default(),
                 });

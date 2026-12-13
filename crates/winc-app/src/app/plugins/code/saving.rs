@@ -286,6 +286,7 @@ impl App {
             && open
                 .inputs
                 .iter()
+                .filter_map(|s| s.active())
                 .any(|f| f.local && open.editing.persists(&f.id, true))
         {
             return;
@@ -316,7 +317,7 @@ impl App {
             }
             open.fields_dirty = false;
             open.checkpoint = None;
-            for input in &mut open.inputs {
+            for input in open.active_inputs() {
                 input.local = false;
             }
             doc.history.mark_saved();
@@ -701,7 +702,7 @@ impl App {
             if let Some(page) = self.plugin_page_mut(tab) {
                 page.fields_dirty = false;
                 page.checkpoint = None;
-                for input in &mut page.inputs {
+                for input in page.active_inputs() {
                     input.local = false;
                 }
             }

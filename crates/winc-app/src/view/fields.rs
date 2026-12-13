@@ -238,7 +238,7 @@ pub(super) fn draw_area_field(
     frame: &mut Frame<'_>,
     area: Rect,
     field: &mut TextField,
-    wrap: &AreaWrap,
+    wrap: &AreaWrap<impl crate::field::Starts>,
     focused: bool,
     (font, placeholder, colour): AreaStyle<'_>,
 ) -> Option<Rect> {
@@ -258,7 +258,7 @@ pub(super) fn draw_area_field(
     // 滚轮设定的滚动量。滚动量不超出文字范围。
     let caret_row = caret.unwrap_or(pre_end).0;
     let visible = (area.h / AREA_LINE).floor().max(1.0) as u32;
-    let last_row = row_starts.len() as u32 - 1;
+    let last_row = wrap.lines() as u32 - 1;
     let follow = (field.caret(), wrap.display.len());
     let mut scroll = field.view.scroll;
     if field.view.follow != Some(follow) {
@@ -334,8 +334,8 @@ pub(super) fn draw_area_field(
     // 文字：每个显示行一段，从这一行的起点到下一行的起点，去掉行尾的换行符。
     let color = if focused { p.text } else { p.text_muted };
     for r in first as usize..=last as usize {
-        let start = row_starts[r];
-        let end = row_starts.get(r + 1).copied().unwrap_or(display.len());
+        let start = row_starts.at(r)?;
+        let end = row_starts.at(r + 1).unwrap_or(display.len());
         let segment = display[start..end].trim_end_matches('\n');
         let line = band(r as u32);
         if !segment.is_empty() && line.bottom() > area.y && line.y < area.bottom() {

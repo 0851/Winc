@@ -6,7 +6,9 @@
 //! 光标按字素（grapheme）移动。接受位置的接口先把 `pos` 限制在文字长度以内，再退到最近的有效边界，
 //! 越界时不会 panic。
 
+mod rows;
 use cpui_render::Rect;
+pub(crate) use rows::{Rows, Starts};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use unicode_segmentation::UnicodeSegmentation;
@@ -210,7 +212,7 @@ impl Snapshot {
 
 /// 多行输入框折行后的文字和组字位置。
 #[derive(Debug, Clone)]
-pub(crate) struct AreaWrap {
+pub(crate) struct AreaWrap<R = Vec<usize>> {
     /// 排版用的文字：输入法组字中的文字插在光标处。
     pub(crate) display: String,
     /// 已经排好并可绘制的文字范围终点。
@@ -218,17 +220,17 @@ pub(crate) struct AreaWrap {
     /// 组字中的文字的字节数。
     pub(crate) preedit: usize,
     /// 每个显示行的起点（`display` 里的字节偏移）。
-    pub(crate) row_starts: Vec<usize>,
+    pub(crate) row_starts: R,
     /// 组字文字的起点和终点，各记录行号和横坐标。
     pub(crate) preedit_span: ((u32, f32), (u32, f32)),
     /// 组字期间的光标位置，输入法要求隐藏时为 `None`。
     pub(crate) caret: Option<(u32, f32)>,
 }
 
-impl AreaWrap {
+impl<R: Starts> AreaWrap<R> {
     /// 折行以后有几行。
     pub(crate) fn lines(&self) -> usize {
-        self.row_starts.len()
+        self.row_starts.count()
     }
 }
 

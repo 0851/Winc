@@ -441,6 +441,7 @@ impl App {
             work.scanned += 1;
             let doc = DocumentId(at);
             let mut window = pages.field_chars;
+            let room = pages.field_room();
             let ignore = composing == Some(doc)
                 && matches!(&broadcast.operation, Operation::Input { id, .. }
                     if pages.get(doc).is_some_and(|p| p.focus.as_ref() == Some(id)));
@@ -466,11 +467,16 @@ impl App {
                             break;
                         }
                         if composing == Some(doc) && open.focus.as_deref() == Some(id)
-                            || draining && open.inputs.iter().any(|f| f.local && f.id == *id)
+                            || draining
+                                && open
+                                    .inputs
+                                    .iter()
+                                    .filter_map(|s| s.active())
+                                    .any(|f| f.local && f.id == *id)
                         {
                             *found = true;
                         } else if let Some(accepted) =
-                            open.set_input(id, value, single, &mut window)
+                            open.set_input(id, value, single, &mut window, room)
                         {
                             *found = true;
                             pages.field_chars = window;
@@ -531,14 +537,16 @@ impl App {
                     PageState::Ready(old) => Some(old.nodes()),
                     _ => None,
                 });
-                if !work.deliver(
-                    if delivery.fields {
-                        tree.input_bytes()
-                    } else {
-                        0
-                    },
-                    tree.nodes().max(previous.unwrap_or(0)),
-                ) {
+                if pages.storage.retirement_full()
+                    || !work.deliver(
+                        if delivery.fields {
+                            tree.input_bytes()
+                        } else {
+                            0
+                        },
+                        tree.nodes().max(previous.unwrap_or(0)),
+                    )
+                {
                     break 'publish;
                 }
                 delivery.docs.pop();
@@ -571,7 +579,7 @@ impl App {
                     continue;
                 }
                 // 进程退出后，队列中的输入未必已写入管道。
-                if draining && delivery.fields && open.inputs.iter().any(|field| {
+                if draining && delivery.fields && open.inputs.iter().filter_map(|s|s.active()).any(|field| {
                     field.local && !matches!(tree.find(&field.id).map(|n| &n.kind),
                         Some(crate::app::plugins::pages::NodeKind::Input { kind, multiline, language, .. })
                         if *kind == field.kind && *multiline == field.field.is_multiline()
@@ -581,6 +589,13 @@ impl App {
                 }
                 let Some(total) = open.field_budget(tree, window) else {
                     broadcast.refused = true;
+                    continue;
+                };
+                if !pages.fits(doc, tree, total) {
+                    broadcast.refused = true;
+                    continue;
+                }
+                let Some(open) = pages.get_mut(doc) else {
                     continue;
                 };
                 if !plugins.timers.accepts(open, tree, delivery.root.as_deref()) {
@@ -605,12 +620,12 @@ impl App {
                 }
                 if delivery.discard_media
                     || (delivery.previous.is_none()
-                        && matches!(&open.state, PageState::Ready(old) if old.image_bytes() != 0))
+                        && matches!(&open.state, PageState::Ready(old) if old.image_bytes() != 0 || old.animated))
                 {
                     if let Some(layout) = self.preview.pages.current(doc) {
                         layout.remember(&mut open.view, open.scroll, open.focus.as_deref());
                     }
-                    self.preview.pages.forget(doc);
+                    self.preview.pages.replace_media(doc, tree);
                 }
                 let change = match &broadcast.operation {
                     Operation::Update(id, node, _) => {
@@ -630,6 +645,7 @@ impl App {
                 }
                 open.controls.rendered(tree, delivery.root.as_deref());
                 if delivery.fields {
+                    open.live = total + open.live - window;
                     open.sync_fields();
                 }
                 plugins.timers.sync_play(open);

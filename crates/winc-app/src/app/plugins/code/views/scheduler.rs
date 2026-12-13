@@ -355,6 +355,16 @@ impl Views {
             .jobs
             .iter()
             .filter(|j| matches!(j.kind, Kind::Layer(_) | Kind::Objects(..)));
+        let request = (layer.clone().filter(same).count() < 2
+            && layer.clone().count() < 2
+            && !layer.clone().any(|j| j.view == m.view))
+        .then(|| m.layer_need(&self.layers))
+        .flatten();
+        if let Some(k) = request
+            && !k.geometry
+        {
+            return Some(Kind::Layer(k));
+        }
         let room = tiles.clone().filter(same).count() < usize::from(m.spec.parallel)
             && tiles.count() < tiles::SLOTS;
         let need = room
@@ -385,14 +395,9 @@ impl Views {
         {
             return Some(Kind::Tile(*d));
         }
-        if layer.clone().filter(same).count() < 2
-            && layer.clone().count() < 2
-            && !layer.clone().any(|j| j.view == m.view)
-            && let Some(k) = m.layer_need(&self.layers)
-        {
-            return Some(Kind::Layer(k));
-        }
-        need.copied().map(Kind::Tile)
+        request
+            .map(Kind::Layer)
+            .or_else(|| need.copied().map(Kind::Tile))
     }
 
     fn start(&mut self, app: &mut App, at: usize, kind: Kind, now: Instant) -> bool {
@@ -581,6 +586,18 @@ impl Views {
                         }
                         if self.drag.as_ref().is_some_and(|d| d.view == m.view) {
                             self.drag = None;
+                        }
+                        if !reverting && let Some(old) = &m.book {
+                            let same = |i| old.unchanged(&book, i);
+                            self.cache.migrate(m.snapshot, job.snapshot, same);
+                            if old.text == book.text && old.links == book.links {
+                                self.layers.migrate(
+                                    m.snapshot,
+                                    job.snapshot,
+                                    same,
+                                    book.pages.len(),
+                                );
+                            }
                         }
                         self.vectors.forget(m.snapshot);
                         self.layers.forget(m.snapshot);
@@ -930,6 +947,7 @@ impl App {
             return;
         };
         views.cache.advance();
+        views.ink.advance();
         for m in &mut views.mounts {
             let shown = std::mem::take(&mut m.seen);
             if shown {
@@ -955,6 +973,7 @@ impl App {
             }
             m.shown = shown;
         }
+        views.layers.reserve(&views.mounts);
         for job in &mut views.jobs {
             let mount = views.mounts.iter().find(|m| m.view == job.view);
             let obsolete = match job.kind {

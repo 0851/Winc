@@ -26,15 +26,18 @@ impl FieldPaint {
             + bytes(&view.rows)
             + bytes(&view.ends)
             + view.measured.as_ref().map_or(0, |(s, _)| s.capacity())
-            + self.tokens.as_ref().map_or(0, |(_, _, kinds)| bytes(kinds))
+            + self
+                .tokens
+                .as_ref()
+                .map_or(0, |(_, _, kinds)| kinds.get().map_or(0, bytes))
             + self.lines.as_ref().map_or(0, |l| {
                 size_of::<FieldLines>()
                     + l.wrap.display.capacity()
-                    + bytes(&l.widths)
+                    + l.widths.capacity() * size_of::<f32>()
                     + l.tail
                         .as_ref()
-                        .map_or(0, |tail| size_of_val(&**tail) + bytes(&tail.starts))
-                    + bytes(&l.wrap.row_starts)
+                        .map_or(0, |tail| size_of_val(&**tail) + tail.starts.bytes())
+                    + l.wrap.row_starts.bytes()
                     + l.preedit.as_ref().map_or(0, |(_, _, s)| s.capacity())
             })
     }
@@ -100,12 +103,9 @@ impl PageLayout {
             + bytes(&self.blocks)
             + tree.layout_bytes()
             + self.progress.bytes()
-            + self
-                .blocks
-                .iter()
-                .map(|b| b.laid.bytes() + 256)
-                .sum::<usize>()
+            + self.blocks.len() * 256
             + if self.memo.0.is_empty() { 0 } else { 16 << 20 };
+        self.geometry_bytes = Arc::new(self.blocks.iter().map(|b| b.laid.bytes()).sum());
     }
 
     pub(super) fn finish_fields(&mut self) {
@@ -171,25 +171,60 @@ impl PageLayouts {
         (room + reserve, reserve)
     }
 
+    /// 同文档、尺寸和显示状态的只读块共用几何，滚动位置仍由各窗格持有。
+    pub(crate) fn share_geometry(&self, layout: &mut PageLayout) {
+        if layout.pending || !layout.sections.is_empty() {
+            return;
+        }
+        if let Some(other) = self.entries.iter().find(|other| {
+            other.doc == layout.doc
+                && !other.pending
+                && other.key == layout.key
+                && other.blocks.len() == layout.blocks.len()
+                && other
+                    .blocks
+                    .iter()
+                    .zip(&layout.blocks)
+                    .all(|(a, b)| a.hash == b.hash && b.laid.fields.is_empty())
+        }) {
+            layout.blocks.clone_from(&other.blocks);
+            layout.cache.clone_from(&other.cache);
+            layout.geometry_bytes = other.geometry_bytes.clone();
+        }
+    }
+
     pub(super) fn evict(&mut self) {
+        self.charged.clear();
         let (mut space, mut fields) = (LAYOUT_BYTES, FIELD_BYTES);
+        let mut working = LAYOUT_BYTES;
         // 刚绘制的窗格位于末尾，优先保留较新的布局。
         for layout in self.entries.iter_mut().rev() {
             let mut base = layout.storage
                 + bytes(&layout.shown)
                 + layout.wraps.capacity() * (size_of::<FieldPaint>() + 128);
+            let group = Arc::as_ptr(&layout.geometry_bytes) as usize;
+            if !self.charged.contains(&group) {
+                base += *layout.geometry_bytes;
+            }
             layout.trim_fields(if layout.drawn { fields } else { 0 });
             if layout.drawn && base + layout.details > space && !layout.memo.0.is_empty() {
                 layout.memo = PageMemo::default();
                 layout.storage -= 16 << 20;
                 base -= 16 << 20;
             }
+            // 可见的续排任务独立结算，完成后必须转入布局缓存。
+            let allowance = if layout.drawn && layout.pending {
+                &mut working
+            } else {
+                &mut space
+            };
+            layout.trim_fields(allowance.saturating_sub(base));
             let charge = base + layout.details;
-            // 可见窗格的排版状态随窗格保留，缓存配额只淘汰详细坐标和离屏布局。
-            if charge > space && !layout.drawn {
+            if charge > *allowance {
                 layout.storage = 0;
             } else {
-                space = space.saturating_sub(charge);
+                self.charged.insert(group);
+                *allowance -= charge;
                 fields -= layout.details;
             }
         }

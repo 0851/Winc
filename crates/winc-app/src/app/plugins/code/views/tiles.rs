@@ -97,6 +97,20 @@ impl Cache {
         true
     }
 
+    /// 原地迁移未改变的图块，保留淘汰顺序和占用额度。
+    pub(super) fn migrate(&mut self, old: u64, new: u64, same: impl Fn(usize) -> Option<usize>) {
+        for tile in &mut self.age {
+            if tile.snapshot == old
+                && let Some(index) = same(tile.index)
+                && let Some(entry) = self.items.remove(tile)
+            {
+                tile.snapshot = new;
+                tile.index = index;
+                self.items.insert(*tile, entry);
+            }
+        }
+    }
+
     /// 关闭视图时一并归还字节额度。
     pub fn forget(&mut self, snapshot: u64) {
         self.age.retain(|t| t.snapshot != snapshot);

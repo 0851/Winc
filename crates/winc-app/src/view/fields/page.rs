@@ -11,14 +11,14 @@ impl FieldLines {
         Self {
             font,
             preedit: None,
-            widths: Vec::new(),
+            widths: Default::default(),
             spans: None,
             needed: 0,
             tail: None,
             wrap: AreaWrap {
                 display: String::new(),
                 end: 0,
-                row_starts: Vec::new(),
+                row_starts: Default::default(),
                 preedit: 0,
                 preedit_span: Default::default(),
                 caret: None,
@@ -66,26 +66,23 @@ impl FieldLines {
         };
         let mut first = old
             .row_starts
-            .partition_point(|&p| p <= common)
+            .partition_point(|p| p <= common)
             .saturating_sub(1);
-        if first > 0 && !display[..old.row_starts[first]].ends_with('\n') {
+        if first > 0 && !display[..old.row_starts.get(first).unwrap_or(0)].ends_with('\n') {
             first -= 1;
         }
-        let start = old.row_starts.get(first).copied().unwrap_or(0);
+        let start = old.row_starts.get(first).unwrap_or(0);
         let delta = display.len() as isize - old_len as isize;
         self.spans = None;
         let after = old_len - suffix;
         let past = old
             .row_starts
-            .partition_point(|&p| {
+            .partition_point(|p| {
                 p < after || p == after && (old.preedit > 0 || !composing.is_empty())
             })
             .max(first + 1);
         self.tail = if old.end == old_len && past < old.lines() {
-            let mut starts = old.row_starts.split_off(past);
-            for p in &mut starts {
-                *p = p.saturating_add_signed(delta);
-            }
+            let starts = old.row_starts.split(past, delta);
             Some(Box::new(FieldTail { starts }))
         } else {
             None
@@ -96,13 +93,15 @@ impl FieldLines {
             .tail
             .as_ref()
             .map_or(suffix.saturating_sub(64), |tail| {
-                display.len() - tail.starts[0]
+                display.len() - tail.starts.get(0).unwrap_or(display.len())
             });
         if self.widths.len() == old_len && keep > 0 {
-            self.widths.splice(
-                start..old_len - keep,
-                std::iter::repeat_n(-1.0, display.len() - keep - start),
-            );
+            // 从距离较近的一端移动，首行组字时不搬移后续段落。
+            let added = display.len() - keep - start;
+            self.widths.rotate_left(start);
+            self.widths.drain(..old_len - keep - start);
+            self.widths.extend(std::iter::repeat_n(-1., added));
+            self.widths.rotate_right(start + added);
         } else {
             self.widths.truncate(start);
         }
@@ -123,8 +122,8 @@ impl FieldLines {
             .tail
             .as_ref()
             .and_then(|tail| tail.starts.get(1))
-            .filter(|&&next| next > start)
-            .map_or(BATCH, |&next| (next - start + 128).clamp(512, BATCH));
+            .filter(|&next| next > start)
+            .map_or(BATCH, |next| (next - start + 128).clamp(512, BATCH));
         let batch = if self.needed != usize::MAX && start == 0 && rest.len() > BATCH {
             1024
         } else {
@@ -145,14 +144,12 @@ impl FieldLines {
             if self.widths.len() < start + len {
                 self.widths.resize(start + len, -1.0);
             }
-            let cache = &mut self.widths[start..start + len];
-            measure(frame, self.font, shown, cache);
-            let widths = shown.grapheme_indices(true).map(|(at, _)| cache[at]);
-            let starts = self
-                .tail
-                .as_ref()
-                .map_or(&[][..], |tail| tail.starts.as_slice());
-            let mut at = starts.partition_point(|&p| p <= start);
+            measure(frame, self.font, shown, start, &mut self.widths);
+            let widths = shown
+                .grapheme_indices(true)
+                .map(|(at, _)| self.widths[start + at]);
+            let starts = self.tail.as_ref().map(|t| &t.starts);
+            let mut at = starts.map_or(0, |s| s.partition_point(|p| p <= start));
             let mut remaining = self.needed.saturating_sub(wrap.lines());
             part = wrap_display(
                 widths,
@@ -161,10 +158,13 @@ impl FieldLines {
                 shown.to_owned(),
                 (0, 0, None),
                 |pos| {
-                    while starts.get(at).is_some_and(|&p| p < start + pos) {
+                    while starts
+                        .and_then(|s| s.get(at))
+                        .is_some_and(|p| p < start + pos)
+                    {
                         at += 1;
                     }
-                    if starts.get(at) == Some(&(start + pos)) {
+                    if starts.and_then(|s| s.get(at)) == Some(start + pos) {
                         stable = Some(at);
                     }
                     remaining = remaining.saturating_sub(1);
@@ -189,8 +189,9 @@ impl FieldLines {
         } else {
             rows
         };
-        wrap.row_starts
-            .extend(part.row_starts[..rows].iter().map(|&p| start + p));
+        for &p in &part.row_starts[..rows] {
+            wrap.row_starts.push(start + p);
+        }
         let pl = wrap.preedit;
         if let Some((at, cursor, _)) = self.preedit.as_ref() {
             let place = |pos: usize| {
@@ -214,7 +215,7 @@ impl FieldLines {
         if let Some(at) = stable
             && let Some(tail) = self.tail.take()
         {
-            wrap.row_starts.extend_from_slice(&tail.starts[at..]);
+            wrap.row_starts.join(tail.starts, at);
             wrap.end = wrap.display.len();
         }
         if wrap.end == wrap.display.len() {
@@ -229,7 +230,7 @@ impl FieldLines {
         let count = wrap.lines();
         let line = wrap
             .row_starts
-            .partition_point(|&p| p <= caret)
+            .partition_point(|p| p <= caret)
             .saturating_sub(1);
         let view = &mut field.view;
         let top = (view.scroll / AREA_LINE) as usize;
@@ -259,8 +260,8 @@ impl FieldLines {
         let mut last = 0;
         for (from, to) in spans {
             for row in from.max(last)..to {
-                let start = wrap.row_starts[row];
-                let end = wrap.row_starts.get(row + 1).copied().unwrap_or(wrap.end);
+                let start = wrap.row_starts.get(row).unwrap_or(wrap.end);
+                let end = wrap.row_starts.get(row + 1).unwrap_or(wrap.end);
                 let text = &wrap.display[start..end];
                 let mut x = 0.0;
                 for (at, _) in text.grapheme_indices(true) {
@@ -284,11 +285,17 @@ impl FieldLines {
     }
 }
 
-fn measure(frame: &mut Frame<'_>, font: Font, text: &str, cache: &mut [f32]) {
-    let mut base = 0;
+fn measure(
+    frame: &mut Frame<'_>,
+    font: Font,
+    text: &str,
+    start: usize,
+    cache: &mut std::collections::VecDeque<f32>,
+) {
+    let mut base = start;
     for paragraph in text.split('\n') {
         let end = base + paragraph.len();
-        if end < text.len() {
+        if end < start + text.len() {
             cache[end] = 0.0;
         }
         if let Some((from, _)) = paragraph

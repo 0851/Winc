@@ -94,6 +94,7 @@ impl App {
         plugins.timers.retire_animations(&plugins.pages, plugin);
         let mut retained = Vec::new();
         let mut released = Vec::new();
+        let (mut chars, mut bytes) = (0, 0);
         for page in plugins
             .pages
             .iter_mut()
@@ -128,6 +129,8 @@ impl App {
                 if let Some(index) = index {
                     self.editor.documents[index].revision = 0;
                 }
+                chars += std::mem::take(&mut page.live);
+                bytes += std::mem::take(&mut page.field_bytes);
                 released.push((
                     std::mem::take(&mut page.inputs),
                     std::mem::take(&mut page.controls),
@@ -138,11 +141,8 @@ impl App {
             }
         }
         if !released.is_empty() {
-            plugins.pages.field_chars -= released
-                .iter()
-                .flat_map(|(fields, _)| fields)
-                .map(|field| field.chars)
-                .sum::<usize>();
+            plugins.pages.field_chars -= chars;
+            plugins.pages.storage.bytes -= bytes;
             winc_editor::background::spawn(move || drop(released));
         }
         if !retained.is_empty() {

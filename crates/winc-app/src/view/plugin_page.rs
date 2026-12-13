@@ -47,14 +47,10 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     }
     let doc = app.editor.documents[index].id;
     frame.surface(area, app.palette.editor_bg);
-    let waiting = match app.plugin_page(doc).map(|page| (&page.state, &page.plugin)) {
-        Some((PageState::Starting, plugin)) => Some(app.plugin_display_name(plugin)),
-        Some((PageState::Ready(_), _)) => None,
-        _ => return,
-    };
-    match waiting {
-        Some(name) => draw_starting(app, frame, &name, area),
-        None => draw_ready(app, frame, doc, area),
+    match app.plugin_page(doc).map(|page| &page.state) {
+        Some(PageState::Starting) => draw_starting(app, frame, doc, area),
+        Some(PageState::Ready(_)) => draw_ready(app, frame, doc, area),
+        _ => {}
     }
 }
 
@@ -86,11 +82,7 @@ pub(in crate::view) fn draw_panel(
     };
     match shown {
         Ok(()) => draw_ready(app, frame, doc, area),
-        Err(None) => {
-            let plugin = app.plugin_page(doc).map(|page| page.plugin.clone());
-            let name = app.plugin_display_name(&plugin.unwrap_or_default());
-            draw_starting(app, frame, &name, area);
-        }
+        Err(None) => draw_starting(app, frame, doc, area),
         Err(Some(message)) => draw_failed(app, frame, doc, message, area),
     }
 }
@@ -162,10 +154,27 @@ fn draw_failed(
     );
 }
 
-/// 在 `area` 正中绘制一行淡色的提示：插件 `name` 正在启动。
-fn draw_starting(app: &App, frame: &mut Frame<'_>, name: &str, area: Rect) {
-    let message = t!("editor-page-starting", name = name);
-    let message = ellipsize(frame, &message, app.fonts.ui, (area.w - 48.0).max(0.0));
+/// 在页面中央绘制启动说明，按窗格宽度复用截短结果。
+fn draw_starting(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect) {
+    let Some(page) = app.plugin_page(doc) else {
+        return;
+    };
+    let locale = winc_i18n::locale().index();
+    let name = app.plugin_name_ref(&page.plugin);
+    let message = if let Some((lang, old, label)) = &page.view.starting
+        && *lang == locale
+        && name == old
+    {
+        label.clone()
+    } else {
+        let label: Arc<str> = t!("editor-page-starting", name = name).into();
+        let entry = (locale, name.to_owned(), label.clone());
+        if let Some(page) = app.plugin_page_mut(doc) {
+            page.view.starting = Some(entry);
+        }
+        label
+    };
+    let message = failure_label(app, frame, doc, message, (area.w - 48.).max(0.));
     let w = frame.measure(Font::ui(app.fonts.ui), &message);
     let row = Rect::new(
         area.x,
@@ -202,7 +211,7 @@ struct Measurer<'a, 'f> {
     doc: DocumentId,
     images: HashMap<ImageId, MediaSource>,
     frame: &'a mut Frame<'f>,
-    inputs: &'a mut [PageField],
+    inputs: &'a mut [crate::app::plugins::pages::Slot],
     /// 键盘输入所在的输入框。
     typing: Option<&'a str>,
     reveal: Option<Arc<str>>,
@@ -300,7 +309,7 @@ struct RowPaint {
     /// 键盘输入所在的输入框。
     typing: Option<String>,
     /// 输入框与绘制缓存。
-    inputs: Vec<PageField>,
+    inputs: Vec<crate::app::plugins::pages::Slot>,
     wraps: HashMap<String, FieldPaint>,
     resident: Vec<Arc<str>>,
     room: usize,
@@ -533,7 +542,11 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
                     typing.as_deref().or(focus.as_deref()),
                 );
             }
-            PageLayout::new(doc, (&tree, &view), key, old, &mut measure)
+            let mut layout = PageLayout::new(doc, (&tree, &view), key, old, &mut measure);
+            if inputs.is_empty() {
+                app.preview.pages.share_geometry(&mut layout);
+            }
+            layout
         }
     };
     if layout.pending {

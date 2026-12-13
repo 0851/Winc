@@ -14,6 +14,8 @@ pub(super) struct Page {
 
 pub(super) struct Book {
     pub pages: Vec<Page>,
+    stamps: Vec<Option<Arc<str>>>,
+    unique: HashMap<Arc<str>, Option<usize>>,
     width: f64,
     pub text: bool,
     pub links: bool,
@@ -23,6 +25,18 @@ pub(super) struct Book {
 }
 
 impl Book {
+    /// 同一视图内按内容标记和尺寸迁移，重复的标记只允许沿用原页号。
+    pub(super) fn unchanged(&self, other: &Self, i: usize) -> Option<usize> {
+        let stamp = self.stamps.get(i)?.as_ref()?;
+        let index = match (self.unique.get(stamp)?, other.unique.get(stamp)?) {
+            (Some(_), Some(j)) => *j,
+            _ if other.stamps.get(i)?.as_ref() == Some(stamp) => i,
+            _ => return None,
+        };
+        let (a, b) = (self.pages[i], other.pages[index]);
+        (a.width == b.width && a.height == b.height).then_some(index)
+    }
+
     /// 校验页数和尺寸，并按逻辑页序累计高度。
     pub fn read(value: &Json, spec: &DocumentSpec) -> Option<Self> {
         let list = value.get("pages")?.as_array()?;
@@ -30,6 +44,8 @@ impl Book {
             return None;
         }
         let mut pages = Vec::with_capacity(list.len());
+        let mut stamps = Vec::with_capacity(list.len());
+        let mut unique = HashMap::new();
         let mut before = 0.0;
         let mut width: f64 = 0.0;
         for item in list {
@@ -45,6 +61,18 @@ impl Book {
             };
             width = width.max(page.width);
             before += page.height;
+            let stamp = item
+                .get("stamp")
+                .and_then(Json::as_str)
+                .filter(|s| s.chars().nth(64).is_none())
+                .map(Arc::<str>::from);
+            if let Some(name) = &stamp {
+                unique
+                    .entry(name.clone())
+                    .and_modify(|i| *i = None)
+                    .or_insert(Some(pages.len()));
+            }
+            stamps.push(stamp);
             pages.push(page);
         }
         let has = |name| value.get("features").is_none_or(|v| includes(v, name));
@@ -58,6 +86,8 @@ impl Book {
                 None
             },
             pages,
+            stamps,
+            unique,
             width,
             text: spec.text && has("text"),
             links: spec.links && has("links"),

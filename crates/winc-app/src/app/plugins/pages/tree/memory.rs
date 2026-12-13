@@ -20,7 +20,17 @@ impl Payload {
         }
         names.sort_unstable();
         names.dedup();
+        let linked = match &kind {
+            NodeKind::Rich(r) => r
+                .runs()
+                .enumerate()
+                .filter_map(|(i, (_, s))| s.link.as_ref().map(|_| i))
+                .take(super::super::MAX_SPAN_LINKS)
+                .collect(),
+            _ => Box::default(),
+        };
         Self {
+            linked,
             kind,
             digest: hash.finish(),
             names: names.into(),

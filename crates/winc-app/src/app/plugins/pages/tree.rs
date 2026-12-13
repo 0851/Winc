@@ -266,6 +266,8 @@ pub(crate) struct Payload {
     /// 种类和内容。
     pub kind: NodeKind,
     digest: u64,
+    /// 只索引能够进入焦点顺序的文字段。
+    pub(super) linked: Box<[usize]>,
     /// 本节点直接引用的图片名称，按名称去重。
     pub(in crate::app::plugins) names: Arc<[Arc<str>]>,
 }
@@ -310,7 +312,7 @@ impl PageNode {
         self.digest.hash(&mut hasher);
         self.hash = hasher.finish();
         self.totals = Totals::of(&self.kind);
-        self.totals.metadata += Self::overhead(self.id.as_deref());
+        self.totals.metadata += Self::overhead(self.id.as_deref()) + size_of_val(&*self.linked);
         self.totals = self
             .totals
             .replace(Totals::default(), self.children().totals);
@@ -359,9 +361,9 @@ impl PageNode {
         self.totals.inputs != 0 || self.totals.code_inputs != 0
     }
 
-    /// 子树中是否含内嵌图片。
-    pub(in crate::app::plugins) fn has_images(&self) -> bool {
-        self.totals.bytes != 0
+    /// 子树中是否含内嵌图片或共享动画帧。
+    pub(crate) fn has_images(&self) -> bool {
+        self.totals.bytes != 0 || self.totals.animations != 0
     }
 
     /// 子节点，不是容器时为空。
@@ -816,7 +818,8 @@ impl PageTree {
 
     /// 核对输入框时为控件状态、标识和临时索引预留空间。
     pub(in crate::app::plugins) fn input_bytes(&self) -> usize {
-        self.totals.input_bytes + self.inputs.len() * (size_of::<super::PageField>() + 128)
+        self.totals.input_bytes
+            + self.inputs.len() * (size_of::<super::PageField>() + size_of::<super::Slot>() + 384)
     }
 
     /// 静态文字与输入框初值分开计量，已存在的输入框按当前内容计量。

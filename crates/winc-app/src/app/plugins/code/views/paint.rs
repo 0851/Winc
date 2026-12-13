@@ -3,6 +3,7 @@
 use super::*;
 use cpui_render::{Capture, Color, Font, Frame, Stroke};
 use objects::Point;
+mod ink;
 
 #[derive(Default)]
 pub(super) struct Cache {
@@ -13,9 +14,14 @@ pub(super) struct Cache {
     scale: f64,
     prefix: usize,
     pixels: Capture,
+    grid: ink::Grid,
 }
 
 impl Cache {
+    /// 将批注网格推进到下一绘制代次。
+    pub(super) fn advance(&mut self) {
+        self.grid.advance();
+    }
     pub fn invalidate(&mut self, view: u64) {
         if self.view == view {
             self.view = 0;
@@ -123,8 +129,31 @@ impl Canvas<'_, '_> {
                 );
                 return;
             }
+            if m.stroke() {
+                let mut groups = [[Line(0., 0., 0., 0.); 64]; 10];
+                let mut counts = [0; 10];
+                for &(x, y, p) in &samples[1..] {
+                    let (u, v) = self.pos((x + delta.0, y + delta.1));
+                    let i = (p.unwrap_or(1.) * 10.).round().clamp(1., 10.) as usize - 1;
+                    groups[i][counts[i]] = Line(last.0, last.1, u, v);
+                    counts[i] += 1;
+                    if counts[i] == 64 {
+                        self.frame
+                            .stroke(&groups[i], width * (i + 1) as f32 / 10., c, clip);
+                        counts[i] = 0;
+                    }
+                    last = (u, v);
+                }
+                for (i, n) in counts.into_iter().enumerate() {
+                    if n != 0 {
+                        self.frame
+                            .stroke(&groups[i][..n], width * (i + 1) as f32 / 10., c, clip)
+                    }
+                }
+                return;
+            }
             let mut n = 0;
-            for &(x, y, p) in &samples[1..] {
+            for &(x, y, _) in &samples[1..] {
                 let (u, v) = self.pos((x + delta.0, y + delta.1));
                 let (a, b) = last;
                 parts[n] = Line(a, b, u, v);
@@ -137,15 +166,7 @@ impl Canvas<'_, '_> {
                         n += 1
                     }
                 }
-                if n == parts.len() || p.is_some() {
-                    self.frame.stroke(
-                        &parts[..n],
-                        width * p.unwrap_or(1.).max(0.1) as f32,
-                        c,
-                        clip,
-                    );
-                    n = 0
-                }
+
                 last = (u, v);
             }
             if n != 0 {
@@ -206,6 +227,9 @@ impl App {
         ),
     ) {
         let accent = self.palette.accent;
+        let Some(tasks) = self.page_painting() else {
+            return;
+        };
         let Some(v) = self.views_mut() else { return };
         let Some(m) = v.mounts.iter_mut().find(|m| m.view == view) else {
             return;
@@ -221,11 +245,12 @@ impl App {
             .as_ref()
             .filter(|d| !d.moving && !d.erase && d.mark.stroke());
         let count = stroke.map_or(0, |d| d.mark.samples.len());
-        let heavy = count >= 65
-            || e.layers
-                .values()
-                .any(|l| l.items.len() > 64 || l.bytes > 65536);
-        let keep = heavy
+        let tiled = e.layers.values().map(|l| l.bytes).sum::<usize>() > 65536;
+        let density = port
+            .dpr
+            .min((6_000_000. / (clip.w * clip.h).max(1.)).sqrt());
+        let keep = count >= 65
+            && !tiled
             && clip.w * clip.h * port.dpr * port.dpr <= 6_000_000.
             && m.text.query.is_none()
             && m.text.selection.is_none()
@@ -260,14 +285,21 @@ impl App {
             }
             if !reuse {
                 if let Some(l) = e.layers.get(&i) {
-                    for item in &l.items {
-                        let hidden = e.drag.as_ref().is_some_and(|d| d.mark.id == item.id)
-                            || e.caption.as_ref().is_some_and(|c| c.mark.id == item.id)
-                            || e.queue
-                                .iter()
-                                .any(|op| op.mark.as_ref().is_some_and(|m| m.id == item.id));
-                        if !hidden {
-                            canvas.draw(item, (0., 0.), 0..item.samples.len())
+                    if tiled {
+                        let density = density.min(PIXEL as f32 / page.w.max(page.h));
+                        cache
+                            .grid
+                            .draw(&mut canvas, &tasks, e, l, (m.snapshot, i), density);
+                    } else {
+                        for item in &l.items {
+                            let hidden = e.drag.as_ref().is_some_and(|d| d.mark.id == item.id)
+                                || e.caption.as_ref().is_some_and(|c| c.mark.id == item.id)
+                                || e.queue
+                                    .iter()
+                                    .any(|op| op.mark.as_ref().is_some_and(|m| m.id == item.id));
+                            if !hidden {
+                                canvas.draw(item, (0., 0.), 0..item.samples.len())
+                            }
                         }
                     }
                 }

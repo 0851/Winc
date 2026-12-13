@@ -481,25 +481,12 @@ impl App {
     /// 可见，到达两端时绕回另一端。移到输入框时键盘输入进入输入框，否则回到页面。页面没有
     /// 可聚焦的节点时不做什么。
     fn move_page_focus(&mut self, doc: DocumentId, back: bool) {
-        let Some(page) = self.plugin_page(doc) else {
+        let Some((key, leaves, lands)) = self
+            .plugin_page_mut(doc)
+            .and_then(|page| page.focus_stops(back))
+        else {
             return;
         };
-        let stops = page.focus_stops();
-        let count = stops.len();
-        if count == 0 {
-            return;
-        }
-        let current =
-            (page.focus.as_deref()).and_then(|focus| stops.iter().position(|(k, _)| k == focus));
-        let next = match current {
-            Some(at) if back => (at + count - 1) % count,
-            Some(at) => (at + 1) % count,
-            None if back => count - 1,
-            None => 0,
-        };
-        let key = stops[next].0.clone();
-        let field = |at: Option<usize>| at.is_some_and(|at| stops[at].1 == PageAction::Field);
-        let (leaves, lands) = (field(current), stops[next].1 == PageAction::Field);
         if lands {
             self.request_page_field_focus(doc, key, None);
             return;

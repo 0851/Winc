@@ -370,6 +370,7 @@ impl App {
             self.request_redraw();
         }
         self.poll_copied_images();
+        self.poll_page_images();
         self.poll_markdown();
         self.poll_pdf();
         self.poll_tables();

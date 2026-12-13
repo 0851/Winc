@@ -14,10 +14,10 @@ impl FieldPaint {
         let row = if wrap.preedit == 0 {
             let line = wrap
                 .row_starts
-                .partition_point(|&p| p <= field.caret())
+                .partition_point(|p| p <= field.caret())
                 .saturating_sub(1);
             let previous =
-                field.caret_upstream() && wrap.row_starts.get(line) == Some(&field.caret());
+                field.caret_upstream() && wrap.row_starts.get(line) == Some(field.caret());
             line.saturating_sub(usize::from(previous)) as u32
         } else {
             wrap.caret.unwrap_or(wrap.preedit_span.1).0
@@ -128,9 +128,9 @@ impl FieldPaint {
                 .preedit
                 .as_ref()
                 .map(|(at, cursor, s)| (*at, *cursor, s.as_str()));
-            let changed = !stable || previous != preedit || lines.wrap.row_starts.is_empty();
+            let changed = !stable || previous != preedit || lines.wrap.lines() == 0;
             if changed {
-                lines.change(field, preedit, stable && !lines.wrap.row_starts.is_empty());
+                lines.change(field, preedit, stable && lines.wrap.lines() != 0);
                 self.follow = None;
             }
             let limit = if code { MAX_LINES } else { FIELD_LINES.1 };
@@ -200,13 +200,31 @@ impl FieldPaint {
             .as_ref()
             .is_none_or(|(rev, lang, _)| *rev != input.revision || lang != language)
         {
-            self.tokens = Some((
-                input.revision,
-                language.clone(),
-                highlight(language, field.text()),
-            ));
+            self.tokens = None;
+            let result = Arc::new(std::sync::OnceLock::new());
+            let target = Arc::downgrade(&result);
+            let lang = language.clone();
+            if input.chars > MAX_HIGHLIGHT {
+                let _ = result.set(Vec::new());
+                self.tokens = Some((input.revision, language.clone(), result));
+            } else if let Some(tasks) = app.page_painting()
+                && tasks.available()
+            {
+                let text = field.snapshot();
+                if tasks.start(move || {
+                    if let Some(target) = target.upgrade() {
+                        let _ = target.set(highlight(&lang, &text));
+                    }
+                }) {
+                    self.tokens = Some((input.revision, language.clone(), result));
+                }
+            }
         }
-        let (_, _, kinds) = self.tokens.as_ref()?;
+        let kinds = self
+            .tokens
+            .as_ref()
+            .and_then(|(_, _, result)| result.get())
+            .map_or(&[][..], Vec::as_slice);
         let colour = |at| {
             app.palette
                 .token(kinds.get(at).copied().unwrap_or(TokenKind::Text))
@@ -216,7 +234,7 @@ impl FieldPaint {
     }
 }
 
-fn height(wrap: &AreaWrap, code: bool) -> f32 {
+fn height(wrap: &AreaWrap<crate::field::Rows>, code: bool) -> f32 {
     let lines = if code {
         wrap.lines().min(MAX_LINES)
     } else {

@@ -171,6 +171,11 @@ impl Views {
                     m.text.urgent = None;
                     q.jump = false;
                     app.request_redraw();
+                } else if self.layers.deferred.contains(&(m.snapshot, i)) {
+                    m.port.jump = Some((i, 0., 0.));
+                    m.text.urgent = None;
+                    q.jump = false;
+                    app.request_redraw();
                 } else if !m.text.unavailable.contains(&i) {
                     m.text.urgent = Some(i)
                 } else {

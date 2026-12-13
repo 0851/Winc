@@ -318,6 +318,7 @@ pub(super) fn prune(app: &mut App, doc: DocumentId, layout: &PageLayout) {
     let Some(page) = app.plugin_page_mut(doc) else {
         return;
     };
+    page.view.clear_focus_index();
     page.view.links.clear();
     let mut remaining = MAX_SPAN_LINKS;
     for row in layout.blocks.iter().flat_map(|block| block.laid.all_rows()) {

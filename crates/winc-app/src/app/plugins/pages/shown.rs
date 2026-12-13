@@ -168,9 +168,19 @@ pub(crate) struct FailureLabels {
     pub labels: Vec<([f32; 3], Arc<str>)>,
 }
 
+#[derive(Debug, Clone)]
+struct FocusIndex {
+    revision: u64,
+    order: Vec<(String, bool)>,
+    positions: HashMap<String, usize>,
+}
+
 /// 页面在一个标签中的显示状态。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PageView {
+    focus_index: Option<Box<FocusIndex>>,
+    /// 启动说明按语言和插件名称复用。
+    pub starting: Option<(usize, String, Arc<str>)>,
     /// 进程退出后的说明文字。
     pub failure: Option<Box<FailureLabels>>,
     /// 只读文字的选区，空选区保留单击位置。
@@ -221,6 +231,10 @@ pub(crate) struct TabsInfo {
 }
 
 impl PageView {
+    /// 排版链接或页面内容改变时清除焦点顺序。
+    pub(crate) fn clear_focus_index(&mut self) {
+        self.focus_index = None;
+    }
     /// 按当前内容高度计算容器的实际偏移。
     pub(crate) fn offset(&self, id: &str, max: f32, end: bool) -> f32 {
         self.offsets
@@ -432,11 +446,57 @@ impl PluginPage {
         found
     }
 
-    /// 显示出来的可聚焦节点，按文档顺序：（焦点键，激活时所做的事）。
-    ///
-    /// 不可点击的按钮、未打开的标签页和折叠面板的内容不在其中。标签组是一个焦点。
-    pub(crate) fn focus_stops(&self) -> Vec<(String, PageAction)> {
-        self.stops(None)
+    /// 按可见顺序循环定位，返回目标以及起点和终点是否为输入框。
+    pub(in crate::app::plugins) fn focus_stops(
+        &mut self,
+        back: bool,
+    ) -> Option<(String, bool, bool)> {
+        if !matches!(self.state, PageState::Ready(_)) {
+            return None;
+        }
+        if self
+            .view
+            .focus_index
+            .as_ref()
+            .is_none_or(|index| index.revision != self.view.revision)
+        {
+            let order: Vec<_> = self
+                .stops(None)
+                .into_iter()
+                .map(|(k, a)| (k, a == PageAction::Field))
+                .collect();
+            let positions = order
+                .iter()
+                .enumerate()
+                .map(|(i, (key, _))| (key.clone(), i))
+                .collect();
+            self.view.focus_index = Some(Box::new(FocusIndex {
+                revision: self.view.revision,
+                order,
+                positions,
+            }));
+        }
+        let index = self.view.focus_index.as_ref()?;
+        let count = index.order.len();
+        if count == 0 {
+            return None;
+        }
+        let current = self
+            .focus
+            .as_ref()
+            .and_then(|k| index.positions.get(k))
+            .copied();
+        let next = if back {
+            (current.unwrap_or(0) + count - 1) % count
+        } else {
+            current.map_or(0, |i| (i + 1) % count)
+        };
+        let (key, lands) = &index.order[next];
+        Some((
+            key.clone(),
+            current.is_some_and(|i| index.order[i].1),
+            *lands,
+        ))
     }
 
     /// 指定焦点时只构造与之相符的动作。
@@ -544,8 +604,8 @@ impl Stops<'_> {
                     .push((link_key(node.scope(path), 0), PageAction::Open(url.clone())))
             }
             NodeKind::Rich(rich) => {
-                for (i, (_, style)) in rich.runs().enumerate() {
-                    let Some(target) = &style.link else {
+                for &i in &node.linked {
+                    let Some(target) = &rich.spans[i].style.link else {
                         continue;
                     };
                     if self.links >= MAX_SPAN_LINKS {

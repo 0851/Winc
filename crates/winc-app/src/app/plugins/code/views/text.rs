@@ -4,6 +4,10 @@ use super::*;
 use std::collections::HashSet;
 use unicode_segmentation::UnicodeSegmentation;
 
+const CACHE_BYTES: usize = 16 << 20;
+const GEOMETRY_BYTES: usize = 13 << 20;
+const MAX_LAYERS: usize = 128;
+
 mod search;
 pub(super) use search::{CopyJob, Query, Work};
 
@@ -57,6 +61,7 @@ pub(super) struct Layer {
     bytes: usize,
     order: Vec<usize>,
     bottom: Vec<f32>,
+    last_target: Option<usize>,
 }
 
 fn offset(value: Option<&Json>) -> Option<usize> {
@@ -140,8 +145,8 @@ impl Layer {
             n if end > k.start && offset(Some(n))? == end => Some(end),
             _ => return None,
         };
-        self.geometry = k.geometry;
-        if k.geometry {
+        self.geometry = k.geometry && (k.start == 0 || self.geometry);
+        if self.geometry {
             let mut last = k.start;
             for r in v.get("runs")?.as_array()? {
                 let mut start = offset(r.get("start"))?;
@@ -206,22 +211,25 @@ impl Layer {
                         self.bytes += s.len() + 32;
                         Link::Url(Arc::from(s))
                     }
-                    "page" => Link::Page(
-                        messages::integer(t.get("index"), 0., pages.checked_sub(1)? as f64)?
-                            as usize,
-                        coord(t.get("x")?)?,
-                        coord(t.get("y")?)?,
-                    ),
+                    "page" => {
+                        let index =
+                            messages::integer(t.get("index"), 0., pages.checked_sub(1)? as f64)?
+                                as usize;
+                        self.last_target = self.last_target.max(Some(index));
+                        Link::Page(index, coord(t.get("x")?)?, coord(t.get("y")?)?)
+                    }
                     _ => continue,
                 };
                 self.links.push((rect, link));
             }
         }
-        if self.cost() > 16 << 20 {
-            return None;
+        if self.cost() > GEOMETRY_BYTES {
+            self.text_only();
         }
         if self.next.is_none() {
             self.offsets.push(self.raw.len() as u32);
+            self.offsets.shrink_to_fit();
+            self.raw.shrink_to_fit();
             let mut breaks = vec![false; self.raw.len() + 1];
             for (i, _) in self.raw.grapheme_indices(true) {
                 breaks[i] = true
@@ -234,18 +242,34 @@ impl Layer {
             }
             self.order = (0..self.glyphs.len()).collect();
             self.order.sort_unstable_by(|&a, &b| {
-                self.glyphs[a].bounds.y.total_cmp(&self.glyphs[b].bounds.y)
+                let x = &self.glyphs[a];
+                let y = &self.glyphs[b];
+                x.bounds
+                    .y
+                    .total_cmp(&y.bounds.y)
+                    .then(x.line.cmp(&y.line))
+                    .then_with(|| x.bounds.x.total_cmp(&y.bounds.x))
             });
             let mut bottom = f32::NEG_INFINITY;
             for &i in &self.order {
                 bottom = bottom.max(self.glyphs[i].bounds.bottom());
                 self.bottom.push(bottom);
             }
-            if self.cost() > 16 << 20 {
-                return None;
+            if self.cost() > GEOMETRY_BYTES {
+                self.text_only();
             }
         }
         Some(())
+    }
+
+    fn text_only(&mut self) {
+        self.geometry = false;
+        self.glyphs = Vec::new();
+        self.links = Vec::new();
+        self.order = Vec::new();
+        self.bottom = Vec::new();
+        self.last_target = None;
+        self.bytes = 0;
     }
 
     fn cost(&self) -> usize {
@@ -283,7 +307,6 @@ impl Layer {
         let start = self.bottom.partition_point(|&y| y < top);
         self.order[start..]
             .iter()
-            .take(8192)
             .map(|&i| &self.glyphs[i])
             .take_while(move |g| g.bounds.y <= bottom)
     }
@@ -312,16 +335,59 @@ impl Layer {
 #[derive(Default)]
 pub(super) struct Layers {
     items: HashMap<(u64, usize), (u64, Arc<Layer>)>,
+    visible: Vec<(u64, usize)>,
+    protected: HashSet<(u64, usize)>,
+    deferred: HashSet<(u64, usize)>,
     bytes: usize,
 }
 
 impl Layers {
+    /// 可见集合改变后重新分配几何额度，另留两个完整正文层的空间。
+    pub(super) fn reserve(&mut self, mounts: &[Mount]) {
+        let visible = mounts
+            .iter()
+            .filter(|m| m.shown)
+            .flat_map(|m| m.visible.iter().map(move |&i| (m.snapshot, i)));
+        if visible.clone().eq(self.visible.iter().copied()) {
+            return;
+        }
+        self.visible.clear();
+        self.visible.extend(visible);
+        self.protected.clear();
+        self.protected.extend(self.visible.iter().copied());
+        self.deferred.clear();
+    }
+
+    /// 复用文字层前核对内部链接仍指向有效页号。
+    pub(super) fn migrate(
+        &mut self,
+        old: u64,
+        new: u64,
+        same: impl Fn(usize) -> Option<usize>,
+        pages: usize,
+    ) {
+        let keys: Vec<_> = self
+            .items
+            .iter()
+            .filter_map(|(&(s, i), (_, l))| {
+                (s == old && l.last_target.is_none_or(|j| j < pages)).then_some(())?;
+                Some((i, same(i)?))
+            })
+            .collect();
+        for (i, index) in keys {
+            if let Some(entry) = self.items.remove(&(old, i)) {
+                self.items.insert((new, index), entry);
+            }
+        }
+    }
+
     /// 按快照和页号查找已经完成的文字层。
     pub fn get(&self, m: &Mount, index: usize) -> Option<&Arc<Layer>> {
         self.items.get(&(m.snapshot, index)).map(|(_, layer)| layer)
     }
     /// 清除指定快照占用的文字缓存。
     pub fn forget(&mut self, snapshot: u64) {
+        self.deferred.retain(|&(s, _)| s != snapshot);
         self.items.retain(|&(s, _), (_, l)| {
             if s == snapshot {
                 self.bytes -= l.cost();
@@ -331,16 +397,56 @@ impl Layers {
             }
         })
     }
-    fn insert(&mut self, snapshot: u64, i: usize, l: Box<Layer>) {
+    fn insert(&mut self, snapshot: u64, i: usize, mut l: Box<Layer>) {
         if let Some((_, old)) = self.items.remove(&(snapshot, i)) {
             self.bytes -= old.cost()
         }
-        while self.items.len() >= 128 || self.bytes + l.cost() > 16 << 20 {
-            let Some((&key, _)) = self.items.iter().min_by_key(|(_, e)| e.0) else {
+        let pinned = |k: &(u64, usize), layer: &Layer| layer.geometry && self.protected.contains(k);
+        let mut geometry = 0;
+        let mut count = 0;
+        let mut reserved = 0;
+        let mut visible = 0;
+        if l.geometry {
+            for (key, (_, layer)) in &self.items {
+                if layer.geometry {
+                    geometry += layer.cost();
+                    count += 1;
+                    if pinned(key, layer) {
+                        reserved += layer.cost();
+                        visible += 1;
+                    }
+                }
+            }
+            if reserved + l.cost() > GEOMETRY_BYTES || visible >= MAX_LAYERS - 2 {
+                self.deferred.insert((snapshot, i));
+                l.text_only();
+            }
+        }
+        loop {
+            let trim_geometry =
+                l.geometry && (geometry + l.cost() > GEOMETRY_BYTES || count >= MAX_LAYERS - 2);
+            if !trim_geometry
+                && self.items.len() < MAX_LAYERS
+                && self.bytes + l.cost() <= CACHE_BYTES
+            {
+                break;
+            }
+            let Some((&key, _)) = self
+                .items
+                .iter()
+                .filter(|(key, (_, layer))| {
+                    (!trim_geometry || layer.geometry) && !pinned(key, layer)
+                })
+                .min_by_key(|(_, e)| e.0)
+            else {
                 return;
             };
             if let Some((_, old)) = self.items.remove(&key) {
-                self.bytes -= old.cost()
+                self.bytes -= old.cost();
+                if l.geometry && old.geometry {
+                    count -= 1;
+                    geometry -= old.cost();
+                }
             }
         }
         self.bytes += l.cost();
@@ -356,7 +462,7 @@ impl Mount {
             .and_then(|(a, b)| (a != b).then_some((a.min(b), a.max(b))))
     }
 
-    /// 优先补全分块与可见几何，再获取后台操作需要的正文。
+    /// 优先完成分块、复制与查找，再请求可见页的几何信息。
     pub fn layer_need(&self, layers: &Layers) -> Option<Key> {
         let book = self.book.as_ref()?;
         if !book.text && !book.links {
@@ -369,31 +475,31 @@ impl Mount {
             !self.text.unavailable.contains(&i)
                 && layers.get(self, i).is_none_or(|l| geometry && !l.geometry)
         };
-        let geometry = self
-            .text
-            .urgent
-            .into_iter()
-            .chain(self.visible.iter().copied())
-            .find(|&i| want(i, true));
-        if let Some(index) = geometry {
-            return Some(Key {
-                index,
-                start: 0,
-                geometry: true,
-            });
-        }
-        let index = self
+        let explicit = self
             .text
             .copy
             .as_ref()
             .map(|c| c.index)
             .into_iter()
             .chain(self.text.query.as_ref().and_then(Query::needed))
-            .find(|&i| want(i, false))?;
+            .find(|&i| want(i, false));
+        if let Some(index) = explicit {
+            return Some(Key {
+                index,
+                start: 0,
+                geometry: false,
+            });
+        }
+        let index = self
+            .text
+            .urgent
+            .into_iter()
+            .chain(self.visible.iter().copied())
+            .find(|&i| want(i, true) && !layers.deferred.contains(&(self.snapshot, i)))?;
         Some(Key {
             index,
             start: 0,
-            geometry: false,
+            geometry: true,
         })
     }
 
@@ -406,6 +512,9 @@ impl Mount {
             self.text.partial = Some((Key { start, ..k }, layer));
         } else {
             self.text.epoch = serial();
+            if k.geometry && !layer.geometry {
+                layers.deferred.insert((self.snapshot, k.index));
+            }
             layers.insert(self.snapshot, k.index, layer);
         }
     }
@@ -424,6 +533,7 @@ impl Mount {
         let Some(book) = &self.book else { return };
         let scale = self.port.scale as f32;
         let mut budget = 2048;
+        let mut inspected = CLUSTERS;
         for &i in &self.visible {
             let Some((used, l)) = layers.items.get_mut(&(self.snapshot, i)) else {
                 continue;
@@ -450,30 +560,133 @@ impl Mount {
             if range.is_none() && self.text.query.is_none() {
                 continue;
             }
-            for g in l.visible(
-                (self.port.clip.y - page.y) / scale,
-                (self.port.clip.bottom() - page.y) / scale,
-            ) {
+            let mut pending: Option<(Rect, u64, bool, bool, bool)> = None;
+            for g in l
+                .visible(
+                    (self.port.clip.y - page.y) / scale,
+                    (self.port.clip.bottom() - page.y) / scale,
+                )
+                .take(inspected)
+            {
+                inspected -= 1;
                 let selected = range.is_some_and(|(a, b)| a < (i, g.end) && (i, g.start) < b);
                 let found = self.text.query.as_ref().and_then(|q| q.hit(i, g));
                 if selected || found.is_some() {
                     let r = g.bounds;
-                    mark(
-                        Rect::new(
-                            page.x + r.x * scale,
-                            page.y + r.y * scale,
-                            r.w * scale,
-                            r.h * scale,
-                        ),
-                        selected,
-                        found == Some(true),
-                    );
-                    budget -= 1;
-                    if budget == 0 {
-                        return;
+                    let current = found == Some(true);
+                    if let Some((prev, line, vertical, sel, hit)) = &mut pending
+                        && (*line, *vertical, *sel, *hit) == (g.line, g.vertical, selected, current)
+                        && adjacent(*prev, r, g.vertical)
+                    {
+                        let x = prev.x.min(r.x);
+                        let y = prev.y.min(r.y);
+                        *prev = Rect::new(
+                            x,
+                            y,
+                            prev.right().max(r.right()) - x,
+                            prev.bottom().max(r.bottom()) - y,
+                        );
+                        continue;
+                    }
+                    if let Some((p, _, _, s, h)) =
+                        pending.replace((r, g.line, g.vertical, selected, current))
+                    {
+                        mark(
+                            Rect::new(
+                                page.x + p.x * scale,
+                                page.y + p.y * scale,
+                                p.w * scale,
+                                p.h * scale,
+                            ),
+                            s,
+                            h,
+                        );
+                        budget -= 1;
+                        if budget == 0 {
+                            return;
+                        }
                     }
                 }
             }
+            if let Some((p, _, _, s, h)) = pending {
+                mark(
+                    Rect::new(
+                        page.x + p.x * scale,
+                        page.y + p.y * scale,
+                        p.w * scale,
+                        p.h * scale,
+                    ),
+                    s,
+                    h,
+                );
+                budget -= 1;
+                if budget == 0 {
+                    return;
+                }
+            }
         }
+    }
+}
+
+/// 页面换序后复制仍取对应正文，尺寸变化或链接目标消失时不沿用旧层。
+#[test]
+fn reordered_pages_keep_only_matching_text_and_valid_targets() {
+    let spec = declaration(
+        &Json::object([
+            ("version", number(1)),
+            ("formats", Json::Array(vec![string("rgbaBase64")])),
+            (
+                "features",
+                Json::Array(vec![string("text"), string("links")]),
+            ),
+        ]),
+        |_| None,
+    )
+    .unwrap();
+    let page = |stamp: &str, w| {
+        Json::object([
+            ("width", number(w)),
+            ("height", number(100)),
+            ("stamp", string(stamp)),
+        ])
+    };
+    let book = |pages| Book::read(&Json::object([("pages", Json::Array(pages))]), &spec).unwrap();
+    let old = book(vec![
+        page("甲", 10),
+        page("乙", 10),
+        page("丙", 10),
+        page("丁", 10),
+    ]);
+    let new = book(vec![page("乙", 20), page("丙", 10), page("甲", 10)]);
+    let mut layers = Layers::default();
+    for (i, raw) in ["甲", "乙", "丙"].into_iter().enumerate() {
+        layers.insert(
+            1,
+            i,
+            Box::new(Layer {
+                raw: raw.into(),
+                offsets: vec![0, 3],
+                geometry: true,
+                last_target: (i == 2).then_some(3),
+                ..Layer::default()
+            }),
+        );
+    }
+    layers.migrate(1, 2, |i| old.unchanged(&new, i), new.pages.len());
+    layers.forget(1);
+    assert_eq!(layers.items.len(), 1);
+    assert_eq!(
+        layers.items[&(2, 2)].1.slice(2, ((2, 0), (2, 1))),
+        Some("甲")
+    );
+}
+
+fn adjacent(a: Rect, b: Rect, vertical: bool) -> bool {
+    let gap_x = a.x.max(b.x) - a.right().min(b.right());
+    let gap_y = a.y.max(b.y) - a.bottom().min(b.bottom());
+    if vertical {
+        gap_x < 0. && gap_y <= a.w.min(b.w) * 0.25
+    } else {
+        gap_y < 0. && gap_x <= a.h.min(b.h) * 0.25
     }
 }
