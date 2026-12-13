@@ -162,6 +162,15 @@ fn gif_composites_offsets_and_disposal() {
     }
     assert!(gif.next_frame().is_none());
 
+    // 暂停释放后再次播放，从首帧重新开始。
+    assert!(gif.next_frame().is_some());
+    gif.release();
+    assert_eq!(
+        raster(&gif.next_frame().unwrap().0),
+        frames[0].1.as_flattened()
+    );
+    gif.release();
+
     // 再次播放时，画布尺寸改变或文件已删除都应停止播放。
     bytes[6..8].copy_from_slice(&4u16.to_le_bytes());
     fs::write(&path, bytes).unwrap();

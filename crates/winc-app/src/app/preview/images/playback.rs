@@ -7,7 +7,7 @@ use winc_preview::image::Gif;
 
 type Decoded = (Gif, Option<(Picture, Duration)>);
 
-/// 每次只将解码器交给一个后台任务。暂停期间保留已提交的结果，继续播放时再接收。
+/// 每次只将解码器交给一个后台任务。暂停或不可见时释放解码器持有的编码数据与画布。
 pub(super) struct Playback {
     picture: Weak<Picture>,
     due: Option<Instant>,
@@ -29,6 +29,17 @@ impl Playback {
         }
     }
 
+    /// 暂停播放并收回已完成的后台解码任务，立即释放编码数据与合成画布。
+    fn stop(&mut self) {
+        self.due = None;
+        if let Ok((decoder, _)) = self.receiver.try_recv() {
+            self.decoder = Some(decoder);
+        }
+        if let Some(gif) = &mut self.decoder {
+            gif.release();
+        }
+    }
+
     fn decode(&mut self, proxy: &Option<crate::winc::WindowProxy>) {
         let Some(mut gif) = self.decoder.take() else {
             return;
@@ -46,11 +57,16 @@ impl Playback {
 }
 
 impl App {
+    /// 指定图片为多帧 GIF 时返回是否正在播放。
+    pub(crate) fn gif_playing_for(&self, id: DocumentId, picture: &Arc<Picture>) -> Option<bool> {
+        let gif = self.preview.images.gifs.get(&id)?;
+        (gif.picture.as_ptr() == Arc::as_ptr(picture)).then_some(gif.due.is_some())
+    }
+
     /// 当前图片为多帧 GIF 时返回是否正在播放。
     pub(crate) fn gif_playing(&self) -> Option<bool> {
         let doc = self.editor.active()?;
-        let gif = self.preview.images.gifs.get(&doc.id)?;
-        (gif.picture.as_ptr() == Arc::as_ptr(doc.picture()?)).then_some(gif.due.is_some())
+        self.gif_playing_for(doc.id, doc.picture()?)
     }
 
     /// 切换当前图片的播放状态。
@@ -59,7 +75,11 @@ impl App {
             && let Some(doc) = self.editor.active()
             && let Some(gif) = self.preview.images.gifs.get_mut(&doc.id)
         {
-            gif.due = (!playing).then(Instant::now);
+            if playing {
+                gif.stop();
+            } else {
+                gif.due = Some(Instant::now());
+            }
             self.request_redraw();
         }
     }
@@ -86,6 +106,7 @@ impl App {
                 return false;
             }
             let Some(due) = gif.due else {
+                gif.stop();
                 return true;
             };
             let visible =
@@ -99,7 +120,7 @@ impl App {
                                 .any(|r| r.id == pane.id && r.editor.w > 0.0 && r.editor.h > 0.0)
                     });
             if unseen || !visible {
-                gif.due = None;
+                gif.stop();
                 return true;
             }
             if now >= due {

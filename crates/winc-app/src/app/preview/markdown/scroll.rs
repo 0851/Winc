@@ -102,6 +102,7 @@ impl MarkdownPreview {
 pub(super) struct FindMarks {
     target: DocumentId,
     revision: (u64, usize),
+    checked: Option<u64>,
     height: f32,
     rows: Vec<usize>,
 }
@@ -123,11 +124,14 @@ impl App {
         if !search.is_for(doc) {
             return None;
         }
-        let (target, revision, height) = (doc.id, search.matches_revision(), md.height);
-        let cached = md
-            .find_marks
-            .as_ref()
-            .is_some_and(|m| m.target == target && m.revision == revision && m.height == height);
+        let (target, revision, checked, height) =
+            (doc.id, search.matches_revision(), md.checked, md.height);
+        let cached = md.find_marks.as_ref().is_some_and(|m| {
+            m.target == target
+                && m.revision == revision
+                && m.checked == checked
+                && m.height == height
+        });
         if !cached {
             let mut points = None;
             let row = |&(pos, _)| {
@@ -145,6 +149,7 @@ impl App {
             self.preview.markdown.find_marks = Some(FindMarks {
                 target,
                 revision,
+                checked,
                 height,
                 rows,
             });

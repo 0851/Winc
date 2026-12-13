@@ -125,7 +125,9 @@ pub(super) fn draw_picture(
         Source::Raster(pixels) => draw_raster(app, frame, (id, picture), pixels, (&shown, &goal)),
         Source::Vector(_) => draw_vector(app, frame, (id, picture), (&shown, &goal)),
     }
-    if let Some(playing) = app.gif_playing() {
+    if editor == app.layout.editor
+        && let Some(playing) = app.gif_playing_for(id, picture)
+    {
         draw_gif_toolbar(app, frame, editor, playing);
     }
 }
@@ -139,7 +141,8 @@ fn draw_gif_toolbar(app: &mut App, frame: &mut Frame<'_>, area: Rect, playing: b
     crate::view::draw_floating_bar(frame, p, bar, area);
     let button = bar.inset(4.0, 4.0);
     app.hits.gif_toggle = button.intersect(area);
-    if app.pointer.hover == Hover::GifToggle {
+    let hovered = app.pointer.hover == Hover::GifToggle;
+    if hovered {
         frame.rect_clipped(button, crate::theme::RADIUS_POPUP - 4.0, p.hover, area);
     }
     let icon = if playing {
@@ -147,7 +150,8 @@ fn draw_gif_toolbar(app: &mut App, frame: &mut Frame<'_>, area: Rect, playing: b
     } else {
         crate::icons::play
     };
-    icon(frame, (x + 18.0, y + 18.0), p.text_muted, area);
+    let color = if hovered { p.text } else { p.text_muted };
+    icon(frame, (x + 18.0, y + 18.0), color, area);
 }
 
 /// 图片在窗口中的位置，对齐到物理像素。

@@ -80,11 +80,16 @@ impl Gif {
         Some(frame)
     }
 
+    /// 释放解码器持有的编码数据与合成画布，下次播放从首帧重新开始。
+    pub fn release(&mut self) {
+        self.frames = None;
+        self.canvas.rgba = Vec::new();
+    }
+
     /// 在后台合成下一帧并返回显示时长。播放结束或数据损坏时返回空值，再次播放从首帧开始。
     pub fn next_frame(&mut self) -> Option<(Picture, Duration)> {
         let Some(frame) = self.read_frame() else {
-            self.frames = None;
-            self.canvas.rgba = Vec::new();
+            self.release();
             return None;
         };
         let delay = match frame.delay {
