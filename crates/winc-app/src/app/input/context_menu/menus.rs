@@ -722,6 +722,7 @@ pub fn search_result_menu(row: (bool, bool, bool, bool), replace: bool) -> Vec<M
         menu.push(Item(ReplaceResult(file), true));
     }
     menu.push(Item(DismissResult, true));
+    menu.extend([Separator, Item(OpenSearchInEditor, true)]);
     menu
 }
 

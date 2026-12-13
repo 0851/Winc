@@ -10,6 +10,8 @@ pub enum PanelTool {
     Refresh,
     /// 清除搜索结果。
     Clear,
+    /// 在编辑器中打开搜索结果。
+    OpenInEditor,
     /// 在对话框中打开搜索。
     OpenDialog,
     /// 在列表和树形之间切换结果的显示方式；图标是点击后换成的那一种。
@@ -20,9 +22,10 @@ pub enum PanelTool {
 
 impl PanelTool {
     /// 全部工具按钮，顺序为从左到右。
-    pub const ALL: [PanelTool; 5] = [
+    pub const ALL: [PanelTool; 6] = [
         PanelTool::Refresh,
         PanelTool::Clear,
+        PanelTool::OpenInEditor,
         PanelTool::OpenDialog,
         PanelTool::Layout,
         PanelTool::CollapseAll,
