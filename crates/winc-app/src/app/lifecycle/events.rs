@@ -222,6 +222,10 @@ impl ApplicationHandler<UserEvent> for App {
         let renderer = FrameRenderer::unpooled(renderer);
         self.frame.renderer = Some(renderer);
         self.window.handle = Some(window.clone());
+        // 默认的款式就是可执行文件和应用包自带的图标，不必再设置。
+        if self.app_icon() != winc_config::AppIcon::default() {
+            self.apply_window_icon();
+        }
         self.start_setup_intro();
         self.note_window_frame();
         window.set_ime_allowed(true);

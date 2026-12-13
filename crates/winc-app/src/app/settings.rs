@@ -5,6 +5,7 @@
 
 pub(crate) mod about;
 mod adopt;
+pub(in crate::app) mod app_icon;
 mod card;
 mod choices;
 pub(in crate::app) mod diagnostics;
@@ -118,6 +119,9 @@ pub struct SettingsState {
     ///
     /// 渲染失败时像素为空，不再重试，图标不显示。
     pub logo: Option<(u32, Vec<u8>)>,
+    /// 「应用图标」一组各款式的缩略图：渲染时的边长（物理像素）和各款式的 RGBA 像素，按
+    /// [`winc_config::AppIcon::ALL`] 的顺序；关闭浮层时释放。
+    pub icons: Option<(u32, Vec<Vec<u8>>)>,
     /// 这次显示「关于」页是否已经播放过图标的动画；离开该页或重新打开设置后再播放一次。
     pub logo_played: bool,
     /// 快捷键页的搜索框：按命令名或按键搜索。
@@ -416,6 +420,7 @@ impl App {
         self.settings.error = None;
         self.settings.hover = None;
         self.settings.logo = None;
+        self.settings.icons = None;
         self.ime.field_preedit.clear();
 
         self.set_recording(false);
@@ -998,14 +1003,17 @@ impl App {
             SettingControl::Stepper => self.settings_adjust(setting, forward),
             SettingControl::ThemeList => {
                 let dark = setting == Setting::DarkTheme;
-                let current = self.theme_slot(dark);
-                // 到两端后停止，不绕回。
-                let next = if forward {
-                    (current + 1).min(self.themes.list(dark).len() - 1)
-                } else {
-                    current.saturating_sub(1)
-                };
+                let next = step_index(self.theme_slot(dark), self.themes.list(dark).len(), forward);
                 self.set_named_theme(dark, next);
+                self.settings_scroll_into_view();
+            }
+            SettingControl::AppIcons => {
+                let current = winc_config::AppIcon::ALL
+                    .iter()
+                    .position(|&icon| icon == self.app_icon())
+                    .unwrap_or(0);
+                let next = step_index(current, winc_config::AppIcon::ALL.len(), forward);
+                self.set_app_icon(winc_config::AppIcon::ALL[next]);
                 self.settings_scroll_into_view();
             }
             SettingControl::Themes => {
@@ -1013,12 +1021,7 @@ impl App {
                     .iter()
                     .position(|(c, _)| *c == self.theme_choice)
                     .unwrap_or(0);
-                // 到两端后停止，不绕回。
-                let next = if forward {
-                    (current + 1).min(THEME_CHOICES.len() - 1)
-                } else {
-                    current.saturating_sub(1)
-                };
+                let next = step_index(current, THEME_CHOICES.len(), forward);
                 self.set_theme_choice(THEME_CHOICES[next].0);
             }
             SettingControl::Switch => self.settings_set_switch(setting, forward),
@@ -1080,9 +1083,10 @@ impl App {
             SettingControl::Product => self.settings_copy_value(setting),
             SettingControl::Preview => {}
             SettingControl::Link => self.settings_open_link(setting),
-            SettingControl::Stepper | SettingControl::Themes | SettingControl::ThemeList => {
-                self.settings_step(true)
-            }
+            SettingControl::Stepper
+            | SettingControl::Themes
+            | SettingControl::ThemeList
+            | SettingControl::AppIcons => self.settings_step(true),
             SettingControl::Search => self.set_focus(Focus::KeySearch),
             SettingControl::Checks => self.toggle_plugin_check(setting, self.plugin_check_focus()),
         }
@@ -1182,4 +1186,13 @@ pub(crate) struct Store {
     pub(crate) state_requests: u64,
     /// 配置的版本号：本窗口每写入一次配置文件加 1，应用层据此把新配置发给其他窗口。
     pub(crate) config_rev: u64,
+}
+
+/// 在长度 `len` 的选项列表中从 `current` 向左或向右移一格，到两端后停止，不绕回。
+fn step_index(current: usize, len: usize, forward: bool) -> usize {
+    if forward {
+        (current + 1).min(len.saturating_sub(1))
+    } else {
+        current.saturating_sub(1)
+    }
 }

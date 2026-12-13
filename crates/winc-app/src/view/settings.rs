@@ -15,9 +15,9 @@ use crate::app::DialogCache;
 use crate::app::Focus;
 use crate::icons::Direction;
 use crate::layout::{
-    ActionButton, PLUGIN_SETTING_INDENT, ProductParts, Setting, SettingControl, SettingRow,
-    SettingsLayout, SettingsPage, SettingsPart, StepperParts, THEME_CHOICES, settings_thumb,
-    theme_segment, theme_thumb, theme_tile,
+    ActionButton, ICON_MARGIN, PLUGIN_SETTING_INDENT, ProductParts, Setting, SettingControl,
+    SettingRow, SettingsLayout, SettingsPage, SettingsPart, StepperParts, THEME_CHOICES,
+    icon_thumb, icon_tile, settings_thumb, theme_segment, theme_thumb, theme_tile,
 };
 use winc_config::ThemeChoice;
 use winc_i18n::t;
@@ -463,7 +463,10 @@ fn draw_row(
     let tall = row.row.h >= SETTINGS_ROW_TALL;
     match row.setting.control() {
         // 主题的缩略图排满整行，名称是上面的组标题。
-        SettingControl::ThemeList | SettingControl::Product | SettingControl::Preview => {}
+        SettingControl::ThemeList
+        | SettingControl::AppIcons
+        | SettingControl::Product
+        | SettingControl::Preview => {}
         _ if tall => {
             let (top, bottom) = two_lines(row.row);
             let end = ui_text(frame, app, x, top, &label, p.text, clip);
@@ -645,6 +648,10 @@ fn draw_row(
         }
         SettingControl::ThemeList => {
             draw_theme_grid(app, frame, row, clip);
+            None
+        }
+        SettingControl::AppIcons => {
+            draw_icon_grid(app, frame, row, clip);
             None
         }
     }
@@ -830,7 +837,7 @@ fn draw_product(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Re
     let built;
     let pixels: &[u8] = match app.about_logo_build() {
         Some(build) if build < 1.0 => {
-            built = crate::app::setup::logo_frame(size, build);
+            built = crate::app::setup::logo_frame(app.app_icon(), size, build);
             &built
         }
         _ => app.product_logo(size),
@@ -1257,6 +1264,50 @@ fn draw_mode(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
 /// 绘制浅色或深色主题的格子：每个主题一张小窗口缩略图（用它自己的配色绘制），下方是名称。
 ///
 /// 选定的格子外圈是 2 像素的强调色，和缩略图之间隔一圈组底色；悬停的外圈是一道淡边。
+/// 在缩略图 `body`（圆角 `radius`）外画选中或悬停外圈：外扩 `outer` 像素，内侧隔 1 像素组底色。
+#[allow(clippy::too_many_arguments)]
+fn draw_tile_ring(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    body: Rect,
+    radius: f32,
+    outer: f32,
+    selected: bool,
+    hovered: bool,
+    clip: Rect,
+) {
+    let ring = if selected {
+        Some(p.accent)
+    } else if hovered {
+        Some(p.text_dim)
+    } else {
+        None
+    };
+    if let Some(ring) = ring {
+        frame.rect_clipped(body.inset(-outer, -outer), radius + outer, ring, clip);
+        frame.rect_clipped(body.inset(-1.0, -1.0), radius + 1.0, p.group_bg, clip);
+    }
+}
+
+/// 在格子 `tile` 的缩略图 `thumb` 下方水平居中绘制截断后的名称。
+fn draw_tile_label(
+    app: &App,
+    frame: &mut Frame<'_>,
+    tile: Rect,
+    thumb: Rect,
+    text: &str,
+    selected: bool,
+    clip: Rect,
+) {
+    let p = &*app.palette;
+    let name = Rect::new(tile.x, thumb.bottom() + 4.0, tile.w, tile.h - thumb.h - 4.0);
+    let color = if selected { p.text } else { p.text_muted };
+    let label = truncate_end(frame, text, app.fonts.ui_small, name.w);
+    let w = frame.measure(Font::ui(app.fonts.ui_small), &label);
+    let x = (name.x + (name.w - w) / 2.0).round();
+    ui_text_small(frame, app, x, name, &label, color, name.intersect(clip));
+}
+
 fn draw_theme_grid(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let p = &*app.palette;
     let dark = row.setting == Setting::DarkTheme;
@@ -1269,32 +1320,51 @@ fn draw_theme_grid(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rec
         let thumb = theme_thumb(tile);
         let selected = chosen == i;
         let hovered = app.settings.hover == Some(SettingsPart::NamedTheme(dark, i));
-        let ring = if selected {
-            Some(p.accent)
-        } else if hovered {
-            Some(p.text_dim)
-        } else {
-            None
-        };
-        if let Some(ring) = ring {
-            frame.rect_clipped(thumb.inset(-2.5, -2.5), THUMB_RADIUS + 2.5, ring, clip);
-            frame.rect_clipped(
-                thumb.inset(-1.0, -1.0),
-                THUMB_RADIUS + 1.0,
-                p.group_bg,
-                clip,
-            );
-        }
+        draw_tile_ring(frame, p, thumb, THUMB_RADIUS, 2.5, selected, hovered, clip);
         mini_window(frame, &theme.palette, thumb, clip);
         // 缩略图自带一圈很淡的边，和组底色相近的缩略图（深色放在深色上）也有清楚的轮廓。
         outline(frame, p.popup_border, thumb, THUMB_RADIUS, clip);
+        draw_tile_label(app, frame, tile, thumb, theme.name(), selected, clip);
+    }
+}
 
-        let name = Rect::new(tile.x, thumb.bottom() + 4.0, tile.w, tile.h - thumb.h - 4.0);
-        let color = if selected { p.text } else { p.text_muted };
-        let label = truncate_end(frame, theme.name(), app.fonts.ui_small, name.w);
-        let w = frame.measure(Font::ui(app.fonts.ui_small), &label);
-        let x = (name.x + (name.w - w) / 2.0).round();
-        ui_text_small(frame, app, x, name, &label, color, name.intersect(clip));
+/// 绘制应用图标的各个款式：每个款式一个图标，下方是名称。
+///
+/// 图标按当前缩放从款式的 SVG 渲染，与屏幕像素一一对应，留存到关闭设置。选定的款式外圈是
+/// 2 像素的强调色，和图标之间隔一圈组底色；悬停的外圈是一道淡边。
+fn draw_icon_grid(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
+    let palette = std::sync::Arc::clone(&app.palette);
+    let chosen = app.app_icon();
+    for (i, icon) in winc_config::AppIcon::ALL.into_iter().enumerate() {
+        let tile = icon_tile(row.control, i);
+        if tile.inset(-3.0, -3.0).intersect(clip).h <= 0.0 {
+            continue;
+        }
+        let thumb = icon_thumb(tile);
+        let size = (thumb.w * frame.scale()).round() as u32;
+        let selected = chosen == icon;
+        let hovered = app.settings.hover == Some(SettingsPart::AppIcon(icon));
+        // 图标四周有透明边，圆环贴着可见的底板画。
+        let margin = thumb.w * ICON_MARGIN;
+        let body = thumb.inset(margin, margin);
+        let radius = body.w * 222.0 / 920.0;
+        draw_tile_ring(frame, &palette, body, radius, 3.0, selected, hovered, clip);
+        frame.pixels(
+            (thumb.x, thumb.y),
+            size,
+            size,
+            app.icon_thumb(i, size),
+            clip,
+        );
+        draw_tile_label(
+            app,
+            frame,
+            tile,
+            thumb,
+            crate::layout::app_icon_label(icon),
+            selected,
+            clip,
+        );
     }
 }
 

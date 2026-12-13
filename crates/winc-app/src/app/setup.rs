@@ -200,25 +200,29 @@ pub(crate) fn splash(t: f32) -> Option<Splash> {
     })
 }
 
-/// 返回逐层出现进行到 `build`（0 到 1）时应用图标的 RGBA 像素，边长 `size`（物理像素）。
+/// 返回逐层出现进行到 `build`（0 到 1）时应用图标 `icon` 的 RGBA 像素，边长 `size`（物理像素）。
 ///
-/// 三层依次出现：底板淡入并从略小回弹到原大，丝带从左到右显露，圆点从上方落下并回弹。`build`
-/// 为 1 时与应用图标相同。图标的源码中找不到三层的标记时始终返回完整的图标。
-pub(crate) fn logo_frame(size: u32, build: f32) -> Vec<u8> {
-    let svg = posed(build).unwrap_or_else(|| ICON.to_owned());
-    winc_preview::svg::load(&svg, None, None)
-        .map(|picture| picture.render(size, size).rgba)
-        .unwrap_or_default()
+/// 三层依次出现：底板淡入并从略小回弹到原大，丝带从左到右显露，圆点从上方落下并回弹；没有圆点
+/// 的款式只有前两层。`build` 为 1 时与应用图标相同。图标的源码中找不到底板和丝带的标记时始终
+/// 返回完整的图标。
+pub(crate) fn logo_frame(icon: winc_config::AppIcon, size: u32, build: f32) -> Vec<u8> {
+    let source = super::settings::app_icon::svg(icon);
+    let svg = posed(source, build).unwrap_or_else(|| source.to_owned());
+    super::settings::app_icon::render_svg(&svg, size)
 }
 
-/// 返回逐层出现进行到 `build` 时图标的 SVG 源码：在三层外各套一个分组，写入当前的变换、
-/// 不透明度和裁剪；找不到三层的标记时返回 `None`。
-fn posed(build: f32) -> Option<String> {
+/// 返回逐层出现进行到 `build` 时图标源码 `icon` 的 SVG 源码：在各层外套一个分组，写入当前的
+/// 变换、不透明度和裁剪；找不到底板和丝带的标记时返回 `None`。
+fn posed(icon: &str, build: f32) -> Option<String> {
     use std::fmt::Write as _;
-    let tile_at = ICON.find(LAYERS[0])?;
-    let ribbon_at = tile_at + ICON[tile_at..].find(LAYERS[1])?;
-    let dot_at = ribbon_at + ICON[ribbon_at..].find(LAYERS[2])?;
-    let end = dot_at + ICON[dot_at..].find("</svg>")?;
+    let tile_at = icon.find(LAYERS[0])?;
+    let ribbon_at = tile_at + icon[tile_at..].find(LAYERS[1])?;
+    let end = ribbon_at + icon[ribbon_at..].find("</svg>")?;
+    // 圆点是可有可无的一层。
+    let dot_at = icon[ribbon_at..end]
+        .find(LAYERS[2])
+        .map(|at| ribbon_at + at);
+    let ribbon_end = dot_at.unwrap_or(end);
 
     let tile_opacity = stage(build, 0.0, 0.26);
     let tile_scale = 0.82 + 0.18 * overshoot(span(build, 0.0, 0.42));
@@ -227,15 +231,15 @@ fn posed(build: f32) -> Option<String> {
     let dot_opacity = stage(build, 0.70, 0.84);
     let dot_rise = DOT_DROP * (1.0 - overshoot(span(build, 0.70, 1.0)));
 
-    let mut svg = String::with_capacity(ICON.len() + 512);
-    svg.push_str(&ICON[..tile_at]);
+    let mut svg = String::with_capacity(icon.len() + 512);
+    svg.push_str(&icon[..tile_at]);
     let scale = format!("scale({tile_scale:.4},{tile_scale:.4})");
     let about_center = format!("translate(512,512) {scale} translate(-512,-512)");
     let _ = write!(
         svg,
         r#"<g opacity="{tile_opacity:.3}" transform="{about_center}">"#
     );
-    svg.push_str(&ICON[tile_at..ribbon_at]);
+    svg.push_str(&icon[tile_at..ribbon_at]);
     svg.push_str("</g>");
     let shown = format!(r#"<rect x="0" y="0" width="{right:.1}" height="1024"/>"#);
     let _ = write!(
@@ -243,16 +247,18 @@ fn posed(build: f32) -> Option<String> {
         r#"<defs><clipPath id="introReveal">{shown}</clipPath></defs>"#
     );
     svg.push_str(r#"<g clip-path="url(#introReveal)">"#);
-    svg.push_str(&ICON[ribbon_at..dot_at]);
+    svg.push_str(&icon[ribbon_at..ribbon_end]);
     svg.push_str("</g>");
-    let _ = write!(
-        svg,
-        r#"<g opacity="{dot_opacity:.3}" transform="translate(0,{:.1})">"#,
-        -dot_rise
-    );
-    svg.push_str(&ICON[dot_at..end]);
-    svg.push_str("</g>");
-    svg.push_str(&ICON[end..]);
+    if let Some(dot_at) = dot_at {
+        let _ = write!(
+            svg,
+            r#"<g opacity="{dot_opacity:.3}" transform="translate(0,{:.1})">"#,
+            -dot_rise
+        );
+        svg.push_str(&icon[dot_at..end]);
+        svg.push_str("</g>");
+    }
+    svg.push_str(&icon[end..]);
     Some(svg)
 }
 

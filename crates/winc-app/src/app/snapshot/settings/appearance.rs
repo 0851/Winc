@@ -222,3 +222,29 @@ fn vscode_theme_preview_cancel_save_copy_and_replace() {
     assert_eq!(*saved.palette, *app.palette);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn choosing_an_app_icon_is_saved_and_the_default_leaves_the_config() {
+    use winc_config::AppIcon;
+
+    let (mut app, root) = theme_app("app-icon");
+    app.show_setting(Setting::AppIcon);
+    app.settings.motion = None;
+    paint(&mut app);
+    shoot_if_asked(&mut app, "app-icon-picker");
+    let saved = || {
+        let text = std::fs::read_to_string(root.join("config.json")).unwrap();
+        Config::parse(&text).0.app_icon
+    };
+
+    let point = settings_point(&app, SettingsPart::AppIcon(AppIcon::WhiteTeal));
+    click(&mut app, point);
+    assert_eq!(app.app_icon(), AppIcon::WhiteTeal);
+    assert_eq!(saved(), Some(AppIcon::WhiteTeal));
+
+    let point = settings_point(&app, SettingsPart::AppIcon(AppIcon::GraphiteBlue));
+    click(&mut app, point);
+    assert_eq!(app.app_icon(), AppIcon::GraphiteBlue);
+    assert_eq!(saved(), None);
+    std::fs::remove_dir_all(root).unwrap();
+}
