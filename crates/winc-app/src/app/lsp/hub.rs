@@ -24,6 +24,9 @@ use crate::app::UserEvent;
 /// 窗口在 [`Hub`] 中的标识：应用层分配的窗口编号，测试中单独创建的窗口为 `None`。
 pub(crate) type Owner = Option<crate::winc::WindowKey>;
 
+/// 所有窗口都没有关联文档且无待处理请求后，空闲语言服务器自动退出的等待时间。
+pub(crate) const IDLE_SHUTDOWN_AFTER: Duration = Duration::from_secs(5 * 60);
+
 /// 启动服务器进程所需的环境，重新启动时沿用。
 #[derive(Clone)]
 pub(super) struct Launch {
@@ -74,6 +77,8 @@ pub(super) struct Server {
     edits: HashMap<u64, (ServerRequestId, Owner)>,
     /// 代 Vue 服务器执行、尚未应答的 tsserver 命令：按请求标识保存发出命令的 Vue 服务器和原请求。
     bridged: HashMap<RequestId, (ServerKey, TsserverRequest)>,
+    /// 所有窗口都没有关联文档且没有待处理请求或编辑后开始空闲的时刻。
+    idle_since: Option<Instant>,
     /// 启动进程所用的环境。
     launch: Launch,
 }
@@ -173,6 +178,14 @@ impl Server {
     /// 是否仍在运行，或将在关停后重启。
     pub(super) fn live_or_restarting(&self) -> bool {
         self.client.is_some() && (!self.stopping || self.restart.is_some())
+    }
+
+    /// 是否有打开的关联文档，或尚未完成的请求、编辑和桥接调用。
+    fn has_activity(&self) -> bool {
+        !self.owners.is_empty()
+            || !self.askers.is_empty()
+            || !self.edits.is_empty()
+            || !self.bridged.is_empty()
     }
 }
 
@@ -315,6 +328,7 @@ impl Hub {
             editor: None,
             edits: HashMap::new(),
             bridged: HashMap::new(),
+            idle_since: None,
             launch,
         };
         if !server.users.contains(&owner) {
@@ -387,6 +401,7 @@ impl Hub {
         let bridged: Vec<_> = server.bridged.drain().map(|(_, bridged)| bridged).collect();
         server.stopping = true;
         server.restart = restart.then_some(by);
+        server.idle_since = None;
         server.diagnostics.clear();
         client.shutdown();
         let user = server.users.contains(&by);
@@ -433,6 +448,66 @@ impl Hub {
         for key in keys {
             self.stop(&key, by, false);
         }
+    }
+
+    /// 检查已就绪的服务器是否处于空闲状态：当所有窗口均无关联文档且没有待处理请求、编辑或桥接
+    /// 调用时开始计时，超过 [`IDLE_SHUTDOWN_AFTER`] 后优雅关闭并释放记录；返回下一次需要唤醒的时刻。
+    pub(crate) fn stop_idle(&mut self, now: Instant) -> Option<Instant> {
+        if self.running == 0 {
+            return None;
+        }
+        let states: Vec<(Arc<ServerKey>, bool)> = self
+            .servers
+            .iter()
+            .filter(|(_, server)| server.live())
+            .map(|(key, server)| {
+                let busy = server.caps.is_none() || self.server_busy(key, server);
+                (Arc::clone(key), busy)
+            })
+            .collect();
+        let mut expired = Vec::new();
+        let mut earliest: Option<Instant> = None;
+        for (key, busy) in states {
+            let Some(server) = self.servers.get_mut(&key) else {
+                continue;
+            };
+            if busy {
+                server.idle_since = None;
+                continue;
+            }
+            let since = *server.idle_since.get_or_insert(now);
+            let deadline = since + IDLE_SHUTDOWN_AFTER;
+            if now >= deadline {
+                expired.push(key);
+            } else {
+                earliest = Some(earliest.map_or(deadline, |prev| prev.min(deadline)));
+            }
+        }
+        for key in expired {
+            if let Some(by) = self
+                .servers
+                .get(&key)
+                .and_then(|server| server.users.first().copied())
+            {
+                self.revoke(&key, by);
+            }
+        }
+        earliest
+    }
+
+    /// 服务器 `key` 是否仍在被使用：有打开的关联文档、待处理请求/编辑/桥接，或同目录下有非空闲
+    /// 的 Vue 等辅助服务器依赖它。
+    fn server_busy(&self, key: &ServerKey, server: &Server) -> bool {
+        if server.has_activity() || self.queued.iter().any(|(to, ..)| to == key) {
+            return true;
+        }
+        vue::hosts_plugin(key)
+            && self.servers.iter().any(|(other, other_server)| {
+                other.as_ref() != key
+                    && other.root == key.root
+                    && other_server.live()
+                    && (other_server.caps.is_none() || other_server.has_activity())
+            })
     }
 
     /// 窗口 `owner` 关闭：关闭它打开的文档，取消它的请求，并不再把它记为使用者。
@@ -899,6 +974,7 @@ impl Hub {
         server.askers.clear();
         server.editor = None;
         server.edits.clear();
+        server.idle_since = None;
         let bridged: Vec<_> = server.bridged.drain().map(|(_, bridged)| bridged).collect();
         let restart = server.restart.take();
         let users = &server.users;
