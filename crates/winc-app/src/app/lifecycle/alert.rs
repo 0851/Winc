@@ -6,7 +6,7 @@
 //! 模态的：悬停、点击、按键只给提示框。
 
 use winc_i18n::t;
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::keyboard::{Key, NamedKey};
 
 use super::*;
 
@@ -143,7 +143,7 @@ impl InAppAlert {
             .map(|_| AlertPart::Checkbox)
     }
 
-    /// 返回按键 `key` 对应的按钮。`command` 是 ⌘（其他平台是 Ctrl），`mnemonic` 是单独按着 Alt。
+    /// 返回按键 `key` 对应的按钮。`command` 是 ⌘（其他平台是 Ctrl），`mnemonic` 表示允许触发助记键。
     fn button_for(&self, key: &Key, command: bool, mnemonic: bool) -> Option<usize> {
         match key {
             Key::Named(NamedKey::Enter) => self
@@ -356,12 +356,13 @@ impl App {
     /// 按键：窗口内的提示框打开时返回 `true`，其他快捷键都不处理。
     ///
     /// ↩ 选中默认按钮，Esc 选中「取消」，⌘ 加字母（其他平台是 Ctrl）选中绑了该字母的按钮，
-    /// Windows 上 Alt 加字母选中有对应助记键的按钮，空格切换勾选框。
+    /// Windows 上单按字母或 Alt 加字母选中有对应助记键的按钮，空格切换勾选框。
     pub(in crate::app) fn alert_key(&mut self, key: &Key, command: bool) -> bool {
         let Some(alert) = &mut self.overlays.alert else {
             return false;
         };
-        let mnemonic = cfg!(windows) && self.pointer.modifiers == ModifiersState::ALT;
+        let mods = self.pointer.modifiers;
+        let mnemonic = cfg!(windows) && !mods.control_key() && !mods.super_key();
         if let Some(i) = alert.button_for(key, command, mnemonic) {
             self.press_alert(i);
         } else if *key == Key::Named(NamedKey::Space) && alert.suppression.is_some() {
@@ -372,19 +373,31 @@ impl App {
     }
 }
 
-/// 助记键只在按着 Alt 时按下对应的按钮。
+/// 助记键在允许触发时按字母（大小写均可）选中对应按钮，被禁用时不触发。
 #[cfg(test)]
 #[test]
-fn a_mnemonic_letter_presses_its_button_only_with_alt() {
+fn mnemonic_letter_presses_its_button_when_allowed() {
     let mut app = App::for_test(winc_editor::Editor::default(), Default::default());
+    let save = AlertButton {
+        mnemonic: Some('s'),
+        ..AlertButton::new("Save")
+    };
     let discard = AlertButton {
         mnemonic: Some('n'),
         ..AlertButton::new("Don't Save")
     };
-    let buttons = vec![AlertButton::new("Save"), discard];
-    app.show_alert("Save?", "", buttons, None, |_, _| None);
+    app.show_alert("Save?", "", vec![save, discard], None, |_, _| None);
     let alert = app.overlays.alert.as_ref().unwrap();
-    let letter = Key::Character("N".into());
-    assert_eq!(alert.button_for(&letter, false, true), Some(1));
-    assert_eq!(alert.button_for(&letter, false, false), None);
+    assert_eq!(
+        alert.button_for(&Key::Character("s".into()), false, true),
+        Some(0)
+    );
+    assert_eq!(
+        alert.button_for(&Key::Character("N".into()), false, true),
+        Some(1)
+    );
+    assert_eq!(
+        alert.button_for(&Key::Character("N".into()), false, false),
+        None
+    );
 }
