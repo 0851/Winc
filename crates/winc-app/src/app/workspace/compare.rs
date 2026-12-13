@@ -104,7 +104,7 @@ pub(in crate::app) fn compare_view(
     opened: [Option<OpenedText>; 2],
     indent_heuristic: bool,
 ) -> Result<DiffView, String> {
-    compare_view_cancellable(paths, titles, opened, None)
+    compare_view_cancellable(paths, titles, opened, None, indent_heuristic)
 }
 
 /// 比较两侧文件，在读取之间及计算差异前检查请求是否已取消。
@@ -117,6 +117,7 @@ pub(in crate::app) fn compare_view_cancellable(
     titles: [String; 2],
     opened: [Option<OpenedText>; 2],
     access: Option<&winc_backend::fs::FileAccess<'_>>,
+    indent_heuristic: bool,
 ) -> Result<DiffView, String> {
     let cancelled = || access.is_some_and(|access| (access.cancelled)());
     let versions = opened

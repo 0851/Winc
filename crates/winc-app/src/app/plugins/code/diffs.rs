@@ -258,6 +258,7 @@ fn build(
     sources: [Source; 2],
     titles: [String; 2],
     access: &fs::FileAccess<'_>,
+    indent_heuristic: bool,
 ) -> Result<DiffView, String> {
     let cancelled = access.cancelled;
     for source in &sources {
@@ -270,7 +271,13 @@ fn build(
     let [left, right] = sources;
     let (left, right) = match (left, right) {
         (Source::File(old, a), Source::File(new, b)) => {
-            return compare_view_cancellable([old, new], titles, [a, b], Some(access));
+            return compare_view_cancellable(
+                [old, new],
+                titles,
+                [a, b],
+                Some(access),
+                indent_heuristic,
+            );
         }
         pair => pair,
     };
@@ -304,7 +311,7 @@ fn build(
     if cancelled() {
         return Err(String::new());
     }
-    let mut view = DiffView::new(old, new);
+    let mut view = DiffView::new_with(old, new, indent_heuristic);
     view.source = revision;
     if view.new.path.is_none() {
         view.snapshot_path = old_path;
@@ -600,8 +607,9 @@ impl App {
                 }
             }
         }
+        let indent_heuristic = self.editor.diff_indent_heuristic;
         self.code_diff_work(plugin, shown, move |access| {
-            build(sources, titles, access)
+            build(sources, titles, access, indent_heuristic)
                 .map(|view| Stage::Compared(identities, Box::new(view)))
                 .map_err(|text| (FAILED, text))
         });
