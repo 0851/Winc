@@ -591,6 +591,7 @@ impl App {
             MenuTarget::Keymap => match command {
                 MenuCommand::KeymapPreset(preset) => self.set_keymap_preset(preset),
                 MenuCommand::ImportKeymap(i) => self.import_keymap(i),
+                MenuCommand::ImportKeymapFile => self.pick(Pick::ImportKeymapFile),
                 MenuCommand::ResetAllShortcuts => self.reset_all_shortcuts(),
                 _ => {}
             },

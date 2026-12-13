@@ -3,6 +3,9 @@
 use super::*;
 use crate::app::settings::{EXPORTED_SETTINGS, SETTINGS_EXTENSIONS};
 
+/// 独立导入键位方案支持的文件扩展名（`JetBrains` XML 与 VS Code `keybindings.json`）。
+const KEYMAP_EXTENSIONS: &[&str] = &["xml", "json", "jsonc"];
+
 /// 插件路径选择结果填入的位置。
 #[derive(Debug, Clone)]
 pub enum PickField {
@@ -43,6 +46,8 @@ pub enum Pick {
     ExportSettings,
     /// 「导入设置…」：只能选 JSON 文件。
     ImportSettings,
+    /// 导入独立的键位方案文件（`JetBrains` XML 或 VS Code `keybindings.json`）。
+    ImportKeymapFile,
     /// 导入 VS Code 的 JSON 或 JSONC 主题文件。
     ImportTheme,
     /// 安装插件目录。
@@ -134,6 +139,7 @@ impl App {
             | Pick::BackgroundImage
             | Pick::OpenProject
             | Pick::ImportSettings
+            | Pick::ImportKeymapFile
             | Pick::ImportTheme
             | Pick::PluginFolder
             | Pick::DevelopmentPluginFolder
@@ -179,6 +185,11 @@ impl App {
                     files: true,
                     dir: None,
                     types: SETTINGS_EXTENSIONS,
+                },
+                Pick::ImportKeymapFile => Panel::Open {
+                    files: true,
+                    dir: None,
+                    types: KEYMAP_EXTENSIONS,
                 },
                 Pick::OpenFolder
                 | Pick::PluginFolder
@@ -302,6 +313,14 @@ impl App {
                     };
                     (choose, title)
                 }
+                Pick::ImportKeymapFile => {
+                    let choose = Choose::Open {
+                        directory: false,
+                        dir: None,
+                        types: Some((t!("settings-keys-keymap-files"), KEYMAP_EXTENSIONS)),
+                    };
+                    (choose, t!("settings-keys-import-file"))
+                }
                 Pick::KeyFile => {
                     let choose = Choose::Open {
                         directory: false,
@@ -386,6 +405,7 @@ impl App {
                 Pick::DevelopmentPluginFolder => t!("settings-plugin-install-development"),
                 Pick::PluginArchive => t!("settings-plugin-pick-archive"),
                 Pick::ImportSettings => t!("cmd-import-settings"),
+                Pick::ImportKeymapFile => t!("settings-keys-import-file"),
                 Pick::Download(_) => t!("menu-download"),
                 Pick::PluginInputFile { .. } => t!("settings-plugin-input-choose-file"),
                 Pick::PluginInputFolder { .. } => t!("settings-plugin-input-choose-folder"),
@@ -403,6 +423,9 @@ impl App {
             }
             if matches!(kind, Pick::PluginArchive) {
                 dialog = dialog.add_filter(t!("settings-plugin-archive"), &["zip"]);
+            }
+            if matches!(kind, Pick::ImportKeymapFile) {
+                dialog = dialog.add_filter(t!("settings-keys-keymap-files"), KEYMAP_EXTENSIONS);
             }
             if matches!(kind, Pick::ImportSettings | Pick::ImportTheme) {
                 let filter = if matches!(kind, Pick::ImportTheme) {
@@ -440,6 +463,7 @@ impl App {
                     | Pick::ImportTheme
                     | Pick::PluginArchive
                     | Pick::ImportSettings
+                    | Pick::ImportKeymapFile
                     | Pick::PluginInputFile { .. } => dialog.pick_file(),
                     Pick::OpenFolder
                     | Pick::PluginFolder
@@ -508,6 +532,7 @@ impl App {
             | Pick::DevelopmentPluginFolder
             | Pick::PluginArchive
             | Pick::ImportSettings
+            | Pick::ImportKeymapFile
             | Pick::PluginInputFile { .. }
             | Pick::PluginInputFolder { .. }
             | Pick::PluginInputSaveFile { .. } => None,
@@ -531,6 +556,7 @@ impl App {
             Pick::DevelopmentPluginFolder => self.register_plugin_folder(path),
             Pick::PluginArchive => self.prepare_plugin(path, true),
             Pick::ImportSettings => self.import_settings(&path),
+            Pick::ImportKeymapFile => self.import_keymap_file(&path),
             Pick::PluginInputFile { field, .. }
             | Pick::PluginInputFolder { field, .. }
             | Pick::PluginInputSaveFile { field, .. } => match field {
