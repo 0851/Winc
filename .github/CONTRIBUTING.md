@@ -88,8 +88,8 @@ include the results in the pull request.
   modules.
 - Avoid new dependencies unless they are clearly needed. winc keeps its binary small and its startup
   fast, so every dependency is weighed against that.
-- Interface strings live in the Fluent bundles of `winc-i18n`. Add new strings in both English
-  (`en-US`) and Simplified Chinese (`zh-CN`).
+- Interface strings live in the Fluent bundles of `winc-i18n`. Add new strings in English
+  (`en-US`), Simplified Chinese (`zh-CN`) and Traditional Chinese (`zh-Hant`).
 - Write comments in a formal, neutral style, wrapped at 100 columns. Describe what the code does and
   why, not how it changed over time.
 

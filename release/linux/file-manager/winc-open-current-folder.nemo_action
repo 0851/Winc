@@ -3,8 +3,12 @@
 [Nemo Action]
 Name=Open in Winc
 Name[zh_CN]=在 Winc 中打开
+Name[zh_TW]=在 Winc 中開啟
+Name[zh_HK]=在 Winc 中開啟
 Comment=Open this folder in Winc
 Comment[zh_CN]=在 Winc 中打开当前文件夹
+Comment[zh_TW]=在 Winc 中開啟目前資料夾
+Comment[zh_HK]=在 Winc 中開啟目前資料夾
 Exec=winc %P
 Icon-Name=winc
 Selection=none

@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use winc_i18n::Locale;
+
 use super::registry::*;
 
 /// 内存里的注册表：（是否全机之下，注册表项）到各个值；数字写成十进制的文字。
@@ -70,7 +72,7 @@ impl Registry for Fake {
 
 /// 测试用的菜单：程序在带空格的目录里，文字是中文的。
 fn menu() -> Menu<'static> {
-    let (file, folder) = menu_labels(true);
+    let (file, folder) = menu_labels(Locale::ZhCn);
     Menu {
         exe: Path::new(r"C:\Program Files\Winc\winc.exe"),
         file,

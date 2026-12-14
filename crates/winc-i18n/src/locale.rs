@@ -8,16 +8,18 @@ use unic_langid::LanguageIdentifier;
 pub enum Locale {
     /// 简体中文。
     ZhCn,
+    /// 繁体中文。
+    ZhHant,
     /// 英文（美国）。
     EnUs,
 }
 
 impl Locale {
     /// 支持的语言数量（种），等于 [`Locale::ALL`] 的长度。
-    pub const COUNT: usize = 2;
+    pub const COUNT: usize = 3;
 
     /// 全部语言，顺序与设置中列出的顺序一致。
-    pub const ALL: [Locale; Locale::COUNT] = [Locale::ZhCn, Locale::EnUs];
+    pub const ALL: [Locale; Locale::COUNT] = [Locale::ZhCn, Locale::ZhHant, Locale::EnUs];
 
     /// 源语言：文案首先以这种语言写成，其他语言缺少某条消息时使用这种语言的文本。
     pub const SOURCE: Locale = Locale::ZhCn;
@@ -34,6 +36,7 @@ impl Locale {
     pub const fn tag(self) -> &'static str {
         match self {
             Locale::ZhCn => "zh-CN",
+            Locale::ZhHant => "zh-Hant",
             Locale::EnUs => "en-US",
         }
     }
@@ -42,6 +45,7 @@ impl Locale {
     pub const fn native_name(self) -> &'static str {
         match self {
             Locale::ZhCn => "简体中文",
+            Locale::ZhHant => "繁體中文",
             Locale::EnUs => "English",
         }
     }
@@ -51,18 +55,38 @@ impl Locale {
         self.tag().parse().expect("内置的语言标签合法")
     }
 
-    /// 返回与 BCP 47 语言标签 `tag` 最接近的受支持语言；只比较语言子标签。
+    /// 返回与 BCP 47 语言标签 `tag` 最接近的受支持语言，先比较语言子标签。
     ///
-    /// 例如 `zh-Hans-CN`、`zh-TW` 都对应简体中文，`en-GB` 对应英文。繁体中文没有语言包，
-    /// 简体中文是其中最接近的一种。
+    /// 中文按文字系统区分，规则与文字渲染选择字形的规则一致。标签带简体文字系统（`Hans`）的对应
+    /// 简体中文，不论地区。其余标签中，带繁体文字系统（`Hant`）或地区为台湾、香港、澳门的，
+    /// 以及粤语（`yue`）标签，对应繁体中文。其他中文标签（如 `zh`、`zh-CN`）对应简体中文。
+    /// `en-GB` 对应英文。
     pub fn matching(tag: &str) -> Option<Locale> {
         // macOS 返回的标签可能带 `_` 或 `@` 后缀（如 `zh_CN`、`en_US@rg=cnzzzz`）。
         let tag = tag.split('@').next().unwrap_or(tag).replace('_', "-");
         let langid: LanguageIdentifier = tag.parse().ok()?;
         match langid.language.as_str() {
-            "zh" => Some(Locale::ZhCn),
+            "zh" | "yue" => Some(Self::chinese(&langid)),
             "en" => Some(Locale::EnUs),
             _ => None,
+        }
+    }
+
+    /// 返回中文或粤语标签 `langid` 对应的语言，规则见 [`Locale::matching`]。
+    fn chinese(langid: &LanguageIdentifier) -> Locale {
+        let script = langid.script.as_ref().map(|script| script.as_str());
+        if script == Some("Hans") {
+            return Locale::ZhCn;
+        }
+        let traditional = script == Some("Hant")
+            || langid.language.as_str() == "yue"
+            || langid
+                .region
+                .is_some_and(|region| matches!(region.as_str(), "TW" | "HK" | "MO"));
+        if traditional {
+            Locale::ZhHant
+        } else {
+            Locale::ZhCn
         }
     }
 
@@ -121,6 +145,7 @@ impl LocaleChoice {
     pub const ALL: [LocaleChoice; Locale::COUNT + 1] = [
         LocaleChoice::Auto,
         LocaleChoice::Fixed(Locale::ZhCn),
+        LocaleChoice::Fixed(Locale::ZhHant),
         LocaleChoice::Fixed(Locale::EnUs),
     ];
 

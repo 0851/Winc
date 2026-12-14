@@ -35,7 +35,8 @@ pub enum Scope {
 /// 返回语言 `locale` 的更新日志的地址。
 pub(crate) fn url(locale: Locale) -> String {
     let file = match locale {
-        Locale::ZhCn => "zh-cn.md",
+        // 站点暂无繁体中文的更新日志，沿用简体中文的。
+        Locale::ZhCn | Locale::ZhHant => "zh-cn.md",
         Locale::EnUs => "en.md",
     };
     format!("{NOTES}{file}")
@@ -45,7 +46,7 @@ pub(crate) fn url(locale: Locale) -> String {
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn downloads(locale: Locale) -> &'static str {
     match locale {
-        Locale::ZhCn => "https://winc.si/zh-cn/downloads",
+        Locale::ZhCn | Locale::ZhHant => "https://winc.si/zh-cn/downloads",
         Locale::EnUs => "https://winc.si/downloads",
     }
 }
@@ -53,7 +54,7 @@ pub(crate) fn downloads(locale: Locale) -> &'static str {
 /// 返回语言 `locale` 的、在浏览器中查看完整更新日志的页面地址。
 pub(crate) fn page(locale: Locale) -> &'static str {
     match locale {
-        Locale::ZhCn => "https://winc.si/zh-cn/downloads#changelog",
+        Locale::ZhCn | Locale::ZhHant => "https://winc.si/zh-cn/downloads#changelog",
         Locale::EnUs => "https://winc.si/downloads#changelog",
     }
 }
