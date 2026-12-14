@@ -547,11 +547,16 @@ impl Workspace {
         self.apply_scan(listing)
     }
 
-    /// 折叠全部目录，只保留根目录和附加的文件夹展开。
+    /// 折叠全部目录；单目录工作区保留根目录展开，多目录工作区连同顶层目录一并折叠。
     pub fn collapse_all(&mut self) {
-        let (root, extra) = (&self.root, &self.extra);
-        self.expanded.retain(|p| p == root || extra.contains(p));
-        self.revealed.retain(|p| p == root || extra.contains(p));
+        if self.extra.is_empty() {
+            let root = &self.root;
+            self.expanded.retain(|p| p == root);
+            self.revealed.retain(|p| p == root);
+        } else {
+            self.expanded.clear();
+            self.revealed.clear();
+        }
         self.rebuild();
     }
 
