@@ -12,8 +12,8 @@ use crate::view::git::track::{self, Count};
 
 /// 分支名与其后提交数之间的距离（逻辑像素）。
 const COUNT_GAP: f32 = 8.0;
-/// 分支面板左侧范围筛选窄栏的宽度（逻辑像素，含右侧 1 像素分隔线）。
-const BRANCH_DOCK_W: f32 = 34.0;
+/// 分支面板左侧范围筛选窄栏的宽度（逻辑像素，含右侧 1 像素分隔线，与标题栏开关垂直对齐）。
+const BRANCH_DOCK_W: f32 = 40.0;
 /// 窄栏内图标按钮的边长与纵向间距（逻辑像素）。
 const DOCK_BUTTON: f32 = 24.0;
 const DOCK_GAP: f32 = 4.0;
