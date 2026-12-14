@@ -308,6 +308,7 @@ cmd-git-unstage-all = Git: Unstage All Changes
 cmd-git-stage-file = Git: Stage Current File
 cmd-git-file-history = Git: Show History of Current File
 cmd-git-compare-with-branch = Git: Compare with Branch…
+cmd-git-compare-with-previous = Git: Compare with Previous Version
 cmd-git-selection-history = Git: Show History for Selection
 cmd-git-blame = Git: Blame
 cmd-show-commit = Git: Commit…

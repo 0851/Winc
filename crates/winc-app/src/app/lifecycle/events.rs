@@ -999,11 +999,8 @@ impl App {
             }
         }
 
-        let tooltip_at = self
-            .overlays
-            .tooltip
-            .since
-            .map(|since| since + TOOLTIP_DELAY);
+        let delay = self.tooltip_delay();
+        let tooltip_at = self.overlays.tooltip.since.map(|since| since + delay);
 
         if self.pointer.hover.has_tooltip() && !self.overlays.tooltip.shown {
             let show = tooltip_at.is_none_or(|at| now >= at);

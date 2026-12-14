@@ -798,6 +798,8 @@ pub const SPIN_SPEED: f32 = 1.25;
 ///
 /// 与 macOS 的悬停提示一致：指针停留约 0.5 s 后出现，扫过按钮时不弹出。
 pub const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
+/// 行尾 Git Blame 悬停卡片的延迟（900 ms）：卡片较大、带 diff 预览，比普通按钮提示更克制，避免扫过或点行尾时误触。
+pub const BLAME_HOVER_DELAY: Duration = Duration::from_millis(900);
 /// 鼠标在 Markdown 预览的标题指示条上停留至标题列表展开的时长（毫秒）。
 ///
 /// 取自调参：短于 [`TOOLTIP_DELAY`]，展开前的等待几乎不可察觉；长于鼠标横向移过指示条（宽约 34

@@ -943,7 +943,7 @@ impl Screen<'_> {
             }
         }
 
-        // 当前行追溯：行尾（有行内诊断的说明时为说明之后）隔开两个字符宽，用小号淡色字写最后修改
+        // 当前行追溯：行尾（有行内诊断的说明时为说明之后）隔开四个字符宽，用小号淡色字写最后修改
         // 这一行的提交，不伸到滚动条下面。放不下时截短并以「…」结尾，行尾不在可视区内或余下不足
         // `INLINE_BLAME_MIN` 时不写。截断、折叠的行行尾另有内容，不写。
         if let Some((line, text)) = &self.line_blame
@@ -952,8 +952,8 @@ impl Screen<'_> {
             && !row.truncated
             && !row.collapsed
         {
-            let x = app.metrics.text_x(origin_x).x(units + 2 * text::SUB);
-            let x = message_end.map_or(x, |end| x.max(end + 2.0 * self.cell));
+            let x = app.metrics.text_x(origin_x).x(units + 4 * text::SUB);
+            let x = message_end.map_or(x, |end| x.max(end + 4.0 * self.cell));
             let right = self.tail_right();
             if x >= text_rect.x && right - x >= INLINE_BLAME_MIN {
                 let size = app.fonts.ui_small;

@@ -422,6 +422,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         }
         MenuCommand::CompareWithSaved => t!("menu-compare-with-saved"),
         MenuCommand::CompareWithBranch => t!("menu-compare-with-branch"),
+        MenuCommand::CompareWithPrevious => t!("menu-compare-with-previous"),
         MenuCommand::CompareWithActive => t!("menu-compare-with-active-tab"),
         MenuCommand::FormatSelection => t!("cmd-format-selection"),
         MenuCommand::Fix => t!("cmd-fix"),

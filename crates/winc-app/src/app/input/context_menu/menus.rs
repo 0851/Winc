@@ -783,6 +783,7 @@ pub fn editor_menu(
     };
     let mut compare = vec![Item(clipboard, true), Item(CompareWithSaved, saved)];
     if in_repo {
+        compare.push(Item(CompareWithPrevious, true));
         compare.push(Item(CompareWithBranch, true));
     }
     menu.extend([

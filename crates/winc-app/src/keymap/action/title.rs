@@ -318,6 +318,7 @@ impl Action {
             GitStageFile => t!("cmd-git-stage-file"),
             GitFileHistory => t!("cmd-git-file-history"),
             GitCompareWithBranch => t!("cmd-git-compare-with-branch"),
+            GitCompareWithPrevious => t!("cmd-git-compare-with-previous"),
             GitSelectionHistory => t!("cmd-git-selection-history"),
             GitBlame => t!("cmd-git-blame"),
             ShowCommit => t!("cmd-show-commit"),

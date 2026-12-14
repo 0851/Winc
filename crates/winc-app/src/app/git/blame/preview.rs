@@ -4,8 +4,11 @@
 use std::collections::VecDeque;
 
 use super::*;
-use crate::theme::TOOLTIP_DELAY;
+use crate::theme::BLAME_HOVER_DELAY;
 use winc_editor::git::{BlameFile, BlamePatch, BlamePreview};
+
+/// 行尾追溯标注上过滤点击/切行后微抖的最小移动距离（逻辑像素）。
+const BLAME_HOVER_MOVE: f32 = 4.0;
 
 /// 本帧画出的行尾追溯卡片，供指针命中测试使用。
 #[derive(Debug, Clone, Copy)]
@@ -119,17 +122,30 @@ impl App {
         (!commit.uncommitted).then_some((&entry.source.root, &commit.oid, file, original))
     }
 
-    /// 鼠标在行尾追溯标注上移动：卡片还没出现时从现在起计时，指针停住才弹出，扫过时不弹。
-    pub(in crate::app) fn restart_blame_hover(&mut self) {
-        let tip = &mut self.overlays.tooltip;
-        if matches!(self.pointer.hover, Hover::InlineBlame(_))
-            && tip
-                .since
-                .is_none_or(|since| since.elapsed() < TOOLTIP_DELAY)
-        {
-            tip.since = Some(Instant::now());
-            tip.shown = false;
+    /// 鼠标在行尾追溯标注上移动：主动移入标注时立即开始计时；标注在静止鼠标下出现或刚被关闭后，
+    /// 须移动超过 [`BLAME_HOVER_MOVE`] 才开始计时，过滤点击后的微抖。
+    pub(in crate::app) fn restart_blame_hover(&mut self, entered: bool) {
+        if !matches!(self.pointer.hover, Hover::InlineBlame(_)) {
+            return;
         }
+        let (x, y) = self.mouse();
+        let tip = &mut self.overlays.tooltip;
+        if tip
+            .since
+            .is_some_and(|since| since.elapsed() >= BLAME_HOVER_DELAY)
+        {
+            return;
+        }
+        if tip.since.is_none()
+            && !entered
+            && let Some((ax, ay)) = tip.blame_anchor
+            && (x - ax).hypot(y - ay) < BLAME_HOVER_MOVE
+        {
+            return;
+        }
+        tip.blame_anchor = None;
+        tip.since = Some(Instant::now());
+        tip.shown = false;
     }
 
     /// 鼠标在当前行标注上停留满延迟后才开始读取差异。
@@ -141,7 +157,7 @@ impl App {
             .overlays
             .tooltip
             .since
-            .is_some_and(|since| now >= since + TOOLTIP_DELAY)
+            .is_some_and(|since| now >= since + BLAME_HOVER_DELAY)
         {
             return;
         }

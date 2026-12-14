@@ -819,6 +819,11 @@ impl App {
                 }
             }
             MenuCommand::GitIgnore(file, kind) => self.git_ignore(&target, file, kind),
+            MenuCommand::CompareWithPrevious => {
+                if let Some(path) = path {
+                    self.git_compare_with_previous(path);
+                }
+            }
             MenuCommand::CompareWithBranch => {
                 // 仓库根目录和空白处比较整个仓库，文件比较单个文件。
                 if let Some(path) = self.tree_repository(path.as_deref()).or(path) {
@@ -935,6 +940,7 @@ impl App {
             }
             MenuCommand::CompareWithSaved => self.compare_with_saved(),
             MenuCommand::CompareWithBranch => self.git_compare_active_with_branch(),
+            MenuCommand::CompareWithPrevious => self.git_compare_active_with_previous(),
             MenuCommand::GoToDefinition => self.go_to_definition(),
             MenuCommand::LspNavigate(kind) => self.go_to_lsp_symbol(kind),
             MenuCommand::OpenLink => self.open_caret_link(),
@@ -1018,6 +1024,11 @@ impl App {
             MenuCommand::FileHistory => {
                 if let Some(path) = path {
                     self.git_file_history(&path);
+                }
+            }
+            MenuCommand::CompareWithPrevious => {
+                if let Some(path) = path {
+                    self.git_compare_with_previous(path);
                 }
             }
             MenuCommand::CompareWithBranch => {

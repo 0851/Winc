@@ -391,6 +391,7 @@ pub enum MenuCommand {
     CompareWithSaved,
     /// 将文件与指定 Git 分支或标签中的版本比较。
     CompareWithBranch,
+    CompareWithPrevious,
     /// 标签菜单中的一项：把这个标签与当前标签比较。
     CompareWithActive,
     /// 标签菜单「与其他标签比较」中的一项：把这个标签与第 `i` 个标签比较，参数为 `documents` 的
@@ -935,6 +936,7 @@ impl MenuCommand {
             }
             MenuCommand::CompareWithSaved => Action::CompareWithSaved,
             MenuCommand::CompareWithBranch => Action::GitCompareWithBranch,
+            MenuCommand::CompareWithPrevious => Action::GitCompareWithPrevious,
             MenuCommand::NewFile => Action::NewFile,
             MenuCommand::IndentUsingSpaces => Action::IndentUsingSpaces,
             MenuCommand::IndentUsingTabs => Action::IndentUsingTabs,
