@@ -1,4 +1,4 @@
-## 選單欄與程式塢選單
+## 選單欄與Dock選單
 
 menu-edit = 編輯
 menu-emoji-symbols = 表情與符號
@@ -35,7 +35,7 @@ menu-table = 表格
 menu-image-size = 圖片大小
 menu-image-original-size = 原始大小
 menu-paste-plain = 貼上為純文字
-menu-open-image = 在新標籤中開啟圖片
+menu-open-image = 在新分頁中開啟圖片
 menu-copy-image = 複製圖片
 menu-copy-link-text = 複製連結文字
 menu-copy-link-url = 複製連結地址
@@ -54,8 +54,8 @@ menu-copy-reference-unsaved = 檔案尚未儲存，無路徑可複製
 
 ## 格式化工具選單
 
-menu-tool-auto-format-desc = 優先使用專案配置的工具，其次使用已安裝的工具
-menu-tool-auto-fix-desc = 僅使用專案配置的修復工具
+menu-tool-auto-format-desc = 優先使用專案設定的工具，其次使用已安裝的工具
+menu-tool-auto-fix-desc = 僅使用專案設定的修復工具
 menu-tool-not-installed = { $name }（未安裝）
 menu-tool-status-unknown = { $name }（安裝狀態未知）
 
@@ -71,7 +71,7 @@ menu-log-reset-hard-desc = 丟棄所有未提交的更改
 
 ## 分支選單
 
-menu-git-current-branch = 當前分支
+menu-git-current-branch = 目前分支
 menu-git-switch-to-worktree = 切換到工作樹「{ $name }」
 menu-git-checkout-stale-worktree = 所在工作樹的目錄已不存在，請先清理失效的工作樹
 menu-git-finish-operation = 完成{ $operation }…
@@ -87,8 +87,8 @@ menu-git-push-set-upstream = 推送「{ $branch }」並設為上游
 menu-git-push-publish-to = 推送「{ $branch }」到 { $target }
 menu-git-pull-behind = { $count } 個提交 ← { $upstream }
 menu-git-pull-from = 從 { $upstream }
-menu-git-pull-no-upstream = 當前分支未設定上游
-menu-git-fetch-desc = 下載遠端更新，不修改本地分支
+menu-git-pull-no-upstream = 目前分支未設定上游
+menu-git-fetch-desc = 下載遠端更新，不修改本機分支
 
 ## 右鍵選單項
 
@@ -100,11 +100,11 @@ menu-open-group = 開啟專案
 menu-save-project = 儲存專案…
 menu-close-project = 關閉專案
 menu-open-in-new-window = 在新視窗中開啟
-menu-open-in-terminal = 在終端中開啟
-menu-run-in-terminal = 在終端中執行
-menu-close-tabs-right = 關閉右側標籤頁
-menu-close-tabs-left = 關閉左側標籤頁
-menu-close-saved-tabs = 關閉已儲存的標籤頁
+menu-open-in-terminal = 在終端機中開啟
+menu-run-in-terminal = 在終端機中執行
+menu-close-tabs-right = 關閉右側分頁
+menu-close-tabs-left = 關閉左側分頁
+menu-close-saved-tabs = 關閉已儲存的分頁
 menu-compare-selected = 比較所選檔案
 menu-compare = 比較
 menu-compare-with-clipboard = 與剪貼簿比較
@@ -113,12 +113,12 @@ menu-compare-with-saved = 與已儲存的版本比較
 menu-compare-with-branch = 與分支比較…
 menu-compare-with-previous = 與上一版本比較
 menu-compare-with-tab = 與「{ $name }」比較
-menu-compare-with-active-tab = 與當前標籤比較
-menu-compare-with-other-tab = 與其他標籤比較
+menu-compare-with-active-tab = 與目前分頁比較
+menu-compare-with-other-tab = 與其他分頁比較
 menu-download = 下載…
 menu-reveal-in-tree = 在檔案樹中顯示
 menu-tree-collapse-all = 摺疊所有目錄
-menu-tree-locate = 定位當前檔案
+menu-tree-locate = 定位目前檔案
 menu-tree-filter = 按名稱篩選
 menu-reveal-source = 在原始碼中顯示
 menu-filter-no-match = 無匹配項
@@ -128,13 +128,13 @@ menu-add-bookmark = 新增書籤
 menu-remove-bookmark = 移除書籤
 menu-detect-language = 按檔名識別
 menu-search-dismiss = 從結果中移除
-menu-terminal-clear = 清除終端
+menu-terminal-clear = 清除終端機
 menu-terminal-maximize = 最大化面板
 menu-terminal-move-right = 移到右側新分欄
 menu-terminal-move-down = 移到下方新分欄
 menu-terminal-move-to-right-panel = 移到右側面板
 menu-terminal-move-to-bottom-panel = 移到底部面板
-menu-terminal-close = 關閉終端
+menu-terminal-close = 關閉終端機
 menu-terminal-copy-command = 複製命令
 menu-terminal-copy-output = 複製輸出
 menu-terminal-rerun = 重新執行
@@ -152,7 +152,7 @@ menu-table-align-right = 右對齊
 ## Git 選單項
 
 menu-new-worktree = 新建工作樹…
-menu-git-fetch = 獲取
+menu-git-fetch = 取得
 menu-git-pull = 拉取
 menu-git-push = 推送
 menu-git-continue = 繼續
@@ -169,7 +169,7 @@ menu-log-branches = 分支
 menu-log-tags = 標籤
 menu-log-copy = 複製
 menu-log-edit-history = 編輯歷史
-menu-log-navigate = 轉到
+menu-log-navigate = 前往
 menu-log-show-refs = 檢視全部參照…
 menu-git-roll-back = 回滾
 menu-git-stash-files = 儲藏…
@@ -185,7 +185,7 @@ menu-git-blame = 逐行追溯
 menu-git-stash = 儲藏更改…
 menu-log-checkout = 簽出提交
 menu-log-new-worktree = 在新工作樹中籤出此提交
-menu-log-cherry-pick = 揀選到當前分支
+menu-log-cherry-pick = 揀選到目前分支
 menu-log-revert = 還原提交
 menu-log-reset-soft = 軟重置
 menu-log-reset-mixed = 混合重置
@@ -200,17 +200,17 @@ menu-log-squash-commits = 壓縮提交…
 menu-log-squash-count = 壓縮 { $count } 個提交…
 menu-log-compare-commits = 比較這兩個提交
 menu-log-drop-commit = 刪除提交…
-menu-log-undo-commit = 撤銷提交…
+menu-log-undo-commit = 復原提交…
 menu-log-push-up-to = 推送此前所有提交…
-menu-log-go-to-child = 轉到子提交
-menu-log-go-to-parent = 轉到父提交
+menu-log-go-to-child = 前往子提交
+menu-log-go-to-parent = 前往父提交
 menu-log-copy-oid = 複製提交號
 menu-log-copy-short-oid = 複製短提交號
 menu-log-copy-patch = 複製為補丁
-menu-log-compare-with-local = 與本地版本比較
+menu-log-compare-with-local = 與本機版本比較
 menu-log-copy-message = 複製提交說明
 menu-log-compare-revision = 與指定版本比較…
-menu-log-go-to = 轉到提交號、分支或標籤…
+menu-log-go-to = 前往提交號、分支或標籤…
 menu-log-show-in-log = 在日誌中顯示
 menu-log-all-branches = 全部分支
 menu-log-all-dates = 全部日期
@@ -251,7 +251,7 @@ menu-commit-all-repositories = 顯示全部倉庫
 menu-git-show-output = 顯示 Git 輸出
 menu-commit-expand-all = 全部展開
 menu-commit-collapse-all = 全部摺疊
-menu-commit-undo = 撤銷提交
+menu-commit-undo = 復原提交
 menu-commit-and-push = 提交併推送
 menu-commit-and-sync = 提交併同步
 menu-commit-amend = 修改上次提交
@@ -275,13 +275,13 @@ menu-shortcuts-reset-all = 恢復全部預設快捷鍵
 menu-shortcut-reset = 恢復預設
 
 menu-hex-copy-text = 按文字複製
-menu-hex-go-to = 轉到偏移…
+menu-hex-go-to = 前往偏移…
 
 menu-clear-recent = 清空最近列表…
 menu-remove-from-recent = 從最近列表中移除
 menu-recent-rename = 重新命名…
-menu-pin-tab = 固定標籤頁
-menu-unpin-tab = 取消固定標籤頁
+menu-pin-tab = 固定分頁
+menu-unpin-tab = 取消固定分頁
 menu-recent-pin = 置頂
 menu-recent-unpin = 取消置頂
 

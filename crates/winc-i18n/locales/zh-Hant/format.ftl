@@ -19,7 +19,7 @@ format-tool-off-detail = 此語言不執行{ $task ->
         [fix] 修復
        *[other] 格式化
     }工具，選擇一個工具即可重新啟用
-format-tool-fix-unset = 專案未配置修復工具，請選擇要使用的工具
+format-tool-fix-unset = 專案未設定修復工具，請選擇要使用的工具
 format-tool-no-auto = 不自動選擇工具，請選擇要使用的工具
 format-tool-no-preset = 無預設的工具，請選擇「自定義命令…」
 format-tool-searching = 正在查詢可用的工具…
@@ -47,7 +47,7 @@ format-approval-on-save-detail = 此專案的 .winc/config.json 要求每次儲�
     }。{ $task ->
         [fix] 修復
        *[other] 格式化
-    }工具將讀取並執行專案中的配置，請僅在信任此專案時允許。
+    }工具將讀取並執行專案中的設定，請僅在信任此專案時允許。
 format-approval-project-command = 專案設定中的{ $task ->
         [fix] 修復
        *[other] 格式化
@@ -89,11 +89,11 @@ format-fix-clean-named = 「{ $name }」無需修復
 format-modified-during = 檔案在{ $task ->
         [fix] 修復
        *[other] 格式化
-    }期間被修改，未應用結果
+    }期間被修改，未套用結果
 format-modified-during-named = 「{ $name }」在{ $task ->
         [fix] 修復
        *[other] 格式化
-    }期間被修改，未應用結果
+    }期間被修改，未套用結果
 format-applied = 已使用 { $tool } { $task ->
         [fix] 修復
        *[other] 格式化
@@ -118,7 +118,7 @@ format-failed-named = 無法{ $task ->
 ## 執行工具時的錯誤。
 
 format-unknown-language = 無法識別檔案的語言
-format-no-fixer-configured = 專案未配置 { $language } 的修復工具（{ $names }），可在設定中指定
+format-no-fixer-configured = 專案未設定 { $language } 的修復工具（{ $names }），可在設定中指定
 format-no-auto-tool = { $language } 無可自動使用的{ $task ->
         [fix] 修復
        *[other] 格式化
@@ -138,12 +138,12 @@ format-no-permission = 「{ $tool }」無執行許可權
 format-spawn-failed = 「{ $tool }」啟動失敗（{ $error }）
 format-timeout = 「{ $tool }」超過 { $count } 秒未完成。新安裝的工具首次執行可能較慢，請重試
 format-output-too-large = 「{ $tool }」的輸出超過 { $size } MB
-format-exit-code = 退出碼 { $code }
+format-exit-code = 結束代碼 { $code }
 format-killed-by-signal = 被訊號終止
 format-transcript-note = （工作目錄：檔案所在目錄，{ $status }）
-format-tool-error = 「{ $tool }」執行失敗（退出碼 { $code }）
-format-tool-exited = 「{ $tool }」意外退出
-format-no-output = 「{ $tool }」未返回任何輸出
+format-tool-error = 「{ $tool }」執行失敗（結束代碼 { $code }）
+format-tool-exited = 「{ $tool }」意外結束
+format-no-output = 「{ $tool }」未傳回任何輸出
 format-tool-edited-file = 「{ $tool }」直接修改了磁碟上的檔案，請把命令中的 { "{file}" } 改為 { "{temp-file}" }
 format-temp-file-local-only = 「{ $tool }」的命令使用 { "{temp-file}" }，僅支援本機的檔案
 format-temp-file-failed = 無法使用臨時檔案：{ $error }
@@ -167,15 +167,15 @@ format-install-list-separator = 、
 format-install-intro =
     Winc 不內建格式化和修復工具，使用系統或專案中已安裝的工具。
     安裝後重試，無需重啟 Winc。
-format-install-run-any = 在終端中執行以下任一命令（需先安裝對應的包管理器）：
-format-install-run-here = 在終端中執行（本機可用）：
+format-install-run-any = 在終端機中執行以下任一命令（需先安裝對應的包管理器）：
+format-install-run-here = 在終端機中執行（本機可用）：
 format-install-other = 其他方式：
 format-install-docs = 文件：{ $url }
 format-install-project-declared = 專案的 package.json 已宣告此依賴，安裝專案依賴即可：
 format-install-add-to-project = 新增為專案的開發依賴（與團隊使用同一版本）：
 format-install-note-rustfmt = rustfmt 隨 Rust 工具鏈提供；缺失時可使用 rustup 單獨安裝。
 format-install-note-gofmt = gofmt 隨 Go 提供。
-format-install-note-eslint = ESLint 通常安裝在專案中；此命令將安裝 ESLint 並建立配置檔案。
+format-install-note-eslint = ESLint 通常安裝在專案中；此命令將安裝 ESLint 並建立設定檔。
 format-install-note-clang-format = macOS 上的 Xcode 和命令列開發者工具已包含 clang-format。
 format-install-note-swift-format = Xcode 16 及以上版本和命令列開發者工具已包含 swift-format。
 format-install-note-xmllint = macOS 已預裝 xmllint。

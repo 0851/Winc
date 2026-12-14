@@ -45,9 +45,9 @@ lsp-offer-project-options = 此專案指定了伺服器選項。語言伺服器�
 lsp-offer-trust = 語言伺服器可能執行此專案中的程式碼
 lsp-enable = 啟用
 
-## 伺服器啟動失敗與退出。
+## 伺服器啟動失敗與結束。
 
-lsp-exited = 語言伺服器已退出
+lsp-exited = 語言伺服器已結束
 lsp-command-empty = 語言伺服器命令為空
 lsp-command-relative = 語言伺服器命令須為絕對路徑或程式名
 lsp-command-invalid = 語言伺服器命令無效：{ $error }
@@ -78,22 +78,22 @@ lsp-actions-other = 其他
 lsp-rename-hint = { common-key-enter } 重新命名 · Esc 取消
 lsp-renaming = 正在重新命名…
 lsp-rename-unavailable = 語言伺服器無法重新命名此位置的符號
-lsp-edit-failed = 無法應用語言伺服器返回的修改
+lsp-edit-failed = 無法套用語言伺服器傳回的修改
 
 lsp-missing-local = 在本機登入環境的 PATH 中未找到 { $servers }
 lsp-missing-wsl = 在 WSL 發行版「{ $distro }」中未找到 { $servers }
 lsp-missing-ssh = 在 SSH 主機「{ $host }」上未找到 { $servers }
 lsp-status-crashed = { $server } · 已停止
-lsp-crashed = 「{ $server }」意外退出
+lsp-crashed = 「{ $server }」意外結束
 lsp-launch-error = 請檢查程式路徑是否正確，以及是否有執行許可權。
-lsp-timeout-command = 伺服器響應超時。請在終端機執行「{ $command }」，檢查工具鏈或版本是否匹配。
-lsp-timeout = 伺服器響應超時。請在終端機執行伺服器的版本查詢命令，檢查工具鏈或版本是否匹配。
-lsp-invalid-capabilities = 伺服器返回的能力宣告無效，請嘗試更新伺服器。
-lsp-protocol-error = 伺服器返回的訊息不符合協定，請嘗試更新伺服器。
+lsp-timeout-command = 伺服器回應逾時。請在終端機執行「{ $command }」，檢查工具鏈或版本是否匹配。
+lsp-timeout = 伺服器回應逾時。請在終端機執行伺服器的版本查詢命令，檢查工具鏈或版本是否匹配。
+lsp-invalid-capabilities = 伺服器傳回的能力宣告無效，請嘗試更新伺服器。
+lsp-protocol-error = 伺服器傳回的訊息不符合協定，請嘗試更新伺服器。
 lsp-rejected = 伺服器拒絕了請求，請檢查伺服器設定和日誌。
 lsp-transport-error = 與伺服器的通訊中斷，請檢視日誌。
-lsp-exited-early = 伺服器在就緒前已退出。
-lsp-exit-code = 退出碼 { $code }
+lsp-exited-early = 伺服器在就緒前已結束。
+lsp-exit-code = 結束代碼 { $code }
 lsp-show-log = 檢視日誌
 lsp-retry = 重新啟動
 

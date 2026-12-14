@@ -1,6 +1,6 @@
-## 讀取配置檔案時發現的問題。
+## 讀取設定檔時發現的問題。
 
-config-read-failed = 無法讀取配置檔案（{ $error }），已使用預設設定
+config-read-failed = 無法讀取設定檔（{ $error }），已使用預設設定
 config-unknown-key = 無法識別 { $key }，已忽略
 config-unknown-key-suggest = 無法識別 { $key }，已忽略。是否應為「{ $suggestion }」？
 config-missing-field = 缺少必填欄位 { $key }
@@ -21,11 +21,11 @@ config-custom-theme-root-not-object = 主題檔案的頂層應為物件，已忽
 config-custom-theme-unknown-base = base 中的內建主題「{ $value }」不存在，已忽略
 config-custom-theme-invalid-color = { $name } 應為 #RRGGBB 或 #RGB 格式的顏色，已忽略
 
-## 執行配置（.winc/run.json）。
+## 執行設定（.winc/run.json）。
 
 config-run-read-failed = 無法讀取（{ $error }），已忽略
 config-run-unsupported-key = 不支援欄位 { $key }，已忽略
-config-run-duplicate-name = 配置名「{ $name }」重複，已忽略後一項
+config-run-duplicate-name = 設定名「{ $name }」重複，已忽略後一項
 config-run-template-note = 每項需要 name 和 command；args、cwd、env 為可選項。
 
 ## 各項設定的值不符合要求時。
@@ -64,7 +64,7 @@ config-text-width-invalid = { $name } 的值只能是 standard、wide 或 full�
 config-split-preview-position-invalid = { $name } 的值只能是 right、left、bottom 或 top，已忽略
 config-outline-position-invalid = { $name } 的值只能是 sidebar、bottom 或 right，已忽略
 config-language-invalid = { $name } 的值只能是 auto、zh-CN、zh-Hant 或 en-US，已忽略
-config-not-integer = { $name } 應為整數（當前為 { $value }），已忽略
+config-not-integer = { $name } 應為整數（目前為 { $value }），已忽略
 config-not-string = { $name } 應為字串，已忽略
 config-not-string-or-array = { $name } 應為命令字串、命令物件、由兩者組成的陣列或 false
 config-terminal-position-invalid = { $name } 應為 "bottom" 或 "right"，已忽略
@@ -99,8 +99,8 @@ config-label-vim-scroll-off = 游標與視窗邊緣之間保留的行數
 config-label-vim-timeout-len = 對映等待後續按鍵的毫秒數
 config-label-vim-yank-highlight = 複製後高亮的毫秒數
 config-label-repository-scan-depth = 倉庫掃描深度
-config-label-max-tabs = 標籤數量上限
-config-label-ai-timeout = 等待模型響應的秒數
+config-label-max-tabs = 分頁數量上限
+config-label-ai-timeout = 等待模型回應的秒數
 config-label-lines = 行數
 config-label-contrast = 對比度
 
@@ -219,7 +219,7 @@ config-plugin-lookup-env = { $key }設定的 { $value } 會改變程式的查詢
 config-plugin-direct-arguments = { $key }的值 { $value } 帶有引數，"shell": false 時只寫程式，引數請寫在「args」中
 config-plugin-uncovered-command = { $field }：許可權未覆蓋 { $command }
 config-plugin-save-conflict = 「{ $other }」為 { $value } 時不能使用{ $key }
-config-plugin-save-interactive = 引用了輸入或選中文字的命令不能使用{ $key }
+config-plugin-save-interactive = 引用了輸入或選取文字的命令不能使用{ $key }
 config-plugin-confirm-run-on-save = 命令寫了「confirm」，已忽略{ $key }
 config-plugin-key-taken = { $key }的值 { $value } 已被前面的設定或輸入使用
 config-plugin-dialog-taken = { $key }的值 { $value } 已被前面的對話方塊使用
@@ -277,7 +277,7 @@ config-format-command-type = { $name } 應為命令字串或 false
 config-run-required = { $name } 應為非空字串，且不能包含空字元
 config-run-string = { $name } 中只能使用不含空字元的字串
 config-run-entry = 「{ $name }」· { $message }
-config-problems = 發現 { $count } 處配置問題
+config-problems = 發現 { $count } 處設定問題
 config-open = 開啟
 config-details = 檢視全部問題
 config-plugin-dev-path = { $name } 中的每一項都應為表示本機絕對路徑的字串
@@ -285,6 +285,6 @@ config-local-port = local 欄位應為 1 至 65535 之間的整數
 config-remote-port = remote 欄位應為埠號或「db.internal:5432」這樣的字串
 config-lsp-command-location = 請在 lsp.commands 中為相應語言設定 { $key }
 config-lsp-command-item = { $name } 中的每一項應為命令字串或命令物件
-config-lsp-edit-conflict = 「{ $field }」已在磁碟上更改。請重新讀取配置後再編輯。
-config-project-user-only = 請在使用者配置檔案 config.json 中設定 { $key }。專案設定不能設定伺服器的命令、引數或環境變數
+config-lsp-edit-conflict = 「{ $field }」已在磁碟上更改。請重新讀取設定後再編輯。
+config-project-user-only = 請在使用者設定檔 config.json 中設定 { $key }。專案設定不能設定伺服器的命令、引數或環境變數
 config-move-options = 移動伺服器選項

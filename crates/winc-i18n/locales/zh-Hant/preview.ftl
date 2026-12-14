@@ -184,7 +184,7 @@ preview-slash-gantt = 甘特圖
 preview-slash-contents = 目錄
 preview-slash-date = 今天的日期
 
-## 選中文字後的格式工具欄
+## 選取文字後的格式工具欄
 
 preview-tool-bold = 粗體
 preview-tool-italic = 斜體
