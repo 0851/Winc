@@ -29,8 +29,7 @@ pub use display_link::DisplayLink;
 #[cfg_attr(test, allow(unused_imports))]
 pub use drag::drag_files;
 pub use file_dialog::{
-    DialogOwner, MainWindow, begin_file_dialog, raise_file_dialog, restore_after_file_dialog,
-    run_file_dialog,
+    DialogOwner, begin_file_dialog, raise_file_dialog, restore_after_file_dialog, run_file_dialog,
 };
 pub use jump_list::sync_jump_list;
 pub use pointer::{mouse_location, topmost_at_cursor};
