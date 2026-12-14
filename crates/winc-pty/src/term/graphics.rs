@@ -228,7 +228,13 @@ fn parse_params(control: &[u8]) -> Option<Params> {
     Some(p)
 }
 
-/// 从 PNG 文件头（IHDR）读取像素宽高，避免在辅助进程引入图片解码库。
+/// 从编码图片头读取像素宽高（支持 PNG / GIF / JPEG），避免在辅助进程引入图片解码库。
+fn image_dimensions(data: &[u8]) -> Option<(u32, u32)> {
+    png_dimensions(data)
+        .or_else(|| gif_dimensions(data))
+        .or_else(|| jpeg_dimensions(data))
+}
+
 fn png_dimensions(data: &[u8]) -> Option<(u32, u32)> {
     const SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
     if data.len() < 24 || &data[..8] != SIG || &data[12..16] != b"IHDR" {
@@ -237,6 +243,80 @@ fn png_dimensions(data: &[u8]) -> Option<(u32, u32)> {
     let w = u32::from_be_bytes(data[16..20].try_into().ok()?);
     let h = u32::from_be_bytes(data[20..24].try_into().ok()?);
     (w > 0 && h > 0).then_some((w, h))
+}
+
+fn gif_dimensions(data: &[u8]) -> Option<(u32, u32)> {
+    if data.len() < 10 || (&data[..6] != b"GIF87a" && &data[..6] != b"GIF89a") {
+        return None;
+    }
+    let w = u32::from(u16::from_le_bytes(data[6..8].try_into().ok()?));
+    let h = u32::from(u16::from_le_bytes(data[8..10].try_into().ok()?));
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+fn jpeg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
+    if data.len() < 4 || data[0] != 0xff || data[1] != 0xd8 {
+        return None;
+    }
+    let mut i = 2;
+    while i + 3 < data.len() {
+        while i < data.len() && data[i] != 0xff {
+            i += 1;
+        }
+        while i < data.len() && data[i] == 0xff {
+            i += 1;
+        }
+        if i >= data.len() {
+            break;
+        }
+        let marker = data[i];
+        i += 1;
+        if matches!(marker, 0xd8 | 0xd9 | 0x01 | 0xd0..=0xd7) {
+            continue;
+        }
+        if i + 1 >= data.len() {
+            break;
+        }
+        let len = usize::from(u16::from_be_bytes([data[i], data[i + 1]]));
+        if len < 2 || i + len > data.len() {
+            break;
+        }
+        // SOF0 / SOF1 / SOF2 帧头含宽高（大端 u16，位于段内偏移 5..9）。
+        if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) && len >= 7 {
+            let h = u32::from(u16::from_be_bytes([data[i + 3], data[i + 4]]));
+            let w = u32::from(u16::from_be_bytes([data[i + 5], data[i + 6]]));
+            return (w > 0 && h > 0).then_some((w, h));
+        }
+        i += len;
+    }
+    None
+}
+
+/// 解析 iTerm2 `width`/`height` 尺寸规格：纯数字为格/行，`px` 为像素，`%` 为终端宽/高百分比。
+fn parse_iterm2_dim(value: &str, cells_total: usize, cell_px: f64) -> Option<u16> {
+    if value.is_empty() || value == "auto" {
+        return None;
+    }
+    if let Some(px) = value.strip_suffix("px") {
+        let px: f64 = px.parse().ok()?;
+        if px <= 0.0 {
+            return None;
+        }
+        return Some((px / cell_px).ceil().clamp(1.0, f64::from(u16::MAX)) as u16);
+    }
+    if let Some(pct) = value.strip_suffix('%') {
+        let pct: f64 = pct.parse().ok()?;
+        if pct <= 0.0 {
+            return None;
+        }
+        return Some(
+            ((cells_total as f64) * pct / 100.0)
+                .ceil()
+                .clamp(1.0, f64::from(u16::MAX)) as u16,
+        );
+    }
+    let n: u16 = value.parse().ok()?;
+    (n > 0).then_some(n)
 }
 
 /// 校验并读取 `t=f` / `t=t` 指定的本地文件；`t=t` 在满足 Kitty 规范路径条件时删除临时文件。
@@ -297,6 +377,74 @@ fn is_safe_temp_file(path: &Path) -> bool {
 }
 
 impl Emulator {
+    /// 处理一条完整的 iTerm2 内联图片协议 OSC 1337 载荷（不含 `ESC ] 1337;File=` 和结束符）。
+    ///
+    /// 复用与 Kitty 协议相同的 `Event::Graphics` 与光标推进管线，零额外依赖。
+    pub(super) fn handle_iterm2_image(&mut self, payload: &[u8]) {
+        let Some(colon) = payload.iter().position(|&b| b == b':') else {
+            return;
+        };
+        let Ok(args) = std::str::from_utf8(&payload[..colon]) else {
+            return;
+        };
+        let data_b64 = &payload[colon + 1..];
+        let (cell_w, cell_h) = self.cell_pixels();
+
+        let mut inline = false;
+        let mut cols = 0u16;
+        let mut rows = 0u16;
+        for part in args.split(';') {
+            let Some((k, v)) = part.split_once('=') else {
+                continue;
+            };
+            match k {
+                "inline" => inline = v == "1",
+                "width" => {
+                    if let Some(c) = parse_iterm2_dim(v, self.cols, cell_w) {
+                        cols = c;
+                    }
+                }
+                "height" => {
+                    if let Some(r) = parse_iterm2_dim(v, self.rows, cell_h) {
+                        rows = r;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !inline {
+            return;
+        }
+        let Some(data) = super::perform::base64(data_b64) else {
+            return;
+        };
+        if data.is_empty() || data.len() > MAX_IMAGE_BYTES {
+            return;
+        }
+
+        let (width, height) = image_dimensions(&data).unwrap_or((0, 0));
+        let id = self.graphics.alloc_id();
+        self.graphics.record_dims(id, width, height);
+        let params = Params {
+            action: Action::TransmitAndDisplay,
+            id,
+            format: Some(ImageFormat::Png),
+            cols,
+            rows,
+            ..Params::default()
+        };
+        let placement = self.build_placement(params, (width, height));
+        self.events.push(Event::Graphics(GraphicsEvent::Transmit {
+            id,
+            format: ImageFormat::Png,
+            compressed: false,
+            width,
+            height,
+            data,
+            placement: Some(placement),
+        }));
+    }
+
     /// 处理一条完整的 Kitty 图形协议 APC 载荷（不含开头的 `ESC _ G` 和结尾的 `ESC \`）。
     pub(super) fn handle_kitty_graphics(&mut self, payload: &[u8]) {
         let (control, data_b64) = match payload.iter().position(|&b| b == b';') {
@@ -605,7 +753,7 @@ impl Emulator {
         }
     }
 
-    fn placement_cells(&self, params: Params, dims: (u32, u32)) -> (usize, usize) {
+    fn cell_pixels(&self) -> (f64, f64) {
         let cell_w = if self.pixels.0 > 0 && self.cols > 0 {
             f64::from(self.pixels.0) / self.cols as f64
         } else {
@@ -616,6 +764,11 @@ impl Emulator {
         } else {
             16.0
         };
+        (cell_w, cell_h)
+    }
+
+    fn placement_cells(&self, params: Params, dims: (u32, u32)) -> (usize, usize) {
+        let (cell_w, cell_h) = self.cell_pixels();
         let img_w = if params.src_w > 0 {
             params.src_w
         } else {
@@ -762,5 +915,27 @@ mod tests {
                 free: true,
             }))]
         );
+
+        // 4. iTerm2 OSC 1337 inline image (BEL terminated) + normal OSC 0 continuity.
+        term.feed(b"\x1b]1337;File=inline=0;width=4:AAAA\x07");
+        assert!(term.take_events().is_empty());
+        // Minimal 1x1 GIF89a header ("GIF89a\x01\x00\x01\x00" -> base64 "R0lGODlhAQABAA==")
+        term.feed(b"\x1b]1337;File=inline=1;width=6;height=2:R0lGODlhAQABAA==\x07\x1b]0;ok\x07");
+        let events = term.take_events();
+        assert_eq!(events.len(), 2);
+        match &events[0] {
+            Event::Graphics(GraphicsEvent::Transmit {
+                format: ImageFormat::Png,
+                width: 1,
+                height: 1,
+                placement: Some(p),
+                ..
+            }) => {
+                assert_eq!((p.cols, p.rows), (6, 2));
+                assert!(p.fit_cells);
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+        assert_eq!(events[1], Event::Title("ok".into()));
     }
 }

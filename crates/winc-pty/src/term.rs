@@ -40,13 +40,22 @@ const MAX_OSC: usize = 2 << 20;
 /// 解析器即可释放缓冲。普通的 OSC（标题、目录、链接）远小于该阈值，不受影响。
 const SHRINK_OSC: usize = 64 << 10;
 
-/// 读到 OSC 时的处理阶段。
+/// iTerm2 内联图片协议的 OSC 前缀（`ESC ] 1337;File=...`）。
+const OSC_ITERM2_PREFIX: &[u8] = b"1337;File=";
+
+/// 读到 OSC / APC 时的处理阶段。
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Osc {
-    /// 不在 OSC 中。
+    /// 不在 OSC 或 APC 中。
     Outside,
-    /// 上一段以 ESC 结尾，下一个字节为「]」时进入 OSC。
+    /// 上一段以 ESC 结尾，下一个字节为「]」进入 OSC，为「_」进入 APC。
     Escaped,
+    /// 刚收到 `ESC ]`，正在匹配 [`OSC_ITERM2_PREFIX`]（已匹配的字节数）。
+    Prefix(u8),
+    /// 处于 iTerm2 图片协议 OSC（`ESC ] 1337;File=...`）中，载荷暂存在 `Terminal::apc`。
+    Iterm2,
+    /// iTerm2 OSC 中遇到 ESC：下一个字节为「\」时完成一条图片指令。
+    Iterm2Escaped,
     /// 超过 [`SHRINK_OSC`] 的 OSC 以 ESC 结尾：下一个字节为「\」时 OSC 完整结束并更换解析器。
     LongEscaped,
     /// 处于 OSC 中，附带已交给 `vte` 的字节数。
@@ -129,13 +138,88 @@ impl Terminal {
                     if bytes[0] == b']' {
                         self.parser.advance(&mut self.emu, &bytes[..1]);
                         bytes = &bytes[1..];
-                        self.osc = Osc::Inside(0);
+                        self.osc = Osc::Prefix(0);
                     } else if bytes[0] == b'_' {
                         self.parser.advance(&mut self.emu, &bytes[..1]);
                         bytes = &bytes[1..];
                         self.osc = Osc::ApcStart;
                     } else {
                         self.osc = Osc::Outside;
+                    }
+                }
+                Osc::Prefix(matched) => {
+                    let idx = usize::from(matched);
+                    if bytes[0] == OSC_ITERM2_PREFIX[idx] {
+                        bytes = &bytes[1..];
+                        if idx + 1 == OSC_ITERM2_PREFIX.len() {
+                            self.apc.clear();
+                            self.osc = Osc::Iterm2;
+                        } else {
+                            self.osc = Osc::Prefix(matched + 1);
+                        }
+                    } else {
+                        if idx > 0 {
+                            self.parser
+                                .advance(&mut self.emu, &OSC_ITERM2_PREFIX[..idx]);
+                        }
+                        self.osc = Osc::Inside(idx);
+                    }
+                }
+                Osc::Iterm2 => {
+                    let end = bytes.iter().position(ends);
+                    let take = end.unwrap_or(bytes.len());
+                    if self.apc.len() + take > graphics::MAX_KITTY_APC {
+                        self.apc = Vec::new();
+                        self.parser.advance(&mut self.emu, &[CAN]);
+                        bytes = &bytes[take..];
+                        self.osc = Osc::Discard;
+                        continue;
+                    }
+                    self.apc.extend_from_slice(&bytes[..take]);
+                    bytes = &bytes[take..];
+                    if let Some(b) = bytes.first().copied() {
+                        bytes = &bytes[1..];
+                        match b {
+                            0x07 => {
+                                self.parser.advance(&mut self.emu, &[CAN]);
+                                let payload = std::mem::take(&mut self.apc);
+                                self.emu.handle_iterm2_image(&payload);
+                                if payload.capacity() <= SHRINK_OSC {
+                                    self.apc = payload;
+                                    self.apc.clear();
+                                }
+                                self.osc = Osc::Outside;
+                            }
+                            ESC => self.osc = Osc::Iterm2Escaped,
+                            _ => {
+                                self.apc.clear();
+                                if self.apc.capacity() > SHRINK_OSC {
+                                    self.apc = Vec::new();
+                                }
+                                self.parser.advance(&mut self.emu, &[CAN]);
+                                self.osc = Osc::Outside;
+                            }
+                        }
+                    }
+                }
+                Osc::Iterm2Escaped => {
+                    if bytes[0] == b'\\' {
+                        bytes = &bytes[1..];
+                        self.parser.advance(&mut self.emu, &[CAN]);
+                        let payload = std::mem::take(&mut self.apc);
+                        self.emu.handle_iterm2_image(&payload);
+                        if payload.capacity() <= SHRINK_OSC {
+                            self.apc = payload;
+                            self.apc.clear();
+                        }
+                        self.osc = Osc::Outside;
+                    } else {
+                        self.apc.clear();
+                        if self.apc.capacity() > SHRINK_OSC {
+                            self.apc = Vec::new();
+                        }
+                        self.parser.advance(&mut self.emu, &[ESC]);
+                        self.osc = Osc::Escaped;
                     }
                 }
                 Osc::Inside(len) => {
