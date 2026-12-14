@@ -119,7 +119,7 @@ impl App {
     /// 是否不经询问直接启动 `key`：模块开启，项目未设为不再询问，且用户为该项目启用过同一服务器
     /// 或设置为启动所有项目的语言服务器且项目未指定服务器选项。
     ///
-    /// 在插件指定的存放程序的目录中找到的程序来自项目，只在用户为该项目启用过时自动启动。上次
+    /// 由项目选定或在项目目录中找到的程序，只在用户为该项目启用过时自动启动。上次
     /// 启动失败或异常退出的服务器不再自动启动，避免每打开一个文件就重试一次。由用户启动或重新
     /// 启动时再次尝试。
     pub(super) fn auto_starts_lsp(&self, key: &ServerKey) -> bool {
@@ -133,7 +133,7 @@ impl App {
                 .is_some_and(|server| server.client.is_none() && server.error.is_some())
     }
 
-    /// `key` 的程序是否是查找时在插件指定的存放程序的目录里找到的。
+    /// `key` 的程序是否由项目选定或来自项目目录。
     fn project_lsp_program(&self, key: &ServerKey) -> bool {
         self.lsp
             .probes

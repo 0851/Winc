@@ -558,6 +558,8 @@ pub struct Config {
     ///
     /// 第一项为主服务器：只能取一个结果的请求先交给它。
     pub lsp_commands: BTreeMap<String, Vec<crate::LspCommand>>,
+    /// 项目按语言选用的服务器程序名（只在项目配置中读取）。
+    pub lsp_select: BTreeMap<String, String>,
     /// 各语言服务器的设置，键是服务器的程序名（不含扩展名，如 `rust-analyzer`）。
     pub lsp_servers: BTreeMap<String, LspServer>,
 }
