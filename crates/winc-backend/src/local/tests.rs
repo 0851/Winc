@@ -41,20 +41,22 @@ fn files_held_open_are_replaced_by_moving_them_aside() {
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
-/// 回归（macOS）：SMB 共享不支持 `F_FULLFSYNC`，`sync_all` 以 `ENOTSUP` 失败，保存曾因此报
-/// 「Operation not supported」。
+/// 回归（macOS）：SMB、`WebDAV` 等网络卷不支持 `F_FULLFSYNC`，`sync_all` 会以 `ENOTSUP`、
+/// `ENOTTY` 或 `EINVAL` 失败，保存曾因此报错。
 ///
-/// 改用 `fsync`；其他错误仍然返回，且不再尝试 `fsync`。
+/// 这些错误改用 `fsync`（`fsync` 失败时仍向上返回）；其他错误（如 `EIO`）直接返回，不再尝试 `fsync`。
 #[cfg(target_vendor = "apple")]
 #[test]
 fn volumes_without_full_sync_fall_back_to_fsync() {
     use std::io::Error;
-    let unsupported = || Err(Error::from_raw_os_error(libc::ENOTSUP));
     let failed = || Err(Error::from_raw_os_error(libc::EIO));
 
-    assert!(sync_fallback(unsupported(), || Ok(())).is_ok());
-    let error = sync_fallback(unsupported(), failed).unwrap_err();
-    assert_eq!(error.raw_os_error(), Some(libc::EIO));
+    for code in [libc::ENOTSUP, libc::ENOTTY, libc::EINVAL] {
+        let unsupported = || Err(Error::from_raw_os_error(code));
+        assert!(sync_fallback(unsupported(), || Ok(())).is_ok(), "{code}");
+        let error = sync_fallback(unsupported(), failed).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::EIO), "{code}");
+    }
     let error = sync_fallback(failed(), || panic!("不应改用 fsync")).unwrap_err();
     assert_eq!(error.raw_os_error(), Some(libc::EIO));
 }

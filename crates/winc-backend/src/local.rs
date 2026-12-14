@@ -217,7 +217,7 @@ pub fn create_temporary(
 ///
 /// macOS 上标准库的 `sync_all` 使用 `F_FULLFSYNC`，要等磁盘控制器清空写缓存，外置磁盘和网络卷上
 /// 明显更慢，因此改用只保证写入顺序的 `F_BARRIERFSYNC`：断电后磁盘上是完整的旧文件或新文件。
-/// SMB 等网络卷不支持这两个命令时改用 `fsync`。
+/// SMB、`WebDAV` 等网络卷不支持这两个命令时改用 `fsync`。
 ///
 /// # Errors
 ///
@@ -242,15 +242,23 @@ pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
     })
 }
 
-/// `full` 是 `sync_all`（`F_FULLFSYNC`）的结果：文件系统不支持它（`ENOTSUP`）时改用 `fsync`；
-/// 其他错误（如 `EIO`）照常返回。
+/// `full` 是 `sync_all`（`F_FULLFSYNC`）的结果：文件系统不支持该 `fcntl`（如 SMB 返回 `ENOTSUP`、
+/// `WebDAV` 返回 `ENOTTY`、部分虚拟文件系统返回 `EINVAL`）时改用 `fsync`；其他错误（如 `EIO`）
+/// 照常返回。
 #[cfg(target_vendor = "apple")]
 fn sync_fallback(
     full: std::io::Result<()>,
     fsync: impl FnOnce() -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     match full {
-        Err(e) if e.raw_os_error() == Some(libc::ENOTSUP) => fsync(),
+        Err(e)
+            if matches!(
+                e.raw_os_error(),
+                Some(libc::ENOTSUP | libc::ENOTTY | libc::EINVAL)
+            ) =>
+        {
+            fsync()
+        }
         other => other,
     }
 }
