@@ -229,17 +229,10 @@ pub fn wildcard(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: R
     );
 }
 
-/// 绘制「仅在打开的文件中搜索」图标，约 12×12：打开的文件。
+/// 绘制「仅在已打开文件中搜索」图标，约 12×12：叠放的文件，区别于顶部「在编辑器中打开结果」的
+/// [`Icon::FileOpen`]。
 pub fn open_files(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    draw(
-        frame,
-        Icon::FileOpen,
-        center,
-        12.0,
-        RING_STROKE,
-        color,
-        clip,
-    );
+    draw(frame, Icon::Files, center, 12.0, RING_STROKE, color, clip);
 }
 
 /// 绘制「全部展开」图标，约 12×12，与「全部折叠」成对：卡片相同，卡片内是加号。
