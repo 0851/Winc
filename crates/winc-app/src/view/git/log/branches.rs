@@ -88,7 +88,10 @@ pub(super) fn draw_branches(
     let opened = parts.branches.w >= parts.branches_w;
     let lane = Lane {
         names: &app.git.log.branch_names,
-        content: (list_x + 6.0 + ROW_PAD, (list_w - 12.0 - 2.0 * ROW_PAD).max(0.0)),
+        content: (
+            list_x + 6.0 + ROW_PAD,
+            (list_w - 12.0 - 2.0 * ROW_PAD).max(0.0),
+        ),
         clip: list_clip,
         // 全名可以伸到提交列表上面，右边留 8 逻辑像素；打开、关闭途中不伸出。
         spill: opened.then_some(parts.list.right() - 8.0),

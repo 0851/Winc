@@ -281,6 +281,45 @@ pub fn move_to_trash(path: &Path) -> io::Result<()> {
     }
 }
 
+/// 批量把本机路径移到系统废纸篓：Windows 上走单次 `SHFileOperationW` 批量调用，避免大批量回滚或
+/// 删除时按文件逐个弹窗确认；其他平台逐项移入废纸篓。
+pub fn move_all_to_trash(
+    paths: &[std::path::PathBuf],
+) -> Vec<(std::path::PathBuf, io::Result<()>)> {
+    #[cfg(windows)]
+    {
+        let mut results = Vec::new();
+        let mut batch = Vec::new();
+        for path in paths {
+            if let Err(e) = winc_backend::ensure_local(path) {
+                results.push((path.clone(), Err(e)));
+            } else if has_no_trash(path, true) {
+                results.push((path.clone(), winc_backend::fs::remove_all(path)));
+            } else {
+                batch.push(path.clone());
+            }
+        }
+        if !batch.is_empty() {
+            match crate::windows::move_all_to_recycle_bin(&batch) {
+                Ok(()) => results.extend(batch.into_iter().map(|p| (p, Ok(())))),
+                Err(e) => {
+                    if let Some(first) = batch.into_iter().next() {
+                        results.push((first, Err(e)));
+                    }
+                }
+            }
+        }
+        results
+    }
+    #[cfg(not(windows))]
+    {
+        paths
+            .iter()
+            .map(|path| (path.clone(), move_to_trash(path)))
+            .collect()
+    }
+}
+
 /// 在文件管理器中显示并选中 `path`。
 ///
 /// Windows 上经 shell 的 `SHOpenFolderAndSelectItems`，macOS 以外的 Unix 平台上经 D-Bus 的

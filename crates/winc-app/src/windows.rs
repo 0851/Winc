@@ -68,19 +68,28 @@ pub fn wheel_scroll_amounts() -> (Option<u32>, u32) {
     )
 }
 
-/// 把文件或目录 `path` 移到回收站。
+/// 把多个文件或目录一次性移到回收站（`SHFileOperationW` 单次批量调用），避免批量回滚或
+/// 删除时按文件逐个触发系统确认弹窗。
 ///
-/// 放不进回收站的项（太大、在网络位置上）由系统先询问是否彻底删除，不会直接删除；用户在询问时
-/// 取消也算失败。
+/// 放不进回收站的项（太大、在网络位置上）由系统统一询问一次是否彻底删除，不会直接删除；
+/// 用户取消也算失败。
 ///
 /// # Errors
 ///
 /// 系统没能移动（文件正被占用、没有权限等）或用户取消时返回 `io::Error`。
 #[allow(unsafe_code)] // SHFileOperationW
-pub fn move_to_recycle_bin(path: &Path) -> io::Result<()> {
-    let path = std::path::absolute(path)?;
+pub fn move_all_to_recycle_bin(paths: &[std::path::PathBuf]) -> io::Result<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
     // 可以一次给多个路径：各以 NUL 结尾，最后再多一个 NUL。
-    let from: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
+    let mut from: Vec<u16> = Vec::new();
+    for path in paths {
+        let abs = std::path::absolute(path)?;
+        from.extend(abs.as_os_str().encode_wide());
+        from.push(0);
+    }
+    from.push(0);
     let mut operation = SHFILEOPSTRUCTW {
         hwnd: std::ptr::null_mut(),
         wFunc: FO_DELETE,
@@ -112,6 +121,15 @@ pub fn move_to_recycle_bin(path: &Path) -> io::Result<()> {
         )));
     }
     Ok(())
+}
+
+/// 把 `path` 移到系统回收站。
+///
+/// # Errors
+///
+/// 系统没能移动（文件正被占用、没有权限等）或用户取消时返回 `io::Error`。
+pub fn move_to_recycle_bin(path: &Path) -> io::Result<()> {
+    move_all_to_recycle_bin(&[path.to_path_buf()])
 }
 
 /// 系统有没有终端要用的伪终端接口（ConPTY，Windows 10 1809 起才有）。

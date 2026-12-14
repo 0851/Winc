@@ -310,7 +310,18 @@ impl App {
             return;
         };
         let (trash, paths) = (self.trash, paths.to_vec());
+        let batch_local = !permanent
+            && paths.len() > 1
+            && !paths.iter().any(|p| winc_backend::is_remote(p))
+            && std::ptr::fn_addr_eq(
+                trash,
+                crate::system::move_to_trash as fn(&std::path::Path) -> std::io::Result<()>,
+            );
         let delete = move || {
+            if batch_local {
+                let pairs = crate::system::move_all_to_trash(&paths);
+                return pairs.into_iter().unzip();
+            }
             let remove = |path: &PathBuf| match permanent || winc_backend::is_remote(path) {
                 true => winc_backend::fs::remove_all(path),
                 false => trash(path),
