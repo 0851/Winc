@@ -176,3 +176,33 @@ fn plugin_highlighting_rejects_a_link_outside_the_plugin_folder() {
     assert!(plugin_has_problem(&app, 0, "link.syntax:1:"));
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn a_plugin_language_extending_a_built_in_language_uses_its_highlighting() {
+    let dir = search_folder("plugin-highlight-extends");
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        "processing",
+        r#"{
+        "id":"processing","name":"Processing","version":"1.0.0","winc":">=0.2.0",
+        "contributes":{"languages":[
+            {"id":"processing","name":"Processing","extends":"java","extensions":["pde"]}
+        ]}
+    }"#,
+    );
+    let file = dir.join("sketch.pde");
+    fs::write(&file, b"public class Sketch {}\n").unwrap();
+
+    let mut app = app_with(&file, false);
+    enable(
+        &mut app,
+        &["processing"],
+        Arc::new(PluginCatalog::load(root, &[], || true)),
+    );
+    let language = app.editor.active().unwrap().highlighter.language();
+    assert_eq!(language.id, "processing");
+    assert!(app.plugin_registry().is_none());
+    assert!(tokens(&mut app, 0).contains(&TokenKind::Keyword));
+    delete_for_test(&dir).unwrap();
+}
