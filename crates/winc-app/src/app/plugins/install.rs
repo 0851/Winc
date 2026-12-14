@@ -2,9 +2,11 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use winc_config::plugin::Binary;
 use winc_config::{PluginSource, files::canonicalize, plugin::relative_path};
 use winc_preview::zip::Archive;
 
+use super::binaries::{self, BIN_DIR, DIGEST_FILE};
 use super::sources::{self, Candidate, PluginFound};
 use super::*;
 use crate::layout::PluginDoc;
@@ -76,16 +78,28 @@ pub struct InstallPlugin {
     changelog: Option<Arc<str>>,
     /// 更新时新版本的版本号和目录内容都与已安装的相同：不替换目录，只记下新的来源。
     pub(super) unchanged: bool,
+    /// 清单为本机声明的预编译程序，安装时下载并解压到 [`BIN_DIR`]。没有声明时为 `None`。
+    binary: Option<Binary>,
 }
 
 impl InstallPlugin {
-    /// 更新时调用：比较新版本与已安装的插件，版本号和目录内容都相同时记下。
+    /// 更新时调用：比较新版本与已安装的插件，版本号和目录内容都相同时记下。声明了预编译程序
+    /// 时，已安装的程序压缩包也须与清单中的 SHA-256 相同。
     pub(super) fn check_unchanged(&mut self) {
+        let binary = self.binary.as_ref();
         self.unchanged = self.archive.is_none()
             && self.old.as_ref().is_some_and(|(path, version)| {
                 version.as_deref() == Some(self.version.as_str())
-                    && same_content(&self.source, path)
+                    && same_content(&self.source, path, binary.is_some())
+                    && binary.is_none_or(|binary| {
+                        binaries::installed_digest(path).is_some_and(|d| d == binary.sha256)
+                    })
             });
+    }
+
+    /// 安装前提示的下载说明，没有预编译程序要下载时为 `None`。
+    pub(super) fn download_line(&self) -> Option<String> {
+        self.binary.as_ref().map(binaries::download_line)
     }
 }
 
@@ -363,6 +377,7 @@ fn prepare_plugin_at(
         .then(|| docs::PluginDocs::find(&source))
         .and_then(|docs| docs::read_doc(docs.get(PluginDoc::Changelog)?).ok())
         .map(Arc::from);
+    let binary = binaries::for_machine(&plugin)?;
     Ok(InstallPlugin {
         source,
         archive,
@@ -376,6 +391,7 @@ fn prepare_plugin_at(
         temp: None,
         changelog,
         unchanged: false,
+        binary,
     })
 }
 
@@ -509,18 +525,24 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 /// 目录 `from` 复制后的内容是否与已安装的插件目录 `installed` 相同：各层条目的名称和种类相同，
 /// 文件的内容和可执行位相同。`from` 顶层的 `.git` 和各层的 [`FINDER_ICON`] 不复制，也不比较。
-fn same_content(from: &Path, installed: &Path) -> bool {
-    let list = |dir: &Path, top: bool| {
+/// `downloaded` 为真时两侧顶层的 [`BIN_DIR`] 由下载的程序替换，同样不比较。
+fn same_content(from: &Path, installed: &Path, downloaded: bool) -> bool {
+    let list = |dir: &Path, top: bool, source: bool| {
         let entries = fs::read_dir(dir).ok()?;
         let mut kinds = entries
             .map(|entry| entry.ok().map(|entry| (entry.name, entry.kind)))
             .collect::<Option<std::collections::BTreeMap<_, _>>>()?;
-        kinds.retain(|name, _| !(top && name == ".git") && name != FINDER_ICON);
+        kinds.retain(|name, _| {
+            !(top && source && name == ".git")
+                && !(top && downloaded && name == BIN_DIR)
+                && name != FINDER_ICON
+        });
         Some(kinds)
     };
     let mut dirs = vec![(from.to_path_buf(), installed.to_path_buf(), true)];
     while let Some((from, installed, top)) = dirs.pop() {
-        let (Some(left), Some(right)) = (list(&from, top), list(&installed, false)) else {
+        let (Some(left), Some(right)) = (list(&from, top, true), list(&installed, top, false))
+        else {
             return false;
         };
         if left != right {
@@ -542,7 +564,12 @@ fn same_content(from: &Path, installed: &Path) -> bool {
 /// [`sources::zip_metadata`] 不解压。
 fn unpack(source: &Path, into: &Path, prefix: &str) -> Result<(), String> {
     let bytes = fs::read(source).map_err(path_problem(source))?;
-    let zip = Archive::open(&bytes).map_err(|_| invalid())?;
+    unpack_bytes(&bytes, into, prefix)
+}
+
+/// 同 [`unpack`]，压缩包的内容 `bytes` 已在内存中。
+fn unpack_bytes(bytes: &[u8], into: &Path, prefix: &str) -> Result<(), String> {
+    let zip = Archive::open(bytes).map_err(|_| invalid())?;
     let mut seen = std::collections::BTreeSet::new();
     for (index, name) in zip.names().enumerate() {
         let Some(name) = name.strip_prefix(prefix).filter(|name| !name.is_empty()) else {
@@ -624,19 +651,39 @@ fn lock_plugins(root: &Path) -> Result<std::fs::File, String> {
     Ok(file)
 }
 
+/// 用下载的压缩包 `bytes` 替换插件目录 `data` 中的 [`BIN_DIR`]，并记下压缩包的 SHA-256。
+fn place_binary(data: &Path, binary: &Binary, bytes: &[u8]) -> Result<(), String> {
+    let dir = data.join(BIN_DIR);
+    if let Err(error) = fs::remove_all(&dir)
+        && !fs::is_absent(&error)
+    {
+        return Err(path_problem(&dir)(error));
+    }
+    fs::create_dir(&dir).map_err(path_problem(&dir))?;
+    unpack_bytes(bytes, &dir, "")?;
+    let digest = dir.join(DIGEST_FILE);
+    fs::create_new(&digest, binary.sha256.as_bytes()).map_err(path_problem(&digest))
+}
+
 fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
     let InstallPlugin {
         source,
         archive,
         root,
         id,
+        name,
         version,
         old,
         git_source,
         git_tree,
         temp,
+        binary,
         ..
     } = prepared;
+    // 下载在持有插件目录的锁之前进行，不阻塞其他窗口读取插件。
+    let downloaded = (binary.as_ref())
+        .map(|binary| binaries::download(&name, binary))
+        .transpose()?;
     let _lock = lock_plugins(&root)?;
     cleanup_stale_temps_locked(&root);
     if installed(&root, &id)? != old {
@@ -662,10 +709,17 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
             copy_folder(&source, &data)?
         }
         let plugin = read_manifest(&data)?;
-        if plugin.id != id || plugin.version != version {
+        if plugin.id != id
+            || plugin.version != version
+            || binaries::selected(&plugin) != binary.as_ref()
+        {
             return Err(t!("settings-plugin-install-changed").to_owned());
         }
-        let replaced_locally = old.is_some() && git_source.is_none() && !same_content(&data, &dest);
+        if let (Some(binary), Some(bytes)) = (&binary, &downloaded) {
+            place_binary(&data, binary, bytes)?;
+        }
+        let replaced_locally =
+            old.is_some() && git_source.is_none() && !same_content(&data, &dest, binary.is_some());
         if old.is_some() {
             let name = dest.file_name().and_then(std::ffi::OsStr::to_str);
             let marker = name.unwrap_or_default().as_bytes();
@@ -775,6 +829,10 @@ impl App {
                 if plugin.git_source.is_none() {
                     detail.push('\n');
                     detail.push_str(t!("settings-plugin-replace-reapprove"));
+                }
+                if let Some(line) = plugin.download_line() {
+                    detail.push('\n');
+                    detail.push_str(&line);
                 }
                 let sequenced = self.plugin_update_confirming(&plugin.id);
                 let changelog = plugin.changelog.clone().map(|text| {

@@ -13,6 +13,7 @@ use super::*;
 
 mod authoring;
 pub(crate) mod background;
+mod binaries;
 mod candidates;
 mod choose;
 pub(crate) mod code;
