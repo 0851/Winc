@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use windows_sys::Win32::Foundation::HANDLE;
-use windows_sys::Win32::System::Console::{COORD, HPCON};
+use windows_sys::Win32::System::Console::{COORD, HPCON, PSEUDOCONSOLE_INHERIT_CURSOR};
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
     LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
@@ -144,7 +144,7 @@ fn load() -> Option<Api> {
             create: std::mem::transmute::<unsafe extern "system" fn() -> isize, Create>(create),
             resize: std::mem::transmute::<unsafe extern "system" fn() -> isize, Resize>(resize),
             close: std::mem::transmute::<unsafe extern "system" fn() -> isize, Close>(close),
-            flags: PSEUDOCONSOLE_GLYPH_WIDTH_GRAPHEMES,
+            flags: PSEUDOCONSOLE_GLYPH_WIDTH_GRAPHEMES | PSEUDOCONSOLE_INHERIT_CURSOR,
             repaints_on_resize: false,
         })
     }
