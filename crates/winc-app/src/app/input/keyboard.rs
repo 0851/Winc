@@ -172,12 +172,7 @@ impl App {
             self.on_key_plugin_input(event, &base, cmd);
             return;
         }
-        // 设置浮层是模态的：打开期间只处理它自己的按键，其他快捷键不会传到下层。
-        if self.settings.open {
-            self.on_key_settings(event, &base, cmd);
-            return;
-        }
-        // 新建工作树对话框也是模态窗口。
+        // 独立设置页上的表单优先接收按键，Esc 只取消当前操作。
         if self.overlays.form_dialog.is_some() {
             if self.picker_chooses_form_base() {
                 if cmd && base == "v" {
@@ -188,6 +183,10 @@ impl App {
                 return;
             }
             self.on_key_dialog(event, &base, cmd);
+            return;
+        }
+        if self.settings.open {
+            self.on_key_settings(event, &base, cmd);
             return;
         }
 

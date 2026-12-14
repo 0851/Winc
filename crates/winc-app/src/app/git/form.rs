@@ -352,11 +352,17 @@ impl App {
             self.close_prompt();
         }
         self.finish_name_input();
-        self.close_settings();
-
-        let back = match self.focus {
-            focus @ (Focus::Editor | Focus::Tree | Focus::CommitList | Focus::Terminal) => focus,
-            _ => Focus::Editor,
+        // 独立设置窗口承载插件安装表单，关闭设置会连同下载进度和错误提示一起隐藏。
+        let back = if self.is_settings_window() {
+            Focus::Settings
+        } else {
+            self.close_settings();
+            match self.focus {
+                focus @ (Focus::Editor | Focus::Tree | Focus::CommitList | Focus::Terminal) => {
+                    focus
+                }
+                _ => Focus::Editor,
+            }
         };
         self.overlays.form_dialog = Some(FormDialog {
             kind,

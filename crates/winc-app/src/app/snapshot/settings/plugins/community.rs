@@ -125,6 +125,46 @@ const COMMUNITY_SAMPLE: &[u8] = br#"{
 }"#;
 
 #[test]
+fn standalone_community_install_keeps_errors_visible_and_accepts_retry_and_cancel() {
+    let dir = search_folder("settings-community-install");
+    let mut app = super::git::plugin_app(&dir, &dir.join("plugins"));
+    app.window.settings_only = true;
+    // 指向不存在的 Git，确定性地触发下载失败，不访问社区仓库。
+    app.config.git_path = Some("winc-test-missing-git".into());
+    app.git.tool.forget();
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Plugins);
+    app.load_community_body_for_test(COMMUNITY_SAMPLE);
+    click_part(&mut app, SettingsPart::Action(Setting::CommunityPlugin(0)));
+    assert!(!app.window.hidden);
+    assert_eq!(app.focus, Focus::Dialog);
+    paint(&mut app);
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    assert!(dialog.error.is_some());
+    assert!(dialog.confirm_width.is_some());
+    shoot_if_asked(&mut app, "settings-community-install-error");
+
+    // 重新提交会再次返回错误；取消后同一个插件列表仍可操作。
+    app.overlays.form_dialog.as_mut().unwrap().error = None;
+    let confirm = app.dialog_layout().confirm;
+    click(
+        &mut app,
+        (confirm.x + confirm.w / 2.0, confirm.y + confirm.h / 2.0),
+    );
+    assert!(app.overlays.form_dialog.as_ref().unwrap().error.is_some());
+    let cancel = app.dialog_layout().cancel;
+    click(
+        &mut app,
+        (cancel.x + cancel.w / 2.0, cancel.y + cancel.h / 2.0),
+    );
+    assert!(app.overlays.form_dialog.is_none());
+    assert_eq!(app.focus, Focus::Settings);
+    assert!(!app.window.hidden);
+    assert_eq!(app.settings_layout().page, SettingsPage::Plugins);
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
 fn community_list_inline_consent_installed_and_snapshots() {
     let dir = search_folder("settings-plugins-community");
     let root = dir.join("plugins");
