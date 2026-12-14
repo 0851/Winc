@@ -371,6 +371,10 @@ cmd-toggle-preview = 切換預覽
 cmd-show-preview-source = 僅顯示原始碼
 cmd-show-preview-split = 分欄顯示原始碼與預覽
 cmd-show-preview-only = 僅顯示預覽
+cmd-preview-with = 選擇預覽方式…
+cmd-preview-reveal = 在預覽中顯示
+cmd-preview-source = 前往原始碼
+cmd-preview-builtin = Winc 內建預覽
 
 ## 執行命令時的提示
 
@@ -497,6 +501,7 @@ cmd-clear-recent = 清空最近列表
 
 cmd-insert-snippet = 插入程式碼片段…
 cmd-new-plugin = 外掛：新建外掛…
+cmd-new-code-plugin = 外掛：新增程式碼外掛…
 cmd-edit-snippets = 編輯程式碼片段
 cmd-edit-project-snippets = 編輯專案程式碼片段
 completion-kind-snippet = 程式碼片段
