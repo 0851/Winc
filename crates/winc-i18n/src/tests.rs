@@ -112,6 +112,9 @@ fn chinese_tags_pick_the_script_matching_locale() {
     assert_eq!(Locale::matching("zh-Hant"), Some(Locale::ZhHant));
     assert_eq!(Locale::matching("zh-Hant-HK"), Some(Locale::ZhHant));
     assert_eq!(Locale::matching("zh_HK"), Some(Locale::ZhHant));
+    assert_eq!(Locale::matching("zh-TW"), Some(Locale::ZhHant));
+    assert_eq!(Locale::matching("zh_TW"), Some(Locale::ZhHant));
+    assert_eq!(Locale::matching("yue-Hant-HK"), Some(Locale::ZhHant));
     assert_eq!(Locale::matching("zh-Hans-HK"), Some(Locale::ZhCn));
     assert_eq!(Locale::matching("en-GB"), Some(Locale::EnUs));
     assert_eq!(Locale::matching("fr-FR"), None);

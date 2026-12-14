@@ -55,30 +55,35 @@ impl Locale {
         self.tag().parse().expect("内置的语言标签合法")
     }
 
-    /// 返回与 BCP 47 语言标签 `tag` 最接近的受支持语言；先比较语言子标签。
+    /// 返回与 BCP 47 语言标签 `tag` 最接近的受支持语言，先比较语言子标签。
     ///
-    /// 中文按文字系统区分：标签带繁体文字系统（`Hant`），或地区为香港、澳门的，对应繁体中文；
-    /// 其余中文标签（如 `zh-Hans-CN`、`zh-CN`）对应简体中文。`en-GB` 对应英文。
+    /// 中文按文字系统区分，规则与文字渲染选择字形的规则一致。标签带简体文字系统（`Hans`）的对应
+    /// 简体中文，不论地区。其余标签中，带繁体文字系统（`Hant`）或地区为台湾、香港、澳门的，
+    /// 以及粤语（`yue`）标签，对应繁体中文。其他中文标签（如 `zh`、`zh-CN`）对应简体中文。
+    /// `en-GB` 对应英文。
     pub fn matching(tag: &str) -> Option<Locale> {
         // macOS 返回的标签可能带 `_` 或 `@` 后缀（如 `zh_CN`、`en_US@rg=cnzzzz`）。
         let tag = tag.split('@').next().unwrap_or(tag).replace('_', "-");
         let langid: LanguageIdentifier = tag.parse().ok()?;
         match langid.language.as_str() {
-            "zh" => Some(Self::chinese(&langid)),
+            "zh" | "yue" => Some(Self::chinese(&langid)),
             "en" => Some(Locale::EnUs),
             _ => None,
         }
     }
 
-    /// 返回中文标签 `langid` 对应的语言：繁体文字系统，或香港、澳门地区，用繁体中文。
+    /// 返回中文或粤语标签 `langid` 对应的语言，规则见 [`Locale::matching`]。
     fn chinese(langid: &LanguageIdentifier) -> Locale {
-        let traditional_script = langid.script.is_some_and(|script| script.as_str() == "Hant");
-        let traditional_region = langid
-            .region
-            .is_some_and(|region| matches!(region.as_str(), "HK" | "MO"));
-        // 明确标为简体文字系统的标签，即使地区为香港、澳门也用简体。
-        let simplified_script = langid.script.is_some_and(|script| script.as_str() == "Hans");
-        if traditional_script || (traditional_region && !simplified_script) {
+        let script = langid.script.as_ref().map(|script| script.as_str());
+        if script == Some("Hans") {
+            return Locale::ZhCn;
+        }
+        let traditional = script == Some("Hant")
+            || langid.language.as_str() == "yue"
+            || langid
+                .region
+                .is_some_and(|region| matches!(region.as_str(), "TW" | "HK" | "MO"));
+        if traditional {
             Locale::ZhHant
         } else {
             Locale::ZhCn
