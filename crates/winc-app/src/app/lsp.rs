@@ -204,6 +204,8 @@ struct Sent {
     synced: bool,
     /// 最后排入同步队列的文档版本。
     revision: u64,
+    /// 本会话最近一次采用的 `publishDiagnostics` 版本号，用于拒绝乱序到达的旧诊断。
+    diagnostic_version: Option<i32>,
     /// 最近发布的诊断中的错误和警告数。
     counts: (usize, usize),
     /// 最近拉取的诊断中的错误和警告数。
@@ -1154,6 +1156,7 @@ impl App {
                         version: 1,
                         synced: caps.sync.change != winc_lsp::SyncKind::None,
                         revision: doc.revision,
+                        diagnostic_version: None,
                         counts: (0, 0),
                         pulled: (0, 0),
                     };
@@ -1364,10 +1367,11 @@ impl App {
     }
 }
 
-/// 采用与文档当前版本相符的诊断，返回诊断已更新的已打开文档，以及诊断是否应进入问题缓存。
+/// 采用未早于已接受诊断版本的诊断，返回诊断已更新的已打开文档，以及诊断是否应进入问题缓存。
 ///
-/// 带版本且与已发送版本不符，或文档在已发送版本之后已经修改的诊断整条忽略。不接收文档改动
-/// 通知的服务器（如 `bacon-ls`，仅在保存时检查磁盘文件）由自身维护版本计数，不比较协议版本。
+/// 乱序到达的旧诊断版本，或文档在已发送版本之后已经修改的诊断整条忽略。部分接收 `didChange` 的
+/// 服务器（如开启 `updateOnInsert` 的 `bacon-ls`）在 `publishDiagnostics` 中仍使用自身维护的单调
+/// 计数，因此不要求与客户端文档版本号相等。
 fn take_diagnostics(
     session: &mut Session,
     editor: &mut winc_editor::Editor,
@@ -1377,7 +1381,10 @@ fn take_diagnostics(
     else {
         return (None, true);
     };
-    if sent.version_stale(diagnostics.version) {
+    if matches!(
+        (sent.diagnostic_version, diagnostics.version),
+        (Some(last), Some(v)) if v < last
+    ) {
         return (None, false);
     }
     let Some(doc) = editor.document_mut(id) else {
@@ -1385,6 +1392,9 @@ fn take_diagnostics(
     };
     if !doc.set_lsp_diagnostics(sent.server, sent.revision, diagnostics.items.clone()) {
         return (None, false);
+    }
+    if let Some(version) = diagnostics.version {
+        sent.diagnostic_version = Some(version);
     }
     sent.counts = counts(&diagnostics.items);
     (Some(id), true)
