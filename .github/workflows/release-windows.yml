@@ -10,6 +10,11 @@ on:
         description: arm64 or x64
         required: true
         type: string
+      signing:
+        description: "Windows signing provider override: auto, signpath, pfx, or none"
+        required: false
+        type: string
+        default: auto
 
 permissions:
   actions: read
@@ -47,27 +52,62 @@ jobs:
           source-sha: ${{ inputs.source-sha }}
       - name: Select Windows signing provider
         env:
+          REQUESTED_PROVIDER: ${{ inputs.signing }}
+          VAR_PROVIDER: ${{ vars.WINDOWS_SIGNING_PROVIDER }}
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
           SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
           SIGNPATH_SIGNING_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY }}
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
         run: |
-          if [[ -n "$SIGNPATH_API_TOKEN" || -n "$SIGNPATH_ORGANIZATION_ID" || -n "$SIGNPATH_PROJECT_SLUG" ]]; then
-            if [[ -z "$SIGNPATH_API_TOKEN" || -z "$SIGNPATH_ORGANIZATION_ID" || -z "$SIGNPATH_PROJECT_SLUG" ]]; then
-              echo "::error::Incomplete SignPath configuration: set SIGNPATH_API_TOKEN, SIGNPATH_ORGANIZATION_ID, and SIGNPATH_PROJECT_SLUG together"
-              exit 1
-            fi
-            {
-              echo "WINDOWS_SIGNING_PROVIDER=signpath"
-              echo "SIGNPATH_POLICY=${SIGNPATH_SIGNING_POLICY:-release-signing}"
-            } >> "$GITHUB_ENV"
-          elif [[ -n "$WINDOWS_CERTIFICATE" ]]; then
-            echo "WINDOWS_SIGNING_PROVIDER=pfx" >> "$GITHUB_ENV"
-          else
-            echo "::warning::No Windows signing provider configured; building an unsigned Windows installer"
-            echo "WINDOWS_SIGNING_PROVIDER=none" >> "$GITHUB_ENV"
+          choice="${REQUESTED_PROVIDER:-auto}"
+          if [[ "$choice" == "auto" && -n "$VAR_PROVIDER" ]]; then
+            choice="$VAR_PROVIDER"
           fi
+          case "$choice" in
+            none)
+              echo "::notice::Windows signing disabled by configuration (none); building an unsigned Windows installer"
+              echo "WINDOWS_SIGNING_PROVIDER=none" >> "$GITHUB_ENV"
+              ;;
+            signpath)
+              if [[ -z "$SIGNPATH_API_TOKEN" || -z "$SIGNPATH_ORGANIZATION_ID" || -z "$SIGNPATH_PROJECT_SLUG" ]]; then
+                echo "::error::SignPath signing requested, but SIGNPATH_API_TOKEN, SIGNPATH_ORGANIZATION_ID, and SIGNPATH_PROJECT_SLUG must all be set"
+                exit 1
+              fi
+              {
+                echo "WINDOWS_SIGNING_PROVIDER=signpath"
+                echo "SIGNPATH_POLICY=${SIGNPATH_SIGNING_POLICY:-release-signing}"
+              } >> "$GITHUB_ENV"
+              ;;
+            pfx)
+              if [[ -z "$WINDOWS_CERTIFICATE" ]]; then
+                echo "::error::PFX signing requested, but WINDOWS_CERTIFICATE is not set"
+                exit 1
+              fi
+              echo "WINDOWS_SIGNING_PROVIDER=pfx" >> "$GITHUB_ENV"
+              ;;
+            auto|"")
+              if [[ -n "$SIGNPATH_API_TOKEN" || -n "$SIGNPATH_ORGANIZATION_ID" || -n "$SIGNPATH_PROJECT_SLUG" ]]; then
+                if [[ -z "$SIGNPATH_API_TOKEN" || -z "$SIGNPATH_ORGANIZATION_ID" || -z "$SIGNPATH_PROJECT_SLUG" ]]; then
+                  echo "::error::Incomplete SignPath configuration: set SIGNPATH_API_TOKEN, SIGNPATH_ORGANIZATION_ID, and SIGNPATH_PROJECT_SLUG together"
+                  exit 1
+                fi
+                {
+                  echo "WINDOWS_SIGNING_PROVIDER=signpath"
+                  echo "SIGNPATH_POLICY=${SIGNPATH_SIGNING_POLICY:-release-signing}"
+                } >> "$GITHUB_ENV"
+              elif [[ -n "$WINDOWS_CERTIFICATE" ]]; then
+                echo "WINDOWS_SIGNING_PROVIDER=pfx" >> "$GITHUB_ENV"
+              else
+                echo "::warning::No Windows signing provider configured; building an unsigned Windows installer"
+                echo "WINDOWS_SIGNING_PROVIDER=none" >> "$GITHUB_ENV"
+              fi
+              ;;
+            *)
+              echo "::error::Invalid Windows signing provider '$choice' (expected auto, signpath, pfx, or none)"
+              exit 1
+              ;;
+          esac
       - name: Import Windows code-signing certificate
         if: env.WINDOWS_SIGNING_PROVIDER == 'pfx'
         shell: pwsh

@@ -24,6 +24,11 @@ on:
         type: choice
         options: [auto, github, avrea]
         default: auto
+      windows_signing:
+        description: "Windows signing provider; auto follows WINDOWS_SIGNING_PROVIDER or detected credentials"
+        type: choice
+        options: [auto, signpath, pfx, none]
+        default: auto
 
 permissions:
   contents: read
@@ -48,8 +53,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           MACOS_RUNNER: ${{ inputs.macos_runner }}
+          WINDOWS_SIGNING: ${{ inputs.windows_signing }}
         run: |
-          gh workflow run release.yml --ref "refs/tags/$RELEASE_TAG" -f macos_runner="$MACOS_RUNNER"
+          gh workflow run release.yml --ref "refs/tags/$RELEASE_TAG" -f macos_runner="$MACOS_RUNNER" -f windows_signing="$WINDOWS_SIGNING"
           echo "Release $RELEASE_TAG dispatched in its tag context." >> "$GITHUB_STEP_SUMMARY"
 
   prepare:
@@ -234,6 +240,7 @@ jobs:
     with:
       source-sha: ${{ needs.prepare.outputs.source-sha }}
       arch: x64
+      signing: ${{ inputs.windows_signing || 'auto' }}
     secrets: inherit
 
   windows-arm64:
@@ -248,6 +255,7 @@ jobs:
     with:
       source-sha: ${{ needs.prepare.outputs.source-sha }}
       arch: arm64
+      signing: ${{ inputs.windows_signing || 'auto' }}
     secrets: inherit
 
   publish:
