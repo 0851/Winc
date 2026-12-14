@@ -295,10 +295,8 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         icons::close(frame, center(close), 7.0, p.text_muted, close);
     }
     if app.is_settings_window() && app.settings.scroll > 0.5 {
-        frame.rect(
-            Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0),
-            p.separator,
-        );
+        let (x, y) = (header.x, header.bottom() - 1.0);
+        frame.rect(Rect::new(x, y, layout.card.right() - x, 1.0), p.separator);
     }
 }
 

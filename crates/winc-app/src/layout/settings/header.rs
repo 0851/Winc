@@ -4,8 +4,8 @@ use super::*;
 
 /// 关闭按钮距卡片边缘的距离（逻辑像素）。
 const HEADER_INSET: f32 = 12.0;
-/// 左端的关闭按钮与分类栏搜索框之间的距离（逻辑像素）。
-const SEARCH_GAP: f32 = 8.0;
+/// 标题栏按钮与相邻控件之间的距离（逻辑像素）。
+const CONTROL_GAP: f32 = 8.0;
 /// 分类栏搜索框距卡片边缘的距离（逻辑像素）。
 const SEARCH_INSET: f32 = 8.0;
 
@@ -17,16 +17,24 @@ pub(super) fn parts(
     card: Rect,
     right: Rect,
     close_on_left: bool,
-    standalone: bool,
+    view: &SettingsView<'_>,
 ) -> (Rect, Rect, f32) {
-    if standalone {
+    if view.standalone {
         let header_h = if cfg!(target_os = "macos") {
             SETTINGS_STANDALONE_HEADER
         } else {
             SETTINGS_HEADER
         };
-        let header = Rect::new(right.x, right.y, right.w, header_h.min(right.h));
-        return (header, Rect::default(), card.x + 10.0);
+        let mut header = Rect::new(right.x, right.y, right.w, header_h.min(right.h));
+        if view.controls.w > 0.0 {
+            header.w = (view.controls.x - CONTROL_GAP - header.x).max(0.0);
+        }
+        let search_x = if view.controls_left.w > 0.0 {
+            view.controls_left.right() + CONTROL_GAP
+        } else {
+            card.x + 10.0
+        };
+        return (header, Rect::default(), search_x);
     }
     let header = Rect::new(right.x, right.y, right.w, SETTINGS_HEADER.min(right.h));
     let y = header.y + (header.h - BUTTON) / 2.0;
@@ -36,7 +44,7 @@ pub(super) fn parts(
         Rect::new(header.right() - HEADER_INSET - BUTTON, y, BUTTON, BUTTON)
     };
     let search_x = if close_on_left {
-        close.right() + SEARCH_GAP
+        close.right() + CONTROL_GAP
     } else {
         card.x + SEARCH_INSET
     };

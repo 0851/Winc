@@ -446,7 +446,7 @@ impl App {
         let layout = self.settings_layout();
         if layout.page == SettingsPage::Keys
             && !layout.searching
-            && let Some(part) = self.keys_part_at(layout.body, x, y)
+            && let Some(part) = self.keys_part_at(&layout, x, y)
         {
             return Some(part);
         }
@@ -582,6 +582,8 @@ impl App {
             scroll: self.settings.scroll,
             offset: self.settings.offset,
             standalone: self.is_settings_window(),
+            controls: self.layout.controls,
+            controls_left: self.layout.controls_left,
             nav_top: if self.is_settings_window()
                 && cfg!(target_os = "macos")
                 && !self.window.fullscreen
@@ -790,16 +792,16 @@ impl App {
         let query = self.settings.keys_query.text();
         let recorded = self.settings.keys_recorded;
         let keep = |row: &keymap::Row| keymap::row_matches(row, query, Os::CURRENT, recorded);
-        let body = self.settings_layout().body;
+        let settings = self.settings_layout();
         let scroll = self.settings.scroll;
         let source = (keymap::current_rows(), self.plugin_key_rows().page);
-        let layout = KeysLayout::compute(body, source.clone(), keep, rows, scroll);
+        let layout = KeysLayout::compute(&settings, source.clone(), keep, rows, scroll);
         // 收起一行后列表变短，滚动量超出范围时内容贴住底部。
         let max = layout.max_scroll();
         if scroll <= max {
             return layout;
         }
-        KeysLayout::compute(body, source, keep, rows, max)
+        KeysLayout::compute(&settings, source, keep, rows, max)
     }
 
     /// 录制按键时处理一次按键 `stroke`：写入搜索框。
