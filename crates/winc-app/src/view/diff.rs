@@ -824,6 +824,9 @@ fn draw_body(
     // 同一行的各段共用字符、分段和着色，切换到另一行时才重新读取。
     let mut loaded = None;
     let mut breaks = Breaks::default();
+    let mut guide_indent = [0usize; 2];
+    let cell = app.metrics.cell;
+    let indent_unit = tab_width.max(1);
     for &DrawnRow {
         side,
         row,
@@ -836,6 +839,7 @@ fn draw_body(
         let baseline = baseline_in(band, ascent, descent);
         let (line, hunk, part) = match view.rows[side][row] {
             SideRow::Fold { gap, ref lines } => {
+                guide_indent[side] = 0;
                 // 折叠的一段：绘制一条淡色底（不绘制上下边线，边线在中间一栏处会断开），行号栏中
                 // 一对朝外的小箭头表示可以展开；悬停时底色加深。
                 let hovered = app.pointer.hover == Hover::Diff(DiffTarget::Fold(gap));
@@ -965,6 +969,10 @@ fn draw_body(
         if loaded != Some((side, line)) {
             loaded = Some((side, line));
             line_chars(text_side, line, &mut chars);
+            let rope_line = text_side.text.line(line);
+            if !text::is_blank(rope_line) {
+                guide_indent[side] = text::indent_cells(rope_line, tab_width);
+            }
             breaks = match view_wrap[side] {
                 Some((width, tab)) => wrap::breaks(&chars, width, app.cell_rule(tab)),
                 None => Breaks::default(),
@@ -987,6 +995,24 @@ fn draw_body(
         let origin_x = pane.text.x + DIFF_TEXT_PAD - scroll.x;
         let axis = app.metrics.text_x(origin_x);
         let at = |col: usize| axis.x(row_x.x_of(col.saturating_sub(range.start)));
+
+        // 缩进参考线与长行参考线（`editor.rulers`）：绘制在改动底色之上、文字与选区之下，
+        // 与普通编辑区保持一致，且不穿过折叠的未改动行条。
+        for level in (0..guide_indent[side]).step_by(indent_unit) {
+            if part == 0 || level < breaks.indent / text::SUB {
+                let x = (origin_x + level as f32 * cell).round();
+                frame.rect_clipped(Rect::new(x, y, 1.0, lh), 0.0, p.indent_guide, pane.text);
+            }
+        }
+        for &column in &app.config.editor_rulers {
+            let x = (origin_x + column as f32 * cell).round();
+            frame.rect_clipped(
+                Rect::new(x, y, 1.0, lh),
+                0.0,
+                p.indent_guide_active,
+                pane.text,
+            );
+        }
 
         // 改动的字符：含文字的改动不带首尾的空白，只含空白的改动照常标出。
         if let (Some(h), Some(shade)) = (hunk, shade)
