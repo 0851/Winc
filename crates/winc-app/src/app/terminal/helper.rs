@@ -915,6 +915,11 @@ impl App {
                         tab.set_link(link, uri);
                     }
                 }
+                Event::Graphics(gfx) => {
+                    if let Some(tab) = t.by_id(id) {
+                        tab.images.apply(gfx);
+                    }
+                }
                 Event::Cwd(path) => {
                     if let Some(path) = local_cwd(self.editor.root(), path)
                         && let Some(tab) = t.by_id(id)

@@ -33,10 +33,16 @@ pub(super) fn show_terminal(app: &mut App, bytes: &str) -> winc_pty::Terminal {
 pub(super) fn add_tab(app: &mut App, process: &str, bytes: &str) -> winc_pty::Terminal {
     let size = app.terminal_size();
     let mut term = winc_pty::Terminal::new(usize::from(size.cols), usize::from(size.rows), 1000);
+    term.resize(size);
     term.set_nonce(NONCE.into());
     term.feed(bytes.as_bytes());
     let id = app.terminal.tabs.len() as u16 + 1;
     let mut tab = TermTab::new(id, size);
+    for event in term.take_events() {
+        if let winc_pty::protocol::Event::Graphics(gfx) = event {
+            tab.images.apply(gfx);
+        }
+    }
     tab.apply(term.take_frame().unwrap());
     tab.process = process.into();
     app.terminal.tabs.push(tab);

@@ -117,6 +117,10 @@ impl Emulator {
                 for row in &mut self.alternate.rows {
                     row.reset(cols, Color::Default);
                 }
+                self.events
+                    .push(Event::Graphics(crate::protocol::GraphicsEvent::Delete(
+                        crate::protocol::ImageDelete::ClearScreen { alt: true },
+                    )));
                 self.damage.all();
             }
             return;
@@ -131,6 +135,10 @@ impl Emulator {
                 for row in &mut self.alternate.rows {
                     row.reset(cols, Color::Default);
                 }
+                self.events
+                    .push(Event::Graphics(crate::protocol::GraphicsEvent::Delete(
+                        crate::protocol::ImageDelete::ClearScreen { alt: true },
+                    )));
             }
             self.alternate.cursor = self.primary.cursor;
         } else {
@@ -290,6 +298,13 @@ impl Emulator {
         self.reset_tabs();
         if self.status.clear() {
             self.events.push(crate::protocol::Event::Status(None));
+        }
+        self.graphics.clear();
+        for alt in [false, true] {
+            self.events
+                .push(Event::Graphics(crate::protocol::GraphicsEvent::Delete(
+                    crate::protocol::ImageDelete::All { alt, free: true },
+                )));
         }
         self.damage.all();
     }

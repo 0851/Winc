@@ -263,6 +263,8 @@ pub(crate) struct TermTab {
     pub share: f32,
     /// 不在前台时保存的回滚缓冲滚动条状态（拆分时每个终端一份）。
     pub scrollbars: crate::app::Scrollbars,
+    /// 终端内联图片（Kitty 图形协议）的缓存与放置列表。
+    pub(crate) images: crate::app::terminal::images::TermImages,
 }
 
 /// 一个终端标签拆分出的其余终端。
@@ -372,6 +374,7 @@ impl TermTab {
             split: None,
             share: 1.0,
             scrollbars: Default::default(),
+            images: Default::default(),
         }
     }
 
@@ -443,6 +446,7 @@ impl TermTab {
         }
         self.clamp_scroll();
         self.prune();
+        self.images.prune_history(self.history.0);
         if !frame.full {
             self.keep_sticky(false);
         }

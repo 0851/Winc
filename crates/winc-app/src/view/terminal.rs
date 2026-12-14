@@ -355,6 +355,9 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
     let band_clip = Rect::new(card.x, view.y, card.w, view.h);
     let (first, origin) = app.terminal_origin();
     let count = tab.grid_rows() as u64 + 2;
+    if !tab.images.is_empty() {
+        draw_images(frame, tab, grid, view, (cell, lh), (first, origin), true);
+    }
     for (r, view_row) in tab.rows_from(first, count).into_iter().enumerate() {
         let y = origin + r as f32 * lh;
         if y >= view.bottom() {
@@ -433,6 +436,9 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
         {
             draw_outcome(app, frame, block, line, row, view);
         }
+    }
+    if !tab.images.is_empty() {
+        draw_images(frame, tab, grid, view, (cell, lh), (first, origin), false);
     }
     if let Some(block) = tab.sticky() {
         draw_sticky(app, frame, tab, &colors, block, card);
