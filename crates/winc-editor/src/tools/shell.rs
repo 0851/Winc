@@ -276,13 +276,13 @@ pub(crate) fn file_names(name: &str, pathext: Option<&OsStr>) -> Vec<String> {
     if cfg!(not(windows)) || Path::new(name).extension().is_some() {
         return vec![name.to_owned()];
     }
-    let pathext = pathext.map_or_else(|| ".COM;.EXE;.BAT;.CMD".into(), OsStr::to_string_lossy);
-    windows_names(name, &pathext)
+    windows_names(name, pathext.map(OsStr::to_string_lossy).as_deref())
 }
 
 /// 按以 `;` 分隔的 `pathext` 生成文件名：忽略不以 `.` 开头的项，扩展名转为小写。
-fn windows_names(name: &str, pathext: &str) -> Vec<String> {
+pub(super) fn windows_names(name: &str, pathext: Option<&str>) -> Vec<String> {
     pathext
+        .unwrap_or(".COM;.EXE;.BAT;.CMD")
         .split(';')
         .filter(|ext| ext.starts_with('.'))
         .map(|ext| format!("{name}{}", ext.to_ascii_lowercase()))
@@ -293,9 +293,7 @@ fn windows_names(name: &str, pathext: &str) -> Vec<String> {
 /// 远端主机上的路径按那台主机上的权限位判断，要等远端应答。
 pub(crate) fn is_executable(path: &Path) -> bool {
     if winc_backend::is_remote(path) {
-        return winc_backend::fs::metadata(path).is_ok_and(|metadata| {
-            metadata.kind.is_file() && metadata.unix.is_some_and(|unix| unix.mode & 0o111 != 0)
-        });
+        return winc_backend::fs::metadata(path).is_ok_and(|metadata| metadata.is_executable());
     }
     let Ok(metadata) = std::fs::metadata(path) else {
         return false;

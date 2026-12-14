@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use winc_config::Json;
 
-use super::Task;
+use super::{Task, ToolPlace};
 use crate::tools::shell::process::{self, Cancel};
-use crate::tools::shell::{file_names, is_executable};
+use crate::tools::shell::{file_names, is_executable, windows_names};
 
 /// 一个预设的格式化或修复工具。
 #[derive(Debug)]
@@ -430,6 +430,8 @@ struct Files {
     packages: HashMap<PathBuf, Option<Json>>,
     /// 各目录中 `pyproject.toml` 的内容：文件不存在或无法读取时为 `None`。
     pyprojects: HashMap<PathBuf, Option<String>>,
+    /// Windows 远端主机的可执行文件扩展名；一次查找中每台主机只问一次。
+    pathexts: HashMap<winc_backend::Target, Option<String>>,
 }
 
 /// 对一个路径的查询（跟随符号链接）。
@@ -444,6 +446,21 @@ enum Check {
 }
 
 impl Files {
+    /// 程序在运行它的主机上可能使用的文件名。
+    fn program_names(&mut self, name: &str, dir: &Path, place: &ToolPlace) -> Vec<String> {
+        if !place.windows_programs() || Path::new(name).extension().is_some() {
+            return vec![name.to_owned()];
+        }
+        if let ToolPlace::Remote(target) = place {
+            let pathext = self
+                .pathexts
+                .entry(target.clone())
+                .or_insert_with(|| crate::remote_env::windows_env(dir)?.remove("PATHEXT"));
+            return windows_names(name, pathext.as_deref());
+        }
+        file_names(name, std::env::var_os("PATHEXT").as_deref())
+    }
+
     /// 返回 `path` 是否符合 `check`；同一查询只向文件系统询问一次。
     fn check(&mut self, path: &Path, check: Check) -> bool {
         let key = (path.to_path_buf(), check);
@@ -504,12 +521,13 @@ impl Files {
                     .then(|| "pyproject.toml".to_owned())
             }
             Sign::Venv(program) => {
-                let bin = if windows_programs(dir) {
+                let place = ToolPlace::of(dir);
+                let bin = if place.windows_programs() {
                     "Scripts"
                 } else {
                     "bin"
                 };
-                let programs = program_names(program, dir);
+                let programs = self.program_names(program, dir, &place);
                 // 先确认虚拟环境的目录存在：没有时不必逐个询问程序可能使用的文件名。
                 [".venv", "venv"]
                     .into_iter()
@@ -621,20 +639,6 @@ fn list_levels(levels: &[&Path]) -> Vec<Option<Names>> {
     })
 }
 
-/// 目录 `dir` 中的程序是否按 Windows 的规则组织：WSL 发行版中的目录按 Linux 的规则。
-fn windows_programs(dir: &Path) -> bool {
-    cfg!(windows) && crate::wsl::locate_here(dir).is_none()
-}
-
-/// 目录 `dir` 中程序 `name` 可能使用的文件名。
-fn program_names(name: &str, dir: &Path) -> Vec<String> {
-    if windows_programs(dir) {
-        file_names(name, std::env::var_os("PATHEXT").as_deref())
-    } else {
-        vec![name.to_owned()]
-    }
-}
-
 /// 项目自带程序查找结果的缓存键：程序名、起始目录、匹配模式和插件指定的目录。
 type ProgramKey = (String, PathBuf, bool, Option<Vec<String>>);
 
@@ -733,11 +737,12 @@ fn search_project(
     exact: bool,
     bins: Option<&[String]>,
 ) -> Option<(PathBuf, PathBuf)> {
-    let windows = exact || windows_programs(dir);
+    let place = ToolPlace::of(dir);
+    let windows = exact || place.windows_programs();
     let names = match bins {
         Some(_) if exact => local_names(name),
         _ if exact => vec![name.to_owned()],
-        _ => program_names(name, dir),
+        _ => files.program_names(name, dir, &place),
     };
     let custom = bins.map(|bins| local_bins(bins, windows));
     let bins: Vec<&str> = match &custom {
@@ -757,9 +762,9 @@ fn search_project(
         let found = winc_backend::fs::metadata_many(&paths);
         return (candidates.iter().zip(found)).find_map(|((path, level), metadata)| {
             let metadata = metadata.ok()?;
-            let runs = metadata.kind.is_file()
-                && (exact || metadata.unix.is_some_and(|unix| unix.mode & 0o111 != 0));
-            runs.then(|| (path.clone(), level.to_path_buf()))
+            metadata
+                .is_executable()
+                .then(|| (path.clone(), level.to_path_buf()))
         });
     }
     // 先确认存放程序的目录存在：多数目录中没有，不必逐个询问程序可能使用的文件名（Windows 上

@@ -293,7 +293,7 @@ impl Plan {
             return Err(FormatError::Failed(t!("format-command-empty").to_owned()));
         };
         let place = ToolPlace::of(file);
-        let exact_program = plugin && place.plugin_windows();
+        let exact_program = plugin && place.windows_programs();
         if exact_program {
             *name = winc_config::plugin::windows_program(name).into_owned();
         }

@@ -33,7 +33,6 @@ pub(crate) fn scratch(name: &str) -> PathBuf {
 /// # Panics
 ///
 /// `name` 不是合法的连接目标、无法创建管道或握手失败时 panic。
-#[cfg(unix)]
 pub(crate) fn loopback(name: &str) -> winc_backend::Target {
     use winc_backend::remote;
 

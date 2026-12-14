@@ -156,7 +156,7 @@ struct Host<'a> {
 
 impl<'a> Host<'a> {
     fn new(place: &'a ToolPlace, dir: &'a Path) -> Self {
-        let windows = place.plugin_windows();
+        let windows = place.windows_programs();
         Self {
             place,
             dir,
