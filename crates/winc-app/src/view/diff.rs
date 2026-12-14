@@ -211,7 +211,6 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     let rows = visible_rows(scroll.rows[RIGHT], parts.body.h, app.fonts.line_height);
     let edit = edit_state(app, &view, new_lines(&view, rows));
     let mut hits = Vec::new();
-    let mut lsp_hits = Vec::new();
     // 展开或折叠的过渡：滚动位置改变、该段已不处于展开状态时不再绘制过渡。
     let shift = (app.motion.diff_fold.as_ref())
         .filter(|m| m.doc == doc.id && m.scroll == doc.scroll_line && view.is_open(m.gap))
@@ -222,17 +221,7 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         });
     let scroll = (scroll, shift.as_ref());
 
-    let drawn = draw_body(
-        app,
-        frame,
-        &mut view,
-        &parts,
-        scroll,
-        pos,
-        &edit,
-        &mut hits,
-        &mut lsp_hits,
-    );
+    let drawn = draw_body(app, frame, &mut view, &parts, scroll, pos, &edit, &mut hits);
     let id = app.editor.documents[index].id;
     let key = |side| crate::app::git::blame::BlameKey::Side(id, side);
     blame::draw(app, frame, (key, &view), &parts, &drawn, &mut hits);
@@ -245,7 +234,6 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
 
     hits.extend(split::hit(&parts));
     app.hits.diff = hits;
-    app.hits.lsp_diagnostics.extend(lsp_hits);
     app.editor.documents[index].diff = Some(view);
 }
 
@@ -764,13 +752,13 @@ fn draw_body(
     pos: f64,
     edit: &EditState,
     hits: &mut Vec<(Rect, DiffTarget)>,
-    lsp_hits: &mut Vec<crate::app::hits::DiagnosticHit>,
 ) -> Vec<DrawnRow> {
     let p = &*app.palette;
     let lh = app.fonts.line_height;
     let body = parts.body;
     let (ascent, descent) = (app.metrics.mono.ascent, app.metrics.mono.descent);
     let tab_width = app.editor.active_tab_width();
+    let mut lsp_hits = Vec::new();
     let diag_doc = view.new.path.as_deref().and_then(|path| {
         app.editor.documents.iter().position(|d| {
             d.diff.is_none() && d.path.as_deref() == Some(path) && d.has_diagnostics()
@@ -1475,6 +1463,7 @@ fn draw_body(
     }
 
     transfer::draw_arrows(app, frame, view, parts, hits, row_y, hunk_y);
+    app.hits.lsp_diagnostics.extend(lsp_hits);
     drawn
 }
 

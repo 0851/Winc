@@ -279,11 +279,6 @@ fn draw_branch_row(
         }
     };
     match row {
-        BranchRow::All | BranchRow::LocalAll | BranchRow::RemoteAll => BranchOut {
-            spill: None,
-            cut: false,
-            pull: None,
-        },
         BranchRow::Locals {
             recent,
             count,
@@ -365,7 +360,11 @@ fn draw_branch_row(
             icons::ref_icon(frame, icons::RefMark::Tag, at, p.text_dim, line.clip);
             out
         }
-        BranchRow::Create(_) | BranchRow::CurrentHead(_) => BranchOut {
+        BranchRow::All
+        | BranchRow::LocalAll
+        | BranchRow::RemoteAll
+        | BranchRow::Create(_)
+        | BranchRow::CurrentHead(_) => BranchOut {
             spill: None,
             cut: false,
             pull: None,
