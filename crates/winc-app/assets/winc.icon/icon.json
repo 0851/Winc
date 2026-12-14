@@ -1,10 +1,6 @@
 {
   "fill-specializations" : [
     {
-      "value" : "system-light"
-    },
-    {
-      "appearance" : "dark",
       "value" : {
         "linear-gradient" : [
           "srgb:0.11765,0.12157,0.14118,1.00000",
