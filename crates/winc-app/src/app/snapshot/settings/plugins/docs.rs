@@ -199,3 +199,85 @@ fn community_readme_opens_in_a_reading_tab() {
     assert_eq!(app.editor.active().unwrap().reading, Some(Reading::Loading));
     delete_for_test(&dir).unwrap();
 }
+
+/// 独立设置窗口中的更新日志、社区插件的说明与介绍、更新后的更新日志都交给编辑窗口打开，
+/// 设置窗口保持打开，自己不新开标签。
+#[test]
+fn standalone_settings_opens_reading_tabs_in_the_editor_window() {
+    use crate::app::plugins::PluginDocEvent;
+    use crate::winc::{EditorRequest, Request, Winc};
+
+    let dir = sample_folder("settings-reading-tabs-in-editor");
+    let mut settings = plugin_app(&dir);
+    settings.window.settings_only = true;
+    settings.load_community_body_for_test(
+        br#"{"items":[{"full_name":"acme/winc-zig","html_url":"https://github.com/acme/winc-zig",
+        "clone_url":"https://github.com/acme/winc-zig.git"}]}"#,
+    );
+    let mut winc = Winc::new(None, None);
+    let editor = winc.add_detached(blank_app(false));
+    let settings_key = winc.add_detached(settings);
+
+    let app = winc.app(settings_key);
+    app.settings_open_release_notes();
+    app.open_community_readme(0);
+    app.open_community_overview(0);
+    let text: Arc<str> = Arc::from("# 1.1.0\n");
+    app.plugin_doc_event(PluginDocEvent::Changelog {
+        title: "Zig changelog".to_owned(),
+        text: text.clone(),
+        sequenced: false,
+    });
+    assert!(app.settings.open && !app.window.hidden);
+    assert!(app.editor.documents.iter().all(|doc| doc.reading.is_none()));
+    assert!(app.release_notes.tab.is_none());
+
+    let (requests, _) = winc.settle_for_test();
+    let expected = [
+        EditorRequest::ReleaseNotes,
+        EditorRequest::CommunityReadme(
+            "acme/winc-zig".to_owned(),
+            "https://github.com/acme/winc-zig".to_owned(),
+        ),
+        EditorRequest::CommunityOverview(
+            "acme/winc-zig".to_owned(),
+            "https://github.com/acme/winc-zig".to_owned(),
+        ),
+        EditorRequest::Changelog("Zig changelog".to_owned(), text),
+    ];
+    let requests: Vec<_> = requests
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::InEditor(request) => Some(request),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(requests, expected);
+    for request in requests {
+        winc.run_in_editor(editor, request);
+    }
+
+    let app = winc.app(settings_key);
+    assert!(app.settings.open && !app.window.hidden);
+    assert!(app.editor.documents.iter().all(|doc| doc.reading.is_none()));
+    let titles = [
+        t!("workspace-release-notes-title").to_owned(),
+        t!(
+            "settings-plugin-community-readme-title",
+            repo = "acme/winc-zig"
+        ),
+        t!(
+            "settings-plugin-community-overview-title",
+            repo = "acme/winc-zig"
+        ),
+        "Zig changelog".to_owned(),
+    ];
+    let app = winc.app(editor);
+    let opened: Vec<_> = (app.editor.documents.iter())
+        .filter(|doc| doc.reading.is_some())
+        .map(|doc| doc.name().into_owned())
+        .collect();
+    assert_eq!(opened, titles);
+    assert_eq!(active_text(app), "# 1.1.0\n");
+    delete_for_test(&dir).unwrap();
+}
