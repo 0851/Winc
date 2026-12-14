@@ -17,13 +17,14 @@ lsp-elsewhere-short = { $server } · 另一個視窗
 
 lsp-searching = 正在查詢語言伺服器…
 lsp-missing = 未找到語言伺服器
+lsp-project-selection-unknown = 專案在 lsp.select 中選擇了「{ $server }」，但 { $language } 的可選伺服器中沒有它，已改用預設伺服器
 lsp-large-file = 語言伺服器不支援大檔案
 lsp-unavailable = 此文件無法使用語言伺服器
 lsp-ready = { $server } · { $errors } 個錯誤、{ $warnings } 個警告
 lsp-progress-title = { $server } · { $title }
 lsp-progress-title-percent = { $server } · { $title } · { $percent }%
-lsp-failed-reason = 無法啟動「{ $server }」：{ $error }
 lsp-elsewhere = 此檔案在另一個視窗中由語言伺服器提供功能
+lsp-origin-project = 使用「{ $project }」的語言伺服器
 
 ## 狀態列選單和問題列表。
 
@@ -40,6 +41,7 @@ lsp-silence = 不再為此專案詢問
 ## 啟用提示。
 
 lsp-offer = 要為「{ $project }」啟用「{ $server }」嗎？
+lsp-offer-project-options = 此專案指定了伺服器選項。語言伺服器可能執行專案中的程式碼。
 lsp-offer-trust = 語言伺服器可能執行此專案中的程式碼
 lsp-enable = 啟用
 
@@ -49,9 +51,10 @@ lsp-exited = 語言伺服器已退出
 lsp-command-empty = 語言伺服器命令為空
 lsp-command-relative = 語言伺服器命令須為絕對路徑或程式名
 lsp-command-invalid = 語言伺服器命令無效：{ $error }
-lsp-command-not-found = 未找到語言伺服器命令「{ $command }」
+lsp-command-not-found = 在本機路徑「{ $command }」下未找到可執行檔案
 lsp-host-unavailable = 無法查詢語言伺服器所在的主機
-lsp-start-failed = 無法啟動語言伺服器：{ $error }
+lsp-install-window-unavailable = 請在所選主機上開啟編輯視窗，再重試安裝。
+lsp-start-failed = 無法啟動「{ $server }」
 lsp-fell-back = 「{ $from }」無法啟動：{ $reason }。可改用「{ $to }」
 lsp-typescript-no-tsserver = TypeScript 7 不再提供「typescript-language-server」所需的 tsserver.js。請在專案中或全域性安裝 typescript 7 以使用它自帶的語言伺服器（「tsc --lsp --stdio」），或安裝 5.x 或 6.x 版本的 typescript
 lsp-vue-typescript-missing = Vue 的指令碼功能需要「typescript-language-server」，請先安裝
@@ -76,3 +79,30 @@ lsp-rename-hint = { common-key-enter } 重新命名 · Esc 取消
 lsp-renaming = 正在重新命名…
 lsp-rename-unavailable = 語言伺服器無法重新命名此位置的符號
 lsp-edit-failed = 無法應用語言伺服器返回的修改
+
+lsp-missing-local = 在本機登入環境的 PATH 中未找到 { $servers }
+lsp-missing-wsl = 在 WSL 發行版「{ $distro }」中未找到 { $servers }
+lsp-missing-ssh = 在 SSH 主機「{ $host }」上未找到 { $servers }
+lsp-status-crashed = { $server } · 已停止
+lsp-crashed = 「{ $server }」意外退出
+lsp-launch-error = 請檢查程式路徑是否正確，以及是否有執行許可權。
+lsp-timeout-command = 伺服器響應超時。請在終端機執行「{ $command }」，檢查工具鏈或版本是否匹配。
+lsp-timeout = 伺服器響應超時。請在終端機執行伺服器的版本查詢命令，檢查工具鏈或版本是否匹配。
+lsp-invalid-capabilities = 伺服器返回的能力宣告無效，請嘗試更新伺服器。
+lsp-protocol-error = 伺服器返回的訊息不符合協定，請嘗試更新伺服器。
+lsp-rejected = 伺服器拒絕了請求，請檢查伺服器設定和日誌。
+lsp-transport-error = 與伺服器的通訊中斷，請檢視日誌。
+lsp-exited-early = 伺服器在就緒前已退出。
+lsp-exit-code = 退出碼 { $code }
+lsp-show-log = 檢視日誌
+lsp-retry = 重新啟動
+
+## 安裝語言伺服器
+
+lsp-install = 安裝
+lsp-install-server = 安裝 { $server }
+lsp-install-enable-terminal = 啟用終端機並安裝 { $server }
+lsp-install-requires = 請先安裝 { $tool }，再執行「{ $command }」
+lsp-install-typescript-guide = TypeScript 7 請選擇「tsc --lsp --stdio」。如要使用舊版伺服器，請在專案中使用 TypeScript 5 或 6，再執行「{ $command }」。
+lsp-install-path = 安裝命令已執行完畢，但 Winc 未找到「{ $server }」。請檢查其所在目錄是否已加入 PATH。
+lsp-install-with-terminal = 啟用終端機並安裝

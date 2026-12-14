@@ -153,6 +153,9 @@ format-eslint-parse-error = 無法解析
 format-eslint-fatal = { $message }（{ $line }:{ $column }）
 format-error-position = （{ $line }:{ $column }）
 format-file-too-large = 檔案過大
+format-json-syntax-error = JSON 語法錯誤（第 { $line } 行，第 { $column } 列）
+format-json-depth-limit = JSON 巢狀層數過深
+format-json-builtin = 內建 JSON
 
 ## 安裝說明。
 

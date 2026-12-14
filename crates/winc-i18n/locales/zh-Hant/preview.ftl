@@ -87,6 +87,16 @@ preview-table-no-sheets = 工作簿中無可顯示的工作表
 preview-table-empty = 此工作表為空
 preview-table-truncated = 表格過大，僅顯示前一部分
 preview-table-sheet = 工作表 { $number }
+preview-table-sort-asc = 升序排列
+preview-table-sort-desc = 降序排列
+preview-table-filter-placeholder = 搜尋值…
+preview-table-filter-select-all = 全選
+preview-table-filter-reset = 重設
+preview-table-filter-blanks = (空白)
+preview-table-filter-empty = 無相符項目
+preview-table-filter-truncated = 僅列出前 { $limit } 個唯一值
+preview-table-filter-summary = 顯示 { $shown } / { $total } 行
+preview-table-filter-clear-all = 清除篩選
 
 ## 在瀏覽器中開啟
 preview-browser-open = 在瀏覽器中開啟
@@ -121,6 +131,8 @@ preview-pdf-invalid = 不是有效的 PDF 檔案
 preview-pdf-zoom = PDF 縮放 { $zoom }%
 preview-pdf-page = 第 { $page } / { $total } 頁
 preview-picture-zoom = 圖片縮放 { $zoom }%
+preview-gif-play = 播放 GIF
+preview-gif-pause = 暫停 GIF
 preview-pdf-encrypted = 不支援預覽加密的 PDF
 preview-pdf-empty = PDF 中無頁面
 preview-pdf-too-large = 檔案過大
