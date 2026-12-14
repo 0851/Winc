@@ -552,3 +552,76 @@ fn consecutive_deletes_undo_as_one_unit() {
     history.undo(&mut rope).unwrap();
     assert_eq!(rope.to_string(), "abcdefghij\nxyz");
 }
+
+#[test]
+fn tab_aligns_to_block_indent_at_line_start() {
+    let tab = |text: &str, sel: Selection, opts: &EditOptions<'_>| {
+        run(text, sel, |t, s| Some(indent(t, s, opts)))
+    };
+    let code = "function run(ready) {\n    if (ready) {\n\n    }\n}\n";
+    let line3 = "function run(ready) {\n    if (ready) {\n".len();
+
+    // 空行行首按一次 Tab 直接对齐到 8 格，再按一次恢复逐级缩进（12 格）。
+    let (out, after, _) = tab(code, Selection::point(line3), &OPTIONS);
+    assert_eq!(
+        out,
+        "function run(ready) {\n    if (ready) {\n        \n    }\n}\n"
+    );
+    assert_eq!(after, Selection::point(line3 + 8));
+
+    let (out2, after2, _) = tab(&out, after, &OPTIONS);
+    assert_eq!(
+        out2,
+        "function run(ready) {\n    if (ready) {\n            \n    }\n}\n"
+    );
+    assert_eq!(after2, Selection::point(line3 + 12));
+
+    // 已有部分空格（2 格）按一次 Tab 补齐到 8 格。
+    let partial = "function run(ready) {\n    if (ready) {\n  \n    }\n}\n";
+    let (out, after, _) = tab(partial, Selection::point(line3 + 2), &OPTIONS);
+    assert_eq!(
+        out,
+        "function run(ready) {\n    if (ready) {\n        \n    }\n}\n"
+    );
+    assert_eq!(after, Selection::point(line3 + 8));
+
+    // 行首缩进不足的代码行一次补齐；已对齐的代码行在 col 0 按 Tab 仍正常加一级。
+    let under = "function run(ready) {\n    if (ready) {\n  foo();\n    }\n}\n";
+    let (out, after, _) = tab(under, Selection::point(line3), &OPTIONS);
+    assert_eq!(
+        out,
+        "function run(ready) {\n    if (ready) {\n        foo();\n    }\n}\n"
+    );
+    assert_eq!(after, Selection::point(line3 + 8));
+
+    let (out, _, _) = tab(&out, Selection::point(line3), &OPTIONS);
+    assert_eq!(
+        out,
+        "function run(ready) {\n    if (ready) {\n            foo();\n    }\n}\n"
+    );
+
+    // 右括号行对齐到块起始层级（4 格），不缩进到块内部（8 格）。
+    let closing = "function run(ready) {\n    if (ready) {\n}\n}\n";
+    let (out, after, _) = tab(closing, Selection::point(line3), &OPTIONS);
+    assert_eq!(out, "function run(ready) {\n    if (ready) {\n    }\n}\n");
+    assert_eq!(after, Selection::point(line3 + 4));
+
+    // 行内按 Tab 保持按制表位补齐。
+    let inline = "function run(ready) {\n    if (ready) {\n        foo()\n    }\n}\n";
+    let (out, _, _) = tab(inline, Selection::point(line3 + 12), &OPTIONS);
+    assert_eq!(
+        out,
+        "function run(ready) {\n    if (ready) {\n        foo(    )\n    }\n}\n"
+    );
+
+    // 制表符缩进模式下直接补齐两级制表符。
+    let tab_opts = EditOptions {
+        indent_unit: "\t",
+        ..OPTIONS
+    };
+    let tabs = "function run(ready) {\n\tif (ready) {\n\n\t}\n}\n";
+    let tab_line3 = "function run(ready) {\n\tif (ready) {\n".len();
+    let (out, after, _) = tab(tabs, Selection::point(tab_line3), &tab_opts);
+    assert_eq!(out, "function run(ready) {\n\tif (ready) {\n\t\t\n\t}\n}\n");
+    assert_eq!(after, Selection::point(tab_line3 + 2));
+}

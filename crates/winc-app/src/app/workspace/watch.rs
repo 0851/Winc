@@ -26,8 +26,9 @@ type ReadBack = (DocumentId, u64, DiskBack);
 
 /// 后台对一个文档完成的一步磁盘检查。
 pub(crate) enum DiskBack {
-    /// 读到的文件元数据（文件不存在或无法访问时为 `None`），交给 `Document::check_disk_with`。
-    Checked(Option<winc_backend::fs::Metadata>),
+    /// 读到的文件元数据：成功时交给 `Document::check_disk_with`，失败时 `Err(true)` 表示文件
+    /// 已不存在（`is_absent`），`Err(false)` 表示暂时无法访问。
+    Checked(Result<winc_backend::fs::Metadata, bool>),
     /// 读到的文件内容（末尾追加的部分或整个文件），交给 `Document::apply_reread`。
     Read(DiskRead),
     /// 按用户选择的编码读到的文件内容，交给 `Document::finish_reopen_with_encoding`。
@@ -399,8 +400,11 @@ impl App {
             // 各文档的文件信息一次取回：远端路径由一次请求完成。
             let paths: Vec<&Path> = checks.iter().map(|(_, _, path)| path.as_path()).collect();
             let found = winc_backend::fs::metadata_many(&paths);
-            for ((id, ticket, _), metadata) in checks.iter().zip(found) {
-                let _ = sender.send((*id, *ticket, DiskBack::Checked(metadata.ok())));
+            for ((id, ticket, path), metadata) in checks.iter().zip(found) {
+                let checked = metadata.map_err(|error| {
+                    winc_backend::fs::is_absent(&error) && winc_editor::wsl::reachable(path)
+                });
+                let _ = sender.send((*id, *ticket, DiskBack::Checked(checked)));
             }
         });
     }
@@ -578,7 +582,21 @@ impl App {
                 continue;
             };
             let read = match back {
-                DiskBack::Checked(metadata) => {
+                DiskBack::Checked(checked) => {
+                    let metadata = match checked {
+                        Ok(metadata) => {
+                            if doc.set_deleted_on_disk(false) {
+                                report.marked = true;
+                            }
+                            Some(metadata)
+                        }
+                        Err(absent) => {
+                            if absent && doc.set_deleted_on_disk(true) {
+                                report.marked = true;
+                            }
+                            None
+                        }
+                    };
                     match doc.check_disk_with(metadata.as_ref()) {
                         DiskSync::Reread(reread) => rereads.push((id, reread)),
                         DiskSync::Done(DiskChange::Reloaded) => {

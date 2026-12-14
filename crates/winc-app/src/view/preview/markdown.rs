@@ -666,6 +666,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         diagram,
                         command,
                         source,
+                        ..
                     } => {
                         let r = at(rect);
                         app.hits.markdown_codes.push(r);

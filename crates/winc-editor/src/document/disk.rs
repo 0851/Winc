@@ -280,6 +280,7 @@ impl Document {
         self.history.mark_saved();
         (self.disk_mtime, self.disk_len) = (written.modified, written.len);
         self.conflict = false;
+        self.deleted_on_disk = false;
         Ok(())
     }
 
@@ -518,8 +519,10 @@ impl Document {
         self.line_ending = loaded.line_ending;
         self.disk_mtime = loaded.mtime;
         self.disk_len = loaded.len;
+        self.deleted_on_disk = false;
         self.history.mark_saved();
         self.conflict = false;
+        self.deleted_on_disk = false;
         Ok(Some(true))
     }
 
@@ -552,10 +555,35 @@ impl Document {
     /// [`Document::apply_reread`]。
     ///
     /// 其余情况（没变、冲突、图片、xlsx 工作簿、docx、PDF）只看文件的元数据，就地处理完。元数据在
+    /// 文档对应的磁盘文件是否已被删除。
+    pub fn is_deleted_on_disk(&self) -> bool {
+        self.deleted_on_disk
+    }
+
+    /// 更新磁盘文件已删除状态，返回状态是否发生变化。
+    ///
+    /// 尚未在磁盘上存在过的新文件（`disk_mtime` 为 `None`）不标记为已删除。
+    pub fn set_deleted_on_disk(&mut self, deleted: bool) -> bool {
+        let deleted = deleted && self.disk_mtime.is_some();
+        let changed = self.deleted_on_disk != deleted;
+        self.deleted_on_disk = deleted;
+        changed
+    }
+
     /// 调用的线程上读；界面线程上在后台读好元数据，再调用 [`Document::check_disk_with`]。
     pub fn check_disk(&mut self) -> DiskSync {
-        let metadata = (self.path.as_ref()).and_then(|p| winc_backend::fs::metadata(p).ok());
-        self.check_disk_with(metadata.as_ref())
+        let Some(path) = self.path.as_deref() else {
+            return DiskSync::Done(DiskChange::Unchanged);
+        };
+        match winc_backend::fs::metadata(path) {
+            Ok(metadata) => self.check_disk_with(Some(&metadata)),
+            Err(error) => {
+                if winc_backend::fs::is_absent(&error) && crate::wsl::reachable(path) {
+                    self.set_deleted_on_disk(true);
+                }
+                self.check_disk_with(None)
+            }
+        }
     }
 
     /// 和 [`Document::check_disk`] 一样，但用调用方读好的文件元数据 `metadata`（文件不存在或
@@ -564,6 +592,9 @@ impl Document {
         let Some(path) = self.path.clone() else {
             return DiskSync::Done(DiskChange::Unchanged);
         };
+        if metadata.is_some() {
+            self.deleted_on_disk = false;
+        }
 
         // 十六进制视图被其他程序修改：读过的字节作废，下次读取时重新打开文件。
         if let Some(view) = &mut self.hex {
@@ -1001,6 +1032,7 @@ impl Document {
         self.escape_origin = loaded.origin;
         self.disk_mtime = loaded.mtime;
         self.disk_len = loaded.len;
+        self.deleted_on_disk = false;
         self.conflict = false;
     }
 

@@ -697,6 +697,7 @@ fn draw_tab(
             draw_bar_field(app, frame, field_rect, field, "", focused)
         });
     } else {
+        let start_x = cx;
         let color = file_name_color(app, doc, plain);
         // 预览标签（见 `App::preview_index`）的名称倾斜，与普通标签区分。
         let cx = if app.preview_index() == Some(index) {
@@ -704,6 +705,10 @@ fn draw_tab(
         } else {
             ui_text(frame, app, cx, tab, &label.name, color, view)
         };
+        if doc.is_deleted_on_disk() && cx > start_x {
+            let strike = Rect::new(start_x, tab.y + tab.h / 2.0, cx - start_x, 1.0);
+            frame.rect_clipped(strike, 0.0, color, view);
+        }
 
         if let Some(folder) = &label.folder {
             ui_text_small(

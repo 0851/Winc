@@ -324,6 +324,7 @@ impl Cx<'_, '_> {
         out.push(Item::Code {
             rect: Rect::new(x, y, width.max(w), h),
             text: source.into(),
+            chars: 0..0,
             diagram: true,
             command: false,
             source: None,

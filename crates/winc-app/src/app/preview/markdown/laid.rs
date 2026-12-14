@@ -909,6 +909,27 @@ impl Laid {
         Some((start + from, start + to))
     }
 
+    /// 若字符范围 `from..to` 完全位于同一个代码块内，返回该代码块在整份文字中的字符范围。
+    pub(crate) fn code_range(&self, from: usize, to: usize) -> Option<(usize, usize)> {
+        let i = self.starts.partition_point(|&s| s <= from).checked_sub(1)?;
+        let start = self.starts[i];
+        let block = &self.blocks.get(i)?.block;
+        if to > start + block.chars {
+            return None;
+        }
+        let (a, b) = (from - start, to - start);
+        block.items.iter().find_map(|item| match item {
+            Item::Code {
+                diagram: false,
+                chars,
+                ..
+            } if !chars.is_empty() && a >= chars.start && b <= chars.end => {
+                Some((start + chars.start, start + chars.end))
+            }
+            _ => None,
+        })
+    }
+
     /// 返回整份文字里第 `from` 到 `to` 个字符。
     pub(crate) fn text(&self, from: usize, to: usize) -> String {
         let mut out = String::new();
