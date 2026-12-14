@@ -348,6 +348,8 @@ pub fn set_extension_languages<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileAssociations {
     extensions: BTreeMap<String, &'static Language>,
+    /// 含多段的扩展名（如 `blade.php`），按长度从长到短排列。
+    compound: Vec<(String, &'static Language)>,
     names: BTreeMap<String, &'static Language>,
     languages: Vec<&'static Language>,
     runtime: Option<RuntimeLanguages>,
@@ -419,13 +421,27 @@ impl FileAssociations {
 
     /// 是否没有额外的语言或文件类型。
     pub fn is_empty(&self) -> bool {
-        self.extensions.is_empty() && self.names.is_empty() && self.languages.is_empty()
+        self.extensions.is_empty()
+            && self.compound.is_empty()
+            && self.names.is_empty()
+            && self.languages.is_empty()
     }
 
     /// 登记一种文件类型。已有对应语言时保留原值并返回否。
     pub fn insert(&mut self, name: &str, exact: bool, language: &'static Language) -> bool {
         use std::collections::btree_map::Entry;
 
+        if !exact && name.contains('.') {
+            let name = name.to_ascii_lowercase();
+            if self.compound.iter().any(|(ext, _)| *ext == name) {
+                return false;
+            }
+            let at = self
+                .compound
+                .partition_point(|(ext, _)| ext.len() >= name.len());
+            self.compound.insert(at, (name, language));
+            return true;
+        }
         let (table, name) = if exact {
             (&mut self.names, name.to_owned())
         } else {
@@ -439,7 +455,8 @@ impl FileAssociations {
         }
     }
 
-    /// 依次按用户扩展名、额外文件类型和内置规则识别语言。
+    /// 依次按用户扩展名、额外的完整文件名、额外的多段扩展名（最长的匹配优先）、额外的扩展名和
+    /// 内置规则识别语言。
     pub fn detect(&self, file_name: &str, first_line: &str) -> &'static Language {
         let ext = extension(file_name);
         let user = ext.as_ref().and_then(|ext| {
@@ -450,6 +467,7 @@ impl FileAssociations {
                 .copied()
         });
         user.or_else(|| self.names.get(file_name).copied())
+            .or_else(|| self.compound_language(file_name))
             .or_else(|| {
                 ext.as_ref()
                     .and_then(|ext| self.extensions.get(ext))
@@ -458,6 +476,20 @@ impl FileAssociations {
             .or_else(|| builtin(file_name))
             .or_else(|| shebang(first_line))
             .unwrap_or(&PLAIN)
+    }
+
+    /// 文件名以含多段的扩展名结尾，且之前的部分不为空时，返回对应的语言。
+    fn compound_language(&self, file_name: &str) -> Option<&'static Language> {
+        let name = file_name.as_bytes();
+        self.compound
+            .iter()
+            .find(|(ext, _)| {
+                let ext = ext.as_bytes();
+                name.len() > ext.len() + 1
+                    && name[name.len() - ext.len() - 1] == b'.'
+                    && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext)
+            })
+            .map(|&(_, language)| language)
     }
 }
 
