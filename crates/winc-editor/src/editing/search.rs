@@ -69,6 +69,13 @@ impl TextSearch {
         Matcher::new(query, options).map(TextSearch)
     }
 
+    /// `text` 里是否有匹配；空匹配同样不计。
+    pub fn is_match(&self, text: &str) -> bool {
+        self.0
+            .find_all(text, |_, _| ControlFlow::Break(()))
+            .is_break()
+    }
+
     /// 返回 `text` 里所有不重叠匹配的字节范围，从前到后。
     pub fn find_all(&self, text: &str) -> Vec<(usize, usize)> {
         let mut found = Vec::new();

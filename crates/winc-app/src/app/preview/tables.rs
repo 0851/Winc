@@ -3,9 +3,11 @@
 //! 与图片相同，只读当前标签；不在屏幕上的标签释放读好的表格（见 `release_hidden_pictures`）。
 
 mod filter;
+mod search;
 mod split;
 
 pub(crate) use filter::TableFilterPopover;
+pub(crate) use search::TableSearch;
 
 use std::collections::HashSet;
 use std::sync::mpsc;

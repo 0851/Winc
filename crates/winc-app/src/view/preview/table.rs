@@ -215,6 +215,21 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
         frame.surface_clipped(area_rect(&current), 0.0, p.editor_bg, body);
     }
 
+    // 表格查找的命中：直接在有序切片上二分，零堆分配且不遗漏顶行滚出视口的合并单元格。
+    let table_find = app.table_find_active() && app.preview.table_search.is_for(id, sheet_index);
+    let find_color = |cell: (usize, usize)| {
+        if !table_find {
+            return None;
+        }
+        let search = &app.preview.table_search;
+        search.matches().binary_search(&cell).ok()?;
+        Some(if search.current_match() == Some(cell) {
+            p.search_current
+        } else {
+            p.search_match
+        })
+    };
+
     // 单元格和格线；合并区域中的格之后整个画。
     for row in first..last {
         let y = row_y(row);
@@ -228,11 +243,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
             );
         }
         for &(column, x, w) in &columns {
+            let cell = Rect::new(x, y, w, row_h);
+            // 查找命中铺在文字下面，当前一处用更浓的底色。
+            if let Some(color) = find_color((row, column)) {
+                frame.rect_clipped(cell, 0.0, color, body);
+            }
             let text = sheet.cell(raw_row, column);
             if text.is_empty() || merges.iter().any(|m| m.contains(row, column)) {
                 continue;
             }
-            let cell = Rect::new(x, y, w, row_h);
             draw_cell(app, frame, cell, text, cell.intersect(body));
         }
         let line_color = if filtered && row == 0 {
@@ -266,6 +285,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
             frame.rect_clipped(inner, 0.0, p.selection, body);
         } else {
             frame.surface_clipped(inner, 0.0, p.editor_bg, body);
+        }
+        // 合并区域的文字在左上角那一格上，命中按这一格记。
+        if let Some(color) = find_color((merge.top, merge.left)) {
+            frame.rect_clipped(inner, 0.0, color, body);
         }
         let text = sheet.cell(merge.top, merge.left);
         if !text.is_empty() {

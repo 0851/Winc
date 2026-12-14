@@ -154,6 +154,8 @@ pub struct TableView {
     pub filters: std::collections::HashMap<usize, winc_preview::table::SheetFilter>,
     /// 当前工作表应用筛选/排序后的可见行映射（显示行号 -> 原始行号）；未启用筛选排序时为 `None`。
     pub visible_rows: Option<Vec<usize>>,
+    /// 可见行映射的变化次数：筛选、排序、切换工作表或重新读取后递增，供查找等缓存判断是否过期。
+    pub generation: u64,
 }
 
 impl TableView {
@@ -171,6 +173,7 @@ impl TableView {
             bar_revealed: false,
             filters: std::collections::HashMap::new(),
             visible_rows: None,
+            generation: 0,
         })
     }
 
@@ -224,6 +227,7 @@ impl TableView {
             .unwrap_or(0);
         self.selection.0.0 = self.selection.0.0.min(max_row);
         self.selection.1.0 = self.selection.1.0.min(max_row);
+        self.generation = self.generation.wrapping_add(1);
     }
 }
 
