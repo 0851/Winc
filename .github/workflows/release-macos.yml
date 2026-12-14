@@ -88,6 +88,8 @@ jobs:
           SIGN_AND_NOTARIZE_BASE_URL: ${{ secrets.SIGN_AND_NOTARIZE_BASE_URL }}
           SIGN_AND_NOTARIZE_API_TOKEN: ${{ secrets.SIGN_AND_NOTARIZE_API_TOKEN }}
           SIGN_AND_NOTARIZE_HELPER_URL: ${{ secrets.SIGN_AND_NOTARIZE_HELPER_URL }}
+          SIGN_AND_NOTARIZE_HTTP_PROXY: ${{ secrets.SIGN_AND_NOTARIZE_HTTP_PROXY }}
+          SIGN_AND_NOTARIZE_HTTPS_PROXY: ${{ secrets.SIGN_AND_NOTARIZE_HTTPS_PROXY }}
         run: bash release/macos/package.sh sign-app "$TARGET"
       - name: Create final DMG
         run: bash release/macos/package.sh dmg "$TARGET"
@@ -99,6 +101,8 @@ jobs:
           SIGN_AND_NOTARIZE_BASE_URL: ${{ secrets.SIGN_AND_NOTARIZE_BASE_URL }}
           SIGN_AND_NOTARIZE_API_TOKEN: ${{ secrets.SIGN_AND_NOTARIZE_API_TOKEN }}
           SIGN_AND_NOTARIZE_HELPER_URL: ${{ secrets.SIGN_AND_NOTARIZE_HELPER_URL }}
+          SIGN_AND_NOTARIZE_HTTP_PROXY: ${{ secrets.SIGN_AND_NOTARIZE_HTTP_PROXY }}
+          SIGN_AND_NOTARIZE_HTTPS_PROXY: ${{ secrets.SIGN_AND_NOTARIZE_HTTPS_PROXY }}
         run: bash release/macos/package.sh sign-dmg "$TARGET"
       - name: Sign the update feed
         env:

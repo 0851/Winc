@@ -40,7 +40,15 @@ import_certificate() {
   security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
 }
 
-sign_external() {
+sign_external() (
+  # Limit proxy overrides to the download and helper. curl requires lowercase http_proxy.
+  if [[ -n "${SIGN_AND_NOTARIZE_HTTP_PROXY:-}" ]]; then
+    export HTTP_PROXY="$SIGN_AND_NOTARIZE_HTTP_PROXY" http_proxy="$SIGN_AND_NOTARIZE_HTTP_PROXY"
+  fi
+  if [[ -n "${SIGN_AND_NOTARIZE_HTTPS_PROXY:-}" ]]; then
+    export HTTPS_PROXY="$SIGN_AND_NOTARIZE_HTTPS_PROXY" https_proxy="$SIGN_AND_NOTARIZE_HTTPS_PROXY"
+  fi
+
   # App and DMG use the exact same downloaded helper in this job.
   local helper="${RUNNER_TEMP:?}/signing-helper-$target.sh"
   if [[ ! -s "$helper" ]]; then
@@ -51,7 +59,7 @@ sign_external() {
   API_TOKEN="$SIGN_AND_NOTARIZE_API_TOKEN" \
   RESULT_HELPER_URL="$SIGN_AND_NOTARIZE_HELPER_URL" \
     bash -c "$(cat "$helper")" -- "$1" "$2"
-}
+)
 
 case "$phase" in
   app)
