@@ -184,10 +184,14 @@ impl Winc {
             return Some(key);
         };
         let from = editor.or_else(|| self.active_key());
-        let (config, fonts) = from
+        let (config, fonts, parent_bounds) = from
             .and_then(|key| {
                 let slot = self.windows.iter().find(|s| s.key == key)?;
-                Some((slot.app.config.clone(), Some(slot.app.fonts())))
+                Some((
+                    slot.app.config.clone(),
+                    Some(slot.app.fonts()),
+                    slot.app.window_bounds(),
+                ))
             })
             .unwrap_or_default();
         let fonts = match fonts.map_or_else(|| FontSystem::new(&font_set(&config)), Ok) {
@@ -207,6 +211,7 @@ impl Winc {
             template.themes,
         );
         app.window.settings_only = true;
+        app.opening.parent_bounds = parent_bounds;
         app.set_lsp_settings_context(context);
         app.store.config_path = template.config_path;
         winc_config::state_writer::flush();

@@ -136,12 +136,23 @@ impl TextMetrics {
     }
 }
 
+/// 窗口的外框位置与大小（物理像素）及缩放比例；用于将独立设置窗口居中显示在来源窗口所在的显示器上。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct WindowBounds {
+    pub position: (f64, f64),
+    pub size: (f64, f64),
+    pub scale: f64,
+}
+
 /// 创建窗口或切到前台时使用一次的参数：位置、是否全屏、激活令牌和等着合成器发来的令牌。
 pub(crate) struct Opening {
     /// 新窗口的位置（外框左上角，物理像素）与来源窗口的缩放比例；新窗口相对来源窗口向右下错开。
     ///
     /// 创建窗口时按当前显示器校验后使用一次，见 `App::cascade_from`。
     pub(crate) cascade: Option<((f64, f64), f64)>,
+    /// 打开独立设置窗口的来源窗口的外框范围；没有记住设置窗口位置时用于在来源窗口所在显示器上
+    /// 居中显示，使用一次。
+    pub(crate) parent_bounds: Option<WindowBounds>,
     /// 窗口创建并显示后是否进入全屏（来源窗口处于全屏时），使用一次。
     pub(crate) fullscreen: bool,
     /// 窗口创建后首次空闲时是否打开启动终端，使用一次，见 `App::show_startup_view`。

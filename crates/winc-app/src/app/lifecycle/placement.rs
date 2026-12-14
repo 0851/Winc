@@ -71,6 +71,16 @@ pub(super) struct Placement {
 /// 记录的大小盖满所在显示器的可用区域（见 [`covers`]）时，大小和位置都不恢复，使用默认大小
 /// （见 [`default_size`]）。
 pub(super) fn place(frame: &WindowFrame, screens: &[Screen]) -> Placement {
+    place_with(frame, (MIN_WIDTH, MIN_HEIGHT), default_size, screens)
+}
+
+/// 按当前的显示器校验 `frame`，大小限制在 `min` 与显示器尺寸之间，盖满可用区域时回退到 `default`。
+fn place_with(
+    frame: &WindowFrame,
+    min: (f64, f64),
+    default: impl FnOnce(Option<&Screen>) -> (f64, f64),
+    screens: &[Screen],
+) -> Placement {
     let margin = VISIBLE_MARGIN * frame.scale;
     let right = |x: f64| x + frame.width * frame.scale;
     let reachable = |screen: &&Screen, (x, y): (f64, f64)| {
@@ -83,19 +93,71 @@ pub(super) fn place(frame: &WindowFrame, screens: &[Screen]) -> Placement {
     let screen = found.map(|(screen, _)| screen).or_else(|| primary(screens));
     let size = (frame.width * frame.scale, frame.height * frame.scale);
     let (width, height, position) = if covers(size, screen.and_then(|s| s.work)) {
-        let (width, height) = default_size(screen);
+        let (width, height) = default(screen);
         (width, height, None)
     } else {
         (frame.width, frame.height, found.map(|(_, at)| at))
     };
-    fit(width, height, position, screen)
+    fit(width, height, min, position, screen)
+}
+
+/// 计算独立设置窗口的大小与位置：
+/// 1. 有上次记下的位置且仍在当前显示器上时，沿用该位置和大小；
+/// 2. 否则若有打开它的来源窗口，在该窗口所在显示器上居中显示（不越出该显示器边界）；
+/// 3. 均不可用时使用 `default` 并交由系统决定位置。
+pub(super) fn place_settings(
+    saved: Option<WindowFrame>,
+    parent: Option<super::WindowBounds>,
+    default: (f64, f64),
+    min: (f64, f64),
+    screens: &[Screen],
+) -> (Option<WindowFrame>, Placement) {
+    if let Some(frame) = saved {
+        let placed = place_with(&frame, min, |_| default, screens);
+        if placed.position.is_some() || parent.is_none() {
+            return (Some(frame), placed);
+        }
+    }
+    if let Some(parent) = parent {
+        let (px, py) = parent.position;
+        let (pw, ph) = parent.size;
+        let (cx, cy) = (px + pw / 2.0, py + ph / 2.0);
+        let screen = screens
+            .iter()
+            .find(|s| cx >= s.x && cx < s.x + s.width && cy >= s.y && cy < s.y + s.height)
+            .or_else(|| primary(screens));
+        let fitted = fit(default.0, default.1, min, None, screen);
+        let s_scale = screen.map_or(parent.scale, |s| s.scale);
+        let (w_px, h_px) = (fitted.width * s_scale, fitted.height * s_scale);
+        let mut x = cx - w_px / 2.0;
+        let mut y = cy - h_px / 2.0;
+        if let Some(s) = screen {
+            x = x.clamp(s.x, (s.x + s.width - w_px).max(s.x));
+            y = y.clamp(s.y, (s.y + s.height - h_px).max(s.y));
+        }
+        let frame = WindowFrame {
+            position: Some((x, y)),
+            width: fitted.width,
+            height: fitted.height,
+            scale: s_scale,
+            maximized: false,
+        };
+        return (
+            Some(frame),
+            Placement {
+                position: Some((x, y)),
+                ..fitted
+            },
+        );
+    }
+    (None, fit(default.0, default.1, min, None, primary(screens)))
 }
 
 /// 没有记录时新窗口的大小和位置：主显示器上的默认大小（见 [`default_size`]），位置由系统决定。
 pub(super) fn place_default(screens: &[Screen]) -> Placement {
     let screen = primary(screens);
     let (width, height) = default_size(screen);
-    fit(width, height, None, screen)
+    fit(width, height, (MIN_WIDTH, MIN_HEIGHT), None, screen)
 }
 
 /// 由系统决定位置的窗口所在的显示器：左上角位于原点的一台（Windows 上即主显示器），没有时为
@@ -121,10 +183,11 @@ fn default_size(screen: Option<&Screen>) -> (f64, f64) {
     })
 }
 
-/// 大小不超过显示器 `screen`，也不小于窗口的最小尺寸。
+/// 大小不超过显示器 `screen`，也不小于 `min`。
 fn fit(
     mut width: f64,
     mut height: f64,
+    (min_w, min_h): (f64, f64),
     position: Option<(f64, f64)>,
     screen: Option<&Screen>,
 ) -> Placement {
@@ -133,8 +196,8 @@ fn fit(
         height = height.min(screen.height / screen.scale);
     }
     Placement {
-        width: width.max(MIN_WIDTH),
-        height: height.max(MIN_HEIGHT),
+        width: width.max(min_w),
+        height: height.max(min_h),
         position,
     }
 }
@@ -394,8 +457,8 @@ impl App {
         if self.config.restore_window == Some(false) || self.window.hidden {
             return None;
         }
-        // 最后一次变化距今不足 `FRAME_SETTLE` 时尚未记录，在此立即记录。
-        if self.window.frame_due.take().is_some() {
+        // 最后一次变化距今不足 `FRAME_SETTLE` 或建窗后尚未记录过时，在此立即记录。
+        if self.window.frame_due.take().is_some() || self.window.frame.is_none() {
             self.note_window_frame();
         }
         self.current_window_frame()
@@ -405,20 +468,24 @@ impl App {
     ///
     /// 进程被结束或关机后再次启动，多窗口各自的最大化状态仍可恢复；与上次写入相同时跳过。
     pub(crate) fn persist_window_frame(&mut self) {
-        if self.frame.bench.silent() || self.store.state_path.is_none() || self.is_settings_window()
-        {
+        if self.frame.bench.silent() || self.store.state_path.is_none() {
             return;
         }
         let Some(frame) = self.current_window_frame() else {
             return;
         };
-        let folder = self.session_key();
+        let settings = self.is_settings_window();
+        let folder = (!settings).then(|| self.session_key()).flatten();
         let key = (folder.clone(), frame);
         if self.window.persisted_frame.as_ref() == Some(&key) {
             return;
         }
         self.window.persisted_frame = Some(key);
         self.update_state(move |state| {
+            if settings {
+                state.settings_window = Some(frame);
+                return;
+            }
             state.window = Some(frame);
             if let Some(folder) = folder {
                 let mut session =
@@ -436,9 +503,16 @@ impl App {
     }
 
     /// 窗口要关了：记下它的大小和位置；有多个窗口时最后关闭的算数。
-    pub(super) fn remember_window(&mut self) {
+    pub(in crate::app) fn remember_window(&mut self) {
+        let settings = self.is_settings_window();
         if let Some(frame) = self.window_frame_now() {
-            self.update_state(move |state| state.window = Some(frame));
+            self.update_state(move |state| {
+                if settings {
+                    state.settings_window = Some(frame);
+                } else {
+                    state.window = Some(frame);
+                }
+            });
         }
     }
 
@@ -447,6 +521,9 @@ impl App {
         // 测量时窗口大小必须固定，测量结果才可比较。
         if self.config.restore_window == Some(false) || self.frame.bench.silent() {
             return None;
+        }
+        if self.is_settings_window() {
+            return self.state.settings_window;
         }
         let own = self.current_session().and_then(|session| session.window);
         own.or(self.state.window)

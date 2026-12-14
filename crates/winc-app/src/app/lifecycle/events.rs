@@ -3,8 +3,8 @@
 use winc_config::WindowFrame;
 
 use super::placement::{
-    DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH, place, place_default, screens,
-    window_position,
+    DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH, place, place_default, place_settings,
+    screens, window_position,
 };
 use super::*;
 
@@ -30,14 +30,21 @@ impl ApplicationHandler<UserEvent> for App {
         let (title, saved, frame, width, height, min_w, min_h) = if self.is_settings_window() {
             let zoom = self.zoom();
             let (min_w, min_h) = super::appearance::settings_window_min(zoom);
-            let w = (f64::from(crate::theme::SETTINGS_W) * f64::from(zoom)).round();
-            let h = (f64::from(crate::theme::SETTINGS_H) * f64::from(zoom)).round();
+            let default = (
+                (f64::from(crate::theme::SETTINGS_W) * f64::from(zoom)).round(),
+                (f64::from(crate::theme::SETTINGS_H) * f64::from(zoom)).round(),
+            );
+            let saved = self.saved_window_frame();
+            let parent = self.opening.parent_bounds.take();
+            let screens = screens(event_loop);
+            let (placed_frame, placed) =
+                place_settings(saved, parent, default, (min_w, min_h), &screens);
             (
                 winc_i18n::t!("settings-title").to_owned(),
-                None,
-                None,
-                w,
-                h,
+                saved,
+                placed_frame.map(|f| (f, placed.position)),
+                placed.width,
+                placed.height,
                 min_w,
                 min_h,
             )
