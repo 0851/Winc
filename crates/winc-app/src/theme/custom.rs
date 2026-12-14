@@ -259,35 +259,25 @@ fn apply_color(target: &mut Color, value: &Json, path: &str, problems: &mut Vec<
 
 fn parse_color(text: &str) -> Option<Color> {
     let digits = text.strip_prefix('#')?;
-    if !matches!(digits.len(), 3 | 4 | 6 | 8)
-        || !digits.bytes().all(|digit| digit.is_ascii_hexdigit())
-    {
+    if !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
         return None;
     }
     let hex = u32::from_str_radix(digits, 16).ok()?;
-    let (r, g, b, a) = match digits.len() {
-        3 => (
-            ((hex >> 8) & 0xf) * 17,
-            ((hex >> 4) & 0xf) * 17,
-            (hex & 0xf) * 17,
-            0xff,
-        ),
-        4 => (
-            ((hex >> 12) & 0xf) * 17,
-            ((hex >> 8) & 0xf) * 17,
-            ((hex >> 4) & 0xf) * 17,
-            (hex & 0xf) * 17,
-        ),
-        6 => ((hex >> 16) & 0xff, (hex >> 8) & 0xff, hex & 0xff, 0xff),
-        8 => (
-            (hex >> 24) & 0xff,
-            (hex >> 16) & 0xff,
-            (hex >> 8) & 0xff,
-            hex & 0xff,
-        ),
+    let rgba = match digits.len() {
+        3 | 4 => {
+            let v = if digits.len() == 3 {
+                (hex << 4) | 0xf
+            } else {
+                hex
+            };
+            let c = |shift: u32| ((v >> shift) & 0xf) * 17;
+            (c(12) << 24) | (c(8) << 16) | (c(4) << 8) | c(0)
+        }
+        6 => (hex << 8) | 0xff,
+        8 => hex,
         _ => return None,
     };
-    Some(Color::hex((r << 16) | (g << 8) | b).alpha(a as f32 / 255.0))
+    Some(Color::hex(rgba >> 8).alpha((rgba & 0xff) as f32 / 255.0))
 }
 
 #[cfg(test)]

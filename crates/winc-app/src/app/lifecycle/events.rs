@@ -28,17 +28,18 @@ impl ApplicationHandler<UserEvent> for App {
         self.request_wallpaper(((expected.0 as f32, expected.1 as f32), scale));
 
         let (title, saved, frame, width, height, min_w, min_h) = if self.is_settings_window() {
-            let zoom = f64::from(self.zoom());
-            let w = (f64::from(crate::theme::SETTINGS_W) * zoom).round();
-            let h = (f64::from(crate::theme::SETTINGS_H) * zoom).round();
+            let zoom = self.zoom();
+            let (min_w, min_h) = super::appearance::settings_window_min(zoom);
+            let w = (f64::from(crate::theme::SETTINGS_W) * f64::from(zoom)).round();
+            let h = (f64::from(crate::theme::SETTINGS_H) * f64::from(zoom)).round();
             (
                 winc_i18n::t!("settings-title").to_owned(),
                 None,
                 None,
                 w,
                 h,
-                (660.0 * zoom).round(),
-                (480.0 * zoom).round(),
+                min_w,
+                min_h,
             )
         } else {
             let title =

@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// 独立设置窗口在 100% 缩放下的最小尺寸（逻辑像素）。
+pub(super) fn settings_window_min(zoom: f32) -> (f64, f64) {
+    let zoom = f64::from(zoom);
+    ((660.0 * zoom).round(), (480.0 * zoom).round())
+}
+
 impl App {
     /// 返回界面缩放倍数（配置中的 `ui.zoom` 除以 100，未设置时为 1）。
     pub(crate) fn zoom(&self) -> f32 {
@@ -31,11 +37,8 @@ impl App {
         if self.is_settings_window()
             && let Some(window) = &self.window.handle
         {
-            let zoom = f64::from(self.zoom());
-            window.set_min_inner_size(Some(winit::dpi::LogicalSize::new(
-                (660.0 * zoom).round(),
-                (480.0 * zoom).round(),
-            )));
+            let (min_w, min_h) = settings_window_min(self.zoom());
+            window.set_min_inner_size(Some(winit::dpi::LogicalSize::new(min_w, min_h)));
         }
         self.place_traffic_lights();
         self.relayout();
