@@ -67,6 +67,8 @@ pub struct Command<'a> {
     pub env: &'a [(Vec<u8>, Vec<u8>)],
     /// 伪终端的初始尺寸。
     pub size: Size,
+    /// 启动前终端中已有预填内容（恢复的历史输出或横幅），发布版 ConPTY 需继承该光标位置。
+    pub inherit_cursor: bool,
 }
 
 /// 缓冲区里还没取走的字节的上限（字节，4 MiB）：到了上限读线程等事件循环取走再读。
@@ -149,6 +151,7 @@ impl Pty {
                 coord(command.size),
                 input_read.as_raw_handle() as HANDLE,
                 output_write.as_raw_handle() as HANDLE,
+                command.inherit_cursor,
             )
         };
         drop((input_read, output_write));

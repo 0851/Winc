@@ -599,6 +599,7 @@ impl Helper {
             cwd,
             env: &env,
             size,
+            inherit_cursor: !replay.is_empty() || !banner.is_empty(),
         };
         match Pty::spawn(&command) {
             Ok(pty) => {
@@ -1035,7 +1036,8 @@ fn feed_output(tab: &mut Tab, buf: &mut [u8], budget: usize) -> bool {
 ///
 /// `repaints` 为真（Windows 系统的 ConPTY）时，伪终端按绝对位置从视口第一行起画提示符，因此把
 /// 写回的内容移入回滚缓冲，让屏幕和光标回到起点，否则提示符和之后的输入会盖在上次的输出上。
-/// 其他伪终端从光标处接着输出，不必处理。
+/// Windows 发布版 ConPTY 通过 `PSEUDOCONSOLE_INHERIT_CURSOR` 查询并继承当前光标位置，Unix
+/// 伪终端天然从光标处继续输出，二者都保留写回内容在视口中。
 fn restore_output(term: &mut Terminal, replay: &[u8], repaints: bool) {
     term.feed(replay);
     if repaints && !replay.is_empty() {
