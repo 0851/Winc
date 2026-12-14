@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://niox1337.github.io/winc-plugin-docs/schema/plugin.schema.json",
+  "$id": "https://winc.si/schema/plugin.schema.json",
   "title": "Winc plugin manifest",
   "description": "The plugin.json file of a declarative Winc plugin.",
   "type": "object",

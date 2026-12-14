@@ -21,8 +21,7 @@ pub use complete::complete;
 pub const SCHEMA: &str = include_str!("../../plugin.schema.json");
 
 /// 结构说明的发布地址，与其中的 `$id` 相同，供清单的 `$schema` 引用。
-pub const SCHEMA_URL: &str =
-    "https://niox1337.github.io/winc-plugin-docs/schema/plugin.schema.json";
+pub const SCHEMA_URL: &str = "https://winc.si/schema/plugin.schema.json";
 
 /// 结构说明的文件名，清单的 `$schema` 以它结尾时按插件清单处理。
 pub const SCHEMA_FILE: &str = "plugin.schema.json";
