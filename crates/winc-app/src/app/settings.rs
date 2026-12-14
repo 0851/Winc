@@ -243,12 +243,27 @@ impl App {
         );
     }
 
+    /// 在独立设置窗口中把 `request` 交给最近活跃的主编辑窗口，设置窗口保持打开。
+    pub(in crate::app) fn hand_to_editor(&self, request: crate::winc::EditorRequest) {
+        self.link
+            .shared
+            .request(crate::winc::Request::InEditor(request));
+    }
+
+    /// 执行独立设置窗口交来的 `request`，本窗口是接收它的主编辑窗口。
+    pub(crate) fn run_editor_request(&mut self, request: crate::winc::EditorRequest) {
+        use crate::winc::EditorRequest as Request;
+        match request {
+            Request::OpenFile(path) => self.open_path(&path),
+            Request::PluginDoc(folder, kind) => self.open_plugin_doc(&folder, kind),
+            Request::Output(title, text) => self.show_output_tab(&title, &text),
+        }
+    }
+
     /// 从设置里打开一个可编辑文件：独立设置窗口路由到最近活跃的主编辑窗口，浮层模式关闭设置并在当前窗口打开。
     pub(in crate::app) fn open_from_settings(&mut self, path: PathBuf) {
         if self.is_settings_window() {
-            self.link
-                .shared
-                .request(crate::winc::Request::OpenInEditor(path));
+            self.hand_to_editor(crate::winc::EditorRequest::OpenFile(path));
         } else {
             self.close_settings();
             self.open_path(&path);

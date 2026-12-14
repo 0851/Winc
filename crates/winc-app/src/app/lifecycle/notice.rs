@@ -427,7 +427,7 @@ impl App {
     /// 在编辑器的只读标签页中打开输出文本；在独立设置窗口中触发时转发到编辑窗口。
     pub(crate) fn show_output_tab(&mut self, title: &str, text: &str) {
         if self.is_settings_window() {
-            self.link.shared.request(crate::winc::Request::ShowOutput(
+            self.hand_to_editor(crate::winc::EditorRequest::Output(
                 title.to_owned(),
                 text.to_owned(),
             ));
