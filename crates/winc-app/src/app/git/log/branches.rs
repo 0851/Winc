@@ -115,12 +115,7 @@ impl App {
             toggled: &git.branch_folders,
             tags: &git.tags,
         };
-        let mut rows = Vec::new();
-        if query.is_empty() {
-            rows.extend([BranchRow::All, BranchRow::LocalAll, BranchRow::RemoteAll]);
-        }
-        rows.extend(without_recent(branch_rows(&list)));
-        let rows: Rc<[BranchRow]> = rows.into();
+        let rows: Rc<[BranchRow]> = without_recent(branch_rows(&list)).into();
         *cache = Some((git.refs_version, query, Rc::clone(&rows)));
         rows
     }
@@ -210,8 +205,23 @@ impl App {
         self.relayout();
     }
 
-    /// 点击分支面板的第 `i` 行：「全部分支」不再按分支筛选；分支、标签只看它的提交，已经在看它
-    /// 时改回全部，按住 `⌘` 点时加上或去掉它；组、目录收起或展开（和分支选择器共用）。
+    /// 点击分支面板左侧窄栏的范围筛选按钮：选择全部、本地或远程；再次点击当前已选中的本地/远程
+    /// 回到全部分支。
+    pub(super) fn press_log_branch_scope(&mut self, scope: BranchScope) {
+        let next = if scope != BranchScope::All && self.log_branch_scope() == Some(scope) {
+            BranchScope::All
+        } else {
+            scope
+        };
+        self.change_log_query(|q| {
+            q.branches.clear();
+            q.branch_scope = next;
+        });
+        self.request_redraw();
+    }
+
+    /// 点击分支面板的第 `i` 行：分支、标签只看它的提交，已经在看它时改回全部，按住 `⌘` 点时加上或
+    /// 去掉它；组、目录收起或展开（和分支选择器共用）。
     pub(super) fn press_log_branch_row(&mut self, i: usize) {
         let Some(row) = self.log_branch_rows().get(i).cloned() else {
             return;
@@ -221,12 +231,6 @@ impl App {
                 self.git.branches.get(*index).map(|b| b.name.clone())
             }
             BranchRow::Tag(index) => self.git.tags.get(*index).cloned(),
-            _ => None,
-        };
-        let scope = match row {
-            BranchRow::All => Some(BranchScope::All),
-            BranchRow::LocalAll => Some(BranchScope::Local),
-            BranchRow::RemoteAll => Some(BranchScope::Remote),
             _ => None,
         };
         let fold = match row {
@@ -257,16 +261,6 @@ impl App {
                     });
                 }
             }
-        } else if let Some(scope) = scope {
-            let next = if scope != BranchScope::All && self.log_branch_scope() == Some(scope) {
-                BranchScope::All
-            } else {
-                scope
-            };
-            self.change_log_query(|q| {
-                q.branches.clear();
-                q.branch_scope = next;
-            });
         }
         self.request_redraw();
     }

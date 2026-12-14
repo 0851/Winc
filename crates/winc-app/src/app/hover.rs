@@ -251,6 +251,7 @@ impl Hover {
                         | git::log::LogTarget::ToggleMessage
                         | git::log::LogTarget::Refresh
                         | git::log::LogTarget::DetailsToggle
+                        | git::log::LogTarget::BranchScope(_)
                         | git::log::LogTarget::FilesFoldAll
                         | git::log::LogTarget::Avatar(_)
                         | git::log::LogTarget::RefBadge(..)

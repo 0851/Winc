@@ -143,6 +143,8 @@ pub enum LogTarget {
     FilesDir(usize),
     /// 显示、隐藏分支面板的按钮：面板开着时在左侧标题栏，关着时在列表标题栏最左边。
     BranchesToggle,
+    /// 分支面板左侧窄栏中的范围筛选按钮（全部、本地、远程）。
+    BranchScope(BranchScope),
     /// 显示、隐藏提交详情栏的按钮：详情并排显示时在右侧标题栏，否则在列表标题栏最右边。
     DetailsToggle,
     /// 标题栏右边的「⋯」：选择显示哪几列。
@@ -1275,6 +1277,7 @@ impl App {
                 }
             }
             LogTarget::BranchesToggle => self.toggle_log_branches(),
+            LogTarget::BranchScope(scope) => self.press_log_branch_scope(scope),
             LogTarget::DetailsToggle => self.toggle_log_details(),
             // 拖动由 `mouse.rs` 开始处理。
             LogTarget::AuthorEdge | LogTarget::RefsEdge => {}
