@@ -338,7 +338,6 @@ impl App {
             Target::Placeholder(action) => Hover::Placeholder(action),
             Target::Diff(target) => Hover::Diff(target),
             Target::Combined(target) => Hover::Combined(target),
-            Target::CombinedBody => Hover::None,
             Target::Log(target) => Hover::Log(target),
             Target::Start(action) => Hover::Start(action),
             Target::Sticky(row) => Hover::Sticky(row.depth),
@@ -354,7 +353,7 @@ impl App {
             },
             Target::ChangeMark(hunk) => Hover::ChangeMark(hunk),
             Target::Editor if let Some(hit) = self.inlay_hit(x, y) => Hover::Inlay(hit.spot),
-            Target::Editor | Target::Gutter
+            Target::Editor | Target::Gutter | Target::CombinedBody
                 if let Some(index) = self
                     .hits
                     .lsp_diagnostics
@@ -363,6 +362,7 @@ impl App {
             {
                 Hover::LspDiagnostic(index)
             }
+            Target::CombinedBody => Hover::None,
             Target::Gutter => Hover::Gutter,
             Target::TerminalDivider(dock) => Hover::TerminalDivider(dock),
             Target::GitPanel(hit) => Hover::GitPanel(hit),

@@ -216,6 +216,18 @@ fn lazy_expand_cache_and_reveal() {
     assert_eq!(names, vec!["docs", "src", "README.md"]);
     assert_eq!(ws.selected_entry().map(|e| e.name.as_str()), Some("src"));
 
+    // 多目录工作区中，全部折叠同时收起所有顶层目录行。
+    let extra = crate::test_util::scratch("ws-tree-extra");
+    fs::create_dir_all(extra.join("sub")).unwrap();
+    fs::write(extra.join("sub/file.rs"), "").unwrap();
+    ws.add_folder(&extra).unwrap();
+    ws.reveal(&extra.join("sub/file.rs"));
+    assert!(ws.rows().len() > 2);
+    ws.collapse_all();
+    assert_eq!(ws.rows().len(), 2);
+    assert!(ws.rows().iter().all(|e| !e.expanded));
+    fs::remove_dir_all(&extra).unwrap();
+
     fs::remove_dir_all(&root).unwrap();
 }
 

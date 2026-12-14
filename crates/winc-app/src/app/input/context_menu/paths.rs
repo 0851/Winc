@@ -311,11 +311,11 @@ impl App {
         };
         let (trash, paths) = (self.trash, paths.to_vec());
         let delete = move || {
-            let remove = |path: &PathBuf| match permanent || winc_backend::is_remote(path) {
-                true => winc_backend::fs::remove_all(path),
-                false => trash(path),
-            };
-            let results: Vec<std::io::Result<()>> = paths.iter().map(remove).collect();
+            if !permanent {
+                return crate::system::trash_many(paths, trash).into_iter().unzip();
+            }
+            let results: Vec<std::io::Result<()>> =
+                paths.iter().map(winc_backend::fs::remove_all).collect();
             (paths, results)
         };
         self.file_work(&first, delete, move |app, (paths, results)| {

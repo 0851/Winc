@@ -245,7 +245,7 @@ pub(super) fn draw_wrapped_selection(
 }
 
 /// 返回一行中 `x0` 到 `x1` 一段文字的下划线：线宽 1 逻辑像素，距行底 2 逻辑像素。
-pub(super) fn underline_rect(x0: f32, x1: f32, y: f32, line_height: f32) -> Rect {
+pub(in crate::view) fn underline_rect(x0: f32, x1: f32, y: f32, line_height: f32) -> Rect {
     Rect::new(x0, y + line_height - 2.0, x1 - x0, 1.0)
 }
 

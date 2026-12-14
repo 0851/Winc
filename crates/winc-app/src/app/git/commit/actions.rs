@@ -893,17 +893,7 @@ impl App {
         // 直接删除，删完后再刷新一次状态。git 在后台。
         if let Some(first) = trash.first().cloned() {
             let (to_trash, remote) = (self.trash, winc_backend::is_remote(&first));
-            let remove = move || -> Vec<(PathBuf, std::io::Result<()>)> {
-                (trash.into_iter())
-                    .map(|path| {
-                        let result = match winc_backend::is_remote(&path) {
-                            true => winc_backend::fs::remove_all(&path),
-                            false => to_trash(&path),
-                        };
-                        (path, result)
-                    })
-                    .collect()
-            };
+            let remove = move || crate::system::trash_many(trash, to_trash);
             self.file_work(&first, remove, move |app, results| {
                 for (path, result) in results {
                     if let Err(e) = result {

@@ -69,7 +69,7 @@ pub(in crate::view) fn draw_name_hint(app: &mut App, frame: &mut Frame<'_>) {
         Some(card) => {
             let fix = app.lsp_quick_fix_ready(card);
             let shown = (TipCard::Hint, motion.0);
-            let hit = draw_diagnostic_card(app, frame, (card, None, fix), shown);
+            let hit = draw_diagnostic_card(app, frame, (card, None, fix), shown, None);
             app.hits.lsp_diagnostic_card = hit.map(|(card, _)| card);
             if let Some((_, tip)) = hit {
                 finish_tip(app, frame, tip, ScrollArea::LspHint);
@@ -87,11 +87,15 @@ pub(in crate::view) fn draw_name_hint(app: &mut App, frame: &mut Frame<'_>) {
 
 /// 绘制指针所指第 `index` 个诊断的卡片，指针所指名字的说明合并在诊断之后；记录卡片的位置。
 pub(in crate::view) fn draw_pointer_card(app: &mut App, frame: &mut Frame<'_>, index: usize) {
+    let diff_anchor = (app.editor.active().is_some_and(|d| d.diff.is_some())
+        || app.combined_active())
+    .then(|| app.hits.lsp_diagnostics.get(index).map(|hit| hit.rect))
+    .flatten();
     let drawn = app.lsp_pointer_card(index).and_then(|card| {
         let fix = app.lsp_quick_fix_ready(&card);
         let hover = app.lsp_pointer_hover();
         let shown = (TipCard::Diagnostic, app.tooltip_opacity());
-        draw_diagnostic_card(app, frame, (&card, hover, fix), shown)
+        draw_diagnostic_card(app, frame, (&card, hover, fix), shown, diff_anchor)
     });
     let hit = drawn.map(|(card, _)| card);
     app.hits.lsp_card = hit.map(|hit| hit.zone);

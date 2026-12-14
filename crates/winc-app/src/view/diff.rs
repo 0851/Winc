@@ -758,6 +758,12 @@ fn draw_body(
     let body = parts.body;
     let (ascent, descent) = (app.metrics.mono.ascent, app.metrics.mono.descent);
     let tab_width = app.editor.active_tab_width();
+    let mut lsp_hits = Vec::new();
+    let diag_doc = view.new.path.as_deref().and_then(|path| {
+        app.editor.documents.iter().position(|d| {
+            d.diff.is_none() && d.path.as_deref() == Some(path) && d.has_diagnostics()
+        })
+    });
     let brace = code_fold::matching_brace(view, edit);
     // 光标只在编辑区有焦点时绘制。
     let carets_shown = edit.editing && app.focus == Focus::Editor;
@@ -1173,6 +1179,54 @@ fn draw_body(
             clip,
         );
 
+        // 未暂存差异的工作树一侧复用当前文件的诊断标记与悬停命中范围（并排右侧，单栏新增及上下文行）。
+        if side == RIGHT
+            && let Some(doc_idx) = diag_doc
+        {
+            let source = &app.editor.documents[doc_idx];
+            let line_end = line_start + chars.len();
+            for (nth, (diag_range, diagnostic)) in source.diagnostics(line..line + 1).enumerate() {
+                let start = diag_range.start.max(line_start);
+                let end = diag_range.end.min(line_end);
+                if start > end {
+                    continue;
+                }
+                let c0 = start - line_start;
+                let c1 = end - line_start;
+                let visible = (c0 < range.end && c1 > range.start)
+                    || (c0 == c1 && (range.contains(&c0) || (last && c0 == range.end)));
+                if !visible {
+                    continue;
+                }
+                let a = at(c0.max(range.start));
+                let b = at(c1.min(range.end)).max(a + CURLY_STEP);
+                let left = a.max(pane.text.x);
+                let right = b.min(pane.text.right());
+                if left >= right || y >= pane.text.bottom() || y + lh <= pane.text.y {
+                    continue;
+                }
+                let severe = !matches!(
+                    diagnostic.severity,
+                    Some(winc_lsp::Severity::Information | winc_lsp::Severity::Hint)
+                );
+                let curly = severe || !(diagnostic.tags.unnecessary || diagnostic.tags.deprecated);
+                if curly {
+                    let line_y = super::editor::underline_rect(a, b, y, lh).y;
+                    let color = super::editor::severity_color(p, diagnostic.severity);
+                    draw_curly_underline(frame, (a, b), line_y, color, pane.text);
+                }
+                let top = y.max(pane.text.y);
+                let bottom = (y + lh).min(pane.text.bottom());
+                lsp_hits.push(crate::app::hits::DiagnosticHit {
+                    rect: Rect::new(left, top, right - left, bottom - top),
+                    doc: source.id,
+                    line,
+                    nth,
+                    gutter: false,
+                });
+            }
+        }
+
         if last && view.collapsed_code_fold(side, line).is_some() {
             let x = axis.x(row_x.end() + text::SUB);
             code_fold::draw_ellipsis(app, frame, (side, line), (x, y), pane.text, hits);
@@ -1409,6 +1463,7 @@ fn draw_body(
     }
 
     transfer::draw_arrows(app, frame, view, parts, hits, row_y, hunk_y);
+    app.hits.lsp_diagnostics.extend(lsp_hits);
     drawn
 }
 

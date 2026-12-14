@@ -1331,7 +1331,12 @@ pub(crate) fn diff_parts(area: Rect, view: &DiffView, cell: f32, share: Option<f
         files_w,
         (area.bottom() - banner.bottom()).max(0.0),
     );
-    let editor = Rect::new(area.x + files_w, area.y, area.w - files_w, area.h);
+    let editor = Rect::new(
+        area.x + files_w,
+        area.y,
+        (area.w - files_w).max(0.0),
+        area.h,
+    );
     let header = Rect::new(editor.x, banner.bottom(), editor.w, DIFF_HEADER);
     let body = Rect::new(
         editor.x,
@@ -1431,14 +1436,14 @@ pub(crate) fn diff_parts(area: Rect, view: &DiffView, cell: f32, share: Option<f
         body,
         panes: [
             DiffPane {
-                rect: column(editor.x, left_blame.right() - editor.x),
+                rect: column(editor.x, (left_blame.right() - editor.x).max(0.0)),
                 gutter: left_gutter,
                 number_end: left_gutter.right() - inner_pad,
                 blame: left_blame,
                 text: left_text,
             },
             DiffPane {
-                rect: column(right_blame.x, editor.right() - right_blame.x),
+                rect: column(right_blame.x, (editor.right() - right_blame.x).max(0.0)),
                 gutter: right_gutter,
                 number_end: right_gutter.right() - DIFF_SPLIT_NUMBER_GAP,
                 blame: right_blame,
