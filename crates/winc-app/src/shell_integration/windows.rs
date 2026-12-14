@@ -214,8 +214,7 @@ pub(super) fn show_menu(on: bool) {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    let chinese = winc_i18n::Locale::system() == winc_i18n::Locale::ZhCn;
-    let (file, folder) = menu_labels(chinese);
+    let (file, folder) = menu_labels(winc_i18n::Locale::system());
     let menu = Menu {
         exe: &exe,
         file,

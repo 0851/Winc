@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use winc_i18n::Locale;
+
 /// 安装程序登记的、Winc 能打开的文件类型（扩展名，写法同 `installer.nsi` 的
 /// `ForEachFileType`，测试核对两处一致）。
 pub(super) const FILE_TYPES: &[&str] = &[
@@ -361,12 +363,12 @@ pub(super) struct Menu<'a> {
 }
 
 /// 返回右键菜单上文件和文件夹两项的文字，同安装程序的 `OpenFileVerb`、`OpenFolderVerb`：
-/// `chinese` 为系统的语言是否是中文，安装程序也按系统的语言选。
-pub(super) fn menu_labels(chinese: bool) -> (&'static str, &'static str) {
-    if chinese {
-        ("通过 Winc 打开", "在 Winc 中打开")
-    } else {
-        ("Open with Winc", "Open in Winc")
+/// 简体中文、繁体中文各有译文，其他语言用英文，安装程序也按系统的语言选。
+pub(super) fn menu_labels(locale: Locale) -> (&'static str, &'static str) {
+    match locale {
+        Locale::ZhCn => ("通过 Winc 打开", "在 Winc 中打开"),
+        Locale::ZhHant => ("透過 Winc 開啟", "在 Winc 中開啟"),
+        Locale::EnUs => ("Open with Winc", "Open in Winc"),
     }
 }
 
