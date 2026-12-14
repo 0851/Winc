@@ -20,11 +20,18 @@ impl App {
             .unwrap_or_default()
     }
 
-    /// 没有指定目录的新终端从哪里启动：打开的目录，没有时是设置中的启动目录。设置为空、写法
-    /// 不符或目录不存在时为空，从用户主目录启动。
+    /// 没有指定目录的新终端从哪里启动：有工作区时取当前活动编辑器文件所属的工作区目录
+    /// （取不到时回退到打开的主目录）；没有打开目录时是设置中的启动目录。设置为空、写法不符
+    /// 或目录不存在时为空，从用户主目录启动。
     pub(super) fn terminal_start_dir(&self) -> Vec<u8> {
-        if self.editor.root().is_some() {
-            return self.terminal_cwd();
+        if let Some(workspace) = &self.editor.workspace {
+            let folder = self
+                .editor
+                .active()
+                .and_then(|doc| doc.path.as_deref())
+                .and_then(|path| workspace.folder_of(path))
+                .unwrap_or(&workspace.root);
+            return os_bytes(folder.as_os_str());
         }
         let home = crate::app::workspace::picker::home_dir();
         (self.config.terminal_start_folder.as_deref())

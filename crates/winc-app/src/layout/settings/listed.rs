@@ -52,6 +52,8 @@ pub struct Listed {
     /// 打开的目录所在的远端主机（连接时输入的写法），在本机时为 `None`。为 `Some` 时远程页列出
     /// 这台主机的设置，格式化页和语言服务器页编辑这台主机的命令。
     pub remote_host: Option<&'static str>,
+    /// 「默认环境变量」一组列出的变量名，即 `remote.env` 中的各项，按名称排列。
+    pub remote_env: Vec<&'static str>,
     /// 「环境变量」一组列出的变量名，即 `remote_host` 的 `env` 中的各项，按名称排列。
     pub host_env: Vec<&'static str>,
 }

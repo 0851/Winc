@@ -727,6 +727,9 @@ impl App {
             self.move_terminal_tab_to_editor(id, drop);
         }
         self.retire_run_tabs(replaced);
+        if waiting {
+            self.note_active_terminal_tab();
+        }
         self.drop_other_tab_state();
         self.fetch_terminal_history();
     }

@@ -432,6 +432,12 @@ pub struct Config {
     pub remote_local_folders: BTreeMap<String, String>,
     /// 远端的仓库没有设置提交者的姓名或邮箱时，是否用本机 Git 配置中的补上，默认为否。
     pub remote_git_identity: Option<bool>,
+    /// 所有远端主机默认的服务程序安装目录（如 `~/.local/share/winc-server`），单台主机在
+    /// `remote.hosts` 中的 `serverDir` 优先；未设置时使用 `~/.winc-server`。
+    pub remote_server_dir: Option<String>,
+    /// 所有远端主机默认的环境变量，与单台主机在 `remote.hosts` 中的 `env` 合并，同名时以
+    /// 单台主机的为准。
+    pub remote_env: BTreeMap<String, String>,
     /// 各台远端主机的设置，键是连接时输入的主机写法，见 [`RemoteHost`]。
     pub remote_hosts: BTreeMap<String, RemoteHost>,
     /// 键位方案：`idea`、`vscode` 或 `eclipse`；没写时用 `idea`。

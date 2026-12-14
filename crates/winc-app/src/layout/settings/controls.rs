@@ -16,6 +16,8 @@ impl Setting {
                 | Setting::FilesExclude
                 | Setting::AiHeader(_)
                 | Setting::GithubToken
+                | Setting::RemoteServerDir
+                | Setting::RemoteEnv(_)
                 | Setting::HostServerDir
                 | Setting::HostEnv(_)
         ) || matches!(
@@ -64,12 +66,18 @@ impl Setting {
         matches!(self, Setting::AiHeader(_) | Setting::AddAiHeader)
     }
 
-    /// 是否为打开的目录所在主机的一项设置：默认 shell、服务程序的目录、某个环境变量，或「添加
-    /// 变量…」。
+    /// 是否为远程默认或当前主机的文本/环境变量设置：默认服务程序目录、全局远端环境变量、
+    /// 主机默认 shell、主机服务程序目录、主机环境变量，或「添加变量…」。
     pub fn is_host_setting(self) -> bool {
         matches!(
             self,
-            Setting::HostShell | Setting::HostServerDir | Setting::HostEnv(_) | Setting::AddHostEnv
+            Setting::RemoteServerDir
+                | Setting::RemoteEnv(_)
+                | Setting::AddRemoteEnv
+                | Setting::HostShell
+                | Setting::HostServerDir
+                | Setting::HostEnv(_)
+                | Setting::AddHostEnv
         )
     }
 
@@ -240,6 +248,8 @@ impl Setting {
             | Setting::AiApiKey
             | Setting::GithubToken
             | Setting::AiHeader(_)
+            | Setting::RemoteServerDir
+            | Setting::RemoteEnv(_)
             | Setting::HostShell
             | Setting::HostServerDir
             | Setting::HostEnv(_) => SettingControl::Command,
@@ -281,6 +291,7 @@ impl Setting {
             | Setting::AddFixLanguage
             | Setting::AddLspLanguage
             | Setting::AddAiHeader
+            | Setting::AddRemoteEnv
             | Setting::AddHostEnv
             | Setting::NewTheme(_)
             | Setting::ImportTheme
@@ -455,7 +466,11 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
     let (w, h) = match setting.control() {
         // 「添加请求头…」「添加变量…」输入时排在组内，换成与命令同宽的输入框。
         SettingControl::Action
-            if editing && matches!(setting, Setting::AddAiHeader | Setting::AddHostEnv) =>
+            if editing
+                && matches!(
+                    setting,
+                    Setting::AddAiHeader | Setting::AddRemoteEnv | Setting::AddHostEnv
+                ) =>
         {
             (SETTINGS_COMMAND_W, SETTINGS_CONTROL_H)
         }

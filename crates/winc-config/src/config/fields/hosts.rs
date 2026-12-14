@@ -72,13 +72,17 @@ pub(super) fn read_hosts(
 }
 
 /// 读取字符串设置并去掉首尾空白，规则见 [`read_string`]。
-fn read_trimmed(value: &Json, name: &str, problems: &mut Problems) -> Option<String> {
+pub(super) fn read_trimmed(value: &Json, name: &str, problems: &mut Problems) -> Option<String> {
     read_string(value, name, problems).map(|text| text.trim().to_owned())
 }
 
 /// 读取环境变量的对象：值须是字符串，变量名不能为空，也不能含 `=` 或空字符。不符合的变量略过，
 /// 记入 `problems`。整个值不是这样的对象时返回空的映射。
-fn read_env(value: &Json, name: &str, problems: &mut Problems) -> BTreeMap<String, String> {
+pub(super) fn read_env(
+    value: &Json,
+    name: &str,
+    problems: &mut Problems,
+) -> BTreeMap<String, String> {
     let Some(env) = string_map(value, name, problems) else {
         return BTreeMap::new();
     };

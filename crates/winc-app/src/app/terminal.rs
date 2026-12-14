@@ -1127,6 +1127,7 @@ impl App {
     /// 换了正在看的标签：把它攒着的额度发出去，马上拿到最新的一帧。
     fn terminal_activated(&mut self) {
         self.drop_other_tab_state();
+        self.sync_run_config_with_active_tab();
         let t = &mut self.terminal;
         let (Some(client), Some(tab)) = (&t.client, t.tabs.get_mut(t.active)) else {
             return;

@@ -17,8 +17,15 @@ impl App {
             .as_ref()
             .and_then(|host| self.config.host(host.as_str()));
         let env = settings.map(|settings| settings.env.keys().map(|name| kept(name)).collect());
+        let remote_env = self
+            .config
+            .remote_env
+            .keys()
+            .map(|name| kept(name))
+            .collect();
         let listed = &mut self.settings.listed;
         listed.remote_host = host.as_ref().map(|host| kept(host.as_str()));
+        listed.remote_env = remote_env;
         listed.host_env = env.unwrap_or_default();
     }
 
@@ -30,6 +37,11 @@ impl App {
     /// 返回主机的一项文本设置 `setting` 当前的值：开始编辑时放进输入框，平时显示在输入框中。
     /// 「添加变量…」和没有写的项为 `None`。
     pub(crate) fn host_value(&self, setting: Setting) -> Option<String> {
+        match setting {
+            Setting::RemoteServerDir => return self.config.remote_server_dir.clone(),
+            Setting::RemoteEnv(name) => return self.config.remote_env.get(name).cloned(),
+            _ => {}
+        }
         let host = self.listed_host()?;
         match setting {
             Setting::HostShell => host.shell.clone(),
@@ -105,13 +117,23 @@ impl App {
     ///
     /// 变量名不可用（见 [`RemoteHost::env_name_valid`]）时留在输入框中并说明原因，配置不变。
     pub(super) fn settings_commit_host(&mut self, setting: Setting, value: Option<String>) {
+        let global = matches!(
+            setting,
+            Setting::RemoteServerDir | Setting::RemoteEnv(_) | Setting::AddRemoteEnv
+        );
         let env = match (setting, value.clone()) {
-            (Setting::HostEnv(name), value) => Some((name.to_owned(), value)),
-            (Setting::AddHostEnv, None) => return self.settings_cancel_field(),
-            (Setting::AddHostEnv, Some(line)) => match line.split_once('=') {
-                Some((name, value)) => Some((name.trim().to_owned(), Some(value.to_owned()))),
-                None => Some((String::new(), Some(line))),
-            },
+            (Setting::RemoteEnv(name) | Setting::HostEnv(name), value) => {
+                Some((name.to_owned(), value))
+            }
+            (Setting::AddRemoteEnv | Setting::AddHostEnv, None) => {
+                return self.settings_cancel_field();
+            }
+            (Setting::AddRemoteEnv | Setting::AddHostEnv, Some(line)) => {
+                match line.split_once('=') {
+                    Some((name, value)) => Some((name.trim().to_owned(), Some(value.to_owned()))),
+                    None => Some((String::new(), Some(line))),
+                }
+            }
             _ => None,
         };
         if let Some((name, _)) = &env
@@ -125,29 +147,65 @@ impl App {
         self.settings_cancel_field();
 
         let Some((name, value)) = env else {
-            self.update_host(|host| match setting {
-                Setting::HostShell => host.shell = value,
-                _ => host.server_dir = value,
-            });
+            if global {
+                if self.config.remote_server_dir != value {
+                    self.config.remote_server_dir = value;
+                    self.save_config();
+                }
+            } else {
+                self.update_host(|host| match setting {
+                    Setting::HostShell => host.shell = value,
+                    _ => host.server_dir = value,
+                });
+            }
             return self.request_redraw();
         };
-        let index = (self.settings.listed.host_env.iter()).position(|&n| n == name);
+        let index = if global {
+            self.settings.listed.remote_env.iter()
+        } else {
+            self.settings.listed.host_env.iter()
+        }
+        .position(|&n| n == name);
         let removed = value.is_none();
-        self.update_host(|host| match value {
+        let apply = |env: &mut std::collections::BTreeMap<String, String>| match value {
             Some(value) => {
-                host.env.insert(name.clone(), value);
+                env.insert(name.clone(), value);
             }
             None => {
-                host.env.remove(&name);
+                env.remove(&name);
             }
-        });
+        };
+        if global {
+            let mut env_map = self.config.remote_env.clone();
+            apply(&mut env_map);
+            if env_map != self.config.remote_env {
+                self.config.remote_env = env_map;
+                self.save_config();
+            }
+            self.refresh_host_rows();
+        } else {
+            self.update_host(|host| apply(&mut host.env));
+        }
         // 移除后选中原位置上的下一行，没有了就选中「添加变量…」。
-        let listed = &self.settings.listed.host_env;
+        let (listed, make, add): (&[&'static str], fn(&'static str) -> Setting, Setting) = if global
+        {
+            (
+                &self.settings.listed.remote_env,
+                Setting::RemoteEnv,
+                Setting::AddRemoteEnv,
+            )
+        } else {
+            (
+                &self.settings.listed.host_env,
+                Setting::HostEnv,
+                Setting::AddHostEnv,
+            )
+        };
         self.settings.selected = if removed {
             (index.and_then(|index| listed.get(index).or(listed.last())))
-                .map_or(Setting::AddHostEnv, |&next| Setting::HostEnv(next))
+                .map_or(add, |&next| make(next))
         } else {
-            Setting::HostEnv(kept(&name))
+            make(kept(&name))
         };
         self.settings_scroll_into_view();
         self.request_redraw();

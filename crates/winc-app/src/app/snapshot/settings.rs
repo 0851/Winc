@@ -42,3 +42,30 @@ fn settings_window_header_clears_window_controls() {
     assert!(left_search.y >= app.layout.controls_left.bottom());
     assert!(left_search.w > 120.0);
 }
+
+#[test]
+fn remote_settings_page_shows_global_defaults_and_host_overrides() {
+    let mut app = blank_app(false);
+    app.config.remote_enabled = Some(true);
+    app.config.remote_server_dir = Some("~/.local/share/winc-server".into());
+    app.config
+        .remote_env
+        .insert("HTTP_PROXY".into(), "http://127.0.0.1:7890".into());
+    app.window.settings_only = true;
+    app.frame.renderer = Some(offscreen(&app, (860.0, 680.0), SCALE));
+    app.relayout();
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Remote);
+
+    let layout = app.settings_layout();
+    assert!(layout.row(Setting::RemoteServerDir).is_some());
+    assert!(layout.row(Setting::AddRemoteEnv).is_some());
+    assert!(layout.row(Setting::HostServerDir).is_none());
+    shoot_if_asked(&mut app, "settings-remote-global");
+
+    app.settings.listed.remote_host = Some("prod");
+    let layout = app.settings_layout();
+    assert!(layout.row(Setting::HostServerDir).is_some());
+    assert!(layout.row(Setting::AddHostEnv).is_some());
+    shoot_if_asked(&mut app, "settings-remote-with-host");
+}

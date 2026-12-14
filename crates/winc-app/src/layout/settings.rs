@@ -513,6 +513,12 @@ pub enum Setting {
     RemoteRememberPasswords,
     /// 在远端主机上提交时，主机上没有的 Git 用户名和邮箱取本机的设置（`remote.gitIdentity`）。
     RemoteGitIdentity,
+    /// 所有远端主机默认的服务程序安装目录（`remote.serverDir`）。
+    RemoteServerDir,
+    /// 所有远端主机默认的环境变量（`remote.env` 中的一项），右侧填写值。
+    RemoteEnv(&'static str),
+    /// 「默认环境变量」一组末尾的「添加变量…」：按「名称=值」填写一项。
+    AddRemoteEnv,
     /// 打开的目录所在主机上终端默认使用的 shell（`remote.hosts` 中这台主机的 `shell`）。
     HostShell,
     /// 打开的目录所在主机上服务程序的安装目录（这台主机的 `serverDir`）。

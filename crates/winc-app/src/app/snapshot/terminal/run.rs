@@ -152,3 +152,59 @@ fn saving_the_file_here_approves_its_commands() {
     assert!(!app.state.command_approved(&key, &approval));
     clean(&dir);
 }
+
+/// 切换运行配置标签时自动跟随选中对应配置；普通标签、同标签下手动改选后重新聚焦、已删除配置
+/// 均不覆盖当前选择。
+#[test]
+fn switching_terminal_tabs_syncs_selected_run_config() {
+    let (mut app, dir, _log) = app_with_configs("run-follow-tab");
+    let current = |app: &App| app.run.current().unwrap().config.name.clone();
+
+    // 分别启动 api 和 web，让 web 退出而 api 保持运行。
+    run_current(&mut app);
+    app.select_run_config(1);
+    run_current(&mut app);
+    assert_eq!(app.terminal.tabs.len(), 2);
+    let web_id = app.terminal.tabs[1].id;
+    app.terminal_message(FromHelper::Exited {
+        tab: web_id,
+        code: 0,
+    });
+    assert_eq!(current(&app), "web");
+    assert!(!app.run_config_running());
+    shoot_if_asked(&mut app, "run-tab-web-exited");
+
+    // 切到仍在运行的 api 标签：运行配置和运行状态随之同步。
+    app.activate_terminal_tab(0);
+    assert_eq!(current(&app), "api");
+    assert!(app.run_config_running());
+    shoot_if_asked(&mut app, "run-tab-api-running");
+
+    // 在 api 标签下手动改选 web，重新聚焦终端面板不应覆盖回 api。
+    app.select_run_config(1);
+    app.focus_terminal_dock(crate::app::terminal::Dock::Primary);
+    assert_eq!(current(&app), "web");
+
+    // 切到普通终端标签保持当前选择，再切回 api 标签才同步为 api。
+    app.new_terminal_tab();
+    assert_eq!(app.terminal.tabs.len(), 3);
+    app.activate_terminal_tab(2);
+    assert_eq!(current(&app), "web");
+    app.activate_terminal_tab(0);
+    assert_eq!(current(&app), "api");
+
+    // 从配置文件删除 api 后，切回旧的 api 标签保持现有选择。
+    let root = app.editor.root().unwrap().to_path_buf();
+    let path = winc_config::run_configs_path(&root);
+    std::fs::write(
+        &path,
+        r#"{"configurations": [{"name": "web", "command": "npm run dev"}]}"#,
+    )
+    .unwrap();
+    app.reload_run_configs();
+    app.select_run_config(0);
+    app.activate_terminal_tab(2);
+    app.activate_terminal_tab(0);
+    assert_eq!(current(&app), "web");
+    clean(&dir);
+}

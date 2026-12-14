@@ -1107,13 +1107,26 @@ pub fn identity(target: &Target) -> Option<String> {
 /// 各个目标上用户设置的环境变量（变量名和值）。
 type Envs = HashMap<Target, Vec<(String, String)>>;
 
-/// 各个目标上用户设置的环境变量，由 [`set_envs`] 登记。
-static ENVS: Mutex<Option<Envs>> = Mutex::new(None);
+/// 远端环境变量登记表：所有主机共享的默认变量，以及按主机覆盖的变量。
+#[derive(Default)]
+struct EnvRegistry {
+    default: Vec<(String, String)>,
+    hosts: Envs,
+}
+
+/// 远端环境变量，由 [`set_default_env`] 和 [`set_envs`] 登记。
+static ENVS: Mutex<Option<EnvRegistry>> = Mutex::new(None);
 
 /// [`env()`] 给出的 `PATH` 的值中代表那台主机上原有 `PATH` 的写法，由使用的一方展开。
 pub const PATH_REFERENCE: &str = "$PATH";
 
-/// 改为登记 `envs` 中各个目标的环境变量（变量名和值），此前的登记全部去掉。
+/// 改为登记所有远端主机共享的默认环境变量（变量名和值），此前的默认登记全部去掉。
+pub fn set_default_env(env: impl IntoIterator<Item = (String, String)>) {
+    let mut guard = ENVS.lock().unwrap_or_else(PoisonError::into_inner);
+    guard.get_or_insert_with(EnvRegistry::default).default = env.into_iter().collect();
+}
+
+/// 改为登记 `envs` 中各个目标的环境变量（变量名和值），此前的按主机登记全部去掉。
 ///
 /// 这里只保存，不加到命令上：启动用户工具（语言服务器、格式化工具、`git`、终端）的一方取得
 /// 它们（见 [`env()`]）再设置，本程序自己在远端运行的命令不受影响。
@@ -1122,16 +1135,28 @@ pub fn set_envs(envs: impl IntoIterator<Item = (Target, Vec<(String, String)>)>)
         .into_iter()
         .filter(|(_, env)| !env.is_empty())
         .collect();
-    *ENVS.lock().unwrap_or_else(PoisonError::into_inner) = Some(envs);
+    let mut guard = ENVS.lock().unwrap_or_else(PoisonError::into_inner);
+    guard.get_or_insert_with(EnvRegistry::default).hosts = envs;
 }
 
-/// 返回为 `target` 登记的环境变量（见 [`set_envs`]），没有登记时为空。值原样返回，`PATH` 中的
-/// [`PATH_REFERENCE`] 没有展开。
+/// 返回为 `target` 生效的环境变量（全局默认与单主机覆盖合并，同名以单主机为准），没有登记时为空。
+/// 值原样返回，`PATH` 中的 [`PATH_REFERENCE`] 没有展开。
 pub fn env(target: &Target) -> Vec<(String, String)> {
-    let envs = ENVS.lock().unwrap_or_else(PoisonError::into_inner);
-    (envs.as_ref())
-        .and_then(|all| all.get(target).cloned())
-        .unwrap_or_default()
+    let guard = ENVS.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(reg) = guard.as_ref() else {
+        return Vec::new();
+    };
+    let mut out = reg.default.clone();
+    if let Some(host) = reg.hosts.get(target) {
+        for (key, value) in host {
+            if let Some(existing) = out.iter_mut().find(|(k, _)| k == key) {
+                existing.1.clone_from(value);
+            } else {
+                out.push((key.clone(), value.clone()));
+            }
+        }
+    }
+    out
 }
 
 /// 套接字地址中路径的最大长度（字节）：取所支持的系统中最小的一个（macOS 的 `sun_path` 为
