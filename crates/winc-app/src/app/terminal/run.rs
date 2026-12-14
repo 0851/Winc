@@ -82,6 +82,8 @@ pub(crate) struct RunConfigs {
     pub list: Vec<RunEntry>,
     /// 用户选中的配置所属的目录和名字；为 `None` 或已不存在时使用第一个。
     pub selected: Option<(PathBuf, String)>,
+    /// 上一次同步运行配置时的活动终端标签 ID，只在切换到不同标签时跟随同步。
+    synced_tab: Option<u16>,
     /// 向后台发出过几次读取；只采用最后一次的结果。
     loads: u64,
     /// 后台读好的配置的通道：发送端交给工作线程，接收端由界面线程轮询。
@@ -95,6 +97,7 @@ impl Default for RunConfigs {
         Self {
             list: Vec::new(),
             selected: None,
+            synced_tab: None,
             loads: 0,
             results: mpsc::channel(),
             after: Vec::new(),
@@ -578,6 +581,7 @@ impl App {
         self.run.selected = run
             .zip(folder.or(root))
             .map(|(name, folder)| (folder, name));
+        self.run.synced_tab = None;
         self.run.list.clear();
         self.run.after.clear();
         self.reload_run_configs();
@@ -857,6 +861,46 @@ impl App {
     pub(in crate::app) fn select_run_config(&mut self, index: usize) {
         if let Some(entry) = self.run.list.get(index) {
             self.run.selected = Some((entry.folder.clone(), entry.config.name.clone()));
+            self.remember_session();
+        }
+    }
+
+    /// 记录当前活动终端标签 ID 而不改写已选配置（用于新建标签直接落焦时）。
+    pub(super) fn note_active_terminal_tab(&mut self) {
+        self.run.synced_tab = self
+            .terminal
+            .tabs
+            .get(self.terminal.active)
+            .map(|tab| tab.id);
+    }
+
+    /// 切换到其他终端标签时，若该标签对应一个仍存在的项目运行配置，则自动选中它。
+    ///
+    /// 仅在活动标签变化时同步：在同一标签下通过下拉框手动改选配置后，重新聚焦终端面板不会
+    /// 覆盖选择；切到普通终端、安装/插件任务或已删除/改名的配置时保持原选择。
+    pub(super) fn sync_run_config_with_active_tab(&mut self) {
+        let active = self.terminal.tabs.get(self.terminal.active);
+        let id = active.map(|tab| tab.id);
+        if self.run.synced_tab == id {
+            return;
+        }
+        self.run.synced_tab = id;
+        let Some(run) = active.and_then(|tab| tab.run.as_ref()) else {
+            return;
+        };
+        if run.install.is_some()
+            || run.plugin.is_some()
+            || !self
+                .run
+                .list
+                .iter()
+                .any(|entry| entry.same(&run.folder, &run.config.name))
+        {
+            return;
+        }
+        let target = (run.folder.clone(), run.config.name.clone());
+        if self.run.selected.as_ref() != Some(&target) {
+            self.run.selected = Some(target);
             self.remember_session();
         }
     }
