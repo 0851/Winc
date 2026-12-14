@@ -18,11 +18,12 @@ use crate::app::{COMMIT_ROW, CommitTarget, HistoryTarget, ResultRow};
 /// 下方并水平居中；下方放不下时（状态栏上的按钮）改在上方；概览标尺上的提示位于标尺左侧。
 pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
     // 停留时间不足时不拼接提示文字，也不查找命中框。
+    let delay = app.tooltip_delay();
     let rested = app
         .overlays
         .tooltip
         .since
-        .is_some_and(|since| since.elapsed() >= TOOLTIP_DELAY);
+        .is_some_and(|since| since.elapsed() >= delay);
     let mut language = None;
     if !matches!(app.pointer.hover, Hover::LspDiagnostic(_)) {
         app.lsp_note_pointer_card(None);

@@ -665,19 +665,30 @@ pub struct Tooltip {
     pub(crate) leaving: Option<(Rect, String, TipPlace, Clock)>,
     /// 输入后暂停诊断提示，直到鼠标再次移动。
     pub(in crate::app) lsp_dismissed: bool,
+    /// 行尾追溯刚进入或刚被关闭时的鼠标位置：过滤点击/切行后的微小抖动，位移达阈值才开始计时。
+    pub(in crate::app) blame_anchor: Option<(f32, f32)>,
 }
 
 /// 悬停提示淡入、淡出的时长，取 [`DETAILS_FADE`]：只为缓和出现和消失，比卡片的动画短。
 pub(crate) const TOOLTIP_FADE: Duration = DETAILS_FADE;
 
 impl App {
-    /// 悬停提示此刻的不透明度：停留满 `TOOLTIP_DELAY` 之后在 [`TOOLTIP_FADE`] 内淡入；关闭了
+    /// 当前悬停目标对应的提示延迟：行尾 Git Blame 卡片更长，普通提示用 [`TOOLTIP_DELAY`]。
+    pub(crate) fn tooltip_delay(&self) -> Duration {
+        if matches!(self.pointer.hover, Hover::InlineBlame(_)) {
+            crate::theme::BLAME_HOVER_DELAY
+        } else {
+            crate::theme::TOOLTIP_DELAY
+        }
+    }
+
+    /// 悬停提示此刻的不透明度：停留满 [`Self::tooltip_delay`] 之后在 [`TOOLTIP_FADE`] 内淡入；关闭了
     /// 动画效果时直接显示。
     pub(crate) fn tooltip_opacity(&self) -> f32 {
         let Some(since) = self.overlays.tooltip.since.filter(|_| self.animations_on()) else {
             return 1.0;
         };
-        let shown = since.elapsed().saturating_sub(crate::theme::TOOLTIP_DELAY);
+        let shown = since.elapsed().saturating_sub(self.tooltip_delay());
         (shown.as_secs_f32() / TOOLTIP_FADE.as_secs_f32()).min(1.0)
     }
 
@@ -690,7 +701,11 @@ impl App {
     pub(in crate::app) fn dismiss_hover_card(&mut self) {
         let diagnostic = matches!(self.pointer.hover, Hover::LspDiagnostic(_));
         let blame = matches!(self.pointer.hover, Hover::InlineBlame(_));
+        let mouse = self.mouse();
         let tip = &mut self.overlays.tooltip;
+        if blame {
+            tip.blame_anchor = Some(mouse);
+        }
         if (diagnostic || blame) && tip.since.take().is_some() {
             tip.last.take();
             tip.leaving = None;
