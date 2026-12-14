@@ -48,7 +48,6 @@ impl ApplicationHandler<UserEvent> for App {
             let cascade = self.opening.cascade.take().map(|(at, scale)| WindowFrame {
                 position: Some(at),
                 scale,
-                maximized: false,
                 ..saved.unwrap_or(WindowFrame {
                     position: None,
                     width: DEFAULT_WIDTH,
