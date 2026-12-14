@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use windows_sys::Win32::Foundation::HANDLE;
-use windows_sys::Win32::System::Console::{COORD, HPCON};
+use windows_sys::Win32::System::Console::{COORD, HPCON, PSEUDOCONSOLE_INHERIT_CURSOR};
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
     LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
@@ -53,6 +53,7 @@ pub(super) unsafe fn create(
     size: COORD,
     input: HANDLE,
     output: HANDLE,
+    inherit_cursor: bool,
 ) -> io::Result<(&'static Api, HPCON)> {
     static BUNDLED: OnceLock<Option<Api>> = OnceLock::new();
     static SYSTEM: OnceLock<Option<Api>> = OnceLock::new();
@@ -63,13 +64,16 @@ pub(super) unsafe fn create(
         ));
     };
     if let Some(api) = BUNDLED.get_or_init(load)
-        // SAFETY: 调用方保证两个句柄有效。
-        && let Ok(console) = unsafe { api.attempt(size, input, output) }
+        // SAFETY: 调用方保证两个句柄有效。仅发布版 `conpty.dll`（由 `release/windows/conpty.ps1`
+        // 锁定版本）在有预填内容时启用 `PSEUDOCONSOLE_INHERIT_CURSOR`：其 `OpenConsole.exe`
+        // 异步发送 `ESC[6n`，由辅助进程用恢复输出后的光标位置应答；系统接口改用 `restore_output`
+        // 清屏归位。
+        && let Ok(console) = unsafe { api.attempt(size, input, output, inherit_cursor) }
     {
         return Ok((api, console));
     }
     // SAFETY: 调用方保证两个句柄有效；上一次失败的尝试不占用它们。
-    let console = unsafe { system.attempt(size, input, output) };
+    let console = unsafe { system.attempt(size, input, output, false) };
     console
         .map(|console| (system, console))
         .map_err(io::Error::from_raw_os_error)
@@ -104,10 +108,22 @@ impl Api {
     /// # Safety
     ///
     /// `input`、`output` 必须是在调用期间有效的管道句柄。
-    unsafe fn attempt(&self, size: COORD, input: HANDLE, output: HANDLE) -> Result<HPCON, HRESULT> {
+    unsafe fn attempt(
+        &self,
+        size: COORD,
+        input: HANDLE,
+        output: HANDLE,
+        inherit_cursor: bool,
+    ) -> Result<HPCON, HRESULT> {
         let mut console: HPCON = 0;
+        let flags = self.flags
+            | if inherit_cursor {
+                PSEUDOCONSOLE_INHERIT_CURSOR
+            } else {
+                0
+            };
         // SAFETY: 调用方保证两个句柄有效；`console` 指向本地变量，调用成功时写入新伪终端的句柄。
-        let result = unsafe { (self.create)(size, input, output, self.flags, &mut console) };
+        let result = unsafe { (self.create)(size, input, output, flags, &mut console) };
         if result < 0 { Err(result) } else { Ok(console) }
     }
 }

@@ -45,6 +45,10 @@ pub struct Command<'a> {
     pub env: &'a [(Vec<u8>, Vec<u8>)],
     /// 伪终端的初始尺寸。
     pub size: Size,
+    /// 启动前终端中已有预填内容（恢复的历史输出或横幅）：Unix 伪终端天然从当前光标继续输出，
+    /// 不使用该字段；保留与 Windows 实现一致的签名。
+    #[allow(dead_code)]
+    pub inherit_cursor: bool,
 }
 
 fn cstring(bytes: &[u8]) -> io::Result<CString> {
