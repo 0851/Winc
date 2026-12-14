@@ -469,12 +469,21 @@ impl SettingsPage {
                 ]
             }
             SettingsPage::Remote => {
+                let remote_env = listed.remote_env.iter().map(|&name| S::RemoteEnv(name));
                 let mut sections = vec![
                     group(
                         t!("settings-group-sign-in"),
                         vec![S::RemoteRememberPasswords],
                     ),
                     group(t!("settings-group-git"), vec![S::RemoteGitIdentity]),
+                    group(
+                        t!("settings-group-remote-defaults"),
+                        vec![S::RemoteServerDir],
+                    ),
+                    group(
+                        t!("settings-group-remote-env"),
+                        remote_env.chain([S::AddRemoteEnv]).collect(),
+                    ),
                 ];
                 // 打开的目录在远端主机上时列出这台主机的设置，标题中写明主机。
                 if let Some(host) = listed.remote_host {
@@ -778,7 +787,13 @@ impl Setting {
             | S::LspModule
             | S::PluginsModule => SettingsPage::Modules,
             S::RemoteRememberPasswords | S::RemoteGitIdentity => SettingsPage::Remote,
-            S::HostShell | S::HostServerDir | S::HostEnv(_) | S::AddHostEnv => SettingsPage::Remote,
+            S::RemoteServerDir
+            | S::RemoteEnv(_)
+            | S::AddRemoteEnv
+            | S::HostShell
+            | S::HostServerDir
+            | S::HostEnv(_)
+            | S::AddHostEnv => SettingsPage::Remote,
             S::Version | S::Updates | S::ReleaseNotes | S::Website | S::Repository => {
                 SettingsPage::About
             }

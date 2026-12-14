@@ -180,8 +180,14 @@ impl Setting {
             S::LspModule => "lsp.enabled",
             S::RemoteRememberPasswords => "remote.rememberPasswords",
             S::RemoteGitIdentity => "remote.gitIdentity",
-            // 各台主机的设置合在 `remote.hosts` 一项中，按主机逐项改写。
-            S::HostShell | S::HostServerDir | S::HostEnv(_) | S::AddHostEnv => return None,
+            S::RemoteServerDir => "remote.serverDir",
+            // 全局和各台主机的环境变量与主机设置按项改写。
+            S::RemoteEnv(_)
+            | S::AddRemoteEnv
+            | S::HostShell
+            | S::HostServerDir
+            | S::HostEnv(_)
+            | S::AddHostEnv => return None,
             S::GitTree
             | S::FormatCommand(_)
             | S::FixCommand(_)
@@ -465,6 +471,9 @@ impl Setting {
             Setting::LspModule => t!("settings-lsp-module"),
             Setting::RemoteRememberPasswords => t!("settings-remote-remember-passwords"),
             Setting::RemoteGitIdentity => t!("settings-remote-git-identity"),
+            Setting::RemoteServerDir => t!("settings-host-server-dir"),
+            Setting::RemoteEnv(name) => name,
+            Setting::AddRemoteEnv => t!("settings-host-env-add"),
             Setting::HostShell => t!("settings-host-shell"),
             Setting::HostServerDir => t!("settings-host-server-dir"),
             Setting::HostEnv(name) => name,
