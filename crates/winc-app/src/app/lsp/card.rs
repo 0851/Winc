@@ -212,14 +212,14 @@ impl App {
     }
 
     /// 返回指针所指第 `index` 个诊断命中范围的卡片。指针已离开该命中范围和卡片（且卡片中没有
-    /// 选区）、或诊断不在当前文档中时返回 `None`。
+    /// 选区）、或诊断不在当前文档（或当前差异视图对应的工作区源文档）中时返回 `None`。
     pub(crate) fn lsp_pointer_card(&self, index: usize) -> Option<Ref<'_, DiagnosticCard>> {
         let (x, y) = self.mouse();
         // 卡片中有选区时指针可以离开卡片，卡片保持显示。
         let in_card = self.lsp_in_pointer_card() || self.lsp_tip_holds(TipCard::Diagnostic);
         let hit = (self.hits.lsp_diagnostics.get(index))
             .filter(|hit| in_card || hit.rect.contains(x, y))?;
-        let doc = self.editor.active().filter(|doc| doc.id == hit.doc)?;
+        let doc = self.lsp_diagnostic_doc(hit.doc)?;
         let span = match hit.gutter {
             true => None,
             false => Some(doc.diagnostics(hit.line..hit.line + 1).nth(hit.nth)?.0),
@@ -243,6 +243,25 @@ impl App {
             cached.as_ref().map(|(_, card)| card)
         })
         .ok()
+    }
+
+    /// 返回诊断命中对应的文档：普通编辑区为当前文档，未暂存差异中为工作区一侧对应的源文档。
+    fn lsp_diagnostic_doc(&self, id: DocumentId) -> Option<&winc_editor::Document> {
+        let active = self.editor.active()?;
+        if active.id == id {
+            return Some(active);
+        }
+        let candidate = self.editor.document(id).filter(|doc| doc.diff.is_none())?;
+        let path = candidate.path.as_deref()?;
+        if active.diff.as_deref().and_then(|v| v.new.path.as_deref()) == Some(path) {
+            return Some(candidate);
+        }
+        self.combined_tab().and_then(|tab| {
+            tab.sections
+                .iter()
+                .any(|s| s.path.as_path() == path)
+                .then_some(candidate)
+        })
     }
 
     /// 指针是否在上一帧绘制的指针卡片上，包括卡片与诊断之间的空隙。

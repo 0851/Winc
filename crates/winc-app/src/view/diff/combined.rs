@@ -169,7 +169,19 @@ fn draw_section_body(
             line_height: app.fonts.line_height,
         });
     let scroll = (scroll, shift.as_ref());
-    let drawn = draw_body(app, frame, &mut view, &parts, scroll, pos, &edit, hits);
+    let mut lsp_hits = Vec::new();
+    let drawn = draw_body(
+        app,
+        frame,
+        &mut view,
+        &parts,
+        scroll,
+        pos,
+        &edit,
+        hits,
+        &mut lsp_hits,
+    );
+    app.hits.lsp_diagnostics.extend(lsp_hits);
     if let Some(key) = key {
         let blame = |side| crate::app::git::blame::BlameKey::Section(id, key, side);
         blame::draw(app, frame, (blame, &view), &parts, &drawn, hits);
