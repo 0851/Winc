@@ -48,6 +48,28 @@ fn closing_a_window_without_a_folder_asks_about_unsaved_files() {
 }
 
 #[test]
+fn reopening_a_hidden_window_shows_the_startup_view() {
+    let (mut winc, _a, b, dir) = two_windows("windows-reopen-startup");
+    winc.app(b).config.startup_view = Some(winc_config::StartupView::NewFile);
+    winc.app(b).show_startup_view();
+    assert!(winc.app(b).startup_file_index().is_some());
+
+    // 窗口被隐藏时标签已清空，点击程序坞图标时换上启动页面再显示。
+    winc.app(b).request_close_window();
+    assert!(winc.app(b).window.hidden && winc.app(b).editor.tab_count() == 0);
+    winc.app(b).reopen_window();
+    assert!(!winc.app(b).window.hidden);
+    assert_eq!(winc.app(b).editor.tab_count(), 1);
+    assert!(winc.app(b).startup_file_index().is_some());
+
+    // 已显示的窗口不受影响。
+    winc.app(b).new_file();
+    winc.app(b).reopen_window();
+    assert_eq!(winc.app(b).editor.tab_count(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn cancelling_in_one_window_calls_the_whole_quit_off() {
     let (mut winc, a, b, dir) = two_windows("windows-quit-cancel");
     // 第二个窗口有不能热退出的修改：退出时要问。
