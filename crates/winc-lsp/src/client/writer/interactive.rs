@@ -30,6 +30,15 @@ pub(super) fn encode(out: &mut String, id: RequestId, uri: &str, request: &Inter
             );
             return;
         }
+        Q::SwitchSourceHeader => {
+            let _ = write!(
+                out,
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/switchSourceHeader","params":{{"uri":"#
+            );
+            json::string(out, uri);
+            out.push_str("}}");
+            return;
+        }
         Q::ResolveInlay(hint) => {
             if let Some(original) = &hint.original {
                 let _ = write!(

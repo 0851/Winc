@@ -16,6 +16,7 @@ impl Action {
             | GoToSupertypes
             | GoToDeclaration
             | GoToTypeDefinition
+            | SwitchHeaderSource
             | OpenLink
             | FindReferences
             | GoBack
@@ -456,6 +457,7 @@ impl Action {
             | Action::GoToSupertypes
             | Action::GoToDeclaration
             | Action::GoToTypeDefinition
+            | Action::SwitchHeaderSource
             | Action::LspStart
             | Action::LspStop
             | Action::LspRestart

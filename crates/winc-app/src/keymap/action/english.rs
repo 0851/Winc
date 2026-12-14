@@ -16,6 +16,7 @@ impl Action {
             GoToSupertypes => "Go to Supertypes",
             GoToDeclaration => "Go to Declaration",
             GoToTypeDefinition => "Go to Type Definition",
+            SwitchHeaderSource => "Switch Header/Source",
             OpenLink => "Open Link",
             FindReferences => "Find All References",
             GoBack => "Go Back",

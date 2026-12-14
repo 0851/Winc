@@ -27,6 +27,8 @@ pub enum Action {
     GoToDeclaration,
     /// 转到光标处符号的类型定义。
     GoToTypeDefinition,
+    /// 在 C/C++/Objective-C 头文件与源文件之间切换。
+    SwitchHeaderSource,
     OpenLink,
     FindReferences,
     GoBack,
@@ -596,6 +598,7 @@ impl Action {
             | Self::GoToSupertypes
             | Self::GoToDeclaration
             | Self::GoToTypeDefinition
+            | Self::SwitchHeaderSource
             | Self::SendToTerminal => super::When::Editor,
             Self::RenameTerminal
             | Self::SplitTerminal
@@ -732,12 +735,19 @@ impl Action {
 
     /// 焦点在终端里时，带 ⌘ 的全局快捷键是否还作用于这个命令。
     ///
-    /// 编辑和查找的命令针对编辑区里的文档，在终端里按下不能改到看不见的文档，交给终端
-    /// （粘贴由终端自己处理；复制、全选在终端里另有绑定）。按最近使用切换标签页的两个方向都
-    /// 交给终端：其默认键单按 `Ctrl`，正向本来就交给终端程序。
+    /// 编辑和文档内查找的命令针对编辑区里的文档，在终端里按下不能改到看不见的文档，交给终端
+    /// （粘贴由终端自己处理；复制、全选在终端里另有绑定；全局「在文件中查找/替换」不依赖编辑区
+    /// 文档，在终端里同样可用）。按最近使用切换标签页的两个方向都交给终端：其默认键单按 `Ctrl`，
+    /// 正向本来就交给终端程序。
     pub fn reaches_terminal(self) -> bool {
         let switch = matches!(self, Action::SwitchTab | Action::SwitchTabBack);
-        self == Action::Paste || !switch && !matches!(self.group(), Group::Edit | Group::Find)
+        let global_search = matches!(
+            self,
+            Action::FindInFiles | Action::OpenSearchDialog | Action::ReplaceInFiles
+        );
+        self == Action::Paste
+            || global_search
+            || !switch && !matches!(self.group(), Group::Edit | Group::Find)
     }
 
     /// 是否在命令面板中列出。

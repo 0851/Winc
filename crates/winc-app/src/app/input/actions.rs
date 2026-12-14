@@ -99,6 +99,7 @@ impl App {
             GoToSupertypes => self.go_to_lsp_symbol(Supertypes),
             GoToDeclaration => self.go_to_lsp_symbol(Declaration),
             GoToTypeDefinition => self.go_to_lsp_symbol(TypeDefinition),
+            SwitchHeaderSource => self.switch_header_source(),
             OpenLink => self.open_caret_link(),
             FindReferences => self.find_references(),
             GoBack => self.navigate_history(false),
@@ -918,6 +919,9 @@ impl App {
                 return false;
             }
             Action::GoToTypeDefinition if !self.lsp_navigation_available(TypeDefinition) => {
+                return false;
+            }
+            Action::SwitchHeaderSource if !self.switch_header_source_available() => {
                 return false;
             }
             // Git 面板中的日志获得焦点时，编辑、查找文字的命令不作用于编辑区的文档；复制和查找

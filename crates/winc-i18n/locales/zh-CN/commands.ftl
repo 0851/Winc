@@ -8,6 +8,7 @@ cmd-go-to-definition = 转到定义
 cmd-go-to-implementation = 转到实现
 cmd-go-to-supertypes = 转到父级类型
 cmd-go-to-declaration = 转到声明
+cmd-switch-header-source = 切换头文件/源文件
 cmd-go-to-type-definition = 转到类型定义
 cmd-open-link = 打开链接
 cmd-find-references = 查找引用

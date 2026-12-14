@@ -33,6 +33,11 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     ),
     (GoToDeclaration, &[], &["editor.action.revealDeclaration"]),
     (
+        SwitchHeaderSource,
+        &["CIDR.Lang.SwitchHeaderSource"],
+        &["C_Cpp.SwitchHeaderSource", "clangd.switchheadersource"],
+    ),
+    (
         GoToTypeDefinition,
         &["GotoTypeDeclaration"],
         &["editor.action.goToTypeDefinition"],

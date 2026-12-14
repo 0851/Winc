@@ -164,3 +164,18 @@ fn lsp_supertypes_jumps_to_single_target_and_lists_multiple() {
     );
     assert!(app.jumps.name_hint.is_some());
 }
+
+/// 回归 #1774：C/C++ 头文件与源文件可在同目录及 `include`/`src` 对应目录之间互相切换；
+/// 非 C/C++ 文件不生成候选。
+#[test]
+fn header_source_candidates_cover_same_dir_and_include_src_pairs() {
+    let from_header = header_source_candidates(Path::new("/proj/include/net/socket.hpp"));
+    assert!(from_header.contains(&PathBuf::from("/proj/include/net/socket.cpp")));
+    assert!(from_header.contains(&PathBuf::from("/proj/src/net/socket.cpp")));
+
+    let from_source = header_source_candidates(Path::new("/proj/src/net/socket.cpp"));
+    assert!(from_source.contains(&PathBuf::from("/proj/src/net/socket.hpp")));
+    assert!(from_source.contains(&PathBuf::from("/proj/include/net/socket.hpp")));
+
+    assert!(header_source_candidates(Path::new("/proj/src/main.rs")).is_empty());
+}

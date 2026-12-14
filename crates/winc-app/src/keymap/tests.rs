@@ -204,3 +204,25 @@ fn jetbrains_import_supports_multi_profile_standalone_xml_and_skipped_list() {
         vec![parse_spec("f13").unwrap()]
     );
 }
+
+/// 回归 #1771：焦点在终端里时，全局「在文件中查找/替换」快捷键（如 macOS 上的 `Shift+Cmd+F`）
+/// 仍应触发，而文档内查找/替换仍不作用于终端。
+#[test]
+fn global_find_in_files_reaches_terminal_while_editor_find_does_not() {
+    let table = Custom::default().apply(Preset::Idea, Os::Mac);
+    let lookup_mac = |spec: &str| {
+        let (first, second) = parse_spec(spec).unwrap();
+        assert!(second.is_none());
+        lookup(&table, first, None, Context::Terminal)
+    };
+    assert_eq!(
+        lookup_mac("shift+cmd+f"),
+        Lookup::Run(vec![Action::FindInFiles])
+    );
+    assert_eq!(
+        lookup_mac("shift+cmd+r"),
+        Lookup::Run(vec![Action::ReplaceInFiles])
+    );
+    assert!(!Action::Replace.reaches_terminal());
+    assert!(Action::OpenSearchDialog.reaches_terminal());
+}
