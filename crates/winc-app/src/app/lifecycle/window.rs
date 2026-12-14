@@ -1089,8 +1089,12 @@ impl App {
         // 等反而常常错过一次刷新。
         let searching =
             self.bars.find.open || self.bars.find.pending_jump.is_some() || self.vim_highlights();
-        self.frame.dirty |=
-            self.caches.highlight_pending || (searching && !self.bars.search.is_complete());
+        // 表格中的查找不推进文本结果：此时不按文本搜索的完成状态要求下一帧。
+        let table = self.table_find_subject()
+            && (self.bars.find.open || self.preview.table_search.has_pending());
+        self.frame.dirty |= self.caches.highlight_pending
+            || (searching && !table && !self.bars.search.is_complete())
+            || self.table_find_scanning();
         // 终端查找同样按时间片进行：这一帧之后再找一个时间片，没找完就马上绘制下一帧。
         self.frame.dirty |= self.terminal_find_tick();
         // 动画帧按显示器的刷新率安排。winit 在 macOS 上请求重画后立即绘制，不等待屏幕刷新，

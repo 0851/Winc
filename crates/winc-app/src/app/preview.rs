@@ -106,6 +106,8 @@ pub(crate) struct PreviewState {
     pub(in crate::app) tables: tables::TableJobs,
     /// 表格预览上次绘制的几何：工作表标签、最大滚动距离和列宽缓存。
     pub(crate) table_layout: tables::TableLayout,
+    /// 表格中的查找结果，供查找条使用。
+    pub(crate) table_search: tables::TableSearch,
     /// 分栏中的图片预览。
     pub(crate) split: images::SplitPreview,
     /// Markdown 预览（分栏或仅预览模式）。
