@@ -610,6 +610,8 @@ pub struct Document {
     ///
     /// 保存或重新加载后清除。
     conflict: bool,
+    /// 文档对应的磁盘文件是否已被删除；重新保存或磁盘文件恢复存在后清除。
+    deleted_on_disk: bool,
     /// 是否为恢复会话时尚未读取的标签（见 `Document::pending`）：文本为空、只读，切换到该标签
     /// 时由 `crate::Editor::load` 替换为已读取的文档。
     pending: bool,
@@ -728,6 +730,7 @@ impl Document {
             disk_mtime: None,
             disk_len: 0,
             conflict: false,
+            deleted_on_disk: false,
             pending: false,
             pending_as_text: false,
             pending_hex: false,

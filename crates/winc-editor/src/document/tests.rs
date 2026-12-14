@@ -214,16 +214,16 @@ fn a_file_deleted_on_disk_is_not_saved_quietly() {
     let path = dir.join("a.txt");
     fs::write(&path, "one\n").unwrap();
     let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
-    assert!(!doc.deleted_on_disk() && doc.can_save_quietly());
+    assert!(!doc.deleted_on_disk() && !doc.is_deleted_on_disk() && doc.can_save_quietly());
 
     // 其他程序删除了文件：不视为修改，文档保留；自动保存不写入，用户手动保存时重新创建。
     fs::remove_file(&path).unwrap();
     assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Unchanged);
-    assert!(doc.deleted_on_disk() && !doc.can_save_quietly());
+    assert!(doc.deleted_on_disk() && doc.is_deleted_on_disk() && !doc.can_save_quietly());
     assert!(!doc.check_overwrite());
     doc.save().unwrap();
     assert!(path.exists());
-    assert!(!doc.deleted_on_disk() && doc.can_save_quietly());
+    assert!(!doc.deleted_on_disk() && !doc.is_deleted_on_disk() && doc.can_save_quietly());
     fs::remove_dir_all(&dir).unwrap();
 }
 
