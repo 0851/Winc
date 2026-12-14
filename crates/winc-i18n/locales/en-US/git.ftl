@@ -292,6 +292,7 @@ git-log-details-children = { $count ->
 git-log-local-diff-title = { $name } · { $rev } ↔ Local
 git-compare-branch-picker-placeholder = Search branches or tags to compare
 git-compare-branch-missing = “{ $name }” does not exist on “{ $branch }”
+git-compare-previous-missing = “{ $name }” has no previous version
 git-compare-branch-identical = “{ $name }” matches “{ $branch }”
 git-compare-branch-title = { $branch } ↔ { $name }
 git-patch-merge = Git doesn’t create patches for merge commits

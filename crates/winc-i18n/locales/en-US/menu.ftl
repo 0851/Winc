@@ -121,6 +121,7 @@ menu-compare-with-clipboard = Compare with Clipboard
 menu-compare-selection-with-clipboard = Compare Selection with Clipboard
 menu-compare-with-saved = Compare with Saved Version
 menu-compare-with-branch = Compare with Branch…
+menu-compare-with-previous = Compare with Previous Version
 menu-compare-with-tab = Compare with “{ $name }”
 menu-compare-with-active-tab = Compare with Current Tab
 menu-compare-with-other-tab = Compare with Other Tab

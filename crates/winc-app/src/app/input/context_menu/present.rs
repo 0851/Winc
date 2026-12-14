@@ -395,6 +395,7 @@ impl App {
                 if let Some(path) = file_in_repo {
                     menu.extend([
                         MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::CompareWithPrevious, true),
                         MenuEntry::Item(MenuCommand::CompareWithBranch, true),
                         MenuEntry::Item(MenuCommand::FileHistory, true),
                     ]);
@@ -754,6 +755,7 @@ impl App {
                 if let Some(path) = path.filter(|p| self.in_repo(p)) {
                     menu.extend([
                         MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::CompareWithPrevious, true),
                         MenuEntry::Item(MenuCommand::CompareWithBranch, true),
                         MenuEntry::Item(MenuCommand::FileHistory, true),
                     ]);

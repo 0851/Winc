@@ -263,6 +263,7 @@ git-log-details-children = { $count ->
 git-log-local-diff-title = { $name } · { $rev } ↔ 本地
 git-compare-branch-picker-placeholder = 搜索要比较的分支或标签
 git-compare-branch-missing = 「{ $name }」在「{ $branch }」上不存在
+git-compare-previous-missing = 「{ $name }」没有上一版本
 git-compare-branch-identical = 「{ $name }」与「{ $branch }」内容相同
 git-compare-branch-title = { $branch } ↔ { $name }
 git-patch-merge = Git 不为合并提交生成补丁

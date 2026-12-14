@@ -111,6 +111,7 @@ menu-compare-with-clipboard = 与剪贴板比较
 menu-compare-selection-with-clipboard = 所选内容与剪贴板比较
 menu-compare-with-saved = 与已保存的版本比较
 menu-compare-with-branch = 与分支比较…
+menu-compare-with-previous = 与上一版本比较
 menu-compare-with-tab = 与「{ $name }」比较
 menu-compare-with-active-tab = 与当前标签比较
 menu-compare-with-other-tab = 与其他标签比较

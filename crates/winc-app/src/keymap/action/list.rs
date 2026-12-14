@@ -302,6 +302,7 @@ pub const ACTIONS: &[Action] = {
         GitStageFile,
         GitFileHistory,
         GitCompareWithBranch,
+        GitCompareWithPrevious,
         GitSelectionHistory,
         GitBlame,
         GitRevertChange,

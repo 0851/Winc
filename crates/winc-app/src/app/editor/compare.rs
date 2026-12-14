@@ -125,6 +125,58 @@ impl App {
         self.open_compare_branch_picker(path);
     }
 
+    /// 将当前标签页对应的文件与上一版本比较：有本地改动时比 `HEAD`，干净时比历史上前一个提交。
+    pub(in crate::app) fn git_compare_active_with_previous(&mut self) {
+        let Some(path) = self.editor.active().and_then(|d| d.path.clone()) else {
+            self.flash(t!("git-no-file-in-tab"));
+            return;
+        };
+        self.git_compare_with_previous(path);
+    }
+
+    /// 将仓库中的文件 `path` 与上一版本比较：有本地改动（含未保存修改）时比较 `HEAD`，
+    /// 与 `HEAD` 一致时比较该文件历史上前一个提交。
+    pub(in crate::app) fn git_compare_with_previous(&mut self, path: PathBuf) {
+        let Some((root, path)) = self.repo_of(&path) else {
+            self.flash(match self.git.root {
+                Some(_) => t!("git-file-outside-repository"),
+                None => t!("git-not-a-repository"),
+            });
+            return;
+        };
+        let Some((name, right_title, right_buffer, language)) = self.prepare_file_compare(&path)
+        else {
+            return;
+        };
+        let sender = self.caches.compares.results.0.clone();
+        let indent_heuristic = self.editor.diff_indent_heuristic;
+        self.spawn_git(UserEvent::Compared, move |tool| {
+            let result = tool
+                .map_err(|e| crate::app::git::unusable(&e))
+                .and_then(|git| {
+                    compare_previous(
+                        &git,
+                        &root,
+                        &path,
+                        (&name, &right_title),
+                        right_buffer,
+                        language,
+                        indent_heuristic,
+                    )
+                });
+            let (label, view) = match result {
+                Ok((label, view)) => (label, Ok(view)),
+                Err(e) => (String::new(), Err(e)),
+            };
+            let _ = sender.send(Compared {
+                reference: Reference::Branch(label),
+                selection: false,
+                name,
+                view,
+            });
+        });
+    }
+
     /// 打开分支选择器，选择要与 `path` 比较的本地分支、远程分支或标签；`path` 是文件时比较该
     /// 文件，是仓库根目录时比较当前分支。
     pub(in crate::app) fn open_compare_branch_picker(&mut self, path: PathBuf) {
@@ -154,26 +206,9 @@ impl App {
         rev: String,
         label: String,
     ) {
-        let name = winc_editor::display_name(&path).into_owned();
-        let right_title = self.relative_path(&path).unwrap_or_else(|| name.clone());
-        let open = self.editor.documents.iter().find(|d| {
-            d.path
-                .as_deref()
-                .is_some_and(|p| p == path.as_path() || winc_editor::same_folder(p, &path))
-                && comparable(d)
-        });
-        let (right_buffer, language) = match open {
-            Some(doc) => match doc.text().rope() {
-                Some(rope) => (
-                    Some((rope.clone(), doc.revision)),
-                    doc.highlighter.language(),
-                ),
-                None => {
-                    self.flash(t!("editor-large-cannot-compare"));
-                    return;
-                }
-            },
-            None => (None, winc_syntax::detect(&name)),
+        let Some((name, right_title, right_buffer, language)) = self.prepare_file_compare(&path)
+        else {
+            return;
         };
         let sender = self.caches.compares.results.0.clone();
         let indent_heuristic = self.editor.diff_indent_heuristic;
@@ -199,6 +234,41 @@ impl App {
                 view,
             });
         });
+    }
+
+    /// 准备单文件版本比较的右侧信息；文件已在编辑器中打开时直接取其缓冲区与语言。
+    #[allow(clippy::type_complexity)]
+    fn prepare_file_compare(
+        &mut self,
+        path: &Path,
+    ) -> Option<(
+        String,
+        String,
+        Option<(Rope, u64)>,
+        &'static winc_syntax::Language,
+    )> {
+        let name = winc_editor::display_name(path).into_owned();
+        let right_title = self.relative_path(path).unwrap_or_else(|| name.clone());
+        let open = self.editor.documents.iter().find(|d| {
+            d.path
+                .as_deref()
+                .is_some_and(|p| p == path || winc_editor::same_folder(p, path))
+                && comparable(d)
+        });
+        let (right_buffer, language) = match open {
+            Some(doc) => match doc.text().rope() {
+                Some(rope) => (
+                    Some((rope.clone(), doc.revision)),
+                    doc.highlighter.language(),
+                ),
+                None => {
+                    self.flash(t!("editor-large-cannot-compare"));
+                    return None;
+                }
+            },
+            None => (None, winc_syntax::detect(&name)),
+        };
+        Some((name, right_title, right_buffer, language))
     }
 
     /// 当前标签是否有可以比较的文字；没有时说明原因。
@@ -377,20 +447,85 @@ fn compare_branch(
         Some((rope, revision)) => (rope.to_string(), Some(revision)),
         None => (worktree_text(path, name)?, None),
     };
+    Ok(build_revision_diff(
+        root,
+        path,
+        (rev, label, &old_text),
+        (right_title, &new_text, revision),
+        language,
+        indent_heuristic,
+    ))
+}
+
+/// 在后台读取文件上一版本的内容并与当前内容构造并排差异，返回 `(左侧显示名, DiffView)`。
+#[allow(clippy::too_many_arguments)]
+fn compare_previous(
+    git: &winc_editor::git::Git,
+    root: &Path,
+    path: &Path,
+    (name, right_title): (&str, &str),
+    right_buffer: Option<(Rope, u64)>,
+    language: &'static winc_syntax::Language,
+    indent_heuristic: bool,
+) -> Result<(String, DiffView), String> {
+    let cancel = Cancel::default();
+    let (new_text, revision) = match right_buffer {
+        Some((rope, revision)) => (rope.to_string(), Some(revision)),
+        None => (worktree_text(path, name)?, None),
+    };
+    let head_text = revision_text(git, (root, "HEAD", path), name, &cancel)?
+        .ok_or_else(|| t!("git-compare-previous-missing", name = name))?;
+    let head_view = build_revision_diff(
+        root,
+        path,
+        ("HEAD", "HEAD", &head_text),
+        (right_title, &new_text, revision),
+        language,
+        indent_heuristic,
+    );
+    // 用 `DiffView::is_identical` 判断是否与 `HEAD` 一致，避免 Windows CRLF/LF 差异误判干净文件。
+    if !head_view.is_identical() {
+        return Ok(("HEAD".to_owned(), head_view));
+    }
+    let prev = git
+        .previous_revision(root, path, &cancel)?
+        .ok_or_else(|| t!("git-compare-previous-missing", name = name))?;
+    let prev_text = revision_text(git, (root, &prev, path), name, &cancel)?
+        .ok_or_else(|| t!("git-compare-previous-missing", name = name))?;
+    let short: String = prev.chars().take(7).collect();
+    let view = build_revision_diff(
+        root,
+        path,
+        (&prev, &short, &prev_text),
+        (right_title, &new_text, revision),
+        language,
+        indent_heuristic,
+    );
+    Ok((short, view))
+}
+
+fn build_revision_diff(
+    root: &Path,
+    path: &Path,
+    (rev, label, old_text): (&str, &str, &str),
+    (right_title, new_text, revision): (&str, &str, Option<u64>),
+    language: &'static winc_syntax::Language,
+    indent_heuristic: bool,
+) -> DiffView {
     let blame = |rev: Option<&str>| BlameSource {
         root: root.to_path_buf(),
         path: path.to_path_buf(),
         rev: rev.map(str::to_owned),
     };
     let old_side =
-        DiffSide::new(label.to_owned(), &old_text, None, language).with_blame(blame(Some(rev)));
+        DiffSide::new(label.to_owned(), old_text, None, language).with_blame(blame(Some(rev)));
     let right_path = revision.map(|_| path.to_path_buf());
-    let new_side = DiffSide::new(right_title.to_owned(), &new_text, right_path, language)
+    let new_side = DiffSide::new(right_title.to_owned(), new_text, right_path, language)
         .with_blame(blame(None));
     let mut view = DiffView::new_with(old_side, new_side, indent_heuristic);
     view.source = revision;
     if revision.is_none() {
         view.snapshot_path = Some(path.to_path_buf());
     }
-    Ok(view)
+    view
 }

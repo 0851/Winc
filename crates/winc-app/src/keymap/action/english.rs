@@ -310,6 +310,7 @@ impl Action {
             GitStageFile => "Git: Stage Current File",
             GitFileHistory => "Git: Show File History",
             GitCompareWithBranch => "Git: Compare with Branch…",
+            GitCompareWithPrevious => "Git: Compare with Previous Version",
             GitSelectionHistory => "Git: Show History for Selection",
             GitBlame => "Git: Toggle Blame",
             ShowCommit => "Git: Commit",
