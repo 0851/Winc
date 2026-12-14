@@ -70,12 +70,26 @@ pub(crate) fn tab_error(error: &CommunityError, other: impl FnOnce(&str) -> Stri
 impl App {
     /// 在只读的阅读标签中打开第 `index` 个社区插件仓库的说明，已打开时切换到该标签。
     ///
-    /// 标签先显示正在读取，原文在后台取回。
+    /// 独立设置窗口把仓库交给编辑窗口打开，社区列表的序号只在本窗口中有效。
     pub(in crate::app) fn open_community_readme(&mut self, index: usize) {
         let Some(item) = self.community_plugin_at(index) else {
             return;
         };
         let (full_name, html_url) = (item.full_name.clone(), item.html_url.clone());
+        if self.is_settings_window() {
+            self.hand_to_editor(crate::winc::EditorRequest::CommunityReadme(
+                full_name, html_url,
+            ));
+        } else {
+            self.open_community_readme_of(full_name, html_url);
+        }
+    }
+
+    /// 在只读的阅读标签中打开仓库 `full_name`（主页地址 `html_url`）的说明，已打开时切换到
+    /// 该标签。
+    ///
+    /// 标签先显示正在读取，原文在后台取回。
+    pub(in crate::app) fn open_community_readme_of(&mut self, full_name: String, html_url: String) {
         if readme_url(&full_name).is_none() {
             return;
         }

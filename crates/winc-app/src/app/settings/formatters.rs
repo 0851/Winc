@@ -933,7 +933,9 @@ impl App {
                     .map(|r| r.install.clone())
                     .unwrap_or_default();
                 let dir = self.format_dir();
-                self.close_settings();
+                if !self.is_settings_window() {
+                    self.close_settings();
+                }
                 self.show_install_guide(&tools, &dir);
             }
             _ => {}

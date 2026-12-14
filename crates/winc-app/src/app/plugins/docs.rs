@@ -437,8 +437,17 @@ impl App {
                     self.stop_plugin_update_all();
                     self.refresh_plugins();
                 }
-                self.show_doc_tab(&title, Reading::Ready(text), None);
+                if self.is_settings_window() {
+                    self.hand_to_editor(crate::winc::EditorRequest::Changelog(title, text));
+                } else {
+                    self.show_changelog_tab(&title, text);
+                }
             }
         }
+    }
+
+    /// 在阅读标签中显示已读入内存的更新日志 `text`，标签没有对应的来源。
+    pub(in crate::app) fn show_changelog_tab(&mut self, title: &str, text: Arc<str>) {
+        self.show_doc_tab(title, Reading::Ready(text), None);
     }
 }

@@ -257,6 +257,15 @@ impl App {
             Request::OpenFile(path) => self.open_path(&path),
             Request::PluginDoc(folder, kind) => self.open_plugin_doc(&folder, kind),
             Request::Output(title, text) => self.show_output_tab(&title, &text),
+            Request::PluginLog(plugin, text) => self.show_plugin_log_text(&plugin, &text),
+            Request::ReleaseNotes => self.open_release_notes(crate::release_notes::Scope::All),
+            Request::CommunityReadme(full_name, html_url) => {
+                self.open_community_readme_of(full_name, html_url);
+            }
+            Request::CommunityOverview(full_name, html_url) => {
+                self.open_community_overview_of(full_name, html_url);
+            }
+            Request::Changelog(title, text) => self.show_changelog_tab(&title, text),
         }
     }
 

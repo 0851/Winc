@@ -110,8 +110,12 @@ impl App {
         }
     }
 
-    /// 设置的「更新日志」：关闭设置，在阅读标签中打开全部版本。
+    /// 设置的「更新日志」：在阅读标签中打开全部版本。独立设置窗口交给编辑窗口打开，设置保持
+    /// 打开，浮层模式先关闭设置。
     pub(in crate::app) fn settings_open_release_notes(&mut self) {
+        if self.is_settings_window() {
+            return self.hand_to_editor(crate::winc::EditorRequest::ReleaseNotes);
+        }
         self.close_settings();
         self.open_release_notes(Scope::All);
     }

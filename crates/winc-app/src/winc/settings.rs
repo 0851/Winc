@@ -3,6 +3,7 @@
 use super::{Recipient, SettingsTarget, Winc, WindowKey};
 use cpui_render::FontSystem;
 use std::path::PathBuf;
+use std::sync::Arc;
 use winc_config::State;
 use winc_editor::Editor;
 use winit::application::ApplicationHandler;
@@ -35,6 +36,16 @@ pub enum EditorRequest {
     PluginDoc(PathBuf, crate::layout::PluginDoc),
     /// 打开只读的输出标签：标题、正文。
     Output(String, String),
+    /// 打开插件的输出记录标签：插件标识、设置窗口中记录的正文。
+    PluginLog(String, String),
+    /// 打开全部版本的更新日志标签。
+    ReleaseNotes,
+    /// 打开社区插件仓库的说明标签：仓库全名、主页地址。
+    CommunityReadme(String, String),
+    /// 打开社区插件仓库中各插件的介绍标签：仓库全名、主页地址。
+    CommunityOverview(String, String),
+    /// 在阅读标签中显示已读入内存的更新日志：标题、正文。
+    Changelog(String, Arc<str>),
 }
 
 impl Winc {

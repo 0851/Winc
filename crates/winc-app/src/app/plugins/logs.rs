@@ -403,13 +403,18 @@ impl App {
 
     /// 在只读标签中打开插件 `plugin` 的输出记录，没有记录时说明尚未运行。
     pub(in crate::app) fn show_plugin_log(&mut self, plugin: &str) {
-        let title = t!("plugin-log-title", name = self.plugin_display_name(plugin));
         let text = (self.plugin_command_runs.logs.text(plugin))
             .unwrap_or_else(|| t!("plugin-log-empty").to_owned());
+        self.show_plugin_log_text(plugin, &text);
+    }
+
+    /// 在插件 `plugin` 的输出记录标签中显示 `text`，已有该标签时复用。
+    pub(in crate::app) fn show_plugin_log_text(&mut self, plugin: &str, text: &str) {
+        let title = t!("plugin-log-title", name = self.plugin_display_name(plugin));
         let logs = &mut self.plugin_command_runs.logs;
         let tab = self
             .editor
-            .show_output_at(logs.tabs.get(plugin).copied(), &title, &text);
+            .show_output_at(logs.tabs.get(plugin).copied(), &title, text);
         logs.tabs.insert(plugin.to_owned(), tab);
         // 失败通知的「查看输出」打开的正是这份记录，从别处打开后同样收起这些通知。
         self.dismiss_notices_with(&NoticeAction::PluginLog(plugin.to_owned()));
@@ -419,12 +424,20 @@ impl App {
         self.request_redraw();
     }
 
-    /// 插件设置页「输出记录」一行的「查看」：打开第 `index` 个插件的输出记录。
+    /// 插件设置页「输出记录」一行的「查看」：打开第 `index` 个插件的输出记录。独立设置窗口把
+    /// 本窗口记录的正文交给编辑窗口显示。
     pub(in crate::app) fn show_plugin_page_log(&mut self, index: usize) {
         if self.settings.listed.plugin_logged(index) == 0 {
             return;
         }
-        if let Some(plugin) = self.plugin_id_at(index) {
+        let Some(plugin) = self.plugin_id_at(index) else {
+            return;
+        };
+        if self.is_settings_window() {
+            let text = (self.plugin_command_runs.logs.text(&plugin))
+                .unwrap_or_else(|| t!("plugin-log-empty").to_owned());
+            self.hand_to_editor(crate::winc::EditorRequest::PluginLog(plugin, text));
+        } else {
             self.show_plugin_log(&plugin);
         }
     }
