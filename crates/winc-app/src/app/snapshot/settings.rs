@@ -7,3 +7,35 @@ mod plugins;
 mod transfer;
 
 use super::*;
+
+#[test]
+fn settings_window_header_clears_window_controls() {
+    let mut app = blank_app(false);
+    app.config.plugins_enabled = Some(true);
+    app.window.settings_only = true;
+    app.window.controls = true;
+    app.frame.renderer = Some(offscreen(&app, (860.0, 620.0), SCALE));
+    app.set_window_controls(WindowControls::default());
+    app.relayout();
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Keys);
+    let keys = app.keys_layout().header;
+    shoot_if_asked(&mut app, "settings-window-keys");
+    app.settings_show_page(SettingsPage::Plugins);
+    shoot_if_asked(&mut app, "settings-window-plugins");
+    let layout = app.settings_layout();
+    let tools = layout.row(Setting::InstallPlugin).unwrap();
+    let search = crate::layout::plugin_search_rect(tools);
+    assert_eq!(app.window_control_rects().count(), 3);
+    let items = [keys.search, keys.record, search, tools.control];
+    let end = app.layout.controls.x - 8.0;
+    assert!(
+        items.iter().all(|r| r.w > 0.0 && r.right() <= end),
+        "{items:?}, end = {end}"
+    );
+    app.set_window_controls(WindowControls {
+        left: WindowControl::ALL.to_vec(),
+        right: Vec::new(),
+    });
+    assert!(app.settings_layout().search.x >= app.layout.controls_left.right() + 8.0);
+}
