@@ -32,6 +32,15 @@ impl App {
         }
     }
 
+    /// 处理点击程序坞图标：隐藏的窗口先按 [`App::show_startup_view`] 换上启动页面再显示，
+    /// 已显示的窗口保持原样。独立的设置窗口没有启动页面。
+    pub(in crate::app) fn reopen_window(&mut self) {
+        if self.window.hidden && !self.is_settings_window() {
+            self.show_startup_view();
+        }
+        self.show_window();
+    }
+
     /// 打开 [`App::show_startup_view`] 记下的启动终端；其间打开了内容或随现场恢复了终端时不再
     /// 打开。
     pub(in crate::app) fn open_startup_terminal(&mut self) {
