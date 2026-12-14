@@ -315,6 +315,7 @@ impl Setting {
             | Setting::Website
             | Setting::Repository
             | Setting::Community
+            | Setting::Discord
             | Setting::Sponsor
             | Setting::License => SettingControl::Link,
             Setting::Updates

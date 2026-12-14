@@ -275,6 +275,8 @@ pub enum Setting {
     Repository,
     /// 「关于」页的社区群组（Telegram）链接。
     Community,
+    /// 「关于」页的 Discord 邀请链接。
+    Discord,
     /// 「关于」页的赞助页链接。
     Sponsor,
     /// 「关于」页的开源许可：许可证名称，链接到许可证全文。
