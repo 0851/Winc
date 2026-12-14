@@ -180,10 +180,43 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn reload_user_themes(&mut self, dir: &Path) {
+    pub(super) fn reload_user_themes(&mut self, dir: &Path) -> Vec<String> {
         self.themes_edited_at = Some(Instant::now());
-        let (themes, _) = crate::theme::Themes::load(Some(dir));
+        let (themes, problems) = crate::theme::Themes::load(Some(dir));
         self.reload_themes(Arc::new(themes));
+        problems
+    }
+
+    /// 文档 `id` 保存完成时，若它位于用户主题目录中则立即重新加载用户主题并更新当前配色，
+    /// 不必依赖后台目录监视。
+    pub(in crate::app) fn theme_file_saved(&mut self, id: DocumentId) {
+        let Some(dir) = self.themes_dir() else {
+            return;
+        };
+        let Some(path) = self
+            .editor
+            .document(id)
+            .and_then(|doc| doc.path.as_deref())
+            .filter(|path| path.extension() == Some("json".as_ref()))
+            .map(Path::to_path_buf)
+        else {
+            return;
+        };
+        let canonical = winc_config::files::canonicalize(&path).ok();
+        let canonical_dir = winc_config::files::canonicalize(&dir).ok();
+        let same_dir = path.parent() == Some(dir.as_path())
+            || canonical
+                .as_deref()
+                .zip(canonical_dir.as_deref())
+                .is_some_and(|(file, dir)| file.parent() == Some(dir));
+        if same_dir {
+            let problems = self.reload_user_themes(&dir);
+            let target = canonical.as_deref().unwrap_or(path.as_path());
+            let prefix = format!("{}: ", target.display());
+            if let Some(problem) = problems.iter().find(|p| p.starts_with(&prefix)) {
+                self.notify(NoticeKind::Warning, problem.clone());
+            }
+        }
     }
 
     /// 返回用户主题目录：配置文件所在目录下的 `themes`；没有配置文件时为 `None`。
