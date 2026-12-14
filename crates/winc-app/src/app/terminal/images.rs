@@ -1,7 +1,8 @@
 //! 终端内联图片（Kitty 图形协议）的解码、LRU 缓存与放置状态。
 //!
 //! 像素解码复用 `winc_preview::image`，单个终端标签的图片位图总内存受 [`MAX_TAB_IMAGE_BYTES`]
-//! 限制；滚出回滚缓冲、收到 `a=d` 或清屏时立即释放不再被引用的位图。
+//! 限制；滚出回滚缓冲、收到 `a=d` 或清屏时立即释放不再被引用的位图。缩小绘制时惰性生成的
+//! 缩略图（[`TermImage::scaled`]）计入同一上限。
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -9,7 +10,7 @@ use std::collections::HashMap;
 use winc_preview::image::Pixels;
 use winc_pty::protocol::{GraphicsEvent, ImageDelete, ImageFormat, ImagePlacement};
 
-/// 单个终端标签最多保留的解码后位图字节数（16 MiB）。
+/// 单个终端标签最多保留的解码后位图字节数（16 MiB，含缩略图）。
 const MAX_TAB_IMAGE_BYTES: usize = 16 << 20;
 /// 单个终端标签最多保留的放置条目数。
 const MAX_PLACEMENTS: usize = 2048;
@@ -47,6 +48,13 @@ impl TermImage {
             }
         }
         draw(&self.pixels);
+    }
+
+    /// 释放缩略图缓存并返回释放的字节数。
+    fn drop_scaled(&self) -> usize {
+        let freed = self.scaled.borrow().as_ref().map_or(0, |p| p.rgba.len());
+        *self.scaled.borrow_mut() = None;
+        freed
     }
 }
 
@@ -269,6 +277,12 @@ impl TermImages {
             if let Some(removed) = self.images.remove(&oldest_id) {
                 self.bytes = self.bytes.saturating_sub(removed.pixels.rgba.len());
                 self.placements.retain(|p| p.image_id != oldest_id);
+            }
+        }
+        // 仍然超限时，释放所有图片的缩略图缓存（不影响原图显示，下次绘制时按需重建）。
+        if self.bytes > MAX_TAB_IMAGE_BYTES {
+            for img in self.images.values() {
+                img.drop_scaled();
             }
         }
     }
