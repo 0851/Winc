@@ -251,12 +251,16 @@ impl App {
     }
 
     /// 打开「转到偏移」输入条：十六进制视图里 `⌃G` 转到字节，而不是行。
+    ///
+    /// 输入条接受十六进制数字、`x`、空格和运算符 `+`、`-`、`*`。
     pub(in crate::app) fn open_goto_offset(&mut self) {
-        let field = crate::field::TextField::with_filter(|c| c.is_ascii_hexdigit() || c == 'x');
+        let field = crate::field::TextField::with_filter(|c| {
+            c.is_ascii_hexdigit() || matches!(c, 'x' | 'X' | '+' | '-' | '*' | ' ')
+        });
         self.open_prompt(PromptKind::GoToOffset, field);
     }
 
-    /// 转到偏移 `input`：`0x` 开头的按十六进制，否则按十进制；超出文件时到最后一个字节。
+    /// 转到偏移表达式 `input` 的值（见 [`parse_offset`]）；超出文件时到最后一个字节。
     /// 认不出时不动。
     pub(in crate::app) fn go_to_offset(&mut self, input: &str) {
         let Some(at) = parse_offset(input) else {
@@ -344,16 +348,46 @@ impl App {
     }
 }
 
-/// 解析偏移：`0x` 开头的按十六进制，否则按十进制。
+/// 解析偏移表达式：由 `+`、`-`、`*` 连接的数，`*` 先于 `+`、`-` 计算。
+///
+/// 数以 `0x` 开头或含 `A`–`F` 时按十六进制，否则按十进制。语法不合法、结果为负或超出 `u64`
+/// 时返回 `None`。
 fn parse_offset(input: &str) -> Option<u64> {
-    let input = input.trim();
-    match input
-        .strip_prefix("0x")
-        .or_else(|| input.strip_prefix("0X"))
-    {
-        Some(hex) => u64::from_str_radix(hex, 16).ok(),
-        None => input.parse().ok(),
+    let mut sum: i128 = 0;
+    let mut sign: i128 = 1;
+    let mut rest = input.trim();
+    loop {
+        let end = rest.find(['+', '-']).unwrap_or(rest.len());
+        let product = (rest[..end].split('*'))
+            .map(parse_number)
+            .try_fold(1i128, |acc, n| acc.checked_mul(n?))?;
+        sum = sum.checked_add(sign.checked_mul(product)?)?;
+        match rest[end..].chars().next() {
+            None => break,
+            Some(operator) => {
+                sign = if operator == '+' { 1 } else { -1 };
+                rest = &rest[end + 1..];
+            }
+        }
     }
+    u64::try_from(sum).ok()
+}
+
+/// 解析表达式中的一个数：`0x` 开头或含十六进制字母时按十六进制，否则按十进制；为空、含其他
+/// 字符或超出 `u64` 时返回 `None`。
+fn parse_number(text: &str) -> Option<i128> {
+    let text = text.trim();
+    let (digits, radix) = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        Some(digits) => (digits, 16),
+        None if text
+            .bytes()
+            .any(|b| b.is_ascii_hexdigit() && !b.is_ascii_digit()) =>
+        {
+            (text, 16)
+        }
+        None => (text, 10),
+    };
+    u64::from_str_radix(digits, radix).ok().map(i128::from)
 }
 
 #[cfg(test)]
@@ -361,10 +395,23 @@ mod tests {
     use super::parse_offset;
 
     #[test]
-    fn offsets_are_hex_with_0x_and_decimal_otherwise() {
-        assert_eq!(parse_offset("0x4E"), Some(0x4E));
-        assert_eq!(parse_offset(" 78 "), Some(78));
-        assert_eq!(parse_offset("4E"), None);
-        assert_eq!(parse_offset(""), None);
+    fn offsets_are_evaluated_and_hex_letters_imply_hex() {
+        let cases: [(&str, Option<u64>); 12] = [
+            ("0x4E", Some(0x4E)),
+            (" 78 ", Some(78)),
+            ("4E", Some(0x4E)),
+            ("0x1000+0x200", Some(0x1200)),
+            ("10+0x10*2", Some(42)),
+            ("FF - 1", Some(0xFE)),
+            ("FFFFFFFFFFFFFFFF", Some(u64::MAX)),
+            ("10-20", None),
+            ("1+", None),
+            ("0x", None),
+            ("xyz", None),
+            ("", None),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(parse_offset(input), expected, "input: {input:?}");
+        }
     }
 }
