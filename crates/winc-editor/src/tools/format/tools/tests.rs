@@ -21,3 +21,20 @@ fn plugin_folders_replace_the_default_ones_and_find_windows_scripts() {
     let bin = script("a/tools/bin", "fmt.bat");
     assert_eq!(find("fmt.exe"), Some((bin, root.join("a"))));
 }
+
+#[test]
+fn finds_an_extensionless_formatter_on_a_unix_ssh_host() {
+    let target = crate::test_util::loopback("unix-project-formatter");
+    let root = scratch("remote-project-bin");
+    let project = root.join("project");
+    let src = project.join("src");
+    fake_tool(&src.join("node_modules/.bin"), "prettier.cmd", "exit 1");
+    let tool = fake_tool(&project.join("node_modules/.bin"), "prettier", "cat");
+    let remote =
+        |path: &Path| winc_backend::virtual_path(&target, &winc_backend::host_path::wire(path));
+    assert_eq!(
+        find_in_project("prettier", &remote(&src)),
+        Some(remote(&tool))
+    );
+    winc_backend::remote::disconnect(&target);
+}

@@ -89,6 +89,12 @@ pub(super) struct Original {
     pub(super) crlf: bool,
     /// 最长一行的字节数（不含 `\n`）。
     pub(super) longest_line: u64,
+    /// 建索引时内容开头的最多 4 KiB。
+    ///
+    /// `tail` 只能发现末尾未变，当文件被整个重写且新内容的末尾恰好与旧内容相同时，`tail`
+    /// 仍然匹配，但行索引已经失效。同时核对开头可排除这种情况：整个重写后开头通常也不同；
+    /// 文件大于 8 KiB 时开头和末尾合计覆盖 8 KiB，更难以同时伪造。
+    pub(super) head: Vec<u8>,
     /// 建索引时内容末尾的最多 4 KiB。
     ///
     /// 发现外部修改时文件已经改变，`Original` 里只剩当时的行索引。`grow` 用这份记录确认
@@ -131,6 +137,7 @@ impl Original {
             mirror: self.mirror.as_ref().map(Mirror::try_clone).transpose()?,
             checkpoints: self.checkpoints.clone(),
             marks: self.marks.clone(),
+            head: self.head.clone(),
             tail: self.tail.clone(),
             memo: Mutex::default(),
             ..*self
@@ -151,6 +158,19 @@ impl Original {
         self.mirror
             .as_ref()
             .map_or(&self.file, |mirror| &mirror.remote)
+    }
+
+    /// 原有内容的开头（最多 4 KiB）是否与建索引时记录的 `head` 相同；远端的原文与远端的文件
+    /// 比较。
+    ///
+    /// 与 [`tail_intact`] 配合使用：仅核对末尾时，整体重写但末尾恰好相同的文件无法发现；
+    /// 同时核对开头，可排除这种情况，避免对失效的行索引继续使用。
+    pub(super) fn head_intact(&self) -> bool {
+        let check = self.head.len();
+        let mut now = vec![0; check];
+        self.source()
+            .read_full(self.base, &mut now)
+            .is_ok_and(|n| n == check && now == self.head)
     }
 
     /// 原有内容的末尾（最多 4 KiB）是否与建索引时记录的 `tail` 相同；远端的原文与远端的文件
@@ -187,6 +207,7 @@ impl Original {
             utf8: true,
             crlf: false,
             longest_line: 0,
+            head: Vec::new(),
             tail: Vec::new(),
             memo: Mutex::default(),
         };
@@ -238,8 +259,12 @@ impl Original {
 
         self.crlf = segments.iter().find_map(|s| s.first_crlf).unwrap_or(false);
         self.len = segments.last().map_or(0, |s| s.end);
-        // 记录内容末尾的最多 4 KiB，供 `grow` 与文件当前的末尾比较。
+        // 记录内容开头和末尾的最多 4 KiB，供 `grow` 与文件当前的内容比较。
         let check = self.len.min(4 << 10) as usize;
+        let mut head = vec![0; check];
+        if self.file.read_full(self.base, &mut head).is_ok() {
+            self.head = head;
+        }
         let mut tail = vec![0; check];
         if self
             .file

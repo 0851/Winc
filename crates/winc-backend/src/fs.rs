@@ -154,6 +154,11 @@ impl Metadata {
         self.kind.is_file()
     }
 
+    /// 是否可作为程序运行：要求普通文件，Unix 上还须有执行权限位。
+    pub fn is_executable(&self) -> bool {
+        self.is_file() && self.unix.is_none_or(|unix| unix.mode & 0o111 != 0)
+    }
+
     /// 是否为目录。
     pub fn is_dir(&self) -> bool {
         self.kind.is_dir()

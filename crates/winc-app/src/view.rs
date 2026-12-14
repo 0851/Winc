@@ -162,6 +162,13 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         app.begin_scrollbars();
         settings::draw_standalone(app, frame);
         draw_window_controls(app, frame);
+        // Git 下载表单位于设置页上方，下载完成后的插件选择框和确认框仍在最上层。
+        let dialog_open = app.overlays.form_dialog.is_some();
+        app.track_card(Card::Dialog, dialog_open);
+        dialog::draw_ghost(app, frame);
+        if dialog_open {
+            dialog::draw(app, frame);
+        }
         draw_over_settings(app, frame);
         return;
     }

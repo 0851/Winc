@@ -51,7 +51,8 @@ impl ToolPlace {
         matches!(self, Self::Remote(target) if crate::remote_env::on_windows(target))
     }
 
-    pub(super) fn plugin_windows(&self) -> bool {
+    /// 项目中的程序名和目录是否使用 Windows 规则。
+    pub(super) fn windows_programs(&self) -> bool {
         self.windows() || matches!(self, Self::Local) && cfg!(windows)
     }
 
@@ -94,8 +95,7 @@ impl ToolPlace {
         if *self == Self::Local {
             return Some(is_executable(path).then(|| path.to_path_buf()));
         }
-        let runnable = |m: &Metadata| m.is_file() && m.unix.is_none_or(|u| u.mode & 0o111 != 0);
-        self.check_path(file, path, runnable)
+        self.check_path(file, path, Metadata::is_executable)
     }
 
     /// 检查该位置上的路径 `path` 是否存在且是文件，`file` 是该位置上的任一路径。外层 `None`

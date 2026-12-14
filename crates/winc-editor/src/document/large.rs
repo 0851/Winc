@@ -798,10 +798,10 @@ impl LargeText {
         if size <= self.original.size {
             return None;
         }
-        // 原有的末尾与建索引时记录的一致，才能认定只是在末尾追加：文件也可能被整个重写，
-        // 此时行索引已不再对应，只能重新打开。
+        // 原有的末尾与建索引时记录的一致，且开头也一致，才能认定只是在末尾追加：文件也可能被
+        // 整个重写，新内容末尾恰好相同；此时行索引已不再对应，只能重新打开。
         let o = &self.original;
-        if !o.tail_intact() {
+        if !o.tail_intact() || !o.head_intact() {
             return None;
         }
         // 远端的原文：先把追加的部分取回到副本，之后的扫描都在副本上进行。
@@ -836,7 +836,7 @@ impl LargeText {
 
         let added_chars = line_char + segment.chars - o.chars;
         let original = &mut self.original;
-        // 接入新内容后内容末尾已经变化，重新记录末尾的 4 KiB。
+        // 接入新内容后内容末尾已经变化，重新记录末尾的 4 KiB；开头不变，不必重新记录。
         let check = new_len.min(4 << 10) as usize;
         let mut tail = vec![0; check];
         if original
