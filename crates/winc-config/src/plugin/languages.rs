@@ -73,6 +73,48 @@ impl PluginLanguage {
     }
 }
 
+/// 读取 `extends` 指定的内置语言。它不能与 `grammar` 同时出现。
+fn extends(item: &Json, grammar: bool) -> Result<Option<&'static winc_syntax::Language>, Issue> {
+    if item.get("extends").is_none() {
+        return Ok(None);
+    }
+    if grammar {
+        return Err(Issue::from(Reason::Exclusive("extends")).at("grammar"));
+    }
+    let id = text_field(item, "extends")?;
+    match winc_syntax::by_id(&id) {
+        Some(base) => Ok(Some(base)),
+        None => Err(Issue::from(Reason::NotBuiltInLanguage(id)).at("extends")),
+    }
+}
+
+/// 用内置语言 `base` 补齐清单未给出的编辑元数据。缩进单位由语言实例自行沿用。
+fn inherit(definition: &mut LanguageDefinition, item: &Json, base: &winc_syntax::Language) {
+    macro_rules! inherit {
+        ($field:ident, $name:literal, $value:expr) => {
+            if item.get($name).is_none() {
+                definition.$field = $value;
+            }
+        };
+    }
+    let owned = |list: &[&str]| list.iter().map(|text| (*text).to_owned()).collect();
+    inherit!(line_comments, "lineComments", owned(base.line_comments));
+    inherit!(
+        block_comments,
+        "blockComments",
+        (base.block_comments.iter())
+            .map(|(open, close)| ((*open).to_owned(), (*close).to_owned()))
+            .collect()
+    );
+    inherit!(nested_comments, "nestedComments", base.nested_comments);
+    inherit!(indent_after, "indentAfter", base.indent_after.to_vec());
+    inherit!(single_quotes, "singleQuotes", base.single_quote_string);
+    inherit!(backticks, "backticks", base.backtick_string);
+    inherit!(triple_quotes, "tripleQuotes", base.triple_quotes);
+    inherit!(surround, "surround", base.surround.to_vec());
+    inherit!(name_chars, "nameChars", base.name_chars.to_vec());
+}
+
 pub(super) enum Entry {
     Files(FileTypes),
     Definition(Box<PluginLanguage>),
@@ -110,6 +152,7 @@ pub(super) fn parse(item: &Json, notes: &mut Vec<Issue>) -> Result<Entry, Issue>
     let grammar = item
         .get("grammar")
         .map(|value| plugin_path(value).map_err(|issue| issue.at("grammar").text()));
+    let base = extends(item, grammar.is_some())?;
     let name = if grammar.is_some() && item.get("name").is_none() {
         id.clone()
     } else {
@@ -171,9 +214,10 @@ pub(super) fn parse(item: &Json, notes: &mut Vec<Issue>) -> Result<Entry, Issue>
         }
         None => None,
     };
-    let definition = LanguageDefinition {
+    let mut definition = LanguageDefinition {
         id,
         name,
+        extends: base.map(|base| base.id.to_owned()),
         extensions,
         file_names,
         line_comments,
@@ -187,6 +231,9 @@ pub(super) fn parse(item: &Json, notes: &mut Vec<Issue>) -> Result<Entry, Issue>
         surround: chars("surround")?,
         name_chars: chars("nameChars")?,
     };
+    if let Some(base) = base {
+        inherit(&mut definition, item, base);
+    }
     Ok(Entry::Definition(Box::new(PluginLanguage {
         definition,
         grammar,

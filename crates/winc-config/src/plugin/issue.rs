@@ -506,6 +506,8 @@ pub(crate) enum Reason {
     NotSvg,
     /// 新语言的标识是内置语言。
     BuiltInLanguage(String),
+    /// `extends` 指定的语言不是内置语言。
+    NotBuiltInLanguage(String),
     /// 执行目标的写法无效。
     BadTarget(String),
     /// 目标既不是内置命令，也不是本插件的命令。
@@ -1106,6 +1108,13 @@ impl Reason {
             Self::BuiltInLanguage(value) => {
                 t!(
                     "config-plugin-built-in-language",
+                    key = key,
+                    value = quoted(value)
+                )
+            }
+            Self::NotBuiltInLanguage(value) => {
+                t!(
+                    "config-plugin-not-built-in-language",
                     key = key,
                     value = quoted(value)
                 )

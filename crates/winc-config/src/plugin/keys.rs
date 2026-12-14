@@ -55,6 +55,7 @@ pub const LANGUAGE_DEFINITION_FIELDS: &[&str] = &[
     "fileNames",
     "editor",
     "grammar",
+    "extends",
     "lineComments",
     "blockComments",
     "nestedComments",

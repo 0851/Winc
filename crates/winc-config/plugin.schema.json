@@ -349,6 +349,7 @@
       "type": "object",
       "required": ["id"],
       "anyOf": [{ "required": ["name"] }, { "required": ["grammar"] }],
+      "not": { "required": ["extends", "grammar"] },
       "properties": {
         "language": false,
         "id": {
@@ -373,8 +374,12 @@
           "$ref": "#/$defs/editor"
         },
         "grammar": {
-          "description": "Grammar file relative to the plugin folder. Fields given here override the grammar.",
+          "description": "Grammar file relative to the plugin folder. Fields given here override the grammar. Not allowed together with extends.",
           "$ref": "#/$defs/relativePath"
+        },
+        "extends": {
+          "description": "Identifier of a built-in language whose highlighting and editing settings the language reuses. Fields given here override them. The language keeps its own identifier, so settings, language servers, formatters and snippets of the built-in language don't apply to it. Not allowed together with grammar.",
+          "$ref": "#/$defs/identifier"
         },
         "lineComments": {
           "description": "Line comment markers.",

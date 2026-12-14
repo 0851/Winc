@@ -226,6 +226,7 @@ config-plugin-dialog-taken = { $key }的值 { $value } 已被前面的对话框�
 config-plugin-snippet-location = { $key }的值 { $value } 无效，片段菜单项只能出现在 "editor" 与 "selection"
 config-plugin-not-svg = { $key }须为 SVG 文件
 config-plugin-built-in-language = { $key }的值 { $value } 是内置语言，为内置语言添加文件类型请用「language」而不是「id」
+config-plugin-not-built-in-language = { $key }的值 { $value } 不是内置语言，「extends」只能填写内置语言的标识
 config-plugin-bad-target = { $key }的值 { $value } 无效，须为命令标识、"snippet:<插件标识>.<名称>" 或 "dialog:<插件标识>.<对话框标识>"
 config-plugin-unknown-command = { $key }的值 { $value } 既不是内置命令，也不是此插件的命令
 config-plugin-unknown-dialog = { $key }的值 { $value } 不是此插件的对话框

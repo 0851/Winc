@@ -39,6 +39,7 @@ pub use lexer::{Token, TokenKind};
 #[derive(Debug, Clone)]
 pub struct Highlighter {
     language: &'static Language,
+    rules: &'static Language,
     cache: Option<Box<limn_cache::Cache>>,
     runtime: Option<Box<Runtime>>,
 }
@@ -58,17 +59,19 @@ struct Runtime {
 impl Highlighter {
     /// 创建指定语言的文档词法缓存。
     pub fn new(language: &'static Language) -> Self {
-        let cache = language.limn.map(|_| Box::default());
-        let runtime = runtime::has_builtin_rules(language.id).then(|| {
+        let rules = language.rules();
+        let cache = rules.limn.map(|_| Box::default());
+        let runtime = runtime::has_builtin_rules(rules.id).then(|| {
             Box::new(Runtime {
                 registry: runtime::builtin().clone(),
-                id: language.id.to_owned(),
+                id: rules.id.to_owned(),
                 generation: None,
                 pending: false,
             })
         });
         Self {
             language,
+            rules,
             cache,
             runtime,
         }
@@ -78,6 +81,7 @@ impl Highlighter {
     pub fn with_runtime(language: &'static Language, registry: LanguageRegistry, id: &str) -> Self {
         Self {
             language,
+            rules: language,
             cache: None,
             runtime: Some(Box::new(Runtime {
                 registry,
@@ -142,7 +146,7 @@ impl Highlighter {
         self.refresh_runtime();
         if let Some(cache) = &mut self.cache {
             cache.prepare(
-                self.language,
+                self.rules,
                 text,
                 line.min(text.line_count().saturating_sub(1)),
             );
@@ -175,7 +179,7 @@ impl Highlighter {
             {
                 return false;
             }
-            return cache.closes_quote(self.language, text, line, at, budget);
+            return cache.closes_quote(self.rules, text, line, at, budget);
         }
         if bytes[at] != b'"' {
             return false;
@@ -198,7 +202,7 @@ impl Highlighter {
     ) -> bool {
         self.refresh_runtime();
         if let Some(cache) = &mut self.cache {
-            cache.prepare_exact_range(self.language, text, range);
+            cache.prepare_exact_range(self.rules, text, range);
         }
         !self.runtime_pending()
     }
@@ -267,7 +271,7 @@ impl Highlighter {
     /// 在第 `line` 行发生编辑后，丢弃可能受影响的状态与着色范围。
     pub fn invalidate_from(&mut self, line: usize) {
         if let Some(cache) = &mut self.cache {
-            cache.invalidate_from(self.language, line);
+            cache.invalidate_from(self.rules, line);
         }
     }
 
@@ -280,7 +284,7 @@ impl Highlighter {
         new_suffix: usize,
     ) {
         if let Some(cache) = &mut self.cache {
-            cache.invalidate_edit(self.language, text, line, old_suffix, new_suffix);
+            cache.invalidate_edit(self.rules, text, line, old_suffix, new_suffix);
         }
     }
 
@@ -295,12 +299,13 @@ impl Highlighter {
         sel: Selection,
         budget: usize,
     ) -> (Option<Selection>, &'static Language) {
-        let language = self.language();
+        let language = self.language;
+        let rules = self.rules;
         let (first, last) = winc_core::edit::selected_lines(text, sel);
         if let Some(cache) = self.current_cache()
-            && limn_tokens::markup::embeds(language)
+            && limn_tokens::markup::embeds(rules)
         {
-            if language.first_line
+            if rules.first_line
                 && let Some((start, end)) =
                     limn_tokens::markup::frontmatter(text, first, last, budget)
             {
@@ -317,9 +322,16 @@ impl Highlighter {
                 );
             }
             let code = cache
-                .comment_language(language, first)
-                .unwrap_or_else(|| limn_tokens::markup::language_at(language, text, first, budget));
-            return (Some(sel), code);
+                .comment_language(rules, first)
+                .unwrap_or_else(|| limn_tokens::markup::language_at(rules, text, first, budget));
+            return (
+                Some(sel),
+                if std::ptr::eq(code, rules) {
+                    language
+                } else {
+                    code
+                },
+            );
         }
         (Some(sel), language)
     }

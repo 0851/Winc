@@ -34,6 +34,8 @@ pub struct Language {
     ///
     /// 解释器名去掉路径和末尾的版本号（`/usr/bin/python3.12` 为 `python`），`env` 取其后的参数。
     pub interpreters: &'static [&'static str],
+    /// 复用其着色规则的内置语言。插件语言用它沿用内置语言的高亮，同时保持自己的标识。
+    pub(crate) base: Option<&'static Language>,
     /// 按需返回用于连续分析的 limn 规则。
     pub(crate) limn: Option<fn() -> &'static limn::Grammar>,
     /// 将普通范围中符合命名习惯的标识符着色为类型。
@@ -138,7 +140,13 @@ const RELATED: &[&[&str]] = &[
 impl Language {
     /// 语言是否具有可用的着色规则。
     pub fn has_highlighting(&self) -> bool {
-        self.limn.is_some() || crate::runtime::has_builtin_rules(self.id)
+        let rules = self.base.unwrap_or(self);
+        rules.limn.is_some() || crate::runtime::has_builtin_rules(rules.id)
+    }
+
+    /// 返回提供着色规则的语言：插件语言复用内置语言时为该内置语言，其他语言为自身。
+    pub(crate) fn rules(&'static self) -> &'static Language {
+        self.base.unwrap_or(self)
     }
 
     /// 返回一个会被识别为这种语言的文件名：`stem` 加上第一个扩展名；没有扩展名的语言用第一个
@@ -241,6 +249,7 @@ const DEFAULT: Language = Language {
     file_names: &[],
     name_prefixes: &[],
     interpreters: &[],
+    base: None,
     limn: None,
     capitalized_types: false,
     ignore_case: false,
