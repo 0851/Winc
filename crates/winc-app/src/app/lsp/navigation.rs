@@ -390,6 +390,155 @@ impl App {
             marks: Vec::new(),
         })
     }
+
+    /// 当前活动文档是否支持切换头文件/源文件（C/C++/Objective-C 文件或已接入 `clangd`）。
+    pub(in crate::app) fn switch_header_source_available(&self) -> bool {
+        self.editor.active().is_some_and(|doc| {
+            doc.path.as_deref().is_some_and(|path| {
+                header_source_role(path).is_some() || self.clangd_key(doc.id).is_some()
+            })
+        })
+    }
+
+    /// 返回文档 `id` 已接入的 `clangd` 服务器键（如有）。
+    fn clangd_key(&self, id: DocumentId) -> Option<ServerKey> {
+        self.lsp
+            .keys(id)
+            .find(|key| {
+                key.program
+                    .file_stem()
+                    .is_some_and(|stem| stem.eq_ignore_ascii_case("clangd"))
+            })
+            .cloned()
+    }
+
+    /// 切换当前 C/C++/Objective-C 文件对应的头文件或源文件：接入 `clangd` 时优先发
+    /// `textDocument/switchSourceHeader`，未接入或未返回结果时按同目录及 `include`/`src`
+    /// 对应路径回退查找。
+    pub(in crate::app) fn switch_header_source(&mut self) {
+        let Some((id, path)) = self
+            .editor
+            .active()
+            .and_then(|doc| Some((doc.id, doc.path.clone()?)))
+        else {
+            return;
+        };
+        if let Some(key) = self.clangd_key(id)
+            && self.request_lsp_to(id, key, features::Feature::SwitchSourceHeader, |_, _| {
+                Some(winc_lsp::Request::Interactive(
+                    winc_lsp::InteractiveRequest::SwitchSourceHeader,
+                ))
+            })
+        {
+            return;
+        }
+        self.switch_header_source_local(&path);
+    }
+
+    /// 处理 `textDocument/switchSourceHeader` 应答：返回有效目标路径时直接打开，否则回退本地查找。
+    pub(super) fn switch_header_source_result(
+        &mut self,
+        result: Result<winc_lsp::Response, winc_lsp::RequestError>,
+    ) {
+        let current = self.editor.active().and_then(|doc| doc.path.clone());
+        if let Ok(winc_lsp::Response::Interactive(
+            winc_lsp::InteractiveResponse::SwitchSourceHeader(Some(uri)),
+        )) = result
+            && let Some(target) = self.lsp_uri_path(&uri)
+            && current.as_deref() != Some(target.as_path())
+        {
+            self.open_path(&target);
+            return;
+        }
+        if let Some(path) = current {
+            self.switch_header_source_local(&path);
+        }
+    }
+
+    /// 在已打开的文档与本地文件系统中查找 `path` 对应的头文件或源文件并打开。
+    fn switch_header_source_local(&mut self, path: &Path) {
+        let candidates = header_source_candidates(path);
+        let found = candidates
+            .iter()
+            .find(|candidate| {
+                self.editor
+                    .documents
+                    .iter()
+                    .any(|doc| doc.path.as_deref() == Some(candidate.as_path()))
+            })
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .find(|candidate| winc_backend::fs::exists(candidate))
+            })
+            .cloned();
+        if let Some(target) = found {
+            self.open_path(&target);
+        } else {
+            self.flash(t!("editor-header-source-not-found"));
+        }
+    }
+}
+
+/// 判断 `path` 是否为 C/C++/Objective-C 头文件或源文件，返回其对应的目标后缀与目录映射。
+fn header_source_role(
+    path: &Path,
+) -> Option<(
+    &'static [&'static str],
+    &'static [&'static str],
+    &'static [&'static str],
+)> {
+    const HEADERS: &[&str] = &["h", "hpp", "hh", "hxx", "h++", "inl", "ipp", "tpp"];
+    const SOURCES: &[&str] = &["cpp", "cc", "cxx", "c", "c++", "mm", "m"];
+    const INCLUDE_DIRS: &[&str] = &["include", "inc"];
+    const SOURCE_DIRS: &[&str] = &["src", "source", "sources"];
+
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if HEADERS.contains(&ext.as_str()) {
+        Some((SOURCES, INCLUDE_DIRS, SOURCE_DIRS))
+    } else if SOURCES.contains(&ext.as_str()) {
+        Some((HEADERS, SOURCE_DIRS, INCLUDE_DIRS))
+    } else {
+        None
+    }
+}
+
+/// 按 C/C++/Objective-C 常见的头文件与源文件后缀及 `include`/`src` 目录映射生成候选路径。
+fn header_source_candidates(path: &Path) -> Vec<PathBuf> {
+    let Some((targets, from_dirs, to_dirs)) = header_source_role(path) else {
+        return Vec::new();
+    };
+    let Some(stem) = path.file_stem() else {
+        return Vec::new();
+    };
+    let Some(parent) = path.parent() else {
+        return Vec::new();
+    };
+
+    let mut dirs = vec![parent.to_path_buf()];
+    let components: Vec<_> = parent.components().collect();
+    if let Some(index) = components.iter().rposition(|c| {
+        c.as_os_str()
+            .to_str()
+            .is_some_and(|name| from_dirs.iter().any(|d| name.eq_ignore_ascii_case(d)))
+    }) {
+        let prefix: PathBuf = components[..index].iter().collect();
+        let tail: PathBuf = components[index + 1..].iter().collect();
+        for &to in to_dirs {
+            dirs.push(prefix.join(to).join(&tail));
+        }
+    }
+
+    let mut out = Vec::with_capacity(dirs.len() * targets.len());
+    for dir in dirs {
+        for &ext in targets {
+            let mut file = stem.to_os_string();
+            file.push(".");
+            file.push(ext);
+            out.push(dir.join(file));
+        }
+    }
+    out
 }
 
 /// 返回协议位置及其起点所在行的预览。

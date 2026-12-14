@@ -16,6 +16,7 @@ pub const ACTIONS: &[Action] = {
         GoToSupertypes,
         GoToDeclaration,
         GoToTypeDefinition,
+        SwitchHeaderSource,
         OpenLink,
         FindReferences,
         GoBack,

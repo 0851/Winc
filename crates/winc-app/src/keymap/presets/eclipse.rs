@@ -47,6 +47,7 @@ pub(in crate::keymap) const ECLIPSE: &[PresetRow] = &[
     row(ShowCommands, Global, &["cmd+3"], &["ctrl+3"]),
     row(GoToLine, Global, &["cmd+l"], &["ctrl+l"]),
     row(GoToDefinition, Editor, &["f3"], &["f3"]),
+    row(SwitchHeaderSource, Editor, &["alt+o"], &["alt+o"]),
     row(FindReferences, Editor, &["shift+cmd+g"], &["ctrl+shift+g"]),
     row(GoBack, Global, &["cmd+["], &["alt+left"]),
     row(GoForward, Global, &["cmd+]"], &["alt+right"]),

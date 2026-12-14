@@ -18,6 +18,7 @@ impl Action {
             GoToSupertypes => t!("cmd-go-to-supertypes"),
             GoToDeclaration => t!("cmd-go-to-declaration"),
             GoToTypeDefinition => t!("cmd-go-to-type-definition"),
+            SwitchHeaderSource => t!("cmd-switch-header-source"),
             OpenLink => t!("cmd-open-link"),
             FindReferences => t!("cmd-find-references"),
             GoBack => t!("cmd-go-back"),

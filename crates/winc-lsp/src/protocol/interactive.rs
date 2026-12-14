@@ -645,6 +645,8 @@ pub enum InteractiveRequest {
     PrepareTypeHierarchy(Position),
     /// 查询类型层次结构项的父级类型与接口（`typeHierarchy/supertypes`）。
     TypeHierarchySupertypes(TypeHierarchyItem),
+    /// 切换 C/C++/Objective-C 头文件与源文件（clangd 扩展 `textDocument/switchSourceHeader`）。
+    SwitchSourceHeader,
 }
 
 /// 准备得到的类型层次结构项，供后续 `supertypes` 请求原样回传。
@@ -693,6 +695,8 @@ pub enum InteractiveResponse {
     TypeHierarchyItems(Vec<TypeHierarchyItem>),
     /// 父级类型与接口的位置列表。
     Locations(Vec<Location>),
+    /// 对应的头文件或源文件 URI，未找到时为 `None`。
+    SwitchSourceHeader(Option<String>),
 }
 
 /// 服务器发起的请求标识，保留字符串或整数的协议写法。
@@ -736,6 +740,8 @@ pub(crate) enum InteractiveKind {
     PrepareTypeHierarchy,
     /// 查询父级类型。
     TypeHierarchySupertypes,
+    /// 切换头文件与源文件。
+    SwitchSourceHeader,
 }
 
 impl InteractiveRequest {
@@ -760,6 +766,7 @@ impl InteractiveRequest {
             Self::Diagnostics(_) => K::Diagnostics,
             Self::PrepareTypeHierarchy(_) => K::PrepareTypeHierarchy,
             Self::TypeHierarchySupertypes(_) => K::TypeHierarchySupertypes,
+            Self::SwitchSourceHeader => K::SwitchSourceHeader,
         }
     }
 
@@ -786,6 +793,7 @@ impl InteractiveRequest {
             Self::ResolveInlay(hint) => caps.inlay_hints == Some(true) && hint.resolvable(),
             Self::Diagnostics(_) => caps.diagnostic.is_some(),
             Self::PrepareTypeHierarchy(_) | Self::TypeHierarchySupertypes(_) => caps.type_hierarchy,
+            Self::SwitchSourceHeader => true,
         }
     }
 }
@@ -818,6 +826,13 @@ pub(crate) fn interactive_response(
         K::Diagnostics => R::Diagnostics(report(value)?),
         K::PrepareTypeHierarchy => R::TypeHierarchyItems(type_hierarchy_items(value)?),
         K::TypeHierarchySupertypes => R::Locations(type_hierarchy_locations(value)?),
+        K::SwitchSourceHeader if value.is_null() => R::SwitchSourceHeader(None),
+        K::SwitchSourceHeader => R::SwitchSourceHeader(
+            value
+                .text()
+                .filter(|uri| !uri.is_empty())
+                .map(|uri| crate::server::canonical_uri(&uri)),
+        ),
     })
 }
 

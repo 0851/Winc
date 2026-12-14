@@ -27,6 +27,8 @@ pub enum Action {
     GoToDeclaration,
     /// 转到光标处符号的类型定义。
     GoToTypeDefinition,
+    /// 在 C/C++/Objective-C 头文件与源文件之间切换。
+    SwitchHeaderSource,
     OpenLink,
     FindReferences,
     GoBack,
@@ -596,6 +598,7 @@ impl Action {
             | Self::GoToSupertypes
             | Self::GoToDeclaration
             | Self::GoToTypeDefinition
+            | Self::SwitchHeaderSource
             | Self::SendToTerminal => super::When::Editor,
             Self::RenameTerminal
             | Self::SplitTerminal
