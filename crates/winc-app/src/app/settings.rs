@@ -607,11 +607,11 @@ impl App {
             offset: self.settings.offset,
             standalone: self.is_settings_window(),
             controls: self.layout.controls,
-            controls_left: self.layout.controls_left,
-            nav_top: if self.is_settings_window()
-                && cfg!(target_os = "macos")
-                && !self.window.fullscreen
-            {
+            nav_top: if !self.is_settings_window() || self.window.fullscreen {
+                0.0
+            } else if self.layout.controls_left.w > 0.0 {
+                crate::theme::SETTINGS_HEADER
+            } else if cfg!(target_os = "macos") {
                 crate::theme::SETTINGS_STANDALONE_HEADER
             } else {
                 0.0

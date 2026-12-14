@@ -693,17 +693,12 @@ pub(super) fn take_heading_action(
 /// 不越过标题文字。`row` 为两者合起来的区域，`control` 为按钮。
 pub(super) fn plugin_tools_row(
     header: Rect,
-    buttons: Rect,
+    right: f32,
     measure: &mut dyn FnMut(&str, SettingsText) -> f32,
 ) -> SettingRow {
     let title = measure(t!("settings-title"), SettingsText::Label)
         + measure(SettingsPage::Plugins.title(), SettingsText::Label);
     let left = header.x + SETTINGS_PAD + title + 20.0 + 16.0;
-    let right = if buttons.w > 0.0 && buttons.x >= header.x {
-        buttons.x - 8.0
-    } else {
-        header.right() - 12.0
-    };
     let y = header.y + (header.h - SETTINGS_CONTROL_H) / 2.0;
     let button_w = SETTINGS_BUTTON_W.min((right - left).max(0.0));
     let control = Rect::new(right - button_w, y, button_w, SETTINGS_CONTROL_H);

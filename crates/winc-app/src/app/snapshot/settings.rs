@@ -33,9 +33,12 @@ fn settings_window_header_clears_window_controls() {
         items.iter().all(|r| r.w > 0.0 && r.right() <= end),
         "{items:?}, end = {end}"
     );
+    assert!(keys.search.y >= layout.header.y && keys.search.bottom() <= layout.header.bottom());
     app.set_window_controls(WindowControls {
         left: WindowControl::ALL.to_vec(),
         right: Vec::new(),
     });
-    assert!(app.settings_layout().search.x >= app.layout.controls_left.right() + 8.0);
+    let left_search = app.settings_layout().search;
+    assert!(left_search.y >= app.layout.controls_left.bottom());
+    assert!(left_search.w > 120.0);
 }

@@ -610,9 +610,7 @@ pub struct SettingsView<'a> {
     pub standalone: bool,
     /// 独立窗口标题栏右端的窗口按钮区域。
     pub controls: Rect,
-    /// 独立窗口标题栏左端的窗口按钮区域。
-    pub controls_left: Rect,
-    /// 独立窗口左侧分类栏顶部为系统交通灯留出的高度（逻辑像素）。
+    /// 独立窗口左侧分类栏顶部为系统交通灯或左端窗口按钮留出的高度（逻辑像素）。
     pub nav_top: f32,
 }
 
@@ -793,8 +791,11 @@ impl SettingsLayout {
         for section in sections {
             // 插件列表的搜索框和「添加插件」在标题行中，不随正文滚动。
             if section.items == [Setting::InstallPlugin] {
-                let buttons = if standalone { view.controls } else { close };
-                rows.push(plugins::plugin_tools_row(header, buttons, measure));
+                rows.push(plugins::plugin_tools_row(
+                    header,
+                    header::controls_right(header, close, right.right()),
+                    measure,
+                ));
                 continue;
             }
             if std::mem::replace(&mut placed, true) {

@@ -25,8 +25,8 @@ fn invalid_and_truncated_frames_are_rejected() {
 /// 帧前和帧间的杂散行被跳过，各帧仍可读出，末尾只有杂散行时返回文件结束。
 #[test]
 fn stray_lines_between_frames_are_skipped() {
-    let stream = b"Listening for messages...\nContent-Length: 2\r\n\r\n{}\
-Listening for messages...\nContent-Length: 4\r\n\r\n[{}]\
+    let stream = b"\r\nListening for messages...\nContent-Length: 2\r\n\r\n{}\
+\r\nListening for messages...\nContent-Length: 4\r\n\r\n[{}]\
 Listening for messages...\nListening for messages...\n";
     let mut reader = stream.as_slice();
     let mut body = Vec::new();

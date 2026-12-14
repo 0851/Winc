@@ -62,7 +62,7 @@ fn read_limited(reader: &mut impl BufRead, body: &mut Vec<u8>, max: u64) -> io::
             }
             return Err(invalid("Incomplete language server header"));
         }
-        if header == b"\r\n" {
+        if started && header == b"\r\n" {
             break;
         }
         let Some(field) = std::str::from_utf8(&header)

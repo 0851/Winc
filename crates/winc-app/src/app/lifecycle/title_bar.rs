@@ -105,7 +105,11 @@ impl App {
     /// 不由应用绘制标题栏或窗口全屏时为空矩形。
     pub(in crate::app) fn place_window_controls(&mut self) {
         let window = self.layout.window;
-        let top = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
+        let top = if self.is_settings_window() {
+            window.y + (crate::theme::SETTINGS_HEADER - BUTTON) / 2.0
+        } else {
+            ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0
+        };
         // 一组按钮的矩形：`x` 是这一组最左边一个按钮的左边缘。
         let group = |controls: &[WindowControl], x: f32| {
             Rect::new(x, top, controls_width(controls.len()), BUTTON)

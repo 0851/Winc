@@ -29,12 +29,7 @@ pub(super) fn parts(
         if view.controls.w > 0.0 {
             header.w = (view.controls.x - CONTROL_GAP - header.x).max(0.0);
         }
-        let search_x = if view.controls_left.w > 0.0 {
-            view.controls_left.right() + CONTROL_GAP
-        } else {
-            card.x + 10.0
-        };
-        return (header, Rect::default(), search_x);
+        return (header, Rect::default(), card.x + 10.0);
     }
     let header = Rect::new(right.x, right.y, right.w, SETTINGS_HEADER.min(right.h));
     let y = header.y + (header.h - BUTTON) / 2.0;
@@ -49,4 +44,16 @@ pub(super) fn parts(
         card.x + SEARCH_INSET
     };
     (header, close, search_x)
+}
+
+/// 标题行右端控件（搜索框、工具按钮）可用的右边界：有右侧关闭按钮时止于其左侧，
+/// 独立窗口右端有窗口按钮时 `header` 已止于其左侧，其余情况留出内边距。
+pub(super) fn controls_right(header: Rect, close: Rect, right_edge: f32) -> f32 {
+    if close.w > 0.0 && close.x >= header.x {
+        close.x - CONTROL_GAP
+    } else if header.right() < right_edge {
+        header.right()
+    } else {
+        header.right() - HEADER_INSET
+    }
 }

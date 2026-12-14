@@ -147,13 +147,13 @@ impl KeysLayout {
             KEYS_KEYMAP_W,
             SETTINGS_CONTROL_H,
         );
-        // 与分类栏顶部的搜索框同高、在同一行上，右端在关闭按钮左边。
-        let close = body.right() - 12.0 - BUTTON;
-        let end = settings.header.right().min(close - 8.0);
-        let search_w = KEYS_SEARCH_W.min((settings.header.w / 2.0).max(0.0));
+        // 与分类栏顶部的搜索框同高、在标题行中垂直居中；右端避开关闭按钮（或独立窗口的右端窗口按钮）。
+        let header = settings.header;
+        let end = super::header::controls_right(header, settings.close, body.right());
+        let search_w = KEYS_SEARCH_W.min((header.w / 2.0).max(0.0));
         let search = Rect::new(
             end - search_w,
-            body.y - SETTINGS_HEADER + (SETTINGS_HEADER - SETTINGS_CONTROL_H) / 2.0,
+            header.y + (header.h - SETTINGS_CONTROL_H) / 2.0,
             search_w,
             SETTINGS_CONTROL_H,
         );
