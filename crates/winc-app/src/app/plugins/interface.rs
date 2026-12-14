@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use winc_config::plugin::{
     ButtonLocation, KeybindingTarget, MenuLocation, Platform, Platforms, When, git_host_setting,
-    segment_matches,
+    has_extension, segment_matches,
 };
 use winc_config::{Config, Json};
 
@@ -83,7 +83,8 @@ impl Target {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(in crate::app) struct Conditions {
     languages: Option<HashSet<String>>,
-    extensions: Option<HashSet<String>>,
+    /// 小写扩展名，可以含多段。
+    extensions: Option<Vec<String>>,
     file_names: Option<HashSet<String>>,
     windows_names: Option<HashSet<String>>,
     project_files: Option<HashSet<String>>,
@@ -147,7 +148,10 @@ impl Conditions {
         };
         Self {
             languages: exact(&when.languages),
-            extensions: lower(&when.extensions),
+            extensions: when
+                .extensions
+                .as_ref()
+                .map(|names| names.iter().map(|name| name.to_lowercase()).collect()),
             file_names: exact(&when.file_names),
             windows_names: lower(&when.file_names),
             project_files: exact(&when.project_files),
@@ -190,7 +194,12 @@ impl Conditions {
                 field(&self.languages, input.language)
             }),
             (Clause::Extensions, &|| {
-                field(&self.extensions, input.extension.as_deref())
+                self.extensions.as_ref().is_none_or(|extensions| {
+                    input
+                        .lower_name
+                        .as_deref()
+                        .is_some_and(|name| extensions.iter().any(|ext| has_extension(name, ext)))
+                })
             }),
             (Clause::FileNames, &|| field(names, name)),
             (Clause::ProjectFiles, &|| {
@@ -217,7 +226,8 @@ impl Conditions {
 /// 判断显示条件时目标与项目的情况。
 pub(in crate::app) struct MatchInput<'a> {
     language: Option<&'a str>,
-    extension: Option<String>,
+    /// 小写的文件名，目标是文件夹或没有文件时为 `None`。
+    lower_name: Option<String>,
     name: Option<std::borrow::Cow<'a, str>>,
     windows: bool,
     windows_name: Option<String>,
@@ -235,7 +245,7 @@ impl MatchInput<'_> {
     pub(in crate::app) fn without_file(self) -> Self {
         Self {
             language: None,
-            extension: None,
+            lower_name: None,
             name: None,
             windows_name: None,
             ..self
@@ -475,13 +485,8 @@ impl App {
             PluginTarget::Folder(path) => (winc_editor::file_name(path), None, true),
             PluginTarget::Multiple(_) => (None, None, false),
         };
-        let extension = (!directory)
-            .then(|| {
-                name.as_deref()
-                    .and_then(|name| name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()))
-                    .map(|(_, extension)| extension)
-                    .map(str::to_lowercase)
-            })
+        let lower_name = (!directory)
+            .then(|| name.as_deref().map(str::to_lowercase))
             .flatten();
         let windows = platform == Some(Platform::Windows);
         let windows_name = windows
@@ -489,7 +494,7 @@ impl App {
             .flatten();
         MatchInput {
             language,
-            extension,
+            lower_name,
             name,
             windows,
             windows_name,

@@ -462,7 +462,7 @@ fn setting_reference(kind: InputType, value: &Json) -> Option<&str> {
     valid_key(key).then_some(key)
 }
 
-/// 读取不含点号的小写扩展名列表，问题的位置相对于列表。
+/// 读取小写扩展名列表，问题的位置相对于列表。
 pub(super) fn parse_extensions(value: &Json) -> Result<Vec<String>, Issue> {
     let values = value
         .as_array()
@@ -510,19 +510,22 @@ fn candidates_problem(items: &[Json]) -> Option<CandidateProblem<'_>> {
 }
 
 /// 检查路径的扩展名是否在 `extensions` 中，列表为空时始终通过。
+///
+/// 扩展名可以含多段（如 `blade.php`），文件名以其结尾，且之前的部分不为空。
 pub fn matches_extension(extensions: &[String], path: &str) -> bool {
     if extensions.is_empty() {
         return true;
     }
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    let Some((stem, ext)) = name.rsplit_once('.') else {
-        return false;
-    };
-    if stem.is_empty() || ext.is_empty() {
-        return false;
-    }
-    let lower = ext.to_lowercase();
-    extensions.iter().any(|allowed| allowed == &lower)
+    let lower = name.to_lowercase();
+    extensions.iter().any(|ext| has_extension(&lower, ext))
+}
+
+/// 小写文件名 `name` 是否以 `.{ext}` 结尾，且点号之前的部分不为空。`ext` 为小写。
+pub fn has_extension(name: &str, ext: &str) -> bool {
+    name.strip_suffix(ext)
+        .and_then(|stem| stem.strip_suffix('.'))
+        .is_some_and(|stem| !stem.is_empty())
 }
 
 #[cfg(test)]
