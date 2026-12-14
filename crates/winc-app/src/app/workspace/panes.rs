@@ -1028,7 +1028,7 @@ pub(crate) fn pane_tree(node: &winc_config::PaneNode) -> Node {
 fn split_area(area: Rect, axis: Axis, share: f32) -> (Rect, Rect, Rect) {
     match axis {
         Axis::Row => {
-            let first = (area.w * share).round().clamp(0.0, area.w);
+            let first = (area.w * share).round().clamp(0.0, area.w.max(0.0));
             let a = Rect::new(area.x, area.y, first, area.h);
             let line = Rect::new(area.x + first, area.y, DIVIDER, area.h);
             let rest = (area.w - first - DIVIDER).max(0.0);
@@ -1036,7 +1036,7 @@ fn split_area(area: Rect, axis: Axis, share: f32) -> (Rect, Rect, Rect) {
             (a, line, b)
         }
         Axis::Column => {
-            let first = (area.h * share).round().clamp(0.0, area.h);
+            let first = (area.h * share).round().clamp(0.0, area.h.max(0.0));
             let a = Rect::new(area.x, area.y, area.w, first);
             let line = Rect::new(area.x, area.y + first, area.w, DIVIDER);
             let rest = (area.h - first - DIVIDER).max(0.0);
