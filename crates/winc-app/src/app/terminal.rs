@@ -15,6 +15,7 @@ mod find;
 pub(crate) mod groups;
 mod helper;
 pub(in crate::app) use helper::reported_path;
+pub(crate) mod images;
 mod keys;
 pub(crate) mod link;
 mod list_edge;
@@ -352,7 +353,7 @@ impl TerminalPanel {
             FromHelper::Frame { tab, .. } | FromHelper::Blocks { tab, .. } => shows(*tab),
             FromHelper::Event {
                 tab,
-                event: Event::Link(..),
+                event: Event::Link(..) | Event::Graphics(..),
             } => shows(*tab),
             FromHelper::Event { .. }
             | FromHelper::Process { .. }

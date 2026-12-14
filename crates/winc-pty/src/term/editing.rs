@@ -299,6 +299,12 @@ impl Emulator {
             }
             2 => {
                 self.keep_screen_in_history();
+                if self.alt || self.history_erased {
+                    self.events
+                        .push(Event::Graphics(crate::protocol::GraphicsEvent::Delete(
+                            crate::protocol::ImageDelete::ClearScreen { alt: self.alt },
+                        )));
+                }
                 if !self.alt {
                     self.cleared = self.history.range().1;
                 }
@@ -402,6 +408,10 @@ impl Emulator {
         }
         self.last_kept = None;
         self.history.clear();
+        self.events
+            .push(Event::Graphics(crate::protocol::GraphicsEvent::Delete(
+                crate::protocol::ImageDelete::ClearScreen { alt: false },
+            )));
         self.blocks.dirty = true;
         self.damage.reset = true;
         self.damage.all();

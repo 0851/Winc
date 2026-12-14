@@ -189,6 +189,128 @@ impl<'a> Writer<'a> {
                 self.u64(*line);
                 self.u64(*col);
             }
+            Event::Graphics(gfx) => {
+                self.u8(9);
+                self.graphics(gfx);
+            }
+        }
+    }
+
+    fn image_placement(&mut self, p: &crate::protocol::ImagePlacement) {
+        self.u32(p.image_id);
+        self.u32(p.placement_id);
+        self.bool(p.alt);
+        self.u64(p.line);
+        self.u16(p.col);
+        self.u16(p.cols);
+        self.u16(p.rows);
+        self.bool(p.fit_cells);
+        self.u32(p.src_x);
+        self.u32(p.src_y);
+        self.u32(p.src_w);
+        self.u32(p.src_h);
+        self.u16(p.cell_x);
+        self.u16(p.cell_y);
+        self.i32(p.z);
+    }
+
+    fn graphics(&mut self, gfx: &crate::protocol::GraphicsEvent) {
+        use crate::protocol::{GraphicsEvent, ImageDelete};
+        match gfx {
+            GraphicsEvent::Transmit {
+                id,
+                format,
+                compressed,
+                width,
+                height,
+                data,
+                placement,
+            } => {
+                self.u8(0);
+                self.u32(*id);
+                self.u8(*format as u8);
+                self.bool(*compressed);
+                self.u32(*width);
+                self.u32(*height);
+                self.bytes(data);
+                self.bool(placement.is_some());
+                if let Some(p) = placement {
+                    self.image_placement(p);
+                }
+            }
+            GraphicsEvent::Place(p) => {
+                self.u8(1);
+                self.image_placement(p);
+            }
+            GraphicsEvent::Delete(del) => {
+                self.u8(2);
+                match *del {
+                    ImageDelete::All { alt, free } => {
+                        self.u8(0);
+                        self.bool(alt);
+                        self.bool(free);
+                    }
+                    ImageDelete::ById {
+                        id,
+                        placement_id,
+                        free,
+                    } => {
+                        self.u8(1);
+                        self.u32(id);
+                        self.u32(placement_id);
+                        self.bool(free);
+                    }
+                    ImageDelete::AtCursor {
+                        alt,
+                        line,
+                        col,
+                        free,
+                    } => {
+                        self.u8(2);
+                        self.bool(alt);
+                        self.u64(line);
+                        self.u16(col);
+                        self.bool(free);
+                    }
+                    ImageDelete::AtCell {
+                        alt,
+                        line,
+                        col,
+                        z,
+                        free,
+                    } => {
+                        self.u8(3);
+                        self.bool(alt);
+                        self.u64(line);
+                        self.u16(col);
+                        self.bool(z.is_some());
+                        self.i32(z.unwrap_or(0));
+                        self.bool(free);
+                    }
+                    ImageDelete::ByCol { alt, col, free } => {
+                        self.u8(4);
+                        self.bool(alt);
+                        self.u16(col);
+                        self.bool(free);
+                    }
+                    ImageDelete::ByRow { alt, line, free } => {
+                        self.u8(5);
+                        self.bool(alt);
+                        self.u64(line);
+                        self.bool(free);
+                    }
+                    ImageDelete::ByZ { alt, z, free } => {
+                        self.u8(6);
+                        self.bool(alt);
+                        self.i32(z);
+                        self.bool(free);
+                    }
+                    ImageDelete::ClearScreen { alt } => {
+                        self.u8(7);
+                        self.bool(alt);
+                    }
+                }
+            }
         }
     }
 }
@@ -511,7 +633,112 @@ impl<'a> Reader<'a> {
                     })
                 }
             }),
+            9 => Event::Graphics(self.graphics()?),
             _ => return Err(DecodeError("未知的事件")),
+        })
+    }
+
+    fn image_placement(&mut self) -> Result<crate::protocol::ImagePlacement, DecodeError> {
+        Ok(crate::protocol::ImagePlacement {
+            image_id: self.u32()?,
+            placement_id: self.u32()?,
+            alt: self.bool()?,
+            line: self.u64()?,
+            col: self.u16()?,
+            cols: self.u16()?,
+            rows: self.u16()?,
+            fit_cells: self.bool()?,
+            src_x: self.u32()?,
+            src_y: self.u32()?,
+            src_w: self.u32()?,
+            src_h: self.u32()?,
+            cell_x: self.u16()?,
+            cell_y: self.u16()?,
+            z: self.i32()?,
+        })
+    }
+
+    fn graphics(&mut self) -> Result<crate::protocol::GraphicsEvent, DecodeError> {
+        use crate::protocol::{GraphicsEvent, ImageDelete, ImageFormat};
+        Ok(match self.u8()? {
+            0 => {
+                let id = self.u32()?;
+                let format = match self.u8()? {
+                    0 => ImageFormat::Rgb,
+                    1 => ImageFormat::Rgba,
+                    2 => ImageFormat::Png,
+                    _ => return Err(DecodeError("图片格式无效")),
+                };
+                let compressed = self.bool()?;
+                let width = self.u32()?;
+                let height = self.u32()?;
+                let data = self.bytes()?.to_vec();
+                let placement = if self.bool()? {
+                    Some(self.image_placement()?)
+                } else {
+                    None
+                };
+                GraphicsEvent::Transmit {
+                    id,
+                    format,
+                    compressed,
+                    width,
+                    height,
+                    data,
+                    placement,
+                }
+            }
+            1 => GraphicsEvent::Place(self.image_placement()?),
+            2 => GraphicsEvent::Delete(match self.u8()? {
+                0 => ImageDelete::All {
+                    alt: self.bool()?,
+                    free: self.bool()?,
+                },
+                1 => ImageDelete::ById {
+                    id: self.u32()?,
+                    placement_id: self.u32()?,
+                    free: self.bool()?,
+                },
+                2 => ImageDelete::AtCursor {
+                    alt: self.bool()?,
+                    line: self.u64()?,
+                    col: self.u16()?,
+                    free: self.bool()?,
+                },
+                3 => {
+                    let alt = self.bool()?;
+                    let line = self.u64()?;
+                    let col = self.u16()?;
+                    let has_z = self.bool()?;
+                    let z = self.i32()?;
+                    let free = self.bool()?;
+                    ImageDelete::AtCell {
+                        alt,
+                        line,
+                        col,
+                        z: has_z.then_some(z),
+                        free,
+                    }
+                }
+                4 => ImageDelete::ByCol {
+                    alt: self.bool()?,
+                    col: self.u16()?,
+                    free: self.bool()?,
+                },
+                5 => ImageDelete::ByRow {
+                    alt: self.bool()?,
+                    line: self.u64()?,
+                    free: self.bool()?,
+                },
+                6 => ImageDelete::ByZ {
+                    alt: self.bool()?,
+                    z: self.i32()?,
+                    free: self.bool()?,
+                },
+                7 => ImageDelete::ClearScreen { alt: self.bool()? },
+                _ => return Err(DecodeError("图片删除方式无效")),
+            }),
+            _ => return Err(DecodeError("图片事件无效")),
         })
     }
 }

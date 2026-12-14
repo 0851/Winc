@@ -386,6 +386,16 @@ pub fn decode_bytes(bytes: &[u8]) -> Result<Pixels, String> {
     decode(format, bytes, KEEP_MAX).map(|(pixels, _)| pixels)
 }
 
+/// 解压 zlib 流，输出字节数不超过 `limit`。
+///
+/// # Errors
+///
+/// 数据损坏或解压结果超过 `limit` 时返回错误。
+pub fn inflate_zlib(bytes: &[u8], limit: usize) -> Result<Vec<u8>, String> {
+    miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(bytes, limit)
+        .map_err(|e| format!("zlib: {e:?}"))
+}
+
 /// 解码一张图，长边缩到不超过 `max`（像素，[`KEEP_MAX`] 或 [`FULL`]）；返回缩小后的图和原图的
 /// 大小。
 fn decode(format: &str, bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), String> {

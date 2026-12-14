@@ -8,6 +8,7 @@
 mod blocks;
 mod control;
 mod editing;
+mod graphics;
 mod history;
 mod perform;
 mod record;
@@ -54,6 +55,16 @@ enum Osc {
     Discard,
     /// 丢弃期间遇到 ESC：下一个字节为「\」时是字符串结束符（ST）的后一半，同样丢弃。
     DiscardEscaped,
+    /// 刚收到 `ESC _`，等待判断是否为 Kitty 图形协议（`G`）。
+    ApcStart,
+    /// 处于 Kitty 图形协议 APC（`ESC _ G ...`）中，载荷暂存在 `Terminal::apc`。
+    ApcKitty,
+    /// Kitty APC 中遇到 ESC：下一个字节为「\」时完成一条图形指令。
+    ApcKittyEscaped,
+    /// 非 Kitty 或超长的 APC，丢弃剩余字节直到 ST / CAN / SUB。
+    ApcDiscard,
+    /// 丢弃 APC 期间遇到 ESC。
+    ApcDiscardEscaped,
 }
 
 /// 一个终端。
@@ -62,8 +73,10 @@ pub struct Terminal {
     parser: vte::Parser,
     /// 屏幕、回滚缓冲、命令块、模式和待发数据。
     emu: Emulator,
-    /// OSC 的读取阶段。
+    /// OSC / APC 的读取阶段。
     osc: Osc,
+    /// 接收中的 Kitty 图形协议 APC 载荷（不含 `ESC _ G` 与 `ESC \`）。
+    apc: Vec<u8>,
 }
 
 impl Terminal {
@@ -75,12 +88,14 @@ impl Terminal {
             parser: vte::Parser::new(),
             emu: Emulator::new(cols.max(1), rows.max(1), scrollback),
             osc: Osc::Outside,
+            apc: Vec::new(),
         }
     }
 
     /// 终端里的进程退出了：程序报告的运行中、等用户处理的状态随之结束。
     pub fn process_exited(&mut self) {
         self.emu.end_transient_status();
+        self.emu.graphics.abort_chunk();
     }
 
     /// 取走上次调用以来重复序列（`CSI b`）写入的格数。
@@ -115,6 +130,10 @@ impl Terminal {
                         self.parser.advance(&mut self.emu, &bytes[..1]);
                         bytes = &bytes[1..];
                         self.osc = Osc::Inside(0);
+                    } else if bytes[0] == b'_' {
+                        self.parser.advance(&mut self.emu, &bytes[..1]);
+                        bytes = &bytes[1..];
+                        self.osc = Osc::ApcStart;
                     } else {
                         self.osc = Osc::Outside;
                     }
@@ -180,6 +199,93 @@ impl Terminal {
                         self.osc = Osc::Outside;
                     } else {
                         // 不是 ST：该 ESC 是下一个序列的开头，补交给 `vte`。
+                        self.parser.advance(&mut self.emu, &[ESC]);
+                        self.osc = Osc::Escaped;
+                    }
+                }
+                Osc::ApcStart => {
+                    let b = bytes[0];
+                    bytes = &bytes[1..];
+                    match b {
+                        b'G' => {
+                            self.apc.clear();
+                            self.osc = Osc::ApcKitty;
+                        }
+                        ESC => self.osc = Osc::ApcDiscardEscaped,
+                        CAN | 0x1a => {
+                            self.parser.advance(&mut self.emu, &[CAN]);
+                            self.osc = Osc::Outside;
+                        }
+                        _ => self.osc = Osc::ApcDiscard,
+                    }
+                }
+                Osc::ApcKitty => {
+                    let end = bytes.iter().position(|&b| matches!(b, ESC | CAN | 0x1a));
+                    let take = end.unwrap_or(bytes.len());
+                    if self.apc.len() + take > graphics::MAX_KITTY_APC {
+                        self.apc = Vec::new();
+                        self.emu.graphics.abort_chunk();
+                        bytes = &bytes[take..];
+                        self.osc = Osc::ApcDiscard;
+                        continue;
+                    }
+                    self.apc.extend_from_slice(&bytes[..take]);
+                    bytes = &bytes[take..];
+                    if let Some(b) = bytes.first().copied() {
+                        bytes = &bytes[1..];
+                        if b == ESC {
+                            self.osc = Osc::ApcKittyEscaped;
+                        } else {
+                            self.apc.clear();
+                            if self.apc.capacity() > SHRINK_OSC {
+                                self.apc = Vec::new();
+                            }
+                            self.emu.graphics.abort_chunk();
+                            self.parser.advance(&mut self.emu, &[CAN]);
+                            self.osc = Osc::Outside;
+                        }
+                    }
+                }
+                Osc::ApcKittyEscaped => {
+                    if bytes[0] == b'\\' {
+                        bytes = &bytes[1..];
+                        // 用 CAN 让 `vte` 从 SosPmApcString 回到 Ground，无任何副作用。
+                        self.parser.advance(&mut self.emu, &[CAN]);
+                        let payload = std::mem::take(&mut self.apc);
+                        self.emu.handle_kitty_graphics(&payload);
+                        if payload.capacity() <= SHRINK_OSC {
+                            self.apc = payload;
+                            self.apc.clear();
+                        }
+                        self.osc = Osc::Outside;
+                    } else {
+                        self.apc.clear();
+                        if self.apc.capacity() > SHRINK_OSC {
+                            self.apc = Vec::new();
+                        }
+                        self.emu.graphics.abort_chunk();
+                        self.parser.advance(&mut self.emu, &[ESC]);
+                        self.osc = Osc::Escaped;
+                    }
+                }
+                Osc::ApcDiscard => {
+                    let Some(at) = bytes.iter().position(|&b| matches!(b, ESC | CAN | 0x1a)) else {
+                        return;
+                    };
+                    if bytes[at] == ESC {
+                        self.osc = Osc::ApcDiscardEscaped;
+                    } else {
+                        self.parser.advance(&mut self.emu, &[CAN]);
+                        self.osc = Osc::Outside;
+                    }
+                    bytes = &bytes[at + 1..];
+                }
+                Osc::ApcDiscardEscaped => {
+                    if bytes[0] == b'\\' {
+                        bytes = &bytes[1..];
+                        self.parser.advance(&mut self.emu, &[CAN]);
+                        self.osc = Osc::Outside;
+                    } else {
                         self.parser.advance(&mut self.emu, &[ESC]);
                         self.osc = Osc::Escaped;
                     }
@@ -559,6 +665,8 @@ struct Emulator {
     titles: Vec<String>,
     /// 程序报告的状态（OSC 7501）。
     status: status::Records,
+    /// Kitty 图形协议状态。
+    graphics: graphics::Graphics,
 }
 
 impl Emulator {
@@ -606,6 +714,7 @@ impl Emulator {
             title: String::new(),
             titles: Vec::new(),
             status: status::Records::default(),
+            graphics: graphics::Graphics::default(),
         };
         emu.reset_tabs();
         emu.damage.clear(rows);
