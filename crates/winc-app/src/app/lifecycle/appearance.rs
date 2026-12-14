@@ -28,6 +28,15 @@ impl App {
     /// 回有效范围。
     pub(in crate::app) fn apply_zoom(&mut self) {
         self.sync_zoom();
+        if self.is_settings_window()
+            && let Some(window) = &self.window.handle
+        {
+            let zoom = f64::from(self.zoom());
+            window.set_min_inner_size(Some(winit::dpi::LogicalSize::new(
+                (660.0 * zoom).round(),
+                (480.0 * zoom).round(),
+            )));
+        }
         self.place_traffic_lights();
         self.relayout();
         self.clamp_scroll();
