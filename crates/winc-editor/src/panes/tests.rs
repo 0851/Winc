@@ -152,3 +152,23 @@ fn a_tab_from_another_pane_splits_off_before_the_focused_one_with_its_view() {
     assert_eq!(editor.adopt_tab(crate::DocumentId(2), first), Some(1));
     assert_eq!(ids(&editor), [1, 2]);
 }
+
+/// 回归 #1727：十六进制文档的文本只有几行，窗格切换时滚动位置不能按文本行数限制。
+#[test]
+fn hex_scroll_survives_switching_between_split_panes() {
+    let dir = crate::test_util::scratch("hex-split-scroll");
+    let path = dir.join("data.bin");
+    std::fs::write(&path, vec![0u8; 16 * 100]).unwrap();
+    let mut editor = editor();
+    editor.active = Some(0);
+    let first = editor.panes.focused;
+    editor.documents[0].hex = Some(Box::new(crate::hex::HexView::open(&path)));
+    editor.documents[0].scroll_line = 50.0;
+    let second = editor.split(Axis::Row).unwrap();
+
+    editor.focus_pane(first);
+    assert_eq!(editor.active().unwrap().scroll_line, 50.0);
+    editor.focus_pane(second);
+    assert_eq!(editor.active().unwrap().scroll_line, 50.0);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

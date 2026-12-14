@@ -154,7 +154,12 @@ impl Document {
         self.extra = view.extra;
         self.cursor_memory = view.cursor_memory;
         self.grown = view.grown;
-        let last = self.text.line_count().saturating_sub(1) as f64;
+        // 十六进制视图的行数取自 `HexView::rows`，文档文本不反映它。
+        let rows = self
+            .hex
+            .as_ref()
+            .map_or(self.text.line_count(), |hex| hex.rows());
+        let last = rows.saturating_sub(1) as f64;
         self.scroll_line = view.scroll_line.clamp(0.0, last.max(0.0));
         self.scroll_x = view.scroll_x;
         self.folds.put_wrap(view.wrap);
