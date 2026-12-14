@@ -143,13 +143,13 @@ struct Found {
     vue: bool,
     /// 当前复用的服务器。
     reuse: Option<Reuse>,
-    /// 程序是在插件指定的存放程序的目录中找到的，来自项目。
+    /// 程序由项目配置选定，或在插件指定的项目目录中找到。
     project: bool,
     install: Option<Box<Install>>,
 }
 
 impl Probe {
-    /// `key` 是否是在插件指定的存放程序的目录中找到的服务器。
+    /// `key` 是否由项目选定或来自项目目录。
     fn found_in_project(&self, key: &ServerKey) -> bool {
         (self.servers.iter()).any(|found| {
             found.project
@@ -416,6 +416,7 @@ impl App {
         let shell = self.format.formatter.shell().clone();
         let settings = self.config.lsp_servers.clone();
         let project_options = self.lsp.projects.for_path(&path).cloned();
+        let selection = self.lsp.projects.selected(&path, language).cloned();
         let failed = self.link.shared.lsp.borrow().failed_programs();
         let work = move || {
             // 主目录按文件所在的主机取：远端的文件不受本机主目录的限制。
@@ -429,18 +430,22 @@ impl App {
                 let dir = root.as_deref().or(path.parent())?;
                 server_missing(&formatter, dir, needs, bins.as_deref())
             });
-            let commands: Vec<Option<&winc_config::LspCommand>> = match &configured {
-                Some(list) => list.iter().map(Some).collect(),
-                None => vec![None],
+            let selected = selection
+                .map(|name| configured::select_command(language, &name, configured.as_deref()));
+            let commands: Vec<_> = match (&selected, &configured) {
+                (Some(command), _) => vec![command.as_ref().ok()],
+                (None, Some(list)) => list.iter().map(Some).collect(),
+                (None, None) => vec![None],
             };
             let mut servers: Vec<Found> = (commands.into_iter())
                 .map(|entry| {
                     let command = entry.map(|e| e.line.as_str());
-                    let root = match &missing {
-                        Some(need) => Err(missing_text(need)),
-                        None => root.clone().ok_or_else(|| t!("lsp-unavailable").to_owned()),
+                    let root = match (&selected, &missing) {
+                        (Some(Err(error)), _) => Err(error.clone()),
+                        (_, Some(need)) => Err(missing_text(need)),
+                        _ => root.clone().ok_or_else(|| t!("lsp-unavailable").to_owned()),
                     };
-                    let mut project = false;
+                    let mut project = selected.is_some();
                     let mut vue = false;
                     let mut install = None;
                     let server = root.and_then(|root| {
@@ -669,7 +674,7 @@ impl App {
         let ids: Vec<_> = (self.lsp.probes.iter())
             .filter(|(_, probe)| {
                 self.lsp.navigation_origin(probe.id).is_none()
-                    && probe.configured.is_none()
+                    && self.lsp.projects.automatic(probe)
                     && probe.keys().any(|k| k == key)
             })
             .map(|(&id, _)| id)

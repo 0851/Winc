@@ -36,6 +36,8 @@ pub enum LspOptionsError {
     Section,
     /// 一个服务器的条目或 `settings` 不是有效对象。
     Server(String),
+    /// 一种语言的服务器选择无效。
+    Selection(String),
 }
 
 impl std::fmt::Display for ConfigProblem {
@@ -260,6 +262,16 @@ fn field_path(steps: &[Step]) -> String {
 fn lsp_options_error(steps: &[Step]) -> Option<LspOptionsError> {
     match steps {
         [Step::Key(section)] if section == "lsp" => Some(LspOptionsError::Section),
+        [Step::Key(section), Step::Key(field), rest @ ..]
+            if section == "lsp" && field == "select" =>
+        {
+            match rest {
+                [] => Some(LspOptionsError::Section),
+                [Step::Key(language)] => winc_syntax::find(language)
+                    .map(|language| LspOptionsError::Selection(language.id.to_owned())),
+                _ => None,
+            }
+        }
         [Step::Key(section), Step::Key(field), rest @ ..]
             if section == "lsp" && field == "servers" =>
         {

@@ -91,8 +91,12 @@ impl App {
             let missing = read.is_none();
             let lsp = started.and_then(|_| {
                 let (config, problems) = read.as_mut()?;
-                let servers = std::mem::take(&mut config.as_mut()?.lsp_servers);
-                ProjectLspUpdate::checked(servers, problems)
+                let config = config.as_mut()?;
+                ProjectLspUpdate::checked(
+                    std::mem::take(&mut config.lsp_servers),
+                    std::mem::take(&mut config.lsp_select),
+                    problems,
+                )
             });
             let config = self.project_read(root, read);
             if let Some(started) = started {
@@ -174,7 +178,11 @@ impl App {
             {
                 let lsp = match &config {
                     Some((config, problems)) => config.as_ref().and_then(|config| {
-                        ProjectLspUpdate::checked(config.lsp_servers.clone(), problems)
+                        ProjectLspUpdate::checked(
+                            config.lsp_servers.clone(),
+                            config.lsp_select.clone(),
+                            problems,
+                        )
                     }),
                     None => Some(Default::default()),
                 };
