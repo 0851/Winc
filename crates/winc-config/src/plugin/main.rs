@@ -1,5 +1,7 @@
 //! 代码插件的主进程与页面声明。
 
+mod binaries;
+
 use std::collections::BTreeSet;
 
 use crate::{Json, split_tool_command};
@@ -13,6 +15,8 @@ use super::snippets::split_owned;
 use super::{
     ContextVariable, KeybindingTarget, Platform, Platforms, Plugin, Reference, references, written,
 };
+
+pub use binaries::{Arch, Binary, BinaryEntry};
 
 /// 单个插件最多声明的页面数。
 pub const MAX_PAGES: usize = 32;
@@ -34,6 +38,8 @@ pub struct MainProcess {
     pub platforms: Platforms,
     /// 进程跟踪的文本文档的语言标识，`*` 表示所有语言。为空时不跟踪文档。
     pub documents: Vec<String>,
+    /// 按系统与架构声明的预编译程序，没有声明时为空。
+    pub binaries: Vec<BinaryEntry>,
 }
 
 /// 预览页面的语言或文件名匹配条件。
@@ -140,12 +146,22 @@ impl MainProcess {
             line
         };
         let documents = read_documents(item).map_err(|issue| issue.at("documents"))?;
+        let binaries = binaries::read(item, platforms, notes).map_err(|i| i.at("binaries"))?;
         Ok(Self {
             command,
             commands,
             platforms,
             documents,
+            binaries,
         })
+    }
+
+    /// 返回清单为本机系统与架构声明的预编译程序，没有声明时为 `None`。
+    pub fn binary(&self) -> Option<&Binary> {
+        let arch = Arch::local()?;
+        (self.binaries.iter())
+            .find(|(platform, each, _)| *platform == Platform::LOCAL && *each == arch)
+            .map(|(_, _, binary)| binary)
     }
 }
 

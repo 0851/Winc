@@ -359,6 +359,10 @@ pub(crate) enum Reason {
     BadFileName(String),
     /// 主机模式无效。
     BadHost(String),
+    /// 预编译程序的下载地址不是不含空白与控制字符的 `https://` 地址。
+    BadBinaryUrl(String),
+    /// 预编译程序的校验值不是 64 位小写十六进制。
+    BadSha256(String),
     /// `projectFiles` 中的路径无效，同时给出段数上限。
     BadProjectFile(String, usize),
     /// 列表中有重复的值。
@@ -793,6 +797,14 @@ impl Reason {
                 )
             }
             Self::BadHost(value) => t!("config-plugin-bad-host", key = key, value = quoted(value)),
+            Self::BadBinaryUrl(value) => t!(
+                "config-plugin-bad-binary-url",
+                key = key,
+                value = quoted(value)
+            ),
+            Self::BadSha256(value) => {
+                t!("config-plugin-bad-sha256", key = key, value = quoted(value))
+            }
             Self::BadProjectFile(value, limit) => t!(
                 "config-plugin-bad-project-file",
                 key = key,

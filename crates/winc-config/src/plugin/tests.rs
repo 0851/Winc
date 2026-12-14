@@ -77,6 +77,74 @@ fn manifest_validation() {
             assert!(plugin.language_servers.is_empty(), "{key}");
         }
     }
+    let local = format!(
+        "{}-{}",
+        Platform::LOCAL.key(),
+        Arch::local().map_or("none", Arch::key)
+    );
+    let hash = "ab".repeat(32);
+    let code = |platforms: &str, key: &str, url: &str, sha256: &str, size: &str| {
+        let entry = format!(r#"{{"url":"{url}","sha256":"{sha256}","size":{size}}}"#);
+        format!(
+            r#"{{"id":"acme.tool","name":"Tool","version":"1.0.0","winc":">=0.2.0",
+            "permissions":["process"],{platforms}"main":{{"command":"${{plugin:dir}}/.winc-bin/tool",
+            "binaries":{{"{key}":{entry}}}}}}}"#
+        )
+    };
+    let url = "https://example.com/tool.zip";
+    let plugin = Plugin::parse(&code("", &local, url, &hash, "1024"), "0.2.441").unwrap();
+    let main = plugin.main.as_ref().unwrap();
+    let binary = main.binary().unwrap();
+    assert_eq!(
+        (binary.url.as_str(), binary.sha256.as_str()),
+        (url, hash.as_str())
+    );
+    assert_eq!(binary.size, 1024);
+    assert!(plugin.problems.is_empty(), "{:?}", plugin.problems);
+    let other = if local.starts_with("macos") {
+        "linux"
+    } else {
+        "macos"
+    };
+    let elsewhere = code("", &format!("{other}-x64"), url, &hash, "1024");
+    let plugin = Plugin::parse(&elsewhere, "0.2.441").unwrap();
+    assert!(plugin.main.is_some_and(|main| main.binary().is_none()));
+    for (platforms, key, url, sha256, size) in [
+        (
+            "",
+            local.as_str(),
+            "http://example.com/tool.zip",
+            hash.as_str(),
+            "1024",
+        ),
+        (
+            "",
+            local.as_str(),
+            "https://example.com/a b.zip",
+            hash.as_str(),
+            "1024",
+        ),
+        ("", local.as_str(), "https://", hash.as_str(), "1024"),
+        ("", local.as_str(), url, &hash[1..], "1024"),
+        ("", local.as_str(), url, &hash.to_uppercase(), "1024"),
+        ("", local.as_str(), url, hash.as_str(), "268435457"),
+        ("", local.as_str(), url, hash.as_str(), "0"),
+        ("", local.as_str(), url, hash.as_str(), "1.5"),
+        ("", "macos-riscv", url, hash.as_str(), "1024"),
+        ("", "macos-arm32", url, hash.as_str(), "1024"),
+        (
+            r#""platforms":["macos"],"#,
+            "windows-x64",
+            url,
+            hash.as_str(),
+            "1024",
+        ),
+    ] {
+        let text = code(platforms, key, url, sha256, size);
+        let plugin = Plugin::parse(&text, "0.2.441").unwrap();
+        assert!(plugin.main.is_none(), "{key} {url} {sha256} {size}");
+        assert!(!plugin.problems.is_empty(), "{key} {url} {sha256} {size}");
+    }
 }
 
 #[test]

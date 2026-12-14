@@ -330,7 +330,20 @@ pub const DIALOG_FOOTER_BUTTON_FIELDS: &[&str] = &["title", "command", "action"]
 pub const DIALOG_FOOTER_ACTIONS: &[&str] = &["apply"];
 
 /// 代码插件主进程 `main` 对象的键。
-pub const MAIN_FIELDS: &[&str] = &["command", "platforms", "documents"];
+pub const MAIN_FIELDS: &[&str] = &["command", "platforms", "documents", "binaries"];
+
+/// `main.binaries` 中表示系统与架构的键。
+pub const BINARY_TARGETS: &[&str] = &[
+    "macos-arm64",
+    "macos-x64",
+    "linux-arm64",
+    "linux-x64",
+    "windows-arm64",
+    "windows-x64",
+];
+
+/// `main.binaries` 单个条目的键。
+pub const BINARY_FIELDS: &[&str] = &["url", "sha256", "size"];
 
 /// 页面条目的键。
 pub const PAGE_FIELDS: &[&str] = &["id", "title", "opens", "where", "icon", "preview"];
