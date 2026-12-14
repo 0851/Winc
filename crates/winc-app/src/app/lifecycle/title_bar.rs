@@ -275,6 +275,8 @@ impl App {
             WindowControl::Minimize => {
                 if let Some(window) = &self.window.handle {
                     window.set_minimized(true);
+                    #[cfg(target_os = "linux")]
+                    self.stop_gifs();
                 }
             }
             WindowControl::Maximize => self.toggle_maximized(),

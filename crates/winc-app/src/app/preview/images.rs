@@ -39,6 +39,12 @@ pub(crate) struct ImageJobs {
     receiver: mpsc::Receiver<(DocumentId, u64, Loaded)>,
     /// 各窗格共用同一文档的播放进度。
     gifs: HashMap<DocumentId, playback::Playback>,
+    /// Wayland 上失焦后为 GIF 请求的重绘，等到此时仍未绘制则暂停。
+    #[cfg(target_os = "linux")]
+    gif_redraw_deadline: Option<std::time::Instant>,
+    /// X11 上下一次可以向窗口管理器查询最小化状态的时刻。
+    #[cfg(target_os = "linux")]
+    gif_minimize_check: Option<std::time::Instant>,
     /// 已提交后台、尚未返回的加载任务，键为（文档，文档版本号）。
     pending: HashSet<(DocumentId, u64)>,
     rendered_sender: mpsc::Sender<Rendered>,
@@ -86,6 +92,10 @@ impl Default for ImageJobs {
             receiver,
             pending: HashSet::new(),
             gifs: HashMap::new(),
+            #[cfg(target_os = "linux")]
+            gif_redraw_deadline: None,
+            #[cfg(target_os = "linux")]
+            gif_minimize_check: None,
             rendered_sender,
             rendered,
             drawing: None,
@@ -173,6 +183,10 @@ impl App {
 
     /// 当前标签的图片尚未加载时，提交后台加载任务；每次绘制前调用。
     pub(crate) fn advance_images(&mut self) {
+        #[cfg(target_os = "linux")]
+        {
+            self.preview.images.gif_redraw_deadline = None;
+        }
         self.release_hidden_pictures();
         self.advance_previews();
     }
