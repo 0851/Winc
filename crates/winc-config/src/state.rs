@@ -181,6 +181,8 @@ pub struct State {
     pub preview_modes: BTreeMap<String, String>,
     /// 上次关闭的窗口的大小和位置；没有记录时为 `None`。
     pub window: Option<WindowFrame>,
+    /// 上次关闭的独立设置窗口的大小和位置；没有记录时为 `None`。
+    pub settings_window: Option<WindowFrame>,
     /// 上次运行的程序的版本号（如 `0.1.626`）；没有记录时为 `None`。启动时与当前版本比较，
     /// 得知这是否为更新之后的第一次启动。
     pub version: Option<String>,
@@ -646,6 +648,10 @@ impl State {
             .get("window")
             .and_then(Json::as_object)
             .and_then(window_frame);
+        state.settings_window = root
+            .get("settingsWindow")
+            .and_then(Json::as_object)
+            .and_then(window_frame);
         state.setup_pending = root.get("setupPending").and_then(Json::as_bool) == Some(true);
         state.version = root
             .get("version")
@@ -866,6 +872,9 @@ impl State {
         }
         if let Some(frame) = &self.window {
             fields.push(("window", window_json(frame)));
+        }
+        if let Some(frame) = &self.settings_window {
+            fields.push(("settingsWindow", window_json(frame)));
         }
 
         let badges = self.badges.iter().map(|(folder, color)| {

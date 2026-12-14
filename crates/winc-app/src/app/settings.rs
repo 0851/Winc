@@ -410,6 +410,7 @@ impl App {
         if self.is_settings_window() {
             self.set_recording(false);
             self.ime.field_preedit.clear();
+            self.remember_window();
             self.hide_window();
             return;
         }

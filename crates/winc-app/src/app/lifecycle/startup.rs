@@ -276,6 +276,7 @@ impl App {
             },
             opening: crate::app::lifecycle::Opening {
                 cascade: None,
+                parent_bounds: None,
                 fullscreen: false,
                 terminal: false,
                 #[cfg(all(unix, not(target_os = "macos")))]
