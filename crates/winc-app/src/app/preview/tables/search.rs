@@ -102,6 +102,11 @@ impl TableSearch {
             .is_some_and(|key| key.doc == doc && key.sheet == sheet)
     }
 
+    /// 清空查找结果并释放匹配列表与编译好的匹配器。
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
     /// 记录等待执行的跳转：扫描还没找到 `pos` 之后（或之前）的命中。
     pub(crate) fn set_pending(&mut self, pos: (usize, usize), backwards: bool) {
         self.pending = Some((pos, backwards));
@@ -322,22 +327,6 @@ impl App {
         );
     }
 
-    /// 查询或选项变化：重新查找，并跳到选区所在格起的第一处命中。
-    pub(crate) fn table_search_changed(&mut self) {
-        self.update_table_search(winc_editor::SEARCH_SLICE);
-        let Some(pos) = self.table_find_cell() else {
-            return;
-        };
-        match self.preview.table_search.next_from(pos, false) {
-            Some(index) => self.reveal_table_match(index),
-            None if !self.preview.table_search.is_complete() => {
-                self.preview.table_search.set_pending(pos, false);
-            }
-            None => {}
-        }
-        self.request_redraw();
-    }
-
     /// 表格查找的上一处（`backwards`）、下一处命中。
     pub(crate) fn table_find_step(&mut self, backwards: bool) {
         self.update_table_search(winc_editor::SEARCH_SLICE);
@@ -366,20 +355,26 @@ impl App {
             }
             self.relayout();
         }
+        let active_doc = self.editor.active().map(|doc| doc.id);
+        let doc_changed = self.preview.table_search.key.as_ref().map(|k| k.doc) != active_doc;
         self.update_table_search(winc_editor::SEARCH_SLICE);
         if let Some(index) = self.preview.table_search.resolve_pending() {
             self.reveal_table_match(index);
             self.request_redraw();
             return;
         }
-        // 打开查找条时表格还没读好：读好后跳到第一处命中。
-        if !self.bars.search.query.is_empty()
+        // 查找条开着切到刚加载好的表格标签时，自动跳到第一处命中；同表筛选/排序时不强行跳走。
+        if doc_changed
+            && !self.bars.search.query.is_empty()
             && !self.preview.table_search.has_pending()
             && self.preview.table_search.current_index().is_none()
-            && !self.preview.table_search.matches().is_empty()
         {
-            self.reveal_table_match(0);
-            self.request_redraw();
+            if !self.preview.table_search.matches().is_empty() {
+                self.reveal_table_match(0);
+                self.request_redraw();
+            } else if !self.preview.table_search.is_complete() {
+                self.preview.table_search.set_pending((0, 0), false);
+            }
         }
     }
 
@@ -419,14 +414,14 @@ impl App {
         if cell.right() <= bar.x || cell.y >= bar.bottom() || cell.bottom() <= bar.y {
             return;
         }
+        // 减小 `scroll.1` 让命中格往下移出右上角查找条的遮挡范围。
         let push = (bar.bottom() - cell.y).max(0.0);
-        let max = layout.max_scroll.1;
         if let Some(view) = self
             .editor
             .active_mut()
             .and_then(|doc| doc.table.as_deref_mut())
         {
-            view.scroll.1 = (view.scroll.1 + f64::from(push)).min(max);
+            view.scroll.1 = (view.scroll.1 - f64::from(push)).max(0.0);
         }
         self.request_redraw();
     }

@@ -270,6 +270,7 @@ impl App {
         let vim_highlights = self.vim_highlights();
         self.bars.search.set_include_empty_matches(!vim_highlights);
         self.bars.find.pending_jump = None;
+        self.preview.table_search.clear();
         self.ime.field_preedit.clear();
         self.set_focus(Focus::Editor);
         self.relayout();
@@ -512,7 +513,7 @@ impl App {
             return;
         }
         if self.table_find_subject() {
-            self.table_search_changed();
+            self.table_find_step(false);
             return;
         }
         if self.markdown_focused() {

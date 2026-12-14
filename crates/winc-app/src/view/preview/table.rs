@@ -215,14 +215,18 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
         frame.surface_clipped(area_rect(&current), 0.0, p.editor_bg, body);
     }
 
-    // 表格查找的命中：只取可见行范围里的，避免每帧复制全部结果。
-    let find = {
+    // 表格查找的命中：直接在有序切片上二分，零堆分配且不遗漏顶行滚出视口的合并单元格。
+    let table_find = app.table_find_active() && app.preview.table_search.is_for(id, sheet_index);
+    let find_color = |cell: (usize, usize)| {
+        if !table_find {
+            return None;
+        }
         let search = &app.preview.table_search;
-        (app.table_find_active() && search.is_for(id, sheet_index)).then(|| {
-            let matches = search.matches();
-            let start = matches.partition_point(|&(row, _)| row < first);
-            let end = matches.partition_point(|&(row, _)| row < last);
-            (matches[start..end].to_vec(), search.current_match())
+        search.matches().binary_search(&cell).ok()?;
+        Some(if search.current_match() == Some(cell) {
+            p.search_current
+        } else {
+            p.search_match
         })
     };
 
@@ -241,12 +245,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
         for &(column, x, w) in &columns {
             let cell = Rect::new(x, y, w, row_h);
             // 查找命中铺在文字下面，当前一处用更浓的底色。
-            if let Some(current) = find_mark(&find, (row, column)) {
-                let color = if current {
-                    p.search_current
-                } else {
-                    p.search_match
-                };
+            if let Some(color) = find_color((row, column)) {
                 frame.rect_clipped(cell, 0.0, color, body);
             }
             let text = sheet.cell(raw_row, column);
@@ -288,12 +287,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
             frame.surface_clipped(inner, 0.0, p.editor_bg, body);
         }
         // 合并区域的文字在左上角那一格上，命中按这一格记。
-        if let Some(current) = find_mark(&find, (merge.top, merge.left)) {
-            let color = if current {
-                p.search_current
-            } else {
-                p.search_match
-            };
+        if let Some(color) = find_color((merge.top, merge.left)) {
             frame.rect_clipped(inner, 0.0, color, body);
         }
         let text = sheet.cell(merge.top, merge.left);
@@ -600,16 +594,6 @@ fn draw_cell_card(
         frame.rect_clipped(thumb, 1.5, p.scrollbar, card);
     }
     app.preview.table_layout.card_lines = Some((key, lines));
-}
-
-/// 可见行范围内的表格查找命中（显示行号，列号），以及当前命中的单元格。
-type FindMarks = (Vec<(usize, usize)>, Option<(usize, usize)>);
-
-/// 表格查找是否命中 `cell`；`Some(true)` 表示是当前命中。
-fn find_mark(find: &Option<FindMarks>, cell: (usize, usize)) -> Option<bool> {
-    let (matches, current) = find.as_ref()?;
-    matches.binary_search(&cell).ok()?;
-    Some(*current == Some(cell))
 }
 
 /// 单元格 `cell` 中的文字 `text` 是否没有显示全：有多行，或者第一行放不下。
