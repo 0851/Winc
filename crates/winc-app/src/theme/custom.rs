@@ -259,17 +259,35 @@ fn apply_color(target: &mut Color, value: &Json, path: &str, problems: &mut Vec<
 
 fn parse_color(text: &str) -> Option<Color> {
     let digits = text.strip_prefix('#')?;
-    if !matches!(digits.len(), 3 | 6) || !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+    if !matches!(digits.len(), 3 | 4 | 6 | 8)
+        || !digits.bytes().all(|digit| digit.is_ascii_hexdigit())
+    {
         return None;
     }
-    let rgb = u32::from_str_radix(digits, 16).ok()?;
-    if digits.len() == 6 {
-        return Some(Color::hex(rgb));
-    }
-    let red = (rgb >> 8) * 17;
-    let green = ((rgb >> 4) & 0xf) * 17;
-    let blue = (rgb & 0xf) * 17;
-    Some(Color::hex((red << 16) | (green << 8) | blue))
+    let hex = u32::from_str_radix(digits, 16).ok()?;
+    let (r, g, b, a) = match digits.len() {
+        3 => (
+            ((hex >> 8) & 0xf) * 17,
+            ((hex >> 4) & 0xf) * 17,
+            (hex & 0xf) * 17,
+            0xff,
+        ),
+        4 => (
+            ((hex >> 12) & 0xf) * 17,
+            ((hex >> 8) & 0xf) * 17,
+            ((hex >> 4) & 0xf) * 17,
+            (hex & 0xf) * 17,
+        ),
+        6 => ((hex >> 16) & 0xff, (hex >> 8) & 0xff, hex & 0xff, 0xff),
+        8 => (
+            (hex >> 24) & 0xff,
+            (hex >> 16) & 0xff,
+            (hex >> 8) & 0xff,
+            hex & 0xff,
+        ),
+        _ => return None,
+    };
+    Some(Color::hex((r << 16) | (g << 8) | b).alpha(a as f32 / 255.0))
 }
 
 #[cfg(test)]
@@ -377,19 +395,20 @@ mod tests {
     }
 
     #[test]
-    fn colors_require_three_or_six_ascii_hex_digits() {
-        for text in [
-            "123456",
-            "#+12345",
-            "#1234",
-            "#12345678",
-            "#éABCD",
-            "#12fg56",
-        ] {
+    fn colors_accept_three_four_six_or_eight_ascii_hex_digits() {
+        for text in ["123456", "#+12345", "#12", "#12345", "#éABCD", "#12fg56"] {
             assert!(parse_color(text).is_none(), "{text}");
         }
         assert_eq!(parse_color("#AbC"), Some(Color::hex(0xAABBCC)));
         assert_eq!(parse_color("#aB12Ef"), Some(Color::hex(0xAB12EF)));
         assert_eq!(parse_color("#000").unwrap().a, 1.0);
+        assert_eq!(
+            parse_color("#AbC8"),
+            Some(Color::hex(0xAABBCC).alpha(0x88 as f32 / 255.0))
+        );
+        assert_eq!(
+            parse_color("#12345680"),
+            Some(Color::hex(0x123456).alpha(0x80 as f32 / 255.0))
+        );
     }
 }

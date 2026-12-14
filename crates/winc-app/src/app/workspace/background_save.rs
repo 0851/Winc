@@ -137,6 +137,7 @@ impl App {
                     self.config_checked(id, checked, true)
                 }
                 self.snippet_file_saved(id);
+                self.theme_file_saved(id);
                 if let Some(path) = &path
                     && self
                         .editor
