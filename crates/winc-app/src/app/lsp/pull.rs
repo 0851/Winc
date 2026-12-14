@@ -217,13 +217,18 @@ impl App {
         // 问题列表按缓存中的地址找到打开的文档：只拉取、不发布的服务器在此登记地址，已发布的缓存
         // 不改动。
         let uri = sent.uri.clone();
-        if let Some(server) = self.lsp_hub().borrow_mut().get_mut(key) {
+        self.lsp.bump_diagnostics();
+        let hub = self.lsp_hub();
+        let mut hub = hub.borrow_mut();
+        if let Some(server) = hub.get_mut(key) {
             (server.diagnostics.entry(uri.clone())).or_insert_with(|| Diagnostics {
                 uri,
                 version: None,
                 items: Vec::new(),
             });
+            hub.bump_diagnostics();
         }
+        drop(hub);
         self.request_redraw();
         true
     }

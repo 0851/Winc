@@ -28,6 +28,7 @@ mod show;
 mod signature;
 mod symbols;
 pub(crate) mod tip;
+mod tree_marks;
 mod vue;
 mod workspace;
 
@@ -292,6 +293,10 @@ pub(crate) struct Manager {
     /// 按插件清单检查的文档。
     manifests: manifest::Manifests,
     projects: configured::Projects,
+    /// 本窗口文档诊断发生变化的递增版本，供文件树惰性缓存使用。
+    diagnostics_revision: u64,
+    /// 文件树中按路径汇总的 LSP 诊断缓存。
+    tree_marks: tree_marks::TreeMarks,
 }
 
 impl Manager {
@@ -308,6 +313,11 @@ impl Manager {
     /// 文档 `id` 是否使用服务器 `key`。
     fn uses(&self, id: DocumentId, key: &ServerKey) -> bool {
         self.keys(id).any(|k| k == key)
+    }
+
+    /// 递增本窗口诊断版本号，通知文件树惰性缓存重建。
+    pub(super) fn bump_diagnostics(&mut self) {
+        self.diagnostics_revision = self.diagnostics_revision.wrapping_add(1).max(1);
     }
 }
 
@@ -1149,6 +1159,9 @@ impl App {
         drop(hub);
         drop(policy);
         self.lsp.elsewhere = elsewhere;
+        if !detached.is_empty() {
+            self.lsp.bump_diagnostics();
+        }
         for id in detached {
             self.forget_lsp_features(id);
         }
@@ -1247,11 +1260,19 @@ impl App {
                 Delivery::Diagnostics(key, diagnostics) => {
                     let session = self.lsp.sessions.entry(key.clone()).or_default();
                     let (id, keep) = take_diagnostics(session, &mut self.editor, &diagnostics);
-                    redraw |= id.is_some_and(|id| visible.contains(&id));
-                    if keep && let Some(server) = hub.borrow_mut().get_mut(&key) {
-                        server
-                            .diagnostics
-                            .insert(diagnostics.uri.clone(), diagnostics);
+                    if id.is_some() {
+                        self.lsp.bump_diagnostics();
+                        redraw = true;
+                    }
+                    if keep {
+                        let mut hub = hub.borrow_mut();
+                        if let Some(server) = hub.get_mut(&key) {
+                            server
+                                .diagnostics
+                                .insert(diagnostics.uri.clone(), diagnostics);
+                            hub.bump_diagnostics();
+                            redraw = true;
+                        }
                     }
                 }
                 Delivery::Response {
@@ -1300,6 +1321,10 @@ impl App {
                 Delivery::DiagnosticRefresh(key) => self.refresh_lsp_pulls(&key),
                 Delivery::Failed(wake) => notices.push(wake),
             }
+        }
+        if !detached.is_empty() || exited {
+            self.lsp.bump_diagnostics();
+            redraw = true;
         }
         for id in detached {
             self.forget_lsp_features(id);
