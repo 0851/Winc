@@ -1332,15 +1332,25 @@ impl App {
         (!text.is_empty()).then_some(text)
     }
 
-    /// 选中预览中的全部文字（⌘A）。
+    /// 选中预览中的文字（⌘A）：选区完全位于同一个代码块内且尚未全选该代码块时，先全选该代码块；
+    /// 再次按 ⌘A 或在代码块外时，全选整篇预览文档。
     pub(crate) fn markdown_select_all(&mut self) {
-        let chars = self
+        let Some(layout) = &self.preview.markdown.layout else {
+            self.preview.markdown.selection = Some((0, 0));
+            self.request_redraw();
+            return;
+        };
+        let next = self
             .preview
             .markdown
-            .layout
-            .as_ref()
-            .map_or(0, |l| l.chars());
-        self.preview.markdown.selection = Some((0, chars));
+            .selection
+            .and_then(|(a, b)| {
+                let (from, to) = (a.min(b), a.max(b));
+                let range = layout.code_range(from, to)?;
+                ((from, to) != range).then_some(range)
+            })
+            .unwrap_or((0, layout.chars()));
+        self.preview.markdown.selection = Some(next);
         self.request_redraw();
     }
 

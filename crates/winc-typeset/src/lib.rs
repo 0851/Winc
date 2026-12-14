@@ -479,6 +479,8 @@ pub enum Item {
         rect: Rect,
         /// 代码或图的源码。
         text: Arc<str>,
+        /// 代码文字在所属块 `text` 中的字符范围（不含末尾换行）；非可选代码（如 mermaid 图）为空。
+        chars: std::ops::Range<usize>,
         /// 是否为 mermaid 图。
         diagram: bool,
         /// 是否为在终端里运行的命令（见 [`runs_in_terminal`]）。

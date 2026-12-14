@@ -27,3 +27,35 @@ fn a_cut_short_html_copy_pastes_the_whole_text() {
     assert!(doc_text(&app).ends_with(&format!("```\n{text}\n```\n")));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn select_all_in_code_block_selects_code_first_then_document() {
+    let md = "Intro prose.\n\n```rust\nlet a = 1;\nlet b = 2;\n```\n\nMiddle prose.\n\n```rust\nlet c = 3;\n```\n";
+    let (mut app, dir) = live_doc("md-select-all-code", md);
+    let layout = app.preview.markdown.layout.as_ref().unwrap();
+    let full = layout.text(0, layout.chars());
+    let offset = full.find("let a").unwrap();
+    let from = full[..offset].chars().count();
+    let to = from + "let a".chars().count();
+
+    // 选区位于第一个代码块内：第一次全选仅选中该代码块。
+    app.preview.markdown.selection = Some((from, to));
+    app.markdown_select_all();
+    assert_eq!(
+        app.markdown_selected_text().as_deref(),
+        Some("let a = 1;\nlet b = 2;")
+    );
+
+    // 已全选该代码块后再次全选：扩大到整篇文档。
+    app.markdown_select_all();
+    let whole = app.markdown_selected_text().unwrap();
+    assert!(whole.contains("Intro prose."));
+    assert!(whole.contains("let c = 3;"));
+
+    // 选区位于正文中：直接全选整篇文档。
+    app.preview.markdown.selection = Some((0, 5));
+    app.markdown_select_all();
+    assert_eq!(app.markdown_selected_text().as_deref(), Some(full.as_str()));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

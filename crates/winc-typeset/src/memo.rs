@@ -221,12 +221,18 @@ impl Item {
             Item::Code {
                 rect: r,
                 text,
+                chars,
                 diagram,
                 command,
                 source,
             } => Item::Code {
                 rect: rect(r),
                 text: Arc::clone(text),
+                chars: if chars.is_empty() {
+                    0..0
+                } else {
+                    chars.start + dc..chars.end + dc
+                },
                 diagram: *diagram,
                 command: *command,
                 source: *source,
