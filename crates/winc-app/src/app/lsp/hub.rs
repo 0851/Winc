@@ -154,6 +154,8 @@ pub(crate) struct Hub {
     focused: Owner,
     /// 等待 TypeScript 服务器就绪的 tsserver 命令：（目标服务器，发出命令的 Vue 服务器，原请求）。
     queued: Vec<(ServerKey, ServerKey, TsserverRequest)>,
+    /// 后台缓存诊断发生变化的递增版本，供文件树按版本惰性重算诊断标记。
+    diagnostics_revision: u64,
 }
 
 impl std::fmt::Debug for Hub {
@@ -402,9 +404,13 @@ impl Hub {
         server.stopping = true;
         server.restart = restart.then_some(by);
         server.idle_since = None;
+        let had_diagnostics = !server.diagnostics.is_empty();
         server.diagnostics.clear();
         client.shutdown();
         let user = server.users.contains(&by);
+        if had_diagnostics {
+            self.bump_diagnostics();
+        }
         for (from, request) in bridged {
             self.answer(&from, &request, None);
         }
@@ -640,6 +646,16 @@ impl Hub {
         self.join(key, owner);
     }
 
+    /// 返回后台缓存诊断的版本号，供文件树惰性缓存判断失效。
+    pub(super) fn diagnostics_revision(&self) -> u64 {
+        self.diagnostics_revision
+    }
+
+    /// 递增后台缓存诊断的版本号。
+    pub(super) fn bump_diagnostics(&mut self) {
+        self.diagnostics_revision = self.diagnostics_revision.wrapping_add(1).max(1);
+    }
+
     /// 窗口 `owner` 打开的 `uri` 不再与服务器关联：发送关闭通知并丢弃其诊断缓存。
     pub(super) fn close(&mut self, key: &ServerKey, uri: &str, owner: Owner) {
         let Some(server) = self.servers.get_mut(key) else {
@@ -649,7 +665,7 @@ impl Hub {
             return;
         }
         server.owners.remove(uri);
-        server.diagnostics.remove(uri);
+        let removed_diag = server.diagnostics.remove(uri).is_some();
         if let Some(client) = &server.client {
             client.did_close(uri.to_owned());
         }
@@ -658,6 +674,9 @@ impl Hub {
             .filter(|user| **user != owner)
             .copied()
             .collect();
+        if removed_diag {
+            self.bump_diagnostics();
+        }
         for user in others {
             self.post(user, Delivery::Changed(key.clone()));
         }
@@ -775,6 +794,7 @@ impl Hub {
         };
         let mut mail = Vec::new();
         let mut changed = false;
+        let mut diagnostics_changed = false;
         let mut refresh = false;
         let mut inlay_refresh = false;
         let mut diagnostic_refresh = false;
@@ -799,6 +819,8 @@ impl Hub {
                             server
                                 .diagnostics
                                 .insert(diagnostics.uri.clone(), diagnostics);
+                            changed = true;
+                            diagnostics_changed = true;
                         }
                     }
                 }
@@ -958,6 +980,9 @@ impl Hub {
         if stopped {
             self.exited(key);
         }
+        if diagnostics_changed {
+            self.bump_diagnostics();
+        }
     }
 
     /// 进程退出后释放句柄、清空会话状态，按要求重新启动或移除无人使用的记录。
@@ -968,6 +993,7 @@ impl Hub {
         self.running -= 1;
         server.client = None;
         server.caps = None;
+        let had_diagnostics = !server.diagnostics.is_empty();
         server.diagnostics.clear();
         server.progress.clear();
         server.owners.clear();
@@ -982,6 +1008,9 @@ impl Hub {
         // 要求重新启动的窗口已不再使用该服务器时，由其余使用者中的一个启动。
         let restart =
             restart.and_then(|by| users.contains(&by).then_some(by).or(users.first().copied()));
+        if had_diagnostics {
+            self.bump_diagnostics();
+        }
         for (from, request) in bridged {
             self.answer(&from, &request, None);
         }
