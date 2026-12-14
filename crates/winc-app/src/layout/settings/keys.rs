@@ -76,18 +76,19 @@ pub type GroupRows = Arc<[(keymap::Group, Vec<keymap::Row>)]>;
 impl KeysLayout {
     /// 计算「快捷键」页的几何。
     ///
-    /// `body` 是设置标题下方的区域，`source` 是内置命令的全部键位行，`plugins` 是「插件」一组的
-    /// 行，其中 `keep` 为真的行列出。各行的高度见 `edit`。`scroll` 是列表的滚动量（像素）。
+    /// `source` 是内置命令的全部键位行，`plugins` 是「插件」一组的行。
+    /// 只列出 `keep` 为真的行。各行的高度见 `edit`。`scroll` 是列表的滚动量（像素）。
     pub fn compute(
-        body: Rect,
+        settings: &SettingsLayout,
         (source, plugins): (GroupRows, Arc<[keymap::Row]>),
         keep: impl Fn(&keymap::Row) -> bool,
         edit: KeyRows,
         scroll: f32,
     ) -> Self {
+        let body = settings.body;
         let x = body.x + SETTINGS_PAD;
         let w = (body.w - SETTINGS_PAD * 2.0).max(0.0);
-        let header = Self::header(body);
+        let header = Self::header(settings);
         let top = header.keymap.bottom() + SETTINGS_GROUP_GAP;
         let list = Rect::new(body.x, top, body.w, (body.bottom() - top).max(0.0));
 
@@ -132,10 +133,11 @@ impl KeysLayout {
         layout
     }
 
-    /// 返回 `body` 中顶部固定部分的位置。
+    /// 返回设置页顶部固定部分的位置。
     ///
     /// 这部分与列表内容和滚动无关；悬停、点击只需这几个矩形，不必筛选整张键位表。
-    pub fn header(body: Rect) -> KeysHeader {
+    pub fn header(settings: &SettingsLayout) -> KeysHeader {
+        let body = settings.body;
         let x = body.x + SETTINGS_PAD;
         let w = (body.w - SETTINGS_PAD * 2.0).max(0.0);
         let keymap = Rect::new(x, body.y + 4.0, w, SETTINGS_ROW_TALL);
@@ -145,12 +147,13 @@ impl KeysLayout {
             KEYS_KEYMAP_W,
             SETTINGS_CONTROL_H,
         );
-        // 与分类栏顶部的搜索框同高、在同一行上，右端在关闭按钮左边。
-        let close = body.right() - 12.0 - BUTTON;
-        let search_w = KEYS_SEARCH_W.min((body.w / 2.0).max(0.0));
+        // 与分类栏顶部的搜索框同高、在标题行中垂直居中；右端避开关闭按钮（或独立窗口的右端窗口按钮）。
+        let header = settings.header;
+        let end = super::header::controls_right(header, settings.close, body.right());
+        let search_w = KEYS_SEARCH_W.min((header.w / 2.0).max(0.0));
         let search = Rect::new(
-            close - 8.0 - search_w,
-            body.y - SETTINGS_HEADER + (SETTINGS_HEADER - SETTINGS_CONTROL_H) / 2.0,
+            end - search_w,
+            header.y + (header.h - SETTINGS_CONTROL_H) / 2.0,
             search_w,
             SETTINGS_CONTROL_H,
         );

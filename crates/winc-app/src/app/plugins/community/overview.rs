@@ -234,12 +234,30 @@ fn fetch_overview(full_name: &str) -> Result<String, CommunityError> {
 impl App {
     /// 在只读的阅读标签中打开第 `index` 个社区插件仓库中各插件的介绍，已打开时切换到该标签。
     ///
-    /// 标签先显示正在读取，内容在后台取回。
+    /// 独立设置窗口把仓库交给编辑窗口打开，社区列表的序号只在本窗口中有效。
     pub(in crate::app) fn open_community_overview(&mut self, index: usize) {
         let Some(item) = self.community_plugin_at(index) else {
             return;
         };
         let (full_name, html_url) = (item.full_name.clone(), item.html_url.clone());
+        if self.is_settings_window() {
+            self.hand_to_editor(crate::winc::EditorRequest::CommunityOverview(
+                full_name, html_url,
+            ));
+        } else {
+            self.open_community_overview_of(full_name, html_url);
+        }
+    }
+
+    /// 在只读的阅读标签中打开仓库 `full_name`（主页地址 `html_url`）中各插件的介绍，已打开时
+    /// 切换到该标签。
+    ///
+    /// 标签先显示正在读取，内容在后台取回。
+    pub(in crate::app) fn open_community_overview_of(
+        &mut self,
+        full_name: String,
+        html_url: String,
+    ) {
         if tree_url(&full_name).is_none() {
             return;
         }

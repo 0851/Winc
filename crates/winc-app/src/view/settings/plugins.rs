@@ -205,12 +205,7 @@ pub(super) fn draw_breadcrumb(
 ) {
     let p = &*app.palette;
     let header = layout.header;
-    let clip = Rect::new(
-        header.x,
-        header.y,
-        (layout.close.x - header.x).max(0.0),
-        header.h,
-    );
+    let clip = SettingsLayout::breadcrumb_clip(header, layout.close);
     let focused = app.settings.keyboard
         && app.focus == Focus::Settings
         && app.settings.selected == Setting::PluginBreadcrumb;

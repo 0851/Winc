@@ -9,7 +9,7 @@ mod plugin_runs;
 mod plugin_watch;
 mod quit;
 mod settings;
-pub use settings::LspSettingsAction;
+pub use settings::{EditorRequest, LspSettingsAction};
 mod theme_watch;
 
 use std::cell::{Cell, RefCell};
@@ -115,12 +115,8 @@ pub enum Request {
     OpenSettings(SettingsTarget),
     /// 从独立设置窗口把语言服务器操作交给编辑窗口。
     LspFromSettings(WindowKey, Option<WindowKey>, LspSettingsAction),
-    /// 从设置窗口在最近活跃的主编辑窗口中打开文件（没有主编辑窗口时新建一个）。
-    OpenInEditor(PathBuf),
-    /// 从设置窗口在最近活跃的主编辑窗口中打开插件只读文档标签。
-    OpenPluginDoc(PathBuf, crate::layout::PluginDoc),
-    /// 从设置窗口在最近活跃的主编辑窗口中打开只读输出标签（标题、正文）。
-    ShowOutput(String, String),
+    /// 从独立设置窗口把操作交给最近活跃的主编辑窗口（没有主编辑窗口时新建一个）。
+    InEditor(EditorRequest),
     /// 「打开」面板选中了不在本窗口目录中的文件，按 [`Winc::window_for`] 另选窗口打开它。
     OpenOutside(PathBuf),
     /// 新建一个窗口，把窗口 `.0` 交出的文档 `.1` 放进去；不能新建窗口时交还窗口 `.0`。
@@ -918,33 +914,7 @@ impl Winc {
                     Request::LspFromSettings(settings, editor, action) => {
                         self.lsp_from_settings(Some(event_loop), settings, editor, action);
                     }
-                    Request::OpenInEditor(file) => {
-                        if let Some(key) = self.editor_window_for_settings(event_loop)
-                            && let Some(app) = self.by_key(key)
-                        {
-                            app.open_path(&file);
-                            app.raise();
-                            self.activate(key);
-                        }
-                    }
-                    Request::OpenPluginDoc(folder, kind) => {
-                        if let Some(key) = self.editor_window_for_settings(event_loop)
-                            && let Some(app) = self.by_key(key)
-                        {
-                            app.open_plugin_doc(&folder, kind);
-                            app.raise();
-                            self.activate(key);
-                        }
-                    }
-                    Request::ShowOutput(title, text) => {
-                        if let Some(key) = self.editor_window_for_settings(event_loop)
-                            && let Some(app) = self.by_key(key)
-                        {
-                            app.show_output_tab(&title, &text);
-                            app.raise();
-                            self.activate(key);
-                        }
-                    }
+                    Request::InEditor(request) => self.in_editor(event_loop, request),
                     Request::OpenOutside(file) => {
                         self.open_targets(event_loop, &[Target::path(file)], (&[], &[]), None);
                     }

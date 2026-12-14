@@ -46,3 +46,43 @@ fn bare_targets_name_commands_of_the_same_plugin() {
     assert_eq!(command(footer.left.as_ref().unwrap()), "acme.lua.copy");
     assert_eq!(command(&footer.right[0]), "acme.lua.build");
 }
+
+#[test]
+fn a_language_extends_a_built_in_language() {
+    let parse = |entry: &str| {
+        let text = manifest(&format!(r#"{{"languages":[{entry}]}}"#));
+        let plugin = Plugin::parse(&text, "0.2.500").unwrap();
+        let problems = check_with(&text, "0.2.500", &|_| false);
+        (plugin, problems)
+    };
+    let (plugin, problems) = parse(
+        r#"{"id":"processing","name":"Processing","extends":"java","extensions":["pde"],
+        "lineComments":[],"indentAfter":["{"]}"#,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    let java = winc_syntax::by_id("java").unwrap();
+    let definition = &plugin.definitions[0].definition;
+    assert_eq!(definition.extends.as_deref(), Some("java"));
+    assert_eq!(
+        definition.block_comments,
+        [("/*".to_owned(), "*/".to_owned())]
+    );
+    assert!(definition.triple_quotes);
+    assert!(definition.line_comments.is_empty());
+    assert_eq!(definition.indent_after, ['{']);
+    assert_ne!(java.indent_after, ['{']);
+
+    let messages = |entry: &str| {
+        let (plugin, problems) = parse(entry);
+        assert!(plugin.definitions.is_empty());
+        assert!(problems.iter().all(|problem| problem.error));
+        problems
+            .into_iter()
+            .map(|problem| problem.message)
+            .collect::<Vec<_>>()
+    };
+    let both = messages(r#"{"id":"p","name":"P","extends":"java","grammar":"p.syntax"}"#);
+    assert!(both.len() == 1 && both[0].contains("extends") && both[0].contains("grammar"));
+    let unknown = messages(r#"{"id":"p","name":"P","extends":"nonesuch"}"#);
+    assert!(unknown.len() == 1 && unknown[0].contains("nonesuch"));
+}

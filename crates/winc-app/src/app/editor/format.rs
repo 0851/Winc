@@ -1241,10 +1241,8 @@ impl App {
         let Some(text) = winc_editor::format::install_guide(&tools, dir, has) else {
             return;
         };
-        self.editor.show_output(t!("format-install-title"), &text);
-        self.set_focus(Focus::Editor);
-        self.relayout();
-        self.ensure_caret_visible();
+        // 独立设置窗口把文字交给编辑窗口显示。
+        self.show_output_tab(t!("format-install-title"), &text);
         self.request_redraw();
     }
 

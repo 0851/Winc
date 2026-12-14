@@ -22,6 +22,27 @@ fn invalid_and_truncated_frames_are_rejected() {
     assert!(read(&mut header.as_bytes(), &mut Vec::new()).is_err());
 }
 
+/// 帧前和帧间的杂散行被跳过，各帧仍可读出，末尾只有杂散行时返回文件结束。
+#[test]
+fn stray_lines_between_frames_are_skipped() {
+    let stream = b"\r\nListening for messages...\nContent-Length: 2\r\n\r\n{}\
+\r\nListening for messages...\nContent-Length: 4\r\n\r\n[{}]\
+Listening for messages...\nListening for messages...\n";
+    let mut reader = stream.as_slice();
+    let mut body = Vec::new();
+    assert!(matches!(
+        read(&mut reader, &mut body).unwrap(),
+        Frame::Message
+    ));
+    assert_eq!(body, b"{}");
+    assert!(matches!(
+        read(&mut reader, &mut body).unwrap(),
+        Frame::Message
+    ));
+    assert_eq!(body, b"[{}]");
+    assert!(matches!(read(&mut reader, &mut body).unwrap(), Frame::End));
+}
+
 /// 正文超过上限的帧被读完并丢弃，之后的帧仍可读取；超限的帧不完整时返回错误。
 #[test]
 fn oversized_frames_are_skipped_and_the_next_frame_is_read() {

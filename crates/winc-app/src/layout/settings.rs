@@ -275,6 +275,8 @@ pub enum Setting {
     Repository,
     /// 「关于」页的社区群组（Telegram）链接。
     Community,
+    /// 「关于」页的 Discord 邀请链接。
+    Discord,
     /// 「关于」页的赞助页链接。
     Sponsor,
     /// 「关于」页的开源许可：许可证名称，链接到许可证全文。
@@ -606,7 +608,9 @@ pub struct SettingsView<'a> {
     pub offset: (f32, f32),
     /// 是否作为独立设置窗口铺满整个窗口，不画模态卡片边距与关闭按钮。
     pub standalone: bool,
-    /// 独立窗口左侧分类栏顶部为系统交通灯留出的高度（逻辑像素）。
+    /// 独立窗口标题栏右端的窗口按钮区域。
+    pub controls: Rect,
+    /// 独立窗口左侧分类栏顶部为系统交通灯或左端窗口按钮留出的高度（逻辑像素）。
     pub nav_top: f32,
 }
 
@@ -657,7 +661,7 @@ pub struct SettingsLayout {
     /// 是否在显示搜索结果（搜索框不为空白）：此时正文是 [`search_sections`] 的各组，分类栏中
     /// 不标出当前页。
     pub searching: bool,
-    /// 右侧顶部：「设置 › 外观」和关闭按钮。
+    /// 右栏标题行，在独立窗口中避开窗口按钮。
     pub header: Rect,
     /// 插件设置页中用于返回列表的路径段。
     pub plugin_back: Option<Rect>,
@@ -720,6 +724,7 @@ impl SettingsLayout {
             offset,
             standalone,
             nav_top,
+            ..
         } = view;
         let searching = !query.trim().is_empty();
         let card = if standalone {
@@ -730,7 +735,7 @@ impl SettingsLayout {
 
         let nav = Rect::new(card.x, card.y, SETTINGS_NAV_W.min(card.w), card.h);
         let right = Rect::new(nav.right(), card.y, (card.w - nav.w).max(0.0), card.h);
-        let (header, close, search_x) = header::parts(card, right, close_on_left, standalone);
+        let (header, close, search_x) = header::parts(card, right, close_on_left, view);
         // 「语言服务器」「Git」「终端」「远程」四项的高度按显示比例收放，下方各项随之滑动。
         let nav::NavParts {
             search,
@@ -786,7 +791,11 @@ impl SettingsLayout {
         for section in sections {
             // 插件列表的搜索框和「添加插件」在标题行中，不随正文滚动。
             if section.items == [Setting::InstallPlugin] {
-                rows.push(plugins::plugin_tools_row(header, close, measure));
+                rows.push(plugins::plugin_tools_row(
+                    header,
+                    header::controls_right(header, close, right.right()),
+                    measure,
+                ));
                 continue;
             }
             if std::mem::replace(&mut placed, true) {

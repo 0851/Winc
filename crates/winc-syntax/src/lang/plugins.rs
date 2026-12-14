@@ -12,6 +12,8 @@ pub struct LanguageDefinition {
     pub id: String,
     /// 显示名称。
     pub name: String,
+    /// 复用其着色规则的内置语言标识。未知的标识按没有处理。
+    pub extends: Option<String>,
     /// 可识别的扩展名。
     pub extensions: Vec<String>,
     /// 可识别的完整文件名。
@@ -76,6 +78,13 @@ impl LanguageDefinition {
             return None;
         }
         cache.used += size;
+        let base = self.extends.as_deref().and_then(super::by_id);
+        let template = base.map_or(DEFAULT, |base| Language {
+            name_prefixes: &[],
+            interpreters: &[],
+            base: Some(base),
+            ..*base
+        });
         let language = Box::leak(Box::new(Language {
             id: string(&self.id),
             name: string(&self.name),
@@ -92,14 +101,14 @@ impl LanguageDefinition {
             indent_unit: self
                 .indent_unit
                 .as_deref()
-                .map_or(DEFAULT.indent_unit, string),
+                .map_or(template.indent_unit, string),
             indent_after: self.indent_after.clone().leak(),
             single_quote_string: self.single_quotes,
             backtick_string: self.backticks,
             triple_quotes: self.triple_quotes,
             surround: self.surround.clone().leak(),
             name_chars: self.name_chars.clone().leak(),
-            ..DEFAULT
+            ..template
         }));
         cache.definitions.insert(self.clone(), language);
         Some(language)

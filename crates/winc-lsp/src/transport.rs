@@ -33,7 +33,8 @@ pub(crate) enum Frame {
 
 /// 读取一帧，在 `body` 中写入按 `Content-Length` 定界的正文。
 ///
-/// 正文超过上限时读出并丢弃该帧，连接仍可继续使用。
+/// 正文超过上限时读出并丢弃该帧，连接仍可继续使用。帧之前以换行结尾的非报头行会被跳过，例如
+/// 服务器的子进程写入标准输出的提示。
 ///
 /// # Errors
 ///
@@ -43,12 +44,16 @@ pub(crate) fn read(reader: &mut impl BufRead, body: &mut Vec<u8>) -> io::Result<
 }
 
 /// 按指定的正文上限（字节）读取一帧，供测试使用较小的上限。
+///
+/// 帧的第一个报头字段之前，不是报头且以换行结尾的行被丢弃，并重新计算报头长度上限。
+/// 已读到报头字段之后，无效的行返回错误。
 fn read_limited(reader: &mut impl BufRead, body: &mut Vec<u8>, max: u64) -> io::Result<Frame> {
     body.clear();
     body.shrink_to(RETAINED_BODY);
     let mut header = Vec::new();
     let mut reader = reader.take(MAX_HEADER);
     let mut length = None;
+    let mut started = false;
     loop {
         header.clear();
         if reader.read_until(b'\n', &mut header)? == 0 {
@@ -57,17 +62,24 @@ fn read_limited(reader: &mut impl BufRead, body: &mut Vec<u8>, max: u64) -> io::
             }
             return Err(invalid("Incomplete language server header"));
         }
-        if header == b"\r\n" {
+        if started && header == b"\r\n" {
             break;
         }
-        let header = std::str::from_utf8(&header)
+        let Some(field) = std::str::from_utf8(&header)
             .ok()
             .filter(|line| line.is_ascii())
             .and_then(|line| line.strip_suffix("\r\n"))
             .and_then(|line| line.split_once(':'))
-            .ok_or_else(|| invalid("Invalid language server header"))?;
-        if header.0.eq_ignore_ascii_case("Content-Length") {
-            let number = header.1.trim();
+        else {
+            if started || !header.ends_with(b"\n") {
+                return Err(invalid("Invalid language server header"));
+            }
+            reader.set_limit(MAX_HEADER);
+            continue;
+        };
+        started = true;
+        if field.0.eq_ignore_ascii_case("Content-Length") {
+            let number = field.1.trim();
             if length.is_some() || !number.bytes().all(|b| b.is_ascii_digit()) {
                 return Err(invalid("Invalid Content-Length"));
             }

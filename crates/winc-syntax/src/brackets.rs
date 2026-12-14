@@ -315,7 +315,7 @@ impl Brackets {
         {
             return false;
         }
-        cache.prepare(self.language, text, suffix - 1);
+        cache.prepare(self.language.rules(), text, suffix - 1);
         let Some(range) = cache
             .repaired_range()
             .filter(|range| range.len() <= context.budget)
@@ -413,7 +413,7 @@ impl Brackets {
             let exact_end = limn_cache::document_exact_end(text, line_count)
                 .max(cache.exact_end().min(line_count));
             start = if first < exact_end.max(self.exact_end) {
-                limn_cache::invalidated_line(self.language, first)
+                limn_cache::invalidated_line(self.language.rules(), first)
             } else {
                 limn_cache::window_start(first, width)
             };
@@ -466,9 +466,9 @@ impl Brackets {
         let mut analyzed = 0;
         let end = self.checked.saturating_add(budget).min(self.limn_end);
         if let Some(cache) = &mut highlighter.cache {
-            cache.prepare_exact_range(self.language, text, self.checked..end);
+            cache.prepare_exact_range(self.language.rules(), text, self.checked..end);
             for line in self.checked..end {
-                cache.prepare(self.language, text, line);
+                cache.prepare(self.language.rules(), text, line);
                 let record = &mut self.lines[line];
                 if record.valid && cache.literals_match(line, record) {
                     continue;

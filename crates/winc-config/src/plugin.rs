@@ -47,7 +47,9 @@ pub use discover::{
 };
 pub use git::{PluginGitUrlError, valid_git_url, validate_git_url};
 pub use icons::BUILTIN_ICONS;
-pub use inputs::{Input, InputType, MAX_DEFAULT_CANDIDATES, MAX_INPUTS, matches_extension};
+pub use inputs::{
+    Input, InputType, MAX_DEFAULT_CANDIDATES, MAX_INPUTS, has_extension, matches_extension,
+};
 pub use interface::{Button, ButtonIcon, ButtonLocation, Menu, MenuLocation};
 pub use languages::{EditorDefaults, PluginLanguage};
 pub use locales::{
@@ -803,13 +805,16 @@ fn file_types(item: &Json, language: String, notes: &mut Vec<Issue>) -> Result<F
     })
 }
 
-/// 扩展名不含点号与路径分隔符，没有 Windows 文件名中不允许的字符，也不以空格结尾。
+/// 扩展名由一段或多段以点号分隔的部分组成（如 `php`、`blade.php`），每段非空且不含路径分隔符
+/// 和 Windows 文件名中不允许的字符，整体不以空格结尾。
 pub(crate) fn valid_extension(ext: &str) -> bool {
-    !ext.is_empty()
-        && !ext.ends_with(' ')
-        && !ext
-            .chars()
-            .any(|c| c.is_control() || r#"./\:<>"|?*"#.contains(c))
+    !ext.ends_with(' ')
+        && ext.split('.').all(|part| {
+            !part.is_empty()
+                && !part
+                    .chars()
+                    .any(|c| c.is_control() || r#"/\:<>"|?*"#.contains(c))
+        })
 }
 
 /// 检查扩展名列表，问题的位置相对于列表。

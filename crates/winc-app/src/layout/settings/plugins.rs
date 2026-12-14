@@ -120,18 +120,18 @@ pub(super) fn plugin_back_rect(
     let x = header.x + SETTINGS_PAD + measure(t!("settings-title"), SettingsText::Label) + 16.0;
     let w = 8.0 + measure(SettingsPage::Plugins.title(), SettingsText::Label);
     let h = SETTINGS_CONTROL_H.min(header.h);
-    // 关闭按钮在卡片左上角时不占标题行，返回按钮可以用到标题行的右端。
-    let right = if close.x >= header.x {
-        close.x
-    } else {
-        header.right()
-    };
-    Rect::new(x, header.y + (header.h - h) / 2.0, w, h).intersect(Rect::new(
-        header.x,
-        header.y,
-        right - header.x,
-        header.h,
-    ))
+    Rect::new(x, header.y + (header.h - h) / 2.0, w, h)
+        .intersect(SettingsLayout::breadcrumb_clip(header, close))
+}
+
+impl SettingsLayout {
+    /// 返回标题行中路径段可用的区域：关闭按钮在标题行右端时止于关闭按钮左边缘。
+    pub(crate) fn breadcrumb_clip(mut header: Rect, close: Rect) -> Rect {
+        if close.w > 0.0 && close.x >= header.x {
+            header.w = close.x - header.x;
+        }
+        header
+    }
 }
 
 impl Listed {
@@ -693,18 +693,12 @@ pub(super) fn take_heading_action(
 /// 不越过标题文字。`row` 为两者合起来的区域，`control` 为按钮。
 pub(super) fn plugin_tools_row(
     header: Rect,
-    close: Rect,
+    right: f32,
     measure: &mut dyn FnMut(&str, SettingsText) -> f32,
 ) -> SettingRow {
     let title = measure(t!("settings-title"), SettingsText::Label)
         + measure(SettingsPage::Plugins.title(), SettingsText::Label);
     let left = header.x + SETTINGS_PAD + title + 20.0 + 16.0;
-    // 关闭按钮在卡片左上角时不占标题行。
-    let right = if close.x >= header.x {
-        close.x - 8.0
-    } else {
-        header.right() - 12.0
-    };
     let y = header.y + (header.h - SETTINGS_CONTROL_H) / 2.0;
     let button_w = SETTINGS_BUTTON_W.min((right - left).max(0.0));
     let control = Rect::new(right - button_w, y, button_w, SETTINGS_CONTROL_H);

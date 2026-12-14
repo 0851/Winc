@@ -29,9 +29,14 @@ impl App {
         self.request_redraw();
     }
 
-    /// 返回「快捷键」页顶部和列表中窗口坐标 (`x`, `y`) 处的部件；`body` 是设置标题下方的区域。
-    pub(super) fn keys_part_at(&self, body: Rect, x: f32, y: f32) -> Option<SettingsPart> {
-        let header = KeysLayout::header(body);
+    /// 返回「快捷键」页顶部和列表中窗口坐标 (`x`, `y`) 处的部件。
+    pub(super) fn keys_part_at(
+        &self,
+        layout: &SettingsLayout,
+        x: f32,
+        y: f32,
+    ) -> Option<SettingsPart> {
+        let header = KeysLayout::header(layout);
         if header.record.contains(x, y) {
             return Some(SettingsPart::Record);
         }
@@ -93,7 +98,7 @@ impl App {
 
     /// 在「键位方案」的值下方弹出菜单：各方案、从本机找到的编辑器导入和恢复全部默认。
     pub(in crate::app) fn open_keymap_menu(&mut self) {
-        let header = KeysLayout::header(self.settings_layout().body);
+        let header = KeysLayout::header(&self.settings_layout());
         self.open_keymap_menu_at(header.value);
     }
 

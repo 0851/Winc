@@ -1172,6 +1172,7 @@ pub(crate) fn clip_to_chars(
 
 /// 分析代码块，结果按行排列。
 pub fn highlight_block(language: &'static Language, source: &str) -> Vec<Vec<Token>> {
+    let language = language.rules();
     let text = ropey::Rope::from_str(source);
     let count = text.len_lines();
     let runtime = crate::runtime::has_builtin_rules(language.id)

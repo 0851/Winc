@@ -284,7 +284,7 @@ pub(crate) struct MarkdownPreview {
     find_serial: u64,
     /// 查找匹配在滚动条上对应的内容位置。
     find_marks: Option<scroll::FindMarks>,
-    /// 分栏时上一次两侧对齐的状态：文档、源代码的滚动行、预览的总高度。
+    /// 分栏时上一次两侧对齐的状态：文档、对齐到像素的源代码滚动行、预览高度与视口高度之差。
     ///
     /// 左侧滚动（滚轮、光标移出屏幕、输入）或预览重排后，下一帧按左侧重新对齐右侧；
     /// 在右侧滚动时直接对齐左侧，并记录该状态。
@@ -1184,11 +1184,7 @@ impl App {
         {
             self.place_caret_at_source(source);
             // 预览不随左侧滚动：点中的字保持在鼠标下方。
-            if let (Some(laid), Some(doc)) =
-                (self.preview.markdown.layout.as_ref(), self.editor.active())
-            {
-                self.preview.markdown.synced = Some((doc.id, doc.scroll_line, laid.height()));
-            }
+            self.preview.markdown.synced = self.markdown_sync_position();
         }
     }
 

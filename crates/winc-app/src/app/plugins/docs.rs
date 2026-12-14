@@ -309,12 +309,10 @@ impl App {
     /// 文件只在本机，打开时再确认一次它仍是普通文件且不超过这类文件的大小上限。
     pub(crate) fn open_plugin_doc(&mut self, folder: &Path, kind: PluginDoc) {
         if self.is_settings_window() {
-            self.link
-                .shared
-                .request(crate::winc::Request::OpenPluginDoc(
-                    folder.to_path_buf(),
-                    kind,
-                ));
+            self.hand_to_editor(crate::winc::EditorRequest::PluginDoc(
+                folder.to_path_buf(),
+                kind,
+            ));
             return;
         }
         let Some(plugin) = self.plugin_in(folder) else {
@@ -439,8 +437,17 @@ impl App {
                     self.stop_plugin_update_all();
                     self.refresh_plugins();
                 }
-                self.show_doc_tab(&title, Reading::Ready(text), None);
+                if self.is_settings_window() {
+                    self.hand_to_editor(crate::winc::EditorRequest::Changelog(title, text));
+                } else {
+                    self.show_changelog_tab(&title, text);
+                }
             }
         }
+    }
+
+    /// 在阅读标签中显示已读入内存的更新日志 `text`，标签没有对应的来源。
+    pub(in crate::app) fn show_changelog_tab(&mut self, title: &str, text: Arc<str>) {
+        self.show_doc_tab(title, Reading::Ready(text), None);
     }
 }

@@ -2,6 +2,8 @@
 
 use super::{Recipient, SettingsTarget, Winc, WindowKey};
 use cpui_render::FontSystem;
+use std::path::PathBuf;
+use std::sync::Arc;
 use winc_config::State;
 use winc_editor::Editor;
 use winit::application::ApplicationHandler;
@@ -22,7 +24,47 @@ pub enum LspSettingsAction {
     Install(Box<Install>, bool),
 }
 
+/// 从独立设置窗口交给最近活跃的主编辑窗口执行的操作。
+///
+/// 设置窗口自己没有编辑区，在其中打开的标签不会显示，所以这些操作改在编辑窗口中执行，
+/// 设置窗口保持打开。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditorRequest {
+    /// 打开可编辑的文件。
+    OpenFile(PathBuf),
+    /// 在只读标签中打开插件目录中的说明文件或更新日志。
+    PluginDoc(PathBuf, crate::layout::PluginDoc),
+    /// 打开只读的输出标签：标题、正文。
+    Output(String, String),
+    /// 打开插件的输出记录标签：插件标识、设置窗口中记录的正文。
+    PluginLog(String, String),
+    /// 打开全部版本的更新日志标签。
+    ReleaseNotes,
+    /// 打开社区插件仓库的说明标签：仓库全名、主页地址。
+    CommunityReadme(String, String),
+    /// 打开社区插件仓库中各插件的介绍标签：仓库全名、主页地址。
+    CommunityOverview(String, String),
+    /// 在阅读标签中显示已读入内存的更新日志：标题、正文。
+    Changelog(String, Arc<str>),
+}
+
 impl Winc {
+    /// 把 `request` 交给最近活跃的可见编辑窗口，没有可用窗口时新建（或恢复隐藏窗口）。
+    pub(super) fn in_editor(&mut self, event_loop: &ActiveEventLoop, request: EditorRequest) {
+        if let Some(key) = self.editor_window_for_settings(event_loop) {
+            self.run_in_editor(key, request);
+        }
+    }
+
+    /// 在编辑窗口 `key` 中执行 `request`，随后把该窗口切到前台。
+    pub(crate) fn run_in_editor(&mut self, key: WindowKey, request: EditorRequest) {
+        if let Some(app) = self.by_key(key) {
+            app.run_editor_request(request);
+            app.raise();
+            self.activate(key);
+        }
+    }
+
     /// 安装使用同主机的编辑窗口；编辑用户配置时优先使用打开设置的窗口。
     pub(crate) fn lsp_from_settings(
         &mut self,
