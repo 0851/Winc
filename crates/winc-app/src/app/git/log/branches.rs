@@ -149,7 +149,7 @@ impl App {
         if !self.log_active() {
             return None;
         }
-        let (LogTarget::BranchRow(i) | LogTarget::PullBranch(i)) =
+        let (LogTarget::BranchRow(i) | LogTarget::StarBranch(i)) =
             crate::layout::hit(&self.hits.log, x, y)?
         else {
             return None;

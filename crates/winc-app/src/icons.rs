@@ -701,13 +701,13 @@ pub fn push_small(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip:
     draw(frame, icon, center, extent, 1.25, color, clip);
 }
 
-/// 绘制小号五角星收藏图标，约 9×9：`filled` 为真时实心（已收藏），否则仅描边（未收藏）。
+/// 绘制小号五角星收藏图标，约 10.5×10.5：`filled` 为真时实心（已收藏），否则仅描边（未收藏）。
 pub fn star(frame: &mut Frame<'_>, center: (f32, f32), filled: bool, color: Color, clip: Rect) {
-    // 五角星的视觉重心略低于外接圆圆心，轻微下移 0.3px 与行内文字光学居中对齐。
-    let (cx, cy) = (center.0, center.1 + 0.3);
+    // 五角星的视觉重心略低于外接圆圆心，轻微下移 0.35px 与行内文字光学居中对齐。
+    let (cx, cy) = (center.0, center.1 + 0.35);
     let ring = |scale: f32| -> [Stroke; 10] {
-        let outer = 4.4 * scale;
-        let inner = 1.9 * scale;
+        let outer = 5.2 * scale;
+        let inner = 2.25 * scale;
         let mut pts = [(0.0_f32, 0.0_f32); 10];
         for (i, pt) in pts.iter_mut().enumerate() {
             let angle = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
@@ -722,10 +722,10 @@ pub fn star(frame: &mut Frame<'_>, center: (f32, f32), filled: bool, color: Colo
     };
     if filled {
         for scale in [0.24_f32, 0.5, 0.76] {
-            frame.stroke(&ring(scale), 1.25, color, clip);
+            frame.stroke(&ring(scale), 1.35, color, clip);
         }
     }
-    frame.stroke(&ring(1.0), 1.05, color, clip);
+    frame.stroke(&ring(1.0), 1.15, color, clip);
 }
 
 /// 绘制列表各行名字前面的引用图标，约 12×10，笔宽 1.25 逻辑像素：与 [`branch_small`] 同样粗细，

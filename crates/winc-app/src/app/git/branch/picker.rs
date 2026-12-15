@@ -47,9 +47,7 @@ pub enum GitAnchor {
 pub enum PickerPart {
     /// 第几行行尾的「⋯」。
     More(usize),
-    /// 第几行分支的拉取按钮。
-    PullRow(usize),
-    /// 第几行分支的收藏星标按钮。
+    /// 第几行分支左侧的收藏星标按钮。
     StarRow(usize),
     /// 搜索框下面的「拉取」；按住 ⌥ 时是拉取并变基。
     Pull,
@@ -770,12 +768,6 @@ impl App {
     pub(in crate::app) fn press_picker_part(&mut self, part: PickerPart) {
         match part {
             PickerPart::More(row) => self.press_picker_more(row),
-            PickerPart::PullRow(row) => {
-                if let Some(index) = self.picker_branch_at(row) {
-                    self.close_picker();
-                    self.pull_listed_branch(index);
-                }
-            }
             PickerPart::StarRow(row) => {
                 if let Some(index) = self.picker_branch_at(row) {
                     self.toggle_favorite_branch(index);

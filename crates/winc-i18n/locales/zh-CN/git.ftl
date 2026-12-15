@@ -87,7 +87,6 @@ git-op-fetch = 获取
 git-op-pull = 拉取
 git-op-push = 推送
 git-op-pull-branch = 拉取「{ $name }」
-git-branch-pull-tip = 拉取「{ $name }」
 git-op-push-branch = 推送「{ $name }」
 git-op-sync = 同步
 git-op-stash = 储藏更改

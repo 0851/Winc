@@ -271,9 +271,7 @@ impl Line {
         let hovered = app.overlays.picker.fold.is_none()
             && matches!(app.pointer.hover,
                 Hover::PickerRow(r)
-                    | Hover::PickerPart(
-                        PickerPart::More(r) | PickerPart::PullRow(r) | PickerPart::StarRow(r),
-                    )
+                    | Hover::PickerPart(PickerPart::More(r) | PickerPart::StarRow(r))
                     if r == i);
         let band = row.inset(GUTTER, 1.0);
         let (text, dim) = if selected {
@@ -460,34 +458,17 @@ impl Line {
         Some(button.x - ROW_BUTTON_GAP)
     }
 
-    /// 在 `right` 左侧绘制第 `i` 行的拉取按钮，返回按钮左边可以写名字的右边。
-    fn draw_pull(
+    /// 在横坐标 `cx` 处绘制第 `i` 行的收藏星标按钮（与 `⋯` 按钮同尺寸）。
+    fn draw_star_at(
         &self,
         app: &App,
         frame: &mut Frame<'_>,
-        (i, right): (usize, f32),
+        (i, cx, starred): (usize, f32, bool),
         hits: &mut Vec<(Rect, PickerPart)>,
-    ) -> f32 {
-        let part = PickerPart::PullRow(i);
-        let (y, h) = (self.row.y + 2.0, self.row.h - 4.0);
-        let button = Rect::new(right - BUTTON_SMALL, y, BUTTON_SMALL, h);
-        self.draw_row_button(app, frame, button, part);
-        icons::pull_small(frame, center(button), self.text, self.clip);
-        hits.push((button, part));
-        button.x - ROW_BUTTON_GAP
-    }
-
-    /// 在 `right` 左侧绘制第 `i` 行的收藏星标按钮，返回按钮左边可以写名字或次要文字的右边。
-    fn draw_star(
-        &self,
-        app: &App,
-        frame: &mut Frame<'_>,
-        (i, right, starred): (usize, f32, bool),
-        hits: &mut Vec<(Rect, PickerPart)>,
-    ) -> f32 {
+    ) {
         let part = PickerPart::StarRow(i);
-        let (y, h) = (self.row.y + 2.0, self.row.h - 4.0);
-        let button = Rect::new(right - BUTTON_SMALL, y, BUTTON_SMALL, h);
+        let x = (cx - BUTTON_SMALL / 2.0).max(self.row.x + 2.0);
+        let button = Rect::new(x, self.row.y + 2.0, BUTTON_SMALL, self.row.h - 4.0);
         self.draw_row_button(app, frame, button, part);
         let ink = if starred {
             if self.selected {
@@ -498,9 +479,14 @@ impl Line {
         } else {
             self.dim
         };
-        icons::star(frame, center(button), starred, ink, self.clip);
+        icons::star(
+            frame,
+            (button.x + button.w / 2.0, self.cy),
+            starred,
+            ink,
+            self.clip,
+        );
         hits.push((button, part));
-        button.x - ROW_BUTTON_GAP
     }
 
     /// 绘制行内按钮悬停时的底色。
@@ -853,8 +839,17 @@ fn draw_branch_row(
     let (check, text) = line.columns(row.depth);
     let branch = app.git.branches.get(row.index);
     let current = branch.is_some_and(|b| b.current);
-    if row.checked.unwrap_or(current) {
+    let checked = row.checked.unwrap_or(current);
+    let starred = branch.is_some_and(|b| app.is_favorite_branch(b));
+    let show_star = starred || line.hovered || line.selected || line.default;
+    // 非当前分支：星标原地替换分支图标，避免双图标堆砌；当前分支保留对勾，星标置于最左列。
+    if checked {
         line.draw_check(frame, check);
+        if show_star && row.depth > 0 {
+            line.draw_star_at(app, frame, (i, line.columns(0).0, starred), hits);
+        }
+    } else if show_star {
+        line.draw_star_at(app, frame, (i, check, starred), hits);
     } else if let Some(branch) = branch {
         let mark = if branch.remote {
             crate::icons::RefMark::Remote
@@ -863,31 +858,26 @@ fn draw_branch_row(
         };
         icons::ref_icon(frame, mark, (check, line.cy), line.dim, line.clip);
     }
-    let starred = branch.is_some_and(|b| app.is_favorite_branch(b));
     let mut right = line.right();
     let more = app
         .picker_has_branch_menus()
         .then(|| line.draw_more(app, frame, i, hits))
-        .flatten()
-        .map(|right| match app.listed_branch_pullable(row.index) {
-            true => line.draw_pull(app, frame, (i, right), hits),
-            false => right,
-        })
-        .map(|right| line.draw_star(app, frame, (i, right, starred), hits));
-    if more.is_none() && starred {
-        right = line.draw_star(app, frame, (i, line.end(), true), hits);
-    }
+        .flatten();
     let held = branch
         .filter(|b| !b.remote)
         .and_then(|b| app.git.worktree_holding(local_name(b)))
         .and_then(|i| app.git.worktrees.get(i))
         .map(crate::app::git::worktree::worktree_name);
+    // (次要文字, 是否为时间戳)；时间戳被截断成「昨天...:38」无法阅读，放不下时宁可隐藏。
     let meta = match (held, current, branch) {
-        (Some(name), ..) => Some(name),
-        (_, true, Some(b)) => {
-            Some((b.upstream.clone()).unwrap_or_else(|| t!("git-branch-picker-current").to_owned()))
-        }
-        (_, _, Some(b)) if !b.remote => Some(display_local(&b.local, b.time, row.now)),
+        (Some(name), ..) => Some((name, false)),
+        (_, true, Some(b)) => Some((
+            b.upstream
+                .clone()
+                .unwrap_or_else(|| t!("git-branch-picker-current").to_owned()),
+            false,
+        )),
+        (_, _, Some(b)) if !b.remote => Some((display_local(&b.local, b.time, row.now), true)),
         _ => None,
     };
     // 和上游差的提交数写在右侧文字的左边（落后蓝色、领先绿色，选中行上用行内的字色）：哪个
@@ -902,10 +892,12 @@ fn draw_branch_row(
     };
     match (more, meta) {
         (Some(at), _) => right = at + NAME_GAP,
-        // 名字优先：右端的文字使用名字和提交数之外的宽度，放不下时截短，过窄时不显示。
-        (None, Some(meta)) => {
+        // 名字优先：右端的文字使用名字和提交数之外的宽度，时间戳放不下时直接隐藏。
+        (None, Some((meta, is_time))) => {
             let name = frame.measure(Font::ui(app.fonts.ui), row.label);
-            if let Some(room) = meta_room(right - text, name + NAME_GAP + track_w) {
+            if let Some(room) = meta_room(right - text, name + NAME_GAP + track_w)
+                && (!is_time || frame.measure(Font::ui(size), &meta) <= room)
+            {
                 let shown = ellipsize(frame, &meta, size, room);
                 line.draw_meta(app, frame, &mut right, &shown);
             }

@@ -384,16 +384,7 @@ fn log_tip(app: &App) -> Option<(Rect, String)> {
                 .collect();
             (hit.0, names.join("\n"))
         }
-        // 分支面板中分支行上的拉取按钮。
-        Hover::Log(target @ crate::app::git::log::LogTarget::PullBranch(i)) => {
-            let hit = app.hits.log.iter().find(|(_, t)| *t == target)?;
-            let branch = app.git.branches.get(app.log_branch_index(i)?)?;
-            (
-                hit.0,
-                t!("git-branch-pull-tip", name = branch.name.as_str()),
-            )
-        }
-        // 分支面板中分支行上的收藏星标按钮。
+        // 分支面板中分支行左侧的收藏星标按钮。
         Hover::Log(target @ crate::app::git::log::LogTarget::StarBranch(i)) => {
             let hit = app.hits.log.iter().find(|(_, t)| *t == target)?;
             let branch = app.git.branches.get(app.log_branch_index(i)?)?;

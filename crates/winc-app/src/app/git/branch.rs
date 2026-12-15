@@ -724,28 +724,6 @@ impl App {
         }
     }
 
-    /// 分支列表中第 `index` 个分支的行是否提供拉取按钮：有传入的提交，且菜单中的「拉取」可用
-    /// （见 [`branch_ops`]）。
-    pub(crate) fn listed_branch_pullable(&self, index: usize) -> bool {
-        self.git.branches.get(index).is_some_and(|branch| {
-            !branch.remote
-                && branch.behind > 0
-                && branch.upstream.is_some()
-                && !self.git.remotes.is_empty()
-                && self.git.branch.running.is_none()
-                && !self.git.held_branches().contains(&local_name(branch))
-        })
-    }
-
-    /// 点击分支列表中第 `index` 个分支行上的拉取按钮。
-    pub(in crate::app) fn pull_listed_branch(&mut self, index: usize) {
-        if self.listed_branch_pullable(index)
-            && let Some(branch) = self.git.branches.get(index).cloned()
-        {
-            self.run_branch_op(BranchOp::Pull, branch);
-        }
-    }
-
     /// 拉取本地分支 `branch`：当前分支与提交视图「⋯」里的「拉取」相同，其他分支快进到上游
     /// （见 `Git::fast_forward`），不能快进时说明原因。
     fn pull_branch(&mut self, branch: Branch) {

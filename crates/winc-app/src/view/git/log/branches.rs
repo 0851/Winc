@@ -97,17 +97,14 @@ pub(super) fn draw_branches(
         let target = LogTarget::BranchRow(i);
         // 动画期间行在移动，不画悬停、不记命中范围。
         let over = |target| fold.is_none() && idle && app.pointer.hover == Hover::Log(target);
-        let pull_hovered = over(LogTarget::PullBranch(i));
         let star_hovered = over(LogTarget::StarBranch(i));
-        let hovered = pull_hovered || star_hovered || over(target);
+        let hovered = star_hovered || over(target);
         let named = |name: Option<&String>| name.is_some_and(|n| filter.contains(n));
         let chosen = match row {
             BranchRow::Branch { index, .. } => named(app.git.branches.get(*index).map(|b| &b.name)),
             BranchRow::Tag(index) => named(app.git.tags.get(*index)),
             _ => false,
         };
-        let pullable = matches!(row, BranchRow::Branch { index, .. }
-            if app.listed_branch_pullable(*index));
         let (starable, starred) = match row {
             BranchRow::Branch { index, .. } => (
                 true,
@@ -122,8 +119,6 @@ pub(super) fn draw_branches(
             lane: &lane,
             row: band,
             hovered,
-            pullable,
-            pull_hovered,
             starable,
             starred,
             star_hovered,
@@ -139,20 +134,15 @@ pub(super) fn draw_branches(
             long.push(i);
         }
         if fold.is_none() {
-            let pull = out.pull.map(|button| (button, LogTarget::PullBranch(i)));
-            let star = out.star.map(|button| (button, LogTarget::StarBranch(i)));
-            // 行尾操作按钮排在整行之前；展开的名字把按钮带出面板时，随伸出的部分先于下面的提交
-            // 判定。
+            // 星标按钮排在整行之前；长分支名伸出面板时，星标后于 `spill` 入队（下文倒序插到队首）
+            // 以确保星标始终先于 `spill` 命中。
             if let Some(spill) = out.spill.filter(|_| hovered) {
                 spills.push((spill, target));
-                for (button, target) in pull.into_iter().chain(star) {
-                    let rows = Rect::new(button.x, area.y, button.w, area.h);
-                    spills.push((button.intersect(rows), target));
+                if let Some(button) = out.star {
+                    spills.push((button.intersect(area), LogTarget::StarBranch(i)));
                 }
-            } else {
-                for (button, target) in pull.into_iter().chain(star) {
-                    hits.push((button.intersect(area), target));
-                }
+            } else if let Some(button) = out.star {
+                hits.push((button.intersect(area), LogTarget::StarBranch(i)));
             }
             hits.push((band.intersect(area), target));
         }
@@ -176,8 +166,8 @@ pub(super) fn draw_branches(
     (content - area.h).max(0.0)
 }
 
-/// 分支行尾拉取按钮的宽度（逻辑像素）：与行高相称的方形图标按钮。
-const PULL_W: f32 = 22.0;
+/// 分支行收藏星标按钮的宽度（逻辑像素）：与行高相称的方形图标按钮。
+const STAR_W: f32 = 22.0;
 
 /// 分支面板里一行的位置和状态。
 struct BranchLine<'a> {
@@ -185,10 +175,6 @@ struct BranchLine<'a> {
     /// 行的范围（底色铺满它）。
     row: Rect,
     hovered: bool,
-    /// 该行的分支能否拉取：悬停时行尾显示拉取按钮。
-    pullable: bool,
-    /// 指针是否在拉取按钮上。
-    pull_hovered: bool,
     /// 该行是否支持收藏（仅分支行）。
     starable: bool,
     /// 该分支是否已收藏。
@@ -203,11 +189,10 @@ struct BranchLine<'a> {
     turned: Option<f32>,
 }
 
-/// 一行画完的结果：名字伸出面板的那一段，名字展开后是否仍写不下，以及行尾按钮的范围。
+/// 一行画完的结果：名字伸出面板的那一段，名字展开后是否仍写不下，以及左侧星标按钮的范围。
 struct BranchOut {
     spill: Option<Rect>,
     cut: bool,
-    pull: Option<Rect>,
     star: Option<Rect>,
 }
 
@@ -247,7 +232,6 @@ fn draw_branch_row(
         BranchOut {
             spill: None,
             cut: false,
-            pull: None,
             star: None,
         }
     };
@@ -314,18 +298,42 @@ fn draw_branch_row(
                 .unwrap_or_default();
             let out = draw_ref_name(app, frame, line, (key, false, text), (icon, depth), &counts);
             let at = (icon + icons::FOLDER_WIDTH / 2.0, cy);
-            match branch {
-                Some(b) if b.current => icons::check(frame, at, 9.0, p.accent, line.clip),
-                Some(b) => {
-                    let mark = match b.remote {
-                        true => icons::RefMark::Remote,
-                        false => icons::RefMark::Branch,
-                    };
-                    icons::ref_icon(frame, mark, at, p.text_dim, line.clip);
-                }
-                None => {}
+            let show_star = line.starable && (line.starred || line.hovered);
+            let current = branch.is_some_and(|b| b.current);
+            // 非当前分支：星标原地替换分支图标，避免双图标堆砌；当前分支保留对勾，星标置于最左列。
+            if current {
+                icons::check(frame, at, 9.0, p.accent, line.clip);
+            } else if !show_star && let Some(b) = branch {
+                let mark = match b.remote {
+                    true => icons::RefMark::Remote,
+                    false => icons::RefMark::Branch,
+                };
+                icons::ref_icon(frame, mark, at, p.text_dim, line.clip);
             }
-            out
+            let star = show_star.then(|| {
+                let cx = if current { arrow_x(x, 0) } else { at.0 };
+                let sx = (cx - STAR_W / 2.0).max(band.x + 2.0);
+                let button = Rect::new(sx, band.y + 2.0, STAR_W, band.h - 4.0);
+                if line.star_hovered {
+                    draw_button(frame, p, button, line.clip, true, false);
+                }
+                let ink = if line.starred {
+                    p.warning
+                } else if line.star_hovered {
+                    p.text_muted
+                } else {
+                    p.text_dim
+                };
+                icons::star(
+                    frame,
+                    (button.x + button.w / 2.0, cy),
+                    line.starred,
+                    ink,
+                    line.clip,
+                );
+                button
+            });
+            BranchOut { star, ..out }
         }
         BranchRow::Tag(index) => {
             let icon = arrow_x(x, 1) + 10.0;
@@ -344,7 +352,6 @@ fn draw_branch_row(
         | BranchRow::CurrentHead(_) => BranchOut {
             spill: None,
             cut: false,
-            pull: None,
             star: None,
         },
     }
@@ -369,31 +376,23 @@ fn draw_ref_name(
         true => 0.0,
         false => COUNT_GAP + track::width(frame, app.fonts.ui_small, counts),
     };
-    let pull = line.pullable && line.hovered;
-    let show_star = line.starable && (line.starred || line.hovered);
-    let buttons_w = match (pull, show_star) {
-        (true, true) => COUNT_GAP + 2.0 * PULL_W,
-        (true, false) | (false, true) => COUNT_GAP + PULL_W,
-        (false, false) => 0.0,
-    };
-    let reserve = counts_w + buttons_w;
     let label = Label {
         key,
         folder,
         text,
         color: app.palette.text,
-        span: (left, (band.right() - ROW_PAD - reserve).max(left)),
+        span: (left, (band.right() - ROW_PAD - counts_w).max(left)),
         query: app.git.log.branch_filter.text(),
     };
     let edge = line.lane.spill.unwrap_or(band.right() - ROW_PAD);
     let lane = Lane {
-        spill: (reserve > 0.0)
-            .then(|| (edge - reserve).max(left))
+        spill: (counts_w > 0.0)
+            .then(|| (edge - counts_w).max(left))
             .or(line.lane.spill),
         ..*line.lane
     };
     let laid = lay_label(app, frame, &lane, (&label, band, line.hovered));
-    let place = (band, depth, laid.end + reserve);
+    let place = (band, depth, laid.end + counts_w);
     let spill = row_base(app, frame, line.lane, place, line.color, line.clip);
     let clip = label_clip(&lane, line.clip);
     draw_laid(app, frame, (&label, &laid, band), line.color, clip);
@@ -402,42 +401,9 @@ fn draw_ref_name(
     track::draw(frame, app, at, counts, clip, |side| {
         track::ink(&app.palette, side)
     });
-    // 行尾操作按钮：收藏星标固定在最右（悬停拉取按钮时星标不横跳），拉取按钮紧邻其左侧。
-    let after = laid.end + counts_w + COUNT_GAP;
-    let mut right_edge = (band.right() - 4.0).max(after + buttons_w - COUNT_GAP);
-    let star = show_star.then(|| {
-        right_edge -= PULL_W;
-        Rect::new(right_edge, band.y + 2.0, PULL_W, band.h - 4.0)
-    });
-    if let Some(button) = star {
-        if line.star_hovered {
-            draw_button(frame, &app.palette, button, clip, true, false);
-        }
-        let ink = if line.starred {
-            app.palette.warning
-        } else if line.star_hovered {
-            app.palette.text_muted
-        } else {
-            app.palette.text_dim
-        };
-        let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
-        icons::star(frame, center, line.starred, ink, clip);
-    }
-    let pull = pull.then(|| {
-        right_edge -= PULL_W;
-        Rect::new(right_edge, band.y + 2.0, PULL_W, band.h - 4.0)
-    });
-    if let Some(button) = pull {
-        if line.pull_hovered {
-            draw_button(frame, &app.palette, button, clip, true, false);
-        }
-        let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
-        icons::pull_small(frame, center, app.palette.text_muted, clip);
-    }
     BranchOut {
         spill,
         cut: laid.cut,
-        pull,
-        star,
+        star: None,
     }
 }

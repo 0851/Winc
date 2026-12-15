@@ -100,7 +100,6 @@ git-op-fetch = fetching
 git-op-pull = pulling
 git-op-push = pushing
 git-op-pull-branch = pulling “{ $name }”
-git-branch-pull-tip = Pull “{ $name }”
 git-op-push-branch = pushing “{ $name }”
 git-op-sync = syncing
 git-op-stash = stashing changes
