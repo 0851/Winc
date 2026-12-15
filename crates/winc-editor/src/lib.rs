@@ -43,7 +43,7 @@ pub use document::{
 pub use document::{editorconfig, encoding};
 pub use editing::command::Command;
 pub use editing::cursors::MAX_CURSORS;
-pub use editing::folding::{Fold, FoldCommand, Folds, LineWindow, WrapJob, WrapResult};
+pub use editing::folding::{FinishWrap, Fold, FoldCommand, Folds, LineWindow, WrapJob, WrapResult};
 pub use editing::long_lines::LineSpan;
 pub use editing::modal::ModalPattern;
 pub use editing::search::{

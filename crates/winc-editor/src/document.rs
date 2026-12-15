@@ -25,7 +25,7 @@ use winc_syntax::{Highlighter, Token};
 use crate::Command;
 use crate::diff_view::DiffView;
 use crate::editing::cursors::others;
-use crate::editing::folding::{Folds, LineWindow, Tracked, WindowKey, WrapKey};
+use crate::editing::folding::{Folds, LineWindow, Tracked, WindowKey, WrapCancel, WrapKey};
 use crate::editing::long_lines::WholeLines;
 use crate::editing::modal::Marks;
 use crate::editing::scopes::{self, FoldRange, Scope, ScopeMemo};
@@ -598,6 +598,8 @@ pub struct Document {
     pub(crate) wrap_wanted: Option<WrapKey>,
     /// 已交给后台、尚未收到结果的断行设置。
     pub(crate) wrap_pending: Option<WrapKey>,
+    /// 当前后台断行任务的取消令牌，被替换或文档释放时自动取消任务。
+    pub(crate) wrap_cancel: Option<WrapCancel>,
     /// 最近使用的长行行内窗口（见 [`Document::line_window`]），最近使用的排在最后。
     pub(crate) windows: Mutex<Vec<(WindowKey, Arc<LineWindow>)>>,
     /// 显示整行的行及其列索引，见 [`Document::shows_whole_line`]。
@@ -727,6 +729,7 @@ impl Document {
             sticky_memo: ScopeMemo::default(),
             wrap_wanted: None,
             wrap_pending: None,
+            wrap_cancel: None,
             windows: Mutex::new(Vec::new()),
             whole: WholeLines::default(),
             edits: EditLog::default(),
