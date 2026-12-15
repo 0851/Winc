@@ -212,7 +212,11 @@ impl Setting {
             | S::ReplaceTheme
             | S::CancelTheme => return None,
             S::ExplorerMenu | S::FileAssociations => return None,
-            S::ExportSettings | S::ImportSettings | S::InstallPlugin | S::PluginSearch => {
+            S::OpenConfig
+            | S::ExportSettings
+            | S::ImportSettings
+            | S::InstallPlugin
+            | S::PluginSearch => {
                 return None;
             }
             S::PluginActions(_) | S::PluginHeader(_) | S::PluginBreadcrumb | S::PluginReset(..) => {
@@ -480,6 +484,7 @@ impl Setting {
             Setting::AddHostEnv => t!("settings-host-env-add"),
             Setting::ExplorerMenu => t!("settings-explorer-menu"),
             Setting::FileAssociations => t!("settings-file-associations"),
+            Setting::OpenConfig => t!("settings-open-config"),
             Setting::ExportSettings => t!("settings-export"),
             Setting::ImportSettings => t!("settings-import"),
             Setting::KeySearch => t!("settings-key-search"),

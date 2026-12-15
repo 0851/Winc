@@ -197,7 +197,14 @@ fn button_tip(app: &App) -> Option<(Rect, String)> {
     Some(match app.pointer.hover {
         Hover::Search(button) => (app.layout.search_parts().rect(button), button.label()),
         Hover::TreeTool(tool) => match app.hits.tree_tools.iter().find(|(_, t)| *t == tool) {
-            Some(&(button, _)) => (button, tool.label().to_owned()),
+            Some(&(button, _)) => {
+                let action = match tool {
+                    crate::layout::TreeTool::NewFile => Some(Action::NewFileInCurrentFolder),
+                    crate::layout::TreeTool::CollapseAll => Some(Action::CollapseAllFolders),
+                    _ => None,
+                };
+                (button, crate::layout::with_key(tool.label(), action))
+            }
             None => return None,
         },
         Hover::TreeMore => (

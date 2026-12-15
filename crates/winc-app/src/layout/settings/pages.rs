@@ -152,7 +152,7 @@ impl SettingsPage {
                 }
                 sections.push(group(
                     t!("settings-group-settings-file"),
-                    vec![S::ExportSettings, S::ImportSettings],
+                    vec![S::OpenConfig, S::ExportSettings, S::ImportSettings],
                 ));
                 sections
             }
@@ -744,7 +744,7 @@ impl Setting {
             | S::AiHeader(_)
             | S::AddAiHeader => SettingsPage::Ai,
             S::ExplorerMenu | S::FileAssociations => SettingsPage::General,
-            S::ExportSettings | S::ImportSettings => SettingsPage::General,
+            S::OpenConfig | S::ExportSettings | S::ImportSettings => SettingsPage::General,
             S::InstallPlugin
             | S::PluginSearch
             | S::PluginUpdateAll

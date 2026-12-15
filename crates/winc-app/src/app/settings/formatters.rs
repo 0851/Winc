@@ -793,6 +793,7 @@ impl App {
             }
             _ if setting.is_text_field() => return self.settings_start_editing(setting),
             Setting::Updates => return self.settings_check_updates(),
+            Setting::OpenConfig => return self.open_global_config(),
             Setting::ExportSettings => return self.pick(Pick::ExportSettings),
             Setting::ImportSettings => return self.pick(Pick::ImportSettings),
             Setting::Keymap => return self.open_keymap_menu_at(row.control),

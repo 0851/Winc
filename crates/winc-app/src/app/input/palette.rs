@@ -369,6 +369,38 @@ impl App {
         self.run_palette_action(action);
     }
 
+    /// 返回命令面板第 `hit` 项对应的快捷键设置行（内置命令、插件命令、插件对话框）。
+    pub(crate) fn palette_shortcut_row(&self, hit: usize) -> Option<crate::keymap::RowId> {
+        if let Some(&action) = palette().get(hit) {
+            return Some(crate::keymap::RowId::Action(action));
+        }
+        let target_id = hit.checked_sub(palette().len()).and_then(|offset| {
+            let commands = self.plugin_commands();
+            if let Some(command) = commands.get(offset) {
+                return Some(command.id.as_str());
+            }
+            let dialogs = self.plugin_dialogs();
+            dialogs
+                .get(offset - commands.len())
+                .map(|dialog| dialog.id.as_str())
+        })?;
+        let rows = self.plugin_key_rows();
+        let index = rows
+            .rows
+            .iter()
+            .position(|row| row.target.as_deref() == Some(target_id))?;
+        Some(crate::keymap::RowId::Plugin(index))
+    }
+
+    /// 关闭命令面板，打开「快捷键」设置页并直接开始编辑 `hit` 对应命令的快捷键。
+    pub(in crate::app) fn open_palette_shortcut(&mut self, hit: usize) {
+        let Some(row) = self.palette_shortcut_row(hit) else {
+            return;
+        };
+        self.close_picker();
+        self.open_settings_target(crate::winc::SettingsTarget::Shortcut(row));
+    }
+
     pub(in crate::app) fn run_palette_action(&mut self, action: Action) {
         self.history.commands.retain(|&a| a != action);
         self.history.commands.insert(0, action);

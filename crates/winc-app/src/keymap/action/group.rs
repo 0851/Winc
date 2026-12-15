@@ -24,6 +24,7 @@ impl Action {
             | JumpHistory
             | Settings
             | ExportSettings
+            | OpenConfigFile
             | ImportSettings
             | ReleaseNotes
             | RecentNotices
@@ -35,6 +36,8 @@ impl Action {
             | InstallShellCommand
             | UninstallShellCommand => Group::General,
             NewFile
+            | NewFileInCurrentFolder
+            | NewFileInRoot
             | OpenFile
             | OpenFolder
             | OpenProject
@@ -216,7 +219,8 @@ impl Action {
             | DeleteFilePermanently
             | OpenSelected
             | PreviewSelected
-            | FindInFolder => Group::Tree,
+            | FindInFolder
+            | CollapseAllFolders => Group::Tree,
             ToggleSidebar
             | FocusSidebar
             | ShowFiles

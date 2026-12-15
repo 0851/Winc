@@ -532,6 +532,7 @@ pub enum Setting {
     /// 把 Winc 列为各文件类型的候选程序（Windows 上由安装程序装在当前用户之下时）。
     FileAssociations,
     /// 把配置文件导出为一个文件。
+    OpenConfig,
     ExportSettings,
     /// 用导出的文件替换当前的配置。
     ImportSettings,

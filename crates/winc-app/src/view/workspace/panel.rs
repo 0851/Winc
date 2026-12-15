@@ -994,6 +994,10 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             Some((rect, with_key(t!("cmd-settings"), Some(Action::Settings))))
         }
+        Hover::PickerPart(part @ crate::app::PickerPart::ConfigureShortcut(_)) => {
+            let rect = app.hits.picker_parts.iter().find(|(_, p)| *p == part)?.0;
+            Some((rect, t!("settings-keys-edit").to_owned()))
+        }
         Hover::PickerPart(part @ crate::app::PickerPart::PullRow(row)) => {
             let rect = app.hits.picker_parts.iter().find(|(_, p)| *p == part)?.0;
             let branch = app.git.branches.get(app.picker_branch_at(row)?)?;

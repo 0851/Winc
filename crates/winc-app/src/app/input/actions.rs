@@ -107,6 +107,7 @@ impl App {
             JumpHistory => self.list_jump_history(),
             Settings => self.open_settings(),
             ExportSettings => self.pick(Pick::ExportSettings),
+            OpenConfigFile => self.open_global_config(),
             ImportSettings => self.pick(Pick::ImportSettings),
             ReleaseNotes => self.open_release_notes(crate::release_notes::Scope::All),
             RecentNotices => self.open_notice_history(),
@@ -120,6 +121,8 @@ impl App {
             EditProjectSnippets => self.edit_snippet_file(SnippetPlace::Project),
 
             NewFile => self.new_file(),
+            NewFileInCurrentFolder => self.start_new_file_in_current_folder(),
+            NewFileInRoot => self.start_new_file_in_root(),
             NewWindow => self.new_window(None),
             ReloadFromDisk => self.reload_from_disk(),
             OpenFile => self.pick(Pick::Open),
@@ -541,6 +544,7 @@ impl App {
             PreviewSelected => self.open_selected(true),
 
             ToggleSidebar => self.toggle_sidebar(),
+            CollapseAllFolders => self.run_tree_tool(crate::layout::TreeTool::CollapseAll),
             FocusSidebar => self.focus_sidebar(),
             ShowFiles => self.show_files(),
             IncreaseFontSize => self.step_font_size(Some(true)),
@@ -838,7 +842,11 @@ impl App {
             Action::DiffCopyToLeft | Action::DiffCopyToRight if !self.file_pair_active() => {
                 return false;
             }
-            Action::RunConfiguration | Action::EditProjectSnippets
+            Action::RunConfiguration
+            | Action::EditProjectSnippets
+            | Action::CollapseAllFolders
+            | Action::NewFileInCurrentFolder
+            | Action::NewFileInRoot
                 if self.editor.root().is_none() =>
             {
                 return false;

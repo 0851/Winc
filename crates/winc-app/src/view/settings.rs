@@ -604,13 +604,13 @@ fn draw_row(
         SettingControl::Button
             if matches!(
                 row.setting,
-                Setting::ExportSettings | Setting::ImportSettings
+                Setting::OpenConfig | Setting::ExportSettings | Setting::ImportSettings
             ) =>
         {
-            let label = if row.setting == Setting::ExportSettings {
-                t!("settings-export-button")
-            } else {
-                t!("settings-import-button")
+            let label = match row.setting {
+                Setting::OpenConfig => t!("settings-open-config-button"),
+                Setting::ExportSettings => t!("settings-export-button"),
+                _ => t!("settings-import-button"),
             };
             draw_action_button(
                 app,

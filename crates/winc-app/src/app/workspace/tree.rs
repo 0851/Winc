@@ -856,7 +856,51 @@ impl App {
         } else {
             EntryKind::File
         };
-        self.open_new_entry(kind, TextField::default(), None, None);
+        self.open_new_entry(kind, TextField::default(), None, None, None);
+    }
+
+    /// 在当前文件所在目录（焦点在文件树时为当前选中项所在目录）中新建文件。
+    pub(in crate::app) fn start_new_file_in_current_folder(&mut self) {
+        if self.editor.workspace.is_none() {
+            self.flash(winc_i18n::t!("workspace-open-folder-first"));
+            return;
+        }
+        let active = (self.focus != Focus::Tree)
+            .then(|| self.active_tree_path())
+            .flatten()
+            .filter(|p| {
+                self.editor
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|ws| ws.folder_of(p).is_some())
+            });
+        self.show_files();
+        if let Some(path) = active {
+            self.reveal_path(&path);
+        }
+        self.start_new_entry(false);
+    }
+
+    /// 在当前目录树所属的工作区根目录中新建文件。
+    pub(in crate::app) fn start_new_file_in_root(&mut self) {
+        let Some(ws) = self.editor.workspace.as_ref() else {
+            self.flash(winc_i18n::t!("workspace-open-folder-first"));
+            return;
+        };
+        let root = ws
+            .current_path()
+            .and_then(|p| ws.folder_of(p))
+            .or_else(|| self.active_tree_path().and_then(|p| ws.folder_of(&p)))
+            .unwrap_or(ws.root.as_path())
+            .to_path_buf();
+        self.show_files();
+        self.open_new_entry(
+            EntryKind::File,
+            TextField::default(),
+            None,
+            None,
+            Some(root),
+        );
     }
 
     /// 与新建文件相同，插入一行用于输入名字，新文件的内容为 `contents`（粘贴的文本或图片）。
@@ -864,7 +908,13 @@ impl App {
     /// 输入框中填好建议的名字 `name`，并选中扩展名之前的部分，直接键入即替换主名；
     /// 按 `↩` 用该名字新建。
     pub(in crate::app) fn start_pasted_entry(&mut self, name: String, contents: Vec<u8>) {
-        self.open_new_entry(EntryKind::File, name_field(&name), Some(contents), None);
+        self.open_new_entry(
+            EntryKind::File,
+            name_field(&name),
+            Some(contents),
+            None,
+            None,
+        );
     }
 
     /// 把未命名的文档 `id` 的标签拖到文件树中的目录 `dir` 上：与新建文件相同，在 `dir` 中插入一行
@@ -872,17 +922,24 @@ impl App {
     /// 新建文件，文档保存到其中。
     pub(in crate::app) fn start_save_entry(&mut self, id: DocumentId, dir: PathBuf) {
         let name = self.save_name(id);
-        self.open_new_entry(EntryKind::File, name_field(&name), None, Some((id, dir)));
+        self.open_new_entry(
+            EntryKind::File,
+            name_field(&name),
+            None,
+            Some((id, dir)),
+            None,
+        );
     }
 
     /// 插入输入名字的那一行：新建 `kind`，输入框为 `field`，新文件的内容为 `contents`；`save` 为
-    /// （另存的文档，所在的目录），没有时在选中的那一行所在的目录中新建。
+    /// （另存的文档，所在的目录），`explicit_dir` 为指定目录，都没有时在选中行所在目录中新建。
     fn open_new_entry(
         &mut self,
         kind: EntryKind,
         field: TextField,
         contents: Option<Vec<u8>>,
         save: Option<(DocumentId, PathBuf)>,
+        explicit_dir: Option<PathBuf>,
     ) {
         self.bars.goto_input = None;
         let Some(ws) = self.editor.workspace.as_mut() else {
@@ -892,7 +949,7 @@ impl App {
 
         let (save, dir) = match save {
             Some((id, dir)) => (Some(id), dir),
-            None => (None, ws.target_dir()),
+            None => (None, explicit_dir.unwrap_or_else(|| ws.target_dir())),
         };
         let at = (dir != ws.root).then(|| ws.row_of(&dir)).flatten();
         // 目标目录来自选中的那一行（它自己或它的上一级），一定在文件树中。
