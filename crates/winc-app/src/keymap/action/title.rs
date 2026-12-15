@@ -247,6 +247,7 @@ impl Action {
             OpenSelected => t!("cmd-open-selected"),
             PreviewSelected => t!("cmd-preview-selected"),
             FindInFolder => t!("cmd-find-in-folder"),
+            CollapseAllFolders => t!("cmd-collapse-all-folders"),
             ToggleSidebar => t!("cmd-toggle-sidebar"),
             FocusSidebar => t!("cmd-focus-sidebar"),
             ShowFiles => t!("cmd-show-files"),

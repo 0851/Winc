@@ -216,7 +216,8 @@ impl Action {
             | DeleteFilePermanently
             | OpenSelected
             | PreviewSelected
-            | FindInFolder => Group::Tree,
+            | FindInFolder
+            | CollapseAllFolders => Group::Tree,
             ToggleSidebar
             | FocusSidebar
             | ShowFiles

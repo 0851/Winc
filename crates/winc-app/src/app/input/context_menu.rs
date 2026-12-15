@@ -938,6 +938,7 @@ impl MenuCommand {
             MenuCommand::CompareWithBranch => Action::GitCompareWithBranch,
             MenuCommand::CompareWithPrevious => Action::GitCompareWithPrevious,
             MenuCommand::NewFile => Action::NewFile,
+            MenuCommand::TreeCollapseAll => Action::CollapseAllFolders,
             MenuCommand::IndentUsingSpaces => Action::IndentUsingSpaces,
             MenuCommand::IndentUsingTabs => Action::IndentUsingTabs,
             MenuCommand::ConvertToSpaces => Action::ConvertIndentationToSpaces,

@@ -541,6 +541,7 @@ impl App {
             PreviewSelected => self.open_selected(true),
 
             ToggleSidebar => self.toggle_sidebar(),
+            CollapseAllFolders => self.run_tree_tool(crate::layout::TreeTool::CollapseAll),
             FocusSidebar => self.focus_sidebar(),
             ShowFiles => self.show_files(),
             IncreaseFontSize => self.step_font_size(Some(true)),
@@ -838,7 +839,7 @@ impl App {
             Action::DiffCopyToLeft | Action::DiffCopyToRight if !self.file_pair_active() => {
                 return false;
             }
-            Action::RunConfiguration | Action::EditProjectSnippets
+            Action::RunConfiguration | Action::EditProjectSnippets | Action::CollapseAllFolders
                 if self.editor.root().is_none() =>
             {
                 return false;

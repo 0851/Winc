@@ -314,6 +314,8 @@ pub enum Action {
     OpenSelected,
     PreviewSelected,
     FindInFolder,
+    /// 折叠文件树中的所有已展开目录。
+    CollapseAllFolders,
 
     ToggleSidebar,
     FocusSidebar,

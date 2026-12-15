@@ -235,6 +235,7 @@ cmd-delete-file-permanently = 永久刪除
 cmd-open-selected = 開啟
 cmd-preview-selected = 開啟（焦點保留在檔案樹）
 cmd-find-in-folder = 在目錄中查詢…
+cmd-collapse-all-folders = 摺疊所有目錄
 cmd-toggle-sidebar = 顯示或隱藏側欄
 cmd-focus-sidebar = 聚焦到側欄
 cmd-show-files = 顯示檔案
