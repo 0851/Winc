@@ -95,9 +95,15 @@ pub(super) fn draw_goto(app: &mut App, frame: &mut Frame<'_>) {
 /// 悬停色。
 fn draw_pick_row(app: &App, frame: &mut Frame<'_>, row: Rect, i: usize, clip: Rect) {
     let p = &*app.palette;
+    let hovered = app.pointer.hover == Hover::PickerRow(i)
+        || matches!(
+            app.pointer.hover,
+            Hover::PickerPart(crate::app::PickerPart::ConfigureShortcut(hit))
+                if app.overlays.picker.hits.get(i) == Some(&hit)
+        );
     let color = if i == app.overlays.picker.selected {
         p.selected_inactive
-    } else if app.pointer.hover == Hover::PickerRow(i) {
+    } else if hovered {
         p.hover
     } else {
         return;
@@ -640,14 +646,14 @@ fn draw_palette_rows(
             let on = app.pointer.hover == Hover::PickerPart(part);
             let active =
                 on || i == app.overlays.picker.selected || app.pointer.hover == Hover::PickerRow(i);
+            let hit = btn.intersect(clip);
+            if hit.w > 0.0 && hit.h > 0.0 {
+                hit_parts.push((hit, part));
+            }
             if active {
                 draw_button(frame, p, btn, clip, on, false);
                 let color = if on { p.text } else { p.text_muted };
                 icons::keyboard(frame, center(btn), color, clip);
-                let hit = btn.intersect(clip);
-                if hit.w > 0.0 && hit.h > 0.0 {
-                    hit_parts.push((hit, part));
-                }
             }
             right = btn.x - 8.0;
         }
