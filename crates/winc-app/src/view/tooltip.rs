@@ -731,6 +731,11 @@ pub(in crate::view) fn language_anchor(app: &App, at: usize) -> Option<Rect> {
     Some(Rect::new(x, y, width, app.fonts.line_height))
 }
 
+/// 围栏语言是否为 Typst 代码模式（`typc`），其内容没有前导 `#`，需按代码模式分析。
+fn is_typst_code(lang: &str) -> bool {
+    lang.eq_ignore_ascii_case("typc")
+}
+
 /// 根据代码块围栏语言或当前文档语言解析词法高亮规则。
 fn resolve_code_language(
     lang: Option<&str>,
@@ -1113,9 +1118,9 @@ fn layout_language_tip(
             }
             HoverKind::Text => (Font::ui(size), false),
             HoverKind::Code { lang, first } => {
-                if (*first || index == 0)
-                    && let Some(language) = resolve_code_language(lang.as_deref(), fallback)
-                {
+                let typst_code = lang.as_deref().is_some_and(is_typst_code);
+                let language = resolve_code_language(lang.as_deref(), fallback);
+                if (*first || index == 0) && (typst_code || language.is_some()) {
                     let block = lines[index..]
                         .iter()
                         .take(1)
@@ -1125,10 +1130,14 @@ fn layout_language_tip(
                         .map(|line| line.text.as_str())
                         .collect::<Vec<_>>()
                         .join("\n");
-                    for (row, spans) in tokens[index..]
-                        .iter_mut()
-                        .zip(winc_syntax::highlight_block(language, &block))
-                    {
+                    let rows = if typst_code {
+                        winc_syntax::highlight_typst_code(&block)
+                    } else {
+                        language.map_or_else(Vec::new, |language| {
+                            winc_syntax::highlight_block(language, &block)
+                        })
+                    };
+                    for (row, spans) in tokens[index..].iter_mut().zip(rows) {
                         *row = spans;
                     }
                 }

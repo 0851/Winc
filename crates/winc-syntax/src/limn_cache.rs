@@ -1212,3 +1212,16 @@ pub fn highlight_block(language: &'static Language, source: &str) -> Vec<Vec<Tok
         vec![Vec::new(); count]
     }
 }
+
+/// 把 `source` 当作 Typst 代码模式（相当于 `#{` 之后的内容）分析，结果按行排列。
+///
+/// 代码模式下的 `let f(x) = ..` 没有前导 `#`，按文档模式分析会全部落为普通文本。这里在代码块前
+/// 加一行 `#{` 进入代码模式，再去掉这一行的结果，其余各行的行号和列偏移与 `source` 一致。
+pub fn highlight_typst_code(source: &str) -> Vec<Vec<Token>> {
+    let Some(language) = crate::find("typst") else {
+        return vec![Vec::new(); source.split('\n').count()];
+    };
+    let mut rows = highlight_block(language, &format!("#{{\n{source}"));
+    rows.remove(0);
+    rows
+}

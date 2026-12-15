@@ -102,3 +102,15 @@ fn compound_extension_takes_the_file_before_its_last_extension() {
     assert_eq!(id("x.php"), detect("x.php").id);
     assert_eq!(id(".blade.php"), detect(".blade.php").id);
 }
+
+#[test]
+fn typst_code_block_is_lexed_in_code_mode() {
+    let source = "let image(path, width: auto) -> content\nlet x = 1";
+    let rows = highlight_typst_code(source);
+    assert_eq!(rows.len(), 2);
+    let keyword = |row: &[Token]| {
+        row.iter()
+            .any(|token| token.kind == TokenKind::Keyword && (token.start, token.end) == (0, 3))
+    };
+    assert!(rows.iter().all(|row| keyword(row)));
+}
