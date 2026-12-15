@@ -103,12 +103,18 @@ struct Read {
     started: bool,
     /// 前面的内容是否被舍弃了。
     cut: bool,
+    /// 是否仍在跳过 Winc 写在程序输出之前的命令行，它可能因软换行占多个显示行。
+    banner: bool,
 }
 
 impl Read {
-    /// 并入一段行：软换行的行与下一行连成一行，行尾的空格去掉。
+    /// 并入一段行：命令行不计入，软换行的行与下一行连成一行，行尾的空格去掉。
     fn push(&mut self, lines: &[Line]) {
         for line in lines {
+            if self.banner {
+                self.banner = line.wrapped;
+                continue;
+            }
             match line.wrapped {
                 true => self.text.push_str(&line.text),
                 false => {
@@ -435,6 +441,7 @@ impl App {
             text: String::new(),
             started: false,
             cut: false,
+            banner: false,
         });
         Ok(None)
     }
@@ -624,6 +631,8 @@ impl App {
         let read = &mut terminals.reads[at];
         if !std::mem::replace(&mut read.started, true) {
             read.cut = start > 0;
+            // 从头取回时第一行是命令行；更早的行已被回滚缓冲舍弃时它也不在了。
+            read.banner = start == 0;
         }
         read.push(&lines);
         if !last {

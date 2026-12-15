@@ -44,3 +44,27 @@ fn terminals_are_reachable_only_by_their_owner() {
     assert_eq!(sent.len(), 1);
     assert!(sent[0].contains("winc/terminalExited") && sent[0].contains(r#""code":3"#));
 }
+
+/// 插件只收到程序自己的输出：Winc 写在前面的命令行不计入，即使它占多个显示行、被分在两段里。
+#[test]
+fn output_leaves_out_the_command_line() {
+    let line = |text: &str, wrapped| Line {
+        text: text.into(),
+        wrapped,
+        ..Line::default()
+    };
+    let mut read = Read {
+        rpc: Json::Null,
+        request: 1,
+        tab: 1,
+        limit: MAX_OUTPUT,
+        text: String::new(),
+        started: true,
+        cut: false,
+        banner: true,
+    };
+    read.push(&[line("▶ sh -c 'ls -la", true)]);
+    read.push(&[line(" && echo done'", false), line("total 0", false)]);
+    read.push(&[line("done", false), line("", false)]);
+    assert_eq!(read.finish(), ("total 0\ndone\n".to_owned(), false));
+}
