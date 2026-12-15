@@ -740,7 +740,19 @@ impl Flow<'_> {
                     0.0
                 };
                 let inset = pad.min((width - 1.0) / 2.0);
-                let gutter = if scrolls {
+                // grow 容器的 grow 子容器取走剩余高度并自行滚动，外层不再预留滚动条的位置。
+                let nested_grow = grows
+                    && children.iter().any(|child| {
+                        matches!(
+                            child.kind,
+                            NodeKind::Box {
+                                grow: true,
+                                row: false,
+                                ..
+                            }
+                        )
+                    });
+                let gutter = if scrolls && !nested_grow {
                     crate::theme::SCROLLBAR_HIT
                 } else {
                     0.0
