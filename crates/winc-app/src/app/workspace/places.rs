@@ -73,10 +73,23 @@ impl App {
         }
     }
 
-    /// 关闭 `ids` 对应的标签之前记下其中各文本的位置。
+    /// 关闭 `ids` 对应的标签之前记下其中各文本及 Markdown 预览的位置。
     pub(in crate::app) fn remember_text_places(&mut self, ids: &[DocumentId]) {
-        let docs = ids.iter().filter_map(|id| self.editor.document(*id));
-        let places: Vec<_> = (docs.filter_map(text_place))
+        let docs: Vec<_> = ids
+            .iter()
+            .filter_map(|id| self.editor.document(*id))
+            .collect();
+        let closed_paths: Vec<&std::path::Path> =
+            docs.iter().filter_map(|d| d.path.as_deref()).collect();
+        let views = self
+            .book_places_now()
+            .into_iter()
+            .filter(|(path, _)| closed_paths.contains(&path.as_path()))
+            .map(|(path, view)| (path, PlaceNow::View(view)));
+        let places: Vec<_> = docs
+            .into_iter()
+            .filter_map(text_place)
+            .chain(views)
             .filter(|place| !self.place_known(place))
             .collect();
         if !places.is_empty() {
