@@ -278,6 +278,27 @@ fn draw_search_bar(
         (true, false) => p.text_muted,
     };
     icons::filter(frame, center(parts.filter), filter_color, bar);
+    let dock_usable = !search.query.is_empty() && app.active_searchable_document().is_some();
+    draw_button(
+        frame,
+        p,
+        parts.dock,
+        bar,
+        dock_usable && hovered(SearchButton::Dock),
+        false,
+    );
+    let dock_color = if dock_usable {
+        p.text_muted
+    } else {
+        p.text_dim
+    };
+    icons::panel(
+        frame,
+        center(parts.dock),
+        app.result_tab_right(None),
+        dock_color,
+        bar,
+    );
     draw_button(
         frame,
         p,

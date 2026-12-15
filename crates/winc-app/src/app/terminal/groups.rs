@@ -825,11 +825,7 @@ impl App {
         if let Some(tab) = self.terminal.tab_mut() {
             self.scroll.bars.exchange(&mut tab.scrollbars, &area);
         }
-        for dock in Dock::ALL {
-            if self.has_aux_tabs_in(dock) && self.terminal.dock(dock).open {
-                self.ensure_terminal_dock_group(dock);
-            }
-        }
+        self.ensure_open_aux_dock_groups();
         if dropped {
             if self.focus.in_terminal() && !self.terminal.group_shown(self.terminal.group_at) {
                 self.set_focus(Focus::Editor);

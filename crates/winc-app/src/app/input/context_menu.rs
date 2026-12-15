@@ -825,6 +825,8 @@ pub enum MenuCommand {
     ReplaceResult(bool),
     /// 搜索结果：把这一行从结果中移除，不改文件。
     DismissResult,
+    /// 搜索结果：复制当前全部匹配行到剪贴板。
+    CopyAllSearchResults,
     /// 搜索结果：将当前全部搜索结果导出到新的编辑器标签页。
     OpenSearchInEditor,
     /// 可编辑的预览中光标位于表格内时的表格操作：增删行和列、修改对齐、删除整张表。

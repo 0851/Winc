@@ -22,6 +22,8 @@ pub enum SearchButton {
     Next,
     /// 只显示有匹配的行。
     Filter,
+    /// 在辅助栏中列出当前文件的全部匹配。
+    Dock,
     /// 关闭查找条。
     Close,
     /// 替换当前匹配。
@@ -76,6 +78,7 @@ impl SearchButton {
             SearchButton::Filter => {
                 with_key(t!("workspace-find-filter-lines"), Some(Action::FilterLines))
             }
+            SearchButton::Dock => t!("workspace-search-dock-bottom").to_owned(),
             SearchButton::Close => format!(
                 "{}{TIP_KEY}{}",
                 t!("workspace-find-close"),
@@ -220,6 +223,8 @@ pub struct SearchParts {
     pub next: Rect,
     /// 「只显示匹配的行」按钮。
     pub filter: Rect,
+    /// 「在辅助栏中显示全部匹配」按钮。
+    pub dock: Rect,
     /// 关闭按钮。
     pub close: Rect,
     /// 替换文字所在的区域（第二行）。
@@ -240,7 +245,8 @@ impl SearchParts {
         let expand = Rect::new(bar.x + 6.0, y, B, B);
         let history = Rect::new(expand.right() + 2.0, y, B, B);
         let close = Rect::new(bar.right() - 6.0 - B, y, B, B);
-        let filter = Rect::new(close.x - BUTTON_GAP - B, y, B, B);
+        let dock = Rect::new(close.x - BUTTON_GAP - B, y, B, B);
+        let filter = Rect::new(dock.x - BUTTON_GAP - B, y, B, B);
         let next = Rect::new(filter.x - BUTTON_GAP - B, y, B, B);
         let prev = Rect::new(next.x - BUTTON_GAP - B, y, B, B);
         let divider = Rect::new(prev.x - 6.0, bar.y + 10.0, 1.0, BAR_HEIGHT - 20.0);
@@ -280,6 +286,7 @@ impl SearchParts {
             prev,
             next,
             filter,
+            dock,
             close,
             replace_field,
             replace_one,
@@ -298,6 +305,7 @@ impl SearchParts {
             SearchButton::Prev => self.prev,
             SearchButton::Next => self.next,
             SearchButton::Filter => self.filter,
+            SearchButton::Dock => self.dock,
             SearchButton::Close => self.close,
             SearchButton::ReplaceOne => self.replace_one,
             SearchButton::ReplaceAll => self.replace_all,
@@ -315,6 +323,7 @@ impl SearchParts {
             (self.prev, SearchButton::Prev),
             (self.next, SearchButton::Next),
             (self.filter, SearchButton::Filter),
+            (self.dock, SearchButton::Dock),
             (self.close, SearchButton::Close),
             (self.replace_one, SearchButton::ReplaceOne),
             (self.replace_all, SearchButton::ReplaceAll),

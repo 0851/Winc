@@ -732,6 +732,7 @@ impl App {
             }
         }
         t.client = Some(owned);
+        self.ensure_open_aux_dock_groups();
         for (id, drop) in to_editor {
             self.move_terminal_tab_to_editor(id, drop);
         }

@@ -35,3 +35,91 @@ fn old_results_stay_until_new_ones_arrive() {
     assert_eq!(app.search_dialog.selected, 0);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 当前文件查找（含无工作区的未命名文档）可直接停靠到底部「搜索」面板，并支持复制全部匹配行
+/// 与在编辑器中打开结果。
+#[test]
+fn dock_find_in_current_file_works_on_untitled_and_exports_or_copies() {
+    let mut app = blank_app(false);
+    paint(&mut app);
+    app.editor.open_untitled_with(
+        "app.log",
+        "INFO boot\nERROR first ERROR repeat\nWARN skip\nERROR second\n",
+    );
+    app.open_search(false);
+    app.bars.search.query = "ERROR".to_owned();
+    app.search_changed();
+
+    app.dock_find_in_current_file();
+    app.search_dialog.engine.wait();
+    app.poll_search_dialog(Instant::now());
+
+    assert!(!app.bars.find.open);
+    assert!(app.docked_search_shown());
+    assert_eq!(
+        app.search_dialog.scope,
+        crate::app::workspace::search_dialog::SearchScope::File
+    );
+    assert_eq!(app.search_dialog.hits.len(), 3);
+    assert_eq!(
+        app.collect_engine_lines(&app.search_dialog.engine),
+        "ERROR first ERROR repeat\nERROR second"
+    );
+
+    let before_tabs = app.editor.documents.len();
+    app.open_docked_results_in_editor();
+    assert_eq!(app.editor.documents.len(), before_tabs + 1);
+    let exported = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert!(exported.contains("2: ERROR first ERROR repeat"));
+    assert!(exported.contains("4: ERROR second"));
+    assert!(!exported.contains("WARN skip"));
+}
+
+/// 指定目录查找只返回该目录下的匹配，停靠到底部面板后可导出到编辑器。
+#[test]
+fn open_search_dialog_in_dir_scopes_results_and_docks_to_panel() {
+    let dir = search_folder("search-dialog-dir-dock");
+    let sub_a = dir.join("sub_a");
+    let sub_b = dir.join("sub_b");
+    std::fs::create_dir_all(&sub_a).unwrap();
+    std::fs::create_dir_all(&sub_b).unwrap();
+    std::fs::write(sub_a.join("a.txt"), "needle in alpha\nother\n").unwrap();
+    std::fs::write(sub_b.join("b.txt"), "needle in beta\n").unwrap();
+
+    let mut app = app_with(&dir, false);
+    paint(&mut app);
+    app.open_search_dialog_in_dir(sub_a.clone());
+    app.search_dialog.query.set_text("needle");
+    app.search_dialog_changed(true);
+    app.search_dialog.engine.wait();
+    app.poll_search_dialog(Instant::now());
+
+    app.dock_search_results();
+    assert!(app.docked_search_shown());
+    assert_eq!(app.search_dialog.hits.len(), 1);
+    assert_eq!(
+        app.collect_engine_lines(&app.search_dialog.engine),
+        "needle in alpha"
+    );
+
+    app.open_docked_results_in_editor();
+    let exported = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert!(exported.contains("needle in alpha"));
+    assert!(!exported.contains("needle in beta"));
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

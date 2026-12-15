@@ -250,6 +250,7 @@ impl App {
                 }
                 self.copy_entries(&paths);
             }
+            Copy if self.focus == Focus::SearchDock => self.copy_docked_search_line(),
             Copy => self.copy(false),
             Paste => self.paste(),
             // 焦点在列表上时全选留在所在的面板，不切换到编辑区。

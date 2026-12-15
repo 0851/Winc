@@ -413,6 +413,10 @@ impl App {
             SearchButton::Prev => self.find_next(true),
             SearchButton::Next => self.find_next(false),
             SearchButton::Filter => self.toggle_line_filter(),
+            SearchButton::Dock => {
+                self.dock_find_in_current_file();
+                return;
+            }
             SearchButton::Close => self.close_search(),
             SearchButton::ReplaceOne => self.replace_current(),
             SearchButton::ReplaceAll => self.replace_all(),
