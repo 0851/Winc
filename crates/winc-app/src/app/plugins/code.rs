@@ -29,6 +29,7 @@ mod scope;
 mod spec;
 mod status;
 mod targets;
+mod terminals;
 pub(in crate::app::plugins) mod user_files;
 pub(crate) mod views;
 mod workspace;
@@ -190,6 +191,8 @@ struct Process {
     diffs: diffs::Diffs,
     /// 进程用 `winc/putImage` 送来的图片，进程停止时清空。
     assets: assets::Assets,
+    /// 进程打开的终端。
+    terminals: terminals::Terminals,
     /// 测试用：没有连接时发给进程的消息。
     #[cfg(test)]
     sent: Vec<String>,
@@ -248,6 +251,7 @@ impl Process {
             building: None,
             diffs: diffs::Diffs::default(),
             assets: assets::Assets::default(),
+            terminals: terminals::Terminals::default(),
             #[cfg(test)]
             sent: Vec::new(),
         }
@@ -303,6 +307,7 @@ impl Process {
             && self.writing.is_empty()
             && self.asking.is_none()
             && !self.diffs.pending()
+            && self.terminals.idle()
             && self.building.is_none()
             && self.broadcast.is_none()
             && self.parked.is_empty()

@@ -226,6 +226,7 @@ impl App {
         t.requests.clear();
         t.resize_due = None;
         t.held_input = None;
+        self.code_terminals_lost();
         if self.focus == Focus::TerminalFind {
             self.set_focus(Focus::Terminal);
         }
@@ -706,8 +707,7 @@ impl App {
                 .flatten()
                 .unwrap_or((size, slack));
             for start in std::mem::take(&mut t.run_queue) {
-                t.next_id = t.next_id.wrapping_add(1);
-                let id = t.next_id;
+                let id = start.reserved.unwrap_or_else(|| t.reserve_id());
                 client.send(&ToHelper::Spawn {
                     tab: id,
                     program: start.launch.program,
@@ -726,7 +726,10 @@ impl App {
                 tab.slack = slack;
                 tab.name = start.label;
                 tab.run = Some(start.entry);
-                t.place_tab(group, tab, None);
+                match start.quiet {
+                    true => t.place_tab_quietly(group, tab),
+                    false => t.place_tab(group, tab, None),
+                }
                 t.focus_sent = false;
                 replaced.extend(start.replaces.map(|old| (id, old)));
             }
@@ -889,6 +892,7 @@ impl App {
                         }
                     }
                     Request::Problems => self.run_output_arrived(id, lines),
+                    Request::Plugin => self.code_terminal_lines(request, start, lines, !more),
                     Request::View | Request::Copy => {
                         if let Some(tab) = t.by_id(id) {
                             tab.store_history(start, lines);

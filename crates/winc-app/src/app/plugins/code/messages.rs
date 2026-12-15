@@ -16,6 +16,7 @@ use super::marks;
 use super::nodes::{MAX_ID, PageIcons, Reader};
 use super::place::{FileRef, read_file_ref};
 use super::status::{self, StatusUpdate};
+use super::terminals;
 use crate::app::lsp::{LineToken, token_kind};
 use crate::app::plugins::pages::{
     Blob, MAX_BOX, MAX_CELL_TEXT, MAX_DEPTH, MAX_FIELD_TEXT, MAX_FRAMES, MAX_HOTSPOTS, MAX_IMAGE,
@@ -123,6 +124,11 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/getEditor", get_editor),
     ("winc/applyEdit", apply_edit),
     ("winc/run", host::run),
+    ("winc/openTerminal", terminals::open),
+    ("winc/terminalOutput", terminals::output),
+    ("winc/waitTerminal", terminals::wait),
+    ("winc/killTerminal", terminals::kill),
+    ("winc/releaseTerminal", terminals::release),
     ("winc/readFile", host::read_file),
     ("winc/writeFile", host::write_file),
     ("winc/getBaseline", super::buffers::get_baseline),
@@ -845,6 +851,8 @@ pub(super) enum Request {
     Language(LanguageRequest),
     /// 经编辑器缓冲区读写文件。
     Buffers(super::buffers::BufferRequest),
+    /// 打开和控制终端。
+    Terminal(terminals::TerminalRequest),
 }
 
 /// `winc/applyEdit` 的参数。

@@ -28,6 +28,7 @@ use crate::app::{App, UserEvent};
 
 mod plugin;
 
+pub(in crate::app) use code_plugin::PluginTerminal;
 #[cfg(all(test, unix))]
 pub(in crate::app) use plugin::run_background;
 pub(in crate::app) use plugin::{PluginCommandContext, background_process};
@@ -176,6 +177,10 @@ pub(super) struct RunStart {
     pub(super) label: String,
     /// 启动后替换的旧标签（编号）。
     pub(super) replaces: Option<u16>,
+    /// 事先为标签保留的编号，没有时启动时再分配。
+    pub(super) reserved: Option<u16>,
+    /// 新标签放在后面，不切换面板正在看的标签。
+    pub(super) quiet: bool,
 }
 
 /// 运行命令行用的 shell 属于哪一类：决定启动参数和引号规则。
@@ -803,6 +808,8 @@ impl App {
             banner,
             label,
             replaces: old.map(|(_, id, _)| id),
+            reserved: None,
+            quiet: false,
         });
         self.reveal_run_panel();
     }
@@ -974,6 +981,10 @@ impl App {
 
     /// 编号是 `id` 的运行配置标签的程序退出了：不在眼前时用标签上的小点提醒，失败时再提示一声。
     pub(super) fn run_tab_exited(&mut self, id: u16, code: i32) {
+        self.code_terminal_exited(id, Some(code));
+        if self.code_owns_terminal(id) {
+            return;
+        }
         let ran = (code == 0)
             .then(|| self.terminal.by_id(id).filter(|tab| !tab.stopped))
             .flatten()
@@ -1042,6 +1053,7 @@ impl super::TerminalPanel {
     }
 }
 
+mod code_plugin;
 mod remote;
 mod script;
 

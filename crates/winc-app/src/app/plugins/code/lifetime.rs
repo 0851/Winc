@@ -180,6 +180,7 @@ impl App {
         code.staged.retain(|_, s| s.plugin != plugin);
         process.stop();
         let generation = process.generation;
+        let terminals: Vec<u16> = process.terminals.alive().collect();
         let followed = std::mem::take(&mut process.followed);
         self.detach_pages(Some(plugin));
         let Some(plugins) = &mut self.plugins else {
@@ -206,6 +207,7 @@ impl App {
         } else if repaint {
             self.request_redraw();
         }
+        self.code_terminals_stop(terminals);
         self.code_asks_tick();
     }
 
@@ -216,8 +218,10 @@ impl App {
             return;
         };
         let mut usage = Vec::new();
+        let mut terminals = Vec::new();
         for (id, process) in &mut plugins.code.running {
             process.stop();
+            terminals.extend(process.terminals.alive());
             usage.extend(plugins.pages.release_assets(id));
         }
         let mut code = std::mem::take(&mut plugins.code);
@@ -233,6 +237,7 @@ impl App {
         plugins.timers = Default::default();
         self.preview.pages = Default::default();
         self.editor.watch_plugin_documents(false);
+        self.code_terminals_stop(terminals);
         self.code_asks_tick();
     }
 

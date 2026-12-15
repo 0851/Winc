@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::app::plugins::code::{
-    self, colors, completion, documents, language, lifetime, nodes, process,
+    self, colors, completion, documents, language, lifetime, nodes, process, terminals,
 };
 use crate::app::plugins::pages::controls::InputKeys;
 use crate::app::plugins::{page_images, pages};
@@ -157,6 +157,10 @@ fn limits() -> Json {
         ("diffJobs", number(diffs::MAX_RUNNING)),
         ("fileJobs", number(host::MAX_JOBS)),
         ("runJobs", number(host::MAX_JOBS)),
+        ("terminals", number(terminals::MAX_TERMINALS)),
+        ("terminalReads", number(terminals::MAX_READS)),
+        ("terminalEnv", number(terminals::MAX_ENV)),
+        ("terminalOutput", number(terminals::MAX_OUTPUT)),
         ("lspRequestMs", number(language::TIMEOUT_MS)),
         ("lspRequests", number(language::MAX_CALLS)),
         ("lspResultBytes", number(language::MAX_RESULT)),
@@ -203,7 +207,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(38.0)),
+        ("revision", Json::Number(39.0)),
         ("documentView", code::views::capability()),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
@@ -248,6 +252,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/activeEditorChanged",
                 "winc/statusClicked",
                 "winc/diffClosed",
+                "winc/terminalExited",
                 "$/cancelRequest",
                 "winc/saveFinished",
                 "winc/releaseView",
@@ -391,6 +396,13 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/showPick", "items.detail placeholder selected"),
                 ("winc/showInput", "value placeholder password"),
                 ("winc/run", "cwd stdin timeout"),
+                ("winc/openTerminal", "cwd env title show id"),
+                (
+                    "winc/terminalOutput",
+                    "limit output truncated exitStatus exitStatus.code",
+                ),
+                ("winc/waitTerminal", "code"),
+                ("winc/terminalExited", "id code"),
                 ("winc/setDirty", "page tab dirty version edits checkpoint"),
                 ("winc/setFileMarks", "replace"),
                 (

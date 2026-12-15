@@ -124,6 +124,8 @@ enum Request {
     Errors,
     /// 失败命令的输出，认出的报错位置变成诊断。
     Problems,
+    /// 插件读取终端输出：整个终端的内容，包含回滚缓冲和屏幕上的行。
+    Plugin,
 }
 
 /// 标签栏上可以点的东西，画的时候记下位置（[`TerminalPanel::hits`]）。
@@ -436,6 +438,12 @@ impl TerminalPanel {
         };
         self.put_group(index, all, at);
         Some((index, false))
+    }
+
+    /// 分配一个新的终端标签编号。
+    fn reserve_id(&mut self) -> u16 {
+        self.next_id = self.next_id.wrapping_add(1);
+        self.next_id
     }
 
     /// 向辅助进程要 `tab` 的历史行 `range`，记下要来干什么。
@@ -1039,6 +1047,7 @@ impl App {
     /// 清理已删除标签的相关状态：还没回来的取行请求（辅助进程不会再答）、查找、F8、报错变成的
     /// 诊断、链接、改名字的输入框。焦点在它的输入框里时回到终端。
     pub(in crate::app::terminal) fn forget_terminal_tab(&mut self, id: u16) {
+        self.code_terminal_gone(id);
         let t = &mut self.terminal;
         t.requests.retain(|&(_, tab, _)| tab != id);
         if t.find.as_ref().is_some_and(|f| f.tab == id) {

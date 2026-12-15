@@ -770,6 +770,10 @@ impl App {
                         job.cancel_request(&id);
                     }
                     process.diffs.cancel_request(&id);
+                    if process.terminals.cancel(&id) {
+                        let (code, message) = host::cancelled();
+                        process.send(messages::error_response(id.clone(), code, &message), now);
+                    }
                     if process.asking.as_ref().is_some_and(|a| a.id == id) {
                         process.asking = None;
                         let (code, message) = host::cancelled();
