@@ -259,10 +259,7 @@ fn fetch_community_plugins(locale: Locale) -> CommunityOutcome {
     match github::api_get(SEARCH_URL, &[], FETCH_TIMEOUT, limit)
         .and_then(|body| parse_search_response(&body))
     {
-        Ok(mut plugins) => {
-            localized::enrich(&mut plugins, locale);
-            CommunityOutcome::Loaded(plugins)
-        }
+        Ok(plugins) => CommunityOutcome::Loaded(localized::enrich(plugins, locale)),
         Err(error) => CommunityOutcome::Failed(error),
     }
 }

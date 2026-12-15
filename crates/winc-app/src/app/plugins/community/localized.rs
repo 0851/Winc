@@ -3,7 +3,8 @@
 //! 每个仓库最多一次接口请求（目录树），其余文件都经 `raw.githubusercontent.com` 取回。只含
 //! 一个插件的仓库读取它的 `plugin.json`，名称或简介是 `%键%` 引用时再按界面语言的回退顺序
 //! 取回需要的语言文件。已取回的目录树、清单和语言文件按仓库缓存，仓库的推送时间不变时不再
-//! 请求。任何一步失败都让仓库保持可见并使用仓库简介。
+//! 请求。任何一步失败都让仓库保持可见并使用仓库简介。目录树读取成功而其中没有插件的仓库从
+//! 列表中去掉。
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -157,20 +158,30 @@ fn resolve_slot(
     localize(&manifest, &tables, locale)
 }
 
-/// 处理单个仓库 `item`，返回它的名称与简介。`no_tree` 为真时不请求目录树。目录树请求因频率
-/// 限制或离线失败后设置 `no_tree`，其余仓库不再请求目录树。
-fn resolve(item: &CommunityPlugin, locale: Locale, no_tree: &AtomicBool) -> Option<Localized> {
+/// 单个仓库的处理结果。
+enum Found {
+    /// 目录树读取成功而其中没有插件。
+    NoPlugin,
+    /// 仓库保留在列表中，附带解析出的名称与简介。
+    Listed(Option<Localized>),
+}
+
+/// 处理单个仓库 `item`，返回它是否保留以及它的名称与简介。
+///
+/// `no_tree` 为真时不请求目录树。目录树请求因频率限制或离线失败后设置 `no_tree`，其余仓库不再
+/// 请求目录树。
+fn resolve(item: &CommunityPlugin, locale: Locale, no_tree: &AtomicBool) -> Found {
     let mut entry = match lookup(&item.full_name, &item.pushed_stamp) {
         Some(entry) => entry,
-        None if no_tree.load(Ordering::Relaxed) => return None,
+        None if no_tree.load(Ordering::Relaxed) => return Found::Listed(None),
         None => {
             let slots = match read_tree(&item.full_name) {
                 Ok(slots) => slots,
                 Err(CommunityError::RateLimited { .. } | CommunityError::Offline) => {
                     no_tree.store(true, Ordering::Relaxed);
-                    return None;
+                    return Found::Listed(None);
                 }
-                Err(CommunityError::Other(_)) => return None,
+                Err(CommunityError::Other(_)) => return Found::Listed(None),
             };
             let entry = Cached {
                 stamp: item.pushed_stamp.clone(),
@@ -181,7 +192,10 @@ fn resolve(item: &CommunityPlugin, locale: Locale, no_tree: &AtomicBool) -> Opti
             entry
         }
     };
-    let result = match entry.slots.as_slice() {
+    if entry.slots.is_empty() {
+        return Found::NoPlugin;
+    }
+    let localized = match entry.slots.as_slice() {
         [slot] => {
             let slot = slot.clone();
             resolve_slot(&item.full_name, &slot, &mut entry, locale)
@@ -189,7 +203,7 @@ fn resolve(item: &CommunityPlugin, locale: Locale, no_tree: &AtomicBool) -> Opti
         _ => None,
     };
     store(&item.full_name, entry);
-    result.filter(|found| found.name.is_some() || found.description.is_some())
+    Found::Listed(localized.filter(|found| *found != Localized::default()))
 }
 
 /// 用最多 [`WORKERS`] 个线程对 `items` 逐项运行 `work`，结果与 `items` 顺序一致。
@@ -219,26 +233,39 @@ fn run_all<T: Send>(
         .collect()
 }
 
-/// 为刚解析的搜索结果 `items` 补全按界面语言 `locale` 显示的名称与简介。
+/// 为刚解析的搜索结果 `items` 补全按界面语言 `locale` 显示的名称与简介，并去掉目录树中没有
+/// 插件的仓库。
 ///
 /// 先清理缓存中不在 `items` 里的仓库。目录树请求因频率限制或离线失败后，其余仓库不再请求
-/// 目录树，保持仓库简介。
-pub(super) fn enrich(items: &mut [CommunityPlugin], locale: Locale) {
+/// 目录树，保持仓库简介并留在列表中。
+pub(super) fn enrich(items: Vec<CommunityPlugin>, locale: Locale) -> Vec<CommunityPlugin> {
     cache().retain(|name, _| items.iter().any(|item| item.full_name == *name));
     let no_tree = AtomicBool::new(false);
-    let found = run_all(items, |item| resolve(item, locale, &no_tree));
-    for (item, found) in items.iter_mut().zip(found) {
-        item.localized = found.flatten();
+    let found = run_all(&items, |item| resolve(item, locale, &no_tree));
+    let mut listed = Vec::with_capacity(items.len());
+    for (mut item, found) in items.into_iter().zip(found) {
+        match found {
+            Some(Found::NoPlugin) => {}
+            Some(Found::Listed(localized)) => {
+                item.localized = localized;
+                listed.push(item);
+            }
+            None => listed.push(item),
+        }
     }
+    listed
 }
 
 /// 按新的界面语言 `locale` 重新解析 `items` 的名称与简介，只使用缓存的目录树，不发出接口
-/// 请求。没有缓存的仓库使用仓库简介。
+/// 请求。没有缓存的仓库使用仓库简介。列表中的仓库都保留。
 pub(super) fn relocalize(mut items: Vec<CommunityPlugin>, locale: Locale) -> Vec<CommunityPlugin> {
     let no_tree = AtomicBool::new(true);
     let found = run_all(&items, |item| resolve(item, locale, &no_tree));
     for (item, found) in items.iter_mut().zip(found) {
-        item.localized = found.flatten();
+        item.localized = match found {
+            Some(Found::Listed(localized)) => localized,
+            Some(Found::NoPlugin) | None => None,
+        };
     }
     items
 }
