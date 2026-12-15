@@ -1,15 +1,19 @@
-//! 社区插件仓库中各插件的介绍（`OVERVIEW.md`）：只在用户打开时取回，在只读的阅读标签中显示。
+//! 社区插件仓库中各插件的介绍（`OVERVIEW.md` 与 `OVERVIEW.zh-CN.md` 这类按语言区分的文件）：
+//! 只在用户打开时取回，在只读的阅读标签中显示。
 //!
 //! 一次接口请求读取默认分支的完整目录树（`git/trees/HEAD?recursive=1`），按安装时的规则找出
 //! 插件目录及其中的介绍：根目录有 `plugin.json` 时整个仓库是一个插件，否则是第一层子目录中各个
-//! 含有 `plugin.json` 的目录。介绍经 `raw.githubusercontent.com` 取回，这类请求不计入接口的
-//! 限额，也从不带令牌。介绍中的相对链接和图片不解析、不读取。
+//! 含有 `plugin.json` 的目录。每个插件优先取与界面语言一致的介绍，没有时取 `OVERVIEW.md`。
+//! 介绍经 `raw.githubusercontent.com` 取回，这类请求不计入接口的限额，也从不带令牌。介绍中的
+//! 相对链接和图片不解析、不读取。
 
 use winc_editor::Reading;
 
 use super::readme::{repo_parts, tab_error};
 use super::*;
-use crate::app::plugins::docs::{DocSource, MAX_OVERVIEW_BYTES, PluginDocEvent, is_overview_name};
+use crate::app::plugins::docs::{
+    DocSource, MAX_OVERVIEW_BYTES, PluginDocEvent, choose_overview, overview_tag,
+};
 use crate::app::plugins::sources::{plugin_dir_name, within_limit};
 
 /// 目录树响应体的长度上限（字节），8 MiB。接口截断目录树之前的响应不超过这个大小。
@@ -23,8 +27,16 @@ const MANIFEST: &str = "plugin.json";
 pub(crate) struct OverviewSlot {
     /// 插件所在的第一层目录名，插件位于仓库根目录时为空。
     pub(crate) folder: String,
-    /// 介绍文件在仓库中的路径，没有介绍或介绍超过 [`MAX_OVERVIEW_BYTES`] 时为 `None`。
-    pub(crate) overview: Option<String>,
+    /// 全部介绍文件，包含语言标签（`OVERVIEW.md` 没有标签）与在仓库中的路径，按路径排序。
+    /// 超过 [`MAX_OVERVIEW_BYTES`] 的文件不在其中。
+    pub(crate) overviews: Vec<(Option<String>, String)>,
+}
+
+impl OverviewSlot {
+    /// 返回界面语言 `locale` 应显示的介绍在仓库中的路径，没有介绍时为 `None`。
+    pub(crate) fn overview(&self, locale: winc_i18n::Locale) -> Option<&str> {
+        choose_overview(&self.overviews, locale).map(String::as_str)
+    }
 }
 
 /// 返回仓库 `full_name` 默认分支完整目录树的接口地址，名称无效时返回 `None`。
@@ -72,24 +84,24 @@ impl Entry<'_> {
     }
 }
 
-/// 在 `entries` 中找出目录前缀 `prefix`（以 `/` 结尾，根目录为空）下的介绍文件。超过
-/// [`MAX_OVERVIEW_BYTES`] 的不算。
-fn find_overview(entries: &[Entry<'_>], prefix: &str) -> Option<String> {
-    entries
-        .iter()
+/// 在 `entries` 中找出目录前缀 `prefix`（以 `/` 结尾，根目录为空）下的全部介绍文件，按路径
+/// 排序。超过 [`MAX_OVERVIEW_BYTES`] 的不算。
+fn find_overviews(entries: &[Entry<'_>], prefix: &str) -> Vec<(Option<String>, String)> {
+    let mut found: Vec<(Option<String>, String)> = (entries.iter())
         .filter(|entry| entry.regular())
         .filter(|entry| {
             entry
                 .size
                 .is_some_and(|size| size <= MAX_OVERVIEW_BYTES as f64)
         })
-        .find(|entry| {
-            entry
-                .path
-                .strip_prefix(prefix)
-                .is_some_and(|name| !name.contains('/') && is_overview_name(name))
+        .filter_map(|entry| {
+            let name = entry.path.strip_prefix(prefix)?;
+            let tag = overview_tag(name).filter(|_| !name.contains('/'))?;
+            Some((tag, entry.path.to_owned()))
         })
-        .map(|entry| entry.path.to_owned())
+        .collect();
+    found.sort_by(|a, b| a.1.cmp(&b.1));
+    found
 }
 
 /// 解析目录树接口的响应体，按安装时的规则返回仓库中的插件，按目录名排序。
@@ -122,10 +134,10 @@ pub(crate) fn parse_tree(body: &[u8]) -> Result<Vec<OverviewSlot>, CommunityErro
         .iter()
         .any(|entry| entry.path == MANIFEST && entry.regular())
     {
-        let overview = find_overview(&entries, "");
+        let overviews = find_overviews(&entries, "");
         return Ok(vec![OverviewSlot {
             folder: String::new(),
-            overview,
+            overviews,
         }]);
     }
     // 截断的目录树可能缺少某些插件目录中的清单，无法按安装的规则确定插件。
@@ -146,7 +158,7 @@ pub(crate) fn parse_tree(body: &[u8]) -> Result<Vec<OverviewSlot>, CommunityErro
     Ok(folders
         .into_iter()
         .map(|folder| OverviewSlot {
-            overview: find_overview(&entries, &format!("{folder}/")),
+            overviews: find_overviews(&entries, &format!("{folder}/")),
             folder: folder.to_owned(),
         })
         .collect())
@@ -206,21 +218,21 @@ pub(crate) fn overview_text(items: &[(String, Option<String>)]) -> String {
     out
 }
 
-/// 取回仓库 `full_name` 中各插件的介绍并写成 Markdown。
+/// 取回仓库 `full_name` 中各插件在界面语言 `locale` 下的介绍并写成 Markdown。
 ///
 /// # Errors
 ///
 /// 名称无效、目录树或某个介绍未能取回时返回原因。
-fn fetch_overview(full_name: &str) -> Result<String, CommunityError> {
+fn fetch_overview(full_name: &str, locale: winc_i18n::Locale) -> Result<String, CommunityError> {
     let invalid = || CommunityError::Other(Failure::Invalid.message());
     let url = tree_url(full_name).ok_or_else(invalid)?;
     let accept = "Accept: application/vnd.github+json";
     let body = super::github::api_get(&url, &[accept], FETCH_TIMEOUT, MAX_TREE_BYTES)?;
     let mut items = Vec::new();
     for slot in parse_tree(&body)? {
-        let text = match slot.overview {
+        let text = match slot.overview(locale) {
             Some(path) => {
-                let url = raw_url(full_name, &path).ok_or_else(invalid)?;
+                let url = raw_url(full_name, path).ok_or_else(invalid)?;
                 let body = super::github::raw_get(&url, FETCH_TIMEOUT, MAX_OVERVIEW_BYTES)?;
                 parse_overview(body)
             }
@@ -276,7 +288,8 @@ impl App {
         self.fetch_community_overview(id, &full_name);
     }
 
-    /// 在后台取回仓库 `full_name` 中各插件的介绍，结果送回标签 `id`。
+    /// 在后台取回仓库 `full_name` 中各插件的介绍，结果送回标签 `id`。介绍的语言取调用时的界面
+    /// 语言。
     ///
     /// 没有事件循环（测试）时不请求网络。
     pub(in crate::app) fn fetch_community_overview(&mut self, id: DocumentId, full_name: &str) {
@@ -284,8 +297,9 @@ impl App {
             return;
         };
         let full_name = full_name.to_owned();
+        let locale = crate::current_locale();
         winc_editor::background::spawn_blocking(move || {
-            let event = PluginDocEvent::CommunityOverview(id, fetch_overview(&full_name));
+            let event = PluginDocEvent::CommunityOverview(id, fetch_overview(&full_name, locale));
             let _ = proxy.send_event(UserEvent::PluginDoc(Box::new(event)));
         });
     }

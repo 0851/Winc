@@ -180,7 +180,7 @@ pub fn settings_thumb(area: Rect, scroll: f32, max: f32) -> Option<Rect> {
 /// 插件目录中可以在只读的阅读标签中查看的文件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginDoc {
-    /// 介绍（`OVERVIEW.md`）。
+    /// 介绍（`OVERVIEW.md`，或与界面语言一致的 `OVERVIEW.zh-CN.md` 这类文件）。
     Overview,
     /// 说明文件（`README.md` 或 `README`）。
     Readme,

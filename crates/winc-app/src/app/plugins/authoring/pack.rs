@@ -1,8 +1,9 @@
 //! `winc plugin pack`：检查插件目录，没有错误时把插件可用的文件写成可安装的 zip 压缩包。
 //!
-//! 包中只有 `plugin.json`、`locales/` 中的语言文件、清单引用的文件、顶层的 `OVERVIEW.md`，以及
-//! 顶层以 `README`、`CHANGELOG`、`LICENSE` 开头的文件，都位于包的根目录。以点号开头的文件、
-//! 符号链接及其后的文件不打包。条目按路径排序，修改时间固定，相同的文件总是得到相同的压缩包。
+//! 包中只有 `plugin.json`、`locales/` 中的语言文件、清单引用的文件、顶层的 `OVERVIEW.md` 与
+//! `OVERVIEW.<语言>.md`（例如 `OVERVIEW.zh-CN.md`），以及顶层以 `README`、`CHANGELOG`、
+//! `LICENSE` 开头的文件，都位于包的根目录。以点号开头的文件、符号链接及其后的文件不打包。
+//! 条目按路径排序，修改时间固定，相同的文件总是得到相同的压缩包。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
