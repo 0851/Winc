@@ -68,10 +68,15 @@ impl App {
             return Vec::new();
         };
         let rows = self.plugin_key_rows().rows;
+        let scopes = self.row_scopes(&keymap::current(), edit.row);
         (rows.iter().enumerate())
             .filter(|&(index, row)| {
                 edit.row != RowId::Plugin(index)
-                    && row.keys.iter().any(|&keys| keymap::clashes(keys, new))
+                    && row.keys.iter().any(|&keys| {
+                        scopes
+                            .iter()
+                            .any(|&when| keymap::conflicts((keys, row.when), (new, when)))
+                    })
             })
             .map(|(index, _)| index)
             .collect()

@@ -526,13 +526,21 @@ impl App {
             NextResult => self.next_result(false),
             PreviousResult => self.next_result(true),
 
-            RenameFile | DeleteFile | DeleteFilePermanently | FindInFolder => {
+            FindInFolder => {
+                let target = self
+                    .shortcut_target()
+                    .or_else(|| self.editor.root().map(Path::to_path_buf));
+                let Some(path) = target else {
+                    return false;
+                };
+                self.find_in_folder(&path);
+            }
+            RenameFile | DeleteFile | DeleteFilePermanently => {
                 let Some(path) = self.shortcut_target() else {
                     return false;
                 };
                 match action {
                     RenameFile => self.start_rename(&path),
-                    FindInFolder => self.find_in_folder(&path),
                     // 文件树里删除选中的各项。
                     _ if self.focus == Focus::Tree => {
                         let paths = self.tree_targets();

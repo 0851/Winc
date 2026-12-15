@@ -602,7 +602,7 @@ impl Action {
     /// 返回没有预设快捷键时，自定义绑定的生效范围。
     pub(crate) fn unbound_scope(self) -> super::When {
         match self {
-            Self::CopyAsPrompt => super::When::Tree,
+            Self::CopyAsPrompt | Self::FindInFolder => super::When::Tree,
             Self::DiffCopyToLeft
             | Self::DiffCopyToRight
             | Self::GoToSupertypes

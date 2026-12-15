@@ -43,20 +43,12 @@ impl Binding {
                     && self.action.reaches_terminal())
     }
 
-    /// 改由绑定 `new` 使用同一个键时，这条绑定是否让出该键：两者抢同一个键，且这条绑定会在 `new`
-    /// 生效的区域里挡住它。
-    ///
-    /// 终端专用的绑定只在终端里生效，并在终端里优先于其他范围的同一个键（见 [`lookup_allowed`]）。
-    /// 因此终端专用的绑定与其他范围的绑定互不让出：焦点在终端里时执行终端专用的绑定，在终端以外
-    /// 执行其他范围的绑定。
+    /// 改由绑定 `new` 使用同一个键时，这条绑定是否让出该键，见 [`conflicts`]。
     pub fn yields_to(&self, new: &Binding) -> bool {
-        let clash = clashes((self.first, self.second), (new.first, new.second));
-        clash
-            && match (self.when == When::Terminal, new.when == When::Terminal) {
-                (true, true) => true,
-                (false, false) => self.when.overlaps(new.when),
-                _ => false,
-            }
+        conflicts(
+            ((self.first, self.second), self.when),
+            ((new.first, new.second), new.when),
+        )
     }
 
     /// 返回绑定在 `os` 上的显示文字；两段组合键的两段之间用空格连接。
@@ -70,4 +62,24 @@ impl Binding {
             None => self.first.label(os),
         }
     }
+}
+
+/// 两条 `(按键, 生效范围)` 是否存在无法通过「窄范围覆盖宽范围」自然共存的冲突。
+///
+/// 严格包含关系（如文件树 vs 全局、终端 vs 全局、Markdown vs 编辑区）在同为单键、同为两段
+/// 组合键，或窄范围为单键而宽范围为组合键时互不冲突：焦点在窄范围内优先执行窄范围绑定，
+/// 在其余区域执行宽范围绑定。例外：宽范围是单键而窄范围是两段组合键时，宽范围单键会在窄
+/// 范围内先于组合键触发（终端专用绑定除外，终端内优先按终端绑定处理），两者无法共存。
+pub fn conflicts((a_keys, a_when): (Keys, When), (b_keys, b_when): (Keys, When)) -> bool {
+    if !clashes(a_keys, b_keys) || !a_when.overlaps(b_when) {
+        return false;
+    }
+    let ((narrow_keys, narrow_when), (wide_keys, _)) = if a_when.strictly_narrows(b_when) {
+        ((a_keys, a_when), (b_keys, b_when))
+    } else if b_when.strictly_narrows(a_when) {
+        ((b_keys, b_when), (a_keys, a_when))
+    } else {
+        return true;
+    };
+    wide_keys.1.is_none() && narrow_keys.1.is_some() && narrow_when != When::Terminal
 }
