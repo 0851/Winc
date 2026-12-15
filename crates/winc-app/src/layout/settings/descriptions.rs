@@ -188,6 +188,7 @@ impl Setting {
             Setting::LatexFocus => Some(t!("settings-latex-focus-desc")),
             Setting::TerminalShell => Some(t!("settings-terminal-shell-desc")),
             Setting::TerminalCursorStyle => Some(t!("settings-terminal-cursor-style-desc")),
+            Setting::TerminalTheme => Some(t!("settings-terminal-theme-desc")),
             Setting::TerminalCursorBlinking => Some(t!("settings-terminal-cursor-blinking-desc")),
             Setting::TerminalCopyOnSelect => Some(t!("settings-terminal-copy-on-select-desc")),
             Setting::TerminalRightClick => Some(t!("settings-terminal-right-click-desc")),

@@ -713,6 +713,7 @@ impl App {
             | Setting::AutoSave
             | Setting::CursorStyle
             | Setting::TerminalCursorStyle
+            | Setting::TerminalTheme
             | Setting::SmoothCaret
             | Setting::Zoom
             | Setting::BackgroundImage
@@ -765,6 +766,7 @@ impl App {
                     Setting::TerminalTabPosition => MenuTarget::TerminalTabPosition,
                     Setting::TerminalOptionAsMeta => MenuTarget::OptionAsMeta,
                     Setting::TerminalRightClick => MenuTarget::RightClick,
+                    Setting::TerminalTheme => MenuTarget::TerminalTheme,
                     _ => MenuTarget::Font(setting),
                 };
                 self.settings.selected = setting;

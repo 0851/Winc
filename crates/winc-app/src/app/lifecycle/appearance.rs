@@ -131,6 +131,15 @@ impl App {
         Arc::clone(&self.themes.list(dark)[self.theme_slot(dark)].palette)
     }
 
+    /// 终端内容区使用的配色：按 `terminal.theme` 跟随窗口主题，或固定使用已选的浅色/深色主题。
+    pub(crate) fn terminal_palette(&self) -> Arc<Palette> {
+        match self.config.terminal_theme {
+            Some(ThemeChoice::Light) => self.theme_palette(false),
+            Some(ThemeChoice::Dark) => self.theme_palette(true),
+            Some(ThemeChoice::Auto) | None => Arc::clone(&self.palette),
+        }
+    }
+
     /// 切到 `theme` 对应的主题，终端跟着换配色。
     pub(in crate::app) fn set_theme(&mut self, theme: Theme) {
         let palette = self.theme_palette(theme == Theme::Dark);

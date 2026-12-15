@@ -391,7 +391,11 @@ impl SettingsPage {
                     ),
                     group(
                         t!("settings-group-cursor"),
-                        vec![S::TerminalCursorStyle, S::TerminalCursorBlinking],
+                        vec![
+                            S::TerminalTheme,
+                            S::TerminalCursorStyle,
+                            S::TerminalCursorBlinking,
+                        ],
                     ),
                     group(
                         t!("settings-group-panel"),
@@ -711,7 +715,10 @@ impl Setting {
             S::TerminalSize | S::TerminalFontWeight | S::TerminalCopyOnSelect => {
                 SettingsPage::Terminal
             }
-            S::TerminalRightClick | S::TerminalCursorStyle | S::TerminalCursorBlinking => {
+            S::TerminalRightClick
+            | S::TerminalTheme
+            | S::TerminalCursorStyle
+            | S::TerminalCursorBlinking => {
                 SettingsPage::Terminal
             }
             S::TerminalConfirmClose

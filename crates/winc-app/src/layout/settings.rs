@@ -347,6 +347,8 @@ pub enum Setting {
     TerminalFontWeight,
     /// 终端默认光标形状（`terminal.cursorStyle`）。
     TerminalCursorStyle,
+    /// 终端外观配色（跟随主题 / 浅色 / 深色）。
+    TerminalTheme,
     /// 终端默认光标是否闪烁（`terminal.cursorBlinking`）。
     TerminalCursorBlinking,
     /// 终端中选中文字时自动复制。

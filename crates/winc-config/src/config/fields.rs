@@ -680,6 +680,29 @@ const TERMINAL: &[Field] = &[
         write: |config| config.terminal_size.map(number),
     },
     weight_field!(terminal_font_weight),
+    Field {
+        key: "theme",
+        hint: Hint::String,
+        read: |config, value, name, problems| {
+            config.terminal_theme = match value.as_str() {
+                Some("auto") => Some(ThemeChoice::Auto),
+                Some("light") => Some(ThemeChoice::Light),
+                Some("dark") => Some(ThemeChoice::Dark),
+                _ => {
+                    problems.push(t!("config-theme-invalid", name = name));
+                    None
+                }
+            }
+        },
+        write: |config| {
+            let value = match config.terminal_theme? {
+                ThemeChoice::Auto => "auto",
+                ThemeChoice::Light => "light",
+                ThemeChoice::Dark => "dark",
+            };
+            Some(Json::String(value.into()))
+        },
+    },
     cursor_style_field!(terminal_cursor_style),
     bool_field!("cursorBlinking", terminal_cursor_blinking),
     string_field!("shell", terminal_shell),

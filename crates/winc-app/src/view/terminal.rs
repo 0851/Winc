@@ -107,16 +107,35 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
     icons::terminal(frame, (icon_x + 6.0, cy), p.text_muted, card);
 }
 
+/// 临时切换到终端配色执行 `f`，结束后恢复窗口配色。
+fn with_terminal_palette<R>(app: &mut App, f: impl FnOnce(&mut App) -> R) -> R {
+    let next = app.terminal_palette();
+    let saved = std::mem::replace(&mut app.palette, next);
+    let out = f(app);
+    app.palette = saved;
+    out
+}
+
 /// 绘制标签栏和内容区，查找条之外的部分。
 ///
 /// 分栏时各栏依次换进来绘制，正在用的一栏最后画，它的按钮留在 `hits.terminal` 里。
 fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
     let palette = std::sync::Arc::clone(&app.palette);
+    let term_palette = app.terminal_palette();
     let p = &*palette;
     for dock in Dock::ALL {
         let card = app.terminal_dock_card(dock);
         if card.w > 0.0 && card.h > 0.0 {
-            frame.surface(card, p.editor_bg);
+            let target_bg = if app.shown_aux_tab_in(dock).is_some() {
+                p.editor_bg
+            } else {
+                term_palette.editor_bg
+            };
+            if let Some(bg) = app.terminal_dock_bg(dock, Some(target_bg)) {
+                frame.surface(card, bg);
+            }
+        } else {
+            app.terminal_dock_bg(dock, None);
         }
     }
     // 显示辅助标签的面板只画第一栏的标签栏，下面是标签的内容。
@@ -141,6 +160,12 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
                     || app.shown_aux_tab_in(app.terminal.group_dock(at)).is_none())
         })
         .collect();
+    let dock_fade = |app: &App, dock| {
+        app.terminal
+            .dock(dock)
+            .theme_fade
+            .map_or(1.0, |(_, _, clock)| clock.progress())
+    };
     let previous = std::mem::take(&mut app.hits.terminal);
     for at in groups
         .iter()
@@ -154,14 +179,17 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
         if elsewhere && under != Some(at) {
             app.pointer.hover = Hover::None;
         }
+        let fade = dock_fade(app, app.terminal.group_dock(at));
         app.with_terminal_group(at, |app| {
-            if aux_groups.contains(&at) {
-                app.note_terminal_tabs();
-                let card = app.terminal_dock_card(app.terminal.group_dock(at));
-                draw_header(app, frame, card);
-            } else {
-                draw_group(app, frame, cards[at]);
-            }
+            frame.with_opacity(fade, |frame| {
+                if aux_groups.contains(&at) {
+                    app.note_terminal_tabs();
+                    let card = app.terminal_dock_card(app.terminal.group_dock(at));
+                    draw_header(app, frame, card);
+                } else {
+                    with_terminal_palette(app, |app| draw_group(app, frame, cards[at]));
+                }
+            });
             app.hits.terminal_groups[at].clone_from(&app.hits.terminal);
         });
         app.pointer.hover = hover;
@@ -174,18 +202,24 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
         };
     }
     if app.docked_search_shown() {
-        workspace::search_dialog::draw_dock(app, frame);
+        let dock = app.aux_tab_dock(crate::app::AuxTab::Result(None));
+        frame.with_opacity(dock_fade(app, dock), |frame| {
+            workspace::search_dialog::draw_dock(app, frame);
+        });
     }
     if app.outline_tab_shown() {
-        workspace::outline::draw_outline(app, frame);
+        let dock = app.aux_tab_dock(crate::app::AuxTab::Outline);
+        frame.with_opacity(dock_fade(app, dock), |frame| {
+            workspace::outline::draw_outline(app, frame);
+        });
     }
     // 分栏之间的分隔线，悬停或拖动时加深。
     let active = app.active_terminal_group_split();
     for (i, line) in app.terminal_group_dividers().into_iter().enumerate() {
         let color = if active == Some(i) {
-            p.accent
+            term_palette.accent
         } else {
-            p.border
+            term_palette.border
         };
         frame.rect(line, color);
     }
@@ -213,10 +247,12 @@ pub(in crate::view) fn draw_editor_terminal(app: &mut App, frame: &mut Frame<'_>
     let previous = std::mem::take(&mut app.hits.terminal);
     app.hits.terminal = Vec::new();
     app.with_terminal_group(at, |app| {
-        frame.surface(app.layout.editor, app.palette.editor_bg);
-        draw_editor_rename(app, frame);
-        draw_panes(app, frame);
-        draw_find(app, frame);
+        with_terminal_palette(app, |app| {
+            frame.surface(app.layout.editor, app.palette.editor_bg);
+            draw_editor_rename(app, frame);
+            draw_panes(app, frame);
+            draw_find(app, frame);
+        });
         app.hits.terminal_groups[at].clone_from(&app.hits.terminal);
     });
     if !focused {

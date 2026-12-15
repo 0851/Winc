@@ -300,6 +300,9 @@ impl App {
             MenuTarget::RightClick => (0..winc_config::TerminalRightClick::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::RightClick(i), true))
                 .collect(),
+            MenuTarget::TerminalTheme => (0..winc_config::ThemeChoice::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::TerminalTheme(i), true))
+                .collect(),
             &MenuTarget::Font(setting) => font_menu(setting, self.font_value(setting).as_deref()),
             &MenuTarget::LspServer(id, slot) => self.lsp_server_menu(id, slot),
             MenuTarget::AddLspLanguage => self.lsp_language_menu(),
@@ -1128,6 +1131,7 @@ impl App {
                 | MenuTarget::TerminalTabPosition
                 | MenuTarget::OptionAsMeta
                 | MenuTarget::RightClick
+                | MenuTarget::TerminalTheme
                 | MenuTarget::Font(_)
                 | MenuTarget::LspServer(..)
                 | MenuTarget::Tool(..)
@@ -1163,6 +1167,7 @@ impl App {
             MenuTarget::TerminalTabPosition => Some(Setting::TerminalTabPosition),
             MenuTarget::OptionAsMeta => Some(Setting::TerminalOptionAsMeta),
             MenuTarget::RightClick => Some(Setting::TerminalRightClick),
+            MenuTarget::TerminalTheme => Some(Setting::TerminalTheme),
             MenuTarget::Font(setting) => Some(setting),
             _ => None,
         };

@@ -481,6 +481,7 @@ impl App {
             let state = self.terminal.dock_mut(dock);
             settle(&mut state.motion, |m| m.clock);
             settle(&mut state.grow, |c| *c);
+            settle(&mut state.theme_fade, |(_, _, c)| *c);
         }
         settle(&mut self.preview.markdown.motion, |m| m.clock);
         settle(&mut self.http.finished, |f| f.clock);
@@ -605,8 +606,10 @@ impl App {
             || self.terminal.strip.animating()
             || self.terminal.primary.motion.is_some()
             || self.terminal.primary.grow.is_some()
+            || self.terminal.primary.theme_fade.is_some()
             || self.terminal.other.motion.is_some()
             || self.terminal.other.grow.is_some()
+            || self.terminal.other.theme_fade.is_some()
             || self.motion.module_fx.moving()
             || self.motion.tool_fold.moving()
             || self.scrollbars_animating()

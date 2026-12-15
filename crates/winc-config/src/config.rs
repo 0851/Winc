@@ -376,6 +376,8 @@ pub struct Config {
     pub terminal_font_weight: Option<u16>,
     /// 程序未指定时使用的终端光标形状，默认为方块。
     pub terminal_cursor_style: Option<CursorStyle>,
+    /// 终端的外观配色（`auto` 跟随主题、`light` 浅色、`dark` 深色），默认跟随主题。
+    pub terminal_theme: Option<ThemeChoice>,
     /// 程序未指定时终端光标是否闪烁，默认为是。
     pub terminal_cursor_blinking: Option<bool>,
     /// 终端回滚缓冲的行数。
@@ -995,6 +997,11 @@ pub enum ThemeChoice {
     Dark,
     /// 强制使用浅色配色。
     Light,
+}
+
+impl ThemeChoice {
+    /// 全部选项（跟随 / 浅色 / 深色）。
+    pub const ALL: [ThemeChoice; 3] = [ThemeChoice::Auto, ThemeChoice::Light, ThemeChoice::Dark];
 }
 
 impl Config {
