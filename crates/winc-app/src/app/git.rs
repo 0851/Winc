@@ -1483,7 +1483,7 @@ impl App {
 
         let name = winc_editor::display_name(root).into_owned();
         let message = t!("git-trust-confirm", name = name);
-        let mut detail = t!("git-trust-confirm-detail").to_owned();
+        let mut detail = format!("{}\n\n{}", root.display(), t!("git-trust-confirm-detail"));
         detail.push('\n');
         // 详情中最多列出的配置项数（行）；取自调参：条目更多时详情的高度超出窗口。
         const SHOWN: usize = 8;
@@ -1548,6 +1548,57 @@ impl App {
         if let Some(git) = self.git.tool.get() {
             git.trust(root, fingerprint);
         }
+        self.sync_settings_listed();
+        self.git_refresh();
+    }
+
+    /// 撤销设置页中第 `index` 条已信任的 Git 仓库，并立即令所有窗口的该仓库回到未信任状态。
+    pub(in crate::app) fn untrust_git_repo(&mut self, index: usize) {
+        if let Some((root, _)) = self.state.trusted_repos().get(index).cloned() {
+            self.revoke_git_trust(Some(root));
+        }
+    }
+
+    /// 清除全部已信任的 Git 仓库，并立即令所有窗口的仓库回到未信任状态。
+    pub(in crate::app) fn clear_trusted_git_repos(&mut self) {
+        if !self.state.trusted_repos().is_empty() {
+            self.revoke_git_trust(None);
+        }
+    }
+
+    /// 持久化撤销 `root`（`None` 表示全部）的信任，并同步通知所有编辑器窗口立即失效。
+    fn revoke_git_trust(&mut self, root: Option<PathBuf>) {
+        let target = root.clone();
+        self.update_state(move |state| match target.as_deref() {
+            Some(path) => state.untrust_repo(path),
+            None => state.clear_trusted_repos(),
+        });
+        self.apply_git_untrust(root.as_deref());
+        if self.is_settings_window() {
+            self.link
+                .shared
+                .request(crate::winc::Request::GitUntrust(root));
+        }
+    }
+
+    /// 在本窗口中使对 `root`（`None` 表示全部）的 Git 信任失效并刷新状态。
+    pub(crate) fn apply_git_untrust(&mut self, root: Option<&Path>) {
+        match root {
+            Some(path) => {
+                self.state.untrust_repo(path);
+                if let Some(git) = self.git.tool.get() {
+                    git.untrust(path);
+                }
+            }
+            None => {
+                self.state.clear_trusted_repos();
+                if let Some(git) = self.git.tool.get() {
+                    git.clear_trusted();
+                }
+            }
+        }
+        self.git.asked_trust.clear();
+        self.sync_settings_listed();
         self.git_refresh();
     }
 

@@ -353,6 +353,16 @@ impl Git {
         self.lock().trusted.insert(root.to_path_buf(), fingerprint);
     }
 
+    /// 撤销内存中对仓库 `root` 配置的信任，使后续操作立即重新按不可信处理。
+    pub fn untrust(&self, root: &Path) {
+        self.lock().trusted.remove(root);
+    }
+
+    /// 清除内存中所有仓库的信任记录。
+    pub fn clear_trusted(&self) {
+        self.lock().trusted.clear();
+    }
+
     /// 仓库 `root` 的配置是否可以继续使用：没有会运行命令的设置，用户信任了现在的设置，或者
     /// 信任所有仓库（[`Git::trust_all`]）。
     ///

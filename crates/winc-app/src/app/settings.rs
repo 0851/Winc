@@ -290,6 +290,22 @@ impl App {
         self.open_from_settings(path);
     }
 
+    /// 同步设置页依赖运行态的动态列表（如已信任 Git 仓库），并使设置布局缓存失效。
+    pub(in crate::app) fn sync_settings_listed(&mut self) {
+        self.settings.listed.git_trusted_repos = self
+            .state
+            .trusted_repos()
+            .iter()
+            .map(|(path, _)| {
+                (
+                    winc_editor::display_name(path).into_owned(),
+                    path.display().to_string(),
+                )
+            })
+            .collect();
+        self.settings.cache = None;
+    }
+
     /// 打开设置；窗口模式下请求打开或聚焦全局单例的独立「设置」窗口，无头测试下在当前窗口内打开浮层。
     pub(crate) fn open_settings(&mut self) {
         self.open_settings_target(crate::winc::SettingsTarget::Default);
@@ -322,6 +338,12 @@ impl App {
 
     /// 在本窗口内打开设置（若已打开则直接定位）并切换到 `target` 指定的分类页、设置项或插件页。
     pub(crate) fn open_settings_local(&mut self, target: crate::winc::SettingsTarget) {
+        if self.is_settings_window()
+            && let Some(path) = self.store.state_path.as_deref()
+        {
+            winc_config::state_writer::flush();
+            self.state = winc_config::State::load_from(path);
+        }
         self.open_settings_now();
         match target {
             crate::winc::SettingsTarget::Default => {}
@@ -363,6 +385,7 @@ impl App {
         self.finish_name_input();
 
         self.settings.open = true;
+        self.sync_settings_listed();
         self.settings.custom_commit_prompt = !matches!(self.read_commit_prompt(), Ok(None));
         self.settings.motion = if self.is_settings_window() {
             None

@@ -400,48 +400,61 @@ impl SettingsPage {
                     group(t!("settings-group-behavior"), behavior),
                 ]
             }
-            SettingsPage::Git => vec![
-                group(
-                    t!("settings-group-git-basics"),
-                    vec![
-                        S::GitPath,
-                        S::GitOpenWorktree,
-                        S::GitLogPlacement,
-                        S::GitLogAllBranches,
-                        S::GitScanDepth,
-                        S::GitTrustAllRepositories,
-                    ],
-                ),
-                group(
-                    t!("settings-group-git-changes"),
-                    vec![
-                        S::GitStagingArea,
-                        S::GitConfirmCommitAll,
-                        S::GitTree,
-                        S::GitLineCounts,
-                        S::GitCommitHistory,
-                    ],
-                ),
-                group(
-                    t!("settings-group-diff"),
-                    vec![
-                        S::GitCombinedDiff,
-                        S::DiffInline,
-                        S::DiffCollapse,
-                        S::DiffIndentHeuristic,
-                        S::GitInlineBlame,
-                    ],
-                ),
-                group(
-                    t!("settings-group-remote"),
-                    vec![
-                        S::GitPullMode,
-                        S::GitConfirmPush,
-                        S::GitRememberCredentials,
-                        S::GitAutoFetch,
-                    ],
-                ),
-            ],
+            SettingsPage::Git => {
+                let mut groups = vec![
+                    group(
+                        t!("settings-group-git-basics"),
+                        vec![
+                            S::GitPath,
+                            S::GitOpenWorktree,
+                            S::GitLogPlacement,
+                            S::GitLogAllBranches,
+                            S::GitScanDepth,
+                            S::GitTrustAllRepositories,
+                        ],
+                    ),
+                    group(
+                        t!("settings-group-git-changes"),
+                        vec![
+                            S::GitStagingArea,
+                            S::GitConfirmCommitAll,
+                            S::GitTree,
+                            S::GitLineCounts,
+                            S::GitCommitHistory,
+                        ],
+                    ),
+                    group(
+                        t!("settings-group-diff"),
+                        vec![
+                            S::GitCombinedDiff,
+                            S::DiffInline,
+                            S::DiffCollapse,
+                            S::DiffIndentHeuristic,
+                            S::GitInlineBlame,
+                        ],
+                    ),
+                    group(
+                        t!("settings-group-remote"),
+                        vec![
+                            S::GitPullMode,
+                            S::GitConfirmPush,
+                            S::GitRememberCredentials,
+                            S::GitAutoFetch,
+                        ],
+                    ),
+                ];
+                // 放在 Git 设置页最底部，避免已信任仓库较多时把「更改 / 差异 / 远程」等常用设置挤到下方。
+                if !listed.git_trusted_repos.is_empty() {
+                    let mut rows: Vec<Setting> = (0..listed.git_trusted_repos.len())
+                        .map(S::GitTrustedRepo)
+                        .collect();
+                    if listed.git_trusted_repos.len() >= 2 {
+                        rows.push(S::GitClearTrustedRepos);
+                    }
+                    groups.push(group(t!("settings-group-git-trusted"), rows));
+                }
+                groups
+            }
             SettingsPage::Ai => {
                 let headers = listed.ai_headers.iter().map(|&name| S::AiHeader(name));
                 vec![
@@ -731,7 +744,10 @@ impl Setting {
             | S::GitAutoFetch
             | S::GitLogAllBranches => SettingsPage::Git,
             S::GitCommitHistory | S::GitLineCounts => SettingsPage::Git,
-            S::GitRememberCredentials | S::GitTrustAllRepositories => SettingsPage::Git,
+            S::GitRememberCredentials
+            | S::GitTrustAllRepositories
+            | S::GitTrustedRepo(_)
+            | S::GitClearTrustedRepos => SettingsPage::Git,
             S::GitGenerateCommitMessage
             | S::AiBaseUrl
             | S::AiApiKey

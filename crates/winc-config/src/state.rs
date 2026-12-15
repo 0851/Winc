@@ -1121,6 +1121,21 @@ impl State {
             .map(|&(_, fingerprint)| fingerprint)
     }
 
+    /// 返回所有已信任的 Git 仓库（路径与配置指纹），最近信任的在前。
+    pub fn trusted_repos(&self) -> &[(PathBuf, u64)] {
+        &self.trusted_repos
+    }
+
+    /// 撤销对 Git 仓库 `root` 的信任。
+    pub fn untrust_repo(&mut self, root: &Path) {
+        self.trusted_repos.retain(|(p, _)| p != root);
+    }
+
+    /// 清除全部已信任的 Git 仓库。
+    pub fn clear_trusted_repos(&mut self) {
+        self.trusted_repos.clear();
+    }
+
     /// 记下用户信任了指纹为 `fingerprint` 的 Git 仓库 `root` 配置，移到最前面。
     pub fn trust_repo(&mut self, root: &Path, fingerprint: u64) {
         self.trusted_repos.retain(|(p, _)| p != root);
@@ -1439,7 +1454,6 @@ fn window_json(frame: &WindowFrame) -> Json {
     Json::object(window)
 }
 
-/// 从 `state.json` 的 `window` 一节读出窗口的大小和位置；缺项或者数值不合理时为 `None`。
 /// 读取 `favoriteBranches`：每个仓库根目录对应一个字符串数组（`"local:<name>"` 或 `"remote:<name>"`）。
 fn favorite_branches(json: Option<&Json>) -> BTreeMap<PathBuf, Vec<(bool, String)>> {
     let Some(Json::Object(repos)) = json else {

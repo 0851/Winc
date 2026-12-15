@@ -56,6 +56,8 @@ pub struct Listed {
     pub remote_env: Vec<&'static str>,
     /// 「环境变量」一组列出的变量名，即 `remote_host` 的 `env` 中的各项，按名称排列。
     pub host_env: Vec<&'static str>,
+    /// 已信任的 Git 仓库列表：（目录名，完整路径），用于 Git 设置页撤销单个或清除全部。
+    pub git_trusted_repos: Vec<(String, String)>,
 }
 
 /// 设置项和组标题只保存 `&'static str`，[`kept`] 交出的文字记在这里，同一文字只保留一份。
@@ -74,12 +76,15 @@ pub(crate) fn kept(text: &str) -> &'static str {
     known.push(found);
     found
 }
-
 impl Listed {
-    /// 返回设置项 `setting` 的说明。「保存时格式化」有随插件变化的说明时用它。
+    /// 返回设置项 `setting` 的说明。「保存时格式化」有随插件变化的说明时用它；已信任仓库显示完整路径。
     pub(crate) fn description(&self, setting: Setting) -> Option<Cow<'_, str>> {
         match (setting, &self.format_on_save_note) {
             (Setting::FormatOnSave, Some(note)) => Some(Cow::Borrowed(note)),
+            (Setting::GitTrustedRepo(i), _) => self
+                .git_trusted_repos
+                .get(i)
+                .map(|(_, path)| Cow::Borrowed(path.as_str())),
             _ => setting.description(),
         }
     }
