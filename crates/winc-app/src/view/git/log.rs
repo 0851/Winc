@@ -34,7 +34,8 @@ use winc_i18n::t;
 use crate::app::Focus;
 use crate::app::git::log::{
     AUTHOR_PAD, AVATAR_W, LOG_FILTER_GAP, LOG_LIST_PAD, LogColumn, LogParts, LogPill, LogTarget,
-    SUBJECT_MIN, TextRun, details_top, list_time, log_author_width, short, since_label,
+    SUBJECT_MIN, TextRun, details_top, display_time, is_relative_time, list_time, log_author_width,
+    short, since_label,
 };
 use crate::app::{StatusEntry, StatusRow};
 use crate::icons::Direction;
