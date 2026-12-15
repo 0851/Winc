@@ -180,6 +180,9 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         } else if app_mut.overlays.picker.languages {
             let count = app_mut.editor.languages().len();
             t!("workspace-picker-languages", count = count)
+        } else if app_mut.overlays.picker.wsl_distros {
+            let count = crate::system::wsl_distributions().len();
+            t!("workspace-picker-wsl", count = count)
         } else if let Some(list) = &app_mut.overlays.picker.python {
             let count = list.found.len();
             t!("terminal-python-count", count = count)
@@ -229,6 +232,8 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         t!("workspace-picker-snippets-placeholder")
     } else if app.overlays.picker.languages {
         t!("workspace-picker-languages-placeholder")
+    } else if app.overlays.picker.wsl_distros {
+        t!("workspace-picker-wsl-placeholder")
     } else if app.overlays.picker.python.is_some() {
         t!("terminal-python-placeholder")
     } else if app.overlays.picker.notices {
@@ -286,6 +291,10 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.overlays.picker.languages {
         draw_language_rows(app, frame, &parts);
+        return;
+    }
+    if app.overlays.picker.wsl_distros {
+        draw_wsl_rows(app, frame, &parts);
         return;
     }
     if app.overlays.picker.python.is_some() {
@@ -747,6 +756,48 @@ fn draw_language_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         let at = (row.x + PICKER_TEXT_X, row);
         let clip = Rect::new(clip.x, clip.y, (right - clip.x).max(0.0), clip.h);
         marked_label(frame, app, app.fonts.ui, at, title, &marked, p.text, clip);
+    }
+}
+
+/// 绘制 WSL 发行版列表：每行开头是目录图标，名字中命中查询的字标出。
+fn draw_wsl_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    let p = &*app.palette;
+    let list = parts.list;
+    if app.overlays.picker.hits.is_empty() {
+        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
+        let message = t!("workspace-picker-no-matching-wsl");
+        ui_text(
+            frame,
+            app,
+            list.x + PICKER_TEXT_X,
+            row,
+            message,
+            p.text_dim,
+            list,
+        );
+        return;
+    }
+    let scroll = drawn_scroll(app.overlays.picker.scroll);
+    let distros = crate::system::wsl_distributions();
+    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+        let Some(name) = distros.get(app.overlays.picker.hits[i]) else {
+            continue;
+        };
+        let row = parts.row(i, scroll);
+        let clip = row.intersect(list);
+        draw_pick_row(app, frame, row, i, clip);
+        let cy = icon_center_y(app, row, app.fonts.ui);
+        let x = row.x + PICKER_ICON_X + (icons::FILE_WIDTH - icons::FOLDER_WIDTH) / 2.0;
+        icons::folder(frame, (x, cy - 6.0), false, p.folder, clip);
+        let marked = app.wsl_matched(i);
+        let at = (row.x + PICKER_TEXT_X, row);
+        let clip = Rect::new(
+            clip.x,
+            clip.y,
+            (row.right() - 14.0 - clip.x).max(0.0),
+            clip.h,
+        );
+        marked_label(frame, app, app.fonts.ui, at, name, &marked, p.text, clip);
     }
 }
 

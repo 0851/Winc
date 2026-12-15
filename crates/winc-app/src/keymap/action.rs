@@ -61,6 +61,8 @@ pub enum Action {
     ReloadFromDisk,
     OpenFile,
     OpenFolder,
+    /// 选择 WSL 发行版中的目录并打开（仅 Windows 且已安装发行版时可用）。
+    OpenWslFolder,
     /// 把一个目录加为窗口的附加目录。
     AddFolder,
     /// 把窗口中的目录另存为项目文件。
