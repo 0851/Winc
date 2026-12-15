@@ -154,15 +154,11 @@ impl Document {
         self.extra = view.extra;
         self.cursor_memory = view.cursor_memory;
         self.grown = view.grown;
-        // 十六进制视图的行数取自 `HexView::rows`，文档文本不反映它。
-        let rows = self
-            .hex
-            .as_ref()
-            .map_or(self.text.line_count(), |hex| hex.rows());
-        let last = rows.saturating_sub(1) as f64;
-        self.scroll_line = view.scroll_line.clamp(0.0, last.max(0.0));
-        self.scroll_x = view.scroll_x;
+        // 先恢复断行表，再按实际显示行数（含自动换行、折叠、日志、差异和十六进制）限制滚动位置。
         self.folds.put_wrap(view.wrap);
+        let last = self.row_count().saturating_sub(1) as f64;
+        self.scroll_line = view.scroll_line.clamp(0.0, last);
+        self.scroll_x = view.scroll_x;
     }
 
     /// 复制窗格 `from` 的视图状态给窗格 `pane`，不含自动换行的结果，之后它从这里开始。
