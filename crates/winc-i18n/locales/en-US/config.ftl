@@ -231,6 +231,7 @@ config-plugin-built-in-language = { $key } is { $value }, which is a built-in la
 config-plugin-not-built-in-language = { $key } is { $value }, which isn’t a built-in language. "extends" takes the id of a built-in language
 config-plugin-bad-target = { $key } is { $value }, expected a command id, "snippet:<plugin id>.<name>" or "dialog:<plugin id>.<dialog id>"
 config-plugin-unknown-command = { $key } is { $value }, which is neither a built-in command nor a command of this plugin
+config-plugin-unknown-install = { $key } is { $value }, which is not a command of this plugin
 config-plugin-unknown-dialog = { $key } is { $value }, which isn’t a dialog of this plugin
 config-plugin-shadows-builtin = { $key } is { $value }, which runs this plugin’s own command instead of the built-in command of the same name. Rename the plugin command to run the built-in
 config-plugin-dialog-target = { $key } is { $value }, but a dialog button can only run a command

@@ -18,7 +18,7 @@ pub const ROOT_FIELDS: &[&str] = &[
 ];
 
 /// 需要的程序对象（`requires` 的一项）的键，出现其他键时该项无效。
-pub const REQUIREMENT_FIELDS: &[&str] = &["program", "fallback", "message", "url"];
+pub const REQUIREMENT_FIELDS: &[&str] = &["program", "fallback", "message", "url", "install"];
 
 /// 只允许启动指定程序的权限对象的键，`args` 之外的键都必须出现。
 pub const PERMISSION_FIELDS: &[&str] = &["kind", "command", "args"];

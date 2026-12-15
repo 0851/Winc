@@ -214,6 +214,21 @@ impl Formatter {
         probes.entries.clear();
     }
 
+    /// 丢弃查到的结果（见 [`Formatter::forget_tools`]），并让 `place` 重新取得查找程序所用的
+    /// `PATH`：本机重新运行登录 shell，WSL 发行版和远端主机忘记记下的登录 `PATH`。用于安装
+    /// 程序之后。
+    ///
+    /// 本机要运行登录 shell，其他位置在下一次查找时才查询，应在后台线程调用。Windows 远端主机
+    /// 上服务进程的 `PATH` 取自进程环境，不会改变。
+    pub fn refresh_programs(&self, place: &ToolPlace) {
+        self.forget_tools();
+        match place {
+            ToolPlace::Local => self.0.shell.refresh(),
+            ToolPlace::Wsl(distro) => crate::wsl::forget_login_path(distro),
+            ToolPlace::Remote(target) => crate::remote_env::forget_login_path(target),
+        }
+    }
+
     /// 在后台查找 `place` 上本轮还没有查过的程序 `names`，一个位置一批只启动一次查询，查完后
     /// 调用 `done`。
     ///

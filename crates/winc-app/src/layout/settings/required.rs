@@ -27,6 +27,8 @@ pub(crate) struct RequiredRow {
     pub(crate) message: Option<String>,
     /// 安装或帮助页面的 `https://` 地址。
     pub(crate) url: Option<String>,
+    /// 安装该程序的命令的完整标识，命令存在时有。
+    pub(crate) install: Option<String>,
     /// 查找的结果。
     pub(crate) status: RequiredStatus,
 }
@@ -67,6 +69,13 @@ impl RequiredRow {
     pub(crate) fn link(&self) -> Option<&str> {
         self.url.as_deref().filter(|_| self.unresolved())
     }
+
+    /// 「安装」运行的命令的完整标识，只在确认找不到时有。
+    pub(crate) fn installable(&self) -> Option<&str> {
+        self.install
+            .as_deref()
+            .filter(|_| self.status == RequiredStatus::Missing)
+    }
 }
 
 impl RequiredStatus {
@@ -88,7 +97,9 @@ pub(crate) struct RequiredParts {
     pub(crate) line: Rect,
     /// 查找结果的文字，靠右。
     pub(crate) status: Rect,
-    /// 「安装方法…」链接，在查找结果左侧，在 `line` 中垂直居中，没有地址时为 `None`。
+    /// 「安装」，在查找结果左侧，在 `line` 中垂直居中，没有可运行的安装命令时为 `None`。
+    pub(crate) install: Option<Rect>,
+    /// 「安装方法…」链接，在「安装」或查找结果左侧，在 `line` 中垂直居中，没有地址时为 `None`。
     pub(crate) link: Option<Rect>,
     /// 说明的第一行，其后各行依次下移 [`SETTINGS_DESC_LINE`]。
     pub(crate) message: Rect,
@@ -106,10 +117,15 @@ impl RequiredParts {
         let right = row.right() - SETTINGS_INSET;
         let status_w = measure(item.status.label());
         let status = Rect::new(right - status_w, line.y, status_w, line.h);
+        let y = line.y + (line.h - REQUIRED_LINK_H) / 2.0;
+        let install = item.installable().map(|_| {
+            let w = measure(t!("settings-plugin-required-install"));
+            Rect::new(status.x - REQUIRED_GAP - w, y, w, REQUIRED_LINK_H)
+        });
         let link = item.link().map(|_| {
             let w = measure(t!("format-install-link"));
-            let y = line.y + (line.h - REQUIRED_LINK_H) / 2.0;
-            Rect::new(status.x - REQUIRED_GAP - w, y, w, REQUIRED_LINK_H)
+            let left = install.unwrap_or(status).x;
+            Rect::new(left - REQUIRED_GAP - w, y, w, REQUIRED_LINK_H)
         });
         let message = Rect::new(
             row.x + SETTINGS_INSET,
@@ -120,6 +136,7 @@ impl RequiredParts {
         Self {
             line,
             status,
+            install,
             link,
             message,
         }

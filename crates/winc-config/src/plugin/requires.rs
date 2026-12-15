@@ -33,6 +33,8 @@ pub struct Requirement {
     pub message: Option<String>,
     /// 安装或帮助页面的 `https://` 地址。
     pub url: Option<String>,
+    /// 安装该程序的本插件命令的标识，不含插件标识。命令是否存在由清单检查报告。
+    pub install: Option<String>,
 }
 
 /// 检查一项需要的程序时查找的对象。
@@ -211,6 +213,9 @@ fn parse(item: &Json, settings: &[Setting]) -> Result<Requirement, Issue> {
     if let Some(url) = url.as_deref().filter(|url| !valid_git_url(url)) {
         return Err(at(Reason::BadUrl(url.to_owned()), "url"));
     }
+    let install = optional_text(item, "install")?
+        .map(|id| super::check_local_id(id, "install"))
+        .transpose()?;
     Ok(Requirement {
         program,
         setting,
@@ -218,6 +223,7 @@ fn parse(item: &Json, settings: &[Setting]) -> Result<Requirement, Issue> {
         auto,
         message,
         url,
+        install,
     })
 }
 

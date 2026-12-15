@@ -514,6 +514,8 @@ pub(crate) enum Reason {
     BadTarget(String),
     /// 目标既不是内置命令，也不是本插件的命令。
     UnknownCommand(String),
+    /// `install` 不是本插件的命令。
+    UnknownInstall(String),
     /// 目标不是本插件的对话框。
     UnknownDialog(String),
     /// 不含点号的目标既是内置命令的名称，也是本插件的命令，运行的是本插件的命令。
@@ -1134,6 +1136,13 @@ impl Reason {
             Self::UnknownCommand(value) => {
                 t!(
                     "config-plugin-unknown-command",
+                    key = key,
+                    value = quoted(value)
+                )
+            }
+            Self::UnknownInstall(value) => {
+                t!(
+                    "config-plugin-unknown-install",
                     key = key,
                     value = quoted(value)
                 )

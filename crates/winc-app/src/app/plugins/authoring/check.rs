@@ -268,8 +268,9 @@ fn inspect(folder: &Path) -> Result<Report, String> {
     Ok(report)
 }
 
-/// 检查插件目录顶层的 `OVERVIEW.md`（文件名不区分大小写）：须是普通文件，不超过
-/// [`MAX_OVERVIEW_BYTES`]，且是有效的 UTF-8 文本。没有这个文件时不报告。
+/// 检查插件目录顶层的 `OVERVIEW.md` 与 `OVERVIEW.<语言>.md`（例如 `OVERVIEW.zh-CN.md`，文件名
+/// 不区分大小写）：须是普通文件，不超过 [`MAX_OVERVIEW_BYTES`]，且是有效的 UTF-8 文本。没有
+/// 这类文件时不报告。
 fn check_overview(report: &mut Report) {
     let Ok(entries) = fs::read_dir(&report.root) else {
         return;

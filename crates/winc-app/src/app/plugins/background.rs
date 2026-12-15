@@ -69,6 +69,8 @@ pub(in crate::app) struct BackgroundCommand {
 pub(in crate::app) struct StartedRun {
     pub(in crate::app) run: u64,
     pub(in crate::app) plugin: String,
+    /// 命令的完整标识。
+    pub(in crate::app) command: String,
     pub(in crate::app) cancel: Cancel,
     pub(in crate::app) live: LiveOutput,
     /// 有了待写入输出记录的行时用来通知本窗口，测试中为 `None`。
@@ -123,6 +125,8 @@ pub(crate) struct PluginCommandFinished {
     run: u64,
     /// 所属插件的标识。
     plugin: String,
+    /// 命令的完整标识。
+    command: String,
     /// 运行是否被停止。
     stopped: bool,
     /// 写入插件输出记录的结束一行：结束时间和结束方式。
@@ -320,6 +324,7 @@ impl BackgroundCommand {
             title,
             run: self.started.run,
             plugin: self.started.plugin,
+            command: self.started.command,
             stopped,
             end,
             status,
@@ -369,6 +374,7 @@ impl App {
         self.write_plugin_log(&done.plugin, done.run, &done.title, (&text, dropped));
         self.refresh_plugin_runs();
         self.request_redraw();
+        let installed = (!done.stopped && done.failure.is_none()).then(|| done.command.clone());
         let count = done.problems.as_ref().map(PluginProblemsResult::count);
         if let Some(problems) = done.problems {
             self.finish_plugin_problems(problems);
@@ -411,6 +417,9 @@ impl App {
             }
         } else {
             self.apply_plugin_command_effect(done.effect);
+        }
+        if let Some(command) = installed {
+            self.plugin_command_installed(&command, None);
         }
         #[cfg(test)]
         if let Some(key) = done.save_run {

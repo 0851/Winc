@@ -391,6 +391,7 @@ impl App {
         command.started = StartedRun {
             run,
             plugin: plugin.to_owned(),
+            command: id.to_owned(),
             cancel,
             live,
             wake: wake.clone(),

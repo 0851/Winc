@@ -297,6 +297,12 @@ pub(crate) fn login_path(distro: &str) -> Option<String> {
     })
 }
 
+/// 忘记记下的发行版 `distro` 的用户 `PATH`，下一次 [`login_path`] 重新查询。
+pub(crate) fn forget_login_path(distro: &str) {
+    let mut paths = LOGIN_PATHS.lock().unwrap_or_else(PoisonError::into_inner);
+    paths.retain(|(name, _)| name != distro);
+}
+
 /// 让 `command`（`wsl.exe`）在 `path` 下运行随后的 shell 脚本和参数；`path` 是 `None` 时由登录
 /// shell 提供 `PATH`。
 fn enter_shell(command: &mut Command, path: Option<&str>) {

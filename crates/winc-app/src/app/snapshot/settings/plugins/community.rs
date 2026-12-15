@@ -71,8 +71,10 @@ fn community_search_response_parser_validates_and_sanitizes() {
             description: "Zig tools for Winc".into(),
             stars: 42,
             pushed_at: "2026-11-20".into(),
+            pushed_stamp: "2026-11-20T12:34:56Z".into(),
             html_url: "https://github.com/acme/winc-zig".into(),
             clone_url: "https://github.com/acme/winc-zig.git".into(),
+            localized: None,
         }
     );
     assert_eq!(parsed[1].full_name, "minimal/theme");

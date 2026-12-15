@@ -456,6 +456,7 @@ impl App {
             message: found.and_then(|requirement| requirement.message.clone()),
             url: found.and_then(|requirement| requirement.url.clone()),
             setting: None,
+            install: None,
         }
     }
 

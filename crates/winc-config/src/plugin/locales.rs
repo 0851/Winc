@@ -51,41 +51,54 @@ impl LocaleTables {
     }
 
     fn chain(&self, locale: Locale) -> Vec<&LocaleTable> {
-        let exact = locale.tag();
-        let language = exact.split('-').next().unwrap_or(exact);
-        let mut seen = BTreeSet::new();
-        let mut chain = Vec::new();
-        for tag in [exact, language] {
-            if let Some((stored, table)) = self.tables.get_key_value(tag)
-                && seen.insert(stored.as_str())
-            {
-                chain.push(table);
-            }
-        }
-        // 同一语言的其他翻译表先取文字相同的，再取地区相同的，其余按标签顺序。
-        let mut related: Vec<(&String, &LocaleTable)> = (self.tables.iter())
-            .filter(|(tag, _)| tag.split('-').next() == Some(language))
-            .collect();
-        related.sort_by_key(|(tag, _)| {
-            (
-                script_of(tag) != script_of(exact),
-                region_of(tag) != region_of(exact),
-            )
-        });
-        for (tag, table) in related {
-            if seen.insert(tag.as_str()) {
-                chain.push(table);
-            }
-        }
-        for tag in ["en-US", "en"] {
-            if let Some((stored, table)) = self.tables.get_key_value(tag)
-                && seen.insert(stored.as_str())
-            {
-                chain.push(table);
-            }
-        }
-        chain
+        let tags = self.tables.keys().map(String::as_str);
+        fallback_tags(tags, locale)
+            .into_iter()
+            .filter_map(|tag| self.tables.get(tag))
+            .collect()
     }
+}
+
+/// 按界面语言 `locale` 的回退顺序排列规范化后的语言标签 `tags`。
+///
+/// 顺序为与界面语言完全相同的标签、仅主语言的标签、同一语言的其他标签（先取文字相同的，
+/// 再取地区相同的，其余按标签顺序），最后是 `en-US` 与 `en`。其他语言的标签不在结果中，
+/// 重复的标签只保留一次。
+pub fn fallback_tags<'a>(tags: impl IntoIterator<Item = &'a str>, locale: Locale) -> Vec<&'a str> {
+    let tags: BTreeSet<&str> = tags.into_iter().collect();
+    let exact = locale.tag();
+    let language = exact.split('-').next().unwrap_or(exact);
+    let mut seen = BTreeSet::new();
+    let mut order = Vec::new();
+    for tag in [exact, language] {
+        if let Some(stored) = tags.get(tag)
+            && seen.insert(*stored)
+        {
+            order.push(*stored);
+        }
+    }
+    let mut related: Vec<&str> = (tags.iter().copied())
+        .filter(|tag| tag.split('-').next() == Some(language))
+        .collect();
+    related.sort_by_key(|tag| {
+        (
+            script_of(tag) != script_of(exact),
+            region_of(tag) != region_of(exact),
+        )
+    });
+    for tag in related {
+        if seen.insert(tag) {
+            order.push(tag);
+        }
+    }
+    for tag in ["en-US", "en"] {
+        if let Some(stored) = tags.get(tag)
+            && seen.insert(*stored)
+        {
+            order.push(*stored);
+        }
+    }
+    order
 }
 
 /// 返回规范化标签的文字。没有写出文字时，中文按地区推断为简体或繁体，其他语言返回 `None`。
