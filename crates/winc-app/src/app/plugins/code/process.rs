@@ -671,6 +671,7 @@ impl App {
             let target = match request {
                 Request::GetEditor { .. } => self.code_document().map(|doc| doc.id),
                 Request::ApplyEdit(edit) => Some(DocumentId(edit.document)),
+                Request::Language(request) => Some(DocumentId(request.document())),
                 _ => None,
             };
             if let Some(document) = target {
@@ -751,6 +752,7 @@ impl App {
         }
         match inbound {
             Inbound::Cancel(id) => {
+                self.code_language_cancel(plugin, &id);
                 if let Some(process) = self
                     .plugins
                     .as_mut()
@@ -1173,6 +1175,10 @@ impl App {
     /// 且久未往来的进程，返回下一次需要处理的时刻。没有进程时不做什么。
     pub(in crate::app) fn code_tick(&mut self, now: Instant) -> Option<Instant> {
         let cleanup = self.editor.retire_plugin_links().then_some(now);
+        let cleanup = cleanup
+            .into_iter()
+            .chain(self.code_language_tick(now))
+            .min();
         if self.plugins.is_none() || self.window.hidden {
             return cleanup;
         }

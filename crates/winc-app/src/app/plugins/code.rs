@@ -13,6 +13,7 @@ mod documents;
 mod editor;
 mod events;
 mod host;
+mod language;
 mod lifetime;
 mod marks;
 mod messages;
@@ -160,6 +161,8 @@ struct Process {
     deliveries: documents::Deliveries,
     /// 在工作线程上执行的请求，进程停止时一并结束。
     jobs: Vec<host::Job>,
+    /// 已交给语言服务器、尚未应答的请求。
+    lsp: language::Calls,
     /// 已用过的请求序号。
     tokens: u64,
     /// 工作线程执行完的请求，由 [`App::code_wake`] 取走后应答。
@@ -224,6 +227,7 @@ impl Process {
             owner: Arc::new(()),
             deliveries: Default::default(),
             jobs: Vec::new(),
+            lsp: Default::default(),
             tokens: 0,
             replies: host::Replies::default(),
             reply_wait: false,

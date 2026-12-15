@@ -472,6 +472,7 @@ fn configuration(out: &mut String, shared: &Shared) {
 fn supports(caps: &Capabilities, request: &Request) -> bool {
     match request {
         Request::Interactive(request) => request.supported(&caps.interactive),
+        Request::Raw { .. } => true,
         Request::Hover(_) => caps.hover,
         Request::Definition(_) => caps.definition,
         Request::Navigate(kind, _) => kind.method().is_some() && kind.supported(caps),
@@ -625,6 +626,12 @@ fn encode_request(out: &mut String, id: RequestId, uri: &str, request: Request) 
     let (method, pos) = match &request {
         Request::Interactive(request) => {
             interactive::encode(out, id, uri, request);
+            return;
+        }
+        Request::Raw { method, params } => {
+            let _ = write!(out, r#"{{"jsonrpc":"2.0","id":{id},"method":"#);
+            json::string(out, method);
+            let _ = write!(out, r#","params":{params}}}"#);
             return;
         }
         Request::Hover(pos) => ("textDocument/hover", *pos),

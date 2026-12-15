@@ -37,6 +37,8 @@ pub(super) enum Failure {
     PageDenied,
     /// 输入法仍在组字。
     Composing,
+    /// 同类请求已达到同时进行的上限。
+    Busy,
 }
 
 impl Failure {
@@ -50,6 +52,7 @@ impl Failure {
             Self::NoInteraction => NO_INTERACTION,
             Self::PageDenied => host::DENIED,
             Self::Composing => -32011,
+            Self::Busy => host::BUSY,
         }
     }
 
@@ -63,6 +66,7 @@ impl Failure {
             Self::PageDenied => t!("plugin-page-navigation-denied").to_owned(),
             Self::Composing => t!("plugin-page-navigation-composing").to_owned(),
             Self::NoInteraction => t!("plugin-log-code-edit-no-interaction").to_owned(),
+            Self::Busy => t!("plugin-log-code-busy", count = language::MAX_CALLS),
         }
     }
 }
@@ -198,6 +202,12 @@ impl App {
             Ok(Request::Ask(ask)) => return self.code_ask(plugin, id, method, ask, received),
             Ok(Request::Diff(diff)) => {
                 return self.code_show_diff(plugin, id, method, diff, received, receipt);
+            }
+            Ok(Request::Language(request)) => {
+                match self.code_language(plugin, &id, method, request, (received, receipt)) {
+                    Ok(()) => return,
+                    Err(failure) => Err(failure),
+                }
             }
         };
         let result = match result {

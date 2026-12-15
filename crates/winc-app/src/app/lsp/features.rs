@@ -9,6 +9,9 @@ use winc_lsp::{InteractiveResponse, PositionEncoding, Request, RequestError, Req
 
 use super::*;
 
+mod plugin;
+pub(in crate::app) use plugin::Attached;
+
 /// 交互请求的时限（秒，2）。
 ///
 /// 给正在索引的服务器留出应答时间，同时限制等待回退操作的时长。
@@ -19,7 +22,7 @@ pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 /// 重命名与执行命令要遍历整个工作区，拉取诊断要检查文件及其依赖，耗时随项目规模增长，大型
 /// 项目常需数秒。重命名等待期间文档只读，用户可按 `Esc` 随时取消，因此取较长的上限，只防止
 /// 服务器无应答时一直等待。
-pub(super) const WORKSPACE_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+pub(in crate::app) const WORKSPACE_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// 待处理请求的键。同一类别的新查询替换旧查询。
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -122,6 +125,15 @@ pub(super) enum Feature {
     },
     /// 切换 C/C++/Objective-C 头文件与源文件（`textDocument/switchSourceHeader`），无结果时回退到本地查找。
     SwitchSourceHeader,
+    /// 代码插件经 `winc/lspRequest` 发出的请求，应答交还给该插件。
+    Plugin {
+        /// 插件标识。
+        name: String,
+        /// 发出请求时插件进程的启动序号。
+        generation: u64,
+        /// 请求在该进程中的序号。
+        token: u64,
+    },
 }
 
 impl Feature {
@@ -133,7 +145,9 @@ impl Feature {
             Self::Hover => Lane::Hover,
             Self::Signature => Lane::Signature,
             Self::Completion => Lane::Completion,
-            Self::ResolveCompletion(_) | Self::PullDiagnostics => return None,
+            Self::ResolveCompletion(_) | Self::PullDiagnostics | Self::Plugin { .. } => {
+                return None;
+            }
             Self::ResolveSnippet(_) => Lane::ResolveSnippet,
             Self::CompletionDoc { .. } => Lane::CompletionDoc,
             Self::Actions => Lane::Actions,
@@ -654,6 +668,14 @@ impl App {
                 self.lsp_pulled(&key, wake, &pending, result);
                 return;
             }
+            Feature::Plugin {
+                name,
+                generation,
+                token,
+            } => {
+                self.code_language_answer(&name, (generation, token), result);
+                return;
+            }
             Feature::Symbols => {
                 if let Ok(Response::Interactive(InteractiveResponse::Symbols(symbols))) = result {
                     self.accept_lsp_symbols(pending.doc, pending.revision, encoding, symbols);
@@ -776,6 +798,7 @@ impl App {
             | Feature::InlayHints(_)
             | Feature::ResolveInlay(_)
             | Feature::PullDiagnostics
+            | Feature::Plugin { .. }
             | Feature::Rename => unreachable!(),
             Feature::PrepareRename => {
                 let target = match result {

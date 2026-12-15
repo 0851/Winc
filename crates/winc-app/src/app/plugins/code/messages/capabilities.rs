@@ -1,7 +1,7 @@
 //! 初始化时协商可用字段、事件和各项限制。
 
 use super::*;
-use crate::app::plugins::code::{self, colors, documents, lifetime, nodes, process};
+use crate::app::plugins::code::{self, colors, documents, language, lifetime, nodes, process};
 use crate::app::plugins::{page_images, pages};
 
 fn names<'a>(items: impl IntoIterator<Item = &'a str>) -> Json {
@@ -149,6 +149,9 @@ fn limits() -> Json {
         ("diffJobs", number(diffs::MAX_RUNNING)),
         ("fileJobs", number(host::MAX_JOBS)),
         ("runJobs", number(host::MAX_JOBS)),
+        ("lspRequestMs", number(language::TIMEOUT_MS)),
+        ("lspRequests", number(language::MAX_CALLS)),
+        ("lspResultBytes", number(language::MAX_RESULT)),
         ("argv", number(host::MAX_ARGS)),
         ("stdin", number(host::MAX_STDIN)),
         ("output", number(host::MAX_OUTPUT)),
@@ -176,7 +179,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(25.0)),
+        ("revision", Json::Number(26.0)),
         ("documentView", code::views::capability()),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
@@ -332,6 +335,11 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/notify", "level"),
                 ("winc/setStatus", "text tooltip align"),
                 ("winc/getEditor", "text"),
+                ("winc/lspServers", "document servers.name servers.encoding"),
+                (
+                    "winc/lspRequest",
+                    "document revision method params server result encoding",
+                ),
                 ("winc/showPick", "items.detail placeholder selected"),
                 ("winc/showInput", "value placeholder password"),
                 ("winc/run", "cwd stdin timeout"),

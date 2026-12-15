@@ -11,6 +11,7 @@ use super::asks::{self, Ask};
 use super::assets::{self, MAX_ASSETS};
 use super::diffs;
 use super::host::{self, HostRequest};
+use super::language::{self, LanguageRequest};
 use super::marks;
 use super::nodes::{MAX_ID, PageIcons, Reader};
 use super::place::{FileRef, read_file_ref};
@@ -127,6 +128,8 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/showPick", asks::show_pick),
     ("winc/showInput", asks::show_input),
     ("winc/showDiff", diffs::show_diff),
+    ("winc/lspServers", language::servers),
+    ("winc/lspRequest", language::forward),
 ];
 
 mod capabilities;
@@ -158,6 +161,10 @@ pub(super) enum Reason {
     UrlScheme,
     /// 方法 `method` 只在用户操作插件之后的短时间内有效，而此时没有这样的操作。
     NoInteraction(&'static str),
+    /// `winc/lspRequest` 的方法由 Winc 负责或超过字节数上限，值为方法名。
+    LspMethod(String),
+    /// 文档没有叫这个名字的已关联语言服务器，没有指定名称时是没有任何服务器。
+    NoLspServer,
     /// `winc/applyEdit` 的修改超过 [`MAX_EDITS`] 处。
     TooManyEdits,
     /// `winc/applyEdit` 插入的文字合计超过 [`PLUGIN_TEXT_LIMIT`] 字节。
@@ -200,6 +207,8 @@ impl Reason {
             Self::NoInteraction(method) => {
                 t!("plugin-log-code-no-interaction", method = *method)
             }
+            Self::LspMethod(method) => t!("plugin-log-code-lsp-method", method = method.as_str()),
+            Self::NoLspServer => t!("plugin-log-code-lsp-no-server").to_owned(),
             Self::TooManyEdits => t!("plugin-log-code-too-many-edits", count = MAX_EDITS),
             Self::EditsTooLong => t!("plugin-log-code-edits-too-long").to_owned(),
             Self::EditOutside(field) => t!("plugin-log-code-edit-outside", field = *field),
@@ -821,6 +830,8 @@ pub(super) enum Request {
     Ask(Ask),
     /// `winc/showDiff`：在差异标签中比较两侧。
     Diff(diffs::DiffRequest),
+    /// 使用文档已关联的语言服务器。
+    Language(LanguageRequest),
 }
 
 /// `winc/applyEdit` 的参数。

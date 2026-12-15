@@ -165,6 +165,7 @@ impl App {
 
     /// 移除一次运行的全部状态，意外退出时记录插件标识与时刻。
     pub(super) fn code_remove(&mut self, plugin: &str, crashed: bool) {
+        self.code_language_stop(Some(plugin));
         let Some(plugins) = &mut self.plugins else {
             return;
         };
@@ -210,6 +211,7 @@ impl App {
 
     /// 关闭窗口或停用模块时撤销所有启动、任务及文档订阅。
     pub(crate) fn stop_code_plugins(&mut self) {
+        self.code_language_stop(None);
         let Some(plugins) = &mut self.plugins else {
             return;
         };

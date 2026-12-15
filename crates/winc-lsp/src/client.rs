@@ -70,6 +70,13 @@ pub enum Request {
     Resolve(Box<CompletionItem>),
     /// 其他交互查询。
     Interactive(crate::InteractiveRequest),
+    /// 任意方法的请求，参数原样写入。
+    Raw {
+        /// 协议方法名。
+        method: String,
+        /// 请求参数的 JSON 原文。
+        params: String,
+    },
 }
 
 /// 文档请求的结果。
@@ -89,6 +96,8 @@ pub enum Response {
     Resolved(Box<CompletionItem>),
     /// 其他交互查询的结果。
     Interactive(crate::InteractiveResponse),
+    /// 任意方法请求的 `result` 的 JSON 原文。
+    Raw(Box<str>),
 }
 
 /// 请求未成功完成的原因。
@@ -412,6 +421,8 @@ enum ResponseKind {
     Resolved,
     /// 其他交互查询的响应。
     Interactive(crate::protocol::InteractiveKind),
+    /// 保留结果原文的响应。
+    Raw,
 }
 
 impl Request {
@@ -425,6 +436,7 @@ impl Request {
             Self::Completion { .. } => ResponseKind::Completion,
             Self::Resolve(_) => ResponseKind::Resolved,
             Self::Interactive(request) => ResponseKind::Interactive(request.kind()),
+            Self::Raw { .. } => ResponseKind::Raw,
         }
     }
 }

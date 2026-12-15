@@ -11,7 +11,7 @@ mod config_fix;
 mod configured;
 mod edits;
 mod failure;
-mod features;
+pub(in crate::app) mod features;
 pub(crate) mod hover;
 mod hub;
 mod inlays;
