@@ -456,6 +456,8 @@ pub(crate) enum Reason {
     PluginDirField,
     /// 没有 `process` 权限的命令设置了改变程序查找或加载的环境变量。
     LookupEnv(String),
+    /// 环境变量名以 Winc 保留的 `WINC_` 开头。
+    ReservedEnv(String),
     /// 引用的问题模式名称未定义，另附可用的名称。
     UnknownPattern(String, String),
     /// 引用的命名问题模式本身有问题。
@@ -1060,6 +1062,13 @@ impl Reason {
             Self::PluginDirField => t!("config-plugin-plugin-dir-field", key = key),
             Self::LookupEnv(name) => {
                 t!("config-plugin-lookup-env", key = key, value = quoted(name))
+            }
+            Self::ReservedEnv(name) => {
+                t!(
+                    "config-plugin-reserved-env",
+                    key = key,
+                    value = quoted(name)
+                )
             }
             Self::PermissionVariable(value) => t!(
                 "config-plugin-permission-variable",
