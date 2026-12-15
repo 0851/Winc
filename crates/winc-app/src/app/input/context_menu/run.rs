@@ -98,6 +98,7 @@ impl App {
             MenuTarget::HistoryCommit(oid) => self.run_log_commit_command(command, &oid, false),
             MenuTarget::LogFile(i, path) => self.run_log_file_command(command, i, path),
             MenuTarget::SearchResult(path, m) => self.run_search_result_command(command, path, m),
+            MenuTarget::SearchDock(index) => self.run_docked_search_command(command, index),
             // 分支、储藏的下标按弹出菜单时的列表解释：菜单打开期间状态刷新后，
             // 最新列表中相同下标的项可能是另一个分支。
             MenuTarget::RebaseAction(row) => self.run_rebase_action_command(row, command),

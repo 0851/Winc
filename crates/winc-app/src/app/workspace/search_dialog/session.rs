@@ -37,7 +37,7 @@ impl App {
             query: d.query.text().to_owned(),
             mask: d.mask.text().to_owned(),
             mask_on: d.mask_on,
-            in_dir: d.in_dir,
+            in_dir: d.scope == SearchScope::Directory,
             dir: d.dir.clone(),
             case_sensitive: d.case_sensitive,
             whole_word: d.whole_word,
@@ -69,7 +69,13 @@ impl App {
         if let Some(s) = &session.search {
             d.query.set_text(&s.query);
             d.mask.set_text(&s.mask);
-            (d.mask_on, d.in_dir, d.dir) = (s.mask_on, s.in_dir, s.dir.clone());
+            d.mask_on = s.mask_on;
+            d.scope = if s.in_dir {
+                SearchScope::Directory
+            } else {
+                SearchScope::Project
+            };
+            d.dir = s.dir.clone();
             (d.case_sensitive, d.whole_word, d.regex) = (s.case_sensitive, s.whole_word, s.regex);
             d.engine.clear();
             d.rerun = true;

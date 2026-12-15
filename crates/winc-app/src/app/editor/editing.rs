@@ -179,15 +179,20 @@ impl App {
             self.clamp_scroll();
         }
         if let Some((id, job)) = job {
-            let wraps = self.caches.wraps.clone();
-            self.spawn_blocking_then(UserEvent::Wrapped, move || {
-                let result = job.run();
-                wraps
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push((id, result));
-            });
+            self.spawn_wrap_job(id, job);
         }
+    }
+
+    /// 在后台线程启动大文件断行任务，完成后推入 `caches.wraps` 并唤醒界面。
+    fn spawn_wrap_job(&mut self, id: DocumentId, job: winc_editor::WrapJob) {
+        let wraps = self.caches.wraps.clone();
+        self.spawn_blocking_then(UserEvent::Wrapped, move || {
+            let result = job.run();
+            wraps
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push((id, result));
+        });
     }
 
     /// 展开第 `line` 行，此后显示整行；屏幕顶部的文字位置保持不变。
@@ -218,21 +223,38 @@ impl App {
         );
         let active = self.editor.active().map(|d| d.id);
         let mut changed = false;
+        let mut redraw = false;
+        let mut next_jobs = Vec::new();
         for (id, result) in results {
             let Some(doc) = self.editor.documents.iter_mut().find(|d| d.id == id) else {
                 continue;
             };
             let place = TopRow::of(doc);
-            if doc.finish_wrap(result) {
-                place.restore(doc, true);
-                changed |= Some(id) == active;
+            match doc.finish_wrap(result) {
+                winc_editor::FinishWrap::Live => {
+                    place.restore(doc, true);
+                    changed |= Some(id) == active;
+                    redraw = true;
+                }
+                winc_editor::FinishWrap::Parked => {
+                    redraw = true;
+                }
+                winc_editor::FinishWrap::Ignored => {}
             }
+            if let Some(job) = doc.take_wrap_job() {
+                next_jobs.push((id, job));
+            }
+        }
+        for (id, job) in next_jobs {
+            self.spawn_wrap_job(id, job);
         }
         if changed {
             self.scroll.glide = None;
             self.caches.sticky_cache = None;
             self.motion.fold_motion = None;
             self.clamp_scroll();
+        }
+        if redraw {
             self.request_redraw();
         }
     }

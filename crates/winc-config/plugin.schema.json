@@ -501,6 +501,10 @@
           "description": "https:// address of an install or help page. The notice and the plugin page offer it as a link that opens in the browser.",
           "type": "string",
           "pattern": "^https://[^\\s/?#@]+(?:[/?#]\\S*)?$"
+        },
+        "install": {
+          "description": "Id of a command of this plugin that installs the program. When the program is missing the notice and the plugin page offer an Install button that runs this command like any other command, with the same permissions and approval. After it exits with code 0 Winc looks the program up again.",
+          "$ref": "#/$defs/localIdentifier"
         }
       }
     },
@@ -905,7 +909,10 @@
         "language": { "$ref": "#/$defs/identifier" },
         "command": { "type": "string", "minLength": 1 },
         "args": { "$ref": "#/$defs/stringList" },
-        "env": { "type": "object", "additionalProperties": { "type": "string" } },
+        "env": {
+          "description": "Environment variables for the language server. Names that start with WINC_ are reserved for Winc.",
+          "$ref": "#/$defs/envVariables"
+        },
         "platforms": { "$ref": "#/$defs/platforms" },
         "localBin": { "$ref": "#/$defs/tool/properties/localBin" },
         "when": { "$ref": "#/$defs/tool/properties/when" }
@@ -1077,9 +1084,9 @@
           ]
         },
         "env": {
-          "description": "Environment variables for the program. Values cannot use ${plugin:dir}. Variables that change how programs are found or loaded, such as PATH, LD_PRELOAD or NODE_OPTIONS, need the \"process\" permission. An object of objects keyed by system gives variables per system.",
+          "description": "Environment variables for the program. Values cannot use ${plugin:dir}. Variables that change how programs are found or loaded, such as PATH, LD_PRELOAD or NODE_OPTIONS, need the \"process\" permission. Names that start with WINC_ are reserved for Winc. An object of objects keyed by system gives variables per system.",
           "anyOf": [
-            { "type": "object", "additionalProperties": { "type": "string" } },
+            { "$ref": "#/$defs/envVariables" },
             { "$ref": "#/$defs/platformEnv" }
           ]
         },
@@ -1246,9 +1253,9 @@
           ]
         },
         "env": {
-          "description": "Environment variables for the program. An object of objects keyed by system gives variables per system.",
+          "description": "Environment variables for the program. Names that start with WINC_ are reserved for Winc. An object of objects keyed by system gives variables per system.",
           "anyOf": [
-            { "type": "object", "additionalProperties": { "type": "string" } },
+            { "$ref": "#/$defs/envVariables" },
             { "$ref": "#/$defs/platformEnv" }
           ]
         },
@@ -1298,16 +1305,21 @@
         "default": { "type": ["string", "null"] }
       }
     },
+    "envVariables": {
+      "type": "object",
+      "propertyNames": { "not": { "pattern": "^[Ww][Ii][Nn][Cc]_" } },
+      "additionalProperties": { "type": "string" }
+    },
     "platformEnv": {
       "description": "Environment variables per system. The value of a system replaces default entirely. A system without its own key uses default.",
       "type": "object",
       "minProperties": 1,
       "additionalProperties": false,
       "properties": {
-        "macos": { "type": "object", "additionalProperties": { "type": "string" } },
-        "linux": { "type": "object", "additionalProperties": { "type": "string" } },
-        "windows": { "type": "object", "additionalProperties": { "type": "string" } },
-        "default": { "type": "object", "additionalProperties": { "type": "string" } }
+        "macos": { "$ref": "#/$defs/envVariables" },
+        "linux": { "$ref": "#/$defs/envVariables" },
+        "windows": { "$ref": "#/$defs/envVariables" },
+        "default": { "$ref": "#/$defs/envVariables" }
       }
     },
     "problemPatternList": {
@@ -1342,7 +1354,8 @@
             "newDocument",
             "clipboard",
             "open",
-            "openFolder"
+            "openFolder",
+            "popup"
           ]
         },
         {
@@ -1360,7 +1373,8 @@
                 "newDocument",
                 "clipboard",
                 "open",
-                "openFolder"
+                "openFolder",
+                "popup"
               ]
             },
             "path": {
@@ -1371,6 +1385,10 @@
             "language": {
               "description": "Language of the new document. Only with newDocument.",
               "$ref": "#/$defs/identifier"
+            },
+            "title": {
+              "description": "Set to false to leave the command title out of the success notification. Only with notify.",
+              "type": "boolean"
             }
           }
         }
@@ -1545,6 +1563,10 @@
         "icon": {
           "description": "Built-in icon shown before the entry text.",
           "$ref": "#/$defs/builtinIcon"
+        },
+        "position": {
+          "description": "Place of the entry relative to the built-in items. The default is end.",
+          "enum": ["start", "end"]
         },
         "when": {
           "description": "Condition under which the entry is shown.",

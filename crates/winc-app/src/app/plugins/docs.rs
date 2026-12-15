@@ -1,6 +1,9 @@
 //! 插件的介绍、说明文件与更新日志：读取插件目录时查找，在只读的阅读标签中打开，并把其中的
 //! 相对地址限制在插件目录之内。
 
+use std::collections::BTreeMap;
+
+use winc_config::plugin::{fallback_tags, parse_locale_tag};
 use winc_editor::Reading;
 use winc_preview::image::{self, Picture};
 use winc_preview::svg;
@@ -12,12 +15,66 @@ use crate::layout::{PluginDoc, SettingRow, plugin_doc_buttons};
 /// 可以查看的说明文件和更新日志的大小上限（字节），1 MiB。
 pub(crate) const MAX_DOC_BYTES: u64 = 1024 * 1024;
 
-/// 插件介绍（`OVERVIEW.md`）的大小上限（字节），64 KiB。
+/// 插件介绍（`OVERVIEW.md` 或 `OVERVIEW.<语言>.md`）的大小上限（字节），64 KiB。
 pub(crate) const MAX_OVERVIEW_BYTES: u64 = 64 * 1024;
 
-/// 文件名 `name` 是否为插件介绍 `OVERVIEW.md`，不区分大小写。
+/// 解析介绍文件名 `name`：`OVERVIEW.md` 返回 `Some(None)`，`OVERVIEW.<语言>.md` 返回规范化
+/// 后的语言标签，例如 `OVERVIEW.zh-cn.md` 返回 `Some(Some("zh-CN"))`。
+///
+/// `OVERVIEW` 与 `.md` 不区分大小写。不是介绍文件名或语言标签无效时返回 `None`。
+pub(crate) fn overview_tag(name: &str) -> Option<Option<String>> {
+    let head = name
+        .get(..8)
+        .filter(|head| head.eq_ignore_ascii_case("OVERVIEW"))?;
+    let rest = &name[head.len()..];
+    let at = rest.len().checked_sub(3)?;
+    let (stem, suffix) = (rest.get(..at)?, rest.get(at..)?);
+    if !suffix.eq_ignore_ascii_case(".md") {
+        return None;
+    }
+    if stem.is_empty() {
+        return Some(None);
+    }
+    parse_locale_tag(stem.strip_prefix('.')?).map(Some)
+}
+
+/// 文件名 `name` 是否为插件介绍，见 [`overview_tag`]。
 pub(crate) fn is_overview_name(name: &str) -> bool {
-    name.eq_ignore_ascii_case("OVERVIEW.md")
+    overview_tag(name).is_some()
+}
+
+/// 从介绍候选 `candidates`（语言标签与内容，标签为 `None` 表示 `OVERVIEW.md`）中按界面语言
+/// `locale` 选出一份。
+///
+/// 候选应已按文件名排序。优先级依次为与界面语言同一语言的带标签文件（按回退顺序），
+/// 不带标签的文件，回退顺序中其余的标签（`en-US`、`en`），最后是其他带标签的文件（按标签
+/// 顺序）。规范化后标签相同的文件只取排在前面的。
+pub(crate) fn choose_overview<T>(
+    candidates: &[(Option<String>, T)],
+    locale: winc_i18n::Locale,
+) -> Option<&T> {
+    let mut tagged: BTreeMap<&str, &T> = BTreeMap::new();
+    let mut plain = None;
+    for (tag, value) in candidates {
+        match tag {
+            Some(tag) => {
+                tagged.entry(tag.as_str()).or_insert(value);
+            }
+            None => {
+                plain.get_or_insert(value);
+            }
+        }
+    }
+    let order = fallback_tags(tagged.keys().copied(), locale);
+    let language = locale.tag().split('-').next().unwrap_or_default();
+    let (same, rest): (Vec<&str>, Vec<&str>) =
+        (order.iter().copied()).partition(|tag| tag.split('-').next() == Some(language));
+    let others = tagged.keys().filter(|tag| !order.contains(tag));
+    let sequence = (same.iter().map(|tag| tagged.get(tag).copied()))
+        .chain([plain])
+        .chain(rest.iter().map(|tag| tagged.get(tag).copied()))
+        .chain(others.map(|tag| tagged.get(tag).copied()));
+    sequence.flatten().next()
 }
 
 /// `kind` 这类文件的大小上限（字节）。
@@ -31,12 +88,14 @@ fn doc_limit(kind: PluginDoc) -> u64 {
 /// 插件目录顶层可以查看的介绍、说明文件和更新日志。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct PluginDocs {
-    overview: Option<PathBuf>,
+    /// 全部可用的介绍文件，按文件名排序，见 [`choose_overview`]。
+    overviews: Vec<(Option<String>, PathBuf)>,
     readme: Option<PathBuf>,
     changelog: Option<PathBuf>,
 }
 
-/// 顶层文件名 `name` 对应的说明文件种类，以及同类文件并存时是否优先采用。
+/// 顶层文件名 `name` 对应的说明文件种类，以及同类文件并存时是否优先采用。介绍文件由
+/// [`choose_overview`] 按界面语言选择，不使用这里的优先标记。
 fn doc_name(name: &str) -> Option<(PluginDoc, bool)> {
     if is_overview_name(name) {
         Some((PluginDoc::Overview, true))
@@ -57,17 +116,19 @@ pub(super) fn is_doc_name(name: &str) -> bool {
 }
 
 impl PluginDocs {
-    /// 查找 `folder` 顶层的 `OVERVIEW.md`、`README.md`（或 `README`）与 `CHANGELOG.md`，文件名
-    /// 不区分大小写。
+    /// 查找 `folder` 顶层的介绍（`OVERVIEW.md` 与 `OVERVIEW.<语言>.md`）、`README.md`（或
+    /// `README`）与 `CHANGELOG.md`，文件名不区分大小写。
     ///
     /// 在后台读取插件目录时与清单一同调用。符号链接、特殊文件和超过大小上限的文件不算：介绍为
     /// [`MAX_OVERVIEW_BYTES`]，其余为 [`MAX_DOC_BYTES`]。`README.md` 与 `README` 并存时取前者。
+    /// 全部可用的介绍都保留，使用时按界面语言选择。
     pub(super) fn find(folder: &Path) -> Self {
         let mut docs = Self::default();
         let Ok(entries) = fs::read_dir(folder) else {
             return docs;
         };
-        let mut preferred = [false; 3];
+        let mut preferred = [false; 2];
+        let mut overviews: Vec<(String, PathBuf)> = Vec::new();
         for entry in entries.filter_map(Result::ok) {
             let Some((kind, best)) = entry.name.to_str().and_then(doc_name) else {
                 continue;
@@ -77,22 +138,33 @@ impl PluginDocs {
                 && fs::symlink_metadata(&path)
                     .is_ok_and(|meta| meta.is_file() && meta.len <= doc_limit(kind));
             let (slot, chosen) = match kind {
-                PluginDoc::Overview => (&mut docs.overview, &mut preferred[0]),
-                PluginDoc::Readme => (&mut docs.readme, &mut preferred[1]),
-                PluginDoc::Changelog => (&mut docs.changelog, &mut preferred[2]),
+                PluginDoc::Overview => {
+                    if fits && let Some(name) = entry.name.to_str() {
+                        overviews.push((name.to_owned(), path));
+                    }
+                    continue;
+                }
+                PluginDoc::Readme => (&mut docs.readme, &mut preferred[0]),
+                PluginDoc::Changelog => (&mut docs.changelog, &mut preferred[1]),
             };
             if fits && (slot.is_none() || best && !*chosen) {
                 *slot = Some(path);
                 *chosen = best;
             }
         }
+        overviews.sort();
+        docs.overviews = (overviews.into_iter())
+            .filter_map(|(name, path)| Some((overview_tag(&name)?, path)))
+            .collect();
         docs
     }
 
-    /// 返回 `kind` 这类文件的路径，没有时返回 `None`。
+    /// 返回 `kind` 这类文件的路径，没有时返回 `None`。介绍按当前界面语言选择。
     pub(super) fn get(&self, kind: PluginDoc) -> Option<&Path> {
         match kind {
-            PluginDoc::Overview => self.overview.as_deref(),
+            PluginDoc::Overview => {
+                choose_overview(&self.overviews, crate::current_locale()).map(PathBuf::as_path)
+            }
             PluginDoc::Readme => self.readme.as_deref(),
             PluginDoc::Changelog => self.changelog.as_deref(),
         }
@@ -449,5 +521,53 @@ impl App {
     /// 在阅读标签中显示已读入内存的更新日志 `text`，标签没有对应的来源。
     pub(in crate::app) fn show_changelog_tab(&mut self, title: &str, text: Arc<str>) {
         self.show_doc_tab(title, Reading::Ready(text), None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use winc_i18n::Locale;
+
+    use super::*;
+
+    fn pick(names: &[&str], locale: Locale) -> Option<String> {
+        let mut names = names.to_vec();
+        names.sort_unstable();
+        let candidates: Vec<(Option<String>, String)> = (names.into_iter())
+            .filter_map(|name| Some((overview_tag(name)?, name.to_owned())))
+            .collect();
+        choose_overview(&candidates, locale).cloned()
+    }
+
+    /// 介绍按界面语言选择：同一语言的文件优先于 `OVERVIEW.md`，其后才是英文和其他语言。
+    #[test]
+    fn overview_follows_the_interface_language() {
+        let all = ["OVERVIEW.md", "OVERVIEW.zh-CN.md", "OVERVIEW.en.md"];
+        assert_eq!(
+            pick(&all, Locale::ZhCn).as_deref(),
+            Some("OVERVIEW.zh-CN.md")
+        );
+        assert_eq!(
+            pick(&all, Locale::ZhHant).as_deref(),
+            Some("OVERVIEW.zh-CN.md")
+        );
+        assert_eq!(pick(&all, Locale::EnUs).as_deref(), Some("OVERVIEW.en.md"));
+        let some = ["OVERVIEW.md", "OVERVIEW.zh-CN.md"];
+        assert_eq!(pick(&some, Locale::EnUs).as_deref(), Some("OVERVIEW.md"));
+        let other = ["OVERVIEW.fr.md", "OVERVIEW.en.md"];
+        assert_eq!(
+            pick(&other, Locale::ZhCn).as_deref(),
+            Some("OVERVIEW.en.md")
+        );
+        assert_eq!(
+            pick(&["OVERVIEW.fr.md"], Locale::ZhCn).as_deref(),
+            Some("OVERVIEW.fr.md")
+        );
+        assert_eq!(
+            overview_tag("overview.ZH-cn.MD"),
+            Some(Some("zh-CN".to_owned()))
+        );
+        assert_eq!(overview_tag("OVERVIEW.zh_CN.md"), None);
+        assert_eq!(overview_tag("OVERVIEWS.md"), None);
     }
 }

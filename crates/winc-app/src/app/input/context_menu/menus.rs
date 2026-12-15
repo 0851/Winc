@@ -739,6 +739,35 @@ pub fn search_result_menu(row: (bool, bool, bool, bool), replace: bool) -> Vec<M
         menu.push(Item(ReplaceResult(file), true));
     }
     menu.push(Item(DismissResult, true));
+    menu.extend([
+        Separator,
+        Item(CopyAllSearchResults, true),
+        Item(OpenSearchInEditor, true),
+    ]);
+    menu
+}
+
+/// 返回底部面板「搜索」结果行的右键菜单：打开、复制行/全部匹配行、路径操作以及在编辑器中打开。
+pub fn docked_search_menu(named: bool, inside: bool) -> Vec<MenuEntry> {
+    use MenuCommand::*;
+    use MenuEntry::{Item, Separator};
+
+    let mut menu = vec![
+        Item(OpenFiles, true),
+        Separator,
+        Item(Copy, true),
+        Item(CopyAllSearchResults, true),
+    ];
+    if named {
+        menu.extend([
+            Separator,
+            Item(CopyPath, true),
+            Item(CopyRelativePath, inside),
+            Item(CopyFileName, true),
+            Separator,
+            Item(RevealInTree, inside),
+        ]);
+    }
     menu.extend([Separator, Item(OpenSearchInEditor, true)]);
     menu
 }

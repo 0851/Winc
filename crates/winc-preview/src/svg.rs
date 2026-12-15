@@ -25,7 +25,7 @@ mod paint;
 mod render;
 mod shapes;
 mod style;
-mod syntax;
+pub(crate) mod syntax;
 mod text;
 
 use filter::Filter;

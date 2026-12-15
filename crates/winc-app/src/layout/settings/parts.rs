@@ -45,6 +45,8 @@ pub enum SettingsPart {
     Copy(Setting),
     /// 点击后在浏览器中打开的链接。
     Link(Setting),
+    /// 插件页「需要的程序」一行中运行安装命令的「安装」，参数是所在的设置行。
+    RequiredInstall(Setting),
     /// 「快捷键」页的搜索框。
     KeySearch,
     /// 搜索框右端的「录制按键」。
@@ -178,7 +180,7 @@ pub fn settings_thumb(area: Rect, scroll: f32, max: f32) -> Option<Rect> {
 /// 插件目录中可以在只读的阅读标签中查看的文件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginDoc {
-    /// 介绍（`OVERVIEW.md`）。
+    /// 介绍（`OVERVIEW.md`，或与界面语言一致的 `OVERVIEW.zh-CN.md` 这类文件）。
     Overview,
     /// 说明文件（`README.md` 或 `README`）。
     Readme,

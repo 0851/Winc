@@ -105,6 +105,10 @@ impl App {
     /// 解析，各系统上填入的写法相同。
     pub(in crate::app) fn find_in_folder(&mut self, path: &Path) {
         let dir = self.folder_of(path);
+        if self.search_style() == winc_config::SearchStyle::Dialog {
+            self.open_search_dialog_in_dir(dir);
+            return;
+        }
         let include = self
             .relative_path(&dir)
             .map(|relative| match cfg!(windows) {

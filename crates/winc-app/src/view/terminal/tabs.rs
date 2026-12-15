@@ -11,7 +11,8 @@ pub(super) fn draw_header_tabs(
     y: f32,
 ) -> (f32, Vec<(Rect, HeaderHit)>) {
     let (area, mut hits) = draw_search_tab(app, frame, area, y);
-    if app.terminal_tab_list().is_some() {
+    let aux_shown = app.aux_tab_shown_in_group(app.terminal.group_at);
+    if !aux_shown && app.terminal_tab_list().is_some() {
         return (area.x, hits);
     }
     let (x, more) = draw_horizontal(app, frame, area, y);

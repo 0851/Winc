@@ -2,7 +2,7 @@
 
 use winc_config::Json;
 use winc_config::plugin::valid_git_url;
-use winc_i18n::t;
+use winc_i18n::{Locale, t};
 
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry};
@@ -11,9 +11,12 @@ use crate::layout::{CommunityPluginRow, CommunityView};
 use crate::web::Failure;
 
 pub(super) mod github;
+pub(super) mod localized;
 pub(super) mod overview;
 pub(super) mod readme;
 pub(super) mod token;
+
+pub use localized::Localized;
 
 /// 搜索带有 `winc-plugin` 标签的 GitHub 仓库接口地址。
 pub(crate) const SEARCH_URL: &str = "https://api.github.com/search/repositories?q=topic:winc-plugin+fork:false+archived:false&sort=stars&order=desc&per_page=100";
@@ -41,10 +44,14 @@ pub struct CommunityPlugin {
     pub stars: u64,
     /// 最近推送日期（`YYYY-MM-DD`），未知时为空。
     pub pushed_at: String,
+    /// 最近推送的完整时间标识，格式异常时为空。用作缓存键，空时不缓存。
+    pub pushed_stamp: String,
     /// 仓库主页地址（`https://`）。
     pub html_url: String,
     /// 仓库克隆地址（`https://`）。
     pub clone_url: String,
+    /// 仓库只含一个插件时，按界面语言解析出的插件名称与简介。
+    pub localized: Option<Localized>,
 }
 
 /// 加载社区插件列表失败的原因。
@@ -94,6 +101,8 @@ impl CommunityError {
 pub enum CommunityOutcome {
     /// 获取并解析成功。
     Loaded(Vec<CommunityPlugin>),
+    /// 已按新的界面语言重新解析名称与简介的列表。
+    Relocalized(Vec<CommunityPlugin>),
     /// 获取或解析失败。
     Failed(CommunityError),
 }
@@ -112,6 +121,8 @@ enum CommunityStatus {
 #[derive(Debug, Default)]
 pub(super) struct CommunityState {
     status: CommunityStatus,
+    /// 列表中名称与简介所用的界面语言。
+    locale: Option<Locale>,
 }
 
 fn is_bidi_control(c: char) -> bool {
@@ -226,29 +237,29 @@ pub(crate) fn parse_search_response(body: &[u8]) -> Result<Vec<CommunityPlugin>,
             .and_then(Json::as_number)
             .filter(|value| value.is_finite() && *value >= 0.0)
             .map_or(0, |value| value as u64);
-        let pushed_at = item
-            .get("pushed_at")
-            .and_then(Json::as_str)
-            .map(parse_pushed_date)
-            .unwrap_or_default();
+        let pushed = item.get("pushed_at").and_then(Json::as_str);
+        let pushed_at = pushed.map(parse_pushed_date).unwrap_or_default();
+        let pushed_stamp = pushed.map(localized::clean_stamp).unwrap_or_default();
         out.push(CommunityPlugin {
             full_name,
             description,
             stars,
             pushed_at,
+            pushed_stamp,
             html_url,
             clone_url,
+            localized: None,
         });
     }
     Ok(out)
 }
 
-fn fetch_community_plugins() -> CommunityOutcome {
+fn fetch_community_plugins(locale: Locale) -> CommunityOutcome {
     let limit = MAX_RESPONSE_BYTES as u64;
     match github::api_get(SEARCH_URL, &[], FETCH_TIMEOUT, limit)
         .and_then(|body| parse_search_response(&body))
     {
-        Ok(plugins) => CommunityOutcome::Loaded(plugins),
+        Ok(plugins) => CommunityOutcome::Loaded(localized::enrich(plugins, locale)),
         Err(error) => CommunityOutcome::Failed(error),
     }
 }
@@ -304,13 +315,15 @@ impl App {
         }
         let plugins = self.plugins.get_or_insert_with(Box::default);
         plugins.community.status = CommunityStatus::Loading;
+        let locale = crate::current_locale();
+        plugins.community.locale = Some(locale);
         self.settings.community_request += 1;
         let request_id = self.settings.community_request;
         self.refresh_community_view();
         self.request_redraw();
         if let Some(proxy) = self.link.proxy.clone() {
             winc_editor::background::spawn_blocking(move || {
-                let outcome = fetch_community_plugins();
+                let outcome = fetch_community_plugins(locale);
                 let _ = proxy.send_event(UserEvent::CommunityPluginsLoaded(
                     request_id,
                     Box::new(outcome),
@@ -344,6 +357,35 @@ impl App {
         }
     }
 
+    /// 界面语言改变后在后台按新语言重新解析列表中的名称与简介，只用缓存的目录树，不请求
+    /// 接口。结果送回前列表保持原样，列表尚未加载完成时在加载完成后再解析。
+    pub(in crate::app) fn relocalize_community(&mut self) {
+        let locale = crate::current_locale();
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        let CommunityStatus::Loaded(items) = &plugins.community.status else {
+            return;
+        };
+        if plugins.community.locale == Some(locale) {
+            return;
+        }
+        let items = items.clone();
+        plugins.community.locale = Some(locale);
+        self.settings.community_request += 1;
+        let request_id = self.settings.community_request;
+        if let Some(proxy) = self.link.proxy.clone() {
+            winc_editor::background::spawn_blocking(move || {
+                let list = localized::relocalize(items, locale);
+                let outcome = CommunityOutcome::Relocalized(list);
+                let _ = proxy.send_event(UserEvent::CommunityPluginsLoaded(
+                    request_id,
+                    Box::new(outcome),
+                ));
+            });
+        }
+    }
+
     /// 接收后台社区插件列表请求的结果，忽略过期或模块关闭后的结果。
     pub(in crate::app) fn community_plugins_loaded(
         &mut self,
@@ -356,17 +398,26 @@ impl App {
         let Some(plugins) = &mut self.plugins else {
             return;
         };
-        if self.settings.community_request != request_id
-            || !matches!(plugins.community.status, CommunityStatus::Loading)
-        {
+        if self.settings.community_request != request_id {
             return;
         }
-        plugins.community.status = match outcome {
-            CommunityOutcome::Loaded(list) => CommunityStatus::Loaded(list),
-            CommunityOutcome::Failed(error) => CommunityStatus::Failed(error),
-        };
+        let status = &mut plugins.community.status;
+        match outcome {
+            CommunityOutcome::Relocalized(list) if matches!(status, CommunityStatus::Loaded(_)) => {
+                *status = CommunityStatus::Loaded(list);
+            }
+            CommunityOutcome::Loaded(list) if matches!(status, CommunityStatus::Loading) => {
+                *status = CommunityStatus::Loaded(list);
+            }
+            CommunityOutcome::Failed(error) if matches!(status, CommunityStatus::Loading) => {
+                *status = CommunityStatus::Failed(error);
+            }
+            _ => return,
+        }
         self.refresh_community_view();
         self.request_redraw();
+        // 加载期间界面语言又变了时，列表按加载开始时的语言解析，补做一次。
+        self.relocalize_community();
     }
 
     /// 将当前社区插件列表缓存同步到设置布局数据中。
@@ -386,13 +437,16 @@ impl App {
                         let installed = self.community_repo_plugin(&item.clone_url);
                         let plugin = installed.and_then(|index| self.plugin_at(index));
                         let meta = format_meta(item.stars, &item.pushed_at);
+                        let found = item.localized.as_ref();
+                        let title = plugin
+                            .map(InstalledPlugin::name)
+                            .or_else(|| found.and_then(|found| found.name.as_deref()));
+                        let description = found.and_then(|found| found.description.as_deref());
                         CommunityPluginRow {
-                            title: plugin
-                                .map_or(&item.full_name[..], InstalledPlugin::name)
-                                .into(),
+                            title: title.unwrap_or(&item.full_name).into(),
                             full_name: item.full_name.clone(),
-                            description: item.description.clone(),
-                            meta: match plugin {
+                            description: description.unwrap_or(&item.description).to_owned(),
+                            meta: match title {
                                 Some(_) => format!("{} · {meta}", item.full_name),
                                 None => meta,
                             },

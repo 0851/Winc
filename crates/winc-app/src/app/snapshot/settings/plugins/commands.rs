@@ -92,6 +92,44 @@ fn replace_selection_is_one_undo_step_and_drops_output_when_the_document_changes
 }
 
 #[test]
+fn popup_output_is_dropped_when_the_selection_moved_before_it_arrived() {
+    let dir = search_folder("plugin-popup-output");
+    let path = dir.join("lookup.txt");
+    winc_backend::fs::write(&path, "hello world").unwrap();
+    let mut app = app_with(&path, false);
+    enable(
+        &mut app,
+        &dir,
+        r#"[
+        {"id":"look","title":"Look","command":"tool","in":"background","output":"popup"}
+    ]"#,
+    );
+    let select = |app: &mut App, from, to| {
+        app.editor.active_mut().unwrap().selection = winc_core::Selection::new(from, to);
+    };
+
+    select(&mut app, 0, 5);
+    assert!(app.run_plugin_command(0));
+    select(&mut app, 6, 11);
+    finish(&mut app, "late\n");
+    assert!(app.lsp_hover_card().is_none());
+
+    select(&mut app, 0, 5);
+    assert!(app.run_plugin_command(0));
+    app.focus = Focus::Tree;
+    finish(&mut app, "unfocused\n");
+    assert!(app.lsp_hover_card().is_none());
+    app.focus = Focus::Editor;
+
+    select(&mut app, 0, 5);
+    assert!(app.run_plugin_command(0));
+    finish(&mut app, "found\n");
+    let (at, lines) = app.lsp_hover_card().unwrap();
+    assert_eq!((at, lines[0].text.as_str()), (5, "found"));
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
 fn save_commands_coalesce_per_file_and_use_the_saved_document() {
     let dir = search_folder("plugin-run-on-save");
     let first = dir.join("short.rs");

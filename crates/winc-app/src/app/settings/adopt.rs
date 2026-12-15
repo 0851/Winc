@@ -272,6 +272,7 @@ impl App {
     pub(in crate::app) fn settings_locale_changed(&mut self) {
         if self.plugins_enabled() {
             self.relocalize_plugins();
+            self.relocalize_community();
         }
         if !self.settings.open {
             return;

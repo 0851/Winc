@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::editing::cursors::{CursorMemory, Extra};
-use crate::editing::folding::Wrap;
+use crate::editing::folding::{Wrap, WrapKey};
 use crate::panes::PaneId;
 
 /// 文档在一个窗格里的视图状态。
@@ -16,6 +16,7 @@ pub(crate) struct View {
     scroll_line: f64,
     scroll_x: f32,
     wrap: Option<Wrap>,
+    wrap_wanted: Option<WrapKey>,
 }
 
 /// 文档在各窗格里的视图状态：文档当前的字段属于 `live`，其余窗格的收在 `views` 里。
@@ -60,7 +61,31 @@ impl Parked {
             if (first as f64) < view.scroll_line {
                 view.scroll_line = (view.scroll_line + delta as f64).max(first as f64);
             }
+            view.wrap_wanted = None;
         }
+    }
+
+    /// 是否有任意停靠窗格正在等待 `key` 对应的后台断行结果。
+    pub(crate) fn has_wrap_wanted(&self, key: WrapKey) -> bool {
+        self.views.iter().any(|(_, v)| v.wrap_wanted == Some(key))
+    }
+
+    /// 返回第一个仍在等待后台断行的停靠窗格的设置。
+    pub(crate) fn next_wrap_wanted(&self) -> Option<WrapKey> {
+        self.views.iter().find_map(|(_, v)| v.wrap_wanted)
+    }
+
+    /// 把 `key` 对应的完整断行结果安装到所有匹配该设置的停靠窗格中。
+    pub(crate) fn install_parked_wrap(&mut self, key: WrapKey, wrap: Wrap) -> bool {
+        let mut applied = false;
+        for (_, view) in &mut self.views {
+            if view.wrap_wanted == Some(key) {
+                view.wrap_wanted = None;
+                view.wrap = Some(wrap.clone());
+                applied = true;
+            }
+        }
+        applied
     }
 }
 
@@ -124,8 +149,8 @@ impl Document {
             scroll_line: self.scroll_line,
             scroll_x: self.scroll_x,
             wrap: self.folds.take_wrap(),
+            wrap_wanted: self.wrap_wanted.take(),
         };
-        self.wrap_wanted = None;
         self.parked.views.retain(|(id, _)| *id != pane);
         self.parked.views.push((pane, view));
     }
@@ -154,15 +179,12 @@ impl Document {
         self.extra = view.extra;
         self.cursor_memory = view.cursor_memory;
         self.grown = view.grown;
-        // 十六进制视图的行数取自 `HexView::rows`，文档文本不反映它。
-        let rows = self
-            .hex
-            .as_ref()
-            .map_or(self.text.line_count(), |hex| hex.rows());
-        let last = rows.saturating_sub(1) as f64;
-        self.scroll_line = view.scroll_line.clamp(0.0, last.max(0.0));
-        self.scroll_x = view.scroll_x;
+        // 先恢复断行表，再按实际显示行数（含自动换行、折叠、日志、差异和十六进制）限制滚动位置。
         self.folds.put_wrap(view.wrap);
+        self.wrap_wanted = view.wrap_wanted;
+        let last = self.row_count().saturating_sub(1) as f64;
+        self.scroll_line = view.scroll_line.clamp(0.0, last);
+        self.scroll_x = view.scroll_x;
     }
 
     /// 复制窗格 `from` 的视图状态给窗格 `pane`，不含自动换行的结果，之后它从这里开始。
@@ -196,6 +218,7 @@ impl Document {
         if self.parked.live == Some(pane) {
             self.parked.live = None;
         }
+        self.cancel_obsolete_wrap();
     }
 
     /// 让当前的视图状态属于前台窗格 `pane`（刚打开、刚加进这个窗格的文档）。

@@ -266,6 +266,7 @@ impl App {
                 self.open_community_overview_of(full_name, html_url);
             }
             Request::Changelog(title, text) => self.show_changelog_tab(&title, text),
+            Request::RunPluginCommand(id) => self.run_plugin_command_by_id(&id),
         }
     }
 

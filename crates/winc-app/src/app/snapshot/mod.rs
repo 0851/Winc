@@ -540,6 +540,15 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             let found = app.hits.keys_parts.iter().find(|(_, p)| *p == part);
             found.expect("先绘制一帧").0
         }
+        SettingsPart::RequiredInstall(s) => {
+            let row = layout.row(s).unwrap();
+            let item = app.settings.listed.plugin_required_row(s).unwrap();
+            let font = cpui_render::Font::ui(app.fonts.ui_small);
+            let fonts = app.frame.renderer.as_ref().unwrap().font_system();
+            let parts =
+                crate::layout::RequiredParts::new(row.row, item, |t| fonts.measure(font, t));
+            parts.install.unwrap()
+        }
         // 链接的位置在绘制时才确定，调用前需要先绘制一帧。
         SettingsPart::Install(id) => {
             let links = &app.hits.install_links;

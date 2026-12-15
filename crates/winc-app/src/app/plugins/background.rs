@@ -12,14 +12,19 @@ use super::*;
 
 mod open;
 
-/// `output: notify` 的命令成功时显示的输出长度上限（4 KiB，与失败时相同）。
+/// `output` 为 `notify` 或 `popup` 的命令成功时显示的输出长度上限（4 KiB，与失败时相同）。
 const NOTIFY_TAIL: usize = 4096;
 
 /// 失败通知中显示的输出末尾的行数。
 const FAILURE_LINES: usize = 3;
 
 pub(in crate::app) enum Destination {
-    Notify,
+    Notify {
+        /// 成功的通知中是否带命令标题。
+        title: bool,
+    },
+    /// 在启动命令的编辑区中显示输出。
+    Popup(Popup),
     Edit(Edit),
     NewDocument(Option<String>),
     Clipboard,
@@ -29,6 +34,13 @@ pub(in crate::app) enum Destination {
     },
     /// 打开输出所指的文件夹，值是命令的工作目录。
     OpenFolder(PathBuf),
+}
+
+/// 命令启动时的文档、版本和选区，输出到达时用来确认卡片仍然属于同一处。
+pub(in crate::app) struct Popup {
+    id: DocumentId,
+    revision: u64,
+    selection: Selection,
 }
 
 pub(in crate::app) struct Edit {
@@ -57,6 +69,8 @@ pub(in crate::app) struct BackgroundCommand {
 pub(in crate::app) struct StartedRun {
     pub(in crate::app) run: u64,
     pub(in crate::app) plugin: String,
+    /// 命令的完整标识。
+    pub(in crate::app) command: String,
     pub(in crate::app) cancel: Cancel,
     pub(in crate::app) live: LiveOutput,
     /// 有了待写入输出记录的行时用来通知本窗口，测试中为 `None`。
@@ -81,7 +95,15 @@ impl StartedRun {
 enum Effect {
     None,
     /// 成功时在通知中显示的标准输出末尾，没有输出时为空。
-    Notify(String),
+    Notify {
+        output: String,
+        title: bool,
+    },
+    /// 在编辑区显示的标准输出，没有输出时为空。
+    Popup {
+        popup: Popup,
+        text: String,
+    },
     Edit {
         edit: Box<Edit>,
         text: String,
@@ -103,6 +125,8 @@ pub(crate) struct PluginCommandFinished {
     run: u64,
     /// 所属插件的标识。
     plugin: String,
+    /// 命令的完整标识。
+    command: String,
     /// 运行是否被停止。
     stopped: bool,
     /// 写入插件输出记录的结束一行：结束时间和结束方式。
@@ -133,7 +157,7 @@ impl std::fmt::Debug for PluginCommandFinished {
 impl Destination {
     pub(in crate::app) fn from_command(
         output: &CommandOutput,
-        doc: Option<&winc_editor::Document>,
+        (doc, active): (Option<&winc_editor::Document>, Option<DocumentId>),
         (base, dir): (&Path, &Path),
         expand: impl FnOnce(&str) -> Option<String>,
     ) -> Result<Self, &'static str> {
@@ -171,7 +195,17 @@ impl Destination {
             }))
         };
         Ok(match output {
-            CommandOutput::Notify => Self::Notify,
+            CommandOutput::Notify => Self::Notify { title: true },
+            CommandOutput::NotifyPlain => Self::Notify { title: false },
+            // 命令不是从当前的文本编辑区启动时，输出改用通知显示。
+            CommandOutput::Popup => match doc.filter(|doc| active == Some(doc.id)) {
+                Some(doc) => Self::Popup(Popup {
+                    id: doc.id,
+                    revision: doc.revision,
+                    selection: doc.selection,
+                }),
+                None => Self::Notify { title: true },
+            },
             CommandOutput::NewDocument { language } => Self::NewDocument(language.clone()),
             CommandOutput::Clipboard => Self::Clipboard,
             CommandOutput::OpenFolder => Self::OpenFolder(dir.to_path_buf()),
@@ -192,10 +226,10 @@ impl Destination {
         })
     }
 
-    /// 返回命令结束后要用到的标准输出：通知只显示末尾，打开文件不用输出，其余用全部内容。
+    /// 返回命令结束后要用到的标准输出：通知和卡片只显示末尾，打开文件不用输出，其余用全部内容。
     pub(in crate::app) fn kept(&self) -> Kept {
         match self {
-            Self::Notify => Kept::Tail(NOTIFY_TAIL),
+            Self::Notify { .. } | Self::Popup(_) => Kept::Tail(NOTIFY_TAIL),
             Self::Open { .. } => Kept::Nothing,
             Self::Edit(_) | Self::NewDocument(_) | Self::Clipboard | Self::OpenFolder(_) => {
                 Kept::Whole
@@ -207,10 +241,15 @@ impl Destination {
     /// `mask` 是要遮盖的机密值。
     fn finish(self, text: String, cut: bool, mask: &[String]) -> Effect {
         match self {
-            Self::Notify => {
-                let mut tail = text.trim().to_owned();
-                super::secrets::mask(&mut tail, mask, cut);
-                Effect::Notify(tail)
+            Self::Notify { title } => {
+                let mut output = text.trim().to_owned();
+                super::secrets::mask(&mut output, mask, cut);
+                Effect::Notify { output, title }
+            }
+            Self::Popup(popup) => {
+                let mut text = text.trim_end().to_owned();
+                super::secrets::mask(&mut text, mask, cut);
+                Effect::Popup { popup, text }
             }
             Self::Edit(edit) => Effect::Edit {
                 edit: Box::new(edit),
@@ -285,6 +324,7 @@ impl BackgroundCommand {
             title,
             run: self.started.run,
             plugin: self.started.plugin,
+            command: self.started.command,
             stopped,
             end,
             status,
@@ -334,6 +374,7 @@ impl App {
         self.write_plugin_log(&done.plugin, done.run, &done.title, (&text, dropped));
         self.refresh_plugin_runs();
         self.request_redraw();
+        let installed = (!done.stopped && done.failure.is_none()).then(|| done.command.clone());
         let count = done.problems.as_ref().map(PluginProblemsResult::count);
         if let Some(problems) = done.problems {
             self.finish_plugin_problems(problems);
@@ -358,20 +399,27 @@ impl App {
             let tail = (!tail.is_empty()).then_some(tail);
             let action = Some(NoticeAction::PluginLog(done.plugin));
             self.notify_optional(NoticeKind::Error, message, tail, action);
-        } else if let Effect::Notify(output) = done.effect {
+        } else if let Effect::Notify { output, title } = done.effect {
             // 问题匹配器已收集输出时不再重复显示。
             if !output.is_empty() && count.is_none() {
-                let message = t!(
-                    "settings-plugin-command-output",
-                    title = done.title.as_str(),
-                    output = output
-                );
+                let message = if title {
+                    t!(
+                        "settings-plugin-command-output",
+                        title = done.title.as_str(),
+                        output = output
+                    )
+                } else {
+                    output
+                };
                 self.notify(NoticeKind::Info, message);
             } else if done.save_run.is_none() {
                 self.flash(t!("settings-plugin-command-done", title = done.title));
             }
         } else {
             self.apply_plugin_command_effect(done.effect);
+        }
+        if let Some(command) = installed {
+            self.plugin_command_installed(&command, None);
         }
         #[cfg(test)]
         if let Some(key) = done.save_run {
@@ -381,7 +429,10 @@ impl App {
 
     fn apply_plugin_command_effect(&mut self, effect: Effect) {
         match effect {
-            Effect::None | Effect::Notify(_) => {}
+            Effect::None | Effect::Notify { .. } => {}
+            Effect::Popup { popup, text } => {
+                self.show_command_popup((popup.id, popup.revision, popup.selection), text);
+            }
             Effect::Edit { edit, mut text } => {
                 let Some(doc) = self
                     .editor

@@ -25,7 +25,7 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
         .since
         .is_some_and(|since| since.elapsed() >= delay);
     let mut language = None;
-    if !matches!(app.pointer.hover, Hover::LspDiagnostic(_)) {
+    if !matches!(app.pointer.hover, Hover::LspDiagnostic(_)) || app.command_popup_active() {
         app.lsp_note_pointer_card(None);
     }
     if let Some(signature) = app.lsp_signature_card()
@@ -41,6 +41,7 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
         ));
     } else if let Hover::LspDiagnostic(index) = app.pointer.hover
         && rested
+        && !app.command_popup_active()
     {
         // 诊断的下划线或问题圆点：与跳转到诊断时相同的诊断卡片，不遮挡诊断所在的一行；
         // 名字的说明合并在同一张卡片中。
@@ -196,6 +197,10 @@ fn tree_tip(app: &App) -> Option<(Rect, String)> {
 /// 鼠标不在这些按钮上时为 `None`。
 fn button_tip(app: &App) -> Option<(Rect, String)> {
     Some(match app.pointer.hover {
+        Hover::Search(crate::layout::SearchButton::Dock) => (
+            app.layout.search_parts().dock,
+            workspace::search_dialog::dock_name(app).to_owned(),
+        ),
         Hover::Search(button) => (app.layout.search_parts().rect(button), button.label()),
         Hover::TreeTool(tool) => match app.hits.tree_tools.iter().find(|(_, t)| *t == tool) {
             Some(&(button, _)) => {

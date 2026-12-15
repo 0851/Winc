@@ -770,7 +770,7 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let aux = app.aux_tab_shown_in_group(app.terminal.group_at);
     let shown_aux = app.shown_aux_tab_in(dock).filter(|_| aux);
     let actions = aux || app.terminal_panel_actions_here();
-    let vertical = app.terminal_tab_list().is_some();
+    let vertical = !aux && app.terminal_tab_list().is_some();
     let slot = BUTTON + TAB_GAP;
     let hide = Rect::new(end - BUTTONS_END - BUTTON, button_y, BUTTON, BUTTON);
     // 两侧面板都在用时不显示换位置：各终端分别移到另一侧面板。辅助标签总能整体移过去。

@@ -43,21 +43,25 @@ impl App {
         url: &str,
     ) -> impl FnOnce() -> Result<Picture, String> + Send + 'static {
         let path = path.to_path_buf();
+        let data_url = image::is_data_url(url).then(|| url.to_owned());
         let remote = is_remote(url).then(|| url.to_owned());
         let embedded = self.preview.markdown.embedded.get(&path).cloned();
         // 插件说明中的本地图片：读取前确认仍在插件目录之内且不经过符号链接。
-        let root = self.plugin_doc_root().filter(|_| remote.is_none());
-        move || match (&remote, embedded) {
+        let root = self
+            .plugin_doc_root()
+            .filter(|_| remote.is_none() && data_url.is_none());
+        move || match (&data_url, &remote, embedded) {
+            (Some(url), ..) => load_data_image(url),
             _ if let Some(root) = &root => crate::app::plugins::read_doc_image(root, &path),
-            (_, Some(bytes)) if image::is_svg(&path) => std::str::from_utf8(&bytes)
+            (_, _, Some(bytes)) if image::is_svg(&path) => std::str::from_utf8(&bytes)
                 .map_err(|e| e.to_string())
                 .and_then(|text| svg::load(text, None, Some(system_glyphs()))),
-            (_, Some(bytes)) => image::load_bytes(&bytes),
-            (Some(url), None) => download(url, &path).and_then(|()| load_downloaded(&path)),
-            (None, None) if image::is_svg(&path) => winc_backend::fs::read_to_string(&path)
+            (_, _, Some(bytes)) => image::load_bytes(&bytes),
+            (None, Some(url), None) => download(url, &path).and_then(|()| load_downloaded(&path)),
+            (None, None, None) if image::is_svg(&path) => winc_backend::fs::read_to_string(&path)
                 .map_err(|e| e.to_string())
                 .and_then(|text| svg::load(&text, path.parent(), Some(system_glyphs()))),
-            (None, None) => image::load(&path),
+            (None, None, None) => image::load(&path),
         }
     }
 

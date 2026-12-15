@@ -974,6 +974,14 @@ impl App {
 
     /// 编号是 `id` 的运行配置标签的程序退出了：不在眼前时用标签上的小点提醒，失败时再提示一声。
     pub(super) fn run_tab_exited(&mut self, id: u16, code: i32) {
+        let ran = (code == 0)
+            .then(|| self.terminal.by_id(id).filter(|tab| !tab.stopped))
+            .flatten()
+            .and_then(|tab| tab.run.as_ref())
+            .and_then(|run| Some((run.plugin.as_deref()?.id.clone(), run.folder.clone())));
+        if let Some((command, folder)) = ran {
+            self.plugin_command_installed(&command, Some(folder));
+        }
         let t = &mut self.terminal;
         let seen = t.group_shown(t.group_at) && t.index_of(id) == Some(t.active);
         let Some(tab) = t.by_id(id).filter(|tab| !tab.stopped) else {

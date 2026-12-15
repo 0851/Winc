@@ -55,6 +55,21 @@ impl App {
         self.panels.global.selected.clone()
     }
 
+    /// 右键点在底部面板「搜索」结果列表的一行上：选中这一行，焦点给结果列表，返回行号。
+    pub(super) fn search_dock_context_target(&mut self, x: f32, y: f32) -> Option<usize> {
+        let Some(crate::app::workspace::search_dialog::DialogPart::Row(index)) =
+            self.docked_part_at(x, y)
+        else {
+            return None;
+        };
+        if self.search_dialog.stale {
+            return None;
+        }
+        self.search_dialog_select(index);
+        self.set_focus(Focus::SearchDock);
+        Some(index)
+    }
+
     /// 右键点在提交视图里的一条储藏上：返回它是第几条储藏。
     pub(super) fn stash_context_target(&self, x: f32, y: f32) -> Option<usize> {
         if !self.commit_shown() || self.git.commit.hits_generation != self.git.generation {

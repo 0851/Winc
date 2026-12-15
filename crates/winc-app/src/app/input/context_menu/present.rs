@@ -143,6 +143,8 @@ impl App {
             MenuTarget::Tree(path)
         } else if let Some((path, m)) = self.search_context_target(x, y) {
             MenuTarget::SearchResult(path, m)
+        } else if let Some(index) = self.search_dock_context_target(x, y) {
+            MenuTarget::SearchDock(index)
         } else if let Some(i) = self.stash_context_target(x, y) {
             MenuTarget::StashRow(i)
         } else if let Some(oid) = self.history_context_target(x, y) {
@@ -902,6 +904,19 @@ impl App {
                 let inside = self.relative_path(path).is_some();
                 search_result_menu((m.is_none(), dir, named, inside), g.replace_open)
             }
+            MenuTarget::SearchDock(index) => {
+                let place = self
+                    .search_dialog
+                    .places
+                    .as_ref()
+                    .and_then(|p| p.items.get(*index));
+                let path = place.map(|p| p.path.as_path());
+                let named = path.is_some_and(|p| {
+                    !p.as_os_str().is_empty() && winc_editor::untitled_id(p).is_none()
+                });
+                let inside = path.is_some_and(|p| self.relative_path(p).is_some());
+                docked_search_menu(named, inside)
+            }
             MenuTarget::CommitMore => self.commit_more_menu(),
             MenuTarget::StashRow(i) => {
                 crate::app::git::branch::stash_ops(*i, self.git.branch.running.is_some())
@@ -1134,7 +1149,7 @@ impl App {
             | MenuTarget::LogCommit(_)
             | MenuTarget::LogCommits(_) => Context::Editor,
             MenuTarget::Terminal(..) | MenuTarget::TerminalTab(_) => Context::Terminal,
-            MenuTarget::SearchResult(..) => Context::Panel,
+            MenuTarget::SearchResult(..) | MenuTarget::SearchDock(_) => Context::Panel,
             MenuTarget::CommitFile(_) | MenuTarget::Repository(_) => Context::Changes,
             _ => Context::Other,
         };

@@ -51,10 +51,10 @@ pub use icons::BUILTIN_ICONS;
 pub use inputs::{
     Input, InputType, MAX_DEFAULT_CANDIDATES, MAX_INPUTS, has_extension, matches_extension,
 };
-pub use interface::{Button, ButtonIcon, ButtonLocation, Menu, MenuLocation};
+pub use interface::{Button, ButtonIcon, ButtonLocation, Menu, MenuLocation, MenuPosition};
 pub use languages::{EditorDefaults, PluginLanguage};
 pub use locales::{
-    LocaleTable, LocaleTables, MAX_LOCALE_BYTES, MAX_LOCALE_FILES, locale_reference,
+    LocaleTable, LocaleTables, MAX_LOCALE_BYTES, MAX_LOCALE_FILES, fallback_tags, locale_reference,
     locale_tag_from_file_name, parse_locale_table, parse_locale_tag,
 };
 pub use main::{
@@ -583,12 +583,17 @@ pub(crate) fn valid_language_id(id: &str) -> bool {
 /// 读取命令或对话框的标识，含有点号时给出专门的原因。
 fn local_id(item: &Json) -> Result<String, Issue> {
     let id = text_field(item, "id")?;
+    check_local_id(id, "id")
+}
+
+/// 检查 `id` 是有效的命令标识，问题位于 `key`。
+fn check_local_id(id: String, key: &'static str) -> Result<String, Issue> {
     if valid_local_id(&id) {
         Ok(id)
     } else if valid_language_id(&id) {
-        Err(Issue::from(Reason::DottedId(id)).at("id"))
+        Err(Issue::from(Reason::DottedId(id)).at(key))
     } else {
-        Err(Issue::from(Reason::BadId(id)).at("id"))
+        Err(Issue::from(Reason::BadId(id)).at(key))
     }
 }
 
