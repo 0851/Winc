@@ -1,6 +1,7 @@
 //! 竖向终端标签的布局、滚动与拖动，及终端内容区域的隔离。
 
 use super::*;
+use crate::app::terminal::HeaderHit;
 
 /// 打开第一个目录时只替换没有输入过内容的终端，用过的保留。
 #[test]
@@ -83,4 +84,39 @@ fn new_terminal_uses_active_file_workspace_folder() {
     let _ = std::fs::remove_dir_all(&dir_a);
     let _ = std::fs::remove_dir_all(&dir_b);
     let _ = std::fs::remove_dir_all(&outside);
+}
+
+/// 标签栏上第 `i` 个终端标签的命中区域宽度。
+fn header_tab_width(app: &App, i: usize) -> f32 {
+    let hit = (app.hits.terminal.iter()).find(|(_, hit)| *hit == HeaderHit::Tab(i));
+    hit.expect("标签应该在标签栏里").0.w
+}
+
+/// 横向标签的宽度随名字：短名字不被拉宽，长名字不超过上限，放不下时按名字宽度一起收窄但不窄于
+/// 最小宽度。命中区域、拖动和滚动用的宽度与绘制的一致。
+#[test]
+fn terminal_tabs_follow_their_labels() {
+    use crate::app::terminal::strip::{TAB_MAX, TAB_SQUEEZED};
+    let mut app = blank_app(false);
+    show_terminal(&mut app, "");
+    add_tab(&mut app, "node server.js", "");
+    add_tab(&mut app, &"x".repeat(60), "");
+    paint(&mut app);
+    let widths: Vec<f32> = (0..3).map(|i| header_tab_width(&app, i)).collect();
+    assert_eq!(widths, app.terminal.strip.sizes);
+    assert!(widths[0] < 100.0, "短名字不被拉宽：{widths:?}");
+    assert!(widths[0] < widths[1] && widths[1] < widths[2], "{widths:?}");
+    assert_eq!(widths[2], TAB_MAX);
+    assert!(widths.iter().all(|w| w.fract() == 0.0), "{widths:?}");
+
+    for _ in 0..6 {
+        add_tab(&mut app, "node server.js", "");
+    }
+    paint(&mut app);
+    let crowded = &app.terminal.strip.sizes;
+    assert_eq!(crowded[0], widths[0], "短名字保持原宽：{crowded:?}");
+    assert!(crowded[2] < widths[2], "最宽的先收窄：{crowded:?}");
+    assert!(crowded.iter().all(|&w| w >= TAB_SQUEEZED), "{crowded:?}");
+    let visible = (0..crowded.len()).map(|i| header_tab_width(&app, i));
+    assert!(visible.zip(crowded).all(|(hit, &size)| hit == size));
 }

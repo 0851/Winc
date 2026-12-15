@@ -42,7 +42,7 @@ fn draw_search_tab(
     let mut x = area.x;
     for tab in tabs {
         let label = aux_label(tab);
-        let w = (frame.measure(Font::ui(app.fonts.ui), label) + 36.0).clamp(TAB_SQUEEZED, most);
+        let w = label_tab_width(frame.measure(Font::ui(app.fonts.ui), label)).min(most);
         let rect = Rect::new(x, y, w, TAB_H);
         let clip = rect.intersect(area);
         let active = shown == Some(tab);
@@ -84,17 +84,21 @@ fn draw_horizontal(
 ) -> (f32, Vec<(Rect, HeaderHit)>) {
     let p = &*app.palette;
     let (left, room) = (area.x, area.w);
-    let names: Vec<f32> = (app.terminal.tabs.iter())
-        .map(|tab| {
-            // 正在改名字的标签跟着输入的字变宽。
-            let label = match &app.terminal.rename {
-                Some((id, field)) if *id == tab.id => field.text(),
-                _ => tab.label(),
-            };
-            frame.measure(Font::ui(app.fonts.ui), label) + 36.0
-        })
-        .collect();
-    let widths = fit_named_tabs(&names, room);
+    // 按名字量出每个标签要的宽度，缓冲区在标签栏里复用，不逐帧分配。量字用的字体和绘制名字的
+    // 相同，单位都是逻辑像素。
+    app.terminal.strip.wanted.clear();
+    for tab in &app.terminal.tabs {
+        // 正在改名字的标签跟着输入的字变宽。
+        let label = match &app.terminal.rename {
+            Some((id, field)) if *id == tab.id => field.text(),
+            _ => tab.label(),
+        };
+        let text = frame.measure(Font::ui(app.fonts.ui), label);
+        app.terminal.strip.wanted.push(label_tab_width(text));
+    }
+    let strip = &mut app.terminal.strip;
+    fit_named_tabs(&strip.wanted, room, &mut strip.sizes);
+    let widths = &app.terminal.strip.sizes;
     // 最窄时仍放不下：标签栏可以横向滚动，切换标签或增减标签时滚到正在看的标签；超出的部分裁剪，
     // 「+」始终显示。还没有标签（刚打开、shell 尚未启动）时不滚动。
     let span = |n: usize| {
@@ -109,17 +113,15 @@ fn draw_horizontal(
         .tabs
         .get(active)
         .map(|tab| (tab.id, widths.len(), room));
-    let strip = &mut app.terminal.strip;
-    let mut scroll = strip.scroll;
-    if strip.revealed != current {
-        strip.revealed = current;
+    let mut scroll = app.terminal.strip.scroll;
+    if app.terminal.strip.revealed != current {
+        app.terminal.strip.revealed = current;
         let start = (span(active + 1) - widths.get(active).copied().unwrap_or(0.0)).max(0.0);
         scroll = scroll.min(start).max(span(active + 1) - room);
     }
     let scroll = scroll.clamp(0.0, max_scroll);
-    strip.scroll = scroll;
-    strip.max_scroll = max_scroll;
-    app.terminal.strip.sizes.clone_from(&widths);
+    app.terminal.strip.scroll = scroll;
+    app.terminal.strip.max_scroll = max_scroll;
     app.terminal.strip.start = left - scroll;
     let dragged = app.dragged_terminal_tab();
     let mut rename = app.terminal.rename.take();
@@ -128,17 +130,6 @@ fn draw_horizontal(
     let mut hits = Vec::new();
     let mut x = left - scroll;
     let mut lifted = None;
-    // 正在看的、悬停的、拖着的标签有自己的底色，两边不绘制竖线。
-    let hovered = match app.pointer.hover {
-        Hover::TerminalHeader(HeaderHit::Tab(i) | HeaderHit::Close(i)) => Some(i),
-        _ => None,
-    };
-    let plain = |i: usize| {
-        i != app.terminal.active
-            && Some(i) != hovered
-            && dragged.is_none_or(|(id, _)| id != app.terminal.tabs[i].id)
-    };
-
     // 每个位置先绘制在该处关闭的标签（内容淡出后宽度收起），再绘制该处的标签：新建的标签从零宽
     // 展开，内容随后淡入；拖动中的标签最后绘制，位于其他标签之上。
     for slot in 0..=widths.len() {
@@ -164,12 +155,6 @@ fn draw_horizontal(
                 let rect = Rect::new(x + strip.slide(tab.id), y, w, TAB_H);
                 let clip = Rect::new(rect.x, y, w * grow, TAB_H).intersect(area);
                 frame.with_opacity(reveal(grow), |frame| {
-                    // 竖线绘制在左边的间距正中，跟着标签一起滑。
-                    if slot > 0 && plain(slot) && plain(slot - 1) {
-                        let h = TAB_H / 2.0;
-                        let line = Rect::new(rect.x - TAB_GAP / 2.0 - 0.5, y + h / 2.0, 1.0, h);
-                        frame.rect_clipped(line, 0.0, p.tab_divider, area);
-                    }
                     let field = rename.as_mut();
                     caret = caret.or(draw_terminal_tab(
                         app, frame, slot, rect, clip, &mut hits, field,
@@ -207,7 +192,7 @@ fn draw_horizontal(
     // 标签已经收窄时「+」固定在最右端：新建标签时其他标签立即收窄、新标签从零宽展开，按当前宽度
     // 计算会使「+」先左移，再随动画右移。
     let end = area.right() + TAB_GAP;
-    let new_x = if tabs_narrowed(&names, &widths) {
+    let new_x = if tabs_narrowed(&app.terminal.strip.wanted, widths) {
         end
     } else {
         x.min(end)

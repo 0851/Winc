@@ -10,11 +10,12 @@ use super::super::animation::{Clock, EXIT_FADE, MODULE_FADE, Presence, TAB_SLIDE
 use super::{App, Focus};
 use crate::field::TextField;
 
-/// 标签最窄宽度（逻辑像素）。
-pub(crate) const TAB_MIN: f32 = 120.0;
-/// 标签最宽宽度（逻辑像素）：标签少时不再变宽。
+/// 标签栏给标签预留空间时按一个标准标签算的宽度（逻辑像素），不影响标签自身的宽度。
+pub(crate) const TAB_STANDARD: f32 = 120.0;
+/// 标签最宽宽度（逻辑像素）：名字再长也不超过它。
 pub(crate) const TAB_MAX: f32 = 220.0;
-/// 标签多、面板窄时一起变窄，最窄多少：还看得见两三个字和关闭按钮。
+/// 标签多、面板窄时一起变窄，最窄多少：还看得见两三个字和关闭按钮。名字本来就更短的标签保持
+/// 原宽。
 pub(crate) const TAB_SQUEEZED: f32 = 72.0;
 /// 横向标签之间的间距（逻辑像素）。
 pub(crate) const TAB_GAP: f32 = 4.0;
@@ -61,6 +62,8 @@ struct Drag {
 pub(crate) struct Strip {
     /// 上一帧各标签沿排列方向的长度，横向为宽度，竖向为高度（逻辑像素）。
     pub sizes: Vec<f32>,
+    /// 横向排列时各标签的名字需要的宽度（含内边距，逻辑像素）：每帧重新量，缓冲区复用。
+    pub wanted: Vec<f32>,
     /// 上一帧第一个标签沿排列方向的起点（窗口坐标，逻辑像素）。
     pub start: f32,
     /// 是否沿竖向排列，用于将鼠标坐标换算为排列方向上的位置。
@@ -487,8 +490,9 @@ impl App {
     }
 }
 
-/// 标签加起来放不下 `room` 时一起变窄：最宽的先窄，窄到一样宽以后一起窄，最窄到
-/// [`TAB_SQUEEZED`]（仍然放不下时，超出的部分被标签栏裁掉）。
+/// 标签加起来放不下 `room` 时一起变窄：最宽的先窄，窄到一样宽以后一起窄。原本就比
+/// [`TAB_SQUEEZED`] 窄的标签保持原宽，其余最窄到 [`TAB_SQUEEZED`]（仍然放不下时，超出的部分被
+/// 标签栏裁掉）。
 pub(crate) fn fit_tabs(widths: &mut [f32], room: f32) {
     let gaps = TAB_GAP * widths.len().saturating_sub(1) as f32;
     let room = room - gaps;
@@ -497,7 +501,8 @@ pub(crate) fn fit_tabs(widths: &mut [f32], room: f32) {
     }
     let cap = shared_limit(widths, room);
     for w in widths {
-        *w = w.min(cap).max(TAB_SQUEEZED).floor();
+        let least = w.min(TAB_SQUEEZED);
+        *w = w.min(cap).max(least).floor();
     }
 }
 
@@ -518,39 +523,25 @@ fn shared_limit(values: &[f32], room: f32) -> f32 {
     }
 }
 
-/// 按名字需要的宽度 `names`（含内边距）排出放进 `room` 的各标签宽度。
+/// 按各标签名字需要的宽度 `names`（含内边距，整数逻辑像素）排出放进 `room` 的各标签宽度，写入
+/// `widths`（先清空，缓冲区由调用方复用）。
 ///
-/// 放得下时每个标签宽 [`TAB_MIN`]～[`TAB_MAX`]。放不下时先收掉名字之外的留白：留白最多的先收，
-/// 名字仍然完整；留白收完还放不下时，再按 [`fit_tabs`] 截短最长的名字。
-pub(crate) fn fit_named_tabs(names: &[f32], room: f32) -> Vec<f32> {
-    let names: Vec<f32> = (names.iter())
-        .map(|&w| w.clamp(TAB_SQUEEZED, TAB_MAX))
-        .collect();
-    let wanted: Vec<f32> = names.iter().map(|&w| w.max(TAB_MIN)).collect();
-    let gaps = TAB_GAP * names.len().saturating_sub(1) as f32;
-    let spare = room - gaps - names.iter().sum::<f32>();
-    if spare <= 0.0 {
-        let mut widths = names;
-        fit_tabs(&mut widths, room);
-        return widths;
-    }
-    let blanks: Vec<f32> = wanted.iter().zip(&names).map(|(w, n)| w - n).collect();
-    let limit = shared_limit(&blanks, spare);
-    (names.iter().zip(&blanks))
-        .map(|(name, blank)| (name + blank.min(limit)).floor())
-        .collect()
+/// 标签宽度随名字，最宽 [`TAB_MAX`]，没有固定的下限，放得下时不把多余的空间分给标签。放不下
+/// 时按 [`fit_tabs`] 一起收窄。
+pub(crate) fn fit_named_tabs(names: &[f32], room: f32, widths: &mut Vec<f32>) {
+    widths.clear();
+    widths.extend(names.iter().map(|&w| w.min(TAB_MAX)));
+    fit_tabs(widths, room);
 }
 
 /// 标签宽度 `widths` 是否已窄于名字宽度 `names` 对应的期望宽度，即标签栏空间不足。
 ///
-/// [`fit_named_tabs`] 向下取整造成的不足 1 个逻辑像素的差值不算收窄。
+/// [`fit_tabs`] 向下取整造成的不足 1 个逻辑像素的差值不算收窄。
 pub(crate) fn tabs_narrowed(names: &[f32], widths: &[f32]) -> bool {
-    let wanted = names
+    names
         .iter()
-        .map(|&w| w.clamp(TAB_SQUEEZED, TAB_MAX).max(TAB_MIN));
-    wanted
         .zip(widths)
-        .any(|(wanted, width)| *width <= wanted - 1.0)
+        .any(|(&name, &width)| width <= name.min(TAB_MAX) - 1.0)
 }
 
 impl App {
