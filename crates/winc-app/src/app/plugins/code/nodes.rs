@@ -492,7 +492,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
                 tooltip,
             })
         }
-        "checkbox" | "select" | "slider" | "play" => controls::read(item, kind),
+        "checkbox" | "select" | "slider" | "play" => controls::read(item, kind, reader.icons),
         "input" => {
             let kind = controls::input_kind(item)?;
             let multiline = flag(item, "multiline") && kind == InputKind::Text;

@@ -24,6 +24,7 @@ mod selection;
 mod typeset;
 
 pub(crate) use code::{CodeLines, code_line, code_size};
+pub(crate) use controls::{COMPACT_CHEVRON, COMPACT_GAP, COMPACT_ICON, COMPACT_PAD};
 pub(crate) use flow::TAB_PAD;
 pub(crate) use rich::{RichLines, TONE_PAD, rich_font, rich_line};
 pub(crate) use typeset::TypesetRow;

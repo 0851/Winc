@@ -82,6 +82,14 @@ impl App {
         }
     }
 
+    /// 页面 `doc` 中标识为 `id` 的下拉菜单是否正打开着选项菜单。
+    pub(crate) fn page_menu_open(&self, doc: DocumentId, id: &str) -> bool {
+        self.overlays.menu_button == Some(MenuButton::PageSelect)
+            && self.overlays.context_menu.as_ref().is_some_and(|menu| {
+                matches!(&menu.target, MenuTarget::PageSelect(d, i, ..) if *d == doc && i == id)
+            })
+    }
+
     fn choose_option(&mut self, doc: DocumentId, id: &str, at: u16) {
         let Some(page) = self.plugin_page_mut(doc) else {
             return;
@@ -93,6 +101,7 @@ impl App {
             kind,
             selected,
             options,
+            ..
         } = &mut widget
         else {
             return;
@@ -154,6 +163,7 @@ impl App {
                     kind: SelectKind::Dropdown,
                     options,
                     selected,
+                    ..
                 },
                 HitKind::Dropdown,
             ) => {
@@ -296,6 +306,7 @@ impl App {
                 kind,
                 options,
                 selected,
+                ..
             } => {
                 let multi = *kind == SelectKind::Multi;
                 let current = if multi {

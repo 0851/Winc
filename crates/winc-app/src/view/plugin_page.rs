@@ -455,6 +455,9 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         .as_ref()
         .is_some_and(|s| !s.range().is_empty());
     let mut view = std::mem::take(&mut page.view);
+    if !page.controls.patches.is_empty() || !view.picks.is_empty() {
+        view.sync_picks(&page.controls.patches);
+    }
     let previous_scroll = page.scroll;
     let mut focus = focused.then(|| page.focus.take()).flatten();
     let mut typing = typing.then(|| page.focus.take()).flatten();

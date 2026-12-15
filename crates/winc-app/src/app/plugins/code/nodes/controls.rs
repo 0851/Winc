@@ -60,7 +60,7 @@ fn scale(item: &Json, integer: bool) -> Option<Scale> {
     })
 }
 
-fn select(item: &Json) -> Option<Widget> {
+fn select(item: &Json, icons: &PageIcons) -> Option<Widget> {
     let kind = match item.get("kind").and_then(Json::as_str) {
         None | Some("dropdown") => SelectKind::Dropdown,
         Some("radio") => SelectKind::Radio,
@@ -104,20 +104,27 @@ fn select(item: &Json) -> Option<Widget> {
         (_, Some(Json::Null)) => Vec::new(),
         (_, Some(n)) => index(n).into_iter().collect(),
     };
+    let compact = kind == SelectKind::Dropdown && flag(item, "compact");
+    let icon = item
+        .get("icon")
+        .filter(|_| compact)
+        .and_then(|value| icons.get(value));
     Some(Widget::Select {
         kind,
         options: options.into(),
         selected,
+        compact,
+        icon,
     })
 }
 
-pub(super) fn read(item: &Json, name: &str) -> Option<NodeKind> {
+pub(super) fn read(item: &Json, name: &str, icons: &PageIcons) -> Option<NodeKind> {
     let widget = match name {
         "checkbox" => Widget::Check {
             value: flag(item, "value"),
             toggle: flag(item, "toggle"),
         },
-        "select" => select(item)?,
+        "select" => select(item, icons)?,
         "slider" => {
             let scale = scale(item, flag(item, "integer"))?;
             let snap = |n| number(n).map(|n| scale.snap(n));

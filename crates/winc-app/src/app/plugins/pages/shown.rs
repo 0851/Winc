@@ -203,6 +203,8 @@ pub(crate) struct PageView {
     pub links: LinkStops,
     /// 比正文列宽的表格的横向滚动位置（逻辑像素），键为表格所在行的标识和表格在其中的序号。
     pub hscroll: HashMap<(u64, u16), f32>,
+    /// 紧凑下拉菜单在本地改动后的当前项，宽度按它而不是节点中的取值计算。
+    pub picks: HashMap<Arc<str>, Option<u16>>,
     /// 容器的纵向滚动量，跟随末尾的容器只在离开末尾时记录偏移。
     pub offsets: HashMap<Arc<str>, f32>,
     /// 最近一次手动滚动页面或容器的时刻。
@@ -231,6 +233,31 @@ pub(crate) struct TabsInfo {
 }
 
 impl PageView {
+    /// 按本地取值 `patches` 更新紧凑下拉菜单的当前项，有变化时使布局失效。
+    pub(crate) fn sync_picks(&mut self, patches: &HashMap<Arc<str>, super::controls::Widget>) {
+        use super::controls::Widget;
+        let compact = |widget: &Widget| match widget {
+            Widget::Select {
+                compact: true,
+                selected,
+                ..
+            } => Some(selected.first().copied()),
+            _ => None,
+        };
+        let count = patches.values().filter(|w| compact(w).is_some()).count();
+        let same = count == self.picks.len()
+            && patches
+                .iter()
+                .all(|(id, w)| compact(w).is_none_or(|pick| self.picks.get(id) == Some(&pick)));
+        if !same {
+            self.picks = patches
+                .iter()
+                .filter_map(|(id, w)| Some((id.clone(), compact(w)?)))
+                .collect();
+            self.revision += 1;
+        }
+    }
+
     /// 焦点顺序和反向索引共用节点标识。
     pub(super) fn focus_bytes(&self) -> usize {
         self.focus_index.as_ref().map_or(0, |idx| {

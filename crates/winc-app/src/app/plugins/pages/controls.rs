@@ -172,6 +172,10 @@ pub(crate) enum Widget {
         options: Arc<[String]>,
         /// 升序的不重复序号。
         selected: Vec<u16>,
+        /// 下拉菜单是否按当前值定宽并省去边框，其他排列方式恒为假。
+        compact: bool,
+        /// 紧凑下拉菜单当前值之前的图标。
+        icon: Option<super::ButtonImage>,
     },
     /// 水平或垂直的滑块。
     Slider {

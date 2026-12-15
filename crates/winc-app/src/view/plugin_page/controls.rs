@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::app::plugins::pages::controls::{Caption, HIGH, Scale, SelectKind, Thumbs, Widget};
+use crate::icons::Direction;
+use crate::layout::{COMPACT_CHEVRON, COMPACT_GAP, COMPACT_ICON, COMPACT_PAD};
 use crate::view::controls::{popup_value, segment_track};
 use crate::view::dialog::focus_outline;
 
@@ -126,8 +128,49 @@ pub(super) fn draw(
         }
         Widget::Select {
             kind: SelectKind::Dropdown,
+            compact: true,
             ref selected,
             ref options,
+            ref icon,
+        } => {
+            let hover = hit(app, paint, caption, id, rect, HitKind::Dropdown, None);
+            let open = app.page_menu_open(paint.doc, id);
+            draw_button(frame, &p, rect, clip, hover, open);
+            let ink = if caption.disabled {
+                p.text_dim
+            } else if hover || open {
+                p.text
+            } else {
+                p.text_muted
+            };
+            let mut x = rect.x + COMPACT_PAD;
+            if let Some(icon) = icon {
+                let edge = (16.0 * frame.scale()).round().max(1.0) as u32;
+                if let Some(pixels) = icon.coloured(app, edge, ink) {
+                    let scale = 16.0 / pixels.width.max(pixels.height).max(1) as f32;
+                    let (w, h) = (pixels.width as f32 * scale, pixels.height as f32 * scale);
+                    let dest = Rect::new(x + 8.0 - w / 2.0, rect.y + (rect.h - h) / 2.0, w, h);
+                    frame.pixels_scaled(dest, pixels.width, pixels.height, &pixels.rgba, clip);
+                }
+                x += COMPACT_ICON;
+            }
+            let room = (rect.right() - COMPACT_PAD - COMPACT_CHEVRON - COMPACT_GAP - x).max(0.0);
+            let text = selected
+                .first()
+                .map_or("", |&i| options[usize::from(i)].as_str());
+            let text = clipped(&mut paint.labels, frame, text, app.fonts.ui, room);
+            ui_text(frame, app, x, rect, text, ink, clip);
+            let arrow = (
+                rect.right() - COMPACT_PAD - COMPACT_CHEVRON / 2.0,
+                rect.y + rect.h / 2.0,
+            );
+            icons::chevron(frame, arrow, COMPACT_CHEVRON, Direction::Down, ink, clip);
+        }
+        Widget::Select {
+            kind: SelectKind::Dropdown,
+            ref selected,
+            ref options,
+            ..
         } => {
             let hover = hit(app, paint, caption, id, rect, HitKind::Dropdown, None);
             let text = selected
@@ -141,6 +184,7 @@ pub(super) fn draw(
             kind,
             ref selected,
             ref options,
+            ..
         } => {
             let current = paint
                 .controls

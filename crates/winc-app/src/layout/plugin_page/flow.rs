@@ -134,6 +134,12 @@ fn key_walk(
             key_walk(&children[at], path, view, images, hasher);
             path.pop();
         }
+        NodeKind::Control(_, Widget::Select { compact: true, .. }) => {
+            node.id
+                .as_ref()
+                .and_then(|id| view.picks.get(id))
+                .hash(hasher);
+        }
         NodeKind::Box {
             children,
             max_height,
@@ -323,7 +329,8 @@ impl Flow<'_> {
             let fixed = match &node.kind {
                 NodeKind::Button { .. } => Some(self.button_width(&node.kind, width)),
                 NodeKind::Control(caption, widget) => {
-                    Some(self.control_size(caption, widget, width).0)
+                    let id = node.id.as_deref().unwrap_or_default();
+                    Some(self.control_size(id, caption, widget, width).0)
                 }
                 NodeKind::Input {
                     caption,
@@ -634,7 +641,7 @@ impl Flow<'_> {
             }
             NodeKind::Control(caption, widget) => {
                 let Some(id) = &node.id else { return 0.0 };
-                let (w, h, columns) = self.control_size(caption, widget, width);
+                let (w, h, columns) = self.control_size(id, caption, widget, width);
                 let kind = RowKind::Control {
                     id: id.clone(),
                     caption: caption.clone(),
