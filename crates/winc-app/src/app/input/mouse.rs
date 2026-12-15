@@ -142,6 +142,7 @@ impl App {
             self.pointer.drag,
             Drag::Splitter { .. }
                 | Drag::TerminalDivider { .. }
+                | Drag::PluginPanelDivider { .. }
                 | Drag::GitPanelDivider { .. }
                 | Drag::SplitDivider { .. }
                 | Drag::PaneDivider { .. }
@@ -162,6 +163,9 @@ impl App {
         }
         if matches!(self.pointer.drag, Drag::Splitter { .. }) {
             self.remember_panel_width();
+        }
+        if matches!(self.pointer.drag, Drag::PluginPanelDivider { .. }) {
+            self.remember_plugin_panel_width();
         }
         if persist_layout {
             self.remember_session();

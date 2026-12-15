@@ -239,6 +239,10 @@ impl App {
             } else {
                 CursorIcon::RowResize
             }
+        } else if matches!(self.pointer.drag, Drag::PluginPanelDivider { .. })
+            || self.pointer.hover == Hover::PluginPanelDivider
+        {
+            CursorIcon::ColResize
         } else if self.split_divider_active() {
             if self.split_position().vertical() {
                 CursorIcon::RowResize

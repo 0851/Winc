@@ -129,6 +129,7 @@ impl App {
                 self.pointer.drag,
                 Drag::Splitter { .. }
                     | Drag::TerminalDivider { .. }
+                    | Drag::PluginPanelDivider { .. }
                     | Drag::SplitDivider { .. }
                     | Drag::PaneDivider { .. }
             )

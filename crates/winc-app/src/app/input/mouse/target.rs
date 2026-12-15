@@ -100,6 +100,7 @@ impl App {
         let mut client = vec![
             l.sidebar_button,
             l.plugin_panel,
+            l.plugin_panel_divider,
             l.terminal_divider,
             l.other_terminal_divider,
             l.split_divider,
@@ -228,6 +229,7 @@ impl App {
                 | Target::Minimap
                 | Target::Splitter
                 | Target::TerminalDivider(_)
+                | Target::PluginPanelDivider
                 | Target::GitPanel(crate::app::git::panel::PanelHit::Divider)
                 | Target::OutlineDivider
                 | Target::CommitDrawerDivider(_)
@@ -378,6 +380,7 @@ impl App {
             Target::CombinedBody => Hover::None,
             Target::Gutter => Hover::Gutter,
             Target::TerminalDivider(dock) => Hover::TerminalDivider(dock),
+            Target::PluginPanelDivider => Hover::PluginPanelDivider,
             Target::GitPanel(hit) => Hover::GitPanel(hit),
             Target::OutlineDivider => Hover::OutlineDivider,
             Target::CommitDrawerDivider(drawer) => Hover::CommitDrawerDivider(drawer),
@@ -706,6 +709,9 @@ impl App {
         }
         if l.other_terminal_divider.contains(x, y) {
             return Target::TerminalDivider(crate::app::terminal::Dock::Other);
+        }
+        if l.plugin_panel_divider.contains(x, y) {
+            return Target::PluginPanelDivider;
         }
         if l.split_divider.contains(x, y) {
             return Target::SplitDivider;
@@ -1325,6 +1331,8 @@ pub(super) enum Target {
     Terminal,
     /// 编辑区与指定停靠面板之间的间距。
     TerminalDivider(crate::app::terminal::Dock),
+    /// 编辑区与插件面板之间的间距。
+    PluginPanelDivider,
     /// Git 面板中可点击的位置。
     GitPanel(crate::app::git::panel::PanelHit),
     /// 文件视图中大纲标题行的上沿。

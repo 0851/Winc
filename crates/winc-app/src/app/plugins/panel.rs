@@ -21,6 +21,8 @@ pub(crate) const MIN_WIDTH: f32 = 280.0;
 pub(crate) struct PanelState {
     /// 面板是否展开（动画的目标状态）。
     open: bool,
+    /// 面板的宽度（逻辑像素），0 表示默认宽度。
+    width: f32,
     /// 展开、收起的动画。
     motion: Option<SidebarMotion>,
     /// 面板显示的页面：（插件标识，页面标识）。
@@ -65,12 +67,38 @@ impl App {
             .is_some_and(|panel| panel.motion.is_some())
     }
 
-    /// 面板完全展开时的宽度（逻辑像素）：状态文件里记下的宽度，没有时为默认宽度。
+    /// 面板完全展开时的宽度（逻辑像素）：拖动调整过的宽度，没有调整过时用状态文件里记下的
+    /// 宽度，都没有时为默认宽度。
     pub(in crate::app) fn plugin_panel_width(&self) -> f32 {
-        match self.state.plugin_panel_width {
-            Some(width) if width > 0.0 => width,
+        let dragged = self.plugin_panel().map_or(0.0, |panel| panel.width);
+        let saved = self.state.plugin_panel_width.filter(|width| *width > 0.0);
+        match (dragged, saved) {
+            (width, _) if width > 0.0 => width,
+            (_, Some(width)) => width,
             _ => DEFAULT_WIDTH,
         }
+    }
+
+    /// 拖动间距：把面板的宽度改为 `wanted`（逻辑像素），限制在排版允许的范围内，记录的宽度
+    /// 与排出的宽度一致。
+    pub(in crate::app) fn drag_plugin_panel(&mut self, wanted: f32) {
+        if let Some(plugins) = self.plugins.as_mut() {
+            plugins.pages.panel.width = wanted.round();
+        }
+        self.relayout();
+        let drawn = self.layout.plugin_panel.w;
+        if drawn > 0.0
+            && let Some(plugins) = self.plugins.as_mut()
+        {
+            plugins.pages.panel.width = drawn;
+        }
+        self.request_redraw();
+    }
+
+    /// 把面板宽度记进状态文件：以后打开的窗口、下次启动都用这个宽度。
+    pub(in crate::app) fn remember_plugin_panel_width(&mut self) {
+        let width = self.plugin_panel_width().round();
+        self.update_state(move |state| state.plugin_panel_width = Some(width));
     }
 
     /// 在窗口最右边划出面板：从编辑区右边切出整个一栏，终端面板和其他区域随后在剩下的

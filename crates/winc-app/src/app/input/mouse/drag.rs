@@ -311,6 +311,7 @@ impl App {
                 self.relayout();
                 self.request_redraw();
             }
+            Drag::PluginPanelDivider { start, size } => self.drag_plugin_panel(size - (x - start)),
             Drag::PaneDivider { index } => self.drag_pane_divider(index, (x, y)),
             Drag::TerminalSplit { index } => self.drag_terminal_split(index, (x, y)),
             Drag::TerminalGroupSplit { index } => self.drag_terminal_group_split(index, (x, y)),

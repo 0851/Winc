@@ -733,6 +733,11 @@ enum Drag {
         start: f32,
         size: f32,
     },
+    /// 拖动编辑区与插件面板之间的间距：按下时的横坐标和面板当时的宽度（逻辑像素）。
+    PluginPanelDivider {
+        start: f32,
+        size: f32,
+    },
     /// 拖动 Git 面板的上沿：按下时的纵坐标、面板当时的高度（逻辑像素）。
     GitPanelDivider {
         start: f32,
