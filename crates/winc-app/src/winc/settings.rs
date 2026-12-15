@@ -46,6 +46,8 @@ pub enum EditorRequest {
     CommunityOverview(String, String),
     /// 在阅读标签中显示已读入内存的更新日志：标题、正文。
     Changelog(String, Arc<str>),
+    /// 运行插件命令：命令的完整标识。
+    RunPluginCommand(String),
 }
 
 impl Winc {

@@ -153,6 +153,7 @@ impl App {
             ) => CursorIcon::Text,
             Some(
                 SettingsPart::Link(_)
+                | SettingsPart::RequiredInstall(_)
                 | SettingsPart::PluginBack
                 | SettingsPart::Action(crate::layout::Setting::Plugin(_))
                 | SettingsPart::PluginSearchHit(_)
@@ -310,6 +311,7 @@ impl App {
             }
             Some(SettingsPart::Copy(setting)) => self.settings_copy_value(setting),
             Some(SettingsPart::Link(setting)) => self.settings_open_link(setting),
+            Some(SettingsPart::RequiredInstall(setting)) => self.run_required_install(setting),
             Some(SettingsPart::Install(crate::layout::Setting::LspCommand(id, slot))) => {
                 self.settings_install_lsp(id, slot);
             }

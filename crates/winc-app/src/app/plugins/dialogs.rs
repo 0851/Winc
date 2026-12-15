@@ -699,7 +699,11 @@ impl App {
         }
     }
 
-    fn dialog_command_index(&self, id: &str, at: PluginTarget<'_>) -> Option<usize> {
+    pub(in crate::app) fn dialog_command_index(
+        &self,
+        id: &str,
+        at: PluginTarget<'_>,
+    ) -> Option<usize> {
         let all = self.contributions()?;
         let context = self.plugin_command_context_at(at);
         all.command_ids
