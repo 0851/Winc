@@ -794,7 +794,8 @@ fn draw_tree_entry(
 pub(in crate::view) fn git_color(p: &Palette, change: Change) -> Color {
     match change {
         Change::Modified | Change::Renamed => p.git_modified,
-        Change::Added | Change::Untracked => p.git_added,
+        Change::Added => p.git_added,
+        Change::Untracked => p.git_untracked,
         Change::Deleted => p.git_deleted,
         Change::Conflicted => p.git_conflict,
     }

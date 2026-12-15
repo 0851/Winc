@@ -40,7 +40,7 @@ const COLOR_KEYS: [&str; 11] = [
 /// `colors.gutter` 的键：普通行、光标所在行的行号。
 const GUTTER_KEYS: [&str; 2] = ["normal", "current"];
 /// `colors.git` 的键。
-const GIT_KEYS: [&str; 4] = ["modified", "added", "deleted", "conflict"];
+const GIT_KEYS: [&str; 5] = ["modified", "added", "deleted", "conflict", "untracked"];
 /// `colors.syntax` 的键，顺序同 `Tokens::syntax`。
 const SYNTAX_KEYS: [&str; 10] = [
     "text",
@@ -154,7 +154,19 @@ fn apply_colors(tokens: &mut Tokens, value: &Json, problems: &mut Vec<String>) {
         let path = format!("colors.{key}");
         match key.as_str() {
             "gutter" => apply_group(&mut tokens.gutter, GUTTER_KEYS, value, &path, problems),
-            "git" => apply_group(&mut tokens.git, GIT_KEYS, value, &path, problems),
+            "git" => {
+                let prev_added = tokens.git[1];
+                let prev_untracked = tokens.git[4];
+                apply_group(&mut tokens.git, GIT_KEYS, value, &path, problems);
+                // 兼容旧自定义主题：只改了 `added` 而未单独指定 `untracked` 时，`untracked` 随 `added` 更新。
+                if value
+                    .as_object()
+                    .is_some_and(|m| m.contains_key("added") && !m.contains_key("untracked"))
+                    && prev_untracked == prev_added
+                {
+                    tokens.git[4] = tokens.git[1];
+                }
+            }
             "syntax" => apply_group(&mut tokens.syntax, SYNTAX_KEYS, value, &path, problems),
             "ansi" => apply_group(&mut tokens.ansi, ANSI_KEYS, value, &path, problems),
             key => match color_mut(tokens, key) {
@@ -400,5 +412,24 @@ mod tests {
             parse_color("#12345680"),
             Some(Color::hex(0x123456).alpha(0x80 as f32 / 255.0))
         );
+    }
+
+    #[test]
+    fn git_untracked_supports_separate_color_and_falls_back_to_added() {
+        let separate = r##"{
+            "colors": { "git": { "added": "#11aa22", "untracked": "#cc7733" } }
+        }"##;
+        let (theme, problems) = parse_theme("separate", separate).unwrap();
+        assert!(problems.is_empty());
+        assert_eq!(theme.palette.git_added, Color::hex(0x11aa22));
+        assert_eq!(theme.palette.git_untracked, Color::hex(0xcc7733));
+
+        let legacy = r##"{
+            "colors": { "git": { "added": "#11aa22" } }
+        }"##;
+        let (theme, problems) = parse_theme("legacy", legacy).unwrap();
+        assert!(problems.is_empty());
+        assert_eq!(theme.palette.git_added, Color::hex(0x11aa22));
+        assert_eq!(theme.palette.git_untracked, Color::hex(0x11aa22));
     }
 }

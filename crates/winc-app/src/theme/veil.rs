@@ -29,7 +29,13 @@ pub(super) const VEIL_NIGHT_TOKENS: Tokens = Tokens {
     gutter: [hex(0x848992), hex(0xC9CFD7)],
     error: hex(0xFFBFBF),
     warning: hex(0xF1C97B),
-    git: [hex(0x90BCF6), hex(0x66D0A8), hex(0xF7A494), hex(0xE4A2EA)],
+    git: [
+        hex(0x90BCF6),
+        hex(0x66D0A8),
+        hex(0xF7A494),
+        hex(0xE4A2EA),
+        hex(0x66D0A8),
+    ],
     tinted_tab: true,
     syntax: [
         hex(0xF4F5F8),
@@ -80,7 +86,13 @@ pub(super) const VEIL_UMBER_TOKENS: Tokens = Tokens {
     gutter: [hex(0x8F887D), hex(0xD7CDBE)],
     error: hex(0xFFBFB7),
     warning: hex(0xF2C96D),
-    git: [hex(0x92BDEF), hex(0x8FCB8A), hex(0xF5A691), hex(0xE2A6DA)],
+    git: [
+        hex(0x92BDEF),
+        hex(0x8FCB8A),
+        hex(0xF5A691),
+        hex(0xE2A6DA),
+        hex(0x8FCB8A),
+    ],
     tinted_tab: true,
     syntax: [
         hex(0xF8F5EF),
@@ -131,7 +143,13 @@ pub(super) const VEIL_SNOW_TOKENS: Tokens = Tokens {
     gutter: [hex(0x737883), hex(0x2C323C)],
     error: hex(0x831C16),
     warning: hex(0x5E3D00),
-    git: [hex(0x194DA8), hex(0x0F5D3E), hex(0x942D19), hex(0x84288F)],
+    git: [
+        hex(0x194DA8),
+        hex(0x0F5D3E),
+        hex(0x942D19),
+        hex(0x84288F),
+        hex(0x0F5D3E),
+    ],
     tinted_tab: true,
     syntax: [
         hex(0x14171C),
@@ -182,7 +200,13 @@ pub(super) const VEIL_LINEN_TOKENS: Tokens = Tokens {
     gutter: [hex(0x80786B), hex(0x362F27)],
     error: hex(0x801F16),
     warning: hex(0x5E3D00),
-    git: [hex(0x225097), hex(0x305C26), hex(0x90321C), hex(0x82317C)],
+    git: [
+        hex(0x225097),
+        hex(0x305C26),
+        hex(0x90321C),
+        hex(0x82317C),
+        hex(0x305C26),
+    ],
     tinted_tab: true,
     syntax: [
         hex(0x1C1814),

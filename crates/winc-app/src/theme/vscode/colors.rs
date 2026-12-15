@@ -138,7 +138,15 @@ pub(super) const WORKBENCH: &[(Slot, &[&str])] = &[
         Slot::Git(1),
         &[
             "gitDecoration.addedResourceForeground",
+            "editorGutter.addedBackground",
             "gitDecoration.untrackedResourceForeground",
+        ],
+    ),
+    (
+        Slot::Git(4),
+        &[
+            "gitDecoration.untrackedResourceForeground",
+            "gitDecoration.addedResourceForeground",
             "editorGutter.addedBackground",
         ],
     ),
