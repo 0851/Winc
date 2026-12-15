@@ -303,7 +303,18 @@ impl App {
         for index in 0..self.editor.documents.len() {
             self.apply_run_problems(index, id);
         }
+        self.lsp.bump_diagnostics();
         self.request_redraw();
+    }
+
+    /// 返回所有终端运行命令产生的诊断 `(文件路径, 诊断)`，供文件列表汇总未打开文件的诊断。
+    pub(in crate::app) fn run_problem_items(&self) -> impl Iterator<Item = (&Path, &Diagnostic)> {
+        self.terminal
+            .problems
+            .sets
+            .values()
+            .flat_map(|set| set.spots.iter())
+            .map(|spot| (spot.path.as_path(), &spot.diagnostic))
     }
 
     /// 把标签 `id` 的诊断装入第 `index` 个文档，其中没有该文档的位置时清除。

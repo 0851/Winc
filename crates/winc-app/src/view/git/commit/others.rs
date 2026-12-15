@@ -577,6 +577,9 @@ fn draw_other_file(
         let fixed = entry.conflicted();
         let selected = (app.git.commit.other_selected.as_ref())
             .is_some_and(|(r, path)| r == root && *path == entry.path);
+        let diag = (!entry.is_dir && change != Change::Deleted)
+            .then(|| app.file_diagnostics(&entry.path).severity())
+            .flatten();
         Some((
             name,
             dir.unwrap_or_default(),
@@ -585,9 +588,10 @@ fn draw_other_file(
             entry.is_dir,
             fixed,
             selected,
+            diag,
         ))
     };
-    let Some((name, dir, change, stats, is_dir, fixed, selected)) =
+    let Some((name, dir, change, stats, is_dir, fixed, selected, diag)) =
         app.other_status(repo, read).flatten()
     else {
         return;
@@ -672,6 +676,10 @@ fn draw_other_file(
         "",
         clip,
     );
+    if diag.is_some() {
+        let diag_end = text_x + frame.measure(Font::ui(app.fonts.ui), &name);
+        draw_diag_wave(p, frame, diag, (text_x, diag_end), band, clip);
+    }
     // 和当前仓库使用相同的名称排版与截断渐隐，底色随这一行的悬停状态变化。
     if end > text_end + 0.5 {
         let solid = match shade_color {
