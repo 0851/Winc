@@ -262,7 +262,7 @@ impl App {
 
         if self.lsp.hover.point != point {
             self.lsp.hover.point = point;
-            self.lsp.hover.due = point.map(|_| now + crate::theme::TOOLTIP_DELAY);
+            self.lsp.hover.due = point.map(|_| now + crate::theme::LSP_HOVER_DELAY);
         }
         let due = self.lsp.hover.due?;
         if now < due {
