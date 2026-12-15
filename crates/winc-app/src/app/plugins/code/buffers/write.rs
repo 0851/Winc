@@ -42,8 +42,10 @@ enum Disk {
 /// 工作线程对路径的处理。
 #[derive(Clone, Copy)]
 enum Mode {
-    /// 读出文件，文件不存在时建好所在的目录。
+    /// 读出文件，文件不存在时建好所在的目录，路径不得经过 `.git`。
     Write,
+    /// 与 `Write` 相同，但允许路径经过 `.git`，用于恢复已记录的文件。
+    Restore,
     /// 只核对路径。
     Remove,
 }
@@ -90,6 +92,25 @@ fn outside(path: &Path) -> Failure {
     )
 }
 
+/// 路径经过 `.git` 目录时的说明。
+fn in_git_folder(path: &Path) -> Failure {
+    let target = shown(path);
+    (
+        host::DENIED,
+        t!("plugin-log-code-in-git-folder", target = target),
+    )
+}
+
+/// 工作区内的相对路径 `relative` 是否有名为 `.git` 的部分。macOS 与 Windows 的文件系统默认
+/// 不区分大小写，在这两个平台上忽略大小写。
+fn touches_git(relative: &Path) -> bool {
+    let folded = cfg!(any(target_os = "macos", windows));
+    relative.components().any(|part| {
+        let name = part.as_os_str();
+        name == ".git" || (folded && name.eq_ignore_ascii_case(".git"))
+    })
+}
+
 /// 文件不是可以编辑的文本文件时的说明。
 fn not_text(path: &Path) -> Failure {
     let target = shown(path);
@@ -119,8 +140,8 @@ fn resolve(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-/// 核对 `path` 在工作区 `root` 之内，`mode` 为 `Write` 时读出文件，文件不存在则建好所在的目录。
-/// 在工作线程上调用。
+/// 核对 `path` 在工作区 `root` 之内，`mode` 为 `Write` 或 `Restore` 时读出文件，文件不存在则建好
+/// 所在的目录。`Write` 还拒绝经过 `.git` 的路径，防止写入 git 钩子。在工作线程上调用。
 fn prepare(path: &Path, root: &Path, mode: Mode) -> Result<Resolved, Failure> {
     if path.components().any(|part| part == Component::ParentDir) {
         return Err(outside(path));
@@ -132,6 +153,9 @@ fn prepare(path: &Path, root: &Path, mode: Mode) -> Result<Resolved, Failure> {
     })?;
     if real == root || !real.starts_with(&root) {
         return Err(outside(path));
+    }
+    if matches!(mode, Mode::Write) && real.strip_prefix(&root).is_ok_and(touches_git) {
+        return Err(in_git_folder(path));
     }
     if matches!(mode, Mode::Remove) {
         return Ok(Resolved {
@@ -372,7 +396,7 @@ impl App {
         });
         let mode = |text: &Option<String>| {
             if text.is_some() {
-                Mode::Write
+                Mode::Restore
             } else {
                 Mode::Remove
             }

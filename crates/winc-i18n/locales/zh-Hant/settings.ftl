@@ -1021,6 +1021,7 @@ plugin-log-code-completion-excess = 已略過 winc/completion 回應中超過 { 
 plugin-log-code-completion-timeout = winc/completion 未在時限內回應
 plugin-log-code-document-too-large = 文件超過 16 MiB
 plugin-log-code-outside-workspace = { $target } 不在工作區目錄內
+plugin-log-code-in-git-folder = { $target } 位於 .git 目錄內，外掛不能修改
 plugin-log-code-not-text = { $target } 不是可以編輯的文字檔案
 plugin-log-code-save-failed = 無法儲存 { $target }
 plugin-log-code-open-elsewhere = { $target } 已在另一個視窗中開啟

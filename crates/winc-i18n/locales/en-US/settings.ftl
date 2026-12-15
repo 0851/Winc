@@ -1034,6 +1034,7 @@ plugin-log-code-completion-excess = Skipped { $count } candidates in the winc/co
 plugin-log-code-completion-timeout = winc/completion was not answered in time
 plugin-log-code-document-too-large = the document is larger than 16 MiB
 plugin-log-code-outside-workspace = { $target } is outside the workspace folder
+plugin-log-code-in-git-folder = { $target } is inside a .git folder, which plugins can’t change
 plugin-log-code-not-text = { $target } isn’t a text file that can be edited
 plugin-log-code-save-failed = { $target } could not be saved
 plugin-log-code-open-elsewhere = { $target } is open in another window

@@ -64,7 +64,8 @@ fn app_with_edit(dir: &Path) -> App {
 }
 
 /// 写入只能落在工作区内：`..`、指向工作区之外的符号链接和绝对路径都被拒绝，目标不被改动，
-/// 工作区内的写入经缓冲区保存，缺失的目录随新文件一起建立。
+/// `.git` 目录内的路径也被拒绝且不建立目录，工作区内的写入经缓冲区保存，缺失的目录随新文件一起
+/// 建立。
 #[cfg(unix)]
 #[test]
 fn writes_stay_inside_the_workspace() {
@@ -90,6 +91,11 @@ fn writes_stay_inside_the_workspace() {
         kept
     );
     assert!(!outside.join("new").exists());
+
+    let hook = dir.join(".git/hooks/pre-commit");
+    let reply = call(&mut app, "winc/writeFile", write(&hook, "#!/bin/sh\n"));
+    assert_eq!(code(&reply), Some(-32010.0), "{}", hook.display());
+    assert!(!dir.join(".git").exists());
 
     let file = dir.join("short.rs");
     let reply = call(&mut app, "winc/writeFile", write(&file, "fn main() {}\n"));
