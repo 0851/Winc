@@ -609,8 +609,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             None => wanted.push((path.clone(), size)),
                         }
                         images.push(path.clone());
-                        // 本地图片可从右键菜单在新标签中打开。
-                        if md.urls.get(path).is_none_or(|u| !u.contains("://")) {
+                        // 本地图片可从右键菜单在新标签中打开；网址和内联 data 图片除外。
+                        if md.urls.get(path).is_none_or(|u| {
+                            !u.contains("://") && !winc_preview::image::is_data_url(u)
+                        }) {
                             app.hits.markdown_pictures.push((r, path.clone()));
                         }
                     }

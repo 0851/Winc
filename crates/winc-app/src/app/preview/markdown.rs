@@ -21,7 +21,7 @@ use winc_preview::markdown::{self, Markdown};
 use winc_preview::svg;
 
 use super::images::system_glyphs;
-use targets::{download, is_remote, load_downloaded};
+use targets::{download, is_remote, load_data_image, load_downloaded};
 pub(crate) use targets::{image_path, local_target, percent_decode};
 use winit::keyboard::{Key, NamedKey};
 

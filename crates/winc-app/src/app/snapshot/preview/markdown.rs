@@ -125,3 +125,47 @@ fn split_markdown_wheel_up_from_bottom() {
     assert_eq!(app.preview.markdown.scroll(), bottom);
     assert_eq!(app.editor.active().unwrap().scroll_line, max);
 }
+
+#[test]
+fn markdown_loads_base64_and_svg_data_images_without_remote_images() {
+    use std::time::{Duration, Instant};
+
+    use crate::app::preview::markdown::{ImageSlot, image_path};
+
+    // 1x1 PNG 与 4x4 SVG（后者使用 HTML <img> 且逗号后带空白）。
+    let png_url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let svg_url = "data:image/svg+xml;base64, PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0IiBoZWlnaHQ9IjQiLz4=";
+    let md = format!("![png]({png_url})\n\n<img src=\"{svg_url}\" alt=\"svg\">\n");
+
+    let (mut app, dir) = live_doc("markdown-base64-images", &md);
+    app.config.markdown_remote_images = Some(false);
+    app.paint_now();
+
+    // 未保存文档（doc = None）且禁用远程图片时也能解析 data:image/... 路径键。
+    let png_key = image_path(None, png_url, false).expect("png data key");
+    let svg_key = image_path(None, svg_url, false).expect("svg data key");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        app.poll_markdown();
+        let ready = |key: &PathBuf| {
+            matches!(
+                app.preview.markdown.images.get(key),
+                Some(ImageSlot::Ready { .. })
+            )
+        };
+        if ready(&png_key) && ready(&svg_key) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let size_of = |key: &PathBuf| match app.preview.markdown.images.get(key) {
+        Some(ImageSlot::Ready { width, height, .. }) => Some((*width, *height)),
+        _ => None,
+    };
+    assert_eq!(size_of(&png_key), Some((1, 1)));
+    assert_eq!(size_of(&svg_key), Some((4, 4)));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
