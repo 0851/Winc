@@ -195,7 +195,8 @@ pub(super) fn resolve(raw: &Plugin, loaded: &LoadedLocales, locale: Locale) -> P
     plugin
 }
 
-fn sort_and_limit<T>(entries: &mut Vec<T>, key: impl Fn(&T) -> (&str, &str)) {
+/// 语言文件超过上限时按标签与界面语言的相关程度取前若干个，否则按文件名排序。
+pub(super) fn sort_and_limit<T>(entries: &mut Vec<T>, key: impl Fn(&T) -> (&str, &str)) {
     if entries.len() > MAX_LOCALE_FILES {
         entries.sort_by(|a, b| {
             let (ta, na) = key(a);
