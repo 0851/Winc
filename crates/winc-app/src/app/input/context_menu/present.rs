@@ -303,6 +303,17 @@ impl App {
             MenuTarget::TerminalTheme => (0..winc_config::ThemeChoice::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::TerminalTheme(i), true))
                 .collect(),
+            MenuTarget::FileOutline => {
+                const MAX_OUTLINE_ITEMS: usize = 300;
+                let count = self.panels.outline.items.len().min(MAX_OUTLINE_ITEMS);
+                if count == 0 {
+                    vec![MenuEntry::Item(MenuCommand::OutlineEmpty, false)]
+                } else {
+                    (0..count)
+                        .map(|i| MenuEntry::Item(MenuCommand::OutlineItem(i), true))
+                        .collect()
+                }
+            }
             &MenuTarget::Font(setting) => font_menu(setting, self.font_value(setting).as_deref()),
             &MenuTarget::LspServer(id, slot) => self.lsp_server_menu(id, slot),
             MenuTarget::AddLspLanguage => self.lsp_language_menu(),

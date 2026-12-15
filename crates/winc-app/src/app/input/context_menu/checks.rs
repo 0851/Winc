@@ -357,6 +357,7 @@ impl App {
                             .unwrap_or(winc_config::ThemeChoice::Auto),
                     )
             }
+            MenuCommand::OutlineItem(i) => self.outline_current_item() == Some(i),
             MenuCommand::OptionAsMeta(i) => {
                 let current =
                     (self.config.option_as_meta).unwrap_or(winc_config::OptionAsMeta::Left);

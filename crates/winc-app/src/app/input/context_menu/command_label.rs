@@ -158,6 +158,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::TerminalTheme(i) => winc_config::ThemeChoice::ALL
             .get(i)
             .map_or("", |&choice| crate::layout::terminal_theme_label(choice)),
+        MenuCommand::OutlineItem(_) | MenuCommand::OutlineEmpty => "",
         MenuCommand::NewWorktree => t!("menu-new-worktree"),
         MenuCommand::LocationThisWindow => t!("git-location-this-window"),
         MenuCommand::LocationNewWindow => t!("git-location-new-window"),

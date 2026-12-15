@@ -102,7 +102,10 @@ fn a_markdown_preview_reopens_where_it_was_left() {
     app.preview.markdown.scroll_to(1200.0);
     paint(&mut app);
     let left = app.preview.markdown.scroll();
-    assert!(left > 500.0, "expected scrolled markdown preview, got {left}");
+    assert!(
+        left > 500.0,
+        "expected scrolled markdown preview, got {left}"
+    );
     app.remember_session();
     assert!(app.state.place_of(&file).and_then(|p| p.view).is_some());
 

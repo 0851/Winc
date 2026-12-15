@@ -706,9 +706,7 @@ impl Setting {
             | S::LspInlayHints
             | S::LspInitializeTimeout
             | S::LspCommand(..)
-            | S::AddLspLanguage => {
-                SettingsPage::LanguageServices
-            }
+            | S::AddLspLanguage => SettingsPage::LanguageServices,
             S::TerminalShell | S::TerminalPosition | S::TerminalTabPosition | S::TerminalFont => {
                 SettingsPage::Terminal
             }
@@ -718,9 +716,7 @@ impl Setting {
             S::TerminalRightClick
             | S::TerminalTheme
             | S::TerminalCursorStyle
-            | S::TerminalCursorBlinking => {
-                SettingsPage::Terminal
-            }
+            | S::TerminalCursorBlinking => SettingsPage::Terminal,
             S::TerminalConfirmClose
             | S::TerminalStartFolder
             | S::TerminalPrompt

@@ -566,6 +566,11 @@ impl App {
                     self.request_redraw();
                 }
             }
+            MenuTarget::FileOutline => {
+                if let MenuCommand::OutlineItem(i) = command {
+                    self.jump_to_outline(i);
+                }
+            }
             MenuTarget::OptionAsMeta => {
                 if let MenuCommand::OptionAsMeta(i) = command
                     && let Some(&choice) = winc_config::OptionAsMeta::ALL.get(i)
