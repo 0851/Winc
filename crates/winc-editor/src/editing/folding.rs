@@ -12,8 +12,9 @@ mod wrapping;
 use wrapping::*;
 
 pub(crate) use wrapping::WindowKey;
+pub(crate) use wrapping::WrapCancel;
 pub(crate) use wrapping::line_breaks;
-pub use wrapping::{LineWindow, WrapJob, WrapKey, WrapResult};
+pub use wrapping::{FinishWrap, LineWindow, WrapJob, WrapKey, WrapResult};
 
 use std::ops::{ControlFlow, Range};
 use std::rc::Rc;
