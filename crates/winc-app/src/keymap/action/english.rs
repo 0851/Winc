@@ -243,7 +243,7 @@ impl Action {
             ToggleSidebar => "Toggle Sidebar",
             FocusSidebar => "Focus Sidebar",
             ShowFiles => "Show Explorer",
-            ShowOutline => "Show Outline",
+            ShowOutline => "Show or Hide Outline",
             IncreaseFontSize => "Increase Font Size",
             DecreaseFontSize => "Decrease Font Size",
             ResetFontSize => "Reset Font Size",

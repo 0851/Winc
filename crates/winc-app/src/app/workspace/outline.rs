@@ -378,14 +378,36 @@ impl App {
         self.request_redraw();
     }
 
-    /// 切到文件视图并展开大纲，焦点交给大纲（`⌘7`）；大纲在设置中关闭时只在状态栏说明。
+    /// 切换大纲的显示与隐藏（`⌘7` / `Alt+7`）：未显示时展开并聚焦大纲，已显示时收起大纲；
+    /// 大纲在设置中关闭时只在状态栏说明。
     pub(in crate::app) fn show_outline(&mut self) {
         if self.config.outline == Some(false) {
             self.flash(t!("workspace-outline-off"));
             return;
         }
         if self.outline_docked() {
-            return self.show_outline_tab();
+            if self.outline_tab_shown() {
+                let dock = self.aux_tab_dock(AuxTab::Outline);
+                self.set_dock_open(dock, false);
+                if self.focus == Focus::Outline {
+                    self.set_focus(Focus::Editor);
+                }
+                self.relayout();
+                self.request_redraw();
+            } else {
+                self.show_outline_tab();
+            }
+            return;
+        }
+        if self.panels.sidebar.visible
+            && self.panels.sidebar.view == SidebarView::Files
+            && self.panels.outline.open
+        {
+            self.toggle_outline_section();
+            if self.focus == Focus::Tree {
+                self.set_focus(Focus::Editor);
+            }
+            return;
         }
         self.set_sidebar_view(SidebarView::Files);
         if !self.panels.sidebar.visible {
