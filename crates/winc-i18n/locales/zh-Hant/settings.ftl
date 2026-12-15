@@ -830,6 +830,7 @@ settings-plugin-error = 錯誤
 settings-plugin-provides-files = 檔案存取
 settings-plugin-permission-workspace = 讀寫工作區目錄內的檔案
 settings-plugin-permission-all-files = 讀寫本機和工作區 SSH 主機上所有可存取的檔案
+settings-plugin-permission-edit = 修改工作區內的檔案
 plugin-page-navigation-denied = 請確認鍵盤焦點在該頁面上，且目標節點可見並可用。
 plugin-page-navigation-composing = 請先完成輸入法組字，再移到其他控制項。
 plugin-log-code-composition-full = 正在組字的頁面更新佇列已滿，已跳過該標籤的一次更新。

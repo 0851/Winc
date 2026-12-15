@@ -20,7 +20,7 @@ pub(in crate::app) fn runs_programs(permissions: &[Permission]) -> bool {
 fn file_permission(permission: &Permission) -> bool {
     matches!(
         permission,
-        Permission::WorkspaceFiles | Permission::AllFiles
+        Permission::WorkspaceFiles | Permission::AllFiles | Permission::Edit
     )
 }
 

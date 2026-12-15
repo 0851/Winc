@@ -437,6 +437,10 @@
           }
         },
         {
+          "description": "Change text files inside the workspace folder through the editor. Reading files still needs a file permission.",
+          "const": "edit"
+        },
+        {
           "description": "Start any program.",
           "const": "process"
         },

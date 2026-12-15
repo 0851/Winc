@@ -830,6 +830,7 @@ settings-plugin-error = 错误
 settings-plugin-provides-files = 文件访问
 settings-plugin-permission-workspace = 读写工作区目录内的文件
 settings-plugin-permission-all-files = 读写本机和工作区 SSH 主机上所有可访问的文件
+settings-plugin-permission-edit = 修改工作区内的文件
 plugin-page-navigation-denied = 请确认键盘焦点在该页面上，且目标节点可见并可用。
 plugin-page-navigation-composing = 请先完成输入法组字，再定位到其他控件。
 plugin-log-code-composition-full = 正在组字的页面更新队列已满，已跳过该标签的一次更新。
