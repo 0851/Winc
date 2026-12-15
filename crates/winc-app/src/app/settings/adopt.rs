@@ -273,6 +273,9 @@ impl App {
         if self.plugins_enabled() {
             self.relocalize_plugins();
             self.relocalize_community();
+            self.settings.local_readme_cache.clear();
+            self.settings.community_overview_cache.clear();
+            self.settings.plugin_md_layout = None;
         }
         if !self.settings.open {
             return;

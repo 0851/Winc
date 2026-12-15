@@ -27,6 +27,18 @@ pub enum SettingsPart {
     PluginMenu(usize),
     /// 插件列表的筛选框。
     PluginSearch,
+    /// 插件列表顶部的下划线标签（市场 / 已安装 / 设置）。
+    PluginTab(PluginTab),
+    /// 「已安装」左侧列表中选中某个插件（在右侧展示详情）。
+    PluginSelect(usize),
+    /// 「市场」左侧列表中选中某个社区插件（在右侧展示详情）。
+    CommunitySelect(usize),
+    /// 「市场」右侧详情中的仓库主页链接（`owner/repo ↗`）。
+    CommunityUrl(usize),
+    /// 「市场」右侧详情区的子标签（详情 / 包含插件）。
+    MarketDetailTab(MarketDetailTab),
+    /// 「已安装」右侧详情区的子标签（概览 / 设置 / 快捷键 / 运行记录）。
+    InstalledDetailTab(InstalledDetailTab),
     /// 插件设置页中返回插件列表的路径段。
     PluginBack,
     /// 插件设置页标题行中查看说明文件或更新日志的按钮，参数为安装列表中的序号。

@@ -434,6 +434,15 @@ fn finish_search(app: &mut App) {
 /// 几何数据来自 `settings_layout`，与绘制、点击使用同一份布局。
 fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
     let layout = app.settings_layout();
+    let split_action = |target: SettingsPart| {
+        layout.plugin_split.as_ref().and_then(|split| {
+            split
+                .detail_actions
+                .iter()
+                .find(|(_, candidate)| *candidate == target)
+                .map(|&(rect, _)| rect)
+        })
+    };
     let rect = match part {
         SettingsPart::Close => layout.close,
         SettingsPart::SearchField => layout.search,
@@ -444,22 +453,42 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             links.rfind(|(setting, _)| *setting == s).unwrap().1
         }
         SettingsPart::Field(s) | SettingsPart::Switch(s) | SettingsPart::Action(s) => {
-            let row = layout.row(s).unwrap();
-            if matches!(part, SettingsPart::Action(Setting::Plugin(_))) {
-                row.row
-            } else {
-                row.control
-            }
+            split_action(part).unwrap_or_else(|| {
+                let row = layout.row(s).unwrap();
+                if matches!(part, SettingsPart::Action(Setting::Plugin(_))) {
+                    row.row
+                } else {
+                    row.control
+                }
+            })
         }
         SettingsPart::PluginMenu(index) => match layout.row(Setting::PluginHeader(index)) {
             Some(row) => crate::layout::plugin_header_menu_rect(row),
-            None => {
+            None => split_action(part).unwrap_or_else(|| {
                 crate::layout::plugin_row_menu_rect(layout.row(Setting::Plugin(index)).unwrap())
-            }
+            }),
         },
         SettingsPart::PluginSearch => {
             crate::layout::plugin_search_rect(layout.row(Setting::InstallPlugin).unwrap())
         }
+        SettingsPart::PluginTab(tab) => {
+            layout
+                .plugin_split
+                .as_ref()
+                .unwrap()
+                .tabs
+                .iter()
+                .find(|&&(candidate, _)| candidate == tab)
+                .unwrap()
+                .1
+        }
+        SettingsPart::PluginSelect(index) => layout.row(Setting::Plugin(index)).unwrap().row,
+        SettingsPart::CommunitySelect(index) => {
+            layout.row(Setting::CommunityPlugin(index)).unwrap().row
+        }
+        SettingsPart::CommunityUrl(_)
+        | SettingsPart::MarketDetailTab(_)
+        | SettingsPart::InstalledDetailTab(_) => split_action(part).unwrap(),
         SettingsPart::PluginBack => layout.plugin_back.unwrap(),
         SettingsPart::PluginDoc(index, kind) => {
             let row = layout.row(Setting::PluginHeader(index)).unwrap();
@@ -471,13 +500,13 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
                 crate::layout::plugin_doc_buttons(row.row, right, docs, |t| fonts.measure(font, t));
             buttons.into_iter().find(|(doc, _)| *doc == kind).unwrap().1
         }
-        SettingsPart::PluginUpdate(index) => {
+        SettingsPart::PluginUpdate(index) => split_action(part).unwrap_or_else(|| {
             let row = layout.row(Setting::Plugin(index)).unwrap();
             let font = cpui_render::Font::ui(app.fonts.ui);
             let fonts = app.frame.renderer.as_ref().unwrap().font_system();
             app.plugin_update_rect(row, index, |t| fonts.measure(font, t))
                 .unwrap()
-        }
+        }),
         SettingsPart::PluginSearchHit(setting) => layout.row(setting).unwrap().row,
         SettingsPart::Check(s, index) => {
             crate::layout::plugin_check_rect(layout.row(s).unwrap().control, index)

@@ -4,6 +4,17 @@ use super::*;
 use crate::layout::{plugin_header_menu_rect, plugin_row_menu_rect};
 
 impl App {
+    /// 为「已安装」右侧分栏详情加载所选插件的凭据掩码、重置状态与本地文档（不离开分栏视图）。
+    pub(in crate::app) fn prepare_installed_plugin_detail(&mut self, index: usize) {
+        let owner = self
+            .plugin_at(index)
+            .and_then(|entry| entry.manifest.as_ref().ok());
+        self.look_up_plugin_secrets(owner.and_then(secrets::secret_owner));
+        self.refresh_plugin_reset_links();
+        self.look_up_plugin_requires(false);
+        self.ensure_local_plugin_readme(index);
+    }
+
     pub(in crate::app) fn open_plugin_settings(&mut self, index: usize) {
         self.open_settings_target(crate::winc::SettingsTarget::Plugin(index));
     }
@@ -147,11 +158,20 @@ impl App {
         self.look_up_plugin_requires(false);
     }
 
+    /// 返回当前正在查看详情或设置的插件序号（兼容独立插件页与分栏「已安装」右栏）。
+    pub(in crate::app) fn active_plugin_detail_index(&self) -> Option<usize> {
+        self.settings.listed.plugin_page.or_else(|| {
+            (self.settings.listed.plugin_tab == crate::layout::PluginTab::Installed)
+                .then_some(self.settings.listed.selected_installed)
+                .filter(|&i| i < self.settings.listed.plugins)
+        })
+    }
+
     pub(in crate::app) fn refresh_plugin_reset_links(&mut self) {
         self.settings
             .changed
             .retain(|setting| !matches!(setting, Setting::PluginValue(..)));
-        let Some(index) = self.settings.listed.plugin_page else {
+        let Some(index) = self.active_plugin_detail_index() else {
             return;
         };
         let changed: Vec<_> = self
@@ -216,6 +236,54 @@ impl App {
         x: f32,
         y: f32,
     ) -> Option<SettingsPart> {
+        if let Some(split) = &layout.plugin_split {
+            if split.tab_bar.contains(x, y) {
+                for &(tab, rect) in &split.tabs {
+                    if rect.contains(x, y) {
+                        return Some(SettingsPart::PluginTab(tab));
+                    }
+                }
+                for setting in [Setting::CommunityRefresh, Setting::PluginUpdateAll] {
+                    if let Some(row) = layout.row(setting)
+                        && row.control.contains(x, y)
+                    {
+                        if setting == Setting::CommunityRefresh && self.community_loading() {
+                            return None;
+                        }
+                        if setting == Setting::PluginUpdateAll && self.plugin_update_all_running() {
+                            return None;
+                        }
+                        return Some(SettingsPart::Action(setting));
+                    }
+                }
+                return None;
+            }
+            for &(rect, part) in &split.detail_actions {
+                if rect.contains(x, y) {
+                    return Some(part);
+                }
+            }
+            if split.list.contains(x, y) {
+                for row in &layout.rows {
+                    if !row.row.contains(x, y) {
+                        continue;
+                    }
+                    match row.setting {
+                        Setting::CommunityPlugin(index) => {
+                            return Some(SettingsPart::CommunitySelect(index));
+                        }
+                        Setting::Plugin(index) => {
+                            if self.plugin_has_switch(index) && row.control.contains(x, y) {
+                                return Some(SettingsPart::Switch(row.setting));
+                            }
+                            return Some(SettingsPart::PluginSelect(index));
+                        }
+                        _ => {}
+                    }
+                }
+                return None;
+            }
+        }
         let row = layout.rows.iter().find(|row| row.row.contains(x, y))?;
         if let Setting::PluginHeader(index) = row.setting {
             if plugin_header_menu_rect(row).contains(x, y) {

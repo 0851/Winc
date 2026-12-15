@@ -72,8 +72,20 @@ fn plugin_settings_edit_and_reset_preserve_project_inputs() {
         .remember_plugin_inputs(Some(&project), PLUGIN_ID, state_values.clone(), true);
     app.refresh_plugins();
 
-    click_part(&mut app, SettingsPart::Action(Setting::Plugin(1)));
-    assert!(!app.switch_on(Setting::PluginHeader(1)));
+    click_part(
+        &mut app,
+        SettingsPart::PluginTab(crate::layout::PluginTab::Installed),
+    );
+    click_part(&mut app, SettingsPart::PluginSelect(1));
+    click_part(
+        &mut app,
+        SettingsPart::InstalledDetailTab(crate::layout::InstalledDetailTab::Settings),
+    );
+    assert!(!app.switch_on(Setting::Plugin(1)));
+    app.settings.plugin_detail_fade = None;
+    app.settings.plugin_tab_slide = None;
+    paint(&mut app);
+    shoot_if_asked(&mut app, "settings-plugins-installed-settings");
     click_part(&mut app, SettingsPart::Field(TEXT));
     app.edit_field(|field| field.insert("build-global"));
     app.settings_commit_field();

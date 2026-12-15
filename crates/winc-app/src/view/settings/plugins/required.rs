@@ -19,11 +19,20 @@ pub(super) fn draw_required(app: &App, frame: &mut Frame<'_>, row: &SettingRow, 
     let small = Font::ui(app.fonts.ui_small);
     let parts = RequiredParts::new(row.row, item, |text| frame.measure(small, text));
     let color = match item.status {
-        RequiredStatus::Found => p.text_muted,
+        RequiredStatus::Found => p.git_added,
         RequiredStatus::Missing => p.warning,
         RequiredStatus::Checking | RequiredStatus::Unknown => p.text_dim,
     };
     let status = item.status.label();
+    if item.status == RequiredStatus::Found {
+        let dot = Rect::new(
+            parts.status.x - 10.0,
+            parts.line.y + (parts.line.h - 5.0) / 2.0,
+            5.0,
+            5.0,
+        );
+        frame.rect_clipped(dot, 2.5, color, clip);
+    }
     ui_text_small(frame, app, parts.status.x, parts.line, status, color, clip);
     if let Some(install) = parts.install {
         let label = t!("settings-plugin-required-install");
@@ -47,7 +56,12 @@ pub(super) fn draw_required(app: &App, frame: &mut Frame<'_>, row: &SettingRow, 
         }
     }
     let left = row.row.x + SETTINGS_INSET;
-    let right = parts.link.or(parts.install).unwrap_or(parts.status).x - 10.0;
+    let status_pad = if item.status == RequiredStatus::Found {
+        16.0
+    } else {
+        10.0
+    };
+    let right = parts.link.or(parts.install).unwrap_or(parts.status).x - status_pad;
     let name = ellipsize(frame, &item.name, app.fonts.ui, (right - left).max(0.0));
     ui_text(frame, app, left, parts.line, &name, p.text, clip);
     let Some(message) = item.description() else {

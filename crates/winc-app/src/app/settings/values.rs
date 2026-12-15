@@ -297,7 +297,7 @@ impl App {
         if self.github_token_state() == SecretState::Set {
             changed.push(Setting::GithubToken);
         }
-        if let Some(plugin) = self.settings.listed.plugin_page {
+        if let Some(plugin) = self.active_plugin_detail_index() {
             changed.extend(
                 self.settings
                     .listed

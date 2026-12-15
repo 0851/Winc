@@ -20,6 +20,18 @@ const PLUGIN_GROUP_PAD_X: f32 = 12.0;
 const PLUGIN_GROUP_PAD_Y: f32 = 10.0;
 /// 相邻分组之间的纵向间距（逻辑像素）。
 const PLUGIN_GROUP_GAP: f32 = 14.0;
+/// 勾选框在标题左侧的紧凑单行高度（逻辑像素）。
+const CHECK_LEFT_H: f32 = 32.0;
+/// 勾选框在标题左侧的水平内边距（逻辑像素）。
+const CHECK_LEFT_INSET: f32 = 10.0;
+/// 勾选框在标题左侧的相邻行间距（逻辑像素，行间用细线分隔）。
+const CHECK_LEFT_GAP: f32 = 0.0;
+/// 勾选框在标题左侧的卡片默认宽度（逻辑像素）。
+const CHOOSE_DIALOG_W: f32 = 500.0;
+/// 勾选框在标题左侧的列表最多一次显示的行数。
+const CHECK_LEFT_MAX_VISIBLE: usize = 12;
+/// 选择插件列表顶部表头行（全选 + 说明）的高度（逻辑像素）。
+const CHOOSE_HEADER_H: f32 = 30.0;
 /// 勾选框在标题左侧的行中，标题文字相对行左缘的缩进（逻辑像素）。
 const PLUGIN_INPUT_CHECK_TEXT_X: f32 = 20.0;
 /// 命令预览行与底部按钮之间的间距（逻辑像素）。
@@ -186,9 +198,9 @@ fn layout_row(spec: PluginInputRowSpec, row_x: f32, row_w: f32, row_top: f32) ->
     }
     let label_w = PLUGIN_INPUT_LABEL_W.min((row_w * 0.36).max(80.0));
     let (cx, cw, label) = if spec.check_left {
-        let cx = row_x + PLUGIN_INPUT_CHECK_TEXT_X;
-        let cw = (row_w - PLUGIN_INPUT_CHECK_TEXT_X).max(0.0);
-        (cx, cw, Rect::new(cx, row_top, cw, DIALOG_FIELD_H))
+        let cx = row_x + CHECK_LEFT_INSET + PLUGIN_INPUT_CHECK_TEXT_X;
+        let cw = (row_w - CHECK_LEFT_INSET * 2.0 - PLUGIN_INPUT_CHECK_TEXT_X).max(0.0);
+        (cx, cw, Rect::new(cx, row_top, cw, CHECK_LEFT_H))
     } else {
         let cx = row_x + label_w + DIALOG_LABEL_GAP;
         let cw = (row_w - label_w - DIALOG_LABEL_GAP).max(0.0);
@@ -196,7 +208,15 @@ fn layout_row(spec: PluginInputRowSpec, row_x: f32, row_w: f32, row_top: f32) ->
     };
     let field_h = DIALOG_FIELD_H + spec.lines.saturating_sub(1) as f32 * PLUGIN_INPUT_LINE_H;
     let (control, browse) = if spec.check_left {
-        (Rect::new(row_x, row_top, row_w, DIALOG_FIELD_H), None)
+        (
+            Rect::new(
+                row_x + CHECK_LEFT_INSET,
+                row_top,
+                (row_w - CHECK_LEFT_INSET * 2.0).max(0.0),
+                CHECK_LEFT_H,
+            ),
+            None,
+        )
     } else if let Some(button_w) = spec.button_width {
         (
             Rect::new(cx, row_top, button_w.min(cw), DIALOG_FIELD_H),
@@ -221,9 +241,8 @@ fn layout_row(spec: PluginInputRowSpec, row_x: f32, row_w: f32, row_top: f32) ->
         sub_y = rect.bottom();
         rect
     });
-    let description = spec.has_description.then(|| {
-        let left = if spec.check_left { cx } else { row_x };
-        let rect = Rect::new(left, sub_y + 2.0, row_x + row_w - left, PLUGIN_INPUT_SUB_H);
+    let description = (spec.has_description && !spec.check_left).then(|| {
+        let rect = Rect::new(row_x, sub_y + 2.0, row_w, PLUGIN_INPUT_SUB_H);
         sub_y = rect.bottom();
         rect
     });
@@ -316,9 +335,14 @@ impl PluginInputLayout {
         dialog_footer: Option<&PluginInputFooterSpec>,
         scroll: f32,
     ) -> Self {
-        let w = PLUGIN_INPUT_W
-            .min(window.w - SETTINGS_MARGIN * 2.0)
-            .max(0.0);
+        let is_choose = specs.first().is_some_and(|s| s.check_left);
+        let w = (if is_choose {
+            CHOOSE_DIALOG_W
+        } else {
+            PLUGIN_INPUT_W
+        })
+        .min(window.w - SETTINGS_MARGIN * 2.0)
+        .max(0.0);
         let inner = (w - SETTINGS_PAD * 2.0).max(0.0);
         let x = SETTINGS_PAD;
 
@@ -346,11 +370,20 @@ impl PluginInputLayout {
         if group_specs.is_empty() {
             for (i, &spec) in specs.iter().enumerate() {
                 if i > 0 && !spec.hidden {
-                    content_y += DIALOG_GAP;
+                    content_y += if spec.check_left {
+                        CHECK_LEFT_GAP
+                    } else {
+                        DIALOG_GAP
+                    };
                 }
                 let (row, end_y) = layout_row(spec, 0.0, inner, content_y);
                 content_y = end_y;
-                if i < PLUGIN_INPUT_MAX_VISIBLE {
+                let max_visible = if spec.check_left {
+                    CHECK_LEFT_MAX_VISIBLE
+                } else {
+                    PLUGIN_INPUT_MAX_VISIBLE
+                };
+                if i < max_visible {
                     visible_cap_h = content_y;
                 }
                 raw_rows.push(row);
@@ -419,17 +452,29 @@ impl PluginInputLayout {
             0 => 0.0,
             lines => lines as f32 * PLUGIN_INPUT_SUB_H + PLUGIN_INPUT_PREVIEW_GAP,
         };
+        let choose_header_h = if is_choose && extras.check {
+            CHOOSE_HEADER_H
+        } else {
+            0.0
+        };
         let footer_h = footer_top_gap + preview_h + SETTINGS_CONTROL_H + SETTINGS_PAD;
-        let max_card_h = (window.h - SETTINGS_MARGIN * 2.0).max(header_h + footer_h);
-        let max_viewport_h = (max_card_h - header_h - 4.0 - footer_h).max(0.0);
-        let viewport_h = if specs.len() > PLUGIN_INPUT_MAX_VISIBLE {
+        let max_card_h =
+            (window.h - SETTINGS_MARGIN * 2.0).max(header_h + choose_header_h + footer_h);
+        let max_viewport_h = (max_card_h - header_h - 4.0 - choose_header_h - footer_h).max(0.0);
+        let max_visible = if is_choose {
+            CHECK_LEFT_MAX_VISIBLE
+        } else {
+            PLUGIN_INPUT_MAX_VISIBLE
+        };
+        let viewport_h = if specs.len() > max_visible {
             visible_cap_h.min(max_viewport_h)
         } else {
             content_height.min(max_viewport_h)
         };
         let max_scroll = (content_height - viewport_h).max(0.0);
         let scroll = scroll.clamp(0.0, max_scroll);
-        let viewport_local = Rect::new(x, header_h + 4.0, inner, viewport_h);
+        let choose_header_y = header_h + 4.0;
+        let viewport_local = Rect::new(x, choose_header_y + choose_header_h, inner, viewport_h);
 
         let preview = (extras.preview > 0).then(|| {
             let y = viewport_local.bottom() + footer_top_gap;
@@ -454,12 +499,21 @@ impl PluginInputLayout {
                 SETTINGS_CONTROL_H,
             );
             let remember = extras.check.then(|| {
-                Rect::new(
-                    x,
-                    footer_y,
-                    (cancel.x - 12.0 - x).max(0.0),
-                    SETTINGS_CONTROL_H,
-                )
+                if is_choose {
+                    Rect::new(
+                        x + CHECK_LEFT_INSET,
+                        choose_header_y,
+                        (inner - CHECK_LEFT_INSET * 2.0).max(0.0),
+                        CHOOSE_HEADER_H,
+                    )
+                } else {
+                    Rect::new(
+                        x,
+                        footer_y,
+                        (cancel.x - 12.0 - x).max(0.0),
+                        SETTINGS_CONTROL_H,
+                    )
+                }
             });
             (cancel, confirm, remember, Vec::new())
         };

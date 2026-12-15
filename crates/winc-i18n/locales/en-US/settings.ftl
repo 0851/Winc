@@ -731,6 +731,14 @@ settings-plugins-module = Plugins
 settings-plugins-module-desc = Use installed plugins for themes, languages, tools and commands.
 settings-plugin-install = Add Plugin
 settings-plugin-search = Search Plugins
+settings-plugin-tab-marketplace = Marketplace
+settings-plugin-tab-installed = Installed ({ $count })
+settings-plugin-tab-settings = Settings
+settings-plugin-detail-readme = Details
+settings-plugin-detail-contents = Plugins
+settings-plugin-detail-overview = Overview
+settings-plugin-detail-runs = Runs
+settings-plugin-official-badge = Official
 settings-plugin-installed = Installed
 settings-plugin-installed-count = Installed ({ $count })
 settings-plugin-installed-filtered = Installed ({ $shown } / { $total })
@@ -792,6 +800,7 @@ settings-plugin-choose-title = Choose Plugins to Install
 settings-plugin-choose-install = Install
 settings-plugin-choose-install-count = Install { $count }
 settings-plugin-choose-all = Select All
+settings-plugin-choose-id-version = ID · Version
 settings-plugin-choose-desc = { $count ->
         [one] Found { $count } plugin. Installed plugins are only replaced after you confirm.
        *[other] Found { $count } plugins. Installed plugins are only replaced after you confirm.
