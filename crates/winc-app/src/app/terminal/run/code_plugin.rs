@@ -24,6 +24,14 @@ pub(in crate::app) struct PluginTerminal {
     pub(in crate::app) show: bool,
 }
 
+/// 等用户 shell 的环境取到以后才能启动的终端：环境里缺的是用户 shell 的变量。
+pub(in crate::app::terminal) struct EnvWait {
+    /// 启动请求，环境在启动时才补全。
+    start: RunStart,
+    /// 在用户环境之上额外设置的环境变量。
+    extra: Vec<(String, String)>,
+}
+
 /// 设置环境变量 `key`，替换已有的同名变量。Windows 上变量名不区分大小写。
 fn set_env(env: &mut Env, key: Vec<u8>, value: Vec<u8>) {
     env.retain(|(old, _)| match cfg!(windows) {
@@ -37,7 +45,7 @@ impl App {
     /// 排入启动 `spec` 的请求并显示终端面板，返回为新标签保留的编号。
     ///
     /// 辅助进程在面板排好版以后才建标签，所以面板收起时也要先展开。`shell` 是用户的 shell 环境，
-    /// 程序在其中的 `PATH` 里查找。
+    /// 程序在其中的 `PATH` 里查找；环境还没有取到时，终端在取到之后才启动。
     ///
     /// # Errors
     ///
@@ -52,14 +60,6 @@ impl App {
         }
         if self.terminal.crashed {
             self.restart_terminal_tab();
-        }
-        let prompt = self.config.terminal_prompt != Some(false);
-        let mut env = environment(prompt, &TermPython::Found, false);
-        for (key, value) in shell.vars_now().unwrap_or_default() {
-            set_env(&mut env, os_bytes(key), os_bytes(value));
-        }
-        for (key, value) in spec.env {
-            set_env(&mut env, key.into_bytes(), value.into_bytes());
         }
         let mut words = spec.argv.into_iter();
         let program = words.next().unwrap_or_default();
@@ -91,21 +91,35 @@ impl App {
             install: None,
             plugin: None,
         };
-        self.terminal.run_queue.push(RunStart {
+        let start = RunStart {
             entry,
             launch,
-            env,
+            env: Vec::new(),
             banner,
             label,
             replaces: None,
             reserved: Some(id),
             quiet: !spec.show,
-        });
+        };
+        // 环境没有取到时不能用不完整的环境启动：在后台取到以后再排入。
+        match self.link.proxy.clone().filter(|_| !shell.is_ready()) {
+            Some(proxy) => {
+                if self.terminal.env_wait.is_empty() {
+                    self.format.formatter.prepare(move || {
+                        let _ = proxy.send_event(UserEvent::FormatterReady);
+                    });
+                }
+                let extra = spec.env;
+                self.terminal.env_wait.push(EnvWait { start, extra });
+            }
+            None => {
+                let env = self.plugin_environment(shell, spec.env);
+                self.terminal.run_queue.push(RunStart { env, ..start });
+            }
+        }
         self.reveal_run_panel();
         if let Some(error) = self.terminal.error.clone() {
-            self.terminal
-                .run_queue
-                .retain(|start| start.reserved != Some(id));
+            self.stop_plugin_terminal(id);
             return Err(error.to_string());
         }
         if spec.show {
@@ -114,13 +128,42 @@ impl App {
         Ok(id)
     }
 
+    /// 返回插件终端的环境：终端自己需要的变量，`shell` 中用户 shell 的变量，最后是 `extra`。
+    ///
+    /// `shell` 的环境尚未取到时只含另外两部分。
+    fn plugin_environment(&self, shell: &Shell, extra: Vec<(String, String)>) -> Env {
+        let prompt = self.config.terminal_prompt != Some(false);
+        let mut env = environment(prompt, &TermPython::Found, false);
+        for (key, value) in shell.vars_now().iter().flat_map(|vars| vars.iter()) {
+            set_env(&mut env, os_bytes(key), os_bytes(value));
+        }
+        for (key, value) in extra {
+            set_env(&mut env, key.into_bytes(), value.into_bytes());
+        }
+        env
+    }
+
+    /// 用户 shell 的环境取到以后，把等着它的插件终端排入启动队列并交给辅助进程。
+    pub(in crate::app) fn start_env_waiting_terminals(&mut self) {
+        let shell = self.format.formatter.shell().clone();
+        if self.terminal.env_wait.is_empty() || !shell.is_ready() {
+            return;
+        }
+        for EnvWait { start, extra } in std::mem::take(&mut self.terminal.env_wait) {
+            let env = self.plugin_environment(&shell, extra);
+            self.terminal.run_queue.push(RunStart { env, ..start });
+        }
+        self.sync_terminal();
+        self.request_redraw();
+    }
+
     /// 结束编号是 `tab` 的终端中的程序，标签保留。还没有启动的不再启动，此时返回 `true`。
     pub(in crate::app) fn stop_plugin_terminal(&mut self, tab: u16) -> bool {
-        let queued = self.terminal.run_queue.len();
-        self.terminal
-            .run_queue
-            .retain(|start| start.reserved != Some(tab));
-        if self.terminal.run_queue.len() != queued {
+        let t = &mut self.terminal;
+        let queued = t.run_queue.len() + t.env_wait.len();
+        t.run_queue.retain(|start| start.reserved != Some(tab));
+        t.env_wait.retain(|wait| wait.start.reserved != Some(tab));
+        if t.run_queue.len() + t.env_wait.len() != queued {
             return true;
         }
         let Some(at) = self.terminal.group_of(tab) else {

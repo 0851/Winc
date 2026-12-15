@@ -28,6 +28,7 @@ use crate::app::{App, UserEvent};
 
 mod plugin;
 
+pub(super) use code_plugin::EnvWait;
 pub(in crate::app) use code_plugin::PluginTerminal;
 #[cfg(all(test, unix))]
 pub(in crate::app) use plugin::run_background;

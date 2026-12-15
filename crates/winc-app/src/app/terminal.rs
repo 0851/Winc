@@ -260,6 +260,8 @@ pub(crate) struct TerminalPanel {
     want_active: Option<usize>,
     /// 等着启动的运行配置。
     run_queue: Vec<run::RunStart>,
+    /// 等用户 shell 的环境取到以后才能启动的插件终端。
+    env_wait: Vec<run::EnvWait>,
     /// 新建的标签起来以后先写给它的输入（⌃⇧↩ 发代码时还没有终端）。
     pub pending_input: Option<Vec<u8>>,
     /// 延后写入终端的输入：Python 交互式解释器会将与括号粘贴紧邻到达的回车并入粘贴内容，发送
