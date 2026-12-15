@@ -822,7 +822,8 @@ impl App {
                 edits,
             ),
             Inbound::PageReply { id, success, body } => {
-                if !self.view_reply(plugin, id, Some(body.clone()))
+                if !self.code_completion_reply(plugin, id, Some(&body))
+                    && !self.view_reply(plugin, id, Some(body.clone()))
                     && !self.staged_reply(plugin, id, body, received)
                 {
                     self.page_reply(plugin, id, success, received)
@@ -875,7 +876,8 @@ impl App {
                     plugin,
                     &t!("plugin-log-code-invalid", reason = reason.text()),
                 );
-                if self.view_reply(plugin, id, None) {
+                if self.code_completion_reply(plugin, id, None) || self.view_reply(plugin, id, None)
+                {
                     return;
                 }
                 let body = messages::error_response(

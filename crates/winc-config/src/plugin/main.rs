@@ -8,8 +8,11 @@ use crate::{Json, split_tool_command};
 
 use super::ButtonIcon;
 use super::interface::button_icon;
-use super::issue::{Expected, Issue, Reason, Report, optional_choice, text_field, unknown_keys};
-use super::keys::{MAIN_FIELDS, PAGE_FIELDS, PAGE_PLACES};
+use super::issue::{
+    Expected, Issue, Reason, Report, optional_bool, optional_choice, required, text_field,
+    unknown_keys,
+};
+use super::keys::{COMPLETION_FIELDS, MAIN_FIELDS, PAGE_FIELDS, PAGE_PLACES};
 use super::scope::Scope;
 use super::snippets::split_owned;
 use super::{
@@ -23,6 +26,9 @@ pub const MAX_PAGES: usize = 32;
 
 /// `main.documents` 最多列出的语言数。
 pub const MAX_DOCUMENT_LANGUAGES: usize = 64;
+
+/// `main.completion.triggerCharacters` 最多列出的字符数。
+pub const MAX_COMPLETION_TRIGGERS: usize = 16;
 
 /// 单个页面的 `opens` 最多列出的文件名模式数。
 pub const MAX_PAGE_OPENS: usize = 32;
@@ -40,6 +46,19 @@ pub struct MainProcess {
     pub documents: Vec<String>,
     /// 按系统与架构声明的预编译程序，没有声明时为空。
     pub binaries: Vec<BinaryEntry>,
+    /// 进程参与补全列表的声明，没有声明时为 `None`。
+    pub completion: Option<CompletionSpec>,
+}
+
+/// 主进程对补全列表的参与方式。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletionSpec {
+    /// 询问进程的文档语言标识，`*` 表示所有语言。进程还须跟踪这些文档。
+    pub languages: Vec<String>,
+    /// 输入后立即打开补全的字符，每项恰为一个字符。
+    pub trigger_characters: Vec<String>,
+    /// 进程是否同时筛选、重排语言服务器的候选。
+    pub transform: bool,
 }
 
 /// 预览页面的语言或文件名匹配条件。
@@ -147,12 +166,14 @@ impl MainProcess {
         };
         let documents = read_documents(item).map_err(|issue| issue.at("documents"))?;
         let binaries = binaries::read(item, platforms, notes).map_err(|i| i.at("binaries"))?;
+        let completion = read_completion(item, notes).map_err(|i| i.at("completion"))?;
         Ok(Self {
             command,
             commands,
             platforms,
             documents,
             binaries,
+            completion,
         })
     }
 
@@ -167,9 +188,12 @@ impl MainProcess {
 
 /// 读取 `main.documents`：语言标识或 `*` 组成的数组，重复的项只保留一次。没有时为空。
 fn read_documents(item: &Json) -> Result<Vec<String>, Issue> {
-    let Some(value) = item.get("documents") else {
-        return Ok(Vec::new());
-    };
+    item.get("documents")
+        .map_or_else(|| Ok(Vec::new()), read_languages)
+}
+
+/// 读取语言标识或 `*` 组成的数组，重复的项只保留一次。
+fn read_languages(value: &Json) -> Result<Vec<String>, Issue> {
     let items = value.as_array().ok_or(Reason::Type(Expected::Strings))?;
     if items.len() > MAX_DOCUMENT_LANGUAGES {
         return Err(Reason::Limit(MAX_DOCUMENT_LANGUAGES).into());
@@ -183,6 +207,55 @@ fn read_documents(item: &Json) -> Result<Vec<String>, Issue> {
         }
     }
     Ok(languages)
+}
+
+/// 读取 `main.completion`，没有时为 `None`。`languages` 必须写出且不为空。
+fn read_completion(item: &Json, notes: &mut Vec<Issue>) -> Result<Option<CompletionSpec>, Issue> {
+    let Some(value) = item.get("completion") else {
+        return Ok(None);
+    };
+    if value.as_object().is_none() {
+        return Err(Reason::Type(Expected::Object).into());
+    }
+    notes.extend(
+        unknown_keys(value, COMPLETION_FIELDS)
+            .into_iter()
+            .map(|issue| issue.at("completion")),
+    );
+    let languages =
+        read_languages(required(value, "languages")?).map_err(|issue| issue.at("languages"))?;
+    if languages.is_empty() {
+        return Err(Issue::from(Reason::Empty).at("languages"));
+    }
+    let trigger_characters = read_triggers(value).map_err(|issue| issue.at("triggerCharacters"))?;
+    let transform = optional_bool(value, "transform")?.unwrap_or_default();
+    Ok(Some(CompletionSpec {
+        languages,
+        trigger_characters,
+        transform,
+    }))
+}
+
+/// 读取 `main.completion.triggerCharacters`：每项恰为一个字符，重复的项只保留一次。没有时为空。
+fn read_triggers(value: &Json) -> Result<Vec<String>, Issue> {
+    let Some(list) = value.get("triggerCharacters") else {
+        return Ok(Vec::new());
+    };
+    let items = list.as_array().ok_or(Reason::Type(Expected::Strings))?;
+    if items.len() > MAX_COMPLETION_TRIGGERS {
+        return Err(Reason::TooMany(MAX_COMPLETION_TRIGGERS).into());
+    }
+    let mut triggers: Vec<String> = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let text = item
+            .as_str()
+            .filter(|text| text.chars().count() == 1)
+            .ok_or_else(|| Issue::from(Reason::Type(Expected::Char)).index(index))?;
+        if !triggers.iter().any(|each| each == text) {
+            triggers.push(text.to_owned());
+        }
+    }
+    Ok(triggers)
 }
 
 /// 检查主进程命令只引用 `${plugin:dir}`，且权限覆盖它直接启动的程序和参数。

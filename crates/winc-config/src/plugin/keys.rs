@@ -330,7 +330,16 @@ pub const DIALOG_FOOTER_BUTTON_FIELDS: &[&str] = &["title", "command", "action"]
 pub const DIALOG_FOOTER_ACTIONS: &[&str] = &["apply"];
 
 /// 代码插件主进程 `main` 对象的键。
-pub const MAIN_FIELDS: &[&str] = &["command", "platforms", "documents", "binaries"];
+pub const MAIN_FIELDS: &[&str] = &[
+    "command",
+    "platforms",
+    "documents",
+    "binaries",
+    "completion",
+];
+
+/// `main.completion` 可用的键。
+pub const COMPLETION_FIELDS: &[&str] = &["languages", "triggerCharacters", "transform"];
 
 /// `main.binaries` 中表示系统与架构的键。
 pub const BINARY_TARGETS: &[&str] = &[

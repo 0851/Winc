@@ -576,6 +576,39 @@ impl App {
         Some(now)
     }
 
+    /// 立即把文档 `id` 尚未送达的修改交给插件 `plugin`。插件此后持有文档的版本 `revision`
+    /// 时返回真。已有排队的投递时不插队，返回假。
+    pub(super) fn code_flush_document(
+        &mut self,
+        plugin: &str,
+        id: DocumentId,
+        revision: u64,
+    ) -> bool {
+        let queued = (self.plugins.as_ref())
+            .and_then(|p| p.code.running.get(plugin))
+            .is_none_or(|process| !process.deliveries.is_empty());
+        let Some(index) = self.editor.plugin_document_index(id).filter(|_| !queued) else {
+            return false;
+        };
+        let mut item = Pending::new(id, Some(index));
+        if !matches!(
+            self.deliver_document(plugin, &mut item, BYTES, Instant::now()),
+            Delivery::Accepted(_)
+        ) {
+            return false;
+        }
+        let Some(process) = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin)) else {
+            return false;
+        };
+        process.running()
+            && (self.editor.document(id)).is_some_and(|doc| {
+                doc.revision == revision && doc.plugin_attached(process.generation)
+            })
+            && (process.followed.get(&id))
+                .and_then(|followed| followed.sent.back())
+                .is_some_and(|&(sent, _)| sent == revision)
+    }
+
     fn deliver_document(
         &mut self,
         plugin: &str,

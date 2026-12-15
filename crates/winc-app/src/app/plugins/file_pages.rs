@@ -266,6 +266,7 @@ impl App {
             }],
             settings: winc_config::Json::Object(std::collections::BTreeMap::new()),
             documents: Vec::new(),
+            completion: None,
         };
         if let Some(plugins) = self.plugins.as_mut() {
             plugins.active.code.insert(plugin.to_owned(), code);

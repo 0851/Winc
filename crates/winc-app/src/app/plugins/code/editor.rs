@@ -103,7 +103,7 @@ fn number(n: usize) -> Json {
 }
 
 /// 返回文本 `text` 中字符位置 `pos` 对应的 JSON 位置，行号和列号从 1 起。
-fn point(text: &impl Lines, pos: usize) -> Json {
+pub(super) fn point(text: &impl Lines, pos: usize) -> Json {
     let line = text.line_of(pos);
     Json::object([
         ("line", number(line + 1)),
@@ -112,7 +112,7 @@ fn point(text: &impl Lines, pos: usize) -> Json {
 }
 
 /// 返回文本 `text` 中位置 `at` 对应的字符位置，位置在文本之外时为 `None`。
-fn offset(text: &impl Lines, at: Position) -> Option<usize> {
+pub(super) fn offset(text: &impl Lines, at: Position) -> Option<usize> {
     let line = at.line - 1;
     if line >= text.line_count() || at.column - 1 > text.line_len(line) {
         return None;

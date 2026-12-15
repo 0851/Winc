@@ -123,3 +123,88 @@ fn plugin_requests_reach_the_attached_server_with_the_current_text() {
     assert!(changed.compact().contains('x'));
     finish_server_fixture(app, dir);
 }
+
+/// 轮询服务器事件，直到插件收到方法为 `method` 的请求，返回请求的正文。
+fn request_to(app: &mut App, method: &str) -> Json {
+    let until = Instant::now() + TIMEOUT;
+    loop {
+        app.poll_lsp(None);
+        app.code_tick(Instant::now());
+        let found = app
+            .code_fake_sent("acme.a")
+            .iter()
+            .filter_map(|body| Json::parse(body))
+            .find(|message| message.get("method").and_then(Json::as_str) == Some(method));
+        if let Some(request) = found {
+            return request;
+        }
+        assert!(Instant::now() < until, "no {method} request");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// 转换服务器候选的插件丢弃一个服务器候选并加入自己的候选，接受后按它给出的范围替换，附加修改
+/// 与主编辑在同一个撤销单元中。
+#[test]
+fn plugin_completion_filters_the_servers_items_and_applies_its_own_edits() {
+    use super::interactive::text;
+    use crate::app::preview::markdown::suggest::Hit;
+    use winc_editor::Command;
+    use winit::keyboard::{Key, NamedKey};
+
+    let (mut app, dir, key, _) = server_app("lsp-plugin-completion", false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    let mut app = attach(app, key);
+    app.code_fake_documents("acme.a", &["rust"]);
+    app.code_fake_completion("acme.a", true);
+    app.code_fake_start("acme.a", "test");
+    app.code_tick(Instant::now());
+    let before = text(&app);
+
+    app.show_lsp_completion();
+    let request = request_to(&mut app, "winc/completion");
+    let params = request.get("params").unwrap();
+    let sent: Vec<_> = (params.get("items").and_then(Json::as_array).unwrap().iter())
+        .filter_map(|item| item.get("label")?.as_str())
+        .collect();
+    assert_eq!(sent, ["main_other", "mainland"]);
+    assert_eq!(params.get("trigger"), Some(&Json::String("invoked".into())));
+
+    let result = Json::parse(
+        r#"{"keep":[0],"items":[{"label":"main_vue","documentation":"**vue** item",
+        "insertText":"main_vue","range":{"start":{"line":1,"column":4},"end":{"line":1,"column":8}},
+        "additionalEdits":[{"range":{"start":{"line":1,"column":1},"end":{"line":1,"column":1}},
+        "text":"// vue\n"}]}]}"#,
+    )
+    .unwrap();
+    let reply = Json::object([
+        ("jsonrpc", Json::String("2.0".into())),
+        ("id", request.get("id").cloned().unwrap()),
+        ("result", result),
+    ]);
+    app.code_message("acme.a", &reply.compact());
+    let rows = |app: &App| -> Vec<String> {
+        (app.preview.markdown.suggest.hits.iter())
+            .filter_map(|hit| match hit {
+                Hit::LanguageServer(row) => Some(row.label.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(rows(&app), ["main_other", "main_vue"]);
+
+    paint(&mut app);
+    assert!(app.suggest_key(&Key::Named(NamedKey::ArrowDown)));
+    assert!(app.suggest_key(&Key::Named(NamedKey::Tab)));
+    let expected = format!("// vue\n{}", before.replacen("main", "main_vue", 1));
+    assert_eq!(text(&app), expected);
+    app.run(Command::Undo);
+    app.relayout();
+    assert_eq!(text(&app), before);
+    finish_server_fixture(app, dir);
+}

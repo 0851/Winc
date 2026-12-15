@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use winc_config::Json;
 use winc_config::plugin::{
-    ButtonIcon, KeybindingTarget, MainProcess, Permission, Platform, Plugin, permits_direct,
+    ButtonIcon, CompletionSpec, KeybindingTarget, MainProcess, Permission, Platform, Plugin,
+    permits_direct,
 };
 
 use super::*;
@@ -59,12 +60,25 @@ pub(in crate::app) struct CodePlugin {
     pub(in crate::app) settings: Json,
     /// 主进程跟踪的文本文档的语言标识，`*` 表示所有语言。
     pub(in crate::app) documents: Vec<String>,
+    /// 主进程参与补全列表的声明。
+    pub(in crate::app) completion: Option<CompletionSpec>,
 }
 
 impl CodePlugin {
     /// 主进程是否跟踪语言为 `language` 的文本文档。
     pub(in crate::app) fn follows(&self, language: &str) -> bool {
         (self.documents.iter()).any(|each| each == "*" || each == language)
+    }
+
+    /// 返回主进程对语言为 `language` 的文本文档参与补全的声明，进程须同时跟踪这些文档。
+    pub(in crate::app) fn completes(&self, language: &str) -> Option<&CompletionSpec> {
+        (self.completion.as_ref())
+            .filter(|spec| {
+                spec.languages
+                    .iter()
+                    .any(|each| each == "*" || each == language)
+            })
+            .filter(|_| self.follows(language))
     }
 }
 
@@ -128,6 +142,7 @@ pub(in crate::app) fn resolve(
             .collect(),
         settings: Json::object(settings),
         documents: main.documents.clone(),
+        completion: main.completion.clone(),
     })
 }
 

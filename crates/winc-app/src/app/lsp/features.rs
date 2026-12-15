@@ -313,6 +313,7 @@ impl App {
         let completion_active = completion
             || self.snippet_completion_available()
             || self.manifest_active()
+            || self.completion_plugin_declared()
             || self.lsp.completion.active();
         let a = hover.then(|| self.lsp_hover_tick(now)).flatten();
         let b = signature.then(|| self.lsp_signature_tick(now)).flatten();
@@ -322,6 +323,7 @@ impl App {
         let g = completion_active
             .then(|| self.lsp_completion_doc_tick(now))
             .flatten();
+        let j = self.lsp_completion_plugin_tick(now);
         let d = (actions || self.lsp_enabled() && self.active_config_fix().is_some())
             .then(|| self.lsp_action_tick(now))
             .flatten();
@@ -338,6 +340,7 @@ impl App {
             .chain(e)
             .chain(f)
             .chain(g)
+            .chain(j)
             .chain(h)
             .chain(i)
             .chain(manifest)

@@ -900,7 +900,9 @@ impl App {
             }
             Action::InsertSnippet if !self.can_insert_plugin_snippet() => return false,
             Action::LspComplete
-                if self.focus != Focus::GitPanel && self.snippet_completion_available() =>
+                if self.focus != Focus::GitPanel
+                    && (self.snippet_completion_available()
+                        || self.completion_plugin_declared()) =>
             {
                 return true;
             }

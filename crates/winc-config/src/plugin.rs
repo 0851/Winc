@@ -58,8 +58,8 @@ pub use locales::{
     locale_tag_from_file_name, parse_locale_table, parse_locale_tag,
 };
 pub use main::{
-    Arch, Binary, BinaryEntry, MAX_DOCUMENT_LANGUAGES, MAX_PAGE_OPENS, MAX_PAGES, MainProcess,
-    Page, Preview,
+    Arch, Binary, BinaryEntry, CompletionSpec, MAX_COMPLETION_TRIGGERS, MAX_DOCUMENT_LANGUAGES,
+    MAX_PAGE_OPENS, MAX_PAGES, MainProcess, Page, Preview,
 };
 pub use permissions::{
     Permission, changes_program_lookup, permits, permits_direct, permits_tool, plain_program,

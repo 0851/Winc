@@ -7,6 +7,7 @@ mod asks;
 pub(super) mod assets;
 mod base64;
 mod colors;
+pub(in crate::app) mod completion;
 mod decorations;
 mod diffs;
 mod documents;
@@ -682,10 +683,24 @@ impl App {
             pages: Vec::new(),
             settings: Json::Object(BTreeMap::new()),
             documents: documents.iter().map(|&each| each.to_owned()).collect(),
+            completion: None,
         };
         if let Some(plugins) = self.plugins.as_mut() {
             plugins.active.code.insert(plugin.to_owned(), code);
             self.code_subscriptions();
+        }
+    }
+
+    /// 测试用：让插件 `plugin` 参与语言为 `rust` 的补全，`transform` 为真时同时处理服务器的候选。
+    #[cfg(unix)]
+    pub(in crate::app) fn code_fake_completion(&mut self, plugin: &str, transform: bool) {
+        let code = (self.plugins.as_mut()).and_then(|p| p.active.code.get_mut(plugin));
+        if let Some(code) = code {
+            code.completion = Some(winc_config::plugin::CompletionSpec {
+                languages: vec!["rust".to_owned()],
+                trigger_characters: Vec::new(),
+                transform,
+            });
         }
     }
 

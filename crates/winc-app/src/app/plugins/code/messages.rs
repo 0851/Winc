@@ -918,7 +918,7 @@ pub(super) fn integer(value: Option<&Json>, min: f64, max: f64) -> Option<u64> {
 }
 
 /// 读取 `value` 中的位置，行号或列号缺失、不是正整数时为 `None`。
-fn position(value: Option<&Json>) -> Option<Position> {
+pub(super) fn position(value: Option<&Json>) -> Option<Position> {
     let value = value?;
     let ordinal = |key| integer(value.get(key), 1.0, f64::from(u32::MAX)).map(|n| n as usize);
     Some(Position {

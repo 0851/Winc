@@ -1,7 +1,9 @@
 //! 初始化时协商可用字段、事件和各项限制。
 
 use super::*;
-use crate::app::plugins::code::{self, colors, documents, language, lifetime, nodes, process};
+use crate::app::plugins::code::{
+    self, colors, completion, documents, language, lifetime, nodes, process,
+};
 use crate::app::plugins::{page_images, pages};
 
 fn names<'a>(items: impl IntoIterator<Item = &'a str>) -> Json {
@@ -152,6 +154,22 @@ fn limits() -> Json {
         ("lspRequestMs", number(language::TIMEOUT_MS)),
         ("lspRequests", number(language::MAX_CALLS)),
         ("lspResultBytes", number(language::MAX_RESULT)),
+        ("completionItems", number(completion::MAX_ITEMS)),
+        ("completionTransformItems", number(completion::MAX_SENT)),
+        ("completionReplyBytes", number(completion::MAX_REPLY)),
+        ("completionItemEdits", number(completion::MAX_EDITS)),
+        (
+            "completionMs",
+            number(completion::TIMEOUT.as_millis() as usize),
+        ),
+        (
+            "completionTransformMs",
+            number(completion::TRANSFORM_TIMEOUT.as_millis() as usize),
+        ),
+        (
+            "completionTriggerCharacters",
+            number(winc_config::plugin::MAX_COMPLETION_TRIGGERS),
+        ),
         ("argv", number(host::MAX_ARGS)),
         ("stdin", number(host::MAX_STDIN)),
         ("output", number(host::MAX_OUTPUT)),
@@ -179,7 +197,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(26.0)),
+        ("revision", Json::Number(27.0)),
         ("documentView", code::views::capability()),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
@@ -236,6 +254,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/viewLayer",
                 "winc/viewEdit",
                 "winc/viewMap",
+                "winc/completion",
             ]),
         ),
         (
@@ -323,6 +342,10 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/viewEdit", "view snapshot version sequence operation"),
                 ("winc/viewMap", "view snapshot purpose source position"),
                 ("winc/releaseView", "view snapshot"),
+                (
+                    "winc/completion",
+                    "document revision position trigger character items keep isIncomplete items.label items.kind items.detail items.documentation items.filterText items.sortText items.insertText items.snippet items.range items.additionalEdits",
+                ),
                 ("$/cancelRequest", "id"),
                 ("winc/render", "tab width"),
                 ("winc/update", "tab width"),
