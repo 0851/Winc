@@ -42,7 +42,7 @@ fn draw_search_tab(
     let mut x = area.x;
     for tab in tabs {
         let label = aux_label(tab);
-        let w = label_tab_width(frame.measure(Font::ui(app.fonts.ui), label)).min(most);
+        let w = tab_width(frame.measure(Font::ui(app.fonts.ui), label), TAB_PAD_X).min(most);
         let rect = Rect::new(x, y, w, TAB_H);
         let clip = rect.intersect(area);
         let active = shown == Some(tab);
@@ -51,7 +51,15 @@ fn draw_search_tab(
             Hover::TerminalHeader(HeaderHit::AuxTab(t) | HeaderHit::AuxClose(t)) if t == tab
         );
         let color = if active { p.text } else { p.text_muted };
-        draw_tab(app, frame, rect, clip, label, (active, hovered), color);
+        draw_tab(
+            app,
+            frame,
+            rect,
+            clip,
+            (label, TAB_PAD_X),
+            (active, hovered),
+            color,
+        );
         let close = workspace::top_bar::tab_close(rect);
         if active || hovered {
             let on = app.pointer.hover == Hover::TerminalHeader(HeaderHit::AuxClose(tab));
@@ -94,7 +102,7 @@ fn draw_horizontal(
             _ => tab.label(),
         };
         let text = frame.measure(Font::ui(app.fonts.ui), label);
-        app.terminal.strip.wanted.push(label_tab_width(text));
+        app.terminal.strip.wanted.push(tab_width(text, TAB_TEXT_X));
     }
     let strip = &mut app.terminal.strip;
     fit_named_tabs(&strip.wanted, room, &mut strip.sizes);
@@ -140,7 +148,15 @@ fn draw_horizontal(
             frame.with_opacity(ghost.fade.fade_out(), |frame| {
                 let color = if ghost.active { p.text } else { p.text_muted };
                 let state = (ghost.active, false);
-                draw_tab(app, frame, rect, clip, &ghost.label, state, color);
+                draw_tab(
+                    app,
+                    frame,
+                    rect,
+                    clip,
+                    (&ghost.label, TAB_TEXT_X),
+                    state,
+                    color,
+                );
             });
             x += (ghost.size + TAB_GAP) * (1.0 - t);
         }
