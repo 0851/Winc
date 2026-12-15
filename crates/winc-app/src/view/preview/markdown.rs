@@ -153,10 +153,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         (true, _) if left < bars => (bars, width.min(narrowed(bars)).max(1.0)),
         _ => (left, width),
     };
-    // 可以拖动块时，正文左侧依次预留把手、折叠箭头和行号栏的位置，右边缘不变。
+    // 可以拖动块时，正文左侧依次预留把手、折叠箭头和行号栏的位置；仅当居中后的左侧留白不足时右移。
     let handles = drag::shows_handles(app);
     if handles {
-        (left, width) = drag_view::make_room(numbers, (left, width), area.right() - pad);
+        let floor = match (outline, pinned) {
+            (true, true) => area.x + TOC_PINNED_EDGE + TOC_PINNED_COLUMN,
+            (true, false) => area.x + TOC_ROOM,
+            (false, _) => area.x + pad,
+        };
+        (left, width) = drag_view::make_room(numbers, (left, width), floor, area.right() - pad);
     }
     app.hits.markdown_numbers = numbers;
     // 比正文宽的表格占用两侧留白，左侧让出行号、拖动把手和钉住的标题列表；标题指示条浮在

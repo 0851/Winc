@@ -128,12 +128,19 @@ pub(super) fn prepare(app: &mut App) -> Option<DragPaint> {
     })
 }
 
-/// 为把手和折叠箭头在正文左侧预留 [`drag::gutter`] 的宽度：正文右移、变窄，右边缘不超过
-/// `right`。返回新的左边缘和宽度（逻辑像素）。
-pub(super) fn make_room(numbers: f32, (left, width): (f32, f32), right: f32) -> (f32, f32) {
-    let gutter = drag::gutter(numbers);
-    let overflow = (left + width + gutter - right).max(0.0);
-    (left + gutter, (width - overflow).max(1.0).floor())
+/// 为把手和折叠箭头在正文左侧预留 [`drag::gutter`] 的宽度：仅在左侧留白不足以容纳
+/// `floor + gutter` 时才右移正文，并在右边缘超过 `right` 时收窄宽度；宽屏居中后留白
+/// 充足时保持正文水平居中不动。返回新的左边缘和宽度（逻辑像素）。
+pub(super) fn make_room(
+    numbers: f32,
+    (left, width): (f32, f32),
+    floor: f32,
+    right: f32,
+) -> (f32, f32) {
+    let needed = floor + drag::gutter(numbers);
+    let shift = (needed - left).max(0.0);
+    let overflow = (left + shift + width - right).max(0.0);
+    (left + shift, (width - overflow).max(1.0).floor())
 }
 
 /// 悬停在拖动把手或插入块按钮上时，在目标块下方铺一层淡色高亮底色。
