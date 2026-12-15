@@ -206,6 +206,20 @@ impl BranchRow {
             _ => false,
         }
     }
+
+    /// 若该行是可折叠的分组或目录，返回其在 `branch_folders` 中的键与当前是否展开。
+    pub(crate) fn fold_key(&self) -> Option<((bool, String), bool)> {
+        match self {
+            BranchRow::Favorites { open, .. } => Some((favorites_key(), *open)),
+            BranchRow::Locals { recent, open, .. } => Some((locals_key(*recent), *open)),
+            BranchRow::Remotes { open, .. } => Some(((true, String::new()), *open)),
+            BranchRow::Tags { open, .. } => Some(((false, String::new()), *open)),
+            BranchRow::Folder {
+                remote, path, open, ..
+            } => Some(((*remote, path.clone()), *open)),
+            _ => None,
+        }
+    }
 }
 
 /// 返回判断分支是否命中查询 `query`（[`needle`] 处理过）的函数；没有查询时全部命中。
@@ -1317,29 +1331,15 @@ impl App {
                 return;
             }
         }
+        if let Some(((remote, path), _)) = row.as_ref().and_then(BranchRow::fold_key) {
+            self.toggle_branch_folder(remote, path);
+            return;
+        }
         match row {
-            Some(BranchRow::Favorites { .. }) => {
-                let (remote, path) = favorites_key();
-                self.toggle_branch_folder(remote, path);
-            }
-            Some(BranchRow::Locals { recent, .. }) => {
-                let (remote, path) = locals_key(recent);
-                self.toggle_branch_folder(remote, path);
-            }
-            Some(BranchRow::Remotes { .. }) => self.toggle_branch_folder(true, String::new()),
-            Some(BranchRow::Tags { .. }) => self.toggle_branch_folder(false, String::new()),
             Some(BranchRow::Tag(index)) => self.run_picker_tag(None, index),
-            Some(BranchRow::Folder { remote, path, .. }) => self.toggle_branch_folder(remote, path),
             Some(BranchRow::Branch { index, .. }) => self.pick_branch(index),
             Some(BranchRow::Create(name)) => self.create_branch_from_picker(name, None),
-            Some(
-                BranchRow::All
-                | BranchRow::LocalAll
-                | BranchRow::RemoteAll
-                | BranchRow::FavoriteAll
-                | BranchRow::CurrentHead(_),
-            )
-            | None => {}
+            _ => {}
         }
     }
 
@@ -1426,45 +1426,25 @@ impl App {
         else {
             return false;
         };
-        match (row, right) {
-            (BranchRow::Favorites { open, .. }, _) if open != right => {
-                let (remote, path) = favorites_key();
+        if let Some(((remote, path), open)) = row.fold_key() {
+            if open != right {
                 self.toggle_branch_folder(remote, path);
-            }
-            (BranchRow::Locals { recent, open, .. }, _) if open != right => {
-                let (remote, path) = locals_key(recent);
-                self.toggle_branch_folder(remote, path);
-            }
-            (BranchRow::Remotes { open, .. }, _) if open != right => {
-                self.toggle_branch_folder(true, String::new());
-            }
-            (BranchRow::Tags { open, .. }, _) if open != right => {
-                self.toggle_branch_folder(false, String::new());
-            }
-            (BranchRow::Tag(index), true) if self.picker_has_branch_menus() => {
-                self.open_branch_row_menu(MenuTarget::TagOps(index));
-            }
-            (
-                BranchRow::Folder {
-                    remote, path, open, ..
-                },
-                _,
-            ) if open != right => self.toggle_branch_folder(remote, path),
-            (BranchRow::Branch { index, .. }, true) if self.picker_has_branch_menus() => {
-                self.open_branch_row_menu(MenuTarget::BranchOps(index));
-            }
-            (
-                BranchRow::Folder { .. }
-                | BranchRow::Favorites { .. }
-                | BranchRow::Locals { .. }
-                | BranchRow::Remotes { .. }
-                | BranchRow::Tags { .. },
-                true,
-            ) => {
+            } else if right {
                 self.overlays.picker.selected = self.branch_picker_step(true);
                 self.overlays.picker.default = None;
                 self.picker_reveal();
                 self.request_redraw();
+            } else {
+                self.select_parent_branch_folder();
+            }
+            return true;
+        }
+        match (row, right) {
+            (BranchRow::Tag(index), true) if self.picker_has_branch_menus() => {
+                self.open_branch_row_menu(MenuTarget::TagOps(index));
+            }
+            (BranchRow::Branch { index, .. }, true) if self.picker_has_branch_menus() => {
+                self.open_branch_row_menu(MenuTarget::BranchOps(index));
             }
             (_, false) => self.select_parent_branch_folder(),
             _ => {}

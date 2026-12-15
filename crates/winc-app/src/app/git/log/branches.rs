@@ -4,9 +4,7 @@
 
 use super::*;
 pub(crate) use crate::app::git::branch::picker::BranchRow;
-use crate::app::git::branch::picker::{
-    BranchList, branch_rows, favorites_key, locals_key, without_recent,
-};
+use crate::app::git::branch::picker::{BranchList, branch_rows, without_recent};
 
 /// 分支面板行缓存：（`GitState::refs_version`，查询词，共享的排好各行）。
 pub(super) type BranchRowsCache = Option<(u64, Vec<char>, Rc<[BranchRow]>)>;
@@ -221,7 +219,7 @@ impl App {
             BranchRow::Tag(index) => self.git.tags.get(*index).cloned(),
             _ => None,
         };
-        if let Some((key, _)) = branch_fold_key(&row) {
+        if let Some((key, _)) = row.fold_key() {
             self.toggle_log_branch_fold(i, key);
         } else if let Some(name) = name {
             match self.command_held() {
@@ -266,7 +264,7 @@ impl App {
             let rows = self.log_branch_rows();
             let keys: Vec<(bool, String)> = rows
                 .iter()
-                .filter_map(branch_fold_key)
+                .filter_map(BranchRow::fold_key)
                 .filter(|(_, is_open)| *is_open != open)
                 .map(|(key, _)| key)
                 .collect();
@@ -303,20 +301,6 @@ impl App {
                 expanding,
                 clock,
             });
-    }
-}
-
-/// 若 `row` 是可折叠的分组或目录，返回其在 `branch_folders` 中的键与当前是否展开。
-fn branch_fold_key(row: &BranchRow) -> Option<((bool, String), bool)> {
-    match row {
-        BranchRow::Favorites { open, .. } => Some((favorites_key(), *open)),
-        BranchRow::Locals { recent, open, .. } => Some((locals_key(*recent), *open)),
-        BranchRow::Remotes { open, .. } => Some(((true, String::new()), *open)),
-        BranchRow::Tags { open, .. } => Some(((false, String::new()), *open)),
-        BranchRow::Folder {
-            remote, path, open, ..
-        } => Some(((*remote, path.clone()), *open)),
-        _ => None,
     }
 }
 

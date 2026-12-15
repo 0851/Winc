@@ -83,7 +83,6 @@ impl App {
         self.request_redraw();
     }
 
-    /// 标题栏「⋯」弹出的菜单：各列，显示着的打勾。
     /// 视图与列选项菜单当前是否打开。
     pub(crate) fn log_columns_open(&self) -> bool {
         self.overlays
@@ -92,6 +91,7 @@ impl App {
             .is_some_and(|m| matches!(m.target, MenuTarget::LogColumns))
     }
 
+    /// 标题栏「⋯」弹出的菜单：各列与视图筛选，显示着的打勾。
     pub(in crate::app) fn log_columns_menu(&self) -> Vec<MenuEntry> {
         let mut items: Vec<MenuEntry> = LogColumn::ALL
             .into_iter()

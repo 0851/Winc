@@ -181,10 +181,7 @@ impl App {
                 }
                 Loaded::LocalDiff { title, view } => match view {
                     Ok(mut view) => {
-                        if let Some(path) = view.new.path.as_deref() {
-                            view.new.path = Some(self.editor.document_path(path));
-                        }
-                        let editable = view.new.path.is_some();
+                        let editable = self.bind_diff_worktree_path(&mut view);
                         let index = self.editor.show_diff(&title, *view);
                         if editable {
                             self.sync_diff_source(index);
@@ -291,10 +288,7 @@ impl App {
                             subject: source.subject.clone(),
                             detail: source.detail.clone(),
                         });
-                        if let Some(path) = view.new.path.as_deref() {
-                            view.new.path = Some(self.editor.document_path(path));
-                        }
-                        let editable = view.new.path.is_some();
+                        let editable = self.bind_diff_worktree_path(&mut view);
                         // 上一个文件的三栏审阅先交还差异，标签才能按差异标签复用。
                         self.end_merge_review();
                         let index =
@@ -324,6 +318,16 @@ impl App {
             }
         }
         self.request_redraw();
+    }
+
+    /// 若差异右侧指向工作区文件，规范化其路径并返回 `true`（可编辑）。
+    fn bind_diff_worktree_path(&self, view: &mut DiffView) -> bool {
+        if let Some(path) = view.new.path.as_deref() {
+            view.new.path = Some(self.editor.document_path(path));
+            true
+        } else {
+            false
+        }
     }
 
     fn log_commits_arrived(
