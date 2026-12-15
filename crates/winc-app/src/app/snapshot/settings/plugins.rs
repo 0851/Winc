@@ -3,6 +3,7 @@
 mod authoring;
 mod code;
 mod code_asks;
+mod code_edit;
 mod code_host;
 mod code_nodes;
 mod commands;
