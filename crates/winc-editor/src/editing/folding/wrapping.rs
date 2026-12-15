@@ -486,7 +486,7 @@ impl Document {
     /// 返回是否替换了断行结果。
     ///
     /// 只断开从 `first` 起合计至少 `rows` 个显示行的行，最多 `PREVIEW_LINES` 行；单行按剩余可见
-    /// 区域设上限（最多 [`PREVIEW_MAX_CHARS`] 字符），避免超长行在主线程上整行扫描卡死界面。
+    /// 区域设上限（最多 `PREVIEW_MAX_CHARS` 字符），避免超长行在主线程上整行扫描卡死界面。
     pub fn preview_wrap(&mut self, first: usize, rows: usize) -> bool {
         let Some(key) = self.wrap_wanted else {
             return false;
