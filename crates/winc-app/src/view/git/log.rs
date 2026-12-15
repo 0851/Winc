@@ -34,8 +34,7 @@ use winc_i18n::t;
 use crate::app::Focus;
 use crate::app::git::log::{
     AUTHOR_PAD, AVATAR_W, LOG_FILTER_GAP, LOG_LIST_PAD, LogColumn, LogParts, LogPill, LogTarget,
-    SUBJECT_MIN, TextRun, details_top, display_time, is_relative_time, list_time, log_author_width,
-    short, since_label,
+    SUBJECT_MIN, TextRun, details_top, list_time, log_author_width, short, since_label,
 };
 use crate::app::{StatusEntry, StatusRow};
 use crate::icons::Direction;
@@ -397,6 +396,7 @@ fn draw_header(
         details_toggle,
     );
     hits.push((details_toggle, LogTarget::DetailsToggle));
+    draw_details_header(app, frame, view, parts, details_toggle, hits);
     let refresh = parts.refresh_button();
     let hovered = app.pointer.hover == Hover::Log(LogTarget::Refresh);
     draw_button(frame, p, refresh, parts.list_header, hovered, false);

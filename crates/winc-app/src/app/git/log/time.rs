@@ -18,20 +18,10 @@ pub(super) fn naive_seconds(local: &str) -> Option<i64> {
     )
 }
 
-/// 日志里显示的时间：一小时内「N 分钟前」，今天「今天 14:32」，昨天「昨天 14:32」，今年
-/// 「10月20日」，更早「2024年3月1日」。
-///
-/// `commit` 是这个提交，`now` 是现在（Unix 秒）。本机时区和
-/// UTC 的差从这个提交自己的本地时间算出来（`local` 减 `time`），不用读时区数据库。
-pub(crate) fn display_time(commit: &Commit, now: i64) -> String {
-    display_local(&commit.local, commit.time, now)
-}
-
 /// 日志列表里的时间：今天、昨天的写「今天 10:52」「昨天 10:52」，今年更早的「10-22 10:52」，
 /// 更早的「2024-03-01」，用等宽字体画、靠右对齐，一列竖下来时、分一位对一位。
 ///
-/// 月、日补零、不加汉字，列宽才能对齐。几分钟前这类更细的说法只在详情的 [`display_time`]
-/// 里写。
+/// 月、日补零、不加汉字，列宽才能对齐。几分钟前这类更细的说法只在 [`display_local`] 里写。
 pub(crate) fn list_time(commit: &Commit, now: i64) -> String {
     let local = commit.local.as_str();
     let (Some(date), Some(clock)) = (local.get(..10), local.get(11..16)) else {
@@ -93,17 +83,6 @@ pub(crate) fn display_at(local: i64, time: i64, now: i64) -> String {
     } else {
         t!("git-time-date-year", year = y, month = m, day = d)
     }
-}
-
-/// [`display_time`] 是否为相对的说法（刚刚、N 分钟前、今天、昨天），而不只是日期。
-pub(crate) fn is_relative_time(commit: &Commit, now: i64) -> bool {
-    let Some(local) = naive_seconds(&commit.local) else {
-        return false;
-    };
-    let ago = now - commit.time;
-    let day = local.div_euclid(86_400);
-    let today = (now + local - commit.time).div_euclid(86_400);
-    (0..3600).contains(&ago) || day == today || day + 1 == today
 }
 
 /// Unix 秒 `time` 在和 UTC 差 `offset` 秒的时区里的写法「2026-10-26 14:32」。
