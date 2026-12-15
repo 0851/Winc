@@ -286,6 +286,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::ReplaceResult(true) => t!("cmd-replace-all"),
         MenuCommand::ReplaceResult(false) => t!("cmd-replace"),
         MenuCommand::DismissResult => t!("menu-search-dismiss"),
+        MenuCommand::CopyAllSearchResults => t!("workspace-search-tool-copy-all"),
         MenuCommand::OpenSearchInEditor => t!("workspace-search-tool-open-in-editor"),
         MenuCommand::Table(op) => match op {
             "row-above" => t!("menu-table-insert-row-above"),
