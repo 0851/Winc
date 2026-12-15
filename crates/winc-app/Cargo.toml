@@ -69,10 +69,11 @@ arboard = { workspace = true, features = ["wayland-data-control"] }
 # 一致，避免重复链接同一个库。
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.15", default-features = false }
-# 跳转列表、拖出文件等 COM 接口；版本与 winc-preview 保持一致。
+# 跳转列表、快捷方式图标、拖出文件等 COM 接口；版本与 winc-preview 保持一致。
 windows = { version = "0.62", default-features = false, features = [
     "std",
     "Win32_Foundation",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Ole",
