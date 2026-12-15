@@ -55,6 +55,8 @@ pub(crate) struct ColorPicker {
     pub anchor: Rect,
     /// 当前正在拖动的滑块或区域。
     pub drag: Option<ColorDrag>,
+    /// 本次取色器交互是否已开启撤销分组（使整次调色合并为一个撤销单元）。
+    undo_grouped: bool,
 }
 
 /// 取色器浮窗各部件的布局矩形，供绘制与鼠标命中测试共用。
@@ -216,6 +218,7 @@ impl App {
 
     /// 打开对应色块 `hit` 的交互式取色器浮窗。
     pub(in crate::app) fn open_color_picker(&mut self, hit: SwatchHit) {
+        self.close_color_picker(false);
         let Some(doc) = self.editor.document(hit.doc) else {
             return;
         };
@@ -237,17 +240,26 @@ impl App {
             original: (rgba, format),
             anchor: hit.rect,
             drag: None,
+            undo_grouped: false,
         });
         self.request_redraw();
     }
 
     /// 关闭取色器浮窗；`revert` 为 `true` 且已改动时恢复打开前的原始色值与格式。
     pub(in crate::app) fn close_color_picker(&mut self, revert: bool) {
-        let Some(mut picker) = self.overlays.color_picker.take() else {
+        let Some(picker) = self.overlays.color_picker.take() else {
             return;
         };
-        if revert && picker.restore_original() {
-            self.write_color_picker(&mut picker);
+        if picker.undo_grouped
+            && let Some(doc) = self.editor.document_mut(picker.doc)
+        {
+            doc.end_undo_group();
+        }
+        if revert
+            && picker.undo_grouped
+            && self.editor.active().is_some_and(|doc| doc.id == picker.doc)
+        {
+            self.run(winc_editor::Command::Undo);
         }
         self.request_redraw();
     }
@@ -343,15 +355,18 @@ impl App {
         let text = picker.formatted();
         let start = picker.range.start;
         let end = picker.range.end;
-        let Some(len) = self.editor.documents[index]
-            .text()
-            .rope()
-            .map(ropey::Rope::len_chars)
-        else {
+        let Some(rope) = self.editor.documents[index].text().rope() else {
             return;
         };
-        if start > end || end > len {
+        if start > end || end > rope.len_chars() {
             return;
+        }
+        if rope.slice(start..end) == text.as_str() {
+            return;
+        }
+        if !picker.undo_grouped {
+            self.editor.documents[index].begin_undo_group();
+            picker.undo_grouped = true;
         }
         self.editor.documents[index].selection = winc_core::Selection::new(start, end);
         self.run(winc_editor::Command::Insert(text.clone()));
@@ -360,5 +375,86 @@ impl App {
         if let Some(doc) = self.editor.document_mut(picker.doc) {
             doc.selection = winc_core::Selection::new(new_end, new_end);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn color_picker_drags_collapse_into_single_undo_and_esc_reverts_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("style.css");
+        std::fs::write(&file, "a { color: #ff0000; }").unwrap();
+        let mut app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+        app.open_path(&file);
+        app.editor
+            .active_mut()
+            .unwrap()
+            .update_swatches(std::slice::from_ref(&(0..1)), true);
+        let doc_id = app.editor.active().unwrap().id;
+        let hit = SwatchHit {
+            doc: doc_id,
+            line: 0,
+            col: 11,
+            rect: Rect::new(0.0, 0.0, 12.0, 12.0),
+        };
+
+        // 多次拖动调整颜色后关闭，一次 Undo 即可回到原色。
+        app.open_color_picker(hit);
+        let mut picker = app.overlays.color_picker.take().unwrap();
+        for h in [60.0, 120.0, 200.0, 280.0] {
+            picker.h = h;
+            app.write_color_picker(&mut picker);
+        }
+        app.overlays.color_picker = Some(picker);
+        app.close_color_picker(false);
+        assert_ne!(
+            app.editor
+                .active()
+                .unwrap()
+                .text()
+                .rope()
+                .unwrap()
+                .to_string(),
+            "a { color: #ff0000; }"
+        );
+        app.run(winc_editor::Command::Undo);
+        assert_eq!(
+            app.editor
+                .active()
+                .unwrap()
+                .text()
+                .rope()
+                .unwrap()
+                .to_string(),
+            "a { color: #ff0000; }"
+        );
+
+        // 打开后修改再按 Esc（revert = true）直接撤销回原状，不留多余历史。
+        app.editor
+            .active_mut()
+            .unwrap()
+            .update_swatches(std::slice::from_ref(&(0..1)), true);
+        app.open_color_picker(hit);
+        let mut picker = app.overlays.color_picker.take().unwrap();
+        picker.h = 180.0;
+        app.write_color_picker(&mut picker);
+        app.overlays.color_picker = Some(picker);
+        app.close_color_picker(true);
+        assert_eq!(
+            app.editor
+                .active()
+                .unwrap()
+                .text()
+                .rope()
+                .unwrap()
+                .to_string(),
+            "a { color: #ff0000; }"
+        );
     }
 }
