@@ -54,10 +54,15 @@ pub(crate) const BRANCHES_W: f32 = 200.0;
 /// 只剩各自的最小宽度（见 [`log_parts`]）。
 const BRANCHES_MIN: f32 = 140.0;
 
+/// 左侧竖向工具栏的固定宽度（逻辑像素）。
+pub(crate) const LOG_RAIL_W: f32 = 34.0;
+
 /// 日志标签的几何。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct LogParts {
-    /// 顶部标题栏的垂直范围：与编辑区同宽、高 [`LOG_HEADER`]，三段标题共用这一高度。
+    /// 最左侧贯通全高的竖向工具栏。
+    pub rail: Rect,
+    /// 顶部标题栏的垂直范围：在 `rail` 右侧、高 [`LOG_HEADER`]，三段标题共用这一高度。
     pub header: Rect,
     /// 分支面板上方的标题；面板关闭或放不下时宽度为 0。
     pub branches_header: Rect,
@@ -78,55 +83,17 @@ pub(crate) struct LogParts {
 }
 
 impl LogParts {
-    /// 显示、隐藏分支面板的按钮：固定在整条标题栏最左边，面板展开、收起途中不移动，也不被正在
-    /// 变窄的左侧标题裁掉。
-    pub(crate) fn branches_button(&self) -> Rect {
-        tool_in(self.header, 0, false)
-    }
-
-    /// 提交列表标题栏右端从右往左的第 `i` 个按钮（从 0 起）。
-    ///
-    /// 右端取列表标题栏的右边，但不越过详情栏开关：详情并排显示时从右往左是刷新、「⋯」，详情收起
-    /// 或上下排列时它们在开关左边；详情展开、收起途中随列表标题栏的右边连续移动。
-    fn list_tool(&self, i: usize) -> Rect {
-        let right = self.list_header.right().min(self.details_toggle().x + 6.0);
-        let x = self.list_header.x;
-        tool_in(
-            Rect::new(x, self.header.y, right - x, self.header.h),
-            i,
-            true,
-        )
-    }
-
-    /// 详情栏开关：固定在整条标题栏最右边，详情展开、收起途中不移动，也不被正在变窄的右侧标题
-    /// 裁掉。
-    pub(crate) fn details_toggle(&self) -> Rect {
-        tool_in(self.header, 0, true)
-    }
-
-    /// 刷新按钮：在列表标题栏右端，详情栏开关的左边。
-    pub(crate) fn refresh_button(&self) -> Rect {
-        self.list_tool(0)
-    }
-
-    /// 选择显示哪几列的「⋯」按钮：在列表标题栏右端，刷新的左边。
-    pub(crate) fn columns_button(&self) -> Rect {
-        self.list_tool(1)
-    }
-
-    /// 列表标题栏左侧各项最远画到的位置：「⋯」按钮左边留 8（逻辑像素）。
+    /// 列表标题栏左侧各项最远画到的位置：右侧留 10（逻辑像素）。
     pub(crate) fn header_limit(&self) -> f32 {
-        self.columns_button().x - 8.0
+        self.list_header.right() - 10.0
     }
 
     /// 列表标题栏左侧的提交筛选输入框。
-    ///
-    /// 从列表标题栏左端起，但不压到分支面板开关；面板展开、收起途中随列表标题栏的左端连续移动。
     pub(crate) fn search(&self) -> Rect {
         let header = self.list_header;
-        let x = (header.x + 8.0).max(self.branches_button().right() + 6.0);
+        let x = header.x + 8.0;
         // 列表标题栏从 `SEARCH_ROOMY` 窄到 `SEARCH_ROOMY - SEARCH_SPAN` 时，输入框按比例变窄，
-        // 窄窗格里不超过右端工具按钮的左边界。
+        // 窄窗格里不超过右边界。
         let t = ((header.w - (SEARCH_ROOMY - SEARCH_SPAN)) / SEARCH_SPAN).clamp(0.0, 1.0);
         let room = (self.header_limit() - x).max(0.0);
         let w = (SEARCH_MIN + (SEARCH_MAX - SEARCH_MIN) * t).min(room);
@@ -134,33 +101,20 @@ impl LogParts {
     }
 
     /// 左侧标题栏里的分支、标签搜索输入框；面板关闭时宽度为 0。
-    ///
-    /// 在面板开关右边，随面板变窄而变窄，不超出标题栏右边缘。
     pub(crate) fn branch_search(&self) -> Rect {
         let header = self.branches_header;
         if header.w <= 0.0 {
             return Rect::new(header.x, header.y + 6.0, 0.0, header.h - 12.0);
         }
-        let x = self.branches_button().right() + 6.0;
+        let x = header.x + 4.0;
         let room = (header.right() - 8.0 - x).max(0.0);
         Rect::new(x, header.y + 6.0, room.round(), header.h - 12.0)
     }
 }
 
-/// 标题栏 `header` 中边长 24 的按钮：`from_right` 时是从右往左的第 `i` 个（彼此相隔 4，最右
-/// 一个离右边缘 10），否则是左边距 8 的第 `i` 个（逻辑像素）。
-fn tool_in(header: Rect, i: usize, from_right: bool) -> Rect {
-    let (size, gap) = (24.0, 4.0);
-    let x = if from_right {
-        header.right() - 10.0 - size - i as f32 * (size + gap)
-    } else {
-        header.x + 8.0 + i as f32 * (size + gap)
-    };
-    Rect::new(x, header.y + (header.h - size) / 2.0, size, size)
-}
-
 /// 按列表、详情和分支面板的位置排出与之对齐的三段标题。
 fn with_headers(
+    rail: Rect,
     header: Rect,
     branches: Rect,
     branches_w: f32,
@@ -171,6 +125,7 @@ fn with_headers(
     let (y, h) = (header.y, header.h);
     let details_w = if stacked { 0.0 } else { details.w };
     LogParts {
+        rail,
         header,
         branches_header: Rect::new(branches.x, y, branches.w, h),
         list_header: Rect::new(list.x, y, list.w, h),
@@ -185,15 +140,24 @@ fn with_headers(
 
 /// 返回日志标签中各部分的位置。
 ///
-/// 标题栏分成与分支面板、提交列表、详情一栏对齐的三段；详情默认约占 38% 的宽度，拖动分隔线后
-/// 为 `details_w`。最左边是分支面板，宽 `branches_w`（拖动右边缘后的宽度，`None` 是默认宽度），
-/// 露出 `branches`（0 到 1，打开、关闭途中在两者之间），左侧标题随之一同收起；列表和详情不够
-/// 最小宽度时面板变窄，窄到最小宽度仍放不下时不显示。详情收起或上下排列时右侧标题宽度为 0。
+/// 最左侧是固定宽度的竖向工具栏（[`LOG_RAIL_W`]）；其右侧顶部是分成与分支面板、提交列表、
+/// 详情一栏对齐的三段标题。详情默认约占 38% 的宽度，拖动分隔线后为 `details_w`。分支面板
+/// 宽 `branches_w`（拖动右边缘后的宽度，`None` 是默认宽度），露出 `branches`（0 到 1，打开、
+/// 关闭途中在两者之间），左侧标题随之一同收起；列表和详情不够最小宽度时面板变窄，窄到最小
+/// 宽度仍放不下时不显示。详情收起或上下排列时右侧标题宽度为 0。
 pub(crate) fn log_parts(
     editor: Rect,
     (details_w, details_shown): (Option<f32>, f32),
     (branches_w, branches): (Option<f32>, f32),
 ) -> LogParts {
+    let rail_w = LOG_RAIL_W.min(editor.w);
+    let rail = Rect::new(editor.x, editor.y, rail_w, editor.h);
+    let editor = Rect::new(
+        editor.x + rail_w,
+        editor.y,
+        (editor.w - rail_w).max(0.0),
+        editor.h,
+    );
     let header = Rect::new(editor.x, editor.y, editor.w, LOG_HEADER);
     let body_h = (editor.h - LOG_HEADER).max(0.0);
     let details_need = if details_shown > 0.0 {
@@ -220,14 +184,14 @@ pub(crate) fn log_parts(
         } else {
             Rect::new(list.right(), header.bottom(), 0.0, body_h)
         };
-        return with_headers(header, branches, branches_w, list, details, stacked);
+        return with_headers(rail, header, branches, branches_w, list, details, stacked);
     }
     // 并排放不下最小宽度的列表和详情：详情放到列表下方。
     if editor.w < LIST_MIN + DETAILS_MIN {
         let details_h = ((body_h * STACKED_DETAILS).round() * details_shown).round();
         let list = Rect::new(editor.x, header.bottom(), editor.w, body_h - details_h);
         let details = Rect::new(editor.x, list.bottom(), editor.w, details_h);
-        return with_headers(header, branches, branches_w, list, details, true);
+        return with_headers(rail, header, branches, branches_w, list, details, true);
     }
     // 窗口较窄时详情最多占一半宽度；较宽时至少为列表保留 `LIST_MIN`。
     let max = (editor.w - LIST_MIN).max(editor.w * 0.5);
@@ -239,5 +203,5 @@ pub(crate) fn log_parts(
     let details_w = (details_w * details_shown).round();
     let list = Rect::new(editor.x, header.bottom(), editor.w - details_w, body_h);
     let details = Rect::new(list.right(), header.bottom(), details_w, body_h);
-    with_headers(header, branches, branches_w, list, details, false)
+    with_headers(rail, header, branches, branches_w, list, details, false)
 }

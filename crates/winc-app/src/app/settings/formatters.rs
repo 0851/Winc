@@ -797,6 +797,14 @@ impl App {
             Setting::Updates => return self.settings_check_updates(),
             Setting::OpenConfig => return self.open_global_config(),
             Setting::ExportSettings => return self.pick(Pick::ExportSettings),
+            Setting::GitTrustedRepo(index) => {
+                self.untrust_git_repo(index);
+                return;
+            }
+            Setting::GitClearTrustedRepos => {
+                self.clear_trusted_git_repos();
+                return;
+            }
             Setting::ImportSettings => return self.pick(Pick::ImportSettings),
             Setting::Keymap => return self.open_keymap_menu_at(row.control),
             Setting::KeyMatches => return self.show_key_matches(),

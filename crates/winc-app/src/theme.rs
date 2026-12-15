@@ -156,8 +156,10 @@ pub struct Palette {
     pub modified_dot: Color,
     /// Git 状态：修改、改名的文件名和行号栏标记。
     pub git_modified: Color,
-    /// Git 状态：新增、未跟踪的文件名和行号栏标记。
+    /// Git 状态：新增（已暂存）的文件名和行号栏标记。
     pub git_added: Color,
+    /// Git 状态：未跟踪的文件名。
+    pub git_untracked: Color,
     /// Git 状态：删除的文件名和行号栏标记。
     pub git_deleted: Color,
     /// Git 状态：有冲突的文件名。
@@ -339,11 +341,11 @@ struct Tokens {
     gutter: [Color; 2],
     error: Color,
     warning: Color,
-    /// Git 状态：修改、新增、删除、冲突。
+    /// Git 状态：修改、新增、删除、冲突、未跟踪。
     ///
     /// 文件名、行号栏标记、差异的底色都从这里来，同一种改动在哪里都是同一个颜色；差异里的删除
     /// 例外，见 [`DELETED_DARK`]。
-    git: [Color; 4],
+    git: [Color; 5],
     /// 当前标签是否带强调色；为 `false` 时是凸起的一块灰。
     tinted_tab: bool,
     /// 语法色：正文、关键字、类型和内建名、字符串、数字、注释、函数、装饰器、属性名、变量展开的起止符。
@@ -477,6 +479,7 @@ impl Palette {
             modified_dot: t.text,
             git_modified: t.git[0],
             git_added: t.git[1],
+            git_untracked: t.git[4],
             git_deleted: t.git[2],
             git_conflict: t.git[3],
             diff_modified: shade(t.git[0], t.card, dark),

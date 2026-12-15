@@ -83,10 +83,23 @@ impl App {
         self.request_redraw();
     }
 
-    /// 标题栏「⋯」弹出的菜单：各列，显示着的打勾。
+    /// 视图与列选项菜单当前是否打开。
+    pub(crate) fn log_columns_open(&self) -> bool {
+        self.overlays
+            .context_menu
+            .as_ref()
+            .is_some_and(|m| matches!(m.target, MenuTarget::LogColumns))
+    }
+
+    /// 标题栏「⋯」弹出的菜单：各列与视图筛选，显示着的打勾。
     pub(in crate::app) fn log_columns_menu(&self) -> Vec<MenuEntry> {
-        let item = |c| MenuEntry::Item(MenuCommand::LogColumn(c), true);
-        LogColumn::ALL.into_iter().map(item).collect()
+        let mut items: Vec<MenuEntry> = LogColumn::ALL
+            .into_iter()
+            .map(|c| MenuEntry::Item(MenuCommand::LogColumn(c), true))
+            .collect();
+        items.push(MenuEntry::Separator);
+        items.push(MenuEntry::Item(MenuCommand::LogFirstParent, true));
+        items
     }
 
     /// 作者名字的显示程度（0 到 1），列表宽 `list_w`（逻辑像素）：拖过宽度以后总是显示；否则

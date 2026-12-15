@@ -22,6 +22,8 @@ pub enum OwnIcon {
     Hammer,
     /// 清单：左侧上下两个勾，右侧三条横线。
     Checklist,
+    /// 樱桃（拣选）：两颗对称樱桃与弯曲分叉枝梗、顶端小叶。
+    Cherry,
 }
 
 impl OwnIcon {
@@ -30,6 +32,7 @@ impl OwnIcon {
         match self {
             OwnIcon::Hammer => HAMMER,
             OwnIcon::Checklist => CHECKLIST,
+            OwnIcon::Cherry => CHERRY,
         }
     }
 }
@@ -130,4 +133,22 @@ const CHECKLIST: &[Shape] = &[
     line((13.0, 6.5), (20.5, 6.5)),
     line((13.0, 12.0), (20.5, 12.0)),
     line((13.0, 17.5), (20.5, 17.5)),
+];
+
+/// 樱桃（拣选）的笔画：在 24×24 网格上用圆弧枝梗连接两颗对称樱桃，顶端向右舒展一小片叶。
+const CHERRY: &[Shape] = &[
+    // 左右两道对称圆弧枝梗，相切落于樱桃顶端并在正中上方 (12, 4.34) 汇合。
+    arc((17.0, 13.0), 10.0, 180.0, 240.0),
+    arc((7.0, 13.0), 10.0, 300.0, 360.0),
+    // 枝梗顶端小叶弧线。
+    arc((15.0, 8.5), 5.0, 233.0, 312.0),
+    // 左右两颗樱桃。
+    Shape::Circle {
+        center: (7.0, 17.0),
+        radius: 4.0,
+    },
+    Shape::Circle {
+        center: (17.0, 17.0),
+        radius: 4.0,
+    },
 ];

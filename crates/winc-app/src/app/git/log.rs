@@ -123,12 +123,26 @@ pub enum LogTarget {
     ToggleMessage,
     /// 详情中「所在分支」超出 3 行时的「等另外 N 个」/「收起」。
     ToggleBranches,
-    /// 列表标题栏右端的「刷新」。
+    /// 左侧竖栏：「刷新」。
     Refresh,
+    /// 左侧竖栏：「获取」。
+    Fetch,
+    /// 左侧竖栏：「与本地工作区比较」（选中提交时可用）。
+    CompareWorktree,
+    /// 左侧竖栏：「拣选」（选中提交且空闲时可用）。
+    CherryPick,
+    /// 左侧竖栏：「定位到当前 HEAD」。
+    LocateHead,
+    /// 左侧竖栏：「全部展开分支树」。
+    BranchesExpandAll,
+    /// 左侧竖栏：「全部折叠分支树」。
+    BranchesCollapseAll,
     /// 列表标题栏的提交筛选输入框。
     Search,
     /// 左侧标题栏的分支、标签搜索输入框。
     BranchSearch,
+    /// 标题栏的「仓库」下拉（多仓库时显示），点击时弹出仓库切换菜单。
+    Repo,
     /// 标题栏的「分支」下拉，点击时弹出分支菜单。
     Branch,
     /// 标题栏的「作者」下拉，点击时弹出作者菜单。
@@ -156,8 +170,8 @@ pub enum LogTarget {
     RefsEdge,
     /// 分支面板的第几行（[`App::log_branch_rows`] 的下标）。
     BranchRow(usize),
-    /// 分支面板第几行分支的拉取按钮。
-    PullBranch(usize),
+    /// 分支面板第几行左侧的收藏星标按钮（切换收藏状态）。
+    StarBranch(usize),
     /// 列表标题栏的「清除筛选」：只清除提交列表的筛选条件，不影响分支、标签搜索。
     ClearFilters,
     /// 列表与详情之间的分隔线：左右拖动改变详情一栏的宽度，双击恢复默认宽度。
@@ -244,6 +258,8 @@ pub enum LogConfirmed {
     ///
     /// 参数是完整的提交号。
     Detach(String),
+    /// 将提交拣选到当前分支。
+    CherryPick { oid: String, merge: bool },
     /// 签出一个标签指向的提交，进入分离的 `HEAD`；参数是标签名。
     CheckoutTag(String),
     /// 将当前分支硬重置到该提交。
@@ -272,7 +288,10 @@ impl LogConfirmed {
     pub(in crate::app) fn starts_in_log(&self) -> bool {
         matches!(
             self,
-            LogConfirmed::Detach(_) | LogConfirmed::ResetHard(_) | LogConfirmed::DropCommit(_)
+            LogConfirmed::Detach(_)
+                | LogConfirmed::CherryPick { .. }
+                | LogConfirmed::ResetHard(_)
+                | LogConfirmed::DropCommit(_)
         )
     }
 }
@@ -379,8 +398,10 @@ pub(in crate::app) struct LogDiffSource {
     root: PathBuf,
     /// 旧的一侧的提交；根提交没有父提交，为 `None`。
     old: Option<String>,
-    /// 新的一侧的提交。
+    /// 新的一侧的提交；与工作区比较时为空。
     new: String,
+    /// 为真时新的一侧是本地工作区，打开文件时右侧为磁盘内容且可直接编辑。
+    worktree: bool,
     /// 是否为恰有两个父提交的合并提交。
     ///
     /// 两个父提交都改过的文件打开成三栏审阅，其余文件仍是两栏差异。第二个父提交在后台按
@@ -402,7 +423,11 @@ pub(in crate::app) struct LogDiffSource {
 impl LogDiffSource {
     /// 两侧的提交，文件栏按它区分是哪组文件。
     fn id(&self) -> String {
-        format!("{}..{}", self.old.as_deref().unwrap_or_default(), self.new)
+        if self.worktree {
+            format!("{}..worktree", self.old.as_deref().unwrap_or_default())
+        } else {
+            format!("{}..{}", self.old.as_deref().unwrap_or_default(), self.new)
+        }
     }
 
     /// 第 `file` 个文件对照的旧、新两个版本。
@@ -543,6 +568,10 @@ pub(crate) struct LogState {
     pub branches_scroll: f32,
     /// 分支面板的最大滚动距离（逻辑像素），绘制时按行数计算。
     pub branches_max: f32,
+    /// 最左侧竖向工具栏滚动的距离（逻辑像素）。
+    pub rail_scroll: f32,
+    /// 最左侧竖向工具栏的最大滚动距离（逻辑像素），绘制时按按钮总高计算。
+    pub rail_max: f32,
     /// 分支面板里正在展开、收起的组或目录。
     pub(crate) branch_fold: Option<PanelFold>,
     /// 标题栏各个筛选下拉的宽度过渡：换了筛选条件、文字变长变短时宽度缓动，旧文字淡出、新文字
@@ -695,6 +724,8 @@ impl Default for LogState {
             files: tree::FilesPanel::default(),
             branches_scroll: 0.0,
             branches_max: 0.0,
+            rail_scroll: 0.0,
+            rail_max: 0.0,
             branch_fold: None,
             branches_motion: None,
             details_motion: None,
@@ -818,6 +849,15 @@ impl App {
         }
         self.relayout();
         self.request_redraw();
+    }
+
+    /// 在当前日志中一键定位并选中当前 `HEAD` 提交；不在已加载列表中时自动解析并查找。
+    pub(super) fn locate_log_head(&mut self) {
+        if let Some(row) = self.log_view().and_then(|v| v.head_row()) {
+            self.select_log_row(row);
+        } else {
+            self.go_to_log_revision("HEAD".to_owned());
+        }
     }
 
     /// 打开「转到提交号、分支或标签」对话框。
@@ -1280,6 +1320,42 @@ impl App {
                     self.toggle_log_details_dir(row, dir);
                 }
             }
+            LogTarget::Fetch => {
+                if !self.git.remotes.is_empty() && self.git.branch.running.is_none() {
+                    self.run_branch_command(MenuCommand::GitFetch);
+                }
+            }
+            LogTarget::CompareWorktree => {
+                if let Some(oid) = self
+                    .log_view()
+                    .and_then(|v| v.selected_oid())
+                    .map(str::to_owned)
+                {
+                    self.compare_log_with_worktree(oid);
+                }
+            }
+            LogTarget::CherryPick => {
+                if self.git.branch.running.is_none()
+                    && let Some(oid) = self
+                        .log_view()
+                        .filter(|v| v.selected != v.head_row())
+                        .and_then(|v| v.selected_oid())
+                        .map(str::to_owned)
+                {
+                    self.run_log_commit_command(MenuCommand::LogCherryPick, &oid, true);
+                }
+            }
+            LogTarget::LocateHead => self.locate_log_head(),
+            LogTarget::BranchesExpandAll => {
+                if self.state.log_branches.unwrap_or(true) {
+                    self.fold_all_log_branches(true);
+                }
+            }
+            LogTarget::BranchesCollapseAll => {
+                if self.state.log_branches.unwrap_or(true) {
+                    self.fold_all_log_branches(false);
+                }
+            }
             LogTarget::BranchesToggle => self.toggle_log_branches(),
             LogTarget::DetailsToggle => self.toggle_log_details(),
             // 拖动由 `mouse.rs` 开始处理。
@@ -1287,22 +1363,23 @@ impl App {
             LogTarget::Columns => {
                 let hit = self.hits.log.iter().find(|(_, t)| *t == target);
                 if let Some(&(rect, _)) = hit {
-                    let at = (rect.right(), rect.bottom() + 4.0);
+                    let at = (rect.right() + 4.0, rect.y);
                     self.open_context_menu(MenuTarget::LogColumns, at);
                 }
             }
             LogTarget::BranchRow(i) => self.press_log_branch_row(i),
-            LogTarget::PullBranch(i) => {
+            LogTarget::StarBranch(i) => {
                 if let Some(index) = self.log_branch_index(i) {
-                    self.pull_listed_branch(index);
+                    self.toggle_favorite_branch(index);
                 }
             }
-            LogTarget::Date | LogTarget::Path => {
+            LogTarget::Repo | LogTarget::Date | LogTarget::Path => {
                 let hit = self.hits.log.iter().find(|(_, t)| *t == target);
                 let Some(rect) = hit.map(|(r, _)| *r) else {
                     return;
                 };
                 let menu = match target {
+                    LogTarget::Repo => MenuTarget::LogRepo,
                     LogTarget::Date => MenuTarget::LogDate,
                     _ => {
                         self.git.log.paths = self.log_path_choices();
@@ -1321,6 +1398,7 @@ impl App {
                     q.pin = None;
                     q.since_days = None;
                     q.paths.clear();
+                    q.first_parent = false;
                 });
             }
         }
@@ -1343,12 +1421,18 @@ impl App {
         let Some(source) = self.log_document(log).and_then(|d| {
             let view = d.log.as_deref()?;
             if let Some(compare) = &view.compare {
+                let version = if compare.worktree {
+                    format!("{}…{}", short(&compare.from), t!("git-diff-side-worktree"))
+                } else {
+                    format!("{}…{}", short(&compare.from), short(&compare.to))
+                };
                 return Some(LogDiffSource {
                     root: root.clone(),
                     old: Some(compare.from.clone()),
                     new: compare.to.clone(),
+                    worktree: compare.worktree,
                     merge: false,
-                    version: format!("{}…{}", short(&compare.from), short(&compare.to)),
+                    version,
                     subject: String::new(),
                     detail: String::new(),
                     files: compare.files.clone()?,
@@ -1363,6 +1447,7 @@ impl App {
                 root: root.clone(),
                 old: details.base.clone(),
                 new: commit.oid.clone(),
+                worktree: false,
                 merge: commit.parents.len() == 2,
                 version: short(&commit.oid).to_owned(),
                 subject: commit.subject.clone(),

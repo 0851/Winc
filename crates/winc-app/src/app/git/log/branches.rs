@@ -4,7 +4,7 @@
 
 use super::*;
 pub(crate) use crate::app::git::branch::picker::BranchRow;
-use crate::app::git::branch::picker::{BranchList, branch_rows, locals_key, without_recent};
+use crate::app::git::branch::picker::{BranchList, branch_rows, without_recent};
 
 /// 分支面板行缓存：（`GitState::refs_version`，查询词，共享的排好各行）。
 pub(super) type BranchRowsCache = Option<(u64, Vec<char>, Rc<[BranchRow]>)>;
@@ -110,6 +110,7 @@ impl App {
         let list = BranchList {
             branches: &git.branches,
             recent: &git.recent_branches,
+            favorites: self.favorite_branches_for_current(),
             query: &query,
             text,
             toggled: &git.branch_folders,
@@ -146,7 +147,7 @@ impl App {
         if !self.log_active() {
             return None;
         }
-        let (LogTarget::BranchRow(i) | LogTarget::PullBranch(i)) =
+        let (LogTarget::BranchRow(i) | LogTarget::StarBranch(i)) =
             crate::layout::hit(&self.hits.log, x, y)?
         else {
             return None;
@@ -218,14 +219,7 @@ impl App {
             BranchRow::Tag(index) => self.git.tags.get(*index).cloned(),
             _ => None,
         };
-        let fold = match row {
-            BranchRow::Locals { recent, .. } => Some(locals_key(recent)),
-            BranchRow::Remotes { .. } => Some((true, String::new())),
-            BranchRow::Tags { .. } => Some((false, String::new())),
-            BranchRow::Folder { remote, path, .. } => Some((remote, path)),
-            _ => None,
-        };
-        if let Some(key) = fold {
+        if let Some((key, _)) = row.fold_key() {
             self.toggle_log_branch_fold(i, key);
         } else if let Some(name) = name {
             match self.command_held() {
@@ -258,6 +252,41 @@ impl App {
             self.git.branch_folders.insert(key);
         }
         self.git.refs_version += 1;
+        self.animate_branch_fold(parent, before);
+    }
+
+    /// 展开（`open = true`）或折叠（`open = false`）分支面板里的全部分组与目录，复用树折叠动画。
+    pub(super) fn fold_all_log_branches(&mut self, open: bool) {
+        let before = self.log_branch_rows();
+        let mut changed = false;
+        // 嵌套目录展开后才会露出下一层目录，逐层展开/折叠直至没有变化。
+        for _ in 0..8 {
+            let rows = self.log_branch_rows();
+            let keys: Vec<(bool, String)> = rows
+                .iter()
+                .filter_map(BranchRow::fold_key)
+                .filter(|(_, is_open)| *is_open != open)
+                .map(|(key, _)| key)
+                .collect();
+            if keys.is_empty() {
+                break;
+            }
+            for key in keys {
+                if !self.git.branch_folders.remove(&key) {
+                    self.git.branch_folders.insert(key);
+                }
+            }
+            self.git.refs_version += 1;
+            changed = true;
+        }
+        if changed {
+            self.animate_branch_fold(0, before);
+            self.request_redraw();
+        }
+    }
+
+    /// 按折叠前后的行数变化启动分支面板的展开/收起过渡动画。
+    fn animate_branch_fold(&mut self, parent: usize, before: Rc<[BranchRow]>) {
         let after = self.log_branch_rows();
         let expanding = after.len() > before.len();
         let count = after.len().abs_diff(before.len());

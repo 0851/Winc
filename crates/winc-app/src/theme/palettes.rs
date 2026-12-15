@@ -26,7 +26,13 @@ pub(super) const DARK_TOKENS: Tokens = Tokens {
     gutter: [hex(0x4B5059), hex(0xA1A3AB)],
     error: hex(0xF75464),
     warning: hex(0xF2C55C),
-    git: [hex(0x6C9FE8), hex(0x73BD79), hex(0x868A91), hex(0xE06C75)],
+    git: [
+        hex(0x6C9FE8),
+        hex(0x73BD79),
+        hex(0x868A91),
+        hex(0xE06C75),
+        hex(0x73BD79),
+    ],
     tinted_tab: true,
     syntax: [
         hex(0xBCBEC4),
@@ -80,7 +86,13 @@ pub(super) const LIGHT_TOKENS: Tokens = Tokens {
     gutter: [hex(0xAEB3C2), hex(0x767A8A)],
     error: hex(0xE55765),
     warning: hex(0xC27D04),
-    git: [hex(0x3A6FD8), hex(0x3E8F48), hex(0x8C8F99), hex(0xD5441B)],
+    git: [
+        hex(0x3A6FD8),
+        hex(0x3E8F48),
+        hex(0x8C8F99),
+        hex(0xD5441B),
+        hex(0x3E8F48),
+    ],
     tinted_tab: true,
     syntax: [
         hex(0x080808),
@@ -143,7 +155,13 @@ pub(super) const EMBER_TOKENS: Tokens = Tokens {
     gutter: [hex(0x606366), hex(0xA4A3A3)],
     error: hex(0xFF6B68),
     warning: hex(0xBBB529),
-    git: [hex(0x6897BB), hex(0x629755), hex(0x6C6C6C), hex(0xD5756C)],
+    git: [
+        hex(0x6897BB),
+        hex(0x629755),
+        hex(0x6C6C6C),
+        hex(0xD5756C),
+        hex(0x629755),
+    ],
     tinted_tab: true,
     syntax: [
         hex(0xA9B7C6),
@@ -208,7 +226,13 @@ pub(super) const MIDNIGHT_TOKENS: Tokens = Tokens {
     gutter: [hex(0x6E7681), hex(0xCCCCCC)],
     error: hex(0xF48771),
     warning: hex(0xCCA700),
-    git: [hex(0x4F9FD6), hex(0x73C991), hex(0xE5534B), hex(0xE4676B)],
+    git: [
+        hex(0x4F9FD6),
+        hex(0x73C991),
+        hex(0xE5534B),
+        hex(0xE4676B),
+        hex(0x73C991),
+    ],
     tinted_tab: false,
     syntax: [
         hex(0xCCCCCC),
@@ -261,7 +285,13 @@ pub(super) const PAPER_TOKENS: Tokens = Tokens {
     gutter: [hex(0x6E7681), hex(0x171184)],
     error: hex(0xC72E0F),
     warning: hex(0xBF8803),
-    git: [hex(0x1F7ACC), hex(0x388A34), hex(0xD1402E), hex(0xAD0707)],
+    git: [
+        hex(0x1F7ACC),
+        hex(0x388A34),
+        hex(0xD1402E),
+        hex(0xAD0707),
+        hex(0x388A34),
+    ],
     tinted_tab: false,
     syntax: [
         hex(0x1F1F1F),
@@ -315,7 +345,13 @@ pub(super) const VERMILION_TOKENS: Tokens = Tokens {
     gutter: [hex(0x8C959F), hex(0x1F2328)],
     error: hex(0xCF222E),
     warning: hex(0x9A6700),
-    git: [hex(0x0969DA), hex(0x1A7F37), hex(0xCF222E), hex(0xBC4C00)],
+    git: [
+        hex(0x0969DA),
+        hex(0x1A7F37),
+        hex(0xCF222E),
+        hex(0xBC4C00),
+        hex(0x1A7F37),
+    ],
     tinted_tab: false,
     syntax: [
         hex(0x1F2328),
@@ -369,7 +405,13 @@ pub(super) const DUSK_TOKENS: Tokens = Tokens {
     gutter: [hex(0x5C6370), hex(0xABB2BF)],
     error: hex(0xE06C75),
     warning: hex(0xE5C07B),
-    git: [hex(0x61AFEF), hex(0x98C379), hex(0xE06C75), hex(0xD19A66)],
+    git: [
+        hex(0x61AFEF),
+        hex(0x98C379),
+        hex(0xE06C75),
+        hex(0xD19A66),
+        hex(0x98C379),
+    ],
     tinted_tab: false,
     syntax: [
         hex(0xABB2BF),
@@ -423,7 +465,13 @@ pub(super) const MIST_TOKENS: Tokens = Tokens {
     gutter: [hex(0x9D9D9F), hex(0x383A42)],
     error: hex(0xE45649),
     warning: hex(0xC18401),
-    git: [hex(0x4078F2), hex(0x50A14F), hex(0xE45649), hex(0xC18401)],
+    git: [
+        hex(0x4078F2),
+        hex(0x50A14F),
+        hex(0xE45649),
+        hex(0xC18401),
+        hex(0x50A14F),
+    ],
     tinted_tab: false,
     syntax: [
         hex(0x383A42),

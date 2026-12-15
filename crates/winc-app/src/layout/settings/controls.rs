@@ -342,9 +342,11 @@ impl Setting {
             | Setting::PluginRun(..)
             | Setting::PluginLog(_)
             | Setting::CommunityPlugin(_) => SettingControl::Button,
-            Setting::OpenConfig | Setting::ExportSettings | Setting::ImportSettings => {
-                SettingControl::Button
-            }
+            Setting::OpenConfig
+            | Setting::ExportSettings
+            | Setting::ImportSettings
+            | Setting::GitTrustedRepo(_)
+            | Setting::GitClearTrustedRepos => SettingControl::Button,
         }
     }
 }

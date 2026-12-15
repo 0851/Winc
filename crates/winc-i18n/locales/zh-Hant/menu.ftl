@@ -152,6 +152,7 @@ menu-table-align-right = 右對齊
 ## Git 選單項
 
 menu-new-worktree = 新建工作樹…
+menu-git = Git
 menu-git-fetch = 取得
 menu-git-pull = 拉取
 menu-git-push = 推送
@@ -209,6 +210,7 @@ menu-log-copy-short-oid = 複製短提交號
 menu-log-copy-patch = 複製為補丁
 menu-log-compare-with-local = 與本機版本比較
 menu-log-copy-message = 複製提交說明
+menu-log-compare-worktree = 與本機工作區比較
 menu-log-compare-revision = 與指定版本比較…
 menu-log-go-to = 前往提交號、分支或標籤…
 menu-log-show-in-log = 在日誌中顯示

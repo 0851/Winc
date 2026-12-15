@@ -44,6 +44,16 @@ impl App {
 
     /// 在当前日志标签里比较 `from`（旧）和 `to`（新），在后台取两者之间改了的文件。
     pub(super) fn start_log_compare(&mut self, from: String, to: String) {
+        self.start_compare(from, Some(to));
+    }
+
+    /// 在当前日志标签里比较提交 `oid` 与当前本地工作区，在后台取两者之间改了的文件。
+    pub(super) fn compare_log_with_worktree(&mut self, oid: String) {
+        self.start_compare(oid, None);
+    }
+
+    /// 在当前日志标签里开始一次比较：`to` 为 `Some` 时比两个提交，为 `None` 时比 `from` 与本地工作区。
+    fn start_compare(&mut self, from: String, to: Option<String>) {
         self.git.log.file = None;
         // 比较两个版本时不再选中一段或几个提交。
         if let Some(view) = self.log_doc_mut().and_then(|d| d.log.as_deref_mut()) {
@@ -60,10 +70,14 @@ impl App {
         let Some(view) = doc.log.as_deref_mut() else {
             return;
         };
+        let worktree = to.is_none();
+        let to = to.unwrap_or_default();
         view.compare_request += 1;
         view.compare = Some(Compare {
             from: from.clone(),
             to: to.clone(),
+            to_name: worktree.then(|| t!("git-diff-side-worktree").to_owned()),
+            worktree,
             ..Compare::default()
         });
         view.details_scroll = 0.0;
@@ -71,6 +85,7 @@ impl App {
         let sender = self.git.log.results.0.clone();
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let files = match tool {
+                Ok(git) if worktree => git.worktree_diff_files(&root, &from, &Cancel::default()),
                 Ok(git) => git.commit_files(&root, Some(&from), &to, &Cancel::default()),
                 Err(e) => Err(unusable(&e)),
             };

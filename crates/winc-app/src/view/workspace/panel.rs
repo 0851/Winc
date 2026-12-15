@@ -998,11 +998,15 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             let rect = app.hits.picker_parts.iter().find(|(_, p)| *p == part)?.0;
             Some((rect, t!("settings-keys-edit").to_owned()))
         }
-        Hover::PickerPart(part @ crate::app::PickerPart::PullRow(row)) => {
+        Hover::PickerPart(part @ crate::app::PickerPart::StarRow(row)) => {
             let rect = app.hits.picker_parts.iter().find(|(_, p)| *p == part)?.0;
             let branch = app.git.branches.get(app.picker_branch_at(row)?)?;
-            let tip = t!("git-branch-pull-tip", name = branch.name.as_str());
-            Some((rect, tip))
+            let tip = if app.is_favorite_branch(branch) {
+                t!("git-branch-unfavorite")
+            } else {
+                t!("git-branch-favorite")
+            };
+            Some((rect, tip.to_owned()))
         }
         // 分支选择器的拉取、推送、获取：写明会做什么（和谁差几个提交、推到哪里）；不能用时写原因。
         Hover::PickerPart(

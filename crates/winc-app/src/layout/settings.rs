@@ -379,6 +379,10 @@ pub enum Setting {
     GitRememberCredentials,
     /// 信任所有仓库的配置（`git.trustAllRepositories`）。
     GitTrustAllRepositories,
+    /// 已信任的单个 Git 仓库（`Listed::git_trusted_repos` 下标），右侧带「撤销」按钮。
+    GitTrustedRepo(usize),
+    /// 清除全部已信任的 Git 仓库。
+    GitClearTrustedRepos,
     /// 光标所在行末尾的追溯提示（`git.inlineBlame`）。
     GitInlineBlame,
     /// 提交视图中的提交历史（`git.commitHistory`）。

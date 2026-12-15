@@ -384,14 +384,16 @@ fn log_tip(app: &App) -> Option<(Rect, String)> {
                 .collect();
             (hit.0, names.join("\n"))
         }
-        // 分支面板中分支行上的拉取按钮。
-        Hover::Log(target @ crate::app::git::log::LogTarget::PullBranch(i)) => {
+        // 分支面板中分支行左侧的收藏星标按钮。
+        Hover::Log(target @ crate::app::git::log::LogTarget::StarBranch(i)) => {
             let hit = app.hits.log.iter().find(|(_, t)| *t == target)?;
             let branch = app.git.branches.get(app.log_branch_index(i)?)?;
-            (
-                hit.0,
-                t!("git-branch-pull-tip", name = branch.name.as_str()),
-            )
+            let tip = if app.is_favorite_branch(branch) {
+                t!("git-branch-unfavorite")
+            } else {
+                t!("git-branch-favorite")
+            };
+            (hit.0, tip.to_owned())
         }
         // 提交图中线段的目标：点击后跳转到的提交。
         Hover::Log(crate::app::git::log::LogTarget::Line(row, line)) => {
@@ -513,12 +515,44 @@ fn git_tip(app: &App) -> Option<(Rect, String)> {
             let label = crate::layout::with_key(tip, Some(Action::GitShowLog));
             Some((commit_hit(target)?, label))
         }
-        Hover::Log(target @ crate::app::git::log::LogTarget::DetailsToggle) => {
+        Hover::Log(
+            target @ (crate::app::git::log::LogTarget::Refresh
+            | crate::app::git::log::LogTarget::Fetch
+            | crate::app::git::log::LogTarget::CompareWorktree
+            | crate::app::git::log::LogTarget::CherryPick
+            | crate::app::git::log::LogTarget::LocateHead
+            | crate::app::git::log::LogTarget::BranchesToggle
+            | crate::app::git::log::LogTarget::DetailsToggle
+            | crate::app::git::log::LogTarget::Columns
+            | crate::app::git::log::LogTarget::BranchesExpandAll
+            | crate::app::git::log::LogTarget::BranchesCollapseAll),
+        ) => {
+            use crate::app::git::log::LogTarget;
             let rect = app.hits.log.iter().find(|(_, t)| *t == target)?.0;
-            let label = if app.state.log_details.unwrap_or(true) {
-                t!("git-log-hide-details")
-            } else {
-                t!("git-log-show-details")
+            let label = match target {
+                LogTarget::Refresh => t!("git-log-refresh"),
+                LogTarget::Fetch => t!("menu-git-fetch"),
+                LogTarget::CompareWorktree => t!("menu-log-compare-worktree"),
+                LogTarget::CherryPick => t!("menu-log-cherry-pick"),
+                LogTarget::LocateHead => t!("git-log-locate-head"),
+                LogTarget::BranchesToggle => {
+                    if app.state.log_branches.unwrap_or(true) {
+                        t!("git-log-hide-branches")
+                    } else {
+                        t!("git-log-show-branches")
+                    }
+                }
+                LogTarget::DetailsToggle => {
+                    if app.state.log_details.unwrap_or(true) {
+                        t!("git-log-hide-details")
+                    } else {
+                        t!("git-log-show-details")
+                    }
+                }
+                LogTarget::Columns => t!("git-log-view-options"),
+                LogTarget::BranchesExpandAll => t!("git-log-expand-branches"),
+                LogTarget::BranchesCollapseAll => t!("git-log-collapse-branches"),
+                _ => return None,
             };
             Some((rect, label.to_owned()))
         }

@@ -202,6 +202,8 @@ pub enum MenuTarget {
         Vec<winc_backend::remote::PortForward>,
         Vec<winc_config::ForwardPort>,
     ),
+    /// 日志标题栏的「仓库」下拉（多仓库时显示）。
+    LogRepo,
     /// 日志标题栏的「作者」下拉。
     LogAuthor,
     /// 日志标题栏的「⋯」：显示哪几列。

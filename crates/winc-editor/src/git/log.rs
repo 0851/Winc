@@ -207,6 +207,8 @@ pub struct Compare {
     pub from_name: Option<String>,
     /// `to` 由输入的分支名或标签名解析而来时的那个名称，显示时代替提交号。
     pub to_name: Option<String>,
+    /// 为真时新的一边是本地工作区，此时 `to` 为空，差异对照 `from` 与磁盘上的文件。
+    pub worktree: bool,
     /// 分支比较的两方：`from` 是两者的分叉点，`to` 是改动所属一方的提交。
     pub branches: Option<BranchSides>,
     /// 合并查看选中的几个提交时的个数。选中的是一段时，`from` 是其中最早一个的父提交，`to` 是

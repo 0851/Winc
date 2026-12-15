@@ -578,6 +578,35 @@ impl Git {
         Ok(files)
     }
 
+    /// 返回版本 `rev` 与当前工作区之间改动的文件及各文件的增删行数，按路径排序。
+    ///
+    /// # Errors
+    ///
+    /// `git` 运行失败、超时或被取消时返回原因。
+    pub fn worktree_diff_files(
+        &self,
+        root: &Path,
+        rev: &str,
+        cancel: &Cancel,
+    ) -> Result<Vec<CommitFile>, String> {
+        let mut command = self.command(root);
+        command.args([
+            "diff",
+            "-M",
+            "-l200",
+            "-z",
+            "--raw",
+            "--numstat",
+            "--end-of-options",
+            rev,
+            "--",
+        ]);
+        let stdout = self.run(&mut command, SHOW_TIMEOUT, cancel)?;
+        let mut files = parse_diff_tree(&stdout, root);
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(files)
+    }
+
     /// 返回版本 `old`（`None` 为空树）到 `new` 之间，`paths`（绝对路径）这几个文件的改动及增删
     /// 行数，按路径排序；没有改动的文件不在其中。
     ///
@@ -736,6 +765,9 @@ fn add_filters(command: &mut Command, query: &LogQuery) {
     }
     if let Some(days) = query.since_days {
         command.arg(format!("--since={days}.days.ago"));
+    }
+    if query.first_parent {
+        command.arg("--first-parent");
     }
 }
 
