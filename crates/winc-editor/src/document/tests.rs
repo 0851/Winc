@@ -496,6 +496,35 @@ fn growing_files_only_read_what_was_added() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 文件被重命名替换且新内容只是在原内容后追加时，文档记录的文件来源随之更新。
+#[cfg(unix)]
+#[test]
+fn appended_replacement_file_updates_the_recorded_source() {
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = scratch("append-replaced");
+    let path = dir.join("a.txt");
+    fs::write(&path, "first\n").unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    let temporary = dir.join("a.txt.tmp");
+    fs::write(&temporary, "first\nsecond\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&temporary)
+        .unwrap()
+        .set_modified(SystemTime::now() + std::time::Duration::from_secs(5))
+        .unwrap();
+    fs::rename(&temporary, &path).unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Appended);
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "first\nsecond\n");
+    let current = fs::metadata(&path).unwrap();
+    assert_eq!(
+        doc.file_source(),
+        Some((path.as_path(), Some((current.dev(), current.ino()))))
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn large_file_refuses_to_save_after_external_change() {
     let dir = scratch("large-ext");
