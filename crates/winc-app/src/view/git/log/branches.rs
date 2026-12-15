@@ -13,23 +13,8 @@ use crate::view::git::track::{self, Count};
 /// 分支名与其后提交数之间的距离（逻辑像素）。
 const COUNT_GAP: f32 = 8.0;
 
-/// 绘制标题栏最左边显示、隐藏分支面板的按钮：面板显示着时按下的样子。
-pub(super) fn draw_branches_button(
-    app: &App,
-    frame: &mut Frame<'_>,
-    parts: &LogParts,
-    hits: &mut Vec<(Rect, LogTarget)>,
-) {
-    let p = &*app.palette;
-    let button = parts.branches_button();
-    let hovered = app.pointer.hover == Hover::Log(LogTarget::BranchesToggle);
-    // 按要切换到的状态画：关闭途中按钮已经弹起，打开途中已经按下。
-    let on = app.state.log_branches.unwrap_or(true) && parts.branches.w > 0.0;
-    draw_button(frame, p, button, button, hovered, on);
-    let ink = if hovered || on { p.text } else { p.text_muted };
-    icons::sidebar(frame, center(button), on, ink, button);
-    hits.push((button, LogTarget::BranchesToggle));
-}
+/// 分支面板顶部留白（逻辑像素）：紧贴分支搜索框，避免过大空白。
+const BRANCH_TOP_PAD: f32 = 4.0;
 
 /// 绘制分支面板，返回最大滚动距离（逻辑像素）；名字展开后仍写不下的行记进 `long`。
 ///
@@ -85,7 +70,7 @@ pub(super) fn draw_branches(
         // 全名可以伸到提交列表上面，右边留 8 逻辑像素；打开、关闭途中不伸出。
         spill: opened.then_some(parts.list.right() - 8.0),
     };
-    let top = area.y + LOG_LIST_PAD - drawn_scroll(app.git.log.branches_scroll);
+    let top = area.y + BRANCH_TOP_PAD - drawn_scroll(app.git.log.branches_scroll);
     let idle = app.idle_pointer();
     let mut spills = Vec::new();
     for (i, row) in rows.iter().enumerate() {
@@ -162,7 +147,7 @@ pub(super) fn draw_branches(
     for spill in spills {
         hits.insert(0, spill);
     }
-    let content = LOG_LIST_PAD + rows.len() as f32 * BRANCH_ROW + LOG_LIST_PAD;
+    let content = BRANCH_TOP_PAD + rows.len() as f32 * BRANCH_ROW + LOG_LIST_PAD;
     (content - area.h).max(0.0)
 }
 
@@ -207,24 +192,24 @@ fn draw_branch_row(
     let (x, _) = line.lane.content;
     let band = line.row;
     let cy = band.y + BRANCH_ROW / 2.0;
-    let chevron = |frame: &mut Frame<'_>, depth: usize, open: bool| {
-        let turned = line.turned.unwrap_or(f32::from(u8::from(open)));
-        let at = (arrow_x(x, depth), cy);
-        icons::chevron_turned(frame, at, 6.0, turned * FRAC_PI_2, p.text_dim, line.clip);
-    };
-    let plain = |frame: &mut Frame<'_>, depth: usize| {
+    let group = |frame: &mut Frame<'_>, title: &str, count: usize, open: bool| {
         row_base(
             app,
             frame,
             line.lane,
-            (band, depth, band.x),
+            (band, 0, band.x),
             line.color,
             line.clip,
         );
-    };
-    let group = |frame: &mut Frame<'_>, title: &str, count: usize, open: bool| {
-        plain(frame, 0);
-        chevron(frame, 0, open);
+        let turned = line.turned.unwrap_or(f32::from(u8::from(open)));
+        icons::chevron_turned(
+            frame,
+            (arrow_x(x, 0), cy),
+            6.0,
+            turned * FRAC_PI_2,
+            p.text_dim,
+            line.clip,
+        );
         let text = arrow_x(x, 0) + 10.0;
         ui_text_small(frame, app, text, band, title, p.text_dim, line.clip);
         let colors = (p.hover, p.text_muted);
@@ -256,7 +241,7 @@ fn draw_branch_row(
         BranchRow::Tags { count, open } => {
             group(frame, t!("git-branch-picker-tags"), *count, *open)
         }
-        // 分组里的目录：同文件列表的目录行，箭头、打开或合上的文件夹和名字。
+        // 分组里的目录：紧凑缩进一级，箭头紧接组名首字下方，不再过深右移。
         BranchRow::Folder {
             remote,
             path,
@@ -265,12 +250,20 @@ fn draw_branch_row(
             open,
             ..
         } => {
-            let depth = depth + 1;
-            let icon = arrow_x(x, depth) + 10.0;
+            let ax = x + 14.0 + *depth as f32 * 14.0;
+            let icon = ax + 8.0;
             let key = RowName::Ref(format!("{remote}/{path}/"));
             let text = (label.as_str(), None);
-            let out = draw_ref_name(app, frame, line, (key, true, text), (icon, depth), &[]);
-            chevron(frame, depth, *open);
+            let out = draw_ref_name(app, frame, line, (key, true, text), icon, &[]);
+            let turned = line.turned.unwrap_or(f32::from(u8::from(*open)));
+            icons::chevron_turned(
+                frame,
+                (ax, cy),
+                6.0,
+                turned * FRAC_PI_2,
+                p.text_dim,
+                line.clip,
+            );
             icons::folder(
                 frame,
                 (icon, (cy - 6.0).round()),
@@ -286,8 +279,7 @@ fn draw_branch_row(
             depth,
             label,
         } => {
-            let depth = depth + 1;
-            let icon = arrow_x(x, depth) + 10.0;
+            let icon = x + 22.0 + *depth as f32 * 14.0;
             let branch = app.git.branches.get(*index);
             let key = RowName::Ref(branch.map_or_else(String::new, |b| b.name.clone()));
             let text = (label.as_str(), None);
@@ -296,7 +288,7 @@ fn draw_branch_row(
                 .filter(|b| !b.remote && b.upstream.is_some())
                 .map(|b| track::counts(u32::from(b.ahead), u32::from(b.behind)))
                 .unwrap_or_default();
-            let out = draw_ref_name(app, frame, line, (key, false, text), (icon, depth), &counts);
+            let out = draw_ref_name(app, frame, line, (key, false, text), icon, &counts);
             let at = (icon + icons::FOLDER_WIDTH / 2.0, cy);
             let show_star = line.starable && (line.starred || line.hovered);
             let current = branch.is_some_and(|b| b.current);
@@ -314,13 +306,9 @@ fn draw_branch_row(
                 let cx = if current { arrow_x(x, 0) } else { at.0 };
                 let sx = (cx - STAR_W / 2.0).max(band.x + 2.0);
                 let button = Rect::new(sx, band.y + 2.0, STAR_W, band.h - 4.0);
-                if line.star_hovered {
-                    draw_button(frame, p, button, line.clip, true, false);
-                }
-                let ink = if line.starred {
+                // 不再在行底色之上叠画第二层灰色底框，悬停时以琥珀色高亮星标本身。
+                let ink = if line.starred || line.star_hovered {
                     p.warning
-                } else if line.star_hovered {
-                    p.text_muted
                 } else {
                     p.text_dim
                 };
@@ -336,10 +324,10 @@ fn draw_branch_row(
             BranchOut { star, ..out }
         }
         BranchRow::Tag(index) => {
-            let icon = arrow_x(x, 1) + 10.0;
+            let icon = x + 22.0;
             let tag = app.git.tags.get(*index).map_or("", String::as_str);
             let key = RowName::Ref(format!("refs/tags/{tag}"));
-            let out = draw_ref_name(app, frame, line, (key, false, (tag, None)), (icon, 1), &[]);
+            let out = draw_ref_name(app, frame, line, (key, false, (tag, None)), icon, &[]);
             let at = (icon + icons::FOLDER_WIDTH / 2.0, cy);
             icons::ref_icon(frame, icons::RefMark::Tag, at, p.text_dim, line.clip);
             out
@@ -367,7 +355,7 @@ fn draw_ref_name(
     frame: &mut Frame<'_>,
     line: &BranchLine<'_>,
     (key, folder, text): (RowName, bool, (&str, Option<&str>)),
-    (icon, depth): (f32, usize),
+    icon: f32,
     counts: &[Count],
 ) -> BranchOut {
     let band = line.row;
@@ -392,7 +380,8 @@ fn draw_ref_name(
         ..*line.lane
     };
     let laid = lay_label(app, frame, &lane, (&label, band, line.hovered));
-    let place = (band, depth, laid.end + counts_w);
+    // 分支树不画竖向缩进参考线（避免穿过左侧星标与造成视觉杂乱），仅靠缩进和折叠箭头表达层级。
+    let place = (band, 0, laid.end + counts_w);
     let spill = row_base(app, frame, line.lane, place, line.color, line.clip);
     let clip = label_clip(&lane, line.clip);
     draw_laid(app, frame, (&label, &laid, band), line.color, clip);

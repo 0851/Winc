@@ -94,11 +94,13 @@ impl App {
             MenuTarget::Ports(target, forwards, pending) => {
                 self.run_ports_command(command, &target, (&forwards, &pending));
             }
-            MenuTarget::LogColumns => {
-                if let MenuCommand::LogColumn(column) = command {
-                    self.toggle_log_column(column);
+            MenuTarget::LogColumns => match command {
+                MenuCommand::LogColumn(column) => self.toggle_log_column(column),
+                MenuCommand::LogFirstParent => {
+                    self.change_log_query(|q| q.first_parent = !q.first_parent);
                 }
-            }
+                _ => {}
+            },
             MenuTarget::LogRepo => {
                 if let MenuCommand::LogRepo(i) = command
                     && let Some(root) = self.git.repositories.get(i).cloned()

@@ -287,6 +287,8 @@ pub struct LogQuery {
     /// 只看改过这些路径的提交：相对仓库根目录的路径或通配（`git` 的路径规格），目录包括其中
     /// 的全部文件。与文件历史的 `path` 不同时使用。
     pub paths: Vec<String>,
+    /// 仅沿第一父提交追溯（`--first-parent`），在合并频繁的仓库里只看主线提交。
+    pub first_parent: bool,
 }
 
 impl LogQuery {
@@ -317,6 +319,7 @@ impl LogQuery {
             || self.pin.is_some()
             || self.since_days.is_some()
             || !self.paths.is_empty()
+            || self.first_parent
     }
 }
 

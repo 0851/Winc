@@ -444,3 +444,65 @@ fn compare_commit_with_worktree_opens_editable_diff() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Git 日志左侧竖栏渲染全部 9 个按钮，支持一键定位 HEAD 及全部展开/折叠分支树。
+#[test]
+fn log_left_rail_locates_head_and_folds_branch_tree() {
+    use crate::app::git::log::LogTarget;
+
+    let Some((mut app, root)) = history_app("git-log-left-rail", 5, false) else {
+        return;
+    };
+    git_in(&root, &["branch", "feat/nested-demo", "HEAD"]);
+    app.git_refresh();
+    assert!(show_all_log(&mut app));
+    paint(&mut app);
+
+    for target in [
+        LogTarget::Refresh,
+        LogTarget::Fetch,
+        LogTarget::CompareWorktree,
+        LogTarget::CherryPick,
+        LogTarget::Columns,
+        LogTarget::BranchesToggle,
+        LogTarget::DetailsToggle,
+        LogTarget::LocateHead,
+        LogTarget::BranchesExpandAll,
+        LogTarget::BranchesCollapseAll,
+    ] {
+        assert!(
+            app.hits.log.iter().any(|(_, t)| *t == target),
+            "左侧竖栏应包含按钮 {target:?}"
+        );
+    }
+
+    // 视图与列选项菜单包含「仅第一父提交」，切换后立即更新 LogQuery::first_parent。
+    assert!(app.log_columns_menu().iter().any(|e| matches!(
+        e,
+        crate::app::input::context_menu::MenuEntry::Item(MenuCommand::LogFirstParent, true)
+    )));
+    app.open_context_menu(MenuTarget::LogColumns, (0.0, 0.0));
+    app.run_menu_command(MenuCommand::LogFirstParent);
+    assert!(app.log_view().unwrap().query.first_parent);
+
+    // 选中较早的提交后点「定位到当前 HEAD」，应立即回到 HEAD 行。
+    let head = app.log_view().unwrap().head_row().expect("HEAD row");
+    let older = app.log_view().unwrap().commits.len() - 1;
+    assert_ne!(head, older);
+    app.select_log_row(older);
+    assert_eq!(app.log_view().unwrap().selected, Some(older));
+    app.press_log(LogTarget::LocateHead);
+    assert_eq!(app.log_view().unwrap().selected, Some(head));
+
+    // 全部折叠后再全部展开，嵌套分支应随之收起和露出。
+    app.press_log(LogTarget::BranchesCollapseAll);
+    let collapsed = app.log_branch_rows().len();
+    app.press_log(LogTarget::BranchesExpandAll);
+    let expanded = app.log_branch_rows().len();
+    assert!(
+        expanded > collapsed,
+        "全部展开后行数应多于全部折叠：collapsed={collapsed}, expanded={expanded}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -608,6 +608,8 @@ pub enum MenuCommand {
     LogAuthor(usize),
     /// 日志列表显示、隐藏一列。
     LogColumn(crate::app::git::log::LogColumn),
+    /// 日志视图选项：切换是否仅显示第一父提交（`--first-parent`）。
+    LogFirstParent,
     /// 日志的作者筛选：只看自己（仓库配置的 `user.email`）的提交。
     LogAuthorMe,
     /// 日志的日期筛选：只看最近几天的提交，0 是全部日期。

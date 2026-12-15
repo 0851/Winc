@@ -304,6 +304,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::LogPathOther => t!("menu-log-other-path"),
         MenuCommand::LogAuthorMe => t!("menu-log-author-me"),
         MenuCommand::LogColumn(column) => column.label(),
+        MenuCommand::LogFirstParent => t!("git-log-first-parent"),
         MenuCommand::LogRepo(_) | MenuCommand::LogSince(_) | MenuCommand::LogPath(_) => "",
         MenuCommand::LogAuthor(_) | MenuCommand::FormRemote(_) => "",
         MenuCommand::GitAbort => t!("git-operation-abort"),

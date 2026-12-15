@@ -458,7 +458,7 @@ impl Line {
         Some(button.x - ROW_BUTTON_GAP)
     }
 
-    /// 在横坐标 `cx` 处绘制第 `i` 行的收藏星标按钮（与 `⋯` 按钮同尺寸）。
+    /// 在横坐标 `cx` 处绘制第 `i` 行的收藏星标按钮：不叠画第二层灰色底框，悬停时以琥珀色高亮星标。
     fn draw_star_at(
         &self,
         app: &App,
@@ -467,10 +467,10 @@ impl Line {
         hits: &mut Vec<(Rect, PickerPart)>,
     ) {
         let part = PickerPart::StarRow(i);
-        let x = (cx - BUTTON_SMALL / 2.0).max(self.row.x + 2.0);
+        let x = (cx - BUTTON_SMALL / 2.0).max(self.row.x + GUTTER);
         let button = Rect::new(x, self.row.y + 2.0, BUTTON_SMALL, self.row.h - 4.0);
-        self.draw_row_button(app, frame, button, part);
-        let ink = if starred {
+        let hovered = app.pointer.hover == Hover::PickerPart(part);
+        let ink = if starred || hovered {
             if self.selected {
                 self.text
             } else {
@@ -479,13 +479,7 @@ impl Line {
         } else {
             self.dim
         };
-        icons::star(
-            frame,
-            (button.x + button.w / 2.0, self.cy),
-            starred,
-            ink,
-            self.clip,
-        );
+        icons::star(frame, (cx, self.cy), starred, ink, self.clip);
         hits.push((button, part));
     }
 

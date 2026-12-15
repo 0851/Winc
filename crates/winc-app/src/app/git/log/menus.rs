@@ -378,17 +378,9 @@ impl App {
                     self.run_tag_op(op, name.to_owned());
                 }
             }
-            MenuCommand::LogCherryPick => self.git_operate(
-                t!("git-op-cherry-pick", commit = tag.as_str()),
-                move |git, root| {
-                    let mut args = vec!["cherry-pick"];
-                    if merge {
-                        args.extend(["-m", "1"]);
-                    }
-                    args.extend(["--end-of-options", &oid]);
-                    git.operate(root, &args)
-                },
-            ),
+            MenuCommand::LogCherryPick => {
+                self.confirm_log(LogConfirmed::CherryPick { oid, merge });
+            }
             MenuCommand::LogRevert => self.git_operate(
                 t!("git-op-revert", commit = tag.as_str()),
                 move |git, root| {
@@ -477,6 +469,18 @@ impl App {
                 t!("git-log-detach-confirm-detail").to_owned(),
                 t!("git-log-detach-confirm-button"),
             ),
+            LogConfirmed::CherryPick { oid, .. } => (
+                t!(
+                    "git-log-cherry-pick-confirm",
+                    commit = short(oid),
+                    branch = branch.as_str()
+                ),
+                t!(
+                    "git-log-cherry-pick-confirm-detail",
+                    branch = branch.as_str()
+                ),
+                t!("git-log-cherry-pick-confirm-button"),
+            ),
             LogConfirmed::CheckoutTag(name) => (
                 t!("git-tag-checkout-confirm", name = name.as_str()),
                 t!("git-log-detach-confirm-detail").to_owned(),
@@ -552,6 +556,20 @@ impl App {
                     t!("git-op-checkout-commit", commit = tag.as_str()),
                     move |git, root| {
                         git.operate(root, &["switch", "--detach", "--end-of-options", &oid])
+                    },
+                );
+            }
+            LogConfirmed::CherryPick { oid, merge } => {
+                let tag = short(&oid).to_owned();
+                self.git_operate(
+                    t!("git-op-cherry-pick", commit = tag.as_str()),
+                    move |git, root| {
+                        let mut args = vec!["cherry-pick"];
+                        if merge {
+                            args.extend(["-m", "1"]);
+                        }
+                        args.extend(["--end-of-options", &oid]);
+                        git.operate(root, &args)
                     },
                 );
             }

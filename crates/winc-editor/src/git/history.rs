@@ -766,6 +766,9 @@ fn add_filters(command: &mut Command, query: &LogQuery) {
     if let Some(days) = query.since_days {
         command.arg(format!("--since={days}.days.ago"));
     }
+    if query.first_parent {
+        command.arg("--first-parent");
+    }
 }
 
 /// 追加日志从哪些提交往回查找；其后只能是 `--` 和路径。

@@ -787,6 +787,31 @@ pub fn sidebar(frame: &mut Frame<'_>, center: (f32, f32), open: bool, color: Col
     draw(frame, icon, center, FRAME, STROKE, color, clip);
 }
 
+/// 右侧详情栏开关图标，与 [`sidebar`] 左右镜像：`open` 为真时右侧竖线贯通，为假时收成右侧小竖横。
+pub fn sidebar_right(
+    frame: &mut Frame<'_>,
+    center: (f32, f32),
+    open: bool,
+    color: Color,
+    clip: Rect,
+) {
+    let center = frame_center(center);
+    if open {
+        draw(frame, Icon::PanelRight, center, FRAME, STROKE, color, clip);
+    } else {
+        draw_turned(
+            frame,
+            Icon::SidebarCollapsed,
+            center,
+            FRAME,
+            PI,
+            STROKE,
+            color,
+            clip,
+        );
+    }
+}
+
 /// 绘制「在对话框中打开」图标，约 13×11，与侧栏标题行上的「刷新」「全部折叠」等同高、同笔宽、
 /// 同样只用线条：一个圆角窗口，正中浮着一张小卡片，表示浮在窗口上的对话框。与 [`panel`]（窗口
 /// 底部隔出一条，表示放到底部面板）是一对。

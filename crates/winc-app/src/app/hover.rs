@@ -250,7 +250,15 @@ impl Hover {
                         | git::log::LogTarget::CompareSwap
                         | git::log::LogTarget::ToggleMessage
                         | git::log::LogTarget::Refresh
+                        | git::log::LogTarget::Fetch
+                        | git::log::LogTarget::CompareWorktree
+                        | git::log::LogTarget::CherryPick
+                        | git::log::LogTarget::LocateHead
+                        | git::log::LogTarget::BranchesToggle
                         | git::log::LogTarget::DetailsToggle
+                        | git::log::LogTarget::Columns
+                        | git::log::LogTarget::BranchesExpandAll
+                        | git::log::LogTarget::BranchesCollapseAll
                         | git::log::LogTarget::FilesFoldAll
                         | git::log::LogTarget::Avatar(_)
                         | git::log::LogTarget::RefBadge(..)

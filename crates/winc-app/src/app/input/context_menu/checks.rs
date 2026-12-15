@@ -85,6 +85,9 @@ impl App {
         if let MenuCommand::LogColumn(column) = command {
             return Some(self.log_column_shown(column));
         }
+        if command == MenuCommand::LogFirstParent {
+            return Some(self.log_view().is_some_and(|v| v.query.first_parent));
+        }
         if let Some(on) = self.log_filter_checked(command) {
             return Some(on);
         }

@@ -221,15 +221,7 @@ impl App {
             BranchRow::Tag(index) => self.git.tags.get(*index).cloned(),
             _ => None,
         };
-        let fold = match row {
-            BranchRow::Favorites { .. } => Some(favorites_key()),
-            BranchRow::Locals { recent, .. } => Some(locals_key(recent)),
-            BranchRow::Remotes { .. } => Some((true, String::new())),
-            BranchRow::Tags { .. } => Some((false, String::new())),
-            BranchRow::Folder { remote, path, .. } => Some((remote, path)),
-            _ => None,
-        };
-        if let Some(key) = fold {
+        if let Some((key, _)) = branch_fold_key(&row) {
             self.toggle_log_branch_fold(i, key);
         } else if let Some(name) = name {
             match self.command_held() {
@@ -262,6 +254,41 @@ impl App {
             self.git.branch_folders.insert(key);
         }
         self.git.refs_version += 1;
+        self.animate_branch_fold(parent, before);
+    }
+
+    /// 展开（`open = true`）或折叠（`open = false`）分支面板里的全部分组与目录，复用树折叠动画。
+    pub(super) fn fold_all_log_branches(&mut self, open: bool) {
+        let before = self.log_branch_rows();
+        let mut changed = false;
+        // 嵌套目录展开后才会露出下一层目录，逐层展开/折叠直至没有变化。
+        for _ in 0..8 {
+            let rows = self.log_branch_rows();
+            let keys: Vec<(bool, String)> = rows
+                .iter()
+                .filter_map(branch_fold_key)
+                .filter(|(_, is_open)| *is_open != open)
+                .map(|(key, _)| key)
+                .collect();
+            if keys.is_empty() {
+                break;
+            }
+            for key in keys {
+                if !self.git.branch_folders.remove(&key) {
+                    self.git.branch_folders.insert(key);
+                }
+            }
+            self.git.refs_version += 1;
+            changed = true;
+        }
+        if changed {
+            self.animate_branch_fold(0, before);
+            self.request_redraw();
+        }
+    }
+
+    /// 按折叠前后的行数变化启动分支面板的展开/收起过渡动画。
+    fn animate_branch_fold(&mut self, parent: usize, before: Rc<[BranchRow]>) {
         let after = self.log_branch_rows();
         let expanding = after.len() > before.len();
         let count = after.len().abs_diff(before.len());
@@ -276,6 +303,20 @@ impl App {
                 expanding,
                 clock,
             });
+    }
+}
+
+/// 若 `row` 是可折叠的分组或目录，返回其在 `branch_folders` 中的键与当前是否展开。
+fn branch_fold_key(row: &BranchRow) -> Option<((bool, String), bool)> {
+    match row {
+        BranchRow::Favorites { open, .. } => Some((favorites_key(), *open)),
+        BranchRow::Locals { recent, open, .. } => Some((locals_key(*recent), *open)),
+        BranchRow::Remotes { open, .. } => Some(((true, String::new()), *open)),
+        BranchRow::Tags { open, .. } => Some(((false, String::new()), *open)),
+        BranchRow::Folder {
+            remote, path, open, ..
+        } => Some(((*remote, path.clone()), *open)),
+        _ => None,
     }
 }
 

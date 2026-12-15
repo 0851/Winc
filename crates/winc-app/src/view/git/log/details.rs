@@ -63,7 +63,6 @@ pub(super) fn draw_details_header(
     frame: &mut Frame<'_>,
     view: &LogView,
     parts: &LogParts,
-    details_toggle: Rect,
     hits: &mut Vec<(Rect, LogTarget)>,
 ) {
     let header = parts.details_header;
@@ -78,12 +77,7 @@ pub(super) fn draw_details_header(
         Some((commit, _)) => (commit, false),
         None => (selected, true),
     };
-    let clip = Rect::new(
-        header.x,
-        header.y,
-        (details_toggle.x - 8.0 - header.x).max(0.0),
-        header.h,
-    );
+    let clip = Rect::new(header.x, header.y, (header.w - 8.0).max(0.0), header.h);
     if clip.w <= 0.0 {
         return;
     }
