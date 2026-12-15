@@ -650,9 +650,7 @@ impl Setting {
             | S::EditorLineHeight
             | S::EditorFontWeight
             | S::TabWidth => SettingsPage::Editor,
-            S::EditorLigatures | S::ItalicComments | S::WheelZoom | S::HttpResponseBeside => {
-                SettingsPage::Editor
-            }
+            S::EditorLigatures | S::ItalicComments | S::WheelZoom => SettingsPage::Editor,
             S::LineNumbers | S::WordWrap | S::EditorRulers | S::WordSeparators => {
                 SettingsPage::Editor
             }
@@ -670,9 +668,11 @@ impl Setting {
             S::HoverAbove => SettingsPage::Editor,
             S::WholeLines | S::CursorStyle | S::SmoothCaret => SettingsPage::Editor,
             S::CursorBlinking | S::DragAndDrop | S::AutoPair(_) => SettingsPage::Editor,
-            S::FullTabNames | S::CloseTabOnDoubleClick | S::NewFileOnDoubleClick | S::MaxTabs => {
-                SettingsPage::Files
-            }
+            S::FullTabNames
+            | S::CloseTabOnDoubleClick
+            | S::NewFileOnDoubleClick
+            | S::MaxTabs
+            | S::HttpResponseBeside => SettingsPage::Files,
             S::DefaultLanguage | S::DetectLanguageOnPaste | S::VimMode | S::VimClipboard => {
                 SettingsPage::Editor
             }
