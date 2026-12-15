@@ -68,6 +68,26 @@ fn too_many_differences_become_one_change() {
 }
 
 #[test]
+fn separate_hunks_stay_apart_beyond_the_edit_limit() {
+    let numbered = |range: Range<usize>| -> String { range.map(|i| format!("{i}\n")).collect() };
+    let (old, new) = (numbered(1..1501), numbered(501..1000));
+    let found = line_hunks(&old, &new);
+    assert_eq!(
+        found,
+        vec![
+            LineHunk {
+                old: 0..500,
+                new: 0..0
+            },
+            LineHunk {
+                old: 999..1500,
+                new: 499..499
+            },
+        ]
+    );
+}
+
+#[test]
 fn split_and_joined_lines_keep_the_word() {
     let old = "call(first, second, third)\n";
     let new = "call(\n    first,\n    second,\n    third,\n)\n";
