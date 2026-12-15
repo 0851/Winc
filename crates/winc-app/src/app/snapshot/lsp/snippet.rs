@@ -120,3 +120,32 @@ fn equivalent_command_forms_request_completion_once() {
     );
     finish_server_fixture(app, dir);
 }
+
+/// 候选的筛选文字与其编辑范围起点到光标之间的文字比较，范围可以越过点号和连字符。
+#[test]
+fn completion_filter_starts_at_the_item_edit_range() {
+    let range = |end: usize| {
+        format!(r#"{{"start":{{"line":0,"character":0}},"end":{{"line":0,"character":{end}}}}}"#)
+    };
+    let dot = format!(
+        r#"{{"label":"log","filterText":".log","textEdit":{{"range":{},"newText":".log"}}}}"#,
+        range(1)
+    );
+    let dash = format!(
+        r#"{{"label":"v-if","textEdit":{{"range":{},"newText":"v-if"}}}}"#,
+        range(3)
+    );
+    for (name, item, typed, then) in [("dot", dot, ".", Some("l")), ("dash", dash, "v-i", None)] {
+        let (mut app, dir, _) = fixture(&format!("lsp-filter-{name}"), &item, None);
+        app.jump_to(0, 0, 0);
+        app.run(Command::Insert(typed.into()));
+        app.show_lsp_completion();
+        wait_for(&mut app, |app| app.preview.markdown.suggest.hits.len() == 1);
+        if let Some(more) = then {
+            app.run(Command::Insert(more.into()));
+            app.lsp_feature_tick(Instant::now());
+            assert_eq!(app.preview.markdown.suggest.hits.len(), 1, "{name}");
+        }
+        finish_server_fixture(app, dir);
+    }
+}
