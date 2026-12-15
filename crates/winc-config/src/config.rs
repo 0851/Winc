@@ -402,6 +402,8 @@ pub struct Config {
     pub terminal_mark_errors: Option<bool>,
     /// 关闭还有程序在运行的终端标签前是否先确认，默认为是。
     pub terminal_confirm_close: Option<bool>,
+    /// 重新打开目录时，是否恢复上次的终端标签和工作目录，默认为是；关闭时从当前项目目录启动新终端。
+    pub terminal_restore_session: Option<bool>,
     /// 重新打开目录时，终端是否先显示上次最近的输出，默认为是。输出保存在状态文件旁。
     pub terminal_restore_output: Option<bool>,
     /// 用户自己没设提示符时，终端里换成 winc 的提示符（目录、Git 分支、上一条命令的成败），ls 带
@@ -476,6 +478,8 @@ pub struct Config {
     /// 自建平台的域名（小写）→ 平台（`github`、`gitlab`、`bitbucket`、`gitea`），决定提交、分支的
     /// 网页链接怎么写；没写的域名按名字判断。
     pub git_forges: BTreeMap<String, String>,
+    /// 提交视图的更改列表是否按目录树显示，默认为否（平铺显示）。
+    pub git_commit_tree: Option<bool>,
     /// 提交视图是否使用暂存区视图（按暂存区分组，提交暂存区的内容），默认为否，用勾选决定提交的
     /// 内容。
     pub git_staging_area: Option<bool>,

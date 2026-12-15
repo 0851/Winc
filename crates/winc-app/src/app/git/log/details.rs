@@ -509,7 +509,10 @@ impl App {
 
     /// 详情里改动的文件是否平铺：切换过时按这里记下的，否则同提交视图。
     pub(crate) fn log_details_flat(&self) -> bool {
-        !self.state.log_files_tree.unwrap_or(self.state.commit_tree)
+        !self
+            .state
+            .log_files_tree
+            .unwrap_or_else(|| self.git_commit_tree_on())
     }
 
     /// 在平铺与树之间切换详情里的文件，记进状态文件。

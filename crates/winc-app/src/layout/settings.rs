@@ -357,6 +357,8 @@ pub enum Setting {
     TerminalRightClick,
     /// 关闭仍有程序运行的终端标签前确认。
     TerminalConfirmClose,
+    /// 重新打开目录时恢复上次的终端标签与工作目录（`terminal.restoreSession`）。
+    TerminalRestoreSession,
     /// 重新打开目录时终端先显示上次的输出（`terminal.restoreOutput`）。
     TerminalRestoreOutput,
     /// 用户未设置提示符时使用 winc 的提示符。

@@ -143,6 +143,7 @@ impl Setting {
             S::TerminalCopyOnSelect => "terminal.copyOnSelect",
             S::TerminalRightClick => "terminal.rightClick",
             S::TerminalConfirmClose => "terminal.confirmClose",
+            S::TerminalRestoreSession => "terminal.restoreSession",
             S::TerminalRestoreOutput => "terminal.restoreOutput",
             S::TerminalPrompt => "terminal.prompt",
             S::TerminalGitEditor => "terminal.gitEditor",
@@ -160,6 +161,7 @@ impl Setting {
             S::GitLineCounts => "git.lineCounts",
             S::GitAutoFetch => "git.autoFetch",
             S::GitLogAllBranches => "git.logAllBranches",
+            S::GitTree => "git.commitTree",
             S::GitStagingArea => "git.stagingArea",
             S::GitConfirmCommitAll => "git.confirmCommitAll",
             S::PluginsModule => "plugins.enabled",
@@ -191,8 +193,7 @@ impl Setting {
             | S::HostServerDir
             | S::HostEnv(_)
             | S::AddHostEnv => return None,
-            S::GitTree
-            | S::FormatCommand(_)
+            S::FormatCommand(_)
             | S::FixCommand(_)
             | S::AddLanguage
             | S::AddLspLanguage
@@ -402,6 +403,7 @@ impl Setting {
             Setting::TerminalCopyOnSelect => t!("settings-terminal-copy-on-select"),
             Setting::TerminalRightClick => t!("settings-terminal-right-click"),
             Setting::TerminalConfirmClose => t!("settings-terminal-confirm-close"),
+            Setting::TerminalRestoreSession => t!("settings-terminal-restore-session"),
             Setting::TerminalRestoreOutput => t!("settings-terminal-restore-output"),
             Setting::TerminalPrompt => t!("settings-terminal-prompt"),
             Setting::TerminalGitEditor => t!("settings-terminal-git-editor"),

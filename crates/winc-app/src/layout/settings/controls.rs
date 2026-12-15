@@ -224,6 +224,7 @@ impl Setting {
             | Setting::TerminalCursorBlinking
             | Setting::TerminalCopyOnSelect
             | Setting::TerminalConfirmClose
+            | Setting::TerminalRestoreSession
             | Setting::TerminalRestoreOutput
             | Setting::TerminalPrompt
             | Setting::TerminalGitEditor

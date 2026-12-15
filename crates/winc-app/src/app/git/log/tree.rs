@@ -195,7 +195,10 @@ impl App {
 
     /// 文件栏是否平铺：切换过时按这里记下的，否则同提交视图。
     pub(crate) fn diff_files_flat(&self) -> bool {
-        !self.state.diff_files_tree.unwrap_or(self.state.commit_tree)
+        !self
+            .state
+            .diff_files_tree
+            .unwrap_or_else(|| self.git_commit_tree_on())
     }
 
     /// 在平铺与树之间切换文件栏，记进状态文件；正在看的文件保持露出。

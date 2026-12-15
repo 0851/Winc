@@ -179,3 +179,66 @@ fn header_source_candidates_cover_same_dir_and_include_src_pairs() {
 
     assert!(header_source_candidates(Path::new("/proj/src/main.rs")).is_empty());
 }
+
+/// 回归 #1795：查找引用遵循 `files.exclude`，跳转定义仍保留被排除文件。
+#[test]
+fn references_respect_files_exclude_while_definitions_keep_excluded_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = winc_config::files::canonicalize(dir.path()).unwrap();
+    let main_go = root.join("main.go");
+    let pb_go = root.join("api.pb.go");
+    std::fs::write(
+        &main_go,
+        "package main\nfunc Foo() {}\nfunc main() { Foo() }\n",
+    )
+    .unwrap();
+    std::fs::write(&pb_go, "package main\nfunc generated() { Foo() }\n").unwrap();
+
+    let config = Config {
+        files_exclude: Some(vec!["*.pb.go".to_owned()]),
+        ..Config::default()
+    };
+    let mut app = App::for_test(Editor::default(), config);
+    app.open_folder_now(&root);
+    app.open_path(&main_go);
+
+    let main_uri = winc_lsp::file_uri(&main_go).unwrap();
+    let pb_uri = winc_lsp::file_uri(&pb_go).unwrap();
+    let loc = |uri: &str, line: usize, start: usize, end: usize| Location {
+        uri: uri.to_owned(),
+        range: span(line, start, end),
+        selection: span(line, start, end),
+        origin: None,
+    };
+
+    // 查找引用：过滤掉 `api.pb.go`，仅保留 `main.go` 中的两处引用。
+    app.lsp_navigation_result(
+        test_server(),
+        Goal::References,
+        "Foo".to_owned(),
+        0,
+        PositionEncoding::Utf16,
+        Ok(Response::References(vec![
+            loc(&main_uri, 1, 5, 8),
+            loc(&main_uri, 2, 14, 17),
+            loc(&pb_uri, 1, 19, 22),
+        ])),
+    );
+    let places = app.overlays.picker.places.as_ref().unwrap();
+    assert_eq!(places.items.len(), 2);
+    assert!(places.items.iter().all(|p| p.path == main_go));
+
+    // 跳转定义：被 `files.exclude` 排除的生成文件仍可跳转。
+    app.lsp_navigation_result(
+        test_server(),
+        Goal::Definition,
+        "generated".to_owned(),
+        0,
+        PositionEncoding::Utf16,
+        Ok(Response::Definition(vec![loc(&pb_uri, 1, 5, 14)])),
+    );
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(pb_go.as_path())
+    );
+}

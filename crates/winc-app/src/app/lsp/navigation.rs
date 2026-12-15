@@ -218,12 +218,23 @@ impl App {
             return;
         }
         let source = self.lsp_source(wake);
-        let items: Vec<_> = locations
+        let had_locations = !locations.is_empty();
+        let mut items: Vec<_> = locations
             .into_iter()
             .filter_map(|location| self.lsp_place(location, source.clone(), encoding, &name))
             .collect();
+        // 查找引用/用法遵循工作区的 `files.exclude`；跳转定义/声明等保留，避免无法跳进外部或生成代码。
+        if matches!(goal, Goal::References | Goal::Usages) {
+            items.retain(|place| {
+                let (root, rules) = winc_editor::rules_for(&place.path);
+                !rules.excludes_any(&root, &place.path)
+            });
+        }
         match (goal, items.as_slice()) {
             (Goal::Definition, []) => return self.text_definition(),
+            (Goal::References, []) if had_locations => {
+                return self.hint_at_name(t!("editor-usages-not-found", name = name.as_str()));
+            }
             (Goal::References, []) => return self.text_references(),
             (Goal::Usages, []) => {
                 return self.hint_at_name(t!("editor-usages-not-found", name = name.as_str()));
