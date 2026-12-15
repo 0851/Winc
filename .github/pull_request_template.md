@@ -31,7 +31,7 @@
 ## Checklist
 
 - [ ] The change is focused and does not include unrelated refactoring or formatting.
-- [ ] Tests cover the fixed bug or the new behavior.
-- [ ] New interface text is added in both English and Simplified Chinese.
+- [ ] Tests cover high-value behavior without adding low-value tests (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+- [ ] New interface text is added in English (`en-US`), Simplified Chinese (`zh-CN`), and Traditional Chinese (`zh-Hant`).
 - [ ] Startup time, memory use, and large files are not made slower (run `cargo xtask bench` when in doubt).
 - [ ] I have read and agree to the [Contributor License Agreement](https://github.com/DEEIX-AI/Winc/blob/HEAD/.github/CLA.md).

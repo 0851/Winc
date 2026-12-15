@@ -82,7 +82,19 @@ include the results in the pull request.
   is not formatted.
 - Add tests for fixed bugs and new behavior. Tests check behavior, not appearance: show visual
   changes with before and after screenshots in the pull request rather than tests for colors,
-  animations, or layout details.
+  animations, or layout details. A test counts as low value if any one of these three is true —
+  leave it out of the pull request:
+  - **Unlikely to regress.** The behavior it checks almost never breaks.
+  - **Harmless on failure.** If it did fail, nothing serious would go wrong.
+  - **Slow.** It noticeably slows down the test suite.
+
+  Rules that go with this:
+  - **Keep these:** tests that guard against data loss, writing to the wrong target, or state
+    corruption.
+  - **How many:** one or two focused tests per feature at most. Zero is fine.
+  - **Expectations:** never write wrong behavior into a test as the expected result.
+  - **Cleanup:** delete throwaway tests before committing. Remove tests that a change makes
+    obsolete. Ask before deleting or weakening a test that still applies.
 - Follow the structure of the surrounding code: put logic in the crate that owns it (see the crate
   table in the [README](https://github.com/DEEIX-AI/Winc/blob/HEAD/README.md)), and keep platform-specific code behind the existing platform
   modules.
