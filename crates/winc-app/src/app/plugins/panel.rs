@@ -177,18 +177,38 @@ impl App {
             .is_some_and(|code| code.pages.iter().any(|each| each.panel && each.id == page))
     }
 
-    /// 面板里没有选定页面时使用的页面：第一个插件声明的第一个面板页面。
-    fn first_panel_page(&self) -> Option<(String, String)> {
-        let all = self.contributions()?;
-        all.code.iter().find_map(|(plugin, code)| {
-            let page = code.pages.iter().find(|page| page.panel)?;
-            Some((plugin.clone(), page.id.clone()))
+    /// 声明放在面板中的页面及其插件标识，按插件顺序和清单中的页面顺序排列。
+    pub(in crate::app) fn plugin_panel_pages(
+        &self,
+    ) -> impl Iterator<Item = (&str, &code::CodePage)> + '_ {
+        (self.contributions().into_iter()).flat_map(|all| {
+            all.code.iter().flat_map(|(plugin, code)| {
+                (code.pages.iter())
+                    .filter(|page| page.panel)
+                    .map(move |page| (plugin.as_str(), page))
+            })
         })
     }
 
-    /// 面板是否有页面可以显示。
-    pub(crate) fn plugin_panel_available(&self) -> bool {
-        self.first_panel_page().is_some()
+    /// 面板页面的数量，也是状态栏上面板按钮的数量。
+    pub(crate) fn plugin_panel_page_count(&self) -> u16 {
+        self.plugin_panel_pages().count().min(usize::from(u16::MAX)) as u16
+    }
+
+    /// 状态栏上第 `at` 个面板按钮对应的页面标题。
+    pub(crate) fn plugin_panel_page_title(&self, at: u16) -> Option<String> {
+        let (_, page) = self.plugin_panel_pages().nth(usize::from(at))?;
+        Some(page.title.clone())
+    }
+
+    /// 状态栏上第 `at` 个面板按钮对应的页面是否正显示在展开的面板中。
+    pub(crate) fn plugin_panel_page_shown(&self, at: u16) -> bool {
+        let Some((plugin, page)) = self.plugin_panel_pages().nth(usize::from(at)) else {
+            return false;
+        };
+        self.plugin_panel().is_some_and(|panel| {
+            panel.open && (panel.page.as_ref()).is_some_and(|(p, n)| p == plugin && *n == page.id)
+        })
     }
 
     /// 页面 `page` 正显示在展开的面板中时收起面板，否则展开面板并显示这个页面。
@@ -207,16 +227,12 @@ impl App {
         }
     }
 
-    /// 状态栏上的面板按钮：面板展开时收起，否则展开并显示最近显示的页面，没有时显示第一个
-    /// 面板页面。
-    pub(in crate::app) fn toggle_plugin_panel(&mut self) {
-        if self.plugin_panel_open() {
-            return self.set_plugin_panel_open(false);
-        }
-        let last = self.plugin_panel().and_then(|panel| panel.page.clone());
-        let last = last.filter(|(plugin, page)| self.code_page_in_panel(plugin, page));
-        if let Some((plugin, page)) = last.or_else(|| self.first_panel_page()) {
-            self.show_plugin_panel_page(&plugin, &page);
+    /// 状态栏上第 `at` 个面板按钮：它的页面正显示时收起面板，否则展开面板并显示这个页面。
+    pub(in crate::app) fn toggle_plugin_panel_button(&mut self, at: u16) {
+        let target = (self.plugin_panel_pages().nth(usize::from(at)))
+            .map(|(plugin, page)| (plugin.to_owned(), page.id.clone()));
+        if let Some((plugin, page)) = target {
+            self.toggle_plugin_panel_page(&plugin, &page);
         }
     }
 

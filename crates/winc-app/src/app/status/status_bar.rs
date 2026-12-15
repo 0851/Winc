@@ -36,8 +36,8 @@ pub enum StatusItem {
     Terminal,
     /// 另一侧终端面板的开关（该面板中有终端时在终端面板的开关左边）。
     OtherTerminal,
-    /// 插件面板的开关（有插件声明了面板页面时在终端开关左边）。
-    PluginPanel,
+    /// 插件面板页面的开关，值为页面在面板页面中的序号（每个面板页面一个，在终端开关左边）。
+    PluginPanel(u16),
     /// Git 面板的开关（日志在 Git 面板中时在终端开关左边）。
     GitPanel,
     /// 连接远端主机的按钮（远程模块开着时在终端开关左边）：点击打开主机面板，打开着远端目录时
@@ -77,8 +77,8 @@ impl App {
         if item == StatusItem::OtherTerminal {
             return self.toggle_other_terminal_dock();
         }
-        if item == StatusItem::PluginPanel {
-            return self.toggle_plugin_panel();
+        if let StatusItem::PluginPanel(at) = item {
+            return self.toggle_plugin_panel_button(at);
         }
         if item == StatusItem::GitPanel {
             return self.click_git_panel_button();
@@ -140,7 +140,7 @@ impl App {
                 | StatusItem::Branch
                 | StatusItem::Terminal
                 | StatusItem::OtherTerminal
-                | StatusItem::PluginPanel
+                | StatusItem::PluginPanel(_)
                 | StatusItem::GitPanel
                 | StatusItem::Remote
                 | StatusItem::Notices

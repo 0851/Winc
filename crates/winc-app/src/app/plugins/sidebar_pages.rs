@@ -93,6 +93,24 @@ impl App {
         }
     }
 
+    /// 在状态栏上以 `center` 为中心、颜色 `color` 绘制第 `at` 个面板页面的图标，裁剪到 `clip`。
+    /// 没有图标或图标无法读取时绘制内置的面板图标。
+    pub(crate) fn draw_panel_page_icon(
+        &self,
+        frame: &mut cpui_render::Frame<'_>,
+        at: u16,
+        center: (f32, f32),
+        color: cpui_render::Color,
+        clip: Rect,
+    ) {
+        let icon = (self.plugin_panel_pages().nth(usize::from(at)))
+            .and_then(|(_, page)| page.icon.as_ref());
+        match icon {
+            Some(icon) => self.draw_page_icon(frame, icon, center, color, clip),
+            None => crate::icons::panel(frame, center, true, color, clip),
+        }
+    }
+
     /// 文件页面按文件名绘制。其余页面使用清单图标，缺省时使用包图标。
     pub(crate) fn page_tab_icon<'a>(&'a self, doc: &'a winc_editor::Document) -> PageTabIcon<'a> {
         let page = self.plugin_page(doc.id);
