@@ -239,7 +239,7 @@ impl App {
         let pos = self.pointer.mouse;
         let doc = self
             .page_at(pos.0, pos.1)
-            .or_else(|| self.sidebar_page_at(pos.0, pos.1))?;
+            .or_else(|| self.docked_page_at(pos.0, pos.1))?;
         let view = self.under(doc, pos)?;
         let m = v.mounts.iter().find(|m| m.view == view)?;
         if m.link(&v.layers, pos).is_some() {
@@ -507,7 +507,7 @@ impl App {
     pub(in crate::app) fn document_zoom(&mut self, up: Option<bool>, pinch: Option<f32>) -> bool {
         if !matches!(
             self.focus,
-            Focus::Editor | Focus::SidebarPage | Focus::Search
+            Focus::Editor | Focus::SidebarPage | Focus::PanelPage | Focus::Search
         ) && pinch.is_none()
         {
             return false;

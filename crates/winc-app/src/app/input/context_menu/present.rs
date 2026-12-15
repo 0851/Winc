@@ -114,7 +114,7 @@ impl App {
         let target = if let Some(doc) = tab {
             MenuTarget::Tab(doc.id)
         } else if self.plugins.is_some()
-            && let Some(doc) = self.page_at(x, y).or_else(|| self.sidebar_page_at(x, y))
+            && let Some(doc) = self.page_at(x, y).or_else(|| self.docked_page_at(x, y))
             && let Some(selection) = self.page_copy_target(doc)
         {
             selection

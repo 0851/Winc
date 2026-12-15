@@ -179,13 +179,15 @@ pub(crate) struct DocumentSpec {
 /// 窗口中打开的一个插件页面。
 #[derive(Debug, Clone)]
 pub(crate) struct PluginPage {
-    /// 页面所在标签的文档标识。侧栏页面没有标签，值由 [`winc_editor::Editor::allocate_id`]
-    /// 分配，不是任何文档的标识。
+    /// 页面所在标签的文档标识。侧栏和面板页面没有标签，值由
+    /// [`winc_editor::Editor::allocate_id`] 分配，不是任何文档的标识。
     pub doc: DocumentId,
     /// 预览页面跟随的文档，独立于文件页面。
     pub(super) preview: Option<Box<super::preview_pages::Source>>,
     /// 是否为侧栏页面。
     pub sidebar: bool,
+    /// 是否为面板页面。
+    pub panel: bool,
     /// 插件标识。
     pub plugin: String,
     /// 插件内的页面标识。
@@ -296,6 +298,39 @@ fn new_field(text: Arc<String>, multiline: bool, kind: InputKind) -> TextField {
 }
 
 impl PluginPage {
+    /// 没有标签的页面：`panel` 为真时放在面板中，否则放在侧栏中。`doc` 由
+    /// [`winc_editor::Editor::allocate_id`] 分配。
+    pub(super) fn docked_new(doc: DocumentId, plugin: &str, page: &str, panel: bool) -> Self {
+        Self {
+            doc,
+            sidebar: !panel,
+            panel,
+            preview: None,
+            plugin: plugin.to_owned(),
+            page: page.to_owned(),
+            file: None,
+            editing: Editing::Inactive,
+            fields_dirty: false,
+            local_revision: 0,
+            disk: None,
+            frozen: None,
+            checkpoint: None,
+            state: PageState::Starting,
+            scroll: 0.0,
+            focus: None,
+            inputs: Vec::new(),
+            live: 0,
+            field_bytes: 0,
+            view: PageView::default(),
+            controls: Controls::default(),
+        }
+    }
+
+    /// 页面是否停靠在侧栏或面板中，而不在编辑区的标签里。
+    pub(crate) fn docked(&self) -> bool {
+        self.sidebar || self.panel
+    }
+
     /// 新内容须保留正在组字的输入框、输入类型和可见性。
     pub(super) fn keeps_input(
         &self,
@@ -598,6 +633,8 @@ pub(crate) struct PluginPages {
     pub(super) reported: Option<(DocumentId, Arc<str>)>,
     /// 按声明顺序排列的侧栏视图和各视图的页面。
     pub(super) sidebar_views: Vec<crate::layout::SidebarView>,
+    /// 编辑区右边的面板。
+    pub(super) panel: super::panel::PanelState,
     /// 按视图序号查找插件标识和页面声明。
     pub(super) views: std::collections::HashMap<u32, (String, code::CodePage)>,
     /// 下一个新侧栏页面的视图序号。
@@ -644,6 +681,7 @@ impl PluginPages {
             PluginPage {
                 doc,
                 sidebar: false,
+                panel: false,
                 preview: None,
                 plugin: plugin.to_owned(),
                 page: page.to_owned(),
@@ -1033,7 +1071,7 @@ impl PluginPages {
     pub(crate) fn find(&self, plugin: &str, page: &str, file: Option<&Path>) -> Option<DocumentId> {
         (self.pages.iter())
             .find(|open| {
-                !open.sidebar
+                !open.docked()
                     && open.preview.is_none()
                     && open.plugin == plugin
                     && open.page == page
@@ -1142,8 +1180,8 @@ impl PluginPages {
         Some(removed)
     }
 
-    /// 加入侧栏页面 `page`。
-    pub(crate) fn push_sidebar(&mut self, page: PluginPage) {
+    /// 加入侧栏或面板页面 `page`。
+    pub(crate) fn push_docked(&mut self, page: PluginPage) {
         self.positions.insert(page.doc, self.pages.len());
         let dir = self.directory.entry(page.plugin.clone()).or_default();
         dir.tabs
@@ -1154,8 +1192,8 @@ impl PluginPages {
         self.pages.push(page);
     }
 
-    /// 插件 `plugin` 的侧栏页面 `page` 的标识，尚未显示过时为 `None`。
-    pub(crate) fn sidebar(&self, plugin: &str, page: &str) -> Option<DocumentId> {
+    /// 插件 `plugin` 的侧栏或面板页面 `page` 的标识，尚未显示过时为 `None`。
+    pub(crate) fn docked(&self, plugin: &str, page: &str) -> Option<DocumentId> {
         self.directory
             .get(plugin)?
             .tabs
@@ -1163,7 +1201,7 @@ impl PluginPages {
             .iter()
             .copied()
             .map(DocumentId)
-            .find(|&doc| self.get(doc).is_some_and(|p| p.sidebar))
+            .find(|&doc| self.get(doc).is_some_and(PluginPage::docked))
     }
 
     /// 侧栏页面当前登记的视图序号。
@@ -1230,7 +1268,7 @@ impl App {
             .pages
             .iter()
             .filter(|open| {
-                !open.sidebar
+                !open.docked()
                     && open.preview.is_none()
                     && self.editor.page_index(open.doc).is_none()
             })

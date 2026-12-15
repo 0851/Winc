@@ -71,7 +71,12 @@ pub(super) fn capability() -> Json {
         ("version", number(1)),
         (
             "placements",
-            Json::Array(vec![string("tab"), string("sidebar"), string("preview")]),
+            Json::Array(vec![
+                string("tab"),
+                string("sidebar"),
+                string("panel"),
+                string("preview"),
+            ]),
         ),
         ("features", Json::Array(features)),
         (
@@ -500,7 +505,7 @@ impl App {
             if m.pane == panes.focused || m.retired {
                 continue;
             }
-            let Some(page) = plugins.pages.get_mut(m.doc).filter(|p| !p.sidebar) else {
+            let Some(page) = plugins.pages.get_mut(m.doc).filter(|p| !p.docked()) else {
                 continue;
             };
             m.port.offset = page.view.offset(&m.id, f32::MAX, false);

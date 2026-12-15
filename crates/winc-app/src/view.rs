@@ -209,6 +209,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
     // 拆分后最后画前台窗格：浮层和各区域记下的位置都是它的。
     app.draw_panes(|app, front| draw_pane(app, frame, front));
+    plugin_page::draw_plugin_panel(app, frame);
     app.finish_page_frame();
     draw_pane_dividers(app, frame);
     // 窗格增减后，变化之前的画面在新布局上淡出。
@@ -385,7 +386,7 @@ fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool, sidebar: 
     if editor {
         round_editor_corners(app, frame);
     }
-    for card in [l.terminal, l.other_terminal] {
+    for card in [l.terminal, l.other_terminal, l.plugin_panel] {
         if card.h > 0.0 && card.w > 0.0 {
             round_island(app, frame, card);
         }

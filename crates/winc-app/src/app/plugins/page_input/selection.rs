@@ -100,7 +100,7 @@ impl App {
             return !link;
         }
         let (x, y) = self.pointer.mouse;
-        let Some(doc) = self.page_at(x, y).or_else(|| self.sidebar_page_at(x, y)) else {
+        let Some(doc) = self.page_at(x, y).or_else(|| self.docked_page_at(x, y)) else {
             return false;
         };
         let area = self.page_area(doc);

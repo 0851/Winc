@@ -439,7 +439,7 @@ impl App {
         let pos = self.pointer.mouse;
         let doc = self
             .page_at(pos.0, pos.1)
-            .or_else(|| self.sidebar_page_at(pos.0, pos.1));
+            .or_else(|| self.docked_page_at(pos.0, pos.1));
         let view = doc.and_then(|doc| self.under(doc, pos));
         let Some(v) = self.views_mut() else {
             return false;

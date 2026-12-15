@@ -1077,9 +1077,10 @@ impl App {
         if changed.is_empty() {
             return;
         }
-        let visible = self
-            .shown_sidebar_page()
-            .is_some_and(|doc| changed.contains(&doc))
+        let visible = [self.shown_sidebar_page(), self.shown_panel_page()]
+            .into_iter()
+            .flatten()
+            .any(|doc| changed.contains(&doc))
             || self.plugins.as_ref().is_some_and(|p| {
                 p.previews
                     .visible(&self.editor)

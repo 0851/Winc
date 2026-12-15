@@ -181,7 +181,7 @@ impl App {
         else {
             return;
         };
-        let existing = (self.plugins.as_ref()).and_then(|p| p.pages.sidebar(&plugin, &page));
+        let existing = (self.plugins.as_ref()).and_then(|p| p.pages.docked(&plugin, &page));
         let opened = existing.is_none();
         let doc = match existing {
             Some(doc) => doc,
@@ -197,28 +197,8 @@ impl App {
                     );
                     return;
                 }
-                plugins.pages.push_sidebar(PluginPage {
-                    doc,
-                    sidebar: true,
-                    preview: None,
-                    plugin: plugin.clone(),
-                    page: page.clone(),
-                    file: None,
-                    editing: Default::default(),
-                    fields_dirty: false,
-                    local_revision: 0,
-                    disk: None,
-                    frozen: None,
-                    checkpoint: None,
-                    state: PageState::Starting,
-                    scroll: 0.0,
-                    focus: None,
-                    inputs: Vec::new(),
-                    live: 0,
-                    field_bytes: 0,
-                    view: Default::default(),
-                    controls: Default::default(),
-                });
+                let page = PluginPage::docked_new(doc, &plugin, &page, false);
+                plugins.pages.push_docked(page);
                 doc
             }
         };
@@ -242,7 +222,7 @@ impl App {
         }
         let pages = &self.plugins.as_ref()?.pages;
         let (plugin, page) = pages.views.get(&id)?;
-        pages.sidebar(plugin, &page.id)
+        pages.docked(plugin, &page.id)
     }
 
     /// 侧栏页面占据的区域：侧栏中标题行以下的部分。
@@ -258,24 +238,32 @@ impl App {
         self.sidebar_page_area().contains(x, y).then_some(doc)
     }
 
-    /// 页面 `doc` 绘制的区域：侧栏页面为 [`App::sidebar_page_area`]，其余为编辑区。
+    /// 页面 `doc` 绘制的区域：侧栏页面为 [`App::sidebar_page_area`]，面板页面为
+    /// [`App::panel_page_area`]，其余为编辑区。
     pub(in crate::app) fn page_area(&self, doc: DocumentId) -> Rect {
-        match self.plugin_page(doc).is_some_and(|page| page.sidebar) {
-            true => self.sidebar_page_area(),
-            false if self.preview_page() == Some(doc) => self.preview_page_area(),
-            false => self.layout.editor,
+        let page = self.plugin_page(doc);
+        if page.is_some_and(|page| page.sidebar) {
+            self.sidebar_page_area()
+        } else if page.is_some_and(|page| page.panel) {
+            self.panel_page_area()
+        } else if self.preview_page() == Some(doc) {
+            self.preview_page_area()
+        } else {
+            self.layout.editor
         }
     }
 
-    /// 页面 `doc` 不在输入框中时的键盘焦点：侧栏页面为 [`Focus::SidebarPage`]，其余为编辑区。
+    /// 页面 `doc` 不在输入框中时的键盘焦点：侧栏页面为 [`Focus::SidebarPage`]，面板页面为
+    /// [`Focus::PanelPage`]，其余为编辑区。
     pub(crate) fn page_home_focus(&self, doc: DocumentId) -> Focus {
-        match self.plugin_page(doc).is_some_and(|page| page.sidebar) {
-            true => Focus::SidebarPage,
-            false => Focus::Editor,
+        match self.plugin_page(doc) {
+            Some(page) if page.sidebar => Focus::SidebarPage,
+            Some(page) if page.panel => Focus::PanelPage,
+            _ => Focus::Editor,
         }
     }
 
-    /// 键盘作用的插件页面：焦点在侧栏页面或它的输入框上时为侧栏中的页面，否则为当前标签中的
+    /// 键盘作用的插件页面：焦点在侧栏或面板页面或它的输入框上时为该页面，否则为当前标签中的
     /// 页面。都不是时为 `None`。
     pub(crate) fn keyboard_page(&self) -> Option<DocumentId> {
         if self.focus == Focus::PageField {
@@ -291,6 +279,9 @@ impl App {
         }
         if self.focus == Focus::SidebarPage {
             return self.shown_sidebar_page();
+        }
+        if self.focus == Focus::PanelPage {
+            return self.shown_panel_page();
         }
         if self.preview_has_focus() {
             return self.preview_page();
@@ -311,17 +302,23 @@ impl App {
         }
     }
 
-    /// 页面 `doc` 是否正在显示：它是当前标签，或是侧栏正在显示的页面。
+    /// 页面 `doc` 是否正在显示：它是当前标签，或是侧栏、面板正在显示的页面。
     pub(in crate::app) fn page_visible(&self, doc: DocumentId) -> bool {
         self.editor.active().is_some_and(|active| active.id == doc)
             || self.preview_page() == Some(doc)
             || self.shown_sidebar_page() == Some(doc)
+            || self.shown_panel_page() == Some(doc)
     }
 
-    /// 处理键盘焦点在侧栏页面上时的按键 `event`。页面不再显示时焦点回到编辑区。没有焦点节点
-    /// 时 `Esc` 把焦点交回编辑区，其余按键同标签中的页面。
+    /// 处理键盘焦点在侧栏页面上时的按键 `event`，见 [`App::on_key_docked_page`]。
     pub(in crate::app) fn on_key_sidebar_page(&mut self, event: &KeyEvent) {
-        let Some(doc) = self.shown_sidebar_page() else {
+        self.on_key_docked_page(self.shown_sidebar_page(), event);
+    }
+
+    /// 处理键盘焦点在停靠页面 `doc` 上时的按键 `event`。页面不再显示时焦点回到编辑区。没有
+    /// 焦点节点时 `Esc` 把焦点交回编辑区，其余按键同标签中的页面。
+    pub(in crate::app) fn on_key_docked_page(&mut self, doc: Option<DocumentId>, event: &KeyEvent) {
+        let Some(doc) = doc else {
             self.set_focus(Focus::Editor);
             return;
         };
@@ -358,6 +355,7 @@ impl App {
         {
             return;
         }
+        self.panel_pages_changed();
         let mut gone = Vec::new();
         if let Some(plugins) = self.plugins.as_mut() {
             let pages = &mut plugins.pages;
@@ -406,12 +404,12 @@ impl App {
         self.forget_plugin_page(doc);
     }
 
-    /// 窗口关闭：去掉各侧栏页面，并告诉插件页面已关闭。
+    /// 窗口关闭：去掉各侧栏和面板页面，并告诉插件页面已关闭。
     pub(in crate::app) fn close_sidebar_pages(&mut self) {
         let docs: Vec<DocumentId> = (self.plugins.as_ref())
             .map(|plugins| {
-                let sidebar = plugins.pages.iter().filter(|page| page.sidebar);
-                sidebar.map(|page| page.doc).collect()
+                let docked = plugins.pages.iter().filter(|page| page.docked());
+                docked.map(|page| page.doc).collect()
             })
             .unwrap_or_default();
         for doc in docs {

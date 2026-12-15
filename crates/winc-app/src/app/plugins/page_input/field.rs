@@ -208,7 +208,7 @@ impl App {
     }
 
     /// 处理键盘焦点在页面输入框中时的按键 `event`：先由 [`Self::page_field_key`] 处理，其余
-    /// 交给输入框。输入框已不在页面上时键盘输入回到页面，按键交给页面所在的编辑区或侧栏页面。
+    /// 交给输入框。输入框已不在页面上时键盘输入回到页面，按键交给页面所在的编辑区、侧栏或面板。
     pub(in crate::app) fn on_key_page_field(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
         if !self.page_field_shown() {
             let Some(doc) = self.keyboard_page() else {
@@ -220,6 +220,7 @@ impl App {
             self.set_focus(home);
             match home {
                 Focus::SidebarPage => self.on_key_sidebar_page(event),
+                Focus::PanelPage => self.on_key_panel_page(event),
                 _ => self.on_key_editor(&EditorKey::of(event), cmd),
             }
             return;

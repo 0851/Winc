@@ -88,7 +88,8 @@ impl App {
             | Focus::CommitList
             | Focus::Outline
             | Focus::Terminal
-            | Focus::SidebarPage => None,
+            | Focus::SidebarPage
+            | Focus::PanelPage => None,
         }
     }
 

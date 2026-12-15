@@ -38,6 +38,7 @@ pub(crate) mod nearest;
 pub(crate) mod page_images;
 pub(crate) mod page_input;
 pub(crate) mod pages;
+mod panel;
 mod platforms;
 mod preview_pages;
 pub(in crate::app) mod problems;

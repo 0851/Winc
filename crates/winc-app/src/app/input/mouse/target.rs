@@ -99,6 +99,7 @@ impl App {
         let l = &self.layout;
         let mut client = vec![
             l.sidebar_button,
+            l.plugin_panel,
             l.terminal_divider,
             l.other_terminal_divider,
             l.split_divider,
@@ -724,7 +725,8 @@ impl App {
         if let Some(group) = self.terminal_list_edge_at(x, y) {
             return Target::TerminalListEdge(group);
         }
-        if y < TOP_BAR_END {
+        // 插件面板在顶栏所在的一行里也不拖动窗口。
+        if y < TOP_BAR_END && !l.plugin_panel.contains(x, y) {
             // 前台以外窗格的标签栏控件：按下时先切换到该窗格（见 `on_mouse_down`）。
             if self.background_tab_controls().any(|r| r.contains(x, y)) {
                 return Target::Blocked;
@@ -917,7 +919,7 @@ impl App {
             }
         };
         if self.plugins.is_some()
-            && let Some(doc) = self.page_at(x, y).or_else(|| self.sidebar_page_at(x, y))
+            && let Some(doc) = self.page_at(x, y).or_else(|| self.docked_page_at(x, y))
         {
             let (revision, view, ..) = self.page_hit_stamp(doc);
             return self

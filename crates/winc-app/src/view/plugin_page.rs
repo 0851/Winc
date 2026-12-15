@@ -64,7 +64,20 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     draw_panel(app, frame, doc, area);
 }
 
-/// 预览与侧栏共用页面布局和进程状态。
+/// 绘制编辑区右边的面板：卡片底色，以及正在显示的插件页面。
+pub(in crate::view) fn draw_plugin_panel(app: &mut App, frame: &mut Frame<'_>) {
+    let card = app.layout.plugin_panel;
+    if card.w <= 0.0 || card.h <= 0.0 {
+        return;
+    }
+    frame.surface(card, app.palette.editor_bg);
+    let area = app.panel_page_area();
+    if let Some(doc) = app.shown_panel_page() {
+        draw_panel(app, frame, doc, area);
+    }
+}
+
+/// 预览、侧栏和面板共用页面布局和进程状态。
 pub(in crate::view) fn draw_panel(
     app: &mut App,
     frame: &mut Frame<'_>,

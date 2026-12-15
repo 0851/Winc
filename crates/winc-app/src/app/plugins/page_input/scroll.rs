@@ -59,6 +59,7 @@ impl App {
     pub(in crate::app) fn drag_page_bar(&mut self, bar: Scrollbar, y: f32, grab: f32) {
         for doc in [
             self.shown_sidebar_page(),
+            self.shown_panel_page(),
             self.editor.active().map(|d| d.id),
         ]
         .into_iter()

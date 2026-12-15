@@ -14,7 +14,7 @@ impl App {
         let pages = &mut plugins.pages;
         let next = doc.and_then(|doc| {
             let page = pages.get(doc)?;
-            let pane = (!page.sidebar).then_some(self.editor.panes.focused);
+            let pane = (!page.docked()).then_some(self.editor.panes.focused);
             Some((doc, pane))
         });
         if pages.interaction.map(|(id, pane, _)| (id, pane)) != next {
@@ -49,7 +49,7 @@ impl App {
     fn page_with_keyboard(&self) -> Option<DocumentId> {
         if !matches!(
             self.focus,
-            Focus::PageField | Focus::Editor | Focus::SidebarPage
+            Focus::PageField | Focus::Editor | Focus::SidebarPage | Focus::PanelPage
         ) || self.page_covered()
         {
             return None;
@@ -133,6 +133,7 @@ impl App {
         if self.page_with_keyboard() != Some(doc)
             || pane.is_some_and(|pane| pane != self.editor.panes.focused)
             || page.sidebar && (!self.sidebar_open() || self.shown_sidebar_page() != Some(doc))
+            || page.panel && self.shown_panel_page() != Some(doc)
             || tree.visible(&id, &page.view).is_none()
         {
             return Err(Failure::PageDenied);
@@ -267,7 +268,7 @@ impl App {
     fn page_control(&self) -> Option<(DocumentId, Arc<str>)> {
         if !matches!(
             self.focus,
-            Focus::Editor | Focus::PageField | Focus::SidebarPage
+            Focus::Editor | Focus::PageField | Focus::SidebarPage | Focus::PanelPage
         ) {
             return None;
         }

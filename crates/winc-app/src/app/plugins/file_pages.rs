@@ -262,6 +262,7 @@ impl App {
                 opens: opens.iter().map(|&each| each.to_owned()).collect(),
                 preview: None,
                 sidebar: false,
+                panel: false,
                 icon: None,
             }],
             settings: winc_config::Json::Object(std::collections::BTreeMap::new()),

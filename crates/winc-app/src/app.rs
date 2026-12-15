@@ -594,6 +594,8 @@ pub enum Focus {
     PageField,
     /// 侧栏中的插件页面：按键在按钮、链接和输入框之间移动焦点并滚动页面。
     SidebarPage,
+    /// 编辑区右边面板中的插件页面，按键的处理同侧栏中的页面。
+    PanelPage,
 }
 
 impl Focus {
@@ -609,6 +611,7 @@ impl Focus {
                 | Focus::Outline
                 | Focus::Terminal
                 | Focus::SidebarPage
+                | Focus::PanelPage
         )
     }
 

@@ -31,7 +31,10 @@ impl App {
         }
         if matches!(action, Copy | SelectAll)
             && self.plugins.is_some()
-            && matches!(self.focus, Focus::Editor | Focus::SidebarPage)
+            && matches!(
+                self.focus,
+                Focus::Editor | Focus::SidebarPage | Focus::PanelPage
+            )
             && let Some(doc) = self.keyboard_page()
         {
             self.page_text_action(doc, action == SelectAll);
@@ -42,7 +45,10 @@ impl App {
         }
         if matches!(action, Undo | Redo)
             && self.plugins.is_some()
-            && matches!(self.focus, Focus::Editor | Focus::SidebarPage)
+            && matches!(
+                self.focus,
+                Focus::Editor | Focus::SidebarPage | Focus::PanelPage
+            )
             && self.ink_history(action == Redo)
         {
             return true;

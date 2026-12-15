@@ -491,7 +491,7 @@ impl App {
                     | Target::Tree(_)
                     | Target::Scrollbar(Scrollbar::Page(_), _)
             )
-            && let Some(doc) = self.page_at(x, y).or_else(|| self.sidebar_page_at(x, y))
+            && let Some(doc) = self.page_at(x, y).or_else(|| self.docked_page_at(x, y))
         {
             self.page_interaction(Some(doc));
             if !matches!(target, Target::Scrollbar(..)) {

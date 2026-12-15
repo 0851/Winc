@@ -111,6 +111,10 @@ pub struct Layout {
     pub other_terminal: Rect,
     /// 编辑区和另一侧终端面板之间的间距，拖动时调整该面板尺寸。
     pub other_terminal_divider: Rect,
+    /// 窗口最右边的插件面板卡片，收起时尺寸为 0。由 `App::relayout` 计算。
+    pub plugin_panel: Rect,
+    /// 编辑区和插件面板之间的间距，拖动时调整面板宽度。
+    pub plugin_panel_divider: Rect,
     /// 编辑区一栏（顶栏那一行连同下面的编辑区），终端面板最大化时铺满这一栏；面板关闭时尺寸
     /// 为 0。
     pub column: Rect,
@@ -255,6 +259,8 @@ impl Layout {
             terminal_divider: Rect::default(),
             other_terminal: Rect::default(),
             other_terminal_divider: Rect::default(),
+            plugin_panel: Rect::default(),
+            plugin_panel_divider: Rect::default(),
             column: Rect::default(),
             git_panel: Rect::default(),
             git_divider: Rect::default(),
