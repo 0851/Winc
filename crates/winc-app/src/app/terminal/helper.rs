@@ -975,9 +975,13 @@ impl App {
                     tab.process = name;
                 }
             }
-            FromHelper::Exited { tab: id, code } => {
+            FromHelper::Exited {
+                tab: id,
+                code,
+                signal,
+            } => {
                 let mut again = None;
-                self.run_tab_exited(id, code);
+                self.run_tab_exited(id, code, signal);
                 let t = &mut self.terminal;
                 if let Some(tab) = t.by_id(id) {
                     tab.ended = Some(TabEnd::Exited(code));

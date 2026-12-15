@@ -399,10 +399,10 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/openTerminal", "cwd env title show id"),
                 (
                     "winc/terminalOutput",
-                    "limit output truncated exitStatus exitStatus.code",
+                    "limit output truncated exitStatus exitStatus.code exitStatus.signal",
                 ),
-                ("winc/waitTerminal", "code"),
-                ("winc/terminalExited", "id code"),
+                ("winc/waitTerminal", "code signal"),
+                ("winc/terminalExited", "id code signal"),
                 ("winc/setDirty", "page tab dirty version edits checkpoint"),
                 ("winc/setFileMarks", "replace"),
                 (

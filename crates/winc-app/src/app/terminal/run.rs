@@ -981,8 +981,8 @@ impl App {
     }
 
     /// 编号是 `id` 的运行配置标签的程序退出了：不在眼前时用标签上的小点提醒，失败时再提示一声。
-    pub(super) fn run_tab_exited(&mut self, id: u16, code: i32) {
-        self.code_terminal_exited(id, Some(code));
+    pub(super) fn run_tab_exited(&mut self, id: u16, code: i32, signal: Option<u8>) {
+        self.code_terminal_exited(id, Some(code), signal);
         if self.code_owns_terminal(id) {
             return;
         }

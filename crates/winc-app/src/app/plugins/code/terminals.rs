@@ -63,14 +63,53 @@ pub(super) enum TerminalRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Exit {
     code: Option<i32>,
+    /// 终止程序的信号名，不是被信号终止或名字未知时为 `None`。
+    signal: Option<&'static str>,
 }
 
 impl Exit {
     /// 写入 `winc/waitTerminal` 的结果、`exitStatus` 与 `winc/terminalExited` 的字段。
     fn fields(self) -> Vec<(&'static str, Json)> {
         let code = self.code.map(|code| Json::Number(f64::from(code)));
-        code.map(|code| ("code", code)).into_iter().collect()
+        let signal = self
+            .signal
+            .map_or(Json::Null, |name| Json::String(name.into()));
+        (code.map(|code| ("code", code)).into_iter())
+            .chain([("signal", signal)])
+            .collect()
     }
+}
+
+/// 信号编号 `signal` 的名字；Windows 上没有信号，其他平台不认识的编号也没有名字。
+#[cfg(unix)]
+fn signal_name(signal: u8) -> Option<&'static str> {
+    Some(match libc::c_int::from(signal) {
+        libc::SIGHUP => "SIGHUP",
+        libc::SIGINT => "SIGINT",
+        libc::SIGQUIT => "SIGQUIT",
+        libc::SIGILL => "SIGILL",
+        libc::SIGTRAP => "SIGTRAP",
+        libc::SIGABRT => "SIGABRT",
+        libc::SIGBUS => "SIGBUS",
+        libc::SIGFPE => "SIGFPE",
+        libc::SIGKILL => "SIGKILL",
+        libc::SIGUSR1 => "SIGUSR1",
+        libc::SIGSEGV => "SIGSEGV",
+        libc::SIGUSR2 => "SIGUSR2",
+        libc::SIGPIPE => "SIGPIPE",
+        libc::SIGALRM => "SIGALRM",
+        libc::SIGTERM => "SIGTERM",
+        libc::SIGXCPU => "SIGXCPU",
+        libc::SIGXFSZ => "SIGXFSZ",
+        libc::SIGSYS => "SIGSYS",
+        _ => return None,
+    })
+}
+
+/// Windows 上没有信号。
+#[cfg(not(unix))]
+fn signal_name(_: u8) -> Option<&'static str> {
+    None
 }
 
 /// 插件持有的一个终端。
@@ -467,7 +506,7 @@ impl App {
         let entry = terminals.entry(n)?;
         let (tab, alive) = (entry.tab, entry.exit.is_none());
         if alive && self.stop_plugin_terminal(tab) {
-            self.code_terminal_exited(tab, None);
+            self.code_terminal_exited(tab, None, None);
         }
         Ok(empty())
     }
@@ -533,16 +572,24 @@ impl App {
         plugins.code.running.values().any(owns)
     }
 
-    /// 编号是 `tab` 的终端中的程序结束了，`code` 是退出码，状态未知时为 `None`：告诉所属的
-    /// 插件，并应答等待它的请求。
-    pub(in crate::app) fn code_terminal_exited(&mut self, tab: u16, code: Option<i32>) {
+    /// 编号是 `tab` 的终端中的程序结束了，`code` 是退出码，状态未知时为 `None`，`signal` 是终止
+    /// 程序的信号编号：告诉所属的插件，并应答等待它的请求。
+    pub(in crate::app) fn code_terminal_exited(
+        &mut self,
+        tab: u16,
+        code: Option<i32>,
+        signal: Option<u8>,
+    ) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
         let found = plugins.code.running.iter_mut().find_map(|(name, process)| {
             let entry = (process.terminals.list.iter_mut())
                 .find(|entry| entry.tab == tab && entry.exit.is_none())?;
-            let exit = Exit { code };
+            let exit = Exit {
+                code,
+                signal: signal.and_then(signal_name),
+            };
             entry.exit = Some(exit);
             Some((
                 name.clone(),
@@ -565,7 +612,7 @@ impl App {
 
     /// 编号是 `tab` 的终端标签不在了：仍在运行的程序视为已结束，等待它的内容的请求失败。
     pub(in crate::app) fn code_terminal_gone(&mut self, tab: u16) {
-        self.code_terminal_exited(tab, None);
+        self.code_terminal_exited(tab, None, None);
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };

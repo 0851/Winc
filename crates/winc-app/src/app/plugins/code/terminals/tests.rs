@@ -38,7 +38,7 @@ fn terminals_are_reachable_only_by_their_owner() {
     let sent = app.code_fake_sent("acme.b");
     assert_eq!(sent.len(), methods.len());
     assert!(sent.iter().all(|body| body.contains("-32010")));
-    app.code_terminal_exited(7, Some(3));
+    app.code_terminal_exited(7, Some(3), None);
     assert!(app.code_fake_sent("acme.b").is_empty());
     let sent = app.code_fake_sent("acme.a");
     assert_eq!(sent.len(), 1);
