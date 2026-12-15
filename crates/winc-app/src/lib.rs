@@ -408,7 +408,9 @@ pub fn run() {
     winc_editor::proxy::configure(&app.config);
     app.store.config_path = config_path;
     app.config_notice(&problems);
-    app.git.commit.set_flat(!state.commit_tree);
+    app.git
+        .commit
+        .set_flat(!app.config.git_commit_tree.unwrap_or(state.commit_tree));
     let sort = crate::app::CommitSort::from_key(&state.commit_sort);
     app.git.commit.set_sort(sort);
     app.editor.diff_unified = app.config.diff_inline == Some(true);

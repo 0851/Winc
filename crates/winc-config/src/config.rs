@@ -476,6 +476,8 @@ pub struct Config {
     /// 自建平台的域名（小写）→ 平台（`github`、`gitlab`、`bitbucket`、`gitea`），决定提交、分支的
     /// 网页链接怎么写；没写的域名按名字判断。
     pub git_forges: BTreeMap<String, String>,
+    /// 提交视图的更改列表是否按目录树显示，默认为否（平铺显示）。
+    pub git_commit_tree: Option<bool>,
     /// 提交视图是否使用暂存区视图（按暂存区分组，提交暂存区的内容），默认为否，用勾选决定提交的
     /// 内容。
     pub git_staging_area: Option<bool>,

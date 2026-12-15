@@ -54,6 +54,7 @@ impl App {
         let diff_layout = old.diff_inline != new.diff_inline;
         let diff_collapse = old.diff_collapse_unchanged != new.diff_collapse_unchanged;
         let diff_indent = old.diff_indent_heuristic != new.diff_indent_heuristic;
+        let commit_tree = old.git_commit_tree != new.git_commit_tree;
         let staging_view = old.git_staging_area != new.git_staging_area;
         let combined_view = old.git_combined_diff != new.git_combined_diff;
         let language = old.language != new.language;
@@ -164,6 +165,14 @@ impl App {
         }
         if diff_layout {
             self.apply_diff_layout();
+        }
+        if commit_tree {
+            // 重置回默认（配置中移除 `git.commitTree`）时同步清掉旧状态文件里的残留值，
+            // 避免回退到旧状态文件导致重置不生效。
+            if self.config.git_commit_tree.is_none() && self.state.commit_tree {
+                self.update_state(|state| state.commit_tree = false);
+            }
+            self.apply_commit_layout();
         }
         if staging_view {
             self.apply_staging_view();

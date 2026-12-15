@@ -100,7 +100,7 @@ impl App {
             Setting::GitGenerateCommitMessage => {
                 self.config.git_generate_commit_message == Some(true)
             }
-            Setting::GitTree => !self.git.commit.flat(),
+            Setting::GitTree => self.git_commit_tree_on(),
             Setting::GitStagingArea => self.config.git_staging_area == Some(true),
             Setting::GitConfirmCommitAll => self.config.git_confirm_commit_all != Some(false),
             Setting::GitCombinedDiff => self.config.git_combined_diff == Some(true),
@@ -268,8 +268,7 @@ impl App {
                 }
             }
             Setting::GitTrustAllRepositories => self.config.git_trust_all_repositories = Some(on),
-            Setting::GitTree if on == self.git.commit.flat() => self.toggle_commit_layout(),
-            Setting::GitTree => {}
+            Setting::GitTree => self.config.git_commit_tree = Some(on),
             Setting::GitStagingArea => self.config.git_staging_area = Some(on),
             Setting::GitConfirmCommitAll => self.config.git_confirm_commit_all = Some(on),
             Setting::GitCombinedDiff => self.config.git_combined_diff = Some(on),
@@ -361,6 +360,9 @@ impl App {
         }
         if setting == Setting::DiffIndentHeuristic {
             self.apply_diff_indent_heuristic();
+        }
+        if setting == Setting::GitTree {
+            self.apply_commit_layout();
         }
         if setting == Setting::GitStagingArea {
             self.apply_staging_view();

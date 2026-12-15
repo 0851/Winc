@@ -160,6 +160,7 @@ impl Setting {
             S::GitLineCounts => "git.lineCounts",
             S::GitAutoFetch => "git.autoFetch",
             S::GitLogAllBranches => "git.logAllBranches",
+            S::GitTree => "git.commitTree",
             S::GitStagingArea => "git.stagingArea",
             S::GitConfirmCommitAll => "git.confirmCommitAll",
             S::PluginsModule => "plugins.enabled",
@@ -191,8 +192,7 @@ impl Setting {
             | S::HostServerDir
             | S::HostEnv(_)
             | S::AddHostEnv => return None,
-            S::GitTree
-            | S::FormatCommand(_)
+            S::FormatCommand(_)
             | S::FixCommand(_)
             | S::AddLanguage
             | S::AddLspLanguage

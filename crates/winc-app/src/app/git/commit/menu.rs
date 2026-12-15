@@ -264,18 +264,27 @@ impl App {
         self.git_commit_resumed();
     }
 
-    /// 在按目录排成树和平铺之间切换更改列表。
-    ///
-    /// 记进状态文件：以后打开的窗口、下次启动都用同一种显示方式。
+    /// 提交视图是否按目录树显示更改列表：优先读配置 `git.commitTree`，未配置时兼容旧状态文件。
+    pub(crate) fn git_commit_tree_on(&self) -> bool {
+        self.config
+            .git_commit_tree
+            .unwrap_or(self.state.commit_tree)
+    }
+
+    /// 在按目录排成树和平铺之间切换更改列表：与设置中「Git」一页的「树形显示更改」是同一项（`git.commitTree`）。
     pub(in crate::app) fn toggle_commit_layout(&mut self) {
-        let flat = !self.git.commit.flat();
+        self.settings_toggle(crate::layout::Setting::GitTree);
+    }
+
+    /// 按设置使提交视图按目录树或平铺显示更改列表。
+    pub(in crate::app) fn apply_commit_layout(&mut self) {
+        let flat = !self.git_commit_tree_on();
         self.git.commit.set_flat(flat);
         // 展开、收起动画保存着旧模式的行，切换后立即按新模式绘制。
         self.git.commit.motion = None;
         self.git.commit.fold_motion = None;
         self.git.commit.shift = None;
         self.git.commit.overflow = None;
-        self.update_state(move |state| state.commit_tree = !flat);
         self.git.commit.scroll = self.git.commit.scroll.min(self.commit_max_scroll());
         self.reveal_commit_selection();
         self.request_redraw();
