@@ -21,7 +21,7 @@ use winc_pty::width::cells;
 use super::*;
 use crate::app::Focus;
 use crate::app::MARK_W;
-use crate::app::terminal::strip::{TAB_GAP, TAB_MIN};
+use crate::app::terminal::strip::{TAB_GAP, TAB_STANDARD};
 use crate::app::terminal::{
     BAND_X, BlockHit, Dock, FIND_OPTIONS_MIN, FindPart, HeaderHit, TabEnd, TermTab, ViewRow,
     format_duration, header_height, tab_inset,
@@ -30,11 +30,23 @@ use crate::theme::{BUTTON, BUTTON_GAP, BUTTON_SMALL, RADIUS_TAB, TOGGLE_W, reada
 
 /// 标签栏上一个标签的高度（逻辑像素），与编辑区的标签相同。
 const TAB_H: f32 = crate::theme::TAB_HEIGHT;
+/// 标签左内边距（逻辑像素），与编辑区标签相同。
+pub(super) const TAB_PAD_X: f32 = 10.0;
+/// 状态点的直径（逻辑像素），与编辑区标签的未保存圆点相同。
+const TAB_DOT: f32 = 6.0;
+/// 终端标签文字离左沿的距离（逻辑像素）：左内边距、状态点、间隔 6。状态点的位置总是留着，
+/// 状态变化时标签宽度不变。
+pub(super) const TAB_TEXT_X: f32 = TAB_PAD_X + TAB_DOT + 6.0;
+/// 名字宽 `text`、文字左起 `text_x`（逻辑像素）的标签需要的宽度：名字向上取整，使标签宽度
+/// 和名字可用的宽度都是整数逻辑像素，小数缩放下名字也不会因为舍入少一点点而被省略。
+pub(super) fn tab_width(text: f32, text_x: f32) -> f32 {
+    text.ceil() + text_x + workspace::top_bar::TAB_TAIL
+}
 /// 最右端的按钮离面板右边的距离（逻辑像素），与编辑区标签栏相同。
 const BUTTONS_END: f32 = 8.0;
 /// 横向标签时标签栏至少留给标签的宽度（逻辑像素）：一个标准宽度的标签和「+」。面板更窄时
 /// 依次省去拆分、移到编辑器标签和最大化按钮。
-const TABS_KEPT: f32 = TAB_MIN + TAB_GAP + BUTTON;
+const TABS_KEPT: f32 = TAB_STANDARD + TAB_GAP + BUTTON;
 /// 成功命令色带的不透明度（0–1）：大多数命令都成功，满色的长条会比失败的红色更显眼。
 ///
 /// 取自调参：对照深色和浅色主题，长输出旁的色带可辨认且不抢正文。鼠标悬停时恢复满色。
@@ -1119,22 +1131,27 @@ fn draw_terminal_tab(
         } else {
             p.text_muted
         };
-        draw_tab_label(app, frame, rect, clip, tab.label(), color);
+        draw_tab_label(app, frame, rect, clip, tab.label(), TAB_TEXT_X, color);
     } else {
         draw_tab(
             app,
             frame,
             rect,
             clip,
-            tab.label(),
+            (tab.label(), TAB_TEXT_X),
             (active, hovered),
             color,
         );
     }
-    // 左上角的圆点，颜色见 [`mark_color`]。
+    // 名字左边垂直居中的圆点，颜色见 [`mark_color`]，横向位置与编辑区标签的图标对齐。
     if let Some(dot) = tab.group_mark().map(|mark| mark_color(p, mark)) {
-        let at = Rect::new(rect.x + 3.0, rect.y + 3.0, 5.0, 5.0);
-        frame.rect_clipped(at, 2.5, dot, clip);
+        let at = Rect::new(
+            rect.x + 10.0,
+            rect.y + (rect.h - TAB_DOT) / 2.0,
+            TAB_DOT,
+            TAB_DOT,
+        );
+        frame.rect_clipped(at, TAB_DOT / 2.0, dot, clip);
     }
     let close = workspace::top_bar::tab_close(rect);
     if active || hovered {
@@ -1167,12 +1184,12 @@ fn draw_tab(
     frame: &mut Frame<'_>,
     rect: Rect,
     clip: Rect,
-    label: &str,
+    (label, text_x): (&str, f32),
     (active, hovered): (bool, bool),
     color: Color,
 ) {
     workspace::top_bar::draw_tab_fill(frame, &app.palette, rect, active, hovered, clip);
-    draw_tab_label(app, frame, rect, clip, label, color);
+    draw_tab_label(app, frame, rect, clip, label, text_x, color);
 }
 
 /// 标签 `rect` 上的名字 `label`：路径截掉中间，其余截掉末尾。
@@ -1182,9 +1199,11 @@ fn draw_tab_label(
     rect: Rect,
     clip: Rect,
     label: &str,
+    text_x: f32,
     color: Color,
 ) {
-    let text = Rect::new(rect.x + 10.0, rect.y, rect.w - 32.0, TAB_H);
+    let text_w = rect.w - text_x - workspace::top_bar::TAB_TAIL;
+    let text = Rect::new(rect.x + text_x, rect.y, text_w.max(0.0), TAB_H);
     // 路径的两端都有用；命令和进程名从头读，开头足以辨认。
     let label = if label.contains(['/', '\\']) {
         ellipsize(frame, label, app.fonts.ui, text.w)

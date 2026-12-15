@@ -20,7 +20,7 @@ mod limn_tokens;
 pub mod runtime;
 pub use runtime::{LanguageRegistry, LanguageStatus};
 
-pub use limn_cache::highlight_block;
+pub use limn_cache::{highlight_block, highlight_typst_code};
 
 use std::borrow::Cow;
 

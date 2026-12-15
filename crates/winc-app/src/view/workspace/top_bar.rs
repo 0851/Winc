@@ -59,9 +59,11 @@ struct TabLabel {
     elided: bool,
 }
 
-/// 标签中除文本以外的部分的宽度（逻辑像素）：左内边距 10、文件图标、间隔 7，文本后的间隔 6、
-/// 关闭按钮 16、右内边距 6。
-const TAB_CHROME: f32 = 10.0 + icons::FILE_WIDTH + 7.0 + 6.0 + 16.0 + 6.0;
+/// 标签文本右侧到标签右沿的宽度（逻辑像素）：文本后的间隔 6、关闭按钮 16、右内边距 6。
+pub(in crate::view) const TAB_TAIL: f32 = 6.0 + 16.0 + 6.0;
+
+/// 标签中除文本以外的部分的宽度（逻辑像素）：左内边距 10、文件图标、间隔 7，以及 [`TAB_TAIL`]。
+const TAB_CHROME: f32 = 10.0 + icons::FILE_WIDTH + 7.0 + TAB_TAIL;
 
 /// 文件名与上级目录名之间的间距（逻辑像素）。
 const TAB_FOLDER_GAP: f32 = 6.0;

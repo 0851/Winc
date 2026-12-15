@@ -12,15 +12,16 @@ use std::ops::Range;
 use crate::editing::edit::Change;
 use crate::hash::fnv;
 
-/// 逐行差分允许的最大差异行数（行）。
+/// 单次 Myers 差分允许的最大差异行数（行）。
 ///
-/// 中间不同的行数（删除的与新增的之和）超过该值时不再细分，首尾相同的行之间整段替换。
-/// 回溯需要记录每一步的状态，内存占用与该值的平方成正比：取 1000 时约占 4 MB。
+/// 中间不同的行数（删除的与新增的之和）超过该值时 Myers 放弃，改由 [`anchored`] 按唯一行切成
+/// 更小的区段再差分。回溯需要记录每一步的状态，内存占用与该值的平方成正比：取 1000 时约占 4 MB。
 const MAX_EDITS: usize = 1000;
 /// 差分累计工作量的上限（步）。
 ///
 /// 每处理一条对角线计 1 步，每次相等行的比较再计 1 步。行数很多、差异又很大时
-/// （例如整篇重排的大文件），超过该上限就整段替换，避免格式化的时间耗在差分上。该值取自调参。
+/// （例如整篇重排的大文件），超过该上限 Myers 就放弃，避免格式化的时间耗在差分上。该值取自
+/// 调参。[`anchored`] 切分阶段的各次 Myers 与锚点统计共用同样大小的总预算。
 const MAX_WORK: usize = 20_000_000;
 
 /// 两侧不同的一段：`a` 的行区间被替换为 `b` 的行区间（行号从 0 起，左闭右开）。
@@ -40,8 +41,8 @@ pub struct LineHunk {
 /// 返回从 `old` 到 `new` 的各段改动，按位置从前往后排列。
 ///
 /// 两段文本相同时结果为空。行按去掉换行符后的内容比较：换行符的写法不同（`\n`、`\r\n`、单独的
-/// `\r`）不算改动，有无换行符不同仍算改动。差异太大、超出逐行差分的上限时，首尾相同的行之间
-/// 整段算作一处改动。
+/// `\r`）不算改动，有无换行符不同仍算改动。差异太大、超出逐行差分的上限时，按两侧各只出现
+/// 一次的行切成多个区段分别比较，只有切不开的区段才整段算作一处改动。
 pub fn line_hunks(old: &str, new: &str) -> Vec<LineHunk> {
     line_hunks_with(old, new, false)
 }
@@ -165,7 +166,7 @@ fn word_key(word: &str) -> (&str, usize) {
 
 /// 逐行比较 `a` 和 `b`，返回不同的行区间（行号在 `a`、`b` 中的绝对位置），按位置从前往后排列。
 ///
-/// 先去掉首尾相同的行再差分；差异太大时中间整段算作一处。
+/// 先去掉首尾相同的行再差分。差异太大时按唯一行切分后再差分，切不开的区段整段算作一处。
 fn hunks<T: Hash + Eq>(a: &[T], b: &[T]) -> Vec<Hunk> {
     let prefix = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let suffix = a[prefix..]
@@ -180,7 +181,7 @@ fn hunks<T: Hash + Eq>(a: &[T], b: &[T]) -> Vec<Hunk> {
     }
     let (ia, ib) = intern(a_mid, b_mid);
     diff(&ia, &ib)
-        .unwrap_or_else(|| vec![(0..a_mid.len(), 0..b_mid.len())])
+        .unwrap_or_else(|| anchored(&ia, &ib))
         .into_iter()
         .map(|(ra, rb)| {
             (
@@ -610,8 +611,144 @@ fn intern<T: Hash + Eq>(a: &[T], b: &[T]) -> (Vec<u32>, Vec<u32>) {
 
 /// 用 Myers 差分算法求 `a` 与 `b` 不同的区间，按位置从前往后排列。
 ///
-/// 差异行数超过 [`MAX_EDITS`] 或工作量超过 [`MAX_WORK`] 时返回 `None`，由调用方整段替换。
+/// 差异行数超过 [`MAX_EDITS`] 或工作量超过 [`MAX_WORK`] 时返回 `None`。
 fn diff<T: PartialEq>(a: &[T], b: &[T]) -> Option<Vec<Hunk>> {
+    myers(a, b, MAX_WORK, &mut 0)
+}
+
+/// 在 Myers 差分放弃之后，按两侧各只出现一次的行把 `a` 与 `b` 切成多个区段，分别求不同的区间，
+/// 按位置从前往后排列。
+///
+/// 先取这些唯一行里位置依次递增的最长一列作锚点，锚点之间的区段各自去掉首尾相同的行（锚点
+/// 因此向两侧延伸到相邻的相同行），再交给 Myers。仍然放不进 Myers 的区段在区段内重新统计唯一行
+/// 继续切分，区段内没有锚点时整段算作一处改动。用显式的栈代替递归，栈深不受输入影响。
+///
+/// 每次切分至少去掉一个锚点，区段严格变小。锚点统计的步数（两侧行数之和）与区段内 Myers 的工作量
+/// 合计不超过 [`MAX_WORK`]，用完之后剩余区段不再细分而是整段替换，所以病态输入也能很快结束。
+/// 内存只有统计用的哈希表，Myers 的回溯记录仍受 [`MAX_EDITS`] 限制。
+fn anchored<T: Hash + Eq>(a: &[T], b: &[T]) -> Vec<Hunk> {
+    let mut budget = MAX_WORK;
+    let mut found: Vec<Hunk> = Vec::new();
+    // 栈顶是最靠前的区段。第三项表示该区段是否已经交给 Myers 试过，整体的第一次已经失败过。
+    let mut pending = vec![(0..a.len(), 0..b.len(), true)];
+    while let Some((ra, rb, tried)) = pending.pop() {
+        let prefix = a[ra.clone()]
+            .iter()
+            .zip(&b[rb.clone()])
+            .take_while(|(x, y)| x == y)
+            .count();
+        let suffix = a[ra.start + prefix..ra.end]
+            .iter()
+            .rev()
+            .zip(b[rb.start + prefix..rb.end].iter().rev())
+            .take_while(|(x, y)| x == y)
+            .count();
+        let ra = ra.start + prefix..ra.end - suffix;
+        let rb = rb.start + prefix..rb.end - suffix;
+        if ra.is_empty() && rb.is_empty() {
+            continue;
+        }
+        if ra.is_empty() || rb.is_empty() || budget == 0 {
+            push_hunk(&mut found, ra, rb);
+            continue;
+        }
+        if !tried {
+            let mut work = 0;
+            let result = myers(&a[ra.clone()], &b[rb.clone()], budget, &mut work);
+            budget = budget.saturating_sub(work);
+            if let Some(hunks) = result {
+                for (x, y) in hunks {
+                    push_hunk(
+                        &mut found,
+                        x.start + ra.start..x.end + ra.start,
+                        y.start + rb.start..y.end + rb.start,
+                    );
+                }
+                continue;
+            }
+        }
+        budget = budget.saturating_sub(ra.len() + rb.len());
+        let anchors = unique_anchors(&a[ra.clone()], &b[rb.clone()]);
+        if anchors.is_empty() {
+            push_hunk(&mut found, ra, rb);
+            continue;
+        }
+        let (mut x, mut y) = (ra.start, rb.start);
+        let mut gaps = Vec::with_capacity(anchors.len() + 1);
+        for (i, j) in anchors {
+            let (i, j) = (i + ra.start, j + rb.start);
+            gaps.push((x..i, y..j, false));
+            (x, y) = (i + 1, j + 1);
+        }
+        gaps.push((x..ra.end, y..rb.end, false));
+        pending.extend(gaps.into_iter().rev());
+    }
+    found
+}
+
+/// 追加一处改动，与上一处紧挨着时合并。
+fn push_hunk(found: &mut Vec<Hunk>, ra: Range<usize>, rb: Range<usize>) {
+    match found.last_mut() {
+        Some((last_a, last_b)) if last_a.end == ra.start && last_b.end == rb.start => {
+            last_a.end = ra.end;
+            last_b.end = rb.end;
+        }
+        _ => found.push((ra, rb)),
+    }
+}
+
+/// 返回 `a` 与 `b` 里各只出现一次的相同行的位置对（`a` 中的位置，`b` 中的位置），
+/// 按位置从前往后排列，且两侧的位置都严格递增。
+///
+/// 在这些位置对里用耐心排序求最长的递增子序列，耗时与行数乘对数成正比。
+fn unique_anchors<T: Hash + Eq>(a: &[T], b: &[T]) -> Vec<(usize, usize)> {
+    // 值为 `(a 中出现的次数，b 中出现的次数，b 中的位置)`，只有两侧各出现一次的行才会被用到。
+    let mut seen: HashMap<&T, (u32, u32, usize)> = HashMap::new();
+    for line in a {
+        seen.entry(line).or_default().0 += 1;
+    }
+    for (j, line) in b.iter().enumerate() {
+        if let Some(entry) = seen.get_mut(line) {
+            entry.1 += 1;
+            entry.2 = j;
+        }
+    }
+    let pairs: Vec<(usize, usize)> = a
+        .iter()
+        .enumerate()
+        .filter_map(|(i, line)| {
+            let (in_a, in_b, j) = seen[line];
+            (in_a == 1 && in_b == 1).then_some((i, j))
+        })
+        .collect();
+
+    // `tails[len - 1]` 是长度为 `len` 的递增子序列里，结尾的 `b` 位置最小者在 `pairs` 中的下标。
+    let mut tails: Vec<usize> = Vec::new();
+    let mut previous: Vec<Option<usize>> = Vec::with_capacity(pairs.len());
+    for (n, &(_, j)) in pairs.iter().enumerate() {
+        let len = tails.partition_point(|&t| pairs[t].1 < j);
+        previous.push(len.checked_sub(1).map(|l| tails[l]));
+        if len == tails.len() {
+            tails.push(n);
+        } else {
+            tails[len] = n;
+        }
+    }
+    let mut chain = Vec::with_capacity(tails.len());
+    let mut at = tails.last().copied();
+    while let Some(n) = at {
+        chain.push(pairs[n]);
+        at = previous[n];
+    }
+    chain.reverse();
+    chain
+}
+
+/// 用 Myers 差分算法求 `a` 与 `b` 不同的区间，按位置从前往后排列。
+///
+/// 差异行数超过 [`MAX_EDITS`] 或本次工作量超过 `max_work` 时返回 `None`。本次实际的工作量
+/// 累加到 `spent`，无论成功与否。
+fn myers<T: PartialEq>(a: &[T], b: &[T], max_work: usize, spent: &mut usize) -> Option<Vec<Hunk>> {
     let (n, m) = (a.len() as isize, b.len() as isize);
     let limit = (a.len() + b.len()).min(MAX_EDITS) as isize;
     let offset = limit + 1;
@@ -641,10 +778,12 @@ fn diff<T: PartialEq>(a: &[T], b: &[T]) -> Option<Vec<Hunk>> {
         if found.is_some() {
             break;
         }
-        if work > MAX_WORK {
+        if work > max_work {
+            *spent += work;
             return None;
         }
     }
+    *spent += work;
     let edits = found?;
 
     // 从终点回溯，每一步对应删除 `a` 的一行或插入 `b` 的一行。

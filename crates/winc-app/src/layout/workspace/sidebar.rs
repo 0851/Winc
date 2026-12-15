@@ -152,20 +152,6 @@ impl SidebarView {
     }
 }
 
-/// 红绿灯右端距窗口左边缘的距离（逻辑像素），以 `f32` 的位存放；见 [`TRAFFIC_LIGHTS_END`]。
-static LIGHTS_END: AtomicU32 = AtomicU32::new(TRAFFIC_LIGHTS_END.to_bits());
-
-/// 返回红绿灯右端距窗口左边缘的距离（逻辑像素）；没有红绿灯时为 0。
-pub fn traffic_lights_end() -> f32 {
-    f32::from_bits(LIGHTS_END.load(Ordering::Relaxed))
-}
-
-/// 记录红绿灯右端的实际位置（窗口创建、摆放红绿灯后调用），返回位置是否有变化。
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn set_traffic_lights_end(end: f32) -> bool {
-    LIGHTS_END.swap(end.to_bits(), Ordering::Relaxed) != end.to_bits()
-}
-
 /// 总是有的两个侧栏视图。
 pub const BASE_VIEWS: [SidebarView; 2] = [SidebarView::Files, SidebarView::Search];
 
@@ -176,12 +162,11 @@ pub const BASE_VIEWS: [SidebarView; 2] = [SidebarView::Files, SidebarView::Searc
 /// 收起和展开时，窗口按钮到第一个图标的距离都是 [`LEFT_BUTTONS_GAP`]。左端没有窗口按钮时按钮距
 /// 卡片左边缘 8。
 ///
-/// `left_end` 是本窗口由应用绘制在顶栏左端的窗口按钮的右端，没有时为 0。红绿灯的位置各窗口
-/// 相同，记在 [`traffic_lights_end`] 中。
+/// `left_end` 是本窗口顶栏左端的窗口按钮的右端（红绿灯，或由应用绘制的窗口按钮），没有时
+/// 为 0。
 pub(in crate::layout) fn first_button_x(icon_width: f32, left_end: f32) -> f32 {
-    let end = traffic_lights_end().max(left_end);
-    if end > 0.0 {
-        end + LEFT_BUTTONS_GAP - (BUTTON - icon_width) / 2.0
+    if left_end > 0.0 {
+        left_end + LEFT_BUTTONS_GAP - (BUTTON - icon_width) / 2.0
     } else {
         ISLAND_MARGIN + 8.0
     }

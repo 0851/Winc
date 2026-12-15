@@ -122,6 +122,7 @@ impl App {
                 ScrollTarget::Dialog
             };
         }
+        let on_picker = self.overlays.picker.open && l.picker.contains(x, y);
         let x = if self.in_merge_pane(x, y) {
             l.text.x
         } else {
@@ -136,6 +137,10 @@ impl App {
             } else {
                 ScrollTarget::Blocked
             };
+        }
+        // 快速打开面板浮在 Git 面板、编辑区和侧栏之上：先于它们判断。
+        if on_picker {
+            return ScrollTarget::Picker;
         }
         if !self.overlays.picker.open
             && self
@@ -166,9 +171,8 @@ impl App {
             .and_then(|at| self.terminal_group_cards().get(at).copied())
             .unwrap_or(l.terminal);
         let terminal_header = group.y + crate::app::terminal::header_height(group);
-        let on_picker = self.overlays.picker.open && l.picker.contains(x, y);
         // 查找条浮在编辑区之上，滚轮落在有多行文字的输入框上时滚动输入框。
-        if !on_picker && l.search.contains(x, y) {
+        if l.search.contains(x, y) {
             let replace = match self.field_at(x, y) {
                 Some(Focus::Search) => Some(false),
                 Some(Focus::Replace) => Some(true),
@@ -183,9 +187,7 @@ impl App {
                 return ScrollTarget::FindField(replace);
             }
         }
-        if on_picker {
-            ScrollTarget::Picker
-        } else if l.tabs.contains(x, y) {
+        if l.tabs.contains(x, y) {
             ScrollTarget::Tabs
         } else if self.commit_shown() && self.commit_parts().message.contains(x, y) {
             ScrollTarget::CommitMessage

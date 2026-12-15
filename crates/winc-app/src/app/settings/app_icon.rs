@@ -30,6 +30,54 @@ pub(crate) fn render(icon: AppIcon, size: u32) -> Vec<u8> {
     render_svg(svg(icon), size)
 }
 
+/// `.ico` 文件中图像的边长（物理像素）。
+#[cfg(windows)]
+const ICO_SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
+
+/// 把各边长和对应的 RGBA 像素（不预乘）编码成 `.ico` 文件的内容：每个图像以 PNG 压缩，边长 256
+/// 在目录项中记为 0。像素长度与边长不符或编码失败时为 `None`。
+#[cfg(windows)]
+fn encode_ico(images: &[(u32, &[u8])]) -> Option<Vec<u8>> {
+    let mut pngs = Vec::with_capacity(images.len());
+    for &(size, rgba) in images {
+        pngs.push(winc_editor::paste::encode_png(
+            size as usize,
+            size as usize,
+            rgba,
+        )?);
+    }
+    let header = 6 + 16 * images.len();
+    let mut out = Vec::with_capacity(header + pngs.iter().map(Vec::len).sum::<usize>());
+    out.extend([0, 0, 1, 0]);
+    out.extend(u16::try_from(images.len()).ok()?.to_le_bytes());
+    let mut offset = u32::try_from(header).ok()?;
+    for (&(size, _), png) in images.iter().zip(&pngs) {
+        let edge = u8::try_from(size).unwrap_or(0);
+        out.extend([edge, edge, 0, 0]);
+        out.extend(1u16.to_le_bytes());
+        out.extend(32u16.to_le_bytes());
+        let len = u32::try_from(png.len()).ok()?;
+        out.extend(len.to_le_bytes());
+        out.extend(offset.to_le_bytes());
+        offset = offset.checked_add(len)?;
+    }
+    for png in pngs {
+        out.extend(png);
+    }
+    Some(out)
+}
+
+/// 返回款式 `icon` 的 `.ico` 文件内容，渲染或编码失败时为 `None`。
+#[cfg(windows)]
+fn ico_file(icon: AppIcon) -> Option<Vec<u8>> {
+    let rendered: Vec<_> = ICO_SIZES.map(|size| (size, render(icon, size))).into();
+    let images: Vec<_> = rendered
+        .iter()
+        .map(|(size, rgba)| (*size, rgba.as_slice()))
+        .collect();
+    encode_ico(&images)
+}
+
 /// macOS 的应用图标底板占画布的比例（824 / 1024），小于图标 SVG 中底板的比例（920 / 1024），与
 /// 安装包中的 `.icns` 一致。
 #[cfg(target_os = "macos")]
@@ -90,6 +138,19 @@ impl App {
         self.apply_window_icon();
     }
 
+    /// 把当前款式设为快捷方式的图标，由后台线程完成（见 `crate::windows::sync_shortcut_icon`）。
+    ///
+    /// 窗口自绘标题栏，窗口上的图标看不到。固定在任务栏上的图标和开始菜单、桌面的图标取自
+    /// 快捷方式，需要改写快捷方式。
+    #[cfg(windows)]
+    pub(in crate::app) fn sync_shortcut_icons(&self) {
+        let Some(dir) = self.store.state_path.as_deref().and_then(Path::parent) else {
+            return;
+        };
+        let icon = self.app_icon();
+        crate::windows::sync_shortcut_icon(icon, dir, move || ico_file(icon));
+    }
+
     /// 把当前款式设为窗口、程序坞和任务栏上的图标。
     ///
     /// 默认的款式用安装包自带的图标：macOS 上恢复应用包里的图标，Windows 上用嵌入可执行文件的
@@ -114,6 +175,8 @@ impl App {
             window.set_window_icon(small);
             window.set_taskbar_icon(taskbar);
         }
+        #[cfg(windows)]
+        self.sync_shortcut_icons();
         #[cfg(all(unix, not(target_os = "macos")))]
         if let Some(window) = &self.window.handle {
             let icon = if default {

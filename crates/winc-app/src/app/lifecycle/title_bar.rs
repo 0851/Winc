@@ -148,10 +148,30 @@ impl App {
         ISLAND_MARGIN + 6.0 + controls_width(left.len())
     }
 
+    /// 本窗口红绿灯右端距窗口左边缘的距离（逻辑像素）。
+    ///
+    /// 红绿灯尚未摆放时（窗口创建之前、测试中）取默认值 [`TRAFFIC_LIGHTS_END`]，窗口全屏时为
+    /// 0。
+    ///
+    /// [`TRAFFIC_LIGHTS_END`]: crate::theme::TRAFFIC_LIGHTS_END
+    fn traffic_lights_end(&self) -> f32 {
+        #[cfg(target_os = "macos")]
+        if let Some(lights) = &self.link.traffic_lights {
+            return lights.end();
+        }
+        crate::theme::TRAFFIC_LIGHTS_END
+    }
+
+    /// 顶栏左端的窗口按钮（红绿灯或应用绘制的窗口按钮）的右端距窗口左边缘的距离（逻辑像素），
+    /// 没有时为 0。只取决于本窗口的状态，`Layout::compute` 据此让出侧栏开关和标签的位置。
+    pub(in crate::app) fn left_end(&self) -> f32 {
+        self.traffic_lights_end().max(self.left_controls_end())
+    }
+
     /// 本窗口侧栏的最小宽度：左端有窗口按钮时比 [`MIN_PANEL_WIDTH`] 宽，见
     /// [`crate::layout::min_panel_width`]。
     pub(in crate::app) fn min_panel_width(&self) -> f32 {
-        crate::layout::min_panel_width(self.left_controls_end())
+        crate::layout::min_panel_width(self.left_end())
     }
 
     /// 顶栏两端各一组窗口按钮及其位置：左端一组在前。不绘制标题栏、全屏或那一端没有按钮时，该组的
