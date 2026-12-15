@@ -234,7 +234,8 @@ impl App {
     ///
     /// 代码框中 `Tab` 和 `⇧Tab` 增减缩进，`⇧↩` 提交。其他输入框中制表键移动焦点。
     /// `Esc` 离开输入框。单行输入框中回车提交，多行输入框中回车换行，
-    /// `⌘↩`（macOS 以外为 `Ctrl+↩`）提交。
+    /// `⌘↩`（macOS 以外为 `Ctrl+↩`）提交。回车提交的多行输入框中，回车提交，`⇧↩` 换行，
+    /// 输入法正在组字时回车不做任何事。
     pub(in crate::app) fn page_field_key(&mut self, key: &Key, cmd: bool) -> bool {
         let Some(doc) = self.keyboard_page() else {
             return false;
@@ -254,6 +255,10 @@ impl App {
             return true;
         }
         let shift = self.pointer.modifiers.shift_key();
+        let enter_submits = self
+            .plugin_page(doc)
+            .is_some_and(|page| page.enter_submits());
+        let composing = !self.ime.field_preedit.is_empty();
         let Some(input) = self.focused_page_field() else {
             return false;
         };
@@ -300,6 +305,10 @@ impl App {
             }
             Key::Named(NamedKey::Enter) if code && !shift && !cmd => self.edit_field(newline),
             Key::Named(NamedKey::Enter) if code => self.submit_page_field(doc),
+            Key::Named(NamedKey::Enter) if multiline && enter_submits && !cmd && composing => {}
+            Key::Named(NamedKey::Enter) if multiline && enter_submits && !cmd && !shift => {
+                self.submit_page_field(doc);
+            }
             Key::Named(NamedKey::Enter) if multiline && !cmd => {
                 self.edit_field(|field| field.insert("\n"));
             }

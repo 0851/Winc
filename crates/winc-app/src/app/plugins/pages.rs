@@ -473,6 +473,20 @@ impl PluginPage {
             .map(|s| &mut **s)
     }
 
+    /// 键盘焦点所在的输入框是否为回车提交的多行输入框。
+    pub(crate) fn enter_submits(&self) -> bool {
+        let (PageState::Ready(tree), Some(focus)) = (&self.state, self.focus.as_deref()) else {
+            return false;
+        };
+        matches!(
+            tree.find(focus).map(|node| &node.kind),
+            Some(NodeKind::Input {
+                enter_submits: true,
+                ..
+            })
+        )
+    }
+
     /// 焦点键为 `key` 的节点激活时所做的事，它不是显示出来的可聚焦节点时返回 `None`。
     pub(crate) fn action_of(&self, key: &str) -> Option<PageAction> {
         let PageState::Ready(tree) = &self.state else {

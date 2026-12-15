@@ -210,6 +210,8 @@ pub(crate) enum NodeKind {
         placeholder: String,
         /// 是否可以输入多行。
         multiline: bool,
+        /// 多行输入框中回车是否提交，此时 Shift+回车换行。
+        enter_submits: bool,
     },
     /// 分隔线。
     Separator,

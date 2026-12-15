@@ -433,6 +433,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
                 value: Arc::new(source.to_owned()),
                 placeholder: String::new(),
                 multiline: true,
+                enter_submits: false,
             })
         }
         "link" => {
@@ -503,6 +504,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
                 value: Arc::new(super::messages::input_text(field("value"), multiline)),
                 placeholder: plain(field("placeholder"), MAX_TEXT, false),
                 multiline,
+                enter_submits: multiline && field("submit") == "enter",
             })
         }
         "box" => {

@@ -269,3 +269,53 @@ fn growing_box_inside_a_growing_column_shares_its_height() {
     assert!(content.rows[1].h > 0.0 && inner.h > content.rows[1].h);
     delete_for_test(&dir).unwrap();
 }
+
+/// submit 为 enter 的多行输入框中回车提交、Shift+回车换行，输入法组字时回车不提交。
+#[test]
+fn enter_submits_a_multiline_input_unless_composing() {
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
+    let (mut app, dir) = page_app("plugin-page-enter-submit");
+    let doc = app.editor.active().unwrap().id;
+    let enter = Key::Named(NamedKey::Enter);
+    let press = |app: &mut App, submit: Option<&str>, modifiers, composing: bool| {
+        let mut fields = vec![("id", text("msg")), ("multiline", Json::Bool(true))];
+        fields.extend(submit.map(|mode| ("submit", text(mode))));
+        render_nodes(app, vec![node("input", &fields)]);
+        paint(app);
+        app.focus_page_field(doc, "msg".into());
+        app.focused_page_field().unwrap().field.set_text("");
+        app.code_fake_sent("acme.a");
+        app.pointer.modifiers = modifiers;
+        app.ime.field_preedit = if composing {
+            "ni".into()
+        } else {
+            String::new()
+        };
+        assert!(app.page_field_key(&enter, false));
+        let sent = app.code_fake_sent("acme.a");
+        let submits = sent.iter().filter(|s| s.contains("winc/submit")).count();
+        (
+            submits,
+            app.focused_page_field().unwrap().field.text().to_owned(),
+        )
+    };
+    let (none, shift) = (ModifiersState::empty(), ModifiersState::SHIFT);
+    assert_eq!(
+        press(&mut app, Some("enter"), none, false),
+        (1, String::new())
+    );
+    assert_eq!(
+        press(&mut app, Some("enter"), shift, false),
+        (0, "\n".into())
+    );
+    assert_eq!(
+        press(&mut app, Some("enter"), none, true),
+        (0, String::new())
+    );
+    assert_eq!(press(&mut app, None, none, false), (0, "\n".into()));
+    assert_eq!(
+        press(&mut app, Some("modifier"), none, false),
+        (0, "\n".into())
+    );
+    delete_for_test(&dir).unwrap();
+}
