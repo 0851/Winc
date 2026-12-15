@@ -49,6 +49,8 @@ pub enum PickerPart {
     More(usize),
     /// 第几行分支的拉取按钮。
     PullRow(usize),
+    /// 第几行分支的收藏星标按钮。
+    StarRow(usize),
     /// 搜索框下面的「拉取」；按住 ⌥ 时是拉取并变基。
     Pull,
     /// 搜索框下面的「推送」。
@@ -110,8 +112,17 @@ pub enum BranchRow {
     LocalAll,
     /// 日志仅筛选远程分支。
     RemoteAll,
+    /// 日志的分支筛选：查看当前仓库收藏的全部分支（仅存在收藏分支时显示）。
+    FavoriteAll,
     /// 表单打开时的默认起点，供分离的 HEAD 或尚未列出的当前分支使用。
     CurrentHead(String),
+    /// 可以收起的「收藏分支」一组，有收藏分支时排在最上方，默认展开。
+    Favorites {
+        /// 这一组的分支数。
+        count: usize,
+        /// 是否展开。
+        open: bool,
+    },
     /// 可以收起的「最近」或「本地」一组，默认展开。
     Locals {
         /// 是否是「最近」一组。
@@ -173,9 +184,11 @@ impl BranchRow {
         match (self, other) {
             (BranchRow::All, BranchRow::All)
             | (BranchRow::LocalAll, BranchRow::LocalAll)
-            | (BranchRow::RemoteAll, BranchRow::RemoteAll) => true,
+            | (BranchRow::RemoteAll, BranchRow::RemoteAll)
+            | (BranchRow::FavoriteAll, BranchRow::FavoriteAll) => true,
             (BranchRow::Remotes { .. }, BranchRow::Remotes { .. }) => true,
             (BranchRow::CurrentHead(_), BranchRow::CurrentHead(_)) => true,
+            (BranchRow::Favorites { .. }, BranchRow::Favorites { .. }) => true,
             (BranchRow::Locals { recent: a, .. }, BranchRow::Locals { recent: b, .. }) => a == b,
             (BranchRow::Tags { .. }, BranchRow::Tags { .. }) => true,
             // 标签只在列表末尾增减，名字不随刷新移动到别的下标的情况不多；下标相同即视为同一项。
@@ -217,12 +230,19 @@ pub fn without_recent(rows: Vec<BranchRow>) -> Vec<BranchRow> {
     let kept = rows.into_iter().filter(|row| {
         match row {
             BranchRow::Locals { recent: r, .. } => recent = *r,
-            BranchRow::Remotes { .. } | BranchRow::Tags { .. } => recent = false,
+            BranchRow::Favorites { .. } | BranchRow::Remotes { .. } | BranchRow::Tags { .. } => {
+                recent = false
+            }
             _ => {}
         }
         !recent
     });
     kept.collect()
+}
+
+/// 「收藏」一组在 [`BranchList::toggled`] 中的记法：默认展开，收起后记入。
+pub(crate) fn favorites_key() -> (bool, String) {
+    (true, "\0favorites".to_owned())
 }
 
 /// 「最近」（`recent` 为真）或「本地」一组在 [`BranchList::toggled`] 中的记法：记作本地的一项，
@@ -238,6 +258,8 @@ pub struct BranchList<'a> {
     pub branches: &'a [Branch],
     /// 最近切换到过的分支名，最近的在前。
     pub recent: &'a [String],
+    /// 当前仓库收藏的分支 `(是否远程, 分支名)`，在对应分组内置顶显示。
+    pub favorites: &'a [(bool, String)],
     /// [`needle`] 处理过的查询。
     pub query: &'a [char],
     /// 原样的查询文字，新建分支时用作名字。
@@ -283,6 +305,49 @@ fn branch_rows_for_base(list: &BranchList<'_>, base: Option<usize>) -> Vec<Branc
             label: branches[index].name.clone(),
         }));
     }
+    let is_fav = |remote: bool, name: &str| {
+        list.favorites
+            .iter()
+            .any(|(r, n)| *r == remote && n == name)
+    };
+    // 「收藏」分组：排在「最近」下方、「本地」上方（默认展开），即使收起「本地」「远程」也能一眼看到。
+    let local_favs: Vec<(usize, &str)> = branches
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| !b.remote && hit(b) && is_fav(false, &b.name))
+        .map(|(i, b)| (i, b.name.as_str()))
+        .collect();
+    let all_remotes: Vec<(usize, &str)> = branches
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.remote)
+        .map(|(i, b)| (i, b.name.as_str()))
+        .collect();
+    let remote_favs: Vec<(usize, &str)> = strip_single_remote(all_remotes)
+        .into_iter()
+        .filter(|&(i, _)| {
+            let b = &branches[i];
+            hit(b) && is_fav(true, &b.name)
+        })
+        .collect();
+    let fav_count = local_favs.len() + remote_favs.len();
+    if fav_count > 0 {
+        let open = searching || !list.toggled.contains(&favorites_key());
+        rows.push(BranchRow::Favorites {
+            count: fav_count,
+            open,
+        });
+        if open {
+            for mut group in [local_favs, remote_favs] {
+                group.sort_by(|a, b| a.1.cmp(b.1));
+                rows.extend(group.into_iter().map(|(index, label)| BranchRow::Branch {
+                    index,
+                    depth: 0,
+                    label: label.to_owned(),
+                }));
+            }
+        }
+    }
     let items = |remote: bool| -> Vec<(usize, &str)> {
         branches
             .iter()
@@ -291,14 +356,32 @@ fn branch_rows_for_base(list: &BranchList<'_>, base: Option<usize>) -> Vec<Branc
             .map(|(i, b)| (i, b.name.as_str()))
             .collect()
     };
+    let push_favorites =
+        |items: &mut Vec<(usize, &str)>, remote: bool, out: &mut Vec<BranchRow>| {
+            let mut pinned = Vec::new();
+            items.retain(|&(i, display)| {
+                if is_fav(remote, &branches[i].name) {
+                    pinned.push((i, display));
+                    false
+                } else {
+                    true
+                }
+            });
+            pinned.sort_by(|a, b| a.1.cmp(b.1));
+            out.extend(pinned.into_iter().map(|(index, label)| BranchRow::Branch {
+                index,
+                depth: 0,
+                label: label.to_owned(),
+            }));
+        };
     let tree = |remote| Tree {
         remote,
         searching,
         toggled: list.toggled,
         base,
     };
-    // 各组都列全：「最近」只是捷径，其中的分支在「本地」里仍然有；「远程」不因为已有本地分支
-    // 而少列，否则看起来像远程上没有这个分支。
+    // 各组都列全：「最近」「收藏」只是捷径，其中的分支在「本地」「远程」里仍然有；「远程」不因为
+    // 已有本地分支而少列，否则看起来像远程上没有这个分支。
     let mut local = items(false);
     if !local.is_empty() {
         let count = local.len();
@@ -317,6 +400,7 @@ fn branch_rows_for_base(list: &BranchList<'_>, base: Option<usize>) -> Vec<Branc
                     label: name.to_owned(),
                 });
             }
+            push_favorites(&mut local, false, &mut rows);
             tree(false).push(local, "", 0, &mut rows);
         }
     }
@@ -330,7 +414,8 @@ fn branch_rows_for_base(list: &BranchList<'_>, base: Option<usize>) -> Vec<Branc
         });
         if open {
             // 和本地分支同一层：这一行只是分组标题，名字的列上下对齐。
-            let remote = strip_single_remote(remote);
+            let mut remote = strip_single_remote(remote);
+            push_favorites(&mut remote, true, &mut rows);
             tree(true).push(remote, "", 0, &mut rows);
         }
     }
@@ -691,6 +776,11 @@ impl App {
                     self.pull_listed_branch(index);
                 }
             }
+            PickerPart::StarRow(row) => {
+                if let Some(index) = self.picker_branch_at(row) {
+                    self.toggle_favorite_branch(index);
+                }
+            }
             PickerPart::Pull | PickerPart::Push | PickerPart::Fetch => {
                 if !self.picker_action_enabled(part) {
                     return;
@@ -1036,6 +1126,7 @@ impl App {
         let list = BranchList {
             branches: &self.git.branches,
             recent: if form { &[] } else { &self.git.recent_branches },
+            favorites: self.favorite_branches_for_current(),
             query: &query,
             text: self.overlays.picker.input.text(),
             toggled: if form {
@@ -1078,17 +1169,19 @@ impl App {
             return rows;
         }
         // 日志的分支筛选：与平时同样的分组、目录（日志左侧的分支面板也是这样），最上面是
-        // 「全部分支」「本地分支」「远程分支」，没有「最近」一组（见 `without_recent`），
-        // 筛选不新建分支。
-        let scopes: &[BranchRow] = if query.is_empty() {
-            &[BranchRow::All, BranchRow::LocalAll, BranchRow::RemoteAll]
-        } else {
-            &[]
-        };
+        // 「全部分支」「本地分支」「远程分支」（有收藏分支时再加「收藏分支」），没有「最近」
+        // 一组（见 `without_recent`），筛选不新建分支。
+        let mut scopes = Vec::new();
+        if query.is_empty() {
+            scopes.extend([BranchRow::All, BranchRow::LocalAll, BranchRow::RemoteAll]);
+            if !self.favorite_branches_for_current().is_empty() {
+                scopes.push(BranchRow::FavoriteAll);
+            }
+        }
         let rows = rows
             .into_iter()
             .filter(|r| !matches!(r, BranchRow::Create(_)));
-        scopes.iter().cloned().chain(rows).collect()
+        scopes.into_iter().chain(rows).collect()
     }
 
     fn set_branch_rows(&mut self, rows: Vec<BranchRow>) {
@@ -1169,6 +1262,7 @@ impl App {
                         | BranchRow::All
                         | BranchRow::LocalAll
                         | BranchRow::RemoteAll
+                        | BranchRow::FavoriteAll
                 )
             ) {
                 return;
@@ -1191,6 +1285,27 @@ impl App {
                 });
                 return;
             }
+            if matches!(row, Some(BranchRow::FavoriteAll)) {
+                let branches: Vec<String> = self
+                    .favorite_branches_for_current()
+                    .iter()
+                    .filter_map(|(remote, name)| {
+                        self.git
+                            .branches
+                            .iter()
+                            .find(|b| b.remote == *remote && b.name == *name)
+                            .map(|b| b.name.clone())
+                    })
+                    .collect();
+                if !branches.is_empty() {
+                    self.close_picker();
+                    self.change_log_query(|q| {
+                        q.branch_scope = BranchScope::All;
+                        q.branches = branches;
+                    });
+                }
+                return;
+            }
             let chosen = match &row {
                 Some(BranchRow::Branch { index, .. }) => {
                     self.git.branches.get(*index).map(|b| b.name.clone())
@@ -1211,6 +1326,10 @@ impl App {
             }
         }
         match row {
+            Some(BranchRow::Favorites { .. }) => {
+                let (remote, path) = favorites_key();
+                self.toggle_branch_folder(remote, path);
+            }
             Some(BranchRow::Locals { recent, .. }) => {
                 let (remote, path) = locals_key(recent);
                 self.toggle_branch_folder(remote, path);
@@ -1225,6 +1344,7 @@ impl App {
                 BranchRow::All
                 | BranchRow::LocalAll
                 | BranchRow::RemoteAll
+                | BranchRow::FavoriteAll
                 | BranchRow::CurrentHead(_),
             )
             | None => {}
@@ -1315,6 +1435,10 @@ impl App {
             return false;
         };
         match (row, right) {
+            (BranchRow::Favorites { open, .. }, _) if open != right => {
+                let (remote, path) = favorites_key();
+                self.toggle_branch_folder(remote, path);
+            }
             (BranchRow::Locals { recent, open, .. }, _) if open != right => {
                 let (remote, path) = locals_key(recent);
                 self.toggle_branch_folder(remote, path);
@@ -1339,6 +1463,7 @@ impl App {
             }
             (
                 BranchRow::Folder { .. }
+                | BranchRow::Favorites { .. }
                 | BranchRow::Locals { .. }
                 | BranchRow::Remotes { .. }
                 | BranchRow::Tags { .. },
@@ -1374,7 +1499,10 @@ impl App {
         let parent = (0..self.overlays.picker.selected).rev().find(|&i| {
             matches!(
                 rows[i],
-                BranchRow::Folder { .. } | BranchRow::Remotes { .. } | BranchRow::Locals { .. }
+                BranchRow::Folder { .. }
+                    | BranchRow::Favorites { .. }
+                    | BranchRow::Remotes { .. }
+                    | BranchRow::Locals { .. }
             ) && depth_of(&rows[i]) < Some(depth)
         });
         if let Some(parent) = parent {
@@ -1443,6 +1571,7 @@ mod tests {
         let list = BranchList {
             branches: &branches,
             recent: &[],
+            favorites: &[],
             query: &[],
             text: "",
             toggled: &toggled,
@@ -1487,6 +1616,109 @@ mod tests {
                     index: 0,
                     depth: 0,
                     label: "z-branch".to_owned(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn favorite_branches_are_pinned_in_local_and_remote_groups() {
+        let mut remote_fav = local_branch("origin/feat/pinned", false, 30);
+        remote_fav.remote = true;
+        let mut remote_other = local_branch("origin/feat/other", false, 40);
+        remote_other.remote = true;
+        let branches = vec![
+            local_branch("main", false, 100),
+            local_branch("feat/current", true, 200),
+            local_branch("feat/star", false, 50),
+            local_branch("feat/normal", false, 60),
+            remote_fav,
+            remote_other,
+        ];
+        let favorites = vec![
+            (false, "feat/star".to_owned()),
+            (false, "main".to_owned()),
+            (true, "origin/feat/pinned".to_owned()),
+        ];
+        // 展开远程分组以验证远程收藏置顶。
+        let mut toggled = HashSet::new();
+        toggled.insert((true, String::new()));
+        let list = BranchList {
+            branches: &branches,
+            recent: &[],
+            favorites: &favorites,
+            query: &[],
+            text: "",
+            toggled: &toggled,
+            tags: &[],
+        };
+        let rows = branch_rows(&list);
+        assert_eq!(
+            rows,
+            vec![
+                BranchRow::Favorites {
+                    count: 3,
+                    open: true,
+                },
+                BranchRow::Branch {
+                    index: 2,
+                    depth: 0,
+                    label: "feat/star".to_owned(),
+                },
+                BranchRow::Branch {
+                    index: 0,
+                    depth: 0,
+                    label: "main".to_owned(),
+                },
+                BranchRow::Branch {
+                    index: 4,
+                    depth: 0,
+                    label: "feat/pinned".to_owned(),
+                },
+                BranchRow::Locals {
+                    recent: false,
+                    count: 4,
+                    open: true,
+                },
+                BranchRow::Branch {
+                    index: 1,
+                    depth: 0,
+                    label: "feat/current".to_owned(),
+                },
+                BranchRow::Branch {
+                    index: 2,
+                    depth: 0,
+                    label: "feat/star".to_owned(),
+                },
+                BranchRow::Branch {
+                    index: 0,
+                    depth: 0,
+                    label: "main".to_owned(),
+                },
+                BranchRow::Folder {
+                    remote: false,
+                    path: "feat".to_owned(),
+                    label: "feat".to_owned(),
+                    depth: 0,
+                    count: 1,
+                    open: false,
+                },
+                BranchRow::Remotes {
+                    count: 2,
+                    open: true,
+                },
+                BranchRow::Branch {
+                    index: 4,
+                    depth: 0,
+                    label: "feat/pinned".to_owned(),
+                },
+                BranchRow::Folder {
+                    remote: true,
+                    path: "feat".to_owned(),
+                    label: "feat".to_owned(),
+                    depth: 0,
+                    count: 1,
+                    open: false,
                 },
             ]
         );

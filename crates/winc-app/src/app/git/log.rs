@@ -160,6 +160,8 @@ pub enum LogTarget {
     BranchRow(usize),
     /// 分支面板第几行分支的拉取按钮。
     PullBranch(usize),
+    /// 分支面板第几行行尾的收藏星标按钮（切换收藏状态）。
+    StarBranch(usize),
     /// 列表标题栏的「清除筛选」：只清除提交列表的筛选条件，不影响分支、标签搜索。
     ClearFilters,
     /// 列表与详情之间的分隔线：左右拖动改变详情一栏的宽度，双击恢复默认宽度。
@@ -1297,6 +1299,11 @@ impl App {
             LogTarget::PullBranch(i) => {
                 if let Some(index) = self.log_branch_index(i) {
                     self.pull_listed_branch(index);
+                }
+            }
+            LogTarget::StarBranch(i) => {
+                if let Some(index) = self.log_branch_index(i) {
+                    self.toggle_favorite_branch(index);
                 }
             }
             LogTarget::Repo | LogTarget::Date | LogTarget::Path => {

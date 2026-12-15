@@ -271,7 +271,9 @@ impl Line {
         let hovered = app.overlays.picker.fold.is_none()
             && matches!(app.pointer.hover,
                 Hover::PickerRow(r)
-                    | Hover::PickerPart(PickerPart::More(r) | PickerPart::PullRow(r))
+                    | Hover::PickerPart(
+                        PickerPart::More(r) | PickerPart::PullRow(r) | PickerPart::StarRow(r),
+                    )
                     if r == i);
         let band = row.inset(GUTTER, 1.0);
         let (text, dim) = if selected {
@@ -475,6 +477,32 @@ impl Line {
         button.x - ROW_BUTTON_GAP
     }
 
+    /// 在 `right` 左侧绘制第 `i` 行的收藏星标按钮，返回按钮左边可以写名字或次要文字的右边。
+    fn draw_star(
+        &self,
+        app: &App,
+        frame: &mut Frame<'_>,
+        (i, right, starred): (usize, f32, bool),
+        hits: &mut Vec<(Rect, PickerPart)>,
+    ) -> f32 {
+        let part = PickerPart::StarRow(i);
+        let (y, h) = (self.row.y + 2.0, self.row.h - 4.0);
+        let button = Rect::new(right - BUTTON_SMALL, y, BUTTON_SMALL, h);
+        self.draw_row_button(app, frame, button, part);
+        let ink = if starred {
+            if self.selected {
+                self.text
+            } else {
+                app.palette.warning
+            }
+        } else {
+            self.dim
+        };
+        icons::star(frame, center(button), starred, ink, self.clip);
+        hits.push((button, part));
+        button.x - ROW_BUTTON_GAP
+    }
+
     /// 绘制行内按钮悬停时的底色。
     fn draw_row_button(&self, app: &App, frame: &mut Frame<'_>, button: Rect, part: PickerPart) {
         let p = &*app.palette;
@@ -604,7 +632,10 @@ fn draw_branch_rows(
         // 展开的远程分支一组和其他分组一样，上沿有分隔线；选中时底色遮住它。收起时只有这一行，
         let group = matches!(
             rows[i],
-            BranchRow::Remotes { .. } | BranchRow::Tags { .. } | BranchRow::Locals { .. }
+            BranchRow::Favorites { .. }
+                | BranchRow::Remotes { .. }
+                | BranchRow::Tags { .. }
+                | BranchRow::Locals { .. }
         );
         // 四个分组的标题行排法相同：不是第一行时上沿一条分隔线，行的底色和内容往下让出
         // `GROUP_GAP`，与上一组隔开。
@@ -644,6 +675,32 @@ fn draw_branch_rows(
                     BranchScope::Remote,
                 );
             }
+            BranchRow::FavoriteAll => {
+                let (icon, text) = line.columns(0);
+                let favs = app.favorite_branches_for_current();
+                let active = app.log_view().is_some_and(|v| {
+                    !favs.is_empty()
+                        && v.query.branches.len() == favs.len()
+                        && favs.iter().all(|(_, n)| v.query.branches.contains(n))
+                });
+                if active {
+                    line.draw_check(frame, icon);
+                } else {
+                    let ink = if line.selected {
+                        line.text
+                    } else {
+                        app.palette.warning
+                    };
+                    icons::star(frame, (icon, line.cy), true, ink, line.clip);
+                }
+                line.draw_name(
+                    app,
+                    frame,
+                    (text, line.right()),
+                    t!("git-log-favorite-branches"),
+                    line.text,
+                );
+            }
             BranchRow::CurrentHead(label) => {
                 let (icon, text) = line.columns(inner);
                 if checked == Some(true) {
@@ -660,6 +717,14 @@ fn draw_branch_rows(
                 line.draw_name(app, frame, (text, line.right()), label, line.text);
             }
             // 和提交视图的组标题一样：小一号的次要色字，右端一个写数量的小圆角徽标。
+            BranchRow::Favorites { count, open } => {
+                line.draw_group_fold(app, frame, (i, *open));
+                let x = line.columns(0).1;
+                let title = t!("git-branch-picker-favorites");
+                ui_text_small(frame, app, x, line.row, title, line.dim, line.clip);
+                let mut right = line.right();
+                line.draw_pill(app, frame, &mut right, *count);
+            }
             BranchRow::Locals {
                 recent,
                 count,
@@ -798,6 +863,7 @@ fn draw_branch_row(
         };
         icons::ref_icon(frame, mark, (check, line.cy), line.dim, line.clip);
     }
+    let starred = branch.is_some_and(|b| app.is_favorite_branch(b));
     let mut right = line.right();
     let more = app
         .picker_has_branch_menus()
@@ -806,7 +872,11 @@ fn draw_branch_row(
         .map(|right| match app.listed_branch_pullable(row.index) {
             true => line.draw_pull(app, frame, (i, right), hits),
             false => right,
-        });
+        })
+        .map(|right| line.draw_star(app, frame, (i, right, starred), hits));
+    if more.is_none() && starred {
+        right = line.draw_star(app, frame, (i, line.end(), true), hits);
+    }
     let held = branch
         .filter(|b| !b.remote)
         .and_then(|b| app.git.worktree_holding(local_name(b)))

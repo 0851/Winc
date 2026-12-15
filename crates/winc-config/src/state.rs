@@ -166,6 +166,9 @@ pub struct State {
     ///
     /// 在提交按钮的菜单中逐个仓库打开；所有窗口共用，下次启动沿用。
     pub sign_off_repos: Vec<PathBuf>,
+    /// 各仓库收藏的 Git 分支：键为仓库根目录，值为 `(是否远程, 分支名)` 列表；所有窗口共用，
+    /// 下次启动沿用。
+    pub favorite_branches: BTreeMap<PathBuf, Vec<(bool, String)>>,
     /// PDF 预览是否隐藏页面缩略图栏；默认显示。所有窗口共用，下次启动沿用。
     pub pdf_thumbnails_hidden: bool,
     /// Markdown 预览左侧的标题列表是否钉住、一直展开；默认只在鼠标停留时展开。所有窗口共用，
@@ -669,6 +672,7 @@ impl State {
                 state.sign_off_repos.push(path);
             }
         }
+        state.favorite_branches = favorite_branches(root.get("favoriteBranches"));
 
         // 旧格式只记单个 `session`，即上次退出时的目录。
         if let Some(old) =
@@ -800,6 +804,24 @@ impl State {
                 "signOffRepos",
                 Json::Array(self.sign_off_repos.iter().map(path).collect()),
             ));
+        }
+        if !self.favorite_branches.is_empty() {
+            let repos: BTreeMap<String, Json> = (self.favorite_branches.iter())
+                .filter(|(_, items)| !items.is_empty())
+                .map(|(repo, items)| {
+                    let entries = items
+                        .iter()
+                        .map(|(remote, name)| {
+                            let prefix = if *remote { "remote:" } else { "local:" };
+                            Json::String(format!("{prefix}{name}"))
+                        })
+                        .collect();
+                    (repo.to_string_lossy().into_owned(), Json::Array(entries))
+                })
+                .collect();
+            if !repos.is_empty() {
+                fields.push(("favoriteBranches", Json::Object(repos)));
+            }
         }
         if let Some(all) = self.commit_all_repositories {
             fields.push(("commitAllRepositories", Json::Bool(all)));
@@ -1418,6 +1440,39 @@ fn window_json(frame: &WindowFrame) -> Json {
 }
 
 /// 从 `state.json` 的 `window` 一节读出窗口的大小和位置；缺项或者数值不合理时为 `None`。
+/// 读取 `favoriteBranches`：每个仓库根目录对应一个字符串数组（`"local:<name>"` 或 `"remote:<name>"`）。
+fn favorite_branches(json: Option<&Json>) -> BTreeMap<PathBuf, Vec<(bool, String)>> {
+    let Some(Json::Object(repos)) = json else {
+        return BTreeMap::new();
+    };
+    repos
+        .iter()
+        .filter_map(|(repo, value)| {
+            let items = value.as_array()?;
+            let mut entries = Vec::new();
+            for item in items {
+                let Some(text) = item.as_str() else {
+                    continue;
+                };
+                let parsed = if let Some(name) = text.strip_prefix("remote:") {
+                    Some((true, name))
+                } else {
+                    text.strip_prefix("local:").map(|name| (false, name))
+                };
+                if let Some((remote, name)) = parsed
+                    && !name.is_empty()
+                {
+                    let key = (remote, name.to_owned());
+                    if !entries.contains(&key) {
+                        entries.push(key);
+                    }
+                }
+            }
+            (!repo.is_empty() && !entries.is_empty()).then(|| (PathBuf::from(repo), entries))
+        })
+        .collect()
+}
+
 /// 读取 `previewMode`：对象按种类取各自的方式，字符串用于全部种类。
 fn preview_modes(json: Option<&Json>) -> BTreeMap<String, String> {
     const KINDS: [&str; 5] = ["markdown", "svg", "table", "latex", "mermaid"];

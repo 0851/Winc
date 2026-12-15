@@ -4,7 +4,9 @@
 
 use super::*;
 pub(crate) use crate::app::git::branch::picker::BranchRow;
-use crate::app::git::branch::picker::{BranchList, branch_rows, locals_key, without_recent};
+use crate::app::git::branch::picker::{
+    BranchList, branch_rows, favorites_key, locals_key, without_recent,
+};
 
 /// 分支面板行缓存：（`GitState::refs_version`，查询词，共享的排好各行）。
 pub(super) type BranchRowsCache = Option<(u64, Vec<char>, Rc<[BranchRow]>)>;
@@ -110,6 +112,7 @@ impl App {
         let list = BranchList {
             branches: &git.branches,
             recent: &git.recent_branches,
+            favorites: self.favorite_branches_for_current(),
             query: &query,
             text,
             toggled: &git.branch_folders,
@@ -219,6 +222,7 @@ impl App {
             _ => None,
         };
         let fold = match row {
+            BranchRow::Favorites { .. } => Some(favorites_key()),
             BranchRow::Locals { recent, .. } => Some(locals_key(recent)),
             BranchRow::Remotes { .. } => Some((true, String::new())),
             BranchRow::Tags { .. } => Some((false, String::new())),

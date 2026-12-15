@@ -393,6 +393,17 @@ fn log_tip(app: &App) -> Option<(Rect, String)> {
                 t!("git-branch-pull-tip", name = branch.name.as_str()),
             )
         }
+        // 分支面板中分支行上的收藏星标按钮。
+        Hover::Log(target @ crate::app::git::log::LogTarget::StarBranch(i)) => {
+            let hit = app.hits.log.iter().find(|(_, t)| *t == target)?;
+            let branch = app.git.branches.get(app.log_branch_index(i)?)?;
+            let tip = if app.is_favorite_branch(branch) {
+                t!("git-branch-unfavorite")
+            } else {
+                t!("git-branch-favorite")
+            };
+            (hit.0, tip.to_owned())
+        }
         // 提交图中线段的目标：点击后跳转到的提交。
         Hover::Log(crate::app::git::log::LogTarget::Line(row, line)) => {
             let target = crate::app::git::log::LogTarget::Line(row, line);

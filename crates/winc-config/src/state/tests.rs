@@ -347,3 +347,17 @@ fn plugin_inputs_round_trip_and_limit_to_fifty_projects() {
     assert_eq!(values.get("flag"), Some(&Json::Bool(false)));
     assert_eq!(values.get("count"), Some(&Json::Number(4.0)));
 }
+
+#[test]
+fn favorite_branches_round_trip_per_repository() {
+    let mut state = State::default();
+    state.favorite_branches.insert(
+        PathBuf::from("/work/repo-a"),
+        vec![
+            (false, "main".to_owned()),
+            (true, "origin/release/v1".to_owned()),
+        ],
+    );
+    let parsed = State::parse(&state.to_json());
+    assert_eq!(parsed.favorite_branches, state.favorite_branches);
+}
