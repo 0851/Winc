@@ -29,6 +29,7 @@ mod signature;
 mod symbols;
 pub(crate) mod tip;
 mod tree_marks;
+pub(crate) use tree_marks::DiagSummary;
 mod vue;
 mod workspace;
 

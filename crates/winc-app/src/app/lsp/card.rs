@@ -206,6 +206,7 @@ pub(super) struct CardState {
 
 impl App {
     pub(in crate::app) fn plugin_diagnostics_changed(&mut self) {
+        self.lsp.bump_diagnostics();
         self.lsp.card.hovered.borrow_mut().take();
         self.close_lsp_problems();
         self.request_redraw();

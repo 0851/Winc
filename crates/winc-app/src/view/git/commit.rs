@@ -23,6 +23,7 @@ use crate::app::{
     MESSAGE_PAD, PeekView, StashLine, SyncState, WorktreeLine,
 };
 use crate::icons::Direction;
+use crate::view::workspace::diagnostics::draw_diag_wave;
 use crate::view::workspace::sidebar::{
     BADGE_CENTER, BADGE_ROOM, CHAIN_FOLD, CHAIN_GAP, CHAIN_SEPARATOR, FADE_FROM, NAME_FADE,
     fold_chain, git_color, retracting_color,

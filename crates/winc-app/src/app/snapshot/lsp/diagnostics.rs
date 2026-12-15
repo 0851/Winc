@@ -59,3 +59,104 @@ fn unsynced_servers_publish_diagnostics_and_apply_saved_edits() {
     assert!(text(&app).starts_with("fn fixed("));
     finish_server_fixture(app, dir);
 }
+
+/// 文件树与提交视图共享同一套诊断摘要：按文件汇总 Error / Warning 数量与最高严重级别，
+/// 向父目录冒泡，并在诊断修复或清空后实时更新。
+#[test]
+fn file_lists_report_diagnostic_counts_severities_and_updates() {
+    use winc_lsp::{Diagnostic, Position, Range, Severity};
+
+    let dir = search_folder("lsp-file-list-diag-badges");
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let err_file = src.join("err.rs");
+    let warn_file = src.join("warn.rs");
+    std::fs::write(&err_file, "fn a() {}\n").unwrap();
+    std::fs::write(&warn_file, "fn b() {}\n").unwrap();
+    let dir = winc_config::files::canonicalize(&dir).unwrap();
+    let src = dir.join("src");
+    let err_file = src.join("err.rs");
+    let warn_file = src.join("warn.rs");
+
+    let mut app = app_with(&dir, false);
+    app.open_path(&err_file);
+    app.open_path(&warn_file);
+
+    let diag = |severity: Severity, msg: &str| Diagnostic {
+        range: Range {
+            start: Position {
+                line: 0,
+                character: 0,
+            },
+            end: Position {
+                line: 0,
+                character: 2,
+            },
+        },
+        severity: Some(severity),
+        code: None,
+        source: Some("test".into()),
+        message: msg.into(),
+        tags: Default::default(),
+    };
+
+    const SOURCE: u64 = 0x5151;
+    // err.rs: 2 Error + 1 Warning -> total 3, severity Error
+    // warn.rs: 1 Warning -> total 1, severity Warning
+    for doc in &mut app.editor.documents {
+        if doc.path.as_deref() == Some(err_file.as_path()) {
+            doc.set_plugin_diagnostics(
+                SOURCE,
+                &[
+                    diag(Severity::Error, "e1"),
+                    diag(Severity::Error, "e2"),
+                    diag(Severity::Warning, "w1"),
+                ],
+            );
+        } else if doc.path.as_deref() == Some(warn_file.as_path()) {
+            doc.set_plugin_diagnostics(SOURCE, &[diag(Severity::Warning, "w2")]);
+        }
+    }
+    app.plugin_diagnostics_changed();
+
+    let err_summary = app.file_diagnostics(&err_file);
+    assert_eq!(err_summary.errors, 2);
+    assert_eq!(err_summary.warnings, 1);
+    assert_eq!(err_summary.total(), 3);
+    assert_eq!(err_summary.severity(), Some(Severity::Error));
+
+    let warn_summary = app.file_diagnostics(&warn_file);
+    assert_eq!(warn_summary.errors, 0);
+    assert_eq!(warn_summary.warnings, 1);
+    assert_eq!(warn_summary.total(), 1);
+    assert_eq!(warn_summary.severity(), Some(Severity::Warning));
+
+    // 父目录冒泡最高严重级别（Error 优先于 Warning）。
+    assert_eq!(app.tree_diagnostic_severity(&src), Some(Severity::Error));
+    assert_eq!(app.tree_diagnostic_severity(&dir), Some(Severity::Error));
+
+    // 清除 err.rs 的 Error，仅留 1 个 Warning：严重级别降为 Warning，父目录也随之降为 Warning。
+    for doc in &mut app.editor.documents {
+        if doc.path.as_deref() == Some(err_file.as_path()) {
+            doc.set_plugin_diagnostics(SOURCE, &[diag(Severity::Warning, "w1")]);
+        }
+    }
+    app.plugin_diagnostics_changed();
+    assert_eq!(app.file_diagnostics(&err_file).total(), 1);
+    assert_eq!(
+        app.file_diagnostics(&err_file).severity(),
+        Some(Severity::Warning)
+    );
+    assert_eq!(app.tree_diagnostic_severity(&src), Some(Severity::Warning));
+
+    // 全部清除后计数归零、目录标记消失。
+    for doc in &mut app.editor.documents {
+        doc.set_plugin_diagnostics(SOURCE, &[]);
+    }
+    app.plugin_diagnostics_changed();
+    assert!(app.file_diagnostics(&err_file).is_empty());
+    assert!(app.file_diagnostics(&warn_file).is_empty());
+    assert_eq!(app.tree_diagnostic_severity(&src), None);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
