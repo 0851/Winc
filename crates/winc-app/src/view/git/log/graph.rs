@@ -172,7 +172,7 @@ pub(in crate::view::git) fn draw_graph_row(
     let row_rect = Rect::new(clip.x, y, clip.w, lh).intersect(clip);
     // 圆点的命中范围（逻辑像素）：比画出来的圆点大一圈，容易点中。
     let grab = Rect::new(c.0 - 6.0, c.1 - 6.0, 12.0, 12.0).intersect(row_rect);
-    hits.push((grab, LogTarget::Row(row)));
+    hits.push((grab, LogTarget::Dot(row)));
     let mut line_hits = Vec::new();
     for pass_faded in [true, false] {
         for (segments, top, bottom) in halves {

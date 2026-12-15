@@ -54,6 +54,86 @@ fn wrapped(app: &App, frame: &mut Frame<'_>, message: &str, width: f32) -> Rc<Wr
 /// 提交说明正文折叠时显示的行数；只多出一行时直接写全。
 const BODY_LINES: usize = 6;
 
+/// 绘制详情标题栏左端的提交号与复制按钮（并排显示且未处于比较模式时）。
+///
+/// 与右侧的详情折叠开关共用 `parts.details_header` 一条标题栏，省去详情正文中单独的一行
+/// 提交号；上下排列（`parts.details_header.w == 0`）时不画，由 [`draw_details`] 在正文里画。
+pub(super) fn draw_details_header(
+    app: &App,
+    frame: &mut Frame<'_>,
+    view: &LogView,
+    parts: &LogParts,
+    details_toggle: Rect,
+    hits: &mut Vec<(Rect, LogTarget)>,
+) {
+    let header = parts.details_header;
+    if header.w <= 0.0 || view.compare.is_some() || view.commits.is_empty() {
+        return;
+    }
+    let Some(selected) = view.selected.and_then(|i| view.commits.get(i)) else {
+        return;
+    };
+    let held = held_details(app, view, selected);
+    let (commit, interactive) = match held {
+        Some((commit, _)) => (commit, false),
+        None => (selected, true),
+    };
+    let clip = Rect::new(
+        header.x,
+        header.y,
+        (details_toggle.x - 8.0 - header.x).max(0.0),
+        header.h,
+    );
+    if clip.w <= 0.0 {
+        return;
+    }
+    let p = &*app.palette;
+    let label_end = ui_text_small(
+        frame,
+        app,
+        header.x + PAD,
+        header,
+        t!("git-log-details-commit"),
+        p.text_dim,
+        clip,
+    );
+    let oid = short(&commit.oid);
+    let size = app.fonts.ui_small;
+    let oid_w = frame.measure(Font::mono(size), oid);
+    let pill_h = 22.0;
+    let pill = Rect::new(
+        label_end + 4.0,
+        header.y + (header.h - pill_h) / 2.0,
+        6.0 + oid_w + 8.0 + 14.0 + 4.0,
+        pill_h,
+    );
+    let hovered = interactive && app.pointer.hover == Hover::Log(LogTarget::CopyOid);
+    if hovered {
+        frame.rect_clipped(pill, RADIUS_ROW, p.hover, clip);
+    }
+    let baseline = ui_baseline(app, header, size);
+    frame.text(
+        Font::mono(size),
+        (pill.x + 6.0, baseline),
+        oid,
+        link(p, hovered),
+        clip,
+    );
+    let icon_ink = if hovered { p.accent } else { p.text_dim };
+    icons::copy(
+        frame,
+        (pill.x + 6.0 + oid_w + 8.0 + 7.0, header.y + header.h / 2.0),
+        icon_ink,
+        clip,
+    );
+    if interactive {
+        let hit = pill.intersect(clip);
+        if hit.w > 0.0 && hit.h > 0.0 {
+            hits.push((hit, LogTarget::CopyOid));
+        }
+    }
+}
+
 /// 绘制详情一栏：选中提交的说明、引用徽章、作者与时间、提交号与父提交、改动的文件。
 ///
 /// 返回内容底部的位置（逻辑像素）。
@@ -172,14 +252,14 @@ pub(super) fn draw_details(
     // 点击复制名称。
     let refs = badges(p, commit, false);
     if !refs.is_empty() {
-        y += 8.0;
+        y += 6.0;
         let mut bx = x;
         for (i, (badge, (r, _))) in refs.iter().zip(commit.labels()).enumerate() {
             let size = app.fonts.ui_small;
             let w = badge.total_width(frame, size);
             if bx > x && bx + w > x + width {
                 bx = x;
-                y += 24.0;
+                y += 22.0;
             }
             let row = Rect::new(x, y, width, 22.0);
             let avail = (width - badge.pad()).max(0.0);
@@ -211,105 +291,118 @@ pub(super) fn draw_details(
         y += 22.0;
     }
 
-    // 作者、时间、提交号、父提交。
-    y += 12.0;
-    let row = Rect::new(x, y, width, 24.0);
-    draw_avatar(app, frame, commit, (x + 7.0, y + 12.0), area);
-    let style = (app.fonts.ui_small, p.text, false, None);
+    // 作者与邮箱一行，时间单独一行（附相对时间提示）。
+    y += 10.0;
+    let size = app.fonts.ui_small;
+    let row = Rect::new(x, y, width, 22.0);
+    draw_avatar(app, frame, commit, (x + 7.0, y + 11.0), area);
+    let style = (size, p.text, false, None);
     let text = (commit.author.as_str(), AUTHOR_BLOCK, 0);
-    let end = selectable(app, frame, runs, (x + 22.0, row), text, style, area);
+    let author_end = selectable(app, frame, runs, (x + 22.0, row), text, style, area);
     // 邮箱很长（自动生成的长地址）时从末尾截短，不伸出详情一栏。
-    let room = (x + width - end - 6.0).max(0.0);
-    let email = truncate_end(frame, &commit.email, app.fonts.ui_small, room);
-    let full = (email != commit.email).then_some(commit.email.as_str());
-    let style = (app.fonts.ui_small, p.text_dim, false, full);
-    let text = (&*email, AUTHOR_BLOCK + 1, 0);
-    selectable(app, frame, runs, (end + 6.0, row), text, style, area);
-    y += 24.0;
+    let email_room = (x + width - author_end - 6.0).max(0.0);
+    if email_room >= 24.0 && !commit.email.is_empty() {
+        let email = truncate_end(frame, &commit.email, size, email_room);
+        let full = (email != commit.email).then_some(commit.email.as_str());
+        let style = (size, p.text_dim, false, full);
+        let text = (&*email, AUTHOR_BLOCK + 1, 0);
+        selectable(app, frame, runs, (author_end + 6.0, row), text, style, area);
+    }
+    y += 22.0;
     let row = Rect::new(x, y, width, 22.0);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    let style = (app.fonts.ui_small, p.text_muted, false, None);
-    let text = (commit.local.as_str(), AUTHOR_BLOCK + 2, 0);
-    let end = selectable(app, frame, runs, (x, row), text, style, area);
+    let time_style = (size, p.text_muted, false, None);
+    let time_text = (commit.local.as_str(), AUTHOR_BLOCK + 2, 0);
+    let end = selectable(app, frame, runs, (x, row), time_text, time_style, area);
     // 「今天」「昨天」「N 分钟前」比日期多给出信息时才写；只有日期就不重复。
-    let relative = display_time(commit, now);
     if is_relative_time(commit, now) {
+        let relative = display_time(commit, now);
         ui_text_small(frame, app, end + 8.0, row, &relative, p.text_dim, area);
     }
     y += 22.0;
 
-    // 提交号可以点（复制），父提交可以点（选中该提交）。
-    let row = Rect::new(x, y, width, 22.0);
-    let end = ui_text_small(
-        frame,
-        app,
-        x,
-        row,
-        t!("git-log-details-commit"),
-        p.text_dim,
-        area,
-    );
-    let oid_x = end + 8.0;
-    let hovered = app.pointer.hover == Hover::Log(LogTarget::CopyOid);
-    let oid_end = mono(
-        app,
-        frame,
-        (oid_x, row),
-        short(&commit.oid),
-        link(p, hovered),
-        area,
-    );
-    hits.push((
-        Rect::new(oid_x - 2.0, y, oid_end - oid_x + 4.0, 22.0).intersect(area),
-        LogTarget::CopyOid,
-    ));
-    let mut px = oid_end + 16.0;
-    if !commit.parents.is_empty() {
-        let label = t!("git-log-details-parents", count = commit.parents.len());
-        px = ui_text_small(frame, app, px, row, &label, p.text_dim, area) + 8.0;
-        for (i, parent) in commit.parents.iter().enumerate() {
-            let hovered = app.pointer.hover == Hover::Log(LogTarget::Parent(i));
-            let end = mono(app, frame, (px, row), short(parent), link(p, hovered), area);
-            hits.push((
-                Rect::new(px - 2.0, y, end - px + 4.0, 22.0).intersect(area),
-                LogTarget::Parent(i),
-            ));
-            px = end + 8.0;
-        }
-    }
-    y += 22.0;
+    // 提交号（仅上下排列时写在这里；并排时已在详情标题栏左端）、父提交、子提交与所在分支：
+    // 左侧标签统一按最长标签对齐，让各行首个内容从同一横坐标开始。
+    let oid_in_header = parts.details_header.w > 0.0;
     let children = app.log_child_oids(view, &commit.oid);
-    if !children.is_empty() {
-        let row = Rect::new(x, y, width, 22.0);
-        let label = t!("git-log-details-children", count = children.len());
-        let start = ui_text_small(frame, app, x, row, &label, p.text_dim, area) + 8.0;
-        let mut cx = start;
-        for (i, child) in children.iter().enumerate() {
-            let text = short(child);
-            let w = frame.measure(Font::mono(app.fonts.ui_small), text);
-            if cx > start && cx + w > x + width {
-                cx = start;
-                y += 20.0;
-            }
+    let branches_failed = details.is_some_and(|d| app.git.log.branches_failed.contains(&d.oid));
+    let parents_label = (!commit.parents.is_empty())
+        .then(|| t!("git-log-details-parents", count = commit.parents.len()));
+    let children_label =
+        (!children.is_empty()).then(|| t!("git-log-details-children", count = children.len()));
+    let mut label_w = 0.0_f32;
+    for label in [
+        (!oid_in_header).then(|| t!("git-log-details-commit")),
+        parents_label.as_deref(),
+        children_label.as_deref(),
+        (!branches_failed).then(|| t!("git-log-details-branches")),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        label_w = label_w.max(frame.measure(Font::ui(size), label));
+    }
+    let value_x = x + label_w + 10.0;
+
+    let has_oid_row = !oid_in_header || parents_label.is_some() || children_label.is_some();
+    if has_oid_row {
+        let mut px = x;
+        if !oid_in_header {
             let row = Rect::new(x, y, width, 22.0);
-            let hovered = app.pointer.hover == Hover::Log(LogTarget::Child(i));
-            let end = mono(app, frame, (cx, row), text, link(p, hovered), area);
+            ui_text_small(
+                frame,
+                app,
+                px,
+                row,
+                t!("git-log-details-commit"),
+                p.text_dim,
+                area,
+            );
+            let hovered = app.pointer.hover == Hover::Log(LogTarget::CopyOid);
+            let oid_end = mono(
+                app,
+                frame,
+                (value_x, row),
+                short(&commit.oid),
+                link(p, hovered),
+                area,
+            );
             hits.push((
-                Rect::new(cx - 2.0, y, end - cx + 4.0, 22.0).intersect(area),
-                LogTarget::Child(i),
+                Rect::new(value_x - 2.0, y, oid_end - value_x + 4.0, 22.0).intersect(area),
+                LogTarget::CopyOid,
             ));
-            cx = end + 8.0;
+            px = oid_end + 14.0;
+        }
+        if let Some(label) = &parents_label {
+            draw_oid_group(
+                app,
+                frame,
+                (label, &commit.parents, LogTarget::Parent),
+                (x, value_x, &mut px, &mut y, width),
+                (area, hits),
+            );
+        }
+        if let Some(label) = &children_label {
+            draw_oid_group(
+                app,
+                frame,
+                (label, &children, LogTarget::Child),
+                (x, value_x, &mut px, &mut y, width),
+                (area, hits),
+            );
         }
         y += 22.0;
     }
-    y = draw_branches(app, frame, details, (x, y, width), area, hits);
+    if !branches_failed {
+        y = draw_branches(app, frame, details, (x, value_x, y, width), area, hits);
+    }
 
     // 改动的文件。
-    y += 12.0;
+    y += 8.0;
     frame.rect_clipped(Rect::new(x, y, width, 1.0), 0.0, p.separator, area);
-    y += 10.0;
+    y += 8.0;
     let Some(details) = details else {
         return y;
     };
@@ -338,17 +431,58 @@ pub(super) fn draw_details(
     )
 }
 
+/// 绘制一组带标签的提交号（父提交或子提交）：在行首时值从 `value_x` 对齐开始，同行跟在
+/// 前一组后面时紧接标签画；放不下自动换行，并将 `px` 推进到下一组可开始的横坐标。
+fn draw_oid_group(
+    app: &App,
+    frame: &mut Frame<'_>,
+    (label, oids, target): (&str, &[String], impl Fn(usize) -> LogTarget),
+    (x, value_x, px, y, width): (f32, f32, &mut f32, &mut f32, f32),
+    (area, hits): (Rect, &mut Vec<(Rect, LogTarget)>),
+) {
+    let p = &*app.palette;
+    let size = app.fonts.ui_small;
+    let label_w = frame.measure(Font::ui(size), label);
+    let first_w = frame.measure(Font::mono(size), short(&oids[0]));
+    if *px > x && *px + label_w + 8.0 + first_w > x + width {
+        *px = x;
+        *y += 20.0;
+    }
+    let row = Rect::new(x, *y, width, 22.0);
+    let label_end = ui_text_small(frame, app, *px, row, label, p.text_dim, area);
+    let start = if *px == x { value_x } else { label_end + 8.0 };
+    let mut cx = start;
+    for (i, oid) in oids.iter().enumerate() {
+        let text = short(oid);
+        let w = frame.measure(Font::mono(size), text);
+        if cx > start && cx + w > x + width {
+            cx = start;
+            *y += 20.0;
+        }
+        let row = Rect::new(x, *y, width, 22.0);
+        let t = target(i);
+        let hovered = app.pointer.hover == Hover::Log(t);
+        let end = mono(app, frame, (cx, row), text, link(p, hovered), area);
+        hits.push((
+            Rect::new(cx - 2.0, *y, end - cx + 4.0, 22.0).intersect(area),
+            t,
+        ));
+        cx = end + 8.0;
+    }
+    *px = cx + 6.0;
+}
+
 /// 详情里「所在分支」一项最多写几行，其余的收成「+N」。
 const BRANCH_LINES: usize = 3;
 
-/// 在 (`x`, `y`) 画包含这个提交的分支：标签「所在分支」，后面依次写分支名，本地分支用正文色、
-/// 远程分支用淡色，放不下换行，最多 [`BRANCH_LINES`] 行。还在查时写「正在查找…」，占着同样的
-/// 一行，查到以后下面的文件列表不跳。返回下一行的位置。
+/// 在 (`x`, `y`) 画包含这个提交的分支：标签「所在分支」，值从 `value_x` 开始依次写分支名，本地
+/// 分支用正文色、远程分支用淡色，放不下换行，最多 [`BRANCH_LINES`] 行。还在查时写「正在查找…」，
+/// 占着同样的一行，查到以后下面的文件列表不跳。返回下一行的位置。
 fn draw_branches(
     app: &App,
     frame: &mut Frame<'_>,
     details: Option<&winc_editor::git::log::Details>,
-    (x, mut y, width): (f32, f32, f32),
+    (x, value_x, mut y, width): (f32, f32, f32, f32),
     area: Rect,
     hits: &mut Vec<(Rect, LogTarget)>,
 ) -> f32 {
@@ -356,12 +490,8 @@ fn draw_branches(
     let size = app.fonts.ui_small;
     let row = Rect::new(x, y, width, 22.0);
     let label = t!("git-log-details-branches");
-    let start = ui_text_small(frame, app, x, row, label, p.text_dim, area) + 8.0;
-    // 没查出来：不画这一行。
-    let failed = details.is_some_and(|d| app.git.log.branches_failed.contains(&d.oid));
-    if failed {
-        return y;
-    }
+    ui_text_small(frame, app, x, row, label, p.text_dim, area);
+    let start = value_x;
     let Some(branches) = details.and_then(|d| d.branches.as_ref()) else {
         let text = t!("git-log-details-branches-loading");
         ui_text_small(frame, app, start, row, text, p.text_dim, area);

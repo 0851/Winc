@@ -515,15 +515,6 @@ fn git_tip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, label.to_owned()))
         }
-        Hover::Log(target @ crate::app::git::log::LogTarget::BranchScope(scope)) => {
-            let rect = app.hits.log.iter().find(|(_, t)| *t == target)?.0;
-            let label = match scope {
-                winc_editor::git::BranchScope::All => t!("git-log-all-branches"),
-                winc_editor::git::BranchScope::Local => t!("git-log-local-branches"),
-                winc_editor::git::BranchScope::Remote => t!("git-log-remote-branches"),
-            };
-            Some((rect, label.to_owned()))
-        }
         _ => None,
     }
 }

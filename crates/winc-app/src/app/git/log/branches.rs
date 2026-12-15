@@ -205,21 +205,6 @@ impl App {
         self.relayout();
     }
 
-    /// 点击分支面板左侧窄栏的范围筛选按钮：选择全部、本地或远程；再次点击当前已选中的本地/远程
-    /// 回到全部分支。
-    pub(super) fn press_log_branch_scope(&mut self, scope: BranchScope) {
-        let next = if scope != BranchScope::All && self.log_branch_scope() == Some(scope) {
-            BranchScope::All
-        } else {
-            scope
-        };
-        self.change_log_query(|q| {
-            q.branches.clear();
-            q.branch_scope = next;
-        });
-        self.request_redraw();
-    }
-
     /// 点击分支面板的第 `i` 行：分支、标签只看它的提交，已经在看它时改回全部，按住 `⌘` 点时加上或
     /// 去掉它；组、目录收起或展开（和分支选择器共用）。
     pub(super) fn press_log_branch_row(&mut self, i: usize) {

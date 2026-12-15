@@ -12,12 +12,16 @@ use crate::icons::RefMark;
 const MIN_W: f32 = 260.0;
 const MAX_W: f32 = 440.0;
 const MAX_BODY_H: f32 = 280.0;
-const HEADER_H: f32 = 30.0;
-const FOOTER_H: f32 = 26.0;
-const SECTION_H: f32 = 22.0;
-const ROW_H: f32 = 26.0;
-const PAD_X: f32 = 12.0;
-const COPY_BTN: f32 = 22.0;
+const HEADER_H: f32 = 28.0;
+const FOOTER_H: f32 = 24.0;
+const SECTION_H: f32 = 18.0;
+const SECTION_GAP: f32 = 6.0;
+const ROW_H: f32 = 24.0;
+const ROW_GAP: f32 = 2.0;
+const BODY_PAD: f32 = 5.0;
+const PAD_X: f32 = 10.0;
+const ROW_INSET: f32 = 6.0;
+const COPY_BTN: f32 = 20.0;
 const MARGIN: f32 = 12.0;
 
 struct RefItem {
@@ -140,12 +144,13 @@ pub(in crate::view) fn draw_refs_popover(app: &mut App, frame: &mut Frame<'_>) {
 
     // 计算弹窗宽度（自适应最长名称）与内容高度。
     let mut widest = frame.measure(Font::ui(size), t!("git-log-refs-hint")) + 2.0 * PAD_X;
-    let mut content_h = 6.0;
+    let mut content_h = BODY_PAD;
     for (i, (_, items)) in active_sections.iter().enumerate() {
         if i > 0 {
-            content_h += 4.0;
+            content_h += SECTION_GAP;
         }
-        content_h += SECTION_H + items.len() as f32 * ROW_H;
+        let gaps = items.len().saturating_sub(1) as f32 * ROW_GAP;
+        content_h += SECTION_H + items.len() as f32 * ROW_H + gaps;
         for item in items {
             let pfx_w = item
                 .prefix
@@ -153,11 +158,11 @@ pub(in crate::view) fn draw_refs_popover(app: &mut App, frame: &mut Frame<'_>) {
                 .map_or(0.0, |s| frame.measure(Font::ui(size), s));
             let text_w = frame.measure(Font::ui(size), &item.text);
             // 左留白 + 图标 16 + 文字 + 右侧复制按钮 + 间距
-            let row_w = PAD_X * 2.0 + 18.0 + pfx_w + text_w + COPY_BTN + 12.0;
+            let row_w = ROW_INSET * 2.0 + 24.0 + pfx_w + text_w + COPY_BTN + 14.0;
             widest = widest.max(row_w);
         }
     }
-    content_h += 6.0;
+    content_h += BODY_PAD;
 
     let win = app.layout.window;
     let max_w = MAX_W.min((win.w - 2.0 * MARGIN).max(MIN_W));
@@ -206,11 +211,11 @@ pub(in crate::view) fn draw_refs_popover(app: &mut App, frame: &mut Frame<'_>) {
     let body = Rect::new(panel.x + 1.0, header.bottom(), panel.w - 2.0, body_h);
     let (mx, my) = app.mouse();
     let mut hits = Vec::new();
-    let mut cy = body.y + 6.0 - scroll;
+    let mut cy = body.y + BODY_PAD - scroll;
 
     for (sec_idx, (sec_title, items)) in active_sections.iter().enumerate() {
         if sec_idx > 0 {
-            cy += 4.0;
+            cy += SECTION_GAP;
         }
         let sec_rect = Rect::new(body.x + PAD_X, cy, body.w - 2.0 * PAD_X, SECTION_H);
         if sec_rect.bottom() > body.y && sec_rect.y < body.bottom() {
@@ -220,8 +225,11 @@ pub(in crate::view) fn draw_refs_popover(app: &mut App, frame: &mut Frame<'_>) {
         }
         cy += SECTION_H;
 
-        for item in items {
-            let row = Rect::new(body.x + 6.0, cy, body.w - 12.0, ROW_H);
+        for (item_idx, item) in items.iter().enumerate() {
+            if item_idx > 0 {
+                cy += ROW_GAP;
+            }
+            let row = Rect::new(body.x + ROW_INSET, cy, body.w - 2.0 * ROW_INSET, ROW_H);
             if row.bottom() > body.y && row.y < body.bottom() {
                 let row_hit = row.intersect(body);
                 let row_hovered = row_hit.contains(mx, my);
