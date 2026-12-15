@@ -76,7 +76,10 @@ fn nested_repo_supports_tree_git_submenu_pull_and_log_switching() {
     };
     // 给子仓建一个本地裸远程并推进一个新提交，验证在主仓视角下可直接拉取子仓。
     let bare = remote_dir.join("inner-remote.git");
-    git_in(&remote_dir, &["init", "--bare", bare.to_str().unwrap()]);
+    git_in(
+        &remote_dir,
+        &["init", "--bare", "-b", "main", bare.to_str().unwrap()],
+    );
     git_in(&inner, &["remote", "add", "origin", bare.to_str().unwrap()]);
     git_in(&inner, &["push", "-u", "origin", "HEAD"]);
     let clone = remote_dir.join("inner-other");
@@ -86,6 +89,7 @@ fn nested_repo_supports_tree_git_submenu_pull_and_log_switching() {
     );
     git_in(&clone, &["config", "user.name", "Test"]);
     git_in(&clone, &["config", "user.email", "test@example.com"]);
+    git_in(&clone, &["config", "commit.gpgsign", "false"]);
     std::fs::write(clone.join("pulled.txt"), "from upstream\n").unwrap();
     git_in(&clone, &["add", "pulled.txt"]);
     git_in(&clone, &["commit", "-m", "upstream commit"]);
