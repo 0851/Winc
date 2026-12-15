@@ -382,6 +382,8 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 ("winc/readFile", "offset length tab staged unsaved"),
                 ("winc/writeFile", "offset length saveToken"),
+                ("winc/keepChanges", "paths"),
+                ("winc/rejectChanges", "paths"),
                 (
                     "winc/showDiff",
                     "title id left.text.path left.text.remote right.text.path right.text.remote",

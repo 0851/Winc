@@ -4,6 +4,7 @@
 //! 见 [`write`]。写入过的文件的基线见 [`changes`]。
 
 mod changes;
+mod reject;
 mod write;
 
 use std::path::PathBuf;
@@ -12,6 +13,7 @@ use winc_editor::DocumentId;
 use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 
 pub(super) use changes::Changes;
+use write::Kind;
 pub(super) use write::Writing;
 
 use super::editor::text_document;
@@ -40,6 +42,8 @@ pub(super) enum BufferRequest {
     List,
     /// `winc/keepChanges`，`None` 表示全部。
     Keep(Option<Vec<FileRef>>),
+    /// `winc/rejectChanges`，`None` 表示全部。
+    Reject(Option<Vec<FileRef>>),
 }
 
 /// 读取 `winc/readFile` 中的 `unsaved`。为真时只允许 `path` 或 `remote`，不能与分块、标签或
@@ -92,6 +96,12 @@ pub(super) fn list_changes(_: &Json) -> Result<Request, Reason> {
 pub(super) fn keep_changes(params: &Json) -> Result<Request, Reason> {
     let paths = read_paths(params, "winc/keepChanges")?;
     Ok(Request::Buffers(BufferRequest::Keep(paths)))
+}
+
+/// 读取 `winc/rejectChanges` 的参数。
+pub(super) fn reject_changes(params: &Json) -> Result<Request, Reason> {
+    let paths = read_paths(params, "winc/rejectChanges")?;
+    Ok(Request::Buffers(BufferRequest::Reject(paths)))
 }
 
 /// 读取 `paths`：缺失或为 `null` 时为 `None`，否则是本机路径的数组。
@@ -188,7 +198,7 @@ impl App {
                 self.code_host(plugin, id, method, write, received, receipt);
             }
             BufferRequest::Write { file, text } => {
-                self.code_write(plugin, (id, method), file, text, receipt);
+                self.code_queue(plugin, (id, method), Kind::Write { file, text }, receipt);
             }
             _ if !self.code_may_edit(plugin) => {
                 self.code_answer(plugin, id, method, Err(host::denied()));
@@ -197,6 +207,9 @@ impl App {
             BufferRequest::List => {
                 let result = self.code_list_changes(plugin);
                 self.code_answer(plugin, id, method, Ok(result));
+            }
+            BufferRequest::Reject(paths) => {
+                self.code_queue(plugin, (id, method), Kind::Reject(paths), receipt);
             }
             BufferRequest::Keep(paths) => {
                 let paths = paths.map(|paths| {

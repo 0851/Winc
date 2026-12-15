@@ -128,6 +128,7 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/getBaseline", super::buffers::get_baseline),
     ("winc/listChanges", super::buffers::list_changes),
     ("winc/keepChanges", super::buffers::keep_changes),
+    ("winc/rejectChanges", super::buffers::reject_changes),
     ("winc/showPick", asks::show_pick),
     ("winc/showInput", asks::show_input),
     ("winc/showDiff", diffs::show_diff),
