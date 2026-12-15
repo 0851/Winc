@@ -258,6 +258,10 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
             ]),
         ),
         (
+            "builtinIcons",
+            names(winc_config::plugin::BUILTIN_ICONS.iter().copied()),
+        ),
+        (
             "nodeProperties",
             fields(&[
                 (

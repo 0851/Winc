@@ -70,6 +70,7 @@ pub(in crate::app) fn builtin_icon(name: &str) -> Option<LineIcon> {
         "share" => Icon::Share,
         "generate" => Icon::Sparkle,
         "print" => Icon::Printer,
+        "add" => Icon::Plus,
         _ => return None,
     };
     Some(LineIcon::Set(icon))
