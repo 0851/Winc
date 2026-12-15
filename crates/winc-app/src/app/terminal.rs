@@ -705,6 +705,13 @@ impl App {
     /// 换到新目录后的终端：按新目录的现场重开它的标签；新目录没有记下终端、面板开着时在
     /// 新目录里开一个标签；面板开着而新目录上次是保存的，收起面板。
     pub(super) fn switch_terminal(&mut self, session: Option<&TerminalSession>) {
+        if self.config.terminal_restore_session == Some(false) {
+            if self.terminal.primary.open && self.terminal.tab_count() == 0 {
+                self.terminal.want.push(Vec::new());
+                self.start_terminal();
+            }
+            return;
+        }
         match session {
             Some(session) => {
                 if !session.open && self.terminal.primary.open {

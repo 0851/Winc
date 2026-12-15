@@ -72,8 +72,10 @@ impl App {
         let title_bar = old.ui_native_title_bar != new.ui_native_title_bar;
         let stop_terminal =
             old.terminal_enabled != new.terminal_enabled && new.terminal_enabled == Some(false);
-        let stop_outputs = old.terminal_restore_output != new.terminal_restore_output
-            && new.terminal_restore_output == Some(false);
+        let stop_outputs = (old.terminal_restore_output != new.terminal_restore_output
+            && new.terminal_restore_output == Some(false))
+            || (old.terminal_restore_session != new.terminal_restore_session
+                && new.terminal_restore_session == Some(false));
         let stop_problems =
             old.terminal_mark_errors == Some(true) && new.terminal_mark_errors != Some(true);
         let stop_remote =

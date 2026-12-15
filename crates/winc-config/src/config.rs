@@ -402,6 +402,8 @@ pub struct Config {
     pub terminal_mark_errors: Option<bool>,
     /// 关闭还有程序在运行的终端标签前是否先确认，默认为是。
     pub terminal_confirm_close: Option<bool>,
+    /// 重新打开目录时，是否恢复上次的终端标签和工作目录，默认为是；关闭时从当前项目目录启动新终端。
+    pub terminal_restore_session: Option<bool>,
     /// 重新打开目录时，终端是否先显示上次最近的输出，默认为是。输出保存在状态文件旁。
     pub terminal_restore_output: Option<bool>,
     /// 用户自己没设提示符时，终端里换成 winc 的提示符（目录、Git 分支、上一条命令的成败），ls 带

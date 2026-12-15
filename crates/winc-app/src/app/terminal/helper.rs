@@ -566,7 +566,16 @@ impl App {
             for (i, want) in std::mem::take(&mut t.want).into_iter().enumerate() {
                 t.next_id = t.next_id.wrapping_add(1);
                 let id = t.next_id;
-                let dir = if want.is_empty() { cwd.clone() } else { want };
+                let dir = if want.is_empty() {
+                    cwd.clone()
+                } else {
+                    let path = bytes_path(&want);
+                    if winc_backend::locate(&path).is_none() && !winc_backend::fs::is_dir(path) {
+                        cwd.clone()
+                    } else {
+                        want
+                    }
+                };
                 let chosen = shells.get(i).cloned().flatten();
                 // 远端的目录只接受在那台主机上检测到的 shell：本机的命令（设置里的、恢复现场
                 // 时记下的）对远端不适用，不传过去，也不再记到标签上。

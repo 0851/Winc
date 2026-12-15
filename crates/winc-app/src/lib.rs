@@ -239,7 +239,10 @@ pub fn run() {
         .and_then(winc_config::terminal_outputs_dir)
     {
         let keep = (state.terminal_outputs())
-            .filter(|_| config.terminal_restore_output != Some(false))
+            .filter(|_| {
+                config.terminal_restore_session != Some(false)
+                    && config.terminal_restore_output != Some(false)
+            })
             .map(str::to_owned)
             .collect();
         app::terminal::output::prune_in_background(dir, keep);

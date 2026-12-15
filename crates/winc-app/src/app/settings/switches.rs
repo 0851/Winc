@@ -122,6 +122,7 @@ impl App {
             Setting::TerminalCursorBlinking => self.terminal_cursor_blinks(),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select == Some(true),
             Setting::TerminalConfirmClose => self.config.terminal_confirm_close != Some(false),
+            Setting::TerminalRestoreSession => self.config.terminal_restore_session != Some(false),
             Setting::TerminalRestoreOutput => self.config.terminal_restore_output != Some(false),
             Setting::TerminalPrompt => self.config.terminal_prompt != Some(false),
             Setting::TerminalGitEditor => self.config.terminal_git_editor == Some(true),
@@ -307,6 +308,7 @@ impl App {
             Setting::TerminalCursorBlinking => self.config.terminal_cursor_blinking = Some(on),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select = Some(on),
             Setting::TerminalConfirmClose => self.config.terminal_confirm_close = Some(on),
+            Setting::TerminalRestoreSession => self.config.terminal_restore_session = Some(on),
             Setting::TerminalRestoreOutput => self.config.terminal_restore_output = Some(on),
             Setting::TerminalPrompt => self.config.terminal_prompt = Some(on),
             Setting::ExpandLongNames => self.config.ui_expand_long_names = Some(on),
@@ -422,7 +424,11 @@ impl App {
             }
             self.reload_run_configs();
         }
-        if setting == Setting::TerminalRestoreOutput && !on {
+        if matches!(
+            setting,
+            Setting::TerminalRestoreSession | Setting::TerminalRestoreOutput
+        ) && !on
+        {
             self.stop_terminal_outputs();
         }
         self.save_config();

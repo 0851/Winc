@@ -710,6 +710,7 @@ const TERMINAL: &[Field] = &[
     bool_field!("shellIntegration", terminal_shell_integration),
     bool_field!("markErrors", terminal_mark_errors),
     bool_field!("confirmClose", terminal_confirm_close),
+    bool_field!("restoreSession", terminal_restore_session),
     bool_field!("restoreOutput", terminal_restore_output),
     bool_field!("prompt", terminal_prompt),
     bool_field!("gitEditor", terminal_git_editor),
