@@ -182,6 +182,8 @@ pub(super) struct Flow<'a> {
     pub(super) pending: bool,
     /// 正在排的节点是否为页面顶层或纵向 grow 容器的直接子节点，只有这样的 grow 才生效。
     pub(super) grows: bool,
+    /// 正在排的节点所在的纵排容器是否让子节点横向居中。
+    pub(super) center: bool,
 }
 
 impl Flow<'_> {
@@ -209,6 +211,16 @@ impl Flow<'_> {
             h,
             images: self.m.take_images(),
         }
+    }
+
+    /// 文字块 `lines` 占的宽度：居中的容器中为最宽一行的宽度，其余为列宽 `width`。
+    fn block_width(&mut self, lines: &Lines, font: Font, width: f32) -> f32 {
+        if !self.center {
+            return width;
+        }
+        let widest =
+            (lines.iter()).fold(0.0f32, |most, (_, line)| most.max(self.m.text(font, line)));
+        widest.ceil().clamp(1.0, width)
     }
 
     /// 返回文字为 `text` 的按钮在宽度 `width` 中的宽度。
@@ -510,6 +522,7 @@ impl Flow<'_> {
                     return 0.0;
                 };
                 let h = lines.len() as f32 * heading_line(size);
+                let width = self.block_width(&lines, heading, width);
                 (RowKind::Heading(lines), h, width)
             }
             NodeKind::Text(text) | NodeKind::Muted(text) => {
@@ -517,6 +530,7 @@ impl Flow<'_> {
                     return 0.0;
                 };
                 let h = lines.len() as f32 * text_h;
+                let width = self.block_width(&lines, body, width);
                 let kind = if matches!(node.kind, NodeKind::Muted(_)) {
                     RowKind::Muted(lines)
                 } else {
@@ -680,18 +694,27 @@ impl Flow<'_> {
                 max_height,
                 anchor_end,
                 grow,
+                center,
                 ..
             } => {
                 let gap = gap.map(f32::from);
                 let grows = *grow && self.grows && !*row;
                 let outer = std::mem::replace(&mut self.grows, grows);
+                // 不单独成行的纵排容器沿用外层的居中，其余容器只看自己的设置。
+                let plain = card.is_none() && max_height.is_none() && !grows;
+                let centers = !*row && (*center || plain && self.center);
+                let outer_center = std::mem::replace(&mut self.center, centers);
                 let mut layout = |flow: &mut Self, pos, out: &mut Vec<PageRow>| match row {
                     true => flow.row(children, path, pos, gap.unwrap_or(ROW_GAP), out),
                     false => flow.column(children, 0..children.len(), path, pos, gap, out),
                 };
-                if card.is_none() && max_height.is_none() && !grows {
+                if plain {
+                    let first = rows.len();
                     let h = layout(self, (x, y, width), rows);
-                    self.grows = outer;
+                    (self.grows, self.center) = (outer, outer_center);
+                    if centers {
+                        center::rows(&mut rows[first..], (x, width));
+                    }
                     return h;
                 }
                 let scrolls = max_height.is_some() || grows;
@@ -719,7 +742,12 @@ impl Flow<'_> {
                 let anchor = self.anchor.take();
                 let h = layout(self, (x + inset, 0.0, inner), &mut nested);
                 self.anchor = anchor;
-                self.grows = outer;
+                (self.grows, self.center) = (outer, outer_center);
+                if centers {
+                    // 两侧留出同样的边距，滚动条的位置不使居中的内容偏向一侧。
+                    let side = inset.max(gutter);
+                    center::rows(&mut nested, (x + side, (width - 2.0 * side).max(1.0)));
+                }
                 if let Some(level) = level {
                     self.route[level] = 0;
                 }
@@ -744,6 +772,7 @@ impl Flow<'_> {
                     RowKind::Container {
                         end: *anchor_end && scrolls,
                         grow: grows,
+                        middle: (grows && *center).then_some(0.0),
                         key,
                         card: *card,
                         pad,
@@ -755,8 +784,9 @@ impl Flow<'_> {
             }
             NodeKind::Tabs { .. } => {
                 let outer = std::mem::replace(&mut self.grows, false);
+                let centered = std::mem::replace(&mut self.center, false);
                 let h = self.tabs(node, path, (x, y, width), rows);
-                self.grows = outer;
+                (self.grows, self.center) = (outer, centered);
                 return h;
             }
         };

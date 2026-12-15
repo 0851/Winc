@@ -10,6 +10,7 @@ use winc_preview::markdown::Block;
 use winc_typeset::{LaidBlock, Memo};
 
 mod bars;
+mod center;
 mod scroll;
 pub(crate) use bars::PageBars;
 mod code;
@@ -169,6 +170,8 @@ pub(crate) enum RowKind {
         end: bool,
         /// 是否占满剩余高度，高度由 `grow` 模块在整页排好后确定。
         grow: bool,
+        /// 占满剩余高度的容器内容不足时纵向居中：已经加到子行纵坐标上的位移。
+        middle: Option<f32>,
         /// 卡片的选中状态。
         card: Option<bool>,
         /// 上下内边距。
@@ -262,7 +265,8 @@ pub(crate) struct PageRow {
     pub y: f32,
     /// 行的高度（逻辑像素）。
     pub h: f32,
-    /// 行的宽度（逻辑像素），按钮为按钮的宽度，链接为最长一行的宽度，其余为所在列的宽度。
+    /// 行的宽度（逻辑像素），按钮为按钮的宽度，链接为最长一行的宽度，居中容器中的文字也是，
+    /// 其余为所在列的宽度。
     pub w: f32,
     /// 行的内容。
     pub kind: RowKind,
@@ -712,6 +716,7 @@ impl PageLayout {
             remaining: 128,
             pending: false,
             grows: false,
+            center: false,
         };
         let mut named = HashMap::new();
         let mut live = HashSet::new();

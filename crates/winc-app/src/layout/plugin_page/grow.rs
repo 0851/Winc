@@ -53,7 +53,11 @@ fn set_height(
     }
     rows[at].h = h;
     let RowKind::Container {
-        card, pad, content, ..
+        card,
+        pad,
+        content,
+        middle,
+        ..
     } = &mut rows[at].kind
     else {
         return h - old;
@@ -61,10 +65,12 @@ fn set_height(
     if card.is_some() {
         *pad = CARD_PAD.min(((h - 1.0) / 2.0).max(0.0));
     }
-    if depth < MAX_DEPTH && content.rows.iter().any(is_grower) {
-        let mut inner = *route;
+    let mut inner = *route;
+    if depth < MAX_DEPTH {
         inner[depth] = at as u16 + 1;
-        let room = (h - 2.0 * *pad).max(0.0);
+    }
+    let room = (h - 2.0 * *pad).max(0.0);
+    if depth < MAX_DEPTH && content.rows.iter().any(is_grower) {
         let content = Arc::make_mut(content);
         content.h = fit_rows(
             &mut content.rows,
@@ -73,6 +79,21 @@ fn set_height(
             (content.h, room),
         );
         content.bounds = Laid::bounds(&content.rows);
+    }
+    if let Some(applied) = middle.as_mut()
+        && depth < MAX_DEPTH
+    {
+        let want = ((room - content.h) / 2.0).floor().max(0.0);
+        let delta = want - *applied;
+        if delta != 0.0 {
+            let content = Arc::make_mut(content);
+            content.rows.iter_mut().for_each(|row| row.y += delta);
+            content.bounds = Laid::bounds(&content.rows);
+            for pos in anchors.iter_mut().filter(|pos| pos.route == inner) {
+                pos.y += delta;
+            }
+            *applied = want;
+        }
     }
     h - old
 }

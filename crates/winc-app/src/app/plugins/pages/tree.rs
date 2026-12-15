@@ -237,6 +237,8 @@ pub(crate) enum NodeKind {
         anchor_end: bool,
         /// 占满页面或外层容器中兄弟节点之后剩下的高度，内容在容器内滚动。
         grow: bool,
+        /// 纵排的容器中子节点横向居中，占满剩余高度的容器中内容不足时纵向也居中。
+        center: bool,
         /// 子节点。
         children: Nodes,
     },
