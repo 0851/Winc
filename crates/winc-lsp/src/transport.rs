@@ -143,6 +143,8 @@ pub struct Setup {
     /// 初始化请求中告知服务器的客户端进程号（`processId`）。服务器在其他主机或其他进程号空间中
     /// 运行时为 `None`：服务器在它所在的系统中查不到这个进程号，会认为客户端已退出而自行结束。
     pub process_id: Option<u32>,
+    /// 初始化握手的最长等待时间；为 `None` 时使用默认 15 秒。
+    pub initialize_timeout: Option<std::time::Duration>,
 }
 
 impl Setup {
@@ -157,6 +159,7 @@ impl Setup {
             settings: None,
             watch: true,
             process_id: Some(std::process::id()),
+            initialize_timeout: None,
         })
     }
 }

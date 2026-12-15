@@ -136,6 +136,7 @@ impl Setting {
             Setting::SkipOnSave => Some(t!("settings-skip-on-save-desc")),
             Setting::LspAutoStart => Some(t!("settings-lsp-auto-start-desc")),
             Setting::LspInlayHints => Some(t!("settings-lsp-inlay-hints-desc")),
+            Setting::LspInitializeTimeout => Some(t!("settings-lsp-initialize-timeout-desc")),
             Setting::GitModule => Some(t!("settings-git-module-desc")),
             Setting::RemoteModule => Some(t!("settings-remote-module-desc")),
             Setting::LspModule => Some(t!("settings-lsp-module-desc")),

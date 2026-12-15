@@ -101,6 +101,7 @@ config-label-vim-yank-highlight = milliseconds a yank stays highlighted
 config-label-repository-scan-depth = repository scan depth
 config-label-max-tabs = tab limit
 config-label-ai-timeout = model response timeout in seconds
+config-label-lsp-initialize-timeout = language server initialization timeout in seconds
 config-label-lines = line count
 config-label-contrast = contrast
 

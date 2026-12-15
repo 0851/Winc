@@ -44,9 +44,12 @@ impl Fake {
     fn start_at(root: &Path) -> (Client, Self, Receiver<()>) {
         let root = root.to_path_buf();
         let (wake, wakes) = mpsc::channel();
-        let (client, input) = Client::channel(move || {
-            let _ = wake.send(());
-        });
+        let (client, input) = Client::channel(
+            move || {
+                let _ = wake.send(());
+            },
+            INITIALIZE_TIMEOUT,
+        );
         let (server_in, client_out) = pipe().unwrap();
         let (client_in, server_out) = pipe().unwrap();
         let send = client.send.clone();
@@ -164,7 +167,7 @@ fn params(message: &str) -> Value<'_> {
 
 #[test]
 fn reader_validates_the_whole_frame_and_keeps_first_rpc_fields() {
-    let (client, _input) = Client::channel(|| {});
+    let (client, _input) = Client::channel(|| {}, INITIALIZE_TIMEOUT);
     let mut frames = Vec::new();
     let valid = r#"{
         "params":{"type":3,"message":"ready","method":"ignored"},

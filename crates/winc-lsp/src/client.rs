@@ -191,7 +191,8 @@ impl Client {
         launch: impl FnOnce() -> io::Result<Launch> + Send + 'static,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> io::Result<Self> {
-        let (client, recv) = Self::channel(wake);
+        let timeout = setup.initialize_timeout.unwrap_or(INITIALIZE_TIMEOUT);
+        let (client, recv) = Self::channel(wake, timeout);
         *lock(&client.shared.settings) = setup.settings.take();
         let shared = Arc::clone(&client.shared);
         let send = client.send.clone();
@@ -205,14 +206,17 @@ impl Client {
     }
 
     /// 建立操作通道和共用状态，此时尚未启动后台线程。
-    fn channel(wake: impl Fn() + Send + Sync + 'static) -> (Self, mpsc::Receiver<Input>) {
+    fn channel(
+        wake: impl Fn() + Send + Sync + 'static,
+        initialize_timeout: Duration,
+    ) -> (Self, mpsc::Receiver<Input>) {
         let (send, recv) = mpsc::channel();
         let shared = Arc::new(Shared {
             inbox: Mutex::default(),
             waking: AtomicBool::new(false),
             wake: Box::new(wake),
             state: Mutex::new(State {
-                deadline: Some(Instant::now() + INITIALIZE_TIMEOUT),
+                deadline: Some(Instant::now() + initialize_timeout),
                 ..State::default()
             }),
             notify: Condvar::new(),

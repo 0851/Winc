@@ -307,6 +307,8 @@ pub enum Setting {
     LspAutoStart,
     /// 显示语言服务器的内联提示。
     LspInlayHints,
+    /// 语言服务器初始化超时（秒）。
+    LspInitializeTimeout,
     /// 某种语言（语言 id）的第几个语言服务器（从 0 起，0 为主服务器）的命令。
     LspCommand(&'static str, usize),
     /// 语言服务器一组下面的「添加语言…」。

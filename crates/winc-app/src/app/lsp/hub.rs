@@ -38,6 +38,8 @@ pub(super) struct Launch {
     pub(super) settings: Option<String>,
     /// 启动时提供项目选项的工作区目录，即使该目录未配置此服务器也记录。
     pub(super) project_scope: Option<PathBuf>,
+    /// 初始化握手的最长等待时间；为 `None` 时使用默认 15 秒。
+    pub(super) initialize_timeout: Option<Duration>,
 }
 
 /// 一个服务器进程及各窗口共用的会话状态。
@@ -1106,6 +1108,7 @@ fn spawn(key: &ServerKey, wake: u64, launch: &Launch) -> Result<Client, String> 
         settings: launch.settings.clone(),
         watch: place.watches(),
         process_id: (place == winc_editor::shell::LspPlace::Local).then(std::process::id),
+        initialize_timeout: launch.initialize_timeout,
     };
     Client::start(
         setup,

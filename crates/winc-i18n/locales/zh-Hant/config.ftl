@@ -101,6 +101,7 @@ config-label-vim-yank-highlight = 複製後高亮的毫秒數
 config-label-repository-scan-depth = 倉庫掃描深度
 config-label-max-tabs = 分頁數量上限
 config-label-ai-timeout = 等待模型回應的秒數
+config-label-lsp-initialize-timeout = 語言伺服器初始化逾時的秒數
 config-label-lines = 行數
 config-label-contrast = 對比度
 
