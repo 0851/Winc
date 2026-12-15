@@ -393,6 +393,12 @@ fn run_fields(item: &Json, name: String) -> Result<RunConfig, Issue> {
     })
 }
 
+/// 环境变量名是否以 Winc 保留的 `WINC_` 前缀开头，比较时忽略大小写。
+fn reserved_env(name: &str) -> bool {
+    name.get(..5)
+        .is_some_and(|head| head.eq_ignore_ascii_case("WINC_"))
+}
+
 pub(super) fn environment(item: &Json) -> Result<Vec<(String, String)>, Issue> {
     let mut env = Vec::new();
     if let Some(value) = item.get("env") {
@@ -402,6 +408,10 @@ pub(super) fn environment(item: &Json) -> Result<Vec<(String, String)>, Issue> {
         for (key, value) in object {
             if key.is_empty() || key.contains(['=', '\0']) {
                 let issue = Issue::from(Reason::BadEnvName(key.clone()));
+                return Err(issue.at(key).at("env").on_key());
+            }
+            if reserved_env(key) {
+                let issue = Issue::from(Reason::ReservedEnv(key.clone()));
                 return Err(issue.at(key).at("env").on_key());
             }
             let value = string(value).map_err(|issue| issue.at(key).at("env"))?;
