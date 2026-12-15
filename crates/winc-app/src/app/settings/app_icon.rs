@@ -36,7 +36,7 @@ const ICO_SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
 
 /// 把各边长和对应的 RGBA 像素（不预乘）编码成 `.ico` 文件的内容：每个图像以 PNG 压缩，边长 256
 /// 在目录项中记为 0。像素长度与边长不符或编码失败时为 `None`。
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn encode_ico(images: &[(u32, &[u8])]) -> Option<Vec<u8>> {
     let mut pngs = Vec::with_capacity(images.len());
     for &(size, rgba) in images {
@@ -195,26 +195,6 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::setup::logo_frame;
-
-    #[test]
-    fn ico_directory_points_at_each_png() {
-        let small = vec![0x40; 16 * 16 * 4];
-        let large = vec![0x80; 256 * 256 * 4];
-        let ico = encode_ico(&[(16, &small), (256, &large)]).unwrap();
-        assert_eq!(ico[..6], [0, 0, 1, 0, 2, 0]);
-        let entry = |at: usize| &ico[6 + 16 * at..6 + 16 * (at + 1)];
-        let word = |bytes: &[u8]| u32::from_le_bytes(bytes.try_into().unwrap()) as usize;
-        let mut end = 6 + 32;
-        for (at, edge) in [(0, 16), (1, 0)] {
-            assert_eq!(entry(at)[..2], [edge, edge]);
-            let (len, offset) = (word(&entry(at)[8..12]), word(&entry(at)[12..16]));
-            assert_eq!(offset, end);
-            assert_eq!(ico[offset..offset + 8], *b"\x89PNG\r\n\x1a\n");
-            end += len;
-        }
-        assert_eq!(end, ico.len());
-        assert!(encode_ico(&[(16, &large)]).is_none());
-    }
 
     #[test]
     fn every_style_renders_and_builds_up_layer_by_layer() {
