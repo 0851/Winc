@@ -729,9 +729,10 @@ fn draw_list(
     // 键盘焦点位于详情的文件列表时，选中的提交铺无焦点时的底色。
     let focused = app.focus == app.log_focus() && app.git.log.file.is_none();
     // 高亮选中提交所在的线，其他线淡化。比较两个版本时两端不在同一条线上，不高亮。鼠标指向
-    // 一条线时高亮该线：点击后沿该线跳转，高亮用于提示跳转目标。
+    // 一条线或其上的圆点时高亮该线，沿连线移动经过圆点时不闪烁。
     let line = match app.pointer.hover {
         Hover::Log(LogTarget::Line(_, l)) => Some(l),
+        Hover::Log(LogTarget::Dot(r)) => view.graph.get(r).map(|g| g.line),
         _ => view
             .selected
             .filter(|_| view.compare.is_none())
@@ -781,6 +782,7 @@ fn draw_list(
             app.pointer.hover,
             Hover::Log(
                 LogTarget::Row(r)
+                    | LogTarget::Dot(r)
                     | LogTarget::Avatar(r)
                     | LogTarget::RefBadge(r, _)
                     | LogTarget::RefsMore(r)

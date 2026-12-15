@@ -90,6 +90,9 @@ pub(crate) type AuthorFitKey = (DocumentId, u64, bool, usize, u32);
 pub enum LogTarget {
     /// 一个提交（`commits` 的下标）。
     Row(usize),
+    /// 提交图中的圆点（`commits` 的下标）：点击与右键等同于该行，悬停时保持该提交所在连线高亮，
+    /// 沿连线移动经过圆点时不闪烁。
+    Dot(usize),
     /// 提交行中的作者头像：悬停时提示作者的名字和邮箱（列表较窄、只绘制头像时用于辨认作者），
     /// 点击头像等同于点击该行。
     Avatar(usize),
@@ -1143,7 +1146,10 @@ impl App {
         }
         match target {
             LogTarget::Uncommitted => self.show_commit(),
-            LogTarget::Row(row) | LogTarget::Avatar(row) | LogTarget::RefBadge(row, _) => {
+            LogTarget::Row(row)
+            | LogTarget::Dot(row)
+            | LogTarget::Avatar(row)
+            | LogTarget::RefBadge(row, _) => {
                 self.git.log.refs_popover = None;
                 self.cancel_log_seek();
                 self.set_focus(self.log_focus());
