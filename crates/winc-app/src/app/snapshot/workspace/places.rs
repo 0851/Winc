@@ -80,3 +80,47 @@ fn a_text_file_reopens_where_it_was_left() {
     assert_eq!(back.state.place_of(&file), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_markdown_preview_reopens_where_it_was_left() {
+    let dir = sample_folder("places-markdown");
+    let path = dir.join("guide.md");
+    let content: String = (0..120)
+        .map(|i| format!("## Section {i}\n\nParagraph {i} body text for scrolling.\n\n"))
+        .collect();
+    std::fs::write(&path, content).unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.open_path(&path);
+    app.set_preview_mode(winc_editor::PreviewMode::Preview);
+    paint(&mut app);
+    app.wait_for_markdown();
+    paint(&mut app);
+    let file = app.editor.active().unwrap().path.clone().unwrap();
+
+    // 滚动到文档中部后保存现场。
+    app.preview.markdown.scroll_to(1200.0);
+    paint(&mut app);
+    let left = app.preview.markdown.scroll();
+    assert!(
+        left > 500.0,
+        "expected scrolled markdown preview, got {left}"
+    );
+    app.remember_session();
+    assert!(app.state.place_of(&file).and_then(|p| p.view).is_some());
+
+    // 新窗口沿用状态重新打开该 Markdown 文件并进入预览，应回到上次阅读位置附近。
+    let mut next = blank_app(false);
+    next.state = app.state.clone();
+    next.open_path(&path);
+    next.set_preview_mode(winc_editor::PreviewMode::Preview);
+    paint(&mut next);
+    next.wait_for_markdown();
+    paint(&mut next);
+    let restored = next.preview.markdown.scroll();
+    assert!(
+        (restored - left).abs() < 40.0,
+        "expected restored scroll near {left}, got {restored}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

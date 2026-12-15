@@ -376,6 +376,8 @@ pub struct Config {
     pub terminal_font_weight: Option<u16>,
     /// 程序未指定时使用的终端光标形状，默认为方块。
     pub terminal_cursor_style: Option<CursorStyle>,
+    /// 终端的外观配色（`auto` 跟随主题、`light` 浅色、`dark` 深色），默认跟随主题。
+    pub terminal_theme: Option<ThemeChoice>,
     /// 程序未指定时终端光标是否闪烁，默认为是。
     pub terminal_cursor_blinking: Option<bool>,
     /// 终端回滚缓冲的行数。
@@ -561,6 +563,9 @@ pub struct Config {
     pub lsp_auto_start: Option<bool>,
     /// 是否显示语言服务器的内联提示（类型、参数名等），默认为是。
     pub lsp_inlay_hints: Option<bool>,
+    /// 语言服务器初始化握手的最长等待秒数，默认 15 秒，范围见
+    /// [`Config::LSP_INITIALIZE_TIMEOUT_RANGE`]。
+    pub lsp_initialize_timeout: Option<u64>,
     /// 按语言标识指定的语言服务器命令，同时运行的多个服务器按顺序排列。列表为空的语言不启动
     /// 服务器，配置文件中写作 `false`。
     ///
@@ -994,6 +999,11 @@ pub enum ThemeChoice {
     Light,
 }
 
+impl ThemeChoice {
+    /// 全部选项（跟随 / 浅色 / 深色）。
+    pub const ALL: [ThemeChoice; 3] = [ThemeChoice::Auto, ThemeChoice::Light, ThemeChoice::Dark];
+}
+
 impl Config {
     /// 编辑区字号的合法范围（点）。
     ///
@@ -1056,6 +1066,10 @@ impl Config {
     ///
     /// 超出范围的值在读入时忽略并报告；上限取自调参，更长的等待与服务失去响应无异。
     pub const AI_TIMEOUT_RANGE: std::ops::RangeInclusive<f32> = 10.0..=600.0;
+    /// 语言服务器初始化握手的默认最长等待时间（秒）。
+    pub const LSP_INITIALIZE_TIMEOUT: u64 = 15;
+    /// 语言服务器初始化超时秒数的合法范围（5 到 600 秒）。
+    pub const LSP_INITIALIZE_TIMEOUT_RANGE: std::ops::RangeInclusive<f32> = 5.0..=600.0;
     /// 查找仓库的默认层数：覆盖「目录 / 分组 / 项目」这样的常见结构；扫描在后台进行，有目录项总数
     /// 的上限，较深的层数不会拖慢界面。
     pub const REPOSITORY_SCAN_DEPTH: usize = 3;

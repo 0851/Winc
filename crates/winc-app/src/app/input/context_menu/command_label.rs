@@ -155,6 +155,10 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::RightClick(i) => winc_config::TerminalRightClick::ALL
             .get(i)
             .map_or("", |&choice| crate::layout::right_click_label(choice)),
+        MenuCommand::TerminalTheme(i) => winc_config::ThemeChoice::ALL
+            .get(i)
+            .map_or("", |&choice| crate::layout::terminal_theme_label(choice)),
+        MenuCommand::OutlineItem(_) | MenuCommand::OutlineEmpty => "",
         MenuCommand::NewWorktree => t!("menu-new-worktree"),
         MenuCommand::LocationThisWindow => t!("git-location-this-window"),
         MenuCommand::LocationNewWindow => t!("git-location-new-window"),

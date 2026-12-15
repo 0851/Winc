@@ -127,6 +127,7 @@ impl Setting {
             S::FormatOnSave => "format.onSave",
             S::LspAutoStart => "lsp.autoStart",
             S::LspInlayHints => "lsp.inlayHints",
+            S::LspInitializeTimeout => "lsp.initializeTimeout",
             S::FixOnSave => "format.fixOnSave",
             S::SkipOnSave => "format.onSaveExclude",
             S::TerminalShell => "terminal.shell",
@@ -137,6 +138,7 @@ impl Setting {
             S::TerminalSize => "terminal.size",
             S::TerminalFontWeight => "terminal.fontWeight",
             S::TerminalCursorStyle => "terminal.cursorStyle",
+            S::TerminalTheme => "terminal.theme",
             S::TerminalCursorBlinking => "terminal.cursorBlinking",
             S::TerminalCopyOnSelect => "terminal.copyOnSelect",
             S::TerminalRightClick => "terminal.rightClick",
@@ -286,6 +288,7 @@ impl Setting {
             Setting::FindInFiles => t!("settings-find-in-files"),
             Setting::StickyScroll => t!("settings-sticky-scroll"),
             Setting::CursorStyle | Setting::TerminalCursorStyle => t!("settings-cursor-style"),
+            Setting::TerminalTheme => t!("settings-terminal-theme"),
             Setting::CursorBlinking => t!("settings-cursor-blinking"),
             Setting::SmoothCaret => t!("settings-smooth-caret"),
             Setting::VimMode => t!("settings-vim-mode"),
@@ -371,6 +374,7 @@ impl Setting {
             Setting::SkipOnSave => t!("settings-skip-on-save"),
             Setting::LspAutoStart => t!("settings-lsp-auto-start"),
             Setting::LspInlayHints => t!("settings-lsp-inlay-hints"),
+            Setting::LspInitializeTimeout => t!("settings-lsp-initialize-timeout"),
             Setting::FormatCommand(id) | Setting::FixCommand(id) | Setting::LspCommand(id, _) => {
                 winc_syntax::find(id).map_or(id, |l| l.name)
             }

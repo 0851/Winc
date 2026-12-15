@@ -391,7 +391,11 @@ impl SettingsPage {
                     ),
                     group(
                         t!("settings-group-cursor"),
-                        vec![S::TerminalCursorStyle, S::TerminalCursorBlinking],
+                        vec![
+                            S::TerminalTheme,
+                            S::TerminalCursorStyle,
+                            S::TerminalCursorBlinking,
+                        ],
                     ),
                     group(
                         t!("settings-group-panel"),
@@ -546,7 +550,11 @@ impl SettingsPage {
                     None => t!("settings-section-lsp-servers"),
                 };
                 vec![
-                    plain(vec![S::LspAutoStart, S::LspInlayHints]),
+                    plain(vec![
+                        S::LspAutoStart,
+                        S::LspInlayHints,
+                        S::LspInitializeTimeout,
+                    ]),
                     // 与格式化页相同：没有列出的语言时只有「添加语言…」。
                     group(servers_title, servers.chain([S::AddLspLanguage]).collect()),
                 ]
@@ -694,18 +702,21 @@ impl Setting {
                 SettingsPage::Format
             }
             S::FixCommand(_) | S::AddLanguage | S::AddFixLanguage => SettingsPage::Format,
-            S::LspAutoStart | S::LspInlayHints | S::LspCommand(..) | S::AddLspLanguage => {
-                SettingsPage::LanguageServices
-            }
+            S::LspAutoStart
+            | S::LspInlayHints
+            | S::LspInitializeTimeout
+            | S::LspCommand(..)
+            | S::AddLspLanguage => SettingsPage::LanguageServices,
             S::TerminalShell | S::TerminalPosition | S::TerminalTabPosition | S::TerminalFont => {
                 SettingsPage::Terminal
             }
             S::TerminalSize | S::TerminalFontWeight | S::TerminalCopyOnSelect => {
                 SettingsPage::Terminal
             }
-            S::TerminalRightClick | S::TerminalCursorStyle | S::TerminalCursorBlinking => {
-                SettingsPage::Terminal
-            }
+            S::TerminalRightClick
+            | S::TerminalTheme
+            | S::TerminalCursorStyle
+            | S::TerminalCursorBlinking => SettingsPage::Terminal,
             S::TerminalConfirmClose
             | S::TerminalStartFolder
             | S::TerminalPrompt

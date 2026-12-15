@@ -47,6 +47,14 @@ impl App {
                 MenuLabel::plain(label.unwrap_or(""))
             }
             MenuCommand::OpenRecent(i) | MenuCommand::RemoveRecentFolder(i) => self.recent_label(i),
+            MenuCommand::OutlineItem(i) => match self.panels.outline.items.get(i) {
+                Some(symbol) => {
+                    let indent = "  ".repeat(symbol.depth);
+                    MenuLabel::plain(&format!("{indent}{}", symbol.name))
+                }
+                None => MenuLabel::plain(""),
+            },
+            MenuCommand::OutlineEmpty => MenuLabel::plain(self.outline_empty_message()),
             // 块把手菜单里的各项：标题随操作而定。
             MenuCommand::MarkdownBlock(op) => MenuLabel::plain(op.label()),
             MenuCommand::GroupFolder(i, j) => self.group_folder_label(i, j),

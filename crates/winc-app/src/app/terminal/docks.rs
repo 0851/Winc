@@ -36,6 +36,10 @@ pub(crate) struct DockState {
     pub motion: Option<PanelMotion>,
     /// 最大化、还原的过渡：面板在平常的大小和整栏之间伸缩。
     pub grow: Option<Clock>,
+    /// 上一帧该面板卡片的目标底色；变化时启动 [`Self::theme_fade`] 过渡。
+    pub last_bg: Option<cpui_render::Color>,
+    /// 终端独立配色与窗口主题切换时的底色过渡：`（起始色, 目标色, 时钟）`。
+    pub theme_fade: Option<(cpui_render::Color, cpui_render::Color, Clock)>,
 }
 
 impl DockState {
@@ -47,6 +51,50 @@ impl DockState {
             None if self.maximized => 1.0,
             None => 0.0,
         }
+    }
+
+    /// 返回当前帧卡片应使用的底色；正在过渡时按进度插值。
+    pub(crate) fn current_bg(&self, target: cpui_render::Color) -> cpui_render::Color {
+        let Some((from, to, clock)) = self.theme_fade else {
+            return target;
+        };
+        let t = clock.progress();
+        cpui_render::Color {
+            r: from.r + (to.r - from.r) * t,
+            g: from.g + (to.g - from.g) * t,
+            b: from.b + (to.b - from.b) * t,
+            a: from.a + (to.a - from.a) * t,
+        }
+    }
+}
+
+impl App {
+    /// 更新停靠面板 `dock` 的卡片目标底色并返回当前帧用于绘制的插值底色；`target` 为 `None`
+    /// 表示面板不可见，清除状态。目标底色变化时启动 160 ms 的平滑过渡。
+    pub(crate) fn terminal_dock_bg(
+        &mut self,
+        dock: Dock,
+        target: Option<cpui_render::Color>,
+    ) -> Option<cpui_render::Color> {
+        let Some(target) = target else {
+            let state = self.terminal.dock_mut(dock);
+            state.last_bg = None;
+            state.theme_fade = None;
+            return None;
+        };
+        if let Some(prev) = self
+            .terminal
+            .dock(dock)
+            .last_bg
+            .filter(|&prev| prev != target)
+        {
+            let from = self.terminal.dock(dock).current_bg(prev);
+            let clock = self.clock(crate::app::animation::TREE_ANIMATION);
+            self.terminal.dock_mut(dock).theme_fade = clock.map(|clock| (from, target, clock));
+        }
+        let state = self.terminal.dock_mut(dock);
+        state.last_bg = Some(target);
+        Some(state.current_bg(target))
     }
 }
 

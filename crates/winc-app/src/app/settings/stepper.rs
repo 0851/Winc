@@ -113,6 +113,12 @@ impl App {
                 self.repository_scan_depth() as f32,
                 Config::REPOSITORY_SCAN_DEPTH_RANGE,
             ),
+            Setting::LspInitializeTimeout => (
+                self.config
+                    .lsp_initialize_timeout
+                    .unwrap_or(Config::LSP_INITIALIZE_TIMEOUT) as f32,
+                Config::LSP_INITIALIZE_TIMEOUT_RANGE,
+            ),
             Setting::AiTimeout => (
                 self.config.ai_timeout.unwrap_or(Config::AI_TIMEOUT) as f32,
                 Config::AI_TIMEOUT_RANGE,
@@ -205,15 +211,23 @@ impl App {
                 self.config.repository_scan_depth = Some(next);
                 self.git_scan_repositories();
             }
+            Setting::LspInitializeTimeout => {
+                self.config.lsp_initialize_timeout = Some(step_u64(
+                    self.config
+                        .lsp_initialize_timeout
+                        .unwrap_or(Config::LSP_INITIALIZE_TIMEOUT),
+                    5,
+                    Config::LSP_INITIALIZE_TIMEOUT_RANGE,
+                    up,
+                ));
+            }
             Setting::AiTimeout => {
-                let current = self.config.ai_timeout.unwrap_or(Config::AI_TIMEOUT);
-                let next = match up {
-                    true => current + AI_TIMEOUT_STEP,
-                    false => current.saturating_sub(AI_TIMEOUT_STEP),
-                };
-                let range = Config::AI_TIMEOUT_RANGE;
-                let next = (next as f32).clamp(*range.start(), *range.end()) as u64;
-                self.config.ai_timeout = Some(next);
+                self.config.ai_timeout = Some(step_u64(
+                    self.config.ai_timeout.unwrap_or(Config::AI_TIMEOUT),
+                    AI_TIMEOUT_STEP,
+                    Config::AI_TIMEOUT_RANGE,
+                    up,
+                ));
             }
             _ => return,
         }
@@ -221,4 +235,13 @@ impl App {
         self.save_config();
         self.request_redraw();
     }
+}
+
+fn step_u64(current: u64, step: u64, range: std::ops::RangeInclusive<f32>, up: bool) -> u64 {
+    let next = if up {
+        current + step
+    } else {
+        current.saturating_sub(step)
+    };
+    (next as f32).clamp(*range.start(), *range.end()) as u64
 }

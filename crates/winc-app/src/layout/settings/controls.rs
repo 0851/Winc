@@ -116,6 +116,7 @@ impl Setting {
             | Setting::TabWidth
             | Setting::MaxTabs
             | Setting::GitScanDepth
+            | Setting::LspInitializeTimeout
             | Setting::AiTimeout => SettingControl::Stepper,
             Setting::Theme => SettingControl::Themes,
             Setting::LightTheme | Setting::DarkTheme => SettingControl::ThemeList,
@@ -276,6 +277,7 @@ impl Setting {
             | Setting::AutoSave
             | Setting::CursorStyle
             | Setting::TerminalCursorStyle
+            | Setting::TerminalTheme
             | Setting::SmoothCaret
             | Setting::TerminalRightClick
             | Setting::GitOpenWorktree

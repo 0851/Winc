@@ -50,6 +50,15 @@ impl App {
         } else if matches!(setting, Setting::CursorStyle | Setting::TerminalCursorStyle) {
             let choice = self.cursor_style_of(setting);
             (crate::layout::cursor_style_label(choice).to_owned(), false)
+        } else if setting == Setting::TerminalTheme {
+            let choice = self
+                .config
+                .terminal_theme
+                .unwrap_or(winc_config::ThemeChoice::Auto);
+            (
+                crate::layout::terminal_theme_label(choice).to_owned(),
+                false,
+            )
         } else if setting == Setting::SmoothCaret {
             let choice = self.config.smooth_caret_movement.unwrap_or_default();
             (crate::layout::smooth_caret_label(choice).to_owned(), false)

@@ -67,6 +67,14 @@ pub const SERVERS: &[Server] = &[
         section: Some("rust-analyzer"),
     },
     Server {
+        name: "rust-glancer",
+        args: &["lsp"],
+        languages: &["rust"],
+        version: Some(&["--version"]),
+        auto: false,
+        section: Some("rust-glancer"),
+    },
+    Server {
         name: "basedpyright-langserver",
         args: &["--stdio"],
         languages: &["python"],

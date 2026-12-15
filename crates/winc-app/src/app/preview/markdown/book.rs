@@ -13,15 +13,22 @@ use crate::app::preview::markdown::laid::Laid;
 /// 阅读位置：视口顶边所在的顶层块（从 0 起），以及视口顶边到该块上边缘的距离与块高之比。
 pub(crate) type Place = (usize, f32);
 
-/// 各本书的阅读位置。
+/// 各本书及 Markdown 预览的阅读位置。
 #[derive(Default)]
 pub(crate) struct BookPlaces {
-    /// 正在预览的 EPUB 文件；预览的不是 EPUB 时为 `None`。
+    /// 正在预览的 EPUB 或 Markdown 文件；不在跟踪时为 `None`。
     path: Option<PathBuf>,
-    /// 本次运行中离开过的书的阅读位置。
+    /// 本次运行中离开过的文件的阅读位置。
     places: HashMap<PathBuf, Place>,
     /// 待对齐的位置和上次对齐后的滚动位置（逻辑像素）：滚动位置变了说明用户已经滚动，不再对齐。
     hold: Option<(Place, Option<f32>)>,
+}
+
+impl BookPlaces {
+    /// 当前是否正在跟踪一份文档的预览阅读位置。
+    pub(super) fn tracking(&self) -> bool {
+        self.path.is_some()
+    }
 }
 
 /// 排版结果 `laid` 中滚动位置 `scroll` 对应的阅读位置；没有块时为 `None`。

@@ -307,6 +307,8 @@ pub enum Setting {
     LspAutoStart,
     /// 显示语言服务器的内联提示。
     LspInlayHints,
+    /// 语言服务器初始化超时（秒）。
+    LspInitializeTimeout,
     /// 某种语言（语言 id）的第几个语言服务器（从 0 起，0 为主服务器）的命令。
     LspCommand(&'static str, usize),
     /// 语言服务器一组下面的「添加语言…」。
@@ -345,6 +347,8 @@ pub enum Setting {
     TerminalFontWeight,
     /// 终端默认光标形状（`terminal.cursorStyle`）。
     TerminalCursorStyle,
+    /// 终端外观配色（跟随主题 / 浅色 / 深色）。
+    TerminalTheme,
     /// 终端默认光标是否闪烁（`terminal.cursorBlinking`）。
     TerminalCursorBlinking,
     /// 终端中选中文字时自动复制。

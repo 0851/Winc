@@ -87,6 +87,7 @@ impl App {
         let lsp_servers = old.lsp_servers != new.lsp_servers;
         let extension_languages = old.extension_languages != new.extension_languages;
         let terminal_position = old.terminal_right != new.terminal_right;
+        let terminal_theme = old.terminal_theme != new.terminal_theme;
         if old.remote_hosts != new.remote_hosts
             || old.remote_server_dir != new.remote_server_dir
             || old.remote_env != new.remote_env
@@ -103,6 +104,9 @@ impl App {
         }
         if zoom {
             self.apply_zoom();
+        }
+        if terminal_theme {
+            self.terminal_theme_changed();
         }
         if let Some(width) = tab_width {
             self.editor.tab_width = width;

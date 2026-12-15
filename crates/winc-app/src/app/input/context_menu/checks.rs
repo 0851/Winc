@@ -348,6 +348,16 @@ impl App {
                 winc_config::TerminalRightClick::ALL.get(i)
                     == Some(&self.config.terminal_right_click.unwrap_or_default())
             }
+            MenuCommand::TerminalTheme(i) => {
+                winc_config::ThemeChoice::ALL.get(i)
+                    == Some(
+                        &self
+                            .config
+                            .terminal_theme
+                            .unwrap_or(winc_config::ThemeChoice::Auto),
+                    )
+            }
+            MenuCommand::OutlineItem(i) => self.outline_current_item() == Some(i),
             MenuCommand::OptionAsMeta(i) => {
                 let current =
                     (self.config.option_as_meta).unwrap_or(winc_config::OptionAsMeta::Left);

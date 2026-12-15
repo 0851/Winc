@@ -23,6 +23,11 @@ const SERVERS: &[Install] = &[
         "https://rust-analyzer.github.io/book/installation.html",
     ),
     server(
+        "rust-glancer",
+        &[way("cargo", "cargo install rust-glancer")],
+        "https://github.com/rust-glancer/rust-glancer",
+    ),
+    server(
         "basedpyright-langserver",
         &[
             way("uv", "uv tool install basedpyright"),

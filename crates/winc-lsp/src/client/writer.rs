@@ -48,6 +48,7 @@ pub(super) fn process(
         settings: _,
         watch: watching,
         process_id,
+        initialize_timeout: _,
     } = setup;
     let folder = folder(&root, &uri);
     let initialize = initialize(&uri, &folder, options.as_deref(), watching, process_id);

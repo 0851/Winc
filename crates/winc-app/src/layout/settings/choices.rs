@@ -91,6 +91,15 @@ pub fn right_click_label(choice: winc_config::TerminalRightClick) -> &'static st
     }
 }
 
+/// 返回终端「终端外观」设置中选项 `choice` 的名字（跟随主题 / 浅色 / 深色）。
+pub fn terminal_theme_label(choice: winc_config::ThemeChoice) -> &'static str {
+    match choice {
+        winc_config::ThemeChoice::Auto => t!("settings-terminal-theme-follow"),
+        winc_config::ThemeChoice::Light => t!("settings-theme-light"),
+        winc_config::ThemeChoice::Dark => t!("settings-theme-dark"),
+    }
+}
+
 /// 返回「光标移动」设置中选项 `choice` 的名字。
 pub fn smooth_caret_label(choice: winc_config::SmoothCaret) -> &'static str {
     use winc_config::SmoothCaret::{Gliding, Off, Snappy};

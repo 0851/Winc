@@ -159,18 +159,6 @@ pub fn folder_entries(dir: &Path, current: &Path) -> Vec<FolderEntry> {
     entries
 }
 
-/// 返回点击路径中 `crumb` 一段时应列出的目录。
-///
-/// 目录段列出该目录自身，当前文件段（`crumb == current`）列出该文件所在的目录；文件没有
-/// 上级目录时返回 `None`。
-fn crumb_folder<'a>(crumb: &'a Path, current: &Path) -> Option<&'a Path> {
-    if crumb == current {
-        crumb.parent()
-    } else {
-        Some(crumb)
-    }
-}
-
 /// 等目录读好后要弹出的系统目录菜单：点的是路径的第几段、它的目录、当前文件和弹出的位置。
 #[cfg(target_os = "macos")]
 pub(in crate::app) struct PendingMenu {
@@ -396,18 +384,29 @@ impl App {
     /// [`UserEvent::FolderItem`]，没有系统菜单时（macOS 以外的平台、远端的目录，以及没有窗口的
     /// 测试中）在窗口中画出同样的菜单（`PopupRow::Entry`）。
     pub(in crate::app) fn open_crumb_menu(&mut self, index: usize) {
-        let Some(current) = self.crumb_path().map(Path::to_path_buf) else {
-            return;
-        };
-        let Some(path) = self.crumbs().into_iter().nth(index).and_then(|c| c.path) else {
-            return;
-        };
-        let Some(dir) = crumb_folder(&path, &current) else {
-            return;
-        };
         let Some(&(rect, _)) = self.hits.crumbs.iter().find(|&&(_, i)| i == index) else {
             return;
         };
+        let Some(crumb) = self.crumbs().into_iter().nth(index) else {
+            return;
+        };
+        let current = self.crumb_path().map(Path::to_path_buf);
+        // 点击当前文件项（含未命名文件）时展示当前文件的大纲菜单；点击上级目录项时列出目录内容。
+        if crumb.path.is_none() || crumb.path == current {
+            self.ensure_outline_ready();
+            self.open_button_menu(
+                MenuButton::Crumb(index),
+                crate::app::input::context_menu::MenuTarget::FileOutline,
+                (rect.x - MENU_TITLE_INSET, rect.y),
+            );
+            let bar = self.layout.status;
+            self.align_popup(rect.x, Some((bar.y, bar.bottom())));
+            return;
+        }
+        let (Some(current), Some(path)) = (current, crumb.path) else {
+            return;
+        };
+        let dir = path.as_path();
 
         // 远端的目录在后台读取，系统菜单打开期间无法换上内容：在窗口中画出菜单。
         let own = winc_backend::is_remote(dir) || self.window.handle.is_none();

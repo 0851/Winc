@@ -26,17 +26,7 @@ pub(super) const AI: &[Field] = &[
         hint: Hint::Number,
         read: |config, value, name, problems| {
             let label = t!("config-label-ai-timeout");
-            let range = Config::AI_TIMEOUT_RANGE;
-            config.ai_timeout = read_number(value, name, range, label, problems)
-                .filter(|v| {
-                    let whole = v.fract() == 0.0;
-                    if !whole {
-                        let value = v.to_string();
-                        problems.with_value(t!("config-not-integer", name = name, value = value));
-                    }
-                    whole
-                })
-                .map(|v| v as u64)
+            config.ai_timeout = read_u64(value, name, Config::AI_TIMEOUT_RANGE, label, problems);
         },
         write: |config| config.ai_timeout.map(|secs| Json::Number(secs as f64)),
     },
