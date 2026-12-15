@@ -163,7 +163,8 @@ impl ApplicationHandler<UserEvent> for App {
         // 画好，提交后解除遮蔽（见 `App::redraw`）。
         #[cfg(windows)]
         {
-            self.touch.window_input = crate::windows::WindowInput::new(&window);
+            self.touch.window_input =
+                crate::windows::WindowInput::new(&window, self.window.controls);
             // 同时把窗口的圆角偏好设为圆角：标题栏由应用绘制时，系统默认不一定绘制圆角。
             self.window.corners_supported = crate::windows::request_round_corners(&window);
             crate::windows::keep_shadow(
