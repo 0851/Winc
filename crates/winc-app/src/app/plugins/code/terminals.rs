@@ -658,3 +658,6 @@ fn output_json(output: String, truncated: bool, exit: Option<Exit>) -> Json {
     }
     Json::object(fields)
 }
+
+#[cfg(test)]
+mod tests;
