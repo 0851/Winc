@@ -398,6 +398,15 @@ impl Perform for Emulator {
                 }
             }
             b"9" => {
+                // `9;4;<state>[;<progress>]` 是 ConEmu / Windows Terminal 进度序列。
+                if params.get(1) == Some(&&b"4"[..]) {
+                    if let Some(message) = status::parse_osc9_4(&params[2..])
+                        && self.status.apply(message)
+                    {
+                        self.events.push(Event::Status(self.status.summary()));
+                    }
+                    return;
+                }
                 // `9;编号;…` 是另一组扩展命令（进度条、当前目录等，编号 1 至 12），不是通知。
                 let extension = |p: &&[u8]| {
                     p.len() <= 2

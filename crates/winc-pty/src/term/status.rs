@@ -28,6 +28,9 @@ const MAX_TITLE: (usize, usize) = (256, 192);
 /// `msg` 编码后、解码后的字节上限。
 const MAX_MSG: (usize, usize) = (2732, 2048);
 
+/// OSC 9;4 进度序列使用的内部记录标识：含 NUL 字节，不与合法的 OSC 7501 `id` 冲突。
+const OSC9_4_ID: &str = "\0osc9_4";
+
 /// 回答功能查询（`OSC 7501;?`）的内容：支持的全部状态和停住的原因。
 pub(super) const FEATURES: &str =
     "?:states=idle,working,done,blocked,error:kinds=permission,question,auth";
@@ -137,6 +140,43 @@ pub(super) fn parse(body: &[u8]) -> Option<Message> {
     Some(Message::Set(id.to_owned(), status))
 }
 
+/// 解析 `ConEmu` / Windows Terminal 进度序列 `OSC 9;4;<state>[;<progress>]`；`params` 为 `9;4;`
+/// 之后的参数（即 `[state]` 或 `[state, progress]`）。不合规时返回 `None`。
+///
+/// - `0`：清除进度
+/// - `1`：正常进度（`progress` 为 0–100，省略或非数字时视为不确定进度）
+/// - `2`：错误
+/// - `3`：不确定进度（indeterminate）
+/// - `4`：暂停（映射到等用户处理）
+pub(super) fn parse_osc9_4(params: &[&[u8]]) -> Option<Message> {
+    let state = std::str::from_utf8(params.first()?.trim_ascii()).ok()?;
+    let progress = params
+        .get(1)
+        .and_then(|raw| std::str::from_utf8(raw.trim_ascii()).ok())
+        .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|v| v.parse::<u16>().ok())
+        .map(|n| n.min(100) as u8);
+    let (state, progress) = match state {
+        "0" => return Some(Message::Clear(OSC9_4_ID.to_owned())),
+        "1" => (StatusState::Working, progress),
+        "2" => (StatusState::Error, None),
+        "3" => (StatusState::Working, None),
+        "4" => (StatusState::Blocked, progress),
+        _ => return None,
+    };
+    Some(Message::Set(
+        OSC9_4_ID.to_owned(),
+        ProgramStatus {
+            state,
+            kind: None,
+            progress,
+            app: None,
+            title: None,
+            msg: None,
+        },
+    ))
+}
+
 /// `id` 是否合语法：用 `/` 分开的 1 至 8 段，每段 1 至 32 个字母、数字或 `_.+-`。
 fn valid_id(id: &str) -> bool {
     let segments: Vec<&str> = id.split('/').collect();
@@ -236,4 +276,49 @@ fn within(ancestor: &str, key: &str) -> bool {
         || key
             .strip_prefix(ancestor)
             .is_some_and(|rest| rest.starts_with('/'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn osc9_4_progress_maps_to_status_and_coexists_with_osc7501() {
+        let mut records = Records::default();
+
+        // 9;4;3 indeterminate -> Working(None)
+        assert!(records.apply(parse_osc9_4(&[b"3"]).unwrap()));
+        let summary = records.summary().unwrap();
+        assert_eq!(summary.state, StatusState::Working);
+        assert_eq!(summary.progress, None);
+
+        // 9;4;1;42 -> Working(Some(42)), 超过 100 截断到 100
+        assert!(records.apply(parse_osc9_4(&[b"1", b"42"]).unwrap()));
+        assert_eq!(records.summary().unwrap().progress, Some(42));
+        assert!(records.apply(parse_osc9_4(&[b"1", b"150"]).unwrap()));
+        assert_eq!(records.summary().unwrap().progress, Some(100));
+
+        // 9;4;4;70 paused -> Blocked(Some(70))
+        assert!(records.apply(parse_osc9_4(&[b"4", b"70"]).unwrap()));
+        let summary = records.summary().unwrap();
+        assert_eq!(summary.state, StatusState::Blocked);
+        assert_eq!(summary.progress, Some(70));
+
+        // 与 OSC 7501 共存：9;4;0 只清除 9;4 记录，不清除 7501 记录。
+        assert!(records.apply(parse(b"state=done:app=pi").unwrap()));
+        assert!(records.apply(parse_osc9_4(&[b"0"]).unwrap()));
+        let summary = records.summary().unwrap();
+        assert_eq!(summary.state, StatusState::Done);
+        assert_eq!(summary.app.as_deref(), Some("pi"));
+
+        // 9;4;3 在新提示符或进程退出时随 end_transient 清除。
+        assert!(records.apply(parse_osc9_4(&[b"3"]).unwrap()));
+        assert_eq!(records.summary().unwrap().state, StatusState::Working);
+        assert!(records.end_transient());
+        assert_eq!(records.summary().unwrap().state, StatusState::Done);
+
+        // 9;4;2 error -> Error
+        assert!(records.apply(parse_osc9_4(&[b"2"]).unwrap()));
+        assert_eq!(records.summary().unwrap().state, StatusState::Error);
+    }
 }
