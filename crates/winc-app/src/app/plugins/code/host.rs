@@ -7,14 +7,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use winc_backend::remote::Session;
-use winc_config::plugin::{Permission, permits_direct};
+use winc_config::plugin::Permission;
 use winc_editor::shell::{Cancel, HeadOutput, PLUGIN_TEXT_LIMIT, Shell};
 
-use super::base64;
 use super::messages::{self, Reason, Request};
 use super::place::{FileRef, read_file_ref};
 use super::workspace::Receipt;
 use super::*;
+use super::{argv, base64};
 use crate::app::plugins::pages::DiskVersion;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -198,14 +198,7 @@ impl Drop for Job {
 pub(super) fn run(params: &Json) -> Result<Request, Reason> {
     let method = "winc/run";
     let bad = |field| Reason::BadParams { method, field };
-    let argv = (params.get("argv").and_then(Json::as_array))
-        .filter(|argv| (1..=MAX_ARGS).contains(&argv.len()))
-        .ok_or_else(|| bad("argv"))?;
-    let argv = (argv.iter())
-        .map(|arg| arg.as_str().map(str::to_owned))
-        .collect::<Option<Vec<_>>>()
-        .filter(|argv| !argv[0].is_empty())
-        .ok_or_else(|| bad("argv"))?;
+    let argv = argv::read(params, method)?;
     let cwd = match params.get("cwd") {
         None | Some(Json::Null) => None,
         Some(cwd) => Some(read_file_ref(cwd, method, Some("cwd"))?),
@@ -896,17 +889,7 @@ fn run_program(
     let RunRequest { argv, stdin, .. } = request;
     let windows = session.map_or(cfg!(windows), |session| session.host().is_windows());
     let program = &argv[0];
-    // 请求的各项均为原文，不能将含目录变量的启动方式当作相对路径执行。
-    if !grants.iter().any(|grant| {
-        if let Permission::Invocation { command, args } = grant
-            && std::iter::once(command)
-                .chain(args)
-                .any(|word| word.contains("${plugin:dir}"))
-        {
-            return false;
-        }
-        permits_direct(std::slice::from_ref(grant), program, &argv[1..], windows)
-    }) {
+    if !argv::permitted(grants, &argv, windows) {
         return Err(denied());
     }
     let failed = |error: String| {
