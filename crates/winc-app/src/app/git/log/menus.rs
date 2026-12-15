@@ -25,6 +25,7 @@ impl App {
         };
         let view = self.log_view();
         let rev = view.and_then(|v| match &v.compare {
+            Some(c) if c.worktree => Some(c.from.clone()),
             Some(c) => Some(c.to.clone()),
             None => v.selected_oid().map(str::to_owned),
         });
@@ -42,7 +43,7 @@ impl App {
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let view = tool
                 .map_err(|e| unusable(&e))
-                .and_then(|git| local_diff(&git, &root, &rev, &path, indent_heuristic))
+                .and_then(|git| local_diff(&git, &root, &rev, &path, &path, indent_heuristic))
                 .map(Box::new);
             let _ = sender.send(Loaded::LocalDiff { title, view });
         });
@@ -337,6 +338,7 @@ impl App {
                 | MenuCommand::LogGoTo
                 | MenuCommand::LogGoToChild
                 | MenuCommand::LogGoToParent
+                | MenuCommand::LogCompareWorktree
                 | MenuCommand::LogCompareRevision
                 | MenuCommand::LogShowRefs
         );
@@ -436,6 +438,7 @@ impl App {
                     self.go_to_log_relative(command == MenuCommand::LogGoToParent);
                 }
             }
+            MenuCommand::LogCompareWorktree => self.compare_log_with_worktree(oid),
             MenuCommand::LogCompareRevision => self.open_compare_revision(oid),
             MenuCommand::LogShowRefs => self.open_log_refs_popover_for_oid(&oid),
             MenuCommand::LogCopyPatch => {

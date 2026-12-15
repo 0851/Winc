@@ -78,16 +78,21 @@ impl App {
         let tree = self.git.log.tree.as_ref()?;
         self.editor.document(self.git.log.preview?)?;
         let source = &tree.source;
-        let (old, new) = match &view.compare {
-            Some(compare) => (Some(compare.from.as_str()), compare.to.as_str()),
+        let (old, new, worktree) = match &view.compare {
+            Some(compare) => (
+                Some(compare.from.as_str()),
+                compare.to.as_str(),
+                compare.worktree,
+            ),
             None => {
                 let details = view.details.as_ref()?;
-                (details.base.as_deref(), details.oid.as_str())
+                (details.base.as_deref(), details.oid.as_str(), false)
             }
         };
         let same = view.root.as_deref() == Some(source.root.as_path())
             && source.old.as_deref() == old
-            && source.new == new;
+            && source.new == new
+            && source.worktree == worktree;
         same.then_some(tree.selected)
     }
 

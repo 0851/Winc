@@ -220,6 +220,7 @@ menu-log-copy-short-oid = Copy Short Commit Hash
 menu-log-copy-patch = Copy as Patch
 menu-log-compare-with-local = Compare with Local
 menu-log-copy-message = Copy Commit Message
+menu-log-compare-worktree = Compare with Working Tree
 menu-log-compare-revision = Compare with Revision…
 menu-log-go-to = Go to Hash, Branch or Tag…
 menu-log-show-in-log = Show in Log

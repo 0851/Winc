@@ -209,6 +209,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::LogCopyOid => t!("menu-log-copy-oid"),
         MenuCommand::LogCopyShortOid => t!("menu-log-copy-short-oid"),
         MenuCommand::LogGoTo => t!("menu-log-go-to"),
+        MenuCommand::LogCompareWorktree => t!("menu-log-compare-worktree"),
         MenuCommand::LogCompareRevision => t!("menu-log-compare-revision"),
         MenuCommand::LogShowRefs => t!("menu-log-show-refs"),
         MenuCommand::LogShowInLog => t!("menu-log-show-in-log"),

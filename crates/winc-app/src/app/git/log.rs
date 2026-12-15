@@ -383,8 +383,10 @@ pub(in crate::app) struct LogDiffSource {
     root: PathBuf,
     /// 旧的一侧的提交；根提交没有父提交，为 `None`。
     old: Option<String>,
-    /// 新的一侧的提交。
+    /// 新的一侧的提交；与工作区比较时为空。
     new: String,
+    /// 为真时新的一侧是本地工作区，打开文件时右侧为磁盘内容且可直接编辑。
+    worktree: bool,
     /// 是否为恰有两个父提交的合并提交。
     ///
     /// 两个父提交都改过的文件打开成三栏审阅，其余文件仍是两栏差异。第二个父提交在后台按
@@ -406,7 +408,11 @@ pub(in crate::app) struct LogDiffSource {
 impl LogDiffSource {
     /// 两侧的提交，文件栏按它区分是哪组文件。
     fn id(&self) -> String {
-        format!("{}..{}", self.old.as_deref().unwrap_or_default(), self.new)
+        if self.worktree {
+            format!("{}..worktree", self.old.as_deref().unwrap_or_default())
+        } else {
+            format!("{}..{}", self.old.as_deref().unwrap_or_default(), self.new)
+        }
     }
 
     /// 第 `file` 个文件对照的旧、新两个版本。
@@ -1353,12 +1359,18 @@ impl App {
         let Some(source) = self.log_document(log).and_then(|d| {
             let view = d.log.as_deref()?;
             if let Some(compare) = &view.compare {
+                let version = if compare.worktree {
+                    format!("{}…{}", short(&compare.from), t!("git-diff-side-worktree"))
+                } else {
+                    format!("{}…{}", short(&compare.from), short(&compare.to))
+                };
                 return Some(LogDiffSource {
                     root: root.clone(),
                     old: Some(compare.from.clone()),
                     new: compare.to.clone(),
+                    worktree: compare.worktree,
                     merge: false,
-                    version: format!("{}…{}", short(&compare.from), short(&compare.to)),
+                    version,
                     subject: String::new(),
                     detail: String::new(),
                     files: compare.files.clone()?,
@@ -1373,6 +1385,7 @@ impl App {
                 root: root.clone(),
                 old: details.base.clone(),
                 new: commit.oid.clone(),
+                worktree: false,
                 merge: commit.parents.len() == 2,
                 version: short(&commit.oid).to_owned(),
                 subject: commit.subject.clone(),

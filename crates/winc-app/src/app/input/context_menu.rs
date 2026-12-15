@@ -676,6 +676,8 @@ pub enum MenuCommand {
     LogCompareWithLocal,
     /// 日志：转到提交号、分支或标签。
     LogGoTo,
+    /// 日志里的提交：与当前本地工作区比较。
+    LogCompareWorktree,
     /// 日志里的提交：与输入的提交号、分支或标签比较。
     LogCompareRevision,
     /// 日志里的提交：在弹窗中展示全部引用（分支与标签）。

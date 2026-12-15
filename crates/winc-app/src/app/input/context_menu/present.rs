@@ -982,11 +982,18 @@ impl App {
                 .filter(|(_, remote)| !remote.starts_with('-'))
                 .map(|(i, _)| MenuEntry::Item(MenuCommand::FormRemote(i), true))
                 .collect(),
-            MenuTarget::LogFile(_, path) => log_file_menu(
-                self.may_exist(path),
-                self.relative_path(path).is_some(),
-                self.can_reveal_file(path),
-            ),
+            MenuTarget::LogFile(_, path) => {
+                let in_worktree = self
+                    .log_view()
+                    .and_then(|v| v.compare.as_ref())
+                    .is_some_and(|c| c.worktree);
+                log_file_menu(
+                    self.may_exist(path),
+                    self.relative_path(path).is_some(),
+                    self.can_reveal_file(path),
+                    !in_worktree,
+                )
+            }
             MenuTarget::LogCommits(oids) => {
                 let enabled = self.log_commits_squashable(oids);
                 let pickable = self.log_commits_pickable(oids);
