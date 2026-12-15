@@ -405,21 +405,21 @@ impl App {
 
     /// 在编辑区显示插件命令的输出 `text`，卡片附在选区末尾，没有选区时附在光标处。
     ///
-    /// `(id, revision, selection)` 是命令启动时的文档、版本和选区，只有它们都与当前相同时才
-    /// 显示，否则丢弃输出。输出中没有可显示的内容时也不显示。
+    /// `(id, revision, selection)` 是命令启动时的文档、版本和选区，只有它们都与当前相同且焦点仍在
+    /// 编辑区时才显示，否则丢弃输出。输出中没有可显示的内容时也不显示。
     pub(in crate::app) fn show_command_popup(
         &mut self,
         (id, revision, selection): (DocumentId, u64, Selection),
         text: String,
     ) {
-        let held = self.editor.active().is_some_and(|doc| {
-            doc.id == id && doc.revision == revision && doc.selection == selection
-        });
+        if !self.command_popup_held(id, revision, selection) {
+            return;
+        }
         let lines = markup_lines(&[Markup {
             kind: MarkupKind::PlainText,
             value: text,
         }]);
-        if !held || lines.is_empty() {
+        if lines.is_empty() {
             return;
         }
         self.dismiss_lsp_hover();
@@ -445,15 +445,22 @@ impl App {
         else {
             return;
         };
-        let held = self.focus == crate::app::Focus::Editor
-            && self.editor.active().is_some_and(|doc| {
-                doc.id == anchor.doc
-                    && doc.revision == anchor.revision
-                    && doc.selection == selection
-            });
-        if !held {
+        if !self.command_popup_held(anchor.doc, anchor.revision, selection) {
             self.dismiss_lsp_hover();
         }
+    }
+
+    /// 当前语言提示卡片是否正在显示插件命令的输出。
+    pub(crate) fn command_popup_active(&self) -> bool {
+        self.lsp.hover.command.is_some()
+    }
+
+    fn command_popup_held(&self, id: DocumentId, revision: u64, selection: Selection) -> bool {
+        self.focus == crate::app::Focus::Editor
+            && self.window.focused
+            && self.editor.active().is_some_and(|doc| {
+                doc.id == id && doc.revision == revision && doc.selection == selection
+            })
     }
 
     /// 收起插件命令输出的卡片，当前卡片不是命令输出时不处理。

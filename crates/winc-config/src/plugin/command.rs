@@ -209,7 +209,7 @@ impl Command {
             Some(value) => {
                 let output =
                     CommandOutput::parse(value, notes).map_err(|issue| issue.at("output"))?;
-                if terminal && output != CommandOutput::Notify {
+                if terminal && (output != CommandOutput::Notify || value.get("title").is_some()) {
                     return Err(Issue::from(Reason::OnlyBackground).at("output"));
                 }
                 output

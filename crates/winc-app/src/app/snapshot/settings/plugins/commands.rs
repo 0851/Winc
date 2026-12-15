@@ -116,6 +116,13 @@ fn popup_output_is_dropped_when_the_selection_moved_before_it_arrived() {
 
     select(&mut app, 0, 5);
     assert!(app.run_plugin_command(0));
+    app.focus = Focus::Tree;
+    finish(&mut app, "unfocused\n");
+    assert!(app.lsp_hover_card().is_none());
+    app.focus = Focus::Editor;
+
+    select(&mut app, 0, 5);
+    assert!(app.run_plugin_command(0));
     finish(&mut app, "found\n");
     let (at, lines) = app.lsp_hover_card().unwrap();
     assert_eq!((at, lines[0].text.as_str()), (5, "found"));
