@@ -133,25 +133,20 @@ fn apply(icon: AppIcon, file: &Path, ico: impl FnOnce() -> Option<Vec<u8>>) {
 
     let mut matched = Vec::new();
     let mut failed = false;
-    for folder in folders() {
-        let Ok(entries) = fs::read_dir(&folder) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !entry.kind.is_file() || !is_link(&path) {
-                continue;
+    let mut links = Vec::new();
+    for (folder, subdirs) in folders() {
+        collect_links(&folder, subdirs, &mut links);
+    }
+    for path in links {
+        // SAFETY: 调用方保证线程已初始化 COM。
+        match unsafe { retarget(&path, &exe, file, default) } {
+            Outcome::Saved => {
+                refreshed = true;
+                matched.push(path);
             }
-            // SAFETY: 调用方保证线程已初始化 COM。
-            match unsafe { retarget(&path, &exe, file, default) } {
-                Outcome::Saved => {
-                    refreshed = true;
-                    matched.push(path);
-                }
-                Outcome::Current => matched.push(path),
-                Outcome::Failed => failed = true,
-                Outcome::Skipped => {}
-            }
+            Outcome::Current => matched.push(path),
+            Outcome::Failed => failed = true,
+            Outcome::Skipped => {}
         }
     }
     if default && !failed {
@@ -186,13 +181,37 @@ fn is_link(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
 }
 
-/// 返回是否指向同一个路径（不区分大小写）。
-fn same(a: &Path, b: &Path) -> bool {
-    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+/// 收集目录 `folder` 中的 `.lnk` 文件；`subdirs` 为真时再向下扫一层子目录（如开始菜单里的
+/// `Scoop Apps`、应用子目录）。
+fn collect_links(folder: &Path, subdirs: bool, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.kind.is_file() && is_link(&path) {
+            out.push(path);
+        } else if subdirs && entry.kind.is_dir() {
+            collect_links(&path, false, out);
+        }
+    }
 }
 
-/// 要处理的快捷方式所在的目录：用户的开始菜单程序目录、桌面和任务栏固定项的目录。
-fn folders() -> Vec<PathBuf> {
+/// 规范化路径以便比较：优先解析符号链接、目录联接（如 Scoop 的 `current`）与短路径并去掉
+/// `\\?\` 前缀，失败时回退原路径，再统一分隔符并转为小写。
+fn normalize(path: &Path) -> String {
+    let resolved = winc_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    resolved.to_string_lossy().replace('/', "\\").to_lowercase()
+}
+
+/// 返回是否指向同一个路径（解析联接与短路径后不区分大小写）。
+fn same(a: &Path, b: &Path) -> bool {
+    normalize(a) == normalize(b)
+}
+
+/// 要处理的快捷方式所在的目录及是否向下扫一层子目录：用户的开始菜单程序目录、桌面和任务栏
+/// 固定项的目录。
+fn folders() -> Vec<(PathBuf, bool)> {
     let known = |id: &GUID| {
         // SAFETY: `id` 指向有效的 GUID。成功时返回的字符串由系统分配，复制后用 `CoTaskMemFree`
         // 释放一次。
@@ -204,9 +223,9 @@ fn folders() -> Vec<PathBuf> {
         }
     };
     [
-        known(&FOLDERID_Programs),
-        known(&FOLDERID_Desktop),
-        known(&FOLDERID_RoamingAppData).map(|dir| dir.join(PINNED)),
+        known(&FOLDERID_Programs).map(|dir| (dir, true)),
+        known(&FOLDERID_Desktop).map(|dir| (dir, false)),
+        known(&FOLDERID_RoamingAppData).map(|dir| (dir.join(PINNED), false)),
     ]
     .into_iter()
     .flatten()
