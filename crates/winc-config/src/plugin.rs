@@ -53,7 +53,7 @@ pub use inputs::{
 pub use interface::{Button, ButtonIcon, ButtonLocation, Menu, MenuLocation, MenuPosition};
 pub use languages::{EditorDefaults, PluginLanguage};
 pub use locales::{
-    LocaleTable, LocaleTables, MAX_LOCALE_BYTES, MAX_LOCALE_FILES, locale_reference,
+    LocaleTable, LocaleTables, MAX_LOCALE_BYTES, MAX_LOCALE_FILES, fallback_tags, locale_reference,
     locale_tag_from_file_name, parse_locale_table, parse_locale_tag,
 };
 pub use permissions::{
