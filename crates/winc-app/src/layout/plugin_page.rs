@@ -15,6 +15,7 @@ pub(crate) use bars::PageBars;
 mod code;
 mod controls;
 mod flow;
+mod grow;
 mod media;
 mod memory;
 mod rich;
@@ -166,6 +167,8 @@ pub(crate) enum RowKind {
     Container {
         /// 滚动到末尾时是否跟随新增内容。
         end: bool,
+        /// 是否占满剩余高度，高度由 `grow` 模块在整页排好后确定。
+        grow: bool,
         /// 卡片的选中状态。
         card: Option<bool>,
         /// 上下内边距。
@@ -352,7 +355,7 @@ pub(crate) enum Gap {
 }
 
 /// 有标识的节点按文档顺序登记，容器路径记录各层的行号加一。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Position {
     id: Arc<str>,
     row: u16,
@@ -362,7 +365,7 @@ struct Position {
 }
 
 /// 一个块排好的各行。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Laid {
     widths: Vec<Option<f32>>,
     anchors: Vec<Position>,
@@ -495,6 +498,8 @@ pub(crate) struct LayoutKey {
     pub theme: u64,
     /// 进程图片库的版本号。
     pub images: u64,
+    /// 页面有 grow 容器时可用的内容高度（逻辑像素），没有时为 `None`。
+    pub height: Option<f32>,
 }
 
 /// 排版时一个多行输入框的宽度和高度。
@@ -706,6 +711,7 @@ impl PageLayout {
             width_at: 0,
             remaining: 128,
             pending: false,
+            grows: false,
         };
         let mut named = HashMap::new();
         let mut live = HashSet::new();
@@ -713,6 +719,7 @@ impl PageLayout {
         let mut blocks = Vec::new();
         let mut dependencies: HashMap<ImageId, Vec<u64>> = HashMap::new();
         let (mut y, mut prev) = (0.0, None);
+        let mut ends = Vec::new();
         for range in block_ranges(&tree.roots) {
             let start = range.start;
             let hash = block_key(
@@ -776,6 +783,7 @@ impl PageLayout {
                 y += between(prev, first);
             }
             let h = laid.h;
+            ends.push((first, last));
             blocks.push(TopBlock {
                 first: start,
                 media: tree.roots[start]
@@ -792,6 +800,17 @@ impl PageLayout {
             }
         }
         let pending = flow.pending;
+        if let Some(room) = key.height {
+            y = grow::fit_blocks(&mut blocks, &ends, room);
+            if (y - room).abs() < 0.01 {
+                y = room;
+            }
+            if !pending {
+                for block in blocks.iter().filter(|block| grow::grows(block)) {
+                    fresh.insert(block.hash, Arc::clone(&block.laid));
+                }
+            }
+        }
         let progress = if pending {
             flow.progress
         } else {

@@ -233,6 +233,8 @@ pub(crate) enum NodeKind {
         max_height: Option<u32>,
         /// 滚动容器在末尾时随新增内容滚动。
         anchor_end: bool,
+        /// 占满页面或外层容器中兄弟节点之后剩下的高度，内容在容器内滚动。
+        grow: bool,
         /// 子节点。
         children: Nodes,
     },

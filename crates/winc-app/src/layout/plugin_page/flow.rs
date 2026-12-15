@@ -137,9 +137,10 @@ fn key_walk(
         NodeKind::Box {
             children,
             max_height,
+            grow,
             ..
         } => {
-            if max_height.is_some() && node.id.is_none() {
+            if (max_height.is_some() || *grow) && node.id.is_none() {
                 path.hash(hasher);
             }
             children.iter().enumerate().for_each(|(at, child)| {
@@ -179,6 +180,8 @@ pub(super) struct Flow<'a> {
     pub(super) width_at: usize,
     pub(super) remaining: usize,
     pub(super) pending: bool,
+    /// 正在排的节点是否为页面顶层或纵向 grow 容器的直接子节点，只有这样的 grow 才生效。
+    pub(super) grows: bool,
 }
 
 impl Flow<'_> {
@@ -186,6 +189,7 @@ impl Flow<'_> {
     pub(super) fn block(&mut self, roots: &Nodes, range: Range<usize>) -> Laid {
         let mut rows = Vec::new();
         let mut path = Vec::new();
+        self.grows = true;
         let h = self.column(
             roots,
             range,
@@ -675,24 +679,33 @@ impl Flow<'_> {
                 card,
                 max_height,
                 anchor_end,
+                grow,
                 ..
             } => {
                 let gap = gap.map(f32::from);
+                let grows = *grow && self.grows && !*row;
+                let outer = std::mem::replace(&mut self.grows, grows);
                 let mut layout = |flow: &mut Self, pos, out: &mut Vec<PageRow>| match row {
                     true => flow.row(children, path, pos, gap.unwrap_or(ROW_GAP), out),
                     false => flow.column(children, 0..children.len(), path, pos, gap, out),
                 };
-                if card.is_none() && max_height.is_none() {
-                    return layout(self, (x, y, width), rows);
+                if card.is_none() && max_height.is_none() && !grows {
+                    let h = layout(self, (x, y, width), rows);
+                    self.grows = outer;
+                    return h;
                 }
-                let limit = max_height.map_or(f32::INFINITY, |h| h as f32);
+                let scrolls = max_height.is_some() || grows;
+                let limit = match grows {
+                    true => f32::INFINITY,
+                    false => max_height.map_or(f32::INFINITY, |h| h as f32),
+                };
                 let pad = if card.is_some() {
                     12.0_f32.min((limit - 1.0) / 2.0)
                 } else {
                     0.0
                 };
                 let inset = pad.min((width - 1.0) / 2.0);
-                let gutter = if max_height.is_some() {
+                let gutter = if scrolls {
                     crate::theme::SCROLLBAR_HIT
                 } else {
                     0.0
@@ -706,6 +719,7 @@ impl Flow<'_> {
                 let anchor = self.anchor.take();
                 let h = layout(self, (x + inset, 0.0, inner), &mut nested);
                 self.anchor = anchor;
+                self.grows = outer;
                 if let Some(level) = level {
                     self.route[level] = 0;
                 }
@@ -719,20 +733,32 @@ impl Flow<'_> {
                     sections: Vec::new(),
                     images: HashMap::new(),
                 };
-                let key = max_height.map(|_| Arc::from(&*tabs_key(node.id.as_ref(), path)));
+                let key = scrolls.then(|| Arc::from(&*tabs_key(node.id.as_ref(), path)));
+                // grow 容器的高度在整页排好后由 `grow` 模块确定，排版时先按零高度占位。
+                let height = if grows {
+                    0.0
+                } else {
+                    (h + 2.0 * pad).min(limit)
+                };
                 (
                     RowKind::Container {
-                        end: *anchor_end && max_height.is_some(),
+                        end: *anchor_end && scrolls,
+                        grow: grows,
                         key,
                         card: *card,
                         pad,
                         content: Arc::new(content),
                     },
-                    (h + 2.0 * pad).min(limit),
+                    height,
                     width,
                 )
             }
-            NodeKind::Tabs { .. } => return self.tabs(node, path, (x, y, width), rows),
+            NodeKind::Tabs { .. } => {
+                let outer = std::mem::replace(&mut self.grows, false);
+                let h = self.tabs(node, path, (x, y, width), rows);
+                self.grows = outer;
+                return h;
+            }
         };
         rows.push(PageRow {
             anchor: self.anchor,

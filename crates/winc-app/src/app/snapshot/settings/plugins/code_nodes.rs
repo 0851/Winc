@@ -178,3 +178,94 @@ fn replacement_inputs_cannot_take_a_siblings_edits() {
     assert_eq!(code.field.text(), "second");
     delete_for_test(&dir).unwrap();
 }
+
+/// grow 容器取得兄弟节点之外的剩余高度，整页不再整体滚动，容器内容在自身内滚动。
+#[test]
+fn growing_box_fills_the_page_and_scrolls_inside() {
+    use crate::layout::RowKind;
+    let (mut app, dir) = page_app("plugin-page-grow");
+    let doc = app.editor.active().unwrap().id;
+    let lines = (0..80)
+        .map(|i| node("text", &[("text", text(&format!("line {i}")))]))
+        .collect::<Vec<_>>();
+    let page = |grow: bool| {
+        let thread = node(
+            "box",
+            &[
+                ("id", text("thread")),
+                ("grow", Json::Bool(grow)),
+                ("anchor", text("end")),
+                ("children", Json::Array(lines.clone())),
+            ],
+        );
+        vec![
+            node("heading", &[("text", text("Top"))]),
+            thread,
+            node("button", &[("id", text("send")), ("text", text("Send"))]),
+        ]
+    };
+    render_nodes(&mut app, page(true));
+    paint(&mut app);
+    let layout = app.preview.pages.current(doc).unwrap();
+    let room = layout.viewport.0 - 2.0 * layout.viewport.1;
+    assert_eq!(layout.max_scroll, 0.0);
+    assert!((layout.height - room).abs() < 0.01);
+    let [_, thread, send] = &layout.blocks[..] else {
+        panic!("three blocks")
+    };
+    assert!((send.y + send.laid.h - room).abs() < 0.01);
+    let RowKind::Container { content, .. } = &thread.laid.rows[0].kind else {
+        panic!("the growing box is a container")
+    };
+    assert!(thread.laid.h > 0.0 && content.h > thread.laid.h);
+
+    render_nodes(&mut app, page(false));
+    paint(&mut app);
+    assert!(app.preview.pages.current(doc).unwrap().max_scroll > 0.0);
+    delete_for_test(&dir).unwrap();
+}
+
+/// grow 容器内的 grow 子容器在外层容器的高度内排布，外层容器不因此滚动。
+#[test]
+fn growing_box_inside_a_growing_column_shares_its_height() {
+    use crate::layout::RowKind;
+    let (mut app, dir) = page_app("plugin-page-grow-nested");
+    let doc = app.editor.active().unwrap().id;
+    let lines = (0..80)
+        .map(|i| node("text", &[("text", text(&format!("line {i}")))]))
+        .collect::<Vec<_>>();
+    let thread = node(
+        "box",
+        &[("grow", Json::Bool(true)), ("children", Json::Array(lines))],
+    );
+    let panel = node(
+        "box",
+        &[
+            ("grow", Json::Bool(true)),
+            (
+                "children",
+                Json::Array(vec![
+                    node("heading", &[("text", text("Top"))]),
+                    thread,
+                    node("button", &[("id", text("send")), ("text", text("Send"))]),
+                ]),
+            ),
+        ],
+    );
+    render_nodes(&mut app, vec![panel]);
+    paint(&mut app);
+    let layout = app.preview.pages.current(doc).unwrap();
+    let room = layout.viewport.0 - 2.0 * layout.viewport.1;
+    assert_eq!(layout.max_scroll, 0.0);
+    let RowKind::Container { content, .. } = &layout.blocks[0].laid.rows[0].kind else {
+        panic!("the outer box is a container")
+    };
+    assert!((content.h - room).abs() < 0.01);
+    let bottom = content.rows.iter().map(|r| r.y + r.h).fold(0.0, f32::max);
+    assert!((bottom - room).abs() < 0.01);
+    let RowKind::Container { content: inner, .. } = &content.rows[1].kind else {
+        panic!("the inner box is a container")
+    };
+    assert!(content.rows[1].h > 0.0 && inner.h > content.rows[1].h);
+    delete_for_test(&dir).unwrap();
+}

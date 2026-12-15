@@ -518,6 +518,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
                 card: (item.get("style").and_then(Json::as_str) == Some("card"))
                     .then(|| flag(item, "selected")),
                 anchor_end: item.get("anchor").and_then(Json::as_str) == Some("end"),
+                grow: flag(item, "grow"),
                 max_height: item
                     .get("maxHeight")
                     .and_then(Json::as_number)

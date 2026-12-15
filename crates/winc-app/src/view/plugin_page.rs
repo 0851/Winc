@@ -492,6 +492,14 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
                 .hash(hasher);
         }),
         images: app.page_assets_revision(doc),
+        height: (tree.roots.iter())
+            .any(|node| {
+                matches!(
+                    node.kind,
+                    crate::app::plugins::pages::NodeKind::Box { grow: true, .. }
+                )
+            })
+            .then(|| (area.h - 2.0 * pad).max(0.0)),
     };
     let mut measure = Measurer {
         doc,
@@ -605,6 +613,9 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     };
     app.page_image_layout(&layout, rebuilt);
     layout.max_scroll = (layout.height + 2.0 * pad - area.h).max(0.0);
+    if key.height.is_some() && layout.max_scroll < 0.01 {
+        layout.max_scroll = 0.0;
+    }
     layout.viewport = (area.h, pad);
     if rebuilt && !view.anchors.is_empty() && app.page_scrolling(&view) {
         view.anchors.clear();
@@ -773,6 +784,7 @@ fn draw_row(
             key,
             pad,
             content,
+            ..
         } => {
             let base = paint.base;
             if let Some(selected) = card {

@@ -380,6 +380,7 @@ impl PluginPage {
                             max_height: Some(_),
                             ..
                         })
+                        | Some(NodeKind::Box { grow: true, .. })
                 )
             });
         }
