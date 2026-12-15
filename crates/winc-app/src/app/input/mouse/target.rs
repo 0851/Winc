@@ -250,6 +250,16 @@ impl App {
         if self.modal_open() {
             return Hover::None;
         }
+        // 提交完整引用弹窗覆盖在日志列表上方，指针位于弹窗内时不触发下方行与提示框悬停。
+        if self
+            .git
+            .log
+            .refs_popover
+            .as_ref()
+            .is_some_and(|p| p.rect.contains(x, y))
+        {
+            return Hover::None;
+        }
         // 诊断卡片中有选区时指针可以离开卡片，仍指着该诊断。
         if let hover @ Hover::LspDiagnostic(_) = self.pointer.hover
             && self.lsp_tip_holds(TipCard::Diagnostic)

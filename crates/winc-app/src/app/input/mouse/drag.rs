@@ -75,6 +75,7 @@ impl App {
             }
             if inside {
                 self.pointer.mouse = (x, y);
+                self.set_hover(Hover::None);
                 self.update_cursor_icon();
                 return;
             }

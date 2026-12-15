@@ -273,3 +273,60 @@ fn several_selected_commits_are_cherry_picked_together() {
     assert_eq!(String::from_utf8_lossy(&log.stdout), "two\none\n");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 引用弹窗打开时行间保留间距，且指针进入弹窗后清除下层提交行悬停，不再穿透触发提示框。
+#[test]
+fn refs_popover_blocks_underneath_hover_and_spaces_rows() {
+    let Some((mut app, root)) = history_app("git-log-refs-popover", 10, false) else {
+        return;
+    };
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}");
+    };
+    git(&["branch", "extra-branch", "HEAD"]);
+    assert!(show_all_log(&mut app));
+    paint(&mut app);
+
+    let oid = app
+        .log_view()
+        .unwrap()
+        .commits
+        .iter()
+        .find(|c| c.labels().len() >= 2)
+        .unwrap()
+        .oid
+        .clone();
+    app.open_log_refs_popover_for_oid(&oid);
+    paint(&mut app);
+
+    let popover = app.git.log.refs_popover.clone().unwrap();
+    let rows: Vec<Rect> = popover
+        .hits
+        .iter()
+        .filter(|(_, hit)| matches!(hit, crate::app::git::log::RefPopoverHit::Row(_)))
+        .map(|(rect, _)| *rect)
+        .collect();
+    assert!(rows.len() >= 2, "应列出多个引用行");
+    assert!(
+        rows[1].y > rows[0].bottom(),
+        "相邻引用行之间应有间隙：first={:?}, second={:?}",
+        rows[0],
+        rows[1]
+    );
+
+    // 模拟此前悬停在下层提交行，再移入弹窗第二行：下层 hover 必须清为 None。
+    app.pointer.hover = Hover::Log(crate::app::git::log::LogTarget::Row(3));
+    let target = (rows[1].x + 20.0, rows[1].y + rows[1].h / 2.0);
+    app.on_mouse_move(target.0, target.1);
+    assert_eq!(app.pointer.hover, Hover::None);
+    assert_eq!(app.hover_at(target.0, target.1), Hover::None);
+    shoot_if_asked(&mut app, "log-refs-popover");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
