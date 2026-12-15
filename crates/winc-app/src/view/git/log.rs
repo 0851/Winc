@@ -721,7 +721,6 @@ fn draw_list(
     } else {
         author_x - 12.0
     };
-    let spill_end = list.right() - SCROLLBAR_HIT - 4.0;
     let compact_remote = app.git.remotes.len() <= 1;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -816,62 +815,33 @@ fn draw_list(
         }
 
         // 说明从提交图右侧的同一列开始。独立分支列开启时徽章固定排在独立列内；默认内联模式下
-        // 徽章靠右排在说明区末尾，悬停行（或完整引用弹窗锚定在此行）时若说明或徽章有截短，
-        // 同步扩展到 `spill_end` 释放更多宽度展示完整分支名与提交说明。
+        // 徽章靠右排在说明区末尾。悬停行时不左右撑开移动徽章，截断的说明和徽章通过悬停提示与
+        // 「+N」引用弹窗查看完整内容。
         let x = text_x;
         let full = frame.measure(Font::ui(app.fonts.ui), &commit.subject);
-        let popover_here = app
-            .git
-            .log
-            .refs_popover
-            .as_ref()
-            .is_some_and(|p| p.oid == commit.oid);
         let refs = badges(p, commit, compact_remote);
         let merge = commit.parents.len() > 1;
         let color = if merge { p.text_muted } else { p.text };
 
-        let (fitted, badges_x, end, row_end, spill) = if refs_col {
+        let (fitted, badges_x, end, row_end) = if refs_col {
             let col_pad = 8.0;
             let col_room = (refs_col_w - col_pad).max(0.0);
             let fitted = fit_badges(app, frame, &refs, col_room);
-            let badges_left = refs_x + col_pad;
-            let expand = hovered || popover_here;
-            if expand && fitted != refs {
-                let expanded_room = (spill_end - badges_left).max(col_room);
-                let expanded = fit_badges(app, frame, &refs, expanded_room);
-                (expanded, badges_left, subject_end, spill_end, true)
-            } else if expand && x + full > subject_end && refs.is_empty() {
-                // 该行没有分支标签时，悬停可直接向右展开长提交说明，不被空的独立分支列截断。
-                (fitted, spill_end, spill_end, spill_end, true)
-            } else {
-                (fitted, badges_left, subject_end, author_x - 12.0, false)
-            }
+            (fitted, refs_x + col_pad, subject_end, author_x - 12.0)
         } else {
-            let layout_inline = |frame: &mut Frame<'_>, right: f32| {
-                let spare = right - text_x - full - BADGE_GAP * 2.0;
-                let room = ((right - text_x) * BADGE_SHARE).max(spare).max(0.0);
-                let fitted = fit_badges(app, frame, &refs, room);
-                let bw = badges_width(app, frame, &fitted);
-                let gap = if fitted.is_empty() {
-                    0.0
-                } else {
-                    BADGE_GAP * 2.0
-                };
-                (fitted, bw, gap)
-            };
-            let (fitted, bw, gap) = layout_inline(frame, subject_end);
-            let spill =
-                (hovered || popover_here) && (x + full + gap + bw > subject_end || fitted != refs);
-            if spill {
-                let (fitted, bw, gap) = layout_inline(frame, spill_end);
-                let bx = spill_end - bw;
-                (fitted, bx, bx - gap, spill_end, true)
+            let spare = subject_end - text_x - full - BADGE_GAP * 2.0;
+            let room = ((subject_end - text_x) * BADGE_SHARE).max(spare).max(0.0);
+            let fitted = fit_badges(app, frame, &refs, room);
+            let bw = badges_width(app, frame, &fitted);
+            let gap = if fitted.is_empty() {
+                0.0
             } else {
-                let bx = subject_end - bw;
-                (fitted, bx, bx - gap, subject_end, false)
-            }
+                BADGE_GAP * 2.0
+            };
+            let bx = subject_end - bw;
+            (fitted, bx, bx - gap, subject_end)
         };
-        if spill && x + full > end {
+        if hovered && x + full > end {
             *clipped = Some(i);
         }
         let badge_clip = Rect::new(list.x, y, row_end - list.x, lh).intersect(list);
@@ -896,19 +866,17 @@ fn draw_list(
         }
         ui_text(frame, app, x, row, &subject, color, clip);
 
-        if !spill {
-            draw_author_and_time(
-                app,
-                frame,
-                commit,
-                (author_x, (date_x, date_w), hash_x, row, show),
-                columns,
-                now,
-                list,
-                hits,
-                i,
-            );
-        }
+        draw_author_and_time(
+            app,
+            frame,
+            commit,
+            (author_x, (date_x, date_w), hash_x, row, show),
+            columns,
+            now,
+            list,
+            hits,
+            i,
+        );
         hits.push((band.intersect(list), LogTarget::Row(i)));
     }
     // 重新读取超过 `LOADING_DELAY` 仍未返回时，重取之前的提交按 `STALE_ALPHA` 淡化（盖一层底色），
