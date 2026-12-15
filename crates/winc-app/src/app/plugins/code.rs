@@ -157,6 +157,8 @@ struct Process {
     /// 仅阻塞正在组字的标签，其余标签继续接收消息。
     parked: process::Parked,
     opening: VecDeque<scope::Opening>,
+    /// 排队等待执行的 `winc/writeFile`。
+    writing: VecDeque<buffers::Writing>,
     /// 文档订阅以本次启动的序号为标识。
     followed: HashMap<DocumentId, Followed>,
     owner: Arc<()>,
@@ -225,6 +227,7 @@ impl Process {
             broadcast: None,
             parked: Default::default(),
             opening: VecDeque::new(),
+            writing: VecDeque::new(),
             followed: HashMap::new(),
             owner: Arc::new(()),
             deliveries: Default::default(),
@@ -263,6 +266,7 @@ impl Process {
         self.reply_wait = false;
         self.building = None;
         self.opening.clear();
+        self.writing.clear();
         self.diffs.cancel();
     }
 
@@ -290,6 +294,7 @@ impl Process {
             && self.status.is_empty()
             && self.jobs.is_empty()
             && self.opening.is_empty()
+            && self.writing.is_empty()
             && self.asking.is_none()
             && !self.diffs.pending()
             && self.building.is_none()
@@ -432,6 +437,8 @@ pub(crate) struct CodeProcesses {
     running: BTreeMap<String, Process>,
     views: Option<Box<views::Views>>,
     staged: HashMap<DocumentId, host::Content>,
+    /// 各插件写入过、尚未保留或撤销的文件的基线。
+    changes: HashMap<String, buffers::Changes>,
     staging: std::sync::OnceLock<Arc<std::sync::atomic::AtomicUsize>>,
     publication: std::sync::OnceLock<Arc<std::sync::atomic::AtomicUsize>>,
     /// 与窗口关闭流程共用的文件页面请求。

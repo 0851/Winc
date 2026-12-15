@@ -15,9 +15,9 @@ use super::*;
 /// 文档超过 [`PLUGIN_TEXT_LIMIT`] 时返回的错误码。
 const DOCUMENT_TOO_LARGE: i32 = -32001;
 /// 文档已关闭、版本号不符或处于临时状态时返回的错误码。
-const DOCUMENT_CHANGED: i32 = -32002;
+pub(super) const DOCUMENT_CHANGED: i32 = -32002;
 /// 文档只读时返回的错误码。
-const READ_ONLY: i32 = -32003;
+pub(super) const READ_ONLY: i32 = -32003;
 /// 没有可用的用户操作时返回的错误码。
 const NO_INTERACTION: i32 = -32004;
 

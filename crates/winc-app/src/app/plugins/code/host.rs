@@ -318,6 +318,9 @@ pub(super) fn write_file(params: &Json) -> Result<Request, Reason> {
     let method = "winc/writeFile";
     let bad = |field| Reason::BadParams { method, field };
     let file = read_file_ref(params, method, None)?;
+    if let Some(request) = super::buffers::plain_write(params, &file) {
+        return Ok(request);
+    }
     let data = match (params.get("text"), params.get("base64")) {
         (Some(Json::String(text)), None) => text.as_bytes().to_vec(),
         (None, Some(Json::String(text))) => base64::decode(text).ok_or_else(|| bad("base64"))?,

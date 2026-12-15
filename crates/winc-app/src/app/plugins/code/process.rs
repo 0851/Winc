@@ -502,6 +502,7 @@ impl App {
             self.code_take_replies(plugin);
             self.code_take_diffs(plugin);
             self.code_take_openings(plugin);
+            self.code_take_writes(plugin);
         }
         let mut items = Vec::new();
         let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
