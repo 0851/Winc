@@ -279,16 +279,18 @@ impl App {
         None
     }
 
-    /// 返回可以查询说明的鼠标位置：鼠标在窗口内、位于编辑区的文字区域，焦点在编辑区，
-    /// 没有拖动、对话框或快速打开面板。
+    /// 返回可以查询说明的鼠标位置：鼠标在窗口内、位于编辑区的文字区域且没有被浮层或面板
+    /// 挡住，不要求键盘焦点在编辑区，没有拖动、对话框、设置浮层或快速打开面板。
     fn hover_point(&self) -> Option<(f32, f32)> {
         let mouse = self.mouse();
         (self.cursor_inside()
-            && self.focus == crate::app::Focus::Editor
             && !self.dragging()
             && !self.modal_open()
+            && !self.settings.open
+            && !self.overlays.has_dialog()
             && !self.overlays.picker.open
-            && self.layout.text.contains(mouse.0, mouse.1))
+            && self.layout.text.contains(mouse.0, mouse.1)
+            && self.over_editor_text())
         .then_some(mouse)
     }
 
