@@ -144,3 +144,53 @@ fn nested_repo_supports_tree_git_submenu_pull_and_log_switching() {
     std::fs::remove_dir_all(&dir).unwrap();
     std::fs::remove_dir_all(&remote_dir).unwrap();
 }
+
+#[test]
+fn nested_repo_ignored_by_parent_uses_its_own_gitignore_boundary() {
+    let dir = search_folder("git-repo-list-ignored-boundary");
+    let Some(outer) = repo_at(&dir) else {
+        return;
+    };
+    std::fs::write(outer.join(".gitignore"), "/inner/\n/tmp/\n").unwrap();
+    git_in(&outer, &["add", ".gitignore"]);
+    git_in(&outer, &["commit", "-m", "ignore inner and tmp"]);
+    std::fs::create_dir_all(outer.join("tmp")).unwrap();
+    std::fs::write(outer.join("tmp/junk.txt"), "ignored\n").unwrap();
+
+    let Some(inner) = repo_at(&outer.join("inner")) else {
+        return;
+    };
+    std::fs::write(inner.join(".gitignore"), "/target/\n").unwrap();
+    git_in(&inner, &["add", ".gitignore"]);
+    git_in(&inner, &["commit", "-m", "ignore target"]);
+    std::fs::create_dir_all(inner.join("target")).unwrap();
+    std::fs::write(inner.join("target/out.bin"), "ignored\n").unwrap();
+
+    let Some(mut app) = open_shallow(&outer) else {
+        return;
+    };
+    settle(&mut app, |app| {
+        app.git.repositories.contains(&inner) && app.git.summaries_version() > 0
+    });
+    assert_eq!(app.git.root.as_ref(), Some(&outer));
+
+    let outer_tmp = outer.join("tmp/junk.txt");
+    let inner_src = inner.join("src/main.rs");
+    let inner_target = inner.join("target/out.bin");
+
+    // 主仓为活动仓库时：父仓 .gitignore 不穿透进独立子仓，子仓按自己的 .gitignore 灰显。
+    assert!(!app.git.is_ignored(&inner));
+    assert!(!app.git.is_ignored(&inner_src));
+    assert!(app.git.is_ignored(&inner_target));
+    assert!(app.git.is_ignored(&outer_tmp));
+
+    // 切换活动仓库到子仓后，主仓和子仓各自的忽略状态仍保持正确。
+    app.git_set_root(Some(inner.clone()));
+    settle(&mut app, |app| app.git.status.is_some());
+    assert!(!app.git.is_ignored(&inner));
+    assert!(!app.git.is_ignored(&inner_src));
+    assert!(app.git.is_ignored(&inner_target));
+    assert!(app.git.is_ignored(&outer_tmp));
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

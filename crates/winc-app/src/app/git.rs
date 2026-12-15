@@ -550,17 +550,6 @@ impl GitState {
             .load(std::sync::atomic::Ordering::Acquire)
     }
 
-    /// `path` 是否被 Git 忽略：`path` 本身或任一上级目录位于最近一次状态的忽略列表中。
-    pub fn is_ignored(&self, path: &Path) -> bool {
-        if self.ignored_paths.is_empty() {
-            return false;
-        }
-        let root = self.root.as_deref();
-        path.ancestors()
-            .take_while(|p| Some(*p) != root)
-            .any(|p| self.ignored_paths.contains(p))
-    }
-
     /// 切换到仓库 `next` 之前清空状态。
     ///
     /// `next` 是同一仓库的另一个工作树时保留共用的工作树列表和远程，使徽章、位置行和同步控件
@@ -610,6 +599,7 @@ impl GitState {
         self.generation += 1;
         self.decorations.clear();
         self.ignored_paths.clear();
+        self.other_marks.clear();
     }
 }
 
