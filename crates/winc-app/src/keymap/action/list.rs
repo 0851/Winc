@@ -58,6 +58,8 @@ pub const ACTIONS: &[Action] = {
         NextResult,
         PreviousResult,
         NewFile,
+        NewFileInCurrentFolder,
+        NewFileInRoot,
         NewWindow,
         ReloadFromDisk,
         OpenFile,

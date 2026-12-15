@@ -33,6 +33,8 @@ impl Action {
             EditSnippets => "Edit Snippets",
             EditProjectSnippets => "Edit Project Snippets",
             NewFile => "New File",
+            NewFileInCurrentFolder => "New File in Current Folder",
+            NewFileInRoot => "New File in Root Folder",
             NewWindow => "New Window",
             ReloadFromDisk => "Reload All from Disk",
             OpenFile => "Open",

@@ -50,6 +50,10 @@ pub enum Action {
     EditProjectSnippets,
 
     NewFile,
+    /// 在当前文件或选中项所在目录中新建文件。
+    NewFileInCurrentFolder,
+    /// 在当前工作区根目录中新建文件。
+    NewFileInRoot,
     NewWindow,
     /// 从磁盘重新加载：重新扫描打开的目录，按磁盘核对已打开的文档，重启中断的监视。
     ReloadFromDisk,

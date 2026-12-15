@@ -35,6 +35,8 @@ impl Action {
             | InstallShellCommand
             | UninstallShellCommand => Group::General,
             NewFile
+            | NewFileInCurrentFolder
+            | NewFileInRoot
             | OpenFile
             | OpenFolder
             | OpenProject

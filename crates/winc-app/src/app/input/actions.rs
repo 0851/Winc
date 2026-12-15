@@ -120,6 +120,8 @@ impl App {
             EditProjectSnippets => self.edit_snippet_file(SnippetPlace::Project),
 
             NewFile => self.new_file(),
+            NewFileInCurrentFolder => self.start_new_file_in_current_folder(),
+            NewFileInRoot => self.start_new_file_in_root(),
             NewWindow => self.new_window(None),
             ReloadFromDisk => self.reload_from_disk(),
             OpenFile => self.pick(Pick::Open),
@@ -839,7 +841,11 @@ impl App {
             Action::DiffCopyToLeft | Action::DiffCopyToRight if !self.file_pair_active() => {
                 return false;
             }
-            Action::RunConfiguration | Action::EditProjectSnippets | Action::CollapseAllFolders
+            Action::RunConfiguration
+            | Action::EditProjectSnippets
+            | Action::CollapseAllFolders
+            | Action::NewFileInCurrentFolder
+            | Action::NewFileInRoot
                 if self.editor.root().is_none() =>
             {
                 return false;

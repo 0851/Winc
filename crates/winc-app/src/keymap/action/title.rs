@@ -35,6 +35,8 @@ impl Action {
             EditSnippets => t!("cmd-edit-snippets"),
             EditProjectSnippets => t!("cmd-edit-project-snippets"),
             NewFile => t!("cmd-new-file"),
+            NewFileInCurrentFolder => t!("cmd-new-file-in-current-folder"),
+            NewFileInRoot => t!("cmd-new-file-in-root"),
             NewWindow => t!("cmd-new-window"),
             ReloadFromDisk => t!("cmd-reload-from-disk"),
             OpenFile => t!("cmd-open-file"),
