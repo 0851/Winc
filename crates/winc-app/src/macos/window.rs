@@ -137,6 +137,8 @@ struct Lights {
     bar_height: f64,
     /// 第一个按钮距窗口左边缘的距离（逻辑像素）。
     left: f64,
+    /// 最后一个按钮的右边缘距窗口左边缘的距离（逻辑像素），全屏时为 0。
+    end: std::cell::Cell<f32>,
     /// 界面缩放倍数：逻辑像素乘以该值得到 `AppKit` 的点，按钮本身的大小不随之变化。
     zoom: std::cell::Cell<f64>,
     /// 第一次摆放之前 `AppKit` 给出的位置：标题栏容器的矩形和三个按钮的原点；全屏时恢复。
@@ -167,13 +169,19 @@ impl TrafficLights {
             let style: usize = msg_send![ns_window, styleMask];
             (retained, style)
         };
+        let fullscreen = style & STYLE_FULL_SCREEN != 0;
         let shared = std::rc::Rc::new(Lights {
             window,
             bar_height,
             left,
+            end: std::cell::Cell::new(if fullscreen {
+                0.0
+            } else {
+                crate::theme::TRAFFIC_LIGHTS_END
+            }),
             zoom: std::cell::Cell::new(1.0),
             native: std::cell::Cell::new(None),
-            fullscreen: std::cell::Cell::new(style & STYLE_FULL_SCREEN != 0),
+            fullscreen: std::cell::Cell::new(fullscreen),
             exiting: std::cell::Cell::new(false),
             moved: Box::new(moved),
         });
@@ -205,10 +213,18 @@ impl TrafficLights {
         Some(TrafficLights { shared, tokens })
     }
 
-    /// 按当前状态摆放红绿灯，返回最后一个按钮右边缘距窗口左边缘的距离（逻辑像素），布局据此在
-    /// 红绿灯右侧留出空间；见 [`Lights::place`]。
-    pub fn place(&self) -> Option<f64> {
-        self.shared.place()
+    /// 按当前状态摆放红绿灯，记下最后一个按钮右边缘的位置（见 [`Self::end`]），返回该位置是否
+    /// 有变化。取不到按钮时不改变记录，返回 `false`，见 [`Lights::place`]。
+    pub fn place(&self) -> bool {
+        self.shared
+            .place()
+            .is_some_and(|end| self.shared.set_end(end))
+    }
+
+    /// 最后一个按钮的右边缘距窗口左边缘的距离（逻辑像素），布局据此在红绿灯右侧留出空间。
+    /// 全屏时为 0，摆放之前是默认值 [`crate::theme::TRAFFIC_LIGHTS_END`]。
+    pub fn end(&self) -> f32 {
+        self.shared.end.get()
     }
 
     /// 窗口是否处于窗口模式：不在全屏中，也不在进入或退出全屏的过渡中。
@@ -273,9 +289,15 @@ impl Lights {
             }
         };
         if let Some(end) = end {
-            crate::layout::set_traffic_lights_end(end as f32);
+            self.set_end(end);
         }
         (self.moved)();
+    }
+
+    /// 记下红绿灯右端的位置 `end`（逻辑像素），返回是否有变化。
+    fn set_end(&self, end: f64) -> bool {
+        let end = end as f32;
+        self.end.replace(end).to_bits() != end.to_bits()
     }
 
     /// 窗口模式下把红绿灯移入顶栏并垂直居中，返回最后一个按钮右边缘距窗口左边缘的距离（逻辑
