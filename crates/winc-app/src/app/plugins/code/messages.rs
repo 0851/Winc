@@ -832,6 +832,8 @@ pub(super) enum Request {
     Diff(diffs::DiffRequest),
     /// 使用文档已关联的语言服务器。
     Language(LanguageRequest),
+    /// 经编辑器缓冲区读写文件。
+    Buffers(super::buffers::BufferRequest),
 }
 
 /// `winc/applyEdit` 的参数。

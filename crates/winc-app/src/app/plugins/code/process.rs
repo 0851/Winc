@@ -633,6 +633,12 @@ impl App {
                     request: Ok(Request::GetEditor { .. }),
                     ..
                 }
+            ) || matches!(
+                &parsed.inbound,
+                Inbound::Call {
+                    request: Ok(Request::Buffers(request)),
+                    ..
+                } if request.reads()
             );
             if process.building.is_some()
                 || process.broadcast.is_some()
@@ -672,6 +678,7 @@ impl App {
                 Request::GetEditor { .. } => self.code_document().map(|doc| doc.id),
                 Request::ApplyEdit(edit) => Some(DocumentId(edit.document)),
                 Request::Language(request) => Some(DocumentId(request.document())),
+                Request::Buffers(request) => self.buffer_target(request),
                 _ => None,
             };
             if let Some(document) = target {

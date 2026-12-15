@@ -203,6 +203,9 @@ impl App {
             Ok(Request::Diff(diff)) => {
                 return self.code_show_diff(plugin, id, method, diff, received, receipt);
             }
+            Ok(Request::Buffers(request)) => {
+                return self.code_buffers(plugin, id, method, request, received, receipt);
+            }
             Ok(Request::Language(request)) => {
                 match self.code_language(plugin, &id, method, request, (received, receipt)) {
                     Ok(()) => return,
@@ -322,7 +325,7 @@ impl App {
     }
 
     /// 按快照和选区的费用推迟下一次读取。
-    fn code_read(&mut self, plugin: &str, read: usize) {
+    pub(super) fn code_read(&mut self, plugin: &str, read: usize) {
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
         if let Some(process) = process
             && read > 0

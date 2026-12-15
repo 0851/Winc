@@ -275,6 +275,9 @@ fn chunk(
 /// 读取 `winc/readFile` 的参数。
 pub(super) fn read_file(params: &Json) -> Result<Request, Reason> {
     let file = read_file_ref(params, "winc/readFile", None)?;
+    if let Some(request) = super::buffers::unsaved(params, &file)? {
+        return Ok(request);
+    }
     let tab = params
         .get("tab")
         .map(|value| {
