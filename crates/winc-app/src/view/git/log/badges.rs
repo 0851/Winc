@@ -173,7 +173,7 @@ pub(in crate::view::git) fn fit_badges(
         } else {
             0.0
         };
-        let fits = (room - used - reserve).min(max);
+        let fits = (room - used - reserve).max(0.0).min(max);
         let full = badge.total_width(frame, size);
         if i > 0 && full.min(max) > fits && fits < BADGE_MIN {
             let soft = p.text_muted.alpha(p.text_muted.a * 0.16);
@@ -189,11 +189,6 @@ pub(in crate::view::git) fn fit_badges(
             });
             return out;
         }
-        let fits = if i == 0 {
-            max.min(room).max(BADGE_MIN)
-        } else {
-            fits
-        };
         let avail = (fits - badge.pad()).max(0.0);
         let (prefix, text, truncated) =
             fit_prefixed(frame, badge.prefix.as_deref(), &badge.text, size, avail);

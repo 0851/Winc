@@ -898,13 +898,14 @@ fn draw_list(
             frame.rect(Rect::new(list.right() - 1.0, top, 1.0, h), p.separator);
         }
     }
-    // 作者一列的左边缘：左右拖动改宽度，悬停、拖动时画一道强调色的竖线。
+    // 作者一列的左边缘：放在列间空隙中点（距头像 6px），避免悬停/拖动时高亮线紧贴头像。
     if columns.author.is_some() {
-        let edge = Rect::new(author_x - 4.0, list.y, 8.0, list.h);
+        let divider_x = author_x - 6.0;
+        let edge = Rect::new(divider_x - 4.0, list.y, 8.0, list.h);
         let active =
             app.log_column_dragging() || app.pointer.hover == Hover::Log(LogTarget::AuthorEdge);
         if active {
-            frame.rect(Rect::new(author_x - 1.0, list.y, 2.0, list.h), p.accent);
+            frame.rect(Rect::new(divider_x - 1.0, list.y, 2.0, list.h), p.accent);
         }
         hits.insert(0, (edge, LogTarget::AuthorEdge));
     }
