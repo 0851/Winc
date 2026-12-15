@@ -216,6 +216,10 @@
           "description": "https:// address of an install or help page. The notice and the plugin page offer it as a link that opens in the browser.",
           "type": "string",
           "pattern": "^https://[^\\s/?#@]+(?:[/?#]\\S*)?$"
+        },
+        "install": {
+          "description": "Id of a command of this plugin that installs the program. When the program is missing the notice and the plugin page offer an Install button that runs this command like any other command, with the same permissions and approval. After it exits with code 0 Winc looks the program up again.",
+          "$ref": "#/$defs/localIdentifier"
         }
       }
     },

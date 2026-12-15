@@ -561,12 +561,17 @@ pub(crate) fn valid_language_id(id: &str) -> bool {
 /// 读取命令或对话框的标识，含有点号时给出专门的原因。
 fn local_id(item: &Json) -> Result<String, Issue> {
     let id = text_field(item, "id")?;
+    check_local_id(id, "id")
+}
+
+/// 检查 `id` 是有效的命令标识，问题位于 `key`。
+fn check_local_id(id: String, key: &'static str) -> Result<String, Issue> {
     if valid_local_id(&id) {
         Ok(id)
     } else if valid_language_id(&id) {
-        Err(Issue::from(Reason::DottedId(id)).at("id"))
+        Err(Issue::from(Reason::DottedId(id)).at(key))
     } else {
-        Err(Issue::from(Reason::BadId(id)).at("id"))
+        Err(Issue::from(Reason::BadId(id)).at(key))
     }
 }
 

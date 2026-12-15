@@ -231,6 +231,7 @@ config-plugin-built-in-language = { $key }的值 { $value } 是内置语言，�
 config-plugin-not-built-in-language = { $key }的值 { $value } 不是内置语言，「extends」只能填写内置语言的标识
 config-plugin-bad-target = { $key }的值 { $value } 无效，须为命令标识、"snippet:<插件标识>.<名称>" 或 "dialog:<插件标识>.<对话框标识>"
 config-plugin-unknown-command = { $key }的值 { $value } 既不是内置命令，也不是此插件的命令
+config-plugin-unknown-install = { $key }的值 { $value } 不是此插件的命令
 config-plugin-unknown-dialog = { $key }的值 { $value } 不是此插件的对话框
 config-plugin-shadows-builtin = { $key }的值 { $value } 运行的是此插件的同名命令，而不是内置命令。要运行内置命令，请给此插件的命令改名
 config-plugin-dialog-target = { $key }的值 { $value } 无效，对话框中的按钮只能运行命令

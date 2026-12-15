@@ -16,8 +16,10 @@ fn bare_targets_name_commands_of_the_same_plugin() {
     let text = manifest(
         r#"{
   "commands": [
-    {"id":"build","title":"B","command":"make","in":"terminal"},
-    {"id":"copy","title":"C","command":"make","in":"terminal"}
+    {"id":"build","title":"B","command":"make","in":"terminal",
+      "requires":[{"program":"make","install":"build"}]},
+    {"id":"copy","title":"C","command":"make","in":"terminal",
+      "requires":[{"program":"cc","install":"setup"}]}
   ],
   "keybindings": [{"key":"ctrl+alt+b","command":"build"}],
   "menus": [{"command":"copy","where":["editor"]}],
@@ -28,13 +30,18 @@ fn bare_targets_name_commands_of_the_same_plugin() {
 }"#,
     );
     let builtin = |id: &str| ["copy", "paste"].contains(&id);
-    // 与内置命令同名的本插件命令遮住内置命令，不带点号的这类目标报告为警告。
+    // 与内置命令同名的本插件命令遮住内置命令，不带点号的这类目标报告为警告。`install` 须是
+    // 本插件的命令，对话框的标识不算。
     let problems: Vec<_> = check_with(&text, "0.2.500", &builtin)
         .iter()
         .map(|problem| (problem.start.line + 1, problem.error))
         .collect();
-    assert_eq!(problems, [(8, false), (11, false)]);
+    assert_eq!(problems, [(7, true), (10, false), (13, false)]);
     let plugin = Plugin::parse(&text, "0.2.500").unwrap();
+    assert_eq!(
+        plugin.commands[0].requires[0].install.as_deref(),
+        Some("build")
+    );
     assert_eq!(plugin.keybindings[0].target.id(), "acme.lua.build");
     assert_eq!(plugin.menus[0].target.id(), "acme.lua.copy");
     assert_eq!(plugin.buttons[0].target.id(), "paste");

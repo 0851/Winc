@@ -3,7 +3,7 @@
 use crate::Json;
 use crate::plugin::dialogs::button_targets;
 use crate::plugin::issue::{Declared, Found, Reason, Report, Step};
-use crate::plugin::{Plugin, invalid_target};
+use crate::plugin::{Plugin, invalid_target, valid_local_id};
 
 /// 返回清单中指向不存在的命令或对话框的目标。`builtin` 判断名称是否为内置命令，为 `None` 时不带
 /// 点号的名称都当作内置命令，也不报告遮住内置命令的目标。
@@ -76,6 +76,34 @@ pub(super) fn unknown(
             steps.extend(path);
             check(steps, target);
         }
+    }
+    let mut install = |steps: Vec<Step>, requires: Option<&Json>| {
+        let items = requires.and_then(Json::as_array).into_iter().flatten();
+        for (index, item) in items.enumerate() {
+            let Some(id) = item.get("install").and_then(Json::as_str) else {
+                continue;
+            };
+            if !valid_local_id(id) || local(id) {
+                continue;
+            }
+            let mut steps = steps.clone();
+            steps.extend([
+                Step::Key("requires".to_owned()),
+                Step::Index(index),
+                Step::Key("install".to_owned()),
+            ]);
+            report.path(
+                root,
+                steps,
+                false,
+                Reason::UnknownInstall(id.to_owned()),
+                true,
+            );
+        }
+    };
+    install(Vec::new(), root.get("requires"));
+    for (index, item) in entries("commands") {
+        install(base("commands", index), item.get("requires"));
     }
     report.found
 }
