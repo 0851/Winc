@@ -26,6 +26,7 @@ impl Action {
             JumpHistory => t!("cmd-jump-history"),
             Settings => t!("cmd-settings"),
             ExportSettings => t!("cmd-export-settings"),
+            OpenConfigFile => t!("cmd-open-config"),
             ImportSettings => t!("cmd-import-settings"),
             ReleaseNotes => t!("cmd-release-notes"),
             RecentNotices => t!("cmd-recent-notices"),

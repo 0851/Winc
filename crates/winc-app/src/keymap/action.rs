@@ -37,6 +37,8 @@ pub enum Action {
     JumpHistory,
     Settings,
     ExportSettings,
+    /// 打开全局配置文件（`config.json`）。
+    OpenConfigFile,
     ImportSettings,
     ReleaseNotes,
     RecentNotices,

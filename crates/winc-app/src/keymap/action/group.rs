@@ -24,6 +24,7 @@ impl Action {
             | JumpHistory
             | Settings
             | ExportSettings
+            | OpenConfigFile
             | ImportSettings
             | ReleaseNotes
             | RecentNotices

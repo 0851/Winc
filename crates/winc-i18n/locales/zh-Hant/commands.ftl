@@ -17,6 +17,7 @@ cmd-go-forward = 前進
 cmd-jump-history = 顯示跳轉歷史
 cmd-settings = 設定
 cmd-export-settings = 匯出設定…
+cmd-open-config = 開啟全域設定檔
 cmd-import-settings = 匯入設定…
 cmd-release-notes = 更新日誌
 cmd-recent-notices = 最近的提示

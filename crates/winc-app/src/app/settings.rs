@@ -279,6 +279,17 @@ impl App {
         }
     }
 
+    /// 打开全局配置文件（`config.json`）；文件尚未创建时先写入当前配置。
+    pub(in crate::app) fn open_global_config(&mut self) {
+        let Some(path) = self.store.config_path.clone() else {
+            return;
+        };
+        if !winc_backend::fs::exists(&path) {
+            self.save_config();
+        }
+        self.open_from_settings(path);
+    }
+
     /// 打开设置；窗口模式下请求打开或聚焦全局单例的独立「设置」窗口，无头测试下在当前窗口内打开浮层。
     pub(crate) fn open_settings(&mut self) {
         self.open_settings_target(crate::winc::SettingsTarget::Default);
