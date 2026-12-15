@@ -28,7 +28,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use environment::Vars;
 
@@ -39,9 +39,12 @@ pub struct Shell(Arc<Shared>);
 #[derive(Debug)]
 struct Shared {
     /// 第一次用到时才获取：需要运行一次登录 shell，用不到外部程序的用户不必付出这一开销。
-    vars: OnceLock<Vars>,
+    /// [`Shell::refresh`] 会整体替换它。
+    vars: RwLock<Option<Arc<Vars>>>,
+    /// 取环境期间持有，使同时调用的线程等待同一次运行。
+    resolving: Mutex<()>,
     /// 测试中直接给定，不运行用户的登录 shell。
-    fixed: Option<Vars>,
+    fixed: Option<Arc<Vars>>,
     /// `PATH` 各目录的文件清单，取到环境时列出，[`Shell::list`] 更新；尚未取到环境时为 `None`。
     listing: Mutex<Option<Arc<Listing>>>,
 }
@@ -63,15 +66,16 @@ impl Shell {
             .as_ref()
             .map(|vars| Arc::new(Listing::read(path_value(vars, cfg!(windows)))));
         Shell(Arc::new(Shared {
-            vars: OnceLock::new(),
-            fixed,
+            vars: RwLock::new(None),
+            resolving: Mutex::new(()),
+            fixed: fixed.map(Arc::new),
             listing: Mutex::new(listing),
         }))
     }
 
     /// 是否已取到环境：已取到时在 `PATH` 里找程序无需再等待。
     pub fn is_ready(&self) -> bool {
-        self.0.fixed.is_some() || self.0.vars.get().is_some()
+        self.0.fixed.is_some() || self.current().is_some()
     }
 
     /// 等到取到环境；已取到时立即返回。
@@ -85,15 +89,48 @@ impl Shell {
     ///
     /// 第一次调用时要运行登录 shell，最多等待 5 秒（`environment::SHELL_TIMEOUT`），随后列出
     /// `PATH` 的清单；同时调用的多个线程等待的是同一次运行。
-    fn vars(&self) -> &Vars {
-        match &self.0.fixed {
-            Some(vars) => vars,
-            None => self.0.vars.get_or_init(|| {
-                let vars = environment::resolve();
-                let listing = Listing::read(path_value(&vars, cfg!(windows)));
-                *self.listing() = Some(Arc::new(listing));
-                vars
-            }),
+    fn vars(&self) -> Arc<Vars> {
+        if let Some(vars) = self.0.fixed.clone().or_else(|| self.current()) {
+            return vars;
+        }
+        let _resolving = self.resolving();
+        self.current().unwrap_or_else(|| self.load())
+    }
+
+    /// 返回已取到的环境，尚未取到时返回 `None`。
+    fn current(&self) -> Option<Arc<Vars>> {
+        self.0
+            .vars
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn resolving(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.0
+            .resolving
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 运行登录 shell 取环境，列出 `PATH` 的清单，随后替换已取到的环境。调用时须持有
+    /// `resolving`。
+    fn load(&self) -> Arc<Vars> {
+        let vars = Arc::new(environment::resolve());
+        let listing = Listing::read(path_value(&vars, cfg!(windows)));
+        *self.listing() = Some(Arc::new(listing));
+        *self.0.vars.write().unwrap_or_else(PoisonError::into_inner) = Some(vars.clone());
+        vars
+    }
+
+    /// 重新取环境并列出 `PATH` 的清单，之后的查找与运行使用新的环境。测试中给定了环境时
+    /// 什么也不做。
+    ///
+    /// 用于安装程序改变了登录 shell 的环境之后。要运行登录 shell，应在后台线程调用。
+    pub fn refresh(&self) {
+        if self.0.fixed.is_none() {
+            let _resolving = self.resolving();
+            self.load();
         }
     }
 
@@ -109,7 +146,8 @@ impl Shell {
     /// 逐个目录检查文件，探测次数与 `PATH` 的目录数成正比，应在后台线程调用；第一次调用要先
     /// 取到环境，会等待。
     pub fn find(&self, name: &str) -> Option<PathBuf> {
-        let found = find_in_path(name, path_value(self.vars(), cfg!(windows)));
+        let vars = self.vars();
+        let found = find_in_path(name, path_value(&vars, cfg!(windows)));
         // 清单中没有的程序是列出之后才安装的，此时更新清单。
         if found.is_some() && self.peek(name) == Some(None) {
             self.list();
@@ -119,7 +157,8 @@ impl Shell {
 
     /// 仅按给出的完整文件名查找 Windows 插件程序。
     pub(crate) fn find_exact(&self, name: &str) -> Option<PathBuf> {
-        let path = path_value(self.vars(), true)?;
+        let vars = self.vars();
+        let path = path_value(&vars, true)?;
         exact_in_dirs(name, std::env::split_paths(path), is_executable)
     }
 
@@ -134,15 +173,16 @@ impl Shell {
 
     /// 返回取到的环境中的 `PATH`，不等待：尚未取到环境时返回 `None`。
     pub fn path_now(&self) -> Option<OsString> {
-        let vars = self.0.fixed.as_ref().or_else(|| self.0.vars.get())?;
-        path_value(vars, cfg!(windows)).map(OsStr::to_os_string)
+        let vars = self.0.fixed.clone().or_else(|| self.current())?;
+        path_value(&vars, cfg!(windows)).map(OsStr::to_os_string)
     }
 
     /// 重新列出 `PATH` 各目录的文件，返回清单是否有变化。
     ///
     /// 要读取每个目录，应在后台线程调用；第一次调用要先取到环境，会等待。
     pub fn list(&self) -> bool {
-        let listing = Listing::read(path_value(self.vars(), cfg!(windows)));
+        let vars = self.vars();
+        let listing = Listing::read(path_value(&vars, cfg!(windows)));
         let mut current = self.listing();
         if current.as_deref() == Some(&listing) {
             return false;
