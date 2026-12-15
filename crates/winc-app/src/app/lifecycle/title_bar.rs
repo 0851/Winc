@@ -88,6 +88,10 @@ impl App {
         self.window.controls =
             !cfg!(target_os = "macos") && self.config.ui_native_title_bar != Some(true);
         if let Some(window) = &self.window.handle {
+            #[cfg(windows)]
+            if let Some(input) = &self.touch.window_input {
+                input.set_custom_chrome(self.window.controls);
+            }
             window.set_decorations(!self.window.controls);
             #[cfg(windows)]
             crate::windows::keep_shadow(

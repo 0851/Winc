@@ -19,6 +19,7 @@ mod jump_list;
 mod pointer;
 mod reveal;
 mod shortcut_icon;
+mod taskbar;
 mod touch;
 
 pub(crate) use browser::open_in_browser;
@@ -281,7 +282,7 @@ pub fn normal_position(window: &winit::window::Window) -> Option<(f64, f64)> {
 
 /// 读取显示器 `monitor` 的范围和可用区域；读取失败时返回 `None`。
 #[allow(unsafe_code)] // GetMonitorInfoW
-fn monitor_info(
+pub(super) fn monitor_info(
     monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR,
 ) -> Option<windows_sys::Win32::Graphics::Gdi::MONITORINFO> {
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
