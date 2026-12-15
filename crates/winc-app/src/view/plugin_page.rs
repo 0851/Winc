@@ -36,6 +36,8 @@ use crate::layout::{
 const FIELD_LINES: (usize, usize) = (3, 12);
 /// 多行输入框中文字到框上下边缘的距离（逻辑像素）。
 const FIELD_PAD: f32 = 2.0;
+/// 容器内的控件的焦点环可以超出容器绘制范围的距离（逻辑像素）。
+const FOCUS_BLEED: f32 = 4.0;
 
 /// 绘制第 `index` 个标签中的插件页面：进程启动中时提示正在启动，有内容时绘制内容。
 ///
@@ -317,6 +319,9 @@ struct RowPaint {
     left: f32,
     /// 绘制范围。
     area: Rect,
+    /// 焦点环的绘制范围：容器的绘制范围在内容未被滚走的几侧向外扩出 [`FOCUS_BLEED`]，
+    /// 使贴着容器边缘的控件的焦点环完整。
+    ring: Rect,
     /// 显示焦点的节点的焦点键。
     focus: Option<String>,
     /// 键盘输入所在的输入框。
@@ -690,6 +695,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         readouts: std::mem::take(&mut layout.readouts),
         left,
         area,
+        ring: area,
         focus,
         typing,
         inputs,
@@ -774,7 +780,7 @@ fn draw_row(
                     ring,
                     RADIUS_ROW + 2.0,
                     app.palette.accent,
-                    area,
+                    paint.ring,
                 );
             }
         }
@@ -814,8 +820,19 @@ fn draw_row(
                 .unwrap_or(if *end { max } else { 0.0 });
             let top = track.y - (offset * frame.scale()).round() / frame.scale();
             let clip = track.intersect(area);
+            // 内容在起点或终点时，该侧之外没有被滚走的行，可以让焦点环向外多画一圈。
+            let (above, below) = (offset <= 0.0, offset >= max);
+            let bleed = |on: bool| if on { FOCUS_BLEED } else { 0.0 };
+            let ring = Rect::new(
+                clip.x - FOCUS_BLEED,
+                clip.y - bleed(above),
+                clip.w + 2.0 * FOCUS_BLEED,
+                clip.h + bleed(above) + bleed(below),
+            )
+            .intersect(paint.ring);
+            let outer = std::mem::replace(&mut paint.ring, ring);
             paint.area = clip;
-            frame.within(clip, |frame| {
+            frame.within(ring, |frame| {
                 content.visible(clip.y - top, clip.bottom() - top, |child| {
                     draw_row(app, frame, paint, child, top + child.y, images);
                 });
@@ -829,6 +846,7 @@ fn draw_row(
                 }
             });
             paint.area = area;
+            paint.ring = outer;
             paint.base = base;
         }
         RowKind::Heading(lines) => {
@@ -889,7 +907,7 @@ fn draw_row(
             );
             if paint.focused(key) {
                 let ring = rect.inset(-2.0, -2.0);
-                super::dialog::focus_outline(frame, ring, RADIUS_ROW + 2.0, accent, area);
+                super::dialog::focus_outline(frame, ring, RADIUS_ROW + 2.0, accent, paint.ring);
             }
             push_link(app, (rect, area), doc, target);
         }
@@ -974,7 +992,8 @@ fn draw_row(
             if paint.focused(id) {
                 let ring = rect.inset(-2.0, -2.0);
                 let accent = app.palette.accent;
-                super::dialog::focus_outline(frame, ring, RADIUS_ROW + 2.0, accent, area);
+                let ring_area = paint.ring;
+                super::dialog::focus_outline(frame, ring, RADIUS_ROW + 2.0, accent, ring_area);
             }
             let hit = PageHit {
                 stamp: app.page_hit_stamp(doc),
@@ -1054,7 +1073,7 @@ fn draw_row(
                         frame,
                         (input, cache),
                         placeholder,
-                        (rect, area),
+                        (rect, area, paint.ring),
                         focused,
                     );
                 });
@@ -1126,11 +1145,13 @@ fn draw_input(
     frame: &mut Frame<'_>,
     (input, cache): (&mut PageField, &mut FieldPaint),
     placeholder: &str,
-    (rect, area): (Rect, Rect),
+    (rect, area, ring): (Rect, Rect, Rect),
     focused: bool,
 ) {
+    frame.within(ring, |frame| {
+        field_box(app, frame, rect, app.palette.editor_bg, focused, false)
+    });
     let caret = frame.within(area, |frame| {
-        field_box(app, frame, rect, app.palette.editor_bg, focused, false);
         if !input.field.is_multiline() {
             let text = rect.inset(DIALOG_FIELD_INSET, 0.0);
             return draw_form_field(app, frame, text, &mut input.field, placeholder, focused);

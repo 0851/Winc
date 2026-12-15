@@ -86,7 +86,7 @@ pub(super) fn draw(
                 if cache.wrapping() {
                     app.request_redraw();
                 }
-                draw_input(app, frame, (input, cache), "", (rect, clip), focused)
+                draw_input(app, frame, (input, cache), "", (rect, clip, clip), focused)
             })
         })
     }

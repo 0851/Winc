@@ -96,7 +96,13 @@ pub(super) fn draw_rich(
             if focused == Some(run.span) {
                 let ring = band.inset(-2.0, -1.0);
                 let accent = app.palette.accent;
-                super::super::dialog::focus_outline(frame, ring, RADIUS_ROW + 2.0, accent, area);
+                super::super::dialog::focus_outline(
+                    frame,
+                    ring,
+                    RADIUS_ROW + 2.0,
+                    accent,
+                    paint.ring,
+                );
             }
             push_link(app, (band, area), paint.doc, target);
         }

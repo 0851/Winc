@@ -363,7 +363,7 @@ pub(super) fn draw(
             ring.inset(-2.0, -2.0),
             RADIUS_ROW,
             p.accent,
-            paint.area,
+            paint.ring,
         );
     }
     dim(frame, paint, rect, caption.disabled);

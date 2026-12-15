@@ -151,7 +151,7 @@ fn strip(
             bar.inset(-2.0, -2.0),
             RADIUS_ROW,
             p.accent,
-            paint.area,
+            paint.ring,
         );
     }
     use std::sync::OnceLock;
