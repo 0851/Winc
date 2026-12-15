@@ -180,20 +180,25 @@ pub(super) fn draw_worktrees(
             p.text_muted
         };
         icons::worktree_small(frame, (row.x + WORKTREE_ICON, cy), ink, room);
-        // 名字放不下时截短；分支使用剩余的宽度，不足 [`BRANCH_MIN`] 时不显示。
+        // 名字放不下时截短；当前工作树为「当前」预留宽度避免被截断，其余分支使用剩余宽度，
+        // 不足 [`BRANCH_MIN`] 时不显示。
         let ink = if place.missing { p.text_dim } else { p.text };
         let left = row.x + WORKTREE_NAME;
-        let name = fit(
-            frame,
-            &place.label,
-            app.fonts.ui,
-            (right - left).max(0.0),
-            false,
-        );
-        let x = ui_text(frame, app, left, row, &name, ink, room);
-        if place.current {
+        let current = place.current.then(|| {
             let text = t!("git-commit-repository-current");
-            ui_text_small(frame, app, x + 8.0, row, text, p.accent, room);
+            (text, frame.measure(Font::ui(size), text))
+        });
+        let avail = (right - left).max(0.0);
+        let name_max = match current {
+            Some((_, w)) if avail >= 8.0 + w => avail - 8.0 - w,
+            _ => avail,
+        };
+        let name = fit(frame, &place.label, app.fonts.ui, name_max, false);
+        let x = ui_text(frame, app, left, row, &name, ink, room);
+        if let Some((text, w)) = current {
+            if x + 8.0 + w <= right + 0.5 {
+                ui_text_small(frame, app, x + 8.0, row, text, p.accent, room);
+            }
         } else if let Some(head) = &state.head {
             let lock = if locked { LOCK_ROOM } else { 0.0 };
             let width = right - lock - (x + BRANCH_TEXT);
