@@ -205,6 +205,7 @@ impl App {
     ///
     /// 目标文档已不存在时不弹出。
     pub(in crate::app) fn open_context_menu(&mut self, target: MenuTarget, at: (f32, f32)) {
+        let above = self.overlays.menu_above.take();
         // 提交菜单里的操作都在日志所在的仓库里做：先换到这个仓库，菜单按它的分支列出。
         if matches!(target, MenuTarget::LogCommit(_) | MenuTarget::LogCommits(_)) {
             self.follow_log_root();
@@ -1286,6 +1287,7 @@ impl App {
             if let Some(menu) = &mut self.overlays.context_menu {
                 let mut popup = PopupMenu::new(rows, at, right_aligned);
                 popup.min_width = min_width;
+                popup.above = above;
                 menu.popup = Some(popup);
             }
             self.update_cursor_icon();
@@ -1314,6 +1316,7 @@ impl App {
                 at_checked,
                 right_aligned,
                 min_width: f64::from(min_width) * zoom,
+                above: above.map(|edge| f64::from(edge + MENU_TOP_PADDING) * zoom),
             };
             crate::macos::popup_menu(&window, &items, place);
             // 菜单关闭后才返回，系统跟踪菜单时收走了这次按下的松开：它保持的布局到此结束。

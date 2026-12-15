@@ -104,6 +104,12 @@ fn select(item: &Json, icons: &PageIcons) -> Option<Widget> {
         (_, Some(Json::Null)) => Vec::new(),
         (_, Some(n)) => index(n).into_iter().collect(),
     };
+    let up = match item.get("opens").and_then(Json::as_str) {
+        None | Some("down") => false,
+        Some("up") => true,
+        _ => return None,
+    };
+    let up = up && kind == SelectKind::Dropdown;
     let compact = kind == SelectKind::Dropdown && flag(item, "compact");
     let icon = item
         .get("icon")
@@ -115,6 +121,7 @@ fn select(item: &Json, icons: &PageIcons) -> Option<Widget> {
         selected,
         compact,
         icon,
+        up,
     })
 }
 

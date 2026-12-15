@@ -87,6 +87,8 @@ pub(crate) struct Overlays {
     pub context_menu: Option<ContextMenu>,
     /// 系统菜单打开期间，点开该菜单的按钮绘制为按下状态。
     pub menu_button: Option<MenuButton>,
+    /// 下一个菜单要在其上方展开时，菜单外框下沿的纵坐标（逻辑像素），弹出菜单时取走。
+    pub(crate) menu_above: Option<f32>,
     /// 悬停提示的计时状态。
     pub tooltip: animation::Tooltip,
     /// 颜色装饰器的交互式取色器浮窗；未打开时为 `None`。

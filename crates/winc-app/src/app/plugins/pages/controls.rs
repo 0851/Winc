@@ -176,6 +176,8 @@ pub(crate) enum Widget {
         compact: bool,
         /// 紧凑下拉菜单当前值之前的图标。
         icon: Option<super::ButtonImage>,
+        /// 下拉菜单是否在控件上方展开，其他排列方式恒为假。
+        up: bool,
     },
     /// 水平或垂直的滑块。
     Slider {

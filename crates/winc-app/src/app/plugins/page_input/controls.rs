@@ -2,7 +2,7 @@
 
 use super::super::pages::controls::{HIGH, Scale, SelectKind, Widget};
 use super::*;
-use crate::app::input::context_menu::{MenuButton, MenuTarget, menu_below};
+use crate::app::input::context_menu::{MenuButton, MenuTarget, menu_above, menu_below};
 use winc_config::Json;
 
 fn position(scale: Scale, vertical: bool, track: Rect, (x, y): (f32, f32)) -> f64 {
@@ -163,10 +163,14 @@ impl App {
                     kind: SelectKind::Dropdown,
                     options,
                     selected,
+                    up,
                     ..
                 },
                 HitKind::Dropdown,
             ) => {
+                if *up {
+                    self.overlays.menu_above = Some(menu_above(rect));
+                }
                 let target = MenuTarget::PageSelect(
                     doc,
                     id.to_owned(),

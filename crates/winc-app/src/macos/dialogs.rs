@@ -207,6 +207,9 @@ pub struct MenuPlace {
     pub right_aligned: bool,
     /// 菜单的最小宽度（`AppKit` 的点）；没有要求时为 0。
     pub min_width: f64,
+    /// 菜单放在上方时，第一项左上角的纵坐标是它减去菜单高度（`AppKit` 的点）：设置且这样放置
+    /// 不超出窗口顶端时按它弹出，否则仍按 `at`。
+    pub above: Option<f64>,
 }
 
 /// 在窗口上按 `place` 弹出系统菜单，`items` 中的 `None` 表示分隔线。
@@ -227,9 +230,18 @@ pub fn popup_menu(window: &Window, items: &[Option<MenuItem<'_>>], place: MenuPl
         let positioning = checked.as_deref().filter(|_| place.at_checked);
         let mut at = place.at;
         let () = msg_send![&*menu, setMinimumWidth: place.min_width];
-        if place.right_aligned {
+        if place.right_aligned || place.above.is_some() {
             let size: CGSize = msg_send![&*menu, size];
-            at.0 -= size.width;
+            if place.right_aligned {
+                at.0 -= size.width;
+            }
+            if let Some(y) = place
+                .above
+                .map(|edge| edge - size.height)
+                .filter(|&y| y >= 0.0)
+            {
+                at.1 = y;
+            }
         }
         pop_up(window, &menu, positioning, at)
     }

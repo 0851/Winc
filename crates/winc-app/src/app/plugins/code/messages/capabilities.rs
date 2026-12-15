@@ -197,7 +197,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(31.0)),
+        ("revision", Json::Number(32.0)),
         ("documentView", code::views::capability()),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
@@ -283,7 +283,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("checkbox", "id label tooltip disabled value toggle"),
                 (
                     "select",
-                    "id label tooltip disabled kind options value compact icon",
+                    "id label tooltip disabled kind options value compact icon opens",
                 ),
                 (
                     "slider",

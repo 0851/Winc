@@ -191,6 +191,7 @@ impl App {
                 picker: Default::default(),
                 context_menu: None,
                 menu_button: None,
+                menu_above: None,
                 tooltip: Default::default(),
                 color_picker: None,
                 swatch_hits: Default::default(),

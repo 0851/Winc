@@ -4,7 +4,7 @@ use super::*;
 use crate::app::plugins::pages::controls::{Caption, HIGH, Scale, SelectKind, Thumbs, Widget};
 use crate::icons::Direction;
 use crate::layout::{COMPACT_CHEVRON, COMPACT_GAP, COMPACT_ICON, COMPACT_PAD};
-use crate::view::controls::{popup_value, segment_track};
+use crate::view::controls::{popup_text, segment_track};
 use crate::view::dialog::focus_outline;
 
 pub(super) fn label(
@@ -132,6 +132,7 @@ pub(super) fn draw(
             ref selected,
             ref options,
             ref icon,
+            up,
         } => {
             let hover = hit(app, paint, caption, id, rect, HitKind::Dropdown, None);
             let open = app.page_menu_open(paint.doc, id);
@@ -164,12 +165,14 @@ pub(super) fn draw(
                 rect.right() - COMPACT_PAD - COMPACT_CHEVRON / 2.0,
                 rect.y + rect.h / 2.0,
             );
-            icons::chevron(frame, arrow, COMPACT_CHEVRON, Direction::Down, ink, clip);
+            let direction = if up { Direction::Up } else { Direction::Down };
+            icons::chevron(frame, arrow, COMPACT_CHEVRON, direction, ink, clip);
         }
         Widget::Select {
             kind: SelectKind::Dropdown,
             ref selected,
             ref options,
+            up,
             ..
         } => {
             let hover = hit(app, paint, caption, id, rect, HitKind::Dropdown, None);
@@ -178,7 +181,12 @@ pub(super) fn draw(
                 .map_or("", |&i| options[usize::from(i)].as_str());
             let width = crate::view::controls::popup_text_width(rect.w);
             let text = clipped(&mut paint.labels, frame, text, app.fonts.ui, width);
-            popup_value(app, frame, rect, text, selected.is_empty(), hover, clip);
+            let arrows = popup_text(app, frame, rect, text, selected.is_empty(), hover, clip);
+            if up {
+                icons::chevron(frame, arrows, 6.0, Direction::Up, p.text_dim, clip);
+            } else {
+                icons::up_down(frame, arrows, p.text_dim, clip);
+            }
         }
         Widget::Select {
             kind,
