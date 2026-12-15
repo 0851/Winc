@@ -239,6 +239,8 @@ pub(crate) enum NodeKind {
         grow: bool,
         /// 纵排的容器中子节点横向居中，占满剩余高度的容器中内容不足时纵向也居中。
         center: bool,
+        /// 绘制在子节点之后、固定在容器可见区域正中的背景图，不参与交互和选择。
+        backdrop: Option<Media>,
         /// 子节点。
         children: Nodes,
     },
@@ -456,7 +458,8 @@ impl NodeKind {
             NodeKind::Anim(anim) => {
                 anim.label_chars + anim.frames.iter().map(Media::text_len).sum::<usize>()
             }
-            NodeKind::DocumentView(_) | NodeKind::Separator | NodeKind::Box { .. } => 0,
+            NodeKind::Box { backdrop, .. } => backdrop.as_ref().map_or(0, Media::text_len),
+            NodeKind::DocumentView(_) | NodeKind::Separator => 0,
         }
     }
 
@@ -497,6 +500,9 @@ impl NodeKind {
                 } => icon.bytes(),
                 Self::Link { url: Some(url), .. } => url.capacity(),
                 Self::Media(m) => media(m),
+                Self::Box {
+                    backdrop: Some(m), ..
+                } => media(m),
                 Self::Anim(a) => {
                     a.frames.iter().map(media).sum::<usize>()
                         + size_of_val(a.durations.as_ref())
@@ -1182,6 +1188,9 @@ impl Totals {
             text: kind.text_len(),
             keyed: usize::from(match kind {
                 NodeKind::Media(m) => matches!(m.source, MediaSource::Key(..)),
+                NodeKind::Box {
+                    backdrop: Some(m), ..
+                } => matches!(m.source, MediaSource::Key(..)),
                 NodeKind::Anim(a) => a
                     .frames
                     .iter()
@@ -1214,6 +1223,9 @@ impl Totals {
             animations: usize::from(matches!(kind, NodeKind::Anim(_))),
             bytes: match kind {
                 NodeKind::Media(m) => bytes(&m.source),
+                NodeKind::Box {
+                    backdrop: Some(m), ..
+                } => bytes(&m.source),
                 NodeKind::Anim(a) => a.frames.iter().map(|m| bytes(&m.source)).sum(),
                 NodeKind::Typeset(t) => t.images.iter().map(|m| bytes(&m.source)).sum(),
                 _ => 0,

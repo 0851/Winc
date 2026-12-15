@@ -14,6 +14,9 @@ impl Payload {
         };
         match &kind {
             NodeKind::Media(m) => collect(&m.source),
+            NodeKind::Box {
+                backdrop: Some(m), ..
+            } => collect(&m.source),
             NodeKind::Anim(a) => a.frames.iter().for_each(|m| collect(&m.source)),
             NodeKind::Typeset(t) => t.images.iter().for_each(|i| collect(&i.source)),
             _ => {}

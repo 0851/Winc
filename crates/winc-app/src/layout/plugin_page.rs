@@ -179,6 +179,8 @@ pub(crate) enum RowKind {
         pad: f32,
         /// 可滚动容器的标识。
         key: Option<Arc<str>>,
+        /// 背景图的来源和显示尺寸（逻辑像素），固定在容器可见区域的正中。
+        backdrop: Option<(MediaSource, (f32, f32))>,
         /// 子行及其纵向索引。
         content: Arc<Laid>,
     },

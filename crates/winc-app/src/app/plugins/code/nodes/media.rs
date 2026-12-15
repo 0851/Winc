@@ -31,6 +31,19 @@ pub(super) fn svg(item: &Json) -> Option<NodeKind> {
     media(item, true).map(NodeKind::Media)
 }
 
+/// 读取容器的 `backdrop`：只接受 `svg` 节点，规则和上限与页面中的 `svg` 节点相同。
+///
+/// 背景图不接受点击，点击区域一律丢弃。
+pub(super) fn backdrop(item: &Json) -> Option<Media> {
+    if item.get("type")?.as_str()? != "svg" {
+        return None;
+    }
+    media(item, true).map(|media| Media {
+        hotspots: Arc::default(),
+        ..media
+    })
+}
+
 /// 图片键是否有效：非空，不超过 [`MAX_KEY`] 个字符，不含控制字符。
 pub(in crate::app::plugins) fn valid_key(key: &str) -> bool {
     !key.is_empty() && key.chars().nth(MAX_KEY).is_none() && !key.chars().any(char::is_control)

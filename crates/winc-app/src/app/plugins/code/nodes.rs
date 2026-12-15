@@ -315,10 +315,12 @@ fn exceeds_limits(item: &Json) -> bool {
         }
         "heading" | "button" | "progress" | "link" => over("text", MAX_TEXT),
         "list" => strings("items", MAX_LIST_ITEMS, MAX_TEXT),
-        "box" => item
-            .get("gap")
-            .and_then(Json::as_number)
-            .is_some_and(|n| !(0.0..=MAX_GAP).contains(&n)),
+        "box" => {
+            item.get("gap")
+                .and_then(Json::as_number)
+                .is_some_and(|n| !(0.0..=MAX_GAP).contains(&n))
+                || item.get("backdrop").is_some_and(exceeds_limits)
+        }
         "tabs" => strings("titles", MAX_TABS, MAX_TEXT),
         "input" => over("value", MAX_FIELD_TEXT) || over("placeholder", MAX_TEXT),
         "select" => {
@@ -515,6 +517,10 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
                 None | Some(Json::Null) => None,
                 Some(gap) => Some(gap.as_number().filter(|gap| gap.is_finite())?),
             };
+            let backdrop = match item.get("backdrop") {
+                None | Some(Json::Null) => None,
+                Some(backdrop) => Some(media::backdrop(backdrop)?),
+            };
             Some(NodeKind::Box {
                 activate: flag(item, "activate"),
                 card: (item.get("style").and_then(Json::as_str) == Some("card"))
@@ -527,6 +533,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
                     .and_then(Json::as_number)
                     .filter(|n| n.is_finite() && *n > 0.0)
                     .map(|n| n.round().max(1.0) as u32),
+                backdrop,
                 row: item.get("direction").and_then(Json::as_str) == Some("row"),
                 gap: gap.map(|gap| gap.clamp(0.0, MAX_GAP).round() as u16),
                 children: Default::default(),

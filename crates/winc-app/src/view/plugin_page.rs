@@ -792,6 +792,7 @@ fn draw_row(
             card,
             key,
             pad,
+            backdrop,
             content,
             ..
         } => {
@@ -802,6 +803,22 @@ fn draw_row(
                 let border = if *selected { p.accent } else { p.popup_border };
                 frame.rect_clipped(rect, 8.0, paint.base, area);
                 frame.stroke_rounded(rect, 8.0, cpui_render::StrokeStyle::new(1.0), border, area);
+            }
+            if let Some((source, (w, h))) = backdrop {
+                let picture = Rect::new(
+                    rect.x + (rect.w - w) / 2.0,
+                    rect.y + (rect.h - h) / 2.0,
+                    *w,
+                    *h,
+                );
+                media::pixels(
+                    app,
+                    frame,
+                    (doc, source),
+                    picture,
+                    rect.intersect(area),
+                    true,
+                );
             }
             let track = rect.inset(0.0, *pad);
             let max = (content.h - track.h).max(0.0);

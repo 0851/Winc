@@ -10,7 +10,7 @@ use cpui_render::Font;
 use super::code::{code_line, code_runs};
 use super::rich::lay_rich;
 use super::*;
-use crate::app::plugins::pages::{NodeKind, Nodes, PageNode, link_key, tabs_key};
+use crate::app::plugins::pages::{MAX_BOX, NodeKind, Nodes, PageNode, link_key, tabs_key};
 use crate::theme::{DIALOG_BUTTON_PAD, DIALOG_BUTTON_W, DIALOG_FIELD_H};
 
 /// 同一排相邻两个按钮之间的间距（逻辑像素）。
@@ -144,8 +144,12 @@ fn key_walk(
             children,
             max_height,
             grow,
+            backdrop,
             ..
         } => {
+            if let Some(backdrop) = backdrop {
+                images(&backdrop.source).hash(hasher);
+            }
             if (max_height.is_some() || *grow) && node.id.is_none() {
                 path.hash(hasher);
             }
@@ -702,6 +706,7 @@ impl Flow<'_> {
                 anchor_end,
                 grow,
                 center,
+                backdrop,
                 ..
             } => {
                 let gap = gap.map(f32::from);
@@ -715,7 +720,7 @@ impl Flow<'_> {
                     true => flow.row(children, path, pos, gap.unwrap_or(ROW_GAP), out),
                     false => flow.column(children, 0..children.len(), path, pos, gap, out),
                 };
-                if plain {
+                if plain && backdrop.is_none() {
                     let first = rows.len();
                     let h = layout(self, (x, y, width), rows);
                     (self.grows, self.center) = (outer, outer_center);
@@ -769,6 +774,10 @@ impl Flow<'_> {
                     images: HashMap::new(),
                 };
                 let key = scrolls.then(|| Arc::from(&*tabs_key(node.id.as_ref(), path)));
+                let backdrop = backdrop.as_ref().map(|media| {
+                    let (w, h, _) = self.media_box(media, None, f32::from(MAX_BOX));
+                    (media.source.clone(), (w, h))
+                });
                 // grow 容器的高度在整页排好后由 `grow` 模块确定，排版时先按零高度占位。
                 let height = if grows {
                     0.0
@@ -783,6 +792,7 @@ impl Flow<'_> {
                         key,
                         card: *card,
                         pad,
+                        backdrop,
                         content: Arc::new(content),
                     },
                     height,
