@@ -178,3 +178,28 @@ fn gif_composites_offsets_and_disposal() {
     fs::remove_file(path).unwrap();
     assert!(gif.next_frame().is_none());
 }
+
+#[test]
+fn data_url_decodes_base64_png_svg_and_rejects_non_image_or_invalid() {
+    // 1x1 PNG，逗号后含空白仍可正常解码。
+    let png_url = "DATA:IMAGE/PNG;BASE64, \
+        iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    assert!(is_data_url(png_url));
+    let (is_svg, bytes) = decode_data_url(png_url).expect("valid png data url");
+    assert!(!is_svg);
+    let pic = load_bytes(&bytes).expect("decode 1x1 png");
+    assert_eq!((pic.width, pic.height), (1, 1));
+
+    // 非 base64 的百分号编码 SVG data URL。
+    let svg_url = "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%224%22%20height%3D%224%22%2F%3E";
+    assert!(is_data_url(svg_url));
+    let (is_svg, bytes) = decode_data_url(svg_url).expect("valid svg data url");
+    assert!(is_svg);
+    assert!(std::str::from_utf8(&bytes).unwrap().starts_with("<svg"));
+
+    // 非图片类型、缺少逗号或非法 base64 均拒绝。
+    assert!(!is_data_url("data:text/plain;base64,SGVsbG8="));
+    assert!(!is_data_url("data:image/png;base64"));
+    assert!(decode_data_url("data:image/png;base64,***invalid***").is_none());
+    assert!(decode_data_url("data:image/png;base64,").is_none());
+}

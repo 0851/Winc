@@ -29,14 +29,26 @@ pub(super) fn is_remote(url: &str) -> bool {
     lower.starts_with("https://") || lower.starts_with("http://")
 }
 
-/// 返回文档 `doc`（未保存过的文档为 `None`）中图片地址 `url` 对应的文件：本地图片见
-/// [`local_target`]；网址的图片为下载的缓存文件，`remote` 为假（不允许联网）时返回 `None`。
+/// 对图片地址计算 FNV-1a 64 位哈希，用作稳定的缓存键。
+fn url_hash(url: &str) -> u64 {
+    url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// 返回文档 `doc`（未保存过的文档为 `None`）中图片地址 `url` 对应的文件：内联 `data:image/...`
+/// 映射为基于内容哈希的虚拟键（未保存文档和关闭远程图片时均可用）；本地图片见 [`local_target`]；
+/// 网址的图片为下载的缓存文件，`remote` 为假（不允许联网）时返回 `None`。
 pub(crate) fn image_path(doc: Option<&Path>, url: &str, remote: bool) -> Option<PathBuf> {
+    if image::is_data_url(url) {
+        return Some(PathBuf::from(format!(
+            "data-image://{hash:016x}",
+            hash = url_hash(url)
+        )));
+    }
     if is_remote(url) {
         // FNV-1a：同一网址在每次启动时都映射到同一个文件，已下载的图片无需重新下载。
-        let hash = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-        });
+        let hash = url_hash(url);
         // 扩展名统一按位图写，读取时按内容判断真实格式。
         return remote.then(|| {
             std::env::temp_dir()
@@ -45,6 +57,17 @@ pub(crate) fn image_path(doc: Option<&Path>, url: &str, remote: bool) -> Option<
         });
     }
     local_target(doc?, url)
+}
+
+/// 解码 `data:image/...` 内联图片：SVG 走矢量渲染，其余按位图解码。
+pub(super) fn load_data_image(url: &str) -> Result<Picture, String> {
+    let (is_svg, bytes) =
+        image::decode_data_url(url).ok_or_else(|| "invalid data image url".to_owned())?;
+    if is_svg {
+        let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
+        return svg::load(text, None, Some(system_glyphs()));
+    }
+    image::load_bytes(&bytes)
 }
 
 /// 缓存图片的最长未使用时间（30 天），超过时删除。

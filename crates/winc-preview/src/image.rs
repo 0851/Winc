@@ -30,6 +30,53 @@ const FULL: u32 = u32::MAX;
 pub(crate) const PIXELS_MAX: u64 = 100_000_000;
 /// 允许读取的图片文件大小上限（字节，256 MiB），超过时拒绝读取。
 pub(crate) const FILE_MAX: u64 = 256 << 20;
+/// 允许解码的 `data:image/...` 内联图片最大字节数（20 MiB）。
+const DATA_URL_MAX: usize = 20 << 20;
+
+/// 返回 `url` 是否为语法有效的 `data:image/...` 内联图片地址（不区分大小写）。
+pub fn is_data_url(url: &str) -> bool {
+    parse_data_url_meta(url).is_some()
+}
+
+/// 解码 `data:image/...` 内联图片，返回 `(是否为 SVG, 原始字节)`；格式不合法或超过 20 MiB
+/// 时返回 `None`。
+pub fn decode_data_url(url: &str) -> Option<(bool, Vec<u8>)> {
+    let (is_svg, is_base64, payload) = parse_data_url_meta(url)?;
+    let max_encoded = if is_base64 {
+        DATA_URL_MAX * 2
+    } else {
+        DATA_URL_MAX * 3
+    };
+    if payload.len() > max_encoded {
+        return None;
+    }
+    let bytes = if is_base64 {
+        crate::svg::syntax::base64(payload)?
+    } else {
+        crate::svg::syntax::percent_decode(payload)
+    };
+    (bytes.len() <= DATA_URL_MAX && !bytes.is_empty()).then_some((is_svg, bytes))
+}
+
+/// 解析 `data:image/...` 的头部与负载，返回 `(是否为 image/svg+xml, 是否 base64, 负载切片)`。
+fn parse_data_url_meta(url: &str) -> Option<(bool, bool, &str)> {
+    let rest = url
+        .get(..5)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("data:"))
+        .and_then(|_| url.get(5..))?;
+    let (meta, payload) = rest.split_once(',')?;
+    let mut parts = meta.split(';');
+    let media = parts.next()?.trim();
+    if !media
+        .get(..6)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("image/"))
+    {
+        return None;
+    }
+    let is_svg = media.eq_ignore_ascii_case("image/svg+xml");
+    let is_base64 = parts.any(|p| p.trim().eq_ignore_ascii_case("base64"));
+    Some((is_svg, is_base64, payload))
+}
 /// 缩放时启用多线程的像素数下限（像素）。
 ///
 /// 源图与目标图像素数的较大者达到该值时，才把缩放分给多个线程；取自调参，避免小图承担线程开销。
