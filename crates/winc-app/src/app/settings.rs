@@ -326,6 +326,14 @@ impl App {
             crate::winc::SettingsTarget::Plugin(index) => {
                 self.open_plugin_settings_local(index);
             }
+            crate::winc::SettingsTarget::Shortcut(row) => {
+                self.settings_show_page(SettingsPage::Keys);
+                self.set_recording(false);
+                self.settings.keys_query.set_text("");
+                self.settings.keys_recorded = false;
+                self.settings.scroll = 0.0;
+                self.start_key_edit(row, true);
+            }
         }
         self.request_redraw();
     }

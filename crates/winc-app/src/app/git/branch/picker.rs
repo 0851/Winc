@@ -65,6 +65,8 @@ pub enum PickerPart {
     ForgetRemote(usize),
     /// 位置浮窗标题行的「在辅助栏中显示」：列出的条目放进辅助栏（见 `App::pin_places`）。
     DockPlaces,
+    /// 命令面板某一行右侧的配置快捷键按钮（`hits` 中的下标）。
+    ConfigureShortcut(usize),
 }
 
 /// 选择面板最小、最大的宽度（逻辑像素）：平时和 Git 上下文的行一样宽，两边对齐。最小宽度放得下
@@ -710,6 +712,7 @@ impl App {
             PickerPart::ForgetFolder(row) => self.forget_picker_folder(row),
             PickerPart::ForgetRemote(row) => self.forget_remote_row(row),
             PickerPart::DockPlaces => self.pin_places(),
+            PickerPart::ConfigureShortcut(hit) => self.open_palette_shortcut(hit),
         }
         self.request_redraw();
     }

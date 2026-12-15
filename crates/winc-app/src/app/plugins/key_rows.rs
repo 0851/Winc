@@ -249,6 +249,13 @@ pub(super) fn collect<'a>(
                 builder.target(index, title, &id, &keys_for(&id));
             }
         }
+        for dialog in &plugin.dialogs {
+            let id = format!("dialog:{}.{}", plugin.id, dialog.id);
+            if active.dialog_ids.contains_key(&id) {
+                let title = row_title(name, &title_of(&id));
+                builder.target(index, title, &id, &keys_for(&id));
+            }
+        }
         for (at, keys) in assigned {
             match at {
                 Assigned::Target(target) if owner(target) == Some(plugin.id.as_str()) => {

@@ -101,6 +101,8 @@ pub enum SettingsTarget {
     Setting(crate::layout::Setting),
     /// 打开并切到指定插件详情页。
     Plugin(usize),
+    /// 打开「快捷键」页并直接开始编辑指定命令的快捷键。
+    Shortcut(crate::keymap::RowId),
 }
 
 /// 窗口要本层代做的事：新建窗口、切换到其他窗口等窗口自身无法完成的操作，先记录下来，
