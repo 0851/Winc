@@ -89,12 +89,25 @@ fn draw_buttons(
     slot(items.len() - 1).x - GAP
 }
 
-/// 绘制标题行左侧各个日志的标签：显示的那个铺选中的底色，悬停时右端出现关闭按钮。放不下全部
-/// 标签时从显示的那个往前留出能放下的几个，显示的标签总在标题行中。
+/// 绘制标题行左侧各个日志的标签：仅有单个主日志时直接显示纯标题（无底色与关闭按钮）；多个
+/// 标签或文件历史时显示标签胶囊，悬停或选中时右端出现关闭按钮。放不下全部标签时从显示的那个
+/// 往前留出能放下的几个，显示的标签总在标题行中。
 fn draw_tabs(app: &App, frame: &mut Frame<'_>, area: Rect, hits: &mut Vec<(Rect, PanelHit)>) {
     let p = &*app.palette;
     let size = app.fonts.ui_small;
     let y = area.y + (area.h - BUTTON) / 2.0;
+    if let [doc] = app.git.panel.docs.as_slice()
+        && !doc.log.as_deref().is_some_and(|v| v.query.path.is_some())
+    {
+        let title = doc.title.as_deref().unwrap_or_default();
+        let x = area.x + 12.0;
+        let icon_center = (x + 5.0, area.y + area.h / 2.0);
+        icons::branch_small(frame, icon_center, p.accent, area);
+        let avail = (area.right() - (x + TAB_ICON) - 8.0).max(0.0);
+        let text = ellipsize(frame, title, size, avail);
+        ui_text_small(frame, app, x + TAB_ICON, area, &text, p.text, area);
+        return;
+    }
     let chrome = TAB_PAD + TAB_ICON + 2.0 * TAB_INNER + TAB_CLOSE;
     let labels: Vec<(std::borrow::Cow<'_, str>, f32, bool)> = (app.git.panel.docs.iter())
         .map(|doc| {
