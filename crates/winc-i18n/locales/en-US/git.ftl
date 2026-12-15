@@ -711,6 +711,7 @@ git-log-remote-branches = Remote Branches
 git-log-filter-local = Local
 git-log-filter-remote = Remote
 git-log-filter-all = All
+git-log-filter-repo = Repository
 git-log-filter-branch = Branch
 git-log-branch-picker-placeholder = Search branches by name
 git-log-filter-author = Author

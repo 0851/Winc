@@ -493,6 +493,7 @@ fn draw_divider(
 /// 筛选下拉 `pill` 的目标、名字，以及是否在按它筛选。
 fn pill_info(pill: LogPill, query: &LogQuery) -> (LogTarget, &'static str, bool) {
     let (name, on) = match pill {
+        LogPill::Repo => (t!("git-log-filter-repo"), false),
         LogPill::Branch => (
             t!("git-log-filter-branch"),
             !query.branches.is_empty() || query.branch_scope != BranchScope::All,
@@ -505,8 +506,8 @@ fn pill_info(pill: LogPill, query: &LogQuery) -> (LogTarget, &'static str, bool)
 }
 
 /// 本帧标题栏的各个筛选下拉：值（例如「全部」「张伟」「最近 7 天」）和按文字量出的宽度，交给
-/// 过渡（`LogState::pills`）。文件历史只看那一个文件，没有「路径」。`compact` 时只写名字，
-/// 是否在按它筛选由底色表示。
+/// 过渡（`LogState::pills`）。文件历史只看那一个文件，没有「路径」和「仓库」；多仓库时在最左
+/// 显示「仓库」下拉切换主仓与子仓。`compact` 时只写名字，是否在按它筛选由底色表示。
 fn log_pills(
     app: &App,
     frame: &mut Frame<'_>,
@@ -516,6 +517,7 @@ fn log_pills(
     let all = t!("git-log-filter-all");
     let size = app.fonts.ui_small;
     let value = |pill| match pill {
+        LogPill::Repo => app.git_current_repository_name(),
         LogPill::Branch => match (query.branches.as_slice(), query.branch_scope) {
             ([], BranchScope::All) => all.to_owned(),
             ([], BranchScope::Local) => t!("git-log-filter-local").to_owned(),
@@ -539,8 +541,11 @@ fn log_pills(
             many => t!("git-log-filter-paths", count = many.len()),
         },
     };
-    let pills = LogPill::ALL.into_iter();
-    let pills = pills.filter(|p| *p != LogPill::Path || query.path.is_none());
+    let pills = LogPill::ALL.into_iter().filter(|p| match p {
+        LogPill::Repo => query.path.is_none() && app.git.repositories.len() >= 2,
+        LogPill::Path => query.path.is_none(),
+        _ => true,
+    });
     pills
         .map(|pill| {
             let text = if compact { String::new() } else { value(pill) };

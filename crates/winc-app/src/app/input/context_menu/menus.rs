@@ -316,6 +316,13 @@ pub fn repository_menu(relative: bool) -> Vec<MenuEntry> {
     use MenuEntry::{Item, Separator};
 
     let mut menu = vec![
+        Item(GitPull, true),
+        Item(GitFetch, true),
+        Item(GitPush, true),
+        Separator,
+        Item(GitAction(Action::GitShowLog), true),
+        Item(CompareWithBranch, true),
+        Separator,
         Item(Reveal, true),
         Item(OpenInTerminal, true),
         Separator,

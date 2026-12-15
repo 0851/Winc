@@ -60,3 +60,87 @@ fn nested_repositories_join_the_list_and_are_not_the_parent_s_changes() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn nested_repo_supports_tree_git_submenu_pull_and_log_switching() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
+
+    let dir = search_folder("git-repo-list-actions");
+    let remote_dir = search_folder("git-repo-list-actions-remote");
+    let Some(outer) = repo_at(&dir) else {
+        return;
+    };
+    let inner_dir = dir.join("libs/inner");
+    let Some(inner) = repo_at(&inner_dir) else {
+        return;
+    };
+    // 给子仓建一个本地裸远程并推进一个新提交，验证在主仓视角下可直接拉取子仓。
+    let bare = remote_dir.join("inner-remote.git");
+    git_in(&remote_dir, &["init", "--bare", bare.to_str().unwrap()]);
+    git_in(&inner, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git_in(&inner, &["push", "-u", "origin", "HEAD"]);
+    let clone = remote_dir.join("inner-other");
+    git_in(
+        &remote_dir,
+        &["clone", bare.to_str().unwrap(), clone.to_str().unwrap()],
+    );
+    git_in(&clone, &["config", "user.name", "Test"]);
+    git_in(&clone, &["config", "user.email", "test@example.com"]);
+    std::fs::write(clone.join("pulled.txt"), "from upstream\n").unwrap();
+    git_in(&clone, &["add", "pulled.txt"]);
+    git_in(&clone, &["commit", "-m", "upstream commit"]);
+    git_in(&clone, &["push"]);
+
+    let Some(mut app) = open_shallow(&outer) else {
+        return;
+    };
+    settle(&mut app, |app| app.git.repositories.contains(&inner));
+    assert_eq!(app.git.root.as_ref(), Some(&outer));
+
+    // 文件树右键子仓及其子目录：提供 Git 子菜单，含拉取/获取/推送/显示 Git 日志。
+    let inner_src = inner.join("src");
+    app.open_context_menu(MenuTarget::Tree(Some(inner_src.clone())), (20.0, 20.0));
+    let entries = &app.overlays.context_menu.as_ref().unwrap().entries;
+    let git_items = entries
+        .iter()
+        .find_map(|e| match e {
+            MenuEntry::Submenu(title, items) if title == winc_i18n::t!("menu-git") => Some(items),
+            _ => None,
+        })
+        .expect("Git submenu should appear on nested repo directory");
+    let has = |cmd: MenuCommand| {
+        git_items
+            .iter()
+            .any(|e| matches!(e, MenuEntry::Item(c, true) if *c == cmd))
+    };
+    assert!(has(MenuCommand::GitPull));
+    assert!(has(MenuCommand::GitFetch));
+    assert!(has(MenuCommand::GitPush));
+    assert!(has(MenuCommand::GitAction(Action::GitShowLog)));
+    app.overlays.context_menu = None;
+
+    // 直接对子仓子目录执行「拉取」，无需先切当前仓库。
+    app.run_tree_command(MenuCommand::GitPull, Some(inner_src));
+    settle(&mut app, |app| app.git.branch.running.is_none());
+    assert!(
+        inner.join("pulled.txt").exists(),
+        "sub-repo pull should fast-forward pulled.txt"
+    );
+    assert_eq!(app.git.root.as_ref(), Some(&outer));
+
+    // 多仓库时 Git 日志提供仓库下拉，可从主仓直接切到子仓看日志。
+    app.git_show_log();
+    let repo_entries = app.log_filter_menu(&MenuTarget::LogRepo);
+    assert_eq!(repo_entries.len(), 2);
+    let inner_idx = app
+        .git
+        .repositories
+        .iter()
+        .position(|r| r == &inner)
+        .unwrap();
+    app.git_show_log_for(app.git.repositories[inner_idx].clone());
+    assert_eq!(app.git.root.as_ref(), Some(&inner));
+
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&remote_dir).unwrap();
+}

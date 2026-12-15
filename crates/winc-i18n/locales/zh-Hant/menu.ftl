@@ -152,6 +152,7 @@ menu-table-align-right = 右對齊
 ## Git 選單項
 
 menu-new-worktree = 新建工作樹…
+menu-git = Git
 menu-git-fetch = 取得
 menu-git-pull = 拉取
 menu-git-push = 推送

@@ -566,6 +566,7 @@ git-log-remote-branches = 遠端分支
 git-log-filter-local = 本機
 git-log-filter-remote = 遠端
 git-log-filter-all = 全部
+git-log-filter-repo = 儲存庫
 git-log-filter-branch = 分支
 git-log-branch-picker-placeholder = 搜尋分支名
 git-log-filter-author = 作者

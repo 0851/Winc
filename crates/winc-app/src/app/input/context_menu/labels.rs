@@ -263,7 +263,8 @@ impl App {
             MenuCommand::FormRemote(i) => {
                 MenuLabel::plain(self.git.remotes.get(i).map_or("", String::as_str))
             }
-            MenuCommand::LogAuthor(1..)
+            MenuCommand::LogRepo(_)
+            | MenuCommand::LogAuthor(1..)
             | MenuCommand::LogSince(1..)
             | MenuCommand::LogPath(1..) => MenuLabel::plain(&self.log_filter_label(command)),
             MenuCommand::GitBranch(..)
@@ -273,7 +274,17 @@ impl App {
             | MenuCommand::GitPullRebase
             | MenuCommand::GitPullMerge
             | MenuCommand::GitContinue
-            | MenuCommand::GitAbort => self.git_label(command),
+            | MenuCommand::GitAbort => {
+                // 文件树和提交视图多仓库标题行上的同步菜单可能作用于子仓，不套用当前主仓的分支副标题。
+                if matches!(
+                    self.overlays.context_menu.as_ref().map(|m| &m.target),
+                    Some(MenuTarget::Tree(_) | MenuTarget::Repository(_))
+                ) {
+                    MenuLabel::plain(command.label())
+                } else {
+                    self.git_label(command)
+                }
+            }
             _ => MenuLabel::plain(command.label()),
         }
     }

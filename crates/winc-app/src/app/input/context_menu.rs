@@ -602,6 +602,8 @@ pub enum MenuCommand {
     StatusPlace(usize),
     /// 推送对话框的远程：远程列表里第几个。
     FormRemote(usize),
+    /// 日志的仓库切换：`GitState::repositories` 的下标。
+    LogRepo(usize),
     /// 日志的作者筛选：0 是全部作者，`i + 1` 是作者菜单里第 `i` 个作者。
     LogAuthor(usize),
     /// 日志列表显示、隐藏一列。

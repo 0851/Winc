@@ -522,6 +522,46 @@ impl App {
             .any(|b| b.current && b.upstream.is_some())
     }
 
+    /// 在指定仓库根目录 `root` 执行同步操作（拉取、获取、推送）。
+    ///
+    /// 若 `root` 为当前仓库则直接复用 [`Self::run_branch_command`]（含推送预览确认）；
+    /// 若为子仓或其他仓库则在后台直接针对该目录执行，不强制切换当前仓库。
+    pub(in crate::app) fn run_repo_sync_command(&mut self, root: PathBuf, command: MenuCommand) {
+        if self.git.root.as_deref() == Some(root.as_path()) {
+            self.run_branch_command(command);
+            return;
+        }
+        use MenuCommand::*;
+        match command {
+            GitFetch => self.git_operate_in(root, t!("git-op-fetch").into(), |git, root| {
+                git.operate(root, &["fetch", "--all", "--prune"])
+                    .map(|summary| (summary, Then::Nothing))
+            }),
+            GitPull | GitPullRebase | GitPullMerge => {
+                let (what, rebase) = match command {
+                    GitPullRebase => (t!("git-op-pull-rebase"), Some(true)),
+                    GitPullMerge => (t!("git-op-pull-merge"), Some(false)),
+                    _ => (t!("git-op-pull"), self.pull_mode()),
+                };
+                self.git_operate_in(root, what.into(), move |git, root| {
+                    keep_changes(git, root, what, |git| git.pull(root, rebase))
+                });
+            }
+            GitPush => self.git_operate_in(root, t!("git-op-push").into(), |git, root| {
+                let upstream = [
+                    "rev-parse",
+                    "--abbrev-ref",
+                    "--symbolic-full-name",
+                    "@{upstream}",
+                ];
+                let tracked = git.operate(root, &upstream).is_ok();
+                git.push(root, tracked)
+                    .map(|summary| (summary, Then::Nothing))
+            }),
+            _ => {}
+        }
+    }
+
     /// 执行提交视图「⋯」里的 Git 操作 `command`。
     pub(in crate::app) fn run_branch_command(&mut self, command: MenuCommand) {
         use MenuCommand::*;

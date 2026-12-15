@@ -129,6 +129,8 @@ pub enum LogTarget {
     Search,
     /// 左侧标题栏的分支、标签搜索输入框。
     BranchSearch,
+    /// 标题栏的「仓库」下拉（多仓库时显示），点击时弹出仓库切换菜单。
+    Repo,
     /// 标题栏的「分支」下拉，点击时弹出分支菜单。
     Branch,
     /// 标题栏的「作者」下拉，点击时弹出作者菜单。
@@ -1297,12 +1299,13 @@ impl App {
                     self.pull_listed_branch(index);
                 }
             }
-            LogTarget::Date | LogTarget::Path => {
+            LogTarget::Repo | LogTarget::Date | LogTarget::Path => {
                 let hit = self.hits.log.iter().find(|(_, t)| *t == target);
                 let Some(rect) = hit.map(|(r, _)| *r) else {
                     return;
                 };
                 let menu = match target {
+                    LogTarget::Repo => MenuTarget::LogRepo,
                     LogTarget::Date => MenuTarget::LogDate,
                     _ => {
                         self.git.log.paths = self.log_path_choices();

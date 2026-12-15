@@ -99,6 +99,13 @@ impl App {
                     self.toggle_log_column(column);
                 }
             }
+            MenuTarget::LogRepo => {
+                if let MenuCommand::LogRepo(i) = command
+                    && let Some(root) = self.git.repositories.get(i).cloned()
+                {
+                    self.git_show_log_for(root);
+                }
+            }
             MenuTarget::LogDate => {
                 if let MenuCommand::LogSince(days) = command {
                     self.change_log_query(|q| q.since_days = (days > 0).then_some(days));
@@ -762,10 +769,8 @@ impl App {
     /// 返回文件树的菜单中代表整个仓库的目标：`path` 是仓库根目录的行时是它；`None`（空白处，
     /// 代表打开的目录）时是打开的目录所在的仓库。
     pub(super) fn tree_repository(&self, path: Option<&Path>) -> Option<PathBuf> {
-        match path {
-            Some(path) => self.git_root_at(path),
-            None => self.repo_of(self.editor.root()?).map(|(root, _)| root),
-        }
+        let target = path.or_else(|| self.editor.root())?;
+        self.repo_of(target).map(|(root, _)| root)
     }
 
     /// 执行文件树菜单中的命令 `command`；`path` 为右键点中的项，`None` 表示根目录。
@@ -808,6 +813,15 @@ impl App {
         }
 
         match command {
+            MenuCommand::GitFetch
+            | MenuCommand::GitPull
+            | MenuCommand::GitPullRebase
+            | MenuCommand::GitPullMerge
+            | MenuCommand::GitPush => {
+                if let Some(root) = self.tree_repository(path.as_deref()) {
+                    self.run_repo_sync_command(root, command);
+                }
+            }
             MenuCommand::GitAction(Action::GitShowLog) => {
                 if let Some(root) = self.tree_repository(path.as_deref()) {
                     self.git_show_log_for(root);
@@ -825,8 +839,18 @@ impl App {
                 }
             }
             MenuCommand::CompareWithBranch => {
-                // 仓库根目录和空白处比较整个仓库，文件比较单个文件。
-                if let Some(path) = self.tree_repository(path.as_deref()).or(path) {
+                // 文件比较单个文件；目录和空白处比较所属整个仓库。
+                let is_file = path.as_deref().is_some_and(|p| {
+                    (self.editor.workspace.as_ref())
+                        .and_then(|ws| ws.row_of(p).map(|i| ws.rows()[i].kind))
+                        == Some(EntryKind::File)
+                });
+                let compare_target = if is_file {
+                    path
+                } else {
+                    self.tree_repository(path.as_deref()).or(path)
+                };
+                if let Some(path) = compare_target {
                     self.open_compare_branch_picker(path);
                 }
             }
@@ -958,6 +982,15 @@ impl App {
     /// 执行提交视图中仓库标题行的菜单命令，都作用于该仓库的根目录 `root`。
     fn run_repository_command(&mut self, command: MenuCommand, root: &Path) {
         match command {
+            MenuCommand::GitFetch
+            | MenuCommand::GitPull
+            | MenuCommand::GitPullRebase
+            | MenuCommand::GitPullMerge
+            | MenuCommand::GitPush => self.run_repo_sync_command(root.to_path_buf(), command),
+            MenuCommand::GitAction(Action::GitShowLog) => self.git_show_log_for(root.to_path_buf()),
+            MenuCommand::CompareWithBranch => {
+                self.open_compare_branch_picker(root.to_path_buf());
+            }
             MenuCommand::Reveal => self.reveal_in_file_manager(root),
             MenuCommand::OpenInTerminal => self.open_in_terminal(Some(root)),
             MenuCommand::CopyPath => self.copy_path(root, false),
