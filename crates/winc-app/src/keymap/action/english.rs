@@ -40,6 +40,7 @@ impl Action {
             ReloadFromDisk => "Reload All from Disk",
             OpenFile => "Open",
             OpenFolder => "Open Folder",
+            OpenWslFolder => "Open WSL Folder",
             AddFolder => "Add Folder to Project",
             SaveProjectAs => "Save Project As…",
             OpenProject => "Open Project…",

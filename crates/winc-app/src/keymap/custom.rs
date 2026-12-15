@@ -202,8 +202,7 @@ impl Custom {
                         when,
                     };
                     table.retain(|b| !b.yields_to(&new));
-                    let both = |b: &Binding| b.yields_to(&new) && new.yields_to(b);
-                    added.retain(|b| b.action == *action || !both(b));
+                    added.retain(|b| b.action == *action || !b.yields_to(&new));
                     added.push(new);
                 }
             }
@@ -232,6 +231,16 @@ fn specs(keys: &[Keys], os: Os) -> Vec<String> {
 /// 按键 `a` 与 `b` 是否抢同一个键：按键相同，或者一方是单键、另一方是以它开头的组合键。
 pub fn clashes(a: Keys, b: Keys) -> bool {
     a.0 == b.0 && (a.1 == b.1 || a.1.is_none() || b.1.is_none())
+}
+
+/// 返回命令 `action` 在方案 `preset`（及系统 `os`）下的生效范围；当前方案未绑定时回退到其他方案，
+/// 都没有时使用 [`Action::unbound_scope`]。
+pub fn action_scopes(action: Action, preset: Preset, os: Os) -> Vec<When> {
+    let base = preset.bindings(os);
+    let mut others: Option<Vec<Vec<Binding>>> = None;
+    scopes(action, &base, || {
+        others.get_or_insert_with(|| Preset::ALL.map(|p| p.bindings(os)).to_vec())
+    })
 }
 
 /// 返回命令 `action` 的生效范围：取自 `table`，其中没有时取自 `presets` 返回的各方案的表，

@@ -61,6 +61,8 @@ pub enum Action {
     ReloadFromDisk,
     OpenFile,
     OpenFolder,
+    /// 选择 WSL 发行版中的目录并打开（仅 Windows 且已安装发行版时可用）。
+    OpenWslFolder,
     /// 把一个目录加为窗口的附加目录。
     AddFolder,
     /// 把窗口中的目录另存为项目文件。
@@ -600,7 +602,7 @@ impl Action {
     /// 返回没有预设快捷键时，自定义绑定的生效范围。
     pub(crate) fn unbound_scope(self) -> super::When {
         match self {
-            Self::CopyAsPrompt => super::When::Tree,
+            Self::CopyAsPrompt | Self::FindInFolder => super::When::Tree,
             Self::DiffCopyToLeft
             | Self::DiffCopyToRight
             | Self::GoToSupertypes

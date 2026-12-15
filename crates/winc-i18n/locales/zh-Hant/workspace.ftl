@@ -321,6 +321,7 @@ workspace-tag-hint = 基於 { $commit } · { common-key-enter } 建立
 ## 快速開啟
 
 workspace-picker-languages = { $count } 種語言
+workspace-picker-wsl = { $count } 個發行版
 workspace-picker-notices = { $count } 條提示
 workspace-picker-commands = { $count } 個命令
 workspace-picker-symbols = { $count } 個符號
@@ -347,6 +348,7 @@ workspace-picker-no-matching-recent-files = 無匹配的最近檔案
 workspace-picker-recently-opened = 最近開啟
 workspace-picker-no-matching-commands = 無匹配的命令
 workspace-picker-no-matching-languages = 無匹配的語言
+workspace-picker-no-matching-wsl = 無匹配的 WSL 發行版
 workspace-picker-no-notices = 暫無提示
 workspace-picker-no-matching-notices = 無匹配的提示
 workspace-picker-recently-used = 最近使用
@@ -355,6 +357,7 @@ workspace-picker-no-symbols = 此檔案中未找到符號
 workspace-picker-no-matching-symbols = 無匹配的符號
 workspace-picker-folders-placeholder = 按名稱或路徑查詢…
 workspace-picker-languages-placeholder = 選擇語言…
+workspace-picker-wsl-placeholder = 選擇 WSL 發行版…
 workspace-picker-notices-placeholder = 篩選提示…
 workspace-picker-folders-new-window = { $platform ->
     [macos] ⌥↩

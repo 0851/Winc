@@ -311,30 +311,16 @@ impl App {
         };
         let table = keymap::current();
         let mut found = Vec::new();
-        let action = match row {
-            RowId::Action(action) => action,
-            // 插件行的键先于内置命令的键处理，在其生效范围内挡住同一个键。
-            RowId::Plugin(_) => {
-                let when = self.row_scope(row);
-                for b in table.iter() {
-                    let clash = keymap::clashes((b.first, b.second), (first, second));
-                    if clash && b.when.overlaps(when) && !found.contains(&b.action) {
-                        found.push(b.action);
-                    }
-                }
-                return found;
-            }
+        let scopes = self.row_scopes(&table, row);
+        let edited_action = match row {
+            RowId::Action(action) => Some(action),
+            RowId::Plugin(_) => None,
         };
-        let scopes = action_scopes(&table, action);
         for b in table.iter() {
-            let new = |when| keymap::Binding {
-                action,
-                first,
-                second,
-                when,
-            };
-            let blocks = scopes.iter().any(|&when| b.yields_to(&new(when)));
-            if b.action != action && blocks && !found.contains(&b.action) {
+            let blocks = scopes.iter().any(|&when| {
+                keymap::conflicts(((b.first, b.second), b.when), ((first, second), when))
+            });
+            if Some(b.action) != edited_action && blocks && !found.contains(&b.action) {
                 found.push(b.action);
             }
         }
@@ -360,10 +346,7 @@ impl App {
             first.key,
             KeyCode::F(_) | KeyCode::Escape | KeyCode::Insert | KeyCode::Tap
         ) && !first.key.is_mouse();
-        let scopes = match row {
-            RowId::Action(action) => action_scopes(&keymap::current(), action),
-            RowId::Plugin(_) => vec![self.row_scope(row)],
-        };
+        let scopes = self.row_scopes(&keymap::current(), row);
         let input =
             (scopes.iter()).any(|w| w.overlaps(When::EditorOrFind) || w.overlaps(When::Panel));
         plain && typing && input
@@ -459,6 +442,14 @@ impl App {
         });
     }
 
+    /// 返回快捷键页某一行（内置命令或插件行）的生效范围。
+    pub(super) fn row_scopes(&self, table: &[keymap::Binding], row: RowId) -> Vec<keymap::When> {
+        match row {
+            RowId::Action(action) => action_scopes(table, action),
+            RowId::Plugin(_) => vec![self.row_scope(row)],
+        }
+    }
+
     /// 暂停（`on` 为真）或恢复 macOS 菜单栏中的快捷键，使按键送到窗口。
     fn suspend_menu_keys(&self, on: bool) {
         // 没有窗口（测试中）时没有菜单栏，也不在主线程上。
@@ -471,7 +462,8 @@ impl App {
     }
 }
 
-/// 返回命令 `action` 在键位表 `table` 中的生效范围；没有键时使用该命令的默认范围。
+/// 返回命令 `action` 在键位表 `table` 中的生效范围；当前没有键时沿用方案中的范围（与
+/// [`keymap::Custom::apply`] 一致）。
 fn action_scopes(table: &[keymap::Binding], action: Action) -> Vec<keymap::When> {
     let mut scopes: Vec<keymap::When> = Vec::new();
     for b in table.iter().filter(|b| b.action == action) {
@@ -480,7 +472,7 @@ fn action_scopes(table: &[keymap::Binding], action: Action) -> Vec<keymap::When>
         }
     }
     if scopes.is_empty() {
-        scopes.push(action.unbound_scope());
+        return keymap::action_scopes(action, keymap::current_preset(), Os::CURRENT);
     }
     scopes
 }

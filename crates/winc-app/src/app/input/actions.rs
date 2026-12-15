@@ -127,6 +127,7 @@ impl App {
             ReloadFromDisk => self.reload_from_disk(),
             OpenFile => self.pick(Pick::Open),
             OpenFolder => self.choose_folder_to_open(),
+            OpenWslFolder => self.open_wsl_folder(),
             AddFolder => self.ask_add_folder(),
             SaveProjectAs => self.ask_save_project(),
             OpenProject => self.pick(Pick::OpenProject),
@@ -525,13 +526,21 @@ impl App {
             NextResult => self.next_result(false),
             PreviousResult => self.next_result(true),
 
-            RenameFile | DeleteFile | DeleteFilePermanently | FindInFolder => {
+            FindInFolder => {
+                let target = self
+                    .shortcut_target()
+                    .or_else(|| self.editor.root().map(Path::to_path_buf));
+                let Some(path) = target else {
+                    return false;
+                };
+                self.find_in_folder(&path);
+            }
+            RenameFile | DeleteFile | DeleteFilePermanently => {
                 let Some(path) = self.shortcut_target() else {
                     return false;
                 };
                 match action {
                     RenameFile => self.start_rename(&path),
-                    FindInFolder => self.find_in_folder(&path),
                     // 文件树里删除选中的各项。
                     _ if self.focus == Focus::Tree => {
                         let paths = self.tree_targets();
@@ -852,6 +861,9 @@ impl App {
                 return false;
             }
             Action::ToggleAlwaysOnTop => return self.can_toggle_always_on_top(),
+            Action::OpenWslFolder if crate::system::wsl_distributions().is_empty() => {
+                return false;
+            }
             // 焦点不在文件树或没有选中项时不可用：快捷键不被占用，交给其他控件处理。
             Action::CopyAsPrompt => {
                 return self.focus == Focus::Tree

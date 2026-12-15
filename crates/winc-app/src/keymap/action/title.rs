@@ -42,6 +42,7 @@ impl Action {
             ReloadFromDisk => t!("cmd-reload-from-disk"),
             OpenFile => t!("cmd-open-file"),
             OpenFolder => t!("cmd-open-folder"),
+            OpenWslFolder => t!("cmd-open-wsl-folder"),
             AddFolder => t!("cmd-add-folder"),
             SaveProjectAs => t!("cmd-save-project-as"),
             OpenProject => t!("cmd-open-project"),

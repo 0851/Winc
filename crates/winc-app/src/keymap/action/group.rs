@@ -40,6 +40,7 @@ impl Action {
             | NewFileInRoot
             | OpenFile
             | OpenFolder
+            | OpenWslFolder
             | OpenProject
             | AddFolder
             | SaveProjectAs

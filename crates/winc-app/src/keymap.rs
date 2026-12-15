@@ -526,6 +526,16 @@ impl When {
         self.mask() & other.mask() != 0
     }
 
+    /// 是否严格窄于范围 `other`：`self` 覆盖的区域全部在 `other` 内，且 `other` 还覆盖其他区域。
+    ///
+    /// 严格更窄的绑定与宽范围绑定可共用同一个键：在窄范围内优先执行窄范围的绑定，
+    /// 在其余区域执行宽范围的绑定。
+    pub fn strictly_narrows(self, other: When) -> bool {
+        let a = self.mask();
+        let b = other.mask();
+        a != b && (a & b) == a
+    }
+
     /// 是否覆盖焦点所在的区域 `context`。
     pub fn covers(self, context: Context) -> bool {
         self.mask() & context.bit() != 0
