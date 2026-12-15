@@ -50,7 +50,7 @@ pub use icons::BUILTIN_ICONS;
 pub use inputs::{
     Input, InputType, MAX_DEFAULT_CANDIDATES, MAX_INPUTS, has_extension, matches_extension,
 };
-pub use interface::{Button, ButtonIcon, ButtonLocation, Menu, MenuLocation};
+pub use interface::{Button, ButtonIcon, ButtonLocation, Menu, MenuLocation, MenuPosition};
 pub use languages::{EditorDefaults, PluginLanguage};
 pub use locales::{
     LocaleTable, LocaleTables, MAX_LOCALE_BYTES, MAX_LOCALE_FILES, locale_reference,

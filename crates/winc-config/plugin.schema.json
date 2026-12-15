@@ -908,7 +908,8 @@
             "newDocument",
             "clipboard",
             "open",
-            "openFolder"
+            "openFolder",
+            "popup"
           ]
         },
         {
@@ -926,7 +927,8 @@
                 "newDocument",
                 "clipboard",
                 "open",
-                "openFolder"
+                "openFolder",
+                "popup"
               ]
             },
             "path": {
@@ -937,6 +939,10 @@
             "language": {
               "description": "Language of the new document. Only with newDocument.",
               "$ref": "#/$defs/identifier"
+            },
+            "title": {
+              "description": "Set to false to leave the command title out of the success notification. Only with notify.",
+              "type": "boolean"
             }
           }
         }
@@ -1096,6 +1102,10 @@
         "icon": {
           "description": "Built-in icon shown before the entry text.",
           "$ref": "#/$defs/builtinIcon"
+        },
+        "position": {
+          "description": "Place of the entry relative to the built-in items. The default is end.",
+          "enum": ["start", "end"]
         },
         "when": {
           "description": "Condition under which the entry is shown.",

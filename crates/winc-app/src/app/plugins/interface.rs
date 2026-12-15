@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use winc_config::plugin::{
-    ButtonLocation, KeybindingTarget, MenuLocation, Platform, Platforms, When, git_host_setting,
-    has_extension, segment_matches,
+    ButtonLocation, KeybindingTarget, MenuLocation, MenuPosition, Platform, Platforms, When,
+    git_host_setting, has_extension, segment_matches,
 };
 use winc_config::{Config, Json};
 
@@ -284,6 +284,8 @@ pub(super) struct Interface {
     menus: Vec<Entry>,
     /// 各菜单项的内置图标，与 `menus` 一一对应。
     menu_icons: Vec<Option<crate::icons::LineIcon>>,
+    /// 各菜单项是否排在内置菜单项之前，与 `menus` 一一对应。
+    menu_start: Vec<bool>,
     menu_locations: [Vec<usize>; MenuLocation::COUNT],
     buttons: [Vec<BarButton>; ButtonLocation::COUNT],
     /// 未收集的按钮，键为插件序号与按钮在清单中的序号，值为原因。
@@ -349,6 +351,7 @@ impl Interface {
                 }
                 add_patterns(&mut out.project_files, &menu.when);
                 out.menu_icons.push(menu.icon.and_then(builtin_icon));
+                out.menu_start.push(menu.position == MenuPosition::Start);
                 out.menus.push(Entry {
                     plugin: index,
                     target,
@@ -668,24 +671,28 @@ impl App {
         if entries.is_empty() {
             return;
         }
-        if entries.len() > 3 {
-            entries = vec![MenuEntry::Submenu(
-                self.plugin_submenu_title(all, &entries),
-                entries,
-            )];
-        }
+        // 位置为 `start` 的菜单项排在内置菜单项之前，其余排在之后，两组各自保持原有的顺序。
+        let (start, end): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| {
+            matches!(entry, MenuEntry::Item(MenuCommand::PluginContribution(index), _)
+                if all.interface.menu_start[*index])
+        });
+        let group = |entries: Vec<MenuEntry>| {
+            if entries.len() > 3 {
+                vec![MenuEntry::Submenu(
+                    self.plugin_submenu_title(all, &entries),
+                    entries,
+                )]
+            } else {
+                entries
+            }
+        };
         // 项目菜单中插件一组位于「关闭」之前，其他菜单中位于末尾。
         let mut at = items.len();
         if matches!(menu, MenuTarget::Project) {
             at = items.iter().position(is_close).unwrap_or(at);
         }
-        if at < items.len() && items[at] != MenuEntry::Separator {
-            entries.push(MenuEntry::Separator);
-        }
-        if at > 0 && items[at - 1] != MenuEntry::Separator {
-            entries.insert(0, MenuEntry::Separator);
-        }
-        items.splice(at..at, entries);
+        insert_group(items, at, group(end));
+        insert_group(items, 0, group(start));
     }
 
     /// 返回收起插件菜单项的子菜单标题：各项来自同一个插件时为该插件的名称，否则为「插件」。
@@ -822,6 +829,20 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// 把插件菜单项 `entries` 作为一组插入 `items` 的位置 `at`，与前后的菜单项以分隔线隔开。
+fn insert_group(items: &mut Vec<MenuEntry>, at: usize, mut entries: Vec<MenuEntry>) {
+    if entries.is_empty() {
+        return;
+    }
+    if at < items.len() && items[at] != MenuEntry::Separator {
+        entries.push(MenuEntry::Separator);
+    }
+    if at > 0 && items[at - 1] != MenuEntry::Separator {
+        entries.insert(0, MenuEntry::Separator);
+    }
+    items.splice(at..at, entries);
 }
 
 /// 菜单项是否为「关闭目录」或「关闭项目」。
