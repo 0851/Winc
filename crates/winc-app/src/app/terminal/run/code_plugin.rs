@@ -3,11 +3,14 @@
 
 use std::path::PathBuf;
 
+use cpui_render::Rect;
 use winc_editor::shell::Shell;
-use winc_pty::protocol::ToHelper;
+use winc_pty::protocol::{Size, ToHelper};
 
 use super::super::python::TermPython;
-use super::super::{Dock, Request};
+use super::super::{
+    DEFAULT_HEIGHT, DEFAULT_WIDTH, Dock, MIN_HEIGHT, MIN_WIDTH, Request, grid_slack,
+};
 use super::*;
 
 /// 插件要打开的终端。
@@ -42,10 +45,12 @@ fn set_env(env: &mut Env, key: Vec<u8>, value: Vec<u8>) {
 }
 
 impl App {
-    /// 排入启动 `spec` 的请求并显示终端面板，返回为新标签保留的编号。
+    /// 排入启动 `spec` 的请求，返回为新标签保留的编号。
     ///
-    /// 辅助进程在面板排好版以后才建标签，所以面板收起时也要先展开。`shell` 是用户的 shell 环境，
-    /// 程序在其中的 `PATH` 里查找；环境还没有取到时，终端在取到之后才启动。
+    /// `spec.show` 为真时显示终端面板：辅助进程在面板排好版以后才建标签，所以面板收起时也要先
+    /// 展开。为假时面板的展开状态和焦点都不变，标签建在面板里，用户之后可以在标签栏找到。
+    /// `shell` 是用户的 shell 环境，程序在其中的 `PATH` 里查找；环境还没有取到时，终端在取到之后
+    /// 才启动。
     ///
     /// # Errors
     ///
@@ -117,7 +122,10 @@ impl App {
                 self.terminal.run_queue.push(RunStart { env, ..start });
             }
         }
-        self.reveal_run_panel();
+        match spec.show {
+            true => self.reveal_run_panel(),
+            false => self.start_hidden_terminal(),
+        }
         if let Some(error) = self.terminal.error.clone() {
             self.stop_plugin_terminal(id);
             return Err(error.to_string());
@@ -126,6 +134,46 @@ impl App {
             self.focus_terminal_dock(Dock::Primary);
         }
         Ok(id)
+    }
+
+    /// 启动辅助进程并让排队的终端建出标签，面板的展开状态和焦点不变。
+    fn start_hidden_terminal(&mut self) {
+        self.ensure_terminal_panel_group();
+        self.start_terminal();
+        self.sync_terminal();
+    }
+
+    /// 新建的标签使用的尺寸和网格放不下一整行的零头。
+    ///
+    /// 默认面板已经排进布局（`shown`）时取它的尺寸。面板收起时按它展开后在默认位置的大小
+    /// 估算，展开后再按实际的大小调整。
+    pub(in crate::app) fn terminal_spawn_size(&self, shown: bool) -> (Size, f32) {
+        if shown {
+            return (self.terminal_size(), self.terminal_slack());
+        }
+        let editor = self.layout.editor;
+        let card = match self.dock_right(Dock::Primary) {
+            true => {
+                let width = match self.terminal.width {
+                    width if width > 0.0 => width,
+                    _ => DEFAULT_WIDTH,
+                };
+                Rect::new(0.0, 0.0, width.max(MIN_WIDTH), editor.h)
+            }
+            false => {
+                let height = match self.terminal.height {
+                    height if height > 0.0 => height,
+                    _ => DEFAULT_HEIGHT,
+                };
+                Rect::new(0.0, 0.0, editor.w.max(MIN_WIDTH), height.max(MIN_HEIGHT))
+            }
+        };
+        let content = self.terminal_content_card_in(card);
+        let group = self.terminal_group_card_in(card);
+        (
+            self.grid_size(content),
+            grid_slack(group, self.fonts.terminal_line_height),
+        )
     }
 
     /// 返回插件终端的环境：终端自己需要的变量，`shell` 中用户 shell 的变量，最后是 `extra`。

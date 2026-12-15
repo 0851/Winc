@@ -491,7 +491,9 @@ impl App {
                 .iter()
                 .any(|group| group.editor.is_some())
                 || self.terminal.want_editor.iter().any(Option::is_some));
-        if !shown && !editor_waiting {
+        // 不抢占面板的插件终端在面板收起时也要建标签。
+        let hidden_waiting = self.terminal.run_queue.iter().any(|start| start.quiet);
+        if !shown && !editor_waiting && !hidden_waiting {
             return;
         }
         // 临时换进了别的栏：标签要建在正在用的一栏里，换回来以后再排。
@@ -517,8 +519,7 @@ impl App {
         if !self.terminal.ready {
             return;
         }
-        let size = self.terminal_size();
-        let slack = self.terminal_slack();
+        let (size, slack) = self.terminal_spawn_size(shown);
         // 要建新标签：建好以后看的是别的标签，原来那个先失去焦点（1004）。
         let waiting = !self.terminal.want.is_empty() || !self.terminal.run_queue.is_empty();
         if self.terminal.error.is_none() && waiting {
