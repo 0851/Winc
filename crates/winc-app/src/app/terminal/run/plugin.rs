@@ -289,7 +289,7 @@ impl App {
                 input: command_input(command.command.stdin, at.io_document)?,
                 destination: Destination::from_command(
                     &command.command.output,
-                    at.io_document,
+                    (at.io_document, at.app.editor.active().map(|doc| doc.id)),
                     (&folder, &run_working_directory(&config, &folder)),
                     |path| Some(output_relative(&folder, substitute(path, get)?)),
                 )?,

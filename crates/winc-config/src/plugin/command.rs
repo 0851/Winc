@@ -70,6 +70,10 @@ pub enum CommandOutput {
     /// 显示通知。
     #[default]
     Notify,
+    /// 显示通知，成功时只显示输出，不带命令标题。
+    NotifyPlain,
+    /// 在编辑区中选区末尾或光标处的小卡片里显示。
+    Popup,
     /// 替换主选区。
     ReplaceSelection,
     /// 在主光标处插入。
@@ -205,7 +209,7 @@ impl Command {
             Some(value) => {
                 let output =
                     CommandOutput::parse(value, notes).map_err(|issue| issue.at("output"))?;
-                if terminal && output != CommandOutput::Notify {
+                if terminal && (output != CommandOutput::Notify || value.get("title").is_some()) {
                     return Err(Issue::from(Reason::OnlyBackground).at("output"));
                 }
                 output
@@ -334,7 +338,10 @@ impl Command {
         if self.terminal {
             return Err(at(Reason::OnlyBackground));
         }
-        if self.output != CommandOutput::Notify {
+        if !matches!(
+            self.output,
+            CommandOutput::Notify | CommandOutput::NotifyPlain
+        ) {
             return Err(at(Reason::SaveConflict("output", self.output_name())));
         }
         if self.stdin == CommandStdin::Selection {
@@ -363,7 +370,8 @@ impl Command {
     /// 返回输出去向在清单中的写法。
     fn output_name(&self) -> String {
         let name = match self.output {
-            CommandOutput::Notify => "notify",
+            CommandOutput::Notify | CommandOutput::NotifyPlain => "notify",
+            CommandOutput::Popup => "popup",
             CommandOutput::ReplaceSelection => "replaceSelection",
             CommandOutput::Insert => "insert",
             CommandOutput::ReplaceDocument => "replaceDocument",
@@ -433,7 +441,12 @@ impl CommandOutput {
                         .map(|issue| issue.at("output")),
                 );
                 let target = required_choice(value, "to", OUTPUT_TARGETS)?;
-                for (field, owner) in [("path", "open"), ("language", "newDocument")] {
+                let owned = [
+                    ("path", "open"),
+                    ("language", "newDocument"),
+                    ("title", "notify"),
+                ];
+                for (field, owner) in owned {
                     if object.contains_key(field) && target != owner {
                         let reason = Reason::NotForType(target.to_owned());
                         return Err(Issue::from(reason).at(field));
@@ -444,7 +457,11 @@ impl CommandOutput {
             _ => return Err(Reason::Type(Expected::StringOrObject).into()),
         };
         Ok(match target {
-            "notify" => Self::Notify,
+            "notify" => match optional_bool(value, "title")? {
+                Some(false) => Self::NotifyPlain,
+                _ => Self::Notify,
+            },
+            "popup" => Self::Popup,
             "replaceSelection" => Self::ReplaceSelection,
             "insert" => Self::Insert,
             "replaceDocument" => Self::ReplaceDocument,

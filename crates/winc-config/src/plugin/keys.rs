@@ -131,7 +131,7 @@ pub const COMMAND_STDIN: &[&str] = &["none", "selection", "document"];
 pub const COMMAND_SAVE: &[&str] = &["none", "file", "all"];
 
 /// 命令 `output` 写成对象时的键，出现其他键时命令无效。
-pub const OUTPUT_FIELDS: &[&str] = &["to", "path", "language"];
+pub const OUTPUT_FIELDS: &[&str] = &["to", "path", "language", "title"];
 
 /// 命令输出的去向。
 pub const OUTPUT_TARGETS: &[&str] = &[
@@ -143,6 +143,7 @@ pub const OUTPUT_TARGETS: &[&str] = &[
     "clipboard",
     "open",
     "openFolder",
+    "popup",
 ];
 
 /// 问题模式对象的键，出现其他键时模式无效。
@@ -184,7 +185,10 @@ pub const ROW_WHEN_FIELDS: &[&str] = &[
 ];
 
 /// 菜单项条目的键。
-pub const MENU_FIELDS: &[&str] = &["command", "where", "title", "icon", "when"];
+pub const MENU_FIELDS: &[&str] = &["command", "where", "title", "icon", "position", "when"];
+
+/// 菜单项 `position` 的取值。
+pub const MENU_POSITIONS: &[&str] = &["start", "end"];
 
 /// 菜单项 `where` 的取值。
 pub const MENU_LOCATIONS: &[&str] = &["file", "folder", "tab", "editor", "selection", "project"];
