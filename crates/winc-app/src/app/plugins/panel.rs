@@ -171,6 +171,20 @@ impl App {
             .is_some_and(|code| code.pages.iter().any(|each| each.panel && each.id == page))
     }
 
+    /// 面板里没有选定页面时使用的页面：第一个插件声明的第一个面板页面。
+    fn first_panel_page(&self) -> Option<(String, String)> {
+        let all = self.contributions()?;
+        all.code.iter().find_map(|(plugin, code)| {
+            let page = code.pages.iter().find(|page| page.panel)?;
+            Some((plugin.clone(), page.id.clone()))
+        })
+    }
+
+    /// 面板是否有页面可以显示。
+    pub(crate) fn plugin_panel_available(&self) -> bool {
+        self.first_panel_page().is_some()
+    }
+
     /// 页面 `page` 正显示在展开的面板中时收起面板，否则展开面板并显示这个页面。
     pub(in crate::app) fn toggle_plugin_panel_page(&mut self, plugin: &str, page: &str) {
         let shown = self.plugin_panel().is_some_and(|panel| {
@@ -184,6 +198,19 @@ impl App {
             self.set_plugin_panel_open(false);
         } else {
             self.show_plugin_panel_page(plugin, page);
+        }
+    }
+
+    /// 状态栏上的面板按钮：面板展开时收起，否则展开并显示最近显示的页面，没有时显示第一个
+    /// 面板页面。
+    pub(in crate::app) fn toggle_plugin_panel(&mut self) {
+        if self.plugin_panel_open() {
+            return self.set_plugin_panel_open(false);
+        }
+        let last = self.plugin_panel().and_then(|panel| panel.page.clone());
+        let last = last.filter(|(plugin, page)| self.code_page_in_panel(plugin, page));
+        if let Some((plugin, page)) = last.or_else(|| self.first_panel_page()) {
+            self.show_plugin_panel_page(&plugin, &page);
         }
     }
 

@@ -184,6 +184,7 @@ impl Hover {
                     StatusItem::Position
                         | StatusItem::Terminal
                         | StatusItem::OtherTerminal
+                        | StatusItem::PluginPanel
                         | StatusItem::GitPanel
                         | StatusItem::Remote
                         | StatusItem::Notices

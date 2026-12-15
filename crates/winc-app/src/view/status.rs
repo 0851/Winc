@@ -486,6 +486,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     draw_other_terminal_toggle(app, frame, bar, &mut right, &mut status_hits);
+    draw_plugin_panel_toggle(app, frame, bar, &mut right, &mut status_hits);
     draw_git_panel_toggle(app, frame, bar, &mut right, &mut status_hits);
 
     // 远程模块开着时终端开关左边是连接远端主机的按钮：点击打开主机面板。打开的目录在远端
@@ -1059,6 +1060,29 @@ fn draw_other_terminal_toggle(
     if enabled {
         hits.push((pill, item));
     }
+}
+
+/// 绘制状态栏上插件面板的开关：有插件声明了面板页面时位于终端面板的开关左边，图标是右侧的
+/// 面板，面板开着时亮，否则灰。`right` 是左边剩下的右沿，画完后左移，位置记入 `hits`。
+fn draw_plugin_panel_toggle(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    right: &mut f32,
+    hits: &mut Vec<(Rect, StatusItem)>,
+) {
+    if !app.plugin_panel_available() {
+        return;
+    }
+    let p = &*app.palette;
+    let item = StatusItem::PluginPanel;
+    let (pill, center) = icon_slot(bar, right, BOX_INK, 1.0);
+    let hovered = app.pointer.hover == Hover::Status(item);
+    draw_button(frame, p, pill, bar, hovered, false);
+    let lit = app.plugin_panel_open() || hovered;
+    let color = if lit { p.text } else { p.text_muted };
+    icons::panel(frame, center, true, color, bar);
+    hits.push((pill, item));
 }
 
 /// 绘制状态栏上 Git 面板的开关：日志在 Git 面板中时位于终端开关左边，面板显示着时图标亮，否则
