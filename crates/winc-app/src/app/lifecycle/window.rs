@@ -525,8 +525,7 @@ impl App {
         // 字形才有笔画可见。
         self.layout.minimap_row_height = (MINIMAP_ROW * scale).floor().max(2.0) / scale;
 
-        self.place_git_panel();
-        self.place_plugin_panel();
+        self.place_git_and_plugin_panels();
         self.place_terminal();
         self.place_docked_outline();
         self.place_window_controls();

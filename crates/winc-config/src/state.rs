@@ -655,14 +655,8 @@ impl State {
             .get("stayOutsideApplications")
             .and_then(Json::as_bool)
             .unwrap_or(false);
-        state.panel_width = root
-            .get("panelWidth")
-            .and_then(Json::as_number)
-            .map(|width| width as f32);
-        state.plugin_panel_width = root
-            .get("pluginPanelWidth")
-            .and_then(Json::as_number)
-            .map(|width| width as f32);
+        state.panel_width = widths::read(root, "panelWidth");
+        state.plugin_panel_width = widths::read(root, "pluginPanelWidth");
         state.window = root
             .get("window")
             .and_then(Json::as_object)
@@ -894,12 +888,8 @@ impl State {
         if self.stay_outside_applications {
             fields.push(("stayOutsideApplications", Json::Bool(true)));
         }
-        if let Some(width) = self.panel_width {
-            fields.push(("panelWidth", Json::Number(f64::from(width))));
-        }
-        if let Some(width) = self.plugin_panel_width {
-            fields.push(("pluginPanelWidth", Json::Number(f64::from(width))));
-        }
+        fields.extend(widths::json("panelWidth", self.panel_width));
+        fields.extend(widths::json("pluginPanelWidth", self.plugin_panel_width));
         if !self.preview_modes.is_empty() {
             let modes = self.preview_modes.iter();
             let modes = modes.map(|(kind, mode)| (kind.clone(), Json::String(mode.clone())));
@@ -1558,6 +1548,7 @@ mod rename;
 mod repositories;
 mod session;
 mod terminal;
+mod widths;
 pub mod writer;
 pub use aux_layout::{AuxKind, AuxPanel, AuxSearch, AuxSession};
 pub use file_pages::PageTab;

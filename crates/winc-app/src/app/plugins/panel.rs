@@ -101,6 +101,12 @@ impl App {
         self.update_state(move |state| state.plugin_panel_width = Some(width));
     }
 
+    /// 依次放置 Git 面板和插件面板，在排好侧栏和编辑区之后、放置终端面板之前调用。
+    pub(in crate::app) fn place_git_and_plugin_panels(&mut self) {
+        self.place_git_panel();
+        self.place_plugin_panel();
+    }
+
     /// 在窗口最右边划出面板：从编辑区右边切出整个一栏，终端面板和其他区域随后在剩下的
     /// 编辑区里排布。编辑区放不下最小宽度和面板的最小宽度时面板不显示。动画里面板只露出一部分，
     /// 这时间距不能拖。
