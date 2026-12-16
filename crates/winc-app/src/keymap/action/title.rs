@@ -186,6 +186,7 @@ impl Action {
             JumpToBracket => t!("cmd-jump-to-bracket"),
             TransformToUppercase => t!("cmd-transform-to-uppercase"),
             TransformToLowercase => t!("cmd-transform-to-lowercase"),
+            TransformToggleCase => t!("cmd-transform-toggle-case"),
             TransformToTitlecase => t!("cmd-transform-to-titlecase"),
             SortLinesAscending => t!("cmd-sort-lines-ascending"),
             SortLinesDescending => t!("cmd-sort-lines-descending"),

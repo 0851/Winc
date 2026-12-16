@@ -450,7 +450,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["EditorMatchBrace"],
         &["editor.action.jumpToBracket"],
     ),
-    (TransformToUppercase, &["EditorToggleCase"], &[]),
+    (TransformToggleCase, &["EditorToggleCase"], &[]),
     (
         TrimTrailingWhitespace,
         &[],

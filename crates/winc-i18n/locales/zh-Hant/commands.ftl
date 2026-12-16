@@ -174,6 +174,7 @@ cmd-column-select-right = 列選擇：向右
 cmd-jump-to-bracket = 前往括號
 cmd-transform-to-uppercase = 轉換為大寫
 cmd-transform-to-lowercase = 轉換為小寫
+cmd-transform-toggle-case = 切換大小寫
 cmd-transform-to-titlecase = 轉換為詞首字母大寫
 cmd-sort-lines-ascending = 按升序排列行
 cmd-sort-lines-descending = 按降序排列行

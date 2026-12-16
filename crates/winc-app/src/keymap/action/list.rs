@@ -203,6 +203,7 @@ pub const ACTIONS: &[Action] = {
         JumpToBracket,
         TransformToUppercase,
         TransformToLowercase,
+        TransformToggleCase,
         TransformToTitlecase,
         SortLinesAscending,
         SortLinesDescending,

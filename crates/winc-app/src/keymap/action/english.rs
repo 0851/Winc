@@ -178,6 +178,7 @@ impl Action {
             JumpToBracket => "Go to Bracket",
             TransformToUppercase => "Transform to Uppercase",
             TransformToLowercase => "Transform to Lowercase",
+            TransformToggleCase => "Toggle Case",
             TransformToTitlecase => "Transform to Title Case",
             SortLinesAscending => "Sort Lines Ascending",
             SortLinesDescending => "Sort Lines Descending",

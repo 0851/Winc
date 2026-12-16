@@ -248,6 +248,8 @@ pub enum Action {
     JumpToBracket,
     TransformToUppercase,
     TransformToLowercase,
+    /// 切换选中文本或光标所在词的大小写。
+    TransformToggleCase,
     TransformToTitlecase,
     SortLinesAscending,
     SortLinesDescending,
