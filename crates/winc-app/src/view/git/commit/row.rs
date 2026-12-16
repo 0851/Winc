@@ -181,7 +181,9 @@ fn draw_group_row(
                 | CommitTarget::GroupStage(g)
         ) if g == group
     );
-    if hovered {
+    if app.commit_drag_target() == Some(group) {
+        frame.rect_clipped(shade, RADIUS_ROW, p.selection, list);
+    } else if hovered {
         frame.rect_clipped(shade, RADIUS_ROW, p.hover, list);
     }
     let open = !app.git.commit.group_collapsed(group);

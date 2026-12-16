@@ -280,6 +280,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
     suggest::draw_suggest(app, frame);
     draw_tree_drag(app, frame);
+    draw_commit_drag(app, frame);
     draw_tab_drag(app, frame);
 
     // 新建工作树对话框覆盖整个窗口，打开时同样不绘制悬停提示。
@@ -444,6 +445,19 @@ fn draw_tree_drag(app: &App, frame: &mut Frame<'_>) {
     } else {
         draw_file_icon(frame, p, (icon_x + 1.5, cy), &drag.name, card);
     }
+}
+
+/// 绘制变更列表中正在拖动的文件跟随鼠标的小卡片，复用 [`draw_move_card`] 与文件树拖动一致。
+fn draw_commit_drag(app: &App, frame: &mut Frame<'_>) {
+    let Some(drag) = app.commit_dragging() else {
+        return;
+    };
+    let name = match drag.paths.len() {
+        1 => ellipsize(frame, &drag.name, app.fonts.ui, 240.0),
+        n => Cow::Owned(t!("workspace-tree-drag-items", count = n)),
+    };
+    let (card, icon_x, cy) = draw_move_card(app, frame, &name);
+    draw_file_icon(frame, &app.palette, (icon_x + 1.5, cy), &drag.name, card);
 }
 
 /// 绘制拖出标签栏的标签跟随鼠标的小卡片，样式同拖动文件树条目时的卡片。

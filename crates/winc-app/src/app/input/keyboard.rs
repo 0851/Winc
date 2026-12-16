@@ -141,6 +141,12 @@ impl App {
             return;
         }
         if matches!(event.logical_key, Key::Named(NamedKey::Escape))
+            && self.commit_dragging().is_some()
+        {
+            self.cancel_commit_drag();
+            return;
+        }
+        if matches!(event.logical_key, Key::Named(NamedKey::Escape))
             && self.pointer.drag == Drag::MarkdownBlock
         {
             self.cancel_markdown_block_drag();

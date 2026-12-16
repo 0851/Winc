@@ -4,6 +4,24 @@ use winc_config::{ChangelistNameError, RepoChangelists};
 
 use super::*;
 
+/// 判定为拖动的鼠标移动距离（逻辑像素），与文件树 `TreeDrag` 一致。
+const COMMIT_DRAG_THRESHOLD: f32 = 4.0;
+
+/// 变更列表中正在拖动的文件（仅勾选式且存在自定义列表时启用）。
+#[derive(Debug, Clone)]
+pub(crate) struct CommitDrag {
+    /// 拖动的文件列表（按在多选的文件上时为整个选区，否则仅该文件）。
+    pub paths: Vec<PathBuf>,
+    /// 单文件拖动时显示的短文件名。
+    pub name: String,
+    /// 按下时的窗口坐标（逻辑像素）。
+    origin: (f32, f32),
+    /// 是否超过拖动阈值。
+    pub active: bool,
+    /// 当前悬停的目标分组（`Changes` 或 `Custom(id)`）；放回原组或不在有效组上时为 `None`。
+    pub target: Option<CommitGroup>,
+}
+
 /// 将绝对路径 `path` 转为相对仓库根目录 `root` 的路径。
 pub(in crate::app::git) fn relative_path(root: &Path, path: &Path) -> PathBuf {
     path.strip_prefix(root).unwrap_or(path).to_path_buf()
@@ -415,6 +433,144 @@ impl App {
         self.git.commit.layout += 1;
         self.persist_changelists(&root);
         self.request_redraw();
+    }
+
+    /// 正在进行的变更列表文件拖动（未超过阈值时为 `None`）。
+    pub(crate) fn commit_dragging(&self) -> Option<&CommitDrag> {
+        self.git.commit.drag.as_ref().filter(|d| d.active)
+    }
+
+    /// 拖动中当前悬停的有效目标分组。
+    pub(crate) fn commit_drag_target(&self) -> Option<CommitGroup> {
+        self.commit_dragging().and_then(|d| d.target)
+    }
+
+    /// 按下改动列表中的第 `index` 个文件时准备拖动（仅勾选式且存在自定义列表时启用）。
+    pub(super) fn begin_commit_drag(&mut self, index: usize) {
+        if self.git.commit.staging() {
+            return;
+        }
+        let Some(root) = self.git.root.as_deref() else {
+            return;
+        };
+        if !self.git.commit.has_custom_changelists(root) {
+            return;
+        }
+        let Some(entry) = self.commit_entry(index).cloned() else {
+            return;
+        };
+        if entry.conflicted() {
+            return;
+        }
+        let paths: Vec<PathBuf> =
+            if self.commit_multi_selected() && self.commit_is_selected(&entry.path) {
+                self.commit_selection()
+            } else {
+                vec![entry.path.clone()]
+            };
+        let status = self.git.status.as_ref();
+        let paths: Vec<PathBuf> = paths
+            .into_iter()
+            .filter(|p| {
+                status
+                    .and_then(|s| s.entries.iter().find(|e| e.path == *p))
+                    .is_some_and(|e| !e.conflicted())
+            })
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        let name = entry
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.git.commit.drag = Some(CommitDrag {
+            paths,
+            name,
+            origin: self.pointer.mouse,
+            active: false,
+            target: None,
+        });
+    }
+
+    /// 鼠标移动时更新变更列表拖动状态与目标分组。
+    pub(in crate::app) fn drag_commit_item(&mut self, x: f32, y: f32) {
+        let Some(drag) = self.git.commit.drag.as_mut() else {
+            return;
+        };
+        if !drag.active {
+            if (x - drag.origin.0).hypot(y - drag.origin.1) < COMMIT_DRAG_THRESHOLD {
+                return;
+            }
+            drag.active = true;
+        }
+        let target = self.commit_drag_group_at(x, y);
+        if let Some(drag) = self.git.commit.drag.as_mut() {
+            drag.target = target;
+        }
+        self.request_redraw();
+    }
+
+    /// 计算窗口坐标 `(x, y)` 处可投放的有效变更列表分组；所有被拖文件已在该组时返回 `None`。
+    fn commit_drag_group_at(&self, x: f32, y: f32) -> Option<CommitGroup> {
+        let root = self.git.root.as_deref()?;
+        let drag = self.git.commit.drag.as_ref()?;
+        let hit = crate::layout::hit(&self.hits.commit, x, y)?;
+        let group = match hit {
+            CommitTarget::Group(g) | CommitTarget::GroupCheck(g) => Some(g),
+            CommitTarget::Dir(row) | CommitTarget::DirCheck(row) => {
+                self.commit_rows().group_of(row)
+            }
+            CommitTarget::File(i) | CommitTarget::Check(i) => {
+                let entry = self.commit_entry(i)?;
+                if entry.conflicted() {
+                    None
+                } else {
+                    match self.git.commit.file_changelist(root, &entry.path) {
+                        Some(id) => Some(CommitGroup::Custom(id)),
+                        None if entry.untracked() => None,
+                        None => Some(CommitGroup::Changes),
+                    }
+                }
+            }
+            _ => None,
+        }?;
+        let target_id = match group {
+            CommitGroup::Changes => None,
+            CommitGroup::Custom(id) => Some(id),
+            _ => return None,
+        };
+        let moves_any = drag
+            .paths
+            .iter()
+            .any(|p| self.git.commit.file_changelist(root, p) != target_id);
+        moves_any.then_some(group)
+    }
+
+    /// 松开鼠标左键时完成变更列表拖动。
+    pub(in crate::app) fn release_commit_item(&mut self) {
+        let Some(drag) = self.git.commit.drag.take() else {
+            return;
+        };
+        if drag.active
+            && let Some(group) = drag.target
+            && let Some(root) = self.git.root.clone()
+        {
+            let target = match group {
+                CommitGroup::Custom(id) => Some(id),
+                _ => None,
+            };
+            self.move_paths_to_changelist(root, drag.paths, target);
+        }
+        self.request_redraw();
+    }
+
+    /// 取消正在进行的变更列表拖动。
+    pub(in crate::app) fn cancel_commit_drag(&mut self) {
+        if self.git.commit.drag.take().is_some() {
+            self.request_redraw();
+        }
     }
 }
 
