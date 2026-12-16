@@ -142,8 +142,8 @@ pub struct Config {
     pub record_recent_files: Option<bool>,
     /// 新建的未命名文件的语言（语言的标识，如 `markdown`）；未设置时为纯文本。
     pub default_language: Option<String>,
-    /// 内置规则认不出的扩展名所用的语言（`editor.extensionLanguages`）：扩展名（小写，不带点）
-    /// → 语言的标识。内置规则认得的扩展名不受影响。
+    /// 扩展名所用的语言（`editor.extensionLanguages`）：扩展名（小写，不带点）→ 语言的标识。
+    /// 优先于内置规则对同一扩展名的识别。
     pub extension_languages: BTreeMap<String, String>,
     /// 向空的未命名纯文本文档粘贴时是否按内容识别语言，默认为是。
     pub detect_language_on_paste: Option<bool>,

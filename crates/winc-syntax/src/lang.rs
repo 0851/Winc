@@ -336,14 +336,14 @@ pub fn fence(info: &str) -> Option<&'static Language> {
         })
 }
 
-/// 用户为内置规则认不出的扩展名指定的语言：扩展名（小写）→ 语言。
+/// 用户为扩展名指定的语言：扩展名（小写）→ 语言。
 static EXTENSION_LANGUAGES: RwLock<BTreeMap<String, &'static Language>> =
     RwLock::new(BTreeMap::new());
 
 /// 设置用户为扩展名指定的语言，替换之前的设置；`pairs` 中每项为（扩展名，语言 id）。
 ///
-/// 设置对整个进程生效，只用于内置规则认不出的扩展名（见 [`unrecognized_extension`]）。扩展名
-/// 不区分大小写，认不出的语言 id 忽略。
+/// 设置对整个进程生效，优先于内置规则对同一扩展名的识别。扩展名不区分大小写，语言可写 id 或
+/// 名字（不区分大小写），认不出的语言忽略。
 pub fn set_extension_languages<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) {
     let table = (pairs.into_iter())
         .filter_map(|(extension, id)| Some((extension.to_ascii_lowercase(), find(id)?)))
@@ -468,14 +468,8 @@ impl FileAssociations {
     /// 内置规则识别语言。
     pub fn detect(&self, file_name: &str, first_line: &str) -> &'static Language {
         let ext = extension(file_name);
-        let user = ext.as_ref().and_then(|ext| {
-            EXTENSION_LANGUAGES
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(ext)
-                .copied()
-        });
-        user.or_else(|| self.names.get(file_name).copied())
+        user_language(file_name)
+            .or_else(|| self.names.get(file_name).copied())
             .or_else(|| self.compound_language(file_name))
             .or_else(|| {
                 ext.as_ref()
@@ -509,26 +503,33 @@ pub fn unrecognized_extension(file_name: &str) -> Option<String> {
     builtin(file_name).is_none().then(|| extension(file_name))?
 }
 
-/// 文件名 `file_name` 的扩展名（小写）；没有扩展名时返回 `None`，见 [`unrecognized_extension`]。
-fn extension(file_name: &str) -> Option<String> {
+/// 文件名 `file_name` 的扩展名（小写）；没有扩展名时返回 `None`。
+///
+/// 以点开头、此外没有点的名字（如 `.env`）没有扩展名。
+pub fn extension(file_name: &str) -> Option<String> {
     let (stem, extension) = file_name.rsplit_once('.')?;
     (!stem.is_empty() && !extension.is_empty()).then(|| extension.to_ascii_lowercase())
 }
 
-/// 按文件名识别语言：先按内置规则依次匹配完整文件名、扩展名（不区分大小写）和文件名开头，
-/// 认不出时按用户为扩展名指定的语言（见 [`set_extension_languages`]）。
+/// 按文件名识别语言：先按用户为扩展名指定的语言（见 [`set_extension_languages`]），再按内置规则
+/// 依次匹配完整文件名、扩展名（不区分大小写）和文件名开头。
 ///
 /// 都认不出时返回纯文本的规则。
 pub fn detect(file_name: &str) -> &'static Language {
-    builtin(file_name)
-        .or_else(|| {
-            let extension = extension(file_name)?;
-            let table = EXTENSION_LANGUAGES
-                .read()
-                .unwrap_or_else(PoisonError::into_inner);
-            table.get(&extension).copied()
-        })
+    user_language(file_name)
+        .or_else(|| builtin(file_name))
         .unwrap_or(&PLAIN)
+}
+
+/// 返回用户为文件名 `file_name` 的扩展名指定的语言。
+fn user_language(file_name: &str) -> Option<&'static Language> {
+    let table = EXTENSION_LANGUAGES
+        .read()
+        .unwrap_or_else(PoisonError::into_inner);
+    if table.is_empty() {
+        return None;
+    }
+    table.get(&extension(file_name)?).copied()
 }
 
 /// 按内置规则识别文件名 `file_name`；认不出时返回 `None`。

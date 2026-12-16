@@ -423,8 +423,8 @@ impl App {
         self.editor.redetect_active_language();
     }
 
-    /// 按配置 `editor.extensionLanguages` 重新识别语言：没有手动选过语言、扩展名内置规则认不出的
-    /// 文档改用该扩展名现在所用的语言。
+    /// 按配置 `editor.extensionLanguages` 重新识别语言：没有手动选过语言且有扩展名的文档改用
+    /// 该扩展名现在所用的语言，未指定时按内置规则识别。
     pub(in crate::app) fn extension_languages_changed(&mut self) {
         install_extension_languages(&self.config);
         for doc in &mut self.editor.documents {
@@ -433,7 +433,7 @@ impl App {
                 .map(String::from);
             if let Some(name) = name
                 && doc.chosen_language().is_none()
-                && winc_syntax::unrecognized_extension(&name).is_some()
+                && winc_syntax::extension(&name).is_some()
             {
                 doc.set_language(&name);
             }
