@@ -178,6 +178,10 @@ pub(super) enum Reason {
     EditOutside(&'static str),
     /// `winc/applyEdit` 的修改相互重叠。
     EditsOverlap,
+    /// `winc/applyEdit` 有多处修改设置了 `snippet`。
+    ManySnippets,
+    /// `winc/applyEdit` 中设置了 `snippet` 的修改，其 `text` 不是有效的代码片段语法。
+    BadSnippet,
     /// `winc/putImage` 的图片超过上限，值为图片的字节数和上限。
     ImageTooLarge { length: usize, limit: usize },
 }
@@ -218,6 +222,8 @@ impl Reason {
             Self::EditsTooLong => t!("plugin-log-code-edits-too-long").to_owned(),
             Self::EditOutside(field) => t!("plugin-log-code-edit-outside", field = *field),
             Self::EditsOverlap => t!("plugin-log-code-edits-overlap").to_owned(),
+            Self::ManySnippets => t!("plugin-log-code-edits-many-snippets").to_owned(),
+            Self::BadSnippet => t!("plugin-log-code-edit-bad-snippet").to_owned(),
             Self::ImageTooLarge { length, limit } => {
                 t!(
                     "plugin-log-code-image-too-large",
@@ -861,6 +867,8 @@ pub(super) struct TextEdit {
     pub(super) end: Position,
     /// 插入的文字。
     pub(super) text: String,
+    /// `text` 是否为 LSP 代码片段语法，展开后选中第一个制表位。
+    pub(super) snippet: bool,
 }
 
 /// 文本中的位置：行号和列号都从 1 起，列号按字符计。
@@ -954,13 +962,21 @@ fn apply_edit(params: &Json) -> Result<Request, Reason> {
             let end = (position(item.get("end")).filter(|end| *end >= start))
                 .ok_or_else(|| bad("end"))?;
             let text = (item.get("text").and_then(Json::as_str)).ok_or_else(|| bad("text"))?;
+            let snippet = match item.get("snippet") {
+                None => false,
+                Some(value) => value.as_bool().ok_or_else(|| bad("snippet"))?,
+            };
             Ok(TextEdit {
                 start,
                 end,
                 text: text.to_owned(),
+                snippet,
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if edits.iter().filter(|edit| edit.snippet).count() > 1 {
+        return Err(Reason::ManySnippets);
+    }
     if edits.iter().map(|edit| edit.text.len()).sum::<usize>() > PLUGIN_TEXT_LIMIT {
         return Err(Reason::EditsTooLong);
     }

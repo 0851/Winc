@@ -203,7 +203,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(37.0)),
+        ("revision", Json::Number(38.0)),
         ("documentView", code::views::capability()),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
@@ -349,6 +349,10 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/paste", "page tab id mime data"),
                 ("winc/drop", "page tab id paths"),
                 ("winc/chooseFile", "title extensions multiple paths"),
+                (
+                    "winc/applyEdit",
+                    "document revision edits edits.start edits.end edits.text edits.snippet",
+                ),
                 ("winc/input", "tab version"),
                 ("winc/change", "tab version"),
                 ("winc/viewLayout", "view snapshot page tab id input"),

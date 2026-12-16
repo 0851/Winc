@@ -1034,6 +1034,8 @@ plugin-log-code-too-many-edits = winc/applyEdit accepts at most { $count } edits
 plugin-log-code-edits-too-long = the inserted text in "edits" of winc/applyEdit exceeds 16 MiB
 plugin-log-code-edit-outside = an edit of winc/applyEdit has a "{ $field }" outside the text
 plugin-log-code-edits-overlap = the edits of winc/applyEdit overlap
+plugin-log-code-edits-many-snippets = at most one edit of winc/applyEdit may set "snippet"
+plugin-log-code-edit-bad-snippet = the "text" of the snippet edit of winc/applyEdit is not valid snippet syntax
 plugin-log-code-lsp-method = winc/lspRequest does not send { $method }. Winc handles initialization, shutdown and document synchronization itself, and method names are limited to 128 bytes
 plugin-log-code-lsp-no-server = the document has no attached language server with that name
 plugin-log-code-lsp-timeout = the language server did not answer in time
@@ -1053,6 +1055,7 @@ plugin-log-code-open-elsewhere = { $target } is open in another window
 plugin-log-code-too-many-changes = there are too many unreviewed changes, keep or reject some first
 plugin-log-code-no-baseline = there is no recorded change for { $target }
 plugin-log-code-document-changed = the document was closed or changed since the plugin read it
+plugin-log-code-edit-snippet-target = a snippet edit of winc/applyEdit needs the document to be the active tab and not opened in large file mode
 plugin-log-code-edit-no-interaction = edits are only allowed once within 30 seconds after a click on the plugin, an action or a page you opened
 plugin-log-code-dropped =
     { $count ->

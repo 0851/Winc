@@ -40,13 +40,39 @@ impl App {
         span: Option<Range<usize>>,
         additional: Vec<Change>,
     ) -> Option<()> {
+        self.insert_snippet_at(snippet, span, additional, false)
+    }
+
+    /// 只在主选区的 `span` 处插入已解析的代码片段，其余光标不展开片段，修改后随之取消。
+    /// `additional` 是按起点从后向前排列、位置均指修改之前文本的其他修改，与片段在同一事务中应用。
+    pub(in crate::app) fn insert_snippet_once(
+        &mut self,
+        snippet: &Snippet,
+        span: Range<usize>,
+        additional: Vec<Change>,
+    ) -> Option<()> {
+        self.insert_snippet_at(snippet, Some(span), additional, true)
+    }
+
+    /// 插入已解析的代码片段，`primary_only` 为真时只处理主选区。
+    fn insert_snippet_at(
+        &mut self,
+        snippet: &Snippet,
+        span: Option<Range<usize>>,
+        additional: Vec<Change>,
+        primary_only: bool,
+    ) -> Option<()> {
         self.sync_snippet();
         let doc = self
             .editor
             .active()
             .filter(|d| d.readonly_reason().is_none())?;
         let rope = doc.text().rope()?;
-        let (selections, primary) = doc.selections();
+        let (selections, primary) = if primary_only {
+            (vec![doc.selection], 0)
+        } else {
+            doc.selections()
+        };
         let mut shared = variables::Shared::default();
         let root = self.editor.root();
         let mut fragments = Vec::new();
@@ -98,7 +124,7 @@ impl App {
                 Some(fragment),
             ));
         }
-        edits.sort_by_key(|(edit, _)| edit.start);
+        edits.sort_by_key(|(edit, _)| (edit.start, edit.removed.len()));
         let mut end = 0;
         let mut delta = 0;
         for (change, fragment) in &mut edits {

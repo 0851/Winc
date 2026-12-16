@@ -215,6 +215,71 @@ fn apply_edit_checks_the_revision_and_is_one_undo_step() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 设置了 `snippet` 的修改展开为代码片段：其余修改作为纯文本一起应用，光标选中第一个制表位，
+/// Tab 移到下一个制表位，一次撤销恢复原文。有多处片段修改或片段语法无效的请求被拒绝，文本不变。
+#[test]
+fn apply_edit_expands_one_snippet_and_tab_moves_between_stops() {
+    use winit::keyboard::{Key, NamedKey};
+    let dir = sample_folder("settings-plugin-code-apply-edit-snippet");
+    let (mut app, document, revision) = editor_with_plugin(&dir);
+    let original = whole_text(&app);
+    let snippet = |from, to, source: &str| {
+        let mut edit = edit(2.0, from, to, source);
+        if let Json::Object(fields) = &mut edit {
+            fields.insert("snippet".into(), Json::Bool(true));
+        }
+        edit
+    };
+    let apply = |id: f64, edits: Vec<Json>| {
+        let params = Json::object([
+            ("document", document.clone()),
+            ("revision", Json::Number(revision)),
+            ("edits", Json::Array(edits)),
+        ]);
+        request(Json::Number(id), "winc/applyEdit", params)
+    };
+    let error = |app: &mut App| {
+        let reply = last_reply(app);
+        reply.get("error").and_then(|e| e.get("code")?.as_number())
+    };
+    app.plugin_page_event("acme.a", "main", PageEvent::Click("go".into()));
+
+    let two = vec![snippet(5.0, 13.0, "a${1}"), snippet(14.0, 15.0, "b")];
+    app.code_message("acme.a", &apply(1.0, two));
+    assert_eq!(error(&mut app), Some(-32602.0));
+    let broken = vec![snippet(5.0, 13.0, "${1:a")];
+    app.code_message("acme.a", &apply(2.0, broken));
+    assert_eq!(error(&mut app), Some(-32602.0));
+    assert_eq!(whole_text(&app), original);
+
+    let edits = vec![
+        edit(1.0, 4.0, 8.0, "start"),
+        snippet(5.0, 13.0, "log!(${1:left}, ${2:right})$0"),
+    ];
+    app.code_message("acme.a", &apply(3.0, edits));
+    let reply = last_reply(&mut app);
+    let applied = reply.get("result").and_then(|r| r.get("applied"));
+    assert_eq!(applied, Some(&Json::Bool(true)), "{reply:?}");
+    let text = whole_text(&app);
+    assert_eq!(text, "fn start() {\n    log!(left, right)(\"hello\");\n}\n");
+    let at = |needle: &str| {
+        let start = text.find(needle).unwrap();
+        let start = text[..start].chars().count();
+        start..start + needle.chars().count()
+    };
+    let selected = |app: &App| {
+        let selection = app.editor.active().unwrap().selection;
+        selection.from()..selection.to()
+    };
+    assert_eq!(selected(&app), at("left"));
+    assert!(app.snippet_key(&Key::Named(NamedKey::Tab)));
+    assert_eq!(selected(&app), at("right"));
+
+    app.run(winc_editor::Command::Undo);
+    assert_eq!(whole_text(&app), original);
+    delete_for_test(&dir).unwrap();
+}
+
 /// 关闭时补入的行尾换行须在保存和关闭通知之前同步。
 #[test]
 fn followed_document_syncs_final_newline_before_save_and_close() {

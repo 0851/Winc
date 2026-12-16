@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use winc_core::edit::{Change, EditKind, Transaction};
 use winc_editor::shell::PLUGIN_TEXT_LIMIT;
+use winc_editor::snippet::Snippet;
 use winc_editor::{Content, Document, DocumentId};
 
 use super::messages::{self, EditRequest, Position, Reason, Request};
@@ -33,6 +34,8 @@ pub(super) enum Failure {
     ReadOnly(&'static str),
     /// 没有可用的用户操作。
     NoInteraction,
+    /// 代码片段修改的文档不是当前标签，或以大文件模式打开。
+    SnippetTarget,
     /// 页面不可见或不再是最近操作的目标。
     PageDenied,
     /// 输入法仍在组字。
@@ -47,7 +50,7 @@ impl Failure {
         match self {
             Self::Params(_) => messages::INVALID_PARAMS,
             Self::TooLarge => DOCUMENT_TOO_LARGE,
-            Self::Changed => DOCUMENT_CHANGED,
+            Self::Changed | Self::SnippetTarget => DOCUMENT_CHANGED,
             Self::ReadOnly(_) => READ_ONLY,
             Self::NoInteraction => NO_INTERACTION,
             Self::PageDenied => host::DENIED,
@@ -66,6 +69,7 @@ impl Failure {
             Self::PageDenied => t!("plugin-page-navigation-denied").to_owned(),
             Self::Composing => t!("plugin-page-navigation-composing").to_owned(),
             Self::NoInteraction => t!("plugin-log-code-edit-no-interaction").to_owned(),
+            Self::SnippetTarget => t!("plugin-log-code-edit-snippet-target").to_owned(),
             Self::Busy => t!("plugin-log-code-busy", count = language::MAX_CALLS),
         }
     }
@@ -338,6 +342,10 @@ impl App {
     /// 执行插件 `plugin` 的 `winc/applyEdit`：全部修改作为一个撤销单元应用，主光标移到按位置
     /// 最后一处修改插入的文字末尾。
     ///
+    /// 至多一处修改设置了 `snippet`：其余修改按纯文本应用，该处按代码片段展开，光标改为选中
+    /// 第一个制表位，片段随之成为当前的片段会话，其他光标被舍弃。同一位置的纯文本插入排在
+    /// 片段之前。
+    ///
     /// 检查都通过之后才用掉用户操作的编辑许可。
     fn code_apply_edit(
         &mut self,
@@ -375,13 +383,40 @@ impl App {
             let start = start.ok_or(Failure::Params(Reason::EditOutside("start")))?;
             let end = offset(content, edit.end);
             let end = end.ok_or(Failure::Params(Reason::EditOutside("end")))?;
-            edits.push((start..end, edit.text.as_str()));
+            edits.push((start..end, edit.text.as_str(), edit.snippet));
         }
         // 同一位置的插入保持请求中的先后。
-        edits.sort_by_key(|(range, _)| (range.start, range.end));
+        edits.sort_by_key(|(range, ..)| (range.start, range.end));
         if (edits.windows(2)).any(|pair| pair[1].0.start < pair[0].0.end) {
             return Err(Failure::Params(Reason::EditsOverlap));
         }
+        if let Some(at) = edits.iter().position(|edit| edit.2) {
+            if content.rope().is_none() || self.editor.active().is_none_or(|doc| doc.id != id) {
+                return Err(Failure::SnippetTarget);
+            }
+            let snippet = Snippet::parse_checked(edits[at].1);
+            let snippet = snippet.ok_or(Failure::Params(Reason::BadSnippet))?;
+            let (span, ..) = edits.remove(at);
+            // 其他修改从后向前排列，位置均指修改之前的文本。
+            let others: Vec<_> = (edits.iter().rev())
+                .map(|(range, inserted, _)| Change {
+                    start: range.start,
+                    removed: content.substring(range.start, range.end),
+                    inserted: (*inserted).to_owned(),
+                })
+                .collect();
+            if !receipt.valid() {
+                return Err(Failure::Changed);
+            }
+            process.edit_grant = None;
+            self.insert_snippet_once(&snippet, span, others)
+                .ok_or(Failure::Changed)?;
+            self.reset_blink();
+            return Ok(Json::object([("applied", Json::Bool(true))]));
+        }
+        let edits: Vec<_> = (edits.into_iter())
+            .map(|(range, inserted, _)| (range, inserted))
+            .collect();
         let Some(changes) = changes(content, &edits) else {
             return Ok(Json::object([("applied", Json::Bool(true))]));
         };
