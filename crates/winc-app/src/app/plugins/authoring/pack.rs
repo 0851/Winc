@@ -1,6 +1,7 @@
 //! `winc plugin pack`：检查插件目录，没有错误时把插件可用的文件写成可安装的 zip 压缩包。
 //!
-//! 包中只有 `plugin.json`、`locales/` 中的语言文件、清单引用的文件、顶层的 `OVERVIEW.md` 与
+//! 包中只有 `plugin.json`、`locales/` 中的语言文件、清单引用的文件（包括命令、列出候选值的
+//! 命令和进程权限以 `${plugin:dir}/` 引用的文件）、顶层的 `OVERVIEW.md` 与
 //! `OVERVIEW.<语言>.md`（例如 `OVERVIEW.zh-CN.md`），以及顶层以 `README`、`CHANGELOG`、
 //! `LICENSE` 开头的文件，都位于包的根目录。以点号开头的文件、符号链接及其后的文件不打包。
 //! 条目按路径排序，修改时间固定，相同的文件总是得到相同的压缩包。
@@ -96,7 +97,14 @@ fn files(root: &Path, plugin: &Plugin) -> Result<Vec<String>, String> {
             }
         }
     }
-    for path in referenced(plugin) {
+    // 命令引用的目录不打包，引用的文件与其他引用的文件一样须能打包。
+    let commands = plugin.command_files();
+    let command_files = (commands.iter())
+        .filter(|path| !fs::symlink_metadata(root.join(path)).is_ok_and(|meta| meta.is_dir()));
+    for path in referenced(plugin)
+        .into_iter()
+        .chain(command_files.map(PathBuf::as_path))
+    {
         let name = path.to_string_lossy().replace('\\', "/");
         if !packable(root, path) {
             return Err(t!("cmd-cli-plugin-pack-unpackable", file = name));

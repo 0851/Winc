@@ -102,6 +102,47 @@ pub fn references(mut text: &str) -> impl Iterator<Item = (&str, Option<Referenc
     })
 }
 
+/// 命令行中引用插件内文件的写法，后接文件在插件目录内的相对路径。
+const PLUGIN_FILE_PREFIX: &str = "${plugin:dir}/";
+
+/// 返回文字中以 `${plugin:dir}/` 引用的插件内相对路径，按出现顺序。
+///
+/// `shell` 为真时文字是交给 shell 的命令行，路径在引号之外的空白、引号和 shell 运算符处
+/// 结束，引号之内在匹配的引号处结束。否则文字是一个程序或一个参数，路径延伸到文字末尾。
+/// 路径含有其他变量、不是有效的相对路径或某一段以 `.` 开头时不返回。以 `.` 开头的路径不会
+/// 打包，指向的是安装后才出现的文件。
+pub(super) fn plugin_files(text: &str, shell: bool) -> Vec<&str> {
+    let mut files = Vec::new();
+    let mut quote = None;
+    for (at, c) in text.char_indices() {
+        if shell {
+            match (quote, c) {
+                (None, '"' | '\'') => quote = Some(c),
+                (Some(open), _) if open == c => quote = None,
+                _ => {}
+            }
+        }
+        if !text[at..].starts_with(PLUGIN_FILE_PREFIX) {
+            continue;
+        }
+        let rest = &text[at + PLUGIN_FILE_PREFIX.len()..];
+        let end = if !shell {
+            rest.len()
+        } else if let Some(open) = quote {
+            rest.find(open).unwrap_or(rest.len())
+        } else {
+            rest.find(|c: char| c.is_whitespace() || "\"'`;|&<>()".contains(c))
+                .unwrap_or(rest.len())
+        };
+        let path = &rest[..end];
+        let hidden = path.split(['/', '\\']).any(|part| part.starts_with('.'));
+        if !path.contains("${") && !hidden && super::relative_path(path).is_some() {
+            files.push(path);
+        }
+    }
+    files
+}
+
 /// 替换引用，其他文字保持原样。任一变量没有值时返回 `None`。
 pub fn substitute(
     text: &str,

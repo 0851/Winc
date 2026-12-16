@@ -236,8 +236,9 @@ fn inspect(folder: &Path) -> Result<Report, String> {
     report.plugin = Some(plugin.clone());
     let references = authoring::locale_references(&text);
     // 不存在的文件报告在清单中引用它的字段，读取这些文件时的问题不再报告。
-    let files: BTreeSet<String> = referenced(&plugin)
-        .iter()
+    let commands = plugin.command_files();
+    let files: BTreeSet<String> = (referenced(&plugin).into_iter())
+        .chain(commands.iter().map(PathBuf::as_path))
         .map(|path| path.to_string_lossy().into_owned())
         .collect();
     let root = report.root.clone();

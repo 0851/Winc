@@ -145,6 +145,60 @@ fn plugin_pack_is_reproducible_and_installs_through_the_installer() {
 }
 
 #[cfg(unix)]
+#[test]
+fn plugin_pack_includes_files_that_commands_refer_to() {
+    let dir = search_folder("plugin-cli-pack-commands");
+    let folder = dir.join("work");
+    fs::create_dir_all(folder.join("bin")).unwrap();
+    let manifest = r#"{
+  "id": "acme.tool", "name": "Tool", "version": "0.1.0", "winc": ">=0.2.0",
+  "permissions": [{"kind": "process", "command": "${plugin:dir}/bin/tool", "args": []}],
+  "contributes": {"commands": [
+    {"id": "run", "title": "Run", "command": "${plugin:dir}/bin/tool", "args": [],
+     "shell": false, "in": "background"}
+  ]}
+}"#;
+    fs::write(folder.join("plugin.json"), manifest.as_bytes()).unwrap();
+    let output = dir.join("out.zip");
+    let pack = || {
+        run(&Command::Pack {
+            folder: Some(folder.clone()),
+            output: Some(output.clone()),
+        })
+    };
+
+    let (code, out, _) = pack();
+    assert_eq!(code, 1);
+    // 权限与命令各报告一处，位置在引用路径的字符串上。
+    let reported: Vec<&str> = out
+        .lines()
+        .filter(|line| line.contains("bin/tool"))
+        .collect();
+    let folder_manifest = folder.join("plugin.json").display().to_string();
+    assert_eq!(reported.len(), 2, "{out}");
+    assert!(
+        reported[0].starts_with(&format!("{folder_manifest}:3:")),
+        "{out}"
+    );
+    assert!(
+        reported[1].starts_with(&format!("{folder_manifest}:5:")),
+        "{out}"
+    );
+    assert!(!fs::exists(&output));
+
+    fs::write(folder.join("bin/tool"), b"#!/bin/sh\n").unwrap();
+    set_mode(&folder.join("bin/tool"), 0o755);
+    let (code, out, err) = pack();
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    let bytes = fs::read(&output).unwrap();
+    let zip = Archive::open(&bytes).unwrap();
+    let names: Vec<&str> = zip.names().collect();
+    assert_eq!(names, ["bin/tool", "plugin.json"]);
+    assert!(zip.is_executable(0));
+    delete_for_test(&dir).unwrap();
+}
+
+#[cfg(unix)]
 #[allow(clippy::disallowed_methods, reason = "只修改本机临时目录")]
 fn set_mode(path: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
