@@ -59,6 +59,16 @@ pub(super) fn draw_goto(app: &mut App, frame: &mut Frame<'_>) {
                 t!("workspace-rename-branch-placeholder"),
                 t!("workspace-rename-branch-hint").to_owned(),
             ),
+            crate::app::PromptKind::NewChangelist { .. } => (
+                t!("git-changelist-new-title"),
+                t!("git-changelist-new-placeholder"),
+                t!("git-changelist-new-hint").to_owned(),
+            ),
+            crate::app::PromptKind::RenameChangelist { .. } => (
+                t!("git-changelist-rename-title"),
+                t!("git-changelist-rename-placeholder"),
+                t!("git-changelist-rename-hint").to_owned(),
+            ),
             crate::app::PromptKind::NewTag { at } => (
                 t!("workspace-tag-title"),
                 t!("workspace-tag-placeholder"),

@@ -11,6 +11,16 @@ impl App {
             MenuCommand::PluginContribution(index) => {
                 MenuLabel::plain(self.plugin_menu_title(index))
             }
+            MenuCommand::CommitChangelistMove(Some(id)) => {
+                let name = self
+                    .git
+                    .root
+                    .as_deref()
+                    .and_then(|r| self.git.commit.repo_changelists(r))
+                    .and_then(|c| c.list(id))
+                    .map_or("", |l| l.name.as_str());
+                MenuLabel::plain(name)
+            }
             MenuCommand::PluginButton(index) => MenuLabel::plain(&self.plugin_button_title(index)),
             MenuCommand::Language(index)
             | MenuCommand::UseLanguage(index)

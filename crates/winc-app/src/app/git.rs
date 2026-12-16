@@ -965,6 +965,9 @@ impl App {
             None => {
                 if let Some(root) = self.git.root.clone() {
                     self.git.commit.restore_draft(&root);
+                    if !carrying {
+                        self.git.commit.restore_picks_for(&root);
+                    }
                 }
             }
         }
@@ -1325,6 +1328,12 @@ impl App {
                             .as_ref()
                             .is_some_and(|old| old.entries.is_empty() && old.oid == status.oid);
                     let old = self.git.status.replace(status);
+                    if let (Some(root), Some(status)) =
+                        (self.git.root.clone(), self.git.status.as_ref())
+                        && self.git.commit.sync_status_to_active(&root, status)
+                    {
+                        self.persist_changelists(&root);
+                    }
                     if !both_clean {
                         self.git_count_lines();
                     }

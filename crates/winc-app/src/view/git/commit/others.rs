@@ -487,10 +487,14 @@ fn draw_other_group(
 ) {
     let p = &*app.palette;
     let staging = app.git.commit.staging();
-    let summary = app.other_status(repo, |_, status| {
+    let summary = app.other_status(repo, |root, status| {
         let mut count = 0usize;
         let (mut added, mut removed) = (0usize, 0usize);
-        for entry in status.entries.iter().filter(|e| group.holds(e, staging)) {
+        for entry in status
+            .entries
+            .iter()
+            .filter(|e| app.git.commit.other_group_holds(root, group, e))
+        {
             count += 1;
             if let Some((a, r)) =
                 file_line_stats(status, entry, staging, group == OtherGroup::Staged)
@@ -530,22 +534,30 @@ fn draw_other_group(
             CommitTarget::OtherGroupFiles(repo, group),
         ));
     }
-    let title = group.title();
+    let root = app.git.repositories.get(repo).map(|p| p.as_path());
+    let active = root.is_some_and(|r| app.git.commit.is_other_active_group(r, group));
+    let title = root
+        .map(|r| app.git.commit.other_group_title(r, group))
+        .unwrap_or_else(|| group.title().to_owned());
     let title_x = check + ICON;
-    ui_text_small(frame, app, title_x, band, title, p.text_muted, list);
+    let title_color = if active { p.text } else { p.text_muted };
+    ui_text_small(frame, app, title_x, band, &title, title_color, list);
+    let mut title_w = frame.measure(Font::ui(app.fonts.ui_small), &title);
+    if active {
+        let tag = format!(" · {}", t!("git-changelist-active"));
+        ui_text_small(frame, app, title_x + title_w, band, &tag, p.text_dim, list);
+        title_w += frame.measure(Font::ui(app.fonts.ui_small), &tag);
+    }
     if hovered {
         let strip = actions_home(band, actions.len(), tail);
         draw_row_actions(app, frame, (strip, actions), list, hits);
-    } else {
-        let title_w = frame.measure(Font::ui(app.fonts.ui_small), title);
-        if let Some(stat) = LineStatLayout::place(
-            app,
-            frame,
-            stats,
-            (title_x, title_w, stat_right(band, tail)),
-        ) {
-            stat.draw(app, frame, band, 1.0, list);
-        }
+    } else if let Some(stat) = LineStatLayout::place(
+        app,
+        frame,
+        stats,
+        (title_x, title_w, stat_right(band, tail)),
+    ) {
+        stat.draw(app, frame, band, 1.0, list);
     }
     hits.push((band.intersect(list), row));
 }

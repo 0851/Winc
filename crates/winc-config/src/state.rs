@@ -169,6 +169,8 @@ pub struct State {
     /// 各仓库收藏的 Git 分支：键为仓库根目录，值为 `(是否远程, 分支名)` 列表；所有窗口共用，
     /// 下次启动沿用。
     pub favorite_branches: BTreeMap<PathBuf, Vec<(bool, String)>>,
+    /// 各仓库的自定义本地变更列表与勾选式提交下的勾选状态；键为仓库根目录，仅保存在本机。
+    pub changelists: BTreeMap<PathBuf, RepoChangelists>,
     /// PDF 预览是否隐藏页面缩略图栏；默认显示。所有窗口共用，下次启动沿用。
     pub pdf_thumbnails_hidden: bool,
     /// Markdown 预览左侧的标题列表是否钉住、一直展开；默认只在鼠标停留时展开。所有窗口共用，
@@ -678,6 +680,7 @@ impl State {
             }
         }
         state.favorite_branches = favorite_branches(root.get("favoriteBranches"));
+        state.changelists = changelists::read_changelists(root.get("changelists"));
 
         // 旧格式只记单个 `session`，即上次退出时的目录。
         if let Some(old) =
@@ -827,6 +830,9 @@ impl State {
             if !repos.is_empty() {
                 fields.push(("favoriteBranches", Json::Object(repos)));
             }
+        }
+        if let Some(json) = changelists::changelists_json(&self.changelists) {
+            fields.push(("changelists", json));
         }
         if let Some(all) = self.commit_all_repositories {
             fields.push(("commitAllRepositories", Json::Bool(all)));
@@ -1529,6 +1535,7 @@ fn window_frame(json: &std::collections::BTreeMap<String, Json>) -> Option<Windo
 }
 
 mod aux_layout;
+mod changelists;
 mod chosen;
 mod places;
 mod plugin_inputs;
@@ -1541,6 +1548,7 @@ mod session;
 mod terminal;
 pub mod writer;
 pub use aux_layout::{AuxKind, AuxPanel, AuxSearch, AuxSession};
+pub use changelists::{Changelist, ChangelistNameError, RepoChangelists};
 pub use places::{FilePlace, MAX_PLACES};
 use places::{read_file_places, write_file_places};
 pub use plugin_inputs::MAX_PLUGIN_INPUT_PROJECTS;

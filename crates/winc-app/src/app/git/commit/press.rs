@@ -180,9 +180,12 @@ impl App {
                 let Some(status) = self.git.status.as_ref() else {
                     return;
                 };
-                let on = self.git.commit.group_state(status, group) != Some(true);
-                let staging = self.git.commit.staging();
-                let held = status.entries.iter().filter(|e| group.holds(e, staging));
+                let root = self.git.root.as_deref();
+                let on = self.git.commit.group_state_in(root, status, group) != Some(true);
+                let held = status
+                    .entries
+                    .iter()
+                    .filter(|e| self.git.commit.group_holds(root, group, e));
                 let paths: Vec<PathBuf> = held.map(|e| e.path.clone()).collect();
                 self.set_commit_checked(&paths, on);
             }

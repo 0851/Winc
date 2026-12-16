@@ -709,6 +709,16 @@ pub enum MenuCommand {
     CommitRun,
     /// 提交视图的「⋯」：放弃全部已跟踪文件的更改（先确认）。
     CommitDiscardAll,
+    /// 提交视图：新建自定义变更列表。
+    CommitChangelistNew,
+    /// 提交视图：重命名自定义变更列表。
+    CommitChangelistRename,
+    /// 提交视图：删除自定义变更列表（不丢弃文件修改，文件回到默认列表）。
+    CommitChangelistDelete,
+    /// 提交视图：设为活动变更列表。
+    CommitChangelistSetActive,
+    /// 提交视图：将选中文件移动到指定变更列表（`None` 为默认列表）。
+    CommitChangelistMove(Option<u32>),
     /// 变更列表中放弃当前仓库已勾选文件的更改（先确认）。
     CommitDiscardChecked,
     /// 提交视图的「⋯」：变更列表里勾上（为真）或取消勾选全部文件。
