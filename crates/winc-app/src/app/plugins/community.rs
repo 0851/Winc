@@ -264,18 +264,6 @@ fn fetch_community_plugins(locale: Locale) -> CommunityOutcome {
     }
 }
 
-fn format_meta(stars: u64, pushed_at: &str) -> String {
-    if pushed_at.is_empty() {
-        t!("settings-plugin-community-stars", stars = stars)
-    } else {
-        t!(
-            "settings-plugin-community-meta",
-            stars = stars,
-            date = pushed_at
-        )
-    }
-}
-
 impl App {
     /// 返回社区插件列表当前是否正在加载。
     pub(crate) fn community_loading(&self) -> bool {
@@ -319,7 +307,11 @@ impl App {
         plugins.community.locale = Some(locale);
         self.settings.community_request += 1;
         let request_id = self.settings.community_request;
+        self.settings.community_readme_cache.clear();
+        self.settings.community_overview_cache.clear();
+        self.settings.plugin_md_layout = None;
         self.refresh_community_view();
+        self.start_plugin_detail_fade();
         self.request_redraw();
         if let Some(proxy) = self.link.proxy.clone() {
             winc_editor::background::spawn_blocking(move || {
@@ -415,6 +407,8 @@ impl App {
             _ => return,
         }
         self.refresh_community_view();
+        self.start_plugin_detail_fade();
+        self.ensure_community_inline_readme(self.settings.listed.selected_community);
         self.request_redraw();
         // 加载期间界面语言又变了时，列表按加载开始时的语言解析，补做一次。
         self.relocalize_community();
@@ -436,7 +430,6 @@ impl App {
                     .map(|item| {
                         let installed = self.community_repo_plugin(&item.clone_url);
                         let plugin = installed.and_then(|index| self.plugin_at(index));
-                        let meta = format_meta(item.stars, &item.pushed_at);
                         let found = item.localized.as_ref();
                         let title = plugin
                             .map(InstalledPlugin::name)
@@ -446,10 +439,8 @@ impl App {
                             title: title.unwrap_or(&item.full_name).into(),
                             full_name: item.full_name.clone(),
                             description: description.unwrap_or(&item.description).to_owned(),
-                            meta: match title {
-                                Some(_) => format!("{} · {meta}", item.full_name),
-                                None => meta,
-                            },
+                            stars: item.stars,
+                            pushed_at: item.pushed_at.clone(),
                             installed,
                             update: plugin.is_some_and(|plugin| self.plugin_update_hint(plugin).0),
                         }
@@ -536,7 +527,32 @@ impl App {
         if update {
             self.update_plugin_at(plugin);
         } else {
-            self.open_plugin_settings(plugin);
+            let prev = self.settings.listed.plugin_tab;
+            self.settings.listed.plugin_tab = crate::layout::PluginTab::Installed;
+            self.settings.listed.selected_installed = plugin;
+            self.settings.listed.installed_detail_tab = if self
+                .settings
+                .listed
+                .plugin_values
+                .get(plugin)
+                .is_some_and(|v| !v.is_empty())
+                || self.settings.listed.plugin_has_inputs(plugin)
+            {
+                crate::layout::InstalledDetailTab::Settings
+            } else {
+                crate::layout::InstalledDetailTab::Overview
+            };
+            self.settings.scroll = 0.0;
+            self.settings.plugin_detail_scroll = 0.0;
+            if prev != crate::layout::PluginTab::Installed && self.animations_on() {
+                self.settings.plugin_tab_slide = Some((
+                    prev,
+                    crate::app::animation::Clock::new(crate::app::animation::DETAILS_FADE),
+                ));
+            }
+            self.prepare_installed_plugin_detail(plugin);
+            self.start_plugin_detail_fade();
+            self.request_redraw();
         }
     }
 

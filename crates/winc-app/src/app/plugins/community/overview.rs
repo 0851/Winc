@@ -354,6 +354,55 @@ impl App {
         });
     }
 
+    /// 仅在用户点击「包含插件」子标签时按需拉取并后台解析仓库内各插件的介绍（上限 12 条缓存）。
+    pub(in crate::app) fn ensure_community_inline_overview(&mut self, index: usize) {
+        let Some(item) = self.community_plugin_at(index) else {
+            return;
+        };
+        let full_name = item.full_name.clone();
+        if self
+            .settings
+            .community_overview_cache
+            .contains_key(&full_name)
+        {
+            return;
+        }
+        let Some(proxy) = self.link.proxy.clone() else {
+            return;
+        };
+        if self.settings.community_overview_cache.len() >= 12 {
+            self.settings.community_overview_cache.clear();
+        }
+        self.settings.community_overview_cache.insert(
+            full_name.clone(),
+            crate::app::settings::CommunityInlineReadme::Loading,
+        );
+        let locale = crate::current_locale();
+        winc_editor::background::spawn_blocking(move || {
+            let parsed = fetch_overview(&full_name, locale)
+                .map(|text| Arc::new(winc_preview::markdown::parse(&text)));
+            let event = PluginDocEvent::CommunityInlineOverview(full_name, parsed);
+            let _ = proxy.send_event(UserEvent::PluginDoc(Box::new(event)));
+        });
+    }
+
+    /// 市场右侧详情的「包含插件」取回并解析后写入缓存并刷新界面。
+    pub(in crate::app) fn community_inline_overview_loaded(
+        &mut self,
+        full_name: String,
+        result: Result<Arc<winc_preview::markdown::Markdown>, CommunityError>,
+    ) {
+        let entry = match result {
+            Ok(doc) => crate::app::settings::CommunityInlineReadme::Ready(doc),
+            Err(_) => crate::app::settings::CommunityInlineReadme::Failed,
+        };
+        self.settings
+            .community_overview_cache
+            .insert(full_name, entry);
+        self.start_plugin_body_fade();
+        self.request_redraw();
+    }
+
     /// 把取回的介绍换入标签 `id`，未能取回时标签中说明并提示原因。标签已经关闭时不再打开。
     pub(in crate::app) fn community_overview_loaded(
         &mut self,

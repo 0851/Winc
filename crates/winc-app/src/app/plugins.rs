@@ -718,6 +718,8 @@ impl App {
             self.settings.listed.plugin_inputs.clear();
             self.settings.listed.plugin_keys.clear();
             self.settings.listed.community = Default::default();
+            self.settings.local_readme_cache.clear();
+            self.settings.plugin_md_layout = None;
             self.sync_plugin_page();
         }
         let selected = self.settings.selected;
@@ -925,6 +927,8 @@ impl App {
         listed.plugin_details_page = pages;
         if changed {
             listed.sort_installed();
+            self.settings.local_readme_cache.clear();
+            self.settings.plugin_md_layout = None;
         }
         self.refresh_plugin_values();
         self.refresh_plugin_provides();
@@ -1092,6 +1096,14 @@ impl App {
         let layout = self.settings_layout();
         let anchor = if let Some(row) = layout.row(Setting::PluginHeader(index)) {
             crate::layout::plugin_header_menu_rect(row)
+        } else if let Some(rect) = layout.plugin_split.as_ref().and_then(|split| {
+            split
+                .detail_actions
+                .iter()
+                .find(|(_, part)| *part == SettingsPart::PluginMenu(index))
+                .map(|&(rect, _)| rect)
+        }) {
+            rect
         } else if let Some(row) = layout.row(Setting::Plugin(index)) {
             crate::layout::plugin_row_menu_rect(row)
         } else {

@@ -23,7 +23,7 @@ impl App {
     /// 程序在项目所在的主机上查找（没有项目时在本机），先查插件各工具 `localBin` 列出的目录，
     /// 再查 `PATH`。
     pub(in crate::app) fn look_up_plugin_requires(&mut self, force: bool) {
-        let page = self.settings.listed.plugin_page;
+        let page = self.active_plugin_detail_index();
         let listed = page.and_then(|index| Some((index, self.plugin_page_needs(index)?)));
         let Some((index, (needs, bins))) = listed else {
             self.settings.listed.plugin_required = None;

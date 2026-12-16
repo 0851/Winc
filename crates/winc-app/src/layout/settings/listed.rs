@@ -33,6 +33,15 @@ pub struct Listed {
     /// 打开着的插件未开启时「按钮与命令」一组标题下方的说明。
     pub(crate) plugin_shown_note: Option<String>,
     pub(crate) plugin_filter: String,
+    pub(crate) plugin_tab: PluginTab,
+    /// 「市场」右侧详情区的当前子标签（详情 / 包含插件）。
+    pub(crate) market_detail_tab: MarketDetailTab,
+    /// 「已安装」右侧详情区的当前子标签（概览 / 设置 / 快捷键 / 运行记录）。
+    pub(crate) installed_detail_tab: InstalledDetailTab,
+    /// 「市场」分栏中当前选中的社区插件序号。
+    pub(crate) selected_community: usize,
+    /// 「已安装」分栏中当前选中的已安装插件序号。
+    pub(crate) selected_installed: usize,
     pub(crate) installed_matches: Vec<usize>,
     /// 已安装插件行的显示顺序：开启的插件在前，其余在后，各组内保持插件目录中的顺序。
     pub(crate) installed_order: Vec<usize>,

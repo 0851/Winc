@@ -296,6 +296,16 @@ pub(super) struct DocTabs {
 pub enum PluginDocEvent {
     /// 社区插件仓库的说明已取回：标签的文档标识与取回的结果。
     CommunityReadme(DocumentId, Result<String, community::CommunityError>),
+    /// 市场右侧详情的内联 README 已取回并解析：仓库全名与结果。
+    CommunityInlineReadme(
+        String,
+        Result<Arc<winc_preview::markdown::Markdown>, community::CommunityError>,
+    ),
+    /// 市场右侧详情的「包含插件」已取回并解析：仓库全名与结果。
+    CommunityInlineOverview(
+        String,
+        Result<Arc<winc_preview::markdown::Markdown>, community::CommunityError>,
+    ),
     /// 社区插件仓库中各插件的介绍已取回：标签的文档标识与写成 Markdown 的结果。
     CommunityOverview(DocumentId, Result<String, community::CommunityError>),
     /// 在阅读标签中显示已读入内存的更新日志：标题、文字，以及是否属于「全部更新」。
@@ -492,10 +502,56 @@ impl App {
         true
     }
 
+    /// 为「已安装」右侧详情读取、解析并缓存本地 `OVERVIEW.md` 或 `README.md`（上限 64 KiB，最多 16 条）。
+    pub(in crate::app) fn ensure_local_plugin_readme(&mut self, index: usize) {
+        let Some(plugin) = self.plugin_at(index) else {
+            return;
+        };
+        let folder = plugin.folder.clone();
+        if self.settings.local_readme_cache.contains_key(&folder) {
+            return;
+        }
+        let path = plugin
+            .docs
+            .get(PluginDoc::Overview)
+            .or_else(|| plugin.docs.get(PluginDoc::Readme))
+            .map(Path::to_path_buf);
+        let parsed = path.and_then(|file| {
+            let meta = winc_backend::fs::metadata(&file).ok()?;
+            if meta.len > MAX_OVERVIEW_BYTES {
+                return None;
+            }
+            let raw = winc_backend::fs::read_to_string(&file).ok()?;
+            Some(Arc::new(winc_preview::markdown::parse(&raw)))
+        });
+        if self.settings.local_readme_cache.len() >= 16 {
+            self.settings.local_readme_cache.clear();
+        }
+        self.settings.local_readme_cache.insert(folder, parsed);
+    }
+
+    /// 返回已安装插件 `index` 的本地内联解析结果（若已缓存）。
+    pub(crate) fn local_plugin_readme(
+        &self,
+        index: usize,
+    ) -> Option<&Arc<winc_preview::markdown::Markdown>> {
+        let plugin = self.plugin_at(index)?;
+        self.settings
+            .local_readme_cache
+            .get(&plugin.folder)?
+            .as_ref()
+    }
+
     /// 处理说明相关的事件。
     pub(in crate::app) fn plugin_doc_event(&mut self, event: PluginDocEvent) {
         match event {
             PluginDocEvent::CommunityReadme(id, result) => self.community_readme_loaded(id, result),
+            PluginDocEvent::CommunityInlineReadme(full_name, result) => {
+                self.community_inline_readme_loaded(full_name, result);
+            }
+            PluginDocEvent::CommunityInlineOverview(full_name, result) => {
+                self.community_inline_overview_loaded(full_name, result);
+            }
             PluginDocEvent::CommunityOverview(id, result) => {
                 self.community_overview_loaded(id, result);
             }

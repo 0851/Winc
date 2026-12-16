@@ -460,6 +460,10 @@ impl App {
             self.settings.cache = None;
         }
         settle(&mut self.settings.mode_slide, |s| s.1);
+        settle(&mut self.settings.plugin_tab_slide, |s| s.1);
+        settle(&mut self.settings.plugin_subtab_slide, |s| s.1);
+        settle(&mut self.settings.plugin_detail_fade, |c| *c);
+        settle(&mut self.settings.plugin_body_fade, |c| *c);
         settle(&mut self.overlays.tooltip.leaving, |l| l.3);
         if let Some(bar) = &mut self.disk.loads.bar {
             bar.settle();
@@ -628,6 +632,7 @@ impl App {
             || (self.disk.loads.bar).is_some_and(|b| b.clock.is_some())
             || self.http_animating()
             || self.plugin_buttons_spinning()
+            || self.plugin_settings_animating()
             || ((self.git.branch.running.is_some()
                 || self.git.branch.finished.is_some()
                 || self.commit_refreshing()

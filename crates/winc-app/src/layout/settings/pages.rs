@@ -805,7 +805,6 @@ impl Setting {
             | S::PluginsEmpty
             | S::PluginStarter(_)
             | S::CommunityLoad
-            | S::CommunityNotice
             | S::CommunityRefresh
             | S::CommunityStatus
             | S::CommunityRetry
