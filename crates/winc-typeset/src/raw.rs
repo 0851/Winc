@@ -367,22 +367,13 @@ impl Cx<'_, '_> {
         let scroll_end = out.items.len();
         let mut height = top + pad - y;
         if nowrap {
-            let max_right = out.items[scroll_start..scroll_end]
-                .iter()
-                .map(Item::span_x)
-                .map(|(_, right)| right)
-                .fold(code_x, f32::max);
-            let content = (max_right - code_x).max(0.0);
-            if content > room + 0.5 {
-                height += SCROLL_BAR_ROOM;
-                out.scrolls.push(Scroller {
-                    items: u32::try_from(scroll_start).unwrap_or(u32::MAX)
-                        ..u32::try_from(scroll_end).unwrap_or(u32::MAX),
-                    rect: Rect::new(code_x, y, room, height),
-                    content,
-                    bg: Some(self.colors.code_block),
-                });
-            }
+            height += super::code::push_code_scroller(
+                &out.items,
+                scroll_start..scroll_end,
+                Rect::new(code_x, y, room, height),
+                self.colors.code_block,
+                &mut out.scrolls,
+            );
         }
         let rect = Rect::new(x, y, width, height);
         if let Item::Fill { rect: bg, .. } = &mut out.items[bg_at] {

@@ -1269,30 +1269,26 @@ fn clip_item(item: &Item, max_y: f32) -> Option<Item> {
             radius,
         } => {
             let h = max_y - rect.y;
-            if h <= 0.0 {
-                return None;
-            }
-            let clipped = Rect::new(rect.x, rect.y, rect.w, h);
-            if *radius > 0.0 {
-                Some(Item::Corners {
-                    rect: clipped,
-                    color: *color,
-                    radii: [*radius, *radius, 0.0, 0.0],
-                })
-            } else {
-                Some(Item::Fill {
-                    rect: clipped,
-                    color: *color,
-                    radius: 0.0,
-                })
-            }
+            (h > 0.0).then(|| {
+                let clipped = Rect::new(rect.x, rect.y, rect.w, h);
+                if *radius > 0.0 {
+                    Item::Corners {
+                        rect: clipped,
+                        color: *color,
+                        radii: [*radius, *radius, 0.0, 0.0],
+                    }
+                } else {
+                    Item::Fill {
+                        rect: clipped,
+                        color: *color,
+                        radius: 0.0,
+                    }
+                }
+            })
         }
         Item::Corners { rect, color, radii } => {
             let h = max_y - rect.y;
-            if h <= 0.0 {
-                return None;
-            }
-            Some(Item::Corners {
+            (h > 0.0).then(|| Item::Corners {
                 rect: Rect::new(rect.x, rect.y, rect.w, h),
                 color: *color,
                 radii: [radii[0], radii[1], 0.0, 0.0],

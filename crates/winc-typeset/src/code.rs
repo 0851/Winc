@@ -90,22 +90,13 @@ impl Cx<'_, '_> {
         let scroll_end = out.len();
         let mut height = top + pad - y;
         if !self.code_wrap {
-            let max_right = out[scroll_start..scroll_end]
-                .iter()
-                .map(Item::span_x)
-                .map(|(_, right)| right)
-                .fold(code_x, f32::max);
-            let content = (max_right - code_x).max(0.0);
-            if content > room + 0.5 {
-                height += SCROLL_BAR_ROOM;
-                scrolls.push(Scroller {
-                    items: u32::try_from(scroll_start).unwrap_or(u32::MAX)
-                        ..u32::try_from(scroll_end).unwrap_or(u32::MAX),
-                    rect: Rect::new(code_x, y, room, height),
-                    content,
-                    bg: Some(self.colors.code_block),
-                });
-            }
+            height += push_code_scroller(
+                out,
+                scroll_start..scroll_end,
+                Rect::new(code_x, y, room, height),
+                self.colors.code_block,
+                scrolls,
+            );
         }
         let rect = Rect::new(x, y, width, height);
         if let Item::Fill { rect: bg, .. } = &mut out[bg_at] {
@@ -280,6 +271,33 @@ struct Run {
     color: Option<Color>,
     /// 在原文中的位置。
     source: Option<u32>,
+}
+
+/// 未折行的代码块超出显示宽度 `rect.w` 时登记横向滚动区域，返回底部新增的滚动条高度。
+pub(super) fn push_code_scroller(
+    items: &[Item],
+    range: std::ops::Range<usize>,
+    rect: Rect,
+    bg: Color,
+    scrolls: &mut Vec<Scroller>,
+) -> f32 {
+    let max_right = items[range.clone()]
+        .iter()
+        .map(Item::span_x)
+        .map(|(_, right)| right)
+        .fold(rect.x, f32::max);
+    let content = (max_right - rect.x).max(0.0);
+    if content <= rect.w + 0.5 {
+        return 0.0;
+    }
+    scrolls.push(Scroller {
+        items: u32::try_from(range.start).unwrap_or(u32::MAX)
+            ..u32::try_from(range.end).unwrap_or(u32::MAX),
+        rect: Rect::new(rect.x, rect.y, rect.w, rect.h + SCROLL_BAR_ROOM),
+        content,
+        bg: Some(bg),
+    });
+    SCROLL_BAR_ROOM
 }
 
 /// 返回一行的着色范围。

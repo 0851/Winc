@@ -896,12 +896,10 @@ impl App {
             return None;
         }
         let thumb = hscrollbar_thumb(track, preview.scroll, track.w + preview.max)?;
-        let grab = if (thumb.x..thumb.right()).contains(&x) {
-            x - thumb.x
-        } else {
-            thumb.w / 2.0
-        };
-        Some(Target::Scrollbar(Scrollbar::SearchPreview, grab))
+        Some(Target::Scrollbar(
+            Scrollbar::SearchPreview,
+            scrollbar_grab(x, thumb.x, thumb.w),
+        ))
     }
 
     /// 返回鼠标所在的可点击滚动条，以及此时按下后抓住滑块的位置。
@@ -911,13 +909,7 @@ impl App {
     /// 滚动条紧贴区域的右边和下边，可点击范围为从该边向内 `SCROLLBAR_HIT`，宽于绘制的滑块。
     /// 只在区域内判断，区域外的标签和状态栏不受影响。内容无需滚动、没有滑块时返回 `None`。
     fn scrollbar_at(&self, x: f32, y: f32) -> Option<(Scrollbar, f32)> {
-        let grab = |pos: f32, start: f32, len: f32| {
-            if (start..start + len).contains(&pos) {
-                pos - start
-            } else {
-                len / 2.0
-            }
-        };
+        let grab = scrollbar_grab;
         // 搜索视图的结果列表与文件树占用侧栏中的同一区域，先判断结果列表。
         if self.panel_shown() {
             let results = self.panel_parts().results;
@@ -1337,6 +1329,15 @@ pub(super) enum Target {
     /// 终端中命令块的色带与吸顶的命令行。
     TerminalBlock(crate::app::terminal::BlockHit),
     None,
+}
+
+/// 抓取滑块的位置（到滑块起点的距离）；点在滑块之外时抓住滑块中点。
+fn scrollbar_grab(pos: f32, start: f32, len: f32) -> f32 {
+    if (start..start + len).contains(&pos) {
+        pos - start
+    } else {
+        len / 2.0
+    }
 }
 
 /// Markdown 预览正文区域悬停时附带的提示目标。
