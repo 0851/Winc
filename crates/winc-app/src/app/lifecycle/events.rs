@@ -684,6 +684,7 @@ impl App {
             | UserEvent::GitCommit
             | UserEvent::GitBase
             | UserEvent::GitOperated
+            | UserEvent::TerminalEnvironment
             | UserEvent::RemoteConnected
             | UserEvent::RemoteListed
             | UserEvent::FolderListed
@@ -746,7 +747,6 @@ impl App {
                 self.answered_python_environment(venv, load)
             }
             UserEvent::ShellCommandDone(done) => self.shell_command_done(done),
-            UserEvent::TerminalEnvironment => self.relayout(),
             UserEvent::TerminalShells(shells) => {
                 self.terminal.shells = shells;
                 self.request_redraw();
