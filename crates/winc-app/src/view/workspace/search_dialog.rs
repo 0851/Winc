@@ -557,15 +557,7 @@ fn draw_empty(app: &App, frame: &mut Frame<'_>, area: Rect, dialog: bool) {
     for ((k, label), (key_w, label_w)) in items.iter().zip(widths) {
         let chip = Rect::new(x, (row.y + (row.h - 20.0) / 2.0).round(), key_w, 20.0);
         frame.rect_clipped(chip, RADIUS_ROW, p.selected_inactive, area);
-        caps_label(
-            frame,
-            app,
-            size,
-            (chip.x + 6.0, chip),
-            k,
-            p.text_muted,
-            area,
-        );
+        ui_text_small(frame, app, chip.x + 6.0, chip, k, p.text_muted, area);
         x = chip.right() + 6.0;
         ui_text_small(frame, app, x, row, label, p.text_dim, area);
         x += label_w + 20.0;

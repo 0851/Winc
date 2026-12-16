@@ -106,6 +106,7 @@ pub(super) fn table_toolbar(
     align: winc_preview::markdown::Align,
     area: Rect,
     mouse: (f32, f32),
+    optical: f32,
     links: &mut Vec<crate::app::hits::MarkdownLinkHit>,
 ) {
     use winc_preview::markdown::Align;
@@ -162,7 +163,7 @@ pub(super) fn table_toolbar(
                 frame.rect_clipped(Rect::new(lx, ly, len, 1.5), 0.0, color, area);
             }
         } else {
-            let baseline = button.y + button.h / 2.0 + size * 0.35;
+            let baseline = (button.y + button.h / 2.0 + optical).round();
             frame.text(Font::ui(size), (x + 8.0, baseline), label, color, area);
         }
         // 再次点击已选中的对齐方式时取消对齐，使对齐按钮可以切换开关。
