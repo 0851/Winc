@@ -17,6 +17,7 @@ impl Action {
             GoToDeclaration => "Go to Declaration",
             GoToTypeDefinition => "Go to Type Definition",
             SwitchHeaderSource => "Switch Header/Source",
+            GoToRelatedFile => "Go to Related File",
             OpenLink => "Open Link",
             FindReferences => "Find All References",
             GoBack => "Go Back",

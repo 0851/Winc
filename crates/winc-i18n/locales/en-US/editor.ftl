@@ -73,6 +73,7 @@ editor-definition-no-name = No name to look up at the cursor
 editor-no-link = No link at the cursor
 editor-usages-not-found = No other usages of “{ $name }” found
 editor-header-source-not-found = No matching header or source file found
+editor-related-file-not-found = No related file in this folder
 editor-definition-at-caret = The cursor is already at the definition of “{ $name }”
 editor-definition-not-found = No definition of “{ $name }” found
 editor-implementation-not-found = No implementation of “{ $name }” found

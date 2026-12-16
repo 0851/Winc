@@ -229,6 +229,7 @@ impl App {
                 loads: Default::default(),
                 file_work: Default::default(),
                 compares: Default::default(),
+                related: Default::default(),
                 ordered: None,
             },
             history: crate::app::workspace::History {

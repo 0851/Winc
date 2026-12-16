@@ -37,6 +37,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["CIDR.Lang.SwitchHeaderSource"],
         &["C_Cpp.SwitchHeaderSource", "clangd.switchheadersource"],
     ),
+    (GoToRelatedFile, &["GotoRelated"], &[]),
     (
         GoToTypeDefinition,
         &["GotoTypeDeclaration"],

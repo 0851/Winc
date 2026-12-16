@@ -19,6 +19,7 @@ impl Action {
             GoToDeclaration => t!("cmd-go-to-declaration"),
             GoToTypeDefinition => t!("cmd-go-to-type-definition"),
             SwitchHeaderSource => t!("cmd-switch-header-source"),
+            GoToRelatedFile => t!("cmd-go-to-related-file"),
             OpenLink => t!("cmd-open-link"),
             FindReferences => t!("cmd-find-references"),
             GoBack => t!("cmd-go-back"),

@@ -100,6 +100,7 @@ impl App {
             GoToDeclaration => self.go_to_lsp_symbol(Declaration),
             GoToTypeDefinition => self.go_to_lsp_symbol(TypeDefinition),
             SwitchHeaderSource => self.switch_header_source(),
+            GoToRelatedFile => self.go_to_related_file(),
             OpenLink => self.open_caret_link(),
             FindReferences => self.find_references(),
             GoBack => self.navigate_history(false),
@@ -959,6 +960,7 @@ impl App {
             Action::SwitchHeaderSource if !self.switch_header_source_available() => {
                 return false;
             }
+            Action::GoToRelatedFile if !self.go_to_related_file_available() => return false,
             // Git 面板中的日志获得焦点时，编辑、查找文字的命令不作用于编辑区的文档；复制和查找
             // 按日志处理（复制提交号、筛选），日志自己的命令照常执行。
             _ if self.focus == Focus::GitPanel
