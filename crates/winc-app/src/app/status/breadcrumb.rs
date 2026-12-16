@@ -459,8 +459,8 @@ impl App {
         let _ = (dir, rect);
     }
 
-    /// 后台读好了目录 `listed`：其中有等着弹出的系统目录菜单的那一级时弹出它，菜单关闭后才
-    /// 返回；返回其余的目录。期间换了当前文件时不弹出。
+    /// 后台读好了目录 `listed`：其中有等着弹出的系统目录菜单的那一级时安排弹出它（菜单在下一轮
+    /// 主运行循环中弹出），返回其余的目录。期间换了当前文件时不弹出。
     #[cfg(target_os = "macos")]
     pub(in crate::app) fn show_crumb_menu(
         &mut self,
@@ -487,7 +487,31 @@ impl App {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner))
             .push(top);
-            crate::macos::popup_folder_menu(&window, &pending.dir, &pending.current, pending.at);
+            let id = self.overlays.begin_native_menu();
+            let proxy = self.link.proxy.clone();
+            let shown = crate::macos::popup_folder_menu(
+                &window,
+                &pending.dir,
+                &pending.current,
+                pending.at,
+                move || {
+                    FOLDER_ICONS.set(None);
+                    MENU_SESSION.fetch_add(1, Relaxed);
+                    (PREFETCHED
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner))
+                    .clear();
+                    if let Some(proxy) = &proxy {
+                        let _ = proxy.send_event(UserEvent::NativeMenuClosed(id));
+                    }
+                },
+            );
+            if shown {
+                return listed;
+            }
+            if self.overlays.native_menu == Some(id) {
+                self.overlays.native_menu = None;
+            }
             FOLDER_ICONS.set(None);
             MENU_SESSION.fetch_add(1, Relaxed);
             (PREFETCHED

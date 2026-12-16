@@ -906,6 +906,18 @@ impl App {
                 }
             }
             #[cfg(target_os = "macos")]
+            UserEvent::NativeMenuClosed(id) => {
+                if self.overlays.native_menu == Some(id) {
+                    self.overlays.native_menu = None;
+                    if self.popup().is_none() {
+                        self.overlays.menu_button = None;
+                    }
+                    // 系统跟踪菜单时收走了这次按下的松开：它保持的布局到此结束。
+                    self.end_pane_hold_after_press();
+                    self.request_redraw();
+                }
+            }
+            #[cfg(target_os = "macos")]
             UserEvent::CommandMenu(tag) => self.run_command_menu(tag),
             #[cfg(not(target_os = "macos"))]
             UserEvent::CommandMenu(_) => {}
