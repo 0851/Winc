@@ -1278,6 +1278,7 @@ settings-plugin-provides-editor = Editor Defaults
 settings-plugin-provides-format-on-save = Format on Save
 settings-plugin-provides-languages = Languages
 settings-plugin-provides-types = File Types
+settings-plugin-provides-file-icons = File Icons
 settings-plugin-provides-themes = Themes
 settings-plugin-provides-settings = Settings
 settings-plugin-provides-discover = Discovered Options

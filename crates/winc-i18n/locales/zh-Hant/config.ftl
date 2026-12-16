@@ -164,6 +164,7 @@ config-plugin-not-for-type = { $key }不能與 { $value } 一起使用
 config-plugin-requires = { $key }需要同時寫出「{ $other }」
 config-plugin-exclusive = { $key }不能與「{ $other }」同時使用
 config-plugin-needs-one = { $key }須恰好寫出 { $values } 之一
+config-plugin-needs-any = { $key }須至少寫出 { $values } 之一
 config-plugin-min-above-max = { $key }不能大於「max」
 config-plugin-bad-regex = { $key }不是有效的正規表示式：{ $error }
 config-plugin-too-long = { $key }超過 { $limit } 位元組的上限

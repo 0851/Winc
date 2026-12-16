@@ -1257,6 +1257,7 @@ settings-plugin-provides-editor = 编辑器默认值
 settings-plugin-provides-format-on-save = 保存时格式化
 settings-plugin-provides-languages = 语言
 settings-plugin-provides-types = 文件类型
+settings-plugin-provides-file-icons = 文件图标
 settings-plugin-provides-themes = 主题
 settings-plugin-provides-settings = 设置
 settings-plugin-provides-discover = 自动查找的选项

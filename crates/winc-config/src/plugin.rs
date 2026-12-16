@@ -16,6 +16,7 @@ mod command;
 mod constraints;
 mod dialogs;
 mod discover;
+mod file_icons;
 mod git;
 mod icons;
 mod inputs;
@@ -46,6 +47,7 @@ pub use discover::{
     Browse, Discover, MAX_CHOICE_CHARS, MAX_DISCOVER_PATTERNS, MAX_DISCOVERED, SystemList,
     SystemText, glob_matches, parse_discovered_line,
 };
+pub use file_icons::{FileIcon, MAX_FILE_ICON_NAMES, MAX_FILE_ICONS};
 pub use git::{PluginGitUrlError, valid_git_url, validate_git_url};
 pub use icons::BUILTIN_ICONS;
 pub use inputs::{
@@ -109,6 +111,8 @@ pub struct Plugin {
     pub languages: Vec<FileTypes>,
     /// 新增语言的声明。
     pub definitions: Vec<PluginLanguage>,
+    /// 文件图标。
+    pub file_icons: Vec<FileIcon>,
     /// 相对于插件目录的共用语法片段文件。
     pub grammar_fragments: Vec<PathBuf>,
     /// 插件声明的设置。
@@ -284,6 +288,7 @@ impl Plugin {
             themes: Vec::new(),
             languages: Vec::new(),
             definitions: Vec::new(),
+            file_icons: Vec::new(),
             grammar_fragments: Vec::new(),
             settings: Vec::new(),
             inputs: Vec::new(),
@@ -351,6 +356,15 @@ impl Plugin {
                 languages::Entry::Definition(definition) => self.definitions.push(*definition),
             }
         }
+        let mut taken = file_icons::Taken::default();
+        let mut count = 0;
+        self.file_icons = items(contributes, "fileIcons", report, |item, notes| {
+            count += 1;
+            if count > MAX_FILE_ICONS {
+                return Err(Reason::Limit(MAX_FILE_ICONS).into());
+            }
+            FileIcon::parse(item, &mut taken, notes)
+        });
         let mut setting_keys = std::collections::BTreeSet::new();
         self.settings = items(contributes, "settings", report, |item, notes| {
             let setting = Setting::parse(item, notes)?;

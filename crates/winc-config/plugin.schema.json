@@ -550,6 +550,12 @@
           "type": "array",
           "items": { "$ref": "#/$defs/languageEntry" }
         },
+        "fileIcons": {
+          "description": "Icons for files in the file tree, Git changes, editor tabs, quick open and search results, chosen by file name or extension. An icon only replaces the built-in icon of the names it lists. When several enabled plugins list the same name, the first plugin in the installed list wins.",
+          "type": "array",
+          "maxItems": 64,
+          "items": { "$ref": "#/$defs/fileIcon" }
+        },
         "grammarFragments": {
           "description": "Grammar fragment files shared by the plugin's grammars.",
           "type": "array",
@@ -760,6 +766,33 @@
             { "type": "string", "pattern": "\\.[sS][vV][gG]$" },
             { "$ref": "#/$defs/builtinIcon" }
           ]
+        }
+      }
+    },
+    "fileIcon": {
+      "description": "An icon and the file names it is shown for. A complete file name wins over an extension. Among extensions the longest match wins, so spec.ts wins over ts.",
+      "type": "object",
+      "required": ["icon"],
+      "anyOf": [{ "required": ["extensions"] }, { "required": ["fileNames"] }],
+      "properties": {
+        "icon": {
+          "description": "SVG file relative to the plugin folder, at most 16 KiB. The longest side is drawn at 13 pixels and the colours of the file are kept, so give shapes an explicit fill, otherwise they are black. References to other files are not followed and only embedded images are drawn. A file that is missing or invalid is reported as a problem and its names keep the built-in icon.",
+          "type": "string",
+          "pattern": "\\.[sS][vV][gG]$"
+        },
+        "extensions": {
+          "description": "File extensions without the dot. An extension may have several parts, such as spec.ts. Matching ignores case. At most 128 items, and a name may appear in only one entry of the plugin.",
+          "type": "array",
+          "maxItems": 128,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "fileNames": {
+          "description": "Complete file names, such as Makefile. Matching respects case. At most 128 items, and a name may appear in only one entry of the plugin.",
+          "type": "array",
+          "maxItems": 128,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
         }
       }
     },

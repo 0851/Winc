@@ -34,6 +34,7 @@ pub const FILE_SCOPES: &[&str] = &["workspace", "all"];
 pub const CONTRIBUTION_FIELDS: &[&str] = &[
     "themes",
     "languages",
+    "fileIcons",
     "grammarFragments",
     "settings",
     "inputs",
@@ -51,6 +52,9 @@ pub const CONTRIBUTION_FIELDS: &[&str] = &[
 
 /// 为已有语言增加文件类型的语言条目的键。
 pub const LANGUAGE_FILE_FIELDS: &[&str] = &["language", "extensions", "fileNames", "editor"];
+
+/// 文件图标条目的键。
+pub const FILE_ICON_FIELDS: &[&str] = &["icon", "extensions", "fileNames"];
 
 /// 声明新语言的语言条目的键。
 pub const LANGUAGE_DEFINITION_FIELDS: &[&str] = &[

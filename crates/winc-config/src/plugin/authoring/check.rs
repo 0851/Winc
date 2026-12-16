@@ -78,7 +78,8 @@ pub fn locale_references(text: &str) -> Vec<(String, Problem)> {
 /// 字段、说明文件不存在的错误。
 ///
 /// 查看的字段为 `themes` 与 `grammarFragments` 的各项、`languages` 的 `grammar`、`snippets` 的
-/// `path` 和 `buttons` 中不以 `winc:` 开头的 `icon`。同一文件被多处引用时每一处各报告一次。
+/// `path`、`fileIcons` 的 `icon` 和 `buttons` 中不以 `winc:` 开头的 `icon`。同一文件被多处引用时
+/// 每一处各报告一次。
 pub fn missing_files(text: &str, missing: &dyn Fn(&str) -> bool) -> Vec<(String, Problem)> {
     let (Ok((root, _)), Some(tree)) = (crate::Json::parse_jsonc_detailed(text), tree::parse(text))
     else {
@@ -94,6 +95,7 @@ pub fn missing_files(text: &str, missing: &dyn Fn(&str) -> bool) -> Vec<(String,
         ("languages", Some("grammar")),
         ("snippets", Some("path")),
         ("buttons", Some("icon")),
+        ("fileIcons", Some("icon")),
     ] {
         let items = contributes.get(field).and_then(Node::items);
         for (index, item) in items.into_iter().flatten().enumerate() {

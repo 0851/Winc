@@ -761,7 +761,7 @@ fn draw_file_row(
     let Some(text) = file_text(app, f) else {
         return;
     };
-    draw_file_icon(frame, p, (row.x + PANEL_LEFT, cy), text.name, clip);
+    draw_file_icon(frame, app, (row.x + PANEL_LEFT, cy), text.name, clip);
     let x = row.x + PANEL_TEXT;
 
     // 右端的匹配数绘制为与按钮同高的胶囊；文字的右边界按胶囊计算，悬停时保持不变。

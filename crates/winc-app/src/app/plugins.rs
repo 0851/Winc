@@ -24,6 +24,7 @@ pub(crate) mod dialogs;
 pub(in crate::app) mod discover;
 mod docs;
 mod editor_defaults;
+mod file_icons;
 pub(crate) mod file_pages;
 mod git;
 mod grants;
@@ -111,6 +112,8 @@ struct CatalogAssets {
     icons: Vec<Option<interface::Icon>>,
     /// 各页面的 SVG 图标，顺序同清单中的页面。
     page_icons: Vec<Option<interface::Icon>>,
+    /// 各文件图标条目的 SVG 图标，顺序同清单中的条目。
+    file_icons: Vec<Option<interface::Icon>>,
 }
 
 /// 一个安装目录及其清单读取结果。

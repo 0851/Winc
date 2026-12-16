@@ -218,6 +218,11 @@ pub(super) fn button_icon(value: &Json) -> Result<ButtonIcon, Issue> {
     if let Some(builtin) = super::icons::builtin(value) {
         return builtin.map(ButtonIcon::Builtin);
     }
+    svg_path(value).map(ButtonIcon::File)
+}
+
+/// 读取插件目录中的 SVG 文件路径。
+pub(super) fn svg_path(value: &Json) -> Result<PathBuf, Issue> {
     let path = super::plugin_path(value)?;
     if !path
         .extension()
@@ -225,7 +230,7 @@ pub(super) fn button_icon(value: &Json) -> Result<ButtonIcon, Issue> {
     {
         return Err(Reason::NotSvg.into());
     }
-    Ok(ButtonIcon::File(path))
+    Ok(path)
 }
 
 impl Button {

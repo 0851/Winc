@@ -323,7 +323,7 @@ pub(in crate::view) fn draw_rows(
 
         let cy = icon_center_y(app, row, app.fonts.ui);
         let icon = (row.x + PICKER_ICON_X, cy);
-        draw_file_icon(frame, p, icon, file_name(place), clip);
+        draw_file_icon(frame, app, icon, file_name(place), clip);
 
         // 文件名平时用次要色，选中的那一行用正文色。
         let name = file_name(place);

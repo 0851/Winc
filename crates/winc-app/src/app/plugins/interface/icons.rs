@@ -133,6 +133,15 @@ impl Icon {
 
     /// 根据当前显示比例在后台生成蒙版和着色结果。未完成时由窗口接收重绘请求。
     pub(crate) fn coloured(&self, app: &App, edge: u32, colour: Color) -> Option<Arc<Pixels>> {
+        self.raster(app, edge, Some(colour))
+    }
+
+    /// 按图标自身的颜色在后台生成位图，其余同 [`Icon::coloured`]。
+    pub(crate) fn natural(&self, app: &App, edge: u32) -> Option<Arc<Pixels>> {
+        self.raster(app, edge, None)
+    }
+
+    fn raster(&self, app: &App, edge: u32, colour: Option<Color>) -> Option<Arc<Pixels>> {
         let cache = app
             .plugins
             .as_ref()?
@@ -140,7 +149,7 @@ impl Icon {
             .rasters
             .get_or_init(Default::default);
         let edge = edge.clamp(1, 256);
-        let tint = [colour.r, colour.g, colour.b, colour.a].map(f32::to_bits);
+        let tint = colour.map(|c| [c.r, c.g, c.b, c.a].map(f32::to_bits));
         let key = (self.0.id, edge, tint);
         let mut store = cache
             .lock()
@@ -164,7 +173,10 @@ impl Icon {
         let icon = self.clone();
         winc_editor::background::spawn(move || {
             let mask = icon.mask(edge);
-            let pixels = Arc::new(tinted(&mask, colour));
+            let pixels = match colour {
+                Some(colour) => Arc::new(tinted(&mask, colour)),
+                None => Arc::clone(&mask),
+            };
             let mut rasters = cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -187,7 +199,7 @@ impl Icon {
     }
 }
 
-type RasterKey = (u64, u32, [u32; 4]);
+type RasterKey = (u64, u32, Option<[u32; 4]>);
 
 #[derive(Debug)]
 struct Raster {
@@ -259,6 +271,35 @@ pub(in crate::app::plugins) fn load_icons(folder: &Path, plugin: &mut Plugin) ->
                 .clone()
         })
         .collect()
+}
+
+/// 读取各文件图标条目的 SVG 文件，顺序同清单中的条目。无法读取的图标记为插件的问题。
+pub(in crate::app::plugins) fn load_file_icons(
+    folder: &Path,
+    plugin: &mut Plugin,
+) -> Vec<Option<Icon>> {
+    let mut by_path = BTreeMap::new();
+    let mut problems = Vec::new();
+    let icons = (plugin.file_icons.iter())
+        .map(|entry| {
+            by_path
+                .entry(&entry.icon)
+                .or_insert_with(|| {
+                    let icon = Icon::load(folder, &entry.icon);
+                    if icon.is_none() {
+                        problems.push(t!(
+                            "settings-plugin-button-icon",
+                            path = entry.icon.to_string_lossy(),
+                            reason = Icon::unusable(folder, &entry.icon)
+                        ));
+                    }
+                    icon
+                })
+                .clone()
+        })
+        .collect();
+    plugin.problems.extend(problems);
+    icons
 }
 
 /// 读取各页面的 SVG 图标，顺序同清单中的页面。没有 SVG 图标的页面为 `None`，无法读取的图标

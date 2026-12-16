@@ -703,7 +703,7 @@ fn draw_tree_entry(
         let top = (cy - 6.0).round();
         icons::folder(frame, (x, top), entry.expanded, p.folder, clip);
     } else {
-        draw_file_icon(frame, p, (x + 1.5, cy), &entry.name, clip);
+        draw_file_icon(frame, app, (x + 1.5, cy), &entry.name, clip);
     }
     if entry.symlink {
         let backdrop = (p.sidebar_bg, background);
@@ -923,7 +923,7 @@ fn draw_name_input(
     if kind == EntryKind::Dir {
         icons::folder(frame, (x, (cy - 6.0).round()), open, p.folder, row_clip);
     } else {
-        draw_file_icon(frame, p, (x + 1.5, cy), entry.field.text(), row_clip);
+        draw_file_icon(frame, app, (x + 1.5, cy), entry.field.text(), row_clip);
     }
 
     // 出错时底色里右侧留出显示原因的位置，文字只使用剩余宽度。

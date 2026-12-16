@@ -297,6 +297,14 @@ pub(in crate::app) fn provides(
         types.extend(names.iter().cloned());
     }
     push(t!("settings-plugin-provides-types"), unique(types));
+    let icons = (plugin.file_icons.iter()).flat_map(|entry| {
+        let extensions = entry
+            .extensions
+            .iter()
+            .map(|extension| format!(".{extension}"));
+        extensions.chain(entry.file_names.iter().cloned())
+    });
+    push(t!("settings-plugin-provides-file-icons"), unique(icons));
     let themes = assets.themes.iter().map(|theme| theme.name());
     push(t!("settings-plugin-provides-themes"), unique(themes));
     for (entries, label) in [

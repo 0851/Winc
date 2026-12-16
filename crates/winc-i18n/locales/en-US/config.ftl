@@ -164,6 +164,7 @@ config-plugin-not-for-type = { $key } can’t be used with { $value }
 config-plugin-requires = { $key } requires "{ $other }" as well
 config-plugin-exclusive = { $key } can’t be used together with "{ $other }"
 config-plugin-needs-one = { $key } must set exactly one of { $values }
+config-plugin-needs-any = { $key } must set at least one of { $values }
 config-plugin-min-above-max = { $key } must not be greater than "max"
 config-plugin-bad-regex = { $key } isn’t a valid regular expression: { $error }
 config-plugin-too-long = { $key } is longer than { $limit } bytes

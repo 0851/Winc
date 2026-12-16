@@ -27,6 +27,7 @@ pub(in crate::app) type Bins = Option<Arc<[String]>>;
 pub(in crate::app) struct Contributions {
     themes: Vec<ThemeEntry>,
     pub(super) files: FileAssociations,
+    pub(super) file_icons: super::file_icons::FileIcons,
     /// 格式化命令及条目中的 `formatOnSave`。
     format: ToolTable<(String, Option<bool>)>,
     fix: ToolTable<String>,
@@ -172,7 +173,7 @@ impl PluginCommand {
     }
 }
 
-fn conflict(field: &str, target: &str) -> String {
+pub(super) fn conflict(field: &str, target: &str) -> String {
     t!("settings-plugin-conflict", field = field, target = target)
 }
 
@@ -478,6 +479,7 @@ impl CatalogAssets {
         self.snippets = CatalogSnippets::load(folder, plugin);
         self.icons = interface::load_icons(folder, plugin);
         self.page_icons = interface::load_page_icons(folder, plugin);
+        self.file_icons = interface::load_file_icons(folder, plugin);
     }
 }
 
@@ -724,6 +726,8 @@ impl Contributions {
                     problems.push(report("languages", name));
                 }
             }
+            out.file_icons
+                .add(plugin, &installed.assets.file_icons, problems);
             super::editor_defaults::add(
                 &mut out.editor,
                 plugin,
@@ -1109,9 +1113,14 @@ impl App {
             .map(|current| current.themes.as_slice())
             .unwrap_or_default()
             != old.themes;
+        let icons_changed = active.map_or(old.file_icons != Default::default(), |current| {
+            current.file_icons != old.file_icons
+        });
         let files_changed = self.editor.set_file_associations(file_types);
         if files_changed {
             self.relayout();
+        } else if icons_changed {
+            self.request_redraw();
         }
         if themes_changed && self.plugins.is_some() {
             let base = self
