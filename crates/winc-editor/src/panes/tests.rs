@@ -86,6 +86,11 @@ fn shared_pins_stay_first_without_changing_the_active_document() {
     editor.unsplit();
     assert_eq!(ids(&editor), [3, 2, 4, 1]);
     assert_eq!(editor.active().unwrap().id.0, 4);
+    editor.pin_tabs(&[0, 3], true);
+    assert_eq!(ids(&editor), [3, 2, 1, 4]);
+    editor.pin_tabs(&[0, 2], false);
+    assert_eq!(ids(&editor), [2, 3, 1, 4]);
+    assert_eq!(editor.active().unwrap().id.0, 4);
 }
 
 #[test]

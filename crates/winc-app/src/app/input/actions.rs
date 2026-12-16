@@ -170,8 +170,9 @@ impl App {
                 self.close_tabs(all.map(|d| d.id).collect());
             }
             TogglePinTab => {
-                if let Some(doc) = self.editor.active() {
-                    self.pin_tabs(&self.tab_selection(), !doc.is_pinned());
+                if let Some(index) = self.editor.active {
+                    let targets: Vec<_> = self.tab_targets(index).collect();
+                    self.pin_tabs(&targets, !self.editor.documents[index].is_pinned());
                 }
             }
             ReopenClosed => self.reopen_closed(),

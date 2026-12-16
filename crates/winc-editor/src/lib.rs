@@ -973,16 +973,27 @@ impl Editor {
     /// 固定或取消固定前台窗格的第 `index` 个标签：固定的移到固定标签的末尾，取消固定的移到
     /// 固定标签之后。
     pub fn pin_tab(&mut self, index: usize, pinned: bool) {
-        let Some(doc) = self.documents[..self.panes.shown].get_mut(index) else {
-            return;
-        };
-        if doc.is_pinned() == pinned {
+        self.pin_tabs(&[index], pinned);
+    }
+
+    /// 一起固定或取消固定前台窗格的标签，保留组内顺序和当前文档。
+    pub fn pin_tabs(&mut self, indices: &[usize], pinned: bool) {
+        let active = self.active().map(|doc| doc.id);
+        let tabs = &mut self.documents[..self.panes.shown];
+        let mut changed = false;
+        for &index in indices {
+            if let Some(doc) = tabs.get_mut(index)
+                && doc.is_pinned() != pinned
+            {
+                doc.set_pinned(pinned);
+                changed = true;
+            }
+        }
+        if !changed {
             return;
         }
-        doc.set_pinned(pinned);
-        // 移动到固定标签的末尾（取消固定时是最后一个固定标签之后）。
-        let to = self.pinned_tabs() - usize::from(pinned);
-        self.move_document(index, to);
+        tabs.sort_by_key(|doc| !doc.is_pinned());
+        self.active = active.and_then(|id| tabs.iter().position(|doc| doc.id == id));
         // 固定状态属于文档，同一文档在其他窗格中的位置也要随之调整。
         self.order_pinned_tabs();
     }

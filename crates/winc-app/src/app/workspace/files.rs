@@ -783,38 +783,41 @@ impl App {
         self.request_redraw();
     }
 
-    /// 返回选中的标签，按标签顺序排列：多选时是 `TabBar::marked` 中仍是前台窗格标签的，否则只含
-    /// 当前标签；没有标签时为空。
-    pub(crate) fn tab_selection(&self) -> Vec<DocumentId> {
-        self.selected_tabs(|_| true)
+    /// 文档在前台窗格中的标签下标。
+    pub(in crate::app) fn tab_index(&self, id: DocumentId) -> Option<usize> {
+        self.editor.tabs().iter().position(|d| d.id == id)
     }
 
-    /// 只返回符合条件的选中标签，保留标签栏中的顺序。
-    pub(super) fn selected_tabs(
-        &self,
-        include: impl Fn(&winc_editor::Document) -> bool,
-    ) -> Vec<DocumentId> {
-        let active = self.editor.active();
-        let marked = &self.tabs.marked;
-        if marked.len() > 1 && active.is_some_and(|d| marked.contains(&d.id)) {
-            return self
-                .editor
-                .tabs()
-                .iter()
-                .filter(|d| include(d) && marked.contains(&d.id))
-                .map(|d| d.id)
-                .collect();
-        }
-        active
-            .filter(|d| include(d))
-            .map(|d| d.id)
+    /// 对前台标签 `index` 操作时，按显示顺序返回同选区的标签下标。选区外只操作自身。
+    pub(in crate::app) fn tab_targets(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+        let docs = self.editor.tabs();
+        let marked = self.marked_tabs();
+        let range = if marked.contains(&docs[index].id) {
+            0..docs.len()
+        } else {
+            index..index + 1
+        };
+        range.filter(move |&i| i == index || marked.contains(&docs[i].id))
+    }
+
+    /// 当前选区的文档，按标签顺序排列；没有活动标签时为空。
+    pub(in crate::app) fn tab_selection(&self) -> Vec<DocumentId> {
+        self.editor
+            .active
             .into_iter()
+            .flat_map(|index| self.tab_targets(index))
+            .map(|i| self.editor.documents[i].id)
             .collect()
     }
 
-    /// 是否选中了不止一个标签。
-    pub(crate) fn tabs_multi_selected(&self) -> bool {
-        self.tab_selection().len() > 1
+    /// 当前标签在多选中时返回原始标记。只用来匹配前台标签，已关闭或移出的标记不参与操作。
+    pub(crate) fn marked_tabs(&self) -> &[DocumentId] {
+        let marked = &self.tabs.marked;
+        if marked.len() > 1 && self.editor.active().is_some_and(|d| marked.contains(&d.id)) {
+            marked
+        } else {
+            &[]
+        }
     }
 
     /// 把第 `index` 个标签加入或移出选区（`⌘` 单击）；加入时切到它，移出的是当前标签时切到选区里

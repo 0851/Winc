@@ -1037,39 +1037,16 @@ impl App {
                 _ => {}
             }
         }
-        let Some(index) = self
-            .editor
-            .index_of(id)
-            .filter(|&i| i < self.editor.tab_count())
-        else {
+        let Some(index) = self.tab_index(id) else {
             return;
         };
         let docs = self.editor.tabs();
         let path = docs[index].path.clone();
-
-        // 右键点在多选的标签上：关闭、关闭其他、保存作用于选中的各个标签，关闭左侧、右侧以选中的
-        // 最左、最右一个为界。
-        let selection = self.tab_selection();
-        let (first, last) = self.tab_span(id, index);
-        if selection.len() > 1 && selection.contains(&id) {
-            match command {
-                MenuCommand::Close => return self.close_tabs(selection),
-                MenuCommand::Save => return self.save_documents(&selection),
-                MenuCommand::MoveToNewWindow => return self.move_tabs_to_new_window(&selection),
-                MenuCommand::CloseOthers => {
-                    let ids = docs
-                        .iter()
-                        .filter(|d| !d.is_pinned() && !selection.contains(&d.id))
-                        .map(|d| d.id)
-                        .collect();
-                    return self.close_tabs(ids);
-                }
-                MenuCommand::PinTab(pinned) => return self.pin_tabs(&selection, pinned),
-                _ => {}
-            }
-        }
+        let targets: Vec<_> = self.tab_targets(index).collect();
+        let selection = || targets.iter().map(|&i| docs[i].id).collect::<Vec<_>>();
 
         match command {
+            MenuCommand::Save if targets.len() > 1 => self.save_documents(&selection()),
             MenuCommand::Save => self.save_tab(id, false),
             MenuCommand::SaveAs => self.pick(Pick::SaveAs(id)),
             MenuCommand::Rename => self.open_tab_rename(id),
@@ -1105,8 +1082,8 @@ impl App {
                     self.git_ignore(&path, file, kind);
                 }
             }
-            MenuCommand::Close => self.close_tab(index),
-            MenuCommand::MoveToNewWindow => self.move_tabs_to_new_window(&[id]),
+            MenuCommand::Close => self.close_tabs(selection()),
+            MenuCommand::MoveToNewWindow => self.move_tabs_to_new_window(&selection()),
             MenuCommand::SplitRight | MenuCommand::SplitDown => {
                 self.activate_tab(index);
                 let down = command == MenuCommand::SplitDown;
@@ -1123,27 +1100,13 @@ impl App {
                     self.run_script(&path);
                 }
             }
-            MenuCommand::PinTab(pinned) => self.pin_tabs(&[id], pinned),
-            // 批量关闭保留固定的标签。
-            MenuCommand::CloseOthers => {
-                let others = docs.iter().filter(|d| d.id != id && !d.is_pinned());
-                self.close_tabs(others.map(|d| d.id).collect());
-            }
-            MenuCommand::CloseRight => {
-                let right = docs[last + 1..].iter().filter(|d| !d.is_pinned());
-                self.close_tabs(right.map(|d| d.id).collect());
-            }
-            MenuCommand::CloseLeft => {
-                let left = docs[..first].iter().filter(|d| !d.is_pinned());
-                self.close_tabs(left.map(|d| d.id).collect());
-            }
-            MenuCommand::CloseSaved => {
-                let saved = docs.iter().filter(|d| !d.is_dirty() && !d.is_pinned());
-                self.close_tabs(saved.map(|d| d.id).collect());
-            }
-            MenuCommand::CloseAll => {
-                let all = docs.iter().filter(|d| !d.is_pinned());
-                self.close_tabs(all.map(|d| d.id).collect());
+            MenuCommand::PinTab(pinned) => self.pin_tabs(&targets, pinned),
+            MenuCommand::CloseOthers
+            | MenuCommand::CloseRight
+            | MenuCommand::CloseLeft
+            | MenuCommand::CloseSaved
+            | MenuCommand::CloseAll => {
+                self.close_tabs(tabs_to_close(docs, &targets, command).collect());
             }
             MenuCommand::CopyPath | MenuCommand::CopyRelativePath => {
                 if let Some(path) = self.document_file_target(id).map(Path::to_owned) {
@@ -1175,43 +1138,18 @@ impl App {
         }
     }
 
-    /// 固定（`pinned` 为真）或取消固定 `ids` 里的标签，它们之间保持原有的先后。
-    ///
-    /// 固定预览标签使其成为普通标签。
-    pub(in crate::app) fn pin_tabs(&mut self, ids: &[DocumentId], pinned: bool) {
-        let mut indices: Vec<usize> = ids
-            .iter()
-            .filter_map(|&id| self.editor.index_of(id))
-            .collect();
-        indices.sort_unstable();
-        // 取消固定的标签依次排到固定标签之后，倒着处理才不颠倒先后。
-        if !pinned {
-            indices.reverse();
-        }
+    /// 固定预览标签时使其成为普通标签。
+    pub(in crate::app) fn pin_tabs(&mut self, indices: &[usize], pinned: bool) {
         if pinned
             && let Some(index) = self.preview_index()
             && indices.contains(&index)
         {
             self.keep_tab(index);
         }
-        for index in indices {
-            self.editor.pin_tab(index, pinned);
-        }
+        self.editor.pin_tabs(indices, pinned);
         self.remember_session();
         self.relayout();
         self.request_redraw();
-    }
-
-    /// 右键点在第 `index` 个标签（文档 `id`）上时，菜单作用的标签范围：它在多选的选区里时是
-    /// 选中的最左、最右一个的下标，否则只是它自己。
-    pub(super) fn tab_span(&self, id: DocumentId, index: usize) -> (usize, usize) {
-        let selection = self.tab_selection();
-        if selection.len() < 2 || !selection.contains(&id) {
-            return (index, index);
-        }
-        let indices = selection.iter().filter_map(|&id| self.editor.index_of(id));
-        let (first, last) = indices.fold((index, index), |(a, b), i| (a.min(i), b.max(i)));
-        (first, last)
     }
 
     /// 文件树里选中的文件（不含目录），按显示顺序。
