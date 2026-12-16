@@ -119,10 +119,9 @@ impl Document {
             .chars()
             .take(SHEBANG_CHARS)
             .collect();
-        let language = associations.map_or_else(
-            || winc_syntax::detect_with_first_line(name, &first),
-            |types| types.detect(name, &first),
-        );
+        let language = associations
+            .unwrap_or(FileAssociations::empty())
+            .detect(name, &first);
         let changed = !self.matches_language(language, associations);
         if changed || force {
             self.language_chosen = false;

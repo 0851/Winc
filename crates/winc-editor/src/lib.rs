@@ -802,7 +802,8 @@ impl Editor {
     pub fn detect_language(&self, name: &str) -> &'static winc_syntax::Language {
         self.file_associations
             .as_deref()
-            .map_or_else(|| winc_syntax::detect(name), |types| types.detect(name, ""))
+            .unwrap_or(winc_syntax::FileAssociations::empty())
+            .detect(name, "")
     }
 
     /// 将当前文档改用指定的语言，并采用该窗口注册的词法规则。

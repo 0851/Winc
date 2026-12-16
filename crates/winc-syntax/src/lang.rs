@@ -371,6 +371,18 @@ struct RuntimeLanguages {
 }
 
 impl FileAssociations {
+    /// 没有任何额外文件类型的共享空集合，按它识别等同于只用内置规则。
+    pub fn empty() -> &'static Self {
+        static EMPTY: FileAssociations = FileAssociations {
+            extensions: BTreeMap::new(),
+            compound: Vec::new(),
+            names: BTreeMap::new(),
+            languages: Vec::new(),
+            runtime: None,
+        };
+        &EMPTY
+    }
+
     /// 记录该窗口提供词法规则的插件语言。
     pub fn set_runtime(
         &mut self,
@@ -570,10 +582,7 @@ fn builtin(file_name: &str) -> Option<&'static Language> {
 /// 按文件名识别语言，认不出时再按首行 `first_line` 的 `#!` 行识别解释器（见
 /// [`Language::interpreters`]），仍认不出时按首行的 `-*- ... -*-` 模式行识别。
 pub fn detect_with_first_line(file_name: &str, first_line: &str) -> &'static Language {
-    user_language(file_name)
-        .or_else(|| builtin(file_name))
-        .or_else(|| first_line_language(first_line))
-        .unwrap_or(&PLAIN)
+    FileAssociations::empty().detect(file_name, first_line)
 }
 
 /// 按首行识别语言：先看 `#!` 行，再看 `-*- ... -*-` 模式行。
