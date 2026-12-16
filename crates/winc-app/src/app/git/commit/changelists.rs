@@ -422,15 +422,12 @@ impl App {
         if rels.is_empty() {
             return;
         }
-        if let Some(data) = self.git.commit.changelists.get_mut(&root) {
-            data.move_files(&rels, target);
-            if data.is_empty() {
-                self.git.commit.changelists.remove(&root);
-            }
-        } else if let Some(id) = target {
-            // 目标列表不存在时忽略。
-            let _ = id;
+        let Some(data) = self.git.commit.changelists.get_mut(&root) else {
             return;
+        };
+        data.move_files(&rels, target);
+        if data.is_empty() {
+            self.git.commit.changelists.remove(&root);
         }
         self.git.commit.layout += 1;
         self.persist_changelists(&root);

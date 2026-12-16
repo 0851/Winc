@@ -330,12 +330,6 @@ impl CommitState {
         on.then_some(true)
     }
 
-    /// 一组的勾选状态，含义同 [`CommitState::members_state`]。
-    #[cfg(test)]
-    pub fn group_state(&self, status: &Status, group: CommitGroup) -> Option<bool> {
-        self.group_state_in(None, status, group)
-    }
-
     /// 仓库 `root` 中一组的勾选状态，含义同 [`CommitState::members_state`]。
     pub fn group_state_in(
         &self,

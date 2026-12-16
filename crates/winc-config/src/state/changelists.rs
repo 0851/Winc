@@ -216,6 +216,12 @@ pub(super) fn read_changelists(json: Option<&Json>) -> BTreeMap<PathBuf, RepoCha
     out
 }
 
+fn json_positive_u32(value: Option<&Json>) -> Option<u32> {
+    value.and_then(Json::as_number).and_then(|n| {
+        (n >= 1.0 && n.fract() == 0.0 && n <= f64::from(u32::MAX)).then_some(n as u32)
+    })
+}
+
 fn read_repo_changelists(object: &BTreeMap<String, Json>) -> RepoChangelists {
     let mut seen_ids = HashSet::new();
     let mut seen_names = HashSet::new();
@@ -226,9 +232,7 @@ fn read_repo_changelists(object: &BTreeMap<String, Json>) -> RepoChangelists {
             let Some(entry) = item.as_object() else {
                 continue;
             };
-            let Some(id) = entry.get("id").and_then(Json::as_number).and_then(|n| {
-                (n >= 1.0 && n.fract() == 0.0 && n <= u32::MAX as f64).then_some(n as u32)
-            }) else {
+            let Some(id) = json_positive_u32(entry.get("id")) else {
                 continue;
             };
             let Some(name) = entry.get("name").and_then(Json::as_str).map(str::trim) else {
@@ -257,16 +261,8 @@ fn read_repo_changelists(object: &BTreeMap<String, Json>) -> RepoChangelists {
             });
         }
     }
-    let active = object
-        .get("active")
-        .and_then(Json::as_number)
-        .and_then(|n| (n >= 1.0 && n.fract() == 0.0 && n <= u32::MAX as f64).then_some(n as u32))
-        .filter(|id| seen_ids.contains(id));
-    let next_id = object
-        .get("nextId")
-        .and_then(Json::as_number)
-        .and_then(|n| (n >= 1.0 && n.fract() == 0.0 && n <= u32::MAX as f64).then_some(n as u32))
-        .unwrap_or(1);
+    let active = json_positive_u32(object.get("active")).filter(|id| seen_ids.contains(id));
+    let next_id = json_positive_u32(object.get("nextId")).unwrap_or(1);
     let read_paths = |key: &str| -> Vec<PathBuf> {
         let mut seen = HashSet::new();
         object
