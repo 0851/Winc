@@ -4,6 +4,7 @@ use super::*;
 use crate::app::plugins::code::{
     self, colors, completion, documents, language, lifetime, nodes, process,
 };
+use crate::app::plugins::pages::controls::InputKeys;
 use crate::app::plugins::{page_images, pages};
 
 fn names<'a>(items: impl IntoIterator<Item = &'a str>) -> Json {
@@ -73,6 +74,7 @@ fn limits() -> Json {
         ("pageTableCells", number(MAX_PAGE_CELLS)),
         ("cellText", number(MAX_CELL_TEXT)),
         ("inputs", number(pages::MAX_INPUTS)),
+        ("declaredKeys", number(nodes::controls::MAX_KEYS)),
         ("codeInputs", number(pages::MAX_CODE_INPUTS)),
         ("decorationBytes", number(code::decorations::LIMIT)),
         ("controls", number(pages::MAX_CONTROLS)),
@@ -197,12 +199,13 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(35.0)),
+        ("revision", Json::Number(36.0)),
         ("documentView", code::views::capability()),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
         ("limits", limits()),
         ("nodes", names(NODE_TYPES.iter().copied())),
+        ("inputKeys", names(InputKeys::NAMES)),
         (
             "notifications",
             names(
@@ -230,6 +233,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/input",
                 "winc/change",
                 "winc/submit",
+                "winc/key",
                 "winc/action",
                 "winc/documentOpened",
                 "winc/documentChanged",
@@ -278,7 +282,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("progress", "id value text tone"),
                 (
                     "input",
-                    "id label tooltip disabled kind multiline submit placeholder value",
+                    "id label tooltip disabled kind multiline submit placeholder value keys",
                 ),
                 ("checkbox", "id label tooltip disabled value toggle"),
                 (
@@ -335,6 +339,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/click", "tab id url version view snapshot position"),
                 ("winc/activate", "page tab id version"),
                 ("winc/submit", "tab version"),
+                ("winc/key", "page tab id key"),
                 ("winc/input", "tab version"),
                 ("winc/change", "tab version"),
                 ("winc/viewLayout", "view snapshot page tab id input"),

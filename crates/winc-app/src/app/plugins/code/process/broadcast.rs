@@ -568,7 +568,7 @@ impl App {
                     && (!open.keeps_input(tree, delivery.removal.as_ref())
                         || matches!((&broadcast.operation, &open.state),
                         (Operation::Update(id, _, _), PageState::Ready(old))
-                        if open.focus.as_deref().is_some_and(|focus| old.under(id, focus))))
+                        if open.focus.as_deref().is_some_and(|focus| focus != id && old.under(id, focus))))
                 {
                     if let Some(process) = plugins.code.running.get_mut(plugin) {
                         overflow |=

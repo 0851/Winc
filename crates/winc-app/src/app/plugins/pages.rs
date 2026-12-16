@@ -487,6 +487,17 @@ impl PluginPage {
         )
     }
 
+    /// 键盘焦点所在的输入框是否声明了按键 `name`，由插件自行处理。
+    pub(crate) fn declares_key(&self, name: &str) -> bool {
+        let (PageState::Ready(tree), Some(focus)) = (&self.state, self.focus.as_deref()) else {
+            return false;
+        };
+        matches!(
+            tree.find(focus).map(|node| &node.kind),
+            Some(NodeKind::Input { keys, .. }) if keys.has(name)
+        )
+    }
+
     /// 焦点键为 `key` 的节点激活时所做的事，它不是显示出来的可聚焦节点时返回 `None`。
     pub(crate) fn action_of(&self, key: &str) -> Option<PageAction> {
         let PageState::Ready(tree) = &self.state else {
@@ -552,6 +563,13 @@ pub(crate) enum PageEvent {
         id: String,
         /// 输入框的文字。
         value: Arc<String>,
+    },
+    /// 用户在输入框 `id` 中按下了它声明的按键 `key`。
+    Key {
+        /// 输入框标识。
+        id: String,
+        /// 按键名，见 [`controls::InputKeys::NAMES`]。
+        key: &'static str,
     },
     /// 用户在输入框 `id` 中提交了文字 `value`。
     Submit {

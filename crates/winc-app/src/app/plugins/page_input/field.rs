@@ -254,6 +254,10 @@ impl App {
             }
             return true;
         }
+        if self.send_declared_key(doc, key) {
+            self.request_redraw();
+            return true;
+        }
         let shift = self.pointer.modifiers.shift_key();
         let enter_submits = self
             .plugin_page(doc)
@@ -316,6 +320,37 @@ impl App {
             _ => return false,
         }
         self.request_redraw();
+        true
+    }
+
+    /// 输入框声明了按键 `key` 且输入法没有在组字时，把它发给插件而不执行默认动作，返回是否发出。
+    ///
+    /// 方向键、制表键、回车和 `Esc` 只在没有 `Ctrl`、`Alt`、`⌘` 时匹配，`⇧` 只用于 `shift+tab`。
+    fn send_declared_key(&mut self, doc: DocumentId, key: &Key) -> bool {
+        let modifiers = self.pointer.modifiers;
+        let name = match (key, modifiers.shift_key()) {
+            _ if modifiers.control_key() || modifiers.alt_key() || modifiers.super_key() => {
+                return false;
+            }
+            (Key::Named(NamedKey::ArrowUp), false) => "up",
+            (Key::Named(NamedKey::ArrowDown), false) => "down",
+            (Key::Named(NamedKey::Tab), false) => "tab",
+            (Key::Named(NamedKey::Tab), true) => "shift+tab",
+            (Key::Named(NamedKey::Enter), false) => "enter",
+            (Key::Named(NamedKey::Escape), false) => "escape",
+            _ => return false,
+        };
+        if !self.ime.field_preedit.is_empty()
+            || !self
+                .plugin_page(doc)
+                .is_some_and(|page| page.declares_key(name))
+        {
+            return false;
+        }
+        let Some(id) = self.plugin_page(doc).and_then(|page| page.focus.clone()) else {
+            return false;
+        };
+        self.send_page_event(doc, PageEvent::Key { id, key: name });
         true
     }
 

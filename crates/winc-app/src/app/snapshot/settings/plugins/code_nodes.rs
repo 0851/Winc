@@ -406,3 +406,95 @@ fn clickable_box_sends_its_id_unless_a_control_inside_takes_the_click() {
     assert_eq!(clicked(&mut app, button), Some(text("inner")));
     delete_for_test(&dir).unwrap();
 }
+
+/// 声明的按键发给插件而不执行默认动作，未声明的按键不变，组字时从不捕获，声明的回车优先于
+/// 回车提交。
+#[test]
+fn declared_input_keys_go_to_the_plugin() {
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
+    let (mut app, dir) = page_app("plugin-page-input-keys");
+    let doc = app.editor.active().unwrap().id;
+    let input = |keys: &[&str]| {
+        let keys = keys.iter().map(|k| text(k)).collect();
+        node(
+            "input",
+            &[
+                ("id", text("msg")),
+                ("multiline", Json::Bool(true)),
+                ("submit", text("enter")),
+                ("keys", Json::Array(keys)),
+            ],
+        )
+    };
+    render_nodes(&mut app, vec![input(&["up", "enter", "shift+tab"])]);
+    paint(&mut app);
+    app.focus_page_field(doc, "msg".into());
+    let field = &mut app.focused_page_field().unwrap().field;
+    field.set_text("one\ntwo");
+    field.set_caret(7, false);
+    let press = |app: &mut App, key: NamedKey, shift: bool, composing: bool| {
+        app.code_fake_sent("acme.a");
+        app.pointer.modifiers = if shift {
+            ModifiersState::SHIFT
+        } else {
+            ModifiersState::empty()
+        };
+        app.ime.field_preedit = if composing {
+            "ni".into()
+        } else {
+            String::new()
+        };
+        assert!(
+            app.page_field_key(&Key::Named(key), false) || composing || key == NamedKey::ArrowDown
+        );
+        (app.code_fake_sent("acme.a"))
+            .iter()
+            .filter_map(|s| Json::parse(s))
+            .inspect(|m| assert_ne!(m.get("method"), Some(&text("winc/submit"))))
+            .filter(|m| m.get("method").and_then(Json::as_str) == Some("winc/key"))
+            .filter_map(|m| m.get("params")?.get("key")?.as_str().map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(press(&mut app, NamedKey::ArrowUp, false, false), ["up"]);
+    assert_eq!(press(&mut app, NamedKey::Enter, false, false), ["enter"]);
+    assert_eq!(press(&mut app, NamedKey::Tab, true, false), ["shift+tab"]);
+    assert!(press(&mut app, NamedKey::ArrowUp, false, true).is_empty());
+    assert!(press(&mut app, NamedKey::ArrowDown, false, false).is_empty());
+    assert!(press(&mut app, NamedKey::Enter, true, false).is_empty());
+    assert_eq!(app.focused_page_field().unwrap().field.text(), "one\ntwo\n");
+    delete_for_test(&dir).unwrap();
+}
+
+/// 替换输入框节点以改变声明的按键时，文字、选区、焦点和组字都保持不变。
+#[test]
+fn replacing_an_input_keeps_its_text_selection_focus_and_composition() {
+    let (mut app, dir) = page_app("plugin-page-input-keys-update");
+    let doc = app.editor.active().unwrap().id;
+    let input = |keys: &[&str]| {
+        let keys = keys.iter().map(|k| text(k)).collect();
+        node(
+            "input",
+            &[
+                ("id", text("msg")),
+                ("value", text("initial")),
+                ("keys", Json::Array(keys)),
+            ],
+        )
+    };
+    render_nodes(&mut app, vec![input(&["up"])]);
+    paint(&mut app);
+    app.focus_page_field(doc, "msg".into());
+    let field = &mut app.focused_page_field().unwrap().field;
+    field.set_text("hello world");
+    field.set_caret(2, false);
+    field.set_caret(7, true);
+    app.ime.field_preedit = "ni".into();
+    update_node(&mut app, "msg", input(&["tab"]));
+    let page = app.plugin_page(doc).unwrap();
+    assert!(page.declares_key("tab") && !page.declares_key("up"));
+    assert_eq!(page.focus.as_deref(), Some("msg"));
+    let field = &page.inputs[0].field;
+    assert_eq!((field.text(), field.selection()), ("hello world", (2, 7)));
+    assert_eq!(app.ime.field_preedit, "ni");
+    delete_for_test(&dir).unwrap();
+}

@@ -15,7 +15,7 @@ mod typeset;
 pub(in crate::app::plugins) use media::{decode, image_mime, valid_key};
 
 use super::messages::{MAX_TEXT, clip, openable, plain, valid_id};
-use crate::app::plugins::pages::controls::{HIGH, InputKind};
+use crate::app::plugins::pages::controls::{HIGH, InputKeys, InputKind};
 use crate::app::plugins::pages::{
     LinkTarget, MAX_CODE_INPUTS, MAX_CONTROLS, MAX_DEPTH, MAX_FIELD_TEXT, MAX_INPUTS, MAX_METADATA,
     MAX_NODES, MAX_PAGE_CELLS, MAX_PAGE_TEXT, NodeKind, PageNode, RichText, Span, SpanColor,
@@ -436,6 +436,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
                 placeholder: String::new(),
                 multiline: true,
                 enter_submits: false,
+                keys: InputKeys::default(),
             })
         }
         "link" => {
@@ -507,6 +508,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
                 placeholder: plain(field("placeholder"), MAX_TEXT, false),
                 multiline,
                 enter_submits: multiline && field("submit") == "enter",
+                keys: controls::input_keys(item)?,
             })
         }
         "box" => {

@@ -12,7 +12,7 @@ mod storage;
 use storage::Index;
 pub(crate) use storage::Nodes;
 
-use super::controls::{Caption, InputKind, Widget};
+use super::controls::{Caption, InputKeys, InputKind, Widget};
 use super::media::{Anim, Media, MediaSource};
 use super::typeset::{MAX_PAGE_CELLS, Typeset};
 use super::{LinkTarget, URL_KEY};
@@ -212,6 +212,8 @@ pub(crate) enum NodeKind {
         multiline: bool,
         /// 多行输入框中回车是否提交，此时 Shift+回车换行。
         enter_submits: bool,
+        /// 获得焦点时不执行默认动作、改为通知插件的按键。
+        keys: InputKeys,
     },
     /// 分隔线。
     Separator,

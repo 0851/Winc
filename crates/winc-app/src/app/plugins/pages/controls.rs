@@ -38,6 +38,33 @@ pub(crate) enum InputKind {
     Float,
 }
 
+/// 输入框声明由插件自行处理的按键，按 [`InputKeys::NAMES`] 的顺序逐位保存。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub(crate) struct InputKeys(u8);
+
+impl InputKeys {
+    /// 可以声明的按键名。
+    pub(crate) const NAMES: [&'static str; 6] =
+        ["up", "down", "tab", "shift+tab", "enter", "escape"];
+
+    /// 读取按键名列表，含未知的名称时为 `None`，重复的名称只算一次。
+    pub(crate) fn from_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<Self> {
+        let mut bits = 0;
+        for name in names {
+            bits |= 1 << Self::NAMES.iter().position(|known| *known == name)?;
+        }
+        Some(Self(bits))
+    }
+
+    /// 是否声明了按键 `name`。
+    pub(crate) fn has(self, name: &str) -> bool {
+        Self::NAMES
+            .iter()
+            .position(|known| *known == name)
+            .is_some_and(|at| self.0 & (1 << at) != 0)
+    }
+}
+
 /// 选项的排列和选择方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum SelectKind {

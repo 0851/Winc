@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::app::plugins::pages::controls::{
-    Caption, InputKind, Number, Scale, SelectKind, Thumbs, Widget,
+    Caption, InputKeys, InputKind, Number, Scale, SelectKind, Thumbs, Widget,
 };
 
 /// 非下拉选择控件的选项数上限。
@@ -37,6 +37,19 @@ pub(super) fn input_kind(item: &Json) -> Option<InputKind> {
         Some("float") => InputKind::Float,
         _ => return None,
     })
+}
+
+/// 输入框声明的按键数量上限。
+pub(in crate::app::plugins::code) const MAX_KEYS: usize = 16;
+
+/// 读取输入框的 `keys`：没有或为 `null` 时为空，否则须是不超过 [`MAX_KEYS`] 项、都在
+/// [`InputKeys::NAMES`] 之中的字符串列表。
+pub(super) fn input_keys(item: &Json) -> Option<InputKeys> {
+    let names = match item.get("keys") {
+        None | Some(Json::Null) => return Some(InputKeys::default()),
+        Some(names) => names.as_array().filter(|names| names.len() <= MAX_KEYS)?,
+    };
+    InputKeys::from_names(names.iter().map(Json::as_str).collect::<Option<Vec<_>>>()?)
 }
 
 fn number(value: &Json) -> Option<f64> {
