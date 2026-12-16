@@ -297,6 +297,7 @@ fn a_dropped_file_is_readable_by_its_exact_path_only() {
     assert_eq!(code(&ask(&mut app, "winc/readFile", &dropped)), denied);
     app.code_fake_sent("acme.a");
     app.send_page_drop(doc, "msg", vec![dropped.clone(), dir.clone()]);
+    app.wait_page_files("acme.a");
     let sent = app.code_fake_sent("acme.a");
     let drop = (sent.iter())
         .filter_map(|s| Json::parse(s))

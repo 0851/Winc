@@ -475,6 +475,7 @@ impl App {
     /// [`BATCH`] 条，还有剩余时再唤醒一次。有消息在等待读取全文时不取新消息，等待结束后由
     /// [`App::code_tick`] 接着处理。
     pub(in crate::app) fn code_wake(&mut self, plugin: &str) {
+        self.take_page_files(plugin);
         self.drain_code(plugin, &mut Work::default());
     }
 

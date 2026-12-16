@@ -487,15 +487,20 @@ impl PluginPage {
         )
     }
 
-    /// 键盘焦点所在的输入框是否接收粘贴的图片。
-    pub(crate) fn accepts_images(&self) -> bool {
-        let (PageState::Ready(tree), Some(focus)) = (&self.state, self.focus.as_deref()) else {
+    /// 只向仍然显示且允许接收本次操作的节点投递。
+    pub(super) fn accepts_files(&self, id: &str, paste: bool) -> bool {
+        let PageState::Ready(tree) = &self.state else {
             return false;
         };
-        matches!(
-            tree.find(focus).map(|node| &node.kind),
-            Some(NodeKind::Input { images: true, .. })
-        )
+        match tree.visible(id, &self.view).map(|node| &node.kind) {
+            Some(NodeKind::Input {
+                images: true,
+                caption,
+                ..
+            }) => !caption.disabled,
+            Some(NodeKind::Box { drop: true, .. }) => !paste,
+            _ => false,
+        }
     }
 
     /// 键盘焦点所在的输入框是否声明了按键 `name`，由插件自行处理。

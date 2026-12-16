@@ -3,7 +3,7 @@
 
 mod controls;
 mod field;
-mod images;
+pub(super) mod images;
 mod scroll;
 mod selection;
 pub(crate) use selection::PageSelection;

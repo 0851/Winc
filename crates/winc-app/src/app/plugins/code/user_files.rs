@@ -5,8 +5,10 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
 
 use super::*;
+use crate::app::plugins::page_input::images::Prepared;
 
 /// 一次放下或一次选择最多交给插件的文件数。
 pub(in crate::app::plugins) const MAX_PATHS: usize = 32;
@@ -15,10 +17,14 @@ pub(super) const MAX_GRANTED: usize = 256;
 /// 一次粘贴最多交给插件的图片文件数。
 pub(in crate::app::plugins) const MAX_PASTED: usize = 8;
 
+/// 同时保留的批次数量上限，每批可能含有多张图片。
+const MAX_PENDING: usize = 2;
+
 /// 进程可以读取的用户文件。
 #[derive(Debug, Default)]
 pub(super) struct UserFiles {
     paths: VecDeque<PathBuf>,
+    pending: VecDeque<Receiver<Prepared>>,
 }
 
 impl UserFiles {
@@ -40,6 +46,9 @@ impl UserFiles {
     }
 }
 
+/// 一次交互中检查的候选路径上限，包括目录和不可用路径。
+pub(in crate::app::plugins) const MAX_CANDIDATES: usize = MAX_PATHS * 4;
+
 /// 在 `paths` 中保留本机的、路径为有效文字的普通文件，至多 [`MAX_PATHS`] 个。
 pub(in crate::app::plugins) fn usable(paths: &[PathBuf]) -> Vec<PathBuf> {
     paths
@@ -56,6 +65,72 @@ pub(in crate::app::plugins) fn usable(paths: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 impl App {
+    /// 每次运行只保留少量未交付的批次，退出时随文件记录一起释放。
+    pub(in crate::app::plugins) fn prepare_page_files(
+        &mut self,
+        plugin: String,
+        work: impl FnOnce() -> Prepared + Send + 'static,
+    ) {
+        let Some(process) = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.code.running.get_mut(&plugin))
+            .filter(|p| p.running())
+        else {
+            return;
+        };
+        if process.files.pending.len() >= MAX_PENDING {
+            self.notify(NoticeKind::Warning, t!("plugin-page-files-busy"));
+            return;
+        }
+        let (send, receive) = mpsc::channel();
+        process.files.pending.push_back(receive);
+        let proxy = self.link.proxy.clone();
+        winc_editor::background::spawn(move || {
+            if send.send(work()).is_ok()
+                && let Some(proxy) = proxy
+            {
+                let _ = proxy.send_event(UserEvent::CodePlugin(plugin));
+            }
+        });
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn wait_page_files(&mut self, plugin: &str) {
+        while let Some(next) = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.code.running.get_mut(plugin))
+            .and_then(|p| p.files.pending.pop_front())
+        {
+            next.recv_timeout(Duration::from_secs(3))
+                .unwrap()
+                .deliver(self, plugin);
+        }
+    }
+
+    /// 后完成的任务不能越过先提交的任务。只有发起操作的进程持有接收端。
+    pub(super) fn take_page_files(&mut self, plugin: &str) {
+        while let Some(process) = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.code.running.get_mut(plugin))
+            .filter(|p| p.running())
+        {
+            let Some(next) = process.files.pending.front() else {
+                break;
+            };
+            let result = next.try_recv();
+            if matches!(result, Err(mpsc::TryRecvError::Empty)) {
+                break;
+            }
+            process.files.pending.pop_front();
+            if let Ok(ready) = result {
+                ready.deliver(self, plugin);
+            }
+        }
+    }
+
     /// 授权插件 `plugin` 读取 `paths`，返回这些路径的文字，供发给插件。进程不在运行时不授权。
     pub(in crate::app::plugins) fn code_grant_files(
         &mut self,
