@@ -486,30 +486,22 @@ fn following_position(
     path: &std::path::Path,
     args: &mut Peekable<impl Iterator<Item = OsString>>,
 ) -> Option<TargetPos> {
-    if path.is_dir() {
-        return None;
-    }
-    let line = following_number(args)?;
-    let col = following_number(args);
-    Some(TargetPos::point(i64::try_from(line).ok()?, col))
-}
-
-/// 下一个参数是不带符号的正整数且不是已有的文件或目录时取出它。
-#[allow(
-    clippy::disallowed_methods,
-    reason = "只访问本机：命令行参数是本机路径"
-)]
-fn following_number(args: &mut Peekable<impl Iterator<Item = OsString>>) -> Option<usize> {
-    let text = args.peek()?.to_str()?;
-    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let number = text.parse().ok().filter(|&number| number > 0)?;
-    if std::path::Path::new(text).exists() {
+    let number = |arg: &OsString| {
+        let text = arg.to_str()?;
+        let n = goto::number(text)?;
+        (!std::path::Path::new(text).exists()).then_some(n)
+    };
+    // 普通的多文件调用不额外查询文件系统。确认是位置之后才消费参数。
+    let line = number(args.peek()?)?;
+    if names_folder(path) || path.is_dir() {
         return None;
     }
     args.next();
-    Some(number)
+    let col = args.peek().and_then(number);
+    if col.is_some() {
+        args.next();
+    }
+    Some(TargetPos::point(line as i64, col))
 }
 
 /// 把一个命令行参数解析为 [`Target`]，识别末尾的位置（写法见 [`goto`]）。

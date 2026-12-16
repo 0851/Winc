@@ -227,5 +227,13 @@ fn numbers_after_a_file_are_its_line_and_column() {
             at("0", None, None),
         ]
     );
-    assert_eq!(args(&["2", "3"]).unwrap().targets.len(), 2);
+    for paths in [
+        &["2", "3"][..],
+        &[".", "7"],
+        &["new-dir/", "7"],
+        &["a.rs", "18446744073709551615", "2"],
+    ] {
+        assert_eq!(args(paths).unwrap().targets.len(), paths.len());
+    }
+    assert_eq!(args(&["--", "a.rs", "2"]).unwrap().targets.len(), 2);
 }

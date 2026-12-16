@@ -283,7 +283,7 @@ fn at((line, col): (usize, Option<usize>)) -> TargetPos {
 }
 
 /// 解析从 1 起的行号或列号：只含数字，不超过 9 位（行号在 `i64` 与 `usize` 中都能表示）。
-fn number(text: &str) -> Option<usize> {
+pub fn number(text: &str) -> Option<usize> {
     let digits = !text.is_empty() && text.len() <= 9 && text.bytes().all(|b| b.is_ascii_digit());
     digits
         .then(|| text.parse().ok())

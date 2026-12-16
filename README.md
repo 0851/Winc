@@ -111,6 +111,7 @@ The portable ZIP keeps settings and state in the `data` folder beside `winc.exe`
 winc .                  # open the current folder
 winc -a .               # add the current folder to the current window
 winc file.rs:12:5       # open a file at a line and column
+winc file.rs 12 5       # line and column as separate arguments (existing paths take priority)
 winc --wait file        # wait until the tab closes, for example as the Git editor
 cargo build 2>&1 | winc -   # read standard input
 ```
