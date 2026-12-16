@@ -467,14 +467,14 @@ impl FileAssociations {
     /// 依次按用户扩展名、额外的完整文件名、额外的多段扩展名（最长的匹配优先）、额外的扩展名和
     /// 内置规则识别语言。
     pub fn detect(&self, file_name: &str, first_line: &str) -> &'static Language {
-        let ext = extension(file_name);
         user_language(file_name)
             .or_else(|| self.names.get(file_name).copied())
             .or_else(|| self.compound_language(file_name))
             .or_else(|| {
-                ext.as_ref()
-                    .and_then(|ext| self.extensions.get(ext))
-                    .copied()
+                if self.extensions.is_empty() {
+                    return None;
+                }
+                self.extensions.get(&extension(file_name)?).copied()
             })
             .or_else(|| builtin(file_name))
             .or_else(|| shebang(first_line))
@@ -496,7 +496,7 @@ impl FileAssociations {
     }
 }
 
-/// 返回可以由用户指定语言的扩展名（小写）：内置规则认不出文件名 `file_name`，且它有扩展名。
+/// 返回在状态栏选择语言时自动记住的扩展名（小写）：内置规则认不出文件名 `file_name`，且它有扩展名。
 ///
 /// 以点开头、此外没有点的名字（如 `.env`）没有扩展名。
 pub fn unrecognized_extension(file_name: &str) -> Option<String> {
@@ -506,7 +506,7 @@ pub fn unrecognized_extension(file_name: &str) -> Option<String> {
 /// 文件名 `file_name` 的扩展名（小写）；没有扩展名时返回 `None`。
 ///
 /// 以点开头、此外没有点的名字（如 `.env`）没有扩展名。
-pub fn extension(file_name: &str) -> Option<String> {
+fn extension(file_name: &str) -> Option<String> {
     let (stem, extension) = file_name.rsplit_once('.')?;
     (!stem.is_empty() && !extension.is_empty()).then(|| extension.to_ascii_lowercase())
 }
@@ -516,9 +516,7 @@ pub fn extension(file_name: &str) -> Option<String> {
 ///
 /// 都认不出时返回纯文本的规则。
 pub fn detect(file_name: &str) -> &'static Language {
-    user_language(file_name)
-        .or_else(|| builtin(file_name))
-        .unwrap_or(&PLAIN)
+    detect_with_first_line(file_name, "")
 }
 
 /// 返回用户为文件名 `file_name` 的扩展名指定的语言。
@@ -572,11 +570,10 @@ fn builtin(file_name: &str) -> Option<&'static Language> {
 /// 按文件名识别语言，认不出时再按首行 `first_line` 的 `#!` 行识别解释器（见
 /// [`Language::interpreters`]）。
 pub fn detect_with_first_line(file_name: &str, first_line: &str) -> &'static Language {
-    let language = detect(file_name);
-    if !std::ptr::eq(language, &PLAIN) {
-        return language;
-    }
-    shebang(first_line).unwrap_or(language)
+    user_language(file_name)
+        .or_else(|| builtin(file_name))
+        .or_else(|| shebang(first_line))
+        .unwrap_or(&PLAIN)
 }
 
 /// 按 `#!` 行识别语言；行首不是 `#!` 或解释器不认识时返回 `None`。

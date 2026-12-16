@@ -686,6 +686,11 @@ impl Editor {
             return false;
         }
         self.file_associations = types.map(Box::new);
+        self.refresh_languages()
+    }
+
+    /// 按用户的扩展名设置和当前窗口的文件类型重新识别语言，返回是否有文档的语言发生变化。
+    pub fn refresh_languages(&mut self) -> bool {
         let mut changed = false;
         for doc in &mut self.documents {
             changed |= doc.update_language(self.file_associations.as_deref());
