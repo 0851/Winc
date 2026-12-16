@@ -26,6 +26,26 @@ fn run(
 }
 
 #[test]
+fn toggle_case_switches_selection_or_word_between_upper_and_lower() {
+    let toggle = |t: &Rope, s| change_case(t, s, Case::Toggle);
+    // 选中含小写字母的文本 -> 全大写；再切换 -> 全小写。
+    let (out, sel) = run("hello World!", Selection::new(0, 11), toggle).unwrap();
+    assert_eq!(out, "HELLO WORLD!");
+    assert_eq!(sel, Selection::new(0, 11));
+    let (out, _) = run(&out, sel, toggle).unwrap();
+    assert_eq!(out, "hello world!");
+    // 未选中时切换光标所在的词，光标留在原位。
+    let (out, sel) = run("let camelCase = 1;", Selection::point(7), toggle).unwrap();
+    assert_eq!(out, "let CAMELCASE = 1;");
+    assert_eq!(sel, Selection::point(7));
+    let (out, sel) = run(&out, sel, toggle).unwrap();
+    assert_eq!(out, "let camelcase = 1;");
+    assert_eq!(sel, Selection::point(7));
+    // 无大小写区分的文本不产生事务。
+    assert!(run("12345", Selection::point(2), toggle).is_none());
+}
+
+#[test]
 fn sorting_sorts_the_selected_lines_or_the_whole_file() {
     let sort = |t: &Rope, s| sort_lines(t, s, false);
     // 选区在一行之内：排整个文件，末尾的空行不动；比较时忽略大小写，相同时小写在前。
