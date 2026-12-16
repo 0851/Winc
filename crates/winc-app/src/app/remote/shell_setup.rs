@@ -1,11 +1,12 @@
 //! 远端主机上的 shell 准备：连接后把集成脚本写到主机上并列出其上的 shell，终端据此启动。
 
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 use winc_backend::Target;
 use winc_backend::remote::{self, Connection, Exec};
 
-use crate::app::terminal::shells::ShellChoice;
+use crate::app::terminal::shells::{self, ShellChoice};
 
 /// 每次连接独立保存检测结果，重连时整体替换。旧任务即使晚到，也只能更新原来的记录。
 struct HostShells {
@@ -28,7 +29,15 @@ fn host_shells(target: &Target) -> Option<Arc<HostShells>> {
 
 /// 写集成脚本、列出主机上的 shell 各自最长等待的时间：5 秒，与查询远端环境的时限相同，超时按
 /// 没有写好、没有检测到处理。
-const SHELLS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const SHELLS_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 同一次探测的多条命令共用截止时间，只读取成功退出的命令的标准输出。
+fn run(connection: &Connection, exec: Exec, deadline: Instant) -> Option<Vec<u8>> {
+    let output = connection
+        .exec_at_root(exec, &|| Instant::now() >= deadline)
+        .ok()?;
+    (output.code == Some(0)).then_some(output.stdout)
+}
 
 /// 正在写集成脚本、列出 shell 的主机，每个 [`Setup`] 一项；这些主机上的终端等完成后再启动。
 static SHELL_SETUP: Mutex<Vec<Target>> = Mutex::new(Vec::new());
@@ -44,8 +53,10 @@ impl Setup {
     pub(crate) fn begin(target: &Target, done: Option<Box<dyn Fn() + Send>>) -> Self {
         let mut setup = SHELL_SETUP.lock().unwrap_or_else(PoisonError::into_inner);
         setup.push(target.clone());
-        let target = target.clone();
-        Self { target, done }
+        Self {
+            target: target.clone(),
+            done,
+        }
     }
 
     /// 登记连接和部署目录，再在后台列出 shell、按需写脚本。
@@ -113,15 +124,13 @@ pub(crate) fn shells(target: &Target) -> Vec<ShellChoice> {
 fn detect_shells(connection: &Connection) -> Vec<ShellChoice> {
     let mut exec = Exec::new("sh")
         .arg("-c")
-        .arg(crate::app::terminal::shells::REMOTE_DETECT)
+        .arg(shells::REMOTE_DETECT)
         .arg("winc");
-    for path in crate::app::terminal::shells::remote_candidates() {
+    for path in shells::remote_candidates() {
         exec = exec.arg(path);
     }
-    let deadline = std::time::Instant::now() + SHELLS_TIMEOUT;
-    let output = connection.exec_at_root(exec, &|| std::time::Instant::now() >= deadline);
-    output.ok().map_or_else(Vec::new, |output| {
-        crate::app::terminal::shells::remote_shells(&String::from_utf8_lossy(&output.stdout))
+    run(connection, exec, Instant::now() + SHELLS_TIMEOUT).map_or_else(Vec::new, |output| {
+        shells::remote_shells(&String::from_utf8_lossy(&output))
     })
 }
 
@@ -130,11 +139,9 @@ fn detect_shells(connection: &Connection) -> Vec<ShellChoice> {
 fn detect_windows_shells(connection: &Connection) -> Vec<ShellChoice> {
     use std::collections::{HashMap, HashSet};
 
-    let deadline = std::time::Instant::now() + SHELLS_TIMEOUT;
-    let stop = || std::time::Instant::now() >= deadline;
-    let ask = |exec: Exec| {
-        let output = connection.exec_at_root(exec, &stop).ok()?;
-        (output.code == Some(0)).then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    let deadline = Instant::now() + SHELLS_TIMEOUT;
+    let ask = |exec| {
+        run(connection, exec, deadline).map(|out| String::from_utf8_lossy(&out).into_owned())
     };
     ask(Exec::this_server().arg("env")).map_or_else(Vec::new, |env| {
         // Windows 的环境变量名不区分大小写。
@@ -143,13 +150,13 @@ fn detect_windows_shells(connection: &Connection) -> Vec<ShellChoice> {
             .map(|(key, value)| (key.to_ascii_uppercase(), value.to_owned()))
             .collect();
         let var = |key: &str| env.get(&key.to_ascii_uppercase()).cloned();
-        let candidates = crate::app::terminal::shells::remote_windows_candidates(var);
+        let candidates = shells::remote_windows_candidates(var);
         let exists = Exec::this_server().arg("exists");
         let exists = candidates.iter().fold(exists, |exec, path| exec.arg(path));
         let existing: HashSet<String> = ask(exists)
             .map(|out| out.lines().map(str::to_owned).collect())
             .unwrap_or_default();
-        crate::app::terminal::shells::remote_windows_shells(var, |path| existing.contains(path))
+        shells::remote_windows_shells(var, |path| existing.contains(path))
     })
 }
 
@@ -193,12 +200,8 @@ impl HostShells {
         for (name, content) in winc_pty::scripts::remote() {
             exec = exec.arg(name).arg(content.as_ref());
         }
-        let deadline = std::time::Instant::now() + SHELLS_TIMEOUT;
-        let written = connection
-            .exec_at_root(exec, &|| std::time::Instant::now() >= deadline)
-            .ok()
-            .filter(|output| output.code == Some(0))
-            .and_then(|output| String::from_utf8(output.stdout).ok())
+        let written = run(connection, exec, Instant::now() + SHELLS_TIMEOUT)
+            .and_then(|output| String::from_utf8(output).ok())
             .filter(|dir| !dir.is_empty() && !dir.chars().any(char::is_control));
         if let Some(dir) = written {
             let _ = self.installed.set(dir.into());

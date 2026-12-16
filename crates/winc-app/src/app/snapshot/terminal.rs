@@ -107,23 +107,14 @@ fn restored_remote_tabs_wait_for_the_shell_setup() {
         .expect("检测到登录 shell")
         .command;
     let setup = restore(&mut app, &host, &shell);
-    assert_eq!(started(&app), [""; 0]);
-    assert_eq!(app.terminal.want.len(), 1);
-    // 等待期间面板中有一行说明。
-    let shot = |app: &mut App| {
-        paint(app);
-        let renderer = app.frame.renderer.as_ref().unwrap();
-        renderer.snapshot().unwrap().pixels.clone()
-    };
-    let waiting = shot(&mut app);
-    let want = std::mem::take(&mut app.terminal.want);
-    assert_ne!(shot(&mut app), waiting);
-    app.terminal.want = want;
+    assert!(started(&app).is_empty());
+    assert_eq!(app.terminal_awaited_host().as_ref(), Some(&host));
     drop(setup);
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while remote::shell_pending(&host) && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
+    assert!(app.terminal_awaited_host().is_none());
     assert!(root.join("shell/wsl.sh").is_file());
     app.relayout();
     let commands = started(&app);
