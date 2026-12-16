@@ -76,10 +76,9 @@ impl Document {
         let mut pages = Vec::new();
         for index in 0..count {
             // `Size` 已按页面的裁切框和旋转换算成显示方向，单位为 DIP。
-            let size = doc
-                .GetPage(index)
-                .and_then(|page| page.Size())
-                .map_err(invalid)?;
+            let page = doc.GetPage(index).map_err(invalid)?;
+            let size = page.Size().map_err(invalid)?;
+            let _ = page.Close();
             pages.push(PageSize {
                 width: f64::from(size.Width) * POINTS_PER_DIP,
                 height: f64::from(size.Height) * POINTS_PER_DIP,
@@ -100,9 +99,12 @@ impl Document {
         let bmp = BitmapEncoder::BmpEncoderId().map_err(failed)?;
         options.SetBitmapEncoderId(bmp).map_err(failed)?;
         let stream = InMemoryRandomAccessStream::new().map_err(failed)?;
-        page.RenderWithOptionsToStreamAsync(&stream, &options)
+        let render = page
+            .RenderWithOptionsToStreamAsync(&stream, &options)
             .and_then(|op| op.join())
-            .map_err(failed)?;
+            .map_err(failed);
+        let _ = page.Close();
+        render?;
         stream.Seek(0).map_err(failed)?;
         let decoder = BitmapDecoder::CreateAsync(&stream)
             .and_then(|op| op.join())
@@ -126,6 +128,7 @@ impl Document {
             .and_then(|op| op.join())
             .map_err(failed)?;
         let data = provider.DetachPixelData().map_err(failed)?;
+        let _ = stream.Close();
         Ok(Pixels {
             width,
             height,
