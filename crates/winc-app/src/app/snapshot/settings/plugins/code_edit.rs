@@ -43,7 +43,6 @@ fn write(path: &Path, content: &str) -> Json {
 }
 
 /// 应答的错误码。
-#[cfg(unix)]
 fn code(reply: &Json) -> Option<f64> {
     reply.get("error")?.get("code")?.as_number()
 }
@@ -179,5 +178,61 @@ fn rejecting_restores_the_baselines() {
     let reply = call(&mut app, "winc/listChanges", Json::object::<&str>([]));
     let listed = reply.get("result").unwrap().get("changes").unwrap();
     assert_eq!(listed.as_array().map(<[Json]>::len), Some(0));
+    delete_for_test(&dir).unwrap();
+}
+
+/// 一次撤销只处理未被改动的文件；冲突的缓冲区、磁盘内容和基线均须保留。
+#[test]
+fn rejecting_preserves_later_edits() {
+    let dir = sample_folder("settings-plugin-edit-conflict");
+    let mut app = app_with_edit(&dir);
+    let existing = dir.join("short.rs");
+    let made = dir.join("created.txt");
+    let external = dir.join("external.txt");
+    let clean = dir.join("clean.txt");
+    for path in [&existing, &made, &external, &clean] {
+        let reply = call(&mut app, "winc/writeFile", write(path, "plugin"));
+        assert!(reply.get("result").is_some(), "{}", reply.compact());
+    }
+    for path in [&existing, &made] {
+        let index = app
+            .editor
+            .documents
+            .iter()
+            .position(|d| d.path.as_ref() == Some(path))
+            .unwrap();
+        app.activate_tab(index);
+        app.paste_text_as("MANUAL".into(), true);
+    }
+    winc_backend::fs::write(&external, b"edited").unwrap();
+    let reply = call(&mut app, "winc/rejectChanges", Json::object::<&str>([]));
+    assert_eq!(code(&reply), Some(-32002.0));
+    assert!(!clean.exists());
+    assert_eq!(
+        winc_backend::fs::read_to_string(&external).unwrap(),
+        "edited"
+    );
+    for path in [&existing, &made] {
+        let doc = app
+            .editor
+            .documents
+            .iter()
+            .find(|d| d.path.as_ref() == Some(path))
+            .unwrap();
+        assert!(doc.is_dirty() && doc.text().rope().unwrap().to_string().contains("MANUAL"));
+        assert_eq!(winc_backend::fs::read_to_string(path).unwrap(), "plugin");
+    }
+    let reply = call(&mut app, "winc/listChanges", Json::object::<&str>([]));
+    assert_eq!(
+        reply
+            .get("result")
+            .unwrap()
+            .get("changes")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
     delete_for_test(&dir).unwrap();
 }

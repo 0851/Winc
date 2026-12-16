@@ -1,6 +1,7 @@
 //! 页面输入框和容器接收的图片与文件：粘贴的图片、放到页面上的文件。
 
 use std::io::Read;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use super::super::code::user_files::{self, MAX_PASTED};
@@ -24,17 +25,79 @@ pub(in crate::app::plugins) enum Content {
     Drop(Vec<PathBuf>),
 }
 
-/// 只允许同一次编辑位置上的连续粘贴接续。移动光标或另行编辑后，旧文字不得覆盖新内容。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 粘贴开始时的共享快照。后续键入的文字可以接在粘贴结果之后。
+#[derive(Debug)]
 pub(in crate::app::plugins) struct Position {
     revision: u64,
     selection: (usize, usize),
+    value: Arc<String>,
+}
+
+impl Position {
+    /// 原选区两侧必须保持不变，避免将粘贴应用到无关内容。
+    fn range(&self, value: &str) -> Option<Range<usize>> {
+        let (start, end) = self.selection;
+        if value == *self.value {
+            return Some(start..end);
+        }
+        value
+            .strip_prefix(&self.value[..start])?
+            .strip_suffix(&self.value[end..])?;
+        Some(start..start)
+    }
+}
+
+/// 经过输入框过滤和长度限制的实际插入内容。
+pub(in crate::app::plugins) struct Insertion {
+    at: Position,
+    next: Position,
+    text: Range<usize>,
+}
+
+/// 选区内的位置落在粘贴文字之后，选区外的位置随原文移动。
+fn shifted(range: &Range<usize>, len: usize, pos: usize) -> usize {
+    if pos < range.start {
+        pos
+    } else {
+        range.start + len + pos.saturating_sub(range.end)
+    }
+}
+
+impl Insertion {
+    pub(in crate::app::plugins) fn apply(&self, value: &mut Arc<String>) {
+        if let Some(range) = self.at.range(value) {
+            Arc::make_mut(value).replace_range(range, &self.next.value[self.text.clone()]);
+        }
+    }
+
+    pub(in crate::app::plugins) fn advance(&self, position: &mut Position) {
+        if let Some(range) = self.at.range(&position.value) {
+            self.apply(&mut position.value);
+            let shift = |pos| shifted(&range, self.text.len(), pos);
+            position.selection = (shift(position.selection.0), shift(position.selection.1));
+            if position.value == self.next.value {
+                position.revision = self.next.revision;
+            }
+        }
+    }
+
+    pub(in crate::app::plugins) fn initial(&self) -> Arc<String> {
+        if self.next.value.len()
+            == self.at.value.len() - (self.at.selection.1 - self.at.selection.0) + self.text.len()
+        {
+            return self.next.value.clone();
+        }
+        let mut value = self.at.value.clone();
+        self.apply(&mut value);
+        value
+    }
 }
 
 impl From<&PageField> for Position {
     fn from(field: &PageField) -> Self {
         Self {
             revision: field.revision,
+            value: field.field.snapshot(),
             selection: field.field.selection(),
         }
     }
@@ -60,12 +123,13 @@ impl App {
         id: &str,
         content: Content,
         position: Option<Position>,
-    ) -> Option<(Position, Arc<String>)> {
+        mut deliver: impl FnMut(&mut Self, PageEvent),
+    ) -> Option<Insertion> {
         match content {
             Content::Drop(paths) => {
                 if !paths.is_empty() {
-                    self.send_page_event(
-                        doc,
+                    deliver(
+                        self,
                         PageEvent::Drop {
                             id: id.to_owned(),
                             paths,
@@ -83,8 +147,8 @@ impl App {
                     return self.insert_paste(doc, id, at, &text);
                 }
                 for (mime, data) in paste.images {
-                    self.send_page_event(
-                        doc,
+                    deliver(
+                        self,
                         PageEvent::Paste {
                             id: id.to_owned(),
                             mime,
@@ -103,21 +167,29 @@ impl App {
         id: &str,
         at: Position,
         text: &str,
-    ) -> Option<(Position, Arc<String>)> {
+    ) -> Option<Insertion> {
         let composing = self.composing_page() == Some(doc);
         let page = self.plugin_page_mut(doc)?;
         let focused = page.focus.as_deref() == Some(id);
         let input = page.active_inputs().find(|i| i.id == id)?;
-        if input.revision != at.revision
-            || focused && (composing || input.field.selection() != at.selection)
+        let field = &mut input.field;
+        let subsequent = input.revision != at.revision;
+        if focused && composing
+            || subsequent && !input.local
+            || !subsequent && focused && field.selection() != at.selection
         {
             return None;
         }
-        if !focused && input.field.selection() != at.selection {
-            input.field.set_caret(at.selection.0, false);
-            input.field.set_caret(at.selection.1, true);
-        }
-        if !input.field.insert(text) {
+        let range = at.range(field.text())?;
+        let (start, end) = field.selection();
+        let caret = field.caret();
+        let pending = input.changed;
+        let anchor = if caret == start { end } else { start };
+        field.set_caret(range.start, false);
+        field.set_caret(range.end, true);
+        if !field.insert(text) {
+            field.set_caret(anchor, false);
+            field.set_caret(caret, true);
             return None;
         }
         self.record_field_edit(doc, Some(id));
@@ -126,8 +198,18 @@ impl App {
             .plugin_page_mut(doc)?
             .active_inputs()
             .find(|i| i.id == id)?;
-        input.changed = false;
-        Some((Position::from(&*input), input.field.snapshot()))
+        let text = range.start..input.field.caret();
+        if subsequent {
+            let shift = |pos| shifted(&range, text.len(), pos);
+            input.field.set_caret(shift(anchor), false);
+            input.field.set_caret(shift(caret), true);
+        }
+        input.changed = pending;
+        Some(Insertion {
+            at,
+            next: Position::from(&*input),
+            text,
+        })
     }
 }
 

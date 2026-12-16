@@ -2,6 +2,50 @@
 
 use std::path::{Path, PathBuf};
 
+use sha2::{Digest, Sha256};
+use winc_editor::{Document, DocumentId};
+
+/// 上一次成功写入的版本。只保留摘要，避免每个文件再持有一份全文。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Saved {
+    doc: DocumentId,
+    revision: u64,
+    pub(super) stamp: (Option<winc_backend::fs::Stamp>, u64),
+    pub(super) digest: [u8; 32],
+}
+
+pub(super) fn digest(rope: &ropey::Rope) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    for chunk in rope.chunks() {
+        hash.update(chunk.as_bytes());
+    }
+    hash.finalize().into()
+}
+
+impl Saved {
+    pub(super) fn new(doc: &Document) -> Option<Self> {
+        Some(Self {
+            doc: doc.id,
+            revision: doc.revision,
+            stamp: doc.disk_stamp(),
+            digest: digest(doc.text().rope()?),
+        })
+    }
+
+    pub(super) fn matches(self, doc: &Document) -> bool {
+        !doc.is_dirty()
+            && !doc.in_provisional()
+            && self.stamp == doc.disk_stamp()
+            && if self.doc == doc.id {
+                self.revision == doc.revision
+            } else {
+                doc.text()
+                    .rope()
+                    .is_some_and(|rope| digest(rope) == self.digest)
+            }
+    }
+}
+
 /// 同时记录的文件数的上限。
 pub(super) const MAX_FILES: usize = 1024;
 /// 各基线的文字合计的字节数上限（128 MiB）。
@@ -14,6 +58,7 @@ pub(super) struct Baseline {
     pub(super) path: PathBuf,
     /// 首次写入前的文字，文件原本不存在时为 `None`。
     pub(super) text: Option<String>,
+    pub(super) saved: Saved,
 }
 
 /// 一个插件在本窗口中写入过、尚未保留或撤销的文件，按首次写入的先后排列。
@@ -53,14 +98,16 @@ impl Changes {
     }
 
     /// 记录文件 `path` 的基线，已有时保留原来的。
-    pub(super) fn record(&mut self, path: &Path, text: Option<String>) {
-        if self.get(path).is_some() {
+    pub(super) fn record(&mut self, path: &Path, text: Option<String>, saved: Saved) {
+        if let Some(baseline) = self.files.iter_mut().find(|b| b.path == path) {
+            baseline.saved = saved;
             return;
         }
         self.bytes += text.as_ref().map_or(0, String::len);
         self.files.push(Baseline {
             path: path.to_owned(),
             text,
+            saved,
         });
     }
 

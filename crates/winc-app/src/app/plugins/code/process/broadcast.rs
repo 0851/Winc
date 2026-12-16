@@ -648,10 +648,15 @@ impl App {
                     open.live = total + open.live - window;
                     open.sync_fields();
                 }
-                if let Some(process) = plugins.code.running.get_mut(plugin) {
-                    process.files.reconcile(open);
-                }
+                let pending = plugins
+                    .code
+                    .running
+                    .get_mut(plugin)
+                    .is_some_and(|process| process.files.reconcile(open));
                 plugins.timers.sync_play(open);
+                if pending {
+                    pages.queue_input(doc);
+                }
                 work.changed.insert(doc);
                 if !pages.advance_assets(plugin, &mut work.nodes) {
                     break 'publish;

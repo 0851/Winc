@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
 use super::*;
-use crate::app::plugins::page_input::images::{Content, Position};
+use crate::app::plugins::page_input::images::{Content, Insertion, Position};
 use crate::app::plugins::pages::PluginPage;
 
 /// 一次放下或一次选择最多交给插件的文件数。
@@ -58,20 +58,30 @@ impl UserFiles {
     }
 
     /// 控件消失后即使重用同一标识也不再投递。后台任务完成前仍计入并发上限。
-    pub(super) fn reconcile(&mut self, page: &PluginPage) {
+    pub(super) fn reconcile(&mut self, page: &mut PluginPage) -> bool {
+        let mut pending = false;
         for batch in &mut self.pending {
-            if batch.doc == Some(page.doc) && !page.accepts_files(&batch.id, batch.paste) {
-                batch.doc = None;
-                batch.after.clear();
-            } else if batch.doc == Some(page.doc) {
-                batch.after.retain(|event| match event {
-                    PageEvent::Click(id) | PageEvent::Activate(id) => {
-                        matches!(&page.state, PageState::Ready(tree) if tree.visible(id, &page.view).is_some())
-                    }
-                    _ => true,
-                });
+            if batch.doc != Some(page.doc) {
+                continue;
             }
+            if page.accepts_files(&batch.id, batch.paste) {
+                batch.after.retain(|event| page.accepts_action(event));
+                continue;
+            }
+            batch.doc = None;
+            if batch
+                .after
+                .iter()
+                .any(|e| matches!(e, PageEvent::Input { .. }))
+                && let Some(input) = page.active_inputs().find(|i| i.id == batch.id && i.local)
+            {
+                input.changed = true;
+                pending = true;
+            }
+            batch.after.clear();
+            batch.position = None;
         }
+        pending
     }
 
     /// 输入框只等待自己的文件，按钮则等待该页面上最后一批文件。
@@ -80,8 +90,9 @@ impl UserFiles {
             batch.doc == Some(doc)
                 && match event {
                     PageEvent::Click(_) | PageEvent::Activate(_) | PageEvent::ClickUrl(_) => true,
-                    PageEvent::Submit { id, .. } | PageEvent::Key { id, .. } => *id == batch.id,
-                    PageEvent::Input { id, .. } => *id == batch.id && !batch.after.is_empty(),
+                    PageEvent::Submit { id, .. }
+                    | PageEvent::Key { id, .. }
+                    | PageEvent::Input { id, .. } => *id == batch.id,
                     _ => false,
                 }
         })
@@ -120,13 +131,13 @@ impl Batch {
     }
 
     /// 文字回退属于先前的粘贴，后续同一位置的粘贴和提交都要包含它。
-    fn inserted(&mut self, at: Option<Position>, next: Position, value: &Arc<String>) {
-        if self.position == at {
-            self.position = Some(next);
+    fn inserted(&mut self, insertion: &Insertion) {
+        if let Some(position) = &mut self.position {
+            insertion.advance(position);
         }
         for event in &mut self.after {
-            if let PageEvent::Submit { value: text, .. } = event {
-                *text = value.clone();
+            if let PageEvent::Submit { value, .. } | PageEvent::Input { value, .. } = event {
+                insertion.apply(value);
             }
         }
     }
@@ -255,9 +266,12 @@ impl App {
                 continue;
             };
             let name = page.page.clone();
-            let at = batch.position;
-            if let Some((next, value)) = self.finish_page_files(doc, &batch.id, content, at) {
-                batch.inserted(at, next, &value);
+            let deliver =
+                |app: &mut App, event| app.deliver_page_event(plugin, &name, Some(doc), event);
+            if let Some(insertion) =
+                self.finish_page_files(doc, &batch.id, content, batch.position.take(), deliver)
+            {
+                batch.inserted(&insertion);
                 if let Some(process) = self
                     .plugins
                     .as_mut()
@@ -265,22 +279,27 @@ impl App {
                 {
                     for later in &mut process.files.pending {
                         if later.doc == Some(doc) && later.id == batch.id {
-                            later.inserted(at, next, &value);
+                            later.inserted(&insertion);
                         }
                     }
                 }
-                self.deliver_page_event(
-                    plugin,
-                    &name,
-                    Some(doc),
-                    PageEvent::Input {
-                        id: batch.id,
-                        value,
-                    },
-                );
+                if !matches!(batch.after.first(), Some(PageEvent::Input { .. })) {
+                    deliver(
+                        self,
+                        PageEvent::Input {
+                            id: batch.id,
+                            value: insertion.initial(),
+                        },
+                    );
+                }
             }
             for event in batch.after {
-                self.deliver_page_event(plugin, &name, Some(doc), event);
+                if self
+                    .plugin_page(doc)
+                    .is_some_and(|page| page.accepts_action(&event))
+                {
+                    deliver(self, event);
+                }
             }
         }
     }

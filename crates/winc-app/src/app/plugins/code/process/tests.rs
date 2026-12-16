@@ -79,6 +79,83 @@ fn closing_includes_pending_pastes() {
     }
 }
 
+/// 附件后的提交保留当时的文字，之后的输入在保存前按顺序送达。
+#[test]
+fn pending_paste_keeps_submit_and_save_in_order() {
+    for image in [true, false] {
+        let mut app = running();
+        let doc = file_page(&mut app, ID, "ordered.py");
+        app.code_message(
+            ID,
+            r#"{"method":"winc/render","params":{"page":"list",
+            "nodes":[{"type":"input","id":"msg","images":true}]}}"#,
+        );
+        app.focus_page_field(doc, "msg".into());
+        app.insert_field_text("A");
+        if image {
+            app.clipboard.copied_image = Some(vec![0x89, b'P', b'N', b'G']);
+        } else {
+            app.clipboard.copied_files = vec![std::env::temp_dir()];
+            app.clipboard.copied = Some("B".into());
+        }
+        app.paste();
+        app.code_fake_sent(ID);
+        app.page_field_key(
+            &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
+            false,
+        );
+        app.insert_field_text("C");
+        app.code_tick(Instant::now());
+        app.insert_field_text("D");
+        app.wait_page_files(ID);
+        app.save_active();
+        let sent: Vec<_> = app
+            .code_fake_sent(ID)
+            .iter()
+            .filter_map(|s| Json::parse(s))
+            .collect();
+        let events: Vec<_> = sent
+            .iter()
+            .filter_map(|m| {
+                let method = m.get("method")?.as_str()?;
+                let params = m.get("params")?;
+                matches!(
+                    method,
+                    "winc/paste" | "winc/submit" | "winc/input" | "winc/save"
+                )
+                .then(|| {
+                    (
+                        method,
+                        params.get("value").and_then(Json::as_str).unwrap_or(""),
+                    )
+                })
+            })
+            .collect();
+        let expected = if image {
+            [
+                ("winc/paste", ""),
+                ("winc/submit", "A"),
+                ("winc/input", "AC"),
+                ("winc/input", "ACD"),
+                ("winc/save", ""),
+            ]
+        } else {
+            [
+                ("winc/input", "AB"),
+                ("winc/submit", "AB"),
+                ("winc/input", "ABC"),
+                ("winc/input", "ABCD"),
+                ("winc/save", ""),
+            ]
+        };
+        assert_eq!(events, expected);
+        assert_eq!(
+            app.plugin_page(doc).unwrap().inputs[0].field.text(),
+            expected[3].1
+        );
+    }
+}
+
 /// 等待附件期间一个进程退出，其余文档仍应收到全部保存请求。
 #[test]
 fn save_all_survives_one_plugin_exiting() {

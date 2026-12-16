@@ -13,6 +13,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use winc_core::{EditKind, Selection, Transaction};
 use winc_editor::{Content, Document, Opened};
 
+use super::changes::{Saved, digest};
 use super::*;
 use crate::app::plugins::code::editor::{DOCUMENT_CHANGED, READ_ONLY};
 
@@ -35,8 +36,8 @@ enum Disk {
     Missing(Opened),
     /// 文件不能写入，值为原因。
     Failed(Failure),
-    /// 没有读取文件，只核对了路径。
-    Unread,
+    /// 已核对待删除文件，释放读取时的临时缓冲区。
+    Remove,
 }
 
 /// 工作线程对路径的处理。
@@ -46,7 +47,7 @@ enum Mode {
     Write,
     /// 与 `Write` 相同，但允许路径经过 `.git`，用于恢复已记录的文件。
     Restore,
-    /// 只核对路径。
+    /// 核对文件后删除。
     Remove,
 }
 
@@ -55,6 +56,42 @@ pub(super) struct Resolved {
     /// 解析了符号链接、位于工作区内的路径。
     pub(super) path: PathBuf,
     disk: Disk,
+    digest: Option<[u8; 32]>,
+}
+
+fn changed() -> Failure {
+    (
+        DOCUMENT_CHANGED,
+        t!("plugin-log-code-document-changed").to_owned(),
+    )
+}
+
+impl Resolved {
+    /// 后台核对文字，应用前再检查磁盘版本和当前缓冲区。
+    pub(super) fn check(
+        &self,
+        path: &Path,
+        saved: Saved,
+        open: Option<&Document>,
+    ) -> Result<(), Failure> {
+        if self.path != path || open.is_some_and(|doc| !saved.matches(doc)) {
+            return Err(changed());
+        }
+        match winc_backend::fs::metadata(path) {
+            Ok(meta)
+                if meta.is_file()
+                    && (meta.modified, meta.len) == saved.stamp
+                    && self.digest == Some(saved.digest) =>
+            {
+                Ok(())
+            }
+            Err(e) if winc_backend::fs::is_absent(&e) && matches!(self.disk, Disk::Remove) => {
+                Ok(())
+            }
+            Err(e) if !winc_backend::fs::is_absent(&e) => Err(host::io_failure(path, &e)),
+            _ => Err(changed()),
+        }
+    }
 }
 
 /// 已交给工作线程的请求。
@@ -157,12 +194,6 @@ fn prepare(path: &Path, root: &Path, mode: Mode) -> Result<Resolved, Failure> {
     if matches!(mode, Mode::Write) && real.strip_prefix(&root).is_ok_and(touches_git) {
         return Err(in_git_folder(path));
     }
-    if matches!(mode, Mode::Remove) {
-        return Ok(Resolved {
-            path: real,
-            disk: Disk::Unread,
-        });
-    }
     let disk = match winc_backend::fs::metadata(&real) {
         Ok(meta) if meta.is_file() && meta.len <= PLUGIN_TEXT_LIMIT as u64 => {
             let opened = Document::read_any(&real);
@@ -177,6 +208,17 @@ fn prepare(path: &Path, root: &Path, mode: Mode) -> Result<Resolved, Failure> {
         )),
         Ok(_) => Disk::Failed(not_text(&real)),
         Err(error) if winc_backend::fs::is_absent(&error) => {
+            if !matches!(mode, Mode::Write) {
+                return if matches!(mode, Mode::Remove) {
+                    Ok(Resolved {
+                        path: real,
+                        disk: Disk::Remove,
+                        digest: None,
+                    })
+                } else {
+                    Err(changed())
+                };
+            }
             if let Some(dir) = real.parent() {
                 winc_backend::fs::create_dir_all(dir).map_err(|e| host::io_failure(dir, &e))?;
             }
@@ -184,7 +226,20 @@ fn prepare(path: &Path, root: &Path, mode: Mode) -> Result<Resolved, Failure> {
         }
         Err(error) => return Err(host::io_failure(&real, &error)),
     };
-    Ok(Resolved { path: real, disk })
+    let digest = match &disk {
+        Disk::Text(opened) => opened.editable_rope().map(digest),
+        _ => None,
+    };
+    let disk = if matches!(mode, Mode::Remove) {
+        Disk::Remove
+    } else {
+        disk
+    };
+    Ok(Resolved {
+        path: real,
+        disk,
+        digest,
+    })
 }
 
 /// 把 `text` 中的换行符都换成 `ending`。
@@ -206,8 +261,7 @@ fn check_open(doc: &Document) -> Result<(), Failure> {
         return Err((READ_ONLY, reason.to_owned()));
     }
     if doc.in_provisional() {
-        let text = t!("plugin-log-code-document-changed").to_owned();
-        return Err((DOCUMENT_CHANGED, text));
+        return Err(changed());
     }
     let large = match doc.text() {
         Content::Rope(rope) => rope.len_bytes() > PLUGIN_TEXT_LIMIT,
@@ -435,8 +489,7 @@ impl App {
         text: &str,
         record: bool,
     ) -> Result<(), Failure> {
-        let Resolved { path, disk } = prepared;
-        let key = self.editor.document_path(&path);
+        let key = self.editor.document_path(&prepared.path);
         if self.link.shared.opened_elsewhere(&key, self.link.key) {
             let target = shown(&key);
             return Err((
@@ -447,6 +500,10 @@ impl App {
         let open = (self.editor.documents.iter())
             .find(|doc| doc.path.as_deref() == Some(key.as_path()))
             .map(|doc| doc.id);
+        if record && let Some(saved) = self.code_changes(plugin, root).get(&key).map(|b| b.saved) {
+            prepared.check(&key, saved, open.and_then(|id| self.editor.document(id)))?;
+        }
+        let disk = prepared.disk;
         // 写入之前的文字，以及文件是否是这次新建的。
         let (old, created) = match (open.and_then(|id| self.editor.document(id)), &disk) {
             (Some(doc), _) => {
@@ -464,7 +521,7 @@ impl App {
             }
             (None, Disk::Missing(_)) => (String::new(), true),
             (None, Disk::Failed(failure)) => return Err(failure.clone()),
-            (None, Disk::Unread) => return Err(host::lost()),
+            (None, Disk::Remove) => return Err(host::lost()),
         };
         let changes = self.code_changes(plugin, root);
         if record && changes.get(&key).is_none() && !changes.fits(old.len()) {
@@ -477,7 +534,7 @@ impl App {
                 (self.open_in_background(&key, opened), true)
             }
             (None, Disk::Failed(failure)) => return Err(failure),
-            (None, Disk::Unread) => return Err(host::lost()),
+            (None, Disk::Remove) => return Err(host::lost()),
         };
         let Some(doc) = self.editor.document(id) else {
             return Err(host::lost());
@@ -491,10 +548,6 @@ impl App {
             return Err(failure);
         }
         let changed = old != *new;
-        if record && (changed || created) {
-            let baseline = (!created).then(|| old.clone());
-            self.code_changes(plugin, root).record(&key, baseline);
-        }
         if changed && let Some(doc) = self.editor.document_mut(id) {
             replace_text(doc, &old, &new);
         }
@@ -505,6 +558,15 @@ impl App {
         }
         self.request_redraw();
         if saved {
+            if record && (changed || created) {
+                let version = self
+                    .editor
+                    .document(id)
+                    .and_then(Saved::new)
+                    .ok_or_else(host::lost)?;
+                self.code_changes(plugin, root)
+                    .record(&key, (!created).then_some(old), version);
+            }
             return Ok(());
         }
         let target = shown(&key);

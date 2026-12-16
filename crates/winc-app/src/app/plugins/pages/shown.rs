@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::media::{Anim, Repeat};
 use super::tree::{NodeKind, Nodes, PageNode, tabs_key};
-use super::{LinkTarget, PageAction, PageState, PluginPage, URL_KEY};
+use super::{LinkTarget, PageAction, PageEvent, PageState, PluginPage, URL_KEY};
 use crate::system::openable_url;
 
 /// 一个页面计入焦点顺序的文字段链接最多的个数。
@@ -533,6 +533,39 @@ impl PluginPage {
         ))
     }
 
+    /// 等待附件期间节点可能被替换、隐藏或禁用。富文本链接和图片热点没有独立的节点。
+    pub(in crate::app::plugins) fn accepts_action(&self, event: &PageEvent) -> bool {
+        let PageState::Ready(tree) = &self.state else {
+            return false;
+        };
+        match event {
+            PageEvent::Activate(id) => tree
+                .visible(id, &self.view)
+                .is_some_and(|n| n.kind.activatable()),
+            PageEvent::Click(id) if tree.contains(id) => {
+                matches!(self.action_of(id), Some(PageAction::Click(_)))
+                    || tree
+                        .visible(id, &self.view)
+                        .is_some_and(|n| n.kind.clickable())
+            }
+            PageEvent::Click(id) => any_node(
+                &tree.roots,
+                &mut Vec::new(),
+                Some(&self.view),
+                &mut |node, _| {
+                    match &node.kind {
+                    NodeKind::Media(media) => media.hotspots.iter().any(|spot| spot.id.as_deref() == Some(id)),
+                    NodeKind::Rich(rich) => node.linked.iter().any(|&i| {
+                        matches!(&rich.spans[i].style.link, Some(LinkTarget::Click(key)) if &**key == id)
+                    }),
+                    _ => false,
+                }
+                },
+            ),
+            _ => true,
+        }
+    }
+
     /// 指定焦点时只构造与之相符的动作。
     pub(super) fn stops(&self, target: Option<&str>) -> Vec<(Arc<str>, PageAction)> {
         let PageState::Ready(tree) = &self.state else {
@@ -726,40 +759,59 @@ fn each_anim(
     view: Option<&PageView>,
     f: &mut dyn FnMut(&str, &Anim),
 ) {
-    for (at, node) in nodes.iter().enumerate() {
-        path.push(at as u16);
-        visit_anim(node, path, view, f);
-        path.pop();
-    }
+    any_node(nodes, path, view, &mut |node, path| {
+        if let NodeKind::Anim(anim) = &node.kind {
+            f(&tabs_key(node.id.as_ref(), path), anim);
+        }
+        false
+    });
 }
 
-/// 对位置 `path` 上的节点 `node` 及其子节点中的动画调用 `f`，规则同 [`each_anim`]。
-fn visit_anim(
+/// 沿节点路径查找，给出显示状态时只访问标签组中展开的分支。
+fn any_node(
+    nodes: &Nodes,
+    path: &mut Vec<u16>,
+    view: Option<&PageView>,
+    test: &mut dyn FnMut(&PageNode, &[u16]) -> bool,
+) -> bool {
+    nodes.iter().enumerate().any(|(i, node)| {
+        path.push(i as u16);
+        let found = visit_node(node, path, view, test);
+        path.pop();
+        found
+    })
+}
+
+fn visit_node(
     node: &PageNode,
     path: &mut Vec<u16>,
     view: Option<&PageView>,
-    f: &mut dyn FnMut(&str, &Anim),
-) {
-    match (&node.kind, view) {
-        (NodeKind::Anim(anim), _) => f(&tabs_key(node.id.as_ref(), path), anim),
-        (
-            NodeKind::Tabs {
-                accordion,
-                selected,
-                children,
-                ..
-            },
-            Some(view),
-        ) => {
-            let key = tabs_key(node.id.as_ref(), path);
-            if let Some(open) = view.open_child(&key, *accordion, *selected, children.len()) {
-                path.push(open as u16);
-                visit_anim(&children[open], path, Some(view), f);
-                path.pop();
-            }
-        }
-        _ => each_anim(node.children(), path, view, f),
+    test: &mut dyn FnMut(&PageNode, &[u16]) -> bool,
+) -> bool {
+    if test(node, path) {
+        return true;
     }
+    if let (
+        NodeKind::Tabs {
+            accordion,
+            selected,
+            children,
+            ..
+        },
+        Some(view),
+    ) = (&node.kind, view)
+    {
+        let key = tabs_key(node.id.as_ref(), path);
+        return view
+            .open_child(&key, *accordion, *selected, children.len())
+            .is_some_and(|open| {
+                path.push(open as u16);
+                let found = visit_node(&children[open], path, Some(view), test);
+                path.pop();
+                found
+            });
+    }
+    any_node(node.children(), path, view, test)
 }
 
 /// 按文档顺序对 `nodes` 中的每个标签组（含未显示的）调用 `f`，传入焦点键和信息。`path` 为
