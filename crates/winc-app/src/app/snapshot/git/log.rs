@@ -506,3 +506,99 @@ fn log_left_rail_locates_head_and_folds_branch_tree() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 刷新日志命令只在焦点位于日志视图时可用，且在两套预设中按平台绑定（macOS `⌘R`、其他系统 `F5`）。
+#[test]
+fn git_refresh_log_action_scoped_to_log_view_and_bound_in_presets() {
+    use crate::keymap::{Action, Context, KeyCode, Lookup, Mods, Os, Preset, Stroke, lookup};
+
+    // 两套预设在 macOS 上以 `⌘R`、Windows/Linux 上以 `F5` 绑定到编辑区范围，且早于全局替换。
+    let cmd_r = Stroke {
+        key: KeyCode::Char('r'),
+        mods: Mods::META,
+    };
+    let f5 = Stroke {
+        key: KeyCode::F(5),
+        mods: Mods::NONE,
+    };
+    for preset in [Preset::Idea, Preset::VsCode, Preset::Eclipse] {
+        let mac = preset.bindings(Os::Mac);
+        let Lookup::Run(actions) = lookup(&mac, cmd_r, None, Context::Editor) else {
+            panic!("expected cmd+r to resolve in Editor context for {preset:?}");
+        };
+        assert_eq!(actions.first(), Some(&Action::GitRefreshLog));
+        assert!(
+            !matches!(
+                lookup(&mac, cmd_r, None, Context::Terminal),
+                Lookup::Run(ref a) if a.contains(&Action::GitRefreshLog)
+            ),
+            "GitRefreshLog should not fire in Terminal"
+        );
+
+        let win = preset.bindings(Os::Windows);
+        assert_eq!(
+            lookup(&win, f5, None, Context::Editor),
+            Lookup::Run(vec![Action::GitRefreshLog])
+        );
+    }
+
+    let Some((mut app, root)) = history_app("git-log-refresh-shortcut", 2, false) else {
+        return;
+    };
+    assert!(show_all_log(&mut app));
+    app.set_focus(app.log_focus());
+    assert!(app.action_available(Action::GitRefreshLog));
+
+    // 在外部新增提交和工作树后，执行刷新日志命令应同时更新提交列表与工作树列表。
+    let before_commits = app.log_view().unwrap().commits.len();
+    git_in(
+        &root,
+        &[
+            "-c",
+            "user.name=Tester",
+            "-c",
+            "user.email=tester@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "refresh-check",
+        ],
+    );
+    let wt_dir = root.with_file_name(format!(
+        "{}-wt",
+        root.file_name().unwrap().to_string_lossy()
+    ));
+    git_in(
+        &root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "wt-refresh",
+            wt_dir.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    assert!(app.run_action(Action::GitRefreshLog));
+    assert_eq!(app.log_view().unwrap().commits.len(), before_commits + 1);
+    assert!(
+        app.git
+            .worktrees
+            .iter()
+            .any(|w| w.branch() == Some("wt-refresh"))
+    );
+
+    // 焦点移入筛选框、终端或普通文件标签后，刷新日志命令不可用。
+    app.set_focus(Focus::LogFilter);
+    assert!(!app.action_available(Action::GitRefreshLog));
+    app.set_focus(Focus::Terminal);
+    assert!(!app.action_available(Action::GitRefreshLog));
+    assert!(app.run_action(Action::NewFile));
+    app.set_focus(Focus::Editor);
+    assert!(!app.action_available(Action::GitRefreshLog));
+
+    let _ = std::fs::remove_dir_all(&wt_dir);
+    let _ = std::fs::remove_dir_all(&root);
+}

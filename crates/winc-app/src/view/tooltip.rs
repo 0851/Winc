@@ -559,7 +559,11 @@ fn git_tip(app: &App) -> Option<(Rect, String)> {
                 LogTarget::BranchesCollapseAll => t!("git-log-collapse-branches"),
                 _ => return None,
             };
-            Some((rect, label.to_owned()))
+            let action = match target {
+                LogTarget::Refresh => Some(Action::GitRefreshLog),
+                _ => None,
+            };
+            Some((rect, crate::layout::with_key(label, action)))
         }
         _ => None,
     }

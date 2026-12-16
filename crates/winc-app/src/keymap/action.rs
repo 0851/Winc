@@ -411,6 +411,8 @@ pub enum Action {
     GitGoToChildCommit,
     /// 日志：转到选中提交的父提交（合并提交是第一个父提交）。
     GitGoToParentCommit,
+    /// 日志：刷新提交日志、分支、工作树与未提交的更改。
+    GitRefreshLog,
     /// 在只读标签中打开 Git 操作的输出。
     GitShowOutput,
     /// 用设置的模型生成提交信息；正在生成时取消。

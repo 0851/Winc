@@ -293,6 +293,7 @@ impl Action {
             GitRewordCommit => "Git: Edit Commit Message…",
             GitGoToChildCommit => "Git: Go to Child Commit",
             GitGoToParentCommit => "Git: Go to Parent Commit",
+            GitRefreshLog => "Git: Refresh Log",
             GitShowOutput => "Git: Show Output",
             GitGenerateCommitMessage => "Git: Generate Commit Message",
             GitClone => "Git: Clone Repository…",

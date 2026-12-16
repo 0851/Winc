@@ -665,6 +665,7 @@ impl App {
             GitRewordCommit => self.reword_selected_commit(),
             GitGoToChildCommit => self.go_to_log_relative(false),
             GitGoToParentCommit => self.go_to_log_relative(true),
+            GitRefreshLog => self.refresh_log(),
             GitShowOutput => self.show_git_output(),
             GitGenerateCommitMessage => {
                 // 生成的信息填入提交视图的信息框，提交视图未显示时先打开。
@@ -967,6 +968,8 @@ impl App {
             {
                 return false;
             }
+            // 刷新日志只在焦点位于日志视图时可用：编辑区里 `⌘R` 继续执行替换等命令。
+            Action::GitRefreshLog if !self.log_focused() => return false,
             // 只有打开的目录还不是仓库时才能初始化。
             Action::GitInit if self.editor.root().is_none() || self.git.root.is_some() => {
                 return false;

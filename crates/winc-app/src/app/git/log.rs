@@ -1011,6 +1011,16 @@ impl App {
         }
     }
 
+    /// 刷新当前日志标签并重读仓库状态（提交、分支、工作树与未提交的更改），不访问远程仓库。
+    pub(in crate::app) fn refresh_log(&mut self) {
+        if let Some(id) = self.log_doc().map(|d| d.id) {
+            self.git.log.refreshing = Some(id);
+            self.reload_log(id);
+        }
+        // 列表上方的未提交更改、分支筛选与侧栏工作树来自仓库状态，因此同时刷新仓库状态。
+        self.git_refresh();
+    }
+
     /// 在当前仓库的 `HEAD` 或分支变化后重新读取它已打开的日志标签。
     pub(super) fn reload_logs(&mut self) {
         let root = self.git.root.clone();
@@ -1279,14 +1289,7 @@ impl App {
                     self.set_clipboard(name, false);
                 }
             }
-            LogTarget::Refresh => {
-                if let Some(id) = self.log_doc().map(|d| d.id) {
-                    self.git.log.refreshing = Some(id);
-                    self.reload_log(id);
-                }
-                // 列表上方的未提交更改和分支筛选来自仓库状态，因此同时刷新仓库状态。
-                self.git_refresh();
-            }
+            LogTarget::Refresh => self.refresh_log(),
             LogTarget::Search => {
                 self.set_focus(Focus::LogFilter);
                 let (x, y) = self.pointer.mouse;
