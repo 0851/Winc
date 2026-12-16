@@ -580,6 +580,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     (GitRewordCommit, &["Git.Reword.Commit"], &[]),
     (GitGoToChildCommit, &["Vcs.Log.GoToChild"], &[]),
     (GitGoToParentCommit, &["Vcs.Log.GoToParent"], &[]),
+    (GitRefreshLog, &["Vcs.Log.Refresh"], &["git.refresh"]),
     (GitSwitchBranch, &["Git.Branches"], &[]),
     (GitFetch, &["Git.Fetch"], &[]),
     (GitPull, &["Vcs.UpdateProject"], &[]),

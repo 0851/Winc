@@ -136,6 +136,7 @@ impl ScrollArea {
             ScrollArea::Panel => Some(Scrollbar::Panel),
             ScrollArea::Picker => Some(Scrollbar::Picker),
             ScrollArea::SearchResults => Some(Scrollbar::SearchResults),
+            ScrollArea::SearchPreview => Some(Scrollbar::SearchPreview),
             ScrollArea::Commit => Some(Scrollbar::Commit),
             ScrollArea::CommitHistory => Some(Scrollbar::CommitHistory),
             ScrollArea::GitPanel => Some(Scrollbar::GitPanel),
@@ -155,7 +156,6 @@ impl ScrollArea {
             | ScrollArea::LspTip
             | ScrollArea::LspHint
             | ScrollArea::LspDoc
-            | ScrollArea::SearchPreview
             | ScrollArea::PluginInput => None,
         }
     }

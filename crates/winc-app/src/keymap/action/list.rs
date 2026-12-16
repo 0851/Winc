@@ -285,6 +285,7 @@ pub const ACTIONS: &[Action] = {
         GitRewordCommit,
         GitGoToChildCommit,
         GitGoToParentCommit,
+        GitRefreshLog,
         GitShowOutput,
         GitGenerateCommitMessage,
         GitClone,

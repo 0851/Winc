@@ -13,10 +13,28 @@ pub(super) fn code_button(
     clip: Rect,
     icon: fn(&mut Frame<'_>, (f32, f32), Color, Rect),
 ) {
+    code_toggle_button(frame, p, button, clip, false, icon);
+}
+
+/// 绘制代码块右上角的可切换按钮：`active` 为真时以强调色标出已开启状态。
+pub(super) fn code_toggle_button(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    button: Rect,
+    clip: Rect,
+    active: bool,
+    icon: fn(&mut Frame<'_>, (f32, f32), Color, Rect),
+) {
     frame.rect_clipped(button, 6.0, p.editor_bg, clip);
-    frame.rect_clipped(button, 6.0, p.text.alpha(0.08), clip);
+    let tint = if active {
+        p.accent.alpha(0.14)
+    } else {
+        p.text.alpha(0.08)
+    };
+    frame.rect_clipped(button, 6.0, tint, clip);
     let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
-    icon(frame, center, p.text_muted, clip);
+    let ink = if active { p.accent } else { p.text_muted };
+    icon(frame, center, ink, clip);
 }
 
 /// 绘制复制按钮 `button` 处的「已复制」提示：绿色底、对勾和文字，右边缘与按钮对齐，向左延伸；

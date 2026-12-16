@@ -123,3 +123,54 @@ fn open_search_dialog_in_dir_scopes_results_and_docks_to_panel() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 搜索浮窗预览区存在超宽行时，点击并拖动底部水平滚动条可横向滚动预览。
+#[test]
+fn search_dialog_preview_horizontal_scrollbar_drags_to_scroll() {
+    let dir = search_folder("search-dialog-preview-hbar");
+    let long_line = format!("needle {}", "x".repeat(260));
+    std::fs::write(dir.join("wide.txt"), format!("{long_line}\n")).unwrap();
+
+    let mut app = app_with(&dir, false);
+    paint(&mut app);
+    app.open_search_dialog();
+    app.search_dialog.query.set_text("needle");
+    app.search_dialog_changed(true);
+    app.search_dialog.engine.wait();
+    app.poll_search_dialog(Instant::now());
+    paint(&mut app);
+
+    let preview = app
+        .hits
+        .search_preview
+        .expect("preview hit area should be recorded");
+    assert!(preview.max > 0.0, "long line should overflow horizontally");
+    let track = preview.area;
+    let bar_y = track.bottom() - 3.0;
+    let start_x = track.x + 12.0;
+    let end_x = track.right() - 12.0;
+
+    app.on_mouse_move(start_x, bar_y);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(matches!(
+        app.pointer.drag,
+        Drag::Scrollbar {
+            bar: crate::layout::Scrollbar::SearchPreview,
+            ..
+        }
+    ));
+    app.on_mouse_move(end_x, bar_y);
+    app.on_mouse_up(MouseButton::Left);
+
+    let scrolled = app
+        .search_dialog
+        .preview_x
+        .expect("dragging preview scrollbar should update preview_x");
+    assert!(
+        scrolled > preview.max * 0.5,
+        "expected preview_x near right end, got {scrolled} (max={})",
+        preview.max
+    );
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

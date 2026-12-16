@@ -25,17 +25,26 @@ pub(super) fn draw_table_fades(
     );
     let left = (off / TABLE_FADE).min(1.0);
     let right = ((max - off) / TABLE_FADE).min(1.0);
+    let bg = match scroller.bg {
+        Some(over) => Color {
+            r: p.editor_bg.r + (over.r - p.editor_bg.r) * over.a,
+            g: p.editor_bg.g + (over.g - p.editor_bg.g) * over.a,
+            b: p.editor_bg.b + (over.b - p.editor_bg.b) * over.a,
+            a: 1.0,
+        },
+        None => p.editor_bg,
+    };
     frame.within(table.intersect(area), |frame| {
         if left > 0.0 {
             let edge = Rect::new(table.x, table.y, TABLE_FADE, table.h);
             frame.with_opacity(left, |f| {
-                crate::view::fade_along(wallpaper, f, edge, p.editor_bg, 90.0)
+                crate::view::fade_along(wallpaper, f, edge, bg, 90.0)
             });
         }
         if right > 0.0 {
             let edge = Rect::new(table.right() - TABLE_FADE, table.y, TABLE_FADE, table.h);
             frame.with_opacity(right, |f| {
-                crate::view::fade_along(wallpaper, f, edge, p.editor_bg, 270.0)
+                crate::view::fade_along(wallpaper, f, edge, bg, 270.0)
             });
         }
     });

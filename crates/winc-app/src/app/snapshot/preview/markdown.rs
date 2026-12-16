@@ -169,3 +169,57 @@ fn markdown_loads_base64_and_svg_data_images_without_remote_images() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn code_block_wrap_toggle_persists_state_and_enables_horizontal_scroller() {
+    let long_code = format!(
+        "```rust\nfn build_pipeline(input: &str) -> Result<String, Error> {{\n    let long_value = \"{}\";\n    Ok(format!(\"{{input}}: {{long_value}}\"))\n}}\n```\n",
+        "segment_".repeat(26)
+    );
+    let (mut app, dir) = live_doc("md-code-wrap-toggle", &long_code);
+    app.set_preview_mode(PreviewMode::Preview);
+    paint(&mut app);
+
+    // 默认开启自动换行：长代码行折成多行，不创建横向滚动区域。
+    let laid = app
+        .preview
+        .markdown
+        .layout
+        .as_ref()
+        .expect("markdown layout");
+    let wrapped_height = laid.blocks[0].block.height;
+    assert!(laid.blocks[0].block.scrolls.is_empty());
+
+    // 悬停代码块露出换行切换按钮，点击后切换到横向滚动并记住状态。
+    let code_rect = app.hits.markdown_codes[0];
+    app.on_mouse_move(code_rect.x + 12.0, code_rect.y + 12.0);
+    shoot_if_asked(&mut app, "md-code-wrap-on");
+    let idx = app
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, url, ..)| url == crate::app::preview::markdown::laid::CODE_WRAP)
+        .expect("code block hover should expose wrap toggle button");
+    app.open_markdown_link(idx);
+    assert!(app.state.markdown_code_nowrap);
+
+    // State 持久化往返保留 `markdown_code_nowrap`。
+    let roundtrip = winc_config::State::parse(&app.state.to_json());
+    assert!(roundtrip.markdown_code_nowrap);
+
+    // 重排后代码块单行显示并注册横向 Scroller（高度小于折行态）。
+    shoot_if_asked(&mut app, "md-code-wrap-off");
+    let laid = app
+        .preview
+        .markdown
+        .layout
+        .as_ref()
+        .expect("markdown layout");
+    let block = &laid.blocks[0].block;
+    assert!(block.height < wrapped_height);
+    assert_eq!(block.scrolls.len(), 1);
+    assert!(block.scrolls[0].max() > 0.0);
+    assert!(block.scrolls[0].bg.is_some());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

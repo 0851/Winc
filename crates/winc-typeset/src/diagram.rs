@@ -246,14 +246,17 @@ impl Cx<'_, '_> {
         let toggle = h > tall;
         let w = bounds.1 - bounds.0;
         let dx = x + ((width - w) / 2.0).max(0.0) - bounds.0;
-        // 收起时只保留完全位于截断线以上的项。
-        let keep = |item: &Item| !clipped || item.span_y().1 <= tall;
-        out.extend(
-            items
-                .iter()
-                .filter(|i| keep(i))
-                .map(|item| item.moved(dx, y, 0)),
-        );
+        // 收起时裁去截断线以下的图形，跨过截断线的竖线、外框和底色裁到截断线为止，避免整条消失。
+        if clipped {
+            out.extend(
+                items
+                    .iter()
+                    .filter_map(|item| clip_item(item, tall))
+                    .map(|item| item.moved(dx, y, 0)),
+            );
+        } else {
+            out.extend(items.iter().map(|item| item.moved(dx, y, 0)));
+        }
         let h = if clipped { tall } else { h };
         if clipped {
             let band = FADE / FADE_STEPS as f32;
@@ -261,7 +264,7 @@ impl Cx<'_, '_> {
                 let alpha = (k + 1) as f32 / FADE_STEPS as f32;
                 let top = y + h - FADE + band * k as f32;
                 out.push(Item::Fill {
-                    rect: Rect::new(x, top, width, band + 0.5),
+                    rect: Rect::new(x, top, width.max(w), band + 0.5),
                     color: self.surface.alpha(alpha),
                     radius: 0.0,
                 });
@@ -1247,6 +1250,106 @@ pub(crate) fn arrow_head(
     }
 }
 
+/// 把图里的项裁到纵坐标 `max_y`（逻辑像素）以上；完全在截断线以下时返回 `None`。
+///
+/// 跨过截断线的折线（如时序图的生命线、`alt`/`loop` 外框）、底色方块与凸多边形裁到
+/// `max_y` 处保留上半部分，避免整条生命线或外框在收起时消失；文字等其它项不半截裁剪。
+fn clip_item(item: &Item, max_y: f32) -> Option<Item> {
+    let (top, bottom) = item.span_y();
+    if bottom <= max_y {
+        return Some(item.clone());
+    }
+    if top >= max_y {
+        return None;
+    }
+    match item {
+        Item::Fill {
+            rect,
+            color,
+            radius,
+        } => {
+            let h = max_y - rect.y;
+            (h > 0.0).then(|| {
+                let clipped = Rect::new(rect.x, rect.y, rect.w, h);
+                if *radius > 0.0 {
+                    Item::Corners {
+                        rect: clipped,
+                        color: *color,
+                        radii: [*radius, *radius, 0.0, 0.0],
+                    }
+                } else {
+                    Item::Fill {
+                        rect: clipped,
+                        color: *color,
+                        radius: 0.0,
+                    }
+                }
+            })
+        }
+        Item::Corners { rect, color, radii } => {
+            let h = max_y - rect.y;
+            (h > 0.0).then(|| Item::Corners {
+                rect: Rect::new(rect.x, rect.y, rect.w, h),
+                color: *color,
+                radii: [radii[0], radii[1], 0.0, 0.0],
+            })
+        }
+        Item::Path {
+            strokes,
+            width,
+            color,
+            ..
+        } => {
+            let kept: Vec<Stroke> = strokes
+                .iter()
+                .filter_map(|&s| clip_stroke(s, max_y))
+                .collect();
+            (!kept.is_empty()).then(|| Item::path(kept, *width, *color))
+        }
+        Item::Polygon { points, color, .. } => {
+            let mut clipped = Vec::with_capacity(points.len() + 1);
+            for i in 0..points.len() {
+                let a = points[i];
+                let b = points[(i + 1) % points.len()];
+                let a_in = a.1 <= max_y;
+                let b_in = b.1 <= max_y;
+                if a_in {
+                    clipped.push(a);
+                }
+                if a_in != b_in {
+                    let t = (max_y - a.1) / (b.1 - a.1);
+                    clipped.push((a.0 + (b.0 - a.0) * t, max_y));
+                }
+            }
+            (clipped.len() >= 3).then(|| Item::polygon(clipped, *color))
+        }
+        _ => None,
+    }
+}
+
+/// 把单段线裁到纵坐标 `max_y`（逻辑像素）以上。
+fn clip_stroke(stroke: Stroke, max_y: f32) -> Option<Stroke> {
+    match stroke {
+        Stroke::Line(ax, ay, bx, by) => {
+            if ay <= max_y && by <= max_y {
+                Some(stroke)
+            } else if ay > max_y && by > max_y {
+                None
+            } else {
+                let t = (max_y - ay) / (by - ay);
+                let ix = ax + (bx - ax) * t;
+                if ay <= max_y {
+                    Some(Stroke::Line(ax, ay, ix, max_y))
+                } else {
+                    Some(Stroke::Line(ix, max_y, bx, by))
+                }
+            }
+        }
+        Stroke::Circle(_, cy, r) | Stroke::Arc(_, cy, r, ..) => (cy + r <= max_y).then_some(stroke),
+        _ => None,
+    }
+}
+
 /// 虚线：沿折线画 `on` 长、空 `off` 长（都是逻辑像素）。
 pub(crate) fn dashed(points: &[(f32, f32)], on: f32, off: f32) -> Vec<Stroke> {
     let mut out = Vec::new();
@@ -1272,4 +1375,83 @@ pub(crate) fn dashed(points: &[(f32, f32)], on: f32, off: f32) -> Vec<Stroke> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clip_item_keeps_visible_parts_of_tall_paths_fills_and_polygons() {
+        let color = Color::hex(0x336699);
+
+        // 跨过截断线的虚线生命线保留截断线以上的线段并裁断跨界段。
+        let lifeline = Item::path(dashed(&[(50.0, 20.0), (50.0, 300.0)], 6.0, 4.0), 1.0, color);
+        let clipped = clip_item(&lifeline, 100.0).expect("lifeline should remain visible");
+        match clipped {
+            Item::Path { strokes, .. } => {
+                assert!(!strokes.is_empty());
+                for &stroke in strokes.iter() {
+                    let Stroke::Line(_, ay, _, by) = stroke else {
+                        panic!("expected line stroke");
+                    };
+                    assert!(ay <= 100.0 && by <= 100.0);
+                }
+            }
+            _ => panic!("expected clipped path"),
+        }
+
+        // 跨过截断线的 alt/loop 矩形框保留顶边和截断后的左右竖边。
+        let frame = Item::path(
+            outline(Rect::new(10.0, 40.0, 120.0, 200.0), 0.0),
+            1.0,
+            color,
+        );
+        let clipped = clip_item(&frame, 100.0).expect("frame should remain visible");
+        match clipped {
+            Item::Path { strokes, .. } => {
+                assert_eq!(strokes.len(), 3);
+                assert!(strokes.iter().all(|s| matches!(
+                    s,
+                    Stroke::Line(_, ay, _, by) if *ay <= 100.0 && *by <= 100.0
+                )));
+            }
+            _ => panic!("expected clipped path"),
+        }
+
+        // 跨过截断线的圆角底色裁到截断线，并去掉底部圆角。
+        let fill = Item::Fill {
+            rect: Rect::new(0.0, 50.0, 80.0, 120.0),
+            color,
+            radius: 6.0,
+        };
+        match clip_item(&fill, 100.0).expect("fill should remain visible") {
+            Item::Corners { rect, radii, .. } => {
+                assert_eq!(rect, Rect::new(0.0, 50.0, 80.0, 50.0));
+                assert_eq!(radii, [6.0, 6.0, 0.0, 0.0]);
+            }
+            _ => panic!("expected clipped corners"),
+        }
+
+        // 跨过截断线的凸多边形裁到 y <= max_y。
+        let diamond = Item::polygon(
+            vec![(50.0, 60.0), (80.0, 100.0), (50.0, 140.0), (20.0, 100.0)],
+            color,
+        );
+        match clip_item(&diamond, 100.0).expect("polygon should remain visible") {
+            Item::Polygon { points, .. } => {
+                assert!(points.len() >= 3);
+                assert!(points.iter().all(|&(_, y)| y <= 100.0));
+            }
+            _ => panic!("expected clipped polygon"),
+        }
+
+        // 完全位于截断线以下的项直接丢弃。
+        let below = Item::Fill {
+            rect: Rect::new(0.0, 120.0, 40.0, 20.0),
+            color,
+            radius: 0.0,
+        };
+        assert!(clip_item(&below, 100.0).is_none());
+    }
 }

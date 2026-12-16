@@ -309,6 +309,20 @@ fn link_tip(app: &App) -> Option<(Rect, String)> {
             let hint = t!("preview-markdown-link-hint", key = key);
             (anchor, format!("{target}\n{hint}"))
         }
+        // 代码块右上角的「自动换行」切换按钮。
+        Hover::MarkdownLink(i) | Hover::MarkdownLinkText(i)
+            if app.hits.markdown_links.get(i).is_some_and(|(_, url, ..)| {
+                url == crate::app::preview::markdown::laid::CODE_WRAP
+            }) =>
+        {
+            let (rect, ..) = app.hits.markdown_links.get(i)?;
+            let label = if app.state.markdown_code_nowrap {
+                t!("preview-markdown-code-wrap-on")
+            } else {
+                t!("preview-markdown-code-wrap-off")
+            };
+            (*rect, label.to_owned())
+        }
         // Markdown 预览中的链接：有 title 时提示 title，否则提示地址，脚注的编号提示脚注的内容；
         // 可编辑的预览中另起一行说明怎样打开。
         Hover::MarkdownLink(i) | Hover::MarkdownLinkText(i) if !app.markdown_link_is_control(i) => {
@@ -559,7 +573,11 @@ fn git_tip(app: &App) -> Option<(Rect, String)> {
                 LogTarget::BranchesCollapseAll => t!("git-log-collapse-branches"),
                 _ => return None,
             };
-            Some((rect, label.to_owned()))
+            let action = match target {
+                LogTarget::Refresh => Some(Action::GitRefreshLog),
+                _ => None,
+            };
+            Some((rect, crate::layout::with_key(label, action)))
         }
         _ => None,
     }

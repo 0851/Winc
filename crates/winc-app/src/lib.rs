@@ -397,7 +397,7 @@ pub fn run() {
     winc.watch_themes(themes_dir);
     let (key, proxy) = winc.reserve();
     // 字体在建窗口之前加载，界面状态一开始就按真实的字体度量排版。
-    let fonts = match cpui_render::FontSystem::new(&app::font_set(&config)) {
+    let fonts = match app::new_font_system(&app::font_set(&config)) {
         Ok(fonts) => fonts,
         Err(e) => {
             eprintln!("winc: 无法初始化渲染：{e}");

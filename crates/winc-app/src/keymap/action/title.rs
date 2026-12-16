@@ -301,6 +301,7 @@ impl Action {
             GitRewordCommit => t!("cmd-git-reword-commit"),
             GitGoToChildCommit => t!("cmd-git-go-to-child-commit"),
             GitGoToParentCommit => t!("cmd-git-go-to-parent-commit"),
+            GitRefreshLog => t!("cmd-git-refresh-log"),
             GitShowOutput => t!("cmd-git-show-output"),
             GitGenerateCommitMessage => t!("cmd-git-generate-commit-message"),
             GitClone => t!("cmd-git-clone"),

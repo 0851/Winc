@@ -124,7 +124,7 @@ impl Cx<'_, '_> {
         env: Env,
         out: &mut Out,
     ) -> Flow {
-        let flow = self.raw(x, y, width, &mut out.items);
+        let flow = self.raw(x, y, width, out);
         let boxed = self
             .raw
             .as_ref()
@@ -184,7 +184,7 @@ impl Cx<'_, '_> {
     ///
     /// 代码、公式、HTML 放入代码框（见 `Cx::raw_box`）；其余块使用等宽字体并按 Markdown 着色，
     /// 保留原有换行，过长时在字符之间折行。每段文字的原文位置即其在原文中的位置。
-    pub fn raw(&mut self, x: f32, y: f32, width: f32, out: &mut Vec<Item>) -> Flow {
+    pub fn raw(&mut self, x: f32, y: f32, width: f32, out: &mut Out) -> Flow {
         let Some(raw) = &self.raw else {
             return Flow {
                 height: 0.0,
@@ -220,7 +220,7 @@ impl Cx<'_, '_> {
             start += line.len() + 1;
             let piece = self.code_piece(line, source, super::code::line_tokens(&tokens, i), row);
             first_baseline.get_or_insert(top + piece.first_baseline.unwrap_or(0.0));
-            self.paste(&piece, x, top, source, out);
+            self.paste(&piece, x, top, source, &mut out.items);
             top += piece.height;
         }
         Flow {
@@ -287,7 +287,7 @@ impl Cx<'_, '_> {
         x: f32,
         y: f32,
         width: f32,
-        out: &mut Vec<Item>,
+        out: &mut Out,
     ) -> Flow {
         let Some(raw) = &self.raw else {
             return Flow {
@@ -297,14 +297,17 @@ impl Cx<'_, '_> {
         };
         let (block, leaf) = (Arc::clone(&raw.block), raw.leaf.clone());
         let fenced = matches!(raw.kind, RawKind::Fenced(_));
+        let nowrap = fenced && !self.code_wrap;
         let blanks = blanks(raw);
         let text = block.get(leaf.clone()).unwrap_or_default();
         let text = &text[..text.trim_end().len()];
         let pad = self.base;
         let size = self.base * 0.85;
         let m = self.frame.metrics(Font::mono(size));
+        let room = (width - pad * 2.0).max(size);
+        let code_x = x + pad;
         let row = Row {
-            room: (width - pad * 2.0).max(size),
+            room: if nowrap { f32::INFINITY } else { room },
             size,
             line_h: (size * 1.45).round(),
             ascent: m.ascent,
@@ -315,7 +318,13 @@ impl Cx<'_, '_> {
         let markdown = winc_syntax::find("markdown");
         let body = if fenced { fenced_code(text) } else { text };
         let tokens = language.map_or_else(Vec::new, |l| winc_syntax::highlight_block(l, body));
-        let bg_at = out.len();
+        let bg_at = out.items.len();
+        out.items.push(Item::Fill {
+            rect: Rect::new(x, y, width, 0.0),
+            color: self.colors.code_block,
+            radius: 6.0,
+        });
+        let scroll_start = out.items.len();
         let (mut top, mut first_baseline) = (y + pad, None);
         let mut start = leaf.start;
         let count = text.split('\n').count();
@@ -342,12 +351,12 @@ impl Cx<'_, '_> {
                 )
             };
             first_baseline.get_or_insert(top + piece.first_baseline.unwrap_or(0.0));
-            let at = out.len();
-            self.paste(&piece, x + pad, top, source, out);
+            let at = out.items.len();
+            self.paste(&piece, code_x, top, source, &mut out.items);
             if fence {
                 // 围栏只是标记，以较淡的颜色绘制。
                 let muted = self.colors.muted;
-                for item in &mut out[at..] {
+                for item in &mut out.items[at..] {
                     if let Item::Text { color, .. } = item {
                         *color = muted;
                     }
@@ -355,19 +364,24 @@ impl Cx<'_, '_> {
             }
             top += piece.height;
         }
-        let height = top + pad - y;
+        let scroll_end = out.items.len();
+        let mut height = top + pad - y;
+        if nowrap {
+            height += super::code::push_code_scroller(
+                &out.items,
+                scroll_start..scroll_end,
+                Rect::new(code_x, y, room, height),
+                self.colors.code_block,
+                &mut out.scrolls,
+            );
+        }
         let rect = Rect::new(x, y, width, height);
-        out.insert(
-            bg_at,
-            Item::Fill {
-                rect,
-                color: self.colors.code_block,
-                radius: 6.0,
-            },
-        );
+        if let Item::Fill { rect: bg, .. } = &mut out.items[bg_at] {
+            *bg = rect;
+        }
         // 代码块在编辑时同样显示复制按钮，复制围栏之间的代码。
         if fenced && !matches!(lang, "mermaid" | "latex") {
-            out.push(Item::Code {
+            out.items.push(Item::Code {
                 rect,
                 text: fenced_code(text).into(),
                 chars: 0..0,
@@ -378,7 +392,7 @@ impl Cx<'_, '_> {
         }
         let mut blank_out = Out::default();
         let extra = self.blank_lines(&blanks, x, y + height, width, &mut blank_out);
-        out.append(&mut blank_out.items);
+        out.items.append(&mut blank_out.items);
         Flow {
             height: height + extra,
             first_baseline,
