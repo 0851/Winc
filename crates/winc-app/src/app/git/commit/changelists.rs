@@ -20,6 +20,8 @@ pub(crate) struct CommitDrag {
     pub active: bool,
     /// 当前悬停的目标分组（`Changes` 或 `Custom(id)`）；放回原组或不在有效组上时为 `None`。
     pub target: Option<CommitGroup>,
+    /// 按在多选中的某一行上时暂缓缩窄选区：若松开前未超过拖动阈值，再按单击选中该文件。
+    pub deferred_click: Option<(PathBuf, Option<usize>)>,
 }
 
 /// 将绝对路径 `path` 转为相对仓库根目录 `root` 的路径。
@@ -446,28 +448,29 @@ impl App {
     }
 
     /// 按下改动列表中的第 `index` 个文件时准备拖动（仅勾选式且存在自定义列表时启用）。
-    pub(super) fn begin_commit_drag(&mut self, index: usize) {
+    /// 返回 `true` 表示按在了多选中的一行上并已暂缓单击缩窄选区。
+    pub(super) fn begin_commit_drag(&mut self, index: usize, row: Option<usize>) -> bool {
         if self.git.commit.staging() {
-            return;
+            return false;
         }
         let Some(root) = self.git.root.as_deref() else {
-            return;
+            return false;
         };
         if !self.git.commit.has_custom_changelists(root) {
-            return;
+            return false;
         }
         let Some(entry) = self.commit_entry(index).cloned() else {
-            return;
+            return false;
         };
         if entry.conflicted() {
-            return;
+            return false;
         }
-        let paths: Vec<PathBuf> =
-            if self.commit_multi_selected() && self.commit_is_selected(&entry.path) {
-                self.commit_selection()
-            } else {
-                vec![entry.path.clone()]
-            };
+        let multi = self.commit_multi_selected() && self.commit_is_selected(&entry.path);
+        let paths: Vec<PathBuf> = if multi {
+            self.commit_selection()
+        } else {
+            vec![entry.path.clone()]
+        };
         let status = self.git.status.as_ref();
         let paths: Vec<PathBuf> = paths
             .into_iter()
@@ -478,7 +481,7 @@ impl App {
             })
             .collect();
         if paths.is_empty() {
-            return;
+            return false;
         }
         let name = entry
             .path
@@ -491,7 +494,9 @@ impl App {
             origin: self.pointer.mouse,
             active: false,
             target: None,
+            deferred_click: multi.then_some((entry.path, row)),
         });
+        multi
     }
 
     /// 鼠标移动时更新变更列表拖动状态与目标分组。
@@ -548,20 +553,24 @@ impl App {
         moves_any.then_some(group)
     }
 
-    /// 松开鼠标左键时完成变更列表拖动。
+    /// 松开鼠标左键时完成变更列表拖动；未超过阈值且有暂缓单击时，补执行单击选中。
     pub(in crate::app) fn release_commit_item(&mut self) {
         let Some(drag) = self.git.commit.drag.take() else {
             return;
         };
-        if drag.active
-            && let Some(group) = drag.target
-            && let Some(root) = self.git.root.clone()
-        {
-            let target = match group {
-                CommitGroup::Custom(id) => Some(id),
-                _ => None,
-            };
-            self.move_paths_to_changelist(root, drag.paths, target);
+        if drag.active {
+            if let Some(group) = drag.target
+                && let Some(root) = self.git.root.clone()
+            {
+                let target = match group {
+                    CommitGroup::Custom(id) => Some(id),
+                    _ => None,
+                };
+                self.move_paths_to_changelist(root, drag.paths, target);
+            }
+        } else if let Some((path, row)) = drag.deferred_click {
+            self.set_commit_cursor(&path, row);
+            self.select_commit_file(path);
         }
         self.request_redraw();
     }

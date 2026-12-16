@@ -228,7 +228,9 @@ fn draw_group_row(
     let count = members.len().to_string();
     let tail = count_tail(app, frame, &count);
     draw_count_pill(app, frame, band, &count, list);
-    if let Some(actions) = group_row_actions(group, r.staging).filter(|_| hovered) {
+    if let Some(actions) =
+        group_row_actions(group, r.staging).filter(|_| hovered && !members.is_empty())
+    {
         let strip = actions_home(band, actions.len(), tail);
         draw_row_actions(app, frame, (strip, actions), list, hits);
     } else if group != CommitGroup::Conflicts {

@@ -506,7 +506,7 @@ fn draw_other_group(
         let stats = (added > 0 || removed > 0).then_some((added, removed));
         (count, stats)
     });
-    let (count, stats) = summary.unwrap_or((0, None));
+    let (count_num, stats) = summary.unwrap_or((0, None));
     let row = CommitTarget::OtherGroup(repo, group);
     let actions = other_group_actions(repo, group, staging);
     let hovered = app.pointer.hover == Hover::Commit(row)
@@ -515,7 +515,7 @@ fn draw_other_group(
         let shade = Rect::new(band.x, band.y + 1.0, band.w, band.h - 2.0);
         frame.rect_clipped(shade, RADIUS_ROW, app.palette.hover, list);
     }
-    let count = count.to_string();
+    let count = count_num.to_string();
     let tail = count_tail(app, frame, &count);
     draw_count_pill(app, frame, band, &count, list);
     let cy = band.y + COMMIT_ROW / 2.0;
@@ -548,7 +548,7 @@ fn draw_other_group(
         ui_text_small(frame, app, title_x + title_w, band, &tag, p.text_dim, list);
         title_w += frame.measure(Font::ui(app.fonts.ui_small), &tag);
     }
-    if hovered {
+    if hovered && count_num > 0 {
         let strip = actions_home(band, actions.len(), tail);
         draw_row_actions(app, frame, (strip, actions), list, hits);
     } else if let Some(stat) = LineStatLayout::place(

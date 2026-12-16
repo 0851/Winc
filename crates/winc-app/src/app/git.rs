@@ -965,11 +965,11 @@ impl App {
             None => {
                 if let Some(root) = self.git.root.clone() {
                     self.git.commit.restore_draft(&root);
-                    if !carrying {
-                        self.git.commit.restore_picks_for(&root);
-                    }
                 }
             }
+        }
+        if !carrying && let Some(root) = self.git.root.clone() {
+            self.git.commit.restore_picks_for(&root);
         }
         // 先显示上次读取的状态，后台读取完成后再更新，避免提交视图短暂显示「正在读取」。
         let known = self.git.root.as_ref().and_then(|root| {
