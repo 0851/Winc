@@ -552,7 +552,7 @@ pub(super) fn paint(text: &str) -> Option<PaintSpec> {
 ///
 /// 支持 `#rgb`、`#rgba`、`#rrggbb`、`#rrggbbaa`、`rgb()`、`rgba()`、`hsl()`、`hsla()`、
 /// `transparent` 和颜色名（见 [`NAMED`]）。`light-dark()` 取浅色的一项，`var()` 取回退值。
-pub(super) fn color(text: &str) -> Option<[u8; 4]> {
+pub(crate) fn color(text: &str) -> Option<[u8; 4]> {
     let text = text.trim();
     for (function, item) in [("light-dark(", 0), ("var(", 1)] {
         let lower = text.get(..function.len()).map(str::to_ascii_lowercase);

@@ -85,6 +85,8 @@ struct RunStyle {
     font: Font,
     /// 文字颜色。
     color: Color,
+    /// 自定义文字背景色；为 `None` 时仅在带有 `Style::MARK` 时绘制默认荧光笔底色。
+    background: Option<Color>,
     /// 样式位（`Style` 的位或）：决定底色、下划线、删除线、链接。
     flags: u16,
     /// 链接在 `Inline::links` 中的序号，从 1 起；不是链接时为 0。
@@ -141,7 +143,7 @@ fn inline_links(inline: &Inline) -> Vec<InlineLink> {
 }
 
 impl Cx<'_, '_> {
-    fn style_of(&self, style: Style, para: Para) -> RunStyle {
+    fn style_of(&self, style: Style, colors: &[[u8; 4]], para: Para) -> RunStyle {
         let code = style.has(Style::CODE);
         let note = style.has(Style::NOTE);
         let (sup, sub) = (style.has(Style::SUP), style.has(Style::SUB));
@@ -159,15 +161,29 @@ impl Cx<'_, '_> {
             font = font.bold();
         }
         font.italic = style.has(Style::EMPHASIS);
+        let custom = |index: u16| {
+            index
+                .checked_sub(1)
+                .and_then(|i| colors.get(i as usize))
+                .copied()
+                .map(|[r, g, b, a]| {
+                    Color::hex((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))
+                        .alpha(f32::from(a) / 255.0)
+                })
+        };
+        let syntax = style.has(Style::SYNTAX);
         RunStyle {
             font,
-            color: if style.has(Style::SYNTAX) {
+            color: if syntax {
                 self.colors.muted
+            } else if let Some(color) = custom(style.color) {
+                color
             } else if style.link != 0 || note {
                 self.colors.link
             } else {
                 para.color
             },
+            background: (!syntax).then(|| custom(style.background)).flatten(),
             flags: style.flags,
             link: style.link,
             rise: if note || sup {
@@ -244,7 +260,7 @@ impl Cx<'_, '_> {
         let mut images = inline.images.iter();
         for (range, style) in inline.runs() {
             let run = runs.len();
-            let st = self.style_of(style, para);
+            let st = self.style_of(style, &inline.colors, para);
             runs.push(st);
             if style.has(Style::MATH) {
                 let tex = &inline.text[range.clone()];
@@ -705,7 +721,7 @@ impl Cx<'_, '_> {
                 };
                 out.insert(group, fill);
             }
-            if st.flags & Style::MARK != 0 && end > start {
+            if (st.background.is_some() || st.flags & Style::MARK != 0) && end > start {
                 let m = self.frame.metrics(st.font);
                 let pad = st.font.size * 0.1;
                 let rect = Rect::new(
@@ -714,20 +730,24 @@ impl Cx<'_, '_> {
                     end - start,
                     m.ascent + m.descent + pad * 2.0,
                 );
-                // 高亮底色：深色主题用 30% 不透明的暗黄，浅色主题用浅黄。
-                let color = if self.dark {
-                    Color::hex(0xbb8009).alpha(0.3)
-                } else {
-                    Color::hex(0xfff8c5)
-                };
-                out.insert(
-                    group,
-                    Item::Fill {
-                        rect,
-                        color,
-                        radius: 2.0,
-                    },
-                );
+                // 高亮底色：优先使用行内自定义背景色，否则按主题给出默认荧光笔底色。
+                let color = st.background.unwrap_or_else(|| {
+                    if self.dark {
+                        Color::hex(0xbb8009).alpha(0.3)
+                    } else {
+                        Color::hex(0xfff8c5)
+                    }
+                });
+                if color.a > 0.0 {
+                    out.insert(
+                        group,
+                        Item::Fill {
+                            rect,
+                            color,
+                            radius: 2.0,
+                        },
+                    );
+                }
             }
             if st.flags & Style::UNDERLINE != 0 && end > start {
                 let thick = (st.font.size / 16.0).max(1.0);
