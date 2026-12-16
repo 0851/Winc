@@ -280,6 +280,9 @@ pub enum UserEvent {
     /// 右键菜单中选中一项，参数是 `AppKit` 菜单项的编号（`tag`）。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     MenuCommand(isize),
+    /// 延后弹出的 macOS 系统菜单（右键菜单或目录菜单）已关闭，参数是弹出时分配的序号。
+    #[cfg(target_os = "macos")]
+    NativeMenuClosed(u64),
     /// 菜单栏的命令菜单中选中一项，参数是菜单项的编号（见 `App::run_command_menu`）。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     CommandMenu(isize),

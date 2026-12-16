@@ -1347,9 +1347,17 @@ impl App {
                 right_aligned,
                 min_width: f64::from(min_width) * zoom,
             };
-            crate::macos::popup_menu(&window, &items, place);
-            // 菜单关闭后才返回，系统跟踪菜单时收走了这次按下的松开：它保持的布局到此结束。
-            self.end_pane_hold_after_press();
+            let id = self.overlays.begin_native_menu();
+            let proxy = self.link.proxy.clone();
+            let shown = crate::macos::popup_menu(&window, &items, place, move || {
+                if let Some(proxy) = &proxy {
+                    let _ = proxy.send_event(UserEvent::NativeMenuClosed(id));
+                }
+            });
+            if !shown && self.overlays.native_menu == Some(id) {
+                self.overlays.native_menu = None;
+                self.end_pane_hold_after_press();
+            }
         }
     }
 
@@ -1388,8 +1396,8 @@ impl App {
     ) {
         self.overlays.menu_button = Some(button);
         self.open_context_menu(target, at);
-        // 系统菜单关掉以后才返回；窗口内的菜单还开着，关掉时再放开按钮。
-        if self.popup().is_none() {
+        // 窗口内的菜单或 macOS 上延后弹出的系统菜单还开着，关掉时再放开按钮。
+        if self.popup().is_none() && !self.overlays.has_native_menu() {
             self.overlays.menu_button = None;
         }
         self.request_redraw();

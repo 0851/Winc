@@ -487,7 +487,31 @@ impl App {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner))
             .push(top);
-            crate::macos::popup_folder_menu(&window, &pending.dir, &pending.current, pending.at);
+            let id = self.overlays.begin_native_menu();
+            let proxy = self.link.proxy.clone();
+            let shown = crate::macos::popup_folder_menu(
+                &window,
+                &pending.dir,
+                &pending.current,
+                pending.at,
+                move || {
+                    FOLDER_ICONS.set(None);
+                    MENU_SESSION.fetch_add(1, Relaxed);
+                    (PREFETCHED
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner))
+                    .clear();
+                    if let Some(proxy) = &proxy {
+                        let _ = proxy.send_event(UserEvent::NativeMenuClosed(id));
+                    }
+                },
+            );
+            if shown {
+                return listed;
+            }
+            if self.overlays.native_menu == Some(id) {
+                self.overlays.native_menu = None;
+            }
             FOLDER_ICONS.set(None);
             MENU_SESSION.fetch_add(1, Relaxed);
             (PREFETCHED

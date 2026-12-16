@@ -189,6 +189,10 @@ impl App {
                 picker: Default::default(),
                 context_menu: None,
                 menu_button: None,
+                #[cfg(target_os = "macos")]
+                native_menu: None,
+                #[cfg(target_os = "macos")]
+                next_native_menu: 0,
                 tooltip: Default::default(),
                 color_picker: None,
                 swatch_hits: Default::default(),

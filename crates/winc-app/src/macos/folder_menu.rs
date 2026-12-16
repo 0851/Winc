@@ -69,12 +69,19 @@ pub fn on_folder_menu(list: ListFolder, chosen: impl Fn(PathBuf) + Send + Sync +
     }
 }
 
-/// 在窗口的 `at`（逻辑坐标）处弹出 `dir` 的目录菜单，使打勾的那一项对准 `at`；菜单关闭后才返回。
+/// 在窗口的 `at`（逻辑坐标）处弹出 `dir` 的目录菜单，使打勾的那一项对准 `at`。
 ///
-/// `current` 是当前文件，用于勾选。
+/// 在下一轮主运行循环中弹出（见 [`pop_up`]），菜单关闭后在主线程调用 `on_close`。`current` 是
+/// 当前文件，用于勾选。
 ///
-/// 返回是否弹出了菜单：回调尚未注册或无法创建菜单时返回 `false`。
-pub fn popup_folder_menu(window: &Window, dir: &Path, current: &Path, at: (f64, f64)) -> bool {
+/// 返回是否已安排弹出：回调尚未注册或无法创建菜单时返回 `false`（不调用 `on_close`）。
+pub fn popup_folder_menu(
+    window: &Window,
+    dir: &Path,
+    current: &Path,
+    at: (f64, f64),
+    on_close: impl FnOnce() + 'static,
+) -> bool {
     if HANDLERS.get().is_none() {
         return false;
     }
@@ -87,9 +94,14 @@ pub fn popup_folder_menu(window: &Window, dir: &Path, current: &Path, at: (f64, 
     // 调用（winit 只在主线程派发事件）。
     let shown = unsafe {
         let checked = fill(&menu, dir);
-        pop_up(window, &menu, checked.as_deref(), at)
+        pop_up(window, menu, checked, at, move || {
+            CURRENT.set(None);
+            on_close();
+        })
     };
-    CURRENT.set(None);
+    if !shown {
+        CURRENT.set(None);
+    }
     shown
 }
 

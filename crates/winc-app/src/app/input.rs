@@ -88,6 +88,12 @@ pub(crate) struct Overlays {
     pub context_menu: Option<ContextMenu>,
     /// 系统菜单打开期间，点开该菜单的按钮绘制为按下状态。
     pub menu_button: Option<MenuButton>,
+    /// 正在等待或跟踪中的 macOS 系统菜单序号；未打开时为 `None`。
+    #[cfg(target_os = "macos")]
+    pub native_menu: Option<u64>,
+    /// 下一次弹出 macOS 系统菜单的序号，防止旧菜单的关闭通知清掉新菜单的状态。
+    #[cfg(target_os = "macos")]
+    pub next_native_menu: u64,
     /// 悬停提示的计时状态。
     pub tooltip: animation::Tooltip,
     /// 颜色装饰器的交互式取色器浮窗；未打开时为 `None`。
@@ -100,5 +106,26 @@ impl Overlays {
     /// 是否打开了任一模态表单对话框。
     pub(in crate::app) fn has_dialog(&self) -> bool {
         self.form_dialog.is_some() || self.plugin_input.is_some()
+    }
+
+    /// 是否有尚未关闭的 macOS 系统菜单。
+    pub(in crate::app) fn has_native_menu(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.native_menu.is_some()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    /// 分配下一个 macOS 系统菜单序号并记为当前打开的菜单。
+    #[cfg(target_os = "macos")]
+    pub(in crate::app) fn begin_native_menu(&mut self) -> u64 {
+        self.next_native_menu = self.next_native_menu.wrapping_add(1);
+        let id = self.next_native_menu;
+        self.native_menu = Some(id);
+        id
     }
 }
