@@ -17,4 +17,20 @@ fn workspace_edits_preserve_versions_and_resources() {
     let edit = workspace_edit(value).unwrap();
     assert_eq!(edit.documents[0].version, Some(3));
     assert!(edit.resource_operations);
+
+    // gopls 在未跟踪版本或未打开文件上发送 `version: 0`，且部分服务器可能同时附带 `documentChanges: null`。
+    let value = Value::parse(
+        r#"{"documentChanges":[{"textDocument":{"uri":"file:///tmp/main.go","version":0},"edits":[]}]}"#,
+    )
+    .unwrap();
+    let edit = workspace_edit(value).unwrap();
+    assert_eq!(edit.documents[0].version, None);
+
+    let value = Value::parse(
+        r#"{"documentChanges":null,"changes":{"file:///tmp/main.go":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"newText":"x"}]}}"#,
+    )
+    .unwrap();
+    let edit = workspace_edit(value).unwrap();
+    assert_eq!(edit.documents.len(), 1);
+    assert_eq!(edit.documents[0].edits[0].new_text, "x");
 }
