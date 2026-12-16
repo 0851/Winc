@@ -255,7 +255,7 @@ config-plugin-not-increasing = { $key } must be in strictly increasing order
 config-plugin-group = { $key } must be a capture group number from 1 to 9 that exists in "regexp"
 config-plugin-bad-version = { $key } is { $value }, expected a semantic version such as "1.2.0"
 config-plugin-bad-range = { $key } is { $value }, expected version bounds such as ">=0.2.441" or ">=0.2.441,<0.3.0"
-config-plugin-bad-permission = { $key } is { $value }, expected "file", "process" or an object such as {"{"}"kind": "process", "command": "make"{"}"}
+config-plugin-bad-permission = { $key } is { $value }, expected "file", "process", "edit" or an object such as {"{"}"kind": "process", "command": "make"{"}"}
 config-plugin-program-arguments = { $key } is { $value }, but a permission names only the program, such as { $example }
 config-plugin-bad-program = { $key } is { $value }, expected a program name without a path or arguments, such as "cargo"
 config-plugin-program-reference = { $key } is { $value }, but a reference must be the whole value and name a setting, such as "${"{"}setting:interpreter{"}"}"
