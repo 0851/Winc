@@ -101,7 +101,11 @@ impl Screen<'_> {
             (Some(w), _) => (&w.chars[..], &w.text[..], w.breaks.clone(), false),
             (None, Some(s)) => (&s.chars[..], &s.text[..], Default::default(), false),
             (None, None) => {
-                let breaks = fit_breaks(self.doc.line_breaks(line), head.len());
+                let breaks = if rows > 1 {
+                    fit_breaks(self.doc.line_breaks(line), head.len())
+                } else {
+                    Default::default()
+                };
                 (head, content, breaks, long)
             }
         };
@@ -189,7 +193,7 @@ impl Screen<'_> {
 
         self.color_line(
             &row,
-            (head, long, first_col),
+            (head, long, first_col, window.is_some()),
             lexical,
             (tokens, merged_tokens),
         );
@@ -264,13 +268,17 @@ impl Screen<'_> {
     fn color_line(
         &self,
         row: &Row<'_>,
-        (head, long, first_col): (&[char], bool, usize),
+        (head, long, first_col, windowed): (&[char], bool, usize, bool),
         lexical: &[Token],
         (tokens, merged_tokens): (&mut Vec<Token>, &mut Vec<Token>),
     ) {
         // 只为前 `MAX_LINE_CHARS` 个字符着色，其后按普通文本绘制。超长行不改变下一行的高亮状态，
         // 与高亮状态推算的规则相同（截断处可能位于字符串中间）；不换行时只需着色到编辑区右边缘。
-        let mut colored = head.len();
+        let mut colored = if windowed && self.doc.delimiter().is_none() {
+            MAX_LINE_CHARS
+        } else {
+            head.len()
+        };
         if long && row.breaks.rows() == 1 {
             let shown = ((self.text_rect.right() - self.origin_x) / self.cell)
                 .ceil()

@@ -379,6 +379,12 @@ impl App {
         let alive = self.editor.panes.tree.panes();
         self.panes.parked.retain(|p| alive.contains(&p.id));
         self.caches.minimap.get_mut().retain_panes(&alive);
+        self.caches
+            .sticky_cache
+            .retain(|pane, _| alive.contains(pane));
+        self.caches
+            .brace_cache
+            .retain(|pane, _| alive.contains(pane));
     }
 
     pub(in crate::app) fn showing_background_pane(&self) -> bool {

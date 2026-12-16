@@ -268,7 +268,7 @@ impl App {
             self.dismiss_lsp_completion();
             self.lsp.completion = Default::default();
             self.cancel_lsp_rename();
-            self.caches.sticky_cache = None;
+            self.caches.sticky_cache.clear();
             self.outline_source_changed();
         }
     }

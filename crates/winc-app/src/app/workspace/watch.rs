@@ -678,7 +678,7 @@ impl App {
     fn report_disk(&mut self, report: DiskReport) {
         if !report.reloaded.is_empty() || report.marked || report.changed || report.follow {
             self.request_redraw();
-            self.caches.sticky_cache = None;
+            self.caches.sticky_cache.clear();
         }
         if report.follow {
             self.relayout();

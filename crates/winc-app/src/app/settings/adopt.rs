@@ -124,7 +124,7 @@ impl App {
             self.terminal_theme_changed();
         }
         if sticky {
-            self.caches.sticky_cache = None;
+            self.caches.sticky_cache.clear();
         }
         if extension_languages {
             self.extension_languages_changed();
@@ -140,7 +140,7 @@ impl App {
         }
         if let Some(controls) = controls {
             self.editor.set_render_controls(controls != Some(false));
-            self.caches.sticky_cache = None;
+            self.caches.sticky_cache.clear();
             self.relayout();
             self.clamp_scroll();
         }

@@ -665,6 +665,14 @@ impl Document {
         }
     }
 
+    /// 返回第 `line` 行是否有行内断点索引（超长折行，绘制与缩略图直接走 [`Document::line_window`]）。
+    pub fn has_long_rows(&self, line: usize) -> bool {
+        self.folds
+            .wrap()
+            .filter(|w| w.revision == self.revision)
+            .is_some_and(|w| w.long_rows(line).is_some())
+    }
+
     /// 是否已开启自动换行。
     pub fn is_wrapping(&self) -> bool {
         self.folds.is_wrapping()
@@ -684,7 +692,8 @@ impl Document {
     pub fn line_breaks(&self, line: usize) -> Breaks {
         let (text, count) = (&self.text, self.text.line_count());
         match self.folds.wrap() {
-            Some(w) if w.revision == self.revision && !w.breaks_line(line) => Breaks::default(),
+            // 断行表只给本行分配了 1 个显示行时绝不再折行，避免渲染出的续行覆盖下方各行。
+            Some(w) if !w.breaks_line(line) => Breaks::default(),
             Some(w) if w.revision == self.revision && line < count => {
                 let gaps = self.inlay_gaps(line);
                 line_breaks(
@@ -958,8 +967,10 @@ mod tests {
     }
 
     #[test]
-    fn preview_wrap_caps_super_long_line_and_keeps_line_window_bounded() {
-        let body = format!("{}\nshort\n", "a".repeat(200_000));
+    fn preview_wrap_caps_super_long_line_and_keeps_unwrapped_lines_single_row() {
+        let long_line = "a".repeat(200_000);
+        let tail = format!("{}\n", "c".repeat(400)).repeat(160);
+        let body = format!("{long_line}\n{tail}");
         let (mut doc, dir) = large_doc("wrap-preview-cap", &body);
 
         doc.ensure_wrap(Some(40), 4);
@@ -975,6 +986,13 @@ mod tests {
 
         let window = doc.line_window(0, 0..1).expect("bounded window");
         assert!(window.chars.len() <= long.len);
+
+        // 视口外尚未预断行的长行保持单行显示，即使版本号变化也不返回多段断点。
+        assert_eq!(doc.rows_of(150), 1);
+        assert_eq!(doc.line_breaks(150).rows(), 1);
+        doc.revision += 1;
+        assert_eq!(doc.rows_of(150), 1);
+        assert_eq!(doc.line_breaks(150).rows(), 1);
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

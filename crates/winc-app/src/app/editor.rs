@@ -30,8 +30,9 @@ pub(super) mod symbols;
 
 /// 编辑区跨帧复用的缓存和待采用的计算结果。
 pub(crate) struct EditorCaches {
-    /// 粘滞滚动的计算缓存：钉住的行未变化时不重新计算。
-    pub(in crate::app) sticky_cache: Option<editor::sticky::StickyCache>,
+    /// 粘滞滚动的计算缓存（按窗格分存）：钉住的行未变化时不重新计算，分栏时不互相覆盖。
+    pub(in crate::app) sticky_cache:
+        std::collections::HashMap<winc_editor::panes::PaneId, editor::sticky::StickyCache>,
     /// 已完成、待采用的大文件断行结果（见 [`App::poll_wraps`]）。
     pub(in crate::app) wraps: Arc<Mutex<Vec<(DocumentId, winc_editor::WrapResult)>>>,
     /// 与剪贴板、已保存的版本比较的后台结果（见 [`App::poll_compares`]）。
@@ -46,8 +47,9 @@ pub(crate) struct EditorCaches {
     pub(crate) ruler_cache: Option<crate::view::RulerCache>,
     /// 高亮状态是否尚未推算到可见区域，或括号对尚未分析完；为真时需要再绘制一帧。
     pub highlight_pending: bool,
-    /// 光标旁括号的配对结果缓存。
-    pub brace_cache: Option<(BraceKey, Option<(usize, usize)>)>,
+    /// 光标旁括号的配对结果缓存（按窗格分存）。
+    pub brace_cache:
+        std::collections::HashMap<winc_editor::panes::PaneId, (BraceKey, Option<(usize, usize)>)>,
 }
 
 /// 编辑区顶部的输入条：查找条与跳转条。
