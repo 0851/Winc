@@ -3,7 +3,6 @@
 use winit::event::KeyEvent;
 
 use super::super::pages::{MAX_CODE_TEXT, MAX_FIELD_TEXT, PageField};
-use super::images::Enter;
 use super::*;
 use crate::app::input::keyboard::EditorKey;
 
@@ -352,9 +351,7 @@ impl App {
         let Some(id) = self.plugin_page(doc).and_then(|page| page.focus.clone()) else {
             return false;
         };
-        if name != "enter" || !self.defer_field_enter(doc, Enter::Key) {
-            self.send_page_event(doc, PageEvent::Key { id, key: name });
-        }
+        self.send_page_event(doc, PageEvent::Key { id, key: name });
         true
     }
 
@@ -397,16 +394,22 @@ impl App {
             self.mark_page_unsaved(doc);
             return;
         }
+        self.record_field_edit(doc, None);
+    }
+
+    /// 后台粘贴更新原输入框，无需临时移动键盘焦点。
+    pub(super) fn record_field_edit(&mut self, doc: DocumentId, target: Option<&str>) {
         let Some(page) = self.plugin_page_mut(doc) else {
             return;
         };
-        let persistent = page
-            .focus
-            .as_deref()
-            .is_some_and(|id| page.editing.persists(id, true));
-        let Some(input) = page.focused_input() else {
+        let Some(id) = target.or(page.focus.as_deref()) else {
             return;
         };
+        let persistent = page.editing.persists(id, true);
+        let Some(input) = page.inputs.iter_mut().find(|i| i.id == id && !i.disabled) else {
+            return;
+        };
+        let input = &mut **input;
         input.edited();
         if input.language.is_none() {
             clip_field(&mut input.field, MAX_FIELD_TEXT);
@@ -447,12 +450,6 @@ impl App {
 
     /// 提交页面 `doc` 中焦点所在的输入框：尚未发出的改动先发出，再发出 `winc/submit`。
     fn submit_page_field(&mut self, doc: DocumentId) {
-        if !self.defer_field_enter(doc, Enter::Submit) {
-            self.finish_field_submit(doc);
-        }
-    }
-
-    pub(super) fn finish_field_submit(&mut self, doc: DocumentId) {
         let Some(page) = self.plugin_page_mut(doc) else {
             return;
         };

@@ -524,6 +524,28 @@ impl App {
         tab: Option<DocumentId>,
         event: PageEvent,
     ) {
+        if let Some(doc) = tab
+            && let Some(process) = self
+                .plugins
+                .as_mut()
+                .and_then(|p| p.code.running.get_mut(plugin))
+            && let Some(batch) = process.files.defer(doc, &event)
+        {
+            if !batch.push(event) {
+                self.notify(NoticeKind::Warning, t!("plugin-page-files-busy"));
+            }
+            return;
+        }
+        self.deliver_page_event(plugin, page, tab, event);
+    }
+
+    fn deliver_page_event(
+        &mut self,
+        plugin: &str,
+        page: &str,
+        tab: Option<DocumentId>,
+        event: PageEvent,
+    ) {
         let open = tab.and_then(|id| self.plugin_page(id));
         if open.is_some_and(|p| p.detached() || p.plugin != plugin || p.page != page)
             || (tab.is_some()

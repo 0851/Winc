@@ -220,14 +220,24 @@ impl App {
         })
     }
 
-    /// 延迟保存不能交给重启后的进程。
-    pub(in crate::app) fn page_inputs_current(&self, limits: &[PageLimit]) -> bool {
-        limits.iter().all(|limit| {
-            self.plugins
-                .as_ref()
-                .and_then(|p| p.code.running.get(&limit.plugin))
-                .is_some_and(|p| p.generation == limit.generation && p.running())
-        })
+    /// 文件任务只属于原进程。失效时仍保存其他插件和普通文档。
+    pub(in crate::app) fn page_inputs_current(
+        &self,
+        doc: DocumentId,
+        limits: &[PageLimit],
+    ) -> bool {
+        let Some(page) = self.plugin_page(doc) else {
+            return true;
+        };
+        limits
+            .iter()
+            .filter(|limit| limit.plugin == page.plugin)
+            .all(|limit| {
+                self.plugins
+                    .as_ref()
+                    .and_then(|p| p.code.running.get(&limit.plugin))
+                    .is_some_and(|p| p.generation == limit.generation && p.running())
+            })
     }
 
     /// 保存前只等待涉及的标签，检查修改状态时要计入回退为文字的粘贴。
@@ -528,6 +538,23 @@ impl App {
 
     fn save_ready_page(&mut self, tab: DocumentId, to: Option<PathBuf>, then: Option<SavePrompt>) {
         if !self.prepare_page_save(|id| id == tab) {
+            return;
+        }
+        // 全部保存和单页保存可能在同一批文件处理完成后同时恢复。
+        if then.is_none()
+            && self.plugins.as_ref().is_some_and(|plugins| {
+                plugins.code.saving.iter().any(|pending| {
+                    pending.tab == tab
+                        && pending.token.is_some()
+                        && pending.to == to
+                        && self.plugin_page_file(tab) == Some(&pending.file)
+                        && self
+                            .editor
+                            .document(tab)
+                            .is_some_and(|doc| doc.revision == pending.version)
+                })
+            })
+        {
             return;
         }
         if self

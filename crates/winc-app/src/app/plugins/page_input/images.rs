@@ -27,14 +27,8 @@ pub(in crate::app::plugins) enum Content {
 /// 只允许同一次编辑位置上的连续粘贴接续。移动光标或另行编辑后，旧文字不得覆盖新内容。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app::plugins) struct Position {
-    pub(in crate::app::plugins) revision: u64,
+    revision: u64,
     selection: (usize, usize),
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(in crate::app::plugins) enum Enter {
-    Submit,
-    Key,
 }
 
 impl From<&PageField> for Position {
@@ -66,10 +60,7 @@ impl App {
         id: &str,
         content: Content,
         position: Option<Position>,
-        enter: Option<(Enter, u64)>,
-    ) -> Option<Position> {
-        let current = self.paste_position(doc, id);
-        let mut inserted = None;
+    ) -> Option<(Position, Arc<String>)> {
         match content {
             Content::Drop(paths) => {
                 if !paths.is_empty() {
@@ -87,12 +78,9 @@ impl App {
                     self.notify(NoticeKind::Warning, t!("plugin-page-image-too-large"));
                 } else if paste.images.is_empty()
                     && let Some(text) = paste.fallback
-                    && current.is_some()
-                    && current == position
+                    && let Some(at) = position
                 {
-                    self.insert_field_text(&text);
-                    inserted = self.paste_position(doc, id);
-                    self.request_redraw();
+                    return self.insert_paste(doc, id, at, &text);
                 }
                 for (mime, data) in paste.images {
                     self.send_page_event(
@@ -106,22 +94,40 @@ impl App {
                 }
             }
         }
-        // 粘贴后、回车前输入的文字也要提交。回车之后的编辑留给下一次提交。
-        if let Some((action, revision)) = enter
-            && current.is_some_and(|at| at.revision == revision)
+        None
+    }
+
+    fn insert_paste(
+        &mut self,
+        doc: DocumentId,
+        id: &str,
+        at: Position,
+        text: &str,
+    ) -> Option<(Position, Arc<String>)> {
+        let composing = self.composing_page() == Some(doc);
+        let page = self.plugin_page_mut(doc)?;
+        let focused = page.focus.as_deref() == Some(id);
+        let input = page.active_inputs().find(|i| i.id == id)?;
+        if input.revision != at.revision
+            || focused && (composing || input.field.selection() != at.selection)
         {
-            match action {
-                Enter::Submit => self.finish_field_submit(doc),
-                Enter::Key => self.send_page_event(
-                    doc,
-                    PageEvent::Key {
-                        id: id.to_owned(),
-                        key: "enter",
-                    },
-                ),
-            }
+            return None;
         }
-        inserted
+        if !focused && input.field.selection() != at.selection {
+            input.field.set_caret(at.selection.0, false);
+            input.field.set_caret(at.selection.1, true);
+        }
+        if !input.field.insert(text) {
+            return None;
+        }
+        self.record_field_edit(doc, Some(id));
+        self.request_redraw();
+        let input = self
+            .plugin_page_mut(doc)?
+            .active_inputs()
+            .find(|i| i.id == id)?;
+        input.changed = false;
+        Some((Position::from(&*input), input.field.snapshot()))
     }
 }
 
@@ -206,11 +212,20 @@ impl App {
         let mut files = self.clipboard.files();
         files.truncate(user_files::MAX_CANDIDATES);
         #[cfg(any(target_os = "macos", windows))]
-        let image = self
-            .clipboard
-            .has_image()
-            .then(|| self.clipboard.image())
-            .flatten();
+        let has_image = self.clipboard.has_image();
+        #[cfg(any(target_os = "macos", windows))]
+        if files.is_empty() && !has_image {
+            return false;
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        if files.is_empty() && self.page_files_full(&plugin) && self.clipboard_text().is_some() {
+            return false;
+        }
+        if self.page_files_busy(&plugin) {
+            return true;
+        }
+        #[cfg(any(target_os = "macos", windows))]
+        let image = has_image.then(|| self.clipboard.image()).flatten();
         #[cfg(not(any(target_os = "macos", windows)))]
         let image = self.clipboard.image();
         if files.is_empty() && image.is_none() {
@@ -289,6 +304,9 @@ impl App {
             return;
         };
         let (plugin, id) = (page.plugin.clone(), id.to_owned());
+        if self.page_files_busy(&plugin) {
+            return;
+        }
         paths.truncate(user_files::MAX_CANDIDATES);
         self.prepare_page_files(plugin, doc, id, false, move || {
             Content::Drop(user_files::usable(&paths))

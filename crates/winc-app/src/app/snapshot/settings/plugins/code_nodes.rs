@@ -465,6 +465,7 @@ fn pasting_an_image_into_an_accepting_input_sends_it_to_the_plugin() {
                 &[("id", text("msg")), ("images", Json::Bool(true))],
             ),
             node("input", &[("id", text("plain"))]),
+            node("button", &[("id", text("send")), ("text", text("Send"))]),
         ],
     );
     paint(&mut app);
@@ -475,7 +476,7 @@ fn pasting_an_image_into_an_accepting_input_sends_it_to_the_plugin() {
             .filter(|m| {
                 matches!(
                     m.get("method").and_then(Json::as_str),
-                    Some("winc/paste" | "winc/submit")
+                    Some("winc/paste" | "winc/submit" | "winc/click")
                 )
             })
             .collect::<Vec<_>>()
@@ -490,6 +491,8 @@ fn pasting_an_image_into_an_accepting_input_sends_it_to_the_plugin() {
         &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
         false,
     );
+    app.insert_field_text(" next");
+    app.code_tick(Instant::now());
     app.wait_page_files("acme.a");
     let events = sent(&mut app);
     assert_eq!(events.len(), 2);
@@ -503,7 +506,28 @@ fn pasting_an_image_into_an_accepting_input_sends_it_to_the_plugin() {
     assert_eq!(params.get("id"), Some(&text("msg")));
     assert_eq!(params.get("mime"), Some(&text("image/png")));
     assert_eq!(params.get("data"), Some(&text("iVBORw==")));
-    assert_eq!(app.focused_page_field().unwrap().field.text(), "caption");
+    assert_eq!(
+        app.focused_page_field().unwrap().field.text(),
+        "caption next"
+    );
+
+    app.paste();
+    paint(&mut app);
+    let at = app
+        .hits
+        .plugin_page
+        .iter()
+        .position(|(_, hit)| &*hit.id == "send")
+        .unwrap();
+    let rect = app.hits.plugin_page[at].0;
+    app.pointer.mouse = (rect.x + 1.0, rect.y + 1.0);
+    app.click_page_button(at);
+    app.wait_page_files("acme.a");
+    let events = sent(&mut app);
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].get("method"), Some(&text("winc/paste")));
+    assert_eq!(events[1].get("method"), Some(&text("winc/click")));
+    app.focus_page_field(doc, "msg".into());
 
     let small = dir.join("small.png");
     let large = dir.join("large.png");
@@ -523,6 +547,7 @@ fn pasting_an_image_into_an_accepting_input_sends_it_to_the_plugin() {
     );
 
     // 文件不含图片时，旧操作不能把文字插入后来获得焦点的输入框。
+    app.clipboard.copied = Some(" fallback".into());
     app.clipboard.copied_files = vec![dir.join("short.rs")];
     app.clipboard.copied_image = None;
     app.paste();
@@ -530,14 +555,22 @@ fn pasting_an_image_into_an_accepting_input_sends_it_to_the_plugin() {
     app.wait_page_files("acme.a");
     assert_eq!(app.focused_page_field().unwrap().field.text(), "");
     app.focus_page_field(doc, "msg".into());
+    assert_eq!(
+        app.focused_page_field().unwrap().field.text(),
+        "caption next fallback"
+    );
     app.clipboard.copied_files.clear();
     app.clipboard.copied_image = Some(png);
     app.paste();
     app.wait_page_files("acme.a");
     assert!(sent(&mut app).is_empty());
-    assert_eq!(app.focused_page_field().unwrap().field.text(), "caption");
+    assert_eq!(
+        app.focused_page_field().unwrap().field.text(),
+        "caption next fallback"
+    );
 
     app.focus_page_field(doc, "plain".into());
+    app.clipboard.copied = Some("ignored text".into());
     app.clipboard.copied_image = Some(vec![0x89, b'P', b'N', b'G']);
     app.paste();
     assert!(sent(&mut app).is_empty());

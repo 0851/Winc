@@ -389,8 +389,24 @@ impl App {
             !matches!(a.target, ActionTarget::Change(..)) && !self.page_inbox_pending(&a.limits)
         }) && let Some(action) = self.closing.actions.remove(i)
         {
-            if self.page_inputs_current(&action.limits) {
-                (action.run)(self);
+            match action.target {
+                ActionTarget::Documents(ids)
+                    if ids
+                        .iter()
+                        .any(|&id| !self.page_inputs_current(id, &action.limits)) =>
+                {
+                    self.notify(NoticeKind::Error, t!("plugin-page-save-failed"));
+                    let current: Vec<_> = ids
+                        .iter()
+                        .copied()
+                        .filter(|&id| self.page_inputs_current(id, &action.limits))
+                        .collect();
+                    self.save_ready_documents(&current);
+                }
+                ActionTarget::Save(id) if !self.page_inputs_current(id, &action.limits) => {
+                    self.notify(NoticeKind::Error, t!("plugin-page-save-failed"));
+                }
+                _ => (action.run)(self),
             }
             if !self.closing.actions.is_empty() {
                 self.request_redraw();
@@ -645,8 +661,9 @@ impl App {
         let limits = self.pending_file_inputs(ids);
         if !limits.is_empty() {
             let ids: std::sync::Arc<[DocumentId]> = ids.into();
-            self.defer_page_action(ActionTarget::Documents(ids.clone()), limits, move |app| {
-                app.save_ready_documents(&ids);
+            let deferred = ids.clone();
+            self.defer_page_action(ActionTarget::Documents(ids), limits, move |app| {
+                app.save_ready_documents(&deferred);
             });
             return;
         }

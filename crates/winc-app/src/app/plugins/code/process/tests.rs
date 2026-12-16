@@ -49,7 +49,9 @@ fn closing_includes_pending_pastes() {
             app.paste();
         }
         if save {
+            app.save_all();
             app.save_active();
+            file_page(&mut app, ID, "other.py");
         }
         app.close_tabs(vec![doc]);
         app.wait_page_files(ID);
@@ -58,12 +60,50 @@ fn closing_includes_pending_pastes() {
             "onetwo"
         );
         if save {
+            app.code_tick(Instant::now());
+            let sent = app.code_fake_sent(ID);
+            let saves: Vec<_> = sent.iter().filter(|m| m.contains("winc/save")).collect();
+            assert_eq!(saves.len(), 1);
+            let save = Json::parse(saves[0]).unwrap();
+            let version = save.get("params").unwrap().get("version").unwrap();
+            assert_eq!(
+                version.as_number(),
+                Some(app.editor.document(doc).unwrap().revision as f64)
+            );
+            assert!(app.notices.top().is_none());
             assert!(app.page_request_pending(doc));
             assert!(app.closing.prompt.is_none());
         } else {
             assert_eq!(app.closing.prompt.as_ref().unwrap().dirty[0].0, doc);
         }
     }
+}
+
+/// 等待附件期间一个进程退出，其余文档仍应收到全部保存请求。
+#[test]
+fn save_all_survives_one_plugin_exiting() {
+    let mut app = running();
+    let other = "acme.b";
+    app.code_fake_start(other, "test");
+    let dirty = file_page(&mut app, other, "dirty.py");
+    app.page_dirty(other, "list", dirty, true, (None, None), None);
+    let doc = file_page(&mut app, ID, "pending.py");
+    app.code_message(
+        ID,
+        r#"{"method":"winc/render","params":{"page":"list",
+        "nodes":[{"type":"input","id":"msg","images":true}]}}"#,
+    );
+    app.focus_page_field(doc, "msg".into());
+    app.clipboard.copied_image = Some(vec![0x89, b'P', b'N', b'G']);
+    app.paste();
+    app.save_all();
+    app.code_fake_stop(ID);
+    app.code_tick(Instant::now());
+    assert!(app.page_request_pending(dirty));
+    assert_eq!(
+        app.notices.top().unwrap().text,
+        t!("plugin-page-save-failed")
+    );
 }
 
 /// 同名同内容的图片可以共享，替换和删除只影响发出消息的进程。
