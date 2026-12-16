@@ -131,7 +131,8 @@ fn rejecting_restores_the_baselines() {
     let dir = sample_folder("settings-plugin-edit-reject");
     let mut app = app_with_edit(&dir);
     let file = dir.join("short.rs");
-    let original = winc_backend::fs::read_to_string(&file).unwrap();
+    let original = "one\r\ntwo\nthree\r\n";
+    winc_backend::fs::write(&file, original.as_bytes()).unwrap();
     let made = dir.join("made/new.txt");
     for (path, content) in [(&file, "one\n"), (&made, "new\n"), (&file, "two\n")] {
         let reply = call(&mut app, "winc/writeFile", write(path, content));
@@ -144,9 +145,19 @@ fn rejecting_restores_the_baselines() {
     let reply = call(&mut app, "winc/getBaseline", params);
     assert_eq!(
         reply.get("result").unwrap().get("text"),
-        Some(&text(&original))
+        Some(&text(original))
     );
 
+    let index = app
+        .editor
+        .documents
+        .iter()
+        .position(|doc| doc.path.as_ref() == Some(&file))
+        .unwrap();
+    app.activate_tab(index);
+    app.paste_text_as("temporary".into(), true);
+    app.run(Command::Undo);
+    assert!(!app.editor.active().unwrap().is_dirty());
     let reply = call(&mut app, "winc/rejectChanges", Json::object::<&str>([]));
     assert_eq!(
         reply.get("result"),
@@ -161,11 +172,7 @@ fn rejecting_restores_the_baselines() {
         .iter()
         .find(|d| d.path.as_deref() == Some(file.as_path()));
     let same = doc.is_some_and(|doc| {
-        !doc.is_dirty()
-            && doc
-                .text()
-                .rope()
-                .is_some_and(|rope| rope == original.as_str())
+        !doc.is_dirty() && doc.text().rope().is_some_and(|rope| rope == original)
     });
     assert!(same);
     assert!(!made.exists());
@@ -190,7 +197,8 @@ fn rejecting_preserves_later_edits() {
     let made = dir.join("created.txt");
     let external = dir.join("external.txt");
     let clean = dir.join("clean.txt");
-    for path in [&existing, &made, &external, &clean] {
+    let extra = dir.join("extra.txt");
+    for path in [&existing, &made, &external, &extra, &clean] {
         let reply = call(&mut app, "winc/writeFile", write(path, "plugin"));
         assert!(reply.get("result").is_some(), "{}", reply.compact());
     }
@@ -207,7 +215,7 @@ fn rejecting_preserves_later_edits() {
     winc_backend::fs::write(&external, b"edited").unwrap();
     let reply = call(&mut app, "winc/rejectChanges", Json::object::<&str>([]));
     assert_eq!(code(&reply), Some(-32002.0));
-    assert!(!clean.exists());
+    assert!(!clean.exists() && !extra.exists());
     assert_eq!(
         winc_backend::fs::read_to_string(&external).unwrap(),
         "edited"

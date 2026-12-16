@@ -146,11 +146,22 @@ pub(super) fn connection_changed(target: &Target, link: Link) -> String {
 }
 
 impl CodeProcesses {
+    /// 变更基线只属于当前工作区。即使进程已经退出，切换目录时也要释放。
+    fn set_workspace(&mut self, root: Option<&Path>) {
+        if self.workspace.as_deref() != root {
+            self.workspace = root.map(Path::to_path_buf);
+            if !self.changes.is_empty() {
+                let changes = std::mem::take(&mut self.changes);
+                winc_editor::background::spawn(move || drop(changes));
+            }
+        }
+        self.source.change(root);
+    }
+
     /// 首次启动时由初始化消息传递当前工作区。
     pub(super) fn begin(&mut self, root: Option<&Path>, plugin: &str, process: Process) {
         if self.running.is_empty() {
-            self.workspace = root.map(Path::to_path_buf);
-            self.source.change(root);
+            self.set_workspace(root);
             self.connection_epoch = remote::connection_epoch();
             self.connection = root.and_then(winc_backend::locate).map(|at| {
                 let link = Link::of(&at.target);
@@ -165,16 +176,17 @@ impl App {
     /// 工作区换了目录，或工作区所在主机的连接状况变了时，通知启动中和运行中的进程。
     ///
     /// 换到的主机连接正常时只发 `winc/workspaceChanged`，其余变化另发 `winc/connectionChanged`。
-    /// 窗口中没有代码插件进程的记录时立即返回。
+    /// 没有进程和待审阅的文件时立即返回。
     pub(in crate::app) fn code_watch_host(&mut self) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
-        if !plugins
-            .code
-            .running
-            .values()
-            .any(|p| matches!(p.phase, Phase::Starting | Phase::Running))
+        if plugins.code.changes.is_empty()
+            && !plugins
+                .code
+                .running
+                .values()
+                .any(|p| matches!(p.phase, Phase::Starting | Phase::Running))
         {
             return;
         }
@@ -183,8 +195,7 @@ impl App {
         let mut bodies: Vec<Arc<str>> = Vec::new();
         let moved = code.workspace.as_deref() != root;
         if moved {
-            code.source.change(root);
-            code.workspace = root.map(Path::to_path_buf);
+            code.set_workspace(root);
             for process in code.running.values_mut() {
                 for job in &process.jobs {
                     job.cancel.cancel();

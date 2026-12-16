@@ -1,7 +1,7 @@
 //! `winc/writeFile` 与 `winc/rejectChanges` 经缓冲区写入：解析并核对路径、读出文件、应用差异
 //! 并保存。
 //!
-//! 请求按到达的顺序逐个执行。工作线程只解析路径并读出文件，界面线程再把新文字与缓冲区的差异
+//! 请求按到达的顺序逐个执行。工作线程解析路径、读文件并计算摘要，界面线程再把文字差异
 //! 作为一个撤销单元应用到文档，保存之后才应答。
 
 use std::borrow::Cow;
@@ -10,7 +10,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use winc_core::{EditKind, Selection, Transaction};
+use sha2::{Digest, Sha256};
+use winc_core::{EditKind, LineEnding, Selection, Transaction};
 use winc_editor::{Content, Document, Opened};
 
 use super::changes::{Saved, digest};
@@ -19,6 +20,8 @@ use crate::app::plugins::code::editor::{DOCUMENT_CHANGED, READ_ONLY};
 
 /// 同时排队的写入请求数的上限。
 const MAX_QUEUE: usize = host::MAX_JOBS;
+/// 每批最多预读四个文件，避免一次持有整个工作区中待恢复的文本。
+const BATCH_FILES: usize = 4;
 
 /// 请求失败时的错误码和说明。
 type Failure = (i32, String);
@@ -94,13 +97,39 @@ impl Resolved {
     }
 }
 
-/// 已交给工作线程的请求。
+/// 一次只保留一批已读文件。后续批次由界面线程应用本批结果后再启动。
 struct Started {
-    /// 发起时的工作区目录。
     root: PathBuf,
-    /// 要撤销的文件的路径，与 `result` 逐项对应，写入时为空。
-    targets: Vec<PathBuf>,
-    result: Receiver<Vec<Result<Resolved, Failure>>>,
+    remaining: std::vec::IntoIter<(PathBuf, Mode)>,
+    first: Option<Failure>,
+    result: Receiver<Prepared>,
+}
+
+enum Prepared {
+    Write(Result<Box<(Resolved, Written)>, Failure>),
+    Reject(Vec<(PathBuf, Result<Resolved, Failure>)>),
+}
+
+/// 与实际使用的换行符一起核对，通常无需在界面线程再次转换或计算摘要。
+struct Written {
+    text: String,
+    ending: LineEnding,
+    digest: [u8; 32],
+}
+
+impl Written {
+    fn new(text: String, ending: LineEnding) -> Self {
+        let text = match unify(&text, ending.as_str()) {
+            Cow::Borrowed(_) => text,
+            Cow::Owned(text) => text,
+        };
+        let digest = Sha256::digest(text.as_bytes()).into();
+        Self {
+            text,
+            ending,
+            digest,
+        }
+    }
 }
 
 /// 排队等待执行的请求内容。
@@ -328,7 +357,7 @@ impl App {
                 return;
             };
             let outcome = match job.started.take() {
-                None => match self.start_write(plugin, &job) {
+                None => match self.start_write(plugin, &mut job) {
                     Ok(started) => {
                         job.started = Some(started);
                         self.queue_front(plugin, job);
@@ -336,8 +365,38 @@ impl App {
                     }
                     Err(failure) => Err(failure),
                 },
-                Some(started) => match started.result.try_recv() {
-                    Ok(prepared) => self.finish_job(plugin, &job, &started, prepared),
+                Some(mut started) => match started.result.try_recv() {
+                    Ok(_)
+                        if !job.receipt.valid()
+                            || self.editor.root().unwrap_or(Path::new("")) != started.root =>
+                    {
+                        Err(host::lost())
+                    }
+                    Ok(Prepared::Write(result)) => result.and_then(|pair| {
+                        let (resolved, written) = *pair;
+                        self.write_buffer(
+                            plugin,
+                            resolved,
+                            &written.text,
+                            Some((written.ending, written.digest)),
+                        )
+                    }),
+                    Ok(Prepared::Reject(items)) => {
+                        for (path, result) in items {
+                            let outcome = result
+                                .and_then(|resolved| self.reject_buffer(plugin, &path, resolved));
+                            if let Err(error) = outcome {
+                                started.first.get_or_insert(error);
+                            }
+                        }
+                        if started.remaining.len() != 0 {
+                            started.result =
+                                self.prepare_reject(plugin, &started.root, &mut started.remaining);
+                            job.started = Some(started);
+                            return self.queue_front(plugin, job);
+                        }
+                        started.first.map_or(Ok(()), Err)
+                    }
                     Err(TryRecvError::Empty) => {
                         job.started = Some(started);
                         return self.queue_front(plugin, job);
@@ -364,7 +423,7 @@ impl App {
     }
 
     /// 核对请求并交给工作线程解析路径、读出文件。
-    fn start_write(&mut self, plugin: &str, job: &Writing) -> Result<Started, Failure> {
+    fn start_write(&mut self, plugin: &str, job: &mut Writing) -> Result<Started, Failure> {
         if !job.receipt.valid() {
             return Err(host::lost());
         }
@@ -372,8 +431,9 @@ impl App {
             return Err((READ_ONLY, t!("editor-readonly-all").to_owned()));
         }
         let root = self.editor.root().map(Path::to_owned);
-        let items = match &job.kind {
-            Kind::Write { file, .. } => {
+        let mut remaining = Vec::new().into_iter();
+        let result = match &mut job.kind {
+            Kind::Write { file, text } => {
                 let path = (self.code_reach(file).ok()).filter(|p| !winc_backend::is_remote(p));
                 let Some(path) = path else {
                     let shown = match file {
@@ -383,65 +443,96 @@ impl App {
                     let error = place::Unreachable::NotLocal(shown);
                     return Err((host::UNREACHABLE, error.text()));
                 };
-                if root.is_none() {
+                let Some(workspace) = root.clone() else {
                     return Err(outside(&path));
+                };
+                let ending = self
+                    .editor
+                    .documents
+                    .iter()
+                    .find(|d| d.path.as_ref() == Some(&path))
+                    .map(|d| d.line_ending);
+                let text = std::mem::take(text);
+                self.prepare_write(plugin, move || {
+                    Prepared::Write(prepare(&path, &workspace, Mode::Write).map(|resolved| {
+                        let ending = ending.unwrap_or_else(|| match &resolved.disk {
+                            Disk::Text(opened) => opened
+                                .editable_rope()
+                                .map(LineEnding::detect)
+                                .unwrap_or_default(),
+                            _ => LineEnding::default(),
+                        });
+                        Box::new((resolved, Written::new(text, ending)))
+                    }))
+                })
+            }
+            Kind::Reject(paths) => {
+                if root.is_some() {
+                    remaining = self.reject_items(plugin, paths.as_deref()).into_iter();
                 }
-                vec![(path, Mode::Write)]
+                self.prepare_reject(
+                    plugin,
+                    root.as_deref().unwrap_or(Path::new("")),
+                    &mut remaining,
+                )
             }
-            Kind::Reject(paths) => match &root {
-                Some(root) => self.reject_items(plugin, root, paths.as_deref()),
-                None => Vec::new(),
-            },
         };
-        let targets = match &job.kind {
-            Kind::Write { .. } => Vec::new(),
-            Kind::Reject(_) => items.iter().map(|(path, _)| path.clone()).collect(),
-        };
-        let root = root.unwrap_or_default();
-        let (sender, result) = mpsc::sync_channel(1);
-        if items.is_empty() {
-            let _ = sender.send(Vec::new());
-            return Ok(Started {
-                root,
-                targets,
-                result,
-            });
-        }
-        let proxy = self.link.proxy.clone();
-        let name = plugin.to_owned();
-        let work_root = root.clone();
-        winc_editor::background::spawn_blocking(move || {
-            let prepared = (items.iter())
-                .map(|(path, mode)| prepare(path, &work_root, *mode))
-                .collect();
-            if sender.send(prepared).is_err() {
-                return;
-            }
-            if let Some(proxy) = proxy {
-                let _ = proxy.send_event(UserEvent::CodePlugin(name));
-            }
-        });
         Ok(Started {
-            root,
-            targets,
+            root: root.unwrap_or_default(),
+            remaining,
+            first: None,
             result,
         })
     }
 
-    /// 插件 `plugin` 要撤销的文件：`paths` 中的，`paths` 为 `None` 时是全部有基线的文件。
-    fn reject_items(
-        &mut self,
+    fn prepare_reject(
+        &self,
         plugin: &str,
         root: &Path,
-        paths: Option<&[FileRef]>,
-    ) -> Vec<(PathBuf, Mode)> {
+        remaining: &mut std::vec::IntoIter<(PathBuf, Mode)>,
+    ) -> Receiver<Prepared> {
+        let items: Vec<_> = remaining.by_ref().take(BATCH_FILES).collect();
+        let root = root.to_owned();
+        self.prepare_write(plugin, move || {
+            Prepared::Reject(
+                items
+                    .into_iter()
+                    .map(|(path, mode)| {
+                        let result = prepare(&path, &root, mode);
+                        (path, result)
+                    })
+                    .collect(),
+            )
+        })
+    }
+
+    fn prepare_write(
+        &self,
+        plugin: &str,
+        work: impl FnOnce() -> Prepared + Send + 'static,
+    ) -> Receiver<Prepared> {
+        let (sender, receive) = mpsc::sync_channel(1);
+        let proxy = self.link.proxy.clone();
+        let name = plugin.to_owned();
+        winc_editor::background::spawn_blocking(move || {
+            if sender.send(work()).is_ok()
+                && let Some(proxy) = proxy
+            {
+                let _ = proxy.send_event(UserEvent::CodePlugin(name));
+            }
+        });
+        receive
+    }
+
+    /// 插件 `plugin` 要撤销的文件：`paths` 中的，`paths` 为 `None` 时是全部有基线的文件。
+    fn reject_items(&mut self, plugin: &str, paths: Option<&[FileRef]>) -> Vec<(PathBuf, Mode)> {
         let wanted: Option<Vec<PathBuf>> = paths.map(|paths| {
             paths
                 .iter()
                 .filter_map(|file| self.change_key(file))
                 .collect()
         });
-        let changes = self.code_changes(plugin, root);
+        let changes = self.code_changes(plugin);
         let listed = changes.all().iter();
         let listed = listed.filter(|b| {
             wanted
@@ -458,37 +549,15 @@ impl App {
         listed.map(|b| (b.path.clone(), mode(&b.text))).collect()
     }
 
-    /// 工作线程核对完路径之后执行请求。
-    fn finish_job(
-        &mut self,
-        plugin: &str,
-        job: &Writing,
-        started: &Started,
-        prepared: Vec<Result<Resolved, Failure>>,
-    ) -> Result<(), Failure> {
-        if !job.receipt.valid() || self.editor.root().is_some_and(|root| root != started.root) {
-            return Err(host::lost());
-        }
-        match &job.kind {
-            Kind::Write { text, .. } => {
-                let prepared = prepared.into_iter().next().ok_or_else(host::lost)?;
-                self.write_buffer(plugin, &started.root, prepared?, text, true)
-            }
-            Kind::Reject(_) => {
-                self.reject_buffers(plugin, &started.root, &started.targets, prepared)
-            }
-        }
-    }
-
-    /// 把 `text` 写入缓冲区并保存，`record` 为真时记录基线。
+    /// 普通写入按文档换行保存并记录基线，恢复时原样写回首次保存前的文字。
     pub(super) fn write_buffer(
         &mut self,
         plugin: &str,
-        root: &Path,
         prepared: Resolved,
         text: &str,
-        record: bool,
+        written: Option<(LineEnding, [u8; 32])>,
     ) -> Result<(), Failure> {
+        let record = written.is_some();
         let key = self.editor.document_path(&prepared.path);
         if self.link.shared.opened_elsewhere(&key, self.link.key) {
             let target = shown(&key);
@@ -500,7 +569,7 @@ impl App {
         let open = (self.editor.documents.iter())
             .find(|doc| doc.path.as_deref() == Some(key.as_path()))
             .map(|doc| doc.id);
-        if record && let Some(saved) = self.code_changes(plugin, root).get(&key).map(|b| b.saved) {
+        if record && let Some(saved) = self.code_changes(plugin).get(&key).map(|b| b.saved) {
             prepared.check(&key, saved, open.and_then(|id| self.editor.document(id)))?;
         }
         let disk = prepared.disk;
@@ -523,7 +592,7 @@ impl App {
             (None, Disk::Failed(failure)) => return Err(failure.clone()),
             (None, Disk::Remove) => return Err(host::lost()),
         };
-        let changes = self.code_changes(plugin, root);
+        let changes = self.code_changes(plugin);
         if record && changes.get(&key).is_none() && !changes.fits(old.len()) {
             let text = t!("plugin-log-code-too-many-changes").to_owned();
             return Err((host::BUSY, text));
@@ -540,7 +609,11 @@ impl App {
             return Err(host::lost());
         };
         let checked = check_open(doc);
-        let new = unify(text, doc.line_ending.as_str());
+        let new = if written.is_some_and(|(ending, _)| ending != doc.line_ending) {
+            unify(text, doc.line_ending.as_str())
+        } else {
+            Cow::Borrowed(text)
+        };
         if let Err(failure) = checked {
             if fresh {
                 self.discard_tab(id);
@@ -558,13 +631,17 @@ impl App {
         }
         self.request_redraw();
         if saved {
-            if record && (changed || created) {
-                let version = self
-                    .editor
-                    .document(id)
-                    .and_then(Saved::new)
-                    .ok_or_else(host::lost)?;
-                self.code_changes(plugin, root)
+            if let Some((ending, expected)) = written
+                && (changed || created)
+            {
+                let doc = self.editor.document(id).ok_or_else(host::lost)?;
+                let digest = if ending == doc.line_ending {
+                    expected
+                } else {
+                    Sha256::digest(new.as_bytes()).into()
+                };
+                let version = Saved::new(doc, digest);
+                self.code_changes(plugin)
                     .record(&key, (!created).then_some(old), version);
             }
             return Ok(());
@@ -576,12 +653,9 @@ impl App {
         ))
     }
 
-    /// 插件 `plugin` 在工作区 `root` 中的基线记录。
-    pub(super) fn code_changes(&mut self, plugin: &str, root: &Path) -> &mut Changes {
+    /// 插件 `plugin` 在当前工作区中的基线记录。
+    pub(super) fn code_changes(&mut self, plugin: &str) -> &mut Changes {
         let code = &mut self.plugins.get_or_insert_with(Box::default).code;
-        code.changes
-            .entry(plugin.to_owned())
-            .or_default()
-            .within(root)
+        code.changes.entry(plugin.to_owned()).or_default()
     }
 }

@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver};
 
 use super::*;
 use crate::app::plugins::page_input::images::{Content, Insertion, Position};
-use crate::app::plugins::pages::PluginPage;
+use crate::app::plugins::pages::{PageAction, PluginPage};
 
 /// 一次放下或一次选择最多交给插件的文件数。
 pub(in crate::app::plugins) const MAX_PATHS: usize = 32;
@@ -20,7 +20,7 @@ pub(in crate::app::plugins) const MAX_PASTED: usize = 8;
 
 /// 同时保留的批次数量上限，每批可能含有多张图片。
 const MAX_PENDING: usize = 2;
-/// 每批最多等待的交互数。为最后一次文字变更保留一个额外位置。
+/// 达到上限后不再接收动作，只合并每个输入框的最后一份文字。
 const MAX_ACTIONS: usize = 32;
 
 /// 进程可以读取的用户文件。
@@ -57,45 +57,51 @@ impl UserFiles {
             .any(|b| b.doc.is_some() && b.serial <= through)
     }
 
-    /// 控件消失后即使重用同一标识也不再投递。后台任务完成前仍计入并发上限。
-    pub(super) fn reconcile(&mut self, page: &mut PluginPage) -> bool {
-        let mut pending = false;
-        for batch in &mut self.pending {
-            if batch.doc != Some(page.doc) {
-                continue;
-            }
-            if page.accepts_files(&batch.id, batch.paste) {
-                batch.after.retain(|event| page.accepts_action(event));
-                continue;
-            }
-            batch.doc = None;
-            if batch
-                .after
-                .iter()
-                .any(|e| matches!(e, PageEvent::Input { .. }))
-                && let Some(input) = page.active_inputs().find(|i| i.id == batch.id && i.local)
-            {
-                input.changed = true;
-                pending = true;
-            }
-            batch.after.clear();
-            batch.position = None;
-        }
-        pending
+    /// 等待投递的编辑还没有协议版本，旧的保存确认不能清除它们。
+    pub(super) fn has_edits(&self, page: &PluginPage) -> bool {
+        self.pending.iter().any(|batch| {
+            batch.doc == Some(page.doc) && batch.after.iter().any(|event| page.edits(event))
+        })
     }
 
-    /// 输入框只等待自己的文件，按钮则等待该页面上最后一批文件。
+    /// 插件明确替换输入框时，撤销针对旧内容的输入、提交和文字回退。
+    pub(super) fn replaced(&mut self, doc: DocumentId, id: &str) {
+        for batch in self.pending.iter_mut().filter(|b| b.doc == Some(doc)) {
+            if batch.id == id {
+                batch.position = None;
+            }
+            batch.after.retain(|event| {
+                !matches!(event,
+                PageEvent::Input { id: target, .. } | PageEvent::Submit { id: target, .. }
+                | PageEvent::Key { id: target, .. } if target == id)
+            });
+        }
+    }
+
+    /// 页面重绘后即使复用标识也不能重放已失效的动作。
+    pub(super) fn reconcile(&mut self, page: &PluginPage) {
+        for batch in self.pending.iter_mut().filter(|b| b.doc == Some(page.doc)) {
+            batch.validate(page);
+        }
+    }
+
+    /// 同一标签上的操作按发生顺序归入最近的附件批次，不能越过之前的提交或点击。
     pub(super) fn defer(&mut self, doc: DocumentId, event: &PageEvent) -> Option<&mut Batch> {
-        self.pending.iter_mut().rev().find(|batch| {
-            batch.doc == Some(doc)
-                && match event {
-                    PageEvent::Click(_) | PageEvent::Activate(_) | PageEvent::ClickUrl(_) => true,
-                    PageEvent::Submit { id, .. }
-                    | PageEvent::Key { id, .. }
-                    | PageEvent::Input { id, .. } => *id == batch.id,
-                    _ => false,
-                }
-        })
+        if !matches!(
+            event,
+            PageEvent::Click(_)
+                | PageEvent::Activate(_)
+                | PageEvent::ClickUrl(_)
+                | PageEvent::Submit { .. }
+                | PageEvent::Key { .. }
+                | PageEvent::Input { .. }
+        ) {
+            return None;
+        }
+        self.pending
+            .iter_mut()
+            .rev()
+            .find(|batch| batch.doc == Some(doc))
     }
 
     /// 授权读取 `paths`，已授权的路径不重复登记。
@@ -117,11 +123,41 @@ impl UserFiles {
 }
 
 impl Batch {
-    /// 同一输入框在两次操作之间只保留最后一份文字快照。
+    /// 隐藏或禁用附件目标只取消附件和相关动作，保留仍在页面上的普通输入。
+    fn validate(&mut self, page: &PluginPage) {
+        let invalidated = !self.id.is_empty() && !page.accepts_files(&self.id, self.paste);
+        if invalidated {
+            self.id.clear();
+            self.position = None;
+        }
+        self.after.retain(|event| match event {
+            PageEvent::Input { id, .. } => page
+                .inputs
+                .iter()
+                .any(|i| i.id == *id && i.active().is_some()),
+            PageEvent::Submit { id, .. } | PageEvent::Key { id, .. } => {
+                !invalidated && matches!(page.action_of(id), Some(PageAction::Field))
+            }
+            _ => !invalidated && page.accepts_action(event),
+        });
+        if self.id.is_empty() && self.after.is_empty() {
+            self.doc = None;
+        }
+    }
+
+    /// 两次动作之间，每个输入框只保留最后一份文字快照。
     pub(super) fn push(&mut self, event: PageEvent) -> bool {
-        if matches!(event, PageEvent::Input { .. }) {
-            if matches!(self.after.last(), Some(PageEvent::Input { .. })) {
-                self.after.pop();
+        if let PageEvent::Input { id, .. } = &event {
+            let mut tail = self
+                .after
+                .iter_mut()
+                .rev()
+                .take_while(|e| matches!(e, PageEvent::Input { .. }));
+            if let Some(old) =
+                tail.find(|e| matches!(e, PageEvent::Input { id: key, .. } if key == id))
+            {
+                *old = event;
+                return true;
             }
         } else if self.after.len() >= MAX_ACTIONS {
             return false;
@@ -130,13 +166,18 @@ impl Batch {
         true
     }
 
-    /// 文字回退属于先前的粘贴，后续同一位置的粘贴和提交都要包含它。
-    fn inserted(&mut self, insertion: &Insertion) {
-        if let Some(position) = &mut self.position {
+    /// 文字回退只修改同一输入框的后续粘贴和快照。
+    fn inserted(&mut self, id: &str, insertion: &Insertion) {
+        if self.id == id
+            && let Some(position) = &mut self.position
+        {
             insertion.advance(position);
         }
         for event in &mut self.after {
-            if let PageEvent::Submit { value, .. } | PageEvent::Input { value, .. } = event {
+            if let PageEvent::Submit { id: key, value } | PageEvent::Input { id: key, value } =
+                event
+                && key == id
+            {
                 insertion.apply(value);
             }
         }
@@ -255,51 +296,50 @@ impl App {
             let Some(mut batch) = process.files.pending.pop_front() else {
                 break;
             };
-            let (Some(doc), Ok(content)) = (batch.doc, result) else {
+            let Some(doc) = batch.doc else {
                 continue;
             };
-            let Some(page) = self.plugin_page(doc).filter(|page| {
-                page.plugin == plugin
-                    && !page.detached()
-                    && page.accepts_files(&batch.id, batch.paste)
-            }) else {
+            let Some(page) = self
+                .plugin_page(doc)
+                .filter(|page| page.plugin == plugin && !page.detached())
+            else {
                 continue;
             };
+            batch.validate(page);
             let name = page.page.clone();
             let deliver =
                 |app: &mut App, event| app.deliver_page_event(plugin, &name, Some(doc), event);
-            if let Some(insertion) =
-                self.finish_page_files(doc, &batch.id, content, batch.position.take(), deliver)
+            if !batch.id.is_empty()
+                && let Ok(content) = result
+                && let Some(insertion) =
+                    self.finish_page_files(doc, &batch.id, content, batch.position.take(), deliver)
             {
-                batch.inserted(&insertion);
+                let id = std::mem::take(&mut batch.id);
+                batch.inserted(&id, &insertion);
                 if let Some(process) = self
                     .plugins
                     .as_mut()
                     .and_then(|p| p.code.running.get_mut(plugin))
                 {
                     for later in &mut process.files.pending {
-                        if later.doc == Some(doc) && later.id == batch.id {
-                            later.inserted(&insertion);
+                        if later.doc == Some(doc) {
+                            later.inserted(&id, &insertion);
                         }
                     }
                 }
-                if !matches!(batch.after.first(), Some(PageEvent::Input { .. })) {
+                if !matches!(batch.after.first(), Some(PageEvent::Input { id: key, .. }) if key == &id)
+                {
                     deliver(
                         self,
                         PageEvent::Input {
-                            id: batch.id,
+                            id,
                             value: insertion.initial(),
                         },
                     );
                 }
             }
             for event in batch.after {
-                if self
-                    .plugin_page(doc)
-                    .is_some_and(|page| page.accepts_action(&event))
-                {
-                    deliver(self, event);
-                }
+                deliver(self, event);
             }
         }
     }

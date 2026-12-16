@@ -23,26 +23,24 @@ pub(super) fn digest(rope: &ropey::Rope) -> [u8; 32] {
 }
 
 impl Saved {
-    pub(super) fn new(doc: &Document) -> Option<Self> {
-        Some(Self {
+    pub(super) fn new(doc: &Document, digest: [u8; 32]) -> Self {
+        Self {
             doc: doc.id,
             revision: doc.revision,
             stamp: doc.disk_stamp(),
-            digest: digest(doc.text().rope()?),
-        })
+            digest,
+        }
     }
 
     pub(super) fn matches(self, doc: &Document) -> bool {
         !doc.is_dirty()
             && !doc.in_provisional()
             && self.stamp == doc.disk_stamp()
-            && if self.doc == doc.id {
-                self.revision == doc.revision
-            } else {
-                doc.text()
+            && ((self.doc == doc.id && self.revision == doc.revision)
+                || doc
+                    .text()
                     .rope()
-                    .is_some_and(|rope| digest(rope) == self.digest)
-            }
+                    .is_some_and(|rope| digest(rope) == self.digest))
     }
 }
 
@@ -64,24 +62,11 @@ pub(super) struct Baseline {
 /// 一个插件在本窗口中写入过、尚未保留或撤销的文件，按首次写入的先后排列。
 #[derive(Debug, Default)]
 pub(in crate::app::plugins::code) struct Changes {
-    /// 记录基线时的工作区目录，工作区换掉之后记录作废。
-    root: PathBuf,
     files: Vec<Baseline>,
     bytes: usize,
 }
 
 impl Changes {
-    /// 记录属于工作区 `root`：与此前不同时先清空。
-    pub(super) fn within(&mut self, root: &Path) -> &mut Self {
-        if self.root != root {
-            *self = Self {
-                root: root.to_owned(),
-                ..Self::default()
-            };
-        }
-        self
-    }
-
     /// 文件 `path` 的基线。
     pub(super) fn get(&self, path: &Path) -> Option<&Baseline> {
         self.files.iter().find(|baseline| baseline.path == path)

@@ -38,6 +38,7 @@ pub(super) struct Pending {
     file: PathBuf,
     to: Option<PathBuf>,
     version: u64,
+    local_revision: u64,
     started: Instant,
     pub(super) until: Instant,
     after: After,
@@ -52,6 +53,15 @@ pub(super) struct Pending {
 }
 
 impl Pending {
+    /// 尚在等待附件的本地输入还未分配协议版本，两者都没有变化才可确认保存。
+    fn current(&self, app: &App) -> bool {
+        app.plugin_page_file(self.tab) == Some(&self.file)
+            && app
+                .editor
+                .document(self.tab)
+                .is_some_and(|doc| app.close_revision(doc) == (self.version, self.local_revision))
+    }
+
     /// 放弃操作不占用保存目标。
     pub(super) fn destination(&self) -> Option<&Path> {
         self.token
@@ -364,16 +374,15 @@ impl App {
             return;
         }
         if !dirty
-            && plugins
-                .code
-                .running
-                .get(plugin)
-                .is_some_and(|p| p.phase == Phase::Draining)
-            && open
-                .inputs
-                .iter()
-                .filter_map(|s| s.active())
-                .any(|f| f.local && open.editing.persists(&f.id, true))
+            && plugins.code.running.get(plugin).is_some_and(|p| {
+                p.files.has_edits(open)
+                    || p.phase == Phase::Draining
+                        && open
+                            .inputs
+                            .iter()
+                            .filter_map(|s| s.active())
+                            .any(|f| f.local && open.editing.persists(&f.id, true))
+            })
         {
             return;
         }
@@ -547,11 +556,7 @@ impl App {
                     pending.tab == tab
                         && pending.token.is_some()
                         && pending.to == to
-                        && self.plugin_page_file(tab) == Some(&pending.file)
-                        && self
-                            .editor
-                            .document(tab)
-                            .is_some_and(|doc| doc.revision == pending.version)
+                        && pending.current(self)
                 })
             })
         {
@@ -730,6 +735,7 @@ impl App {
             tab,
             id,
             version,
+            local_revision: open.local_revision,
             file: file.clone(),
             to,
             after,
@@ -788,11 +794,7 @@ impl App {
         let written = staged || pending.written.load(Ordering::Acquire);
         self.flush_page_inputs();
         let tab = pending.tab;
-        let current = self.plugin_page_file(tab) == Some(pending.file.as_path())
-            && self
-                .editor
-                .document(tab)
-                .is_some_and(|d| d.revision == pending.version);
+        let current = pending.current(self);
         let published = success && !expired && written;
         let confirmed = published
             && pending.receipt.valid()
@@ -830,7 +832,7 @@ impl App {
                 self.save_then_close(prompt);
             }
         } else {
-            if !published || !staged {
+            if !confirmed {
                 self.notify(
                     NoticeKind::Error,
                     pending

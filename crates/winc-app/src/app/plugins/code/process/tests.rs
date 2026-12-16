@@ -88,7 +88,7 @@ fn pending_paste_keeps_submit_and_save_in_order() {
         app.code_message(
             ID,
             r#"{"method":"winc/render","params":{"page":"list",
-            "nodes":[{"type":"input","id":"msg","images":true}]}}"#,
+            "nodes":[{"type":"input","id":"msg","images":true},{"type":"input","id":"other"}]}}"#,
         );
         app.focus_page_field(doc, "msg".into());
         app.insert_field_text("A");
@@ -106,6 +106,10 @@ fn pending_paste_keeps_submit_and_save_in_order() {
         );
         app.insert_field_text("C");
         app.code_tick(Instant::now());
+        app.focus_page_field(doc, "other".into());
+        app.insert_field_text("other");
+        app.flush_page_inputs();
+        app.focus_page_field(doc, "msg".into());
         app.insert_field_text("D");
         app.wait_page_files(ID);
         app.save_active();
@@ -136,6 +140,7 @@ fn pending_paste_keeps_submit_and_save_in_order() {
                 ("winc/paste", ""),
                 ("winc/submit", "A"),
                 ("winc/input", "AC"),
+                ("winc/input", "other"),
                 ("winc/input", "ACD"),
                 ("winc/save", ""),
             ]
@@ -144,6 +149,7 @@ fn pending_paste_keeps_submit_and_save_in_order() {
                 ("winc/input", "AB"),
                 ("winc/submit", "AB"),
                 ("winc/input", "ABC"),
+                ("winc/input", "other"),
                 ("winc/input", "ABCD"),
                 ("winc/save", ""),
             ]
@@ -151,8 +157,55 @@ fn pending_paste_keeps_submit_and_save_in_order() {
         assert_eq!(events, expected);
         assert_eq!(
             app.plugin_page(doc).unwrap().inputs[0].field.text(),
-            expected[3].1
+            expected[4].1
         );
+    }
+}
+
+/// 旧版保存应答和清洁状态都不能清除尚未发送的输入，进程退出时仍要保留它。
+#[test]
+fn pending_edits_survive_earlier_save_and_exit() {
+    for save in [false, true] {
+        let mut app = running();
+        let doc = file_page(&mut app, ID, "pending-edit.py");
+        app.code_fake_grants(ID, &[winc_config::plugin::Permission::AllFiles]);
+        app.code_message(
+            ID,
+            r#"{"method":"winc/render","params":{"page":"list",
+            "nodes":[{"type":"input","id":"msg","images":true}]}}"#,
+        );
+        app.focus_page_field(doc, "msg".into());
+        app.insert_field_text("A");
+        app.flush_page_inputs();
+        let version = app.editor.document(doc).unwrap().revision;
+        let reply = save.then(|| {
+            app.save_active();
+            let request = app
+                .code_fake_sent(ID)
+                .iter()
+                .filter_map(|s| Json::parse(s))
+                .find(|m| m.get("method").and_then(Json::as_str) == Some("winc/save"))
+                .unwrap();
+            Json::object([
+                ("id", request.get("id").unwrap().clone()),
+                ("result", Json::Bool(true)),
+            ])
+        });
+        app.clipboard.copied_image = Some(vec![0x89, b'P', b'N', b'G']);
+        app.paste();
+        app.insert_field_text("C");
+        app.flush_page_inputs();
+        if let Some(reply) = reply {
+            app.code_message(ID, &reply.compact());
+            assert!(!app.page_request_pending(doc));
+        } else {
+            app.page_dirty(ID, "list", doc, false, (Some(version), None), None);
+        }
+        assert!(app.editor.document(doc).unwrap().is_dirty());
+        app.code_fake_stop(ID);
+        let page = app.plugin_page(doc).unwrap();
+        assert!(page.detached());
+        assert_eq!(page.inputs[0].field.text(), "AC");
     }
 }
 

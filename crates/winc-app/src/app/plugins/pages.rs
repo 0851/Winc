@@ -920,10 +920,6 @@ impl PluginPages {
         if let Some(page) = self.get_mut(doc) {
             page.live = page.live - old + new;
         }
-        self.queue_input(doc);
-    }
-
-    pub(super) fn queue_input(&mut self, doc: DocumentId) {
         self.edited.insert(doc);
         self.pending = true;
     }

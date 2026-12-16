@@ -423,8 +423,8 @@ impl App {
             page.view.edit = (page.view.edit.0 + 1, Some(id));
             page.view.geometry += 1;
         }
-        page.local_revision += 1;
         if persistent {
+            page.local_revision += 1;
             self.page_modified(doc);
         }
         if let Some(plugins) = self.plugins.as_mut() {
@@ -450,22 +450,17 @@ impl App {
 
     /// 提交页面 `doc` 中焦点所在的输入框：尚未发出的改动先发出，再发出 `winc/submit`。
     fn submit_page_field(&mut self, doc: DocumentId) {
-        let Some(page) = self.plugin_page_mut(doc) else {
+        let Some(input) = self
+            .plugin_page_mut(doc)
+            .and_then(|page| page.focused_input())
+        else {
             return;
         };
-        let (plugin, name) = (page.plugin.clone(), page.page.clone());
-        let Some(input) = page.focused_input() else {
-            return;
+        let event = PageEvent::Submit {
+            id: input.id.clone(),
+            value: input.field.snapshot(),
         };
-        let (id, value) = (input.id.clone(), input.field.snapshot());
-        if std::mem::take(&mut input.changed) {
-            let event = PageEvent::Input {
-                id: id.clone(),
-                value: value.clone(),
-            };
-            self.page_tab_event(&plugin, &name, Some(doc), event);
-        }
-        self.page_tab_event(&plugin, &name, Some(doc), PageEvent::Submit { id, value });
+        self.send_page_event(doc, event);
     }
 
     /// 内容改变时核对焦点，原输入框消失或被禁用时将键盘交还页面。
