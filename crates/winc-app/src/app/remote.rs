@@ -39,9 +39,7 @@ use crate::app::{App, TextField, UserEvent};
 use crate::askpass::{Listener, Question};
 use crate::layout::DialogPart;
 
-pub(crate) use shell_setup::{Setup, shell_pending, shell_ready, shells};
-#[cfg(all(test, unix))]
-pub(crate) use shell_setup::{set_shell_ready, set_shells};
+pub(crate) use shell_setup::{Setup, prepare_scripts, script_root, shell_pending, shells};
 
 /// 取得目录在远端的真实路径的脚本，参数是用户输入的目录或项目文件。
 ///
@@ -485,6 +483,7 @@ type Notify = Arc<dyn Fn(Signal) + Send + Sync>;
 /// 状况变化时调用 `notify`。
 fn connect(
     target: &Target,
+    integrate: bool,
     listener: Option<&Listener>,
     notify: Option<&Notify>,
     abort: &remote::Abort,
@@ -556,14 +555,12 @@ fn connect(
         connection.on_close(move || notify(Signal::Ended));
         connection.on_stall(move || stalled(Signal::Health));
     }
-    remote::register(target.clone(), connection);
     // 在另一个线程上写集成脚本，不阻塞打开目录；那台主机上的终端在结束后启动。
     let done = notify.cloned().map(|notify| {
         let done: Box<dyn Fn() + Send> = Box::new(move || notify(Signal::Shells));
         done
     });
-    let setup = Setup::begin(target, done);
-    std::thread::spawn(move || setup.run());
+    Setup::begin(target, done).start(connection, deploy.dir, integrate);
     Ok(())
 }
 
@@ -652,12 +649,16 @@ fn turn(target: &Target) -> Arc<Mutex<()>> {
 /// 连接 `target`（已有连接时沿用）并取得 `folder` 的虚拟路径。
 fn open(
     target: &Target,
+    integrate: bool,
     folder: &str,
     listener: Option<&Listener>,
     notify: Option<&Notify>,
     abort: &remote::Abort,
     report: &dyn Fn(Stage),
 ) -> Outcome {
+    if abort.is_aborted() {
+        return Err(t!("workspace-remote-canceled").to_owned());
+    }
     let turn = turn(target);
     let _held = loop {
         match turn.try_lock() {
@@ -671,13 +672,13 @@ fn open(
     };
     let existing = remote::is_connected(target);
     if !existing {
-        connect(target, listener, notify, abort, report)?;
+        connect(target, integrate, listener, notify, abort, report)?;
     }
     match resolve(target, folder, abort) {
         Ok(outcome) => outcome,
         // 沿用的连接已经中断：重新连接一次。用户取消之后不再连接。
         Err(_) if existing && !abort.is_aborted() => {
-            connect(target, listener, notify, abort, report)?;
+            connect(target, integrate, listener, notify, abort, report)?;
             resolve(target, folder, abort).map_err(|e| e.to_string())?
         }
         Err(error) => Err(error.to_string()),
@@ -957,7 +958,13 @@ impl App {
         let wake = self.link.proxy.clone();
         let staged = wake.clone();
         let questions = self.remote.questions.0.clone();
+        let shell = self.format.formatter.shell().clone();
+        let integrate = self.config.terminal_shell_integration != Some(false);
         self.spawn_blocking_then(UserEvent::RemoteConnected, move || {
+            // 首次连接也要在启动 ssh -G 之前取到登录环境，避免与窗口启动或恢复现场竞速。
+            if cfg!(unix) && std::env::var_os("TERM").is_none() {
+                shell.resolve();
+            }
             // 端点只在连接期间存在，`listener` 在任务结束时被丢弃。
             let notify = wake.clone().map(|proxy| {
                 let target = target.clone();
@@ -991,7 +998,9 @@ impl App {
                 }
             };
             let (listener, notify) = (listener.as_ref(), notify.as_ref());
-            let outcome = open(&target, &folder, listener, notify, &abort, &report);
+            let outcome = open(
+                &target, integrate, &folder, listener, notify, &abort, &report,
+            );
             *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
         });
     }
@@ -1405,30 +1414,23 @@ Host -oProxyCommand=x a;b
     #[ignore = "需要一台可以免输入登录的主机"]
     fn over_ssh() {
         let target = Target::new(&std::env::var("WINC_TEST_SSH_TARGET").unwrap()).unwrap();
-        let home = open(&target, "~", None, None, &remote::Abort::default(), &|_| {})
-            .unwrap()
-            .into_folder();
+        let visit = |folder| {
+            open(
+                &target,
+                true,
+                folder,
+                None,
+                None,
+                &remote::Abort::default(),
+                &|_| {},
+            )
+        };
+        let home = visit("~").unwrap().into_folder();
         assert!(winc_backend::fs::is_dir(&home), "{}", home.display());
-        let sub = open(
-            &target,
-            ".ssh",
-            None,
-            None,
-            &remote::Abort::default(),
-            &|_| {},
-        )
-        .unwrap()
-        .into_folder();
+        let sub = visit(".ssh").unwrap().into_folder();
         assert_eq!(sub, home.join(".ssh"));
         // 不存在的目录：给出主目录和仍然存在的最近一级上级目录。
-        let missing = open(
-            &target,
-            "/winc/no/such/folder",
-            None,
-            None,
-            &remote::Abort::default(),
-            &|_| {},
-        );
+        let missing = visit("/winc/no/such/folder");
         let Ok(Reached::Missing {
             wanted,
             home: found,
@@ -1446,14 +1448,7 @@ Host -oProxyCommand=x a;b
         let gone = home.join(".ssh/winc-no-such-folder/inner");
         let gone = winc_backend::locate(&gone).unwrap().path;
         let gone = String::from_utf8_lossy(&gone).into_owned();
-        let missing = open(
-            &target,
-            &gone,
-            None,
-            None,
-            &remote::Abort::default(),
-            &|_| {},
-        );
+        let missing = visit(&gone);
         assert!(
             matches!(&missing, Ok(Reached::Missing { nearest, .. }) if *nearest == sub),
             "{missing:?}"
@@ -1473,7 +1468,9 @@ Host -oProxyCommand=x a;b
         while shell_pending(&target) && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        assert!(shell_ready(&target));
+        assert!(
+            script_root(&target).is_some_and(|dir| dir.ends_with(winc_pty::scripts::REMOTE_DIR))
+        );
         let found = shells(&target);
         assert!(found.iter().all(|shell| shell.command.starts_with('/')));
         assert!(!found.is_empty());

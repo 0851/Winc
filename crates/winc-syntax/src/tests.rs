@@ -102,3 +102,17 @@ fn compound_extension_takes_the_file_before_its_last_extension() {
     assert_eq!(id("x.php"), detect("x.php").id);
     assert_eq!(id(".blade.php"), detect(".blade.php").id);
 }
+
+#[test]
+fn user_extension_overrides_both_builtin_and_window_associations() {
+    let original = detect("sample.m");
+    let mut files = FileAssociations::default();
+    files.insert("m", false, detect("a.rs"));
+    set_extension_languages([("m", "MATLAB")]);
+    let single = detect("sample.M");
+    let project = files.detect("sample.m", "");
+    set_extension_languages([]);
+    assert_eq!((single.id, project.id), ("matlab", "matlab"));
+    assert_eq!(detect("sample.m").id, original.id);
+    assert_ne!(original.id, single.id);
+}

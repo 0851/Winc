@@ -10,29 +10,16 @@ const FILE: &str = r#"{"configurations": [
     {"name": "web", "command": "npm run dev"}
 ]}"#;
 
-/// 打开目录、开启终端模块并写好运行配置，接上记录消息的辅助进程。
-fn app_with_configs(name: &str) -> (App, std::path::PathBuf, std::path::PathBuf) {
-    themed_app_with_configs(name, false)
-}
-
-fn themed_app_with_configs(
-    name: &str,
-    dark: bool,
-) -> (App, std::path::PathBuf, std::path::PathBuf) {
+/// 打开目录、开启终端模块并写好运行配置。
+fn app_with_configs(name: &str) -> (App, std::path::PathBuf) {
     let dir = sample_folder(name);
     std::fs::create_dir_all(dir.join(".winc")).unwrap();
     std::fs::write(dir.join(".winc/run.json"), FILE).unwrap();
-    let mut app = app_with(&dir.join("short.rs"), dark);
+    let mut app = app_with(&dir.join("short.rs"), false);
     app.config.terminal_enabled = Some(true);
     app.reload_run_configs();
     app.relayout();
-    let log = app.attach_recording_helper(&dir);
-    (app, dir, log)
-}
-
-/// 删掉测试目录。记录消息的脚本可能正要在其中建日志文件，删除失败不算测试失败。
-fn clean(dir: &std::path::Path) {
-    let _ = std::fs::remove_dir_all(dir);
+    (app, dir)
 }
 
 /// 运行当前配置并建好标签。
@@ -49,7 +36,8 @@ fn spawned(sent: &[ToHelper]) -> usize {
 /// 运行：焦点留在编辑区，命令由 shell 执行，标签以配置命名；退出后标签保留，可用「运行」替换。
 #[test]
 fn running_opens_a_tab_and_replaces_it_after_exit() {
-    let (mut app, dir, log) = app_with_configs("run-start");
+    let (mut app, dir) = app_with_configs("run-start");
+    let log = app.attach_recording_helper(&dir);
     app.focus = Focus::Editor;
     run_current(&mut app);
     assert_eq!(app.focus, Focus::Editor);
@@ -91,13 +79,14 @@ fn running_opens_a_tab_and_replaces_it_after_exit() {
     );
     // 还连着辅助进程：只替换了标签，没有因为关掉最后一个标签而断开。
     assert!(app.terminal_connected());
-    clean(&dir);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// 同意运行后记下配置的内容，只对内容相同的配置有效。
 #[test]
 fn approval_covers_only_the_same_content() {
-    let (mut app, dir, _log) = app_with_configs("run-approve");
+    let (mut app, dir) = app_with_configs("run-approve");
+    app.attach_idle_helper();
     let root = app.editor.root().unwrap().to_path_buf();
     let key = winc_config::run_configs_path(&root).join("api");
     let entry = app.run.current().unwrap().clone();
@@ -111,13 +100,13 @@ fn approval_covers_only_the_same_content() {
         ..config
     };
     assert!(!app.state.command_approved(&key, &changed.approval()));
-    clean(&dir);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// 在 Winc 里保存配置文件等于看过其中的命令；生成的文件不用确认；外部修改仍要确认。
 #[test]
 fn saving_the_file_here_approves_its_commands() {
-    let (mut app, dir, _log) = app_with_configs("run-save");
+    let (mut app, dir) = app_with_configs("run-save");
     let root = app.editor.root().unwrap().to_path_buf();
     let path = winc_config::run_configs_path(&root);
     let key = path.join("api");
@@ -150,14 +139,15 @@ fn saving_the_file_here_approves_its_commands() {
     app.run_file_saved(id);
     let approval = app.run.current().unwrap().config.approval();
     assert!(!app.state.command_approved(&key, &approval));
-    clean(&dir);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// 切换运行配置标签时自动跟随选中对应配置；普通标签、同标签下手动改选后重新聚焦、已删除配置
 /// 均不覆盖当前选择。
 #[test]
 fn switching_terminal_tabs_syncs_selected_run_config() {
-    let (mut app, dir, _log) = app_with_configs("run-follow-tab");
+    let (mut app, dir) = app_with_configs("run-follow-tab");
+    app.attach_idle_helper();
     let current = |app: &App| app.run.current().unwrap().config.name.clone();
 
     // 分别启动 api 和 web，让 web 退出而 api 保持运行。
@@ -206,5 +196,5 @@ fn switching_terminal_tabs_syncs_selected_run_config() {
     app.activate_terminal_tab(2);
     app.activate_terminal_tab(0);
     assert_eq!(current(&app), "web");
-    clean(&dir);
+    std::fs::remove_dir_all(dir).unwrap();
 }

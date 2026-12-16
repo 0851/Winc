@@ -354,11 +354,15 @@ fn tab_context_menu_closes_others_right_and_saved() {
     app.run_menu_command(MenuCommand::CopyPath);
     assert!(app.clipboard.copied.is_none());
 
-    // 在 `config.rs` 上「关闭右侧」：右侧的两个标签关闭。
+    // 左侧只有固定的 main.rs，不能批量关闭；右侧的两个标签仍可关闭。
+    app.editor.pin_tab(0, true);
+    paint(&mut app);
     let at = tab(&app, 1);
     right_click(&mut app, at);
+    assert!(menu_commands(&app).contains(&(MenuCommand::CloseLeft, false)));
     app.run_menu_command(MenuCommand::CloseRight);
     assert_eq!(names(&app), ["main.rs", "config.rs"]);
+    app.editor.pin_tab(0, false);
 
     // 有未保存修改的标签不会被「关闭其他」直接关闭，而是弹出保存提示。
     app.activate_tab(0);

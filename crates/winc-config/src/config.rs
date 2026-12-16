@@ -142,8 +142,8 @@ pub struct Config {
     pub record_recent_files: Option<bool>,
     /// 新建的未命名文件的语言（语言的标识，如 `markdown`）；未设置时为纯文本。
     pub default_language: Option<String>,
-    /// 内置规则认不出的扩展名所用的语言（`editor.extensionLanguages`）：扩展名（小写，不带点）
-    /// → 语言的标识。内置规则认得的扩展名不受影响。
+    /// 扩展名所用的语言（`editor.extensionLanguages`）：扩展名（小写，不带点）→ 语言的标识。
+    /// 优先于内置规则对同一扩展名的识别。
     pub extension_languages: BTreeMap<String, String>,
     /// 向空的未命名纯文本文档粘贴时是否按内容识别语言，默认为是。
     pub detect_language_on_paste: Option<bool>,
@@ -438,8 +438,9 @@ pub struct Config {
     pub remote_local_folders: BTreeMap<String, String>,
     /// 远端的仓库没有设置提交者的姓名或邮箱时，是否用本机 Git 配置中的补上，默认为否。
     pub remote_git_identity: Option<bool>,
-    /// 所有远端主机默认的服务程序安装目录（如 `~/.local/share/winc-server`），单台主机在
-    /// `remote.hosts` 中的 `serverDir` 优先；未设置时使用 `~/.winc-server`。
+    /// 所有远端主机默认的安装目录（如 `~/.local/share/winc-server`），放服务程序和其下 `shell`
+    /// 中的 shell 集成脚本，单台主机在 `remote.hosts` 中的 `serverDir` 优先；未设置时使用
+    /// `~/.winc-server`。
     pub remote_server_dir: Option<String>,
     /// 所有远端主机默认的环境变量，与单台主机在 `remote.hosts` 中的 `env` 合并，同名时以
     /// 单台主机的为准。

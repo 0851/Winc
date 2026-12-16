@@ -73,6 +73,27 @@ fn tabs_open_in_the_focused_pane_and_closing_keeps_documents_shown_elsewhere() {
 }
 
 #[test]
+fn shared_pins_stay_first_without_changing_the_active_document() {
+    let mut editor = editor();
+    let first = editor.panes.focused;
+    let second = editor.split(Axis::Row).unwrap();
+    editor.pin_tab(0, true);
+    editor.new_untitled();
+    editor.focus_pane(first);
+    assert_eq!(ids(&editor), [3, 1, 2]);
+    editor.pin_tab(2, true);
+    editor.focus_pane(second);
+    editor.unsplit();
+    assert_eq!(ids(&editor), [3, 2, 4, 1]);
+    assert_eq!(editor.active().unwrap().id.0, 4);
+    editor.pin_tabs(&[0, 3], true);
+    assert_eq!(ids(&editor), [3, 2, 1, 4]);
+    editor.pin_tabs(&[0, 2], false);
+    assert_eq!(ids(&editor), [2, 3, 1, 4]);
+    assert_eq!(editor.active().unwrap().id.0, 4);
+}
+
+#[test]
 fn closing_a_link_tab_only_returns_to_a_surviving_opener_in_its_pane() {
     let mut editor = editor();
     let source = editor.documents[0].id;

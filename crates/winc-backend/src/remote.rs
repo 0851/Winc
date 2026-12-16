@@ -464,6 +464,19 @@ impl Connection {
         Reader::new(&reply).finish()
     }
 
+    /// 在这条连接的根目录执行准备命令。即使同一目标重新连接，命令也不会转到新连接。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`exec`]。界面线程禁止等待远端时返回 [`io::ErrorKind::WouldBlock`]。
+    pub fn exec_at_root(&self, mut command: Exec, cancel: &dyn Fn() -> bool) -> io::Result<Output> {
+        if !may_block() {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        command.cwd = b"/".to_vec();
+        self.exec(&command, cancel, &|_| None)
+    }
+
     /// 在远端运行 `exec` 描述的命令并等待它结束，返回退出码和全部输出。
     ///
     /// 等待期间每隔 [`CANCEL_POLL`] 调用 `cancel`：返回真时通知对端强制结束命令（连同它启动的
@@ -957,16 +970,20 @@ static CONNECTIONS: Mutex<Option<HashMap<Target, Arc<Connection>>>> = Mutex::new
 
 /// 登记到 `target` 的连接，此后该目标的虚拟路径经它访问；已有的连接被替换并断开，经它的
 /// 端口转发随之停止。
-pub fn register(target: Target, connection: Connection) {
+/// 返回弱引用，供只属于这条连接的后台任务使用，不延长连接的寿命。
+pub fn register(target: Target, connection: Connection) -> std::sync::Weak<Connection> {
     forward::stop_forwards(Some(&target));
+    let connection = Arc::new(connection);
+    let registered = Arc::downgrade(&connection);
     let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
     let replaced = connections
         .get_or_insert_with(HashMap::new)
-        .insert(target, Arc::new(connection));
+        .insert(target, connection);
     drop(connections);
     if let Some(replaced) = replaced {
         replaced.shutdown_in_background();
     }
+    registered
 }
 
 /// 断开到 `target` 的连接并停止它的端口转发；没有连接时没有效果。
@@ -1254,14 +1271,45 @@ fn output_within(command: &mut Command, timeout: Duration) -> Option<Vec<u8>> {
     status?.success().then_some(output)
 }
 
+/// 用户登录 shell 的环境中的 `SSH_AUTH_SOCK`，见 [`set_agent_socket`]。
+static AGENT_SOCKET: std::sync::RwLock<Option<OsString>> = std::sync::RwLock::new(None);
+
+/// 记下用户登录 shell 的环境中的 `SSH_AUTH_SOCK`（没有时为 `None`），此后启动的 `ssh` 使用它。
+///
+/// 从图形界面启动的应用继承的是系统给出的代理套接字，Bitwarden、1Password、Secretive 等的
+/// 套接字写在 shell 的启动文件里，只有登录 shell 的环境中才有。
+pub fn set_agent_socket(socket: Option<OsString>) {
+    *AGENT_SOCKET.write().unwrap_or_else(PoisonError::into_inner) =
+        socket.filter(|socket| !socket.is_empty());
+}
+
+/// 返回 [`set_agent_socket`] 记下的套接字；没有记下，或与本进程的 `SSH_AUTH_SOCK` 相同时返回
+/// `None`，此时 `ssh` 沿用本进程的环境。
+pub fn agent_socket() -> Option<OsString> {
+    let socket = AGENT_SOCKET
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()?;
+    (std::env::var_os("SSH_AUTH_SOCK").as_ref() != Some(&socket)).then_some(socket)
+}
+
+/// 返回不带参数的 `ssh` 命令：不弹出控制台窗口，并使用登录 shell 环境中的代理套接字。
+fn ssh_program() -> Command {
+    let mut command = Command::new("ssh");
+    hide_console(&mut command);
+    if let Some(socket) = agent_socket() {
+        command.env("SSH_AUTH_SOCK", socket);
+    }
+    command
+}
+
 impl Ssh {
     /// 返回为 `target` 补上用户没有设置的各项之后的行为，不向用户提问与否由调用方决定。
     ///
     /// 运行 `ssh -G` 读取对该主机生效的配置，不建立连接。无法运行时什么都不补：不能确定用户
     /// 没有设置时，不替用户添加。
     pub fn filling(target: &Target) -> Self {
-        let mut command = Command::new("ssh");
-        hide_console(&mut command);
+        let mut command = ssh_program();
         if let Some(port) = target.port() {
             command.arg("-p").arg(port.to_string());
         }
@@ -1335,8 +1383,7 @@ fn ssh(target: &Target, options: Ssh) -> Command {
 
 /// 返回连接 `target` 的 `ssh` 命令中主机之前的部分，见 [`ssh`]。
 fn ssh_options(target: &Target, options: Ssh) -> Command {
-    let mut command = Command::new("ssh");
-    hide_console(&mut command);
+    let mut command = ssh_program();
     command.args(["-T", "-o", "RemoteCommand=none"]);
     if options.batch {
         command.args(["-o", "BatchMode=yes"]);

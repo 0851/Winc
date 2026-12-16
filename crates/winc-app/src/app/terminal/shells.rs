@@ -125,11 +125,10 @@ pub(crate) const REMOTE_DETECT: &str = concat!(
 );
 
 /// 返回 [`REMOTE_DETECT`] 的参数：`/etc/shells` 之外各个目录中可能有的 shell。
-pub(crate) fn remote_candidates() -> Vec<String> {
-    let paths = UNIX_DIRS
+pub(crate) fn remote_candidates() -> impl Iterator<Item = String> {
+    UNIX_DIRS
         .iter()
-        .flat_map(|dir| UNIX_SHELLS.iter().map(move |name| format!("{dir}/{name}")));
-    paths.collect()
+        .flat_map(|dir| UNIX_SHELLS.iter().map(move |name| format!("{dir}/{name}")))
 }
 
 /// 把 [`REMOTE_DETECT`] 的输出整理成菜单里的 shell，规则与本机相同（[`unix_shells`]）。

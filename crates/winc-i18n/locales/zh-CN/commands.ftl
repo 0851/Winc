@@ -46,6 +46,7 @@ cmd-save-all = 全部保存
 cmd-close-tab = 关闭标签页
 cmd-close-other-tabs = 关闭其他标签页
 cmd-close-all-tabs = 关闭所有标签页
+cmd-toggle-pin-tab = 切换固定标签页
 cmd-reopen-closed = 重新打开关闭的标签页
 cmd-split-right = 向右拆分
 cmd-split-down = 向下拆分
@@ -393,6 +394,7 @@ cmd-cli-usage =
       winc                  恢复上次打开的目录
       winc .                打开当前目录
       winc 文件:行[:列]     打开文件并转到指定行，也可写范围（文件:10-20）
+      winc 文件 行 [列]     跳到指定行和列，数字与已有文件或目录同名时按路径打开
       winc 新文件           打开尚不存在的文件，保存时创建
       winc ssh://主机/目录 [ssh://主机/文件:行[:列]]
                             打开远端主机上的目录和其中的文件（需要启用远程模块）

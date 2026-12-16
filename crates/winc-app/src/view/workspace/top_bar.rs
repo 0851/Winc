@@ -656,7 +656,7 @@ fn draw_tab(
     let active = app.editor.active == Some(index);
     let hovered = matches!(app.pointer.hover, Hover::Tab(i, _) if i == index);
     // 多选里不是当前的标签：底色是当前标签的一半深，文字用当前标签的颜色。
-    let marked = !active && app.tabs_multi_selected() && app.tab_selection().contains(&doc.id);
+    let marked = !active && app.marked_tabs().contains(&doc.id);
     // 不在前台的窗格的当前标签：底色同样一半深，文字淡一些，看得出哪个窗格在前台。
     let behind = active && app.panes.drawing_background;
 

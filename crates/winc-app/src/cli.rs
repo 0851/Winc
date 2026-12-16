@@ -1,13 +1,16 @@
 //! 命令行参数的解析与用法说明，入口是 [`parse`] 与 [`usage`]。
 //!
 //! 不带参数时恢复上次的现场；给出目录或文件时打开它们，多个文件以第一个文件所在的目录作为项目。
-//! 命令行上的 `文件:行[:列]` 跳到指定位置，行号和列号从 1 起。`ssh://主机/路径` 打开远端主机上
+//! 命令行上的 `文件:行[:列]` 跳到指定位置，行号和列号从 1 起。文件之后紧跟的至多两个正整数参数
+//! （`文件 行 列`，`launch-editor` 对未知编辑器的调用方式）同样是该文件的行号和列号，但本机
+//! 存在同名文件或目录时仍按文件打开。`ssh://主机/路径` 打开远端主机上
 //! 的目录和文件（见 [`remote_open`]）。`-w`、`--wait` 在给出的文件的标签
 //! 全部关闭后退出，供 `git` 等程序作为编辑器调用；`-d`、`--diff` 并排比较两个文件；`-` 读取标准
 //! 输入；`-n`、`--new-instance` 不转交正在运行的 winc，由当前进程新建实例；`-a`、`--add` 把
 //! 本机目录加到当前窗口的项目中。插件编写工具的子命令 `winc plugin` 见 [`plugin`]。
 
 use std::ffi::OsString;
+use std::iter::Peekable;
 use std::path::PathBuf;
 
 use winc_editor::goto::{self, TargetPos};
@@ -101,7 +104,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
     let mut parsed = Args::default();
     let mut options = true;
     let mut distro = None;
-    let mut args = args.into_iter();
+    let mut args = args.into_iter().peekable();
     while let Some(arg) = args.next() {
         if options {
             match arg.to_str() {
@@ -200,7 +203,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
             parsed.targets.push(target);
             continue;
         }
-        parsed.targets.push(target(arg));
+        let numeric = !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+        let mut target = target(arg);
+        if options && !numeric && target.pos.is_none() {
+            target.pos = following_position(&target.path, &mut args);
+        }
+        parsed.targets.push(target);
     }
     if let Some(distro) = &distro {
         let local = parsed.targets.iter_mut();
@@ -462,6 +470,38 @@ fn percent_encode(path: &[u8]) -> String {
         }
     }
     out
+}
+
+/// 读取文件参数之后作为行号、列号给出的参数：至多两个正整数，依次为行号和列号。
+///
+/// 文件参数本身是数字时不读取，连续的数字参数仍各自是一个目标。
+///
+/// 本机存在与该数字同名的文件或目录时不当作位置，该参数和之后的参数留给后续解析。`path` 是
+/// 目录时没有行号可言，不读取。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：命令行参数是本机路径"
+)]
+fn following_position(
+    path: &std::path::Path,
+    args: &mut Peekable<impl Iterator<Item = OsString>>,
+) -> Option<TargetPos> {
+    let number = |arg: &OsString| {
+        let text = arg.to_str()?;
+        let n = goto::number(text)?;
+        (!std::path::Path::new(text).exists()).then_some(n)
+    };
+    // 普通的多文件调用不额外查询文件系统。确认是位置之后才消费参数。
+    let line = number(args.peek()?)?;
+    if names_folder(path) || path.is_dir() {
+        return None;
+    }
+    args.next();
+    let col = args.peek().and_then(number);
+    if col.is_some() {
+        args.next();
+    }
+    Some(TargetPos::point(line as i64, col))
 }
 
 /// 把一个命令行参数解析为 [`Target`]，识别末尾的位置（写法见 [`goto`]）。

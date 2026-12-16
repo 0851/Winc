@@ -6,7 +6,8 @@
 //! 加 `handle_token`），先订阅信号再发起调用，因此不会错过回应。
 //!
 //! 选目录的选项 `directory` 是接口的第 3 版才有的（xdg-desktop-portal 1.7 起）：更早的门户
-//! 不认这个选项，照常弹出只能选文件的面板，因此选目录前先看接口的版本。
+//! 不认这个选项，照常弹出只能选文件的面板，因此选目录前先看接口的版本。读取版本时门户回答没有
+//! 这个接口（没有安装文件选择后端）同样视为不可用。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -62,14 +63,11 @@ const DIRECTORY_VERSION: u32 = 3;
 enum Answer {
     /// 用户选完：选中的路径，取消时为 `None`。
     Chosen(Option<PathBuf>),
-    /// 门户不支持这次请求（要选目录而接口的版本太低），没有弹出面板。
+    /// 门户不支持这次请求（要选目录而接口的版本太低，或没有文件选择接口），没有弹出面板。
     Unsupported,
 }
 
-/// `error` 是否表示门户不存在：总线上没有该服务，或服务没有文件选择接口。
-///
-/// 读取接口的版本（`Properties.Get`）时错误以 [`zbus::fdo::Error`] 返回；门户在运行而没有文件
-/// 选择接口（没有安装对应桌面的后端）时回答 `InvalidArgs`（`No such interface`）。
+/// `error` 是否表示门户不存在：总线上没有该服务、对象、接口或方法。
 fn missing(error: &zbus::Error) -> bool {
     use zbus::fdo::Error as Fdo;
     match error {
@@ -86,8 +84,23 @@ fn missing(error: &zbus::Error) -> bool {
                 | Fdo::UnknownObject(_)
                 | Fdo::UnknownInterface(_)
                 | Fdo::UnknownMethod(_)
-                | Fdo::InvalidArgs(_)
         ),
+        _ => false,
+    }
+}
+
+/// 读取文件选择接口的版本（`Properties.Get`）失败的 `error` 是否表示门户没有这个接口。
+///
+/// 门户在运行而没有文件选择接口（没有安装对应桌面的后端）时回答 `InvalidArgs`（`No such
+/// interface`）。zbus 把已知的错误名转成 [`zbus::fdo::Error`]，转不成时保留为
+/// [`zbus::Error::MethodError`]，两种写法都要识别。其他调用的 `InvalidArgs` 是参数有误，
+/// 不在此列。
+fn no_chooser(error: &zbus::Error) -> bool {
+    match error {
+        zbus::Error::MethodError(name, ..) => {
+            name.as_str() == "org.freedesktop.DBus.Error.InvalidArgs"
+        }
+        zbus::Error::FDO(error) => matches!(**error, zbus::fdo::Error::InvalidArgs(_)),
         _ => false,
     }
 }
@@ -174,8 +187,14 @@ impl Request {
             "/org/freedesktop/portal/desktop",
             "org.freedesktop.portal.FileChooser",
         )?;
-        if self.directory && chooser.get_property::<u32>("version")? < DIRECTORY_VERSION {
-            return Ok(Answer::Unsupported);
+        // 每次请求都先读版本：没有文件选择接口时选文件和选目录都不弹出面板，版本只限制选目录。
+        match chooser.get_property::<u32>("version") {
+            Ok(version) if self.directory && version < DIRECTORY_VERSION => {
+                return Ok(Answer::Unsupported);
+            }
+            Ok(_) => {}
+            Err(e) if no_chooser(&e) => return Ok(Answer::Unsupported),
+            Err(e) => return Err(e),
         }
         let mut options: HashMap<&str, Value<'_>> = HashMap::new();
         options.insert("handle_token", Value::from(token.as_str()));

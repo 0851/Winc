@@ -23,11 +23,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     TPM_RIGHTBUTTON, TrackPopupMenu, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_NCCALCSIZE,
     WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCRBUTTONUP,
-    WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING, WM_XBUTTONDBLCLK,
-    WM_XBUTTONDOWN,
+    WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING,
+    WM_XBUTTONDBLCLK, WM_XBUTTONDOWN,
 };
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use winit::window::Window;
+use winit::window::{Theme, Window};
 
 #[cfg(test)]
 mod native_tests;
@@ -155,10 +155,11 @@ fn show_window_menu(hwnd: HWND, lparam: LPARAM) {
     }
 }
 
-/// 子类回调共享的窗口状态：命中测试区域与是否使用应用自绘标题栏。
+/// 子类回调共享的窗口状态：命中测试区域、是否使用应用自绘标题栏，以及系统外观变化时的回调。
 struct WindowState {
     hit: Mutex<WindowHitTest>,
     custom_chrome: AtomicBool,
+    theme_changed: Box<dyn Fn(Theme) + Send + Sync>,
 }
 
 /// 窗口命中测试的更新句柄。
@@ -171,14 +172,22 @@ impl WindowInput {
     /// 为 `window` 安装命中测试与最大化自动隐藏任务栏避让回调；无法取得 Win32 句柄或安装失败时
     /// 返回 `None`。
     ///
+    /// 系统设置变化后读到系统的深浅色外观时调用 `theme_changed`，参数为当前外观。回调在窗口线程上
+    /// 执行，不能阻塞。
+    ///
     /// 必须在创建该窗口的事件循环线程上、窗口首次显示前调用。
-    pub fn new(window: &Window, custom_chrome: bool) -> Option<Self> {
+    pub fn new(
+        window: &Window,
+        custom_chrome: bool,
+        theme_changed: Box<dyn Fn(Theme) + Send + Sync>,
+    ) -> Option<Self> {
         let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
             return None;
         };
         let state = Arc::new(WindowState {
             hit: Mutex::new(WindowHitTest::default()),
             custom_chrome: AtomicBool::new(custom_chrome),
+            theme_changed,
         });
         let data = Arc::into_raw(state.clone());
         // SAFETY: 句柄属于当前线程创建且仍存活的 `window`；`data` 是转交给回调的一个 `Arc`
@@ -292,6 +301,14 @@ unsafe extern "system" fn window_proc(
         let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
         super::taskbar::inset_maximized_for_autohide_taskbar(hwnd, lparam);
         return result;
+    }
+    if message == WM_SETTINGCHANGE {
+        // 代理只投递事件。在可能重入并销毁窗口的 DefSubclassProc 之前使用 state。
+        if let Some(theme) = super::system_theme() {
+            (state.theme_changed)(theme);
+        }
+        // SAFETY: 参数原样来自系统传给当前回调的消息。
+        return unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
     }
     if message == WM_NCDESTROY {
         super::dpi::set_moving(hwnd, false);

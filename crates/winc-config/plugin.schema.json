@@ -285,7 +285,7 @@
           "items": { "$ref": "#/$defs/tool" }
         },
         "snippets": {
-          "description": "Snippet files.",
+          "description": "Snippet files. The prefixes of each snippet are offered in the completion list while typing in a document of the snippet's language, and accepting one replaces the typed prefix with the expanded snippet. Every snippet can also be inserted with the Insert Snippet command.",
           "type": "array",
           "items": { "$ref": "#/$defs/snippetFile" }
         },
@@ -575,7 +575,7 @@
           "anyOf": [{ "const": "*" }, { "$ref": "#/$defs/identifier" }]
         },
         "path": {
-          "description": "Snippet file relative to the plugin folder.",
+          "description": "Snippet file relative to the plugin folder. It is a JSON object that maps a snippet name to an object with prefix (text or a list of texts), body (text or lines, with tab stops such as $1 and ${2:placeholder}), and optionally description and scope (a comma separated list of language identifiers that narrows the file language).",
           "$ref": "#/$defs/relativePath"
         }
       }

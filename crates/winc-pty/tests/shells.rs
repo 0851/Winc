@@ -354,7 +354,8 @@ fn only_ssh_shells_offer_winc_and_send_ordered_open_requests() {
                 opens: Vec::new(),
             }
         };
-        let dir = single_quoted(deployed.to_str().unwrap());
+        let deployed = deployed.to_str().unwrap();
+        let dir = single_quoted(deployed);
         let program_quoted = single_quoted(&program);
         let mut wsl = start(format!(
             "SHELL={program_quoted} WINC_NONCE={REMOTE_NONCE} WINC_PROMPT=0 WINC_PYTHON=0 exec sh {dir}/wsl.sh {dir}"
@@ -362,7 +363,8 @@ fn only_ssh_shells_offer_winc_and_send_ordered_open_requests() {
         assert_eq!(wsl.run(has_function).exit, Some(1), "WSL 启动脚本 {shell}");
         drop(wsl);
 
-        let mut ssh_without_open = start(remote_command(false, false, Some(&program), false));
+        let start_ssh = |open| start(remote_command(false, false, Some(&program), open, deployed));
+        let mut ssh_without_open = start_ssh(false);
         assert_eq!(
             ssh_without_open.run(has_function).exit,
             Some(1),
@@ -371,7 +373,7 @@ fn only_ssh_shells_offer_winc_and_send_ordered_open_requests() {
         drop(ssh_without_open);
 
         // 2. 远端函数依次发送目录、原文件、行列号、特殊文件名和新文件。
-        let mut ssh = start(remote_command(false, false, Some(&program), true));
+        let mut ssh = start_ssh(true);
         assert_eq!(ssh.run(has_function).exit, Some(0), "SSH {shell}");
         let usage = ssh.run("winc");
         assert_eq!(usage.exit, Some(0));

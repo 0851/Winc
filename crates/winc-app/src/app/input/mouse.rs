@@ -86,9 +86,7 @@ impl App {
         {
             // 固定的标签上左键点图钉是取消固定。
             if button == MouseButton::Left && self.editor.documents[index].is_pinned() {
-                self.editor.pin_tab(index, false);
-                self.relayout();
-                self.request_redraw();
+                self.pin_tabs(&[index], false);
             } else {
                 self.tabs.width_lock = self.tabs.widths.get(index).map(|&w| (index, w));
                 self.close_tab(index);

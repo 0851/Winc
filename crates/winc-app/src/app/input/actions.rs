@@ -169,6 +169,12 @@ impl App {
                 let all = (self.editor.tabs().iter()).filter(|d| !d.is_pinned());
                 self.close_tabs(all.map(|d| d.id).collect());
             }
+            TogglePinTab => {
+                if let Some(index) = self.editor.active {
+                    let targets: Vec<_> = self.tab_targets(index).collect();
+                    self.pin_tabs(&targets, !self.editor.documents[index].is_pinned());
+                }
+            }
             ReopenClosed => self.reopen_closed(),
             SplitRight => self.split_editor(Axis::Row),
             SplitDown => self.split_editor(Axis::Column),
@@ -862,6 +868,12 @@ impl App {
                 if self.editor.root().is_none() =>
             {
                 return false;
+            }
+            Action::TogglePinTab => {
+                return self
+                    .editor
+                    .active
+                    .is_some_and(|i| i < self.editor.tab_count());
             }
             Action::ToggleAlwaysOnTop => return self.can_toggle_always_on_top(),
             Action::OpenWslFolder if crate::system::wsl_distributions().is_empty() => {

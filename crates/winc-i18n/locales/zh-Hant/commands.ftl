@@ -46,6 +46,7 @@ cmd-save-all = 全部儲存
 cmd-close-tab = 關閉分頁
 cmd-close-other-tabs = 關閉其他分頁
 cmd-close-all-tabs = 關閉所有分頁
+cmd-toggle-pin-tab = 切換固定分頁
 cmd-reopen-closed = 重新開啟關閉的分頁
 cmd-split-right = 向右拆分
 cmd-split-down = 向下拆分
@@ -393,6 +394,7 @@ cmd-cli-usage =
       winc                  恢復上次開啟的目錄
       winc .                開啟目前目錄
       winc 檔案:行[:列]     開啟檔案並前往指定行，也可寫範圍（檔案:10-20）
+      winc 檔案 行 [列]     前往指定行與列，數字與現有檔案或目錄同名時按路徑開啟
       winc 新檔案           開啟尚不存在的檔案，儲存時建立
       winc ssh://主機/目錄 [ssh://主機/檔案:行[:列]]
                             開啟遠端主機上的目錄和其中的檔案（需要啟用遠端模組）

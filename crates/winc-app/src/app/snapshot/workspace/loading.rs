@@ -50,11 +50,13 @@ fn a_jump_waits_for_its_tab_and_is_dropped_when_the_tab_closes() {
     std::fs::write(&second, numbered(50)).unwrap();
     let mut app = app_with(&first, false);
     let other = app.editor.active.unwrap();
+    app.track_navigation();
 
     // 切换标签后读完：内容换上，当前标签不受影响；跳转留到再次切到该标签时执行
     // （例如 `winc a.rs:10 b.rs:20` 中 `a.rs` 的跳转）。
     let load = open_unloaded(&mut app, &second);
     app.jump_to(30, 0, 0);
+    app.track_navigation();
     app.activate_tab(other);
     deliver(&mut app, load);
     let index = tab_of(&app, &second).unwrap();
@@ -70,6 +72,13 @@ fn a_jump_waits_for_its_tab_and_is_dropped_when_the_tab_closes() {
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (40, 0));
     assert!(app.disk.loads.then.is_empty());
+
+    // 读取期间的空白标签不占历史项，后退一步就回到原文件。
+    app.track_navigation();
+    app.navigate(false);
+    assert_eq!(app.editor.active, Some(other));
+    app.navigate(true);
+    assert_eq!(app.editor.active, Some(index));
 
     // 关掉以后读好：什么也不做。
     app.close_tab(index);

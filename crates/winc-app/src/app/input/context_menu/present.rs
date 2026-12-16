@@ -718,39 +718,27 @@ impl App {
                 vec![MenuEntry::Item(MenuCommand::ToggleBlame, true)]
             }
             MenuTarget::Tab(id) => {
-                let Some(index) = self
-                    .editor
-                    .index_of(*id)
-                    .filter(|&i| i < self.editor.tab_count())
-                else {
+                let Some(index) = self.tab_index(*id) else {
                     return;
                 };
                 let docs = self.editor.tabs();
                 let doc = &docs[index];
                 let path = doc.path.as_deref();
-                let span = self.tab_span(*id, index);
-                let selection = self.tab_selection();
-                let targets = if selection.contains(id) {
-                    selection
-                } else {
-                    vec![*id]
-                };
-                let movable = (targets.iter().filter_map(|&t| self.editor.document(t)))
-                    .all(crate::app::workspace::tab_windows::movable);
+                let targets: Vec<_> = self.tab_targets(index).collect();
+                let selected = || targets.iter().map(|&i| &docs[i]);
+                let movable = selected().all(crate::app::workspace::tab_windows::movable);
                 let savable = |doc: &winc_editor::Document| {
                     !doc.terminal
                         && (self.reading_stdin(doc.id)
                             || (doc.title.is_none() && doc.unwritable_reason().is_none()))
                 };
-                let save = (targets.iter().filter_map(|&t| self.editor.document(t))).any(savable);
                 // 差异标签没有自己的路径，复制和定位的是它所比较的文件。
                 let file = self.document_file_target(*id);
                 let mut menu = tab_menu(
-                    span,
-                    targets.len(),
-                    docs.len(),
+                    docs,
+                    &targets,
                     TabFileActions {
-                        save,
+                        save: selected().any(savable),
                         save_as: savable(doc),
                         opened: path.is_some(),
                         copy: file.is_some(),
@@ -758,7 +746,6 @@ impl App {
                         rename: targets.len() == 1 && App::can_rename_tab(doc),
                         reveal: self.document_reveal_path(*id).is_some(),
                     },
-                    docs.iter().any(|d| !d.is_dirty()),
                     movable,
                     doc.is_pinned(),
                 );

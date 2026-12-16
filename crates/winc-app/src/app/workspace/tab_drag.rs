@@ -87,10 +87,10 @@ impl App {
             self.select_tab_range(index);
             return;
         }
-        let Some(id) = self.editor.documents.get(index).map(|d| d.id) else {
+        let Some(id) = self.editor.tabs().get(index).map(|d| d.id) else {
             return;
         };
-        let grouped = self.tabs_multi_selected() && self.tab_selection().contains(&id);
+        let grouped = self.tab_targets(index).nth(1).is_some();
         if !grouped {
             self.tabs.marked.clear();
             self.tabs.anchor = Some(id);
@@ -298,10 +298,6 @@ impl App {
         Some(now + self.frame.frame_interval)
     }
 
-    fn tab_index(&self, id: DocumentId) -> Option<usize> {
-        self.editor.documents.iter().position(|d| d.id == id)
-    }
-
     /// 返回第 `index` 个标签左边在内容中的横坐标（逻辑像素）。
     fn tab_slot(&self, index: usize) -> f32 {
         self.tabs.widths[..index].iter().map(|w| w + TAB_GAP).sum()
@@ -322,13 +318,24 @@ impl App {
     /// 和拖动的标签一起移动的各个标签（含它自己），按标签顺序：按在多选的标签上时是选中的各个，
     /// 否则只有它。
     fn dragged_block(&self, drag: TabDrag) -> Vec<DocumentId> {
-        if drag.grouped {
-            let selection = self.tab_selection();
-            if selection.contains(&drag.id) {
-                return selection;
-            }
+        if drag.grouped
+            && let Some(index) = self.tab_index(drag.id)
+        {
+            return self
+                .tab_targets(index)
+                .map(|i| self.editor.documents[i].id)
+                .collect();
         }
         vec![drag.id]
+    }
+
+    /// 在标签栏内排序时，只有与按住的标签固定状态相同的选中项可以一起移动。
+    /// 拖到其他窗格时仍使用完整选区。
+    fn reorder_group(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+        let docs = self.editor.tabs();
+        let pinned = docs[index].is_pinned();
+        self.tab_targets(index)
+            .filter(move |&i| docs[i].is_pinned() == pinned)
     }
 
     /// 开始拖动多选的标签：选中的各个标签靠拢到被拖的标签 `id` 两边（原来在它左边的靠在左边，
@@ -337,7 +344,16 @@ impl App {
         if self.tabs.widths.len() != self.editor.tab_count() {
             return;
         }
-        let group = self.tab_selection();
+        let Some(index) = self.tab_index(id) else {
+            return;
+        };
+        let group: Vec<_> = self
+            .reorder_group(index)
+            .map(|i| self.editor.documents[i].id)
+            .collect();
+        if group.len() < 2 {
+            return;
+        }
         let before: Vec<(DocumentId, f32)> = (0..self.editor.tab_count())
             .map(|i| (self.editor.documents[i].id, self.tab_slot(i)))
             .collect();
@@ -394,17 +410,19 @@ impl App {
             return;
         }
 
-        let block = self.dragged_block(drag);
-        let indices: Vec<usize> = block.iter().filter_map(|&d| self.tab_index(d)).collect();
-        let (Some(&lo), Some(&hi)) = (indices.iter().min(), indices.iter().max()) else {
-            return;
-        };
-        // 一块中的标签必须在次序上连续（靠拢之后才满足），否则只拖动被按住的标签自己。
-        let (mut lo, mut hi) = if hi - lo + 1 == indices.len() {
-            (lo, hi)
-        } else {
-            (index, index)
-        };
+        let pinned = self.editor.documents[index].is_pinned();
+        let mut lo = index;
+        let mut hi = index;
+        if drag.grouped {
+            let mut group = self.reorder_group(index);
+            // 拖动期间选区或文档可能变化，只有仍连续时才整组移动。
+            if let Some(first) = group.next() {
+                let (last, count) = group.fold((first, 1), |(_, n), at| (at, n + 1));
+                if last - first + 1 == count {
+                    (lo, hi) = (first, last);
+                }
+            }
+        }
         let span = |tabs: &TabBar, from: usize, to: usize| -> f32 {
             tabs.widths[from..to].iter().map(|w| w + TAB_GAP).sum()
         };
@@ -420,6 +438,10 @@ impl App {
             } else {
                 break;
             };
+            // 固定的标签不越过未固定的标签，反之亦然。
+            if self.editor.documents[from].is_pinned() != pinned {
+                break;
+            }
             // 被换位的标签从这一块原来的另一边滑向新位置，起点偏移为这一块的宽度。
             let other = self.editor.documents[from].id;
             self.editor.move_document(from, to);

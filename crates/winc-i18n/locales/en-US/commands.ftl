@@ -46,6 +46,7 @@ cmd-save-all = Save All
 cmd-close-tab = Close Tab
 cmd-close-other-tabs = Close Other Tabs
 cmd-close-all-tabs = Close All Tabs
+cmd-toggle-pin-tab = Toggle Pin Tab
 cmd-reopen-closed = Reopen Closed Tab
 cmd-split-right = Split Right
 cmd-split-down = Split Down
@@ -393,6 +394,7 @@ cmd-cli-usage =
       winc                  Restore the last opened folder
       winc .                Open the current folder
       winc file:line[:col]  Open a file and go to that line; a range also works (file:10-20)
+      winc file line [col]  Go to a line and optional column unless the numbers name existing paths
       winc new-file         Open a file that doesn’t exist yet; it’s created on save
       winc ssh://host/folder [ssh://host/file:line[:col]]
                             Open a folder on a remote host and files in it (needs the Remote module)
