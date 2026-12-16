@@ -17,6 +17,8 @@ pub enum ContextVariable {
     FileStem,
     /// 主光标的行号，从一开始。
     FileLine,
+    /// 主光标的列号，从一开始，按行首起的 Unicode 标量值计。
+    FileColumn,
     /// 各目标的绝对路径。
     FilesPaths,
     /// 各目标的名称。
@@ -25,12 +27,35 @@ pub enum ContextVariable {
     ProjectRoot,
     /// 当前编辑器的主选区文本。
     SelectionText,
+    /// 主选区起点的行号，从一开始。没有选中文本时是光标所在的行。
+    SelectionStartLine,
+    /// 主选区起点的列号，从一开始，按行首起的 Unicode 标量值计。没有选中文本时是光标所在的列。
+    SelectionStartColumn,
+    /// 主选区终点的行号，从一开始。没有选中文本时是光标所在的行。
+    SelectionEndLine,
+    /// 主选区终点的列号，从一开始，按行首起的 Unicode 标量值计。没有选中文本时是光标所在的列。
+    SelectionEndColumn,
     /// 运行命令的主机的系统，取值为 `macos`、`linux` 或 `windows`。
     HostOs,
     /// 运行命令的主机的处理器架构，写法与 `std::env::consts::ARCH` 相同。
     HostArch,
     /// 插件所在的目录。
     PluginDir,
+}
+
+impl ContextVariable {
+    /// 是否是光标或选区的行列号：需要当前文件已在编辑器中打开，不要求选中文本。
+    pub fn is_position(self) -> bool {
+        matches!(
+            self,
+            Self::FileLine
+                | Self::FileColumn
+                | Self::SelectionStartLine
+                | Self::SelectionStartColumn
+                | Self::SelectionEndLine
+                | Self::SelectionEndColumn
+        )
+    }
 }
 
 /// 插件贡献中的引用。
@@ -64,10 +89,15 @@ pub fn references(mut text: &str) -> impl Iterator<Item = (&str, Option<Referenc
                 "file:name" => ContextVariable::FileName,
                 "file:stem" => ContextVariable::FileStem,
                 "file:line" => ContextVariable::FileLine,
+                "file:column" => ContextVariable::FileColumn,
                 "files:paths" => ContextVariable::FilesPaths,
                 "files:names" => ContextVariable::FilesNames,
                 "project:root" => ContextVariable::ProjectRoot,
                 "selection:text" => ContextVariable::SelectionText,
+                "selection:startLine" => ContextVariable::SelectionStartLine,
+                "selection:startColumn" => ContextVariable::SelectionStartColumn,
+                "selection:endLine" => ContextVariable::SelectionEndLine,
+                "selection:endColumn" => ContextVariable::SelectionEndColumn,
                 "host:os" => ContextVariable::HostOs,
                 "host:arch" => ContextVariable::HostArch,
                 "plugin:dir" => ContextVariable::PluginDir,
@@ -100,6 +130,50 @@ pub fn references(mut text: &str) -> impl Iterator<Item = (&str, Option<Referenc
         }
         Some((std::mem::take(&mut text), None))
     })
+}
+
+/// 命令行中引用插件内文件的写法，后接文件在插件目录内的相对路径。
+const PLUGIN_FILE_PREFIX: &str = "${plugin:dir}/";
+
+/// 返回文字中以 `${plugin:dir}/` 引用的插件内相对路径，按出现顺序。
+///
+/// `shell` 为真时文字是交给 shell 的命令行，路径在引号之外的空白、引号和 shell 运算符处
+/// 结束，引号之内在匹配的引号处结束。否则文字是一个程序或一个参数，路径延伸到文字末尾。
+/// 路径含有其他变量、不是有效的相对路径或某一段以 `.` 开头时不返回。以 `.` 开头的路径不会
+/// 打包，指向的是安装后才出现的文件。
+pub(super) fn plugin_files(text: &str, shell: bool) -> Vec<&str> {
+    let mut files = Vec::new();
+    let mut quote = None;
+    for (at, c) in text.char_indices() {
+        if shell {
+            match (quote, c) {
+                (None, '"' | '\'') => quote = Some(c),
+                (Some(open), _) if open == c => quote = None,
+                _ => {}
+            }
+        }
+        if !text[at..].starts_with(PLUGIN_FILE_PREFIX) {
+            continue;
+        }
+        let rest = &text[at + PLUGIN_FILE_PREFIX.len()..];
+        let end = if !shell {
+            rest.len()
+        } else if let Some(open) = quote {
+            rest.find(open).unwrap_or(rest.len())
+        } else {
+            rest.find(|c: char| c.is_whitespace() || "\"'`;|&<>()".contains(c))
+                .unwrap_or(rest.len())
+        };
+        let path = &rest[..end];
+        let hidden = path.split(['/', '\\']).any(|part| part.starts_with('.'));
+        if !path.contains("${") && !hidden && super::relative_path(path).is_some() {
+            files.push(path);
+        }
+        if !shell {
+            break;
+        }
+    }
+    files
 }
 
 /// 替换引用，其他文字保持原样。任一变量没有值时返回 `None`。
@@ -150,10 +224,15 @@ pub(super) fn variable_name(variable: ContextVariable) -> &'static str {
         ContextVariable::FileName => "file:name",
         ContextVariable::FileStem => "file:stem",
         ContextVariable::FileLine => "file:line",
+        ContextVariable::FileColumn => "file:column",
         ContextVariable::FilesPaths => "files:paths",
         ContextVariable::FilesNames => "files:names",
         ContextVariable::ProjectRoot => "project:root",
         ContextVariable::SelectionText => "selection:text",
+        ContextVariable::SelectionStartLine => "selection:startLine",
+        ContextVariable::SelectionStartColumn => "selection:startColumn",
+        ContextVariable::SelectionEndLine => "selection:endLine",
+        ContextVariable::SelectionEndColumn => "selection:endColumn",
         ContextVariable::HostOs => "host:os",
         ContextVariable::HostArch => "host:arch",
         ContextVariable::PluginDir => "plugin:dir",

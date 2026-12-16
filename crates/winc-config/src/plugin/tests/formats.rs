@@ -192,3 +192,68 @@ fn program_permissions_do_not_reach_plugin_files_through_paths_or_env() {
     let ids: Vec<_> = plugin.commands.iter().map(|command| &command.id).collect();
     assert_eq!(ids, ["a", "b", "c", "d", "e", "h"]);
 }
+
+#[test]
+fn plugin_files_come_from_commands_discover_commands_and_permissions() {
+    let plugin = Plugin::parse(
+        r#"{"id":"acme.tools","name":"Tools","version":"1.0.0","winc":">=0.2.0",
+        "permissions":["process",
+            {"kind":"process","command":"sh","args":["${plugin:dir}/run.sh"]},
+            {"kind":"process","command":"${plugin:dir}/bin/tool"},
+            {"kind":"process","command":"${plugin:dir}/.winc-bin/server"}],
+        "contributes":{
+            "settings":[{"key":"pick","title":"Pick","type":"choice",
+                "discover":{"command":{"command":"${plugin:dir}/bin/list","shell":false}}}],
+            "commands":[
+            {"id":"a","title":"A","in":"terminal",
+                "command":"sh '${plugin:dir}/my dir/a.sh' \"${plugin:dir}/b.sh\" x"},
+            {"id":"b","title":"B","command":"sh","args":["--c=${plugin:dir}/c.toml"],
+                "shell":false,"in":"terminal"},
+            {"id":"c","title":"C","command":"sh","args":["${plugin:dir}/${host:os}/d"],
+                "shell":false,"in":"terminal"},
+            {"id":"d","title":"D","command":"sh","args":["${plugin:dir}/../e"],
+                "shell":false,"in":"terminal"},
+            {"id":"e","title":"E","command":"sh","args":["${plugin:dir}/x.sh:${plugin:dir}/y.sh"],
+                "shell":false,"in":"terminal"}
+        ]}}"#,
+        "0.2.500",
+    )
+    .unwrap();
+    assert!(plugin.problems.is_empty(), "{:?}", plugin.problems);
+    let files: Vec<_> = plugin.command_files();
+    let files: Vec<_> = files.iter().filter_map(|path| path.to_str()).collect();
+    assert_eq!(
+        files,
+        [
+            "b.sh",
+            "bin/list",
+            "bin/tool",
+            "c.toml",
+            "my dir/a.sh",
+            "run.sh"
+        ]
+    );
+}
+
+#[test]
+fn position_variables_are_known_in_commands() {
+    let plugin = parse(
+        r#"["process"]"#,
+        r#"{"commands":[
+            {"id":"a","title":"A","command":"tool","shell":false,"in":"background",
+                "args":["${file:line}","${file:column}","${selection:startLine}",
+                    "${selection:startColumn}","${selection:endLine}","${selection:endColumn}"]},
+            {"id":"b","title":"B","command":"tool ${selection:endCol}","in":"background"}
+        ]}"#,
+    );
+    assert_eq!(plugin.commands.len(), 1);
+    assert_eq!(
+        plugin.problems,
+        [expect::named(
+            "commands",
+            2,
+            "b",
+            Issue::from(Reason::UnknownVariable("${selection:endCol}".into())).at("command")
+        )]
+    );
+}

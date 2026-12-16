@@ -633,6 +633,25 @@ impl<'a> PluginCommandContext<'a> {
         (slice.len_bytes() <= 64 * 1024).then_some(slice)
     }
 
+    /// 返回光标或选区端点的行号或列号，从一开始。列号按行首起的 Unicode 标量值计，与状态栏
+    /// 显示的列号一致。没有选中文本时选区的起点和终点都是光标。
+    fn position(&self, variable: ContextVariable) -> Option<String> {
+        self.file?;
+        let doc = self.document?;
+        let selection = doc.selection;
+        let (at, column) = match variable {
+            ContextVariable::FileLine => (selection.head, false),
+            ContextVariable::FileColumn => (selection.head, true),
+            ContextVariable::SelectionStartLine => (selection.from(), false),
+            ContextVariable::SelectionStartColumn => (selection.from(), true),
+            ContextVariable::SelectionEndLine => (selection.to(), false),
+            ContextVariable::SelectionEndColumn => (selection.to(), true),
+            _ => return None,
+        };
+        let (line, col) = doc.text().pos_to_line_col(at);
+        Some((if column { col } else { line } + 1).to_string())
+    }
+
     pub(in crate::app) fn value(&self, variable: ContextVariable) -> Option<String> {
         let path = || native_path(self.file?);
         match variable {
@@ -657,11 +676,12 @@ impl<'a> PluginCommandContext<'a> {
                     .map_or(name.as_ref(), |(stem, _)| stem);
                 Some(stem.to_owned())
             }
-            ContextVariable::FileLine => {
-                self.file?;
-                let doc = self.document?;
-                Some((1 + doc.text().line_of(doc.selection.head)).to_string())
-            }
+            ContextVariable::FileLine
+            | ContextVariable::FileColumn
+            | ContextVariable::SelectionStartLine
+            | ContextVariable::SelectionStartColumn
+            | ContextVariable::SelectionEndLine
+            | ContextVariable::SelectionEndColumn => self.position(variable),
             ContextVariable::HostOs => Some(self.platform?.key().to_owned()),
             ContextVariable::HostArch => program_arch(self.folder).map(str::to_owned),
             ContextVariable::PluginDir => None,

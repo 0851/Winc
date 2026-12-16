@@ -1,5 +1,6 @@
 //! 读取和校验声明式插件清单。
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::{Json, compare_versions};
@@ -9,6 +10,7 @@ use issue::{
     text_field, unknown_keys,
 };
 use scope::{Scope, ToolKind};
+use variables::plugin_files;
 
 mod arguments;
 pub mod authoring;
@@ -513,6 +515,39 @@ impl Plugin {
         let rows =
             (self.dialogs.iter()).flat_map(|dialog| dialog.fields.iter().map(DialogField::when));
         keys.chain(menus).chain(buttons).chain(commands).chain(rows)
+    }
+
+    /// 返回命令、列出候选值的命令和进程权限以 `${plugin:dir}/` 引用的插件内路径，相对于插件
+    /// 目录，按路径排序且不重复。
+    ///
+    /// 路径含有其他变量、不是有效的相对路径或某一段以 `.` 开头时不返回。路径可能是文件，也可能是
+    /// 目录。
+    pub fn command_files(&self) -> Vec<PathBuf> {
+        let discovered = (self
+            .settings
+            .iter()
+            .filter_map(|setting| setting.discover.as_ref()))
+        .chain(
+            self.inputs
+                .iter()
+                .filter_map(|input| input.discover.as_ref()),
+        )
+        .flat_map(|discover| &discover.commands);
+        let mut files = BTreeSet::new();
+        for command in self.commands.iter().chain(discovered) {
+            files.extend(plugin_files(&command.run.command, command.shell));
+            for arg in &command.run.args {
+                files.extend(plugin_files(arg, false));
+            }
+        }
+        for permission in &self.permissions {
+            if let Permission::Invocation { command, args } = permission {
+                for word in std::iter::once(command).chain(args) {
+                    files.extend(plugin_files(word, false));
+                }
+            }
+        }
+        files.into_iter().map(PathBuf::from).collect()
     }
 
     /// 按界面语言 `locale` 和翻译表集合解析清单中的全部可本地化字段。
