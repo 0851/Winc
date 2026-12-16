@@ -76,7 +76,7 @@ impl App {
 
     /// 文档、页面、路径或语言变化时发出 `winc/activeEditorChanged`。
     /// 新启动的进程随即收到一次。没有进程时立即返回。
-    pub(super) fn code_active_tick(&mut self, now: Instant) {
+    pub(super) fn code_active_tick(&mut self) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
@@ -91,7 +91,7 @@ impl App {
         let key = doc
             .map(|doc| (doc.id, doc.path.as_deref(), doc.highlighter.language().id))
             .or_else(|| page.map(|p| (p.doc, p.file.as_deref(), "")));
-        let mut body = None;
+        let mut body: Option<Arc<str>> = None;
         for process in plugins.code.running.values_mut().filter(|p| live(p)) {
             if same(process.active.as_ref(), key) {
                 continue;
@@ -108,9 +108,9 @@ impl App {
                     }
                     _ => Json::object([("document", Json::Null)]),
                 };
-                messages::notification("winc/activeEditorChanged", params)
+                messages::notification("winc/activeEditorChanged", params).into()
             });
-            process.send(body.clone(), now);
+            process.broadcast(Arc::clone(body));
         }
     }
 }

@@ -157,7 +157,7 @@ impl Process {
                 }
                 let message = self.queue.pop_front()?;
                 self.queued_bytes -= bytes;
-                if !self.write(bytes, now, message.encode) {
+                if !self.write(bytes, message.encode) {
                     self.observe_exit();
                     if self.phase != Phase::Draining {
                         self.phase = Phase::Failed;
@@ -497,6 +497,7 @@ impl App {
             return;
         };
         process.observe_exit();
+        let generation = process.generation;
         if process.running() {
             self.publish_marks(plugin);
             self.code_take_replies(plugin);
@@ -504,18 +505,13 @@ impl App {
             self.code_take_openings(plugin);
             self.code_take_writes(plugin);
         }
-        let mut items = Vec::new();
-        let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
-        let Some(process) = process
-            .filter(|p| p.building.is_none() && p.broadcast.is_none() && p.backlog.is_empty())
-        else {
-            return;
-        };
-        let generation = process.generation;
-        let mut more = false;
+        let mut more = true;
         // 连续的标准错误行合成一次写入记录。
         let mut stderr = String::new();
         for _ in 0..BATCH {
+            if !more {
+                break;
+            }
             let Some(process) = self
                 .plugins
                 .as_ref()
@@ -532,8 +528,9 @@ impl App {
                 break;
             }
             let Some(peer) = &process.peer else { break };
-            more = peer.drain(1, &mut items);
-            let Some(item) = items.pop() else { break };
+            let item;
+            (item, more) = peer.try_recv();
+            let Some(item) = item else { break };
             if !matches!(&item, Incoming::Message(parsed) if matches!(parsed.inbound, Inbound::Update { .. }))
             {
                 self.finish_updates(&mut work.changed);
@@ -953,6 +950,7 @@ impl App {
                     .filter_map(|doc| files.contains(doc.path.as_deref()?).then_some(doc.id)),
             );
         }
+        process.activity = now;
         process.interaction = Some(now);
         process.edit_grant = Some((now, documents));
     }
@@ -1202,7 +1200,7 @@ impl App {
         let views = self.document_tick(now);
         let saving = self.page_save_tick(now);
         self.code_watch_host();
-        self.code_active_tick(now);
+        self.code_active_tick();
         self.code_status_tick();
         let composing = self.composing_page();
         let plugins: &mut Plugins = self.plugins.as_mut()?;
@@ -1233,7 +1231,7 @@ impl App {
                 continue;
             }
             if !process.outgoing.is_empty() {
-                process.flush_outgoing(now);
+                process.flush_outgoing();
                 if !process.outgoing.is_empty() {
                     due(now + documents::RETRY);
                 }

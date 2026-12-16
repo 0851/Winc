@@ -503,20 +503,17 @@ impl<M: Body + Send + 'static> Peer<M> {
         true
     }
 
-    /// 取出已到达的至多 `limit` 个条目追加到 `out`，不等待。返回是否还有剩余。
-    pub fn drain(&self, limit: usize, out: &mut Vec<Incoming<M>>) -> bool {
+    /// 非阻塞地取出下一项。第二个返回值表示还有剩余或锁正忙，调用方需要继续读取。
+    pub fn try_recv(&self) -> (Option<Incoming<M>>, bool) {
         let Ok(mut inbox) = self.shared.inbox.try_lock() else {
-            return true;
+            return (None, true);
         };
-        for _ in 0..limit.min(inbox.items.len()) {
-            if let Some(item) = inbox.items.pop_front() {
-                inbox.bytes -= item.size();
-                out.push(item);
-            }
+        let item = inbox.items.pop_front();
+        if let Some(item) = &item {
+            inbox.bytes -= item.size();
         }
-        let more = !inbox.items.is_empty();
-        inbox.waking = more;
-        more
+        inbox.waking = !inbox.items.is_empty();
+        (item, inbox.waking)
     }
 
     /// 关闭进程的标准输入，使其可以自行退出。此前排入的消息仍会写完。

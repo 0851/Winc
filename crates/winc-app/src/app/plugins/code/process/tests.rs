@@ -31,6 +31,86 @@ fn file_page(app: &mut App, plugin: &str, name: &str) -> DocumentId {
     id
 }
 
+/// 同名同内容的图片可以共享，替换和删除只影响发出消息的进程。
+#[test]
+fn stored_images_are_isolated_between_plugins() {
+    let mut app = running();
+    let other = "acme.b";
+    app.code_fake_start(other, "test");
+    let first = file_page(&mut app, ID, "a.py");
+    let second = file_page(&mut app, other, "b.py");
+    for plugin in [ID, other] {
+        app.code_message(
+            plugin,
+            r#"{"method":"winc/putImage","params":{"key":"logo","mime":"image/png","data":"YQ=="}}"#,
+        );
+    }
+    app.code_message(
+        ID,
+        r#"{"method":"winc/putImage","params":{"key":"logo","mime":"image/png","data":"Yg=="}}"#,
+    );
+    assert_eq!(&*app.page_asset(first, "logo").unwrap().bytes, b"b");
+    app.code_message(
+        ID,
+        r#"{"method":"winc/putImage","params":{"key":"logo","data":null}}"#,
+    );
+    assert!(app.page_asset(first, "logo").is_none());
+    assert_eq!(&*app.page_asset(second, "logo").unwrap().bytes, b"a");
+}
+
+/// 空闲期限先于收件箱唤醒事件到达时，仍须处理已入队的消息。
+#[cfg(unix)]
+#[test]
+fn queued_message_survives_idle_deadline() {
+    let mut app = running();
+    app.code_active_tick();
+    let source = app.plugins.as_ref().unwrap().code.source.clone();
+    let (wake, ready) = std::sync::mpsc::channel();
+    let peer = Peer::start_with(
+        Launch::Command(std::process::Command::new("/bin/cat")),
+        1024,
+        move |body| messages::decode(body, &source),
+        move || {
+            let _ = wake.send(());
+        },
+    )
+    .unwrap();
+    assert!(peer.send(r#"{"method":"winc/putImage","params":{"key":"icon","mime":"image/png","data":"YQ=="}}"#.into()));
+    ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    let plugin = process(&mut app);
+    plugin.peer = Some(peer);
+    let deadline = plugin.activity + IDLE_EXIT;
+    app.code_tick(deadline);
+    app.code_wake(ID);
+    assert!(process(&mut app).assets.get("icon").is_some());
+}
+
+/// 普通标签切换仍通知空闲插件，但只保留仍有页面的进程。
+#[test]
+fn editor_broadcast_does_not_keep_an_idle_plugin_alive() {
+    let mut app = running();
+    let other = "acme.b";
+    app.code_fake_start(other, "test");
+    let page = file_page(&mut app, other, "live.py");
+    app.code_tick(Instant::now());
+    app.code_fake_sent(ID);
+    let deadline = process(&mut app).activity + IDLE_EXIT;
+    app.new_file();
+    app.code_tick(deadline - Duration::from_secs(1));
+    assert!(
+        app.code_fake_sent(ID)
+            .iter()
+            .any(|s| s.contains("winc/activeEditorChanged"))
+    );
+    assert!(process(&mut app).running());
+    app.code_tick(deadline);
+    app.code_tick(deadline + EXIT_GRACE);
+    let code = &app.plugins.as_ref().unwrap().code;
+    assert!(!code.running.contains_key(ID));
+    assert!(code.running[other].running());
+    assert!(app.plugin_page(page).is_some());
+}
+
 /// 退出期间保留组字提交的内容，放弃确认不涵盖脱离进程后的新输入。
 #[test]
 fn detached_page_edits_survive_exit_and_pending_discard() {

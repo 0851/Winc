@@ -43,6 +43,20 @@ fn auto_save_writes_on_switching_tabs_and_leaving_the_window() {
     app.auto_save(&ids);
     assert!(read(&b).starts_with('z'));
 
+    // 首次打开文件页面也会离开当前文本标签。
+    let page = dir.join("tool.py");
+    std::fs::write(&page, "").unwrap();
+    app.plugins = Some(Box::default());
+    app.code_fake_start("acme.a", "test");
+    app.code_fake_file_page("acme.a", "list", &["*.py"]);
+    app.run(Command::Insert("p".into()));
+    app.open_path(&page);
+    assert!(
+        app.plugin_page_file(app.editor.active().unwrap().id)
+            .is_some()
+    );
+    assert!(read(&b).starts_with("zp"));
+
     // 磁盘文件已被其他程序修改（修改时间设为当前时间之后 5 秒，保证晚于文档记录的时间）：
     // 自动保存不覆盖，留待用户决定。
     app.open_path(&b);

@@ -937,7 +937,13 @@ impl Winc {
                     }
                     Request::InEditor(request) => self.in_editor(event_loop, request),
                     Request::OpenOutside(file) => {
-                        self.open_targets(event_loop, &[Target::path(file)], (&[], &[]), None);
+                        self.open_targets(
+                            event_loop,
+                            &[Target::path(file)],
+                            (&[], &[]),
+                            None,
+                            None,
+                        );
                     }
                     Request::MoveToNewWindow(from, documents) => {
                         // 不能新建窗口（临时打开）时放回原来的窗口，文档不会丢。
@@ -1005,11 +1011,13 @@ impl Winc {
             wait,
             ..
         } = launch;
-        let key = self.open_targets(event_loop, &targets, (&diffs, &merges), token);
-        // 对方在等这些标签关闭：通道交给打开它们的窗口，没有窗口时随即丢弃。
-        if let Some(app) = key.filter(|_| wait).and_then(|key| self.by_key(key)) {
-            app.wait_for_tabs(&targets, answer);
-        }
+        self.open_targets(
+            event_loop,
+            &targets,
+            (&diffs, &merges),
+            token,
+            wait.then_some(answer),
+        );
     }
 
     /// 把 `--add` 的目录 `folders` 加到当前窗口（最近使用的本机窗口，见 [`Self::local_window`]）。
@@ -1075,25 +1083,31 @@ impl Winc {
             path: crate::instance::absolute(&target.path),
             ..target.clone()
         });
-        self.open_targets(event_loop, &targets.collect::<Vec<_>>(), (&[], &[]), None);
+        self.open_targets(
+            event_loop,
+            &targets.collect::<Vec<_>>(),
+            (&[], &[]),
+            None,
+            None,
+        );
     }
 
     /// 把 `targets` 和要比较的文件 `diffs` 开在合适的窗口里（窗口见 [`Self::window_for`]，要比较
     /// 的文件按右侧的文件选窗口），开始三路合并 `merges`（结果文件已在 `targets` 中），并把该窗口
     /// 切到前台。
     ///
-    /// `token` 是新启动的 winc 交来的激活令牌（见 [`App::set_activation`]）。返回打开它们的窗口；
-    /// 打开远端项目时返回 `None`。
+    /// `token` 是新启动的 winc 交来的激活令牌，`answer` 由打开文件的窗口持有到标签全部关闭。
     fn open_targets(
         &mut self,
         event_loop: &ActiveEventLoop,
         targets: &[Target],
         (diffs, merges): (&[crate::cli::Diff], &[crate::cli::Merge]),
         mut token: Option<String>,
-    ) -> Option<WindowKey> {
+        answer: Option<std::sync::mpsc::Sender<bool>>,
+    ) {
         if let Some(open) = crate::cli::remote_open(targets) {
             self.open_remote(event_loop, open, token);
-            return None;
+            return;
         }
         let rights = diffs.iter().map(|diff| Target::path(diff.right.clone()));
         let chosen: Vec<Target> = targets.iter().cloned().chain(rights).collect();
@@ -1101,17 +1115,17 @@ impl Winc {
             Ok(key) => key,
             Err(folder) => {
                 self.new_window(event_loop, folder, token.take(), true);
-                self.active_key()?
+                let Some(key) = self.active_key() else { return };
+                key
             }
         };
         self.activate(key);
         if let Some(app) = self.by_key(key) {
             app.set_activation(token);
-            app.open_files(targets);
+            app.open_files_for_caller(targets, answer);
             app.open_diffs(diffs);
             app.start_merges(merges);
         }
-        Some(key)
     }
 
     /// 打开 `ssh://` 参数指定的远端项目 `open`：开着该目录的窗口、停在开始页上的空窗口或新建的

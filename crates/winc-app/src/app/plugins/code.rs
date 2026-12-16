@@ -137,7 +137,7 @@ struct Process {
     deferred_bytes: usize,
     /// 发给进程的最近一份设置值。
     settings: Json,
-    /// 最近一次与进程往来的时刻。
+    /// 最近一次插件活动，不计入向所有进程广播的通知和延迟写入。
     activity: Instant,
     /// 最近显示通知的时刻。
     notices: Vec<Instant>,
@@ -293,11 +293,23 @@ impl Process {
             .is_some_and(|at| at.elapsed() <= INTERACTION_WINDOW)
     }
 
+    /// 已入队的协议消息可能还在等待窗口处理唤醒事件。
+    fn has_unread(&self) -> bool {
+        self.peer
+            .as_ref()
+            .is_some_and(|peer| self.read < peer.received())
+    }
+
     fn idle(&self) -> bool {
         self.followed.is_empty()
             && self.deliveries.is_empty()
+            && self.queue.is_empty()
+            && self.reopen.is_empty()
+            && self.actions.is_empty()
+            && !self.reply_wait
             && self.status.is_empty()
             && self.jobs.is_empty()
+            && self.lsp.is_empty()
             && self.opening.is_empty()
             && self.writing.is_empty()
             && self.asking.is_none()
@@ -307,6 +319,7 @@ impl Process {
             && self.parked.is_empty()
             && self.backlog.is_empty()
             && self.outgoing.is_empty()
+            && !self.has_unread()
     }
 
     /// 控制消息和应答必须按序送达，无法入队时停止分派。
@@ -318,6 +331,20 @@ impl Process {
         &mut self,
         bytes: usize,
         now: Instant,
+        encode: impl FnOnce() -> String + Send + 'static,
+    ) -> bool {
+        self.activity = now;
+        self.queue_notification(bytes, encode)
+    }
+
+    /// 被动广播仍按序送达，不延长空闲进程的寿命。多个进程共享正文，写入时再复制。
+    fn broadcast(&mut self, body: Arc<str>) {
+        self.queue_notification(body.len(), move || body.to_string());
+    }
+
+    fn queue_notification(
+        &mut self,
+        bytes: usize,
         encode: impl FnOnce() -> String + Send + 'static,
     ) -> bool {
         self.observe_exit();
@@ -332,13 +359,12 @@ impl Process {
                     bytes,
                     encode: Box::new(encode),
                 });
-                self.activity = now;
                 return true;
             }
             self.phase = Phase::Failed;
             return false;
         }
-        self.send_with(bytes, now, encode)
+        self.send_or_defer(bytes, encode)
     }
 
     fn send_with(
@@ -347,11 +373,20 @@ impl Process {
         now: Instant,
         encode: impl FnOnce() -> String + Send + 'static,
     ) -> bool {
+        self.activity = now;
+        self.send_or_defer(bytes, encode)
+    }
+
+    fn send_or_defer(
+        &mut self,
+        bytes: usize,
+        encode: impl FnOnce() -> String + Send + 'static,
+    ) -> bool {
         if !self.running() {
             return false;
         }
         if self.ready(bytes) {
-            return self.enqueue(bytes, now, encode);
+            return self.write(bytes, encode);
         }
         let (count, limit) = Peer::<messages::Parsed>::OUTBOX_LIMITS;
         if self.outgoing.len() == count || bytes > limit.saturating_sub(self.deferred_bytes) {
@@ -370,7 +405,7 @@ impl Process {
         self.outgoing.is_empty() && self.peer.as_ref().is_none_or(|p| p.can_send(bytes))
     }
 
-    fn flush_outgoing(&mut self, now: Instant) {
+    fn flush_outgoing(&mut self) {
         for _ in 0..BATCH {
             let Some(item) = self.outgoing.front() else {
                 break;
@@ -382,7 +417,7 @@ impl Process {
                 break;
             };
             self.deferred_bytes -= item.bytes;
-            if !self.write(item.bytes, now, item.encode) {
+            if !self.write(item.bytes, item.encode) {
                 self.observe_exit();
                 if self.phase != Phase::Draining {
                     self.phase = Phase::Failed;
@@ -399,16 +434,15 @@ impl Process {
         now: Instant,
         encode: impl FnOnce() -> String + Send + 'static,
     ) -> bool {
-        self.ready(bytes) && self.write(bytes, now, encode)
+        let accepted = self.ready(bytes) && self.write(bytes, encode);
+        if accepted {
+            self.activity = now;
+        }
+        accepted
     }
 
-    fn write(
-        &mut self,
-        bytes: usize,
-        now: Instant,
-        encode: impl FnOnce() -> String + Send + 'static,
-    ) -> bool {
-        let accepted = match &self.peer {
+    fn write(&mut self, bytes: usize, encode: impl FnOnce() -> String + Send + 'static) -> bool {
+        match &self.peer {
             Some(peer) => peer.send_with(bytes, encode),
             #[cfg(test)]
             None => {
@@ -417,11 +451,7 @@ impl Process {
             }
             #[cfg(not(test))]
             None => false,
-        };
-        if accepted {
-            self.activity = now;
         }
-        accepted
     }
 
     /// 现在是否可以显示通知，可以时记下这一次。

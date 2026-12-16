@@ -167,7 +167,7 @@ impl App {
     }
 
     pub(in crate::app) fn open_preloaded_path(&mut self, path: &Path, opened: winc_editor::Opened) {
-        self.open_file(path, false, false, Some(opened), None);
+        self.open_file(path, false, false, Some(opened));
     }
 
     /// 打开文件或目录 `path`（拖入窗口的，或在「打开」面板中选择的）。
@@ -176,13 +176,24 @@ impl App {
     /// 不把它所在的目录当作项目打开（那可能是「下载」或主目录）。目录见 [`Self::open_folder`]。
     /// 文件在预览标签中时，该标签成为普通标签。
     pub(crate) fn open_path(&mut self, path: &Path) {
-        self.open_file(path, false, false, None, None);
+        self.open_file(path, false, false, None);
     }
 
     /// 打开命令行给出的文件或目录 `path`，同 [`Self::open_path`]；文件不存在时打开对应该路径的
     /// 新文件，保存时才写入磁盘（见 [`winc_editor::Editor::open_tab_or_new`]）。
-    pub(in crate::app) fn open_path_or_new(&mut self, path: &Path) {
-        self.open_file(path, false, true, None, None);
+    /// 指定位置时始终使用文本编辑器，与启动时打开命令行目标的行为一致。
+    pub(in crate::app) fn open_path_or_new(
+        &mut self,
+        path: &Path,
+        pos: Option<winc_editor::goto::TargetPos>,
+    ) {
+        if let Some(pos) = pos {
+            self.open_file_text(path, false, true, None, None);
+            self.jump_to_target(pos);
+        } else {
+            self.open_file(path, false, true, None);
+        }
+        self.note_opened_file(path);
     }
 
     /// 从窗口外（命令行、文件管理器、程序坞、拖入、「打开」面板）或最近列表打开了文件
@@ -204,7 +215,7 @@ impl App {
     ///
     /// 文件已打开时切换到其标签；否则替换现有的预览标签，没有预览标签时新建一个。
     pub(in crate::app) fn preview_path(&mut self, path: &Path) {
-        self.open_file(path, true, false, None, None);
+        self.open_file(path, true, false, None);
     }
 
     /// 设置中是否启用了预览标签（`tree.previewOnClick`）。
@@ -311,13 +322,12 @@ impl App {
     /// 打开文件或目录 `path`；`preview` 为真时在预览标签中打开文件（见 [`Self::preview_path`]），
     /// `new` 为真时文件不存在则打开新文件（见 [`Self::open_path_or_new`]）。由插件页面打开的
     /// 文件在页面中打开（见 [`Self::open_in_file_page`]）。
-    pub(super) fn open_file(
+    fn open_file(
         &mut self,
         path: &Path,
         preview: bool,
         new: bool,
         opened: Option<winc_editor::Opened>,
-        lsp_source: Option<LspSource>,
     ) {
         if self.open_in_file_page(
             path,
@@ -326,7 +336,7 @@ impl App {
         ) {
             return;
         }
-        self.open_file_text(path, preview, new, opened, lsp_source);
+        self.open_file_text(path, preview, new, opened, None);
     }
 
     /// 在文本编辑器中打开文件 `path`，不经过插件页面。文件已在标签中打开时切换过去。
@@ -1072,7 +1082,7 @@ impl App {
     }
 
     /// 开启「自动保存」时，在切换离开之前保存当前文档。
-    fn auto_save_active(&mut self) {
+    pub(in crate::app) fn auto_save_active(&mut self) {
         if let Some(id) = self.editor.active().map(|d| d.id) {
             self.auto_save(&[id]);
         }

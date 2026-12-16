@@ -180,7 +180,7 @@ impl App {
         }
         let code = &mut plugins.code;
         let root = self.editor.root();
-        let mut bodies = Vec::new();
+        let mut bodies: Vec<Arc<str>> = Vec::new();
         let moved = code.workspace.as_deref() != root;
         if moved {
             code.source.change(root);
@@ -191,7 +191,7 @@ impl App {
                 }
                 process.transfers = host::Transfers::default();
             }
-            bodies.push(messages::notification("winc/workspaceChanged", place(root)));
+            bodies.push(messages::notification("winc/workspaceChanged", place(root)).into());
         }
         if !moved && code.connection.is_none() {
             return;
@@ -213,19 +213,18 @@ impl App {
             if old.is_some_and(|(_, state)| *state != link)
                 || old.is_none() && !matches!(link, Link::Connected(_))
             {
-                bodies.push(connection_changed(&target, link));
+                bodies.push(connection_changed(&target, link).into());
             }
             code.connection = Some((target, link));
         }
         if bodies.is_empty() {
             return;
         }
-        let now = Instant::now();
         let live = (code.running.values_mut())
             .filter(|process| matches!(process.phase, Phase::Starting | Phase::Running));
         for process in live {
             for body in &bodies {
-                process.send(body.clone(), now);
+                process.broadcast(Arc::clone(body));
             }
         }
     }

@@ -7,6 +7,7 @@ use winc_editor::panes::PaneId;
 use winc_i18n::t;
 
 use crate::app::git::form::FormKind;
+use crate::app::workspace::ClosedView;
 use crate::app::{AlertButton, AlertKey};
 
 use super::*;
@@ -848,7 +849,13 @@ impl App {
             let id = doc.id;
             let edited_preview = self.preview_tab == Some(id) && doc.history.has_changes();
             if closing {
-                self.remember_closed(doc.path.clone(), doc.selection.head);
+                if let Some(path) = doc.path.clone() {
+                    self.remember_closed(path, ClosedView::Text(doc.selection.head));
+                } else if let Some(path) = self.plugin_page_file(id)
+                    && let Some(page) = self.session_page(id)
+                {
+                    self.remember_closed(path.to_owned(), ClosedView::Page(page));
+                }
             }
             if edited_preview {
                 self.queue_recent_file(index);
@@ -895,18 +902,13 @@ impl App {
         closed
     }
 
-    /// 记录已关闭的标签（路径和光标位置，`caret` 为字符偏移）。
-    ///
-    /// 未命名的文档无法重新打开，不记录；同一个文件只保留最近一次。
-    fn remember_closed(&mut self, path: Option<PathBuf>, caret: usize) {
+    /// 记录已关闭的文件标签，同一个文件只保留最近一次。
+    fn remember_closed(&mut self, path: PathBuf, view: ClosedView) {
         // 最多保留的已关闭标签数（个，取自调参），超出时丢弃最早的。
         const MAX_CLOSED: usize = 20;
 
-        let Some(path) = path else {
-            return;
-        };
         self.history.closed.retain(|(p, _)| *p != path);
-        self.history.closed.push((path, caret));
+        self.history.closed.push((path, view));
         if self.history.closed.len() > MAX_CLOSED {
             self.history.closed.remove(0);
         }
@@ -917,11 +919,18 @@ impl App {
     /// 文件已不存在时跳过该项，继续向更早的记录查找；文件已经打开时直接切换到该标签。
     /// 没有可重新打开的标签时在状态栏提示。
     pub(in crate::app) fn reopen_closed(&mut self) {
-        while let Some((path, caret)) = self.history.closed.pop() {
+        while let Some((path, view)) = self.history.closed.pop() {
             if !self.may_be_file(&path) {
                 continue;
             }
 
+            let caret = match view {
+                ClosedView::Text(caret) => caret,
+                ClosedView::Page(page) => {
+                    self.reopen_file_page(&path, page);
+                    return;
+                }
+            };
             // 读好以后再恢复光标位置。
             self.open_path_then(&path.clone(), move |app| {
                 if let Some(doc) = app.editor.active_mut()

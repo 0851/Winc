@@ -750,7 +750,7 @@ impl App {
         {
             // 文本刚好占用最后一个写入槽时，保存通知排在其后，下一项等待写入恢复。
             let body = Arc::clone(body);
-            if !process.send_with(body.len(), now, move || body.to_string()) {
+            if !process.send_or_defer(body.len(), move || body.to_string()) {
                 return Delivery::Full;
             }
         }

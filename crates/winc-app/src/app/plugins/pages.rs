@@ -1354,10 +1354,12 @@ impl App {
                     );
                     return None;
                 }
+                self.auto_save_active();
                 let index = self.editor.open_page(title);
                 let doc = self.editor.documents[index].id;
                 let plugins = self.plugins.as_mut()?;
                 plugins.pages.register_tab(doc, plugin, page, file);
+                self.make_room_for_editor();
                 (doc, true)
             }
         };

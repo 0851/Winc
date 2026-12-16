@@ -148,9 +148,7 @@ impl App {
         self.plugins
             .as_ref()
             .and_then(|p| p.code.running.get(&page.plugin))
-            .is_some_and(|p| {
-                p.receiving() && p.peer.as_ref().is_some_and(|peer| p.read < peer.received())
-            })
+            .is_some_and(|p| p.receiving() && p.has_unread())
     }
 
     /// 只等待本轮确认前已入队的协议消息，后续输出不延长等待。

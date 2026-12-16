@@ -136,6 +136,16 @@ impl App {
     /// 打开 `targets` 里的文件（目录跳过：已经是本窗口的目录），`文件:行:列` 跳到该位置，再把
     /// 窗口切到前台。
     pub(crate) fn open_files(&mut self, targets: &[crate::cli::Target]) {
+        self.open_files_for_caller(targets, None);
+    }
+
+    /// 转交的 `--wait` 请求按实际打开的标签等待，同一文件可能同时有文本标签和插件页面。
+    pub(crate) fn open_files_for_caller(
+        &mut self,
+        targets: &[crate::cli::Target],
+        answer: Option<std::sync::mpsc::Sender<bool>>,
+    ) {
+        let mut ids = Vec::new();
         if self.window.hidden && !self.store.problems.is_empty() {
             self.refresh_config_notice(true);
         }
@@ -148,11 +158,15 @@ impl App {
                 self.open_folder(&target.path);
                 continue;
             }
-            self.open_path_or_new(&target.path);
-            self.note_opened_file(&target.path);
-            if let Some(pos) = target.pos {
-                self.jump_to_target(pos);
+            self.open_path_or_new(&target.path, target.pos);
+            if answer.is_some()
+                && let Some(doc) = self.editor.active()
+            {
+                ids.push(doc.id);
             }
+        }
+        if let Some(answer) = answer {
+            self.wait_for_tabs(ids, answer);
         }
         self.raise();
     }

@@ -151,6 +151,27 @@ impl App {
         true
     }
 
+    /// 恢复文件原来的打开方式前，核对插件仍然可用且匹配当前文件名。
+    fn matching_file_page(&self, path: &Path, page: FilePage) -> Option<FilePage> {
+        self.file_pages_for(path)
+            .into_iter()
+            .map(|(plugin, id, _)| (plugin, id))
+            .find(|open| *open == page)
+    }
+
+    /// 原页面不可用时与恢复现场一样，保留文本编辑器作为后备。
+    pub(in crate::app) fn reopen_file_page(&mut self, path: &Path, page: FilePage) {
+        if let Some((plugin, page)) = self.matching_file_page(path, page)
+            && self
+                .show_file_page(&plugin, &page, path, OpenOrigin::User)
+                .is_some()
+        {
+            self.auto_reveal_active();
+        } else {
+            self.open_text_path(path);
+        }
+    }
+
     /// 页面激活后才登记本次操作，插件发起的跳转不授予权限。
     fn show_file_page(
         &mut self,

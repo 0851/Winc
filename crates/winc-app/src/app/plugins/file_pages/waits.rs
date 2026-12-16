@@ -70,11 +70,7 @@ impl App {
             };
             let page = pages.remove(&id).flatten();
             let chosen = match page {
-                Some(page) => self
-                    .file_pages_for(&path)
-                    .into_iter()
-                    .map(|(plugin, id, _)| (plugin, id))
-                    .find(|open| *open == page),
+                Some(page) => self.matching_file_page(&path, page),
                 None => self.file_page_for(&path),
             };
             let Some((plugin, page)) = chosen.filter(|_| self.may_be_file(&path)) else {

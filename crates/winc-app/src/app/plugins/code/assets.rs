@@ -48,8 +48,6 @@ pub(in crate::app::plugins) struct Assets {
     entries: HashMap<String, Entry>,
     /// 全部图片的字节数。
     bytes: usize,
-    /// 字节数的上限。
-    budget: usize,
     /// 已放入的图片数，用作放入的先后。
     clock: u64,
     /// 内容变化时更换的版本号，布局据此判断图片节点是否要重排。
@@ -58,22 +56,16 @@ pub(in crate::app::plugins) struct Assets {
 
 impl Default for Assets {
     fn default() -> Self {
-        Self::with_budget(MAX_ASSETS)
-    }
-}
-
-impl Assets {
-    /// 字节数上限为 `budget` 的空图片库。
-    fn with_budget(budget: usize) -> Self {
         Self {
             entries: HashMap::new(),
             bytes: 0,
-            budget,
             clock: 0,
             revision: next_revision(),
         }
     }
+}
 
+impl Assets {
     fn frozen(&mut self, trees: impl Iterator<Item = Arc<PageTree>>, mut room: usize) -> Self {
         let mut usage = Usage::default();
         let mut seen = std::collections::HashSet::new();
@@ -98,13 +90,13 @@ impl Assets {
     }
 
     /// 键为 `key` 的图片。
-    pub(super) fn get(&self, key: &str) -> Option<&Blob> {
+    pub(in crate::app::plugins) fn get(&self, key: &str) -> Option<&Blob> {
         self.entries.get(key).map(|entry| &entry.blob)
     }
 
     /// 图片库之外还能容纳的内嵌图片字节数。
     pub(super) fn available(&self) -> usize {
-        self.budget.saturating_sub(self.bytes)
+        MAX_ASSETS.saturating_sub(self.bytes)
     }
 
     /// 条目占用的总字节数。
@@ -131,61 +123,44 @@ impl Assets {
         inline: usize,
         usage: &mut Usage,
     ) -> Result<(), Refused> {
-        if self.get(key) == Some(&blob) {
-            return Ok(());
-        }
         let need = blob.bytes.len() + overhead(key);
         let old = self
-            .entries
             .get(key)
-            .map_or(0, |entry| entry.blob.bytes.len() + overhead(key));
-        let kept = self.bytes - old + inline;
-        let mut evict: Vec<Arc<str>> = Vec::new();
-        let count = self.entries.len() + usize::from(old == 0);
-        if kept + need > self.budget || count > MAX_ENTRIES {
+            .map_or(0, |image| image.bytes.len() + overhead(key));
+        let mut total = self.bytes - old + inline + need;
+        let mut count = self.entries.len() + usize::from(old == 0);
+        if total > MAX_ASSETS || count > MAX_ENTRIES {
             usage.sync(self);
+            // 同名替换已扣除旧图，不能再将它计入可回收空间。
             let reclaim = usage.unused
                 - if usage.counts.contains_key(key) {
                     0
                 } else {
                     old
                 };
-            if kept + need > self.budget + reclaim {
-                return Err(Refused);
-            }
-            let mut total = kept + need;
-            for other in usage.order.values() {
-                if total <= self.budget && count - evict.len() <= MAX_ENTRIES {
-                    break;
-                }
-                if other.as_ref() == key {
-                    continue;
-                }
-                let Some(entry) = self.entries.get(other.as_ref()) else {
-                    continue;
-                };
-                total -= entry.blob.bytes.len() + overhead(other);
-                evict.push(other.clone());
-            }
-            if total > self.budget || count - evict.len() > MAX_ENTRIES {
+            if total > MAX_ASSETS + reclaim || (count > MAX_ENTRIES && reclaim == 0) {
                 return Err(Refused);
             }
         }
-        for other in evict {
-            if let Some(entry) = self.entries.remove(other.as_ref()) {
-                usage.remove(&other);
-                self.bytes -= entry.blob.bytes.len() + overhead(&other);
-            }
+        if old != 0 {
+            usage.remove(key);
+        }
+        // 已核对可回收空间，按写入顺序直接移除，整次写入只更新一次版本号。
+        while total > MAX_ASSETS || count > MAX_ENTRIES {
+            let (_, name) = usage.order.pop_first().expect("已核对可回收的图片");
+            self.entries.remove(name.as_ref());
+            let (_, size) = usage.stamps.remove(&name).expect("图片索引与图片库同步");
+            usage.unused -= size;
+            total -= size;
+            count -= 1;
         }
         self.clock += 1;
         let entry = Entry {
             blob,
             stamp: self.clock,
         };
-        self.bytes = self.bytes - old + need;
-        if self.entries.insert(key.to_owned(), entry).is_some() {
-            usage.remove(key);
-        }
+        self.bytes = total - inline;
+        self.entries.insert(key.to_owned(), entry);
         if usage.revision == self.revision {
             usage.insert(key, self.clock, need);
             self.revision = next_revision();
@@ -456,15 +431,31 @@ impl Usage {
 impl App {
     /// 处理插件 `plugin` 的 `winc/putImage`：放入或删除键为 `key` 的图片。放不下时写入输出
     /// 记录。
-    pub(super) fn code_put_image(&mut self, plugin: &str, key: &str, blob: Option<Blob>) {
+    pub(super) fn code_put_image(&mut self, plugin: &str, key: &str, mut blob: Option<Blob>) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
         let (pages, code) = (&mut plugins.pages, &mut plugins.code);
+        // 重复上传和删除不存在的键无需检查其他进程，也无需修改引用索引。
+        if code.running.get(plugin).and_then(|p| p.assets.get(key)) == blob.as_ref() {
+            return;
+        }
+        // 复用同名图片的只读字节。散列只用于筛选，各进程仍单独计费和替换。
+        if code.running.len() > 1
+            && let Some(image) = &mut blob
+            && let Some(stored) = code
+                .running
+                .iter()
+                .filter(|(id, _)| id.as_str() != plugin)
+                .filter_map(|(_, p)| p.assets.get(key))
+                .find(|other| *other == image)
+            && stored.bytes == image.bytes
+        {
+            image.bytes = stored.bytes.clone();
+        }
         let Some(process) = code.running.get_mut(plugin) else {
             return;
         };
-        let before = process.assets.revision();
         let inline = pages.retained_bytes(plugin);
         let usage = pages.asset_usage(plugin);
         let refused = match blob {
@@ -477,23 +468,34 @@ impl App {
         if refused {
             let text = t!("plugin-log-code-image-refused", key = key);
             self.code_log(plugin, &text);
-        } else if process.assets.revision() != before && usage.counts.contains_key(key) {
+        } else if usage.counts.contains_key(key) {
             self.request_redraw();
         }
     }
+}
 
-    fn page_assets(&self, doc: DocumentId) -> Option<&Assets> {
-        let plugins = self.plugins.as_ref()?;
-        let page = plugins.pages.get(doc)?;
+impl CodeProcesses {
+    /// 已脱离进程的页面只使用退出时保留的图片。
+    pub(in crate::app::plugins) fn page_assets<'a>(
+        &'a self,
+        page: &'a pages::PluginPage,
+    ) -> Option<&'a Assets> {
         if page.detached() {
             return page.frozen.as_deref();
         }
-        Some(&plugins.code.running.get(&page.plugin)?.assets)
+        Some(&self.running.get(&page.plugin)?.assets)
+    }
+}
+
+impl App {
+    fn page_assets(&self, doc: DocumentId) -> Option<&Assets> {
+        let plugins = self.plugins.as_ref()?;
+        plugins.code.page_assets(plugins.pages.get(doc)?)
     }
 
     /// 标签所属进程的图片。
-    pub(crate) fn page_asset(&self, doc: DocumentId, key: &str) -> Option<Blob> {
-        self.page_assets(doc)?.get(key).cloned()
+    pub(crate) fn page_asset(&self, doc: DocumentId, key: &str) -> Option<&Blob> {
+        self.page_assets(doc)?.get(key)
     }
 
     /// 标签所属图片库的版本号。

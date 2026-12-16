@@ -147,6 +147,12 @@ pub(super) struct Calls {
     used: u64,
 }
 
+impl Calls {
+    pub(super) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+}
+
 impl App {
     /// 应答插件 `plugin` 的 `winc/lspServers` 或交给服务器 `winc/lspRequest`。服务器的应答稍后
     /// 经 [`App::code_language_answer`] 交还。
@@ -384,58 +390,52 @@ impl App {
     /// 请求的截止时刻。
     pub(in crate::app) fn code_language_tick(&mut self, now: Instant) -> Option<Instant> {
         let plugins = self.plugins.as_ref()?;
-        let names: Vec<String> = (plugins.code.running.iter())
-            .filter(|(_, process)| !process.lsp.items.is_empty())
-            .map(|(name, _)| name.clone())
-            .collect();
         let mut next: Option<Instant> = None;
-        for name in names {
+        let mut lost = Vec::new();
+        for (name, process) in &plugins.code.running {
+            if process.lsp.is_empty() {
+                continue;
+            }
+            let alive = process.running();
+            for item in &process.lsp.items {
+                let late = now >= item.deadline;
+                if alive
+                    && !late
+                    && self.lsp_plugin_waiting(&item.server.key, (process.generation, item.token))
+                {
+                    next = Some(next.map_or(item.deadline, |at| at.min(item.deadline)));
+                } else {
+                    lost.push((name.clone(), process.generation, item.token, late));
+                }
+            }
+        }
+        for (name, generation, token, late) in lost {
             let Some(process) = self
                 .plugins
-                .as_ref()
-                .and_then(|p| p.code.running.get(&name))
+                .as_mut()
+                .and_then(|p| p.code.running.get_mut(&name))
+                .filter(|p| p.generation == generation)
             else {
                 continue;
             };
-            let (generation, alive) = (process.generation, process.running());
-            let lost: Vec<(u64, bool)> = process
+            let Some(at) = process
                 .lsp
                 .items
                 .iter()
-                .filter_map(|item| {
-                    let call = (generation, item.token);
-                    let waiting = self.lsp_plugin_waiting(&item.server.key, call);
-                    if alive && waiting && now < item.deadline {
-                        next = Some(next.map_or(item.deadline, |at| at.min(item.deadline)));
-                        return None;
-                    }
-                    Some((item.token, now >= item.deadline))
-                })
-                .collect();
-            for (token, late) in lost {
-                let Some(process) =
-                    (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(&name))
-                else {
-                    break;
+                .position(|item| item.token == token)
+            else {
+                continue;
+            };
+            let pending = process.lsp.items.swap_remove(at);
+            let alive = process.running();
+            self.lsp_plugin_cancel(&pending.server.key, (generation, token));
+            if alive {
+                let error = if late {
+                    RequestError::Timeout
+                } else {
+                    RequestError::Closed
                 };
-                let Some(at) = process
-                    .lsp
-                    .items
-                    .iter()
-                    .position(|item| item.token == token)
-                else {
-                    continue;
-                };
-                let pending = process.lsp.items.swap_remove(at);
-                self.lsp_plugin_cancel(&pending.server.key, (generation, token));
-                if alive {
-                    let error = if late {
-                        RequestError::Timeout
-                    } else {
-                        RequestError::Closed
-                    };
-                    self.language_finish(&name, pending, Err(error));
-                }
+                self.language_finish(&name, pending, Err(error));
             }
         }
         next
