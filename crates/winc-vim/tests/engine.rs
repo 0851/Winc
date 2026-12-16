@@ -84,6 +84,15 @@ fn folded_lines_move_and_operate_as_one() {
 }
 
 #[test]
+fn linewise_visual_selects_a_whole_folded_block() {
+    let mut s = Session::new("a\nb\nc\nd\ne");
+    s.host.folds = vec![(1, 3)];
+    s.keys("Vj");
+    assert_eq!(s.host.selection, Selection::new(0, 8));
+    assert_eq!(s.host.folds, vec![(1, 3)]);
+}
+
+#[test]
 fn the_clipboard_follows_the_plus_register_and_the_sync_mode() {
     let mut s = Session::new("one\ntwo");
     s.keys("\"+yy");

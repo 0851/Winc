@@ -674,6 +674,8 @@ impl Vim {
                     _ => {
                         let first = text::line_of(text, low);
                         let last = text::line_of(text, high);
+                        // 两端落在已折叠的块里时，选区扩展到整个块，使选区末端不进入被隐藏的行。
+                        let (first, last) = crate::operator::with_folds(host, first, last);
                         (text.line_start(first), text.line_span(last).end)
                     }
                 };
