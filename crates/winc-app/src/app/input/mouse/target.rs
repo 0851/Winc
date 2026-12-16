@@ -272,7 +272,10 @@ impl App {
         match self.pointer.drag {
             Drag::Scrollbar { bar, .. } => return Hover::Scrollbar(bar),
             Drag::DiffSplit { .. } => return Hover::None,
-            _ if self.tree_dragging().is_some() || self.tab_dragging() => {
+            _ if self.tree_dragging().is_some()
+                || self.commit_dragging().is_some()
+                || self.tab_dragging() =>
+            {
                 return Hover::None;
             }
             _ => {}

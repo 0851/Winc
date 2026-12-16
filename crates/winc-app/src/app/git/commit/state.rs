@@ -191,7 +191,7 @@ impl CommitState {
 
     /// 组 `group` 是否收起。
     pub fn group_collapsed(&self, group: CommitGroup) -> bool {
-        self.collapsed[group.index()]
+        self.collapsed.contains(&group)
     }
 
     /// 是否平铺显示（不按目录排成树）。
@@ -201,19 +201,22 @@ impl CommitState {
 
     /// 组 `group` 里的目录 `dir`（相对仓库根目录）是否收起。
     pub fn dir_collapsed(&self, group: CommitGroup, dir: &Path) -> bool {
-        self.collapsed_dirs[group.index()].contains(dir)
+        self.collapsed_dirs
+            .get(&group)
+            .is_some_and(|dirs| dirs.contains(dir))
     }
 
     /// 收起或展开组 `group`。
     pub(super) fn toggle_group(&mut self, group: CommitGroup) {
-        let i = group.index();
-        self.collapsed[i] = !self.collapsed[i];
+        if !self.collapsed.remove(&group) {
+            self.collapsed.insert(group);
+        }
         self.layout += 1;
     }
 
     /// 收起或展开组 `group` 里的目录 `dir`。
     pub(super) fn toggle_dir(&mut self, group: CommitGroup, dir: PathBuf) {
-        let dirs = &mut self.collapsed_dirs[group.index()];
+        let dirs = self.collapsed_dirs.entry(group).or_default();
         if !dirs.remove(&dir) {
             dirs.insert(dir);
         }
@@ -229,16 +232,16 @@ impl CommitState {
         collapse: bool,
     ) {
         // 收起的目录下面的行不会排出来：先全部展开排一遍，才看得到各级目录。
-        let collapsed = std::mem::take(&mut self.collapsed_dirs[group.index()]);
+        let collapsed = self.collapsed_dirs.remove(&group).unwrap_or_default();
         let all = self.build_rows(status, root);
-        self.collapsed_dirs[group.index()] = collapsed;
+        self.collapsed_dirs.insert(group, collapsed);
         let under = all.iter().filter_map(|row| match row {
             CommitRow::Dir {
                 group: g, dir: d, ..
             } if *g == group && d.starts_with(dir) => Some(d.clone()),
             _ => None,
         });
-        let dirs = &mut self.collapsed_dirs[group.index()];
+        let dirs = self.collapsed_dirs.entry(group).or_default();
         for path in under {
             if collapse {
                 dirs.insert(path);
@@ -294,9 +297,11 @@ impl CommitState {
     }
 
     /// 全部收起，或者全部展开（连收起的目录一起展开）。
-    pub(super) fn collapse_all(&mut self, collapse: bool) {
-        self.collapsed = [collapse; CommitGroup::COUNT];
-        if !collapse {
+    pub(super) fn collapse_all(&mut self, root: Option<&Path>, collapse: bool) {
+        if collapse {
+            self.collapsed = self.groups_for(root).into_iter().collect();
+        } else {
+            self.collapsed.clear();
             self.forget_dirs();
             self.other_collapsed_dirs.clear();
         }
@@ -305,7 +310,7 @@ impl CommitState {
 
     /// 清除收起的目录记录（换了目录，它们是旧仓库的）。
     pub(in crate::app) fn forget_dirs(&mut self) {
-        self.collapsed_dirs.iter_mut().for_each(HashSet::clear);
+        self.collapsed_dirs.clear();
         self.layout += 1;
     }
 
@@ -325,13 +330,18 @@ impl CommitState {
         on.then_some(true)
     }
 
-    /// 一组的勾选状态，含义同 [`CommitState::members_state`]。
-    pub fn group_state(&self, status: &Status, group: CommitGroup) -> Option<bool> {
+    /// 仓库 `root` 中一组的勾选状态，含义同 [`CommitState::members_state`]。
+    pub fn group_state_in(
+        &self,
+        root: Option<&Path>,
+        status: &Status,
+        group: CommitGroup,
+    ) -> Option<bool> {
         self.tri_state(
             status
                 .entries
                 .iter()
-                .filter(|e| group.holds(e, self.staging)),
+                .filter(|e| self.group_holds(root, group, e)),
         )
     }
 
@@ -343,23 +353,27 @@ impl CommitState {
 
     /// 排列表：每组一行标题，没收起的组下面按目录排成树（或者平铺）。
     ///
-    /// 空的组不显示。`root` 是仓库的根目录，文件的路径按它算相对路径。
+    /// 无自定义列表时空的组不显示；存在自定义列表时，默认列表和各自定义列表即使为空也显示，
+    /// 以便切换活动列表或移入文件。`root` 是仓库的根目录，文件的路径按它算相对路径。
     pub(in crate::app::git) fn build_rows(&self, status: &Status, root: &Path) -> CommitRows {
         let mut out = CommitRows::default();
-        for group in CommitGroup::ALL {
+        let has_custom = !self.staging && self.has_custom_changelists(root);
+        for group in self.groups_for(Some(root)) {
             let files: Vec<(usize, &Path)> = status
                 .entries
                 .iter()
                 .enumerate()
-                .filter(|(_, e)| group.holds(e, self.staging))
+                .filter(|(_, e)| self.group_holds(Some(root), group, e))
                 .map(|(i, e)| (i, e.path.strip_prefix(root).unwrap_or(&e.path)))
                 .collect();
-            if files.is_empty() {
+            let keep_empty =
+                has_custom && matches!(group, CommitGroup::Changes | CommitGroup::Custom(_));
+            if files.is_empty() && !keep_empty {
                 continue;
             }
             out.push_group(group);
             let start = out.members.len();
-            if self.collapsed[group.index()] {
+            if self.collapsed.contains(&group) {
                 out.members.extend(files.iter().map(|&(index, _)| index));
             } else if self.flat {
                 // 平铺：每个文件一行，按选定的方式排。
@@ -369,7 +383,7 @@ impl CommitState {
             } else {
                 self.push_level(status, group, Path::new(""), files, 0, &mut out);
             }
-            out.groups[group.index()] = start..out.members.len();
+            out.groups.push((group, start..out.members.len()));
         }
         out
     }
@@ -421,7 +435,7 @@ impl CommitState {
             } else {
                 self.push_level(status, group, &full, sub, depth + 1, out);
             }
-            out.dirs[group.index()].insert(full, start..out.members.len());
+            out.dirs.insert((group, full), start..out.members.len());
         }
         self.sort_files(status, &mut files);
         out.push_files(&files, group, depth);

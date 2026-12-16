@@ -180,9 +180,12 @@ impl App {
                 let Some(status) = self.git.status.as_ref() else {
                     return;
                 };
-                let on = self.git.commit.group_state(status, group) != Some(true);
-                let staging = self.git.commit.staging();
-                let held = status.entries.iter().filter(|e| group.holds(e, staging));
+                let root = self.git.root.as_deref();
+                let on = self.git.commit.group_state_in(root, status, group) != Some(true);
+                let held = status
+                    .entries
+                    .iter()
+                    .filter(|e| self.git.commit.group_holds(root, group, e));
                 let paths: Vec<PathBuf> = held.map(|e| e.path.clone()).collect();
                 self.set_commit_checked(&paths, on);
             }
@@ -249,11 +252,16 @@ impl App {
                     self.open_path(&path);
                     self.set_focus(Focus::Editor);
                 } else {
-                    self.set_commit_cursor(&path, row);
-                    if preview {
-                        self.remember_conflict_preview(path.clone());
+                    // 勾选式且存在自定义变更列表时，按住拖动可将文件移至其他列表；
+                    // 按在多选中的某一行上时暂缓缩窄选区，松开未拖动再按单击选中。
+                    let deferred = !conflicted && self.begin_commit_drag(i, row);
+                    if !deferred {
+                        self.set_commit_cursor(&path, row);
+                        if preview {
+                            self.remember_conflict_preview(path.clone());
+                        }
+                        self.select_commit_file(path);
                     }
-                    self.select_commit_file(path);
                 }
             }
             CommitTarget::Sticky(row, level) => {

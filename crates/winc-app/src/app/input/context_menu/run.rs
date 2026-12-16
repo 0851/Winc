@@ -52,6 +52,9 @@ impl App {
             MenuTarget::Tree(path) => self.run_tree_command(command, path),
             MenuTarget::Tab(id) => self.run_tab_command(command, id),
             MenuTarget::CommitFile(path) => self.run_commit_file_command(command, path),
+            MenuTarget::CommitGroup(root, group) => {
+                self.run_commit_group_command(command, root, group);
+            }
             MenuTarget::Repository(root) => self.run_repository_command(command, &root),
             // 提交上的分支子菜单：分支按弹出菜单时的列表解释。
             MenuTarget::LogCommit(_) | MenuTarget::HistoryCommit(_)

@@ -968,6 +968,9 @@ impl App {
                 }
             }
         }
+        if !carrying && let Some(root) = self.git.root.clone() {
+            self.git.commit.restore_picks_for(&root);
+        }
         // 先显示上次读取的状态，后台读取完成后再更新，避免提交视图短暂显示「正在读取」。
         let known = self.git.root.as_ref().and_then(|root| {
             self.git
@@ -1325,6 +1328,12 @@ impl App {
                             .as_ref()
                             .is_some_and(|old| old.entries.is_empty() && old.oid == status.oid);
                     let old = self.git.status.replace(status);
+                    if let (Some(root), Some(status)) =
+                        (self.git.root.clone(), self.git.status.as_ref())
+                        && self.git.commit.sync_status_to_active(&root, status)
+                    {
+                        self.persist_changelists(&root);
+                    }
                     if !both_clean {
                         self.git_count_lines();
                     }

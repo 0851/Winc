@@ -75,6 +75,7 @@ impl App {
         }
         if button == MouseButton::Left {
             self.release_tree_item();
+            self.release_commit_item();
             self.release_tab();
         }
 

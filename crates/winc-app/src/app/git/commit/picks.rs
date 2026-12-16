@@ -72,8 +72,15 @@ impl App {
             .filter(|e| paths.contains(&e.path))
             .cloned()
             .collect();
+        let root = self.git.root.clone();
         for entry in &entries {
             self.git.commit.set_checked(entry, on);
+            if let Some(root) = root.as_deref() {
+                self.git.commit.record_pick(root, entry, on);
+            }
+        }
+        if let Some(root) = root.as_deref() {
+            self.persist_changelists(root);
         }
         self.request_redraw();
     }
@@ -96,6 +103,7 @@ impl App {
         let checked: Vec<PathBuf> = (self.git.commit.picked_entries(status))
             .map(|e| e.path.clone())
             .collect();
+        self.git.commit.committed_paths = checked.clone();
         if !self.save_dirty_documents(&checked) {
             return;
         }

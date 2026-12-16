@@ -1284,6 +1284,7 @@ impl App {
     /// 移动鼠标时分隔条、选区、滚动条和标签仍会跟随移动。
     fn drop_drags(&mut self) {
         self.cancel_tree_drag();
+        self.cancel_commit_drag();
         self.cancel_tab_drag();
         self.cancel_terminal_tab_drag();
         self.cancel_markdown_block_drag();

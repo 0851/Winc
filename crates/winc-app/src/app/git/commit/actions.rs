@@ -715,11 +715,11 @@ impl App {
         let Some(status) = self.git.status.as_ref() else {
             return;
         };
-        let staging = self.git.commit.staging();
+        let root = self.git.root.as_deref();
         let paths: Vec<PathBuf> = status
             .entries
             .iter()
-            .filter(|e| group.holds(e, staging))
+            .filter(|e| self.git.commit.group_holds(root, group, e))
             .map(|e| e.path.clone())
             .collect();
         if !paths.is_empty() {
@@ -1011,8 +1011,16 @@ impl App {
                                     (_, intent) => self.run_push_with(intent, others),
                                 }
                             }
-                            // 勾上的都提交了；取消勾选的各处改动还在工作区里，下次重新勾选。
-                            self.git.commit.reset_checks();
+                            // 勾上的都提交了：清理本次提交的路径，保留其他变更列表的未勾选状态。
+                            let committed = std::mem::take(&mut self.git.commit.committed_paths);
+                            if !self.git.commit.staging() {
+                                if self.git.commit.prune_changelist_paths(&root, &committed) {
+                                    self.persist_changelists(&root);
+                                }
+                                self.git.commit.restore_picks_for(&root);
+                            } else {
+                                self.git.commit.reset_checks();
+                            }
                             self.git.commit.amend = false;
                             self.finish_commit_into(&message);
                             self.git.commit.no_verify = false;
@@ -1030,6 +1038,7 @@ impl App {
                                 Some((short, Instant::now() + COMMITTED_SHOWN));
                         }
                         Err(e) => {
+                            self.git.commit.committed_paths.clear();
                             self.git.commit.drop_push_intent();
                             self.git.commit.committed_with.clear();
                             self.git.commit.others_left = 0;

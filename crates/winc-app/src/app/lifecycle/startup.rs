@@ -291,6 +291,7 @@ impl App {
         if needs_rescan {
             app.rescan_tree(|_| {});
         }
+        app.load_changelists_from_state();
         app.prepare_remote_servers(true);
         app
     }

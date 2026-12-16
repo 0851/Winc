@@ -146,6 +146,8 @@ impl App {
             MenuTarget::HistoryCommit(oid)
         } else if let Some(root) = self.commit_repository_target(x, y) {
             MenuTarget::Repository(root)
+        } else if let Some((root, group)) = self.commit_group_target(x, y) {
+            MenuTarget::CommitGroup(root, group)
         } else if let Some(path) = self.commit_context_target(x, y) {
             MenuTarget::CommitFile(path)
         } else if self.in_commit_overflow(x, y) {
@@ -859,9 +861,51 @@ impl App {
                 let has_keys = !self.row_keys(row).is_empty();
                 shortcut_menu(has_keys, self.row_customized(row))
             }
+            MenuTarget::CommitGroup(root, group) => {
+                use MenuCommand::*;
+                use MenuEntry::{Item, Separator};
+                let mut menu = vec![Item(CommitChangelistNew, true)];
+                if self.git.commit.has_custom_changelists(root) {
+                    let is_active = self.git.commit.is_active_group(root, *group);
+                    menu.push(Item(CommitChangelistSetActive, !is_active));
+                }
+                if matches!(group, crate::app::CommitGroup::Custom(_)) {
+                    menu.push(Item(CommitChangelistRename, true));
+                    menu.push(Item(CommitChangelistDelete, true));
+                }
+                let has_files = if self.git.root.as_deref() == Some(root.as_path()) {
+                    self.git.status.as_ref().is_some_and(|s| {
+                        s.entries
+                            .iter()
+                            .any(|e| self.git.commit.group_holds(Some(root), *group, e))
+                    })
+                } else {
+                    false
+                };
+                if has_files {
+                    menu.extend([
+                        Separator,
+                        Item(CommitCheck(true), true),
+                        Item(CommitCheck(false), true),
+                    ]);
+                }
+                menu
+            }
             MenuTarget::CommitFile(_) if self.commit_multi_selected() => {
                 let any_exists = (self.commit_selection().iter()).any(|path| self.may_exist(path));
-                commit_selection_menu(any_exists)
+                let mut menu = commit_selection_menu(any_exists);
+                if !self.git.commit.staging()
+                    && let Some(root) = self.git.root.as_deref()
+                {
+                    let sub = self.changelist_move_submenu(root);
+                    if let Some(at) = menu
+                        .iter()
+                        .position(|e| matches!(e, MenuEntry::Item(MenuCommand::GitRollbackFile, _)))
+                    {
+                        menu.insert(at, sub);
+                    }
+                }
+                menu
             }
             MenuTarget::CommitFile(path) => {
                 // 更改列表中有未跟踪的目录，目录也可以在文件管理器中显示。
@@ -880,6 +924,21 @@ impl App {
                     .position(|e| matches!(e, MenuEntry::Item(MenuCommand::GitRollbackFile, _)));
                 if let Some(at) = at {
                     menu.splice(at..at, stage);
+                }
+                let conflicted = self
+                    .git
+                    .status
+                    .as_ref()
+                    .and_then(|s| s.entries.iter().find(|e| e.path == *path))
+                    .is_some_and(winc_editor::git::Entry::conflicted);
+                if !self.git.commit.staging()
+                    && !conflicted
+                    && let Some(root) = self.git.root.as_deref()
+                    && let Some(at) = menu
+                        .iter()
+                        .position(|e| matches!(e, MenuEntry::Item(MenuCommand::GitRollbackFile, _)))
+                {
+                    menu.insert(at, self.changelist_move_submenu(root));
                 }
                 menu
             }
@@ -1135,7 +1194,9 @@ impl App {
             | MenuTarget::LogCommits(_) => Context::Editor,
             MenuTarget::Terminal(..) | MenuTarget::TerminalTab(_) => Context::Terminal,
             MenuTarget::SearchResult(..) | MenuTarget::SearchDock(_) => Context::Panel,
-            MenuTarget::CommitFile(_) | MenuTarget::Repository(_) => Context::Changes,
+            MenuTarget::CommitFile(_) | MenuTarget::CommitGroup(..) | MenuTarget::Repository(_) => {
+                Context::Changes
+            }
             _ => Context::Other,
         };
         // 状态栏的菜单行为类似弹出式按钮：系统菜单把当前选中的项显示在被点击的位置上（可以超出

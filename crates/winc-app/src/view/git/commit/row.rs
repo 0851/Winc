@@ -181,7 +181,9 @@ fn draw_group_row(
                 | CommitTarget::GroupStage(g)
         ) if g == group
     );
-    if hovered {
+    if app.commit_drag_target() == Some(group) {
+        frame.rect_clipped(shade, RADIUS_ROW, p.selection, list);
+    } else if hovered {
         frame.rect_clipped(shade, RADIUS_ROW, p.hover, list);
     }
     let open = !app.git.commit.group_collapsed(group);
@@ -194,27 +196,46 @@ fn draw_group_row(
     });
     r.checkbox(app, frame, group_check, cy, state);
     // 组标题：小一号的次要色字，右端一个写文件数的小圆角徽标；常态下徽标左侧汇总该组的 `+A −D`。
-    let title = group.title();
+    // 存在自定义变更列表时，活动列表标题用主色并在末尾轻标「· 活动」。
+    let root = app.git.root.as_deref();
+    let active = root.is_some_and(|r| app.git.commit.is_active_group(r, group));
+    let title = app.git.commit.group_title(root, group);
     let title_x = group_check + ICON;
+    let title_color = if active { p.text } else { p.text_muted };
     label(
         frame,
         app,
         app.fonts.ui_small,
         (title_x, band),
-        title,
-        p.text_muted,
+        &title,
+        title_color,
         list,
     );
+    let mut title_w = frame.measure(Font::ui(app.fonts.ui_small), &title);
+    if active {
+        let tag = format!(" · {}", t!("git-changelist-active"));
+        label(
+            frame,
+            app,
+            app.fonts.ui_small,
+            (title_x + title_w, band),
+            &tag,
+            p.text_dim,
+            list,
+        );
+        title_w += frame.measure(Font::ui(app.fonts.ui_small), &tag);
+    }
     let count = members.len().to_string();
     let tail = count_tail(app, frame, &count);
     draw_count_pill(app, frame, band, &count, list);
-    if let Some(actions) = group_row_actions(group, r.staging).filter(|_| hovered) {
+    if let Some(actions) =
+        group_row_actions(group, r.staging).filter(|_| hovered && !members.is_empty())
+    {
         let strip = actions_home(band, actions.len(), tail);
         draw_row_actions(app, frame, (strip, actions), list, hits);
     } else if group != CommitGroup::Conflicts {
         let entries = members.iter().filter_map(|&idx| status.entries.get(idx));
         let stats = group_line_stats(status, entries, r.staging, group == CommitGroup::Staged);
-        let title_w = frame.measure(Font::ui(app.fonts.ui_small), title);
         if let Some(stat) = LineStatLayout::place(
             app,
             frame,

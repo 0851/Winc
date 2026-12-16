@@ -13,16 +13,24 @@ impl App {
         &self,
     ) -> Vec<crate::app::input::context_menu::MenuEntry> {
         use crate::app::input::context_menu::MenuEntry;
-        // 没有文件的组不显示，不算在内。
+        // 没有文件的组不显示，不算在内（存在自定义变更列表时默认列表和自定义列表始终显示）。
+        let root = self.git.root.as_deref();
         let shown = || {
             let status = self.git.status.as_ref();
-            CommitGroup::ALL.into_iter().filter(move |group| {
-                status.is_some_and(|s| {
-                    s.entries
-                        .iter()
-                        .any(|e| group.holds(e, self.git.commit.staging()))
+            let has_custom = !self.git.commit.staging()
+                && root.is_some_and(|r| self.git.commit.has_custom_changelists(r));
+            self.git
+                .commit
+                .groups_for(root)
+                .into_iter()
+                .filter(move |&group| {
+                    (has_custom && matches!(group, CommitGroup::Changes | CommitGroup::Custom(_)))
+                        || status.is_some_and(|s| {
+                            s.entries
+                                .iter()
+                                .any(|e| self.git.commit.group_holds(root, group, e))
+                        })
                 })
-            })
         };
         let others_collapsed = !self.commit_shows_others()
             || self
@@ -33,7 +41,12 @@ impl App {
         let all_collapsed =
             shown().all(|group| self.git.commit.group_collapsed(group)) && others_collapsed;
         let all_expanded = shown().all(|group| !self.git.commit.group_collapsed(group))
-            && self.git.commit.collapsed_dirs.iter().all(HashSet::is_empty)
+            && self
+                .git
+                .commit
+                .collapsed_dirs
+                .values()
+                .all(HashSet::is_empty)
             && self.git.commit.other_folds.is_empty()
             && self.git.commit.other_collapsed_dirs.is_empty();
         let busy = self.git.branch.running.is_some();
@@ -117,6 +130,8 @@ impl App {
             vec![
                 MenuEntry::Item(MenuCommand::CommitCheckAll(true), changed),
                 MenuEntry::Item(MenuCommand::CommitCheckAll(false), changed),
+                MenuEntry::Separator,
+                MenuEntry::Item(MenuCommand::CommitChangelistNew, self.git.root.is_some()),
             ]
         };
         changes.push(MenuEntry::Separator);
@@ -320,6 +335,11 @@ impl App {
                 self.set_commit_checked(&paths, on);
             }
             MenuCommand::CommitDiscardChecked => self.confirm_discard_checked(),
+            MenuCommand::CommitChangelistNew => {
+                if let Some(root) = self.git.root.clone() {
+                    self.open_new_changelist_prompt(root, Vec::new());
+                }
+            }
             MenuCommand::CommitDiscardAll => {
                 let entries = self.git.status.iter().flat_map(|s| &s.entries);
                 let tracked = entries.filter(|e| !e.untracked() && !e.conflicted());
@@ -356,7 +376,8 @@ impl App {
     /// 全部折叠或全部展开提交视图中的仓库、分组与目录。
     pub(super) fn set_all_commit_collapsed(&mut self, collapse: bool) {
         if !collapse {
-            self.git.commit.collapse_all(false);
+            let root = self.git.root.clone();
+            self.git.commit.collapse_all(root.as_deref(), false);
             self.git.commit.other_folds.clear();
             self.git.commit.motion = None;
             self.git.commit.fold_motion = None;
@@ -365,15 +386,19 @@ impl App {
         }
         // 先在展开状态下扫描当前仓库的所有目录，连同分组一并记为折叠。
         if let (Some(status), Some(root)) = (self.git.status.as_ref(), self.git.root.as_deref()) {
-            let saved_groups = self.git.commit.collapsed;
+            let saved_groups = std::mem::take(&mut self.git.commit.collapsed);
             let saved_dirs = std::mem::take(&mut self.git.commit.collapsed_dirs);
-            self.git.commit.collapsed = [false; CommitGroup::COUNT];
             let all = self.git.commit.build_rows(status, root);
             self.git.commit.collapsed = saved_groups;
             self.git.commit.collapsed_dirs = saved_dirs;
             for row in all.iter() {
                 if let CommitRow::Dir { group, dir, .. } = row {
-                    self.git.commit.collapsed_dirs[group.index()].insert(dir.clone());
+                    self.git
+                        .commit
+                        .collapsed_dirs
+                        .entry(*group)
+                        .or_default()
+                        .insert(dir.clone());
                 }
             }
         }
@@ -403,11 +428,7 @@ impl App {
                 .collect();
             for repo in repos {
                 self.git.commit.other_folds.insert((repo.clone(), None));
-                for group in [
-                    OtherGroup::Staged,
-                    OtherGroup::Changes,
-                    OtherGroup::Untracked,
-                ] {
+                for group in self.git.commit.other_groups_for(&repo) {
                     self.git
                         .commit
                         .other_folds
@@ -416,7 +437,8 @@ impl App {
             }
             self.git.commit.quiet_open = Some(false);
         }
-        self.git.commit.collapse_all(true);
+        let root = self.git.root.clone();
+        self.git.commit.collapse_all(root.as_deref(), true);
         self.git.commit.motion = None;
         self.git.commit.fold_motion = None;
         self.git.commit.scroll = self.git.commit.scroll.min(self.commit_max_scroll());
@@ -443,6 +465,16 @@ impl App {
                 }
                 MenuCommand::GitRollbackFile => self.confirm_commit_rollback(paths),
                 MenuCommand::GitStashFiles => self.ask_stash_files(paths),
+                MenuCommand::CommitChangelistNew => {
+                    if let Some(root) = self.git.root.clone() {
+                        self.open_new_changelist_prompt(root, paths);
+                    }
+                }
+                MenuCommand::CommitChangelistMove(target) => {
+                    if let Some(root) = self.git.root.clone() {
+                        self.move_paths_to_changelist(root, paths, target);
+                    }
+                }
                 MenuCommand::CommitCheck(on) => self.set_commit_checked(&paths, on),
                 MenuCommand::CopyPath => self.copy_paths(&paths, false),
                 MenuCommand::CopyRelativePath => self.copy_paths(&paths, true),
@@ -461,6 +493,16 @@ impl App {
             }
             MenuCommand::GitRollbackFile => self.confirm_commit_rollback(vec![path]),
             MenuCommand::GitStashFiles => self.ask_stash_files(vec![path]),
+            MenuCommand::CommitChangelistNew => {
+                if let Some(root) = self.git.root.clone() {
+                    self.open_new_changelist_prompt(root, vec![path]);
+                }
+            }
+            MenuCommand::CommitChangelistMove(target) => {
+                if let Some(root) = self.git.root.clone() {
+                    self.move_paths_to_changelist(root, vec![path], target);
+                }
+            }
             MenuCommand::CommitCheck(on) => self.set_commit_checked(&[path], on),
             MenuCommand::GitIgnore(file, kind) => self.git_ignore(&path, file, kind),
             MenuCommand::CopyPath | MenuCommand::CopyRelativePath => {
@@ -473,6 +515,77 @@ impl App {
             MenuCommand::RevealInTree => {
                 self.show_files();
                 self.reveal_path(&path);
+            }
+            _ => {}
+        }
+        self.request_redraw();
+    }
+
+    /// 构造「移动到变更列表 ▸」子菜单。
+    pub(in crate::app) fn changelist_move_submenu(
+        &self,
+        root: &Path,
+    ) -> crate::app::input::context_menu::MenuEntry {
+        use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+        let mut items = Vec::new();
+        if let Some(data) = self.git.commit.repo_changelists(root)
+            && data.has_custom()
+        {
+            items.push(MenuEntry::Item(
+                MenuCommand::CommitChangelistMove(None),
+                true,
+            ));
+            for list in &data.lists {
+                items.push(MenuEntry::Item(
+                    MenuCommand::CommitChangelistMove(Some(list.id)),
+                    true,
+                ));
+            }
+            items.push(MenuEntry::Separator);
+        }
+        items.push(MenuEntry::Item(MenuCommand::CommitChangelistNew, true));
+        MenuEntry::Submenu(t!("git-changelist-move-to").to_owned(), items)
+    }
+
+    /// 提交视图分组标题行右键菜单选了 `command`。
+    pub(in crate::app) fn run_commit_group_command(
+        &mut self,
+        command: crate::app::input::context_menu::MenuCommand,
+        root: PathBuf,
+        group: CommitGroup,
+    ) {
+        use crate::app::input::context_menu::MenuCommand;
+        match command {
+            MenuCommand::CommitChangelistNew => self.open_new_changelist_prompt(root, Vec::new()),
+            MenuCommand::CommitChangelistSetActive => {
+                let id = match group {
+                    CommitGroup::Custom(id) => Some(id),
+                    _ => None,
+                };
+                self.set_active_changelist(root, id);
+            }
+            MenuCommand::CommitChangelistRename => {
+                if let CommitGroup::Custom(id) = group {
+                    self.open_rename_changelist_prompt(root, id);
+                }
+            }
+            MenuCommand::CommitChangelistDelete => {
+                if let CommitGroup::Custom(id) = group {
+                    self.delete_changelist(root, id);
+                }
+            }
+            MenuCommand::CommitCheck(on) => {
+                if self.git.root.as_deref() == Some(root.as_path())
+                    && let Some(status) = self.git.status.as_ref()
+                {
+                    let paths: Vec<PathBuf> = status
+                        .entries
+                        .iter()
+                        .filter(|e| self.git.commit.group_holds(Some(&root), group, e))
+                        .map(|e| e.path.clone())
+                        .collect();
+                    self.set_commit_checked(&paths, on);
+                }
             }
             _ => {}
         }

@@ -303,6 +303,9 @@ impl App {
     pub(in crate::app) fn apply_staging_view(&mut self) {
         let on = self.config.git_staging_area == Some(true);
         self.git.commit.set_staging(on);
+        if !on && let Some(root) = self.git.root.clone() {
+            self.git.commit.restore_picks_for(&root);
+        }
         self.sync_index_texts();
         // 没有选过「显示全部仓库」时它随样式开关：换到列出其他仓库的样式后读它们的状态。
         if self.commit_shows_others() {
