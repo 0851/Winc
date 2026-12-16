@@ -260,6 +260,8 @@ pub struct CompletionItem {
     pub text_edit: Option<CompletionEdit>,
     /// 应用候选时附带的编辑。
     pub additional_text_edits: Vec<TextEdit>,
+    /// 应用候选之后要由服务器执行的命令。
+    pub command: Option<ServerCommand>,
     /// 服务器允许查询详情时保留的原始候选，供再次发送时带上未解码的字段。
     pub(crate) original: Option<OriginalItem>,
 }
@@ -717,6 +719,10 @@ pub(crate) fn completion_item(
             .field("additionalTextEdits")
             .and_then(|edits| list(edits, self::text_edit))
             .unwrap_or_default(),
+        command: value
+            .field("command")
+            .filter(|v| v.0.starts_with('{'))
+            .and_then(interactive::command),
         original: original.map(|message| {
             let start = value.0.as_ptr() as usize - message.as_ptr() as usize;
             OriginalItem {

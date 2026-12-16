@@ -83,6 +83,49 @@ fn snippet_lsp_inserts_before_resolve_and_adds_late_imports() {
     }
 }
 
+/// 候选附带的命令只在服务器声明可执行时发送，且发送之前服务器已收到插入候选的修改。
+#[test]
+fn completion_command_runs_only_when_the_server_declares_it() {
+    let edit = r#""textEdit":{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":7}},"newText":"mainland"}"#;
+    // 候选在补充应答处理之后执行命令。
+    for (name, command, sent) in [
+        ("resolved", "sample.fix", true),
+        ("client", "editor.action.triggerSuggest", false),
+    ] {
+        let item = format!(
+            r#"{{"label":"mainland","kind":3,{edit},"command":{{"title":"Apply","command":"{command}","arguments":[1]}}}}"#,
+        );
+        let (mut app, dir, trace) = fixture(&format!("lsp-command-{name}"), &item, None);
+        accept(&mut app);
+        if sent {
+            wait_for(&mut app, |_| {
+                methods(&trace)
+                    .iter()
+                    .any(|m| m == "workspace/executeCommand")
+            });
+        } else {
+            wait_for(&mut app, |app| text(app).starts_with("// imported\n"));
+        }
+        app.stop_all_lsp();
+        wait_for(&mut app, |app| !app.lsp_running());
+        let methods = methods(&trace);
+        let position = |method: &str| methods.iter().position(|m| m == method);
+        assert_eq!(
+            position("workspace/executeCommand").is_some(),
+            sent,
+            "{name}"
+        );
+        if sent {
+            assert!(
+                position("textDocument/didChange") < position("workspace/executeCommand"),
+                "{name}"
+            );
+        }
+        drop(app);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 #[test]
 fn equivalent_command_forms_request_completion_once() {
     use winc_config::{Config, Json};

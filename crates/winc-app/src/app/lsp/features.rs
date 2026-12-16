@@ -674,9 +674,11 @@ impl App {
             }
             // 主编辑已经插入，附加修改映射过此后的输入，不要求版本和选区未变。
             Feature::ResolveCompletion(resolving) => {
-                if let Ok(Response::Resolved(item)) = result {
-                    self.lsp_completion_resolved(*resolving, encoding, *item);
-                }
+                let item = match result {
+                    Ok(Response::Resolved(item)) => Some(*item),
+                    _ => None,
+                };
+                self.lsp_completion_resolved(*resolving, encoding, item);
                 return;
             }
             Feature::ResolveSnippet(pending) => {
