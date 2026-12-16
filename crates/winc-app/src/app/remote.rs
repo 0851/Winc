@@ -40,8 +40,6 @@ use crate::askpass::{Listener, Question};
 use crate::layout::DialogPart;
 
 pub(crate) use shell_setup::{Setup, prepare_scripts, script_root, shell_pending, shells};
-#[cfg(all(test, unix))]
-pub(crate) use shell_setup::{set_script_root, set_shells};
 
 /// 取得目录在远端的真实路径的脚本，参数是用户输入的目录或项目文件。
 ///
@@ -562,9 +560,7 @@ fn connect(
         let done: Box<dyn Fn() + Send> = Box::new(move || notify(Signal::Shells));
         done
     });
-    let setup = Setup::begin(target, done);
-    remote::register(target.clone(), connection);
-    setup.start(deploy.dir, integrate);
+    Setup::begin(target, done).start(connection, deploy.dir, integrate);
     Ok(())
 }
 
