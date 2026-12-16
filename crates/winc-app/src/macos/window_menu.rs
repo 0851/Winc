@@ -177,3 +177,73 @@ pub fn add_window_menus(open: impl Fn() + Send + Sync + 'static) {
         }
     }
 }
+
+/// 按当前界面语言刷新「窗口」菜单和程序坞菜单中的标题。
+///
+/// 只能在主线程调用。
+pub fn relocalize_window_menus() {
+    use super::files::ns_string;
+
+    // SAFETY: `NSApplication`、`NSMenu`、`NSMenuItem` 均为 AppKit 公开 API，在主线程调用，
+    // 取出的指针先判空再使用，标题字符串由 `ns_string` 创建并在 `setTitle:` 调用期间保持有效。
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let Some(app) = app.as_ref() else {
+            return;
+        };
+        let windows_menu: *mut AnyObject = msg_send![app, windowsMenu];
+        if let Some(windows_menu) = windows_menu.as_ref() {
+            if let Some(title) = ns_string(winc_i18n::t!("menu-window")) {
+                let () = msg_send![windows_menu, setTitle: &*title];
+                let main_menu: *mut AnyObject = msg_send![app, mainMenu];
+                if let Some(main_menu) = main_menu.as_ref() {
+                    let count: isize = msg_send![main_menu, numberOfItems];
+                    for index in 0..count {
+                        let item: *mut AnyObject = msg_send![main_menu, itemAtIndex: index];
+                        if let Some(item) = item.as_ref() {
+                            let sub: *mut AnyObject = msg_send![item, submenu];
+                            if std::ptr::eq(sub, windows_menu) {
+                                let () = msg_send![item, setTitle: &*title];
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            let count: isize = msg_send![windows_menu, numberOfItems];
+            for index in 0..count {
+                let item: *mut AnyObject = msg_send![windows_menu, itemAtIndex: index];
+                let Some(item) = item.as_ref() else {
+                    continue;
+                };
+                let action: Option<Sel> = msg_send![item, action];
+                let title = match action.and_then(|s| s.name().to_str().ok()) {
+                    Some("performMiniaturize:") => Some(winc_i18n::t!("menu-window-minimize")),
+                    Some("performZoom:") => Some(winc_i18n::t!("menu-window-zoom")),
+                    Some("arrangeInFront:") => {
+                        Some(winc_i18n::t!("menu-window-bring-all-to-front"))
+                    }
+                    _ => None,
+                };
+                if let Some(title) = title.and_then(ns_string) {
+                    let () = msg_send![item, setTitle: &*title];
+                }
+            }
+        }
+        if let Some(dock) = DOCK_MENU.get() {
+            let count: isize = msg_send![&*dock.0, numberOfItems];
+            for index in 0..count {
+                let item: *mut AnyObject = msg_send![&*dock.0, itemAtIndex: index];
+                let Some(item) = item.as_ref() else {
+                    continue;
+                };
+                let action: Option<Sel> = msg_send![item, action];
+                if action.is_some_and(|s| s == Sel::register(NEW_WINDOW_ACTION))
+                    && let Some(title) = ns_string(winc_i18n::t!("cmd-new-window"))
+                {
+                    let () = msg_send![item, setTitle: &*title];
+                }
+            }
+        }
+    }
+}

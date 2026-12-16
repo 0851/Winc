@@ -740,7 +740,11 @@ const SERVICE_TITLE: &str = "Open in Winc";
 
 /// 写入各语言的服务名（`<语言>.lproj/ServicesMenu.strings`），系统按用户的首选语言显示。
 fn write_services_menu(resources: &Path) -> Result<(), String> {
-    for (language, title) in [("en", SERVICE_TITLE), ("zh-Hans", "在 Winc 中打开")] {
+    for (language, title) in [
+        ("en", SERVICE_TITLE),
+        ("zh-Hans", "在 Winc 中打开"),
+        ("zh-Hant", "在 Winc 中開啟"),
+    ] {
         let dir = resources.join(format!("{language}.lproj"));
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}：{e}", dir.display()))?;
         let file = dir.join("ServicesMenu.strings");
@@ -1246,8 +1250,16 @@ fn info_plist(
 			</array>
 		</dict>
 	</array>
+	<key>CFBundleAllowMixedLocalizations</key>
+	<false/>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>zh_CN</string>
+	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>zh-Hans</string>
+		<string>zh-Hant</string>
+	</array>
 	<key>CFBundleDisplayName</key>
 	<string>{APP_NAME}</string>
 	<key>CFBundleExecutable</key>
@@ -1280,4 +1292,37 @@ fn info_plist(
 </plist>
 "#
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn info_plist_declares_english_development_region_and_supported_localizations() {
+        let plist = info_plist("0.3.601", &sparkle::UpdateConfig::default(), "arm64", false);
+        assert!(
+            plist.contains("<key>CFBundleDevelopmentRegion</key>\n\t<string>en</string>"),
+            "CFBundleDevelopmentRegion must be en"
+        );
+        assert!(!plist.contains("<string>zh_CN</string>"));
+        for lang in ["en", "zh-Hans", "zh-Hant"] {
+            assert!(
+                plist.contains(&format!("<string>{lang}</string>")),
+                "missing localization {lang}"
+            );
+        }
+    }
+
+    #[test]
+    fn services_menu_writes_all_supported_lproj_directories() {
+        let dir = std::env::temp_dir().join(format!("winc-xtask-lproj-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_services_menu(&dir).unwrap();
+        for lang in ["en", "zh-Hans", "zh-Hant"] {
+            let strings = dir.join(format!("{lang}.lproj/ServicesMenu.strings"));
+            assert!(strings.is_file(), "missing {}", strings.display());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

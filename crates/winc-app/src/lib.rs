@@ -311,6 +311,10 @@ pub fn run() {
         Vec::new()
     };
 
+    // 在初始化 NSApplication 之前把界面语言同步到 AppleLanguages，使系统面板、菜单与 Sparkle 一致。
+    #[cfg(target_os = "macos")]
+    macos::sync_apple_languages(config.language.unwrap_or_default());
+
     let mut builder = EventLoop::<Envelope>::with_user_event();
 
     // 测量时静默运行：`Accessory` 策略下应用不出现在程序坞和 ⌘Tab 中，也不占用菜单栏；
