@@ -80,6 +80,7 @@ pub(super) const EDITOR: &[Field] = &[
         },
         write: |config| config.tab_width.map(|width| Json::Number(width as f64)),
     },
+    bool_field!("insertSpaces", insert_spaces),
     Field {
         key: "maxTabs",
         hint: Hint::Number,

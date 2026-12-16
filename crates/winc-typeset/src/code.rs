@@ -22,6 +22,7 @@ impl Cx<'_, '_> {
         y: f32,
         width: f32,
         out: &mut Vec<Item>,
+        scrolls: &mut Vec<Scroller>,
     ) -> Flow {
         let pad = self.base;
         let size = self.base * 0.85;
@@ -34,21 +35,29 @@ impl Cx<'_, '_> {
             false => 0.0,
         };
         let room = (width - pad * 2.0 - gutter).max(size);
+        let code_x = x + pad + gutter;
         // 与语言按钮的标签用同一套识别（`fence`）：别名、扩展名写法的代码块同样着色。
         let language = winc_syntax::fence(lang);
         let tokens = language.map_or_else(Vec::new, |l| winc_syntax::highlight_block(l, text));
+        // 背景先占位，最后填入最终高度；这样背景和行号都位于可滚动区间之前，保持固定。
         let bg_at = out.len();
+        out.push(Item::Fill {
+            rect: Rect::new(x, y, width, 0.0),
+            color: self.colors.code_block,
+            radius: 6.0,
+        });
         let char_start = self.chars;
         let mut top = y + pad;
         let mut first_baseline = None;
         let row = Row {
-            room,
+            room: if self.code_wrap { room } else { f32::INFINITY },
             size,
             line_h,
             ascent: m.ascent,
             descent: m.descent,
         };
         let mut line_start = 0;
+        let mut pieces = Vec::with_capacity(count);
         for (n, line) in text.split('\n').enumerate() {
             let source = map.source(line_start).and_then(|s| u32::try_from(s).ok());
             line_start += line.len() + 1;
@@ -57,11 +66,11 @@ impl Cx<'_, '_> {
             let baseline = top + piece.first_baseline.unwrap_or(0.0);
             first_baseline.get_or_insert(baseline);
             if self.line_numbers {
-                // 行号右对齐，不属于块文字：不能选中，也不随复制带出。
+                // 行号右对齐，不属于块文字：不能选中，也不随复制带出，横向滚动时固定在左侧。
                 let number = (n + 1).to_string();
                 let w = number.len() as f32 * m.cell;
                 out.push(Item::Text {
-                    x: x + pad + gutter - m.cell - w,
+                    x: code_x - m.cell - w,
                     baseline,
                     text: number.into(),
                     font: Font::mono(size),
@@ -71,25 +80,34 @@ impl Cx<'_, '_> {
                     span: None,
                 });
             }
-            self.paste(&piece, x + pad + gutter, top, source, out);
-            top += piece.height;
+            pieces.push((piece, top, source));
+            top += pieces.last().map_or(0.0, |(p, ..)| p.height);
         }
-        let height = top + pad - y;
+        let scroll_start = out.len();
+        for (piece, line_top, source) in pieces {
+            self.paste(&piece, code_x, line_top, source, out);
+        }
+        let scroll_end = out.len();
+        let mut height = top + pad - y;
+        if !self.code_wrap {
+            height += push_code_scroller(
+                out,
+                scroll_start..scroll_end,
+                Rect::new(code_x, y, room, height),
+                self.colors.code_block,
+                scrolls,
+            );
+        }
         let rect = Rect::new(x, y, width, height);
-        out.insert(
-            bg_at,
-            Item::Fill {
-                rect,
-                color: self.colors.code_block,
-                radius: 6.0,
-            },
-        );
+        if let Item::Fill { rect: bg, .. } = &mut out[bg_at] {
+            *bg = rect;
+        }
         let char_end = if self.chars > char_start && self.text.ends_with('\n') {
             self.chars - 1
         } else {
             self.chars
         };
-        // 放在代码后面：按钮盖在文字上。
+        // 放在代码后面且在可滚动区间之外：按钮盖在文字上且不随代码横向滚动。
         out.push(Item::Code {
             rect,
             text: text.into(),
@@ -253,6 +271,33 @@ struct Run {
     color: Option<Color>,
     /// 在原文中的位置。
     source: Option<u32>,
+}
+
+/// 未折行的代码块超出显示宽度 `rect.w` 时登记横向滚动区域，返回底部新增的滚动条高度。
+pub(super) fn push_code_scroller(
+    items: &[Item],
+    range: std::ops::Range<usize>,
+    rect: Rect,
+    bg: Color,
+    scrolls: &mut Vec<Scroller>,
+) -> f32 {
+    let max_right = items[range.clone()]
+        .iter()
+        .map(Item::span_x)
+        .map(|(_, right)| right)
+        .fold(rect.x, f32::max);
+    let content = (max_right - rect.x).max(0.0);
+    if content <= rect.w + 0.5 {
+        return 0.0;
+    }
+    scrolls.push(Scroller {
+        items: u32::try_from(range.start).unwrap_or(u32::MAX)
+            ..u32::try_from(range.end).unwrap_or(u32::MAX),
+        rect: Rect::new(rect.x, rect.y, rect.w, rect.h + SCROLL_BAR_ROOM),
+        content,
+        bg: Some(bg),
+    });
+    SCROLL_BAR_ROOM
 }
 
 /// 返回一行的着色范围。

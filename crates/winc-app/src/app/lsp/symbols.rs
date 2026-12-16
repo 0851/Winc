@@ -199,7 +199,7 @@ impl App {
         index(&mut entry.blocks);
         self.lsp.symbols.cache.insert(id, entry);
         if self.editor.active().is_some_and(|doc| doc.id == id) {
-            self.caches.sticky_cache = None;
+            self.caches.sticky_cache.clear();
             self.outline_source_changed();
             if self.overlays.picker.open && self.picker_lists_symbols() {
                 self.replace_lsp_symbols();

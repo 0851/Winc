@@ -863,16 +863,20 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         t!("common-dialog-location"),
     ];
     for (rect, text) in layout.labels.iter().zip(labels) {
-        let w = frame.measure(Font::ui(app.fonts.ui), text);
-        ui_text(
-            frame,
-            app,
-            rect.right() - w,
-            *rect,
-            text,
-            p.text_muted,
-            card,
-        );
+        if plugin_git {
+            ui_text_small(frame, app, rect.x, *rect, text, p.text_muted, card);
+        } else {
+            let w = frame.measure(Font::ui(app.fonts.ui), text);
+            ui_text(
+                frame,
+                app,
+                rect.right() - w,
+                *rect,
+                text,
+                p.text_muted,
+                card,
+            );
+        }
     }
     draw_field(
         app,
@@ -917,14 +921,40 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             let fraction = f32::from(percent) / 100.0;
             draw_progress_button(app, frame, layout.confirm, &text, fraction);
         }
+        None if running && !new_plugin => {
+            let confirm = t!("git-clone-running");
+            frame.rounded(layout.confirm, RADIUS_ROW, p.accent.alpha(0.12));
+            let tw = frame.measure(Font::ui(app.fonts.ui), confirm);
+            let total = 18.0 + tw;
+            let start = (center(layout.confirm).0 - total / 2.0).max(layout.confirm.x + 8.0);
+            icons::refresh_turned(
+                frame,
+                (start + 6.0, center(layout.confirm).1),
+                icons::spin_turn(),
+                p.accent,
+                layout.confirm,
+            );
+            ui_text(
+                frame,
+                app,
+                start + 18.0,
+                layout.confirm,
+                confirm,
+                p.accent,
+                layout.confirm,
+            );
+        }
         None => {
-            let confirm = if running && !new_plugin {
-                t!("git-clone-running")
-            } else {
-                plan.confirm
-            };
             let enabled = plan.enabled && !running;
-            draw_action(app, frame, layout.confirm, confirm, true, enabled, hover);
+            draw_action(
+                app,
+                frame,
+                layout.confirm,
+                plan.confirm,
+                true,
+                enabled,
+                hover,
+            );
         }
     }
     if let Some(error) = error {

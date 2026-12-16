@@ -860,15 +860,7 @@ pub(super) fn draw_hints(
     for ((key, label), (cap_w, _)) in items.iter().zip(&widths).take(count) {
         let cap = Rect::new(x, (row.y + (row.h - CAP_H) / 2.0).round(), *cap_w, CAP_H);
         frame.rect_clipped(cap, 4.0, p.selected_inactive, clip);
-        caps_label(
-            frame,
-            app,
-            size,
-            (cap.x + CAP_PAD, cap),
-            key,
-            p.text_muted,
-            clip,
-        );
+        ui_text_small(frame, app, cap.x + CAP_PAD, cap, key, p.text_muted, clip);
         x = ui_text_small(frame, app, cap.right() + 5.0, row, label, p.text_dim, clip) + GAP;
     }
 }

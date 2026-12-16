@@ -33,6 +33,15 @@ pub(crate) fn readme_url(full_name: &str) -> Option<String> {
     ))
 }
 
+/// 返回仓库 `full_name` 经 `raw.githubusercontent.com` 直取 `README.md` 的地址（供市场右侧
+/// 详情内联预览使用，走 CDN 且不消耗 GitHub REST API 限额），名称无效时返回 `None`。
+pub(crate) fn raw_readme_url(full_name: &str) -> Option<String> {
+    let (owner, name) = repo_parts(full_name)?;
+    Some(format!(
+        "https://raw.githubusercontent.com/{owner}/{name}/HEAD/README.md"
+    ))
+}
+
 /// 把取回的说明原文 `body` 转为文字。
 ///
 /// # Errors
@@ -48,6 +57,13 @@ pub(crate) fn parse_readme(body: Vec<u8>) -> Result<String, CommunityError> {
 
 fn fetch_readme(url: &str) -> Result<String, CommunityError> {
     super::github::api_get(url, &[RAW_MEDIA_TYPE], FETCH_TIMEOUT, MAX_README_BYTES)
+        .and_then(parse_readme)
+}
+
+/// 经 `raw.githubusercontent.com` 拉取 `README.md`，不携带令牌也不计入 GitHub API 速率限制。
+fn fetch_raw_readme(url: &str) -> Result<String, CommunityError> {
+    crate::web::fetch_with(url, &[], FETCH_TIMEOUT, Some(MAX_README_BYTES))
+        .map_err(|failure| CommunityError::from_fetch(failure, false))
         .and_then(parse_readme)
 }
 
@@ -119,6 +135,55 @@ impl App {
             let event = PluginDocEvent::CommunityReadme(id, fetch_readme(&url));
             let _ = proxy.send_event(UserEvent::PluginDoc(Box::new(event)));
         });
+    }
+
+    /// 为市场右侧详情按需在后台经 `raw.githubusercontent.com` 加载并解析第 `index` 个社区插件的
+    /// `README.md`（不消耗 GitHub API 限额，后台解析减少主线程卡顿，带 16 条内存缓存上限）。
+    pub(in crate::app) fn ensure_community_inline_readme(&mut self, index: usize) {
+        let Some(item) = self.community_plugin_at(index) else {
+            return;
+        };
+        let full_name = item.full_name.clone();
+        if self
+            .settings
+            .community_readme_cache
+            .contains_key(&full_name)
+        {
+            return;
+        }
+        let (Some(url), Some(proxy)) = (raw_readme_url(&full_name), self.link.proxy.clone()) else {
+            return;
+        };
+        if self.settings.community_readme_cache.len() >= 16 {
+            self.settings.community_readme_cache.clear();
+        }
+        self.settings.community_readme_cache.insert(
+            full_name.clone(),
+            crate::app::settings::CommunityInlineReadme::Loading,
+        );
+        winc_editor::background::spawn_blocking(move || {
+            let parsed =
+                fetch_raw_readme(&url).map(|text| Arc::new(winc_preview::markdown::parse(&text)));
+            let event = PluginDocEvent::CommunityInlineReadme(full_name, parsed);
+            let _ = proxy.send_event(UserEvent::PluginDoc(Box::new(event)));
+        });
+    }
+
+    /// 市场右侧详情的内联 README 取回并解析后写入缓存并刷新界面。
+    pub(in crate::app) fn community_inline_readme_loaded(
+        &mut self,
+        full_name: String,
+        result: Result<Arc<winc_preview::markdown::Markdown>, CommunityError>,
+    ) {
+        let entry = match result {
+            Ok(doc) => crate::app::settings::CommunityInlineReadme::Ready(doc),
+            Err(_) => crate::app::settings::CommunityInlineReadme::Failed,
+        };
+        self.settings
+            .community_readme_cache
+            .insert(full_name, entry);
+        self.start_plugin_body_fade();
+        self.request_redraw();
     }
 
     /// 把取回的说明换入标签 `id`，未能取回时标签中说明并提示原因。标签已经关闭时不再打开。

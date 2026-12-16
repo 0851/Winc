@@ -200,7 +200,7 @@ impl App {
 
     /// 当前标签刚读取完成：重新布局、提示只读的原因并请求重绘，保留刚恢复的视口。
     fn loaded_active(&mut self) {
-        self.caches.sticky_cache = None;
+        self.caches.sticky_cache.clear();
         self.relayout();
         self.announce_readonly();
         self.clamp_scroll();

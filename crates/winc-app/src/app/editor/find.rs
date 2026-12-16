@@ -332,7 +332,7 @@ impl App {
             doc.filter_lines(None, 0);
         }
         self.bars.find.filter_key = None;
-        self.caches.sticky_cache = None;
+        self.caches.sticky_cache.clear();
         // 「未提交的更改」自身的文档不可见。
         if let Some(line) = top.filter(|_| !self.combined_active()) {
             self.scroll_to_line(line, 1.0 / 3.0, true);
@@ -389,7 +389,7 @@ impl App {
             filtered = doc.folds().is_filtered();
         }
         self.bars.find.filter_key = Some((key, filtered));
-        self.caches.sticky_cache = None;
+        self.caches.sticky_cache.clear();
         self.clamp_scroll();
         self.ensure_caret_visible();
     }

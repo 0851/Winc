@@ -220,7 +220,7 @@ impl App {
             }
             // 有渲染器时就地换字体，共用这份字体的窗口一同更新。
             Some(renderer) => renderer.set_fonts(&fonts).map_err(|_| unusable())?,
-            None => self.frame.fonts = FontSystem::new(&fonts).map_err(|_| unusable())?,
+            None => self.frame.fonts = new_font_system(&fonts).map_err(|_| unusable())?,
         }
         // 预览的排版和测量结果按旧字体算出，全部重排。
         self.preview.markdown.layout = None;
@@ -228,6 +228,39 @@ impl App {
 
         self.apply_font_sizes();
         Ok(())
+    }
+}
+
+/// 创建字体系统并在 Windows 上同步系统的 `ClearType` 抗锯齿设置。
+pub(crate) fn new_font_system(set: &FontSet) -> Result<FontSystem, cpui_render::Error> {
+    let fonts = FontSystem::new(set)?;
+    #[cfg(windows)]
+    fonts.set_desktop_settings(crate::windows::desktop_text_settings());
+    Ok(fonts)
+}
+
+/// 按 Windows 字体平滑设置构造渲染层的桌面文字抗锯齿参数。
+#[cfg(any(windows, test))]
+pub(crate) fn windows_desktop_text_settings(
+    smoothing: bool,
+    cleartype: bool,
+    bgr: bool,
+) -> cpui_render::DesktopTextSettings {
+    use cpui_render::{DesktopAntialias, DesktopTextSettings, SubpixelOrder};
+    let antialias = if !smoothing {
+        DesktopAntialias::None
+    } else if cleartype {
+        DesktopAntialias::Subpixel(if bgr {
+            SubpixelOrder::Bgr
+        } else {
+            SubpixelOrder::Rgb
+        })
+    } else {
+        DesktopAntialias::Grayscale
+    };
+    DesktopTextSettings {
+        antialias: Some(antialias),
+        hinting: Some(true),
     }
 }
 
@@ -370,4 +403,30 @@ pub(super) fn configured_theme_slot(config: &Config, themes: &Themes, dark: bool
         &config.light_theme
     };
     themes.index(dark, id.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::windows_desktop_text_settings;
+    use cpui_render::{DesktopAntialias, SubpixelOrder};
+
+    #[test]
+    fn windows_font_smoothing_maps_to_cleartype_grayscale_or_none() {
+        assert_eq!(
+            windows_desktop_text_settings(false, true, false).antialias,
+            Some(DesktopAntialias::None)
+        );
+        assert_eq!(
+            windows_desktop_text_settings(true, false, false).antialias,
+            Some(DesktopAntialias::Grayscale)
+        );
+        assert_eq!(
+            windows_desktop_text_settings(true, true, false).antialias,
+            Some(DesktopAntialias::Subpixel(SubpixelOrder::Rgb))
+        );
+        assert_eq!(
+            windows_desktop_text_settings(true, true, true).antialias,
+            Some(DesktopAntialias::Subpixel(SubpixelOrder::Bgr))
+        );
+    }
 }

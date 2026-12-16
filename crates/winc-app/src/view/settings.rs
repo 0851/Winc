@@ -6,6 +6,8 @@
 mod keys;
 mod plugins;
 
+pub(crate) use plugins::CachedMdLayout;
+
 use std::borrow::Cow;
 
 use cpui_render::{Color, Font, Frame, Rect, Stroke};
@@ -152,6 +154,13 @@ fn draw_dialog_contents(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsL
     // 卡片之外。「快捷键」页的搜索框在标题行中，由该页自行裁剪。
     let caret = if layout.page == SettingsPage::Keys && !layout.searching {
         keys::draw(app, frame, layout.body)
+    } else if let Some(split) = &layout.plugin_split {
+        if split.list.w > 0.0 || split.detail.w > 0.0 {
+            plugins::draw_split_body(app, frame, layout, split)
+        } else {
+            plugins::draw_tab_bar(app, frame, layout, split);
+            frame.within(split.content, |frame| draw_body(app, frame, layout))
+        }
     } else {
         frame.within(layout.body, |frame| draw_body(app, frame, layout))
     };

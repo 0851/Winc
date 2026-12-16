@@ -65,11 +65,13 @@ pub(crate) use input::context_menu::{
 pub use input::context_menu::{ContextMenu, MenuButton, MenuCommand};
 pub use input::palette::palette;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertPart, AlertParts, InAppAlert};
-pub(crate) use lifecycle::appearance::font_set;
+#[cfg(windows)]
+pub(crate) use lifecycle::appearance::windows_desktop_text_settings;
 use lifecycle::appearance::{
     editor_font_weight, font_specs, forced_theme, terminal_font_weight, ui_font_weight,
     unusable_font,
 };
+pub(crate) use lifecycle::appearance::{font_set, new_font_system};
 #[cfg(test)]
 pub(crate) use lifecycle::backup::restore_at_launch;
 pub(crate) use lifecycle::backup::{Prepared, prepare_restore, restore_launch, restore_prepared};
@@ -84,8 +86,8 @@ pub(crate) use plugins::rulers;
 pub(crate) use scroll::ScrollTarget;
 pub(crate) use settings::about::UpdateAction;
 pub(crate) use settings::shortcuts::KeyEdit;
+pub(crate) use settings::{CommunityInlineReadme, exclude_text, rulers_text};
 pub use settings::{DialogCache, SettingsState};
-pub(crate) use settings::{exclude_text, rulers_text};
 pub(crate) use status::install_extension_languages;
 pub(crate) use status::language_picker::LanguageRow;
 pub use status::motion::{StatusEntry, StatusKey, StatusMotion, StatusRow};

@@ -24,6 +24,7 @@ impl Setting {
             S::WheelZoom => "editor.wheelZoom",
             S::HttpResponseBeside => "editor.httpResponseBeside",
             S::TabWidth => "editor.tabWidth",
+            S::InsertSpaces => "editor.insertSpaces",
             S::MaxTabs => "editor.maxTabs",
             S::AutoSave => "editor.autoSave",
             S::HotExit => "editor.hotExit",
@@ -239,9 +240,7 @@ impl Setting {
             S::PluginForgetInputs(_) | S::PluginUpdateAll => return None,
             S::PluginKeysNote(_) | S::PluginKey(..) | S::PluginStarter(_) => return None,
             S::Plugin(_) | S::PluginsEmpty | S::CommunityLoad | S::CommunityRefresh => return None,
-            S::CommunityNotice | S::CommunityStatus | S::CommunityRetry | S::CommunityPlugin(_) => {
-                return None;
-            }
+            S::CommunityStatus | S::CommunityRetry | S::CommunityPlugin(_) => return None,
             // 令牌保存在系统凭据存储中，不写入配置文件。
             S::GithubToken => return None,
             // 提示词保存在单独的文件中。
@@ -271,6 +270,7 @@ impl Setting {
             Setting::WheelZoom => t!("settings-wheel-zoom"),
             Setting::HttpResponseBeside => t!("settings-http-response-beside"),
             Setting::TabWidth => t!("settings-tab-width"),
+            Setting::InsertSpaces => t!("settings-insert-spaces"),
             Setting::MaxTabs => t!("settings-max-tabs"),
             Setting::AutoSave => t!("settings-auto-save"),
             Setting::HotExit => t!("settings-hot-exit"),
@@ -470,7 +470,7 @@ impl Setting {
             Setting::PluginStarter(starter) => starter.label(),
             Setting::CommunityLoad => t!("settings-plugin-community-load"),
             Setting::CommunityRefresh => t!("settings-plugin-community-refresh"),
-            Setting::CommunityNotice | Setting::CommunityStatus | Setting::CommunityRetry => {
+            Setting::CommunityStatus | Setting::CommunityRetry => {
                 t!("settings-plugin-community-title")
             }
             Setting::CommunityPlugin(_) => t!("settings-plugin-community-title"),

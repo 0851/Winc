@@ -172,6 +172,7 @@ impl Action {
             | JumpToBracket
             | TransformToUppercase
             | TransformToLowercase
+            | TransformToggleCase
             | TransformToTitlecase
             | SortLinesAscending
             | SortLinesDescending
@@ -281,6 +282,7 @@ impl Action {
             | GitRewordCommit
             | GitGoToChildCommit
             | GitGoToParentCommit
+            | GitRefreshLog
             | GitShowOutput
             | GitGenerateCommitMessage
             | GitClone
@@ -382,6 +384,7 @@ impl Action {
             | Action::GitRewordCommit
             | Action::GitGoToChildCommit
             | Action::GitGoToParentCommit
+            | Action::GitRefreshLog
             | Action::GitShowOutput
             | Action::GitGenerateCommitMessage
             | Action::GitClone

@@ -49,6 +49,7 @@ fn shrink_inline(inline: &mut Inline) {
     inline.runs.shrink_to_fit();
     inline.links.shrink_to_fit();
     inline.link_titles.shrink_to_fit();
+    inline.colors.shrink_to_fit();
     inline.images.shrink_to_fit();
     inline.map.0.shrink_to_fit();
 }

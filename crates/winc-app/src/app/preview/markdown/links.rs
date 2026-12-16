@@ -128,15 +128,25 @@ impl App {
     /// 标题、勾选框），而非正文中的链接。
     pub(crate) fn markdown_link_is_control(&self, index: usize) -> bool {
         use crate::app::preview::markdown::laid::{
-            CODE_LANGUAGE, COPY, DETAILS, EXPAND, FOLD, RUN, TABLE, TASK,
+            CODE_LANGUAGE, CODE_WRAP, COPY, DETAILS, EXPAND, FOLD, RUN, TABLE, TASK,
         };
         self.hits
             .markdown_links
             .get(index)
             .is_some_and(|(_, url, ..)| {
-                [COPY, DETAILS, EXPAND, FOLD, RUN, TABLE, TASK, CODE_LANGUAGE]
-                    .iter()
-                    .any(|prefix| url.starts_with(prefix))
+                [
+                    COPY,
+                    DETAILS,
+                    EXPAND,
+                    FOLD,
+                    RUN,
+                    CODE_WRAP,
+                    TABLE,
+                    TASK,
+                    CODE_LANGUAGE,
+                ]
+                .iter()
+                .any(|prefix| url.starts_with(prefix))
             })
     }
 
@@ -171,6 +181,11 @@ impl App {
             if let Some(code) = self.hits.markdown_copy.clone() {
                 self.run_in_terminal(&code, false);
             }
+            return;
+        }
+        if url == crate::app::preview::markdown::laid::CODE_WRAP {
+            self.update_state(|state| state.markdown_code_nowrap = !state.markdown_code_nowrap);
+            self.request_redraw();
             return;
         }
         if let Some(op) = url.strip_prefix(crate::app::preview::markdown::laid::TABLE) {

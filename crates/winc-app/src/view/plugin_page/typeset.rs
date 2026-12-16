@@ -114,6 +114,7 @@ pub(super) fn lay(
         cell: None,
         preedit: false,
         line_numbers: false,
+        code_wrap: true,
         tall: f32::INFINITY,
         repeat: 0,
         toggles: HashMap::new(),

@@ -115,7 +115,7 @@ impl App {
             diff: Default::default(),
             status: Default::default(),
             caches: crate::app::editor::EditorCaches {
-                sticky_cache: None,
+                sticky_cache: std::collections::HashMap::new(),
                 wraps: Arc::default(),
                 compares: Default::default(),
                 minimap: Default::default(),
@@ -123,7 +123,7 @@ impl App {
                 line_widths: ((winc_editor::DocumentId(0), 0, 0, 0), Default::default()),
                 ruler_cache: None,
                 highlight_pending: false,
-                brace_cache: None,
+                brace_cache: std::collections::HashMap::new(),
             },
             preview: crate::app::preview::PreviewState {
                 picture_cache: None,

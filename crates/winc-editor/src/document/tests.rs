@@ -88,6 +88,27 @@ fn indentation_and_line_endings_chosen_in_the_status_bar() {
 }
 
 #[test]
+fn user_indent_defaults_control_spaces_and_width_for_new_documents() {
+    let mut editor = crate::Editor::default();
+    editor.set_indent_defaults(Some(true), Some(2));
+    editor.new_untitled();
+    assert_eq!(editor.active().unwrap().indent(), Indent::Spaces(2));
+    editor.active_mut().unwrap().execute(Command::Indent, 10, 2);
+    assert_eq!(editor.active().unwrap().text_range(0, 10).unwrap(), "  ");
+
+    editor.set_indent_defaults(Some(false), Some(2));
+    assert_eq!(editor.active().unwrap().indent(), Indent::Tabs);
+    editor.active_mut().unwrap().execute(Command::Indent, 10, 2);
+    assert_eq!(editor.active().unwrap().text_range(0, 10).unwrap(), "  \t");
+
+    // 已有文件检测到的缩进仍优先于全局默认设置。
+    let mut detected = Document::from_text(DocumentId(9), "fn a() {\n    b();\n    c();\n}\n");
+    detected.detect_indentation();
+    detected.set_indent_defaults(Some(true), Some(2));
+    assert_eq!(detected.indent(), Indent::Spaces(4));
+}
+
+#[test]
 fn save_round_trip_preserves_bytes() {
     let dir = scratch("save");
     let path = dir.join("a.py");

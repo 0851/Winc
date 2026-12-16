@@ -204,6 +204,33 @@ impl App {
         }
     }
 
+    /// 返回搜索结果标签页中位置 `pos` 所在可跳转行的整行范围，供按住修饰键时加下划线和切换指针。
+    fn result_link_at(&self, pos: usize) -> Option<TextLink> {
+        let doc = self.editor.active().filter(|doc| doc.shows_text())?;
+        let links = self
+            .panels
+            .global
+            .result_editors
+            .get(&doc.id)
+            .filter(|links| links.revision == doc.revision)?;
+        let text = doc.text();
+        let (line, _) = text.pos_to_line_col(pos);
+        links.lines.get(line)?.as_ref()?;
+        let from = text.line_start(line);
+        let to = if line + 1 < text.line_count() {
+            text.line_start(line + 1).saturating_sub(1)
+        } else {
+            text.end_pos()
+        };
+        Some(TextLink {
+            doc: doc.id,
+            revision: doc.revision,
+            from,
+            to,
+            url: None,
+        })
+    }
+
     /// 返回前台窗格中鼠标指着的链接或名字；鼠标在行尾之后的空白处时没有。
     fn link_under_mouse(&self) -> Option<TextLink> {
         let (x, y) = self.pointer.mouse;
@@ -211,7 +238,8 @@ impl App {
             return None;
         }
         let pos = self.pos_under(x, y)?;
-        (self.text_link_at(pos))
+        (self.result_link_at(pos))
+            .or_else(|| self.text_link_at(pos))
             .or_else(|| self.definition_name_at(pos))
             .filter(|link| (link.from..link.to).contains(&pos))
     }

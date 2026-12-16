@@ -448,9 +448,50 @@ impl DialogLayout {
         layout
     }
 
-    /// 计算从 Git 安装插件对话框的几何：只保留地址一行，样式与克隆仓库对话框一致。
+    /// 计算从 Git 安装插件对话框的几何：上方左对齐标签 + 全宽输入框，紧凑对称。
     pub fn plugin_git_form(window: Rect, confirm_w: f32) -> Self {
-        let mut layout = Self::question(window, 0, 0, 1, false);
+        let w = 460.0_f32.min(window.w - SETTINGS_MARGIN * 2.0).max(0.0);
+        let inner = (w - SETTINGS_PAD * 2.0).max(0.0);
+        let x = SETTINGS_PAD;
+        let header = Rect::new(0.0, 0.0, w, SETTINGS_HEADER);
+        let close = Rect::new(
+            w - 12.0 - BUTTON,
+            (SETTINGS_HEADER - BUTTON) / 2.0,
+            BUTTON,
+            BUTTON,
+        );
+        let label = Rect::new(x, header.bottom(), inner, 18.0);
+        let field = Rect::new(x, label.bottom() + 6.0, inner, DIALOG_FIELD_H);
+        let y = field.bottom() + 18.0;
+        let confirm = Rect::new(
+            x + inner - DIALOG_BUTTON_W,
+            y,
+            DIALOG_BUTTON_W,
+            SETTINGS_CONTROL_H,
+        );
+        let cancel = Rect::new(
+            confirm.x - 8.0 - DIALOG_BUTTON_W,
+            y,
+            DIALOG_BUTTON_W,
+            SETTINGS_CONTROL_H,
+        );
+        let h = confirm.bottom() + SETTINGS_PAD;
+        let room = (window.h - h).max(0.0);
+        let (dx, dy) = (
+            (window.x + (window.w - w) / 2.0).round(),
+            (window.y + room * 0.42).round(),
+        );
+        let at = |r: Rect| Rect::new(r.x + dx, r.y + dy, r.w, r.h);
+        let mut layout = DialogLayout {
+            card: at(Rect::new(0.0, 0.0, w, h)),
+            header: at(header),
+            close: at(close),
+            labels: vec![at(label)],
+            branch: at(field),
+            cancel: at(cancel),
+            confirm: at(confirm),
+            ..DialogLayout::default()
+        };
         layout.widen_confirm(confirm_w);
         layout
     }

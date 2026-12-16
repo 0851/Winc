@@ -85,6 +85,26 @@ pub struct SettingsState {
     pub nav_scroll: f32,
     /// 当前页内容的纵向滚动位置（逻辑像素），换页时回到顶部。
     pub scroll: f32,
+    /// 插件分栏右侧详情区的纵向滚动位置与最大滚动量（逻辑像素）。
+    pub(crate) plugin_detail_scroll: f32,
+    pub(crate) plugin_detail_max_scroll: f32,
+    /// 插件分栏切换时的整栏柔和淡入时钟（切插件或顶部分段标签时使用）。
+    pub(crate) plugin_detail_fade: Option<super::animation::Clock>,
+    /// 插件右侧详情区仅正文区域的柔和淡入时钟（切子标签或文档加载完成时使用，不重刷顶部标题栏）。
+    pub(crate) plugin_body_fade: Option<super::animation::Clock>,
+    /// 插件页顶部分段标签切换时的滑块过渡。
+    pub(crate) plugin_tab_slide: Option<(crate::layout::PluginTab, super::animation::Clock)>,
+    /// 插件页右侧详情子标签切换时的滑块过渡。
+    pub(crate) plugin_subtab_slide: Option<(crate::layout::SettingsPart, super::animation::Clock)>,
+    /// 市场右侧详情的内联 README 解析缓存（按 `owner/repo` 索引，上限 16 条）。
+    pub(crate) community_readme_cache: std::collections::HashMap<String, CommunityInlineReadme>,
+    /// 市场右侧详情的「包含插件」解析缓存（按 `owner/repo` 索引，上限 12 条）。
+    pub(crate) community_overview_cache: std::collections::HashMap<String, CommunityInlineReadme>,
+    /// 已安装插件右侧详情的本地 `OVERVIEW.md` / `README.md` 解析缓存（上限 16 条）。
+    pub(crate) local_readme_cache:
+        std::collections::HashMap<PathBuf, Option<Arc<winc_preview::markdown::Markdown>>>,
+    /// 当前右侧详情区展示的 Markdown 单槽位预排版缓存（切插件或关设置时释放）。
+    pub(crate) plugin_md_layout: Option<crate::view::CachedMdLayout>,
     /// 当前插件详情页对应的安装目录。
     pub(super) plugin_page: Option<PathBuf>,
     /// 进入搜索结果或插件详情页之前，已安装插件列表的滚动位置。
@@ -156,6 +176,14 @@ pub struct SettingsState {
     /// 卡片相对窗口中央的偏移（逻辑像素），拖动标题行时改变；窗口存在期间保留，再次打开时
     /// 卡片仍在原处。
     pub offset: (f32, f32),
+}
+
+/// 市场右侧详情中内联 Markdown 文档的加载与解析状态。
+#[derive(Debug, Clone)]
+pub(crate) enum CommunityInlineReadme {
+    Loading,
+    Ready(Arc<winc_preview::markdown::Markdown>),
+    Failed,
 }
 
 /// 设置浮层出现、消失的动画用的两张快照：动画开头画一次，途中每帧直接拿来用。
@@ -230,6 +258,60 @@ fn tool_setting(setting: Setting) -> Option<(Task, &'static str)> {
 pub(crate) const ZOOM_STEPS: [u16; 9] = [70, 80, 90, 100, 110, 125, 150, 175, 200];
 
 impl App {
+    /// 触发插件分栏详情区的短促淡入过渡（约 120ms），关闭动画时直接显示。
+    pub(in crate::app) fn start_plugin_detail_fade(&mut self) {
+        self.settings.plugin_detail_fade = self
+            .animations_on()
+            .then(|| super::animation::Clock::new(super::animation::DETAILS_FADE));
+    }
+
+    /// 触发插件详情区仅正文区域的短促淡入过渡（切子标签或异步文档加载完成时使用，不闪烁标题栏）。
+    pub(in crate::app) fn start_plugin_body_fade(&mut self) {
+        self.settings.plugin_body_fade = self
+            .animations_on()
+            .then(|| super::animation::Clock::new(super::animation::DETAILS_FADE));
+    }
+
+    /// 插件设置页当前是否有旋转加载器、骨架脉冲、滑块或淡入过渡需要持续刷新帧。
+    pub(in crate::app) fn plugin_settings_animating(&self) -> bool {
+        if self.settings.plugin_detail_fade.is_some()
+            || self.settings.plugin_body_fade.is_some()
+            || self.settings.plugin_tab_slide.is_some()
+            || self.settings.plugin_subtab_slide.is_some()
+            || self
+                .overlays
+                .form_dialog
+                .as_ref()
+                .is_some_and(|d| d.running.is_some())
+        {
+            return true;
+        }
+        let in_plugins = (self.settings.open || self.is_settings_window())
+            && self.settings.selected.page() == SettingsPage::Plugins
+            && self.settings.listed.plugin_page.is_none();
+        if !in_plugins || self.settings.listed.plugin_tab != crate::layout::PluginTab::Marketplace {
+            return false;
+        }
+        if self.community_loading() {
+            return true;
+        }
+        // 只在当前正显示的社区插件及其子标签处于 Loading 时刷新骨架动画，避免后台条目空转。
+        let crate::layout::CommunityView::Loaded(items) = &self.settings.listed.community else {
+            return false;
+        };
+        let Some(item) = items.get(self.settings.listed.selected_community) else {
+            return false;
+        };
+        let cache = match self.settings.listed.market_detail_tab {
+            crate::layout::MarketDetailTab::Readme => &self.settings.community_readme_cache,
+            crate::layout::MarketDetailTab::Contents => &self.settings.community_overview_cache,
+        };
+        matches!(
+            cache.get(&item.full_name),
+            Some(CommunityInlineReadme::Loading)
+        )
+    }
+
     /// 独立设置不绘制编辑器的通知栈，失败时用窗口内提示框说明原因。
     pub(crate) fn show_settings_error(&mut self, message: &str) {
         use crate::app::lifecycle::alert::AlertButton;
@@ -450,6 +532,7 @@ impl App {
         if self.settings_dragging() {
             self.pointer.drag = Drag::None;
         }
+        self.settings.plugin_md_layout = None;
         if self.is_settings_window() {
             self.set_recording(false);
             self.ime.field_preedit.clear();
@@ -575,10 +658,7 @@ impl App {
                 None
             }
             SettingsPart::Action(
-                Setting::PluginsEmpty
-                | Setting::CommunityNotice
-                | Setting::CommunityStatus
-                | Setting::PluginDetails(_),
+                Setting::PluginsEmpty | Setting::CommunityStatus | Setting::PluginDetails(_),
             ) => None,
             part => Some(part),
         }
@@ -648,6 +728,7 @@ impl App {
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),
             nav_scroll: self.settings.nav_scroll,
             scroll: self.settings.scroll,
+            detail_scroll: self.settings.plugin_detail_scroll,
             offset: self.settings.offset,
             standalone: self.is_settings_window(),
             controls: self.layout.controls,
@@ -708,10 +789,7 @@ impl App {
                         .chain(actions)
                 })
                 .filter(|setting| {
-                    !matches!(
-                        setting,
-                        Setting::PluginsEmpty | Setting::CommunityNotice | Setting::CommunityStatus
-                    )
+                    !matches!(setting, Setting::PluginsEmpty | Setting::CommunityStatus)
                 })
                 .collect()
         }
@@ -1039,6 +1117,21 @@ impl App {
 
     /// 按滚轮增量 `dy`（逻辑像素）滚动当前页，滚动位置限制在有效范围内。
     pub(in crate::app) fn settings_scroll_by(&mut self, dy: f32) {
+        if self.settings.selected.page() == SettingsPage::Plugins && !self.settings_searching() {
+            let layout = self.settings_layout();
+            let (mx, my) = self.pointer.mouse;
+            if let Some(split) = &layout.plugin_split
+                && split.list.w > 0.0
+                && split.detail.contains(mx, my)
+            {
+                let max = self.settings.plugin_detail_max_scroll;
+                self.settings.plugin_detail_scroll =
+                    (self.settings.plugin_detail_scroll.min(max) - dy).clamp(0.0, max);
+                self.settings.scrolled_at = Some(Instant::now());
+                self.request_redraw();
+                return;
+            }
+        }
         let (_, max) = self.settings_scroll_area();
         // 列表收短后（如快捷键页收起一行）滚动量可能超出范围，从有效范围内的位置起算。
         self.settings.scroll = (self.settings.scroll.min(max) - dy).clamp(0.0, max);

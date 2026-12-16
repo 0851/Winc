@@ -148,6 +148,24 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
         }
     }
 
+    if chosen.is_some() && viewport.h > 0.0 {
+        let box_top = layout.remember.map_or(viewport.y, |r| r.y);
+        let list_box = Rect::new(viewport.x, box_top, viewport.w, viewport.bottom() - box_top);
+        frame.rect_clipped(list_box, RADIUS_CARD, p.group_bg, card);
+        if let Some(header_row) = layout.remember {
+            frame.rect_clipped(
+                Rect::new(viewport.x, viewport.y - 1.0, viewport.w, 1.0),
+                0.0,
+                p.separator,
+                card,
+            );
+            let col_right = t!("settings-plugin-choose-id-version");
+            let col_w = frame.measure(Font::ui(app.fonts.ui_small), col_right);
+            let col_x = (header_row.right() - col_w).round();
+            ui_text_small(frame, app, col_x, header_row, col_right, p.text_dim, card);
+        }
+    }
+
     let field_count = layout.rows.len();
     for index in 0..field_count {
         let row = &layout.rows[index];
@@ -155,6 +173,19 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
             || row.bounds.y - FIELD_RING_OUTSET > field_clip.bottom()
         {
             continue;
+        }
+        if chosen.is_some() && index > 0 && row.bounds.y > viewport.y + 0.5 {
+            frame.rect_clipped(
+                Rect::new(
+                    row.bounds.x + 10.0,
+                    row.bounds.y,
+                    (row.bounds.w - 20.0).max(0.0),
+                    1.0,
+                ),
+                0.0,
+                p.separator,
+                viewport,
+            );
         }
         draw_field_row(
             app,
@@ -168,10 +199,22 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
         );
     }
     if layout.max_scroll > 0.0 && viewport.h > 0.0 {
-        let h = (viewport.h * viewport.h / layout.content_height).max(16.0);
-        let y = viewport.y + (viewport.h - h) * (scroll / layout.max_scroll).clamp(0.0, 1.0);
-        let thumb = Rect::new(card.right() - 7.0, y, 3.0, h);
-        frame.rect_clipped(thumb, 1.5, p.text_dim.alpha(0.5), card);
+        let thumb = crate::layout::settings_thumb(viewport, scroll, layout.max_scroll);
+        let look = app.scrollbar_look(ScrollArea::PluginInput, 0, scroll, thumb.map(|_| viewport));
+        if let Some(thumb) = thumb
+            && look.opacity > 0.0
+        {
+            frame.rounded(thumb, 2.0, look.color(p.scrollbar, p.scrollbar_active));
+        }
+        if chosen.is_none() {
+            let sep_y = (viewport.bottom() + 8.0).round();
+            frame.rect_clipped(
+                Rect::new(card.x + SETTINGS_PAD, sep_y, viewport.w, 1.0),
+                0.0,
+                p.separator,
+                card,
+            );
+        }
     }
 
     // 底部区域：声明式对话框绘制左侧关闭与自定义按钮，输入模式绘制记住勾选框、取消与主按钮。
@@ -227,15 +270,27 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
             }
         }
         if let Some(rect) = layout.remember {
-            let room = (rect.w - 22.0).max(0.0);
-            let text = match chosen {
-                Some(_) => t!("settings-plugin-choose-all"),
-                None => t!("settings-plugin-input-remember"),
-            };
-            let label = ellipsize(frame, text, app.fonts.ui, room);
             if let Some(state) = chosen {
+                let col_w = frame.measure(
+                    Font::ui(app.fonts.ui_small),
+                    t!("settings-plugin-choose-id-version"),
+                );
+                let room = (rect.w - 22.0 - col_w - 12.0).max(0.0);
+                let label = ellipsize(
+                    frame,
+                    t!("settings-plugin-choose-all"),
+                    app.fonts.ui_small,
+                    room,
+                );
                 draw_partial_check(app, frame, rect, &label, state);
             } else {
+                let room = (rect.w - 22.0).max(0.0);
+                let label = ellipsize(
+                    frame,
+                    t!("settings-plugin-input-remember"),
+                    app.fonts.ui,
+                    room,
+                );
                 draw_check_option(app, frame, rect, &label, remember);
             }
         }
@@ -283,16 +338,22 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
                     field_clip,
                     SETTINGS_SWITCH_H / 2.0 + 2.0,
                 ),
-                (Some((false, false, InputType::Boolean)), Some(row)) => (
-                    Some(Rect::new(
-                        row.control.x - 1.0,
-                        row.control.y + row.control.h / 2.0 - 7.0,
-                        14.0,
-                        14.0,
-                    )),
-                    field_clip,
-                    RADIUS_ROW + 2.0,
-                ),
+                (Some((false, false, InputType::Boolean)), Some(row)) => {
+                    if chosen.is_some() {
+                        (None, field_clip, 5.0)
+                    } else {
+                        (
+                            Some(Rect::new(
+                                row.control.x - 1.0,
+                                row.control.y + row.control.h / 2.0 - 7.0,
+                                14.0,
+                                14.0,
+                            )),
+                            field_clip,
+                            5.0,
+                        )
+                    }
+                }
                 (Some((false, _, InputType::Choice)), Some(row)) => {
                     (Some(row.control), field_clip, RADIUS_ROW + 2.0)
                 }
@@ -301,7 +362,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
                     let option = crate::layout::plugin_input_option(row.control, at);
                     let ring =
                         Rect::new(option.x - 1.0, option.y + option.h / 2.0 - 7.0, 14.0, 14.0);
-                    (Some(ring), field_clip, RADIUS_ROW + 2.0)
+                    (Some(ring), field_clip, 5.0)
                 }
                 _ => (None, card, RADIUS_ROW + 2.0),
             }
@@ -311,13 +372,19 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
             field_clip,
             RADIUS_ROW + 2.0,
         ),
-        PluginInputPart::Remember => (
-            layout
-                .remember
-                .map(|row| Rect::new(row.x - 1.0, row.y + row.h / 2.0 - 7.0, 14.0, 14.0)),
-            card,
-            RADIUS_ROW + 2.0,
-        ),
+        PluginInputPart::Remember => {
+            if chosen.is_some() {
+                (None, card, 5.0)
+            } else {
+                (
+                    layout
+                        .remember
+                        .map(|row| Rect::new(row.x - 1.0, row.y + row.h / 2.0 - 7.0, 14.0, 14.0)),
+                    card,
+                    5.0,
+                )
+            }
+        }
         PluginInputPart::Link(_) => (None, card, RADIUS_ROW + 2.0),
         PluginInputPart::Cancel => (Some(layout.cancel), card, RADIUS_ROW + 2.0),
         PluginInputPart::Confirm => (Some(layout.confirm), card, RADIUS_ROW + 2.0),
@@ -365,7 +432,7 @@ fn draw_partial_check(
         p.text_on_accent,
         row,
     );
-    ui_text(frame, app, row.x + 20.0, row, text, p.text, row);
+    ui_text_small(frame, app, row.x + 20.0, row, text, p.text_muted, row);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -421,10 +488,25 @@ fn draw_field_row(
     let focused = app.focus == crate::app::Focus::PluginInput
         && focus == PluginInputPart::Field(index)
         && !field.disabled;
+    let check_left = row.control.x < row.label.x;
+    if check_left && !field.disabled && hover == Some(PluginInputPart::Field(index)) {
+        frame.rect_clipped(row.bounds.inset(4.0, 2.0), RADIUS_ROW, p.hover, clip);
+    }
 
-    // 左侧标题。
-    let label = ellipsize(frame, &title, app.fonts.ui, row.label.w);
-    ui_text(frame, app, row.label.x, row.label, &label, p.text, clip);
+    // 左侧标题（紧凑列表模式下将描述右对齐在同一行，避免右侧大片空白）。
+    if check_left && !description.is_empty() {
+        let desc_max = (row.label.w * 0.52).max(0.0);
+        let desc = ellipsize(frame, &description, app.fonts.ui_small, desc_max);
+        let desc_w = frame.measure(Font::ui(app.fonts.ui_small), &desc);
+        let title_room = (row.label.w - desc_w - 12.0).max(0.0);
+        let label = ellipsize(frame, &title, app.fonts.ui, title_room);
+        ui_text(frame, app, row.label.x, row.label, &label, p.text, clip);
+        let desc_x = (row.label.right() - desc_w).round();
+        ui_text_small(frame, app, desc_x, row.label, &desc, p.text_muted, clip);
+    } else {
+        let label = ellipsize(frame, &title, app.fonts.ui, row.label.w);
+        ui_text(frame, app, row.label.x, row.label, &label, p.text, clip);
+    }
 
     // 右侧控件，裁剪到包含外环余量的字段视口内部。
     frame.within(clip, |frame| {

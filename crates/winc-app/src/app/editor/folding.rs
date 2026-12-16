@@ -122,7 +122,7 @@ impl App {
             return;
         }
         set_scroll_line(doc, doc.row_of(top) as f64 + fraction);
-        self.caches.sticky_cache = None;
+        self.caches.sticky_cache.clear();
         self.clamp_scroll();
         if caret_shown {
             self.ensure_caret_visible();

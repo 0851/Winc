@@ -26,7 +26,7 @@ mod toolbar;
 mod viewer;
 mod vim_caret;
 
-use code_buttons::{code_button, copied_pill, language_button};
+use code_buttons::{code_button, code_toggle_button, copied_pill, language_button};
 use table::{draw_table_fades, draw_table_scrollbar, table_toolbar};
 
 pub(crate) use code_buttons::copy_button;
@@ -198,6 +198,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         images: app.preview.markdown.images_version,
         // 可编辑的预览在左侧按原文编行号，代码块里不再另编。
         numbers: app.markdown_line_numbers_on() && !app.markdown_live(),
+        code_wrap: !app.state.markdown_code_nowrap,
         tall: (area.h * TALL_SHARE).round().max(TALL_MIN),
         bleed,
         headings: app.markdown_numbers_on(),
@@ -342,6 +343,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .copied
         .as_ref()
         .map(|(code, _)| code.clone());
+    let pill_optical = crate::view::optical_center(app, 12.0);
     let wallpaper = app.has_wallpaper();
     let md = &mut app.preview.markdown;
     let selection = md
@@ -682,19 +684,36 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     } => {
                         let r = at(rect);
                         app.hits.markdown_codes.push(r);
+                        // 代码块横向滚动的左右渐隐先于右上角按钮绘制，避免遮挡按钮。
+                        for (s, scroller) in block.scrolls.iter().enumerate() {
+                            if scroller.bg.is_some()
+                                && scroller.rect.y >= rect.y
+                                && scroller.rect.bottom() <= rect.bottom() + 0.5
+                            {
+                                draw_table_fades(
+                                    wallpaper,
+                                    frame,
+                                    p,
+                                    scroller,
+                                    fixed(&scroller.rect),
+                                    laid.hscroll_of(i, s),
+                                    area,
+                                );
+                            }
+                        }
                         let hovered =
                             r.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1);
                         let copied = (copied_code.as_ref())
                             .is_some_and(|copied| std::sync::Arc::ptr_eq(copied, text));
                         // 刚复制过的代码块，鼠标移开后「已复制」仍留在原处，直到到时收起。
                         if copied && !hovered {
-                            copied_pill(frame, p, copy_button(r), area);
+                            copied_pill(frame, p, copy_button(r), pill_optical, area);
                         }
                         if hovered {
                             let button = copy_button(r);
                             // 复制按钮换成「已复制」，右边缘不变，其余按钮从它起向左依次排开。
                             let slot = if copied {
-                                copied_pill(frame, p, button, area)
+                                copied_pill(frame, p, button, pill_optical, area)
                             } else {
                                 code_button(frame, p, button, area, icons::copy);
                                 button
@@ -704,6 +723,28 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 .push((slot, COPY.to_owned(), None, None));
                             app.hits.markdown_copy = Some(text.clone());
                             let mut left = slot.x;
+                            // 代码块的复制按钮左侧有「自动换行」切换按钮，点击后记住状态。
+                            if !*diagram {
+                                let wrap = Rect {
+                                    x: left - button.w - 4.0,
+                                    ..button
+                                };
+                                code_toggle_button(
+                                    frame,
+                                    p,
+                                    wrap,
+                                    area,
+                                    !app.state.markdown_code_nowrap,
+                                    icons::code_wrap,
+                                );
+                                app.hits.markdown_links.push((
+                                    wrap,
+                                    CODE_WRAP.to_owned(),
+                                    None,
+                                    None,
+                                ));
+                                left = wrap.x;
+                            }
                             // 图的复制按钮左侧另有全屏查看按钮。
                             if *diagram {
                                 let expand = Rect {
@@ -765,7 +806,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let mut chosen = None;
     for &(i, s, strip, off) in &bars {
         let scroller = &laid.blocks[i].block.scrolls[s];
-        draw_table_fades(wallpaper, frame, p, scroller, strip, off, body);
+        if scroller.bg.is_none() {
+            draw_table_fades(wallpaper, frame, p, scroller, strip, off, body);
+        }
         let bar = TableBar {
             key: (i, s),
             track: strip.intersect(body),
@@ -798,6 +841,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             align,
             area,
             mouse,
+            pill_optical,
             &mut app.hits.markdown_links,
         );
     }
@@ -853,7 +897,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             None if lang.is_empty() => winc_syntax::detect("").name,
             None => &lang,
         };
-        if let Some(chip) = language_button(frame, p, code, slot, left - 4.0, name, area) {
+        if let Some(chip) =
+            language_button(frame, p, code, slot, left - 4.0, name, pill_optical, area)
+        {
             app.hits
                 .markdown_links
                 .push((chip, format!("{CODE_LANGUAGE}{at}"), None, None));

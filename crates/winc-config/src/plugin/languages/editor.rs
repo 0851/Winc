@@ -114,14 +114,15 @@ impl EditorDefaults {
 
     /// 返回去掉用户已在 `config` 中设置的项之后的默认值。
     ///
-    /// `config` 中的 `tab_width`、`word_wrap`、`format_on_save` 为 `None` 表示用户没有设置。
-    /// `editor_rulers` 不是可选值，为空表示没有设置：读取配置时空数组得到同样的结果，写回
-    /// 配置时空数组也不写出，因此空数组与没有写这一项无法区分。`insertSpaces` 没有对应的用户
-    /// 设置，总是保留。
+    /// `config` 中的 `tab_width`、`insert_spaces`、`word_wrap`、`format_on_save` 为 `None` 表示
+    /// 用户没有设置。`editor_rulers` 不是可选值，为空表示没有设置：读取配置时空数组得到同样的
+    /// 结果，写回配置时空数组也不写出，因此空数组与没有写这一项无法区分。
     pub fn unset_in(&self, config: &Config) -> Self {
         Self {
             tab_width: self.tab_width.filter(|_| config.tab_width.is_none()),
-            insert_spaces: self.insert_spaces,
+            insert_spaces: self
+                .insert_spaces
+                .filter(|_| config.insert_spaces.is_none()),
             word_wrap: self.word_wrap.filter(|_| config.word_wrap.is_none()),
             rulers: (self.rulers.clone()).filter(|_| config.editor_rulers.is_empty()),
             format_on_save: self

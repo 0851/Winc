@@ -1079,16 +1079,16 @@ impl App {
         }
         if self.search_dialog.pinned.is_none() {
             let query = self.search_dialog.query.text().to_owned();
-            let text = self.format_engine_results(&self.search_dialog.engine, &query);
-            self.open_formatted_search_results(&query, &text);
+            let (text, targets) = self.format_engine_results(&self.search_dialog.engine, &query);
+            self.open_formatted_search_results(&query, &text, targets);
             return;
         }
         let Some(places) = self.search_dialog.places.as_ref() else {
             return;
         };
         let title = places.name.clone();
-        let text = self.format_docked_places_results(places);
-        self.open_formatted_search_results(&title, &text);
+        let (text, targets) = self.format_docked_places_results(places);
+        self.open_formatted_search_results(&title, &text, targets);
     }
 
     /// 执行辅助栏结果列表的右键菜单命令。
@@ -1163,17 +1163,36 @@ impl App {
         out
     }
 
-    fn format_docked_places_results(&self, places: &Places) -> String {
+    fn format_docked_places_results(
+        &self,
+        places: &Places,
+    ) -> (
+        String,
+        Vec<Option<crate::app::workspace::global::SearchEditorTarget>>,
+    ) {
+        use crate::app::workspace::global::SearchEditorTarget;
         use std::fmt::Write;
         let mut out = String::new();
+        let mut targets = Vec::new();
         let _ = writeln!(out, "# {} ({})", places.name, places.items.len());
+        targets.push(None);
         let mut last_path: Option<&std::path::Path> = None;
         let mut last_line: Option<(&std::path::Path, usize)> = None;
+        let untitled = self
+            .search_dialog
+            .pinned_bookmarks
+            .and_then(|p| p.first)
+            .map(winc_editor::untitled_key);
         for place in &places.items {
             if last_line == Some((place.path.as_path(), place.line)) {
                 continue;
             }
             last_line = Some((place.path.as_path(), place.line));
+            let target_path = if place.path.as_os_str().is_empty() {
+                untitled.clone()
+            } else {
+                Some(place.path.clone())
+            };
             if last_path != Some(place.path.as_path()) {
                 let label = if place.relative.is_empty() {
                     place.path.to_string_lossy()
@@ -1181,15 +1200,26 @@ impl App {
                     std::borrow::Cow::Borrowed(place.relative.as_str())
                 };
                 out.push('\n');
+                targets.push(None);
                 let _ = writeln!(out, "{label}:");
+                targets.push(target_path.as_ref().map(|path| SearchEditorTarget {
+                    path: path.clone(),
+                    line: None,
+                    text_col: None,
+                }));
                 last_path = Some(place.path.as_path());
             }
-            let text = self
-                .place_line_text(place)
-                .unwrap_or_else(|| place.preview.clone());
-            let _ = writeln!(out, "  {:>4}: {text}", place.line + 1);
+            let full = self.place_line_text(place);
+            let text = full.as_deref().unwrap_or(&place.preview);
+            let prefix = format!("  {:>4}: ", place.line + 1);
+            let _ = writeln!(out, "{prefix}{text}");
+            targets.push(target_path.map(|path| SearchEditorTarget {
+                path,
+                line: Some(place.line),
+                text_col: full.is_some().then_some(prefix.len()),
+            }));
         }
-        out
+        (out, targets)
     }
 
     /// 焦点在辅助栏的「搜索」标签里：结果列表，或对话框关着时的查询。
@@ -1252,6 +1282,22 @@ impl App {
         self.search_dialog.preview_x = Some((preview.scroll - dx).clamp(0.0, preview.max));
         self.request_redraw();
         true
+    }
+
+    /// 拖动预览区底部的水平滚动条：按鼠标横坐标 `x` 与按下时在滑块上的偏移 `grab` 更新横向滚动位置。
+    pub(in crate::app) fn drag_search_preview_scrollbar(&mut self, x: f32, grab: f32) {
+        let Some(preview) = self.hits.search_preview.filter(|p| p.max > 0.0) else {
+            return;
+        };
+        let track = preview.area;
+        let Some(thumb) =
+            crate::layout::hscrollbar_thumb(track, preview.scroll, track.w + preview.max)
+        else {
+            return;
+        };
+        let to = crate::layout::scroll_for_thumb(track.x, track.w, thumb.w, x, grab, preview.max);
+        self.search_dialog.preview_x = Some(to.clamp(0.0, preview.max));
+        self.request_redraw();
     }
 
     /// 切换搜索选项（区分大小写、全字匹配、正则）。

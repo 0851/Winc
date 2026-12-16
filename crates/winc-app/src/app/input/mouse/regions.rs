@@ -154,8 +154,19 @@ impl App {
             Some(
                 SettingsPart::Link(_)
                 | SettingsPart::RequiredInstall(_)
+                | SettingsPart::Switch(_)
+                | SettingsPart::Action(_)
                 | SettingsPart::PluginBack
-                | SettingsPart::Action(crate::layout::Setting::Plugin(_))
+                | SettingsPart::PluginMenu(_)
+                | SettingsPart::PluginDoc(..)
+                | SettingsPart::PluginUpdate(_)
+                | SettingsPart::PluginTab(_)
+                | SettingsPart::PluginSelect(_)
+                | SettingsPart::CommunityMenu(_)
+                | SettingsPart::CommunitySelect(_)
+                | SettingsPart::CommunityUrl(_)
+                | SettingsPart::MarketDetailTab(_)
+                | SettingsPart::InstalledDetailTab(_)
                 | SettingsPart::PluginSearchHit(_)
                 | SettingsPart::Browse(_),
             ) => CursorIcon::Pointer,
@@ -273,6 +284,91 @@ impl App {
             Some(part @ SettingsPart::PluginMenu(_)) => {
                 self.pointer.settings_plugin_pressed = Some(part);
             }
+            Some(SettingsPart::PluginTab(tab)) => {
+                let prev = self.settings.listed.plugin_tab;
+                if prev != tab {
+                    self.settings.listed.plugin_tab = tab;
+                    self.settings.scroll = 0.0;
+                    self.settings.plugin_detail_scroll = 0.0;
+                    self.settings.plugin_subtab_slide = None;
+                    self.settings.cache = None;
+                    if self.animations_on() {
+                        self.settings.plugin_tab_slide = Some((
+                            prev,
+                            crate::app::animation::Clock::new(crate::app::animation::DETAILS_FADE),
+                        ));
+                    }
+                    self.start_plugin_detail_fade();
+                    if tab == crate::layout::PluginTab::Marketplace {
+                        self.ensure_community_inline_readme(
+                            self.settings.listed.selected_community,
+                        );
+                    } else if tab == crate::layout::PluginTab::Installed {
+                        let sel = self.settings.listed.selected_installed;
+                        self.prepare_installed_plugin_detail(sel);
+                    }
+                }
+            }
+            Some(SettingsPart::MarketDetailTab(tab)) => {
+                let prev = self.settings.listed.market_detail_tab;
+                if prev != tab {
+                    self.settings.listed.market_detail_tab = tab;
+                    self.settings.plugin_detail_scroll = 0.0;
+                    if self.animations_on() {
+                        self.settings.plugin_subtab_slide = Some((
+                            SettingsPart::MarketDetailTab(prev),
+                            crate::app::animation::Clock::new(crate::app::animation::DETAILS_FADE),
+                        ));
+                    }
+                    self.start_plugin_body_fade();
+                    let sel = self.settings.listed.selected_community;
+                    if tab == crate::layout::MarketDetailTab::Contents {
+                        self.ensure_community_inline_overview(sel);
+                    } else {
+                        self.ensure_community_inline_readme(sel);
+                    }
+                }
+            }
+            Some(SettingsPart::InstalledDetailTab(tab)) => {
+                let prev = self.settings.listed.installed_detail_tab;
+                if prev != tab {
+                    self.settings_leave_field();
+                    self.settings.listed.installed_detail_tab = tab;
+                    self.settings.plugin_detail_scroll = 0.0;
+                    if self.animations_on() {
+                        self.settings.plugin_subtab_slide = Some((
+                            SettingsPart::InstalledDetailTab(prev),
+                            crate::app::animation::Clock::new(crate::app::animation::DETAILS_FADE),
+                        ));
+                    }
+                    self.start_plugin_body_fade();
+                    let sel = self.settings.listed.selected_installed;
+                    self.prepare_installed_plugin_detail(sel);
+                }
+            }
+            Some(SettingsPart::PluginSelect(index)) => {
+                if self.settings.listed.selected_installed != index {
+                    self.settings_leave_field();
+                    self.settings.listed.selected_installed = index;
+                    self.settings.plugin_detail_scroll = 0.0;
+                    self.settings.plugin_subtab_slide = None;
+                    self.start_plugin_detail_fade();
+                }
+                self.settings.selected = crate::layout::Setting::Plugin(index);
+                self.prepare_installed_plugin_detail(index);
+            }
+            Some(SettingsPart::CommunitySelect(index)) => {
+                if self.settings.listed.selected_community != index {
+                    self.settings.listed.selected_community = index;
+                    self.settings.listed.market_detail_tab = crate::layout::MarketDetailTab::Readme;
+                    self.settings.plugin_detail_scroll = 0.0;
+                    self.settings.plugin_subtab_slide = None;
+                    self.start_plugin_detail_fade();
+                }
+                self.settings.selected = crate::layout::Setting::CommunityPlugin(index);
+                self.ensure_community_inline_readme(index);
+            }
+            Some(SettingsPart::CommunityUrl(index)) => self.open_community_plugin_url(index),
             Some(SettingsPart::PluginBack) => {
                 self.close_plugin_settings();
             }
@@ -713,6 +809,24 @@ impl App {
         } else {
             self.pointer.modifiers.control_key()
         };
+        // 搜索结果标签页：结果行支持双击或 `⌘`/`Ctrl` 单击跳回原始行列，文件分组标题支持
+        // `⌘`/`Ctrl` 单击打开文件（保留标题行双击选词）。
+        if !l.gutter.contains(x, y) && (count == 2 || (jump && count == 1)) {
+            let on_row = self
+                .editor
+                .active()
+                .map(|doc| ((y - l.text.y) / self.fonts.line_height) as f64 + doc.scroll_line)
+                .is_some_and(|row| row >= 0.0 && (row.floor() as usize) < self.row_count());
+            if on_row
+                && let Some((path, line, col)) = self.search_result_target_at(pos)
+                && (jump || line.is_some())
+            {
+                self.set_focus(Focus::Editor);
+                self.ime.preedit.clear();
+                self.open_search_result_target(&path, line, col);
+                return;
+            }
+        }
         // 内联提示：`⌘` 单击转到提示所指的位置，双击把提示写进代码。
         if !l.gutter.contains(x, y) && self.click_lsp_inlay((x, y), jump, count) {
             return;

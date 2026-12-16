@@ -21,6 +21,8 @@ pub enum Case {
     Lower,
     /// 每个词的首字母大写，其余小写。
     Title,
+    /// 切换大小写：含小写字母时全部转为大写，否则全部转为小写。
+    Toggle,
 }
 
 impl Case {
@@ -30,6 +32,10 @@ impl Case {
             Case::Upper => s.to_uppercase(),
             Case::Lower => s.to_lowercase(),
             Case::Title => title_case(s),
+            Case::Toggle => {
+                let upper = s.to_uppercase();
+                if upper != s { upper } else { s.to_lowercase() }
+            }
         }
     }
 }

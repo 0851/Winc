@@ -248,7 +248,7 @@ pub(super) fn draw_keys(
         if hovered {
             frame.rect_clipped(chip, RADIUS_ROW, p.hover, clip);
         }
-        caps_label(
+        label(
             frame,
             app,
             size,
@@ -359,7 +359,7 @@ fn draw_edit_controls(
         let w = frame.measure(Font::ui(size), &text) + 14.0 + 18.0;
         let chip = Rect::new(x, y, w, KEYS_FIELD_H);
         frame.rect_clipped(chip, RADIUS_ROW, p.editor_bg, clip);
-        caps_label(
+        label(
             frame,
             app,
             size,
@@ -394,7 +394,7 @@ fn draw_edit_controls(
     } else {
         p.text_dim
     };
-    caps_label(
+    label(
         frame,
         app,
         size,

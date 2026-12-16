@@ -13,15 +13,39 @@ pub(super) fn code_button(
     clip: Rect,
     icon: fn(&mut Frame<'_>, (f32, f32), Color, Rect),
 ) {
+    code_toggle_button(frame, p, button, clip, false, icon);
+}
+
+/// 绘制代码块右上角的可切换按钮：`active` 为真时以强调色标出已开启状态。
+pub(super) fn code_toggle_button(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    button: Rect,
+    clip: Rect,
+    active: bool,
+    icon: fn(&mut Frame<'_>, (f32, f32), Color, Rect),
+) {
     frame.rect_clipped(button, 6.0, p.editor_bg, clip);
-    frame.rect_clipped(button, 6.0, p.text.alpha(0.08), clip);
+    let tint = if active {
+        p.accent.alpha(0.14)
+    } else {
+        p.text.alpha(0.08)
+    };
+    frame.rect_clipped(button, 6.0, tint, clip);
     let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
-    icon(frame, center, p.text_muted, clip);
+    let ink = if active { p.accent } else { p.text_muted };
+    icon(frame, center, ink, clip);
 }
 
 /// 绘制复制按钮 `button` 处的「已复制」提示：绿色底、对勾和文字，右边缘与按钮对齐，向左延伸；
 /// 返回提示的范围。文字颜色按底色调到对比度不低于 4.5。
-pub(super) fn copied_pill(frame: &mut Frame<'_>, p: &Palette, button: Rect, clip: Rect) -> Rect {
+pub(super) fn copied_pill(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    button: Rect,
+    optical: f32,
+    clip: Rect,
+) -> Rect {
     const SIZE: f32 = 12.0;
     const PAD: f32 = 8.0;
     const CHECK: f32 = 10.0;
@@ -41,12 +65,14 @@ pub(super) fn copied_pill(frame: &mut Frame<'_>, p: &Palette, button: Rect, clip
         clip,
     );
     let x = pill.x + PAD + CHECK + GAP;
-    frame.text(Font::ui(SIZE), (x, center_y + SIZE * 0.35), text, ink, clip);
+    let baseline = (center_y + optical).round();
+    frame.text(Font::ui(SIZE), (x, baseline), text, ink, clip);
     pill
 }
 
 /// 绘制围栏代码块 `code` 的语言按钮：当前语言的名称和朝下的箭头，右边缘在 `right`，与按钮
 /// `slot`（代码块右上角的复制按钮）同高、同样式；返回按钮的范围，代码块放不下时返回 `None`。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn language_button(
     frame: &mut Frame<'_>,
     p: &Palette,
@@ -54,6 +80,7 @@ pub(super) fn language_button(
     slot: Rect,
     right: f32,
     name: &str,
+    optical: f32,
     clip: Rect,
 ) -> Option<Rect> {
     // 字号 12、左右内边距 8、箭头宽 8、与名称间隔 4（逻辑像素，取自调参）。
@@ -73,9 +100,10 @@ pub(super) fn language_button(
     frame.rect_clipped(chip, 6.0, p.editor_bg, clip);
     frame.rect_clipped(chip, 6.0, p.text.alpha(0.08), clip);
     let center_y = chip.y + chip.h / 2.0;
+    let baseline = (center_y + optical).round();
     frame.text(
         Font::ui(SIZE),
-        (chip.x + PAD, center_y + SIZE * 0.35),
+        (chip.x + PAD, baseline),
         &name,
         p.text_muted,
         clip,

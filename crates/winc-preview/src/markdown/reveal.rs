@@ -98,6 +98,7 @@ pub fn reveal(text: &str, caret: Option<usize>, insert: Option<&str>) -> Block {
         runs: out.runs,
         links: inline.links.clone(),
         link_titles: inline.link_titles.clone(),
+        colors: inline.colors.clone(),
         images: inline.images.clone(),
         align: inline.align,
         map: out.map,
@@ -329,7 +330,7 @@ impl Out {
             self.map.push(self.text.len(), at, 0);
             let style = Style {
                 flags: Style::UNDERLINE,
-                link: 0,
+                ..Style::default()
             };
             for c in text.chars() {
                 self.push(c, style, None);
@@ -427,7 +428,7 @@ impl Out {
             if show {
                 let style = Style {
                     flags: Style::SYNTAX,
-                    link: 0,
+                    ..Style::default()
                 };
                 self.push(c, style, Some(lines.to_text(at)));
                 shown = true;

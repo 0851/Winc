@@ -12,7 +12,7 @@ use crate::app::plugins::{
     CommunityError, CommunityOutcome, CommunityPlugin, MAX_DESCRIPTION_CHARS, MAX_RESPONSE_BYTES,
     PluginCatalog, parse_search_response,
 };
-use crate::layout::{CommunityView, Setting};
+use crate::layout::{CommunityView, PluginTab, Setting};
 
 #[test]
 fn community_search_response_parser_validates_and_sanitizes() {
@@ -231,11 +231,13 @@ fn community_list_inline_consent_installed_and_snapshots() {
     };
     let listed = rows(&app);
     assert_eq!(listed[0].title, "Zig Tools");
+    assert_eq!(listed[0].full_name, "acme/winc-zig");
     assert_eq!(listed[0].installed, Some(0));
-    assert!(listed[0].meta.starts_with("acme/winc-zig · "));
+    assert_eq!(listed[0].stars, 128);
+    assert_eq!(listed[0].pushed_at, "2026-11-20");
     assert_eq!(listed[1].title, "nord/winc-nord");
     assert_eq!(listed[1].installed, None);
-    assert!(!listed[1].meta.contains("nord/winc-nord"));
+    assert_eq!(listed[1].stars, 64);
     assert_eq!(
         app.community_plugin_menu_entries(0),
         vec![
@@ -255,23 +257,55 @@ fn community_list_inline_consent_installed_and_snapshots() {
         ]
     );
     let layout = app.settings_layout();
-    assert!(layout.row(Setting::Plugin(0)).is_some());
     assert!(layout.row(Setting::CommunityLoad).is_none());
     assert!(layout.row(Setting::CommunityRefresh).is_some());
-    assert!(layout.row(Setting::CommunityPlugin(0)).is_some());
-    assert!(layout.row(Setting::CommunityPlugin(1)).is_some());
+    assert_eq!(layout.plugin_split.as_ref().unwrap().selected, Some(0));
+    app.community_inline_readme_loaded(
+        "acme/winc-zig".to_owned(),
+        Ok(Arc::new(winc_preview::markdown::parse(
+            "# Zig Tools\n\nComplete Zig toolchain integration for **Winc**.\n\n## Included\n\n| Feature | Command | Notes |\n| --- | --- | --- |\n| LSP | `zls` | Diagnostics & hover |\n| Format | `zig fmt` | Format on save |\n\n```sh\nzig build test\n```\n",
+        ))),
+    );
+    app.settings.plugin_detail_fade = None;
+    app.settings.plugin_tab_slide = None;
     paint(&mut app);
     shoot_if_asked(&mut app, "settings-plugins-community-list");
+
+    // 切换左侧选中项，右侧详情同步切换；切换顶部标签查看「已安装」与「设置」。
+    click_part(&mut app, SettingsPart::CommunitySelect(1));
+    assert_eq!(
+        app.settings_layout()
+            .plugin_split
+            .as_ref()
+            .unwrap()
+            .selected,
+        Some(1)
+    );
+    click_part(&mut app, SettingsPart::CommunitySelect(0));
+    click_part(&mut app, SettingsPart::PluginTab(PluginTab::Installed));
+    let installed_only = app.settings_layout();
+    assert!(installed_only.row(Setting::Plugin(0)).is_some());
+    assert!(installed_only.row(Setting::CommunityPlugin(0)).is_none());
+    app.settings.plugin_detail_fade = None;
+    app.settings.plugin_tab_slide = None;
+    paint(&mut app);
+    shoot_if_asked(&mut app, "settings-plugins-installed-split");
+    click_part(&mut app, SettingsPart::PluginTab(PluginTab::Settings));
+    let settings_only = app.settings_layout();
+    assert!(settings_only.row(Setting::GithubToken).is_some());
+    assert!(settings_only.row(Setting::Plugin(0)).is_none());
+    click_part(&mut app, SettingsPart::PluginTab(PluginTab::Marketplace));
 
     // 已安装条目触发安装时不会打开 Git 安装对话框。
     app.install_community_plugin(0);
     assert!(app.overlays.form_dialog.is_none());
 
-    // 已安装条目的按钮打开插件设置页，有可用更新时改为更新。
+    // 已安装条目的按钮直接切到「已安装」并选中该插件（不再跳离分栏视图），有可用更新时改为更新。
     click_part(&mut app, SettingsPart::Action(Setting::CommunityPlugin(0)));
-    assert_eq!(app.settings.listed.plugin_page, Some(0));
+    assert_eq!(app.settings.listed.plugin_tab, PluginTab::Installed);
+    assert_eq!(app.settings.listed.selected_installed, 0);
     assert!(app.overlays.form_dialog.is_none());
-    app.close_plugin_settings();
+    click_part(&mut app, SettingsPart::PluginTab(PluginTab::Marketplace));
     assert!(!rows(&app)[0].update);
     app.state
         .record_plugin_update("acme.zig", Ok("89abcdef0123456789abcdef0123456789abcdef"));

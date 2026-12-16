@@ -183,3 +183,42 @@ fn deep_containers_are_flattened() {
     }
     assert_eq!(paragraph(&blocks[0]).text, "deep");
 }
+
+#[test]
+fn inline_html_colors_support_font_span_nesting_and_do_not_leak() {
+    let doc = parse(
+        "<font color=\"red\">R<span style=\"color: #00ff00; background-color: rgba(0,0,255,0.5)\">G</span>R</font>\n\n\
+         <font color=\"123456\">unclosed\n\n\
+         plain",
+    );
+    let p0 = paragraph(&doc.blocks[0]);
+    assert_eq!(p0.text, "RGR");
+    let color_of = |p: &Inline, idx: u16| idx.checked_sub(1).map(|i| p.colors[i as usize]);
+    let runs: Vec<_> = p0
+        .runs()
+        .map(|(r, s)| {
+            (
+                &p0.text[r],
+                color_of(p0, s.color),
+                color_of(p0, s.background),
+            )
+        })
+        .collect();
+    assert_eq!(
+        runs,
+        vec![
+            ("R", Some([255, 0, 0, 255]), None),
+            ("G", Some([0, 255, 0, 255]), Some([0, 0, 255, 128])),
+            ("R", Some([255, 0, 0, 255]), None),
+        ]
+    );
+    // 未闭合的 `<font>` 不得泄漏到下一段落。
+    let p1 = paragraph(&doc.blocks[1]);
+    assert_eq!(
+        color_of(p1, p1.runs[0].style.color),
+        Some([0x12, 0x34, 0x56, 255])
+    );
+    let p2 = paragraph(&doc.blocks[2]);
+    assert!(p2.colors.is_empty());
+    assert_eq!(p2.runs[0].style.color, 0);
+}

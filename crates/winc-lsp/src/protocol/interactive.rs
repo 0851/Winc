@@ -381,7 +381,7 @@ pub(crate) fn workspace_edit(value: Value<'_>) -> Option<WorkspaceEdit> {
     }
     let mut documents = Vec::new();
     let mut resource_operations = false;
-    if let Some(changes) = value.field("documentChanges") {
+    if let Some(changes) = value.field("documentChanges").filter(|v| !v.is_null()) {
         for change in changes.array()? {
             let Some(doc) = change.field("textDocument") else {
                 resource_operations = true;
@@ -389,11 +389,16 @@ pub(crate) fn workspace_edit(value: Value<'_>) -> Option<WorkspaceEdit> {
             };
             documents.push(DocumentEdit {
                 uri: doc.field("uri")?.text()?,
-                version: doc.field("version").and_then(Value::number),
+                // 部分服务器（如 gopls）在未跟踪版本或未打开文件上发送 `version: 0`（Go 零值），
+                // 而客户端打开文档从 1 开始计数，0 按无版本处理。
+                version: doc
+                    .field("version")
+                    .and_then(Value::number)
+                    .filter(|&v| v > 0),
                 edits: text_edits(change.field("edits")?)?,
             });
         }
-    } else if let Some(changes) = value.field("changes") {
+    } else if let Some(changes) = value.field("changes").filter(|v| !v.is_null()) {
         for (uri, edits) in changes.object()? {
             documents.push(DocumentEdit {
                 uri: uri.text()?,

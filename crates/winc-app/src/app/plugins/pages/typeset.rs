@@ -343,7 +343,12 @@ fn styled(text: &str, flags: u16) -> Inline {
         inline.text = text.to_owned();
         inline.runs.push(Run {
             end: text.len(),
-            style: Style { flags, link: 0 },
+            style: Style {
+                flags,
+                link: 0,
+                color: 0,
+                background: 0,
+            },
         });
     }
     inline

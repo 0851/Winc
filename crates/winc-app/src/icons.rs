@@ -965,6 +965,24 @@ pub fn copy(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect)
     draw(frame, Icon::Copy, center, 11.5, STROKE, color, clip);
 }
 
+/// 绘制「自动换行」图标，约 12×12：上方一行、中间向右折返带左箭头、左下短线。
+pub fn code_wrap(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let strokes = [
+        // 顶行
+        Stroke::Line(cx - 5.0, cy - 4.0, cx + 5.0, cy - 4.0),
+        // 中行折返弧（向右后向下折回左）
+        Stroke::Line(cx - 5.0, cy, cx + 3.0, cy),
+        Stroke::Arc(cx + 3.0, cy + 2.0, 2.0, -FRAC_PI_2, FRAC_PI_2),
+        Stroke::Line(cx + 3.0, cy + 4.0, cx - 0.5, cy + 4.0),
+        // 折返左箭头
+        Stroke::Line(cx + 1.2, cy + 2.3, cx - 0.5, cy + 4.0),
+        Stroke::Line(cx + 1.2, cy + 5.7, cx - 0.5, cy + 4.0),
+        // 左下短线
+        Stroke::Line(cx - 5.0, cy + 4.0, cx - 2.8, cy + 4.0),
+    ];
+    frame.stroke(&strokes, STROKE, color, clip);
+}
+
 /// 绘制图标集里的一个图标：外形约 12 逻辑像素见方，中心在 `center`。
 pub fn stroke(frame: &mut Frame<'_>, icon: Icon, center: (f32, f32), color: Color, clip: Rect) {
     draw(frame, icon, center, 12.0, STROKE, color, clip);

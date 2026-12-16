@@ -284,7 +284,7 @@ impl App {
                 let damaged = doc.encoding == Encoding::Lossy;
                 self.sync_lsp_documents();
                 if self.editor.active().is_some_and(|d| d.id == id) {
-                    self.caches.sticky_cache = None;
+                    self.caches.sticky_cache.clear();
                     self.relayout();
                     self.clamp_scroll();
                     self.ensure_caret_visible();
