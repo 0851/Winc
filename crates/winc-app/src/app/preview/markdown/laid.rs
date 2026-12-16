@@ -167,6 +167,8 @@ pub(crate) struct Key {
     pub(crate) images: u64,
     /// 代码块是否显示从 1 起的行号（见 `Cx::line_numbers`）。
     pub(crate) numbers: bool,
+    /// 代码块是否自动换行（见 `Cx::code_wrap`）。
+    pub(crate) code_wrap: bool,
     /// mermaid 图的高度上限（逻辑像素，见 `Cx::tall`）。
     pub(crate) tall: f32,
     /// 比正文宽的表格可以占用的两侧留白（逻辑像素，见 `Cx::bleed`）。
@@ -1425,6 +1427,8 @@ pub(crate) const EXPAND: &str = "\u{1}expand";
 /// 代码块的「在终端中运行」按钮的「链接」地址：点击后把复制按钮所在代码块的代码送到终端执行
 /// （见 `App::run_in_terminal`）。
 pub(crate) const RUN: &str = "\u{1}run";
+/// 代码块的「自动换行」切换按钮的「链接」地址：点击后在自动换行与横向滚动之间切换并记住状态。
+pub(crate) const CODE_WRAP: &str = "\u{1}code-wrap";
 
 /// 勾选框链接的地址前缀，其后为 `[ ]` 在原文中的位置（字节偏移）；点击时切换勾选状态。
 pub(crate) const TASK: &str = "\u{1}task:";

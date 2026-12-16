@@ -96,16 +96,17 @@ struct Shed {
     links: Box<[(Arc<str>, f32, f32)]>,
 }
 
-/// 比显示区域宽的表格：表格的各项按自然宽度排版，绘制时横向平移、裁剪到显示区域内。
+/// 比显示区域宽的表格或未折行的代码块：其中的项按自然宽度排版，绘制时横向平移、裁剪到显示区域内。
 #[derive(Debug, Clone)]
 pub struct Scroller {
-    /// 属于该表格的项（[`LaidBlock::items`] 的序号）。
+    /// 属于该可滚动区域的项（[`LaidBlock::items`] 的序号）。
     pub items: std::ops::Range<u32>,
-    /// 显示表格的区域（块里的坐标）：正文一栏及两侧可占用的留白（见 [`Cx::bleed`]），
-    /// 高度含表格下方的滚动条。
+    /// 显示区域（块里的坐标）：高度含下方的滚动条。
     pub rect: Rect,
-    /// 表格的总宽度（逻辑像素）。
+    /// 内容的总宽度（逻辑像素）。
     pub content: f32,
+    /// 左右渐隐使用的底色；`None` 时使用编辑区底色（表格），代码块传入代码块底色。
+    pub bg: Option<Color>,
 }
 
 impl Scroller {
@@ -690,6 +691,8 @@ pub struct Cx<'a, 'f> {
     pub preedit: bool,
     /// 代码块是否在左侧显示从 1 起的行号。
     pub line_numbers: bool,
+    /// 代码块是否自动换行；为 `false` 时按自然宽度排版并启用横向滚动。
+    pub code_wrap: bool,
     /// mermaid 图的高度上限（逻辑像素），不限时为无穷大。
     pub tall: f32,
     /// 当前顶层块是文中第几个内容相同的块（从 0 起），见 `Cx::toggle_id`。
@@ -1043,7 +1046,18 @@ impl Cx<'_, '_> {
                 let diagram = (lang == "mermaid")
                     .then(|| self.diagram(text, x, y, width, env, &mut out.items))
                     .flatten();
-                diagram.unwrap_or_else(|| self.code(lang, text, map, x, y, width, &mut out.items))
+                diagram.unwrap_or_else(|| {
+                    self.code(
+                        lang,
+                        text,
+                        map,
+                        x,
+                        y,
+                        width,
+                        &mut out.items,
+                        &mut out.scrolls,
+                    )
+                })
             }
             Block::Quote(alert, blocks) => self.quote(*alert, blocks, x, y, width, env, out),
             Block::List(start, items) => self.list(*start, items, x, y, width, env, out),

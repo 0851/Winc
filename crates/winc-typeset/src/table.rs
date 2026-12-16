@@ -160,6 +160,7 @@ impl Cx<'_, '_> {
                     ..u32::try_from(out.len()).unwrap_or(u32::MAX),
                 rect: Rect::new(x, y, view, height),
                 content: total,
+                bg: None,
             });
         }
         Flow {

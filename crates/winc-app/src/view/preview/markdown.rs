@@ -25,7 +25,7 @@ mod toolbar;
 mod viewer;
 mod vim_caret;
 
-use code_buttons::{code_button, copied_pill, language_button};
+use code_buttons::{code_button, code_toggle_button, copied_pill, language_button};
 use table::{draw_table_fades, draw_table_scrollbar, table_toolbar};
 
 pub(crate) use code_buttons::copy_button;
@@ -197,6 +197,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         images: app.preview.markdown.images_version,
         // 可编辑的预览在左侧按原文编行号，代码块里不再另编。
         numbers: app.markdown_line_numbers_on() && !app.markdown_live(),
+        code_wrap: !app.state.markdown_code_nowrap,
         tall: (area.h * TALL_SHARE).round().max(TALL_MIN),
         bleed,
         headings: app.markdown_numbers_on(),
@@ -706,6 +707,28 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 .push((slot, COPY.to_owned(), None, None));
                             app.hits.markdown_copy = Some(text.clone());
                             let mut left = slot.x;
+                            // 代码块的复制按钮左侧有「自动换行」切换按钮，点击后记住状态。
+                            if !*diagram {
+                                let wrap = Rect {
+                                    x: left - button.w - 4.0,
+                                    ..button
+                                };
+                                code_toggle_button(
+                                    frame,
+                                    p,
+                                    wrap,
+                                    area,
+                                    !app.state.markdown_code_nowrap,
+                                    icons::code_wrap,
+                                );
+                                app.hits.markdown_links.push((
+                                    wrap,
+                                    CODE_WRAP.to_owned(),
+                                    None,
+                                    None,
+                                ));
+                                left = wrap.x;
+                            }
                             // 图的复制按钮左侧另有全屏查看按钮。
                             if *diagram {
                                 let expand = Rect {
