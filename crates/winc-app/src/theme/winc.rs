@@ -39,6 +39,7 @@ pub(super) const WINC_NIGHT_TOKENS: Tokens = Tokens {
         hex(0xD898E0),
         hex(0x5FBFA0),
     ],
+    diff: [None; 3],
     tinted_tab: true,
     syntax: [
         hex(0xD4D8DF),
@@ -97,6 +98,7 @@ pub(super) const WINC_SLATE_TOKENS: Tokens = Tokens {
         hex(0xDA9DE2),
         hex(0x66C2A5),
     ],
+    diff: [None; 3],
     tinted_tab: true,
     syntax: [
         hex(0xCED3DB),
@@ -157,6 +159,7 @@ pub(super) const WINC_DAY_TOKENS: Tokens = Tokens {
         hex(0xA43F98),
         hex(0x16805F),
     ],
+    diff: [None; 3],
     tinted_tab: true,
     syntax: [
         hex(0x24272E),
@@ -216,6 +219,7 @@ pub(super) const WINC_PAPER_TOKENS: Tokens = Tokens {
         hex(0x9D3B92),
         hex(0x157A5A),
     ],
+    diff: [None; 3],
     tinted_tab: true,
     syntax: [
         hex(0x2A2824),

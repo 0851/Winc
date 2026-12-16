@@ -344,8 +344,10 @@ struct Tokens {
     /// Git 状态：修改、新增、删除、冲突、未跟踪。
     ///
     /// 文件名、行号栏标记、差异的底色都从这里来，同一种改动在哪里都是同一个颜色；差异里的删除
-    /// 例外，见 [`DELETED_DARK`]。
+    /// 正文默认用中性灰（见 [`DELETED_DARK`]），可通过 `diff` 单独覆盖。
     git: [Color; 5],
+    /// 差异视图的自定义基准色：修改、新增、删除；为 `None` 时沿用默认推导。
+    diff: [Option<Color>; 3],
     /// 当前标签是否带强调色；为 `false` 时是凸起的一块灰。
     tinted_tab: bool,
     /// 语法色：正文、关键字、类型和内建名、字符串、数字、注释、函数、装饰器、属性名、变量展开的起止符。
@@ -482,15 +484,33 @@ impl Palette {
             git_untracked: t.git[4],
             git_deleted: t.git[2],
             git_conflict: t.git[3],
-            diff_modified: shade(t.git[0], t.card, dark),
-            diff_added: shade(t.git[1], t.card, dark),
-            // 删除用中性灰，不随主题的 Git 状态色变红：红色留给合并冲突。行号栏标记直接用这种灰：
-            // 灰色没有色相，像彩色标记那样叠淡以后几乎看不出来。
-            diff_deleted: {
-                let gray = if dark { DELETED_DARK } else { DELETED_LIGHT };
-                DiffShade {
-                    mark: gray,
-                    ..shade(gray, t.card, dark)
+            diff_modified: shade(
+                match t.diff[0] {
+                    Some(color) => color,
+                    None => t.git[0],
+                },
+                t.card,
+                dark,
+            ),
+            diff_added: shade(
+                match t.diff[1] {
+                    Some(color) => color,
+                    None => t.git[1],
+                },
+                t.card,
+                dark,
+            ),
+            // 未单独配置 `colors.diff.deleted` 时，差异正文保持中性灰（红色留给合并冲突），
+            // 而滚动条/行号栏的小标记使用柔和的 `git.deleted` 混色，避免深色主题下灰色短块
+            // 混入滚动条滑块难以辨认。
+            diff_deleted: match t.diff[2] {
+                Some(deleted) => shade(deleted, t.card, dark),
+                None => {
+                    let gray = if dark { DELETED_DARK } else { DELETED_LIGHT };
+                    DiffShade {
+                        mark: shade(t.git[2], t.card, dark).mark,
+                        ..shade(gray, t.card, dark)
+                    }
                 }
             },
             syntax_text: t.syntax[0],
