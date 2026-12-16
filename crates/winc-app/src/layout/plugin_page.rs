@@ -173,6 +173,10 @@ pub(crate) enum RowKind {
         grow: bool,
         /// 占满剩余高度的容器内容不足时纵向居中：已经加到子行纵坐标上的位移。
         middle: Option<f32>,
+        /// 点击整个范围时发回插件的标识，范围内的控件仍按自己的方式响应。
+        click: Option<Arc<str>>,
+        /// 是否用选中行的底色绘制，只用于非卡片容器。
+        selected: bool,
         /// 卡片的选中状态。
         card: Option<bool>,
         /// 上下内边距。

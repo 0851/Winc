@@ -220,6 +220,12 @@ fn push_hit(
     app.hits.plugin_page.push((rect.intersect(area), hit));
 }
 
+/// 指针是否停在页面可点击容器的可见范围 `rect` 内。容器内的控件命中时也算在容器上。
+fn region_hovered(app: &App, rect: Rect) -> bool {
+    let (x, y) = app.mouse_position();
+    matches!(app.pointer.hover, Hover::PluginPage(_)) && rect.contains(x, y)
+}
+
 /// 排版时量取文字和多行输入框：输入框已从页面中取出，折好的行留给绘制使用。
 struct Measurer<'a, 'f> {
     app: &'a App,
@@ -794,6 +800,8 @@ fn draw_row(
             pad,
             backdrop,
             content,
+            click,
+            selected,
             ..
         } => {
             let base = paint.base;
@@ -803,6 +811,13 @@ fn draw_row(
                 let border = if *selected { p.accent } else { p.popup_border };
                 frame.rect_clipped(rect, 8.0, paint.base, area);
                 frame.stroke_rounded(rect, 8.0, cpui_render::StrokeStyle::new(1.0), border, area);
+            }
+            let radius = if card.is_some() { 8.0 } else { RADIUS_ROW };
+            if *selected {
+                frame.rect_clipped(rect, radius, app.palette.selected, area);
+            }
+            if click.is_some() && region_hovered(app, rect.intersect(area)) {
+                frame.rect_clipped(rect, radius, app.palette.hover, area);
             }
             if let Some((source, (w, h))) = backdrop {
                 let picture = Rect::new(
@@ -868,6 +883,9 @@ fn draw_row(
             paint.area = area;
             paint.ring = outer;
             paint.base = base;
+            if let Some(id) = click {
+                push_hit(app, (rect, area), doc, Arc::clone(id), HitKind::Region);
+            }
         }
         RowKind::Heading(lines) => {
             let font = Font::ui(heading_size(size)).bold();

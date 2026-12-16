@@ -521,10 +521,12 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
                 None | Some(Json::Null) => None,
                 Some(backdrop) => Some(media::backdrop(backdrop)?),
             };
+            let card = item.get("style").and_then(Json::as_str) == Some("card");
             Some(NodeKind::Box {
                 activate: flag(item, "activate"),
-                card: (item.get("style").and_then(Json::as_str) == Some("card"))
-                    .then(|| flag(item, "selected")),
+                click: flag(item, "click") && id.is_some(),
+                selected: !card && flag(item, "selected"),
+                card: card.then(|| flag(item, "selected")),
                 anchor_end: item.get("anchor").and_then(Json::as_str) == Some("end"),
                 grow: flag(item, "grow"),
                 center: item.get("align").and_then(Json::as_str) == Some("center"),

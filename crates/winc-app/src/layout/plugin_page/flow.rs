@@ -707,14 +707,18 @@ impl Flow<'_> {
                 grow,
                 center,
                 backdrop,
+                click,
+                selected,
                 ..
             } => {
                 let gap = gap.map(f32::from);
                 let grows = *grow && self.grows && !*row;
                 let outer = std::mem::replace(&mut self.grows, grows);
                 // 不单独成行的纵排容器沿用外层的居中，其余容器只看自己的设置。
-                let plain = card.is_none() && max_height.is_none() && !grows;
-                let centers = !*row && (*center || plain && self.center);
+                let inherits = card.is_none() && max_height.is_none() && !grows;
+                let click = node.id.clone().filter(|_| *click);
+                let plain = inherits && click.is_none() && !*selected;
+                let centers = !*row && (*center || inherits && self.center);
                 let outer_center = std::mem::replace(&mut self.center, centers);
                 let mut layout = |flow: &mut Self, pos, out: &mut Vec<PageRow>| match row {
                     true => flow.row(children, path, pos, gap.unwrap_or(ROW_GAP), out),
@@ -734,8 +738,11 @@ impl Flow<'_> {
                     true => f32::INFINITY,
                     false => max_height.map_or(f32::INFINITY, |h| h as f32),
                 };
+                // 卡片留 12 像素内边距，可点击或选中的容器留 6 像素，背景因此不贴着内容。
                 let pad = if card.is_some() {
                     12.0_f32.min((limit - 1.0) / 2.0)
+                } else if click.is_some() || *selected {
+                    6.0_f32.min((limit - 1.0) / 2.0)
                 } else {
                     0.0
                 };
@@ -784,6 +791,8 @@ impl Flow<'_> {
                         grow: grows,
                         middle: (grows && *center).then_some(0.0),
                         key,
+                        click,
+                        selected: *selected,
                         card: *card,
                         pad,
                         backdrop,

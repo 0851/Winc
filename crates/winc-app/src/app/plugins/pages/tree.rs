@@ -225,6 +225,10 @@ pub(crate) enum NodeKind {
     Box {
         /// 双击或聚焦后按回车时通知插件。
         activate: bool,
+        /// 点击容器内任意位置（子节点自己处理的除外）时按标识通知插件，有悬停底色和手形指针。
+        click: bool,
+        /// 非卡片容器是否用选中行的底色绘制，卡片的选中状态见 `card`。
+        selected: bool,
         /// 是否横排。横排时放不下的子节点换到下一行。
         row: bool,
         /// 子节点之间的间距（逻辑像素），没有时按节点种类而定。
@@ -408,9 +412,15 @@ impl NodeKind {
         )
     }
 
+    /// 是否为点击整个范围发回标识的容器。
+    pub(crate) fn clickable(&self) -> bool {
+        matches!(self, Self::Box { click: true, .. })
+    }
+
     /// 是否为计入 [`MAX_CONTROLS`] 的控件。
     pub(crate) fn is_control(&self) -> bool {
         self.activatable()
+            || self.clickable()
             || matches!(
                 self,
                 Self::Button { .. }

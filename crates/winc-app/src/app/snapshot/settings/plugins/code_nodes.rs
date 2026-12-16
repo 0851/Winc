@@ -355,3 +355,54 @@ fn scrolling_box_content_keeps_the_column_edges() {
     }
     delete_for_test(&dir).unwrap();
 }
+
+/// 可点击的容器把标识发回插件，容器中的按钮仍发自己的标识，没有标识的容器不可点击。
+#[test]
+fn clickable_box_sends_its_id_unless_a_control_inside_takes_the_click() {
+    let (mut app, dir) = page_app("plugin-page-click-box");
+    let row = |id: Option<&str>| {
+        let mut fields = vec![
+            ("click", Json::Bool(true)),
+            (
+                "children",
+                Json::Array(vec![
+                    node("text", &[("text", text("Open"))]),
+                    node("button", &[("id", text("inner")), ("text", text("Go"))]),
+                ]),
+            ),
+        ];
+        fields.extend(id.map(|id| ("id", text(id))));
+        node("box", &fields)
+    };
+    render_nodes(&mut app, vec![row(Some("row")), row(None)]);
+    paint(&mut app);
+    let regions: Vec<_> = (app.hits.plugin_page.iter().enumerate())
+        .filter(|(_, (_, hit))| hit.kind == HitKind::Region)
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(regions.len(), 1);
+    let button = app
+        .hits
+        .plugin_page
+        .iter()
+        .position(|(_, h)| h.kind == HitKind::Button)
+        .unwrap();
+    assert!(button < regions[0]);
+    let clicked = |app: &mut App, at: usize| {
+        app.code_fake_sent("acme.a");
+        let (rect, _) = app.hits.plugin_page[at].clone();
+        app.pointer.mouse = (rect.x + 1.0, rect.y + 1.0);
+        app.click_page_button(at);
+        let sent = app.code_fake_sent("acme.a");
+        let click = sent.iter().find(|s| s.contains("winc/click")).unwrap();
+        Json::parse(click)
+            .unwrap()
+            .get("params")
+            .unwrap()
+            .get("id")
+            .cloned()
+    };
+    assert_eq!(clicked(&mut app, regions[0]), Some(text("row")));
+    assert_eq!(clicked(&mut app, button), Some(text("inner")));
+    delete_for_test(&dir).unwrap();
+}

@@ -32,6 +32,8 @@ pub(crate) enum HitKind {
     Link,
     /// 输入框，显示文本光标，按下即放置光标。
     Field(Option<winc_editor::panes::PaneId>),
+    /// 可点击的容器，点击时把标识发回插件，范围内的控件优先。
+    Region,
     /// 勾选框或切换按钮。
     Toggle,
     /// 下拉菜单。
