@@ -175,6 +175,7 @@ pub fn run() {
     // 在创建窗口之前读入文件，使第一帧即可显示内容。
     let mut editor = Editor::default();
     editor.tab_width = config.tab_width.unwrap_or(editor.tab_width);
+    editor.set_indent_defaults(config.insert_spaces, config.tab_width);
 
     // 最近打开的目录和上次的现场。测量时不读也不写：测量对象只能是命令行给出的样本文件，
     // 且样本目录不能进入用户的最近列表。

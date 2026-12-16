@@ -145,6 +145,7 @@ impl Setting {
             | Setting::VimFindBar
             | Setting::VimRelativeNumber
             | Setting::VimYankHighlight
+            | Setting::InsertSpaces
             | Setting::WordWrap
             | Setting::AlignColumns
             | Setting::WholeLines

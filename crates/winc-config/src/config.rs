@@ -111,6 +111,8 @@ pub struct Config {
     ///
     /// 可用范围见 [`Config::TAB_WIDTH_RANGE`]。
     pub tab_width: Option<usize>,
+    /// 按 Tab 键缩进时是否使用空格替代制表符（`editor.insertSpaces`）；未设置时按语言默认值。
+    pub insert_spaces: Option<bool>,
     /// 什么时候自动保存修改，默认不保存。
     pub auto_save: Option<AutoSave>,
     /// 热退出：退出时不逐个询问是否保存，未保存的内容在下次启动时恢复，默认为开。

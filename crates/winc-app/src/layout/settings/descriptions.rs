@@ -53,6 +53,7 @@ impl Setting {
             Setting::VimRelativeNumber => Some(t!("settings-vim-relative-number-desc")),
             Setting::VimFindBar => Some(t!("settings-vim-find-bar-desc")),
             Setting::VimYankHighlight => Some(t!("settings-vim-yank-highlight-desc")),
+            Setting::InsertSpaces => Some(t!("settings-insert-spaces-desc")),
             Setting::WordWrap => Some(t!("settings-word-wrap-desc")),
             Setting::AlignColumns => Some(t!("settings-align-columns-desc")),
             Setting::WholeLines => Some(t!("settings-whole-lines-desc")),

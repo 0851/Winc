@@ -79,6 +79,8 @@ pub enum Setting {
     HttpResponseBeside,
     /// Tab 宽度。
     TabWidth,
+    /// 按 Tab 键时使用空格替代制表符（`editor.insertSpaces`）。
+    InsertSpaces,
     /// 标签数量上限（`editor.maxTabs`）。
     MaxTabs,
     /// 自动保存。

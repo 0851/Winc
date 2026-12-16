@@ -40,6 +40,7 @@ impl App {
         let controls = (old.render_control_characters != new.render_control_characters)
             .then_some(new.render_control_characters);
         let defaults = old.tab_width != new.tab_width
+            || old.insert_spaces != new.insert_spaces
             || old.word_wrap != new.word_wrap
             || old.editor_rulers != new.editor_rulers
             || old.format_on_save != new.format_on_save;
@@ -114,6 +115,11 @@ impl App {
         if let Some(width) = tab_width {
             self.editor.tab_width = width;
             self.ensure_caret_visible();
+        }
+        if old.tab_width != self.config.tab_width || old.insert_spaces != self.config.insert_spaces
+        {
+            self.editor
+                .set_indent_defaults(self.config.insert_spaces, self.config.tab_width);
         }
         if old.app_icon != self.config.app_icon {
             self.app_icon_changed();

@@ -198,6 +198,9 @@ impl App {
                 let next = step(current as f32, up, Config::TAB_WIDTH_RANGE) as usize;
                 self.config.tab_width = Some(next);
                 self.editor.tab_width = next;
+                self.editor
+                    .set_indent_defaults(self.config.insert_spaces, self.config.tab_width);
+                self.refresh_language_defaults();
                 self.ensure_caret_visible();
             }
             Setting::MaxTabs => {
