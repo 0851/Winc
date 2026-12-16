@@ -210,6 +210,79 @@ impl Editor {
         self.panes.clear_expanded_if_single();
     }
 
+    /// 前台窗格里固定的标签数；它们排在最左边。
+    pub fn pinned_tabs(&self) -> usize {
+        self.tabs().iter().filter(|doc| doc.is_pinned()).count()
+    }
+
+    /// 固定或取消固定前台窗格的第 `index` 个标签：固定的移到固定标签的末尾，取消固定的移到
+    /// 固定标签之后。
+    pub fn pin_tab(&mut self, index: usize, pinned: bool) {
+        self.pin_tabs(&[index], pinned);
+    }
+
+    /// 一起固定或取消固定前台窗格的标签，保留组内顺序和当前文档。
+    pub fn pin_tabs(&mut self, indices: &[usize], pinned: bool) {
+        let active = self.active().map(|doc| doc.id);
+        let tabs = &mut self.documents[..self.panes.shown];
+        let mut changed = false;
+        for &index in indices {
+            if let Some(doc) = tabs.get_mut(index)
+                && doc.is_pinned() != pinned
+            {
+                doc.set_pinned(pinned);
+                changed = true;
+            }
+        }
+        if !changed {
+            return;
+        }
+        tabs.sort_by_key(|doc| !doc.is_pinned());
+        self.active = active.and_then(|id| tabs.iter().position(|doc| doc.id == id));
+        if !self.page_slots.is_empty() {
+            for (index, doc) in tabs.iter().enumerate() {
+                if let Some(slot) = self.page_slots.get_mut(&doc.id) {
+                    *slot = index;
+                }
+            }
+        }
+        self.plugin_indices_changed(0);
+        // 固定状态属于文档，同一文档在其他窗格中的位置也要随之调整。
+        self.order_pinned_tabs();
+    }
+
+    /// 把第 `from` 个标签移动到第 `to` 个的位置，活动标签仍然指向同一个文档。
+    ///
+    /// 固定的标签只能在固定的标签之间移动，其余的标签排在它们之后；`to` 越过界线时停在界线上。
+    /// `from` 或 `to` 越界，或二者相等时不做任何改动。
+    pub fn move_document(&mut self, from: usize, to: usize) {
+        let shown = self.panes.shown;
+        if from >= shown || to >= shown {
+            return;
+        }
+        let pins = self.pinned_tabs();
+        let to = if self.documents[from].is_pinned() {
+            to.min(pins.saturating_sub(1))
+        } else {
+            to.max(pins)
+        };
+        if from == to {
+            return;
+        }
+
+        let document = self.documents.remove(from);
+        self.documents.insert(to, document);
+        self.page_moved(from, to);
+        self.plugin_indices_changed(from.min(to));
+
+        self.active = self.active.map(|active| match active {
+            a if a == from => to,
+            a if from < a && a <= to => a - 1,
+            a if to <= a && a < from => a + 1,
+            a => a,
+        });
+    }
+
     /// 后台窗格各自保留组内顺序，活动标签按文档编号记录，不受重排影响。
     pub(crate) fn order_pinned_tabs(&mut self) {
         if self.panes.others.is_empty() {
