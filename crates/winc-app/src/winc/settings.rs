@@ -1,7 +1,6 @@
 //! 独立设置窗口与编辑窗口之间的交接。
 
 use super::{Recipient, SettingsTarget, Winc, WindowKey};
-use cpui_render::FontSystem;
 use std::path::PathBuf;
 use std::sync::Arc;
 use winc_config::State;
@@ -196,7 +195,8 @@ impl Winc {
                 ))
             })
             .unwrap_or_default();
-        let fonts = match fonts.map_or_else(|| FontSystem::new(&font_set(&config)), Ok) {
+        let fonts = match fonts.map_or_else(|| crate::app::new_font_system(&font_set(&config)), Ok)
+        {
             Ok(fonts) => fonts,
             Err(e) => {
                 eprintln!("winc: 无法初始化设置窗口渲染：{e}");

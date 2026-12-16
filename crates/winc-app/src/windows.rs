@@ -48,8 +48,39 @@ use windows_sys::Win32::UI::Shell::{
     SHFILEOPSTRUCTW, SHFileOperationW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
+    FE_FONTSMOOTHINGCLEARTYPE, FE_FONTSMOOTHINGORIENTATIONBGR, FE_FONTSMOOTHINGORIENTATIONRGB,
+    FE_FONTSMOOTHINGSTANDARD, SPI_GETFONTSMOOTHING, SPI_GETFONTSMOOTHINGORIENTATION,
+    SPI_GETFONTSMOOTHINGTYPE, SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES,
+    SystemParametersInfoW,
 };
+
+/// 读取 Windows 系统的字体平滑与 `ClearType` 子像素排列设置。
+#[allow(unsafe_code)] // SystemParametersInfoW
+pub(crate) fn desktop_text_settings() -> cpui_render::DesktopTextSettings {
+    let mut smoothing: i32 = 0;
+    // SAFETY: `SPI_GETFONTSMOOTHING` 向 `pvparam` 写入一个 `BOOL`（`i32`），`smoothing` 在调用期间有效。
+    let ok =
+        unsafe { SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, (&raw mut smoothing).cast(), 0) };
+    if ok == 0 {
+        return cpui_render::DesktopTextSettings::default();
+    }
+    let read_u32 = |action, default| {
+        let mut value: u32 = default;
+        // SAFETY: `SPI_GETFONTSMOOTHINGTYPE`/`ORIENTATION` 向 `pvparam` 写入一个 `u32`。
+        let ok = unsafe { SystemParametersInfoW(action, 0, (&raw mut value).cast(), 0) };
+        if ok != 0 { value } else { default }
+    };
+    let kind = read_u32(SPI_GETFONTSMOOTHINGTYPE, FE_FONTSMOOTHINGSTANDARD);
+    let orientation = read_u32(
+        SPI_GETFONTSMOOTHINGORIENTATION,
+        FE_FONTSMOOTHINGORIENTATIONRGB,
+    );
+    crate::app::windows_desktop_text_settings(
+        smoothing != 0,
+        kind == FE_FONTSMOOTHINGCLEARTYPE,
+        orientation == FE_FONTSMOOTHINGORIENTATIONBGR,
+    )
+}
 
 /// 系统设置中鼠标滚轮一格滚动的行数（竖直）和字符数（横向）。
 ///
