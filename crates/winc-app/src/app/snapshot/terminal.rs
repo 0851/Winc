@@ -112,7 +112,7 @@ fn restored_remote_tabs_wait_for_the_shell_setup() {
     let commands = started(&app);
     assert_eq!(commands.len(), 1);
     assert!(
-        commands[0].contains(winc_pty::scripts::REMOTE_DIR),
+        commands[0].contains(winc_pty::scripts::REMOTE_ROOT),
         "{commands:?}"
     );
     assert!(commands[0].contains("/usr/bin/fish"), "{commands:?}");

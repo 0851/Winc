@@ -7,15 +7,6 @@ use winc_backend::remote::{self, Exec};
 
 use crate::app::terminal::shells::ShellChoice;
 
-/// 把 shell 集成脚本写到远端的脚本：参数是成对的相对路径和内容，写到主目录下的
-/// `winc_pty::scripts::REMOTE_DIR`。先写到旁边再改名替换：正在启动的 shell 不会读到写了一半的
-/// 脚本。目录和文件只有用户本人可以访问。
-const INSTALL_SHELL: &str = concat!(
-    r#"umask 077; d=$HOME/$1; shift; while [ $# -gt 1 ]; do f=$d/$1; "#,
-    r#"mkdir -p "${f%/*}" && printf %s "$2" > "$f.new" && mv -f "$f.new" "$f" || exit 1; "#,
-    r#"shift 2; done"#,
-);
-
 /// 集成脚本已经写好的主机：在这些主机上开的终端注入 shell 集成。
 static SHELL_READY: Mutex<Vec<Target>> = Mutex::new(Vec::new());
 
@@ -164,14 +155,15 @@ pub(crate) fn shell_ready(target: &Target) -> bool {
     ready.contains(target)
 }
 
-/// 把 shell 集成脚本写到 `target` 上，一次往返；写不成（主目录只读）时那台主机上的终端不带
-/// 集成，其余不受影响。脚本每次连接都重写：内容随本程序的版本变化。
+/// 把 shell 集成脚本写到 `target` 上服务程序安装目录下的 `shell`，一次往返；写不成（目录只读）
+/// 时那台主机上的终端不带集成，其余不受影响。脚本每次连接都重写：内容随本程序的版本变化，安装
+/// 目录改变后也随之写到新的目录。
 fn install_shell_scripts(target: &Target) {
     let mut exec = Exec::new("sh")
         .arg("-c")
-        .arg(INSTALL_SHELL)
+        .arg(winc_pty::scripts::REMOTE_INSTALL)
         .arg("winc")
-        .arg(winc_pty::scripts::REMOTE_DIR);
+        .arg(super::hosts::server_dir(target).unwrap_or_default());
     for (name, content) in winc_pty::scripts::remote() {
         exec = exec.arg(name).arg(content.as_ref());
     }

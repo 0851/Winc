@@ -1250,6 +1250,7 @@ fn remote_launch(
             python,
             shell,
             host.is_some_and(|host| !host.is_windows()),
+            &crate::app::remote::hosts::server_dir(&at.target).unwrap_or_default(),
         ),
         (_, Some(shell)) => format!("exec {} -l", winc_pty::scripts::single_quoted(shell)),
         (_, None) => "exec $SHELL -l".to_owned(),
