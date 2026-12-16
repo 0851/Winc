@@ -116,3 +116,15 @@ fn user_extension_overrides_both_builtin_and_window_associations() {
     assert_eq!(detect("sample.m").id, original.id);
     assert_ne!(original.id, single.id);
 }
+
+#[test]
+fn mode_line_names_the_language_only_without_a_known_file_name() {
+    let id = |name: &str, first: &str| detect_with_first_line(name, first).id;
+    assert_eq!(id("string", "// -*- C++ -*-"), "cpp");
+    assert_eq!(
+        id("tool", "# -*- mode: Python; coding: utf-8 -*-"),
+        "python"
+    );
+    assert_eq!(id("tool", "# -*- coding: utf-8 -*-"), "text");
+    assert_eq!(id("main.py", "// -*- C++ -*-"), "python");
+}
