@@ -140,7 +140,7 @@ impl App {
     /// 切换开关 `setting` 的状态。
     pub(in crate::app) fn settings_toggle(&mut self, setting: Setting) {
         if setting == Setting::StickyScroll {
-            self.caches.sticky_cache = None;
+            self.caches.sticky_cache.clear();
         }
         self.settings_set_switch(setting, !self.switch_on(setting));
     }
@@ -200,7 +200,7 @@ impl App {
             Setting::RenderControlCharacters => {
                 self.config.render_control_characters = Some(on);
                 self.editor.set_render_controls(on);
-                self.caches.sticky_cache = None;
+                self.caches.sticky_cache.clear();
                 self.relayout();
                 self.clamp_scroll();
             }

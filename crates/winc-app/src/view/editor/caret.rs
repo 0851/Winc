@@ -44,17 +44,29 @@ pub(super) fn cut_by(content: &str, cap: usize) -> bool {
 ///
 /// `aligned` 表示是否按列对齐；`origin_x`、`right`、`cell` 为第 0 列的 x 坐标、文本区右边缘和列宽。
 ///
-/// 大文件不换行时只需读取到右边缘：每个字符至少占 1 个显示列、最多 4 字节，另留 2 列余量；其余情况
-/// 返回 `MAX_LINE_BYTES`。横向滚动到各行开头的 [`MAX_LINE_CHARS`] 个字符都在左边缘 `left`（每个字符
-/// 最多占 `tab_width` 或 2 个显示列）之外时，只读取 [`HEAD_PROBE`] 字节。
+/// 大文件不换行、或换行中可见行 `segments` 均未折行或走行内窗口（`has_long_rows`）时只需读取到
+/// 右边缘：每个字符至少占 1 个显示列、最多 4 字节，另留 2 列余量；其余情况返回 `MAX_LINE_BYTES`。横向滚动到各行开头的
+/// [`MAX_LINE_CHARS`] 个字符都在左边缘 `left`（每个字符最多占 `tab_width` 或 2 个显示列）之外时，
+/// 只读取 [`HEAD_PROBE`] 字节。
 pub(super) fn line_read_cap(
     doc: &winc_editor::Document,
     aligned: bool,
+    segments: &[Range<usize>],
     (origin_x, right, cell): (f32, f32, f32),
     (left, tab_width): (f32, usize),
 ) -> usize {
-    if doc.is_wrapping() || aligned {
+    if aligned {
         return MAX_LINE_BYTES;
+    }
+    if doc.is_wrapping() {
+        let any_wrapped = !doc.is_large()
+            || segments
+                .iter()
+                .flat_map(|r| r.clone())
+                .any(|l| doc.rows_of(l) > 1 && !doc.has_long_rows(l));
+        if any_wrapped {
+            return MAX_LINE_BYTES;
+        }
     }
     let rule = doc.cell_rule(tab_width);
     let step = rule.max_step_units();
@@ -283,7 +295,6 @@ pub(super) fn draw_selection(
         doc.tab_width(app.editor.tab_width),
         app.layout.text,
     );
-    let cap = line_read_cap(doc, columns.is_some(), span, (clip.x, tab_width));
     let (Some(first), Some(last)) = (segments.first(), segments.last()) else {
         return;
     };
@@ -300,6 +311,7 @@ pub(super) fn draw_selection(
     if below < text.line_count() {
         ranges.push(below..below + 1);
     }
+    let cap = line_read_cap(doc, columns.is_some(), &ranges, span, (clip.x, tab_width));
 
     let mut spans: Vec<(usize, Option<(f32, f32)>)> = Vec::new();
     // CSV 按列对齐时各字符的显示列：各行共用一个缓冲区，只计算到选区在本行的终点为止。
@@ -590,13 +602,14 @@ pub(super) fn matching_brace(app: &mut App, index: usize) -> Option<(usize, usiz
         head: doc.selection.head,
     };
 
-    if let Some((cached, found)) = app.caches.brace_cache
+    let pane = app.editor.panes.focused;
+    if let Some(&(cached, found)) = app.caches.brace_cache.get(&pane)
         && cached == key
     {
         return found;
     }
 
     let found = movement::matching_bracket(doc.text(), doc.selection.head, BRACE_SCAN_LIMIT);
-    app.caches.brace_cache = Some((key, found));
+    app.caches.brace_cache.insert(pane, (key, found));
     found
 }

@@ -125,7 +125,8 @@ impl App {
         // `scroll_line` 带小数时，顶部第一行的上半部分已滚到固定区域之下。
         let partial = scroll.fract() > 0.0;
 
-        let fresh = self.caches.sticky_cache.as_ref().is_some_and(|c| {
+        let pane = self.editor.panes.focused;
+        let fresh = self.caches.sticky_cache.get(&pane).is_some_and(|c| {
             c.settled
                 && (c.id, c.revision, &c.rows, c.partial, c.max, c.tab_width)
                     == (doc.id, doc.revision, &rows, partial, max, tab_width)
@@ -141,18 +142,21 @@ impl App {
                     doc.sticky_scopes(&rows, partial, max, tab_width)
                 }
             };
-            self.caches.sticky_cache = Some(StickyCache {
-                id,
-                revision,
-                rows,
-                partial,
-                max,
-                tab_width,
-                settled,
-                scopes,
-            });
+            self.caches.sticky_cache.insert(
+                pane,
+                StickyCache {
+                    id,
+                    revision,
+                    rows,
+                    partial,
+                    max,
+                    tab_width,
+                    settled,
+                    scopes,
+                },
+            );
         }
-        let Some(cache) = &self.caches.sticky_cache else {
+        let Some(cache) = self.caches.sticky_cache.get(&pane) else {
             return Vec::new();
         };
 

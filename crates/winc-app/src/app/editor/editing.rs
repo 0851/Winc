@@ -174,7 +174,7 @@ impl App {
         let wrapping = doc.is_wrapping();
         if doc.wrap_width() != before || whole {
             place.restore(doc, wrapping);
-            self.caches.sticky_cache = None;
+            self.caches.sticky_cache.clear();
             self.motion.fold_motion = None;
             self.clamp_scroll();
         }
@@ -206,7 +206,7 @@ impl App {
         place.restore(doc, wrapping);
         self.caches.line_widths.1.remove(&line);
         self.caches.max_scroll_x = None;
-        self.caches.sticky_cache = None;
+        self.caches.sticky_cache.clear();
         self.motion.fold_motion = None;
         self.clamp_scroll();
         self.request_redraw();
@@ -250,7 +250,7 @@ impl App {
         }
         if changed {
             self.scroll.glide = None;
-            self.caches.sticky_cache = None;
+            self.caches.sticky_cache.clear();
             self.motion.fold_motion = None;
             self.clamp_scroll();
         }
