@@ -808,6 +808,24 @@ impl App {
         } else {
             self.pointer.modifiers.control_key()
         };
+        // 搜索结果标签页：结果行支持双击或 `⌘`/`Ctrl` 单击跳回原始行列，文件分组标题支持
+        // `⌘`/`Ctrl` 单击打开文件（保留标题行双击选词）。
+        if !l.gutter.contains(x, y) && (count == 2 || (jump && count == 1)) {
+            let on_row = self
+                .editor
+                .active()
+                .map(|doc| ((y - l.text.y) / self.fonts.line_height) as f64 + doc.scroll_line)
+                .is_some_and(|row| row >= 0.0 && (row.floor() as usize) < self.row_count());
+            if on_row
+                && let Some((path, line, col)) = self.search_result_target_at(pos)
+                && (jump || line.is_some())
+            {
+                self.set_focus(Focus::Editor);
+                self.ime.preedit.clear();
+                self.open_search_result_target(&path, line, col);
+                return;
+            }
+        }
         // 内联提示：`⌘` 单击转到提示所指的位置，双击把提示写进代码。
         if !l.gutter.contains(x, y) && self.click_lsp_inlay((x, y), jump, count) {
             return;
