@@ -169,6 +169,9 @@ pub(super) fn plugin_files(text: &str, shell: bool) -> Vec<&str> {
         if !path.contains("${") && !hidden && super::relative_path(path).is_some() {
             files.push(path);
         }
+        if !shell {
+            break;
+        }
     }
     files
 }

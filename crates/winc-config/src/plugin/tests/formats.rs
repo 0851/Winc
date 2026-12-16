@@ -212,6 +212,8 @@ fn plugin_files_come_from_commands_discover_commands_and_permissions() {
             {"id":"c","title":"C","command":"sh","args":["${plugin:dir}/${host:os}/d"],
                 "shell":false,"in":"terminal"},
             {"id":"d","title":"D","command":"sh","args":["${plugin:dir}/../e"],
+                "shell":false,"in":"terminal"},
+            {"id":"e","title":"E","command":"sh","args":["${plugin:dir}/x.sh:${plugin:dir}/y.sh"],
                 "shell":false,"in":"terminal"}
         ]}}"#,
         "0.2.500",
