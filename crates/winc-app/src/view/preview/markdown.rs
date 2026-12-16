@@ -342,6 +342,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .copied
         .as_ref()
         .map(|(code, _)| code.clone());
+    let pill_optical = crate::view::optical_center(app, 12.0);
     let wallpaper = app.has_wallpaper();
     let md = &mut app.preview.markdown;
     let selection = md
@@ -708,13 +709,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             .is_some_and(|copied| std::sync::Arc::ptr_eq(copied, text));
                         // 刚复制过的代码块，鼠标移开后「已复制」仍留在原处，直到到时收起。
                         if copied && !hovered {
-                            copied_pill(frame, p, copy_button(r), area);
+                            copied_pill(frame, p, copy_button(r), pill_optical, area);
                         }
                         if hovered {
                             let button = copy_button(r);
                             // 复制按钮换成「已复制」，右边缘不变，其余按钮从它起向左依次排开。
                             let slot = if copied {
-                                copied_pill(frame, p, button, area)
+                                copied_pill(frame, p, button, pill_optical, area)
                             } else {
                                 code_button(frame, p, button, area, icons::copy);
                                 button
@@ -842,6 +843,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             align,
             area,
             mouse,
+            pill_optical,
             &mut app.hits.markdown_links,
         );
     }
@@ -897,7 +899,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             None if lang.is_empty() => winc_syntax::detect("").name,
             None => &lang,
         };
-        if let Some(chip) = language_button(frame, p, code, slot, left - 4.0, name, area) {
+        if let Some(chip) =
+            language_button(frame, p, code, slot, left - 4.0, name, pill_optical, area)
+        {
             app.hits
                 .markdown_links
                 .push((chip, format!("{CODE_LANGUAGE}{at}"), None, None));

@@ -117,6 +117,8 @@ pub struct Editor {
     file_associations: Option<Box<winc_syntax::FileAssociations>>,
     /// 各语言的编辑器默认值（见 [`Self::set_language_defaults`]）。
     language_defaults: Option<LanguageDefaults>,
+    /// 用户在配置中指定的缩进默认值（`editor.insertSpaces`、`editor.tabWidth`）。
+    indent_defaults: (Option<bool>, Option<usize>),
 }
 
 impl Default for Editor {
@@ -140,6 +142,7 @@ impl Default for Editor {
             next_id: 0,
             file_associations: None,
             language_defaults: None,
+            indent_defaults: (None, None),
         }
     }
 }
@@ -666,6 +669,7 @@ impl Editor {
         document.set_render_controls(self.render_controls);
         document.set_advance(self.advance);
         document.set_language_defaults(self.language_defaults.clone());
+        document.set_indent_defaults(self.indent_defaults.0, self.indent_defaults.1);
         document.claim_view(self.panes.focused);
         let index = self.panes.shown;
         self.documents.insert(index, document);
@@ -702,6 +706,14 @@ impl Editor {
             changed |= doc.set_language_defaults(self.language_defaults.clone());
         }
         changed
+    }
+
+    /// 设置用户在配置中指定的缩进默认值（是否用空格替代 Tab，以及空格数量），同步到全部文档。
+    pub fn set_indent_defaults(&mut self, insert_spaces: Option<bool>, width: Option<usize>) {
+        self.indent_defaults = (insert_spaces, width);
+        for doc in &mut self.documents {
+            doc.set_indent_defaults(insert_spaces, width);
+        }
     }
 
     /// 当前窗口可以查找的语言。
@@ -1250,6 +1262,8 @@ fn replace_document(
     fresh.set_render_controls(slot.render_controls());
     fresh.set_advance(slot.advance());
     fresh.set_language_defaults(slot.language_defaults().cloned());
+    let (insert_spaces, indent_width) = slot.indent_defaults();
+    fresh.set_indent_defaults(insert_spaces, indent_width);
     fresh.adopt_parked(slot);
     *slot = fresh;
 }
