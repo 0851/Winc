@@ -172,7 +172,10 @@ fn markdown_loads_base64_and_svg_data_images_without_remote_images() {
 
 #[test]
 fn code_block_wrap_toggle_persists_state_and_enables_horizontal_scroller() {
-    let long_code = format!("```rust\nlet value = \"{}\";\n```\n", "x".repeat(220));
+    let long_code = format!(
+        "```rust\nfn build_pipeline(input: &str) -> Result<String, Error> {{\n    let long_value = \"{}\";\n    Ok(format!(\"{{input}}: {{long_value}}\"))\n}}\n```\n",
+        "segment_".repeat(26)
+    );
     let (mut app, dir) = live_doc("md-code-wrap-toggle", &long_code);
     app.set_preview_mode(PreviewMode::Preview);
     paint(&mut app);
@@ -190,7 +193,7 @@ fn code_block_wrap_toggle_persists_state_and_enables_horizontal_scroller() {
     // 悬停代码块露出换行切换按钮，点击后切换到横向滚动并记住状态。
     let code_rect = app.hits.markdown_codes[0];
     app.on_mouse_move(code_rect.x + 12.0, code_rect.y + 12.0);
-    paint(&mut app);
+    shoot_if_asked(&mut app, "md-code-wrap-on");
     let idx = app
         .hits
         .markdown_links
@@ -205,7 +208,7 @@ fn code_block_wrap_toggle_persists_state_and_enables_horizontal_scroller() {
     assert!(roundtrip.markdown_code_nowrap);
 
     // 重排后代码块单行显示并注册横向 Scroller（高度小于折行态）。
-    paint(&mut app);
+    shoot_if_asked(&mut app, "md-code-wrap-off");
     let laid = app
         .preview
         .markdown

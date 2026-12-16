@@ -685,6 +685,23 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     } => {
                         let r = at(rect);
                         app.hits.markdown_codes.push(r);
+                        // 代码块横向滚动的左右渐隐先于右上角按钮绘制，避免遮挡按钮。
+                        for (s, scroller) in block.scrolls.iter().enumerate() {
+                            if scroller.bg.is_some()
+                                && scroller.rect.y >= rect.y
+                                && scroller.rect.bottom() <= rect.bottom() + 0.5
+                            {
+                                draw_table_fades(
+                                    wallpaper,
+                                    frame,
+                                    p,
+                                    scroller,
+                                    fixed(&scroller.rect),
+                                    laid.hscroll_of(i, s),
+                                    area,
+                                );
+                            }
+                        }
                         let hovered =
                             r.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1);
                         let copied = (copied_code.as_ref())
@@ -790,7 +807,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let mut chosen = None;
     for &(i, s, strip, off) in &bars {
         let scroller = &laid.blocks[i].block.scrolls[s];
-        draw_table_fades(wallpaper, frame, p, scroller, strip, off, body);
+        if scroller.bg.is_none() {
+            draw_table_fades(wallpaper, frame, p, scroller, strip, off, body);
+        }
         let bar = TableBar {
             key: (i, s),
             track: strip.intersect(body),
