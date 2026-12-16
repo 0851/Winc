@@ -1381,6 +1381,11 @@ pub(super) fn environment(
         .filter(|(k, _)| editor.is_none() || k != "GIT_EDITOR")
         .map(|(k, v)| (os_bytes(&k), os_bytes(&v)))
         .collect();
+    // 终端里直接启动的 `ssh` 也用登录 shell 环境中的代理套接字。
+    if let Some(socket) = winc_backend::remote::agent_socket() {
+        env.retain(|(k, _)| k != b"SSH_AUTH_SOCK");
+        env.push((b"SSH_AUTH_SOCK".to_vec(), os_bytes(&socket)));
+    }
     if let Some(address) = crate::instance::own_address() {
         let address = os_bytes(address.as_os_str());
         env.push((TERMINAL_ENV.as_bytes().to_vec(), address));

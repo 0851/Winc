@@ -81,3 +81,27 @@ fn a_command_that_outlives_its_limit_is_stopped() {
     assert_eq!(output_within(&mut sh("exec sleep 30"), brief), None);
     assert!(started.elapsed() < limit);
 }
+
+/// `ssh` 使用登录 shell 环境中与本进程不同的 `SSH_AUTH_SOCK`，相同或没有时沿用本进程的。
+#[test]
+fn ssh_uses_the_agent_socket_of_the_login_shell() {
+    let target = Target::new("alice@devbox").unwrap();
+    let socket = |target: &Target| {
+        let command = ssh_command(target, "server", Ssh::default());
+        (command.get_envs())
+            .find(|(name, _)| *name == "SSH_AUTH_SOCK")
+            .and_then(|(_, value)| value.map(OsString::from))
+    };
+    assert_eq!(socket(&target), None);
+
+    let agent = OsString::from("/tmp/winc-test-agent.sock");
+    set_agent_socket(Some(agent.clone()));
+    assert_eq!(socket(&target), Some(agent));
+
+    if let Some(own) = std::env::var_os("SSH_AUTH_SOCK") {
+        set_agent_socket(Some(own));
+        assert_eq!(socket(&target), None);
+    }
+    set_agent_socket(None);
+    assert_eq!(socket(&target), None);
+}

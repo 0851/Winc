@@ -699,6 +699,7 @@ impl App {
             true => STARTED.call_once(|| programs::maintain(prefetch)),
             false => programs::maintain(prefetch),
         }
+        self.prepare_agent_socket();
     }
 
     /// 连接主机 `host`（项目名菜单中列出的主机），连接后在面板中浏览其上的目录。
