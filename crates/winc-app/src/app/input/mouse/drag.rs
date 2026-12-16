@@ -408,6 +408,10 @@ impl App {
                 grab,
             } => self.drag_list_scrollbar(bar, y, grab),
             Drag::Scrollbar {
+                bar: Scrollbar::SearchPreview,
+                grab,
+            } => self.drag_search_preview_scrollbar(x, grab),
+            Drag::Scrollbar {
                 bar: Scrollbar::Panel,
                 grab,
             } => {

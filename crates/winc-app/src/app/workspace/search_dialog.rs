@@ -1284,6 +1284,22 @@ impl App {
         true
     }
 
+    /// 拖动预览区底部的水平滚动条：按鼠标横坐标 `x` 与按下时在滑块上的偏移 `grab` 更新横向滚动位置。
+    pub(in crate::app) fn drag_search_preview_scrollbar(&mut self, x: f32, grab: f32) {
+        let Some(preview) = self.hits.search_preview.filter(|p| p.max > 0.0) else {
+            return;
+        };
+        let track = preview.area;
+        let Some(thumb) =
+            crate::layout::hscrollbar_thumb(track, preview.scroll, track.w + preview.max)
+        else {
+            return;
+        };
+        let to = crate::layout::scroll_for_thumb(track.x, track.w, thumb.w, x, grab, preview.max);
+        self.search_dialog.preview_x = Some(to.clamp(0.0, preview.max));
+        self.request_redraw();
+    }
+
     /// 切换搜索选项（区分大小写、全字匹配、正则）。
     pub(in crate::app) fn toggle_search_dialog_option(&mut self, button: PanelButton) {
         let d = &mut self.search_dialog;
