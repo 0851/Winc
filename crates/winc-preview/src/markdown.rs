@@ -391,6 +391,9 @@ pub struct Inline {
     /// 链接标题（Markdown 的 `[text](url "title")` 或 HTML 的 `title` 属性），与 `links` 同序；
     /// 全部链接均无标题时为空，不分配额外内存。
     pub link_titles: Vec<Option<String>>,
+    /// 行内自定义颜色（非预乘 RGBA），[`Style::color`] 和 [`Style::background`] 从 1 起指向这里；
+    /// 段落无自定义颜色时为空，不分配额外内存。
+    pub colors: Vec<[u8; 4]>,
     /// 图片，按在文字里出现的先后。
     pub images: Vec<Image>,
     /// 段落、标题的对齐：外面包着 `<p align="center">`、`<div align="center">` 这类 HTML 时
@@ -415,6 +418,7 @@ impl Hash for Inline {
         self.runs.hash(state);
         self.links.hash(state);
         self.link_titles.hash(state);
+        self.colors.hash(state);
         self.images.hash(state);
         self.align.hash(state);
         self.map.hash(state);
@@ -438,6 +442,10 @@ pub struct Style {
     pub flags: u16,
     /// 所在链接在 [`Inline::links`] 中的序号加 1；不是链接时为 0。
     pub link: u16,
+    /// 自定义文字前景色在 [`Inline::colors`] 中的序号加 1；使用主题默认色时为 0。
+    pub color: u16,
+    /// 自定义文字背景色在 [`Inline::colors`] 中的序号加 1；无自定义背景色时为 0。
+    pub background: u16,
 }
 
 impl Style {
@@ -716,12 +724,41 @@ impl Builder<'_> {
     }
 
     fn push_style(&mut self, flags: u16, link: Option<u16>) {
+        self.push_inline_style(flags, link, None, None);
+    }
+
+    fn push_inline_style(
+        &mut self,
+        flags: u16,
+        link: Option<u16>,
+        color: Option<[u8; 4]>,
+        background: Option<[u8; 4]>,
+    ) {
         let mut style = self.style();
         style.flags |= flags;
         if let Some(link) = link {
             style.link = link;
         }
+        if let Some(rgba) = color {
+            style.color = self.intern_color(rgba);
+        }
+        if let Some(rgba) = background {
+            style.background = self.intern_color(rgba);
+        }
         self.styles.push(style);
+    }
+
+    /// 把颜色 `rgba` 去重写入当前行内文字的颜色表，返回 1 起序号（超出 `u16::MAX` 时返回 0）。
+    fn intern_color(&mut self, rgba: [u8; 4]) -> u16 {
+        let colors = &mut self.inline().colors;
+        if let Some(i) = colors.iter().position(|&c| c == rgba) {
+            return u16::try_from(i + 1).unwrap_or(0);
+        }
+        if colors.len() >= usize::from(u16::MAX) {
+            return 0;
+        }
+        colors.push(rgba);
+        colors.len() as u16
     }
 
     /// 当前行内文字；不在段落、标题或单元格里时（紧凑列表的一项）新开一段。
@@ -908,6 +945,10 @@ impl Builder<'_> {
 
     fn finish_inline(&mut self) {
         self.soft = false;
+        for style in &mut self.styles {
+            style.color = 0;
+            style.background = 0;
+        }
         let Some((leaf, mut inline)) = self.inline.take() else {
             return;
         };

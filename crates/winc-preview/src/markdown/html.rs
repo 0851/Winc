@@ -74,6 +74,15 @@ impl Builder<'_> {
             .map_or(self.start, |i| self.start + i)
     }
 
+    /// 为行内 HTML 开始标签压入样式；自闭合标签不压栈。
+    fn push_html_style(&mut self, tag: &str, flags: u16, allow_color_attr: bool) {
+        if tag.trim_end().ends_with('/') {
+            return;
+        }
+        let (color, background) = tag_colors(tag, allow_color_attr);
+        self.push_inline_style(flags, None, color, background);
+    }
+
     /// 处理一个 HTML 标签，`tag` 是尖括号里的内容。
     fn tag(&mut self, tag: &str, block: bool) {
         let closing = tag.starts_with('/');
@@ -133,21 +142,25 @@ impl Builder<'_> {
                 }
             }
             ("picture", true) => self.sources = (None, None),
-            ("sup", false) => self.push_style(Style::SUP, None),
-            ("sub", false) => self.push_style(Style::SUB, None),
+            ("sup", false) => self.push_html_style(tag, Style::SUP, false),
+            ("sub", false) => self.push_html_style(tag, Style::SUB, false),
             ("sup" | "sub", true) => {
                 self.styles.pop();
             }
-            ("b" | "strong", false) => self.push_style(Style::STRONG, None),
-            ("i" | "em", false) => self.push_style(Style::EMPHASIS, None),
-            ("s" | "del" | "strike", false) => self.push_style(Style::STRIKE, None),
-            ("code" | "kbd" | "tt" | "samp", false) => self.push_style(Style::CODE, None),
-            ("u" | "ins", false) => self.push_style(Style::UNDERLINE, None),
-            ("mark", false) => self.push_style(Style::MARK, None),
-            ("small", false) => self.push_style(Style::SMALL, None),
+            ("b" | "strong", false) => self.push_html_style(tag, Style::STRONG, false),
+            ("i" | "em", false) => self.push_html_style(tag, Style::EMPHASIS, false),
+            ("s" | "del" | "strike", false) => self.push_html_style(tag, Style::STRIKE, false),
+            ("code" | "kbd" | "tt" | "samp", false) => {
+                self.push_html_style(tag, Style::CODE, false)
+            }
+            ("u" | "ins", false) => self.push_html_style(tag, Style::UNDERLINE, false),
+            ("mark", false) => self.push_html_style(tag, Style::MARK, false),
+            ("small", false) => self.push_html_style(tag, Style::SMALL, false),
+            ("span", false) => self.push_html_style(tag, 0, false),
+            ("font", false) => self.push_html_style(tag, 0, true),
             (
                 "a" | "b" | "strong" | "i" | "em" | "s" | "del" | "strike" | "code" | "kbd" | "tt"
-                | "samp" | "u" | "ins" | "mark" | "small",
+                | "samp" | "u" | "ins" | "mark" | "small" | "span" | "font",
                 true,
             ) => {
                 self.styles.pop();
@@ -590,6 +603,43 @@ fn has_flag(tag: &str, name: &str) -> bool {
     tag.split(|c: char| c.is_whitespace() || c == '/')
         .skip(1)
         .any(|word| word.eq_ignore_ascii_case(name))
+}
+
+/// 从 HTML 标签中提取行内文字前景色与背景色；`style` 属性优先于 `<font color="...">`。
+fn tag_colors(tag: &str, allow_color_attr: bool) -> (Option<[u8; 4]>, Option<[u8; 4]>) {
+    let (mut fg, mut bg) = (None, None);
+    if let Some(style) = attribute(tag, "style") {
+        for decl in style.split(';') {
+            let Some((key, value)) = decl.split_once(':') else {
+                continue;
+            };
+            let value = value.trim();
+            let value = value
+                .len()
+                .checked_sub("!important".len())
+                .filter(|&i| {
+                    value.is_char_boundary(i) && value[i..].eq_ignore_ascii_case("!important")
+                })
+                .map_or(value, |i| value[..i].trim_end());
+            match key.trim().to_ascii_lowercase().as_str() {
+                "color" => fg = crate::svg::syntax::color(value).or(fg),
+                "background-color" | "background" => bg = crate::svg::syntax::color(value).or(bg),
+                _ => {}
+            }
+        }
+    }
+    if allow_color_attr
+        && fg.is_none()
+        && let Some(raw) = attribute(tag, "color")
+    {
+        let value = raw.trim();
+        fg = crate::svg::syntax::color(value).or_else(|| {
+            (value.len() == 6 && value.bytes().all(|b| b.is_ascii_hexdigit()))
+                .then(|| crate::svg::syntax::color(&format!("#{value}")))
+                .flatten()
+        });
+    }
+    (fg, bg)
 }
 
 /// 返回 `style` 中写明的宽度、高度（像素）和缩放比例（百分数）。
