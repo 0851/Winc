@@ -101,7 +101,7 @@ fn restored_remote_tabs_wait_for_the_shell_setup() {
     let want = std::mem::take(&mut app.terminal.want);
     assert_ne!(shot(&mut app), waiting);
     app.terminal.want = want;
-    remote::set_shell_ready(&host, true);
+    remote::set_script_root(&host, "/opt/custom server/shell");
     let fish = ShellChoice {
         name: "fish".into(),
         command: "/usr/bin/fish".into(),
@@ -112,7 +112,7 @@ fn restored_remote_tabs_wait_for_the_shell_setup() {
     let commands = started(&app);
     assert_eq!(commands.len(), 1);
     assert!(
-        commands[0].contains(winc_pty::scripts::REMOTE_ROOT),
+        commands[0].contains("'/opt/custom server/shell'"),
         "{commands:?}"
     );
     assert!(commands[0].contains("/usr/bin/fish"), "{commands:?}");

@@ -61,15 +61,6 @@ pub(crate) fn server_dir(target: &Target) -> Option<String> {
 }
 
 impl App {
-    /// 远程模块打开时在后台取得用户登录 shell 的环境：`ssh` 要用其中的 `SSH_AUTH_SOCK`（见
-    /// `winc_backend::remote::set_agent_socket`）。已经取到时立即结束。
-    pub(in crate::app) fn prepare_agent_socket(&self) {
-        if self.remote_enabled() {
-            let shell = self.format.formatter.shell().clone();
-            std::thread::spawn(move || shell.resolve());
-        }
-    }
-
     /// 返回打开的目录（没有时为当前文件所在的目录）所在的远端主机，在本机时返回 `None`。按主机
     /// 选用的命令（见 [`Config::lsp_command`]）以它为准。
     pub(in crate::app) fn workspace_host(&self) -> Option<Target> {

@@ -29,57 +29,31 @@ pub const LAUNCH: &[(&str, &str)] = &[("wsl.sh", include_str!("../shell/wsl.sh")
 /// Bash 和 Zsh 共用的远端打开命令。
 const REMOTE_OPEN: &[(&str, &str)] = &[("winc-open.sh", include_str!("../shell/winc-open.sh"))];
 
-/// 远端主机上服务程序默认的安装目录，相对于用户的主目录。
-pub const REMOTE_ROOT: &str = ".winc-server";
-
 /// 远端主机上默认放集成脚本的目录，相对于用户的主目录：服务程序安装目录下的 `shell`。
 pub const REMOTE_DIR: &str = ".winc-server/shell";
 
-/// 生成 sh 片段：把第 `$n` 个参数中的服务程序安装目录换算成集成脚本所在的目录并赋给 `d`。
-///
-/// 参数为空时是 `$HOME/.winc-server`，以 `~/` 开头的相对于主目录，其余原样使用。写法与上传
-/// 服务程序的引导脚本对安装目录的处理相同。
-macro_rules! script_dir {
-    ($n:literal) => {
-        concat!(
-            "case $",
-            $n,
-            r#" in "") d=$HOME/.winc-server ;; "~/"*) d=$HOME/${"#,
-            $n,
-            r#"#"~/"} ;; *) d=$"#,
-            $n,
-            " ;; esac; d=$d/shell; "
-        )
-    };
-}
-
-/// 把 shell 集成脚本写到远端的脚本：第一个参数是服务程序的安装目录，其后是成对的相对路径和
-/// 内容，写到安装目录下的 `shell`。先写到旁边再改名替换：正在启动的 shell 不会读到写了一半的
-/// 脚本。目录和文件只有用户本人可以访问。
+/// 把 shell 集成脚本写到远端：第一个参数是服务程序的安装目录，其后是成对的相对路径和内容。
+/// 默认目录和相对目录按登录时的主目录解释。成功后返回脚本目录的绝对路径，供切换到项目目录后
+/// 启动 shell 使用。每次写到独立的临时文件再改名，多个客户端可以同时连接。
 pub const REMOTE_INSTALL: &str = concat!(
-    "umask 077; ",
-    script_dir!("1"),
-    "shift; while [ $# -gt 1 ]; do f=$d/$1; ",
-    r#"mkdir -p "${f%/*}" && printf %s "$2" > "$f.new" && mv -f "$f.new" "$f" || exit 1; "#,
-    r#"shift 2; done"#,
+    r#"umask 077; case $1 in "") d=$HOME/.winc-server ;; "~/"*) d=$HOME/${1#"~/"} ;; "#,
+    r#"/*|[A-Za-z]:/*) d=$1 ;; *) d=$HOME/$1 ;; esac; d=$d/shell; shift; "#,
+    r#"while [ $# -gt 1 ]; do f=$d/$1; tmp=$f.new.$$; "#,
+    r#"mkdir -p "${f%/*}" && (set -C; printf %s "$2" > "$tmp") || exit 1; "#,
+    r#"mv -f "$tmp" "$f" || { rm -f "$tmp"; exit 1; }; shift 2; done; printf %s "$d""#,
 );
 
 /// [`remote_command`] 中代表随机数的记号：辅助进程启动 `ssh` 之前把它换成为这个终端生成的
 /// 随机数，脚本报告命令行时附带它。
 pub const REMOTE_NONCE: &str = "@WINC_NONCE@";
 
-/// 在远端启动带集成的登录 shell 的脚本，由 `sh -c` 运行：第一个参数是随机数，第二个是是否
-/// 换上 winc 的提示符，第三个是是否加载 Python 环境（`0` 为否，与本机一样只在这时设置
-/// `WINC_PROMPT`、`WINC_PYTHON`），第四个是要启动的 shell（空的是用户的登录 shell），第五个是
-/// 是否提供远端打开命令，第六个是服务程序的安装目录（空的是默认目录）。脚本尚未写好时启动不带
-/// 集成的 shell。
-/// 不含单引号，可以整个包在单引号里交给各种登录 shell。
+/// `sh -c` 的参数依次为脚本目录、提示符开关、Python 环境开关、指定的 shell、远端打开开关
+/// 和随机数。随机数必须放在最后，以免辅助进程误替换目录或程序名中的相同记号。
 const REMOTE_START: &str = concat!(
-    r#"[ -n "$4" ] && export SHELL=$4; "#,
-    script_dir!("6"),
+    r#"[ -n "$4" ] && export SHELL=$4; d=$1; "#,
     r#"[ -r "$d/wsl.sh" ] && "#,
     r#"{ [ "$2" = 0 ] && export WINC_PROMPT=0; [ "$3" = 0 ] && export WINC_PYTHON=0; "#,
-    r#"WINC_NONCE=$1 WINC_REMOTE_OPEN=$5 exec sh "$d/wsl.sh" "$d"; }; "#,
+    r#"WINC_NONCE=$6 WINC_REMOTE_OPEN=$5 exec sh "$d/wsl.sh" "$d"; }; "#,
     r#"exec "${SHELL:-/bin/sh}" -l"#,
 );
 
@@ -106,23 +80,21 @@ pub fn remote() -> impl Iterator<Item = (&'static str, Cow<'static, str>)> {
 
 /// 返回在远端启动带集成的登录 shell 的命令，接在 `cd '目录' &&` 之后交给 `ssh`；`prompt` 为
 /// 假时不换提示符，`python` 为假时不加载 Python 环境，`shell` 是要启动的 shell 在那台主机上
-/// 的路径（`None` 是用户的登录 shell），`remote_open` 控制是否提供远端打开命令，`root` 是那台主机
-/// 上服务程序的安装目录（空的是默认目录），集成脚本在其下的 `shell`。其中的 [`REMOTE_NONCE`] 由
-/// 辅助进程替换。
+/// 的路径（`None` 是用户的登录 shell），`remote_open` 控制是否提供远端打开命令，`dir` 是
+/// [`REMOTE_INSTALL`] 返回的脚本目录。[`REMOTE_NONCE`] 由辅助进程替换。
 pub fn remote_command(
     prompt: bool,
     python: bool,
     shell: Option<&str>,
     remote_open: bool,
-    root: &str,
+    dir: &str,
 ) -> String {
     let (prompt, python) = (u8::from(prompt), u8::from(python));
     let shell = single_quoted(shell.unwrap_or_default());
     let remote_open = u8::from(remote_open);
-    let root = single_quoted(root);
+    let dir = single_quoted(dir);
     format!(
-        "exec sh -c '{REMOTE_START}' winc {REMOTE_NONCE} {prompt} {python} {shell} {remote_open} \
-         {root}"
+        "exec sh -c '{REMOTE_START}' winc {dir} {prompt} {python} {shell} {remote_open} {REMOTE_NONCE}"
     )
 }
 
@@ -139,19 +111,12 @@ mod tests {
     fn the_remote_command_survives_any_login_shell() {
         // 整个脚本包在单引号里：其中不能有单引号；`!` 在 tcsh 的单引号里仍然引出历史。
         assert!(!REMOTE_START.contains(['\'', '!', '\n']));
-        let command = remote_command(false, true, None, true, "");
-        assert!(command.starts_with("exec sh -c '[ -n \"$4\" ] && export SHELL=$4; case $6 in"));
-        assert!(command.ends_with("' winc @WINC_NONCE@ 0 1 '' 1 ''"));
-        let plain = remote_command(true, false, None, false, "~/it's/server");
-        assert!(plain.ends_with(r"' winc @WINC_NONCE@ 1 0 '' 0 '~/it'\''s/server'"));
-        // 选定的 shell 作为第四个参数，路径中的单引号不结束引号。
-        let chosen = remote_command(true, true, Some("/opt/it's/fish"), true, "");
+        let command = remote_command(false, true, None, true, "/srv/shell");
+        assert!(command.ends_with("' winc '/srv/shell' 0 1 '' 1 @WINC_NONCE@"));
+        let chosen = remote_command(true, false, Some("/it's/fish"), false, "/it's/@WINC_NONCE@");
         assert!(
-            chosen.ends_with(r"' winc @WINC_NONCE@ 1 1 '/opt/it'\''s/fish' 1 ''"),
-            "{chosen}"
+            chosen.ends_with(r"' winc '/it'\''s/@WINC_NONCE@' 1 0 '/it'\''s/fish' 0 @WINC_NONCE@")
         );
-        assert!(REMOTE_START.contains(REMOTE_ROOT) && REMOTE_DIR.starts_with(REMOTE_ROOT));
-        assert!(!REMOTE_INSTALL.contains(['\'', '\n']));
         let names: Vec<_> = remote().map(|(name, _)| name).collect();
         assert!(names.contains(&"wsl.sh") && names.contains(&"zsh/.zshenv"));
         assert!(names.contains(&"winc-open.sh"));
@@ -159,7 +124,7 @@ mod tests {
     }
 
     /// 集成脚本写到服务程序安装目录下的 `shell`：目录留空时是 `~/.winc-server`，`~/` 开头的
-    /// 相对于主目录，其余原样使用。
+    /// 和其他相对目录从主目录算起，绝对路径原样使用。
     #[cfg(unix)]
     #[test]
     fn scripts_are_installed_under_the_server_directory() {
@@ -167,7 +132,8 @@ mod tests {
         let absolute = home.join("opt/it's here");
         std::fs::create_dir_all(&home).unwrap();
         let cases = [
-            ("", home.join(".winc-server/shell")),
+            ("", home.join(REMOTE_DIR)),
+            ("relative", home.join("relative/shell")),
             (
                 "~/.local/share/winc-server",
                 home.join(".local/share/winc-server/shell"),
@@ -175,12 +141,13 @@ mod tests {
             (absolute.to_str().unwrap(), absolute.join("shell")),
         ];
         for (root, folder) in cases {
-            let status = std::process::Command::new("sh")
+            let output = std::process::Command::new("sh")
                 .args(["-c", REMOTE_INSTALL, "winc", root, "zsh/.zshenv", "content"])
                 .env("HOME", &home)
-                .status()
+                .output()
                 .unwrap();
-            assert!(status.success(), "{root}");
+            assert!(output.status.success(), "{root}");
+            assert_eq!(output.stdout, folder.as_os_str().as_encoded_bytes());
             let written = std::fs::read_to_string(folder.join("zsh/.zshenv"));
             assert_eq!(written.as_deref().ok(), Some("content"), "{root}");
         }

@@ -1,14 +1,21 @@
 //! 远端主机上的 shell 准备：连接后把集成脚本写到主机上并列出其上的 shell，终端据此启动。
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use winc_backend::Target;
 use winc_backend::remote::{self, Exec};
 
 use crate::app::terminal::shells::ShellChoice;
 
-/// 集成脚本已经写好的主机：在这些主机上开的终端注入 shell 集成。
-static SHELL_READY: Mutex<Vec<Target>> = Mutex::new(Vec::new());
+/// 每次连接固定使用部署服务程序时的目录。重新连接会替换记录，旧任务不能覆盖新结果。
+enum Scripts {
+    Deferred(Arc<str>),
+    Installing(Arc<str>),
+    Ready(Arc<str>),
+    Failed,
+}
+
+static SCRIPTS: Mutex<Vec<(Target, Scripts)>> = Mutex::new(Vec::new());
 
 /// 各台主机上检测到的 shell，供终端的 shell 菜单列出。
 static SHELLS: Mutex<Vec<(Target, Vec<ShellChoice>)>> = Mutex::new(Vec::new());
@@ -35,20 +42,28 @@ impl Setup {
         Self { target, done }
     }
 
-    /// 同时写集成脚本、列出 shell，各一次往返；应在后台线程调用。
-    ///
-    /// 登录 shell 是 cmd 或 PowerShell 的 Windows 主机上没有 `sh`，也没有为它们准备的集成脚本：
-    /// 只由服务进程列出 shell，终端不带集成，与本机 Windows 上的终端相同。
-    pub(super) fn run(self) {
-        use winc_backend::remote::{Host, Shell};
-
-        if let Some(Host::Windows(Shell::Cmd | Shell::PowerShell)) = remote::host(&self.target) {
-            detect_windows_shells(&self.target);
-            return;
-        }
-        std::thread::scope(|scope| {
-            scope.spawn(|| install_shell_scripts(&self.target));
-            detect_shells(&self.target);
+    /// 在登记连接的线程上记下部署目录，再在后台列出 shell、按需写脚本。
+    /// 登录 shell 是 cmd 或 PowerShell 时没有可用的集成脚本。
+    pub(super) fn start(self, root: String, integrate: bool) {
+        let posix = remote::host(&self.target).is_some_and(remote::Host::posix_shell);
+        let root: Arc<str> = root.into();
+        let scripts = match (posix, integrate) {
+            (false, _) => Scripts::Failed,
+            (true, false) => Scripts::Deferred(root.clone()),
+            (true, true) => Scripts::Installing(root.clone()),
+        };
+        set_scripts(&self.target, scripts);
+        std::thread::spawn(move || {
+            if !posix {
+                detect_windows_shells(&self.target);
+            } else {
+                std::thread::scope(|scope| {
+                    if integrate {
+                        scope.spawn(|| install_shell_scripts(&self.target, root));
+                    }
+                    detect_shells(&self.target);
+                });
+            }
         });
     }
 }
@@ -72,14 +87,16 @@ pub(crate) fn shell_pending(target: &Target) -> bool {
     setup.contains(target)
 }
 
-/// 测试中直接记下 `target` 上的集成脚本是否写好，代替经连接写入。
+fn set_scripts(target: &Target, scripts: Scripts) {
+    let mut known = SCRIPTS.lock().unwrap_or_else(PoisonError::into_inner);
+    known.retain(|(host, _)| host != target);
+    known.push((target.clone(), scripts));
+}
+
+/// 测试中代替经连接写入脚本。
 #[cfg(all(test, unix))]
-pub(crate) fn set_shell_ready(target: &Target, written: bool) {
-    let mut ready = SHELL_READY.lock().unwrap_or_else(PoisonError::into_inner);
-    ready.retain(|known| known != target);
-    if written {
-        ready.push(target.clone());
-    }
+pub(crate) fn set_script_root(target: &Target, root: &str) {
+    set_scripts(target, Scripts::Ready(root.into()));
 }
 
 /// 返回 `target` 上检测到的 shell，登录 shell 排在最前；尚未检测完或检测失败时为空。
@@ -149,32 +166,55 @@ fn detect_windows_shells(target: &Target) {
     known.push((target.clone(), found));
 }
 
-/// 是否 `target` 上的 shell 集成脚本已经写好。
-pub(crate) fn shell_ready(target: &Target) -> bool {
-    let ready = SHELL_READY.lock().unwrap_or_else(PoisonError::into_inner);
-    ready.contains(target)
+/// 只返回安装成功时远端报告的脚本目录。
+pub(crate) fn script_root(target: &Target) -> Option<Arc<str>> {
+    let known = SCRIPTS.lock().unwrap_or_else(PoisonError::into_inner);
+    match &known.iter().find(|(host, _)| host == target)?.1 {
+        Scripts::Ready(root) => Some(root.clone()),
+        _ => None,
+    }
+}
+
+/// 连接时关着集成，之后又打开：等到新建终端才补写脚本。各窗口共用同一次准备。
+pub(crate) fn prepare_scripts(target: &Target, done: impl Fn() + Send + 'static) {
+    let mut known = SCRIPTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some((_, scripts)) = known.iter_mut().find(|(host, _)| host == target) else {
+        return;
+    };
+    let Scripts::Deferred(root) = scripts else {
+        return;
+    };
+    let root = root.clone();
+    let setup = Setup::begin(target, Some(Box::new(done)));
+    *scripts = Scripts::Installing(root.clone());
+    drop(known);
+    std::thread::spawn(move || install_shell_scripts(&setup.target, root));
 }
 
 /// 把 shell 集成脚本写到 `target` 上服务程序安装目录下的 `shell`，一次往返；写不成（目录只读）
 /// 时那台主机上的终端不带集成，其余不受影响。脚本每次连接都重写：内容随本程序的版本变化，安装
 /// 目录改变后也随之写到新的目录。
-fn install_shell_scripts(target: &Target) {
+fn install_shell_scripts(target: &Target, root: Arc<str>) {
     let mut exec = Exec::new("sh")
         .arg("-c")
         .arg(winc_pty::scripts::REMOTE_INSTALL)
         .arg("winc")
-        .arg(super::hosts::server_dir(target).unwrap_or_default());
+        .arg(root.as_ref());
     for (name, content) in winc_pty::scripts::remote() {
         exec = exec.arg(name).arg(content.as_ref());
     }
     let home = winc_backend::virtual_path(target, b"/");
     let deadline = std::time::Instant::now() + SHELLS_TIMEOUT;
     let written = remote::exec(&home, &exec, &|| std::time::Instant::now() >= deadline)
-        .is_ok_and(|output| output.code == Some(0));
-    let mut ready = SHELL_READY.lock().unwrap_or_else(PoisonError::into_inner);
-    ready.retain(|known| known != target);
-    if written {
-        ready.push(target.clone());
+        .ok()
+        .filter(|output| output.code == Some(0))
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .filter(|dir| !dir.is_empty() && !dir.chars().any(char::is_control));
+    let mut known = SCRIPTS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, scripts)) = known.iter_mut().find(|(host, _)| host == target)
+        && matches!(scripts, Scripts::Installing(current) if Arc::ptr_eq(current, &root))
+    {
+        *scripts = written.map_or(Scripts::Failed, |dir| Scripts::Ready(dir.into()));
     }
 }
 
