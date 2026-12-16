@@ -277,6 +277,34 @@ fn enter_submits_a_multiline_input_unless_composing() {
         press(&mut app, Some("modifier"), none, false),
         (0, "\n".into())
     );
+    for input in [
+        node("input", &[("id", text("msg"))]),
+        node(
+            "code",
+            &[
+                ("id", text("msg")),
+                ("editable", Json::Bool(true)),
+                ("text", text("")),
+            ],
+        ),
+    ] {
+        render_nodes(&mut app, vec![input]);
+        app.focus_page_field(doc, "msg".into());
+        app.code_fake_sent("acme.a");
+        let before = app.focused_page_field().unwrap().field.snapshot();
+        app.ime.field_preedit = "ni".into();
+        assert!(app.page_field_key(&enter, false));
+        assert_eq!(
+            app.focused_page_field().unwrap().field.text(),
+            before.as_str()
+        );
+        assert!(
+            !app.code_fake_sent("acme.a")
+                .iter()
+                .any(|s| s.contains("winc/submit"))
+        );
+        app.ime.field_preedit.clear();
+    }
     delete_for_test(&dir).unwrap();
 }
 
@@ -441,22 +469,41 @@ fn pasting_an_image_into_an_accepting_input_sends_it_to_the_plugin() {
     );
     paint(&mut app);
     let sent = |app: &mut App| {
-        (app.code_fake_sent("acme.a").iter())
+        app.code_fake_sent("acme.a")
+            .iter()
             .filter_map(|s| Json::parse(s))
-            .filter(|m| m.get("method") == Some(&text("winc/paste")))
-            .map(|m| m.get("params").unwrap().clone())
+            .filter(|m| {
+                matches!(
+                    m.get("method").and_then(Json::as_str),
+                    Some("winc/paste" | "winc/submit")
+                )
+            })
             .collect::<Vec<_>>()
     };
     app.focus_page_field(doc, "msg".into());
     app.clipboard.copied = Some("ignored text".into());
     app.clipboard.copied_image = Some(vec![0x89, b'P', b'N', b'G']);
+    app.code_fake_sent("acme.a");
     app.paste();
+    app.insert_field_text("caption");
+    app.page_field_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
+        false,
+    );
     app.wait_page_files("acme.a");
-    let params = sent(&mut app).pop().unwrap();
+    let events = sent(&mut app);
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].get("method"), Some(&text("winc/paste")));
+    assert_eq!(events[1].get("method"), Some(&text("winc/submit")));
+    assert_eq!(
+        events[1].get("params").unwrap().get("value"),
+        Some(&text("caption"))
+    );
+    let params = events[0].get("params").unwrap();
     assert_eq!(params.get("id"), Some(&text("msg")));
     assert_eq!(params.get("mime"), Some(&text("image/png")));
     assert_eq!(params.get("data"), Some(&text("iVBORw==")));
-    assert_eq!(app.focused_page_field().unwrap().field.text(), "");
+    assert_eq!(app.focused_page_field().unwrap().field.text(), "caption");
 
     let small = dir.join("small.png");
     let large = dir.join("large.png");
@@ -467,7 +514,9 @@ fn pasting_an_image_into_an_accepting_input_sends_it_to_the_plugin() {
     app.clipboard.copied_files = vec![large, small];
     app.paste();
     app.wait_page_files("acme.a");
-    assert_eq!(sent(&mut app).len(), 1);
+    let events = sent(&mut app);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].get("method"), Some(&text("winc/paste")));
     assert_eq!(
         app.notices.top().unwrap().text,
         t!("plugin-page-image-too-large")
@@ -486,7 +535,7 @@ fn pasting_an_image_into_an_accepting_input_sends_it_to_the_plugin() {
     app.paste();
     app.wait_page_files("acme.a");
     assert!(sent(&mut app).is_empty());
-    assert_eq!(app.focused_page_field().unwrap().field.text(), "");
+    assert_eq!(app.focused_page_field().unwrap().field.text(), "caption");
 
     app.focus_page_field(doc, "plain".into());
     app.clipboard.copied_image = Some(vec![0x89, b'P', b'N', b'G']);

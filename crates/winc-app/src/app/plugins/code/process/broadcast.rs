@@ -648,6 +648,9 @@ impl App {
                     open.live = total + open.live - window;
                     open.sync_fields();
                 }
+                if let Some(process) = plugins.code.running.get_mut(plugin) {
+                    process.files.reconcile(open);
+                }
                 plugins.timers.sync_play(open);
                 work.changed.insert(doc);
                 if !pages.advance_assets(plugin, &mut work.nodes) {

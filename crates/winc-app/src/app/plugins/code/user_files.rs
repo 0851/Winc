@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
 use super::*;
-use crate::app::plugins::page_input::images::Prepared;
+use crate::app::plugins::page_input::images::{Content, Enter, Position};
+use crate::app::plugins::pages::PluginPage;
 
 /// 一次放下或一次选择最多交给插件的文件数。
 pub(in crate::app::plugins) const MAX_PATHS: usize = 32;
@@ -24,10 +25,45 @@ const MAX_PENDING: usize = 2;
 #[derive(Debug, Default)]
 pub(super) struct UserFiles {
     paths: VecDeque<PathBuf>,
-    pending: VecDeque<Receiver<Prepared>>,
+    pending: VecDeque<Batch>,
+    serial: u64,
+}
+
+#[derive(Debug)]
+struct Batch {
+    serial: u64,
+    doc: Option<DocumentId>,
+    id: String,
+    paste: bool,
+    position: Option<Position>,
+    enter: Option<(Enter, u64)>,
+    result: Receiver<Content>,
 }
 
 impl UserFiles {
+    pub(super) fn limit(&self, affects: impl Fn(DocumentId) -> bool) -> u64 {
+        self.pending
+            .iter()
+            .rev()
+            .find(|b| b.doc.is_some_and(&affects))
+            .map_or(0, |b| b.serial)
+    }
+
+    pub(super) fn waiting(&self, through: u64) -> bool {
+        self.pending
+            .iter()
+            .any(|b| b.doc.is_some() && b.serial <= through)
+    }
+
+    /// 控件消失后即使重用同一标识也不再投递。后台任务完成前仍计入并发上限。
+    pub(super) fn reconcile(&mut self, page: &PluginPage) {
+        for batch in &mut self.pending {
+            if batch.doc == Some(page.doc) && !page.accepts_files(&batch.id, batch.paste) {
+                batch.doc = None;
+            }
+        }
+    }
+
     /// 授权读取 `paths`，已授权的路径不重复登记。
     pub(super) fn grant(&mut self, paths: &[PathBuf]) {
         for path in paths {
@@ -69,8 +105,12 @@ impl App {
     pub(in crate::app::plugins) fn prepare_page_files(
         &mut self,
         plugin: String,
-        work: impl FnOnce() -> Prepared + Send + 'static,
+        doc: DocumentId,
+        id: String,
+        paste: bool,
+        work: impl FnOnce() -> Content + Send + 'static,
     ) {
+        let position = self.paste_position(doc, &id);
         let Some(process) = self
             .plugins
             .as_mut()
@@ -84,7 +124,16 @@ impl App {
             return;
         }
         let (send, receive) = mpsc::channel();
-        process.files.pending.push_back(receive);
+        process.files.serial += 1;
+        process.files.pending.push_back(Batch {
+            serial: process.files.serial,
+            doc: Some(doc),
+            id,
+            paste,
+            position,
+            enter: None,
+            result: receive,
+        });
         let proxy = self.link.proxy.clone();
         winc_editor::background::spawn(move || {
             if send.send(work()).is_ok()
@@ -95,18 +144,54 @@ impl App {
         });
     }
 
+    /// 回车只等待按键时这个输入框已受理的最后一个批次。
+    pub(in crate::app::plugins) fn defer_field_enter(
+        &mut self,
+        doc: DocumentId,
+        action: Enter,
+    ) -> bool {
+        let Some(plugins) = self.plugins.as_mut() else {
+            return false;
+        };
+        let Some(page) = plugins.pages.get_mut(doc) else {
+            return false;
+        };
+        let Some(process) = plugins.code.running.get_mut(&page.plugin) else {
+            return false;
+        };
+        if process.files.pending.is_empty() {
+            return false;
+        }
+        let Some(field) = page.focused_input() else {
+            return false;
+        };
+        let Some(batch) = process
+            .files
+            .pending
+            .iter_mut()
+            .rev()
+            .find(|b| b.doc == Some(doc) && b.id == field.id)
+        else {
+            return false;
+        };
+        batch.enter = Some((action, field.revision));
+        true
+    }
+
     #[cfg(test)]
     pub(in crate::app) fn wait_page_files(&mut self, plugin: &str) {
-        while let Some(next) = self
+        let until = Instant::now() + Duration::from_secs(3);
+        while self
             .plugins
-            .as_mut()
-            .and_then(|p| p.code.running.get_mut(plugin))
-            .and_then(|p| p.files.pending.pop_front())
+            .as_ref()
+            .and_then(|p| p.code.running.get(plugin))
+            .is_some_and(|p| !p.files.pending.is_empty())
         {
-            next.recv_timeout(Duration::from_secs(3))
-                .unwrap()
-                .deliver(self, plugin);
+            assert!(Instant::now() < until);
+            self.code_wake(plugin);
+            std::thread::sleep(Duration::from_millis(1));
         }
+        self.code_tick(Instant::now());
     }
 
     /// 后完成的任务不能越过先提交的任务。只有发起操作的进程持有接收端。
@@ -120,13 +205,48 @@ impl App {
             let Some(next) = process.files.pending.front() else {
                 break;
             };
-            let result = next.try_recv();
+            let result = next.result.try_recv();
             if matches!(result, Err(mpsc::TryRecvError::Empty)) {
                 break;
             }
-            process.files.pending.pop_front();
-            if let Ok(ready) = result {
-                ready.deliver(self, plugin);
+            let Some(batch) = process.files.pending.pop_front() else {
+                break;
+            };
+            let (Some(doc), Ok(content)) = (batch.doc, result) else {
+                continue;
+            };
+            let Batch {
+                id,
+                position,
+                enter,
+                paste,
+                ..
+            } = batch;
+            if !self.plugin_page(doc).is_some_and(|page| {
+                page.plugin == plugin && !page.detached() && page.accepts_files(&id, paste)
+            }) {
+                continue;
+            }
+            if let Some(next) = self.finish_page_files(doc, &id, content, position, enter)
+                && Some(next) != position
+                && let Some(process) = self
+                    .plugins
+                    .as_mut()
+                    .and_then(|p| p.code.running.get_mut(plugin))
+            {
+                for later in &mut process.files.pending {
+                    if later.doc != Some(doc) || later.id != id {
+                        continue;
+                    }
+                    if later.position == position {
+                        later.position = Some(next);
+                    }
+                    if let Some((_, revision)) = &mut later.enter
+                        && position.is_some_and(|at| at.revision == *revision)
+                    {
+                        *revision = next.revision;
+                    }
+                }
             }
         }
     }

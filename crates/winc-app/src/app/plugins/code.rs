@@ -43,6 +43,7 @@ use super::*;
 
 pub(crate) use asks::{FilesAsk, PluginPick};
 pub(crate) use process::{CodeStarted, launching_plugins};
+pub(crate) use saving::PageLimit;
 pub(in crate::app::plugins) use spec::PageIcon;
 pub(in crate::app) use spec::{Blocked, CodeLaunch, CodePage, CodePlugin, CodeTarget, resolve};
 pub(super) use targets::opened_params;

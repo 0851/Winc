@@ -7,6 +7,7 @@ use winc_editor::panes::PaneId;
 use winc_i18n::t;
 
 use crate::app::git::form::FormKind;
+use crate::app::plugins::code::PageLimit;
 use crate::app::workspace::ClosedView;
 use crate::app::{AlertButton, AlertKey};
 
@@ -346,31 +347,56 @@ impl App {
         replaced: Option<DocumentId>,
         action: impl FnOnce(&mut App) + Send + 'static,
     ) {
-        if self.plugins.is_none() {
+        let mut limits = self.page_inbox(&CloseRequest::Quit);
+        limits.retain(|limit| plugin.is_none_or(|id| id == limit.plugin));
+        if limits.is_empty() {
             action(self);
             return;
         }
-        let mut limits = self.page_inbox(&CloseRequest::Quit);
-        limits.retain(|(name, _, _)| plugin.is_none_or(|id| id == name));
-        if limits.is_empty() {
-            action(self);
-        } else {
-            // 同一标签或进程只保留最后一次请求，旧位置不能覆盖后续选择。
-            self.closing
-                .actions
-                .retain(|a| a.replaced != replaced || a.owner.as_deref() != plugin);
-            self.closing.actions.push_back(PageAction {
-                replaced,
-                owner: plugin.map(str::to_owned),
-                limits,
-                run: Box::new(action),
-            });
-            self.request_redraw();
-        }
+        let target = ActionTarget::Change(plugin.map(str::to_owned), replaced);
+        self.defer_page_action(target, limits, action);
+    }
+
+    /// 同一目标只保留最后一次请求，保存与替换标签互不覆盖。
+    fn defer_page_action(
+        &mut self,
+        target: ActionTarget,
+        limits: Vec<PageLimit>,
+        run: impl FnOnce(&mut App) + Send + 'static,
+    ) {
+        self.closing.actions.retain(|a| a.target != target);
+        self.closing.actions.push_back(PageAction {
+            target,
+            limits,
+            run: Box::new(run),
+        });
+        self.request_redraw();
+    }
+
+    pub(in crate::app) fn defer_input_save(
+        &mut self,
+        tab: DocumentId,
+        limits: Vec<PageLimit>,
+        run: impl FnOnce(&mut App) + Send + 'static,
+    ) {
+        self.defer_page_action(ActionTarget::Save(tab), limits, run);
     }
 
     /// 收件箱仍按通常的配额分批处理，到达确认位置后只复核一次。
     pub(in crate::app) fn resume_page_close(&mut self) {
+        // 先启动已请求的保存，关闭才能复用正在进行的保存并等待应答。
+        if let Some(i) = self.closing.actions.iter().position(|a| {
+            !matches!(a.target, ActionTarget::Change(..)) && !self.page_inbox_pending(&a.limits)
+        }) && let Some(action) = self.closing.actions.remove(i)
+        {
+            if self.page_inputs_current(&action.limits) {
+                (action.run)(self);
+            }
+            if !self.closing.actions.is_empty() {
+                self.request_redraw();
+                return;
+            }
+        }
         if let Some(waiting) = &self.closing.waiting
             && !self.page_inbox_pending(&waiting.limits)
             && let Some(waiting) = self.closing.waiting.take()
@@ -616,6 +642,18 @@ impl App {
         if self.close_dialog_pending() {
             return;
         }
+        let limits = self.pending_file_inputs(ids);
+        if !limits.is_empty() {
+            let ids: std::sync::Arc<[DocumentId]> = ids.into();
+            self.defer_page_action(ActionTarget::Documents(ids.clone()), limits, move |app| {
+                app.save_ready_documents(&ids);
+            });
+            return;
+        }
+        self.save_ready_documents(ids);
+    }
+
+    fn save_ready_documents(&mut self, ids: &[DocumentId]) {
         if !self.prepare_page_save(|id| ids.contains(&id)) {
             return;
         }
@@ -949,17 +987,23 @@ impl App {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum ActionTarget {
+    Change(Option<String>, Option<DocumentId>),
+    Save(DocumentId),
+    Documents(std::sync::Arc<[DocumentId]>),
+}
+
 struct PageAction {
-    replaced: Option<DocumentId>,
-    owner: Option<String>,
-    limits: Vec<(String, u64, u64)>,
+    target: ActionTarget,
+    limits: Vec<PageLimit>,
     run: Box<dyn FnOnce(&mut App) + Send>,
 }
 
 struct Waiting {
     request: CloseRequest,
     discarded: Vec<(DocumentId, (u64, u64))>,
-    limits: Vec<(String, u64, u64)>,
+    limits: Vec<PageLimit>,
 }
 
 /// 关闭与退出流程的状态，包括进行中的确认和退出条件。

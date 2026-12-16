@@ -137,6 +137,15 @@ pub(super) fn set_dirty(params: &Json) -> Result<Inbound, Reason> {
     })
 }
 
+/// 确认开始时已收到的消息和已受理的页面文件操作，均只属于本次运行。
+#[derive(Debug)]
+pub(crate) struct PageLimit {
+    pub(in crate::app) plugin: String,
+    generation: u64,
+    messages: u64,
+    files: u64,
+}
+
 impl App {
     pub(in crate::app) fn page_messages_pending(&self, doc: DocumentId) -> bool {
         let Some(page) = self
@@ -148,11 +157,13 @@ impl App {
         self.plugins
             .as_ref()
             .and_then(|p| p.code.running.get(&page.plugin))
-            .is_some_and(|p| p.receiving() && p.has_unread())
+            .is_some_and(|p| {
+                p.receiving() && (p.has_unread() || p.files.limit(|id| id == doc) != 0)
+            })
     }
 
-    /// 只等待本轮确认前已入队的协议消息，后续输出不延长等待。
-    pub(crate) fn page_inbox(&self, request: &CloseRequest) -> Vec<(String, u64, u64)> {
+    /// 只等待本轮确认前已入队的协议消息和文件操作，后续输出不延长等待。
+    pub(crate) fn page_inbox(&self, request: &CloseRequest) -> Vec<PageLimit> {
         let owners = if let CloseRequest::Tabs(pane, ids) = request {
             let owners: std::collections::HashSet<_> = ids
                 .iter()
@@ -164,9 +175,6 @@ impl App {
                     .then_some(page.plugin.as_str())
                 })
                 .collect();
-            if owners.is_empty() {
-                return Vec::new();
-            }
             Some(owners)
         } else {
             None
@@ -174,23 +182,69 @@ impl App {
         self.plugins
             .iter()
             .flat_map(|p| &p.code.running)
-            .filter(|(id, _)| owners.as_ref().is_none_or(|set| set.contains(id.as_str())))
             .filter_map(|(id, process)| {
-                let end = process.peer.as_ref()?.received();
-                (process.receiving() && process.read < end)
-                    .then(|| (id.clone(), process.generation, end))
+                let messages = if owners.as_ref().is_none_or(|set| set.contains(id.as_str())) {
+                    process.peer.as_ref().map_or(0, Peer::received)
+                } else {
+                    0
+                };
+                let files = process.files.limit(|doc| match request {
+                    CloseRequest::Tabs(pane, ids) => {
+                        ids.contains(&doc) && !Self::tab_survives(&self.editor, *pane, doc)
+                    }
+                    _ => true,
+                });
+                (process.receiving() && (process.read < messages || files != 0)).then(|| {
+                    PageLimit {
+                        plugin: id.clone(),
+                        generation: process.generation,
+                        messages,
+                        files,
+                    }
+                })
             })
             .collect()
     }
 
     /// 已退出的进程不再占用关闭流程，新进程不继承旧进程的序号。
-    pub(crate) fn page_inbox_pending(&self, limits: &[(String, u64, u64)]) -> bool {
-        limits.iter().any(|(id, generation, end)| {
+    pub(crate) fn page_inbox_pending(&self, limits: &[PageLimit]) -> bool {
+        limits.iter().any(|limit| {
             self.plugins
                 .as_ref()
-                .and_then(|p| p.code.running.get(id))
-                .is_some_and(|p| p.generation == *generation && p.receiving() && p.read < *end)
+                .and_then(|p| p.code.running.get(&limit.plugin))
+                .is_some_and(|p| {
+                    p.generation == limit.generation
+                        && p.receiving()
+                        && (p.read < limit.messages || p.files.waiting(limit.files))
+                })
         })
+    }
+
+    /// 延迟保存不能交给重启后的进程。
+    pub(in crate::app) fn page_inputs_current(&self, limits: &[PageLimit]) -> bool {
+        limits.iter().all(|limit| {
+            self.plugins
+                .as_ref()
+                .and_then(|p| p.code.running.get(&limit.plugin))
+                .is_some_and(|p| p.generation == limit.generation && p.running())
+        })
+    }
+
+    /// 保存前只等待涉及的标签，检查修改状态时要计入回退为文字的粘贴。
+    pub(in crate::app) fn pending_file_inputs(&self, ids: &[DocumentId]) -> Vec<PageLimit> {
+        self.plugins
+            .iter()
+            .flat_map(|p| &p.code.running)
+            .filter_map(|(id, process)| {
+                let files = process.files.limit(|doc| ids.contains(&doc));
+                (files != 0 && process.running()).then(|| PageLimit {
+                    plugin: id.clone(),
+                    generation: process.generation,
+                    messages: 0,
+                    files,
+                })
+            })
+            .collect()
     }
 
     /// 文件页面已启用保存。
@@ -464,6 +518,15 @@ impl App {
             );
             return;
         }
+        let limits = self.pending_file_inputs(&[tab]);
+        if !limits.is_empty() {
+            self.defer_input_save(tab, limits, move |app| app.save_ready_page(tab, to, then));
+            return;
+        }
+        self.save_ready_page(tab, to, then);
+    }
+
+    fn save_ready_page(&mut self, tab: DocumentId, to: Option<PathBuf>, then: Option<SavePrompt>) {
         if !self.prepare_page_save(|id| id == tab) {
             return;
         }

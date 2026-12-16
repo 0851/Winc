@@ -3,6 +3,7 @@
 use winit::event::KeyEvent;
 
 use super::super::pages::{MAX_CODE_TEXT, MAX_FIELD_TEXT, PageField};
+use super::images::Enter;
 use super::*;
 use crate::app::input::keyboard::EditorKey;
 
@@ -240,6 +241,9 @@ impl App {
         let Some(doc) = self.keyboard_page() else {
             return false;
         };
+        if matches!(key, Key::Named(NamedKey::Enter)) && !self.ime.field_preedit.is_empty() {
+            return true;
+        }
         self.page_interaction(Some(doc));
         if self.ink_typing(doc) {
             match key {
@@ -262,7 +266,6 @@ impl App {
         let enter_submits = self
             .plugin_page(doc)
             .is_some_and(|page| page.enter_submits());
-        let composing = !self.ime.field_preedit.is_empty();
         let Some(input) = self.focused_page_field() else {
             return false;
         };
@@ -309,7 +312,6 @@ impl App {
             }
             Key::Named(NamedKey::Enter) if code && !shift && !cmd => self.edit_field(newline),
             Key::Named(NamedKey::Enter) if code => self.submit_page_field(doc),
-            Key::Named(NamedKey::Enter) if multiline && enter_submits && !cmd && composing => {}
             Key::Named(NamedKey::Enter) if multiline && enter_submits && !cmd && !shift => {
                 self.submit_page_field(doc);
             }
@@ -350,7 +352,9 @@ impl App {
         let Some(id) = self.plugin_page(doc).and_then(|page| page.focus.clone()) else {
             return false;
         };
-        self.send_page_event(doc, PageEvent::Key { id, key: name });
+        if name != "enter" || !self.defer_field_enter(doc, Enter::Key) {
+            self.send_page_event(doc, PageEvent::Key { id, key: name });
+        }
         true
     }
 
@@ -443,6 +447,12 @@ impl App {
 
     /// 提交页面 `doc` 中焦点所在的输入框：尚未发出的改动先发出，再发出 `winc/submit`。
     fn submit_page_field(&mut self, doc: DocumentId) {
+        if !self.defer_field_enter(doc, Enter::Submit) {
+            self.finish_field_submit(doc);
+        }
+    }
+
+    pub(super) fn finish_field_submit(&mut self, doc: DocumentId) {
         let Some(page) = self.plugin_page_mut(doc) else {
             return;
         };

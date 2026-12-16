@@ -4,7 +4,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::super::code::user_files::{self, MAX_PASTED};
-use super::super::pages::MAX_IMAGE;
+use super::super::pages::{MAX_IMAGE, PageField};
 use super::*;
 use crate::app::editor::clipboard::ClipImage;
 
@@ -13,66 +13,92 @@ const MAX_PASTED_PIXELS: usize = 8_000_000;
 
 /// 在后台处理的同一次粘贴。没有可用图片时才使用操作发生时的文字和选区。
 #[derive(Default)]
-struct Paste {
+pub(in crate::app::plugins) struct Paste {
     images: Vec<(&'static str, Vec<u8>)>,
     large: bool,
-    fallback: Option<Fallback>,
+    fallback: Option<String>,
 }
 
-struct Fallback {
-    text: String,
-    revision: u64,
-    selection: (usize, usize),
-}
-
-enum Content {
+pub(in crate::app::plugins) enum Content {
     Paste(Paste),
     Drop(Vec<PathBuf>),
 }
 
-pub(in crate::app::plugins) struct Prepared {
-    doc: DocumentId,
-    id: String,
-    content: Content,
+/// 只允许同一次编辑位置上的连续粘贴接续。移动光标或另行编辑后，旧文字不得覆盖新内容。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app::plugins) struct Position {
+    pub(in crate::app::plugins) revision: u64,
+    selection: (usize, usize),
 }
 
-impl Prepared {
-    pub(in crate::app::plugins) fn deliver(self, app: &mut App, plugin: &str) {
-        let Self { doc, id, content } = self;
-        let Some(page) = app.plugin_page(doc) else {
-            return;
-        };
-        if page.plugin != plugin
-            || page.detached()
-            || !page.accepts_files(&id, matches!(content, Content::Paste(_)))
-        {
-            return;
+#[derive(Clone, Copy, Debug)]
+pub(in crate::app::plugins) enum Enter {
+    Submit,
+    Key,
+}
+
+impl From<&PageField> for Position {
+    fn from(field: &PageField) -> Self {
+        Self {
+            revision: field.revision,
+            selection: field.field.selection(),
         }
+    }
+}
+
+impl App {
+    pub(in crate::app::plugins) fn paste_position(
+        &mut self,
+        doc: DocumentId,
+        id: &str,
+    ) -> Option<Position> {
+        if self.keyboard_page() != Some(doc) || !self.ime.field_preedit.is_empty() {
+            return None;
+        }
+        let field = self.focused_page_field()?;
+        (field.id == id).then(|| Position::from(&*field))
+    }
+
+    /// 任务已经从队列移除，继续提交时不再等待后来发起的粘贴。
+    pub(in crate::app::plugins) fn finish_page_files(
+        &mut self,
+        doc: DocumentId,
+        id: &str,
+        content: Content,
+        position: Option<Position>,
+        enter: Option<(Enter, u64)>,
+    ) -> Option<Position> {
+        let current = self.paste_position(doc, id);
+        let mut inserted = None;
         match content {
             Content::Drop(paths) => {
                 if !paths.is_empty() {
-                    app.send_page_event(doc, PageEvent::Drop { id, paths });
+                    self.send_page_event(
+                        doc,
+                        PageEvent::Drop {
+                            id: id.to_owned(),
+                            paths,
+                        },
+                    );
                 }
             }
             Content::Paste(paste) => {
                 if paste.large {
-                    app.notify(NoticeKind::Warning, t!("plugin-page-image-too-large"));
+                    self.notify(NoticeKind::Warning, t!("plugin-page-image-too-large"));
                 } else if paste.images.is_empty()
-                    && let Some(saved) = paste.fallback
-                    && app.keyboard_page() == Some(doc)
-                    && let Some(field) = app.focused_page_field()
-                    && field.id == id
-                    && field.revision == saved.revision
-                    && field.field.selection() == saved.selection
+                    && let Some(text) = paste.fallback
+                    && current.is_some()
+                    && current == position
                 {
-                    app.insert_field_text(&saved.text);
-                    app.request_redraw();
+                    self.insert_field_text(&text);
+                    inserted = self.paste_position(doc, id);
+                    self.request_redraw();
                 }
                 for (mime, data) in paste.images {
-                    app.send_page_event(
+                    self.send_page_event(
                         doc,
                         PageEvent::Paste {
-                            id: id.clone(),
+                            id: id.to_owned(),
                             mime,
                             data: Arc::new(data),
                         },
@@ -80,6 +106,22 @@ impl Prepared {
                 }
             }
         }
+        // 粘贴后、回车前输入的文字也要提交。回车之后的编辑留给下一次提交。
+        if let Some((action, revision)) = enter
+            && current.is_some_and(|at| at.revision == revision)
+        {
+            match action {
+                Enter::Submit => self.finish_field_submit(doc),
+                Enter::Key => self.send_page_event(
+                    doc,
+                    PageEvent::Key {
+                        id: id.to_owned(),
+                        key: "enter",
+                    },
+                ),
+            }
+        }
+        inserted
     }
 }
 
@@ -174,28 +216,18 @@ impl App {
         if files.is_empty() && image.is_none() {
             return false;
         }
-        let mut paste = Paste::default();
-        // 原生 PNG 无须转换，一定会发送或提示超限。只有可能回退到文字时才保留快照。
-        if !matches!(image, Some(ClipImage::Png(_)))
-            && let Some(text) = self.clipboard_text()
-            && let Some(field) = self.focused_page_field()
-        {
-            paste.fallback = Some(Fallback {
-                text,
-                revision: field.revision,
-                selection: field.field.selection(),
-            });
-        }
-        self.prepare_page_files(plugin, move || {
+        let fallback = if matches!(image, Some(ClipImage::Png(_))) {
+            None
+        } else {
+            self.clipboard_text()
+        };
+        self.prepare_page_files(plugin, doc, id, true, move || {
+            let mut paste = Paste::default();
             paste.collect(&files, image);
-            if paste.large || !paste.images.is_empty() {
-                paste.fallback = None;
+            if paste.images.is_empty() && !paste.large {
+                paste.fallback = fallback;
             }
-            Prepared {
-                doc,
-                id,
-                content: Content::Paste(paste),
-            }
+            Content::Paste(paste)
         });
         true
     }
@@ -258,10 +290,8 @@ impl App {
         };
         let (plugin, id) = (page.plugin.clone(), id.to_owned());
         paths.truncate(user_files::MAX_CANDIDATES);
-        self.prepare_page_files(plugin, move || Prepared {
-            doc,
-            id,
-            content: Content::Drop(user_files::usable(&paths)),
+        self.prepare_page_files(plugin, doc, id, false, move || {
+            Content::Drop(user_files::usable(&paths))
         });
     }
 }

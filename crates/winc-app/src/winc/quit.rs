@@ -6,7 +6,7 @@ use winc_config::State;
 
 use super::{Winc, WindowKey};
 
-type Inboxes = std::collections::HashMap<WindowKey, Vec<(String, u64, u64)>>;
+type Inboxes = std::collections::HashMap<WindowKey, Vec<crate::app::plugins::code::PageLimit>>;
 
 /// ⌘Q 退出全部窗口的进度：正在问的窗口，和还没问的。
 #[derive(Debug, Default)]

@@ -31,6 +31,41 @@ fn file_page(app: &mut App, plugin: &str, name: &str) -> DocumentId {
     id
 }
 
+/// 关闭前按顺序应用两次回退到文字的粘贴。已请求保存时等待应答，避免重复询问。
+#[test]
+fn closing_includes_pending_pastes() {
+    for save in [false, true] {
+        let mut app = running();
+        let doc = file_page(&mut app, ID, "pasted.py");
+        app.code_message(
+            ID,
+            r#"{"method":"winc/render","params":{"page":"list",
+            "nodes":[{"type":"input","id":"msg","images":true}]}}"#,
+        );
+        app.focus_page_field(doc, "msg".into());
+        app.clipboard.copied_files = vec![std::env::temp_dir()];
+        for value in ["one", "two"] {
+            app.clipboard.copied = Some(value.into());
+            app.paste();
+        }
+        if save {
+            app.save_active();
+        }
+        app.close_tabs(vec![doc]);
+        app.wait_page_files(ID);
+        assert_eq!(
+            app.plugin_page(doc).unwrap().inputs[0].field.text(),
+            "onetwo"
+        );
+        if save {
+            assert!(app.page_request_pending(doc));
+            assert!(app.closing.prompt.is_none());
+        } else {
+            assert_eq!(app.closing.prompt.as_ref().unwrap().dirty[0].0, doc);
+        }
+    }
+}
+
 /// 同名同内容的图片可以共享，替换和删除只影响发出消息的进程。
 #[test]
 fn stored_images_are_isolated_between_plugins() {
