@@ -210,12 +210,13 @@ impl App {
         self.config.close_tab_on_double_click == Some(true)
     }
 
-    /// 返回预览标签的序号；未启用预览标签、预览标签已固定、已关闭或已修改时为 `None`。
+    /// 返回前台窗格中预览标签的序号；未启用预览标签、预览标签不在前台窗格、已固定、已关闭或已修改时
+    /// 为 `None`。
     ///
     /// 修改过（有可撤销或重做的修改）的预览标签成为普通标签，撤销修改后仍是普通标签。
     pub(crate) fn preview_index(&self) -> Option<usize> {
         let id = self.preview_tab.filter(|_| self.preview_on_click())?;
-        let index = self.editor.index_of(id)?;
+        let index = self.tab_index(id)?;
         let doc = &self.editor.documents[index];
         (!doc.is_pinned() && !doc.history.has_changes()).then_some(index)
     }
