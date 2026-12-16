@@ -251,9 +251,10 @@ impl App {
         Some((&half.text, half.revision(), source))
     }
 
-    /// 当前行追溯的内容：光标所在的行和「作者, 时间 · 提交说明」。
+    /// 当前行追溯的内容：光标所在的行和「作者, 时间 · 提交说明」，尚未提交的行是「尚未提交的
+    /// 更改」。
     ///
-    /// 有选区、有多个光标、这一行尚未提交或还没有追溯结果时为 `None`。
+    /// 有选区、有多个光标或还没有追溯结果时为 `None`。
     pub(crate) fn inline_blame(&self, now: i64) -> Option<(usize, String)> {
         let doc = self.editor.active()?;
         let single = doc.selection.is_empty() && doc.extra_selections().is_empty();
@@ -261,7 +262,10 @@ impl App {
             return None;
         }
         let line = doc.text().line_of(doc.selection.head);
-        let commit = self.blame_commit(line).filter(|c| !c.uncommitted)?;
+        let commit = self.blame_commit(line)?;
+        if commit.uncommitted {
+            return Some((line, t!("git-blame-uncommitted").to_owned()));
+        }
         let time = blame_time(&commit, now);
         Some((
             line,
