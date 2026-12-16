@@ -73,26 +73,23 @@ impl App {
     /// 应用主题选择：`Auto` 交由系统决定，`Dark`、`Light` 固定为指定外观。
     pub(in crate::app) fn apply_theme(&mut self, choice: ThemeChoice) {
         self.theme_choice = choice;
-        // 系统菜单、提示框和面板按窗口外观显示深浅。
-        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        // macOS 要先解除窗口的固定外观，才能取得系统的外观。
+        #[cfg(target_os = "macos")]
         if let Some(window) = &self.window.handle {
-            // Windows 上取 `None` 时 winit 会按过期的系统查询结果重新判断，跟随系统时改为直接
-            // 指定注册表中的外观。
-            #[cfg(windows)]
-            window.set_theme(forced_theme(&choice).or_else(crate::windows::system_theme));
-            #[cfg(target_os = "macos")]
-            {
-                window.set_theme(forced_theme(&choice));
-                self.defer_traffic_lights();
-            }
+            window.set_theme(forced_theme(&choice));
+            self.defer_traffic_lights();
         }
-
         let current = if self.palette.dark {
             Theme::Dark
         } else {
             Theme::Light
         };
         let theme = forced_theme(&choice).or_else(|| self.system_theme());
+        // Windows 上窗口和编辑器共用同一次注册表查询的结果。
+        #[cfg(windows)]
+        if let Some(window) = &self.window.handle {
+            window.set_theme(theme);
+        }
         self.set_theme(theme.unwrap_or(current));
     }
 
@@ -119,15 +116,14 @@ impl App {
     pub(crate) fn system_theme_changed(&mut self, theme: Theme) {
         #[cfg(target_os = "macos")]
         self.defer_traffic_lights();
-        if forced_theme(&self.theme_choice).is_none() {
+        if self.palette.dark != (theme == Theme::Dark) && forced_theme(&self.theme_choice).is_none()
+        {
             // 窗口的系统外观（标题栏、系统菜单、输入法窗口）一并切换。
             #[cfg(windows)]
             if let Some(window) = &self.window.handle {
                 window.set_theme(Some(theme));
             }
-            if self.palette.dark != (theme == Theme::Dark) {
-                self.set_theme(theme);
-            }
+            self.set_theme(theme);
         }
     }
 

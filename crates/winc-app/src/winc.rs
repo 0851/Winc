@@ -1381,6 +1381,12 @@ impl ApplicationHandler<Envelope> for Winc {
                     slot.app.request_redraw();
                 }
             }
+            // Windows 的每个窗口都会收到系统广播，门户则只发一次。
+            UserEvent::SystemThemeChanged(theme) if cfg!(windows) => {
+                if let Some(app) = self.recipient(envelope.to) {
+                    app.system_theme_changed(theme);
+                }
+            }
             UserEvent::SystemThemeChanged(theme) => {
                 for slot in &mut self.windows {
                     slot.app.system_theme_changed(theme);

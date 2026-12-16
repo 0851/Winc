@@ -220,7 +220,7 @@ pub enum UserEvent {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     UpdateState(crate::winc::UpdateState),
     /// X11、Wayland 上系统的深浅色外观变了（见 `crate::color_scheme`），或 Windows 上系统设置
-    /// 变化后读到了当前的外观，交给每个窗口。
+    /// 变化后读到了当前的外观。门户通知全部窗口，Windows 只通知收到消息的窗口。
     #[cfg_attr(
         not(any(windows, all(unix, not(target_os = "macos")))),
         allow(dead_code)

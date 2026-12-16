@@ -303,14 +303,12 @@ unsafe extern "system" fn window_proc(
         return result;
     }
     if message == WM_SETTINGCHANGE {
-        // 先交给 winit 完成它自己的处理，再读取注册表。每次设置变化都重新读取：该消息很少出现，
-        // 外观没有变化时接收方会忽略。
-        // SAFETY: 参数原样来自系统传给当前回调的消息，`hwnd` 是当前回调所属的有效窗口。
-        let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+        // 代理只投递事件。在可能重入并销毁窗口的 DefSubclassProc 之前使用 state。
         if let Some(theme) = super::system_theme() {
             (state.theme_changed)(theme);
         }
-        return result;
+        // SAFETY: 参数原样来自系统传给当前回调的消息。
+        return unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
     }
     if message == WM_NCDESTROY {
         super::dpi::set_moving(hwnd, false);

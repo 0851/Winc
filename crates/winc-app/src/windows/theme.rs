@@ -10,9 +10,6 @@ use winit::window::Theme;
 /// 进程运行期间 uxtheme 对该设置的查询结果不随系统切换而更新，直接读注册表总能得到最新值。
 #[allow(unsafe_code)] // RegGetValueW
 pub fn system_theme() -> Option<Theme> {
-    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
-    let subkey = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-    let value = wide("AppsUseLightTheme");
     let mut light: u32 = 0;
     let mut bytes = size_of::<u32>() as u32;
     // SAFETY: 路径与值名都以 NUL 结尾，`RRF_RT_REG_DWORD` 向 `pvdata` 写入一个 `u32`，`light`
@@ -20,8 +17,8 @@ pub fn system_theme() -> Option<Theme> {
     let status = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
-            subkey.as_ptr(),
-            value.as_ptr(),
+            windows_sys::w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+            windows_sys::w!("AppsUseLightTheme"),
             RRF_RT_REG_DWORD,
             std::ptr::null_mut(),
             (&raw mut light).cast(),
