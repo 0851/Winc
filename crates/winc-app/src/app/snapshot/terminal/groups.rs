@@ -41,3 +41,22 @@ fn a_shell_exiting_in_another_group_closes_it_there() {
     assert!(app.terminal.primary.open);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 用户已交互过的 shell（如执行失败命令或空配置下按 Ctrl+D）非零退出时关闭标签；
+/// 尚未输入就非零退出（启动崩溃/配置错误）的标签保留以显示退出码。
+#[test]
+fn typed_shell_closes_on_nonzero_exit_while_untyped_crash_stays_open() {
+    let (mut app, dir, _log) = grouped("terminal-nonzero-exit");
+    app.terminal.tabs[1].typed = true;
+    app.terminal_message(FromHelper::Exited { tab: 2, code: 1 });
+    assert_eq!(tab_ids(&app), [vec![1]]);
+
+    app.terminal.tabs[0].typed = false;
+    app.terminal_message(FromHelper::Exited { tab: 1, code: 1 });
+    assert_eq!(tab_ids(&app), [vec![1]]);
+    assert_eq!(
+        app.terminal.tabs[0].ended,
+        Some(crate::app::terminal::TabEnd::Exited(1))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
