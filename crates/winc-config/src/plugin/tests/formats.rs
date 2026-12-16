@@ -232,3 +232,26 @@ fn plugin_files_come_from_commands_discover_commands_and_permissions() {
         ]
     );
 }
+
+#[test]
+fn position_variables_are_known_in_commands() {
+    let plugin = parse(
+        r#"["process"]"#,
+        r#"{"commands":[
+            {"id":"a","title":"A","command":"tool","shell":false,"in":"background",
+                "args":["${file:line}","${file:column}","${selection:startLine}",
+                    "${selection:startColumn}","${selection:endLine}","${selection:endColumn}"]},
+            {"id":"b","title":"B","command":"tool ${selection:endCol}","in":"background"}
+        ]}"#,
+    );
+    assert_eq!(plugin.commands.len(), 1);
+    assert_eq!(
+        plugin.problems,
+        [expect::named(
+            "commands",
+            2,
+            "b",
+            Issue::from(Reason::UnknownVariable("${selection:endCol}".into())).at("command")
+        )]
+    );
+}
