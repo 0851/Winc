@@ -659,6 +659,15 @@ enum Drag {
         by_word: bool,
         origin: (usize, usize),
     },
+    /// 无修饰键的单击拖选：按住 `⇧⌥` 时改为从按下处框选一列，松开后回到普通拖选。
+    ///
+    /// `origin` 是按下处的字符偏移，`units` 是按下处的（行，显示列），`columns` 表示当前是否
+    /// 处于列选择。
+    SelectSwitch {
+        origin: usize,
+        units: (usize, usize),
+        columns: bool,
+    },
     /// 拖选整行：三击或点击行号栏后，按整行扩大选区；`line` 是按下的那一行。
     SelectLine {
         line: usize,
@@ -833,6 +842,7 @@ impl Drag {
         matches!(
             self,
             Drag::Select { .. }
+                | Drag::SelectSwitch { .. }
                 | Drag::SelectLine { .. }
                 | Drag::Columns { .. }
                 | Drag::ColumnClick { .. }

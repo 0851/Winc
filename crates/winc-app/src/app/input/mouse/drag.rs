@@ -202,6 +202,11 @@ impl App {
             Drag::TerminalSelect | Drag::TerminalMouse(_) => self.terminal_mouse_drag(x, y),
             Drag::None if self.terminal_group_focused_at(x, y) => self.terminal_mouse_hover(x, y),
             Drag::Select { by_word, origin } => self.drag_select(x, y, by_word, origin),
+            Drag::SelectSwitch {
+                origin,
+                units,
+                columns,
+            } => self.drag_select_switch(x, y, (origin, units), columns),
             Drag::SelectLine { line } => self.drag_select_line(x, y, line),
             Drag::Columns { anchor } => self.drag_columns(x, y, anchor),
             Drag::ColumnClick { origin, anchor } => {
@@ -666,6 +671,48 @@ impl App {
             _ => self.search_dialog.scroll = scroll,
         }
         self.request_redraw();
+    }
+
+    /// 处理无修饰键的单击拖选：`⇧⌥` 按下时从按下处框选一列，松开时回到从按下处开始的普通选区。
+    ///
+    /// `press` 是按下处的字符偏移和（行，显示列），`columns` 为当前是否处于列选择。
+    fn drag_select_switch(
+        &mut self,
+        x: f32,
+        y: f32,
+        press: (usize, (usize, usize)),
+        columns: bool,
+    ) {
+        let (origin, units) = press;
+        let held = self.pointer.modifiers.shift_key() && self.pointer.modifiers.alt_key();
+        if held != columns {
+            self.pointer.drag = Drag::SelectSwitch {
+                origin,
+                units,
+                columns: held,
+            };
+            if let Some(doc) = self.editor.active_mut() {
+                if held {
+                    doc.record_cursors();
+                } else {
+                    // 去掉列选择产生的其余光标，只留下主选区。
+                    doc.set_selections(vec![doc.selection], 0);
+                }
+            }
+        }
+        if held {
+            self.drag_columns(x, y, units);
+        } else {
+            self.drag_select(x, y, false, (origin, origin));
+        }
+    }
+
+    /// 修饰键变化时，无修饰键的单击拖选按新的修饰键状态在普通选区与列选择之间切换。
+    pub(in crate::app) fn text_drag_modifiers_changed(&mut self) {
+        if matches!(self.pointer.drag, Drag::SelectSwitch { .. }) {
+            let (x, y) = self.pointer.mouse;
+            self.on_mouse_move(x, y);
+        }
     }
 
     /// 处理拖选：鼠标拖到编辑区上下边缘之外时自动滚动。

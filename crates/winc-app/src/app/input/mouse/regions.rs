@@ -897,10 +897,18 @@ impl App {
             _ => {
                 let anchor = if shift { doc.selection.anchor } else { pos };
                 doc.selection = Selection::new(anchor, pos);
-                self.start_text_drag(Drag::Select {
-                    by_word: false,
-                    origin: (anchor, anchor),
-                });
+                let units = self.line_at_units(x.max(self.layout.text.x), y);
+                match units.filter(|_| !shift) {
+                    Some(units) => self.start_text_drag(Drag::SelectSwitch {
+                        origin: pos,
+                        units,
+                        columns: false,
+                    }),
+                    None => self.start_text_drag(Drag::Select {
+                        by_word: false,
+                        origin: (anchor, anchor),
+                    }),
+                }
             }
         }
     }
