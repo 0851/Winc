@@ -228,14 +228,14 @@ impl App {
         self.config.close_tab_on_double_click == Some(true)
     }
 
-    /// 返回预览标签的序号；未启用预览标签、预览标签已关闭或已修改时为 `None`。
+    /// 返回预览标签的序号；未启用预览标签、预览标签已固定、已关闭或已修改时为 `None`。
     ///
     /// 修改过（有可撤销或重做的修改）的预览标签成为普通标签，撤销修改后仍是普通标签。
     pub(crate) fn preview_index(&self) -> Option<usize> {
         let id = self.preview_tab.filter(|_| self.preview_on_click())?;
         let index = self.editor.index_of(id)?;
         let doc = &self.editor.documents[index];
-        (!doc.history.has_changes()).then_some(index)
+        (!doc.is_pinned() && !doc.history.has_changes()).then_some(index)
     }
 
     /// 第 `index` 个标签是预览标签时，使其成为普通标签。
@@ -389,19 +389,21 @@ impl App {
         {
             self.queue_recent_file(index);
         }
-        let startup = self.startup_file_index();
+        let startup = self.startup_file_index().and(self.startup_file);
         self.auto_save_active();
         let count = self.editor.tab_count();
         let index = open(&mut self.editor);
         let id = self.editor.documents[index].id;
+        let pinned = self.editor.documents[index].is_pinned();
         let added = self.editor.tab_count() > count;
         if added && let Some(source) = lsp_source {
             self.record_lsp_origin(id, source);
         }
-        if let Some(old) = startup.filter(|_| added) {
+        // 从别的窗格带入固定标签时，原标签的下标可能已经改变。
+        if added && let Some(old) = startup.and_then(|old| self.editor.index_of(old)) {
             self.replace_preview_tab(old, index);
         }
-        if !preview {
+        if !preview || pinned {
             // 以其他方式打开预览标签中的文件时，该标签成为普通标签。
             if self.preview_tab == Some(id) {
                 self.preview_tab = None;
@@ -412,7 +414,9 @@ impl App {
             }
             self.preview_tab = Some(id);
         }
-        if let Some((opened, job)) = opened.zip(self.editor.begin_load(index)) {
+        if let Some(opened) = opened
+            && let Some(job) = self.editor.active.and_then(|at| self.editor.begin_load(at))
+        {
             self.accept_loaded_file(id, job.with_opened(opened));
         } else {
             self.load_active_in_background();
@@ -880,26 +884,41 @@ impl App {
         self.request_redraw();
     }
 
-    /// 返回选中的标签，按标签顺序排列：多选时是 `TabBar::marked` 中仍是前台窗格标签的，否则只含
-    /// 当前标签；没有标签时为空。
-    pub(crate) fn tab_selection(&self) -> Vec<DocumentId> {
-        let active = self.editor.active().map(|d| d.id);
-        let marked = &self.tabs.marked;
-        if marked.len() > 1 && active.is_some_and(|a| marked.contains(&a)) {
-            return self
-                .editor
-                .tabs()
-                .iter()
-                .map(|d| d.id)
-                .filter(|id| marked.contains(id))
-                .collect();
-        }
-        active.into_iter().collect()
+    /// 文档在前台窗格中的标签下标。
+    pub(in crate::app) fn tab_index(&self, id: DocumentId) -> Option<usize> {
+        self.editor.tabs().iter().position(|d| d.id == id)
     }
 
-    /// 是否选中了不止一个标签。
-    pub(crate) fn tabs_multi_selected(&self) -> bool {
-        self.tab_selection().len() > 1
+    /// 对前台标签 `index` 操作时，按显示顺序返回同选区的标签下标。选区外只操作自身。
+    pub(in crate::app) fn tab_targets(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+        let docs = self.editor.tabs();
+        let marked = self.marked_tabs();
+        let range = if marked.contains(&docs[index].id) {
+            0..docs.len()
+        } else {
+            index..index + 1
+        };
+        range.filter(move |&i| i == index || marked.contains(&docs[i].id))
+    }
+
+    /// 当前选区的文档，按标签顺序排列；没有活动标签时为空。
+    pub(in crate::app) fn tab_selection(&self) -> Vec<DocumentId> {
+        self.editor
+            .active
+            .into_iter()
+            .flat_map(|index| self.tab_targets(index))
+            .map(|i| self.editor.documents[i].id)
+            .collect()
+    }
+
+    /// 当前标签在多选中时返回原始标记。只用来匹配前台标签，已关闭或移出的标记不参与操作。
+    pub(crate) fn marked_tabs(&self) -> &[DocumentId] {
+        let marked = &self.tabs.marked;
+        if marked.len() > 1 && self.editor.active().is_some_and(|d| marked.contains(&d.id)) {
+            marked
+        } else {
+            &[]
+        }
     }
 
     /// 把第 `index` 个标签加入或移出选区（`⌘` 单击）；加入时切到它，移出的是当前标签时切到选区里

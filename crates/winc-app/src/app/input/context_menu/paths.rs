@@ -34,7 +34,16 @@ impl App {
             Setting::CopyPathSeparator
         });
         let lines: Vec<String> = if relative {
-            paths.iter().filter_map(|p| self.relative_path(p)).collect()
+            paths
+                .iter()
+                .filter_map(|p| {
+                    let path = self.relative_path(p)?;
+                    // 默认的分隔符下，WSL 发行版中的路径与发行版内的写法一致，用 `/`。
+                    let wsl = separator == winc_config::PathSeparator::Auto
+                        && winc_editor::wsl::locate_here(p).is_some();
+                    Some(if wsl { path.replace('\\', "/") } else { path })
+                })
+                .collect()
         } else {
             paths.iter().map(|p| path_to_copy(p)).collect()
         };

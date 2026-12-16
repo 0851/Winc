@@ -69,7 +69,7 @@ fn native_touch_uses_system_move_resize_and_snap() {
                         .with_min_inner_size(PhysicalSize::new(200, 150)),
                 )
                 .unwrap();
-            WindowInput::new(&window, true)
+            WindowInput::new(&window, true, Box::new(|_| {}))
                 .unwrap()
                 .update(WindowHitTest {
                     caption_height: 48.0,

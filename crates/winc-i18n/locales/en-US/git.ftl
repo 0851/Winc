@@ -939,6 +939,20 @@ git-change-popup-more-lines = { $count ->
 ## Commit view file list
 
 git-commit-group-changes = Changes
+git-changelist-active = Active
+git-changelist-new = New Changelist…
+git-changelist-rename = Rename Changelist…
+git-changelist-delete = Delete Changelist
+git-changelist-set-active = Set Active Changelist
+git-changelist-move-to = Move to Changelist
+git-changelist-new-title = New Changelist
+git-changelist-new-placeholder = Changelist name
+git-changelist-new-hint = Stored locally only
+git-changelist-rename-title = Rename Changelist
+git-changelist-rename-placeholder = New changelist name
+git-changelist-rename-hint = Enter to rename
+git-changelist-name-empty = Changelist name cannot be empty
+git-changelist-name-duplicate = A changelist with that name already exists
 git-commit-group-staged = Staged Changes
 git-commit-group-conflicts = Conflicts
 git-commit-group-untracked = Untracked Files

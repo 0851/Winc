@@ -1,6 +1,7 @@
 //! `winc plugin pack`：检查插件目录，没有错误时把插件可用的文件写成可安装的 zip 压缩包。
 //!
-//! 包中只有 `plugin.json`、`locales/` 中的语言文件、清单引用的文件、顶层的 `OVERVIEW.md` 与
+//! 包中只有 `plugin.json`、`locales/` 中的语言文件、清单引用的文件（包括命令、列出候选值的
+//! 命令和进程权限以 `${plugin:dir}/` 引用的文件）、顶层的 `OVERVIEW.md` 与
 //! `OVERVIEW.<语言>.md`（例如 `OVERVIEW.zh-CN.md`），以及顶层以 `README`、`CHANGELOG`、
 //! `LICENSE` 开头的文件，都位于包的根目录。以点号开头的文件、符号链接及其后的文件不打包。
 //! 条目按路径排序，修改时间固定，相同的文件总是得到相同的压缩包。
@@ -96,12 +97,25 @@ fn files(root: &Path, plugin: &Plugin) -> Result<Vec<String>, String> {
             }
         }
     }
+    // 清单直接引用的须是可打包的普通文件；命令引用的真实目录跳过不打包，其余须是可打包的普通文件。
     for path in referenced(plugin) {
         let name = path.to_string_lossy().replace('\\', "/");
-        if !packable(root, path) {
+        if classify(root, path) != PackEntry::File {
             return Err(t!("cmd-cli-plugin-pack-unpackable", file = name));
         }
         names.insert(name);
+    }
+    for path in plugin.command_files() {
+        match classify(root, &path) {
+            PackEntry::File => {
+                names.insert(path.to_string_lossy().replace('\\', "/"));
+            }
+            PackEntry::Dir => {}
+            PackEntry::Unpackable => {
+                let name = path.to_string_lossy().replace('\\', "/");
+                return Err(t!("cmd-cli-plugin-pack-unpackable", file = name));
+            }
+        }
     }
     let mut lower = BTreeMap::new();
     for name in &names {
@@ -135,28 +149,50 @@ fn plain_files(dir: &Path) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// `root` 之下的 `path` 是否可以打包：每一段都不以点号开头，途经的都是目录而不是符号链接，
-/// 最后是普通文件。
-fn packable(root: &Path, path: &Path) -> bool {
+/// `root` 之下的一个引用路径在打包时的分类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PackEntry {
+    /// 途经均为真实非隐藏目录，末端是普通文件。
+    File,
+    /// 途经与末端均为真实非隐藏目录。
+    Dir,
+    /// 不存在、含隐藏段、途经或末端为符号链接或非常规条目。
+    Unpackable,
+}
+
+/// 检查 `root` 之下的 `path`：每一段都不以点号开头，途经的都是真实目录而非符号链接，
+/// 区分末端是普通文件、真实目录还是不可打包。
+fn classify(root: &Path, path: &Path) -> PackEntry {
     let mut current = root.to_path_buf();
     let mut parts = path.components().peekable();
+    if parts.peek().is_none() {
+        return PackEntry::Unpackable;
+    }
     while let Some(part) = parts.next() {
         let Component::Normal(name) = part else {
-            return false;
+            return PackEntry::Unpackable;
         };
         if name.to_string_lossy().starts_with('.') {
-            return false;
+            return PackEntry::Unpackable;
         }
         current.push(name);
         let Ok(metadata) = fs::symlink_metadata(&current) else {
-            return false;
+            return PackEntry::Unpackable;
         };
-        let last = parts.peek().is_none();
-        if (last && !metadata.is_file()) || (!last && !metadata.is_dir()) {
-            return false;
+        if parts.peek().is_none() {
+            return if metadata.is_file() {
+                PackEntry::File
+            } else if metadata.is_dir() {
+                PackEntry::Dir
+            } else {
+                PackEntry::Unpackable
+            };
+        }
+        if !metadata.is_dir() {
+            return PackEntry::Unpackable;
         }
     }
-    current != root
+    PackEntry::Unpackable
 }
 
 /// 读取 `names` 中的文件并写成 zip。

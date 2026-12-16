@@ -31,15 +31,19 @@ pub(super) fn loopback(name: &str) -> winc_backend::Target {
     for (name, run) in winc_search::host::COMMANDS {
         remote::register_builtin(name, run);
     }
+    let target = winc_backend::Target::new(name).unwrap();
+    remote::register(target.clone(), loopback_connection());
+    target
+}
+
+/// 在进程内用管道连接到服务端，供需要自行登记连接的测试使用。
+pub(super) fn loopback_connection() -> remote::Connection {
     let (requests, to_server) = std::io::pipe().unwrap();
     let (replies, from_server) = std::io::pipe().unwrap();
     std::thread::spawn(move || {
         let _ = remote::serve(requests, from_server);
     });
-    let target = winc_backend::Target::new(name).unwrap();
-    let connection = remote::Connection::over(replies, to_server).unwrap();
-    remote::register(target.clone(), connection);
-    target
+    remote::Connection::over(replies, to_server).unwrap()
 }
 
 /// 在面板的输入框中键入 `text`。

@@ -175,6 +175,9 @@ impl App {
         if self.panels.tree.drag.is_some() {
             self.drag_tree_item(x, y);
         }
+        if self.git.commit.drag.is_some() {
+            self.drag_commit_item(x, y);
+        }
         if self.tabs.drag.is_some() {
             self.drag_tab((x, y));
         }

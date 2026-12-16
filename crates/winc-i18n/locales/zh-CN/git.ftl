@@ -749,6 +749,20 @@ git-change-popup-more-lines = 另有 { $count } 行未显示
 ## 提交视图的文件列表
 
 git-commit-group-changes = 更改
+git-changelist-active = 活动
+git-changelist-new = 新建变更列表…
+git-changelist-rename = 重命名变更列表…
+git-changelist-delete = 删除变更列表
+git-changelist-set-active = 设为活动列表
+git-changelist-move-to = 移动到变更列表
+git-changelist-new-title = 新建变更列表
+git-changelist-new-placeholder = 变更列表名称
+git-changelist-new-hint = 仅保存在本机
+git-changelist-rename-title = 重命名变更列表
+git-changelist-rename-placeholder = 新的变更列表名称
+git-changelist-rename-hint = 按回车确认
+git-changelist-name-empty = 变更列表名称不能为空
+git-changelist-name-duplicate = 已存在同名的变更列表
 git-commit-group-staged = 暂存的更改
 git-commit-group-conflicts = 冲突
 git-commit-group-untracked = 未跟踪的文件

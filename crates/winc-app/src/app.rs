@@ -225,8 +225,12 @@ pub enum UserEvent {
     /// 应用内更新的状态发生变化。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     UpdateState(crate::winc::UpdateState),
-    /// X11、Wayland 上系统的深浅色外观变了，交给每个窗口（见 `crate::color_scheme`）。
-    #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
+    /// X11、Wayland 上系统的深浅色外观变了（见 `crate::color_scheme`），或 Windows 上系统设置
+    /// 变化后读到了当前的外观。门户通知全部窗口，Windows 只通知收到消息的窗口。
+    #[cfg_attr(
+        not(any(windows, all(unix, not(target_os = "macos")))),
+        allow(dead_code)
+    )]
     SystemThemeChanged(Theme),
     /// Linux 上桌面的窗口按钮排布变了，参数是新的排布（见 `crate::gnome`）。
     #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
@@ -453,6 +457,8 @@ pub enum UserEvent {
     GitMergeSides,
     /// 后台已取得日志的一批提交、一个提交的详情或一个文件的差异。
     GitLog,
+    /// 从图形界面启动时，已取得首次启动终端所需的登录环境。
+    TerminalEnvironment,
     /// 终端的辅助进程发来了消息。
     Terminal,
     /// 确认框中确认关闭参数所指的终端（其中仍有程序在运行）：为真时关掉它所在的整个标签。
@@ -1196,6 +1202,7 @@ impl App {
             UserEvent::GitBase => self.poll_bases(),
             UserEvent::GitOperated => self.poll_branch_ops(),
             UserEvent::RemoteConnected => self.poll_remote(),
+            UserEvent::TerminalEnvironment => self.relayout(),
             UserEvent::RemoteListed => self.poll_remote_listings(),
             UserEvent::FolderListed => self.poll_folder_levels(),
             UserEvent::LinkFolderListed => self.poll_link_folders(),
@@ -1335,6 +1342,7 @@ impl App {
     /// 移动鼠标时分隔条、选区、滚动条和标签仍会跟随移动。
     fn drop_drags(&mut self) {
         self.cancel_tree_drag();
+        self.cancel_commit_drag();
         self.cancel_tab_drag();
         self.cancel_terminal_tab_drag();
         self.cancel_markdown_block_drag();

@@ -242,7 +242,7 @@ fn group_kind(entry: &Entry, group: CommitGroup, staging: bool) -> DiffKind {
         _ if entry.conflicted() || !staging => DiffKind::Whole,
         CommitGroup::Staged => DiffKind::Staged,
         CommitGroup::Changes => DiffKind::Unstaged,
-        CommitGroup::Conflicts | CommitGroup::Untracked => DiffKind::Whole,
+        CommitGroup::Conflicts | CommitGroup::Custom(_) | CommitGroup::Untracked => DiffKind::Whole,
     }
 }
 

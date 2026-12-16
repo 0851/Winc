@@ -831,6 +831,12 @@ impl App {
             PromptKind::StashFiles(paths) => self.git_stash_files(&input, paths),
             PromptKind::NewTag { at } => self.git_new_tag(&input, at),
             PromptKind::RenameBranch { old } => self.git_rename_branch(old, &input),
+            PromptKind::NewChangelist { root, move_paths } => {
+                self.create_changelist(root, &input, move_paths, false);
+            }
+            PromptKind::RenameChangelist { root, id } => {
+                self.rename_changelist(root, id, &input);
+            }
             PromptKind::VimSearch { .. } | PromptKind::VimCommand => {
                 self.vim_prompt_submit(&input);
             }

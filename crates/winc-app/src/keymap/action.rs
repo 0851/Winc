@@ -89,6 +89,8 @@ pub enum Action {
     CloseTab,
     CloseOtherTabs,
     CloseAllTabs,
+    /// 固定或取消固定当前标签。
+    TogglePinTab,
     ReopenClosed,
     NextTab,
     PreviousTab,

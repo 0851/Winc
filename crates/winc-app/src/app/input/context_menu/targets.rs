@@ -102,6 +102,40 @@ impl App {
         }
     }
 
+    /// 右键点在提交视图分组标题行上（勾选式下的默认列表或自定义列表，含空列表与其他仓库）：
+    /// 返回所属仓库根目录和分组。
+    pub(super) fn commit_group_target(
+        &self,
+        x: f32,
+        y: f32,
+    ) -> Option<(PathBuf, crate::app::CommitGroup)> {
+        if !self.commit_shown()
+            || self.git.commit.staging()
+            || self.git.commit.hits_generation != self.git.generation
+        {
+            return None;
+        }
+        match hit(&self.hits.commit, x, y)? {
+            CommitTarget::Group(group) | CommitTarget::GroupCheck(group)
+                if matches!(
+                    group,
+                    crate::app::CommitGroup::Changes | crate::app::CommitGroup::Custom(_)
+                ) =>
+            {
+                Some((self.git.root.clone()?, group))
+            }
+            CommitTarget::OtherGroup(repo, group) | CommitTarget::OtherGroupFiles(repo, group) => {
+                let mapped = match group {
+                    crate::app::OtherGroup::Changes => crate::app::CommitGroup::Changes,
+                    crate::app::OtherGroup::Custom(id) => crate::app::CommitGroup::Custom(id),
+                    _ => return None,
+                };
+                Some((self.git.repositories.get(repo)?.clone(), mapped))
+            }
+            _ => None,
+        }
+    }
+
     /// 右键点在提交视图改动列表里的一个文件上：选中它（不打开预览），返回它的路径。
     ///
     /// 点击目录或组标题时选中其下的各个文件，返回第一个文件的路径。
@@ -128,13 +162,14 @@ impl App {
             }
             // 组标题的处理方式同目录：菜单作用于组内的各个文件，组收起时同样适用。
             CommitTarget::Group(group) | CommitTarget::GroupCheck(group) => {
+                let root = self.git.root.as_deref();
                 let files: Vec<PathBuf> = self
                     .git
                     .status
                     .as_ref()?
                     .entries
                     .iter()
-                    .filter(|e| group.holds(e, self.git.commit.staging()))
+                    .filter(|e| self.git.commit.group_holds(root, group, e))
                     .map(|e| e.path.clone())
                     .collect();
                 let first = files.first()?.clone();

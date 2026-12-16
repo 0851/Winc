@@ -749,6 +749,20 @@ git-change-popup-more-lines = 另有 { $count } 行未顯示
 ## 提交檢視的檔案列表
 
 git-commit-group-changes = 更改
+git-changelist-active = 活動
+git-changelist-new = 新增變更清單…
+git-changelist-rename = 重新命名變更清單…
+git-changelist-delete = 刪除變更清單
+git-changelist-set-active = 設為活動清單
+git-changelist-move-to = 移至變更清單
+git-changelist-new-title = 新增變更清單
+git-changelist-new-placeholder = 變更清單名稱
+git-changelist-new-hint = 僅儲存在本機
+git-changelist-rename-title = 重新命名變更清單
+git-changelist-rename-placeholder = 新的變更清單名稱
+git-changelist-rename-hint = 按 Enter 確認
+git-changelist-name-empty = 變更清單名稱不能為空
+git-changelist-name-duplicate = 已存在同名的變更清單
 git-commit-group-staged = 暫存的更改
 git-commit-group-conflicts = 衝突
 git-commit-group-untracked = 未跟蹤的檔案
