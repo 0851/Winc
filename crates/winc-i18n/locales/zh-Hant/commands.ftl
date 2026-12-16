@@ -46,6 +46,7 @@ cmd-save-all = 全部儲存
 cmd-close-tab = 關閉分頁
 cmd-close-other-tabs = 關閉其他分頁
 cmd-close-all-tabs = 關閉所有分頁
+cmd-toggle-pin-tab = 切換固定分頁
 cmd-reopen-closed = 重新開啟關閉的分頁
 cmd-split-right = 向右拆分
 cmd-split-down = 向下拆分

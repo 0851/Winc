@@ -46,6 +46,7 @@ cmd-save-all = 全部保存
 cmd-close-tab = 关闭标签页
 cmd-close-other-tabs = 关闭其他标签页
 cmd-close-all-tabs = 关闭所有标签页
+cmd-toggle-pin-tab = 切换固定标签页
 cmd-reopen-closed = 重新打开关闭的标签页
 cmd-split-right = 向右拆分
 cmd-split-down = 向下拆分

@@ -337,7 +337,16 @@ impl App {
         if self.tabs.widths.len() != self.editor.tab_count() {
             return;
         }
-        let group = self.tab_selection();
+        // 固定与未固定的标签不能互相越过，只有和被拖标签同类的选中标签一起靠拢。
+        let pinned = self
+            .tab_index(id)
+            .is_some_and(|i| self.editor.documents[i].is_pinned());
+        let group: Vec<DocumentId> = (self.tab_selection().into_iter())
+            .filter(|&d| {
+                self.tab_index(d)
+                    .is_some_and(|i| self.editor.documents[i].is_pinned() == pinned)
+            })
+            .collect();
         let before: Vec<(DocumentId, f32)> = (0..self.editor.tab_count())
             .map(|i| (self.editor.documents[i].id, self.tab_slot(i)))
             .collect();
@@ -399,8 +408,13 @@ impl App {
         let (Some(&lo), Some(&hi)) = (indices.iter().min(), indices.iter().max()) else {
             return;
         };
-        // 一块中的标签必须在次序上连续（靠拢之后才满足），否则只拖动被按住的标签自己。
-        let (mut lo, mut hi) = if hi - lo + 1 == indices.len() {
+        // 一块中的标签必须在次序上连续（靠拢之后才满足）且固定状态相同，否则只拖动被按住的标签
+        // 自己。
+        let pinned = self.editor.documents[index].is_pinned();
+        let uniform = indices
+            .iter()
+            .all(|&i| self.editor.documents[i].is_pinned() == pinned);
+        let (mut lo, mut hi) = if uniform && hi - lo + 1 == indices.len() {
             (lo, hi)
         } else {
             (index, index)
@@ -420,6 +434,10 @@ impl App {
             } else {
                 break;
             };
+            // 固定的标签不越过未固定的标签，反之亦然。
+            if self.editor.documents[from].is_pinned() != pinned {
+                break;
+            }
             // 被换位的标签从这一块原来的另一边滑向新位置，起点偏移为这一块的宽度。
             let other = self.editor.documents[from].id;
             self.editor.move_document(from, to);

@@ -1176,7 +1176,9 @@ impl App {
     }
 
     /// 固定（`pinned` 为真）或取消固定 `ids` 里的标签，它们之间保持原有的先后。
-    fn pin_tabs(&mut self, ids: &[DocumentId], pinned: bool) {
+    ///
+    /// 固定预览标签使其成为普通标签。
+    pub(in crate::app) fn pin_tabs(&mut self, ids: &[DocumentId], pinned: bool) {
         let mut indices: Vec<usize> = ids
             .iter()
             .filter_map(|&id| self.editor.index_of(id))
@@ -1186,9 +1188,15 @@ impl App {
         if !pinned {
             indices.reverse();
         }
+        if pinned {
+            for &index in &indices {
+                self.keep_tab(index);
+            }
+        }
         for index in indices {
             self.editor.pin_tab(index, pinned);
         }
+        self.remember_session();
         self.relayout();
         self.request_redraw();
     }

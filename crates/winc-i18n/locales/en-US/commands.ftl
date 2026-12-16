@@ -46,6 +46,7 @@ cmd-save-all = Save All
 cmd-close-tab = Close Tab
 cmd-close-other-tabs = Close Other Tabs
 cmd-close-all-tabs = Close All Tabs
+cmd-toggle-pin-tab = Toggle Pin Tab
 cmd-reopen-closed = Reopen Closed Tab
 cmd-split-right = Split Right
 cmd-split-down = Split Down

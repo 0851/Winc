@@ -169,6 +169,12 @@ impl App {
                 let all = (self.editor.tabs().iter()).filter(|d| !d.is_pinned());
                 self.close_tabs(all.map(|d| d.id).collect());
             }
+            TogglePinTab => {
+                let front = self.editor.active.filter(|&i| i < self.editor.tab_count());
+                if let Some(doc) = front.map(|i| &self.editor.documents[i]) {
+                    self.pin_tabs(&[doc.id], !doc.is_pinned());
+                }
+            }
             ReopenClosed => self.reopen_closed(),
             SplitRight => self.split_editor(Axis::Row),
             SplitDown => self.split_editor(Axis::Column),
