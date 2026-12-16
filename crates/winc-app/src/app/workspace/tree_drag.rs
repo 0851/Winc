@@ -191,7 +191,10 @@ impl App {
             return;
         }
 
-        if self
+        if let Some((doc, id)) = self.page_drop_at(self.pointer.mouse.0, self.pointer.mouse.1) {
+            // 拖到插件页面的输入框或容器上：把文件交给插件，不移动文件。
+            self.send_page_drop(doc, &id, drag.paths);
+        } else if self
             .terminal_dock_at(self.pointer.mouse.0, self.pointer.mouse.1)
             .is_some()
         {

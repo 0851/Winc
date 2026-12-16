@@ -487,6 +487,17 @@ impl PluginPage {
         )
     }
 
+    /// 键盘焦点所在的输入框是否接收粘贴的图片。
+    pub(crate) fn accepts_images(&self) -> bool {
+        let (PageState::Ready(tree), Some(focus)) = (&self.state, self.focus.as_deref()) else {
+            return false;
+        };
+        matches!(
+            tree.find(focus).map(|node| &node.kind),
+            Some(NodeKind::Input { images: true, .. })
+        )
+    }
+
     /// 键盘焦点所在的输入框是否声明了按键 `name`，由插件自行处理。
     pub(crate) fn declares_key(&self, name: &str) -> bool {
         let (PageState::Ready(tree), Some(focus)) = (&self.state, self.focus.as_deref()) else {
@@ -563,6 +574,22 @@ pub(crate) enum PageEvent {
         id: String,
         /// 输入框的文字。
         value: Arc<String>,
+    },
+    /// 用户把文件 `paths` 放到了输入框或容器 `id` 上。
+    Drop {
+        /// 节点标识。
+        id: String,
+        /// 本机的普通文件。
+        paths: Vec<PathBuf>,
+    },
+    /// 用户向输入框 `id` 粘贴了图片。
+    Paste {
+        /// 输入框标识。
+        id: String,
+        /// 图片类型，`image/png` 或 `image/jpeg`。
+        mime: &'static str,
+        /// 图片内容。
+        data: Arc<Vec<u8>>,
     },
     /// 用户在输入框 `id` 中按下了它声明的按键 `key`。
     Key {
@@ -661,6 +688,8 @@ pub(crate) struct PluginPages {
         Option<winc_editor::panes::PaneId>,
         std::time::Instant,
     )>,
+    /// 同一次放下、尚未发出的文件：页面、节点标识和各文件。
+    pub(crate) drops: Option<(DocumentId, Arc<str>, Vec<PathBuf>)>,
     /// 最近告知进程的控件焦点。
     pub(super) reported: Option<(DocumentId, Arc<str>)>,
     /// 按声明顺序排列的侧栏视图和各视图的页面。

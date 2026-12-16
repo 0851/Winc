@@ -968,6 +968,7 @@ plugin-log-code-request-failed = { $method } failed: { $reason }
 plugin-log-code-status-full = Ignored winc/setStatus: a plugin shows at most { $count } status items
 plugin-page-code-preview = Read-only preview (up to 2,000 characters). The source exceeds 100,000 characters or contains unsupported control characters.
 plugin-page-code-rejected = The edit would exceed 100,000 characters or insert unsupported control characters. The code is unchanged.
+plugin-page-image-too-large = The image is larger than 3 MB, so it was not pasted.
 plugin-page-composing = Finish composing text before saving or closing this page.
 plugin-ink-select = Select and move
 plugin-ink-pen = Pen

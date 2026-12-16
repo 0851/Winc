@@ -1,8 +1,9 @@
 //! 插件请用户选择或输入：`winc/showPick` 用快速打开面板列出各项，`winc/showInput` 用插件输入
-//! 对话框显示一个输入框。
+//! 对话框显示一个输入框，`winc/chooseFile` 弹出系统的打开面板。
 //!
 //! 每个插件同时至多有一个在等待用户。选中、提交时立即应答，用户关掉面板或对话框、或别的内容
-//! 取代了它时，[`App::code_tick`] 发现后应答 `null`。进程停止时面板或对话框随之关闭，不再应答。
+//! 取代了它时，[`App::code_tick`] 发现后应答 `null`。系统的打开面板由系统管理，选完或取消时
+//! 应答 `{paths}`。进程停止时面板或对话框随之关闭，不再应答。
 
 use winc_config::plugin::{Input, InputType};
 
@@ -28,6 +29,44 @@ pub(super) enum Ask {
     Pick(PickRequest),
     /// `winc/showInput`。
     Input(InputRequest),
+    /// `winc/chooseFile`。
+    Files(FilesRequest),
+}
+
+/// `winc/chooseFile` 的参数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct FilesRequest {
+    /// 标题，没有时为空串。
+    title: String,
+    /// 只能选这些扩展名（不含点）的文件，为空时不限。
+    extensions: Vec<String>,
+    /// 是否可以多选。
+    multiple: bool,
+}
+
+/// 打开面板中的一次选择：请求所属的进程和序号，以及面板的参数。
+#[derive(Debug, Clone)]
+pub(crate) struct FilesAsk {
+    /// 所属插件。
+    pub(crate) plugin: String,
+    /// 请求所在进程的启动序号，进程重新启动后的结果被丢弃。
+    pub(crate) generation: u64,
+    /// 请求在进程中的序号。
+    pub(crate) token: u64,
+    /// 面板标题，没有时为空串。
+    pub(crate) title: String,
+    /// 只能选这些扩展名（不含点）的文件，为空时不限。
+    pub(crate) extensions: Vec<String>,
+    /// 是否可以多选。
+    pub(crate) multiple: bool,
+}
+
+/// 请求的种类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AskKind {
+    Pick,
+    Input,
+    Files,
 }
 
 /// `winc/showPick` 的参数。
@@ -63,8 +102,8 @@ pub(super) struct Asking {
     token: u64,
     /// 请求的标识。
     pub(super) id: Json,
-    /// 是否为 `winc/showPick`，否则为 `winc/showInput`。
-    pick: bool,
+    /// 请求的种类。
+    kind: AskKind,
 }
 
 /// 快速打开面板中列出的插件选项。
@@ -80,6 +119,12 @@ pub(crate) struct PluginPick {
     pub(crate) placeholder: String,
     /// 各项的文字与说明。
     pub(crate) rows: Vec<(String, String)>,
+}
+
+/// `winc/chooseFile` 的应答。
+fn files_result(paths: &[String]) -> Json {
+    let list = paths.iter().cloned().map(Json::String).collect();
+    Json::object([("paths", Json::Array(list))])
 }
 
 /// 读取 `params` 中的可选文字 `key`，控制字符换成空格并截取前 `max` 个字符。
@@ -141,6 +186,46 @@ pub(super) fn show_pick(params: &Json) -> Result<Request, Reason> {
     })))
 }
 
+/// 扩展名个数上限。
+pub(super) const MAX_EXTENSIONS: usize = 16;
+/// 每个扩展名的字符数上限。
+const MAX_EXTENSION: usize = 16;
+
+/// 读取 `winc/chooseFile` 的参数：可选的 `title`、不含点的 `extensions` 和 `multiple`。
+pub(super) fn choose_file(params: &Json) -> Result<Request, Reason> {
+    let method = "winc/chooseFile";
+    let bad = |field| Reason::BadParams { method, field };
+    let title = optional_text(params, "title", MAX_TITLE, method)?;
+    let extensions = match params.get("extensions") {
+        None | Some(Json::Null) => Vec::new(),
+        Some(Json::Array(items)) if items.len() <= MAX_EXTENSIONS => items
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .filter(|name| {
+                        (1..=MAX_EXTENSION).contains(&name.len())
+                            && name
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"_+-".contains(&b))
+                    })
+                    .map(str::to_ascii_lowercase)
+                    .ok_or_else(|| bad("extensions"))
+            })
+            .collect::<Result<_, _>>()?,
+        Some(_) => return Err(bad("extensions")),
+    };
+    let multiple = match params.get("multiple") {
+        None | Some(Json::Null) => false,
+        Some(Json::Bool(multiple)) => *multiple,
+        Some(_) => return Err(bad("multiple")),
+    };
+    Ok(Request::Ask(Ask::Files(FilesRequest {
+        title: title.trim().to_owned(),
+        extensions,
+        multiple,
+    })))
+}
+
 /// 读取 `winc/showInput` 的参数。
 pub(super) fn show_input(params: &Json) -> Result<Request, Reason> {
     let method = "winc/showInput";
@@ -183,7 +268,7 @@ impl App {
             Some(t!("plugin-log-code-ask-open"))
         } else if self.panels.name_input.is_some()
             || self.bars.goto_input.is_some()
-            || self.focus.is_field()
+            || (self.focus.is_field() && !matches!(ask, Ask::Files(_)))
             || overlays.alert.is_some()
             || overlays.picker.open
             || overlays.plugin_input.is_some()
@@ -206,11 +291,29 @@ impl App {
         }
         process.tokens += 1;
         let token = process.tokens;
-        let pick = matches!(ask, Ask::Pick(_));
-        process.asking = Some(Asking { token, id, pick });
+        let kind = match ask {
+            Ask::Pick(_) => AskKind::Pick,
+            Ask::Input(_) => AskKind::Input,
+            Ask::Files(_) => AskKind::Files,
+        };
+        let generation = process.generation;
+        process.asking = Some(Asking { token, id, kind });
         match ask {
             Ask::Pick(request) => self.code_open_pick(plugin, token, request),
             Ask::Input(request) => self.code_open_input(plugin, token, request),
+            Ask::Files(request) => {
+                let ask = FilesAsk {
+                    plugin: plugin.to_owned(),
+                    generation,
+                    token,
+                    title: request.title,
+                    extensions: request.extensions,
+                    multiple: request.multiple,
+                };
+                if !self.pick_files(ask) {
+                    self.code_answer_ask(plugin, token, files_result(&[]));
+                }
+            }
         }
     }
 
@@ -330,6 +433,37 @@ impl App {
         self.code_answer_ask(plugin, token, result);
     }
 
+    /// 系统的打开面板返回了：授权插件读取选中的文件并应答 `{paths}`。取消、没能弹出面板或面板
+    /// 不可用时 `paths` 为空，不可用时另有提示。进程已重新启动或请求已取消时不做什么。
+    pub(in crate::app) fn code_files_picked(
+        &mut self,
+        ask: &FilesAsk,
+        result: Result<Vec<PathBuf>, Option<String>>,
+    ) {
+        let current = (self.plugins.as_ref())
+            .and_then(|p| p.code.running.get(&ask.plugin))
+            .is_some_and(|process| process.generation == ask.generation);
+        if !current {
+            return;
+        }
+        let paths = match result {
+            Ok(paths) => super::user_files::usable(&paths),
+            Err(error) => {
+                self.notify(
+                    NoticeKind::Error,
+                    match error {
+                        Some(error) => t!("workspace-picker-failed", error = error),
+                        None => t!("workspace-picker-unavailable").to_owned(),
+                    },
+                );
+                Vec::new()
+            }
+        };
+        self.code_interacted(&ask.plugin);
+        let paths = self.code_grant_files(&ask.plugin, &paths);
+        self.code_answer_ask(&ask.plugin, ask.token, files_result(&paths));
+    }
+
     /// 以 `result` 应答插件 `plugin` 序号为 `token` 的请求。请求已应答过或进程已停止时不做什么。
     fn code_answer_ask(&mut self, plugin: &str, token: u64, result: Json) {
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
@@ -384,17 +518,21 @@ impl App {
         let picker = &self.overlays.picker;
         let shown_pick = (picker.plugin()).filter(|_| picker.open);
         let shown_input = self.overlays.plugin_input.as_ref();
-        let shown = |plugin: &str, asking: &Asking| match asking.pick {
-            true => shown_pick.is_some_and(|p| p.plugin == plugin && p.token == asking.token),
-            false => shown_input.is_some_and(|dialog| {
+        let shown = |plugin: &str, asking: &Asking| match asking.kind {
+            AskKind::Pick => {
+                shown_pick.is_some_and(|p| p.plugin == plugin && p.token == asking.token)
+            }
+            AskKind::Input => shown_input.is_some_and(|dialog| {
                 dialog.plugin_id == plugin
                     && matches!(dialog.mode, PluginInputMode::Ask(token) if token == asking.token)
             }),
+            AskKind::Files => true,
         };
         let gone: Vec<(String, u64, bool)> = (plugins.code.running.iter())
             .filter_map(|(plugin, process)| {
                 let asking = process.asking.as_ref()?;
-                (!shown(plugin, asking)).then(|| (plugin.clone(), asking.token, asking.pick))
+                (!shown(plugin, asking))
+                    .then(|| (plugin.clone(), asking.token, asking.kind == AskKind::Pick))
             })
             .collect();
         for (plugin, token, pick) in gone {

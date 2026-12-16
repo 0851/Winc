@@ -177,6 +177,8 @@ pub(crate) enum RowKind {
         click: Option<Arc<str>>,
         /// 是否用选中行的底色绘制，只用于非卡片容器。
         selected: bool,
+        /// 接收放下的文件时发回插件的标识。
+        drop: Option<Arc<str>>,
         /// 卡片的选中状态。
         card: Option<bool>,
         /// 上下内边距。
@@ -215,6 +217,8 @@ pub(crate) enum RowKind {
         id: Arc<str>,
         /// 没有文字时显示的提示。
         placeholder: String,
+        /// 是否接收粘贴的图片和放下的文件。
+        images: bool,
     },
     /// 交互控件、左侧说明的宽度和每行按钮数。
     Control {

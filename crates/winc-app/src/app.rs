@@ -164,6 +164,12 @@ pub enum UserEvent {
 
     /// 打开或另存为面板已关闭；取消时路径为 `None`。
     Picked(Pick, Option<PathBuf>),
+    /// 插件请求的打开面板已关闭：选中的路径，取消时为空，面板不可用时为原因（没有桌面门户时
+    /// 原因为 `None`）。
+    PluginFiles(
+        Box<crate::app::plugins::code::FilesAsk>,
+        Result<Vec<PathBuf>, Option<String>>,
+    ),
     /// 后台启动浏览器的结果以及打开网页时是否有未保存的修改。
     BrowserOpened(std::io::Result<()>, bool),
     /// 全局搜索产生了新结果，或已搜索完成。

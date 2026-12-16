@@ -28,6 +28,7 @@ mod scope;
 mod spec;
 mod status;
 mod targets;
+pub(in crate::app::plugins) mod user_files;
 pub(crate) mod views;
 mod workspace;
 
@@ -40,7 +41,7 @@ use winc_lsp::Peer;
 use super::pages::{PageEvent, PageNode, PageState, PageTree};
 use super::*;
 
-pub(crate) use asks::PluginPick;
+pub(crate) use asks::{FilesAsk, PluginPick};
 pub(crate) use process::{CodeStarted, launching_plugins};
 pub(in crate::app::plugins) use spec::PageIcon;
 pub(in crate::app) use spec::{Blocked, CodeLaunch, CodePage, CodePlugin, CodeTarget, resolve};
@@ -179,6 +180,8 @@ struct Process {
     status: Vec<status::StatusEntry>,
     /// 正在等待用户选择或输入的请求。
     asking: Option<asks::Asking>,
+    /// 用户放下或选中的、进程可以读取的文件。
+    files: user_files::UserFiles,
     /// 最近告知进程的当前文本文档，尚未告知过时为 `None`。
     active: Option<events::Active>,
     building: Option<marks::Building>,
@@ -239,6 +242,7 @@ impl Process {
             transfers: host::Transfers::default(),
             status: Vec::new(),
             asking: None,
+            files: user_files::UserFiles::default(),
             active: None,
             building: None,
             diffs: diffs::Diffs::default(),
@@ -263,6 +267,7 @@ impl Process {
         self.interaction = None;
         self.edit_grant = None;
         self.asking = None;
+        self.files = user_files::UserFiles::default();
         self.reply_wait = false;
         self.building = None;
         self.opening.clear();
@@ -555,6 +560,37 @@ impl App {
                 self.code_interacted(plugin);
                 let params = with_tab(&[("page", page), ("url", &url)]);
                 self.code_send(plugin, "winc/click", params);
+            }
+            PageEvent::Drop { id, paths } => {
+                self.code_interacted(plugin);
+                let paths = self.code_grant_files(plugin, &paths);
+                if paths.is_empty() {
+                    return;
+                }
+                let mut params = with_tab(&[("page", page), ("id", &id)]);
+                if let Json::Object(fields) = &mut params {
+                    let list = paths.into_iter().map(Json::String).collect();
+                    fields.insert("paths".into(), Json::Array(list));
+                }
+                self.code_send(plugin, "winc/drop", params);
+            }
+            PageEvent::Paste { id, mime, data } => {
+                self.code_interacted(plugin);
+                let mut params = with_tab(&[("page", page), ("id", &id), ("mime", mime)]);
+                if let Some(process) = self
+                    .plugins
+                    .as_mut()
+                    .and_then(|p| p.code.running.get_mut(plugin))
+                {
+                    let bytes = data.len().div_ceil(3) * 4 + page.len() + id.len() + 256;
+                    process.notify_with(bytes, Instant::now(), move || {
+                        if let Json::Object(fields) = &mut params {
+                            let text = host::encode_base64(&data);
+                            fields.insert("data".into(), Json::String(text));
+                        }
+                        messages::notification("winc/paste", params)
+                    });
+                }
             }
             PageEvent::Key { id, key } => {
                 self.code_interacted(plugin);

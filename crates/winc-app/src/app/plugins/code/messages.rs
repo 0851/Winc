@@ -131,6 +131,7 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/rejectChanges", super::buffers::reject_changes),
     ("winc/showPick", asks::show_pick),
     ("winc/showInput", asks::show_input),
+    ("winc/chooseFile", asks::choose_file),
     ("winc/showDiff", diffs::show_diff),
     ("winc/lspServers", language::servers),
     ("winc/lspRequest", language::forward),

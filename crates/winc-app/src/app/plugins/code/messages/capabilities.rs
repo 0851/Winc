@@ -75,6 +75,10 @@ fn limits() -> Json {
         ("cellText", number(MAX_CELL_TEXT)),
         ("inputs", number(pages::MAX_INPUTS)),
         ("declaredKeys", number(nodes::controls::MAX_KEYS)),
+        ("dropFiles", number(code::user_files::MAX_PATHS)),
+        ("grantedFiles", number(code::user_files::MAX_GRANTED)),
+        ("pastedImages", number(code::user_files::MAX_PASTED)),
+        ("chooseExtensions", number(asks::MAX_EXTENSIONS)),
         ("codeInputs", number(pages::MAX_CODE_INPUTS)),
         ("decorationBytes", number(code::decorations::LIMIT)),
         ("controls", number(pages::MAX_CONTROLS)),
@@ -199,7 +203,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(36.0)),
+        ("revision", Json::Number(37.0)),
         ("documentView", code::views::capability()),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
@@ -234,6 +238,8 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/change",
                 "winc/submit",
                 "winc/key",
+                "winc/paste",
+                "winc/drop",
                 "winc/action",
                 "winc/documentOpened",
                 "winc/documentChanged",
@@ -282,7 +288,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("progress", "id value text tone"),
                 (
                     "input",
-                    "id label tooltip disabled kind multiline submit placeholder value keys",
+                    "id label tooltip disabled kind multiline submit placeholder value keys images",
                 ),
                 ("checkbox", "id label tooltip disabled value toggle"),
                 (
@@ -308,7 +314,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "box",
-                    "id direction gap children style selected maxHeight anchor grow align activate backdrop click",
+                    "id direction gap children style selected maxHeight anchor grow align activate backdrop click drop",
                 ),
                 ("tabs", "id kind titles children selected"),
             ]),
@@ -340,6 +346,9 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/activate", "page tab id version"),
                 ("winc/submit", "tab version"),
                 ("winc/key", "page tab id key"),
+                ("winc/paste", "page tab id mime data"),
+                ("winc/drop", "page tab id paths"),
+                ("winc/chooseFile", "title extensions multiple paths"),
                 ("winc/input", "tab version"),
                 ("winc/change", "tab version"),
                 ("winc/viewLayout", "view snapshot page tab id input"),

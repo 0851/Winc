@@ -3,6 +3,7 @@
 
 mod controls;
 mod field;
+mod images;
 mod scroll;
 mod selection;
 pub(crate) use selection::PageSelection;
@@ -148,6 +149,19 @@ impl App {
                 .map(|hit| (rect, hit))
         })
     }
+}
+
+/// 页面上接收放下的文件的输入框或容器在本帧的位置。
+#[derive(Debug, Clone)]
+pub(crate) struct PageDrop {
+    /// 所在页面的文档标识。
+    pub doc: DocumentId,
+    /// 绘制时的内容、显示状态和滚动位置，与 [`PageHit::stamp`] 相同。
+    pub stamp: (u64, u64, u64, u32),
+    /// 放下文件时发回插件的标识。
+    pub id: Arc<str>,
+    /// 可见范围（窗口坐标，裁剪到页面区域）。
+    pub rect: Rect,
 }
 
 /// 页面上一张比正文列宽、可以横向滚动的表格在本帧的位置。

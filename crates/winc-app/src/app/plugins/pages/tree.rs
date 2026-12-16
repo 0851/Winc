@@ -214,6 +214,8 @@ pub(crate) enum NodeKind {
         enter_submits: bool,
         /// 获得焦点时不执行默认动作、改为通知插件的按键。
         keys: InputKeys,
+        /// 是否接收粘贴的图片和放下的文件。
+        images: bool,
     },
     /// 分隔线。
     Separator,
@@ -231,6 +233,8 @@ pub(crate) enum NodeKind {
         click: bool,
         /// 非卡片容器是否用选中行的底色绘制，卡片的选中状态见 `card`。
         selected: bool,
+        /// 是否接收放下的文件，需要标识。
+        drop: bool,
         /// 是否横排。横排时放不下的子节点换到下一行。
         row: bool,
         /// 子节点之间的间距（逻辑像素），没有时按节点种类而定。

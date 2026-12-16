@@ -1106,6 +1106,8 @@ impl App {
             Err(error) => return self.code_answer(plugin, id, method, Err(error)),
         };
         let deadline = Instant::now() + FILE_TIMEOUT;
+        // 用户放下或选中的文件只能读取，且只限这个确切的路径。
+        let granted = write.is_none() && self.code_user_file(plugin, &path);
         let (data, page) = match write {
             Some((data, token)) => (
                 Some(data),
@@ -1122,6 +1124,8 @@ impl App {
             if staged && let Some(tab) = tab {
                 return self.stage_content(plugin, id, tab, path, disk.clone(), bound);
             }
+            None
+        } else if granted {
             None
         } else {
             Some((grants, self.editor.root().map(Path::to_owned)))

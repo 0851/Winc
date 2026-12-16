@@ -650,6 +650,7 @@ impl App {
         match event {
             UserEvent::ThemeImportReady => self.finish_theme_import(),
             UserEvent::Picked(kind, path) => self.on_picked(kind, path),
+            UserEvent::PluginFiles(ask, result) => self.plugin_files_picked(&ask, result),
             UserEvent::BrowserOpened(result, dirty) => self.browser_opened(result, dirty),
             #[cfg(all(unix, not(target_os = "macos")))]
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
@@ -1101,6 +1102,7 @@ impl App {
         earliest(&mut wake, self.tree_drag_tick(now));
 
         earliest(&mut wake, self.file_hover_tick(now));
+        self.flush_page_drop();
 
         earliest(&mut wake, self.window_frame_tick(now));
 

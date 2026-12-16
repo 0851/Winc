@@ -955,6 +955,7 @@ plugin-log-code-request-failed = { $method } 失败：{ $reason }
 plugin-log-code-status-full = 已忽略 winc/setStatus：一个插件最多显示 { $count } 个状态栏项
 plugin-page-code-preview = 只读预览（最多 2,000 个字符）。源代码超过 100,000 个字符或含有不支持的控制字符。
 plugin-page-code-rejected = 此次输入会使代码超过 100,000 个字符或引入不支持的控制字符。代码未更改。
+plugin-page-image-too-large = 图片超过 3 MB，未粘贴。
 plugin-page-composing = 请先完成输入法组字，再保存或关闭此页面。
 plugin-ink-select = 选择和移动
 plugin-ink-pen = 画笔

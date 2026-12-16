@@ -24,7 +24,7 @@ use winc_typeset::{LaidBlock, Memo};
 
 use super::*;
 use crate::app::Focus;
-use crate::app::plugins::page_input::{HitKind, PageHit};
+use crate::app::plugins::page_input::{HitKind, PageDrop, PageHit};
 use crate::app::plugins::pages::{LinkTarget, PageField, PageState, Reveal, Tone};
 use crate::layout::{
     BUTTON_H, CodeLines, LIST_GAP, LIST_MARKER_GAP, LayoutKey, ListItem, PROGRESS_H, PageLayout,
@@ -218,6 +218,21 @@ fn push_hit(
         tip: None,
     };
     app.hits.plugin_page.push((rect.intersect(area), hit));
+}
+
+/// 记下本帧页面 `doc` 上接收放下的文件的节点 `id` 的可见范围 `rect`（裁剪到 `area`）。
+fn push_drop(app: &mut App, (rect, area): (Rect, Rect), doc: DocumentId, id: Arc<str>) {
+    let stamp = app.page_hit_stamp(doc);
+    let rect = rect.intersect(area);
+    if rect.w > 0.0 && rect.h > 0.0 {
+        let drop = PageDrop {
+            doc,
+            stamp,
+            id,
+            rect,
+        };
+        app.hits.page_drops.push(drop);
+    }
 }
 
 /// 指针是否停在页面可点击容器的可见范围 `rect` 内。容器内的控件命中时也算在容器上。
@@ -801,6 +816,7 @@ fn draw_row(
             backdrop,
             content,
             click,
+            drop,
             selected,
             ..
         } => {
@@ -885,6 +901,9 @@ fn draw_row(
             paint.base = base;
             if let Some(id) = click {
                 push_hit(app, (rect, area), doc, Arc::clone(id), HitKind::Region);
+            }
+            if let Some(id) = drop {
+                push_drop(app, (rect, area), doc, Arc::clone(id));
             }
         }
         RowKind::Heading(lines) => {
@@ -1053,8 +1072,12 @@ fn draw_row(
             placeholder,
             caption,
             label,
+            images,
         } => {
             let rect = controls::label(app, frame, paint, caption, *label, rect);
+            if *images && !caption.disabled {
+                push_drop(app, (rect, area), doc, Arc::clone(id));
+            }
             let focused = !caption.disabled && paint.typing.as_deref() == Some(&**id);
             if let Some(cache) = paint.wraps.get_mut(&**id)
                 && let Some(input) = paint.inputs.get_mut(cache.index)

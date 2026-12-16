@@ -498,3 +498,53 @@ fn replacing_an_input_keeps_its_text_selection_focus_and_composition() {
     assert_eq!(app.ime.field_preedit, "ni");
     delete_for_test(&dir).unwrap();
 }
+
+/// 声明接收图片的输入框收到剪贴板中的图片，发给插件的是 base64，不插入文字，超过上限的图片
+/// 被拒绝。
+#[test]
+fn pasting_an_image_into_an_accepting_input_sends_it_to_the_plugin() {
+    let (mut app, dir) = page_app("plugin-page-paste-image");
+    let doc = app.editor.active().unwrap().id;
+    render_nodes(
+        &mut app,
+        vec![
+            node(
+                "input",
+                &[("id", text("msg")), ("images", Json::Bool(true))],
+            ),
+            node("input", &[("id", text("plain"))]),
+        ],
+    );
+    paint(&mut app);
+    let sent = |app: &mut App| {
+        (app.code_fake_sent("acme.a").iter())
+            .filter_map(|s| Json::parse(s))
+            .filter(|m| m.get("method") == Some(&text("winc/paste")))
+            .map(|m| m.get("params").unwrap().clone())
+            .collect::<Vec<_>>()
+    };
+    app.focus_page_field(doc, "msg".into());
+    app.clipboard.copied = Some("ignored text".into());
+    app.clipboard.copied_image = Some(vec![0x89, b'P', b'N', b'G']);
+    app.paste();
+    let params = sent(&mut app).pop().unwrap();
+    assert_eq!(params.get("id"), Some(&text("msg")));
+    assert_eq!(params.get("mime"), Some(&text("image/png")));
+    assert_eq!(params.get("data"), Some(&text("iVBORw==")));
+    assert_eq!(app.focused_page_field().unwrap().field.text(), "");
+
+    app.clipboard.copied_image = Some(vec![0; 3_000_001]);
+    app.paste();
+    assert!(sent(&mut app).is_empty());
+    assert_eq!(app.focused_page_field().unwrap().field.text(), "");
+
+    app.focus_page_field(doc, "plain".into());
+    app.clipboard.copied_image = Some(vec![0x89, b'P', b'N', b'G']);
+    app.paste();
+    assert!(sent(&mut app).is_empty());
+    assert_eq!(
+        app.focused_page_field().unwrap().field.text(),
+        "ignored text"
+    );
+    delete_for_test(&dir).unwrap();
+}

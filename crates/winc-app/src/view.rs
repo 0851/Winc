@@ -419,6 +419,13 @@ fn draw_file_drop(app: &App, frame: &mut Frame<'_>) {
             area
         }
         Some(DropZone::Open(None)) => app.editor_card(),
+        Some(DropZone::Page(doc, id)) => {
+            let Some(area) = app.page_drop_rect(*doc, id) else {
+                return;
+            };
+            frame.rect_clipped(area, RADIUS_ROW, app.palette.drop_target, area);
+            return;
+        }
         Some(DropZone::Tree(_)) | None => return,
     };
     let area = area.inset(6.0, 6.0);

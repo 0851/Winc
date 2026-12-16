@@ -659,6 +659,7 @@ impl Flow<'_> {
                 caption,
                 placeholder,
                 multiline,
+                images,
                 ..
             } => {
                 let Some(id) = &node.id else { return 0.0 };
@@ -681,6 +682,7 @@ impl Flow<'_> {
                     label,
                     id: id.clone(),
                     placeholder: placeholder.clone(),
+                    images: *images,
                 };
                 (kind, h, width)
             }
@@ -709,6 +711,7 @@ impl Flow<'_> {
                 backdrop,
                 click,
                 selected,
+                drop,
                 ..
             } => {
                 let gap = gap.map(f32::from);
@@ -717,7 +720,8 @@ impl Flow<'_> {
                 // 不单独成行的纵排容器沿用外层的居中，其余容器只看自己的设置。
                 let inherits = card.is_none() && max_height.is_none() && !grows;
                 let click = node.id.clone().filter(|_| *click);
-                let plain = inherits && click.is_none() && !*selected;
+                let drop = node.id.clone().filter(|_| *drop);
+                let plain = inherits && click.is_none() && drop.is_none() && !*selected;
                 let centers = !*row && (*center || inherits && self.center);
                 let outer_center = std::mem::replace(&mut self.center, centers);
                 let mut layout = |flow: &mut Self, pos, out: &mut Vec<PageRow>| match row {
@@ -792,6 +796,7 @@ impl Flow<'_> {
                         middle: (grows && *center).then_some(0.0),
                         key,
                         click,
+                        drop,
                         selected: *selected,
                         card: *card,
                         pad,

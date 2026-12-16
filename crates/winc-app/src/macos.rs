@@ -36,7 +36,7 @@ pub use command_menus::{
 };
 pub use dialogs::{
     AlertButton, MOD_COMMAND, MenuIcon, MenuItem, MenuPlace, Panel, alert, key_equivalent,
-    option_pressed, popup_menu, show_panel,
+    option_pressed, popup_menu, show_panel, show_panel_many,
 };
 pub use display_link::DisplayLink;
 pub use dock_icon::set_dock_icon;

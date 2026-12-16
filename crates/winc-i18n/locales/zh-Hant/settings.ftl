@@ -955,6 +955,7 @@ plugin-log-code-request-failed = { $method } 失敗：{ $reason }
 plugin-log-code-status-full = 已忽略 winc/setStatus：一個外掛最多顯示 { $count } 個狀態列項目
 plugin-page-code-preview = 只讀預覽（最多 2,000 個字元）。原始碼超過 100,000 個字元或含有不支援的控制字元。
 plugin-page-code-rejected = 此次輸入會使程式碼超過 100,000 個字元或引入不支援的控制字元。程式碼未更改。
+plugin-page-image-too-large = 圖片超過 3 MB，未貼上。
 plugin-page-composing = 請先完成輸入法組字，再儲存或關閉此頁面。
 plugin-ink-select = 選擇和移動
 plugin-ink-pen = 畫筆

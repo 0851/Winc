@@ -264,3 +264,52 @@ fn host_requests_require_their_own_grants() {
     denied(ask(&mut app, "winc/readFile", read));
     delete_for_test(&dir).unwrap();
 }
+
+/// 放到页面上的文件只能由该插件按确切路径读取，不能写入，同一目录的其他文件仍受权限限制。
+#[test]
+fn a_dropped_file_is_readable_by_its_exact_path_only() {
+    use winc_config::plugin::Permission;
+    let dir = sample_folder("settings-plugin-dropped-file");
+    let mut app = app_with_plugin(&dir);
+    app.open_plugin_page("acme.a", "main", "A").unwrap();
+    app.code_fake_grants("acme.a", &[Permission::Process]);
+    let doc = app.editor.active().unwrap().id;
+    let nodes = r#"[{"type":"input","id":"msg","images":true}]"#;
+    let render =
+        format!(r#"{{"method":"winc/render","params":{{"page":"main","nodes":{nodes}}}}}"#);
+    app.code_message("acme.a", &render);
+    let dropped = dir.join("short.rs");
+    let other = dir.join("other.rs");
+    winc_backend::fs::write(&other, b"other").unwrap();
+    let ask = |app: &mut App, method, path: &Path| {
+        let params = Json::object([("path", text(path.to_str().unwrap()))]);
+        let params = match method {
+            "winc/writeFile" => {
+                Json::object([("path", text(path.to_str().unwrap())), ("text", text("x"))])
+            }
+            _ => params,
+        };
+        app.code_message("acme.a", &request(text("call"), method, params));
+        reply_to(app, "call", Duration::from_secs(3)).unwrap()
+    };
+    let code = |reply: &Json| (reply.get("error")).and_then(|e| e.get("code").cloned());
+    let denied = Some(Json::Number(-32010.0));
+    assert_eq!(code(&ask(&mut app, "winc/readFile", &dropped)), denied);
+    app.code_fake_sent("acme.a");
+    app.send_page_drop(doc, "msg", vec![dropped.clone(), dir.clone()]);
+    let sent = app.code_fake_sent("acme.a");
+    let drop = (sent.iter())
+        .filter_map(|s| Json::parse(s))
+        .find(|m| m.get("method") == Some(&text("winc/drop")))
+        .unwrap();
+    let paths = Json::Array(vec![text(dropped.to_str().unwrap())]);
+    assert_eq!(drop.get("params").unwrap().get("paths"), Some(&paths));
+    assert!(
+        ask(&mut app, "winc/readFile", &dropped)
+            .get("result")
+            .is_some()
+    );
+    assert_eq!(code(&ask(&mut app, "winc/readFile", &other)), denied);
+    assert_eq!(code(&ask(&mut app, "winc/writeFile", &dropped)), denied);
+    delete_for_test(&dir).unwrap();
+}

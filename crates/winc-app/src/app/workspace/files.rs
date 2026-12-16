@@ -13,6 +13,7 @@ use crate::app::lsp::LspSource;
 use crate::system;
 
 mod pick;
+mod pick_files;
 mod reveal;
 mod save;
 pub use pick::{Pick, PickField};

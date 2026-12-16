@@ -437,6 +437,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
                 multiline: true,
                 enter_submits: false,
                 keys: InputKeys::default(),
+                images: false,
             })
         }
         "link" => {
@@ -509,6 +510,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
                 multiline,
                 enter_submits: multiline && field("submit") == "enter",
                 keys: controls::input_keys(item)?,
+                images: flag(item, "images"),
             })
         }
         "box" => {
@@ -528,6 +530,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
                 activate: flag(item, "activate"),
                 click: flag(item, "click") && id.is_some(),
                 selected: !card && flag(item, "selected"),
+                drop: flag(item, "drop") && id.is_some(),
                 card: card.then(|| flag(item, "selected")),
                 anchor_end: item.get("anchor").and_then(Json::as_str) == Some("end"),
                 grow: flag(item, "grow"),
