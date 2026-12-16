@@ -1,6 +1,6 @@
 //! 系统的打开、保存面板，提示框和弹出菜单（右键菜单、最近项目菜单）。
 //!
-//! 面板和提示框以 sheet 形式挂在窗口上，不阻塞事件循环；弹出菜单在关闭后才返回。
+//! 面板和提示框以 sheet 形式挂在窗口上，不阻塞事件循环；弹出菜单安排在下一轮主运行循环中弹出，不阻塞调用方。
 
 use objc2::runtime::Bool;
 
@@ -500,14 +500,24 @@ pub(super) unsafe fn pop_up(
         }
     });
 
-    // SAFETY: `mainRunLoop` 和 `performBlock:` 是 `NSRunLoop` 的公开 API（macOS 10.12+），
-    // 在主线程调用；`block` 的签名为 `void (^)(void)`，由运行循环复制并在下一轮默认模式执行。
+    // 只在默认模式执行，与 `winit` 派发排队事件的模式相同。菜单跟踪、模态面板和拖动缩放窗口时
+    // 运行循环处于其他模式，块会等到回到默认模式再执行。
+    let Some(mode) = ns_string("kCFRunLoopDefaultMode") else {
+        return false;
+    };
+    // SAFETY: `mainRunLoop`、`arrayWithObject:` 和 `performInModes:block:` 是公开 API
+    // （macOS 10.12+），在主线程调用。`mode` 是有效的 NSString，数组会持有它。`block` 的签名为
+    // `void (^)(void)`，由运行循环复制后在下一轮默认模式执行。
     unsafe {
         let run_loop: *mut AnyObject = msg_send![class!(NSRunLoop), mainRunLoop];
         let Some(run_loop) = run_loop.as_ref() else {
             return false;
         };
-        let () = msg_send![run_loop, performBlock: &*block];
+        let modes: *mut AnyObject = msg_send![class!(NSArray), arrayWithObject: &*mode];
+        let Some(modes) = modes.as_ref() else {
+            return false;
+        };
+        let () = msg_send![run_loop, performInModes: modes, block: &*block];
     }
     true
 }
