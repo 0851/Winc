@@ -319,3 +319,39 @@ fn enter_submits_a_multiline_input_unless_composing() {
     );
     delete_for_test(&dir).unwrap();
 }
+
+/// 可滚动容器的内容与兄弟节点同宽，滚动条不占用内容的宽度。
+#[test]
+fn scrolling_box_content_keeps_the_column_edges() {
+    use crate::layout::RowKind;
+    let (mut app, dir) = page_app("plugin-page-column-edges");
+    let doc = app.editor.active().unwrap().id;
+    let lines = (0..80)
+        .map(|i| node("text", &[("text", text(&format!("line {i}")))]))
+        .collect::<Vec<_>>();
+    let scrolling = |fields: &[(&str, Json)]| {
+        let mut all = vec![("children", Json::Array(lines.clone()))];
+        all.extend(fields.iter().map(|(k, v)| (*k, v.clone())));
+        node("box", &all)
+    };
+    render_nodes(
+        &mut app,
+        vec![
+            node("separator", &[]),
+            scrolling(&[("grow", Json::Bool(true))]),
+            scrolling(&[("maxHeight", Json::Number(120.0))]),
+        ],
+    );
+    paint(&mut app);
+    let layout = app.preview.pages.current(doc).unwrap();
+    let first = layout.blocks[0].laid.rows[0].w;
+    for block in &layout.blocks[1..] {
+        let row = &block.laid.rows[0];
+        let RowKind::Container { content, .. } = &row.kind else {
+            panic!("the scrolling box is a container")
+        };
+        assert_eq!((row.x, row.w), (content.rows[0].x, content.rows[0].w));
+        assert_eq!(row.w, first);
+    }
+    delete_for_test(&dir).unwrap();
+}

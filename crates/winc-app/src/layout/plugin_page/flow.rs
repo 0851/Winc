@@ -740,24 +740,8 @@ impl Flow<'_> {
                     0.0
                 };
                 let inset = pad.min((width - 1.0) / 2.0);
-                // grow 容器的 grow 子容器取走剩余高度并自行滚动，外层不再预留滚动条的位置。
-                let nested_grow = grows
-                    && children.iter().any(|child| {
-                        matches!(
-                            child.kind,
-                            NodeKind::Box {
-                                grow: true,
-                                row: false,
-                                ..
-                            }
-                        )
-                    });
-                let gutter = if scrolls && !nested_grow {
-                    crate::theme::SCROLLBAR_HIT
-                } else {
-                    0.0
-                };
-                let inner = (width - inset - inset.max(gutter)).max(1.0);
+                // 滚动条叠在内容的右缘，不占用内容的宽度，各列的左右边缘因此一致。
+                let inner = (width - 2.0 * inset).max(1.0);
                 let mut nested = Vec::new();
                 let level = self.route.iter().position(|&at| at == 0);
                 if let Some(level) = level {
@@ -768,9 +752,7 @@ impl Flow<'_> {
                 self.anchor = anchor;
                 (self.grows, self.center) = (outer, outer_center);
                 if centers {
-                    // 两侧留出同样的边距，滚动条的位置不使居中的内容偏向一侧。
-                    let side = inset.max(gutter);
-                    center::rows(&mut nested, (x + side, (width - 2.0 * side).max(1.0)));
+                    center::rows(&mut nested, (x + inset, (width - 2.0 * inset).max(1.0)));
                 }
                 if let Some(level) = level {
                     self.route[level] = 0;
