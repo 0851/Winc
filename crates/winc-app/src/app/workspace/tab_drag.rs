@@ -90,7 +90,8 @@ impl App {
         let Some(id) = self.editor.documents.get(index).map(|d| d.id) else {
             return;
         };
-        let grouped = self.tabs_multi_selected() && self.tab_selection().contains(&id);
+        let selection = self.tab_selection();
+        let grouped = selection.len() > 1 && selection.contains(&id);
         if !grouped {
             self.tabs.marked.clear();
             self.tabs.anchor = Some(id);
@@ -299,7 +300,7 @@ impl App {
     }
 
     fn tab_index(&self, id: DocumentId) -> Option<usize> {
-        self.editor.documents.iter().position(|d| d.id == id)
+        self.editor.tabs().iter().position(|d| d.id == id)
     }
 
     /// 返回第 `index` 个标签左边在内容中的横坐标（逻辑像素）。
@@ -331,22 +332,26 @@ impl App {
         vec![drag.id]
     }
 
+    /// 在标签栏内排序时，只有与按住的标签固定状态相同的选中项可以一起移动。
+    /// 拖到其他窗格时仍使用完整选区。
+    fn reorder_group(&self, id: DocumentId) -> Vec<DocumentId> {
+        let Some(index) = self.tab_index(id) else {
+            return Vec::new();
+        };
+        let pinned = self.editor.documents[index].is_pinned();
+        self.selected_tabs(|doc| doc.is_pinned() == pinned)
+    }
+
     /// 开始拖动多选的标签：选中的各个标签靠拢到被拖的标签 `id` 两边（原来在它左边的靠在左边，
     /// 右边的靠在右边，次序不变），挪了位置的从原处滑过去。
     fn gather_tab_group(&mut self, id: DocumentId) {
         if self.tabs.widths.len() != self.editor.tab_count() {
             return;
         }
-        // 固定与未固定的标签不能互相越过，只有和被拖标签同类的选中标签一起靠拢。
-        let pinned = self
-            .tab_index(id)
-            .is_some_and(|i| self.editor.documents[i].is_pinned());
-        let group: Vec<DocumentId> = (self.tab_selection().into_iter())
-            .filter(|&d| {
-                self.tab_index(d)
-                    .is_some_and(|i| self.editor.documents[i].is_pinned() == pinned)
-            })
-            .collect();
+        let group = self.reorder_group(id);
+        if group.len() < 2 || !group.contains(&id) {
+            return;
+        }
         let before: Vec<(DocumentId, f32)> = (0..self.editor.tab_count())
             .map(|i| (self.editor.documents[i].id, self.tab_slot(i)))
             .collect();
@@ -403,22 +408,20 @@ impl App {
             return;
         }
 
-        let block = self.dragged_block(drag);
-        let indices: Vec<usize> = block.iter().filter_map(|&d| self.tab_index(d)).collect();
-        let (Some(&lo), Some(&hi)) = (indices.iter().min(), indices.iter().max()) else {
-            return;
-        };
-        // 一块中的标签必须在次序上连续（靠拢之后才满足）且固定状态相同，否则只拖动被按住的标签
-        // 自己。
         let pinned = self.editor.documents[index].is_pinned();
-        let uniform = indices
-            .iter()
-            .all(|&i| self.editor.documents[i].is_pinned() == pinned);
-        let (mut lo, mut hi) = if uniform && hi - lo + 1 == indices.len() {
-            (lo, hi)
-        } else {
-            (index, index)
-        };
+        let mut lo = index;
+        let mut hi = index;
+        if drag.grouped {
+            let group = self.reorder_group(drag.id);
+            // 拖动期间选区或文档可能变化；只有连续且包含按住的标签时才整组移动。
+            if let Some(first) = group.first().and_then(|&id| self.tab_index(id))
+                && let Some(last) = group.last().and_then(|&id| self.tab_index(id))
+                && (first..=last).contains(&index)
+                && last - first + 1 == group.len()
+            {
+                (lo, hi) = (first, last);
+            }
+        }
         let span = |tabs: &TabBar, from: usize, to: usize| -> f32 {
             tabs.widths[from..to].iter().map(|w| w + TAB_GAP).sum()
         };

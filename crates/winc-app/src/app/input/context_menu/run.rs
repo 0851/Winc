@@ -1188,10 +1188,11 @@ impl App {
         if !pinned {
             indices.reverse();
         }
-        if pinned {
-            for &index in &indices {
-                self.keep_tab(index);
-            }
+        if pinned
+            && let Some(index) = self.preview_index()
+            && indices.contains(&index)
+        {
+            self.keep_tab(index);
         }
         for index in indices {
             self.editor.pin_tab(index, pinned);

@@ -640,7 +640,7 @@ impl Editor {
         (index, true)
     }
 
-    /// 把已有的文档 `document`（例如从编辑区以外移回来的日志）作为前台窗格的最后一个标签并设为
+    /// 把已有的文档 `document`（例如从编辑区以外移回来的日志）放在前台窗格中同类标签的末尾并设为
     /// 当前标签，返回它的标签序号（从 0 起）。
     pub fn insert_document(&mut self, document: Document) -> usize {
         let index = self.insert_tab(document);
@@ -659,7 +659,7 @@ impl Editor {
         self.insert_document(document)
     }
 
-    /// 把新文档作为前台窗格的最后一个标签，沿用窗口的只读状态，返回它的标签序号（从 0 起）。
+    /// 把新文档放在固定或普通标签的末尾，沿用窗口的只读状态，返回它的标签序号（从 0 起）。
     fn insert_tab(&mut self, mut document: Document) -> usize {
         if let Some(types) = &self.file_associations {
             document.update_language(Some(types));
@@ -671,7 +671,16 @@ impl Editor {
         document.set_language_defaults(self.language_defaults.clone());
         document.set_indent_defaults(self.indent_defaults.0, self.indent_defaults.1);
         document.claim_view(self.panes.focused);
-        let index = self.panes.shown;
+        self.insert_visible_tab(document)
+    }
+
+    /// 新建、跨窗格或跨窗口移入的文档按固定状态进入各自的分组，保留原活动标签。
+    fn insert_visible_tab(&mut self, document: Document) -> usize {
+        let index = if document.is_pinned() {
+            self.pinned_tabs()
+        } else {
+            self.panes.shown
+        };
         self.documents.insert(index, document);
         self.panes.shown += 1;
         if let Some(active) = self.active.as_mut().filter(|a| **a >= index) {
@@ -974,6 +983,8 @@ impl Editor {
         // 移动到固定标签的末尾（取消固定时是最后一个固定标签之后）。
         let to = self.pinned_tabs() - usize::from(pinned);
         self.move_document(index, to);
+        // 固定状态属于文档，同一文档在其他窗格中的位置也要随之调整。
+        self.order_pinned_tabs();
     }
 
     /// 把第 `from` 个标签移动到第 `to` 个的位置，活动标签仍然指向同一个文档。

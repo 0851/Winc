@@ -170,9 +170,8 @@ impl App {
                 self.close_tabs(all.map(|d| d.id).collect());
             }
             TogglePinTab => {
-                let front = self.editor.active.filter(|&i| i < self.editor.tab_count());
-                if let Some(doc) = front.map(|i| &self.editor.documents[i]) {
-                    self.pin_tabs(&[doc.id], !doc.is_pinned());
+                if let Some(doc) = self.editor.active() {
+                    self.pin_tabs(&self.tab_selection(), !doc.is_pinned());
                 }
             }
             ReopenClosed => self.reopen_closed(),
@@ -868,6 +867,12 @@ impl App {
                 if self.editor.root().is_none() =>
             {
                 return false;
+            }
+            Action::TogglePinTab => {
+                return self
+                    .editor
+                    .active
+                    .is_some_and(|i| i < self.editor.tab_count());
             }
             Action::ToggleAlwaysOnTop => return self.can_toggle_always_on_top(),
             Action::OpenWslFolder if crate::system::wsl_distributions().is_empty() => {

@@ -104,7 +104,7 @@ impl Editor {
             .or((self.panes.shown > 0).then_some(0));
     }
 
-    /// 让只在其他窗格里打开的第 `index` 个文档也成为前台窗格的标签（排在最后），返回它的标签
+    /// 让只在其他窗格里打开的第 `index` 个文档也成为前台窗格的标签（排在同组末尾），返回它的标签
     /// 序号；已是前台窗格的标签时直接返回 `index`。
     pub fn bring(&mut self, index: usize) -> usize {
         let from = (self.documents.get(index)).and_then(|doc| {
@@ -129,9 +129,7 @@ impl Editor {
         }
         let mut doc = self.documents.remove(index);
         doc.show_in(self.panes.focused, from);
-        self.documents.insert(shown, doc);
-        self.panes.shown += 1;
-        shown
+        self.insert_visible_tab(doc)
     }
 
     /// 前台窗格没有标签、又不是唯一的窗格时去掉它，前台换成它后面的窗格（没有时换成前面的）；
@@ -183,16 +181,13 @@ impl Editor {
         }
     }
 
-    /// 合并全部窗格：其他窗格的标签依次加到前台窗格的后面（已有的不重复）。
+    /// 合并全部窗格：其他窗格的标签依次加到前台窗格的同组末尾（已有的不重复）。
     pub fn unsplit(&mut self) {
         let others = std::mem::take(&mut self.panes.others);
         for pane in &others {
             for id in &pane.tabs {
                 if let Some(index) = self.index_of(*id).filter(|&i| i >= self.panes.shown) {
-                    let mut doc = self.documents.remove(index);
-                    doc.show_in(self.panes.focused, Some(pane.id));
-                    self.documents.insert(self.panes.shown, doc);
-                    self.panes.shown += 1;
+                    self.bring_from(index, Some(pane.id));
                 }
             }
         }
@@ -208,12 +203,28 @@ impl Editor {
         self.panes.clear_expanded_if_single();
     }
 
+    /// 后台窗格各自保留组内顺序，活动标签按文档编号记录，不受重排影响。
+    pub(crate) fn order_pinned_tabs(&mut self) {
+        if self.panes.others.is_empty() {
+            return;
+        }
+        let pinned: std::collections::HashSet<_> = self
+            .documents
+            .iter()
+            .filter(|doc| doc.is_pinned())
+            .map(|doc| doc.id)
+            .collect();
+        for pane in &mut self.panes.others {
+            pane.tabs.sort_by_key(|id| !pinned.contains(id));
+        }
+    }
+
     /// 按窗格树和各窗格的标签恢复拆分：`panes` 中每一项是（窗格编号，标签，当前标签）。
     ///
     /// 第一个窗格成为前台；标签中已关闭的文档略去，没有任何标签的窗格不恢复。
     pub fn restore_panes(&mut self, tree: Node, panes: Vec<PaneTabs>) {
         let ids = tree.panes();
-        let mut panes: Vec<PaneTabs> = (panes.into_iter())
+        let panes: Vec<PaneTabs> = (panes.into_iter())
             .filter(|p| ids.contains(&p.id))
             .map(|mut p| {
                 p.tabs.retain(|id| self.index_of(*id).is_some());
@@ -233,11 +244,12 @@ impl Editor {
         let Some(at) = panes.iter().position(|p| p.id == first) else {
             return;
         };
-        let entering = panes.remove(at);
+        self.panes.others = panes;
+        self.order_pinned_tabs();
+        let entering = self.panes.others.remove(at);
         self.panes.next = ids.iter().map(|p| p.0 + 1).max().unwrap_or(1);
         self.panes.tree = tree;
         self.panes.openers.clear();
-        self.panes.others = panes;
         self.panes.clear_expanded_if_single();
         // 恢复时各窗格的视图状态都从开头开始。
         self.enter(entering);
