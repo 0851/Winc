@@ -151,6 +151,10 @@ pub fn run() {
         .as_deref()
         .map(Config::load_with_source)
         .unwrap_or_default();
+    // 在初始化 NSApplication 之前把界面语言同步到 AppleLanguages，使系统面板、菜单与 Sparkle 一致；
+    // 须在确定界面语言之前，跟随系统时系统语言不再含上次写入的值。
+    #[cfg(target_os = "macos")]
+    macos::sync_apple_languages(config.language.unwrap_or_default());
     let locale = config.language.unwrap_or_default().resolve();
     set_locale(locale);
     winc_core::movement::set_word_separators(config.word_separators.as_deref());
@@ -310,10 +314,6 @@ pub fn run() {
     } else {
         Vec::new()
     };
-
-    // 在初始化 NSApplication 之前把界面语言同步到 AppleLanguages，使系统面板、菜单与 Sparkle 一致。
-    #[cfg(target_os = "macos")]
-    macos::sync_apple_languages(config.language.unwrap_or_default());
 
     let mut builder = EventLoop::<Envelope>::with_user_event();
 
