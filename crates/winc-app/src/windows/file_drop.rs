@@ -15,7 +15,7 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Ole::{
     CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl,
-    OleInitialize, RegisterDragDrop, RevokeDragDrop,
+    OleInitialize, OleUninitialize, RegisterDragDrop, RevokeDragDrop,
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::{
@@ -39,13 +39,13 @@ pub enum FileDrag {
     Dropped(Vec<PathBuf>),
 }
 
-/// 窗口的放下目标，离开作用域时撤销登记。
+/// 窗口线程的 OLE 初始化由拖入和拖出共用。拖入登记失败时仍可拖出。
 pub struct FileDrop {
-    hwnd: HWND,
+    registered: Option<HWND>,
 }
 
 impl FileDrop {
-    /// 为 `window` 登记放下目标，拖动的进展经 `proxy` 通知应用，无法登记时返回 `None`。
+    /// 为窗口线程初始化 OLE，尝试登记放下目标，拖动的进展经 `proxy` 通知应用。
     ///
     /// 必须在窗口所在的线程调用，且创建窗口时已关闭 winit 的放下目标。
     pub fn attach(window: &Window, proxy: WindowProxy) -> Option<Self> {
@@ -53,23 +53,30 @@ impl FileDrop {
             return None;
         };
         let hwnd = HWND(handle.hwnd.get() as _);
+        // SAFETY: 在窗口所在的线程上初始化 OLE，先于放下目标创建，晚于撤销登记释放。
+        unsafe { OleInitialize(None) }.ok()?;
+        let mut guard = Self { registered: None };
         let target: IDropTarget = Target {
             proxy,
             files: Cell::new(false),
         }
         .into();
-        // SAFETY: 在窗口所在的线程上初始化 OLE，登记放下目标需要它。
-        unsafe { OleInitialize(None) }.ok()?;
         // SAFETY: `hwnd` 属于仍然存活的 `window`，目标在登记期间由系统持有引用。
-        unsafe { RegisterDragDrop(hwnd, &target) }.ok()?;
-        Some(Self { hwnd })
+        if unsafe { RegisterDragDrop(hwnd, &target) }.is_ok() {
+            guard.registered = Some(hwnd);
+        }
+        Some(guard)
     }
 }
 
 impl Drop for FileDrop {
     fn drop(&mut self) {
-        // SAFETY: 撤销 `attach` 登记的放下目标。窗口已销毁时调用失败，没有影响。
-        let _ = unsafe { RevokeDragDrop(self.hwnd) };
+        if let Some(hwnd) = self.registered {
+            // SAFETY: 只撤销本窗口成功登记的放下目标。
+            let _ = unsafe { RevokeDragDrop(hwnd) };
+        }
+        // SAFETY: 在窗口线程上与成功的 OleInitialize 配对，包括返回 S_FALSE 的情形。
+        unsafe { OleUninitialize() };
     }
 }
 
