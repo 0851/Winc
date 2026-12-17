@@ -137,6 +137,9 @@ impl App {
                     continue;
                 }
                 pair.versions[side] = None;
+                if view.editing == Some(side) {
+                    view.editing = None;
+                }
                 let text = done.text.as_ref().cloned().unwrap_or_default();
                 if view.side(side).text != text {
                     view.read_selection = None;
@@ -163,7 +166,7 @@ impl App {
     /// 返回路径为 `path`、已读入文本的文档；文件比较的一侧跟随它显示。
     ///
     /// 逐个比较已打开文档的路径，不访问磁盘。
-    pub(in crate::app) fn file_compare_document(&self, path: &Path) -> Option<&Document> {
+    pub(crate) fn file_compare_document(&self, path: &Path) -> Option<&Document> {
         self.editor
             .documents
             .iter()
@@ -251,7 +254,12 @@ impl App {
                     pair.versions[side] = Some(*version);
                 }
             }
-            view.read_selection = None;
+            if view
+                .read_selection
+                .is_some_and(|read| done.sides[read.side].is_some())
+            {
+                view.read_selection = None;
+            }
             let [old, new] = done.sides.map(|update| update.map(|(_, text)| text));
             view.apply_sides(old, new, done.compared);
             self.clamp_scroll();
@@ -272,8 +280,17 @@ impl App {
         let doc = self.editor.active()?;
         let view = doc.diff.as_deref()?;
         view.file_pair.as_ref()?;
-        if let Some((side, pos)) = view.read_caret() {
-            let line = view.side(side).text.char_to_line(pos);
+        if let Some((side, line)) = view
+            .editing
+            .and_then(|side| {
+                let doc = self.diff_editing_doc(view)?;
+                Some((side, doc.text().line_of(doc.selection.head)))
+            })
+            .or_else(|| {
+                view.read_caret()
+                    .map(|(side, pos)| (side, view.side(side).text.char_to_line(pos)))
+            })
+        {
             return view.hunks.iter().position(|hunk| {
                 let range = if side == LEFT { &hunk.old } else { &hunk.new };
                 range.contains(&line) || (range.is_empty() && range.start == line)
@@ -309,6 +326,12 @@ impl App {
         let (Some(pair), Some(hunk)) = (&view.file_pair, view.hunks.get(hunk)) else {
             return;
         };
+        if [LEFT, RIGHT].into_iter().any(|side| {
+            pair.versions[side].is_some() && self.file_compare_document(&pair.paths[side]).is_none()
+        }) {
+            self.flash(t!("editor-compare-changed"));
+            return;
+        }
         let ranges = [&hunk.old, &hunk.new];
         let from = 1 - to;
         let shown = [view.old.text.clone(), view.new.text.clone()];
@@ -317,8 +340,9 @@ impl App {
             .flat_map(|line| shown[from].line(line).chunks())
             .collect::<String>();
         let (tab, paths, lines) = (doc.id, pair.paths.clone(), ranges[to].clone());
-        let opened = self.file_compare_document(&paths[to]).is_none();
-        let destination = self.editor.open_pending(&paths[to]);
+        let count = self.editor.documents.len();
+        let destination = self.editor.open_document_pending(&paths[to]);
+        let opened = self.editor.documents.len() > count;
         let doc = &self.editor.documents[destination];
         self.disk.compares.transfers.pending = Some(Transfer {
             tab,
@@ -369,8 +393,8 @@ impl App {
             None
         };
         if let Some(reason) = refused {
-            let close = transfer.opened && !doc.is_dirty();
-            // 先按读入的内容刷新比较，再关掉为这次复制打开、没有修改的文件，不留下多出来的标签。
+            let close = transfer.opened && !doc.is_dirty() && !self.editor.has_tab(doc.id);
+            // 先按读入的内容刷新，再释放为这次复制加载的文档。
             self.sync_file_pair_now(transfer.tab);
             if close {
                 self.close_documents(&[transfer.destination]);
@@ -381,6 +405,9 @@ impl App {
         let doc = &mut self.editor.documents[destination];
         let inserted = with_line_ending(&transfer.inserted, doc.line_ending.as_str());
         if let Err(reason) = replace_lines(doc, transfer.lines, inserted.into_owned()) {
+            if transfer.opened && !self.editor.has_tab(transfer.destination) {
+                self.close_documents(&[transfer.destination]);
+            }
             self.flash(reason);
             return;
         }
@@ -389,10 +416,18 @@ impl App {
             document: transfer.destination,
             revision: doc.revision,
         };
+        let pos = doc.selection.head.min(doc.text().end_pos());
         let transfers = &mut self.disk.compares.transfers;
         transfers.undo.push(step);
         transfers.redo.retain(|s| s.tab != step.tab);
         self.sync_file_pair(index, true);
+        if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
+            view.editing = None;
+            view.read_selection = Some(ReadSelection {
+                side: transfer.to,
+                range: (pos, pos),
+            });
+        }
         self.hits.diff.clear();
         self.clamp_scroll();
         self.request_redraw();
@@ -462,7 +497,9 @@ fn update_in_place(view: &mut DiffView, updates: [SideUpdate; 2]) {
         };
         view.file_pair.as_mut().unwrap().versions[side] = Some(version);
         if view.side(side).text != text || view.side(side).missing {
-            view.read_selection = None;
+            if view.read_selection.is_some_and(|read| read.side == side) {
+                view.read_selection = None;
+            }
             if side == LEFT {
                 view.set_old_text(text);
             } else {

@@ -131,14 +131,9 @@ impl App {
             if let Some(read) = view.read_selection {
                 let (a, b) = read.range;
                 highlight_seed(&view.side(read.side).text, Selection::new(a, b))
-            } else if let Some(path) = view.new.path.as_deref().filter(|_| view.editing) {
-                self.editor
-                    .documents
-                    .iter()
-                    .find(|doc| doc.path.as_deref() == Some(path))
-                    .and_then(|doc| highlight_seed(doc.text(), doc.selection))
             } else {
-                None
+                self.diff_editing_doc(view)
+                    .and_then(|doc| highlight_seed(doc.text(), doc.selection))
             }
         } else if doc.shows_text() {
             highlight_seed(doc.text(), doc.selection)

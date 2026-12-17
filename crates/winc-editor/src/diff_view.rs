@@ -410,9 +410,9 @@ pub struct DiffView {
     ///
     /// 版本号变化时用 [`DiffView::set_new_text`] 重新比较。
     pub source: Option<u64>,
-    /// 光标是否位于右侧：为 `true` 时输入的文字写入右侧对应的文档。
-    pub editing: bool,
-    /// 只读一侧的选区：左侧总是只读，右侧不是工作区中的文件（历史版本、已删除的文件）时同样只读。
+    /// 光标所在的文件侧。输入交给该侧对应的文档。
+    pub editing: Option<usize>,
+    /// 尚未交给源文档的选区。
     ///
     /// 没有时为 `None`。
     pub read_selection: Option<ReadSelection>,
@@ -490,7 +490,7 @@ impl DiffView {
             pinned: None,
             widest: std::cell::Cell::new(None),
             source: None,
-            editing: false,
+            editing: None,
             read_selection: None,
             keys,
             repo_path: None,
@@ -1040,6 +1040,23 @@ impl DiffView {
         } else {
             &mut self.new
         }
+    }
+
+    /// 可供编辑的一侧对应的文件。Git 的历史版本和暂存区没有可写的路径。
+    pub fn editable_path(&self, side: usize) -> Option<&std::path::Path> {
+        if self.side(side).missing {
+            return None;
+        }
+        match &self.file_pair {
+            Some(pair) => Some(&pair.paths[side]),
+            None if side == RIGHT => self.new.path.as_deref(),
+            None => None,
+        }
+    }
+
+    /// 当前接收编辑命令的源文件。
+    pub fn editing_path(&self) -> Option<&std::path::Path> {
+        self.editable_path(self.editing?)
     }
 
     /// 返回只读一侧的光标：（所在侧，字符偏移），位于选区的终点。

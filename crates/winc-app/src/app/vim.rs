@@ -344,9 +344,7 @@ impl App {
             None => return Some(index),
             Some(view) => view,
         };
-        let path = view.new.path.as_ref().filter(|_| view.editing)?;
-        let mut documents = self.editor.documents.iter();
-        documents.position(|doc| doc.diff.is_none() && doc.path.as_ref() == Some(path))
+        self.editor.index_of(self.diff_editing_doc(view)?.id)
     }
 
     /// 返回 Vim 层操作的文档，见 [`App::vim_target`]。

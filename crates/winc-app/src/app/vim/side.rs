@@ -5,7 +5,7 @@
 use crate::app::scroll::set_scroll_line;
 use ropey::Rope;
 use winc_core::{Lines, Selection};
-use winc_editor::diff_view::{DiffView, RIGHT, ReadSelection};
+use winc_editor::diff_view::{DiffView, ReadSelection};
 use winc_editor::{Document, DocumentId};
 
 use super::{CaretShape, VimState};
@@ -54,7 +54,7 @@ impl App {
     pub(super) fn vim_side(&self) -> Option<(usize, usize)> {
         let index = self.editor.active?;
         let view = self.editor.documents[index].diff.as_deref()?;
-        let (side, _) = view.read_caret().filter(|_| !view.editing)?;
+        let (side, _) = view.read_caret().filter(|_| view.editing.is_none())?;
         Some((index, side))
     }
 
@@ -143,8 +143,8 @@ impl App {
         let held = state.side.as_deref_mut()?;
         let editable = (self.editor.document(held.tab))
             .and_then(|tab| tab.diff.as_deref())
-            .is_some_and(|view| view.new.path.is_some());
-        if held.side == RIGHT && editable && messages.contains(&Message::ReadOnly) {
+            .is_some_and(|view| view.editable_path(held.side).is_some());
+        if editable && messages.contains(&Message::ReadOnly) {
             return Some((held.start, std::mem::take(&mut held.keys)));
         }
         let vim = &state.vim;
@@ -158,9 +158,10 @@ impl App {
     /// 是之后提交给输入条的文字（命令行的命令被拒绝时）。文件读好之前（远端文件）提示只读。
     pub(super) fn vim_side_edit(&mut self, start: Selection, keys: &[Key], submit: Option<&str>) {
         let view = self.editor.active_mut().and_then(|d| d.diff.as_deref_mut());
-        if let Some(view) = view {
-            let range = (start.anchor, start.head);
-            view.read_selection = Some(ReadSelection { side: RIGHT, range });
+        if let Some(view) = view
+            && let Some(read) = &mut view.read_selection
+        {
+            read.range = (start.anchor, start.head);
         }
         self.edit_at_read_caret();
         if self.vim_side().is_some() || self.vim_target().is_none() {
@@ -197,7 +198,7 @@ impl App {
     pub(super) fn vim_side_push(&mut self, held: &Side, top: f64) -> f64 {
         let index = self.editor.index_of(held.tab);
         let view = index.and_then(|index| self.editor.documents[index].diff.as_deref_mut());
-        if let Some(view) = view.filter(|view| !view.editing) {
+        if let Some(view) = view.filter(|view| view.editing.is_none()) {
             let selection = held.doc.selection;
             view.read_selection = Some(ReadSelection {
                 side: held.side,
@@ -213,14 +214,11 @@ impl App {
     /// 绘制期间差异视图不在标签中，因此由调用方给出。
     pub(crate) fn vim_diff_caret(&self, view: &DiffView) -> Option<(usize, usize, CaretShape)> {
         let state = self.vim.as_ref()?;
-        if view.editing {
-            let path = view.new.path.as_ref()?;
-            let mut documents = self.editor.documents.iter();
-            let doc =
-                documents.find(|doc| doc.diff.is_none() && doc.path.as_ref() == Some(path))?;
+        if let Some(side) = view.editing {
+            let doc = self.diff_editing_doc(view)?;
             let own = state.doc == Some(doc.id) && state.side.is_none();
             let (pos, shape) = self.vim_caret_in(state, doc).filter(|_| own)?;
-            return Some((RIGHT, pos, shape));
+            return Some((side, pos, shape));
         }
         let held = state.side.as_deref()?;
         let (side, _) = view.read_caret()?;

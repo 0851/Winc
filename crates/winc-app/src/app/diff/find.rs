@@ -14,7 +14,14 @@ impl App {
         }
         let snapshot = (self.editor.active())
             .and_then(|doc| doc.diff.as_deref())
-            .is_some_and(|view| view.new.path.is_none());
+            .is_some_and(|view| {
+                view.editable_path(
+                    view.editing
+                        .or_else(|| view.read_caret().map(|(side, _)| side))
+                        .unwrap_or(RIGHT),
+                )
+                .is_none()
+            });
         !snapshot && !self.combined_active()
     }
 
@@ -24,11 +31,9 @@ impl App {
         self.diff_active() && self.can_replace()
     }
 
-    /// 差异 `view` 的光标在可编辑的右侧时，返回右侧文件的文档。
+    /// 返回差异中正在编辑的源文档。
     pub(crate) fn diff_editing_doc(&self, view: &DiffView) -> Option<&Document> {
-        let path = view.new.path.as_deref().filter(|_| view.editing)?;
-        let mut documents = self.editor.documents.iter();
-        documents.find(|doc| doc.diff.is_none() && doc.path.as_deref() == Some(path))
+        self.file_compare_document(view.editing_path()?)
     }
 
     /// 在差异中推进一个时间片的查找，返回（差异标签的标识，查找的起点所在的选区），当前标签不是
@@ -47,7 +52,10 @@ impl App {
         let doc = &self.editor.documents[index];
         let view = doc.diff.as_deref()?;
         let read = view.read_selection.filter(|s| !view.side(s.side).missing);
-        let side = read.map_or(if view.new.missing { LEFT } else { RIGHT }, |s| s.side);
+        let side = read
+            .map(|s| s.side)
+            .or(view.editing)
+            .unwrap_or(if view.new.missing { LEFT } else { RIGHT });
         let selection = match (read, self.diff_editing_doc(view)) {
             (Some(read), _) => Selection::new(read.range.0, read.range.1),
             (None, Some(source)) => source.selection,
@@ -87,9 +95,7 @@ impl App {
         };
         // 匹配所在行的外层块固定在顶部时，匹配需要位于这些固定行之下。
         let sticky = self.diff_sticky_depth(index, side, line);
-        let source = (side == RIGHT)
-            .then(|| self.diff_shown_source(index))
-            .flatten();
+        let source = self.diff_shown_source(index, side);
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
@@ -121,7 +127,7 @@ impl App {
             0.0
         };
 
-        view.editing = source.is_some();
+        view.editing = source.map(|_| side);
         view.read_selection = source.is_none().then_some(ReadSelection {
             side,
             range: (start, end),
@@ -163,13 +169,47 @@ impl App {
         self.request_redraw();
     }
 
+    /// 在光标所在的一侧执行替换。没有光标时从右侧视口的第一行开始。
+    /// 该侧没有可编辑的源文档或文档尚未读好时返回 `None`。
+    pub(in crate::app) fn in_diff_replace<R>(
+        &mut self,
+        f: impl FnOnce(&mut App) -> R,
+    ) -> Option<R> {
+        let index = self.editor.active?;
+        let view = self.editor.documents[index].diff.as_deref()?;
+        let side = view
+            .editing
+            .or_else(|| view.read_caret().map(|(side, _)| side))
+            .unwrap_or(RIGHT);
+        view.editable_path(side)?;
+        if view.editing.is_none() {
+            if view.read_selection.is_none() {
+                let line = self.diff_top_line(index, side);
+                if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
+                    let pos = view.side(side).text.line_to_char(line);
+                    view.read_selection = Some(ReadSelection {
+                        side,
+                        range: (pos, pos),
+                    });
+                }
+            }
+            self.edit_at_read_caret();
+        }
+        self.in_diff_source(f)
+    }
+
     /// 返回差异 `index` 右侧文件已打开的文档下标，且差异右侧显示的正是该文档当前的内容。
-    fn diff_shown_source(&self, index: usize) -> Option<usize> {
+    fn diff_shown_source(&self, index: usize, side: usize) -> Option<usize> {
         let view = self.editor.documents.get(index)?.diff.as_deref()?;
-        let path = view.new.path.as_deref()?;
-        let mut documents = self.editor.documents.iter();
-        let source = documents.position(|d| d.diff.is_none() && d.path.as_deref() == Some(path))?;
-        let doc = &self.editor.documents[source];
-        (!doc.is_pending() && view.source == Some(doc.revision)).then_some(source)
+        let doc = self.file_compare_document(view.editable_path(side)?)?;
+        let shown = match &view.file_pair {
+            Some(pair) => pair.versions[side] == Some((doc.id, doc.revision)),
+            None => view.source == Some(doc.revision),
+        };
+        if shown {
+            self.editor.index_of(doc.id)
+        } else {
+            None
+        }
     }
 }

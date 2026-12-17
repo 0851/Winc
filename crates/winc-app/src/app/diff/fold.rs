@@ -92,17 +92,15 @@ impl App {
         let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
             return false;
         };
-        let source = view.editing.then(|| {
-            let path = view.new.path.as_deref()?;
-            let source =
-                (self.editor.documents.iter()).position(|doc| doc.path.as_deref() == Some(path))?;
-            let doc = &self.editor.documents[source];
-            Some((source, doc.text().pos_to_line_col(doc.selection.head).0))
+        let source = view.editing.and_then(|side| {
+            let doc = self.diff_editing_doc(view)?;
+            Some((
+                side,
+                doc.text().line_of(doc.selection.head),
+                self.editor.index_of(doc.id),
+            ))
         });
-        let caret = (source
-            .flatten()
-            .map(|(source, line)| (RIGHT, line, Some(source))))
-        .or_else(|| {
+        let caret = source.or_else(|| {
             view.read_caret().map(|(side, pos)| {
                 let text = &view.side(side).text;
                 (side, text.char_to_line(pos.min(text.len_chars())), None)

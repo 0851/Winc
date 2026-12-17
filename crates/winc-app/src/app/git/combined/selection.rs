@@ -12,7 +12,7 @@ impl CombinedTab {
             && let Body::Ready(view) = &mut self.sections[previous].body
         {
             view.read_selection = None;
-            view.editing = false;
+            view.editing = None;
         }
     }
 }

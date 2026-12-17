@@ -143,7 +143,7 @@ fn sections_stage_and_edit_like_the_diff_tab() {
     let text = parts.panes[RIGHT].text;
     let at = (text.x + 8.0, text.y + app.fonts.line_height / 2.0);
     click(&mut app, at);
-    assert!(!view(&app, main).editing);
+    assert!(view(&app, main).editing.is_none());
     assert!(app.diff_edit_text("x"));
     let path = winc_editor::canonical_path(&root.join("src/main.rs"));
     let doc = app

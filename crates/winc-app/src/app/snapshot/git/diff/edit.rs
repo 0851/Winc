@@ -74,7 +74,7 @@ fn the_inline_layout_can_be_toggled_and_edits_only_new_lines() {
     assert!(app.over_diff_text(old.0, old.1));
     click(&mut app, old);
     let diff = app.editor.active().unwrap().diff.as_deref().unwrap();
-    assert!(!diff.editing);
+    assert!(diff.editing.is_none());
     assert_eq!(diff.read_caret().map(|c| c.0), Some(LEFT));
     // 选中、复制的是旧行的内容。
     app.pointer.last_click = None;
@@ -88,7 +88,7 @@ fn the_inline_layout_can_be_toggled_and_edits_only_new_lines() {
     assert!(app.over_diff_editable(new.0, new.1));
     click(&mut app, new);
     let diff = app.editor.active().unwrap().diff.as_deref().unwrap();
-    assert!(diff.editing);
+    assert!(diff.editing.is_some());
     assert!(app.diff_edit_text("X"));
     let source = app
         .editor

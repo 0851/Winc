@@ -1427,7 +1427,7 @@ impl App {
         };
         let section = tab.current.and_then(|i| tab.sections.get(i));
         matches!(section, Some(Section { body: Body::Ready(view), .. })
-            if view.editing || view.read_selection.is_some())
+            if view.editing.is_some() || view.read_selection.is_some())
     }
 
     /// 点了标签上的 `hit`。

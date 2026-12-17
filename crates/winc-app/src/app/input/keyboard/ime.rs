@@ -111,7 +111,8 @@ impl App {
             }
             Focus::Editor => self.editor.active().is_some_and(|doc| {
                 let diff = doc.diff.as_deref();
-                doc.edits_text() || diff.is_some_and(|v| v.editing || v.read_caret().is_some())
+                doc.edits_text()
+                    || diff.is_some_and(|v| v.editing.is_some() || v.read_caret().is_some())
             }),
             focus => focus.is_field(),
         }

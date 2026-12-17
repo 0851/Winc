@@ -73,10 +73,10 @@ pub use workspace::watch::{Changes, Watcher};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-/// 编辑器状态：打开的文档（每个对应一个标签）和工作区。
+/// 编辑器状态：打开的文档和工作区。
 pub struct Editor {
     /// 已打开的文档：前一段是前台窗格的标签，按标签栏中的顺序排列（见 [`Self::tabs`]）；其后是
-    /// 只在其他窗格里打开的文档。
+    /// 只在其他窗格里打开的文档和仅供差异视图编辑的文档。
     pub documents: Vec<Document>,
     /// 活动标签在 `documents` 中的下标（从 0 起），在前台窗格的标签之内。
     pub active: Option<usize>,
@@ -249,6 +249,12 @@ impl Editor {
     /// [`Self::open_tab`]。`path` 与文档路径的写法不同时记入 [`Document::opened_path`]；
     /// 以文档路径本身打开已有标签时保留原有记录，见 [`Self::choose_spelling`]。
     pub fn open_pending(&mut self, path: &Path) -> usize {
+        let index = self.open_document_pending(path);
+        self.bring(index)
+    }
+
+    /// 返回已打开的文件文档，或创建尚未读取的文档，保留各窗格的标签。
+    pub fn open_document_pending(&mut self, path: &Path) -> usize {
         let canonical = self.document_path(path);
         let opened_path = (path != canonical).then(|| path.to_path_buf());
         if let Some(index) = self
@@ -260,12 +266,19 @@ impl Editor {
             if opened_path.is_some() {
                 self.documents[index].opened_path = opened_path;
             }
-            return self.bring(index);
+            return index;
         }
         let id = self.allocate_id();
         let mut doc = Document::pending(id, canonical);
         doc.opened_path = opened_path;
-        self.insert_tab(doc)
+        self.configure_document(&mut doc);
+        self.documents.push(doc);
+        self.documents.len() - 1
+    }
+
+    /// 文档是否在任一窗格中有标签。
+    pub fn has_tab(&self, id: DocumentId) -> bool {
+        self.tabs().iter().any(|doc| doc.id == id) || self.panes.elsewhere(id)
     }
 
     /// 把 `path` 记为对应的已打开文档在文件树中的写法（[`Document::opened_path`]），用于用户在
@@ -663,6 +676,11 @@ impl Editor {
 
     /// 把新文档放在固定或普通标签的末尾，沿用窗口的只读状态，返回它的标签序号（从 0 起）。
     fn insert_tab(&mut self, mut document: Document) -> usize {
+        self.configure_document(&mut document);
+        self.insert_visible_tab(document)
+    }
+
+    fn configure_document(&self, document: &mut Document) {
         if let Some(types) = &self.file_associations {
             document.update_language(Some(types));
         }
@@ -673,7 +691,6 @@ impl Editor {
         document.set_language_defaults(self.language_defaults.clone());
         document.set_indent_defaults(self.indent_defaults.0, self.indent_defaults.1);
         document.claim_view(self.panes.focused);
-        self.insert_visible_tab(document)
     }
 
     /// 新建、跨窗格或跨窗口移入的文档按固定状态进入各自的分组，保留原活动标签。
