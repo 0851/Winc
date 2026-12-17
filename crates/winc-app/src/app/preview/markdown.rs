@@ -165,6 +165,8 @@ pub(crate) struct MarkdownPreview {
     pub area: cpui_render::Rect,
     /// 预览的文档；当前标签改变时重新开始。
     pub doc: Option<DocumentId>,
+    /// 已确认不在围栏内的行首（文档、版本、行号），连续编辑时从这里继续检查。
+    outside_fence: std::cell::Cell<Option<(DocumentId, u64, usize)>>,
     /// 最近一次解析的结果。
     pub parsed: Option<Arc<Markdown>>,
     /// `parsed` 的序号：每次换上新的解析结果或就地重新解析其中的块都加 1，排版据此判断结果
@@ -421,6 +423,7 @@ impl Default for MarkdownPreview {
         let (sender, receiver) = mpsc::channel();
         Self {
             doc: None,
+            outside_fence: Default::default(),
             parsed: None,
             parse_serial: 0,
             numbers: None,
@@ -638,53 +641,6 @@ struct Fenced {
     empty: bool,
     /// 内容各行的行号。
     content: std::ops::Range<usize>,
-}
-
-/// 返回第 `line` 行末尾（换行符之前）的位置（字符偏移）。
-fn line_end(rope: &ropey::Rope, line: usize) -> usize {
-    let text = rope.line(line);
-    let ending = text
-        .chars_at(text.len_chars())
-        .reversed()
-        .take_while(|c| matches!(c, '\n' | '\r'))
-        .count();
-    rope.line_to_char(line) + text.len_chars() - ending
-}
-
-/// `lines` 中的各行结束后是否处于围栏代码块内。
-///
-/// 依据 `CommonMark` 统计开、闭围栏：行首最多 3 个空格，之后为至少 3 个反引号或波浪号；
-/// 闭围栏与开围栏字符相同、长度不短于开围栏，且其后没有其他字符。
-fn in_fence<'a>(lines: impl Iterator<Item = ropey::RopeSlice<'a>>) -> bool {
-    let mut open: Option<(u8, usize)> = None;
-    for line in lines {
-        // 一行在 rope 的同一块里时不复制。
-        let text = std::borrow::Cow::<str>::from(line);
-        let text = text.trim_end_matches(['\n', '\r']);
-        let trimmed = text.trim_start_matches(' ');
-        if text.len() - trimmed.len() > 3 {
-            continue;
-        }
-        let Some(&mark) = trimmed
-            .as_bytes()
-            .first()
-            .filter(|b| matches!(b, b'`' | b'~'))
-        else {
-            continue;
-        };
-        let run = trimmed.bytes().take_while(|&b| b == mark).count();
-        if run < 3 {
-            continue;
-        }
-        match open {
-            None if mark == b'~' || !trimmed[run..].contains('`') => open = Some((mark, run)),
-            Some((m, n)) if m == mark && run >= n && trimmed[run..].trim().is_empty() => {
-                open = None
-            }
-            _ => {}
-        }
-    }
-    open.is_some()
 }
 
 /// 返回当前标签的 Markdown 预览区域。不显示时返回 `None`。

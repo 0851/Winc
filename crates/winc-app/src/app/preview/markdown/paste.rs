@@ -116,7 +116,8 @@ impl App {
             return None;
         }
         // 有当前版本的解析结果时按其判断所在的块，否则只按之前的围栏行判断代码块。
-        if self.preview.markdown.checked == Some(doc.revision)
+        if self.preview.markdown.doc == Some(doc.id)
+            && self.preview.markdown.checked == Some(doc.revision)
             && let Some(parsed) = self.preview.markdown.parsed.as_ref()
         {
             let i = parsed.leaves.partition_point(|l| l.range.start <= from);
@@ -126,7 +127,7 @@ impl App {
             {
                 return None;
             }
-        } else if in_fence(rope.lines_at(0).take(line)) {
+        } else if self.preview.markdown.inside_fence(doc, rope, line) {
             return None;
         }
         let to = rope.char_to_byte(doc.selection.to().min(rope.len_chars()));
