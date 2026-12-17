@@ -3,6 +3,7 @@
 use super::*;
 use winc_pty::width::{char_width, is_emoji_tail};
 
+use crate::view::editor::ligature_at;
 use crate::view::shaped::{self, SHAPED_RUN};
 
 /// 一段文字绘制用的颜色（见 [`Colors::style`]）。
@@ -205,8 +206,14 @@ pub(super) fn draw_line(
         frame.rect_clipped(rect, 0.0, color, clip);
     }
 
+    let ligatures = app.config.editor_font_ligatures == Some(true);
+    let mut chars: Vec<char> = Vec::new();
     for (part, &Paint { fg, shape, .. }) in parts.iter().zip(&styles) {
         let attrs = part.style.attrs;
+        if ligatures {
+            chars.clear();
+            chars.extend(part.text.chars());
+        }
         let mut font = Font::new(TERMINAL_FONT, size);
         if attrs.has(Attrs::BOLD) {
             font = font.bold();
@@ -218,8 +225,11 @@ pub(super) fn draw_line(
         // 当前字符在 `part.text` 中的字节偏移。emoji 序列随首字符整体绘制；
         // `joined` 之前的字符已经绘制。
         let (mut offset, mut joined) = (0, 0);
+        // 当前字符在 `part.text` 中的字符序号。
+        let mut index = 0;
         if !attrs.has(Attrs::HIDDEN) {
             for (c, w) in cells(part.text) {
+                index += 1;
                 let rest = &part.text[offset..];
                 offset += c.len_utf8();
                 if offset <= joined {
@@ -237,6 +247,18 @@ pub(super) fn draw_line(
                 let at = Rect::new(x_of(col), row.y, w as f32 * cell, row.h);
                 let fg = if is_shape(c) { shape } else { fg };
                 let start = (x_of(col), baseline);
+                // 连字只含单格的 ASCII 符号，字节数、字符数和格数相同，且不越出本段的样式。
+                if ligatures
+                    && let Some(end) = ligature_at(&chars, index - 1, (chars.len(), chars.len()))
+                {
+                    let len = end - (index - 1);
+                    if frame.cell_ligatures(font, start, cell, &rest[..len], fg, clip) {
+                        joined = offset - c.len_utf8() + len;
+                        base = Some((col + len - 1, 1));
+                        col += w;
+                        continue;
+                    }
+                }
                 if let Some(drawn) = draw_shaped(frame, (font, cell), start, rest, true, fg, clip) {
                     joined = offset - c.len_utf8() + drawn;
                     col += w;

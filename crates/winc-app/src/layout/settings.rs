@@ -69,7 +69,7 @@ pub enum Setting {
     EditorLineHeight,
     /// 编辑区字重（`editor.fontWeight`）。
     EditorFontWeight,
-    /// 编辑区的连字（`editor.fontLigatures`）。
+    /// 编辑区和终端的连字（`editor.fontLigatures`）。
     EditorLigatures,
     /// 代码注释使用斜体（`editor.italicComments`）。
     ItalicComments,

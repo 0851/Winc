@@ -447,7 +447,7 @@ settings-bracket-colorization-desc = 按嵌套层级为配对的括号着色，�
 settings-bracket-guides-desc = 在配对的括号之间按括号内的缩进绘制竖线
 settings-bracket-guides-horizontal-desc = 用横线连接竖线与不在同一列的括号，并标出同一行内的括号对
 settings-highlight-active-bracket-pair-desc = 用更深的颜色绘制光标所在括号对的引导线
-settings-editor-ligatures-desc = 字体支持时把 ->、=== 等显示为连字
+settings-editor-ligatures-desc = 字体支持时，在编辑器和终端中把 ->、=== 等显示为连字
 settings-italic-comments-desc = 以斜体显示代码注释
 settings-max-tabs-desc = 超出后自动关闭最久未用的标签，未保存和已固定的除外，0 为不限制
 settings-http-response-beside-desc = 发送 .http 请求后，响应显示在请求文件旁的窗格，而不是新标签

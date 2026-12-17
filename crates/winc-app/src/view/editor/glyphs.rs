@@ -363,10 +363,7 @@ pub(in crate::view) fn draw_glyph_run(
         .min(fade_end)
         .min(next_gap(gaps, col));
         let run_end = ligatures
-            .then(|| {
-                ligature_tag(chars, col, limit)
-                    .or_else(|| ligature_run(chars, col, limit.min(bracket_end)))
-            })
+            .then(|| ligature_at(chars, col, (limit, bracket_end)))
             .flatten();
         if let Some(end) = run_end {
             let run: String = chars[col..end].iter().collect();
@@ -392,6 +389,16 @@ const LIGATURE_RUN: usize = 128;
 
 /// 标签连字方括号内最多的字符数：字体内置的标签（如 `[INFO]`、`[FIXME]`）都很短。
 const LIGATURE_TAG: usize = 7;
+
+/// 返回从 `col` 起的一段连字的末尾（不含）：标签到 `limit` 为止，符号连字到 `limit` 与
+/// `symbol_limit` 中较小者为止，没有时返回 `None`。
+pub(in crate::view) fn ligature_at(
+    chars: &[char],
+    col: usize,
+    (limit, symbol_limit): (usize, usize),
+) -> Option<usize> {
+    ligature_tag(chars, col, limit).or_else(|| ligature_run(chars, col, limit.min(symbol_limit)))
+}
 
 /// 返回从 `col` 起、在 `limit` 之前的一段相邻符号的末尾（不含）；不足两个字符时返回 `None`。
 ///

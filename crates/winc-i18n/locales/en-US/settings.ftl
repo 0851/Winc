@@ -447,7 +447,7 @@ settings-bracket-colorization-desc = Colorize matching brackets by nesting level
 settings-bracket-guides-desc = Draw vertical lines between matching brackets at the indentation of their contents
 settings-bracket-guides-horizontal-desc = Connect guides to brackets in other columns, and mark pairs on one line
 settings-highlight-active-bracket-pair-desc = Draw the guides of the pair containing the cursor in a stronger color
-settings-editor-ligatures-desc = Show ->, === and similar as ligatures when the font has them
+settings-editor-ligatures-desc = Show ->, === and similar as ligatures in the editor and the terminal when the font has them
 settings-italic-comments-desc = Show code comments in italics
 settings-max-tabs-desc = Close the least recently used tabs past the limit, except unsaved and pinned ones, 0 for no limit
 settings-http-response-beside-desc = Show an .http response in a pane beside the request file instead of a new tab
