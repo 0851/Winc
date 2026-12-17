@@ -278,6 +278,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.install_system_hooks();
         // 启动时恢复的目录在事件循环创建之前打开，此时才能开始监视、读取运行配置和恢复终端、
         // 辅助栏、侧栏。
+        self.refresh_exclude();
         self.watch_folder();
         self.watch_extra_folders();
         self.load_run_configs_for_window();

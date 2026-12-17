@@ -343,6 +343,13 @@ impl App {
         }
 
         self.run_configs_changed(changes.rescan, &changes.paths);
+        for path in changes
+            .paths
+            .iter()
+            .filter(|p| p.ends_with(".winc/config.json"))
+        {
+            self.project_config_changed(path);
+        }
         if self.lsp_enabled() {
             self.lsp_projects_changed(changes.rescan, &changes.paths);
         }

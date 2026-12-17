@@ -221,6 +221,11 @@ impl App {
         let Some(path) = self.editor.document(id).and_then(|doc| doc.path.clone()) else {
             return;
         };
+        self.project_config_changed(&path);
+    }
+
+    /// 文件 `path` 是某个打开的目录的项目配置时重新登记规则。
+    pub(in crate::app) fn project_config_changed(&mut self, path: &Path) {
         let roots = self.editor.root().map(Path::to_path_buf).into_iter();
         let mut roots = roots.chain(self.extra_folders());
         if let Some(root) = roots.find(|root| project_config_path(root) == path) {
