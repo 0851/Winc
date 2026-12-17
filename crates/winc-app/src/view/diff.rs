@@ -1020,7 +1020,7 @@ fn draw_body(
             );
         }
 
-        // 改动的字符：含文字的改动不带首尾的空白，只含空白的改动照常标出。
+        // 改动的字符：裁去文字两端的空白，并排时压淡纯空白标记，使文字改动更醒目。
         if let (Some(h), Some(shade)) = (hunk, shade)
             && let Some(marks) = view.inline[h].as_ref()
         {
@@ -1030,9 +1030,8 @@ fn draw_body(
             } else {
                 (&marks.new, hunk.new.start)
             };
-            let word = shade.word;
             let marks = lines.get(line - start).map_or(&[][..], Vec::as_slice);
-            let marks = if winc_editor::diff_view::marks_cover_line(&chars, marks) {
+            let marks = if unified && winc_editor::diff_view::marks_cover_line(&chars, marks) {
                 &[][..]
             } else {
                 marks
@@ -1051,6 +1050,12 @@ fn draw_body(
                 let x0 = at(from);
                 let x1 = at(to);
                 let rect = Rect::new(x0, y + 2.0, (x1 - x0).max(2.0), lh - 4.0);
+                // 裁切后仍以空白开头的区间只含空白。
+                let word = if !unified && chars[from].is_whitespace() {
+                    shade.word.alpha(shade.word.a * 0.4)
+                } else {
+                    shade.word
+                };
                 frame.rect_clipped(rect, 3.0, word, pane.text);
             }
         }
