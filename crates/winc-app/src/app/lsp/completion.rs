@@ -894,26 +894,25 @@ impl App {
     /// 应用延迟补充的附加修改，随后执行候选的命令。应答中没有命令或应答失败时使用候选原有的命令。
     pub(super) fn lsp_completion_resolved(
         &mut self,
-        resolving: Resolving,
+        mut resolving: Resolving,
         from: PositionEncoding,
-        item: Option<CompletionItem>,
+        mut item: Option<CompletionItem>,
     ) {
         let command = item
-            .as_ref()
-            .and_then(|item| item.command.clone())
-            .or_else(|| resolving.command.clone());
-        let (doc, source) = (resolving.doc, resolving.source.clone());
+            .as_mut()
+            .and_then(|item| item.command.take())
+            .or_else(|| resolving.command.take());
         // 命令参数由服务器解释，无法像附加编辑的位置一样映射过其后的修改（包括撤销）。
         let command_revision = resolving.applied.unwrap_or(resolving.revision);
         let command = command.filter(|_| {
             self.editor
-                .document(doc)
+                .document(resolving.doc)
                 .is_some_and(|doc| doc.revision == command_revision)
         });
         if let Some(item) = item {
-            self.apply_resolved_edits(resolving, from, item);
+            self.apply_resolved_edits(&resolving, from, item);
         }
-        self.execute_completion_command(doc, &source, command);
+        self.execute_completion_command(resolving.doc, &resolving.source, command);
     }
 
     /// 应用服务器延迟补充的附加修改，范围逐次映射过接受候选之后的每一次修改。
@@ -922,7 +921,7 @@ impl App {
     /// 丢弃整组附加修改，不修改文档。
     fn apply_resolved_edits(
         &mut self,
-        resolving: Resolving,
+        resolving: &Resolving,
         from: PositionEncoding,
         item: CompletionItem,
     ) -> Option<()> {

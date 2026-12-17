@@ -95,12 +95,6 @@ impl Document {
         scopes::block_starts(text, language, lines, tab_width, &mut quoted)
     }
 
-    /// 执行折叠命令 `command`，返回折叠状态是否有变化。
-    pub fn run_fold(&mut self, command: FoldCommand, tab_width: usize) -> bool {
-        let line = self.text.line_of(self.selection.head);
-        self.run_fold_at(command, tab_width, line)
-    }
-
     /// 按第 `line` 行的位置执行折叠命令，返回折叠状态是否有变化。
     pub fn run_fold_at(&mut self, command: FoldCommand, tab_width: usize, line: usize) -> bool {
         if !self.can_fold() {

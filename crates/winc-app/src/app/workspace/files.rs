@@ -225,8 +225,9 @@ impl App {
 
     /// 第 `index` 个标签是预览标签时，使其成为普通标签。
     pub(in crate::app) fn keep_tab(&mut self, index: usize) {
-        if self.preview_index() == Some(index) {
-            self.tabs.preview = None;
+        if let Some(tab) = self.editor.tabs().get(index)
+            && self.forget_preview_tab(tab.id)
+        {
             self.queue_recent_file(index);
             self.request_redraw();
         }
@@ -353,20 +354,16 @@ impl App {
             self.record_lsp_origin(id, source);
         }
         // 从别的窗格带入固定标签时，原标签的下标可能已经改变。
-        if added && let Some(old) = startup.and_then(|old| self.editor.index_of(old)) {
-            self.replace_preview_tab(old, index);
+        if added {
+            let old = startup.or(replace.filter(|_| preview && !pinned));
+            if let Some(old) = old.and_then(|old| self.tab_index(old)) {
+                self.replace_preview_tab(old, index);
+            }
         }
         if !preview || pinned {
             // 以其他方式打开预览标签中的文件时，该标签成为普通标签。
             self.forget_preview_tab(id);
         } else if added {
-            if let Some(old) = replace
-                .filter(|&old| old != id)
-                .and_then(|old| self.tab_index(old))
-                && let Some(index) = self.tab_index(id)
-            {
-                self.replace_preview_tab(old, index);
-            }
             self.tabs.preview = Some(id);
         }
         if let Some(opened) = opened

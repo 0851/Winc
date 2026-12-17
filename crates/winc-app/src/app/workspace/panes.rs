@@ -382,29 +382,29 @@ impl App {
             .chain(self.panes.parked.iter().filter_map(|pane| pane.bar.preview))
     }
 
-    /// 清除文档在各窗格中的预览状态。
-    pub(in crate::app) fn forget_preview_tab(&mut self, id: DocumentId) {
-        for preview in self.preview_tabs_mut() {
-            if *preview == Some(id) {
-                *preview = None;
-            }
-        }
+    /// 清除文档在各窗格中的预览状态，返回是否有预览被清除。
+    pub(in crate::app) fn forget_preview_tab(&mut self, id: DocumentId) -> bool {
+        self.retain_preview_tabs(|tab| tab != id)
     }
 
-    /// 关闭预览功能时清除各窗格中的预览状态。
-    pub(in crate::app) fn clear_preview_tabs(&mut self) {
-        for preview in self.preview_tabs_mut() {
-            *preview = None;
-        }
-    }
-
-    fn preview_tabs_mut(&mut self) -> impl Iterator<Item = &mut Option<DocumentId>> {
-        std::iter::once(&mut self.tabs.preview).chain(
+    /// 保留各窗格中符合条件的预览标签，返回是否清除了预览状态。
+    pub(in crate::app) fn retain_preview_tabs(
+        &mut self,
+        mut keep: impl FnMut(DocumentId) -> bool,
+    ) -> bool {
+        let mut changed = false;
+        for preview in std::iter::once(&mut self.tabs.preview).chain(
             self.panes
                 .parked
                 .iter_mut()
                 .map(|pane| &mut pane.bar.preview),
-        )
+        ) {
+            if preview.is_some_and(|id| !keep(id)) {
+                *preview = None;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// 丢掉已经合并掉的窗格保存的标签栏、滚动条和预览。

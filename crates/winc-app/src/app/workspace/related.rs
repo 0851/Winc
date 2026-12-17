@@ -29,12 +29,12 @@ fn base_name(name: &str) -> &str {
         .map_or(name, |at| &name[..start + at])
 }
 
-/// 返回 `current` 所在目录 `dir` 中，按文件名排序的相关文件里排在 `current` 之后的一个；到末尾
+/// 返回 `current` 所在目录中，按文件名排序的相关文件里排在 `current` 之后的一个；到末尾
 /// 后回到第一个。没有其他相关文件时返回 `None`。
-fn next_related(dir: &Path, current: &Path) -> Option<PathBuf> {
+fn next_related(current: &Path) -> Option<PathBuf> {
     let name = file_name(current)?;
     let base = base_name(&name);
-    let mut related: Vec<(String, PathBuf)> = winc_backend::fs::read_dir(dir)
+    let mut related: Vec<(String, PathBuf)> = winc_backend::fs::read_dir(current.parent()?)
         .ok()?
         .filter_map(Result::ok)
         .filter_map(|entry| {
@@ -75,34 +75,35 @@ impl App {
         });
         let remote = winc_backend::is_remote(&path);
         let job = move || {
-            let target = path.parent().and_then(|dir| next_related(dir, &path));
-            let _ = sender.send(target);
+            let _ = sender.send(next_related(&path));
         };
         // 远端的目录要等待网络，不占线程池中的线程。
-        match remote {
-            true => self.spawn_blocking_then(UserEvent::RelatedFound, job),
-            false => self.spawn_then(UserEvent::RelatedFound, job),
+        if remote {
+            self.spawn_blocking_then(UserEvent::RelatedFound, job);
+        } else {
+            self.spawn_then(UserEvent::RelatedFound, job);
         }
     }
 
     /// 来源仍是当前窗格的活动文件时，打开相关文件，没有时提示。
     pub(in crate::app) fn poll_related_file(&mut self) {
-        let Some(pending) = self.disk.related.take() else {
+        let Some(pending) = self.disk.related.as_ref() else {
             return;
         };
         let target = match pending.result.try_recv() {
             Ok(target) => target,
-            Err(TryRecvError::Empty) => {
-                self.disk.related = Some(pending);
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                self.disk.related = None;
                 return;
             }
-            Err(TryRecvError::Disconnected) => return,
         };
-        if self.editor.panes.focused != pending.pane
-            || !self.editor.active().is_some_and(|doc| {
+        let current = self.editor.panes.focused == pending.pane
+            && self.editor.active().is_some_and(|doc| {
                 doc.id == pending.doc && doc.path.as_ref() == Some(&pending.path)
-            })
-        {
+            });
+        self.disk.related = None;
+        if !current {
             return;
         }
         match target {

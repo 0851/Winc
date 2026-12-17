@@ -91,10 +91,8 @@ impl App {
             }
             return;
         }
-        self.keep_top_line(|doc| match line {
-            Some(line) => doc.run_fold_at(command, tab_width, line),
-            None => doc.run_fold(command, tab_width),
-        });
+        let line = line.unwrap_or_else(|| doc.text().line_of(doc.selection.head));
+        self.keep_top_line(|doc| doc.run_fold_at(command, tab_width, line));
     }
 
     /// 处理对行号栏中第 `line` 行（从 0 起）箭头的点击：切换该行的折叠状态。

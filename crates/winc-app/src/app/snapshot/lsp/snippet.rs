@@ -83,21 +83,31 @@ fn snippet_lsp_inserts_before_resolve_and_adds_late_imports() {
     }
 }
 
-/// 候选附带的命令只在服务器声明可执行时发送，且发送之前服务器已收到插入候选的修改。
+/// 服务器声明的命令在补全与附加修改之后发送；撤销补全后不再发送。
 #[test]
-fn completion_command_runs_only_when_the_server_declares_it() {
+fn resolved_completion_commands_require_a_declaration_and_current_edit() {
     let edit = r#""textEdit":{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":7}},"newText":"mainland"}"#;
     // 候选在补充应答处理之后执行命令。
-    for (name, command, sent) in [
-        ("resolved", "sample.fix", true),
-        ("client", "editor.action.triggerSuggest", false),
+    for (name, command, undo, sent) in [
+        ("resolved", "sample.fix", false, true),
+        ("client", "editor.action.triggerSuggest", false, false),
+        ("undo", "sample.fix", true, false),
     ] {
         let item = format!(
-            r#"{{"label":"mainland","kind":3,{edit},"command":{{"title":"Apply","command":"{command}","arguments":[1]}}}}"#,
+            r#"{{"label":"mainland","kind":3,{edit},"data":1,"command":{{"title":"Apply","command":"{command}","arguments":[1]}}}}"#,
         );
-        let (mut app, dir, trace) = fixture(&format!("lsp-command-{name}"), &item, None);
+        let resolved = undo.then_some(r#"{"label":"mainland","documentation":"Mainland"}"#);
+        let (mut app, dir, trace) = fixture(&format!("lsp-command-{name}"), &item, resolved);
+        let before = text(&app);
         accept(&mut app);
-        if sent {
+        if undo {
+            assert_ne!(text(&app), before);
+            app.run(Command::Undo);
+            assert_eq!(text(&app), before);
+            // 服务器按顺序答复；下一份候选到达表示此前的 resolve 应答已处理。
+            app.show_lsp_completion();
+            wait_for(&mut app, |app| app.preview.markdown.suggest.hits.len() == 1);
+        } else if sent {
             wait_for(&mut app, |_| {
                 methods(&trace)
                     .iter()
@@ -110,6 +120,7 @@ fn completion_command_runs_only_when_the_server_declares_it() {
         wait_for(&mut app, |app| !app.lsp_running());
         let methods = methods(&trace);
         let position = |method: &str| methods.iter().position(|m| m == method);
+        assert!(position("completionItem/resolve").is_some(), "{name}");
         assert_eq!(
             position("workspace/executeCommand").is_some(),
             sent,
@@ -191,34 +202,4 @@ fn completion_filter_starts_at_the_item_edit_range() {
         }
         finish_server_fixture(app, dir);
     }
-}
-
-#[test]
-fn undo_does_not_execute_the_pending_completion_command() {
-    let item = r#"{"label":"mainland","insertText":"mainland","data":1,"command":{"title":"Apply","command":"sample.fix","arguments":[1]}}"#;
-    let resolved = r#"{"label":"mainland","documentation":"Mainland"}"#;
-    let (mut app, dir, trace) = fixture("lsp-completion-undo", item, Some(resolved));
-    let before = text(&app);
-    accept(&mut app);
-    assert_ne!(text(&app), before);
-    app.run(Command::Undo);
-    assert_eq!(text(&app), before);
-    // 再请求一份候选，以便在关闭服务器前处理上一份 resolve 应答。
-    app.show_lsp_completion();
-    wait_for(&mut app, |app| app.preview.markdown.suggest.hits.len() == 1);
-    app.stop_all_lsp();
-    wait_for(&mut app, |app| !app.lsp_running());
-    let calls = methods(&trace);
-    drop(app);
-    std::fs::remove_dir_all(dir).unwrap();
-    assert!(
-        calls
-            .iter()
-            .any(|method| method == "completionItem/resolve")
-    );
-    assert!(
-        !calls
-            .iter()
-            .any(|method| method == "workspace/executeCommand")
-    );
 }

@@ -1142,12 +1142,7 @@ impl App {
     pub(in crate::app) fn pin_tabs(&mut self, indices: &[usize], pinned: bool) {
         if pinned && self.preview_on_click() {
             for &index in indices {
-                if let Some(doc) = self.editor.tabs().get(index)
-                    && self.preview_tabs().any(|id| id == doc.id)
-                {
-                    self.forget_preview_tab(doc.id);
-                    self.queue_recent_file(index);
-                }
+                self.keep_tab(index);
             }
         }
         self.editor.pin_tabs(indices, pinned);
