@@ -521,7 +521,9 @@ impl App {
                     self.save_by_id(id);
                 }
             }
-            _ => self.save_active(),
+            _ => {
+                self.run_action(crate::keymap::Action::Save);
+            }
         }
     }
 

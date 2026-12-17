@@ -41,6 +41,11 @@ struct Compared {
 /// 两个文件的比较的后台结果通道：发送端交给工作线程，接收端由界面线程轮询。
 pub(crate) struct FileCompares {
     results: (mpsc::Sender<Compared>, mpsc::Receiver<Compared>),
+    /// 关闭源文档后重新读取的文本。
+    pub(in crate::app) closed: (
+        mpsc::Sender<crate::app::diff::ClosedCompareSide>,
+        mpsc::Receiver<crate::app::diff::ClosedCompareSide>,
+    ),
     /// 比较标签中复制改动的状态。
     pub(in crate::app) transfers: crate::app::diff::Transfers,
 }
@@ -49,6 +54,7 @@ impl Default for FileCompares {
     fn default() -> Self {
         Self {
             results: mpsc::channel(),
+            closed: mpsc::channel(),
             transfers: Default::default(),
         }
     }
@@ -266,6 +272,7 @@ impl App {
     /// 文件树中的两个文件内容相同或读取失败时只显示提示，不打开标签；命令行上的 `--diff` 内容
     /// 相同时同样打开标签，另作提示，读取失败时说明原因。
     pub(in crate::app) fn poll_file_compares(&mut self) {
+        self.poll_closed_compare_sides();
         while let Ok(compared) = self.disk.compares.results.1.try_recv() {
             let Compared {
                 origin,

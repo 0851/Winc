@@ -27,10 +27,8 @@ impl App {
         let origin = self.diff_parts(view).panes[side].text.x + DIFF_TEXT_PAD - scroll;
         let units = self.metrics.text_x(origin).units(x);
         let source = view
-            .new
-            .path
-            .clone()
-            .filter(|_| side == RIGHT)
+            .editable_path(side)
+            .map(Path::to_owned)
             .and_then(|path| self.diff_source(&path, false));
         if let Some(source) = source {
             let tab_width = self.editor.active_tab_width();
@@ -50,7 +48,7 @@ impl App {
         let Some(view) = doc.diff.as_deref_mut() else {
             return;
         };
-        view.editing = source.is_some();
+        view.editing = source.map(|_| side);
         view.read_selection = read.map(|pos| ReadSelection {
             side,
             range: (pos, pos),

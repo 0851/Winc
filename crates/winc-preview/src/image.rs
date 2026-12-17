@@ -450,7 +450,7 @@ fn decode(format: &str, bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), 
         "PNG" => return decode_png(bytes, max),
         "JPEG" => return decode_jpeg_fitted(bytes, max),
         "GIF" => return decode_gif(bytes, max),
-        "WebP" => decode_webp(bytes),
+        "WebP" => return decode_webp(bytes, max),
         "BMP" => decode_bmp(bytes),
         _ => decode_ico(bytes),
     }?;
@@ -878,30 +878,64 @@ fn decode_gif(bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), String> {
 }
 
 /// 解码 WebP（有损、无损、带透明）；动图只取第一帧。
-fn decode_webp(bytes: &[u8]) -> Result<Pixels, String> {
+fn decode_webp(bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), String> {
     let mut decoder =
         image_webp::WebPDecoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let (width, height) = decoder.dimensions();
     check_size(width, height)?;
-    let mut buf = vec![
+    let mut pixels = vec![
         0;
         decoder
             .output_buffer_size()
             .ok_or(winc_i18n::t!("preview-image-too-large"))?
     ];
-    decoder.read_image(&mut buf).map_err(|e| e.to_string())?;
-    let rgba = if decoder.has_alpha() {
-        buf
-    } else {
-        let mut rgba = Vec::with_capacity(buf.len() / 3 * 4);
-        extend_rgba(png::ColorType::Rgb, &buf, &mut rgba)?;
-        rgba
-    };
-    Ok(Pixels {
-        width,
-        height,
-        rgba,
-    })
+    decoder.read_image(&mut pixels).map_err(|e| e.to_string())?;
+    let has_alpha = decoder.has_alpha();
+    drop(decoder);
+    shrink_webp(pixels, width, height, has_alpha, max)
+}
+
+/// 按行缩小 WebP 的解码结果，不另分配整张 RGBA 图。
+fn shrink_webp(
+    pixels: Vec<u8>,
+    width: u32,
+    height: u32,
+    has_alpha: bool,
+    max: u32,
+) -> Result<(Pixels, (u32, u32)), String> {
+    let size = (width, height);
+    let kept = kept_size(width, height, max);
+    if kept == size {
+        let rgba = if has_alpha {
+            pixels
+        } else {
+            let mut rgba = Vec::with_capacity(pixels.len() / 3 * 4);
+            extend_rgba(png::ColorType::Rgb, &pixels, &mut rgba)?;
+            rgba
+        };
+        return Ok((
+            Pixels {
+                width,
+                height,
+                rgba,
+            },
+            size,
+        ));
+    }
+
+    let channels = if has_alpha { 4 } else { 3 };
+    let mut shrinker = Shrinker::new(width, height, kept);
+    let mut rgba_row = Vec::with_capacity(width as usize * 4);
+    for row in pixels.chunks_exact(width as usize * channels) {
+        rgba_row.clear();
+        if has_alpha {
+            rgba_row.extend_from_slice(row);
+        } else {
+            extend_rgba(png::ColorType::Rgb, row, &mut rgba_row)?;
+        }
+        shrinker.push(&rgba_row);
+    }
+    Ok((shrinker.finish()?, size))
 }
 
 fn u16_at(bytes: &[u8], at: usize) -> Result<u16, String> {

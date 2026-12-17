@@ -9,8 +9,8 @@ const BRACE_SCAN: usize = 20_000;
 
 /// 返回差异光标旁的括号及其配对括号：（侧，（两个字符偏移））。
 pub(super) fn matching_brace(view: &DiffView, edit: &EditState) -> Option<(usize, (usize, usize))> {
-    let (side, (line, col)) = if edit.editing {
-        (RIGHT, edit.caret)
+    let (side, (line, col)) = if let Some(side) = edit.editing {
+        (side, edit.caret)
     } else {
         edit.read_caret?
     };

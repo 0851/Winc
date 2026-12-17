@@ -31,6 +31,7 @@ fn file_comparison_copies_hunks_in_both_directions_as_undoable_edits() {
 
     app.compare_files(&left, &right);
     let compare_id = app.editor.active().unwrap().id;
+    let tabs = app.editor.tab_count();
     assert!(
         active_view(&app)
             .new
@@ -64,6 +65,7 @@ fn file_comparison_copies_hunks_in_both_directions_as_undoable_edits() {
     app.run_menu_command(MenuCommand::DiffCopyToLeft);
     assert!(active_view(&app).is_identical());
     assert_eq!(app.editor.active().unwrap().id, compare_id);
+    assert_eq!(app.editor.tab_count(), tabs);
     let left_index = app
         .editor
         .documents
@@ -121,5 +123,92 @@ fn a_file_changed_after_comparison_is_refreshed_before_copying() {
     assert!(app.run_action(Action::DiffCopyToRight));
     assert!(active_view(&app).is_identical());
     assert_eq!(std::fs::read_to_string(&right).unwrap(), "在别处修改\n右\n");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn closing_a_file_without_saving_restores_its_diff_side() {
+    use crate::app::SaveChoice;
+
+    let dir = sample_folder("compare-discard-copy");
+    let left = dir.join("left.txt");
+    let right = dir.join("right.txt");
+    std::fs::write(&left, "left\n").unwrap();
+    std::fs::write(&right, "right\n").unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_diffs(&[crate::cli::Diff {
+        left,
+        right: right.clone(),
+    }]);
+    let comparison = app.editor.active().unwrap().id;
+    app.open_path(&right);
+    app.activate_tab(app.editor.index_of(comparison).unwrap());
+    app.go_to_hunk(0);
+    assert!(app.run_action(Action::DiffCopyToRight));
+    assert!(active_view(&app).is_identical());
+
+    let target = app.file_compare_document(&right).unwrap().id;
+    app.close_tab(app.editor.index_of(target).unwrap());
+    app.answer_save_prompt(SaveChoice::Discard);
+    assert!(app.editor.document(target).is_none());
+    assert_eq!(active_view(&app).new.text.to_string(), "right\n");
+    assert!(!active_view(&app).is_identical());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_file_comparison_edits_and_saves_each_side_without_opening_tabs() {
+    use crate::app::SaveChoice;
+    use winc_editor::diff_view::{LEFT, RIGHT};
+
+    let dir = sample_folder("compare-edit-sides");
+    let left = dir.join("left.txt");
+    let right = dir.join("right.txt");
+    std::fs::write(&left, "left\n").unwrap();
+    std::fs::write(&right, "right\n").unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_diffs(&[crate::cli::Diff {
+        left: left.clone(),
+        right: right.clone(),
+    }]);
+    let comparison = app.editor.active().unwrap().id;
+    let before = app.editor.tab_count();
+
+    let type_in = |app: &mut App, side: usize| {
+        let parts = app.diff_parts(active_view(app));
+        click(
+            app,
+            (
+                parts.panes[side].text.x + crate::app::diff::DIFF_TEXT_PAD,
+                parts.body.y + app.fonts.line_height / 2.0,
+            ),
+        );
+        assert!(app.diff_edit_text("edited "));
+    };
+    type_in(&mut app, LEFT);
+    type_in(&mut app, RIGHT);
+    assert_eq!(app.editor.tab_count(), before);
+    assert_eq!(active_view(&app).old.text.to_string(), "edited left\n");
+    assert_eq!(active_view(&app).new.text.to_string(), "edited right\n");
+    assert!(app.run_action(Action::SaveWithoutFormatting));
+    assert_eq!(std::fs::read_to_string(&left).unwrap(), "left\n");
+    assert_eq!(std::fs::read_to_string(&right).unwrap(), "edited right\n");
+
+    app.close_tab(app.editor.index_of(comparison).unwrap());
+    app.answer_save_prompt(SaveChoice::Cancel);
+    assert_eq!(app.editor.active().unwrap().id, comparison);
+    assert!(app.file_compare_document(&left).unwrap().is_dirty());
+    let source = app.file_compare_document(&left).unwrap().id;
+    app.diff_select(LEFT, (0, 0), 0);
+    assert!(app.run_action(Action::DiffOpenSource));
+    assert_eq!(app.editor.active().unwrap().id, source);
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert!(app.run_action(Action::SaveWithoutFormatting));
+    assert_eq!(std::fs::read_to_string(&left).unwrap(), "edited left\n");
+    let index = app.editor.index_of(comparison).unwrap();
+    app.close_tab(index);
+    assert!(app.editor.document(comparison).is_none());
+    assert!(app.file_compare_document(&right).is_none());
+    assert_eq!(app.editor.active().unwrap().id, source);
     std::fs::remove_dir_all(dir).unwrap();
 }

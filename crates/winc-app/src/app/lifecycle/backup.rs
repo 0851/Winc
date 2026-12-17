@@ -897,6 +897,9 @@ impl App {
             return None;
         }
         let backed_up = self.backup.written.contains_key(&doc.id);
+        if !backed_up && !self.editor.has_tab(doc.id) {
+            return None;
+        }
         match &doc.path {
             // 发行版暂时无法访问、文件在远端主机上时无法判断文件是否存在，保留标签。
             Some(path)

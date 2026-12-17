@@ -33,7 +33,8 @@ impl App {
             return true;
         }
         // 「未提交的更改」中编辑的命令（复制、粘贴、撤销等）交给当前段，按差异标签处理。
-        if action.group() == crate::keymap::Group::Edit
+        if (action.group() == crate::keymap::Group::Edit
+            || matches!(action, Save | SaveWithoutFormatting))
             && let Some(done) = self.in_combined_current(|app| app.run_action(action))
         {
             return done;
@@ -647,6 +648,7 @@ impl App {
                 }
                 self.settings_toggle(crate::layout::Setting::DiffInline);
             }
+            DiffOpenSource => self.open_diff_file(),
             GitShowChanges => self.git_show_changes(),
             GitShowAllChanges => self.open_combined(None),
             GitToggleCombinedDiff => self.toggle_combined_diff(),
@@ -734,6 +736,7 @@ impl App {
             }
             GitRevertChange => self.revert_change_at_caret(),
             ShowCommit => self.show_commit(),
+            GitFocusChanges => self.focus_commit_list(),
             ShowOutline => self.show_outline(),
             ToggleTerminal => self.toggle_terminal(),
             ToggleTerminalPanel => self.click_terminal_button(),
@@ -861,6 +864,11 @@ impl App {
             Action::DiffCopyToLeft | Action::DiffCopyToRight if !self.file_pair_active() => {
                 return false;
             }
+            Action::DiffOpenSource => {
+                return matches!(self.focus, Focus::Editor | Focus::Picker)
+                    && self.diff_source_path().is_some();
+            }
+            Action::GitFocusChanges if self.git.root.is_none() => return false,
             Action::RunConfiguration
             | Action::EditProjectSnippets
             | Action::CollapseAllFolders

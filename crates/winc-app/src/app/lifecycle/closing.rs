@@ -229,6 +229,18 @@ impl App {
         if self.format.then_close.is_some() {
             return;
         }
+        let mut owns_dirty_sources = false;
+        let request = match request {
+            CloseRequest::Tabs(mut ids) => {
+                let sources = self.unused_diff_documents(&ids);
+                owns_dirty_sources = sources
+                    .iter()
+                    .any(|&id| self.editor.document(id).is_some_and(Document::is_dirty));
+                ids.extend(sources);
+                CloseRequest::Tabs(ids)
+            }
+            other => other,
+        };
         // 后台在存的文档先存完：要不要问、备份哪些，都按存完以后的样子算。只关几个标签时只等
         // 这几个文档：别的文档的保存（经远端连接的、在等系统授权的）不应拦住无关的标签。
         match &request {
@@ -278,7 +290,7 @@ impl App {
 
         // 没有修改的标签先关闭，只有剩下的才需要询问。
         let request = match request {
-            CloseRequest::Tabs(ids) => {
+            CloseRequest::Tabs(ids) if !owns_dirty_sources => {
                 let clean: Vec<_> = ids
                     .iter()
                     .copied()
@@ -547,7 +559,10 @@ impl App {
 
     /// 直接关闭 `ids` 对应的标签，不询问。
     pub(in crate::app) fn remove_tabs(&mut self, ids: &[DocumentId]) {
-        self.take_tabs(ids, true);
+        let closed = self.take_tabs(ids, true);
+        for doc in &closed {
+            self.refresh_closed_compare_side(doc);
+        }
     }
 
     /// 从窗口中去掉 `ids` 对应的标签，不询问，返回因此不再打开的文档。

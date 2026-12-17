@@ -488,6 +488,7 @@ pub(super) const IDEA: &[PresetRow] = &[
     row(LspComplete, Editor, &["ctrl+space"], &["ctrl+space"]),
     row(NextDifference, Editor, &["f7"], &["f7"]),
     row(PreviousDifference, Editor, &["shift+f7"], &["shift+f7"]),
+    row(DiffOpenSource, Editor, &["cmd+down"], &["f4"]),
     row(
         NextDiffFile,
         Editor,
@@ -550,7 +551,7 @@ pub(super) const IDEA: &[PresetRow] = &[
     ),
     row(ShowFiles, Global, &["cmd+1"], &["alt+1"]),
     row(ShowOutline, Global, &["cmd+7"], &["alt+7"]),
-    row(GitShowChanges, Global, &["cmd+0"], &["alt+0"]),
+    row(GitFocusChanges, Global, &["cmd+0"], &["alt+0"]),
     row(ShowCommit, Global, &["cmd+k"], &["ctrl+k"]),
     row(GitShowLog, Global, &["cmd+9"], &["alt+9"]),
     row(GitRewordCommit, Editor, &["f2"], &["f2"]),

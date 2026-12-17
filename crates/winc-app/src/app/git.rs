@@ -14,6 +14,7 @@ pub(super) mod commit;
 mod diffs;
 pub(super) mod fetch;
 pub(crate) mod form;
+mod image;
 mod line_counts;
 pub(crate) mod location_picker;
 pub(crate) mod log;

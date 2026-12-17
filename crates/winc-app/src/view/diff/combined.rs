@@ -5,7 +5,7 @@
 //! 只绘制正文，不绘制差异的标题栏。
 
 use super::*;
-use crate::app::git::combined::{Body, CombinedHit, SECTION_ROW, Section};
+use crate::app::git::combined::{Body, CombinedHit, IMAGE_SECTION_ROWS, SECTION_ROW, Section};
 use crate::view::workspace::sidebar::git_color;
 use cpui_render::{Font, Stroke};
 
@@ -130,8 +130,19 @@ fn draw_section_body(
     }
     let parts = app.diff_parts(&view);
     let doc = &app.editor.documents[index];
-    let visible = f64::from(parts.body.h / app.fonts.line_height);
     let pos = doc.scroll_line.max(0.0);
+    if let Some(image) = &view.image {
+        let lh = app.fonts.line_height;
+        let band = (
+            parts.body.y - pos as f32 * lh,
+            IMAGE_SECTION_ROWS as f32 * lh,
+        );
+        image::draw(app, frame, image, &parts, band, hits);
+        app.pointer.hover = hover;
+        app.editor.documents[index].diff = Some(view);
+        return;
+    }
+    let visible = f64::from(parts.body.h / app.fonts.line_height);
     let scroll = Scroll {
         rows: [
             view.side_scroll(LEFT, pos, visible),
@@ -139,8 +150,7 @@ fn draw_section_body(
         ],
         x: doc.scroll_x,
     };
-    let rows = visible_rows(scroll.rows[RIGHT], parts.body.h, app.fonts.line_height);
-    let mut edit = edit_state(app, &view, new_lines(&view, rows));
+    let mut edit = edit_state(app, &view, scroll, parts.body.h);
     if app.layout.search.h > 0.0 {
         edit.searched = app.combined_search_start(section);
         if let Some((side, base)) = edit.searched
@@ -277,6 +287,15 @@ fn draw_section_header(
 
     // 文件名，后面是仓库内的目录（淡色、小一号，过长时从中间截短）。
     let name_clip = Rect::new(x, rect.y, (right - 8.0 - x).max(0.0), rect.h).intersect(clip);
+    let x = if matches!(&section.body, Body::Ready(view) if view.editable_path(RIGHT).is_some())
+        && app
+            .file_compare_document(&section.path)
+            .is_some_and(|doc| doc.is_dirty())
+    {
+        ui_text(frame, app, x, rect, "●", p.text_muted, name_clip) + 6.0
+    } else {
+        x
+    };
     let end = ui_text(frame, app, x, rect, &name, p.text, name_clip);
     let dir = (app.git.root.as_deref())
         .and_then(|root| section.path.parent()?.strip_prefix(root).ok())

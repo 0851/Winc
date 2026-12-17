@@ -6,6 +6,51 @@ use super::*;
 mod edit;
 mod side;
 
+#[test]
+fn jump_to_source_uses_the_diff_caret_and_the_idea_shortcut() {
+    use crate::keymap::{Custom, KeyCode, Mods, Preset, Stroke, install};
+    use winc_core::Lines;
+    use winc_editor::diff_view::{DiffSide, DiffView, ReadSelection};
+
+    let dir = sample_folder("diff-jump-to-source");
+    let path = dir.join("a.txt");
+    let text = "first\nsecond line\n";
+    std::fs::write(&path, text).unwrap();
+    let mut app = app_with(&dir, false);
+    let language = winc_syntax::detect("a.txt");
+    let mut diff = DiffView::new(
+        DiffSide::new("old", "first\n", None, language),
+        DiffSide::new("new", text, Some(path.clone()), language),
+    );
+    let pos = diff.new.text.line_col_to_pos(1, 4);
+    diff.read_selection = Some(ReadSelection {
+        side: RIGHT,
+        range: (pos, pos),
+    });
+    app.editor.show_diff("a.txt", diff);
+    app.set_focus(Focus::Editor);
+    app.relayout();
+    install(Preset::Idea, &Custom::default());
+    let key = if cfg!(target_os = "macos") {
+        Stroke {
+            key: KeyCode::Down,
+            mods: Mods::META,
+        }
+    } else {
+        Stroke {
+            key: KeyCode::F(4),
+            mods: Mods::NONE,
+        }
+    };
+
+    assert!(app.on_shortcut(key));
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path.as_deref(), Some(path.as_path()));
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (1, 4));
+    assert!(!app.on_shortcut(key));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// 截图：当前文件改动的并排差异，深浅两套配色。
 #[test]
 #[ignore]

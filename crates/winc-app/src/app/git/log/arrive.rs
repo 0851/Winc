@@ -378,22 +378,18 @@ impl App {
         };
         let commit_seek = match seek {
             Some(SeekTarget::Commit(oid)) => {
-                if view.details.as_ref().is_some_and(|d| d.oid == oid) {
-                    if let Some(row) = view.commits.iter().position(|c| c.oid == oid) {
-                        if self.log_doc().is_some_and(|d| d.id == doc) {
-                            self.select_log_row(row);
-                        }
-                        return;
+                if let Some(row) = view.commits.iter().position(|c| c.oid == oid) {
+                    if self.log_doc().is_some_and(|d| d.id == doc) {
+                        self.select_log_row(row);
                     }
-                    if !view.complete {
-                        self.git.log.seek = Some((doc, SeekTarget::Commit(oid)));
-                        self.load_log(doc);
-                        return;
-                    }
-                    true
-                } else {
-                    false
+                    return;
                 }
+                if !view.complete {
+                    self.git.log.seek = Some((doc, SeekTarget::Commit(oid)));
+                    self.load_log(doc);
+                    return;
+                }
+                true
             }
             Some(SeekTarget::Bounded { goal, limit }) => {
                 if let Some(row) = goal.row_in(view) {
