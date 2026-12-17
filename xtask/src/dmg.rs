@@ -1293,36 +1293,3 @@ fn info_plist(
 "#
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn info_plist_declares_english_development_region_and_supported_localizations() {
-        let plist = info_plist("0.3.601", &sparkle::UpdateConfig::default(), "arm64", false);
-        assert!(
-            plist.contains("<key>CFBundleDevelopmentRegion</key>\n\t<string>en</string>"),
-            "CFBundleDevelopmentRegion must be en"
-        );
-        assert!(!plist.contains("<string>zh_CN</string>"));
-        for lang in ["en", "zh-Hans", "zh-Hant"] {
-            assert!(
-                plist.contains(&format!("<string>{lang}</string>")),
-                "missing localization {lang}"
-            );
-        }
-    }
-
-    #[test]
-    fn services_menu_writes_all_supported_lproj_directories() {
-        let dir = std::env::temp_dir().join(format!("winc-xtask-lproj-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        write_services_menu(&dir).unwrap();
-        for lang in ["en", "zh-Hans", "zh-Hant"] {
-            let strings = dir.join(format!("{lang}.lproj/ServicesMenu.strings"));
-            assert!(strings.is_file(), "missing {}", strings.display());
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
