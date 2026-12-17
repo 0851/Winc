@@ -12,6 +12,7 @@ mod configured;
 mod edits;
 mod failure;
 pub(in crate::app) mod features;
+mod folding;
 pub(crate) mod hover;
 mod hub;
 mod inlays;
@@ -298,6 +299,8 @@ pub(crate) struct Manager {
     pull: pull::PullState,
     /// 供符号列表、大纲与粘滞滚动共用的缓存。
     symbols: symbols::Symbols,
+    /// 折叠范围的请求计时。
+    folding: folding::Folding,
     /// 正在后台读取预览行的定义或引用列表。
     previews: Option<navigation::PlacePreviews>,
     /// 按插件清单检查的文档。

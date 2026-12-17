@@ -1,5 +1,6 @@
 //! 文档的语言服务器状态，在同一处捕获编辑和移动诊断。
 
+mod folds;
 mod inlays;
 
 use std::cell::OnceCell;
@@ -32,6 +33,8 @@ pub(crate) struct Attached {
     diagnostics: Diagnostics,
     /// 错误和警告起点所在的行，首次查询时由 `diagnostics` 计算；诊断更新或行的划分改变时清空。
     problems: OnceCell<ProblemLines>,
+    /// 服务器给出的折叠范围。
+    folds: folds::ServerFolds,
 }
 
 /// 文档与一个服务器之间的同步状态。
@@ -362,6 +365,7 @@ impl Document {
                     .retain(|link| link.server != server && link.live());
                 lsp.links.push(link);
                 lsp.forget_diagnostics(server);
+                lsp.folds.forget(server);
                 self.recount_run_problems();
             }
             None => {
@@ -369,6 +373,7 @@ impl Document {
                     links: vec![link],
                     diagnostics: Diagnostics::default(),
                     problems: OnceCell::new(),
+                    folds: Default::default(),
                 }));
             }
         }
@@ -384,6 +389,7 @@ impl Document {
             return;
         }
         lsp.forget_diagnostics(server);
+        lsp.folds.forget(server);
         let removed = (self.text.rope()).and_then(|rope| self.inlays.remove(rope, Some(server)));
         if let Some(lines) = removed {
             self.inlays_changed(lines);
@@ -398,6 +404,7 @@ impl Document {
             lsp.links.retain(|link| link.server & PLUGIN != 0);
             lsp.diagnostics = Diagnostics::default();
             lsp.problems.take();
+            lsp.folds = Default::default();
         } else {
             self.lsp = None;
         }
@@ -459,6 +466,7 @@ impl Document {
             }
             lsp.diagnostics = Diagnostics::default();
             lsp.problems.take();
+            lsp.folds = Default::default();
             self.recount_run_problems();
         }
     }

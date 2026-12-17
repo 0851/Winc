@@ -758,6 +758,7 @@ pub(super) fn initialize(
         r#""definition":{"linkSupport":true},"implementation":{"linkSupport":true},"#,
         r#""declaration":{"linkSupport":true},"typeDefinition":{"linkSupport":true},"typeHierarchy":{"dynamicRegistration":false},"#,
         r#""documentSymbol":{"hierarchicalDocumentSymbolSupport":true},"#,
+        r#""foldingRange":{"lineFoldingOnly":true},"#,
         r#""rename":{"prepareSupport":true},"documentHighlight":{},"linkedEditingRange":{},"#,
         r#""signatureHelp":{"contextSupport":true,"signatureInformation":{"documentationFormat":["plaintext","markdown"],"parameterInformation":{"labelOffsetSupport":true},"activeParameterSupport":true}},"#,
         r#""codeAction":{"isPreferredSupport":true,"disabledSupport":true,"dataSupport":true,"resolveSupport":{"properties":["edit"]},"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["","quickfix","refactor","refactor.extract","refactor.inline","refactor.rewrite","source","source.organizeImports","source.fixAll"]}}},"#,

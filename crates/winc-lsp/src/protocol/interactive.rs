@@ -11,6 +11,8 @@ pub struct InteractiveOptions {
     pub range_formatting: bool,
     /// 是否支持文档符号。
     pub symbols: bool,
+    /// 是否支持折叠范围（`foldingRangeProvider`）。
+    pub folding: bool,
     /// 是否支持重命名。
     pub rename: bool,
     /// 是否可以先验证重命名位置。
@@ -187,6 +189,15 @@ pub struct DocumentSymbol {
     pub children: Vec<DocumentSymbol>,
 }
 
+/// 服务器给出的折叠范围，只保留整行折叠所需的起止行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FoldingRange {
+    /// 范围的第一行（从 0 起）。
+    pub start_line: usize,
+    /// 范围的最后一行（从 0 起），折叠后与第一行之间的各行及此行不显示。
+    pub end_line: usize,
+}
+
 /// 服务器给出的重命名位置。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RenameTarget {
@@ -330,6 +341,7 @@ pub(super) fn options(caps: Value<'_>, provider: impl Fn(&str) -> bool) -> Inter
         formatting: provider("documentFormattingProvider"),
         range_formatting: provider("documentRangeFormattingProvider"),
         symbols: provider("documentSymbolProvider"),
+        folding: provider("foldingRangeProvider"),
         rename: provider("renameProvider"),
         prepare_rename: caps
             .field("renameProvider")
@@ -580,6 +592,24 @@ pub(crate) fn symbols(value: Value<'_>) -> Option<Vec<DocumentSymbol>> {
     })
 }
 
+/// 解码折叠范围，无法解码的项略过。
+pub(crate) fn folding_ranges(value: Value<'_>) -> Option<Vec<FoldingRange>> {
+    if value.is_null() {
+        return Some(Vec::new());
+    }
+    Some(
+        value
+            .array()?
+            .filter_map(|item| {
+                Some(FoldingRange {
+                    start_line: item.field("startLine")?.number()?,
+                    end_line: item.field("endLine")?.number()?,
+                })
+            })
+            .collect(),
+    )
+}
+
 /// 解码全文、可见范围或增量的整数数组。
 pub(crate) fn semantic(value: Value<'_>) -> Option<SemanticTokens> {
     let id = value.field("resultId").and_then(Value::text);
@@ -636,6 +666,8 @@ pub enum InteractiveRequest {
     Format(Formatting),
     /// 读取文档符号。
     Symbols,
+    /// 读取文档的折叠范围。
+    Folding,
     /// 验证改名位置。
     PrepareRename(Position),
     /// 查找该位置的符号在文档内的各处出现。
@@ -698,6 +730,8 @@ pub enum InteractiveResponse {
     Format(Vec<TextEdit>),
     /// 文档符号。
     Symbols(Vec<DocumentSymbol>),
+    /// 文档的折叠范围。
+    Folding(Vec<FoldingRange>),
     /// 服务器认可的改名位置。
     PrepareRename(Option<RenameTarget>),
     /// 同一符号在文档内各处出现的范围。
@@ -745,6 +779,8 @@ pub(crate) enum InteractiveKind {
     Format,
     /// 文档符号。
     Symbols,
+    /// 折叠范围。
+    Folding,
     /// 改名位置。
     PrepareRename,
     /// 符号的各处出现。
@@ -788,6 +824,7 @@ impl InteractiveRequest {
         match self {
             Self::Format(_) => K::Format,
             Self::Symbols => K::Symbols,
+            Self::Folding => K::Folding,
             Self::PrepareRename(_) => K::PrepareRename,
             Self::Highlights(_) => K::Highlights,
             Self::LinkedEditing(_) => K::LinkedEditing,
@@ -814,6 +851,7 @@ impl InteractiveRequest {
             Self::Format(options) if options.range.is_some() => caps.range_formatting,
             Self::Format(_) => caps.formatting,
             Self::Symbols => caps.symbols,
+            Self::Folding => caps.folding,
             Self::PrepareRename(_) => caps.prepare_rename,
             Self::Highlights(_) => caps.highlights,
             Self::LinkedEditing(_) => caps.linked_editing,
@@ -847,6 +885,7 @@ pub(crate) fn interactive_response(
     Some(match kind {
         K::Format => R::Format(text_edits(value)?),
         K::Symbols => R::Symbols(symbols(value)?),
+        K::Folding => R::Folding(folding_ranges(value)?),
         K::PrepareRename if value.is_null() => R::PrepareRename(None),
         K::PrepareRename => R::PrepareRename(Some(prepare_rename(value)?)),
         K::Highlights => R::Highlights(highlights(value)?),

@@ -55,6 +55,8 @@ pub(super) enum Lane {
     SemanticFull,
     /// 当前文档的符号。
     Symbols,
+    /// 当前文档的折叠范围。
+    Folding,
     /// 可见范围的语义标记。
     SemanticRange,
     /// 等待补齐的片段候选。
@@ -112,6 +114,8 @@ pub(super) enum Feature {
     SemanticFull,
     /// 当前文档的符号。
     Symbols,
+    /// 当前文档的折叠范围。
+    Folding,
     /// 更新指定的可见行。
     SemanticRange(std::ops::Range<usize>),
     /// 放入指定行范围（从 0 起，末端不含）内的内联提示。
@@ -162,6 +166,7 @@ impl Feature {
             Self::LinkedEditing => Lane::Linked,
             Self::SemanticFull => Lane::SemanticFull,
             Self::Symbols => Lane::Symbols,
+            Self::Folding => Lane::Folding,
             Self::SemanticRange(_) => Lane::SemanticRange,
             Self::InlayHints(_) => Lane::InlayHints,
             Self::ResolveInlay(_) => Lane::ResolveInlay,
@@ -174,7 +179,7 @@ impl Feature {
     fn retries_content_modified(&self) -> bool {
         matches!(
             self,
-            Self::Hover | Self::Signature | Self::Navigate { .. } | Self::Symbols
+            Self::Hover | Self::Signature | Self::Navigate { .. } | Self::Symbols | Self::Folding
         )
     }
 
@@ -184,9 +189,11 @@ impl Feature {
             Self::Completion | Self::Actions | Self::CardActions(_) | Self::InlayHints(_) => {
                 Mode::All
             }
-            Self::Hover | Self::Signature | Self::Navigate { .. } | Self::Symbols => {
-                Mode::One { retry: true }
-            }
+            Self::Hover
+            | Self::Signature
+            | Self::Navigate { .. }
+            | Self::Symbols
+            | Self::Folding => Mode::One { retry: true },
             _ => Mode::One { retry: false },
         }
     }
@@ -304,8 +311,9 @@ impl App {
         }
         let (mut hover, mut signature, mut completion) = (false, false, false);
         let (mut actions, mut semantic, mut symbols) = (false, false, false);
-        let (mut inlays, mut linked) = (false, false);
+        let (mut inlays, mut linked, mut folding) = (false, false, false);
         self.lsp_find(|_, caps| {
+            folding |= caps.interactive.folding;
             inlays |= caps.interactive.inlay_hints.is_some();
             hover |= caps.hover;
             signature |= caps.interactive.signature.is_some();
@@ -342,6 +350,7 @@ impl App {
             .then(|| self.lsp_inlay_tick(now))
             .flatten();
         let i = self.lsp_pull_tick(now);
+        let k = folding.then(|| self.lsp_folding_tick(now)).flatten();
         let l = linked.then(|| self.lsp_linked_tick(now)).flatten();
         a.into_iter()
             .chain(b)
@@ -353,6 +362,7 @@ impl App {
             .chain(j)
             .chain(h)
             .chain(i)
+            .chain(k)
             .chain(l)
             .chain(manifest)
             .min()
@@ -696,6 +706,16 @@ impl App {
                 }
                 return;
             }
+            Feature::Folding => {
+                let part = Part {
+                    key,
+                    wake,
+                    encoding,
+                    result,
+                };
+                self.lsp_folding_result(pending.doc, pending.revision, part);
+                return;
+            }
             // 卡片位置与光标无关，由卡片的查询依据核对。
             Feature::CardActions(at) => {
                 let place = (pending.doc, pending.revision, at);
@@ -804,6 +824,7 @@ impl App {
             Feature::SemanticFull
             | Feature::SemanticRange(_)
             | Feature::Symbols
+            | Feature::Folding
             | Feature::CardActions(_)
             | Feature::ResolveCompletion(_)
             | Feature::ResolveSnippet(_)
@@ -911,6 +932,7 @@ fn unanswered(result: &Result<Response, RequestError>) -> bool {
         }
         Ok(Response::Interactive(InteractiveResponse::Signature(signature))) => signature.is_none(),
         Ok(Response::Interactive(InteractiveResponse::Symbols(symbols))) => symbols.is_empty(),
+        Ok(Response::Interactive(InteractiveResponse::Folding(ranges))) => ranges.is_empty(),
         Ok(_) => false,
     }
 }
