@@ -97,6 +97,12 @@ impl Document {
 
     /// 执行折叠命令 `command`，返回折叠状态是否有变化。
     pub fn run_fold(&mut self, command: FoldCommand, tab_width: usize) -> bool {
+        let line = self.text.line_of(self.selection.head);
+        self.run_fold_at(command, tab_width, line)
+    }
+
+    /// 按第 `line` 行的位置执行折叠命令，返回折叠状态是否有变化。
+    pub fn run_fold_at(&mut self, command: FoldCommand, tab_width: usize, line: usize) -> bool {
         if !self.can_fold() {
             return false;
         }
@@ -107,7 +113,6 @@ impl Document {
         }
 
         let ranges = self.fold_ranges(tab_width);
-        let line = self.text.line_of(self.selection.head);
         let (fold, unfold) = command.plan(&ranges, line, |start| self.folds.has(start));
 
         // `unfold` 与 `ranges` 一样按开头行排序。

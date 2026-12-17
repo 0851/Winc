@@ -1004,8 +1004,6 @@ pub struct App {
     pub(crate) overlays: input::Overlays,
     /// 编辑区水平滚动条的内容宽度（逻辑像素），绘制时更新；没有水平滚动条时为 0。
     pub text_content_w: f32,
-    /// 预览标签的文档；是否仍是预览标签见 [`App::preview_index`]。
-    preview_tab: Option<winc_editor::DocumentId>,
     /// 启动时新建的未命名文件；是否仍可替换见 [`App::startup_file_index`]。
     startup_file: Option<winc_editor::DocumentId>,
 

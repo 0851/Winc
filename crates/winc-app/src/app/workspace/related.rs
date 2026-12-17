@@ -5,15 +5,21 @@
 //! 同样适用。
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use winc_editor::file_name;
+use winc_editor::panes::PaneId;
 use winc_i18n::t;
 
 use super::*;
 
-/// 后台找到的下一个相关文件，没有时为 `None`，等界面线程取走（[`App::poll_related_file`]）。
-pub(crate) type Related = Arc<Mutex<Vec<Option<PathBuf>>>>;
+/// 最新一次跳转的来源和后台结果。重新发起跳转时丢弃上一请求的接收端。
+pub(in crate::app) struct RelatedSearch {
+    pub(in crate::app) pane: PaneId,
+    pub(in crate::app) doc: DocumentId,
+    pub(in crate::app) path: PathBuf,
+    pub(in crate::app) result: Receiver<Option<PathBuf>>,
+}
 
 /// 返回 `name` 的主名：第一个 `.` 之前的部分，开头的 `.` 不计。
 fn base_name(name: &str) -> &str {
@@ -54,20 +60,23 @@ impl App {
 
     /// 在后台找出当前文件的下一个相关文件，找到后打开，没有时给出提示。
     pub(in crate::app) fn go_to_related_file(&mut self) {
-        let Some(path) = self.editor.active().and_then(|doc| doc.path.clone()) else {
+        let Some(doc) = self.editor.active() else {
             return;
         };
-        let Some(dir) = path.parent().map(Path::to_path_buf) else {
+        let Some(path) = doc.path.clone() else {
             return;
         };
-        let found = Arc::clone(&self.disk.related);
-        let remote = winc_backend::is_remote(&dir);
+        let (sender, result) = mpsc::channel();
+        self.disk.related = Some(RelatedSearch {
+            pane: self.editor.panes.focused,
+            doc: doc.id,
+            path: path.clone(),
+            result,
+        });
+        let remote = winc_backend::is_remote(&path);
         let job = move || {
-            let target = next_related(&dir, &path);
-            found
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(target);
+            let target = path.parent().and_then(|dir| next_related(dir, &path));
+            let _ = sender.send(target);
         };
         // 远端的目录要等待网络，不占线程池中的线程。
         match remote {
@@ -76,18 +85,29 @@ impl App {
         }
     }
 
-    /// 收下后台找到的相关文件：打开它，没有时提示。
+    /// 来源仍是当前窗格的活动文件时，打开相关文件，没有时提示。
     pub(in crate::app) fn poll_related_file(&mut self) {
-        let found = std::mem::take(
-            &mut *(self.disk.related)
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
-        for target in found {
-            match target {
-                Some(target) => self.open_path(&target),
-                None => self.flash(t!("editor-related-file-not-found")),
+        let Some(pending) = self.disk.related.take() else {
+            return;
+        };
+        let target = match pending.result.try_recv() {
+            Ok(target) => target,
+            Err(TryRecvError::Empty) => {
+                self.disk.related = Some(pending);
+                return;
             }
+            Err(TryRecvError::Disconnected) => return,
+        };
+        if self.editor.panes.focused != pending.pane
+            || !self.editor.active().is_some_and(|doc| {
+                doc.id == pending.doc && doc.path.as_ref() == Some(&pending.path)
+            })
+        {
+            return;
+        }
+        match target {
+            Some(target) => self.open_path(&target),
+            None => self.flash(t!("editor-related-file-not-found")),
         }
     }
 }

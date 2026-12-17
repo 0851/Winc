@@ -903,6 +903,13 @@ impl App {
             .and_then(|item| item.command.clone())
             .or_else(|| resolving.command.clone());
         let (doc, source) = (resolving.doc, resolving.source.clone());
+        // 命令参数由服务器解释，无法像附加编辑的位置一样映射过其后的修改（包括撤销）。
+        let command_revision = resolving.applied.unwrap_or(resolving.revision);
+        let command = command.filter(|_| {
+            self.editor
+                .document(doc)
+                .is_some_and(|doc| doc.revision == command_revision)
+        });
         if let Some(item) = item {
             self.apply_resolved_edits(resolving, from, item);
         }

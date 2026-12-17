@@ -218,7 +218,7 @@ impl App {
     pub(in crate::app) fn ensure_caret_visible(&mut self) {
         let before = self.editor.active().map(|d| d.scroll_line);
         let typewriter = self.markdown_typewriter() && self.scroll.keyed;
-        self.reveal_caret();
+        self.reveal_caret(self.vim_linewise_caret());
         if let Some(before) = before {
             let min = if typewriter {
                 TYPEWRITER_MIN
@@ -232,13 +232,14 @@ impl App {
     /// 把光标所在行滚到编辑区的中间，光标位置不变；光标在折叠的块内时先展开。
     pub(in crate::app) fn recenter_caret(&mut self) {
         let before = self.editor.active().map(|d| d.scroll_line);
-        self.reveal_caret();
+        let caret = self.vim_linewise_caret();
+        self.reveal_caret(caret);
         // 先按不可变借用算好目标位置，再写入滚动位置（同 `Self::reveal_caret`）。
         let visible = self.visible_lines() as f64;
         let row = self
             .editor
             .active()
-            .map_or(0.0, |d| d.row_at(d.selection.head) as f64);
+            .map_or(0.0, |d| d.row_at(caret.unwrap_or(d.selection.head)) as f64);
         let max_scroll = self.max_scroll_line();
         let Some(doc) = self.editor.active_mut() else {
             return;
@@ -252,17 +253,19 @@ impl App {
     }
 
     /// 滚动编辑区使光标可见，不做平滑滚动；供 [`Self::ensure_caret_visible`] 调用。
-    fn reveal_caret(&mut self) {
+    fn reveal_caret(&mut self, caret: Option<usize>) {
         if let Some(doc) = self.editor.active_mut() {
             let selection = doc.selection;
-            doc.reveal(selection.anchor);
-            doc.reveal(selection.head);
+            if caret.is_none() {
+                doc.reveal(selection.anchor);
+            }
+            doc.reveal(caret.unwrap_or(selection.head));
         }
         let visible = self.visible_lines() as f64;
         let caret_line = self
             .editor
             .active()
-            .map_or(0, |d| d.text().line_of(d.selection.head));
+            .map_or(0, |d| d.text().line_of(caret.unwrap_or(d.selection.head)));
         let top = (self.sticky_depth(caret_line) as f64).max(1.0);
         let width = self.layout.text.w;
         let pad = self.text_pad();
@@ -274,9 +277,10 @@ impl App {
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
-        let (line, col) = doc.text().pos_to_line_col(doc.selection.head);
+        let caret = caret.unwrap_or(doc.selection.head);
+        let (line, col) = doc.text().pos_to_line_col(caret);
         // 自动换行时按光标所在的显示行计算，且无需横向滚动。
-        let row = doc.row_at(doc.selection.head) as f64;
+        let row = doc.row_at(caret) as f64;
 
         let mut scroll = doc.scroll_line;
         if centered {

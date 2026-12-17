@@ -66,6 +66,8 @@ pub struct TabHit {
 /// 标签栏的滚动位置，以及绘制时记录的几何信息，供点击和滚轮使用。
 #[derive(Debug, Default)]
 pub struct TabBar {
+    /// 当前窗格的预览标签，见 [`App::preview_index`]。
+    pub(in crate::app) preview: Option<DocumentId>,
     /// 标签的可见范围；放不下全部标签时，右侧为新建按钮和「⌄」留出位置。
     pub view: Rect,
     /// 新建按钮的矩形。
@@ -215,7 +217,7 @@ impl App {
     ///
     /// 修改过（有可撤销或重做的修改）的预览标签成为普通标签，撤销修改后仍是普通标签。
     pub(crate) fn preview_index(&self) -> Option<usize> {
-        let id = self.preview_tab.filter(|_| self.preview_on_click())?;
+        let id = self.tabs.preview.filter(|_| self.preview_on_click())?;
         let index = self.tab_index(id)?;
         let doc = &self.editor.documents[index];
         (!doc.is_pinned() && !doc.history.has_changes()).then_some(index)
@@ -224,7 +226,7 @@ impl App {
     /// 第 `index` 个标签是预览标签时，使其成为普通标签。
     pub(in crate::app) fn keep_tab(&mut self, index: usize) {
         if self.preview_index() == Some(index) {
-            self.preview_tab = None;
+            self.tabs.preview = None;
             self.queue_recent_file(index);
             self.request_redraw();
         }
@@ -329,10 +331,10 @@ impl App {
         opened: Option<winc_editor::Opened>,
         lsp_source: Option<LspSource>,
     ) {
-        let replace = self.preview_index();
+        let replace = self.preview_index().map(|at| self.editor.documents[at].id);
         if replace.is_none()
-            && let Some(id) = self.preview_tab.take()
-            && let Some(index) = self.editor.index_of(id)
+            && let Some(id) = self.tabs.preview.take()
+            && let Some(index) = self.tab_index(id)
             && self.editor.documents[index].history.has_changes()
         {
             self.queue_recent_file(index);
@@ -356,14 +358,16 @@ impl App {
         }
         if !preview || pinned {
             // 以其他方式打开预览标签中的文件时，该标签成为普通标签。
-            if self.preview_tab == Some(id) {
-                self.preview_tab = None;
-            }
+            self.forget_preview_tab(id);
         } else if added {
-            if let Some(old) = replace {
+            if let Some(old) = replace
+                .filter(|&old| old != id)
+                .and_then(|old| self.tab_index(old))
+                && let Some(index) = self.tab_index(id)
+            {
                 self.replace_preview_tab(old, index);
             }
-            self.preview_tab = Some(id);
+            self.tabs.preview = Some(id);
         }
         if let Some(opened) = opened
             && let Some(job) = self.editor.active.and_then(|at| self.editor.begin_load(at))

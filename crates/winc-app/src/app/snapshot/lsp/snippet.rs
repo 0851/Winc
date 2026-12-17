@@ -192,3 +192,33 @@ fn completion_filter_starts_at_the_item_edit_range() {
         finish_server_fixture(app, dir);
     }
 }
+
+#[test]
+fn undo_does_not_execute_the_pending_completion_command() {
+    let item = r#"{"label":"mainland","insertText":"mainland","data":1,"command":{"title":"Apply","command":"sample.fix","arguments":[1]}}"#;
+    let resolved = r#"{"label":"mainland","documentation":"Mainland"}"#;
+    let (mut app, dir, trace) = fixture("lsp-completion-undo", item, Some(resolved));
+    let before = text(&app);
+    accept(&mut app);
+    assert_ne!(text(&app), before);
+    app.run(Command::Undo);
+    assert_eq!(text(&app), before);
+    // 再请求一份候选，以便在关闭服务器前处理上一份 resolve 应答。
+    app.show_lsp_completion();
+    wait_for(&mut app, |app| app.preview.markdown.suggest.hits.len() == 1);
+    app.stop_all_lsp();
+    wait_for(&mut app, |app| !app.lsp_running());
+    let calls = methods(&trace);
+    drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(
+        calls
+            .iter()
+            .any(|method| method == "completionItem/resolve")
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|method| method == "workspace/executeCommand")
+    );
+}

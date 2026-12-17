@@ -374,10 +374,54 @@ impl App {
         self.panes.parked.iter_mut().map(|p| &mut p.preview)
     }
 
+    /// 各窗格中记录的预览标签。
+    pub(in crate::app) fn preview_tabs(&self) -> impl Iterator<Item = DocumentId> + '_ {
+        self.tabs
+            .preview
+            .into_iter()
+            .chain(self.panes.parked.iter().filter_map(|pane| pane.bar.preview))
+    }
+
+    /// 清除文档在各窗格中的预览状态。
+    pub(in crate::app) fn forget_preview_tab(&mut self, id: DocumentId) {
+        for preview in self.preview_tabs_mut() {
+            if *preview == Some(id) {
+                *preview = None;
+            }
+        }
+    }
+
+    /// 关闭预览功能时清除各窗格中的预览状态。
+    pub(in crate::app) fn clear_preview_tabs(&mut self) {
+        for preview in self.preview_tabs_mut() {
+            *preview = None;
+        }
+    }
+
+    fn preview_tabs_mut(&mut self) -> impl Iterator<Item = &mut Option<DocumentId>> {
+        std::iter::once(&mut self.tabs.preview).chain(
+            self.panes
+                .parked
+                .iter_mut()
+                .map(|pane| &mut pane.bar.preview),
+        )
+    }
+
     /// 丢掉已经合并掉的窗格保存的标签栏、滚动条和预览。
     pub(in crate::app) fn forget_closed_panes(&mut self) {
         let alive = self.editor.panes.tree.panes();
         self.panes.parked.retain(|p| alive.contains(&p.id));
+        for pane in &mut self.panes.parked {
+            if let Some(id) = pane.bar.preview
+                && !self
+                    .editor
+                    .panes
+                    .other(pane.id)
+                    .is_some_and(|tabs| tabs.tabs.contains(&id))
+            {
+                pane.bar.preview = None;
+            }
+        }
         self.caches.minimap.get_mut().retain_panes(&alive);
         self.caches
             .sticky_cache
