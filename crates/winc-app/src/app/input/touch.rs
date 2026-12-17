@@ -118,6 +118,9 @@ pub(in crate::app) struct TouchState {
     /// 向系统命中测试提供可交互区域的句柄；窗口创建前或安装失败时为 `None`。
     #[cfg(windows)]
     pub(in crate::app) window_input: Option<crate::windows::WindowInput>,
+    /// 接收其他程序拖进窗口的文件的放下目标。窗口创建前或登记失败时为 `None`。
+    #[cfg(windows)]
+    pub(in crate::app) file_drop: Option<crate::windows::FileDrop>,
 }
 
 /// 两个手指的捏合：记下两个接触点的位置，随移动换算相对缩放。

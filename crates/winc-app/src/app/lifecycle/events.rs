@@ -112,6 +112,8 @@ impl ApplicationHandler<UserEvent> for App {
                     .with_window_icon(Some(icon.clone()))
                     .with_taskbar_icon(Some(icon));
             }
+            // 文件由窗口自己的放下目标接收（见 `crate::windows::FileDrop`）。
+            attributes = attributes.with_drag_and_drop(false);
         }
         // Wayland 的 app_id 和 X11 的 WM_CLASS 取自窗口名称，需与桌面项 `winc.desktop` 一致：
         // 任务栏、停靠栏据此找到图标并归组，窗口规则据此匹配。未设置时 Wayland 不上报 app_id。
@@ -172,6 +174,8 @@ impl ApplicationHandler<UserEvent> for App {
             });
             self.touch.window_input =
                 crate::windows::WindowInput::new(&window, self.window.controls, theme_changed);
+            self.touch.file_drop = (self.link.proxy.clone())
+                .and_then(|proxy| crate::windows::FileDrop::attach(&window, proxy));
             // 同时把窗口的圆角偏好设为圆角：标题栏由应用绘制时，系统默认不一定绘制圆角。
             self.window.corners_supported = crate::windows::request_round_corners(&window);
             crate::windows::keep_shadow(
@@ -794,6 +798,16 @@ impl App {
             UserEvent::PluginRequires(done) => {
                 self.receive_plugin_requires(*done);
             }
+            #[cfg(windows)]
+            UserEvent::FileDrag(drag) => match drag {
+                crate::windows::FileDrag::Hovered => self.hover_file(),
+                crate::windows::FileDrag::Cancelled => self.end_file_hover(),
+                crate::windows::FileDrag::Dropped(paths) => {
+                    for path in &paths {
+                        self.drop_file(path);
+                    }
+                }
+            },
             UserEvent::FolderItem(path) => self.open_path(&path),
             // 提示框对应的窗口可能已经关闭：找不到目标窗口时不打开。
             UserEvent::FocusFolder(path) => _ = self.focus_window_with(&path),

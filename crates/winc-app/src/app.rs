@@ -226,6 +226,9 @@ pub enum UserEvent {
         allow(dead_code)
     )]
     SystemThemeChanged(Theme),
+    /// 其他程序把文件拖进窗口的进展，由窗口自己的放下目标发出（见 `crate::windows::FileDrop`）。
+    #[cfg(windows)]
+    FileDrag(crate::windows::FileDrag),
     /// Linux 上桌面的窗口按钮排布变了，参数是新的排布（见 `crate::gnome`）。
     #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
     WindowControlsChanged(WindowControls),
