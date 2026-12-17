@@ -512,20 +512,13 @@ fn draw_rail(
                     LogTarget::Fetch => icons::download(frame, c, ink, clip),
                     LogTarget::CompareWorktree => icons::compare(frame, c, ink, clip),
                     LogTarget::CherryPick => {
-                        icons::menu(
-                            frame,
-                            icons::LineIcon::Own(icons::OwnIcon::Cherry),
-                            c,
-                            ink,
-                            clip,
-                        );
+                        icons::framed(frame, icons::Icon::Cherry, c, ink, clip)
                     }
                     LogTarget::Columns => icons::more(frame, c, ink, clip),
                     LogTarget::BranchesToggle => icons::sidebar(frame, c, branches_on, ink, clip),
-                    LogTarget::DetailsToggle if !parts.stacked => {
-                        icons::sidebar_right(frame, c, details_on, ink, clip);
+                    LogTarget::DetailsToggle => {
+                        icons::details_panel(frame, c, parts.stacked, details_on, ink, clip)
                     }
-                    LogTarget::DetailsToggle => icons::panel(frame, c, false, ink, clip),
                     LogTarget::LocateHead => icons::locate(frame, c, ink, clip),
                     LogTarget::BranchesExpandAll => icons::fold_files(frame, c, false, ink, clip),
                     LogTarget::BranchesCollapseAll => icons::fold_files(frame, c, true, ink, clip),
