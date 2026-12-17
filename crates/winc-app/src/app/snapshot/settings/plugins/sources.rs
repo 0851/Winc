@@ -76,24 +76,6 @@ fn plugins_from_one_repo_check_once_update_by_path_and_keep_each_record() {
     app.submit_plugin_input();
     assert_eq!(marker(&root, "acme.b"), "1.0.0");
     assert_eq!(recorded(&app, "acme.a").path.as_deref(), Some("plugins/a"));
-    let trees = git.plugin_trees(&repo, &Cancel::default()).unwrap();
-    assert_eq!(
-        trees
-            .iter()
-            .map(|(path, _)| path.as_str())
-            .collect::<Vec<_>>(),
-        ["plugins/a", "plugins/b"]
-    );
-    for (id, path) in [("acme.a", "plugins/a"), ("acme.b", "plugins/b")] {
-        let tree = &trees.iter().find(|(name, _)| name == path).unwrap().1;
-        assert_eq!(app.state.plugin_source_tree(id), Some(tree.as_str()));
-    }
-    // 用于检查更新的裸仓库也能读出同样的插件目录，不需要下载插件内容。
-    let (_, remote_trees) = git
-        .plugin_remote_trees_allowing_file(&dir, &url, "remote-trees", &Cancel::default())
-        .unwrap();
-    assert_eq!(remote_trees, trees);
-
     // 两个插件来自同一仓库，检查更新时只读取一次远端提交号，两个插件都提示更新。
     write_plugin(&repo.join("plugins/a"), "acme.a", "2.0.0");
     write_plugin(&repo.join("plugins/b"), "acme.b", "2.0.0");

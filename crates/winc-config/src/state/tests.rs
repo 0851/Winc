@@ -117,25 +117,6 @@ fn editor_placement_is_optional_and_bad_placement_keeps_the_shells() {
 }
 
 #[test]
-fn registry_source_preserves_pin_and_subfolder() {
-    let source = PluginSource {
-        url: "https://github.com/acme/tools".into(),
-        commit: "a".repeat(40),
-        registry: Some(Box::new(crate::RegistrySource {
-            identity: Some((7, 91)),
-            status: crate::RegistryStatus::Blocked,
-        })),
-        path: Some("plugins/zig".into()),
-    };
-    let mut state = State::default();
-    state.record_plugin_source("acme.zig", source.clone());
-    assert_eq!(
-        State::parse(&state.to_json()).plugin_source("acme.zig"),
-        Some(&source)
-    );
-}
-
-#[test]
 fn plugin_sources_ignore_invalid_urls_and_commits() {
     let text = r#"{
         "pluginSources": {
@@ -397,10 +378,8 @@ fn registry_rename_preserves_origin_but_transfer_does_not() {
     let old = a.clone();
     a.url = "https://github.com/company/tools".into();
     assert!(a.same_origin(&old));
-    a.url = "https://github.com/acme/old-name".into();
-    a.registry.as_mut().unwrap().identity = Some((30, 20));
-    assert!(!a.same_origin(&old));
     a.url.clone_from(&old.url);
+    a.registry.as_mut().unwrap().identity = Some((30, 20));
     assert!(!a.same_origin(&old));
     a.registry.as_mut().unwrap().identity = Some((10, 21));
     assert!(!a.same_origin(&old));

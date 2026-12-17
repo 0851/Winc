@@ -287,7 +287,7 @@ impl Index {
         self.entries.get(*self.positions.get(id)?)
     }
 
-    pub(in crate::app) fn installed_status(&self, id: &str, commit: &str) -> RegistryStatus {
+    pub(super) fn installed_status(&self, id: &str, commit: &str) -> RegistryStatus {
         let (status, revoked) = if let Some(entry) = self.entry(id) {
             (&entry.status, &entry.revoked)
         } else if let Some((status, revoked)) = self.withdrawn.get(id) {
@@ -315,7 +315,7 @@ pub(super) fn notice(status: &RegistryStatus) -> Option<String> {
     }
 }
 
-pub(in crate::app) fn parse_index(body: &[u8]) -> Result<Index, CommunityError> {
+pub(super) fn parse_index(body: &[u8]) -> Result<Index, CommunityError> {
     if body.len() > MAX_INDEX {
         return Err(invalid_index());
     }

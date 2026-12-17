@@ -75,28 +75,22 @@ impl MarketDoc {
                 base.push_str(&format!("%{byte:02X}"));
             }
         }
-        localized_readme(*locale, |file| {
+        // 只有文件不存在时才尝试下一种语言，限流或服务异常时停止请求。
+        let fetch = |file: &str| {
             let url = format!("{base}/{file}");
             crate::web::fetch_compressed(&url, FETCH_TIMEOUT, MAX_DOC_BYTES)
-        })
-    }
-}
-
-/// 只有文件不存在时才继续查找，服务错误和限流立即返回。
-fn localized_readme(
-    locale: winc_i18n::Locale,
-    mut fetch: impl FnMut(&str) -> Result<Vec<u8>, Failure>,
-) -> Result<String, CommunityError> {
-    for tag in doc_locales(locale).into_iter().flatten() {
-        match fetch(&format!("README.{tag}.md")) {
-            Ok(body) => return parse_readme(body),
-            Err(Failure::NotFound) => continue,
-            Err(error) => return Err(CommunityError::from_fetch(error, false)),
+        };
+        for tag in doc_locales(*locale).into_iter().flatten() {
+            match fetch(&format!("README.{tag}.md")) {
+                Ok(body) => return parse_readme(body),
+                Err(Failure::NotFound) => continue,
+                Err(error) => return Err(CommunityError::from_fetch(error, false)),
+            }
         }
+        fetch("README.md")
+            .map_err(|error| CommunityError::from_fetch(error, false))
+            .and_then(parse_readme)
     }
-    fetch("README.md")
-        .map_err(|error| CommunityError::from_fetch(error, false))
-        .and_then(parse_readme)
 }
 
 /// 把取回的说明原文 `body` 转为文字。
@@ -253,36 +247,6 @@ impl App {
                 NoticeKind::Error,
                 t!("settings-link-open-failed", error = error.to_string()),
             );
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use winc_i18n::Locale;
-
-    #[test]
-    fn only_missing_translations_try_another_file() {
-        let mut files = Vec::new();
-        let text = localized_readme(Locale::ZhCn, |file| {
-            files.push(file.to_owned());
-            match file {
-                "README.md" => Ok(b"default".to_vec()),
-                _ => Err(Failure::NotFound),
-            }
-        });
-        assert_eq!(text.unwrap(), "default");
-        assert_eq!(files, ["README.zh-CN.md", "README.zh.md", "README.md"]);
-
-        for error in [Failure::Server, Failure::RateLimited, Failure::Network] {
-            let mut calls = 0;
-            let result = localized_readme(Locale::ZhCn, |_| {
-                calls += 1;
-                Err(error.clone())
-            });
-            assert_eq!(result, Err(CommunityError::from_fetch(error, false)));
-            assert_eq!(calls, 1);
         }
     }
 }

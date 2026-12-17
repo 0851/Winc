@@ -216,7 +216,7 @@ pub(crate) fn fetch_with(
     timeout: u64,
     limit: Option<u64>,
 ) -> Result<Vec<u8>, Failure> {
-    request(curl(), url, headers, timeout, limit, false)
+    request(url, headers, timeout, limit, false)
 }
 
 /// 同 [`fetch`]，让 `curl` 协商压缩并自动解压。不支持压缩或使用 `wget` 时读取原文。
@@ -225,10 +225,11 @@ pub(crate) fn fetch_with(
 ///
 /// 请求失败或解压后的内容超过 `limit` 字节时返回原因。
 pub(crate) fn fetch_compressed(url: &str, timeout: u64, limit: u64) -> Result<Vec<u8>, Failure> {
-    request(curl(), url, &[], timeout, Some(limit), true)
+    request(url, &[], timeout, Some(limit), true)
 }
 
-fn curl_request(curl: &mut Command, headers: &[&str], timeout: u64, limit: Option<u64>) {
+fn curl_request(headers: &[&str], timeout: u64, limit: Option<u64>) -> Command {
+    let mut curl = curl();
     curl.args([
         "--fail",
         "--silent",
@@ -241,18 +242,18 @@ fn curl_request(curl: &mut Command, headers: &[&str], timeout: u64, limit: Optio
         curl.arg("--max-filesize").arg(limit.to_string());
     }
     curl.args(headers.iter().flat_map(|header| ["--header", header]));
+    curl
 }
 
 fn request(
-    mut curl: Command,
     url: &str,
     headers: &[&str],
     timeout: u64,
     limit: Option<u64>,
     compressed: bool,
 ) -> Result<Vec<u8>, Failure> {
+    let mut curl = curl_request(headers, timeout, limit);
     let proxied = winc_editor::proxy::configured(&curl);
-    curl_request(&mut curl, headers, timeout, limit);
     curl.arg(url).stdin(Stdio::null());
     if compressed && supports_compression() {
         curl.arg("--compressed");
@@ -358,8 +359,7 @@ pub(crate) fn fetch_secret(
     timeout: u64,
     limit: Option<u64>,
 ) -> Result<Vec<u8>, SecretFailure> {
-    let mut curl = curl();
-    curl_request(&mut curl, headers, timeout, limit);
+    let mut curl = curl_request(headers, timeout, limit);
     let proxied = winc_editor::proxy::configured(&curl);
     let spawned = curl
         .args(["--max-redirs", "0", "--config", "-"])

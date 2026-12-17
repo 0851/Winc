@@ -79,7 +79,7 @@ pub(crate) use install::{TEMP_PREFIX, cleanup_stale_temps};
 pub(in crate::app) use platforms::{matches_platform, program_arch, program_platform};
 pub(crate) use reads::ReadDirs;
 #[cfg(test)]
-pub(in crate::app) use registry::{SAMPLE as COMMUNITY_SAMPLE, parse_index};
+pub(in crate::app) use registry::SAMPLE as COMMUNITY_SAMPLE;
 #[cfg(test)]
 pub(in crate::app) use shortcuts::PluginKey;
 pub(in crate::app) use snippets::SnippetEntry;

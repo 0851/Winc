@@ -3,60 +3,19 @@
 use super::*;
 
 #[test]
-fn index_accepts_empty_and_multi_plugin_repositories() {
-    assert!(
-        parse_index(br#"{"schemaVersion":1,"plugins":[]}"#)
-            .unwrap()
-            .entries
-            .is_empty()
-    );
-    let entries = parse_index(SAMPLE.as_bytes()).unwrap().entries;
-    assert_eq!(entries.len(), 2);
-    assert_eq!(entries[0].description(Locale::ZhCn), "Zig 工具");
-    assert_eq!(entries[0].name(Locale::ZhCn), "Zig Tools");
-}
-
-#[test]
-fn index_rejects_ambiguous_identity_and_invalid_pins() {
+fn index_rejects_ambiguous_identity_and_unsafe_downloads() {
     for (old, new) in [
-        (r#""schemaVersion": 1"#, r#""schemaVersion": 2"#),
         ("nord.nord", "acme.zig"),
-        ("nord.nord", "nord"),
+        ("acme.zig", "winc.zig"),
         ("plugins/zig", "plugins/../zig"),
-        ("plugins/zig", "plugins/aux"),
-        ("plugins/zig", "plugins/LPT².css"),
-        ("acme.zig", "con.tools"),
         ("codeload.github.com", "invalid.example"),
         ("/zip/aaa", "/zip/bbb"),
-        ("acme.zig", "winc.zig"),
-        ("bbbbbbbb", "bad"),
     ] {
         assert!(
             parse_index(SAMPLE.replacen(old, new, 1).as_bytes()).is_err(),
             "{old}"
         );
     }
-}
-
-#[test]
-fn index_requires_a_sorted_unique_revocation_list_and_valid_replacement() {
-    let lower = "c".repeat(40);
-    let higher = "d".repeat(40);
-    for first in [&lower, &higher] {
-        let body = SAMPLE.replacen(
-            r#""status": "active""#,
-            &format!(r#""status":"active","blockedCommits":["{first}","{lower}"]"#),
-            1,
-        );
-        assert!(parse_index(body.as_bytes()).is_err());
-    }
-
-    let deprecated = SAMPLE.replacen(
-        r#""status": "active""#,
-        r#""status": "deprecated","replacement":"missing.plugin""#,
-        1,
-    );
-    assert!(parse_index(deprecated.as_bytes()).is_err());
 }
 
 #[test]

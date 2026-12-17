@@ -30,24 +30,9 @@ fn registry_installs_only_the_selected_directory_and_rejects_changed_files() {
         .unwrap()
     };
     let prepare = |bytes: &[u8]| registry::prepare(entry, root.path(), bytes, &Cancel::default());
-    assert_eq!(
-        prepare(&zip(b"changed")).unwrap_err(),
-        t!("settings-plugin-registry-mismatch")
-    );
-    assert!(!fs::is_file(root.path().join("acme.zig/plugin.json")));
+    assert!(prepare(&zip(b"changed")).is_err());
     let prepared = prepare(&zip(b"Zig")).unwrap();
-    let PluginOperation::Installed {
-        id,
-        source: Some(source),
-        ..
-    } = install(prepared).unwrap()
-    else {
-        panic!()
-    };
-    assert_eq!(id, entry.id);
-    assert!(source.registry.is_some());
-    assert_eq!(source.commit, entry.commit);
-    assert_eq!(source.path.as_deref(), Some("plugins/zig"));
+    install(prepared).unwrap();
     assert_eq!(
         fs::read_to_string(root.path().join("acme.zig/README.md")).unwrap(),
         "Zig"

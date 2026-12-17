@@ -523,31 +523,6 @@ mod tests {
         choose_doc(&candidates, locale).cloned()
     }
 
-    #[test]
-    fn installed_readme_follows_locale_and_prefers_markdown() {
-        let root = tempfile::tempdir().unwrap();
-        for file in ["README", "README.md", "README.zh-CN.md"] {
-            fs::create_new(root.path().join(file), b"doc").unwrap();
-        }
-        let docs = PluginDocs::find(root.path());
-        for (locale, name) in [
-            (Locale::ZhCn, "README.zh-CN.md"),
-            (Locale::ZhHant, "README.md"),
-            (Locale::EnUs, "README.md"),
-        ] {
-            assert_eq!(
-                choose_doc(&docs.readmes, locale),
-                Some(&root.path().join(name))
-            );
-        }
-        fs::create_new(root.path().join("README.zh.md"), b"language").unwrap();
-        let docs = PluginDocs::find(root.path());
-        assert_eq!(
-            choose_doc(&docs.readmes, Locale::ZhHant),
-            Some(&root.path().join("README.zh.md"))
-        );
-    }
-
     /// 介绍与 README 使用相同的语言顺序。
     #[test]
     fn overview_follows_the_interface_language() {

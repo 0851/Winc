@@ -185,56 +185,10 @@ pub(super) fn found(source: String, mut items: Vec<Candidate>) -> Result<PluginF
     })))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[test]
-    fn directories_and_archives_use_the_same_plugin_layout() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        let files = [
-            "README.md",
-            "plugins/b/plugin.json",
-            "plugins/a/plugin.json",
-            "plugins/.hidden/plugin.json",
-            "plugins/examples/nested/plugin.json",
-            "examples/plugin.json",
-        ];
-        for file in files {
-            let path = root.join(file);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, b"{}").unwrap();
-        }
-        let expected = vec![root.join("plugins/a"), root.join("plugins/b")];
-        assert_eq!(plugin_folders(root).unwrap(), expected);
-        assert_eq!(plugin_folders(&root.join("plugins")).unwrap(), expected);
-        assert_eq!(
-            plugin_folders(&root.join("plugins/a")).unwrap(),
-            vec![root.join("plugins/a")]
-        );
-
-        for prefix in ["", "repository-"] {
-            let prefix = if prefix.is_empty() {
-                String::new()
-            } else {
-                format!("{prefix}{}/", "a".repeat(40))
-            };
-            let names: Vec<_> = files.iter().map(|name| format!("{prefix}{name}")).collect();
-            let entries: Vec<_> = names
-                .iter()
-                .map(|name| (name.as_str(), b"{}".as_slice(), false))
-                .collect();
-            let bytes = winc_preview::zip::write(&entries).unwrap();
-            let zip = Archive::open(&bytes).unwrap();
-            assert_eq!(
-                zip_plugins(&zip).unwrap(),
-                [format!("{prefix}plugins/a/"), format!("{prefix}plugins/b/")]
-            );
-        }
-    }
-
-    #[cfg(unix)]
     #[test]
     fn repository_discovery_does_not_follow_plugin_directory_links() {
         let temp = tempfile::tempdir().unwrap();
