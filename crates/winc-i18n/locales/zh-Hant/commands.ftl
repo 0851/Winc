@@ -322,6 +322,7 @@ cmd-git-compare-with-previous = Git：與上一版本比較
 cmd-git-selection-history = Git：顯示所選程式碼的歷史
 cmd-git-blame = Git：逐行追溯
 cmd-show-commit = Git：提交…
+cmd-git-focus-changes = Git：聚焦變更清單
 cmd-git-revert-change = Git：回滾游標處的更改
 cmd-toggle-terminal = 聚焦或隱藏終端機
 cmd-toggle-terminal-panel = 終端機：顯示或隱藏面板

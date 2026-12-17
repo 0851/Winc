@@ -735,6 +735,7 @@ impl App {
             }
             GitRevertChange => self.revert_change_at_caret(),
             ShowCommit => self.show_commit(),
+            GitFocusChanges => self.focus_commit_list(),
             ShowOutline => self.show_outline(),
             ToggleTerminal => self.toggle_terminal(),
             ToggleTerminalPanel => self.click_terminal_button(),
@@ -866,6 +867,7 @@ impl App {
                 return matches!(self.focus, Focus::Editor | Focus::Picker)
                     && self.diff_source_path().is_some();
             }
+            Action::GitFocusChanges if self.git.root.is_none() => return false,
             Action::RunConfiguration
             | Action::EditProjectSnippets
             | Action::CollapseAllFolders

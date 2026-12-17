@@ -1436,24 +1436,20 @@ impl App {
         ((rows + 1.0) * COMMIT_ROW - list).max(0.0)
     }
 
-    /// 打开提交视图（⌃⇧G），焦点放进提交信息。
-    pub(in crate::app) fn show_commit(&mut self) {
-        // 不是仓库：仍然打开提交视图，那里写明原因并给出初始化和克隆的入口；没有可以写的提交
-        // 信息，焦点不动。
-        if self.git.root.is_none() {
-            if !self.panels.sidebar.visible {
-                self.set_sidebar(true);
-            }
-            self.set_sidebar_view(crate::layout::SidebarView::Commit);
-            self.request_redraw();
-            return;
-        }
-        if !self.panels.sidebar.visible {
-            self.set_sidebar(true);
-        }
+    /// 显示提交侧栏，必要时展开侧栏。
+    fn show_commit_sidebar(&mut self) {
+        self.set_sidebar(true);
         self.set_sidebar_view(crate::layout::SidebarView::Commit);
-        self.git_refresh();
-        self.set_focus(self.commit_view_focus());
+    }
+
+    /// 打开提交视图，提交卡片可见时聚焦提交信息。
+    pub(in crate::app) fn show_commit(&mut self) {
+        self.show_commit_sidebar();
+        // 没有仓库时仍显示初始化和克隆的入口。
+        if self.git.root.is_some() {
+            self.git_refresh();
+            self.set_focus(self.commit_view_focus());
+        }
         self.request_redraw();
     }
 }

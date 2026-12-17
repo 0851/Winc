@@ -568,11 +568,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     (TogglePreview, &[], &["markdown.showPreview"]),
     (ToggleReadOnly, &["ToggleReadOnlyAttribute"], &[]),
     (ShowCommit, &["CheckinProject"], &["workbench.view.scm"]),
-    (
-        GitShowChanges,
-        &["ActivateCommitToolWindow"],
-        &["workbench.view.scm"],
-    ),
+    (GitFocusChanges, &["ActivateCommitToolWindow"], &[]),
     (ChangesShowDiff, &["Compare.SameVersion", "ShowDiff"], &[]),
     (ChangesOpenSource, &["EditSource"], &[]),
     (DiffOpenSource, &["EditSource"], &["git.openFile"]),

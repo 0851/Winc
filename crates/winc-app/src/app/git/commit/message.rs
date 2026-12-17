@@ -29,15 +29,7 @@ impl App {
             Key::Named(NamedKey::Enter) if cmd => self.git_commit(),
             Key::Named(NamedKey::Enter) => self.edit_field(|f| f.insert("\n")),
             // 提交信息不接受制表符，因此 `Tab` 移到改动列表；列表中按 `Tab` 返回提交信息。
-            Key::Named(NamedKey::Tab) if !cmd => {
-                self.ime.field_preedit.clear();
-                self.set_focus(Focus::CommitList);
-                if self.git.commit.selected.is_none()
-                    && let Some(first) = self.commit_files().into_iter().next()
-                {
-                    self.select_commit_file(first);
-                }
-            }
+            Key::Named(NamedKey::Tab) if !cmd => self.focus_commit_list(),
             Key::Named(NamedKey::Escape) => {
                 self.ime.field_preedit.clear();
                 if self.editor.active.is_some() {

@@ -469,6 +469,8 @@ pub enum Action {
     GitSelectionHistory,
     GitBlame,
     ShowCommit,
+    /// 打开提交视图并聚焦改动文件列表。
+    GitFocusChanges,
     GitRevertChange,
     ToggleTerminal,
     /// 显示或隐藏终端面板，与焦点位置无关。

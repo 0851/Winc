@@ -322,6 +322,7 @@ cmd-git-compare-with-previous = Git: Compare with Previous Version
 cmd-git-selection-history = Git: Show History for Selection
 cmd-git-blame = Git: Blame
 cmd-show-commit = Git: Commit…
+cmd-git-focus-changes = Git: Focus Changes
 cmd-git-revert-change = Git: Roll Back Change at Cursor
 cmd-toggle-terminal = Focus or Hide Terminal
 cmd-toggle-terminal-panel = Terminal: Show or Hide Panel

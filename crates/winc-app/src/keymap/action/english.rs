@@ -325,6 +325,7 @@ impl Action {
             GitSelectionHistory => "Git: Show History for Selection",
             GitBlame => "Git: Toggle Blame",
             ShowCommit => "Git: Commit",
+            GitFocusChanges => "Git: Focus Changes",
             GitRevertChange => "Git: Revert Change",
             ToggleTerminal => "Toggle Terminal",
             ToggleTerminalPanel => "Terminal: Toggle Panel",
