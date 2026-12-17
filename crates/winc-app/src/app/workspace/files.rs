@@ -66,6 +66,8 @@ pub struct TabHit {
 /// 标签栏的滚动位置，以及绘制时记录的几何信息，供点击和滚轮使用。
 #[derive(Debug, Default)]
 pub struct TabBar {
+    /// 当前窗格的预览标签，见 [`App::preview_index`]。
+    pub(in crate::app) preview: Option<DocumentId>,
     /// 标签的可见范围；放不下全部标签时，右侧为新建按钮和「⌄」留出位置。
     pub view: Rect,
     /// 新建按钮的矩形。
@@ -210,20 +212,22 @@ impl App {
         self.config.close_tab_on_double_click == Some(true)
     }
 
-    /// 返回预览标签的序号；未启用预览标签、预览标签已固定、已关闭或已修改时为 `None`。
+    /// 返回前台窗格中预览标签的序号；未启用预览标签、预览标签不在前台窗格、已固定、已关闭或已修改时
+    /// 为 `None`。
     ///
     /// 修改过（有可撤销或重做的修改）的预览标签成为普通标签，撤销修改后仍是普通标签。
     pub(crate) fn preview_index(&self) -> Option<usize> {
-        let id = self.preview_tab.filter(|_| self.preview_on_click())?;
-        let index = self.editor.index_of(id)?;
+        let id = self.tabs.preview.filter(|_| self.preview_on_click())?;
+        let index = self.tab_index(id)?;
         let doc = &self.editor.documents[index];
         (!doc.is_pinned() && !doc.history.has_changes()).then_some(index)
     }
 
     /// 第 `index` 个标签是预览标签时，使其成为普通标签。
     pub(in crate::app) fn keep_tab(&mut self, index: usize) {
-        if self.preview_index() == Some(index) {
-            self.preview_tab = None;
+        if let Some(tab) = self.editor.tabs().get(index)
+            && self.forget_preview_tab(tab.id)
+        {
             self.queue_recent_file(index);
             self.request_redraw();
         }
@@ -328,10 +332,10 @@ impl App {
         opened: Option<winc_editor::Opened>,
         lsp_source: Option<LspSource>,
     ) {
-        let replace = self.preview_index();
+        let replace = self.preview_index().map(|at| self.editor.documents[at].id);
         if replace.is_none()
-            && let Some(id) = self.preview_tab.take()
-            && let Some(index) = self.editor.index_of(id)
+            && let Some(id) = self.tabs.preview.take()
+            && let Some(index) = self.tab_index(id)
             && self.editor.documents[index].history.has_changes()
         {
             self.queue_recent_file(index);
@@ -350,19 +354,17 @@ impl App {
             self.record_lsp_origin(id, source);
         }
         // 从别的窗格带入固定标签时，原标签的下标可能已经改变。
-        if added && let Some(old) = startup.and_then(|old| self.editor.index_of(old)) {
-            self.replace_preview_tab(old, index);
+        if added {
+            let old = startup.or(replace.filter(|_| preview && !pinned));
+            if let Some(old) = old.and_then(|old| self.tab_index(old)) {
+                self.replace_preview_tab(old, index);
+            }
         }
         if !preview || pinned {
             // 以其他方式打开预览标签中的文件时，该标签成为普通标签。
-            if self.preview_tab == Some(id) {
-                self.preview_tab = None;
-            }
+            self.forget_preview_tab(id);
         } else if added {
-            if let Some(old) = replace {
-                self.replace_preview_tab(old, index);
-            }
-            self.preview_tab = Some(id);
+            self.tabs.preview = Some(id);
         }
         if let Some(opened) = opened
             && let Some(job) = self.editor.active.and_then(|at| self.editor.begin_load(at))
@@ -1001,7 +1003,11 @@ impl App {
 
     /// 开启「自动保存」时，在切换离开之前保存当前文档。
     fn auto_save_active(&mut self) {
-        if let Some(id) = self.editor.active().map(|d| d.id) {
+        if let Some(id) = self
+            .diff_navigation_doc()
+            .or_else(|| self.editor.active())
+            .map(|d| d.id)
+        {
             self.auto_save(&[id]);
         }
     }

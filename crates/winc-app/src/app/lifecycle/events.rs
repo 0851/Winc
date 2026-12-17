@@ -477,6 +477,7 @@ impl App {
                     self.update_terminal_link();
                 }
                 self.update_text_link();
+                self.text_drag_modifiers_changed();
                 // 按住主修饰键时行尾追溯标注变为链接。
                 if matches!(self.pointer.hover, Hover::InlineBlame(_)) {
                     self.update_cursor_icon();
@@ -710,7 +711,8 @@ impl App {
             | UserEvent::Replaced
             | UserEvent::Wrapped
             | UserEvent::Compared
-            | UserEvent::FilesCompared) => self.finished(done),
+            | UserEvent::FilesCompared
+            | UserEvent::RelatedFound) => self.finished(done),
             UserEvent::Rediffed => self.poll_rediffs(),
             UserEvent::HexFetched => self.request_redraw(),
             UserEvent::Outline => self.poll_outline(),

@@ -445,6 +445,70 @@ fn compare_commit_with_worktree_opens_editable_diff() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 按住 Shift 选择跨分支提交时，详情汇总整个选中区间的改动。
+#[test]
+fn selecting_a_log_range_across_branches_merges_its_changes() {
+    let Some((mut app, root)) = history_app("git-log-branch-range", 10, false) else {
+        return;
+    };
+    assert!(show_all_log(&mut app));
+    let id = app.log_doc().unwrap().id;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !app.log_view().is_some_and(|view| view.complete) {
+        app.load_log(id);
+        paint(&mut app);
+        assert!(
+            Instant::now() < deadline,
+            "log history did not finish loading"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let view = app.log_view().unwrap();
+    let row = |subject: &str| {
+        view.commits
+            .iter()
+            .position(|commit| commit.subject == subject)
+            .unwrap()
+    };
+    let (top, bottom) = (row("配置：加入调试开关"), row("登录：失败三次后锁定"));
+    assert!(top < bottom);
+    assert!(
+        (top..bottom).any(|i| view.commits[i].parents.first() != Some(&view.commits[i + 1].oid)),
+        "the selected rows should cross a branch"
+    );
+
+    app.select_log_row(top);
+    app.extend_log_selection(bottom);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app
+        .log_view()
+        .and_then(|view| view.compare.as_ref())
+        .and_then(|compare| compare.files.as_ref())
+        .is_none()
+    {
+        paint(&mut app);
+        assert!(
+            Instant::now() < deadline,
+            "merged commit changes did not load"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let view = app.log_view().unwrap();
+    let compare = view.compare.as_ref().unwrap();
+    assert_eq!(compare.commits, Some(bottom - top + 1));
+    let files = compare.files.as_ref().unwrap();
+    for path in ["src/config.rs", "src/main.rs", "README.md", "src/login.rs"] {
+        assert!(
+            files.iter().any(|file| file.path == root.join(path)),
+            "merged changes should include {path}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Git 日志左侧竖栏渲染全部 10 个按钮，支持一键定位 HEAD 及全部展开/折叠分支树。
 #[test]
 fn log_left_rail_locates_head_and_folds_branch_tree() {
@@ -601,4 +665,147 @@ fn git_refresh_log_action_scoped_to_log_view_and_bound_in_presets() {
 
     let _ = std::fs::remove_dir_all(&wt_dir);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn reloading_log_keeps_a_selected_commit_beyond_the_first_batch() {
+    use std::fmt::Write as _;
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let root = search_folder("git-log-refresh-selected-old");
+    if !make_repo(&root) {
+        return;
+    }
+    // 一次创建足以跨过日志分页边界的线性历史，避免为每条提交单独启动 Git。
+    let mut history = String::new();
+    for index in 0..510 {
+        let message = format!("history-{index}");
+        let timestamp = 1_700_000_000 + index;
+        writeln!(
+            history,
+            "commit refs/heads/history-test\nmark :{}\ncommitter Tester <tester@example.com> {timestamp} +0000\ndata {}\n{message}",
+            index + 1,
+            message.len()
+        )
+        .unwrap();
+        if index == 0 {
+            history.push_str("from refs/heads/main\n");
+        } else {
+            writeln!(history, "from :{index}").unwrap();
+        }
+        history.push('\n');
+    }
+    history.push_str("reset refs/heads/main\nfrom :510\n\n");
+    let mut import = Command::new(git_program())
+        .arg("-C")
+        .arg(&root)
+        .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    import
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(history.as_bytes())
+        .unwrap();
+    assert!(import.wait().unwrap().success());
+    git_in(&root, &["branch", "-D", "history-test"]);
+    let Some((mut app, root)) = open_git_app(&root, false) else {
+        return;
+    };
+    assert!(show_all_log(&mut app));
+    let id = app.log_doc().unwrap().id;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !app.log_view().is_some_and(|view| view.complete) {
+        app.load_log(id);
+        paint(&mut app);
+        assert!(
+            Instant::now() < deadline,
+            "log history did not finish loading"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let view = app.log_view().unwrap();
+    let row = view.commits.len() - 6;
+    let oid = view.commits[row].oid.clone();
+    app.select_log_row(row);
+    assert_eq!(
+        app.log_view().and_then(|view| view.selected_oid()),
+        Some(oid.as_str())
+    );
+
+    app.reload_log(id);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while app.log_view().and_then(|view| view.selected_oid()) != Some(oid.as_str()) {
+        paint(&mut app);
+        assert!(
+            Instant::now() < deadline,
+            "reload did not restore selected commit, target={oid}, current={:?}, rows={}, complete={}, error={:?}",
+            app.log_view().and_then(|view| view.selected_oid()),
+            app.log_view().map_or(0, |view| view.commits.len()),
+            app.log_view().is_some_and(|view| view.complete),
+            app.log_view().and_then(|view| view.error.as_deref())
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn log_image_diff_keeps_the_old_preview_when_the_new_image_is_corrupt() {
+    let root = search_folder("git-log-image-diff");
+    if !make_repo(&root) {
+        return;
+    }
+    let path = root.join("image.png");
+    write_png(
+        &path,
+        &Snapshot {
+            pixels: vec![0xff_336699; 6],
+            width: 3,
+            height: 2,
+        },
+    )
+    .unwrap();
+    git_in(&root, &["add", "image.png"]);
+    git_in(&root, &["commit", "-qm", "add image"]);
+    fs::write(&path, b"invalid image").unwrap();
+    git_in(&root, &["commit", "-qm", "break image", "--", "image.png"]);
+    let Some((mut app, root)) = open_git_app(&root, false) else {
+        return;
+    };
+
+    assert!(show_all_log(&mut app));
+    let row = app
+        .log_view()
+        .unwrap()
+        .commits
+        .iter()
+        .position(|commit| commit.subject == "break image")
+        .unwrap();
+    app.select_log_row(row);
+    app.run_log_file_command(MenuCommand::GitShowDiff, 0, path.clone());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let view = loop {
+        app.poll_git();
+        if let Some(view) = app.editor.active().and_then(|doc| doc.diff.as_deref()) {
+            break view;
+        }
+        assert!(Instant::now() < deadline, "image diff did not open");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let image = view.image.as_ref().unwrap();
+    let old = image.sides[0].picture().unwrap();
+    assert_eq!((old.width, old.height), (3, 2));
+    assert!(matches!(
+        &image.sides[1],
+        winc_editor::diff_view::ImageSide::Unavailable(_)
+    ));
+    assert_eq!(view.file_path(), Some(path.as_path()));
+    assert!(view.editable_path(0).is_none() && view.editable_path(1).is_none());
+    let _ = fs::remove_dir_all(&root);
 }

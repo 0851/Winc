@@ -335,6 +335,38 @@ pub struct ReadSelection {
     pub range: (usize, usize),
 }
 
+/// 图片差异中一侧的预览内容。
+#[derive(Debug)]
+pub enum ImageSide {
+    /// 该版本没有这个文件。
+    Missing,
+    /// 该版本中的图片无法显示。
+    Unavailable(String),
+    /// 解码后的图片。
+    Picture(winc_preview::image::Picture),
+}
+
+impl ImageSide {
+    /// 返回解码成功的图片。
+    pub fn picture(&self) -> Option<&winc_preview::image::Picture> {
+        match self {
+            Self::Picture(picture) => Some(picture),
+            _ => None,
+        }
+    }
+}
+
+/// 图片文件的并排差异，按修改前、修改后的顺序保存。
+#[derive(Debug)]
+pub struct ImageDiff {
+    /// 两个版本的图片。
+    pub sides: [ImageSide; 2],
+    /// 两个版本的文件内容完全相同。
+    pub same: bool,
+    /// 按适应窗格缩放；关闭时按原始像素尺寸定位。
+    pub fit: bool,
+}
+
 /// 两个文件的比较来源。版本包含文档标识，关闭再打开时也能判断内容是否需要更新。
 #[derive(Debug)]
 pub struct FilePair {
@@ -410,9 +442,9 @@ pub struct DiffView {
     ///
     /// 版本号变化时用 [`DiffView::set_new_text`] 重新比较。
     pub source: Option<u64>,
-    /// 光标是否位于右侧：为 `true` 时输入的文字写入右侧对应的文档。
-    pub editing: bool,
-    /// 只读一侧的选区：左侧总是只读，右侧不是工作区中的文件（历史版本、已删除的文件）时同样只读。
+    /// 光标所在的文件侧。输入交给该侧对应的文档。
+    pub editing: Option<usize>,
+    /// 尚未交给源文档的选区。
     ///
     /// 没有时为 `None`。
     pub read_selection: Option<ReadSelection>,
@@ -436,6 +468,8 @@ pub struct DiffView {
     ///
     /// 多个文件的差异上下排在一起时用：每段改动在较短的一侧留空，整段内容不随滚动错位。
     pub aligned: bool,
+    /// 图片文件的并排预览：两侧是修改前后的图片；文字差异时为 `None`。
+    pub image: Option<Box<ImageDiff>>,
 }
 
 /// 差异标题栏上方的提交说明条的内容。
@@ -490,7 +524,7 @@ impl DiffView {
             pinned: None,
             widest: std::cell::Cell::new(None),
             source: None,
-            editing: false,
+            editing: None,
             read_selection: None,
             keys,
             repo_path: None,
@@ -500,6 +534,7 @@ impl DiffView {
             panel_shown: 1.0,
             blamed: [false; 2],
             aligned: false,
+            image: None,
         };
         view.layout();
         view
@@ -607,6 +642,14 @@ impl DiffView {
     ///
     /// 沿用光标是否在右侧、是否折叠等设置；改动的段数不变时，已展开的折叠保持展开。
     pub fn inherit(&mut self, old: &DiffView) {
+        if self.image.is_some() {
+            if self.file_path() == old.file_path()
+                && let (Some(image), Some(old)) = (&mut self.image, &old.image)
+            {
+                image.fit = old.fit;
+            }
+            return;
+        }
         self.editing = old.editing;
         self.pinned.clone_from(&old.pinned);
         // 选区所在一侧的文本未变（例如 `HEAD` 未变）时选区仍然有效。
@@ -887,14 +930,14 @@ impl DiffView {
 
     /// 是否单栏显示。
     pub fn is_unified(&self) -> bool {
-        self.unified
+        self.image.is_none() && self.unified
     }
 
     /// 切换单栏显示与并排显示。
     ///
     /// 滚动位置的换算方式随之改变，调用方负责换算滚动位置。
     pub fn set_unified(&mut self, on: bool) {
-        if self.unified != on {
+        if self.image.is_none() && self.unified != on {
             self.unified = on;
             self.layout();
         }
@@ -1042,6 +1085,23 @@ impl DiffView {
         }
     }
 
+    /// 可供编辑的一侧对应的文件。Git 的历史版本和暂存区没有可写的路径。
+    pub fn editable_path(&self, side: usize) -> Option<&std::path::Path> {
+        if self.side(side).missing {
+            return None;
+        }
+        match &self.file_pair {
+            Some(pair) => Some(&pair.paths[side]),
+            None if side == RIGHT => self.new.path.as_deref(),
+            None => None,
+        }
+    }
+
+    /// 当前接收编辑命令的源文件。
+    pub fn editing_path(&self) -> Option<&std::path::Path> {
+        self.editable_path(self.editing?)
+    }
+
     /// 返回只读一侧的光标：（所在侧，字符偏移），位于选区的终点。
     ///
     /// 没有选区，或该侧没有内容（文件不存在、已删除）时返回 `None`。
@@ -1100,7 +1160,10 @@ impl DiffView {
 
     /// 两侧是否没有改动；逐行比较时不区分换行符的写法，只有换行符不同时同样为 `true`。
     pub fn is_identical(&self) -> bool {
-        self.hunks.is_empty()
+        match &self.image {
+            Some(image) => image.same,
+            None => self.hunks.is_empty(),
+        }
     }
 
     /// 返回（新增行数，删除行数），即右侧改动中的行数与左侧改动中的行数。

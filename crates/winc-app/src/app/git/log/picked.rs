@@ -41,14 +41,14 @@ impl App {
             view.anchor = Some(if focus == top { bottom } else { top });
             self.compare_selected_range();
         } else {
-            view.marked = rows;
-            self.merge_log_marked();
+            view.marked = rows.clone();
+            self.merge_log_rows(rows);
         }
         self.request_redraw();
     }
 
-    /// 合并查看 `LogView::marked` 里的几个提交：改动的文件取回来再合并，已经读过的详情直接用。
-    fn merge_log_marked(&mut self) {
+    /// 合并查看 `rows` 中各个提交的改动；已经读过的详情直接使用。
+    pub(super) fn merge_log_rows(&mut self, rows: Vec<usize>) {
         let Some(doc) = self.log_doc_mut() else {
             return;
         };
@@ -56,7 +56,8 @@ impl App {
         let Some(view) = doc.log.as_deref_mut() else {
             return;
         };
-        let commits: Vec<(String, Option<String>)> = (view.marked.iter())
+        let commits: Vec<(String, Option<String>)> = rows
+            .iter()
             .filter_map(|&row| view.commits.get(row))
             .map(|c| (c.oid.clone(), c.parents.first().cloned()))
             .collect();

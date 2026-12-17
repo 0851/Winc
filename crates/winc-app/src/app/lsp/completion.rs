@@ -12,7 +12,7 @@ use winc_editor::symbols::SymbolKind;
 use winc_i18n::t;
 use winc_lsp::{
     Completion, CompletionEdit, CompletionItem, CompletionLabelDetails, CompletionTrigger,
-    PositionEncoding, Request, TextEdit,
+    InteractiveRequest, PositionEncoding, Request, ServerCommand, TextEdit,
 };
 
 use super::features::{Feature, Lane};
@@ -141,6 +141,10 @@ pub(super) struct Resolving {
     /// 插入主编辑之后的文档版本。此后没有其他修改时，附加修改并入同一个撤销单元；
     /// 主编辑没有改变文本时为 `None`，附加修改单独成为一个撤销单元。
     applied: Option<u64>,
+    /// 给出候选的服务器。
+    source: ServerKey,
+    /// 候选原有的命令，应答中没有命令时执行它。
+    command: Option<ServerCommand>,
 }
 
 /// 等待服务器补齐插入文本和附加修改的片段候选。
@@ -149,6 +153,8 @@ pub(super) struct ResolvingSnippet {
     origin: Origin,
     cursor: Cursor,
     item: CompletionItem,
+    /// 给出候选的服务器。
+    source: ServerKey,
 }
 
 /// 语言服务器的补全列表状态。
@@ -688,6 +694,7 @@ impl App {
                 origin: origin.clone(),
                 cursor,
                 item: item.clone(),
+                source: source.0.clone(),
             };
             let feature = Feature::ResolveSnippet(Box::new(pending));
             if self.request_lsp_to(cursor.doc, source.0.clone(), feature, move |_, _| {
@@ -696,10 +703,12 @@ impl App {
                 return;
             }
         }
+        let command = item.command.clone();
         let Some((accepted, span, applied)) = self.apply_lsp_completion(&origin, cursor, item)
         else {
             return;
         };
+        let mut waiting = false;
         if let Some(request) = request {
             let resolving = Resolving {
                 origin,
@@ -708,12 +717,61 @@ impl App {
                 accepted,
                 span,
                 applied,
+                source: source.0.clone(),
+                command: command.clone(),
             };
             let feature = Feature::ResolveCompletion(Box::new(resolving));
-            self.request_lsp_to(cursor.doc, source.0, feature, move |_, _| {
+            waiting = self.request_lsp_to(cursor.doc, source.0.clone(), feature, move |_, _| {
                 Some(Request::Resolve(Box::new(request.clone())))
             });
         }
+        if !waiting {
+            self.execute_completion_command(cursor.doc, &source.0, command);
+        }
+    }
+
+    /// 候选的编辑应用之后，按给出候选的服务器的会话执行候选附带的命令。
+    ///
+    /// 只执行服务器在 `executeCommandProvider.commands` 中声明的命令，其余命令不发给服务器。
+    /// 命令发出之前先发出文档尚未同步的修改，使服务器基于插入后的文本计算结果。
+    fn execute_completion_command(
+        &mut self,
+        id: DocumentId,
+        key: &ServerKey,
+        command: Option<ServerCommand>,
+    ) {
+        let Some(command) = command else {
+            return;
+        };
+        let owner = self.lsp_owner();
+        let hub = self.lsp_hub();
+        let mut hub = hub.borrow_mut();
+        let declared = hub
+            .get(key)
+            .filter(|server| !server.stopping)
+            .and_then(|server| server.caps.as_ref())
+            .is_some_and(|caps| caps.interactive.commands.contains(&command.name));
+        if !declared {
+            return;
+        }
+        let Some(doc) = (self.editor.document_mut(id))
+            .filter(|doc| doc.lsp_attached() && !doc.in_provisional())
+        else {
+            return;
+        };
+        let Some(record) = (self.lsp.sessions.get_mut(key))
+            .and_then(|session| session.documents.get_mut(&doc.id))
+            .filter(|record| doc.lsp_attached_to(record.server))
+        else {
+            return;
+        };
+        if record.revision != doc.revision
+            && let Some(client) = hub.get(key).and_then(|server| server.client.as_ref())
+        {
+            send_changes(client, doc, record);
+        }
+        let request = Request::Interactive(InteractiveRequest::Execute(command));
+        hub.request(key, owner, record.uri.clone(), doc.revision, request);
     }
 
     /// 用一个事务应用候选的主编辑和已有的附加修改。
@@ -812,6 +870,7 @@ impl App {
             origin,
             cursor,
             mut item,
+            source,
         } = pending;
         if self.completion_cursor() != Some(cursor) {
             return;
@@ -821,20 +880,48 @@ impl App {
         {
             item.text_edit = item.text_edit.or(resolved.text_edit);
             item.insert_text = item.insert_text.or(resolved.insert_text);
+            item.command = resolved.command.or(item.command);
             if item.additional_text_edits.is_empty() {
                 item.additional_text_edits = resolved.additional_text_edits;
             }
         }
-        self.apply_lsp_completion(&origin, cursor, item);
+        let command = item.command.clone();
+        if self.apply_lsp_completion(&origin, cursor, item).is_some() {
+            self.execute_completion_command(cursor.doc, &source, command);
+        }
+    }
+
+    /// 应用延迟补充的附加修改，随后执行候选的命令。应答中没有命令或应答失败时使用候选原有的命令。
+    pub(super) fn lsp_completion_resolved(
+        &mut self,
+        mut resolving: Resolving,
+        from: PositionEncoding,
+        mut item: Option<CompletionItem>,
+    ) {
+        let command = item
+            .as_mut()
+            .and_then(|item| item.command.take())
+            .or_else(|| resolving.command.take());
+        // 命令参数由服务器解释，无法像附加编辑的位置一样映射过其后的修改（包括撤销）。
+        let command_revision = resolving.applied.unwrap_or(resolving.revision);
+        let command = command.filter(|_| {
+            self.editor
+                .document(resolving.doc)
+                .is_some_and(|doc| doc.revision == command_revision)
+        });
+        if let Some(item) = item {
+            self.apply_resolved_edits(&resolving, from, item);
+        }
+        self.execute_completion_command(resolving.doc, &resolving.source, command);
     }
 
     /// 应用服务器延迟补充的附加修改，范围逐次映射过接受候选之后的每一次修改。
     ///
     /// 范围与其中某次修改相交、其间的修改无法逐次换算（多个光标、重新读取），或与主编辑重叠时
     /// 丢弃整组附加修改，不修改文档。
-    pub(super) fn lsp_completion_resolved(
+    fn apply_resolved_edits(
         &mut self,
-        resolving: Resolving,
+        resolving: &Resolving,
         from: PositionEncoding,
         item: CompletionItem,
     ) -> Option<()> {

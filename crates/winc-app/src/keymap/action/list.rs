@@ -17,6 +17,7 @@ pub const ACTIONS: &[Action] = {
         GoToDeclaration,
         GoToTypeDefinition,
         SwitchHeaderSource,
+        GoToRelatedFile,
         OpenLink,
         FindReferences,
         GoBack,
@@ -276,6 +277,7 @@ pub const ACTIONS: &[Action] = {
         ToggleReadOnly,
         ToggleReadOnlyAll,
         ShowCommit,
+        GitFocusChanges,
         GitShowChanges,
         GitShowAllChanges,
         GitToggleCombinedDiff,
@@ -380,5 +382,6 @@ pub const ACTIONS: &[Action] = {
         NextDiffFile,
         PreviousDiffFile,
         ToggleDiffLayout,
+        DiffOpenSource,
     ]
 };

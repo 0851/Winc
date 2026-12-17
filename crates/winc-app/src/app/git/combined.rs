@@ -40,6 +40,9 @@ const RUNNING: usize = 2;
 /// 段头那一行的高度（逻辑像素），与提交视图的文件行相近。上方的间隔见 [`App::combined_gap`]。
 pub(crate) const SECTION_ROW: f32 = 32.0;
 
+/// 图片段正文的高度（显示行）。绘制时始终按这个高度排版。
+pub(crate) const IMAGE_SECTION_ROWS: f64 = 18.0;
+
 /// 跳到一处更改后，它的第一行离视口顶边几行：与差异标签打开时的位置相同。
 const LEAD: f64 = 3.0;
 
@@ -86,7 +89,7 @@ pub(super) type FileStamp = (u64, Option<winc_backend::fs::Stamp>);
 
 /// `a` 与 `b` 两侧的内容是否都相同。
 fn same_text(a: &DiffView, b: &DiffView) -> bool {
-    a.old.text == b.old.text && a.new.text == b.new.text
+    a.image.is_none() && b.image.is_none() && a.old.text == b.old.text && a.new.text == b.new.text
 }
 
 /// 本机文件 `path` 现在的大小和修改时间；远端的文件、取不到时为 `None`（每次都重新比较）。
@@ -104,6 +107,7 @@ impl Section {
         match &self.body {
             _ if self.folded => 0.0,
             Body::Waiting => 1.0,
+            Body::Ready(view) if view.image.is_some() => IMAGE_SECTION_ROWS,
             Body::Ready(view) => view.scroll_rows() as f64,
             Body::Skipped(_) => 0.0,
         }
@@ -112,7 +116,7 @@ impl Section {
     /// 增删行数；还没比较完、不显示内容时为 `None`。
     pub(crate) fn stats(&self) -> Option<(usize, usize)> {
         match &self.body {
-            Body::Ready(view) => Some(view.stats()),
+            Body::Ready(view) if view.image.is_none() => Some(view.stats()),
             _ => None,
         }
     }
@@ -783,6 +787,7 @@ impl App {
         };
         let (path, kind) = (section.path.clone(), section.kind);
         let sender = tab.results.0.clone();
+        let rename = self.diff_rename(&root, &path);
         let snapshot = self.editor_snapshot(&path);
         let Some(tab) = self.git.combined.as_mut() else {
             return;
@@ -811,7 +816,7 @@ impl App {
                 Ok(git) => prepare(
                     git,
                     &root,
-                    &path,
+                    (&path, rename.as_ref()),
                     snapshot,
                     oid.as_deref(),
                     kind,
@@ -875,7 +880,12 @@ impl App {
             }
             section.body = match compared.view {
                 Ok(view) if view.is_identical() => {
-                    Body::Skipped(t!("git-combined-no-text-change").to_owned())
+                    let reason = if view.image.is_some() {
+                        t!("git-combined-no-image-change")
+                    } else {
+                        t!("git-combined-no-text-change")
+                    };
+                    Body::Skipped(reason.to_owned())
                 }
                 // 两侧的内容都没变：留着原来的差异，高亮、光标、展开的内容、追溯和查找都不用重来。
                 Ok(view) if kept => {
@@ -888,12 +898,14 @@ impl App {
                     body
                 }
                 Ok(mut view) => {
-                    arrange(
-                        &mut view,
-                        self.editor.diff_unified,
-                        self.editor.diff_collapse,
-                    );
-                    self.editor.apply_file_types(&mut view);
+                    if view.image.is_none() {
+                        arrange(
+                            &mut view,
+                            self.editor.diff_unified,
+                            self.editor.diff_collapse,
+                        );
+                        self.editor.apply_file_types(&mut view);
+                    }
                     if let Body::Ready(old) = &section.body {
                         view.inherit(old);
                     }
@@ -1185,12 +1197,10 @@ impl App {
             return;
         };
         let path = section.path.clone();
-        if !self.may_be_file(&path) {
-            self.flash(t!("git-commit-open-deleted"));
-            return;
-        }
-        self.open_path(&path);
-        self.set_focus(Focus::Editor);
+        let spot = self
+            .with_combined_section(i, |app| app.diff_spot())
+            .flatten();
+        self.open_diff_source(&path, spot);
     }
 
     /// 在单独的差异标签中打开第 `i` 段（段头上的按钮）：可以在那里编辑、按块暂存和逐行追溯。
@@ -1429,7 +1439,7 @@ impl App {
         };
         let section = tab.current.and_then(|i| tab.sections.get(i));
         matches!(section, Some(Section { body: Body::Ready(view), .. })
-            if view.editing || view.read_selection.is_some())
+            if view.editing.is_some() || view.read_selection.is_some())
     }
 
     /// 点了标签上的 `hit`。

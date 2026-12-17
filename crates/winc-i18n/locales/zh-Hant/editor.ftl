@@ -67,6 +67,7 @@ editor-definition-no-name = 游標處無可查詢的名稱
 editor-no-link = 游標處無連結
 editor-usages-not-found = 未找到「{ $name }」的其他用法
 editor-header-source-not-found = 未找到對應的標頭檔或原始檔
+editor-related-file-not-found = 此資料夾中沒有相關檔案
 editor-definition-at-caret = 游標處即為「{ $name }」的定義
 editor-definition-not-found = 未找到「{ $name }」的定義
 editor-implementation-not-found = 未找到「{ $name }」的實作

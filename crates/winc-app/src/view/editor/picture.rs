@@ -110,16 +110,7 @@ pub(super) fn draw_picture(
     let goal = Placed::new(goal, scale, editor);
 
     if picture.transparent {
-        // 底色上隔一格叠一层悬停色；底色不透明，叠好的颜色也不透明，整片一遍填完。
-        let (base, over) = (p.selected_inactive, p.hover);
-        let mix = |b: f32, o: f32| b + (o - b) * over.a;
-        let tinted = Color {
-            r: mix(base.r, over.r),
-            g: mix(base.g, over.g),
-            b: mix(base.b, over.b),
-            a: base.a,
-        };
-        frame.checker(shown.whole(), CHECKER, (tinted, base), editor);
+        picture_checker(frame, p, shown.whole(), editor);
     }
     let gif_playing = app.gif_playing_for(id, picture);
     match &picture.source {
@@ -248,6 +239,20 @@ impl Placed {
 fn convert(at: u32, of: u32, to: u32, up: bool) -> u32 {
     let at = f64::from(at) * f64::from(to) / f64::from(of.max(1));
     (if up { at.ceil() } else { at.floor() } as u32).min(to)
+}
+
+/// 为透明图片绘制随主题变化的背景。
+pub(in crate::view) fn picture_checker(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
+    // 底色上隔一格叠一层悬停色；底色不透明，叠好的颜色也不透明，整片一遍填完。
+    let (base, over) = (p.selected_inactive, p.hover);
+    let mix = |b: f32, o: f32| b + (o - b) * over.a;
+    let tinted = Color {
+        r: mix(base.r, over.r),
+        g: mix(base.g, over.g),
+        b: mix(base.b, over.b),
+        a: base.a,
+    };
+    frame.checker(rect, CHECKER, (tinted, base), clip);
 }
 
 /// 把位图 `pixels` 绘制到 `rect`（逻辑像素）：大小相同时逐像素绘制，否则取最近的像素缩放。

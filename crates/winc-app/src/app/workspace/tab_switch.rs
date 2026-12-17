@@ -41,7 +41,12 @@ impl App {
         if self.tab_switch.list.is_some() {
             return;
         }
-        let Some(id) = self.editor.active().map(|d| d.id) else {
+        let Some(id) = self
+            .editor
+            .active
+            .filter(|&index| index < self.editor.tab_count())
+            .map(|index| self.editor.documents[index].id)
+        else {
             return;
         };
         let recent = &mut self.tab_switch.recent;

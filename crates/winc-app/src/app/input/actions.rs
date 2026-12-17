@@ -33,7 +33,8 @@ impl App {
             return true;
         }
         // 「未提交的更改」中编辑的命令（复制、粘贴、撤销等）交给当前段，按差异标签处理。
-        if action.group() == crate::keymap::Group::Edit
+        if (action.group() == crate::keymap::Group::Edit
+            || matches!(action, Save | SaveWithoutFormatting))
             && let Some(done) = self.in_combined_current(|app| app.run_action(action))
         {
             return done;
@@ -100,6 +101,7 @@ impl App {
             GoToDeclaration => self.go_to_lsp_symbol(Declaration),
             GoToTypeDefinition => self.go_to_lsp_symbol(TypeDefinition),
             SwitchHeaderSource => self.switch_header_source(),
+            GoToRelatedFile => self.go_to_related_file(),
             OpenLink => self.open_caret_link(),
             FindReferences => self.find_references(),
             GoBack => self.navigate_history(false),
@@ -646,6 +648,7 @@ impl App {
                 }
                 self.settings_toggle(crate::layout::Setting::DiffInline);
             }
+            DiffOpenSource => self.open_diff_file(),
             GitShowChanges => self.git_show_changes(),
             GitShowAllChanges => self.open_combined(None),
             GitToggleCombinedDiff => self.toggle_combined_diff(),
@@ -733,6 +736,7 @@ impl App {
             }
             GitRevertChange => self.revert_change_at_caret(),
             ShowCommit => self.show_commit(),
+            GitFocusChanges => self.focus_commit_list(),
             ShowOutline => self.show_outline(),
             ToggleTerminal => self.toggle_terminal(),
             ToggleTerminalPanel => self.click_terminal_button(),
@@ -860,6 +864,11 @@ impl App {
             Action::DiffCopyToLeft | Action::DiffCopyToRight if !self.file_pair_active() => {
                 return false;
             }
+            Action::DiffOpenSource => {
+                return matches!(self.focus, Focus::Editor | Focus::Picker)
+                    && self.diff_source_path().is_some();
+            }
+            Action::GitFocusChanges if self.git.root.is_none() => return false,
             Action::RunConfiguration
             | Action::EditProjectSnippets
             | Action::CollapseAllFolders
@@ -959,6 +968,7 @@ impl App {
             Action::SwitchHeaderSource if !self.switch_header_source_available() => {
                 return false;
             }
+            Action::GoToRelatedFile if !self.go_to_related_file_available() => return false,
             // Git 面板中的日志获得焦点时，编辑、查找文字的命令不作用于编辑区的文档；复制和查找
             // 按日志处理（复制提交号、筛选），日志自己的命令照常执行。
             _ if self.focus == Focus::GitPanel

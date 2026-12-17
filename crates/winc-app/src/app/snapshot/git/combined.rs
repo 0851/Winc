@@ -39,9 +39,46 @@ fn section_of(app: &App, name: &str) -> usize {
         .unwrap()
 }
 
-/// 第 `i` 段的差异（借用 `app` 的另一份写法，方便在可变借用之后再取）。
-fn view_of(app: &App, i: usize) -> &winc_editor::diff_view::DiffView {
-    view(app, i)
+#[test]
+fn jump_to_source_opens_the_selected_combined_section_at_its_caret() {
+    use winc_core::Lines;
+    use winc_editor::diff_view::ReadSelection;
+
+    let Some((mut app, root)) = git_app("combined-jump-to-source", true) else {
+        return;
+    };
+    assert!(app.run_action(Action::GitShowAllChanges));
+    paint(&mut app);
+    let main = section_of(&app, "src/main.rs");
+    let path = root.join("src/main.rs");
+    let tab = app.git.combined.as_mut().unwrap();
+    tab.current = Some(main);
+    let Body::Ready(view) = &mut tab.sections[main].body else {
+        panic!("差异段尚未读取");
+    };
+    let pos = view.new.text.line_col_to_pos(6, 4);
+    view.read_selection = Some(ReadSelection {
+        side: RIGHT,
+        range: (pos, pos),
+    });
+
+    app.open_palette();
+    app.overlays.picker.selected = app
+        .overlays
+        .picker
+        .hits
+        .iter()
+        .position(|&hit| crate::app::palette()[hit] == Action::DiffOpenSource)
+        .unwrap();
+    app.palette_accept();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path.as_deref(), Some(path.as_path()));
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (6, 4));
+    assert!(matches!(
+        app.combined_tab().unwrap().sections[main].body,
+        Body::Ready(_)
+    ));
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 /// 「未提交的更改」标签的样子：浅色和深色，开头和滚到中间（段头吸顶）。
@@ -97,12 +134,16 @@ fn sections_stage_and_edit_like_the_diff_tab() {
     // 点在第一行的文字上放下只读光标，键入一个字时才打开 `src/main.rs`，字写进它的文档。
     paint(&mut app);
     let (area, _) = app.combined_section_area(main).unwrap();
-    let view = view(&app, main);
-    let parts = crate::app::diff_parts(area, view, app.metrics.cell, app.diff.split_share);
+    let parts = crate::app::diff_parts(
+        area,
+        view(&app, main),
+        app.metrics.cell,
+        app.diff.split_share,
+    );
     let text = parts.panes[RIGHT].text;
     let at = (text.x + 8.0, text.y + app.fonts.line_height / 2.0);
     click(&mut app, at);
-    assert!(!view_of(&app, main).editing);
+    assert!(view(&app, main).editing.is_none());
     assert!(app.diff_edit_text("x"));
     let path = winc_editor::canonical_path(&root.join("src/main.rs"));
     let doc = app
@@ -140,4 +181,77 @@ fn the_current_section_follows_its_file_across_refreshes() {
     let current = app.combined_tab().unwrap().current.unwrap();
     assert_ne!(current, i, "新文件应排在前面");
     assert_eq!(current, section_of(&app, "src/big_1.rs"));
+}
+
+#[test]
+fn image_diffs_compare_head_index_and_worktree() {
+    use crate::app::git::DiffKind;
+
+    let root = search_folder("git-image-versions");
+    if !make_repo(&root) {
+        return;
+    }
+    let path = root.join("image.png");
+    let write_version = |width| {
+        write_png(
+            &path,
+            &Snapshot {
+                pixels: vec![0xff_336699; width as usize * 16],
+                width,
+                height: 16,
+            },
+        )
+        .unwrap();
+    };
+    write_version(32);
+    git_in(&root, &["add", "image.png"]);
+    git_in(&root, &["commit", "-qm", "add image", "--", "image.png"]);
+    write_version(48);
+    git_in(&root, &["add", "image.png"]);
+    write_version(64);
+    let Some((mut app, root)) = open_git_app(&root, false) else {
+        return;
+    };
+    let path = root.join("image.png");
+    let widths = |view: &winc_editor::diff_view::DiffView| {
+        view.image
+            .as_ref()
+            .unwrap()
+            .sides
+            .each_ref()
+            .map(|side| side.picture().unwrap().width)
+    };
+    for (kind, expected) in [
+        (DiffKind::Staged, [32, 48]),
+        (DiffKind::Unstaged, [48, 64]),
+        (DiffKind::Whole, [32, 64]),
+    ] {
+        app.fetch_diff(&path, Target::Open, kind);
+        let diff = app
+            .editor
+            .active()
+            .and_then(|doc| doc.diff.as_deref())
+            .unwrap();
+        assert_eq!(widths(diff), expected);
+        assert!(diff.editable_path(0).is_none() && diff.editable_path(1).is_none());
+    }
+
+    assert!(app.run_action(Action::GitShowAllChanges));
+    let i = section_of(&app, "image.png");
+    assert_eq!(widths(view(&app, i)), [32, 64]);
+    paint(&mut app);
+    let rect = section_hits(&app, i)
+        .into_iter()
+        .find_map(|(rect, target)| (target == DiffTarget::ImageZoom).then_some(rect))
+        .expect("the comparison has a clickable image");
+    click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+    assert!(!view(&app, i).image.as_ref().unwrap().fit);
+    paint(&mut app);
+    let rect = section_hits(&app, i)
+        .into_iter()
+        .find_map(|(rect, target)| (target == DiffTarget::ImageZoom).then_some(rect))
+        .expect("the image remains clickable at its original size");
+    click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+    assert!(view(&app, i).image.as_ref().unwrap().fit);
+    fs::remove_dir_all(root).unwrap();
 }

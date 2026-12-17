@@ -1005,8 +1005,17 @@ impl App {
         {
             self.git.log.seek = None;
         }
+        let selected = self
+            .log_doc()
+            .filter(|doc| doc.id == id)
+            .and_then(|doc| doc.log.as_deref())
+            .and_then(|view| view.selected_oid().map(str::to_owned));
         if let Some(view) = self.log_document_mut(id).and_then(|d| d.log.as_deref_mut()) {
             view.reset();
+            if let Some(oid) = selected {
+                // Rebuild enough history to find the selected commit before falling back to HEAD.
+                self.git.log.seek = Some((id, arrive::SeekTarget::Commit(oid)));
+            }
             self.load_log(id);
         }
     }

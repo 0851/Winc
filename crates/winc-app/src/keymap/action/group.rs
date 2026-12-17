@@ -17,6 +17,7 @@ impl Action {
             | GoToDeclaration
             | GoToTypeDefinition
             | SwitchHeaderSource
+            | GoToRelatedFile
             | OpenLink
             | FindReferences
             | GoBack
@@ -268,6 +269,7 @@ impl Action {
             | NextDiffFile
             | PreviousDiffFile
             | ToggleDiffLayout
+            | DiffOpenSource
             | GitShowChanges
             | GitShowAllChanges
             | GitToggleCombinedDiff
@@ -307,6 +309,7 @@ impl Action {
             | GitSelectionHistory
             | GitBlame
             | ShowCommit
+            | GitFocusChanges
             | GitRevertChange
             | ToggleTerminal
             | ToggleTerminalPanel
@@ -409,6 +412,7 @@ impl Action {
             | Action::GitSelectionHistory
             | Action::GitBlame
             | Action::ShowCommit
+            | Action::GitFocusChanges
             | Action::GitRevertChange => Some(Module::Git),
             Action::ToggleTerminal
             | Action::ToggleTerminalPanel

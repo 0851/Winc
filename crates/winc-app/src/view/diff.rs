@@ -11,6 +11,7 @@ mod code_fold;
 pub(super) mod combined;
 mod files;
 mod find;
+mod image;
 mod ribbon;
 mod split;
 mod sticky;
@@ -197,6 +198,11 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     };
     view.set_render_controls(app.render_control_characters());
     let parts = app.diff_parts(&view);
+    if view.image.is_some() {
+        image::draw_diff(app, frame, &view, &parts);
+        app.editor.documents[index].diff = Some(view);
+        return;
+    }
     let doc = &app.editor.documents[index];
     let visible = f64::from(parts.body.h / app.fonts.line_height);
     // 滚动位置由两侧共用，各侧分别换算为自己的显示行（见 `DiffView::row_at`）。
@@ -208,8 +214,7 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         ],
         x: doc.scroll_x,
     };
-    let rows = visible_rows(scroll.rows[RIGHT], parts.body.h, app.fonts.line_height);
-    let edit = edit_state(app, &view, new_lines(&view, rows));
+    let edit = edit_state(app, &view, scroll, parts.body.h);
     let mut hits = Vec::new();
     // 展开或折叠的过渡：滚动位置改变、该段已不处于展开状态时不再绘制过渡。
     let shift = (app.motion.diff_fold.as_ref())
@@ -355,11 +360,12 @@ fn draw_header(
     // 提交视图中文件的差异：最右端是「合并差异视图」开关，打开后换成「未提交的更改」。
     let combined = app.diff_combinable().then_some(DiffTarget::Combined);
     let combined_on = app.config.git_combined_diff == Some(true);
+    let text_only = |targets: [DiffTarget; 2]| targets.into_iter().filter(|_| view.image.is_none());
     let targets = combined
         .into_iter()
-        .chain([DiffTarget::Layout, DiffTarget::Collapse])
+        .chain(text_only([DiffTarget::Layout, DiffTarget::Collapse]))
         .chain(files)
-        .chain([DiffTarget::Next, DiffTarget::Previous])
+        .chain(text_only([DiffTarget::Next, DiffTarget::Previous]))
         .chain(open);
     for target in targets {
         let rect = Rect::new(right - BUTTON, y, BUTTON, BUTTON);
@@ -399,14 +405,14 @@ fn draw_header(
         hits.push((rect, target));
     }
 
-    // 按钮左侧为增删行数，再往左为当前处序号和总处数。
+    // 按钮左侧为增删行数，再往左为当前处序号和总处数；图片差异显示图片尺寸的变化。
     right -= 10.0;
     if view.is_identical() {
         let text = t!("editor-diff-identical");
         let w = frame.measure(Font::ui(app.fonts.ui_small), text);
         right -= w;
         ui_text_small(frame, app, right, header, text, p.text_muted, header);
-    } else {
+    } else if view.image.is_none() {
         let (added, removed) = view.stats();
         let at = view.current_hunk(scroll).unwrap_or(0);
         let parts_text = [
@@ -443,7 +449,10 @@ fn draw_header(
         if clip.right() - x < TITLE_MIN {
             continue;
         }
-        if title.path.is_none() {
+        let source = view
+            .editable_path(side)
+            .and_then(|path| app.file_compare_document(path));
+        if view.editable_path(side).is_none() || source.is_some_and(|doc| !doc.text_editable()) {
             icons::lock(
                 frame,
                 (x + 4.0, header.y + header.h / 2.0),
@@ -454,6 +463,9 @@ fn draw_header(
         }
         // 「HEAD · 7ca683c」「工作区 · 未保存」：前半部分表示版本，用正常字色；
         // 后半部分为补充说明，用淡色。
+        if view.file_pair.is_some() && source.is_some_and(|doc| doc.is_dirty()) {
+            x = ui_text(frame, app, x, header, "●", p.text_muted, clip) + 6.0;
+        }
         let (main, rest) = match title.title.split_once(" · ") {
             Some((main, rest)) => (main, Some(rest)),
             None => (title.title.as_str(), None),
@@ -491,11 +503,11 @@ fn draw_header(
 /// 一个选区的起点和终点（行，列），起点在前。
 type Span = ((usize, usize), (usize, usize));
 
-/// 右侧的光标和选区，以右侧的行号和列（字符）表示。
+/// 光标和选区，以所在侧的行号和列（字符）表示。
 #[derive(Default)]
 struct EditState {
-    /// 光标是否在右侧。
-    editing: bool,
+    /// 接收编辑输入的一侧。
+    editing: Option<usize>,
     /// 主光标所在的（行，列）；输入法候选窗跟随主光标。
     caret: (usize, usize),
     /// 其余光标所在的（行，列），仅含位于可见行内的光标，按位置排序。
@@ -513,7 +525,7 @@ struct EditState {
 }
 
 /// 读取右侧对应文档的光标和选区；多光标只取右侧文档第 `lines` 行（左闭右开）内的部分。
-fn edit_state(app: &App, view: &DiffView, lines: Range<usize>) -> EditState {
+fn edit_state(app: &App, view: &DiffView, scroll: Scroll, height: f32) -> EditState {
     // 只读一侧的选区和光标按该侧的文本换算为（行，列）。
     let at = |side: usize, pos: usize| {
         let text = &view.side(side).text;
@@ -535,12 +547,7 @@ fn edit_state(app: &App, view: &DiffView, lines: Range<usize>) -> EditState {
     });
     let read_caret = view.read_caret().map(|(side, pos)| (side, at(side, pos)));
     let modal = app.vim_diff_caret(view);
-    let Some(source) = view.new.path.as_deref().and_then(|path| {
-        app.editor
-            .documents
-            .iter()
-            .find(|d| d.path.as_deref() == Some(path))
-    }) else {
+    let Some((side, source)) = view.editing.zip(app.diff_editing_doc(view)) else {
         return EditState {
             read,
             read_caret,
@@ -551,10 +558,10 @@ fn edit_state(app: &App, view: &DiffView, lines: Range<usize>) -> EditState {
     };
     let text = source.text();
     // 可编辑一侧的光标按该侧对应的文档换算。
-    let modal = modal.map(|(side, pos, shape)| match view.editing {
-        true => (side, text.pos_to_line_col(pos.min(text.end_pos())), shape),
-        false => (side, at(side, pos), shape),
-    });
+    let modal = modal
+        .map(|(side, pos, shape)| (side, text.pos_to_line_col(pos.min(text.end_pos())), shape));
+    let rows = visible_rows(scroll.rows[side], height, app.fonts.line_height);
+    let lines = document_lines(view, side, rows);
     // 光标可能有上万个，只取可见范围内的：其余选区按位置排序、互不重叠，二分查找第一个相交的选区。
     let count = text.line_count();
     let from = text.line_start(lines.start.min(count - 1));
@@ -575,7 +582,7 @@ fn edit_state(app: &App, view: &DiffView, lines: Range<usize>) -> EditState {
         selections.insert(at, primary);
     }
     EditState {
-        editing: view.editing,
+        editing: Some(side),
         caret: text.pos_to_line_col(primary.head),
         carets: extra
             .filter(|s| (from..=to).contains(&s.head))
@@ -590,8 +597,8 @@ fn edit_state(app: &App, view: &DiffView, lines: Range<usize>) -> EditState {
 }
 
 /// 返回右侧显示行 `rows` 覆盖的文档行（左闭右开）；折叠的一段计入其包含的全部行。
-fn new_lines(view: &DiffView, rows: Range<usize>) -> Range<usize> {
-    let all = &view.rows[RIGHT];
+fn document_lines(view: &DiffView, side: usize, rows: Range<usize>) -> Range<usize> {
+    let all = &view.rows[side];
     let rows = &all[rows.start.min(all.len())..rows.end.min(all.len())];
     let lines = |row: &SideRow| match row {
         SideRow::Line { line, .. } => *line..*line + 1,
@@ -766,7 +773,7 @@ fn draw_body(
     });
     let brace = code_fold::matching_brace(view, edit);
     // 光标只在编辑区有焦点时绘制。
-    let carets_shown = edit.editing && app.focus == Focus::Editor;
+    let caret_side = edit.editing.filter(|_| app.focus == Focus::Editor);
     // Vim 模式的光标所在的一侧不画竖线光标；空心的光标在编辑区没有焦点时仍然绘制。
     let modal = (edit.modal).filter(|m| app.focus == Focus::Editor || m.2 == CaretShape::Hollow);
     let barred = |side: usize| edit.modal.is_none_or(|m| m.0 != side);
@@ -1020,7 +1027,7 @@ fn draw_body(
             );
         }
 
-        // 改动的字符：含文字的改动不带首尾的空白，只含空白的改动照常标出。
+        // 改动的字符：裁去文字两端的空白，并排时压淡纯空白标记，使文字改动更醒目。
         if let (Some(h), Some(shade)) = (hunk, shade)
             && let Some(marks) = view.inline[h].as_ref()
         {
@@ -1030,9 +1037,8 @@ fn draw_body(
             } else {
                 (&marks.new, hunk.new.start)
             };
-            let word = shade.word;
             let marks = lines.get(line - start).map_or(&[][..], Vec::as_slice);
-            let marks = if winc_editor::diff_view::marks_cover_line(&chars, marks) {
+            let marks = if unified && winc_editor::diff_view::marks_cover_line(&chars, marks) {
                 &[][..]
             } else {
                 marks
@@ -1051,6 +1057,12 @@ fn draw_body(
                 let x0 = at(from);
                 let x1 = at(to);
                 let rect = Rect::new(x0, y + 2.0, (x1 - x0).max(2.0), lh - 4.0);
+                // 裁切后仍以空白开头的区间只含空白。
+                let word = if !unified && chars[from].is_whitespace() {
+                    shade.word.alpha(shade.word.a * 0.4)
+                } else {
+                    shade.word
+                };
                 frame.rect_clipped(rect, 3.0, word, pane.text);
             }
         }
@@ -1081,7 +1093,7 @@ fn draw_body(
         // 选区按位置排序、互不重叠，二分查找第一个与本行相交的选区。
         let read = edit.read.as_ref().filter(|read| read.0 == side);
         let selections = match (side, read) {
-            (RIGHT, _) if edit.editing => &edit.selections[..],
+            (side, _) if edit.editing == Some(side) => &edit.selections[..],
             (_, Some(read)) => std::slice::from_ref(&read.1),
             _ => &[],
         };
@@ -1240,7 +1252,7 @@ fn draw_body(
         };
 
         // 其余光标与主光标同步闪烁；输入法组字只显示在主光标处，候选窗同样跟随主光标。
-        if side == RIGHT && carets_shown {
+        if caret_side == Some(side) {
             let skip = edit.carets.partition_point(|c| c.0 < line);
             for &(_, col) in edit.carets[skip..].iter().take_while(|c| c.0 == line) {
                 if breaks.row_of(col) == part {
@@ -1249,7 +1261,7 @@ fn draw_body(
                 }
             }
             let col = edit.caret.1;
-            if edit.caret.0 == line && breaks.row_of(col) == part && barred(RIGHT) {
+            if edit.caret.0 == line && breaks.row_of(col) == part && barred(side) {
                 let under = Some((&chars[..], col));
                 let rect = draw_text_caret(app, frame, place(col), under, baseline, pane.text);
                 app.ime.cursor = Some(rect);
@@ -1292,10 +1304,12 @@ fn draw_body(
     }
 
     // 光标位于文件末尾换行符之后的空行时，该行没有对应的显示行，绘制在最后一行下方。
-    if carets_shown && barred(RIGHT) && view.row_of_new(edit.caret.0) == view.row_count() {
-        let y = row_y(RIGHT, view.row_count());
+    if let Some(side) = caret_side.filter(|&side| barred(side))
+        && view.row_of(side, edit.caret.0) == view.rows[side].len()
+    {
+        let y = row_y(side, view.rows[side].len());
         if y >= body.y && y < body.bottom() {
-            let pane = parts.panes[RIGHT];
+            let pane = parts.panes[side];
             let band = Rect::new(pane.text.x, y, pane.text.w, lh);
             let x = pane.text.x + DIFF_TEXT_PAD - scroll.x;
             let baseline = baseline_in(band, ascent, descent);
