@@ -599,6 +599,8 @@ struct Row<'r> {
     aligned: Option<(&'r [usize], &'r [usize], char)>,
     /// 各字符之前内联提示的虚拟宽度；按窗口读取的长行和截断的行没有提示。
     gaps: text::Gaps<'r>,
+    /// 输入法组字文字已在 `gaps` 中预留了位置时，组字文字之前同一列上内联提示的虚拟宽度。
+    preedit: Option<usize>,
     /// 本行是否已折叠。
     collapsed: bool,
     /// 各段首次查询时建立位置表，单段行无需分配段索引。

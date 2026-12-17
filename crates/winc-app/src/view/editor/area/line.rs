@@ -151,6 +151,28 @@ impl Screen<'_> {
         let gutter_rows = rows.max(first_part + breaks.rows());
         let gutter_room = (gutter_rows - 1) as f64 * f64::from(lh);
         let gutter_shift = (f64::from(text_rect.y) - y).clamp(0.0, gutter_room);
+        // 组字文字所在的主光标在这一行时，在光标处为它预留虚拟宽度，其后的文字右移。
+        let preedit = self.app.preedit_at(Focus::Editor);
+        let reserve = (self.focused && line == self.caret_line && !preedit.is_empty())
+            .then_some(self.caret_col)
+            .filter(|&col| col < chars.len() && self.columns.is_none())
+            .filter(|_| matches!((&window, &span, truncated), (None, None, false)));
+        let mut reserved = Vec::new();
+        let mut before_preedit = None;
+        if let Some(col) = reserve {
+            let cells = preedit_cells(self.app, preedit, self.tab_width);
+            reserved.extend_from_slice(self.doc.inlay_gaps(line).0);
+            match reserved.binary_search_by_key(&col, |&(at, _)| at) {
+                Ok(i) => {
+                    before_preedit = Some(reserved[i].1);
+                    reserved[i].1 += cells;
+                }
+                Err(i) => {
+                    before_preedit = Some(0);
+                    reserved.insert(i, (col, cells));
+                }
+            }
+        }
         let row = Row {
             line,
             origin: line_start,
@@ -175,9 +197,11 @@ impl Screen<'_> {
             aligned,
             // 窗口和可见列只在长行上使用，长行不显示提示。
             gaps: match (&window, &span, truncated) {
+                _ if before_preedit.is_some() => text::Gaps(&reserved),
                 (None, None, false) => self.doc.inlay_gaps(line),
                 _ => text::Gaps::NONE,
             },
+            preedit: before_preedit,
             collapsed: self.doc.folds().is_collapsed(line),
             prefix: std::cell::OnceCell::new(),
         };
@@ -1050,10 +1074,11 @@ impl Screen<'_> {
                 *ime_cursor = Some(target);
             } else {
                 *caret = CaretDraw::Static;
+                let inlay = row.preedit.map_or(0.0, |cells| cells as f32 * self.cell);
                 *ime_cursor = Some(draw_caret(
                     app,
                     frame,
-                    x,
+                    (x + inlay, row.preedit.is_some()),
                     row.y + shift,
                     row.baseline + shift,
                     text_rect,

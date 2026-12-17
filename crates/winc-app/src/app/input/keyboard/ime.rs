@@ -24,6 +24,7 @@ impl App {
         if self.overlays.alert.is_some() {
             self.ime.preedit.clear();
             self.ime.field_preedit.clear();
+            self.end_ime_group();
             return;
         }
         match ime {
@@ -37,6 +38,9 @@ impl App {
                     // 尚未在预览上点击就开始组字时，预览同样显示光标和组字文字。
                     if !text.is_empty() && self.focus == Focus::Editor && self.markdown_live() {
                         self.start_live_editing();
+                    }
+                    if !text.is_empty() && self.ime.preedit.is_empty() {
+                        self.remove_selection_for_preedit();
                     }
                     self.ime.preedit = text;
                     self.ime.field_preedit.clear();
@@ -59,15 +63,44 @@ impl App {
                     Focus::Terminal => self.terminal_commit(&text),
                     _ => {}
                 }
+                self.end_ime_group();
             }
             Ime::Disabled => {
                 self.ime.preedit.clear();
                 self.ime.field_preedit.clear();
+                self.end_ime_group();
             }
             Ime::Enabled => {}
         }
 
         self.request_redraw();
+    }
+
+    /// 组字开始时删除编辑区的选区：每个选区都不为空时才删，空的光标不动。删除与随后提交的文字
+    /// 合成同一个撤销单元，分组在提交、停用或组字被取消后结束（见 [`Self::end_ime_group`]）。
+    fn remove_selection_for_preedit(&mut self) {
+        let Some(doc) = self.editor.active_mut() else {
+            return;
+        };
+        if self.focus != Focus::Editor
+            || doc.diff.is_some()
+            || !doc.edits_text()
+            || !doc.selections().0.iter().all(|s| !s.is_empty())
+        {
+            return;
+        }
+        doc.history.begin_group();
+        self.ime.group = Some(doc.id);
+        self.run(Command::Backspace { word: false });
+    }
+
+    /// 结束组字开始时删除选区所开的撤销分组。
+    pub(in crate::app) fn end_ime_group(&mut self) {
+        if let Some(id) = self.ime.group.take()
+            && let Some(doc) = self.editor.document_mut(id)
+        {
+            doc.history.end_group();
+        }
     }
 
     /// 返回输入法在组字文字 `text` 中的光标（字节偏移）。输入法要求隐藏光标，或位置不在 `text`
@@ -139,6 +172,10 @@ impl App {
             self.ime.field_preedit.clear();
             self.request_redraw();
         }
+        // 组字被取消（没有随后的提交）：结束删除选区所开的分组。
+        if self.ime.preedit.is_empty() {
+            self.end_ime_group();
+        }
         if let (Some(area), Some(window)) = (self.ime.cursor, &self.window.handle)
             && self.ime.last_area != Some(area)
         {
@@ -171,4 +208,6 @@ pub struct ImeState {
     pub(in crate::app) last_area: Option<cpui_render::Rect>,
     /// 上一次告知窗口的输入法是否启用，尚未告知时为 `None`。
     pub(in crate::app) allowed: Option<bool>,
+    /// 组字开始时删除选区所开撤销分组的文档，分组结束后为 `None`。
+    group: Option<winc_editor::DocumentId>,
 }

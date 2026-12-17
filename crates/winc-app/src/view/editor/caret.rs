@@ -409,11 +409,24 @@ pub(super) fn draw_selection(
     }
 }
 
+/// 输入法组字文字 `preedit` 占用的显示列数（向上取整）。
+pub(in crate::view) fn preedit_cells(app: &App, preedit: &str, tab_width: usize) -> usize {
+    let chars: Vec<char> = preedit.chars().collect();
+    let rule = text::CellRule::plain(tab_width).with_advance(app.metrics.advance);
+    loose_units(&chars, rule)
+        .iter()
+        .sum::<usize>()
+        .div_ceil(text::SUB)
+}
+
 /// 绘制光标，或输入法正在组字的文本及其中的光标；返回输入法候选框应对齐的矩形。
+///
+/// `(x, reserved)` 中 `reserved` 为真表示这一行已在 `x` 处为组字文字留出位置，否则组字文字
+/// 盖在原有文字上，先铺一层编辑区底色。
 pub(in crate::view) fn draw_caret(
     app: &App,
     frame: &mut Frame<'_>,
-    x: f32,
+    (x, reserved): (f32, bool),
     y: f32,
     baseline: f32,
     clip: Rect,
@@ -434,12 +447,14 @@ pub(in crate::view) fn draw_caret(
     );
     let axis = app.metrics.text_x(x);
     let width = axis.x(units.iter().sum()) - x;
-    frame.surface_clipped(
-        Rect::new(x, y, width, app.fonts.line_height),
-        0.0,
-        p.editor_bg,
-        clip,
-    );
+    if !reserved {
+        frame.surface_clipped(
+            Rect::new(x, y, width, app.fonts.line_height),
+            0.0,
+            p.editor_bg,
+            clip,
+        );
+    }
     let mut offset = 0;
     let mut joined = 0;
     for (col, &step) in units.iter().enumerate() {
@@ -559,7 +574,7 @@ pub(in crate::view) fn draw_text_caret(
             draw_modal_caret(app, frame, (x, y, width), under, baseline, shape, clip);
             caret_rect(x, y, app.fonts.line_height)
         }
-        _ => draw_caret(app, frame, x, y, baseline, clip),
+        _ => draw_caret(app, frame, (x, false), y, baseline, clip),
     }
 }
 
