@@ -47,6 +47,7 @@ pub(super) fn band_ink(p: &Palette) -> (Color, Color) {
 
 /// 绘制窗口内的菜单（打开着时），并把各级菜单的位置记回菜单。
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
+    app.track_card(Card::Menu, app.popup().is_some());
     let Some(mut popup) = app
         .overlays
         .context_menu
@@ -122,9 +123,30 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             })
             .collect();
         level.cell_rects.clear();
-        if let Some(tip) = draw_level(app, frame, level, lead) {
-            grid_tip = Some(tip);
+    }
+    // 出现的动画只用于刚弹出的一级菜单，它从弹出的位置展开。
+    let opening = match &popup.levels[..] {
+        [level] => {
+            let (rect, (x, y)) = (level.rect, popup.at);
+            let origin = (
+                x.clamp(rect.x, rect.right()),
+                y.clamp(rect.y, rect.bottom()),
+            );
+            Some((rect, origin))
         }
+        _ => None,
+    };
+    let mut paint = |app: &mut App, frame: &mut Frame<'_>| {
+        for l in 0..popup.levels.len() {
+            let lead = lead(&popup, l);
+            if let Some(tip) = draw_level(app, frame, &mut popup.levels[l], lead) {
+                grid_tip = Some(tip);
+            }
+        }
+    };
+    match opening {
+        Some(place) => draw_pop_in(app, frame, Card::Menu, place, paint),
+        None => paint(app, frame),
     }
     if let Some((anchor, label)) = grid_tip {
         tooltip::draw_instant_tip(app, frame, anchor, &label);
