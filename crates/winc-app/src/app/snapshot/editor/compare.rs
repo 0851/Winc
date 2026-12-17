@@ -123,3 +123,33 @@ fn a_file_changed_after_comparison_is_refreshed_before_copying() {
     assert_eq!(std::fs::read_to_string(&right).unwrap(), "在别处修改\n右\n");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn closing_a_file_without_saving_restores_its_diff_side() {
+    use crate::app::SaveChoice;
+
+    let dir = sample_folder("compare-discard-copy");
+    let left = dir.join("left.txt");
+    let right = dir.join("right.txt");
+    std::fs::write(&left, "left\n").unwrap();
+    std::fs::write(&right, "right\n").unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_diffs(&[crate::cli::Diff {
+        left,
+        right: right.clone(),
+    }]);
+    let comparison = app.editor.active().unwrap().id;
+    app.open_path(&right);
+    app.activate_tab(app.editor.index_of(comparison).unwrap());
+    app.go_to_hunk(0);
+    assert!(app.run_action(Action::DiffCopyToRight));
+    assert!(active_view(&app).is_identical());
+
+    let target = app.file_compare_document(&right).unwrap().id;
+    app.close_tab(app.editor.index_of(target).unwrap());
+    app.answer_save_prompt(SaveChoice::Discard);
+    assert!(app.editor.document(target).is_none());
+    assert_eq!(active_view(&app).new.text.to_string(), "right\n");
+    assert!(!active_view(&app).is_identical());
+    std::fs::remove_dir_all(dir).unwrap();
+}

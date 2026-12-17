@@ -12,6 +12,14 @@ use super::*;
 /// 一侧需要换上的内容：文档的（标识，版本号）和它的文本。
 type SideUpdate = Option<((DocumentId, u64), Rope)>;
 
+/// 磁盘重新读取的结果，以及需要换掉这份内存快照的比较标签。
+pub(in crate::app) struct ClosedCompareSide {
+    path: PathBuf,
+    version: (DocumentId, u64),
+    tabs: Vec<(DocumentId, usize)>,
+    text: Result<Rope, String>,
+}
+
 /// 比较标签中复制改动的状态。
 #[derive(Default)]
 pub(in crate::app) struct Transfers {
@@ -67,6 +75,91 @@ pub(crate) struct PairRediffed {
 }
 
 impl App {
+    /// 关闭文件后，比较改用磁盘内容，包括放弃了尚未保存的修改时。
+    pub(in crate::app) fn refresh_closed_compare_side(&mut self, doc: &Document) {
+        let Some(path) = doc.path.as_ref() else {
+            return;
+        };
+        let version = (doc.id, doc.revision);
+        let mut tabs = Vec::new();
+        for tab in &mut self.editor.documents {
+            let Some(pair) = tab
+                .diff
+                .as_deref_mut()
+                .and_then(|view| view.file_pair.as_mut())
+            else {
+                continue;
+            };
+            if let Some(side) = pair.paths.iter().position(|file| file == path) {
+                // 使在途的内存比较结果作废，并据此识别本次关闭。
+                pair.versions[side] = Some(version);
+                tabs.push((tab.id, side));
+            }
+        }
+        if tabs.is_empty() {
+            return;
+        }
+        let path = path.clone();
+        let encoding = doc.encoding;
+        let sender = self.disk.compares.closed.0.clone();
+        self.spawn_then(UserEvent::FilesCompared, move || {
+            let text = winc_editor::saved_text(&path, encoding)
+                .map(|text| Rope::from_str(&text))
+                .map_err(|error| error.to_string());
+            let _ = sender.send(ClosedCompareSide {
+                path,
+                version,
+                tabs,
+                text,
+            });
+        });
+    }
+
+    /// 只更新仍在等待同一次关闭结果的比较。重新打开的文档由通常的同步路径处理。
+    pub(in crate::app) fn poll_closed_compare_sides(&mut self) {
+        while let Ok(done) = self.disk.compares.closed.1.try_recv() {
+            if self.file_compare_document(&done.path).is_some() {
+                continue;
+            }
+            let mut updated = false;
+            for (id, side) in done.tabs {
+                let Some(view) = self
+                    .editor
+                    .document_mut(id)
+                    .and_then(|doc| doc.diff.as_deref_mut())
+                else {
+                    continue;
+                };
+                let Some(pair) = &mut view.file_pair else {
+                    continue;
+                };
+                if pair.paths[side] != done.path || pair.versions[side] != Some(done.version) {
+                    continue;
+                }
+                pair.versions[side] = None;
+                let text = done.text.as_ref().cloned().unwrap_or_default();
+                if view.side(side).text != text {
+                    view.read_selection = None;
+                    if side == LEFT {
+                        view.set_old_text(text);
+                    } else {
+                        view.set_new_text(text);
+                    }
+                }
+                view.side_mut(side).missing = done.text.is_err();
+                updated = true;
+            }
+            if updated {
+                self.hits.diff.clear();
+                self.clamp_scroll();
+                self.request_redraw();
+                if let Err(error) = done.text {
+                    self.notify(NoticeKind::Warning, error);
+                }
+            }
+        }
+    }
+
     /// 返回路径为 `path`、已读入文本的文档；文件比较的一侧跟随它显示。
     ///
     /// 逐个比较已打开文档的路径，不访问磁盘。
@@ -210,6 +303,9 @@ impl App {
         let Some(view) = doc.diff.as_deref() else {
             return;
         };
+        if view.old.missing || view.new.missing {
+            return;
+        }
         let (Some(pair), Some(hunk)) = (&view.file_pair, view.hunks.get(hunk)) else {
             return;
         };
@@ -365,7 +461,7 @@ fn update_in_place(view: &mut DiffView, updates: [SideUpdate; 2]) {
             continue;
         };
         view.file_pair.as_mut().unwrap().versions[side] = Some(version);
-        if view.side(side).text != text {
+        if view.side(side).text != text || view.side(side).missing {
             view.read_selection = None;
             if side == LEFT {
                 view.set_old_text(text);

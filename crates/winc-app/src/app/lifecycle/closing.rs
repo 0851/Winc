@@ -547,7 +547,10 @@ impl App {
 
     /// 直接关闭 `ids` 对应的标签，不询问。
     pub(in crate::app) fn remove_tabs(&mut self, ids: &[DocumentId]) {
-        self.take_tabs(ids, true);
+        let closed = self.take_tabs(ids, true);
+        for doc in &closed {
+            self.refresh_closed_compare_side(doc);
+        }
     }
 
     /// 从窗口中去掉 `ids` 对应的标签，不询问，返回因此不再打开的文档。

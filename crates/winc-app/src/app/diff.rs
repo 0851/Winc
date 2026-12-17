@@ -19,7 +19,7 @@ pub(in crate::app) use pointer::DragView;
 mod split;
 mod sticky;
 mod transfer;
-pub(super) use transfer::Transfers;
+pub(super) use transfer::{ClosedCompareSide, Transfers};
 
 use crate::app::scroll::set_scroll_line;
 use std::path::Path;
