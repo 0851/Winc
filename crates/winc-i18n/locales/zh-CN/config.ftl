@@ -9,7 +9,7 @@ config-lsp-server-suggest = { $message }。是否应为「{ $suggestion }」？
 config-lsp-server-unknown-key = 无法识别 { $key }，已忽略。服务器自己的选项应写在 { $settings } 中
 config-lsp-server-unknown-key-section = 无法识别 { $key }，已忽略。服务器自己的选项应写在 settings 中，请写在 { $path } 中
 config-project-read-failed = 无法读取（{ $error }），已忽略
-config-project-unsupported-key = 项目设置仅支持 format、files、plugins.active、lsp.servers 和 lsp.select，已忽略 { $key }
+config-project-unsupported-key = 项目设置仅支持 format、files、plugins.active、lsp.servers、lsp.select 和 window.color，已忽略 { $key }
 
 ## 用户主题（themes/*.json）。
 
@@ -32,6 +32,7 @@ config-run-template-note = 每项需要 name 和 command；args、cwd、env 为�
 
 config-theme-invalid = { $name } 的值只能是 auto、dark 或 light，已忽略
 config-app-icon-invalid = { $name } 不是已有的应用图标，已忽略
+config-window-color-invalid = { $name } 的值只能是 #RRGGBB 形式的颜色，已忽略
 config-render-whitespace-invalid = { $name } 的值只能是 none、boundary、selection、leading、trailing 或 all，已忽略
 config-bracket-guides-invalid = { $name } 的值只能是 false、true 或 "active"，已忽略
 config-cursor-style-invalid = { $name } 的值只能是 line、block 或 underline，已忽略

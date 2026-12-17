@@ -9,7 +9,7 @@ use completion::Hint;
 mod display;
 mod edit;
 mod fields;
-pub use edit::{move_server_options, server_settings_span};
+pub use edit::{Backup, Saved, move_server_options, server_settings_span};
 mod plugins;
 mod proxy;
 mod remote_host;
@@ -586,6 +586,8 @@ pub struct Config {
     pub lsp_select: BTreeMap<String, String>,
     /// 各语言服务器的设置，键是服务器的程序名（不含扩展名，如 `rust-analyzer`）。
     pub lsp_servers: BTreeMap<String, LspServer>,
+    /// 窗口的标识色（`window.color`，只在项目配置中读取），用 `0xRRGGBB` 保存。
+    pub window_color: Option<u32>,
 }
 
 /// 一个语言服务器的设置（`lsp.servers` 中的一项）。内容按服务器自己的文档书写，原样交给服务器。
@@ -1449,26 +1451,6 @@ impl Config {
         }
         Ok(Saved { config, backup })
     }
-}
-
-/// [`Config::save_to`] 的结果。
-#[derive(Debug, PartialEq)]
-pub struct Saved {
-    /// 写入后文件中的配置：修改过的项是新值，其余项取自文件，可能刚在其他位置被手动修改过。
-    ///
-    /// 调用方改用写入后的配置，并以它作为下次写回时的 `base`。
-    pub config: Config,
-    /// 写入前另存的原文件：位置和原因；没有另存时为 `None`。
-    pub backup: Option<Backup>,
-}
-
-/// 写回之前另存的原文件（同目录下的 `config.json.bak`）。
-#[derive(Debug, PartialEq)]
-pub struct Backup {
-    /// 另存的位置。
-    pub path: PathBuf,
-    /// 原文件可以解析且含有注释时为真，普通保存会丢失注释。原文件无法解析时为假。
-    pub comments: bool,
 }
 
 /// 返回用户级配置文件的路径；无法确定用户目录时返回 `None`。

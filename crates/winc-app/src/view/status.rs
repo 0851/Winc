@@ -404,7 +404,22 @@ pub(in crate::view) fn update_tooltip(app: &App) -> Option<String> {
 
 /// 绘制状态栏，并更新路径段和右侧可点击项的命中区域（`StatusState::crumb_hits`、
 /// `StatusState::hits`）。
+///
+/// 打开的目录在项目配置中指定了标识色时，状态栏改用以它为底色的配色。
 pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
+    let shown = app.status_bar_shown() || app.vim_prompt_open();
+    let tinted = shown
+        .then(|| app.status.tint.palette(app.editor.root(), &app.palette))
+        .flatten();
+    let Some(tinted) = tinted else {
+        return draw_status_bar(app, frame);
+    };
+    let base = std::mem::replace(&mut app.palette, tinted);
+    draw_status_bar(app, frame);
+    app.palette = base;
+}
+
+fn draw_status_bar(app: &mut App, frame: &mut Frame<'_>) {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let bar = app.layout.status;
