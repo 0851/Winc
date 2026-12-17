@@ -714,7 +714,8 @@ impl Hub {
             Request::Interactive(
                 InteractiveRequest::Execute(_)
                 | InteractiveRequest::Rename { .. }
-                | InteractiveRequest::Diagnostics(_),
+                | InteractiveRequest::Diagnostics(_)
+                | InteractiveRequest::WorkspaceSymbols(_),
             ) => super::features::WORKSPACE_REQUEST_TIMEOUT,
             _ => super::features::REQUEST_TIMEOUT,
         };

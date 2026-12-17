@@ -33,6 +33,7 @@ mod tree_marks;
 pub(crate) use tree_marks::DiagSummary;
 mod vue;
 mod workspace;
+mod workspace_symbols;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -294,6 +295,8 @@ pub(crate) struct Manager {
     pull: pull::PullState,
     /// 供符号列表、大纲与粘滞滚动共用的缓存。
     symbols: symbols::Symbols,
+    /// 快速打开中 `#` 模式的工作区符号。
+    workspace_symbols: workspace_symbols::WorkspaceSymbols,
     /// 正在后台读取预览行的定义或引用列表。
     previews: Option<navigation::PlacePreviews>,
     /// 按插件清单检查的文档。
@@ -869,6 +872,7 @@ impl App {
             match delivery {
                 Delivery::Changed(key) => {
                     redraw |= active.is_some_and(|id| self.lsp.uses(id, &key));
+                    self.workspace_symbols_server_changed();
                 }
                 Delivery::Detached { key, restart } => {
                     exited = true;
@@ -921,6 +925,10 @@ impl App {
                     revision,
                     result,
                 } => {
+                    if self.lsp.workspace_symbols.owns(&key, id) {
+                        self.workspace_symbols_answered(&key, id, revision, result);
+                        continue;
+                    }
                     let Some(session) = self.lsp.sessions.get_mut(&key) else {
                         continue;
                     };
