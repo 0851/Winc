@@ -859,6 +859,7 @@ impl App {
                 self.open_folder_in(&path, new_window, never_ask);
             }
             UserEvent::AttachFolder(path) => self.add_folder(&path),
+            UserEvent::OpenFolderWithUntitled(path) => self.open_first_folder(&path),
             UserEvent::Pasted(done, failure, copying) => {
                 self.copy_finished(&copying);
                 self.pasted_into_tree(done, failure);

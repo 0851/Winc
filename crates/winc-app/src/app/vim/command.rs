@@ -587,6 +587,7 @@ impl App {
         self.save_then_close(SavePrompt {
             request: Some(request),
             dirty: vec![id],
+            keep: Vec::new(),
         });
     }
 

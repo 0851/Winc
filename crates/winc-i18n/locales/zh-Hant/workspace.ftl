@@ -89,6 +89,9 @@ workspace-open-folder-where-detail = 在此視窗中開啟將關閉「{ $current
 workspace-open-folder-this-window = 此視窗
 workspace-open-folder-new-window = 新視窗
 workspace-open-folder-attach = 新增到此專案
+workspace-move-untitled = 要把 { $count } 個未命名文件移入「{ $name }」嗎？
+workspace-move-untitled-detail = 不移入時，「{ $name }」將在新視窗中開啟，這些文件留在此視窗。
+workspace-move-untitled-move = 移入
 
 ## 開始頁
 
@@ -544,6 +547,8 @@ workspace-close-more-files = ……還有 { $count } 個檔案
 workspace-close-save-many = 要儲存對以下 { $count } 個檔案的修改嗎？
 workspace-close-save-all = 全部儲存
 workspace-close-dont-save = 不儲存
+workspace-close-keep-untitled = 保留為未命名
+workspace-close-keep-detail = 選擇「保留為未命名」將讓未命名文件留在目錄之外，繼續在此視窗中開啟。
 workspace-reopen-tab-none = 無可重新開啟的分頁
 
 ## 提示和視窗

@@ -98,6 +98,12 @@ workspace-open-folder-where-detail = Opening it in this window closes “{ $curr
 workspace-open-folder-this-window = This Window
 workspace-open-folder-new-window = New Window
 workspace-open-folder-attach = Add to This Project
+workspace-move-untitled = { $count ->
+        [one] Do you want to move the untitled document into “{ $name }”?
+       *[other] Do you want to move the { $count } untitled documents into “{ $name }”?
+    }
+workspace-move-untitled-detail = If you don’t move them, “{ $name }” opens in a new window and they stay in this window.
+workspace-move-untitled-move = Move
 
 ## Start page
 
@@ -644,6 +650,8 @@ workspace-close-save-many = { $count ->
     }
 workspace-close-save-all = Save All
 workspace-close-dont-save = Don’t Save
+workspace-close-keep-untitled = Keep Untitled
+workspace-close-keep-detail = Keep Untitled leaves the untitled documents open outside the folder.
 workspace-reopen-tab-none = No closed tabs to reopen
 
 ## Notices and window

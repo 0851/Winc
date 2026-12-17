@@ -309,6 +309,8 @@ pub enum UserEvent {
     OpenFolderIn(PathBuf, bool, bool),
     /// 「要在哪里打开」提示框中选择了「添加到此项目」：该目录加入当前项目。
     AttachFolder(PathBuf),
+    /// 「是否移入未命名文档」提示框中选择了「移入」：在此窗口打开目录，未命名文档随之移入。
+    OpenFolderWithUntitled(PathBuf),
     /// 后台格式化已有结果。
     Formatted,
     /// 后台发送的 `.http` 请求已有结果。
