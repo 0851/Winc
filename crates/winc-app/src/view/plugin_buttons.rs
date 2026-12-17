@@ -90,6 +90,9 @@ fn draw(
         } else {
             icons::spinner(frame, center(rect), 5.0, icons::spin_turn(), p.text, clip);
         }
+    } else if let Some(icon) = content.builtin {
+        let color = if hovered { p.text } else { p.text_muted };
+        icons::stroke(frame, icon, center(rect), color, clip);
     } else if let Some(pixels) = &content.pixels {
         let pixels = &pixels[usize::from(hovered)];
         let scale = ICON_EDGE / pixels.width.max(pixels.height) as f32;
@@ -97,7 +100,7 @@ fn draw(
         let (x, y) = center(rect);
         let icon = Rect::new(x - w / 2.0, y - h / 2.0, w, h);
         frame.pixels_scaled(icon, pixels.width, pixels.height, &pixels.rgba, clip);
-    } else if !content.icon {
+    } else if !content.svg {
         let size = if bar == ButtonLocation::TabBar {
             app.fonts.ui
         } else {
