@@ -647,6 +647,7 @@ impl App {
                 }
                 self.settings_toggle(crate::layout::Setting::DiffInline);
             }
+            DiffOpenSource => self.open_diff_file(),
             GitShowChanges => self.git_show_changes(),
             GitShowAllChanges => self.open_combined(None),
             GitToggleCombinedDiff => self.toggle_combined_diff(),
@@ -860,6 +861,10 @@ impl App {
             }
             Action::DiffCopyToLeft | Action::DiffCopyToRight if !self.file_pair_active() => {
                 return false;
+            }
+            Action::DiffOpenSource => {
+                return matches!(self.focus, Focus::Editor | Focus::Picker)
+                    && self.diff_source_path().is_some();
             }
             Action::RunConfiguration
             | Action::EditProjectSnippets

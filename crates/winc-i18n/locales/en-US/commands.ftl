@@ -283,6 +283,7 @@ cmd-next-diff-file = Next File
 cmd-previous-diff-file = Previous File
 cmd-toggle-diff-layout = Toggle Inline Diff
 cmd-git-show-changes = Git: Show Changes
+cmd-diff-open-source = Diff: Jump to Source
 cmd-git-show-all-changes = Git: Show Uncommitted Changes
 cmd-git-toggle-combined-diff = Git: Toggle Combined Diff View
 cmd-changes-show-diff = Git: Show Diff of Selected Change

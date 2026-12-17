@@ -285,6 +285,7 @@ impl Action {
             NextDiffFile => "Go to Next File in Diff",
             PreviousDiffFile => "Go to Previous File in Diff",
             ToggleDiffLayout => "Toggle Inline Diff",
+            DiffOpenSource => "Diff: Jump to Source",
             GitShowChanges => "Git: Open Changes",
             GitShowAllChanges => "Git: Show Uncommitted Changes",
             GitToggleCombinedDiff => "Git: Toggle Combined Diff View",

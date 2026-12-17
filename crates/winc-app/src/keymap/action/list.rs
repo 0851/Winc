@@ -381,5 +381,6 @@ pub const ACTIONS: &[Action] = {
         NextDiffFile,
         PreviousDiffFile,
         ToggleDiffLayout,
+        DiffOpenSource,
     ]
 };

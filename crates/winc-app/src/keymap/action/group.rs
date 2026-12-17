@@ -269,6 +269,7 @@ impl Action {
             | NextDiffFile
             | PreviousDiffFile
             | ToggleDiffLayout
+            | DiffOpenSource
             | GitShowChanges
             | GitShowAllChanges
             | GitToggleCombinedDiff

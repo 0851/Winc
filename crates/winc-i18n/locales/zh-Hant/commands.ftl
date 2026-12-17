@@ -283,6 +283,7 @@ cmd-next-diff-file = 下一個檔案
 cmd-previous-diff-file = 上一個檔案
 cmd-toggle-diff-layout = 切換差異單欄檢視
 cmd-git-show-changes = Git：顯示差異
+cmd-diff-open-source = 差異：移至來源檔案
 cmd-git-show-all-changes = Git：顯示未提交的更改
 cmd-git-toggle-combined-diff = Git：切換合併差異檢視
 cmd-changes-show-diff = Git：顯示選取檔案的差異

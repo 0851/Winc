@@ -575,6 +575,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     ),
     (ChangesShowDiff, &["Compare.SameVersion", "ShowDiff"], &[]),
     (ChangesOpenSource, &["EditSource"], &[]),
+    (DiffOpenSource, &["EditSource"], &["git.openFile"]),
     (ChangesRollback, &["ChangesView.Revert"], &[]),
     (GitShowLog, &["ActivateVersionControlToolWindow"], &[]),
     (GitGoToRevision, &["Vcs.Log.GoToRef"], &[]),

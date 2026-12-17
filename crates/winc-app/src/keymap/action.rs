@@ -398,6 +398,8 @@ pub enum Action {
     PreviousDiffFile,
     /// 切换差异的单栏显示和并排显示。
     ToggleDiffLayout,
+    /// 打开差异对应的工作区文件，定位到当前查看的位置。
+    DiffOpenSource,
     GitShowChanges,
     /// 打开「未提交的更改」标签：所有未提交的更改按文件依次排在一个标签里。
     GitShowAllChanges,
@@ -613,6 +615,7 @@ impl Action {
             Self::CopyAsPrompt | Self::FindInFolder => super::When::Tree,
             Self::DiffCopyToLeft
             | Self::DiffCopyToRight
+            | Self::DiffOpenSource
             | Self::GoToSupertypes
             | Self::GoToDeclaration
             | Self::GoToTypeDefinition

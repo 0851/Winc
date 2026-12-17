@@ -488,6 +488,7 @@ pub(super) const IDEA: &[PresetRow] = &[
     row(LspComplete, Editor, &["ctrl+space"], &["ctrl+space"]),
     row(NextDifference, Editor, &["f7"], &["f7"]),
     row(PreviousDifference, Editor, &["shift+f7"], &["shift+f7"]),
+    row(DiffOpenSource, Editor, &["cmd+down"], &["f4"]),
     row(
         NextDiffFile,
         Editor,

@@ -1185,12 +1185,10 @@ impl App {
             return;
         };
         let path = section.path.clone();
-        if !self.may_be_file(&path) {
-            self.flash(t!("git-commit-open-deleted"));
-            return;
-        }
-        self.open_path(&path);
-        self.set_focus(Focus::Editor);
+        let spot = self
+            .with_combined_section(i, |app| app.diff_spot())
+            .flatten();
+        self.open_diff_source(&path, spot);
     }
 
     /// 在单独的差异标签中打开第 `i` 段（段头上的按钮）：可以在那里编辑、按块暂存和逐行追溯。

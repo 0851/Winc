@@ -4,31 +4,47 @@
 use super::*;
 
 impl App {
-    /// 打开当前差异对应的工作区文件（见 [`DiffView::file_path`]）。
+    /// 当前差异或选中的合并差异段所对应的文件。
+    pub(in crate::app) fn diff_source_path(&self) -> Option<&Path> {
+        let doc = self.editor.active()?;
+        match doc.diff.as_deref() {
+            Some(view) => view.file_path(),
+            None => self.combined_current_path(doc.id),
+        }
+    }
+
+    /// 打开当前差异或选中的合并差异段对应的工作区文件。
+    pub(in crate::app) fn open_diff_file(&mut self) {
+        if self.combined_active() {
+            if let Some(section) = self.combined_tab().and_then(|tab| tab.current) {
+                self.open_combined_file(section);
+            }
+            return;
+        }
+        if let Some(path) = self.diff_source_path().map(Path::to_path_buf) {
+            self.open_diff_source(&path, self.diff_spot());
+        }
+    }
+
+    /// 打开工作区文件，定位到差异中的查看位置。
     ///
     /// 光标（含只读光标）在右侧时停在光标处，否则停在右侧屏幕上第一行显示出来的内容（折叠的
     /// 未改动内容不算），这一行在屏幕上的高度不变。历史版本的差异按右侧的行号定位。文件已不在
     /// 工作区中时在状态栏说明。
-    pub(super) fn open_diff_file(&mut self) {
-        let Some(index) = self.editor.active else {
-            return;
-        };
-        let Some(view) = self.editor.documents[index].diff.as_deref() else {
-            return;
-        };
-        let Some(path) = view.file_path().map(Path::to_path_buf) else {
-            return;
-        };
-        if !self.may_be_file(&path) {
+    pub(in crate::app) fn open_diff_source(
+        &mut self,
+        path: &Path,
+        spot: Option<(usize, usize, f32)>,
+    ) {
+        if !self.may_be_file(path) {
             self.flash(t!("git-commit-open-deleted"));
             return;
         }
-        let Some((line, col, at)) = self.diff_spot(index) else {
-            self.open_path(&path);
-            self.set_focus(Focus::Editor);
+        let Some((line, col, at)) = spot else {
+            self.open_path(path);
             return;
         };
-        self.open_path_then(&path, move |app| {
+        self.open_path_then(path, move |app| {
             let Some(doc) = app.editor.active() else {
                 return;
             };
@@ -36,7 +52,6 @@ impl App {
             let line = line.min(text.line_count().saturating_sub(1));
             let col = col.min(text.line_content(line).slice().len_chars());
             let pos = text.line_col_to_pos(line, col);
-            app.set_focus(Focus::Editor);
             app.scroll_to_line(line, at, false);
             app.select(pos, pos);
         });
@@ -69,11 +84,11 @@ impl App {
         self.scroll.glide = None;
     }
 
-    /// 第 `index` 个文档（差异）中正在看的位置：（右侧的行，列，这一行在屏幕上的高度占屏高的
+    /// 当前差异中正在看的位置：（右侧的行，列，这一行在屏幕上的高度占屏高的
     /// 比例）；右侧没有行时为 `None`。
-    fn diff_spot(&self, index: usize) -> Option<(usize, usize, f32)> {
-        let doc = self.editor.documents.get(index)?;
-        let view = doc.diff.as_deref()?;
+    pub(in crate::app) fn diff_spot(&self) -> Option<(usize, usize, f32)> {
+        let index = self.editor.active?;
+        let view = self.editor.documents[index].diff.as_deref()?;
         // 光标在右侧：取右侧文档里的光标或右侧的只读光标，屏幕高度按它所在的显示行算。
         let caret = match self.diff_editing_doc(view) {
             Some(source) => Some(source.text().pos_to_line_col(source.selection.head)),
