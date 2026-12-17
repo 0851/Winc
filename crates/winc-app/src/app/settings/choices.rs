@@ -87,8 +87,13 @@ impl App {
 
     /// 切换界面语言并记住选择。
     ///
-    /// 界面语言对整个进程生效，各窗口在下一帧使用新语言的文案；菜单栏在下次启动时更新。
+    /// 界面语言对整个进程生效，各窗口和菜单栏在下一帧使用新语言的文案；系统原生面板在下次启动时生效。
     pub(in crate::app) fn set_locale_choice(&mut self, choice: winc_i18n::LocaleChoice) {
+        // 先同步 AppleLanguages，跟随系统时系统语言不再含上次写入的值。
+        #[cfg(target_os = "macos")]
+        if self.window.handle.is_some() {
+            crate::macos::sync_apple_languages(choice);
+        }
         let old_locale = crate::current_locale();
         let next_locale = choice.resolve();
         let changed = self.config.language != Some(choice) || old_locale != next_locale;

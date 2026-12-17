@@ -651,12 +651,29 @@ unsafe fn localize_app_menu(app_menu: &AnyObject) {
     }
 }
 
+/// 按当前界面语言刷新应用菜单（「关于」「检查更新」「更新日志」「设置…」「服务」「隐藏」「退出」等）的标题。
+///
+/// 只能在主线程调用；找不到应用菜单时不做任何事。
+pub fn relocalize_app_menu() {
+    // SAFETY: 在主线程调用；`app_menu_and_delegate` 返回的菜单由 AppKit 持有，调用内有效，
+    // 满足 `localize_app_menu` 的要求。
+    unsafe {
+        if let Some((app_menu, _)) = app_menu_and_delegate() {
+            localize_app_menu(app_menu);
+        }
+    }
+}
+
 /// 返回应用菜单中动作为 `action`（如 `terminate:`）的项在界面语言中的标题，应用名为 `name`；
-/// 不是 `winit` 建的这几项时返回 `None`。
+/// 不是应用菜单中的可本地化项时返回 `None`。
 fn app_menu_title(action: &str, name: &str) -> Option<String> {
     use winc_i18n::t;
     Some(match action {
         "orderFrontStandardAboutPanel:" => t!("menu-about", name = name),
+        "wincCheck:" => t!("menu-check-updates").to_owned(),
+        "wincReleaseNotes:" => t!("menu-release-notes").to_owned(),
+        "wincOpenSettings:" => t!("menu-settings").to_owned(),
+        "wincInstallCommand:" => t!("menu-install-command").to_owned(),
         "hide:" => t!("menu-hide", name = name),
         "hideOtherApplications:" => t!("menu-hide-others").to_owned(),
         "unhideAllApplications:" => t!("menu-show-all").to_owned(),

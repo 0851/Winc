@@ -59,6 +59,10 @@ impl App {
         let staging_view = old.git_staging_area != new.git_staging_area;
         let combined_view = old.git_combined_diff != new.git_combined_diff;
         let language = old.language != new.language;
+        #[cfg(target_os = "macos")]
+        if language && self.window.handle.is_some() {
+            crate::macos::sync_apple_languages(new.language.unwrap_or_default());
+        }
         // 窗口字体同步。
         let glyph_language =
             language && crate::set_locale(new.language.unwrap_or_default().resolve());
@@ -276,6 +280,11 @@ impl App {
     /// 界面语言改变后更新设置浮层中预先写好的文字：格式化页和语言服务器页的各行、出错提示，
     /// 以及含有旧文字的快照。
     pub(in crate::app) fn settings_locale_changed(&mut self) {
+        #[cfg(target_os = "macos")]
+        if self.window.handle.is_some() {
+            crate::macos::relocalize_app_menu();
+            crate::macos::relocalize_window_menus();
+        }
         if self.plugins_enabled() {
             self.relocalize_plugins();
             self.relocalize_community();

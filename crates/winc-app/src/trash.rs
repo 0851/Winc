@@ -87,7 +87,12 @@ pub(crate) fn trash_into(trash: &Path, path: &Path, private: bool) -> io::Result
 
     let name = path
         .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "没有名字的路径"))?
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                winc_i18n::t!("common-trash-invalid-path"),
+            )
+        })?
         .to_string_lossy()
         .into_owned();
     let (stem, extension) = match name.rsplit_once('.') {

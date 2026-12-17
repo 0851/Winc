@@ -489,6 +489,52 @@ pub fn preferred_language() -> Option<String> {
     }
 }
 
+/// 将应用选择的界面语言同步到 `NSUserDefaults` 的 `AppleLanguages`，使系统的打开/保存面板、
+/// 关于窗口、窗口菜单、服务菜单及 `Sparkle` 更新窗口随用户选择显示对应语言。
+///
+/// 仅在以 `.app` 应用包运行时生效（`CFBundleIdentifier` 存在），避免测试或直接运行二进制时修改偏好。
+/// 必须在初始化 `NSApplication`（`EventLoop::build`）之前调用，以在本次进程生效。
+pub fn sync_apple_languages(choice: winc_i18n::LocaleChoice) {
+    // SAFETY: `NSBundle`、`NSUserDefaults`、`NSArray`、`NSString` 均为 Foundation 公开 API，
+    // 返回值先判空再使用，传入的对象在本块内有效并由 Foundation 按引用计数持有。
+    unsafe {
+        let bundle: *mut AnyObject = msg_send![class!(NSBundle), mainBundle];
+        let Some(bundle) = bundle.as_ref() else {
+            return;
+        };
+        let bundle_id: *mut AnyObject = msg_send![bundle, bundleIdentifier];
+        if bundle_id.is_null() {
+            return;
+        }
+        let defaults: *mut AnyObject = msg_send![class!(NSUserDefaults), standardUserDefaults];
+        let Some(defaults) = defaults.as_ref() else {
+            return;
+        };
+        let Some(key) = ns_string("AppleLanguages") else {
+            return;
+        };
+        match choice {
+            winc_i18n::LocaleChoice::Auto => {
+                let () = msg_send![defaults, removeObjectForKey: &*key];
+            }
+            winc_i18n::LocaleChoice::Fixed(locale) => {
+                let tag = match locale {
+                    winc_i18n::Locale::EnUs => "en",
+                    winc_i18n::Locale::ZhCn => "zh-Hans",
+                    winc_i18n::Locale::ZhHant => "zh-Hant",
+                };
+                let Some(lang) = ns_string(tag) else {
+                    return;
+                };
+                let array: *mut AnyObject = msg_send![class!(NSArray), arrayWithObject: &*lang];
+                if !array.is_null() {
+                    let () = msg_send![defaults, setObject: array, forKey: &*key];
+                }
+            }
+        }
+    }
+}
+
 /// 返回系统的版本和内部版本号，例如「15.1 (24B83)」；无法取得时返回 `None`。可以在任何线程调用。
 pub fn os_version() -> Option<String> {
     let version = sysctl_string(c"kern.osproductversion")?;
