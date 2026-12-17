@@ -554,6 +554,7 @@ impl App {
         let prompt = self.config.terminal_prompt != Some(false);
         let git_editor = self.config.terminal_git_editor == Some(true);
         let outputs_dir = self.terminal_outputs_dir();
+        let open_host = self.open_folder_host();
         let t = &mut self.terminal;
         // 先拿出来：建标签时要改各栏，最后放回去。
         let Some(owned) = t.client.take() else {
@@ -664,7 +665,8 @@ impl App {
                 tab.shell = chosen;
                 tab.typed = typed;
                 tab.output = output;
-                tab.remote_target = host;
+                tab.set_host_shown(host.is_some() && host != open_host);
+                tab.set_remote_target(host);
                 // shell 报告当前目录之前先记下启动目录：此时重启标签或保存现场仍回到这里，
                 // 远端的终端不会因目录为空而换成本机的 shell。
                 tab.cwd = dir;
@@ -922,7 +924,7 @@ impl App {
             FromHelper::Event { tab: id, event } => match event {
                 Event::Title(title) => {
                     if let Some(tab) = t.by_id(id) {
-                        tab.title = title;
+                        tab.set_title(title);
                     }
                 }
                 // 只接受正在看的标签写剪贴板：看不见的标签里的输出不能在用户不知情时改写它。
@@ -942,8 +944,9 @@ impl App {
                     }
                 }
                 Event::Cwd(path) => {
-                    if let Some(path) = local_cwd(self.editor.root(), path)
-                        && let Some(tab) = t.by_id(id)
+                    let root = self.terminal_root(id);
+                    if let Some(path) = local_cwd(root.as_deref(), path)
+                        && let Some(tab) = self.terminal.by_id(id)
                     {
                         tab.cwd = path;
                     }

@@ -276,6 +276,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::ClearSearchHistory => t!("workspace-find-history-clear"),
         MenuCommand::EmptySearchHistory => t!("workspace-find-history-empty"),
         MenuCommand::NewEditorTerminal => t!("cmd-new-terminal"),
+        MenuCommand::NewSshTerminal => t!("cmd-new-ssh-terminal"),
         MenuCommand::SplitTerminal => t!("cmd-split-terminal"),
         MenuCommand::MoveTerminalRight => t!("menu-terminal-move-right"),
         MenuCommand::MoveTerminalDown => t!("menu-terminal-move-down"),

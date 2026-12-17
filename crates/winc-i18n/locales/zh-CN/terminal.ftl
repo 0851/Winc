@@ -7,6 +7,7 @@ terminal-restore-panel = 还原面板
 terminal-move-to-editor = 将终端移到编辑区
 terminal-move-to-panel = 将终端移到面板
 terminal-tab-default-name = 终端
+terminal-tab-remote = { $name } ({ $host })
 terminal-new = 新建终端
 terminal-module-disabled = 终端模块未启用
 

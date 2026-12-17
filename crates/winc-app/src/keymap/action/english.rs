@@ -349,6 +349,7 @@ impl Action {
             MoveTerminalToOtherDock => "Terminal: Move to Other Panel",
             MoveTerminalToEditor => "Terminal: Move to Editor Area",
             NewEditorTerminal => "Terminal: New in Editor Area",
+            NewSshTerminal => "New Terminal on SSH Host…",
             MoveTerminalToPanel => "Terminal: Move to Panel",
             NextTerminalPane => "Terminal: Focus Next Pane",
             PreviousTerminalPane => "Terminal: Focus Previous Pane",

@@ -128,7 +128,7 @@ impl App {
         let Some(code) = block.exit.filter(|code| !INTERRUPTED.contains(code)) else {
             return;
         };
-        let root = self.editor.root().map(PathBuf::from);
+        let root = self.terminal_root(id);
         let Some(tab) = (self.terminal.by_id(id)).filter(|tab| !tab.stopped && !tab.rerun) else {
             return;
         };
@@ -225,7 +225,7 @@ impl App {
 
     /// 标签 `id` 等着的输出都取回来了：认出报错位置。
     fn run_output_loaded(&mut self, id: u16) {
-        let root = self.editor.root().map(PathBuf::from);
+        let root = self.terminal_root(id);
         let Some(pending) = self.terminal.problems.loading.remove(&id) else {
             return;
         };

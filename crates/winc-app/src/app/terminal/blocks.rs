@@ -479,7 +479,7 @@ impl App {
 
     /// F8 要的输出取回来了（`lines` 是回滚缓冲里的那部分，从 `start` 起）：认出文件位置。
     pub(in crate::app) fn terminal_errors_loaded(&mut self, id: u16, start: u64, lines: Vec<Line>) {
-        let root = self.editor.root().map(PathBuf::from);
+        let root = self.terminal_root(id);
         let t = &mut self.terminal;
         let Some(block_id) = t
             .errors

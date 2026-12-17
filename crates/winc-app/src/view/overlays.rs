@@ -251,6 +251,9 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     } else if app.overlays.picker.remote.is_some() {
         match app.remote_picker_host() {
             Some(_) => t!("workspace-picker-remote-folders-placeholder"),
+            None if app.remote_picker_for_terminal() => {
+                t!("workspace-picker-remote-terminal-placeholder")
+            }
             None => t!("workspace-picker-remote-hosts-placeholder"),
         }
     } else if let Some(list) = &app.overlays.picker.vim_list {

@@ -781,7 +781,7 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let fold_shown =
         shown_aux == Some(crate::app::AuxTab::Outline) && !app.panels.outline.items.is_empty();
     // 能选的 shell 不止一个时，「+」右边是选 shell 的按钮。
-    let shell_menu = !aux && app.terminal_shell_list().len() > 1;
+    let shell_menu = !aux && app.terminal_menu_shown();
     let tabs = match vertical {
         true => 0.0,
         false => TABS_KEPT + slot * f32::from(u8::from(shell_menu)),

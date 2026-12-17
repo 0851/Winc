@@ -211,6 +211,7 @@ workspace-stash-title = 儲藏更改
 workspace-stash-placeholder = 說明（可選）
 workspace-stash-hint = 含未跟蹤的檔案 · { common-key-enter } 儲藏
 workspace-picker-remote-hosts-placeholder = 選擇主機，或輸入 使用者@主機、主機:目錄
+workspace-picker-remote-terminal-placeholder = 選擇主機，或輸入 使用者@主機
 workspace-picker-remote-folders-placeholder = 輸入目錄名篩選，/ 進入；也可輸入路徑
 workspace-picker-remote-connected = 已連線
 workspace-picker-remote-connect = 連線到 { $host }

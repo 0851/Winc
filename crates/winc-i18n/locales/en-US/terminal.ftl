@@ -7,6 +7,7 @@ terminal-restore-panel = Restore panel
 terminal-move-to-editor = Move terminal to editor area
 terminal-move-to-panel = Move terminal to panel
 terminal-tab-default-name = Terminal
+terminal-tab-remote = { $name } ({ $host })
 terminal-new = New Terminal
 terminal-module-disabled = The terminal module isn’t enabled
 

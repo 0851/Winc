@@ -63,6 +63,7 @@ cmd-move-terminal-to-group = 終端機：移到新分欄
 cmd-move-terminal-to-other-dock = 終端機：移到另一側面板
 cmd-move-terminal-to-editor = 終端機：移到編輯區
 cmd-new-editor-terminal = 終端機：在編輯區新建
+cmd-new-ssh-terminal = 在 SSH 主機上新建終端機…
 cmd-move-terminal-to-panel = 終端機：移到面板
 cmd-next-terminal-pane = 終端機中的下一個窗格
 cmd-previous-terminal-pane = 終端機中的上一個窗格

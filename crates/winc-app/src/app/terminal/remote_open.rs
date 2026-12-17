@@ -17,6 +17,47 @@ impl App {
             .and_then(|pane| pane.remote_target.clone())
     }
 
+    /// 终端 `id` 的输出中路径所属的目录：用来把终端报告的路径换成编辑器使用的路径。
+    ///
+    /// 终端在远端主机上、而打开的目录不在那台主机时是终端自己的当前目录，否则是打开的目录。
+    pub(in crate::app) fn terminal_root(&self, id: u16) -> Option<PathBuf> {
+        let root = self.editor.root();
+        let own = (self.terminal.all_tabs())
+            .flat_map(TermTab::panes)
+            .find(|pane| pane.id == id)
+            .map(|pane| bytes_path(&pane.cwd))
+            .filter(|cwd| {
+                winc_backend::locate(cwd).is_some_and(|at| {
+                    root.and_then(winc_backend::locate)
+                        .is_none_or(|root| root.target != at.target)
+                })
+            });
+        own.or_else(|| root.map(std::path::Path::to_path_buf))
+    }
+
+    /// 打开的目录所在的远端主机，没有打开目录或目录在本机时为 `None`。
+    pub(super) fn open_folder_host(&self) -> Option<winc_backend::Target> {
+        let at = self.editor.root().and_then(winc_backend::locate);
+        at.map(|at| at.target)
+    }
+
+    /// 按打开的目录所在的主机重新决定各终端标签上是否显示主机，并按当前语言重新生成标签。
+    pub(in crate::app) fn sync_terminal_labels(&mut self) {
+        let own = self.open_folder_host();
+        let t = &mut self.terminal;
+        let groups = t.groups.iter_mut().flat_map(|group| group.tabs.iter_mut());
+        for tab in t.tabs.iter_mut().chain(groups) {
+            let others = tab
+                .split
+                .iter_mut()
+                .flat_map(|split| split.others.iter_mut());
+            for pane in others {
+                pane.set_host_shown(pane.remote_target.is_some() && pane.remote_target != own);
+            }
+            tab.set_host_shown(tab.remote_target.is_some() && tab.remote_target != own);
+        }
+    }
+
     /// 在终端 `id` 所连的主机上打开 `path`：目录按窗口设置打开，文件在本窗口打开并转到
     /// `line` 行 `col` 列（从 1 起，0 表示未指定）。
     ///

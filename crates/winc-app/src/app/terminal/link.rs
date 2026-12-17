@@ -333,7 +333,7 @@ impl App {
         };
         let (x, y) = self.pointer.mouse;
         let view = self.terminal_view();
-        let root = self.editor.root().map(Path::to_path_buf);
+        let root = (self.terminal.tab()).and_then(|tab| self.terminal_root(tab.id));
         // 吸顶的命令行、折起的那一行底下的字看不见，不认链接。
         let pointed = if view.contains(x, y) && self.terminal_shows_line(y) {
             self.terminal_point(x, y, false).and_then(|point| {

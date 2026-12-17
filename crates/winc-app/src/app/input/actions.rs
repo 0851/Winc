@@ -753,6 +753,7 @@ impl App {
             TerminalPaste => self.terminal_paste(),
             NewTerminal => self.new_default_terminal_tab(),
             NewEditorTerminal => self.new_editor_terminal(None),
+            NewSshTerminal => self.open_terminal_host_picker(),
             CloseTerminal => self.close_terminal_pane(),
             NextTerminal => self.cycle_terminal_tab(true),
             PreviousTerminal => self.cycle_terminal_tab(false),
@@ -1052,6 +1053,8 @@ impl App {
             {
                 return false;
             }
+            // 在主机上新建终端要用到远程模块。
+            Action::NewSshTerminal if !self.remote_enabled() => return false,
             // 转发端口要用到打开的目录所在主机的连接。
             Action::RemoteForwardPort if self.port_host().is_none() => return false,
             // 模块已经启用时没有要启用的；启用后内置终端的各条命令列出。

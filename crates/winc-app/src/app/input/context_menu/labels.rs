@@ -171,7 +171,11 @@ impl App {
                 }
             }
             MenuCommand::NewTerminalShell(i) | MenuCommand::NewEditorTerminalShell(i) => {
-                let shell = self.terminal_shell_list().into_iter().nth(i);
+                let shells = match command {
+                    MenuCommand::NewTerminalShell(_) => self.terminal_menu_shells(),
+                    _ => self.terminal_shell_list(),
+                };
+                let shell = shells.into_iter().nth(i);
                 MenuLabel {
                     title: shell.as_ref().map(|s| s.name.clone()).unwrap_or_default(),
                     subtitle: shell.map(|s| s.command),

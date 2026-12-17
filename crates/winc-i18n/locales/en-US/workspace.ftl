@@ -262,6 +262,7 @@ workspace-stash-title = Stash Changes
 workspace-stash-placeholder = Message (optional)
 workspace-stash-hint = Includes untracked files · { common-key-enter } Stash
 workspace-picker-remote-hosts-placeholder = Select a host, or type user@host or host:folder
+workspace-picker-remote-terminal-placeholder = Select a host, or type user@host
 workspace-picker-remote-folders-placeholder = Type to filter folders, / to enter; paths work too
 workspace-picker-remote-connected = Connected
 workspace-picker-remote-connect = Connect to { $host }

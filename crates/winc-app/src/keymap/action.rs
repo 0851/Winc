@@ -499,6 +499,8 @@ pub enum Action {
     NewTerminal,
     /// 在当前编辑器窗格新建终端，不打开终端面板（见 `App::new_editor_terminal`）。
     NewEditorTerminal,
+    /// 选一台 SSH 主机，在其上新建终端，不打开远端目录（见 `App::open_terminal_host_picker`）。
+    NewSshTerminal,
     CloseTerminal,
     NextTerminal,
     PreviousTerminal,

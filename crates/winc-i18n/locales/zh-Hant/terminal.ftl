@@ -7,6 +7,7 @@ terminal-restore-panel = 還原面板
 terminal-move-to-editor = 將終端機移到編輯區
 terminal-move-to-panel = 將終端機移到面板
 terminal-tab-default-name = 終端機
+terminal-tab-remote = { $name } ({ $host })
 terminal-new = 新建終端機
 terminal-module-disabled = 終端機模組未啟用
 

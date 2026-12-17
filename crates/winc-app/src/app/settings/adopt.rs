@@ -282,6 +282,7 @@ impl App {
     /// 界面语言改变后更新设置浮层中预先写好的文字：格式化页和语言服务器页的各行、出错提示，
     /// 以及含有旧文字的快照。
     pub(in crate::app) fn settings_locale_changed(&mut self) {
+        self.sync_terminal_labels();
         #[cfg(target_os = "macos")]
         if self.window.handle.is_some() {
             crate::macos::relocalize_app_menu();
