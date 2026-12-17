@@ -254,36 +254,12 @@ impl App {
             return false;
         };
         let wanted = crate::app::preview::markdown::percent_decode(anchor).to_lowercase();
-        let keys = winc_preview::markdown::parse(&text).heading_keys();
-        let Some(nth) = (keys.iter().flatten()).position(|key| *key == wanted) else {
+        let md = winc_preview::markdown::parse(&text);
+        let Some(block) = (md.heading_keys().iter()).position(|key| key.as_ref() == Some(&wanted))
+        else {
             return false;
         };
-        // 第 `nth` 个标题所在的行：1 到 6 个 `#` 加空白开头的行，或下一行全是 `=`、`-` 的行；
-        // 代码块中的除外。
-        let lines: Vec<&str> = text.lines().collect();
-        let ruled = |line: &str| {
-            let line = line.trim();
-            !line.is_empty() && (line.bytes().all(|b| b == b'=') || line.bytes().all(|b| b == b'-'))
-        };
-        let mut fenced = false;
-        let mut heading = |at: usize| {
-            let line = lines[at].trim_start();
-            if line.starts_with("```") || line.starts_with("~~~") {
-                fenced = !fenced;
-                return false;
-            }
-            let title = line.trim_start_matches('#');
-            let level = line.len() - title.len();
-            let atx = (1..=6).contains(&level) && !title.starts_with(|c: char| !c.is_whitespace());
-            let underlined = level == 0
-                && !line.is_empty()
-                && !ruled(line)
-                && lines.get(at + 1).is_some_and(|next| ruled(next));
-            !fenced && (atx || underlined)
-        };
-        let Some(line) = (0..lines.len()).filter(|&at| heading(at)).nth(nth) else {
-            return false;
-        };
+        let line = md.lines[block];
         self.go_to(line, 0, 0);
         true
     }
