@@ -556,24 +556,12 @@ impl App {
     /// 在源代码中按回车：Markdown 文件开着写作快捷键、光标不在代码块或公式块中时，列表项和
     /// 引用续写记号（见 [`Self::live_enter`]）；返回是否已处理。
     pub(in crate::app) fn source_markdown_enter(&mut self) -> bool {
-        if !self.markdown_keys() || self.markdown_live() {
-            return false;
-        }
-        let Some(doc) = self.editor.active() else {
-            return false;
-        };
-        if !doc.extra_selections().is_empty() {
-            return false;
-        }
-        let Some(rope) = doc.text().rope() else {
-            return false;
-        };
-        let head = rope.char_to_line(doc.selection.from().min(rope.len_chars()));
-        let lines: Vec<String> = (0..head).map(|l| rope.line(l).to_string()).collect();
-        if winc_preview::markdown::enter::inside_fence(lines.iter().map(String::as_str)) {
-            return false;
-        }
-        self.live_enter(false, true)
+        self.source_markdown_keys() && self.live_enter(false, true)
+    }
+
+    /// 在源代码中按 Tab 或 ⇧Tab：条件同 [`Self::source_markdown_enter`]，调整列表项的层级。
+    pub(in crate::app) fn source_markdown_list_shift(&mut self, outdent: bool) -> bool {
+        self.source_markdown_keys() && self.shift_list(outdent, true)
     }
 
     /// 补全闭围栏：在围栏行（```` ```rust ````、`$$`）末尾按回车时，光标移到两行围栏之间的空行。
@@ -636,6 +624,11 @@ impl App {
         if self.live_leaf().is_some_and(|l| !l.prose) {
             return false;
         }
+        self.shift_list(outdent, false)
+    }
+
+    /// 调整光标所在列表项的层级，`source` 为真时在源代码中，否则在可编辑的预览中。
+    fn shift_list(&mut self, outdent: bool, source: bool) -> bool {
         let Some(doc) = self.editor.active() else {
             return false;
         };
@@ -719,7 +712,11 @@ impl App {
             doc.selection = after;
         }
         self.preview.markdown.goal = None;
-        self.start_live_editing();
+        if source {
+            self.ensure_caret_visible();
+        } else {
+            self.start_live_editing();
+        }
         true
     }
 

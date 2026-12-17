@@ -32,6 +32,26 @@ impl App {
             || (self.config.markdown_shortcuts != Some(false) && self.markdown_writing())
     }
 
+    /// 源代码中的写作快捷键是否适用于光标处：文件开着 `markdown.shortcuts`，只有一个光标，
+    /// 且不在代码块或公式块中。
+    pub(crate) fn source_markdown_keys(&self) -> bool {
+        if !self.markdown_keys() || self.markdown_live() {
+            return false;
+        }
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        if !doc.extra_selections().is_empty() {
+            return false;
+        }
+        let head = rope.char_to_line(doc.selection.from().min(rope.len_chars()));
+        let lines: Vec<String> = (0..head).map(|l| rope.line(l).to_string()).collect();
+        !winc_preview::markdown::enter::inside_fence(lines.iter().map(String::as_str))
+    }
+
     /// 可编辑的预览中光标在代码块、公式、表格等按原文显示的块里，写作命令不改动它。
     fn in_raw_block(&mut self) -> bool {
         if !self.markdown_live() {

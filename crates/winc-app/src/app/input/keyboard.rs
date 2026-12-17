@@ -621,6 +621,8 @@ impl App {
             // Markdown 源代码中列表项、引用续写记号（`App::source_markdown_enter`）。
             Key::Named(NamedKey::Enter) if !shift && self.source_markdown_enter() => return,
             Key::Named(NamedKey::Enter) => Command::Newline,
+            // Markdown 源代码中列表项的层级（`App::source_markdown_list_shift`）。
+            Key::Named(NamedKey::Tab) if self.source_markdown_list_shift(shift) => return,
             Key::Named(NamedKey::Tab) if shift => Command::Outdent,
             Key::Named(NamedKey::Tab) => Command::Indent,
             Key::Named(NamedKey::Backspace) => Command::Backspace { word },
