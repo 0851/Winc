@@ -213,3 +213,21 @@ fn large_files_save_in_the_background_and_skip_their_own_write() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_rescan_picks_up_missed_project_excludes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join(".winc")).unwrap();
+    std::fs::create_dir(root.join("build")).unwrap();
+    let mut app = app_with(&root, false);
+    let visible = |app: &App| tree_names(app).iter().any(|name| name == "build");
+    assert!(visible(&app));
+    let config = root.join(".winc/config.json");
+    std::fs::write(&config, r#"{"files":{"exclude":["build/"]}}"#).unwrap();
+    app.reload_from_disk();
+    assert!(!visible(&app));
+    std::fs::remove_file(config).unwrap();
+    app.apply_changes(changes(&root, &[".winc/config.json"]));
+    assert!(visible(&app));
+}
