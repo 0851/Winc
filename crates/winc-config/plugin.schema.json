@@ -358,6 +358,10 @@
         "editor": {
           "description": "Editor defaults for the language. User settings take precedence.",
           "$ref": "#/$defs/editor"
+        },
+        "folding": {
+          "description": "Code folding rules for the language.",
+          "$ref": "#/$defs/folding"
         }
       }
     },
@@ -389,6 +393,10 @@
         "editor": {
           "description": "Editor defaults for the language. User settings take precedence.",
           "$ref": "#/$defs/editor"
+        },
+        "folding": {
+          "description": "Code folding rules for the language.",
+          "$ref": "#/$defs/folding"
         },
         "grammar": {
           "description": "Grammar file relative to the plugin folder. Fields given here override the grammar. Not allowed together with extends.",
@@ -478,6 +486,17 @@
         "formatOnSave": {
           "description": "Whether documents are formatted when saved.",
           "type": "boolean"
+        }
+      }
+    },
+    "folding": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "imports": {
+          "description": "Regular expression matched against each whole line. Adjacent matching lines, together with the blank lines, line comments and continuation lines between them, fold as one group.",
+          "type": "string",
+          "maxLength": 1024
         }
       }
     },

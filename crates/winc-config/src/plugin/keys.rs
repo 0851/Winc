@@ -48,7 +48,8 @@ pub const CONTRIBUTION_FIELDS: &[&str] = &[
 ];
 
 /// 为已有语言增加文件类型的语言条目的键。
-pub const LANGUAGE_FILE_FIELDS: &[&str] = &["language", "extensions", "fileNames", "editor"];
+pub const LANGUAGE_FILE_FIELDS: &[&str] =
+    &["language", "extensions", "fileNames", "editor", "folding"];
 
 /// 声明新语言的语言条目的键。
 pub const LANGUAGE_DEFINITION_FIELDS: &[&str] = &[
@@ -57,6 +58,7 @@ pub const LANGUAGE_DEFINITION_FIELDS: &[&str] = &[
     "extensions",
     "fileNames",
     "editor",
+    "folding",
     "grammar",
     "extends",
     "lineComments",
@@ -79,6 +81,9 @@ pub const EDITOR_FIELDS: &[&str] = &[
     "rulers",
     "formatOnSave",
 ];
+
+/// 语言条目中 `folding` 对象的键。
+pub const FOLDING_FIELDS: &[&str] = &["imports"];
 
 /// 语言服务器与修复命令条目的键。
 pub const TOOL_FIELDS: &[&str] = &["language", "command", "platforms", "localBin", "when"];

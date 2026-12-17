@@ -56,8 +56,9 @@ impl Document {
         let language = self.highlighter.language();
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         let mut quoted = |line| crate::document::starts_quoted(highlighter, text, line);
+        let imports = self.import_rule.as_ref();
         let ranges: Rc<[FoldRange]> =
-            scopes::fold_ranges(text, language, tab_width, &mut quoted).into();
+            scopes::fold_ranges(text, language, tab_width, imports, &mut quoted).into();
         self.fold_cache = Some((key, Rc::clone(&ranges)));
         ranges
     }
@@ -69,10 +70,14 @@ impl Document {
         if !self.can_fold() || line >= self.text.line_count() {
             return false;
         }
+        if let Some(rule) = &mut self.import_rule {
+            rule.sync(self.revision);
+        }
         let language = self.highlighter.language();
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         let mut quoted = |line| crate::document::starts_quoted(highlighter, text, line);
-        scopes::starts_block(text, language, line, tab_width, &mut quoted)
+        let imports = self.import_rule.as_mut();
+        scopes::starts_block(text, language, line, tab_width, imports, &mut quoted)
     }
 
     /// 返回 `lines`（升序）中是块的开头的行，结果与逐行调用 [`Self::starts_block`] 相同。
@@ -87,12 +92,16 @@ impl Document {
         if !self.can_fold() {
             return Vec::new();
         }
+        if let Some(rule) = &mut self.import_rule {
+            rule.sync(self.revision);
+        }
         let count = self.text.line_count();
         let language = self.highlighter.language();
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         let mut quoted = |line| crate::document::starts_quoted(highlighter, text, line);
         let lines = lines.into_iter().take_while(|&line| line < count);
-        scopes::block_starts(text, language, lines, tab_width, &mut quoted)
+        let imports = self.import_rule.as_mut();
+        scopes::block_starts(text, language, lines, tab_width, imports, &mut quoted)
     }
 
     /// 按第 `line` 行的位置执行折叠命令，返回折叠状态是否有变化。

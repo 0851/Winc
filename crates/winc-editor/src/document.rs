@@ -28,7 +28,7 @@ use crate::editing::cursors::others;
 use crate::editing::folding::{Folds, LineWindow, Tracked, WindowKey, WrapCancel, WrapKey};
 use crate::editing::long_lines::WholeLines;
 use crate::editing::modal::Marks;
-use crate::editing::scopes::{self, FoldRange, Scope, ScopeMemo};
+use crate::editing::scopes::{self, FoldRange, ImportRule, Scope, ScopeMemo};
 use crate::navigation::bookmarks::Bookmarks;
 use content::Content;
 use editorconfig::FileConfig;
@@ -592,6 +592,8 @@ pub struct Document {
     column_widths: Option<(ropey::Rope, ColumnWidths)>,
     /// 整个文件可折叠的块，按（版本、Tab 宽度）缓存。
     pub(crate) fold_cache: Option<FoldCache>,
+    /// 当前语言的导入折叠规则和它按版本缓存的查询结果。
+    pub(crate) import_rule: Option<ImportRule>,
     /// 粘滞滚动上一次向上查找的结果，键为（版本、Tab 宽度）；键不变时下一次直接复用。
     sticky_memo: ScopeMemo,
     /// 大文件需要的后台断行设置；`None` 表示当前的断行结果可用或不需要换行。
@@ -726,6 +728,7 @@ impl Document {
             columns: None,
             column_widths: None,
             fold_cache: None,
+            import_rule: None,
             sticky_memo: ScopeMemo::default(),
             wrap_wanted: None,
             wrap_pending: None,

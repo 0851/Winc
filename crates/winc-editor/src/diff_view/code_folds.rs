@@ -48,7 +48,7 @@ impl DiffSide {
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         let mut quoted = |line| rope_starts_quoted(highlighter, text, line);
         let ranges: Arc<[FoldRange]> =
-            scopes::fold_ranges(text, language, tab_width, &mut quoted).into();
+            scopes::fold_ranges(text, language, tab_width, None, &mut quoted).into();
         self.fold_cache = Some((key.0, key.1, Arc::clone(&ranges)));
         ranges
     }
@@ -64,7 +64,7 @@ impl DiffSide {
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         let mut quoted = |line| rope_starts_quoted(highlighter, text, line);
         let lines = lines.into_iter().take_while(|&line| line < count);
-        scopes::block_starts(text, language, lines, tab_width, &mut quoted)
+        scopes::block_starts(text, language, lines, tab_width, None, &mut quoted)
     }
 }
 

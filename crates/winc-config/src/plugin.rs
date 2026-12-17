@@ -837,7 +837,7 @@ fn file_types(item: &Json, language: String, notes: &mut Vec<Issue>) -> Result<F
     check_extensions(&extensions).map_err(|issue| issue.at("extensions"))?;
     let file_names = strings(item, "fileNames")?;
     check_file_names(&file_names).map_err(|issue| issue.at("fileNames"))?;
-    let editor = match item.get("editor") {
+    let mut editor = match item.get("editor") {
         Some(value) => {
             let mut found = Vec::new();
             let editor = EditorDefaults::parse(value, &mut found);
@@ -846,6 +846,11 @@ fn file_types(item: &Json, language: String, notes: &mut Vec<Issue>) -> Result<F
         }
         None => EditorDefaults::default(),
     };
+    if let Some(value) = item.get("folding") {
+        let mut found = Vec::new();
+        editor.parse_folding(value, &mut found);
+        notes.extend(found.into_iter().map(|issue| issue.at("folding")));
+    }
     Ok(FileTypes {
         language,
         extensions,
