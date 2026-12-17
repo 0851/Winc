@@ -201,7 +201,7 @@ impl App {
                 if self.live_blank_line(line) {
                     target = rope.line_to_char(line);
                 } else if !blank(line) {
-                    target = line_end(rope, line);
+                    target = rope.line_end(line);
                 }
             }
         }
@@ -318,7 +318,7 @@ impl App {
                 if self.live_blank_line(above) {
                     rope.line_to_char(above)
                 } else {
-                    line_end(rope, above)
+                    rope.line_end(above)
                 }
             }
             _ => start + hidden,

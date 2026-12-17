@@ -53,14 +53,6 @@ fn use_reindent(app: &mut App, dir: &Path) {
         .insert("rust".to_owned(), format!("'{}'", tool.display()));
 }
 
-fn text(app: &App) -> String {
-    app.editor
-        .active()
-        .unwrap()
-        .text_range(0, usize::MAX)
-        .unwrap()
-}
-
 #[test]
 fn edits_made_while_formatting_win() {
     let dir = format_folder("format-stale");

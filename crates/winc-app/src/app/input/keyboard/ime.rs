@@ -38,8 +38,17 @@ impl App {
                     if !text.is_empty() && self.focus == Focus::Editor && self.markdown_live() {
                         self.start_live_editing();
                     }
+                    let starting = self.ime.preedit.is_empty() && !text.is_empty();
                     self.ime.preedit = text;
                     self.ime.field_preedit.clear();
+                    // 全选后光标可能在文末，首帧就要让组字起点和候选窗可见。
+                    if starting
+                        && let Some(doc) = self.editor.active()
+                        && let Some(sel) = self.preedit_selection(doc)
+                    {
+                        self.scroll.glide = None;
+                        self.reveal_position(Some(sel.from()));
+                    }
                 }
             }
             Ime::Commit(text) => {
@@ -68,6 +77,18 @@ impl App {
         }
 
         self.request_redraw();
+    }
+
+    /// 普通文本区中由组字暂时覆盖的选区，绘制和滚动共用同一起点。
+    pub(crate) fn preedit_selection(&self, doc: &winc_editor::Document) -> Option<Selection> {
+        (!self.preedit_at(Focus::Editor).is_empty()
+            && !doc.selection.is_empty()
+            && doc.shows_text()
+            && doc.readonly_reason().is_none()
+            && doc
+                .current_columns(doc.tab_width(self.editor.tab_width))
+                .is_none())
+        .then_some(doc.selection)
     }
 
     /// 返回输入法在组字文字 `text` 中的光标（字节偏移）。输入法要求隐藏光标，或位置不在 `text`

@@ -396,8 +396,7 @@ fn press_alert(app: &mut App, button: usize) {
         return;
     }
     let rect = app.overlays.alert.as_ref().unwrap().parts.buttons[button];
-    app.on_mouse_move(rect.x + 4.0, rect.y + 4.0);
-    app.alert_mouse_down();
+    click(app, (rect.x + 4.0, rect.y + 4.0));
 }
 
 /// 在测试仓库 `dir` 中运行 `git` 命令，失败时 panic。

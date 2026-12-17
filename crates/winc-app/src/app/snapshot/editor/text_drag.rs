@@ -41,14 +41,6 @@ fn before(app: &App, line: usize, col: usize) -> (f32, f32) {
     (axis.x(x), over(app, line, col).1)
 }
 
-fn text(app: &App) -> String {
-    app.editor
-        .active()
-        .unwrap()
-        .text_range(0, usize::MAX)
-        .unwrap()
-}
-
 fn selected(app: &App) -> (usize, usize) {
     let s = app.editor.active().unwrap().selection;
     (s.from(), s.to())

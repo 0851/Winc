@@ -15,11 +15,6 @@ fn cursors_app(name: &str, dark: bool) -> (App, PathBuf) {
     (app, dir)
 }
 
-fn text(app: &App) -> String {
-    let doc = app.editor.active().unwrap();
-    doc.text_range(0, usize::MAX).unwrap()
-}
-
 #[test]
 fn copy_and_paste_with_several_cursors() {
     let (mut app, dir) = cursors_app("cursor-clipboard", false);

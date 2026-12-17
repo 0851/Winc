@@ -40,8 +40,8 @@ pub fn drag_files(window: &Window, paths: &[PathBuf]) -> bool {
         return false;
     };
     let source: IDropSource = Source.into();
-    // SAFETY: `hwnd` 属于仍然存活的 `window`，`data` 和 `source` 在调用期间有效。winit 在创建
-    // 窗口时已为本线程初始化 OLE；拖放期间到达的窗口事件由 winit 缓存，返回后再派发。
+    // SAFETY: `hwnd` 属于仍然存活的 `window`，`data` 和 `source` 在调用期间有效。创建窗口时
+    // `FileDrop::attach` 已为本线程初始化 OLE。拖放期间到达的窗口事件由 winit 缓存，返回后再派发。
     // 失败时也可能已经接管过鼠标，不再回到窗口内的拖动。
     let _ = unsafe { SHDoDragDrop(Some(hwnd), &data, &source, DROPEFFECT_COPY) };
     true

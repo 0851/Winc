@@ -1,7 +1,7 @@
 //! Windows 上交由系统的操作，读取的系统设置，系统的深浅色外观，任务栏的跳转列表，快捷方式的图标，
 //! 在文件管理器中显示文件，文件对话框的拥有者，按屏幕刷新绘制动画的显示链接，启动时的窗口遮蔽，
-//! 拖过缩放比例不同的显示器时窗口的位置，读剪贴板中的图片，以及文件拖进拖出时的鼠标位置、鼠标下的
-//! 窗口和系统拖放。
+//! 拖过缩放比例不同的显示器时窗口的位置，读剪贴板中的图片，以及文件拖进拖出时的放下目标、鼠标位置、
+//! 鼠标下的窗口和系统拖放。
 
 mod browser;
 // 测试不访问系统剪贴板（`Clipboard` 在测试中用自己保存的内容）。
@@ -15,6 +15,7 @@ mod dpi;
 #[cfg_attr(test, allow(dead_code))]
 mod drag;
 mod file_dialog;
+mod file_drop;
 mod jump_list;
 mod pointer;
 mod reveal;
@@ -34,6 +35,7 @@ pub use drag::drag_files;
 pub use file_dialog::{
     DialogOwner, begin_file_dialog, raise_file_dialog, restore_after_file_dialog, run_file_dialog,
 };
+pub use file_drop::{FileDrag, FileDrop};
 pub use jump_list::sync_jump_list;
 pub use pointer::{mouse_location, topmost_at_cursor};
 pub use reveal::reveal_in_file_manager;

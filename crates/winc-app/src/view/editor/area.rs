@@ -164,7 +164,9 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             && !app.markdown_focused()
             && app.bars.search.document() == Some(doc.id);
 
-        let selection = doc.selection;
+        // 组字只改变这一帧的显示。提交时仍由编辑命令替换原选区，取消时无需恢复文档。
+        let replacing = app.preedit_selection(doc);
+        let selection = replacing.map_or(doc.selection, |sel| Selection::point(sel.from()));
         // Vim 的可视模式下光标画在选区的光标一端所含的字符上。
         let vim_caret = app.vim_caret();
         let caret = vim_caret.map_or(selection.head, |(pos, _)| pos);
@@ -249,6 +251,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             active_pairs: &active_pairs,
             foldable: &foldable,
             selection,
+            replacing,
             extra: &extra,
             caret_line,
             caret_col,
@@ -294,7 +297,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             Rect::new(layout.editor.x, top, layout.editor.w, h.max(0.0))
         });
         // 专注模式：光标所在段落以外的行画得淡一些。
-        let at = doc.selection.head;
+        let at = selection.head;
         let focus = (app.focus == Focus::Editor)
             .then(|| text.rope())
             .flatten()
@@ -423,6 +426,7 @@ struct Screen<'a> {
     foldable: &'a [usize],
     /// 主选区，以及位于可见范围内的其余选区和光标（行，列）。
     selection: Selection,
+    replacing: Option<Selection>,
     extra: &'a [Selection],
     caret_line: usize,
     caret_col: usize,
@@ -482,6 +486,7 @@ struct HorizontalGuide {
 /// 逐行绘制时复用的缓冲区，以及从各行收集的结果。
 struct Scratch {
     chars: Vec<char>,
+    composing: Vec<char>,
     /// 按列对齐时各字符的单元格位置和所属的列。
     cells: Vec<usize>,
     fields: Vec<usize>,
@@ -535,6 +540,7 @@ impl Scratch {
     fn new() -> Self {
         Self {
             chars: Vec::with_capacity(256),
+            composing: Vec::new(),
             cells: Vec::new(),
             fields: Vec::new(),
             tokens: Vec::with_capacity(32),
@@ -599,6 +605,8 @@ struct Row<'r> {
     aligned: Option<(&'r [usize], &'r [usize], char)>,
     /// 各字符之前内联提示的虚拟宽度；按窗口读取的长行和截断的行没有提示。
     gaps: text::Gaps<'r>,
+    /// 组字前同列的内联提示宽度，以及已计入 `gaps` 的组字排版。
+    preedit: Option<(usize, PreeditLayout)>,
     /// 本行是否已折叠。
     collapsed: bool,
     /// 各段首次查询时建立位置表，单段行无需分配段索引。

@@ -589,6 +589,20 @@ impl Parser {
                 };
                 Node::Class(class, boxed(self.argument()))
             }
+            "pmod" | "pod" => {
+                let arg = self.argument();
+                let mut nodes = vec![
+                    Node::Space(8),
+                    Node::Sym("(".into(), Class::Open, Font::Roman),
+                ];
+                if name == "pmod" {
+                    nodes.push(Node::Sym("mod".into(), Class::Ord, Font::Roman));
+                    nodes.push(Node::Space(6));
+                }
+                nodes.push(arg);
+                nodes.push(Node::Sym(")".into(), Class::Close, Font::Roman));
+                Node::Row(nodes)
+            }
             "mathrm" | "mathup" | "rm" => restyle(self.argument(), Font::Roman),
             "mathit" | "it" => restyle(self.argument(), Font::Italic),
             "mathbf" | "bf" | "textbf*" => restyle(self.argument(), Font::Bold),

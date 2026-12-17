@@ -226,6 +226,9 @@ pub enum UserEvent {
         allow(dead_code)
     )]
     SystemThemeChanged(Theme),
+    /// 其他程序把文件拖进窗口的进展，由窗口自己的放下目标发出（见 `crate::windows::FileDrop`）。
+    #[cfg(windows)]
+    FileDrag(crate::windows::FileDrag),
     /// Linux 上桌面的窗口按钮排布变了，参数是新的排布（见 `crate::gnome`）。
     #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
     WindowControlsChanged(WindowControls),
@@ -1304,6 +1307,9 @@ impl App {
     /// 按住鼠标时切换到其他应用不会收到松开事件；若不结束拖动，切回后即使未按键，
     /// 移动鼠标时分隔条、选区、滚动条和标签仍会跟随移动。
     fn drop_drags(&mut self) {
+        if let Some(alert) = &mut self.overlays.alert {
+            alert.armed = None;
+        }
         self.cancel_tree_drag();
         self.cancel_commit_drag();
         self.cancel_tab_drag();
