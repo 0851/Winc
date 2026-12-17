@@ -608,7 +608,7 @@ impl App {
                 let integrated = match &integration {
                     Some(_) => Integration::On {
                         prompt,
-                        python: python != TermPython::Off,
+                        python: python.clone(),
                     },
                     None => Integration::Off,
                 };
@@ -1145,13 +1145,13 @@ fn integration_dir(config: &winc_config::Config) -> Option<Vec<u8>> {
 }
 
 /// 远端主机上的 shell 是否注入集成脚本；本机的 shell 由辅助进程按脚本目录决定。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Integration {
     /// 不注入：设置里关了，或要运行的是一条命令。
     Off,
-    /// 注入；`prompt` 为假时不换上 winc 的提示符（`terminal.prompt`），`python` 为假时不加载
-    /// 启动目录中的 Python 环境。
-    On { prompt: bool, python: bool },
+    /// 注入；`prompt` 为假时不换上 winc 的提示符（`terminal.prompt`），`python` 决定加载哪个
+    /// Python 环境。
+    On { prompt: bool, python: TermPython },
 }
 
 /// 新终端的启动方式：程序、参数和工作目录。
@@ -1254,7 +1254,7 @@ fn remote_launch(
     let start = match (integration, shell, scripts) {
         (Integration::On { prompt, python }, _, Some(dir)) => winc_pty::scripts::remote_command(
             prompt,
-            python,
+            python.remote_arg(),
             shell,
             host.is_some_and(|host| !host.is_windows()),
             dir,

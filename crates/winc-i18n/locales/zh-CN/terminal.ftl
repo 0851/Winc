@@ -112,7 +112,6 @@ terminal-python-none = 无匹配的解释器
 terminal-python-auto = 自动选择
 terminal-python-auto-detail = 项目的虚拟环境、uv 或 Poetry，否则为系统的解释器
 terminal-python-chosen = Python 解释器：{ $name }
-terminal-python-remote = 远端的目录不支持选择 Python 解释器
 terminal-run-plugin-dropped = 插件已变化，「{ $name }」未运行。
 terminal-run-create-failed = 无法创建运行配置：{ $error }
 terminal-run-add = 添加运行配置
