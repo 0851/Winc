@@ -97,7 +97,7 @@ pub(crate) struct InAppAlert {
     /// 键盘焦点所在的部分：Tab、方向键移动，↩ 和空格触发。
     pub focus: AlertPart,
     /// 鼠标在其上按下、松开时才触发的按钮。
-    armed: Option<usize>,
+    pub(in crate::app) armed: Option<usize>,
     /// 绘制时记下的几何。
     pub parts: AlertParts,
     done: AlertDone,
@@ -133,7 +133,7 @@ pub(crate) struct AlertParts {
 impl InAppAlert {
     /// 第 `index` 个按钮当前是否可用。
     pub(crate) fn button_enabled(&self, index: usize) -> bool {
-        !(self.require_checked && index == 0 && !self.checked)
+        index < self.buttons.len() && !(self.require_checked && index == 0 && !self.checked)
     }
 
     /// 点 `(x, y)` 落在哪个部分上。
@@ -167,11 +167,14 @@ impl InAppAlert {
     /// 返回按键 `key` 对应的按钮。`command` 是 ⌘（其他平台是 Ctrl），`mnemonic` 表示允许触发助记键。
     fn button_for(&self, key: &Key, command: bool, mnemonic: bool) -> Option<usize> {
         match key {
-            Key::Named(NamedKey::Enter) => self
-                .buttons
-                .first()
-                .filter(|b| b.key.is_none() && self.button_enabled(0))
-                .map(|_| 0),
+            Key::Named(NamedKey::Enter | NamedKey::Space)
+                if let AlertPart::Button(i) = self.focus =>
+            {
+                Some(i)
+            }
+            Key::Named(NamedKey::Enter) => {
+                self.buttons.first().filter(|b| b.key.is_none()).map(|_| 0)
+            }
             Key::Named(NamedKey::Escape) => self
                 .buttons
                 .iter()
@@ -333,7 +336,11 @@ impl App {
 
     /// 选中第 `index` 个按钮：关掉提示框，处理它的事件。
     fn press_alert(&mut self, index: usize) {
-        let Some(alert) = self.overlays.alert.take() else {
+        let Some(alert) = self
+            .overlays
+            .alert
+            .take_if(|alert| alert.button_enabled(index))
+        else {
             return;
         };
         // 提示框打开期间指针一律是箭头：关掉后按鼠标下方的部件恢复，鼠标不动也一样。
@@ -369,6 +376,7 @@ impl App {
         let Some(alert) = &mut self.overlays.alert else {
             return false;
         };
+        alert.armed = None;
         match alert.part_at(x, y) {
             Some(AlertPart::Button(i)) if alert.button_enabled(i) => {
                 alert.armed = Some(i);
@@ -412,10 +420,6 @@ impl App {
         };
         let mods = self.pointer.modifiers;
         let mnemonic = cfg!(windows) && !mods.control_key() && !mods.super_key();
-        let focused = match alert.focus {
-            AlertPart::Button(i) if alert.button_enabled(i) => Some(i),
-            _ => None,
-        };
         let step = match key {
             Key::Named(NamedKey::Tab) if mods.shift_key() => Some(-1),
             Key::Named(NamedKey::Tab | NamedKey::ArrowRight) => Some(1),
@@ -425,16 +429,9 @@ impl App {
         if let Some(step) = step {
             alert.move_focus(step);
             self.request_redraw();
-        } else if let Some(i) =
-            focused.filter(|_| matches!(key, Key::Named(NamedKey::Enter | NamedKey::Space)))
-        {
-            self.press_alert(i);
         } else if let Some(i) = alert.button_for(key, command, mnemonic) {
             self.press_alert(i);
-        } else if *key == Key::Named(NamedKey::Space)
-            && alert.focus == AlertPart::Checkbox
-            && alert.suppression.is_some()
-        {
+        } else if *key == Key::Named(NamedKey::Space) && alert.focus == AlertPart::Checkbox {
             alert.checked = !alert.checked;
             self.request_redraw();
         }
