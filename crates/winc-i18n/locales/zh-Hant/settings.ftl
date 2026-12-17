@@ -323,6 +323,7 @@ settings-terminal-tab-position = 分頁位置
 settings-terminal-cursor-blinking = 游標閃爍
 settings-terminal-font = 字型
 settings-terminal-size = 字號
+settings-terminal-line-height = 行高
 settings-terminal-font-weight = 字重
 settings-terminal-copy-on-select = 選取時複製
 settings-terminal-right-click = 右鍵單擊

@@ -111,6 +111,7 @@ impl Setting {
             | Setting::FontWeight
             | Setting::BackgroundOpacity
             | Setting::TerminalSize
+            | Setting::TerminalLineHeight
             | Setting::TerminalFontWeight
             | Setting::MarkdownSize
             | Setting::TabWidth

@@ -372,6 +372,10 @@ pub struct Config {
     ///
     /// 可用范围同 [`Config::EDITOR_SIZE_RANGE`]。
     pub terminal_size: Option<f32>,
+    /// 终端行高与字号之比；未设置时为 20/13，即 13 号字配 20 像素的行高。
+    ///
+    /// 行高为字号乘该值后取整到整像素。可用范围同 [`Config::LINE_HEIGHT_RANGE`]。
+    pub terminal_line_height: Option<f32>,
     /// 终端文字的字重；未设置时跟随编辑区字重（[`Config::editor_font_weight`]）。
     ///
     /// 可用范围见 [`Config::FONT_WEIGHT_RANGE`]。

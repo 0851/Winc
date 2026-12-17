@@ -346,6 +346,8 @@ pub enum Setting {
     TerminalFont,
     /// 终端字号。
     TerminalSize,
+    /// 终端行高与字号之比（`terminal.lineHeight`）。
+    TerminalLineHeight,
     /// 终端字重（`terminal.fontWeight`）。
     TerminalFontWeight,
     /// 终端默认光标形状（`terminal.cursorStyle`）。

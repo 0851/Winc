@@ -323,6 +323,7 @@ settings-terminal-tab-position = Tab Position
 settings-terminal-cursor-blinking = Blinking Cursor
 settings-terminal-font = Font
 settings-terminal-size = Font Size
+settings-terminal-line-height = Line Height
 settings-terminal-font-weight = Font Weight
 settings-terminal-copy-on-select = Copy on Select
 settings-terminal-right-click = Right Click

@@ -323,6 +323,7 @@ settings-terminal-tab-position = 标签位置
 settings-terminal-cursor-blinking = 光标闪烁
 settings-terminal-font = 字体
 settings-terminal-size = 字号
+settings-terminal-line-height = 行高
 settings-terminal-font-weight = 字重
 settings-terminal-copy-on-select = 选中时复制
 settings-terminal-right-click = 右键单击

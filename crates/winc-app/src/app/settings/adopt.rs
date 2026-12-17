@@ -106,7 +106,9 @@ impl App {
         if fonts || glyph_language {
             // 别的窗口已经用上了这些字体，这里也用得上；万一用不上，留着原来的字体。
             let _ = self.apply_fonts();
-        } else if old.editor_line_height != new.editor_line_height {
+        } else if old.editor_line_height != new.editor_line_height
+            || old.terminal_line_height != new.terminal_line_height
+        {
             // 行高只影响度量和排版，不必重新加载字体。
             self.apply_font_sizes();
         }
