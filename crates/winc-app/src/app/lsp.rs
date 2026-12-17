@@ -16,6 +16,7 @@ pub(crate) mod hover;
 mod hub;
 mod inlays;
 mod install;
+mod linked;
 mod manifest;
 mod navigation;
 mod policy;
@@ -282,6 +283,8 @@ pub(crate) struct Manager {
     completion: completion::CompletionState,
     /// 光标处可执行的代码操作。
     actions: actions::Actions,
+    /// 光标处联动编辑范围的查询。
+    linked: linked::Linked,
     /// 诊断卡片的缓存及其位置上的代码操作。
     card: card::CardState,
     /// 正在就地重命名的符号。

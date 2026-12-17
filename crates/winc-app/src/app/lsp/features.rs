@@ -49,6 +49,8 @@ pub(super) enum Lane {
     Rename,
     /// 重命名时符号在文档内的其他出现。
     Highlights,
+    /// 光标处的联动编辑范围。
+    Linked,
     /// 完整语义标记及增量。
     SemanticFull,
     /// 当前文档的符号。
@@ -104,6 +106,8 @@ pub(super) enum Feature {
         /// 负责重命名的服务器。
         server: ServerKey,
     },
+    /// 查询光标处的联动编辑范围，应答后交给文档同步修改。
+    LinkedEditing,
     /// 更新完整语义标记。
     SemanticFull,
     /// 当前文档的符号。
@@ -155,6 +159,7 @@ impl Feature {
             Self::ResolveAction => Lane::ResolveAction,
             Self::PrepareRename | Self::Rename => Lane::Rename,
             Self::Highlights { .. } => Lane::Highlights,
+            Self::LinkedEditing => Lane::Linked,
             Self::SemanticFull => Lane::SemanticFull,
             Self::Symbols => Lane::Symbols,
             Self::SemanticRange(_) => Lane::SemanticRange,
@@ -299,7 +304,7 @@ impl App {
         }
         let (mut hover, mut signature, mut completion) = (false, false, false);
         let (mut actions, mut semantic, mut symbols) = (false, false, false);
-        let mut inlays = false;
+        let (mut inlays, mut linked) = (false, false);
         self.lsp_find(|_, caps| {
             inlays |= caps.interactive.inlay_hints.is_some();
             hover |= caps.hover;
@@ -308,8 +313,12 @@ impl App {
             actions |= caps.interactive.code_actions;
             semantic |= caps.interactive.semantic.is_some();
             symbols |= caps.interactive.symbols;
+            linked |= caps.interactive.linked_editing;
             None::<()>
         });
+        if !linked && let Some(doc) = self.editor.active_mut() {
+            doc.clear_linked();
+        }
         let completion_active = completion
             || self.snippet_completion_available()
             || self.manifest_active()
@@ -333,6 +342,7 @@ impl App {
             .then(|| self.lsp_inlay_tick(now))
             .flatten();
         let i = self.lsp_pull_tick(now);
+        let l = linked.then(|| self.lsp_linked_tick(now)).flatten();
         a.into_iter()
             .chain(b)
             .chain(c)
@@ -343,6 +353,7 @@ impl App {
             .chain(j)
             .chain(h)
             .chain(i)
+            .chain(l)
             .chain(manifest)
             .min()
     }
@@ -809,6 +820,13 @@ impl App {
                     _ => None,
                 };
                 self.lsp_rename_target(key, encoding, target);
+            }
+            Feature::LinkedEditing => {
+                if let Ok(Response::Interactive(InteractiveResponse::LinkedEditing(linked))) =
+                    result
+                {
+                    self.lsp_linked_result(encoding, linked);
+                }
             }
             Feature::Actions => {
                 let parts = vec![Part {

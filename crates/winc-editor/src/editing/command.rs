@@ -259,6 +259,11 @@ impl Document {
             self.record_cursors();
         }
 
+        if self.linked.is_some() && self.execute_linked(&command, page_lines, tab_width, auto_pairs)
+        {
+            return;
+        }
+
         if self.has_cursors() && !matches!(command, Command::Undo | Command::Redo) {
             self.execute_each(command, page_lines, tab_width, auto_pairs);
         } else {

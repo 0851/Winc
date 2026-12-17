@@ -832,3 +832,20 @@ fn oversized_edits_of_a_large_file_can_be_undone() {
     assert_eq!(doc.text().end_pos(), content.len());
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 联动范围内的输入同步到另一处，一次撤销同时还原两处。
+#[test]
+fn linked_edit_mirrors_and_undoes_together() {
+    let mut doc = Document::from_text(DocumentId(1), "<div>a</div>\n");
+    doc.set_selections(vec![winc_core::Selection::point(4)], 0);
+    assert!(doc.set_linked(vec![1..4, 8..11], Some("[a-z]+")));
+    doc.execute(Command::Insert("x".into()), 10, 4);
+    doc.execute(Command::Insert("y".into()), 10, 4);
+    assert_eq!(doc.text().rope().unwrap().to_string(), "<divxy>a</divxy>\n");
+    assert_eq!(doc.linked_ranges(), [1..6, 10..15]);
+    doc.execute(Command::Insert("1".into()), 10, 4);
+    assert!(doc.linked_ranges().is_empty());
+    doc.execute(Command::Undo, 10, 4);
+    doc.execute(Command::Undo, 10, 4);
+    assert_eq!(doc.text().rope().unwrap().to_string(), "<div>a</div>\n");
+}

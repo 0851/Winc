@@ -13,6 +13,7 @@ pub(super) fn encode(out: &mut String, id: RequestId, uri: &str, request: &Inter
         Q::Symbols => "textDocument/documentSymbol",
         Q::PrepareRename(_) => "textDocument/prepareRename",
         Q::Highlights(_) => "textDocument/documentHighlight",
+        Q::LinkedEditing(_) => "textDocument/linkedEditingRange",
         Q::Rename { .. } => "textDocument/rename",
         Q::Actions { .. } => "textDocument/codeAction",
         Q::Signature(_) => "textDocument/signatureHelp",
@@ -98,9 +99,10 @@ pub(super) fn encode(out: &mut String, id: RequestId, uri: &str, request: &Inter
                 range(out, span);
             }
         }
-        Q::PrepareRename(pos) | Q::Highlights(pos) | Q::PrepareTypeHierarchy(pos) => {
-            named_position(out, *pos)
-        }
+        Q::PrepareRename(pos)
+        | Q::Highlights(pos)
+        | Q::LinkedEditing(pos)
+        | Q::PrepareTypeHierarchy(pos) => named_position(out, *pos),
         Q::Rename {
             position: pos,
             name,
