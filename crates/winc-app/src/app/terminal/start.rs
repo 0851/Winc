@@ -60,7 +60,7 @@ impl App {
             let folder = self
                 .editor
                 .active()
-                .and_then(|doc| doc.path.as_deref())
+                .and_then(|doc| self.document_file_target(doc.id))
                 .and_then(|path| workspace.folder_of(path))
                 .unwrap_or(&workspace.root);
             return os_bytes(folder.as_os_str());
