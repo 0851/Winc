@@ -401,6 +401,8 @@ pub enum UserEvent {
     GitSwitchBranch(winc_editor::git::Branch, bool),
     /// 确认框中确认强制推送当前分支。
     GitForcePush,
+    /// 确认框中确认推送对话框的强制推送。
+    GitForcePushDialog,
     /// 新增 TODO 的确认框：仍然提交（`true`）或取消。
     GitCommitTodo(bool),
     /// 暂存全部更改的确认框：暂存并提交（第一项为 `true`）或取消；第二项为勾选了「不再询问」。

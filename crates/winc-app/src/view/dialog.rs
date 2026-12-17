@@ -218,6 +218,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         let (text, on) = match (part, push.is_some()) {
             (DialogPart::Copy, true) if pull => (t!("git-pull-form-rebase"), copy),
             (DialogPart::Copy, true) => (t!("git-push-form-tags"), copy),
+            (DialogPart::Track, true) => (t!("git-push-form-force"), track),
             (DialogPart::NewWindow, true) => (t!("common-dont-ask"), new_window),
             (DialogPart::Copy, false) => (t!("common-dialog-copy-ignored"), copy),
             (DialogPart::NewWindow, false) => (t!("common-dialog-open-in-new-window"), new_window),

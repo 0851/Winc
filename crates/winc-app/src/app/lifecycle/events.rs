@@ -731,6 +731,7 @@ impl App {
             }
             UserEvent::GitSwitchBranch(branch, stash) => self.switch_branch(branch, stash),
             UserEvent::GitForcePush => self.run_git_sync(true),
+            UserEvent::GitForcePushDialog => self.submit_forced_push(),
             UserEvent::GitCommitTodo(ok) => self.todo_confirmed(ok),
             UserEvent::GitPushConfirmed(intent, never) => self.push_confirmed(intent, never),
             UserEvent::GitShowLog => self.git_show_log(),

@@ -299,7 +299,8 @@ impl App {
     /// 全部标签；勾选了「不再询问」（`never`）时写入配置。
     ///
     /// 推送当前分支、目标仍是打开时的 `defaults`、也不推送标签时与直接推送相同
-    /// （[`App::run_push`]）；发布到分支时把目标设为上游。
+    /// （[`App::run_push`]）。发布到分支时把目标设为上游，`force` 为真时用 `--force-with-lease`
+    /// 推送，不受「不再询问」影响，下次推送不会沿用。
     pub(in crate::app) fn submit_push(
         &mut self,
         intent: PushIntent,
@@ -307,12 +308,17 @@ impl App {
         (source, remote, target): (PushSource, String, String),
         tags: bool,
         never: bool,
+        force: bool,
     ) {
         if never {
             self.config.git_confirm_push = Some(false);
             self.save_config();
         }
-        if source == PushSource::Head && !tags && (&remote, &target) == (&defaults.0, &defaults.1) {
+        if source == PushSource::Head
+            && !tags
+            && !force
+            && (&remote, &target) == (&defaults.0, &defaults.1)
+        {
             self.run_push(intent);
             return;
         }
@@ -332,7 +338,8 @@ impl App {
                 true => keep_changes(git, root, t!("git-op-pull"), |git| git.pull(root, rebase))?.1,
                 false => Then::Nothing,
             };
-            let summary = git.push_to(root, (&source.rev(), &remote, &target), tags, track)?;
+            let summary =
+                git.push_to(root, (&source.rev(), &remote, &target), tags, track, force)?;
             Ok((summary, then))
         });
     }
@@ -404,6 +411,26 @@ impl App {
             }),
             PushIntent::Sync => self.run_git_sync_with(others, false),
         }
+    }
+
+    /// 推送对话框勾选了强制推送：用提示框写明会被覆盖的远程分支，确认后才推送。
+    pub(in crate::app) fn confirm_force_push_to(
+        &mut self,
+        branch: &str,
+        remote: &str,
+        target: &str,
+    ) {
+        let message = t!("git-force-push-confirm", branch = branch);
+        let detail = t!(
+            "git-force-push-to-confirm-detail",
+            branch = branch,
+            remote = remote,
+            target = target
+        );
+        let button = t!("git-force-push-confirm-button");
+        self.show_confirm(&message, &detail, button, |ok| {
+            ok.then_some(UserEvent::GitForcePushDialog)
+        });
     }
 
     /// 同步需要强制推送：用提示框询问，确认后才替换上游的 `count` 个提交。

@@ -243,7 +243,7 @@ impl Git {
         let (remote, target) = self.branch_destination(root, branch, publish)?;
         let source = format!("refs/heads/{branch}");
         let track = publish && target == source;
-        self.push_to(root, (&source, &remote, &target), false, track)
+        self.push_to(root, (&source, &remote, &target), false, track, false)
     }
 
     /// 推送本地分支 `branch` 时的（远程，完整的目标引用），与签出该分支后推送相同。

@@ -474,6 +474,7 @@ git-force-push-confirm-detail = { $count ->
    *[other] { $count } upstream commits will be replaced with your rewritten local versions. If others have pushed new commits since, the push is rejected.
 }
 git-force-push-confirm-button = Force Push
+git-force-push-to-confirm-detail = “{ $target }” on “{ $remote }” will be overwritten with “{ $branch }”. If it has commits you have not fetched, the push is rejected.
 git-push-confirm-publish-button = Publish
 git-push-confirm-review = Review Commits
 git-push-confirm-more = { $count ->
@@ -492,6 +493,7 @@ git-push-form-branch = Branch
 git-push-form-commits = Commits
 git-push-form-tags = Push tags
 git-push-form-tags-hint = All local tags
+git-push-form-force = Force push (--force-with-lease)
 git-push-form-pushing = Pushing…
 git-push-form-nothing = No new commits
 git-push-form-branch-invalid = Invalid branch name

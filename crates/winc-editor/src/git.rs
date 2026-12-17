@@ -1138,7 +1138,8 @@ impl Git {
     }
 
     /// 把 `head`（`HEAD` 或一个提交号）推送到远程 `remote` 的分支 `branch`；`tags` 为真时一并
-    /// 推送全部标签，`track` 为真时把它设为上游。
+    /// 推送全部标签，`track` 为真时把它设为上游，`force` 为真时用 `--force-with-lease` 覆盖
+    /// 远程的分支。
     ///
     /// `branch` 以 `refs/` 开头时是完整的引用名，按原样推送：代码评审服务以推到
     /// `refs/for/<目标分支>` 表示提交评审。
@@ -1152,6 +1153,7 @@ impl Git {
         (head, remote, branch): (&str, &str, &str),
         tags: bool,
         track: bool,
+        force: bool,
     ) -> Result<String, String> {
         self.require_trust(root)?;
         if remote.starts_with('-') || branch.starts_with('-') {
@@ -1168,6 +1170,7 @@ impl Git {
         if track {
             args.push("--set-upstream");
         }
+        args.extend(force.then_some("--force-with-lease"));
         args.extend(["--end-of-options", remote, &spec]);
         self.operate(root, &args)
     }

@@ -369,8 +369,14 @@ fn review_refs_are_pushed_without_touching_branches() {
     };
     let (work, remote) = cloned("push-review");
     sh(&work, &["commit", "-q", "--allow-empty", "-m", "two"]);
-    git.push_to(&work, ("HEAD", "origin", "refs/for/dev"), false, true)
-        .unwrap();
+    git.push_to(
+        &work,
+        ("HEAD", "origin", "refs/for/dev"),
+        false,
+        true,
+        false,
+    )
+    .unwrap();
     // 没有配置推送的引用时去向是上游分支。
     let target = git.push_destination(&work, None);
     assert_eq!(target, Some(("origin".into(), "main".into())));

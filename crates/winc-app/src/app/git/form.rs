@@ -318,6 +318,7 @@ impl App {
         if let Some(dialog) = &mut self.overlays.form_dialog {
             dialog.base = Some(remote);
             dialog.copy = false;
+            dialog.track = false;
         }
     }
 
@@ -470,14 +471,16 @@ impl App {
                     };
                 DialogLayout::compute(window, false, options)
             }
-            // 勾选项借用已有的部件：推送时 `Copy` 是「推送标签」，`NewWindow` 是「不再询问」；
-            // 拉取时 `Copy` 是「变基」。推送到某个提交为止总要确认，没有「不再询问」。
+            // 勾选项借用已有的部件：推送时 `Copy` 是「推送标签」，`Track` 是「强制推送」，
+            // `NewWindow` 是「不再询问」，拉取时 `Copy` 是「变基」。推送到某个提交为止总要确认，
+            // 没有「不再询问」。
             Some(FormKind::Transfer(form)) => {
                 let options: &[DialogPart] = match form.direction {
                     Direction::Push(_) if !matches!(form.source, PushSource::Commit(_)) => {
-                        &[DialogPart::Copy, DialogPart::NewWindow]
+                        &[DialogPart::Copy, DialogPart::Track, DialogPart::NewWindow]
                     }
-                    Direction::Push(_) | Direction::Pull => &[DialogPart::Copy],
+                    Direction::Push(_) => &[DialogPart::Copy, DialogPart::Track],
+                    Direction::Pull => &[DialogPart::Copy],
                 };
                 DialogLayout::push(window, form.rows, options)
             }
@@ -731,10 +734,31 @@ impl App {
     ///
     /// 不能做时什么都不做，原因已经写在输入框里。
     pub(in crate::app) fn submit_form_dialog(&mut self) {
+        self.submit_form(false);
+    }
+
+    /// 推送对话框的强制推送已在提示框中确认：继续按主按钮的流程推送。
+    pub(in crate::app) fn submit_forced_push(&mut self) {
+        self.submit_form(true);
+    }
+
+    /// [`App::submit_form_dialog`] 的实现，`forced` 为真表示强制推送已经确认过。
+    fn submit_form(&mut self, forced: bool) {
         let Some(dialog) = &self.overlays.form_dialog else {
             return;
         };
         if dialog.running.is_some() || !self.form_plan(dialog).enabled {
+            return;
+        }
+        if !forced
+            && dialog.track
+            && let FormKind::Transfer(form) = &dialog.kind
+            && matches!(form.direction, Direction::Push(_))
+        {
+            let remote = dialog.base.clone().unwrap_or_else(|| form.remote.clone());
+            let target = dialog.name.text().trim().to_owned();
+            let branch = form.branch.clone();
+            self.confirm_force_push_to(&branch, &remote, &target);
             return;
         }
         if matches!(dialog.kind, FormKind::Question(..)) {
@@ -832,7 +856,7 @@ impl App {
                         let defaults = (form.remote, form.target);
                         let (tags, never) = (dialog.copy, dialog.new_window);
                         let to = (form.source, remote, target);
-                        self.submit_push(intent, defaults, to, tags, never);
+                        self.submit_push(intent, defaults, to, tags, never, dialog.track);
                     }
                     Direction::Pull => self.submit_pull((remote, target), dialog.copy),
                 }
