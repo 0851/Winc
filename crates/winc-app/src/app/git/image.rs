@@ -78,6 +78,10 @@ pub(super) fn diff(
         },
         Err(error) => ImageSide::Unavailable(t!("git-image-diff-read-failed", error = error)),
     });
-    view.image = Some(ImageDiff { sides, same });
+    view.image = Some(Box::new(ImageDiff {
+        sides,
+        same,
+        fit: true,
+    }));
     view
 }

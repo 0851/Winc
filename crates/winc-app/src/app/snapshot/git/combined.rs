@@ -182,3 +182,76 @@ fn the_current_section_follows_its_file_across_refreshes() {
     assert_ne!(current, i, "新文件应排在前面");
     assert_eq!(current, section_of(&app, "src/big_1.rs"));
 }
+
+#[test]
+fn image_diffs_compare_head_index_and_worktree() {
+    use crate::app::git::DiffKind;
+
+    let root = search_folder("git-image-versions");
+    if !make_repo(&root) {
+        return;
+    }
+    let path = root.join("image.png");
+    let write_version = |width| {
+        write_png(
+            &path,
+            &Snapshot {
+                pixels: vec![0xff_336699; width as usize * 16],
+                width,
+                height: 16,
+            },
+        )
+        .unwrap();
+    };
+    write_version(32);
+    git_in(&root, &["add", "image.png"]);
+    git_in(&root, &["commit", "-qm", "add image", "--", "image.png"]);
+    write_version(48);
+    git_in(&root, &["add", "image.png"]);
+    write_version(64);
+    let Some((mut app, root)) = open_git_app(&root, false) else {
+        return;
+    };
+    let path = root.join("image.png");
+    let widths = |view: &winc_editor::diff_view::DiffView| {
+        view.image
+            .as_ref()
+            .unwrap()
+            .sides
+            .each_ref()
+            .map(|side| side.picture().unwrap().width)
+    };
+    for (kind, expected) in [
+        (DiffKind::Staged, [32, 48]),
+        (DiffKind::Unstaged, [48, 64]),
+        (DiffKind::Whole, [32, 64]),
+    ] {
+        app.fetch_diff(&path, Target::Open, kind);
+        let diff = app
+            .editor
+            .active()
+            .and_then(|doc| doc.diff.as_deref())
+            .unwrap();
+        assert_eq!(widths(diff), expected);
+        assert!(diff.editable_path(0).is_none() && diff.editable_path(1).is_none());
+    }
+
+    assert!(app.run_action(Action::GitShowAllChanges));
+    let i = section_of(&app, "image.png");
+    assert_eq!(widths(view(&app, i)), [32, 64]);
+    paint(&mut app);
+    let rect = section_hits(&app, i)
+        .into_iter()
+        .find_map(|(rect, target)| (target == DiffTarget::ImageZoom).then_some(rect))
+        .expect("the comparison has a clickable image");
+    click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+    assert!(!view(&app, i).image.as_ref().unwrap().fit);
+    paint(&mut app);
+    let rect = section_hits(&app, i)
+        .into_iter()
+        .find_map(|(rect, target)| (target == DiffTarget::ImageZoom).then_some(rect))
+        .expect("the image remains clickable at its original size");
+    click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+    assert!(view(&app, i).image.as_ref().unwrap().fit);
+    fs::remove_dir_all(root).unwrap();
+}

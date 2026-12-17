@@ -363,6 +363,8 @@ pub struct ImageDiff {
     pub sides: [ImageSide; 2],
     /// 两个版本的文件内容完全相同。
     pub same: bool,
+    /// 按适应窗格缩放；关闭时按原始像素尺寸定位。
+    pub fit: bool,
 }
 
 /// 两个文件的比较来源。版本包含文档标识，关闭再打开时也能判断内容是否需要更新。
@@ -467,7 +469,7 @@ pub struct DiffView {
     /// 多个文件的差异上下排在一起时用：每段改动在较短的一侧留空，整段内容不随滚动错位。
     pub aligned: bool,
     /// 图片文件的并排预览：两侧是修改前后的图片；文字差异时为 `None`。
-    pub image: Option<ImageDiff>,
+    pub image: Option<Box<ImageDiff>>,
 }
 
 /// 差异标题栏上方的提交说明条的内容。
@@ -640,6 +642,14 @@ impl DiffView {
     ///
     /// 沿用光标是否在右侧、是否折叠等设置；改动的段数不变时，已展开的折叠保持展开。
     pub fn inherit(&mut self, old: &DiffView) {
+        if self.image.is_some() {
+            if self.file_path() == old.file_path()
+                && let (Some(image), Some(old)) = (&mut self.image, &old.image)
+            {
+                image.fit = old.fit;
+            }
+            return;
+        }
         self.editing = old.editing;
         self.pinned.clone_from(&old.pinned);
         // 选区所在一侧的文本未变（例如 `HEAD` 未变）时选区仍然有效。

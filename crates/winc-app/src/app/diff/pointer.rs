@@ -158,6 +158,10 @@ impl App {
             return false;
         };
         let parts = self.diff_parts(view);
+        if view.image.is_some() {
+            self.set_focus(Focus::Editor);
+            return true;
+        }
         let (unified, has_new) = (view.is_unified(), view.new.text.len_chars() > 0);
         self.set_focus(Focus::Editor);
         // 点击后光标不再停在跳转到的那一段，因此清除当前段标记。
@@ -531,6 +535,9 @@ impl App {
         let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
             return false;
         };
+        if view.image.is_some() {
+            return false;
+        }
         let parts = self.diff_parts(view);
         parts.panes[LEFT].text.contains(x, y) || parts.panes[RIGHT].text.contains(x, y)
     }

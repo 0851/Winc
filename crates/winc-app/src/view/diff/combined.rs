@@ -5,7 +5,7 @@
 //! 只绘制正文，不绘制差异的标题栏。
 
 use super::*;
-use crate::app::git::combined::{Body, CombinedHit, SECTION_ROW, Section};
+use crate::app::git::combined::{Body, CombinedHit, IMAGE_SECTION_ROWS, SECTION_ROW, Section};
 use crate::view::workspace::sidebar::git_color;
 use cpui_render::{Font, Stroke};
 
@@ -130,8 +130,19 @@ fn draw_section_body(
     }
     let parts = app.diff_parts(&view);
     let doc = &app.editor.documents[index];
-    let visible = f64::from(parts.body.h / app.fonts.line_height);
     let pos = doc.scroll_line.max(0.0);
+    if let Some(image) = &view.image {
+        let lh = app.fonts.line_height;
+        let band = (
+            parts.body.y - pos as f32 * lh,
+            IMAGE_SECTION_ROWS as f32 * lh,
+        );
+        image::draw(app, frame, image, &parts, band, hits);
+        app.pointer.hover = hover;
+        app.editor.documents[index].diff = Some(view);
+        return;
+    }
+    let visible = f64::from(parts.body.h / app.fonts.line_height);
     let scroll = Scroll {
         rows: [
             view.side_scroll(LEFT, pos, visible),

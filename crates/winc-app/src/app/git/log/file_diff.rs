@@ -137,9 +137,6 @@ pub(in crate::app) fn commit_diff(
     file: &CommitFile,
     indent_heuristic: bool,
 ) -> Result<DiffView, String> {
-    if winc_preview::image::is_image(&file.path) {
-        return image_commit_diff(git, root, (old_rev, new_rev), file, &Cancel::default());
-    }
     let mut view = Err(t!("git-run-failed").to_owned());
     let files = std::slice::from_ref(file);
     commit_diffs(
@@ -161,6 +158,42 @@ pub(in crate::app) fn commit_diff(
 /// `git show`；全部文件的读取只启动少数几个 `git`。读取失败时每个文件都得到失败的原因；
 /// 超过 [`LARGE_FILE`] 或是二进制内容的文件得到说明原因的文字。运行 `git`，应在后台线程调用。
 pub(in crate::app) fn commit_diffs(
+    git: &Git,
+    root: &Path,
+    (old, new): (Option<&str>, &str),
+    files: &[CommitFile],
+    indent_heuristic: bool,
+    cancel: &Cancel,
+    mut each: impl FnMut(&CommitFile, Result<DiffView, String>),
+) {
+    // 每次只读一张图片的两个版本；连续的文本文件仍按批读取。
+    for group in files.chunk_by(|a, b| !is_image(a) && !is_image(b)) {
+        if is_image(&group[0]) {
+            let file = &group[0];
+            each(file, image_commit_diff(git, root, (old, new), file, cancel));
+        } else {
+            text_commit_diffs(
+                git,
+                root,
+                (old, new),
+                group,
+                indent_heuristic,
+                cancel,
+                &mut each,
+            );
+        }
+    }
+}
+
+fn is_image(file: &CommitFile) -> bool {
+    winc_preview::image::is_image(&file.path)
+        || file
+            .from
+            .as_deref()
+            .is_some_and(winc_preview::image::is_image)
+}
+
+fn text_commit_diffs(
     git: &Git,
     root: &Path,
     (old, new): (Option<&str>, &str),
@@ -287,7 +320,7 @@ pub(super) fn local_diff(
     path: &Path,
     indent_heuristic: bool,
 ) -> Result<DiffView, String> {
-    if winc_preview::image::is_image(path) {
+    if winc_preview::image::is_image(path) || winc_preview::image::is_image(from) {
         return Ok(image_local_diff(git, root, rev, from, path));
     }
     let name = winc_editor::display_name(path).into_owned();

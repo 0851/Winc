@@ -11,6 +11,7 @@ mod edit;
 mod files;
 mod find;
 mod fold;
+mod image;
 mod navigate;
 mod open;
 mod pointer;
@@ -196,6 +197,8 @@ pub enum DiffTarget {
     NextFile,
     /// 在编辑区打开差异对应的工作区文件。
     OpenFile,
+    /// 切换两侧图片适应窗格或按原始尺寸显示。
+    ImageZoom,
     /// 逐行追溯一栏中的一行：（侧，行号，从 0 起）。悬停提示提交，点击在日志中选中它。
     Blame(usize, usize),
     /// 切换单栏显示和并排显示。
@@ -396,6 +399,16 @@ impl App {
             DiffTarget::PreviousFile => self.step_diff_file(false),
             DiffTarget::NextFile => self.step_diff_file(true),
             DiffTarget::OpenFile => self.open_diff_file(),
+            DiffTarget::ImageZoom => {
+                if let Some(image) = self
+                    .editor
+                    .active_mut()
+                    .and_then(|doc| doc.diff.as_deref_mut())
+                    .and_then(|view| view.image.as_deref_mut())
+                {
+                    image.fit = !image.fit;
+                }
+            }
             DiffTarget::Blame(side, line) => self.click_diff_blame(side, line),
             DiffTarget::FilesToggle => self.toggle_log_files_panel(),
             DiffTarget::FilesLayout => self.toggle_diff_files_layout(),
@@ -1310,40 +1323,7 @@ pub(crate) fn diff_parts(area: Rect, view: &DiffView, cell: f32, share: Option<f
         (editor.bottom() - header.bottom()).max(0.0),
     );
     if view.image.is_some() {
-        // 图片差异：左右两栏平分正文区域，中间一条分隔线；没有行号、连接带和勾选框。
-        let gap = 1.0;
-        let free = (body.w - gap).max(0.0);
-        let left_w = (free / 2.0).floor();
-        let left = Rect::new(body.x, body.y, left_w, body.h);
-        let ribbon = Rect::new(left.right(), body.y, gap, body.h);
-        let right = Rect::new(
-            ribbon.right(),
-            body.y,
-            (body.right() - ribbon.right()).max(0.0),
-            body.h,
-        );
-        let pane = |rect: Rect| DiffPane {
-            rect,
-            gutter: Rect::new(rect.x, rect.y, 0.0, rect.h),
-            number_end: rect.x,
-            blame: Rect::new(rect.x, rect.y, 0.0, rect.h),
-            text: rect,
-        };
-        let none = Rect::new(body.x, body.y, 0.0, body.h);
-        return DiffParts {
-            banner,
-            files,
-            files_w: full,
-            header,
-            body,
-            panes: [pane(left), pane(right)],
-            ribbon,
-            split_free: 0.0,
-            checks: none,
-            line_checks: [none; 2],
-            revert_x: body.x,
-            include_x: body.x,
-        };
+        return image::parts(banner, files, full, header, body);
     }
     let lines = view.old.text.len_lines().max(view.new.text.len_lines());
     let digits = lines.to_string().len().max(2) as f32;

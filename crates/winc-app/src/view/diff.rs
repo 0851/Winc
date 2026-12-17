@@ -198,14 +198,8 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     };
     view.set_render_controls(app.render_control_characters());
     let parts = app.diff_parts(&view);
-    if let Some(image) = &view.image {
-        // 图片差异没有行号、折叠和逐行追溯：只画图片正文、标题栏、提交说明条和文件栏。
-        let mut hits = Vec::new();
-        image::draw(app, frame, image, &parts);
-        draw_header(app, frame, &view, &parts, 0.0, &mut hits);
-        draw_banner(app, frame, &view, &parts, &mut hits);
-        files::draw(app, frame, &parts, &mut hits);
-        app.hits.diff = hits;
+    if view.image.is_some() {
+        image::draw_diff(app, frame, &view, &parts);
         app.editor.documents[index].diff = Some(view);
         return;
     }
