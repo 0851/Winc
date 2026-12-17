@@ -516,6 +516,32 @@ impl Ruler {
     }
 }
 
+/// 自绘窗口的四边和四角。应用光标和系统命中测试共用同一组边界。
+pub(crate) fn resize_direction(
+    window: Rect,
+    edge: f32,
+    x: f32,
+    y: f32,
+) -> Option<winit::window::ResizeDirection> {
+    use winit::window::ResizeDirection::*;
+    if edge <= 0.0 || !window.contains(x, y) {
+        return None;
+    }
+    let (left, right) = (x < window.x + edge, x >= window.right() - edge);
+    let (top, bottom) = (y < window.y + edge, y >= window.bottom() - edge);
+    Some(match (top, bottom, left, right) {
+        (true, _, true, _) => NorthWest,
+        (true, _, _, true) => NorthEast,
+        (_, true, true, _) => SouthWest,
+        (_, true, _, true) => SouthEast,
+        (true, ..) => North,
+        (_, true, ..) => South,
+        (_, _, true, _) => West,
+        (_, _, _, true) => East,
+        _ => return None,
+    })
+}
+
 /// 是否位于某个控件所在的列：横坐标 `x` 落在 `controls` 中某个控件向两侧各扩 `gap` 后的
 /// 横向范围内。
 ///

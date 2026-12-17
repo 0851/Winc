@@ -151,7 +151,6 @@ impl App {
             };
             if let Some(hover) = hover {
                 self.set_settings_pointer(None, hover);
-                self.update_cursor_icon();
             } else {
                 self.update_settings_pointer(x, y);
             }
@@ -621,10 +620,13 @@ impl App {
         }
     }
 
-    /// 拖动结果列表 `bar`（选择面板或「在文件中查找」）的滑块，选中项不变。
     /// 更新指针下方的设置控件，以及其悬停提示和光标形状。
     pub(in crate::app) fn update_settings_pointer(&mut self, x: f32, y: f32) {
         if self.overlays.has_dialog() || self.modal_open() {
+            return;
+        }
+        if let Some(direction) = self.resize_edge_at(x, y) {
+            self.set_settings_pointer(None, Hover::ResizeEdge(direction));
             return;
         }
         // 独立设置窗口中，指针在自绘的窗口按钮上时悬停于按钮，不指向下方的设置控件。
@@ -632,7 +634,6 @@ impl App {
             && let Some(control) = self.window_control_at(x, y)
         {
             self.set_settings_pointer(None, Hover::WindowControl(control));
-            self.set_settings_cursor(None);
             return;
         }
         let part = self.settings_part_at(x, y);
@@ -643,7 +644,6 @@ impl App {
             _ => Hover::None,
         };
         self.set_settings_pointer(part, hover);
-        self.set_settings_cursor(part);
     }
 
     fn set_settings_pointer(&mut self, part: Option<SettingsPart>, hover: Hover) {
@@ -652,6 +652,11 @@ impl App {
             self.request_redraw();
         }
         self.set_hover(hover);
+        if let Hover::ResizeEdge(direction) = hover {
+            self.set_cursor_icon(resize_cursor(direction));
+        } else {
+            self.set_settings_cursor(part);
+        }
     }
 
     fn drag_list_scrollbar(&mut self, bar: Scrollbar, y: f32, grab: f32) {

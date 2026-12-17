@@ -5,6 +5,9 @@
 /// 清单顶层的键。`$schema` 只供编辑器查找结构说明，解析时不读取。
 pub const ROOT_FIELDS: &[&str] = &[
     "$schema",
+    "manifestVersion",
+    "type",
+    "license",
     "id",
     "name",
     "version",

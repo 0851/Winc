@@ -2,7 +2,7 @@
 //!
 //! 应用内更新、更新日志和 Markdown 网络图片都经过这里，跟随系统的代理设置。
 
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::process::{Command, Output, Stdio};
 
 use winc_i18n::t;
@@ -47,19 +47,26 @@ pub(crate) fn wget() -> Command {
     wget
 }
 
-/// 本机的 `curl` 是否认得 `--ssl-revoke-best-effort`（7.70 起才有），只试一次。
+/// 只检查本机的选项支持，不读取用户配置，也不发起请求。
+fn curl_supports(option: &str) -> bool {
+    command("curl")
+        .args(["-q", option, "--version"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 #[cfg(windows)]
 fn revoke_best_effort() -> bool {
     static KNOWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *KNOWN.get_or_init(|| {
-        command("curl")
-            .args(["--ssl-revoke-best-effort", "--version"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    })
+    *KNOWN.get_or_init(|| curl_supports("--ssl-revoke-best-effort"))
+}
+
+fn supports_compression() -> bool {
+    static KNOWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *KNOWN.get_or_init(|| curl_supports("--compressed"))
 }
 
 /// 联网请求失败的原因。
@@ -75,6 +82,8 @@ pub enum Failure {
     Timeout,
     /// 连不上服务器。
     Network,
+    /// 请求的资源不存在（HTTP 404）。
+    NotFound,
     /// 服务器返回了错误。
     Server,
     /// 请求频率受限（HTTP 403 或 429）。
@@ -86,8 +95,27 @@ pub enum Failure {
 }
 
 impl Failure {
+    fn http_error(status: u16) -> Self {
+        match status {
+            404 => Self::NotFound,
+            403 | 429 => Self::RateLimited,
+            407 => Self::ProxyAuth,
+            _ => Self::Server,
+        }
+    }
+
     /// 按 `curl` 的退出码 `code` 和错误输出 `stderr` 归类；`proxied` 是请求是否经过代理。
     pub(crate) fn from_curl(code: Option<i32>, stderr: &str, proxied: bool) -> Failure {
+        // macOS 的 curl 8.7.1 在 HTTP/2 下可能用 56 报告 HTTP 错误，导致缺少翻译时误判为离线。
+        if matches!(code, Some(22 | 56))
+            && let Some((_, detail)) = stderr.rsplit_once("The requested URL returned error: ")
+            && let Some(status) = detail
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse().ok())
+        {
+            return Self::http_error(status);
+        }
         let proxy = stderr.to_ascii_lowercase().contains("proxy");
         match code {
             _ if stderr.contains("407") => Failure::ProxyAuth,
@@ -95,7 +123,6 @@ impl Failure {
             Some(7) if proxied => Failure::Proxy,
             Some(56) if proxied && proxy => Failure::Proxy,
             Some(6 | 7 | 52 | 55 | 56) => Failure::Network,
-            Some(22) if stderr.contains("403") || stderr.contains("429") => Failure::RateLimited,
             Some(22) => Failure::Server,
             Some(28) => Failure::Timeout,
             Some(35 | 51 | 58 | 60 | 77 | 83 | 90 | 91) => Failure::Certificate,
@@ -105,6 +132,15 @@ impl Failure {
 
     /// 按 `wget` 的退出码 `code` 归类。
     fn from_wget(code: Option<i32>, stderr: &str) -> Failure {
+        // -S 会列出重定向链，只有最后一个响应决定能否回退到下一种语言。
+        let status = stderr.lines().rev().find_map(|line| {
+            let mut fields = line.split_whitespace();
+            fields.next()?.strip_prefix("HTTP/")?;
+            fields.next()?.parse::<u16>().ok()
+        });
+        if let Some(status @ 400..=599) = status {
+            return Self::http_error(status);
+        }
         match code {
             _ if stderr.contains("407") => Failure::ProxyAuth,
             Some(4) => Failure::Network,
@@ -130,7 +166,7 @@ impl Failure {
             Failure::Certificate => t!("net-certificate").to_owned(),
             Failure::Timeout => t!("net-timeout").to_owned(),
             Failure::Network => t!("net-network").to_owned(),
-            Failure::Server => t!("net-server").to_owned(),
+            Failure::NotFound | Failure::Server => t!("net-server").to_owned(),
             Failure::RateLimited => t!("net-rate-limited").to_owned(),
             Failure::Invalid => t!("net-invalid").to_owned(),
             Failure::Other(message) => message.clone(),
@@ -180,39 +216,120 @@ pub(crate) fn fetch_with(
     timeout: u64,
     limit: Option<u64>,
 ) -> Result<Vec<u8>, Failure> {
-    let timeout = timeout.to_string();
-    let within = limit.map(|limit| limit.to_string());
-    let bound = within
-        .iter()
-        .flat_map(|limit| ["--max-filesize", limit.as_str()]);
+    request(url, headers, timeout, limit, false)
+}
+
+/// 同 [`fetch`]，让 `curl` 协商压缩并自动解压。不支持压缩或使用 `wget` 时读取原文。
+///
+/// # Errors
+///
+/// 请求失败或解压后的内容超过 `limit` 字节时返回原因。
+pub(crate) fn fetch_compressed(url: &str, timeout: u64, limit: u64) -> Result<Vec<u8>, Failure> {
+    request(url, &[], timeout, Some(limit), true)
+}
+
+fn curl_request(headers: &[&str], timeout: u64, limit: Option<u64>) -> Command {
     let mut curl = curl();
+    curl.args([
+        "--fail",
+        "--silent",
+        "--show-error",
+        "--location",
+        "--max-time",
+    ])
+    .arg(timeout.to_string());
+    if let Some(limit) = limit {
+        curl.arg("--max-filesize").arg(limit.to_string());
+    }
+    curl.args(headers.iter().flat_map(|header| ["--header", header]));
+    curl
+}
+
+fn request(
+    url: &str,
+    headers: &[&str],
+    timeout: u64,
+    limit: Option<u64>,
+    compressed: bool,
+) -> Result<Vec<u8>, Failure> {
+    let mut curl = curl_request(headers, timeout, limit);
     let proxied = winc_editor::proxy::configured(&curl);
-    let output = curl
-        .args(["--fail", "--silent", "--show-error", "--location"])
-        .args(["--max-time", &timeout])
-        .args(bound)
-        .args(headers.iter().flat_map(|header| ["--header", header]))
-        .arg(url)
-        .stdin(Stdio::null())
-        .output();
-    let (output, wget) = match output {
+    curl.arg(url).stdin(Stdio::null());
+    if compressed && supports_compression() {
+        curl.arg("--compressed");
+    }
+    let run = |cmd: &mut Command| match (compressed, limit) {
+        (true, Some(limit)) => bounded_output(cmd, limit),
+        _ => cmd.output(),
+    };
+    let (output, wget) = match run(&mut curl) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let output = wget()
-                .args(["--quiet", "--timeout", &timeout, "--output-document", "-"])
-                .args(headers.iter().map(|header| format!("--header={header}")))
+            let mut wget = wget();
+            wget.args(["-q", "-T", &timeout.to_string(), "-O", "-"]);
+            if compressed {
+                // 静默模式下也输出 HTTP 状态行，以区分文件缺失与服务错误。
+                wget.arg("-S");
+            }
+            wget.args(headers.iter().map(|header| format!("--header={header}")))
                 .arg(url)
-                .stdin(Stdio::null())
-                .output();
-            (output, true)
+                .stdin(Stdio::null());
+            (run(&mut wget), true)
         }
         output => (output, false),
     };
     let output = output.map_err(|e| Failure::Other(e.to_string()))?;
+    if limit.is_some_and(|limit| output.stdout.len() as u64 > limit)
+        || (compressed && !wget && output.status.code() == Some(63))
+    {
+        return Err(Failure::Invalid);
+    }
     if !output.status.success() {
         return Err(failure(&output, wget, proxied));
     }
-    let fits = limit.is_none_or(|limit| output.stdout.len() as u64 <= limit);
-    fits.then_some(output.stdout).ok_or(Failure::Invalid)
+    Ok(output.stdout)
+}
+
+/// 同时排空两条管道。旧版 `curl` 只限制传输量，解压后多读一个字节判断是否超限。
+fn bounded_output(cmd: &mut Command, limit: u64) -> io::Result<Output> {
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let mut body = Vec::new();
+    let (read, diagnostics) = std::thread::scope(|scope| {
+        let errors = scope.spawn(|| read_diagnostics(stderr));
+        let read = stdout.take(limit.saturating_add(1)).read_to_end(&mut body);
+        if read.is_err() || body.len() as u64 > limit {
+            let _ = child.kill();
+        }
+        (read, errors.join().expect("stderr reader"))
+    });
+    let status = child.wait()?;
+    read?;
+    Ok(Output {
+        status,
+        stdout: body,
+        stderr: diagnostics?,
+    })
+}
+
+/// 诊断输出可能包含完整的传输跟踪，只保留末尾的错误信息。
+fn read_diagnostics(mut pipe: impl Read) -> io::Result<Vec<u8>> {
+    let mut tail = Vec::new();
+    const LIMIT: usize = 16 * 1024;
+    let mut buf = [0; 8192];
+    loop {
+        match pipe.read(&mut buf) {
+            Ok(0) => return Ok(tail),
+            Ok(n) => {
+                tail.extend_from_slice(&buf[..n]);
+                if tail.len() > LIMIT {
+                    tail.drain(..tail.len() - LIMIT);
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 /// 带机密请求头的请求没有取回内容的原因。
@@ -242,20 +359,10 @@ pub(crate) fn fetch_secret(
     timeout: u64,
     limit: Option<u64>,
 ) -> Result<Vec<u8>, SecretFailure> {
-    let timeout = timeout.to_string();
-    let within = limit.map(|limit| limit.to_string());
-    let bound = within
-        .iter()
-        .flat_map(|limit| ["--max-filesize", limit.as_str()]);
-    let mut curl = curl();
+    let mut curl = curl_request(headers, timeout, limit);
     let proxied = winc_editor::proxy::configured(&curl);
     let spawned = curl
-        .args(["--fail", "--silent", "--show-error"])
-        .args(["--location", "--max-redirs", "0"])
-        .args(["--max-time", &timeout])
-        .args(bound)
-        .args(headers.iter().flat_map(|header| ["--header", header]))
-        .args(["--config", "-"])
+        .args(["--max-redirs", "0", "--config", "-"])
         .arg(url)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

@@ -6,6 +6,7 @@ use std::io;
 use winc_backend::fs;
 use winc_config::ApprovalKey;
 use winc_config::plugin::{Permission, Plugin};
+use winc_editor::format::Cancel;
 use winc_i18n::t;
 
 use super::input::context_menu::{MenuTarget, menu_below};
@@ -36,6 +37,7 @@ mod platforms;
 pub(in crate::app) mod problems;
 mod provides;
 mod reads;
+mod registry;
 pub(crate) mod requires;
 pub(crate) mod running;
 pub(crate) mod save_commands;
@@ -52,18 +54,16 @@ mod user_snippets;
 
 pub(crate) use authoring::run_command;
 pub(in crate::app) use candidates::CandidateMatches;
+#[cfg(test)]
+pub(crate) use community::CommunityError;
 pub use community::CommunityOutcome;
 #[cfg(test)]
 pub(crate) use community::github::{authorization, scrub};
+pub(crate) use community::readme::MarketDoc;
 #[cfg(test)]
-pub(crate) use community::readme::{MAX_README_BYTES, parse_readme, readme_url};
+pub(crate) use community::readme::parse_readme;
 #[cfg(test)]
 pub(crate) use community::token::{Token, resolve};
-#[cfg(test)]
-pub(crate) use community::{
-    CommunityError, CommunityPlugin, MAX_DESCRIPTION_CHARS, MAX_RESPONSE_BYTES,
-    parse_search_response,
-};
 use contributions::Contributions;
 pub(crate) use contributions::PluginCommand;
 pub(in crate::app) use contributions::{Bins, effective_lsp_commands};
@@ -78,6 +78,8 @@ pub(in crate::app) use inputs::ResolvedInput;
 pub(crate) use install::{TEMP_PREFIX, cleanup_stale_temps};
 pub(in crate::app) use platforms::{matches_platform, program_arch, program_platform};
 pub(crate) use reads::ReadDirs;
+#[cfg(test)]
+pub(in crate::app) use registry::SAMPLE as COMMUNITY_SAMPLE;
 #[cfg(test)]
 pub(in crate::app) use shortcuts::PluginKey;
 pub(in crate::app) use snippets::SnippetEntry;
@@ -295,6 +297,10 @@ pub struct PluginCatalog {
 }
 
 impl PluginCatalog {
+    fn plugin_in(&self, folder: &Path) -> Option<&InstalledPlugin> {
+        self.plugins.iter().find(|plugin| plugin.folder == folder)
+    }
+
     /// 读取已安装的插件。来自相同标识的重复目录只让第一项生效。读取插件目录期间持有其共享锁。
     pub(crate) fn load(folder: PathBuf, dev: &[PathBuf], active: impl Fn() -> bool) -> Self {
         let _shared = install::share_plugins(&folder);
@@ -397,6 +403,32 @@ impl PluginApproval {
     }
 }
 
+/// 插件安装和更新检查各自持有一个任务，取消或替换时终止后台操作。
+#[derive(Debug)]
+struct PluginJob {
+    id: u64,
+    cancel: Cancel,
+}
+
+impl PluginJob {
+    fn start(started: &mut u64, running: &mut Option<Self>) -> (u64, Cancel) {
+        *started += 1;
+        let id = *started;
+        let cancel = Cancel::default();
+        *running = Some(Self {
+            id,
+            cancel: cancel.clone(),
+        });
+        (id, cancel)
+    }
+}
+
+impl Drop for PluginJob {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
 /// 项目配置中允许使用的插件。
 #[derive(Debug, Default)]
 pub(crate) struct Plugins {
@@ -442,6 +474,7 @@ pub struct ProjectPlugins {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PluginStatus {
+    Revoked,
     On,
     Off,
     ProjectOff,
@@ -454,6 +487,7 @@ enum PluginStatus {
 impl PluginStatus {
     fn label(self) -> &'static str {
         match self {
+            Self::Revoked => t!("settings-plugin-blocked-label"),
             Self::On => t!("settings-plugin-on"),
             Self::Off => t!("settings-plugin-off"),
             Self::ProjectOff => t!("settings-plugin-project-off"),
@@ -474,6 +508,7 @@ fn status(
     use hidden::Blocked;
     match hidden::blocked(plugin, state, global, project) {
         None => PluginStatus::On,
+        Some(Blocked::Revoked) => PluginStatus::Revoked,
         Some(Blocked::Overridden) => PluginStatus::Overridden,
         Some(Blocked::Duplicate | Blocked::Manifest) => PluginStatus::Error,
         Some(Blocked::Incompatible) => PluginStatus::Incompatible,
@@ -800,6 +835,10 @@ impl App {
         }
     }
 
+    fn plugin_in(&self, folder: &Path) -> Option<&InstalledPlugin> {
+        self.plugins.as_ref()?.catalog.as_ref()?.plugin_in(folder)
+    }
+
     fn plugin_at(&self, index: usize) -> Option<&InstalledPlugin> {
         self.plugins.as_ref()?.catalog.as_ref()?.plugins.get(index)
     }
@@ -819,7 +858,9 @@ impl App {
         let current = *self.plugins.as_ref()?.on.get(index)?;
         let mut summary = vec![current.label().to_owned()];
         let mut details = Vec::new();
+        let (update, check) = self.plugin_update_hint(plugin);
         let mut page = crate::layout::PluginPageRow {
+            update,
             name: plugin.name().to_owned(),
             status: current.label().to_owned(),
             on: current == PluginStatus::On,
@@ -829,7 +870,13 @@ impl App {
         match &plugin.manifest {
             Ok(manifest) => {
                 summary.extend(platforms::platform_status(manifest.platforms));
-                let version = match self.plugin_update_version(plugin) {
+                let newer = check
+                    .filter(|result| update && result.inspected == result.remote)
+                    .and_then(|result| result.version.as_deref())
+                    .filter(|version| {
+                        winc_config::compare_versions(version, &manifest.version).is_gt()
+                    });
+                let version = match newer {
                     Some(new) => t!(
                         "settings-plugin-version-update",
                         old = manifest.version.as_str(),
@@ -840,6 +887,16 @@ impl App {
                 summary.extend([version.clone(), manifest.id.clone()]);
                 page.version = Some(version);
                 page.id = Some(manifest.id.clone());
+                if !plugin.development
+                    && let Some(notice) = self
+                        .state
+                        .plugin_source(&manifest.id)
+                        .and_then(winc_config::PluginSource::registry_status)
+                        .and_then(registry::notice)
+                {
+                    details.push(notice.clone());
+                    page.problems.push(notice);
+                }
                 if plugin.owns_values() {
                     let saved = self.config.plugins_settings.get(&manifest.id);
                     page.changed = manifest.settings.iter().any(|setting| {
@@ -891,10 +948,9 @@ impl App {
             details.push(t!("settings-plugin-development").to_owned());
             details.push(plugin.folder.display().to_string());
         }
-        let (update, check_error) = self.plugin_update_hint(plugin);
-        page.update = update;
-        details
-            .extend(check_error.map(|reason| t!("settings-plugin-update-failed", reason = reason)));
+        if let Some(reason) = check.and_then(|result| result.error.as_deref()) {
+            details.push(t!("settings-plugin-update-failed", reason = reason));
+        }
         if let Some(notes) = self.plugins.as_ref()?.notes.get(index) {
             page.problems.extend(notes.iter().cloned());
         }
@@ -944,6 +1000,7 @@ impl App {
             matches!(
                 current,
                 PluginStatus::Error
+                    | PluginStatus::Revoked
                     | PluginStatus::Incompatible
                     | PluginStatus::ProjectOff
                     | PluginStatus::Overridden
@@ -961,6 +1018,11 @@ impl App {
     }
 
     pub(super) fn set_plugin(&mut self, index: usize, on: bool) {
+        if on && self.plugins.as_ref().and_then(|p| p.on.get(index)) == Some(&PluginStatus::Revoked)
+        {
+            self.notify(NoticeKind::Warning, t!("settings-plugin-blocked"));
+            return;
+        }
         let Some(plugin) = self.plugin_at(index) else {
             return;
         };
@@ -1096,13 +1158,11 @@ impl App {
         let layout = self.settings_layout();
         let anchor = if let Some(row) = layout.row(Setting::PluginHeader(index)) {
             crate::layout::plugin_header_menu_rect(row)
-        } else if let Some(rect) = layout.plugin_split.as_ref().and_then(|split| {
-            split
-                .detail_actions
-                .iter()
-                .find(|(_, part)| *part == SettingsPart::PluginMenu(index))
-                .map(|&(rect, _)| rect)
-        }) {
+        } else if let Some(rect) = layout
+            .plugin_split
+            .as_ref()
+            .and_then(|split| split.action_rect(SettingsPart::PluginMenu(index)))
+        {
             rect
         } else if let Some(row) = layout.row(Setting::Plugin(index)) {
             crate::layout::plugin_row_menu_rect(row)

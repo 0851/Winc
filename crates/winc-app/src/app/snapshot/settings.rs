@@ -8,6 +8,20 @@ mod transfer;
 
 use super::*;
 
+#[cfg(windows)]
+#[test]
+fn standalone_settings_allows_native_resize_below_the_title_bar() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{HTBOTTOM, HTCLIENT, HTRIGHT};
+    let mut app = blank_app(false);
+    app.window.settings_only = true;
+    app.window.controls = true;
+    app.open_settings();
+    let hit = app.window_hit_test();
+    assert_eq!(hit.hit(799.0, 300.0, 800.0, 600.0, false), HTRIGHT);
+    assert_eq!(hit.hit(400.0, 599.0, 800.0, 600.0, false), HTBOTTOM);
+    assert_eq!(hit.hit(400.0, 599.0, 800.0, 600.0, true), HTCLIENT);
+}
+
 #[test]
 fn settings_window_header_clears_window_controls() {
     let mut app = blank_app(false);
