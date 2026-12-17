@@ -193,6 +193,13 @@ impl App {
             || (self.overlays.picker.open && self.layout.picker.contains(x, y))
     }
 
+    /// (`x`, `y`) 是否在语言提示卡片、诊断卡片或行尾追溯卡片上。
+    fn hover_card_at(&self, x: f32, y: f32) -> bool {
+        self.lsp_tip_at(x, y).is_some()
+            || (self.hits.lsp_diagnostic_card).is_some_and(|card| card.zone.contains(x, y))
+            || (self.hits.blame_card).is_some_and(|card| card.card.contains(x, y))
+    }
+
     /// 处理窗口的滚轮事件：按住主修饰键时调整字号（见 [`Self::wheel_zoom`]），否则滚动。
     ///
     /// 触控板的手势阶段 `phase` 用于区分两次手势：调整字号与滚动的方向都在手势开始时确定。
@@ -207,6 +214,10 @@ impl App {
             self.scroll.wheel.on_tip = over_tip;
         }
         if over_tip && (!pixels || self.scroll.wheel.on_tip) && self.lsp_tip_wheel(delta) {
+            return;
+        }
+        // 内容放得下的提示卡片、诊断卡片和追溯卡片也吞掉滚轮：不滚动下方的编辑区，卡片保持显示。
+        if !self.covered_by_overlay(x, y) && self.hover_card_at(x, y) {
             return;
         }
         self.dismiss_hover_card();
