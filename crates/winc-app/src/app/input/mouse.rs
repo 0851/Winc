@@ -193,13 +193,6 @@ impl App {
             || (self.overlays.picker.open && self.layout.picker.contains(x, y))
     }
 
-    /// (`x`, `y`) 是否在语言提示卡片、诊断卡片或行尾追溯卡片上。
-    fn hover_card_at(&self, x: f32, y: f32) -> bool {
-        self.lsp_tip_at(x, y).is_some()
-            || (self.hits.lsp_diagnostic_card).is_some_and(|card| card.zone.contains(x, y))
-            || (self.hits.blame_card).is_some_and(|card| card.card.contains(x, y))
-    }
-
     /// 处理窗口的滚轮事件：按住主修饰键时调整字号（见 [`Self::wheel_zoom`]），否则滚动。
     ///
     /// 触控板的手势阶段 `phase` 用于区分两次手势：调整字号与滚动的方向都在手势开始时确定。
@@ -209,19 +202,27 @@ impl App {
         // 可以滚动的语言提示卡片在鼠标下：滚动卡片，卡片保持显示。触控板的手势只在开始于卡片上时
         // 滚动卡片：开始于别处的手势（含惯性滚动）途中，卡片可能出现在指针下。
         let pixels = matches!(delta, MouseScrollDelta::PixelDelta(_));
-        let over_tip = !self.covered_by_overlay(x, y) && self.lsp_tip_scrolls_at(x, y);
+        let covered = self.covered_by_overlay(x, y);
+        let tip = if covered { None } else { self.lsp_tip_at(x, y) };
+        let scrollable = tip.is_some_and(|i| self.hits.lsp_tips[i].max_scroll() > 0.0);
         if fresh {
-            self.scroll.wheel.on_tip = over_tip;
+            self.scroll.wheel.on_tip = scrollable;
         }
-        if over_tip && (!pixels || self.scroll.wheel.on_tip) && self.lsp_tip_wheel(delta) {
+        if let Some(i) = tip {
+            if scrollable && (!pixels || self.scroll.wheel.on_tip) {
+                self.lsp_tip_wheel(i, delta);
+            }
             return;
         }
-        // 内容放得下的提示卡片、诊断卡片和追溯卡片也吞掉滚轮：不滚动下方的编辑区，卡片保持显示。
-        if !self.covered_by_overlay(x, y) && self.hover_card_at(x, y) {
+        // 诊断卡片和追溯卡片也接收滚轮，避免滚动下方的编辑区。
+        if !covered
+            && ((self.hits.lsp_diagnostic_card).is_some_and(|card| card.zone.contains(x, y))
+                || (self.hits.blame_card).is_some_and(|card| card.card.contains(x, y)))
+        {
             return;
         }
         self.dismiss_hover_card();
-        if self.git.log.refs_popover.is_some() && !self.covered_by_overlay(x, y) {
+        if self.git.log.refs_popover.is_some() && !covered {
             let dy = match delta {
                 MouseScrollDelta::LineDelta(_, lines) => lines * 3.0 * crate::app::PICKER_ROW,
                 MouseScrollDelta::PixelDelta(p) => {
@@ -238,7 +239,7 @@ impl App {
         // 设置、对话框、提示框、菜单和命令面板都在它上面。
         let search =
             self.search_dialog_part_at(x, y).is_some() || self.docked_part_at(x, y).is_some();
-        if search && !self.covered_by_overlay(x, y) {
+        if search && !covered {
             let (dx, dy) = match delta {
                 MouseScrollDelta::LineDelta(cols, lines) => {
                     let line = 3.0 * crate::app::PICKER_ROW;
