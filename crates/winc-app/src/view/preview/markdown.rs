@@ -505,6 +505,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 let r = Rect::new(left + x + x0, y0, width, h);
                                 frame.rect_clipped(r, 2.0, color, area);
                             };
+                            if let Some((a, b)) = selection {
+                                mark(a, b, p.selection, false);
+                            }
                             if let Some((search, current)) = matches {
                                 for &(a, b) in search.matches_in(from, to) {
                                     let color = if current == Some((a, b)) {
@@ -515,11 +518,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                     mark(a, b, color, a == b);
                                 }
                             }
-                            if let Some((a, b)) = selection {
-                                mark(a, b, p.selection, false);
-                            }
                             let start = laid.ranges.get(i).map_or(0, |r| r.start);
                             let local = |s: usize| span.chars_before(text, s.saturating_sub(start));
+                            if span.source.is_some() {
+                                for (a, b) in live_marks.into_iter().flatten() {
+                                    if a < b {
+                                        mark(from + local(a), from + local(b), p.selection, false);
+                                    }
+                                }
+                            }
                             if let Some((rope, current)) = live_matches
                                 && let Some(first) = span.source_of(text, 0)
                                 && let Some(last) = span.source_of(text, span.advances.len())
@@ -539,13 +546,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                         color,
                                         a == b,
                                     );
-                                }
-                            }
-                            if span.source.is_some() {
-                                for (a, b) in live_marks.into_iter().flatten() {
-                                    if a < b {
-                                        mark(from + local(a), from + local(b), p.selection, false);
-                                    }
                                 }
                             }
                         }
