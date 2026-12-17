@@ -335,6 +335,36 @@ pub struct ReadSelection {
     pub range: (usize, usize),
 }
 
+/// 图片差异中一侧的预览内容。
+#[derive(Debug)]
+pub enum ImageSide {
+    /// 该版本没有这个文件。
+    Missing,
+    /// 该版本中的图片无法显示。
+    Unavailable(String),
+    /// 解码后的图片。
+    Picture(winc_preview::image::Picture),
+}
+
+impl ImageSide {
+    /// 返回解码成功的图片。
+    pub fn picture(&self) -> Option<&winc_preview::image::Picture> {
+        match self {
+            Self::Picture(picture) => Some(picture),
+            _ => None,
+        }
+    }
+}
+
+/// 图片文件的并排差异，按修改前、修改后的顺序保存。
+#[derive(Debug)]
+pub struct ImageDiff {
+    /// 两个版本的图片。
+    pub sides: [ImageSide; 2],
+    /// 两个版本的文件内容完全相同。
+    pub same: bool,
+}
+
 /// 两个文件的比较来源。版本包含文档标识，关闭再打开时也能判断内容是否需要更新。
 #[derive(Debug)]
 pub struct FilePair {
@@ -436,6 +466,8 @@ pub struct DiffView {
     ///
     /// 多个文件的差异上下排在一起时用：每段改动在较短的一侧留空，整段内容不随滚动错位。
     pub aligned: bool,
+    /// 图片文件的并排预览：两侧是修改前后的图片；文字差异时为 `None`。
+    pub image: Option<ImageDiff>,
 }
 
 /// 差异标题栏上方的提交说明条的内容。
@@ -500,6 +532,7 @@ impl DiffView {
             panel_shown: 1.0,
             blamed: [false; 2],
             aligned: false,
+            image: None,
         };
         view.layout();
         view
@@ -887,14 +920,14 @@ impl DiffView {
 
     /// 是否单栏显示。
     pub fn is_unified(&self) -> bool {
-        self.unified
+        self.image.is_none() && self.unified
     }
 
     /// 切换单栏显示与并排显示。
     ///
     /// 滚动位置的换算方式随之改变，调用方负责换算滚动位置。
     pub fn set_unified(&mut self, on: bool) {
-        if self.unified != on {
+        if self.image.is_none() && self.unified != on {
             self.unified = on;
             self.layout();
         }
@@ -1117,7 +1150,10 @@ impl DiffView {
 
     /// 两侧是否没有改动；逐行比较时不区分换行符的写法，只有换行符不同时同样为 `true`。
     pub fn is_identical(&self) -> bool {
-        self.hunks.is_empty()
+        match &self.image {
+            Some(image) => image.same,
+            None => self.hunks.is_empty(),
+        }
     }
 
     /// 返回（新增行数，删除行数），即右侧改动中的行数与左侧改动中的行数。

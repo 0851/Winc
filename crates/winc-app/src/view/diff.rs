@@ -11,6 +11,7 @@ mod code_fold;
 pub(super) mod combined;
 mod files;
 mod find;
+mod image;
 mod ribbon;
 mod split;
 mod sticky;
@@ -197,6 +198,17 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     };
     view.set_render_controls(app.render_control_characters());
     let parts = app.diff_parts(&view);
+    if let Some(image) = &view.image {
+        // 图片差异没有行号、折叠和逐行追溯：只画图片正文、标题栏、提交说明条和文件栏。
+        let mut hits = Vec::new();
+        image::draw(app, frame, image, &parts);
+        draw_header(app, frame, &view, &parts, 0.0, &mut hits);
+        draw_banner(app, frame, &view, &parts, &mut hits);
+        files::draw(app, frame, &parts, &mut hits);
+        app.hits.diff = hits;
+        app.editor.documents[index].diff = Some(view);
+        return;
+    }
     let doc = &app.editor.documents[index];
     let visible = f64::from(parts.body.h / app.fonts.line_height);
     // 滚动位置由两侧共用，各侧分别换算为自己的显示行（见 `DiffView::row_at`）。
@@ -354,11 +366,12 @@ fn draw_header(
     // 提交视图中文件的差异：最右端是「合并差异视图」开关，打开后换成「未提交的更改」。
     let combined = app.diff_combinable().then_some(DiffTarget::Combined);
     let combined_on = app.config.git_combined_diff == Some(true);
+    let text_only = |targets: [DiffTarget; 2]| targets.into_iter().filter(|_| view.image.is_none());
     let targets = combined
         .into_iter()
-        .chain([DiffTarget::Layout, DiffTarget::Collapse])
+        .chain(text_only([DiffTarget::Layout, DiffTarget::Collapse]))
         .chain(files)
-        .chain([DiffTarget::Next, DiffTarget::Previous])
+        .chain(text_only([DiffTarget::Next, DiffTarget::Previous]))
         .chain(open);
     for target in targets {
         let rect = Rect::new(right - BUTTON, y, BUTTON, BUTTON);
@@ -398,14 +411,14 @@ fn draw_header(
         hits.push((rect, target));
     }
 
-    // 按钮左侧为增删行数，再往左为当前处序号和总处数。
+    // 按钮左侧为增删行数，再往左为当前处序号和总处数；图片差异显示图片尺寸的变化。
     right -= 10.0;
     if view.is_identical() {
         let text = t!("editor-diff-identical");
         let w = frame.measure(Font::ui(app.fonts.ui_small), text);
         right -= w;
         ui_text_small(frame, app, right, header, text, p.text_muted, header);
-    } else {
+    } else if view.image.is_none() {
         let (added, removed) = view.stats();
         let at = view.current_hunk(scroll).unwrap_or(0);
         let parts_text = [

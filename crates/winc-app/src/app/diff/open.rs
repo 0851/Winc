@@ -64,6 +64,9 @@ impl App {
     pub(in crate::app) fn diff_spot(&self) -> Option<(usize, usize, f32)> {
         let index = self.editor.active?;
         let view = self.editor.documents[index].diff.as_deref()?;
+        if view.image.is_some() {
+            return None;
+        }
         let side = if view.file_pair.is_some() {
             view.editing
                 .or_else(|| view.read_caret().map(|(side, _)| side))

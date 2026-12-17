@@ -602,3 +602,58 @@ fn git_refresh_log_action_scoped_to_log_view_and_bound_in_presets() {
     let _ = std::fs::remove_dir_all(&wt_dir);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn log_image_diff_keeps_the_old_preview_when_the_new_image_is_corrupt() {
+    let root = search_folder("git-log-image-diff");
+    if !make_repo(&root) {
+        return;
+    }
+    let path = root.join("image.png");
+    write_png(
+        &path,
+        &Snapshot {
+            pixels: vec![0xff_336699; 6],
+            width: 3,
+            height: 2,
+        },
+    )
+    .unwrap();
+    git_in(&root, &["add", "image.png"]);
+    git_in(&root, &["commit", "-qm", "add image"]);
+    fs::write(&path, b"invalid image").unwrap();
+    git_in(&root, &["commit", "-qm", "break image", "--", "image.png"]);
+    let Some((mut app, root)) = open_git_app(&root, false) else {
+        return;
+    };
+
+    assert!(show_all_log(&mut app));
+    let row = app
+        .log_view()
+        .unwrap()
+        .commits
+        .iter()
+        .position(|commit| commit.subject == "break image")
+        .unwrap();
+    app.select_log_row(row);
+    app.run_log_file_command(MenuCommand::GitShowDiff, 0, path.clone());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let view = loop {
+        app.poll_git();
+        if let Some(view) = app.editor.active().and_then(|doc| doc.diff.as_deref()) {
+            break view;
+        }
+        assert!(Instant::now() < deadline, "image diff did not open");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let image = view.image.as_ref().unwrap();
+    let old = image.sides[0].picture().unwrap();
+    assert_eq!((old.width, old.height), (3, 2));
+    assert!(matches!(
+        &image.sides[1],
+        winc_editor::diff_view::ImageSide::Unavailable(_)
+    ));
+    assert_eq!(view.file_path(), Some(path.as_path()));
+    assert!(view.editable_path(0).is_none() && view.editable_path(1).is_none());
+    let _ = fs::remove_dir_all(&root);
+}

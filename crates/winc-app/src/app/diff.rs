@@ -1309,6 +1309,42 @@ pub(crate) fn diff_parts(area: Rect, view: &DiffView, cell: f32, share: Option<f
         editor.w,
         (editor.bottom() - header.bottom()).max(0.0),
     );
+    if view.image.is_some() {
+        // 图片差异：左右两栏平分正文区域，中间一条分隔线；没有行号、连接带和勾选框。
+        let gap = 1.0;
+        let free = (body.w - gap).max(0.0);
+        let left_w = (free / 2.0).floor();
+        let left = Rect::new(body.x, body.y, left_w, body.h);
+        let ribbon = Rect::new(left.right(), body.y, gap, body.h);
+        let right = Rect::new(
+            ribbon.right(),
+            body.y,
+            (body.right() - ribbon.right()).max(0.0),
+            body.h,
+        );
+        let pane = |rect: Rect| DiffPane {
+            rect,
+            gutter: Rect::new(rect.x, rect.y, 0.0, rect.h),
+            number_end: rect.x,
+            blame: Rect::new(rect.x, rect.y, 0.0, rect.h),
+            text: rect,
+        };
+        let none = Rect::new(body.x, body.y, 0.0, body.h);
+        return DiffParts {
+            banner,
+            files,
+            files_w: full,
+            header,
+            body,
+            panes: [pane(left), pane(right)],
+            ribbon,
+            split_free: 0.0,
+            checks: none,
+            line_checks: [none; 2],
+            revert_x: body.x,
+            include_x: body.x,
+        };
+    }
     let lines = view.old.text.len_lines().max(view.new.text.len_lines());
     let digits = lines.to_string().len().max(2) as f32;
     let gutter_w = (digits * cell + 2.0 * DIFF_GUTTER_PAD).round();
