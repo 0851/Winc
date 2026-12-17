@@ -218,7 +218,7 @@ impl App {
     pub(in crate::app) fn ensure_caret_visible(&mut self) {
         let before = self.editor.active().map(|d| d.scroll_line);
         let typewriter = self.markdown_typewriter() && self.scroll.keyed;
-        self.reveal_caret();
+        self.reveal_position(self.vim_linewise_caret());
         if let Some(before) = before {
             let min = if typewriter {
                 TYPEWRITER_MIN
@@ -232,7 +232,7 @@ impl App {
     /// 把光标所在行滚到编辑区的中间，光标位置不变；光标在折叠的块内时先展开。
     pub(in crate::app) fn recenter_caret(&mut self) {
         let before = self.editor.active().map(|doc| doc.scroll_line);
-        let Some(row) = self.reveal_caret() else {
+        let Some(row) = self.reveal_position(self.vim_linewise_caret()) else {
             return;
         };
         let visible = self.visible_lines() as f64;
@@ -248,12 +248,11 @@ impl App {
         self.request_redraw();
     }
 
-    /// 直接滚动使光标可见，返回其显示行。
-    fn reveal_caret(&mut self) -> Option<f64> {
-        let linewise = self.vim_linewise_caret();
+    /// 直接滚动到指定位置，未指定时显示选区的光标端。返回目标所在的显示行。
+    pub(in crate::app) fn reveal_position(&mut self, position: Option<usize>) -> Option<f64> {
         let doc = self.editor.active_mut()?;
-        let caret = linewise.unwrap_or(doc.selection.head);
-        if linewise.is_none() {
+        let caret = position.unwrap_or(doc.selection.head);
+        if position.is_none() {
             doc.reveal(doc.selection.anchor);
         }
         doc.reveal(caret);

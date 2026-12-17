@@ -38,16 +38,6 @@ fn ranges(app: &App) -> Vec<(usize, usize)> {
         .collect()
 }
 
-fn text(app: &App) -> String {
-    app.editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string()
-}
-
 #[test]
 fn snippet_maps_other_edits_and_transforms_on_leaving() {
     let mut app = editor("prefix ");

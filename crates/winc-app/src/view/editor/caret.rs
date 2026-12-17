@@ -409,30 +409,45 @@ pub(super) fn draw_selection(
     }
 }
 
-/// 输入法组字文字 `preedit` 占用的显示列数（向上取整）。
-pub(in crate::view) fn preedit_cells(app: &App, preedit: &str, tab_width: usize) -> usize {
-    let chars: Vec<char> = preedit.chars().collect();
-    let rule = text::CellRule::plain(tab_width).with_advance(app.metrics.advance);
-    loose_units(&chars, rule)
-        .iter()
-        .sum::<usize>()
-        .div_ceil(text::SUB)
+/// 组字文字的字符和定点宽度，行内占位和绘制共用一次测量。
+pub(super) struct PreeditLayout {
+    chars: Vec<char>,
+    units: Vec<usize>,
+    width: usize,
+}
+
+impl PreeditLayout {
+    pub(super) fn new(app: &App, text: &str, tab_width: usize) -> Self {
+        let chars: Vec<_> = text.chars().collect();
+        let rule = text::CellRule::plain(tab_width).with_advance(app.metrics.advance);
+        let units = loose_units(&chars, rule);
+        let width = units.iter().sum();
+        Self {
+            chars,
+            units,
+            width,
+        }
+    }
+
+    pub(super) fn cells(&self) -> usize {
+        self.width.div_ceil(text::SUB)
+    }
 }
 
 /// 绘制光标，或输入法正在组字的文本及其中的光标；返回输入法候选框应对齐的矩形。
 ///
-/// `(x, reserved)` 中 `reserved` 为真表示这一行已在 `x` 处为组字文字留出位置，否则组字文字
-/// 盖在原有文字上，先铺一层编辑区底色。
-pub(in crate::view) fn draw_caret(
+/// `reserved` 是行内已预留位置的组字排版。未预留时先铺一层编辑区底色。
+pub(super) fn draw_caret(
     app: &App,
     frame: &mut Frame<'_>,
-    (x, reserved): (f32, bool),
+    x: f32,
+    reserved: Option<&PreeditLayout>,
     y: f32,
     baseline: f32,
     clip: Rect,
 ) -> Rect {
     let p = &*app.palette;
-    let (cell, tab_width) = (app.metrics.cell, app.editor.active_tab_width());
+    let cell = app.metrics.cell;
     let preedit = app.preedit_at(Focus::Editor);
 
     if preedit.is_empty() {
@@ -440,14 +455,21 @@ pub(in crate::view) fn draw_caret(
         return caret_rect(x, y, app.fonts.line_height);
     }
 
-    let chars: Vec<char> = preedit.chars().collect();
-    let units = loose_units(
-        &chars,
-        text::CellRule::plain(tab_width).with_advance(app.metrics.advance),
-    );
+    let overlay;
+    let PreeditLayout {
+        chars,
+        units,
+        width,
+    } = match reserved {
+        Some(layout) => layout,
+        None => {
+            overlay = PreeditLayout::new(app, preedit, app.editor.active_tab_width());
+            &overlay
+        }
+    };
     let axis = app.metrics.text_x(x);
-    let width = axis.x(units.iter().sum()) - x;
-    if !reserved {
+    let width = axis.x(*width) - x;
+    if reserved.is_none() {
         frame.surface_clipped(
             Rect::new(x, y, width, app.fonts.line_height),
             0.0,
@@ -463,7 +485,7 @@ pub(in crate::view) fn draw_caret(
         if col >= joined {
             let font = (Font::mono(app.fonts.code), cell, axis.x(offset) - left);
             joined =
-                col + draw_grid_char(frame, font, (left, baseline), (&chars, col), p.text, clip);
+                col + draw_grid_char(frame, font, (left, baseline), (chars, col), p.text, clip);
         }
     }
 
@@ -574,7 +596,7 @@ pub(in crate::view) fn draw_text_caret(
             draw_modal_caret(app, frame, (x, y, width), under, baseline, shape, clip);
             caret_rect(x, y, app.fonts.line_height)
         }
-        _ => draw_caret(app, frame, (x, false), y, baseline, clip),
+        _ => draw_caret(app, frame, x, None, y, baseline, clip),
     }
 }
 
