@@ -278,7 +278,8 @@ pub fn run() {
     // 没有命令行目标时恢复上次的现场；没有现场则显示开始页。上次打开的是项目时，窗口建好后按
     // 项目文件打开（见 `App::open_folder_now`）。只给出文件、文件在上次退出时开着的某个目录里
     // 时同样恢复，恢复的是那个目录（见 `launch_home`），文件开在其中；不在其中时恢复上次没有
-    // 打开目录的窗口中的标签（见 `standalone_at_launch`）。
+    // 打开目录的窗口中的标签（见 `standalone_at_launch`）。只给出一个有现场的目录时恢复该目录
+    // 的现场。
     let home = launch_home(&state, &args);
     let standalone = (home.is_none())
         .then(|| standalone_at_launch(&state, &config, &args, &editor, &opened))
@@ -292,7 +293,10 @@ pub fn run() {
     let session = (restore && last_project.is_none())
         .then(|| state.session_for(last?))
         .flatten()
-        .filter(|session| open_session_folder(&mut editor, session));
+        .filter(|session| {
+            editor.root() == Some(session.folder.as_path())
+                || open_session_folder(&mut editor, session)
+        });
     if session.is_none()
         && last_project.is_none()
         && let Some(home) = &home
@@ -732,12 +736,22 @@ pub(crate) fn standalone_at_launch<'a>(
     Some(standalone)
 }
 
+/// 只给出一个本机目录且有它上次的现场时，返回该目录，启动时恢复其现场。
+///
 /// 只给出本机的文件时，上次退出时开着、包含第一个文件的目录或项目文件（`State::last` 和
 /// `State::others` 中的一项，连同加入其中的附加目录）；有几个时取最里面的。没有时返回 `None`。
 ///
 /// 启动时打开它而不是单独打开文件，与已在运行时把文件交给开着所在目录的窗口一致。
 pub(crate) fn launch_home(state: &State, args: &cli::Args) -> Option<PathBuf> {
     use app::workspace::project::{is_project, project_folders};
+    if let [target] = args.targets.as_slice()
+        && !args.one_off()
+        && !args.add
+        && !winc_backend::is_remote(&target.path)
+        && winc_backend::fs::is_dir(&target.path)
+    {
+        return state.session_for(&target.path).map(|_| target.path.clone());
+    }
     let file = |path: &Path| {
         !winc_backend::is_remote(path) && !winc_backend::fs::is_dir(path) && !is_project(path)
     };
