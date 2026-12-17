@@ -68,7 +68,7 @@ pub struct InstallPlugin {
     pub(super) name: String,
     pub(super) version: String,
     pub(super) old: Option<(PathBuf, Option<String>)>,
-    git_source: Option<PluginSource>,
+    pub(super) git_source: Option<PluginSource>,
     /// 插件位于仓库子目录时该目录在克隆的提交中的树对象号。
     git_tree: Option<String>,
     temp: Option<Arc<TempDirGuard>>,
@@ -433,8 +433,8 @@ fn prepare_source(source: PathBuf, root: PathBuf, archive: bool) -> Result<Plugi
     sources::found(source.display().to_string(), items)
 }
 
-/// 准备克隆的仓库中位于 `source` 的插件，`path` 是它在仓库中的子目录名，`trees` 是克隆的
-/// 提交中根目录下各子目录的名称与树对象号。
+/// 准备克隆的仓库中位于 `source` 的插件，`path` 是它相对仓库的路径，`trees` 是克隆的
+/// 提交中各插件目录的路径与树对象号。
 pub(super) fn prepare_from_git(
     source: PathBuf,
     root: &Path,
@@ -449,6 +449,7 @@ pub(super) fn prepare_from_git(
         .find(|(name, _)| path.as_ref() == Some(name))
         .map(|(_, tree)| tree.clone());
     prepared.git_source = Some(PluginSource {
+        registry: None,
         url: url.to_owned(),
         commit: commit.to_owned(),
         path,
@@ -580,7 +581,7 @@ fn unpack(source: &Path, into: &Path, prefix: &str) -> Result<(), String> {
 
 /// 给可以读取文件 `path` 的各类用户加上执行权限。Windows 上没有可执行位。
 #[allow(clippy::disallowed_methods, reason = "只修改本机插件目录")]
-fn make_executable(path: &Path) -> std::io::Result<()> {
+pub(super) fn make_executable(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -772,6 +773,27 @@ impl App {
                     old = old,
                     new = plugin.version.as_str()
                 );
+                if let Some(next) = plugin.git_source.as_ref().filter(|s| s.registry.is_some()) {
+                    let prior = self.state.plugin_source(&plugin.id);
+                    if prior.is_none_or(|source| !source.same_origin(next)) {
+                        detail.push('\n');
+                        let old = match prior {
+                            None => t!("settings-plugin-source-local"),
+                            Some(source)
+                                if source.registry.is_none()
+                                    && source.same_repository(&next.url) =>
+                            {
+                                t!("settings-plugin-source-manual")
+                            }
+                            Some(source) => source.url.as_str(),
+                        };
+                        detail.push_str(&t!(
+                            "settings-plugin-transfer",
+                            old = old,
+                            new = next.url.as_str()
+                        ));
+                    }
+                }
                 if plugin.git_source.is_none() {
                     detail.push('\n');
                     detail.push_str(t!("settings-plugin-replace-reapprove"));
@@ -831,16 +853,24 @@ impl App {
 
     pub(in crate::app) fn install_plugin(&mut self, prepared: InstallPlugin) {
         self.plugin_update_installing(&prepared.id);
+        // 下载或等待替换确认期间，所选提交可能已被撤销或下架。
+        if let Some(source) = prepared
+            .git_source
+            .as_ref()
+            .filter(|s| s.registry.is_some())
+            && let Some(index) = self.latest_registry()
+            && !index
+                .entry(&prepared.id)
+                .is_some_and(|entry| entry.confirms(&prepared.version, source))
+        {
+            self.plugin_operation(Err(t!("settings-plugin-registry-changed").to_owned()));
+            return;
+        }
         self.run_plugin_operation(move || install(prepared));
     }
 
     pub(in crate::app) fn ask_remove_plugin(&mut self, path: &Path) {
-        let Some(plugin) = self
-            .plugins
-            .as_ref()
-            .and_then(|plugins| plugins.catalog.as_ref())
-            .and_then(|catalog| catalog.plugins.iter().find(|plugin| plugin.folder == path))
-        else {
+        let Some(plugin) = self.plugin_in(path) else {
             return;
         };
         let message = t!("settings-plugin-remove-confirm", name = plugin.name());
@@ -867,7 +897,7 @@ impl App {
         else {
             return;
         };
-        let Some(plugin) = catalog.plugins.iter().find(|plugin| plugin.folder == path) else {
+        let Some(plugin) = catalog.plugin_in(&path) else {
             return;
         };
         let id = plugin
@@ -976,18 +1006,26 @@ impl App {
         match result {
             Ok(PluginOperation::Installed {
                 id,
-                source,
+                mut source,
                 tree,
                 replaced_locally,
             }) => {
+                // 写入目录期间收到的撤销也适用于刚安装的提交。
+                if let Some(source) = &mut source
+                    && let Some(record) = &mut source.registry
+                    && let Some(index) = self.latest_registry()
+                {
+                    record.status = index.installed_status(&id, &source.commit);
+                }
                 self.forget_plugin_update(&id);
                 let installed = id.clone();
                 // 来源改变后须重新批准，机密设置只留给同一来源的插件。开发插件的批准另行记录，
                 // 机密设置在开发插件覆盖时归它所有。
-                let repository =
-                    |source: Option<&PluginSource>| source.map(PluginSource::repository);
-                let moved =
-                    repository(self.state.plugin_source(&id)) != repository(source.as_ref());
+                let moved = match (self.state.plugin_source(&id), source.as_ref()) {
+                    (Some(a), Some(b)) => !a.same_origin(b),
+                    (None, None) => false,
+                    _ => true,
+                };
                 if moved && !self.development_plugin_has(&id) {
                     self.forget_all_plugin_secrets(&id);
                 }
@@ -997,12 +1035,7 @@ impl App {
                     }
                     match source {
                         Some(source) => {
-                            state.set_plugin_source(
-                                &id,
-                                &source.url,
-                                &source.commit,
-                                source.path.as_deref(),
-                            );
+                            state.record_plugin_source(&id, source);
                             if let Some(tree) = &tree {
                                 state.set_plugin_source_tree(&id, tree);
                             }
@@ -1059,3 +1092,6 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

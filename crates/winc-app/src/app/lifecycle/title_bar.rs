@@ -65,9 +65,6 @@ fn controls_width(count: usize) -> f32 {
     }
 }
 
-/// 窗口边缘可以拖动改变大小的宽度（逻辑像素）。
-pub(in crate::app) const RESIZE_EDGE: f32 = 4.0;
-
 /// 改变窗口大小的方向对应的鼠标指针。
 pub(crate) fn resize_cursor(direction: ResizeDirection) -> CursorIcon {
     match direction {
@@ -258,32 +255,23 @@ impl App {
             .map(|(_, control)| control)
     }
 
-    /// `(x, y)` 处可以拖动改变窗口大小的方向：只在应用绘制标题栏、窗口没有最大化或全屏时有。
-    pub(in crate::app) fn resize_edge_at(&self, x: f32, y: f32) -> Option<ResizeDirection> {
-        if !self.window.controls
-            || self.window.fullscreen
-            || self
-                .window
-                .handle
-                .as_ref()
-                .is_some_and(|w| w.is_maximized())
+    /// 自绘窗口的调整大小区域。设置浮层阻止操作主窗口，独立设置窗口保留四边和四角。
+    pub(in crate::app) fn resize_border(&self) -> f32 {
+        if self.window.controls
+            && !self.window.fullscreen
+            && (!self.settings.open || self.is_settings_window())
         {
-            return None;
+            4.0
+        } else {
+            0.0
         }
-        let w = self.layout.window;
-        let (left, right) = (x < RESIZE_EDGE, x >= w.right() - RESIZE_EDGE);
-        let (top, bottom) = (y < RESIZE_EDGE, y >= w.bottom() - RESIZE_EDGE);
-        Some(match (top, bottom, left, right) {
-            (true, _, true, _) => ResizeDirection::NorthWest,
-            (true, _, _, true) => ResizeDirection::NorthEast,
-            (_, true, true, _) => ResizeDirection::SouthWest,
-            (_, true, _, true) => ResizeDirection::SouthEast,
-            (true, ..) => ResizeDirection::North,
-            (_, true, ..) => ResizeDirection::South,
-            (_, _, true, _) => ResizeDirection::West,
-            (_, _, _, true) => ResizeDirection::East,
-            _ => return None,
-        })
+    }
+
+    /// 指针所在边缘的缩放方向。最大化时由系统统一禁用。
+    pub(in crate::app) fn resize_edge_at(&self, x: f32, y: f32) -> Option<ResizeDirection> {
+        let direction =
+            crate::layout::resize_direction(self.layout.window, self.resize_border(), x, y)?;
+        (!self.window_maximized()).then_some(direction)
     }
 
     /// 按下窗口边缘：交给系统拖动改变窗口大小。

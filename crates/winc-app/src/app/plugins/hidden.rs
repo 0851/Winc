@@ -75,6 +75,8 @@ pub(in crate::app) enum Blocked {
     Duplicate,
     /// 清单无法读取。
     Manifest,
+    /// 市场已封禁此提交。
+    Revoked,
     /// 插件要求的 Winc 版本与当前版本不符。
     Incompatible,
     /// 插件尚未批准，或新版本申请的权限尚未批准。
@@ -137,6 +139,14 @@ pub(super) fn blocked(
     };
     if plugin.duplicate.is_some() {
         return Some(Blocked::Duplicate);
+    }
+    if !plugin.development
+        && state
+            .plugin_source(&manifest.id)
+            .and_then(winc_config::PluginSource::registry_status)
+            == Some(&winc_config::RegistryStatus::Blocked)
+    {
+        return Some(Blocked::Revoked);
     }
     if !manifest.compatible {
         return Some(Blocked::Incompatible);
@@ -276,6 +286,7 @@ pub(super) fn blocked_text(blocked: Blocked) -> &'static str {
         Blocked::Duplicate => t!("settings-plugin-hidden-duplicate"),
         Blocked::Manifest => t!("settings-plugin-hidden-manifest"),
         Blocked::Incompatible => t!("settings-plugin-hidden-incompatible"),
+        Blocked::Revoked => t!("settings-plugin-blocked"),
         Blocked::NotApproved => t!("settings-plugin-hidden-not-approved"),
         Blocked::ProjectLoading => t!("settings-plugin-hidden-project-loading"),
         Blocked::ProjectOff => t!("settings-plugin-hidden-project-off"),

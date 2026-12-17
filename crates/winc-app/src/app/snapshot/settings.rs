@@ -9,6 +9,38 @@ mod transfer;
 use super::*;
 
 #[test]
+fn standalone_settings_reserves_all_resize_edges() {
+    use winit::window::ResizeDirection::*;
+    let mut app = blank_app(false);
+    app.window.settings_only = true;
+    app.window.controls = true;
+    app.open_settings();
+    let (w, h) = (app.layout.window.w, app.layout.window.h);
+    for (x, y, direction) in [
+        (1.0, 1.0, NorthWest),
+        (w / 2.0, 1.0, North),
+        (w - 1.0, 1.0, NorthEast),
+        (w - 1.0, h / 2.0, East),
+        (w - 1.0, h - 1.0, SouthEast),
+        (w / 2.0, h - 1.0, South),
+        (1.0, h - 1.0, SouthWest),
+        (1.0, h / 2.0, West),
+    ] {
+        app.on_mouse_move(x, y);
+        assert_eq!(app.pointer.cursor_icon, resize_cursor(direction));
+        assert!(app.settings.hover.is_none());
+    }
+    #[cfg(windows)]
+    {
+        let hit = app.window_hit_test();
+        assert!(hit.resize_border > 0.0);
+        assert_eq!(hit.caption_height, 0.0);
+    }
+    app.window.settings_only = false;
+    assert!(app.resize_edge_at(1.0, 1.0).is_none());
+}
+
+#[test]
 fn settings_window_header_clears_window_controls() {
     let mut app = blank_app(false);
     app.config.plugins_enabled = Some(true);

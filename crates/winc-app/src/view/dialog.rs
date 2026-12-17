@@ -20,15 +20,22 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 的字定宽，百分比变化时按钮不跟着伸缩。
     let confirm = (app.overlays.form_dialog.as_ref()).and_then(|dialog| match dialog.kind {
         FormKind::Connect => Some(app.form_plan(dialog).confirm.to_owned()),
+        FormKind::PluginGit(ref form) if form.is_registry() && dialog.running.is_some() => {
+            Some(t!("settings-plugin-registry-downloading").to_owned())
+        }
         FormKind::Clone(_) | FormKind::PluginGit(_) if dialog.running.is_some() => {
             Some(t!("git-clone-progress", percent = 100))
         }
         FormKind::Clone(_) => Some(t!("git-clone-button").to_owned()),
-        FormKind::PluginGit(_) => Some(t!("settings-plugin-git-install-button").to_owned()),
+        FormKind::PluginGit(_) => Some(app.form_plan(dialog).confirm.to_owned()),
         _ => None,
     });
     if let Some(text) = confirm {
-        let w = fitted_button_w(frame, app.fonts.ui, &text);
+        let spinner = app.overlays.form_dialog.as_ref().is_some_and(|dialog| {
+            dialog.running.is_some()
+                && matches!(&dialog.kind, FormKind::PluginGit(form) if form.is_registry())
+        });
+        let w = fitted_button_w(frame, app.fonts.ui, &text) + if spinner { 18.0 } else { 0.0 };
         app.track_confirm_width(w.ceil());
     }
     let layout = app.dialog_layout();
@@ -816,6 +823,15 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let (hover, focus, plan) = (dialog.hover, dialog.focus, app.form_plan(dialog));
     let (running, error) = (dialog.running.is_some(), dialog.error.clone());
     let (title, placeholder, first) = match &dialog.kind {
+        FormKind::PluginGit(form) if form.is_registry() => (
+            if form.update.is_empty() {
+                t!("settings-plugin-registry-install")
+            } else {
+                t!("settings-plugin-registry-update")
+            },
+            "",
+            t!("settings-plugin-registry-selection"),
+        ),
         FormKind::PluginGit(form) => (
             if !form.update.is_empty() {
                 t!("settings-plugin-git-update-title")
@@ -875,14 +891,30 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             );
         }
     }
-    draw_field(
-        app,
-        frame,
-        layout.branch,
-        DialogPart::Branch,
-        &plan,
-        placeholder,
-    );
+    let registry_label = match &dialog.kind {
+        FormKind::PluginGit(form) => form.registry_label(),
+        _ => None,
+    };
+    if let Some(label) = &registry_label {
+        ui_text(
+            frame,
+            app,
+            layout.branch.x,
+            layout.branch,
+            label,
+            p.text,
+            layout.branch,
+        );
+    } else {
+        draw_field(
+            app,
+            frame,
+            layout.branch,
+            DialogPart::Branch,
+            &plan,
+            placeholder,
+        );
+    }
     if layout.second.w > 0.0 {
         let hint = if new_plugin {
             t!("settings-plugin-new-name-placeholder").to_owned()
@@ -919,7 +951,11 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             draw_progress_button(app, frame, layout.confirm, &text, fraction);
         }
         None if running && !new_plugin => {
-            let confirm = t!("git-clone-running");
+            let confirm = if registry_label.is_some() {
+                t!("settings-plugin-registry-downloading")
+            } else {
+                t!("git-clone-running")
+            };
             frame.rounded(layout.confirm, RADIUS_ROW, p.accent.alpha(0.12));
             let tw = frame.measure(Font::ui(app.fonts.ui), confirm);
             let total = 18.0 + tw;

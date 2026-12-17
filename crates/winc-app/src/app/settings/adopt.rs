@@ -287,9 +287,16 @@ impl App {
         }
         if self.plugins_enabled() {
             self.relocalize_plugins();
-            self.relocalize_community();
+            self.refresh_community_view();
+            self.settings.community_readme_cache.clear();
             self.settings.local_readme_cache.clear();
-            self.settings.community_overview_cache.clear();
+            self.ensure_market_detail();
+            if self.settings.open
+                && self.settings.selected.page() == crate::layout::SettingsPage::Plugins
+                && self.settings.listed.plugin_tab == crate::layout::PluginTab::Installed
+            {
+                self.ensure_local_plugin_readme(self.settings.listed.selected_installed);
+            }
             self.settings.plugin_md_layout = None;
         }
         if !self.settings.open {

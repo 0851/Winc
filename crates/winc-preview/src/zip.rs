@@ -49,6 +49,7 @@ struct Entry {
     size: usize,
     /// 本地文件头的偏移（字节，从包的起点算起）。
     offset: usize,
+    regular: bool,
     /// 记录的 Unix 权限位中是否有可执行位。
     executable: bool,
 }
@@ -126,6 +127,7 @@ impl<'a> Archive<'a> {
                 compressed: compressed as usize,
                 size: size as usize,
                 offset: offset as usize,
+                regular: matches!((field(38)? >> 16) & 0o170000, 0 | 0o100000),
                 executable,
             });
             at += 46 + name_len + extra_len + comment_len;
@@ -175,6 +177,13 @@ impl<'a> Archive<'a> {
     /// 压缩方法不支持、数据损坏或超过解压上限时返回对应错误。
     pub fn read_at(&self, index: usize) -> Option<Result<Vec<u8>, Error>> {
         Some(self.extract(self.entries.get(index)?))
+    }
+
+    /// 普通文件的解压大小。链接、特殊文件及长度不一致的未压缩条目返回 None。
+    pub fn regular_size(&self, index: usize) -> Option<usize> {
+        let entry = self.entries.get(index)?;
+        (entry.regular && (entry.method != 0 || entry.compressed == entry.size))
+            .then_some(entry.size)
     }
 
     /// 中央目录中第 `index` 个文件是否记录为可执行。

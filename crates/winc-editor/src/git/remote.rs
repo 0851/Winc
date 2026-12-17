@@ -11,7 +11,7 @@ const PLUGIN_HEAD_TIMEOUT: Duration = Duration::from_secs(20);
 /// 读取插件仓库远端目录树的时长上限（60 秒）：只下载一个提交及其目录树，不下载文件内容。
 const PLUGIN_TREES_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// 插件仓库一个提交的提交号，以及该提交根目录下各子目录的名称与树对象号。
+/// 插件仓库一个提交的提交号，以及各插件目录的仓库相对路径与树对象号。
 pub type PluginTrees = (String, Vec<(String, String)>);
 
 /// 删除标签的位置。
@@ -394,7 +394,8 @@ impl Git {
             .ok_or_else(|| winc_i18n::t!("git-remote-head-missing").to_owned())
     }
 
-    /// 读取克隆的插件仓库 `repo` 中 `HEAD` 根目录下各子目录的名称与树对象号。
+    /// 读取克隆的插件仓库 `repo` 中 `HEAD` 根目录及 `plugins/` 下各子目录的仓库相对路径
+    /// 与树对象号，不递归读取插件内部的目录。
     ///
     /// # Errors
     ///
@@ -405,12 +406,13 @@ impl Git {
         cancel: &Cancel,
     ) -> Result<Vec<(String, String)>, String> {
         let mut command = self.command(repo);
-        command.args(["ls-tree", "-z", "HEAD"]);
+        command.args(["ls-tree", "-z", "HEAD", "--", ".", "plugins/"]);
         let stdout = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
         Ok(parse_trees(&stdout))
     }
 
-    /// 读取插件仓库 `url` 远端默认分支的提交号与根目录下各子目录的树对象号。
+    /// 读取插件仓库 `url` 远端默认分支的提交号与插件目录的树对象号，路径范围同
+    /// [`Git::plugin_trees`]。
     ///
     /// 在本机目录 `parent` 下把仓库浅克隆为裸仓库 `dir`，只下载提交和目录树，不下载文件内容，
     /// 最长运行 60 秒。协议限制、凭据和终端提示的处理与 [`Git::clone_plugin`] 相同，由 `cancel`

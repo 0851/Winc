@@ -433,9 +433,7 @@ impl App {
         if self.settings.open {
             if self.is_settings_window() {
                 if let Some(direction) = self.resize_edge_at(x, y) {
-                    if let Some(window) = &self.window.handle {
-                        let _ = window.drag_resize_window(direction);
-                    }
+                    self.start_resize(direction);
                     return;
                 }
                 if let Some(control) = self.window_control_at(x, y) {

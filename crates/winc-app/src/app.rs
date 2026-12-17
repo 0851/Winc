@@ -266,10 +266,14 @@ pub enum UserEvent {
     PluginRemove(PathBuf),
     /// 后台已完成插件目录中的操作。
     PluginOperation(Box<Result<plugins::PluginOperation, String>>),
+    /// 安装前重新取得的索引，先应用撤销记录，再下载归档。
+    PluginRegistryLoaded(u64, Box<plugins::CommunityOutcome>),
     /// 后台已完成插件 Git 仓库克隆和校验。
     PluginGitFinished(u64, Box<plugins::PluginGitOutcome>),
-    /// 用户已同意向 GitHub 请求社区插件列表。
+    /// 用户已同意从 Winc 官方获取插件列表。
     CommunityPluginsAllowed,
+    /// 用户确认安装指定的已弃用版本。
+    InstallDeprecated(String, String),
     /// 后台已完成社区插件列表的获取和解析。
     CommunityPluginsLoaded(u64, Box<plugins::CommunityOutcome>),
     /// 后台已完成从 Git 安装的插件的更新检查。

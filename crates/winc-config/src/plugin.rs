@@ -234,6 +234,15 @@ impl Plugin {
         for issue in unknown_keys(root, keys::ROOT_FIELDS) {
             report.top(issue, false);
         }
+        if let Some(version) = root.get("manifestVersion")
+            && version.as_number() != Some(1.0)
+        {
+            return Err(fatal(
+                Issue::from(Reason::NotOneOf(version.compact(), &["1"])).at("manifestVersion"),
+            ));
+        }
+        issue::optional_choice(root, "type", &["declarative"]).map_err(fatal)?;
+        issue::optional_text(root, "license").map_err(fatal)?;
         let id = text_field(root, "id").map_err(fatal)?;
         if !valid_id(&id) {
             return Err(fatal(Issue::from(Reason::BadPluginId(id)).at("id")));
@@ -655,7 +664,7 @@ pub fn relative_path(text: &str) -> Option<&Path> {
 }
 
 /// 校验插件版本：语义化版本 `主.次.修订`，可带预发布与构建标识。
-pub(crate) fn valid_version(version: &str) -> bool {
+pub fn valid_version(version: &str) -> bool {
     let identifier = |part: &str| {
         !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
     };

@@ -224,7 +224,7 @@ pub struct State {
     plugin_trees: BTreeMap<String, String>,
     /// 从 Git 安装的插件的更新检查时间和结果。
     plugin_updates: PluginUpdates,
-    /// 用户是否同意从 GitHub 加载社区插件列表。
+    /// 用户是否同意从 Winc 官方获取插件列表。
     pub community_plugins_allowed: bool,
     /// 插件运行时输入的按项目记住值，最近使用的项目在前，最多 [`MAX_PLUGIN_INPUT_PROJECTS`] 项。
     plugin_inputs: Vec<PluginProjectInputs>,
@@ -1421,7 +1421,7 @@ pub use places::{FilePlace, MAX_PLACES};
 use places::{read_file_places, write_file_places};
 pub use plugin_inputs::MAX_PLUGIN_INPUT_PROJECTS;
 pub use plugin_updates::PluginUpdate;
-pub use plugins::{ApprovalKey, PluginSource};
+pub use plugins::{ApprovalKey, PluginSource, RegistrySource, RegistryStatus};
 pub use repositories::SessionRepositories;
 use repositories::repositories_json;
 use session::read_session;

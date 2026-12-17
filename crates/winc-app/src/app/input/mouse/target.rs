@@ -19,22 +19,24 @@ impl App {
     /// 返回提供给系统命中测试的顶栏区域划分。
     ///
     /// 系统在落指时即按命中测试的结果决定是否接管窗口拖动，因此该划分必须在落指前同步；
-    /// 顶栏中的控件按客户区处理，接收常规输入事件。浮层或设置页打开、已有接触点时返回
-    /// 空划分，整个窗口按客户区处理。
+    /// 独立设置窗口只交给系统处理边框，标题栏的搜索框、按钮和拖动仍由设置页处理。
     #[cfg(windows)]
     pub(in crate::app) fn window_hit_test(&self) -> crate::windows::WindowHitTest {
-        if self.touch_intercepted() || self.settings.open || self.touch.active() {
+        if self.touch_intercepted() || self.touch.active() {
             return Default::default();
         }
         // 窗口过程只除以系统 DPI；布局区域需先乘应用缩放，与其输入坐标保持一致。
         let zoom = self.zoom();
+        let resize_border = self.resize_border() * zoom;
+        if self.settings.open {
+            return crate::windows::WindowHitTest {
+                resize_border,
+                ..Default::default()
+            };
+        }
         crate::windows::WindowHitTest {
             caption_height: TOP_BAR_END * zoom,
-            resize_border: if self.window.controls {
-                crate::app::lifecycle::title_bar::RESIZE_EDGE * zoom
-            } else {
-                0.0
-            },
+            resize_border,
             control_gap: TAB_GAP * zoom,
             client: self
                 .caption_controls()
@@ -181,15 +183,18 @@ impl App {
 
     /// 返回在 (`x`, `y`) 落指时立即开始的窗口操作：顶栏空白处移动窗口，窗口边缘调整大小。
     ///
-    /// 窗口操作不参与内容滚动与长按菜单的识别。浮层或设置页打开时返回 `None`。
+    /// 窗口操作不参与内容滚动与长按菜单的识别。浮层打开时返回 `None`。
     pub(in crate::app) fn touch_window_at(
         &self,
         x: f32,
         y: f32,
     ) -> Option<crate::app::input::touch::WindowTouch> {
         use crate::app::input::touch::WindowTouch;
-        if self.touch_intercepted() || self.settings.open {
+        if self.touch_intercepted() {
             return None;
+        }
+        if self.settings.open {
+            return self.resize_edge_at(x, y).map(WindowTouch::Resize);
         }
         match self.target_at(x, y) {
             Target::TitleBar => Some(WindowTouch::Move),

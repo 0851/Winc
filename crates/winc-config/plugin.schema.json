@@ -10,6 +10,19 @@
       "description": "URL of this schema. Winc ignores the value.",
       "type": "string"
     },
+    "manifestVersion": {
+      "description": "Winc manifest format version.",
+      "const": 1
+    },
+    "type": {
+      "description": "Plugin type supported by this version of Winc.",
+      "const": "declarative"
+    },
+    "license": {
+      "description": "License declared by the plugin author.",
+      "type": "string",
+      "minLength": 1
+    },
     "id": {
       "description": "Plugin identifier: lowercase letters, digits, dots, hyphens and underscores, such as acme.zig.",
       "$ref": "#/$defs/identifier"

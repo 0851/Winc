@@ -54,29 +54,27 @@ impl WindowHitTest {
     /// 坐标与窗口尺寸 `width`、`height` 均为系统逻辑像素；点位于窗口外时返回 `HTCLIENT`，
     /// 即保留系统的默认结果。
     pub fn hit(&self, x: f32, y: f32, width: f32, height: f32, maximized: bool) -> u32 {
-        if !Rect::new(0.0, 0.0, width, height).contains(x, y) {
-            return HTCLIENT;
-        }
-        let edge = self.resize_border;
-        if edge > 0.0 && !maximized {
-            let (left, right) = (x < edge, x >= width - edge);
-            let (top, bottom) = (y < edge, y >= height - edge);
-            let hit = match (top, bottom, left, right) {
-                (true, _, true, _) => HTTOPLEFT,
-                (true, _, _, true) => HTTOPRIGHT,
-                (_, true, true, _) => HTBOTTOMLEFT,
-                (_, true, _, true) => HTBOTTOMRIGHT,
-                (true, ..) => HTTOP,
-                (_, true, ..) => HTBOTTOM,
-                (_, _, true, _) => HTLEFT,
-                (_, _, _, true) => HTRIGHT,
-                _ => HTCLIENT,
+        use winit::window::ResizeDirection::*;
+        let window = Rect::new(0.0, 0.0, width, height);
+        if !maximized
+            && let Some(direction) =
+                crate::layout::resize_direction(window, self.resize_border, x, y)
+        {
+            return match direction {
+                NorthWest => HTTOPLEFT,
+                NorthEast => HTTOPRIGHT,
+                SouthWest => HTBOTTOMLEFT,
+                SouthEast => HTBOTTOMRIGHT,
+                North => HTTOP,
+                South => HTBOTTOM,
+                West => HTLEFT,
+                East => HTRIGHT,
             };
-            if hit != HTCLIENT {
-                return hit;
-            }
         }
-        if y < self.caption_height && !self.client.iter().any(|r| r.contains(x, y)) {
+        if y < self.caption_height
+            && window.contains(x, y)
+            && !self.client.iter().any(|r| r.contains(x, y))
+        {
             HTCAPTION
         } else {
             HTCLIENT
@@ -329,8 +327,9 @@ unsafe extern "system" fn window_proc(
             return original;
         };
         // 持锁期间不调用可能重入回调的 Win32 函数。
+        let maximized = maximized();
         if let Ok(hit) = state.hit.lock() {
-            return hit.hit(x, y, width, height, maximized()) as isize;
+            return hit.hit(x, y, width, height, maximized) as isize;
         }
         return original;
     }

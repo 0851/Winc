@@ -905,7 +905,9 @@ impl App {
             order.push(DialogPart::Base);
         }
         // 无需输入的请求没有输入框；第二个输入框只用于登录和添加远程仓库。
-        if layout.branch.w > 0.0 {
+        if layout.branch.w > 0.0
+            && !matches!(&dialog.kind, FormKind::PluginGit(form) if form.is_registry())
+        {
             order.push(DialogPart::Branch);
         }
         if layout.second.w > 0.0 {
@@ -1022,6 +1024,9 @@ impl App {
         let part = layout.part_at(x, y)?;
         let plan = self.form_plan(dialog);
         match part {
+            DialogPart::Branch if matches!(&dialog.kind, FormKind::PluginGit(form) if form.is_registry()) => {
+                None
+            }
             DialogPart::Branch if matches!(&dialog.kind, FormKind::Rebase(form) if !form.rewording()) => {
                 None
             }
