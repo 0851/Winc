@@ -184,6 +184,8 @@ pub enum Setting {
     FullTabNames,
     /// 双击编辑器的标签时关闭该标签（`editor.closeTabOnDoubleClick`）。
     CloseTabOnDoubleClick,
+    /// 单击当前标签时重命名其文件（`editor.renameOnTabClick`）。
+    RenameOnTabClick,
     /// 双击标签栏的空白处新建未命名文件（`editor.newFileOnDoubleClick`）。
     NewFileOnDoubleClick,
     /// 记住窗口大小和位置。

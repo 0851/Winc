@@ -172,6 +172,7 @@ impl Setting {
             | Setting::StatusBar
             | Setting::FullTabNames
             | Setting::CloseTabOnDoubleClick
+            | Setting::RenameOnTabClick
             | Setting::NewFileOnDoubleClick
             | Setting::RestoreWindow
             | Setting::OpenFilesInNewWindow

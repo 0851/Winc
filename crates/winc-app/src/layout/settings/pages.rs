@@ -287,6 +287,7 @@ impl SettingsPage {
                     vec![
                         S::PreviewOnClick,
                         S::CloseTabOnDoubleClick,
+                        S::RenameOnTabClick,
                         S::NewFileOnDoubleClick,
                         S::FullTabNames,
                         S::MaxTabs,
@@ -677,6 +678,7 @@ impl Setting {
             S::CursorBlinking | S::DragAndDrop | S::AutoPair(_) => SettingsPage::Editor,
             S::FullTabNames
             | S::CloseTabOnDoubleClick
+            | S::RenameOnTabClick
             | S::NewFileOnDoubleClick
             | S::MaxTabs
             | S::HttpResponseBeside => SettingsPage::Files,
