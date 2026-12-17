@@ -271,7 +271,13 @@ fn entries(target: Option<&Target>, dir: &str) -> Result<Entries, String> {
         } else {
             continue;
         };
-        if let Ok(name) = entry.name.into_string() {
+        // 远端的名字在虚拟路径中可能经过转义，取远端主机上的原名。
+        let name = match target {
+            Some(_) => winc_backend::locate(&entry.path())
+                .and_then(|at| String::from_utf8(at.name().to_vec()).ok()),
+            None => entry.name.into_string().ok(),
+        };
+        if let Some(name) = name {
             names.push(name);
         }
     }
