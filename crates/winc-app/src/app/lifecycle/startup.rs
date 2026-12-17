@@ -198,7 +198,6 @@ impl App {
                 swatch_hits: Default::default(),
             },
             text_content_w: 0.0,
-            preview_tab: None,
             startup_file: None,
             clipboard: Default::default(),
             snippet: None,
@@ -229,6 +228,7 @@ impl App {
                 loads: Default::default(),
                 file_work: Default::default(),
                 compares: Default::default(),
+                related: None,
                 ordered: None,
             },
             history: crate::app::workspace::History {

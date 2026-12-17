@@ -371,6 +371,18 @@ struct RuntimeLanguages {
 }
 
 impl FileAssociations {
+    /// 没有任何额外文件类型的共享空集合，按它识别等同于只用内置规则。
+    pub fn empty() -> &'static Self {
+        static EMPTY: FileAssociations = FileAssociations {
+            extensions: BTreeMap::new(),
+            compound: Vec::new(),
+            names: BTreeMap::new(),
+            languages: Vec::new(),
+            runtime: None,
+        };
+        &EMPTY
+    }
+
     /// 记录该窗口提供词法规则的插件语言。
     pub fn set_runtime(
         &mut self,
@@ -465,7 +477,7 @@ impl FileAssociations {
     }
 
     /// 依次按用户扩展名、额外的完整文件名、额外的多段扩展名（最长的匹配优先）、额外的扩展名和
-    /// 内置规则识别语言。
+    /// 内置规则识别语言，都认不出时按首行的 `#!` 行和模式行识别。
     pub fn detect(&self, file_name: &str, first_line: &str) -> &'static Language {
         user_language(file_name)
             .or_else(|| self.names.get(file_name).copied())
@@ -477,7 +489,7 @@ impl FileAssociations {
                 self.extensions.get(&extension(file_name)?).copied()
             })
             .or_else(|| builtin(file_name))
-            .or_else(|| shebang(first_line))
+            .or_else(|| first_line_language(first_line))
             .unwrap_or(&PLAIN)
     }
 
@@ -568,12 +580,52 @@ fn builtin(file_name: &str) -> Option<&'static Language> {
 }
 
 /// 按文件名识别语言，认不出时再按首行 `first_line` 的 `#!` 行识别解释器（见
-/// [`Language::interpreters`]）。
+/// [`Language::interpreters`]），仍认不出时按首行的 `-*- ... -*-` 模式行识别。
 pub fn detect_with_first_line(file_name: &str, first_line: &str) -> &'static Language {
-    user_language(file_name)
-        .or_else(|| builtin(file_name))
-        .or_else(|| shebang(first_line))
-        .unwrap_or(&PLAIN)
+    FileAssociations::empty().detect(file_name, first_line)
+}
+
+/// 按首行识别语言：先看 `#!` 行，再看 `-*- ... -*-` 模式行。
+fn first_line_language(line: &str) -> Option<&'static Language> {
+    shebang(line).or_else(|| mode_line(line))
+}
+
+/// 模式行中的模式名与语言 id 不同的对应关系。模式名已转为小写并去掉 `-mode` 后缀。
+const MODE_ALIASES: &[(&str, &str)] = &[
+    ("c++", "cpp"),
+    ("objc", "objective-c"),
+    ("objc++", "objective-cpp"),
+    ("sh", "shell"),
+    ("shell-script", "shell"),
+    ("makefile-gmake", "makefile"),
+    ("makefile-bsdmake", "makefile"),
+    ("js", "javascript"),
+    ("js2", "javascript"),
+    ("ts", "typescript"),
+    ("lisp", "common-lisp"),
+];
+
+/// 按首行的 `-*- ... -*-` 模式行识别语言，支持 `-*- C++ -*-` 和 `-*- mode: c++; ... -*-` 两种写法。
+///
+/// 没有模式行、没有 `mode` 变量或模式名不认识时返回 `None`。
+fn mode_line(line: &str) -> Option<&'static Language> {
+    let (_, rest) = line.split_once("-*-")?;
+    let (body, _) = rest.split_once("-*-")?;
+    let name = if body.contains(':') {
+        body.split(';').find_map(|field| {
+            let (key, value) = field.split_once(':')?;
+            key.trim().eq_ignore_ascii_case("mode").then_some(value)
+        })?
+    } else {
+        body
+    };
+    let name = name.trim().to_ascii_lowercase();
+    let name = name.strip_suffix("-mode").unwrap_or(&name);
+    let id = MODE_ALIASES
+        .iter()
+        .find_map(|&(mode, id)| (mode == name).then_some(id))
+        .unwrap_or(name);
+    find(id)
 }
 
 /// 按 `#!` 行识别语言；行首不是 `#!` 或解释器不认识时返回 `None`。

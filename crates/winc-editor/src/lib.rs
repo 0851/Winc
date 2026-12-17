@@ -527,7 +527,8 @@ impl Editor {
         true
     }
 
-    /// 在标签 `slot` 中显示并排差异（替换原有内容）并切换到该标签，返回标签序号（从 0 起）。
+    /// 在标签 `slot` 中显示并排差异（替换原有内容）并切换到该标签，返回标签序号（从 0 起）；`slot`
+    /// 只在其他窗格时也成为前台窗格的标签。
     ///
     /// `slot` 不可用时按标题查找或新建。查找标签时跳过 `except`。
     pub fn show_diff_in(
@@ -551,6 +552,7 @@ impl Editor {
         let doc = &mut self.documents[index];
         let fresh = Document::diff(doc.id, title, view);
         replace_document(doc, fresh, self.file_associations.as_deref());
+        let index = self.bring(index);
         self.active = Some(index);
         index
     }
@@ -802,7 +804,8 @@ impl Editor {
     pub fn detect_language(&self, name: &str) -> &'static winc_syntax::Language {
         self.file_associations
             .as_deref()
-            .map_or_else(|| winc_syntax::detect(name), |types| types.detect(name, ""))
+            .unwrap_or(winc_syntax::FileAssociations::empty())
+            .detect(name, "")
     }
 
     /// 将当前文档改用指定的语言，并采用该窗口注册的词法规则。

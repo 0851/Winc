@@ -123,3 +123,24 @@ fn ex(app: &mut App, line: &str) {
     app.edit_field(|field| field.insert(line));
     app.submit_prompt();
 }
+
+#[test]
+fn visual_line_keeps_fold_at_eof_closed() {
+    let dir = sample_folder("vim-fold-eof");
+    let path = dir.join("fold.py");
+    std::fs::write(&path, "# first\ndef main():\n    a = 1\n    return a").unwrap();
+    let mut app = app_with(&path, false);
+    app.config.vim_enabled = Some(true);
+    app.vim_apply_config();
+    paint(&mut app);
+    assert!(app.editor.active_mut().unwrap().toggle_fold_at(1, 4));
+    assert_eq!(app.editor.active().unwrap().folded(), [(1, 3)]);
+    keys(&mut app, "Vj");
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.folded(), [(1, 3)]);
+    assert_eq!(doc.selection, Selection::new(0, doc.text().end_pos()));
+    assert_eq!(app.vim_caret().unwrap().0, doc.text().line_start(1));
+    keys(&mut app, "zo");
+    assert!(app.editor.active().unwrap().folded().is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}

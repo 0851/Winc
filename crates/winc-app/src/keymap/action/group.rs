@@ -17,6 +17,7 @@ impl Action {
             | GoToDeclaration
             | GoToTypeDefinition
             | SwitchHeaderSource
+            | GoToRelatedFile
             | OpenLink
             | FindReferences
             | GoBack

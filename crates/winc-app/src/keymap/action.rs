@@ -29,6 +29,8 @@ pub enum Action {
     GoToTypeDefinition,
     /// 在 C/C++/Objective-C 头文件与源文件之间切换。
     SwitchHeaderSource,
+    /// 切换到同一目录中与当前文件主名相同的文件。
+    GoToRelatedFile,
     OpenLink,
     FindReferences,
     GoBack,

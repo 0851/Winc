@@ -22,11 +22,14 @@ pub fn replace_in_document(
     matches: &[LineMatch],
 ) -> Result<usize, &'static str> {
     let text = doc.text();
-    // 跨行匹配的结尾可以超出起始行，只需不超出文档范围；替换前还会核对该范围是否仍是匹配。
+    // 起点须仍在原行之内，行变短后旧列号不落到下一行。跨行匹配的结尾可以超出起始行，只需不超出
+    // 文档范围；替换前还会核对该范围是否仍是匹配。
     let mut ranges: Vec<(usize, usize)> = matches
         .iter()
         .filter(|m| {
-            m.line < text.line_count() && text.line_start(m.line) + m.cols.end <= text.end_pos()
+            m.line < text.line_count()
+                && m.cols.start <= text.line_len(m.line)
+                && text.line_start(m.line) + m.cols.end <= text.end_pos()
         })
         .map(|m| {
             let start = text.line_start(m.line);

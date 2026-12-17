@@ -9,6 +9,7 @@ cmd-go-to-implementation = 前往實作
 cmd-go-to-supertypes = 前往父型別
 cmd-go-to-declaration = 前往宣告
 cmd-switch-header-source = 切換標頭檔/原始檔
+cmd-go-to-related-file = 移至相關檔案
 cmd-go-to-type-definition = 前往型別定義
 cmd-open-link = 開啟連結
 cmd-find-references = 查詢引用

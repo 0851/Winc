@@ -120,3 +120,29 @@ fn a_drag_ends_when_its_document_changes_by_any_path() {
     assert_eq!(app.editor.active().unwrap().selection, fresh);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 按下鼠标后再按住 `⇧⌥` 拖选改为列选择，松开后回到从按下处开始的普通选区。
+#[test]
+fn holding_shift_alt_during_a_drag_switches_between_columns_and_a_plain_selection() {
+    use winit::keyboard::ModifiersState;
+    let (mut app, dir) = drag_app("text-drag-columns", false);
+    app.pointer.last_click = None;
+    let start = over(&app, 1, 0);
+    let end = over(&app, 0, 6);
+    app.on_mouse_move(start.0, start.1);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(end.0, end.1);
+    let plain = selected(&app);
+    assert_eq!(plain, (6, 15));
+
+    app.pointer.modifiers = ModifiersState::SHIFT | ModifiersState::ALT;
+    app.text_drag_modifiers_changed();
+    assert_eq!(app.editor.active().unwrap().selections().0.len(), 2);
+
+    app.pointer.modifiers = ModifiersState::empty();
+    app.text_drag_modifiers_changed();
+    assert!(!app.editor.active().unwrap().has_cursors());
+    assert_eq!(selected(&app), plain);
+    app.on_mouse_up(MouseButton::Left);
+    let _ = std::fs::remove_dir_all(&dir);
+}

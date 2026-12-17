@@ -9,6 +9,7 @@ cmd-go-to-implementation = Go to Implementation
 cmd-go-to-supertypes = Go to Supertypes
 cmd-go-to-declaration = Go to Declaration
 cmd-switch-header-source = Switch Header/Source
+cmd-go-to-related-file = Go to Related File
 cmd-go-to-type-definition = Go to Type Definition
 cmd-open-link = Open Link
 cmd-find-references = Find References

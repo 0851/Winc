@@ -615,11 +615,14 @@ impl App {
             return;
         }
         let places = self.places_now();
-        if let Some(index) = self.preview_tab.and_then(|id| self.editor.index_of(id))
-            && self.editor.documents[index].history.has_changes()
-        {
+        let edited_previews: Vec<_> = self
+            .preview_tabs()
+            .filter_map(|id| self.editor.index_of(id))
+            .filter(|&index| self.editor.documents[index].history.has_changes())
+            .collect();
+        for index in edited_previews {
+            self.forget_preview_tab(self.editor.documents[index].id);
             self.queue_recent_file(index);
-            self.preview_tab = None;
         }
         let files = self.take_recent_files();
         let Some(folder) = self.session_key() else {

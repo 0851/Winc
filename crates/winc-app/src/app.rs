@@ -528,6 +528,8 @@ pub enum UserEvent {
     Compared,
     /// 文件树中两个文件的比较已在后台完成。
     FilesCompared,
+    /// 后台已找出与当前文件相关的下一个文件。
+    RelatedFound,
     /// 确认框上确认了全部替换；参数为弹出确认框时结果列表中的匹配总数。
     ReplaceAllConfirmed(usize),
 }
@@ -658,6 +660,15 @@ enum Drag {
     Select {
         by_word: bool,
         origin: (usize, usize),
+    },
+    /// 无修饰键的单击拖选：按住 `⇧⌥` 时改为从按下处框选一列，松开后回到普通拖选。
+    ///
+    /// `origin` 是按下处的字符偏移，`units` 是按下处的（行，显示列），`columns` 表示当前是否
+    /// 处于列选择。
+    SelectSwitch {
+        origin: usize,
+        units: (usize, usize),
+        columns: bool,
     },
     /// 拖选整行：三击或点击行号栏后，按整行扩大选区；`line` 是按下的那一行。
     SelectLine {
@@ -833,6 +844,7 @@ impl Drag {
         matches!(
             self,
             Drag::Select { .. }
+                | Drag::SelectSwitch { .. }
                 | Drag::SelectLine { .. }
                 | Drag::Columns { .. }
                 | Drag::ColumnClick { .. }
@@ -992,8 +1004,6 @@ pub struct App {
     pub(crate) overlays: input::Overlays,
     /// 编辑区水平滚动条的内容宽度（逻辑像素），绘制时更新；没有水平滚动条时为 0。
     pub text_content_w: f32,
-    /// 预览标签的文档；是否仍是预览标签见 [`App::preview_index`]。
-    preview_tab: Option<winc_editor::DocumentId>,
     /// 启动时新建的未命名文件；是否仍可替换见 [`App::startup_file_index`]。
     startup_file: Option<winc_editor::DocumentId>,
 
@@ -1191,6 +1201,7 @@ impl App {
             UserEvent::Wrapped => self.poll_wraps(),
             UserEvent::Compared => self.poll_compares(),
             UserEvent::FilesCompared => self.poll_file_compares(),
+            UserEvent::RelatedFound => self.poll_related_file(),
             other => debug_assert!(false, "{other:?} 不是后台任务做完的事件"),
         }
     }

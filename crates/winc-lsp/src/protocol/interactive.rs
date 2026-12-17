@@ -23,6 +23,8 @@ pub struct InteractiveOptions {
     pub resolve_action: bool,
     /// 是否允许执行服务器命令。
     pub execute_command: bool,
+    /// 服务器声明可由 `workspace/executeCommand` 执行的命令名称。
+    pub commands: Vec<String>,
     /// 签名帮助的触发条件。
     pub signature: Option<SignatureOptions>,
     /// 语义标记的编码和可请求的范围。
@@ -329,6 +331,10 @@ pub(super) fn options(caps: Value<'_>, provider: impl Fn(&str) -> bool) -> Inter
             .field("codeActionProvider")
             .is_some_and(|v| flag(v, "resolveProvider")),
         execute_command: provider("executeCommandProvider"),
+        commands: caps
+            .field("executeCommandProvider")
+            .map(|v| strings(v, "commands"))
+            .unwrap_or_default(),
         signature: caps
             .field("signatureHelpProvider")
             .filter(|v| v.0.starts_with('{'))
@@ -414,7 +420,7 @@ pub(crate) fn workspace_edit(value: Value<'_>) -> Option<WorkspaceEdit> {
 }
 
 /// 解码可以由服务器执行的命令及其参数。
-fn command(value: Value<'_>) -> Option<ServerCommand> {
+pub(super) fn command(value: Value<'_>) -> Option<ServerCommand> {
     Some(ServerCommand {
         name: value.field("command")?.text()?,
         arguments: value

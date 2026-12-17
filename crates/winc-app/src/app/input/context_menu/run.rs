@@ -1140,11 +1140,10 @@ impl App {
 
     /// 固定预览标签时使其成为普通标签。
     pub(in crate::app) fn pin_tabs(&mut self, indices: &[usize], pinned: bool) {
-        if pinned
-            && let Some(index) = self.preview_index()
-            && indices.contains(&index)
-        {
-            self.keep_tab(index);
+        if pinned && self.preview_on_click() {
+            for &index in indices {
+                self.keep_tab(index);
+            }
         }
         self.editor.pin_tabs(indices, pinned);
         self.remember_session();

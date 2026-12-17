@@ -368,6 +368,12 @@ pub(super) const IDEA: &[PresetRow] = &[
     row(GoToSupertypes, Editor, &["cmd+u"], &["ctrl+u"]),
     row(SwitchHeaderSource, Editor, &["alt+o"], &["alt+o"]),
     row(
+        GoToRelatedFile,
+        Editor,
+        &["ctrl+cmd+up"],
+        &["ctrl+alt+home"],
+    ),
+    row(
         GoToTypeDefinition,
         Editor,
         &["ctrl+shift+b"],
@@ -648,6 +654,12 @@ pub(super) const VSCODE: &[PresetRow] = &[
     row(GoToDefinition, Editor, &["f12"], &["f12"]),
     row(GoToImplementation, Editor, &["cmd+f12"], &["ctrl+f12"]),
     row(SwitchHeaderSource, Editor, &["alt+o"], &["alt+o"]),
+    row(
+        GoToRelatedFile,
+        Editor,
+        &["ctrl+cmd+up"],
+        &["ctrl+alt+home"],
+    ),
     row(FindReferences, Editor, &["shift+f12"], &["shift+f12"]),
     row(Undo, Editor, &["cmd+z"], &["ctrl+z"]),
     row(Redo, Editor, &["shift+cmd+z"], &["ctrl+y", "ctrl+shift+z"]),

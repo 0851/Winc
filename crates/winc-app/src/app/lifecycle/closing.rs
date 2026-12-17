@@ -596,11 +596,15 @@ impl App {
             self.vim_store_marks(id);
         }
         if let Some(doc) = self.editor.close(index) {
+            self.forget_preview_tab(doc.id);
             self.lsp_documents_changed();
             self.cancel_load(doc.id);
             self.forget_git_document(doc.id, doc.path.as_deref());
             self.preview.markdown.forget(doc.id);
             self.preview.latex.forget(doc.id);
+        }
+        if self.tabs.preview == Some(id) {
+            self.tabs.preview = None;
         }
         self.bars.search.current = None;
         self.check_waiting();
@@ -611,12 +615,16 @@ impl App {
     fn remove_tab(&mut self, index: usize, closing: bool) -> Option<Document> {
         if let Some(doc) = self.editor.documents.get(index) {
             let id = doc.id;
-            let edited_preview = self.preview_tab == Some(id) && doc.history.has_changes();
+            let edited_preview =
+                doc.history.has_changes() && self.preview_tabs().any(|tab| tab == id);
             if closing {
                 self.remember_closed(doc.path.clone(), doc.selection.head);
             }
             if edited_preview {
                 self.queue_recent_file(index);
+            }
+            if self.tabs.preview == Some(id) {
+                self.tabs.preview = None;
             }
             self.cancel_format(id);
             if self.vim.is_some() {
@@ -630,6 +638,7 @@ impl App {
             _ => self.editor.close(index),
         };
         if let Some(doc) = &closed {
+            self.forget_preview_tab(doc.id);
             if doc.terminal {
                 self.close_editor_terminal_session(doc.id);
             }

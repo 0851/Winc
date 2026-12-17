@@ -83,6 +83,60 @@ fn snippet_lsp_inserts_before_resolve_and_adds_late_imports() {
     }
 }
 
+/// 服务器声明的命令在补全与附加修改之后发送；撤销补全后不再发送。
+#[test]
+fn resolved_completion_commands_require_a_declaration_and_current_edit() {
+    let edit = r#""textEdit":{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":7}},"newText":"mainland"}"#;
+    // 候选在补充应答处理之后执行命令。
+    for (name, command, undo, sent) in [
+        ("resolved", "sample.fix", false, true),
+        ("client", "editor.action.triggerSuggest", false, false),
+        ("undo", "sample.fix", true, false),
+    ] {
+        let item = format!(
+            r#"{{"label":"mainland","kind":3,{edit},"data":1,"command":{{"title":"Apply","command":"{command}","arguments":[1]}}}}"#,
+        );
+        let resolved = undo.then_some(r#"{"label":"mainland","documentation":"Mainland"}"#);
+        let (mut app, dir, trace) = fixture(&format!("lsp-command-{name}"), &item, resolved);
+        let before = text(&app);
+        accept(&mut app);
+        if undo {
+            assert_ne!(text(&app), before);
+            app.run(Command::Undo);
+            assert_eq!(text(&app), before);
+            // 服务器按顺序答复；下一份候选到达表示此前的 resolve 应答已处理。
+            app.show_lsp_completion();
+            wait_for(&mut app, |app| app.preview.markdown.suggest.hits.len() == 1);
+        } else if sent {
+            wait_for(&mut app, |_| {
+                methods(&trace)
+                    .iter()
+                    .any(|m| m == "workspace/executeCommand")
+            });
+        } else {
+            wait_for(&mut app, |app| text(app).starts_with("// imported\n"));
+        }
+        app.stop_all_lsp();
+        wait_for(&mut app, |app| !app.lsp_running());
+        let methods = methods(&trace);
+        let position = |method: &str| methods.iter().position(|m| m == method);
+        assert!(position("completionItem/resolve").is_some(), "{name}");
+        assert_eq!(
+            position("workspace/executeCommand").is_some(),
+            sent,
+            "{name}"
+        );
+        if sent {
+            assert!(
+                position("textDocument/didChange") < position("workspace/executeCommand"),
+                "{name}"
+            );
+        }
+        drop(app);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 #[test]
 fn equivalent_command_forms_request_completion_once() {
     use winc_config::{Config, Json};
