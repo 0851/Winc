@@ -149,7 +149,7 @@ impl App {
         let Some(plugins) = self.plugins.as_ref() else {
             return;
         };
-        let Some(plugin) = self.plugin_in(folder).filter(|plugin| plugin.development) else {
+        let Some(plugin) = self.plugin_in(folder) else {
             return;
         };
         let Some(approval) = plugin.approval() else {
@@ -167,10 +167,21 @@ impl App {
         if status(plugin, &self.state, active, plugins.project.as_ref()) != PluginStatus::On {
             return;
         }
+        let name = plugin.name().to_owned();
+        self.notify_plugin_permissions(&name, approval, pending);
+    }
+
+    /// 用一条提示列出插件等待允许的权限，点「允许」即可授予全部这些权限。
+    pub(super) fn notify_plugin_permissions(
+        &mut self,
+        name: &str,
+        approval: PluginApproval,
+        pending: Vec<Permission>,
+    ) {
         let labels: Vec<String> = pending.iter().map(Permission::label).collect();
         let message = t!(
             "settings-plugin-new-permissions",
-            name = plugin.name(),
+            name = name,
             permissions = labels.join(t!("settings-list-separator"))
         );
         let action = NoticeAction::GrantPluginPermissions(Box::new((approval, pending)));

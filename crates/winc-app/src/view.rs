@@ -155,6 +155,50 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
 /// 绘制顺序为：先绘制底色（[`base`]）和侧栏、顶栏、编辑区、状态栏，再绘制查找条、跳转条、
 /// 快速打开卡片、提示条等浮层；设置浮层打开时覆盖整个窗口并直接返回，其余情况最后绘制悬停提示。
 pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
+    draw_contents(app, frame);
+    draw_linux_window_border(app, frame);
+}
+
+/// Linux 自绘无边框窗口在非最大化/非全屏时没有系统边框与阴影，在最外圈绘制 1 像素边框与
+/// 柔和内边对比线，使主窗口与独立设置窗口在浅色/深色背景下都有清晰边界。
+fn draw_linux_window_border(app: &App, frame: &mut Frame<'_>) {
+    if !cfg!(target_os = "linux")
+        || !app.window.controls
+        || app.is_maximized()
+        || app.is_fullscreen()
+    {
+        return;
+    }
+    let w = app.layout.window;
+    if w.w < 2.0 || w.h < 2.0 {
+        return;
+    }
+    let p = &*app.palette;
+    let outer = if app.window.focused {
+        p.border
+    } else {
+        p.border.alpha(0.65)
+    };
+    let inner = if p.dark {
+        Color::hex(0xFFFFFF).alpha(0.06)
+    } else {
+        Color::hex(0x000000).alpha(0.05)
+    };
+    for (rect, color) in [(w.inset(1.0, 1.0), inner), (w, outer)] {
+        if rect.w <= 2.0 || rect.h <= 2.0 {
+            continue;
+        }
+        frame.rect(Rect::new(rect.x, rect.y, rect.w, 1.0), color);
+        frame.rect(Rect::new(rect.x, rect.bottom() - 1.0, rect.w, 1.0), color);
+        frame.rect(Rect::new(rect.x, rect.y + 1.0, 1.0, rect.h - 2.0), color);
+        frame.rect(
+            Rect::new(rect.right() - 1.0, rect.y + 1.0, 1.0, rect.h - 2.0),
+            color,
+        );
+    }
+}
+
+fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
     app.overlays.swatch_hits.borrow_mut().clear();
     app.track_card(Card::Plugin, app.overlays.plugin_input.is_some());
     // 设置浮层出现、消失的动画期间，下方的窗口和卡片内容不变，用动画开始时保存的快照绘制。

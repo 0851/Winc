@@ -37,6 +37,7 @@ menu-image-original-size = 原始大小
 menu-paste-plain = 粘贴为纯文本
 menu-open-image = 在新标签中打开图片
 menu-copy-image = 复制图片
+menu-copy-markdown = 复制为 Markdown
 menu-copy-link-text = 复制链接文字
 menu-copy-link-url = 复制链接地址
 menu-open-recent-in-new-window = 在新窗口中打开「{ $name }」

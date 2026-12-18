@@ -200,12 +200,7 @@ impl App {
         let writable = self.diff_path_at(index, side).is_some()
             && ((alt && !on_gutter) || self.diff_source_open(index, side));
         // `⌘` 单击转到定义，其他平台上为 `Ctrl` 单击（同编辑区）：先放光标，再在该处查找。
-        let jump = if cfg!(target_os = "macos") {
-            self.pointer.modifiers.super_key()
-        } else {
-            self.pointer.modifiers.control_key()
-        } && count == 1
-            && !on_gutter;
+        let jump = self.command_held() && !on_gutter;
         if !writable {
             let unit = if on_gutter {
                 SelectUnit::Line
