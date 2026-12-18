@@ -82,8 +82,9 @@ pub(super) fn draw_branches(
             continue;
         }
         let target = LogTarget::BranchRow(i);
-        // 动画期间行在移动，不画悬停、不记命中范围。
-        let over = |target| fold.is_none() && idle && app.pointer.hover == Hover::Log(target);
+        // 折叠行及其上方的行位置不变，动画期间也能立即再次点击。
+        let stable = fold.is_none_or(|f| i <= f.parent);
+        let over = |target| stable && idle && app.pointer.hover == Hover::Log(target);
         let star_hovered = over(LogTarget::StarBranch(i));
         let hovered = star_hovered || over(target);
         let chosen = is_selected(i);
@@ -116,7 +117,7 @@ pub(super) fn draw_branches(
         if out.cut {
             long.push(i);
         }
-        if fold.is_none() {
+        if stable {
             // 星标按钮排在整行之前；长分支名伸出面板时，星标后于 `spill` 入队（下文倒序插到队首）
             // 以确保星标始终先于 `spill` 命中。
             if let Some(spill) = out.spill.filter(|_| hovered) {

@@ -324,6 +324,16 @@ impl App {
         let after = self.log_branch_rows();
         let expanding = after.len() > before.len();
         let count = after.len().abs_diff(before.len());
+        // 连续切换同一组时从当前展开程度反向播放，避免子行先跳到终点。
+        if let Some(fold) = &mut self.git.log.branch_fold
+            && fold.parent == parent
+            && fold.count == count
+            && fold.expanding != expanding
+        {
+            fold.expanding = expanding;
+            fold.clock = fold.clock.reversed();
+            return;
+        }
         let rows = if expanding { after } else { before };
         self.git.log.branch_fold = (count > 0)
             .then(|| self.clock(crate::app::animation::TREE_ANIMATION))

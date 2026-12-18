@@ -597,6 +597,22 @@ fn log_left_rail_locates_head_and_folds_branch_tree() {
     // 全部折叠后再全部展开，嵌套分支应随之收起和露出。
     app.press_log(LogTarget::BranchesCollapseAll);
     let collapsed = app.log_branch_rows().len();
+
+    // 快速再点同一个分组仍应切换折叠状态，不走分支的双击签出。
+    paint(&mut app);
+    let (band, _) = app
+        .hits
+        .log
+        .iter()
+        .find(|(_, t)| *t == LogTarget::BranchRow(0))
+        .unwrap();
+    let point = (band.x + 10.0, band.y + band.h / 2.0);
+    click(&mut app, point);
+    assert!(app.log_branch_rows().len() > collapsed);
+    paint(&mut app);
+    click(&mut app, point);
+    assert_eq!(app.log_branch_rows().len(), collapsed);
+
     app.press_log(LogTarget::BranchesExpandAll);
     let expanded = app.log_branch_rows().len();
     assert!(
