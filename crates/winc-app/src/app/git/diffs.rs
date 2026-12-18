@@ -6,6 +6,40 @@ use winc_editor::git::Entry;
 
 use super::*;
 
+/// 把文件内容 `bytes` 解码为文字；超过 [`LARGE_FILE`] 或是二进制内容时返回说明原因的文字。
+pub(super) fn checked_text(
+    bytes: &[u8],
+    name: &str,
+    known: Option<Encoding>,
+) -> Result<(String, Encoding), String> {
+    if bytes.len() as u64 > LARGE_FILE {
+        return Err(t!("git-diff-too-large", name = name));
+    }
+    if looks_binary(bytes) {
+        return Err(t!("git-diff-binary", name = name));
+    }
+    Ok(match known {
+        Some(encoding) => (decode_known(bytes, encoding), encoding),
+        None => decode_unknown(bytes),
+    })
+}
+
+/// 读取工作区中的文件 `path` 的文字；文件不存在时为 `None`。
+pub(super) fn optional_worktree_text(
+    path: &Path,
+    name: &str,
+) -> Result<Option<(String, Encoding)>, String> {
+    match winc_backend::fs::read(path) {
+        Ok(bytes) => checked_text(&bytes, name, None).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(t!(
+            "git-read-file-failed",
+            name = name,
+            error = e.to_string()
+        )),
+    }
+}
+
 /// 提交视图打开的差异比较哪两份内容。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum DiffKind {
@@ -121,27 +155,15 @@ pub(super) fn prepare(
     {
         return Ok(prepare_image(git, root, path, rename, oid, kind));
     }
-    let too_large = |len: usize| len as u64 > LARGE_FILE;
-    let usable = |bytes: &Option<Vec<u8>>| match bytes {
-        Some(b) if too_large(b.len()) => Err(t!("git-diff-too-large", name = name.as_str())),
-        Some(b) if looks_binary(b) => Err(t!("git-diff-binary", name = name.as_str())),
-        _ => Ok(()),
-    };
     let staged = || {
-        let bytes = git
-            .index_content(root, path, &Cancel::default())
-            .map_err(|e| t!("git-diff-index-unreadable", name = name.as_str(), error = e))?;
-        usable(&bytes).map(|()| bytes)
+        git.index_content(root, path, &Cancel::default())
+            .map_err(|e| t!("git-diff-index-unreadable", name = name.as_str(), error = e))
     };
     let left = match kind {
         DiffKind::Unstaged => staged()?,
-        DiffKind::Whole | DiffKind::Staged => {
-            let head = git
-                .head_content(root, path, &Cancel::default())
-                .map_err(|e| t!("git-diff-head-unreadable", name = name.as_str(), error = e))?;
-            usable(&head)?;
-            head
-        }
+        DiffKind::Whole | DiffKind::Staged => git
+            .head_content(root, path, &Cancel::default())
+            .map_err(|e| t!("git-diff-head-unreadable", name = name.as_str(), error = e))?,
     };
 
     // 右侧：文件已在编辑器中打开时使用编辑器中的内容（含未保存的修改），否则读取磁盘；「暂存的
@@ -154,10 +176,7 @@ pub(super) fn prepare(
                 .as_ref()
                 .map_or_else(|| winc_syntax::detect(&name), |s| s.language);
             let known = snapshot.map(|s| s.encoding);
-            let decoded = bytes.map(|b| match known {
-                Some(encoding) => (decode_known(&b, encoding), encoding),
-                None => decode_unknown(&b),
-            });
+            let decoded = bytes.map(|b| checked_text(&b, &name, known)).transpose()?;
             let title = index_title(decoded.is_some());
             let (text, encoding) = decoded.unzip();
             (text, encoding.or(known), title, language)
@@ -169,51 +188,32 @@ pub(super) fn prepare(
             s.language,
         ),
         (_, None) => {
-            let language = winc_syntax::detect(&name);
-            match winc_backend::fs::read(path) {
-                Ok(bytes) if too_large(bytes.len()) => {
-                    return Err(t!("git-diff-too-large", name = name));
-                }
-                Ok(bytes) if looks_binary(&bytes) => {
-                    return Err(t!("git-diff-binary", name = name));
-                }
-                Ok(bytes) => {
-                    let (text, encoding) = decode_unknown(&bytes);
-                    (Some(text), Some(encoding), worktree_title(false), language)
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    (None, None, t!("git-diff-side-worktree-deleted"), language)
-                }
-                Err(e) => {
-                    let error = e.to_string();
-                    return Err(t!("git-read-file-failed", name = name, error = error));
-                }
-            }
+            let (text, encoding) = optional_worktree_text(path, &name)?.unzip();
+            let title = if text.is_some() {
+                worktree_title(false)
+            } else {
+                t!("git-diff-side-worktree-deleted")
+            };
+            (text, encoding, title, winc_syntax::detect(&name))
         }
     };
-    let old = left.map(|bytes| match encoding {
-        Some(encoding) => decode_known(&bytes, encoding),
-        None => decode_unknown(&bytes).0,
-    });
+    let old = left
+        .map(|bytes| checked_text(&bytes, &name, encoding).map(|(text, _)| text))
+        .transpose()?;
     let old_title = left_title(kind, oid, old.is_some());
     // 右侧是工作区且文件存在时才可编辑。路径换成文档路径的写法，以便与已打开的标签匹配。
     let worktree = kind != DiffKind::Staged;
     let editable = (worktree && new.is_some()).then(|| links.document_path(path));
-    let blame = |rev: Option<&str>| BlameSource {
-        root: root.to_path_buf(),
-        path: path.to_path_buf(),
-        rev: rev.map(str::to_owned),
-    };
     // 暂存区中的内容没有对应的提交，这一侧不提供逐行追溯。
     let mut left = DiffSide::new(old_title, old.as_deref().unwrap_or(""), None, language)
         .with_missing(old.is_none());
     if kind != DiffKind::Unstaged {
-        left = left.with_blame(blame(Some(oid.unwrap_or("HEAD"))));
+        left = left.with_blame(BlameSource::commit(root, path, oid.unwrap_or("HEAD")));
     }
     let mut right = DiffSide::new(title, new.as_deref().unwrap_or(""), editable, language)
         .with_missing(new.is_none());
-    if worktree {
-        right = right.with_blame(blame(None));
+    if worktree && let Some(encoding) = encoding {
+        right = right.with_blame(BlameSource::worktree(root, path, encoding));
     }
     let mut view = DiffView::new_with(left, right, indent_heuristic);
     view.source = revision.filter(|_| worktree);
@@ -329,17 +329,21 @@ impl App {
         }
     }
 
+    /// 以工作区路径找到持有文件正文的文档，跳过同路径的差异等视图。
+    pub(super) fn worktree_document(&self, path: &Path) -> Option<&winc_editor::Document> {
+        let canonical = self.editor.document_path(path);
+        self.editor
+            .documents
+            .iter()
+            .find(|d| d.path.as_deref() == Some(canonical.as_path()) && d.holds_file_text())
+    }
+
     /// 编辑器中打开着的 `path` 的快照，比较时右侧用它（含未保存的修改）；没有打开时为
     /// `Ok(None)`，读磁盘。
     ///
     /// 打开的是大文件时为 `Err`：不比较，整体读入字符串会超出内存预算。
     pub(super) fn editor_snapshot(&self, path: &Path) -> Result<Option<Snapshot>, ()> {
-        let canonical = self.editor.document_path(path);
-        let doc = self
-            .editor
-            .documents
-            .iter()
-            .find(|d| d.path.as_deref() == Some(canonical.as_path()) && d.holds_file_text());
+        let doc = self.worktree_document(path);
         if doc.is_some_and(|d| d.is_large()) {
             return Err(());
         }

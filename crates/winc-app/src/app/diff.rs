@@ -31,7 +31,9 @@ use winc_core::{Lines, Selection, movement};
 
 use cpui_render::Rect;
 use winc_editor::background;
-use winc_editor::diff_view::{Compared, DiffView, LEFT, RIGHT, ReadSelection, SideRow};
+use winc_editor::diff_view::{
+    BlameVersion, Compared, DiffView, LEFT, RIGHT, ReadSelection, SideRow,
+};
 use winc_editor::{Document, DocumentId, FoldCommand};
 use winc_i18n::t;
 use winit::keyboard::{Key, NamedKey};
@@ -634,7 +636,7 @@ impl App {
             return;
         };
         let source = &self.editor.documents[source];
-        let (revision, dirty) = (source.revision, source.is_dirty());
+        let (revision, dirty, encoding) = (source.revision, source.is_dirty(), source.encoding);
         let Some(rope) = source.text().rope().cloned() else {
             return;
         };
@@ -642,6 +644,12 @@ impl App {
         let Some(view) = self.editor.documents[index].diff.as_deref_mut() else {
             return;
         };
+        // 另存为其他编码时，缓冲区版本号和文字都可能不变。
+        if let Some(blame) = &mut view.new.blame
+            && let BlameVersion::Worktree(current) = &mut blame.version
+        {
+            *current = encoding;
+        }
         if view.source == Some(revision) {
             let title = worktree_title(dirty);
             if view.new.title != title {

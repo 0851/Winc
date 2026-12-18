@@ -17,7 +17,7 @@ use ropey::Rope;
 use cpui_render::Rect;
 use winc_core::Lines;
 use winc_editor::DocumentId;
-use winc_editor::diff_view::{BlameSource, LEFT, RIGHT};
+use winc_editor::diff_view::{BlameSource, BlameVersion, LEFT, RIGHT};
 use winc_editor::format::Cancel;
 use winc_editor::git::{Blame, BlameCommit};
 use winc_i18n::t;
@@ -53,7 +53,7 @@ struct Entry {
     /// 对应的文档版本。
     revision: u64,
     /// 追溯的来源：差异标签换了内容（另一个文件、另一个版本）时不再沿用。
-    source: BlameSource,
+    source: Arc<BlameSource>,
     blame: Arc<Blame>,
     /// 计算该结果时的文本，下一次原地平移时与新文本比较。
     text: Rope,
@@ -72,7 +72,7 @@ pub(crate) enum BlameKey {
 struct Computed {
     key: BlameKey,
     revision: u64,
-    source: BlameSource,
+    source: Arc<BlameSource>,
     text: Rope,
     result: Result<Blame, String>,
 }
@@ -99,8 +99,8 @@ pub(crate) struct BlameState {
     on: HashSet<DocumentId>,
     /// 各文档、各差异一侧最近一次的结果（后台计算的结果，或按改动原地平移后的结果）。
     data: HashMap<BlameKey, Entry>,
-    /// 正在后台计算的对象及其版本号。
-    computing: HashMap<BlameKey, u64>,
+    /// 正在计算的来源。每次请求独占一个标识，关闭或换文件后不接收旧任务的结果。
+    computing: HashMap<BlameKey, Arc<BlameSource>>,
     /// 已原地平移、需要在对应时刻重新运行 `git blame` 的对象；过了时刻的等到再次需要结果时计算。
     due: HashMap<BlameKey, Instant>,
     results: (Sender<Computed>, Receiver<Computed>),
@@ -405,14 +405,14 @@ impl App {
         if !self.blame_wanted(key) {
             return;
         }
-        // 差异标签换成了另一个文件或版本：上一次的结果不再适用，重新计算。
-        if let Some(source) = self.blame_side(key).map(|(_, _, source)| source)
-            && self
-                .git
-                .blame
-                .data
-                .get(&key)
-                .is_some_and(|e| e.source != *source)
+        // 更换编码时文字版本号可能不变，旧字节的追溯结果和后台任务都不再适用。
+        if let Some(previous) = self
+            .git
+            .blame
+            .computing
+            .get(&key)
+            .or_else(|| self.git.blame.data.get(&key).map(|entry| &entry.source))
+            && !self.blame_source_matches(key, previous)
         {
             self.git.blame.drop_key(key);
         }
@@ -449,17 +449,26 @@ impl App {
             return;
         }
         self.git.blame.due.remove(&key);
-        self.git.blame.computing.insert(key, revision);
+        let origin = if matches!(
+            source.version,
+            BlameVersion::Worktree(winc_editor::Encoding::UnicodeEscapes { .. })
+        ) {
+            let doc = match key {
+                BlameKey::Doc(id) => self.editor.document(id),
+                _ => self.worktree_document(&source.path),
+            };
+            doc.and_then(winc_editor::Document::escape_origin)
+        } else {
+            None
+        };
+        let source = Arc::new(source);
+        self.git.blame.computing.insert(key, source.clone());
         let sender = self.git.blame.results.0.clone();
         self.spawn_git(UserEvent::GitBlame, move |tool| {
             let cancel = Cancel::default();
-            let (root, path) = (source.root.clone(), source.path.clone());
-            let (root, path) = (&root, &path);
-            let result = match (tool, &source.rev) {
-                (Ok(git), Some(rev)) => git.blame_revision(root, path, rev, &cancel),
-                (Ok(git), None) => git.blame(root, path, rope.to_string().into_bytes(), &cancel),
-                (Err(e), _) => Err(unusable(&e)),
-            };
+            let result = tool
+                .map_err(|e| unusable(&e))
+                .and_then(|git| source.blame(&git, &rope, origin.as_deref(), &cancel));
             let _ = sender.send(Computed {
                 key,
                 revision,
@@ -484,23 +493,37 @@ impl App {
         }
     }
 
+    /// 只核对文档的编码或差异记录的来源，避免每帧解析仓库路径。
+    fn blame_source_matches(&self, key: BlameKey, source: &BlameSource) -> bool {
+        match key {
+            BlameKey::Doc(id) => match source.version {
+                BlameVersion::Worktree(encoding) => self
+                    .editor
+                    .document(id)
+                    .is_some_and(|d| d.encoding == encoding),
+                BlameVersion::Commit(_) => {
+                    self.review_panes(id).and_then(|p| p.review.as_ref()) == Some(source)
+                }
+            },
+            _ => self
+                .blame_side(key)
+                .is_some_and(|(_, _, current)| current == source),
+        }
+    }
+
     /// `key` 的追溯来源：文档按文件所在的仓库追溯编辑器中的内容，差异的一侧按它记下的来源。
     fn blame_source(&self, key: BlameKey) -> Option<BlameSource> {
         match key {
             BlameKey::Doc(id) => {
                 // 审阅的结果一栏按合并提交追溯，不按工作区里的文件。
                 if let Some(source) = self.review_panes(id).and_then(|p| p.review.as_ref()) {
-                    return Some(BlameSource {
-                        root: source.root.clone(),
-                        path: source.path.clone(),
-                        rev: Some(source.rev.clone()),
-                    });
+                    return Some(source.clone());
                 }
                 let (root, path) = self.blame_path(id)?;
                 Some(BlameSource {
                     root,
                     path,
-                    rev: None,
+                    version: BlameVersion::Worktree(self.editor.document(id)?.encoding),
                 })
             }
             BlameKey::Side(..) | BlameKey::Section(..) => Some(self.blame_side(key)?.2.clone()),
@@ -541,13 +564,17 @@ impl App {
     /// 记下一份空结果：这一行不显示说明，文本不变时也不反复运行 `git`。
     pub(in crate::app) fn poll_blame(&mut self) {
         while let Ok(done) = self.git.blame.results.1.try_recv() {
-            self.git.blame.computing.remove(&done.key);
-            if !self.blame_wanted(done.key) {
+            if self
+                .git
+                .blame
+                .computing
+                .get(&done.key)
+                .is_none_or(|pending| !Arc::ptr_eq(pending, &done.source))
+            {
                 continue;
             }
-            // 计算期间差异标签换了内容：结果属于原来的文件或版本。
-            let side = self.blame_side(done.key).map(|(_, _, source)| source);
-            if side.is_some_and(|source| *source != done.source) {
+            self.git.blame.computing.remove(&done.key);
+            if !self.blame_wanted(done.key) || !self.blame_source_matches(done.key, &done.source) {
                 continue;
             }
             let inline_only = matches!(done.key, BlameKey::Doc(id) if !self.git.blame.is_on(id));

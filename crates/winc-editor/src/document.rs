@@ -920,6 +920,11 @@ impl Document {
         &self.text
     }
 
+    /// 按 Unicode 转义显示时各行原来的写法，供后台任务按保存规则还原文件字节。
+    pub fn escape_origin(&self) -> Option<std::sync::Arc<charset::EscapeOrigin>> {
+        self.escape_origin.clone()
+    }
+
     /// 是否按大文件方式打开（原文留在磁盘上）。
     pub fn is_large(&self) -> bool {
         self.text.is_large()
