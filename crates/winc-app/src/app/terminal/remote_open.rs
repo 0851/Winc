@@ -3,36 +3,49 @@
 //!
 //! 请求由集成脚本经 OSC 777 发出，辅助进程核对会话随机数和路径后转为 [`Event::Open`]。
 
+use std::path::Path;
+
 use super::*;
 use crate::app::NoticeKind;
 
 impl App {
+    fn terminal_pane(&self, id: u16) -> Option<&TermTab> {
+        self.terminal
+            .all_tabs()
+            .flat_map(TermTab::panes)
+            .find(|pane| pane.id == id)
+    }
+
     /// 终端 `id`（可以是拆分出的）启动时连接的 SSH 主机；本机、WSL 的终端为 `None`。
     ///
     /// 取来源终端的连接，不取活动终端或工作区：两者可能在另一台主机上。
     pub(super) fn terminal_remote_target(&self, id: u16) -> Option<winc_backend::Target> {
-        (self.terminal.all_tabs())
-            .flat_map(TermTab::panes)
-            .find(|pane| pane.id == id)
-            .and_then(|pane| pane.remote_target.clone())
+        self.terminal_pane(id)?.remote_target.clone()
     }
 
-    /// 终端 `id` 的输出中路径所属的目录：用来把终端报告的路径换成编辑器使用的路径。
-    ///
-    /// 终端在远端主机上、而打开的目录不在那台主机时是终端自己的当前目录，否则是打开的目录。
+    /// 终端报告的绝对路径属于启动时连接的主机。独立 SSH 终端用自己的目录解析相对路径。
     pub(in crate::app) fn terminal_root(&self, id: u16) -> Option<PathBuf> {
+        let pane = self.terminal_pane(id)?;
         let root = self.editor.root();
-        let own = (self.terminal.all_tabs())
-            .flat_map(TermTab::panes)
-            .find(|pane| pane.id == id)
-            .map(|pane| bytes_path(&pane.cwd))
-            .filter(|cwd| {
-                winc_backend::locate(cwd).is_some_and(|at| {
-                    root.and_then(winc_backend::locate)
-                        .is_none_or(|root| root.target != at.target)
-                })
-            });
-        own.or_else(|| root.map(std::path::Path::to_path_buf))
+        if pane.remote_target == self.open_folder_host() {
+            return root.map(PathBuf::from);
+        }
+        let target = pane.remote_target.as_ref()?;
+        let cwd = bytes_path(&pane.cwd);
+        Some(match winc_backend::locate(&cwd) {
+            Some(at) if &at.target == target => cwd,
+            _ => winc_backend::virtual_path(target, b"/"),
+        })
+    }
+
+    /// 只接受来自终端所在主机的路径。远端不在界面线程查询磁盘，明确的路径由打开时异步读取。
+    pub(super) fn terminal_target(&self, root: Option<&Path>, path: &Path, explicit: bool) -> bool {
+        let Some(at) = winc_backend::locate(path) else {
+            return !root.is_some_and(winc_backend::is_remote) && winc_backend::fs::exists(path);
+        };
+        root.and_then(winc_backend::locate)
+            .is_some_and(|dir| dir.target == at.target)
+            && (explicit || self.known_folder(path).is_some())
     }
 
     /// 打开的目录所在的远端主机，没有打开目录或目录在本机时为 `None`。
