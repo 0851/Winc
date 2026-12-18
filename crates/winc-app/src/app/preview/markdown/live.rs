@@ -537,10 +537,10 @@ impl App {
         });
         let mut text = edit.text;
         let mut end = b;
-        for (i, range, number) in changes {
+        for (i, range, replacement) in changes {
             let start = rope.line_to_byte(to_line + 1 + i);
             text.push_str(&rope.byte_slice(end..start + range.start).to_string());
-            text.push_str(&number.to_string());
+            text.push_str(&replacement);
             end = start + range.end;
         }
         let b = rope.byte_to_char(end);

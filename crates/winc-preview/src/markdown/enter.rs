@@ -296,16 +296,17 @@ pub fn task_box(line: &str) -> Option<(usize, bool)> {
     ))
 }
 
-/// 返回有序列表中新增一项之后，其后同一层各项需要修改的序号。
+/// 返回有序列表中新增一项之后，其后同一层各项需要修改的序号，以及序号位数变化时对应子项
+/// 和续行需要同步增减的缩进。
 ///
 /// `item` 是新增的一项所在的行，`below` 是其后的各行。返回的每一项依次为：行在 `below` 中的
-/// 序号、序号在该行中的范围（字节偏移）、新的序号。子项、续行和空行不改；遇到序号已经正确的
-/// 项、缩进更少的行、不是有序列表项的同层行或分隔符（`.`、`)`）不同的项时停止：分隔符不同
-/// 的是另一个列表。`item` 不是有序列表项时返回空表。
+/// 序号、该行中要替换的字节范围、替换后的文字。遇到序号已经正确的项、缩进更少的行、不是有序
+/// 列表项的同层行或分隔符（`.`、`)`）不同的项时停止：分隔符不同的是另一个列表。`item` 不是
+/// 有序列表项时返回空表。
 pub fn renumber<S: AsRef<str>>(
     item: &str,
     below: impl Iterator<Item = S>,
-) -> Vec<(usize, std::ops::Range<usize>, u64)> {
+) -> Vec<(usize, std::ops::Range<usize>, String)> {
     let p = parse(item);
     let Some((delim, mut next)) = p
         .marker
@@ -315,6 +316,8 @@ pub fn renumber<S: AsRef<str>>(
         return Vec::new();
     };
     let mut changes = Vec::new();
+    // 最近一次重排的同层有序列表项因序号位数增减产生的列宽变化（如 `9.` -> `10.` 为 +1）。
+    let mut indent_delta: isize = 0;
     for (i, line) in below.enumerate() {
         let line = line.as_ref();
         if line.trim().is_empty() {
@@ -329,6 +332,17 @@ pub fn renumber<S: AsRef<str>>(
             None => q.rest.len() - q.rest.trim_start().len(),
         };
         if indent > p.indent.len() {
+            if indent_delta > 0 {
+                let at = q.quote.len();
+                changes.push((i, at..at, " ".repeat(indent_delta as usize)));
+            } else if indent_delta < 0 {
+                let at = q.quote.len();
+                let spaces = line[at..].bytes().take_while(|&b| b == b' ').count();
+                let drop = ((-indent_delta) as usize).min(spaces.saturating_sub(p.indent.len()));
+                if drop > 0 {
+                    changes.push((i, at..at + drop, String::new()));
+                }
+            }
             continue;
         }
         let Some((m, number)) = q
@@ -344,7 +358,10 @@ pub fn renumber<S: AsRef<str>>(
             break;
         }
         let start = q.quote.len() + q.indent.len();
-        changes.push((i, start..start + m.bullet.len() - 1, next));
+        let old_len = m.bullet.len() - 1;
+        let replacement = next.to_string();
+        indent_delta = replacement.len() as isize - old_len as isize;
+        changes.push((i, start..start + old_len, replacement));
     }
     changes
 }
