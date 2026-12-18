@@ -755,14 +755,10 @@ impl App {
         let count = self.click_count(x, y);
 
         // `⌘` 单击打开链接或转到定义，其他平台上为 `Ctrl` 单击。
-        let jump = if cfg!(target_os = "macos") {
-            self.pointer.modifiers.super_key()
-        } else {
-            self.pointer.modifiers.control_key()
-        };
+        let jump = self.command_held();
         // 搜索结果标签页：结果行支持双击或 `⌘`/`Ctrl` 单击跳回原始行列，文件分组标题支持
         // `⌘`/`Ctrl` 单击打开文件（保留标题行双击选词）。
-        if !l.gutter.contains(x, y) && (count == 2 || (jump && count == 1)) {
+        if !l.gutter.contains(x, y) && (count == 2 || jump) {
             let on_row = self
                 .editor
                 .active()
@@ -782,7 +778,7 @@ impl App {
         if !l.gutter.contains(x, y) && self.click_lsp_inlay((x, y), jump, count) {
             return;
         }
-        if jump && count == 1 && !l.gutter.contains(x, y) {
+        if jump && !l.gutter.contains(x, y) {
             self.select(pos, pos);
             // 链接先于名字：不在链接上时转到定义。
             if !self.open_link_at_caret() {
