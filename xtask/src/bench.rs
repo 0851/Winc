@@ -325,7 +325,7 @@ fn progress_once(exe: &Path, file: &Path, mode: &str) -> Result<(f64, f64), Stri
     Ok((ms, frames))
 }
 
-/// 以测量模式 `mode`（即传给 `WINC_BENCH` 的值）打开 `path`，等 2.5 秒后采样。
+/// 以测量模式 `mode` 打开 `path`，返回三次采样中物理内存居中的一组。
 ///
 /// 返回（物理内存 MB，RSS MB）；不在 macOS 上时返回 `None`。
 ///
@@ -343,40 +343,42 @@ fn memory_once(exe: &Path, path: &Path, mode: &str) -> Result<Option<(f64, f64)>
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| e.to_string())?;
-    std::thread::sleep(Duration::from_millis(2500));
-
     let pid = child.id().to_string();
-    let footprint = Command::new("footprint")
-        .args(["-p", &pid])
-        .output()
-        .map_err(|e| e.to_string())?;
-    let rss = Command::new("ps")
-        .args(["-o", "rss=", "-p", &pid])
-        .output()
-        .map_err(|e| e.to_string())?;
+    let result = memory_samples(&pid);
     let _ = child.kill();
     let _ = child.wait();
-
-    let footprint = parse_footprint(&String::from_utf8_lossy(&footprint.stdout))
-        .ok_or("无法解析 footprint 输出")?;
-    let rss_kb: f64 = String::from_utf8_lossy(&rss.stdout)
-        .trim()
-        .parse()
-        .map_err(|_| "无法解析 ps 输出")?;
-    Ok(Some((footprint, rss_kb / 1024.0)))
+    result.map(Some)
 }
 
-/// 解析 `footprint` 的一行输出，把内存量换算为 MB。
-///
-/// 输入形如 `winc [123]: 64-bit    Footprint: 49 MB (16384 bytes per page)`。
-fn parse_footprint(output: &str) -> Option<f64> {
-    let rest = output.split("Footprint:").nth(1)?.trim_start();
-    let mut parts = rest.split_whitespace();
-    let value: f64 = parts.next()?.parse().ok()?;
-    match parts.next()? {
-        "KB" => Some(value / 1024.0),
-        "MB" => Some(value),
-        "GB" => Some(value * 1024.0),
-        _ => None,
+/// macOS 的备用呈现缓冲在最后一次呈现两秒后才可回收。启动 2.5 秒后开始采样，
+/// 每隔 250 毫秒再测一次，避免单次采样恰好落在回收之前。保留同一次采样的 RSS。
+fn memory_samples(pid: &str) -> Result<(f64, f64), String> {
+    std::thread::sleep(Duration::from_millis(2500));
+    let mut samples = [(0_u64, 0_u64); 3];
+    for (i, sample) in samples.iter_mut().enumerate() {
+        if i > 0 {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        let footprint = Command::new("footprint")
+            .args(["-p", pid, "-f", "bytes"])
+            .output()
+            .map_err(|e| e.to_string())?;
+        let rss = Command::new("ps")
+            .args(["-o", "rss=", "-p", pid])
+            .output()
+            .map_err(|e| e.to_string())?;
+        let bytes = String::from_utf8_lossy(&footprint.stdout)
+            .split_once("Footprint:")
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+            .and_then(|value| value.parse().ok())
+            .ok_or("无法解析 footprint 输出")?;
+        let rss_kb = String::from_utf8_lossy(&rss.stdout)
+            .trim()
+            .parse()
+            .map_err(|_| "无法解析 ps 输出")?;
+        *sample = (bytes, rss_kb);
     }
+    samples.sort_by_key(|&(bytes, _)| bytes);
+    let (bytes, rss_kb) = samples[1];
+    Ok((bytes as f64 / 1_048_576.0, rss_kb as f64 / 1024.0))
 }
