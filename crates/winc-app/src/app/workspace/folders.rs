@@ -108,6 +108,20 @@ impl App {
         self.folders_changed();
     }
 
+    /// 调整附加目录的显示顺序，写回项目文件并保存工作区与会话状态，不触发磁盘移动或全量重建索引。
+    pub(in crate::app) fn reorder_extra_folder(&mut self, from: usize, to: usize) {
+        let moved =
+            (self.editor.workspace.as_mut()).is_some_and(|ws| ws.reorder_extra_folder(from, to));
+        if !moved {
+            return;
+        }
+        self.write_back_project();
+        self.remember_workspace();
+        self.remember_session();
+        self.relayout();
+        self.request_redraw();
+    }
+
     /// 返回 `path` 所在的目录（打开的目录或附加的目录）；不在其中时返回打开的目录。
     ///
     /// 新建、改名、移动以它为界，不越出所在的目录。

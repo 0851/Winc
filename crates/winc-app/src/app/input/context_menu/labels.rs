@@ -247,13 +247,20 @@ impl App {
             }
             MenuCommand::ToolAuto | MenuCommand::ToolPreset(_) => self.tool_label(command),
             MenuCommand::LspServerChoice(i) => self.lsp_server_label(i),
-            MenuCommand::LspLogOf(i) => match &self.overlays.context_menu {
-                Some(ContextMenu {
+            MenuCommand::LspInfo(i) | MenuCommand::LspLogOf(i) => {
+                let Some(ContextMenu {
                     target: MenuTarget::Lsp(id),
                     ..
-                }) => self.lsp_log_label(*id, i),
-                _ => MenuLabel::plain(""),
-            },
+                }) = &self.overlays.context_menu
+                else {
+                    return MenuLabel::plain("");
+                };
+                if matches!(command, MenuCommand::LspInfo(_)) {
+                    self.lsp_info_label(*id, i)
+                } else {
+                    self.lsp_log_label(*id, i)
+                }
+            }
             MenuCommand::LogSquashCommits => {
                 let target = self.overlays.context_menu.as_ref().map(|m| &m.target);
                 let count = match target {

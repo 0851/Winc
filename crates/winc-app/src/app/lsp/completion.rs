@@ -579,19 +579,41 @@ impl App {
         };
         // 为片段保留至多四分之一的行，完整匹配多于此数时优先保留完整匹配。
         let reserved = matched_snippets.len().min(exact.max(MATCHES / 4));
-        let mut hits: Vec<_> = list
-            .items
-            .iter()
-            .zip(list.filters.iter().zip(&list.filter_starts))
-            .enumerate()
-            .filter(|(_, (_, (filter, start)))| {
-                queries
-                    .get(**start)
-                    .is_some_and(|query| filter.starts_with(query))
-            })
-            .take(MATCHES - reserved)
-            .map(|(i, (item, _))| Hit::LanguageServer(CompletionRow::new(i, item)))
-            .collect();
+        let limit = MATCHES - reserved;
+        let mut hits: Vec<_> = if queries.iter().all(String::is_empty) {
+            list.items
+                .iter()
+                .enumerate()
+                .take(limit)
+                .map(|(i, item)| Hit::LanguageServer(CompletionRow::new(i, item)))
+                .collect()
+        } else {
+            let mut scored: Vec<(i32, usize)> = Vec::new();
+            for (i, (item, (filter, &start))) in list
+                .items
+                .iter()
+                .zip(list.filters.iter().zip(&list.filter_starts))
+                .enumerate()
+            {
+                let Some(q) = queries.get(start) else {
+                    continue;
+                };
+                let raw = item.filter_text.as_deref().unwrap_or(&item.label);
+                if let Some(score) = fuzzy_score(q, filter, raw) {
+                    scored.push((score, i));
+                }
+            }
+            let cmp = |a: &(i32, usize), b: &(i32, usize)| b.0.cmp(&a.0).then(a.1.cmp(&b.1));
+            if scored.len() > limit {
+                scored.select_nth_unstable_by(limit, cmp);
+                scored.truncate(limit);
+            }
+            scored.sort_unstable_by(cmp);
+            scored
+                .into_iter()
+                .map(|(_, i)| Hit::LanguageServer(CompletionRow::new(i, &list.items[i])))
+                .collect()
+        };
         let server_rows = hits.len();
         list.snippets.clear();
         list.snippet_generation += 1;
@@ -1287,6 +1309,77 @@ pub(crate) fn symbol_kind(kind: Option<u32>) -> SymbolKind {
     }
 }
 
+/// 累加单个命中位置 `at` 的词边界、连续命中与间隔得分。
+fn score_match_step(
+    score: &mut i32,
+    prev: &mut Option<usize>,
+    streak: &mut i32,
+    at: usize,
+    boundary: bool,
+) {
+    if boundary {
+        *score += 30;
+    }
+    if let Some(p) = *prev {
+        let gap = (at - p - 1) as i32;
+        if gap == 0 {
+            *streak += 1;
+            *score += 20 + (*streak).min(8) * 5;
+        } else {
+            *streak = 0;
+            *score -= gap.min(32);
+        }
+    } else {
+        *score -= (at as i32).min(32) * 2;
+    }
+    *prev = Some(at);
+}
+
+/// 按顺序模糊匹配小写查询 `query` 与小写候选 `lower`（`raw` 为原大小写用于识别驼峰边界），
+/// 命中时返回匹配质量得分，越高越靠前；不匹配时返回 `None`。
+///
+/// 全程零堆分配：ASCII 标识符走字节线性扫描，非 ASCII 回退到字符扫描。
+fn fuzzy_score(query: &str, lower: &str, raw: &str) -> Option<i32> {
+    if query.is_empty() {
+        return Some(0);
+    }
+    if query.len() > lower.len() {
+        return None;
+    }
+    if lower == query {
+        return Some(10_000);
+    }
+    let mut score = if lower.starts_with(query) { 4_000 } else { 0 };
+    let mut prev: Option<usize> = None;
+    let mut streak = 0_i32;
+    if query.is_ascii() && lower.is_ascii() && raw.len() == lower.len() {
+        let l = lower.as_bytes();
+        let r = raw.as_bytes();
+        let mut pos = 0_usize;
+        for &ch in query.as_bytes() {
+            let at = pos + l[pos..].iter().position(|&b| b == ch)?;
+            let boundary = at == 0
+                || !r[at - 1].is_ascii_alphanumeric()
+                || (r[at].is_ascii_uppercase() && r[at - 1].is_ascii_lowercase());
+            score_match_step(&mut score, &mut prev, &mut streak, at, boundary);
+            pos = at + 1;
+        }
+        return Some(score);
+    }
+    let mut lower_chars = lower.chars().enumerate();
+    let mut prev_char: Option<char> = None;
+    for qch in query.chars() {
+        let (at, before) = lower_chars.by_ref().find_map(|(at, lch)| {
+            let before = prev_char;
+            prev_char = Some(lch);
+            (lch == qch).then_some((at, before))
+        })?;
+        let boundary = at == 0 || before.is_some_and(|c| !c.is_alphanumeric());
+        score_match_step(&mut score, &mut prev, &mut streak, at, boundary);
+    }
+    Some(score)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1369,5 +1462,18 @@ mod tests {
         assert_eq!(map_through(&before, &now, &edits, 6..7), Some(7..8));
         assert_eq!(map_through(&before, &now, &edits, 0..1), Some(1..2));
         assert_eq!(map_through(&before, &now, &edits, 17..19), None);
+    }
+
+    #[test]
+    fn fuzzy_completion_matches_abbreviations_and_ranks_quality() {
+        let score = |q: &str, raw: &str| fuzzy_score(q, &raw.to_lowercase(), raw);
+        assert!(score("httr", "HttpRequest").is_some());
+        assert!(score("camel", "camelCaseName").is_some());
+        assert!(score("xyz", "HttpRequest").is_none());
+
+        // 前缀匹配高于中间子串匹配，词边界（驼峰/下划线）匹配高于零散匹配。
+        assert!(score("req", "request").unwrap() > score("req", "HttpRequest").unwrap());
+        assert!(score("hr", "HttpRequest").unwrap() > score("hr", "anchor").unwrap());
+        assert!(score("fb", "foo_bar").unwrap() > score("fb", "fxxbxx").unwrap());
     }
 }

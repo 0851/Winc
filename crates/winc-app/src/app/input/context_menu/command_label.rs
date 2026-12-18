@@ -103,7 +103,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::LspStop => t!("cmd-lsp-stop"),
         MenuCommand::LspRestart => t!("cmd-lsp-restart"),
         MenuCommand::LspLog => t!("lsp-log"),
-        MenuCommand::LspLogOf(_) => "",
+        MenuCommand::LspInfo(_) | MenuCommand::LspLogOf(_) => "",
         MenuCommand::LspProblems => t!("lsp-problems"),
         MenuCommand::LspRevoke => t!("lsp-revoke"),
         MenuCommand::LspSilence => t!("lsp-silence"),
