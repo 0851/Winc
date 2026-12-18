@@ -51,8 +51,6 @@ struct Resolving {
 /// 工作区符号列表的查询状态。
 #[derive(Default)]
 pub(super) struct WorkspaceSymbols {
-    /// 最近一次查询的序号。应答带回发出时的序号，序号落后的应答丢弃。
-    serial: u64,
     /// 发出下一次查询的时间。
     due: Option<Instant>,
     /// 最近一次发给服务器的查询文字，还没有发出时为 `None`。
@@ -64,11 +62,6 @@ pub(super) struct WorkspaceSymbols {
 }
 
 impl WorkspaceSymbols {
-    /// 是否有需要在离开 `#` 模式时清理的状态。
-    fn active(&self) -> bool {
-        self.asked.is_some() || self.due.is_some()
-    }
-
     /// 返回合并列表中第 `flat` 项及其来源。
     fn item(&self, flat: usize) -> Option<(&Source, &WorkspaceSymbol)> {
         let mut rest = flat;
@@ -81,12 +74,12 @@ impl WorkspaceSymbols {
         None
     }
 
-    /// 应答 `id` 是否属于服务器 `key` 的当前查询或详情请求。
-    pub(super) fn owns(&self, key: &ServerKey, id: RequestId) -> bool {
+    /// 应答 `id` 是否属于进程 `wake` 的当前查询或详情请求。
+    pub(super) fn owns(&self, wake: u64, id: RequestId) -> bool {
         self.sources
             .iter()
-            .any(|source| source.key == *key && source.request == Some(id))
-            || (self.resolving.as_ref()).is_some_and(|r| r.key == *key && r.id == id)
+            .any(|source| source.wake == wake && source.request == Some(id))
+            || (self.resolving.as_ref()).is_some_and(|r| r.wake == wake && r.id == id)
     }
 }
 
@@ -142,10 +135,8 @@ impl App {
     /// 输入变化后刷新列表：先用已有的结果筛选，再安排向服务器发出新的查询。
     pub(in crate::app) fn workspace_symbols_refresh(&mut self) {
         self.cancel_workspace_resolve();
-        let changed = {
-            let query = self.workspace_symbol_query();
-            self.lsp.workspace_symbols.asked.as_deref() != Some(query)
-        };
+        let changed =
+            self.lsp.workspace_symbols.asked.as_deref() != Some(self.workspace_symbol_query());
         let state = &mut self.lsp.workspace_symbols;
         state.due = changed.then(|| match state.asked {
             Some(_) => Instant::now() + QUERY_DELAY,
@@ -179,37 +170,56 @@ impl App {
             return Some(due);
         }
         self.lsp.workspace_symbols.due = None;
-        let state = &self.lsp.workspace_symbols;
-        let current = state.asked.as_deref() == Some(self.workspace_symbol_query())
-            && !state.sources.is_empty();
-        if self.overlays.picker.open && self.picker_lists_workspace_symbols() && !current {
+        if self.overlays.picker.open && self.picker_lists_workspace_symbols() {
             self.ask_workspace_symbols();
         }
         None
     }
 
-    /// 服务器就绪或状态变化：此前没有服务器可问时重新查询。
-    pub(super) fn workspace_symbols_server_changed(&mut self) {
+    /// 进程退出或重启时，移除旧结果及已由服务器取消的请求。
+    pub(super) fn workspace_symbols_detached(&mut self, key: &ServerKey) {
         let state = &mut self.lsp.workspace_symbols;
-        if state.asked.is_some() && state.sources.is_empty() && state.due.is_none() {
-            state.due = Some(Instant::now());
+        if state.resolving.as_ref().is_some_and(|r| &r.key == key) {
+            state.resolving = None;
+        }
+        let Some(index) = state.sources.iter().position(|source| &source.key == key) else {
+            return;
+        };
+        state.sources.remove(index);
+        self.workspace_symbols_filter();
+        self.relayout();
+    }
+
+    /// 进度通知也会触发状态变化，只在新进程就绪后补查当前输入。
+    pub(super) fn workspace_symbols_server_changed(&mut self, key: &ServerKey) {
+        let state = &self.lsp.workspace_symbols;
+        if state.asked.is_none() || state.due.is_some() {
+            return;
+        }
+        let hub = self.lsp_hub();
+        let hub = hub.borrow();
+        if let Some(server) = hub.get(key)
+            && server.live()
+            && server
+                .caps
+                .as_ref()
+                .is_some_and(|c| c.interactive.workspace_symbols)
+            && !state.sources.iter().any(|s| s.wake == server.wake)
+        {
+            self.lsp.workspace_symbols.due = Some(Instant::now());
         }
     }
 
-    /// 取消上一次的查询，向本窗口使用的每个支持工作区符号的服务器发出新的查询。
+    /// 输入变化时更新所有来源，否则只查询新加入的服务器，保留其他服务器的结果和在途请求。
     fn ask_workspace_symbols(&mut self) {
         let query = self.workspace_symbol_query().to_owned();
         let owner = self.lsp_owner();
         let hub = self.lsp_hub();
         let mut hub = hub.borrow_mut();
         let state = &mut self.lsp.workspace_symbols;
-        for source in &state.sources {
-            if let Some(id) = source.request {
-                hub.cancel(&source.key, id);
-            }
-        }
-        state.serial += 1;
-        let mut targets: Vec<_> = (hub.servers())
+        let changed = state.asked.as_ref() != Some(&query);
+        let mut targets: Vec<_> = hub
+            .servers()
             .filter(|(key, server)| server.live() && hub.uses(key, owner))
             .filter_map(|(key, server)| {
                 let caps = server.caps.as_ref()?;
@@ -218,49 +228,55 @@ impl App {
                     .then(|| (key.clone(), server.wake, caps.encoding))
             })
             .collect();
-        targets.sort_by(|a, b| (&a.0.root, &a.0.program).cmp(&(&b.0.root, &b.0.program)));
+        targets.sort_by(|a, b| {
+            (&a.0.root, &a.0.program, &a.0.args).cmp(&(&b.0.root, &b.0.program, &b.0.args))
+        });
         let mut previous = std::mem::take(&mut state.sources);
         for (key, wake, encoding) in targets {
+            let old = previous
+                .iter()
+                .position(|s| s.wake == wake)
+                .map(|i| previous.swap_remove(i));
+            if !changed && let Some(source) = old {
+                state.sources.push(source);
+                continue;
+            }
+            if let Some(id) = old.as_ref().and_then(|s| s.request) {
+                hub.cancel(&key, id);
+            }
             let request = Request::Interactive(InteractiveRequest::WorkspaceSymbols(query.clone()));
-            let Some(id) = hub.request(&key, owner, String::new(), state.serial, request) else {
+            let Some(id) = hub.request(&key, owner, String::new(), 0, request) else {
                 continue;
             };
-            let kept = previous.iter_mut().find(|source| source.key == key);
             state.sources.push(Source {
                 key,
                 wake,
                 encoding,
                 request: Some(id),
-                symbols: kept
-                    .map(|source| std::mem::take(&mut source.symbols))
-                    .unwrap_or_default(),
+                symbols: old.map(|source| source.symbols).unwrap_or_default(),
             });
         }
         state.asked = Some(query);
     }
 
-    /// 处理工作区符号查询或详情请求的应答。序号落后于最近一次查询的应答丢弃。
+    /// 工作区查询没有文档版本，以服务器进程和请求编号区分当前应答。
     pub(super) fn workspace_symbols_answered(
         &mut self,
-        key: &ServerKey,
+        wake: u64,
         id: RequestId,
-        serial: u64,
         result: Result<Response, RequestError>,
     ) {
         let state = &mut self.lsp.workspace_symbols;
         if state
             .resolving
             .as_ref()
-            .is_some_and(|r| r.key == *key && r.id == id)
+            .is_some_and(|r| r.wake == wake && r.id == id)
         {
             self.workspace_symbol_resolved(result);
             return;
         }
-        if serial != state.serial {
-            return;
-        }
         let Some(source) = (state.sources.iter_mut())
-            .find(|source| source.key == *key && source.request == Some(id))
+            .find(|source| source.wake == wake && source.request == Some(id))
         else {
             return;
         };
@@ -291,12 +307,11 @@ impl App {
         let symbol = symbol.clone();
         if symbol.range.is_none() && symbol.resolvable() {
             let owner = self.lsp_owner();
-            let serial = self.lsp.workspace_symbols.serial;
             let request = Request::Interactive(InteractiveRequest::ResolveWorkspaceSymbol(
                 Box::new(symbol.clone()),
             ));
             let hub = self.lsp_hub();
-            let id = (hub.borrow_mut()).request(&key, owner, String::new(), serial, request);
+            let id = (hub.borrow_mut()).request(&key, owner, String::new(), 0, request);
             if let Some(id) = id {
                 self.lsp.workspace_symbols.resolving = Some(Resolving {
                     key,
@@ -354,15 +369,18 @@ impl App {
     /// 放弃尚未应答的详情请求。
     fn cancel_workspace_resolve(&mut self) {
         if let Some(resolving) = self.lsp.workspace_symbols.resolving.take() {
-            self.lsp_hub()
-                .borrow_mut()
-                .cancel(&resolving.key, resolving.id);
+            self.lsp_hub().borrow_mut().cancel_current(
+                &resolving.key,
+                resolving.wake,
+                resolving.id,
+            );
         }
     }
 
     /// 离开 `#` 模式（关闭面板或改用其他前缀）：取消在途的请求并清除查询状态。
     pub(in crate::app) fn drop_workspace_symbols(&mut self) {
-        if !self.lsp.workspace_symbols.active() {
+        let state = &self.lsp.workspace_symbols;
+        if state.asked.is_none() && state.due.is_none() {
             return;
         }
         self.cancel_workspace_resolve();
@@ -371,12 +389,9 @@ impl App {
         let state = &mut self.lsp.workspace_symbols;
         for source in &state.sources {
             if let Some(id) = source.request {
-                hub.cancel(&source.key, id);
+                hub.cancel_current(&source.key, source.wake, id);
             }
         }
-        *state = WorkspaceSymbols {
-            serial: state.serial,
-            ..Default::default()
-        };
+        *state = WorkspaceSymbols::default();
     }
 }
