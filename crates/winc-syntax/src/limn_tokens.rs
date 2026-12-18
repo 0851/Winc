@@ -347,7 +347,8 @@ fn language_color(language: &Language, token: &str, kind: L) -> Option<TokenKind
 
 pub(crate) fn color(kind: L) -> Option<TokenKind> {
     Some(match kind {
-        L::Plain | L::Operator | L::Punctuation => return None,
+        L::Plain | L::Punctuation => return None,
+        L::Operator => TokenKind::Operator,
         L::Keyword => TokenKind::Keyword,
         L::Type => TokenKind::Type,
         L::Constant => TokenKind::Builtin,
