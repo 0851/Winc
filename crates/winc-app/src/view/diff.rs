@@ -782,8 +782,15 @@ fn draw_body(
             } else {
                 (&marks.new, hunk.new.start)
             };
+            let continuous = marks.continuous[side]
+                .get(line - start)
+                .copied()
+                .unwrap_or(false);
             let marks = lines.get(line - start).map_or(&[][..], Vec::as_slice);
-            let marks = if unified && winc_editor::diff_view::marks_cover_line(&chars, marks) {
+            let marks = if unified
+                && !continuous
+                && winc_editor::diff_view::marks_cover_line(&chars, marks)
+            {
                 &[][..]
             } else {
                 marks
