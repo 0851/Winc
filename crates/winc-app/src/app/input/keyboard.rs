@@ -624,6 +624,7 @@ impl App {
             // Markdown 源代码中列表项的层级（`App::source_markdown_list_shift`）。
             Key::Named(NamedKey::Tab) if self.source_markdown_list_shift(shift) => return,
             Key::Named(NamedKey::Tab) if shift => Command::Outdent,
+            Key::Named(NamedKey::Tab) if self.expand_snippet_prefix() => return,
             Key::Named(NamedKey::Tab) => Command::Indent,
             Key::Named(NamedKey::Backspace) => Command::Backspace { word },
             Key::Named(NamedKey::Delete) => Command::Delete { word },
