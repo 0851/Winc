@@ -183,8 +183,8 @@ pub enum MenuTarget {
     RunConfigs,
     /// 终端面板标签栏上可选的 shell。
     TerminalShells,
-    /// 提交视图改动列表里的一个文件。
-    CommitFile(PathBuf),
+    /// 弹出菜单时的仓库和选区，后续刷新不改变命令目标。
+    CommitFile(PathBuf, Vec<PathBuf>),
     /// 提交视图改动列表里的一个分组标题行（勾选式下管理自定义变更列表）：仓库根目录与分组。
     CommitGroup(PathBuf, crate::app::CommitGroup),
     /// 提交视图中一个仓库的标题行（含「没有更改的仓库」下的各行）：该仓库的根目录。

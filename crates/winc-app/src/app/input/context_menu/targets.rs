@@ -147,6 +147,11 @@ impl App {
             return None;
         }
         let (index, path) = match hit(&self.hits.commit, x, y)? {
+            target @ (CommitTarget::OtherFile(..)
+            | CommitTarget::OtherStagedFile(..)
+            | CommitTarget::OtherCheck(..)) => {
+                return self.select_other_file(target, true);
+            }
             CommitTarget::File(i) | CommitTarget::Check(i) => {
                 (i, self.git.status.as_ref()?.entries.get(i)?.path.clone())
             }

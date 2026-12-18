@@ -56,7 +56,9 @@ impl App {
         match menu.target {
             MenuTarget::Tree(path) => self.run_tree_command(command, path),
             MenuTarget::Tab(id) => self.run_tab_command(command, id),
-            MenuTarget::CommitFile(path) => self.run_commit_file_command(command, path),
+            MenuTarget::CommitFile(root, paths) => {
+                self.run_commit_file_command(command, root, paths)
+            }
             MenuTarget::CommitGroup(root, group) => {
                 self.run_commit_group_command(command, root, group);
             }

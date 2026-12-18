@@ -587,8 +587,7 @@ fn draw_other_file(
         };
         let stats = file_line_stats(status, entry, side.is_some(), side == Some(true));
         let fixed = entry.conflicted();
-        let selected = (app.git.commit.other_selected.as_ref())
-            .is_some_and(|(r, path)| r == root && *path == entry.path);
+        let selected = app.other_file_selected(root, entry, side);
         let diag = (!entry.is_dir && change != Change::Deleted)
             .then(|| app.file_diagnostics(&entry.path).severity())
             .flatten();

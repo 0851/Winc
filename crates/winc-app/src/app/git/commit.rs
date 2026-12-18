@@ -40,6 +40,7 @@ mod menu;
 mod others;
 mod parts;
 mod picks;
+mod selection;
 pub(crate) use others::{OtherGroup, OtherRow};
 mod message;
 mod press;
@@ -906,9 +907,8 @@ pub(crate) struct CommitState {
     pub selected: Option<PathBuf>,
     /// 多选时选中的文件及优先显示选中状态的组。为空时只有 `selected` 算选中。
     marked: HashMap<PathBuf, Option<CommitGroup>>,
-    /// 选中的另一个仓库中的文件（仓库的根目录，文件）：预览该文件的差异，不切换当前仓库；与
-    /// `selected` 只有一个有值。
-    pub(crate) other_selected: Option<(PathBuf, PathBuf)>,
+    /// 选区所属的其他仓库。当前仓库内的选择不需要另存根目录。
+    selection_root: Option<PathBuf>,
     /// 按 ⇧ 扩展选区的起点。
     anchor: Option<PathBuf>,
     /// 当前行的文件和组，列表重新排列时仍能找到同一行。
@@ -1012,7 +1012,7 @@ impl CommitState {
     /// 清掉选中的文件和多选（换目录时）。
     pub(crate) fn clear_selection(&mut self) {
         self.selected = None;
-        self.other_selected = None;
+        self.selection_root = None;
         self.marked.clear();
         self.anchor = None;
         self.cursor = None;
@@ -1080,7 +1080,7 @@ impl Default for CommitState {
             shift: None,
             selected: None,
             marked: HashMap::new(),
-            other_selected: None,
+            selection_root: None,
             anchor: None,
             cursor: None,
             preview: None,
