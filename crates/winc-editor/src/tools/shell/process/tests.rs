@@ -73,6 +73,30 @@ fn timeouts_kill_the_whole_group() {
 }
 
 #[test]
+fn dropping_a_stream_stops_descendants_after_the_launcher_exits() {
+    let mut stream = Stream::spawn(&mut sh("sleep 5 >&2 & echo $!")).unwrap();
+    // 读到第一条记录后让启动程序先退出，后台进程仍持有标准错误。
+    let (pid, _) = stream
+        .read_records(b'\n', 1, Duration::from_secs(2))
+        .unwrap();
+    let pid = String::from_utf8(pid).unwrap();
+    thread::sleep(Duration::from_millis(100));
+    assert!(alive(&pid));
+    drop(stream);
+    assert!(gone(&pid));
+}
+
+#[test]
+fn stream_timeout_includes_waiting_after_stdout_closes() {
+    let mut stream = Stream::spawn(&mut sh("exec 1>&-; exec sleep 2")).unwrap();
+    let result = stream.read_records(b'\n', 1, Duration::from_millis(150));
+    assert!(
+        matches!(result, Err(StreamError::Run(RunError::Timeout))),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn cancelling_shared_streams_stops_each_remaining_process() {
     let cancel = Cancel::default();
     let start = || Stream::spawn_cancellable(&mut sh("exec sleep 30"), &cancel).unwrap();
