@@ -1,14 +1,40 @@
 //! 本机命令的 Windows 作业对象。进程号可以被复用，作业句柄始终只指向原来的一组进程。
 
 use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
-use std::process::Child;
+use std::os::windows::process::CommandExt;
+use std::process::{Child, Command};
+use std::sync::OnceLock;
 
+use windows_sys::Win32::Foundation::{HANDLE, NTSTATUS, RtlNtStatusToDosError};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
     SetInformationJobObject, TerminateJobObject,
 };
-use windows_sys::Win32::System::Threading::TerminateProcess;
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED, TerminateProcess};
+
+type ResumeProcess = unsafe extern "system" fn(HANDLE) -> NTSTATUS;
+
+/// 稳定版标准库不提供主线程句柄。按需解析系统的进程恢复入口，不支持时仍可正常启动命令。
+#[allow(unsafe_code)]
+fn resume_process() -> Option<ResumeProcess> {
+    static RESUME: OnceLock<Option<ResumeProcess>> = OnceLock::new();
+    *RESUME.get_or_init(|| {
+        // SAFETY: ntdll 随进程加载，函数地址在进程存续期间有效，签名与 NtResumeProcess 一致。
+        unsafe {
+            let module = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
+            if module.is_null() {
+                return None;
+            }
+            let address = GetProcAddress(module, c"NtResumeProcess".as_ptr().cast())?;
+            Some(std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                ResumeProcess,
+            >(address))
+        }
+    })
+}
 
 /// 命令及其派生的进程。系统不允许嵌套作业时保留命令本身的句柄。
 #[derive(Debug)]
@@ -21,12 +47,45 @@ enum Target {
 }
 
 impl ProcessJob {
-    /// 在命令启动后立即登记。正常结束时只关闭句柄，允许已脱离管道的辅助程序继续运行。
+    /// 在命令派生子进程前将它加入作业。正常结束时允许已脱离管道的辅助程序继续运行。
     ///
     /// # Errors
     ///
-    /// 无法建立作业且无法复制进程句柄时返回系统错误。
-    pub fn attach(child: &Child) -> std::io::Result<Self> {
+    /// 无法启动、保留进程句柄或恢复执行时返回系统错误，并回收尚未运行的命令。
+    #[allow(unsafe_code)]
+    pub fn spawn(command: &mut Command) -> std::io::Result<(Child, Self)> {
+        let resume = resume_process();
+        let flags = if resume.is_some() {
+            CREATE_SUSPENDED
+        } else {
+            0
+        };
+        let result = command.creation_flags(CREATE_NO_WINDOW | flags).spawn();
+        command.creation_flags(CREATE_NO_WINDOW);
+        let mut child = result?;
+        let attached = Self::attach(&child).and_then(|job| {
+            if let Some(resume) = resume {
+                // SAFETY: 句柄属于刚创建的挂起进程，调用期间一直有效。
+                let status = unsafe { resume(child.as_raw_handle()) };
+                if status < 0 {
+                    // SAFETY: status 是系统调用返回的 NTSTATUS。
+                    let error = unsafe { RtlNtStatusToDosError(status) };
+                    return Err(std::io::Error::from_raw_os_error(error as i32));
+                }
+            }
+            Ok(job)
+        });
+        match attached {
+            Ok(job) => Ok((child, job)),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(error)
+            }
+        }
+    }
+
+    fn attach(child: &Child) -> std::io::Result<Self> {
         if let Some(job) = Self::create(child, false) {
             return Ok(job);
         }

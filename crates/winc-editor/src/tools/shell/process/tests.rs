@@ -56,15 +56,18 @@ fn large_input_and_output_do_not_deadlock() {
 fn timeouts_kill_the_whole_group() {
     let dir = scratch("timeout");
     let pid = dir.join("pid");
-    let script = format!("sleep 30 & echo $! > '{}'; wait", pid.display());
+    let script = format!("sleep 30 & echo $! > '{}'; echo ready; wait", pid.display());
     let started = Instant::now();
-    let result = run(
+    let (result, [stdout, _]) = run_local(
         &mut sh(&script),
-        Vec::new(),
+        Feed::Once(Vec::new()),
         Duration::from_millis(300),
         &Cancel::default(),
+        [None, None],
+        [Some(MAX_OUTPUT); 2],
     );
     assert!(matches!(result, Err(RunError::Timeout)), "{result:?}");
+    assert_eq!(stdout, b"ready\n");
     assert!(started.elapsed() < Duration::from_secs(3));
     assert!(
         gone(&std::fs::read_to_string(&pid).unwrap()),
@@ -74,16 +77,17 @@ fn timeouts_kill_the_whole_group() {
 
 #[test]
 fn dropping_a_stream_stops_descendants_after_the_launcher_exits() {
-    let mut stream = Stream::spawn(&mut sh("sleep 5 >&2 & echo $!")).unwrap();
+    let mut stream = Stream::spawn(&mut sh("sleep 5 >&2 & echo $$ $!")).unwrap();
     // 读到第一条记录后让启动程序先退出，后台进程仍持有标准错误。
     let (pid, _) = stream
         .read_records(b'\n', 1, Duration::from_secs(2))
         .unwrap();
-    let pid = String::from_utf8(pid).unwrap();
-    thread::sleep(Duration::from_millis(100));
-    assert!(alive(&pid));
+    let pids = std::str::from_utf8(&pid).unwrap();
+    let (launcher, pid) = pids.split_once(' ').unwrap();
+    wait_for_exit(launcher.parse().unwrap()).unwrap();
+    assert!(alive(pid));
     drop(stream);
-    assert!(gone(&pid));
+    assert!(gone(pid));
 }
 
 #[test]
@@ -119,20 +123,31 @@ fn output_held_by_an_escaped_process_times_out_and_forgets_the_pid() {
     let pid = dir.join("pid");
     // `set -m` 使后台任务自成进程组，`&` 返回前已设好，不必等子进程启动；`dash` 不支持，
     // 因此用 `bash`。
-    let script = format!("set -m; sleep 30 & echo $! > '{}'", pid.display());
+    let script = format!("set -m; sleep 4 & echo $! > '{}'", pid.display());
     let mut command = Command::new("/bin/bash");
     command.args(["-c", &script]).stderr(Stdio::piped());
     let cancel = Cancel::default();
-    let result = run(
-        &mut command,
-        Vec::new(),
-        Duration::from_millis(400),
-        &cancel,
-    );
+    let timeout = Duration::from_millis(400);
+    let cleanup = || {
+        let escaped = std::fs::read_to_string(&pid).unwrap();
+        let _ = Command::new("kill").args(["-9", escaped.trim()]).status();
+    };
+    let result = run(&mut command, Vec::new(), timeout, &cancel);
+    cleanup();
     assert!(matches!(result, Err(RunError::Timeout)), "{result:?}");
     assert!(cancel.lock().groups.is_empty());
-    let escaped = std::fs::read_to_string(&pid).unwrap();
-    let _ = Command::new("kill").args(["-9", escaped.trim()]).status();
+
+    let mut stream = Stream::spawn_cancellable(&mut command, &cancel).unwrap();
+    let start = Instant::now();
+    let result = stream.read_records(b'\n', 1, timeout);
+    let elapsed = start.elapsed();
+    cleanup();
+    assert!(
+        matches!(result, Err(StreamError::Run(RunError::Timeout))),
+        "{result:?}"
+    );
+    assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+    assert!(cancel.lock().groups.is_empty());
 }
 
 #[test]

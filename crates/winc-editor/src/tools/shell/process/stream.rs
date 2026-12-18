@@ -36,19 +36,21 @@ pub(crate) struct Stream {
 /// 程序在哪里运行。
 enum Source {
     /// 本机的子进程。
-    Local {
-        child: Child,
-        stdout: BufReader<ChildStdout>,
-        /// 在另一个线程上读完的标准错误（最多 [`MAX_OUTPUT`] 字节）：程序退出以后用来说明失败
-        /// 的原因。
-        ///
-        /// 不同时读，程序写满标准错误的管道时会停住，标准输出也就读不到了。
-        stderr: mpsc::Receiver<Vec<u8>>,
-        /// 已登记的进程组：取消时终止程序，读取的一端随即读到文件结尾。
-        registration: Option<Registration>,
-    },
+    Local(Option<Local>),
     /// 远端主机上的命令。
     Remote(BufReader<winc_backend::remote::Running>),
+}
+
+struct Local {
+    child: Child,
+    stdout: BufReader<Output>,
+    /// 在另一个线程上读完的标准错误（最多 [`MAX_OUTPUT`] 字节）：程序退出以后用来说明失败
+    /// 的原因。
+    ///
+    /// 不同时读，程序写满标准错误的管道时会停住，标准输出也就读不到了。
+    stderr: mpsc::Receiver<Vec<u8>>,
+    /// 已登记的进程组：取消时终止程序，读取的一端随即读到文件结尾。
+    registration: Registration,
 }
 
 /// 从 `reader` 读取以 `separator` 结尾的记录追加到 `out`，直到读够 `count` 条或输出结束
@@ -117,10 +119,17 @@ impl Stream {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let (mut child, registration) = super::spawn(command, cancel)?;
-        let stdout =
-            BufReader::new(child.stdout.take().ok_or_else(|| {
-                RunError::Spawn(io::Error::other(t!("editor-process-no-stdout")))
-            })?);
+        let pipe = child
+            .stdout
+            .take()
+            .ok_or_else(|| RunError::Spawn(io::Error::other(t!("editor-process-no-stdout"))))?;
+        #[cfg(unix)]
+        let pipe = Output {
+            pipe,
+            deadline: Instant::now(),
+            cancel: cancel.clone(),
+        };
+        let stdout = BufReader::new(pipe);
         let (sender, stderr) = mpsc::channel();
         if let Some(pipe) = child.stderr.take() {
             thread::spawn(move || {
@@ -130,12 +139,12 @@ impl Stream {
             });
         }
         Ok(Self {
-            source: Source::Local {
+            source: Source::Local(Some(Local {
                 child,
                 stdout,
                 stderr,
-                registration: Some(registration),
-            },
+                registration,
+            })),
             eof: false,
         })
     }
@@ -155,17 +164,12 @@ impl Stream {
         timeout: Duration,
     ) -> Result<(Vec<u8>, bool), StreamError> {
         let deadline = Instant::now() + timeout;
-        let mut out = Vec::new();
-        let (child, stdout, stderr, registration) = match &mut self.source {
-            Source::Local {
-                child,
-                stdout,
-                stderr,
-                registration,
-            } => (child, stdout, stderr, registration),
+        let slot = match &mut self.source {
+            Source::Local(slot) => slot,
             Source::Remote(running) => {
                 // 远端的命令没有本机的进程可以终止：到时读取返回超时，释放时通知远端结束它。
                 running.get_mut().read_until(Some(deadline));
+                let mut out = Vec::new();
                 let failed = read_some(running, separator, count, &mut out, &mut self.eof);
                 return match failed {
                     Some(e) if e.kind() == io::ErrorKind::TimedOut => {
@@ -182,106 +186,126 @@ impl Stream {
                 };
             }
         };
-        let Some(active) = registration.as_ref() else {
-            return Ok((out, true));
+        let Some(mut local) = slot.take() else {
+            return Ok((Vec::new(), true));
         };
-        let group = active.group.clone();
-        // 本批的时限包含输出读完后等待命令退出的时间。
-        let (done, wait) = mpsc::channel::<()>();
-        let watchdog = thread::spawn(move || {
-            let expired = matches!(
-                wait.recv_timeout(deadline.saturating_duration_since(Instant::now())),
-                Err(mpsc::RecvTimeoutError::Timeout)
-            );
-            if expired {
-                group.kill();
+        let (stdout, out, eof) = match read_local(local.stdout, separator, count, deadline) {
+            Ok(batch) => batch,
+            Err(error) => {
+                stop(local.child, local.registration);
+                return Err(StreamError::Run(match error.kind() {
+                    io::ErrorKind::TimedOut => RunError::Timeout,
+                    _ => RunError::Spawn(error),
+                }));
             }
-            expired
-        });
-
-        let failed = read_some(stdout, separator, count, &mut out, &mut self.eof);
-        let finished = (self.eof && failed.is_none()).then(|| {
-            // 在定时线程和取消句柄停止发信号之前保留组长的进程号。
-            #[cfg(unix)]
-            wait_for_exit(child)?;
-            #[cfg(windows)]
-            child.wait()?;
-
-            // 包装程序可能留下持有标准错误的子进程。终止后仍收取管道中已有的诊断。
-            let remaining = || {
-                deadline
-                    .saturating_duration_since(Instant::now())
-                    .min(super::GRACE)
-            };
-            let bytes = stderr.recv_timeout(remaining()).or_else(|_| {
-                active.group.kill();
-                stderr.recv_timeout(remaining())
-            });
-            Ok::<_, io::Error>(bytes.unwrap_or_default())
-        });
-        drop(done);
-        if watchdog.join().unwrap_or(false) {
-            return Err(StreamError::Run(RunError::Timeout));
+        };
+        self.eof = eof;
+        if !eof {
+            local.stdout = stdout;
+            *slot = Some(local);
+            return Ok((out, false));
         }
-        if let Some(e) = failed {
-            return Err(StreamError::Run(RunError::Spawn(e)));
+        let (status, _, diagnostic) =
+            local
+                .registration
+                .finish::<()>(local.child, deadline, None, local.stderr);
+        if !status.map_err(StreamError::Run)?.success() {
+            return Err(StreamError::Exited(diagnostic));
         }
-        if let Some(result) = finished {
-            let diagnostic = result.map_err(|e| StreamError::Run(RunError::Spawn(e)))?;
-            drop(registration.take());
-            let status = child
-                .wait()
-                .map_err(|e| StreamError::Run(RunError::Spawn(e)))?;
-            if !status.success() {
-                return Err(StreamError::Exited(diagnostic));
-            }
-        }
-        Ok((out, self.eof))
+        Ok((out, true))
     }
 }
 
-/// 等待退出但不回收，避免在超时或取消期间复用进程组号。
-#[cfg(unix)]
-#[allow(unsafe_code)]
-fn wait_for_exit(child: &Child) -> io::Result<()> {
-    let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::uninit();
-    loop {
-        // SAFETY: 只等待本命令。info 指向可写的 siginfo_t，调用后不读取其中的字段。
-        let result = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                child.id(),
-                info.as_mut_ptr(),
-                libc::WEXITED | libc::WNOWAIT,
-            )
-        };
-        if result == 0 {
-            return Ok(());
-        }
-        let error = io::Error::last_os_error();
-        if error.kind() != io::ErrorKind::Interrupted {
-            return Err(error);
-        }
-    }
+fn stop(mut child: Child, registration: Registration) {
+    // 即使启动程序已经退出，同组子进程仍可能在运行。先终止整组，再回收组长。
+    registration.group.kill();
+    drop(registration);
+    let _ = child.wait();
 }
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        // 远端的命令由 `Running` 在释放时通知远端结束。
-        let Source::Local {
-            child,
-            registration,
-            ..
-        } = &mut self.source
-        else {
-            return;
+        if let Source::Local(slot) = &mut self.source
+            && let Some(local) = slot.take()
+        {
+            stop(local.child, local.registration);
+        }
+    }
+}
+
+#[cfg(windows)]
+type Output = ChildStdout;
+
+fn read_local(
+    mut stdout: BufReader<Output>,
+    separator: u8,
+    count: usize,
+    deadline: Instant,
+) -> io::Result<(BufReader<Output>, Vec<u8>, bool)> {
+    #[cfg(unix)]
+    {
+        stdout.get_mut().deadline = deadline;
+    }
+    let read = move || {
+        let mut data = Vec::new();
+        let mut eof = false;
+        if let Some(error) = read_some(&mut stdout, separator, count, &mut data, &mut eof) {
+            return Err(error);
+        }
+        Ok((stdout, data, eof))
+    };
+    #[cfg(unix)]
+    return read();
+    // Windows 的匿名管道不支持 poll；按批读取，只在本批完成后交还缓冲区。
+    #[cfg(windows)]
+    {
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = sender.send(read());
+        });
+        match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(result) => result,
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(io::ErrorKind::TimedOut.into()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(io::ErrorKind::BrokenPipe.into()),
+        }
+    }
+}
+
+/// 只有补充缓冲区时才等待管道，后台任务即使脱离了进程组也不能拖住本批读取。
+#[cfg(unix)]
+struct Output {
+    pipe: ChildStdout,
+    deadline: Instant,
+    cancel: Cancel,
+}
+
+#[cfg(unix)]
+impl Read for Output {
+    #[allow(unsafe_code)]
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        use std::os::fd::AsRawFd;
+
+        let mut fd = libc::pollfd {
+            fd: self.pipe.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
         };
-        let Some(active) = registration.take() else {
-            return;
-        };
-        // 即使启动程序已经退出，同组子进程仍可能在运行。先终止整组，再回收组长。
-        active.group.kill();
-        drop(active);
-        let _ = child.wait();
+        loop {
+            if self.cancel.is_cancelled() {
+                return Ok(0);
+            }
+            let left = self.deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            // 正常取消会关闭管道；管道仍被其他进程持有时也要及时响应。
+            let millis = left.as_millis().clamp(1, 100) as i32;
+            // SAFETY: fd 指向一个有效的 pollfd，期间管道由本线程独占。
+            match unsafe { libc::poll(&mut fd, 1, millis) } {
+                -1 => return Err(io::Error::last_os_error()),
+                0 => continue,
+                _ => return self.pipe.read(buf),
+            }
+        }
     }
 }

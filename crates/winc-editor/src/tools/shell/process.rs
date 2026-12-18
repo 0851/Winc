@@ -19,6 +19,7 @@ pub(crate) const MAX_OUTPUT: usize = 64 << 20;
 /// 程序退出后，等待其遗留的子进程释放输出管道的时长（200 毫秒，取自调参）；超时后终止进程组。
 const GRACE: Duration = Duration::from_millis(200);
 /// 启动程序最多尝试的次数（次，取自调参）。
+#[cfg(unix)]
 const SPAWN_TRIES: u32 = 5;
 
 /// 程序的运行结果：退出状态和捕获的输出。
@@ -72,7 +73,7 @@ struct CancelState {
 #[derive(Clone, Debug)]
 struct Group {
     #[cfg(unix)]
-    pid: u32,
+    pid: Arc<Mutex<Option<u32>>>,
     #[cfg(windows)]
     job: Arc<winc_backend::local::ProcessJob>,
 }
@@ -80,7 +81,7 @@ struct Group {
 impl Group {
     fn same(&self, other: &Self) -> bool {
         #[cfg(unix)]
-        return self.pid == other.pid;
+        return Arc::ptr_eq(&self.pid, &other.pid);
         #[cfg(windows)]
         return Arc::ptr_eq(&self.job, &other.job);
     }
@@ -88,9 +89,9 @@ impl Group {
     #[allow(unsafe_code)]
     fn kill(&self) {
         #[cfg(unix)]
-        // SAFETY: 命令自成一组，负的进程号表示向整组发信号；组已不存在时调用无效。
-        unsafe {
-            libc::kill(-(self.pid as libc::pid_t), libc::SIGKILL);
+        if let Some(pid) = *self.pid.lock().unwrap_or_else(PoisonError::into_inner) {
+            // SAFETY: 命令自成一组，持锁期间组长尚未回收，不会误用已复用的进程号。
+            unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
         }
         #[cfg(windows)]
         self.job.terminate();
@@ -129,38 +130,41 @@ impl Drop for Registration {
             .lock()
             .groups
             .retain(|group| !group.same(&self.group));
+        // 管道线程可能晚于命令返回，回收组长前先禁止它们再向进程组发信号。
+        #[cfg(unix)]
+        self.group
+            .pid
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
     }
 }
 
 /// 启动后立即登记，避免在设置管道和启动读取线程期间遗漏取消请求。
 fn spawn(command: &mut Command, cancel: &Cancel) -> Result<(Child, Registration), RunError> {
-    const TEXT_BUSY: i32 = 26;
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(command, 0);
-    #[cfg(windows)]
-    // CREATE_NO_WINDOW：从图形界面启动命令时不创建控制台窗口。
-    std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000);
     crate::wsl::drop_unset(command);
-    let mut tries = 1;
-    let mut child = loop {
-        match command.spawn() {
-            Err(e) if cfg!(unix) && e.raw_os_error() == Some(TEXT_BUSY) && tries < SPAWN_TRIES => {
-                std::thread::sleep(Duration::from_millis(10 * u64::from(tries)));
-                tries += 1;
-            }
-            result => break result.map_err(RunError::Spawn)?,
-        }
-    };
     #[cfg(unix)]
-    let group = Group { pid: child.id() };
+    let (mut child, group) = {
+        const TEXT_BUSY: i32 = 26;
+        std::os::unix::process::CommandExt::process_group(command, 0);
+        let mut tries = 1;
+        let child = loop {
+            match command.spawn() {
+                Err(e) if e.raw_os_error() == Some(TEXT_BUSY) && tries < SPAWN_TRIES => {
+                    thread::sleep(Duration::from_millis(10 * u64::from(tries)));
+                    tries += 1;
+                }
+                result => break result.map_err(RunError::Spawn)?,
+            }
+        };
+        let pid = Arc::new(Mutex::new(Some(child.id())));
+        (child, Group { pid })
+    };
     #[cfg(windows)]
-    let group = match winc_backend::local::ProcessJob::attach(&child) {
-        Ok(job) => Group { job: Arc::new(job) },
-        Err(error) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(RunError::Spawn(error));
-        }
+    let (mut child, group) = {
+        let (child, job) =
+            winc_backend::local::ProcessJob::spawn(command).map_err(RunError::Spawn)?;
+        (child, Group { job: Arc::new(job) })
     };
     let mut state = cancel.lock();
     if state.cancelled {
@@ -338,11 +342,8 @@ pub(crate) fn run_streaming(
         let _ = stderr_tx.send(Vec::new());
     }
 
-    let mut status = group.wait(child, deadline);
-    let stdout_res = group.collect(stdout_rx, deadline, &mut status);
-    let stderr = group.collect(stderr_rx, deadline, &mut status);
-
-    drop(registration);
+    let (status, stdout_res, stderr) =
+        registration.finish(child, deadline, Some(stdout_rx), stderr_rx);
     if cancel.is_cancelled() {
         return Err(RunError::Cancelled);
     }
@@ -357,7 +358,7 @@ pub(crate) fn run_streaming(
         });
     }
     let status = status?;
-    Ok((status, stderr.unwrap_or_default()))
+    Ok((status, stderr))
 }
 
 /// 交给程序的标准输入。
@@ -446,13 +447,9 @@ fn run_local(
         receiver
     });
 
-    let mut status = group.wait(child, deadline);
-    let outputs = readers.map(|receiver| {
-        group
-            .collect(receiver, deadline, &mut status)
-            .unwrap_or_default()
-    });
-    drop(registration);
+    let [stdout, stderr] = readers;
+    let (mut status, stdout, stderr) = registration.finish(child, deadline, Some(stdout), stderr);
+    let outputs = [stdout.unwrap_or_default(), stderr];
     if cancel.is_cancelled() {
         status = Err(RunError::Cancelled);
     } else if too_large.load(Ordering::Relaxed) {
@@ -461,36 +458,95 @@ fn run_local(
     (status, outputs)
 }
 
-impl Group {
-    /// 等待命令退出。超时时终止整组，回收仍由等待线程完成。
-    fn wait(&self, mut child: Child, deadline: Instant) -> Result<ExitStatus, RunError> {
-        let (sender, exited) = mpsc::channel();
-        thread::spawn(move || {
-            let _ = sender.send(child.wait());
-        });
-        match exited.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok(status) => status.map_err(RunError::Spawn),
-            Err(_) => {
-                self.kill();
-                let _ = exited.recv_timeout(GRACE);
-                Err(RunError::Timeout)
-            }
+/// 等待退出但不回收，避免在超时或取消期间复用进程组号。
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn wait_for_exit(pid: u32) -> io::Result<()> {
+    let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::uninit();
+    loop {
+        // SAFETY: 只等待本命令。info 指向可写的 siginfo_t，调用后不读取其中的字段。
+        let result = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid,
+                info.as_mut_ptr(),
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        if result == 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
         }
     }
+}
 
-    /// 命令已经退出，仍有子进程占用管道时终止它们，保留命令本身的退出状态。
+impl Registration {
+    /// 先等组长退出并收完两路输出，再注销并回收。超时时由等待线程负责回收。
+    fn finish<T>(
+        self,
+        child: Child,
+        deadline: Instant,
+        stdout: Option<mpsc::Receiver<T>>,
+        stderr: mpsc::Receiver<Vec<u8>>,
+    ) -> (Result<ExitStatus, RunError>, Option<T>, Vec<u8>) {
+        let (sender, exited) = mpsc::sync_channel(0);
+        thread::spawn(move || {
+            #[cfg(unix)]
+            let result = wait_for_exit(child.id());
+            #[cfg(windows)]
+            let mut child = child;
+            #[cfg(windows)]
+            let result = child.wait().map(|_| ());
+            if let Err(error) = sender.send((child, result)) {
+                let (mut child, _) = error.0;
+                let _ = child.wait();
+            }
+        });
+        let wait = deadline.saturating_duration_since(Instant::now());
+        let (child, mut status, deadline) = match exited.recv_timeout(wait) {
+            Ok((child, result)) => (Some(child), result.map_err(RunError::Spawn), deadline),
+            Err(_) => {
+                self.group.kill();
+                // 普通命令超时仍要收取管道里已有的内容，例如插件已经列出的候选项。
+                (None, Err(RunError::Timeout), Instant::now() + GRACE)
+            }
+        };
+        let stdout = stdout.and_then(|rx| self.group.collect(rx, deadline, &mut status));
+        let stderr = self
+            .group
+            .collect(stderr, deadline, &mut status)
+            .unwrap_or_default();
+        // 先注销，再回收或断开与等待线程的通道，保证它也不会提前回收组长。
+        drop(self);
+        let result = match child {
+            Some(mut child) => status.and(child.wait().map_err(RunError::Spawn)),
+            None => Err(RunError::Timeout),
+        };
+        (result, stdout, stderr)
+    }
+}
+
+impl Group {
+    /// 包装程序退出后，给仍持有管道的子进程留出收尾时间。终止后继续收取已有输出。
     fn collect<T>(
         &self,
         receiver: mpsc::Receiver<T>,
         deadline: Instant,
-        status: &mut Result<ExitStatus, RunError>,
+        status: &mut Result<(), RunError>,
     ) -> Option<T> {
-        if let Ok(value) = receiver.recv_timeout(GRACE) {
+        let left = || {
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(GRACE)
+        };
+        if let Ok(value) = receiver.recv_timeout(left()) {
             return Some(value);
         }
         self.kill();
-        let left = deadline.saturating_duration_since(Instant::now());
-        match receiver.recv_timeout(left.max(GRACE)) {
+        match receiver.recv_timeout(left()) {
             Ok(value) => Some(value),
             Err(_) => {
                 *status = Err(RunError::Timeout);
