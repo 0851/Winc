@@ -170,6 +170,7 @@ pub(super) const PROJECT_SECTIONS: &[(&str, &[Field])] = &[
     ("files", FILES),
     ("plugins", super::plugins::PROJECT_PLUGINS),
     ("lsp", PROJECT_LSP),
+    ("window", WINDOW),
 ];
 
 pub(super) fn user_only(key: &str) -> bool {
@@ -679,6 +680,16 @@ const TERMINAL: &[Field] = &[
         },
         write: |config| config.terminal_size.map(number),
     },
+    Field {
+        key: "lineHeight",
+        hint: Hint::Number,
+        read: |config, value, name, problems| {
+            let label = t!("config-label-line-height");
+            config.terminal_line_height =
+                read_number(value, name, Config::LINE_HEIGHT_RANGE, label, problems)
+        },
+        write: |config| config.terminal_line_height.map(number),
+    },
     weight_field!(terminal_font_weight),
     Field {
         key: "theme",
@@ -958,6 +969,8 @@ pub(super) mod hosts;
 use hosts::{hosts_json, read_env, read_hosts, read_trimmed};
 mod network;
 use network::NETWORK;
+mod window;
+use window::WINDOW;
 pub(super) mod servers;
 pub use servers::set_settings_sections;
 use servers::{LSP, PROJECT_LSP, string_map};

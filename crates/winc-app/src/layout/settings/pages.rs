@@ -287,6 +287,7 @@ impl SettingsPage {
                     vec![
                         S::PreviewOnClick,
                         S::CloseTabOnDoubleClick,
+                        S::RenameOnTabClick,
                         S::NewFileOnDoubleClick,
                         S::FullTabNames,
                         S::MaxTabs,
@@ -389,7 +390,12 @@ impl SettingsPage {
                     ),
                     group(
                         t!("settings-group-font"),
-                        vec![S::TerminalFont, S::TerminalSize, S::TerminalFontWeight],
+                        vec![
+                            S::TerminalFont,
+                            S::TerminalSize,
+                            S::TerminalLineHeight,
+                            S::TerminalFontWeight,
+                        ],
                     ),
                     group(
                         t!("settings-group-cursor"),
@@ -672,6 +678,7 @@ impl Setting {
             S::CursorBlinking | S::DragAndDrop | S::AutoPair(_) => SettingsPage::Editor,
             S::FullTabNames
             | S::CloseTabOnDoubleClick
+            | S::RenameOnTabClick
             | S::NewFileOnDoubleClick
             | S::MaxTabs
             | S::HttpResponseBeside => SettingsPage::Files,
@@ -726,9 +733,10 @@ impl Setting {
             S::TerminalShell | S::TerminalPosition | S::TerminalTabPosition | S::TerminalFont => {
                 SettingsPage::Terminal
             }
-            S::TerminalSize | S::TerminalFontWeight | S::TerminalCopyOnSelect => {
-                SettingsPage::Terminal
-            }
+            S::TerminalSize
+            | S::TerminalLineHeight
+            | S::TerminalFontWeight
+            | S::TerminalCopyOnSelect => SettingsPage::Terminal,
             S::TerminalRightClick
             | S::TerminalTheme
             | S::TerminalCursorStyle

@@ -409,13 +409,22 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let p = &*palette;
     let bar = app.layout.status;
     frame.surface(bar, p.frame_bg);
-    // Vim 模式的命令行与查找占用整行。
-    if app.vim_prompt_open() {
-        draw_command_line(app, frame);
+    // 隐藏时只剩窗口底边的边距；Vim 命令行临时占用这一行。
+    let prompt = app.vim_prompt_open();
+    if !prompt && !app.status_bar_shown() {
         return;
     }
-    // 隐藏时只剩窗口底边的边距，没有可以点击的项。
-    if !app.status_bar_shown() {
+    // 标识色只淡染状态栏内部，左右与卡片对齐，文字、图标和悬停态沿用主题配色。
+    if let Some(&rgb) = app
+        .editor
+        .root()
+        .and_then(|root| app.status.colors.get(root))
+    {
+        let band = bar.inset(ISLAND_MARGIN, ISLAND_GAP / 2.0);
+        frame.rect_clipped(band, RADIUS_ROW, Color::hex(rgb).alpha(0.16), bar);
+    }
+    if prompt {
+        draw_command_line(app, frame);
         return;
     }
     // 绘制各组时同时读取 `app`，因此过渡状态先移出，绘制结束后恢复。

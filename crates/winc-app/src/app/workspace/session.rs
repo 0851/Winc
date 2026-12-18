@@ -192,14 +192,68 @@ impl App {
                     self.request_close(request);
                 }
             }
-            // 没有打开目录时启动、尚未输入过内容的终端由该目录的终端替换，用过的保留。
-            None => {
-                if self.terminals_untouched() {
-                    self.close_all_terminal_tabs();
-                }
-                self.open_folder_now(&target);
+            // 没有打开目录时，窗口里带内容的未命名文档要问过才移入该目录。
+            None if self.window.handle.is_some() && self.has_unsaved_untitled() => {
+                self.ask_move_untitled(target);
             }
+            None => self.open_first_folder(&target),
         }
+    }
+
+    /// 窗口里是否有带未保存内容的未命名文档。
+    fn has_unsaved_untitled(&self) -> bool {
+        (self.editor.documents.iter()).any(crate::app::lifecycle::closing::is_unsaved_untitled)
+    }
+
+    /// 在没有打开目录的窗口中打开 `target`。
+    ///
+    /// 启动时开着、尚未输入过内容的终端由该目录的终端替换，用过的保留。窗口里的标签随目录一起
+    /// 保留，未命名文档的备份随之改放到该目录名下。
+    pub(in crate::app) fn open_first_folder(&mut self, target: &Path) {
+        if self.editor.root().is_some() {
+            self.switch_folder(target);
+            return;
+        }
+        if self.terminals_untouched() {
+            self.close_all_terminal_tabs();
+        }
+        self.open_folder_now(target);
+    }
+
+    /// 询问是否把窗口里的未命名文档移入要打开的目录 `target`。
+    ///
+    /// 选择「移入」时在此窗口打开目录，未命名文档成为该目录的文档。选择「新窗口」时在新窗口
+    /// 打开目录，未命名文档及其备份留在此窗口，不做任何改动。取消则什么都不做。
+    fn ask_move_untitled(&mut self, target: PathBuf) {
+        use crate::app::AlertButton;
+        use winc_i18n::t;
+
+        let count = (self.editor.documents.iter())
+            .filter(|doc| crate::app::lifecycle::closing::is_unsaved_untitled(doc))
+            .count();
+        let name = winc_editor::display_name(&target).into_owned();
+        let message = t!(
+            "workspace-move-untitled",
+            count = count,
+            name = name.as_str()
+        );
+        let detail = t!("workspace-move-untitled-detail", name = name.as_str());
+        let buttons = vec![
+            AlertButton::new(t!("workspace-move-untitled-move")),
+            AlertButton::new(t!("workspace-open-folder-new-window")),
+            AlertButton::cancel(t!("common-cancel")),
+        ];
+        self.show_alert(
+            &message,
+            &detail,
+            buttons,
+            None,
+            move |index, _| match index {
+                0 => Some(UserEvent::OpenFolderWithUntitled(target.clone())),
+                1 => Some(UserEvent::OpenFolderIn(target.clone(), true, false)),
+                _ => None,
+            },
+        );
     }
 
     /// 立即打开目录 `path` 并恢复该目录上次的标签，启动时新建的文件尚未修改时先关掉。
@@ -398,7 +452,7 @@ impl App {
         self.remember_workspace();
     }
 
-    /// 关闭目录并回到开始页；调用方须先关闭所有标签。
+    /// 关闭目录并回到开始页。调用方须先关闭所有标签，选择保留的未命名文档除外。
     ///
     /// 打开目录时为应对进程异常中止而记下的 `last` 一并清除：之后再中止，下次启动是开始页。
     pub(in crate::app) fn close_folder_now(&mut self) {
@@ -415,7 +469,8 @@ impl App {
         self.editor.workspace = None;
         self.prune_config_problems();
         self.disk.restoring = None;
-        // 标签都关了，没有要备份的：放开这个目录的备份锁（见 `release_folder_lock`）。
+        // 放开这个目录的备份锁（见 `release_folder_lock`）。留下的未命名文档之后备份到没有目录的
+        // 窗口名下。
         self.release_folder_lock();
         self.reset_folder_views();
         self.watch_folder();
@@ -431,6 +486,7 @@ impl App {
     /// 包括输入框和浮层、全局搜索结果、`⌘P` 面板的文件表、文件树的滚动位置和动画、
     /// 已关闭标签的记录（`⇧⌘T`）以及后退前进历史。
     fn reset_folder_views(&mut self) {
+        self.sync_terminal_labels();
         // 等文件树读好后要做的事（选中某一行等）属于旧目录。
         self.panels.tree.scans.forget_follow_ups();
         // 输入框和浮层中保存的行号、路径属于旧目录，在新目录中无效。

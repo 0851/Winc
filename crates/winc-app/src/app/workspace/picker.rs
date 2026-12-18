@@ -265,6 +265,7 @@ impl App {
     pub(in crate::app) fn close_picker(&mut self) {
         let form = self.picker_chooses_form_base();
         self.drop_symbols();
+        self.drop_workspace_symbols();
         self.end_goto_preview(false);
         self.overlays.picker.goto = None;
         self.overlays.picker.index.forget_query();
@@ -466,8 +467,8 @@ impl App {
         rect
     }
 
-    /// 面板是否按输入框的前缀切换内容（文件、`>` 命令、`@` 符号、`:` 位置）：位置浮窗和分支、
-    /// 位置、目录、语言、提示、Vim、远端等列表不按前缀切换。
+    /// 面板是否按输入框的前缀切换内容（文件、`>` 命令、`@` 符号、`#` 工作区符号、`:` 位置）：
+    /// 位置浮窗和分支、位置、目录、语言、提示、Vim、远端等列表不按前缀切换。
     pub(crate) fn picker_in_text_mode(&self) -> bool {
         let picker = &self.overlays.picker;
         picker.places.is_none()
@@ -486,6 +487,9 @@ impl App {
 
     /// 按输入框中的文字重新生成结果列表，每次键入都调用。
     pub(in crate::app) fn picker_refresh(&mut self) {
+        if !self.picker_lists_workspace_symbols() {
+            self.drop_workspace_symbols();
+        }
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
         self.overlays.picker.recent = 0;
@@ -543,6 +547,11 @@ impl App {
         if self.overlays.picker.vim_list.is_some() {
             self.drop_symbols();
             self.vim_list_refresh();
+            return;
+        }
+        if self.picker_lists_workspace_symbols() {
+            self.drop_symbols();
+            self.workspace_symbols_refresh();
             return;
         }
         if self.picker_lists_symbols() {
@@ -720,6 +729,7 @@ impl App {
 
         let files = !self.picker_lists_commands()
             && !self.picker_lists_symbols()
+            && !self.picker_lists_workspace_symbols()
             && !self.picker_lists_branches()
             && !self.picker_lists_locations()
             && !self.overlays.picker.folders
@@ -853,6 +863,10 @@ impl App {
         }
         if self.picker_lists_commands() {
             self.palette_accept();
+            return;
+        }
+        if self.picker_lists_workspace_symbols() {
+            self.workspace_symbols_accept();
             return;
         }
         if self.picker_lists_symbols() {

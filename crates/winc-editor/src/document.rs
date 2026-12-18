@@ -28,7 +28,7 @@ use crate::editing::cursors::others;
 use crate::editing::folding::{Folds, LineWindow, Tracked, WindowKey, WrapCancel, WrapKey};
 use crate::editing::long_lines::WholeLines;
 use crate::editing::modal::Marks;
-use crate::editing::scopes::{self, FoldRange, Scope, ScopeMemo};
+use crate::editing::scopes::{self, FoldRange, ImportRule, Scope, ScopeMemo};
 use crate::navigation::bookmarks::Bookmarks;
 use content::Content;
 use editorconfig::FileConfig;
@@ -404,8 +404,8 @@ pub enum DiskChange {
 /// 按（版本、Tab 宽度）缓存的列对齐结果；`None` 表示不对齐。
 type ColumnsCache = ((u64, usize), Option<Arc<Columns>>);
 
-/// 按（版本、Tab 宽度）缓存的整个文件可折叠的块，共享给每次折叠命令，不必复制。
-type FoldCache = ((u64, usize), Rc<[FoldRange]>);
+/// 按（版本、词法版本、Tab 宽度）缓存的整个文件可折叠的块，共享给每次折叠命令，不必复制。
+type FoldCache = ((u64, u64, usize), Rc<[FoldRange]>);
 
 /// 按列对齐 CSV、TSV 的文件大小上限（字节，2 MiB）。
 ///
@@ -590,8 +590,10 @@ pub struct Document {
     columns: Option<ColumnsCache>,
     /// 上一次测量列宽时的文字和各列宽度；文字变化时只重新测量改动的行。
     column_widths: Option<(ropey::Rope, ColumnWidths)>,
-    /// 整个文件可折叠的块，按（版本、Tab 宽度）缓存。
+    /// 整个文件可折叠的块，按（版本、词法版本、Tab 宽度）缓存。
     pub(crate) fold_cache: Option<FoldCache>,
+    /// 当前语言的导入折叠规则和它按版本缓存的查询结果。
+    pub(crate) import_rule: Option<ImportRule>,
     /// 粘滞滚动上一次向上查找的结果，键为（版本、Tab 宽度）；键不变时下一次直接复用。
     sticky_memo: ScopeMemo,
     /// 大文件需要的后台断行设置；`None` 表示当前的断行结果可用或不需要换行。
@@ -726,6 +728,7 @@ impl Document {
             columns: None,
             column_widths: None,
             fold_cache: None,
+            import_rule: None,
             sticky_memo: ScopeMemo::default(),
             wrap_wanted: None,
             wrap_pending: None,
@@ -1336,17 +1339,9 @@ impl Document {
 }
 
 /// 行首是否处于跨行结构中。
-pub(crate) fn starts_quoted(highlighter: &mut Highlighter, text: &Content, line: usize) -> bool {
+pub(crate) fn starts_quoted(highlighter: &mut Highlighter, text: &impl Lines, line: usize) -> bool {
     if highlighter.known_quoted(line).is_none() {
         highlighter.prepare(text, line);
-    }
-    highlighter.known_quoted(line).unwrap_or(false)
-}
-
-/// 同 [`starts_quoted`]，文本为整体载入内存的 `rope`。
-pub(crate) fn rope_starts_quoted(highlighter: &mut Highlighter, rope: &Rope, line: usize) -> bool {
-    if highlighter.known_quoted(line).is_none() {
-        highlighter.prepare(rope, line);
     }
     highlighter.known_quoted(line).unwrap_or(false)
 }

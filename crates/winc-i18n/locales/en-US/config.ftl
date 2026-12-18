@@ -9,7 +9,7 @@ config-lsp-server-suggest = { $message }. Did you mean “{ $suggestion }”?
 config-lsp-server-unknown-key = Unknown server setting { $key }, ignored. The server’s own options belong in { $settings }
 config-lsp-server-unknown-key-section = Unknown server setting { $key }, ignored. The server’s own options belong in settings. Put it in { $path }
 config-project-read-failed = Couldn’t read ({ $error }); ignored
-config-project-unsupported-key = Project settings support only format, files, plugins.active, lsp.servers and lsp.select. Ignored { $key }
+config-project-unsupported-key = Project settings support only format, files, plugins.active, lsp.servers, lsp.select and window.color. Ignored { $key }
 
 ## 用户主题（themes/*.json）。
 
@@ -32,6 +32,7 @@ config-run-template-note = Each entry requires name and command; args, cwd, and 
 
 config-theme-invalid = { $name } must be auto, dark, or light; ignored
 config-app-icon-invalid = { $name } is not a known app icon and was ignored
+config-window-color-invalid = { $name } must be a #RRGGBB color and was ignored
 config-render-whitespace-invalid = { $name } must be none, boundary, selection, leading, trailing, or all; ignored
 config-bracket-guides-invalid = { $name } must be false, true, or "active"; ignored
 config-cursor-style-invalid = { $name } must be line, block, or underline; ignored

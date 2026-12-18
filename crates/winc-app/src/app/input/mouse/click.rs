@@ -602,6 +602,7 @@ impl App {
                     let preview = self.preview_index() == Some(index);
                     let was_active = self.editor.active == Some(index);
                     let can_rename = !double
+                        && self.config.rename_on_tab_click != Some(false)
                         && !preview
                         && was_active
                         && self.window.focused

@@ -28,10 +28,22 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let ui_size = app.fonts.ui;
     let layout = app.plugin_input_layout_with(|text| frame.measure(Font::ui(ui_size), text));
     let p = &*app.palette;
-    let covered = frame.covered(layout.card, RADIUS_CARD);
-    frame.rect_except(app.layout.window, 0.0, p.scrim, covered);
-    draw_card_frame(frame, p, layout.card, RADIUS_CARD);
-    draw_card(app, frame, &layout);
+    let card = layout.card;
+    match app.motion.plugin_card.motion {
+        Some((true, clock)) => {
+            let fade = dialog_curve(true, clock).0;
+            frame.rect(app.layout.window, p.scrim.alpha(p.scrim.a * fade));
+        }
+        _ => {
+            let covered = frame.covered(card, RADIUS_CARD);
+            frame.rect_except(app.layout.window, 0.0, p.scrim, covered);
+        }
+    }
+    let origin = (card.x + card.w / 2.0, card.y + card.h / 2.0);
+    draw_pop_in(app, frame, Card::Plugin, (card, origin), |app, frame| {
+        draw_card_frame(frame, &app.palette, card, RADIUS_CARD);
+        draw_card(app, frame, &layout);
+    });
 }
 
 fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {

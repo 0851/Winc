@@ -111,6 +111,7 @@ impl Setting {
             | Setting::FontWeight
             | Setting::BackgroundOpacity
             | Setting::TerminalSize
+            | Setting::TerminalLineHeight
             | Setting::TerminalFontWeight
             | Setting::MarkdownSize
             | Setting::TabWidth
@@ -171,6 +172,7 @@ impl Setting {
             | Setting::StatusBar
             | Setting::FullTabNames
             | Setting::CloseTabOnDoubleClick
+            | Setting::RenameOnTabClick
             | Setting::NewFileOnDoubleClick
             | Setting::RestoreWindow
             | Setting::OpenFilesInNewWindow

@@ -98,6 +98,12 @@ workspace-open-folder-where-detail = Opening it in this window closes “{ $curr
 workspace-open-folder-this-window = This Window
 workspace-open-folder-new-window = New Window
 workspace-open-folder-attach = Add to This Project
+workspace-move-untitled = { $count ->
+        [one] Do you want to move the untitled document into “{ $name }”?
+       *[other] Do you want to move the { $count } untitled documents into “{ $name }”?
+    }
+workspace-move-untitled-detail = If you don’t move them, “{ $name }” opens in a new window and they stay in this window.
+workspace-move-untitled-move = Move
 
 ## Start page
 
@@ -262,6 +268,7 @@ workspace-stash-title = Stash Changes
 workspace-stash-placeholder = Message (optional)
 workspace-stash-hint = Includes untracked files · { common-key-enter } Stash
 workspace-picker-remote-hosts-placeholder = Select a host, or type user@host or host:folder
+workspace-picker-remote-terminal-placeholder = Select a host, or type user@host
 workspace-picker-remote-folders-placeholder = Type to filter folders, / to enter; paths work too
 workspace-picker-remote-connected = Connected
 workspace-picker-remote-connect = Connect to { $host }
@@ -432,6 +439,7 @@ workspace-picker-recently-used = Recently used
 workspace-picker-symbols-too-large = File too large to list symbols
 workspace-picker-no-symbols = No symbols found in this file
 workspace-picker-no-matching-symbols = No matching symbols
+workspace-picker-no-workspace-symbols = No running language server offers workspace symbols
 workspace-picker-folders-placeholder = Search by name or path…
 workspace-picker-languages-placeholder = Select a language…
 workspace-picker-wsl-placeholder = Select a WSL distribution…
@@ -643,6 +651,8 @@ workspace-close-save-many = { $count ->
     }
 workspace-close-save-all = Save All
 workspace-close-dont-save = Don’t Save
+workspace-close-keep-untitled = Keep Untitled
+workspace-close-keep-detail = Keep Untitled leaves the untitled documents open outside the folder.
 workspace-reopen-tab-none = No closed tabs to reopen
 
 ## Notices and window

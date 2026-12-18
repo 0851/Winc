@@ -360,6 +360,34 @@ fn a_push_refspec_maps_only_the_current_branch() {
     assert_eq!(upstream_target(&other, "main"), None);
 }
 
+/// 后台获取推进了远程跟踪分支，不能放宽预览时确认的强制推送条件。
+#[test]
+fn force_push_checks_the_previewed_tip_even_after_fetch() {
+    let Some(git) = real_git() else {
+        return;
+    };
+    let (work, remote) = three_lines("push-lease");
+    let target = Outgoing::To {
+        remote: "origin",
+        branch: "main",
+    };
+    let preview = || {
+        git.outgoing(&work, target, "HEAD", 1)
+            .unwrap()
+            .expected
+            .unwrap()
+    };
+    let before = preview();
+    push_from_peer("push-lease-peer", &remote, "peer.txt", "theirs");
+    sh(&work, &["fetch", "origin"]);
+    let after = preview();
+    let push = |oid: &str| git.push_to(&work, ("HEAD", "origin", "main"), false, false, Some(oid));
+    assert!(push(&before).is_err());
+    assert_eq!(sh(&remote, &["rev-parse", "main"]), after);
+    push(&after).unwrap();
+    assert_eq!(sh(&remote, &["rev-parse", "main"]), before);
+}
+
 /// 推到代码评审：对话框里写的完整引用名按原样推送；远程配置了通配的规则时，推送、发布都只把
 /// 当前分支推到规则给出的引用，不推其他分支、不建同名的分支，发布也不设上游。
 #[test]
@@ -369,7 +397,7 @@ fn review_refs_are_pushed_without_touching_branches() {
     };
     let (work, remote) = cloned("push-review");
     sh(&work, &["commit", "-q", "--allow-empty", "-m", "two"]);
-    git.push_to(&work, ("HEAD", "origin", "refs/for/dev"), false, true)
+    git.push_to(&work, ("HEAD", "origin", "refs/for/dev"), false, true, None)
         .unwrap();
     // 没有配置推送的引用时去向是上游分支。
     let target = git.push_destination(&work, None);

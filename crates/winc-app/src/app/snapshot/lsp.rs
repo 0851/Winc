@@ -66,7 +66,7 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
             edits='"documentFormattingProvider":true,"documentRangeFormattingProvider":true,"renameProvider":{"prepareProvider":true}'
             fix='"codeActionProvider":{"resolveProvider":true},"executeCommandProvider":{"commands":["sample.fix"]}'
             cards='"hoverProvider":true,"documentHighlightProvider":true,"completionProvider":{"resolveProvider":true,"triggerCharacters":["."]},"signatureHelpProvider":{"triggerCharacters":["(",","]}'
-            symbols='"documentSymbolProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":["parameter","function"],"tokenModifiers":[]},"full":{"delta":true},"range":true}'
+            symbols='"workspaceSymbolProvider":true,"documentSymbolProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":["parameter","function"],"tokenModifiers":[]},"full":{"delta":true},"range":true}'
             inlays=''
             [ "$fail" = inlay ] && inlays=',"inlayHintProvider":{"resolveProvider":true}'
             [ "$fail" = pull ] && inlays=',"diagnosticProvider":{"identifier":"fake","interFileDependencies":false,"workspaceDiagnostics":false}'
@@ -170,6 +170,9 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
             else
                 send "{\"jsonrpc\":\"2.0\",\"id\":\"apply-1\",\"method\":\"workspace/applyEdit\",\"params\":{\"edit\":{\"changes\":{\"$uri\":$edit}}}}"
             fi
+            ;;
+        *'"method":"workspace/symbol"'*)
+            reply "[{\"name\":\"main\",\"kind\":12,\"location\":{\"uri\":\"$uri\",\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":7}}}}]"
             ;;
         *'"method":"textDocument/documentSymbol"'*)
             reply '[{"name":"Server symbol","kind":12,"range":{"start":{"line":0,"character":0},"end":{"line":2,"character":1}},"selectionRange":{"start":{"line":0,"character":3},"end":{"line":0,"character":7}}}]'

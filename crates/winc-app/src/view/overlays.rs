@@ -204,7 +204,7 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
                 "workspace-picker-commands",
                 count = app_mut.overlays.picker.hits.len()
             )
-        } else if app_mut.picker_lists_symbols() {
+        } else if app_mut.picker_lists_symbols() || app_mut.picker_lists_workspace_symbols() {
             t!(
                 "workspace-picker-symbols",
                 count = app_mut.overlays.picker.hits.len()
@@ -251,6 +251,9 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     } else if app.overlays.picker.remote.is_some() {
         match app.remote_picker_host() {
             Some(_) => t!("workspace-picker-remote-folders-placeholder"),
+            None if app.remote_picker_for_terminal() => {
+                t!("workspace-picker-remote-terminal-placeholder")
+            }
             None => t!("workspace-picker-remote-hosts-placeholder"),
         }
     } else if let Some(list) = &app.overlays.picker.vim_list {
@@ -321,6 +324,10 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.picker_lists_symbols() {
         draw_symbol_rows(app, frame, &parts);
+        return;
+    }
+    if app.picker_lists_workspace_symbols() {
+        draw_workspace_symbol_rows(app, frame, &parts);
         return;
     }
     // 没有打开目录、也没有写出存在的文件：说明可以输入完整路径或命令。
@@ -1003,6 +1010,61 @@ fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         let room = (right - x - 8.0 - 16.0).max(0.0);
         if !symbols.indented
             && let Some(container) = &symbol.container
+            && room > 20.0
+        {
+            let container = ellipsize(frame, container, app.fonts.ui_small, room);
+            ui_text_small(frame, app, x + 8.0, row, &container, p.text_dim, clip);
+        }
+    }
+}
+
+/// 绘制工作区符号列表：与大纲相同的种类图标，名称，其后是淡色的所属容器，右侧是淡色的文件
+/// 路径（相对工作区）。没有服务器提供工作区符号时只写一行说明。
+fn draw_workspace_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    let p = &*app.palette;
+    let list = parts.list;
+    let hits = &app.overlays.picker.hits;
+    if app.workspace_symbols_unavailable() || hits.is_empty() {
+        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
+        if app.workspace_symbols_unavailable() {
+            let message = t!("workspace-picker-no-workspace-symbols");
+            ui_text(
+                frame,
+                app,
+                list.x + PICKER_TEXT_X,
+                row,
+                message,
+                p.text_dim,
+                list,
+            );
+        }
+        return;
+    }
+    let scroll = drawn_scroll(app.overlays.picker.scroll);
+    for i in parts.visible(scroll, hits.len()) {
+        let Some(item) = app.workspace_symbol_row(hits[i]) else {
+            continue;
+        };
+        let row = parts.row(i, scroll);
+        let clip = row.intersect(list);
+        draw_pick_row(app, frame, row, i, clip);
+
+        let cy = icon_center_y(app, row, app.fonts.ui);
+        let (glyph, color) = workspace::outline::symbol_look(p, item.kind);
+        icons::symbol(frame, (row.x + PICKER_ICON_X, cy - 7.5), glyph, color, clip);
+
+        // 路径最多占行宽的一半，名称和容器使用其余的位置。
+        let path_room = (row.w / 2.0 - 14.0).max(0.0);
+        let path = ellipsize(frame, &item.path, app.fonts.ui_small, path_room);
+        let right = row.right() - 14.0 - frame.measure(Font::ui(app.fonts.ui_small), &path);
+        ui_text_small(frame, app, right, row, &path, p.text_dim, clip);
+
+        let name_x = row.x + PICKER_TEXT_X;
+        let room = (right - name_x - 16.0).max(0.0);
+        let name = ellipsize(frame, item.name, app.fonts.ui, room);
+        let x = ui_text(frame, app, name_x, row, &name, p.text, clip);
+        let room = (right - x - 8.0 - 16.0).max(0.0);
+        if let Some(container) = item.container
             && room > 20.0
         {
             let container = ellipsize(frame, container, app.fonts.ui_small, room);

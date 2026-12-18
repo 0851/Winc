@@ -89,6 +89,9 @@ workspace-open-folder-where-detail = 在此窗口中打开将关闭「{ $current
 workspace-open-folder-this-window = 此窗口
 workspace-open-folder-new-window = 新窗口
 workspace-open-folder-attach = 添加到此项目
+workspace-move-untitled = 要把 { $count } 个未命名文档移入「{ $name }」吗？
+workspace-move-untitled-detail = 不移入时，「{ $name }」将在新窗口中打开，这些文档留在此窗口。
+workspace-move-untitled-move = 移入
 
 ## 开始页
 
@@ -211,6 +214,7 @@ workspace-stash-title = 储藏更改
 workspace-stash-placeholder = 说明（可选）
 workspace-stash-hint = 含未跟踪的文件 · { common-key-enter } 储藏
 workspace-picker-remote-hosts-placeholder = 选择主机，或输入 用户@主机、主机:目录
+workspace-picker-remote-terminal-placeholder = 选择主机，或输入 用户@主机
 workspace-picker-remote-folders-placeholder = 输入目录名筛选，/ 进入；也可输入路径
 workspace-picker-remote-connected = 已连接
 workspace-picker-remote-connect = 连接到 { $host }
@@ -357,6 +361,7 @@ workspace-picker-recently-used = 最近使用
 workspace-picker-symbols-too-large = 文件过大，无法列出符号
 workspace-picker-no-symbols = 此文件中未找到符号
 workspace-picker-no-matching-symbols = 无匹配的符号
+workspace-picker-no-workspace-symbols = 没有运行中的语言服务器提供工作区符号
 workspace-picker-folders-placeholder = 按名称或路径查找…
 workspace-picker-languages-placeholder = 选择语言…
 workspace-picker-wsl-placeholder = 选择 WSL 发行版…
@@ -543,6 +548,8 @@ workspace-close-more-files = ……还有 { $count } 个文件
 workspace-close-save-many = 要保存对以下 { $count } 个文件的修改吗？
 workspace-close-save-all = 全部保存
 workspace-close-dont-save = 不保存
+workspace-close-keep-untitled = 保留为未命名
+workspace-close-keep-detail = 选择「保留为未命名」将让未命名文档留在目录之外，继续在此窗口中打开。
 workspace-reopen-tab-none = 无可重新打开的标签页
 
 ## 提示和窗口

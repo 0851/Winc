@@ -383,6 +383,13 @@ git-undo-commit-confirm-button = 復原提交
 git-force-push-confirm = 要強制推送「{ $branch }」嗎？
 git-force-push-confirm-detail = 上游的 { $count } 個提交將被本機改寫後的版本替換。若上游已有其他新提交，推送將被拒絕。
 git-force-push-confirm-button = 強制推送
+git-force-push-to-confirm = 要強制推送到「{ $remote }/{ $target }」嗎？
+git-force-push-to-confirm-detail =
+    將用「{ $source }」覆蓋遠端分支，可能遺失遠端獨有的提交。
+    若遠端分支與預覽不符，Git 將拒絕推送。
+git-force-push-create-detail =
+    將從「{ $source }」建立遠端分支。
+    若分支已存在，Git 將拒絕推送。
 git-push-confirm-publish-button = 釋出
 git-push-confirm-review = 檢視提交
 git-push-confirm-more = 另有 { $count } 個提交
@@ -398,6 +405,8 @@ git-push-form-branch = 分支
 git-push-form-commits = 提交
 git-push-form-tags = 推送標籤
 git-push-form-tags-hint = 本機的全部標籤
+git-push-form-force = 強制推送
+git-push-form-force-hint = --force-with-lease
 git-push-form-pushing = 正在推送…
 git-push-form-nothing = 沒有新的提交
 git-push-form-branch-invalid = 分支名無效

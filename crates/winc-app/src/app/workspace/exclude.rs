@@ -83,8 +83,12 @@ impl App {
 
     /// 按已知的项目配置为 `root` 登记规则，返回规则是否与之前不同。
     fn apply_exclude(&mut self, root: &Path) -> bool {
-        let project = if winc_backend::is_remote(root) {
-            (self.remote_project(root)).and_then(|config| config.files_exclude.clone())
+        let (project, color) = if winc_backend::is_remote(root) {
+            let config = self.remote_project(root);
+            (
+                config.and_then(|config| config.files_exclude.clone()),
+                config.and_then(|config| config.window_color),
+            )
         } else {
             let started = self.lsp_enabled().then(std::time::SystemTime::now);
             let mut read = Config::load_project(root);
@@ -116,8 +120,15 @@ impl App {
                     );
                 }
             }
-            config.and_then(|c| c.files_exclude)
+            config.map_or((None, None), |c| (c.files_exclude, c.window_color))
         };
+        let previous = match color {
+            Some(rgb) => self.status.colors.insert(root.to_owned(), rgb),
+            None => self.status.colors.remove(root),
+        };
+        if previous != color {
+            self.request_redraw();
+        }
         let patterns = match (&self.config.files_exclude, project) {
             (None, None) => None,
             (user, project) => {

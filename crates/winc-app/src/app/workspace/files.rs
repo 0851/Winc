@@ -289,22 +289,6 @@ impl App {
         winc_backend::is_remote(path) || winc_backend::fs::exists(path)
     }
 
-    /// 终端输出中的路径 `path` 是否可以作为跳转的目标；`numbered` 表示它带有行号。
-    ///
-    /// 远端的路径查不到时不能把每个像路径的词都当作文件：只认打开的目录之内、带行号的位置
-    /// （编译器的报错）。
-    pub(in crate::app) fn terminal_target(&self, path: &Path, numbered: bool) -> bool {
-        if !winc_backend::is_remote(path) {
-            return winc_backend::fs::exists(path);
-        }
-        let inside = || {
-            self.editor
-                .root()
-                .is_some_and(|root| path.starts_with(root))
-        };
-        self.known_folder(path).is_some() || numbered && inside()
-    }
-
     /// 打开文件或目录 `path`；`preview` 为真时在预览标签中打开文件（见 [`Self::preview_path`]），
     /// `new` 为真时文件不存在则打开新文件（见 [`Self::open_path_or_new`]）。
     pub(super) fn open_file(

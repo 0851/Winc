@@ -285,6 +285,9 @@ impl Hub {
             && !server.users.contains(&owner)
         {
             server.users.push(owner);
+            if server.live() && server.caps.is_some() {
+                self.post(owner, Delivery::Changed(key.clone()));
+            }
         }
     }
 
@@ -714,7 +717,8 @@ impl Hub {
             Request::Interactive(
                 InteractiveRequest::Execute(_)
                 | InteractiveRequest::Rename { .. }
-                | InteractiveRequest::Diagnostics(_),
+                | InteractiveRequest::Diagnostics(_)
+                | InteractiveRequest::WorkspaceSymbols(_),
             ) => super::features::WORKSPACE_REQUEST_TIMEOUT,
             _ => super::features::REQUEST_TIMEOUT,
         };
@@ -725,6 +729,13 @@ impl Hub {
             server.editor = Some(owner);
         }
         Some(id)
+    }
+
+    /// 服务器重启后请求编号会复用，只取消原进程上的请求。
+    pub(super) fn cancel_current(&mut self, key: &ServerKey, wake: u64, id: RequestId) {
+        if self.get(key).is_some_and(|server| server.wake == wake) {
+            self.cancel(key, id);
+        }
     }
 
     /// 取消请求，之后到达的应答不再交给窗口。

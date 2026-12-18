@@ -52,6 +52,8 @@ enum Purpose {
     /// 选本机的目录，交给面板种类 `Pick` 原来的流程（见 [`App::browse_local_folders`]）。
     #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
     Pick(Pick),
+    /// 选主机，在其上新建终端：只有主机阶段（见 [`App::open_terminal_host_picker`]）。
+    Terminal,
 }
 
 /// 选定目录的说法，决定第一行的文字和按键提示。
@@ -65,7 +67,7 @@ enum Verb {
 impl Purpose {
     fn verb(&self) -> Verb {
         match self {
-            Purpose::Open => Verb::Open,
+            Purpose::Open | Purpose::Terminal => Verb::Open,
             Purpose::Add => Verb::Add,
             Purpose::Pick(Pick::AddFolder) => Verb::Add,
             Purpose::Pick(
@@ -302,6 +304,12 @@ impl App {
         self.show_remote_picker(Stage::Hosts, Purpose::Open);
     }
 
+    /// 打开选主机的面板（命令「在 SSH 主机上新建终端」）：选定的主机连接后在其主目录新建终端。
+    pub(in crate::app) fn open_terminal_host_picker(&mut self) {
+        super::refresh_hosts();
+        self.show_remote_picker(Stage::Hosts, Purpose::Terminal);
+    }
+
     /// 打开面板的目录阶段（连接主机之后）：浏览 `target` 上的目录；`home` 是主目录。
     ///
     /// 从本次运行中最后浏览的目录开始，没有时从最近列表中这台主机上最近打开的目录开始，都
@@ -453,7 +461,7 @@ impl App {
         };
         let purpose = list.purpose.clone();
         let rows = match &mut list.stage {
-            Stage::Hosts => self.host_rows(&typed),
+            Stage::Hosts => self.host_rows(&typed, matches!(purpose, Purpose::Terminal)),
             Stage::Browse { target, home, dir } => {
                 // 只解析目录前缀之后新输入的路径；替换整个输入框时则从头解析。最后一个 `/` 之前
                 // 是要进入的目录，之后的用来筛选。
@@ -488,7 +496,9 @@ impl App {
     }
 
     /// 主机阶段的各行：输入中明确写出的目标、最近的远端目录、已连接和已配置的主机。
-    fn host_rows(&self, typed: &str) -> Vec<Row> {
+    ///
+    /// `terminal` 为真时是为新建终端选主机：不列出最近的目录，输入中的目录部分忽略。
+    fn host_rows(&self, typed: &str, terminal: bool) -> Vec<Row> {
         let needle = typed.trim().to_lowercase();
         let fits = |text: &str| needle.is_empty() || text.to_lowercase().contains(&needle);
         let mut rows = Vec::new();
@@ -510,7 +520,7 @@ impl App {
                 continue;
             };
             let full = winc_backend::display(folder).unwrap_or_default();
-            if fits(&full) {
+            if fits(&full) && !terminal {
                 rows.push(Row {
                     title: winc_editor::display_name(folder).into_owned(),
                     detail: full,
@@ -567,15 +577,21 @@ impl App {
             && (!folder.is_empty() || !known(target.as_str()))
         {
             let explicit = typed.contains(['@', ':']);
+            let host = if terminal {
+                target.as_str()
+            } else {
+                typed.trim()
+            };
+            let title = t!("workspace-picker-remote-connect", host = host);
             let (hint, action) = match folder {
-                "" => (
+                folder if folder.is_empty() || terminal => (
                     Some(t!("workspace-picker-remote-hint-edit")),
                     RowAction::Host(target),
                 ),
                 folder => (None, RowAction::Destination(target, folder.to_owned())),
             };
             let row = Row {
-                title: t!("workspace-picker-remote-connect", host = typed.trim()),
+                title,
                 detail: String::new(),
                 icon: RowIcon::Host,
                 removable: false,
@@ -726,6 +742,12 @@ impl App {
         }
     }
 
+    /// 面板是否在为新建终端选主机。
+    pub(crate) fn remote_picker_for_terminal(&self) -> bool {
+        (self.overlays.picker.remote.as_ref())
+            .is_some_and(|list| matches!(list.purpose, Purpose::Terminal))
+    }
+
     /// 执行选中的一行。按住 `⌘`（其他系统是 `Ctrl`）时直接打开选中的目录，不进入。
     pub(in crate::app) fn remote_picker_accept(&mut self) {
         let Some(list) = self.overlays.picker.remote.as_ref() else {
@@ -752,6 +774,7 @@ impl App {
                 self.reopen_remote(&folder);
             }
             (RowAction::NewHost, _) => {
+                self.set_dialog_after();
                 self.close_picker();
                 self.open_connect_dialog("", "", false);
             }
@@ -798,12 +821,25 @@ impl App {
                 self.on_picked(kind, Some(located(target.as_ref(), &path)));
             }
             // 打开和添加只用于远端主机。
-            (Purpose::Open | Purpose::Add, None) => {}
+            (Purpose::Open | Purpose::Add | Purpose::Terminal, None)
+            | (Purpose::Terminal, Some(_)) => {}
         }
+    }
+
+    /// 面板选定主机之后的连接成功后做什么：为新建终端选的主机是新建终端，否则是浏览目录。
+    fn set_dialog_after(&mut self) {
+        let terminal = (self.overlays.picker.remote.as_ref())
+            .is_some_and(|list| matches!(list.purpose, Purpose::Terminal));
+        self.remote.dialog_after = if terminal {
+            After::Terminal
+        } else {
+            After::Browse
+        };
     }
 
     /// 关闭面板，在连接对话框中填上 `target`；`start` 为真时立即开始连接，否则留给用户修改。
     fn connect_from_picker(&mut self, target: &Target, start: bool) {
+        self.set_dialog_after();
         self.close_picker();
         let port = target
             .port()

@@ -106,7 +106,9 @@ impl App {
         if fonts || glyph_language {
             // 别的窗口已经用上了这些字体，这里也用得上；万一用不上，留着原来的字体。
             let _ = self.apply_fonts();
-        } else if old.editor_line_height != new.editor_line_height {
+        } else if old.editor_line_height != new.editor_line_height
+            || old.terminal_line_height != new.terminal_line_height
+        {
             // 行高只影响度量和排版，不必重新加载字体。
             self.apply_font_sizes();
         }
@@ -280,6 +282,7 @@ impl App {
     /// 界面语言改变后更新设置浮层中预先写好的文字：格式化页和语言服务器页的各行、出错提示，
     /// 以及含有旧文字的快照。
     pub(in crate::app) fn settings_locale_changed(&mut self) {
+        self.sync_terminal_labels();
         #[cfg(target_os = "macos")]
         if self.window.handle.is_some() {
             crate::macos::relocalize_app_menu();

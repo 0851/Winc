@@ -7,6 +7,7 @@ terminal-restore-panel = 還原面板
 terminal-move-to-editor = 將終端機移到編輯區
 terminal-move-to-panel = 將終端機移到面板
 terminal-tab-default-name = 終端機
+terminal-tab-remote = { $name } ({ $host })
 terminal-new = 新建終端機
 terminal-module-disabled = 終端機模組未啟用
 
@@ -111,7 +112,6 @@ terminal-python-none = 無匹配的直譯器
 terminal-python-auto = 自動選擇
 terminal-python-auto-detail = 專案的虛擬環境、uv 或 Poetry，否則為系統的直譯器
 terminal-python-chosen = Python 直譯器：{ $name }
-terminal-python-remote = 遠端的目錄不支援選擇 Python 直譯器
 terminal-run-plugin-dropped = 外掛已變化，「{ $name }」未執行。
 terminal-run-create-failed = 無法建立執行設定：{ $error }
 terminal-run-add = 新增執行設定

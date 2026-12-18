@@ -27,6 +27,17 @@ pub enum Carried {
     Kept,
 }
 
+/// 同一次预览读出的提交与远端位置，强制推送时按此位置校验。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TransferPreview {
+    /// 最新的提交在前。
+    pub subjects: Vec<String>,
+    /// 包含超出显示上限的提交。
+    pub total: usize,
+    /// 预览失败时为 `None`。有效预览中，空串只允许创建新引用，否则须匹配远程跟踪分支的提交号。
+    pub expected: Option<String>,
+}
+
 /// 推送的目标，用来算出会送出哪些提交（见 [`Git::outgoing`]）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outgoing<'a> {
@@ -88,8 +99,8 @@ impl Git {
         let cancel = Cancel::default();
         // 先获取：上游在上次获取之后的新提交也计入，判断分叉时依据的是上游当前的状态。
         self.operate(root, &["fetch"])?;
-        let behind = self.count(root, "HEAD..@{upstream}", &cancel)?;
-        let ahead = self.count(root, "@{upstream}..HEAD", &cancel)?;
+        let behind = self.count(root, &["HEAD..@{upstream}"], &cancel)?;
+        let ahead = self.count(root, &["@{upstream}..HEAD"], &cancel)?;
         if ahead > 0 && behind > 0 && self.rewritten(root, &cancel)? {
             if !force {
                 return Ok(Synced::NeedsForce(behind));
@@ -108,7 +119,7 @@ impl Git {
             summary = self.pull(root, rebase)?;
         }
         // 拉取时合并产生的提交同样需要推送。
-        if self.count(root, "@{upstream}..HEAD", &cancel)? > 0 {
+        if self.count(root, &["@{upstream}..HEAD"], &cancel)? > 0 {
             let mut args = vec!["push".to_owned()];
             args.extend(self.push_target(root, &cancel));
             summary = self.operate(root, &args)?;
@@ -233,6 +244,46 @@ impl Git {
         Ok((remote, spec, label))
     }
 
+    /// 把 `head`（`HEAD` 或一个提交号）推送到远程 `remote` 的分支 `branch`；`tags` 为真时一并
+    /// 推送全部标签，`track` 为真时把它设为上游。
+    /// 强制推送时 `expected` 是预览时目标的提交号，空串表示目标必须尚不存在。
+    ///
+    /// `branch` 以 `refs/` 开头时是完整的引用名，按原样推送：代码评审服务以推到
+    /// `refs/for/<目标分支>` 表示提交评审。
+    ///
+    /// # Errors
+    ///
+    /// `remote`、`branch` 以 `-` 开头，或 `git` 报错（被拒绝、需要认证）时返回原因。
+    pub fn push_to(
+        &self,
+        root: &Path,
+        (head, remote, branch): (&str, &str, &str),
+        tags: bool,
+        track: bool,
+        expected: Option<&str>,
+    ) -> Result<String, String> {
+        self.require_trust(root)?;
+        if remote.starts_with('-') || branch.starts_with('-') {
+            return Err(winc_i18n::t!("git-push-no-remote").to_owned());
+        }
+        let target = match branch.starts_with("refs/") {
+            true => branch.to_owned(),
+            false => format!("refs/heads/{branch}"),
+        };
+        let spec = format!("{head}:{target}");
+        let mut args = vec!["push"];
+        if tags {
+            args.push("--tags");
+        }
+        if track {
+            args.push("--set-upstream");
+        }
+        let lease = expected.map(|oid| format!("--force-with-lease={target}:{oid}"));
+        args.extend(lease.as_deref());
+        args.extend(["--end-of-options", remote, &spec]);
+        self.operate(root, &args)
+    }
+
     /// 推送本地分支 `branch`（不必是当前分支）：`publish` 为假时推到上游，为真时发布，目标见
     /// [`Git::branch_destination`]。发布到同名的分支时把它设为上游。
     ///
@@ -243,7 +294,7 @@ impl Git {
         let (remote, target) = self.branch_destination(root, branch, publish)?;
         let source = format!("refs/heads/{branch}");
         let track = publish && target == source;
-        self.push_to(root, (&source, &remote, &target), false, track)
+        self.push_to(root, (&source, &remote, &target), false, track, None)
     }
 
     /// 推送本地分支 `branch` 时的（远程，完整的目标引用），与签出该分支后推送相同。
@@ -325,29 +376,56 @@ impl Git {
         target: Outgoing<'_>,
         head: &str,
         limit: usize,
-    ) -> Result<(Vec<String>, usize), String> {
+    ) -> Result<TransferPreview, String> {
         if head.starts_with('-') {
             return Err(winc_i18n::t!("git-rebase-not-on-branch").to_owned());
         }
-        let cancel = Cancel::default();
-        let range: Vec<String> = match target {
-            Outgoing::Upstream => vec![format!("@{{upstream}}..{head}")],
-            Outgoing::Publish => [head, "--not", "--remotes"].map(String::from).into(),
+        let (range, expected) = match target {
+            Outgoing::Upstream => (vec![format!("@{{upstream}}..{head}")], String::new()),
+            Outgoing::Publish => (
+                [head, "--not", "--remotes"].map(String::from).into(),
+                String::new(),
+            ),
             Outgoing::To { remote, branch } => {
                 if remote.starts_with('-') || branch.starts_with('-') {
                     return Err(winc_i18n::t!("git-push-no-remote").to_owned());
                 }
-                let tracking = format!("refs/remotes/{remote}/{branch}");
-                let mut command = self.command(root);
-                command.args(["rev-parse", "--verify", "--quiet", &tracking]);
-                match self.run(&mut command, STATUS_TIMEOUT, &cancel) {
-                    Ok(_) => vec![format!("{tracking}..{head}")],
-                    // `--remotes=<名字>` 匹配 `refs/remotes/<名字>/*`。
-                    Err(_) => vec![head.into(), "--not".into(), format!("--remotes={remote}")],
-                }
+                let expected = self.tracking_tip(root, remote, branch)?;
+                let range = if expected.is_empty() {
+                    vec![head.into(), "--not".into(), format!("--remotes={remote}")]
+                } else {
+                    vec![format!("{expected}..{head}")]
+                };
+                (range, expected)
             }
         };
-        self.subjects(root, &range, limit)
+        self.subjects(root, &range, limit, expected)
+    }
+
+    /// 以完整引用名读取远程跟踪分支，避免计算标题、总数和推送条件时各自解析可变的分支名。
+    fn tracking_tip(&self, root: &Path, remote: &str, branch: &str) -> Result<String, String> {
+        let branch = match branch.strip_prefix("refs/heads/") {
+            Some(name) => name,
+            None if branch.starts_with("refs/") => {
+                return Err(winc_i18n::t!("git-push-no-remote").to_owned());
+            }
+            None => branch,
+        };
+        let tracking = format!("refs/remotes/{remote}/{branch}");
+        let mut command = self.command(root);
+        // for-each-ref 找不到目标时成功且无输出。过滤掉同名前缀下的子分支。
+        command.args([
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname) %(objectname)",
+            &tracking,
+        ]);
+        let stdout = self.run(&mut command, STATUS_TIMEOUT, &Cancel::default())?;
+        let line = String::from_utf8_lossy(&stdout);
+        Ok(match line.trim().split_once(' ') {
+            Some((name, oid)) if name == tracking => oid.to_owned(),
+            _ => String::new(),
+        })
     }
 
     /// 返回拉取远程 `remote` 的分支 `branch` 时会带来的提交：最新的至多 `limit` 个提交的标题
@@ -362,15 +440,15 @@ impl Git {
         remote: &str,
         branch: &str,
         limit: usize,
-    ) -> Result<(Vec<String>, usize), String> {
+    ) -> Result<TransferPreview, String> {
         if remote.starts_with('-') || branch.starts_with('-') {
             return Err(winc_i18n::t!("git-push-no-remote").to_owned());
         }
-        let tracking = format!("refs/remotes/{remote}/{branch}");
-        let mut command = self.command(root);
-        command.args(["rev-parse", "--verify", "--quiet", &tracking]);
-        self.run(&mut command, STATUS_TIMEOUT, &Cancel::default())?;
-        self.subjects(root, &[format!("HEAD..{tracking}")], limit)
+        let tip = self.tracking_tip(root, remote, branch)?;
+        if tip.is_empty() {
+            return Err(winc_i18n::t!("git-pull-form-branch-missing").to_owned());
+        }
+        self.subjects(root, &[format!("HEAD..{tip}")], limit, tip)
     }
 
     /// 返回 `range` 中最新的至多 `limit` 个提交的标题（最新的在前）和提交总数。
@@ -379,12 +457,10 @@ impl Git {
         root: &Path,
         range: &[String],
         limit: usize,
-    ) -> Result<(Vec<String>, usize), String> {
+        expected: String,
+    ) -> Result<TransferPreview, String> {
         let cancel = Cancel::default();
-        let mut command = self.command(root);
-        command.args(["rev-list", "--count"]).args(range);
-        let stdout = self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
-        let total = String::from_utf8_lossy(&stdout).trim().parse().unwrap_or(0);
+        let total = self.count(root, range, &cancel)?;
         let mut command = self.command(root);
         let count = format!("--max-count={limit}");
         // `log.showSignature` 等配置会在标题之间插入签名校验的输出，这里关掉。
@@ -392,7 +468,11 @@ impl Git {
         command.args(args).args(range);
         let stdout = self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
         let subjects = String::from_utf8_lossy(&stdout);
-        Ok((subjects.lines().map(str::to_owned).collect(), total))
+        Ok(TransferPreview {
+            subjects: subjects.lines().map(str::to_owned).collect(),
+            total,
+            expected: Some(expected),
+        })
     }
 
     /// 返回 `root` 所在系统中 `git` 的主、次版本号；读不出时为 `None`。
@@ -404,9 +484,14 @@ impl Git {
     }
 
     /// 返回 `range` 中的提交数（`git rev-list --count`）。
-    fn count(&self, root: &Path, range: &str, cancel: &Cancel) -> Result<usize, String> {
+    fn count(
+        &self,
+        root: &Path,
+        range: &[impl AsRef<OsStr>],
+        cancel: &Cancel,
+    ) -> Result<usize, String> {
         let mut command = self.command(root);
-        command.args(["rev-list", "--count", range]);
+        command.args(["rev-list", "--count"]).args(range);
         let stdout = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
         Ok(String::from_utf8_lossy(&stdout).trim().parse().unwrap_or(0))
     }

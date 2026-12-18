@@ -147,6 +147,8 @@ impl App {
                 dialog_card: Default::default(),
                 alert_card: Default::default(),
                 search_card: Default::default(),
+                menu_card: Default::default(),
+                plugin_card: Default::default(),
                 module_fx: Default::default(),
                 fold_motion: None,
                 diff_fold: None,

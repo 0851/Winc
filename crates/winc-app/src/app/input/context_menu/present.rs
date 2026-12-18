@@ -1044,9 +1044,20 @@ impl App {
                 }
                 entries
             }
-            MenuTarget::TerminalShells => (0..self.terminal_shell_list().len())
-                .map(|i| MenuEntry::Item(MenuCommand::NewTerminalShell(i), true))
-                .collect(),
+            MenuTarget::TerminalShells => {
+                let shells = self.terminal_menu_shells().len();
+                let mut entries: Vec<_> = (0..shells)
+                    .filter(|_| shells > 1)
+                    .map(|i| MenuEntry::Item(MenuCommand::NewTerminalShell(i), true))
+                    .collect();
+                if self.remote_enabled() {
+                    if !entries.is_empty() {
+                        entries.push(MenuEntry::Separator);
+                    }
+                    entries.push(MenuEntry::Item(MenuCommand::NewSshTerminal, true));
+                }
+                entries
+            }
             MenuTarget::StatusPlaces(_) => self.location_menu(),
             MenuTarget::Ports(_, forwards, pending) => App::ports_menu(forwards, pending),
             MenuTarget::RebaseAction(_) => (crate::app::git::rebase::REBASE_ACTIONS.iter())

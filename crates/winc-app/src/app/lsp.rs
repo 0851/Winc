@@ -33,6 +33,7 @@ mod tree_marks;
 pub(crate) use tree_marks::DiagSummary;
 mod vue;
 mod workspace;
+mod workspace_symbols;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -294,6 +295,8 @@ pub(crate) struct Manager {
     pull: pull::PullState,
     /// 供符号列表、大纲与粘滞滚动共用的缓存。
     symbols: symbols::Symbols,
+    /// 快速打开中 `#` 模式的工作区符号。
+    workspace_symbols: workspace_symbols::WorkspaceSymbols,
     /// 正在后台读取预览行的定义或引用列表。
     previews: Option<navigation::PlacePreviews>,
     /// 按插件清单检查的文档。
@@ -464,13 +467,7 @@ impl App {
             }
             keep
         });
-        for key in self.lsp.probes.values().flat_map(Probe::keys) {
-            unused.remove(key);
-        }
-        self.close_lsp_offers(|key| unused.contains(key));
-        for key in &unused {
-            self.lsp_hub().borrow_mut().leave_server(key, owner);
-        }
+        self.release_unused_lsp(unused);
         self.lsp.pending.clear();
         let ids: Vec<_> = self.editor.documents.iter().map(|doc| doc.id).collect();
         for id in ids {
@@ -869,10 +866,12 @@ impl App {
             match delivery {
                 Delivery::Changed(key) => {
                     redraw |= active.is_some_and(|id| self.lsp.uses(id, &key));
+                    self.workspace_symbols_server_changed(&key);
                 }
                 Delivery::Detached { key, restart } => {
                     exited = true;
                     redraw |= active.is_some_and(|id| self.lsp.uses(id, &key));
+                    self.workspace_symbols_detached(&key);
                     self.lsp.server_stopped(&key, restart);
                     if let Some(server) = hub.borrow().get(&key)
                         && server.failed_start.is_some()
@@ -921,6 +920,10 @@ impl App {
                     revision,
                     result,
                 } => {
+                    if self.lsp.workspace_symbols.owns(wake, id) {
+                        self.workspace_symbols_answered(wake, id, result);
+                        continue;
+                    }
                     let Some(session) = self.lsp.sessions.get_mut(&key) else {
                         continue;
                     };

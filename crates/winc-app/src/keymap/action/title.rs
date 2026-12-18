@@ -350,6 +350,7 @@ impl Action {
             TerminalPaste => t!("cmd-terminal-paste"),
             NewTerminal => t!("cmd-new-terminal"),
             NewEditorTerminal => t!("cmd-new-editor-terminal"),
+            NewSshTerminal => t!("cmd-new-ssh-terminal"),
             CloseTerminal => t!("cmd-close-terminal"),
             NextTerminal => t!("cmd-next-terminal"),
             PreviousTerminal => t!("cmd-previous-terminal"),

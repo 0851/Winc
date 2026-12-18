@@ -554,6 +554,7 @@ impl App {
         let prompt = self.config.terminal_prompt != Some(false);
         let git_editor = self.config.terminal_git_editor == Some(true);
         let outputs_dir = self.terminal_outputs_dir();
+        let open_host = self.open_folder_host();
         let t = &mut self.terminal;
         // 先拿出来：建标签时要改各栏，最后放回去。
         let Some(owned) = t.client.take() else {
@@ -607,7 +608,7 @@ impl App {
                 let integrated = match &integration {
                     Some(_) => Integration::On {
                         prompt,
-                        python: python != TermPython::Off,
+                        python: python.clone(),
                     },
                     None => Integration::Off,
                 };
@@ -664,7 +665,8 @@ impl App {
                 tab.shell = chosen;
                 tab.typed = typed;
                 tab.output = output;
-                tab.remote_target = host;
+                tab.set_host_shown(host.is_some() && host != open_host);
+                tab.set_remote_target(host);
                 // shell 报告当前目录之前先记下启动目录：此时重启标签或保存现场仍回到这里，
                 // 远端的终端不会因目录为空而换成本机的 shell。
                 tab.cwd = dir;
@@ -922,7 +924,7 @@ impl App {
             FromHelper::Event { tab: id, event } => match event {
                 Event::Title(title) => {
                     if let Some(tab) = t.by_id(id) {
-                        tab.title = title;
+                        tab.set_title(title);
                     }
                 }
                 // 只接受正在看的标签写剪贴板：看不见的标签里的输出不能在用户不知情时改写它。
@@ -942,8 +944,9 @@ impl App {
                     }
                 }
                 Event::Cwd(path) => {
-                    if let Some(path) = local_cwd(self.editor.root(), path)
-                        && let Some(tab) = t.by_id(id)
+                    let root = self.terminal_root(id);
+                    if let Some(path) = local_cwd(root.as_deref(), path)
+                        && let Some(tab) = self.terminal.by_id(id)
                     {
                         tab.cwd = path;
                     }
@@ -1142,13 +1145,13 @@ fn integration_dir(config: &winc_config::Config) -> Option<Vec<u8>> {
 }
 
 /// 远端主机上的 shell 是否注入集成脚本；本机的 shell 由辅助进程按脚本目录决定。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Integration {
     /// 不注入：设置里关了，或要运行的是一条命令。
     Off,
-    /// 注入；`prompt` 为假时不换上 winc 的提示符（`terminal.prompt`），`python` 为假时不加载
-    /// 启动目录中的 Python 环境。
-    On { prompt: bool, python: bool },
+    /// 注入；`prompt` 为假时不换上 winc 的提示符（`terminal.prompt`），`python` 决定加载哪个
+    /// Python 环境。
+    On { prompt: bool, python: TermPython },
 }
 
 /// 新终端的启动方式：程序、参数和工作目录。
@@ -1251,7 +1254,7 @@ fn remote_launch(
     let start = match (integration, shell, scripts) {
         (Integration::On { prompt, python }, _, Some(dir)) => winc_pty::scripts::remote_command(
             prompt,
-            python,
+            python.remote_arg(),
             shell,
             host.is_some_and(|host| !host.is_windows()),
             dir,

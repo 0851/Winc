@@ -40,7 +40,7 @@ use crate::app::diff::{DIFF_HSCROLL, DiffHScroll, DiffPane};
 use crate::app::vim::CaretShape;
 use crate::app::{DIFF_TEXT_PAD, DiffParts, DiffTarget, Focus, HunkKind};
 use crate::icons::Direction;
-use crate::layout::{GIT_LANE, Ruler, editor_content_height};
+use crate::layout::{DIFF_LANES, Ruler, editor_content_height};
 pub(in crate::view) use ribbon::draw_ribbon;
 
 /// 中间一栏勾选框的边长（逻辑像素）；「»」按钮的图标尺寸相同，左右成对。
@@ -1226,6 +1226,27 @@ fn draw_body(
     drawn
 }
 
+/// 在概览标尺上标出第 `hunk` 段改动：左列为旧行（删除色），右列为新行（新增色）。
+///
+/// `base` 是该差异的第一行在标尺上的位置，某一侧没有行时不绘制该列。
+pub(super) fn mark_hunk(
+    frame: &mut Frame<'_>,
+    ruler: &Ruler,
+    p: &Palette,
+    view: &DiffView,
+    hunk: usize,
+    base: f64,
+) {
+    let colors = [p.diff_deleted.mark, p.diff_added.mark];
+    for (side, span) in view.hunk_halves(hunk).into_iter().enumerate() {
+        if span.is_empty() {
+            continue;
+        }
+        let rows = (base + span.start).floor() as usize..(base + span.end).ceil() as usize;
+        ruler.mark(frame, DIFF_LANES[side], rows, colors[side]);
+    }
+}
+
 /// 在编辑区的滚动条上标出每处改动在右侧的位置（概览标尺的 Git 改动一列）。
 fn draw_overview(
     app: &mut App,
@@ -1252,10 +1273,8 @@ fn draw_overview(
     let ruler = Ruler::new(track, total);
     if !view.one_side_empty() {
         // 按滚动位置标记，与滑块使用相同的换算。
-        for (i, hunk) in view.hunks.iter().enumerate() {
-            let span = view.hunk_span(i);
-            let rows = span.start.floor() as usize..span.end.ceil() as usize;
-            ruler.mark(frame, GIT_LANE, rows, hunk_shade(p, hunk).mark);
+        for i in 0..view.hunks.len() {
+            mark_hunk(frame, &ruler, p, view, i, 0.0);
         }
     }
     draw_scrollbar(

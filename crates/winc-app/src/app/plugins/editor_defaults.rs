@@ -45,8 +45,7 @@ pub(super) fn add(
         let repeated = given_here.entry(language.id).or_default().merge(&defaults);
         let entry = table.entry(language.id).or_default();
         for key in entry.merge(&defaults) {
-            let field = format!("editor.{key}");
-            let (field, target) = (field.as_str(), language.id);
+            let (field, target) = (key, language.id);
             problems.push(if repeated.contains(&key) {
                 t!("settings-plugin-repeated", field = field, target = target)
             } else {

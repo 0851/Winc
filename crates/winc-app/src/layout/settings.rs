@@ -69,7 +69,7 @@ pub enum Setting {
     EditorLineHeight,
     /// 编辑区字重（`editor.fontWeight`）。
     EditorFontWeight,
-    /// 编辑区的连字（`editor.fontLigatures`）。
+    /// 编辑区和终端的连字（`editor.fontLigatures`）。
     EditorLigatures,
     /// 代码注释使用斜体（`editor.italicComments`）。
     ItalicComments,
@@ -184,6 +184,8 @@ pub enum Setting {
     FullTabNames,
     /// 双击编辑器的标签时关闭该标签（`editor.closeTabOnDoubleClick`）。
     CloseTabOnDoubleClick,
+    /// 单击当前标签时重命名其文件（`editor.renameOnTabClick`）。
+    RenameOnTabClick,
     /// 双击标签栏的空白处新建未命名文件（`editor.newFileOnDoubleClick`）。
     NewFileOnDoubleClick,
     /// 记住窗口大小和位置。
@@ -346,6 +348,8 @@ pub enum Setting {
     TerminalFont,
     /// 终端字号。
     TerminalSize,
+    /// 终端行高与字号之比（`terminal.lineHeight`）。
+    TerminalLineHeight,
     /// 终端字重（`terminal.fontWeight`）。
     TerminalFontWeight,
     /// 终端默认光标形状（`terminal.cursorStyle`）。
