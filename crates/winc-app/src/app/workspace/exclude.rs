@@ -122,7 +122,11 @@ impl App {
             }
             config.map_or((None, None), |c| (c.files_exclude, c.window_color))
         };
-        if self.status.tint.set(root, color) {
+        let previous = match color {
+            Some(rgb) => self.status.colors.insert(root.to_owned(), rgb),
+            None => self.status.colors.remove(root),
+        };
+        if previous != color {
             self.request_redraw();
         }
         let patterns = match (&self.config.files_exclude, project) {
