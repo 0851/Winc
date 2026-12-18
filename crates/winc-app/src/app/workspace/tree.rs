@@ -284,9 +284,13 @@ impl App {
         } else {
             ws.rows()[index + 1..entry.end].to_vec()
         };
-        let before = ws.rows().len();
         change(ws);
-        let count = ws.rows().len().abs_diff(before);
+        // 动画只覆盖这个目录的子行。过滤或合并目录时，整棵树的行数变化可能还包括其他行。
+        let count = if expanding {
+            ws.rows().get(index).map_or(0, |row| row.end - index - 1)
+        } else {
+            removed.len()
+        };
 
         self.panels.tree.motion = self.clock(TREE_ANIMATION).map(|clock| TreeMotion {
             parent: index,

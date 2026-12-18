@@ -1,5 +1,5 @@
-//! 文件树的过滤框：文件树有焦点时按「查找」（Vim 模式下按 `f`）打开，按名字过滤已展开的部分
-//! （见 `Workspace::set_filter`）。
+//! 文件树的过滤框：文件树有焦点时按「查找」（Vim 模式下按 `f`）打开，按名称过滤文件树，
+//! 并临时展开匹配项所在的目录。
 //!
 //! 过滤框中的文字为空时，焦点一离开就关掉；有文字时一直按它过滤，`Esc` 先清空、再关掉。
 
@@ -36,6 +36,7 @@ impl App {
         if self.panels.tree.filter.take().is_none() {
             return;
         }
+        self.panels.tree.motion = None;
         if let Some(ws) = &mut self.editor.workspace {
             ws.set_filter("");
         }
@@ -51,6 +52,7 @@ impl App {
 
     /// 过滤框中的文字变了：按它过滤文件树，选中第一个名字匹配的行。
     pub(in crate::app) fn tree_filter_changed(&mut self) {
+        self.panels.tree.motion = None;
         let text = self.panels.tree.filter.as_ref().map_or("", |f| f.text());
         let Some(ws) = &mut self.editor.workspace else {
             return;
@@ -87,6 +89,8 @@ impl App {
         if filter.is_empty() {
             return;
         }
+        // 后台索引就绪后显示的匹配项也会改变行号。
+        self.panels.tree.motion = None;
         self.prepare_index();
         let files = self.overlays.picker.index.named(&filter, MATCHES);
         if files.len() == MATCHES {
