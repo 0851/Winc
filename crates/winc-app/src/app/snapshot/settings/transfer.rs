@@ -126,6 +126,37 @@ fn switching_settings_context_writes_the_language_server_command_to_the_selected
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn standalone_settings_window_uses_remote_context_for_formatter_detection() {
+    use crate::winc::{SettingsTarget, Winc};
+    use winc_editor::format::ToolPlace;
+
+    let dir = sample_folder("settings-format-host-context");
+    let mut winc = Winc::new(None, None);
+    let local = winc.add_detached(app_with(&dir, false));
+    let remote = winc.add_detached(app_with(&dir, false));
+    let settings = winc.add_detached(App::for_test(
+        winc_editor::Editor::default(),
+        Config::default(),
+    ));
+    let app = winc.app(settings);
+    app.window.settings_only = true;
+    app.set_lsp_settings_context(Some((local, dir.clone())));
+    app.open_settings_local(SettingsTarget::Default);
+    assert_eq!(app.format_dir(), dir);
+    assert_eq!(ToolPlace::of(&app.format_dir()), ToolPlace::Local);
+    app.settings.listed.format.push("swift");
+
+    let host = winc_backend::Target::new("review@example.invalid").unwrap();
+    let remote_dir = winc_backend::virtual_path(&host, b"/project");
+    app.set_lsp_settings_context(Some((remote, remote_dir.clone())));
+    assert_eq!(app.format_dir(), remote_dir);
+    assert_eq!(ToolPlace::of(&app.format_dir()), ToolPlace::Remote(host));
+    assert!(!app.settings.listed.format.contains(&"swift"));
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn saving_user_configuration_from_the_editor_restricts_destination_permissions() {

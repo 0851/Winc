@@ -384,6 +384,13 @@ impl App {
             self.settings.cache = None;
             self.settings.error = None;
             self.refresh_host_rows();
+            if self.settings.open {
+                self.format.formatter.forget_tools();
+                self.settings.listed.format.clear();
+                self.settings.listed.fix.clear();
+                self.settings.tool_plans.restart(self.format_dir());
+                self.refresh_format_rows(true);
+            }
             self.reset_lsp_settings();
         }
     }
