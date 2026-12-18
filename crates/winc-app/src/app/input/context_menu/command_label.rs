@@ -415,6 +415,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::CloseProject => t!("menu-close-project"),
         MenuCommand::Cut => t!("cmd-cut"),
         MenuCommand::Copy => t!("cmd-copy"),
+        MenuCommand::CopyMarkdown => t!("menu-copy-markdown"),
         MenuCommand::Paste => t!("cmd-paste"),
         MenuCommand::ForwardPort => t!("workspace-port-forward"),
         MenuCommand::PortOpen(_) => t!("workspace-port-open"),

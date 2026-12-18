@@ -37,6 +37,7 @@ menu-image-original-size = Original Size
 menu-paste-plain = Paste as Plain Text
 menu-open-image = Open Image in New Tab
 menu-copy-image = Copy Image
+menu-copy-markdown = Copy as Markdown
 menu-copy-link-text = Copy Link Text
 menu-copy-link-url = Copy Link URL
 menu-open-recent-in-new-window = Open “{ $name }” in New Window

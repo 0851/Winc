@@ -367,6 +367,8 @@ pub enum MenuCommand {
     LocationForget,
     Cut,
     Copy,
+    /// Markdown 预览中复制选区对应的 Markdown 原文（保留标题、列表、粗体、公式等格式）。
+    CopyMarkdown,
     Paste,
     /// 远端的文件树：把这一项（多选时选中的各项）下载到本机的一个目录。
     Download,
