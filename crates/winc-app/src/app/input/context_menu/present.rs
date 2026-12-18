@@ -1130,7 +1130,12 @@ impl App {
                     })
                     .collect();
                 let actions = self.log_commit_actions(oid, in_log);
-                log_commit_menu(actions, &self.current_branch_label(), branches, &tags)
+                let branch = if same {
+                    self.current_branch_label()
+                } else {
+                    "HEAD".to_owned()
+                };
+                log_commit_menu(actions, &branch, branches, &tags)
             }
             MenuTarget::LogColumns => self.log_columns_menu(),
             MenuTarget::LogRepo
@@ -1305,7 +1310,14 @@ impl App {
         } else {
             Vec::new()
         };
+        let log_root = match target {
+            MenuTarget::LogCommit(_) | MenuTarget::LogCommits(_) | MenuTarget::LogFile(..) => {
+                self.active_log_root().map(Path::to_owned)
+            }
+            _ => None,
+        };
         self.overlays.context_menu = Some(ContextMenu {
+            log_root,
             target,
             entries: entries.clone(),
             branches,

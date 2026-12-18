@@ -55,7 +55,7 @@ impl App {
                 .git
                 .repositories
                 .get(i)
-                .map(|root| MenuIcon::Repository(App::log_repository_color(root))),
+                .map(|root| MenuIcon::Repository(self.log_repository_color(root))),
             MenuCommand::OpenRecent(i)
             | MenuCommand::OpenRecentInNewWindow(i)
             | MenuCommand::RemoveRecentFolder(i) => {

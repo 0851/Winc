@@ -149,8 +149,13 @@ fn nested_repo_supports_tree_git_submenu_pull_and_log_switching() {
         .iter()
         .position(|r| r == &inner)
         .unwrap();
+    app.open_context_menu(MenuTarget::LogRepo, (20.0, 20.0));
+    app.run_menu_command(MenuCommand::LogRepoAll);
+    assert_eq!(app.log_view().unwrap().repositories, app.git.repositories);
     app.git_show_log_for(app.git.repositories[inner_idx].clone());
     assert_eq!(app.git.root.as_ref(), Some(&inner));
+    assert!(app.log_view().unwrap().repositories.is_empty());
+    assert_eq!(app.active_log_root(), Some(inner.as_path()));
 
     std::fs::remove_dir_all(&dir).unwrap();
     std::fs::remove_dir_all(&remote_dir).unwrap();

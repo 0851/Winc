@@ -350,7 +350,11 @@ impl App {
                 }
             }
             _ => {
-                let branch = self.current_branch_label();
+                let branch = if in_log && self.active_log_root() != self.git.root.as_deref() {
+                    "HEAD".to_owned()
+                } else {
+                    self.current_branch_label()
+                };
                 MenuLabel::plain(&t!("menu-log-cherry-pick-onto", branch = branch))
             }
         }

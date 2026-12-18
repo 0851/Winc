@@ -13,9 +13,20 @@ impl App {
         let Some(root) = roots.first().cloned() else {
             return;
         };
-        let Some(id) = self.log_doc().map(|d| d.id) else {
+        let Some(id) = self
+            .log_doc()
+            .filter(|d| d.log.as_ref().is_some_and(|v| v.query.path.is_none()))
+            .map(|d| d.id)
+        else {
             return;
         };
+        if roots.len() == 1 && self.git.root.as_ref() != Some(&root) {
+            let single = self.log_view().is_some_and(|v| v.repositories.is_empty());
+            self.git_set_root(Some(root.clone()));
+            if single {
+                return;
+            }
+        }
         self.git.log.restarted(id);
         if let Some(view) = self.log_document_mut(id).and_then(|d| d.log.as_deref_mut()) {
             let query = view.query.clone();
@@ -27,7 +38,10 @@ impl App {
         self.git.log.back.clear();
         self.git.log.forward.clear();
         self.git.log.file = None;
-        self.git.log.tree = None;
+        self.git.log.diff_request += 1;
+        self.git.log.open_first = None;
+        self.git.log.refs_popover = None;
+        self.git.log.text_sel = None;
         if let Some(doc) = self.log_document_mut(id) {
             set_scroll_line(doc, 0.0);
         }
@@ -36,12 +50,27 @@ impl App {
         self.request_redraw();
     }
 
-    /// 仓库标记使用路径的固定散列，筛选器、提交行与仓库列表变化时颜色保持一致。
-    pub(crate) fn log_repository_color(root: &Path) -> u8 {
-        use std::hash::{Hash, Hasher};
-        let mut hash = std::collections::hash_map::DefaultHasher::new();
-        root.hash(&mut hash);
-        (hash.finish() % u64::from(winc_core::graph::COLORS)) as u8
+    /// 使用工作区仓库的顺序，筛选子集时各仓库的颜色保持不变。
+    pub(crate) fn log_repository_color(&self, root: &Path) -> u8 {
+        let index = self
+            .git
+            .repositories
+            .iter()
+            .position(|r| r == root)
+            .unwrap_or_default();
+        (index % usize::from(winc_core::graph::COLORS)) as u8
+    }
+
+    /// 与仓库菜单相同的名称，仓库已从工作区移除时保留原路径。
+    pub(crate) fn log_repository_name(&self, root: &Path) -> String {
+        self.git
+            .repositories
+            .iter()
+            .position(|r| r == root)
+            .map_or_else(
+                || root.display().to_string(),
+                |i| self.git_repository_name(i),
+            )
     }
 
     /// 当前仓库筛选的简短说明。
@@ -55,18 +84,9 @@ impl App {
                 count = view.repositories.len()
             );
         }
-        self.git
-            .repositories
-            .iter()
-            .position(|r| Some(r) == view.root.as_ref())
-            .map_or_else(
-                || {
-                    view.root
-                        .as_ref()
-                        .map_or_else(String::new, |r| r.display().to_string())
-                },
-                |i| self.git_repository_name(i),
-            )
+        view.root
+            .as_deref()
+            .map_or_else(String::new, |root| self.log_repository_name(root))
     }
 
     /// 日志标签 `id` 所在仓库的根目录。
@@ -163,7 +183,10 @@ impl App {
 
     /// 日志 `view` 是否正在读取提交，或在等新仓库的分支。
     pub(crate) fn log_loading(&self, view: &winc_editor::git::log::LogView) -> bool {
-        view.is_loading() || (self.git.log.waiting_branches && view.query.path.is_none())
+        view.is_loading()
+            || (self.git.log.waiting_branches
+                && view.query.path.is_none()
+                && view.repositories.is_empty())
     }
 
     /// 新打开的日志默认显示的分支：开启「日志默认显示全部分支」时为空（全部分支），否则只看当前分支。
@@ -180,7 +203,13 @@ impl App {
         if self.config.git_log_all_branches != Some(false)
             && let Some(oid) = self.git.status.as_ref().and_then(|s| s.oid.clone())
         {
-            self.git.log.seek = Some((id, arrive::SeekTarget::Commit(oid)));
+            self.git.log.seek = Some((
+                id,
+                arrive::SeekTarget::Commit(CommitKey {
+                    repository: None,
+                    oid,
+                }),
+            ));
         }
     }
 
@@ -195,7 +224,7 @@ impl App {
 
 impl LogState {
     /// 日志标签 `id` 换了仓库：结束它打开的 `git log`，不再在其中查找提交、查所在分支。
-    fn restarted(&mut self, id: DocumentId) {
+    pub(super) fn restarted(&mut self, id: DocumentId) {
         self.streams.remove(&id);
         if let Some(cancel) = self.reading.remove(&id) {
             cancel.cancel();

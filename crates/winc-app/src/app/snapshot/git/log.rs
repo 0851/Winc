@@ -181,6 +181,42 @@ fn shoot_log_graph() {
     }
 }
 
+/// 两个工作树共享同一提交时，详情缓存和打开的差异必须使用选中行的工作树。
+#[test]
+fn merged_log_opens_files_in_the_selected_worktree() {
+    use crate::app::git::log::LogTarget;
+
+    let Some((mut app, root)) = git_app("git-log-shared-commit", false) else {
+        return;
+    };
+    git_in(&root, &["worktree", "add", "-q", "--detach", "other"]);
+    let other = root.join("other");
+    app.run_action(Action::GitShowLog);
+    app.set_log_repositories(vec![root.clone(), other.clone()]);
+    git_wait(&mut app, |app| {
+        app.log_view().is_some_and(|v| v.commits.len() == 2)
+    });
+    let view = app.log_view().unwrap();
+    assert_eq!(view.commits[0].oid, view.commits[1].oid);
+    git_wait(&mut app, |app| app.log_file(0).is_some());
+    let relative = app
+        .log_file(0)
+        .unwrap()
+        .path
+        .strip_prefix(&root)
+        .unwrap()
+        .to_owned();
+    for (row, path) in [(1, &other), (0, &root), (1, &other)] {
+        app.select_log_row(row);
+        git_wait(&mut app, |app| app.log_file(0).is_some());
+        assert_eq!(app.log_file(0).unwrap().path, path.join(&relative));
+    }
+    app.press_log(LogTarget::File(0));
+    git_wait(&mut app, |app| app.log_diff_tree_source().is_some());
+    assert_eq!(app.log_diff_tree_source().unwrap().1, other);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn an_open_log_follows_new_commits_and_moved_remote_branches() {
     use winc_editor::git::Ref;

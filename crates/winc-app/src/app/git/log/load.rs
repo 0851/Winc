@@ -12,8 +12,11 @@ impl App {
     /// 从文件树打开指定仓库的日志。刚切换仓库或分支仍在读取时，等读到分支再按当前分支打开。
     pub(in crate::app) fn git_show_log_for(&mut self, root: PathBuf) {
         let changed = self.git.root.as_ref() != Some(&root);
-        self.git_set_root(Some(root));
+        self.git_set_root(Some(root.clone()));
         self.show_repository_log(changed);
+        if self.log_view().is_some_and(|v| !v.repositories.is_empty()) {
+            self.set_log_repositories(vec![root]);
+        }
     }
 
     fn show_repository_log(&mut self, switched: bool) {
@@ -51,7 +54,9 @@ impl App {
     /// 该提交尚未读取时（被筛选掉或位于后续批次），清除筛选并从头读取，逐批读取直至读到该提交
     /// 后选中（见 `LogState::seek`）。
     pub(in crate::app) fn git_show_log_at(&mut self, oid: &str) {
-        self.show_log_commit(oid, false);
+        if let Some(root) = self.git.root.clone() {
+            self.show_log_commit(root, oid, false);
+        }
     }
 
     /// 打开日志标签并选中提交 `oid`（完整的提交号）：已列出时直接选中，否则清除筛选条件从头
@@ -59,37 +64,41 @@ impl App {
     ///
     /// `pin` 为真时把该提交固定在列表最前面（见 `LogQuery::pin`），用于任何分支都走不到、
     /// 因而不在日志中的提交。
-    pub(super) fn show_log_commit(&mut self, oid: &str, pin: bool) {
-        if self.git.root.is_none() {
-            return;
-        }
+    pub(super) fn show_log_commit(&mut self, root: PathBuf, oid: &str, pin: bool) {
         let (id, new) = self.open_log_document(log_title());
         self.set_focus(self.log_focus());
         self.clear_log_compare();
         let row = (self.log_document(id))
             .and_then(|d| d.log.as_deref())
             .filter(|view| !view.stale)
-            .and_then(|v| v.commits.iter().position(|c| c.oid == oid));
+            .and_then(|v| {
+                v.commits.iter().position(|c| {
+                    c.oid == oid && c.repository.as_deref().or(v.root.as_ref()) == Some(&root)
+                })
+            });
         match row {
             Some(row) if !new => self.select_log_row(row),
             _ => {
-                let root = self.git.root.clone();
+                self.git.log.restarted(id);
                 if let Some(view) = self.log_document_mut(id).and_then(|d| d.log.as_deref_mut()) {
-                    view.root = root;
-                    view.repositories.clear();
+                    view.restart(Some(root), Vec::new());
                     view.query = LogQuery {
                         pin: pin.then(|| oid.to_owned()),
                         ..LogQuery::default()
                     };
-                    view.selected = None;
-                    view.reset();
                     view.details = Some(Details {
                         oid: oid.to_owned(),
                         ..Details::default()
                     });
                 }
                 self.git.log.filter.set_text("");
-                self.git.log.seek = Some((id, arrive::SeekTarget::Commit(oid.to_owned())));
+                self.git.log.seek = Some((
+                    id,
+                    arrive::SeekTarget::Commit(CommitKey {
+                        repository: None,
+                        oid: oid.to_owned(),
+                    }),
+                ));
                 if let Some(doc) = self.log_document_mut(id) {
                     set_scroll_line(doc, 0.0);
                 }
@@ -102,7 +111,15 @@ impl App {
 
     /// 在当前日志中一键定位并选中当前 `HEAD` 提交；不在已加载列表中时自动解析并查找。
     pub(in crate::app::git) fn locate_log_head(&mut self) {
-        if let Some(row) = self.log_view().and_then(|v| v.head_row()) {
+        if let Some(row) = self.log_view().and_then(|v| {
+            if v.repositories.is_empty() {
+                return v.head_row();
+            }
+            let root = v.selected_root()?;
+            v.commits
+                .iter()
+                .position(|c| c.repository.as_deref().is_some_and(|r| r == root) && c.is_head())
+        }) {
             self.select_log_row(row);
         } else {
             self.go_to_log_revision("HEAD".to_owned());
@@ -129,6 +146,12 @@ impl App {
         let Some(root) = self.active_log_root().map(Path::to_path_buf) else {
             return;
         };
+        let Some((doc, generation)) = self
+            .log_doc()
+            .and_then(|d| Some((d.id, d.log.as_ref()?.generation())))
+        else {
+            return;
+        };
         let sender = self.git.log.results.0.clone();
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let result = tool.map_err(|e| unusable(&e)).and_then(|git| {
@@ -137,7 +160,13 @@ impl App {
                 let listed = git.in_log(&root, &oid, &cancel).unwrap_or(false);
                 Ok((oid, listed))
             });
-            let _ = sender.send(Loaded::GoTo { revision, result });
+            let _ = sender.send(Loaded::GoTo {
+                doc,
+                generation,
+                root,
+                revision,
+                result,
+            });
         });
     }
 
@@ -166,7 +195,9 @@ impl App {
         };
         if view.complete
             || view.is_loading()
-            || (self.git.log.waiting_branches && view.query.path.is_none())
+            || (self.git.log.waiting_branches
+                && view.query.path.is_none()
+                && view.repositories.is_empty())
         {
             return;
         }
@@ -262,12 +293,12 @@ impl App {
             .and_then(|doc| doc.log.as_deref())
             // 切换分支后旧提交可能不再可达，避免为定位它读完整段历史。
             .filter(|view| !view.query.branches.iter().any(|branch| branch == "HEAD"))
-            .and_then(|view| view.selected_oid().map(str::to_owned));
+            .and_then(|view| view.selected_key());
         if let Some(view) = self.log_document_mut(id).and_then(|d| d.log.as_deref_mut()) {
             view.reset();
-            if let Some(oid) = selected {
-                // Rebuild enough history to find the selected commit before falling back to HEAD.
-                self.git.log.seek = Some((id, arrive::SeekTarget::Commit(oid)));
+            if let Some(key) = selected {
+                // 选中的提交可能在下一批，找不到时再回到 HEAD。
+                self.git.log.seek = Some((id, arrive::SeekTarget::Commit(key)));
             }
             self.load_log(id);
         }
@@ -348,34 +379,42 @@ impl App {
         let Some(commit) = view.commits.get(row) else {
             return;
         };
-        let (oid, parent) = (commit.oid.clone(), commit.parents.first().cloned());
+        let (key, parent) = (commit.key(), commit.parents.first().cloned());
+        if view
+            .details
+            .as_ref()
+            .is_some_and(|old| old.repository != key.repository)
+        {
+            view.compare = None;
+            view.compare_request += 1;
+            view.previous = None;
+        }
         self.git.log.file = None;
+        self.git.log.open_first = None;
         view.selected = Some(row);
         view.anchor = None;
         view.marked.clear();
         // 已选中的文字属于上一个提交的详情，因此清除。
         self.git.log.text_sel = None;
-        let same = view.details.as_ref().is_some_and(|d| d.oid == oid);
+        let same = view.details.as_ref().is_some_and(|d| d.matches(commit));
         if !same {
             view.details_scroll = 0.0;
         }
-        if view
-            .details
-            .as_ref()
-            .is_none_or(|d| d.oid != oid || d.files.is_none())
-        {
-            match view.cached(&oid) {
+        if !same || view.details.as_ref().is_none_or(|d| d.files.is_none()) {
+            match view.cached(&key) {
                 Some(cached) => view.details = Some(cached.clone()),
                 None => {
-                    if let Some(old) = view.details.take().filter(|d| d.files.is_some()) {
-                        view.previous = Some(old);
-                    }
+                    view.previous = view
+                        .details
+                        .take()
+                        .filter(|d| d.files.is_some() && d.repository == key.repository);
                     view.details = Some(Details {
-                        oid: oid.clone(),
+                        oid: key.oid.clone(),
+                        repository: key.repository.clone(),
                         ..Details::default()
                     });
                     self.git.log.waiting = Some(Instant::now() + LOADING_DELAY);
-                    self.fetch_log_details(id, oid, parent);
+                    self.fetch_log_details(id, key, parent);
                 }
             }
         }
@@ -394,40 +433,48 @@ impl App {
         self.request_redraw();
     }
 
-    /// 预取第 `row` 个提交前后各两个提交的详情（缓存中没有且未在读取的）。
+    /// 预取第 `row` 个提交前后各一个提交的详情（缓存中没有且未在读取的）。
     ///
     /// 键盘上下移动到这些提交时详情即可立即显示，不会先出现空白。
     fn prefetch_log_neighbours(&mut self, id: DocumentId, row: usize) {
         let Some(view) = self.log_document(id).and_then(|d| d.log.as_deref()) else {
             return;
         };
-        let wanted: Vec<(String, Option<String>)> = [row.checked_sub(1), Some(row + 1)]
+        let wanted: Vec<(CommitKey, Option<String>)> = [row.checked_sub(1), Some(row + 1)]
             .into_iter()
             .flatten()
             .filter_map(|i| view.commits.get(i))
-            .filter(|c| view.cached(&c.oid).is_none() && !self.git.log.fetching.contains(&c.oid))
-            .map(|c| (c.oid.clone(), c.parents.first().cloned()))
+            .map(|c| (c.key(), c.parents.first().cloned()))
+            .filter(|(key, _)| view.cached(key).is_none())
             .collect();
-        for (oid, parent) in wanted {
-            self.fetch_log_details(id, oid, parent);
+        for (key, parent) in wanted {
+            self.fetch_log_details(id, key, parent);
         }
     }
 
     pub(super) fn fetch_log_details(
         &mut self,
         id: DocumentId,
-        oid: String,
+        key: CommitKey,
         parent: Option<String>,
     ) {
-        let Some(root) = self.log_root(id) else {
+        let Some(view) = self.log_document(id).and_then(|d| d.log.as_deref()) else {
             return;
         };
-        if !self.git.log.fetching.insert(oid.clone()) {
+        let Some(root) = key
+            .repository
+            .as_deref()
+            .cloned()
+            .or_else(|| view.root.clone())
+        else {
+            return;
+        };
+        let generation = view.generation();
+        let rewritten = view.query.rewrites_parents();
+        if !self.git.log.fetching.insert((id, generation, key.clone())) {
             return;
         }
-        // 按路径筛选时列表上的父提交是改写过的：改动的文件要和真正的第一个父提交比。
-        let view = self.log_document(id).and_then(|d| d.log.as_deref());
-        let rewritten = view.is_some_and(|v| v.query.rewrites_parents());
+        let oid = key.oid.clone();
         let sender = self.git.log.results.0.clone();
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let cancel = Cancel::default();
@@ -449,7 +496,8 @@ impl App {
             };
             let _ = sender.send(Loaded::Details {
                 doc: id,
-                oid,
+                generation,
+                key,
                 message,
                 files,
                 base,

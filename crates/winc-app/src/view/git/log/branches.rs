@@ -84,27 +84,9 @@ pub(super) fn draw_branches(
         let over = |target| fold.is_none() && idle && app.pointer.hover == Hover::Log(target);
         let star_hovered = over(LogTarget::StarBranch(i));
         let hovered = star_hovered || over(target);
-        let named = |name: Option<&String>, prefix: &str| {
-            name.is_some_and(|n| {
-                filter
-                    .iter()
-                    .any(|chosen| chosen == n || chosen.strip_prefix(prefix) == Some(n))
-            })
-        };
-        let chosen = match row {
-            BranchRow::Branch { index, .. } => app.git.branches.get(*index).is_some_and(|b| {
-                named(
-                    Some(&b.name),
-                    if b.remote {
-                        "refs/remotes/"
-                    } else {
-                        "refs/heads/"
-                    },
-                )
-            }),
-            BranchRow::Tag(index) => named(app.git.tags.get(*index), "refs/tags/"),
-            _ => false,
-        };
+        let chosen = filter
+            .iter()
+            .any(|name| app.log_reference_matches(row, name));
         let (starable, starred) = match row {
             BranchRow::Branch { index, .. } => (
                 true,

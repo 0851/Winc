@@ -50,27 +50,41 @@ impl App {
     /// 在后台查找包含日志标签 `id` 选中的提交的分支（已经查到或正在查时不再查）；只查选中的，
     /// 不随详情预取：分支多、历史长时较慢，键盘连续移动时只查停下的那个。
     pub(super) fn fetch_log_branches(&mut self, id: DocumentId) {
-        let Some(root) = self.log_root(id) else {
+        let Some(view) = self.log_document(id).and_then(|d| d.log.as_deref()) else {
             return;
         };
-        let view = self.log_document(id).and_then(|d| d.log.as_deref());
-        let Some(details) = view.and_then(|v| v.details.as_ref()) else {
+        let (Some(details), Some(root)) = (view.details.as_ref(), view.selected_root()) else {
             return;
         };
-        let oid = details.oid.clone();
-        if details.branches.is_some() || !self.git.log.branches_fetching.insert(oid.clone()) {
+        let Some(commit) = view.selected.and_then(|i| view.commits.get(i)) else {
+            return;
+        };
+        if !details.matches(commit) {
+            return;
+        }
+        let root = root.to_owned();
+        let key = details.key();
+        let generation = view.generation();
+        if details.branches.is_some()
+            || !self
+                .git
+                .log
+                .branches_fetching
+                .insert((id, generation, key.clone()))
+        {
             return;
         }
         let sender = self.git.log.results.0.clone();
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let cancel = Cancel::default();
             let result = match tool {
-                Ok(git) => git.containing_branches(&root, &oid, &cancel),
+                Ok(git) => git.containing_branches(&root, &key.oid, &cancel),
                 Err(e) => Err(unusable(&e)),
             };
             let _ = sender.send(Loaded::Branches {
                 doc: id,
-                oid,
+                generation,
+                key,
                 result,
             });
         });
@@ -79,13 +93,11 @@ impl App {
     /// 选中了日志标签 `id` 里的一个提交：停下 [`BRANCHES_DELAY`] 以后再查包含它的分支（见
     /// [`App::log_tick`]）。上次没查出来的这次重新查。
     pub(super) fn schedule_log_branches(&mut self, id: DocumentId) {
-        let view = self
-            .git
-            .panel
-            .doc(&self.editor, id)
-            .and_then(|d| d.log.as_deref());
-        if let Some(oid) = view.and_then(|v| v.details.as_ref()).map(|d| &d.oid) {
-            self.git.log.branches_failed.remove(oid);
+        if let Some(details) = self
+            .log_document_mut(id)
+            .and_then(|d| d.log.as_deref_mut()?.details.as_mut())
+        {
+            details.branches_failed = false;
         }
         self.git.log.branches_due = Some((id, Instant::now() + BRANCHES_DELAY));
     }
@@ -206,19 +218,44 @@ impl App {
         self.relayout();
     }
 
+    /// 分支选择器和侧栏都用完整引用名写入筛选，避免同名标签被当成分支。
+    pub(in crate::app) fn log_reference(&self, row: &BranchRow) -> Option<String> {
+        match row {
+            BranchRow::Head => Some("HEAD".to_owned()),
+            BranchRow::Branch { index, .. } => Some(self.git.branches.get(*index)?.full_ref()),
+            BranchRow::Tag(index) => Some(format!("refs/tags/{}", self.git.tags.get(*index)?)),
+            _ => None,
+        }
+    }
+
+    /// 渲染和定位时直接比较切片，不为每一行构造引用名。
+    pub(crate) fn log_reference_matches(&self, row: &BranchRow, name: &str) -> bool {
+        match row {
+            BranchRow::Head => name == "HEAD",
+            BranchRow::Branch { index, .. } => self.git.branches.get(*index).is_some_and(|b| {
+                let prefix = if b.remote {
+                    "refs/remotes/"
+                } else {
+                    "refs/heads/"
+                };
+                name.strip_prefix(prefix) == Some(b.name.as_str())
+            }),
+            BranchRow::Tag(index) => self
+                .git
+                .tags
+                .get(*index)
+                .is_some_and(|tag| name.strip_prefix("refs/tags/") == Some(tag.as_str())),
+            _ => false,
+        }
+    }
+
     /// 点击分支面板的第 `i` 行：分支、标签只看它的提交，已经在看它时改回全部，按住 `⌘` 点时加上或
     /// 去掉它；组、目录收起或展开（和分支选择器共用）。
     pub(super) fn press_log_branch_row(&mut self, i: usize) {
         let Some(row) = self.log_branch_rows().get(i).cloned() else {
             return;
         };
-        let name = match &row {
-            BranchRow::Branch { index, .. } => {
-                self.git.branches.get(*index).map(|b| b.name.clone())
-            }
-            BranchRow::Tag(index) => self.git.tags.get(*index).cloned(),
-            _ => None,
-        };
+        let name = self.log_reference(&row);
         if let Some((key, _)) = row.fold_key() {
             self.toggle_log_branch_fold(i, key);
         } else if let Some(name) = name {

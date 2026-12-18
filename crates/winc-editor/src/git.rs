@@ -169,6 +169,14 @@ pub struct Branch {
     /// 落后上游的提交数；没有上游时为 0，超过 `u16::MAX` 时记作 `u16::MAX`。
     pub behind: u16,
 }
+impl Branch {
+    /// 明确区分同名本地分支、远程分支和标签。
+    pub fn full_ref(&self) -> String {
+        let kind = if self.remote { "remotes" } else { "heads" };
+        format!("refs/{kind}/{}", self.name)
+    }
+}
+
 /// 日志里的一个提交。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Commit {

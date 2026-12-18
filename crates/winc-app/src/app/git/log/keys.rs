@@ -81,7 +81,8 @@ impl App {
         let anchor = view.and_then(|v| v.anchor.or(v.selected));
         self.select_log_row(row);
         if let Some(view) = self.log_doc_mut().and_then(|d| d.log.as_deref_mut()) {
-            view.anchor = anchor.filter(|&anchor| anchor != row);
+            view.anchor =
+                anchor.filter(|&anchor| anchor != row && view.same_repository(&[anchor, row]));
         }
         self.compare_selected_range();
         self.request_redraw();
@@ -143,10 +144,11 @@ impl App {
         let commit = &view.commits[at];
         let row = if parent {
             let first = commit.parents.first();
-            first.and_then(|p| view.commits.iter().position(|c| &c.oid == p))
+            first.and_then(|p| view.commit_row(p))
         } else {
-            let children = (view.commits[..at].iter().enumerate().rev())
-                .filter(|(_, c)| c.parents.contains(&commit.oid));
+            let children = (view.commits[..at].iter().enumerate().rev()).filter(|(_, c)| {
+                c.repository == commit.repository && c.parents.contains(&commit.oid)
+            });
             let mut nearest = None;
             for (row, child) in children {
                 if child.parents.first() == Some(&commit.oid) {
@@ -158,7 +160,14 @@ impl App {
             nearest
         };
         // 父提交尚未读取到时继续读取；子提交按 `--date-order` 排在前面，总在已读取的部分里。
-        let first_parent = parent.then(|| commit.parents.first().cloned()).flatten();
+        let first_parent = parent
+            .then(|| {
+                commit.parents.first().map(|oid| CommitKey {
+                    oid: oid.clone(),
+                    ..commit.key()
+                })
+            })
+            .flatten();
         match (row, first_parent) {
             (Some(row), _) => self.jump_log_row(row),
             (None, Some(oid)) => self.seek_log(SeekGoal::Parent(oid), LOG_SEEK_LIMIT),
@@ -179,16 +188,16 @@ impl App {
             let view = d.log.as_deref()?;
             let r = row as f64;
             let shown = r >= d.scroll_line && r + 1.0 <= d.scroll_line + visible;
-            Some((view.selected_oid().map(str::to_owned), shown))
+            Some((view.selected_key(), shown))
         }) else {
             return;
         };
         self.select_log_row(row);
         let to = self
             .log_doc()
-            .and_then(|d| d.log.as_deref()?.selected_oid().map(str::to_owned));
+            .and_then(|d| d.log.as_deref()?.selected_key());
         if let Some(from) = from
-            && to.as_deref() != Some(from.as_str())
+            && to.as_ref() != Some(&from)
         {
             self.git.log.back.push(from);
             if self.git.log.back.len() > LOG_HISTORY {
@@ -217,13 +226,13 @@ impl App {
             } else {
                 self.git.log.back.pop()
             };
-            let Some(oid) = popped else {
+            let Some(key) = popped else {
                 return false;
             };
             let Some((row, current)) = self.log_doc().and_then(|d| {
                 let view = d.log.as_deref()?;
-                let row = view.commits.iter().position(|c| c.oid == oid)?;
-                Some((row, view.selected_oid().map(str::to_owned)))
+                let row = view.commits.iter().position(|c| key.matches(c))?;
+                Some((row, view.selected_key()))
             }) else {
                 continue;
             };

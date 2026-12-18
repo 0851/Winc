@@ -851,12 +851,9 @@ impl App {
             }
         }
         let filter = self.log_branch_filter();
-        let applied = rows.iter().position(|row| match row {
-            BranchRow::Head => filter == Some("HEAD"),
-            BranchRow::Branch { index, .. } => {
-                (self.git.branches.get(*index)).is_some_and(|b| filter == Some(b.name.as_str()))
-            }
-            _ => false,
+        let applied = filter.and_then(|name| {
+            rows.iter()
+                .position(|row| self.log_reference_matches(row, name))
         });
         applied.or_else(|| rows.iter().position(|row| *row == BranchRow::All))
     }
@@ -1020,10 +1017,11 @@ impl App {
         // 完整的引用名：短名称在标签、本地分支、远程分支同名时按 Git 的顺序解析，可能指向别处。
         if self.picker_compares_branch() {
             let chosen = match &row {
-                Some(BranchRow::Branch { index, .. }) => self.git.branches.get(*index).map(|b| {
-                    let kind = if b.remote { "remotes" } else { "heads" };
-                    (format!("refs/{kind}/{}", b.name), b.name.clone())
-                }),
+                Some(BranchRow::Branch { index, .. }) => self
+                    .git
+                    .branches
+                    .get(*index)
+                    .map(|b| (b.full_ref(), b.name.clone())),
                 Some(BranchRow::Tag(index)) => self
                     .git
                     .tags
@@ -1083,7 +1081,7 @@ impl App {
                             .branches
                             .iter()
                             .find(|b| b.remote == *remote && b.name == *name)
-                            .map(|b| b.name.clone())
+                            .map(Branch::full_ref)
                     })
                     .collect();
                 if !branches.is_empty() {
@@ -1095,14 +1093,7 @@ impl App {
                 }
                 return;
             }
-            let chosen = match &row {
-                Some(BranchRow::Branch { index, .. }) => {
-                    self.git.branches.get(*index).map(|b| b.name.clone())
-                }
-                Some(BranchRow::Head) => Some("HEAD".to_owned()),
-                Some(BranchRow::Tag(index)) => self.git.tags.get(*index).cloned(),
-                _ => None,
-            };
+            let chosen = row.as_ref().and_then(|r| self.log_reference(r));
             if let Some(branch) = chosen {
                 self.close_picker();
                 self.change_log_query(|q| {

@@ -74,9 +74,6 @@ const BADGE_MIN: f32 = 64.0;
 pub(in crate::view::git) const BADGE_SHARE: f32 = 0.50;
 /// 相邻两个徽章之间、徽章与说明之间的间隔（逻辑像素）。
 pub(in crate::view::git) const BADGE_GAP: f32 = 6.0;
-/// 提交图各颜色序号对应的调色板下标。
-///
-/// 相邻序号的色相相差较大（蓝、绿、红、紫等），并排的车道不会使用红、橙、黄等相近色；
 /// 详情一栏的左右留白（逻辑像素）。
 const PAD: f32 = 18.0;
 /// 详情中文件列表每行的高度（逻辑像素）。
@@ -317,7 +314,16 @@ fn draw_header(
         let fade = |c: Color| c.alpha(c.a * row.share);
         if on {
             frame.rounded(rect, RADIUS_ROW, fade(p.accent.alpha(p.accent.a * 0.14)));
-        } else if hovered || (target == LogTarget::Branch && app.picker_filters_log()) {
+        } else if hovered
+            || (app.picker_filters_log()
+                && target
+                    == app
+                        .overlays
+                        .picker
+                        .log_choices
+                        .as_ref()
+                        .map_or(LogTarget::Branch, |list| list.pill.target()))
+        {
             frame.rounded(rect, RADIUS_ROW, p.hover);
         }
         let end = ui_text_small(
@@ -453,7 +459,11 @@ fn draw_rail(
     let can_cherry_pick = app.git.branch.running.is_none()
         && app
             .log_view()
-            .filter(|v| v.selected != v.head_row())
+            .filter(|v| {
+                v.selected
+                    .and_then(|i| v.commits.get(i))
+                    .is_some_and(|c| !c.is_head())
+            })
             .and_then(|v| v.selected_oid())
             .is_some();
     let columns_open = app.log_columns_open();
@@ -683,7 +693,7 @@ fn draw_uncommitted(
         frame.rect_clipped(band, RADIUS_ROW, color, list);
     }
     if let Some((x0, lane, color)) = lane {
-        let ink = lane_color(p, color);
+        let ink = p.git_lane(color);
         let cx = x0 + lane.min(MAX_LANES - 1) as f32 * LANE + LANE / 2.0;
         let cy = y + lh / 2.0;
         if head_first {
@@ -855,12 +865,19 @@ fn draw_list(
         let Some(commit) = view.commits.get(i) else {
             return false;
         };
+        if !view
+            .selected
+            .is_some_and(|row| view.same_repository(&[row, i]))
+        {
+            return false;
+        }
         // 合并查看几个提交时比较的左端是没有选中的父提交，仍按所选的提交标出。
         match view.compare.as_ref().filter(|c| c.commits.is_none()) {
             Some(c) => rev_matches(commit, &c.from) || rev_matches(commit, &c.to),
             None => {
-                let in_range = range.is_some_and(|(a, b)| (a..=b).contains(&i));
-                view.selected == Some(i) || in_range || view.marked.binary_search(&i).is_ok()
+                view.selected == Some(i)
+                    || range.is_some_and(|(a, b)| (a..=b).contains(&i))
+                    || view.marked.binary_search(&i).is_ok()
             }
         }
     };
@@ -891,7 +908,7 @@ fn draw_list(
         }
 
         if let Some(root) = commit.repository.as_deref() {
-            let color = lane_color(p, App::log_repository_color(root));
+            let color = p.git_lane(app.log_repository_color(root));
             frame.rect_clipped(Rect::new(list.x + 4.0, y, 3.0, lh), 0.0, color, list);
         }
 
@@ -1200,9 +1217,4 @@ fn matches(text: &str, needle: &str) -> Vec<Range<usize>> {
         }
     }
     found
-}
-
-/// 返回提交图第 `color` 种颜色（[`GraphRow::color`]、[`winc_core::graph::Segment::color`]）的线色。
-pub(in crate::view::git) fn lane_color(p: &Palette, color: u8) -> Color {
-    p.git_lane(color)
 }

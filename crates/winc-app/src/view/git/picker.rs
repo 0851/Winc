@@ -672,7 +672,17 @@ fn draw_branch_rows(
                 let active = app.log_view().is_some_and(|v| {
                     !favs.is_empty()
                         && v.query.branches.len() == favs.len()
-                        && favs.iter().all(|(_, n)| v.query.branches.contains(n))
+                        && favs.iter().all(|(remote, n)| {
+                            let prefix = if *remote {
+                                "refs/remotes/"
+                            } else {
+                                "refs/heads/"
+                            };
+                            v.query
+                                .branches
+                                .iter()
+                                .any(|s| s.strip_prefix(prefix) == Some(n))
+                        })
                 });
                 if active {
                     line.draw_check(frame, icon);
@@ -1003,7 +1013,7 @@ fn draw_log_choices(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         if list.pill == crate::app::git::log::LogPill::Repo
             && let Some(root) = list.roots.get(picker.hits[i])
         {
-            let color = super::log::lane_color(&app.palette, App::log_repository_color(root));
+            let color = app.palette.git_lane(app.log_repository_color(root));
             frame.rect_clipped(
                 Rect::new(right - 7.0, line.row.y + (line.row.h - 6.0) / 2.0, 6.0, 6.0),
                 3.0,
@@ -1012,7 +1022,14 @@ fn draw_log_choices(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
             );
             right -= 18.0;
         }
-        line.draw_name(app, frame, (text, right), item, line.text);
+        let label = if list.pill == crate::app::git::log::LogPill::Branch {
+            item.strip_prefix("refs/heads/")
+                .or_else(|| item.strip_prefix("refs/"))
+                .unwrap_or(item)
+        } else {
+            item
+        };
+        line.draw_name(app, frame, (text, right), label, line.text);
     }
 }
 

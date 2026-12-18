@@ -30,48 +30,41 @@ impl App {
         let Some(root) = view.root.clone() else {
             return;
         };
-        let roots = self.git.repositories.clone();
-        let repo_items: Vec<_> = roots
-            .iter()
-            .enumerate()
-            .map(|(i, root)| {
-                let name = self.git_repository_name(i);
-                if roots
-                    .iter()
-                    .enumerate()
-                    .any(|(j, _)| i != j && self.git_repository_name(j) == name)
-                {
-                    root.display().to_string()
-                } else {
-                    name
-                }
-            })
-            .collect();
-        let selected_repos: Vec<_> = roots
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| {
-                if view.repositories.is_empty() {
-                    view.root.as_ref() == Some(*r)
-                } else {
-                    view.repositories.contains(r)
-                }
-            })
-            .map(|(i, _)| repo_items[i].clone())
-            .collect();
         let repositories = if view.repositories.is_empty() {
             vec![root.clone()]
         } else {
             view.repositories.clone()
         };
+        let mut roots = Vec::new();
+        let mut items = Vec::new();
         let selected = match pill {
-            LogPill::Repo => &selected_repos,
-            LogPill::Branch => &view.query.branches,
-            LogPill::Author => &view.query.authors,
-            LogPill::Path => &view.query.paths,
+            LogPill::Repo => {
+                roots = self.git.repositories.clone();
+                items = (0..roots.len())
+                    .map(|i| self.git_repository_name(i))
+                    .collect();
+                let mut counts = HashMap::new();
+                for name in &items {
+                    *counts.entry(name.clone()).or_insert(0) += 1;
+                }
+                let mut selected = Vec::new();
+                for (name, root) in items.iter_mut().zip(&roots) {
+                    if counts[name] > 1 {
+                        *name = root.display().to_string();
+                    }
+                    if repositories.contains(root) {
+                        selected.push(name.clone());
+                    }
+                }
+                selected
+            }
+            LogPill::Branch => view.query.branches.clone(),
+            LogPill::Author => view.query.authors.clone(),
+            LogPill::Path => view.query.paths.clone(),
             _ => return,
         };
         let cancel = Cancel::default();
+        let mut seen: HashSet<_> = selected.iter().cloned().collect();
         let list = LogChoices {
             pill,
             doc: doc.id,
@@ -80,11 +73,11 @@ impl App {
             roots,
             cancel: cancel.clone(),
             items: if pill == LogPill::Repo {
-                repo_items
+                items
             } else {
                 selected.clone()
             },
-            selected: selected.clone(),
+            selected,
             loading: pill != LogPill::Repo,
         };
         self.open_git_picker(crate::app::GitAnchor::Log, Some(list));
@@ -101,13 +94,7 @@ impl App {
                 for root in &repositories {
                     match pill {
                         LogPill::Branch => {
-                            items.extend(git.branches(root, &cancel)?.into_iter().map(|b| {
-                                format!(
-                                    "refs/{}/{}",
-                                    if b.remote { "remotes" } else { "heads" },
-                                    b.name
-                                )
-                            }));
+                            items.extend(git.branches(root, &cancel)?.iter().map(|b| b.full_ref()));
                             items.extend(
                                 git.tags(root, &cancel)?
                                     .into_iter()
@@ -118,6 +105,7 @@ impl App {
                         _ => items.extend(git.log_paths(root, &cancel)?),
                     }
                 }
+                items.retain(|s| seen.insert(s.clone()));
                 Ok(items)
             });
             let _ = sender.send(Loaded::Choices { cancel, result });
@@ -130,27 +118,7 @@ impl App {
         };
         list.loading = false;
         match result {
-            Ok(items) => {
-                if list.pill == LogPill::Branch {
-                    for chosen in &mut list.selected {
-                        let candidates: Vec<_> = items
-                            .iter()
-                            .filter(|item| {
-                                ["refs/heads/", "refs/remotes/", "refs/tags/"].iter().any(
-                                    |prefix| item.strip_prefix(prefix) == Some(chosen.as_str()),
-                                )
-                            })
-                            .collect();
-                        if let [one] = candidates.as_slice() {
-                            *chosen = (*one).clone();
-                        }
-                    }
-                    list.items = list.selected.clone();
-                }
-                list.items.extend(items);
-                let mut seen = HashSet::new();
-                list.items.retain(|s| seen.insert(s.clone()));
-            }
+            Ok(items) => list.items.extend(items),
             Err(error) => self.flash(error),
         }
         self.picker_refresh();

@@ -1045,6 +1045,8 @@ impl MarkdownMenuLink {
 pub struct ContextMenu {
     /// 菜单作用的目标。
     pub target: MenuTarget,
+    /// 日志菜单打开时的仓库。
+    pub log_root: Option<PathBuf>,
     /// 菜单项。
     pub entries: Vec<MenuEntry>,
     /// 项目菜单弹出时的最近目录。

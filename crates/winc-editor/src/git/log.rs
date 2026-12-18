@@ -10,6 +10,7 @@ mod stream;
 pub use stream::RepositoryLog;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use winc_core::graph::{Graph, GraphRow};
 
@@ -35,7 +36,38 @@ impl Ref {
     }
 }
 
+/// 日志中提交的身份；共享同一对象号的不同仓库仍是独立条目。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct CommitKey {
+    /// 合并日志中的来源；单仓库日志使用视图的根目录。
+    pub repository: Option<Arc<PathBuf>>,
+    /// 完整提交号。
+    pub oid: String,
+}
+
+impl CommitKey {
+    /// 是否与同一仓库中的提交匹配。
+    pub fn matches(&self, commit: &Commit) -> bool {
+        self.oid == commit.oid && self.repository == commit.repository
+    }
+}
+
 impl Commit {
+    /// 当前提交是否为所在仓库检出的提交。
+    pub fn is_head(&self) -> bool {
+        self.refs
+            .iter()
+            .any(|r| matches!(r, Ref::Head(_) | Ref::Detached))
+    }
+
+    /// 包含来源仓库的提交身份。
+    pub fn key(&self) -> CommitKey {
+        CommitKey {
+            oid: self.oid.clone(),
+            repository: self.repository.clone(),
+        }
+    }
+
     /// 返回界面上逐个显示的引用。与本地分支同名且指向同一提交的远程分支并入本地分支，
     /// 第二项是并入本地分支的远程名。
     pub fn labels(&self) -> Vec<(&Ref, Option<&str>)> {
@@ -251,6 +283,10 @@ pub struct Part {
 /// 选中的提交的详情。
 #[derive(Debug, Clone, Default)]
 pub struct Details {
+    /// 合并日志中的来源，与对应提交保持一致。
+    pub repository: Option<Arc<PathBuf>>,
+    /// 查找所在分支失败；重新选择或刷新后重试。
+    pub branches_failed: bool,
     /// 提交号。
     pub oid: String,
     /// 完整的说明。
@@ -265,6 +301,21 @@ pub struct Details {
     /// 包含该提交的本地分支和远程分支（[`crate::git::Git::containing_branches`]），本地的在前；
     /// 取回来之前为 `None`。分支随时会变，重取日志时作废。
     pub branches: Option<Vec<String>>,
+}
+
+impl Details {
+    /// 包含来源仓库的提交身份。
+    pub fn key(&self) -> CommitKey {
+        CommitKey {
+            oid: self.oid.clone(),
+            repository: self.repository.clone(),
+        }
+    }
+
+    /// 详情与提交是否属于同一仓库中的同一对象。
+    pub fn matches(&self, commit: &Commit) -> bool {
+        self.oid == commit.oid && self.repository == commit.repository
+    }
 }
 
 impl LogView {
@@ -373,12 +424,7 @@ impl LogView {
         }
         let graphless = self.query.graphless();
         for (i, commit) in commits.iter().enumerate() {
-            if self.head.is_none()
-                && commit
-                    .refs
-                    .iter()
-                    .any(|r| matches!(r, Ref::Head(_) | Ref::Detached))
-            {
+            if self.head.is_none() && commit.is_head() {
                 self.head = Some(self.commits.len() + i);
             }
             // 给对象号加来源编号，同一提交在两个工作树中也不会连接到另一仓库的车道。
@@ -386,27 +432,29 @@ impl LogView {
                 .repository
                 .as_ref()
                 .and_then(|root| self.repositories.iter().position(|r| r == root.as_ref()));
-            let qualify = |oid: &str| match source {
-                Some(i) => format!("{i}:{oid}"),
-                None => oid.to_owned(),
-            };
-            let oid = qualify(&commit.oid);
-            let parents: Vec<_> = commit.parents.iter().map(|p| qualify(p)).collect();
-            let row = match &commit.links {
-                _ if graphless => GraphRow::default(),
-                Some(links) => {
-                    let links: Vec<_> = links
-                        .iter()
-                        .map(|link| winc_core::graph::Link {
-                            oid: qualify(&link.oid),
-                            skips: link.skips,
-                        })
-                        .collect();
-                    self.lanes.push_links(&oid, &links)
+            let row = match (source, &commit.links) {
+                _ if graphless || (self.query.skips_commits() && commit.links.is_none()) => {
+                    GraphRow::default()
                 }
-                // 有省略而没有连线（历史过长，或按提交号固定了提交）时不画图。
-                None if self.query.skips_commits() => GraphRow::default(),
-                None => self.lanes.push(&oid, &parents),
+                (None, Some(links)) => self.lanes.push_links(&commit.oid, links),
+                (None, None) => self.lanes.push(&commit.oid, &commit.parents),
+                (Some(i), links) => {
+                    let qualify = |oid: &str| format!("{i}:{oid}");
+                    let oid = qualify(&commit.oid);
+                    if let Some(links) = links {
+                        let links: Vec<_> = links
+                            .iter()
+                            .map(|link| winc_core::graph::Link {
+                                oid: qualify(&link.oid),
+                                skips: link.skips,
+                            })
+                            .collect();
+                        self.lanes.push_links(&oid, &links)
+                    } else {
+                        let parents: Vec<_> = commit.parents.iter().map(|p| qualify(p)).collect();
+                        self.lanes.push(&oid, &parents)
+                    }
+                }
             };
             self.graph.push(row);
         }
@@ -435,6 +483,7 @@ impl LogView {
         let details = self.details.iter_mut().chain(&mut self.previous);
         for d in details.chain(&mut self.cache) {
             d.branches = None;
+            d.branches_failed = false;
         }
     }
 
@@ -455,10 +504,14 @@ impl LogView {
     }
 
     /// 记下包含提交 `oid` 的分支：选中的、之前显示的和缓存里的详情一并更新。
-    pub fn set_branches(&mut self, oid: &str, branches: &[String]) {
+    pub fn set_branches(&mut self, key: &CommitKey, branches: Result<&[String], ()>) {
         let details = self.details.iter_mut().chain(&mut self.previous);
-        for d in details.chain(&mut self.cache).filter(|d| d.oid == oid) {
-            d.branches = Some(branches.to_vec());
+        for d in details
+            .chain(&mut self.cache)
+            .filter(|d| d.oid == key.oid && d.repository == key.repository)
+        {
+            d.branches_failed = branches.is_err();
+            d.branches = branches.ok().map(<[String]>::to_vec);
         }
     }
 
@@ -488,13 +541,17 @@ impl LogView {
     }
 
     /// 返回缓存里已取齐的提交 `oid` 的详情；没有缓存时返回 `None`。
-    pub fn cached(&self, oid: &str) -> Option<&Details> {
-        self.cache.iter().rev().find(|d| d.oid == oid)
+    pub fn cached(&self, key: &CommitKey) -> Option<&Details> {
+        self.cache
+            .iter()
+            .rev()
+            .find(|d| d.oid == key.oid && d.repository == key.repository)
     }
 
     /// 记下一个取回来的详情；同一个提交的旧记录换掉，超过 [`DETAILS_CACHE`] 个时丢弃最早的。
     pub fn remember(&mut self, details: Details) {
-        self.cache.retain(|d| d.oid != details.oid);
+        self.cache
+            .retain(|d| d.oid != details.oid || d.repository != details.repository);
         if self.cache.len() >= DETAILS_CACHE {
             self.cache.remove(0);
         }
@@ -511,25 +568,24 @@ impl LogView {
     /// 按说明、作者、路径、日期筛选过，或 `HEAD` 不在列表里时，列出的提交连不起来，返回 `None`。
     /// 列表按 `--date-order` 排列，子提交都在父提交前面，`HEAD` 到 `oid` 之间的提交已经列出。
     pub fn on_head(&self, oid: &str) -> Option<bool> {
-        if !self.repositories.is_empty() {
-            return None;
-        }
         let query = &self.query;
         let gaps = query.skips_commits() || query.rewrites_parents() || query.since_days.is_some();
         if query.graphless() || gaps {
             return None;
         }
+        let target = self.commit_row(oid)?;
+        let source = &self.commits[target].repository;
         let head = self
             .commits
             .iter()
-            .position(|c| (c.refs.iter()).any(|r| matches!(r, Ref::Head(_) | Ref::Detached)))?;
-        let target = self.commits.iter().position(|c| c.oid == oid)?;
+            .position(|c| &c.repository == source && c.is_head())?;
         if target < head {
             return Some(false);
         }
         // 从 `HEAD` 沿父提交往下走；只有排在 `HEAD` 和 `oid` 之间的提交可能在路上。
         let rows = &self.commits[head..=target];
         let index: std::collections::HashMap<&str, usize> = (rows.iter().enumerate())
+            .filter(|(_, c)| &c.repository == source)
             .map(|(i, c)| (c.oid.as_str(), i))
             .collect();
         let mut reached = vec![false; rows.len()];
@@ -559,7 +615,14 @@ impl LogView {
             return self.marked.clone();
         }
         match self.selected_range() {
-            Some((top, bottom)) => (top..=bottom).collect(),
+            Some((top, bottom)) => (top..=bottom)
+                .filter(|&row| {
+                    self.commits
+                        .get(row)
+                        .zip(self.selected.and_then(|i| self.commits.get(i)))
+                        .is_some_and(|(a, b)| a.repository == b.repository)
+                })
+                .collect(),
             None => self.selected.into_iter().collect(),
         }
     }
@@ -572,6 +635,9 @@ impl LogView {
     /// 按住 `⌘` 单击第 `row` 行之后选中的各行（从上到下）：已选中的取消选中，否则加入；只剩
     /// 的一个不取消。
     pub fn toggled_rows(&self, row: usize) -> Vec<usize> {
+        if !self.same_repository(&[row, self.selected.unwrap_or(row)]) {
+            return vec![row];
+        }
         let mut rows = self.selected_rows();
         match rows.binary_search(&row) {
             Ok(at) if rows.len() > 1 => _ = rows.remove(at),
@@ -579,6 +645,36 @@ impl LogView {
             Err(at) => rows.insert(at, row),
         }
         rows
+    }
+
+    /// 指定行是否全部来自同一仓库；无效行或空列表返回假。
+    pub fn same_repository(&self, rows: &[usize]) -> bool {
+        let Some(first) = rows.first().and_then(|&i| self.commits.get(i)) else {
+            return false;
+        };
+        rows.iter().all(|&i| {
+            self.commits
+                .get(i)
+                .is_some_and(|c| c.repository == first.repository)
+        })
+    }
+
+    /// 当前选中仓库中的提交位置，避免相同对象号匹配另一个仓库。
+    pub fn commit_row(&self, oid: &str) -> Option<usize> {
+        let repository = self
+            .selected
+            .and_then(|i| self.commits.get(i))
+            .and_then(|c| c.repository.as_ref());
+        self.commits
+            .iter()
+            .position(|c| c.oid == oid && c.repository.as_ref() == repository)
+    }
+
+    /// 选中的提交身份。
+    pub fn selected_key(&self) -> Option<CommitKey> {
+        self.selected
+            .and_then(|i| self.commits.get(i))
+            .map(Commit::key)
     }
 
     /// 选中的提交号。

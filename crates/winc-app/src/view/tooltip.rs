@@ -394,7 +394,7 @@ fn log_tip(app: &App) -> Option<(Rect, String)> {
                 .log
                 .refs_popover
                 .as_ref()
-                .is_some_and(|p| p.oid == commit.oid)
+                .is_some_and(|p| p.key.matches(commit))
             {
                 return None;
             }
