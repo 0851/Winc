@@ -1028,6 +1028,18 @@ impl App {
             self.preview.markdown.selection = None;
             return false;
         }
+        self.scroll_markdown_key(key, cmd, area, true)
+    }
+
+    /// 以当前视口为基准用键盘滚动 Markdown 预览（↑↓、`PageUp`/`PageDown`、`Home`/`End`、
+    /// `⌘↑`/`⌘↓`，`allow_space` 为真时含空格翻页），不触发编辑态或光标显示。
+    pub(super) fn scroll_markdown_key(
+        &mut self,
+        key: &Key,
+        cmd: bool,
+        area: cpui_render::Rect,
+        allow_space: bool,
+    ) -> bool {
         let step = self.fonts.line_height * 2.0;
         let page = (area.h * 0.9).max(step);
         let back = self.pointer.modifiers.shift_key();
@@ -1041,10 +1053,10 @@ impl App {
             Key::Named(NamedKey::ArrowDown) => y + step,
             Key::Named(NamedKey::PageUp) => y - page,
             Key::Named(NamedKey::PageDown) => y + page,
-            Key::Named(NamedKey::Space) if back => y - page,
-            Key::Named(NamedKey::Space) => y + page,
-            Key::Character(c) if c == " " && back => y - page,
-            Key::Character(c) if c == " " => y + page,
+            Key::Named(NamedKey::Space) if allow_space && back => y - page,
+            Key::Named(NamedKey::Space) if allow_space => y + page,
+            Key::Character(c) if allow_space && c == " " && back => y - page,
+            Key::Character(c) if allow_space && c == " " => y + page,
             Key::Named(NamedKey::Home) => 0.0,
             Key::Named(NamedKey::End) => f32::MAX,
             _ => return false,

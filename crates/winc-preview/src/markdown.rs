@@ -67,6 +67,8 @@ pub struct Markdown {
     pub len: usize,
     /// 原文是否包含链接引用定义（`[id]: url`）：存在时局部重解析回退全文解析。
     has_link_defs: bool,
+    /// 文档中的链接引用定义（用于可编辑预览单段重排时解析引用式链接与图片）。
+    pub link_defs: Option<std::sync::Arc<str>>,
     /// 文档是否包含 `[TOC]` / `[[TOC]]` 目录占位：存在时编辑标题回退全文解析。
     has_toc: bool,
     /// 是否已通过 [`Markdown::with_blank_lines`] 插入块间空行段落。
@@ -1100,6 +1102,8 @@ impl Builder<'_> {
                 leaves.push(leaf);
             }
         }
+        let has_link_defs = incremental::has_link_ref_defs(source);
+        let link_defs = has_link_defs.then(|| collect_link_defs(source)).flatten();
         Markdown {
             blocks: self.root,
             hashes,
@@ -1107,7 +1111,8 @@ impl Builder<'_> {
             ranges: self.ranges,
             leaves,
             len: source.len(),
-            has_link_defs: incremental::has_link_ref_defs(source),
+            has_link_defs,
+            link_defs,
             has_toc,
             blank_lines: false,
             options: self.options,
@@ -1225,6 +1230,34 @@ fn align(align: Alignment) -> Align {
 }
 
 mod autolink;
+/// 从整份文档提取 `CommonMark` 链接引用定义，供可编辑预览单段重排时解析引用式链接与图片。
+fn collect_link_defs(source: &str) -> Option<std::sync::Arc<str>> {
+    let parser = pulldown_cmark::Parser::new_ext(source, options());
+    let defs = parser.reference_definitions();
+    let mut out = String::new();
+    for (label, def) in defs.iter() {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push('[');
+        out.push_str(label.as_ref());
+        out.push_str("]: <");
+        out.push_str(&def.dest);
+        out.push('>');
+        if let Some(title) = &def.title {
+            out.push_str(" \"");
+            for c in title.chars() {
+                if c == '"' || c == '\\' {
+                    out.push('\\');
+                }
+                out.push(c);
+            }
+            out.push('"');
+        }
+    }
+    (!out.is_empty()).then(|| std::sync::Arc::from(out))
+}
+
 mod blank;
 pub mod cells;
 mod delims;
