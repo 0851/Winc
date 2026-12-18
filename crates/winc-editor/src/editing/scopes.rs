@@ -5,9 +5,9 @@
 //! 整个文件（[`fold_ranges`]）。多行字符串、块注释中的行不参与缩进判断：调用方用 `quoted` 说明
 //! 某一行的行首是否位于字符串或注释内。
 
-use std::collections::HashMap;
+mod imports;
+pub use imports::{ImportRule, builtin_imports};
 
-use regex::Regex;
 use ropey::RopeSlice;
 use winc_core::Lines;
 use winc_core::text;
@@ -161,14 +161,14 @@ fn own_scope(
             last_row: None,
         }
     };
-    if starts_block(text, language, line, tab_width, None, quoted) {
+    if starts_block(text, language, line, tab_width, quoted) {
         return Some(header(line));
     }
     let next = line + 1;
     let brace_below = next < text.line_count()
         && head(text, next).slice().to_string().trim() == "{"
         && header_start(text, next, tab_width) == line
-        && starts_block(text, language, next, tab_width, None, quoted);
+        && starts_block(text, language, next, tab_width, quoted);
     brace_below.then(|| header(next))
 }
 
@@ -450,7 +450,7 @@ fn scope_end(
         // 仅收尾的 `);` 不算，块到该行的上一行为止。
         let header = own == indent
             && continues_header(slice.to_string().trim())
-            && starts_block(text, language, line, tab_width, None, quoted);
+            && starts_block(text, language, line, tab_width, quoted);
         if own <= indent && !header {
             return Some(last);
         }
@@ -631,7 +631,6 @@ pub fn fold_ranges(
     text: &impl Lines,
     language: &Language,
     tab_width: usize,
-    imports: Option<&ImportRule>,
     quoted: &mut dyn FnMut(usize) -> bool,
 ) -> Vec<FoldRange> {
     struct Open {
@@ -691,9 +690,6 @@ pub fn fold_ranges(
     }
     if is_component_language(language) {
         add_component_blocks(text, &mut found);
-    }
-    if let Some(rule) = imports {
-        rule.add_groups(text, language, quoted, &mut found);
     }
     found.sort_by_key(|r| r.start);
     found
@@ -768,193 +764,6 @@ fn add_component_blocks(text: &impl Lines, found: &mut Vec<FoldRange>) {
     }
 }
 
-/// 导入组向前、向后最多查看的行数（行）。
-///
-/// 取自调参：覆盖常见长度的导入列表，同时限制每次查询的扫描量。
-const IMPORT_SCAN: usize = 2_000;
-
-/// 缓存的行数上限，超过后清空重建。
-const IMPORT_MEMO: usize = 4_096;
-
-/// 内置语言的导入行规则（语言标识，正则表达式）。插件为同一语言给出的规则优先。
-const BUILTIN_IMPORTS: &[(&str, &str)] = &[
-    ("javascript", r#"^import(\s|\{|\*|["'])"#),
-    ("typescript", r#"^import(\s|\{|\*|["'])"#),
-    ("tsx", r#"^import(\s|\{|\*|["'])"#),
-    ("python", r"^(import|from)\s"),
-    ("rust", r"^(pub(\([^)]*\))?\s+)?use\s"),
-    ("go", r"^import\s"),
-    ("java", r"^import\s"),
-    ("kotlin", r"^import\s"),
-    ("c", r"^\s*#\s*include\b"),
-    ("cpp", r"^\s*#\s*include\b"),
-    (
-        "csharp",
-        r"^(global\s+)?using\s+(static\s+)?[\w.]+(\s*=\s*[\w.<>, ]+)?\s*;",
-    ),
-];
-
-/// 返回内置语言 `language` 的导入行规则，没有时为 `None`。
-pub fn builtin_imports(language: &str) -> Option<&'static str> {
-    (BUILTIN_IMPORTS.iter())
-        .find(|(id, _)| *id == language)
-        .map(|(_, pattern)| *pattern)
-}
-
-/// 一行在导入组中的角色。
-enum Role {
-    /// 空行、注释以及位于字符串或块注释内的行：不开启也不结束导入组，也不计入末尾。
-    Skip,
-    /// 匹配规则的行。
-    Match,
-    /// 缩进的行，或以 `)`、`]`、`}` 开头的行：多行导入声明的后续部分。
-    Continuation,
-    /// 其他行：结束导入组。
-    Other,
-}
-
-/// 一种语言的导入折叠规则。
-///
-/// 匹配 `pattern` 的行开启一组，组向下延伸到第一个既不匹配也不是续行的行之前，其间的空行和
-/// 注释可以出现，但不计入组的末尾。只有一行的组不折叠。`starts` 的查询结果按文档版本缓存。
-#[derive(Debug)]
-pub struct ImportRule {
-    pattern: Regex,
-    /// `starts` 缓存对应的文档版本。
-    revision: u64,
-    /// 已查询的行是否为导入组的第一行。
-    known: HashMap<usize, bool>,
-}
-
-impl ImportRule {
-    /// 用正则表达式 `pattern` 建立规则，表达式无效时返回 `None`。
-    pub fn new(pattern: &str) -> Option<Self> {
-        Some(Self {
-            pattern: Regex::new(pattern).ok()?,
-            revision: 0,
-            known: HashMap::new(),
-        })
-    }
-
-    /// 规则的正则表达式。
-    pub(crate) fn pattern(&self) -> &str {
-        self.pattern.as_str()
-    }
-
-    /// 文档版本改变时丢弃缓存的查询结果。
-    pub(crate) fn sync(&mut self, revision: u64) {
-        if self.revision != revision {
-            self.revision = revision;
-            self.known.clear();
-        }
-    }
-
-    fn role(
-        &self,
-        text: &impl Lines,
-        language: &Language,
-        line: usize,
-        quoted: &mut dyn FnMut(usize) -> bool,
-    ) -> Role {
-        if quoted(line) {
-            return Role::Skip;
-        }
-        let content = head(text, line);
-        let slice = content.slice();
-        let whole = std::borrow::Cow::<str>::from(slice);
-        if self.pattern.is_match(whole.trim_end_matches(['\r', '\n'])) {
-            return Role::Match;
-        }
-        let lead = line_head(slice);
-        let lead = lead.as_str();
-        let comment = language.line_comments.iter().any(|c| lead.starts_with(c))
-            || (language.block_comments.iter()).any(|(open, _)| lead.starts_with(open));
-        if text::is_blank(slice) || comment {
-            return Role::Skip;
-        }
-        match slice.chars().next() {
-            Some(' ' | '\t' | ')' | ']' | '}') => Role::Continuation,
-            _ => Role::Other,
-        }
-    }
-
-    /// 返回以匹配行 `start` 开头的组的末行，只有一行时为 `None`。
-    fn group_end(
-        &self,
-        text: &impl Lines,
-        language: &Language,
-        start: usize,
-        quoted: &mut dyn FnMut(usize) -> bool,
-    ) -> Option<usize> {
-        let mut end = start;
-        for line in start + 1..text.line_count().min(start + IMPORT_SCAN) {
-            match self.role(text, language, line, quoted) {
-                Role::Skip => {}
-                Role::Match | Role::Continuation => end = line,
-                Role::Other => break,
-            }
-        }
-        (end > start).then_some(end)
-    }
-
-    /// 第 `line` 行是否为导入组的第一行：它匹配规则，上一个有内容的行（越过续行）不是匹配行，
-    /// 并且组不止一行。
-    fn starts(
-        &mut self,
-        text: &impl Lines,
-        language: &Language,
-        line: usize,
-        quoted: &mut dyn FnMut(usize) -> bool,
-    ) -> bool {
-        if let Some(&known) = self.known.get(&line) {
-            return known;
-        }
-        let first = matches!(self.role(text, language, line, quoted), Role::Match)
-            && (line.saturating_sub(IMPORT_SCAN)..line)
-                .rev()
-                .map(|above| self.role(text, language, above, quoted))
-                .find(|role| !matches!(role, Role::Skip | Role::Continuation))
-                .is_none_or(|role| matches!(role, Role::Other))
-            && self.group_end(text, language, line, quoted).is_some();
-        if self.known.len() >= IMPORT_MEMO {
-            self.known.clear();
-        }
-        self.known.insert(line, first);
-        first
-    }
-
-    /// 把整个文件的导入组加入 `found`：开头同一行已按缩进找到块时取两者中较长的，
-    /// 嵌在组里的块层级加一。
-    fn add_groups(
-        &self,
-        text: &impl Lines,
-        language: &Language,
-        quoted: &mut dyn FnMut(usize) -> bool,
-        found: &mut Vec<FoldRange>,
-    ) {
-        let mut start = 0;
-        while start < text.line_count() {
-            if matches!(self.role(text, language, start, quoted), Role::Match)
-                && let Some(end) = self.group_end(text, language, start, quoted)
-            {
-                for inner in found.iter_mut().filter(|r| r.start > start && r.end <= end) {
-                    inner.level += 1;
-                }
-                match found.iter_mut().find(|r| r.start == start) {
-                    Some(range) => range.end = range.end.max(end),
-                    None => found.push(FoldRange {
-                        start,
-                        end,
-                        level: 1,
-                    }),
-                }
-                start = end;
-            }
-            start += 1;
-        }
-    }
-}
-
 /// 是否为块的开头：`line` 之下第一个有内容的行缩进更深。
 ///
 /// 只向下查看 `SCAN_DOWN`（64）行，用于绘制行号栏中的折叠箭头，无需找到块的末尾。
@@ -963,14 +772,10 @@ pub fn starts_block(
     language: &Language,
     line: usize,
     tab_width: usize,
-    imports: Option<&mut ImportRule>,
     quoted: &mut dyn FnMut(usize) -> bool,
 ) -> bool {
     if language.id == "markdown" {
         return heading_starts_section(text, line, &mut Fences::default());
-    }
-    if imports.is_some_and(|rule| rule.starts(text, language, line, quoted)) {
-        return true;
     }
     let content = head(text, line);
     let slice = content.slice();
@@ -1010,7 +815,6 @@ pub fn block_starts(
     language: &Language,
     lines: impl IntoIterator<Item = usize>,
     tab_width: usize,
-    mut imports: Option<&mut ImportRule>,
     quoted: &mut dyn FnMut(usize) -> bool,
 ) -> Vec<usize> {
     let lines = lines.into_iter();
@@ -1021,16 +825,7 @@ pub fn block_starts(
             .collect();
     }
     lines
-        .filter(|&line| {
-            starts_block(
-                text,
-                language,
-                line,
-                tab_width,
-                imports.as_deref_mut(),
-                quoted,
-            )
-        })
+        .filter(|&line| starts_block(text, language, line, tab_width, quoted))
         .collect()
 }
 
