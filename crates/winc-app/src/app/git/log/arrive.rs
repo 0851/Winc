@@ -340,7 +340,7 @@ impl App {
         doc: DocumentId,
         generation: u64,
         result: Result<Vec<Commit>, String>,
-        stream: Option<LogStream>,
+        stream: Option<RepositoryLog>,
     ) {
         let Some(view) = self
             .git

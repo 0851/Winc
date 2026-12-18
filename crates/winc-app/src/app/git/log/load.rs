@@ -76,6 +76,7 @@ impl App {
                 let root = self.git.root.clone();
                 if let Some(view) = self.log_document_mut(id).and_then(|d| d.log.as_deref_mut()) {
                     view.root = root;
+                    view.repositories.clear();
                     view.query = LogQuery {
                         pin: pin.then(|| oid.to_owned()),
                         ..LogQuery::default()
@@ -182,6 +183,7 @@ impl App {
             return;
         };
         let query = view.query.clone();
+        let repositories = view.repositories.clone();
         let sender = self.git.log.results.0.clone();
         // 从上一批的流继续读取；从头读取（`skip` 为 0）或已重新读取时新建流，旧的流随之结束。
         let held = self
@@ -205,7 +207,8 @@ impl App {
                 let mut stream = match held {
                     Some(stream) => stream,
                     None => {
-                        let mut stream = git.log_stream_cancellable(&root, &query, &cancel)?;
+                        let mut stream =
+                            RepositoryLog::open(&git, &root, &repositories, &query, &cancel)?;
                         let pinned = stream.take_pinned();
                         match (request.skip, pinned) {
                             // 按提交号找到的提交先交回：按说明筛选的 `git log` 可能要走完整段历史
@@ -285,7 +288,11 @@ impl App {
         let root = self.git.root.clone();
         let ids: Vec<DocumentId> = self
             .log_documents()
-            .filter(|d| d.log.as_deref().is_some_and(|v| v.root == root))
+            .filter(|d| {
+                d.log.as_deref().is_some_and(|v| {
+                    v.root == root || root.as_ref().is_some_and(|r| v.repositories.contains(r))
+                })
+            })
             .map(|d| d.id)
             .collect();
         for id in ids {
@@ -309,7 +316,7 @@ impl App {
     /// 工作区有改动时在 `HEAD` 上方增加一行，使未提交的改动在历史中有明确的位置；
     /// 筛选或查看文件历史时不显示。
     pub(crate) fn log_uncommitted(&self, view: &winc_editor::git::log::LogView) -> usize {
-        if view.query.filtered() || view.query.path.is_some() {
+        if !view.repositories.is_empty() || view.query.filtered() || view.query.path.is_some() {
             return 0;
         }
         self.git.status.as_ref().map_or(0, |s| s.entries.len())

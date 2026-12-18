@@ -273,6 +273,15 @@ impl LogView {
         LogView::default()
     }
 
+    /// 选中提交的仓库；尚未选中时使用日志默认仓库。
+    pub fn selected_root(&self) -> Option<&std::path::Path> {
+        self.selected
+            .and_then(|i| self.commits.get(i))
+            .and_then(|c| c.repository.as_deref())
+            .map(PathBuf::as_path)
+            .or(self.root.as_deref())
+    }
+
     /// 返回是否正在后台取当前条件下的提交（已作废的请求仍在运行、正排队等再取时也算）。
     pub fn is_loading(&self) -> bool {
         matches!(self.fetch, Fetch::Running { generation, refetch, .. }

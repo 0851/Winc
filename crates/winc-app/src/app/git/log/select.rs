@@ -10,6 +10,8 @@ pub(crate) struct LogChoices {
     pub(crate) loading: bool,
     doc: DocumentId,
     root: PathBuf,
+    generation: u64,
+    pub(crate) roots: Vec<PathBuf>,
     cancel: Cancel,
 }
 
@@ -28,7 +30,42 @@ impl App {
         let Some(root) = view.root.clone() else {
             return;
         };
+        let roots = self.git.repositories.clone();
+        let repo_items: Vec<_> = roots
+            .iter()
+            .enumerate()
+            .map(|(i, root)| {
+                let name = self.git_repository_name(i);
+                if roots
+                    .iter()
+                    .enumerate()
+                    .any(|(j, _)| i != j && self.git_repository_name(j) == name)
+                {
+                    root.display().to_string()
+                } else {
+                    name
+                }
+            })
+            .collect();
+        let selected_repos: Vec<_> = roots
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| {
+                if view.repositories.is_empty() {
+                    view.root.as_ref() == Some(*r)
+                } else {
+                    view.repositories.contains(r)
+                }
+            })
+            .map(|(i, _)| repo_items[i].clone())
+            .collect();
+        let repositories = if view.repositories.is_empty() {
+            vec![root.clone()]
+        } else {
+            view.repositories.clone()
+        };
         let selected = match pill {
+            LogPill::Repo => &selected_repos,
             LogPill::Branch => &view.query.branches,
             LogPill::Author => &view.query.authors,
             LogPill::Path => &view.query.paths,
@@ -39,24 +76,49 @@ impl App {
             pill,
             doc: doc.id,
             root: root.clone(),
+            generation: view.generation(),
+            roots,
             cancel: cancel.clone(),
-            items: selected.clone(),
+            items: if pill == LogPill::Repo {
+                repo_items
+            } else {
+                selected.clone()
+            },
             selected: selected.clone(),
-            loading: true,
+            loading: pill != LogPill::Repo,
         };
         self.open_git_picker(crate::app::GitAnchor::Log, Some(list));
-        if pill == LogPill::Branch {
-            let mut refs = vec!["HEAD".to_owned()];
-            refs.extend(self.git.branches.iter().map(|b| b.name.clone()));
-            refs.extend(self.git.tags.iter().cloned());
-            self.log_choices_arrived(Ok(refs));
+        if pill == LogPill::Repo {
             return;
         }
         let sender = self.git.log.results.0.clone();
         self.spawn_git(UserEvent::GitLog, move |tool| {
-            let result = tool.map_err(|e| unusable(&e)).and_then(|git| match pill {
-                LogPill::Author => git.log_authors(&root, &cancel),
-                _ => git.log_paths(&root, &cancel),
+            let result = tool.map_err(|e| unusable(&e)).and_then(|git| {
+                let mut items = Vec::new();
+                if pill == LogPill::Branch {
+                    items.push("HEAD".to_owned());
+                }
+                for root in &repositories {
+                    match pill {
+                        LogPill::Branch => {
+                            items.extend(git.branches(root, &cancel)?.into_iter().map(|b| {
+                                format!(
+                                    "refs/{}/{}",
+                                    if b.remote { "remotes" } else { "heads" },
+                                    b.name
+                                )
+                            }));
+                            items.extend(
+                                git.tags(root, &cancel)?
+                                    .into_iter()
+                                    .map(|tag| format!("refs/tags/{tag}")),
+                            );
+                        }
+                        LogPill::Author => items.extend(git.log_authors(root, &cancel)?),
+                        _ => items.extend(git.log_paths(root, &cancel)?),
+                    }
+                }
+                Ok(items)
             });
             let _ = sender.send(Loaded::Choices { cancel, result });
         });
@@ -69,6 +131,22 @@ impl App {
         list.loading = false;
         match result {
             Ok(items) => {
+                if list.pill == LogPill::Branch {
+                    for chosen in &mut list.selected {
+                        let candidates: Vec<_> = items
+                            .iter()
+                            .filter(|item| {
+                                ["refs/heads/", "refs/remotes/", "refs/tags/"].iter().any(
+                                    |prefix| item.strip_prefix(prefix) == Some(chosen.as_str()),
+                                )
+                            })
+                            .collect();
+                        if let [one] = candidates.as_slice() {
+                            *chosen = (*one).clone();
+                        }
+                    }
+                    list.items = list.selected.clone();
+                }
                 list.items.extend(items);
                 let mut seen = HashSet::new();
                 list.items.retain(|s| seen.insert(s.clone()));
@@ -123,8 +201,21 @@ impl App {
         };
         self.close_picker();
         if self.log_doc().map(|d| d.id) != Some(list.doc)
-            || self.active_log_root() != Some(&list.root)
+            || self.log_view().is_none_or(|v| {
+                v.root.as_ref() != Some(&list.root) || v.generation() != list.generation
+            })
         {
+            return;
+        }
+        if list.pill == LogPill::Repo {
+            let roots = list
+                .items
+                .iter()
+                .zip(&list.roots)
+                .filter(|(item, _)| list.selected.contains(item))
+                .map(|(_, root)| root.clone())
+                .collect();
+            self.set_log_repositories(roots);
             return;
         }
         let selected = std::mem::take(&mut list.selected);

@@ -77,8 +77,6 @@ pub(in crate::view::git) const BADGE_GAP: f32 = 6.0;
 /// 提交图各颜色序号对应的调色板下标。
 ///
 /// 相邻序号的色相相差较大（蓝、绿、红、紫等），并排的车道不会使用红、橙、黄等相近色；
-/// 第一种颜色（通常为主线）是蓝色。
-const LANE_ORDER: [usize; 10] = [6, 3, 0, 7, 4, 1, 8, 5, 2, 9];
 /// 详情一栏的左右留白（逻辑像素）。
 const PAD: f32 = 18.0;
 /// 详情中文件列表每行的高度（逻辑像素）。
@@ -269,10 +267,18 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, parts: &LogParts) -> Rect {
 fn draw_branch_search(app: &mut App, frame: &mut Frame<'_>, parts: &LogParts) -> Rect {
     let search = parts.branch_search();
     if search.w > 0.0 {
-        let placeholder = t!("git-log-branch-search-placeholder");
+        let placeholder = if app.log_view().is_some_and(|v| !v.repositories.is_empty()) {
+            format!(
+                "{} · {}",
+                t!("git-log-branch-search-placeholder"),
+                app.git_current_repository_name()
+            )
+        } else {
+            t!("git-log-branch-search-placeholder").to_owned()
+        };
         let mut field = std::mem::take(&mut app.git.log.branch_filter);
         let (base, focus) = (app.palette.editor_bg, Focus::LogBranchSearch);
-        draw_search_field(app, frame, search, base, &mut field, focus, placeholder);
+        draw_search_field(app, frame, search, base, &mut field, focus, &placeholder);
         app.git.log.branch_filter = field;
     }
     search
@@ -598,12 +604,12 @@ fn log_pills(
     let all = t!("git-log-filter-all");
     let size = app.fonts.ui_small;
     let value = |pill| match pill {
-        LogPill::Repo => app.git_current_repository_name(),
+        LogPill::Repo => app.log_repository_label(),
         LogPill::Branch => match (query.branches.as_slice(), query.branch_scope) {
             ([], BranchScope::All) => all.to_owned(),
             ([], BranchScope::Local) => t!("git-log-filter-local").to_owned(),
             ([], BranchScope::Remote) => t!("git-log-filter-remote").to_owned(),
-            ([one], _) => one.clone(),
+            ([one], _) => one.strip_prefix("refs/heads/").unwrap_or(one).to_owned(),
             (many, _) => t!("git-log-filter-branches", count = many.len()),
         },
         // 按自己的邮箱筛选时写「我」。
@@ -882,6 +888,11 @@ fn draw_list(
             let upper = if up { 0.0 } else { RADIUS_ROW };
             let lower = if down { 0.0 } else { RADIUS_ROW };
             frame.rect_clipped(band, [upper, upper, lower, lower], color, list);
+        }
+
+        if let Some(root) = commit.repository.as_deref() {
+            let color = lane_color(p, App::log_repository_color(root));
+            frame.rect_clipped(Rect::new(list.x + 4.0, y, 3.0, lh), 0.0, color, list);
         }
 
         if let Some(graph) = view.graph.get(i).filter(|_| !graphless) {
@@ -1193,6 +1204,5 @@ fn matches(text: &str, needle: &str) -> Vec<Range<usize>> {
 
 /// 返回提交图第 `color` 种颜色（[`GraphRow::color`]、[`winc_core::graph::Segment::color`]）的线色。
 pub(in crate::view::git) fn lane_color(p: &Palette, color: u8) -> Color {
-    let i = LANE_ORDER[color as usize % LANE_ORDER.len()];
-    p.badges[i % p.badges.len()].0
+    p.git_lane(color)
 }

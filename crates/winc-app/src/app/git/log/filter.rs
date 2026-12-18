@@ -62,9 +62,14 @@ impl App {
     pub(in crate::app) fn log_filter_menu(&self, target: &MenuTarget) -> Vec<MenuEntry> {
         let item = |command| MenuEntry::Item(command, true);
         if *target == MenuTarget::LogRepo {
-            return (0..self.git.repositories.len())
-                .map(|i| item(MenuCommand::LogRepo(i)))
-                .collect();
+            return [
+                item(MenuCommand::LogRepoAll),
+                item(MenuCommand::LogSelect),
+                MenuEntry::Separator,
+            ]
+            .into_iter()
+            .chain((0..self.git.repositories.len()).map(|i| item(MenuCommand::LogRepo(i))))
+            .collect();
         }
         let (all, rest): (MenuCommand, Vec<MenuCommand>) = match target {
             MenuTarget::LogDate => (
@@ -122,9 +127,20 @@ impl App {
     pub(in crate::app) fn log_filter_checked(&self, command: MenuCommand) -> Option<bool> {
         let query = self.log_doc().and_then(|d| Some(&d.log.as_deref()?.query));
         match command {
+            MenuCommand::LogRepoAll => Some(self.log_view().is_some_and(|v| {
+                !v.repositories.is_empty()
+                    && self
+                        .git
+                        .repositories
+                        .iter()
+                        .all(|r| v.repositories.contains(r))
+            })),
             MenuCommand::LogRepo(i) => Some(self.git.repositories.get(i).is_some_and(|repo| {
-                self.active_log_root() == Some(repo.as_path())
-                    || self.git.root.as_deref() == Some(repo.as_path())
+                self.log_view()
+                    .is_some_and(|v| match v.repositories.as_slice() {
+                        [] => v.root.as_ref() == Some(repo),
+                        roots => roots.contains(repo),
+                    })
             })),
             MenuCommand::LogSince(days) => {
                 Some(query.is_some_and(|q| q.since_days.unwrap_or(0) == days))

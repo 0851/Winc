@@ -106,13 +106,16 @@ impl App {
                 }
                 _ => {}
             },
-            MenuTarget::LogRepo => {
-                if let MenuCommand::LogRepo(i) = command
-                    && let Some(root) = self.git.repositories.get(i).cloned()
-                {
-                    self.git_show_log_for(root);
+            MenuTarget::LogRepo => match command {
+                MenuCommand::LogRepo(i) => {
+                    if let Some(root) = self.git.repositories.get(i).cloned() {
+                        self.set_log_repositories(vec![root]);
+                    }
                 }
-            }
+                MenuCommand::LogRepoAll => self.set_log_repositories(self.git.repositories.clone()),
+                MenuCommand::LogSelect => self.open_log_choices(LogPill::Repo),
+                _ => {}
+            },
             MenuTarget::LogDate => {
                 if let MenuCommand::LogSince(days) = command {
                     self.change_log_query(|q| q.since_days = (days > 0).then_some(days));

@@ -313,6 +313,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::LogAuthor(0) => t!("menu-log-all-authors"),
         MenuCommand::LogSince(0) => t!("menu-log-all-dates"),
         MenuCommand::LogPath(0) => t!("menu-log-all-paths"),
+        MenuCommand::LogRepoAll => t!("git-log-repositories-all"),
         MenuCommand::LogSelect => t!("git-log-select"),
         MenuCommand::LogPathOther => t!("menu-log-other-path"),
         MenuCommand::LogAuthorMe => t!("menu-log-author-me"),

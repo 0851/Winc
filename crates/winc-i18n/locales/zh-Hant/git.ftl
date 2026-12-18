@@ -866,3 +866,6 @@ git-combined-next = 下一處更改
 git-combined-collapse-files = 摺疊所有檔案
 git-combined-expand-files = 展開所有檔案
 git-generate-prompt-failed = 無法訪問提交資訊提示詞：{ $error }
+
+git-log-repositories-all = 全部儲存庫
+git-log-repositories-count = { $count } 個儲存庫

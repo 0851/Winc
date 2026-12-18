@@ -11,6 +11,8 @@ const SQUARE_ICON: (f32, f32) = (16.0, 16.0);
 pub(crate) enum MenuIcon {
     /// 最近打开的目录：与文件树中的目录相同的图标和颜色。
     Folder,
+    /// Git 日志仓库的颜色标记。
+    Repository(u8),
     /// 最近打开的一组目录：两个叠放的目录。
     Folders,
     /// 远端主机。
@@ -35,7 +37,8 @@ impl MenuIcon {
             MenuIcon::Tab(_)
             | MenuIcon::File(..)
             | MenuIcon::Stroke(_)
-            | MenuIcon::PluginButton(_) => SQUARE_ICON,
+            | MenuIcon::PluginButton(_)
+            | MenuIcon::Repository(_) => SQUARE_ICON,
             MenuIcon::Folder | MenuIcon::Folders | MenuIcon::Server | MenuIcon::Writing(..) => {
                 MENU_ICON
             }
@@ -48,6 +51,11 @@ impl App {
     /// 语言用这种语言的文件的图标；其他命令没有图标。
     pub(in crate::app) fn menu_icon_kind(&self, command: MenuCommand) -> Option<MenuIcon> {
         match command {
+            MenuCommand::LogRepo(i) => self
+                .git
+                .repositories
+                .get(i)
+                .map(|root| MenuIcon::Repository(App::log_repository_color(root))),
             MenuCommand::OpenRecent(i)
             | MenuCommand::OpenRecentInNewWindow(i)
             | MenuCommand::RemoveRecentFolder(i) => {
@@ -116,6 +124,15 @@ impl App {
         let (w, h) = icon.size();
         let monochrome = tint.unwrap_or(self.palette.text_muted);
         match icon {
+            MenuIcon::Repository(index) => {
+                let color = self.palette.git_lane(index);
+                frame.rect_clipped(
+                    Rect::new(x + w / 2.0 - 3.0, y + h / 2.0 - 3.0, 6.0, 6.0),
+                    3.0,
+                    color,
+                    clip,
+                );
+            }
             MenuIcon::Server => icons::server(frame, (x + w / 2.0, y + h / 2.0), monochrome, clip),
             MenuIcon::PluginButton(index) => {
                 self.draw_plugin_button_icon(frame, index, Rect::new(x, y, w, h), clip);

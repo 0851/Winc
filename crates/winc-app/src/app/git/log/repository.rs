@@ -3,6 +3,72 @@
 use super::*;
 
 impl App {
+    /// 应用仓库筛选；只选择一个时沿用现有单仓库日志。
+    pub(in crate::app) fn set_log_repositories(&mut self, mut roots: Vec<PathBuf>) {
+        let mut seen = HashSet::new();
+        roots.retain(|root| seen.insert(root.clone()));
+        if roots.is_empty() {
+            roots = self.git.repositories.clone();
+        }
+        let Some(root) = roots.first().cloned() else {
+            return;
+        };
+        let Some(id) = self.log_doc().map(|d| d.id) else {
+            return;
+        };
+        self.git.log.restarted(id);
+        if let Some(view) = self.log_document_mut(id).and_then(|d| d.log.as_deref_mut()) {
+            let query = view.query.clone();
+            view.restart(Some(root), Vec::new());
+            view.query = query;
+            view.query.pin = None;
+            view.repositories = if roots.len() > 1 { roots } else { Vec::new() };
+        }
+        self.git.log.back.clear();
+        self.git.log.forward.clear();
+        self.git.log.file = None;
+        self.git.log.tree = None;
+        if let Some(doc) = self.log_document_mut(id) {
+            set_scroll_line(doc, 0.0);
+        }
+        self.load_log(id);
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 仓库标记使用路径的固定散列，筛选器、提交行与仓库列表变化时颜色保持一致。
+    pub(crate) fn log_repository_color(root: &Path) -> u8 {
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        root.hash(&mut hash);
+        (hash.finish() % u64::from(winc_core::graph::COLORS)) as u8
+    }
+
+    /// 当前仓库筛选的简短说明。
+    pub(crate) fn log_repository_label(&self) -> String {
+        let Some(view) = self.log_view() else {
+            return self.git_current_repository_name();
+        };
+        if !view.repositories.is_empty() {
+            return t!(
+                "git-log-repositories-count",
+                count = view.repositories.len()
+            );
+        }
+        self.git
+            .repositories
+            .iter()
+            .position(|r| Some(r) == view.root.as_ref())
+            .map_or_else(
+                || {
+                    view.root
+                        .as_ref()
+                        .map_or_else(String::new, |r| r.display().to_string())
+                },
+                |i| self.git_repository_name(i),
+            )
+    }
+
     /// 日志标签 `id` 所在仓库的根目录。
     pub(in crate::app) fn log_root(&self, id: DocumentId) -> Option<PathBuf> {
         self.log_document(id)?.log.as_deref()?.root.clone()
@@ -10,13 +76,13 @@ impl App {
 
     /// 当前日志标签所在仓库的根目录。
     pub(crate) fn active_log_root(&self) -> Option<&Path> {
-        self.log_view()?.root.as_deref()
+        self.log_view()?.selected_root()
     }
 
     /// 是否有日志标签在仓库 `root` 里。
     pub(super) fn log_open_in(&self, root: &Path) -> bool {
         let mut views = self.log_documents().filter_map(|d| d.log.as_deref());
-        views.any(|v| v.root.as_deref() == Some(root))
+        views.any(|v| v.root.as_deref() == Some(root) || v.repositories.iter().any(|r| r == root))
     }
 
     /// 当前仓库换了：各个日志标签（文件历史除外）换成新仓库的日志，从头读取。新仓库的分支还没
@@ -26,7 +92,9 @@ impl App {
         let ids: Vec<DocumentId> = self
             .log_documents()
             .filter(|d| {
-                (d.log.as_deref()).is_some_and(|v| v.query.path.is_none() && v.root != root)
+                (d.log.as_deref()).is_some_and(|v| {
+                    v.query.path.is_none() && v.repositories.is_empty() && v.root != root
+                })
             })
             .map(|d| d.id)
             .collect();
@@ -77,7 +145,9 @@ impl App {
         let ids: Vec<DocumentId> = self
             .log_documents()
             .filter(|d| {
-                (d.log.as_deref()).is_some_and(|v| v.query.path.is_none() && v.root == root)
+                (d.log.as_deref()).is_some_and(|v| {
+                    v.query.path.is_none() && v.repositories.is_empty() && v.root == root
+                })
             })
             .map(|d| d.id)
             .collect();

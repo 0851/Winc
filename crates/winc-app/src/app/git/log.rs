@@ -56,8 +56,8 @@ use std::time::{Duration, Instant};
 use cpui_render::Rect;
 use winc_editor::diff_view::{BlameSource, DiffSide, DiffView};
 use winc_editor::format::Cancel;
-use winc_editor::git::log::{Arrival, Compare, Details, Part, Recount, Span};
-use winc_editor::git::{BranchScope, Commit, CommitFile, Git, LogQuery, LogStream, Ref};
+use winc_editor::git::log::{Arrival, Compare, Details, Part, Recount, RepositoryLog, Span};
+use winc_editor::git::{BranchScope, Commit, CommitFile, Git, LogQuery, Ref};
 use winc_editor::{DocumentId, LARGE_FILE};
 use winc_i18n::t;
 use winit::keyboard::{Key, NamedKey};
@@ -328,7 +328,7 @@ enum Loaded {
         /// 发出请求时日志的版本号（[`winc_editor::git::log::LogView`]）；不一致时丢弃。
         generation: u64,
         result: Result<Vec<Commit>, String>,
-        stream: Option<LogStream>,
+        stream: Option<RepositoryLog>,
     },
     /// 从头读取时按提交号找到的提交（[`LogStream::take_pinned`]），先于第一批交回。
     Pinned {
@@ -630,7 +630,7 @@ pub(crate) struct LogState {
     ///
     /// 读取期间由后台任务持有，返回后再放回此处；重新读取、读取完毕或关闭标签时移除，
     /// `git` 进程随之结束。
-    streams: HashMap<DocumentId, (u64, LogStream)>,
+    streams: HashMap<DocumentId, (u64, RepositoryLog)>,
     /// 各日志标签当前的 `git log`（读取中的或保留在 `streams` 中的）的取消句柄。
     ///
     /// 条件变了而后台仍在读取作废的一批时取消，不必等它读完这一批（按说明筛选时可能要走完整段
@@ -875,7 +875,13 @@ impl App {
                 let (x, y) = self.pointer.mouse;
                 self.click_field(x, y);
             }
-            LogTarget::Branch => self.open_branch_picker(crate::app::GitAnchor::Log),
+            LogTarget::Branch => {
+                if self.log_view().is_some_and(|v| !v.repositories.is_empty()) {
+                    self.open_log_choices(LogPill::Branch);
+                } else {
+                    self.open_branch_picker(crate::app::GitAnchor::Log);
+                }
+            }
             LogTarget::Author => {
                 let Some(rect) = self
                     .hits

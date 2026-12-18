@@ -999,7 +999,20 @@ fn draw_log_choices(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         if list.selected.contains(item) {
             line.draw_check(frame, check);
         }
-        line.draw_name(app, frame, (text, line.right()), item, line.text);
+        let mut right = line.right();
+        if list.pill == crate::app::git::log::LogPill::Repo
+            && let Some(root) = list.roots.get(picker.hits[i])
+        {
+            let color = super::log::lane_color(&app.palette, App::log_repository_color(root));
+            frame.rect_clipped(
+                Rect::new(right - 7.0, line.row.y + (line.row.h - 6.0) / 2.0, 6.0, 6.0),
+                3.0,
+                color,
+                parts.list,
+            );
+            right -= 18.0;
+        }
+        line.draw_name(app, frame, (text, right), item, line.text);
     }
 }
 

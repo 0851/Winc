@@ -135,7 +135,14 @@ fn nested_repo_supports_tree_git_submenu_pull_and_log_switching() {
     // 多仓库时 Git 日志提供仓库下拉，可从主仓直接切到子仓看日志。
     app.git_show_log();
     let repo_entries = app.log_filter_menu(&MenuTarget::LogRepo);
-    assert_eq!(repo_entries.len(), 2);
+    let repositories: Vec<_> = repo_entries
+        .iter()
+        .filter_map(|entry| match entry {
+            MenuEntry::Item(MenuCommand::LogRepo(i), true) => Some(&app.git.repositories[*i]),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(repositories, [&outer, &inner]);
     let inner_idx = app
         .git
         .repositories

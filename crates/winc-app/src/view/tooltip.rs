@@ -484,7 +484,7 @@ fn log_tip(app: &App) -> Option<(Rect, String)> {
             (hit.0, fold_all_tip(&app.log_file_layout()))
         }
         // 日志列表中延伸到右端仍放不下的提交说明：提示整句。
-        Hover::Log(crate::app::git::log::LogTarget::Row(i)) if app.git.log.clipped == Some(i) => {
+        Hover::Log(crate::app::git::log::LogTarget::Row(i)) => {
             let hit = app
                 .hits
                 .log
@@ -492,7 +492,14 @@ fn log_tip(app: &App) -> Option<(Rect, String)> {
                 .find(|(_, t)| *t == crate::app::git::log::LogTarget::Row(i));
             let commit = app.log_view().and_then(|v| v.commits.get(i));
             match (hit, commit) {
-                (Some(&(rect, _)), Some(c)) => (rect, c.subject.clone()),
+                (Some(&(rect, _)), Some(c)) => {
+                    let label = match &c.repository {
+                        Some(root) => format!("{}\n{}", c.subject, root.display()),
+                        None if app.git.log.clipped == Some(i) => c.subject.clone(),
+                        None => return None,
+                    };
+                    (rect, label)
+                }
                 _ => return None,
             }
         }
