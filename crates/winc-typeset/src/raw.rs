@@ -94,7 +94,7 @@ impl Cx<'_, '_> {
                 if here {
                     return None;
                 }
-            } else if !line.trim().is_empty() {
+            } else if !cells::is_blank(line) {
                 if here {
                     let cells = cells::cells(line);
                     let col = cells
