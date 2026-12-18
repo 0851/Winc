@@ -393,9 +393,12 @@ fn force_push_checks_the_previewed_tip_even_after_fetch() {
 fn refresh_respects_branch_overrides_and_publish_refspecs() {
     let Some(git) = real_git() else { return };
     let (work, _) = cloned("refresh-sync");
+    // 末尾的全角空格属于分支名，不能套用去掉它后的分支配置。
+    let branch = "topic.v2\u{3000}";
     super::super::tests::fixtures::append_config(
         &work,
-        r#"
+        &format!(
+            r#"
 [remote "review"]
     url = .
     push = refs/heads/*:refs/for/*
@@ -403,10 +406,11 @@ fn refresh_respects_branch_overrides_and_publish_refspecs() {
     pushDefault = origin
 [pull]
     rebase = true
-[branch "topic.v2"]
+[branch "{branch}"]
     pushRemote = review
     rebase = false
-"#,
+"#
+        ),
     );
     let main = git.sync_settings(
         &work,
@@ -415,9 +419,9 @@ fn refresh_respects_branch_overrides_and_publish_refspecs() {
     );
     assert!(main.pull_rebase);
     assert_eq!(main.destination, Some(("origin".into(), "main".into())));
-    // 同名标签会让 symbolic-ref --short 返回 heads/topic.v2。
-    sh(&work, &["switch", "-q", "-c", "topic.v2"]);
-    sh(&work, &["tag", "topic.v2"]);
+    // 同名标签会让 symbolic-ref --short 加上 heads/ 前缀。
+    sh(&work, &["switch", "-q", "-c", branch]);
+    sh(&work, &["tag", branch]);
     let status = git.status(&work, &Cancel::default()).unwrap();
     let topic = git.sync_settings(&work, status.head.as_ref(), &Cancel::default());
     assert!(!topic.pull_rebase);
@@ -430,7 +434,7 @@ fn refresh_respects_branch_overrides_and_publish_refspecs() {
     );
     assert_eq!(
         topic.destination,
-        Some(("review".into(), "refs/for/topic.v2".into()))
+        Some(("review".into(), format!("refs/for/{branch}")))
     );
 }
 

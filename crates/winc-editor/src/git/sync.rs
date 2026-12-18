@@ -526,18 +526,23 @@ impl Git {
         rebase_value(&value)
     }
 
+    /// 保留完整引用名，避免同名标签使 --short 加上 heads/ 前缀。只去掉行尾换行符，
+    /// 其他 Unicode 空白可以是引用名的一部分。
+    fn head_ref(&self, root: &Path, cancel: &Cancel) -> Result<String, String> {
+        let mut command = self.command(root);
+        command.args(["symbolic-ref", "--quiet", "HEAD"]);
+        let branch = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
+        Ok(String::from_utf8_lossy(&branch)
+            .trim_end_matches(['\n', '\r'])
+            .to_owned())
+    }
+
     /// 返回当前分支的名字；分离头指针时为 `None`。
     pub(super) fn current_branch(&self, root: &Path, cancel: &Cancel) -> Option<String> {
-        let mut command = self.command(root);
-        // 同名标签会让 --short 输出 heads/<分支>，无法匹配分支配置和推送规则。
-        command.args(["symbolic-ref", "--quiet", "HEAD"]);
-        let branch = self.run(&mut command, STATUS_TIMEOUT, cancel).ok()?;
-        Some(
-            String::from_utf8_lossy(&branch)
-                .trim_end()
-                .strip_prefix("refs/heads/")?
-                .to_owned(),
-        )
+        self.head_ref(root, cancel)
+            .ok()?
+            .strip_prefix("refs/heads/")
+            .map(str::to_owned)
     }
 
     /// 推送当前分支时写在 `git push` 后面的目标：`--end-of-options`、远程和 `HEAD:<目标>`（见
@@ -682,10 +687,7 @@ impl Git {
     /// 引用日志中的提交号经标准输入以 `^` 前缀传给 `git rev-list`，记录较多时不受命令行长度
     /// 限制。
     fn rewritten(&self, root: &Path, cancel: &Cancel) -> Result<bool, String> {
-        let mut command = self.command(root);
-        command.args(["symbolic-ref", "--quiet", "HEAD"]);
-        let branch = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
-        let branch = String::from_utf8_lossy(&branch).trim().to_owned();
+        let branch = self.head_ref(root, cancel)?;
 
         let mut command = self.command(root);
         command
@@ -883,7 +885,7 @@ pub(super) fn refspec_target<'a>(
 ) -> Option<String> {
     let full = format!("refs/heads/{branch}");
     specs.into_iter().find_map(|spec| {
-        let spec = spec.trim();
+        let spec = spec.trim_ascii();
         let (src, dst) = spec.strip_prefix('+').unwrap_or(spec).split_once(':')?;
         if src.is_empty() || src.starts_with('^') || dst.is_empty() {
             return None;
