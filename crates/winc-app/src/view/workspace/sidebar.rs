@@ -526,6 +526,14 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     draw_sticky(app, frame, rows, &mut segments);
+    if removed.is_empty()
+        && let Some((_, slot)) = app.tree_dragging().and_then(|d| d.folder_insert)
+    {
+        let line_y =
+            (tree.y - scroll + slot as f32 * TREE_ROW).clamp(tree.y + 1.0, tree.bottom() - 1.0);
+        let bar = Rect::new(tree.x + 8.0, (line_y - 1.0).round(), tree.w - 16.0, 2.0);
+        frame.rect_clipped(bar, 1.0, p.accent, tree);
+    }
     app.hits.tree_segments = segments;
     app.panels.tree.labels.end_frame();
 
