@@ -224,4 +224,17 @@ fn output_is_released_when_the_windows_launcher_exits_first() {
     )
     .unwrap();
     assert!(output.status.success());
+
+    // 不等待管道自然关闭，超时必须取消仍在等待的异步读取。
+    let mut command = Command::new("ping.exe");
+    command.args(["-n", "5", "127.0.0.1"]);
+    let mut stream = process::Stream::spawn(&mut command).unwrap();
+    let result = stream.read_records(0, 1, Duration::from_millis(150));
+    assert!(
+        matches!(
+            result,
+            Err(process::StreamError::Run(process::RunError::Timeout))
+        ),
+        "{result:?}"
+    );
 }

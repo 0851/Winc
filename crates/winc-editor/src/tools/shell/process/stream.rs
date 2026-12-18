@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use winc_i18n::t;
 
-use super::{Cancel, MAX_OUTPUT, Registration, RunError, remote_exec};
+use super::{Cancel, MAX_OUTPUT, Pipe, Registration, RunError, remote_exec};
 
 /// [`Stream::read_records`] 失败的原因。
 #[derive(Debug)]
@@ -43,7 +43,7 @@ enum Source {
 
 struct Local {
     child: Child,
-    stdout: BufReader<Output>,
+    stdout: BufReader<Pipe<ChildStdout>>,
     /// 在另一个线程上读完的标准错误（最多 [`MAX_OUTPUT`] 字节）：程序退出以后用来说明失败
     /// 的原因。
     ///
@@ -123,15 +123,10 @@ impl Stream {
             .stdout
             .take()
             .ok_or_else(|| RunError::Spawn(io::Error::other(t!("editor-process-no-stdout"))))?;
-        #[cfg(unix)]
-        let pipe = Output {
-            pipe,
-            deadline: Instant::now(),
-            cancel: cancel.clone(),
-        };
-        let stdout = BufReader::new(pipe);
+        let stdout = BufReader::new(Pipe::new(pipe, &registration.group));
         let (sender, stderr) = mpsc::channel();
         if let Some(pipe) = child.stderr.take() {
+            let pipe = Pipe::new(pipe, &registration.group);
             thread::spawn(move || {
                 let mut out = Vec::new();
                 let _ = pipe.take(MAX_OUTPUT as u64).read_to_end(&mut out);
@@ -189,19 +184,21 @@ impl Stream {
         let Some(mut local) = slot.take() else {
             return Ok((Vec::new(), true));
         };
-        let (stdout, out, eof) = match read_local(local.stdout, separator, count, deadline) {
-            Ok(batch) => batch,
-            Err(error) => {
-                stop(local.child, local.registration);
-                return Err(StreamError::Run(match error.kind() {
-                    io::ErrorKind::TimedOut => RunError::Timeout,
-                    _ => RunError::Spawn(error),
-                }));
-            }
-        };
-        self.eof = eof;
-        if !eof {
-            local.stdout = stdout;
+        local.stdout.get_mut().deadline = Some(deadline);
+        let mut out = Vec::new();
+        if local.registration.cancel.is_cancelled() {
+            stop(local.child, local.registration);
+            return Err(StreamError::Exited(Vec::new()));
+        }
+        if let Some(error) = read_some(&mut local.stdout, separator, count, &mut out, &mut self.eof)
+        {
+            stop(local.child, local.registration);
+            return Err(StreamError::Run(match error.kind() {
+                io::ErrorKind::TimedOut => RunError::Timeout,
+                _ => RunError::Spawn(error),
+            }));
+        }
+        if !self.eof {
             *slot = Some(local);
             return Ok((out, false));
         }
@@ -229,83 +226,6 @@ impl Drop for Stream {
             && let Some(local) = slot.take()
         {
             stop(local.child, local.registration);
-        }
-    }
-}
-
-#[cfg(windows)]
-type Output = ChildStdout;
-
-fn read_local(
-    mut stdout: BufReader<Output>,
-    separator: u8,
-    count: usize,
-    deadline: Instant,
-) -> io::Result<(BufReader<Output>, Vec<u8>, bool)> {
-    #[cfg(unix)]
-    {
-        stdout.get_mut().deadline = deadline;
-    }
-    let read = move || {
-        let mut data = Vec::new();
-        let mut eof = false;
-        if let Some(error) = read_some(&mut stdout, separator, count, &mut data, &mut eof) {
-            return Err(error);
-        }
-        Ok((stdout, data, eof))
-    };
-    #[cfg(unix)]
-    return read();
-    // Windows 的匿名管道不支持 poll；按批读取，只在本批完成后交还缓冲区。
-    #[cfg(windows)]
-    {
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let _ = sender.send(read());
-        });
-        match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok(result) => result,
-            Err(mpsc::RecvTimeoutError::Timeout) => Err(io::ErrorKind::TimedOut.into()),
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(io::ErrorKind::BrokenPipe.into()),
-        }
-    }
-}
-
-/// 只有补充缓冲区时才等待管道，后台任务即使脱离了进程组也不能拖住本批读取。
-#[cfg(unix)]
-struct Output {
-    pipe: ChildStdout,
-    deadline: Instant,
-    cancel: Cancel,
-}
-
-#[cfg(unix)]
-impl Read for Output {
-    #[allow(unsafe_code)]
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        use std::os::fd::AsRawFd;
-
-        let mut fd = libc::pollfd {
-            fd: self.pipe.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        loop {
-            if self.cancel.is_cancelled() {
-                return Ok(0);
-            }
-            let left = self.deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-            // 正常取消会关闭管道；管道仍被其他进程持有时也要及时响应。
-            let millis = left.as_millis().clamp(1, 100) as i32;
-            // SAFETY: fd 指向一个有效的 pollfd，期间管道由本线程独占。
-            match unsafe { libc::poll(&mut fd, 1, millis) } {
-                -1 => return Err(io::Error::last_os_error()),
-                0 => continue,
-                _ => return self.pipe.read(buf),
-            }
         }
     }
 }

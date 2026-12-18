@@ -84,7 +84,7 @@ fn dropping_a_stream_stops_descendants_after_the_launcher_exits() {
         .unwrap();
     let pids = std::str::from_utf8(&pid).unwrap();
     let (launcher, pid) = pids.split_once(' ').unwrap();
-    wait_for_exit(launcher.parse().unwrap()).unwrap();
+    group::wait_for_exit(launcher.parse().unwrap()).unwrap();
     assert!(alive(pid));
     drop(stream);
     assert!(gone(pid));
@@ -103,8 +103,14 @@ fn stream_timeout_includes_waiting_after_stdout_closes() {
 #[test]
 fn cancelling_shared_streams_stops_each_remaining_process() {
     let cancel = Cancel::default();
-    let start = || Stream::spawn_cancellable(&mut sh("exec sleep 30"), &cancel).unwrap();
+    let start = || {
+        Stream::spawn_cancellable(&mut sh("printf 'one\\ntwo\\n'; exec sleep 30"), &cancel).unwrap()
+    };
     let mut streams = [start(), start()];
+    // 取消后即使读取器中还有下一条记录，也不能继续交付。
+    streams[0]
+        .read_records(b'\n', 1, Duration::from_secs(2))
+        .unwrap();
     drop(start()); // 一个仓库提前结束，不应注销其他仓库的进程。
     cancel.cancel();
     for stream in &mut streams {
@@ -135,7 +141,7 @@ fn output_held_by_an_escaped_process_times_out_and_forgets_the_pid() {
     let result = run(&mut command, Vec::new(), timeout, &cancel);
     cleanup();
     assert!(matches!(result, Err(RunError::Timeout)), "{result:?}");
-    assert!(cancel.lock().groups.is_empty());
+    assert!(cancel.is_idle());
 
     let mut stream = Stream::spawn_cancellable(&mut command, &cancel).unwrap();
     let start = Instant::now();
@@ -147,7 +153,22 @@ fn output_held_by_an_escaped_process_times_out_and_forgets_the_pid() {
         "{result:?}"
     );
     assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
-    assert!(cancel.lock().groups.is_empty());
+    assert!(cancel.is_idle());
+
+    // 仅标准错误仍被占用时，保留命令的退出状态和已经收到的诊断。
+    let mut command = Command::new("/bin/bash");
+    let script = format!(
+        "set -m; sleep 4 >&2 & echo $! > '{}'; echo oops >&2; exit 3",
+        pid.display()
+    );
+    command.args(["-c", &script]);
+    let mut stream = Stream::spawn(&mut command).unwrap();
+    let result = stream.read_records(b'\n', 1, Duration::from_secs(2));
+    cleanup();
+    assert!(
+        matches!(&result, Err(StreamError::Exited(bytes)) if bytes == b"oops\n"),
+        "{result:?}"
+    );
 }
 
 #[test]
