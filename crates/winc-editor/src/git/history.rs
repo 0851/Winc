@@ -846,7 +846,9 @@ fn add_revisions(command: &mut Command, query: &LogQuery) {
             command.args(["--ignore-missing", "HEAD"]);
         }
         (branches, _, _) => {
-            command.arg("--end-of-options").args(branches);
+            command
+                .args(["--ignore-missing", "--end-of-options"])
+                .args(branches);
         }
     }
 }

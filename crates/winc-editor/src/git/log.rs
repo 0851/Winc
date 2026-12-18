@@ -6,6 +6,8 @@
 //! 里完成，本模块只保存结果和取提交的进度。
 
 mod merge;
+mod stream;
+pub use stream::RepositoryLog;
 
 use std::path::PathBuf;
 
@@ -110,6 +112,8 @@ pub struct LogView {
     generation: u64,
     /// 所在仓库的根目录，取提交、详情和差异都在这里取。
     pub root: Option<PathBuf>,
+    /// 同时显示的仓库；为空时只显示 `root`。
+    pub repositories: Vec<PathBuf>,
     /// 筛选条件。
     pub query: LogQuery,
     /// 正在比较两个版本（两个提交，或者两个分支）：详情一栏换成两者之间改了的文件。
@@ -368,12 +372,32 @@ impl LogView {
             {
                 self.head = Some(self.commits.len() + i);
             }
+            // 给对象号加来源编号，同一提交在两个工作树中也不会连接到另一仓库的车道。
+            let source = commit
+                .repository
+                .as_ref()
+                .and_then(|root| self.repositories.iter().position(|r| r == root.as_ref()));
+            let qualify = |oid: &str| match source {
+                Some(i) => format!("{i}:{oid}"),
+                None => oid.to_owned(),
+            };
+            let oid = qualify(&commit.oid);
+            let parents: Vec<_> = commit.parents.iter().map(|p| qualify(p)).collect();
             let row = match &commit.links {
                 _ if graphless => GraphRow::default(),
-                Some(links) => self.lanes.push_links(&commit.oid, links),
+                Some(links) => {
+                    let links: Vec<_> = links
+                        .iter()
+                        .map(|link| winc_core::graph::Link {
+                            oid: qualify(&link.oid),
+                            skips: link.skips,
+                        })
+                        .collect();
+                    self.lanes.push_links(&oid, &links)
+                }
                 // 有省略而没有连线（历史过长，或按提交号固定了提交）时不画图。
                 None if self.query.skips_commits() => GraphRow::default(),
-                None => self.lanes.push(&commit.oid, &commit.parents),
+                None => self.lanes.push(&oid, &parents),
             };
             self.graph.push(row);
         }
@@ -478,6 +502,9 @@ impl LogView {
     /// 按说明、作者、路径、日期筛选过，或 `HEAD` 不在列表里时，列出的提交连不起来，返回 `None`。
     /// 列表按 `--date-order` 排列，子提交都在父提交前面，`HEAD` 到 `oid` 之间的提交已经列出。
     pub fn on_head(&self, oid: &str) -> Option<bool> {
+        if !self.repositories.is_empty() {
+            return None;
+        }
         let query = &self.query;
         let gaps = query.skips_commits() || query.rewrites_parents() || query.since_days.is_some();
         if query.graphless() || gaps {

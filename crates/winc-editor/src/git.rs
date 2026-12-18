@@ -82,7 +82,7 @@ pub(crate) const STATUS_TIMEOUT: Duration = Duration::from_secs(30);
 /// 本机时区的换算由 `git` 完成（`format-local`），不需要读取时区数据库。
 const LOG_DATE: &str = "--date=format-local:%Y-%m-%d %H:%M";
 /// 日志中单个提交的输出格式，由 [`parse_log`] 解析。
-const LOG_FORMAT: &str = "--format=%H%x1f%P%x1f%aN%x1f%aE%x1f%at%x1f%ad%x1f%D%x1f%s%x1e";
+const LOG_FORMAT: &str = "--format=%H%x1f%P%x1f%aN%x1f%aE%x1f%at%x1f%ad%x1f%D%x1f%s%x1f%ct%x1e";
 /// 取文件内容最长的运行时间（10 秒）。
 ///
 /// 读取大仓库里的对象通常在毫秒级；超过该时间视为 `git` 失去响应。
@@ -182,6 +182,10 @@ pub struct Commit {
     pub email: String,
     /// 作者写下这次提交的时间（Unix 秒）。
     pub time: i64,
+    /// 提交者时间，跨仓库合并日志时用于排序。
+    pub committed: i64,
+    /// 合并日志中的来源仓库；单仓库日志沿用视图的根目录。
+    pub repository: Option<Arc<PathBuf>>,
     /// 同一时间换成本机时区的写法：「2026-10-26 14:32」。
     pub local: String,
     /// 指向该提交的引用：分支、远程分支、标签、`HEAD`。
