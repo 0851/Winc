@@ -156,9 +156,7 @@ impl ApplicationHandler<UserEvent> for App {
         #[cfg(target_os = "macos")]
         {
             crate::macos::keep_title_bar_drags(&window);
-            if let Some(proxy) = self.link.proxy.clone() {
-                crate::macos::hook_text_input(&window, proxy);
-            }
+            self.ime.context = crate::macos::hook_text_input(&window, self.link.proxy.clone());
             crate::macos::expose_selection(&window);
         }
         // 命中测试回调须在窗口显示之前安装。窗口遮蔽期间显示并最大化，第一帧在用户看到窗口之前
@@ -360,16 +358,23 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
         self.handle_event(event);
-        self.settle_focus();
+        self.finish_input_event();
     }
 
     fn window_event(&mut self, _event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         self.handle_window_event(event);
-        self.settle_focus();
+        self.finish_input_event();
     }
 }
 
 impl App {
+    /// 事件处理完后更新焦点及输入法上下文，供下一次按键查询。
+    fn finish_input_event(&mut self) {
+        self.settle_focus();
+        #[cfg(target_os = "macos")]
+        self.update_input_context();
+    }
+
     /// 处理窗口事件 `event`。
     fn handle_window_event(&mut self, event: WindowEvent) {
         if matches!(

@@ -137,6 +137,32 @@ impl App {
         }
     }
 
+    /// 只向当前窗口的输入法提供正文；输入框、预览和模态提示框均不公开底下的文字。
+    #[cfg(target_os = "macos")]
+    pub(in crate::app) fn update_input_context(&self) {
+        let Some(context) = &self.ime.context else {
+            return;
+        };
+        let editor = if self.window.focused
+            && !self.window.hidden
+            && self.focus == Focus::Editor
+            && !self.settings.open
+            && !self.overlays.has_dialog()
+            && self.pending_chord.is_none()
+            && self.takes_text()
+            && !self.markdown_focused()
+            && !self.table_filter_open()
+        {
+            self.editor
+                .active()
+                .filter(|doc| doc.edits_text() && doc.text_editable())
+                .and_then(|doc| Some((doc.text().rope()?, doc.selection)))
+        } else {
+            None
+        };
+        context.update(editor);
+    }
+
     /// 让输入法的状态与焦点一致，并把候选窗的位置（`ImeState::cursor`，逻辑像素）同步给窗口。
     ///
     /// 焦点不在可以输入文字的位置时停用输入法：按键按原样送达，不进入组字，候选窗也不会出现在
@@ -179,6 +205,9 @@ impl App {
 /// 输入法的状态：正在组字的文字，以及候选框的定位。
 #[derive(Default)]
 pub struct ImeState {
+    /// 供当前窗口的输入法查询的文档快照。
+    #[cfg(target_os = "macos")]
+    pub(in crate::app) context: Option<std::rc::Rc<crate::macos::InputContext>>,
     /// 编辑区中输入法正在组字的文字。
     pub preedit: String,
     /// 输入框中输入法正在组字的文字。
