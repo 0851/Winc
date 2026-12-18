@@ -222,6 +222,8 @@ pub enum Setting {
     FilesExclude,
     /// 切换、打开文件时在文件树中定位该文件。
     AutoReveal,
+    /// 在文件树中拖动移动文件或目录前确认（`tree.confirmDragAndDrop`）。
+    ConfirmDragAndDrop,
     /// 预览标签：在文件树中单击文件时在预览标签中打开。
     PreviewOnClick,
     /// Markdown 预览联网加载网址的图片。
