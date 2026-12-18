@@ -14,17 +14,6 @@ use super::git::{
 };
 use super::*;
 
-fn enter(app: &mut App) -> bool {
-    app.alert_key(&Key::Named(NamedKey::Enter), false)
-}
-
-fn alert_names(app: &App, id: &str) -> bool {
-    app.overlays
-        .alert
-        .as_ref()
-        .is_some_and(|alert| alert.message.contains(id))
-}
-
 fn write_plugin(dir: &Path, id: &str, version: &str) {
     write_manifest(dir, id, id, version);
     fs::write(dir.join("marker.txt"), version.as_bytes()).unwrap();
@@ -93,12 +82,9 @@ fn plugins_from_one_repo_check_once_update_by_path_and_keep_each_record() {
     assert_eq!(*calls.lock().unwrap(), 1);
     assert_eq!(app.settings.listed.plugin_update_count(), 2);
 
-    // 「全部更新」由一次克隆更新两个插件，每个插件仍然确认替换。
+    // 「全部更新」由一次克隆直接更新两个同源插件，无需逐个确认替换。
     app.update_all_plugins();
-    assert!(alert_names(&app, "acme.a"));
-    assert!(enter(&mut app));
-    assert!(alert_names(&app, "acme.b"));
-    assert!(enter(&mut app));
+    assert!(app.overlays.alert.is_none());
     assert!(!app.plugin_update_all_running());
     assert_eq!(marker(&root, "acme.a"), "2.0.0");
     assert_eq!(marker(&root, "acme.b"), "2.0.0");
@@ -112,7 +98,7 @@ fn plugins_from_one_repo_check_once_update_by_path_and_keep_each_record() {
     git_commit_all(&git, &repo, "move b");
     reload_plugins(&mut app, &root);
     app.update_plugin_from_git(&root.join("acme.b"));
-    assert!(enter(&mut app));
+    assert!(app.overlays.alert.is_none());
     assert_eq!(marker(&root, "acme.b"), "3.0.0");
     assert_eq!(
         recorded(&app, "acme.b").path.as_deref(),
@@ -126,7 +112,7 @@ fn plugins_from_one_repo_check_once_update_by_path_and_keep_each_record() {
     git_commit_all(&git, &repo, "a 3");
     reload_plugins(&mut app, &root);
     app.update_plugin_from_git(&root.join("acme.a"));
-    assert!(enter(&mut app));
+    assert!(app.overlays.alert.is_none());
     assert_eq!(marker(&root, "acme.a"), "3.0.0");
     assert_eq!(recorded(&app, "acme.a").path.as_deref(), Some("plugins/a"));
 
