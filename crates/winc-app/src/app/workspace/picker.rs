@@ -939,10 +939,7 @@ impl App {
     pub(in crate::app) fn picker_touched(&mut self, paths: Vec<PathBuf>) {
         self.overlays.picker.index.apply(winc_editor::Changes {
             paths,
-            rescan: false,
-            git: false,
-            repository: false,
-            git_config: false,
+            ..Default::default()
         });
     }
 

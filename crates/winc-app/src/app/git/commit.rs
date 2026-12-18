@@ -1379,32 +1379,32 @@ impl App {
         self.panels.sidebar.motion.is_none() && matches!(self.pointer.drag, crate::app::Drag::None)
     }
 
-    /// 仓库状态刷新了，`old` 是刷新前的状态，`rows` 是刷新前的各行（提交视图不在屏幕上时为
-    /// `None`）：改动的文件变了时开始 [`CommitShift`]。
-    ///
-    /// 只是内容变了（保存文件）时文件和各自的状态都不变，不做过渡，列表仍然响应点击。组、目录
-    /// 正在展开或收起时也不做，两种动画不叠在一起。
-    pub(in crate::app) fn begin_commit_shift(
+    /// 后台统计完成前沿用上次的行数。仅在改动列表过渡动画中需要同时绘制新旧两份。
+    pub(in crate::app) fn carry_commit_rows(
         &mut self,
         old: Option<Status>,
         rows: Option<Rc<CommitRows>>,
     ) {
-        let (Some(old), Some(rows)) = (old, rows) else {
+        let (Some(mut old), Some(new)) = (old, self.git.status.as_mut()) else {
             return;
         };
-        let Some(new) = self.git.status.as_ref() else {
-            return;
-        };
-        if !entries_changed(&old, new) || self.git.commit.motion.is_some() {
+        new.line_counts = std::mem::take(&mut old.line_counts);
+        let Some(rows) = rows else { return };
+        if self.git.commit.motion.is_some() || !entries_changed(&old, new) {
             return;
         }
         let scroll = self.git.commit.scroll;
         let clock = self.clock(crate::app::animation::TREE_ANIMATION);
-        self.git.commit.shift = clock.map(|clock| CommitShift {
-            status: old,
-            rows,
-            scroll,
-            clock,
+        self.git.commit.shift = clock.map(|clock| {
+            if let Some(new) = &self.git.status {
+                old.line_counts = new.line_counts.clone();
+            }
+            CommitShift {
+                status: old,
+                rows,
+                scroll,
+                clock,
+            }
         });
     }
 

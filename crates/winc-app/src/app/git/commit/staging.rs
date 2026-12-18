@@ -449,7 +449,7 @@ impl App {
             self.pump_staging();
             return;
         }
-        self.git_refresh();
+        self.git_refresh_status();
         if std::mem::take(&mut self.git.commit.commit_queued) {
             self.git_commit_resumed();
         }

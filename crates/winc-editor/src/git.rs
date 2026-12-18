@@ -36,7 +36,7 @@ pub use rebase::{RebaseAction, RebaseCommit, RebasePlan, RebaseStep, rebase_todo
 pub use remote::{
     CloneProgress, PluginTrees, Remote, TagTarget, repository_dir_name, valid_dir_name,
 };
-pub use sync::{Carried, MINIMUM_VERSION, Outgoing, Synced, TransferPreview};
+pub use sync::{Carried, MINIMUM_VERSION, Outgoing, SyncSettings, Synced, TransferPreview};
 pub use web::{Forge, WebRepo};
 mod discover;
 pub use discover::{
@@ -1153,43 +1153,6 @@ impl Git {
         )
     }
 
-    /// 返回发布分支 `branch`（`None` 时是当前分支）时使用的远程：优先取分支和仓库配置的推送
-    /// 目标，其次是 `origin`，都没有时取第一个；跳过以 `-` 开头的远程名。
-    ///
-    /// # Errors
-    ///
-    /// 没有可用的远程或 `git` 运行失败时返回原因。
-    pub fn publish_target(&self, root: &Path, branch: Option<&str>) -> Result<String, String> {
-        let remotes = self.remotes(root, &Cancel::default())?;
-        let usable: Vec<&String> = remotes.iter().filter(|r| !r.starts_with('-')).collect();
-        if usable.is_empty() {
-            return Err(winc_i18n::t!("git-push-no-remote").to_owned());
-        }
-        if let [only] = usable.as_slice() {
-            return Ok((*only).clone());
-        }
-        let preferred = self.preferred_remote(root, branch);
-        publish_remote(&usable, &preferred)
-            .cloned()
-            .ok_or_else(|| winc_i18n::t!("git-push-no-remote").to_owned())
-    }
-
-    /// 分支 `branch`（`None` 时是当前分支）配置的推送目标，优先的在前，顺序和 `git push` 选择
-    /// 远程时相同；上游已不存在的分支仍然留着 `branch.<名字>.remote`。
-    fn preferred_remote(&self, root: &Path, branch: Option<&str>) -> Vec<String> {
-        let cancel = Cancel::default();
-        let branch = (branch.map(str::to_owned))
-            .unwrap_or_else(|| self.current_branch(root, &cancel).unwrap_or_default());
-        [
-            format!("branch.{branch}.pushRemote"),
-            "remote.pushDefault".to_owned(),
-            format!("branch.{branch}.remote"),
-        ]
-        .iter()
-        .filter_map(|key| self.config(root, key, &cancel))
-        .collect()
-    }
-
     fn command(&self, root: &Path) -> Command {
         let mut command = self.at(root);
         command
@@ -1453,25 +1416,6 @@ fn online<'a>(args: impl IntoIterator<Item = &'a OsStr>) -> bool {
         return ONLINE.iter().any(|command| arg == *command);
     }
     false
-}
-
-/// 选出发布分支（第一次推送）的远程：先按 `preferred`（当前分支和仓库配置的推送目标，优先的在前），
-/// 其次是 `origin`，都没有时取 `remotes` 中的第一个；没有远程时返回 `None`。
-///
-/// 与 `git push` 一致：没有配置推送目标时推到 `origin`。远程按名字排列，审阅他人的拉取请求时
-/// 添加的远程可能排在 `origin` 之前，不能直接取第一个。
-fn publish_remote<'a>(remotes: &[&'a String], preferred: &[String]) -> Option<&'a String> {
-    let named = |name: &str| {
-        remotes
-            .iter()
-            .find(|remote| remote.as_str() == name)
-            .copied()
-    };
-    preferred
-        .iter()
-        .find_map(|name| named(name))
-        .or_else(|| named("origin"))
-        .or_else(|| remotes.first().copied())
 }
 
 #[cfg(test)]

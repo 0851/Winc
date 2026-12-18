@@ -388,6 +388,40 @@ fn force_push_checks_the_previewed_tip_even_after_fetch() {
     assert_eq!(sh(&remote, &["rev-parse", "main"]), before);
 }
 
+/// 切换到尚未发布的分支后，菜单中的推送目标和变基选项应按该分支的配置更新。
+#[test]
+fn refresh_respects_branch_overrides_and_publish_refspecs() {
+    let Some(git) = real_git() else { return };
+    let (work, _) = cloned("refresh-sync");
+    super::super::tests::fixtures::append_config(
+        &work,
+        r#"
+[remote "review"]
+    url = .
+    push = refs/heads/*:refs/for/*
+[remote]
+    pushDefault = origin
+[pull]
+    rebase = true
+[branch "topic.v2"]
+    pushRemote = review
+    rebase = false
+"#,
+    );
+    let settings =
+        |name: &str| git.sync_settings(&work, Some(&Head::Branch(name.into())), &Cancel::default());
+    let main = settings("main");
+    assert!(main.pull_rebase);
+    assert_eq!(main.destination, Some(("origin".into(), "main".into())));
+    let topic = settings("topic.v2");
+    assert!(!topic.pull_rebase);
+    assert_eq!(topic.publish_remote.as_deref(), Some("review"));
+    assert_eq!(
+        topic.destination,
+        Some(("review".into(), "refs/for/topic.v2".into()))
+    );
+}
+
 /// 推到代码评审：对话框里写的完整引用名按原样推送；远程配置了通配的规则时，推送、发布都只把
 /// 当前分支推到规则给出的引用，不推其他分支、不建同名的分支，发布也不设上游。
 #[test]
@@ -439,7 +473,7 @@ fn another_branch_is_pushed_where_its_checkout_would_push() {
         let config = (lines.iter().chain(extra))
             .map(|(k, v)| format!("{k}\n{v}\0"))
             .collect::<String>();
-        branch_target(&config, "pr")
+        PushConfig::parse(&config, "pr").branch_target("pr")
     };
     let to = |remote: &str, target: &str| Some((remote.to_owned(), target.to_owned()));
     assert_eq!(target(&[]), to("fork", "refs/heads/feat"));
@@ -452,7 +486,7 @@ fn another_branch_is_pushed_where_its_checkout_would_push() {
     assert_eq!(target(&[mine]), to("mine", "refs/heads/pr"));
     let review = ("remote.fork.push", "refs/heads/*:refs/for/*");
     assert_eq!(target(&[review]), to("fork", "refs/for/pr"));
-    assert_eq!(branch_target("", "pr"), None);
+    assert_eq!(PushConfig::parse("", "pr").branch_target("pr"), None);
 }
 
 /// 不签出的分支：拉取快进到上游，与上游分叉时拒绝、不改分支；推送到上游，没有上游时发布并设为
