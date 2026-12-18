@@ -3,6 +3,7 @@
 #[cfg(unix)]
 use std::io;
 use std::process::{Child, Command, ExitStatus};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -31,6 +32,7 @@ struct CancelState {
 #[derive(Debug)]
 pub(super) struct Group {
     pub(super) pipes: pipe::PipeStop,
+    pub(super) too_large: AtomicBool,
     #[cfg(unix)]
     pid: Mutex<Option<u32>>,
     #[cfg(windows)]
@@ -104,6 +106,10 @@ pub(super) fn spawn(
     command: &mut Command,
     cancel: &Cancel,
 ) -> Result<(Child, Registration), RunError> {
+    // 已取消的任务不启动命令；启动期间的取消由登记时的检查处理。
+    if cancel.is_cancelled() {
+        return Err(RunError::Cancelled);
+    }
     let pipes = pipe::PipeStop::new().map_err(RunError::Spawn)?;
     crate::wsl::drop_unset(command);
     #[cfg(unix)]
@@ -130,6 +136,7 @@ pub(super) fn spawn(
         #[cfg(windows)]
         job,
         pipes,
+        too_large: AtomicBool::new(false),
     });
     let mut state = cancel.lock();
     if state.cancelled {
@@ -219,10 +226,19 @@ impl Registration {
             stderr.recv_timeout(GRACE).unwrap_or_default()
         });
         // 先注销，再回收或断开与等待线程的通道，保证它也不会提前回收组长。
+        let cancel = self.cancel.clone();
+        let too_large = self.group.too_large.load(Ordering::Relaxed);
         drop(self);
         let result = match child {
             Some(mut child) => status.and(child.wait().map_err(RunError::Spawn)),
             None => Err(RunError::Timeout),
+        };
+        let result = if cancel.is_cancelled() {
+            Err(RunError::Cancelled)
+        } else if too_large {
+            Err(RunError::TooLarge)
+        } else {
+            result
         };
         (result, stdout, stderr)
     }

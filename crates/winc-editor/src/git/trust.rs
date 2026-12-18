@@ -52,6 +52,12 @@ fn risky_key(key: &str) -> bool {
         })
 }
 
+/// 按 Git 输出的顺序读取以 NUL 分隔的范围和配置项。
+fn scoped_entries(stdout: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    let mut fields = stdout.split(|&b| b == 0);
+    std::iter::from_fn(move || Some((fields.next()?, fields.next()?)))
+}
+
 /// 从 `git config --list --show-scope -z` 的输出和 git 实际使用的 hooks 目录里找出 [`Risks`]。
 ///
 /// 只看仓库自己的配置（`local`、`worktree` 范围，含 `include` 进来的文件），系统和用户范围的
@@ -69,8 +75,7 @@ pub(super) fn parse_risks(
     // 指纹依次写入每项设置（`键\n值`）和每个 hook（名字、内容），各段之后跟一个 0 字节。
     // 记录顺序和分隔符不能改：指纹记在状态文件里，变了就要用户重新确认所有信任过的仓库。
     let mut fingerprint = Fnv::new();
-    let mut entries = stdout.split(|&b| b == 0);
-    while let (Some(scope), Some(entry)) = (entries.next(), entries.next()) {
+    for (scope, entry) in scoped_entries(stdout) {
         if scope != b"local" && scope != b"worktree" {
             continue;
         }
@@ -159,27 +164,23 @@ pub(super) fn hooks_dir(
     default: Option<&Path>,
     home: Option<&Path>,
 ) -> Option<(PathBuf, String)> {
-    let mut configured = None;
-    let mut entries = stdout.split(|&b| b == 0);
-    while let (Some(scope), Some(entry)) = (entries.next(), entries.next()) {
-        let entry = String::from_utf8_lossy(entry);
-        if let Some(value) = entry.strip_prefix("core.hookspath\n") {
-            configured = Some((scope, value.to_owned()));
-        }
-    }
+    let configured = scoped_entries(stdout)
+        .filter_map(|(scope, entry)| Some((scope, entry.strip_prefix(b"core.hookspath\n")?)))
+        .last();
     let Some((scope, value)) = configured.filter(|(_, value)| !value.is_empty()) else {
         return default.map(|dir| (dir.to_path_buf(), "hooks".to_owned()));
     };
+    let value = String::from_utf8_lossy(value);
     let home = value
         .strip_prefix("~/")
         .and_then(|rest| Some(home?.join(rest)));
     let own = scope != b"local" && scope != b"worktree";
-    let absolute = value.starts_with('/') || Path::new(&value).is_absolute();
+    let absolute = value.starts_with('/') || Path::new(value.as_ref()).is_absolute();
     let dir = match home {
         Some(_) if own => return None,
         Some(dir) => dir,
         None if absolute && own => return None,
-        None => winc_backend::resolve(root, &value).unwrap_or_else(|| root.join(&value)),
+        None => winc_backend::resolve(root, &value).unwrap_or_else(|| root.join(value.as_ref())),
     };
     let label = value.trim_end_matches('/').to_owned();
     Some((dir, label))
@@ -299,11 +300,8 @@ impl Git {
             home.as_deref(),
         ));
         self.lock().risks.insert(root.to_path_buf(), risks.clone());
-        let email = stdout
-            .split(|&b| b == 0)
-            .skip(1)
-            .step_by(2)
-            .filter_map(|entry| entry.strip_prefix(b"user.email\n"))
+        let email = scoped_entries(&stdout)
+            .filter_map(|(_, entry)| entry.strip_prefix(b"user.email\n"))
             .last()
             .unwrap_or_default();
         Ok((risks, String::from_utf8_lossy(email).trim().to_lowercase()))

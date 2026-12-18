@@ -1,11 +1,10 @@
 //! 运行外部程序：写入标准输入，同时收集标准输出和标准错误；超时或取消时连同它启动的子进程
 //! 一起终止。
 
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -90,11 +89,6 @@ pub(crate) fn run_watched(
     cancel: &Cancel,
     watch: Option<Watch>,
 ) -> Result<Output, RunError> {
-    // 已经取消时不启动：启动后再终止的，返回时它在 Windows 上的子进程可能还没退出，
-    // 仍占着工作目录中刚写的文件。
-    if cancel.is_cancelled() {
-        return Err(RunError::Cancelled);
-    }
     if let Some(dir) = command.get_current_dir()
         && winc_backend::is_remote(dir)
     {
@@ -124,9 +118,6 @@ pub(crate) fn run_limited(
     cancel: &Cancel,
     stdout_limit: usize,
 ) -> Result<Output, RunError> {
-    if cancel.is_cancelled() {
-        return Err(RunError::Cancelled);
-    }
     let feed = Feed::Once(input);
     let limits = [Some(stdout_limit), Some(MAX_OUTPUT)];
     let (status, [stdout, stderr]) =
@@ -152,13 +143,10 @@ pub(crate) type StdoutSink = Box<dyn FnMut(&[u8]) -> io::Result<()> + Send>;
 pub(crate) fn run_streaming(
     command: &mut Command,
     stdin_writer: Option<StdinWriter>,
-    mut stdout_sink: StdoutSink,
+    stdout_sink: StdoutSink,
     timeout: Duration,
     cancel: &Cancel,
 ) -> Result<(ExitStatus, Vec<u8>), RunError> {
-    if cancel.is_cancelled() {
-        return Err(RunError::Cancelled);
-    }
     command
         .stdin(if stdin_writer.is_some() {
             Stdio::piped()
@@ -169,7 +157,6 @@ pub(crate) fn run_streaming(
     let (mut child, registration) = spawn(command, cancel)?;
     let group = &registration.group;
     let deadline = Instant::now() + timeout;
-    let too_large = Arc::new(AtomicBool::new(false));
 
     if let (Some(mut stdin), Some(write_fn)) = (child.stdin.take(), stdin_writer) {
         thread::spawn(move || {
@@ -177,65 +164,27 @@ pub(crate) fn run_streaming(
         });
     }
 
-    let (stdout_tx, stdout_rx) = mpsc::channel::<io::Result<()>>();
+    let (sender, stdout) = mpsc::channel();
     if let Some(pipe) = child.stdout.take() {
-        let mut pipe = Pipe::new(pipe, group);
-        let group = group.clone();
+        let pipe = Pipe::new(pipe, group);
         thread::spawn(move || {
-            let mut buf = vec![0u8; 64 << 10];
-            let res = loop {
-                match pipe.read(&mut buf) {
-                    Ok(0) => break Ok(()),
-                    Ok(n) => {
-                        if let Err(err) = stdout_sink(&buf[..n]) {
-                            group.kill();
-                            break Err(err);
-                        }
-                    }
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(err) => break Err(err),
-                }
-            };
-            let _ = stdout_tx.send(res);
+            let _ = sender.send(pipe.consume(stdout_sink));
         });
     } else {
-        let _ = stdout_tx.send(Ok(()));
+        let _ = sender.send(Ok(()));
     }
-
-    let (stderr_tx, stderr_rx) = mpsc::channel::<Vec<u8>>();
-    if let Some(pipe) = child.stderr.take() {
-        let too_large = too_large.clone();
-        let group = group.clone();
-        thread::spawn(move || {
-            let _ = stderr_tx.send(read_capped(
-                Pipe::new(pipe, &group),
-                &group,
-                &too_large,
-                None,
-                Some(MAX_OUTPUT),
-            ));
-        });
-    } else {
-        let _ = stderr_tx.send(Vec::new());
-    }
-
-    let (status, stdout_res, stderr) =
-        registration.finish(child, deadline, Some(stdout_rx), stderr_rx);
-    if cancel.is_cancelled() {
-        return Err(RunError::Cancelled);
-    }
-    if too_large.load(Ordering::Relaxed) {
-        return Err(RunError::TooLarge);
-    }
-    if let Some(Err(err)) = stdout_res {
+    let stderr = pipe::capture(child.stderr.take(), group, None, Some(MAX_OUTPUT));
+    let (status, stdout_res, stderr) = registration.finish(child, deadline, Some(stdout), stderr);
+    if !matches!(status, Err(RunError::Cancelled | RunError::TooLarge))
+        && let Some(Err(err)) = stdout_res
+    {
         return Err(if err.kind() == io::ErrorKind::FileTooLarge {
             RunError::TooLarge
         } else {
             RunError::Spawn(err)
         });
     }
-    let status = status?;
-    Ok((status, stderr))
+    Ok((status?, stderr))
 }
 
 /// 交给程序的标准输入。
@@ -275,64 +224,25 @@ fn run_local(
     };
     let group = &registration.group;
     let deadline = Instant::now() + timeout;
-    let too_large = Arc::new(AtomicBool::new(false));
 
     // 保持标准输入打开的线程等它断开：这次运行返回时随之断开，线程关闭标准输入后结束。
-    let (_hold, release) = mpsc::channel::<()>();
+    let (_hold, release) = held.then(mpsc::channel::<()>).unzip();
     if let Some(mut stdin) = child.stdin.take() {
         // 输入与每路输出各占一个线程：先写完输入再读输出会互相等待而锁死。
         // 程序没读完输入就退出（报错或根本不读输入）时，写入会失败；忽略该错误，结果以退出状态
         // 为准。
         thread::spawn(move || {
             let _ = stdin.write_all(&input);
-            if held {
+            if let Some(release) = release {
                 let _ = release.recv();
             }
         });
     }
-    let [stdout_limit, stderr_limit] = limits;
     let [stdout_watch, stderr_watch] = watch;
-    let readers = [
-        (
-            child
-                .stdout
-                .take()
-                .map(|p| Box::new(Pipe::new(p, group)) as Box<dyn Read + Send>),
-            stdout_limit,
-            stdout_watch,
-        ),
-        (
-            child
-                .stderr
-                .take()
-                .map(|p| Box::new(Pipe::new(p, group)) as Box<dyn Read + Send>),
-            stderr_limit,
-            stderr_watch,
-        ),
-    ]
-    .map(|(pipe, limit, watch)| {
-        let (sender, receiver) = mpsc::channel();
-        if let Some(pipe) = pipe {
-            let too_large = too_large.clone();
-            let group = group.clone();
-            thread::spawn(move || {
-                let _ = sender.send(read_capped(pipe, &group, &too_large, watch.as_ref(), limit));
-            });
-        } else {
-            let _ = sender.send(Vec::new());
-        }
-        receiver
-    });
-
-    let [stdout, stderr] = readers;
-    let (mut status, stdout, stderr) = registration.finish(child, deadline, Some(stdout), stderr);
-    let outputs = [stdout.unwrap_or_default(), stderr];
-    if cancel.is_cancelled() {
-        status = Err(RunError::Cancelled);
-    } else if too_large.load(Ordering::Relaxed) {
-        status = Err(RunError::TooLarge);
-    }
-    (status, outputs)
+    let stdout = pipe::capture(child.stdout.take(), group, stdout_watch, limits[0]);
+    let stderr = pipe::capture(child.stderr.take(), group, stderr_watch, limits[1]);
+    let (status, stdout, stderr) = registration.finish(child, deadline, Some(stdout), stderr);
+    (status, [stdout.unwrap_or_default(), stderr])
 }
 
 /// 把 `command` 的程序、参数和显式设置的环境变量换成在远端运行的命令，标准输入为 `input`。
@@ -405,12 +315,11 @@ impl Askpass {
             .output()
             .ok()
             .filter(|output| output.status.success())?;
-        let reply = output.stdout;
-        Some(
-            reply
-                .strip_suffix(b"\n")
-                .map_or(reply.clone(), <[u8]>::to_vec),
-        )
+        let mut reply = output.stdout;
+        if reply.last() == Some(&b'\n') {
+            reply.pop();
+        }
+        Some(reply)
     }
 }
 
@@ -466,45 +375,6 @@ fn exit_status(code: Option<i32>) -> ExitStatus {
         use std::os::windows::process::ExitStatusExt;
         ExitStatus::from_raw(code.map_or(1, i32::cast_unsigned))
     }
-}
-
-/// 读取管道直到关闭，最多读 `limit` 字节，返回已读到的内容。每读到一段先交给 `watch`。
-///
-/// 超过上限时设置 `too_large` 并终止进程组。`limit` 为 `None` 时不保留读到的内容，也
-/// 没有上限，返回空。
-fn read_capped(
-    mut pipe: impl Read,
-    group: &Group,
-    too_large: &AtomicBool,
-    watch: Option<&Watch>,
-    limit: Option<usize>,
-) -> Vec<u8> {
-    let mut out = Vec::new();
-    // 每次读 64 KiB，与常见的管道缓冲区大小相当，读满一次的等待即可返回。
-    let mut buffer = vec![0; 64 << 10];
-    loop {
-        match pipe.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(n) => {
-                let data = &buffer[..n];
-                if let Some(limit) = limit {
-                    if out.len() + n > limit {
-                        out.extend_from_slice(&data[..limit - out.len()]);
-                        too_large.store(true, Ordering::Relaxed);
-                        group.kill();
-                        break;
-                    }
-                    out.extend_from_slice(data);
-                }
-                if let Some(watch) = watch {
-                    watch(data);
-                }
-            }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(_) => break,
-        }
-    }
-    out
 }
 
 mod stream;
@@ -684,9 +554,6 @@ pub fn capture_listing(
     timeout: Duration,
     cancel: &Cancel,
 ) -> Vec<u8> {
-    if cancel.is_cancelled() {
-        return Vec::new();
-    }
     command.stderr(Stdio::null());
     let limits = [Some(LISTING_LIMIT), Some(MAX_OUTPUT)];
     let (status, [mut stdout, _]) = run_local(command, feed, timeout, cancel, [None, None], limits);

@@ -173,14 +173,7 @@ fn status_through_a_wrapper_leaves_the_index_untouched() {
     init_repo(&root);
     let file = root.join("added");
     std::fs::write(&file, "contents").unwrap();
-    assert!(
-        fixture_command(&root)
-            .args(["add", "added"])
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
+    git.stage(&root, std::slice::from_ref(&file)).unwrap();
     let index = root.join(".git/index");
     let before = std::fs::read(&index).unwrap();
     std::fs::File::open(&file)

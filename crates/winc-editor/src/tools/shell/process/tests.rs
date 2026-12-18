@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::test_util::scratch;
-use crate::tools::format::tests::fake_tool;
 
 fn sh(script: &str) -> Command {
     let mut command = Command::new("/bin/sh");
@@ -30,16 +29,17 @@ fn gone(pid: &str) -> bool {
 
 #[test]
 fn large_input_and_output_do_not_deadlock() {
-    let input = "0123456789\n".repeat(1 << 20);
+    let input = vec![b'x'; 1 << 20];
+    let len = input.len();
     let output = run(
         &mut sh("cat"),
-        input.clone().into_bytes(),
+        input,
         Duration::from_secs(20),
         &Cancel::default(),
     )
     .unwrap();
     assert!(output.status.success());
-    assert_eq!(output.stdout.len(), input.len());
+    assert_eq!(output.stdout.len(), len);
 
     let output = run(
         &mut sh("echo oops >&2; exit 3"),
@@ -54,12 +54,9 @@ fn large_input_and_output_do_not_deadlock() {
 
 #[test]
 fn timeouts_kill_the_whole_group() {
-    let dir = scratch("timeout");
-    let pid = dir.join("pid");
-    let script = format!("sleep 30 & echo $! > '{}'; echo ready; wait", pid.display());
     let started = Instant::now();
     let (result, [stdout, _]) = run_local(
-        &mut sh(&script),
+        &mut sh("sleep 30 & echo $!; wait"),
         Feed::Once(Vec::new()),
         Duration::from_millis(300),
         &Cancel::default(),
@@ -67,12 +64,10 @@ fn timeouts_kill_the_whole_group() {
         [Some(MAX_OUTPUT); 2],
     );
     assert!(matches!(result, Err(RunError::Timeout)), "{result:?}");
-    assert_eq!(stdout, b"ready\n");
+    let pid = std::str::from_utf8(&stdout).unwrap().trim();
+    assert!(pid.parse::<u32>().is_ok());
     assert!(started.elapsed() < Duration::from_secs(3));
-    assert!(
-        gone(&std::fs::read_to_string(&pid).unwrap()),
-        "孙进程也要杀掉"
-    );
+    assert!(gone(pid), "孙进程也要杀掉");
 }
 
 #[test]
@@ -129,9 +124,16 @@ fn output_held_by_an_escaped_process_times_out_and_forgets_the_pid() {
     let pid = dir.join("pid");
     // `set -m` 使后台任务自成进程组，`&` 返回前已设好，不必等子进程启动；`dash` 不支持，
     // 因此用 `bash`。
-    let script = format!("set -m; sleep 4 & echo $! > '{}'", pid.display());
-    let mut command = Command::new("/bin/bash");
-    command.args(["-c", &script]).stderr(Stdio::piped());
+    let escaped = |script: &str| {
+        let mut command = Command::new("/bin/bash");
+        command
+            .args(["-c", script])
+            .arg("bash")
+            .arg(&pid)
+            .stderr(Stdio::piped());
+        command
+    };
+    let mut command = escaped(r#"set -m; sleep 4 & echo $! > "$1""#);
     let cancel = Cancel::default();
     let timeout = Duration::from_millis(400);
     let cleanup = || {
@@ -156,15 +158,11 @@ fn output_held_by_an_escaped_process_times_out_and_forgets_the_pid() {
     assert!(cancel.is_idle());
 
     // 仅标准错误仍被占用时，保留命令的退出状态和已经收到的诊断。
-    let mut command = Command::new("/bin/bash");
-    let script = format!(
-        "set -m; sleep 4 >&2 & echo $! > '{}'; echo oops >&2; exit 3",
-        pid.display()
-    );
-    command.args(["-c", &script]);
+    let mut command = escaped(r#"set -m; sleep 4 >&2 & echo $! > "$1"; echo oops >&2; exit 3"#);
     let mut stream = Stream::spawn(&mut command).unwrap();
     let result = stream.read_records(b'\n', 1, Duration::from_secs(2));
     cleanup();
+    std::fs::remove_dir_all(dir).unwrap();
     assert!(
         matches!(&result, Err(StreamError::Exited(bytes)) if bytes == b"oops\n"),
         "{result:?}"
@@ -173,10 +171,8 @@ fn output_held_by_an_escaped_process_times_out_and_forgets_the_pid() {
 
 #[test]
 fn runaway_output_is_cut_off() {
-    let dir = scratch("runaway");
-    let tool = fake_tool(&dir, "yes", "exec yes winc");
     let result = run(
-        &mut Command::new(&tool),
+        Command::new("yes").arg("winc"),
         Vec::new(),
         Duration::from_secs(30),
         &Cancel::default(),
@@ -211,12 +207,9 @@ fn background_output_is_bounded_only_when_all_of_it_is_kept() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn remote_questions_are_answered_by_the_local_askpass_program() {
-    let dir = std::env::temp_dir().join(format!("winc-remote-askpass-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("remote-askpass");
     let program = dir.join("askpass");
     let script = "#!/bin/sh\n[ \"$1\" = refuse ] && exit 1\n\
                   printf '%s|%s|%s\\n' \"$WINC_GIT_ASKPASS\" \"$SSH_ASKPASS_PROMPT\" \"$1\"\n";

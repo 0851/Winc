@@ -28,15 +28,14 @@ pub(crate) enum StreamError {
 
 /// 一直开着、按需读输出的程序。
 pub(crate) struct Stream {
-    source: Source,
-    /// 标准输出读完了。
-    eof: bool,
+    /// 读完或出错后释放命令。
+    source: Option<Source>,
 }
 
 /// 程序在哪里运行。
 enum Source {
     /// 本机的子进程。
-    Local(Option<Local>),
+    Local(Local),
     /// 远端主机上的命令。
     Remote(BufReader<winc_backend::remote::Running>),
 }
@@ -53,30 +52,26 @@ struct Local {
     registration: Registration,
 }
 
-/// 从 `reader` 读取以 `separator` 结尾的记录追加到 `out`，直到读够 `count` 条或输出结束
-/// （`eof` 置为真）；读取出错时返回该错误，同样视为输出结束。
+/// 读满一批或到达文件末尾。最后一条记录可以没有分隔符。
 fn read_some(
     reader: &mut impl BufRead,
     separator: u8,
     count: usize,
-    out: &mut Vec<u8>,
-    eof: &mut bool,
-) -> Option<io::Error> {
-    let mut read = 0;
-    while read < count && !*eof {
-        match reader.read_until(separator, out) {
-            Ok(0) => *eof = true,
-            Ok(_) if out.last() == Some(&separator) => read += 1,
-            // 最后一条没有分隔符（只剩结尾的换行）：输出到头了。
-            Ok(_) => *eof = true,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => {
-                *eof = true;
-                return Some(e);
-            }
+) -> Result<(Vec<u8>, bool), StreamError> {
+    let mut out = Vec::new();
+    for _ in 0..count {
+        let n = reader.read_until(separator, &mut out).map_err(|error| {
+            StreamError::Run(match error.kind() {
+                io::ErrorKind::TimedOut => RunError::Timeout,
+                io::ErrorKind::FileTooLarge => RunError::TooLarge,
+                _ => RunError::Spawn(error),
+            })
+        })?;
+        if n == 0 || out.last() != Some(&separator) {
+            return Ok((out, true));
         }
     }
-    None
+    Ok((out, false))
 }
 
 impl Stream {
@@ -101,17 +96,16 @@ impl Stream {
         command: &mut Command,
         cancel: &Cancel,
     ) -> Result<Self, RunError> {
-        if cancel.is_cancelled() {
-            return Err(RunError::Cancelled);
-        }
         if let Some(dir) = command.get_current_dir()
             && winc_backend::is_remote(dir)
         {
+            if cancel.is_cancelled() {
+                return Err(RunError::Cancelled);
+            }
             let exec = remote_exec(command, Vec::new()).limit(MAX_OUTPUT);
             let running = winc_backend::remote::spawn(dir, &exec).map_err(RunError::Spawn)?;
             return Ok(Self {
-                source: Source::Remote(BufReader::new(running)),
-                eof: false,
+                source: Some(Source::Remote(BufReader::new(running))),
             });
         }
         command
@@ -134,13 +128,12 @@ impl Stream {
             });
         }
         Ok(Self {
-            source: Source::Local(Some(Local {
+            source: Some(Source::Local(Local {
                 child,
                 stdout,
                 stderr,
                 registration,
             })),
-            eof: false,
         })
     }
 
@@ -159,73 +152,62 @@ impl Stream {
         timeout: Duration,
     ) -> Result<(Vec<u8>, bool), StreamError> {
         let deadline = Instant::now() + timeout;
-        let slot = match &mut self.source {
-            Source::Local(slot) => slot,
-            Source::Remote(running) => {
-                // 远端的命令没有本机的进程可以终止：到时读取返回超时，释放时通知远端结束它。
+        let mut local = match self.source.take() {
+            None => return Ok((Vec::new(), true)),
+            Some(Source::Local(local)) => local,
+            Some(Source::Remote(mut running)) => {
                 running.get_mut().read_until(Some(deadline));
-                let mut out = Vec::new();
-                let failed = read_some(running, separator, count, &mut out, &mut self.eof);
-                return match failed {
-                    Some(e) if e.kind() == io::ErrorKind::TimedOut => {
-                        Err(StreamError::Run(RunError::Timeout))
-                    }
-                    Some(e) if e.kind() == io::ErrorKind::FileTooLarge => {
-                        Err(StreamError::Run(RunError::TooLarge))
-                    }
-                    Some(e) => Err(StreamError::Run(RunError::Spawn(e))),
-                    None if self.eof && running.get_ref().code() != Some(Some(0)) => {
-                        Err(StreamError::Exited(running.get_ref().stderr().to_vec()))
-                    }
-                    None => Ok((out, self.eof)),
-                };
+                let (out, eof) = read_some(&mut running, separator, count)?;
+                if !eof {
+                    self.source = Some(Source::Remote(running));
+                } else if running.get_ref().code() != Some(Some(0)) {
+                    return Err(StreamError::Exited(running.get_ref().stderr().to_vec()));
+                }
+                return Ok((out, eof));
             }
         };
-        let Some(mut local) = slot.take() else {
-            return Ok((Vec::new(), true));
-        };
-        local.stdout.get_mut().deadline = Some(deadline);
-        let mut out = Vec::new();
         if local.registration.cancel.is_cancelled() {
-            stop(local.child, local.registration);
+            local.stop();
             return Err(StreamError::Exited(Vec::new()));
         }
-        if let Some(error) = read_some(&mut local.stdout, separator, count, &mut out, &mut self.eof)
-        {
-            stop(local.child, local.registration);
-            return Err(StreamError::Run(match error.kind() {
-                io::ErrorKind::TimedOut => RunError::Timeout,
-                _ => RunError::Spawn(error),
-            }));
+        local.stdout.get_mut().deadline = Some(deadline);
+        match read_some(&mut local.stdout, separator, count) {
+            Ok((out, true)) => {
+                let (status, _, diagnostic) =
+                    local
+                        .registration
+                        .finish::<()>(local.child, deadline, None, local.stderr);
+                match status {
+                    Ok(status) if status.success() => Ok((out, true)),
+                    Ok(_) | Err(RunError::Cancelled) => Err(StreamError::Exited(diagnostic)),
+                    Err(error) => Err(StreamError::Run(error)),
+                }
+            }
+            batch @ Ok(_) => {
+                self.source = Some(Source::Local(local));
+                batch
+            }
+            Err(error) => {
+                local.stop();
+                Err(error)
+            }
         }
-        if !self.eof {
-            *slot = Some(local);
-            return Ok((out, false));
-        }
-        let (status, _, diagnostic) =
-            local
-                .registration
-                .finish::<()>(local.child, deadline, None, local.stderr);
-        if !status.map_err(StreamError::Run)?.success() {
-            return Err(StreamError::Exited(diagnostic));
-        }
-        Ok((out, true))
     }
 }
 
-fn stop(mut child: Child, registration: Registration) {
-    // 即使启动程序已经退出，同组子进程仍可能在运行。先终止整组，再回收组长。
-    registration.group.kill();
-    drop(registration);
-    let _ = child.wait();
+impl Local {
+    fn stop(mut self) {
+        // 即使启动程序已经退出，同组子进程仍可能在运行。先终止整组，再回收组长。
+        self.registration.group.kill();
+        drop(self.registration);
+        let _ = self.child.wait();
+    }
 }
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        if let Source::Local(slot) = &mut self.source
-            && let Some(local) = slot.take()
-        {
-            stop(local.child, local.registration);
+        if let Some(Source::Local(local)) = self.source.take() {
+            local.stop();
         }
     }
 }

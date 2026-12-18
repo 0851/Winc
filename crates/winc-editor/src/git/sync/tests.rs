@@ -3,7 +3,9 @@
 //!
 //! 远程是同一台机器上的裸仓库；依赖本机 `git`，找不到时跳过。
 
-use super::super::tests::fixtures::{Template, copy_template, fixture_command, init_repo};
+use super::super::tests::fixtures::{
+    Template, append_config, copy_template, fixture_command, init_repo,
+};
 use super::super::tests::real_git;
 use super::*;
 
@@ -395,7 +397,7 @@ fn refresh_respects_branch_overrides_and_publish_refspecs() {
     let (work, _) = cloned("refresh-sync");
     // 末尾的全角空格属于分支名，不能套用去掉它后的分支配置。
     let branch = "topic.v2\u{3000}";
-    super::super::tests::fixtures::append_config(
+    append_config(
         &work,
         &format!(
             r#"
@@ -412,18 +414,15 @@ fn refresh_respects_branch_overrides_and_publish_refspecs() {
 "#
         ),
     );
-    let main = git.sync_settings(
-        &work,
-        Some(&Head::Branch("main".into())),
-        &Cancel::default(),
-    );
+    let cancel = Cancel::default();
+    let main = git.sync_settings(&work, Some(&Head::Branch("main".into())), &cancel);
     assert!(main.pull_rebase);
     assert_eq!(main.destination, Some(("origin".into(), "main".into())));
     // 同名标签会让 symbolic-ref --short 加上 heads/ 前缀。
     sh(&work, &["switch", "-q", "-c", branch]);
     sh(&work, &["tag", branch]);
-    let status = git.status(&work, &Cancel::default()).unwrap();
-    let topic = git.sync_settings(&work, status.head.as_ref(), &Cancel::default());
+    let status = git.status(&work, &cancel).unwrap();
+    let topic = git.sync_settings(&work, status.head.as_ref(), &cancel);
     assert!(!topic.pull_rebase);
     assert_eq!(topic.publish_remote.as_deref(), Some("review"));
     assert_eq!(git.publish_target(&work, None).unwrap(), "review");
@@ -489,7 +488,7 @@ fn another_branch_is_pushed_where_its_checkout_would_push() {
         let config = (lines.iter().chain(extra))
             .map(|(k, v)| format!("{k}\n{v}\0"))
             .collect::<String>();
-        PushConfig::parse(&config, "pr").branch_target("pr")
+        SyncConfig::parse(&config, "pr").branch_target("pr")
     };
     let to = |remote: &str, target: &str| Some((remote.to_owned(), target.to_owned()));
     assert_eq!(target(&[]), to("fork", "refs/heads/feat"));
@@ -502,7 +501,7 @@ fn another_branch_is_pushed_where_its_checkout_would_push() {
     assert_eq!(target(&[mine]), to("mine", "refs/heads/pr"));
     let review = ("remote.fork.push", "refs/heads/*:refs/for/*");
     assert_eq!(target(&[review]), to("fork", "refs/for/pr"));
-    assert_eq!(PushConfig::parse("", "pr").branch_target("pr"), None);
+    assert_eq!(SyncConfig::parse("", "pr").branch_target("pr"), None);
 }
 
 /// 不签出的分支：拉取快进到上游，与上游分叉时拒绝、不改分支；推送到上游，没有上游时发布并设为

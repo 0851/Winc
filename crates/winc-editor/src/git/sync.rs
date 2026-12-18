@@ -205,16 +205,7 @@ impl Git {
     ///
     /// 分支没有上游、不能快进、远程已没有上游的分支，或分支在其他工作树中签出时返回原因。
     pub fn fast_forward(&self, root: &Path, branch: &str) -> Result<String, String> {
-        let cancel = Cancel::default();
-        let key = |name: &str| format!("branch.{branch}.{name}");
-        let remote = self.config(root, &key("remote"), &cancel);
-        let merge = self.config(root, &key("merge"), &cancel);
-        let (Some(remote), Some(merge)) = (remote, merge) else {
-            return Err(winc_i18n::t!("git-branch-no-upstream", name = branch).to_owned());
-        };
-        if [branch, &remote, &merge].iter().any(|s| s.starts_with('-')) {
-            return Err(winc_i18n::t!("git-push-no-remote").to_owned());
-        }
+        let (remote, merge) = self.upstream(root, branch)?;
         let spec = format!("{merge}:refs/heads/{branch}");
         self.operate(root, &["fetch", "--end-of-options", &remote, &spec])
     }
@@ -232,19 +223,7 @@ impl Git {
         root: &Path,
         branch: &str,
     ) -> Result<(String, String, String), String> {
-        let cancel = Cancel::default();
-        let key = |name: &str| format!("branch.{branch}.{name}");
-        let remote = self.config(root, &key("remote"), &cancel);
-        let merge = self.config(root, &key("merge"), &cancel);
-        let (Some(remote), Some(merge)) = (remote, merge) else {
-            return Err(winc_i18n::t!("git-branch-no-upstream", name = branch).to_owned());
-        };
-        if [branch, remote.as_str(), merge.as_str()]
-            .iter()
-            .any(|s| s.starts_with('-'))
-        {
-            return Err(winc_i18n::t!("git-push-no-remote").to_owned());
-        }
+        let (remote, merge) = self.upstream(root, branch)?;
         // 上游在本仓库时没有可推送删除的远程分支。
         if remote == "." {
             return Err(winc_i18n::t!("git-no-remote").to_owned());
@@ -337,8 +316,8 @@ impl Git {
             let target = target.unwrap_or_else(|| format!("refs/heads/{branch}"));
             return Ok((remote, target));
         }
-        let config = self.sync_config(root, &cancel).unwrap_or_default();
-        PushConfig::parse(&config, branch)
+        let config = self.sync_config(root, &cancel);
+        SyncConfig::parse(&config, branch)
             .branch_target(branch)
             .ok_or_else(|| winc_i18n::t!("git-branch-no-upstream", name = branch).to_owned())
     }
@@ -517,13 +496,9 @@ impl Git {
     /// 配置时为 `None`。
     pub fn pull_rebases(&self, root: &Path) -> Option<bool> {
         let cancel = Cancel::default();
-        let branch = self.current_branch(root, &cancel);
-        let keys = (branch.map(|b| format!("branch.{b}.rebase")).into_iter())
-            .chain(["pull.rebase".to_owned()]);
-        let value = keys
-            .into_iter()
-            .find_map(|key| self.config(root, &key, &cancel))?;
-        rebase_value(&value)
+        let branch = self.current_branch(root, &cancel).unwrap_or_default();
+        let values = self.sync_config(root, &cancel);
+        SyncConfig::parse(&values, &branch).pull_rebase
     }
 
     /// 保留完整引用名，避免同名标签使 --short 加上 heads/ 前缀。只去掉行尾换行符，
@@ -566,11 +541,11 @@ impl Git {
     /// 设置（见 [`upstream_target`]）。
     fn upstream_push(&self, root: &Path, cancel: &Cancel) -> Option<(String, String)> {
         let branch = self.current_branch(root, cancel)?;
-        upstream_target(&self.sync_config(root, cancel)?, &branch)
+        upstream_target(&self.sync_config(root, cancel), &branch)
     }
 
-    /// 读出决定推送目标和拉取方式的配置项，格式同 `git config -z --get-regexp`；一项都没有时为 `None`。
-    fn sync_config(&self, root: &Path, cancel: &Cancel) -> Option<String> {
+    /// 读出决定推送目标和拉取方式的配置项，格式同 `git config -z --get-regexp`。
+    fn sync_config(&self, root: &Path, cancel: &Cancel) -> String {
         let pattern = concat!(
             r"^(push\.default|remote\.(pushdefault|.*\.push)",
             r"|branch\..*\.(remote|merge|pushremote|rebase)|pull\.rebase)$"
@@ -578,8 +553,10 @@ impl Git {
         let mut command = self.command(root);
         command.args(["config", "-z", "--get-regexp", pattern]);
         // 一项都没有配置时 `git` 以 1 退出。
-        let stdout = self.run(&mut command, STATUS_TIMEOUT, cancel).ok()?;
-        Some(String::from_utf8_lossy(&stdout).into_owned())
+        let stdout = self
+            .run(&mut command, STATUS_TIMEOUT, cancel)
+            .unwrap_or_default();
+        String::from_utf8_lossy(&stdout).into_owned()
     }
 
     /// 把分支 `branch`（`None` 时是当前分支）推到远程 `remote` 时，`remote.<名字>.push` 中对应
@@ -625,8 +602,8 @@ impl Git {
                 &current
             }
         };
-        let config = self.sync_config(root, &cancel).unwrap_or_default();
-        PushConfig::parse(&config, branch)
+        let config = self.sync_config(root, &cancel);
+        SyncConfig::parse(&config, branch)
             .publish_remote(&remotes)
             .ok_or_else(|| winc_i18n::t!("git-push-no-remote").to_owned())
     }
@@ -638,8 +615,8 @@ impl Git {
             Some(Head::Branch(name)) => name.as_str(),
             _ => "",
         };
-        let values = self.sync_config(root, cancel).unwrap_or_default();
-        let config = PushConfig::parse(&values, branch);
+        let values = self.sync_config(root, cancel);
+        let config = SyncConfig::parse(&values, branch);
         let publish_remote = config.publish_remote(&remotes);
         let destination = config.destination(branch, publish_remote.as_deref());
         SyncSettings {
@@ -655,7 +632,7 @@ impl Git {
     ///
     /// `publish` 为发布用的远程时只在它配置了推送的引用时返回，否则推到同名分支，为 `None`。
     /// `publish` 为 `None` 时是「推送」的去向：写明目标时见 `upstream_target`，其余由 `git` 按
-    /// 配置决定（见 `PushConfig::branch_target`），没有上游时按发布。分离头指针、没有可用的远程、上游在本
+    /// 配置决定（见 `SyncConfig::branch_target`），没有上游时按发布。分离头指针、没有可用的远程、上游在本
     /// 仓库或 `push.default` 为 `nothing` 时为 `None`。
     pub fn push_destination(&self, root: &Path, publish: Option<&str>) -> Option<(String, String)> {
         let cancel = Cancel::default();
@@ -664,8 +641,8 @@ impl Git {
             return short_destination(remote.to_owned(), target);
         }
         let branch = self.current_branch(root, &cancel)?;
-        let values = self.sync_config(root, &cancel).unwrap_or_default();
-        let config = PushConfig::parse(&values, &branch);
+        let values = self.sync_config(root, &cancel);
+        let config = SyncConfig::parse(&values, &branch);
         let publish = if config.remote.is_none() {
             config.publish_remote(&self.remotes(root, &cancel).ok()?)
         } else {
@@ -674,12 +651,17 @@ impl Git {
         config.destination(&branch, publish.as_deref())
     }
 
-    /// 返回配置项 `key` 的值；未配置时为 `None`。
-    pub(super) fn config(&self, root: &Path, key: &str, cancel: &Cancel) -> Option<String> {
-        let mut command = self.command(root);
-        command.args(["config", "--get", key]);
-        let stdout = self.run(&mut command, STATUS_TIMEOUT, cancel).ok()?;
-        Some(String::from_utf8_lossy(&stdout).trim().to_owned())
+    /// 从同一次配置查询中取出上游远程和引用，供快进和删除共用。
+    fn upstream(&self, root: &Path, branch: &str) -> Result<(String, String), String> {
+        let values = self.sync_config(root, &Cancel::default());
+        let config = SyncConfig::parse(&values, branch);
+        let (Some(remote), Some(merge)) = (config.remote, config.merge) else {
+            return Err(winc_i18n::t!("git-branch-no-upstream", name = branch).to_owned());
+        };
+        if [branch, remote, merge].iter().any(|s| s.starts_with('-')) {
+            return Err(winc_i18n::t!("git-push-no-remote").to_owned());
+        }
+        Ok((remote.to_owned(), merge.to_owned()))
     }
 
     /// 上游多出的提交是否都可由当前分支引用日志中的某条记录到达，即都是本分支以前的版本。
@@ -730,7 +712,7 @@ mod tests;
 /// `None`，交给 `git` 按配置推送：后一种是从一个仓库拉取、推到另一个仓库，`git` 推到同名的分支。
 /// 上游在本仓库（远程为 `.`）、不是分支，或远程名以 `-` 开头时同样为 `None`。
 pub(super) fn upstream_target(config: &str, branch: &str) -> Option<(String, String)> {
-    let config = PushConfig::parse(config, branch);
+    let config = SyncConfig::parse(config, branch);
     let remote = config.remote?;
     let pushes_to = config.push_remote.or(config.push_default).unwrap_or(remote);
     if let Some(target) = config.configured(pushes_to, branch) {
@@ -755,8 +737,8 @@ fn short_destination(remote: String, target: String) -> Option<(String, String)>
     (remote != ".").then_some((remote, target))
 }
 
-/// `git config -z --get-regexp` 的输出中与推送分支有关的配置项。
-struct PushConfig<'a> {
+/// `git config -z --get-regexp` 的输出中与分支同步有关的配置项。
+struct SyncConfig<'a> {
     /// 上游所在的远程（`branch.<名字>.remote`）。
     remote: Option<&'a str>,
     /// 上游的引用（`branch.<名字>.merge`）。
@@ -773,7 +755,7 @@ struct PushConfig<'a> {
     specs: Vec<(&'a str, &'a str)>,
 }
 
-impl<'a> PushConfig<'a> {
+impl<'a> SyncConfig<'a> {
     /// 读出分支 `branch` 的各项；同一项写了几次时以最后一次为准，与 `git` 相同。
     fn parse(config: &'a str, branch: &str) -> Self {
         let prefix = format!("branch.{branch}.");
