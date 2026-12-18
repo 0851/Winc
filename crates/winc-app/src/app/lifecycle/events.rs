@@ -561,10 +561,19 @@ impl App {
 impl App {
     /// 把焦点移到 `focus`，并核对焦点与输入框的对应。
     ///
-    /// `App` 的焦点只在这里改写，不直接赋值给 `focus` 字段。
+    /// `App` 的实际焦点只在这里改写，绘制后台窗格时临时隐藏。
     pub(in crate::app) fn set_focus(&mut self, focus: Focus) {
         self.focus = focus;
         self.settle_focus();
+    }
+
+    /// 绘制后台窗格时隐藏光标。临时的绘制状态不能触发失焦处理，否则会提交前台正在输入的名字。
+    pub(in crate::app) fn draw_background_pane(&mut self, draw: impl FnOnce(&mut App)) {
+        let focus = std::mem::replace(&mut self.focus, Focus::Tree);
+        self.panes.drawing_background = true;
+        draw(self);
+        self.panes.drawing_background = false;
+        self.focus = focus;
     }
 
     /// 核对焦点与输入框，两者必须对应：开着的输入框持有焦点，持有焦点的输入框仍然开着。
