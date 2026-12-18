@@ -257,6 +257,8 @@ impl App {
             .log_doc()
             .filter(|doc| doc.id == id)
             .and_then(|doc| doc.log.as_deref())
+            // 切换分支后旧提交可能不再可达，避免为定位它读完整段历史。
+            .filter(|view| !view.query.branches.iter().any(|branch| branch == "HEAD"))
             .and_then(|view| view.selected_oid().map(str::to_owned));
         if let Some(view) = self.log_document_mut(id).and_then(|d| d.log.as_deref_mut()) {
             view.reset();

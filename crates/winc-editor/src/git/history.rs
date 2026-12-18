@@ -795,6 +795,9 @@ fn add_revisions(command: &mut Command, query: &LogQuery) {
         ([], BranchScope::Remote, _) => {
             command.arg("--remotes");
         }
+        ([head], _, None) if head == "HEAD" => {
+            command.args(["--ignore-missing", "HEAD"]);
+        }
         (branches, _, _) => {
             command.arg("--end-of-options").args(branches);
         }

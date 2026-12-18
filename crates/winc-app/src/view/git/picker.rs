@@ -634,16 +634,23 @@ fn draw_branch_rows(
                     frame,
                     &line,
                     t!("menu-log-all-branches"),
-                    BranchScope::All,
+                    app.log_branch_scope() == Some(BranchScope::All),
                 );
             }
+            BranchRow::Head => draw_log_branch_row(
+                app,
+                frame,
+                &line,
+                "HEAD",
+                app.log_branch_filter() == Some("HEAD"),
+            ),
             BranchRow::LocalAll => {
                 draw_log_branch_row(
                     app,
                     frame,
                     &line,
                     t!("git-log-local-branches"),
-                    BranchScope::Local,
+                    app.log_branch_scope() == Some(BranchScope::Local),
                 );
             }
             BranchRow::RemoteAll => {
@@ -652,7 +659,7 @@ fn draw_branch_rows(
                     frame,
                     &line,
                     t!("git-log-remote-branches"),
-                    BranchScope::Remote,
+                    app.log_branch_scope() == Some(BranchScope::Remote),
                 );
             }
             BranchRow::FavoriteAll => {
@@ -787,15 +794,9 @@ fn draw_branch_rows(
 }
 
 /// 日志筛选的范围行：对勾表示当前生效的分支范围，名字用整行宽度显示。
-fn draw_log_branch_row(
-    app: &App,
-    frame: &mut Frame<'_>,
-    line: &Line,
-    label: &str,
-    scope: BranchScope,
-) {
+fn draw_log_branch_row(app: &App, frame: &mut Frame<'_>, line: &Line, label: &str, checked: bool) {
     let (check, text) = line.columns(0);
-    if app.log_branch_scope() == Some(scope) {
+    if checked {
         line.draw_check(frame, check);
     }
     line.draw_name(app, frame, (text, line.right()), label, line.text);

@@ -3,6 +3,42 @@
 use super::*;
 
 #[test]
+fn head_filter_follows_checkout_and_handles_unborn_head() {
+    let Some(git) = real_git() else { return };
+    let root = crate::test_util::scratch("git-log-head");
+    init_repo(&root);
+    set_identity(&root, "t", "t@t");
+    let query = LogQuery {
+        branches: vec!["HEAD".into()],
+        ..LogQuery::default()
+    };
+    let read = || git.log_stream(&root, &query).unwrap().next(3).unwrap();
+    assert!(read().is_empty());
+    for subject in ["base", "tip"] {
+        assert!(
+            fixture_command(&root)
+                .args(["commit", "-q", "--allow-empty", "-m", subject])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let commits = read();
+    assert_eq!(commits.len(), 2);
+    assert!(
+        fixture_command(&root)
+            .args(["checkout", "-q", "--detach", "HEAD^"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let detached = read();
+    assert_eq!(detached.len(), 1);
+    assert_eq!(detached[0].oid, commits[1].oid);
+    remove_repo(&root).unwrap();
+}
+
+#[test]
 fn log_subject_cannot_forge_a_record() {
     let (a, p) = ("a".repeat(40), "1".repeat(40));
     // 提交说明中含有 `0x1e`，之后是一条提交号为选项的伪造记录。

@@ -101,7 +101,7 @@ impl App {
         if self.config.git_log_all_branches != Some(false) {
             Vec::new()
         } else {
-            self.current_branches()
+            vec!["HEAD".to_owned()]
         }
     }
 
@@ -112,12 +112,6 @@ impl App {
         {
             self.git.log.seek = Some((id, arrive::SeekTarget::Commit(oid)));
         }
-    }
-
-    /// 新打开的日志只看的分支：当前分支；分离 `HEAD` 时为空，即全部分支。
-    pub(super) fn current_branches(&self) -> Vec<String> {
-        let current = self.git.branches.iter().find(|b| b.current);
-        current.map(|b| b.name.clone()).into_iter().collect()
     }
 
     /// 要在当前日志标签的仓库里改动（签出、拣选、重置等）：它不是当前仓库时先换过去。

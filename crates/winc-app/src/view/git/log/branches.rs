@@ -335,6 +335,7 @@ fn draw_branch_row(
         BranchRow::All
         | BranchRow::LocalAll
         | BranchRow::RemoteAll
+        | BranchRow::Head
         | BranchRow::FavoriteAll
         | BranchRow::Create(_)
         | BranchRow::CurrentHead(_) => BranchOut {

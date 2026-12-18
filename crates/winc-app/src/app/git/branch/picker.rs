@@ -111,6 +111,8 @@ const STATUS_PICKER_W: f32 = crate::theme::DEFAULT_PANEL_WIDTH - 16.0;
 pub enum BranchRow {
     /// 清除日志的分支筛选。
     All,
+    /// 始终从当前检出的提交开始。
+    Head,
     /// 日志仅筛选本地分支。
     LocalAll,
     /// 日志仅筛选远程分支。
@@ -186,6 +188,7 @@ impl BranchRow {
     fn same(&self, other: &BranchRow, old: &[Branch], new: &[Branch]) -> bool {
         match (self, other) {
             (BranchRow::All, BranchRow::All)
+            | (BranchRow::Head, BranchRow::Head)
             | (BranchRow::LocalAll, BranchRow::LocalAll)
             | (BranchRow::RemoteAll, BranchRow::RemoteAll)
             | (BranchRow::FavoriteAll, BranchRow::FavoriteAll) => true,
@@ -819,6 +822,7 @@ impl App {
         }
         let filter = self.log_branch_filter();
         let applied = rows.iter().position(|row| match row {
+            BranchRow::Head => filter == Some("HEAD"),
             BranchRow::Branch { index, .. } => {
                 (self.git.branches.get(*index)).is_some_and(|b| filter == Some(b.name.as_str()))
             }
@@ -922,7 +926,13 @@ impl App {
         // 一组（见 `without_recent`），筛选不新建分支。
         let mut scopes = Vec::new();
         if query.is_empty() {
-            scopes.extend([BranchRow::All, BranchRow::LocalAll, BranchRow::RemoteAll]);
+            scopes.push(BranchRow::All);
+        }
+        if query.is_empty() || rate(&query, "HEAD").is_some() {
+            scopes.push(BranchRow::Head);
+        }
+        if query.is_empty() {
+            scopes.extend([BranchRow::LocalAll, BranchRow::RemoteAll]);
             if !self.favorite_branches_for_current().is_empty() {
                 scopes.push(BranchRow::FavoriteAll);
             }
@@ -1059,6 +1069,7 @@ impl App {
                 Some(BranchRow::Branch { index, .. }) => {
                     self.git.branches.get(*index).map(|b| b.name.clone())
                 }
+                Some(BranchRow::Head) => Some("HEAD".to_owned()),
                 Some(BranchRow::Tag(index)) => self.git.tags.get(*index).cloned(),
                 _ => None,
             };
