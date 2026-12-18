@@ -778,6 +778,8 @@ pub struct Raw {
     pub kind: RawKind,
     /// 输入法正在组合的文字（仅限正文），排入光标所在的行，见 `reveal`。
     pub preedit: Option<Arc<str>>,
+    /// 文档中的链接引用定义，用于单段实时重排时解析引用式链接与图片。
+    pub link_defs: Option<Arc<str>>,
 }
 
 /// 显示原文的叶子块的种类。
@@ -815,6 +817,7 @@ impl Raw {
             caret,
             kind: RawKind::Plain,
             preedit,
+            link_defs: None,
         };
         raw.kind = if prose { RawKind::Prose } else { raw.guess() };
         raw
@@ -906,7 +909,12 @@ fn reveal(raw: &Raw) -> (Block, Vec<usize>, bool) {
     let blanks = blanks(raw);
     let at = (caret <= content).then_some(caret);
     let preedit = raw.preedit.as_deref().filter(|_| at.is_some());
-    let mut block = winc_preview::markdown::reveal::reveal(&text[..content], at, preedit);
+    let mut block = winc_preview::markdown::reveal::reveal_with_defs(
+        &text[..content],
+        at,
+        preedit,
+        raw.link_defs.as_deref().unwrap_or(""),
+    );
     if let Block::Paragraph(inline) | Block::Heading(_, inline) = &mut block {
         inline.source = raw.leaf.start;
     }
