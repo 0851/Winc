@@ -83,6 +83,11 @@ impl App {
     pub(in crate::app) fn poll_log(&mut self) {
         while let Ok(loaded) = self.git.log.results.1.try_recv() {
             match loaded {
+                Loaded::Choices { cancel, result } => {
+                    if !cancel.is_cancelled() {
+                        self.log_choices_arrived(result);
+                    }
+                }
                 Loaded::GoTo { revision, result } => match result {
                     Ok((oid, listed)) => self.show_log_commit(&oid, !listed),
                     Err(error) => {

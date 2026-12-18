@@ -65,7 +65,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
     let mut hits = Vec::new();
     draw_actions(app, frame, &parts, &mut hits);
-    if app.picker_lists_locations() {
+    if app.overlays.picker.log_choices.is_some() {
+        draw_log_choices(app, frame, &parts);
+    } else if app.picker_lists_locations() {
         draw_location_rows(app, frame, &parts, &mut hits);
     } else {
         draw_branch_rows(app, frame, &parts, &mut hits);
@@ -89,7 +91,9 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, bar: Rect) {
     field_box(app, frame, field, p.popup_bg, focused, false);
     let icon = (bar.x + ICON_CENTER, field.y + field.h / 2.0);
     icons::magnifier(frame, icon, p.text_dim, field);
-    let placeholder = if app.picker_lists_locations() && !app.git.location_all {
+    let placeholder = if app.overlays.picker.log_choices.is_some() {
+        t!("git-log-select-search")
+    } else if app.picker_lists_locations() && !app.git.location_all {
         t!("git-worktree-picker-placeholder")
     } else if app.picker_lists_locations() {
         t!("git-location-picker-placeholder")
@@ -927,6 +931,10 @@ fn draw_footer(
     parts: &PickerParts,
     hits: &mut Vec<(Rect, PickerPart)>,
 ) {
+    if app.picker_filters_log() {
+        draw_log_select_footer(app, frame, parts, hits);
+        return;
+    }
     let p = &*app.palette;
     let foot = parts.footer;
     if foot.h <= 0.0 {
@@ -963,5 +971,68 @@ fn draw_footer(
         );
         hits.push((button, part));
         x += w + BUTTON_GAP;
+    }
+}
+
+/// 复用 Git 选择器的搜索、列表行与底栏。
+fn draw_log_choices(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    let picker = &app.overlays.picker;
+    let Some(list) = &picker.log_choices else {
+        return;
+    };
+    if picker.hits.is_empty() {
+        draw_empty(
+            app,
+            frame,
+            parts.list,
+            if list.loading {
+                t!("git-log-loading")
+            } else {
+                t!("git-log-select-empty")
+            },
+        );
+    }
+    for i in drawn_rows(app, parts, picker.hits.len()) {
+        let line = Line::begin(app, frame, parts, i);
+        let item = &list.items[picker.hits[i]];
+        let (check, text) = line.columns(0);
+        if list.selected.contains(item) {
+            line.draw_check(frame, check);
+        }
+        line.draw_name(app, frame, (text, line.right()), item, line.text);
+    }
+}
+
+fn draw_log_select_footer(
+    app: &App,
+    frame: &mut Frame<'_>,
+    parts: &PickerParts,
+    hits: &mut Vec<(Rect, PickerPart)>,
+) {
+    let foot = parts.footer;
+    draw_divider(frame, &app.palette, foot, foot.y, foot);
+    let entries = if let Some(list) = &app.overlays.picker.log_choices {
+        vec![
+            (PickerPart::LogClear, t!("git-log-select-clear").to_owned()),
+            (
+                PickerPart::LogApply,
+                t!("git-log-select-apply", count = list.selected.len()),
+            ),
+        ]
+    } else {
+        vec![(PickerPart::LogSelect, t!("git-log-select").to_owned())]
+    };
+    let x = foot.x + GUTTER;
+    for (part, text) in entries {
+        let w = frame.measure(Font::ui(app.fonts.ui), &text) + 16.0;
+        let x = if part == PickerPart::LogApply {
+            foot.right() - GUTTER - w
+        } else {
+            x
+        };
+        let button = Rect::new(x, foot.bottom() - GUTTER - BUTTON_SMALL, w, BUTTON_SMALL);
+        let hovered = app.pointer.hover == Hover::PickerPart(part);
+        draw_action_button(app, frame, button, &text, ButtonRole::Normal, true, hovered);
+        hits.push((button, part));
     }
 }

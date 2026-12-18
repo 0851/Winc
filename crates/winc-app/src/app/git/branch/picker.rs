@@ -60,6 +60,10 @@ pub enum PickerPart {
     Push,
     /// 搜索框下面的「获取」。
     Fetch,
+    /// 日志筛选的多选入口与操作。
+    LogSelect,
+    LogApply,
+    LogClear,
     /// 底栏的「新建分支」。
     NewBranch,
     /// 底栏的「新建工作树」。
@@ -465,9 +469,15 @@ impl App {
         let (row, bottom) = if self.picker_filters_log() {
             // 从日志标题栏的「分支」按钮往下展开：位置取绘制时记录的按钮区域。底边与日志列表的
             // 底边相距 8，与面板离窗口左右边缘的距离相同。
-            let Some(&(button, _)) =
-                (self.hits.log.iter()).find(|(_, t)| *t == crate::app::git::log::LogTarget::Branch)
-            else {
+            let target = self
+                .overlays
+                .picker
+                .log_choices
+                .as_ref()
+                .map_or(crate::app::git::log::LogTarget::Branch, |list| {
+                    list.pill.target()
+                });
+            let Some(&(button, _)) = (self.hits.log.iter()).find(|(_, t)| *t == target) else {
                 return;
             };
             (button, self.log_parts().list.bottom() - 8.0)
@@ -482,10 +492,13 @@ impl App {
         };
         let y = row.bottom() + GIT_PICKER_GAP;
         let room = bottom - y;
-        let w = row
-            .w
-            .clamp(GIT_PICKER_WIDTH.0, GIT_PICKER_WIDTH.1)
-            .min(most);
+        let w = if self.overlays.picker.log_choices.is_some() {
+            360.0_f32
+        } else {
+            row.w
+        }
+        .clamp(GIT_PICKER_WIDTH.0, GIT_PICKER_WIDTH.1)
+        .min(most);
         let h = height(chrome + list(room));
         let x = row.x.min(window.right() - 8.0 - w).max(8.0);
         self.layout.picker = Rect::new(x, y, w, h);
@@ -528,6 +541,13 @@ impl App {
     pub(in crate::app) fn press_picker_part(&mut self, part: PickerPart) {
         match part {
             PickerPart::More(row) => self.press_picker_more(row),
+            PickerPart::LogSelect => self.open_log_choices(crate::app::git::log::LogPill::Branch),
+            PickerPart::LogClear => {
+                if let Some(list) = &mut self.overlays.picker.log_choices {
+                    list.selected.clear();
+                }
+            }
+            PickerPart::LogApply => self.apply_log_choices(),
             PickerPart::StarRow(row) => {
                 if let Some(index) = self.picker_branch_at(row) {
                     self.toggle_favorite_branch(index);
@@ -607,7 +627,7 @@ impl App {
 
     /// 是否为日志的分支筛选：从日志标题栏展开，选中的分支只修改日志的筛选条件，不切换分支。
     pub(crate) fn picker_filters_log(&self) -> bool {
-        self.branch_picker_from(GitAnchor::Log)
+        self.branch_picker_from(GitAnchor::Log) || self.overlays.picker.log_choices.is_some()
     }
 
     /// 是否为比较用的选择器：选中的分支或标签用于与文件比较，或作为分支比较的另一方（见
@@ -626,9 +646,9 @@ impl App {
         !self.picker_compares_branch() && !self.picker_chooses_form_base()
     }
 
-    /// 返回选择面板底栏的高度（逻辑像素）：只有列出工作树时有底栏。
+    /// 返回选择面板底栏的高度（逻辑像素）：工作树与日志筛选有底栏。
     pub(crate) fn git_picker_footer(&self) -> f32 {
-        if self.picker_lists_worktrees() {
+        if self.picker_lists_worktrees() || self.picker_filters_log() {
             GIT_PICKER_FOOT
         } else {
             0.0
@@ -708,6 +728,14 @@ impl App {
 
     /// 从 `anchor` 展开分支选择器。
     pub(in crate::app) fn open_branch_picker(&mut self, anchor: crate::app::GitAnchor) {
+        self.open_git_picker(anchor, None);
+    }
+
+    pub(in crate::app) fn open_git_picker(
+        &mut self,
+        anchor: GitAnchor,
+        choices: Option<crate::app::git::log::LogChoices>,
+    ) {
         self.finish_name_input();
         self.overlays.picker.places = None;
         self.overlays.picker.location_rows = None;
@@ -731,7 +759,9 @@ impl App {
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
         self.overlays.picker.input.set_text("");
-        self.overlays.picker.branch_rows = Some(Vec::new());
+        self.overlays.picker.branch_rows = choices.is_none().then(Vec::new);
+        self.overlays.picker.log_choices = choices;
+        self.overlays.picker.default = None;
         self.set_focus(Focus::Picker);
         self.picker_refresh();
         self.relayout();

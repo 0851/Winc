@@ -627,6 +627,8 @@ pub enum MenuCommand {
     LogPath(usize),
     /// 日志的路径筛选：输入其他路径。
     LogPathOther,
+    /// 打开可搜索的多选列表。
+    LogSelect,
     /// 日志里的提交：签出（有本地分支指着它就签出该分支，没有就签出提交本身，先确认）。
     LogCheckout,
     /// 日志里的提交：从这里新建分支（输入名字）。

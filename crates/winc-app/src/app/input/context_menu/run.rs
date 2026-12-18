@@ -3,6 +3,7 @@
 use winc_editor::panes::Axis;
 
 use super::*;
+use crate::app::git::log::LogPill;
 
 mod plugins;
 
@@ -124,9 +125,13 @@ impl App {
                         self.toggle_log_path(path);
                     }
                 }
+                MenuCommand::LogSelect => self.open_log_choices(LogPill::Path),
                 MenuCommand::LogPathOther => self.open_log_path_dialog(),
                 _ => {}
             },
+            MenuTarget::LogAuthor if command == MenuCommand::LogSelect => {
+                self.open_log_choices(LogPill::Author)
+            }
             MenuTarget::LogAuthor if command == MenuCommand::LogAuthorMe => {
                 let me = self.git.my_email.clone();
                 self.toggle_log_author(me);

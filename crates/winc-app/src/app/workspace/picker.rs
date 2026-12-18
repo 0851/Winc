@@ -226,6 +226,7 @@ impl App {
     pub(in crate::app) fn open_file_picker(&mut self, recent: bool) {
         self.finish_name_input();
         self.overlays.picker.places = None;
+        self.overlays.picker.log_choices = None;
         self.overlays.picker.branch_rows = None;
         self.overlays.picker.location_rows = None;
         self.overlays.picker.folders = false;
@@ -270,6 +271,7 @@ impl App {
         self.overlays.picker.goto = None;
         self.overlays.picker.index.forget_query();
         self.overlays.picker.open = false;
+        self.overlays.picker.log_choices = None;
         self.overlays.picker.branch_rows = None;
         self.overlays.picker.location_rows = None;
         self.overlays.picker.folders = false;
@@ -419,7 +421,9 @@ impl App {
 
     /// 面板是否为分支选择器或位置选择器。
     pub(crate) fn picker_is_git(&self) -> bool {
-        self.picker_lists_branches() || self.picker_lists_locations()
+        self.picker_lists_branches()
+            || self.picker_lists_locations()
+            || self.overlays.picker.log_choices.is_some()
     }
 
     /// 位置浮窗是否在名字上方。
@@ -472,8 +476,7 @@ impl App {
     pub(crate) fn picker_in_text_mode(&self) -> bool {
         let picker = &self.overlays.picker;
         picker.places.is_none()
-            && !self.picker_lists_branches()
-            && !self.picker_lists_locations()
+            && !self.picker_is_git()
             && !picker.folders
             && !picker.recent_files
             && !picker.languages
@@ -499,6 +502,10 @@ impl App {
             return;
         }
         self.overlays.picker.fold = None;
+        if self.overlays.picker.log_choices.is_some() {
+            self.refresh_log_choices();
+            return;
+        }
         if self.picker_lists_branches() {
             self.drop_symbols();
             self.branch_picker_refresh();
@@ -730,8 +737,7 @@ impl App {
         let files = !self.picker_lists_commands()
             && !self.picker_lists_symbols()
             && !self.picker_lists_workspace_symbols()
-            && !self.picker_lists_branches()
-            && !self.picker_lists_locations()
+            && !self.picker_is_git()
             && !self.overlays.picker.folders
             && !self.overlays.picker.languages
             && !self.overlays.picker.wsl_distros
@@ -819,6 +825,10 @@ impl App {
     pub(in crate::app) fn picker_accept(&mut self) {
         if self.overlays.picker.places.is_some() {
             self.places_accept();
+            return;
+        }
+        if self.overlays.picker.log_choices.is_some() {
+            self.toggle_log_choice();
             return;
         }
         if self.picker_lists_branches() {
@@ -1041,6 +1051,7 @@ pub struct Picker {
     /// 转到定义找到多个位置时，卡片中列出的位置。
     pub(crate) places: Option<crate::app::editor::definition::Places>,
     /// 面板列出分支（分支选择器）时的各行。
+    pub(crate) log_choices: Option<crate::app::git::log::LogChoices>,
     pub(crate) branch_rows: Option<Vec<crate::app::git::branch::picker::BranchRow>>,
     /// 表单选择器中改变过的目录展开状态，与其他分支选择器各自保存。
     pub(in crate::app) form_branch_folders: std::collections::HashSet<(bool, String)>,
@@ -1108,6 +1119,7 @@ impl Default for Picker {
             scroll: 0.0,
             symbols: None,
             places: None,
+            log_choices: None,
             branch_rows: None,
             form_branch_folders: Default::default(),
             location_rows: None,

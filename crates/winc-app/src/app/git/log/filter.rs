@@ -87,6 +87,9 @@ impl App {
             }
         };
         let mut menu = vec![item(all)];
+        if matches!(target, MenuTarget::LogAuthor | MenuTarget::LogPath) {
+            menu.push(item(MenuCommand::LogSelect));
+        }
         // 作者菜单：读到了自己的邮箱时，「全部作者」下面是「我」。
         if *target == MenuTarget::LogAuthor && !self.git.my_email.is_empty() {
             menu.push(item(MenuCommand::LogAuthorMe));

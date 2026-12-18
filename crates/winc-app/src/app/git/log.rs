@@ -19,6 +19,8 @@ pub(crate) mod menus;
 mod parts;
 mod picked;
 mod repository;
+mod select;
+pub(crate) use select::LogChoices;
 mod time;
 mod tree;
 
@@ -311,6 +313,10 @@ pub(crate) fn history_title(path: &Path) -> String {
 
 /// 后台返回的结果。
 enum Loaded {
+    Choices {
+        cancel: Cancel,
+        result: Result<Vec<String>, String>,
+    },
     /// 「转到提交号、分支或标签」的解析结果：完整的提交号，以及它是否在不筛选的日志中。
     GoTo {
         revision: String,
