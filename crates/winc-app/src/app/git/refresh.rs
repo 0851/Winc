@@ -128,7 +128,7 @@ impl Refs {
                     let history = read_authors
                         .then(|| {
                             let (commits, own) = (commit::AUTHOR_COMMITS, commit::OWN_MESSAGES);
-                            git.recent_history(root, commits, own, cancel).ok()
+                            git.recent_history(root, status, commits, own, cancel).ok()
                         })
                         .flatten();
                     (version, history)

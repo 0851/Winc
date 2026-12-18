@@ -408,14 +408,26 @@ fn refresh_respects_branch_overrides_and_publish_refspecs() {
     rebase = false
 "#,
     );
-    let settings =
-        |name: &str| git.sync_settings(&work, Some(&Head::Branch(name.into())), &Cancel::default());
-    let main = settings("main");
+    let main = git.sync_settings(
+        &work,
+        Some(&Head::Branch("main".into())),
+        &Cancel::default(),
+    );
     assert!(main.pull_rebase);
     assert_eq!(main.destination, Some(("origin".into(), "main".into())));
-    let topic = settings("topic.v2");
+    // 同名标签会让 symbolic-ref --short 返回 heads/topic.v2。
+    sh(&work, &["switch", "-q", "-c", "topic.v2"]);
+    sh(&work, &["tag", "topic.v2"]);
+    let status = git.status(&work, &Cancel::default()).unwrap();
+    let topic = git.sync_settings(&work, status.head.as_ref(), &Cancel::default());
     assert!(!topic.pull_rebase);
     assert_eq!(topic.publish_remote.as_deref(), Some("review"));
+    assert_eq!(git.publish_target(&work, None).unwrap(), "review");
+    assert_eq!(git.pull_rebases(&work), Some(topic.pull_rebase));
+    assert_eq!(
+        git.push_destination(&work, Some("review")),
+        topic.destination
+    );
     assert_eq!(
         topic.destination,
         Some(("review".into(), "refs/for/topic.v2".into()))

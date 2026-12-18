@@ -276,9 +276,15 @@ impl Git {
     /// `git config` 运行失败时返回原因。
     pub fn inspect(&self, root: &Path) -> Result<Arc<Risks>, String> {
         self.inspect_with(root, &Cancel::default())
+            .map(|(risks, _)| risks)
     }
 
-    pub(super) fn inspect_with(&self, root: &Path, cancel: &Cancel) -> Result<Arc<Risks>, String> {
+    /// 状态查询复用同一次配置读取中的用户邮箱，后面的范围覆盖前面的范围。
+    pub(super) fn inspect_with(
+        &self,
+        root: &Path,
+        cancel: &Cancel,
+    ) -> Result<(Arc<Risks>, String), String> {
         // 配置和 hooks 目录的位置互不依赖：远端的仓库上同时读取。
         let common = || git_common_dir(root);
         let run = || self.scoped_config(root, cancel);
@@ -293,7 +299,14 @@ impl Git {
             home.as_deref(),
         ));
         self.lock().risks.insert(root.to_path_buf(), risks.clone());
-        Ok(risks)
+        let email = stdout
+            .split(|&b| b == 0)
+            .skip(1)
+            .step_by(2)
+            .filter_map(|entry| entry.strip_prefix(b"user.email\n"))
+            .last()
+            .unwrap_or_default();
+        Ok((risks, String::from_utf8_lossy(email).trim().to_lowercase()))
     }
 
     /// 仓库 `root` 各范围的配置，格式同 `git config --list --show-scope -z`。

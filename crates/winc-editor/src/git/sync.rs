@@ -529,9 +529,15 @@ impl Git {
     /// 返回当前分支的名字；分离头指针时为 `None`。
     pub(super) fn current_branch(&self, root: &Path, cancel: &Cancel) -> Option<String> {
         let mut command = self.command(root);
-        command.args(["symbolic-ref", "--quiet", "--short", "HEAD"]);
+        // 同名标签会让 --short 输出 heads/<分支>，无法匹配分支配置和推送规则。
+        command.args(["symbolic-ref", "--quiet", "HEAD"]);
         let branch = self.run(&mut command, STATUS_TIMEOUT, cancel).ok()?;
-        Some(String::from_utf8_lossy(&branch).trim().to_owned())
+        Some(
+            String::from_utf8_lossy(&branch)
+                .trim_end()
+                .strip_prefix("refs/heads/")?
+                .to_owned(),
+        )
     }
 
     /// 推送当前分支时写在 `git push` 后面的目标：`--end-of-options`、远程和 `HEAD:<目标>`（见

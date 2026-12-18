@@ -472,6 +472,8 @@ pub struct Status {
     /// `HEAD` 变化时（提交、切换分支），提交号随之变化。
     /// 据此判断各文件在 `HEAD` 里的内容是否需要重新取。
     pub oid: Option<String>,
+    /// 仓库当前生效的 user.email（小写）；未配置时为空。
+    pub user_email: String,
     /// 有上游分支时，本地领先的提交数。
     pub ahead: u32,
     /// 有上游分支时，本地落后的提交数。
@@ -726,7 +728,7 @@ impl Git {
         if !self.reaches(root) {
             return Err(Unavailable::NotInstalled.to_string());
         }
-        self.inspect_with(root, cancel)?;
+        let (_, email) = self.inspect_with(root, cancel)?;
         let mut command = self.command(root);
         // 包装程序跨系统转发时可能丢失 GIT_OPTIONAL_LOCKS。避免后台查询写回索引触发下一次刷新。
         command.args([
@@ -756,6 +758,7 @@ impl Git {
         if operation == Some(Operation::Rebase) {
             status.progress = dir.as_deref().and_then(rebase_progress);
         }
+        status.user_email = email;
         (status.git_dir, status.operation) = (dir, operation);
         // 嵌套的仓库是另一个仓库，不是当前仓库未跟踪的文件：回滚未跟踪的文件时不得删除它。
         status.nested = nested_repositories(&mut status.entries);

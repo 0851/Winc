@@ -699,6 +699,7 @@ impl App {
         let read_version =
             refs && !self.git.old_git_warned && !self.git.version_read.contains(&root);
         let authors_for = self.git.authors_for.clone();
+        let my_email = self.git.my_email.clone();
         // 上次未找到 `git` 时本次在后台重新查找（用户可能刚安装）。
         self.spawn_git(UserEvent::GitStatus, move |tool| {
             let usable = |git: Git| git.reaches(&root).then_some(git);
@@ -713,12 +714,17 @@ impl App {
                     let status = git.status(root, cancel);
                     let refs = status.as_ref().ok().and_then(|status_ok| {
                         let branch_changed = prev_head != status_ok.head;
+                        let identity_changed = my_email != status_ok.user_email;
                         if cancel.is_cancelled()
-                            || (!refs && !branch_changed && prev_oid == status_ok.oid)
+                            || (!refs
+                                && !branch_changed
+                                && !identity_changed
+                                && prev_oid == status_ok.oid)
                         {
                             return None;
                         }
-                        let read_authors = first || authors_for != status_ok.oid;
+                        let read_authors =
+                            first || identity_changed || authors_for != status_ok.oid;
                         Some(Refs::read(
                             git,
                             root,
