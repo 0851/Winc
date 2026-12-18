@@ -59,6 +59,8 @@ pub enum NoticeAction {
     TrustGitRepository(PathBuf),
     /// 「重新连接」：重新连接远端主机并回到其上的目录。
     Reconnect(PathBuf),
+    /// 查看连接失败时收到的诊断。
+    ConnectionError(String),
     /// 「取消」：取消正在进行的到远端主机的连接。
     CancelConnect,
     /// 「取消」：取消文件树里正在进行的复制。
@@ -154,6 +156,7 @@ impl NoticeAction {
                 t!("workspace-notice-open-settings")
             }
             NoticeAction::Reconnect(_) => t!("workspace-notice-reconnect"),
+            NoticeAction::ConnectionError(_) => t!("common-dialog-error-details"),
             NoticeAction::CancelConnect | NoticeAction::CancelCopy => {
                 t!("workspace-notice-cancel")
             }
@@ -490,6 +493,7 @@ impl App {
             NoticeAction::Reconnect(folder) => {
                 self.reopen_remote(&folder);
             }
+            NoticeAction::ConnectionError(error) => self.show_connection_error(error),
             NoticeAction::CancelConnect => self.cancel_remote(),
             NoticeAction::CancelCopy => self.cancel_copies(),
             NoticeAction::Reveal(path) => self.reveal_in_file_manager(&path),

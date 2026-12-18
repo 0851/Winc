@@ -126,6 +126,9 @@ impl App {
                 Focus::SettingsSearch => self.settings_search_changed(),
                 Focus::PluginSearch => self.plugin_search_changed(),
                 Focus::Dialog => {
+                    if let Some(dialog) = &mut self.overlays.form_dialog {
+                        dialog.error = None;
+                    }
                     self.refresh_transfer_list();
                     self.refresh_clone_check();
                 }

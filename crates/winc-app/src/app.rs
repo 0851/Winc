@@ -431,6 +431,8 @@ pub enum UserEvent {
     GitQuestion,
     /// 后台到远端主机的连接已建立或已失败。
     RemoteConnected,
+    /// 用户在错误的详情中选择了复制原文。
+    CopyError(String),
     /// 远程选择面板在后台读好了一个目录。
     RemoteListed,
     /// 后台为目录菜单读好了一个远端目录。

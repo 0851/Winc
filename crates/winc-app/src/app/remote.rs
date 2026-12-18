@@ -445,6 +445,19 @@ fn parse_destination(input: &str) -> Option<(Target, &str)> {
     Some((target, folder.trim()))
 }
 
+/// 读出对话框中填写的端口：1 到 65535 之间的数，空着时为 `Ok(None)`，其他写法为 `Err`。
+fn parse_port(text: &str) -> Result<Option<u16>, ()> {
+    match text.trim() {
+        "" => Ok(None),
+        text => text
+            .parse()
+            .ok()
+            .filter(|&port| port > 0)
+            .map(Some)
+            .ok_or(()),
+    }
+}
+
 /// `text` 是否像端口：非空，全是数字。数值是否有效由 [`Target`] 判断。
 fn is_port(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
@@ -522,6 +535,9 @@ fn connect(
             t!("workspace-remote-unsupported-system", system = system)
         }
         ConnectError::TimedOut => t!("workspace-remote-install-timed-out").to_owned(),
+        ConnectError::Failed(reason) if reason.is_empty() => {
+            t!("workspace-remote-connection-failed").to_owned()
+        }
         // 取出的内容不对时没有原因，按下载的内容不对说明。
         ConnectError::Fetch(reason) if reason.is_empty() => {
             let reason = crate::web::Failure::Invalid.message();
@@ -633,6 +649,52 @@ fn rebase(files: &[crate::cli::Target], wanted: &Path, folder: &Path) -> Vec<cra
         .collect()
 }
 
+/// OpenSSH 的警告以整行 `@` 作边框，正文两端也可能带有 `@`。保留用户名中的 `@`。
+fn diagnostic_lines(error: &str) -> impl Iterator<Item = &str> {
+    error
+        .lines()
+        .map(str::trim)
+        .map(|line| {
+            if line.starts_with('@') && line.ends_with('@') {
+                line.trim_matches('@').trim()
+            } else {
+                line
+            }
+        })
+        .filter(|line| !line.is_empty())
+}
+
+/// 连接失败时优先说明具体原因。私钥被忽略之后还会有一行笼统的认证失败。
+pub(crate) fn connection_summary(error: &str) -> &str {
+    let mut last = None;
+    let mut key_error = None;
+    for line in diagnostic_lines(error) {
+        if line.starts_with("WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED") {
+            return t!("workspace-remote-host-key-changed");
+        }
+        if line == "Host key verification failed." {
+            return t!("workspace-remote-host-key-failed");
+        }
+        if line.starts_with("WARNING: UNPROTECTED PRIVATE KEY FILE")
+            || (line.starts_with("Permissions ") && line.contains(" are too open"))
+            || (line.starts_with("Load key ") && line.ends_with(": bad permissions"))
+        {
+            key_error = Some(t!("workspace-remote-key-permissions"));
+        } else if line.starts_with("Load key ") {
+            key_error.get_or_insert(line);
+        }
+        last = Some(line);
+    }
+    match key_error.or(last) {
+        None => t!("workspace-remote-connection-failed"),
+        Some(line) if line.ends_with("Permission denied (publickey).") => {
+            t!("workspace-remote-publickey-failed")
+        }
+        Some(line) if line.contains("Permission denied (") => t!("workspace-remote-auth-failed"),
+        Some(line) => line,
+    }
+}
+
 /// 各主机正在进行的连接：同一台主机同时只建立一条，见 [`turn`]。
 static TURNS: Mutex<Vec<(Target, Arc<Mutex<()>>)>> = Mutex::new(Vec::new());
 
@@ -732,7 +794,9 @@ impl App {
         name.insert(host);
         self.show_form_dialog(FormKind::Connect, name, DialogPart::Branch);
         // 为这台主机指定过的密钥文件。
-        let key = (Target::with_port(host, port.parse().ok()))
+        let key = parse_port(port)
+            .ok()
+            .and_then(|port| Target::with_port(host, port))
             .and_then(|target| self.state.remote_key(target.as_str()))
             .unwrap_or_default()
             .to_owned();
@@ -746,24 +810,39 @@ impl App {
         }
     }
 
+    /// 详情中去掉警告边框，复制时保留收到的原文。
+    pub(in crate::app) fn show_connection_error(&mut self, error: String) {
+        self.show_error_details(
+            t!("workspace-remote-connection-failed"),
+            &error,
+            diagnostic_lines(&error),
+        );
+    }
+
     /// 连接对话框按当前填写的内容能不能连接，以及主按钮上的字。
     pub(in crate::app) fn connect_plan(&self, dialog: &FormDialog) -> FormPlan {
         let (host, port) = (dialog.name.text().trim(), dialog.second.text().trim());
         let key = dialog.third.text().trim();
-        let problem = if !host.is_empty() && Target::with_port(host, None).is_none() {
-            Some(t!("workspace-remote-dialog-invalid-host"))
-        } else if !port.is_empty() && Target::with_port("host", port.parse().ok()).is_none() {
-            Some(t!("workspace-remote-dialog-invalid-port"))
+        let (problem, problem_in) = if !host.is_empty() && Target::with_port(host, None).is_none() {
+            (Some(t!("workspace-remote-dialog-invalid-host")), None)
+        } else if parse_port(port).is_err() {
+            (
+                Some(t!("workspace-remote-dialog-invalid-port")),
+                Some(DialogPart::Second),
+            )
         } else if !key.is_empty() && !key_exists(key) {
             // `ssh` 对不存在的密钥文件只是跳过，随后的失败看不出原因：在这里先说明。
-            Some(t!("workspace-remote-dialog-missing-key"))
+            (
+                Some(t!("workspace-remote-dialog-missing-key")),
+                Some(DialogPart::Third),
+            )
         } else {
-            None
+            (None, None)
         };
         FormPlan {
             enabled: !host.is_empty() && problem.is_none(),
             problem: problem.map(str::to_owned),
-            problem_in: None,
+            problem_in,
             confirm: match (dialog.running, self.remote_stage()) {
                 (None, _) => t!("workspace-remote-dialog-connect"),
                 (Some(_), None) => t!("workspace-remote-dialog-connecting"),
@@ -787,7 +866,9 @@ impl App {
             dialog.second.text().trim().to_owned(),
             dialog.third.text().trim().to_owned(),
         );
-        let Some(target) = Target::with_port(&host, port.parse().ok().filter(|_| !port.is_empty()))
+        let Some(target) = parse_port(&port)
+            .ok()
+            .and_then(|port| Target::with_port(&host, port))
         else {
             return;
         };
@@ -1164,13 +1245,15 @@ impl App {
             Err(error) => {
                 // 重新连接失败后仍是断开的状态：下次获得焦点时再次提示。
                 self.remote.lost = false;
-                self.notify(
+                let message = t!(
+                    "workspace-remote-failed",
+                    host = target.as_str(),
+                    error = connection_summary(&error)
+                );
+                self.notify_with(
                     NoticeKind::Error,
-                    t!(
-                        "workspace-remote-failed",
-                        host = target.as_str(),
-                        error = error
-                    ),
+                    message,
+                    NoticeAction::ConnectionError(error),
                 );
             }
         }
