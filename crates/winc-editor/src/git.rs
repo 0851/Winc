@@ -726,9 +726,11 @@ impl Git {
         if !self.reaches(root) {
             return Err(Unavailable::NotInstalled.to_string());
         }
-        self.inspect(root)?;
+        self.inspect_with(root, cancel)?;
         let mut command = self.command(root);
+        // 包装程序跨系统转发时可能丢失 GIT_OPTIONAL_LOCKS。避免后台查询写回索引触发下一次刷新。
         command.args([
+            "--no-optional-locks",
             "status",
             "--porcelain=v2",
             "-z",

@@ -103,11 +103,6 @@ impl SharedGit {
     pub(super) fn keep(&self, git: Git) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(git);
     }
-
-    /// 清除已找到的 `git`（关闭目录或 Git 模块时），下次使用时重新查找。
-    pub(super) fn forget(&self) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    }
 }
 
 /// 返回后台任务找不到 `git` 时向用户显示的原因。
@@ -554,21 +549,33 @@ impl GitState {
         }
     }
 
+    /// 仓库或 Git 程序更换后，旧任务即使已经发回结果也不能覆盖新状态。
+    fn cancel_refresh(&mut self) {
+        if let Some(cancel) = self.running.take() {
+            cancel.cancel();
+            (self.sender, self.receiver) = channel();
+        }
+        if let Some(cancel) = self.line_counts_running.take() {
+            cancel.cancel();
+            self.line_counts_done = Arc::default();
+        }
+        self.tool = SharedGit::default();
+        self.again = false;
+        self.refresh_due = None;
+        self.config_wanted = false;
+    }
+
     /// 停止正在运行的刷新并清空状态。
     ///
     /// 未找到 `git` 的结论同样清除，下次重新查找。
     fn clear(&mut self) {
-        if let Some(cancel) = self.running.take() {
-            cancel.cancel();
-        }
-        self.again = false;
+        self.cancel_refresh();
         self.conflict_preview = None;
         self.recheck_due = None;
         self.refs_wanted = false;
         self.root = None;
         self.push_preview = Arc::default();
         self.transfer_commits = Arc::default();
-        self.tool.forget();
         self.status = None;
         self.branches.clear();
         self.tags.clear();
@@ -726,6 +733,9 @@ impl App {
                     let Ok(status_ok) = &status else {
                         return (status, None);
                     };
+                    if cancel.is_cancelled() {
+                        return (status, None);
+                    }
                     let branch_changed = prev_head.as_ref() != Some(&status_ok.head);
                     let read_push = read_config || branch_changed;
                     // 收敛为最多 4 路并发工作线程，避免首次打开 Linux 内核等大仓库时瞬间拉起十余个
@@ -762,7 +772,7 @@ impl App {
                                 .then(|| {
                                     let (commits, own) =
                                         (commit::AUTHOR_COMMITS, commit::OWN_MESSAGES);
-                                    git.recent_history(root, commits, own).ok()
+                                    git.recent_history(root, commits, own, cancel).ok()
                                 })
                                 .flatten();
                             (version, history)

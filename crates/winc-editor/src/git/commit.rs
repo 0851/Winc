@@ -178,14 +178,14 @@ impl Git {
         root: &Path,
         commits: usize,
         own: usize,
+        cancel: &Cancel,
     ) -> Result<RecentHistory, String> {
         use std::collections::HashSet;
 
-        let cancel = Cancel::default();
         let mut command = self.command(root);
         command.args(["config", "user.email"]);
         let me = self
-            .run(&mut command, STATUS_TIMEOUT, &cancel)
+            .run(&mut command, STATUS_TIMEOUT, cancel)
             .unwrap_or_default();
         let me = String::from_utf8_lossy(&me).trim().to_lowercase();
         let mut history = RecentHistory {
@@ -198,7 +198,7 @@ impl Git {
         let mut command = self.command(root);
         let count = format!("--max-count={commits}");
         command.args(["log", "--no-merges", "--format=%H%x00%aN <%aE>", &count]);
-        let stdout = self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+        let stdout = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
         let me_suffix = (!me.is_empty()).then(|| format!("<{me}>"));
         let mut seen_authors: HashSet<String> = HashSet::new();
         let mut own_oids: Vec<String> = Vec::new();
@@ -229,7 +229,7 @@ impl Git {
             let mut command = self.command(root);
             command.args(["show", "-s", "--format=%B%x1e", "--end-of-options"]);
             command.args(&own_oids);
-            if let Ok(stdout) = self.run(&mut command, STATUS_TIMEOUT, &cancel) {
+            if let Ok(stdout) = self.run(&mut command, STATUS_TIMEOUT, cancel) {
                 let mut seen_own: HashSet<String> = HashSet::new();
                 for record in String::from_utf8_lossy(&stdout).split('\x1e') {
                     let message = record.trim_start_matches('\n').trim_end();
