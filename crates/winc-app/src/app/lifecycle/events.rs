@@ -254,7 +254,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.start_setup_intro();
         self.note_window_frame();
-        window.set_ime_allowed(true);
+        self.update_ime_area();
         #[cfg(target_os = "macos")]
         {
             let proxy = self.link.proxy.clone();

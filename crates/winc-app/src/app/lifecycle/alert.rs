@@ -310,6 +310,7 @@ impl App {
             parts: AlertParts::default(),
             done: Box::new(done),
         });
+        self.update_ime_area();
         self.set_hover(Hover::None);
         self.update_cursor_icon();
         self.request_redraw();
@@ -352,6 +353,7 @@ impl App {
         if let Some(event) = event {
             self.handle_event(event);
         }
+        self.update_ime_area();
     }
 
     /// 鼠标移到 `(x, y)`：窗口内的提示框打开时返回 `true`，并只更新提示框的悬停状态。

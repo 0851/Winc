@@ -11,10 +11,6 @@ impl App {
     /// 组字中的文本（`Preedit`）和其中的光标暂存起来用于显示。提交的文本（`Commit`）插入焦点
     /// 所在的编辑区或输入框。
     pub(in crate::app) fn on_ime(&mut self, ime: Ime) {
-        if matches!(ime, Ime::Preedit(..) | Ime::Commit(_)) {
-            self.dismiss_hover_card();
-            self.dismiss_lsp_hover();
-        }
         // 输入法每次启用时清除此前告知的候选窗位置（Wayland 上窗口获得键盘焦点即重新启用），
         // 下一帧重新告知。
         if matches!(ime, Ime::Enabled) {
@@ -22,9 +18,11 @@ impl App {
         }
         // 窗口内的提示框拦截按键时，输入法的文字同样不交给它下面的编辑区和输入框。
         if self.overlays.alert.is_some() {
-            self.ime.preedit.clear();
-            self.ime.field_preedit.clear();
             return;
+        }
+        if matches!(ime, Ime::Preedit(..) | Ime::Commit(_)) {
+            self.dismiss_hover_card();
+            self.dismiss_lsp_hover();
         }
         match ime {
             // 组字文字只属于焦点所在的一处，另一处的清空。
@@ -52,8 +50,7 @@ impl App {
                 }
             }
             Ime::Commit(text) => {
-                self.ime.preedit.clear();
-                self.ime.field_preedit.clear();
+                self.ime.clear_preedit();
                 self.scroll.keyed = true;
 
                 if self.table_filter_commit(&text) {
@@ -69,10 +66,7 @@ impl App {
                     _ => {}
                 }
             }
-            Ime::Disabled => {
-                self.ime.preedit.clear();
-                self.ime.field_preedit.clear();
-            }
+            Ime::Disabled => self.ime.clear_preedit(),
             Ime::Enabled => {}
         }
 
@@ -117,6 +111,10 @@ impl App {
     /// Vim 模式下只有插入模式可以输入文字：其余模式停用输入法，按键以字符送达。查找对话框处于
     /// 普通模式时同样如此。
     pub(in crate::app) fn takes_text(&self) -> bool {
+        // 提示框接管按键，底下的输入位置保留到关闭后再恢复。
+        if self.overlays.alert.is_some() {
+            return false;
+        }
         if self.table_filter_open() {
             return true;
         }
@@ -155,10 +153,12 @@ impl App {
             // 重新启用后再告知一次候选窗的位置。
             self.ime.last_area = None;
         }
-        if !allowed && !(self.ime.preedit.is_empty() && self.ime.field_preedit.is_empty()) {
-            self.ime.preedit.clear();
-            self.ime.field_preedit.clear();
-            self.request_redraw();
+        if !allowed {
+            if !self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty() {
+                self.request_redraw();
+            }
+            self.ime.clear_preedit();
+            return;
         }
         if let (Some(area), Some(window)) = (self.ime.cursor, &self.window.handle)
             && self.ime.last_area != Some(area)
@@ -192,4 +192,12 @@ pub struct ImeState {
     pub(in crate::app) last_area: Option<cpui_render::Rect>,
     /// 上一次告知窗口的输入法是否启用，尚未告知时为 `None`。
     pub(in crate::app) allowed: Option<bool>,
+}
+
+impl ImeState {
+    fn clear_preedit(&mut self) {
+        self.preedit.clear();
+        self.field_preedit.clear();
+        self.preedit_cursor = None;
+    }
 }
