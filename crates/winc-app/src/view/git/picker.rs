@@ -41,9 +41,6 @@ const NAME_GAP: f32 = 8.0;
 const META_PAD: f32 = 6.0;
 /// 名字后面的小圆点占的宽度（逻辑像素）：6 的间距加 5 的直径。
 const NAME_DOT_ROOM: f32 = 11.0;
-/// 分组标题行的底色和内容从行的上沿往下让出的高度（逻辑像素）：分隔线画在这段的正中，它到
-/// 上一行底色的距离和到标题行底色的距离都是 3（各行的底色上下各缩 1）。
-const GROUP_GAP: f32 = 5.0;
 /// 选中行上徽标底色和按钮悬停底色的不透明度：比次要文字弱得多，只从实底上浮出一层。
 const ON_BAND: f32 = 0.2;
 
@@ -263,42 +260,8 @@ impl Line {
     /// 分支选择器打开时自动选中的行（`Picker::default`）铺比悬停稍深的浅色底，文字颜色不变：
     /// 回车仍作用在它上面，但不与行首对勾标出的当前分支混淆。移动选中项或输入查询后改为强调色底。
     fn begin(app: &App, frame: &mut Frame<'_>, parts: &PickerParts, i: usize) -> Line {
-        Self::begin_below(app, frame, parts, i, 0.0)
-    }
-
-    /// 同 [`Line::begin`]，但行的内容和底色从上沿往下让出 `gap`：分组标题行上方是分隔线，底色
-    /// 不遮住它，标题与上一组之间留出间隔。
-    fn grouped(
-        app: &App,
-        frame: &mut Frame<'_>,
-        parts: &PickerParts,
-        i: usize,
-        group: bool,
-    ) -> Line {
-        if !group || i == 0 {
-            return Self::begin(app, frame, parts, i);
-        }
-        let (row, clip) = placed_row(app, parts, i);
-        draw_divider(
-            frame,
-            &app.palette,
-            row,
-            row.y + (GROUP_GAP - 1.0) / 2.0,
-            clip,
-        );
-        Self::begin_below(app, frame, parts, i, GROUP_GAP)
-    }
-
-    fn begin_below(
-        app: &App,
-        frame: &mut Frame<'_>,
-        parts: &PickerParts,
-        i: usize,
-        gap: f32,
-    ) -> Line {
         let p = &*app.palette;
         let (row, clip) = placed_row(app, parts, i);
-        let row = Rect::new(row.x, row.y + gap, row.w, row.h - gap);
         let picker = &app.overlays.picker;
         let chosen = picker
             .fold
@@ -656,7 +619,7 @@ fn draw_branch_rows(
         .then(|| app.applied_form_base_row(rows));
     for i in drawn_rows(app, parts, rows.len()) {
         let checked = form_base.map(|base| base == Some(i));
-        // 展开的远程分支一组和其他分组一样，上沿有分隔线；选中时底色遮住它。收起时只有这一行，
+        let line = Line::begin(app, frame, parts, i);
         let group = matches!(
             rows[i],
             BranchRow::Favorites { .. }
@@ -664,7 +627,9 @@ fn draw_branch_rows(
                 | BranchRow::Tags { .. }
                 | BranchRow::Locals { .. }
         );
-        let line = Line::grouped(app, frame, parts, i, group);
+        if group && i > 0 {
+            draw_divider(frame, &app.palette, line.row, line.row.y - 0.5, parts.list);
+        }
         // 分组里的各行比标题缩进一层（日志的分支筛选也分组，与平时相同）。
         let inner = 1;
         match &rows[i] {
