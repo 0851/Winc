@@ -39,6 +39,15 @@ impl App {
     /// 其余的键返回 `false`，交给编辑区按普通编辑处理（输入、删除、←→、⌘↑↓ 等都作用于文档）。
     pub(super) fn live_key(&mut self, key: &Key, cmd: bool, area: cpui_render::Rect) -> bool {
         self.parse_markdown_inline();
+        // 刚打开预览尚未点击或输入进入编辑态时，方向键、翻页键与 Home/End 直接按当前视口滚动，
+        // 不显示光标也不展开 Markdown 源码。
+        if !self.live_editing()
+            && !self.pointer.modifiers.shift_key()
+            && !self.pointer.modifiers.alt_key()
+            && self.scroll_markdown_key(key, cmd, area, false)
+        {
+            return true;
+        }
         // macOS 上 ⌘← / ⌘→ 与 Home / End 相同，移到显示行的开头、末尾。
         if cfg!(target_os = "macos") && cmd && !self.pointer.modifiers.alt_key() {
             match key {
@@ -113,8 +122,7 @@ impl App {
             Key::Named(NamedKey::PageDown) => (true, Some(page)),
             _ => return false,
         };
-        self.live_vertical(down, by);
-        true
+        self.live_vertical(down, by)
     }
 
     /// 切换选中的各行（没有选区时是光标所在的一行）中任务项的勾选框：有未勾选的项时全部
