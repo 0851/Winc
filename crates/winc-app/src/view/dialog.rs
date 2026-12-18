@@ -130,6 +130,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         ),
         FormKind::Question(..)
         | FormKind::Remote { .. }
+        | FormKind::Tag { .. }
         | FormKind::Connect
         | FormKind::ForwardPort(_)
         | FormKind::GoToRevision

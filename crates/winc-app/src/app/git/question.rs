@@ -79,6 +79,32 @@ impl QuestionView {
         }
     }
 
+    /// 返回「新建标签」对话框的内容：提交 `at` 的提交号，名称和说明两个输入框。
+    pub(super) fn new_tag(at: &str) -> Self {
+        Self {
+            title: t!("git-tag-new-title").to_owned(),
+            message: None,
+            message_lines: 0,
+            values: vec![QuestionValue {
+                label: t!("git-compare-commit"),
+                text: super::log::short(at).to_owned(),
+                mono: true,
+            }],
+            inputs: vec![
+                QuestionInput {
+                    label: t!("common-dialog-name"),
+                    placeholder: "v1.0.0",
+                },
+                QuestionInput {
+                    label: t!("git-tag-new-message"),
+                    placeholder: t!("git-tag-new-message-placeholder"),
+                },
+            ],
+            confirm: t!("git-form-create"),
+            remember: "",
+        }
+    }
+
     /// 返回「与指定版本比较」对话框的内容：提交 `commit` 的提交号和一个输入框。
     pub(super) fn compare_revision(commit: &str) -> Self {
         Self {

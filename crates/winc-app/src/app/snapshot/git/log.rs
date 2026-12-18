@@ -810,31 +810,62 @@ fn log_image_diff_keeps_the_old_preview_when_the_new_image_is_corrupt() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// 仓库配置了 `tag.gpgsign=true` 时，提交菜单里的「新建标签」仍打出轻量标签，不会因为要签名、
-/// 没有说明而失败（`no tag message?`）。只改测试仓库自己的配置，不动全局配置。
+/// 在新建标签对话框里填 `name` 和 `message` 后按「创建」，等操作结束。
+fn create_tag(app: &mut App, name: &str, message: &str) {
+    app.open_tag_dialog("HEAD".to_owned());
+    let dialog = app.overlays.form_dialog.as_mut().unwrap();
+    dialog.name.insert(name);
+    dialog.second.insert(message);
+    app.submit_form_dialog();
+    git_wait(app, |app| app.git.branch.running.is_none());
+}
+
+/// 返回 `git -C root args` 的标准输出（去掉首尾空白），失败时连同错误输出一起 panic。
+fn git_text(root: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new(git_program())
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "git {args:?}: {error}");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// 新建标签对话框：不填说明时打轻量标签，仓库配置了 `tag.gpgsign=true` 也不会因为要签名、没有
+/// 说明而失败（`no tag message?`）；填了说明时打带这段说明的附注标签；名称已经有了时不能创建。
+/// 只改测试仓库自己的配置，不动全局配置。
 #[test]
-fn new_tag_stays_lightweight_when_tag_signing_is_configured() {
-    let Some((mut app, root)) = git_app("git-new-tag-gpgsign", false) else {
+fn new_tag_is_lightweight_without_a_message_and_annotated_with_one() {
+    let Some((mut app, root)) = git_app("git-new-tag-message", false) else {
         return;
     };
     git_in(&root, &["config", "tag.gpgsign", "true"]);
-    app.open_tag_prompt("HEAD".to_owned());
-    app.edit_field(|f| f.insert("v2.0"));
-    app.submit_prompt();
-    git_wait(&mut app, |app| app.git.branch.running.is_none());
-
-    let kind = std::process::Command::new(git_program())
-        .arg("-C")
-        .arg(&root)
-        .args(["cat-file", "-t", "refs/tags/v2.0"])
-        .output()
-        .unwrap();
+    create_tag(&mut app, "v2.0", "");
     assert_eq!(
-        String::from_utf8_lossy(&kind.stdout).trim(),
-        "commit",
-        "标签应指向提交本身（轻量标签）：{}",
-        String::from_utf8_lossy(&kind.stderr)
+        git_text(&root, &["cat-file", "-t", "refs/tags/v2.0"]),
+        "commit"
     );
-    assert!(app.git.branch.finished.is_some(), "新建标签应报告成功");
+    assert!(app.overlays.form_dialog.is_none(), "创建成功后对话框关闭");
+
+    // 附注标签不在这里签名：测试的机器上没有可用的密钥。
+    git_in(&root, &["config", "tag.gpgsign", "false"]);
+    create_tag(&mut app, "v2.1", "  第二版  ");
+    assert_eq!(
+        git_text(&root, &["cat-file", "-t", "refs/tags/v2.1"]),
+        "tag"
+    );
+    let contents = ["tag", "-l", "--format=%(contents)", "v2.1"];
+    assert_eq!(git_text(&root, &contents), "第二版");
+
+    app.git_refresh();
+    app.open_tag_dialog("HEAD".to_owned());
+    let dialog = app.overlays.form_dialog.as_mut().unwrap();
+    dialog.name.insert("v2.1");
+    shoot_if_asked(&mut app, "git-new-tag-exists");
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    let plan = app.form_plan(dialog);
+    assert!(!plan.enabled && plan.problem.is_some(), "同名标签不能再建");
     let _ = fs::remove_dir_all(&root);
 }
