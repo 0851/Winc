@@ -65,8 +65,36 @@ pub struct Cancel(Arc<Mutex<CancelState>>);
 #[derive(Debug, Default)]
 struct CancelState {
     cancelled: bool,
-    /// 正在运行的程序的进程号；程序自成一个进程组，进程组号与进程号相同。
-    pids: Vec<u32>,
+    groups: Vec<Group>,
+}
+
+/// 取消、超时、输出超过上限时共用同一组进程。
+#[derive(Clone, Debug)]
+struct Group {
+    #[cfg(unix)]
+    pid: u32,
+    #[cfg(windows)]
+    job: Arc<winc_backend::local::ProcessJob>,
+}
+
+impl Group {
+    fn same(&self, other: &Self) -> bool {
+        #[cfg(unix)]
+        return self.pid == other.pid;
+        #[cfg(windows)]
+        return Arc::ptr_eq(&self.job, &other.job);
+    }
+
+    #[allow(unsafe_code)]
+    fn kill(&self) {
+        #[cfg(unix)]
+        // SAFETY: 命令自成一组，负的进程号表示向整组发信号；组已不存在时调用无效。
+        unsafe {
+            libc::kill(-(self.pid as libc::pid_t), libc::SIGKILL);
+        }
+        #[cfg(windows)]
+        self.job.terminate();
+    }
 }
 
 impl Cancel {
@@ -74,8 +102,8 @@ impl Cancel {
     pub fn cancel(&self) {
         let mut state = self.lock();
         state.cancelled = true;
-        for &pid in &state.pids {
-            kill_group(pid);
+        for group in &state.groups {
+            group.kill();
         }
     }
 
@@ -84,51 +112,71 @@ impl Cancel {
         self.lock().cancelled
     }
 
-    /// 登记刚启动的程序；已经请求取消时立即终止它的进程组。
-    fn register(&self, pid: u32) -> Option<Registration> {
-        let mut state = self.lock();
-        if state.cancelled {
-            kill_group(pid);
-            return None;
-        }
-        state.pids.push(pid);
-        Some(Registration(self.clone(), pid))
-    }
-
     fn lock(&self) -> std::sync::MutexGuard<'_, CancelState> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// 运行结束时只注销自己的进程号，避免后续取消误伤复用了该号码的进程。
-struct Registration(Cancel, u32);
+/// 运行结束时只注销当前命令，同一任务的其他命令仍可取消。
+struct Registration {
+    cancel: Cancel,
+    group: Group,
+}
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        self.0.lock().pids.retain(|&pid| pid != self.1);
+        self.cancel
+            .lock()
+            .groups
+            .retain(|group| !group.same(&self.group));
     }
 }
 
-/// 启动 `command`；程序文件暂时被占用（`ETXTBSY`）时稍等再试，最多试 [`SPAWN_TRIES`] 次。
-///
-/// 启动前去掉 `WSLENV` 中命令上没有设置的变量（见 `wsl::drop_unset`）。
-///
-/// 程序文件刚写完时，同时启动的另一个进程可能在 exec 之前仍继承着它的可写描述符。这种占用
-/// 只持续片刻，不能当作程序无法运行。
-fn spawn(command: &mut Command) -> std::io::Result<Child> {
-    /// Unix 上 `ETXTBSY` 的错误码。
+/// 启动后立即登记，避免在设置管道和启动读取线程期间遗漏取消请求。
+fn spawn(command: &mut Command, cancel: &Cancel) -> Result<(Child, Registration), RunError> {
     const TEXT_BUSY: i32 = 26;
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    #[cfg(windows)]
+    // CREATE_NO_WINDOW：从图形界面启动命令时不创建控制台窗口。
+    std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000);
     crate::wsl::drop_unset(command);
     let mut tries = 1;
-    loop {
+    let mut child = loop {
         match command.spawn() {
             Err(e) if cfg!(unix) && e.raw_os_error() == Some(TEXT_BUSY) && tries < SPAWN_TRIES => {
                 std::thread::sleep(Duration::from_millis(10 * u64::from(tries)));
                 tries += 1;
             }
-            result => return result,
+            result => break result.map_err(RunError::Spawn)?,
         }
+    };
+    #[cfg(unix)]
+    let group = Group { pid: child.id() };
+    #[cfg(windows)]
+    let group = match winc_backend::local::ProcessJob::attach(&child) {
+        Ok(job) => Group { job: Arc::new(job) },
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(RunError::Spawn(error));
+        }
+    };
+    let mut state = cancel.lock();
+    if state.cancelled {
+        drop(state);
+        group.kill();
+        let _ = child.wait();
+        return Err(RunError::Cancelled);
     }
+    state.groups.push(group.clone());
+    Ok((
+        child,
+        Registration {
+            cancel: cancel.clone(),
+            group,
+        },
+    ))
 }
 
 /// 运行 `command`，最多等待 `timeout`，返回退出状态和捕获的输出。
@@ -231,10 +279,6 @@ pub(crate) fn run_streaming(
     if cancel.is_cancelled() {
         return Err(RunError::Cancelled);
     }
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(command, 0);
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000);
     command
         .stdin(if stdin_writer.is_some() {
             Stdio::piped()
@@ -242,15 +286,10 @@ pub(crate) fn run_streaming(
             Stdio::null()
         })
         .stdout(Stdio::piped());
-    let mut child = spawn(command).map_err(RunError::Spawn)?;
-    let pid = child.id();
+    let (mut child, registration) = spawn(command, cancel)?;
+    let group = &registration.group;
     let deadline = Instant::now() + timeout;
     let too_large = Arc::new(AtomicBool::new(false));
-
-    let Some(registration) = cancel.register(pid) else {
-        let _ = child.wait();
-        return Err(RunError::Cancelled);
-    };
 
     if let (Some(mut stdin), Some(write_fn)) = (child.stdin.take(), stdin_writer) {
         thread::spawn(move || {
@@ -260,6 +299,7 @@ pub(crate) fn run_streaming(
 
     let (stdout_tx, stdout_rx) = mpsc::channel::<io::Result<()>>();
     if let Some(mut pipe) = child.stdout.take() {
+        let group = group.clone();
         thread::spawn(move || {
             let mut buf = vec![0u8; 64 << 10];
             let res = loop {
@@ -267,7 +307,7 @@ pub(crate) fn run_streaming(
                     Ok(0) => break Ok(()),
                     Ok(n) => {
                         if let Err(err) = stdout_sink(&buf[..n]) {
-                            kill_group(pid);
+                            group.kill();
                             break Err(err);
                         }
                     }
@@ -284,49 +324,23 @@ pub(crate) fn run_streaming(
     let (stderr_tx, stderr_rx) = mpsc::channel::<Vec<u8>>();
     if let Some(pipe) = child.stderr.take() {
         let too_large = too_large.clone();
+        let group = group.clone();
         thread::spawn(move || {
-            let _ = stderr_tx.send(read_capped(pipe, pid, &too_large, None, Some(MAX_OUTPUT)));
+            let _ = stderr_tx.send(read_capped(
+                pipe,
+                &group,
+                &too_large,
+                None,
+                Some(MAX_OUTPUT),
+            ));
         });
     } else {
         let _ = stderr_tx.send(Vec::new());
     }
 
-    let (exit_tx, exited) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = exit_tx.send(child.wait());
-    });
-
-    let mut status = match exited.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(status) => status.map_err(RunError::Spawn),
-        Err(_) => {
-            kill_group(pid);
-            let _ = exited.recv();
-            Err(RunError::Timeout)
-        }
-    };
-
-    let stdout_res = match stdout_rx.recv_timeout(GRACE) {
-        Ok(res) => res,
-        Err(_) => {
-            kill_group(pid);
-            let left = deadline.saturating_duration_since(Instant::now());
-            stdout_rx.recv_timeout(left.max(GRACE)).unwrap_or_else(|_| {
-                status = Err(RunError::Timeout);
-                Ok(())
-            })
-        }
-    };
-    let stderr = match stderr_rx.recv_timeout(GRACE) {
-        Ok(bytes) => bytes,
-        Err(_) => {
-            kill_group(pid);
-            let left = deadline.saturating_duration_since(Instant::now());
-            stderr_rx.recv_timeout(left.max(GRACE)).unwrap_or_else(|_| {
-                status = Err(RunError::Timeout);
-                Vec::new()
-            })
-        }
-    };
+    let mut status = group.wait(child, deadline);
+    let stdout_res = group.collect(stdout_rx, deadline, &mut status);
+    let stderr = group.collect(stderr_rx, deadline, &mut status);
 
     drop(registration);
     if cancel.is_cancelled() {
@@ -335,7 +349,7 @@ pub(crate) fn run_streaming(
     if too_large.load(Ordering::Relaxed) {
         return Err(RunError::TooLarge);
     }
-    if let Err(err) = stdout_res {
+    if let Some(Err(err)) = stdout_res {
         return Err(if err.kind() == io::ErrorKind::FileTooLarge {
             RunError::TooLarge
         } else {
@@ -343,7 +357,7 @@ pub(crate) fn run_streaming(
         });
     }
     let status = status?;
-    Ok((status, stderr))
+    Ok((status, stderr.unwrap_or_default()))
 }
 
 /// 交给程序的标准输入。
@@ -365,12 +379,6 @@ fn run_local(
     limits: [Option<usize>; 2],
 ) -> (Result<ExitStatus, RunError>, [Vec<u8>; 2]) {
     let failed = |error| (Err(error), Default::default());
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(command, 0);
-    // Windows 上图形程序启动命令行工具时，默认会弹出控制台窗口；`CREATE_NO_WINDOW`（0x0800_0000）
-    // 可避免这一点。
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000);
     let (input, held) = match feed {
         Feed::Once(input) => (input, false),
         Feed::Held(input) => (input, true),
@@ -383,18 +391,13 @@ fn run_local(
         Stdio::piped()
     };
     command.stdin(stdin).stdout(Stdio::piped());
-    let mut child = match spawn(command) {
-        Ok(child) => child,
-        Err(error) => return failed(RunError::Spawn(error)),
+    let (mut child, registration) = match spawn(command, cancel) {
+        Ok(pair) => pair,
+        Err(error) => return failed(error),
     };
-    let pid = child.id();
+    let group = &registration.group;
     let deadline = Instant::now() + timeout;
     let too_large = Arc::new(AtomicBool::new(false));
-
-    let Some(registration) = cancel.register(pid) else {
-        let _ = child.wait();
-        return failed(RunError::Cancelled);
-    };
 
     // 保持标准输入打开的线程等它断开：这次运行返回时随之断开，线程关闭标准输入后结束。
     let (_hold, release) = mpsc::channel::<()>();
@@ -409,49 +412,46 @@ fn run_local(
             }
         });
     }
-    let readers: Vec<_> = [
-        child
-            .stdout
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-        child
-            .stderr
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    let [stdout_limit, stderr_limit] = limits;
+    let [stdout_watch, stderr_watch] = watch;
+    let readers = [
+        (
+            child
+                .stdout
+                .take()
+                .map(|p| Box::new(p) as Box<dyn Read + Send>),
+            stdout_limit,
+            stdout_watch,
+        ),
+        (
+            child
+                .stderr
+                .take()
+                .map(|p| Box::new(p) as Box<dyn Read + Send>),
+            stderr_limit,
+            stderr_watch,
+        ),
     ]
-    .into_iter()
-    .zip(limits)
-    .zip(watch)
-    .map(|((pipe, limit), watch)| {
+    .map(|(pipe, limit, watch)| {
         let (sender, receiver) = mpsc::channel();
-        let too_large = too_large.clone();
         if let Some(pipe) = pipe {
+            let too_large = too_large.clone();
+            let group = group.clone();
             thread::spawn(move || {
-                let _ = sender.send(read_capped(pipe, pid, &too_large, watch.as_ref(), limit));
+                let _ = sender.send(read_capped(pipe, &group, &too_large, watch.as_ref(), limit));
             });
         } else {
             let _ = sender.send(Vec::new());
         }
         receiver
-    })
-    .collect();
-
-    let (sender, exited) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = sender.send(child.wait());
     });
 
-    let status = match exited.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(status) => status,
-        Err(_) => {
-            kill_group(pid);
-            let _ = exited.recv();
-            return collect_after_exit(readers, pid, deadline, Err(RunError::Timeout));
-        }
-    };
-
-    let (mut status, outputs) =
-        collect_after_exit(readers, pid, deadline, status.map_err(RunError::Spawn));
+    let mut status = group.wait(child, deadline);
+    let outputs = readers.map(|receiver| {
+        group
+            .collect(receiver, deadline, &mut status)
+            .unwrap_or_default()
+    });
     drop(registration);
     if cancel.is_cancelled() {
         status = Err(RunError::Cancelled);
@@ -461,27 +461,43 @@ fn run_local(
     (status, outputs)
 }
 
-fn collect_after_exit(
-    readers: Vec<mpsc::Receiver<Vec<u8>>>,
-    pid: u32,
-    deadline: Instant,
-    mut status: Result<ExitStatus, RunError>,
-) -> (Result<ExitStatus, RunError>, [Vec<u8>; 2]) {
-    let mut outputs = [Vec::new(), Vec::new()];
-    for (output, receiver) in outputs.iter_mut().zip(readers) {
-        match receiver.recv_timeout(GRACE) {
-            Ok(bytes) => *output = bytes,
+impl Group {
+    /// 等待命令退出。超时时终止整组，回收仍由等待线程完成。
+    fn wait(&self, mut child: Child, deadline: Instant) -> Result<ExitStatus, RunError> {
+        let (sender, exited) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = sender.send(child.wait());
+        });
+        match exited.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(status) => status.map_err(RunError::Spawn),
             Err(_) => {
-                kill_group(pid);
-                let left = deadline.saturating_duration_since(Instant::now());
-                match receiver.recv_timeout(left.max(GRACE)) {
-                    Ok(bytes) => *output = bytes,
-                    Err(_) => status = Err(RunError::Timeout),
-                }
+                self.kill();
+                let _ = exited.recv_timeout(GRACE);
+                Err(RunError::Timeout)
             }
         }
     }
-    (status, outputs)
+
+    /// 命令已经退出，仍有子进程占用管道时终止它们，保留命令本身的退出状态。
+    fn collect<T>(
+        &self,
+        receiver: mpsc::Receiver<T>,
+        deadline: Instant,
+        status: &mut Result<ExitStatus, RunError>,
+    ) -> Option<T> {
+        if let Ok(value) = receiver.recv_timeout(GRACE) {
+            return Some(value);
+        }
+        self.kill();
+        let left = deadline.saturating_duration_since(Instant::now());
+        match receiver.recv_timeout(left.max(GRACE)) {
+            Ok(value) => Some(value),
+            Err(_) => {
+                *status = Err(RunError::Timeout);
+                None
+            }
+        }
+    }
 }
 
 /// 把 `command` 的程序、参数和显式设置的环境变量换成在远端运行的命令，标准输入为 `input`。
@@ -619,11 +635,11 @@ fn exit_status(code: Option<i32>) -> ExitStatus {
 
 /// 读取管道直到关闭，最多读 `limit` 字节，返回已读到的内容。每读到一段先交给 `watch`。
 ///
-/// 超过上限时设置 `too_large` 并终止进程组 `pid`。`limit` 为 `None` 时不保留读到的内容，也
+/// 超过上限时设置 `too_large` 并终止进程组。`limit` 为 `None` 时不保留读到的内容，也
 /// 没有上限，返回空。
 fn read_capped(
     mut pipe: impl Read,
-    pid: u32,
+    group: &Group,
     too_large: &AtomicBool,
     watch: Option<&Watch>,
     limit: Option<usize>,
@@ -640,7 +656,7 @@ fn read_capped(
                     if out.len() + n > limit {
                         out.extend_from_slice(&data[..limit - out.len()]);
                         too_large.store(true, Ordering::Relaxed);
-                        kill_group(pid);
+                        group.kill();
                         break;
                     }
                     out.extend_from_slice(data);
@@ -654,37 +670,6 @@ fn read_capped(
         }
     }
     out
-}
-
-/// 向进程组 `pid` 发送 `SIGKILL`；进程组已不存在时没有效果。
-#[cfg(unix)]
-// 本文件中唯一的 `unsafe` 是下面对 `libc::kill` 的调用，因此只在此函数上放开 `unsafe_code`。
-#[allow(unsafe_code)]
-fn kill_group(pid: u32) {
-    // SAFETY: `libc::kill` 的参数都是整数，不涉及指针、生命周期或对齐，
-    // 任意参数值都不会造成内存不安全。`-pid` 表示向进程组发信号：程序以 `process_group(0)`
-    // 启动，组号等于它的进程号。进程组不存在时 `kill` 只返回错误，这里忽略返回值。
-    unsafe {
-        libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
-    }
-}
-
-/// 用 `taskkill /T /F` 终止进程 `pid` 及其启动的全部子进程。
-#[cfg(not(unix))]
-fn kill_group(pid: u32) {
-    let mut command = Command::new("taskkill");
-    command
-        .args(["/T", "/F", "/PID", &pid.to_string()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
-    // 不等它结束：取消可以在界面线程上发起。另起线程收回进程，不留下已结束而未收回的子进程。
-    if let Ok(mut child) = command.spawn() {
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-    }
 }
 
 mod stream;

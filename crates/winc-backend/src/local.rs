@@ -7,6 +7,11 @@
 #[cfg(test)]
 mod tests;
 
+#[cfg(windows)]
+mod job;
+#[cfg(windows)]
+pub use job::ProcessJob;
+
 mod desktop;
 pub(crate) use desktop::is_desktop;
 

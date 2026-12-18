@@ -206,3 +206,22 @@ fn an_unavailable_rustup_component_can_be_installed_but_other_version_failures_c
     assert!(!check().missing);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// 包装程序先退出，子进程仍占用输出管道。回收它应保留包装程序的退出状态。
+#[cfg(windows)]
+#[test]
+fn output_is_released_when_the_windows_launcher_exits_first() {
+    use std::os::windows::process::CommandExt;
+    use std::time::Duration;
+
+    let mut command = Command::new("cmd.exe");
+    command.raw_arg("/d /c start /b ping.exe -n 6 127.0.0.1");
+    let output = process::run(
+        &mut command,
+        Vec::new(),
+        Duration::from_secs(2),
+        &Cancel::default(),
+    )
+    .unwrap();
+    assert!(output.status.success());
+}

@@ -106,7 +106,7 @@ fn output_held_by_an_escaped_process_times_out_and_forgets_the_pid() {
         &cancel,
     );
     assert!(matches!(result, Err(RunError::Timeout)), "{result:?}");
-    assert!(cancel.lock().pids.is_empty());
+    assert!(cancel.lock().groups.is_empty());
     let escaped = std::fs::read_to_string(&pid).unwrap();
     let _ = Command::new("kill").args(["-9", escaped.trim()]).status();
 }

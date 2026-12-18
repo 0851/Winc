@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use winc_i18n::t;
 
-use super::{Cancel, MAX_OUTPUT, Registration, RunError, kill_group, remote_exec};
+use super::{Cancel, MAX_OUTPUT, Registration, RunError, remote_exec};
 
 /// [`Stream::read_records`] 失败的原因。
 #[derive(Debug)]
@@ -44,7 +44,7 @@ enum Source {
         ///
         /// 不同时读，程序写满标准错误的管道时会停住，标准输出也就读不到了。
         stderr: Option<thread::JoinHandle<Vec<u8>>>,
-        /// 登记了进程号的取消句柄：取消时终止程序，读取的一端随即读到文件结尾。
+        /// 已登记的进程组：取消时终止程序，读取的一端随即读到文件结尾。
         registration: Option<Registration>,
     },
     /// 远端主机上的命令。
@@ -112,17 +112,11 @@ impl Stream {
                 eof: false,
             });
         }
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(command, 0);
-        #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000);
-        crate::wsl::drop_unset(command);
-        let mut child = command
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(RunError::Spawn)?;
+            .stderr(Stdio::piped());
+        let (mut child, registration) = super::spawn(command, cancel)?;
         let stdout =
             BufReader::new(child.stdout.take().ok_or_else(|| {
                 RunError::Spawn(io::Error::other(t!("editor-process-no-stdout")))
@@ -134,10 +128,6 @@ impl Stream {
                 out
             })
         });
-        let Some(registration) = cancel.register(child.id()) else {
-            let _ = child.wait();
-            return Err(RunError::Cancelled);
-        };
         Ok(Self {
             source: Source::Local {
                 child,
@@ -191,9 +181,12 @@ impl Stream {
                 };
             }
         };
-        let pid = child.id();
-        // 定时线程：到时间还没读够就终止程序，读管道的一端随即读到文件结尾。读完时释放 `done`，
-        // 该线程立即返回；返回之前等它结束，保证程序已被回收，不会再终止一个可能被复用的进程号。
+        let Some(active) = registration.as_ref() else {
+            return Ok((out, true));
+        };
+        let group = active.group.clone();
+        // 读满一批时让定时线程立即退出。Windows 作业句柄在命令退出后仍然有效，
+        // 因此输出提前关闭时，等待命令退出的过程也可以响应超时和取消。
         let (done, wait) = mpsc::channel::<()>();
         let watchdog = thread::spawn(move || {
             let expired = matches!(
@@ -201,12 +194,13 @@ impl Stream {
                 Err(mpsc::RecvTimeoutError::Timeout)
             );
             if expired {
-                kill_group(pid);
+                group.kill();
             }
             expired
         });
 
         let failed = read_some(stdout, separator, count, &mut out, &mut self.eof);
+        let exit = (cfg!(windows) && self.eof && failed.is_none()).then(|| child.wait());
         drop(done);
         let expired = watchdog.join().unwrap_or(false);
         if expired {
@@ -216,10 +210,10 @@ impl Stream {
             return Err(StreamError::Run(RunError::Spawn(e)));
         }
         if self.eof {
-            // 回收之前清除登记的进程号：回收后该号码可能给了别的程序，取消时不能再终止它。
+            // Unix 在回收前注销，避免取消时终止复用该号码的进程组。
             registration.take();
-            let status = child
-                .wait()
+            let status = exit
+                .unwrap_or_else(|| child.wait())
                 .map_err(|e| StreamError::Run(RunError::Spawn(e)))?;
             if !status.success() {
                 let stderr = stderr.take().and_then(|t| t.join().ok());
@@ -241,11 +235,11 @@ impl Drop for Stream {
         else {
             return;
         };
-        if registration.take().is_none() {
+        let Some(active) = registration.take() else {
             return;
-        }
-        if child.try_wait().is_ok_and(|s| s.is_none()) {
-            kill_group(child.id());
+        };
+        if cfg!(windows) || child.try_wait().is_ok_and(|s| s.is_none()) {
+            active.group.kill();
         }
         let _ = child.wait();
     }
