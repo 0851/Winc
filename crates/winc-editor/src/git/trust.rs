@@ -52,6 +52,12 @@ fn risky_key(key: &str) -> bool {
         })
 }
 
+/// 按 Git 输出的顺序读取以 NUL 分隔的范围和配置项。
+fn scoped_entries(stdout: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    let mut fields = stdout.split(|&b| b == 0);
+    std::iter::from_fn(move || Some((fields.next()?, fields.next()?)))
+}
+
 /// 从 `git config --list --show-scope -z` 的输出和 git 实际使用的 hooks 目录里找出 [`Risks`]。
 ///
 /// 只看仓库自己的配置（`local`、`worktree` 范围，含 `include` 进来的文件），系统和用户范围的
@@ -69,8 +75,7 @@ pub(super) fn parse_risks(
     // 指纹依次写入每项设置（`键\n值`）和每个 hook（名字、内容），各段之后跟一个 0 字节。
     // 记录顺序和分隔符不能改：指纹记在状态文件里，变了就要用户重新确认所有信任过的仓库。
     let mut fingerprint = Fnv::new();
-    let mut entries = stdout.split(|&b| b == 0);
-    while let (Some(scope), Some(entry)) = (entries.next(), entries.next()) {
+    for (scope, entry) in scoped_entries(stdout) {
         if scope != b"local" && scope != b"worktree" {
             continue;
         }
@@ -159,27 +164,23 @@ pub(super) fn hooks_dir(
     default: Option<&Path>,
     home: Option<&Path>,
 ) -> Option<(PathBuf, String)> {
-    let mut configured = None;
-    let mut entries = stdout.split(|&b| b == 0);
-    while let (Some(scope), Some(entry)) = (entries.next(), entries.next()) {
-        let entry = String::from_utf8_lossy(entry);
-        if let Some(value) = entry.strip_prefix("core.hookspath\n") {
-            configured = Some((scope, value.to_owned()));
-        }
-    }
+    let configured = scoped_entries(stdout)
+        .filter_map(|(scope, entry)| Some((scope, entry.strip_prefix(b"core.hookspath\n")?)))
+        .last();
     let Some((scope, value)) = configured.filter(|(_, value)| !value.is_empty()) else {
         return default.map(|dir| (dir.to_path_buf(), "hooks".to_owned()));
     };
+    let value = String::from_utf8_lossy(value);
     let home = value
         .strip_prefix("~/")
         .and_then(|rest| Some(home?.join(rest)));
     let own = scope != b"local" && scope != b"worktree";
-    let absolute = value.starts_with('/') || Path::new(&value).is_absolute();
+    let absolute = value.starts_with('/') || Path::new(value.as_ref()).is_absolute();
     let dir = match home {
         Some(_) if own => return None,
         Some(dir) => dir,
         None if absolute && own => return None,
-        None => winc_backend::resolve(root, &value).unwrap_or_else(|| root.join(&value)),
+        None => winc_backend::resolve(root, &value).unwrap_or_else(|| root.join(value.as_ref())),
     };
     let label = value.trim_end_matches('/').to_owned();
     Some((dir, label))
@@ -275,9 +276,19 @@ impl Git {
     ///
     /// `git config` 运行失败时返回原因。
     pub fn inspect(&self, root: &Path) -> Result<Arc<Risks>, String> {
+        self.inspect_with(root, &Cancel::default())
+            .map(|(risks, _)| risks)
+    }
+
+    /// 状态查询复用同一次配置读取中的用户邮箱，后面的范围覆盖前面的范围。
+    pub(super) fn inspect_with(
+        &self,
+        root: &Path,
+        cancel: &Cancel,
+    ) -> Result<(Arc<Risks>, String), String> {
         // 配置和 hooks 目录的位置互不依赖：远端的仓库上同时读取。
         let common = || git_common_dir(root);
-        let run = || self.scoped_config(root);
+        let run = || self.scoped_config(root, cancel);
         let (common, stdout) = crate::background::both(winc_backend::is_remote(root), common, run);
         let stdout = stdout?;
         let hooks = common.map(|d| d.join("hooks"));
@@ -289,21 +300,25 @@ impl Git {
             home.as_deref(),
         ));
         self.lock().risks.insert(root.to_path_buf(), risks.clone());
-        Ok(risks)
+        let email = scoped_entries(&stdout)
+            .filter_map(|(_, entry)| entry.strip_prefix(b"user.email\n"))
+            .last()
+            .unwrap_or_default();
+        Ok((risks, String::from_utf8_lossy(email).trim().to_lowercase()))
     }
 
     /// 仓库 `root` 各范围的配置，格式同 `git config --list --show-scope -z`。
     ///
     /// `--show-scope` 是 2.26 加入的：更早的 `git` 按用法错误退出（退出码 129）时改为按范围
     /// 分别读取（[`Git::config_by_scope`]），之后这个仓库直接这样读。
-    fn scoped_config(&self, root: &Path) -> Result<Vec<u8>, String> {
+    fn scoped_config(&self, root: &Path, cancel: &Cancel) -> Result<Vec<u8>, String> {
         if !self.lock().unscoped.contains(root) {
             let mut command = self.at(root);
             command
                 .args(["-c", "core.fsmonitor=false"])
                 .args(["config", "--list", "--show-scope", "-z"])
                 .stderr(Stdio::piped());
-            let output = process::run(&mut command, Vec::new(), SHOW_TIMEOUT, &Cancel::default())
+            let output = process::run(&mut command, Vec::new(), SHOW_TIMEOUT, cancel)
                 .map_err(|e| describe(&e))?;
             match output.status.code() {
                 Some(0) => return Ok(output.stdout),
@@ -311,18 +326,18 @@ impl Git {
                 _ => return Err(failure(&output.stderr)),
             }
         }
-        self.config_by_scope(root)
+        self.config_by_scope(root, cancel)
     }
 
     /// 分别读仓库 `root` 系统、用户、仓库和工作树范围的配置（各自 `include` 进来的文件算在同
     /// 一范围），拼成 `--show-scope` 的格式（[`join_scopes`]），指纹与之相同。
     ///
     /// 系统、用户的配置文件不存在时 `git` 报错，按没有配置处理；仓库的配置读不出时返回原因。
-    pub(super) fn config_by_scope(&self, root: &Path) -> Result<Vec<u8>, String> {
+    pub(super) fn config_by_scope(&self, root: &Path, cancel: &Cancel) -> Result<Vec<u8>, String> {
         let list = |scope: &str| {
             let mut command = self.at(root);
             command.args(["config", scope, "--includes", "--list", "-z"]);
-            self.run(&mut command, SHOW_TIMEOUT, &Cancel::default())
+            self.run(&mut command, SHOW_TIMEOUT, cancel)
         };
         let remote = winc_backend::is_remote(root);
         let user = || crate::background::both(remote, || list("--system"), || list("--global"));

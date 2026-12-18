@@ -40,6 +40,7 @@ mod menu;
 mod others;
 mod parts;
 mod picks;
+mod selection;
 pub(crate) use others::{OtherGroup, OtherRow};
 mod message;
 mod press;
@@ -906,9 +907,8 @@ pub(crate) struct CommitState {
     pub selected: Option<PathBuf>,
     /// 多选时选中的文件及优先显示选中状态的组。为空时只有 `selected` 算选中。
     marked: HashMap<PathBuf, Option<CommitGroup>>,
-    /// 选中的另一个仓库中的文件（仓库的根目录，文件）：预览该文件的差异，不切换当前仓库；与
-    /// `selected` 只有一个有值。
-    pub(crate) other_selected: Option<(PathBuf, PathBuf)>,
+    /// 选区所属的其他仓库。当前仓库内的选择不需要另存根目录。
+    selection_root: Option<PathBuf>,
     /// 按 ⇧ 扩展选区的起点。
     anchor: Option<PathBuf>,
     /// 当前行的文件和组，列表重新排列时仍能找到同一行。
@@ -1012,7 +1012,7 @@ impl CommitState {
     /// 清掉选中的文件和多选（换目录时）。
     pub(crate) fn clear_selection(&mut self) {
         self.selected = None;
-        self.other_selected = None;
+        self.selection_root = None;
         self.marked.clear();
         self.anchor = None;
         self.cursor = None;
@@ -1080,7 +1080,7 @@ impl Default for CommitState {
             shift: None,
             selected: None,
             marked: HashMap::new(),
-            other_selected: None,
+            selection_root: None,
             anchor: None,
             cursor: None,
             preview: None,
@@ -1379,32 +1379,32 @@ impl App {
         self.panels.sidebar.motion.is_none() && matches!(self.pointer.drag, crate::app::Drag::None)
     }
 
-    /// 仓库状态刷新了，`old` 是刷新前的状态，`rows` 是刷新前的各行（提交视图不在屏幕上时为
-    /// `None`）：改动的文件变了时开始 [`CommitShift`]。
-    ///
-    /// 只是内容变了（保存文件）时文件和各自的状态都不变，不做过渡，列表仍然响应点击。组、目录
-    /// 正在展开或收起时也不做，两种动画不叠在一起。
-    pub(in crate::app) fn begin_commit_shift(
+    /// 后台统计完成前沿用上次的行数。仅在改动列表过渡动画中需要同时绘制新旧两份。
+    pub(in crate::app) fn carry_commit_rows(
         &mut self,
         old: Option<Status>,
         rows: Option<Rc<CommitRows>>,
     ) {
-        let (Some(old), Some(rows)) = (old, rows) else {
+        let (Some(mut old), Some(new)) = (old, self.git.status.as_mut()) else {
             return;
         };
-        let Some(new) = self.git.status.as_ref() else {
-            return;
-        };
-        if !entries_changed(&old, new) || self.git.commit.motion.is_some() {
+        new.line_counts = std::mem::take(&mut old.line_counts);
+        let Some(rows) = rows else { return };
+        if self.git.commit.motion.is_some() || !entries_changed(&old, new) {
             return;
         }
         let scroll = self.git.commit.scroll;
         let clock = self.clock(crate::app::animation::TREE_ANIMATION);
-        self.git.commit.shift = clock.map(|clock| CommitShift {
-            status: old,
-            rows,
-            scroll,
-            clock,
+        self.git.commit.shift = clock.map(|clock| {
+            if let Some(new) = &self.git.status {
+                old.line_counts = new.line_counts.clone();
+            }
+            CommitShift {
+                status: old,
+                rows,
+                scroll,
+                clock,
+            }
         });
     }
 

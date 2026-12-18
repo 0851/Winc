@@ -103,11 +103,6 @@ impl SharedGit {
     pub(super) fn keep(&self, git: Git) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(git);
     }
-
-    /// 清除已找到的 `git`（关闭目录或 Git 模块时），下次使用时重新查找。
-    pub(super) fn forget(&self) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    }
 }
 
 /// 返回后台任务找不到 `git` 时向用户显示的原因。
@@ -131,14 +126,8 @@ struct Outcome {
 
 /// 随 `.git/config` 变化或首次打开仓库时读取的低频仓库配置。
 struct RepoConfig {
-    /// 仓库配置的远程名。
-    remotes: Vec<String>,
-    /// 仓库配置的远程仓库和地址。
-    remote_list: Vec<winc_editor::git::Remote>,
-    /// 发布当前分支时使用的远程（[`winc_editor::git::Git::publish_target`]）；没有远程时为 `None`。
-    publish_remote: Option<String>,
-    /// 拉取当前分支时是否配置为变基（[`winc_editor::git::Git::pull_rebases`]）。
-    pull_rebase: bool,
+    /// 远程和本分支的推送、拉取设置。
+    sync: git::SyncSettings,
     /// 仓库的公共 Git 目录；取不到时为 `None`。
     common_dir: Option<PathBuf>,
     /// 提交信息模板（见 [`Git::commit_template`]），没有配置或读不到时为 `None`。
@@ -151,9 +140,7 @@ struct Refs {
     branches: Vec<Branch>,
     /// 各个标签的名字，最近创建的在前。
     tags: Vec<String>,
-    /// 「推送」当前分支实际推到的地方（见 `branch::push_target`）；分支与配置未变时不重读。
-    push_target: Option<Option<String>>,
-    /// 低频仓库配置；仅在首次读取、手动刷新或 `.git/config` 变化时读取。
+    /// 仓库配置；首次读取、手动刷新、切换分支或配置变化时读取。
     config: Option<RepoConfig>,
     /// 储藏，最新的在前。
     stashes: Vec<Stash>,
@@ -320,7 +307,7 @@ pub(crate) struct GitState {
     pub remote_list: Vec<winc_editor::git::Remote>,
     /// 发布当前分支时使用的远程，与状态一起刷新；没有远程时为 `None`。
     pub publish_remote: Option<String>,
-    /// 「推送」当前分支实际推到的地方（见 `branch::push_target`），与状态一起刷新。菜单、提示
+    /// 「推送」当前分支实际推到的地方（见 `Git::sync_settings`），与状态一起刷新。菜单、提示
     /// 据此写明去向：它可能不是上游，例如配置了代码评审的引用。
     pub push_target: Option<String>,
     /// 拉取当前分支时是否配置为变基，与状态一起刷新；「拉取自…」的「变基」默认按它勾选。
@@ -427,8 +414,8 @@ pub(crate) struct GitState {
     /// 仓库配置的当前用户的邮箱（见 [`winc_editor::git::RecentHistory::me`]）；日志的作者筛选里
     /// 「我」按它筛选。没有读到时为空。
     pub(crate) my_email: String,
-    /// 读作者时的仓库和它的 `HEAD`：换了仓库或 `HEAD` 动过（提交、拉取、切换）时重读。
-    authors_for: Option<(PathBuf, Option<String>)>,
+    /// 上次读取作者时的提交号。切换仓库时清空。
+    authors_for: Option<String>,
     /// 已经读过 `git` 版本的仓库：每个仓库每次运行只读一次，不随每次刷新多运行一条命令。
     version_read: HashSet<PathBuf>,
     /// 开着的 Git 输出标签已经显示到记录的第几个字节（见 `winc_editor::git::output_snapshot`）；
@@ -554,21 +541,33 @@ impl GitState {
         }
     }
 
+    /// 仓库或 Git 程序更换后，旧任务即使已经发回结果也不能覆盖新状态。
+    fn cancel_refresh(&mut self) {
+        if let Some(cancel) = self.running.take() {
+            cancel.cancel();
+            (self.sender, self.receiver) = channel();
+        }
+        if let Some(cancel) = self.line_counts_running.take() {
+            cancel.cancel();
+            self.line_counts_done = Arc::default();
+        }
+        self.tool = SharedGit::default();
+        self.again = false;
+        self.refresh_due = None;
+        self.config_wanted = false;
+    }
+
     /// 停止正在运行的刷新并清空状态。
     ///
     /// 未找到 `git` 的结论同样清除，下次重新查找。
     fn clear(&mut self) {
-        if let Some(cancel) = self.running.take() {
-            cancel.cancel();
-        }
-        self.again = false;
+        self.cancel_refresh();
         self.conflict_preview = None;
         self.recheck_due = None;
         self.refs_wanted = false;
         self.root = None;
         self.push_preview = Arc::default();
         self.transfer_commits = Arc::default();
-        self.tool.forget();
         self.status = None;
         self.branches.clear();
         self.tags.clear();
@@ -600,9 +599,8 @@ impl App {
         self.config.git_enabled.unwrap_or(false)
     }
 
-    /// 处理目录监视报告的变化 `changes`：`rescan` 或 `git` 为真时刷新状态和分支，否则仅当
-    /// `paths` 中有位于仓库内且未被忽略的路径时刷新状态。没有当前仓库或当前仓库已删除时改为
-    /// 重新查找仓库。
+    /// 目录监视中只有索引或工作区文件变化时刷新状态，引用或配置变化时一并读取分支。
+    /// 没有当前仓库或当前仓库已删除时改为重新查找仓库。
     ///
     /// 是否被忽略以 `git` 上次给出的忽略列表为准（[`GitState::is_ignored`]）。该列表只含未跟踪的
     /// 路径，因此已跟踪的文件即使匹配忽略规则，其改动仍然触发刷新。不在列表中的新文件触发一次
@@ -612,6 +610,7 @@ impl App {
             ref paths,
             rescan,
             git,
+            git_index_only,
             repository,
             git_config,
         } = *changes;
@@ -636,10 +635,8 @@ impl App {
         };
         let other = self.git.touches_other_repository(paths, root);
         if rescan || git {
-            self.git.refs_wanted = true;
-            if rescan || git_config {
-                self.git.config_wanted = true;
-            }
+            self.git.refs_wanted |= rescan || !git_index_only;
+            self.git.config_wanted |= rescan || git_config;
             self.schedule_git_refresh();
         } else if paths
             .iter()
@@ -675,15 +672,11 @@ impl App {
     pub(super) fn git_refresh(&mut self) {
         self.git.refs_wanted = true;
         self.git.config_wanted = true;
-        self.git.refresh_due = None;
         self.git_refresh_status();
     }
 
-    /// 只刷新状态，分支与储藏列表保持不变。
-    ///
-    /// 分支与储藏只随 `.git` 中的内容变化（目录监视报告 `git`，或 winc 自身执行的 Git 操作），
-    /// 这些情况都经由 [`App::git_refresh`]。工作区中每保存一次文件只运行一个 `status` 进程，
-    /// 不运行 `for-each-ref` 和 `stash list`。
+    /// 刷新状态。普通保存、暂存不重读引用；发现分支或提交已变化时一并刷新，
+    /// 避免先于监视通知读取新状态后错过分支配置的更新。
     pub(super) fn git_refresh_status(&mut self) {
         let Some(root) = self.git.root.clone() else {
             return;
@@ -692,22 +685,21 @@ impl App {
             self.git.again = true;
             return;
         }
+        self.git.refresh_due = None;
         self.git.recheck_due = Some(Instant::now() + STATUS_RECHECK);
         // 尚未读取到状态时（刚打开、上次出错）同样没有分支列表，因此一并读取。
         let first = self.git.status.is_none();
         let refs = std::mem::take(&mut self.git.refs_wanted) || first;
         let read_config = refs && (std::mem::take(&mut self.git.config_wanted) || first);
-        let prev_head = self.git.status.as_ref().map(|s| s.head.clone());
+        let prev_head = self.git.status.as_ref().and_then(|s| s.head.clone());
+        let prev_oid = self.git.status.as_ref().and_then(|s| s.oid.clone());
         let cancel = Cancel::default();
         self.git.running = Some(cancel.clone());
         let sender = self.git.sender.clone();
-        let read_version = !self.git.old_git_warned && self.git.version_read.insert(root.clone());
-        let head = self.git.status.as_ref().and_then(|s| s.oid.clone());
-        let authors_key = (root.clone(), head);
-        let read_authors = self.git.authors_for.as_ref() != Some(&authors_key);
-        if read_authors {
-            self.git.authors_for = Some(authors_key);
-        }
+        let read_version =
+            refs && !self.git.old_git_warned && !self.git.version_read.contains(&root);
+        let authors_for = self.git.authors_for.clone();
+        let my_email = self.git.my_email.clone();
         // 上次未找到 `git` 时本次在后台重新查找（用户可能刚安装）。
         self.spawn_git(UserEvent::GitStatus, move |tool| {
             let usable = |git: Git| git.reaches(&root).then_some(git);
@@ -715,81 +707,36 @@ impl App {
             let missing = tool.is_err();
             let (status, refs) = match &tool {
                 Err(e) => (Err(e.to_string()), None),
-                Ok(git) if !refs => (git.status(&root, &cancel), None),
-                // 各项互不依赖，同时读取；低频仓库配置仅在首次、手动刷新或 `.git/config` 变动时
-                // 读取，避免多 Agent 并发写工作树时每次刷新拉起十余个冗余子进程。
-                Ok(git) => std::thread::scope(|scope| {
+                Ok(git) => {
                     let (root, cancel) = (&root, &cancel);
                     // 先读状态：其中对仓库配置的检查结果会被记住，随后同时进行的各项直接使用，
                     // 不各自再检查一遍。
                     let status = git.status(root, cancel);
-                    let Ok(status_ok) = &status else {
-                        return (status, None);
-                    };
-                    let branch_changed = prev_head.as_ref() != Some(&status_ok.head);
-                    let read_push = read_config || branch_changed;
-                    // 收敛为最多 4 路并发工作线程，避免首次打开 Linux 内核等大仓库时瞬间拉起十余个
-                    // `git` 子进程打满磁盘 I/O 与 CPU。
-                    let primary = scope.spawn(|| {
-                        let branches = git.branches(root, cancel).unwrap_or_default();
-                        let worktrees = git.worktrees(root, cancel).ok();
-                        (branches, worktrees)
+                    let refs = status.as_ref().ok().and_then(|status_ok| {
+                        let branch_changed = prev_head != status_ok.head;
+                        let identity_changed = my_email != status_ok.user_email;
+                        if cancel.is_cancelled()
+                            || (!refs
+                                && !branch_changed
+                                && !identity_changed
+                                && prev_oid == status_ok.oid)
+                        {
+                            return None;
+                        }
+                        let read_authors =
+                            first || identity_changed || authors_for != status_ok.oid;
+                        Some(Refs::read(
+                            git,
+                            root,
+                            cancel,
+                            status_ok,
+                            read_config || branch_changed,
+                            read_version,
+                            read_authors,
+                        ))
                     });
-                    let secondary = scope.spawn(|| {
-                        let stashes = git.stashes(root, cancel).unwrap_or_default();
-                        let recent_branches = git.recent_branches(root, cancel).unwrap_or_default();
-                        let tags = git.tags(root, cancel).unwrap_or_default();
-                        (stashes, recent_branches, tags)
-                    });
-                    let config_worker = (read_push || read_config).then(|| {
-                        scope.spawn(move || {
-                            let push_target = read_push.then(|| branch::push_target(git, root));
-                            let config = read_config.then(|| RepoConfig {
-                                remotes: git.remotes(root, cancel).unwrap_or_default(),
-                                remote_list: git.remote_list(root, cancel).unwrap_or_default(),
-                                publish_remote: git.publish_target(root, None).ok(),
-                                pull_rebase: git.pull_rebases(root) == Some(true),
-                                common_dir: git.common_dir(root, cancel).ok(),
-                                template: git.commit_template(root, cancel),
-                            });
-                            (push_target, config)
-                        })
-                    });
-                    let meta_worker = (read_version || read_authors).then(|| {
-                        scope.spawn(|| {
-                            let version = read_version.then(|| git.version(root, cancel)).flatten();
-                            let history = read_authors
-                                .then(|| {
-                                    let (commits, own) =
-                                        (commit::AUTHOR_COMMITS, commit::OWN_MESSAGES);
-                                    git.recent_history(root, commits, own).ok()
-                                })
-                                .flatten();
-                            (version, history)
-                        })
-                    });
-                    let (branches, worktrees) = primary.join().unwrap_or_default();
-                    let (stashes, recent_branches, tags) = secondary.join().unwrap_or_default();
-                    let (push_target, config) = config_worker
-                        .and_then(|h| h.join().ok())
-                        .unwrap_or((None, None));
-                    let (version, history) = meta_worker
-                        .and_then(|h| h.join().ok())
-                        .unwrap_or((None, None));
-                    let refs = Refs {
-                        branches,
-                        tags,
-                        push_target,
-                        config,
-                        stashes,
-                        recent_branches,
-                        worktrees,
-                        home: winc_editor::wsl::home_dir(root),
-                        version,
-                        history,
-                    };
-                    (status, Some(refs))
-                }),
+                    (status, refs)
+                }
             };
             let _ = sender.send(Outcome {
                 root,
@@ -873,17 +820,16 @@ impl App {
             self.git.running = None;
             // 这份状态读取于暂存的操作写完之前：不采用，随后重新读取。
             if self.git.commit.outdates_status() {
-                self.git.refs_wanted |= outcome.refs.is_some();
+                if let Some(refs) = outcome.refs {
+                    self.git.refs_wanted = true;
+                    self.git.config_wanted |= refs.config.is_some();
+                }
                 reread = true;
                 continue;
             }
             let had_refs = outcome.refs.is_some();
             match outcome.status {
-                Ok(mut status) => {
-                    // 新的行数统计完成之前沿用上一次的结果，数字不会先消失再出现。
-                    if let Some(old) = &self.git.status {
-                        status.line_counts = old.line_counts.clone();
-                    }
+                Ok(status) => {
                     // `HEAD`、分支或标签变化（提交、切换、新建、删除）时，重新读取已打开的日志。
                     let head_moved = self
                         .git
@@ -929,7 +875,7 @@ impl App {
                         self.git_count_lines();
                     }
                     self.carry_checks_in();
-                    self.begin_commit_shift(old, rows);
+                    self.carry_commit_rows(old, rows);
                     if let Some(refs) = outcome.refs {
                         let before = std::mem::replace(&mut self.git.branches, refs.branches);
                         self.prune_favorite_branches();
@@ -937,22 +883,31 @@ impl App {
                         self.git.tags = refs.tags;
                         self.git.recent_branches = refs.recent_branches;
                         self.git.refs_version += 1;
-                        if let Some(push_target) = refs.push_target {
-                            self.git.push_target = push_target;
-                        }
                         if let Some(cfg) = refs.config {
-                            self.git.remotes = cfg.remotes;
-                            self.git.remote_list = cfg.remote_list;
-                            self.git.publish_remote = cfg.publish_remote;
-                            self.git.pull_rebase = cfg.pull_rebase;
+                            self.git.remotes = cfg.sync.remotes;
+                            self.git.remote_list = cfg.sync.remote_list;
+                            self.git.publish_remote = cfg.sync.publish_remote;
+                            self.git.pull_rebase = cfg.sync.pull_rebase;
+                            self.git.push_target = cfg.sync.destination.map(|(remote, target)| {
+                                if target.starts_with("refs/") {
+                                    target
+                                } else {
+                                    format!("{remote}/{target}")
+                                }
+                            });
                             self.git.commit.set_template(cfg.template);
                             if let Some(watcher) = &mut self.disk.watcher {
                                 watcher.watch_git_dir(cfg.common_dir.as_deref());
                             }
                         }
                         self.git.home = refs.home;
+                        if refs.version.is_some() {
+                            self.git.version_read.insert(outcome.root.clone());
+                        }
                         self.warn_old_git(refs.version);
                         if let Some(history) = refs.history {
+                            self.git.authors_for =
+                                self.git.status.as_ref().and_then(|s| s.oid.clone());
                             self.git.authors = history.authors;
                             self.git.own_messages = history.own;
                             self.git.my_email = history.me;

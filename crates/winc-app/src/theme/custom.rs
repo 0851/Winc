@@ -159,8 +159,6 @@ fn apply_colors(tokens: &mut Tokens, value: &Json, problems: &mut Vec<String>) {
                 tokens.gutter[i] = c;
             }),
             "git" => {
-                let prev_added = tokens.git[1];
-                let prev_untracked = tokens.git[4];
                 apply_group(&GIT_KEYS, value, &path, problems, |i, c| {
                     tokens.git[i] = c;
                 });
@@ -168,7 +166,6 @@ fn apply_colors(tokens: &mut Tokens, value: &Json, problems: &mut Vec<String>) {
                 if value
                     .as_object()
                     .is_some_and(|m| m.contains_key("added") && !m.contains_key("untracked"))
-                    && prev_untracked == prev_added
                 {
                     tokens.git[4] = tokens.git[1];
                 }

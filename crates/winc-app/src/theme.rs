@@ -398,6 +398,12 @@ const fn shade(mark: Color, card: Color, dark: bool) -> DiffShade {
 }
 
 impl Palette {
+    /// 提交图车道与仓库标记共用的颜色顺序，首色为蓝色。
+    pub(crate) fn git_lane(&self, color: u8) -> Color {
+        const ORDER: [usize; 10] = [6, 3, 0, 7, 4, 1, 8, 5, 2, 9];
+        self.badges[ORDER[color as usize % ORDER.len()] % self.badges.len()].0
+    }
+
     /// 按基本颜色 `t` 算出整套配色。
     ///
     /// 深色主题在卡片上叠白、浅色主题叠黑，得到悬停、选中、边线、当前行这些层次；两边的浓度

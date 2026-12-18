@@ -149,6 +149,7 @@ impl App {
         }
         let picker = &mut self.overlays.picker;
         picker.places = None;
+        picker.log_choices = None;
         picker.branch_rows = None;
         picker.location_rows = None;
         picker.folders = false;

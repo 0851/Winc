@@ -1070,6 +1070,14 @@ impl App {
                 self.pin_places();
                 return;
             }
+            Key::Named(NamedKey::Enter) if self.overlays.picker.log_choices.is_some() => {
+                self.apply_log_choices();
+                return;
+            }
+            Key::Named(NamedKey::Tab) if self.overlays.picker.log_choices.is_some() => {
+                self.toggle_log_choice();
+                return;
+            }
             Key::Named(NamedKey::Enter) => {
                 self.picker_accept();
                 return;

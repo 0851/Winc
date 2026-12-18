@@ -285,10 +285,9 @@ impl App {
             MenuCommand::FormRemote(i) => {
                 MenuLabel::plain(self.git.remotes.get(i).map_or("", String::as_str))
             }
-            MenuCommand::LogRepo(_)
-            | MenuCommand::LogAuthor(1..)
-            | MenuCommand::LogSince(1..)
-            | MenuCommand::LogPath(1..) => MenuLabel::plain(&self.log_filter_label(command)),
+            MenuCommand::LogSince(days @ 1..) => {
+                MenuLabel::plain(&crate::app::git::log::since_label(days))
+            }
             MenuCommand::GitBranch(..)
             | MenuCommand::GitFetch
             | MenuCommand::GitPush
@@ -350,7 +349,11 @@ impl App {
                 }
             }
             _ => {
-                let branch = self.current_branch_label();
+                let branch = if in_log && self.active_log_root() != self.git.root.as_deref() {
+                    "HEAD".to_owned()
+                } else {
+                    self.current_branch_label()
+                };
                 MenuLabel::plain(&t!("menu-log-cherry-pick-onto", branch = branch))
             }
         }

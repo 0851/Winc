@@ -11,7 +11,9 @@ impl App {
 
     /// 设置的 `git` 程序（`git.path`）变化后重新查找 `git`，并刷新一次。
     pub(in crate::app) fn git_program_changed(&mut self) {
-        self.git.tool.forget();
+        self.git.cancel_refresh();
+        self.git.authors_for = None;
+        self.git.version_read.clear();
         self.git_refresh();
     }
 

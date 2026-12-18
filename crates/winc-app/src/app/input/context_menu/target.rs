@@ -183,8 +183,8 @@ pub enum MenuTarget {
     RunConfigs,
     /// 终端面板标签栏上可选的 shell。
     TerminalShells,
-    /// 提交视图改动列表里的一个文件。
-    CommitFile(PathBuf),
+    /// 弹出菜单时的仓库和选区，后续刷新不改变命令目标。
+    CommitFile(PathBuf, Vec<PathBuf>),
     /// 提交视图改动列表里的一个分组标题行（勾选式下管理自定义变更列表）：仓库根目录与分组。
     CommitGroup(PathBuf, crate::app::CommitGroup),
     /// 提交视图中一个仓库的标题行（含「没有更改的仓库」下的各行）：该仓库的根目录。
@@ -206,16 +206,10 @@ pub enum MenuTarget {
         Vec<winc_backend::remote::PortForward>,
         Vec<winc_config::ForwardPort>,
     ),
-    /// 日志标题栏的「仓库」下拉（多仓库时显示）。
-    LogRepo,
-    /// 日志标题栏的「作者」下拉。
-    LogAuthor,
+    /// 日志标题栏的日期筛选。
+    LogDate,
     /// 日志标题栏的「⋯」：显示哪几列。
     LogColumns,
-    /// 日志标题栏的「日期」下拉。
-    LogDate,
-    /// 日志标题栏的「路径」下拉。
-    LogPath,
     /// 日志里的一个提交（完整的提交号）。
     LogCommit(String),
     /// 日志里选中的一段提交（完整的提交号，新的在前）。

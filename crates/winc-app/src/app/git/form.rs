@@ -51,8 +51,6 @@ pub(crate) enum FormKind {
     GoToRevision,
     /// 把 Git 日志中的提交 `commit` 与输入的提交号、分支名或标签名比较。
     CompareRevision { commit: String },
-    /// 按路径筛选 Git 日志：输入相对仓库根目录的路径或通配。
-    LogPath,
     /// 手动添加仓库：输入仓库中一个目录的路径，绝对路径或相对于打开的目录。
     AddRepository,
     /// 为指定的最近目录或项目设置别名。
@@ -119,7 +117,6 @@ impl FormKind {
             FormKind::ForwardPort(target) => Some(QuestionView::forward_port(target.as_str())),
             FormKind::GoToRevision => Some(QuestionView::go_to_revision()),
             FormKind::CompareRevision { commit } => Some(QuestionView::compare_revision(commit)),
-            FormKind::LogPath => Some(QuestionView::log_path()),
             FormKind::AddRepository => Some(QuestionView::add_repository()),
             FormKind::RenameGroup(_) => Some(QuestionView::rename_group()),
             FormKind::Worktree
@@ -560,18 +557,6 @@ impl App {
                 base_enabled: false,
                 dir: None,
             },
-            FormKind::LogPath => {
-                let path = dialog.name.text().trim();
-                FormPlan {
-                    problem: None,
-                    problem_in: None,
-                    confirm: t!("git-log-path-button"),
-                    enabled: !path.is_empty(),
-                    base: String::new(),
-                    base_enabled: false,
-                    dir: None,
-                }
-            }
             FormKind::Question(prompt, _) => FormPlan {
                 problem: None,
                 problem_in: None,
@@ -828,16 +813,6 @@ impl App {
             }
             return;
         }
-        if matches!(dialog.kind, FormKind::LogPath) {
-            // 写成相对仓库根目录的样子：开头的 `./`、`/` 和末尾的 `/` 去掉。
-            let text = dialog.name.text().trim();
-            let path = text.trim_start_matches("./").trim_matches('/').to_owned();
-            self.close_form_dialog();
-            if !path.is_empty() {
-                self.toggle_log_path(path);
-            }
-            return;
-        }
         // 须在发起操作前记录编号：没有窗口时（测试中）后台操作会同步完成。
         let next = self.git.branch.started + 1;
         let kind = dialog.kind.clone();
@@ -865,7 +840,6 @@ impl App {
             | FormKind::GoToRevision
             | FormKind::CompareRevision { .. }
             | FormKind::RenameGroup(_)
-            | FormKind::LogPath
             | FormKind::AddRepository => {}
             FormKind::Clone(_) => self.submit_clone(),
             FormKind::Transfer(form) => {

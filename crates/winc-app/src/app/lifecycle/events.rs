@@ -791,7 +791,11 @@ impl App {
                 let (doc, dir, text) = *approved;
                 self.latex_rc_approved(doc, &dir, &text);
             }
-            UserEvent::GitLogConfirmed(op) => self.run_log_confirmed(op),
+            UserEvent::GitLogConfirmed(root, op) => {
+                if self.git.root.as_ref() == Some(&root) {
+                    self.run_log_confirmed(op);
+                }
+            }
             UserEvent::GitRemoveWorktree(path, branch) => self.remove_worktree_now(&path, branch),
             UserEvent::GitOpenWorktree(path, new, remember) => {
                 self.open_worktree_chosen(&path, new, remember);

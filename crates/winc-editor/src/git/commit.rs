@@ -176,29 +176,37 @@ impl Git {
     pub fn recent_history(
         &self,
         root: &Path,
+        status: &Status,
         commits: usize,
         own: usize,
+        cancel: &Cancel,
     ) -> Result<RecentHistory, String> {
         use std::collections::HashSet;
 
-        let cancel = Cancel::default();
-        let mut command = self.command(root);
-        command.args(["config", "user.email"]);
-        let me = self
-            .run(&mut command, STATUS_TIMEOUT, &cancel)
-            .unwrap_or_default();
-        let me = String::from_utf8_lossy(&me).trim().to_lowercase();
+        let me = &status.user_email;
         let mut history = RecentHistory {
             me: me.clone(),
             ..RecentHistory::default()
+        };
+        let Some(oid) = &status.oid else {
+            return Ok(history);
         };
 
         // 只扫描最近 `commits` 条非合并提交的哈希与作者（不拉取可能长达数 MB 的 `%B`），
         // 避免在百万提交大仓库里因 `--author` 找不到匹配而向历史深处扫描全库。
         let mut command = self.command(root);
         let count = format!("--max-count={commits}");
-        command.args(["log", "--no-merges", "--format=%H%x00%aN <%aE>", &count]);
-        let stdout = self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+        // 锚定读取状态时的提交，避免切换分支时把新分支历史写入旧提交的缓存。
+        command.args([
+            "log",
+            "--no-merges",
+            "--format=%H%x00%aN <%aE>",
+            &count,
+            "--end-of-options",
+            oid,
+            "--",
+        ]);
+        let stdout = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
         let me_suffix = (!me.is_empty()).then(|| format!("<{me}>"));
         let mut seen_authors: HashSet<String> = HashSet::new();
         let mut own_oids: Vec<String> = Vec::new();
@@ -229,7 +237,7 @@ impl Git {
             let mut command = self.command(root);
             command.args(["show", "-s", "--format=%B%x1e", "--end-of-options"]);
             command.args(&own_oids);
-            if let Ok(stdout) = self.run(&mut command, STATUS_TIMEOUT, &cancel) {
+            if let Ok(stdout) = self.run(&mut command, STATUS_TIMEOUT, cancel) {
                 let mut seen_own: HashSet<String> = HashSet::new();
                 for record in String::from_utf8_lossy(&stdout).split('\x1e') {
                     let message = record.trim_start_matches('\n').trim_end();
