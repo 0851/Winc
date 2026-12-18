@@ -75,6 +75,9 @@ common-dialog-track-remote = Track Selected Remote Branch
 common-dialog-upstream-hint = Upstream: {$upstream}
 common-dialog-no-upstream-hint = No upstream
 common-dialog-creating = Creating…
+common-dialog-error-title = Error Details
+common-dialog-error-details = Details
+common-dialog-copy-error = Copy Error
 
 ## Move to the Applications folder
 

@@ -46,7 +46,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     } else {
         regular
     };
-    let width = widened.min(window.w - 32.0).max(160.0).round();
+    // 向上取整，避免本来放得下的一行因少了不足一个像素而再次折行。
+    let width = widened.ceil().min(window.w - 32.0).max(160.0);
     let text_w = width - 2.0 * PAD;
 
     let message: Vec<String> = lines(frame, size, &alert.message, text_w);

@@ -60,6 +60,31 @@ fn titles(app: &App) -> Vec<String> {
 }
 
 #[test]
+fn connection_error_details_preserve_the_output_and_the_form() {
+    let mut app = blank_app(true);
+    app.open_connect_dialog("user@devbox", "22", false);
+    let error = "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n\
+                 @         WARNING: UNPROTECTED PRIVATE KEY FILE!          @\n\
+                 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n\
+                 Permissions 0644 for 'id_test' are too open.\n\
+                 This private key will be ignored.\n\
+                 user@devbox: Permission denied (publickey).";
+    app.overlays.form_dialog.as_mut().unwrap().error = Some(error.into());
+    shoot_if_asked(&mut app, "ssh-error");
+    let (_, details) = app.dialog_layout().error.unwrap();
+    app.click_form_dialog(details.x + 1.0, details.y + 1.0);
+    shoot_if_asked(&mut app, "ssh-details");
+    assert!(app.alert_key(&winit::keyboard::Key::Character("c".into()), true));
+    assert_eq!(app.clipboard.copied.as_deref(), Some(error));
+    assert_eq!(
+        app.overlays.form_dialog.as_ref().unwrap().name.text(),
+        "user@devbox"
+    );
+    typed(&mut app, "2");
+    assert!(app.overlays.form_dialog.as_ref().unwrap().error.is_none());
+}
+
+#[test]
 fn a_folder_on_a_connected_host_opens_as_the_workspace() {
     let _connections = remote_test();
     let dir = sample_folder("remote-open").canonicalize().unwrap();
@@ -104,6 +129,11 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
     assert_eq!(dialog(&app), (false, None, None));
     app.edit_field(|field| field.insert("bad host"));
     assert_eq!(dialog(&app), (false, Some("主机名无效".to_owned()), None));
+    // 超出端口范围时不能回退到默认端口。
+    app.open_connect_dialog("winc-test.invalid", "65536", false);
+    let plan = app.form_plan(app.overlays.form_dialog.as_ref().unwrap());
+    assert!(!plan.enabled);
+    assert_eq!(plan.problem_in, Some(crate::layout::DialogPart::Second));
     // 连接失败：对话框留着，原因写在里面，改了可以再连。（测试环境中没有可上传的服务程序。）
     app.open_connect_dialog("winc-test.invalid", "22022", true);
     let (enabled, problem, error) = dialog(&app);
