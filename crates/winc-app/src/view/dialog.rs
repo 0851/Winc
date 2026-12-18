@@ -90,36 +90,30 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let remote_base = app.branch_remote_base(dialog).map(str::to_owned);
     let (running, error, focus) = (dialog.running.is_some(), dialog.error.clone(), dialog.focus);
     let empty = dialog.name.text().trim().is_empty();
-    // 推送、拉取对话框：当前分支、会送出或带来的提交的标题和提交数。
-    let push = match &dialog.kind {
-        FormKind::Transfer(form) => Some((form.branch.clone(), form.subjects.clone(), form.total)),
-        _ => None,
-    };
-    let upto = match &dialog.kind {
-        FormKind::Transfer(form) => match &form.source {
-            PushSource::Commit(oid) => Some(crate::app::git::log::short(oid)),
-            _ => None,
-        },
-        _ => None,
-    };
+    let transfer = matches!(dialog.kind, FormKind::Transfer(_));
     let pull = matches!(&dialog.kind, FormKind::Transfer(f) if f.direction == Direction::Pull);
-    let branch = push.as_ref().map_or("", |(branch, ..)| branch.as_str());
-    let (title, labels, placeholder) = match dialog.kind {
-        FormKind::Transfer(_) => (
-            match (pull, upto) {
-                (true, _) => t!("git-pull-form-title", branch = branch),
-                (false, Some(commit)) => {
-                    t!("git-push-form-title-upto", branch = branch, commit = commit)
-                }
-                (false, None) => t!("git-push-form-title", branch = branch),
-            },
-            [
-                t!("git-push-form-remote"),
-                t!("git-push-form-branch"),
-                t!("git-push-form-commits"),
-            ],
-            branch,
-        ),
+    let (title, labels, placeholder) = match &dialog.kind {
+        FormKind::Transfer(form) => {
+            let branch = form.branch.as_str();
+            let title = match &form.source {
+                _ if pull => t!("git-pull-form-title", branch = branch),
+                PushSource::Commit(oid) => t!(
+                    "git-push-form-title-upto",
+                    branch = branch,
+                    commit = crate::app::git::log::short(oid)
+                ),
+                _ => t!("git-push-form-title", branch = branch),
+            };
+            (
+                title,
+                [
+                    t!("git-push-form-remote"),
+                    t!("git-push-form-branch"),
+                    t!("git-push-form-commits"),
+                ],
+                Cow::Owned(form.branch.clone()),
+            )
+        }
         FormKind::Worktree => (
             t!("common-dialog-new-worktree").to_owned(),
             [
@@ -127,12 +121,12 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
                 t!("common-dialog-base"),
                 t!("common-dialog-location"),
             ],
-            t!("common-dialog-worktree-placeholder"),
+            Cow::Borrowed(t!("common-dialog-worktree-placeholder")),
         ),
         FormKind::Branch { .. } => (
             t!("common-dialog-new-branch").to_owned(),
             [t!("common-dialog-name"), t!("common-dialog-base"), ""],
-            t!("common-dialog-branch-placeholder"),
+            Cow::Borrowed(t!("common-dialog-branch-placeholder")),
         ),
         FormKind::Question(..)
         | FormKind::Remote { .. }
@@ -148,7 +142,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         FormKind::Clone(_) | FormKind::PluginGit(_) | FormKind::NewPlugin => {
             return draw_clone(app, frame, layout);
         }
-        FormKind::Rebase(ref form) if form.message_only() => {
+        FormKind::Rebase(form) if form.message_only() => {
             return draw_reword(app, frame, layout);
         }
         FormKind::Rebase(_) => return draw_rebase(app, frame, layout),
@@ -190,7 +184,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         layout.branch,
         DialogPart::Branch,
         &plan,
-        placeholder,
+        &placeholder,
     );
 
     // 基于：能选时右端一对上下小箭头，悬停铺浅色；签出已有的分支时没有起点可选，字是淡的。
@@ -215,46 +209,52 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     }
 
     for &(part, row) in &layout.options {
-        let (text, on) = match (part, push.is_some()) {
-            (DialogPart::Copy, true) if pull => (t!("git-pull-form-rebase"), copy),
-            (DialogPart::Copy, true) => (t!("git-push-form-tags"), copy),
-            (DialogPart::Track, true) => (t!("git-push-form-force"), track),
-            (DialogPart::NewWindow, true) => (t!("common-dont-ask"), new_window),
-            (DialogPart::Copy, false) => (t!("common-dialog-copy-ignored"), copy),
-            (DialogPart::NewWindow, false) => (t!("common-dialog-open-in-new-window"), new_window),
-            (DialogPart::Track, _) => (t!("common-dialog-track-remote"), track),
-            _ => (t!("common-dialog-checkout-after-create"), checkout),
+        let (text, on, hint) = match (part, transfer) {
+            (DialogPart::Copy, true) if pull => (
+                t!("git-pull-form-rebase"),
+                copy,
+                Some(Cow::Borrowed(t!("git-pull-form-rebase-hint"))),
+            ),
+            (DialogPart::Copy, true) => (
+                t!("git-push-form-tags"),
+                copy,
+                Some(Cow::Borrowed(t!("git-push-form-tags-hint"))),
+            ),
+            (DialogPart::Track, true) => (
+                t!("git-push-form-force"),
+                track,
+                Some(Cow::Borrowed(t!("git-push-form-force-hint"))),
+            ),
+            (DialogPart::NewWindow, true) => (t!("common-dont-ask"), new_window, None),
+            (DialogPart::Copy, false) => (
+                t!("common-dialog-copy-ignored"),
+                copy,
+                Some(Cow::Owned(
+                    app.config
+                        .git_worktree_copy
+                        .join(t!("common-list-separator")),
+                )),
+            ),
+            (DialogPart::NewWindow, false) => {
+                (t!("common-dialog-open-in-new-window"), new_window, None)
+            }
+            (DialogPart::Track, false) => {
+                let hint = remote_base.as_deref().map(|upstream| {
+                    if track {
+                        Cow::Owned(t!("common-dialog-upstream-hint", upstream = upstream))
+                    } else {
+                        Cow::Borrowed(t!("common-dialog-no-upstream-hint"))
+                    }
+                });
+                (t!("common-dialog-track-remote"), track, hint)
+            }
+            _ => (t!("common-dialog-checkout-after-create"), checkout, None),
         };
         let end = draw_check_option(app, frame, row, text, on);
-        if part == DialogPart::Track
-            && let Some(upstream) = remote_base.as_deref()
-        {
-            let hint = if track {
-                t!("common-dialog-upstream-hint", upstream = upstream)
-            } else {
-                t!("common-dialog-no-upstream-hint").to_owned()
-            };
-            let room = (row.right() - end - 8.0).max(0.0);
-            let hint = ellipsize(frame, &hint, app.fonts.ui_small, room);
-            ui_text_small(frame, app, end + 8.0, row, &hint, p.text_dim, card);
-        }
-        if part == DialogPart::Copy && push.is_some() {
-            // 名称后面淡淡地说明：推送的是本地的全部标签，变基把本地提交放到拉取的提交之后。
-            let hint = match pull {
-                true => t!("git-pull-form-rebase-hint"),
-                false => t!("git-push-form-tags-hint"),
-            };
-            ui_text_small(frame, app, end + 8.0, row, hint, p.text_dim, card);
-        }
-        if part == DialogPart::Copy && push.is_none() {
-            // 名称后面淡淡地跟着要复制的（配置 `git.worktreeCopy`）。
-            let globs = app
-                .config
-                .git_worktree_copy
-                .join(t!("common-list-separator"));
-            let room = (row.right() - end - 8.0).max(0.0);
-            let globs = ellipsize(frame, &globs, app.fonts.ui_small, room);
-            ui_text_small(frame, app, end + 8.0, row, &globs, p.text_dim, card);
+        if let Some(hint) = hint {
+            let x = end + 8.0;
+            let hint = ellipsize(frame, &hint, app.fonts.ui_small, (row.right() - x).max(0.0));
+            ui_text_small(frame, app, x, row, &hint, p.text_dim, row);
         }
     }
 
@@ -269,20 +269,27 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         hover,
     );
     // 会送出或带来的提交：每个标题一行，没有列出的写明个数。
-    if let Some((_, subjects, total)) = &push {
+    if let Some(FormKind::Transfer(form)) = app.overlays.form_dialog.as_ref().map(|d| &d.kind) {
         let block = layout.message;
         let line = |i: usize| {
             let y = block.y + i as f32 * crate::layout::QUESTION_LINE_H;
             Rect::new(block.x, y, block.w, crate::layout::QUESTION_LINE_H)
         };
+        let preview = form.commits.as_ref();
+        let subjects = preview.map_or(&[][..], |p| p.subjects.as_slice());
         for (i, subject) in subjects.iter().enumerate() {
             let text = ellipsize(frame, subject, app.fonts.ui_small, block.w);
             ui_text_small(frame, app, block.x, line(i), &text, p.text_muted, card);
         }
-        let rest = match (subjects.is_empty(), total - subjects.len().min(*total)) {
-            (true, 0) => Some(t!("git-push-form-nothing").to_owned()),
-            (_, 0) => None,
-            (_, more) => Some(t!("git-push-confirm-more", count = more)),
+        let rest = match preview {
+            None => Some(Cow::Borrowed(t!("git-log-loading-commits"))),
+            Some(p) if p.expected.is_none() => Some(Cow::Borrowed(t!("git-log-error"))),
+            Some(p) if p.total > subjects.len() => Some(Cow::Owned(t!(
+                "git-push-confirm-more",
+                count = p.total - subjects.len()
+            ))),
+            Some(_) if subjects.is_empty() => Some(Cow::Borrowed(t!("git-push-form-nothing"))),
+            _ => None,
         };
         if let Some(rest) = rest {
             let row = line(subjects.len());
@@ -292,7 +299,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 
     let (confirm, enabled) = match running {
         true if pull => (t!("git-pull-form-pulling"), false),
-        true if push.is_some() => (t!("git-push-form-pushing"), false),
+        true if transfer => (t!("git-push-form-pushing"), false),
         true => (t!("common-dialog-creating"), false),
         false => (plan.confirm, plan.enabled),
     };

@@ -34,7 +34,7 @@ pub use rebase::{RebaseAction, RebaseCommit, RebasePlan, RebaseStep, rebase_todo
 pub use remote::{
     CloneProgress, PluginTrees, Remote, TagTarget, repository_dir_name, valid_dir_name,
 };
-pub use sync::{Carried, MINIMUM_VERSION, Outgoing, Synced};
+pub use sync::{Carried, MINIMUM_VERSION, Outgoing, Synced, TransferPreview};
 pub use web::{Forge, WebRepo};
 mod discover;
 pub use discover::{
@@ -1135,44 +1135,6 @@ impl Git {
             root,
             &["push", "--set-upstream", "--end-of-options", remote, "HEAD"],
         )
-    }
-
-    /// 把 `head`（`HEAD` 或一个提交号）推送到远程 `remote` 的分支 `branch`；`tags` 为真时一并
-    /// 推送全部标签，`track` 为真时把它设为上游，`force` 为真时用 `--force-with-lease` 覆盖
-    /// 远程的分支。
-    ///
-    /// `branch` 以 `refs/` 开头时是完整的引用名，按原样推送：代码评审服务以推到
-    /// `refs/for/<目标分支>` 表示提交评审。
-    ///
-    /// # Errors
-    ///
-    /// `remote`、`branch` 以 `-` 开头，或 `git` 报错（被拒绝、需要认证）时返回原因。
-    pub fn push_to(
-        &self,
-        root: &Path,
-        (head, remote, branch): (&str, &str, &str),
-        tags: bool,
-        track: bool,
-        force: bool,
-    ) -> Result<String, String> {
-        self.require_trust(root)?;
-        if remote.starts_with('-') || branch.starts_with('-') {
-            return Err(winc_i18n::t!("git-push-no-remote").to_owned());
-        }
-        let spec = match branch.starts_with("refs/") {
-            true => format!("{head}:{branch}"),
-            false => format!("{head}:refs/heads/{branch}"),
-        };
-        let mut args = vec!["push"];
-        if tags {
-            args.push("--tags");
-        }
-        if track {
-            args.push("--set-upstream");
-        }
-        args.extend(force.then_some("--force-with-lease"));
-        args.extend(["--end-of-options", remote, &spec]);
-        self.operate(root, &args)
     }
 
     /// 返回发布分支 `branch`（`None` 时是当前分支）时使用的远程：优先取分支和仓库配置的推送

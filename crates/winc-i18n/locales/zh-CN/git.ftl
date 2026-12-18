@@ -383,7 +383,13 @@ git-undo-commit-confirm-button = 撤销提交
 git-force-push-confirm = 要强制推送「{ $branch }」吗？
 git-force-push-confirm-detail = 上游的 { $count } 个提交将被本地改写后的版本替换。若上游已有其他新提交，推送将被拒绝。
 git-force-push-confirm-button = 强制推送
-git-force-push-to-confirm-detail = 将用「{ $branch }」覆盖「{ $remote }」上的「{ $target }」。若它有你尚未获取的提交，推送会被拒绝。
+git-force-push-to-confirm = 要强制推送到「{ $remote }/{ $target }」吗？
+git-force-push-to-confirm-detail =
+    将用「{ $source }」覆盖远程分支，可能丢失远程独有的提交。
+    若远程分支与预览不符，Git 将拒绝推送。
+git-force-push-create-detail =
+    将从「{ $source }」创建远程分支。
+    若分支已存在，Git 将拒绝推送。
 git-push-confirm-publish-button = 发布
 git-push-confirm-review = 查看提交
 git-push-confirm-more = 另有 { $count } 个提交
@@ -399,7 +405,8 @@ git-push-form-branch = 分支
 git-push-form-commits = 提交
 git-push-form-tags = 推送标签
 git-push-form-tags-hint = 本地的全部标签
-git-push-form-force = 强制推送（--force-with-lease）
+git-push-form-force = 强制推送
+git-push-form-force-hint = --force-with-lease
 git-push-form-pushing = 正在推送…
 git-push-form-nothing = 没有新的提交
 git-push-form-branch-invalid = 分支名无效
