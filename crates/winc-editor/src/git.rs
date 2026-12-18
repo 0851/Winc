@@ -23,7 +23,9 @@ mod remote;
 mod sync;
 mod web;
 
-pub use blame::{Blame, BlameCommit, BlameFile, BlameOrigin, BlamePatch, BlamePreview};
+pub use blame::{
+    Blame, BlameCommit, BlameFile, BlameOrigin, BlamePatch, BlamePreview, BlameSource, BlameVersion,
+};
 pub use branch::BranchDeleted;
 pub use commit::RecentHistory;
 pub use contents::VersionContent;

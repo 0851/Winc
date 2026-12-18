@@ -80,7 +80,9 @@ impl App {
         if event.state != ElementState::Pressed {
             return;
         }
-        if self.lsp_tip_key(event) {
+        // 模态提示框先于下层的筛选、取色和拖动处理按键。
+        let cmd = self.command_held();
+        if self.alert_key(&event.logical_key, cmd) || self.lsp_tip_key(event) {
             return;
         }
         if self.overlays.color_picker.is_some() {
@@ -99,25 +101,13 @@ impl App {
         if event.logical_key == Key::Named(NamedKey::Escape) && self.close_log_refs_popover() {
             return;
         }
-        if self.preview.table_layout.filter_popover.is_some() {
-            let m = self.pointer.modifiers;
-            let cmd = if cfg!(target_os = "macos") {
-                m.super_key()
-            } else {
-                m.control_key()
-            };
-            if self.table_filter_key(&event.logical_key, cmd) {
-                return;
-            }
+        if self.preview.table_layout.filter_popover.is_some()
+            && self.table_filter_key(&event.logical_key, cmd)
+        {
+            return;
         }
         self.dismiss_hover_card();
 
-        let m = self.pointer.modifiers;
-        let cmd = if cfg!(target_os = "macos") {
-            m.super_key()
-        } else {
-            m.control_key()
-        };
         let base = self.key_base(event);
         let stroke = self.stroke_of(
             &event.logical_key,
@@ -161,8 +151,7 @@ impl App {
             self.dismiss_hint();
             self.dismiss_lsp_hover();
         }
-        // 窗口内的提示框、菜单打开时，按键只给它们。
-        if self.alert_key(&event.logical_key, cmd) || self.popup_key(event) {
+        if self.popup_key(event) {
             return;
         }
         // 就地重命名时回车确认、`Esc` 取消，先于 Vim 层和键位表。
