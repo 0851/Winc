@@ -190,6 +190,8 @@ pub enum Setting {
     NewFileOnDoubleClick,
     /// 记住窗口大小和位置。
     RestoreWindow,
+    /// 窗口中已打开目录时再打开另一个目录的默认位置（`editor.openFolderInNewWindow`）。
+    OpenFolderInNewWindow,
     /// 从窗口外打开的不在任何窗口目录中的文件不加入当前窗口（`editor.openFilesInNewWindow`）。
     OpenFilesInNewWindow,
     /// 播放界面的过渡动画。

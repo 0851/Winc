@@ -118,6 +118,7 @@ impl SettingsPage {
                 // 「随最后一个窗口退出」只在 macOS 上列出：其他平台上关闭最后一个窗口总是退出。
                 let mut window = vec![
                     S::RestoreWindow,
+                    S::OpenFolderInNewWindow,
                     S::OpenFilesInNewWindow,
                     S::CloseWhenEmpty,
                     S::ConfirmClose,
@@ -621,6 +622,7 @@ impl Setting {
             | S::RestoreFolder
             | S::StartupView
             | S::RestoreWindow
+            | S::OpenFolderInNewWindow
             | S::OpenFilesInNewWindow
             | S::RecordRecentFolders
             | S::RecordRecentFiles => SettingsPage::General,

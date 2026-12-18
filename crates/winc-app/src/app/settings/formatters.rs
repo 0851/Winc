@@ -704,6 +704,7 @@ impl App {
             | Setting::CopyRelativePathSeparator
             | Setting::AiProtocol
             | Setting::AiCommitPrompt
+            | Setting::OpenFolderInNewWindow
             | Setting::DropFolder
             | Setting::TreeSortOrder
             | Setting::FindInFiles
@@ -743,6 +744,7 @@ impl App {
                     }
                     Setting::AiProtocol => MenuTarget::AiProtocol,
                     Setting::GitLogPlacement => MenuTarget::LogPlacement,
+                    Setting::OpenFolderInNewWindow => MenuTarget::OpenFolderIn,
                     Setting::DropFolder => MenuTarget::DropFolder,
                     Setting::TreeSortOrder => MenuTarget::TreeSortOrder,
                     Setting::FindInFiles => MenuTarget::SearchStyle,

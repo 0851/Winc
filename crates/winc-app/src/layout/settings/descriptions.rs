@@ -99,6 +99,7 @@ impl Setting {
             Setting::RenameOnTabClick => Some(t!("settings-rename-on-tab-click-desc")),
             Setting::NewFileOnDoubleClick => Some(t!("settings-new-file-on-double-click-desc")),
             Setting::RestoreWindow => Some(t!("settings-restore-window-desc")),
+            Setting::OpenFolderInNewWindow => Some(t!("settings-open-folder-in-new-window-desc")),
             Setting::OpenFilesInNewWindow => Some(t!("settings-open-files-in-new-window-desc")),
             Setting::Animations => Some(t!("settings-animations-desc")),
             Setting::SmoothScrolling => Some(t!("settings-smooth-scrolling-desc")),

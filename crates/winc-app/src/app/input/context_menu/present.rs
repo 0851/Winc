@@ -260,6 +260,9 @@ impl App {
             MenuTarget::SearchStyle => (0..winc_config::SearchStyle::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::SearchStyle(i), true))
                 .collect(),
+            MenuTarget::OpenFolderIn => (0..crate::layout::OPEN_FOLDER_CHOICES.len())
+                .map(|i| MenuEntry::Item(MenuCommand::OpenFolderIn(i), true))
+                .collect(),
             MenuTarget::DropFolder => (0..winc_config::FolderDrop::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::DropFolder(i), true))
                 .collect(),
@@ -1221,6 +1224,7 @@ impl App {
                 | MenuTarget::AiProtocol
                 | MenuTarget::Proxy
                 | MenuTarget::LogPlacement
+                | MenuTarget::OpenFolderIn
                 | MenuTarget::DropFolder
                 | MenuTarget::TreeSortOrder
                 | MenuTarget::SearchStyle
@@ -1258,6 +1262,7 @@ impl App {
             MenuTarget::AiProtocol => Some(Setting::AiProtocol),
             MenuTarget::Proxy => Some(Setting::Proxy),
             MenuTarget::LogPlacement => Some(Setting::GitLogPlacement),
+            MenuTarget::OpenFolderIn => Some(Setting::OpenFolderInNewWindow),
             MenuTarget::DropFolder => Some(Setting::DropFolder),
             MenuTarget::TreeSortOrder => Some(Setting::TreeSortOrder),
             MenuTarget::SearchStyle => Some(Setting::FindInFiles),
