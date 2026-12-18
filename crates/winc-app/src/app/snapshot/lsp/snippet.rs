@@ -204,6 +204,26 @@ fn completion_filter_starts_at_the_item_edit_range() {
     }
 }
 
+/// 编辑范围早于当前标识符起点且筛选文字不含该前导符时（如 `clangd` 把 `p.` 改为 `p->member`），
+/// 仍按成员名筛选，并在接受时替换原运算符。
+#[test]
+fn completion_near_cursor_edit_filters_by_member_and_replaces_operator() {
+    let item = r#"{"label":" member","filterText":"member","textEdit":{"range":{"start":{"line":0,"character":1},"end":{"line":0,"character":2}},"newText":"->member"}}"#;
+    let (mut app, dir, _) = fixture("lsp-filter-near-cursor", item, None);
+    app.jump_to(0, 0, 0);
+    app.run(Command::Insert("p.\n".into()));
+    app.jump_to(0, 2, 0);
+    app.show_lsp_completion();
+    wait_for(&mut app, |app| app.preview.markdown.suggest.hits.len() == 1);
+    app.run(Command::Insert("m".into()));
+    app.lsp_feature_tick(Instant::now());
+    assert_eq!(app.preview.markdown.suggest.hits.len(), 1);
+    paint(&mut app);
+    assert!(app.suggest_key(&Key::Named(NamedKey::Tab)));
+    assert!(text(&app).starts_with("p->member\n"), "{}", text(&app));
+    finish_server_fixture(app, dir);
+}
+
 #[test]
 fn tab_prefers_the_current_snippet_unless_a_server_item_was_selected() {
     let (mut app, dir, _) = fixture("snippet-tab-selection", r#"{"label":"mainland"}"#, None);
