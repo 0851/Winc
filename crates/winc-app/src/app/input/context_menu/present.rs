@@ -198,7 +198,7 @@ impl App {
         self.open_context_menu(target, (x, y));
     }
 
-    /// 为 `target` 生成菜单项，并在窗口坐标 `at`（逻辑像素）处弹出系统菜单。
+    /// 为 `target` 生成菜单项，并在窗口坐标 `at`（逻辑像素）处弹出菜单。
     ///
     /// 目标文档已不存在时不弹出。
     pub(in crate::app) fn open_context_menu(&mut self, target: MenuTarget, at: (f32, f32)) {
@@ -1138,10 +1138,7 @@ impl App {
                 log_commit_menu(actions, &branch, branches, &tags)
             }
             MenuTarget::LogColumns => self.log_columns_menu(),
-            MenuTarget::LogRepo
-            | MenuTarget::LogDate
-            | MenuTarget::LogPath
-            | MenuTarget::LogAuthor => self.log_filter_menu(&target),
+            MenuTarget::LogDate => Self::log_date_menu(),
             // 目录菜单不经过这里（`App::open_crumb_menu`）。
             MenuTarget::Folder => return,
             MenuTarget::Location(path, worktree) => self.location_row_menu(path, *worktree),
@@ -1316,6 +1313,8 @@ impl App {
             }
             _ => None,
         };
+        // 日期菜单和其余日志筛选面板一样在窗口内绘制。
+        let in_window = matches!(target, MenuTarget::MarkdownBlock(..) | MenuTarget::LogDate);
         self.overlays.context_menu = Some(ContextMenu {
             log_root,
             target,
@@ -1327,16 +1326,11 @@ impl App {
         });
         self.set_hover(Hover::None);
 
-        // 没有系统菜单（macOS 以外的平台，以及没有窗口的测试中），或者需要顶部横排图标网格的
-        // 块把手菜单、正在查找候选值的选项菜单：统一在窗口里自绘，由应用自己处理悬停、点击和按键。
-        let use_popup = !cfg!(target_os = "macos")
+        if in_window
+            || !cfg!(target_os = "macos")
             || self.window.handle.is_none()
             || self.discovering()
-            || matches!(
-                self.overlays.context_menu.as_ref().map(|m| &m.target),
-                Some(MenuTarget::MarkdownBlock(..))
-            );
-        if use_popup {
+        {
             let rows = self.popup_rows(&entries, context, &mut 0);
             if let Some(menu) = &mut self.overlays.context_menu {
                 let mut popup = PopupMenu::new(rows, at, right_aligned);

@@ -285,10 +285,9 @@ impl App {
             MenuCommand::FormRemote(i) => {
                 MenuLabel::plain(self.git.remotes.get(i).map_or("", String::as_str))
             }
-            MenuCommand::LogRepo(_)
-            | MenuCommand::LogAuthor(1..)
-            | MenuCommand::LogSince(1..)
-            | MenuCommand::LogPath(1..) => MenuLabel::plain(&self.log_filter_label(command)),
+            MenuCommand::LogSince(days @ 1..) => {
+                MenuLabel::plain(&crate::app::git::log::since_label(days))
+            }
             MenuCommand::GitBranch(..)
             | MenuCommand::GitFetch
             | MenuCommand::GitPush

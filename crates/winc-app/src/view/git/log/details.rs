@@ -123,13 +123,7 @@ pub(super) fn draw_details_header(
     if let Some(root) = commit.repository.as_deref() {
         let name = app.log_repository_name(root);
         let x = pill.right() + 10.0;
-        let ink = p.git_lane(app.log_repository_color(root));
-        frame.rect_clipped(
-            Rect::new(x, header.y + (header.h - 6.0) / 2.0, 6.0, 6.0),
-            3.0,
-            ink,
-            clip,
-        );
+        repository_dot(app, frame, root, x + 3.0, header, clip);
         ui_text_small(frame, app, x + 12.0, header, &name, p.text_dim, clip);
     }
     if interactive {

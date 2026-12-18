@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use winc_i18n::t;
 
-use super::{Cancel, MAX_OUTPUT, RunError, kill_group, remote_exec};
+use super::{Cancel, MAX_OUTPUT, Registration, RunError, kill_group, remote_exec};
 
 /// [`Stream::read_records`] 失败的原因。
 #[derive(Debug)]
@@ -45,7 +45,7 @@ enum Source {
         /// 不同时读，程序写满标准错误的管道时会停住，标准输出也就读不到了。
         stderr: Option<thread::JoinHandle<Vec<u8>>>,
         /// 登记了进程号的取消句柄：取消时终止程序，读取的一端随即读到文件结尾。
-        cancel: Cancel,
+        registration: Option<Registration>,
     },
     /// 远端主机上的命令。
     Remote(BufReader<winc_backend::remote::Running>),
@@ -134,16 +134,16 @@ impl Stream {
                 out
             })
         });
-        if !cancel.started(child.id()) {
+        let Some(registration) = cancel.register(child.id()) else {
             let _ = child.wait();
             return Err(RunError::Cancelled);
-        }
+        };
         Ok(Self {
             source: Source::Local {
                 child,
                 stdout,
                 stderr,
-                cancel: cancel.clone(),
+                registration: Some(registration),
             },
             eof: false,
         })
@@ -164,13 +164,13 @@ impl Stream {
         timeout: Duration,
     ) -> Result<(Vec<u8>, bool), StreamError> {
         let mut out = Vec::new();
-        let (child, stdout, stderr, cancel) = match &mut self.source {
+        let (child, stdout, stderr, registration) = match &mut self.source {
             Source::Local {
                 child,
                 stdout,
                 stderr,
-                cancel,
-            } => (child, stdout, stderr, cancel),
+                registration,
+            } => (child, stdout, stderr, registration),
             Source::Remote(running) => {
                 // 远端的命令没有本机的进程可以终止：到时读取返回超时，释放时通知远端结束它。
                 let deadline = std::time::Instant::now() + timeout;
@@ -217,7 +217,7 @@ impl Stream {
         }
         if self.eof {
             // 回收之前清除登记的进程号：回收后该号码可能给了别的程序，取消时不能再终止它。
-            cancel.finished();
+            registration.take();
             let status = child
                 .wait()
                 .map_err(|e| StreamError::Run(RunError::Spawn(e)))?;
@@ -233,11 +233,17 @@ impl Stream {
 impl Drop for Stream {
     fn drop(&mut self) {
         // 远端的命令由 `Running` 在释放时通知远端结束。
-        let Source::Local { child, cancel, .. } = &mut self.source else {
+        let Source::Local {
+            child,
+            registration,
+            ..
+        } = &mut self.source
+        else {
             return;
         };
-        cancel.finished();
-        // 已经退出、回收过的不再终止：进程号可能已经给了别的程序。
+        if registration.take().is_none() {
+            return;
+        }
         if child.try_wait().is_ok_and(|s| s.is_none()) {
             kill_group(child.id());
         }

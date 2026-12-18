@@ -342,7 +342,7 @@ impl App {
     ///
     /// 刚打开面板、窗口大小变化时直接到位：拖动窗口时每帧尺寸都在变，动画无法跟随。
     pub(in crate::app) fn animate_picker(&mut self, size: (f32, f32)) {
-        if !self.overlays.picker.open {
+        if !self.overlays.picker.open || self.layout.picker.h <= 0.0 {
             self.overlays.picker.height = None;
             self.overlays.picker.motion = None;
             return;
@@ -351,7 +351,10 @@ impl App {
         let target = self.layout.picker.h;
         // 位置浮窗和分支、位置选择器都依附于触发位置，筛选时高度直接到位：卡片边沿的滑动会使
         // 列表看起来在滚动。
-        if self.overlays.picker.places.is_some() || self.picker_is_git() {
+        if self.overlays.picker.places.is_some()
+            || self.picker_lists_branches()
+            || self.picker_lists_locations()
+        {
             self.overlays.picker.motion = None;
             self.overlays.picker.height = Some((target, size));
             return;
@@ -452,7 +455,9 @@ impl App {
 
     /// 返回结果列表的区域、绘制用的滚动量和全部行的高度，供滚动条使用；面板关着时返回 `None`。
     pub(crate) fn picker_list_extent(&self) -> Option<(Rect, f32, f32)> {
-        if !self.overlays.picker.open {
+        // 日志候选展开时底栏仍在移动，等它到位后再显示和命中滚动条。
+        let picker = &self.overlays.picker;
+        if !picker.open || (picker.log_choices.is_some() && picker.motion.is_some()) {
             return None;
         }
         let list = picker_parts(self, self.picker_rect()).list;
@@ -503,6 +508,9 @@ impl App {
         }
         self.overlays.picker.fold = None;
         if self.overlays.picker.log_choices.is_some() {
+            // 仅在读取提示换成完整列表时过渡高度，打开和键入筛选时直接到位。
+            self.overlays.picker.height = None;
+            self.overlays.picker.motion = None;
             self.refresh_log_choices();
             return;
         }

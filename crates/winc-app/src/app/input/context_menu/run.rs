@@ -3,7 +3,6 @@
 use winc_editor::panes::Axis;
 
 use super::*;
-use crate::app::git::log::LogPill;
 
 mod plugins;
 
@@ -121,46 +120,9 @@ impl App {
                 }
                 _ => {}
             },
-            MenuTarget::LogRepo => match command {
-                MenuCommand::LogRepo(i) => {
-                    if let Some(root) = self.git.repositories.get(i).cloned() {
-                        self.set_log_repositories(vec![root]);
-                    }
-                }
-                MenuCommand::LogRepoAll => self.set_log_repositories(self.git.repositories.clone()),
-                MenuCommand::LogSelect => self.open_log_choices(LogPill::Repo),
-                _ => {}
-            },
             MenuTarget::LogDate => {
                 if let MenuCommand::LogSince(days) = command {
                     self.change_log_query(|q| q.since_days = (days > 0).then_some(days));
-                }
-            }
-            MenuTarget::LogPath => match command {
-                MenuCommand::LogPath(0) => self.change_log_query(|q| q.paths.clear()),
-                MenuCommand::LogPath(i) => {
-                    if let Some(path) = self.git.log.paths.get(i - 1).cloned() {
-                        self.toggle_log_path(path);
-                    }
-                }
-                MenuCommand::LogSelect => self.open_log_choices(LogPill::Path),
-                MenuCommand::LogPathOther => self.open_log_path_dialog(),
-                _ => {}
-            },
-            MenuTarget::LogAuthor if command == MenuCommand::LogSelect => {
-                self.open_log_choices(LogPill::Author)
-            }
-            MenuTarget::LogAuthor if command == MenuCommand::LogAuthorMe => {
-                let me = self.git.my_email.clone();
-                self.toggle_log_author(me);
-            }
-            // 作者可以选几位：选一位加上或去掉它，「全部作者」清空。
-            MenuTarget::LogAuthor => {
-                if let MenuCommand::LogAuthor(i) = command {
-                    match i.checked_sub(1).and_then(|i| self.git.log.authors.get(i)) {
-                        Some(author) => self.toggle_log_author(author.clone()),
-                        None => self.change_log_query(|q| q.authors.clear()),
-                    }
                 }
             }
             MenuTarget::Editor(id) => self.run_editor_command(command, id),

@@ -361,6 +361,33 @@ fn link_tip(app: &App) -> Option<(Rect, String)> {
 /// 返回鼠标所在的日志条目（头像、提交图的线段、截短的分支名、文件和提交说明）的提示；鼠标不在
 /// 这些位置上时为 `None`。
 fn log_tip(app: &App) -> Option<(Rect, String)> {
+    use crate::app::git::log::{LogPill, LogTarget};
+    if let Hover::Log(target @ LogTarget::Filter(pill)) = app.pointer.hover {
+        let rect = app.hits.log.iter().find(|(_, t)| *t == target)?.0;
+        let view = app.log_view()?;
+        let values: &[String] = match pill {
+            LogPill::Branch => &view.query.branches,
+            LogPill::Author => &view.query.authors,
+            LogPill::Path => &view.query.paths,
+            _ => &[],
+        };
+        let text = if (2..=5).contains(&values.len()) {
+            values
+                .iter()
+                .map(|s| pill.label(s))
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else if pill == LogPill::Repo && (2..=5).contains(&view.repositories.len()) {
+            view.repositories
+                .iter()
+                .map(|r| app.log_repository_name(r))
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            git::log::pill_value(app, view, pill)
+        };
+        return Some((rect, text));
+    }
     Some(match app.pointer.hover {
         // 日志列表中的作者头像：提示作者名和邮箱。
         Hover::Log(crate::app::git::log::LogTarget::Avatar(i)) => {

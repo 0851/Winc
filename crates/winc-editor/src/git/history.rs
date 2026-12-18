@@ -19,16 +19,10 @@ impl Git {
     /// 命令出错、超时或取消时返回原因。
     pub fn log_authors(&self, root: &Path, cancel: &Cancel) -> Result<Vec<String>, String> {
         let mut command = self.command(root);
-        command.args([
-            "shortlog",
-            "-sne",
-            "--branches",
-            "--remotes",
-            "--tags",
-            "--ignore-missing",
-            "HEAD",
-            "--",
-        ]);
+        command
+            .args(["shortlog", "-sne"])
+            .args(ALL_REVISIONS)
+            .arg("--");
         let out = self.run(&mut command, LOG_TIMEOUT, cancel)?;
         Ok(String::from_utf8_lossy(&out)
             .lines()
@@ -818,6 +812,15 @@ fn add_filters(command: &mut Command, query: &LogQuery) {
     }
 }
 
+/// 所有分支和标签，含游离的 HEAD；允许仓库还没有提交。
+const ALL_REVISIONS: [&str; 5] = [
+    "--ignore-missing",
+    "--branches",
+    "--remotes",
+    "--tags",
+    "HEAD",
+];
+
 /// 追加日志从哪些提交往回查找；其后只能是 `--` 和路径。
 ///
 /// 分支名前面加 `--end-of-options`：叫 `-x` 的分支不会被当成选项。
@@ -826,24 +829,14 @@ fn add_revisions(command: &mut Command, query: &LogQuery) {
         ([], BranchScope::All, Some(_)) => {
             command.arg("HEAD");
         }
-        // 尚无提交的仓库没有 `HEAD`。
         ([], BranchScope::All, None) => {
-            command.args([
-                "--ignore-missing",
-                "--branches",
-                "--remotes",
-                "--tags",
-                "HEAD",
-            ]);
+            command.args(ALL_REVISIONS);
         }
         ([], BranchScope::Local, _) => {
             command.arg("--branches");
         }
         ([], BranchScope::Remote, _) => {
             command.arg("--remotes");
-        }
-        ([head], _, None) if head == "HEAD" => {
-            command.args(["--ignore-missing", "HEAD"]);
         }
         (branches, _, _) => {
             command

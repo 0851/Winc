@@ -324,6 +324,15 @@ impl LogView {
         LogView::default()
     }
 
+    /// 当前查询涉及的仓库，单仓库和合并日志使用相同的顺序。
+    pub fn roots(&self) -> &[PathBuf] {
+        if self.repositories.is_empty() {
+            self.root.as_slice()
+        } else {
+            &self.repositories
+        }
+    }
+
     /// 选中提交的仓库；尚未选中时使用日志默认仓库。
     pub fn selected_root(&self) -> Option<&std::path::Path> {
         self.selected
@@ -616,12 +625,7 @@ impl LogView {
         }
         match self.selected_range() {
             Some((top, bottom)) => (top..=bottom)
-                .filter(|&row| {
-                    self.commits
-                        .get(row)
-                        .zip(self.selected.and_then(|i| self.commits.get(i)))
-                        .is_some_and(|(a, b)| a.repository == b.repository)
-                })
+                .filter(|&row| self.same_repository(&[top, row]))
                 .collect(),
             None => self.selected.into_iter().collect(),
         }
@@ -649,10 +653,13 @@ impl LogView {
 
     /// 指定行是否全部来自同一仓库；无效行或空列表返回假。
     pub fn same_repository(&self, rows: &[usize]) -> bool {
-        let Some(first) = rows.first().and_then(|&i| self.commits.get(i)) else {
+        let Some((&first, rest)) = rows.split_first() else {
             return false;
         };
-        rows.iter().all(|&i| {
+        let Some(first) = self.commits.get(first) else {
+            return false;
+        };
+        rest.iter().all(|&i| {
             self.commits
                 .get(i)
                 .is_some_and(|c| c.repository == first.repository)

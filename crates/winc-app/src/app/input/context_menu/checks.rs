@@ -88,8 +88,11 @@ impl App {
         if command == MenuCommand::LogFirstParent {
             return Some(self.log_view().is_some_and(|v| v.query.first_parent));
         }
-        if let Some(on) = self.log_filter_checked(command) {
-            return Some(on);
+        if let MenuCommand::LogSince(days) = command {
+            return Some(
+                self.log_view()
+                    .is_some_and(|v| v.query.since_days.unwrap_or(0) == days),
+            );
         }
         if command == MenuCommand::CommitAmend {
             return Some(self.git.commit.amend);
@@ -133,21 +136,12 @@ impl App {
         if command == MenuCommand::MarkdownLineNumbers {
             return Some(self.markdown_line_numbers_on());
         }
-        // 日志的作者筛选：现在用着的那一项。
-        let query = self.log_view().map(|v| &v.query);
         if let MenuCommand::FormRemote(i) = command {
             return Some(self.form_remote_chosen(i));
         }
         if let MenuCommand::StatusPlace(i) = command {
             return Some(self.location_places().get(i).is_some_and(|p| p.current));
         }
-        if let (MenuCommand::LogAuthor(i), Some(q)) = (command, query) {
-            return Some(match i.checked_sub(1) {
-                None => q.authors.is_empty(),
-                Some(i) => (self.git.log.authors.get(i)).is_some_and(|a| q.authors.contains(a)),
-            });
-        }
-
         // 状态栏的缩进、行尾、编码、语言菜单：当前使用的那一种。
         let status_doc = match &self.overlays.context_menu {
             Some(ContextMenu {

@@ -118,9 +118,10 @@ impl App {
             return;
         }
         let commits = &view.commits;
-        let chain = rows
-            .windows(2)
-            .all(|pair| commits[pair[0]].parents.first() == Some(&commits[pair[1]].oid));
+        let chain = !view.query.rewrites_parents()
+            && rows
+                .windows(2)
+                .all(|pair| commits[pair[0]].parents.first() == Some(&commits[pair[1]].oid));
         if chain && let Some(base) = commits[bottom].parents.first() {
             let (from, to, anchor) = (base.clone(), commits[top].oid.clone(), view.anchor);
             let count = rows.len();

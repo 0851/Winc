@@ -160,19 +160,18 @@ impl App {
             nearest
         };
         // 父提交尚未读取到时继续读取；子提交按 `--date-order` 排在前面，总在已读取的部分里。
-        let first_parent = parent
-            .then(|| {
-                commit.parents.first().map(|oid| CommitKey {
-                    oid: oid.clone(),
-                    ..commit.key()
-                })
-            })
-            .flatten();
-        match (row, first_parent) {
-            (Some(row), _) => self.jump_log_row(row),
-            (None, Some(oid)) => self.seek_log(SeekGoal::Parent(oid), LOG_SEEK_LIMIT),
-            (None, None) if parent => self.flash(t!("git-log-no-parent")),
-            (None, None) => self.flash(t!("git-log-no-child")),
+        if let Some(row) = row {
+            self.jump_log_row(row);
+        } else if !parent {
+            self.flash(t!("git-log-no-child"));
+        } else if let Some(oid) = commit.parents.first() {
+            let key = CommitKey {
+                oid: oid.clone(),
+                repository: commit.repository.clone(),
+            };
+            self.seek_log(SeekGoal::Parent(key), LOG_SEEK_LIMIT);
+        } else {
+            self.flash(t!("git-log-no-parent"));
         }
     }
 

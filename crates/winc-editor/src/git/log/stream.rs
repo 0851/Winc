@@ -17,7 +17,10 @@ enum StreamKind {
     Multiple(Vec<RepositorySource>),
 }
 
-/// 合并流中的一个仓库，每次最多预读 32 条记录。
+/// 每个仓库预读的提交数。
+const READ_AHEAD: usize = 32;
+
+/// 合并流中的一个仓库。
 struct RepositorySource {
     root: Arc<PathBuf>,
     stream: LogStream,
@@ -30,9 +33,9 @@ impl RepositorySource {
         if self.pending.is_empty() && !self.complete {
             let batch = self
                 .stream
-                .next(32)
+                .next(READ_AHEAD)
                 .map_err(|error| format!("{}: {error}", self.root.display()))?;
-            self.complete = batch.len() < 32;
+            self.complete = batch.len() < READ_AHEAD;
             self.pending.extend(batch);
         }
         Ok(())
@@ -85,17 +88,18 @@ impl RepositoryLog {
         };
         let mut batch = Vec::with_capacity(max);
         for _ in 0..max {
+            let mut newest = None;
+            let mut next = None;
             for source in sources.iter_mut() {
                 source.refill()?;
+                if let Some(commit) = source.pending.front()
+                    && newest.is_none_or(|time| commit.committed > time)
+                {
+                    newest = Some(commit.committed);
+                    next = Some(source);
+                }
             }
-            let next = sources
-                .iter()
-                .enumerate()
-                .filter_map(|(i, s)| Some((i, s.pending.front()?.committed)))
-                .max_by(|(a, time_a), (b, time_b)| time_a.cmp(time_b).then_with(|| b.cmp(a)))
-                .map(|(i, _)| i);
-            let Some(i) = next else { break };
-            let source = &mut sources[i];
+            let Some(source) = next else { break };
             if let Some(mut commit) = source.pending.pop_front() {
                 commit.repository = Some(Arc::clone(&source.root));
                 batch.push(commit);

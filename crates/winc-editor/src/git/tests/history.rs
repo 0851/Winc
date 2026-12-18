@@ -245,11 +245,6 @@ fn merged_logs_keep_repository_identity_and_each_repository_topology() {
     let Some(git) = real_git() else { return };
     let base = crate::test_util::scratch("git-log-repositories");
     let roots = [base.join("a"), base.join("b")];
-    for root in &roots {
-        std::fs::create_dir_all(root).unwrap();
-        init_repo(root);
-        set_identity(root, "t", "t@t");
-    }
     let write_commit = |root: &Path, time: i64, subject: &str| {
         assert!(
             fixture_command(root)
@@ -263,6 +258,9 @@ fn merged_logs_keep_repository_identity_and_each_repository_topology() {
     };
     // 两个仓库含有同一对象号，仍须分别显示，随后提交的作者时间相同。
     for root in &roots {
+        std::fs::create_dir_all(root).unwrap();
+        init_repo(root);
+        set_identity(root, "t", "t@t");
         write_commit(root, 1100000000, "shared");
     }
     write_commit(&roots[0], 1300000000, "a newer");
@@ -286,8 +284,5 @@ fn merged_logs_keep_repository_identity_and_each_repository_topology() {
     assert_eq!(view.graph[0].line, view.graph[2].line);
     assert_eq!(view.graph[1].line, view.graph[3].line);
     assert!(stream.next(8).unwrap().is_empty());
-    let cancel = Cancel::default();
-    cancel.cancel();
-    assert!(super::log::RepositoryLog::open(&git, &roots[0], &roots, &query, &cancel).is_err());
     remove_repo(&base).unwrap();
 }

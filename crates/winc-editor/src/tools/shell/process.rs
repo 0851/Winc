@@ -56,7 +56,7 @@ impl std::fmt::Display for RunError {
     }
 }
 
-/// 用于取消一次运行的句柄。
+/// 用于取消同一任务下所有运行中程序的句柄。
 ///
 /// 取消在程序启动之前也有效：已经取消时不再启动程序，启动途中取消的立即被终止。
 #[derive(Debug, Clone, Default)]
@@ -66,7 +66,7 @@ pub struct Cancel(Arc<Mutex<CancelState>>);
 struct CancelState {
     cancelled: bool,
     /// 正在运行的程序的进程号；程序自成一个进程组，进程组号与进程号相同。
-    pid: Option<u32>,
+    pids: Vec<u32>,
 }
 
 impl Cancel {
@@ -74,7 +74,7 @@ impl Cancel {
     pub fn cancel(&self) {
         let mut state = self.lock();
         state.cancelled = true;
-        if let Some(pid) = state.pid {
+        for &pid in &state.pids {
             kill_group(pid);
         }
     }
@@ -84,24 +84,28 @@ impl Cancel {
         self.lock().cancelled
     }
 
-    /// 是否成功登记了刚启动的程序；已经请求取消时，立即终止它的进程组并返回 `false`。
-    fn started(&self, pid: u32) -> bool {
+    /// 登记刚启动的程序；已经请求取消时立即终止它的进程组。
+    fn register(&self, pid: u32) -> Option<Registration> {
         let mut state = self.lock();
         if state.cancelled {
             kill_group(pid);
-            return false;
+            return None;
         }
-        state.pid = Some(pid);
-        true
-    }
-
-    /// 清除登记的进程号，此后的取消不再杀进程组。
-    fn finished(&self) {
-        self.lock().pid = None;
+        state.pids.push(pid);
+        Some(Registration(self.clone(), pid))
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, CancelState> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// 运行结束时只注销自己的进程号，避免后续取消误伤复用了该号码的进程。
+struct Registration(Cancel, u32);
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        self.0.lock().pids.retain(|&pid| pid != self.1);
     }
 }
 
@@ -243,17 +247,10 @@ pub(crate) fn run_streaming(
     let deadline = Instant::now() + timeout;
     let too_large = Arc::new(AtomicBool::new(false));
 
-    if !cancel.started(pid) {
+    let Some(registration) = cancel.register(pid) else {
         let _ = child.wait();
         return Err(RunError::Cancelled);
-    }
-    struct Finished<'a>(&'a Cancel);
-    impl Drop for Finished<'_> {
-        fn drop(&mut self) {
-            self.0.finished();
-        }
-    }
-    let finished = Finished(cancel);
+    };
 
     if let (Some(mut stdin), Some(write_fn)) = (child.stdin.take(), stdin_writer) {
         thread::spawn(move || {
@@ -331,7 +328,7 @@ pub(crate) fn run_streaming(
         }
     };
 
-    drop(finished);
+    drop(registration);
     if cancel.is_cancelled() {
         return Err(RunError::Cancelled);
     }
@@ -394,19 +391,10 @@ fn run_local(
     let deadline = Instant::now() + timeout;
     let too_large = Arc::new(AtomicBool::new(false));
 
-    if !cancel.started(pid) {
+    let Some(registration) = cancel.register(pid) else {
         let _ = child.wait();
         return failed(RunError::Cancelled);
-    }
-    // 无论从哪条路径返回（包括等待输出超时而提前返回），都要清除登记的进程号：进程已被回收，
-    // 其号码可能被其他程序复用，之后再取消时不能去杀该进程组。
-    struct Finished<'a>(&'a Cancel);
-    impl Drop for Finished<'_> {
-        fn drop(&mut self) {
-            self.0.finished();
-        }
-    }
-    let finished = Finished(cancel);
+    };
 
     // 保持标准输入打开的线程等它断开：这次运行返回时随之断开，线程关闭标准输入后结束。
     let (_hold, release) = mpsc::channel::<()>();
@@ -464,7 +452,7 @@ fn run_local(
 
     let (mut status, outputs) =
         collect_after_exit(readers, pid, deadline, status.map_err(RunError::Spawn));
-    drop(finished);
+    drop(registration);
     if cancel.is_cancelled() {
         status = Err(RunError::Cancelled);
     } else if too_large.load(Ordering::Relaxed) {

@@ -259,14 +259,11 @@ impl App {
         if let Some((key, _)) = row.fold_key() {
             self.toggle_log_branch_fold(i, key);
         } else if let Some(name) = name {
-            match self.command_held() {
+            match self.command_held() && !self.log_line_history() {
                 // 按住 `⌘` 点：在已选的分支里加上或去掉它，同时看几个分支。
                 true => self.change_log_query(|q| {
                     q.branch_scope = BranchScope::All;
-                    match q.branches.iter().position(|b| *b == name) {
-                        Some(at) => _ = q.branches.remove(at),
-                        None => q.branches.push(name),
-                    }
+                    select::toggle_value(&mut q.branches, &name);
                 }),
                 false => {
                     let same = self.log_branch_filter() == Some(name.as_str());

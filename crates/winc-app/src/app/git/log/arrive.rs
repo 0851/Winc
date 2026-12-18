@@ -12,8 +12,8 @@ pub(super) const LOG_SEEK_LIMIT: usize = 10_000;
 /// 自动读取更多历史以定位提交的目标。
 #[derive(Debug, Clone)]
 pub(super) enum SeekTarget {
-    /// 逐行追溯或「转到修订版」打开日志后按提交号定位，直到读取完全部历史。
-    Commit(CommitKey),
+    /// 转到指定提交。刷新跟随 HEAD 的日志时只恢复到原来读过的深度。
+    Commit { key: CommitKey, limit: usize },
     /// 点击父提交或提交图连线后定位，读取到 `limit` 个提交时放弃。
     Bounded { goal: SeekGoal, limit: usize },
 }
@@ -403,27 +403,21 @@ impl App {
             return;
         };
         // 处理等待定位的目标：逐行追溯按提交号查找，父提交与提交图连线在上限内继续读取。
-        let seek = match self.git.log.seek.take() {
-            Some((id, target)) if id == doc => Some(target),
-            other => {
-                self.git.log.seek = other;
-                None
-            }
-        };
-        let commit_seek = match seek {
-            Some(SeekTarget::Commit(key)) => {
-                if let Some(row) = view.commits.iter().position(|c| key.matches(c)) {
-                    if self.log_doc().is_some_and(|d| d.id == doc) {
-                        self.select_log_row(row);
-                    }
-                    return;
-                }
-                if !view.complete {
-                    self.git.log.seek = Some((doc, SeekTarget::Commit(key)));
+        let seek = self
+            .git
+            .log
+            .seek
+            .take_if(|(id, _)| *id == doc)
+            .map(|(_, target)| target);
+        let found = match seek {
+            Some(SeekTarget::Commit { key, limit }) => {
+                let row = view.commits.iter().position(|c| key.matches(c));
+                if row.is_none() && !view.complete && view.commits.len() < limit {
+                    self.git.log.seek = Some((doc, SeekTarget::Commit { key, limit }));
                     self.load_log(doc);
                     return;
                 }
-                true
+                row
             }
             Some(SeekTarget::Bounded { goal, limit }) => {
                 if let Some(row) = goal.row_in(view) {
@@ -444,17 +438,15 @@ impl App {
                 self.load_log(doc);
                 return;
             }
-            None => false,
+            None if !first || view.selected.is_some() => return,
+            None => None,
         };
-        // 查找落空时（已读取完）仍需选中，此时到达的不一定是第一批。
-        if view.selected.is_some() || !(first || commit_seek) {
-            return;
-        }
-        // 第一批到达时选中重新读取前选中的提交；不存在时选中 `HEAD`，仍不存在时选中第一个。
-        let keep = view.details.as_ref().map(Details::key);
-        let at = |pred: &dyn Fn(&Commit) -> bool| view.commits.iter().position(pred);
-        let row = keep
-            .and_then(|key| at(&|c| key.matches(c)))
+        // 优先选中定位目标，再尝试保留原来的详情，最后回到 HEAD 或第一行。
+        let row = found
+            .or_else(|| {
+                let key = view.details.as_ref()?.key();
+                view.commits.iter().position(|c| key.matches(c))
+            })
             .or_else(|| view.head_row())
             .or((!view.commits.is_empty()).then_some(0));
         // 保留详情：仍是同一提交时（刷新、`HEAD` 变化）无需重新读取，详情一栏不闪烁。

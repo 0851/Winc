@@ -754,38 +754,21 @@ fn reloading_log_keeps_a_selected_commit_beyond_the_first_batch() {
     };
     assert!(show_all_log(&mut app));
     let id = app.log_doc().unwrap().id;
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !app.log_view().is_some_and(|view| view.complete) {
+    let ready = |app: &App| app.log_view().is_some_and(|v| !v.stale && !v.is_loading());
+    for branches in [Vec::new(), vec!["HEAD".to_owned()]] {
+        app.change_log_query(|query| query.branches = branches);
+        git_wait(&mut app, ready);
         app.load_log(id);
-        paint(&mut app);
-        assert!(
-            Instant::now() < deadline,
-            "log history did not finish loading"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let view = app.log_view().unwrap();
-    let row = view.commits.len() - 6;
-    let oid = view.commits[row].oid.clone();
-    app.select_log_row(row);
-    assert_eq!(
-        app.log_view().and_then(|view| view.selected_oid()),
-        Some(oid.as_str())
-    );
+        git_wait(&mut app, |app| app.log_view().is_some_and(|v| v.complete));
+        let view = app.log_view().unwrap();
+        let row = view.commits.len() - 6;
+        let oid = view.commits[row].oid.clone();
+        app.select_log_row(row);
 
-    app.reload_log(id);
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while app.log_view().and_then(|view| view.selected_oid()) != Some(oid.as_str()) {
-        paint(&mut app);
-        assert!(
-            Instant::now() < deadline,
-            "reload did not restore selected commit, target={oid}, current={:?}, rows={}, complete={}, error={:?}",
-            app.log_view().and_then(|view| view.selected_oid()),
-            app.log_view().map_or(0, |view| view.commits.len()),
-            app.log_view().is_some_and(|view| view.complete),
-            app.log_view().and_then(|view| view.error.as_deref())
-        );
-        std::thread::sleep(Duration::from_millis(10));
+        app.reload_log(id);
+        // 刷新时旧行仍在显示，须等新一批到达后再检查选中项。
+        git_wait(&mut app, ready);
+        assert_eq!(app.log_view().unwrap().selected_oid(), Some(oid.as_str()));
     }
 
     let _ = std::fs::remove_dir_all(&root);

@@ -611,26 +611,12 @@ pub enum MenuCommand {
     StatusPlace(usize),
     /// 推送对话框的远程：远程列表里第几个。
     FormRemote(usize),
-    /// 日志的仓库切换：`GitState::repositories` 的下标。
-    LogRepo(usize),
-    /// 日志同时显示工作区的全部仓库。
-    LogRepoAll,
-    /// 日志的作者筛选：0 是全部作者，`i + 1` 是作者菜单里第 `i` 个作者。
-    LogAuthor(usize),
     /// 日志列表显示、隐藏一列。
     LogColumn(crate::app::git::log::LogColumn),
     /// 日志视图选项：切换是否仅显示第一父提交（`--first-parent`）。
     LogFirstParent,
-    /// 日志的作者筛选：只看自己（仓库配置的 `user.email`）的提交。
-    LogAuthorMe,
     /// 日志的日期筛选：只看最近几天的提交，0 是全部日期。
     LogSince(u32),
-    /// 日志的路径筛选：0 是全部路径，`i + 1` 是路径菜单里第 `i` 个路径（勾上或取消）。
-    LogPath(usize),
-    /// 日志的路径筛选：输入其他路径。
-    LogPathOther,
-    /// 打开可搜索的多选列表。
-    LogSelect,
     /// 日志里的提交：签出（有本地分支指着它就签出该分支，没有就签出提交本身，先确认）。
     LogCheckout,
     /// 日志里的提交：从这里新建分支（输入名字）。

@@ -100,15 +100,15 @@ impl LogParts {
         Rect::new(x, header.y + 6.0, w.round(), header.h - 12.0)
     }
 
-    /// 左侧标题栏里的分支、标签搜索输入框；面板关闭时宽度为 0。
+    /// 分支搜索框与树行共用左右留白，右侧的分隔线不计入内容宽度。
+    pub(crate) fn branch_content(mut area: Rect) -> Rect {
+        area.w -= 1.0;
+        area.inset(6.0, 0.0)
+    }
+
+    /// 左侧标题栏里的分支、标签搜索输入框。
     pub(crate) fn branch_search(&self) -> Rect {
-        let header = self.branches_header;
-        if header.w <= 0.0 {
-            return Rect::new(header.x, header.y + 6.0, 0.0, header.h - 12.0);
-        }
-        let x = header.x + 4.0;
-        let room = (header.right() - 8.0 - x).max(0.0);
-        Rect::new(x, header.y + 6.0, room.round(), header.h - 12.0)
+        Self::branch_content(self.branches_header).inset(0.0, 6.0)
     }
 }
 

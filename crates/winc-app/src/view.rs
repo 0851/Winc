@@ -256,7 +256,8 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 位置浮窗显示在名称旁边，有独立的动画（滑出、淡出）。
     let bar_open = app.bars.goto_input.is_some() && !app.bars.prompt_kind.is_vim();
     app.hits.prompt_bar = app.bars.goto_input.is_some().then(|| app.prompt_bar());
-    let picker_open = app.overlays.picker.open && app.overlays.picker.places.is_none();
+    let picker_visible = app.overlays.picker.open && layout.picker.h > 0.0;
+    let picker_open = picker_visible && app.overlays.picker.places.is_none();
     app.track_card(Card::Bar, bar_open);
     app.track_card(Card::Picker, picker_open);
     // 先绘制正在淡出的卡片：在 ⌘P 面板中按 ⌃G 时，跳转条绘制在淡出的面板之上。
@@ -270,7 +271,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if picker_open && !form_picker {
         let rect = app.layout.picker;
         draw_moving_card(app, frame, Card::Picker, rect, draw_picker);
-    } else if app.overlays.picker.open && !form_picker {
+    } else if picker_visible && !form_picker {
         draw_picker(app, frame);
     } else if let Some(ghost) = &app.overlays.picker.places_out {
         editor::places::draw_ghost(app, frame, ghost);
@@ -1314,15 +1315,20 @@ fn draw_curly_underline(
     frame.stroke(&wave, TEXT_LINE_WIDTH, color, clip);
 }
 
+/// 键帽文字两侧各留 7 个逻辑像素。
+fn keycap_width(app: &App, frame: &mut Frame<'_>, key: &str) -> f32 {
+    frame.measure(Font::ui(app.fonts.ui_small), key) + 14.0
+}
+
 /// 在 `row` 的右端垂直居中绘制快捷键的圆角键帽。
 fn draw_keycap(app: &App, frame: &mut Frame<'_>, row: Rect, key: &str, clip: Rect) {
     let p = &*app.palette;
-    let key_w = frame.measure(Font::ui(app.fonts.ui_small), key);
+    let key_w = keycap_width(app, frame, key);
     let h = 20.0;
     let chip = Rect::new(
-        row.right() - key_w - 14.0,
+        row.right() - key_w,
         (row.y + (row.h - h) / 2.0).round(),
-        key_w + 14.0,
+        key_w,
         h,
     );
     frame.rect_clipped(chip, RADIUS_ROW, p.selected_inactive, clip);

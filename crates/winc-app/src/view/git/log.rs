@@ -126,10 +126,10 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
             // 放不下时各下拉只写名字（见 `draw_header`）。
             let room = parts.header_limit() - (search.right() + LOG_FILTER_GAP);
             let chip = file_chip(app, frame, &view.query).map_or(0.0, |(_, w)| w + 4.0);
-            let full = log_pills(app, frame, &view.query, false);
+            let full = log_pills(app, frame, view, false);
             let need = full.iter().map(|e| e.width + 4.0).sum::<f32>() + chip;
             if need > room {
-                log_pills(app, frame, &view.query, true)
+                log_pills(app, frame, view, true)
             } else {
                 full
             }
@@ -260,24 +260,66 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, parts: &LogParts) -> Rect {
     search
 }
 
-/// 绘制左侧标题栏的分支、标签搜索输入框，返回其位置；分支面板关闭时宽度为 0，不绘制。
+/// 菜单、分支面板和提交详情中的仓库标记与列表色条使用同一颜色。
+pub(super) fn repository_dot(
+    app: &App,
+    frame: &mut Frame<'_>,
+    root: &std::path::Path,
+    x: f32,
+    row: Rect,
+    clip: Rect,
+) {
+    let ink = app.palette.git_lane(app.log_repository_color(root));
+    frame.rect_clipped(
+        Rect::new(x - 3.0, center(row).1 - 3.0, 6.0, 6.0),
+        3.0,
+        ink,
+        clip,
+    );
+}
+
+/// 多仓库时保留分支树所属仓库的名称，输入搜索词时仍可识别来源。
 fn draw_branch_search(app: &mut App, frame: &mut Frame<'_>, parts: &LogParts) -> Rect {
-    let search = parts.branch_search();
-    if search.w > 0.0 {
-        let placeholder = if app.log_view().is_some_and(|v| !v.repositories.is_empty()) {
-            format!(
-                "{} · {}",
-                t!("git-log-branch-search-placeholder"),
-                app.git_current_repository_name()
-            )
-        } else {
-            t!("git-log-branch-search-placeholder").to_owned()
-        };
-        let mut field = std::mem::take(&mut app.git.log.branch_filter);
-        let (base, focus) = (app.palette.editor_bg, Focus::LogBranchSearch);
-        draw_search_field(app, frame, search, base, &mut field, focus, &placeholder);
-        app.git.log.branch_filter = field;
+    let mut search = parts.branch_search();
+    if search.w <= 0.0 {
+        return search;
     }
+    if app.log_view().is_some_and(|v| !v.repositories.is_empty())
+        && let Some(root) = app.git.root.as_deref()
+    {
+        let size = app.fonts.ui_small;
+        let name = app.git_current_repository_name();
+        let room = (search.w * 0.42 - 20.0).max(0.0);
+        let shown = ellipsize(frame, &name, size, room);
+        let width = frame.measure(Font::ui(size), &shown);
+        if width > 0.0 {
+            repository_dot(app, frame, root, search.x + 5.0, search, search);
+            ui_text_small(
+                frame,
+                app,
+                search.x + 14.0,
+                search,
+                &shown,
+                app.palette.text_muted,
+                search,
+            );
+            let taken = width + 22.0;
+            search.x += taken;
+            search.w = (search.w - taken).max(0.0);
+        }
+    }
+    let mut field = std::mem::take(&mut app.git.log.branch_filter);
+    let base = app.palette.editor_bg;
+    draw_search_field(
+        app,
+        frame,
+        search,
+        base,
+        &mut field,
+        Focus::LogBranchSearch,
+        t!("git-log-branch-search-placeholder"),
+    );
+    app.git.log.branch_filter = field;
     search
 }
 
@@ -302,8 +344,10 @@ fn draw_header(
     let limit = parts.header_limit();
 
     // 各个下拉框，宽度和文字随筛选条件过渡（`log_pills`）。
+    let open = app.active_log_filter();
     for row in pills {
-        let (target, name, on) = pill_info(row.key, query);
+        let target = LogTarget::Filter(row.key);
+        let (name, on) = pill_info(row.key, view);
         let rect = Rect::new(x, y, row.width, pill_h);
         x = rect.right() + 4.0 * row.share;
         if rect.w < 1.0 || rect.right() > limit {
@@ -314,27 +358,11 @@ fn draw_header(
         let fade = |c: Color| c.alpha(c.a * row.share);
         if on {
             frame.rounded(rect, RADIUS_ROW, fade(p.accent.alpha(p.accent.a * 0.14)));
-        } else if hovered
-            || (app.picker_filters_log()
-                && target
-                    == app
-                        .overlays
-                        .picker
-                        .log_choices
-                        .as_ref()
-                        .map_or(LogTarget::Branch, |list| list.pill.target()))
-        {
+        } else if hovered || open == Some(row.key) {
             frame.rounded(rect, RADIUS_ROW, p.hover);
         }
-        let end = ui_text_small(
-            frame,
-            app,
-            rect.x + 10.0,
-            rect,
-            name,
-            fade(p.text_dim),
-            rect,
-        );
+        let ink = if on { p.accent } else { p.text_muted };
+        let end = ui_text_small(frame, app, rect.x + 10.0, rect, name, fade(ink), rect);
         // 旧的值先淡出、新的值再淡入（与状态栏相同），都截在箭头之前。
         let value_clip = Rect::new(
             end + 6.0,
@@ -342,7 +370,6 @@ fn draw_header(
             (rect.right() - 20.0 - end - 6.0).max(0.0),
             rect.h,
         );
-        let ink = if on { p.accent } else { p.text_muted };
         if let Some((text, _, alpha)) = &row.previous {
             ui_text_small(
                 frame,
@@ -391,7 +418,7 @@ fn draw_header(
         t!("git-log-loading-target", count = count)
     } else if view.stale && !quiet {
         t!("git-log-refreshing").to_owned()
-    } else if app.log_loading(view) && count == 0 {
+    } else if app.git.log.loading(view) && count == 0 {
         if quiet {
             String::new()
         } else {
@@ -587,10 +614,11 @@ fn draw_divider(
     hits.insert(0, (divider, LogTarget::Divider));
 }
 
-/// 筛选下拉 `pill` 的目标、名字，以及是否在按它筛选。
-fn pill_info(pill: LogPill, query: &LogQuery) -> (LogTarget, &'static str, bool) {
-    let (name, on) = match pill {
-        LogPill::Repo => (t!("git-log-filter-repo"), false),
+/// 筛选下拉 `pill` 的名字，以及是否在按它筛选。
+fn pill_info(pill: LogPill, view: &LogView) -> (&'static str, bool) {
+    let query = &view.query;
+    match pill {
+        LogPill::Repo => (t!("git-log-filter-repo"), !view.repositories.is_empty()),
         LogPill::Branch => (
             t!("git-log-filter-branch"),
             !query.branches.is_empty() || query.branch_scope != BranchScope::All,
@@ -598,28 +626,21 @@ fn pill_info(pill: LogPill, query: &LogQuery) -> (LogTarget, &'static str, bool)
         LogPill::Author => (t!("git-log-filter-author"), !query.authors.is_empty()),
         LogPill::Date => (t!("git-log-filter-date"), query.since_days.is_some()),
         LogPill::Path => (t!("git-log-filter-path"), !query.paths.is_empty()),
-    };
-    (pill.target(), name, on)
+    }
 }
 
-/// 本帧标题栏的各个筛选下拉：值（例如「全部」「张伟」「最近 7 天」）和按文字量出的宽度，交给
-/// 过渡（`LogState::pills`）。文件历史只看那一个文件，没有「路径」和「仓库」；多仓库时在最左
-/// 显示「仓库」下拉切换主仓与子仓。`compact` 时只写名字，是否在按它筛选由底色表示。
-fn log_pills(
-    app: &App,
-    frame: &mut Frame<'_>,
-    query: &LogQuery,
-    compact: bool,
-) -> Vec<StatusEntry<LogPill>> {
+/// 标题栏和紧凑模式下的悬停提示共用同一筛选摘要。
+pub(in crate::view) fn pill_value(app: &App, view: &LogView, pill: LogPill) -> String {
+    let query = &view.query;
     let all = t!("git-log-filter-all");
-    let size = app.fonts.ui_small;
-    let value = |pill| match pill {
+    match pill {
         LogPill::Repo => app.log_repository_label(),
         LogPill::Branch => match (query.branches.as_slice(), query.branch_scope) {
+            ([], _) if query.lines.is_some() => "HEAD".to_owned(),
             ([], BranchScope::All) => all.to_owned(),
             ([], BranchScope::Local) => t!("git-log-filter-local").to_owned(),
             ([], BranchScope::Remote) => t!("git-log-filter-remote").to_owned(),
-            ([one], _) => one.strip_prefix("refs/heads/").unwrap_or(one).to_owned(),
+            ([one], _) => LogPill::Branch.label(one).to_owned(),
             (many, _) => t!("git-log-filter-branches", count = many.len()),
         },
         // 按自己的邮箱筛选时写「我」。
@@ -634,10 +655,23 @@ fn log_pills(
         LogPill::Date => query.since_days.map_or(all.to_owned(), since_label),
         LogPill::Path => match query.paths.as_slice() {
             [] => all.to_owned(),
-            [one] => one.clone(),
+            [one] => LogPill::Path.label(one).to_owned(),
             many => t!("git-log-filter-paths", count = many.len()),
         },
-    };
+    }
+}
+
+/// 本帧标题栏的各个筛选下拉：值（例如「全部」「张伟」「最近 7 天」）和按文字量出的宽度，交给
+/// 过渡（`LogState::pills`）。文件历史只看那一个文件，没有「路径」和「仓库」；多仓库时在最左
+/// 显示「仓库」下拉切换主仓与子仓。`compact` 时只写名字，是否在按它筛选由底色表示。
+fn log_pills(
+    app: &App,
+    frame: &mut Frame<'_>,
+    view: &LogView,
+    compact: bool,
+) -> Vec<StatusEntry<LogPill>> {
+    let query = &view.query;
+    let size = app.fonts.ui_small;
     let pills = LogPill::ALL.into_iter().filter(|p| match p {
         LogPill::Repo => query.path.is_none() && app.git.repositories.len() >= 2,
         LogPill::Path => query.path.is_none(),
@@ -645,8 +679,12 @@ fn log_pills(
     });
     pills
         .map(|pill| {
-            let text = if compact { String::new() } else { value(pill) };
-            let (_, name, _) = pill_info(pill, query);
+            let text = if compact {
+                String::new()
+            } else {
+                pill_value(app, view, pill)
+            };
+            let (name, _) = pill_info(pill, view);
             let name_w = frame.measure(Font::ui(size), name);
             // 值最多占 160 逻辑像素，再长截短；只写名字时不留值的位置。
             let value_w = frame.measure(Font::ui(size), &text).min(160.0);
@@ -732,6 +770,15 @@ fn draw_uncommitted(
     hits.push((band.intersect(list), LogTarget::Uncommitted));
 }
 
+/// 相邻选中行共用外轮廓，悬停行和单独选中的行保留四个圆角。
+fn row_radii(i: usize, selected: bool, is_selected: impl Fn(usize) -> bool) -> [f32; 4] {
+    let up = selected && i.checked_sub(1).is_some_and(&is_selected);
+    let down = selected && is_selected(i + 1);
+    let upper = if up { 0.0 } else { RADIUS_ROW };
+    let lower = if down { 0.0 } else { RADIUS_ROW };
+    [upper, upper, lower, lower]
+}
+
 fn draw_list(
     app: &App,
     frame: &mut Frame<'_>,
@@ -754,8 +801,8 @@ fn draw_list(
         let (title, detail) = match &view.error {
             Some(e) => (t!("git-log-error"), Some(e.as_str())),
             // 开始读取时保持空白，超过 `LOADING_DELAY`（300 ms）仍未返回才显示提示。
-            None if app.log_loading(view) && app.log_list_quiet() => return,
-            None if app.log_loading(view) => (t!("git-log-loading-commits"), None),
+            None if app.git.log.loading(view) && app.log_list_quiet() => return,
+            None if app.git.log.loading(view) => (t!("git-log-loading-commits"), None),
             None if view.query.filtered() => (
                 t!("git-log-no-matches"),
                 Some(t!("git-log-no-matches-detail")),
@@ -899,17 +946,17 @@ fn draw_list(
         );
         let fill = row_color(p, selected, focused, hovered);
         if let Some(color) = fill {
-            // 相邻的选中行连成一块：与上一行、下一行相接的一侧不留圆角。
-            let up = selected && i.checked_sub(1).is_some_and(is_selected);
-            let down = selected && is_selected(i + 1);
-            let upper = if up { 0.0 } else { RADIUS_ROW };
-            let lower = if down { 0.0 } else { RADIUS_ROW };
-            frame.rect_clipped(band, [upper, upper, lower, lower], color, list);
+            frame.rect_clipped(band, row_radii(i, selected, is_selected), color, list);
         }
 
         if let Some(root) = commit.repository.as_deref() {
             let color = p.git_lane(app.log_repository_color(root));
-            frame.rect_clipped(Rect::new(list.x + 4.0, y, 3.0, lh), 0.0, color, list);
+            frame.rect_clipped(
+                Rect::new(list.x + 3.0, y + 1.0, 3.0, lh - 2.0),
+                1.5,
+                color,
+                list,
+            );
         }
 
         if let Some(graph) = view.graph.get(i).filter(|_| !graphless) {

@@ -20,7 +20,7 @@ mod parts;
 mod picked;
 mod repository;
 mod select;
-pub(crate) use select::LogChoices;
+pub(crate) use select::{LogChoice, LogChoices};
 mod time;
 mod tree;
 
@@ -57,7 +57,7 @@ use cpui_render::Rect;
 use winc_editor::diff_view::{BlameSource, DiffSide, DiffView};
 use winc_editor::format::Cancel;
 use winc_editor::git::log::{
-    Arrival, CommitKey, Compare, Details, Part, Recount, RepositoryLog, Span,
+    Arrival, CommitKey, Compare, Details, LogView, Part, Recount, RepositoryLog, Span,
 };
 use winc_editor::git::{BranchScope, Commit, CommitFile, Git, LogQuery, Ref};
 use winc_editor::{DocumentId, LARGE_FILE};
@@ -145,16 +145,8 @@ pub enum LogTarget {
     Search,
     /// 左侧标题栏的分支、标签搜索输入框。
     BranchSearch,
-    /// 标题栏的「仓库」下拉（多仓库时显示），点击时弹出仓库切换菜单。
-    Repo,
-    /// 标题栏的「分支」下拉，点击时弹出分支菜单。
-    Branch,
-    /// 标题栏的「作者」下拉，点击时弹出作者菜单。
-    Author,
-    /// 标题栏的「日期」下拉，点击时弹出日期菜单。
-    Date,
-    /// 标题栏的「路径」下拉，点击时弹出路径菜单。
-    Path,
+    /// 标题栏的筛选下拉。
+    Filter(LogPill),
     /// 详情里改动的文件一行右端的按钮：平铺与树之间切换。
     FilesLayout,
     /// 详情里改动的文件一行右端的「全部折叠」「全部展开」：有展开着的目录时全部折叠，否则
@@ -484,12 +476,6 @@ pub(crate) struct LogState {
     ///
     /// 只过滤分支面板里的树，不改提交列表的筛选条件；所有日志标签共用。
     pub branch_filter: TextField,
-    /// 作者菜单中列出的作者，弹出菜单时从已读取的提交中收集；菜单项按下标对应。
-    pub authors: Vec<String>,
-    /// `authors` 是哪个日志标签的：按作者筛选时只沿用同一个标签上次的名单。
-    pub(super) authors_of: Option<DocumentId>,
-    /// 路径菜单中列出的路径（相对仓库根目录），弹出菜单时收集；菜单项按下标对应。
-    pub paths: Vec<String>,
     /// 打开文件差异的标签；依次查看多个文件时只占用一个标签。
     preview: Option<DocumentId>,
     /// 当前预览对应的提交及文件列表，独立于日志中后来选中的提交。
@@ -627,8 +613,8 @@ pub(crate) struct LogState {
     /// 条件变了而后台仍在读取作废的一批时取消，不必等它读完这一批（按说明筛选时可能要走完整段
     /// 历史）才按新的条件读取。
     reading: HashMap<DocumentId, Cancel>,
-    /// 换了仓库、还没读到它的分支：日志等读到以后按当前分支读取。
-    waiting_branches: bool,
+    /// 全部分支日志首次加载时等待仓库状态，以便定位 HEAD。
+    waiting_head: bool,
     /// 详情栏中已折行的提交说明，绘制时填入（见 [`Wrapped`]）。
     pub(crate) wrapped: std::cell::RefCell<Option<std::rc::Rc<Wrapped>>>,
     /// 选中提交在已读取的提交中的子提交，绘制详情时填入（见 [`Children`]）。
@@ -680,9 +666,6 @@ impl Default for LogState {
             results: channel(),
             filter: TextField::default(),
             branch_filter: TextField::default(),
-            authors: Vec::new(),
-            authors_of: None,
-            paths: Vec::new(),
             preview: None,
             tree: None,
             diff_request: 0,
@@ -737,7 +720,7 @@ impl Default for LogState {
             branches_due: None,
             streams: HashMap::new(),
             reading: HashMap::new(),
-            waiting_branches: false,
+            waiting_head: false,
             wrapped: Default::default(),
             children: Default::default(),
         }
@@ -864,27 +847,16 @@ impl App {
                 let (x, y) = self.pointer.mouse;
                 self.click_field(x, y);
             }
-            LogTarget::Branch => {
-                if self.log_view().is_some_and(|v| !v.repositories.is_empty()) {
-                    self.open_log_choices(LogPill::Branch);
-                } else {
-                    self.open_branch_picker(crate::app::GitAnchor::Log);
+            LogTarget::Filter(LogPill::Date) => {
+                if let Some(&(rect, _)) = self.hits.log.iter().find(|(_, t)| *t == target) {
+                    self.open_context_menu(MenuTarget::LogDate, (rect.x, rect.bottom() + 4.0));
                 }
             }
-            LogTarget::Author => {
-                let Some(rect) = self
-                    .hits
-                    .log
-                    .iter()
-                    .find(|(_, t)| *t == target)
-                    .map(|(r, _)| *r)
-                else {
-                    return;
-                };
-                self.git.log.authors = self.log_authors();
-                self.git.log.authors_of = self.log_doc().map(|d| d.id);
-                self.open_context_menu(MenuTarget::LogAuthor, (rect.x, rect.bottom() + 4.0));
+            // 行历史的 git log -L 只能指定一个起点。
+            LogTarget::Filter(LogPill::Branch) if self.log_line_history() => {
+                self.open_branch_picker(crate::app::GitAnchor::Log);
             }
+            LogTarget::Filter(pill) => self.open_log_choices(pill),
             LogTarget::FilesLayout => self.toggle_log_details_layout(),
             LogTarget::FilesFoldAll => self.fold_all_log_details(),
             LogTarget::FilesDir(row) => {
@@ -949,21 +921,6 @@ impl App {
                 if let Some(index) = self.log_branch_index(i) {
                     self.toggle_favorite_branch(index);
                 }
-            }
-            LogTarget::Repo | LogTarget::Date | LogTarget::Path => {
-                let hit = self.hits.log.iter().find(|(_, t)| *t == target);
-                let Some(rect) = hit.map(|(r, _)| *r) else {
-                    return;
-                };
-                let menu = match target {
-                    LogTarget::Repo => MenuTarget::LogRepo,
-                    LogTarget::Date => MenuTarget::LogDate,
-                    _ => {
-                        self.git.log.paths = self.log_path_choices();
-                        MenuTarget::LogPath
-                    }
-                };
-                self.open_context_menu(menu, (rect.x, rect.bottom() + 4.0));
             }
             LogTarget::ClearFilters => {
                 self.git.log.filter.set_text("");
@@ -1125,7 +1082,7 @@ impl App {
         )
     }
 
-    /// 等待详情超过 `LOADING_DELAY` 仍未返回时重绘，显示「正在读取…」；选中停下
+    /// 筛选候选、列表或详情超过各自的等待时间仍未返回时重绘，显示读取提示；选中停下
     /// [`branches::BRANCHES_DELAY`] 以后去查所在分支。
     ///
     /// 返回下一次唤醒的时刻。
@@ -1139,7 +1096,16 @@ impl App {
             }
             None => {}
         }
-        for slot in [&mut self.git.log.waiting, &mut self.git.log.list_waiting] {
+        let choices = self
+            .overlays
+            .picker
+            .log_choices
+            .as_mut()
+            .map(|list| &mut list.reveal_at);
+        for slot in [&mut self.git.log.waiting, &mut self.git.log.list_waiting]
+            .into_iter()
+            .chain(choices)
+        {
             match *slot {
                 Some(at) if now < at => wake = Some(wake.map_or(at, |w: Instant| w.min(at))),
                 Some(_) => {

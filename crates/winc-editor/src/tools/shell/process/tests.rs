@@ -73,6 +73,21 @@ fn timeouts_kill_the_whole_group() {
 }
 
 #[test]
+fn cancelling_shared_streams_stops_each_remaining_process() {
+    let cancel = Cancel::default();
+    let start = || Stream::spawn_cancellable(&mut sh("exec sleep 30"), &cancel).unwrap();
+    let mut streams = [start(), start()];
+    drop(start()); // 一个仓库提前结束，不应注销其他仓库的进程。
+    cancel.cancel();
+    for stream in &mut streams {
+        assert!(matches!(
+            stream.read_records(b'\n', 1, Duration::from_secs(2)),
+            Err(StreamError::Exited(_))
+        ));
+    }
+}
+
+#[test]
 fn output_held_by_an_escaped_process_times_out_and_forgets_the_pid() {
     // 遗留的子进程不在程序的进程组中（终止进程组时影响不到它），并仍占用输出管道：到期限即
     // 放弃等待，并且清除已被回收的进程号（之后取消不会去终止可能已被复用的进程组）。
@@ -91,7 +106,7 @@ fn output_held_by_an_escaped_process_times_out_and_forgets_the_pid() {
         &cancel,
     );
     assert!(matches!(result, Err(RunError::Timeout)), "{result:?}");
-    assert_eq!(cancel.lock().pid, None);
+    assert!(cancel.lock().pids.is_empty());
     let escaped = std::fs::read_to_string(&pid).unwrap();
     let _ = Command::new("kill").args(["-9", escaped.trim()]).status();
 }
