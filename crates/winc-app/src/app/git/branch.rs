@@ -1059,6 +1059,10 @@ impl App {
     }
 
     /// 在提交 `at` 上打一个轻量标签 `name`（`git tag name at`）；名字已经有了时 git 说原因。
+    ///
+    /// 输入条只有标签名、没有说明，所以总是打轻量标签：配置了 `tag.gpgsign=true` 时 git 会改打
+    /// 需要说明的签名附注标签，没有说明就失败（`no tag message?`），这里对这一次命令关掉它。
+    /// `tag.gpgsign` 是 git 2.23 加入的，更早的版本不认识这项配置，`-c` 传进去也只是被忽略。
     pub(in crate::app) fn git_new_tag(&mut self, name: &str, at: String) {
         let name = name.trim().to_owned();
         if name.is_empty() {
@@ -1069,7 +1073,14 @@ impl App {
             move |git, root| {
                 git.operate(
                     root,
-                    &["tag", "--end-of-options", name.as_str(), at.as_str()],
+                    &[
+                        "-c",
+                        "tag.gpgsign=false",
+                        "tag",
+                        "--end-of-options",
+                        name.as_str(),
+                        at.as_str(),
+                    ],
                 )
             },
         );

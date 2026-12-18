@@ -809,3 +809,32 @@ fn log_image_diff_keeps_the_old_preview_when_the_new_image_is_corrupt() {
     assert!(view.editable_path(0).is_none() && view.editable_path(1).is_none());
     let _ = fs::remove_dir_all(&root);
 }
+
+/// 仓库配置了 `tag.gpgsign=true` 时，提交菜单里的「新建标签」仍打出轻量标签，不会因为要签名、
+/// 没有说明而失败（`no tag message?`）。只改测试仓库自己的配置，不动全局配置。
+#[test]
+fn new_tag_stays_lightweight_when_tag_signing_is_configured() {
+    let Some((mut app, root)) = git_app("git-new-tag-gpgsign", false) else {
+        return;
+    };
+    git_in(&root, &["config", "tag.gpgsign", "true"]);
+    app.open_tag_prompt("HEAD".to_owned());
+    app.edit_field(|f| f.insert("v2.0"));
+    app.submit_prompt();
+    git_wait(&mut app, |app| app.git.branch.running.is_none());
+
+    let kind = std::process::Command::new(git_program())
+        .arg("-C")
+        .arg(&root)
+        .args(["cat-file", "-t", "refs/tags/v2.0"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&kind.stdout).trim(),
+        "commit",
+        "标签应指向提交本身（轻量标签）：{}",
+        String::from_utf8_lossy(&kind.stderr)
+    );
+    assert!(app.git.branch.finished.is_some(), "新建标签应报告成功");
+    let _ = fs::remove_dir_all(&root);
+}
