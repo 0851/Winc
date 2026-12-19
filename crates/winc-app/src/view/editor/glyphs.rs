@@ -144,7 +144,7 @@ fn draw_control_badge(
     draw_control_label(app, frame, (x, y, width), label, color, clip);
 }
 
-/// 一行文字的着色信息：语法记号、淡化列范围（未使用的诊断）与彩虹括号颜色覆盖。
+/// 一行文字的着色信息：语法记号、淡化列范围与彩虹括号颜色覆盖。
 #[derive(Clone, Copy)]
 pub(in crate::view) struct LineStyle<'a> {
     pub(in crate::view) tokens: &'a [winc_syntax::Token],
