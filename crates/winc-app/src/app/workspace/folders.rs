@@ -222,6 +222,7 @@ impl App {
         self.git_scan_repositories();
         self.index_folder();
         self.remember_session();
+        self.refresh_project_icon();
         self.update_window_title();
         self.relayout();
         self.request_redraw();
@@ -407,6 +408,10 @@ impl App {
             group.push(MenuEntry::Item(save, true));
         }
         if workspace.is_some() {
+            group.push(MenuEntry::Item(MenuCommand::ChangeProjectIcon, true));
+            if self.project_icon().is_some() {
+                group.push(MenuEntry::Item(MenuCommand::ResetProjectIcon, true));
+            }
             group.push(MenuEntry::Item(MenuCommand::RenameGroup, true));
             group.push(MenuEntry::Separator);
         }

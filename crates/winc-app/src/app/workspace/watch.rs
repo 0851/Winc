@@ -369,6 +369,16 @@ impl App {
             self.load_project_plugins();
         }
         self.snippet_paths_changed(changes.rescan, &changes.paths);
+        let icon_changed = self.editor.root().is_some_and(|root| {
+            changes.rescan
+                || changes
+                    .paths
+                    .iter()
+                    .any(|path| project_icon::is_icon_path(root, path))
+        });
+        if icon_changed {
+            self.reload_project_icon();
+        }
         self.sync_documents(|path| changes.rescan || changes.paths.iter().any(|p| p == path));
         self.git_paths_changed(&changes);
         // 全局搜索只重搜变化涉及的文件：打开的目录较大（例如整个主目录）时，其他程序持续写入，

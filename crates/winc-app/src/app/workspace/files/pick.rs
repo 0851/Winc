@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::settings::{EXPORTED_SETTINGS, SETTINGS_EXTENSIONS};
+use crate::app::workspace::project_icon::ICON_EXTENSIONS;
 
 /// 独立导入键位方案支持的文件扩展名（`JetBrains` XML 与 VS Code `keybindings.json`）。
 const KEYMAP_EXTENSIONS: &[&str] = &["xml", "json", "jsonc"];
@@ -40,6 +41,8 @@ pub enum Pick {
     Download(Vec<PathBuf>),
     /// 「将项目另存为…」：选项目文件的保存位置。
     SaveProject,
+    /// 「更改项目图标…」：选择图片文件。
+    ProjectIcon,
     /// 「打开项目…」：只能选项目文件（见 [`winc_config::PROJECT_EXTENSIONS`]）。
     OpenProject,
     /// 「导出设置…」：选导出文件的保存位置。
@@ -126,6 +129,7 @@ impl App {
             Pick::FolderOf(dir) => (String::new(), Some(dir.clone())),
             Pick::KeyFile => (String::new(), crate::app::remote::key_dir()),
             Pick::SaveProject => self.project_save_place(),
+            Pick::ProjectIcon => (String::new(), self.editor.root().map(Path::to_path_buf)),
             Pick::ExportSettings => (EXPORTED_SETTINGS.to_owned(), None),
             Pick::PluginInputFile { dir, .. } | Pick::PluginInputFolder { dir, .. } => {
                 (String::new(), dir.clone())
@@ -165,6 +169,11 @@ impl App {
                     files: true,
                     dir: dir.as_deref(),
                     types: &[],
+                },
+                Pick::ProjectIcon => Panel::Open {
+                    files: true,
+                    dir: dir.as_deref(),
+                    types: ICON_EXTENSIONS,
                 },
                 Pick::PluginInputFile { .. } => Panel::Open {
                     files: true,
@@ -246,6 +255,14 @@ impl App {
                         types: None,
                     };
                     (choose, t!("cmd-open-file"))
+                }
+                Pick::ProjectIcon => {
+                    let choose = Choose::Open {
+                        directory: false,
+                        dir: dir.as_deref(),
+                        types: Some((t!("workspace-project-icon-images"), ICON_EXTENSIONS)),
+                    };
+                    (choose, t!("cmd-change-project-icon"))
                 }
                 Pick::PluginInputFile { .. } => (
                     Choose::Open {
@@ -399,6 +416,7 @@ impl App {
                 Pick::WslFolder(_) => t!("cmd-open-wsl-folder"),
                 Pick::SaveAs(_) => t!("cmd-save-as"),
                 Pick::SaveProject => t!("cmd-save-project-as"),
+                Pick::ProjectIcon => t!("cmd-change-project-icon"),
                 Pick::ExportSettings => t!("cmd-export-settings"),
                 Pick::ImportTheme => t!("theme-import-file"),
                 Pick::PluginFolder => t!("settings-plugin-pick-folder"),
@@ -427,6 +445,9 @@ impl App {
             if matches!(kind, Pick::OpenProject) {
                 let name = t!("workspace-project-files");
                 dialog = dialog.add_filter(name, winc_config::PROJECT_EXTENSIONS);
+            }
+            if matches!(kind, Pick::ProjectIcon) {
+                dialog = dialog.add_filter(t!("workspace-project-icon-images"), ICON_EXTENSIONS);
             }
             if matches!(kind, Pick::PluginArchive) {
                 dialog = dialog.add_filter(t!("settings-plugin-archive"), &["zip"]);
@@ -467,6 +488,7 @@ impl App {
                     Pick::Open
                     | Pick::BackgroundImage
                     | Pick::KeyFile
+                    | Pick::ProjectIcon
                     | Pick::OpenProject
                     | Pick::ImportTheme
                     | Pick::PluginArchive
@@ -541,6 +563,7 @@ impl App {
             | Pick::KeyFile
             | Pick::Download(_)
             | Pick::SaveProject
+            | Pick::ProjectIcon
             | Pick::OpenProject
             | Pick::ExportSettings
             | Pick::ImportTheme
@@ -565,6 +588,7 @@ impl App {
             Pick::KeyFile => self.key_file_picked(&path),
             Pick::Download(paths) => self.download(paths, path),
             Pick::SaveProject => self.save_project_as(path),
+            Pick::ProjectIcon => self.set_project_icon(&path),
             Pick::OpenProject => self.open_from_outside(&path),
             Pick::ExportSettings => self.export_settings(&path),
             Pick::ImportTheme => self.preview_theme_import(&path, None),
