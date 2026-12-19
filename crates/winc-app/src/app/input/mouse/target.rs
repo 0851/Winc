@@ -34,6 +34,10 @@ impl App {
                 ..Default::default()
             };
         }
+        let new_file_area = (self.config.new_file_on_double_click == Some(true))
+            .then_some(self.layout.tabs)
+            .filter(|r| r.w > 0.0 && r.h > 0.0)
+            .map(|r| cpui_render::Rect::new(r.x * zoom, r.y * zoom, r.w * zoom, r.h * zoom));
         crate::windows::WindowHitTest {
             caption_height: TOP_BAR_END * zoom,
             resize_border,
@@ -43,6 +47,7 @@ impl App {
                 .into_iter()
                 .map(|r| cpui_render::Rect::new(r.x * zoom, r.y * zoom, r.w * zoom, r.h * zoom))
                 .collect(),
+            new_file_area,
         }
     }
 
@@ -168,7 +173,7 @@ impl App {
     }
 
     /// 是否有对话框、弹出菜单等浮层打开；此时触摸由浮层接收，不开始窗口操作或控件拖动。
-    fn touch_intercepted(&self) -> bool {
+    pub(in crate::app) fn touch_intercepted(&self) -> bool {
         self.overlays.alert.is_some()
             || self.popup().is_some()
             || self.overlays.has_dialog()

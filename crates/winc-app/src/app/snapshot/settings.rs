@@ -22,6 +22,36 @@ fn standalone_settings_allows_native_resize_below_the_title_bar() {
     assert_eq!(hit.hit(400.0, 599.0, 800.0, 600.0, true), HTCLIENT);
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_tab_bar_double_click_creates_file_when_enabled() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::HTCAPTION;
+    let mut app = blank_app(false);
+    app.window.controls = true;
+    app.set_window_controls(WindowControls::default());
+    app.new_file();
+    app.relayout();
+
+    let x = app.layout.tabs.x + app.layout.tabs.w * 0.5;
+    let y = app.layout.tabs.y + app.layout.tabs.h * 0.5;
+    let (w, h) = (app.layout.window.w, app.layout.window.h);
+
+    // 默认关闭时，标签栏空白处仍为 HTCAPTION 且双击触发窗口缩放。
+    let hit = app.window_hit_test();
+    assert_eq!(hit.hit(x, y, w, h, false), HTCAPTION);
+    assert!(!hit.double_click_new_file(x, y));
+    assert!(hit.double_click_zooms(x, y));
+
+    // 开启后，标签栏空白处仍保留 HTCAPTION 原生拖动，但双击改为新建文件；客户区上方的系统标题栏仍缩放。
+    app.config.new_file_on_double_click = Some(true);
+    let hit = app.window_hit_test();
+    assert_eq!(hit.hit(x, y, w, h, false), HTCAPTION);
+    assert!(hit.double_click_new_file(x, y));
+    assert!(!hit.double_click_zooms(x, y));
+    assert!(!hit.double_click_new_file(x, -10.0));
+    assert!(hit.double_click_zooms(x, -10.0));
+}
+
 #[test]
 fn settings_window_header_clears_window_controls() {
     let mut app = blank_app(false);
