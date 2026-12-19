@@ -263,9 +263,13 @@ impl Clipboard {
         }
         #[cfg(not(test))]
         {
-            self.system()
+            let files = self
+                .system()
                 .and_then(|system| system.get().file_list().ok())
-                .unwrap_or_default()
+                .unwrap_or_default();
+            #[cfg(all(unix, not(target_os = "macos")))]
+            let files = files.into_iter().map(strip_uri_list_cr).collect();
+            files
         }
     }
 
@@ -395,5 +399,49 @@ impl Clipboard {
             self.system = arboard::Clipboard::new().ok();
         }
         self.system.as_mut()
+    }
+}
+
+/// 去掉 `arboard` 在 Linux 上解析 `text/uri-list` 时保留的尾部 `\r`（RFC 2483 规定行尾为
+/// `\r\n`，而 `arboard` 仅按 `\n` 切分，导致每条路径末尾多出 `\r`）。
+#[cfg(any(test, all(unix, not(target_os = "macos"))))]
+fn strip_uri_list_cr(path: PathBuf) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        if let Some(stripped) = path.as_os_str().as_bytes().strip_suffix(b"\r") {
+            return PathBuf::from(std::ffi::OsString::from_vec(stripped.to_vec()));
+        }
+        path
+    }
+    #[cfg(not(unix))]
+    {
+        match path.to_str().and_then(|s| s.strip_suffix('\r')) {
+            Some(stripped) => PathBuf::from(stripped),
+            None => path,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_uri_list_cr;
+    use std::path::PathBuf;
+
+    #[test]
+    fn strip_uri_list_cr_removes_single_trailing_cr() {
+        assert_eq!(
+            strip_uri_list_cr(PathBuf::from("/tmp/foo.txt\r")),
+            PathBuf::from("/tmp/foo.txt")
+        );
+        assert_eq!(
+            strip_uri_list_cr(PathBuf::from("/tmp/with space.txt")),
+            PathBuf::from("/tmp/with space.txt")
+        );
+        // 文件名本身以 `\r` 结尾（`%0D` + CRLF 中的 `\r`）时只去掉行尾的一个 `\r`。
+        assert_eq!(
+            strip_uri_list_cr(PathBuf::from("/tmp/name\r\r")),
+            PathBuf::from("/tmp/name\r")
+        );
     }
 }
