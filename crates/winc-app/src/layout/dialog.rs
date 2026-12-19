@@ -60,7 +60,7 @@ pub enum DialogPart {
     RebaseDown,
     /// 展开分支选择器或远程菜单的字段。
     Base,
-    /// 输入框右端的选择按钮：「位置」的选目录，连接对话框中密钥文件的选文件。
+    /// 输入框右端用于选择目录、密钥文件或远程分支的按钮。
     Change,
     /// 查看表单提交失败的详细原因。
     ErrorDetails,
@@ -89,7 +89,7 @@ pub struct DialogLayout {
     pub second: Rect,
     /// 连接对话框的第三个输入框；其他对话框为空矩形。
     pub third: Rect,
-    /// 连接对话框第三个输入框右端选文件的按钮。
+    /// 连接对话框的密钥文件选择按钮或拉取对话框的远程分支选择按钮。
     pub choose: Option<Rect>,
     /// 提交失败时的错误说明和「详情」链接。
     pub error: Option<(Rect, Rect)>,
@@ -517,14 +517,18 @@ impl DialogLayout {
     pub fn connect_form(window: Rect, confirm_w: f32) -> Self {
         let mut layout = Self::question(window, 0, 0, 3, false);
         layout.widen_confirm(confirm_w);
-        let rect = layout.third;
-        layout.choose = Some(Rect::new(
+        layout.place_choose(layout.third);
+        layout
+    }
+
+    /// 将选择按钮放在输入框右端。
+    pub(crate) fn place_choose(&mut self, rect: Rect) {
+        self.choose = Some(Rect::new(
             rect.right() - 2.0 - DIALOG_CHANGE_W,
             rect.y + 2.0,
             DIALOG_CHANGE_W,
             rect.h - 4.0,
         ));
-        layout
     }
 
     /// 在表单和操作按钮之间插入错误说明。优先向下展开，保持正在编辑的字段位置不变。
@@ -558,8 +562,7 @@ impl DialogLayout {
         self.cancel.x -= grow;
     }
 
-    /// 输入框右端的选择按钮（[`DialogPart::Change`]）：「位置」的目录按钮，或密钥文件的选文件
-    /// 按钮；没有时为 `None`。
+    /// 返回输入框右端的选择按钮（[`DialogPart::Change`]），没有时为 `None`。
     pub fn change(&self) -> Option<Rect> {
         self.location.map(|(_, change)| change).or(self.choose)
     }

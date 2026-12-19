@@ -6,6 +6,7 @@
 //! 录全部展开，没有同名分支时最后一行是「新建分支」。回车切换到选中的分支，有未提交的更改时用提示框
 //! 询问带过去还是储藏；右键或行尾的「⋯」打开分支的操作菜单。
 //! 表单的起点选择器沿用分支树和搜索，只将选中的引用填入表单。
+//! 拉取表单只列出所选远程的分支，保留分支名中的目录。
 
 mod rows;
 
@@ -18,8 +19,9 @@ use cpui_render::Rect;
 use winc_editor::git::{Branch, BranchScope, Status};
 use winc_i18n::t;
 
-use super::{TagOp, local_name};
+use super::{TagOp, local_name, split_upstream};
 use crate::app::animation::TREE_ANIMATION;
+use crate::app::git::form::FormKind;
 use crate::app::git::log::LogTarget;
 use crate::app::input::context_menu::{MenuCommand, MenuTarget, menu_below};
 use crate::app::input::palette::{matched, needle, rate};
@@ -42,7 +44,7 @@ pub enum GitAnchor {
     Status,
     /// Git 日志的分支筛选按钮下方。
     Log,
-    /// 新建分支或工作树表单的「基于」字段。
+    /// 新建分支或工作树表单的「基于」字段，或拉取表单的分支输入框。
     FormBase,
     /// 与分支比较时居于窗口上方中央的分支或标签选择器。
     Compare,
@@ -415,7 +417,12 @@ impl App {
                 .map_or(h, |fold| fold.clock.between(fold.before.height, h))
         };
         if self.picker_chooses_form_base() {
-            let field = self.dialog_layout().base;
+            let layout = self.dialog_layout();
+            let field = if self.transfer_branch_remote().is_some() {
+                layout.branch
+            } else {
+                layout.base
+            };
             let top = window.y + 8.0;
             let bottom = window.bottom() - 8.0;
             // 与字段的距离和远程菜单相同，不贴着字段的焦点框。
@@ -519,7 +526,12 @@ impl App {
                 })
             }
             GitAnchor::FormBase => {
-                let field = self.dialog_layout().base;
+                let layout = self.dialog_layout();
+                let field = if self.transfer_branch_remote().is_some() {
+                    layout.branch
+                } else {
+                    layout.base
+                };
                 let y = if rect.y >= field.y {
                     rect.y
                 } else {
@@ -629,9 +641,19 @@ impl App {
         self.branch_picker_from(GitAnchor::Compare)
     }
 
-    /// 是否从表单的起点字段展开。
+    /// 是否从表单的起点字段或分支输入框展开。
     pub(crate) fn picker_chooses_form_base(&self) -> bool {
         self.branch_picker_from(GitAnchor::FormBase)
+    }
+
+    /// 表单选择器正在选择传输分支时，返回表单当前指定的远程。
+    fn transfer_branch_remote(&self) -> Option<&str> {
+        let dialog = self.overlays.form_dialog.as_ref()?;
+        let FormKind::Transfer(form) = &dialog.kind else {
+            return None;
+        };
+        self.picker_chooses_form_base()
+            .then_some(dialog.base.as_deref().unwrap_or(&form.remote))
     }
 
     /// 是否提供行尾分支和标签菜单。
@@ -826,9 +848,16 @@ impl App {
             .position(|branch| base.map_or(branch.current, |name| branch.name == name))
     }
 
-    /// 返回表单已选起点所在的行，用于初始选中和绘制对勾。
+    /// 返回表单已选起点或远程分支所在的行，用于初始选中和绘制对勾。
     pub(crate) fn applied_form_base_row(&self, rows: &[BranchRow]) -> Option<usize> {
-        let default = self.overlays.form_dialog.as_ref()?.base.is_none();
+        let dialog = self.overlays.form_dialog.as_ref()?;
+        if self.transfer_branch_remote().is_some() {
+            let name = dialog.name.text().trim();
+            return rows
+                .iter()
+                .position(|row| matches!(row, BranchRow::Branch { label, .. } if label == name));
+        }
+        let default = dialog.base.is_none();
         let index = self.form_base_index();
         rows.iter().position(|row| match row {
             BranchRow::Branch { index: i, .. } => index == Some(*i),
@@ -881,6 +910,42 @@ impl App {
 
     fn current_branch_rows(&self) -> Vec<BranchRow> {
         let query = needle(self.overlays.picker.input.text());
+        if let Some(remote) = self.transfer_branch_remote() {
+            let mut rows = Vec::new();
+            let mut contiguous = false;
+            for (index, branch) in self
+                .git
+                .branches
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.remote)
+            {
+                let Some((owner, name)) = split_upstream(&branch.name, &self.git.remotes) else {
+                    continue;
+                };
+                if owner != remote {
+                    continue;
+                }
+                if !query.is_empty() {
+                    let Some(score) = rate(&query, name) else {
+                        continue;
+                    };
+                    // 与分支树相同，有连续命中时只保留连续命中的分支。
+                    if score < SCATTERED && !contiguous {
+                        rows.clear();
+                        contiguous = true;
+                    } else if score >= SCATTERED && contiguous {
+                        continue;
+                    }
+                }
+                rows.push(BranchRow::Branch {
+                    index,
+                    depth: 0,
+                    label: name.to_owned(),
+                });
+            }
+            return rows;
+        }
         let form = self.picker_chooses_form_base();
         let list = BranchList {
             branches: &self.git.branches,
@@ -962,6 +1027,18 @@ impl App {
         let row = (self.overlays.picker.branch_rows.as_ref())
             .and_then(|rows| rows.get(self.overlays.picker.selected))
             .cloned();
+        if self.transfer_branch_remote().is_some() {
+            if let Some(BranchRow::Branch { label, .. }) = row {
+                self.close_picker();
+                if let Some(dialog) = &mut self.overlays.form_dialog {
+                    dialog.name.set_text(&label);
+                    dialog.name.set_caret(label.len(), false);
+                    dialog.error = None;
+                }
+                self.refresh_transfer_list();
+            }
+            return;
+        }
         if self.picker_chooses_form_base() {
             let chosen = match &row {
                 Some(BranchRow::CurrentHead(_)) => Some(None),

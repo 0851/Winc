@@ -194,9 +194,16 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         frame,
         layout.branch,
         DialogPart::Branch,
+        layout.choose,
         &plan,
         &placeholder,
     );
+    if let Some(choose) = layout.choose {
+        if hover == Some(DialogPart::Change) {
+            frame.rounded(choose, RADIUS_ROW - 2.0, p.hover);
+        }
+        icons::up_down(frame, center(choose), p.text_dim, card);
+    }
 
     // 基于：能选时右端一对上下小箭头，悬停铺浅色；签出已有的分支时没有起点可选，字是淡的。
     let base = layout.base;
@@ -321,7 +328,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let ring = match focus {
         DialogPart::Branch | DialogPart::Close => None,
         DialogPart::Base => Some(layout.base),
-        DialogPart::Change => layout.location.map(|(_, change)| change),
+        DialogPart::Change => layout.change(),
         DialogPart::Cancel => Some(layout.cancel),
         DialogPart::Confirm => Some(layout.confirm),
         part => (layout.options.iter())
@@ -396,12 +403,12 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     }
 
     let fields = [
-        (layout.branch, DialogPart::Branch),
-        (layout.second, DialogPart::Second),
-        (layout.third, DialogPart::Third),
+        (layout.branch, DialogPart::Branch, None),
+        (layout.second, DialogPart::Second, None),
+        (layout.third, DialogPart::Third, layout.choose),
     ];
-    for (input, (rect, part)) in view.inputs.iter().zip(fields) {
-        draw_field(app, frame, rect, part, &plan, input.placeholder);
+    for (input, (rect, part, button)) in view.inputs.iter().zip(fields) {
+        draw_field(app, frame, rect, part, button, &plan, input.placeholder);
     }
     for &(_, row) in &layout.options {
         draw_check_option(app, frame, row, view.remember, remember);
@@ -892,6 +899,7 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             frame,
             layout.branch,
             DialogPart::Branch,
+            None,
             &plan,
             placeholder,
         );
@@ -902,7 +910,15 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         } else {
             app.clone_name_hint()
         };
-        draw_field(app, frame, layout.second, DialogPart::Second, &plan, &hint);
+        draw_field(
+            app,
+            frame,
+            layout.second,
+            DialogPart::Second,
+            None,
+            &plan,
+            &hint,
+        );
     }
     if let Some((rect, change)) = layout.location {
         draw_location(app, frame, layout, rect, change, &plan, false);
@@ -1070,6 +1086,7 @@ fn draw_field(
     frame: &mut Frame<'_>,
     rect: Rect,
     part: DialogPart,
+    button: Option<Rect>,
     plan: &FormPlan,
     placeholder: &str,
 ) {
@@ -1089,15 +1106,10 @@ fn draw_field(
         focused,
         part == problem_in && plan.problem.is_some(),
     );
-    // 右端有选择按钮的输入框，文字让出按钮的位置。
-    let button = if part == DialogPart::Third {
-        app.dialog_layout().choose
-    } else {
-        None
-    };
     let Some(mut dialog) = app.overlays.form_dialog.take() else {
         return;
     };
+    // 输入文字和错误提示均为右端的选择按钮留出空间。
     let mut area = rect.inset(DIALOG_FIELD_INSET, 0.0);
     if let Some(button) = button {
         area.w = (button.x - 8.0 - area.x).max(0.0);
