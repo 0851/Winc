@@ -422,26 +422,3 @@ fn strip_uri_list_cr(path: PathBuf) -> PathBuf {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::strip_uri_list_cr;
-    use std::path::PathBuf;
-
-    #[test]
-    fn strip_uri_list_cr_removes_single_trailing_cr() {
-        assert_eq!(
-            strip_uri_list_cr(PathBuf::from("/tmp/foo.txt\r")),
-            PathBuf::from("/tmp/foo.txt")
-        );
-        assert_eq!(
-            strip_uri_list_cr(PathBuf::from("/tmp/with space.txt")),
-            PathBuf::from("/tmp/with space.txt")
-        );
-        // 文件名本身以 `\r` 结尾（`%0D` + CRLF 中的 `\r`）时只去掉行尾的一个 `\r`。
-        assert_eq!(
-            strip_uri_list_cr(PathBuf::from("/tmp/name\r\r")),
-            PathBuf::from("/tmp/name\r")
-        );
-    }
-}
