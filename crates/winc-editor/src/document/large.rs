@@ -1288,7 +1288,7 @@ impl LargeText {
             start: p.start + offset,
             bytes: p.bytes - offset,
             chars: p.chars - c,
-            newlines: p.newlines.saturating_sub(newlines),
+            newlines: p.newlines - newlines,
             orig_char: p.orig_char + c,
             orig_line: p.orig_line + newlines,
             ..p
