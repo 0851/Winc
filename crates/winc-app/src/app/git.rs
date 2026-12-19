@@ -61,6 +61,8 @@ use diffs::{DiffTab, Prepared};
 
 /// Git 视图可见时补查本地状态的间隔；系统漏发通知时定期重新读取（取自调参）。
 const STATUS_RECHECK: Duration = Duration::from_secs(5);
+/// Git 视图可见时补查远端状态的间隔，减少监视范围不足时的远端请求。
+const REMOTE_STATUS_RECHECK: Duration = Duration::from_secs(15);
 /// 文件监视触发的后台刷新合并等待时长：多 Agent 密集写工作树时把连续事件合并为一次，避免进程风暴。
 const WATCH_COALESCE: Duration = Duration::from_millis(350);
 /// 后台其他分支/标签变动触发的日志重拉合并等待时长：避免多 Agent 连续提交时提交图反复清空重建。
@@ -338,7 +340,7 @@ pub(crate) struct GitState {
     ignored_paths: HashSet<PathBuf>,
     /// 正在运行的刷新；`None` 表示没有在运行。
     running: Option<Cancel>,
-    /// 下一次补查本地状态的时刻；Git 视图不可见时不安排。
+    /// 下一次补查状态的时刻，Git 视图不可见或正在刷新时不安排。
     recheck_due: Option<Instant>,
     /// 文件监视合并刷新到期时刻：在窗口期内吸收连续事件，到期后合并执行一次刷新。
     pub(super) refresh_due: Option<Instant>,
@@ -684,7 +686,7 @@ impl App {
             return;
         }
         self.git.refresh_due = None;
-        self.git.recheck_due = Some(Instant::now() + STATUS_RECHECK);
+        self.git.recheck_due = None;
         // 尚未读取到状态时（刚打开、上次出错）同样没有分支列表，因此一并读取。
         let first = self.git.status.is_none();
         let refs = std::mem::take(&mut self.git.refs_wanted) || first;
