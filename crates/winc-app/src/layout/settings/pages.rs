@@ -149,6 +149,7 @@ impl SettingsPage {
                     if crate::shell_integration::types_available() {
                         items.push(S::FileAssociations);
                     }
+                    items.push(S::DefaultApps);
                     sections.push(group(t!("settings-group-integration"), items));
                 }
                 sections.push(group(
@@ -785,7 +786,7 @@ impl Setting {
             | S::AiVerifyCertificate
             | S::AiHeader(_)
             | S::AddAiHeader => SettingsPage::Ai,
-            S::ExplorerMenu | S::FileAssociations => SettingsPage::General,
+            S::ExplorerMenu | S::FileAssociations | S::DefaultApps => SettingsPage::General,
             S::OpenConfig | S::ExportSettings | S::ImportSettings => SettingsPage::General,
             S::InstallPlugin
             | S::PluginSearch

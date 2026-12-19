@@ -348,6 +348,7 @@ impl Setting {
             | Setting::PluginLog(_)
             | Setting::CommunityPlugin(_) => SettingControl::Button,
             Setting::OpenConfig
+            | Setting::DefaultApps
             | Setting::ExportSettings
             | Setting::ImportSettings
             | Setting::GitTrustedRepo(_)

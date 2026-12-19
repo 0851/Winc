@@ -220,7 +220,7 @@ impl Setting {
             | S::SaveTheme
             | S::ReplaceTheme
             | S::CancelTheme => return None,
-            S::ExplorerMenu | S::FileAssociations => return None,
+            S::ExplorerMenu | S::FileAssociations | S::DefaultApps => return None,
             S::OpenConfig
             | S::ExportSettings
             | S::ImportSettings
@@ -501,6 +501,7 @@ impl Setting {
             Setting::AddHostEnv => t!("settings-host-env-add"),
             Setting::ExplorerMenu => t!("settings-explorer-menu"),
             Setting::FileAssociations => t!("settings-file-associations"),
+            Setting::DefaultApps => t!("settings-default-apps"),
             Setting::OpenConfig => t!("settings-open-config"),
             Setting::ExportSettings => t!("settings-export"),
             Setting::ImportSettings => t!("settings-import"),

@@ -550,6 +550,8 @@ pub enum Setting {
     ExplorerMenu,
     /// 把 Winc 列为各文件类型的候选程序（Windows 上由安装程序装在当前用户之下时）。
     FileAssociations,
+    /// 登记 Winc 并打开 Windows 的「默认应用」设置页（Windows）。
+    DefaultApps,
     /// 把配置文件导出为一个文件。
     OpenConfig,
     ExportSettings,
