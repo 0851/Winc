@@ -74,11 +74,8 @@ fn blame_tracks_paths_when_the_same_commit_appears_under_two_names() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn partial_commits_keep_other_staged_files_and_the_execute_bit() {
-    use std::os::unix::fs::PermissionsExt;
-
     let Some(git) = real_git() else {
         return;
     };
@@ -98,8 +95,16 @@ fn partial_commits_keep_other_staged_files_and_the_execute_bit() {
     set_identity(&root, "t", "t@t");
     let script = root.join("run.sh");
     std::fs::write(&script, "1\n2\n").unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    sh(&["add", "run.sh"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        sh(&["add", "run.sh"]);
+    }
+    #[cfg(windows)]
+    {
+        sh(&["add", "--chmod=+x", "run.sh"]);
+    }
     sh(&["commit", "-q", "-m", "first"]);
 
     // `staged.txt` 已暂存；再把 `run.sh` 的一部分登记到暂存区，其他文件的暂存状态不变。
