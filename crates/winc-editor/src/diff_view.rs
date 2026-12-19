@@ -132,6 +132,9 @@ impl DiffSide {
 
     /// 返回包含第 `line` 行的块的层数，即该行显示在固定行下方时顶部固定的行数。
     pub fn scope_depth(&mut self, line: usize, tab_width: usize) -> usize {
+        if line >= self.text.len_lines() {
+            return 0;
+        }
         let language = self.highlighter.language();
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         let mut quoted = |line| starts_quoted(highlighter, text, line);
@@ -747,8 +750,12 @@ impl DiffView {
 
     /// 返回指定字符在差异显示行中的定点位置。
     pub fn row_x_units(&self, side: usize, line: usize, col: usize, tab_width: usize) -> usize {
+        let text = &self.side(side).text;
+        if line >= text.len_lines() {
+            return 0;
+        }
         let breaks = self.breaks(side, line);
-        let slice = self.side(side).text.line(line);
+        let slice = text.line(line);
         winc_core::wrap::row_units(
             slice,
             &breaks,

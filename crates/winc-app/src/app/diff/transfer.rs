@@ -462,13 +462,37 @@ impl App {
         }
         let (page, tab_width) = (self.page_lines(), self.editor.active_tab_width());
         let doc = &mut self.editor.documents[index];
+        let before = doc.revision;
         let command = if redo { Command::Redo } else { Command::Undo };
         doc.execute(command, page, tab_width);
+        let after = doc.revision;
+        let transfers = &mut self.disk.compares.transfers;
+        if after == before {
+            let steps = if redo {
+                &mut transfers.redo
+            } else {
+                &mut transfers.undo
+            };
+            steps.insert(at, step);
+            return;
+        }
+        // `Document::revision` 在撤销或重做时单调递增：同一文档上紧接的下一步如今直接建立在
+        // 当前状态之上，同步其预期版本号以便连续撤销或重做。
+        let remaining = if redo {
+            &mut transfers.redo
+        } else {
+            &mut transfers.undo
+        };
+        if let Some(prev) = remaining
+            .iter_mut()
+            .rfind(|s| s.tab == tab && s.document == step.document)
+        {
+            prev.revision = after;
+        }
         let done = CopyStep {
-            revision: doc.revision,
+            revision: after,
             ..step
         };
-        let transfers = &mut self.disk.compares.transfers;
         (if redo {
             &mut transfers.undo
         } else {

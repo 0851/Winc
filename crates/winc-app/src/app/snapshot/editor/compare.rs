@@ -212,3 +212,37 @@ fn a_file_comparison_edits_and_saves_each_side_without_opening_tabs() {
     assert_eq!(app.editor.active().unwrap().id, source);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn consecutive_file_copies_to_the_same_side_undo_and_redo_in_order() {
+    let dir = sample_folder("compare-multi-copy-undo");
+    let left = dir.join("left.txt");
+    let right = dir.join("right.txt");
+    let left_text = "left-1\nsame-a\nsame-b\nleft-2\n";
+    let right_text = "right-1\nsame-a\nsame-b\nright-2\n";
+    std::fs::write(&left, left_text).unwrap();
+    std::fs::write(&right, right_text).unwrap();
+    let mut app = app_with(&dir, false);
+    app.compare_files(&left, &right);
+
+    app.go_to_hunk(0);
+    assert!(app.run_action(Action::DiffCopyToRight));
+    let after_first = active_view(&app).new.text.to_string();
+    assert_eq!(after_first, "left-1\nsame-a\nsame-b\nright-2\n");
+
+    app.go_to_hunk(0);
+    assert!(app.run_action(Action::DiffCopyToRight));
+    assert_eq!(active_view(&app).new.text.to_string(), left_text);
+
+    app.step_file_copy(false);
+    assert_eq!(active_view(&app).new.text.to_string(), after_first);
+    app.step_file_copy(false);
+    assert_eq!(active_view(&app).new.text.to_string(), right_text);
+
+    app.step_file_copy(true);
+    assert_eq!(active_view(&app).new.text.to_string(), after_first);
+    app.step_file_copy(true);
+    assert_eq!(active_view(&app).new.text.to_string(), left_text);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}

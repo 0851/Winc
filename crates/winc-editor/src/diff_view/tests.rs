@@ -129,3 +129,14 @@ fn continuous_inline_changes_keep_full_lines_between_partial_endpoints() {
     let replaced = marks("old\ntext\n", "new\ncode\n");
     assert!(replaced.continuous.iter().flatten().all(|keep| !keep));
 }
+
+#[test]
+fn out_of_bounds_line_queries_return_zero() {
+    let mut v = view(
+        "fn a() {\n    let x = 1;\n}\n",
+        "fn a() {\n    let x = 2;\n}\n",
+    );
+    let stale = v.side(RIGHT).text.len_lines() + 5;
+    assert_eq!(v.side_mut(RIGHT).scope_depth(stale, 4), 0);
+    assert_eq!(v.row_x_units(RIGHT, stale, 0, 4), 0);
+}
