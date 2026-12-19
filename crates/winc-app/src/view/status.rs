@@ -295,6 +295,18 @@ fn measure_marked(frame: &mut Frame<'_>, size: f32, text: &str) -> f32 {
     words + MARK_ADVANCE * marks as f32
 }
 
+/// 返回字数项的文字：没有选中文字时只写总字数，否则同时写选中的字数。
+fn words_label(total: usize, selected: usize) -> String {
+    match selected {
+        0 => t!("workspace-status-words", count = total),
+        n => t!(
+            "workspace-status-words-selected",
+            selected = n,
+            count = total
+        ),
+    }
+}
+
 /// 返回语言服务器状态项的文字：状态文案，就绪时其后是错误、警告的图标记号和条数，没有的一项
 /// 省略。
 fn lsp_label(mut label: String, counts: Option<(usize, usize)>) -> String {
@@ -714,17 +726,6 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         let clickable = |item| doc.title.is_none().then_some(item);
 
         items = vec![(StatusKey::Position, position, Some(StatusItem::Position))];
-        if let Some((total, selected)) = app.word_count() {
-            let words = match selected {
-                0 => t!("workspace-status-words", count = total),
-                n => t!(
-                    "workspace-status-words-selected",
-                    selected = n,
-                    count = total
-                ),
-            };
-            items.insert(0, (StatusKey::Words, words, None));
-        }
         items.extend([
             (
                 StatusKey::LineEnding,
@@ -756,6 +757,10 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             (StatusKey::Position, position, Some(StatusItem::Position)),
             (StatusKey::Encoding, hex, Some(StatusItem::Encoding)),
         ];
+    }
+    // 字数在源码和 Markdown 预览中都显示，合并差异标签没有。
+    if !combined && let Some((total, selected)) = app.word_count() {
+        items.insert(0, (StatusKey::Words, words_label(total, selected), None));
     }
     if let Some(label) = app.lsp_status() {
         let label = lsp_label(label, app.lsp_counts());
