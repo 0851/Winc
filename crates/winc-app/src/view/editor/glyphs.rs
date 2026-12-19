@@ -513,6 +513,23 @@ pub(in crate::view) fn draw_grid_cluster(
     draw_grid_unit(frame, font, at, &chars[col..], false, color, clip)
 }
 
+/// 槽位按整数物理像素取整引入的最大误差（物理像素）。
+const SLOT_ROUNDING: f32 = 1.5;
+
+/// 返回绘制宽字符 `c` 时交给 [`Frame::cell_char`] 的宽度。
+///
+/// 槽位 `slot` 取整后可能略窄于字体的字宽，宽度小于字宽时 `cell_char` 会把墨迹宽于槽位的字形
+/// 缩小，斜体的倾斜部分也计入墨迹，同一段文字中只有部分字符变小。字宽只超出槽位取整的误差时
+/// 改用字宽，字形照常绘制。字宽更大的字形（后备字体）仍按槽位缩放。
+fn wide_width(frame: &mut Frame<'_>, font: Font, c: char, slot: f32) -> f32 {
+    let advance = frame.advance(font, c);
+    if advance > slot && (advance - slot) * frame.scale() <= SLOT_ROUNDING {
+        advance
+    } else {
+        slot
+    }
+}
+
 /// 绘制 `chars` 开头的一个单位：emoji 序列、需要整形的一段文字（`whole` 为假时只画其中第一个
 /// 字形簇）或单个字符，返回绘制的字符数（至少为 1）。
 fn draw_grid_unit(
@@ -541,15 +558,12 @@ fn draw_grid_unit(
         {
             return len;
         }
-        frame.cell_char(
-            font,
-            (x, baseline),
-            if slot > 0.0 { slot } else { cell },
-            1,
-            c,
-            color,
-            clip,
-        );
+        let width = match slot {
+            slot if slot > cell => wide_width(frame, font, c, slot),
+            slot if slot > 0.0 => slot,
+            _ => cell,
+        };
+        frame.cell_char(font, (x, baseline), width, 1, c, color, clip);
         return 1;
     }
     let len = winc_emoji::sequence_len(chars.iter().copied());
