@@ -1139,11 +1139,15 @@ impl App {
         self.git.commit.peek_request = old.peek_request;
         self.git.commit.flat = old.flat;
         self.git.commit.sort = old.sort;
+        self.git.commit.compact = old.compact;
         self.git.commit.staging = old.staging;
+        self.git.commit.changelists = old.changelists;
+        self.git.commit.seen_tracked = old.seen_tracked;
         self.git.commit.other_checked = old.other_checked;
         self.git.commit.other_skipped = old.other_skipped;
         self.git.commit.other_heads = old.other_heads;
         self.git.commit.other_folds = old.other_folds;
+        self.git.commit.other_collapsed_dirs = old.other_collapsed_dirs;
         // 写入其他仓库暂存区的操作按仓库的路径进行，与当前是哪个仓库无关：换仓库时继续做完，
         // 界面上已经按做完的结果显示了。
         self.git.commit.other_stage_queue = old.other_stage_queue;

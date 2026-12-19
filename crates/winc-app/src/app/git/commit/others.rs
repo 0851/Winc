@@ -1135,7 +1135,11 @@ impl Pick {
             Pick::Entry(at) => *at == index,
             Pick::Group(group) => commit.other_group_holds(root, *group, entry),
             Pick::Dir(group, dir) => {
-                entry.path.starts_with(dir) && commit.other_group_holds(root, *group, entry)
+                entry
+                    .path
+                    .strip_prefix(root)
+                    .is_ok_and(|rel| rel.starts_with(dir))
+                    && commit.other_group_holds(root, *group, entry)
             }
         }
     }
