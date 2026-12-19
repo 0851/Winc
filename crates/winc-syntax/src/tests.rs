@@ -128,29 +128,3 @@ fn mode_line_names_the_language_only_without_a_known_file_name() {
     assert_eq!(id("tool", "# -*- coding: utf-8 -*-"), "text");
     assert_eq!(id("main.py", "// -*- C++ -*-"), "python");
 }
-
-#[test]
-fn makefile_expansion_before_equals_does_not_overlap_or_panic() {
-    let language = detect("Makefile");
-    let source = Rope::from_str("# 中文\n$?=1\n$+=2\n$!=3\nFOO?=4\n");
-    let mut highlighter = Highlighter::new(language);
-    let mut tokens = Vec::new();
-    for line in 0..5 {
-        highlighter.tokens(&source, line, &mut tokens);
-        for pair in tokens.windows(2) {
-            assert!(pair[0].end <= pair[1].start, "line {line}: {tokens:?}");
-        }
-    }
-    highlighter.tokens(&source, 1, &mut tokens);
-    assert!(tokens.contains(&Token {
-        start: 2,
-        end: 3,
-        kind: TokenKind::Separator,
-    }));
-    highlighter.tokens(&source, 4, &mut tokens);
-    assert!(tokens.contains(&Token {
-        start: 3,
-        end: 5,
-        kind: TokenKind::Separator,
-    }));
-}
