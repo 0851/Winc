@@ -44,7 +44,7 @@ const GIT_KEYS: [&str; 5] = ["modified", "added", "deleted", "conflict", "untrac
 /// `colors.diff` 的键：修改、新增、删除。
 const DIFF_KEYS: [&str; 3] = ["modified", "added", "deleted"];
 /// `colors.syntax` 的键，顺序同 [`Tokens::resolved_syntax`]。
-const SYNTAX_KEYS: [&str; 19] = [
+const SYNTAX_KEYS: [&str; super::SYNTAX_COUNT] = [
     "text",
     "keyword",
     "type",
@@ -64,6 +64,7 @@ const SYNTAX_KEYS: [&str; 19] = [
     "tag",
     "attribute",
     "escape",
+    "macro",
 ];
 /// `colors.ansi` 的键，顺序同 `Tokens::ansi`。
 pub(super) const ANSI_KEYS: [&str; 16] = [

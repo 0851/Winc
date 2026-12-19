@@ -34,7 +34,7 @@ pub(super) const DARK_TOKENS: Tokens = Tokens {
         hex(0x73BD79),
     ],
     diff: [None; 3],
-    syntax_extra: [None; 9],
+    syntax_extra: [None; EXTRA_SYNTAX_COUNT],
     tinted_tab: true,
     syntax: [
         hex(0xBCBEC4),
@@ -96,7 +96,7 @@ pub(super) const LIGHT_TOKENS: Tokens = Tokens {
         hex(0x3E8F48),
     ],
     diff: [None; 3],
-    syntax_extra: [None; 9],
+    syntax_extra: [None; EXTRA_SYNTAX_COUNT],
     tinted_tab: true,
     syntax: [
         hex(0x080808),
@@ -167,7 +167,7 @@ pub(super) const EMBER_TOKENS: Tokens = Tokens {
         hex(0x629755),
     ],
     diff: [None; 3],
-    syntax_extra: [None; 9],
+    syntax_extra: [None; EXTRA_SYNTAX_COUNT],
     tinted_tab: true,
     syntax: [
         hex(0xA9B7C6),
@@ -240,7 +240,7 @@ pub(super) const MIDNIGHT_TOKENS: Tokens = Tokens {
         hex(0x73C991),
     ],
     diff: [None; 3],
-    syntax_extra: [None; 9],
+    syntax_extra: [None; EXTRA_SYNTAX_COUNT],
     tinted_tab: false,
     syntax: [
         hex(0xCCCCCC),
@@ -301,7 +301,7 @@ pub(super) const PAPER_TOKENS: Tokens = Tokens {
         hex(0x388A34),
     ],
     diff: [None; 3],
-    syntax_extra: [None; 9],
+    syntax_extra: [None; EXTRA_SYNTAX_COUNT],
     tinted_tab: false,
     syntax: [
         hex(0x1F1F1F),
@@ -363,7 +363,7 @@ pub(super) const VERMILION_TOKENS: Tokens = Tokens {
         hex(0x1A7F37),
     ],
     diff: [None; 3],
-    syntax_extra: [None; 9],
+    syntax_extra: [None; EXTRA_SYNTAX_COUNT],
     tinted_tab: false,
     syntax: [
         hex(0x1F2328),
@@ -425,7 +425,7 @@ pub(super) const DUSK_TOKENS: Tokens = Tokens {
         hex(0x98C379),
     ],
     diff: [None; 3],
-    syntax_extra: [None; 9],
+    syntax_extra: [None; EXTRA_SYNTAX_COUNT],
     tinted_tab: false,
     syntax: [
         hex(0xABB2BF),
@@ -487,7 +487,7 @@ pub(super) const MIST_TOKENS: Tokens = Tokens {
         hex(0x50A14F),
     ],
     diff: [None; 3],
-    syntax_extra: [None; 9],
+    syntax_extra: [None; EXTRA_SYNTAX_COUNT],
     tinted_tab: false,
     syntax: [
         hex(0x383A42),

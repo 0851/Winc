@@ -519,6 +519,7 @@ fn decode(
     };
     let builtin = bit("defaultLibrary");
     let readonly = bit("readonly");
+    let inactive = bit("inactive");
     let mut line = 0_usize;
     let mut col = 0_usize;
     let mut out: Vec<LineToken> = Vec::with_capacity(raw.len() / 5);
@@ -537,10 +538,14 @@ fn decode(
         let Some(mut kind) = kinds.get(*kind as usize).copied().flatten() else {
             continue;
         };
-        if bits & builtin != 0 {
-            kind = TokenKind::Builtin;
-        } else if bits & readonly != 0 && kind == TokenKind::Variable {
+        // 条件编译中未启用的代码按注释着色。标准库来源不改变函数、命名空间等类别。
+        if bits & inactive != 0 {
+            kind = TokenKind::Comment;
+        } else if bits & readonly != 0 && matches!(kind, TokenKind::Variable | TokenKind::Property)
+        {
             kind = TokenKind::Constant;
+        } else if bits & builtin != 0 && matches!(kind, TokenKind::Type | TokenKind::Variable) {
+            kind = TokenKind::Builtin;
         }
         let Some(start) = encoding.offset(
             rope,
@@ -595,21 +600,25 @@ fn decode(
 fn token_kind(name: &str) -> Option<TokenKind> {
     use TokenKind as K;
     Some(match name {
-        "namespace" => K::Namespace,
+        "namespace" | "module" => K::Namespace,
         "type" | "class" | "enum" | "interface" | "struct" | "typeParameter" | "typeAlias"
         | "typedef" | "union" | "concept" => K::Type,
-        "builtinType" => K::Builtin,
-        "parameter" => K::Parameter,
+        "builtinType" | "primitive" => K::Builtin,
+        "parameter" | "templateParameter" | "macroParameter" => K::Parameter,
         "variable" => K::Variable,
-        "property" | "event" => K::Property,
+        "property" | "event" | "field" => K::Property,
         "enumMember" => K::Constant,
-        "function" | "method" | "macro" => K::Function,
+        "function" | "method" => K::Function,
+        "macro" => K::Macro,
         "keyword" | "modifier" => K::Keyword,
         "comment" => K::Comment,
-        "string" | "regexp" => K::String,
+        "string" | "regexp" | "character" | "header" | "formatSpecifier" => K::String,
+        "escape" => K::Escape,
         "number" => K::Number,
         "operator" => K::Operator,
-        "decorator" => K::Decorator,
+        "decorator" | "directive" => K::Decorator,
+        "attribute" => K::Attribute,
+        "label" => K::Tag,
         _ => return None,
     })
 }
