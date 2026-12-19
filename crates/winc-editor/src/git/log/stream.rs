@@ -87,7 +87,14 @@ impl RepositoryLog {
             StreamKind::Multiple(sources) => sources,
         };
         let mut batch = Vec::with_capacity(max);
-        for _ in 0..max {
+        // 按提交号找到的提交直接排在最前面：留在队首会按它的时间挡住该仓库更新的提交。
+        for source in sources.iter_mut() {
+            if let Some(mut commit) = source.stream.take_pinned() {
+                commit.repository = Some(Arc::clone(&source.root));
+                batch.push(commit);
+            }
+        }
+        for _ in batch.len()..max {
             let mut newest = None;
             let mut next = None;
             for source in sources.iter_mut() {
