@@ -232,6 +232,53 @@ fn standalone_tabs_reopen_in_order_and_keep_the_requested_file_active() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn cli_launch_records_opened_files_in_recent_files() {
+    let dir = search_folder("windows-cli-launch-recent");
+    let state_path = dir.join("state.json");
+    let first = dir.join("first.txt");
+    let missing = dir.join("unsaved.txt");
+    std::fs::write(&first, "one").unwrap();
+
+    let args = crate::cli::Args {
+        targets: vec![
+            crate::cli::Target::path(first.clone()),
+            crate::cli::Target::path(missing.clone()),
+        ],
+        ..Default::default()
+    };
+    let mut editor = Editor::default();
+    let opened = crate::open_targets(&mut editor, &args);
+    let mut app = App::for_test(editor, Config::default());
+    app.store.state_path = Some(state_path.clone());
+    app.note_opened_files(&opened.files);
+
+    let expected = app.editor.document_path(&first);
+    let pending = app.editor.document_path(&missing);
+    assert_eq!(app.state.recent_files, std::slice::from_ref(&expected));
+    assert!(
+        app.history
+            .pending_recent
+            .iter()
+            .any(|(p, _)| *p == pending)
+    );
+    let ids: Vec<_> = app.editor.documents.iter().map(|d| d.id).collect();
+    app.remove_tabs(&ids);
+    assert_eq!(State::load_from(&state_path).recent_files, [expected]);
+
+    let mut disabled = App::for_test(
+        Editor::default(),
+        Config {
+            record_recent_files: Some(false),
+            ..Default::default()
+        },
+    );
+    disabled.note_opened_files(&opened.files);
+    assert!(disabled.state.recent_files.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 「移到新窗口」把选中的标签整个交出去：本窗口不再有它们，也不记入最近关闭的标签；新窗口里
 /// 是同一份内容，未保存的修改、撤销记录和光标都在，未命名的文档同样移过去。
 #[test]

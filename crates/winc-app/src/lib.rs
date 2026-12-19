@@ -461,8 +461,9 @@ pub fn run() {
         if app.store.state_path.is_some() {
             app.note_version();
         }
-        // 从命令行打开的目录同样记入「最近打开」。
+        // 从命令行打开的目录和文件同样记入「最近打开」。
         app.remember_workspace();
+        app.note_opened_files(&opened.files);
         // 远端的目录启动时没有连接，无法像本机目录那样直接打开，在后台连接：命令行上的
         // `ssh://` 参数，或者上次开着的远端目录。
         match cli::remote_open(&args.targets) {
@@ -510,6 +511,8 @@ pub(crate) struct Opened {
     pub jumps: Vec<(winc_editor::DocumentId, winc_editor::goto::TargetPos)>,
     /// 要打开的项目文件，在窗口建好后打开（见 [`App::open_folder_now`]）。
     pub project: Option<PathBuf>,
+    /// 从命令行打开的文件（见 [`App::note_opened_files`]）。
+    pub files: Vec<PathBuf>,
 }
 
 /// 按命令行参数打开目录和文件。
@@ -523,6 +526,7 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
     let mut jumps = Vec::new();
     let mut first_file = None;
     let mut project = None;
+    let mut files = Vec::new();
     let local = args.targets.iter();
     for target in local.filter(|t| !winc_backend::is_remote(&t.path)) {
         if args.add {
@@ -572,6 +576,11 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
             continue;
         }
         let index = editor.open_tab_or_new(&target.path);
+        if let Some(path) = editor.documents[index].path.clone()
+            && !files.contains(&path)
+        {
+            files.push(path);
+        }
         if winc_editor::opens_as_large(&target.path) {
             if let Some(pos) = target.pos {
                 jumps.push((editor.documents[index].id, pos));
@@ -598,6 +607,7 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
         problems,
         jumps,
         project,
+        files,
     }
 }
 
