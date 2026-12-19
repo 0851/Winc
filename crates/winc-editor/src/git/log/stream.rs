@@ -63,11 +63,14 @@ impl RepositoryLog {
         let sources = repositories
             .iter()
             .map(|root| {
+                let mut stream = git
+                    .log_stream_cancellable(root, query, cancel)
+                    .map_err(|error| format!("{}: {error}", root.display()))?;
+                // 多仓库按时间归并，不能让单个仓库把旧的置顶提交插到队首阻塞更新的提交。
+                stream.discard_pinned();
                 Ok(RepositorySource {
                     root: Arc::new(root.clone()),
-                    stream: git
-                        .log_stream_cancellable(root, query, cancel)
-                        .map_err(|error| format!("{}: {error}", root.display()))?,
+                    stream,
                     pending: VecDeque::new(),
                     complete: false,
                 })
