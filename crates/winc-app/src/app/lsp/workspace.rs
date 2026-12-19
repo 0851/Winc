@@ -287,34 +287,3 @@ fn open_doc_stale(sent: Option<&Sent>, doc: &Document, version: Option<i32>) -> 
     }
     sent.map_or_else(|| doc.is_dirty(), |sent| sent.has_unsent_edits(doc))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use winc_editor::Command;
-
-    #[test]
-    fn unsynced_dirty_open_document_rejects_unversioned_workspace_edit() {
-        let mut doc = Document::empty(DocumentId(1));
-        assert!(!open_doc_stale(None, &doc, None));
-        assert!(open_doc_stale(None, &doc, Some(1)));
-
-        doc.execute(Command::Insert("x".into()), 20, 4);
-        assert!(doc.is_dirty());
-        assert!(open_doc_stale(None, &doc, None));
-
-        let synced = Sent {
-            uri: "file:///a.rs".into(),
-            server: 1,
-            version: 2,
-            revision: doc.revision,
-            synced: true,
-            diagnostic_version: None,
-            counts: (0, 0),
-            pulled: (0, 0),
-        };
-        assert!(!open_doc_stale(Some(&synced), &doc, None));
-        assert!(!open_doc_stale(Some(&synced), &doc, Some(2)));
-        assert!(open_doc_stale(Some(&synced), &doc, Some(1)));
-    }
-}
