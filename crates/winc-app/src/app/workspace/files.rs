@@ -182,7 +182,7 @@ impl App {
 
     /// 从窗口外（命令行、文件管理器、程序坞、拖入、「打开」面板）或最近列表打开了文件
     /// `path`：立即记入最近打开的文件。目录不记，设置中停用了记录最近打开的文件时也不记。
-    pub(in crate::app) fn note_opened_file(&mut self, path: &Path) {
+    pub(crate) fn note_opened_file(&mut self, path: &Path) {
         if !self.records_recent_files() {
             return;
         }
@@ -193,36 +193,6 @@ impl App {
         (self.history.pending_recent).retain(|(file, _)| *file != path);
         let time = super::recent::recent_time();
         self.update_state(move |state| state.remember_file(&path, time));
-    }
-
-    /// 从命令行启动打开了文件 `paths`：已存在的文件立即记入最近打开的文件（同
-    /// [`Self::note_opened_file`]）；尚未写入磁盘的新文件排入待记录队列，保存后随现场记入。
-    pub(crate) fn note_opened_files(&mut self, paths: &[PathBuf]) {
-        if !self.records_recent_files() {
-            return;
-        }
-        let time = super::recent::recent_time();
-        let mut ready = Vec::new();
-        for path in paths.iter().rev() {
-            let path = self.editor.document_path(path);
-            if self.is_folder(&path) {
-                continue;
-            }
-            if self.may_be_file(&path) {
-                (self.history.pending_recent).retain(|(file, _)| *file != path);
-                ready.push((path, time));
-            } else if let Some(index) = self
-                .editor
-                .documents
-                .iter()
-                .position(|doc| doc.path.as_deref() == Some(path.as_path()))
-            {
-                self.queue_recent_file(index);
-            }
-        }
-        if !ready.is_empty() {
-            self.update_state(move |state| state.remember_files(&ready));
-        }
     }
 
     /// 在预览标签中打开文件 `path`。

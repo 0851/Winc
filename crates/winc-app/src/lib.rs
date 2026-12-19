@@ -463,7 +463,10 @@ pub fn run() {
         }
         // 从命令行打开的目录和文件同样记入「最近打开」。
         app.remember_workspace();
-        app.note_opened_files(&opened.files);
+        // 启动后显示第一个文件，最后记入使它排在最前。
+        for file in opened.files.iter().rev() {
+            app.note_opened_file(file);
+        }
         // 远端的目录启动时没有连接，无法像本机目录那样直接打开，在后台连接：命令行上的
         // `ssh://` 参数，或者上次开着的远端目录。
         match cli::remote_open(&args.targets) {
@@ -511,7 +514,7 @@ pub(crate) struct Opened {
     pub jumps: Vec<(winc_editor::DocumentId, winc_editor::goto::TargetPos)>,
     /// 要打开的项目文件，在窗口建好后打开（见 [`App::open_folder_now`]）。
     pub project: Option<PathBuf>,
-    /// 从命令行打开的文件（见 [`App::note_opened_files`]）。
+    /// 从命令行打开的文件（见 [`App::note_opened_file`]）。
     pub files: Vec<PathBuf>,
 }
 
