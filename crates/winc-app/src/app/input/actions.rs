@@ -908,12 +908,8 @@ impl App {
             Action::ShowPreviewSource | Action::ShowPreviewSplit | Action::ShowPreviewOnly => {
                 return self.editor.active().is_some_and(|doc| doc.can_preview());
             }
-            Action::ToggleOtherTerminalPanel
-                if !self
-                    .terminal
-                    .dock_has_tabs(crate::app::terminal::Dock::Other) =>
-            {
-                return false;
+            Action::ToggleOtherTerminalPanel => {
+                return self.terminal.other.open || self.other_terminal_button();
             }
             // 两侧面板都在用时，各终端分别移到另一侧，不再整体换位置。
             Action::ToggleTerminalPosition if self.terminal.other_dock_in_use() => return false,
