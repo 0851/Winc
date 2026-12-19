@@ -27,8 +27,8 @@ struct Anchor {
 /// 悬停说明的计时及可见结果。
 #[derive(Default)]
 pub(super) struct HoverState {
-    /// 提供当前说明的服务器唤醒标识。
-    pub(super) wake: u64,
+    /// 各服务器的应答，顺序与文档中的服务器一致。
+    answers: Vec<Answer>,
     /// 最近一次在正文中的鼠标位置。
     point: Option<(f32, f32)>,
     /// 鼠标停稳后发起查询的时间。
@@ -39,10 +39,57 @@ pub(super) struct HoverState {
     lines: Vec<HoverLine>,
     /// 已缓存说明所属文档、版本、查询位置和显示位置。
     cached: Option<(DocumentId, u64, usize, usize)>,
-    /// 缓存的说明是否来自内联提示：同一位置上名字的说明须另行查询。
-    inlay: bool,
+    /// 内联提示所属的服务器，同一位置上名字的说明须另行查询。
+    inlay: Option<u64>,
     /// 当前卡片显示的是插件命令的输出时，为命令启动时的选区，卡片依据它判断选区是否移动过。
     command: Option<Selection>,
+}
+
+/// 一次服务器运行在当前查询中的应答。
+struct Answer {
+    wake: u64,
+    display: usize,
+    /// 尚未应答时为 `None`，空应答为没有行的列表。
+    lines: Option<Vec<HoverLine>>,
+    /// 该应答在合并后的行列表中的结束位置，不含此位置。
+    end: usize,
+}
+
+impl HoverState {
+    /// 只显示每段文字的第一份应答，保留重复项供前面的服务器退出后使用。
+    fn merge(&mut self) {
+        self.lines.clear();
+        for i in 0..self.answers.len() {
+            let (earlier, rest) = self.answers.split_at_mut(i);
+            let answer = &mut rest[0];
+            if let Some(lines) = &answer.lines
+                && !lines.is_empty()
+                && !earlier
+                    .iter()
+                    .filter_map(|a| a.lines.as_ref())
+                    .any(|other| {
+                        other
+                            .iter()
+                            .map(|l| &l.text)
+                            .eq(lines.iter().map(|l| &l.text))
+                    })
+            {
+                if self.lines.is_empty()
+                    && let Some((_, _, _, display)) = &mut self.cached
+                {
+                    *display = answer.display;
+                }
+                self.lines.extend_from_slice(lines);
+            }
+            answer.end = self.lines.len();
+        }
+    }
+
+    /// 返回链接所在行的来源，供打开文件时沿用对应的服务器。
+    pub(super) fn source(&self, line: usize) -> Option<u64> {
+        self.inlay
+            .or_else(|| self.answers.iter().find(|a| line < a.end).map(|a| a.wake))
+    }
 }
 
 /// 语言服务器说明行的显示类别。
@@ -325,7 +372,16 @@ impl App {
             return;
         }
         self.dismiss_lsp_hover();
-        if !self.lsp.hover.inlay
+        let servers = || {
+            self.lsp.keys(anchor.doc).filter_map(|key| {
+                let sent = self.lsp.sessions.get(key)?.documents.get(&anchor.doc)?;
+                self.lsp_server_caps(key)?.hover.then_some(sent.server)
+            })
+        };
+        let answers = &self.lsp.hover.answers;
+        if !answers.is_empty()
+            && answers.iter().all(|a| a.lines.is_some())
+            && servers().eq(answers.iter().map(|a| a.wake))
             && self.lsp.hover.cached.is_some_and(|(doc, revision, at, _)| {
                 (doc, revision, at) == (anchor.doc, anchor.revision, anchor.at)
             })
@@ -334,6 +390,14 @@ impl App {
             self.request_redraw();
             return;
         }
+        let answers = servers()
+            .map(|wake| Answer {
+                wake,
+                display: at,
+                lines: None,
+                end: 0,
+            })
+            .collect();
         if self.request_lsp(Feature::Hover, move |doc, caps| {
             if !caps.hover {
                 return None;
@@ -341,7 +405,31 @@ impl App {
             let position = caps.encoding.position(doc.text().rope()?, at)?;
             Some(Request::Hover(position))
         }) {
-            self.lsp.hover.anchor = Some(anchor);
+            let state = &mut self.lsp.hover;
+            state.anchor = Some(anchor);
+            state.cached = Some((anchor.doc, anchor.revision, at, at));
+            state.inlay = None;
+            state.lines.clear();
+            state.answers = answers;
+        }
+    }
+
+    /// 仅移除已与文档解除关联的服务器提供的说明。
+    pub(super) fn forget_detached_hover(&mut self, id: DocumentId) {
+        let state = &mut self.lsp.hover;
+        let attached = |wake| {
+            self.editor
+                .document(id)
+                .is_some_and(|d| d.lsp_attached_to(wake))
+        };
+        if state.command.is_some() || state.inlay.is_some_and(attached) {
+            return;
+        }
+        state.answers.retain(|a| attached(a.wake));
+        if state.answers.is_empty() {
+            *state = HoverState::default();
+        } else {
+            state.merge();
         }
     }
 
@@ -352,31 +440,37 @@ impl App {
         encoding: PositionEncoding,
         hover: Option<Hover>,
     ) {
-        if !self.lsp.hover.anchor.is_some_and(|anchor| {
-            anchor
-                .word
-                .is_none_or(|word| self.on_word(self.hover_point(), word))
-        }) {
-            return;
-        }
-        let Some(hover) = hover else { return };
         let Some(anchor) = self.lsp.hover.anchor else {
             return;
         };
-        let display = hover
-            .range
+        if let Some(word) = anchor.word
+            && !self.on_word(self.hover_point(), word)
+            && !self.lsp_tip_holds(TipCard::Hover)
+            && !self.lsp_in_pointer_card()
+        {
+            return;
+        }
+        let state = &mut self.lsp.hover;
+        let Some(answer) = state.answers.iter_mut().find(|a| a.wake == wake) else {
+            return;
+        };
+        let lines = hover
+            .as_ref()
+            .map_or_else(Vec::new, |h| markup_lines(&h.contents));
+        let empty = lines.iter().all(|line| line.text.trim().is_empty());
+        answer.lines = Some(if empty { Vec::new() } else { lines });
+        if empty {
+            return;
+        }
+        answer.display = hover
+            .and_then(|h| h.range)
             .and_then(|range| {
                 let rope = self.editor.active()?.text().rope()?;
                 encoding.offset(rope, range.start)
             })
             .unwrap_or(anchor.at);
-        self.lsp.hover.wake = wake;
-        self.lsp.hover.cached = Some((anchor.doc, anchor.revision, anchor.at, display));
-        self.lsp.hover.inlay = false;
-        self.lsp.hover.lines = markup_lines(&hover.contents);
-        if !self.lsp.hover.lines.is_empty() {
-            self.request_redraw();
-        }
+        state.merge();
+        self.request_redraw();
     }
 
     /// 在字符位置 `at` 处的内联提示上显示其说明 `tooltip`，使用与名字的说明相同的卡片；鼠标离开
@@ -391,13 +485,13 @@ impl App {
             at,
             word: Some((at, at)),
         };
-        if self.lsp.hover.anchor == Some(anchor) && self.lsp.hover.inlay {
+        if self.lsp.hover.anchor == Some(anchor) && self.lsp.hover.inlay == Some(wake) {
             return;
         }
         self.dismiss_lsp_hover();
-        self.lsp.hover.wake = wake;
+        self.lsp.hover.answers.clear();
         self.lsp.hover.cached = Some((anchor.doc, anchor.revision, at, at));
-        self.lsp.hover.inlay = true;
+        self.lsp.hover.inlay = Some(wake);
         self.lsp.hover.lines = markup_lines(std::slice::from_ref(tooltip));
         self.lsp.hover.anchor = Some(anchor);
         self.request_redraw();
@@ -433,7 +527,8 @@ impl App {
         });
         // 与内联提示的说明相同，同一位置之后的悬停查询不复用这段输出。
         hover.cached = Some((id, revision, at, at));
-        hover.inlay = true;
+        hover.inlay = None;
+        hover.answers.clear();
         hover.lines = lines;
         hover.command = Some(selection);
         self.request_redraw();
