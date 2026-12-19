@@ -595,10 +595,7 @@ fn git_dir(root: &Path) -> Option<PathBuf> {
 /// 各工作树的记录（`worktrees/`）在那里的 `commondir` 所指的目录里。
 fn git_common_dir(root: &Path) -> Option<PathBuf> {
     let dir = git_dir(root)?;
-    match winc_backend::fs::read_to_string(dir.join("commondir")) {
-        Ok(common) => Some(dir.join(common.trim())),
-        Err(_) => Some(dir),
-    }
+    Some(trust::common_dir(&dir).unwrap_or(dir))
 }
 
 impl Status {
