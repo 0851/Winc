@@ -10,7 +10,7 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Storage::FileSystem::ReadFile;
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects,
+    CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
 
 /// 同一命令的所有输出管道共用的停止事件。
@@ -61,6 +61,9 @@ impl PipeStop {
         // SAFETY: 每个读端只有一个未决操作，使用管道本身作为等待对象。操作完成前不移动
         // OVERLAPPED 或释放缓冲区。即使等待失败也要取消并等系统确认操作结束。
         unsafe {
+            if WaitForSingleObject(self.0.as_raw_handle(), 0) == WAIT_OBJECT_0 {
+                return Ok(0);
+            }
             let mut op: OVERLAPPED = std::mem::zeroed();
             let op = &raw mut op;
             if ReadFile(handle, buf.as_mut_ptr(), len, &mut n, op) != 0 {
