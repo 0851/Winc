@@ -229,6 +229,9 @@ pub enum UserEvent {
     /// 其他程序把文件拖进窗口的进展，由窗口自己的放下目标发出（见 `crate::windows::FileDrop`）。
     #[cfg(windows)]
     FileDrag(crate::windows::FileDrag),
+    /// Windows 顶栏标签区空白处双击，开启 `editor.newFileOnDoubleClick` 时新建未命名文件。
+    #[cfg(windows)]
+    TitleBarNewFile,
     /// Linux 上桌面的窗口按钮排布变了，参数是新的排布（见 `crate::gnome`）。
     #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
     WindowControlsChanged(WindowControls),

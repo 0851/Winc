@@ -170,8 +170,18 @@ impl ApplicationHandler<UserEvent> for App {
                     let _ = proxy.send_event(UserEvent::SystemThemeChanged(theme));
                 }
             });
-            self.touch.window_input =
-                crate::windows::WindowInput::new(&window, self.window.controls, theme_changed);
+            let proxy = self.link.proxy.clone();
+            let new_file = Box::new(move || {
+                if let Some(proxy) = &proxy {
+                    let _ = proxy.send_event(UserEvent::TitleBarNewFile);
+                }
+            });
+            self.touch.window_input = crate::windows::WindowInput::new(
+                &window,
+                self.window.controls,
+                theme_changed,
+                new_file,
+            );
             self.touch.file_drop = (self.link.proxy.clone())
                 .and_then(|proxy| crate::windows::FileDrop::attach(&window, proxy));
             // 同时把窗口的圆角偏好设为圆角：标题栏由应用绘制时，系统默认不一定绘制圆角。
@@ -828,6 +838,15 @@ impl App {
                     }
                 }
             },
+            #[cfg(windows)]
+            UserEvent::TitleBarNewFile => {
+                if self.config.new_file_on_double_click == Some(true)
+                    && !self.settings.open
+                    && !self.touch_intercepted()
+                {
+                    self.new_file();
+                }
+            }
             UserEvent::FolderItem(path) => self.open_path(&path),
             // 提示框对应的窗口可能已经关闭：找不到目标窗口时不打开。
             UserEvent::FocusFolder(path) => _ = self.focus_window_with(&path),
