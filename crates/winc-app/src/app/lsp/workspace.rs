@@ -175,8 +175,12 @@ impl App {
                     return None;
                 }
                 let sent = session.and_then(|session| session.documents.get(&doc.id));
-                // 未向服务器打开但存在未保存修改、或已打开且还有未发送修改的文档，不能直接套用编辑。
-                if open_doc_stale(sent, doc, item.version) {
+                // 服务器没有收到文档的当前内容时，编辑依据的是旧文本，不带版本的编辑同样拒绝。
+                let stale = match sent {
+                    Some(sent) => sent.version_stale(item.version) || sent.has_unsent_edits(doc),
+                    None => item.version.is_some() || doc.is_dirty(),
+                };
+                if stale {
                     return None;
                 }
                 open.push(OpenEdit {
@@ -278,12 +282,4 @@ pub(super) fn apply(doc: &mut Document, changes: Vec<winc_core::Change>) {
         let after = Selection::new(mapped[0], mapped[1]);
         doc.apply(Transaction::new(changes, before, after, EditKind::Other));
     }
-}
-
-/// 已打开文档 `doc` 是否与语言服务器视图不一致，无法安全套用带有 `version` 的工作区编辑。
-fn open_doc_stale(sent: Option<&Sent>, doc: &Document, version: Option<i32>) -> bool {
-    if version.is_some() && sent.is_none_or(|sent| sent.version_stale(version)) {
-        return true;
-    }
-    sent.map_or_else(|| doc.is_dirty(), |sent| sent.has_unsent_edits(doc))
 }
