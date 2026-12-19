@@ -192,6 +192,8 @@ impl Action {
             TransformToTitlecase => t!("cmd-transform-to-titlecase"),
             SortLinesAscending => t!("cmd-sort-lines-ascending"),
             SortLinesDescending => t!("cmd-sort-lines-descending"),
+            RemoveDuplicateLines => t!("cmd-remove-duplicate-lines"),
+            RemoveBlankLines => t!("cmd-remove-blank-lines"),
             TrimTrailingWhitespace => t!("cmd-trim-trailing-whitespace"),
             UnescapeUnicode => t!("cmd-unescape-unicode"),
             EscapeUnicode => t!("cmd-escape-unicode"),

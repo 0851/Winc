@@ -257,6 +257,10 @@ pub enum Action {
     TransformToTitlecase,
     SortLinesAscending,
     SortLinesDescending,
+    /// 删除重复行，每组相同的行保留第一行。选区覆盖多行时处理这些行，否则处理整个文件。
+    RemoveDuplicateLines,
+    /// 删除空行和只含空白的行，处理的范围同 [`Action::RemoveDuplicateLines`]。
+    RemoveBlankLines,
     TrimTrailingWhitespace,
     /// 把 `\uXXXX` 转义换成字符，或把 ASCII 以外的字符写成转义；没有选区时转换整个文件。
     UnescapeUnicode,
