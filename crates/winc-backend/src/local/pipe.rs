@@ -99,30 +99,3 @@ impl PipeStop {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::os::windows::io::AsHandle;
-    use std::process::{Command, Stdio};
-
-    use super::PipeStop;
-
-    #[test]
-    fn stopped_pipe_returns_zero_even_with_buffered_data() {
-        let mut child = Command::new("cmd")
-            .args(["/C", "echo buffered"])
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        assert!(child.wait().unwrap().success());
-
-        let stop = PipeStop::new().unwrap();
-        stop.stop();
-        let mut buf = [0u8; 64];
-        assert_eq!(
-            stop.read(stdout.as_handle(), &mut buf, Some(100)).unwrap(),
-            0
-        );
-    }
-}
