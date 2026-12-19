@@ -61,3 +61,26 @@ fn a_stale_selection_stays_within_its_pane() {
     assert!(app.editor.document(short).is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn toggle_other_panel_action_works_with_aux_tabs_and_disabled_terminal() {
+    let mut app = blank_app(false);
+    assert!(!app.action_available(Action::ToggleOtherTerminalPanel));
+
+    // 另一侧面板只放辅助标签（大纲）且没有终端标签时，仍可通过快捷键来回切换。
+    app.config.outline = Some(true);
+    app.config.outline_position = Some(winc_config::OutlinePosition::Right);
+    app.show_outline_tab();
+    assert!(app.terminal.other.open && app.outline_tab_shown());
+    assert!(app.run_action(Action::ToggleOtherTerminalPanel));
+    assert!(!app.terminal.other.open);
+    assert!(app.run_action(Action::ToggleOtherTerminalPanel));
+    assert!(app.terminal.other.open && app.outline_tab_shown());
+
+    // 终端模块关闭时，另一侧面板中的辅助标签同样可切换。
+    app.config.terminal_enabled = Some(false);
+    assert!(app.run_action(Action::ToggleOtherTerminalPanel));
+    assert!(!app.terminal.other.open);
+    assert!(app.run_action(Action::ToggleOtherTerminalPanel));
+    assert!(app.terminal.other.open && app.outline_tab_shown());
+}

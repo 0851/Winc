@@ -330,7 +330,7 @@ impl App {
     pub(in crate::app) fn toggle_other_terminal_dock(&mut self) {
         if self.terminal.other.open {
             self.set_dock_open(Dock::Other, false);
-        } else if self.terminal.dock_has_tabs(Dock::Other) {
+        } else if self.terminal_enabled() && self.terminal.dock_has_tabs(Dock::Other) {
             self.reveal_terminal_dock(Dock::Other);
             self.set_dock_open(Dock::Other, true);
             self.focus_terminal_dock(Dock::Other);
