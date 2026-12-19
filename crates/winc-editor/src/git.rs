@@ -1231,9 +1231,8 @@ impl Git {
 
     /// 返回文件在 `git` 中的模式：可执行文件为 `100755`，其余为 `100644`。
     ///
-    /// Windows 无法读取发行版中文件的可执行位，因此在发行版内查询；本地 Windows 文件系统无
-    /// POSIX 模式位时沿用暂存区或 `HEAD` 中记录的模式。查询失败时返回错误：按不可执行处理会
-    /// 使提交移除文件的可执行位。
+    /// Windows 无法读取发行版中文件的可执行位，因此在发行版内查询；文件系统没有可执行位时沿用
+    /// 暂存区中记录的模式。查询失败时返回错误：按不可执行处理会使提交移除文件的可执行位。
     fn file_mode(
         &self,
         root: &Path,
@@ -1261,22 +1260,15 @@ impl Git {
             });
         }
         let mut command = self.command(root);
-        command.args(["ls-files", "--stage", "--"]).arg(relative);
-        if let Ok(out) = self.run(&mut command, SHOW_TIMEOUT, cancel) {
-            if out.starts_with(b"100755 ") {
-                return Ok("100755");
-            }
-            if out.is_empty() {
-                let mut head = self.command(root);
-                head.args(["ls-tree", "HEAD", "--"]).arg(relative);
-                if let Ok(tree) = self.run(&mut head, SHOW_TIMEOUT, cancel)
-                    && tree.starts_with(b"100755 ")
-                {
-                    return Ok("100755");
-                }
-            }
-        }
-        Ok("100644")
+        command
+            .args(["--literal-pathspecs", "ls-files", "--stage", "--"])
+            .arg(relative);
+        let entry = self.run(&mut command, SHOW_TIMEOUT, cancel)?;
+        Ok(if entry.starts_with(b"100755 ") {
+            "100755"
+        } else {
+            "100644"
+        })
     }
 
     fn run(
