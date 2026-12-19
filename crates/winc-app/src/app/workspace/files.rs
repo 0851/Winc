@@ -182,7 +182,7 @@ impl App {
 
     /// 从窗口外（命令行、文件管理器、程序坞、拖入、「打开」面板）或最近列表打开了文件
     /// `path`：立即记入最近打开的文件。目录不记，设置中停用了记录最近打开的文件时也不记。
-    pub(in crate::app) fn note_opened_file(&mut self, path: &Path) {
+    pub(crate) fn note_opened_file(&mut self, path: &Path) {
         if !self.records_recent_files() {
             return;
         }
