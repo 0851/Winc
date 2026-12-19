@@ -246,7 +246,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             occurrences: (!show_matches && renamed.is_none())
                 .then(|| Occurrences::of(doc))
                 .flatten()
-                .filter(|o| o.count(text, &segments, &mut scratch.chars) >= 2),
+                .filter(|o| o.count(text, &segments) >= 2),
             brace,
             active_pairs: &active_pairs,
             foldable: &foldable,
