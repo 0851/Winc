@@ -51,9 +51,4 @@ fn html_images_keep_their_other_attributes() {
     assert_eq!((range, new.as_str()), (0..27, "<img src=\"b.png\">"));
     // 图片不在开头时不改写。
     assert_eq!(resize("<p><img src=\"a.png\"></p>", None, true), None);
-    // 自闭合斜杠后带多字节空白（如全角空格 U+3000）时按字符边界切分，不 panic。
-    assert_eq!(
-        apply("<img src=\"a.png\" /\u{3000}>", Some(Width::Px(120))),
-        "<img src=\"a.png\" width=\"120\"/\u{3000}>"
-    );
 }

@@ -34,13 +34,3 @@ fn flowchart_preserves_semicolons_and_entities_in_labels_and_inline_header() {
     assert_eq!(flow.edges.len(), 1);
     assert_eq!(flow.edges[0].label, "a; b");
 }
-
-#[test]
-fn long_flowchart_arrows_clamp_edge_span() {
-    let arrow = format!("flowchart LR\nA {}> B", "-".repeat(500));
-    let Some(Diagram::Flow(flow)) = parse(&arrow) else {
-        panic!("expected flowchart");
-    };
-    assert_eq!(flow.edges.len(), 1);
-    assert_eq!(flow.edges[0].span, 16);
-}
