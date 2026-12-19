@@ -17,6 +17,7 @@ mod animation;
 pub use animation::Gif;
 #[cfg(target_os = "macos")]
 mod imageio;
+mod resample;
 
 /// 解码后保留的图片最大边长（像素）。
 ///
@@ -233,9 +234,12 @@ pub struct Picture {
 
 impl Picture {
     /// 渲染为 `width` × `height` 像素的位图。
+    ///
+    /// 位图缩小幅度不足一半时用 Catmull-Rom 滤波，其余情况同 [`resize`]。
     pub fn render(&self, width: u32, height: u32) -> Pixels {
         match &self.source {
-            Source::Raster(pixels) => resize(pixels, width, height),
+            Source::Raster(pixels) => resample::downscaled(pixels, width, height)
+                .unwrap_or_else(|| resize(pixels, width, height)),
             Source::Vector(drawing) => drawing.render(width, height),
         }
     }
