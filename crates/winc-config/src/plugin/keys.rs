@@ -145,6 +145,7 @@ pub const OUTPUT_FIELDS: &[&str] = &["to", "path", "language", "title"];
 pub const OUTPUT_TARGETS: &[&str] = &[
     "notify",
     "replaceSelection",
+    "replaceSelectionAndKeep",
     "insert",
     "replaceDocument",
     "newDocument",

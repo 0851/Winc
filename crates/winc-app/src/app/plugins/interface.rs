@@ -451,7 +451,7 @@ fn union(a: Platforms, b: Platforms) -> Platforms {
 fn uses_selection(command: &PluginCommand) -> bool {
     command.needs_selection
         || command.command.stdin == winc_config::plugin::CommandStdin::Selection
-        || command.command.output == winc_config::plugin::CommandOutput::ReplaceSelection
+        || command.command.output.replaces_selection()
 }
 
 impl App {
