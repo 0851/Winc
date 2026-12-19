@@ -567,6 +567,8 @@ pub enum MenuCommand {
     UseLanguage(usize),
     /// 状态栏语言菜单：改为纯文本。
     UsePlainText,
+    /// 状态栏语言菜单：打开可搜索筛选的语言选择面板。
+    SearchLanguage,
     /// 状态栏语言菜单：按文件名重新识别。
     DetectLanguage,
     /// Git：获取所有远程。

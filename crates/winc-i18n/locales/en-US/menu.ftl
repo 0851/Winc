@@ -137,6 +137,7 @@ menu-text-width = Text Width
 menu-markdown-line-numbers = Show Line Numbers
 menu-add-bookmark = Add Bookmark
 menu-remove-bookmark = Remove Bookmark
+menu-search-language = Search Language…
 menu-detect-language = Detect from File Name
 menu-search-dismiss = Remove from Results
 menu-terminal-clear = Clear Terminal

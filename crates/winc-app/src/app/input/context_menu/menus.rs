@@ -206,20 +206,28 @@ pub fn keymap_menu(sources: usize, customized: bool) -> Vec<MenuEntry> {
     entries
 }
 
-/// 返回状态栏语言菜单的菜单项：有文件名（`named`）时第一项是按文件名识别，然后是纯文本和
-/// 最近选择的语言 `recent`（语言的标识，最近的在前），其余语言按名字排序，不重复列出。
+/// 返回状态栏语言菜单的菜单项：`searchable` 为真时第一项是「搜索语言…」（打开可输入过滤的语言
+/// 选择面板），有文件名（`named`）时列出按文件名识别，然后是纯文本和最近选择的语言 `recent`
+/// （语言的标识，最近的在前），其余语言按名字排序，不重复列出。
 pub fn document_language_menu(
     all: &[&winc_syntax::Language],
     named: bool,
     recent: &[String],
+    searchable: bool,
 ) -> Vec<MenuEntry> {
     use MenuEntry::{Item, Separator};
 
     let mut languages: Vec<_> = all.iter().enumerate().collect();
     languages.sort_by_key(|(_, l)| l.name.to_lowercase());
     let mut menu = Vec::new();
+    if searchable {
+        menu.push(Item(MenuCommand::SearchLanguage, true));
+    }
     if named {
-        menu.extend([Item(MenuCommand::DetectLanguage, true), Separator]);
+        menu.push(Item(MenuCommand::DetectLanguage, true));
+    }
+    if !menu.is_empty() {
+        menu.push(Separator);
     }
     menu.push(Item(MenuCommand::UsePlainText, true));
     let leading = menu.len();
