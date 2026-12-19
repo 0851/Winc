@@ -283,6 +283,8 @@ pub struct Session {
     pub active: Option<usize>,
     /// 各文件的书签（行号从 0 起），包括当前未打开的文件。
     pub bookmarks: Vec<(PathBuf, Vec<usize>)>,
+    /// 各文件的断点（行号从 0 起），包括当前未打开的文件。
+    pub breakpoints: Vec<(PathBuf, Vec<usize>)>,
     /// 各文件的大纲中收起的符号，包括当前未打开的文件；没有收起符号的文件不记录。
     ///
     /// 每个符号记为从最外层上级到自身的名字，以 `\u{1f}`（单元分隔符）连接。

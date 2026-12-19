@@ -725,12 +725,15 @@ impl App {
             .filter(|doc| doc.is_pinned())
             .filter_map(|doc| doc.path.clone())
             .collect();
-        let bookmarks = self
-            .editor
-            .all_bookmarks()
-            .into_iter()
-            .map(|(path, marks)| (path, marks.lines().to_vec()))
-            .collect();
+        let marks = self.editor.all_bookmarks();
+        let marked = |lines: fn(&winc_editor::Bookmarks) -> &[usize]| {
+            (marks.iter())
+                .filter(|(_, marks)| !lines(marks).is_empty())
+                .map(|(path, marks)| (path.clone(), lines(marks).to_vec()))
+                .collect()
+        };
+        let bookmarks = marked(winc_editor::Bookmarks::lines);
+        let breakpoints = marked(winc_editor::Bookmarks::breakpoints);
         let outline = self.outline_session(&folder);
         let folds = self.editor.all_folds().into_iter().collect();
         let earlier = self.state.session_for(&folder).and_then(|s| s.window);
@@ -754,6 +757,7 @@ impl App {
                 tabs,
                 active,
                 bookmarks,
+                breakpoints,
                 outline,
                 folds,
                 terminal,
