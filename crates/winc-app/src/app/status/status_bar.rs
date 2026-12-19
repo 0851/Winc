@@ -192,6 +192,7 @@ impl App {
                 self.use_language(winc_syntax::detect(""));
                 self.set_extension_language(None);
             }
+            MenuCommand::SearchLanguage => self.open_language_menu(),
             MenuCommand::DetectLanguage => {
                 // 先取消扩展名所用的语言，再按文件名识别。
                 self.set_extension_language(None);

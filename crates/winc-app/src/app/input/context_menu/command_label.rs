@@ -29,6 +29,8 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::SaveProjectAs => t!("cmd-save-project-as"),
         MenuCommand::OpenProject => t!("cmd-open-project"),
         MenuCommand::SaveProject => t!("menu-save-project"),
+        MenuCommand::ChangeProjectIcon => t!("cmd-change-project-icon"),
+        MenuCommand::ResetProjectIcon => t!("cmd-reset-project-icon"),
         MenuCommand::OpenGroup(_) => t!("menu-open-group"),
         MenuCommand::GroupFolder(..) => "",
         MenuCommand::OpenWithDefaultApp => t!("common-open-with-default-app"),
@@ -468,6 +470,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::HexGoTo => t!("menu-hex-go-to"),
         MenuCommand::UseLanguage(i) => winc_syntax::languages().get(i).map_or("", |l| l.name),
         MenuCommand::UsePlainText => winc_syntax::detect("").name,
+        MenuCommand::SearchLanguage => t!("menu-search-language"),
         MenuCommand::DetectLanguage => t!("menu-detect-language"),
         // 块菜单的各项：标题随目标类型而定。
         MenuCommand::MarkdownBlock(op) => op.label(),

@@ -328,6 +328,11 @@ impl Manager {
     pub(super) fn bump_diagnostics(&mut self) {
         self.diagnostics_revision = self.diagnostics_revision.wrapping_add(1).max(1);
     }
+
+    /// 文档 `id` 是否是通过 LSP 导航跳转到项目外打开的标签。
+    pub(in crate::app) fn has_navigation_origin(&self, id: DocumentId) -> bool {
+        self.origins.contains_key(&id)
+    }
 }
 
 impl App {

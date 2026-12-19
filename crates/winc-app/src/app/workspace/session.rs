@@ -519,6 +519,7 @@ impl App {
         if self.editor.documents.is_empty() {
             self.leave_lsp();
         }
+        self.refresh_project_icon();
     }
 
     /// 把当前项目（见 [`App::session_key`]）记为上次的目录，移到最近列表的最前面，并立即写入

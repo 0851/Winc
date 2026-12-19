@@ -127,6 +127,7 @@ menu-text-width = 正文寬度
 menu-markdown-line-numbers = 顯示行號
 menu-add-bookmark = 新增書籤
 menu-remove-bookmark = 移除書籤
+menu-search-language = 搜尋語言…
 menu-detect-language = 按檔名識別
 menu-search-dismiss = 從結果中移除
 menu-terminal-clear = 清除終端機

@@ -187,6 +187,10 @@ pub enum MenuCommand {
     OpenProject,
     /// 保存尚无项目文件的项目。
     SaveProject,
+    /// 选择图片作为当前项目的图标。
+    ChangeProjectIcon,
+    /// 移除当前项目的图标，恢复默认徽章。
+    ResetProjectIcon,
     /// 关闭项目，窗口中是项目时代替「关闭目录」。
     CloseProject,
     /// 最近列表第几项是一组目录时，其子菜单的第一项：打开这一组。
@@ -563,6 +567,8 @@ pub enum MenuCommand {
     UseLanguage(usize),
     /// 状态栏语言菜单：改为纯文本。
     UsePlainText,
+    /// 状态栏语言菜单：打开可搜索筛选的语言选择面板。
+    SearchLanguage,
     /// 状态栏语言菜单：按文件名重新识别。
     DetectLanguage,
     /// Git：获取所有远程。

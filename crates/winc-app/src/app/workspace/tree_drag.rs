@@ -221,21 +221,18 @@ impl App {
             return;
         }
 
-        if self
-            .terminal_dock_at(self.pointer.mouse.0, self.pointer.mouse.1)
-            .is_some()
-        {
+        let (x, y) = self.pointer.mouse;
+        if self.terminal_dock_at(x, y).is_some() {
             // 拖进终端：插入路径，不移动文件。
-            if let Some(group) =
-                self.terminal_drop_group(self.pointer.mouse.0, self.pointer.mouse.1)
-            {
+            if let Some(group) = self.terminal_drop_group(x, y) {
                 for path in &drag.paths {
                     self.drop_path_on_terminal(group, path);
                 }
             }
+        } else if self.drop_paths_on_markdown(&drag.paths, x, y) {
+            // 拖进 Markdown 编辑区：已在落点处插入相对路径引用，不移动文件。
         } else if self.pointer.modifiers.alt_key() {
             // 按着 `⌥` 松开：复制。松开前才按下 `⌥` 时放置目标没有按复制计算过，这里重新计算。
-            let (x, y) = self.pointer.mouse;
             if let Some(dir) = self.drop_target(&drag.paths, x, y, true) {
                 self.copy_entries_into(drag.paths, dir);
             }
@@ -662,6 +659,70 @@ impl App {
 
         self.relayout();
         self.request_redraw();
+    }
+    /// 将从文件树拖到 Markdown 编辑区（源码或可编辑预览）的文件在落点处插入相对路径引用：
+    /// 图片生成 `![name](rel/path)`，其他文件生成 `[filename](rel/path)`，忽略目录。
+    fn drop_paths_on_markdown(&mut self, paths: &[PathBuf], x: f32, y: f32) -> bool {
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if doc.preview_kind() != Some(winc_editor::PreviewKind::Markdown)
+            || doc.is_locked()
+            || doc.diff.is_some()
+            || doc.terminal
+            || doc.hex.is_some()
+        {
+            return false;
+        }
+        let live = self.markdown_live();
+        let drop_pos = if live {
+            if !self.preview.markdown.area.contains(x, y) {
+                return false;
+            }
+            let byte = crate::app::preview::markdown::laid::source_at(self, x, y);
+            let fallback = doc.selection.head;
+            byte.and_then(|b| {
+                doc.text()
+                    .rope()
+                    .map(|rope| rope.byte_to_char(b.min(rope.len_bytes())))
+            })
+            .unwrap_or(fallback)
+        } else if self.layout.editor.contains(x, y) {
+            self.pos_at(x, y).unwrap_or(doc.selection.head)
+        } else {
+            return false;
+        };
+        let doc_path = doc.path.clone();
+        let root = self.editor.root().map(Path::to_path_buf);
+        let ws = self.editor.workspace.as_ref();
+        let files: Vec<PathBuf> = paths
+            .iter()
+            .filter(|path| {
+                let is_dir = ws
+                    .and_then(|ws| ws.row_of(path).map(|i| ws.rows()[i].kind == EntryKind::Dir))
+                    .unwrap_or_else(|| winc_backend::fs::is_dir(path));
+                !is_dir
+            })
+            .cloned()
+            .collect();
+        if files.is_empty() {
+            return false;
+        }
+        let doc_dir = doc_path
+            .as_deref()
+            .and_then(Path::parent)
+            .or(root.as_deref());
+        let snippet = winc_editor::paste::markdown_links(doc_dir, root.as_deref(), &files);
+        if let Some(doc) = self.editor.active_mut() {
+            doc.collapse_selections();
+            doc.selection = winc_core::Selection::point(drop_pos);
+        }
+        self.set_focus(Focus::Editor);
+        self.insert_snippet(snippet);
+        if live {
+            self.start_live_editing();
+        }
+        true
     }
 }
 

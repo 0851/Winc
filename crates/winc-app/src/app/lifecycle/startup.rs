@@ -224,6 +224,7 @@ impl App {
                 solo: false,
                 open_alone: None,
                 project_offer: None,
+                project_icon: Default::default(),
                 changes_due: None,
                 rereads: Default::default(),
                 saves: Default::default(),
@@ -299,6 +300,7 @@ impl App {
         }
         app.load_changelists_from_state();
         app.prepare_remote_servers(true);
+        app.refresh_project_icon();
         app
     }
 

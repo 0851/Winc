@@ -240,10 +240,22 @@ fn draw_badge(app: &App, frame: &mut Frame<'_>, rect: Rect, project: &str, heade
             .map_or(0, |root| app.state.badge_color(root)),
     };
     let badge = app.palette.project_badge(project, color);
-    frame.rect_clipped(rect, 6.0, badge.background, header);
-
     let group = (app.editor.workspace.as_ref()).is_some_and(|ws| !ws.extra_folders().is_empty());
-    if group {
+    let icon = (!group).then(|| app.project_icon()).flatten();
+    if icon.is_none() {
+        frame.rect_clipped(rect, 6.0, badge.background, header);
+    }
+    if let Some(icon) = icon {
+        let size = (rect.w * frame.scale()).round().max(1.0) as u32;
+        let pixels = icon.pixels(size);
+        frame.pixels(
+            (rect.x, rect.y),
+            pixels.width,
+            pixels.height,
+            &pixels.rgba,
+            header,
+        );
+    } else if group {
         // 图标 15×12，在徽章中居中。
         let at = (
             (rect.x + (rect.w - 15.0) / 2.0).round(),
