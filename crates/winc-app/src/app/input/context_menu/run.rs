@@ -359,6 +359,15 @@ impl App {
                     self.request_redraw();
                 }
             }
+            MenuTarget::OpenFolderIn => {
+                if let MenuCommand::OpenFolderIn(i) = command
+                    && let Some(&choice) = crate::layout::OPEN_FOLDER_CHOICES.get(i)
+                {
+                    self.config.open_folder_in_new_window = choice;
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
             MenuTarget::DropFolder => {
                 if let MenuCommand::DropFolder(i) = command
                     && let Some(&choice) = winc_config::FolderDrop::ALL.get(i)

@@ -276,6 +276,7 @@ impl Setting {
             | Setting::TerminalPosition
             | Setting::TerminalTabPosition
             | Setting::TerminalOptionAsMeta
+            | Setting::OpenFolderInNewWindow
             | Setting::DropFolder
             | Setting::TreeSortOrder
             | Setting::FindInFiles

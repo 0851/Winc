@@ -275,6 +275,10 @@ impl App {
             MenuCommand::SearchStyle(i) => {
                 winc_config::SearchStyle::ALL.get(i) == Some(&self.search_style())
             }
+            MenuCommand::OpenFolderIn(i) => {
+                crate::layout::OPEN_FOLDER_CHOICES.get(i)
+                    == Some(&self.config.open_folder_in_new_window)
+            }
             MenuCommand::DropFolder(i) => {
                 winc_config::FolderDrop::ALL.get(i)
                     == Some(&self.config.drop_folder.unwrap_or_default())

@@ -347,6 +347,9 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::SearchStyle(i) => winc_config::SearchStyle::ALL
             .get(i)
             .map_or("", |&choice| crate::layout::search_style_label(choice)),
+        MenuCommand::OpenFolderIn(i) => crate::layout::OPEN_FOLDER_CHOICES
+            .get(i)
+            .map_or("", |&choice| crate::layout::open_folder_label(choice)),
         MenuCommand::DropFolder(i) => winc_config::FolderDrop::ALL
             .get(i)
             .map_or("", |&choice| crate::layout::drop_folder_label(choice)),

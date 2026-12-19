@@ -129,6 +129,18 @@ pub fn search_style_label(choice: winc_config::SearchStyle) -> &'static str {
     }
 }
 
+/// 「打开目录」设置菜单中的选项顺序：每次询问、新窗口、当前窗口。
+pub const OPEN_FOLDER_CHOICES: [Option<bool>; 3] = [None, Some(true), Some(false)];
+
+/// 返回「打开目录」设置中选项 `choice` 的名字。
+pub fn open_folder_label(choice: Option<bool>) -> &'static str {
+    match choice {
+        None => t!("settings-git-open-worktree-ask"),
+        Some(true) => t!("settings-git-open-worktree-new"),
+        Some(false) => t!("settings-git-open-worktree-current"),
+    }
+}
+
 /// 返回「拖入目录」设置中选项 `choice` 的名字。
 pub fn drop_folder_label(choice: winc_config::FolderDrop) -> &'static str {
     use winc_config::FolderDrop::{Add, Ask, Open};
