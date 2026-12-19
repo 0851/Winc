@@ -1135,8 +1135,41 @@ impl Pick {
             Pick::Entry(at) => *at == index,
             Pick::Group(group) => commit.other_group_holds(root, *group, entry),
             Pick::Dir(group, dir) => {
-                entry.path.starts_with(dir) && commit.other_group_holds(root, *group, entry)
+                entry
+                    .path
+                    .strip_prefix(root)
+                    .is_ok_and(|rel| rel.starts_with(dir))
+                    && commit.other_group_holds(root, *group, entry)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winc_editor::git::Change;
+
+    #[test]
+    fn pick_dir_matches_repo_relative_directory_against_absolute_entry_paths() {
+        let root = PathBuf::from("/workspace/repo-b");
+        let commit = CommitState::default();
+        let inside = Entry {
+            path: root.join("src/sub/main.rs"),
+            from: None,
+            staged: None,
+            unstaged: Some(Change::Modified),
+            is_dir: false,
+        };
+        let outside = Entry {
+            path: root.join("docs/readme.md"),
+            from: None,
+            staged: None,
+            unstaged: Some(Change::Modified),
+            is_dir: false,
+        };
+        let pick = Pick::Dir(OtherGroup::Changes, PathBuf::from("src"));
+        assert!(pick.holds(&commit, &root, 0, &inside));
+        assert!(!pick.holds(&commit, &root, 1, &outside));
     }
 }

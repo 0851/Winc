@@ -54,3 +54,38 @@ fn staging_groups_partition_index_and_worktree_changes() {
 
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+/// 切换仓库或初始化仓库根目录时，提交视图保留各仓库的变更列表与紧凑目录设置。
+#[test]
+fn git_set_root_preserves_changelists_and_compact_setting() {
+    let folder = sample_folder("git-reset-commit-preserves-state");
+    let mut app = app_with(&folder, false);
+    let root = app.editor.root().unwrap().to_path_buf();
+    app.create_changelist(root.clone(), "Local", Vec::new(), false);
+    app.git.commit.set_flat(false);
+    app.git.commit.set_compact(false);
+    app.git_set_root(Some(root.clone()));
+
+    assert!(app.git.commit.has_custom_changelists(&root));
+    app.git.status = Some(Status {
+        entries: vec![Entry {
+            path: root.join("src/nested/lib.rs"),
+            from: None,
+            staged: None,
+            unstaged: Some(Change::Modified),
+            is_dir: false,
+        }],
+        ..Status::default()
+    });
+    let rows = app.commit_rows();
+    let dir_labels: Vec<&str> = rows
+        .iter()
+        .filter_map(|row| match row {
+            crate::app::CommitRow::Dir { label, .. } => Some(label.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dir_labels, ["src", "nested"]);
+
+    std::fs::remove_dir_all(&folder).unwrap();
+}
