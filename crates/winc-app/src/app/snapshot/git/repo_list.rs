@@ -134,16 +134,17 @@ fn nested_repo_supports_tree_git_submenu_pull_and_log_switching() {
 
     // 多仓库时 Git 日志提供仓库下拉，可从主仓直接切到子仓看日志。
     app.git_show_log();
-    let repo_entries = app.log_filter_menu(&MenuTarget::LogRepo);
-    assert_eq!(repo_entries.len(), 2);
-    let inner_idx = app
-        .git
-        .repositories
-        .iter()
-        .position(|r| r == &inner)
-        .unwrap();
-    app.git_show_log_for(app.git.repositories[inner_idx].clone());
+    use crate::app::git::log::{LogPill, LogTarget};
+    app.press_log(LogTarget::Filter(LogPill::Repo));
+    app.picker_accept(); // 全部仓库
+    assert!(app.log_view().unwrap().repositories.is_empty());
+    app.reload_log(app.log_doc().unwrap().id); // 后台刷新不应丢失尚未应用的勾选。
+    app.apply_log_choices();
+    assert_eq!(app.log_view().unwrap().repositories, app.git.repositories);
+    app.git_show_log_for(inner.clone());
     assert_eq!(app.git.root.as_ref(), Some(&inner));
+    assert!(app.log_view().unwrap().repositories.is_empty());
+    assert_eq!(app.active_log_root(), Some(inner.as_path()));
 
     std::fs::remove_dir_all(&dir).unwrap();
     std::fs::remove_dir_all(&remote_dir).unwrap();

@@ -180,6 +180,8 @@ pub struct Palette {
     pub syntax_text: Color,
     /// 关键字。
     pub syntax_keyword: Color,
+    /// 类型名。
+    pub syntax_type: Color,
     /// 内建的类型与函数名。
     pub syntax_builtin: Color,
     /// 字符串字面量。
@@ -196,6 +198,22 @@ pub struct Palette {
     pub syntax_property: Color,
     /// 变量展开的起止符。
     pub syntax_interpolation: Color,
+    /// 变量。
+    pub syntax_variable: Color,
+    /// 函数参数。
+    pub syntax_parameter: Color,
+    /// 常量与枚举成员。
+    pub syntax_constant: Color,
+    /// 命名空间、模块与包名。
+    pub syntax_namespace: Color,
+    /// 运算符。
+    pub syntax_operator: Color,
+    /// 标记语言标签名。
+    pub syntax_tag: Color,
+    /// 标记语言属性名。
+    pub syntax_attribute: Color,
+    /// 字符串转义序列与字符实体。
+    pub syntax_escape: Color,
 
     /// 终端的 16 色（黑、红、绿、黄、蓝、品红、青、白，再是各自的亮色）。
     pub ansi: [Color; 16],
@@ -350,11 +368,14 @@ struct Tokens {
     diff: [Option<Color>; 3],
     /// 当前标签是否带强调色；为 `false` 时是凸起的一块灰。
     tinted_tab: bool,
-    /// 语法色：正文、关键字、类型和内建名、字符串、数字、注释、函数、装饰器、属性名、变量展开的起止符。
+    /// 语法色：正文、关键字、类型、字符串、数字、注释、函数、装饰器、属性名、变量展开的起止符。
     ///
     /// 浅色主题的语法色按色相压暗：在卡片底色上对比度至少 6:1，注释至少 4.5:1，否则细笔画
     /// 的彩色字在白底上显得发虚。
     syntax: [Color; 10],
+    /// 扩展语法色：变量、参数、常量、命名空间、内建、运算符、标签、属性、转义；为 `None` 时
+    /// 沿用对应的基础语法色。
+    syntax_extra: [Option<Color>; 9],
     /// 终端的 16 色（黑、红、绿、黄、蓝、品红、青、白，再是各自的亮色），与所在主题的语法色
     /// 同一色系。
     ///
@@ -397,12 +418,70 @@ const fn shade(mark: Color, card: Color, dark: bool) -> DiffShade {
     }
 }
 
+impl Tokens {
+    /// 写入第 `index` 个语法槽位颜色（下标同 [`Self::resolved_syntax`]）。
+    pub(super) fn set_syntax(&mut self, index: usize, color: Color) {
+        if index < self.syntax.len() {
+            self.syntax[index] = color;
+        } else {
+            self.syntax_extra[index - self.syntax.len()] = Some(color);
+        }
+    }
+
+    /// 返回全部 19 个语法槽位解析后的颜色（10 个基础槽位 + 9 个扩展槽位回退后的结果）。
+    pub(super) const fn resolved_syntax(self) -> [Color; 19] {
+        const fn pick(over: Option<Color>, fallback: Color) -> Color {
+            match over {
+                Some(color) => color,
+                None => fallback,
+            }
+        }
+        let variable = pick(self.syntax_extra[0], self.syntax[8]);
+        let parameter = pick(self.syntax_extra[1], variable);
+        let builtin = pick(self.syntax_extra[4], self.syntax[2]);
+        let constant = pick(self.syntax_extra[2], builtin);
+        let namespace = pick(self.syntax_extra[3], self.syntax[2]);
+        let operator = pick(self.syntax_extra[5], self.syntax[0]);
+        let tag = pick(self.syntax_extra[6], self.syntax[1]);
+        let attribute = pick(self.syntax_extra[7], self.syntax[8]);
+        let escape = pick(self.syntax_extra[8], self.syntax[4]);
+        [
+            self.syntax[0],
+            self.syntax[1],
+            self.syntax[2],
+            self.syntax[3],
+            self.syntax[4],
+            self.syntax[5],
+            self.syntax[6],
+            self.syntax[7],
+            self.syntax[8],
+            self.syntax[9],
+            variable,
+            parameter,
+            constant,
+            namespace,
+            builtin,
+            operator,
+            tag,
+            attribute,
+            escape,
+        ]
+    }
+}
+
 impl Palette {
+    /// 提交图车道与仓库标记共用的颜色顺序，首色为蓝色。
+    pub(crate) fn git_lane(&self, color: u8) -> Color {
+        const ORDER: [usize; 10] = [6, 3, 0, 7, 4, 1, 8, 5, 2, 9];
+        self.badges[ORDER[color as usize % ORDER.len()] % self.badges.len()].0
+    }
+
     /// 按基本颜色 `t` 算出整套配色。
     ///
     /// 深色主题在卡片上叠白、浅色主题叠黑，得到悬停、选中、边线、当前行这些层次；两边的浓度
     /// 各自调过，看上去一样深。
     const fn build(t: Tokens) -> Palette {
+        let syn = t.resolved_syntax();
         let dark = t.dark;
         let ink = if dark { WHITE } else { BLACK };
         // 当前标签：叠在卡片上的颜色和底、边各叠多少。
@@ -513,16 +592,25 @@ impl Palette {
                     }
                 }
             },
-            syntax_text: t.syntax[0],
-            syntax_keyword: t.syntax[1],
-            syntax_builtin: t.syntax[2],
-            syntax_string: t.syntax[3],
-            syntax_number: t.syntax[4],
-            syntax_comment: t.syntax[5],
-            syntax_function: t.syntax[6],
-            syntax_decorator: t.syntax[7],
-            syntax_property: t.syntax[8],
-            syntax_interpolation: t.syntax[9],
+            syntax_text: syn[0],
+            syntax_keyword: syn[1],
+            syntax_type: syn[2],
+            syntax_string: syn[3],
+            syntax_number: syn[4],
+            syntax_comment: syn[5],
+            syntax_function: syn[6],
+            syntax_decorator: syn[7],
+            syntax_property: syn[8],
+            syntax_interpolation: syn[9],
+            syntax_variable: syn[10],
+            syntax_parameter: syn[11],
+            syntax_constant: syn[12],
+            syntax_namespace: syn[13],
+            syntax_builtin: syn[14],
+            syntax_operator: syn[15],
+            syntax_tag: syn[16],
+            syntax_attribute: syn[17],
+            syntax_escape: syn[18],
             ansi: t.ansi,
         }
     }
@@ -581,21 +669,25 @@ impl Palette {
             TokenKind::Text => self.syntax_text,
             TokenKind::Keyword => self.syntax_keyword,
             TokenKind::Builtin => self.syntax_builtin,
+            TokenKind::Type => self.syntax_type,
             TokenKind::String => self.syntax_string,
+            TokenKind::Escape => self.syntax_escape,
             TokenKind::Number => self.syntax_number,
             TokenKind::Comment => self.syntax_comment,
             TokenKind::Function => self.syntax_function,
             TokenKind::Decorator => self.syntax_decorator,
             TokenKind::Property => self.syntax_property,
+            TokenKind::Variable => self.syntax_variable,
+            TokenKind::Parameter => self.syntax_parameter,
+            TokenKind::Constant => self.syntax_constant,
+            TokenKind::Namespace => self.syntax_namespace,
+            TokenKind::Operator => self.syntax_operator,
             TokenKind::Interpolation => self.syntax_interpolation,
-            // 以下类别还没有单独的主题色，借用词法上最接近的一类。
-            TokenKind::Variable => self.syntax_property,
-            TokenKind::Type => self.syntax_builtin,
-            TokenKind::Escape => self.syntax_number,
-            TokenKind::Tag => self.syntax_keyword,
-            TokenKind::Attribute => self.syntax_property,
+            TokenKind::Tag => self.syntax_tag,
+            TokenKind::Attribute => self.syntax_attribute,
+            // 其余标记类别借用词法上最接近的主题色。
             TokenKind::Heading => self.syntax_decorator,
-            TokenKind::Emphasis => self.syntax_builtin,
+            TokenKind::Emphasis => self.syntax_type,
             TokenKind::Strong => self.syntax_keyword,
             TokenKind::Link => self.syntax_function,
             TokenKind::Inserted => self.syntax_string,

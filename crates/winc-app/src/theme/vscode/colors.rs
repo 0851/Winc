@@ -185,7 +185,7 @@ pub(super) const WORKBENCH: &[(Slot, &[&str])] = &[
 ///
 /// 第一个有规则匹配的代表作用域决定颜色。匹配的规则中选择器最具体（段数最多）的一条生效，
 /// 同样具体时后出现的规则生效，与 VS Code 为记号选色的方式相同。
-pub(super) const SCOPES: [(usize, &[&str]); 9] = [
+pub(super) const SCOPES: [(usize, &[&str]); 18] = [
     (1, &["keyword.control", "storage.type", "storage.modifier"]),
     (
         2,
@@ -216,7 +216,6 @@ pub(super) const SCOPES: [(usize, &[&str]); 9] = [
             "variable.other.object.property",
             "support.type.property-name",
             "meta.object-literal.key",
-            "entity.other.attribute-name",
         ],
     ),
     // 变量展开的起止符取 Make 语法中 `$(` 的作用域，没有匹配时沿用所在的展开字符串。
@@ -227,6 +226,41 @@ pub(super) const SCOPES: [(usize, &[&str]); 9] = [
             "string.interpolated.makefile",
         ],
     ),
+    (
+        10,
+        &["variable.other.readwrite", "variable.other", "variable"],
+    ),
+    (11, &["variable.parameter", "meta.parameter"]),
+    (
+        12,
+        &[
+            "variable.other.constant",
+            "variable.other.enummember",
+            "constant.other",
+        ],
+    ),
+    (
+        13,
+        &[
+            "entity.name.namespace",
+            "entity.name.type.namespace",
+            "entity.name.package",
+            "entity.name.module",
+        ],
+    ),
+    (
+        14,
+        &[
+            "support.constant",
+            "support.function.builtin",
+            "support.type.builtin",
+            "variable.language",
+        ],
+    ),
+    (15, &["keyword.operator"]),
+    (16, &["entity.name.tag"]),
+    (17, &["entity.other.attribute-name"]),
+    (18, &["constant.character.escape"]),
 ];
 
 /// 选择器 `selector` 匹配作用域 `scope` 时返回选择器的段数，否则返回 `None`。

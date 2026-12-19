@@ -358,6 +358,10 @@ impl App {
         let Some(entry) = entries.find(|e| e.path == path) else {
             return Vec::new();
         };
+        self.change_items(entry)
+    }
+
+    pub(in crate::app) fn change_items(&self, entry: &Entry) -> Vec<MenuEntry> {
         let mut items = Vec::new();
         // 暂存与取消暂存只在暂存区视图中提供：勾选式下界面上没有暂存区。
         let staging = self.git.commit.staging();
@@ -445,7 +449,7 @@ impl App {
             self.pump_staging();
             return;
         }
-        self.git_refresh();
+        self.git_refresh_status();
         if std::mem::take(&mut self.git.commit.commit_queued) {
             self.git_commit_resumed();
         }

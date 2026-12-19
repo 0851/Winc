@@ -1028,6 +1028,18 @@ impl App {
             self.preview.markdown.selection = None;
             return false;
         }
+        self.scroll_markdown_key(key, cmd, area, true)
+    }
+
+    /// 以当前视口为基准用键盘滚动 Markdown 预览（↑↓、`PageUp`/`PageDown`、`Home`/`End`、
+    /// `⌘↑`/`⌘↓`，`allow_space` 为真时含空格翻页），不触发编辑态或光标显示。
+    pub(super) fn scroll_markdown_key(
+        &mut self,
+        key: &Key,
+        cmd: bool,
+        area: cpui_render::Rect,
+        allow_space: bool,
+    ) -> bool {
         let step = self.fonts.line_height * 2.0;
         let page = (area.h * 0.9).max(step);
         let back = self.pointer.modifiers.shift_key();
@@ -1041,10 +1053,10 @@ impl App {
             Key::Named(NamedKey::ArrowDown) => y + step,
             Key::Named(NamedKey::PageUp) => y - page,
             Key::Named(NamedKey::PageDown) => y + page,
-            Key::Named(NamedKey::Space) if back => y - page,
-            Key::Named(NamedKey::Space) => y + page,
-            Key::Character(c) if c == " " && back => y - page,
-            Key::Character(c) if c == " " => y + page,
+            Key::Named(NamedKey::Space) if allow_space && back => y - page,
+            Key::Named(NamedKey::Space) if allow_space => y + page,
+            Key::Character(c) if allow_space && c == " " && back => y - page,
+            Key::Character(c) if allow_space && c == " " => y + page,
             Key::Named(NamedKey::Home) => 0.0,
             Key::Named(NamedKey::End) => f32::MAX,
             _ => return false,
@@ -1352,6 +1364,49 @@ impl App {
             .as_ref()?
             .text(a.min(b), a.max(b));
         (!text.is_empty()).then_some(text)
+    }
+
+    /// 返回预览中选区覆盖的 Markdown 原文；没有选中、文档无源码（docx/EPUB/阅读标签）或解析
+    /// 尚未匹配当前文档时返回 `None`。
+    pub(crate) fn markdown_selected_source(&self) -> Option<String> {
+        let (a, b) = self.preview.markdown.selection?;
+        let (from, to) = (a.min(b), a.max(b));
+        if from == to {
+            return None;
+        }
+        let doc = self.editor.active()?;
+        if doc.unsupported.is_some()
+            || doc.reading.is_some()
+            || self.preview.markdown.lines.is_some()
+            || self.preview.markdown.doc != Some(doc.id)
+            || self.preview.markdown.checked != Some(doc.revision)
+        {
+            return None;
+        }
+        let layout = self.preview.markdown.layout.as_ref()?;
+        let parsed = self.preview.markdown.parsed.as_ref()?;
+        if layout.blocks.len() != parsed.blocks.len() || parsed.blocks.is_empty() {
+            return None;
+        }
+        let first = layout
+            .starts
+            .partition_point(|&s| s <= from)
+            .saturating_sub(1)
+            .min(parsed.blocks.len() - 1);
+        let last = layout
+            .starts
+            .partition_point(|&s| s < to)
+            .saturating_sub(1)
+            .min(parsed.blocks.len() - 1);
+        let byte_start = parsed.ranges[first].start;
+        let byte_end = parsed.ranges[last].end;
+        let rope = doc.text().rope()?;
+        if byte_start >= byte_end {
+            return None;
+        }
+        let source = rope.get_byte_slice(byte_start..byte_end)?.to_string();
+        let trimmed = source.trim_end_matches(['\r', '\n']);
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
     }
 
     /// 选中预览中的文字（⌘A）：选区完全位于同一个代码块内且尚未全选该代码块时，先全选该代码块；

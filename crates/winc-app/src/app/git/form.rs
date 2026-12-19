@@ -53,8 +53,6 @@ pub(crate) enum FormKind {
     GoToRevision,
     /// 把 Git 日志中的提交 `commit` 与输入的提交号、分支名或标签名比较。
     CompareRevision { commit: String },
-    /// 按路径筛选 Git 日志：输入相对仓库根目录的路径或通配。
-    LogPath,
     /// 手动添加仓库：输入仓库中一个目录的路径，绝对路径或相对于打开的目录。
     AddRepository,
     /// 为指定的最近目录或项目设置别名。
@@ -122,7 +120,6 @@ impl FormKind {
             FormKind::ForwardPort(target) => Some(QuestionView::forward_port(target.as_str())),
             FormKind::GoToRevision => Some(QuestionView::go_to_revision()),
             FormKind::CompareRevision { commit } => Some(QuestionView::compare_revision(commit)),
-            FormKind::LogPath => Some(QuestionView::log_path()),
             FormKind::AddRepository => Some(QuestionView::add_repository()),
             FormKind::RenameGroup(_) => Some(QuestionView::rename_group()),
             FormKind::Worktree
@@ -170,7 +167,7 @@ pub(crate) struct FormDialog {
     ///
     /// 操作完成后才关闭对话框；失败时保留对话框，并将原因写入 `error`。
     pub running: Option<u64>,
-    /// 上一次创建失败的原因，显示在按钮左侧；修改名称时清空。
+    /// 上一次提交失败的原因，修改表单内容时清空。
     pub error: Option<String>,
     /// 主按钮按字定宽时这一帧的目标宽度（逻辑像素，见 [`App::track_confirm_width`]）；按钮
     /// 固定宽度、或还没有绘制过时为 `None`。
@@ -469,7 +466,7 @@ impl App {
     pub(crate) fn dialog_layout(&self) -> DialogLayout {
         let window = self.layout.window;
         let dialog = self.overlays.form_dialog.as_ref();
-        match dialog.map(|d| &d.kind) {
+        let mut layout = match dialog.map(|d| &d.kind) {
             Some(FormKind::Clone(_) | FormKind::NewPlugin) => {
                 DialogLayout::clone_form(window, dialog.map_or(0.0, confirm_shown))
             }
@@ -516,7 +513,11 @@ impl App {
                 DialogLayout::compute(window, true, &[DialogPart::NewWindow])
             }
             _ => DialogLayout::compute(window, true, &[DialogPart::Copy, DialogPart::NewWindow]),
+        };
+        if dialog.is_some_and(|d| d.error.is_some()) {
+            layout.show_error(window);
         }
+        layout
     }
 
     /// 若当前新建分支对话框的「基于」是远程分支，返回该远程分支名（例如 `origin/main`）。
@@ -593,18 +594,6 @@ impl App {
                 base_enabled: false,
                 dir: None,
             },
-            FormKind::LogPath => {
-                let path = dialog.name.text().trim();
-                FormPlan {
-                    problem: None,
-                    problem_in: None,
-                    confirm: t!("git-log-path-button"),
-                    enabled: !path.is_empty(),
-                    base: String::new(),
-                    base_enabled: false,
-                    dir: None,
-                }
-            }
             FormKind::Question(prompt, _) => FormPlan {
                 problem: None,
                 problem_in: None,
@@ -861,16 +850,6 @@ impl App {
             }
             return;
         }
-        if matches!(dialog.kind, FormKind::LogPath) {
-            // 写成相对仓库根目录的样子：开头的 `./`、`/` 和末尾的 `/` 去掉。
-            let text = dialog.name.text().trim();
-            let path = text.trim_start_matches("./").trim_matches('/').to_owned();
-            self.close_form_dialog();
-            if !path.is_empty() {
-                self.toggle_log_path(path);
-            }
-            return;
-        }
         // 须在发起操作前记录编号：没有窗口时（测试中）后台操作会同步完成。
         let next = self.git.branch.started + 1;
         let kind = dialog.kind.clone();
@@ -898,7 +877,6 @@ impl App {
             | FormKind::GoToRevision
             | FormKind::CompareRevision { .. }
             | FormKind::RenameGroup(_)
-            | FormKind::LogPath
             | FormKind::AddRepository => {}
             FormKind::Clone(_) => self.submit_clone(),
             FormKind::Transfer(form) => {
@@ -941,7 +919,7 @@ impl App {
 
     /// 处理后台完成的编号为 `id` 的 git 操作；操作由对话框发起时返回 `true`。
     ///
-    /// 由对话框发起的操作成功时关闭对话框，失败时保留对话框并在按钮左侧显示原因，
+    /// 由对话框发起的操作成功时关闭对话框，失败时保留对话框并在表单下方显示原因，
     /// 不再另行通知。
     pub(in crate::app) fn form_operation_done(&mut self, id: u64, error: Option<&str>) -> bool {
         let Some(dialog) = self
@@ -1012,6 +990,9 @@ impl App {
             order.push(DialogPart::Change);
         }
         order.extend(layout.options.iter().map(|&(part, _)| part));
+        if layout.error.is_some() {
+            order.push(DialogPart::ErrorDetails);
+        }
         order.push(DialogPart::Cancel);
         if plan.enabled && dialog.running.is_none() {
             order.push(DialogPart::Confirm);
@@ -1174,6 +1155,24 @@ impl App {
                     self.open_branch_picker(crate::app::GitAnchor::FormBase);
                 }
             }
+            DialogPart::ErrorDetails => {
+                if let Some(error) = self
+                    .overlays
+                    .form_dialog
+                    .as_ref()
+                    .and_then(|d| d.error.clone())
+                {
+                    if connecting {
+                        self.show_connection_error(error);
+                    } else {
+                        self.show_error_details(
+                            t!("common-dialog-error-title"),
+                            &error,
+                            error.lines(),
+                        );
+                    }
+                }
+            }
             DialogPart::Change if connecting => self.pick(crate::app::Pick::KeyFile),
             DialogPart::Change => self.pick(crate::app::Pick::WorktreeFolder),
             DialogPart::RebaseList => self.submit_form_dialog(),
@@ -1190,6 +1189,7 @@ impl App {
                         _ => &mut dialog.checkout,
                     };
                     *option = !*option;
+                    dialog.error = None;
                 }
             }
         }
@@ -1217,8 +1217,11 @@ impl App {
 
     /// 设置表单起点或传输目标。新建分支和工作树时，`None` 表示当前提交。
     pub(in crate::app) fn choose_form_base(&mut self, base: Option<String>) {
-        if let Some(dialog) = &mut self.overlays.form_dialog {
+        if let Some(dialog) = &mut self.overlays.form_dialog
+            && dialog.base != base
+        {
             dialog.base = base;
+            dialog.error = None;
         }
         self.refresh_transfer_list();
         self.request_redraw();
@@ -1290,8 +1293,11 @@ impl App {
 
     /// 目录按钮选好了目录：工作树建在它下面，克隆到它下面，新建的插件目录也建在它下面。
     pub(in crate::app) fn worktree_folder_picked(&mut self, folder: PathBuf) {
-        if let Some(dialog) = &mut self.overlays.form_dialog {
+        if let Some(dialog) = &mut self.overlays.form_dialog
+            && dialog.folder.as_ref() != Some(&folder)
+        {
             dialog.folder = Some(folder);
+            dialog.error = None;
         }
         self.refresh_clone_check();
         self.request_redraw();

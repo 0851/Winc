@@ -226,6 +226,7 @@ impl App {
     pub(in crate::app) fn open_file_picker(&mut self, recent: bool) {
         self.finish_name_input();
         self.overlays.picker.places = None;
+        self.overlays.picker.log_choices = None;
         self.overlays.picker.branch_rows = None;
         self.overlays.picker.location_rows = None;
         self.overlays.picker.folders = false;
@@ -270,6 +271,7 @@ impl App {
         self.overlays.picker.goto = None;
         self.overlays.picker.index.forget_query();
         self.overlays.picker.open = false;
+        self.overlays.picker.log_choices = None;
         self.overlays.picker.branch_rows = None;
         self.overlays.picker.location_rows = None;
         self.overlays.picker.folders = false;
@@ -340,7 +342,7 @@ impl App {
     ///
     /// 刚打开面板、窗口大小变化时直接到位：拖动窗口时每帧尺寸都在变，动画无法跟随。
     pub(in crate::app) fn animate_picker(&mut self, size: (f32, f32)) {
-        if !self.overlays.picker.open {
+        if !self.overlays.picker.open || self.layout.picker.h <= 0.0 {
             self.overlays.picker.height = None;
             self.overlays.picker.motion = None;
             return;
@@ -349,7 +351,10 @@ impl App {
         let target = self.layout.picker.h;
         // 位置浮窗和分支、位置选择器都依附于触发位置，筛选时高度直接到位：卡片边沿的滑动会使
         // 列表看起来在滚动。
-        if self.overlays.picker.places.is_some() || self.picker_is_git() {
+        if self.overlays.picker.places.is_some()
+            || self.picker_lists_branches()
+            || self.picker_lists_locations()
+        {
             self.overlays.picker.motion = None;
             self.overlays.picker.height = Some((target, size));
             return;
@@ -419,7 +424,9 @@ impl App {
 
     /// 面板是否为分支选择器或位置选择器。
     pub(crate) fn picker_is_git(&self) -> bool {
-        self.picker_lists_branches() || self.picker_lists_locations()
+        self.picker_lists_branches()
+            || self.picker_lists_locations()
+            || self.overlays.picker.log_choices.is_some()
     }
 
     /// 位置浮窗是否在名字上方。
@@ -448,7 +455,9 @@ impl App {
 
     /// 返回结果列表的区域、绘制用的滚动量和全部行的高度，供滚动条使用；面板关着时返回 `None`。
     pub(crate) fn picker_list_extent(&self) -> Option<(Rect, f32, f32)> {
-        if !self.overlays.picker.open {
+        // 日志候选展开时底栏仍在移动，等它到位后再显示和命中滚动条。
+        let picker = &self.overlays.picker;
+        if !picker.open || (picker.log_choices.is_some() && picker.motion.is_some()) {
             return None;
         }
         let list = picker_parts(self, self.picker_rect()).list;
@@ -472,8 +481,7 @@ impl App {
     pub(crate) fn picker_in_text_mode(&self) -> bool {
         let picker = &self.overlays.picker;
         picker.places.is_none()
-            && !self.picker_lists_branches()
-            && !self.picker_lists_locations()
+            && !self.picker_is_git()
             && !picker.folders
             && !picker.recent_files
             && !picker.languages
@@ -499,6 +507,13 @@ impl App {
             return;
         }
         self.overlays.picker.fold = None;
+        if self.overlays.picker.log_choices.is_some() {
+            // 仅在读取提示换成完整列表时过渡高度，打开和键入筛选时直接到位。
+            self.overlays.picker.height = None;
+            self.overlays.picker.motion = None;
+            self.refresh_log_choices();
+            return;
+        }
         if self.picker_lists_branches() {
             self.drop_symbols();
             self.branch_picker_refresh();
@@ -730,8 +745,7 @@ impl App {
         let files = !self.picker_lists_commands()
             && !self.picker_lists_symbols()
             && !self.picker_lists_workspace_symbols()
-            && !self.picker_lists_branches()
-            && !self.picker_lists_locations()
+            && !self.picker_is_git()
             && !self.overlays.picker.folders
             && !self.overlays.picker.languages
             && !self.overlays.picker.wsl_distros
@@ -819,6 +833,10 @@ impl App {
     pub(in crate::app) fn picker_accept(&mut self) {
         if self.overlays.picker.places.is_some() {
             self.places_accept();
+            return;
+        }
+        if self.overlays.picker.log_choices.is_some() {
+            self.toggle_log_choice();
             return;
         }
         if self.picker_lists_branches() {
@@ -921,10 +939,7 @@ impl App {
     pub(in crate::app) fn picker_touched(&mut self, paths: Vec<PathBuf>) {
         self.overlays.picker.index.apply(winc_editor::Changes {
             paths,
-            rescan: false,
-            git: false,
-            repository: false,
-            git_config: false,
+            ..Default::default()
         });
     }
 
@@ -1040,6 +1055,8 @@ pub struct Picker {
     pub(crate) symbols: Option<crate::app::editor::symbols::SymbolList>,
     /// 转到定义找到多个位置时，卡片中列出的位置。
     pub(crate) places: Option<crate::app::editor::definition::Places>,
+    /// 日志多选筛选器中尚未应用的候选项与选择。
+    pub(crate) log_choices: Option<crate::app::git::log::LogChoices>,
     /// 面板列出分支（分支选择器）时的各行。
     pub(crate) branch_rows: Option<Vec<crate::app::git::branch::picker::BranchRow>>,
     /// 表单选择器中改变过的目录展开状态，与其他分支选择器各自保存。
@@ -1108,6 +1125,7 @@ impl Default for Picker {
             scroll: 0.0,
             symbols: None,
             places: None,
+            log_choices: None,
             branch_rows: None,
             form_branch_folders: Default::default(),
             location_rows: None,

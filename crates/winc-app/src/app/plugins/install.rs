@@ -67,6 +67,7 @@ pub struct InstallPlugin {
     pub(super) id: String,
     pub(super) name: String,
     pub(super) version: String,
+    pub(super) permissions: Vec<Permission>,
     pub(super) old: Option<(PathBuf, Option<String>)>,
     pub(super) git_source: Option<PluginSource>,
     /// 插件位于仓库子目录时该目录在克隆的提交中的树对象号。
@@ -74,6 +75,8 @@ pub struct InstallPlugin {
     temp: Option<Arc<TempDirGuard>>,
     /// 所选版本顶层 `CHANGELOG.md` 的文字，检查来源时读入内存：临时目录可能先于确认被删除。
     changelog: Option<Arc<str>>,
+    /// 由「更新」或「全部更新」发起：同源替换时直接安装，不再逐个弹出替换确认。
+    pub(super) updating: bool,
     /// 更新时新版本的版本号和目录内容都与已安装的相同：不替换目录，只记下新的来源。
     pub(super) unchanged: bool,
 }
@@ -92,11 +95,14 @@ impl InstallPlugin {
 /// 插件目录操作的结果。
 #[derive(Debug)]
 pub enum PluginOperation {
-    /// 安装成功，附带插件标识、可选的 Git 来源与插件目录的树对象号。
+    /// 安装成功，附带插件目录、标识、版本、权限声明、可选的 Git 来源与树对象号。
     Installed {
         /// 本地目录或压缩包是否以不同的内容替换了已安装的插件：没有可核对的来源，须重新开启。
         replaced_locally: bool,
+        folder: PathBuf,
         id: String,
+        version: String,
+        permissions: Vec<Permission>,
         source: Option<PluginSource>,
         tree: Option<String>,
     },
@@ -371,10 +377,12 @@ fn prepare_plugin_at(
         id: plugin.id,
         name: plugin.name,
         version: plugin.version,
+        permissions: plugin.permissions,
         git_source: None,
         git_tree: None,
         temp: None,
         changelog,
+        updating: false,
         unchanged: false,
     })
 }
@@ -688,7 +696,10 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
         }
         Ok(PluginOperation::Installed {
             replaced_locally,
+            folder: dest,
             id,
+            version: plugin.version,
+            permissions: plugin.permissions,
             source: git_source,
             tree: git_tree,
         })
@@ -755,12 +766,28 @@ impl App {
         }
     }
 
+    fn same_plugin_origin(&self, id: &str, next: &PluginSource) -> bool {
+        self.state
+            .plugin_source(id)
+            .is_some_and(|prior| prior.same_origin(next))
+    }
+
     pub(in crate::app) fn plugin_prepared(&mut self, result: Result<InstallPlugin, String>) {
         if !self.plugins_enabled() {
             return;
         }
         match result {
             Ok(plugin) if plugin.unchanged => self.keep_unchanged_plugin(plugin),
+            Ok(plugin)
+                if plugin.old.is_some()
+                    && plugin.updating
+                    && plugin
+                        .git_source
+                        .as_ref()
+                        .is_some_and(|next| self.same_plugin_origin(&plugin.id, next)) =>
+            {
+                self.install_plugin(plugin);
+            }
             Ok(plugin) if plugin.old.is_some() => {
                 let old = plugin
                     .old
@@ -773,26 +800,25 @@ impl App {
                     old = old,
                     new = plugin.version.as_str()
                 );
-                if let Some(next) = plugin.git_source.as_ref().filter(|s| s.registry.is_some()) {
+                if let Some(next) = plugin.git_source.as_ref().filter(|s| s.registry.is_some())
+                    && !self.same_plugin_origin(&plugin.id, next)
+                {
                     let prior = self.state.plugin_source(&plugin.id);
-                    if prior.is_none_or(|source| !source.same_origin(next)) {
-                        detail.push('\n');
-                        let old = match prior {
-                            None => t!("settings-plugin-source-local"),
-                            Some(source)
-                                if source.registry.is_none()
-                                    && source.same_repository(&next.url) =>
-                            {
-                                t!("settings-plugin-source-manual")
-                            }
-                            Some(source) => source.url.as_str(),
-                        };
-                        detail.push_str(&t!(
-                            "settings-plugin-transfer",
-                            old = old,
-                            new = next.url.as_str()
-                        ));
-                    }
+                    detail.push('\n');
+                    let old = match prior {
+                        None => t!("settings-plugin-source-local"),
+                        Some(source)
+                            if source.registry.is_none() && source.same_repository(&next.url) =>
+                        {
+                            t!("settings-plugin-source-manual")
+                        }
+                        Some(source) => source.url.as_str(),
+                    };
+                    detail.push_str(&t!(
+                        "settings-plugin-transfer",
+                        old = old,
+                        new = next.url.as_str()
+                    ));
                 }
                 if plugin.git_source.is_none() {
                     detail.push('\n');
@@ -843,9 +869,17 @@ impl App {
             self.notify(NoticeKind::Info, t!("settings-plugin-git-up-to-date"));
         }
         self.plugin_update_installing(&plugin.id);
+        let folder = plugin
+            .old
+            .as_ref()
+            .map(|(path, _)| path.clone())
+            .unwrap_or_else(|| plugin.root.join(&plugin.id));
         self.plugin_operation(Ok(PluginOperation::Installed {
             replaced_locally: false,
+            folder,
             id: plugin.id,
+            version: plugin.version,
+            permissions: plugin.permissions,
             source: plugin.git_source,
             tree: plugin.git_tree,
         }));
@@ -1005,7 +1039,10 @@ impl App {
     pub(in crate::app) fn plugin_operation(&mut self, result: Result<PluginOperation, String>) {
         match result {
             Ok(PluginOperation::Installed {
+                folder,
                 id,
+                version,
+                permissions,
                 mut source,
                 tree,
                 replaced_locally,
@@ -1029,20 +1066,49 @@ impl App {
                 if moved && !self.development_plugin_has(&id) {
                     self.forget_all_plugin_secrets(&id);
                 }
+                let carry_id = id.clone();
+                let carry_version = version.clone();
+                let carry_permissions = permissions.clone();
                 self.update_state(move |state| {
                     if moved || replaced_locally {
-                        state.forget_plugin_approval(&id);
+                        state.forget_plugin_approval(&carry_id);
+                    } else {
+                        // 同源更新沿用原有批准，已开启的插件不因此关闭；新声明的权限记为等待允许。
+                        state.carry_plugin_approval(&carry_id, &carry_version, &carry_permissions);
                     }
                     match source {
                         Some(source) => {
-                            state.record_plugin_source(&id, source);
+                            state.record_plugin_source(&carry_id, source);
                             if let Some(tree) = &tree {
-                                state.set_plugin_source_tree(&id, tree);
+                                state.set_plugin_source_tree(&carry_id, tree);
                             }
                         }
-                        None => state.forget_plugin_source(&id),
+                        None => state.forget_plugin_source(&carry_id),
                     }
                 });
+                if !moved
+                    && !replaced_locally
+                    && self.config.plugins_active.get(&id).copied() != Some(false)
+                    && let Some(pending) = self
+                        .state
+                        .plugin_pending(&id, &version, &permissions)
+                        .filter(|pending| !pending.is_empty())
+                        .map(<[Permission]>::to_vec)
+                {
+                    let name = self
+                        .plugin_in(&folder)
+                        .map(|plugin| plugin.name().to_owned())
+                        .unwrap_or_else(|| id.clone());
+                    let approval = PluginApproval {
+                        id: id.clone(),
+                        folder,
+                        development: false,
+                        version,
+                        permissions,
+                        change: None,
+                    };
+                    self.notify_plugin_permissions(&name, approval, pending);
+                }
                 self.refresh_community_view();
                 self.request_redraw();
                 self.plugin_update_installed(Some(&installed));

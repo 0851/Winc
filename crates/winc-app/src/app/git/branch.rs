@@ -481,19 +481,6 @@ pub(crate) fn stash_title(stash: &Stash) -> String {
     title
 }
 
-/// 返回「推送」当前分支实际推到的地方（见 `Git::push_destination`）；取不到时为 `None`。会访问
-/// 磁盘，在后台调用。
-///
-/// 分支写作 `远程/分支`，与上游的写法相同；完整的引用名（代码评审的 `refs/for/<分支>` 等）本身
-/// 即可与分支区分，只写引用名，菜单中放得下。
-pub(super) fn push_target(git: &Git, root: &Path) -> Option<String> {
-    let (remote, target) = git.push_destination(root, None)?;
-    Some(match target.starts_with("refs/") {
-        true => target,
-        false => format!("{remote}/{target}"),
-    })
-}
-
 impl App {
     /// 推送当前分支要做的事：有上游时推送，没有时发布到 `publish_remote`（状态还没读到时按
     /// `origin`、第一个远程的顺序选择）；没有远程时提示原因并返回 `None`。
@@ -814,13 +801,16 @@ impl App {
 
     /// 删除储藏前先确认（删掉就找不回来了）；没有窗口时（测试中）直接删。
     fn confirm_drop_stash(&mut self, stash: Stash) {
+        let Some(root) = self.git.root.clone() else {
+            return;
+        };
         let message = t!("git-stash-drop-confirm", name = stash_title(&stash));
         if self.window.handle.is_some() {
             let detail = t!("git-stash-drop-confirm-detail");
             let button = t!("git-stash-drop-confirm-button");
             self.show_confirm(&message, detail, button, move |ok| {
                 let op = super::log::LogConfirmed::DropStash(Box::new(stash.clone()));
-                ok.then_some(UserEvent::GitLogConfirmed(op))
+                ok.then_some(UserEvent::GitLogConfirmed(root.clone(), op))
             });
             return;
         }
@@ -833,6 +823,9 @@ impl App {
     ///
     /// 只配对同名分支：从远程的主分支新建的分支以主分支为上游，删它时不能提供删除主分支。
     fn confirm_delete_branch(&mut self, name: String) {
+        let Some(root) = self.git.root.clone() else {
+            return;
+        };
         let message = t!("git-branch-delete-confirm", name = name.as_str());
         let button = t!("git-branch-delete-confirm-button");
         // 本地上游（没有远程前缀）同样不提供「同时删除远程」。
@@ -849,7 +842,7 @@ impl App {
             let detail = t!("git-branch-delete-confirm-detail");
             let op = super::log::LogConfirmed::DeleteBranch(name, false, false);
             self.show_confirm(&message, detail, button, move |ok| {
-                ok.then(|| UserEvent::GitLogConfirmed(op.clone()))
+                ok.then(|| UserEvent::GitLogConfirmed(root.clone(), op.clone()))
             });
             return;
         };
@@ -869,11 +862,10 @@ impl App {
             Some((&also, false)),
             move |i, checked| {
                 (i == 0).then(|| {
-                    UserEvent::GitLogConfirmed(super::log::LogConfirmed::DeleteBranch(
-                        name.clone(),
-                        false,
-                        checked,
-                    ))
+                    UserEvent::GitLogConfirmed(
+                        root.clone(),
+                        super::log::LogConfirmed::DeleteBranch(name.clone(), false, checked),
+                    )
                 })
             },
         );
@@ -882,6 +874,9 @@ impl App {
     /// 删除远程跟踪分支前先确认；跟踪它的同名本地分支可以删除时，可勾选一并删除（此时不显示
     /// 说明）。
     fn confirm_delete_remote_branch(&mut self, name: String) {
+        let Some(root) = self.git.root.clone() else {
+            return;
+        };
         let message = t!("git-branch-delete-remote-confirm", name = name.as_str());
         let button = t!("git-branch-delete-confirm-button");
         let local = self.local_paired_with(&name);
@@ -899,10 +894,10 @@ impl App {
         self.show_alert(&message, detail, buttons, checkbox, move |i, checked| {
             let local = local.clone().filter(|_| checked);
             (i == 0).then(|| {
-                UserEvent::GitLogConfirmed(super::log::LogConfirmed::DeleteRemoteBranch(
-                    name.clone(),
-                    local,
-                ))
+                UserEvent::GitLogConfirmed(
+                    root.clone(),
+                    super::log::LogConfirmed::DeleteRemoteBranch(name.clone(), local),
+                )
             })
         });
     }
@@ -922,12 +917,15 @@ impl App {
     /// 要删除的分支未完全合并：用提示框询问，确认后才强制删除；`also_remote` 是第一次确认时勾选
     /// 要一并删除上游远程。
     fn confirm_force_delete_branch(&mut self, name: String, also_remote: bool) {
+        let Some(root) = self.git.root.clone() else {
+            return;
+        };
         let message = t!("git-branch-force-delete-confirm", name = name.as_str());
         let detail = t!("git-branch-force-delete-confirm-detail");
         let button = t!("git-branch-force-delete-confirm-button");
         let op = super::log::LogConfirmed::DeleteBranch(name, true, also_remote);
         self.show_confirm(&message, detail, button, move |ok| {
-            ok.then(|| UserEvent::GitLogConfirmed(op.clone()))
+            ok.then(|| UserEvent::GitLogConfirmed(root.clone(), op.clone()))
         });
     }
 

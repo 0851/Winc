@@ -43,8 +43,8 @@ const GUTTER_KEYS: [&str; 2] = ["normal", "current"];
 const GIT_KEYS: [&str; 5] = ["modified", "added", "deleted", "conflict", "untracked"];
 /// `colors.diff` 的键：修改、新增、删除。
 const DIFF_KEYS: [&str; 3] = ["modified", "added", "deleted"];
-/// `colors.syntax` 的键，顺序同 `Tokens::syntax`。
-const SYNTAX_KEYS: [&str; 10] = [
+/// `colors.syntax` 的键，顺序同 [`Tokens::resolved_syntax`]。
+const SYNTAX_KEYS: [&str; 19] = [
     "text",
     "keyword",
     "type",
@@ -55,6 +55,15 @@ const SYNTAX_KEYS: [&str; 10] = [
     "decorator",
     "property",
     "interpolation",
+    "variable",
+    "parameter",
+    "constant",
+    "namespace",
+    "builtin",
+    "operator",
+    "tag",
+    "attribute",
+    "escape",
 ];
 /// `colors.ansi` 的键，顺序同 `Tokens::ansi`。
 pub(super) const ANSI_KEYS: [&str; 16] = [
@@ -159,8 +168,6 @@ fn apply_colors(tokens: &mut Tokens, value: &Json, problems: &mut Vec<String>) {
                 tokens.gutter[i] = c;
             }),
             "git" => {
-                let prev_added = tokens.git[1];
-                let prev_untracked = tokens.git[4];
                 apply_group(&GIT_KEYS, value, &path, problems, |i, c| {
                     tokens.git[i] = c;
                 });
@@ -168,7 +175,6 @@ fn apply_colors(tokens: &mut Tokens, value: &Json, problems: &mut Vec<String>) {
                 if value
                     .as_object()
                     .is_some_and(|m| m.contains_key("added") && !m.contains_key("untracked"))
-                    && prev_untracked == prev_added
                 {
                     tokens.git[4] = tokens.git[1];
                 }
@@ -177,7 +183,7 @@ fn apply_colors(tokens: &mut Tokens, value: &Json, problems: &mut Vec<String>) {
                 tokens.diff[i] = Some(c);
             }),
             "syntax" => apply_group(&SYNTAX_KEYS, value, &path, problems, |i, c| {
-                tokens.syntax[i] = c;
+                tokens.set_syntax(i, c);
             }),
             "ansi" => apply_group(&ANSI_KEYS, value, &path, problems, |i, c| {
                 tokens.ansi[i] = c;
@@ -251,8 +257,9 @@ pub(super) fn theme_file(name: &str, base: &str, tokens: &Tokens) -> String {
         ),
     };
     colors.push(format!("    \"diff\": {diff_block}"));
+    let syntax = tokens.resolved_syntax();
     for (key, keys, values) in [
-        ("syntax", &SYNTAX_KEYS[..], &tokens.syntax[..]),
+        ("syntax", &SYNTAX_KEYS[..], &syntax[..]),
         ("ansi", &ANSI_KEYS[..], &tokens.ansi[..]),
     ] {
         colors.push(format!("    \"{key}\": {}", group(keys, values)));
@@ -504,5 +511,29 @@ mod tests {
             theme.palette.diff_deleted,
             super::super::shade(Color::hex(0xe5534b), night.tokens.card, true)
         );
+    }
+
+    #[test]
+    fn extended_syntax_colors_inherit_base_fallbacks_and_allow_overrides() {
+        let base_only = r##"{
+            "base": "winc-night",
+            "colors": { "syntax": { "type": "#123456", "property": "#654321" } }
+        }"##;
+        let (theme, problems) = parse_theme("base-only", base_only).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(theme.palette.syntax_namespace, Color::hex(0x123456));
+        assert_eq!(theme.palette.syntax_constant, Color::hex(0x123456));
+        assert_eq!(theme.palette.syntax_parameter, Color::hex(0x654321));
+
+        let custom = r##"{
+            "base": "winc-night",
+            "colors": { "syntax": { "variable": "#111111", "builtin": "#555555", "operator": "#666666" } }
+        }"##;
+        let (theme, problems) = parse_theme("custom-extra", custom).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(theme.palette.syntax_variable, Color::hex(0x111111));
+        assert_eq!(theme.palette.syntax_parameter, Color::hex(0x111111));
+        assert_eq!(theme.palette.syntax_constant, Color::hex(0x555555));
+        assert_eq!(theme.palette.syntax_operator, Color::hex(0x666666));
     }
 }

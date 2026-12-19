@@ -800,7 +800,7 @@ impl App {
                 .into_iter()
                 .collect()
         } else if self.focus == Focus::CommitList {
-            self.selected_commit_paths()
+            self.commit_selection()
         } else {
             self.shortcut_target().into_iter().collect()
         };
@@ -823,7 +823,7 @@ impl App {
                 .shortcut_target()
                 .ok_or(winc_i18n::t!("cmd-no-selected-file")),
             (Action::RevealInFinder, Focus::CommitList) => {
-                let paths = self.selected_commit_paths();
+                let paths = self.commit_selection();
                 let [path] = paths.as_slice() else {
                     return Err(winc_i18n::t!("cmd-reveal-select-one-file"));
                 };

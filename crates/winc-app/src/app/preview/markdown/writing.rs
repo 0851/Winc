@@ -395,10 +395,11 @@ impl App {
         let before = doc.selection;
         let mut moved = [before.anchor, before.head];
         let changes: Vec<winc_core::Change> = (numbers.into_iter())
-            .map(|(l, range, number)| {
-                let start = rope.byte_to_char(rope.line_to_byte(l) + range.start);
-                let removed = rope.slice(start..start + range.len()).to_string();
-                let inserted = number.to_string();
+            .map(|(l, range, inserted)| {
+                let line_byte = rope.line_to_byte(l);
+                let start = rope.byte_to_char(line_byte + range.start);
+                let end = rope.byte_to_char(line_byte + range.end);
+                let removed = rope.slice(start..end).to_string();
                 for pos in &mut moved {
                     if *pos >= start + removed.len() {
                         *pos = *pos + inserted.len() - removed.len();

@@ -54,6 +54,10 @@ pub struct TreeDrag {
     /// 放置没有效果时为 `None`：目标在某个被拖项自身或其子目录内、被拖项都已在目标目录中，
     /// 或鼠标在文件树之外。
     pub target: Option<PathBuf>,
+    /// 正在重排的附加顶层目录在 `Workspace::extra_folders` 中的下标；普通文件/目录拖动时为 `None`。
+    pub folder_reorder: Option<usize>,
+    /// 顶层目录重排时的落点：`(extra 插入下标, 文件树插入横线的行槽位)`；无变化或在树外时为 `None`。
+    pub folder_insert: Option<(usize, usize)>,
     /// 鼠标停留的收起目录，以及开始停留的时刻。
     resting: Option<(PathBuf, Instant)>,
     /// 光标此刻所在的另一个窗口：由该窗口标出落点，松开时放进该窗口；不在其他窗口上时为 `None`。
@@ -74,6 +78,10 @@ impl TreeDrag {
         } else {
             vec![dragged.to_path_buf()]
         };
+        let folder_reorder =
+            (paths.len() == 1 && entry.depth == 0 && ws.extra_folders().len() >= 2)
+                .then(|| ws.extra_folders().iter().position(|f| f == dragged))
+                .flatten();
         TreeDrag {
             from,
             kind: entry.kind,
@@ -84,6 +92,8 @@ impl TreeDrag {
             sticky: None,
             keep: false,
             target: None,
+            folder_reorder,
+            folder_insert: None,
             resting: None,
             over: None,
         }
@@ -120,6 +130,17 @@ impl App {
                 return;
             }
             drag.active = true;
+        }
+
+        if let Some(from) = drag.folder_reorder {
+            let insert = self.folder_reorder_target(from, x, y);
+            if let Some(drag) = &mut self.panels.tree.drag {
+                drag.target = None;
+                drag.resting = None;
+                drag.folder_insert = insert;
+            }
+            self.request_redraw();
+            return;
         }
 
         let paths = drag.paths.clone();
@@ -188,6 +209,15 @@ impl App {
                 self.settle_sticky(index, level);
             }
             self.open_tree_entry(&drag.from, drag.keep);
+            return;
+        }
+
+        if let Some(from) = drag.folder_reorder {
+            if let Some((to, _)) = drag.folder_insert {
+                self.reorder_extra_folder(from, to);
+            }
+            self.refresh_pointer_hover();
+            self.request_redraw();
             return;
         }
 
@@ -372,6 +402,30 @@ impl App {
         }
 
         wake
+    }
+
+    /// 计算拖动第 `from` 个附加顶层目录到 (`x`, `y`) 时的重排插入位置：
+    /// 返回 `(extra 插入下标, 文件树插入横线的行槽位)`；鼠标在树外或位置未变化时返回 `None`。
+    fn folder_reorder_target(&self, from: usize, x: f32, y: f32) -> Option<(usize, usize)> {
+        let ws = self.editor.workspace.as_ref()?;
+        let extra = ws.extra_folders();
+        if extra.len() < 2 || (!self.layout.tree.contains(x, y) && !self.in_tree_overflow(x, y)) {
+            return None;
+        }
+        let rows = ws.rows();
+        let cursor_y = y - self.layout.tree.y + self.panels.tree.scroll;
+        let mut target = None;
+        let mut last_end = rows.len();
+        for (i, folder) in extra.iter().enumerate() {
+            let start = ws.row_of(folder)?;
+            let end = rows.get(start)?.end;
+            last_end = end;
+            if target.is_none() && cursor_y < (start + end) as f32 * 0.5 * TREE_ROW {
+                target = Some((i, start));
+            }
+        }
+        let (to, slot) = target.unwrap_or((extra.len(), last_end));
+        (to != from && to != from + 1).then_some((to, slot))
     }
 
     /// 返回在 (`x`, `y`) 处放下时的目标目录；鼠标在文件树之外时返回 `None`。

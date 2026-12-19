@@ -34,19 +34,6 @@ fn local_text(local: u16) -> String {
     format!("localhost:{local}")
 }
 
-/// 读出对话框中填写的本机端口：1 到 65535 之间的数，空着时为 `Ok(None)`，其他写法为 `Err`。
-fn local_port(text: &str) -> Result<Option<u16>, ()> {
-    match text.trim() {
-        "" => Ok(None),
-        text => text
-            .parse()
-            .ok()
-            .filter(|&port| port > 0)
-            .map(Some)
-            .ok_or(()),
-    }
-}
-
 impl QuestionView {
     /// 返回转发端口的对话框内容：主机 `host`，远端的端口（或主机和端口）和本机的端口。
     pub(crate) fn forward_port(host: &str) -> QuestionView {
@@ -102,7 +89,7 @@ impl App {
     pub(in crate::app) fn forward_port_plan(&self, dialog: &FormDialog) -> FormPlan {
         let remote = dialog.name.text().trim();
         let parsed = ForwardPort::parse(remote);
-        let local = local_port(dialog.second.text());
+        let local = super::parse_port(dialog.second.text());
         let (problem, problem_in) = if !remote.is_empty() && parsed.is_none() {
             (Some(t!("workspace-port-dialog-invalid-remote")), None)
         } else if local.is_err() {
@@ -132,7 +119,7 @@ impl App {
         };
         let (Some(port), Ok(local)) = (
             ForwardPort::parse(dialog.name.text()),
-            local_port(dialog.second.text()),
+            super::parse_port(dialog.second.text()),
         ) else {
             return;
         };

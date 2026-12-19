@@ -1,5 +1,29 @@
 use super::*;
 
+#[test]
+fn ssh_warnings_take_precedence_over_the_final_authentication_error() {
+    let denied = "user@host: Permission denied (publickey).";
+    let warning = format!(
+        "@@@@@@@@@@@@@@@@@@\r\n@ WARNING: UNPROTECTED PRIVATE KEY FILE! @\r\n@@@@@@@@@@@@@@@@@@\r\n{denied}"
+    );
+    assert_eq!(
+        connection_summary(&warning),
+        t!("workspace-remote-key-permissions")
+    );
+    assert_eq!(
+        connection_summary(denied),
+        t!("workspace-remote-publickey-failed")
+    );
+    assert_eq!(
+        connection_summary(
+            "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed."
+        ),
+        t!("workspace-remote-host-key-changed")
+    );
+    let other = "user@host: Connection closed";
+    assert_eq!(connection_summary(&format!("@@@@@\n{other}")), other);
+}
+
 /// 同一台主机的连接共用一把锁，逐个进行；不同主机互不相干。
 #[test]
 fn connections_to_one_host_take_turns() {

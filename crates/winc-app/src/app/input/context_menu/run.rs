@@ -33,7 +33,12 @@ impl App {
         self.overlays.menu_button = None;
 
         // 菜单中灰显的项本来点不到，这里再校验一次（例如菜单打开期间按了它的快捷键）。
-        if !MenuEntry::offers(&menu.entries, command) {
+        if !MenuEntry::offers(&menu.entries, command)
+            || menu
+                .log_root
+                .as_deref()
+                .is_some_and(|root| self.active_log_root() != Some(root))
+        {
             return;
         }
 
@@ -51,7 +56,9 @@ impl App {
         match menu.target {
             MenuTarget::Tree(path) => self.run_tree_command(command, path),
             MenuTarget::Tab(id) => self.run_tab_command(command, id),
-            MenuTarget::CommitFile(path) => self.run_commit_file_command(command, path),
+            MenuTarget::CommitFile(root, paths) => {
+                self.run_commit_file_command(command, root, paths)
+            }
             MenuTarget::CommitGroup(root, group) => {
                 self.run_commit_group_command(command, root, group);
             }
@@ -60,19 +67,29 @@ impl App {
             MenuTarget::LogCommit(_) | MenuTarget::HistoryCommit(_)
                 if let MenuCommand::GitBranch(op, i) = command =>
             {
-                if let Some(branch) = menu.branches.get(i).cloned() {
+                if (menu.log_root.is_none() || menu.log_root == self.git.root)
+                    && let Some(branch) = menu.branches.get(i).cloned()
+                {
                     self.run_branch_op(op, branch);
                 }
             }
             MenuTarget::LogCommit(oid) => self.run_log_commit_command(command, &oid, true),
             MenuTarget::LogCommits(oids) => match command {
-                MenuCommand::LogCherryPick => self.cherry_pick_commits(oids),
-                MenuCommand::LogSquashCommits => self.start_squash_commits(oids),
+                MenuCommand::LogCherryPick if self.log_commits_pickable(&oids) => {
+                    self.cherry_pick_commits(oids)
+                }
+                MenuCommand::LogSquashCommits if self.log_commits_squashable(&oids) => {
+                    self.start_squash_commits(oids)
+                }
                 MenuCommand::LogCompareCommits => self.compare_log_commits(&oids),
                 _ => {}
             },
             MenuTarget::HistoryCommit(oid) => self.run_log_commit_command(command, &oid, false),
-            MenuTarget::LogFile(i, path) => self.run_log_file_command(command, i, path),
+            MenuTarget::LogFile(i, path) => {
+                if self.log_file(i).is_some_and(|f| f.path == path) {
+                    self.run_log_file_command(command, i, path);
+                }
+            }
             MenuTarget::SearchResult(path, m) => self.run_search_result_command(command, path, m),
             MenuTarget::SearchDock(index) => self.run_docked_search_command(command, index),
             // 分支、储藏的下标按弹出菜单时的列表解释：菜单打开期间状态刷新后，
@@ -105,39 +122,9 @@ impl App {
                 }
                 _ => {}
             },
-            MenuTarget::LogRepo => {
-                if let MenuCommand::LogRepo(i) = command
-                    && let Some(root) = self.git.repositories.get(i).cloned()
-                {
-                    self.git_show_log_for(root);
-                }
-            }
             MenuTarget::LogDate => {
                 if let MenuCommand::LogSince(days) = command {
                     self.change_log_query(|q| q.since_days = (days > 0).then_some(days));
-                }
-            }
-            MenuTarget::LogPath => match command {
-                MenuCommand::LogPath(0) => self.change_log_query(|q| q.paths.clear()),
-                MenuCommand::LogPath(i) => {
-                    if let Some(path) = self.git.log.paths.get(i - 1).cloned() {
-                        self.toggle_log_path(path);
-                    }
-                }
-                MenuCommand::LogPathOther => self.open_log_path_dialog(),
-                _ => {}
-            },
-            MenuTarget::LogAuthor if command == MenuCommand::LogAuthorMe => {
-                let me = self.git.my_email.clone();
-                self.toggle_log_author(me);
-            }
-            // 作者可以选几位：选一位加上或去掉它，「全部作者」清空。
-            MenuTarget::LogAuthor => {
-                if let MenuCommand::LogAuthor(i) = command {
-                    match i.checked_sub(1).and_then(|i| self.git.log.authors.get(i)) {
-                        Some(author) => self.toggle_log_author(author.clone()),
-                        None => self.change_log_query(|q| q.authors.clear()),
-                    }
                 }
             }
             MenuTarget::Editor(id) => self.run_editor_command(command, id),
@@ -159,6 +146,12 @@ impl App {
                 }
                 MenuCommand::Cut => self.copy(true),
                 MenuCommand::Copy => self.copy(false),
+                MenuCommand::CopyMarkdown => {
+                    if let Some(source) = self.markdown_selected_source() {
+                        self.set_clipboard(source, false);
+                        self.flash(winc_i18n::t!("editor-selection-copied"));
+                    }
+                }
                 MenuCommand::Paste => self.paste(),
                 MenuCommand::SelectAll if self.markdown_live() => {
                     self.run(winc_editor::Command::SelectAll);

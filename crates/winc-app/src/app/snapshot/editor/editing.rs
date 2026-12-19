@@ -248,6 +248,24 @@ fn ime_replaces_the_selection_only_on_commit() {
 }
 
 #[test]
+fn modal_alert_suspends_composition_until_dismissed() {
+    use winit::event::Ime;
+    use winit::keyboard::{Key, NamedKey};
+
+    let mut app = blank_app(false);
+    app.new_file();
+    app.on_ime(Ime::Preedit("n".into(), Some((1, 1))));
+    assert!(app.show_confirm("Discard changes?", "", "Discard", |_| None));
+    assert!(!app.takes_text());
+    assert!(app.ime.preedit.is_empty());
+    app.on_ime(Ime::Commit("你".into()));
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    assert!(app.takes_text());
+    app.on_ime(Ime::Commit("好".into()));
+    assert_eq!(text(&app), "好");
+}
+
+#[test]
 fn ime_reveals_the_start_of_an_offscreen_selection() {
     use winit::event::Ime;
 

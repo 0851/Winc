@@ -257,7 +257,6 @@ pub(in crate::view) fn draw_editor_terminal(app: &mut App, frame: &mut Frame<'_>
         .terminal_groups
         .resize_with(app.terminal.group_count(), Vec::new);
     let previous = std::mem::take(&mut app.hits.terminal);
-    app.hits.terminal = Vec::new();
     app.with_terminal_group(at, |app| {
         with_terminal_palette(app, |app| {
             frame.surface(app.layout.editor, app.palette.editor_bg);
@@ -274,34 +273,31 @@ pub(in crate::view) fn draw_editor_terminal(app: &mut App, frame: &mut Frame<'_>
 
 /// 编辑区中的终端标签正在改名时，在标签栏中该标签的位置绘制输入框。
 fn draw_editor_rename(app: &mut App, frame: &mut Frame<'_>) {
-    let Some(index) = app.editor.active else {
+    // 改名状态由各栏共用，只覆盖目标会话的标签。
+    let Some(active) = app.terminal.tab().map(|tab| tab.id) else {
         return;
     };
+    if app.terminal.rename.is_none() {
+        return;
+    }
     let Some(rect) = app
         .hits
         .tabs
         .iter()
-        .find(|hit| hit.index == index)
+        .find(|hit| Some(hit.index) == app.editor.active)
         .map(|hit| hit.tab)
     else {
         return;
     };
-    let Some(mut rename) = app.terminal.rename.take() else {
+    let Some((id, mut field)) = app.terminal.rename.take_if(|(id, _)| *id == active) else {
         return;
     };
-    let mut hits = Vec::new();
     let clip = rect.intersect(app.tabs.view);
-    let caret = draw_terminal_tab(
-        app,
-        frame,
-        app.terminal.active,
-        rect,
-        clip,
-        &mut hits,
-        Some(&mut rename),
-    );
-    app.terminal.rename = Some(rename);
-    app.hits.terminal.extend(hits);
+    let caret = draw_tab_rename(app, frame, rect, clip, &mut field);
+    app.terminal.rename = Some((id, field));
+    app.hits
+        .terminal
+        .push((clip, HeaderHit::Tab(app.terminal.active)));
     if caret.is_some() {
         app.ime.cursor = caret;
     }
@@ -1085,6 +1081,28 @@ fn draw_run_buttons(
     }
 }
 
+/// 终端面板和编辑器标签共用的改名输入框，返回可见的光标范围。
+fn draw_tab_rename(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    clip: Rect,
+    field: &mut TextField,
+) -> Option<Rect> {
+    let p = &*app.palette;
+    workspace::top_bar::draw_tab_fill(frame, p, rect, true, false, clip);
+    let focused = app.focus == Focus::TerminalRename;
+    let field_rect = rect.inset(3.0, 3.0);
+    let area = field_rect.inset(6.0, 0.0);
+    let caret = frame.within(clip, |frame| {
+        field_box(app, frame, field_rect, p.tab_fill, focused, false);
+        draw_bar_field(app, frame, area, field, "", focused)
+    });
+    caret
+        .map(|caret| caret.intersect(clip))
+        .filter(|caret| caret.w > 0.0 && caret.h > 0.0)
+}
+
 /// 第 `i` 个终端标签：底色、名字、未查看的命令结束小点、关闭按钮，记录各处的命中区域。
 ///
 /// 正在改这个标签的名字（`rename`）时名字换成输入框，返回输入框的光标。
@@ -1100,18 +1118,8 @@ fn draw_terminal_tab(
     let p = &*app.palette;
     let tab = &app.terminal.tabs[i];
     if let Some((_, field)) = rename.filter(|(id, _)| *id == tab.id) {
-        workspace::top_bar::draw_tab_fill(frame, p, rect, true, false, clip);
-        let focused = app.focus == Focus::TerminalRename;
-        let field_rect = rect.inset(3.0, 3.0);
-        let area = field_rect.inset(6.0, 0.0);
         hits.push((rect.intersect(clip), HeaderHit::Tab(i)));
-        let caret = frame.within(clip, |frame| {
-            field_box(app, frame, field_rect, p.tab_fill, focused, false);
-            draw_bar_field(app, frame, area, field, "", focused)
-        });
-        return caret
-            .map(|caret| caret.intersect(clip))
-            .filter(|caret| caret.w > 0.0 && caret.h > 0.0);
+        return draw_tab_rename(app, frame, rect, clip, field);
     }
     let active = i == app.terminal.active && !app.aux_tab_shown_in_group(app.terminal.group_at);
     let hovered = matches!(app.pointer.hover, Hover::TerminalHeader(HeaderHit::Tab(j) | HeaderHit::Close(j)) if j == i);

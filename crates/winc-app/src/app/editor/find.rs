@@ -807,7 +807,7 @@ impl App {
             PromptKind::GoTo => self.goto_line(&input),
             PromptKind::GoToOffset => self.go_to_offset(&input),
             PromptKind::Stash => self.git_stash(&input),
-            PromptKind::StashFiles(paths) => self.git_stash_files(&input, paths),
+            PromptKind::StashFiles { root, paths } => self.git_stash_files(root, &input, paths),
             PromptKind::RenameBranch { old } => self.git_rename_branch(old, &input),
             PromptKind::NewChangelist { root, move_paths } => {
                 self.create_changelist(root, &input, move_paths, false);

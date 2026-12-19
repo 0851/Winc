@@ -1141,13 +1141,14 @@ fn amend_text(app: &App) -> String {
     }
 }
 
-/// 文件名的颜色：正文色，删掉的用次要色。
-fn file_color(change: Change, p: &Palette) -> Color {
-    if change == Change::Deleted {
-        p.text_muted
-    } else {
-        p.text
+/// 部分暂存的文件会出现两次。文件名、状态字母和悬停展开的长文件名都取所在行的状态。
+fn file_change(entry: &Entry, staged: Option<bool>) -> Change {
+    match staged {
+        Some(true) => entry.staged,
+        Some(false) => entry.unstaged,
+        None => None,
     }
+    .unwrap_or_else(|| entry.shown())
 }
 
 /// 改动列表中一行文件名的位置与内容。
@@ -1215,14 +1216,18 @@ fn row_text(
                 .and_then(|p| p.strip_prefix(root).ok())
                 .filter(|p| app.git.commit.flat() && !p.as_os_str().is_empty())
                 .map(|p| p.to_string_lossy().into_owned());
-            let change = entry.shown();
+            let side = app
+                .git
+                .commit
+                .staging()
+                .then(|| rows.group_of(row) == Some(CommitGroup::Staged));
             let selected = app.commit_file_row_selected(rows, row, *index, entry);
             Some(RowText {
                 offset: offset(file_column(app, *depth)),
                 name,
                 dir,
                 folder: false,
-                color: file_color(change, p),
+                color: git_color(p, file_change(entry, side)),
                 shade: row_color(p, selected, app.focus == Focus::CommitList, true),
             })
         }

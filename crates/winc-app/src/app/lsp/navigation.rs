@@ -110,9 +110,8 @@ impl App {
         if !self.editor.active().is_some_and(Document::lsp_attached) {
             return false;
         }
-        let name = self
-            .name_span()
-            .and_then(|(start, end)| self.editor.active()?.text_range(start, end));
+        let span = self.name_span();
+        let name = span.and_then(|(start, end)| self.editor.active()?.text_range(start, end));
         let name = match (goal, name) {
             (_, Some(name)) => name,
             // 类型层次结构允许光标停在声明空白或符号上，由服务器在 `prepareTypeHierarchy` 中解析类型名。
@@ -120,9 +119,13 @@ impl App {
             (_, None) => return false,
         };
         self.request_lsp(Feature::Navigate { goal, name }, move |doc, caps| {
-            let position = caps
-                .encoding
-                .position(doc.text().rope()?, doc.selection.head)?;
+            // 光标紧贴名字末尾（如点击方法名末字符右半边落在 `(` 前）时，向服务器查询名字最后
+            // 一个字符的位置，避免服务器将分隔符视作无符号而放弃跳转。
+            let head = match span {
+                Some((start, end)) if doc.selection.head == end && start < end => end - 1,
+                _ => doc.selection.head,
+            };
+            let position = caps.encoding.position(doc.text().rope()?, head)?;
             match goal {
                 Goal::References | Goal::Usages if caps.references => {
                     Some(winc_lsp::Request::References {

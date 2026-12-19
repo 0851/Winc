@@ -416,6 +416,7 @@ impl App {
             popup.current = Some(current);
             self.overlays.context_menu = Some(ContextMenu {
                 target: crate::app::input::context_menu::MenuTarget::Folder,
+                log_root: None,
                 entries: Vec::new(),
                 branches: Vec::new(),
                 stashes: Vec::new(),

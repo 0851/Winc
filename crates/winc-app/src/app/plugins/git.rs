@@ -215,6 +215,7 @@ fn clone_and_prepare(
         .map(|target| {
             let (dir, path) = find_cloned_plugin(&repo, target)?;
             let mut prepared = prepare_from_git(dir, &root, url, commit, path, trees, &temp)?;
+            prepared.updating = true;
             prepared.check_unchanged();
             Ok(prepared)
         })
@@ -241,6 +242,7 @@ fn registry_install(
 ) -> PluginGitOutcome {
     let mut selected = Vec::new();
     let mut results = Vec::new();
+    let updating = form.entry.is_none();
     if let Some(chosen) = form.entry {
         // 只允许安装用户选择时看到的条目。
         let Some(entry) = index.entry(&chosen.id).filter(|item| **item == *chosen) else {
@@ -281,7 +283,10 @@ fn registry_install(
                 return PluginGitOutcome::Cancelled;
             }
             results.push(match &archive {
-                Ok(bytes) => registry::prepare(entry, root, bytes, cancel),
+                Ok(bytes) => registry::prepare(entry, root, bytes, cancel).map(|mut prepared| {
+                    prepared.updating = updating;
+                    prepared
+                }),
                 Err(error) => Err(error.clone()),
             });
         }
