@@ -158,6 +158,7 @@ impl Setting {
             | Setting::ColorDecorators
             | Setting::InlineDiagnostics
             | Setting::HoverAbove
+            | Setting::PreviewImagesOnHover
             | Setting::BracketColorization
             | Setting::HighlightActiveBracketPair
             | Setting::CursorBlinking

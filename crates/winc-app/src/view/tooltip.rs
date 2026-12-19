@@ -39,6 +39,16 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
             shown,
             TipCard::Signature,
         ));
+    } else if let Some((at, pixels)) = app.hover_image() {
+        app.lsp_note_pointer_card(None);
+        if let Some(pixels) = pixels
+            && let Some(anchor) = language_anchor(app, at)
+        {
+            let hit = draw_hover_image(app, frame, anchor, pixels);
+            app.hits.lsp_card = Some(hit.zone);
+            app.hits.lsp_tips.push(hit);
+        }
+        return;
     } else if let Hover::LspDiagnostic(index) = app.pointer.hover
         && rested
         && !app.command_popup_active()
@@ -981,7 +991,40 @@ pub(in crate::view) fn draw_tip_selection(
     }
 }
 
-/// 悬停说明和诊断卡片是否优先放在所在行的上方（`editor.hoverAbove`，默认为否）。
+/// 在所指行旁绘制图片，窗口较小时按比例缩小。
+fn draw_hover_image(
+    app: &App,
+    frame: &mut Frame<'_>,
+    anchor: Rect,
+    pixels: &winc_preview::image::Pixels,
+) -> TipHit {
+    let (w, h) = (pixels.width as f32, pixels.height as f32);
+    let pad = super::popover::FOOTER_PAD;
+    let width = (app.layout.window.w - 8.0 - 2.0 * pad).clamp(1.0, 320.0);
+    let height = (app.layout.text.h / 2.0 - 2.0 * pad).clamp(1.0, 240.0);
+    let ratio = (width / w).min(height / h).min(1.0 / frame.scale());
+    let size = (w * ratio + 2.0 * pad, h * ratio + 2.0 * pad);
+    let rect = language_rect(app, anchor, hover_above(app), size);
+    let view = Rect::new(rect.x + pad, rect.y + pad, w * ratio, h * ratio);
+    draw_card(
+        frame,
+        &app.palette,
+        rect,
+        RADIUS_POPUP,
+        app.palette.popup_bg,
+    );
+    frame.pixels_scaled(view, pixels.width, pixels.height, &pixels.rgba, rect);
+    TipHit {
+        card: TipCard::Hover,
+        stamp: 0,
+        zone: Rect::new(rect.x, rect.y - EDGE, rect.w, rect.h + 2.0 * EDGE),
+        view,
+        content: view.h,
+        sections: [None, None],
+    }
+}
+
+/// 悬停卡片是否优先放在所在行的上方（`editor.hoverAbove`，默认为否）。
 pub(in crate::view) fn hover_above(app: &App) -> bool {
     app.config.hover_above == Some(true)
 }

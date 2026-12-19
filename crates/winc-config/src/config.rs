@@ -198,8 +198,10 @@ pub struct Config {
     pub render_control_characters: Option<bool>,
     /// 在错误和警告所在行的行尾显示说明，并为该行铺一层浅色，默认为否。
     pub inline_diagnostics: Option<bool>,
-    /// 悬停说明和诊断卡片优先放在所在行的上方，上方放不下时放在下方，默认为否。
+    /// 悬停卡片优先放在所在行的上方，上方放不下时放在下方，默认为否。
     pub hover_above: Option<bool>,
+    /// 指针停在图片路径上时预览本地或工作区中的图片，默认为否。
+    pub preview_images_on_hover: Option<bool>,
     /// 在颜色字面量（`#rrggbb`、`rgb()`、`hsl()` 等）之前显示该颜色的色块，默认为是。
     pub color_decorators: Option<bool>,
     /// 显示长行参考线的列：每一项 N 在第 N 列之后（距行首 N 个字符宽处）画一条竖线；为空时不显示。

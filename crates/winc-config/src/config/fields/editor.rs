@@ -231,6 +231,7 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("renderControlCharacters", render_control_characters),
     bool_field!("inlineDiagnostics", inline_diagnostics),
     bool_field!("hoverAbove", hover_above),
+    bool_field!("previewImagesOnHover", preview_images_on_hover),
     bool_field!("colorDecorators", color_decorators),
     bool_field!("bracketPairColorization", bracket_pair_colorization),
     string_field!("wordSeparators", word_separators),

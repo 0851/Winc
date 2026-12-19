@@ -30,7 +30,7 @@ const FULL: u32 = u32::MAX;
 /// 超过时不解码：按 RGBA8 计算，解码结果约需 400 MB（1 亿像素 × 4 字节）。
 pub(crate) const PIXELS_MAX: u64 = 100_000_000;
 /// 允许读取的图片文件大小上限（字节，256 MiB），超过时拒绝读取。
-pub(crate) const FILE_MAX: u64 = 256 << 20;
+pub const FILE_MAX: u64 = 256 << 20;
 /// 允许解码的 `data:image/...` 内联图片最大字节数（20 MiB）。
 const DATA_URL_MAX: usize = 20 << 20;
 

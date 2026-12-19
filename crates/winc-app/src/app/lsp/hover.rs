@@ -1,10 +1,12 @@
-//! 光标和鼠标处的语言服务器说明，共用悬停提示的停留时间。
+//! 光标和鼠标处的语言服务器说明与图片预览，共用悬停提示的停留时间。
 
 use std::ops::Range;
+use std::sync::mpsc;
 use std::time::Instant;
 
 use winc_core::{Lines, Selection};
 use winc_lsp::{Hover, Markup, MarkupKind, PositionEncoding, Request};
+use winc_preview::image::{self, Pixels};
 use winc_preview::markdown::{Block, IMAGE_MARK, Inline};
 
 use super::features::{Feature, Lane};
@@ -20,8 +22,14 @@ struct Anchor {
     revision: u64,
     /// 卡片所附的字符位置。
     at: usize,
-    /// 鼠标触发时所指名字的字符范围（起点，终点）；由命令触发时为 `None`。
+    /// 鼠标触发时所指名字或链接的字符范围（含终点），由命令触发时为 `None`。
     word: Option<(usize, usize)>,
+}
+
+/// 每次悬停使用独立的接收端，收起卡片后不再接收或保留该图片。
+enum HoverImage {
+    Loading(mpsc::Receiver<Pixels>),
+    Ready(Pixels),
 }
 
 /// 悬停说明的计时及可见结果。
@@ -35,6 +43,8 @@ pub(super) struct HoverState {
     due: Option<Instant>,
     /// 查询或卡片当前附着的位置。
     anchor: Option<Anchor>,
+    /// 当前链接的图片，加载期间不显示卡片。
+    image: Option<HoverImage>,
     /// 服务器返回的行及其字体类型。
     lines: Vec<HoverLine>,
     /// 已缓存说明所属文档、版本、查询位置和显示位置。
@@ -282,17 +292,18 @@ impl App {
     /// 收起说明，并取消还未处理的悬停请求。
     pub(in crate::app) fn dismiss_lsp_hover(&mut self) {
         self.lsp.hover.command = None;
+        self.lsp.hover.image = None;
         if self.lsp.hover.anchor.take().is_some() {
             self.cancel_lsp(Lane::Hover);
             self.request_redraw();
         }
     }
 
-    /// 在鼠标停稳时为正文中的名字发起查询；指针离开所查的名字和说明卡片时收起说明。
+    /// 鼠标停稳时预览图片或查询名字的说明，指针离开所指文字和卡片时收起。
     ///
     /// 指针在诊断卡片或说明卡片上时保留已有的说明，不重新查询：说明与诊断合并在诊断卡片中
     /// 显示，移入卡片后可以滚动和选择其中的文字。
-    pub(super) fn lsp_hover_tick(&mut self, now: Instant) -> Option<Instant> {
+    pub(super) fn lsp_hover_tick(&mut self, now: Instant, hover: bool) -> Option<Instant> {
         if matches!(self.pointer.hover, crate::app::Hover::LspDiagnostic(_))
             && self.lsp_in_pointer_card()
         {
@@ -326,13 +337,91 @@ impl App {
         }
         self.lsp.hover.due = None;
         let (x, y) = point?;
-        if self.lsp_inlay_tip(x, y) {
+        if self.lsp.hover.image.is_some() || (hover && self.lsp_inlay_tip(x, y)) {
             return None;
         }
         let at = self.pos_under(x, y)?;
+        if self.config.preview_images_on_hover == Some(true)
+            && let Some((link, path)) = self.image_link_at(at)
+        {
+            self.dismiss_lsp_hover();
+            self.lsp.hover.cached = None;
+            self.lsp.hover.anchor = Some(Anchor {
+                doc: link.doc,
+                revision: link.revision,
+                at,
+                word: Some((link.from, link.to - 1)),
+            });
+            self.load_hover_image(&path);
+            return None;
+        }
+        if !hover {
+            return None;
+        }
         let range = name_range(self.editor.active()?, at)?;
         self.request_hover(range.start, Some((range.start, range.end)));
         None
+    }
+
+    /// 在后台读取文件并按显示大小绘制，只保留缩小后的像素。
+    fn load_hover_image(&mut self, path: &Path) {
+        let (sender, receiver) = mpsc::channel();
+        self.lsp.hover.image = Some(HoverImage::Loading(receiver));
+        let proxy = self.link.proxy.clone();
+        let scale = self.frame.renderer.as_ref().map_or(1.0, |r| r.scale());
+        let read = self.markdown_image_reader(path, "");
+        let svg = image::is_svg(path).then(|| path.to_owned());
+        winc_editor::background::spawn(move || {
+            // 位图读取器已检查文件类型和大小，直接读取文本的矢量图在此检查。
+            if let Some(path) = svg
+                && !winc_backend::fs::metadata(path)
+                    .is_ok_and(|m| m.is_file() && m.len <= image::FILE_MAX)
+            {
+                return;
+            }
+            let Ok(picture) = read() else { return };
+            let (w, h) = (picture.width as f32, picture.height as f32);
+            let ratio = (320.0 / w).min(240.0 / h).min(1.0 / picture.density as f32) * scale;
+            let pixels = picture.render(
+                (w * ratio).round().max(1.0) as u32,
+                (h * ratio).round().max(1.0) as u32,
+            );
+            if sender.send(pixels).is_ok()
+                && let Some(proxy) = proxy
+            {
+                let _ = proxy.send_event(UserEvent::ImageReady);
+            }
+        });
+    }
+
+    /// 收下当前链接的图片。
+    pub(in crate::app) fn poll_hover_image(&mut self) {
+        if let Some(HoverImage::Loading(receiver)) = &self.lsp.hover.image
+            && let Ok(pixels) = receiver.try_recv()
+        {
+            self.lsp.hover.image = Some(HoverImage::Ready(pixels));
+            self.request_redraw();
+        }
+    }
+
+    /// 返回图片卡片的位置及已就绪的像素，等待图片时也占用悬停位置。
+    pub(crate) fn hover_image(&self) -> Option<(usize, Option<&Pixels>)> {
+        let image = self.lsp.hover.image.as_ref()?;
+        let anchor = self.lsp.hover.anchor?;
+        let doc = self.editor.active()?;
+        if self.config.preview_images_on_hover != Some(true)
+            || !self.cursor_inside()
+            || (doc.id, doc.revision) != (anchor.doc, anchor.revision)
+        {
+            return None;
+        }
+        Some((
+            anchor.at,
+            match image {
+                HoverImage::Loading(_) => None,
+                HoverImage::Ready(pixels) => Some(pixels),
+            },
+        ))
     }
 
     /// 返回可以查询说明的鼠标位置：鼠标在窗口内、位于编辑区的文字区域且没有被浮层或面板

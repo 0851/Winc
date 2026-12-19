@@ -304,7 +304,9 @@ impl App {
             || self.snippet_completion_available()
             || self.manifest_active()
             || self.lsp.completion.active();
-        let a = hover.then(|| self.lsp_hover_tick(now)).flatten();
+        let a = (hover || self.config.preview_images_on_hover == Some(true))
+            .then(|| self.lsp_hover_tick(now, hover))
+            .flatten();
         let b = signature.then(|| self.lsp_signature_tick(now)).flatten();
         let c = completion_active
             .then(|| self.lsp_completion_tick(now))
