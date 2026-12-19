@@ -9,6 +9,11 @@ use super::*;
 
 use crate::app::scroll::editor::TopRow;
 
+/// 调整窗口大小时仍逐帧重新自动换行的最大字符数，超过时宽度稳定后再换行。
+///
+/// 取 1 Mi：整篇断行约 4 ms，不影响逐帧绘制。
+pub(in crate::app) const LIVE_WRAP_CHARS: usize = 1 << 20;
+
 /// 括号配对缓存的键：文档、版本号和光标位置都不变时，配对结果不变。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BraceKey {
@@ -117,10 +122,9 @@ impl App {
         self.layout.editor.w <= 0.0
     }
 
-    /// 文本区宽度是否正在逐帧变化：侧栏或终端面板的动画进行中、正在拖动分隔条，或正在连续拖动窗口。
+    /// 文本区宽度是否正在逐帧变化：侧栏或终端面板的动画进行中，或正在拖动两者的分隔条。
     pub(in crate::app) fn text_width_changing(&self) -> bool {
-        self.window.resize_due.is_some()
-            || self.panels.sidebar.motion.is_some()
+        self.panels.sidebar.motion.is_some()
             || self.terminal.primary.motion.is_some()
             || self.terminal.primary.grow.is_some()
             || self.terminal.other.motion.is_some()
@@ -143,7 +147,8 @@ impl App {
         }
         let width = self.word_wrap_on().then(|| self.wrap_cells());
         let tab_width = self.editor.active_tab_width();
-        let resizing = self.text_width_changing();
+        let window_resizing = self.window.resize_due.is_some();
+        let changing = self.text_width_changing();
         let visible = self.visible_lines();
         let Some(doc) = self.editor.active_mut() else {
             return;
@@ -152,8 +157,9 @@ impl App {
             return;
         }
         let before = doc.wrap_width();
+        let resizing = changing || window_resizing && doc.text().end_pos() > LIVE_WRAP_CHARS;
         // 整篇断行的耗时与行数成正比（20 万行约 115 ms），不能在宽度逐帧变化时每帧执行。此时沿用
-        // 已有的断行宽度，动画结束或松开分隔条后按最终宽度重新断行一次。
+        // 已有的断行宽度，动画结束、松开分隔条或窗口大小稳定后按最终宽度重新断行一次。
         let width = match (width, before) {
             (Some(_), Some((cells, _))) if resizing => Some(cells),
             _ => width,

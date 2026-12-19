@@ -7,6 +7,7 @@ use winit::dpi::{LogicalPosition, PhysicalPosition, PhysicalSize, Position};
 use winit::event_loop::ActiveEventLoop;
 
 use crate::app::App;
+use crate::app::terminal::RESIZE_SETTLE;
 
 /// 窗口内容区的默认宽度（逻辑像素）。
 pub(super) const DEFAULT_WIDTH: f64 = 1280.0;
@@ -25,9 +26,6 @@ const DEFAULT_SHARE: f64 = 0.9;
 ///
 /// 取 128。
 const VISIBLE_MARGIN: f64 = 128.0;
-
-/// 窗口宽度连续变化（拖动窗口边框）时延后整篇自动换行与终端重排的静止阈值。
-pub(in crate::app) const RESIZE_SETTLE: Duration = Duration::from_millis(120);
 
 /// 窗口大小或位置最后一次变化之后，等待多久再记录窗口的大小和位置；Windows 上不等待（见
 /// [`App::window_frame_changed`]）。
@@ -346,20 +344,12 @@ impl App {
         None
     }
 
-    /// 记录窗口逻辑宽度在 `now` 发生了变化：连续变化时延后整篇自动换行，静止满
-    /// [`RESIZE_SETTLE`] 后再按最终宽度重排；静止后的单次变化（如最大化/还原）立即生效。
+    /// 窗口逻辑宽度在 `now` 从 `prev_w` 变为 `next_w`：超过 `LIVE_WRAP_CHARS` 的文件延后到宽度
+    /// 稳定满 [`RESIZE_SETTLE`] 之后再自动换行。
     pub(in crate::app) fn note_window_resize(&mut self, prev_w: f32, next_w: f32, now: Instant) {
-        if prev_w <= 0.0 || (next_w - prev_w).abs() <= 0.5 {
-            return;
-        }
-        if self
-            .window
-            .last_resize
-            .is_some_and(|prev| now.saturating_duration_since(prev) <= RESIZE_SETTLE)
-        {
+        if prev_w > 0.0 && (next_w - prev_w).abs() > 0.5 {
             self.window.resize_due = Some(now + RESIZE_SETTLE);
         }
-        self.window.last_resize = Some(now);
     }
 
     /// 到达窗口拖动防抖截止时刻后解除延后并按最终宽度重排；返回下一次唤醒时刻。

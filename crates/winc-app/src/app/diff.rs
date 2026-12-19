@@ -45,6 +45,7 @@ use super::git::commit::stages_by_hunk;
 use super::lifecycle::notice::FLASH_DURATION;
 use super::{App, Focus, ScrollArea, UserEvent, sticky_limit};
 use crate::app::NoticeKind;
+use crate::app::editor::editing::LIVE_WRAP_CHARS;
 use crate::keymap::Action;
 use crate::layout::{Scrollbar, hscrollbar_thumb};
 use crate::theme::SCROLLBAR_HIT;
@@ -905,7 +906,8 @@ impl App {
     pub(in crate::app) fn sync_diff_wrap(&mut self) -> bool {
         let wrap = self.config.word_wrap == Some(true);
         let tab_width = self.editor.active_tab_width();
-        let resizing = self.text_width_changing();
+        let changing = self.text_width_changing();
+        let window_resizing = self.window.resize_due.is_some();
         let (editor, cell) = (self.layout.editor, self.metrics.cell);
         let line_height = self.fonts.line_height;
         let controls = self.render_control_characters();
@@ -917,6 +919,8 @@ impl App {
         };
         view.set_render_controls(controls);
         view.set_advance(self.metrics.advance);
+        let chars = view.old.text.len_chars() + view.new.text.len_chars();
+        let resizing = changing || window_resizing && chars > LIVE_WRAP_CHARS;
         if resizing && wrap && view.is_wrapping() {
             return true;
         }
