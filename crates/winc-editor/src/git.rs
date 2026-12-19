@@ -1231,9 +1231,15 @@ impl Git {
 
     /// 返回文件在 `git` 中的模式：可执行文件为 `100755`，其余为 `100644`。
     ///
-    /// Windows 无法读取发行版中文件的可执行位，因此在发行版内查询。查询失败时返回错误：按不可执行
-    /// 处理会使提交移除文件的可执行位。
-    fn file_mode(&self, path: &Path, cancel: &Cancel) -> Result<&'static str, String> {
+    /// Windows 无法读取发行版中文件的可执行位，因此在发行版内查询；文件系统没有可执行位时沿用
+    /// 暂存区中记录的模式。查询失败时返回错误：按不可执行处理会使提交移除文件的可执行位。
+    fn file_mode(
+        &self,
+        root: &Path,
+        path: &Path,
+        relative: &OsStr,
+        cancel: &Cancel,
+    ) -> Result<&'static str, String> {
         if let Some(place) = crate::wsl::locate_here(path) {
             let mut command = self.shell.command(Path::new("wsl.exe"));
             crate::wsl::enter(&mut command, &place.distro);
@@ -1244,15 +1250,25 @@ impl Git {
                 .map_err(|e| describe(&e))?;
             return mode_from_test(output.status.code()).ok_or_else(|| failure(&output.stderr));
         }
-        #[cfg(unix)]
+        if let Ok(meta) = winc_backend::fs::metadata(path)
+            && let Some(unix) = meta.unix
         {
-            let executable =
-                |m: winc_backend::fs::Metadata| m.unix.is_some_and(|u| u.mode & 0o111 != 0);
-            if winc_backend::fs::metadata(path).is_ok_and(executable) {
-                return Ok("100755");
-            }
+            return Ok(if unix.mode & 0o111 != 0 {
+                "100755"
+            } else {
+                "100644"
+            });
         }
-        Ok("100644")
+        let mut command = self.command(root);
+        command
+            .args(["--literal-pathspecs", "ls-files", "--stage", "--"])
+            .arg(relative);
+        let entry = self.run(&mut command, SHOW_TIMEOUT, cancel)?;
+        Ok(if entry.starts_with(b"100755 ") {
+            "100755"
+        } else {
+            "100644"
+        })
     }
 
     fn run(

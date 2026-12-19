@@ -310,7 +310,7 @@ impl Git {
             Ok(output) => return Err(failure(&output.stderr)),
             Err(e) => return Err(describe(&e)),
         };
-        let mode = self.file_mode(path, &cancel)?;
+        let mode = self.file_mode(root, path, &relative, &cancel)?;
         let mut command = self.command(root);
         command
             .args(["update-index", "--add", "--cacheinfo"])
