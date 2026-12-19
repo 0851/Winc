@@ -180,9 +180,8 @@ fn occurrence_lines(app: &mut App, index: usize) -> Option<Arc<[usize]>> {
     let mut chars = Vec::new();
     doc.text()
         .visit_lines(0, MAX_LINE_BYTES, |line, _, content| {
-            chars.clear();
-            chars.extend(content.chars().take(MAX_LINE_CHARS));
-            let found = occurrences.find(&chars).count();
+            let limit = if count >= 2 { 1 } else { 2 - count };
+            let found = occurrences.count_in_line(content, &mut chars, limit);
             if found > 0 {
                 count += found;
                 lines.push(line);
@@ -203,6 +202,8 @@ fn occurrence_lines(app: &mut App, index: usize) -> Option<Arc<[usize]>> {
 pub(super) struct Occurrences {
     /// 要查找的字符序列。
     needle: Vec<char>,
+    /// 纯 ASCII 查找词的字节形式，供整行快速扫描免去逐字符解码。
+    ascii: Option<String>,
     /// 是否按整词匹配（匹配处前后不能紧邻词内字符）。
     whole_word: bool,
     /// 选区本身的范围（字符偏移，起止）；该处已有选区底色，不再标注。
@@ -221,6 +222,19 @@ const OCCURRENCE_MAX: usize = 200;
 const RULER_SCAN_MAX: usize = 512 << 10;
 
 impl Occurrences {
+    fn build(needle: Vec<char>, whole_word: bool, skip: Option<(usize, usize)>) -> Self {
+        let ascii = needle
+            .iter()
+            .all(char::is_ascii)
+            .then(|| needle.iter().collect());
+        Self {
+            needle,
+            ascii,
+            whole_word,
+            skip,
+        }
+    }
+
     /// 按当前选区或光标位置确定要标注的内容；无需标注时返回 `None`。
     pub(super) fn of(doc: &winc_editor::Document) -> Option<Occurrences> {
         let text = doc.text();
@@ -236,11 +250,7 @@ impl Occurrences {
             if needle.len() < 2 || needle.iter().all(|c| c.is_whitespace()) {
                 return None;
             }
-            return Some(Occurrences {
-                needle,
-                whole_word: false,
-                skip: Some((from, to)),
-            });
+            return Some(Self::build(needle, false, Some((from, to))));
         }
 
         // 只读取光标两侧的标识符，不读取整行（行可能很长）：该逻辑每帧执行。
@@ -288,11 +298,7 @@ impl Occurrences {
         if needle.is_empty() || needle.iter().all(char::is_ascii_digit) {
             return None;
         }
-        Some(Occurrences {
-            needle,
-            whole_word: true,
-            skip: None,
-        })
+        Some(Self::build(needle, true, None))
     }
 
     /// 返回 `chars`（一行）中每一处出现的列范围（字符偏移，从 0 起，左闭右开）。
@@ -303,18 +309,49 @@ impl Occurrences {
         line_occurrences(chars, &self.needle, self.whole_word)
     }
 
+    /// 统计单行 `content` 中最多 `limit` 次出现；纯 ASCII 词且行长不超过字符上限时直接按字节扫描。
+    fn count_in_line(&self, content: &str, scratch: &mut Vec<char>, limit: usize) -> usize {
+        if limit == 0 {
+            return 0;
+        }
+        if let Some(needle) = self.ascii.as_deref()
+            && content.len() <= MAX_LINE_CHARS
+        {
+            let mut count = 0;
+            for (start, _) in content.match_indices(needle) {
+                if self.whole_word {
+                    let before = content[..start].chars().next_back();
+                    let after = content[start + needle.len()..].chars().next();
+                    if before.is_some_and(is_word_char) || after.is_some_and(is_word_char) {
+                        continue;
+                    }
+                }
+                count += 1;
+                if count >= limit {
+                    break;
+                }
+            }
+            return count;
+        }
+        scratch.clear();
+        scratch.extend(content.chars().take(MAX_LINE_CHARS));
+        self.find(scratch).take(limit).count()
+    }
+
     /// 返回 `segments` 所指的屏幕行范围内的出现次数；计数到 2 即停止，因此结果最大为 2。
-    pub(super) fn count(&self, text: &impl Lines, segments: &[Range<usize>]) -> usize {
+    pub(super) fn count(
+        &self,
+        text: &impl Lines,
+        segments: &[Range<usize>],
+        scratch: &mut Vec<char>,
+    ) -> usize {
         let mut count = 0;
-        let mut chars = Vec::new();
         for range in segments {
             text.visit_lines(range.start, MAX_LINE_BYTES, |line, _, content| {
                 if line >= range.end {
                     return ControlFlow::Break(());
                 }
-                chars.clear();
-                chars.extend(content.chars().take(MAX_LINE_CHARS));
-                count += self.find(&chars).take(2).count();
+                count += self.count_in_line(content, scratch, 2 - count);
                 if count >= 2 {
                     ControlFlow::Break(())
                 } else {
@@ -323,5 +360,31 @@ impl Occurrences {
             });
         }
         count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn count_in_line_matches_char_scan_on_word_boundaries_and_unicode() {
+        let mut scratch = Vec::new();
+        for (needle, whole_word, line) in [
+            ("foo", true, "foo bar foo_bar 变量foo foo"),
+            ("aa", false, "aaaa a aa"),
+            ("变量", true, "变量 foo 变量_1 变量"),
+        ] {
+            let occ = Occurrences::build(needle.chars().collect(), whole_word, None);
+            let chars: Vec<char> = line.chars().collect();
+            for limit in [1, 2, 5] {
+                let expected = occ.find(&chars).take(limit).count();
+                assert_eq!(
+                    occ.count_in_line(line, &mut scratch, limit),
+                    expected,
+                    "needle={needle:?} whole_word={whole_word} limit={limit}"
+                );
+            }
+        }
     }
 }
