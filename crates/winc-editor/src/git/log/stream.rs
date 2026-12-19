@@ -63,14 +63,11 @@ impl RepositoryLog {
         let sources = repositories
             .iter()
             .map(|root| {
-                let mut stream = git
-                    .log_stream_cancellable(root, query, cancel)
-                    .map_err(|error| format!("{}: {error}", root.display()))?;
-                // 多仓库按时间归并，不能让单个仓库把旧的置顶提交插到队首阻塞更新的提交。
-                stream.discard_pinned();
                 Ok(RepositorySource {
                     root: Arc::new(root.clone()),
-                    stream,
+                    stream: git
+                        .log_stream_cancellable(root, query, cancel)
+                        .map_err(|error| format!("{}: {error}", root.display()))?,
                     pending: VecDeque::new(),
                     complete: false,
                 })
@@ -90,7 +87,14 @@ impl RepositoryLog {
             StreamKind::Multiple(sources) => sources,
         };
         let mut batch = Vec::with_capacity(max);
-        for _ in 0..max {
+        // 按提交号找到的提交直接排在最前面：留在队首会按它的时间挡住该仓库更新的提交。
+        for source in sources.iter_mut() {
+            if let Some(mut commit) = source.stream.take_pinned() {
+                commit.repository = Some(Arc::clone(&source.root));
+                batch.push(commit);
+            }
+        }
+        for _ in batch.len()..max {
             let mut newest = None;
             let mut next = None;
             for source in sources.iter_mut() {

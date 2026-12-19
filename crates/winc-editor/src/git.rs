@@ -1322,11 +1322,6 @@ impl LogStream {
         Ok(commits)
     }
 
-    /// 丢弃按提交号找到的置顶提交，不跳过它在正常日志流中的出现。
-    pub(in crate::git) fn discard_pinned(&mut self) {
-        self.pinned = None;
-    }
-
     /// 取出按提交号找到的提交，不等 `git log` 的输出即可显示。
     ///
     /// 取出后 [`LogStream::next`] 不再把它排在第一批的最前面，`git log` 再次输出它时跳过。
