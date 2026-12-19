@@ -254,6 +254,7 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
         "gd" | "gdshader" | "v" | "vh" | "sv" | "svh" | "vhd" | "vhdl" | "dts" | "dtsi" => {
             (Code, TEAL)
         }
+        "nv" | "nvm" | "nvc" => (Code, ORANGE),
         // 用文字写的图：Mermaid、PlantUML、Graphviz、D2。
         "mmd" | "mermaid" | "puml" | "plantuml" | "dot" | "gv" | "d2" => (Code, TEAL),
 
