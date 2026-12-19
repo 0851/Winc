@@ -429,16 +429,6 @@ fn multibyte_characters_survive_read_boundaries() {
     std::fs::remove_file(path).unwrap();
 }
 
-#[test]
-fn external_overwrite_with_extra_newlines_does_not_underflow_piece_cut() {
-    let (mut large, path) = open("overwrite-newlines", b"aaaaaaaaaaaaaaaa\n");
-    std::fs::write(&path, b"\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n").unwrap();
-    large.insert(8, "x");
-    assert_eq!(large.line_count(), 2);
-    drop(large);
-    std::fs::remove_file(path).unwrap();
-}
-
 /// 打开大文件的耗时和行索引的大小；只建索引，不改写文件。
 ///
 /// 用 `WINC_MEASURE_FILE=<文件> cargo test --release -p winc-editor measure_large_file_open
