@@ -30,13 +30,22 @@ pub(crate) fn command(program: &str) -> Command {
 /// 地址按字面请求（`--globoff`）：`curl` 默认把地址中的 `[1-100]`、`{a,b}` 展开成多个请求，
 /// 来自文档的地址可借此让一次下载发出任意数量的请求。
 pub(crate) fn curl() -> Command {
+    curl_with(winc_editor::proxy::apply)
+}
+
+/// 同 [`curl`]，用于 AI 请求：「AI 使用代理」关闭时不设代理。
+pub(crate) fn ai_curl() -> Command {
+    curl_with(|curl| winc_editor::proxy::apply_for(curl, winc_editor::proxy::Scope::Ai))
+}
+
+fn curl_with(proxy: impl FnOnce(&mut Command)) -> Command {
     let mut curl = command("curl");
     curl.args(["--proxy-anyauth", "--globoff"]);
     #[cfg(windows)]
     if revoke_best_effort() {
         curl.arg("--ssl-revoke-best-effort");
     }
-    winc_editor::proxy::apply(&mut curl);
+    proxy(&mut curl);
     curl
 }
 

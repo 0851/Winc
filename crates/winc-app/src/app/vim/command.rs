@@ -902,7 +902,7 @@ impl App {
                     VimMapMode::Operator => Mode::OperatorPending,
                 };
                 let to = match named_action(&mapping.to) {
-                    Some(_) => Mapped::Command(mapping.to.clone()),
+                    Some(action) => Mapped::Command(action.english().to_owned()),
                     None => Mapped::Keys(notation::parse(&expand(&mapping.to))),
                 };
                 Mapping {
@@ -954,10 +954,13 @@ impl App {
     }
 }
 
-/// 返回英文名为 `name` 的命令，不区分大小写。
+/// 返回英文名或当前界面语言中的名称为 `name` 的命令，英文名优先，不区分大小写，不计末尾的省略号。
 fn named_action(name: &str) -> Option<Action> {
-    let actions = crate::app::palette().iter().copied();
-    actions
-        .into_iter()
-        .find(|action| action.english().eq_ignore_ascii_case(name.trim()))
+    let plain = |name: &str| name.trim().trim_end_matches(['…', '.']).to_lowercase();
+    let name = plain(name);
+    let find = |of: fn(Action) -> &'static str| {
+        let mut actions = crate::app::palette().iter().copied();
+        actions.find(|&action| plain(of(action)) == name)
+    };
+    find(Action::english).or_else(|| find(Action::title))
 }

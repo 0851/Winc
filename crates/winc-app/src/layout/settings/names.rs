@@ -126,6 +126,8 @@ impl Setting {
             S::LatexFocus => "latex.focusMode",
             S::CheckUpdates => "update.autoCheck",
             S::Proxy => "network.proxy",
+            S::ProxyGit => "network.proxyGit",
+            S::ProxyAi => "network.proxyAi",
             S::TrimTrailingWhitespace => "files.trimTrailingWhitespace",
             S::InsertFinalNewline => "files.insertFinalNewline",
             S::FormatOnSave => "format.onSave",
@@ -220,7 +222,7 @@ impl Setting {
             | S::SaveTheme
             | S::ReplaceTheme
             | S::CancelTheme => return None,
-            S::ExplorerMenu | S::FileAssociations => return None,
+            S::ExplorerMenu | S::FileAssociations | S::DefaultApps => return None,
             S::OpenConfig
             | S::ExportSettings
             | S::ImportSettings
@@ -426,6 +428,8 @@ impl Setting {
             Setting::GitTrustedRepo(_) => "",
             Setting::GitClearTrustedRepos => t!("settings-git-trust-clear"),
             Setting::Proxy => t!("settings-proxy"),
+            Setting::ProxyGit => t!("settings-proxy-git"),
+            Setting::ProxyAi => t!("settings-proxy-ai"),
             Setting::GitInlineBlame => t!("settings-git-inline-blame"),
             Setting::GitCommitHistory => t!("settings-git-commit-history"),
             Setting::GitLineCounts => t!("settings-git-line-counts"),
@@ -501,6 +505,7 @@ impl Setting {
             Setting::AddHostEnv => t!("settings-host-env-add"),
             Setting::ExplorerMenu => t!("settings-explorer-menu"),
             Setting::FileAssociations => t!("settings-file-associations"),
+            Setting::DefaultApps => t!("settings-default-apps"),
             Setting::OpenConfig => t!("settings-open-config"),
             Setting::ExportSettings => t!("settings-export"),
             Setting::ImportSettings => t!("settings-import"),

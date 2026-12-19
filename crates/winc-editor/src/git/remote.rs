@@ -351,7 +351,7 @@ impl Git {
         } else {
             plugin_clone_args(url, dir)
         };
-        let git = self.clone().with_askpass(None);
+        let git = self.clone().for_plugin();
         git.run_clone(
             parent,
             dir,
@@ -392,7 +392,7 @@ impl Git {
         if !self.local || !locate::runs_here(dir) {
             return Err(Unavailable::NotInstalled.to_string());
         }
-        let git = self.clone().with_askpass(None);
+        let git = self.clone().for_plugin();
         let mut command = git.command(dir);
         crate::proxy::apply(&mut command);
         command.args(plugin_head_args(url));
@@ -466,7 +466,7 @@ impl Git {
         if !self.local || !locate::runs_here(parent) {
             return Err(Unavailable::NotInstalled.to_string());
         }
-        let git = self.clone().with_askpass(None);
+        let git = self.clone().for_plugin();
         let args = plugin_tree_args(url, dir, allow_file);
         let control = Control {
             cancel: cancel.clone(),

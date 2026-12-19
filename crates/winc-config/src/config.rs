@@ -471,6 +471,10 @@ pub struct Config {
     pub system_proxy: Option<bool>,
     /// 联网命令使用的自定义代理地址。无效地址只保留供修改，不用于联网。
     pub network_proxy: Option<String>,
+    /// 用户自己的 `git` 命令是否使用代理设置，默认为是，关闭时这些命令不设代理。
+    pub network_proxy_git: Option<bool>,
+    /// 提交信息的 AI 请求是否使用代理设置，默认为是。
+    pub network_proxy_ai: Option<bool>,
     /// 是否在光标所在行的末尾淡淡地显示最后修改这一行的作者、时间和提交说明，默认为是。
     pub git_inline_blame: Option<bool>,
     /// 是否在提交视图的更改下方列出最近的提交和提交图，默认为否。
@@ -942,7 +946,7 @@ pub struct VimMapping {
     pub mode: VimMapMode,
     /// 左侧的按键，按键记法。
     pub keys: String,
-    /// 右侧：按键记法，或命令的英文名。
+    /// 右侧：按键记法，或命令的英文名或界面上的名称。
     pub to: String,
 }
 

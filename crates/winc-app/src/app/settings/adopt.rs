@@ -205,6 +205,8 @@ impl App {
         }
         if old.system_proxy != self.config.system_proxy
             || old.network_proxy != self.config.network_proxy
+            || old.network_proxy_git != self.config.network_proxy_git
+            || old.network_proxy_ai != self.config.network_proxy_ai
         {
             winc_editor::proxy::configure(&self.config);
         }

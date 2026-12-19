@@ -272,6 +272,10 @@ pub enum Setting {
     CheckUpdates,
     /// 联网命令的代理方式和地址（`network.systemProxy`、`network.proxy`）。
     Proxy,
+    /// 用户自己的 `git` 命令是否使用代理（`network.proxyGit`）。
+    ProxyGit,
+    /// 提交信息的 AI 请求是否使用代理（`network.proxyAi`）。
+    ProxyAi,
     /// 「关于」页的版本号，只读。
     Version,
     /// 「关于」页的更新状态和「检查更新」按钮。
@@ -550,6 +554,8 @@ pub enum Setting {
     ExplorerMenu,
     /// 把 Winc 列为各文件类型的候选程序（Windows 上由安装程序装在当前用户之下时）。
     FileAssociations,
+    /// 登记 Winc 并打开 Windows 的「默认应用」设置页（Windows）。
+    DefaultApps,
     /// 把配置文件导出为一个文件。
     OpenConfig,
     ExportSettings,

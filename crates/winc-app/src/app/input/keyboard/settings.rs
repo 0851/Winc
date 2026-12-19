@@ -43,7 +43,6 @@ impl App {
                     self.settings_named_key(*key);
                 }
                 _ if cmd && base == "f" => self.focus_settings_search(),
-                _ if cmd && base == "v" => self.paste(),
                 _ => self.on_key_field(event, base, cmd),
             }
             return;
@@ -62,8 +61,7 @@ impl App {
                 Key::Named(NamedKey::Tab) => {
                     self.settings_move(!self.pointer.modifiers.shift_key())
                 }
-                // 粘贴通过 `paste` 处理，其他文本操作交给输入框。
-                _ if cmd && base == "v" => self.paste(),
+                // 文本操作交给输入框。
                 _ => self.on_key_field(event, base, cmd),
             }
             return;
@@ -105,7 +103,6 @@ impl App {
                 true
             }),
             _ if cmd && matches!(base, "," | "w") => self.close_settings(),
-            _ if cmd && base == "v" => self.paste(),
             _ => self.on_key_field(event, base, cmd),
         }
     }

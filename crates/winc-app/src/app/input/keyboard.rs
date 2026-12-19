@@ -170,11 +170,7 @@ impl App {
         // 独立设置页上的表单优先接收按键，Esc 只取消当前操作。
         if self.overlays.form_dialog.is_some() {
             if self.picker_chooses_form_base() {
-                if cmd && base == "v" {
-                    self.paste();
-                } else {
-                    self.on_key_picker(event, &base, cmd);
-                }
+                self.on_key_picker(event, &base, cmd);
                 return;
             }
             self.on_key_dialog(event, &base, cmd);
@@ -256,8 +252,6 @@ impl App {
             Focus::GitPanel if self.log_active() => self.log_key(&event.logical_key),
             Focus::GitPanel => {}
             Focus::Terminal => self.on_key_terminal(event),
-            // 这两个输入框使用终端的键位表，Linux 的 Ctrl+V 留给终端中的程序、不在表中，在此处理。
-            Focus::TerminalFind | Focus::TerminalRename if cmd && base == "v" => self.paste(),
             Focus::TerminalFind => self.on_key_terminal_find(event, &base, cmd),
             Focus::TerminalRename => self.on_key_terminal_rename(event, &base, cmd),
             Focus::TabRename => self.on_key_tab_rename(event, &base, cmd),
@@ -977,7 +971,6 @@ impl App {
             Key::Named(NamedKey::Enter) if on_name => self.submit_form_dialog(),
             Key::Named(NamedKey::Enter | NamedKey::Space) if !on_name => self.form_activate(),
             _ if !on_name => {}
-            _ if cmd && base == "v" => self.paste(),
             _ => return false,
         }
         true
@@ -1000,7 +993,6 @@ impl App {
             }
             Key::Named(NamedKey::Tab) => {}
             _ if cmd && matches!(base, "," | "w") => self.close_settings(),
-            _ if cmd && base == "v" => self.paste(),
             _ if cmd && base == "f" => {
                 self.settings.keys_query.select_all();
                 self.reset_blink();
@@ -1114,7 +1106,7 @@ impl App {
     /// macOS：`⌥` 按词，`⌘←` / `⌘→` 到开头末尾，`⌘⌫` 删到开头；其他平台 `Ctrl` 按词。
     /// `Shift` 扩展选区。
     ///
-    /// `⌘V` 粘贴是全局快捷键，按焦点分派，见 `App::paste`。
+    /// `⌘V` 粘贴（Windows 和 Linux 上还有 `⇧Insert`）按焦点分派，见 `App::paste`。
     pub(in crate::app) fn on_key_field(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
         let shift = self.pointer.modifiers.shift_key();
         let mac = cfg!(target_os = "macos");
@@ -1125,6 +1117,12 @@ impl App {
         } else {
             Unit::Char
         };
+
+        if (cmd && base == "v")
+            || (!mac && shift && event.logical_key == Key::Named(NamedKey::Insert))
+        {
+            return self.paste();
+        }
 
         if cmd {
             match base {

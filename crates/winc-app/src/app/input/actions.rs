@@ -395,6 +395,8 @@ impl App {
             TransformToTitlecase => editing(self, Command::ChangeCase(Case::Title)),
             SortLinesAscending => editing(self, Command::SortLines { descending: false }),
             SortLinesDescending => editing(self, Command::SortLines { descending: true }),
+            RemoveDuplicateLines => editing(self, Command::RemoveDuplicateLines),
+            RemoveBlankLines => editing(self, Command::RemoveBlankLines),
             TrimTrailingWhitespace => {
                 if let Some(id) = self
                     .editor

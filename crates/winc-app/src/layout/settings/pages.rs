@@ -141,7 +141,10 @@ impl SettingsPage {
                         t!("settings-group-recent"),
                         vec![S::RecordRecentFolders, S::RecordRecentFiles],
                     ),
-                    group(t!("settings-group-network"), vec![S::Proxy]),
+                    group(
+                        t!("settings-group-network"),
+                        vec![S::Proxy, S::ProxyGit, S::ProxyAi],
+                    ),
                 ];
                 // 只在 Windows 上列出；各文件类型的登记由安装程序写在当前用户之下时才能改。
                 if crate::shell_integration::available() {
@@ -149,6 +152,7 @@ impl SettingsPage {
                     if crate::shell_integration::types_available() {
                         items.push(S::FileAssociations);
                     }
+                    items.push(S::DefaultApps);
                     sections.push(group(t!("settings-group-integration"), items));
                 }
                 sections.push(group(
@@ -633,7 +637,7 @@ impl Setting {
             | S::ConfirmClose
             | S::CloseWhenEmpty
             | S::QuitOnLastWindowClose => SettingsPage::General,
-            S::Proxy => SettingsPage::General,
+            S::Proxy | S::ProxyGit | S::ProxyAi => SettingsPage::General,
             S::CheckUpdates => SettingsPage::About,
             S::Theme
             | S::LightTheme
@@ -785,7 +789,7 @@ impl Setting {
             | S::AiVerifyCertificate
             | S::AiHeader(_)
             | S::AddAiHeader => SettingsPage::Ai,
-            S::ExplorerMenu | S::FileAssociations => SettingsPage::General,
+            S::ExplorerMenu | S::FileAssociations | S::DefaultApps => SettingsPage::General,
             S::OpenConfig | S::ExportSettings | S::ImportSettings => SettingsPage::General,
             S::InstallPlugin
             | S::PluginSearch

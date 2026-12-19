@@ -90,6 +90,8 @@ impl App {
             Setting::AiVerifyCertificate => self.config.ai_verify_certificate != Some(false),
             Setting::SystemTitleBar => self.config.ui_native_title_bar == Some(true),
             Setting::GitModule => self.git_enabled(),
+            Setting::ProxyGit => self.config.network_proxy_git != Some(false),
+            Setting::ProxyAi => self.config.network_proxy_ai != Some(false),
             Setting::GitConfirmPush => self.config.git_confirm_push != Some(false),
             Setting::GitRememberCredentials => self.config.git_remember_credentials != Some(false),
             Setting::GitTrustAllRepositories => {
@@ -267,6 +269,14 @@ impl App {
             Setting::AiVerifyCertificate => self.config.ai_verify_certificate = Some(on),
             Setting::SystemTitleBar => self.config.ui_native_title_bar = Some(on),
             Setting::GitModule => self.config.git_enabled = Some(on),
+            Setting::ProxyGit => {
+                self.config.network_proxy_git = Some(on);
+                winc_editor::proxy::configure(&self.config);
+            }
+            Setting::ProxyAi => {
+                self.config.network_proxy_ai = Some(on);
+                winc_editor::proxy::configure(&self.config);
+            }
             Setting::GitConfirmPush => self.config.git_confirm_push = Some(on),
             Setting::GitRememberCredentials => {
                 self.config.git_remember_credentials = Some(on);

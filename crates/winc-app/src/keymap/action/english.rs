@@ -184,6 +184,8 @@ impl Action {
             TransformToTitlecase => "Transform to Title Case",
             SortLinesAscending => "Sort Lines Ascending",
             SortLinesDescending => "Sort Lines Descending",
+            RemoveDuplicateLines => "Remove Duplicate Lines",
+            RemoveBlankLines => "Remove Blank Lines",
             TrimTrailingWhitespace => "Trim Trailing Whitespace",
             UnescapeUnicode => "Convert Unicode Escapes to Characters",
             EscapeUnicode => "Convert Characters to Unicode Escapes",
