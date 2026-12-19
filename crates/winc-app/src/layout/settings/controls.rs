@@ -201,6 +201,8 @@ impl Setting {
             | Setting::LspAutoStart
             | Setting::LspInlayHints
             | Setting::GitModule
+            | Setting::ProxyGit
+            | Setting::ProxyAi
             | Setting::GitConfirmPush
             | Setting::GitRememberCredentials
             | Setting::GitTrustAllRepositories

@@ -272,6 +272,10 @@ pub enum Setting {
     CheckUpdates,
     /// 联网命令的代理方式和地址（`network.systemProxy`、`network.proxy`）。
     Proxy,
+    /// 用户自己的 `git` 命令是否使用代理（`network.proxyGit`）。
+    ProxyGit,
+    /// 提交信息的 AI 请求是否使用代理（`network.proxyAi`）。
+    ProxyAi,
     /// 「关于」页的版本号，只读。
     Version,
     /// 「关于」页的更新状态和「检查更新」按钮。

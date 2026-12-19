@@ -682,6 +682,8 @@ pub struct Git {
     trust: Arc<Mutex<Trust>>,
     /// 处理输入请求的 askpass 程序，见 [`Git::with_askpass`]。
     askpass: Option<Askpass>,
+    /// 是否为插件运行：插件的命令不受「Git 使用代理」开关控制。
+    plugin: bool,
     /// 远端的仓库没有提交者身份时是否借用本机的，见 [`Git::borrow_identity`]。各个副本共用。
     identity: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -1045,7 +1047,11 @@ impl Git {
         // 这些不联网的命令不读系统设置，不为它们多跑一个进程。
         let online = online(args.iter().map(AsRef::as_ref));
         if online && !winc_backend::is_remote(root) && crate::wsl::locate_here(root).is_none() {
-            crate::proxy::apply(&mut command);
+            if self.plugin {
+                crate::proxy::apply(&mut command);
+            } else {
+                crate::proxy::apply_for(&mut command, crate::proxy::Scope::Git);
+            }
         }
         prepare(&mut command);
         command.args(args).stderr(Stdio::piped());
@@ -1085,6 +1091,13 @@ impl Git {
     #[must_use]
     pub fn with_askpass(mut self, askpass: Option<Askpass>) -> Self {
         self.askpass = askpass;
+        self
+    }
+
+    /// 返回供插件使用的副本：不使用 askpass，联网时始终使用代理设置。
+    fn for_plugin(mut self) -> Self {
+        self.askpass = None;
+        self.plugin = true;
         self
     }
 
