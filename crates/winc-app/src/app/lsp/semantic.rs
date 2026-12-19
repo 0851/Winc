@@ -608,7 +608,7 @@ fn token_kind(name: &str) -> Option<TokenKind> {
         "variable" => K::Variable,
         "property" | "event" | "field" => K::Property,
         "enumMember" => K::Constant,
-        "function" | "method" => K::Function,
+        "function" | "method" | "member" => K::Function,
         "macro" => K::Macro,
         "keyword" | "modifier" => K::Keyword,
         "comment" => K::Comment,
