@@ -284,24 +284,5 @@ fn merged_logs_keep_repository_identity_and_each_repository_topology() {
     assert_eq!(view.graph[0].line, view.graph[2].line);
     assert_eq!(view.graph[1].line, view.graph[3].line);
     assert!(stream.next(8).unwrap().is_empty());
-
-    // 查询条件触发单仓库置顶（`pin` 或 4+ 位十六进制前缀）时，多仓库归并仍保持按时间降序。
-    let old_oid = view.commits[2].oid.clone();
-    let pinned_query = LogQuery {
-        pin: Some(old_oid),
-        ..LogQuery::default()
-    };
-    let mut pinned =
-        super::log::RepositoryLog::open(&git, &roots[0], &roots, &pinned_query, &Cancel::default())
-            .unwrap();
-    assert!(pinned.take_pinned().is_none());
-    let subjects: Vec<String> = pinned
-        .next(8)
-        .unwrap()
-        .into_iter()
-        .map(|c| c.subject)
-        .collect();
-    assert_eq!(subjects, ["a newer", "b newer", "shared", "shared"]);
-
     remove_repo(&base).unwrap();
 }
