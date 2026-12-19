@@ -175,13 +175,8 @@ impl App {
                     return None;
                 }
                 let sent = session.and_then(|session| session.documents.get(&doc.id));
-                if item.version.is_some()
-                    && sent.is_none_or(|sent| sent.version_stale(item.version))
-                {
-                    return None;
-                }
-                // 服务器跟踪的文档还有未发送的修改时，编辑依据的是旧文本；不带版本的编辑同样拒绝。
-                if sent.is_some_and(|sent| sent.has_unsent_edits(doc)) {
+                // 未向服务器打开但存在未保存修改、或已打开且还有未发送修改的文档，不能直接套用编辑。
+                if open_doc_stale(sent, doc, item.version) {
                     return None;
                 }
                 open.push(OpenEdit {
@@ -282,5 +277,44 @@ pub(super) fn apply(doc: &mut Document, changes: Vec<winc_core::Change>) {
         let mapped = winc_core::diff::map_positions(&changes, &[before.anchor, before.head]);
         let after = Selection::new(mapped[0], mapped[1]);
         doc.apply(Transaction::new(changes, before, after, EditKind::Other));
+    }
+}
+
+/// 已打开文档 `doc` 是否与语言服务器视图不一致，无法安全套用带有 `version` 的工作区编辑。
+fn open_doc_stale(sent: Option<&Sent>, doc: &Document, version: Option<i32>) -> bool {
+    if version.is_some() && sent.is_none_or(|sent| sent.version_stale(version)) {
+        return true;
+    }
+    sent.map_or_else(|| doc.is_dirty(), |sent| sent.has_unsent_edits(doc))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winc_editor::Command;
+
+    #[test]
+    fn unsynced_dirty_open_document_rejects_unversioned_workspace_edit() {
+        let mut doc = Document::empty(DocumentId(1));
+        assert!(!open_doc_stale(None, &doc, None));
+        assert!(open_doc_stale(None, &doc, Some(1)));
+
+        doc.execute(Command::Insert("x".into()), 20, 4);
+        assert!(doc.is_dirty());
+        assert!(open_doc_stale(None, &doc, None));
+
+        let synced = Sent {
+            uri: "file:///a.rs".into(),
+            server: 1,
+            version: 2,
+            revision: doc.revision,
+            synced: true,
+            diagnostic_version: None,
+            counts: (0, 0),
+            pulled: (0, 0),
+        };
+        assert!(!open_doc_stale(Some(&synced), &doc, None));
+        assert!(!open_doc_stale(Some(&synced), &doc, Some(2)));
+        assert!(open_doc_stale(Some(&synced), &doc, Some(1)));
     }
 }
