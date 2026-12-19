@@ -701,7 +701,7 @@
           "enum": ["none", "selection", "document"]
         },
         "output": {
-          "description": "Where standard output goes after success. Background commands only.",
+          "description": "Where standard output goes after success. Background commands only. Use replaceSelectionAndKeep to keep the replacement text selected.",
           "$ref": "#/$defs/commandOutput"
         },
         "save": {
@@ -947,6 +947,7 @@
           "enum": [
             "notify",
             "replaceSelection",
+            "replaceSelectionAndKeep",
             "insert",
             "replaceDocument",
             "newDocument",
@@ -966,6 +967,7 @@
               "enum": [
                 "notify",
                 "replaceSelection",
+                "replaceSelectionAndKeep",
                 "insert",
                 "replaceDocument",
                 "newDocument",
