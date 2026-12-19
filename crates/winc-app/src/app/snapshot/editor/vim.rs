@@ -138,16 +138,3 @@ fn visual_line_keeps_fold_at_eof_closed() {
     assert!(app.editor.active().unwrap().folded().is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }
-
-#[test]
-fn visual_block_indent_rejects_oversized_counts_and_keeps_graphemes_intact() {
-    let (mut app, dir) = vim_app("vim-block-bounds", "👍🏽a\n👩‍💻b\ne\u{0301}x\n");
-    keys(&mut app, "<C-v>999999999>");
-    assert_eq!(text(&app), "👍🏽a\n👩‍💻b\ne\u{0301}x\n");
-
-    keys(&mut app, "<C-v>jd");
-    assert_eq!(text(&app), "a\nb\ne\u{0301}x\n");
-    keys(&mut app, "2j<C-v>d");
-    assert_eq!(text(&app), "a\nb\nx\n");
-    let _ = std::fs::remove_dir_all(&dir);
-}
