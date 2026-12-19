@@ -790,7 +790,7 @@ pub(super) fn initialize(
         r#""semanticTokens":{"requests":{"range":true,"full":{"delta":true}},"tokenTypes":["namespace","type","class","enum","interface","struct","typeParameter","parameter","variable","property","enumMember","event","function","method","macro","keyword","modifier","comment","string","number","regexp","operator","decorator","typeAlias","typedef","union","concept","builtinType"],"tokenModifiers":["declaration","definition","readonly","static","deprecated","abstract","async","modification","documentation","defaultLibrary"],"formats":["relative"]},"#,
         r#""hover":{"contentFormat":["markdown","plaintext"]},"#,
         r#""inlayHint":{"resolveSupport":{"properties":["tooltip","label.tooltip","label.location","textEdits"]}},"#,
-        r#""completion":{"contextSupport":true,"completionItem":{"snippetSupport":true,"insertReplaceSupport":true,"labelDetailsSupport":true,"#,
+        r#""completion":{"contextSupport":true,"editsNearCursor":true,"completionItem":{"snippetSupport":true,"insertReplaceSupport":true,"labelDetailsSupport":true,"#,
         r#""documentationFormat":["markdown","plaintext"],"resolveSupport":{"properties":["documentation","detail","additionalTextEdits"]}}}}}}}"#,
     ));
     out

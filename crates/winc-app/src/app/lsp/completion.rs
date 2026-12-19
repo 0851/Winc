@@ -504,7 +504,7 @@ impl App {
         }
         items.sort_by(|(a, _), (b, _)| order(a).cmp(order(b)));
         let (items, sources): (Vec<_>, Vec<_>) = items.into_iter().unzip();
-        let filters = items
+        let filters: Vec<String> = items
             .iter()
             .map(|item| {
                 item.filter_text
@@ -515,7 +515,8 @@ impl App {
             .collect();
         let at: Vec<usize> = items
             .iter()
-            .map(|item| filter_start(item, &text, encoding, cursor))
+            .zip(&filters)
+            .map(|(item, filter)| filter_start(item, filter, &text, encoding, cursor))
             .collect();
         let mut starts = at.clone();
         starts.sort_unstable();
@@ -1100,10 +1101,13 @@ fn identifier_char(ch: char) -> bool {
 
 /// 返回候选筛选文字在文本中的起点（字符位置）。
 ///
-/// 取候选编辑范围的起点（插入与替换并存时取插入范围）。候选没有编辑、范围无法换算、起点晚于光标
-/// 或距光标超过 `PREFIX_CHARS` 个字符时，取已输入前缀的起点。
+/// 取候选编辑范围的起点（插入与替换并存时取插入范围）。编辑范围早于当前标识符起点时，仅在筛选
+/// 文字包含这段前导字符时才从编辑范围起点开始比较（如 `.log`、`v-if`），否则仍从当前标识符起
+/// 点比较（如 `clangd` 把 `p.` 改为 `p->a` 时 `filterText` 只含成员名）。候选没有编辑、范围无
+/// 法换算、起点晚于光标或距光标超过 `PREFIX_CHARS` 个字符时，取已输入前缀的起点。
 fn filter_start(
     item: &CompletionItem,
+    filter: &str,
     text: &Rope,
     encoding: PositionEncoding,
     cursor: Cursor,
@@ -1116,7 +1120,14 @@ fn filter_start(
     encoding
         .char_range(text, range)
         .map(|at| at.start)
-        .filter(|&start| start <= cursor.head && cursor.head - start <= PREFIX_CHARS)
+        .filter(|&start| {
+            start <= cursor.head
+                && cursor.head - start <= PREFIX_CHARS
+                && (start >= cursor.start
+                    || text
+                        .get_slice(start..cursor.start)
+                        .is_some_and(|lead| filter.starts_with(&lead.to_string().to_lowercase())))
+        })
         .unwrap_or(cursor.start)
 }
 
