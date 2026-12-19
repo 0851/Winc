@@ -446,19 +446,45 @@ impl App {
     }
 
     fn collect_docked_places_lines(&self) -> String {
+        use crate::app::workspace::global::{EXPORT_MAX_FILE_BYTES, EXPORT_MAX_TOTAL_BYTES};
+
         let Some(places) = self.search_dialog.places.as_ref() else {
             return String::new();
         };
         let mut out = String::new();
         let mut last: Option<(&std::path::Path, usize)> = None;
+        let mut budget = EXPORT_MAX_TOTAL_BYTES;
+        let mut cached: Option<(&std::path::Path, Option<Vec<String>>)> = None;
         for place in &places.items {
             if last == Some((place.path.as_path(), place.line)) {
                 continue;
             }
             last = Some((place.path.as_path(), place.line));
-            let text = self
-                .place_line_text(place)
-                .unwrap_or_else(|| place.preview.clone());
+            let text = if place.path.as_os_str().is_empty()
+                || self.result_document(&place.path).is_some()
+            {
+                self.place_line_text(place)
+            } else {
+                let path = place.path.as_path();
+                if cached.as_ref().is_none_or(|(p, _)| *p != path) {
+                    let lines = (!winc_backend::is_remote(path))
+                        .then(|| winc_backend::fs::metadata(path).ok())
+                        .flatten()
+                        .filter(|m| m.len <= EXPORT_MAX_FILE_BYTES && m.len <= budget)
+                        .and_then(|m| {
+                            let bytes = winc_backend::fs::read(path).ok()?;
+                            budget = budget.saturating_sub(m.len);
+                            let (decoded, _) = winc_editor::encoding::decode_unknown(&bytes);
+                            Some(decoded.lines().map(str::to_owned).collect())
+                        });
+                    cached = Some((path, lines));
+                }
+                cached
+                    .as_ref()
+                    .and_then(|(_, lines)| lines.as_ref())
+                    .and_then(|lines| lines.get(place.line).cloned())
+            }
+            .unwrap_or_else(|| place.preview.clone());
             if !out.is_empty() {
                 out.push('\n');
             }
