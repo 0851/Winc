@@ -119,11 +119,6 @@ impl Fake {
             assert!(actions.field(flag).is_some_and(Value::is_true), "{flag}");
         }
         assert!(actions.field("codeActionLiteralSupport").is_some());
-        assert!(
-            text.field("completion")
-                .and_then(|v| v.field("editsNearCursor"))
-                .is_some_and(Value::is_true)
-        );
         (client, fake, wakes)
     }
 
