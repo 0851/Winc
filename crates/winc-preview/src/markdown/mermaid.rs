@@ -757,7 +757,7 @@ fn edge(s: &str) -> Option<(Edge, &str)> {
             line,
             head,
             tail,
-            span: dashes.saturating_sub(2).max(1),
+            span: dashes.saturating_sub(2).clamp(1, 16),
         },
         rest,
     ))
