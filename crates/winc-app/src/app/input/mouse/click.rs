@@ -540,6 +540,10 @@ impl App {
                 self.set_focus(focus);
                 self.click_field(x, y);
             }
+            Target::TreeFilter => {
+                self.set_focus(Focus::TreeFilter);
+                self.click_field(x, y);
+            }
             Target::Search => self.click_search(x, y),
             // 双击分隔条恢复默认宽度。
             Target::Splitter if self.click_count(x, y) == 2 => {

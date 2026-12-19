@@ -399,6 +399,7 @@ impl App {
             // 遮挡下方但没有按钮的区域，以及没有悬停效果的部件：输入条、顶栏空白、编辑区文字。
             Target::Blocked
             | Target::Prompt
+            | Target::TreeFilter
             | Target::TitleBar
             | Target::LogText
             | Target::Editor
@@ -751,6 +752,9 @@ impl App {
                 Some(hit) => Target::TerminalBlock(hit),
                 None => Target::Terminal,
             };
+        }
+        if l.tree_filter.contains(x, y) {
+            return Target::TreeFilter;
         }
         if l.tree.contains(x, y) || self.in_tree_overflow(x, y) {
             return Target::Tree(self.tree_row_at(y));
@@ -1173,6 +1177,7 @@ impl App {
                 | Target::SearchDialog(_)
                 | Target::SearchDock(_)
                 | Target::Prompt
+                | Target::TreeFilter
                 | Target::Search
         )
     }
@@ -1219,6 +1224,8 @@ pub(super) enum Target {
     LatexSource,
     /// 跳转条，或正在输入名称的行。
     Prompt,
+    /// 文件树上方的按名称筛选框。
+    TreeFilter,
     Search,
     Splitter,
     TreeTool(crate::layout::TreeTool),
