@@ -487,6 +487,9 @@ impl App {
     pub(super) fn diff_read_pos(&self, side: usize, line: usize, units: usize) -> Option<usize> {
         let view = self.editor.active()?.diff.as_deref()?;
         let text = &view.side(side).text;
+        if line >= text.len_lines() {
+            return None;
+        }
         let slice = text.line(line);
         let content = slice.len_chars()
             - slice
