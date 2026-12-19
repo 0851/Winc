@@ -1088,6 +1088,7 @@ impl App {
             }
             MenuCommand::Close => self.close_tabs(selection()),
             MenuCommand::MoveToNewWindow => self.move_tabs_to_new_window(&selection()),
+            MenuCommand::MoveToOtherWindow => self.move_tabs_to_other_window(&selection()),
             MenuCommand::SplitRight | MenuCommand::SplitDown => {
                 self.activate_tab(index);
                 let down = command == MenuCommand::SplitDown;

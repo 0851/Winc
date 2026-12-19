@@ -760,6 +760,7 @@ impl App {
                         reveal: self.document_reveal_path(*id).is_some(),
                     },
                     movable,
+                    self.link.shared.others(),
                     doc.is_pinned(),
                 );
                 // 与当前标签、其他标签比较：这个标签不能比较时都没有；右键的就是当前标签时前一项

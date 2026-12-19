@@ -417,6 +417,7 @@ pub(super) fn tab_menu(
     targets: &[usize],
     file: TabFileActions,
     movable: bool,
+    other_window: bool,
     pinned: bool,
 ) -> Vec<MenuEntry> {
     use MenuCommand::*;
@@ -447,6 +448,7 @@ pub(super) fn tab_menu(
         Item(MoveToSplitRight, docs.len() > 1),
         Item(MoveToSplitDown, docs.len() > 1),
         Item(MoveToNewWindow, movable),
+        Item(MoveToOtherWindow, movable && other_window),
         Separator,
         Item(CopyPath, file.copy),
         Item(CopyRelativePath, file.relative),

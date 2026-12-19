@@ -115,6 +115,7 @@ impl App {
         picker.remote = None;
         picker.languages = true;
         picker.wsl_distros = false;
+        picker.tab_windows = None;
         picker.snippets = false;
         picker.python = None;
         picker.notices = false;

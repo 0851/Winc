@@ -20,6 +20,7 @@ impl App {
         // 都属于原来的文档，回车会在新标签里跳到错误的位置，所以关掉。`close_picker` 会再次
         // 调用本函数，那时面板已经关了。
         if self.overlays.picker.open
+            && self.overlays.picker.tab_windows.is_none()
             && self.editor.active().map(|d| d.id) != self.overlays.picker.doc
         {
             self.close_picker();

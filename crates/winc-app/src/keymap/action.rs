@@ -113,6 +113,8 @@ pub enum Action {
     MoveToSplitDown,
     /// 把当前标签（多选时为选中的各个）连同未保存的修改移到新窗口。
     MoveToNewWindow,
+    /// 将选中的标签移到另一个已打开的窗口。
+    MoveToOtherWindow,
     Unsplit,
     NextPane,
     PreviousPane,

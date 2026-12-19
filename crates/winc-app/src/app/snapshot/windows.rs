@@ -288,3 +288,46 @@ fn tabs_moved_to_a_new_window_keep_unsaved_changes_and_undo() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 选定目标之后目标窗口才打开同一文件时，原文档留在来源窗口，草稿仍可移入。
+#[test]
+fn moving_tabs_checks_the_live_target_and_keeps_duplicates() {
+    let (mut winc, a, b, dir) = two_windows("windows-tab-target");
+    let source = winc.app(a);
+    let file = source.editor.active().unwrap().id;
+    source.run(Command::Insert("修改".into()));
+    source.new_file();
+    source.run(Command::Insert("草稿".into()));
+    let draft = source.editor.active().unwrap().id;
+    source.tabs.marked = vec![file, draft];
+    source.open_context_menu(MenuTarget::Tab(draft), (0.0, 0.0));
+    assert!(menu_commands(source).contains(&(MenuCommand::MoveToOtherWindow, true)));
+    source.run_menu_command(MenuCommand::MoveToOtherWindow);
+    let (mut requests, _) = winc.settle_for_test();
+    let Some(Request::PickTabWindow(from, ids)) = requests.pop() else {
+        panic!("{requests:?}");
+    };
+    winc.pick_tab_window(from, ids);
+    winc.app(a).tabs.marked.clear();
+    winc.app(a).picker_accept();
+    let (mut requests, _) = winc.settle_for_test();
+    let Some(Request::MoveTabs(from, to, tabs)) = requests.pop() else {
+        panic!("{requests:?}");
+    };
+    assert_eq!((from, to), (a, b));
+    let closed = winc.add_detached(blank_app(false));
+    winc.app(closed).request_close_window();
+    winc.settle_for_test();
+    winc.move_tabs(from, closed, tabs.clone());
+    assert!(winc.app(a).editor.document(draft).is_some());
+    winc.app(b).editor.open_tab(&dir.join("src/main.rs"));
+    winc.move_tabs(from, to, tabs);
+    let source = winc.app(a);
+    assert!(source.editor.document(file).unwrap().is_dirty());
+    assert!(source.editor.document(draft).is_none());
+    let target = winc.app(b);
+    assert_eq!(target.editor.documents.len(), 2);
+    let moved = target.editor.active().unwrap();
+    assert_eq!(moved.text_range(0, usize::MAX).unwrap(), "草稿");
+    delete_for_test(&dir).unwrap();
+}
