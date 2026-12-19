@@ -77,12 +77,9 @@ pub fn login_path(dir: &Path) -> Option<String> {
         return path;
     }
     let root = winc_backend::virtual_path(&at.target, b"/");
-    let interactive = Exec::new("sh")
-        .arg("-c")
-        .arg(ASK_INTERACTIVE)
-        .env(RESOLVING, "1");
-    let path = marked_path(&root, &interactive)
-        .or_else(|| marked_path(&root, &Exec::new("sh").arg("-c").arg(ASK)));
+    let query = |script| Exec::new("sh").arg("-c").arg(script).env(RESOLVING, "1");
+    let path =
+        marked_path(&root, &query(ASK_INTERACTIVE)).or_else(|| marked_path(&root, &query(ASK)));
     let mut paths = PATHS.lock().unwrap_or_else(PoisonError::into_inner);
     paths
         .get_or_insert_default()
@@ -212,8 +209,11 @@ pub fn real_path(path: &Path) -> Option<PathBuf> {
         return None;
     }
     let root = winc_backend::virtual_path(&at.target, b"/");
-    let output = ask(&root, &Exec::new("readlink").arg("-f").arg(&at.path))?;
-    let real = output.strip_suffix('\n').unwrap_or(&output);
+    let output = ask(
+        &root,
+        &Exec::new("readlink").arg("-f").arg("--").arg(&at.path),
+    )?;
+    let real = output.trim_end_matches(['\r', '\n']);
     real.starts_with('/')
         .then(|| winc_backend::virtual_path(&at.target, real.as_bytes()))
 }
