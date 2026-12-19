@@ -140,6 +140,7 @@ impl Setting {
             | Setting::TreeIndentGuides
             | Setting::ExpandLongNames
             | Setting::AutoReveal
+            | Setting::ConfirmDragAndDrop
             | Setting::PreviewOnClick
             | Setting::StickyScroll
             | Setting::VimMode

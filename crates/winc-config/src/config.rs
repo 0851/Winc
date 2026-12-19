@@ -308,7 +308,7 @@ pub struct Config {
     pub update_auto_check: Option<bool>,
     /// 在文件树里拖动文件或目录时是否先确认，默认为是。
     ///
-    /// 提示框上勾选「不再询问」后写成 `false`。
+    /// 提示框上勾选「不再询问」后写成 `false`，可在设置中重新打开。
     pub confirm_drag_and_drop: Option<bool>,
     /// 文件树、Git 改动列表和历史提交的文件列表是否把连续的单子目录合并显示为一行；未设置时合并。
     pub compact_folders: Option<bool>,

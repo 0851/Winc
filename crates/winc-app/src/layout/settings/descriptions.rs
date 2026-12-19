@@ -67,6 +67,7 @@ impl Setting {
             Setting::ExpandLongNames => Some(t!("settings-expand-long-names-desc")),
             Setting::FilesExclude => Some(t!("settings-files-exclude-desc")),
             Setting::AutoReveal => Some(t!("settings-auto-reveal-desc")),
+            Setting::ConfirmDragAndDrop => Some(t!("settings-confirm-drag-and-drop-desc")),
             Setting::PreviewOnClick => Some(t!("settings-preview-on-click-desc")),
             Setting::Minimap => Some(t!("settings-minimap-desc")),
             Setting::UnsavedChanges => Some(t!("settings-unsaved-changes-desc")),
