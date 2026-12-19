@@ -653,7 +653,7 @@ pub(super) fn limn_kind(kind: u8) -> limn::TokenKind {
         Some(TokenKind::Escape) => L::Escape,
         Some(TokenKind::Number) => L::Number,
         Some(TokenKind::Comment) => L::Comment,
-        Some(TokenKind::Function | TokenKind::Link) => L::Func,
+        Some(TokenKind::Function | TokenKind::Macro | TokenKind::Link) => L::Func,
         Some(TokenKind::Variable | TokenKind::Parameter | TokenKind::Interpolation) => L::Variable,
         Some(TokenKind::Property | TokenKind::Attribute) => L::Property,
         Some(TokenKind::Operator) => L::Operator,

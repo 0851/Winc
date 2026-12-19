@@ -18,6 +18,7 @@ pub const KINDS: &[(&str, Option<TokenKind>)] = &[
     ("number", Some(TokenKind::Number)),
     ("comment", Some(TokenKind::Comment)),
     ("function", Some(TokenKind::Function)),
+    ("macro", Some(TokenKind::Macro)),
     ("decorator", Some(TokenKind::Decorator)),
     ("property", Some(TokenKind::Property)),
     ("variable", Some(TokenKind::Variable)),

@@ -185,7 +185,7 @@ pub(super) const WORKBENCH: &[(Slot, &[&str])] = &[
 ///
 /// 第一个有规则匹配的代表作用域决定颜色。匹配的规则中选择器最具体（段数最多）的一条生效，
 /// 同样具体时后出现的规则生效，与 VS Code 为记号选色的方式相同。
-pub(super) const SCOPES: [(usize, &[&str]); 18] = [
+pub(super) const SCOPES: [(usize, &[&str]); super::SYNTAX_COUNT - 1] = [
     (1, &["keyword.control", "storage.type", "storage.modifier"]),
     (
         2,
@@ -261,6 +261,7 @@ pub(super) const SCOPES: [(usize, &[&str]); 18] = [
     (16, &["entity.name.tag"]),
     (17, &["entity.other.attribute-name"]),
     (18, &["constant.character.escape"]),
+    (19, &["entity.name.function.preprocessor"]),
 ];
 
 /// 选择器 `selector` 匹配作用域 `scope` 时返回选择器的段数，否则返回 `None`。

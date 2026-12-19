@@ -27,6 +27,10 @@ use winc_syntax::TokenKind;
 
 use crate::icons::FileGlyph;
 
+/// 语法色总数和十个基础色之外可单独指定的槽位数。
+const SYNTAX_COUNT: usize = 20;
+const EXTRA_SYNTAX_COUNT: usize = SYNTAX_COUNT - 10;
+
 /// 一套界面配色，通过 `dark` 区分深色和浅色。
 ///
 /// 颜色字段按用途分组：底色、线条与阴影、文字、交互状态、编辑区、语法高亮。
@@ -192,6 +196,8 @@ pub struct Palette {
     pub syntax_comment: Color,
     /// 函数名与函数定义。
     pub syntax_function: Color,
+    /// 宏名。
+    pub syntax_macro: Color,
     /// 装饰器、注解。
     pub syntax_decorator: Color,
     /// 配置文件中的键、样式表中的属性名。
@@ -373,9 +379,9 @@ struct Tokens {
     /// 浅色主题的语法色按色相压暗：在卡片底色上对比度至少 6:1，注释至少 4.5:1，否则细笔画
     /// 的彩色字在白底上显得发虚。
     syntax: [Color; 10],
-    /// 扩展语法色：变量、参数、常量、命名空间、内建、运算符、标签、属性、转义；为 `None` 时
+    /// 扩展语法色：变量、参数、常量、命名空间、内建、运算符、标签、属性、转义、宏；为 `None` 时
     /// 沿用对应的基础语法色。
-    syntax_extra: [Option<Color>; 9],
+    syntax_extra: [Option<Color>; EXTRA_SYNTAX_COUNT],
     /// 终端的 16 色（黑、红、绿、黄、蓝、品红、青、白，再是各自的亮色），与所在主题的语法色
     /// 同一色系。
     ///
@@ -428,8 +434,8 @@ impl Tokens {
         }
     }
 
-    /// 返回全部 19 个语法槽位解析后的颜色（10 个基础槽位 + 9 个扩展槽位回退后的结果）。
-    pub(super) const fn resolved_syntax(self) -> [Color; 19] {
+    /// 返回全部语法槽位的颜色，缺省的扩展色已按对应的基础色补齐。
+    pub(super) const fn resolved_syntax(self) -> [Color; SYNTAX_COUNT] {
         const fn pick(over: Option<Color>, fallback: Color) -> Color {
             match over {
                 Some(color) => color,
@@ -445,6 +451,8 @@ impl Tokens {
         let tag = pick(self.syntax_extra[6], self.syntax[1]);
         let attribute = pick(self.syntax_extra[7], self.syntax[8]);
         let escape = pick(self.syntax_extra[8], self.syntax[4]);
+        // 宏默认使用装饰器与预处理指令的颜色，和普通函数区分。
+        let macro_name = pick(self.syntax_extra[9], self.syntax[7]);
         [
             self.syntax[0],
             self.syntax[1],
@@ -465,6 +473,7 @@ impl Tokens {
             tag,
             attribute,
             escape,
+            macro_name,
         ]
     }
 }
@@ -611,6 +620,7 @@ impl Palette {
             syntax_tag: syn[16],
             syntax_attribute: syn[17],
             syntax_escape: syn[18],
+            syntax_macro: syn[19],
             ansi: t.ansi,
         }
     }
@@ -675,6 +685,7 @@ impl Palette {
             TokenKind::Number => self.syntax_number,
             TokenKind::Comment => self.syntax_comment,
             TokenKind::Function => self.syntax_function,
+            TokenKind::Macro => self.syntax_macro,
             TokenKind::Decorator => self.syntax_decorator,
             TokenKind::Property => self.syntax_property,
             TokenKind::Variable => self.syntax_variable,

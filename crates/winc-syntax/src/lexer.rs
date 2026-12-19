@@ -23,6 +23,8 @@ pub enum TokenKind {
     Comment,
     /// 函数名：后面紧跟 `(` 的标识符。
     Function,
+    /// 宏名。
+    Macro,
     /// 装饰器、注解、属性，以及以 `#` 开头的预处理指令。
     Decorator,
     /// 配置文件中的键、样式表中的属性名。
