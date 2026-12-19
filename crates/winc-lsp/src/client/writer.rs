@@ -69,7 +69,7 @@ pub(super) fn process(
             let process = Process::spawn(command.current_dir(&root)).inspect_err(|_| {
                 lock(&shared.state).failure = Some(Failure::Launch);
             })?;
-            local(process).inspect_err(|_| {
+            process.piped().inspect_err(|_| {
                 lock(&shared.state).failure = Some(Failure::Transport);
             })?
         }
@@ -123,24 +123,6 @@ pub(super) fn process(
         }
         (watch, write) => watch.and(write),
     }
-}
-
-/// 取出本机子进程的三个管道，与进程一起作为已启动的服务器。
-///
-/// # Errors
-///
-/// 进程缺少某个管道时返回错误。
-fn local(mut process: Process) -> io::Result<Spawned> {
-    let missing = |name: &str| io::Error::other(format!("Missing server {name}"));
-    let stdin = process.0.stdin.take().ok_or_else(|| missing("stdin"))?;
-    let stdout = process.0.stdout.take().ok_or_else(|| missing("stdout"))?;
-    let stderr = process.0.stderr.take().ok_or_else(|| missing("stderr"))?;
-    Ok(Spawned {
-        stdin: Box::new(stdin),
-        stdout: Box::new(stdout),
-        stderr: Box::new(stderr),
-        control: Box::new(process),
-    })
 }
 
 /// 阻塞读取服务器的标准错误，保留末尾不超过上限的字节，到达文件末尾后通知监控线程。
