@@ -942,7 +942,7 @@ pub struct VimMapping {
     pub mode: VimMapMode,
     /// 左侧的按键，按键记法。
     pub keys: String,
-    /// 右侧：按键记法，或命令的英文名。
+    /// 右侧：按键记法，或命令的英文名或界面上的名称。
     pub to: String,
 }
 
