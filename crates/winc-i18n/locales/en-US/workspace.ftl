@@ -380,9 +380,6 @@ workspace-release-notes-updated = Winc was updated to { $version }
 workspace-rename-branch-title = Rename Branch
 workspace-rename-branch-placeholder = Branch name
 workspace-rename-branch-hint = { common-key-enter } Rename
-workspace-tag-title = New Tag
-workspace-tag-placeholder = Tag name
-workspace-tag-hint = From { $commit } · { common-key-enter } Create
 
 ## Quick open
 

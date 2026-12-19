@@ -362,7 +362,7 @@ impl App {
             // 从完整的提交号建：仓库大了，前 7 位可能认不出是哪个提交。
             MenuCommand::LogNewBranch => self.open_branch_dialog(None, Some(oid)),
             MenuCommand::LogNewWorktree => self.new_worktree_at(oid, local_branch(&commit)),
-            MenuCommand::LogNewTag => self.open_tag_prompt(oid),
+            MenuCommand::LogNewTag => self.open_tag_dialog(oid),
             MenuCommand::LogInteractiveRebase => self.start_interactive_rebase(oid),
             MenuCommand::LogReword => self.start_reword(oid),
             MenuCommand::LogFixup => self.start_commit_into(oid, false),

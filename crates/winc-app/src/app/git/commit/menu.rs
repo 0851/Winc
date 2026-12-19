@@ -351,7 +351,7 @@ impl App {
             MenuCommand::LogNewTag => {
                 let oid = self.git.status.as_ref().and_then(|s| s.oid.clone());
                 if let Some(oid) = oid {
-                    self.open_tag_prompt(oid);
+                    self.open_tag_dialog(oid);
                 }
             }
             MenuCommand::CommitSortBy(sort) => {

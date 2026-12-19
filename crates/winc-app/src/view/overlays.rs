@@ -69,14 +69,6 @@ pub(super) fn draw_goto(app: &mut App, frame: &mut Frame<'_>) {
                 t!("git-changelist-rename-placeholder"),
                 t!("git-changelist-rename-hint").to_owned(),
             ),
-            crate::app::PromptKind::NewTag { at } => (
-                t!("workspace-tag-title"),
-                t!("workspace-tag-placeholder"),
-                t!(
-                    "workspace-tag-hint",
-                    commit = crate::app::git::log::short(at)
-                ),
-            ),
             // Vim 模式的命令行与查找画在状态栏所在的一行，不经此处。
             crate::app::PromptKind::VimSearch { .. } | crate::app::PromptKind::VimCommand => {
                 ("", "", String::new())

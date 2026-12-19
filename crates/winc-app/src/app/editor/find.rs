@@ -717,11 +717,6 @@ impl App {
         self.open_prompt(PromptKind::Stash, TextField::default());
     }
 
-    /// 打开输入条，输入要在提交 `at` 上创建的标签名（来自日志中提交的右键菜单）。
-    pub(in crate::app) fn open_tag_prompt(&mut self, at: String) {
-        self.open_prompt(PromptKind::NewTag { at }, ref_name_field());
-    }
-
     /// 打开输入条，输入本地分支 `old` 的新名称；输入框预填当前名称并已全选。
     pub(in crate::app) fn open_rename_prompt(&mut self, old: String) {
         let mut field = ref_name_field();
@@ -813,7 +808,6 @@ impl App {
             PromptKind::GoToOffset => self.go_to_offset(&input),
             PromptKind::Stash => self.git_stash(&input),
             PromptKind::StashFiles { root, paths } => self.git_stash_files(root, &input, paths),
-            PromptKind::NewTag { at } => self.git_new_tag(&input, at),
             PromptKind::RenameBranch { old } => self.git_rename_branch(old, &input),
             PromptKind::NewChangelist { root, move_paths } => {
                 self.create_changelist(root, &input, move_paths, false);

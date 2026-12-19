@@ -1056,19 +1056,32 @@ impl App {
         );
     }
 
-    /// 在提交 `at` 上打一个轻量标签 `name`（`git tag name at`）；名字已经有了时 git 说原因。
-    pub(in crate::app) fn git_new_tag(&mut self, name: &str, at: String) {
+    /// 在提交 `at` 上打标签 `name`；名字已经有了时 git 说原因。
+    ///
+    /// `message` 不为空时打附注标签（`git tag -m`），配置了 `tag.gpgsign=true` 时 git 给它签名。
+    /// `message` 为空时打轻量标签：配置了 `tag.gpgsign=true` 时 git 会改打需要说明的签名附注
+    /// 标签，没有说明就失败（`no tag message?`），所以对这一次命令关掉它。`tag.gpgsign` 是
+    /// git 2.23 加入的，更早的版本不认识这项配置，`-c` 传进去也只是被忽略。
+    pub(in crate::app) fn git_new_tag(&mut self, name: &str, message: &str, at: String) {
         let name = name.trim().to_owned();
+        let message = message.trim().to_owned();
         if name.is_empty() {
             return;
         }
         self.git_operate(
             t!("git-op-new-tag", name = name.as_str()),
             move |git, root| {
-                git.operate(
-                    root,
-                    &["tag", "--end-of-options", name.as_str(), at.as_str()],
-                )
+                let (name, at) = (name.as_str(), at.as_str());
+                if message.is_empty() {
+                    let lightweight = ["-c", "tag.gpgsign=false", "tag"];
+                    git.operate(
+                        root,
+                        &[&lightweight[..], &["--end-of-options", name, at]].concat(),
+                    )
+                } else {
+                    let annotated = ["tag", "-m", message.as_str(), "--end-of-options", name, at];
+                    git.operate(root, &annotated)
+                }
             },
         );
     }

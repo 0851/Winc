@@ -326,9 +326,6 @@ workspace-release-notes-updated = Winc 已更新到 { $version }
 workspace-rename-branch-title = 重新命名分支
 workspace-rename-branch-placeholder = 分支名稱
 workspace-rename-branch-hint = { common-key-enter } 重新命名
-workspace-tag-title = 新建標籤
-workspace-tag-placeholder = 標籤名稱
-workspace-tag-hint = 基於 { $commit } · { common-key-enter } 建立
 
 ## 快速開啟
 

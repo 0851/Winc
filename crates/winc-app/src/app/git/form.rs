@@ -45,6 +45,8 @@ pub(crate) enum FormKind {
     PluginGit(crate::app::plugins::PluginGitForm),
     /// 新建插件：标识、名称、位置，见 [`crate::app::plugins`]。
     NewPlugin,
+    /// 新建标签：名称、说明（可不填）；`at` 是标签指向的提交（完整的提交号）。
+    Tag { at: String },
     /// 添加远程仓库，或修改 `editing` 的地址。
     Remote { editing: Option<String> },
     /// 在 Git 日志中转到一个提交：输入提交号、分支名或标签名。
@@ -113,6 +115,7 @@ impl FormKind {
         match self {
             FormKind::Question(prompt, origin) => Some(QuestionView::of(prompt, origin.as_deref())),
             FormKind::Remote { editing } => Some(QuestionView::remote(editing.as_deref())),
+            FormKind::Tag { at } => Some(QuestionView::new_tag(at)),
             FormKind::Connect => Some(QuestionView::connect()),
             FormKind::ForwardPort(target) => Some(QuestionView::forward_port(target.as_str())),
             FormKind::GoToRevision => Some(QuestionView::go_to_revision()),
@@ -204,6 +207,39 @@ impl App {
     /// 提交开始（这时「基于」不能改）。
     pub(in crate::app) fn open_branch_dialog(&mut self, from: Option<String>, at: Option<String>) {
         self.open_form_dialog(FormKind::Branch { at }, from);
+    }
+
+    /// 打开新建标签对话框：在提交 `at` 上建标签（来自日志中提交的右键菜单），填名称和可不填的
+    /// 说明。
+    pub(in crate::app) fn open_tag_dialog(&mut self, at: String) {
+        if self.overlays.form_dialog.is_some() {
+            return;
+        }
+        self.show_form_dialog(FormKind::Tag { at }, ref_name_field(), DialogPart::Branch);
+        if let Some(dialog) = &mut self.overlays.form_dialog {
+            dialog.second = TextField::default();
+        }
+    }
+
+    /// 按名称 `name` 说明新建标签对话框能不能创建：名称不能含空白或以 `-` 开头，也不能已经有了。
+    fn tag_plan(&self, name: &str) -> FormPlan {
+        let name = name.trim();
+        let problem = if invalid_revision(name) {
+            Some(t!("git-tag-new-invalid"))
+        } else if self.git.tags.iter().any(|tag| tag == name) {
+            Some(t!("git-tag-new-exists"))
+        } else {
+            None
+        };
+        FormPlan {
+            enabled: !name.is_empty() && problem.is_none(),
+            problem: problem.map(str::to_owned),
+            problem_in: None,
+            confirm: t!("git-form-create"),
+            base: String::new(),
+            base_enabled: false,
+            dir: None,
+        }
     }
 
     /// 打开推送对话框，列出 `preview` 中会送出的提交。
@@ -519,6 +555,7 @@ impl App {
             FormKind::Remote { editing } => {
                 self.remote_plan(editing.as_deref(), dialog.name.text(), dialog.second.text())
             }
+            FormKind::Tag { .. } => self.tag_plan(dialog.name.text()),
             FormKind::Connect => self.connect_plan(dialog),
             FormKind::ForwardPort(_) => self.forward_port_plan(dialog),
             FormKind::Transfer(form) => self.transfer_plan(dialog, form),
@@ -864,6 +901,11 @@ impl App {
             }
             FormKind::Rebase(_) => self.submit_rebase(),
             FormKind::Remote { editing } => self.submit_remote(editing),
+            FormKind::Tag { at } => {
+                let name = dialog.name.text().to_owned();
+                let message = dialog.second.text().to_owned();
+                self.git_new_tag(&name, &message, at);
+            }
         }
         // 已发起 git 操作时，待其完成后再关闭（[`App::form_operation_done`]），期间按钮显示
         // 「正在创建…」；未发起操作（上一个操作未完成、直接打开已有的工作树）时不等待。
