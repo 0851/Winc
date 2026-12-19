@@ -284,7 +284,7 @@ impl App {
 
     /// 鼠标滚轮滚动一格的距离（逻辑像素），依次为横向和竖直。
     ///
-    /// - 终端中为 3 行：每行作为一次滚轮事件发给终端中的程序。
+    /// - 终端中为 3 行；程序开启鼠标上报时为 1 行，每格发送一次滚轮上报，由程序决定滚动距离。
     /// - macOS 上为 3 行（`WHEEL_LINES`）：系统按滚动的速度增加每格的行数。
     /// - Windows 上为系统设置的行数；设置为一次滚动一屏时为编辑区的一屏。
     /// - 以上两者每行一个编辑区的行高；横向按同样的字符数，每个字符一个字符宽度。
@@ -292,9 +292,16 @@ impl App {
     pub(in crate::app) fn wheel_step(&self) -> (f32, f32) {
         let (x, y) = self.pointer.mouse;
         if self.terminal_contains(x, y) {
+            let lines = if self.scroll_target_at(x, y) == ScrollTarget::Terminal
+                && self.terminal_reports_mouse_at(x, y)
+            {
+                1.0
+            } else {
+                3.0
+            };
             return (
-                self.metrics.terminal_cell * 3.0,
-                self.fonts.terminal_line_height * 3.0,
+                self.metrics.terminal_cell * lines,
+                self.fonts.terminal_line_height * lines,
             );
         }
         #[cfg(any(windows, target_os = "macos"))]
