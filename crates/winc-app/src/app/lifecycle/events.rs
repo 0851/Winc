@@ -430,6 +430,7 @@ impl App {
                 if restoring {
                     self.ensure_restored_size();
                 }
+                let prev_w = self.layout.window.w;
                 let rescaled = self.frame.renderer.as_mut().is_some_and(|renderer| {
                     let before = renderer.scale();
                     renderer.resize();
@@ -438,6 +439,12 @@ impl App {
                 if rescaled {
                     self.measure_fonts();
                 }
+                let next_w = self
+                    .frame
+                    .renderer
+                    .as_ref()
+                    .map_or(prev_w, |renderer| renderer.logical_size().0);
+                self.note_window_resize(prev_w, next_w, Instant::now());
                 self.sync_fullscreen();
                 self.sync_window_corners();
 
@@ -1179,6 +1186,7 @@ impl App {
         earliest(&mut wake, self.file_hover_tick(now));
 
         earliest(&mut wake, self.window_frame_tick(now));
+        earliest(&mut wake, self.window_resize_tick(now));
 
         earliest(&mut wake, self.backup_tick(now));
 

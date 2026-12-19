@@ -7,6 +7,7 @@ use winit::dpi::{LogicalPosition, PhysicalPosition, PhysicalSize, Position};
 use winit::event_loop::ActiveEventLoop;
 
 use crate::app::App;
+use crate::app::terminal::RESIZE_SETTLE;
 
 /// 窗口内容区的默认宽度（逻辑像素）。
 pub(super) const DEFAULT_WIDTH: f64 = 1280.0;
@@ -340,6 +341,27 @@ impl App {
         self.window.frame_due = None;
         self.note_window_frame();
         self.persist_window_frame();
+        None
+    }
+
+    /// 窗口逻辑宽度在 `now` 从 `prev_w` 变为 `next_w`：超过 `LIVE_WRAP_CHARS` 的文件延后到宽度
+    /// 稳定满 [`RESIZE_SETTLE`] 之后再自动换行。
+    pub(in crate::app) fn note_window_resize(&mut self, prev_w: f32, next_w: f32, now: Instant) {
+        if prev_w > 0.0 && (next_w - prev_w).abs() > 0.5 {
+            self.window.resize_due = Some(now + RESIZE_SETTLE);
+        }
+    }
+
+    /// 到达窗口拖动防抖截止时刻后解除延后并按最终宽度重排；返回下一次唤醒时刻。
+    pub(in crate::app) fn window_resize_tick(&mut self, now: Instant) -> Option<Instant> {
+        let due = self.window.resize_due?;
+        if now < due {
+            return Some(due);
+        }
+        self.window.resize_due = None;
+        self.relayout();
+        self.clamp_scroll();
+        self.request_redraw();
         None
     }
 
