@@ -199,8 +199,6 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
         // 常见语言画缩写；JSX、TSX 与 JS、TS 用同一个缩写，改用青绿色与纯 JS、TS 区分。
         "py" | "pyi" | "pyw" | "pyx" | "ipynb" => (Letters("PY"), PYTHON),
         "rs" => (Letters("RS"), RUST),
-        // Nova（.nv 源文件、.nvm 模块、.nvc 编译模块）：没有缩写记号，用代码记号 <> 与 HTML、Jinja 同一配色。
-        "nv" | "nvm" | "nvc" => (Code, ORANGE),
         "js" | "mjs" | "cjs" => (Letters("JS"), [0xE6C35C, 0x9A7A0E]),
         "jsx" => (Letters("JS"), REACT),
         "ts" | "mts" | "cts" => (Letters("TS"), [0x6C9FE0, 0x2D62B0]),
@@ -256,6 +254,7 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
         "gd" | "gdshader" | "v" | "vh" | "sv" | "svh" | "vhd" | "vhdl" | "dts" | "dtsi" => {
             (Code, TEAL)
         }
+        "nv" | "nvm" | "nvc" => (Code, ORANGE),
         // 用文字写的图：Mermaid、PlantUML、Graphviz、D2。
         "mmd" | "mermaid" | "puml" | "plantuml" | "dot" | "gv" | "d2" => (Code, TEAL),
 
