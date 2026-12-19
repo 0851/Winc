@@ -97,3 +97,33 @@ fn renaming_a_split_terminal_survives_repainting_the_other_pane() {
     assert_eq!(titles, [Some("session"), Some("server")]);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn terminal_wheel_steps_one_line_when_reporting_mouse() {
+    use winc_pty::protocol::Modes;
+    use winit::event::{MouseScrollDelta, TouchPhase};
+    use winit::keyboard::ModifiersState;
+
+    let (mut app, dir, _) = terminal_app("terminal-wheel-mouse-report");
+    let line = app.fonts.terminal_line_height;
+    let grid = app.terminal_grid();
+    app.pointer.mouse = (grid.x + 2.0, grid.y + 2.0);
+
+    // 未开启鼠标上报（包括备用屏方向键回退）保持每格 3 行。
+    app.terminal.tabs[0].modes = Modes(Modes::ALT_SCREEN | Modes::ALT_SCROLL);
+    assert_eq!(app.wheel_step().1, line * 3.0);
+
+    // 开启鼠标上报时每格 1 行，半格滚动只累计 0.5 而不是 1.5。
+    app.terminal.tabs[0].modes = Modes(Modes::MOUSE_PRESS | Modes::MOUSE_SGR);
+    assert_eq!(app.wheel_step().1, line);
+    app.on_wheel_event(MouseScrollDelta::LineDelta(0.0, -0.5), TouchPhase::Moved);
+    assert_eq!(app.terminal.tabs[0].scroll_rest, -0.5);
+    app.on_wheel_event(MouseScrollDelta::LineDelta(0.0, -0.5), TouchPhase::Moved);
+    assert_eq!(app.terminal.tabs[0].scroll_rest, 0.0);
+
+    // 按住 Shift 绕过鼠标上报，恢复每格 3 行。
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    assert_eq!(app.wheel_step().1, line * 3.0);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
