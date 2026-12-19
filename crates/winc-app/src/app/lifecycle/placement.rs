@@ -26,6 +26,9 @@ const DEFAULT_SHARE: f64 = 0.9;
 /// 取 128。
 const VISIBLE_MARGIN: f64 = 128.0;
 
+/// 窗口宽度连续变化（拖动窗口边框）时延后整篇自动换行与终端重排的静止阈值。
+pub(in crate::app) const RESIZE_SETTLE: Duration = Duration::from_millis(120);
+
 /// 窗口大小或位置最后一次变化之后，等待多久再记录窗口的大小和位置；Windows 上不等待（见
 /// [`App::window_frame_changed`]）。
 ///
@@ -340,6 +343,35 @@ impl App {
         self.window.frame_due = None;
         self.note_window_frame();
         self.persist_window_frame();
+        None
+    }
+
+    /// 记录窗口逻辑宽度在 `now` 发生了变化：连续变化时延后整篇自动换行，静止满
+    /// [`RESIZE_SETTLE`] 后再按最终宽度重排；静止后的单次变化（如最大化/还原）立即生效。
+    pub(in crate::app) fn note_window_resize(&mut self, prev_w: f32, next_w: f32, now: Instant) {
+        if prev_w <= 0.0 || (next_w - prev_w).abs() <= 0.5 {
+            return;
+        }
+        if self
+            .window
+            .last_resize
+            .is_some_and(|prev| now.saturating_duration_since(prev) <= RESIZE_SETTLE)
+        {
+            self.window.resize_due = Some(now + RESIZE_SETTLE);
+        }
+        self.window.last_resize = Some(now);
+    }
+
+    /// 到达窗口拖动防抖截止时刻后解除延后并按最终宽度重排；返回下一次唤醒时刻。
+    pub(in crate::app) fn window_resize_tick(&mut self, now: Instant) -> Option<Instant> {
+        let due = self.window.resize_due?;
+        if now < due {
+            return Some(due);
+        }
+        self.window.resize_due = None;
+        self.relayout();
+        self.clamp_scroll();
+        self.request_redraw();
         None
     }
 

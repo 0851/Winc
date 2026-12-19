@@ -117,9 +117,10 @@ impl App {
         self.layout.editor.w <= 0.0
     }
 
-    /// 文本区宽度是否正在逐帧变化：侧栏或终端面板的动画进行中，或正在拖动两者的分隔条。
+    /// 文本区宽度是否正在逐帧变化：侧栏或终端面板的动画进行中、正在拖动分隔条，或正在连续拖动窗口。
     pub(in crate::app) fn text_width_changing(&self) -> bool {
-        self.panels.sidebar.motion.is_some()
+        self.window.resize_due.is_some()
+            || self.panels.sidebar.motion.is_some()
             || self.terminal.primary.motion.is_some()
             || self.terminal.primary.grow.is_some()
             || self.terminal.other.motion.is_some()

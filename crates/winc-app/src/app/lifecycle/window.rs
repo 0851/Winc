@@ -864,6 +864,10 @@ pub struct WindowState {
     pub(crate) frame: Option<winc_config::WindowFrame>,
     /// 下一次记录 `frame` 的时刻（见 `App::window_frame_tick`）；没有待记录的变化时为 `None`。
     pub(in crate::app) frame_due: Option<Instant>,
+    /// 上一次窗口逻辑宽度变化的时刻，用于区分单次改变大小与连续拖动边框。
+    pub(in crate::app) last_resize: Option<Instant>,
+    /// 连续改变窗口宽度时延后整篇自动换行的截止时刻（见 `App::window_resize_tick`）。
+    pub(in crate::app) resize_due: Option<Instant>,
     /// 最近一次已写入状态文件的（目录键，窗口位置与最大化状态），避免未变化时重复写盘。
     pub(in crate::app) persisted_frame: Option<(Option<PathBuf>, winc_config::WindowFrame)>,
     /// 窗口是否完全不可见（被遮挡、最小化或位于其他桌面）；不可见时不绘制，窗口画面标记为可清除。
@@ -913,6 +917,8 @@ impl Default for WindowState {
             settings_only: false,
             frame: None,
             frame_due: None,
+            last_resize: None,
+            resize_due: None,
             persisted_frame: None,
             occluded: false,
             minimized: false,
@@ -1058,5 +1064,43 @@ mod tests {
         // Repeated occlusion events while already reclaimed do not re-arm the timer.
         app.set_occluded(true);
         assert_eq!(app.window.unseen_reclaim, UnseenReclaim::Reclaimed);
+    }
+
+    #[test]
+    fn continuous_window_resize_defers_word_wrap_until_settle() {
+        let config = winc_config::Config {
+            word_wrap: Some(true),
+            ..Default::default()
+        };
+        let mut app = App::for_test(winc_editor::Editor::default(), config);
+        app.new_file();
+        let resize = |app: &mut App, w: f32| {
+            app.layout.editor = Rect::new(0.0, 0.0, w, 600.0);
+            app.layout.text = Rect::new(40.0, 0.0, w - 40.0, 600.0);
+            app.sync_wrap();
+            app.editor.active().unwrap().wrap_width()
+        };
+        let initial = resize(&mut app, 1000.0);
+        assert!(initial.is_some());
+
+        // 单次缩放（如最大化/还原）立即按新宽度换行。
+        let t0 = Instant::now();
+        app.note_window_resize(1000.0, 800.0, t0);
+        assert!(!app.text_width_changing());
+        let after_first = resize(&mut app, 800.0);
+        assert_ne!(after_first, initial);
+
+        // 连续拖动边框在静止阈值内延后重排，到期后恢复按最终宽度换行。
+        let t1 = t0 + Duration::from_millis(16);
+        app.note_window_resize(800.0, 600.0, t1);
+        assert!(app.text_width_changing());
+        assert_eq!(resize(&mut app, 600.0), after_first);
+
+        let due = app
+            .window_resize_tick(t1 + Duration::from_millis(50))
+            .unwrap();
+        assert_eq!(app.window_resize_tick(due), None);
+        assert!(!app.text_width_changing());
+        assert_ne!(resize(&mut app, 600.0), after_first);
     }
 }
