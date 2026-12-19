@@ -36,6 +36,23 @@ fn settle(app: &mut App, done: impl Fn(&App) -> bool) {
 }
 
 #[test]
+fn an_unreachable_repository_keeps_its_draft() {
+    let mut app = blank_app(false);
+    let target = winc_backend::Target::new("git-unreachable").unwrap();
+    let root = winc_backend::virtual_path(&target, b"/project");
+    app.editor.open_folder_later(&root).unwrap();
+    app.config.git_enabled = Some(true);
+    app.git.repositories.push(root.clone());
+    app.git.root = Some(root.clone());
+    app.git.commit.message.set_text("写了一半");
+
+    app.git_rediscover();
+    assert_eq!(app.git.repositories, std::slice::from_ref(&root));
+    assert_eq!(app.git.root, Some(root));
+    assert_eq!(app.git.commit.message.text(), "写了一半");
+}
+
+#[test]
 fn nested_repositories_join_the_list_and_are_not_the_parent_s_changes() {
     let dir = search_folder("git-repo-list-nested");
     let Some(outer) = repo_at(&dir) else {

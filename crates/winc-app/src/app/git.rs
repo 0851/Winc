@@ -162,8 +162,8 @@ struct Refs {
 /// 每个位置运行一次 `git status`；该上限避免包含大量仓库的目录在后台占用过多进程。
 const SUMMARY_REPOSITORIES: usize = 32;
 
-/// 后台深层查找的结果：（查找的目录，找到的仓库）。
-type ScannedRepositories = (PathBuf, Vec<PathBuf>);
+/// 后台查找的目录、找到的仓库和确认已不存在的仓库。
+type ScannedRepositories = (PathBuf, Vec<PathBuf>, Vec<PathBuf>);
 /// 等着确认的推送：要做的推送、推送的源、会送出的提交和实际推到的目标。
 pub struct PushPreview {
     pub intent: commit::PushIntent,
@@ -291,7 +291,7 @@ pub(crate) struct GitState {
     scanned: Arc<Mutex<Option<ScannedRepositories>>>,
     /// 正在运行的深层查找；重新查找时取消。
     scan_running: Option<Cancel>,
-    /// 没有当前仓库时，查找进行期间是否又报告了 `.git` 的出现或重新扫描；查找结束后再查找一次。
+    /// 查找期间是否收到新的仓库变化通知，结束后合并检查一次。
     scan_again: bool,
     /// 共用的 `git`（[`SharedGit`]），第一次使用时在后台查找。
     pub(super) tool: SharedGit,
@@ -600,7 +600,7 @@ impl App {
     }
 
     /// 目录监视中只有索引或工作区文件变化时刷新状态，引用或配置变化时一并读取分支。
-    /// 没有当前仓库或当前仓库已删除时改为重新查找仓库。
+    /// 仓库根目录或其上级目录变化时核对仓库，确认仓库消失后重新查找。
     ///
     /// 是否被忽略以 `git` 上次给出的忽略列表为准（[`GitState::is_ignored`]）。该列表只含未跟踪的
     /// 路径，因此已跟踪的文件即使匹配忽略规则，其改动仍然触发刷新。不在列表中的新文件触发一次
@@ -614,21 +614,19 @@ impl App {
             repository,
             git_config,
         } = *changes;
+        if !self.git_enabled() {
+            return;
+        }
         // 没有当前仓库时，只有 `.git` 本身出现或重新扫描才可能多出仓库；其余的 `git` 变化来自
         // 查找范围之外的仓库（依赖目录中的仓库等），不重新查找。更深的仓库由后台查找加入。
-        let found = match self.git.root {
-            None => rescan || repository,
-            Some(_) => rescan || git,
-        };
-        if found && self.git_enabled() && self.git_root_stale() {
-            // 查找进行期间的通知合并为查找结束后的一次。
-            if self.git.root.is_none() && self.git_scanning() {
-                self.git.scan_again = true;
-                return;
+        if self.git.root.is_none() {
+            if rescan || repository {
+                self.git_find_first();
             }
-            self.git_rediscover();
-            self.git_scan_repositories();
             return;
+        }
+        if self.git_repositories_changed(changes) {
+            self.git_rediscover();
         }
         let Some(root) = self.git.root.as_deref() else {
             return;
