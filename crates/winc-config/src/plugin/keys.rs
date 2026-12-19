@@ -105,8 +105,18 @@ pub const SNIPPET_FILE_FIELDS: &[&str] = &["language", "path"];
 pub const SNIPPET_ANY_LANGUAGE: &[&str] = &["*"];
 
 /// 快捷键条目的键。
-pub const KEYBINDING_FIELDS: &[&str] =
-    &["command", "snippet", "language", "key", "platforms", "when"];
+pub const KEYBINDING_FIELDS: &[&str] = &[
+    "command",
+    "snippet",
+    "steps",
+    "language",
+    "key",
+    "platforms",
+    "when",
+];
+
+/// 快捷键中单个步骤可用的键。
+pub const STEP_FIELDS: &[&str] = &["command", "snippet"];
 
 /// 命令条目的键。
 pub const COMMAND_FIELDS: &[&str] = &[

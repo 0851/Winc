@@ -619,6 +619,11 @@ impl Action {
         ACTIONS.iter().copied().find(|action| action.id() == id)
     }
 
+    /// 按插件快捷键的作用范围查找编辑区可用的内置命令。
+    pub(crate) fn editor_step(id: &str) -> Option<Action> {
+        Self::from_id(id).filter(|action| action.unbound_scope().covers(Context::Editor))
+    }
+
     /// 返回没有预设快捷键时，自定义绑定的生效范围。
     pub(crate) fn unbound_scope(self) -> super::When {
         match self {

@@ -231,6 +231,7 @@ config-plugin-not-svg = { $key } must be an SVG file
 config-plugin-built-in-language = { $key } is { $value }, which is a built-in language. Add file types to it with "language" instead of "id"
 config-plugin-not-built-in-language = { $key } is { $value }, which isn’t a built-in language. "extends" takes the id of a built-in language
 config-plugin-bad-target = { $key } is { $value }, expected a command id, "snippet:<plugin id>.<name>" or "dialog:<plugin id>.<dialog id>"
+config-plugin-step-target = { $key } is { $value }, expected an editor command or "snippet:<plugin id>.<name>"
 config-plugin-unknown-command = { $key } is { $value }, which is neither a built-in command nor a command of this plugin
 config-plugin-unknown-install = { $key } is { $value }, which is not a command of this plugin
 config-plugin-unknown-dialog = { $key } is { $value }, which isn’t a dialog of this plugin

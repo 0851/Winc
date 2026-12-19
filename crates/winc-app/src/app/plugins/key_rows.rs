@@ -92,7 +92,7 @@ pub(super) enum Assigned {
     Target(String),
     /// 内置命令，不能在页面中修改，参数是声明快捷键的插件。
     Action(usize, Action),
-    /// 内联片段，不能在页面中修改，参数是声明快捷键的插件和它在 `keybindings` 中的位置。
+    /// 内联片段或多步操作，不能在页面中修改，参数是声明快捷键的插件和它在 `keybindings` 中的位置。
     Inline(usize, usize),
 }
 
@@ -132,6 +132,21 @@ fn row_title(name: &str, title: &str) -> Arc<str> {
 /// 插件快捷键指向内联片段时的标题。
 fn inline_title() -> &'static str {
     t!("completion-kind-snippet")
+}
+
+/// 按执行顺序列出各步的标题，命名片段由调用方按可用的插件信息查找。
+pub(super) fn steps_title(steps: &[KeybindingTarget], snippet: impl Fn(&str) -> String) -> String {
+    steps
+        .iter()
+        .map(|step| match step {
+            KeybindingTarget::Command(id) => Action::editor_step(id)
+                .map_or_else(|| id.clone(), |action| action.title().to_owned()),
+            KeybindingTarget::NamedSnippet(id) => snippet(id),
+            KeybindingTarget::InlineSnippet(_) => inline_title().to_owned(),
+            KeybindingTarget::Dialog(_) | KeybindingTarget::Steps(_) => step.id().to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join(t!("settings-list-separator"))
 }
 
 /// 一个插件的行：先是清单中的命令，其后是快捷键依次指向的片段、对话框和不能修改的键，最后
@@ -266,8 +281,13 @@ pub(super) fn collect<'a>(
                     let title = row_title(name, action.title());
                     builder.fixed(index, title, action.unbound_scope(), &[*keys], true);
                 }
-                &Assigned::Inline(from, _) if from == index => {
-                    let title = row_title(name, inline_title());
+                &Assigned::Inline(from, row) if from == index => {
+                    let title = match &plugin.keybindings[row].target {
+                        KeybindingTarget::Steps(steps) => {
+                            row_title(name, &steps_title(steps, title_of))
+                        }
+                        _ => row_title(name, inline_title()),
+                    };
                     builder.fixed(index, title, When::Editor, &[*keys], false);
                 }
                 _ => {}
@@ -361,6 +381,10 @@ pub(super) fn manifest_rows(index: usize, plugin: &Plugin, config: &Config) -> V
             }
             KeybindingTarget::NamedSnippet(id) | KeybindingTarget::Dialog(id) if own(id) => {
                 builder.target(index, row_title(name, &short(id)), id, &[keys]);
+            }
+            KeybindingTarget::Steps(steps) => {
+                let title = row_title(name, &steps_title(steps, short));
+                builder.fixed(index, title, When::Editor, &[keys], false);
             }
             KeybindingTarget::InlineSnippet(_) => {
                 let title = row_title(name, inline_title());

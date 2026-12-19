@@ -231,6 +231,7 @@ config-plugin-not-svg = { $key }須為 SVG 檔案
 config-plugin-built-in-language = { $key }的值 { $value } 是內建語言，為內建語言新增檔案型別請用「language」而不是「id」
 config-plugin-not-built-in-language = { $key }的值 { $value } 不是內建語言，「extends」只能填寫內建語言的標識
 config-plugin-bad-target = { $key }的值 { $value } 無效，須為命令標識、"snippet:<外掛標識>.<名稱>" 或 "dialog:<外掛標識>.<對話方塊標識>"
+config-plugin-step-target = { $key }的值 { $value } 無效，須為編輯器命令或 "snippet:<外掛標識>.<名稱>"
 config-plugin-unknown-command = { $key }的值 { $value } 既不是內建命令，也不是此外掛的命令
 config-plugin-unknown-install = { $key }的值 { $value } 不是此外掛的命令
 config-plugin-unknown-dialog = { $key }的值 { $value } 不是此外掛的對話方塊
