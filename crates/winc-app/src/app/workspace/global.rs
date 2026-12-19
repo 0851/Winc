@@ -24,6 +24,7 @@ mod open;
 mod replace;
 mod tree;
 
+pub(in crate::app::workspace) use export::{EXPORT_MAX_FILE_BYTES, EXPORT_MAX_TOTAL_BYTES};
 pub use motion::ResultMotion;
 use replace::ReplaceTally;
 pub(crate) use tree::{ResultLayout, ResultTree};
@@ -56,6 +57,9 @@ impl ResultRow {
         }
     }
 }
+
+/// 单个未打开文件的后台替换任务：记录文件路径与完成通知通道。
+type RowReplace = (PathBuf, mpsc::Receiver<(PathBuf, Result<usize, String>)>);
 
 /// 全局搜索面板的状态。
 pub struct GlobalSearch {
@@ -117,8 +121,8 @@ pub struct GlobalSearch {
     pub browse: Option<(Instant, bool)>,
     /// 正在后台写回磁盘的跨文件替换：接收统计结果的通道，以及开始替换时结果列表中的总处数。
     replacing: Option<(mpsc::Receiver<ReplaceTally>, usize)>,
-    /// 正在后台替换的单个未打开文件：每个文件一个通道，接收路径和替换的处数（或失败的原因）。
-    row_replacing: Vec<mpsc::Receiver<(PathBuf, Result<usize, String>)>>,
+    /// 正在后台替换的单个未打开文件：记录路径与接收通道，防止同一文件并发读写或与全部替换冲突。
+    row_replacing: Vec<RowReplace>,
     /// 展开后的结果行；结果、显示方式或折叠状态变化时重新生成。
     rows: Vec<ResultRow>,
     /// 生成 `rows` 时结果的版本号和显示方式。

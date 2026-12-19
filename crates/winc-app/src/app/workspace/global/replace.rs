@@ -44,7 +44,7 @@ impl App {
     pub(in crate::app) fn ask_replace_all(&mut self) {
         let g = &self.panels.global;
 
-        if g.replacing.is_some() {
+        if g.replacing.is_some() || !g.row_replacing.is_empty() {
             self.flash(t!("workspace-replace-all-busy"));
         } else if g.due.is_some() || g.engine.is_running() {
             self.flash(t!("workspace-replace-all-searching"));
@@ -112,6 +112,10 @@ impl App {
     /// 否则在状态栏说明原因，不替换用户未确认的结果。
     pub(in crate::app) fn replace_all_confirmed(&mut self, total: usize) {
         let g = &self.panels.global;
+        if g.replacing.is_some() || !g.row_replacing.is_empty() {
+            self.flash(t!("workspace-replace-all-busy"));
+            return;
+        }
         if g.due.is_some() || g.engine.is_running() || g.engine.total() != total {
             self.flash(t!("workspace-replace-all-changed"));
             return;
@@ -174,7 +178,7 @@ impl App {
         self.panels
             .global
             .row_replacing
-            .retain(|receiver| match receiver.try_recv() {
+            .retain(|(_, receiver)| match receiver.try_recv() {
                 Ok(done) => {
                     rows.push(done);
                     false
@@ -256,6 +260,10 @@ impl App {
     /// 替换第 `index` 个结果行：目录行替换其中各个文件剩余的全部匹配，文件行替换该文件中剩余的
     /// 全部匹配，匹配行只替换这一处。
     pub(super) fn replace_row(&mut self, index: usize) {
+        if self.panels.global.replacing.is_some() {
+            self.flash(t!("workspace-replace-all-busy"));
+            return;
+        }
         let Some(&row) = self.panels.global.rows().get(index) else {
             return;
         };
@@ -298,12 +306,25 @@ impl App {
                 self.panels.global.engine.remove_file(&path);
                 return;
             }
+            if self
+                .panels
+                .global
+                .row_replacing
+                .iter()
+                .any(|(busy, _)| busy == &path)
+            {
+                self.flash(t!("workspace-replace-all-busy"));
+                return;
+            }
             match m {
                 None => self.panels.global.engine.remove_file(&path),
                 Some(m) => self.panels.global.engine.remove_match(&path, m),
             }
             let (sender, receiver) = mpsc::channel();
-            self.panels.global.row_replacing.push(receiver);
+            self.panels
+                .global
+                .row_replacing
+                .push((path.clone(), receiver));
             let (query, replacement) = (query.clone(), replacement.to_owned());
             self.spawn_then(UserEvent::Replaced, move || {
                 let result = replace_in_file(&path, &query, &replacement, &matches);
@@ -359,17 +380,83 @@ impl App {
 
                 // 替换后原位置上是下一处匹配；该文件的匹配都已替换时，
                 // 原位置可能是下一个文件的文件行。
-                match self.panels.global.selected_row() {
-                    Some(i) if matches!(self.panels.global.rows()[i], ResultRow::Match(..)) => {
-                        self.open_result(i, false, false);
+                if let Some(i) = self.panels.global.selected_row() {
+                    if let ResultRow::Match(f, _) = self.panels.global.rows()[i] {
+                        let g = &self.panels.global;
+                        let writing = g.engine.results.get(f).is_some_and(|file| {
+                            g.row_replacing.iter().any(|(busy, _)| busy == &file.path)
+                        });
+                        if !writing {
+                            self.open_result(i, false, false);
+                        }
+                    } else {
+                        self.next_result(false);
                     }
-                    Some(_) => self.next_result(false),
-                    None => {}
                 }
             }
             _ => self.next_result(false),
         }
 
         self.set_focus(focus);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_replace_blocks_concurrent_writes_and_line_text_skips_remote() {
+        let dir = std::env::temp_dir().join(format!("winc-replace-guard-{}", std::process::id()));
+        let _ = winc_backend::fs::remove_all(&dir);
+        winc_backend::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("multi.txt");
+        winc_backend::fs::write(&target, b"alpha one\nalpha two\n").unwrap();
+
+        let mut editor = winc_editor::Editor::default();
+        editor.open_folder(&dir).unwrap();
+        let mut app = App::for_test(editor, winc_config::Config::default());
+        assert_eq!(app.line_text(Path::new("ssh://host/file.txt"), 0), None);
+        assert_eq!(app.line_text(&target, 0).as_deref(), Some("alpha one"));
+
+        app.show_global_search(true, Some("alpha".into()));
+        app.panels.global.replace.set_text("beta");
+        app.run_global_search();
+        while app.panels.global.engine.is_running() {
+            app.panels.global.engine.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.panels.global.engine.poll();
+        app.panels.global.sync_rows();
+        assert_eq!(app.panels.global.engine.total(), 2);
+
+        let match_row = app
+            .panels
+            .global
+            .rows()
+            .iter()
+            .position(|r| matches!(r, ResultRow::Match(..)))
+            .unwrap();
+        let path = app.panels.global.engine.results[0].path.clone();
+        let (tx, rx) = mpsc::channel();
+        app.panels.global.row_replacing.push((path, rx));
+        app.panels.global.select_row(match_row);
+        app.replace_from_field();
+        app.ask_replace_all();
+        assert_eq!(app.panels.global.engine.total(), 2);
+        assert!(app.editor.documents.is_empty());
+        assert_eq!(
+            winc_backend::fs::read_to_string(&target).unwrap(),
+            "alpha one\nalpha two\n"
+        );
+
+        drop(tx);
+        app.poll_replace_all();
+        app.replace_from_field();
+        assert_eq!(
+            winc_backend::fs::read_to_string(&target).unwrap(),
+            "beta one\nalpha two\n"
+        );
+        let _ = winc_backend::fs::remove_all(&dir);
     }
 }
