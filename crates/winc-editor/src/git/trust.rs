@@ -282,10 +282,16 @@ fn config_file(path: PathBuf) -> Option<Option<Vec<u8>>> {
     }
 }
 
+/// 远端仓库配置与 hooks 检查结果的缓存有效期：避免每次 `git status` 都额外产生多轮 SSH 往返。
+const REMOTE_INSPECTION_TTL: Duration = Duration::from_secs(30);
+
 /// 各仓库的配置检查结果和信任状态，[`Git`] 的各个副本共用。
 #[derive(Debug, Default)]
 pub(super) struct Trust {
     configs: HashMap<PathBuf, ConfigSnapshot>,
+    /// 远端仓库最近一次完整检查结果（时间、风险摘要、用户邮箱），由 [`Git::invalidate_inspection`]
+    /// 或超时失效。
+    remote_inspections: HashMap<PathBuf, (Instant, Arc<Risks>, String)>,
     /// 最近一次检查出的 [`Risks`]，按仓库根目录。
     risks: HashMap<PathBuf, Arc<Risks>>,
     /// 用户信任的仓库和当时记下的 [`Risks::fingerprint`]。
@@ -310,13 +316,30 @@ impl Git {
             .map(|(risks, _)| risks)
     }
 
+    /// 使仓库 `root` 缓存的配置与风险检查失效（例如 `.git/config` 变更或手动完整刷新时）。
+    pub fn invalidate_inspection(&self, root: &Path) {
+        let mut trust = self.lock();
+        trust.configs.remove(root);
+        trust.remote_inspections.remove(root);
+    }
+
     /// 状态查询复用同一次配置读取中的用户邮箱，后面的范围覆盖前面的范围。
     pub(super) fn inspect_with(
         &self,
         root: &Path,
         cancel: &Cancel,
     ) -> Result<(Arc<Risks>, String), String> {
-        let (common, stdout) = if winc_backend::is_remote(root) {
+        let remote = winc_backend::is_remote(root);
+        if remote {
+            let mut trust = self.lock();
+            if let Some((read, risks, email)) = trust.remote_inspections.get(root)
+                && read.elapsed() < REMOTE_INSPECTION_TTL
+            {
+                return Ok((risks.clone(), email.clone()));
+            }
+            trust.remote_inspections.remove(root);
+        }
+        let (common, stdout) = if remote {
             let (common, result) = crate::background::both(
                 true,
                 || git_common_dir(root),
@@ -339,12 +362,22 @@ impl Git {
             hooks.as_deref(),
             home.as_deref(),
         ));
-        self.lock().risks.insert(root.to_path_buf(), risks.clone());
         let email = scoped_entries(&stdout)
             .filter_map(|(_, entry)| entry.strip_prefix(b"user.email\n"))
             .last()
             .unwrap_or_default();
-        Ok((risks, String::from_utf8_lossy(email).trim().to_lowercase()))
+        let email = String::from_utf8_lossy(email).trim().to_lowercase();
+        {
+            let mut trust = self.lock();
+            trust.risks.insert(root.to_path_buf(), risks.clone());
+            if remote && !cancel.is_cancelled() {
+                trust.remote_inspections.insert(
+                    root.to_path_buf(),
+                    (Instant::now(), risks.clone(), email.clone()),
+                );
+            }
+        }
+        Ok((risks, email))
     }
 
     fn config_files(&self, root: &Path, common: &Path, dir: &Path) -> Option<ConfigFiles> {
