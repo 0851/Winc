@@ -169,8 +169,13 @@ impl App {
     /// 最小化时暂停显示链接：Windows 上显示链接仍随合成器的刷新回调，最小化期间不绘制，没有
     /// 一帧会将其暂停。
     pub(super) fn note_minimized(&mut self) -> bool {
-        let size = (self.window.handle.as_ref()).map(|window| window.inner_size());
-        self.window.minimized = size.is_some_and(|size| size.width == 0 || size.height == 0);
+        // Windows 上最小化的窗口内容区可能不为 0，按系统报告的状态判断。
+        self.window.minimized = self.window.handle.as_ref().is_some_and(|window| {
+            let size = window.inner_size();
+            size.width == 0
+                || size.height == 0
+                || (cfg!(windows) && window.is_minimized() == Some(true))
+        });
         #[cfg(any(target_os = "macos", windows))]
         if self.window.minimized
             && let Some(link) = &mut self.frame.display_link

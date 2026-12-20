@@ -416,22 +416,25 @@ impl App {
         }
     }
 
-    /// 窗口从最小化还原后内容区小于最小尺寸时，恢复到记录的大小（见 [`restored_size`]）。
+    /// 窗口从最小化还原后内容区小于最小尺寸时，恢复到记录的大小（见 [`restored_size`]），返回是否
+    /// 请求了新的大小。
     ///
     /// winit 不将 `WM_WINDOWPOSCHANGING` 交给系统的默认处理，最小尺寸只限制拖动边框，不限制程序
     /// 设定的大小。
     #[cfg(windows)]
-    pub(super) fn ensure_restored_size(&self) {
+    pub(super) fn ensure_restored_size(&self) -> bool {
         let Some(window) = &self.window.handle else {
-            return;
+            return false;
         };
         if window.is_maximized() || window.fullscreen().is_some() {
-            return;
+            return false;
         }
         let frame = self.window.frame.as_ref();
-        if let Some(size) = restored_size(window.inner_size(), window.scale_factor(), frame) {
-            let _ = window.request_inner_size(size);
-        }
+        let Some(size) = restored_size(window.inner_size(), window.scale_factor(), frame) else {
+            return false;
+        };
+        let _ = window.request_inner_size(size);
+        true
     }
 
     /// 计算窗口此刻的大小、位置和最大化状态（不触发延迟记录）；不记录窗口位置或窗口隐藏时为 `None`。

@@ -426,9 +426,10 @@ impl App {
                 if self.note_minimized() {
                     return;
                 }
+                // 按过小的尺寸画出的一帧会在新的大小生效前被系统拉伸到整个窗口，等新的大小再画。
                 #[cfg(windows)]
-                if restoring {
-                    self.ensure_restored_size();
+                if restoring && self.ensure_restored_size() {
+                    return;
                 }
                 let prev_w = self.layout.window.w;
                 let rescaled = self.frame.renderer.as_mut().is_some_and(|renderer| {
