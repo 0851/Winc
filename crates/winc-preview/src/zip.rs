@@ -114,6 +114,10 @@ impl<'a> Archive<'a> {
             if compressed == u32::MAX || size == u32::MAX || offset == u32::MAX {
                 return Err(Error::Unsupported);
             }
+            // 未压缩的条目按压缩后的长度复制，两个长度必须一致，解压上限才按实际写出的量计算。
+            if method == 0 && compressed != size {
+                return Err(Error::Invalid);
+            }
             let name = bytes
                 .get(at + 46..at + 46 + name_len)
                 .ok_or(Error::Invalid)?;
