@@ -30,7 +30,7 @@ impl Winc {
         let windows: Vec<_> = self
             .windows
             .iter()
-            .filter(|s| s.key != from && !s.app.is_settings_window() && !s.app.window.hidden)
+            .filter(|s| s.key != from && s.app.accepts_moved_tabs())
             .map(|s| {
                 let editor = &s.app.editor;
                 let (name, path) = if let Some(root) = editor.root() {
@@ -67,14 +67,19 @@ impl Winc {
         }
     }
 
-    /// 同时取得两个仍打开的窗口后才从来源窗口取出文档。
+    /// 同时取得两个仍打开且未处于关闭/弹窗流程中的窗口后才从来源窗口取出文档。
     pub(crate) fn move_tabs(&mut self, from: WindowKey, to: WindowKey, tabs: Vec<MovingTab>) {
-        let index = |key| {
-            self.windows
-                .iter()
-                .position(|s| s.key == key && !s.app.is_settings_window() && !s.app.window.hidden)
-        };
-        let (Some(a), Some(b)) = (index(from), index(to)) else {
+        let a = self.windows.iter().position(|s| {
+            s.key == from
+                && !s.app.is_settings_window()
+                && !s.app.window.hidden
+                && !s.app.closing_pending()
+        });
+        let b = self
+            .windows
+            .iter()
+            .position(|s| s.key == to && s.app.accepts_moved_tabs());
+        let (Some(a), Some(b)) = (a, b) else {
             return;
         };
         let Ok([source, target]) = self.windows.get_disjoint_mut([a, b]) else {

@@ -5,10 +5,11 @@ use winc_editor::Document;
 
 use crate::winc::{Handoff, MovingTab, Request, WindowKey};
 
-/// 文档 `doc` 能否移到其他窗口：有路径的文件和未命名的文档。终端、差异、日志和不对应文件的
-/// 只读标签由所在窗口管理，不能移。
+/// 文档 `doc` 能否移到其他窗口：有路径的文件和未命名的文档。终端、差异、日志、正在进行 LSP
+/// 临时重命名的文档以及不对应文件的只读标签由所在窗口管理，不能移。
 pub(in crate::app) fn movable(doc: &Document) -> bool {
-    doc.path.is_some() || (!doc.terminal && doc.title.is_none() && doc.edits_text())
+    !doc.in_provisional()
+        && (doc.path.is_some() || (!doc.terminal && doc.title.is_none() && doc.edits_text()))
 }
 
 impl App {
@@ -162,8 +163,20 @@ impl App {
         self.notify(NoticeKind::Warning, message);
     }
 
+    /// 窗口当前能否接收来自其他窗口的标签：排除设置窗口、隐藏窗口、正在等待关闭确认
+    /// 以及正打开搜索/表单/弹窗/设置界面的窗口，避免丢失未保存修改或抢夺输入焦点。
+    pub(crate) fn accepts_moved_tabs(&self) -> bool {
+        !self.is_settings_window()
+            && !self.window.hidden
+            && !self.closing_pending()
+            && !self.search_dialog.open
+            && !self.overlays.has_dialog()
+            && !self.modal_open()
+            && !self.settings.open
+    }
+
     /// 接过其他窗口移来的文档 `documents`（见 [`App::move_tabs_to_new_window`]）：依次放在前台
-    /// 窗格的最后，最后一个成为当前标签，焦点回到编辑区。
+    /// 窗格的最后，最后一个成为当前标签，恢复编辑区可见后焦点回到编辑区。
     ///
     /// 尚未读取的文档在原窗口的读取结果按原来的标识交回、不再使用，当前标签在本窗口重新读取。
     pub(crate) fn adopt_documents(&mut self, documents: Vec<Document>) {
@@ -172,6 +185,10 @@ impl App {
         }
         for document in documents {
             self.editor.adopt_document(document);
+        }
+        self.make_room_for_editor();
+        if self.git.panel.full {
+            self.toggle_git_panel_full();
         }
         self.set_focus(Focus::Editor);
         self.load_active_in_background();

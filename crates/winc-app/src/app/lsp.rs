@@ -924,6 +924,7 @@ impl App {
                     if let Some(session) = self.lsp.sessions.get_mut(&key)
                         && let Some(sent) = session.documents.get_mut(&id)
                         && sent.uri == regions.uri
+                        && !sent.version_stale(regions.version)
                         && !regressed(sent.inactive_version, regions.version)
                         && let Some(doc) = self.editor.document_mut(id)
                         && doc.set_inactive_regions(sent.server, sent.revision, regions.regions)

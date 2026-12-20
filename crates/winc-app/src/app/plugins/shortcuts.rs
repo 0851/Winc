@@ -546,6 +546,9 @@ impl App {
         let mut handled = false;
         for step in steps.iter() {
             if self.focus != Focus::Editor
+                || self.closing_pending()
+                || self.modal_open()
+                || self.overlays.has_dialog()
                 || self.editor.active().is_none_or(|doc| doc.id != id)
                 || !self.can_insert_plugin_snippet()
             {

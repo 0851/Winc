@@ -26,9 +26,9 @@ struct Anchor {
     word: Option<(usize, usize)>,
 }
 
-/// 每次悬停使用独立的接收端，收起卡片后不再接收或保留该图片。
+/// 每次悬停使用独立的接收端，收起卡片后不再接收或保留该图片；读取失败时发送 `None`。
 enum HoverImage {
-    Loading(mpsc::Receiver<Pixels>),
+    Loading(mpsc::Receiver<Option<Pixels>>),
     Ready(Pixels),
 }
 
@@ -77,12 +77,7 @@ impl HoverState {
                 && !earlier
                     .iter()
                     .filter_map(|a| a.lines.as_ref())
-                    .any(|other| {
-                        other
-                            .iter()
-                            .map(|l| &l.text)
-                            .eq(lines.iter().map(|l| &l.text))
-                    })
+                    .any(|other| other == lines)
             {
                 if self.lines.is_empty()
                     && let Some((_, _, _, display)) = &mut self.cached
@@ -372,20 +367,22 @@ impl App {
         let read = self.markdown_image_reader(path, "");
         let svg = image::is_svg(path).then(|| path.to_owned());
         winc_editor::background::spawn(move || {
-            // 位图读取器已检查文件类型和大小，直接读取文本的矢量图在此检查。
-            if let Some(path) = svg
-                && !winc_backend::fs::metadata(path)
-                    .is_ok_and(|m| m.is_file() && m.len <= image::FILE_MAX)
-            {
-                return;
-            }
-            let Ok(picture) = read() else { return };
-            let (w, h) = (picture.width as f32, picture.height as f32);
-            let ratio = (320.0 / w).min(240.0 / h).min(1.0 / picture.density as f32) * scale;
-            let pixels = picture.render(
-                (w * ratio).round().max(1.0) as u32,
-                (h * ratio).round().max(1.0) as u32,
-            );
+            let pixels = (|| {
+                // 位图读取器已检查文件类型和大小，直接读取文本的矢量图在此检查。
+                if let Some(path) = svg
+                    && !winc_backend::fs::metadata(path)
+                        .is_ok_and(|m| m.is_file() && m.len <= image::FILE_MAX)
+                {
+                    return None;
+                }
+                let picture = read().ok()?;
+                let (w, h) = (picture.width as f32, picture.height as f32);
+                let ratio = (320.0 / w).min(240.0 / h).min(1.0 / picture.density as f32) * scale;
+                Some(picture.render(
+                    (w * ratio).round().max(1.0) as u32,
+                    (h * ratio).round().max(1.0) as u32,
+                ))
+            })();
             if sender.send(pixels).is_ok()
                 && let Some(proxy) = proxy
             {
@@ -394,14 +391,17 @@ impl App {
         });
     }
 
-    /// 收下当前链接的图片。
+    /// 收下当前链接的图片；读取失败时清除加载态以恢复诊断等其他悬停提示。
     pub(in crate::app) fn poll_hover_image(&mut self) {
-        if let Some(HoverImage::Loading(receiver)) = &self.lsp.hover.image
-            && let Ok(pixels) = receiver.try_recv()
-        {
-            self.lsp.hover.image = Some(HoverImage::Ready(pixels));
-            self.request_redraw();
+        let Some(HoverImage::Loading(receiver)) = &self.lsp.hover.image else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(pixels) => self.lsp.hover.image = pixels.map(HoverImage::Ready),
+            Err(mpsc::TryRecvError::Disconnected) => self.lsp.hover.image = None,
+            Err(mpsc::TryRecvError::Empty) => return,
         }
+        self.request_redraw();
     }
 
     /// 返回图片卡片的位置及已就绪的像素，等待图片时也占用悬停位置。
@@ -991,5 +991,53 @@ mod tests {
         let second = text.find("short").unwrap();
         assert_eq!(name_range(&doc, second), Some(second..second + 5));
         assert_eq!(name_range(&doc, 0), None);
+    }
+
+    #[test]
+    fn hover_merge_keeps_distinct_links_and_failed_image_clears_loading() {
+        let link = |url: &str| {
+            vec![HoverLine {
+                text: "Docs".into(),
+                kind: HoverKind::Text,
+                links: vec![(0..4, url.into())],
+            }]
+        };
+        let mut state = HoverState {
+            answers: vec![
+                Answer {
+                    wake: 1,
+                    display: 0,
+                    lines: Some(link("https://example.com/a")),
+                    end: 0,
+                },
+                Answer {
+                    wake: 2,
+                    display: 0,
+                    lines: Some(link("https://example.com/b")),
+                    end: 0,
+                },
+                Answer {
+                    wake: 3,
+                    display: 0,
+                    lines: Some(link("https://example.com/b")),
+                    end: 0,
+                },
+            ],
+            ..HoverState::default()
+        };
+        state.merge();
+        assert_eq!(state.lines.len(), 2);
+        assert_eq!(state.lines[0].links[0].1, "https://example.com/a");
+        assert_eq!(state.lines[1].links[0].1, "https://example.com/b");
+
+        let mut app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+        let (tx, rx) = mpsc::channel();
+        app.lsp.hover.image = Some(HoverImage::Loading(rx));
+        tx.send(None).unwrap();
+        app.poll_hover_image();
+        assert!(app.lsp.hover.image.is_none());
     }
 }
