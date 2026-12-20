@@ -504,12 +504,15 @@ pub fn run() {
     // 指定了 `--new-instance` 的进程不接收之后启动的 winc 交来的目录和文件，这些仍交给原来
     // 运行着的 winc。
     winc.listen_for_launches(!args.new_instance, app_lock);
-    if let Err(e) = event_loop.run_app(&mut winc) {
+    let run_error = event_loop.run_app(&mut winc).err();
+    let failed = run_error.is_some() || winc.fails_on_exit();
+    if let Some(e) = run_error {
         eprintln!("winc: {e}");
-        std::process::exit(1);
     }
-    if winc.fails_on_exit() {
-        std::process::exit(1);
+    // 提前释放应用状态，确保会话、备份、单实例锁和后台线程都在结束进程前完成收尾。
+    drop(winc);
+    if failed {
+        exit_after_cleanup(1);
     }
     // 更新程序启动新版本时不再重复启动。
     #[cfg(not(target_os = "macos"))]
@@ -519,6 +522,25 @@ pub fn run() {
     if !relaunched {
         relaunch::after_exit();
     }
+    #[cfg(windows)]
+    if winc_preview::pdf::windows_pdf_used() {
+        exit_after_cleanup(0);
+    }
+}
+
+/// 清理完成后以 `code` 结束进程。
+///
+/// Windows 上只要本次运行调用过 `Windows.Data.Pdf`，就以 `TerminateProcess` 结束，绕过部分
+/// 显卡驱动在 `ExitProcess` 卸载 DLL 时的访问冲突；其余情况走标准退出流程。
+fn exit_after_cleanup(code: u32) -> ! {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    #[cfg(windows)]
+    if winc_preview::pdf::windows_pdf_used() {
+        windows::terminate_process(code);
+    }
+    std::process::exit(i32::try_from(code).unwrap_or(1));
 }
 
 /// 按命令行参数打开目录和文件的结果。
