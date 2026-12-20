@@ -27,6 +27,10 @@ config-run-read-failed = 无法读取（{ $error }），已忽略
 config-run-unsupported-key = 不支持字段 { $key }，已忽略
 config-run-duplicate-name = 配置名「{ $name }」重复，已忽略后一项
 config-run-template-note = 每项需要 name 和 command；args、cwd、env 为可选项。
+config-debug-template-note = 调试配置的每项需要 name 和 type。去掉行首的斜杠即可使用这个示例。
+config-debug-draft-build = <构建带调试信息的程序的命令>
+config-debug-draft-program = <构建出的程序的路径>
+config-debug-draft-invalid = .winc/run.json 的内容有误，请改正后重试
 
 ## 各项设置的值不符合要求时。
 

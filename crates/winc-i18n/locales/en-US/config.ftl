@@ -27,6 +27,10 @@ config-run-read-failed = Couldn’t read ({ $error }); ignored
 config-run-unsupported-key = Unsupported field { $key }; ignored
 config-run-duplicate-name = Duplicate configuration name “{ $name }”; later entries were ignored
 config-run-template-note = Each entry requires name and command; args, cwd, and env are optional.
+config-debug-template-note = Debug entries require name and type. Remove the slashes to use this example.
+config-debug-draft-build = <command that builds the program with debug information>
+config-debug-draft-program = <path of the built program>
+config-debug-draft-invalid = .winc/run.json has errors. Fix them and try again
 
 ## Problems with setting values.
 

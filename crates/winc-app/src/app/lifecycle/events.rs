@@ -801,6 +801,9 @@ impl App {
             UserEvent::RunApproved(config) => self.approved_run(*config),
             UserEvent::Debug => self.poll_debug(),
             UserEvent::DebugApproved(entry) => self.approved_debug(*entry),
+            UserEvent::DebugDrafted(drafted) => self.debug_drafted(&drafted),
+            UserEvent::DebugDraftApproved(draft) => self.add_debug_draft(*draft),
+            UserEvent::DebugDraftAdded(added) => self.debug_draft_added(&added),
             UserEvent::TerminalClose(id, whole) => self.confirmed_terminal_close(id, whole),
             UserEvent::TerminalRestart(id) => self.confirmed_terminal_restart(id),
             UserEvent::PythonEnvironment(venv, load) => {

@@ -5,6 +5,7 @@
 //! 会话中适配器的事件由 `session.rs` 处理，面板的标签和输入由 `panel.rs` 处理。配置来自项目，
 //! 第一次使用和内容改变后都要用户确认。
 
+mod draft;
 mod launch;
 mod panel;
 mod session;
@@ -21,6 +22,7 @@ use winc_pty::width::cells;
 use super::*;
 use crate::app::lifecycle::alert::AlertButton;
 
+pub(crate) use draft::{Added, Draft, Drafted};
 pub(crate) use launch::Adapter;
 use launch::{host_text, launch_arguments};
 pub(crate) use panel::{CONSOLE_PAD, DebugHit, DebugPanel, PANE_PAD, PANE_TITLE};
@@ -379,7 +381,9 @@ impl App {
         let choices = self.debug_choices_for(doc);
         let Some(mut entry) = (self.debug_choice(&choices)).map(|index| choices[index].clone())
         else {
-            self.notify(NoticeKind::Info, t!("debug-no-configuration"));
+            if !self.draft_debug_config(target) {
+                self.notify(NoticeKind::Info, t!("debug-no-configuration"));
+            }
             return;
         };
         entry.target = target;

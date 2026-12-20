@@ -118,7 +118,7 @@ fn entry(name: &str, command: impl Into<String>) -> (String, String) {
 }
 
 /// 名字能否不加引号拼进命令行：只含字母、数字和常见的分隔符，且不以 `-` 开头。
-fn safe_name(name: &str) -> bool {
+pub(super) fn safe_name(name: &str) -> bool {
     let allowed = |c: char| c.is_ascii_alphanumeric() || "_-:.+/@".contains(c);
     !name.is_empty() && !name.starts_with('-') && name.chars().all(allowed)
 }
@@ -327,7 +327,7 @@ fn cargo_runnable(dir: &Path, text: &str) -> bool {
 }
 
 /// 返回 `[package]` 一节里的 `name`。
-fn package_name(text: &str) -> Option<String> {
+pub(super) fn package_name(text: &str) -> Option<String> {
     let section = text.split_once("[package]")?.1;
     let line = section.lines().find(|line| {
         let name = line.trim_start().strip_prefix("name");

@@ -330,6 +330,12 @@ pub enum UserEvent {
     Debug,
     /// 确认框中同意按参数所指的调试配置开始调试。
     DebugApproved(Box<debug::DebugEntry>),
+    /// 后台生成了调试配置，尚未写入文件。
+    DebugDrafted(debug::Drafted),
+    /// 确认框中同意生成调试配置。
+    DebugDraftApproved(Box<debug::Draft>),
+    /// 后台把调试配置加到了配置文件，或没有成功。
+    DebugDraftAdded(debug::Added),
     /// 提示框中回答了是否信任 Git 仓库（第一个参数）指纹为第二个参数的配置。
     GitTrust(PathBuf, u64, bool),
     /// 已取得用户 shell 的环境，格式化工具在其 `PATH` 中查找。
