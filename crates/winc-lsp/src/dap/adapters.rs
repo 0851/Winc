@@ -53,6 +53,22 @@ pub const ADAPTERS: &[Adapter] = &[
         install_windows: "go install github.com/go-delve/delve/cmd/dlv@latest",
     },
     Adapter {
+        name: "node",
+        commands: &[
+            "js-debug-adapter 0 127.0.0.1",
+            "js-debug 0 127.0.0.1",
+            "node ~/.local/share/js-debug/src/dapDebugServer.js 0 127.0.0.1",
+        ],
+        languages: &["javascript", "typescript"],
+        port: true,
+        defaults: r#"{"console":"integratedTerminal"}"#,
+        common: r#"{"type":"pwa-node","__workspaceFolder":"${workspaceFolder}","skipFiles":["<node_internals>/**"]}"#,
+        runs_file: Some("${file}"),
+        env_list: false,
+        install: "mkdir -p ~/.local/share && curl -L https://github.com/microsoft/vscode-js-debug/releases/download/v1.151.0/js-debug-dap-v1.151.0.tar.gz | tar xz -C ~/.local/share",
+        install_windows: "cd (mkdir -Force $HOME/.local/share); curl.exe -LO https://github.com/microsoft/vscode-js-debug/releases/download/v1.151.0/js-debug-dap-v1.151.0.tar.gz; tar xf js-debug-dap-v1.151.0.tar.gz",
+    },
+    Adapter {
         name: "lldb",
         commands: &["lldb-dap", "lldb-vscode", "xcrun lldb-dap"],
         languages: &["c", "cpp", "rust"],
