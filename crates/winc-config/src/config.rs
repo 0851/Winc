@@ -590,6 +590,8 @@ pub struct Config {
     pub lsp_auto_start: Option<bool>,
     /// 是否显示语言服务器的内联提示（类型、参数名等），默认为是。
     pub lsp_inlay_hints: Option<bool>,
+    /// 是否在状态栏显示问题面板的开关，默认为否。
+    pub lsp_problems: Option<bool>,
     /// 语言服务器初始化握手的最长等待秒数，默认 15 秒，范围见
     /// [`Config::LSP_INITIALIZE_TIMEOUT_RANGE`]。
     pub lsp_initialize_timeout: Option<u64>,

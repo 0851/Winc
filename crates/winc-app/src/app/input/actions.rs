@@ -885,6 +885,7 @@ impl App {
                     && self.diff_source_path().is_some();
             }
             Action::GitFocusChanges if self.git.root.is_none() => return false,
+            Action::ToggleProblems if !self.lsp_problems_enabled() => return false,
             Action::RunConfiguration
             | Action::EditProjectSnippets
             | Action::CollapseAllFolders

@@ -15,6 +15,7 @@ impl App {
             Setting::FixOnSave => self.config.fix_on_save == Some(true),
             Setting::LspAutoStart => self.config.lsp_auto_start == Some(true),
             Setting::LspInlayHints => self.lsp_inlays_enabled(),
+            Setting::LspProblems => self.config.lsp_problems == Some(true),
             Setting::HotExit => self.config.hot_exit != Some(false),
             Setting::CloseWithoutSaving => self.config.close_without_saving == Some(true),
             Setting::ConfirmClose => self.config.confirm_close == Some(true),
@@ -173,6 +174,10 @@ impl App {
             Setting::LspInlayHints => {
                 self.config.lsp_inlay_hints = Some(on);
                 self.lsp_inlays_changed();
+            }
+            Setting::LspProblems => {
+                self.config.lsp_problems = Some(on);
+                self.sync_problems_tab();
             }
             Setting::HotExit => self.config.hot_exit = Some(on),
             Setting::CloseWithoutSaving => self.config.close_without_saving = Some(on),

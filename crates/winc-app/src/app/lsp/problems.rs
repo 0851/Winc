@@ -49,9 +49,14 @@ pub(in crate::app) struct ProblemsPanel {
 }
 
 impl App {
+    /// 问题面板是否可用：语言服务模块和设置中的问题面板都开着（`lsp.problems`，默认关闭）。
+    pub(crate) fn lsp_problems_enabled(&self) -> bool {
+        self.lsp_enabled() && self.config.lsp_problems == Some(true)
+    }
+
     /// 辅助栏中是否有问题标签。
     pub(in crate::app) fn problems_tab_open(&self) -> bool {
-        self.lsp.panel.open && self.lsp_enabled()
+        self.lsp.panel.open && self.lsp_problems_enabled()
     }
 
     /// 问题标签正在显示。
@@ -63,7 +68,7 @@ impl App {
 
     /// 在辅助栏中显示问题面板，焦点不进入面板。
     pub(in crate::app) fn show_problems_tab(&mut self) {
-        if !self.lsp_enabled() {
+        if !self.lsp_problems_enabled() {
             return;
         }
         self.lsp.panel.open = true;
@@ -78,6 +83,13 @@ impl App {
             self.close_problems_tab();
         } else {
             self.show_problems_tab();
+        }
+    }
+
+    /// 问题面板不再可用时关闭问题标签。
+    pub(in crate::app) fn sync_problems_tab(&mut self) {
+        if self.lsp.panel.open && !self.lsp_problems_enabled() {
+            self.close_problems_tab();
         }
     }
 

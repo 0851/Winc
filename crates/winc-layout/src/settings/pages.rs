@@ -610,6 +610,7 @@ impl SettingsPage {
                     plain(vec![
                         S::LspAutoStart,
                         S::LspInlayHints,
+                        S::LspProblems,
                         S::LspInitializeTimeout,
                     ]),
                     // 与格式化页相同：没有列出的语言时只有「添加语言…」。
@@ -765,6 +766,7 @@ impl Setting {
             S::FixCommand(_) | S::AddLanguage | S::AddFixLanguage => SettingsPage::Format,
             S::LspAutoStart
             | S::LspInlayHints
+            | S::LspProblems
             | S::LspInitializeTimeout
             | S::LspCommand(..)
             | S::AddLspLanguage => SettingsPage::LanguageServices,

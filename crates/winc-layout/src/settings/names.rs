@@ -134,6 +134,7 @@ impl Setting {
             S::FormatOnSave => "format.onSave",
             S::LspAutoStart => "lsp.autoStart",
             S::LspInlayHints => "lsp.inlayHints",
+            S::LspProblems => "lsp.problems",
             S::LspInitializeTimeout => "lsp.initializeTimeout",
             S::FixOnSave => "format.fixOnSave",
             S::SkipOnSave => "format.onSaveExclude",
@@ -389,6 +390,7 @@ impl Setting {
             Setting::SkipOnSave => t!("settings-skip-on-save"),
             Setting::LspAutoStart => t!("settings-lsp-auto-start"),
             Setting::LspInlayHints => t!("settings-lsp-inlay-hints"),
+            Setting::LspProblems => t!("settings-lsp-problems"),
             Setting::LspInitializeTimeout => t!("settings-lsp-initialize-timeout"),
             Setting::FormatCommand(id) | Setting::FixCommand(id) | Setting::LspCommand(id, _) => {
                 winc_syntax::find(id).map_or(id, |l| l.name)

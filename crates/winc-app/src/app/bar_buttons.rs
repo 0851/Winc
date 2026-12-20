@@ -176,7 +176,7 @@ pub(crate) static STATUS: [BuiltinButton; 7] = [
     BuiltinButton {
         action: Action::ToggleProblems,
         bar: ButtonLocation::StatusBar,
-        present: App::lsp_enabled,
+        present: App::lsp_problems_enabled,
         presence: Some(|fx| &fx.lsp),
         look: |app| {
             let icon: DrawIcon = |f, at, _, color, clip| icons::warning(f, at, color, clip);

@@ -202,6 +202,7 @@ impl Setting {
             | Setting::FixOnSave
             | Setting::LspAutoStart
             | Setting::LspInlayHints
+            | Setting::LspProblems
             | Setting::GitModule
             | Setting::ProxyGit
             | Setting::ProxyAi
