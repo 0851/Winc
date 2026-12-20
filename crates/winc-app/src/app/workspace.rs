@@ -116,7 +116,7 @@ pub(crate) struct History {
     /// 尚未写入状态的文件及打开时间。
     pub(in crate::app) pending_recent: Vec<(PathBuf, u64)>,
     /// 命令面板中最近使用的命令，最近的在前；未输入查询时先列出这些命令。
-    pub(in crate::app) commands: Vec<crate::keymap::Action>,
+    pub(in crate::app) commands: Vec<winc_keymap::Action>,
     /// 最近关闭的标签（路径和光标位置），⇧⌘T 按关闭的相反顺序重新打开。
     pub(in crate::app) closed: Vec<(PathBuf, usize)>,
 }

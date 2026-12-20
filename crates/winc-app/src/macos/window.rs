@@ -177,7 +177,7 @@ impl TrafficLights {
             end: std::cell::Cell::new(if fullscreen {
                 0.0
             } else {
-                crate::theme::TRAFFIC_LIGHTS_END
+                winc_theme::TRAFFIC_LIGHTS_END
             }),
             zoom: std::cell::Cell::new(1.0),
             native: std::cell::Cell::new(None),
@@ -222,7 +222,7 @@ impl TrafficLights {
     }
 
     /// 最后一个按钮的右边缘距窗口左边缘的距离（逻辑像素），布局据此在红绿灯右侧留出空间。
-    /// 全屏时为 0，摆放之前是默认值 [`crate::theme::TRAFFIC_LIGHTS_END`]。
+    /// 全屏时为 0，摆放之前是默认值 [`winc_theme::TRAFFIC_LIGHTS_END`]。
     pub fn end(&self) -> f32 {
         self.shared.end.get()
     }

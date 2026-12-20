@@ -26,7 +26,7 @@ use crate::app::git::log::LogTarget;
 use crate::app::input::context_menu::{MenuCommand, MenuTarget, menu_below};
 use crate::app::input::palette::{matched, needle, rate};
 use crate::app::{AlertButton, App, Clock, Focus, PICKER_ROW, UserEvent};
-use crate::layout::{MENU_PICKER_BAR, MENU_PICKER_PAD};
+use winc_layout::{MENU_PICKER_BAR, MENU_PICKER_PAD};
 
 /// 最近使用的分支最多列出几个（个）：加上标题不超过选择面板一半的行数，本地分支仍在首屏。
 const RECENT_BRANCHES: usize = 5;
@@ -110,7 +110,7 @@ pub const GIT_PICKER_ACTIONS_TOP: f32 = 4.0;
 pub const GIT_PICKER_ACTIONS_END: f32 = 5.0;
 /// 从状态栏展开时面板的宽度（逻辑像素）：和默认宽度的侧栏里从分支行展开时一样宽（侧栏 300
 /// 减去两边各 8 的边距）。
-const STATUS_PICKER_W: f32 = crate::theme::DEFAULT_PANEL_WIDTH - 16.0;
+const STATUS_PICKER_W: f32 = winc_theme::DEFAULT_PANEL_WIDTH - 16.0;
 
 /// 分支选择器的一行。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -445,7 +445,7 @@ impl App {
             return;
         }
         if self.overlays.picker.anchor == GitAnchor::Compare {
-            let y = crate::theme::TOP_BAR_END + 16.0;
+            let y = winc_theme::TOP_BAR_END + 16.0;
             let room = (window.bottom() - 16.0 - y).max(chrome + PICKER_ROW);
             let w = GIT_PICKER_WIDTH.1.min(most);
             let h = height(chrome + list(room));
@@ -461,7 +461,7 @@ impl App {
                 return;
             };
             let bottom = item.y - GIT_PICKER_GAP;
-            let room = bottom - crate::theme::TOP_BAR_END;
+            let room = bottom - winc_theme::TOP_BAR_END;
             let w = STATUS_PICKER_W.min(most);
             let h = height(chrome + list(room));
             let x = (item.right() - w).min(window.right() - 8.0 - w).max(8.0);

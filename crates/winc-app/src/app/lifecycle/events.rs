@@ -31,8 +31,8 @@ impl ApplicationHandler<UserEvent> for App {
             let zoom = self.zoom();
             let (min_w, min_h) = super::appearance::settings_window_min(zoom);
             let default = (
-                (f64::from(crate::theme::SETTINGS_W) * f64::from(zoom)).round(),
-                (f64::from(crate::theme::SETTINGS_H) * f64::from(zoom)).round(),
+                (f64::from(winc_theme::SETTINGS_W) * f64::from(zoom)).round(),
+                (f64::from(winc_theme::SETTINGS_H) * f64::from(zoom)).round(),
             );
             let saved = self.saved_window_frame();
             let parent = self.opening.parent_bounds.take();
@@ -50,7 +50,7 @@ impl ApplicationHandler<UserEvent> for App {
             )
         } else {
             let title =
-                (self.window_title()).unwrap_or_else(|| crate::layout::PRODUCT_NAME.to_owned());
+                (self.window_title()).unwrap_or_else(|| winc_layout::PRODUCT_NAME.to_owned());
             let saved = self.saved_window_frame();
             // 从已有窗口打开的新窗口使用记录的大小（没有记录时使用默认大小），位置相对来源窗口向
             // 右下方偏移。偏移后的位置与记录的位置都按当前显示器校验，不在任何显示器上时由系统决定。
@@ -270,8 +270,8 @@ impl ApplicationHandler<UserEvent> for App {
                 &window,
                 // 这三个按钮在卡片顶部的顶栏里垂直居中：顶栏上方有 `ISLAND_MARGIN` 的留白，
                 // 按钮按高度为留白两倍加顶栏高度的区域居中。
-                f64::from(2.0 * crate::theme::ISLAND_MARGIN + crate::theme::TOP_BAR),
-                f64::from(crate::theme::TRAFFIC_LIGHT_LEFT),
+                f64::from(2.0 * winc_theme::ISLAND_MARGIN + winc_theme::TOP_BAR),
+                f64::from(winc_theme::TRAFFIC_LIGHT_LEFT),
                 move || {
                     if let Some(proxy) = &proxy {
                         let _ = proxy.send_event(UserEvent::TrafficLightsMoved);
@@ -315,7 +315,7 @@ impl ApplicationHandler<UserEvent> for App {
 
         if !missing.is_empty() {
             let fonts = missing.join(winc_i18n::t!("workspace-list-separator"));
-            let message = match crate::keymap::shortcut(crate::keymap::Action::Settings) {
+            let message = match winc_keymap::shortcut(winc_keymap::Action::Settings) {
                 Some(key) => winc_i18n::t!("workspace-font-missing-key", fonts = fonts, key = key),
                 None => winc_i18n::t!("workspace-font-missing", fonts = fonts),
             };
@@ -1096,7 +1096,7 @@ impl App {
         if let Some(since) = self.preview.markdown.toc_rest
             && !self.preview.markdown.toc_shown
         {
-            let at = since + crate::theme::TOC_HOVER_DELAY;
+            let at = since + winc_theme::TOC_HOVER_DELAY;
             if now >= at {
                 self.preview.markdown.toc_shown = true;
                 self.preview.markdown.toc_close = None;

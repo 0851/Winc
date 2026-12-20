@@ -166,9 +166,9 @@ impl Card {
     /// 返回卡片的圆角半径：输入条和面板用较小的 `RADIUS_BAR`，对话框和提示框用 `RADIUS_CARD`。
     pub fn radius(self) -> f32 {
         match self {
-            Card::Picker | Card::Bar => crate::theme::RADIUS_BAR,
-            Card::Dialog | Card::Alert | Card::Search | Card::Plugin => crate::theme::RADIUS_CARD,
-            Card::Menu => crate::theme::RADIUS_POPUP,
+            Card::Picker | Card::Bar => winc_theme::RADIUS_BAR,
+            Card::Dialog | Card::Alert | Card::Search | Card::Plugin => winc_theme::RADIUS_CARD,
+            Card::Menu => winc_theme::RADIUS_POPUP,
         }
     }
 
@@ -719,9 +719,9 @@ impl App {
     /// 当前悬停目标对应的提示延迟：行尾 Git Blame 卡片更长，普通提示用 [`TOOLTIP_DELAY`]。
     pub(crate) fn tooltip_delay(&self) -> Duration {
         if matches!(self.pointer.hover, Hover::InlineBlame(_)) {
-            crate::theme::BLAME_HOVER_DELAY
+            winc_theme::BLAME_HOVER_DELAY
         } else {
-            crate::theme::TOOLTIP_DELAY
+            winc_theme::TOOLTIP_DELAY
         }
     }
 

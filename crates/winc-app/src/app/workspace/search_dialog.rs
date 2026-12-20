@@ -23,7 +23,7 @@ use super::global::SEARCH_DELAY;
 use super::picker::PICKER_ROW;
 use super::*;
 use crate::app::editor::definition::{Place, Places, PlacesKind};
-use crate::layout::{PanelButton, PickerParts};
+use winc_layout::{PanelButton, PickerParts};
 
 /// 对话框中输入框和预览标题行的高度（逻辑像素）。
 const FIELD_H: f32 = 28.0;
@@ -32,7 +32,7 @@ const PREVIEW_HEAD: f32 = 30.0;
 const INSET: f32 = 12.0;
 /// 卡片左右两边到内容的距离（逻辑像素），同其他对话框：输入框的边框、列表和预览中选中一行的
 /// 底色、标题的左边、关闭按钮里叉的右边都在这条线上。
-pub(crate) const SIDE: f32 = crate::theme::SETTINGS_PAD;
+pub(crate) const SIDE: f32 = winc_theme::SETTINGS_PAD;
 /// 快速打开面板的一行里，底色比行缩进的距离（逻辑像素，见 `draw_rows`）。
 const ROW_INSET: f32 = 6.0;
 /// 输入的文字、列表和预览的文件图标共用的左边（离卡片左边，逻辑像素）：输入框的边框往里
@@ -290,8 +290,8 @@ impl App {
     /// 「在文件中查找」打开在哪里：设置中没写时按键位方案，`idea`、`eclipse` 为对话框（Eclipse 的
     /// 「搜索」同样是对话框）。
     pub(crate) fn search_style(&self) -> winc_config::SearchStyle {
-        use crate::keymap::Preset;
         use winc_config::SearchStyle;
+        use winc_keymap::Preset;
         self.config.find_in_files.unwrap_or_else(|| {
             let keymap = self.config.keymap.as_deref().and_then(Preset::from_key);
             match keymap.unwrap_or_default() {
@@ -769,11 +769,11 @@ impl App {
         };
         let track = preview.area;
         let Some(thumb) =
-            crate::layout::hscrollbar_thumb(track, preview.scroll, track.w + preview.max)
+            winc_layout::hscrollbar_thumb(track, preview.scroll, track.w + preview.max)
         else {
             return;
         };
-        let to = crate::layout::scroll_for_thumb(track.x, track.w, thumb.w, x, grab, preview.max);
+        let to = winc_layout::scroll_for_thumb(track.x, track.w, thumb.w, x, grab, preview.max);
         self.search_dialog.preview_x = Some(to.clamp(0.0, preview.max));
         self.request_redraw();
     }
@@ -810,7 +810,7 @@ impl App {
     /// 标题行到输入框、输入框到列表都隔 [`INSET`]。
     pub(crate) fn search_dialog_parts(&self) -> DialogParts {
         use crate::app::PICKER_PAD;
-        use crate::theme::{BUTTON, BUTTON_GAP, DIALOG_GAP};
+        use winc_theme::{BUTTON, BUTTON_GAP, DIALOG_GAP};
         let card = self.search_dialog_rect();
         let row = |y: f32, h: f32| Rect::new(card.x, y, card.w, h);
         // 列表、预览按快速打开面板的行排：行的底色从行内缩进 6，这里让行本身缩进 `SIDE - 6`。

@@ -14,7 +14,7 @@ mod sync;
 
 #[test]
 fn focus_changes_opens_the_list_and_keeps_preview_navigation_there() {
-    use crate::keymap::{Custom, KeyCode, Mods, Preset, Stroke, install};
+    use winc_keymap::{Custom, KeyCode, Mods, Preset, Stroke, install};
 
     let Some((mut app, root)) = git_app("git-focus-changes", false) else {
         return;
@@ -91,7 +91,7 @@ fn shoot_commit_view() {
         app.on_mouse_move(log.x + 4.0, log.y + 4.0);
         app.overlays.tooltip.since = Some(
             std::time::Instant::now()
-                - crate::theme::TOOLTIP_DELAY
+                - winc_theme::TOOLTIP_DELAY
                 - crate::app::animation::TOOLTIP_FADE,
         );
         shoot(&mut app, if dark { "commit-dark" } else { "commit-light" });

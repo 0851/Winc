@@ -74,7 +74,7 @@ fn folder_icon(name: &str, is_dir: bool) -> Option<Snapshot> {
         if is_dir {
             return Some(tint(&icons.folder, icons.folder_color));
         }
-        let (glyph, [dark, light]) = crate::theme::file_kind(name);
+        let (glyph, [dark, light]) = winc_theme::file_kind(name);
         let image = &icons.files.iter().find(|(g, _)| *g == glyph)?.1;
         Some(tint(
             image,

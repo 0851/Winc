@@ -172,7 +172,7 @@ impl App {
             };
             self.set_clipboard(code.to_string(), false);
             // 在代码块上就地提示，不占用状态栏；再点一次重新计时。
-            let until = std::time::Instant::now() + crate::theme::COPIED_PILL;
+            let until = std::time::Instant::now() + winc_theme::COPIED_PILL;
             self.preview.markdown.copied = Some((code, until));
             self.request_redraw();
             return;

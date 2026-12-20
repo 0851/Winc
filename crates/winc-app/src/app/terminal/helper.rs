@@ -24,7 +24,7 @@ impl App {
     pub(crate) fn terminal_tab_rows(&self) -> Option<Rect> {
         let list = self.terminal_tab_list()?;
         let top =
-            (list.y + crate::theme::TREE_ROW + strip::TAB_GAP + strip::LIST_GAP).min(list.bottom());
+            (list.y + winc_theme::TREE_ROW + strip::TAB_GAP + strip::LIST_GAP).min(list.bottom());
         Some(Rect::new(list.x, top, list.w, list.bottom() - top))
     }
 

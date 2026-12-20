@@ -130,7 +130,7 @@ impl App {
         self.show_form_dialog(
             FormKind::GoToRevision,
             TextField::default(),
-            crate::layout::DialogPart::Branch,
+            winc_layout::DialogPart::Branch,
         );
     }
 

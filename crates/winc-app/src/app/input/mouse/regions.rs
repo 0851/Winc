@@ -1,7 +1,7 @@
 //! 各区域的点击：全局搜索面板、设置浮层、快速打开、输入框、文件树、编辑区。
 
 use super::*;
-use crate::layout::PanelButton;
+use winc_layout::PanelButton;
 
 impl App {
     /// 返回侧栏顶部切换按钮、搜索面板和大纲（含编辑区右侧的大纲）中的悬停目标；不在这些位置
@@ -246,19 +246,19 @@ impl App {
                 self.settings_adjust(setting, true);
             }
             Some(SettingsPart::Theme(choice)) => {
-                self.settings.selected = crate::layout::Setting::Theme;
+                self.settings.selected = winc_layout::Setting::Theme;
                 self.set_theme_choice(choice);
             }
             Some(SettingsPart::NamedTheme(dark, index)) => {
                 self.settings.selected = if dark {
-                    crate::layout::Setting::DarkTheme
+                    winc_layout::Setting::DarkTheme
                 } else {
-                    crate::layout::Setting::LightTheme
+                    winc_layout::Setting::LightTheme
                 };
                 self.set_named_theme(dark, index);
             }
             Some(SettingsPart::AppIcon(icon)) => {
-                self.settings.selected = crate::layout::Setting::AppIcon;
+                self.settings.selected = winc_layout::Setting::AppIcon;
                 self.set_app_icon(icon);
             }
             Some(SettingsPart::Switch(setting)) => {
@@ -270,7 +270,7 @@ impl App {
                 self.toggle_plugin_check(setting, index);
             }
             Some(SettingsPart::Action(setting)) => {
-                if setting.page() == crate::layout::SettingsPage::Plugins {
+                if setting.page() == winc_layout::SettingsPage::Plugins {
                     self.settings.selected = setting;
                 }
                 self.settings_open_menu(setting);
@@ -308,16 +308,16 @@ impl App {
                     self.settings.listed.selected_installed = index;
                     self.reset_plugin_detail();
                 }
-                self.settings.selected = crate::layout::Setting::Plugin(index);
+                self.settings.selected = winc_layout::Setting::Plugin(index);
                 self.prepare_installed_plugin_detail(index);
             }
             Some(SettingsPart::CommunitySelect(index)) => {
                 if self.settings.listed.selected_community != index {
                     self.settings.listed.selected_community = index;
-                    self.settings.listed.market_detail_tab = crate::layout::MarketDetailTab::Readme;
+                    self.settings.listed.market_detail_tab = winc_layout::MarketDetailTab::Readme;
                     self.reset_plugin_detail();
                 }
-                self.settings.selected = crate::layout::Setting::CommunityPlugin(index);
+                self.settings.selected = winc_layout::Setting::CommunityPlugin(index);
                 self.ensure_community_inline_readme(index);
             }
             Some(SettingsPart::CommunityUrl(index)) => self.open_community_plugin_url(index),
@@ -347,7 +347,7 @@ impl App {
                 self.click_field(x, y);
             }
             Some(SettingsPart::PluginSearch) => {
-                self.settings.selected = crate::layout::Setting::PluginSearch;
+                self.settings.selected = winc_layout::Setting::PluginSearch;
                 self.set_focus(Focus::PluginSearch);
                 self.click_field(x, y);
             }
@@ -360,7 +360,7 @@ impl App {
             Some(SettingsPart::Copy(setting)) => self.settings_copy_value(setting),
             Some(SettingsPart::Link(setting)) => self.settings_open_link(setting),
             Some(SettingsPart::RequiredInstall(setting)) => self.run_required_install(setting),
-            Some(SettingsPart::Install(crate::layout::Setting::LspCommand(id, slot))) => {
+            Some(SettingsPart::Install(winc_layout::Setting::LspCommand(id, slot))) => {
                 self.settings_install_lsp(id, slot);
             }
             Some(SettingsPart::Install(id)) => {
@@ -392,7 +392,7 @@ impl App {
             && self.settings_part_at(x, y) == Some(part)
             && let SettingsPart::PluginMenu(index) = part
         {
-            self.settings.selected = crate::layout::Setting::PluginActions(index);
+            self.settings.selected = winc_layout::Setting::PluginActions(index);
             self.open_plugin_menu(index);
         }
         self.request_redraw();

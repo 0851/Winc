@@ -3,7 +3,7 @@
 //! [`draw`] 规定一帧的绘制顺序；各区域的绘制在子模块中，本模块还提供各子模块共用的绘制辅助函数。
 //!
 //! 几何量一律以逻辑像素为单位（缩放倍数由 [`Frame`] 换算到物理像素），原点在窗口左上角，
-//! x 向右、y 向下；各区域的位置由 `crate::layout` 计算。
+//! x 向右、y 向下；各区域的位置由 `winc_layout` 计算。
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -21,9 +21,9 @@ use crate::app::{
 };
 use crate::field::{FieldView, TextField};
 use crate::icons;
-use crate::keymap::{self, Action};
-use crate::layout::{drawn_scroll, drawn_scroll_line, scrollbar_thumb};
-use crate::theme::*;
+use winc_keymap::Action;
+use winc_layout::{drawn_scroll, drawn_scroll_line, scrollbar_thumb};
+use winc_theme::*;
 
 mod alert;
 mod card;

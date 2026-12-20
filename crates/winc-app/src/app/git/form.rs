@@ -24,7 +24,7 @@ use crate::app::animation::{CONFIRM_MOTION, Clock};
 use crate::app::editor::find::ref_name_field;
 use crate::app::{App, Focus, Hover, TextField, UserEvent};
 use crate::askpass::Prompt;
-use crate::layout::{DialogLayout, DialogPart};
+use winc_layout::{DialogLayout, DialogPart};
 
 /// 表单对话框是哪一种。
 #[derive(Debug, Clone, PartialEq, Eq)]

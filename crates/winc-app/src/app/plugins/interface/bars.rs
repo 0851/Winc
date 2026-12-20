@@ -7,7 +7,7 @@ use super::icons::{ICON_EDGE, tinted};
 use super::overflow::{MORE_BUTTON, place_toolbar};
 use super::selection::SelectionKey;
 use super::*;
-use crate::theme::{BUTTON, BUTTON_SMALL, TAB_GAP};
+use winc_theme::{BUTTON, BUTTON_SMALL, TAB_GAP};
 
 type ButtonId = (ButtonLocation, usize);
 
@@ -355,7 +355,7 @@ impl App {
     /// 返回位于该点的插件按钮。只返回当前显示列表中的按钮，按钮区域尚未随列表更新时也是如此。
     pub(in crate::app) fn plugin_button_at(&self, x: f32, y: f32) -> Option<ButtonId> {
         let hit =
-            |bar| crate::layout::hit(self.plugin_button_rects(bar), x, y).map(|index| (bar, index));
+            |bar| winc_layout::hit(self.plugin_button_rects(bar), x, y).map(|index| (bar, index));
         hit(ButtonLocation::TabBar)
             .or_else(|| hit(ButtonLocation::Toolbar))
             .or_else(|| {

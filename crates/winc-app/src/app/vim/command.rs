@@ -16,7 +16,7 @@ use super::shared;
 use crate::app::NoticeKind;
 use crate::app::{App, CloseRequest, Focus, PromptKind, SavePrompt};
 use crate::field::TextField;
-use crate::keymap::Action;
+use winc_keymap::Action;
 
 /// 补全路径时列出的目录项上限（项）。
 ///
@@ -522,7 +522,7 @@ impl App {
                 }
             }
             _ => {
-                self.run_action(crate::keymap::Action::Save);
+                self.run_action(winc_keymap::Action::Save);
             }
         }
     }
@@ -698,8 +698,8 @@ impl App {
     }
 
     /// 设置页改动了 `setting`：该项不再保留 `:set` 之前的值。
-    pub(in crate::app) fn vim_forget_option(&mut self, setting: crate::layout::Setting) {
-        use crate::layout::Setting;
+    pub(in crate::app) fn vim_forget_option(&mut self, setting: winc_layout::Setting) {
+        use winc_layout::Setting;
         let Some(kept) = self.vim.as_mut().map(|state| &mut state.kept) else {
             return;
         };

@@ -2,7 +2,7 @@
 //!
 //! 各项功能的方法按主题分在子模块里：子模块只读取和修改 `App` 的字段，不持有自己的长期状态；
 //! `view/` 读取这些状态绘制一帧。事件从 `winit` 的事件循环进入，经 `keyboard`、`mouse` 转成
-//! [`Action`](crate::keymap::Action)，或直接修改状态。
+//! [`Action`](winc_keymap::Action)，或直接修改状态。
 
 pub(crate) mod animation;
 pub(crate) mod diff;
@@ -102,8 +102,7 @@ pub(crate) use workspace::outline::{
 };
 pub use workspace::outline::{OutlineKind, OutlineState, OutlineTarget};
 pub use workspace::picker::{
-    PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X, PLACES_FOOTER,
-    PlacesGhost,
+    PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X, PlacesGhost,
 };
 pub use workspace::recent::RecentChange;
 pub(crate) use workspace::recent::{Parent, Recent, parents, recent_host};
@@ -143,13 +142,13 @@ use winc_config::{Config, Session, State, ThemeChoice, resolve_font_list};
 
 use crate::bench::{Bench, Next};
 use crate::field::{TextField, Unit};
-use crate::layout::{
+use crate::view;
+use winc_layout::{
     Layout, PanelButton, RowAction, Scrollbar, SearchButton, Setting, SettingControl,
     SettingsLayout, SettingsPage, SettingsPart, SidebarView, THEME_CHOICES, TreeTool,
     editor_content_height, scroll_to_show,
 };
-use crate::theme::*;
-use crate::view;
+use winc_theme::*;
 
 /// 交给逐个执行的线程的一个任务（见 [`App::spawn_ordered_then`]）。
 type OrderedTask = Box<dyn FnOnce() + Send>;

@@ -440,7 +440,7 @@ impl App {
             return None;
         }
         let CommitTarget::History(HistoryTarget::Commit(i)) =
-            crate::layout::hit(&self.hits.commit, x, y)?
+            winc_layout::hit(&self.hits.commit, x, y)?
         else {
             return None;
         };

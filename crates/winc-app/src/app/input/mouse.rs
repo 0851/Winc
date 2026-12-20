@@ -25,11 +25,11 @@ use crate::app::{
     App, Click, DOUBLE_CLICK, Drag, Focus, Hover, MenuCommand, TreeDrag, WindowControl,
     resize_cursor, tree_max_scroll,
 };
-use crate::layout::{
+use winc_layout::{
     RowAction, Scrollbar, SettingControl, SettingsPart, SidebarView, hit, hscrollbar_thumb,
     scroll_for_thumb, scrollbar_thumb, settings_thumb, settings_track,
 };
-use crate::theme::*;
+use winc_theme::*;
 
 /// 触控板调整字号时，每调整一档所需的滚动距离（逻辑像素）。
 ///
@@ -399,7 +399,7 @@ impl App {
             Zoomed::Editor | Zoomed::Terminal | Zoomed::Markdown => {}
         }
         if zoomed == Zoomed::Markdown {
-            self.settings_adjust(crate::layout::Setting::MarkdownSize, up);
+            self.settings_adjust(winc_layout::Setting::MarkdownSize, up);
             return;
         }
         if matches!(zoomed, Zoomed::Pdf | Zoomed::Picture) {

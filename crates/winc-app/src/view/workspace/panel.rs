@@ -7,7 +7,7 @@ use winc_i18n::t;
 
 use super::*;
 use crate::app::{Focus, OutlineTarget, ResultRow, SyncState};
-use crate::layout::{
+use winc_layout::{
     PANEL_CHEVRON, PANEL_LEFT, PANEL_TEXT, PanelButton, PanelParts, PanelTool, RowAction,
     SearchButton, SidebarView, row_actions,
 };
@@ -287,7 +287,7 @@ fn draw_panel_inputs(
     let (query_h, replace_h) = g.settled_field_heights();
     let lines = |area: Rect, height: f32| {
         // 文字行在第一行的高度上居中。
-        let pad = (crate::layout::PANEL_FIELD - AREA_LINE) / 2.0;
+        let pad = (winc_layout::PANEL_FIELD - AREA_LINE) / 2.0;
         Rect::new(area.x, area.y + pad, area.w, height - 2.0 * pad)
     };
     let area = lines(parts.query_text_area(), query_h);
@@ -580,7 +580,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
     if let Some(motion) = &shared.panels.global.motion {
         let (block, hidden) = (motion.block(), motion.hidden());
         for (v, &kind) in motion.rows.iter().enumerate() {
-            let (row, clip) = crate::layout::tree_row_slot(area, scroll, v, Some(block), hidden);
+            let (row, clip) = winc_layout::tree_row_slot(area, scroll, v, Some(block), hidden);
             let clip = clip.intersect(area);
             if clip.h <= 0.0 || row.bottom() < area.y || row.y > area.bottom() {
                 continue;
@@ -908,8 +908,8 @@ pub(in crate::view) fn over(bg: Color, fg: Color) -> Color {
 /// 返回面板内按钮的悬停提示（按钮矩形和提示文本）；没有提示时返回 `None`。
 pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
     use crate::app::{CommitTarget, DiffTarget};
-    use crate::keymap::Action;
-    use crate::layout::with_key;
+    use winc_keymap::Action;
+    use winc_layout::with_key;
     match app.pointer.hover {
         Hover::TerminalHeader(hit) => terminal_tips::header_tip(app, hit),
         Hover::PluginButton(bar, index) => app.plugin_button_tooltip(bar, index),
@@ -1057,10 +1057,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 (false, true) => "Ctrl+Alt+Enter",
                 (false, false) => "Ctrl+Enter",
             };
-            Some((
-                parts.commit,
-                format!("{name}{}{key}", crate::layout::TIP_KEY),
-            ))
+            Some((parts.commit, format!("{name}{}{key}", winc_layout::TIP_KEY)))
         }
         Hover::Commit(
             target @ (CommitTarget::OpenFile(_)

@@ -665,8 +665,8 @@ pub fn alert(
 /// 把 `stroke` 转成菜单项的快捷键：AppKit 的键字符和修饰键位。
 ///
 /// 无法表示的键（如小键盘键、鼠标键）返回 `None`。
-pub fn key_equivalent(stroke: crate::keymap::Stroke) -> Option<(String, usize)> {
-    use crate::keymap::{KeyCode, Mods};
+pub fn key_equivalent(stroke: winc_keymap::Stroke) -> Option<(String, usize)> {
+    use winc_keymap::{KeyCode, Mods};
 
     // 功能键使用 AppKit 定义在 Unicode 私有区的字符（如 `NSUpArrowFunctionKey` 为 U+F700）。
     let key: char = match stroke.key {

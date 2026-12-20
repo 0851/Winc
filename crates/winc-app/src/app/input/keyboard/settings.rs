@@ -1,7 +1,7 @@
 //! 设置浮层的按键处理。
 
 use super::*;
-use crate::layout::Setting;
+use winc_layout::Setting;
 
 impl App {
     /// 处理设置浮层的按键，包括搜索、文本编辑和控件导航。
@@ -68,7 +68,7 @@ impl App {
         }
 
         // 「快捷键」页没有设置行：按键交给页内的搜索框。
-        if self.settings.selected.page() == crate::layout::SettingsPage::Keys
+        if self.settings.selected.page() == winc_layout::SettingsPage::Keys
             && !self.settings_searching()
         {
             self.set_focus(Focus::KeySearch);
@@ -142,7 +142,7 @@ impl App {
             if self.close_plugin_settings() {
                 return;
             }
-            if self.settings.selected.page() == crate::layout::SettingsPage::Plugins
+            if self.settings.selected.page() == winc_layout::SettingsPage::Plugins
                 && !self.settings.plugin_query.text().is_empty()
             {
                 self.settings.plugin_query.set_text("");

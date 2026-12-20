@@ -57,13 +57,13 @@ fn shoot_git_panel() {
             app.on_mouse_move(pill.x + 4.0, pill.y + 4.0);
             app.overlays.tooltip.since = Some(
                 std::time::Instant::now()
-                    - crate::theme::TOOLTIP_DELAY
+                    - winc_theme::TOOLTIP_DELAY
                     - crate::app::animation::TOOLTIP_FADE,
             );
             shoot(&mut app, "git-panel-status");
             // 设置 → Git 中的「日志位置」。
             app.open_settings();
-            app.settings_show_page(crate::layout::SettingsPage::Git);
+            app.settings_show_page(winc_layout::SettingsPage::Git);
             app.settle_animations();
             shoot(&mut app, "git-panel-settings");
         }

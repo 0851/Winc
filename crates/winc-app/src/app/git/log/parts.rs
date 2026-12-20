@@ -38,7 +38,7 @@ pub(crate) const LOG_FILE_ROW: f32 = 26.0;
 /// 留白属于滚动内容，使第一行与标题栏的分隔线之间保持间距，滚动时各行仍可移到标题栏下方，
 /// 选中行的底色不与分隔线相接。取值等于侧栏各块之间的间距（`SIDEBAR_GAP`）；详情一栏的
 /// 第一行与之对齐（[`details_top`]）。
-pub(crate) const LOG_LIST_PAD: f32 = crate::theme::SIDEBAR_GAP;
+pub(crate) const LOG_LIST_PAD: f32 = winc_theme::SIDEBAR_GAP;
 
 /// 返回详情一栏第一行（高 24 逻辑像素的说明）的上沿到该栏顶部的距离（逻辑像素）。
 ///

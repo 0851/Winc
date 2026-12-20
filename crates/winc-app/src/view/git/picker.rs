@@ -21,8 +21,8 @@ use crate::app::git::location_picker::Place;
 use crate::app::git::log::display_local;
 use crate::app::git::log::{LogChoice, LogPill};
 use crate::app::{Focus, PICKER_ROW, PickerPart};
-use crate::layout::PickerParts;
 use crate::view::*;
+use winc_layout::PickerParts;
 
 /// 搜索框、选中行的底色和分隔线离卡片边的距离（逻辑像素）。
 const GUTTER: f32 = 6.0;
@@ -310,7 +310,7 @@ impl Line {
 
     /// 图标一列的中线和文字一列的左边，每深一层缩进 `TREE_INDENT`。
     fn columns(&self, depth: usize) -> (f32, f32) {
-        let indent = depth as f32 * crate::theme::TREE_INDENT;
+        let indent = depth as f32 * winc_theme::TREE_INDENT;
         (
             self.row.x + ICON_CENTER + indent,
             self.row.x + TEXT_LEFT + indent,

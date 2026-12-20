@@ -15,7 +15,7 @@ use crate::app::git::question::{QuestionInput, QuestionValue, QuestionView};
 use crate::app::input::context_menu::{MenuButton, MenuCommand, MenuEntry, MenuTarget};
 use crate::app::status::breadcrumb::MENU_TITLE_INSET;
 use crate::app::{App, NoticeKind, StatusItem, TextField};
-use crate::layout::DialogPart;
+use winc_layout::DialogPart;
 
 /// 转发对话框「正在转发」时 `FormDialog::running` 的取值：它不是 Git 操作的编号，只表示按钮
 /// 暂不可用。

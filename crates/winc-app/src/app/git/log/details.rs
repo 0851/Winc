@@ -423,7 +423,7 @@ impl App {
         if !self.log_active() {
             return None;
         }
-        let LogTarget::File(i) = crate::layout::hit(&self.hits.log, x, y)? else {
+        let LogTarget::File(i) = winc_layout::hit(&self.hits.log, x, y)? else {
             return None;
         };
         let path = self.log_file(i)?.path.clone();

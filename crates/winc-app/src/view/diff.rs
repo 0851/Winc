@@ -40,8 +40,8 @@ use crate::app::diff::{DIFF_HSCROLL, DiffHScroll, DiffPane};
 use crate::app::vim::CaretShape;
 use crate::app::{DIFF_TEXT_PAD, DiffParts, DiffTarget, Focus, HunkKind};
 use crate::icons::Direction;
-use crate::layout::{DIFF_LANES, Ruler, editor_content_height};
 pub(in crate::view) use ribbon::draw_ribbon;
+use winc_layout::{DIFF_LANES, Ruler, editor_content_height};
 
 /// 中间一栏勾选框的边长（逻辑像素）；「»」按钮的图标尺寸相同，左右成对。
 const DIFF_BUTTON: f32 = 13.0;

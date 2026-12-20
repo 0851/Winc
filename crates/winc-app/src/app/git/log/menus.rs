@@ -141,7 +141,7 @@ impl App {
                 .map(|(r, _)| (*r).clone())?;
             return self.menu_target_for_ref(&reference);
         }
-        let reference = match crate::layout::hit(&self.hits.log, x, y)? {
+        let reference = match winc_layout::hit(&self.hits.log, x, y)? {
             LogTarget::RefBadge(row, idx) => {
                 self.set_focus(self.log_focus());
                 self.select_log_row(row);
@@ -175,7 +175,7 @@ impl App {
         | LogTarget::Dot(row)
         | LogTarget::Avatar(row)
         | LogTarget::RefBadge(row, _)
-        | LogTarget::RefsMore(row)) = crate::layout::hit(&self.hits.log, x, y)?
+        | LogTarget::RefsMore(row)) = winc_layout::hit(&self.hits.log, x, y)?
         else {
             return None;
         };
@@ -199,7 +199,7 @@ impl App {
         | LogTarget::Dot(row)
         | LogTarget::Avatar(row)
         | LogTarget::RefBadge(row, _)
-        | LogTarget::RefsMore(row)) = crate::layout::hit(&self.hits.log, x, y)?
+        | LogTarget::RefsMore(row)) = winc_layout::hit(&self.hits.log, x, y)?
         else {
             return None;
         };

@@ -127,7 +127,7 @@ impl App {
         self.show_form_dialog(
             super::form::FormKind::AddRepository,
             crate::field::TextField::default(),
-            crate::layout::DialogPart::Branch,
+            winc_layout::DialogPart::Branch,
         );
     }
 

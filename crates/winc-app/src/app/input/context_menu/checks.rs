@@ -236,7 +236,7 @@ impl App {
                     }),
                 _ => return None,
             },
-            MenuCommand::KeymapPreset(preset) => crate::keymap::current_preset() == preset,
+            MenuCommand::KeymapPreset(preset) => winc_keymap::current_preset() == preset,
             MenuCommand::Whitespace(i) => {
                 winc_config::RenderWhitespace::ALL.get(i)
                     == Some(&self.config.render_whitespace.unwrap_or_default())
@@ -276,7 +276,7 @@ impl App {
                 winc_config::SearchStyle::ALL.get(i) == Some(&self.search_style())
             }
             MenuCommand::OpenFolderIn(i) => {
-                crate::layout::OPEN_FOLDER_CHOICES.get(i)
+                winc_layout::OPEN_FOLDER_CHOICES.get(i)
                     == Some(&self.config.open_folder_in_new_window)
             }
             MenuCommand::DropFolder(i) => {
