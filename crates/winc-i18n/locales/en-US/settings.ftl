@@ -749,6 +749,7 @@ settings-plugins-module = Plugins
 settings-debug-module = Debugger
 settings-plugins-module-desc = Use installed plugins for themes, languages, tools and commands.
 settings-debug-module-desc = Breakpoints, stepping and variables through debug adapters (experimental)
+settings-group-debug-adapters = Debug Adapter Commands (Local Projects Only)
 settings-plugin-install = Add Plugin
 settings-plugin-search = Search Plugins
 settings-plugin-tab-marketplace = Browse

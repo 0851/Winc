@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 use winc_config::Json;
 use winc_config::plugin::Debugger;
-use winc_editor::shell::{Shell, lsp_local_path, lsp_native_path};
+use winc_editor::shell::{LspPlace, Shell, lsp_local_path, lsp_native_path};
 use winc_lsp::dap::{self, Client};
 
 use super::DebugEntry;
@@ -304,6 +304,17 @@ impl App {
         )
     }
 
+    /// 返回代替配置 `entry` 的默认适配器的命令：配置中的 `adapter` 优先，其次是用户设置中的命令。
+    /// 用户设置中的命令只用于本机的目录。
+    pub(super) fn custom_adapter(&self, entry: &DebugEntry) -> Option<String> {
+        let config = &entry.config;
+        config.command.clone().or_else(|| {
+            let local = LspPlace::of(&entry.folder) == LspPlace::Local;
+            let command = self.config.debug_adapters.get(&config.adapter);
+            command.filter(|_| local).cloned()
+        })
+    }
+
     /// 在后台启动配置 `entry` 的适配器 `adapter`，返回会话的连接。
     ///
     /// # Errors
@@ -316,7 +327,7 @@ impl App {
     ) -> io::Result<Client> {
         let root = entry.folder.clone();
         let shell = self.format.formatter.shell().clone();
-        let custom = entry.config.command.clone();
+        let custom = self.custom_adapter(entry);
         let chosen = self.chosen_python();
         let python = adapter.python && custom.is_none();
         let plugin = adapter.plugin && custom.is_none();

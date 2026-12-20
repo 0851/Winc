@@ -201,7 +201,7 @@ fn draw_search_box(
 /// 绘制分类栏：每项一个图标加名称，行样式与文件树的行相同：当前页铺选中底色，悬停的项铺淡底色。
 fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     for &(page, row) in &layout.pages {
-        // 「语言服务器」「Git」「终端」「远程」四项随各自的模块淡入淡出（`App::track_modules`），
+        // 「语言服务器」「Git」「终端」「调试」「远程」五项随各自的模块淡入淡出（`App::track_modules`），
         // 高度在布局中按显示比例收放；图标和文字仍按整行的高度居中，不随高度挤压。
         let opacity = match page {
             SettingsPage::Terminal => app
@@ -212,6 +212,7 @@ fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             SettingsPage::Git => app.motion.module_fx.git.opacity(app.git_enabled()),
             SettingsPage::Remote => app.motion.module_fx.remote.opacity(app.remote_enabled()),
             SettingsPage::LanguageServices => app.motion.module_fx.lsp.opacity(app.lsp_enabled()),
+            SettingsPage::Debug => app.motion.module_fx.debug.opacity(app.debug_enabled()),
             _ => 1.0,
         };
         let full = Rect::new(row.x, row.y, row.w, SETTINGS_NAV_ROW);
@@ -253,6 +254,7 @@ fn draw_nav_row(
         SettingsPage::Plugins => icons::package(frame, icon, p.text, layout.nav),
         SettingsPage::Git => icons::git(frame, icon, 1.0, p.text, layout.nav),
         SettingsPage::Terminal => icons::console(frame, icon, p.text, layout.nav),
+        SettingsPage::Debug => icons::bug_scaled(frame, icon, 1.0, p.text, layout.nav),
         SettingsPage::Remote => icons::remote(frame, icon, p.text, layout.nav),
         SettingsPage::Ai => icons::sparkle(frame, icon, p.text, layout.nav),
         SettingsPage::Modules => icons::modules(frame, icon, p.text, layout.nav),
@@ -1070,6 +1072,12 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         Setting::AddAiHeader => (None, t!("settings-ai-header-placeholder")),
         Setting::GitPath => (app.config.git_path.clone(), t!("settings-git-path-auto")),
         Setting::LatexPath => (app.config.latex_path.clone(), latex_auto.as_str()),
+        Setting::DebugAdapter(name) => (
+            app.config.debug_adapters.get(name).cloned(),
+            (winc_lsp::dap::ADAPTERS.iter())
+                .find(|adapter| adapter.name == name)
+                .map_or("", |adapter| adapter.commands[0]),
+        ),
         Setting::TerminalStartFolder => (
             app.config.terminal_start_folder.clone(),
             t!("settings-terminal-start-folder-default"),

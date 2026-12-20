@@ -746,6 +746,7 @@ settings-plugins-module = 插件
 settings-debug-module = 调试
 settings-plugins-module-desc = 使用已安装插件提供的主题、文件类型、工具和命令。
 settings-debug-module-desc = 通过调试适配器设置断点、单步执行和查看变量（实验性）
+settings-group-debug-adapters = 调试适配器命令（仅用于本机的项目）
 settings-plugin-install = 添加插件
 settings-plugin-search = 搜索插件
 settings-plugin-tab-marketplace = 浏览

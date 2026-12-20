@@ -746,6 +746,7 @@ settings-plugins-module = 外掛
 settings-debug-module = 偵錯
 settings-plugins-module-desc = 使用已安裝外掛提供的主題、檔案型別、工具和命令。
 settings-debug-module-desc = 透過偵錯配接器設定中斷點、逐步執行和查看變數（實驗性）
+settings-group-debug-adapters = 偵錯配接器命令（僅用於本機的專案）
 settings-plugin-install = 新增外掛
 settings-plugin-search = 搜尋外掛
 settings-plugin-tab-marketplace = 瀏覽

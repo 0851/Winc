@@ -206,7 +206,8 @@ impl Setting {
             | S::FixCommand(_)
             | S::AddLanguage
             | S::AddLspLanguage
-            | S::LspCommand(..) => return None,
+            | S::LspCommand(..)
+            | S::DebugAdapter(_) => return None,
             // 各请求头合在 `ai.headers` 一项中，清空值即移除这一项。
             S::AiHeader(_) | S::AddAiHeader => return None,
             // 各键的归属合在 `vim.handleKeys` 一项中，逐键改写和恢复默认。
@@ -501,7 +502,7 @@ impl Setting {
             Setting::RemoteRememberPasswords => t!("settings-remote-remember-passwords"),
             Setting::RemoteGitIdentity => t!("settings-remote-git-identity"),
             Setting::RemoteServerDir => t!("settings-host-server-dir"),
-            Setting::RemoteEnv(name) => name,
+            Setting::RemoteEnv(name) | Setting::DebugAdapter(name) => name,
             Setting::AddRemoteEnv => t!("settings-host-env-add"),
             Setting::HostShell => t!("settings-host-shell"),
             Setting::HostServerDir => t!("settings-host-server-dir"),
