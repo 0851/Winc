@@ -16,6 +16,7 @@ use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel, MenuTar
 use crate::app::input::palette::{needle, rate};
 use crate::app::{App, Focus, GitAnchor, UserEvent};
 
+use super::branch::picker::SCATTERED;
 use super::worktree::worktree_name;
 use super::{Cancel, SUMMARY_BATCH};
 
@@ -364,12 +365,18 @@ impl App {
         let own = groups
             .into_iter()
             .find(|(_, _, places)| places.iter().any(|p| p.current));
-        let Some((label, _, places)) = own else {
+        let Some((_, _, places)) = own else {
             return Vec::new();
         };
+        // 按工作树名和分支筛选，有连续命中时不计字符分散命中的工作树。
+        let score = |place: &Place| {
+            let text = format!("{} {}", place.label, self.place_head(place));
+            rate(&query, &text)
+        };
+        let contiguous =
+            searching && (places.iter()).any(|p| score(p).is_some_and(|s| s < SCATTERED));
         let hit = |place: &Place| {
-            let text = format!("{label} {} {}", place.label, self.place_head(place));
-            !searching || rate(&query, &text).is_some()
+            !searching || score(place).is_some_and(|s| !contiguous || s < SCATTERED)
         };
         let shown = places.into_iter().filter(|place| hit(place));
         shown.map(|place| Place { depth: 0, ..place }).collect()

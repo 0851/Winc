@@ -31,7 +31,7 @@ use winc_layout::{MENU_PICKER_BAR, MENU_PICKER_PAD};
 /// 最近使用的分支最多列出几个（个）：加上标题不超过选择面板一半的行数，本地分支仍在首屏。
 const RECENT_BRANCHES: usize = 5;
 /// [`rate`] 给字符分散命中的最低得分：低于它的是连续命中。
-const SCATTERED: u32 = 1000;
+pub(in crate::app::git) const SCATTERED: u32 = 1000;
 
 /// 分支、位置选择器从哪里展开。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
