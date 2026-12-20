@@ -664,7 +664,6 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["ActivateDebugToolWindow"],
         &["workbench.view.debug"],
     ),
-    (RunCurrentFile, &[], &["python.execInTerminal"]),
     (SelectPythonInterpreter, &[], &["python.setInterpreter"]),
     (
         NewTerminal,

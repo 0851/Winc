@@ -371,15 +371,8 @@ fn go_main(paths: Vec<PathBuf>) -> bool {
     })
 }
 
-/// 返回项目 `root` 管理 Python 环境的工具运行解释器的命令：有 `uv.lock` 时为 `uv run python`，
-/// 有 `poetry.lock` 时为 `poetry run python`，都没有时为 `None`。
-///
-/// 检查两个文件是否存在，耗时与项目规模无关。`root` 在远端主机上时要等待网络。
-pub fn python_tool(root: &Path) -> Option<&'static str> {
-    python_runner(|name| winc_backend::fs::exists(root.join(name)))
-}
-
-/// 按 `exists`（根目录下的文件是否存在）选择运行解释器的工具，见 [`python_tool`]。
+/// 返回管理 Python 环境的工具运行解释器的命令：有 `uv.lock` 时为 `uv run python`，有 `poetry.lock`
+/// 时为 `poetry run python`，都没有时为 `None`。`exists` 判断根目录下的文件是否存在。
 fn python_runner(exists: impl Fn(&str) -> bool) -> Option<&'static str> {
     if exists("uv.lock") {
         Some("uv run python")

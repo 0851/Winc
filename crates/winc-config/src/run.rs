@@ -20,7 +20,6 @@ pub use debug::DebugConfig;
 use debug::debug_config;
 pub(crate) use debug::{DEBUG, DEBUG_FIELDS};
 use detect::detect_commands;
-pub use detect::python_tool;
 
 /// 一个运行配置。
 #[derive(Debug, Clone, PartialEq, Eq)]
