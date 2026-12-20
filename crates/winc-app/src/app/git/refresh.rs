@@ -2,14 +2,16 @@
 
 use std::time::Instant;
 
-use super::{Cancel, Git, Path, Refs, RepoConfig, STATUS_RECHECK, Status, commit};
+use super::{
+    Cancel, Git, Path, REMOTE_STATUS_RECHECK, Refs, RepoConfig, STATUS_RECHECK, Status, commit,
+};
 use crate::app::App;
 
 impl App {
-    /// `.git` 不在可靠的监视范围内、Git 视图可见且窗口有焦点时，定时补查本地状态。
+    /// `.git` 不在可靠的监视范围内、Git 视图可见且窗口有焦点时，定时补查仓库状态。
     ///
     /// 监视可靠时变化都由通知即时刷新（通知过多时监视改报整体重扫），不定时运行 `git`。补查时
-    /// 仅在发现分支或提交变化后重读引用，不访问远程仓库。
+    /// 仅在发现分支或提交变化后重读引用。刷新结束后重新计时，远端主机断开时跳过补查。
     pub(in crate::app) fn git_status_tick(&mut self, now: Instant) -> Option<Instant> {
         let visible = self.commit_shown()
             || self.git_panel_shown()
@@ -17,20 +19,30 @@ impl App {
                 .editor
                 .active()
                 .is_some_and(|d| d.log.is_some() || d.diff.is_some());
-        let local = self
-            .git
-            .root
-            .as_deref()
-            .is_some_and(|root| !winc_backend::is_remote(root));
+        let root = self.git.root.as_deref()?;
+        let remote = winc_backend::locate(root);
+        let disconnected = remote
+            .as_ref()
+            .is_some_and(|at| !winc_backend::remote::is_connected(&at.target));
         let idle = !self.window.focused || self.unseen();
-        if !self.git_enabled() || !local || !visible || idle || self.git_watched() {
+        if !self.git_enabled()
+            || !visible
+            || idle
+            || disconnected
+            || self.git.running.is_some()
+            || self.git_watched()
+        {
             self.git.recheck_due = None;
             return None;
         }
-        let due = *self.git.recheck_due.get_or_insert(now + STATUS_RECHECK);
-        if now >= due {
-            self.git.recheck_due = Some(now + STATUS_RECHECK);
-            if self.git.running.is_none()
+        if self.git.recheck_due.is_none_or(|due| now >= due) {
+            let interval = if remote.is_some() {
+                REMOTE_STATUS_RECHECK
+            } else {
+                STATUS_RECHECK
+            };
+            let due = self.git.recheck_due.replace(now + interval);
+            if due.is_some()
                 && self.git.branch.running.is_none()
                 && !self.git.commit.staging_active()
             {

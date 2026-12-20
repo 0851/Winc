@@ -185,10 +185,32 @@ impl App {
     }
 
     /// 要在当前日志标签的仓库里改动（签出、拣选、重置等）：它不是当前仓库时先换过去。
+    ///
+    /// 若该仓库已不在已知仓库列表中且无法确认其仍然存在，不再将其重新设为当前仓库。
     pub(in crate::app) fn follow_log_root(&mut self) {
-        let root = self.active_log_root().map(Path::to_path_buf);
-        if root.is_some() && root != self.git.root {
-            self.git_set_root(root);
+        let Some(root) = self.active_log_root().map(Path::to_path_buf) else {
+            return;
+        };
+        if Some(&root) == self.git.root.as_ref() {
+            return;
+        }
+        let known_worktree = || {
+            self.git.worktrees.iter().any(|w| w.path == root)
+                || self
+                    .git
+                    .summary_worktrees
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .values()
+                    .flatten()
+                    .any(|w| w.path == root)
+        };
+        let known = self.git.repositories.contains(&root)
+            || known_worktree()
+            || (!winc_backend::is_remote(&root)
+                && winc_editor::git::repository_presence(&[&root]) == [Some(true)]);
+        if known {
+            self.git_set_root(Some(root));
         }
     }
 }

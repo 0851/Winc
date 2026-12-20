@@ -40,8 +40,7 @@ pub struct Changes {
     pub git_index_only: bool,
     /// 某个 `.git` 本身是否变了（新建、删除仓库）；为 `true` 时 `git` 同样为 `true`。
     ///
-    /// 只有这类变化和 `rescan` 会使打开的目录中的仓库增加或减少，其余的 `git` 变化只涉及已有
-    /// 仓库的状态。
+    /// 移动仓库或其上级目录时，监视可能只在 `paths` 中报告目录路径。
     pub repository: bool,
     /// `.git/config` 或 `.git` 本身是否变了：远程列表、推送/变基配置、提交模板等低频元数据
     /// 仅在此类变化或首次刷新时重新读取。

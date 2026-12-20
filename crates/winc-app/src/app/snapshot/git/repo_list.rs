@@ -36,6 +36,25 @@ fn settle(app: &mut App, done: impl Fn(&App) -> bool) {
 }
 
 #[test]
+fn an_unreachable_repository_keeps_its_draft() {
+    let mut app = blank_app(false);
+    let target = winc_backend::Target::new("git-unreachable").unwrap();
+    let root = winc_backend::virtual_path(&target, b"/project");
+    app.editor.open_folder_later(&root).unwrap();
+    app.config.git_enabled = Some(true);
+    app.git.repositories.push(root.clone());
+    app.git.root = Some(root.clone());
+    app.git.commit.message.set_text("写了一半");
+
+    app.git_rediscover();
+    settle(&mut app, |app| !app.git_scanning());
+    assert!(!app.git_scanning(), "background scan should finish");
+    assert_eq!(app.git.repositories, std::slice::from_ref(&root));
+    assert_eq!(app.git.root, Some(root));
+    assert_eq!(app.git.commit.message.text(), "写了一半");
+}
+
+#[test]
 fn nested_repositories_join_the_list_and_are_not_the_parent_s_changes() {
     let dir = search_folder("git-repo-list-nested");
     let Some(outer) = repo_at(&dir) else {
@@ -196,6 +215,62 @@ fn nested_repo_ignored_by_parent_uses_its_own_gitignore_boundary() {
     assert!(!app.git.is_ignored(&inner_src));
     assert!(app.git.is_ignored(&inner_target));
     assert!(app.git.is_ignored(&outer_tmp));
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn renaming_a_repository_invalidates_stale_menu_caches_and_log_follow() {
+    let dir = search_folder("git-repo-list-rename-cleanup");
+    let Some(repo_a) = repo_at(&dir.join("a")) else {
+        return;
+    };
+    let Some(repo_b) = repo_at(&dir.join("b")) else {
+        return;
+    };
+    std::fs::write(repo_a.join("untracked.txt"), "hi\n").unwrap();
+
+    let Some(mut app) = open_shallow(&dir) else {
+        return;
+    };
+    settle(&mut app, |app| {
+        app.git.repositories.contains(&repo_a)
+            && app.git.repositories.contains(&repo_b)
+            && app.git.status.is_some()
+    });
+    app.git_set_root(Some(repo_a.clone()));
+    settle(&mut app, |app| app.git.status.is_some());
+
+    // 模拟打开了仓库 A 的分支菜单与文件历史标签。
+    app.overlays.context_menu = Some(crate::app::input::context_menu::ContextMenu {
+        log_root: None,
+        target: MenuTarget::BranchOps(0),
+        entries: Vec::new(),
+        branches: Vec::new(),
+        stashes: Vec::new(),
+        recent: Vec::new(),
+        popup: None,
+    });
+    app.git_file_history(&repo_a.join("src/main.rs"));
+
+    // 外部把仓库 A 重命名为 C 后触发重新发现。
+    let repo_c = dir.join("c");
+    std::fs::rename(&repo_a, &repo_c).unwrap();
+    app.git_rediscover();
+    settle(&mut app, |app| !app.git_scanning());
+
+    // P1：旧仓库的分支菜单已关闭，不会在切换后的新仓库执行操作。
+    assert!(app.overlays.context_menu.is_none());
+    assert_ne!(app.git.root.as_ref(), Some(&repo_a));
+    assert!(!app.git.repositories.contains(&repo_a));
+
+    // P2：旧仓库的 summaries 缓存已清理，原路径新建普通目录后不会残留旧仓库的文件树标记。
+    std::fs::create_dir_all(&repo_a).unwrap();
+    assert_eq!(app.git.change_of(&repo_a), None);
+
+    // P2：在旧文件历史标签上触发 follow_log_root 不会重新激活已消失的仓库 A。
+    app.follow_log_root();
+    assert_ne!(app.git.root.as_ref(), Some(&repo_a));
 
     std::fs::remove_dir_all(&dir).unwrap();
 }

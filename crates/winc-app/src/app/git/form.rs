@@ -67,6 +67,23 @@ pub(crate) enum FormKind {
     Transfer(Box<TransferForm>),
 }
 
+impl FormKind {
+    /// 表单操作是否作用于当前仓库（仓库切换后需关闭，避免误操作到新仓库）。
+    pub(in crate::app) fn is_git_repository_scoped(&self) -> bool {
+        matches!(
+            self,
+            Self::Worktree
+                | Self::Branch { .. }
+                | Self::Tag { .. }
+                | Self::Remote { .. }
+                | Self::GoToRevision
+                | Self::CompareRevision { .. }
+                | Self::Rebase(..)
+                | Self::Transfer(..)
+        )
+    }
+}
+
 /// 推送或拉取对话框的方向。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Direction {
