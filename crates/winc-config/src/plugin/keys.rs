@@ -96,10 +96,12 @@ pub const DEBUGGER_FIELDS: &[&str] = &[
     "language",
     "command",
     "args",
+    "env",
     "port",
     "arguments",
     "program",
     "platforms",
+    "localBin",
     "when",
 ];
 

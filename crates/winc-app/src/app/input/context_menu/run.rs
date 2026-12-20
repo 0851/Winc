@@ -753,6 +753,11 @@ impl App {
                 }
                 _ => {}
             },
+            MenuTarget::DebugVariable(value) => {
+                if matches!(command, MenuCommand::Copy) {
+                    self.set_clipboard(value, false);
+                }
+            }
             MenuTarget::RunConfigs => match command {
                 MenuCommand::RunSelect(i) => self.select_run_config(i),
                 MenuCommand::RunEdit => self.edit_run_configs(),

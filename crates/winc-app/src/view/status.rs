@@ -507,6 +507,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
     draw_other_terminal_toggle(app, frame, bar, &mut right, &mut status_hits);
     draw_git_panel_toggle(app, frame, bar, &mut right, &mut status_hits);
+    draw_debug_status(app, frame, bar, &mut right, &mut status_hits);
 
     // 远程模块开着时终端开关左边是连接远端主机的按钮：点击打开主机面板。打开的目录在远端
     // 主机上时图标亮，否则灰。出现、消失的方式与终端开关相同。
@@ -1101,4 +1102,45 @@ fn draw_git_panel_toggle(
     if enabled {
         hits.push((pill.intersect(bar), item));
     }
+}
+
+/// 调试会话进行中或正在构建时，在状态栏绘制紧凑的状态胶囊；点击重新呼出调试面板。
+fn draw_debug_status(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    right: &mut f32,
+    hits: &mut Vec<(Rect, StatusItem)>,
+) {
+    let Some((label, dot, tint, text_color)) = super::terminal::debug_status_badge(app) else {
+        return;
+    };
+    let p = &*app.palette;
+    let font = Font::ui(app.fonts.ui_small);
+    let text_w = frame.measure(font, &label);
+    let pill_w = text_w + 22.0;
+    let pill_h = 18.0;
+    if *right - pill_w < bar.x + 120.0 {
+        return;
+    }
+    let pill = Rect::new(
+        *right - pill_w,
+        bar.y + (bar.h - pill_h) / 2.0,
+        pill_w,
+        pill_h,
+    );
+    *right = pill.x - 6.0;
+    let item = StatusItem::Debug;
+    let hovered = app.pointer.hover == Hover::Status(item);
+    let bg = if hovered { p.hover } else { tint };
+    frame.rect_clipped(pill, pill_h / 2.0, bg, bar);
+    let dot_r = Rect::new(pill.x + 7.0, pill.y + (pill.h - 6.0) / 2.0, 6.0, 6.0);
+    frame.rect_clipped(dot_r, 3.0, dot, bar);
+    let color = if hovered && text_color == p.text_muted {
+        p.text
+    } else {
+        text_color
+    };
+    ui_text_small(frame, app, dot_r.right() + 5.0, pill, &label, color, bar);
+    hits.push((pill.intersect(bar), item));
 }

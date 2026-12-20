@@ -38,6 +38,12 @@ pub(crate) struct Adapter {
     pub install_windows: &'static str,
     /// 适配器运行在项目的 Python 解释器中。
     pub python: bool,
+    /// 来自插件的适配器：按插件规则解析命令并优先查找 `bins`。
+    pub plugin: bool,
+    /// 插件声明的本地程序目录（如 `node_modules/.bin`）。
+    pub bins: Option<Arc<[String]>>,
+    /// 启动适配器时附加的环境变量。
+    pub env: Vec<(String, String)>,
     /// 启动适配器时使用的项目的解释器，没有找到时不设置。
     pub interpreter: Arc<OnceLock<PathBuf>>,
 }
@@ -57,6 +63,9 @@ impl From<&dap::Adapter> for Adapter {
             install: adapter.install,
             install_windows: adapter.install_windows,
             python: adapter.name == "python",
+            plugin: false,
+            bins: None,
+            env: Vec::new(),
             interpreter: Arc::default(),
         }
     }
@@ -68,6 +77,8 @@ impl Adapter {
         debugger: &Debugger,
         language: &str,
         command: String,
+        bins: Option<Arc<[String]>>,
+        env: Vec<(String, String)>,
     ) -> Self {
         Self {
             name: debugger.name.clone(),
@@ -81,6 +92,9 @@ impl Adapter {
             install: "",
             install_windows: "",
             python: false,
+            plugin: true,
+            bins,
+            env,
             interpreter: Arc::default(),
         }
     }
@@ -159,11 +173,22 @@ fn expand(value: &mut Json, variables: &[(&str, String)]) {
     }
 }
 
-/// 返回按配置 `entry` 启动程序的参数，为 JSON 对象的原文。
+/// 检查 `value` 中是否引用了依赖当前文件的变量（`${file}` 或 `${fileDirname}`）。
+fn uses_file_variable(value: &Json) -> bool {
+    match value {
+        Json::String(text) => text.contains("${file}") || text.contains("${fileDirname}"),
+        Json::Array(items) => items.iter().any(uses_file_variable),
+        Json::Object(items) => items.values().any(uses_file_variable),
+        Json::Null | Json::Bool(_) | Json::Number(_) => false,
+    }
+}
+
+/// 返回按配置 `entry` 启动程序的参数，为 JSON 对象的原文。配置引用了当前文件变量但没有打开的文件时
+/// 返回 `None`。
 ///
 /// 默认参数由 `adapter` 给出，配置中的同名参数优先。相对的 `program` 和 `cwd` 相对于配置所属的
 /// 目录，没有 `cwd` 时为该目录。
-pub(super) fn launch_arguments(adapter: &Adapter, entry: &DebugEntry) -> String {
+pub(super) fn launch_arguments(adapter: &Adapter, entry: &DebugEntry) -> Option<String> {
     let folder = &entry.folder;
     let mut arguments = adapter.common.as_object().cloned().unwrap_or_default();
     if !entry.config.attach
@@ -172,6 +197,9 @@ pub(super) fn launch_arguments(adapter: &Adapter, entry: &DebugEntry) -> String 
         arguments.extend(defaults.clone());
     }
     arguments.extend(entry.config.arguments.clone());
+    if entry.target.is_none() && arguments.values().any(uses_file_variable) {
+        return None;
+    }
     let mut variables = vec![("${workspaceFolder}", host_text(folder))];
     if let Some(file) = &entry.target {
         variables.push(("${file}", host_text(file)));
@@ -208,7 +236,7 @@ pub(super) fn launch_arguments(adapter: &Adapter, entry: &DebugEntry) -> String 
     };
     arguments.insert("request".into(), Json::String(request.into()));
     (arguments.entry("name".into())).or_insert_with(|| Json::String(entry.config.name.clone()));
-    Json::Object(arguments).compact()
+    Some(Json::Object(arguments).compact())
 }
 
 /// 返回目录 `root` 中虚拟环境的解释器，没有时返回 `None`。读取磁盘，在后台线程上调用。
@@ -223,17 +251,42 @@ fn venv_python(root: &Path) -> Option<PathBuf> {
 }
 
 /// 返回在目录 `root` 所在主机上运行适配器的程序和参数：依次尝试 `commands`，取第一个能找到的。
-/// 不知道用户的主目录时跳过参数在主目录下的命令，这样的参数会成为项目中的相对路径。
+///
+/// 内置适配器与用户自定义命令按常规规则查找（支持 Windows 的 `.cmd`/`.bat` 包装脚本），插件适配器按
+/// 插件规则并优先查找 `bins`。不知道用户的主目录时跳过参数在主目录下的命令，脚本入口文件不存在时也
+/// 跳过，避免启动解释器后才报找不到脚本。
 ///
 /// # Errors
 ///
 /// 一个程序也找不到时返回最后一个错误。
-fn resolve(shell: &Shell, root: &Path, commands: &[String]) -> io::Result<(PathBuf, Vec<String>)> {
+fn resolve(
+    shell: &Shell,
+    root: &Path,
+    commands: &[String],
+    plugin: bool,
+    bins: Option<&[String]>,
+) -> io::Result<(PathBuf, Vec<String>)> {
     let mut error = io::Error::from(io::ErrorKind::NotFound);
     for command in commands {
-        match shell.lsp_plugin_program("debug", root, command, None) {
-            Ok((_, args, _)) if args.iter().any(|arg| arg.starts_with("~/")) => {}
-            Ok((program, args, _)) => return Ok((program, args)),
+        let found = if plugin {
+            shell
+                .lsp_plugin_program("debug", root, command, bins)
+                .map(|(program, args, _)| (program, args))
+        } else {
+            shell.lsp_program("debug", root, Some(command), &[])
+        };
+        match found {
+            Ok((_, args)) if args.iter().any(|arg| arg.starts_with("~/")) => {
+                error = io::Error::from(io::ErrorKind::NotFound);
+            }
+            Ok((_, args))
+                if args.first().is_some_and(|arg| {
+                    arg.ends_with(".js") && !winc_backend::fs::exists(app_path(root, arg))
+                }) =>
+            {
+                error = io::Error::from(io::ErrorKind::NotFound);
+            }
+            Ok((program, args)) => return Ok((program, args)),
             Err(failed) => error = failed,
         }
     }
@@ -266,6 +319,13 @@ impl App {
         let custom = entry.config.command.clone();
         let chosen = self.chosen_python();
         let python = adapter.python && custom.is_none();
+        let plugin = adapter.plugin && custom.is_none();
+        let bins = adapter.bins.clone();
+        let env = if custom.is_none() {
+            adapter.env.clone()
+        } else {
+            Vec::new()
+        };
         let commands = custom.map_or_else(|| adapter.commands.clone(), |command| vec![command]);
         let used = Arc::clone(&adapter.interpreter);
         let host = root.clone();
@@ -288,9 +348,9 @@ impl App {
                         let _ = used.set(python.clone());
                         (python, vec!["-m".into(), "debugpy.adapter".into()])
                     }
-                    None => resolve(&shell, &root, &commands)?,
+                    None => resolve(&shell, &root, &commands, plugin, bins.as_deref())?,
                 };
-                shell.lsp_launch(&root, &program, &args, &[])
+                shell.lsp_launch(&root, &program, &args, &env)
             },
             move || {
                 if let Some(proxy) = &proxy {

@@ -556,7 +556,7 @@ impl App {
     }
 
     /// 返回读取运行配置的目录：打开的目录在前，其后是附加的目录；终端模块关着时为空。
-    fn run_folders(&self) -> Vec<PathBuf> {
+    pub(in crate::app) fn run_folders(&self) -> Vec<PathBuf> {
         let workspace = self.editor.workspace.as_ref();
         let folders = workspace.filter(|_| self.terminal_enabled()).into_iter();
         folders

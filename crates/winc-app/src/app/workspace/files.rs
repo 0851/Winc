@@ -394,6 +394,7 @@ impl App {
     /// `⌘P` 的文件表只更新 `from` 和 `to` 这两项；全局搜索结果重新搜索。
     pub(in crate::app) fn paths_moved(&mut self, from: &Path, to: &Path) {
         self.editor.moved(from, to);
+        self.debug_paths_moved(from, to);
         self.lsp_documents_changed();
         let relocate = |path: &mut PathBuf| {
             if let Ok(rest) = path.strip_prefix(from) {
@@ -1215,6 +1216,7 @@ impl App {
                 }
             }
         }
+        let old_path = saved_as.then(|| doc.path.clone()).flatten();
         let result = if user_config {
             doc.save_private(to)
         } else {
@@ -1236,6 +1238,11 @@ impl App {
                 let lost_origin = saved_as && self.forget_saved_lsp_origin(id);
                 self.lsp_saved(id);
                 self.run_file_saved(id);
+                if let Some(old) = old_path.as_deref()
+                    && self.editor.document(id).and_then(|d| d.path.as_deref()) != Some(old)
+                {
+                    self.clear_session_breakpoints(old);
+                }
                 self.send_breakpoints(id);
                 self.exclude_file_saved(id);
                 if let Some(snapshot) = self.config_snapshot(id) {

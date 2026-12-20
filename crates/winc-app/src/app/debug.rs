@@ -23,7 +23,7 @@ use crate::app::lifecycle::alert::AlertButton;
 
 pub(crate) use launch::Adapter;
 use launch::{host_text, launch_arguments};
-pub(crate) use panel::{DebugHit, DebugPanel, PANE_PAD, PANE_TITLE};
+pub(crate) use panel::{CONSOLE_PAD, DebugHit, DebugPanel, PANE_PAD, PANE_TITLE};
 pub(crate) use session::{Node, Row, State};
 use session::{Session, debuggee_tab};
 
@@ -192,6 +192,19 @@ impl App {
         self.close_debug_tab();
     }
 
+    /// 退出应用前同步终止所有调试适配器，避免子进程在主进程退出后残留。
+    pub(in crate::app) fn shutdown_debugging(&mut self) {
+        self.debug.restart = None;
+        self.cancel_debug_build();
+        self.stop_debuggee();
+        for session in &mut self.debug.sessions {
+            session.shutdown();
+        }
+        self.debug.sessions.clear();
+        self.debug.focus = 0;
+        self.debug.visit += 1;
+    }
+
     /// 是否有调试会话。
     pub(crate) fn debugging(&self) -> bool {
         !self.debug.sessions.is_empty()
@@ -222,10 +235,11 @@ impl App {
             && doc.is_some_and(|doc| doc.shows_text() && doc.title.is_none() && doc.path.is_some())
     }
 
-    /// 能否开始或继续调试：程序运行途中不能。
+    /// 能否开始或继续调试：程序运行途中或正在执行调试前构建时不能。
     pub(in crate::app) fn can_start_debugging(&self) -> bool {
         self.debug_stopped()
             || !self.debugging()
+                && !self.debug_building()
                 && (self.editor.root().is_some()
                     || self.editor.active().is_some_and(|doc| doc.path.is_some()))
     }
@@ -313,11 +327,11 @@ impl App {
         }
     }
 
-    /// 程序停下时继续运行，没有会话时按选中的配置开始调试。
+    /// 程序停下时继续运行，没有会话且未在构建时按选中的配置开始调试。
     pub(in crate::app) fn start_debugging(&mut self) {
         if self.debug_stopped() {
             self.resume_debugging(dap::Request::Continue);
-        } else if !self.debugging() {
+        } else if !self.debugging() && !self.debug_building() {
             let target = self.editor.active().and_then(|doc| doc.path.clone());
             // 当前文件可能就是配置文件，保存后再读取。
             if self.save_for_debugging(target.as_deref()) {
@@ -340,7 +354,7 @@ impl App {
     /// 按刚读好的配置中选中的一个开始调试，`target` 是请求开始时的当前文件：第一次使用或内容变了时
     /// 先询问。
     fn start_loaded_debug(&mut self, target: Option<PathBuf>) {
-        if self.debugging() || !self.debug_enabled() {
+        if self.debugging() || self.debug_building() || !self.debug_enabled() {
             return;
         }
         let doc = (self.editor.documents.iter())
@@ -391,15 +405,18 @@ impl App {
     pub(in crate::app) fn approved_debug(&mut self, entry: DebugEntry) {
         let (key, approval) = (trust_key(&entry), entry.config.approval());
         self.update_state(move |state| state.approve_command_only(&key, &approval));
+        if !entry.file && !self.run_folders().contains(&entry.folder) {
+            return;
+        }
         self.begin_debugging(entry);
     }
 
     /// 保存文件后开始调试 `entry`，配置中有构建命令时先在终端中构建。
     fn begin_debugging(&mut self, entry: DebugEntry) {
-        if self.debugging() || !self.debug_enabled() {
+        if self.debugging() || self.debug_building() || !self.debug_enabled() {
             return;
         }
-        self.debug.building = None;
+        self.cancel_debug_build();
         if !self.save_for_debugging(entry.target.as_deref()) {
             return;
         }
@@ -441,7 +458,10 @@ impl App {
             self.notify(NoticeKind::Error, t!("debug-unknown-type", name = name));
             return;
         };
-        let arguments = launch_arguments(&adapter, &entry);
+        let Some(arguments) = launch_arguments(&adapter, &entry) else {
+            self.notify(NoticeKind::Info, t!("debug-no-file"));
+            return;
+        };
         match self.connect_debugger(&adapter, &entry) {
             Ok(client) => {
                 self.debug.console.clear();
@@ -466,6 +486,9 @@ impl App {
 
     /// 结束调试后以同一个配置重新开始。
     pub(in crate::app) fn restart_debugging(&mut self) {
+        if self.debug_building() || self.debug.state() == Some(&State::Ending) {
+            return;
+        }
         self.debug.restart = (self.debug.sessions.first()).map(|session| session.entry.clone());
         self.end_debugging();
     }

@@ -185,6 +185,7 @@ impl Hover {
                         | StatusItem::Terminal
                         | StatusItem::OtherTerminal
                         | StatusItem::GitPanel
+                        | StatusItem::Debug
                         | StatusItem::Remote
                         | StatusItem::Notices
                         | StatusItem::Lsp
@@ -223,7 +224,9 @@ impl Hover {
                         | debug::DebugHit::Restart
                         | debug::DebugHit::Stop
                         | debug::DebugHit::Variable(_)
+                        | debug::DebugHit::CopyVariable(_)
                         | debug::DebugHit::CopyOutput
+                        | debug::DebugHit::ClearOutput
                 )
                 | Hover::MarkdownToc(preview::markdown::TocTarget::Pin)
                 | Hover::MarkdownInsert(..)

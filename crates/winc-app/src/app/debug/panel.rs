@@ -29,8 +29,16 @@ pub(crate) enum DebugHit {
     Frame(usize),
     /// 变量列表中的第几行。
     Variable(usize),
+    /// 悬停在变量行上时右端的复制按钮。
+    CopyVariable(usize),
+    /// 纵向布局下各子栏的标题行（点击折叠/展开）。
+    PaneHeader(DebugPane),
+    /// 子栏之间的可拖动分隔条（0 或 1）。
+    Splitter(usize),
     /// 复制全部输出。
     CopyOutput,
+    /// 清空全部输出。
+    ClearOutput,
 }
 
 /// 面板的状态。
@@ -45,6 +53,10 @@ pub(crate) struct DebugPanel {
     scroll: [f32; 3],
     /// 输出停在末尾，有新的输出时跟着滚动。
     follow: bool,
+    /// 两条分隔条的位置比例（0..1），顺序为 [调用栈|变量, 变量|输出]。
+    splits: [f32; 2],
+    /// 纵向布局下各子栏是否折叠，顺序同 [`DebugPane::ALL`]。
+    collapsed: [bool; 3],
 }
 
 impl Default for DebugPanel {
@@ -55,6 +67,8 @@ impl Default for DebugPanel {
             right: None,
             scroll: [0.0; 3],
             follow: true,
+            splits: DEFAULT_SPLITS,
+            collapsed: [false; 3],
         }
     }
 }
@@ -65,6 +79,14 @@ const TIP_CHARS: usize = 400;
 pub(crate) const PANE_PAD: f32 = 12.0;
 /// 列表标题的高度（逻辑像素）。
 pub(crate) const PANE_TITLE: f32 = 26.0;
+/// 输出区上下留白（逻辑像素）。
+pub(crate) const CONSOLE_PAD: f32 = 4.0;
+/// 默认的三栏分割比例（调用栈 28%、变量 36%、输出 36%）。
+const DEFAULT_SPLITS: [f32; 2] = [0.28, 0.64];
+/// 每个展开子栏的最小尺寸（逻辑像素）。
+const MIN_PANE: f32 = 84.0;
+/// 分隔条可拖动命中区域的宽度/高度（逻辑像素）。
+const SPLITTER_HIT: f32 = 6.0;
 
 /// 面板各部分的位置。
 #[derive(Debug, Clone, Copy)]
@@ -74,6 +96,8 @@ pub(crate) struct DebugParts {
     pub toolbar: Rect,
     /// 各列表连同标题，顺序同 [`DebugPane::ALL`]。
     pub panes: [Rect; 3],
+    /// 两条可拖动分隔条的命中区域；纵向布局下相邻任一栏折叠时为 `None`。
+    pub splitters: [Option<Rect>; 2],
     /// 三个列表并排，面板的高大于宽时上下排列。
     pub wide: bool,
 }
@@ -113,11 +137,15 @@ impl App {
         if self.debug_tab_shown() {
             return;
         }
-        let focus = match self.focus {
-            Focus::Terminal => Focus::Editor,
-            focus => focus,
-        };
         let dock = self.aux_tab_dock(AuxTab::Debug);
+        let focus = if self.terminal.dock(dock).maximized {
+            Focus::Debug
+        } else {
+            match self.focus {
+                Focus::Terminal => Focus::Editor,
+                focus => focus,
+            }
+        };
         self.hide_aux_tab(dock);
         self.debug.panel.in_panel = true;
         self.reveal_aux_panel(dock);
@@ -150,27 +178,141 @@ impl App {
             (body.h - BAR_HEIGHT).max(0.0),
         );
         let wide = rest.w > rest.h;
-        let length = if wide { rest.w } else { rest.h };
-        let cuts = [
-            0.0,
-            (length * 0.28).round(),
-            (length * 0.64).round(),
-            length,
-        ];
-        let panes = std::array::from_fn(|i| {
-            let (from, size) = (cuts[i], cuts[i + 1] - cuts[i]);
-            if wide {
-                Rect::new(rest.x + from, rest.y, size, rest.h)
-            } else {
-                Rect::new(rest.x, rest.y + from, rest.w, size)
+        let splits = self.debug.panel.splits;
+        let (panes, splitters) = if wide {
+            let length = rest.w;
+            let min = MIN_PANE.min(length / 3.0);
+            let c0 = (length * splits[0])
+                .round()
+                .clamp(min, (length - 2.0 * min).max(min));
+            let c1 = (length * splits[1])
+                .round()
+                .clamp((c0 + min).min(length), (length - min).max(c0));
+            let cuts = [0.0, c0, c1, length];
+            let panes = std::array::from_fn(|i| {
+                Rect::new(
+                    rest.x + cuts[i],
+                    rest.y,
+                    (cuts[i + 1] - cuts[i]).max(0.0),
+                    rest.h,
+                )
+            });
+            let splitters = std::array::from_fn(|i| {
+                Some(Rect::new(
+                    rest.x + cuts[i + 1] - SPLITTER_HIT / 2.0,
+                    rest.y,
+                    SPLITTER_HIT,
+                    rest.h,
+                ))
+            });
+            (panes, splitters)
+        } else {
+            let collapsed = self.debug.panel.collapsed;
+            let weights = [
+                splits[0].max(0.05),
+                (splits[1] - splits[0]).max(0.05),
+                (1.0 - splits[1]).max(0.05),
+            ];
+            let collapsed_h = collapsed.iter().filter(|&&c| c).count() as f32 * PANE_TITLE;
+            let free = (rest.h - collapsed_h).max(0.0);
+            let total_w: f32 = (0..3).filter(|&i| !collapsed[i]).map(|i| weights[i]).sum();
+            let mut heights = [PANE_TITLE; 3];
+            let mut used = 0.0;
+            let last_open = (0..3).rfind(|&i| !collapsed[i]);
+            for i in 0..3 {
+                if collapsed[i] {
+                    heights[i] = PANE_TITLE;
+                } else if Some(i) == last_open {
+                    heights[i] = (free - used).max(0.0);
+                } else {
+                    let h = if total_w > 0.0 {
+                        (free * (weights[i] / total_w)).round()
+                    } else {
+                        0.0
+                    };
+                    heights[i] = h;
+                    used += h;
+                }
             }
-        });
+            let mut y = rest.y;
+            let panes = std::array::from_fn(|i| {
+                let rect = Rect::new(rest.x, y, rest.w, heights[i]);
+                y += heights[i];
+                rect
+            });
+            let splitters = std::array::from_fn(|i| {
+                (!collapsed[i] && !collapsed[i + 1]).then(|| {
+                    Rect::new(
+                        rest.x,
+                        panes[i + 1].y - SPLITTER_HIT / 2.0,
+                        rest.w,
+                        SPLITTER_HIT,
+                    )
+                })
+            });
+            (panes, splitters)
+        };
         DebugParts {
             body,
             toolbar,
             panes,
+            splitters,
             wide,
         }
+    }
+
+    /// 纵向布局下子栏 `pane` 是否处于折叠状态。
+    pub(crate) fn debug_pane_collapsed(&self, pane: DebugPane) -> bool {
+        !self.debug_parts().wide && self.debug.panel.collapsed[pane as usize]
+    }
+
+    /// 第 `index` 条分隔条是否正在被拖动。
+    pub(crate) fn debug_splitter_dragging(&self, index: usize) -> bool {
+        matches!(self.pointer.drag, crate::app::Drag::DebugSplitter(i) if i == index)
+    }
+
+    /// 拖动第 `index` 条分隔条（0 或 1），按当前指针位置更新三栏比例。
+    pub(in crate::app) fn drag_debug_splitter(&mut self, index: usize, x: f32, y: f32) {
+        if index > 1 {
+            return;
+        }
+        let parts = self.debug_parts();
+        let rest_top = parts.toolbar.bottom();
+        let (origin, length, pos) = if parts.wide {
+            (parts.body.x, parts.body.w, x)
+        } else {
+            let collapsed = self.debug.panel.collapsed;
+            if collapsed[index] || collapsed[index + 1] {
+                return;
+            }
+            let collapsed_before =
+                (0..=index).filter(|&i| collapsed[i]).count() as f32 * PANE_TITLE;
+            let collapsed_total = collapsed.iter().filter(|&&c| c).count() as f32 * PANE_TITLE;
+            (
+                rest_top + collapsed_before,
+                (parts.body.bottom() - rest_top - collapsed_total).max(0.0),
+                y,
+            )
+        };
+        if length <= 1.0 {
+            return;
+        }
+        let min_frac = (MIN_PANE / length).min(0.28);
+        let target = ((pos - origin) / length).clamp(min_frac, 1.0 - min_frac);
+        if index == 0 {
+            let max = (self.debug.panel.splits[1] - min_frac).max(min_frac);
+            self.debug.panel.splits[0] = target.min(max);
+        } else {
+            let min = (self.debug.panel.splits[0] + min_frac).min(1.0 - min_frac);
+            self.debug.panel.splits[1] = target.max(min);
+        }
+        self.request_redraw();
+    }
+
+    /// 双击分隔条时还原默认的三栏比例。
+    pub(in crate::app) fn reset_debug_splits(&mut self) {
+        self.debug.panel.splits = DEFAULT_SPLITS;
+        self.request_redraw();
     }
 
     /// 返回 (`x`, `y`) 所在的列表，不在面板的列表上时返回 `None`。
@@ -199,11 +341,14 @@ impl App {
             DebugPane::Stack => self.debug_rows().len() as f32 * TREE_ROW,
             DebugPane::Variables => self.debug_nodes().len() as f32 * TREE_ROW,
             DebugPane::Console => {
+                if self.debug.console.is_empty() {
+                    return 0.0;
+                }
                 let columns = self.console_columns();
                 let rows: usize = (self.debug.console.iter())
                     .map(|line| line.rows(columns))
                     .sum();
-                rows as f32 * self.console_row()
+                rows as f32 * self.console_row() + 2.0 * CONSOLE_PAD
             }
         }
     }
@@ -243,7 +388,7 @@ impl App {
     /// 列表 `pane` 的内容是否是上一次停下时的。
     pub(crate) fn debug_stale(&self, pane: DebugPane) -> bool {
         (self.debug.focused()).is_some_and(|session| match pane {
-            DebugPane::Stack => session.stale,
+            DebugPane::Stack => session.stack_stale,
             DebugPane::Variables => session.variables_stale(),
             DebugPane::Console => false,
         })
@@ -314,8 +459,15 @@ impl App {
                     None => format!("{} = {value}", node.name),
                 });
             }
+            DebugHit::CopyVariable(_) => return Some(t!("common-copy").to_owned()),
             DebugHit::CopyOutput => return Some(t!("debug-copy-output").to_owned()),
-            DebugHit::Choose | DebugHit::Session(_) | DebugHit::Thread(_) | DebugHit::Frame(_) => {
+            DebugHit::ClearOutput => return Some(t!("debug-clear-output").to_owned()),
+            DebugHit::Choose
+            | DebugHit::Session(_)
+            | DebugHit::Thread(_)
+            | DebugHit::Frame(_)
+            | DebugHit::PaneHeader(_)
+            | DebugHit::Splitter(_) => {
                 return None;
             }
         };
@@ -346,8 +498,47 @@ impl App {
                 }
             }
             DebugHit::Variable(index) => self.toggle_variable(index),
+            DebugHit::CopyVariable(index) => {
+                if let Some(node) = self.debug_nodes().get(index) {
+                    self.set_clipboard(node.value.clone(), false);
+                }
+            }
+            DebugHit::PaneHeader(pane) => {
+                if !self.debug_parts().wide {
+                    let slot = &mut self.debug.panel.collapsed[pane as usize];
+                    *slot = !*slot;
+                }
+            }
+            DebugHit::Splitter(index) => {
+                if self.click_count(x, y) == 2 {
+                    self.reset_debug_splits();
+                } else {
+                    self.pointer.drag = crate::app::Drag::DebugSplitter(index);
+                }
+            }
             DebugHit::CopyOutput => self.set_clipboard(self.debug.console_text(), false),
+            DebugHit::ClearOutput => {
+                self.debug.console.clear();
+                self.set_debug_scroll(DebugPane::Console, 0.0);
+            }
         }
         self.request_redraw();
+    }
+
+    /// 右键点在变量列表中的一项时，返回该变量的值（分组行和省略提示行返回 `None`）。
+    pub(in crate::app) fn debug_variable_at(&self, x: f32, y: f32) -> Option<String> {
+        if !self.debug_tab_shown() {
+            return None;
+        }
+        let &(_, DebugHit::Variable(index)) = (self.hits.debug.iter())
+            .find(|(rect, hit)| matches!(hit, DebugHit::Variable(_)) && rect.contains(x, y))?
+        else {
+            return None;
+        };
+        let node = self
+            .debug_nodes()
+            .get(index)
+            .filter(|node| node.depth > 0 && !node.more)?;
+        Some(node.value.clone())
     }
 }

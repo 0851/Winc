@@ -93,6 +93,8 @@ pub(super) struct Session {
     waiting: HashMap<RequestId, Purpose>,
     /// 已发出、还没有应答的断点：请求、文件和各行。
     sent: HashMap<RequestId, (PathBuf, Vec<usize>)>,
+    /// 最近一次发往适配器的断点行号，用于编辑文本后检测行号变化并自动同步。
+    synced: HashMap<PathBuf, Vec<usize>>,
     /// 适配器给断点的编号对应的文件和行。
     placed: HashMap<i64, (PathBuf, usize)>,
     /// 告知过断点的文件，和其中没有被接受的行。
@@ -113,7 +115,9 @@ pub(super) struct Session {
     /// 展开的节点的路径，程序再次停下时按它展开。
     opened: HashSet<String>,
     ids: u64,
-    /// 列出的调用栈和变量是上一次停下时的。
+    /// 列出的调用栈是上一次停下时的。
+    pub stack_stale: bool,
+    /// 列出的变量是上一次停下时的。
     pub stale: bool,
 }
 
@@ -156,6 +160,7 @@ impl Session {
             state: State::Starting,
             waiting: HashMap::new(),
             sent: HashMap::new(),
+            synced: HashMap::new(),
             placed: HashMap::new(),
             rejected: HashMap::new(),
             terminal: false,
@@ -168,6 +173,7 @@ impl Session {
             next: None,
             opened: HashSet::new(),
             ids: 0,
+            stack_stale: false,
             stale: false,
         };
         let arguments = format!(
@@ -176,6 +182,11 @@ impl Session {
         );
         session.ask(Request::Initialize, &arguments, Purpose::Initialize);
         session
+    }
+
+    /// 同步终止适配器进程。
+    pub(super) fn shutdown(&mut self) {
+        self.client.shutdown();
     }
 
     fn ask(&mut self, request: Request, arguments: &str, purpose: Purpose) -> RequestId {
@@ -370,6 +381,11 @@ impl Session {
         if !self.ready || !same_host(path, &self.entry.folder) {
             return;
         }
+        if lines.is_empty() {
+            self.synced.remove(path);
+        } else {
+            self.synced.insert(path.to_path_buf(), lines.to_vec());
+        }
         let list: Vec<String> = (lines.iter())
             .map(|line| format!(r#"{{"line":{}}}"#, line + 1))
             .collect();
@@ -392,18 +408,24 @@ impl Session {
             self.rejected.insert(path, lines);
             return;
         };
-        // 断点与上一次相同时，有的适配器不再逐个列出，此前的判断仍然有效。
-        if list.len() < lines.len() {
+        // 断点与上一次相同时，有的适配器不再逐个列出，保留此前已知的判断；首次应答返回空表或
+        // 条目不足时，把未返回确认的行记为未接受，避免丢失该文件的断点记录。
+        if list.is_empty() && !lines.is_empty() && self.rejected.contains_key(&path) {
             return;
         }
         self.placed.retain(|_, (placed, _)| *placed != path);
         let mut rejected = Vec::new();
-        for (line, breakpoint) in lines.into_iter().zip(list) {
-            if let Some(id) = breakpoint.id {
-                self.placed.insert(id, (path.clone(), line));
-            }
-            if !breakpoint.verified {
-                rejected.push(line);
+        for (index, line) in lines.into_iter().enumerate() {
+            match list.get(index) {
+                Some(breakpoint) => {
+                    if let Some(id) = breakpoint.id {
+                        self.placed.insert(id, (path.clone(), line));
+                    }
+                    if !breakpoint.verified {
+                        rejected.push(line);
+                    }
+                }
+                None => rejected.push(line),
             }
         }
         self.rejected.insert(path, rejected);
@@ -462,6 +484,7 @@ impl Debugger {
 impl App {
     /// 处理适配器交来的事件，各会话轮流处理一个。
     pub(in crate::app) fn poll_debug(&mut self) {
+        self.sync_debug_breakpoints();
         let (mut at, mut idle) = (0, 0);
         for _ in 0..EVENTS {
             // 连续询问过每个会话都没有事件时结束。
@@ -542,11 +565,8 @@ impl App {
                 root.terminal = true;
                 let folder = root.entry.folder.clone();
                 let name = debuggee_tab(&root.entry);
-                let env = (run.env.iter())
-                    .filter_map(|(name, value)| Some((name.clone(), value.clone()?)))
-                    .collect();
                 let cwd = run_cwd(&folder, &run.cwd);
-                self.run_debuggee(&folder, name, &run.args, cwd, env);
+                self.run_debuggee(&folder, name, &run.args, cwd, run.env);
             }
             Event::StartDebugging(start) => {
                 if ending {
@@ -572,7 +592,12 @@ impl App {
                     self.debug.focus = self.debug.sessions.len() - 1;
                 }
             }
-            Event::Closed(_) if at > 0 && (ending || session.state == State::Ending) => {
+            Event::Closed(error) if at > 0 => {
+                if let Some(error) = error
+                    .filter(|text| !text.is_empty() && !ending && session.state != State::Ending)
+                {
+                    self.debug.note(&error, true);
+                }
                 self.close_child_session(at);
             }
             Event::Closed(error) => {
@@ -640,17 +665,26 @@ impl App {
             (Purpose::Stack(thread), Ok(Reply::Frames(frames))) => {
                 if session.thread == Some(thread) {
                     session.frames = frames;
-                    if at == self.debug.focus {
+                    session.stack_stale = false;
+                    if session.frames.is_empty() {
+                        session.clear_variables();
+                        session.stale = false;
+                    } else if at == self.debug.focus {
                         self.open_top_frame();
                     }
                 }
             }
             (Purpose::Stack(_), Err(_)) => {
+                session.stack_stale = false;
+                session.stale = false;
                 session.frames.clear();
                 session.clear_variables();
             }
             (Purpose::Scopes, Ok(Reply::Scopes(scopes))) => session.show_scopes(scopes),
-            (Purpose::Scopes, _) => session.clear_variables(),
+            (Purpose::Scopes, _) => {
+                session.stale = false;
+                session.clear_variables();
+            }
             (Purpose::Variables(node), Ok(Reply::Variables(variables))) => {
                 session.show_variables(node, variables);
             }
@@ -757,7 +791,74 @@ impl App {
         }
     }
 
-    /// 选中最内层有源文件的栈帧并打开它的位置。
+    /// 清除各会话在旧路径 `path` 上登记的断点（用于另存为或重命名之后）。
+    pub(in crate::app) fn clear_session_breakpoints(&mut self, path: &Path) {
+        for session in &mut self.debug.sessions {
+            if session.knows(path) {
+                session.send_breakpoints(path, &[]);
+            }
+        }
+    }
+
+    /// 文件或目录从 `from` 移到 `to` 后，清除旧路径上的会话断点并把新路径上的断点同步给适配器。
+    pub(in crate::app) fn debug_paths_moved(&mut self, from: &Path, to: &Path) {
+        if self.debug.sessions.is_empty() {
+            return;
+        }
+        let marks = self.editor.all_bookmarks();
+        for session in &mut self.debug.sessions {
+            let old_paths: Vec<PathBuf> = session
+                .rejected
+                .keys()
+                .chain(session.synced.keys())
+                .filter(|path| path.starts_with(from))
+                .cloned()
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect();
+            for old in old_paths {
+                session.send_breakpoints(&old, &[]);
+            }
+            for (path, marks) in &marks {
+                if path.starts_with(to) && !marks.breakpoints().is_empty() {
+                    session.send_breakpoints(path, marks.breakpoints());
+                }
+            }
+        }
+    }
+
+    /// 同步已打开文档因编辑文本而发生行号变化的断点，保证适配器与行号栏状态一致。
+    pub(in crate::app) fn sync_debug_breakpoints(&mut self) {
+        if self.debug.sessions.is_empty() {
+            return;
+        }
+        for doc in &self.editor.documents {
+            let Some(path) = &doc.path else {
+                continue;
+            };
+            let lines = doc.bookmarks().breakpoints();
+            for session in &mut self.debug.sessions {
+                if !session.ready || !same_host(path, &session.entry.folder) {
+                    continue;
+                }
+                let last = session.synced.get(path).map_or(&[][..], Vec::as_slice);
+                if lines != last && (!lines.is_empty() || session.knows(path)) {
+                    session.send_breakpoints(path, lines);
+                }
+            }
+        }
+    }
+
+    /// 当前窗口是否正处于模态交互或关闭确认中，此时异步命中断点不应抢走编辑区焦点。
+    fn debug_focus_blocked(&self) -> bool {
+        self.search_dialog.open
+            || self.overlays.has_dialog()
+            || self.modal_open()
+            || self.settings.open
+            || self.closing_pending()
+    }
+
+    /// 选中最内层有源文件的栈帧并打开它的位置；本机文件均不存在时只读取最内层栈帧的变量。
     fn open_top_frame(&mut self) {
         let Some(session) = self.debug.focused() else {
             return;
@@ -765,9 +866,23 @@ impl App {
         let folder = &session.entry.folder;
         let remote = LspPlace::of(folder) != LspPlace::Local;
         let found = session.frames.iter().position(|frame| {
-            (frame.path.as_deref()).is_some_and(|path| remote || winc_backend::fs::is_file(path))
+            frame
+                .path
+                .as_deref()
+                .is_some_and(|path| remote || winc_backend::fs::is_file(app_path(folder, path)))
         });
-        self.select_frame(found.unwrap_or(0));
+        match found {
+            Some(index) => self.select_frame(index),
+            None => {
+                self.debug.visit += 1;
+                if let Some(session) = self.debug.focused_mut() {
+                    session.frame = 0;
+                    session.at = None;
+                    session.ask_scopes();
+                }
+                self.request_redraw();
+            }
+        }
     }
 
     /// 选中第 `index` 个栈帧：打开它的位置，读取它的变量。
@@ -787,6 +902,13 @@ impl App {
             return;
         };
         let (path, line) = (app_path(&session.entry.folder, path), frame.line);
+        if self.debug_focus_blocked() {
+            if let Some(session) = self.debug.focused_mut() {
+                session.at = Some((path, line));
+            }
+            self.request_redraw();
+            return;
+        }
         self.open_path_then(&path, move |app| {
             if app.debug.visit != visit {
                 return;
@@ -794,6 +916,16 @@ impl App {
             let Some(path) = app.editor.active().and_then(|doc| doc.path.clone()) else {
                 return;
             };
+            if app.debug_focus_blocked() {
+                if let Some(session) = app.debug.focused_mut() {
+                    session.at = Some((path, line));
+                }
+                return;
+            }
+            app.make_room_for_editor();
+            if app.git.panel.full && app.git_panel_shown() {
+                app.toggle_git_panel_full();
+            }
             app.jump_to(line, 0, 0);
             if let Some(session) = app.debug.focused_mut() {
                 session.at = Some((path, line));
@@ -854,6 +986,9 @@ impl App {
 
     /// 暂停运行中的程序。
     pub(in crate::app) fn pause_debugging(&mut self) {
+        if !matches!(self.debug.state(), Some(State::Running)) {
+            return;
+        }
         let Some(session) = self.debug.focused_mut() else {
             return;
         };
@@ -874,6 +1009,7 @@ impl App {
             session.forget_stop();
             session.state = State::Running;
             session.at = None;
+            session.stack_stale = true;
             session.stale = true;
         }
         self.request_redraw();

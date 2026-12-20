@@ -11,7 +11,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -46,8 +46,6 @@ pub struct Client {
     send: Sender<String>,
     /// 后台交来的事件。
     events: Receiver<Event>,
-    /// 下一条消息的编号。
-    next: u64,
     shared: Arc<Shared>,
     wake: Wake,
 }
@@ -59,6 +57,8 @@ type Wake = Arc<dyn Fn() + Send + Sync>;
 struct Shared {
     /// 已发出、还没有应答的请求，决定应答怎样解码。
     pending: Mutex<HashMap<u64, Request>>,
+    /// 下一条发出消息的编号（主线程请求与后台自动应答共用）。
+    next: AtomicU64,
     /// 适配器的进程，还没有启动或由另一个会话启动时为 `None`。
     process: Mutex<Option<Box<dyn Control>>>,
     /// 连接适配器监听的端口的函数。
@@ -74,6 +74,11 @@ struct Shared {
 }
 
 impl Shared {
+    /// 取下一条发出消息的编号。
+    fn seq(&self) -> u64 {
+        self.next.fetch_add(1, Ordering::Relaxed)
+    }
+
     /// 终止适配器。
     fn kill(&self) {
         self.stopped.store(true, Ordering::SeqCst);
@@ -122,8 +127,8 @@ impl Client {
         launch: impl FnOnce() -> io::Result<Launch> + Send + 'static,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> io::Result<Self> {
-        Self::open(Arc::new(wake), connect, move |input, out| {
-            run(root, listens, launch, input, out)
+        Self::open(Arc::new(wake), connect, move |send, input, out| {
+            run(root, listens, launch, send, input, out)
         })
     }
 
@@ -134,18 +139,19 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// 无法创建线程时返回错误。
+    /// 没有可连接的端口，或无法创建线程时返回错误。
     pub fn join(&self, port: Option<u16>) -> io::Result<Self> {
-        let port = port.or(*lock(&self.shared.port));
+        let port = port
+            .or(*lock(&self.shared.port))
+            .ok_or(io::ErrorKind::NotConnected)?;
         let connect = Arc::clone(&self.shared.connect);
-        Self::open(Arc::clone(&self.wake), connect, move |input, out| {
-            let port = port.ok_or(io::ErrorKind::NotConnected)?;
+        Self::open(Arc::clone(&self.wake), connect, move |send, input, out| {
             let stream = (out.shared.connect)(port)?;
             *lock(&out.shared.port) = Some(port);
             stream.set_nodelay(true)?;
             let reader = Box::new(stream.try_clone()?);
             let writer = Box::new(Port(stream, Box::new(io::sink())));
-            exchange(reader, writer, None, input, out)
+            exchange(reader, writer, None, send, input, out)
         })
     }
 
@@ -153,12 +159,13 @@ impl Client {
     fn open(
         wake: Wake,
         connect: Connect,
-        work: impl FnOnce(&Receiver<String>, &Events) -> io::Result<()> + Send + 'static,
+        work: impl FnOnce(Sender<String>, &Receiver<String>, &Events) -> io::Result<()> + Send + 'static,
     ) -> io::Result<Self> {
         let (send, input) = channel();
         let (event_send, events) = sync_channel(EVENTS);
         let shared = Arc::new(Shared {
             pending: Mutex::default(),
+            next: AtomicU64::new(1),
             process: Mutex::new(None),
             connect,
             port: Mutex::new(None),
@@ -171,10 +178,11 @@ impl Client {
             shared: Arc::clone(&shared),
             wake: Arc::clone(&wake),
         };
+        let reply = send.clone();
         std::thread::Builder::new()
             .name("winc-dap".into())
             .spawn(move || {
-                if let Err(error) = work(&input, &out) {
+                if let Err(error) = work(reply, &input, &out) {
                     out.shared.kill();
                     out.push(Event::Closed(Some(describe(&error, &out.shared))));
                 }
@@ -182,7 +190,6 @@ impl Client {
         Ok(Self {
             send,
             events,
-            next: 1,
             shared,
             wake,
         })
@@ -190,7 +197,7 @@ impl Client {
 
     /// 发出请求 `request`，参数 `arguments` 是 JSON 对象的原文，返回请求的编号。
     pub fn request(&mut self, request: Request, arguments: &str) -> RequestId {
-        let seq = self.seq();
+        let seq = self.shared.seq();
         lock(&self.shared.pending).insert(seq, request);
         let command = request.command();
         let _ = self.send.send(format!(
@@ -201,17 +208,15 @@ impl Client {
 
     /// 应答适配器的请求 `ask`：`error` 为 `None` 表示已经照办。
     pub fn answer(&mut self, ask: Ask, error: Option<&str>) {
-        let seq = self.seq();
-        let (request, success, command) = (ask.seq, error.is_none(), ask.command);
-        let mut body = format!(
-            r#"{{"seq":{seq},"type":"response","request_seq":{request},"success":{success},"command":"{command}","body":{{}}"#
-        );
-        if let Some(error) = error {
-            body.push_str(r#","message":"#);
-            crate::json::string(&mut body, error);
-        }
-        body.push('}');
-        let _ = self.send.send(body);
+        let seq = self.shared.seq();
+        let _ = self
+            .send
+            .send(response_json(seq, ask.seq, ask.command, error));
+    }
+
+    /// 同步终止适配器进程，用于应用退出前避免子进程残留。
+    pub fn shutdown(&mut self) {
+        self.shared.kill();
     }
 
     /// 取出一个等待处理的事件，没有时返回 `None`。
@@ -221,13 +226,6 @@ impl Client {
             self.shared.notified.store(false, Ordering::SeqCst);
             self.events.try_recv().ok()
         })
-    }
-
-    /// 取下一条消息的编号。
-    fn seq(&mut self) -> u64 {
-        let seq = self.next;
-        self.next += 1;
-        seq
     }
 }
 
@@ -251,6 +249,7 @@ fn run(
     root: PathBuf,
     listens: bool,
     launch: impl FnOnce() -> io::Result<Launch>,
+    reply: Sender<String>,
     input: &Receiver<String>,
     out: &Events,
 ) -> io::Result<()> {
@@ -285,7 +284,7 @@ fn run(
     } else {
         (stdout, stdin)
     };
-    exchange(reader, writer, Some(log), input, out)
+    exchange(reader, writer, Some(log), reply, input, out)
 }
 
 /// 启动读取线程，然后在当前线程发送 `input` 中的消息，直到会话丢弃。`log` 是读取适配器标准错误的
@@ -298,12 +297,13 @@ fn exchange(
     reader: Box<dyn Read + Send>,
     writer: Box<dyn Write + Send>,
     log: Option<std::thread::JoinHandle<()>>,
+    reply: Sender<String>,
     input: &Receiver<String>,
     out: &Events,
 ) -> io::Result<()> {
     let events = out.clone();
     spawn("winc-dap-reader", move || {
-        let result = read(BufReader::new(reader), &events);
+        let result = read(BufReader::new(reader), &reply, &events);
         let until = Instant::now() + DRAIN;
         while log.as_ref().is_some_and(|log| !log.is_finished()) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
@@ -379,12 +379,25 @@ fn listening_port(stdout: &mut impl BufRead, shared: &Arc<Shared>) -> io::Result
     }
 }
 
-/// 返回一行文字中以 `主机:端口` 结尾的地址的端口，没有时返回 `None`。
+/// 返回一行文字中以本机监听地址 `主机:端口` 结尾的端口，没有时返回 `None`。
+///
+/// 只接受 IP 地址（含带方括号的 IPv6）或 `localhost` 且非零的端口，避免把日志中的时间戳或
+/// `文件:行号` 误判为监听地址。
 fn port_in(line: &str) -> Option<u16> {
-    let (host, port) = line.trim_end().rsplit_once(':')?;
-    let port = port.parse().ok()?;
-    host.ends_with(|c: char| c.is_ascii_alphanumeric() || c == ']')
-        .then_some(port)
+    let token = line.split_whitespace().last()?;
+    let token = token.rsplit_once("://").map_or(token, |(_, rest)| rest);
+    let (host, port) = token.rsplit_once(':')?;
+    let port: u16 = port.parse().ok()?;
+    if port == 0 {
+        return None;
+    }
+    let valid_host = host.eq_ignore_ascii_case("localhost")
+        || host.parse::<std::net::IpAddr>().is_ok()
+        || host
+            .strip_prefix('[')
+            .and_then(|inner| inner.strip_suffix(']'))
+            .is_some_and(|inner| inner.parse::<std::net::Ipv6Addr>().is_ok());
+    valid_host.then_some(port)
 }
 
 /// 把程序写到适配器标准输出的内容作为输出事件交出，直到结束。
@@ -431,12 +444,28 @@ fn describe(error: &io::Error, shared: &Shared) -> String {
     }
 }
 
+/// 构造应答适配器的 JSON 消息。
+fn response_json(seq: u64, request: u64, command: &str, error: Option<&str>) -> String {
+    let success = error.is_none();
+    let mut body = format!(
+        r#"{{"seq":{seq},"type":"response","request_seq":{request},"success":{success},"command":"#
+    );
+    crate::json::string(&mut body, command);
+    body.push_str(r#","body":{}"#);
+    if let Some(error) = error {
+        body.push_str(r#","message":"#);
+        crate::json::string(&mut body, error);
+    }
+    body.push('}');
+    body
+}
+
 /// 读取并解码消息，直到会话丢弃。
 ///
 /// # Errors
 ///
 /// 读取失败或适配器关闭了连接时返回错误。
-fn read(mut reader: impl BufRead, events: &Events) -> io::Result<()> {
+fn read(mut reader: impl BufRead, reply: &Sender<String>, events: &Events) -> io::Result<()> {
     let mut body = Vec::new();
     loop {
         match transport::read(&mut reader, &mut body)? {
@@ -450,10 +479,22 @@ fn read(mut reader: impl BufRead, events: &Events) -> io::Result<()> {
             continue;
         };
         let pending = |seq| lock(&events.shared.pending).remove(&seq);
-        if let Some(event) = message::decode(text, pending)
-            && !events.push(event)
-        {
-            return Ok(());
+        match message::decode(text, pending) {
+            Some(message::Decoded::Event(event)) => {
+                if !events.push(event) {
+                    return Ok(());
+                }
+            }
+            Some(message::Decoded::Unsupported { seq, command }) => {
+                let message = response_json(
+                    events.shared.seq(),
+                    seq,
+                    &command,
+                    Some("unsupported request"),
+                );
+                let _ = reply.send(message);
+            }
+            None => {}
         }
     }
 }
@@ -461,4 +502,57 @@ fn read(mut reader: impl BufRead, events: &Events) -> io::Result<()> {
 /// 取得锁，持有锁的线程异常退出后照常使用其中的内容。
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn port_in_rejects_non_address_colons_and_zero_port() {
+        assert_eq!(
+            port_in("DAP server listening at: 127.0.0.1:54321\n"),
+            Some(54321)
+        );
+        assert_eq!(
+            port_in("Debug server listening at [::1]:45678\r\n"),
+            Some(45678)
+        );
+        assert_eq!(port_in("Listening on localhost:9229"), Some(9229));
+        assert_eq!(port_in("2026-12-20 12:34:56"), None);
+        assert_eq!(port_in("main.go:42"), None);
+        assert_eq!(port_in("src/main.go:42"), None);
+        assert_eq!(port_in("127.0.0.1:0"), None);
+    }
+
+    #[test]
+    fn unsupported_reverse_request_replies_with_error_without_hanging() {
+        let request = r#"{"seq":7,"type":"request","command":"handshake"}"#;
+        let framed = format!("Content-Length: {}\r\n\r\n{request}", request.len());
+        let (reply_tx, reply_rx) = channel();
+        let (event_tx, _event_rx) = sync_channel(8);
+        let shared = Arc::new(Shared {
+            pending: Mutex::default(),
+            next: AtomicU64::new(1),
+            process: Mutex::new(None),
+            connect: Arc::new(|_| Err(io::ErrorKind::NotConnected.into())),
+            port: Mutex::new(None),
+            stopped: AtomicBool::new(false),
+            notified: AtomicBool::new(false),
+            log: Mutex::default(),
+        });
+        let events = Events {
+            send: event_tx,
+            shared,
+            wake: Arc::new(|| {}),
+        };
+        let _ = read(io::Cursor::new(framed.into_bytes()), &reply_tx, &events);
+        let reply = reply_rx
+            .try_recv()
+            .expect("unsupported reverse request must send a DAP response");
+        assert!(reply.contains(r#""type":"response""#), "{reply}");
+        assert!(reply.contains(r#""request_seq":7"#), "{reply}");
+        assert!(reply.contains(r#""success":false"#), "{reply}");
+        assert!(reply.contains(r#""command":"handshake""#), "{reply}");
+    }
 }

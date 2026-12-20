@@ -12,6 +12,11 @@ mod list;
 mod powerline;
 mod tabs;
 
+/// 返回底部状态栏使用的调试状态胶囊（不含异常原因后缀）。
+pub(in crate::view) fn debug_status_badge(app: &App) -> Option<(String, Color, Color, Color)> {
+    debug::status_badge(app, false)
+}
+
 use grid::*;
 
 use cpui_render::{Color, Font, Frame, Rect};

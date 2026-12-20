@@ -140,6 +140,8 @@ impl App {
             MenuTarget::SearchResult(path, m)
         } else if let Some(index) = self.search_dock_context_target(x, y) {
             MenuTarget::SearchDock(index)
+        } else if let Some(value) = self.debug_variable_at(x, y) {
+            MenuTarget::DebugVariable(value)
         } else if let Some(i) = self.stash_context_target(x, y) {
             MenuTarget::StashRow(i)
         } else if let Some(oid) = self.history_context_target(x, y) {
@@ -1022,6 +1024,9 @@ impl App {
                 }
                 entries.push(MenuEntry::Item(MenuCommand::RunEdit, folder));
                 entries
+            }
+            MenuTarget::DebugVariable(value) => {
+                vec![MenuEntry::Item(MenuCommand::Copy, !value.is_empty())]
             }
             MenuTarget::RunConfigs => {
                 // 各目录的配置之间以分隔线隔开。

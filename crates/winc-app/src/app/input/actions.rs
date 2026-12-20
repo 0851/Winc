@@ -276,7 +276,7 @@ impl App {
                 self.set_focus(Focus::SearchDialog);
                 self.run_field_action(SelectAll);
             }
-            SelectAll if matches!(self.focus, Focus::Outline | Focus::Settings) => {}
+            SelectAll if matches!(self.focus, Focus::Outline | Focus::Settings | Focus::Debug) => {}
             SelectAll if self.markdown_focused() => self.markdown_select_all(),
             SelectAll if self.table_focused() => self.table_select_all(),
             SelectAll if self.focus == Focus::Tree => {
@@ -1026,8 +1026,18 @@ impl App {
             Action::EditRunConfigurations if self.editor.root().is_none() => return false,
             Action::StartDebugging if !self.can_start_debugging() => return false,
             Action::StopDebugging if !self.debugging() && !self.debug_building() => return false,
-            Action::RestartDebugging if !self.debugging() => return false,
-            Action::PauseDebugging if !self.debugging() || self.debug_stopped() => return false,
+            Action::RestartDebugging
+                if !self.debugging()
+                    || self.debug_building()
+                    || self.debug.state() == Some(&crate::app::debug::State::Ending) =>
+            {
+                return false;
+            }
+            Action::PauseDebugging
+                if !matches!(self.debug.state(), Some(crate::app::debug::State::Running)) =>
+            {
+                return false;
+            }
             Action::StepOver | Action::StepInto | Action::StepOut if !self.debug_stopped() => {
                 return false;
             }

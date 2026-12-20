@@ -198,3 +198,221 @@ fn switching_terminal_tabs_syncs_selected_run_config() {
     assert_eq!(current(&app), "web");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// 写一个最小 Python DAP 测试适配器脚本并返回其路径；`handler` 为收到每条请求后的分支逻辑。
+#[cfg(unix)]
+fn write_fake_dap(dir: &std::path::Path, handler: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join("fake-dap.py");
+    let script = format!(
+        r#"#!/usr/bin/env python3
+import json, sys
+
+def send(msg):
+    data = json.dumps(msg).encode()
+    sys.stdout.buffer.write(f"Content-Length: {{len(data)}}\r\n\r\n".encode() + data)
+    sys.stdout.buffer.flush()
+
+seq = 1
+while True:
+    header = b""
+    while not header.endswith(b"\r\n\r\n"):
+        ch = sys.stdin.buffer.read(1)
+        if not ch:
+            sys.exit(0)
+        header += ch
+    length = 0
+    for line in header.decode().splitlines():
+        if line.lower().startswith("content-length:"):
+            length = int(line.split(":", 1)[1].strip())
+    req = json.loads(sys.stdin.buffer.read(length))
+    cmd = req.get("command")
+    rseq = req["seq"]
+{handler}
+    send({{"seq": seq, "type": "response", "request_seq": rseq, "success": True, "command": cmd, "body": {{}}}})
+    seq += 1
+    if cmd == "initialize":
+        send({{"seq": seq, "type": "event", "event": "initialized"}})
+        seq += 1
+    elif cmd == "disconnect":
+        sys.exit(0)
+"#
+    );
+    std::fs::write(&path, script).unwrap();
+    let mut perms = std::fs::metadata(&path).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&path, perms).unwrap();
+    path
+}
+
+/// 等待 `check` 为真，超时则失败；每轮推进配置加载、调试事件和异步文件加载。
+#[cfg(unix)]
+fn wait_debug(app: &mut App, mut check: impl FnMut(&App) -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        app.poll_run_configs();
+        app.poll_debug();
+        app.poll_loads();
+        if check(app) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!(
+        "debug condition timed out: debugging={} stopped={} state={:?} console={:?}",
+        app.debugging(),
+        app.debug_stopped(),
+        app.debug.state(),
+        app.debug.console()
+    );
+}
+
+/// 回归：异步命中断点时不得从搜索对话框抢走焦点，最大化调试面板时输入不得写入被遮挡的编辑器。
+#[cfg(unix)]
+#[test]
+fn debug_stop_and_maximized_panel_do_not_write_to_wrong_target() {
+    use winit::event::Ime;
+
+    let dir = sample_folder("debug-focus-safety");
+    let main = dir.join("main.py");
+    std::fs::write(&main, "a = 1\nb = 2\n").unwrap();
+    let main_json = winc_config::Json::String(main.to_string_lossy().into_owned()).compact();
+    let adapter = write_fake_dap(
+        &dir,
+        &format!(
+            r#"    if cmd == "threads":
+        send({{"seq": seq, "type": "response", "request_seq": rseq, "success": True, "command": cmd, "body": {{"threads": [{{"id": 1, "name": "main"}}]}}}})
+        seq += 1
+        continue
+    if cmd == "stackTrace":
+        send({{"seq": seq, "type": "response", "request_seq": rseq, "success": True, "command": cmd, "body": {{"stackFrames": [{{"id": 1, "name": "top", "source": {{"path": {main_json}}}, "line": 2, "column": 1}}]}}}})
+        seq += 1
+        continue
+    if cmd == "launch":
+        send({{"seq": seq, "type": "response", "request_seq": rseq, "success": True, "command": cmd, "body": {{}}}})
+        seq += 1
+        send({{"seq": seq, "type": "event", "event": "stopped", "body": {{"reason": "breakpoint", "threadId": 1}}}})
+        seq += 1
+        continue"#
+        ),
+    );
+    let config = format!(
+        r#"{{"debug": [{{"name": "fake", "type": "python", "adapter": {}, "program": "main.py"}}]}}"#,
+        winc_config::Json::String(adapter.to_string_lossy().into_owned()).compact()
+    );
+    std::fs::create_dir_all(dir.join(".winc")).unwrap();
+    std::fs::write(winc_config::run_configs_path(&dir), config).unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.config.terminal_enabled = Some(true);
+    app.config.debug_enabled = Some(true);
+    app.open_path(&main);
+    app.poll_loads();
+    app.reload_run_configs();
+    app.open_search_dialog();
+    assert!(app.search_dialog.open);
+
+    app.start_debugging();
+    app.poll_run_configs();
+    wait_debug(&mut app, |app| {
+        app.debug_stopped() && app.debug_line(&main) == Some(1)
+    });
+
+    // 对话框打开期间异步停下，输入法提交仍应写入搜索框而非源文件。
+    app.on_ime(Ime::Commit("needle".into()));
+    assert_eq!(app.search_dialog.query.text(), "needle");
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        "a = 1\nb = 2\n"
+    );
+
+    // 关闭对话框并最大化调试面板，输入法提交不应改写被遮挡的编辑器。
+    app.close_search_dialog();
+    app.show_debug_tab();
+    app.toggle_terminal_maximized();
+    assert_eq!(app.focus, Focus::Debug);
+    app.on_ime(Ime::Commit("hidden".into()));
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        "a = 1\nb = 2\n"
+    );
+
+    app.discard_debugging();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 回归：子会话意外关闭不得终止主会话，且编辑文档导致断点行号变化后自动重新同步给适配器。
+#[cfg(unix)]
+#[test]
+fn debug_child_close_preserves_root_and_edits_resync_breakpoints() {
+    let dir = sample_folder("debug-child-and-bp");
+    let main = dir.join("main.py");
+    let log = dir.join("bp.log");
+    std::fs::write(&main, "line1\nline2\nline3\n").unwrap();
+    let log_json = winc_config::Json::String(log.to_string_lossy().into_owned()).compact();
+    let adapter = write_fake_dap(
+        &dir,
+        &format!(
+            r#"    if cmd == "setBreakpoints":
+        lines = [bp["line"] for bp in req.get("arguments", {{}}).get("breakpoints", [])]
+        with open({log_json}, "a") as fh:
+            fh.write(json.dumps(lines) + "\n")
+        # 故意返回空列表以验证首次应答条目不足时不会丢失断点跟踪。
+        send({{"seq": seq, "type": "response", "request_seq": rseq, "success": True, "command": cmd, "body": {{"breakpoints": []}}}})
+        seq += 1
+        continue
+    if cmd == "launch":
+        send({{"seq": seq, "type": "response", "request_seq": rseq, "success": True, "command": cmd, "body": {{}}}})
+        seq += 1
+        # 请求连接到一个未监听的端口，子会话连接必然失败退出，主会话应保持存活。
+        send({{"seq": seq, "type": "request", "command": "startDebugging", "arguments": {{"request": "launch", "configuration": {{"name": "child", "connect": {{"port": 1}}}}}}}})
+        seq += 1
+        continue"#
+        ),
+    );
+    let config = format!(
+        r#"{{"debug": [{{"name": "fake", "type": "python", "adapter": {}, "program": "main.py"}}]}}"#,
+        winc_config::Json::String(adapter.to_string_lossy().into_owned()).compact()
+    );
+    std::fs::create_dir_all(dir.join(".winc")).unwrap();
+    std::fs::write(winc_config::run_configs_path(&dir), config).unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.config.terminal_enabled = Some(true);
+    app.config.debug_enabled = Some(true);
+    app.open_path(&main);
+    app.poll_loads();
+    app.reload_run_configs();
+    app.toggle_breakpoint(Some(1));
+
+    app.start_debugging();
+    app.poll_run_configs();
+    wait_debug(&mut app, |app| {
+        app.debugging() && app.breakpoint_rejected(&main, 1)
+    });
+    // 子会话连接失败后主会话仍然存活。
+    assert!(app.debugging());
+
+    // 在断点上方插入空行：断点从第 2 行移到第 3 行，并自动重新发送给适配器。
+    app.on_ime(winit::event::Ime::Commit("\n".into()));
+    app.sync_debug_breakpoints();
+    wait_debug(&mut app, |_| {
+        std::fs::read_to_string(&log)
+            .is_ok_and(|text| text.lines().any(|line| line.trim() == "[3]"))
+    });
+
+    app.discard_debugging();
+    std::fs::remove_dir_all(dir).unwrap();
+}

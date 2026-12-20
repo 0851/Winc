@@ -1042,6 +1042,7 @@ impl App {
         self.track_navigation();
         self.enforce_tab_limit();
         self.check_lsp_rename();
+        self.sync_debug_breakpoints();
         self.discover_tick();
 
         if self.status.until.is_some_and(|t| now >= t) {
@@ -1285,6 +1286,7 @@ impl App {
         self.remember_window();
         self.vim_persist();
         self.save_session();
+        self.shutdown_debugging();
     }
 
     /// 退出前是否需要询问用户：开了关闭前确认，存在退出时不会写入备份的未保存文档

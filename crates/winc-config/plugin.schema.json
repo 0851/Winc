@@ -537,6 +537,10 @@
           "minLength": 1
         },
         "args": { "$ref": "#/$defs/stringList" },
+        "env": {
+          "description": "Environment variables for the debug adapter. Names that start with WINC_ are reserved for Winc.",
+          "$ref": "#/$defs/envVariables"
+        },
         "port": {
           "description": "Connects to the port the adapter listens on. The adapter prints the port on standard output. By default messages go through standard input and output.",
           "type": "boolean"
@@ -550,6 +554,7 @@
           "type": "string"
         },
         "platforms": { "$ref": "#/$defs/platforms" },
+        "localBin": { "$ref": "#/$defs/tool/properties/localBin" },
         "when": { "$ref": "#/$defs/tool/properties/when" }
       }
     },

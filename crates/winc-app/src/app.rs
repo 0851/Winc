@@ -625,6 +625,8 @@ pub enum Focus {
     PluginInput,
     /// 文件标签页上的内联重命名输入框。
     TabRename,
+    /// 调试面板最大化时占位，避免按键与输入法写入被遮挡的编辑区。
+    Debug,
 }
 
 impl Focus {
@@ -639,6 +641,7 @@ impl Focus {
                 | Focus::CommitList
                 | Focus::Outline
                 | Focus::Terminal
+                | Focus::Debug
         )
     }
 
@@ -830,6 +833,8 @@ enum Drag {
         start_x: f32,
         start_width: f32,
     },
+    /// 拖动调试面板子栏之间的分隔条（0 为调用栈与变量之间，1 为变量与输出之间）。
+    DebugSplitter(usize),
     /// 拖动缩略图的滑块；指针在纵坐标 `from`（逻辑像素）时，滚动位置是 `scroll`。
     Minimap {
         from: f32,

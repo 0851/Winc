@@ -185,6 +185,8 @@ pub enum MenuTarget {
     RunConfigs,
     /// 调试面板工具栏上的调试配置名：选择配置。
     DebugConfigs,
+    /// 调试面板变量列表中的一项：弹出菜单时记录变量的值。
+    DebugVariable(String),
     /// 终端面板标签栏上可选的 shell。
     TerminalShells,
     /// 弹出菜单时的仓库和选区，后续刷新不改变命令目标。

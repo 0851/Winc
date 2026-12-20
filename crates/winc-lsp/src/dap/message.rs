@@ -230,8 +230,16 @@ pub struct RunInTerminal {
     pub env: Vec<(String, Option<String>)>,
 }
 
+/// 读到的一条消息的解码结果。
+pub(super) enum Decoded {
+    /// 交由上层处理的事件或应答。
+    Event(Event),
+    /// 不支持或缺少必要参数的反向请求：协议层直接返回失败应答，避免适配器无限等待。
+    Unsupported { seq: u64, command: String },
+}
+
 /// 解码一条消息，`pending` 按编号取出应答对应的请求。不认识或不完整的消息返回 `None`。
-pub(super) fn decode(text: &str, pending: impl FnOnce(u64) -> Option<Request>) -> Option<Event> {
+pub(super) fn decode(text: &str, pending: impl FnOnce(u64) -> Option<Request>) -> Option<Decoded> {
     let message = Value::parse_fields(text, |_, _| {})?;
     let body = message.field("body");
     match &*message.field("type")?.string()? {
@@ -243,26 +251,28 @@ pub(super) fn decode(text: &str, pending: impl FnOnce(u64) -> Option<Request>) -
             } else {
                 Err(failure(message, body))
             };
-            Some(Event::Reply {
+            Some(Decoded::Event(Event::Reply {
                 id: super::RequestId(seq),
                 result,
-            })
+            }))
         }
-        "event" => event(&message.field("event")?.string()?, body),
+        "event" => event(&message.field("event")?.string()?, body).map(Decoded::Event),
         "request" => {
             let seq = message.field("seq")?.number()?;
-            request(
-                &text_of(message, "command")?,
-                seq,
-                message.field("arguments")?,
-            )
+            let command = text_of(message, "command")?;
+            let arguments = message.field("arguments");
+            match request(&command, seq, arguments) {
+                Some(event) => Some(Decoded::Event(event)),
+                None => Some(Decoded::Unsupported { seq, command }),
+            }
         }
         _ => None,
     }
 }
 
 /// 解码适配器的请求 `command`。
-fn request(command: &str, seq: u64, arguments: Value<'_>) -> Option<Event> {
+fn request(command: &str, seq: u64, arguments: Option<Value<'_>>) -> Option<Event> {
+    let arguments = arguments?;
     match command {
         "startDebugging" => {
             let configuration = arguments.field("configuration")?;

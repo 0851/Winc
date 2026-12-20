@@ -66,7 +66,7 @@ pub const ADAPTERS: &[Adapter] = &[
         runs_file: Some("${file}"),
         env_list: false,
         install: "mkdir -p ~/.local/share && curl -L https://github.com/microsoft/vscode-js-debug/releases/download/v1.151.0/js-debug-dap-v1.151.0.tar.gz | tar xz -C ~/.local/share",
-        install_windows: "cd (mkdir -Force $HOME/.local/share); curl.exe -LO https://github.com/microsoft/vscode-js-debug/releases/download/v1.151.0/js-debug-dap-v1.151.0.tar.gz; tar xf js-debug-dap-v1.151.0.tar.gz",
+        install_windows: "$d = Join-Path $HOME .local/share; New-Item -ItemType Directory -Force $d | Out-Null; $f = Join-Path $env:TEMP js-debug.tar.gz; curl.exe -fL https://github.com/microsoft/vscode-js-debug/releases/download/v1.151.0/js-debug-dap-v1.151.0.tar.gz -o $f; tar -xzf $f -C $d; Remove-Item $f -ErrorAction SilentlyContinue",
     },
     Adapter {
         name: "lldb",

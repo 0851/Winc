@@ -5,9 +5,14 @@ use std::path::Path;
 use winc_config::RunConfig;
 
 use super::script::program_word;
-use super::{RunEntry, launch_kind, remote};
+use super::{RunEntry, ShellKind, launch_kind, remote};
 use crate::app::App;
 use crate::app::terminal::helper::{Integration, default_shell_applies, launch, os_bytes};
+
+/// 检查环境变量名是否只含 ASCII 字母、数字和下划线，用于安全拼接取消环境变量的 shell 语句。
+fn valid_env_name(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
 
 /// 返回在目录 `folder` 中运行 `config` 的临时配置，不写入配置文件。
 fn entry(folder: &Path, config: RunConfig) -> RunEntry {
@@ -35,16 +40,16 @@ impl App {
     }
 
     /// 在项目 `folder` 所在主机的终端中启动被调试的程序：`args` 的第一项是程序，`cwd` 是工作目录，
-    /// 写法与运行配置中的相同。
+    /// `env` 中值为 `None` 的变量会从子进程环境中移除，写法与运行配置中的相同。
     pub(in crate::app) fn run_debuggee(
         &mut self,
         folder: &Path,
         name: String,
         args: &[String],
         cwd: String,
-        env: Vec<(String, String)>,
+        env: Vec<(String, Option<String>)>,
     ) {
-        let Some((program, args)) = args.split_first() else {
+        let Some((program, rest)) = args.split_first() else {
             return;
         };
         let shell = self.config.terminal_shell.as_deref();
@@ -54,12 +59,66 @@ impl App {
             let shell = shell.filter(|_| default_shell_applies(&dir, windows));
             launch_kind(&launch(shell, dir, windows, Integration::Off), windows)
         });
+        let mut set = Vec::new();
+        let mut unset = Vec::new();
+        for (key, value) in env {
+            match value {
+                Some(value) => set.push((key, value)),
+                None if valid_env_name(&key) => unset.push(key),
+                None => {}
+            }
+        }
+        let (command, args) = if unset.is_empty() {
+            (program_word(program, kind), rest.to_vec())
+        } else {
+            match kind {
+                ShellKind::Posix | ShellKind::Fish | ShellKind::Wsl => {
+                    let mut all: Vec<String> = unset
+                        .into_iter()
+                        .flat_map(|key| ["-u".to_owned(), key])
+                        .collect();
+                    all.push(program.to_owned());
+                    all.extend(rest.iter().cloned());
+                    ("env".to_owned(), all)
+                }
+                ShellKind::PowerShell => {
+                    let vars = unset
+                        .into_iter()
+                        .map(|key| format!("Env:{key}"))
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    let command = format!(
+                        "Remove-Item {vars} -ErrorAction SilentlyContinue; {}",
+                        program_word(program, kind)
+                    );
+                    (command, rest.to_vec())
+                }
+                ShellKind::Cmd => {
+                    let prefix = unset
+                        .into_iter()
+                        .map(|key| format!("set \"{key}=\" & "))
+                        .collect::<String>();
+                    (
+                        format!("{prefix}{}", program_word(program, kind)),
+                        rest.to_vec(),
+                    )
+                }
+                ShellKind::Nu => {
+                    let command = format!(
+                        "hide-env -i {}; {}",
+                        unset.join(" "),
+                        program_word(program, kind)
+                    );
+                    (command, rest.to_vec())
+                }
+            }
+        };
         let config = RunConfig {
             name,
-            command: program_word(program, kind),
-            args: args.to_vec(),
+            command,
+            args,
             cwd: Some(cwd),
-            env,
+            env: set,
         };
         self.start_run(entry(folder, config));
     }
