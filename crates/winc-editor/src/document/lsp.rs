@@ -429,6 +429,7 @@ impl Document {
         let last = lines.end.saturating_sub(1).max(lines.start);
         (self.parked).edit_wraps(&self.text, (lines.start, last, last), (&self.whole, inlays));
         (self.folds).rewrap_lines(&self.text, lines, &self.whole, inlays);
+        self.invalidate_pending_wrap();
         self.inlay_epoch += 1;
     }
 
