@@ -102,6 +102,8 @@ pub struct Plugin {
     pub requires: Vec<Requirement>,
     /// 相对于插件目录的主题文件。
     pub themes: Vec<PathBuf>,
+    /// 插件提供的界面语言包声明。
+    pub localizations: Vec<PluginLocalization>,
     /// 语言新增的文件类型。
     pub languages: Vec<FileTypes>,
     /// 新增语言的声明。
@@ -132,6 +134,33 @@ pub struct Plugin {
     pub dialogs: Vec<Dialog>,
     /// 被忽略的清单项及其原因。
     pub problems: Vec<String>,
+}
+
+/// 插件提供的界面语言包声明（`contributes.localizations`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginLocalization {
+    /// 规范化后的 BCP 47 语言标签（如 `pt-BR`、`ja`）。
+    pub id: String,
+    /// 以该语言自身书写的显示名称（如 `Português (Brasil)`）。
+    pub name: String,
+    /// 相对于插件目录的 `.ftl` 文件或包含 `.ftl` 文件的目录路径。
+    pub path: PathBuf,
+}
+
+impl PluginLocalization {
+    fn parse(item: &Json, notes: &mut Vec<Issue>) -> Result<Self, Issue> {
+        if item.as_object().is_none() {
+            return Err(Reason::Type(Expected::Object).into());
+        }
+        notes.extend(unknown_keys(item, keys::LOCALIZATION_FIELDS));
+        let raw_id = text_field(item, "id")?;
+        let Some(id) = winc_i18n::Locale::normalize_tag(&raw_id) else {
+            return Err(Issue::from(Reason::BadLanguage(raw_id)).at("id"));
+        };
+        let name = text_field(item, "name")?;
+        let path = plugin_path(issue::required(item, "path")?).map_err(|issue| issue.at("path"))?;
+        Ok(Self { id, name, path })
+    }
 }
 
 /// 一种语言可识别的扩展名和文件名。
@@ -284,6 +313,7 @@ impl Plugin {
             platforms,
             requires: Vec::new(),
             themes: Vec::new(),
+            localizations: Vec::new(),
             languages: Vec::new(),
             definitions: Vec::new(),
             grammar_fragments: Vec::new(),
@@ -343,6 +373,12 @@ impl Plugin {
         }
         let path = |item: &Json, _: &mut Vec<Issue>| plugin_path(item);
         self.themes = items(contributes, "themes", report, path);
+        self.localizations = items(
+            contributes,
+            "localizations",
+            report,
+            PluginLocalization::parse,
+        );
         self.grammar_fragments = items(contributes, "grammarFragments", report, path);
         for entry in items(contributes, "languages", report, languages::parse) {
             match entry {

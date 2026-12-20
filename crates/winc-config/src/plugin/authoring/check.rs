@@ -97,6 +97,7 @@ pub fn missing_files(text: &str, missing: &dyn Fn(&str) -> bool) -> Vec<(String,
     let contributes = tree.get("contributes");
     for (field, key) in [
         ("themes", None),
+        ("localizations", Some("path")),
         ("grammarFragments", None),
         ("languages", Some("grammar")),
         ("snippets", Some("path")),
