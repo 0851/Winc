@@ -9,6 +9,8 @@ use crate::app::{
     PopupRow,
 };
 use crate::icons::Direction;
+use winc_preview::svg::Glyphs;
+use zeno::Command;
 
 /// 一行的高度（逻辑像素）。
 pub(super) const ROW: f32 = 24.0;
@@ -230,8 +232,16 @@ fn measure(
                 w = w.max(grid_width());
                 continue;
             }
-            PopupRow::Item { label, key, .. } => {
-                let title = frame.measure(Font::ui(size), &label.title);
+            PopupRow::Item {
+                label, key, font, ..
+            } => {
+                let title = match font {
+                    Some(family) => {
+                        let glyphs = crate::app::preview::images::system_glyphs();
+                        preview_width(glyphs.as_ref(), family, &label.title, size)
+                    }
+                    None => frame.measure(Font::ui(size), &label.title),
+                };
                 let subtitle = label
                     .subtitle
                     .as_deref()
@@ -352,7 +362,7 @@ fn draw_level(
         if rect.bottom() < clip.y || rect.y > clip.bottom() {
             continue;
         }
-        let (title, subtitle, icon, checked, enabled, danger, key, submenu) = match row {
+        let (title, subtitle, icon, checked, enabled, danger, key, submenu, preview) = match row {
             PopupRow::Separator => {
                 let y = separator_y(app, frame, level, i, *rect);
                 let width = rect.w - 2.0 * SEPARATOR_INSET;
@@ -404,6 +414,7 @@ fn draw_level(
                 enabled,
                 checked,
                 danger,
+                font,
                 ..
             } => (
                 label.title.as_str(),
@@ -414,6 +425,7 @@ fn draw_level(
                 *danger,
                 key.as_str(),
                 false,
+                font.as_deref(),
             ),
             PopupRow::Submenu {
                 label,
@@ -429,6 +441,7 @@ fn draw_level(
                 false,
                 "",
                 true,
+                None,
             ),
             PopupRow::Entry {
                 name, dir, checked, ..
@@ -448,6 +461,7 @@ fn draw_level(
                     false,
                     "",
                     *dir,
+                    None,
                 )
             }
             // 键入的文字：搜索图标放在打勾的一列，不留这一列时放在右端；文字与各行的名称对齐，
@@ -508,8 +522,24 @@ fn draw_level(
             icons::chevron(frame, (right - 3.0, cy), 6.0, Direction::Right, dim, clip);
             room -= KEY_GAP / 2.0;
         }
-        let title = ellipsize(frame, title, app.fonts.ui, room.max(0.0));
-        ui_text(frame, app, text_x, title_row, &title, ink, clip);
+        match preview {
+            Some(family) => {
+                let glyphs = crate::app::preview::images::system_glyphs();
+                let glyphs = glyphs.as_ref();
+                let title = fit_preview(glyphs, family, title, app.fonts.ui, room.max(0.0));
+                let families = [family.to_owned()];
+                let metrics = glyphs.metrics(&families, 400, false);
+                let half = (metrics.ascent - metrics.descent) / 2.0 * app.fonts.ui;
+                let baseline = title_row.y + title_row.h / 2.0 + half;
+                let (path, _) =
+                    preview_path(glyphs, family, &title, app.fonts.ui, (text_x, baseline));
+                frame.fill_path(&path, cpui_render::FillRule::NonZero, ink, clip);
+            }
+            None => {
+                let title = ellipsize(frame, title, app.fonts.ui, room.max(0.0));
+                ui_text(frame, app, text_x, title_row, &title, ink, clip);
+            }
+        }
         if let Some(subtitle) = subtitle {
             let line = Rect::new(rect.x, rect.y + ROW - 6.0, rect.w, ROW - 4.0);
             let subtitle = ellipsize(frame, subtitle, app.fonts.ui_small, room.max(0.0));
@@ -518,6 +548,93 @@ fn draw_level(
     }
     level.cell_rects = cell_rects;
     grid_tip
+}
+
+fn preview_width(glyphs: &dyn Glyphs, family: &str, text: &str, size: f32) -> f32 {
+    let families = [family.to_owned()];
+    text.chars()
+        .map(|c| {
+            glyphs
+                .glyph(&families, 400, false, c)
+                .map_or(size / 2.0, |g| g.advance * size)
+        })
+        .sum()
+}
+
+fn fit_preview<'a>(
+    glyphs: &dyn Glyphs,
+    family: &str,
+    text: &'a str,
+    size: f32,
+    max: f32,
+) -> Cow<'a, str> {
+    let families = [family.to_owned()];
+    let advance = |c: char| {
+        glyphs
+            .glyph(&families, 400, false, c)
+            .map_or(size / 2.0, |g| g.advance * size)
+    };
+    if text.chars().map(advance).sum::<f32>() <= max {
+        return Cow::Borrowed(text);
+    }
+    let mut kept = String::new();
+    let mut used = advance('…');
+    for c in text.chars() {
+        if used + advance(c) > max {
+            break;
+        }
+        kept.push(c);
+        used += advance(c);
+    }
+    kept.push('…');
+    Cow::Owned(kept)
+}
+
+fn preview_path(
+    glyphs: &dyn Glyphs,
+    family: &str,
+    text: &str,
+    size: f32,
+    (x, baseline): (f32, f32),
+) -> (cpui_render::Path, f32) {
+    let families = [family.to_owned()];
+    let mut path = cpui_render::Path::new();
+    let mut pen = x;
+    for c in text.chars() {
+        let Some(glyph) = glyphs.glyph(&families, 400, false, c) else {
+            pen += size / 2.0;
+            continue;
+        };
+        for command in glyph.outline.iter() {
+            let at = |p: zeno::Point| (pen + p.x * size, baseline + p.y * size);
+            match *command {
+                Command::MoveTo(p) => {
+                    let (x, y) = at(p);
+                    path.move_to(x, y);
+                }
+                Command::LineTo(p) => {
+                    let (x, y) = at(p);
+                    path.line_to(x, y);
+                }
+                Command::QuadTo(a, p) => {
+                    let (cx, cy) = at(a);
+                    let (x, y) = at(p);
+                    path.quad_to(cx, cy, x, y);
+                }
+                Command::CurveTo(a, b, p) => {
+                    let (cx, cy) = at(a);
+                    let (dx, dy) = at(b);
+                    let (x, y) = at(p);
+                    path.cubic_to(cx, cy, dx, dy, x, y);
+                }
+                Command::Close => {
+                    path.close();
+                }
+            }
+        }
+        pen += glyph.advance * size;
+    }
+    (path, pen - x)
 }
 
 #[cfg(test)]
@@ -539,6 +656,7 @@ mod tests {
             checkable: false,
             danger: false,
             tag: 1,
+            font: None,
         }
     }
 

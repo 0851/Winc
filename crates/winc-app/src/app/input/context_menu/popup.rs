@@ -67,6 +67,7 @@ pub(crate) enum PopupRow {
         checkable: bool,
         danger: bool,
         tag: isize,
+        font: Option<String>,
     },
     /// 顶部横排图标网格。
     Grid(Vec<PopupCell>),
@@ -282,6 +283,7 @@ fn filtered(all: &[PopupRow], typed: &str) -> Vec<PopupRow> {
             checkable: false,
             danger: false,
             tag: 0,
+            font: None,
         });
     }
     rows.extend(matched.into_iter().map(|(_, row)| row.clone()));
@@ -440,6 +442,7 @@ fn entry_rows(entries: Vec<FolderEntry>) -> Vec<PopupRow> {
                 checkable: false,
                 danger: false,
                 tag: 0,
+                font: None,
             },
         })
         .collect()
@@ -511,6 +514,14 @@ impl App {
                         .unwrap_or_default();
                     let check = self.menu_check(*command);
                     let danger = matches!(command, MenuCommand::MarkdownBlock(BlockOp::Delete));
+                    let font = match *command {
+                        MenuCommand::Font(i) | MenuCommand::FallbackFont(i) => {
+                            cpui_render::installed_fonts()
+                                .get(i)
+                                .map(|f| f.name.clone())
+                        }
+                        _ => None,
+                    };
                     rows.push(PopupRow::Item {
                         label: self.menu_label(*command),
                         icon: self.menu_icon_kind(*command),
@@ -520,6 +531,7 @@ impl App {
                         checkable: check.is_some(),
                         danger,
                         tag: *numbered,
+                        font,
                     });
                 }
                 MenuEntry::Grid(commands) => {
