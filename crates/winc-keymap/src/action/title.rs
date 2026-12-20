@@ -269,6 +269,8 @@ impl Action {
             FocusSidebar => t!("cmd-focus-sidebar"),
             ShowFiles => t!("cmd-show-files"),
             ShowOutline => t!("cmd-show-outline"),
+            ToggleProblems => t!("cmd-toggle-problems"),
+            OpenInBrowser => t!("cmd-open-in-browser"),
             IncreaseFontSize => t!("cmd-increase-font-size"),
             DecreaseFontSize => t!("cmd-decrease-font-size"),
             ResetFontSize => t!("cmd-reset-font-size"),

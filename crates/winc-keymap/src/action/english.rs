@@ -255,6 +255,8 @@ impl Action {
             FocusSidebar => "Focus Sidebar",
             ShowFiles => "Show Explorer",
             ShowOutline => "Show or Hide Outline",
+            ToggleProblems => "Show or Hide Problems",
+            OpenInBrowser => "Open in Browser",
             IncreaseFontSize => "Increase Font Size",
             DecreaseFontSize => "Decrease Font Size",
             ResetFontSize => "Reset Font Size",

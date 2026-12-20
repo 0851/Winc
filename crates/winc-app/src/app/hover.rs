@@ -31,14 +31,8 @@ pub enum Hover {
     TabList,
     /// 标签栏右端「源代码 / 分栏 / 预览」三段切换中的一段。
     Preview(winc_editor::PreviewMode),
-    /// 标签栏右端「在浏览器中打开」。
-    Browser,
-    /// 标签栏右端「运行当前文件」。
-    RunFile,
-    /// 标签栏最右端的调试面板开关。
-    DebugButton,
-    /// 插件提供的栏按钮。
-    PluginButton(winc_config::plugin::ButtonLocation, usize),
+    /// 栏上的内置按钮或插件按钮。
+    BarButton(BarButtonId),
     /// Markdown 预览里的链接（`MarkdownPreview::links` 的序号）。
     MarkdownLink(usize),
     /// 链接地址补全列表的第几行。
@@ -185,16 +179,7 @@ impl Hover {
                         | terminal::HeaderHit::Run(_),
                 )
                 | Hover::Status(
-                    StatusItem::Position
-                        | StatusItem::Terminal
-                        | StatusItem::OtherTerminal
-                        | StatusItem::GitPanel
-                        | StatusItem::Problems
-                        | StatusItem::Debug
-                        | StatusItem::Remote
-                        | StatusItem::Notices
-                        | StatusItem::Lsp
-                        | StatusItem::Settings
+                    StatusItem::Position | StatusItem::Debug | StatusItem::Lsp
                 )
                 | Hover::StatusMessage
                 | Hover::Start(StartAction::Recent(_) | StartAction::RecentFile(_))
@@ -217,11 +202,8 @@ impl Hover {
                 | Hover::TabList
                 | Hover::Preview(_)
                 | Hover::GifToggle
-                | Hover::Browser
-                | Hover::RunFile
-                | Hover::DebugButton
                 | Hover::Problem(_)
-                | Hover::PluginButton(..)
+                | Hover::BarButton(_)
                 | Hover::ViewTab(_)
                 | Hover::Outline(OutlineTarget::FoldAll)
                 | Hover::Debug(

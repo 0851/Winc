@@ -5,6 +5,7 @@
 //! [`Action`](winc_keymap::Action)，或直接修改状态。
 
 pub(crate) mod animation;
+pub(crate) mod bar_buttons;
 pub(crate) mod debug;
 pub(crate) mod diff;
 pub(crate) mod editor;
@@ -37,6 +38,7 @@ use animation::{
     EXIT_FADE, FOLD_ANIMATION, PICKER_ANIMATION, POPUP_IN, POPUP_OUT, SIDEBAR_ANIMATION, TAB_SLIDE,
     TREE_ANIMATION,
 };
+pub(crate) use bar_buttons::BarButtonId;
 pub(crate) use diff::{DIFF_TEXT_PAD, DiffParts, DiffTarget, HunkKind, diff_parts};
 pub use editor::PromptKind;
 pub use editor::conflict::{ConflictAction, OverwriteChoice};

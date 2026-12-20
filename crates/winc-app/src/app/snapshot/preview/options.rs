@@ -83,21 +83,10 @@ fn status_bar_keeps_uniform_icon_gaps_and_clips_narrow_windows() {
     paint(&mut app);
 
     // 1. 常规宽度下，右侧图标按钮宽度与相邻间距一致、互不重叠。
-    let icons: Vec<Rect> = app
-        .hits
-        .status
-        .iter()
-        .filter(|(_, item)| {
-            matches!(
-                item,
-                StatusItem::Settings
-                    | StatusItem::Terminal
-                    | StatusItem::Remote
-                    | StatusItem::Notices
-                    | StatusItem::ReadOnly
-            )
-        })
-        .map(|(rect, _)| *rect)
+    let read_only =
+        (app.hits.status.iter()).filter(|(_, item)| matches!(item, StatusItem::ReadOnly));
+    let icons: Vec<Rect> = (app.hits.status_buttons.iter().map(|(rect, _)| *rect))
+        .chain(read_only.map(|(rect, _)| *rect))
         .collect();
     assert!(icons.len() >= 3);
     let first_w = icons[0].w;
@@ -115,13 +104,17 @@ fn status_bar_keeps_uniform_icon_gaps_and_clips_narrow_windows() {
     app.relayout();
     paint(&mut app);
     let bar = app.layout.status;
-    for (rect, _) in &app.hits.status {
+    let buttons = app.hits.status_buttons.iter().map(|(rect, _)| *rect);
+    let hits: Vec<Rect> = buttons
+        .chain(app.hits.status.iter().map(|(rect, _)| *rect))
+        .collect();
+    for rect in &hits {
         assert!(rect.x >= bar.x, "hit {rect:?} overflowed bar {bar:?}");
         assert!(rect.right() <= bar.right());
     }
-    for pair in app.hits.status.windows(2) {
+    for pair in hits.windows(2) {
         assert!(
-            pair[1].0.right() <= pair[0].0.x + 0.01,
+            pair[1].right() <= pair[0].x + 0.01,
             "status hits overlapped: {:?} vs {:?}",
             pair[1],
             pair[0]

@@ -121,6 +121,8 @@ pub struct Hits {
     pub(crate) diff: Vec<(Rect, DiffTarget)>,
     /// 状态栏右侧各可点击项的区域。
     pub(crate) status: Vec<(Rect, StatusItem)>,
+    /// 状态栏上内置按钮的区域。
+    pub(crate) status_buttons: Vec<(Rect, winc_keymap::Action)>,
     pub(crate) plugin_status: Vec<(Rect, usize)>,
     /// 状态栏路径中各段的可点击区域，以及段序号。
     pub(crate) crumbs: Vec<(Rect, usize)>,
@@ -267,6 +269,7 @@ impl Hits {
             project,
             diff,
             status,
+            status_buttons,
             plugin_status,
             crumbs,
             tree_tools,
@@ -349,6 +352,7 @@ impl Hits {
         *project = Rect::default();
         diff.clear();
         status.clear();
+        status_buttons.clear();
         plugin_status.clear();
         crumbs.clear();
         tree_tools.clear();

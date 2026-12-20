@@ -10,7 +10,7 @@ mod panel;
 mod session;
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use winc_config::{DebugConfig, run_configs_path};
 use winc_i18n::t;
@@ -233,6 +233,23 @@ impl App {
         let doc = self.editor.active();
         self.debug_enabled()
             && doc.is_some_and(|doc| doc.shows_text() && doc.title.is_none() && doc.path.is_some())
+    }
+
+    /// 当前标签能否设置断点，并且有调试器适用于它的语言。
+    pub(crate) fn debugs_active_file(&self) -> bool {
+        let Some(doc) = self.editor.active().filter(|_| self.takes_breakpoints()) else {
+            return false;
+        };
+        let language = doc.highlighter.language().id;
+        let folder = doc.path.as_deref().and_then(Path::parent);
+        (dap::ADAPTERS.iter()).any(|adapter| adapter.languages.contains(&language))
+            || self
+                .contributions()
+                .zip(folder)
+                .is_some_and(|(all, folder)| {
+                    (all.debug_adapters(folder))
+                        .any(|adapter| adapter.languages.iter().any(|id| id == language))
+                })
     }
 
     /// 能否开始或继续调试：程序运行途中或正在执行调试前构建时不能。

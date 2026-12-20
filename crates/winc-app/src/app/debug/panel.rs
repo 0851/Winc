@@ -139,7 +139,7 @@ impl App {
         }
     }
 
-    /// 标签栏最右端的调试面板开关：面板显示着时关闭，否则显示。
+    /// 工具栏右端的调试面板开关：面板显示着时关闭，否则显示。
     pub(in crate::app) fn click_debug_button(&mut self) {
         if self.debug_tab_shown() {
             self.close_debug_tab();

@@ -3,6 +3,7 @@
 use winc_config::plugin::ButtonLocation;
 
 use super::*;
+use crate::app::bar_buttons::PLACED;
 
 impl App {
     /// 重新计算各区域的矩形。
@@ -99,9 +100,10 @@ impl App {
         self.sync_plugin_selection();
         self.sync_plugin_buttons();
         if !self.showing_background_pane()
-            && !self
-                .visible_plugin_buttons(ButtonLocation::Toolbar)
-                .is_empty()
+            && (self.toolbar_has_builtin()
+                || !self
+                    .visible_plugin_buttons(ButtonLocation::Toolbar)
+                    .is_empty())
         {
             self.layout.reserve_plugin_toolbar();
         }
@@ -145,24 +147,13 @@ impl App {
 
     /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。
     pub(in crate::app) fn place_editor_parts(&mut self) {
-        self.place_debug_button();
         self.place_terminal_return();
         self.place_preview_button();
-        self.place_browser_button();
-        self.place_run_button();
+        self.place_bar_buttons();
         self.place_plugin_buttons();
         self.place_split();
         self.place_merge_panes();
         self.place_minimap();
-    }
-
-    /// 调试模块开着时，在窗口右上角的窗格标签栏最右端留出调试面板的开关，标签栏让出该处；其他
-    /// 窗格不显示。
-    fn place_debug_button(&mut self) {
-        let share = (self.motion.module_fx.debug).share(self.debug_enabled());
-        let tabs = self.layout.tabs;
-        let corner = (self.panes.rects.iter()).all(|r| r.tabs.y > tabs.y || r.tabs.x <= tabs.x);
-        self.layout.debug = self.take_tab_button(if corner { share } else { 0.0 });
     }
 
     /// 当前标签是终端或日志时，在标签栏右端留出「移至面板」按钮；终端自己的标签栏不绘制。
@@ -210,20 +201,24 @@ impl App {
         l.tabs.w -= (full + TAB_GAP) * share;
     }
 
-    /// 当前文件是网页（`App::browser_page`）时，在标签栏右端留出「在浏览器中打开」按钮，标签栏
-    /// 让出该处；出现、消失的动画同预览切换。
-    fn place_browser_button(&mut self) {
-        let fx = &self.motion.module_fx;
-        let share = fx.browser.share(self.browser_page().is_some());
-        self.layout.browser = self.take_tab_button(share);
-    }
-
-    /// 当前文件能在终端中运行（`App::may_run_active_file`）时，在标签栏右端留出「运行当前文件」
-    /// 按钮，标签栏让出该处；出现、消失的动画同预览切换。
-    fn place_run_button(&mut self) {
-        let fx = &self.motion.module_fx;
-        let share = fx.run_file.share(self.may_run_active_file());
-        self.layout.run_file = self.take_tab_button(share);
+    /// 在标签栏和工具栏的右端放置内置按钮（[`PLACED`]），标签栏让出按钮所占的宽度。出现、消失的
+    /// 动画同预览切换。
+    fn place_bar_buttons(&mut self) {
+        let bar = self.layout.plugin_toolbar.inset(TAB_GAP, 0.0);
+        let mut right = bar.right();
+        self.layout.bar_buttons = std::array::from_fn(|i| {
+            let (share, _) = PLACED[i].reveal(self);
+            if PLACED[i].bar != ButtonLocation::Toolbar {
+                return self.take_tab_button(share);
+            }
+            if share <= 0.0 || right - bar.x < BUTTON {
+                return Rect::default();
+            }
+            let h = BUTTON_SMALL.min(bar.h);
+            let rect = Rect::new(right - BUTTON, bar.y + (bar.h - h) / 2.0, BUTTON, h);
+            right = rect.x - TAB_GAP;
+            rect
+        });
     }
 
     /// 在标签栏右端按出现的比例 `share`（0 到 1）留出一个按钮，标签栏让出该处，返回按钮的位置；
