@@ -13,6 +13,7 @@ use super::shortcuts::Shortcuts;
 use super::snippets::{CatalogSnippets, SnippetIndex};
 use super::syntax::{CatalogSyntax, SyntaxPlan, WindowLanguages, collect_languages};
 use super::*;
+use crate::app::debug::Adapter;
 use winc_theme::ThemeEntry;
 
 /// 各语言的插件工具：适用的系统、工具、来源插件的名称、插件指定的存放程序的目录，以及插件
@@ -43,6 +44,7 @@ pub(in crate::app) struct Contributions {
     format: ToolTable<(String, Option<bool>)>,
     fix: ToolTable<String>,
     lsp: ToolTable<Vec<winc_config::LspCommand>>,
+    debug: ToolTable<Adapter>,
     pub(super) shortcuts: Shortcuts,
     pub(super) interface: interface::Interface,
     pub(super) commands: Vec<PluginCommand>,
@@ -232,6 +234,7 @@ fn place_on<T>(
 /// 返回插件各工具 `localBin` 列出的目录的合集，没有工具列出时为 `None`。
 pub(super) fn plugin_bins(plugin: &Plugin) -> Bins {
     let tools = (plugin.language_servers.iter())
+        .chain(&plugin.debuggers)
         .chain(&plugin.formatters)
         .chain(&plugin.fixers);
     let mut bins: Vec<String> = Vec::new();
@@ -699,6 +702,7 @@ impl Contributions {
             let settings = super::interface::setting_lookup(plugin, config);
             for (field, tools) in [
                 ("languageServers", &plugin.language_servers),
+                ("debuggers", &plugin.debuggers),
                 ("formatters", &plugin.formatters),
                 ("fixers", &plugin.fixers),
             ] {
@@ -711,6 +715,7 @@ impl Contributions {
                             .env
                             .iter()
                             .any(|(name, _)| plugin::changes_program_lookup(name)))
+                        || (field == "debuggers" && !grants.contains(&Permission::Process))
                         || !tool.platforms.iter().all(|platform| {
                             plugin::permits_tool(
                                 grants,
@@ -751,6 +756,13 @@ impl Contributions {
                                 let mut entry = winc_config::LspCommand::from(command);
                                 entry.env.clone_from(&tool.env);
                                 insert_tool(&mut out.lsp, id, place, vec![entry], source)
+                            }
+                            "debuggers" => {
+                                let Some(debugger) = &tool.debugger else {
+                                    continue;
+                                };
+                                let adapter = Adapter::from_plugin(debugger, id, command);
+                                insert_tool(&mut out.debug, id, place, adapter, source)
                             }
                             "formatters" => {
                                 let entry = (command, tool.format_on_save);
@@ -838,6 +850,14 @@ impl Contributions {
         path: Option<&Path>,
     ) -> Option<(&Vec<winc_config::LspCommand>, &str)> {
         tool_on(&self.lsp, id, program_platform(path))
+    }
+
+    /// 返回插件在目录 `folder` 所在主机上提供的调试适配器。
+    pub(in crate::app) fn debug_adapters(&self, folder: &Path) -> impl Iterator<Item = &Adapter> {
+        let platform = program_platform(Some(folder));
+        (self.debug.values().flatten())
+            .filter(move |(platforms, ..)| matches_platform(*platforms, platform))
+            .map(|(_, adapter, ..)| adapter)
     }
 }
 

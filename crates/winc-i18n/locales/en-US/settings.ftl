@@ -1141,6 +1141,7 @@ settings-plugin-provides-replaced = Replaced Shortcuts
 settings-plugin-provides-snippets = Snippets
 settings-plugin-provides-dialogs = Dialogs
 settings-plugin-provides-servers = Language Servers
+settings-plugin-provides-debuggers = Debuggers
 settings-plugin-provides-formatters = Formatters
 settings-plugin-provides-fixers = Fixers
 settings-plugin-provides-editor = Editor Defaults

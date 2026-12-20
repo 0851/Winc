@@ -1124,6 +1124,7 @@ settings-plugin-provides-replaced = 替換的快捷鍵
 settings-plugin-provides-snippets = 程式碼片段
 settings-plugin-provides-dialogs = 對話方塊
 settings-plugin-provides-servers = 語言伺服器
+settings-plugin-provides-debuggers = 偵錯器
 settings-plugin-provides-formatters = 格式化工具
 settings-plugin-provides-fixers = 修復工具
 settings-plugin-provides-editor = 編輯器預設值

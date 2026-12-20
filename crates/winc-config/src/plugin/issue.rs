@@ -280,6 +280,7 @@ fn entry_name(field: &str, item: &Json) -> Option<String> {
         "commands" | "dialogs" => "id",
         "languages" if object.contains_key("id") => "id",
         "languages" | "languageServers" | "formatters" | "fixers" => "language",
+        "debuggers" => "type",
         "settings" | "inputs" | "keybindings" => "key",
         "snippets" => "path",
         "requires" => "program",

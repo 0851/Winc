@@ -21,6 +21,7 @@ use winc_pty::width::cells;
 use super::*;
 use crate::app::lifecycle::alert::AlertButton;
 
+pub(crate) use launch::Adapter;
 use launch::{host_text, launch_arguments};
 pub(crate) use panel::{DebugHit, DebugPanel, PANE_PAD, PANE_TITLE};
 pub(crate) use session::{Node, Row, State};

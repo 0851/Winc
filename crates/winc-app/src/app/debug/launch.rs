@@ -6,13 +6,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use winc_config::Json;
+use winc_config::plugin::Debugger;
 use winc_editor::shell::{Shell, lsp_local_path, lsp_native_path};
 use winc_lsp::dap::{self, Client};
 
 use super::DebugEntry;
 use crate::app::{App, UserEvent};
 
-/// 一个可用的调试适配器，来自内置的列表。
+/// 一个可用的调试适配器，来自内置的列表或插件。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Adapter {
     /// 调试配置中 `type` 的值。
@@ -62,6 +63,28 @@ impl From<&dap::Adapter> for Adapter {
 }
 
 impl Adapter {
+    /// 返回插件为语言 `language` 声明的适配器 `debugger`，`command` 是代入设置后的命令行。
+    pub(in crate::app) fn from_plugin(
+        debugger: &Debugger,
+        language: &str,
+        command: String,
+    ) -> Self {
+        Self {
+            name: debugger.name.clone(),
+            commands: vec![command],
+            languages: vec![language.to_owned()],
+            port: debugger.port,
+            defaults: Json::Object(debugger.arguments.clone()),
+            common: Json::Null,
+            runs_file: debugger.program.clone(),
+            env_list: false,
+            install: "",
+            install_windows: "",
+            python: false,
+            interpreter: Arc::default(),
+        }
+    }
+
     /// 返回在目录 `folder` 所在的主机上安装适配器的命令，没有时为空。
     pub(super) fn install_command(&self, folder: &Path) -> String {
         if let Some(python) = self.interpreter.get() {
@@ -218,9 +241,14 @@ fn resolve(shell: &Shell, root: &Path, commands: &[String]) -> io::Result<(PathB
 }
 
 impl App {
-    /// 返回可用的适配器。
-    pub(super) fn debug_adapters(&self, _folder: &Path) -> impl Iterator<Item = Adapter> + use<> {
-        dap::ADAPTERS.iter().map(Adapter::from)
+    /// 返回目录 `folder` 中可用的适配器：内置的在前，插件的在后。
+    pub(super) fn debug_adapters(&self, folder: &Path) -> impl Iterator<Item = Adapter> {
+        let plugins = self.contributions().into_iter();
+        (dap::ADAPTERS.iter().map(Adapter::from)).chain(
+            plugins
+                .flat_map(|found| found.debug_adapters(folder))
+                .cloned(),
+        )
     }
 
     /// 在后台启动配置 `entry` 的适配器 `adapter`，返回会话的连接。

@@ -38,6 +38,7 @@ pub const CONTRIBUTION_FIELDS: &[&str] = &[
     "settings",
     "inputs",
     "languageServers",
+    "debuggers",
     "formatters",
     "fixers",
     "snippets",
@@ -88,6 +89,19 @@ pub const EDITOR_FIELDS: &[&str] = &[
 
 /// 语言条目中 `folding` 对象的键。
 pub const FOLDING_FIELDS: &[&str] = &["imports"];
+
+/// 调试适配器条目的键。
+pub const DEBUGGER_FIELDS: &[&str] = &[
+    "type",
+    "language",
+    "command",
+    "args",
+    "port",
+    "arguments",
+    "program",
+    "platforms",
+    "when",
+];
 
 /// 语言服务器与修复命令条目的键。
 pub const TOOL_FIELDS: &[&str] = &["language", "command", "platforms", "localBin", "when"];
