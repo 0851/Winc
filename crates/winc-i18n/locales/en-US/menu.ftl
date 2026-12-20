@@ -221,6 +221,7 @@ menu-log-copy-oid = Copy Commit Hash
 menu-log-copy-short-oid = Copy Short Commit Hash
 menu-log-copy-patch = Copy as Patch
 menu-log-compare-with-local = Compare with Local
+menu-log-restore-file = Restore This Version
 menu-log-copy-message = Copy Commit Message
 menu-log-compare-worktree = Compare with Working Tree
 menu-log-compare-revision = Compare with Revision…

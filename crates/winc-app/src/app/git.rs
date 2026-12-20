@@ -657,6 +657,37 @@ impl App {
         }
     }
 
+    /// 在没有前台分支操作或暂存进行时立即刷新状态，否则退回合并节流调度。
+    fn trigger_git_refresh(&mut self) {
+        if self.git.branch.running.is_none() && !self.git.commit.staging_active() {
+            self.git_refresh_status();
+        } else {
+            self.schedule_git_refresh();
+        }
+    }
+
+    /// 编辑器保存文档 `id` 后，若文件属于当前或已知仓库且未被忽略，立即触发 Git 状态刷新，
+    /// 无需等待文件监视往返及二次防抖。
+    pub(in crate::app) fn git_document_saved(&mut self, id: DocumentId) {
+        if !self.git_enabled() {
+            return;
+        }
+        let Some(path) = self.editor.document(id).and_then(|d| d.path.clone()) else {
+            return;
+        };
+        if let Some(root) = self.git.root.as_deref() {
+            let other = self
+                .git
+                .touches_other_repository(std::slice::from_ref(&path), root);
+            if path.starts_with(root) && !self.git.is_ignored(&path) {
+                self.trigger_git_refresh();
+            }
+            if other {
+                self.git_read_summaries();
+            }
+        }
+    }
+
     /// 安排一次合并节流后的后台刷新；无窗口环境（单元测试）直接同步触发，避免测试等待定时器。
     pub(super) fn schedule_git_refresh(&mut self) {
         if self.window.handle.is_none() {
@@ -716,6 +747,9 @@ impl App {
                 Err(e) => (Err(e.to_string()), None),
                 Ok(git) => {
                     let (root, cancel) = (&root, &cancel);
+                    if read_config {
+                        git.invalidate_inspection(root);
+                    }
                     // 先读状态：其中对仓库配置的检查结果会被记住，随后同时进行的各项直接使用，
                     // 不各自再检查一遍。
                     let status = git.status(root, cancel);
@@ -981,7 +1015,7 @@ impl App {
         if changed {
             self.check_git_trust();
             if std::mem::take(&mut self.git.again) {
-                self.schedule_git_refresh();
+                self.trigger_git_refresh();
             }
             if others && self.commit_shows_others() && self.commit_shown() {
                 self.git_read_summaries();

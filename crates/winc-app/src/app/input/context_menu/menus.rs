@@ -639,6 +639,7 @@ pub fn log_file_menu(
     in_workspace: bool,
     reveal: bool,
     compare_local: bool,
+    restorable: bool,
 ) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
@@ -647,6 +648,7 @@ pub fn log_file_menu(
     if compare_local {
         items.push(Item(LogCompareWithLocal, exists));
     }
+    items.push(Item(LogRestoreFile, restorable));
     items.extend([
         Item(GitOpenFile, exists),
         Item(FileHistory, true),

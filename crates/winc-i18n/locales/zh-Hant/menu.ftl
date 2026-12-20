@@ -211,6 +211,7 @@ menu-log-copy-oid = 複製提交號
 menu-log-copy-short-oid = 複製短提交號
 menu-log-copy-patch = 複製為補丁
 menu-log-compare-with-local = 與本機版本比較
+menu-log-restore-file = 還原此版本
 menu-log-copy-message = 複製提交說明
 menu-log-compare-worktree = 與本機工作區比較
 menu-log-compare-revision = 與指定版本比較…

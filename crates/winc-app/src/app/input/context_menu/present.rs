@@ -1076,16 +1076,24 @@ impl App {
                 .filter(|(_, remote)| !remote.starts_with('-'))
                 .map(|(i, _)| MenuEntry::Item(MenuCommand::FormRemote(i), true))
                 .collect(),
-            MenuTarget::LogFile(_, path) => {
+            MenuTarget::LogFile(i, path) => {
                 let in_worktree = self
                     .log_view()
                     .and_then(|v| v.compare.as_ref())
                     .is_some_and(|c| c.worktree);
+                let restorable = self.log_file(*i).is_some_and(|f| {
+                    if in_worktree {
+                        f.change != winc_editor::git::Change::Added
+                    } else {
+                        f.change != winc_editor::git::Change::Deleted
+                    }
+                }) && self.log_file_revision().is_some();
                 log_file_menu(
                     self.may_exist(path),
                     self.relative_path(path).is_some(),
                     self.can_reveal_file(path),
                     !in_worktree,
+                    restorable,
                 )
             }
             MenuTarget::LogCommits(oids) => {

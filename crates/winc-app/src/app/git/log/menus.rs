@@ -17,19 +17,22 @@ pub(in crate::app) fn tag_name(reference: &Ref) -> Option<&str> {
 }
 
 impl App {
+    /// 返回当前日志详情中文件所对应的提交/版本（与工作区比较时为旧的一侧，比较两个版本时为新的一侧）。
+    pub(in crate::app) fn log_file_revision(&self) -> Option<String> {
+        self.log_view().and_then(|v| match &v.compare {
+            Some(c) if c.worktree => Some(c.from.clone()),
+            Some(c) => Some(c.to.clone()),
+            None => v.selected_oid().map(str::to_owned),
+        })
+    }
+
     /// 把文件 `path` 在详情里的版本（选中的提交；比较两个版本时是新的一边）和工作区里的版本
     /// 并排比较，在后台读取，打开为新标签（见 [`Loaded::LocalDiff`]）。
     pub(super) fn compare_log_file_with_local(&mut self, path: PathBuf) {
         let Some(root) = self.active_log_root().map(Path::to_path_buf) else {
             return;
         };
-        let view = self.log_view();
-        let rev = view.and_then(|v| match &v.compare {
-            Some(c) if c.worktree => Some(c.from.clone()),
-            Some(c) => Some(c.to.clone()),
-            None => v.selected_oid().map(str::to_owned),
-        });
-        let Some(rev) = rev else {
+        let Some(rev) = self.log_file_revision() else {
             return;
         };
         let name = winc_editor::display_name(&path).into_owned();
@@ -46,6 +49,28 @@ impl App {
                 .and_then(|git| local_diff(&git, &root, &rev, &path, &path, indent_heuristic))
                 .map(Box::new);
             let _ = sender.send(Loaded::LocalDiff { title, view });
+        });
+    }
+
+    /// 把文件 `path` 恢复为当前日志详情所选版本的内容到工作区（见 [`Loaded::Restored`]）。
+    pub(super) fn restore_log_file(&mut self, path: PathBuf) {
+        let Some(root) = self.active_log_root().map(Path::to_path_buf) else {
+            return;
+        };
+        let Some(rev) = self.log_file_revision() else {
+            return;
+        };
+        let sender = self.git.log.results.0.clone();
+        self.spawn_git(UserEvent::GitLog, move |tool| {
+            let result = tool
+                .map_err(|e| unusable(&e))
+                .and_then(|git| git.restore_from(&root, &rev, std::slice::from_ref(&path)));
+            let _ = sender.send(Loaded::Restored {
+                root,
+                path,
+                rev,
+                result,
+            });
         });
     }
 
