@@ -230,3 +230,30 @@ pub enum MenuTarget {
     /// 状态栏路径一段的目录菜单（没有系统菜单时，各行是文件和目录，见 `PopupRow::Entry`）。
     Folder,
 }
+
+impl MenuTarget {
+    /// 菜单命令是否依赖当前仓库或仓库列表；仓库切换或移除后必须关闭以免跨仓库误操作。
+    pub(in crate::app) fn is_git_repository_scoped(&self) -> bool {
+        matches!(
+            self,
+            Self::BranchOps(_)
+                | Self::TagOps(_)
+                | Self::Location(..)
+                | Self::CommitMore
+                | Self::CommitButton
+                | Self::LastCommit
+                | Self::CommitFile(..)
+                | Self::CommitGroup(..)
+                | Self::Repository(_)
+                | Self::FormRemote
+                | Self::RebaseAction(_)
+                | Self::StashRow(_)
+                | Self::StashList
+                | Self::StatusPlaces(_)
+                | Self::LogCommit(_)
+                | Self::LogCommits(_)
+                | Self::HistoryCommit(_)
+                | Self::LogFile(..)
+        )
+    }
+}

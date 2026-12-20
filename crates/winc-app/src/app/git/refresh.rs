@@ -20,10 +20,15 @@ impl App {
                 .active()
                 .is_some_and(|d| d.log.is_some() || d.diff.is_some());
         let root = self.git.root.as_deref()?;
+        let remote = winc_backend::locate(root);
+        let disconnected = remote
+            .as_ref()
+            .is_some_and(|at| !winc_backend::remote::is_connected(&at.target));
         let idle = !self.window.focused || self.unseen();
         if !self.git_enabled()
             || !visible
             || idle
+            || disconnected
             || self.git.running.is_some()
             || self.git_watched()
         {
@@ -31,7 +36,6 @@ impl App {
             return None;
         }
         if self.git.recheck_due.is_none_or(|due| now >= due) {
-            let remote = winc_backend::locate(root);
             let interval = if remote.is_some() {
                 REMOTE_STATUS_RECHECK
             } else {
@@ -41,7 +45,6 @@ impl App {
             if due.is_some()
                 && self.git.branch.running.is_none()
                 && !self.git.commit.staging_active()
-                && remote.is_none_or(|at| winc_backend::remote::is_connected(&at.target))
             {
                 self.git_refresh_status();
             }

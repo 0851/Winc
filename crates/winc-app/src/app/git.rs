@@ -164,8 +164,15 @@ struct Refs {
 /// 每个位置运行一次 `git status`；该上限避免包含大量仓库的目录在后台占用过多进程。
 const SUMMARY_REPOSITORIES: usize = 32;
 
-/// 后台查找的目录、找到的仓库和确认已不存在的仓库。
-type ScannedRepositories = (PathBuf, Vec<PathBuf>, Vec<PathBuf>);
+/// 后台仓库扫描的结果。
+struct ScannedRepositories {
+    /// 查找的根目录。
+    dir: PathBuf,
+    /// 找到的仓库列表。
+    found: Vec<PathBuf>,
+    /// 确认已不存在的已知仓库列表。
+    missing: Vec<PathBuf>,
+}
 /// 等着确认的推送：要做的推送、推送的源、会送出的提交和实际推到的目标。
 pub struct PushPreview {
     pub intent: commit::PushIntent,
@@ -293,8 +300,8 @@ pub(crate) struct GitState {
     scanned: Arc<Mutex<Option<ScannedRepositories>>>,
     /// 正在运行的深层查找；重新查找时取消。
     scan_running: Option<Cancel>,
-    /// 查找期间是否收到新的仓库变化通知，结束后合并检查一次。
-    scan_again: bool,
+    /// 查找期间收到的新仓库变化通知：`Some(true)` 表示需要完整重扫，`Some(false)` 表示仅核对已知仓库。
+    scan_again: Option<bool>,
     /// 共用的 `git`（[`SharedGit`]），第一次使用时在后台查找。
     pub(super) tool: SharedGit,
     /// 最近一次成功的 `git status`。
@@ -451,7 +458,7 @@ impl Default for GitState {
             summaries_running: None,
             scanned: Arc::default(),
             scan_running: None,
-            scan_again: false,
+            scan_again: None,
             tool: SharedGit::default(),
             status: None,
             branches: Vec::new(),
@@ -628,7 +635,7 @@ impl App {
             return;
         }
         if self.git_repositories_changed(changes) {
-            self.git_rediscover();
+            self.git_rediscover_with(rescan || repository);
         }
         let Some(root) = self.git.root.as_deref() else {
             return;
