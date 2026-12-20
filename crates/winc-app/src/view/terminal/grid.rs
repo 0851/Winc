@@ -228,58 +228,75 @@ pub(super) fn draw_line(
         // 当前字符在 `part.text` 中的字符序号。
         let mut index = 0;
         if !attrs.has(Attrs::HIDDEN) {
-            for (c, w) in cells(part.text) {
-                index += 1;
-                let rest = &part.text[offset..];
-                offset += c.len_utf8();
-                if offset <= joined {
-                    col += w;
-                    continue;
-                }
-                if w == 0 {
-                    if !is_emoji_tail(c) {
-                        let at = base.map(|(at, cells)| (x_of(at), cells));
-                        draw_mark(frame, (font, cell), (at, x_of(col), baseline), c, fg, clip);
-                    }
-                    continue;
-                }
-                base = Some((col, w));
-                let at = Rect::new(x_of(col), row.y, w as f32 * cell, row.h);
-                let fg = if is_shape(c) { shape } else { fg };
-                let start = (x_of(col), baseline);
-                // 连字只含单格的 ASCII 符号，字节数、字符数和格数相同，且不越出本段的样式。
-                if ligatures
-                    && let Some(end) = ligature_at(&chars, index - 1, (chars.len(), chars.len()))
-                {
-                    let len = end - (index - 1);
-                    if frame.cell_ligatures(font, start, cell, &rest[..len], fg, clip) {
-                        joined = offset - c.len_utf8() + len;
-                        base = Some((col + len - 1, 1));
+            if !part.text.is_empty()
+                && part.text.bytes().all(|b| (0x20..=0x7e).contains(&b))
+                && (!ligatures || !part.text.bytes().any(|b| b.is_ascii_punctuation()))
+            {
+                frame.cell_ascii_run(
+                    font,
+                    (x_of(part.start), baseline),
+                    cell,
+                    part.text,
+                    fg,
+                    clip,
+                );
+            } else {
+                for (c, w) in cells(part.text) {
+                    index += 1;
+                    let rest = &part.text[offset..];
+                    offset += c.len_utf8();
+                    if offset <= joined {
                         col += w;
                         continue;
                     }
-                }
-                if let Some(drawn) = draw_shaped(frame, (font, cell), start, rest, true, fg, clip) {
-                    joined = offset - c.len_utf8() + drawn;
+                    if w == 0 {
+                        if !is_emoji_tail(c) {
+                            let at = base.map(|(at, cells)| (x_of(at), cells));
+                            draw_mark(frame, (font, cell), (at, x_of(col), baseline), c, fg, clip);
+                        }
+                        continue;
+                    }
+                    base = Some((col, w));
+                    let at = Rect::new(x_of(col), row.y, w as f32 * cell, row.h);
+                    let fg = if is_shape(c) { shape } else { fg };
+                    let start = (x_of(col), baseline);
+                    // 连字只含单格的 ASCII 符号，字节数、字符数和格数相同，且不越出本段的样式。
+                    if ligatures
+                        && let Some(end) =
+                            ligature_at(&chars, index - 1, (chars.len(), chars.len()))
+                    {
+                        let len = end - (index - 1);
+                        if frame.cell_ligatures(font, start, cell, &rest[..len], fg, clip) {
+                            joined = offset - c.len_utf8() + len;
+                            base = Some((col + len - 1, 1));
+                            col += w;
+                            continue;
+                        }
+                    }
+                    if let Some(drawn) =
+                        draw_shaped(frame, (font, cell), start, rest, true, fg, clip)
+                    {
+                        joined = offset - c.len_utf8() + drawn;
+                        col += w;
+                        continue;
+                    }
+                    // 序列占其中各字符的格数之和：国旗的两个区域指示符各占一格。
+                    let whole = sequence_prefix(rest).filter(|unit| {
+                        let span = cells(unit).map(|(_, w)| w).sum();
+                        let x = x_of(col);
+                        frame.cell_sequence(size, (x, baseline), cell, span, unit, fg, clip)
+                    });
+                    if let Some(unit) = whole {
+                        joined = offset - c.len_utf8() + unit.len();
+                    } else if c != ' '
+                        && !draw_block_element(frame, c, at, fg, clip)
+                        && !super::powerline::draw_powerline(frame, c, at, fg, clip)
+                    {
+                        let at = (x_of(col), baseline);
+                        frame.cell_char(font, at, cell, w, c, fg, clip);
+                    }
                     col += w;
-                    continue;
                 }
-                // 序列占其中各字符的格数之和：国旗的两个区域指示符各占一格。
-                let whole = sequence_prefix(rest).filter(|unit| {
-                    let span = cells(unit).map(|(_, w)| w).sum();
-                    let x = x_of(col);
-                    frame.cell_sequence(size, (x, baseline), cell, span, unit, fg, clip)
-                });
-                if let Some(unit) = whole {
-                    joined = offset - c.len_utf8() + unit.len();
-                } else if c != ' '
-                    && !draw_block_element(frame, c, at, fg, clip)
-                    && !super::powerline::draw_powerline(frame, c, at, fg, clip)
-                {
-                    let at = (x_of(col), baseline);
-                    frame.cell_char(font, at, cell, w, c, fg, clip);
-                }
-                col += w;
             }
         }
         let span = |y: f32, h: f32| {
