@@ -39,7 +39,7 @@ use overlay::{caret_bar, draw_heading_folds, draw_source_numbers, room_below};
 use winc_typeset::Item;
 
 use crate::app::preview::markdown::laid::*;
-use crate::layout::drawn_scroll;
+use winc_layout::drawn_scroll;
 
 /// 为这一帧登记 `items` 中的图片：被拖动的块原位置不绘制，浮动卡片仍使用图片的像素。
 fn note_images(
@@ -253,7 +253,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     app.preview.markdown.height = laid.height + pad * 2.0;
     // 可编辑的预览与编辑区相同：内容高于一屏时，最后一行下方可以滚出一段空白。
     if app.markdown_live() && app.preview.markdown.height > area.h {
-        app.preview.markdown.height += area.h * crate::layout::OVERSCROLL;
+        app.preview.markdown.height += area.h * winc_layout::OVERSCROLL;
     }
     keep_caret_still(app, still, &laid);
     app.preview.markdown.layout = Some(laid);
@@ -987,7 +987,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let owner = app.editor.active().map_or(0, |doc| doc.id.0);
     let content = app.preview.markdown.height;
     if let Some(rows) = app.markdown_find_marks() {
-        use crate::layout::{MARK_LANE, Ruler};
+        use winc_layout::{MARK_LANE, Ruler};
         let ruler = Ruler::new(area, content.round() as usize);
         ruler.runs(frame, MARK_LANE, rows.iter().copied(), p.search_current);
     }

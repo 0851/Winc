@@ -3,8 +3,8 @@
 use winc_config::plugin::{self, KeybindingTarget, Menu, Permission, Platform, Platforms, Tool};
 
 use super::*;
-use crate::layout::ProvidesLine;
 use winc_keymap::{Action, Context, Keys, Os, When};
+use winc_layout::ProvidesLine;
 
 /// 确认框中一类贡献最多列出的名称数，其余只给出数目。
 const NAMES: usize = 6;

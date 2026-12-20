@@ -97,9 +97,9 @@ pub enum SettingsTarget {
     /// 打开设置（如已打开则切到前台）。
     Default,
     /// 打开并切到指定分类页。
-    Page(crate::layout::SettingsPage),
+    Page(winc_layout::SettingsPage),
     /// 打开并定位到指定设置项。
-    Setting(crate::layout::Setting),
+    Setting(winc_layout::Setting),
     /// 打开并切到指定插件详情页。
     Plugin(usize),
     /// 打开「快捷键」页并直接开始编辑指定命令的快捷键。

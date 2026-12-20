@@ -155,7 +155,7 @@ fn search_dialog_preview_horizontal_scrollbar_drags_to_scroll() {
     assert!(matches!(
         app.pointer.drag,
         Drag::Scrollbar {
-            bar: crate::layout::Scrollbar::SearchPreview,
+            bar: winc_layout::Scrollbar::SearchPreview,
             ..
         }
     ));

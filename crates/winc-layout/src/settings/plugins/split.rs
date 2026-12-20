@@ -5,7 +5,7 @@ use winc_i18n::t;
 use super::super::*;
 
 /// 顶部原生分段标签栏区域高度。
-pub(crate) const PLUGIN_TAB_BAR_H: f32 = 44.0;
+pub const PLUGIN_TAB_BAR_H: f32 = 44.0;
 /// 左侧列表内边距与行间距（左边与顶部标题、`segment_track` 统一对齐 `SETTINGS_PAD`）。
 const LIST_PAD_L: f32 = SETTINGS_PAD;
 const LIST_PAD_R: f32 = 10.0;
@@ -16,8 +16,9 @@ const COMMUNITY_ITEM_H: f32 = 64.0;
 /// 已安装列表项高度。
 const INSTALLED_ITEM_H: f32 = 56.0;
 /// 右侧详情区内边距。
-pub(crate) const DETAIL_PAD_X: f32 = 20.0;
-pub(crate) const DETAIL_PAD_Y: f32 = 18.0;
+pub const DETAIL_PAD_X: f32 = 20.0;
+/// 插件详情区上下的内边距（逻辑像素）。
+pub const DETAIL_PAD_Y: f32 = 18.0;
 /// 标题、元信息和间距之后的子标签起点。
 const DETAIL_TOOLBAR_TOP: f32 = DETAIL_PAD_Y + 24.0 + 4.0 + 18.0 + 10.0;
 /// 子标签底槽内边距。
@@ -49,7 +50,7 @@ pub enum InstalledDetailTab {
 
 impl InstalledDetailTab {
     /// 返回子标签上的文字。
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             InstalledDetailTab::Overview => t!("settings-plugin-detail-overview"),
             InstalledDetailTab::Settings => t!("settings-plugin-tab-settings"),
@@ -137,7 +138,8 @@ impl PluginSplit {
         selected
     }
 
-    pub(crate) fn action_rect(&self, target: SettingsPart) -> Option<Rect> {
+    /// 返回详情区指定操作按钮的矩形范围。
+    pub fn action_rect(&self, target: SettingsPart) -> Option<Rect> {
         self.detail_actions
             .iter()
             .find(|(_, part)| *part == target)
@@ -145,7 +147,7 @@ impl PluginSplit {
     }
 
     /// 固定工具栏下的可滚动区域，布局、绘制和命中共用。
-    pub(crate) fn detail_body(&self) -> Rect {
+    pub fn detail_body(&self) -> Rect {
         let top = if self.sub_tab_track.h > 0.0 {
             self.sub_tab_track.bottom() + 11.0
         } else {
@@ -223,17 +225,17 @@ impl PluginSplit {
 }
 
 /// 插件页分栏布局计算结果。
-pub(crate) struct SplitResult {
-    pub(crate) split: PluginSplit,
+pub struct SplitResult {
+    pub split: PluginSplit,
     /// 是否已完整布好分栏正文（`false` 表示下方继续走常规设置卡片流，例如「设置」页）。
-    pub(crate) handles_body: bool,
-    pub(crate) rows: Vec<SettingRow>,
-    pub(crate) content_h: f32,
+    pub handles_body: bool,
+    pub rows: Vec<SettingRow>,
+    pub content_h: f32,
 }
 
 impl PluginTab {
     /// 返回标签上显示的文字。
-    pub(crate) fn label(self, installed_count: usize) -> std::borrow::Cow<'static, str> {
+    pub fn label(self, installed_count: usize) -> std::borrow::Cow<'static, str> {
         match self {
             PluginTab::Marketplace => {
                 std::borrow::Cow::Borrowed(t!("settings-plugin-tab-marketplace"))
@@ -248,7 +250,7 @@ impl PluginTab {
 }
 
 /// 计算插件列表页的顶部标签栏与左右分栏几何。
-pub(crate) fn compute_plugin_split(
+pub fn compute_plugin_split(
     body: Rect,
     listed: &Listed,
     scroll: f32,

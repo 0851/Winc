@@ -1,8 +1,8 @@
 //! 「快捷键」页中的插件行：按行取键、判断能否修改、与其他行的冲突，以及从插件设置页跳到某一行。
 
 use super::*;
-use crate::layout::KeyRows;
 use winc_keymap::{Action, Keys, RowId, When};
+use winc_layout::KeyRows;
 
 impl App {
     /// `row` 是否为插件为内置命令或内联片段指定、不能在页面中修改的行。

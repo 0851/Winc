@@ -6,8 +6,8 @@ use winc_preview::table::{MAX_UNIQUE_VALUES, SheetFilter, SortOrder};
 
 use crate::app::App;
 use crate::icons;
-use crate::layout::drawn_scroll;
 use crate::view::{fit, ui_baseline};
+use winc_layout::drawn_scroll;
 use winc_theme::RADIUS_ROW;
 
 /// 弹窗宽度（逻辑像素）。

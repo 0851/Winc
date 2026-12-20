@@ -406,19 +406,19 @@ pub enum SettingsText {
 }
 
 /// 组下方的文字按钮（如「添加语言…」）：标签和标签前是否有加号。
-pub(crate) struct ActionButton {
+pub struct ActionButton {
     /// 按钮上的文字。
-    pub(crate) label: &'static str,
+    pub label: &'static str,
     /// 标签前是否画加号：主题的保存、替换、取消三个按钮没有。
-    pub(crate) plus: bool,
+    pub plus: bool,
 }
 
 impl ActionButton {
     /// 加号的边长（逻辑像素），中心距按钮左边 [`SETTINGS_INSET`]。
-    pub(crate) const PLUS: f32 = 9.0;
+    pub const PLUS: f32 = 9.0;
 
     /// 返回设置项 `setting` 的按钮；导入主题时「保存」写作「保存副本」。
-    pub(crate) fn new(setting: Setting, listed: &Listed) -> Self {
+    pub fn new(setting: Setting, listed: &Listed) -> Self {
         let label = if setting == Setting::SaveTheme && listed.theme_import == Some(true) {
             t!("theme-import-copy")
         } else {
@@ -437,7 +437,7 @@ impl ActionButton {
     }
 
     /// 标签左端到按钮左边的距离（逻辑像素）：有加号时让出加号和 7.5 的间距。
-    pub(crate) fn text_inset(&self) -> f32 {
+    pub fn text_inset(&self) -> f32 {
         if self.plus {
             SETTINGS_INSET + Self::PLUS / 2.0 + 7.5
         } else {
@@ -454,7 +454,7 @@ impl ActionButton {
 }
 
 /// 返回字体输入框 `control` 右端下拉按钮的位置。
-pub(crate) fn font_menu_button(control: Rect) -> Rect {
+pub fn font_menu_button(control: Rect) -> Rect {
     const WIDTH: f32 = 26.0;
     Rect::new(control.right() - WIDTH, control.y, WIDTH, control.h)
 }
@@ -727,7 +727,7 @@ pub fn description_lines<'a>(
     if setting == Setting::Updates {
         return vec![text];
     }
-    let mut lines = crate::layout::wrap_text(text, room, measure);
+    let mut lines = crate::wrap_text(text, room, measure);
     if lines.len() > SETTINGS_DESC_LINES {
         // 各行都是 `text` 的子串：最后一行从它在 `text` 中的位置一直取到末尾。
         let start = lines[SETTINGS_DESC_LINES - 1].as_ptr() as usize - text.as_ptr() as usize;

@@ -37,7 +37,7 @@ use crate::app::workspace::project::{
 };
 use crate::app::{App, TextField, UserEvent};
 use crate::askpass::{Listener, Question};
-use crate::layout::DialogPart;
+use winc_layout::DialogPart;
 
 pub(crate) use shell_setup::{Setup, prepare_scripts, script_root, shell_pending, shells};
 

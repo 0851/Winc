@@ -143,7 +143,7 @@ impl App {
         let mut name = crate::app::TextField::default();
         name.set_text(self.state.recent_alias(&folder).unwrap_or_default());
         let kind = crate::app::git::form::FormKind::RenameGroup(folder);
-        self.show_form_dialog(kind, name, crate::layout::DialogPart::Branch);
+        self.show_form_dialog(kind, name, winc_layout::DialogPart::Branch);
     }
 
     /// 更新指定目录的显示名称。

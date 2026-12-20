@@ -26,7 +26,7 @@ use crate::app::git::log::LogTarget;
 use crate::app::input::context_menu::{MenuCommand, MenuTarget, menu_below};
 use crate::app::input::palette::{matched, needle, rate};
 use crate::app::{AlertButton, App, Clock, Focus, PICKER_ROW, UserEvent};
-use crate::layout::{MENU_PICKER_BAR, MENU_PICKER_PAD};
+use winc_layout::{MENU_PICKER_BAR, MENU_PICKER_PAD};
 
 /// 最近使用的分支最多列出几个（个）：加上标题不超过选择面板一半的行数，本地分支仍在首屏。
 const RECENT_BRANCHES: usize = 5;

@@ -39,12 +39,12 @@ use crate::app::git::log::{
 };
 use crate::app::{StatusEntry, StatusRow};
 use crate::icons::Direction;
-use crate::layout::editor_content_height;
 use crate::view::workspace::sidebar::git_color;
 use crate::view::*;
 use winc_editor::DocumentId;
 use winc_editor::git::LogQuery;
 use winc_keymap::Action;
+use winc_layout::editor_content_height;
 
 /// 提交图中相邻两条车道的间距（逻辑像素）。
 pub(in crate::view::git) const LANE: f32 = 12.0;
@@ -1229,14 +1229,14 @@ pub(in crate::view) fn mono(
 }
 
 /// 把一段文字按宽度 `width`（逻辑像素）折行，返回各行的文字；折行规则见
-/// [`crate::layout::wrap_text`]。
+/// [`winc_layout::wrap_text`]。
 pub(in crate::view) fn wrap<'a>(
     frame: &mut Frame<'_>,
     size: f32,
     text: &'a str,
     width: f32,
 ) -> Vec<&'a str> {
-    crate::layout::wrap_text(text, width, |s| frame.measure(Font::ui(size), s))
+    winc_layout::wrap_text(text, width, |s| frame.measure(Font::ui(size), s))
 }
 
 /// 返回 `text` 中不区分大小写匹配 `needle` 的各段（字节范围，互不重叠）；`needle` 为空时返回空。

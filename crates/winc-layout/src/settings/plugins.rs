@@ -7,14 +7,14 @@ mod runs;
 mod shown;
 mod split;
 
-pub(crate) use provides::{PROVIDES_GAP, ProvidesLine, ProvidesValue, provides_layout};
-pub(crate) use runs::PluginRunsListed;
-pub(crate) use shown::{PluginShownLine, shown_lines};
-pub(crate) use split::{DETAIL_PAD_X, DETAIL_PAD_Y, PLUGIN_TAB_BAR_H, compute_plugin_split};
+pub use provides::{PROVIDES_GAP, ProvidesLine, ProvidesValue, provides_layout};
+pub use runs::PluginRunsListed;
+pub use shown::{PluginShownLine, shown_lines};
+pub use split::{DETAIL_PAD_X, DETAIL_PAD_Y, PLUGIN_TAB_BAR_H, compute_plugin_split};
 pub use split::{InstalledDetailTab, MarketDetailTab, PluginSplit, PluginTab};
 
 /// 搜索结果中插件设置项的缩进。
-pub(crate) const PLUGIN_SETTING_INDENT: f32 = 12.0;
+pub const PLUGIN_SETTING_INDENT: f32 = 12.0;
 /// 插件多选设置中一列勾选框的宽度。
 const PLUGIN_CHECKS_W: f32 = 200.0;
 /// 插件多选设置中每个勾选框所占的高度。
@@ -24,32 +24,41 @@ const PLUGIN_CHECKS_TOP: f32 = 8.0;
 
 /// 插件列表中单行的展示数据。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CommunityPluginRow {
-    pub(crate) id: String,
+pub struct CommunityPluginRow {
+    /// 社区插件唯一标识。
+    pub id: String,
     /// 按当前语言显示的插件名称。
-    pub(crate) title: String,
+    pub title: String,
     /// 仓库全名（`owner/name`）。
-    pub(crate) full_name: String,
+    pub full_name: String,
     /// 经过清理和截断的简介。
-    pub(crate) description: String,
-    pub(crate) version: String,
-    pub(crate) official: bool,
+    pub description: String,
+    /// 插件版本号。
+    pub version: String,
+    /// 是否为官方收录插件。
+    pub official: bool,
     /// 收录版本的提交日期（`YYYY-MM-DD`），缺失时为空。
-    pub(crate) pushed_at: String,
-    pub(crate) action: CommunityAction,
+    pub pushed_at: String,
+    /// 右侧操作按钮对应的动作。
+    pub action: CommunityAction,
 }
 
 /// 列表状态、按钮与点击行为使用同一个来源判断。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CommunityAction {
+pub enum CommunityAction {
+    /// 未安装：点击安装。
     Install,
+    /// 存在同名/替换来源：点击替换安装。
     Replace,
+    /// 已安装：点击打开对应已安装插件序号。
     Open(usize),
+    /// 有更新：点击更新对应已安装插件序号。
     Update(usize),
 }
 
 impl CommunityAction {
-    pub(crate) fn label(self) -> &'static str {
+    /// 返回按钮展示文字。
+    pub fn label(self) -> &'static str {
         match self {
             Self::Install => t!("settings-plugin-community-install"),
             Self::Replace => t!("cmd-replace"),
@@ -58,14 +67,15 @@ impl CommunityAction {
         }
     }
 
-    pub(crate) fn can_install(self) -> bool {
+    /// 该动作是否会发起安装。
+    pub fn can_install(self) -> bool {
         matches!(self, Self::Install | Self::Replace)
     }
 }
 
 /// 插件列表当前展示状态。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) enum CommunityView {
+pub enum CommunityView {
     /// 尚未请求列表。
     #[default]
     NotLoaded,
@@ -77,66 +87,77 @@ pub(crate) enum CommunityView {
     Error(String),
 }
 
+/// 插件单个配置项的展示数据。
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct PluginValueRow {
-    pub(crate) kind: winc_config::plugin::SettingType,
-    pub(crate) title: String,
-    pub(crate) description: String,
+pub struct PluginValueRow {
+    /// 配置项类型。
+    pub kind: winc_config::plugin::SettingType,
+    /// 显示标题。
+    pub title: String,
+    /// 详细说明。
+    pub description: String,
     /// 多选设置的选项数，其他类型为 0。
-    pub(crate) checks: usize,
+    pub checks: usize,
 }
 
 /// 单个插件在当前项目中记住的运行时输入展示数据。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct PluginInputsListed {
+pub struct PluginInputsListed {
     /// 该插件是否声明了至少一个运行时输入。
-    pub(crate) has_inputs: bool,
+    pub has_inputs: bool,
     /// 该插件是否声明了至少一个可记住的运行时输入。
-    pub(crate) has_rememberable: bool,
+    pub has_rememberable: bool,
     /// 当前项目中与默认值不同而记住的各输入项（标题与格式化后的值）。
-    pub(crate) remembered: Vec<(String, String)>,
+    pub remembered: Vec<(String, String)>,
     /// 当前项目是否已确认过该插件的输入。
-    pub(crate) confirmed: bool,
+    pub confirmed: bool,
 }
 
 /// 插件设置页「快捷键」一组中的一行。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PluginKeyLine {
+pub struct PluginKeyLine {
     /// 命令、片段或对话框的标题，不含插件名称。
-    pub(crate) title: std::sync::Arc<str>,
+    pub title: std::sync::Arc<str>,
     /// 生效的键的显示文字，没有键时为空。
-    pub(crate) keys: Vec<String>,
+    pub keys: Vec<String>,
     /// 是否为插件为内置命令或内联片段指定、不能修改的键。
-    pub(crate) fixed: bool,
+    pub fixed: bool,
     /// 该行在「快捷键」页插件行列表中的序号，插件未开启时为 `None`。
-    pub(crate) row: Option<usize>,
+    pub row: Option<usize>,
 }
 
 /// 插件设置页「快捷键」一组的展示数据。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct PluginKeysListed {
+pub struct PluginKeysListed {
     /// 插件是否未开启：未开启时各行按清单列出，不能点击。
-    pub(crate) off: bool,
+    pub off: bool,
     /// 该插件的各行。
-    pub(crate) lines: Vec<PluginKeyLine>,
+    pub lines: Vec<PluginKeyLine>,
 }
 
 /// 插件设置页用于绘制标题和问题的展示数据。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct PluginPageRow {
-    pub(crate) name: String,
-    pub(crate) description: String,
-    pub(crate) status: String,
-    pub(crate) version: Option<String>,
-    pub(crate) id: Option<String>,
-    pub(crate) problems: Vec<String>,
-    pub(crate) changed: bool,
+pub struct PluginPageRow {
+    /// 插件名称。
+    pub name: String,
+    /// 插件简介。
+    pub description: String,
+    /// 当前状态文案。
+    pub status: String,
+    /// 插件版本号。
+    pub version: Option<String>,
+    /// 插件唯一标识。
+    pub id: Option<String>,
+    /// 插件配置或加载问题列表。
+    pub problems: Vec<String>,
+    /// 开关或配置较上次保存是否已变动。
+    pub changed: bool,
     /// 插件的开关是否开启。
-    pub(crate) on: bool,
+    pub on: bool,
     /// 从 Git 安装的插件是否有可用更新。
-    pub(crate) update: bool,
+    pub update: bool,
     /// 插件目录中可以查看的说明文件和更新日志。
-    pub(crate) docs: Vec<PluginDoc>,
+    pub docs: Vec<PluginDoc>,
 }
 
 pub(super) fn plugin_back_rect(
@@ -153,7 +174,7 @@ pub(super) fn plugin_back_rect(
 
 impl SettingsLayout {
     /// 返回标题行中路径段可用的区域：关闭按钮在标题行右端时止于关闭按钮左边缘。
-    pub(crate) fn breadcrumb_clip(mut header: Rect, close: Rect) -> Rect {
+    pub fn breadcrumb_clip(mut header: Rect, close: Rect) -> Rect {
         if close.w > 0.0 && close.x >= header.x {
             header.w = close.x - header.x;
         }
@@ -355,7 +376,7 @@ impl Listed {
     /// 按开关的当前状态重新排列已安装插件行。
     ///
     /// 只在打开插件页、搜索文字改变以及插件增减时调用。切换开关后不调用，以免行离开指针所在的位置。
-    pub(crate) fn sort_installed(&mut self) {
+    pub fn sort_installed(&mut self) {
         let mut order: Vec<usize> = (0..self.plugins).collect();
         order.sort_by_key(|&index| {
             !self
@@ -366,7 +387,8 @@ impl Listed {
         self.installed_order = order;
     }
 
-    pub(crate) fn refresh_plugin_filter(&mut self) {
+    /// 按当前搜索词重新筛选已安装与市场插件列表。
+    pub fn refresh_plugin_filter(&mut self) {
         self.installed_matches.clear();
         self.community_matches.clear();
         let query = &self.plugin_filter;
@@ -393,7 +415,7 @@ impl Listed {
     }
 
     /// 返回有可用更新的插件数。
-    pub(crate) fn plugin_update_count(&self) -> usize {
+    pub fn plugin_update_count(&self) -> usize {
         self.plugin_details_page
             .iter()
             .filter(|row| row.update)
@@ -401,7 +423,7 @@ impl Listed {
     }
 
     /// 返回插件设置页「快捷键」一组中的一行。
-    pub(crate) fn plugin_key(&self, setting: Setting) -> Option<&PluginKeyLine> {
+    pub fn plugin_key(&self, setting: Setting) -> Option<&PluginKeyLine> {
         let Setting::PluginKey(plugin, index) = setting else {
             return None;
         };
@@ -409,13 +431,13 @@ impl Listed {
     }
 
     /// 插件设置页「快捷键」一组中的一行能否点击：插件已开启时点击后在「快捷键」页中查看该行。
-    pub(crate) fn plugin_key_opens(&self, setting: Setting) -> bool {
+    pub fn plugin_key_opens(&self, setting: Setting) -> bool {
         self.plugin_key(setting)
             .is_some_and(|line| line.row.is_some())
     }
 
     /// 返回插件设置页一组开头的说明文字，`setting` 不是说明行时为 `None`。
-    pub(crate) fn plugin_note(&self, setting: Setting) -> Option<&str> {
+    pub fn plugin_note(&self, setting: Setting) -> Option<&str> {
         match setting {
             Setting::PluginGlobalScope | Setting::PluginKeysNote(_) => Some(setting.label()),
             Setting::PluginProject => {
@@ -426,24 +448,28 @@ impl Listed {
         }
     }
 
-    pub(crate) fn plugin_value(&self, setting: Setting) -> Option<&PluginValueRow> {
+    /// 返回插件配置项对应的展示行。
+    pub fn plugin_value(&self, setting: Setting) -> Option<&PluginValueRow> {
         let Setting::PluginValue(plugin, index, _) = setting else {
             return None;
         };
         self.plugin_values.get(plugin)?.get(index)
     }
 
-    pub(crate) fn plugin_has_inputs(&self, plugin: usize) -> bool {
+    /// 插件是否声明了运行时输入。
+    pub fn plugin_has_inputs(&self, plugin: usize) -> bool {
         self.plugin_inputs
             .get(plugin)
             .is_some_and(|info| info.has_inputs)
     }
 
-    pub(crate) fn plugin_remembered(&self, plugin: usize) -> Option<&PluginInputsListed> {
+    /// 返回插件在当前项目中记住的运行时输入信息。
+    pub fn plugin_remembered(&self, plugin: usize) -> Option<&PluginInputsListed> {
         self.plugin_inputs.get(plugin)
     }
 
-    pub(crate) fn plugin_remembered_rows(&self, plugin: usize) -> Vec<Setting> {
+    /// 返回插件详情页「已记住的输入」一组的全部设置项行。
+    pub fn plugin_remembered_rows(&self, plugin: usize) -> Vec<Setting> {
         let Some(info) = self
             .plugin_inputs
             .get(plugin)
@@ -468,7 +494,8 @@ impl Listed {
         rows
     }
 
-    pub(crate) fn plugin_value_rows(&self, plugin: usize) -> impl Iterator<Item = Setting> {
+    /// 迭代插件声明的全部配置项行。
+    pub fn plugin_value_rows(&self, plugin: usize) -> impl Iterator<Item = Setting> {
         self.plugin_values
             .get(plugin)
             .into_iter()
@@ -550,9 +577,8 @@ impl Listed {
                     false => control,
                 };
                 let room = description_room(row, room);
-                let lines = crate::layout::wrap_text(text, room, |line| {
-                    measure(line, SettingsText::Description)
-                });
+                let lines =
+                    crate::wrap_text(text, room, |line| measure(line, SettingsText::Description));
                 Some(SETTINGS_ROW_TALL + lines.len().saturating_sub(1) as f32 * SETTINGS_DESC_LINE)
             }
             Setting::PluginHeader(_) => Some(SETTINGS_ROW_TALL + 8.0),
@@ -606,9 +632,8 @@ impl Listed {
                     0.0
                 };
                 let room = (description_room(row, control) - indent).max(0.0);
-                let lines = crate::layout::wrap_text(text, room, |line| {
-                    measure(line, SettingsText::Description)
-                });
+                let lines =
+                    crate::wrap_text(text, room, |line| measure(line, SettingsText::Description));
                 let text_h =
                     SETTINGS_ROW_TALL + lines.len().saturating_sub(1) as f32 * SETTINGS_DESC_LINE;
                 Some(text_h.max(checks))
@@ -635,7 +660,7 @@ pub(super) fn checks_rect(row: Rect) -> Rect {
 }
 
 /// 返回插件多选设置中第 `index` 个勾选框所在的行，`control` 为那列勾选框的位置。
-pub(crate) fn plugin_check_rect(control: Rect, index: usize) -> Rect {
+pub fn plugin_check_rect(control: Rect, index: usize) -> Rect {
     let y = control.y + index as f32 * PLUGIN_CHECK_H;
     Rect::new(control.x, y, control.w, PLUGIN_CHECK_H)
 }
@@ -646,18 +671,14 @@ pub(super) fn plugin_check_at(control: Rect, y: f32) -> usize {
 }
 
 /// 按插件详情和问题行可用的宽度折行。
-pub(crate) fn plugin_detail_lines(
-    row: Rect,
-    text: &str,
-    measure: impl FnMut(&str) -> f32,
-) -> Vec<&str> {
+pub fn plugin_detail_lines(row: Rect, text: &str, measure: impl FnMut(&str) -> f32) -> Vec<&str> {
     let room = (row.w - SETTINGS_INSET * 2.0).max(0.0);
-    crate::layout::wrap_text(text, room, measure)
+    crate::wrap_text(text, room, measure)
 }
 
 impl Setting {
     /// 是否为放在组标题右侧的文字按钮。
-    pub(crate) fn heading_action(self) -> bool {
+    pub fn heading_action(self) -> bool {
         matches!(
             self,
             Setting::PluginResetAll(_)
@@ -728,13 +749,13 @@ pub(super) fn plugin_tools_row(
 }
 
 /// 返回插件搜索框在标题行工具行中的位置。
-pub(crate) fn plugin_search_rect(row: &SettingRow) -> Rect {
+pub fn plugin_search_rect(row: &SettingRow) -> Rect {
     let w = (row.control.x - 8.0 - row.row.x).max(0.0);
     Rect::new(row.row.x, row.row.y, w, row.row.h)
 }
 
 /// 返回已安装插件行末尾操作菜单「⋯」的位置，位于开关之后。
-pub(crate) fn plugin_row_menu_rect(row: &SettingRow) -> Rect {
+pub fn plugin_row_menu_rect(row: &SettingRow) -> Rect {
     Rect::new(
         row.row.right() - SETTINGS_INSET - SETTINGS_CONTROL_H,
         row.control.y + (row.control.h - SETTINGS_CONTROL_H) / 2.0,
@@ -744,6 +765,6 @@ pub(crate) fn plugin_row_menu_rect(row: &SettingRow) -> Rect {
 }
 
 /// 返回插件设置页标题行中操作菜单的位置，与已安装插件行相同，位于开关之后。
-pub(crate) fn plugin_header_menu_rect(row: &SettingRow) -> Rect {
+pub fn plugin_header_menu_rect(row: &SettingRow) -> Rect {
     plugin_row_menu_rect(row)
 }

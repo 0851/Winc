@@ -4,8 +4,8 @@
 //! 改动写入配置文件的 `keyboard` 一节，随即重新安装键位表（[`winc_keymap::install_from`]）。
 
 use super::*;
-use crate::layout::KeyRows;
 use winc_keymap::{Action, Custom, Keys, Preset, RowId};
+use winc_layout::KeyRows;
 
 /// 「快捷键」页中正在修改快捷键的一行。
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -102,8 +102,7 @@ pub(crate) use workspace::outline::{
 };
 pub use workspace::outline::{OutlineKind, OutlineState, OutlineTarget};
 pub use workspace::picker::{
-    PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X, PLACES_FOOTER,
-    PlacesGhost,
+    PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X, PlacesGhost,
 };
 pub use workspace::recent::RecentChange;
 pub(crate) use workspace::recent::{Parent, Recent, parents, recent_host};
@@ -143,12 +142,12 @@ use winc_config::{Config, Session, State, ThemeChoice, resolve_font_list};
 
 use crate::bench::{Bench, Next};
 use crate::field::{TextField, Unit};
-use crate::layout::{
+use crate::view;
+use winc_layout::{
     Layout, PanelButton, RowAction, Scrollbar, SearchButton, Setting, SettingControl,
     SettingsLayout, SettingsPage, SettingsPart, SidebarView, THEME_CHOICES, TreeTool,
     editor_content_height, scroll_to_show,
 };
-use crate::view;
 use winc_theme::*;
 
 /// 交给逐个执行的线程的一个任务（见 [`App::spawn_ordered_then`]）。

@@ -294,7 +294,7 @@ impl App {
 
     /// 打开或关闭暂存区视图：与设置中「Git」一页的「显示暂存区」是同一项（`git.stagingArea`）。
     pub(in crate::app) fn toggle_staging_area(&mut self) {
-        self.settings_toggle(crate::layout::Setting::GitStagingArea);
+        self.settings_toggle(winc_layout::Setting::GitStagingArea);
     }
 
     /// 按设置使提交视图成为暂存区视图或勾选式。

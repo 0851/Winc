@@ -39,7 +39,7 @@ fn settings_window_header_clears_window_controls() {
     shoot_if_asked(&mut app, "settings-window-plugins");
     let layout = app.settings_layout();
     let tools = layout.row(Setting::InstallPlugin).unwrap();
-    let search = crate::layout::plugin_search_rect(tools);
+    let search = winc_layout::plugin_search_rect(tools);
     assert_eq!(app.window_control_rects().count(), 3);
     let items = [keys.search, keys.record, search, tools.control];
     let end = app.layout.controls.x - 8.0;

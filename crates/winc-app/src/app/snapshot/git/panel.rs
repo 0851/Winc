@@ -63,7 +63,7 @@ fn shoot_git_panel() {
             shoot(&mut app, "git-panel-status");
             // 设置 → Git 中的「日志位置」。
             app.open_settings();
-            app.settings_show_page(crate::layout::SettingsPage::Git);
+            app.settings_show_page(winc_layout::SettingsPage::Git);
             app.settle_animations();
             shoot(&mut app, "git-panel-settings");
         }

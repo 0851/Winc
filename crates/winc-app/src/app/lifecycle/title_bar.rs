@@ -170,9 +170,9 @@ impl App {
     }
 
     /// 本窗口侧栏的最小宽度：左端有窗口按钮时比 [`MIN_PANEL_WIDTH`] 宽，见
-    /// [`crate::layout::min_panel_width`]。
+    /// [`winc_layout::min_panel_width`]。
     pub(in crate::app) fn min_panel_width(&self) -> f32 {
-        crate::layout::min_panel_width(self.left_end())
+        winc_layout::min_panel_width(self.left_end())
     }
 
     /// 顶栏两端各一组窗口按钮及其位置：左端一组在前。不绘制标题栏、全屏或那一端没有按钮时，该组的
@@ -270,7 +270,7 @@ impl App {
     /// 指针所在边缘的缩放方向。最大化时由系统统一禁用。
     pub(in crate::app) fn resize_edge_at(&self, x: f32, y: f32) -> Option<ResizeDirection> {
         let direction =
-            crate::layout::resize_direction(self.layout.window, self.resize_border(), x, y)?;
+            winc_layout::resize_direction(self.layout.window, self.resize_border(), x, y)?;
         (!self.window_maximized()).then_some(direction)
     }
 

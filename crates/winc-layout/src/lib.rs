@@ -7,10 +7,19 @@ use cpui_render::{Color, Frame, Rect};
 
 use winc_config::ThemeChoice;
 
-use crate::app::{PICKER_PAD, PICKER_ROW, PLACES_FOOTER};
-use crate::icons;
 use winc_keymap::{Action, KeyCode, Mods, Os, Stroke};
 use winc_theme::*;
+
+/// 结果列表中一行的高度（逻辑像素）。
+///
+/// 取 24：容纳一行正文文字并留出上下留白，与文件树的行高相同。
+pub const PICKER_ROW: f32 = 24.0;
+/// 结果列表上下的留白（逻辑像素）。
+///
+/// 第一条与输入框下方的分隔线、最后一条与卡片底边之间留出此距离。
+pub const PICKER_PAD: f32 = 6.0;
+/// 位置浮窗（定义、用法、书签）底栏的高度（逻辑像素）：显示选中项的完整路径。
+pub const PLACES_FOOTER: f32 = 28.0;
 
 mod dialog;
 mod overlays;
@@ -51,7 +60,7 @@ pub struct Layout {
     pub sidebar_button: Rect,
     /// 编辑区卡片顶部的顶栏。
     pub top_bar: Rect,
-    /// 顶栏左端的窗口按钮：跟随桌面设置放在左边时才有（见 `crate::gnome`），否则为空矩形；由
+    /// 顶栏左端的窗口按钮：跟随桌面设置放在左边时才有（见 `winc_app::gnome`），否则为空矩形；由
     /// `App::relayout` 放置。
     pub controls_left: Rect,
     /// 顶栏右端的窗口按钮，由应用绘制标题栏时才有，否则为空矩形；由 `App::relayout` 放置。
@@ -180,7 +189,7 @@ impl Layout {
         // 侧栏展开时开关右边是视图切换图标（`view_tabs`）。
         let button_y = m + (TOP_BAR - BUTTON) / 2.0;
         let sidebar_button = Rect::new(
-            first_button_x(icons::SIDEBAR_WIDTH, left_end),
+            first_button_x(SIDEBAR_WIDTH, left_end),
             button_y,
             BUTTON,
             BUTTON,
@@ -255,7 +264,7 @@ impl Layout {
     }
 
     /// 在前台窗格的编辑区上沿留出插件工具栏，保持编辑区下沿不变。
-    pub(crate) fn reserve_plugin_toolbar(&mut self) {
+    pub fn reserve_plugin_toolbar(&mut self) {
         let editor = self.editor;
         let h = PLUGIN_TOOLBAR_HEIGHT.min(editor.h);
         if h <= 0.0 || editor.w <= 0.0 {
@@ -272,7 +281,7 @@ impl Layout {
     }
 
     /// 将快速打开面板放在窗口中央，`top` 为上方栏位的下沿。
-    pub(crate) fn place_picker(&mut self, rows: usize, top: f32) {
+    pub fn place_picker(&mut self, rows: usize, top: f32) {
         let window = self.window;
         let w = PICKER_WIDTH.min(window.w - 48.0).max(0.0);
         let h = BAR_HEIGHT + rows as f32 * PICKER_ROW + 2.0 * PICKER_PAD;
@@ -522,7 +531,7 @@ impl Ruler {
 }
 
 /// 自绘窗口的四边和四角。应用光标和系统命中测试共用同一组边界。
-pub(crate) fn resize_direction(
+pub fn resize_direction(
     window: Rect,
     edge: f32,
     x: f32,

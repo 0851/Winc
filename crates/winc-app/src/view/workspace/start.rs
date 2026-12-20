@@ -154,7 +154,7 @@ fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
         app,
         app.fonts.ui + 13.0,
         (title.x, title),
-        crate::layout::PRODUCT_NAME,
+        winc_layout::PRODUCT_NAME,
         p.text,
         editor,
     );
@@ -360,7 +360,7 @@ pub(super) fn recent_tooltip(app: &App) -> Option<(Rect, String)> {
             };
             let parts = crate::app::workspace::picker::picker_parts(app, app.layout.picker);
             let rect = parts
-                .row(row, crate::layout::drawn_scroll(app.overlays.picker.scroll))
+                .row(row, winc_layout::drawn_scroll(app.overlays.picker.scroll))
                 .intersect(parts.list);
             Some((rect, winc_editor::display_path(path, None)))
         }
@@ -431,7 +431,7 @@ fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
     let title = Rect::new(x + 10.0, y + rise, w, 34.0);
     frame.with_opacity(alpha, |frame| {
         let size = app.fonts.ui + 13.0;
-        let name = crate::layout::PRODUCT_NAME;
+        let name = winc_layout::PRODUCT_NAME;
         crate::view::label(frame, app, size, (title.x, title), name, p.text, clip);
     });
     let (alpha, rise) = staging(intro, 1);
@@ -487,7 +487,7 @@ fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
     frame.with_opacity(alpha, |frame| {
         let label_end = named(app, frame, row, t!("settings-language"));
         icons::globe(frame, icon, 1.0, p.text_muted, clip);
-        let language = crate::layout::locale_label(app.config.language.unwrap_or_default());
+        let language = winc_layout::locale_label(app.config.language.unwrap_or_default());
         draw_dropdown(app, frame, row, label_end, language, StartAction::Language);
     });
 
@@ -734,8 +734,8 @@ fn draw_switch(
     on: bool,
     module: winc_keymap::Module,
 ) {
-    use crate::layout::Setting;
     use winc_keymap::Module;
+    use winc_layout::Setting;
     use winc_theme::{SETTINGS_SWITCH_H, SETTINGS_SWITCH_W};
     let clip = app.layout.editor;
     let track = Rect::new(

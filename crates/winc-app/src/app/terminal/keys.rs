@@ -164,11 +164,11 @@ impl App {
         let Some((track, _, content)) = self.terminal_scrollbar() else {
             return;
         };
-        let Some(thumb) = crate::layout::scrollbar_thumb(track, 0.0, content) else {
+        let Some(thumb) = winc_layout::scrollbar_thumb(track, 0.0, content) else {
             return;
         };
         let max = content - track.h;
-        let top = crate::layout::scroll_for_thumb(track.y, track.h, thumb.h, y, grab, max);
+        let top = winc_layout::scroll_for_thumb(track.y, track.h, thumb.h, y, grab, max);
         let lh = self.fonts.terminal_line_height;
         if let Some(tab) = self.terminal.tab_mut() {
             tab.set_scroll_position(f64::from((max - top) / lh));

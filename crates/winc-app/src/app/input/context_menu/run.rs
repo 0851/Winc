@@ -167,7 +167,7 @@ impl App {
                     }
                 }
                 MenuCommand::MarkdownLineNumbers => {
-                    self.settings_toggle(crate::layout::Setting::MarkdownLineNumbers);
+                    self.settings_toggle(winc_layout::Setting::MarkdownLineNumbers);
                 }
                 MenuCommand::Table(op) => {
                     self.live_table_tool(op);
@@ -366,7 +366,7 @@ impl App {
             }
             MenuTarget::OpenFolderIn => {
                 if let MenuCommand::OpenFolderIn(i) = command
-                    && let Some(&choice) = crate::layout::OPEN_FOLDER_CHOICES.get(i)
+                    && let Some(&choice) = winc_layout::OPEN_FOLDER_CHOICES.get(i)
                 {
                     self.config.open_folder_in_new_window = choice;
                     self.save_config();

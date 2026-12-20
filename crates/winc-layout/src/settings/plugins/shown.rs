@@ -4,20 +4,20 @@ use super::*;
 
 /// 插件设置页「按钮与命令」一组中的一行。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PluginShownLine {
+pub struct PluginShownLine {
     /// 按钮或命令的标题。
-    pub(crate) title: String,
+    pub title: String,
     /// 种类，如「工具栏按钮」。
-    pub(crate) kind: String,
+    pub kind: String,
     /// 当前是否显示。插件未开启时为 `None`，原因写在组标题下方。
-    pub(crate) shown: Option<bool>,
+    pub shown: Option<bool>,
     /// 显示时的补充说明或不显示的原因，没有时为空。
-    pub(crate) detail: String,
+    pub detail: String,
 }
 
 impl PluginShownLine {
     /// 返回标题下方的说明：种类，有补充说明或原因时接在其后。
-    pub(crate) fn subtitle(&self) -> String {
+    pub fn subtitle(&self) -> String {
         match self.detail.is_empty() {
             true => self.kind.clone(),
             false => t!(
@@ -30,9 +30,9 @@ impl PluginShownLine {
 }
 
 /// 按「按钮与命令」一行中说明可用的宽度折行。
-pub(crate) fn shown_lines(row: Rect, text: &str, measure: impl FnMut(&str) -> f32) -> Vec<&str> {
+pub fn shown_lines(row: Rect, text: &str, measure: impl FnMut(&str) -> f32) -> Vec<&str> {
     let room = (row.w - SETTINGS_INSET * 2.0).max(0.0);
-    crate::layout::wrap_text(text, room, measure)
+    crate::wrap_text(text, room, measure)
 }
 
 impl Listed {
@@ -51,7 +51,7 @@ impl Listed {
     }
 
     /// 返回打开着的插件设置页「按钮与命令」一组的第 `index` 行。
-    pub(crate) fn plugin_shown_line(&self, index: usize) -> Option<&PluginShownLine> {
+    pub fn plugin_shown_line(&self, index: usize) -> Option<&PluginShownLine> {
         self.plugin_shown.get(index)
     }
 

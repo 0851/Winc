@@ -15,7 +15,7 @@ use super::*;
 use crate::app::animation::stage;
 use crate::app::{DropZone, Focus, LabelCause, LabelView, NameInput, TreeMotion};
 use crate::icons::Direction;
-use crate::layout::{
+use winc_layout::{
     SidebarView, TREE_NAME_MIN, TreeTool, folding_tools, hscrollbar_thumb, tree_row_slot,
     tree_tools,
 };

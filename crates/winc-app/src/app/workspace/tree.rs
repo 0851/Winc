@@ -7,7 +7,7 @@ use winc_editor::{EXPAND_DIRS, Workspace};
 use winc_i18n::t;
 
 use super::*;
-use crate::layout::tree_row_slot;
+use winc_layout::tree_row_slot;
 
 /// 文件树中正在输入名字的那一行：新建文件或目录，或给已有的项改名。
 pub struct NameInput {
@@ -546,7 +546,7 @@ impl App {
         }
         let block = motion.map(TreeMotion::block);
         let hidden = motion.map_or(0.0, TreeMotion::hidden);
-        let scroll = crate::layout::drawn_scroll(self.panels.tree.scroll);
+        let scroll = winc_layout::drawn_scroll(self.panels.tree.scroll);
         tree_row_slot(self.layout.tree, scroll, v, block, hidden)
             .0
             .y
@@ -1022,7 +1022,7 @@ impl App {
     pub(in crate::app) fn name_input_rect(&self) -> Option<Rect> {
         let (index, _) = self.name_input_row()?;
         let tree = self.layout.tree;
-        let scroll = crate::layout::drawn_scroll(self.panels.tree.scroll);
+        let scroll = winc_layout::drawn_scroll(self.panels.tree.scroll);
         let y = tree.y + index as f32 * TREE_ROW - scroll;
         let rect = Rect::new(tree.x, y, tree.w, TREE_ROW);
         (rect.bottom() > tree.y && rect.y < tree.bottom()).then_some(rect)

@@ -67,7 +67,7 @@ impl NavParts {
             0.0
         };
         for (_, row) in &mut pages {
-            row.y -= crate::layout::drawn_scroll(scroll);
+            row.y -= crate::drawn_scroll(scroll);
             row.w = (row.w - inset).max(0.0);
         }
         NavParts {

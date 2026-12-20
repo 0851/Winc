@@ -211,7 +211,7 @@ impl App {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .flat_map(|line| {
-                crate::layout::wrap_text(line, width, |s| self.frame.fonts.measure(font, s))
+                winc_layout::wrap_text(line, width, |s| self.frame.fonts.measure(font, s))
             })
             .take(9)
             .collect();

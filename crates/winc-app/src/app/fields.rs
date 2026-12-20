@@ -64,12 +64,12 @@ impl App {
             Focus::TreeFilter => self.panels.tree.filter.as_mut(),
             Focus::LogBranchSearch => Some(&mut self.git.log.branch_filter),
             Focus::Dialog => self.overlays.form_dialog.as_mut().map(|d| match d.focus {
-                crate::layout::DialogPart::Second => &mut d.second,
-                crate::layout::DialogPart::Third => &mut d.third,
+                winc_layout::DialogPart::Second => &mut d.second,
+                winc_layout::DialogPart::Third => &mut d.third,
                 _ => &mut d.name,
             }),
             Focus::PluginInput => self.overlays.plugin_input.as_mut().and_then(|d| {
-                let crate::layout::PluginInputPart::Field(index) = d.focus else {
+                let winc_layout::PluginInputPart::Field(index) = d.focus else {
                     return None;
                 };
                 let field = d.fields.get_mut(index)?;

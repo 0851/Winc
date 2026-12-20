@@ -104,7 +104,7 @@ impl App {
             return;
         };
         self.update_state(|state| state.vim_keys_noticed = true);
-        let key = crate::layout::ctrl_label(c);
+        let key = winc_layout::ctrl_label(c);
         let action = binding.action.title();
         let message = t!("editor-vim-key-notice", key = key, action = action);
         self.notify_with(NoticeKind::Info, message, NoticeAction::VimKey(c));

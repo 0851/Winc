@@ -21,8 +21,8 @@ use crate::app::git::location_picker::Place;
 use crate::app::git::log::display_local;
 use crate::app::git::log::{LogChoice, LogPill};
 use crate::app::{Focus, PICKER_ROW, PickerPart};
-use crate::layout::PickerParts;
 use crate::view::*;
+use winc_layout::PickerParts;
 
 /// 搜索框、选中行的底色和分隔线离卡片边的距离（逻辑像素）。
 const GUTTER: f32 = 6.0;

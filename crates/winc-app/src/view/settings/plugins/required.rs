@@ -4,8 +4,8 @@ use cpui_render::{Font, Frame, Rect};
 use winc_i18n::t;
 
 use crate::app::App;
-use crate::layout::{RequiredParts, RequiredStatus, SettingRow, SettingsPart, plugin_detail_lines};
 use crate::view::{ellipsize, ui_text, ui_text_small};
+use winc_layout::{RequiredParts, RequiredStatus, SettingRow, SettingsPart, plugin_detail_lines};
 use winc_theme::*;
 
 /// 绘制「需要的程序」一行：左侧是程序名或路径，右侧是查找结果，找不到时结果左侧依次是

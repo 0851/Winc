@@ -256,14 +256,14 @@ fn dock_tip(app: &App) -> String {
     }
     .label(Os::CURRENT);
     let name = dock_name(app);
-    format!("{name}{}{key}", crate::layout::TIP_KEY)
+    format!("{name}{}{key}", winc_layout::TIP_KEY)
 }
 
 /// 返回对话框、底部面板「搜索」标签和位置浮窗中悬停处的提示：按钮的名称和快捷键，「目录」是
 /// 目录的相对路径。
 pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
-    use crate::layout::{SearchButton, TIP_KEY};
     use winc_keymap::{KeyCode, Mods, Os, Stroke};
+    use winc_layout::{SearchButton, TIP_KEY};
     let part = match app.pointer.hover {
         Hover::PickerPart(crate::app::PickerPart::DockPlaces) => {
             let rect = (app.hits.picker_parts.iter())
@@ -726,7 +726,7 @@ fn draw_context(
 /// 在预览区的底边绘制代码的横向滑块：样式与其他滚动条相同，平时隐藏，滚动时显示。
 fn draw_preview_bar(app: &mut App, frame: &mut Frame<'_>, preview: SearchPreview) {
     let track = preview.area;
-    let thumb = crate::layout::hscrollbar_thumb(track, preview.scroll, track.w + preview.max);
+    let thumb = winc_layout::hscrollbar_thumb(track, preview.scroll, track.w + preview.max);
     let owner = app.search_dialog.selected as u64;
     let look = app.scrollbar_look(
         ScrollArea::SearchPreview,

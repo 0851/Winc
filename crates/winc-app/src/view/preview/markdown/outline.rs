@@ -148,7 +148,7 @@ pub(super) fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: R
     // 停留满 `TOC_HOVER_DELAY` 后展开；鼠标移过指示条时不展开。
     let rested = (app.preview.markdown.toc_rest)
         .is_some_and(|since| since.elapsed() >= winc_theme::TOC_HOVER_DELAY);
-    let on_bar = app.scrollbar_active(crate::layout::Scrollbar::MarkdownToc);
+    let on_bar = app.scrollbar_active(winc_layout::Scrollbar::MarkdownToc);
     let hovered = rested && (on_bar || matches!(app.pointer.hover, Hover::MarkdownToc(_)));
     let pinned = app.state.markdown_toc_pinned;
     // 收起过渡中的列表仍然绘制，展开程度从 1 降到 0。

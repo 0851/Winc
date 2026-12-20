@@ -13,8 +13,8 @@ use winc_i18n::t;
 
 use super::*;
 use crate::app::Focus;
-use crate::layout::{KeysHeader, KeysLayout, SettingsPart, settings_thumb};
 use winc_keymap::{Keys, Os};
+use winc_layout::{KeysHeader, KeysLayout, SettingsPart, settings_thumb};
 
 /// 绘制「快捷键」页，`body` 是标题下方的区域；返回搜索框内光标的矩形（供输入法候选框定位）。
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<Rect> {
@@ -89,7 +89,7 @@ fn draw_keymap_row(app: &App, frame: &mut Frame<'_>, header: &KeysHeader) {
     } else {
         Cow::Borrowed(t!("settings-keys-keymap-description"))
     };
-    let room = crate::layout::description_room(row, header.value);
+    let room = winc_layout::description_room(row, header.value);
     let description = truncate_end(frame, &description, app.fonts.ui_small, room);
     ui_text_small(frame, app, x, bottom, &description, p.text_muted, row);
     let hovered = app.settings.hover == Some(SettingsPart::Keymap);

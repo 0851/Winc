@@ -9,33 +9,33 @@ const REQUIRED_LINK_H: f32 = 20.0;
 
 /// 插件设置页「需要的程序」一组列出的行。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct RequiredListed {
+pub struct RequiredListed {
     /// 所属插件的序号。
-    pub(crate) plugin: usize,
+    pub plugin: usize,
     /// 插件和各命令需要的程序，同一程序只列一次。
-    pub(crate) rows: Vec<RequiredRow>,
+    pub rows: Vec<RequiredRow>,
 }
 
 /// 「需要的程序」一组中的一行。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RequiredRow {
+pub struct RequiredRow {
     /// 查找的程序名或文件路径。
-    pub(crate) name: String,
+    pub name: String,
     /// 程序取自插件设置时说明是哪个设置，设置为空时说明查找的是后备程序。
-    pub(crate) setting: Option<String>,
+    pub setting: Option<String>,
     /// 插件清单中的说明，已翻译。
-    pub(crate) message: Option<String>,
+    pub message: Option<String>,
     /// 安装或帮助页面的 `https://` 地址。
-    pub(crate) url: Option<String>,
+    pub url: Option<String>,
     /// 安装该程序的命令的完整标识，命令存在时有。
-    pub(crate) install: Option<String>,
+    pub install: Option<String>,
     /// 查找的结果。
-    pub(crate) status: RequiredStatus,
+    pub status: RequiredStatus,
 }
 
 /// 查找一项需要的程序的结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RequiredStatus {
+pub enum RequiredStatus {
     /// 正在后台查找。
     Checking,
     /// 找到了程序或文件。
@@ -56,7 +56,7 @@ impl RequiredRow {
     }
 
     /// 名称下方的说明：程序取自的设置，找不到或无法查找时接上清单中的说明。都没有时为 `None`。
-    pub(crate) fn description(&self) -> Option<String> {
+    pub fn description(&self) -> Option<String> {
         let message = self.message.as_deref().filter(|_| self.unresolved());
         match (self.setting.as_deref(), message) {
             (Some(setting), Some(message)) => Some(format!("{setting} · {message}")),
@@ -66,12 +66,12 @@ impl RequiredRow {
     }
 
     /// 「安装方法…」链接打开的地址，只在找不到或无法查找时有。
-    pub(crate) fn link(&self) -> Option<&str> {
+    pub fn link(&self) -> Option<&str> {
         self.url.as_deref().filter(|_| self.unresolved())
     }
 
     /// 「安装」运行的命令的完整标识，只在确认找不到时有。
-    pub(crate) fn installable(&self) -> Option<&str> {
+    pub fn installable(&self) -> Option<&str> {
         self.install
             .as_deref()
             .filter(|_| self.status == RequiredStatus::Missing)
@@ -80,7 +80,7 @@ impl RequiredRow {
 
 impl RequiredStatus {
     /// 行末显示的文字。
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             RequiredStatus::Checking => t!("settings-plugin-required-checking"),
             RequiredStatus::Found => t!("settings-plugin-required-found"),
@@ -92,22 +92,22 @@ impl RequiredStatus {
 
 /// 「需要的程序」一行各部分的位置，绘制和点击共用。
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct RequiredParts {
+pub struct RequiredParts {
     /// 程序名所在的一行，右侧是查找结果和链接。
-    pub(crate) line: Rect,
+    pub line: Rect,
     /// 查找结果的文字，靠右。
-    pub(crate) status: Rect,
+    pub status: Rect,
     /// 「安装」，在查找结果左侧，在 `line` 中垂直居中，没有可运行的安装命令时为 `None`。
-    pub(crate) install: Option<Rect>,
+    pub install: Option<Rect>,
     /// 「安装方法…」链接，在「安装」或查找结果左侧，在 `line` 中垂直居中，没有地址时为 `None`。
-    pub(crate) link: Option<Rect>,
+    pub link: Option<Rect>,
     /// 说明的第一行，其后各行依次下移 [`SETTINGS_DESC_LINE`]。
-    pub(crate) message: Rect,
+    pub message: Rect,
 }
 
 impl RequiredParts {
     /// 按行 `row` 和它的内容 `item` 计算各部分的位置，`measure` 量界面小字号文字的宽度。
-    pub(crate) fn new(row: Rect, item: &RequiredRow, mut measure: impl FnMut(&str) -> f32) -> Self {
+    pub fn new(row: Rect, item: &RequiredRow, mut measure: impl FnMut(&str) -> f32) -> Self {
         // 有说明时与其他两行高的设置行相同：名称在上，说明在下。
         let line = if item.description().is_some() {
             Rect::new(row.x, row.y + 5.0, row.w, 26.0)
@@ -157,7 +157,7 @@ impl Listed {
     }
 
     /// 返回「需要的程序」一组中 `setting` 一行的内容。
-    pub(crate) fn plugin_required_row(&self, setting: Setting) -> Option<&RequiredRow> {
+    pub fn plugin_required_row(&self, setting: Setting) -> Option<&RequiredRow> {
         let Setting::PluginRequired(plugin, index) = setting else {
             return None;
         };

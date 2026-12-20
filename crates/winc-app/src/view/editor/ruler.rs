@@ -1,7 +1,7 @@
 //! 滚动条上的标注，以及选中文字在文件中和屏幕上的其他出现。
 
 use super::*;
-use crate::layout::hscrollbar_thumb;
+use winc_layout::hscrollbar_thumb;
 
 /// 绘制编辑区的滚动条，同时是概览标尺。
 ///

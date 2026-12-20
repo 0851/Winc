@@ -330,7 +330,7 @@ fn draw_folded_conflict(
 /// 返回三栏合并中悬停部件 `target` 的提示：上一处、下一处冲突带快捷键，追溯一栏的一格是
 /// 那一行的提交。
 pub(in crate::view) fn tooltip(app: &App, target: MergeTarget) -> Option<(Rect, String)> {
-    use crate::layout::with_key;
+    use winc_layout::with_key;
     if let MergeTarget::BlameCell(part, line) = target {
         return app.merge_blame_tip(part, line);
     }

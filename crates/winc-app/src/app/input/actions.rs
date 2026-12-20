@@ -11,8 +11,8 @@ use winit::keyboard::NamedKey;
 
 use super::*;
 use crate::app::plugins::SnippetPlace;
-use crate::layout::{PanelButton, SearchButton, SettingsPage, SidebarView};
 use winc_keymap::{Action, Context, Group};
+use winc_layout::{PanelButton, SearchButton, SettingsPage, SidebarView};
 
 impl App {
     /// 执行 `action`，返回是否已处理。
@@ -321,11 +321,11 @@ impl App {
             MarkdownTable => self.markdown_table(),
             MarkdownLink => self.markdown_link(false),
             MarkdownImage => self.markdown_link(true),
-            MarkdownFocusMode => self.settings_toggle(crate::layout::Setting::MarkdownFocus),
-            LatexFocusMode => self.settings_toggle(crate::layout::Setting::LatexFocus),
+            MarkdownFocusMode => self.settings_toggle(winc_layout::Setting::MarkdownFocus),
+            LatexFocusMode => self.settings_toggle(winc_layout::Setting::LatexFocus),
             MarkdownPastePlain => self.paste_plain(),
             MarkdownTypewriterMode => {
-                self.settings_toggle(crate::layout::Setting::MarkdownTypewriter);
+                self.settings_toggle(winc_layout::Setting::MarkdownTypewriter);
             }
             DeleteLine => editing(self, Command::DeleteLine),
             DeleteAllLeft => editing(self, Command::DeleteToLineStart),
@@ -566,7 +566,7 @@ impl App {
             PreviewSelected => self.open_selected(true),
 
             ToggleSidebar => self.toggle_sidebar(),
-            CollapseAllFolders => self.run_tree_tool(crate::layout::TreeTool::CollapseAll),
+            CollapseAllFolders => self.run_tree_tool(winc_layout::TreeTool::CollapseAll),
             FocusSidebar => self.focus_sidebar(),
             ShowFiles => self.show_files(),
             IncreaseFontSize => self.step_font_size(Some(true)),
@@ -580,8 +580,8 @@ impl App {
             ThemeAuto => self.set_theme_choice(ThemeChoice::Auto),
             ThemeLight => self.set_theme_choice(ThemeChoice::Light),
             ThemeDark => self.set_theme_choice(ThemeChoice::Dark),
-            ToggleStickyScroll => self.settings_toggle(crate::layout::Setting::StickyScroll),
-            ToggleVimMode => self.settings_toggle(crate::layout::Setting::VimMode),
+            ToggleStickyScroll => self.settings_toggle(winc_layout::Setting::StickyScroll),
+            ToggleVimMode => self.settings_toggle(winc_layout::Setting::VimMode),
             TogglePreview => self.toggle_preview(),
             ShowPreviewSource => self.choose_preview_mode(winc_editor::PreviewMode::Source),
             ShowPreviewSplit => self.choose_preview_mode(winc_editor::PreviewMode::Split),
@@ -589,15 +589,15 @@ impl App {
             ToggleReadOnly => self.toggle_read_only(),
             ToggleReadOnlyAll => self.set_read_only_all(!self.editor.all_locked()),
             ToggleWordWrap => self.toggle_word_wrap(),
-            ToggleLineNumbers => self.settings_toggle(crate::layout::Setting::LineNumbers),
-            ToggleStatusBar => self.settings_toggle(crate::layout::Setting::StatusBar),
+            ToggleLineNumbers => self.settings_toggle(winc_layout::Setting::LineNumbers),
+            ToggleStatusBar => self.settings_toggle(winc_layout::Setting::StatusBar),
             // 其他选项都按「全部显示」切换；再次切换时不显示。
             ToggleWhitespace => {
                 use winc_config::RenderWhitespace::{All, None};
                 let all = self.config.render_whitespace == Some(All);
                 self.set_render_whitespace(if all { None } else { All });
             }
-            ToggleMinimap => self.settings_toggle(crate::layout::Setting::Minimap),
+            ToggleMinimap => self.settings_toggle(winc_layout::Setting::Minimap),
             // 差异标签里在两侧的改动之间跳；普通文件里在行号栏标出的改动之间跳。
             LspHover => self.show_lsp_hover(),
             LspComplete => self.show_lsp_completion(),
@@ -649,7 +649,7 @@ impl App {
                 if !self.diff_active() && !self.combined_active() {
                     return false;
                 }
-                self.settings_toggle(crate::layout::Setting::DiffInline);
+                self.settings_toggle(winc_layout::Setting::DiffInline);
             }
             DiffOpenSource => self.open_diff_file(),
             GitShowChanges => self.git_show_changes(),
@@ -744,7 +744,7 @@ impl App {
             ToggleTerminal => self.toggle_terminal(),
             ToggleTerminalPanel => self.click_terminal_button(),
             ToggleOtherTerminalPanel => self.toggle_other_terminal_dock(),
-            EnableTerminal => self.settings_toggle(crate::layout::Setting::TerminalModule),
+            EnableTerminal => self.settings_toggle(winc_layout::Setting::TerminalModule),
             RunConfiguration => self.run_current_config(),
             RunCurrentFile => self.run_active_file(),
             SelectPythonInterpreter => self.open_python_picker(),

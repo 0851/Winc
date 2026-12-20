@@ -14,8 +14,8 @@ use crate::app::NoticeKind;
 use crate::app::lifecycle::notice::NoticeAction;
 use crate::app::{App, Focus, TextField, UserEvent};
 use crate::askpass::{CONFIRMED, InputKind, Listener, Prompt, Question, host_of};
-use crate::layout::DialogPart;
 use crate::winc::WindowProxy;
+use winc_layout::DialogPart;
 
 /// 询问对话框中的一行只读信息。
 pub(crate) struct QuestionValue {

@@ -3,7 +3,7 @@
 use super::*;
 use crate::app::ScrollTarget;
 use crate::app::git::DiffKind;
-use crate::layout::drawn_scroll;
+use winc_layout::drawn_scroll;
 
 /// 改动列表中鼠标停着的那一行写全名时的溢出信息。
 ///

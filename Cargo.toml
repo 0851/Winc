@@ -26,6 +26,7 @@ winc-version = { path = "crates/winc-version" }
 winc-backend = { path = "crates/winc-backend" }
 winc-app = { path = "crates/winc-app" }
 winc-keymap = { path = "crates/winc-keymap" }
+winc-layout = { path = "crates/winc-layout" }
 winc-theme = { path = "crates/winc-theme" }
 winc-typeset = { path = "crates/winc-typeset" }
 winc-vim = { path = "crates/winc-vim" }

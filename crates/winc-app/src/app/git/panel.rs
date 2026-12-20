@@ -432,7 +432,7 @@ impl App {
     pub(in crate::app) fn log_max_scroll(&self) -> f64 {
         let rows = self.log_doc().map_or(0, Document::row_count);
         let list = self.log_parts().list.h;
-        crate::layout::editor_max_scroll(rows, list, self.fonts.line_height)
+        winc_layout::editor_max_scroll(rows, list, self.fonts.line_height)
     }
 
     /// 把日志列表的滚动位置限制在范围内；编辑区模式下同编辑区的文档（`App::clamp_scroll`）。
@@ -526,7 +526,7 @@ impl App {
         let list = self.log_parts().list;
         let rows = self.log_doc().map_or(0, Document::row_count);
         let scroll = self.log_doc().map_or(0.0, |d| d.scroll_line);
-        let content = crate::layout::editor_content_height(rows, list.h, lh) + self.log_list_top();
+        let content = winc_layout::editor_content_height(rows, list.h, lh) + self.log_list_top();
         ((scroll * f64::from(lh)) as f32, content)
     }
 

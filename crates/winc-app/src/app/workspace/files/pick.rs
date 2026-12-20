@@ -13,7 +13,7 @@ pub enum PickField {
     /// 插件对话框中的第几个字段。
     Input(usize),
     /// 插件设置页中的一项设置。
-    Setting(Box<crate::layout::Setting>),
+    Setting(Box<winc_layout::Setting>),
 }
 
 /// 系统文件对话框的用途。

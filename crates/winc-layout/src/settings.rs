@@ -20,7 +20,7 @@ mod pages;
 mod parts;
 mod plugins;
 mod required;
-pub(crate) use plugins::{
+pub use plugins::{
     CommunityAction, CommunityPluginRow, CommunityView, DETAIL_PAD_X, DETAIL_PAD_Y,
     PLUGIN_SETTING_INDENT, PROVIDES_GAP, PluginInputsListed, PluginKeyLine, PluginKeysListed,
     PluginPageRow, PluginRunsListed, PluginShownLine, PluginValueRow, ProvidesLine, ProvidesValue,
@@ -36,7 +36,7 @@ pub use keys::*;
 pub use listed::*;
 pub use pages::*;
 pub use parts::*;
-pub(crate) use required::*;
+pub use required::*;
 
 /// 一页中的一组设置项，共用一块底色，可以带标题。
 #[derive(Debug, Clone, PartialEq)]
@@ -410,6 +410,7 @@ pub enum Setting {
     GitLineCounts,
     /// 定时在后台获取（`git.autoFetch`）。
     GitAutoFetch,
+    /// Git 历史默认列出全部分支。
     GitLogAllBranches,
     /// 提交视图的更改列表按目录排成树；记在状态文件里，与「⋯」菜单中的是同一个开关。
     GitTree,
@@ -560,6 +561,7 @@ pub enum Setting {
     DefaultApps,
     /// 把配置文件导出为一个文件。
     OpenConfig,
+    /// 导出设置。
     ExportSettings,
     /// 用导出的文件替换当前的配置。
     ImportSettings,

@@ -9,7 +9,7 @@ const LABEL_SHARE: f32 = 0.34;
 const LABEL_GAP: f32 = 16.0;
 
 /// 相邻两类贡献之间额外的行距（逻辑像素）。
-pub(crate) const PROVIDES_GAP: f32 = 6.0;
+pub const PROVIDES_GAP: f32 = 6.0;
 
 /// 分列排开时相邻两列之间的间距（逻辑像素）。
 const COLUMN_GAP: f32 = 24.0;
@@ -19,24 +19,29 @@ const COLUMNS: usize = 4;
 
 /// 「提供」一组中的一类贡献。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ProvidesLine {
+pub struct ProvidesLine {
     /// 种类，如「命令」。
-    pub(crate) label: String,
+    pub label: String,
     /// 这一类的各项名称，不为空。
-    pub(crate) items: Vec<String>,
+    pub items: Vec<String>,
 }
 
 /// 一类贡献中各项名称的排法。
-pub(crate) enum ProvidesValue {
+pub enum ProvidesValue {
     /// 各项连成一行。
     Line(String),
     /// 一行放不下时分列排开：各项自上而下、从左到右排列，每列宽 `step`（含列间距）。
-    Columns { rows: usize, step: f32 },
+    Columns {
+        /// 多列排布的总行数。
+        rows: usize,
+        /// 每列步进宽度（逻辑像素）。
+        step: f32,
+    },
 }
 
 impl ProvidesValue {
     /// 返回所占的行数。
-    pub(crate) fn rows(&self) -> usize {
+    pub fn rows(&self) -> usize {
         match self {
             ProvidesValue::Line(_) => 1,
             ProvidesValue::Columns { rows, .. } => *rows,
@@ -44,26 +49,26 @@ impl ProvidesValue {
     }
 
     /// 返回分列排开时一项的可用宽度。
-    pub(crate) fn item_width(step: f32) -> f32 {
+    pub fn item_width(step: f32) -> f32 {
         (step - COLUMN_GAP).max(0.0)
     }
 }
 
 /// 「提供」一行的排版：名称一列的宽度与内容的左边缘，以及各类内容的排法。
-pub(crate) struct ProvidesLayout {
+pub struct ProvidesLayout {
     /// 名称一列的宽度（逻辑像素）。
-    pub(crate) label_w: f32,
+    pub label_w: f32,
     /// 内容的左边缘相对名称一列左边缘的距离（逻辑像素）。
-    pub(crate) value_dx: f32,
+    pub value_dx: f32,
     /// 内容一列的宽度（逻辑像素）。
-    pub(crate) value_w: f32,
+    pub value_w: f32,
     /// 各类内容的排法，与 [`ProvidesLine`] 一一对应。
-    pub(crate) values: Vec<ProvidesValue>,
+    pub values: Vec<ProvidesValue>,
 }
 
 impl ProvidesLayout {
     /// 返回整行的高度：相邻两类之间留 [`PROVIDES_GAP`]，上下各留 8 逻辑像素。
-    pub(crate) fn height(&self) -> f32 {
+    pub fn height(&self) -> f32 {
         let lines: usize = self.values.iter().map(ProvidesValue::rows).sum();
         let gaps = self.values.len().saturating_sub(1);
         lines as f32 * SETTINGS_DESC_LINE + gaps as f32 * PROVIDES_GAP + 16.0
@@ -71,7 +76,7 @@ impl ProvidesLayout {
 }
 
 /// 按行 `row` 的宽度排版 `lines`，`measure` 量出小字号文字的宽度，与绘制时相同。
-pub(crate) fn provides_layout(
+pub fn provides_layout(
     row: Rect,
     lines: &[ProvidesLine],
     mut measure: impl FnMut(&str) -> f32,

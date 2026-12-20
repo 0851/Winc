@@ -25,6 +25,7 @@ winc-vim.workspace = true
 winc-pty.workspace = true
 winc-i18n.workspace = true
 winc-keymap.workspace = true
+winc-layout.workspace = true
 winc-version.workspace = true
 winit.workspace = true
 ropey.workspace = true

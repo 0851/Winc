@@ -1,6 +1,19 @@
 //! 设置的分类：各页的标题、每页分组列出的设置项，以及每个设置项所在的页。
 
+use std::sync::OnceLock;
+
 use super::*;
+
+static SHELL_TYPES_AVAILABLE: OnceLock<fn() -> bool> = OnceLock::new();
+
+/// 注册判断 Windows「关联文件类型」设置项是否可用的回调。
+pub fn set_shell_types_available(check: fn() -> bool) {
+    let _ = SHELL_TYPES_AVAILABLE.set(check);
+}
+
+fn shell_types_available() -> bool {
+    SHELL_TYPES_AVAILABLE.get().is_some_and(|check| check())
+}
 
 /// 设置的一个分类，对应左侧分类栏中的一项和右侧的一页。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -41,9 +54,13 @@ pub enum SettingsPage {
 /// 各可选模块是否开启：决定分类栏列出哪些页。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Modules {
+    /// Git 模块是否开启。
     pub git: bool,
+    /// 终端模块是否开启。
     pub terminal: bool,
+    /// 远程模块是否开启。
     pub remote: bool,
+    /// 语言服务器模块是否开启。
     pub lsp: bool,
     /// 插件模块是否开启。
     pub plugins: bool,
@@ -147,9 +164,9 @@ impl SettingsPage {
                     ),
                 ];
                 // 只在 Windows 上列出；各文件类型的登记由安装程序写在当前用户之下时才能改。
-                if crate::shell_integration::available() {
+                if cfg!(windows) {
                     let mut items = vec![S::ExplorerMenu];
-                    if crate::shell_integration::types_available() {
+                    if shell_types_available() {
                         items.push(S::FileAssociations);
                     }
                     items.push(S::DefaultApps);

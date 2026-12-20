@@ -698,8 +698,8 @@ impl App {
     }
 
     /// 设置页改动了 `setting`：该项不再保留 `:set` 之前的值。
-    pub(in crate::app) fn vim_forget_option(&mut self, setting: crate::layout::Setting) {
-        use crate::layout::Setting;
+    pub(in crate::app) fn vim_forget_option(&mut self, setting: winc_layout::Setting) {
+        use winc_layout::Setting;
         let Some(kept) = self.vim.as_mut().map(|state| &mut state.kept) else {
             return;
         };

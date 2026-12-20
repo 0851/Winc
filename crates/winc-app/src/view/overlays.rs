@@ -1,6 +1,6 @@
 //! 浮在编辑区上的条和卡片：查找条、跳转条、快速打开卡片和右上角的提示条。
 //!
-//! 各元素的几何由 `crate::layout` 计算；本模块按当前状态绘制，并把可点击的按钮记入
+//! 各元素的几何由 `winc_layout` 计算；本模块按当前状态绘制，并把可点击的按钮记入
 //! `App` 上对应的 `*_hits` 表，点击处理在 `app` 各模块中。
 
 use winc_core::Lines;
@@ -12,7 +12,7 @@ use crate::app::{
     ConflictAction, Focus, Notice, NoticeAction, NoticeHit, NoticeKind, PICKER_ICON_X, PICKER_ROW,
     PICKER_TEXT_X, PickerPart, Recent,
 };
-use crate::layout::PickerParts;
+use winc_layout::PickerParts;
 
 mod notice;
 

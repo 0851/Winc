@@ -83,7 +83,7 @@ pub fn tree_tools(header: Rect, name_right: f32) -> (Vec<(Rect, TreeTool)>, Opti
 ///
 /// 从右往左排：「⋯」固定在最右一格，每个工具按自身程度占用对应格数。正在收起的工具向右滑到右侧相邻
 /// 的按钮上（最终叠进「⋯」），左边的按钮跟着右移补上空位；程度都是 0 或 1 时与
-/// [`TreeState::tools`] 的结果相同。返回显示程度大于 0 的工具（从左到右）及其程度，以及「⋯」按钮。
+/// `TreeState::tools` 的结果相同。返回显示程度大于 0 的工具（从左到右）及其程度，以及「⋯」按钮。
 pub fn folding_tools(
     header: Rect,
     shown: &[f32; TreeTool::ALL.len()],
@@ -111,7 +111,7 @@ pub fn folding_tools(
 
 /// 返回右对齐于 `right` 的一排 `count` 个工具栏按钮中第 `i` 个（从 0 起）的位置，在 `bar`
 /// 内垂直居中。
-pub(in crate::layout) fn toolbar_button(bar: Rect, right: f32, i: usize, count: usize) -> Rect {
+pub(crate) fn toolbar_button(bar: Rect, right: f32, i: usize, count: usize) -> Rect {
     let step = BUTTON_SMALL + BUTTON_GAP;
     let x = right - (count - i) as f32 * step + BUTTON_GAP;
     let y = bar.y + (bar.h - BUTTON_SMALL) / 2.0;
@@ -164,7 +164,7 @@ pub const BASE_VIEWS: [SidebarView; 2] = [SidebarView::Files, SidebarView::Searc
 ///
 /// `left_end` 是本窗口顶栏左端的窗口按钮的右端（红绿灯，或由应用绘制的窗口按钮），没有时
 /// 为 0。
-pub(in crate::layout) fn first_button_x(icon_width: f32, left_end: f32) -> f32 {
+pub(crate) fn first_button_x(icon_width: f32, left_end: f32) -> f32 {
     if left_end > 0.0 {
         left_end + LEFT_BUTTONS_GAP - (BUTTON - icon_width) / 2.0
     } else {
@@ -172,12 +172,12 @@ pub(in crate::layout) fn first_button_x(icon_width: f32, left_end: f32) -> f32 {
     }
 }
 
-/// 本窗口侧栏的最小宽度，`left_end` 同 [`first_button_x`]。
+/// 本窗口侧栏的最小宽度，`left_end` 同 `first_button_x`。
 ///
 /// 保证放下顶栏左端的窗口按钮（含 macOS 红绿灯）、侧栏开关和三段视图切换（见 [`view_tabs`]）
 /// 并留出余量，同时不低于 [`MIN_PANEL_WIDTH`]。
 pub fn min_panel_width(left_end: f32) -> f32 {
-    let toggle = first_button_x(icons::SIDEBAR_WIDTH, left_end) + BUTTON;
+    let toggle = first_button_x(SIDEBAR_WIDTH, left_end) + BUTTON;
     let track = 3.0 * SEGMENT_W + 2.0 * SEGMENT_SPACING + 4.0;
     let needed = toggle + SEGMENT_GAP + track + 8.0 + ISLAND_GAP / 2.0 + 3.0;
     needed.ceil().max(MIN_PANEL_WIDTH)

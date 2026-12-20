@@ -50,7 +50,7 @@ impl ApplicationHandler<UserEvent> for App {
             )
         } else {
             let title =
-                (self.window_title()).unwrap_or_else(|| crate::layout::PRODUCT_NAME.to_owned());
+                (self.window_title()).unwrap_or_else(|| winc_layout::PRODUCT_NAME.to_owned());
             let saved = self.saved_window_frame();
             // 从已有窗口打开的新窗口使用记录的大小（没有记录时使用默认大小），位置相对来源窗口向
             // 右下方偏移。偏移后的位置与记录的位置都按当前显示器校验，不在任何显示器上时由系统决定。

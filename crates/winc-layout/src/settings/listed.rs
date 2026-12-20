@@ -18,46 +18,57 @@ pub struct Listed {
     pub plugins: usize,
     /// 各插件行的说明。
     pub plugin_details: Vec<String>,
-    pub(crate) plugin_values: Vec<Vec<PluginValueRow>>,
-    pub(crate) plugin_inputs: Vec<PluginInputsListed>,
-    pub(crate) plugin_page: Option<usize>,
-    pub(crate) plugin_details_page: Vec<PluginPageRow>,
-    pub(crate) plugin_project: Option<String>,
-    pub(crate) plugin_detail_text: Vec<String>,
+    /// 各插件声明的设置项列表。
+    pub plugin_values: Vec<Vec<PluginValueRow>>,
+    /// 各插件记住的运行时输入展示数据。
+    pub plugin_inputs: Vec<PluginInputsListed>,
+    /// 当前展开详情的插件序号。
+    pub plugin_page: Option<usize>,
+    /// 各插件详情页的头部与状态展示数据。
+    pub plugin_details_page: Vec<PluginPageRow>,
+    /// 当前项目名称（用于插件输入作用域说明）。
+    pub plugin_project: Option<String>,
+    /// 各插件的详细说明段落。
+    pub plugin_detail_text: Vec<String>,
     /// 各插件设置页「提供」一组列出的贡献。
-    pub(crate) plugin_provides: Vec<Vec<ProvidesLine>>,
+    pub plugin_provides: Vec<Vec<ProvidesLine>>,
     /// 各插件设置页「后台命令」一组的内容。
-    pub(crate) plugin_runs: Vec<PluginRunsListed>,
+    pub plugin_runs: Vec<PluginRunsListed>,
     /// 打开着的插件设置页「按钮与命令」一组的各行。
-    pub(crate) plugin_shown: Vec<PluginShownLine>,
+    pub plugin_shown: Vec<PluginShownLine>,
     /// 打开着的插件未开启时「按钮与命令」一组标题下方的说明。
-    pub(crate) plugin_shown_note: Option<String>,
-    pub(crate) plugin_filter: String,
-    pub(crate) plugin_tab: PluginTab,
+    pub plugin_shown_note: Option<String>,
+    /// 插件页当前搜索词（已转小写）。
+    pub plugin_filter: String,
+    /// 插件页当前主标签（已安装 / 市场）。
+    pub plugin_tab: PluginTab,
     /// 「市场」右侧详情区的当前子标签（详情 / 包含插件）。
-    pub(crate) market_detail_tab: MarketDetailTab,
+    pub market_detail_tab: MarketDetailTab,
     /// 「已安装」右侧详情区的当前子标签（概览 / 设置 / 快捷键 / 运行记录）。
-    pub(crate) installed_detail_tab: InstalledDetailTab,
+    pub installed_detail_tab: InstalledDetailTab,
     /// 「市场」分栏中当前选中的社区插件序号。
-    pub(crate) selected_community: usize,
+    pub selected_community: usize,
     /// 「已安装」分栏中当前选中的已安装插件序号。
-    pub(crate) selected_installed: usize,
-    pub(crate) installed_matches: Vec<usize>,
+    pub selected_installed: usize,
+    /// 搜索词命中的已安装插件序号。
+    pub installed_matches: Vec<usize>,
     /// 已安装插件行的显示顺序：开启的插件在前，其余在后，各组内保持插件目录中的顺序。
-    pub(crate) installed_order: Vec<usize>,
-    pub(crate) community_matches: Vec<usize>,
-    pub(crate) community: CommunityView,
+    pub installed_order: Vec<usize>,
+    /// 搜索词命中的市场插件序号。
+    pub community_matches: Vec<usize>,
+    /// 市场插件列表当前加载状态。
+    pub community: CommunityView,
     /// 各插件设置页中「快捷键」一组列出的行。
-    pub(crate) plugin_keys: Vec<PluginKeysListed>,
+    pub plugin_keys: Vec<PluginKeysListed>,
     /// 插件设置页「需要的程序」一组列出的行，在后台查找后更新查找结果。
-    pub(crate) plugin_required: Option<RequiredListed>,
+    pub plugin_required: Option<RequiredListed>,
     /// 「快捷键冲突」一组列出的键：与 `Ctrl` 组合、Vim 有命令、编辑区也有快捷键的字符。Vim
     /// 模式关闭时为空，不列出这一组。
     pub vim_keys: Vec<char>,
     /// 「请求头」一组列出的请求头名称，即 `ai.headers` 中的各项，按名称排列。
     pub ai_headers: Vec<&'static str>,
     /// 插件为某些语言开启了保存时格式化时「保存时格式化」一行的说明。
-    pub(crate) format_on_save_note: Option<String>,
+    pub format_on_save_note: Option<String>,
     /// 打开的目录所在的远端主机（连接时输入的写法），在本机时为 `None`。为 `Some` 时远程页列出
     /// 这台主机的设置，格式化页和语言服务器页编辑这台主机的命令。
     pub remote_host: Option<&'static str>,
@@ -74,7 +85,7 @@ static KEPT: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::ne
 
 /// 返回与 `text` 相同、在程序运行期间一直有效的文字。用于随配置变化的名称（请求头、环境变量、
 /// 主机），数量以用户填写过的文字为限。
-pub(crate) fn kept(text: &str) -> &'static str {
+pub fn kept(text: &str) -> &'static str {
     let mut known = KEPT
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -87,7 +98,7 @@ pub(crate) fn kept(text: &str) -> &'static str {
 }
 impl Listed {
     /// 返回设置项 `setting` 的说明。「保存时格式化」有随插件变化的说明时用它；已信任仓库显示完整路径。
-    pub(crate) fn description(&self, setting: Setting) -> Option<Cow<'_, str>> {
+    pub fn description(&self, setting: Setting) -> Option<Cow<'_, str>> {
         match (setting, &self.format_on_save_note) {
             (Setting::FormatOnSave, Some(note)) => Some(Cow::Borrowed(note)),
             (Setting::GitTrustedRepo(i), _) => self

@@ -12,7 +12,7 @@ use winc_i18n::t;
 
 use super::*;
 use crate::app::git::form::{Direction, FormKind, FormPlan, PushSource};
-use crate::layout::{
+use winc_layout::{
     DIALOG_LINK_PAD, DialogLayout, DialogPart, QUESTION_LINE_H, REBASE_PILL_W, REBASE_ROW_H,
 };
 
@@ -290,8 +290,8 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     if let Some(FormKind::Transfer(form)) = app.overlays.form_dialog.as_ref().map(|d| &d.kind) {
         let block = layout.message;
         let line = |i: usize| {
-            let y = block.y + i as f32 * crate::layout::QUESTION_LINE_H;
-            Rect::new(block.x, y, block.w, crate::layout::QUESTION_LINE_H)
+            let y = block.y + i as f32 * winc_layout::QUESTION_LINE_H;
+            Rect::new(block.x, y, block.w, winc_layout::QUESTION_LINE_H)
         };
         let preview = form.commits.as_ref();
         let subjects = preview.map_or(&[][..], |p| p.subjects.as_slice());
@@ -1041,7 +1041,7 @@ fn draw_error(app: &App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let x = area.x + 20.0;
     let width = (area.right() - x).max(0.0);
     let size = app.fonts.ui_small;
-    let lines = crate::layout::wrap_text(summary, width, |s| frame.measure(Font::ui(size), s));
+    let lines = winc_layout::wrap_text(summary, width, |s| frame.measure(Font::ui(size), s));
     let cy = center(link).1;
     let top = cy - QUESTION_LINE_H * lines.len().min(2) as f32 / 2.0;
     icons::error(

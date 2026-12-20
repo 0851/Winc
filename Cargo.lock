@@ -3352,6 +3352,7 @@ dependencies = [
  "winc-emoji",
  "winc-i18n",
  "winc-keymap",
+ "winc-layout",
  "winc-lsp",
  "winc-preview",
  "winc-pty",
@@ -3443,6 +3444,22 @@ dependencies = [
  "winc-config",
  "winc-i18n",
  "winc-preview",
+ "winit",
+]
+
+[[package]]
+name = "winc-layout"
+version = "0.0.0"
+dependencies = [
+ "cpui-render",
+ "winc-config",
+ "winc-core",
+ "winc-i18n",
+ "winc-keymap",
+ "winc-lsp",
+ "winc-syntax",
+ "winc-theme",
+ "winc-version",
  "winit",
 ]
 

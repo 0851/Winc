@@ -296,12 +296,8 @@ impl App {
         let row_height = self.layout.minimap_row_height;
         let scroll = self.editor.active().map_or(0.0, |doc| doc.scroll_line);
         let shown = self.layout.minimap_visible_rows();
-        let first = crate::layout::minimap_first_row(
-            self.row_count(),
-            shown,
-            scroll,
-            self.max_scroll_line(),
-        );
+        let first =
+            winc_layout::minimap_first_row(self.row_count(), shown, scroll, self.max_scroll_line());
         let slider = Rect::new(
             area.x,
             area.y + (scroll - first as f64) as f32 * row_height,
@@ -347,7 +343,7 @@ impl App {
         let row_height = self.layout.minimap_row_height;
         let shown = self.layout.minimap_visible_rows();
         let max = self.max_scroll_line();
-        let first = crate::layout::minimap_first_row(total, shown, max, max);
+        let first = winc_layout::minimap_first_row(total, shown, max, max);
         let room = (max - first as f64) as f32 * row_height;
         if room > 0.0 {
             self.set_minimap_scroll(scroll + f64::from((y - from) / room) * max);

@@ -19,8 +19,8 @@ use crate::app::git::location_picker::Place;
 use crate::app::preview::markdown::drag::{DocStamp, Element};
 use crate::app::settings::ProxyMode;
 use crate::icons;
-use crate::layout::hit;
 use winc_keymap::{Action, Context, Stroke};
+use winc_layout::hit;
 
 mod block;
 mod checks;
@@ -447,7 +447,7 @@ pub enum MenuCommand {
     /// 设置页「日志位置」菜单中的第几项（`winc_config::LogPlacement::ALL` 的下标）。
     LogPlacement(usize),
     /// 设置中「打开目录」菜单的一项，参数为
-    /// [`OPEN_FOLDER_CHOICES`](crate::layout::OPEN_FOLDER_CHOICES) 中的序号（从 0 起）。
+    /// [`OPEN_FOLDER_CHOICES`](winc_layout::OPEN_FOLDER_CHOICES) 中的序号（从 0 起）。
     OpenFolderIn(usize),
     /// 设置中「拖入目录」菜单的一项，参数为
     /// [`FolderDrop::ALL`](winc_config::FolderDrop::ALL) 中的序号（从 0 起）。

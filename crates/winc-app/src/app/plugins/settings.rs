@@ -11,7 +11,7 @@ use super::inputs::{format_remembered_value, violation_message};
 use super::secrets::{DOTS, SecretState};
 use super::*;
 use crate::app::workspace::files::{Pick, PickField};
-use crate::layout::{PluginInputsListed, PluginKeyLine, PluginKeysListed, PluginValueRow};
+use winc_layout::{PluginInputsListed, PluginKeyLine, PluginKeysListed, PluginValueRow};
 
 impl App {
     pub(super) fn refresh_plugin_values(&mut self) {

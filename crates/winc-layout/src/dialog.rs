@@ -522,7 +522,7 @@ impl DialogLayout {
     }
 
     /// 将选择按钮放在输入框右端。
-    pub(crate) fn place_choose(&mut self, rect: Rect) {
+    pub fn place_choose(&mut self, rect: Rect) {
         self.choose = Some(Rect::new(
             rect.right() - 2.0 - DIALOG_CHANGE_W,
             rect.y + 2.0,

@@ -851,16 +851,13 @@ impl App {
             == Some(&PluginStatus::On)
     }
 
-    fn plugin_details(
-        &self,
-        index: usize,
-    ) -> Option<(String, String, crate::layout::PluginPageRow)> {
+    fn plugin_details(&self, index: usize) -> Option<(String, String, winc_layout::PluginPageRow)> {
         let plugin = self.plugin_at(index)?;
         let current = *self.plugins.as_ref()?.on.get(index)?;
         let mut summary = vec![current.label().to_owned()];
         let mut details = Vec::new();
         let (update, check) = self.plugin_update_hint(plugin);
-        let mut page = crate::layout::PluginPageRow {
+        let mut page = winc_layout::PluginPageRow {
             update,
             name: plugin.name().to_owned(),
             status: current.label().to_owned(),
@@ -973,7 +970,7 @@ impl App {
                 pages.push(page);
             }
         }
-        let identity = |row: &crate::layout::PluginPageRow| (row.name.clone(), row.id.clone());
+        let identity = |row: &winc_layout::PluginPageRow| (row.name.clone(), row.id.clone());
         let listed = &mut self.settings.listed;
         // 插件增减时重新排列，只有开关状态改变时保持原有顺序。
         let changed =
@@ -1158,7 +1155,7 @@ impl App {
         let target = MenuTarget::Plugin(plugin.folder.clone());
         let layout = self.settings_layout();
         let anchor = if let Some(row) = layout.row(Setting::PluginHeader(index)) {
-            crate::layout::plugin_header_menu_rect(row)
+            winc_layout::plugin_header_menu_rect(row)
         } else if let Some(rect) = layout
             .plugin_split
             .as_ref()
@@ -1166,7 +1163,7 @@ impl App {
         {
             rect
         } else if let Some(row) = layout.row(Setting::Plugin(index)) {
-            crate::layout::plugin_row_menu_rect(row)
+            winc_layout::plugin_row_menu_rect(row)
         } else {
             return;
         };

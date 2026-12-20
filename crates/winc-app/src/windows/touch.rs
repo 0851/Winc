@@ -59,8 +59,7 @@ impl WindowHitTest {
         use winit::window::ResizeDirection::*;
         let window = Rect::new(0.0, 0.0, width, height);
         if !maximized
-            && let Some(direction) =
-                crate::layout::resize_direction(window, self.resize_border, x, y)
+            && let Some(direction) = winc_layout::resize_direction(window, self.resize_border, x, y)
         {
             return match direction {
                 NorthWest => HTTOPLEFT,
@@ -94,12 +93,12 @@ impl WindowHitTest {
     /// 是否由系统在双击标题栏空白处 `(x, y)`（客户区系统逻辑像素）时切换最大化。
     ///
     /// 自绘顶栏内位于控件所在的列，或开启双击标签栏新建文件且落在标签区空白处时不切换，见
-    /// [`in_control_column`](crate::layout::in_control_column)。系统标题栏位于客户区上方。
+    /// [`in_control_column`](winc_layout::in_control_column)。系统标题栏位于客户区上方。
     pub fn double_click_zooms(&self, x: f32, y: f32) -> bool {
         !self.double_click_new_file(x, y)
             && (y < 0.0
                 || y >= self.caption_height
-                || !crate::layout::in_control_column(&self.client, self.control_gap, x))
+                || !winc_layout::in_control_column(&self.client, self.control_gap, x))
     }
 }
 

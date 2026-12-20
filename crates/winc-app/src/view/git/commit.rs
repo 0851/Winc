@@ -397,11 +397,11 @@ fn draw_list(
         // 当前仓库的改动列表在动画中的高度：各个仓库一节的底按它先铺好。
         let scroll = drawn_scroll(app.commit_block_scroll());
         let (after, _) =
-            crate::layout::tree_row_slot(list, scroll, motion.rows.len(), Some(block), hidden);
+            winc_layout::tree_row_slot(list, scroll, motion.rows.len(), Some(block), hidden);
         let height = after.y - (list.y - scroll);
         draw_sections(app, frame, list, height);
         for v in 0..motion.rows.len() {
-            let (rect, clip) = crate::layout::tree_row_slot(list, scroll, v, Some(block), hidden);
+            let (rect, clip) = winc_layout::tree_row_slot(list, scroll, v, Some(block), hidden);
             let clip = clip.intersect(list);
             if clip.h <= 0.0 || rect.bottom() < list.y || rect.y > list.bottom() {
                 continue;
