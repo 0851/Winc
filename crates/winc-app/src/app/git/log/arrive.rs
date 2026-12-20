@@ -227,6 +227,32 @@ impl App {
                     }
                     Err(e) => self.notify(NoticeKind::Error, t!("git-log-patch-failed", error = e)),
                 },
+                Loaded::Restored {
+                    root,
+                    path,
+                    rev,
+                    result,
+                } => match result {
+                    Ok(()) => {
+                        self.files_created(vec![path.clone()]);
+                        self.sync_documents(|p| p == path.as_path());
+                        if self.git.root.as_deref() == Some(root.as_path()) {
+                            self.git_refresh_status();
+                        } else {
+                            self.git_read_summaries();
+                        }
+                        let name = winc_editor::display_name(&path).into_owned();
+                        self.flash(t!(
+                            "git-log-file-restored",
+                            name = name.as_str(),
+                            rev = short(&rev)
+                        ));
+                    }
+                    Err(e) => self.notify(
+                        NoticeKind::Error,
+                        t!("git-log-file-restore-failed", error = e),
+                    ),
+                },
                 Loaded::Branches {
                     doc,
                     generation,

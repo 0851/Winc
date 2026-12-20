@@ -231,6 +231,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::LogOpenInBrowser => t!("git-open-in-browser"),
         MenuCommand::LogCopyWebLink => t!("git-copy-web-link"),
         MenuCommand::LogCompareWithLocal => t!("menu-log-compare-with-local"),
+        MenuCommand::LogRestoreFile => t!("menu-log-restore-file"),
         MenuCommand::ToggleBlame => t!("menu-git-blame"),
         MenuCommand::MergeBlame(_) => t!("menu-git-blame"),
         MenuCommand::GitStash => t!("menu-git-stash"),

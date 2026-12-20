@@ -351,8 +351,8 @@ impl App {
         }
     }
 
-    /// 粘贴时在磁盘上新建了文件 `paths`：更新文件树和快速打开的文件表。
-    fn files_created(&mut self, paths: Vec<PathBuf>) {
+    /// 磁盘上新建或恢复了文件 `paths`：更新文件树和快速打开的文件表。
+    pub(in crate::app) fn files_created(&mut self, paths: Vec<PathBuf>) {
         if paths.is_empty() {
             return;
         }

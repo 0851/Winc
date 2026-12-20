@@ -16,10 +16,34 @@ impl Git {
     ///
     /// `git` 报错时返回它的说明。
     pub fn discard_unstaged(&self, root: &Path, paths: &[PathBuf]) -> Result<(), String> {
+        self.restore_worktree(root, None, paths)
+    }
+
+    /// 把 `paths` 恢复为版本 `rev` 中的内容到工作区（`git restore --source=<rev> --worktree --`），
+    /// 不修改暂存区，以便用户检查改动后再决定是否提交。
+    ///
+    /// # Errors
+    ///
+    /// `git` 报错时返回它的说明。
+    pub fn restore_from(&self, root: &Path, rev: &str, paths: &[PathBuf]) -> Result<(), String> {
+        self.restore_worktree(root, Some(rev), paths)
+    }
+
+    fn restore_worktree(
+        &self,
+        root: &Path,
+        source: Option<&str>,
+        paths: &[PathBuf],
+    ) -> Result<(), String> {
         self.require_trust(root)?;
+        let source = source.map(|rev| format!("--source={rev}"));
         for batch in path_batches(root, paths) {
             let mut command = self.command(root);
-            command.args(["restore", "--worktree", "--"]).args(batch);
+            command.arg("restore");
+            if let Some(source) = &source {
+                command.arg(source);
+            }
+            command.args(["--worktree", "--"]).args(batch);
             self.run(&mut command, STATUS_TIMEOUT, &Cancel::default())?;
         }
         Ok(())
@@ -489,4 +513,54 @@ pub(super) fn added_in_diff(diff: &str) -> impl Iterator<Item = &str> {
         }
         None
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restore_from_restores_single_file_to_worktree_without_staging() {
+        let Ok(git) = Git::find(&crate::shell::Shell::default()) else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("winc-restore-from-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = dir.as_path();
+        let run = |args: &[&str]| {
+            let out = std::process::Command::new(&git.program)
+                .current_dir(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {:?}", out.stderr);
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        run(&["init"]);
+        run(&["config", "user.name", "Test"]);
+        run(&["config", "user.email", "test@example.com"]);
+        run(&["config", "commit.gpgsign", "false"]);
+        std::fs::write(root.join("a.txt"), "v1\n").unwrap();
+        std::fs::write(root.join("b.txt"), "keep\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-m", "first"]);
+        let first = run(&["rev-parse", "HEAD"]);
+
+        std::fs::write(root.join("a.txt"), "v2\n").unwrap();
+        std::fs::write(root.join("b.txt"), "updated\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-m", "second"]);
+
+        git.restore_from(root, &first, &[root.join("a.txt")])
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "v1\n");
+        assert_eq!(
+            std::fs::read_to_string(root.join("b.txt")).unwrap(),
+            "updated\n"
+        );
+        // 仅恢复到工作区，不自动暂存。
+        assert!(run(&["diff", "--cached", "--name-only"]).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

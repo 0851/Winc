@@ -449,6 +449,7 @@ impl App {
             }
             MenuCommand::FileHistory => self.git_file_history(&path),
             MenuCommand::LogCompareWithLocal => self.compare_log_file_with_local(path),
+            MenuCommand::LogRestoreFile => self.restore_log_file(path),
             MenuCommand::CopyPath | MenuCommand::CopyRelativePath => {
                 self.copy_path(&path, command == MenuCommand::CopyRelativePath);
             }

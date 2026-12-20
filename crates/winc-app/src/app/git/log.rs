@@ -380,6 +380,13 @@ enum Loaded {
         title: String,
         view: Result<Prepared, String>,
     },
+    /// 把日志中单个文件恢复到工作区的结果。
+    Restored {
+        root: PathBuf,
+        path: PathBuf,
+        rev: String,
+        result: Result<(), String>,
+    },
 }
 
 /// 从日志打开的差异所属的提交或比较。
