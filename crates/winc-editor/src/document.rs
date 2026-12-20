@@ -596,12 +596,14 @@ pub struct Document {
     pub(crate) import_rule: Option<ImportRule>,
     /// 粘滞滚动上一次向上查找的结果，键为（版本、Tab 宽度）；键不变时下一次直接复用。
     sticky_memo: ScopeMemo,
-    /// 大文件需要的后台断行设置；`None` 表示当前的断行结果可用或不需要换行。
+    /// 后台断行需要的设置；`None` 表示当前的断行结果可用或不需要换行。
     pub(crate) wrap_wanted: Option<WrapKey>,
     /// 已交给后台、尚未收到结果的断行设置。
     pub(crate) wrap_pending: Option<WrapKey>,
     /// 当前后台断行任务的取消令牌，被替换或文档释放时自动取消任务。
     pub(crate) wrap_cancel: Option<WrapCancel>,
+    /// 影响断行结果但未递增 `revision` 的布局变化计数（如切换整行显示、后台断行期间内联提示变化）。
+    pub(crate) wrap_epoch: u64,
     /// 最近使用的长行行内窗口（见 [`Document::line_window`]），最近使用的排在最后。
     pub(crate) windows: Mutex<Vec<(WindowKey, Arc<LineWindow>)>>,
     /// 显示整行的行及其列索引，见 [`Document::shows_whole_line`]。
@@ -733,6 +735,7 @@ impl Document {
             wrap_wanted: None,
             wrap_pending: None,
             wrap_cancel: None,
+            wrap_epoch: 0,
             windows: Mutex::new(Vec::new()),
             whole: WholeLines::default(),
             edits: EditLog::default(),
