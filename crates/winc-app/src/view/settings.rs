@@ -1270,7 +1270,7 @@ fn draw_mode(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let track = row.control;
     // 凸起的那一段：换了模式时从原来那一段滑过来（宽度也跟着变），先绘制，字压在上面。
     let index = |choice: ThemeChoice| THEME_CHOICES.iter().position(|c| c.0 == choice);
-    let slot = index(app.theme_choice)
+    let slot = index(app.appearance.theme_choice)
         .map(|i| theme_segment(track, i))
         .map(|to| match app.settings.mode_slide {
             Some((from, clock)) => match index(from).map(|i| theme_segment(track, i)) {
@@ -1288,7 +1288,7 @@ fn draw_mode(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     for (i, &(choice, label)) in THEME_CHOICES.iter().enumerate() {
         let label = label();
         let segment = theme_segment(track, i);
-        let selected = app.theme_choice == choice;
+        let selected = app.appearance.theme_choice == choice;
         let hovered = app.settings.hover == Some(SettingsPart::Theme(choice));
         if hovered && !selected {
             frame.rect_clipped(segment, RADIUS_ROW, p.hover, clip);

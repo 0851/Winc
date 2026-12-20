@@ -611,7 +611,7 @@ impl App {
         {
             return Some(SettingsPart::Reset(setting));
         }
-        match layout.part_at(x, y, &self.themes)? {
+        match layout.part_at(x, y, &self.appearance.themes)? {
             // 版本号和链接只有文字那一块可点，与悬停底色一致。
             part @ (SettingsPart::Copy(setting) | SettingsPart::Link(setting)) => {
                 let area = self.settings_value_area(&layout, setting)?;
@@ -722,7 +722,7 @@ impl App {
             self.layout.window,
             self.window.controls && !self.window.fullscreen && self.window.buttons.close_on_left(),
             &view,
-            &self.themes,
+            &self.appearance.themes,
             measure,
         )
     }
@@ -1150,7 +1150,11 @@ impl App {
             SettingControl::Stepper => self.settings_adjust(setting, forward),
             SettingControl::ThemeList => {
                 let dark = setting == Setting::DarkTheme;
-                let next = step_index(self.theme_slot(dark), self.themes.list(dark).len(), forward);
+                let next = step_index(
+                    self.theme_slot(dark),
+                    self.appearance.themes.list(dark).len(),
+                    forward,
+                );
                 self.set_named_theme(dark, next);
                 self.settings_scroll_into_view();
             }
@@ -1166,7 +1170,7 @@ impl App {
             SettingControl::Themes => {
                 let current = THEME_CHOICES
                     .iter()
-                    .position(|(c, _)| *c == self.theme_choice)
+                    .position(|(c, _)| *c == self.appearance.theme_choice)
                     .unwrap_or(0);
                 let next = step_index(current, THEME_CHOICES.len(), forward);
                 self.set_theme_choice(THEME_CHOICES[next].0);

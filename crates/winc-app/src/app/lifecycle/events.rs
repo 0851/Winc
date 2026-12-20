@@ -79,7 +79,7 @@ impl ApplicationHandler<UserEvent> for App {
             )
         };
         // 建窗口之前能定下的外观；X11、Wayland 上总能定下。
-        let theme = forced_theme(&self.theme_choice).or_else(|| self.system_theme());
+        let theme = forced_theme(&self.appearance.theme_choice).or_else(|| self.system_theme());
         let mut attributes = Window::default_attributes()
             .with_title(&title)
             .with_inner_size(LogicalSize::new(width, height))
@@ -176,13 +176,13 @@ impl ApplicationHandler<UserEvent> for App {
                     let _ = proxy.send_event(UserEvent::TitleBarNewFile);
                 }
             });
-            self.touch.window_input = crate::windows::WindowInput::new(
+            self.input.touch.window_input = crate::windows::WindowInput::new(
                 &window,
                 self.window.controls,
                 theme_changed,
                 new_file,
             );
-            self.touch.file_drop = (self.link.proxy.clone())
+            self.input.touch.file_drop = (self.link.proxy.clone())
                 .and_then(|proxy| crate::windows::FileDrop::attach(&window, proxy));
             // 同时把窗口的圆角偏好设为圆角：标题栏由应用绘制时，系统默认不一定绘制圆角。
             self.window.corners_supported = crate::windows::request_round_corners(&window);

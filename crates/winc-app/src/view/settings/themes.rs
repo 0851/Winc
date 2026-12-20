@@ -55,7 +55,7 @@ pub(super) fn draw_theme_grid(app: &App, frame: &mut Frame<'_>, row: &SettingRow
     let p = &*app.palette;
     let dark = row.setting == Setting::DarkTheme;
     let chosen = app.theme_slot(dark);
-    for (i, theme) in app.themes.list(dark).iter().enumerate() {
+    for (i, theme) in app.appearance.themes.list(dark).iter().enumerate() {
         let tile = theme_tile(row.control, i);
         if tile.inset(-2.5, -2.5).intersect(clip).h <= 0.0 {
             continue;

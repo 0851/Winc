@@ -469,7 +469,7 @@ fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
         });
         let options = choices.map(|(label, choice)| {
             let action = StartAction::Appearance(choice);
-            (label, choice == app.theme_choice, action)
+            (label, choice == app.appearance.theme_choice, action)
         });
         draw_segments(app, frame, row, &options, slide);
     });
@@ -478,7 +478,7 @@ fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
     frame.with_opacity(alpha, |frame| {
         let label_end = named(app, frame, row, t!("workspace-start-theme"));
         icons::sidebar(frame, icon, true, p.text_muted, clip);
-        let themes = Arc::clone(&app.themes);
+        let themes = Arc::clone(&app.appearance.themes);
         let theme = themes.list(p.dark)[app.theme_slot(p.dark)].name();
         draw_dropdown(app, frame, row, label_end, theme, StartAction::Theme);
     });

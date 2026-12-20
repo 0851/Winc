@@ -74,10 +74,10 @@ impl App {
 
     /// 切换主题并记住选择。
     pub(in crate::app) fn set_theme_choice(&mut self, choice: ThemeChoice) {
-        if choice != self.theme_choice {
+        if choice != self.appearance.theme_choice {
             self.settings.mode_slide = self
                 .clock(super::animation::VIEW_SLIDE)
-                .map(|clock| (self.theme_choice, clock));
+                .map(|clock| (self.appearance.theme_choice, clock));
         }
         self.config.theme = Some(choice);
         self.apply_theme(choice);

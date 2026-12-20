@@ -945,13 +945,10 @@ pub struct App {
     pub config: Config,
     /// 本窗口的插件状态，模块关闭时为空。
     pub(crate) plugins: Option<Box<plugins::Plugins>>,
-    pub(crate) plugin_command_runs: plugins::save_commands::SaveCommands,
-    /// 插件机密设置是否已保存的缓存。
-    pub(crate) plugin_secrets: plugins::secrets::SecretCache,
+    /// 插件命令运行记录与机密缓存。
+    pub(crate) plugin_runtime: plugins::PluginRuntime,
     /// 配置与状态文件的写回：文件的路径、配置文件当前的内容和配置的版本号。
     pub(crate) store: settings::Store,
-    /// 配置中的主题选择；`Auto` 时跟随系统外观。
-    pub theme_choice: ThemeChoice,
     /// 最近打开的目录和各目录的现场。
     pub state: State,
     /// 未保存内容的备份，用于退出后恢复。
@@ -962,10 +959,8 @@ pub struct App {
     pub opened_terminal: Option<PathBuf>,
 
     // 外观
-    /// 同一进程内各窗口共享的主题列表。
-    pub(crate) themes: Arc<Themes>,
-    /// 最近一次在本窗口修改主题文件后重新读取目录的时刻。
-    pub(crate) themes_edited_at: Option<Instant>,
+    /// 主题选择、共享主题列表与背景图状态。
+    pub(crate) appearance: lifecycle::appearance::AppearanceState,
     /// 当前主题的颜色。
     pub palette: Arc<Palette>,
     /// 界面字体和等宽字体的字体、字号。
@@ -978,8 +973,8 @@ pub struct App {
     pub focus: Focus,
     /// 鼠标与修饰键的状态：位置、悬停与拖动的目标、按下时所在的控件。
     pub(crate) pointer: input::Pointer,
-    /// 当前的触摸接触点与正在识别的触摸手势。
-    touch: input::touch::TouchState,
+    /// 触摸手势、两段组合键与连按修饰键的状态。
+    pub(crate) input: input::InputState,
     /// 系统窗口及其状态。
     pub window: lifecycle::window::WindowState,
 
@@ -1010,8 +1005,6 @@ pub struct App {
     pub(crate) motion: animation::Motions,
     /// 更新日志的状态：待显示的更新提示、所在的标签和要显示的版本范围。
     pub(crate) release_notes: release_notes::ReleaseNotes,
-    /// 窗口背景图的状态。
-    pub(crate) wallpaper: lifecycle::wallpaper::WallpaperState,
     /// 状态栏键路径的缓存与扫描记录。
     pub key_path: status::breadcrumb::KeyPath,
     /// 侧栏及其中的面板：文件树、搜索、大纲，以及文件树中的重命名和拖入。
@@ -1048,10 +1041,6 @@ pub struct App {
     pub(crate) disk: workspace::DiskState,
     /// 本窗口最近关闭的标签、最近切换到的文件和最近使用的命令。
     pub(crate) history: workspace::History,
-    /// 两段组合键（如 `⌘K ⌘S`）的第一段，正在等待第二段。
-    pub(crate) pending_chord: Option<input::keyboard::PendingChord>,
-    /// 单按修饰键的状态，用于连按两下修饰键的快捷键。
-    pub(crate) taps: input::tap::Taps,
     /// 「首次设置」中快捷键一页的状态。
     pub(crate) setup: setup::SetupKeys,
 
