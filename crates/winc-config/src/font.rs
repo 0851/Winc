@@ -91,10 +91,10 @@ fn parse_font_feature_item(item: &str) -> Option<([u8; 4], u32)> {
     if let Some(rest) = item.strip_prefix('-').or_else(|| item.strip_prefix('!')) {
         return Some((parse_feature_tag(rest)?, 0));
     }
-    if let Some((tag, val)) = item.split_once('=') {
-        return Some((parse_feature_tag(tag)?, parse_feature_value(val)?));
-    }
-    if let Some((tag, val)) = item.split_once(char::is_whitespace) {
+    if let Some((tag, val)) = item
+        .split_once('=')
+        .or_else(|| item.split_once(char::is_whitespace))
+    {
         return Some((parse_feature_tag(tag)?, parse_feature_value(val)?));
     }
     Some((parse_feature_tag(item)?, 1))
@@ -116,10 +116,12 @@ fn parse_feature_tag(raw: &str) -> Option<[u8; 4]> {
 /// 解析特性开关值：`on`/`true` 为 1，`off`/`false` 为 0，或非负整数。
 fn parse_feature_value(raw: &str) -> Option<u32> {
     let raw = raw.trim();
-    match raw.to_ascii_lowercase().as_str() {
-        "on" | "true" => Some(1),
-        "off" | "false" => Some(0),
-        _ => raw.parse::<u32>().ok(),
+    if raw.eq_ignore_ascii_case("on") || raw.eq_ignore_ascii_case("true") {
+        Some(1)
+    } else if raw.eq_ignore_ascii_case("off") || raw.eq_ignore_ascii_case("false") {
+        Some(0)
+    } else {
+        raw.parse::<u32>().ok()
     }
 }
 

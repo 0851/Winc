@@ -54,6 +54,13 @@ struct State {
     retry_at: Option<Instant>,
 }
 
+impl State {
+    fn fail(&mut self) {
+        self.xim = None;
+        self.retry_at = Some(Instant::now() + RETRY);
+    }
+}
+
 fn lock() -> MutexGuard<'static, State> {
     XIM.get_or_init(|| Mutex::new(State::default()))
         .lock()
@@ -90,7 +97,7 @@ pub(crate) fn sync(
                 window.set_ime_allowed(false);
             }
             None => {
-                state.retry_at = Some(Instant::now() + RETRY);
+                state.fail();
                 return false;
             }
         }
@@ -102,8 +109,7 @@ pub(crate) fn sync(
         .sync(id, enabled, spot, switched, window.has_focus())
         .is_err()
     {
-        state.xim = None;
-        state.retry_at = Some(Instant::now() + RETRY);
+        state.fail();
         return false;
     }
     true
@@ -119,8 +125,7 @@ pub(crate) fn focus(window: &WinitWindow, focused: bool) {
         return;
     };
     if xim.focus(id, focused).is_err() {
-        state.xim = None;
-        state.retry_at = Some(Instant::now() + RETRY);
+        state.fail();
     }
 }
 
@@ -137,8 +142,7 @@ pub(crate) fn key(window: &WinitWindow, pressed: bool) -> bool {
     match xim.key(id, pressed) {
         Ok(consumed) => consumed,
         Err(()) => {
-            state.xim = None;
-            state.retry_at = Some(Instant::now() + RETRY);
+            state.fail();
             false
         }
     }
@@ -154,8 +158,7 @@ pub(crate) fn close(window: &WinitWindow) {
         return;
     };
     if xim.close(id).is_err() {
-        state.xim = None;
-        state.retry_at = Some(Instant::now() + RETRY);
+        state.fail();
     }
 }
 
@@ -175,16 +178,15 @@ pub(crate) fn poll() -> bool {
         return false;
     };
     if xim.pump().is_err() {
-        state.xim = None;
-        state.retry_at = Some(Instant::now() + RETRY);
+        state.fail();
         return false;
     }
     !xim.handler.events.is_empty()
 }
 
 /// Takes the text the input method produced for `window`.
-pub(crate) fn take_text(window: Option<&WinitWindow>) -> Vec<Ime> {
-    let Some(id) = window.and_then(super::x11_id) else {
+pub(crate) fn take_text(window: &WinitWindow) -> Vec<Ime> {
+    let Some(id) = super::x11_id(window) else {
         return Vec::new();
     };
     let mut state = lock();
@@ -192,8 +194,7 @@ pub(crate) fn take_text(window: Option<&WinitWindow>) -> Vec<Ime> {
         return Vec::new();
     };
     if xim.pump().is_err() {
-        state.xim = None;
-        state.retry_at = Some(Instant::now() + RETRY);
+        state.fail();
         return Vec::new();
     }
     xim.take_text(id)

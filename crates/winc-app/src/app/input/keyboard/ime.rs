@@ -186,16 +186,16 @@ impl App {
         #[cfg(not(all(unix, not(target_os = "macos"))))]
         let xim_handled = false;
 
+        if !allowed {
+            if !self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty() {
+                self.request_redraw();
+            }
+            self.ime.clear_preedit();
+        }
         if xim_handled {
             // 保持 winit 侧缓存为空：若 XIM 连接中途断开并回退到 winit，下一帧会重新启用并定位。
             self.ime.allowed = None;
             self.ime.last_area = None;
-            if !allowed {
-                if !self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty() {
-                    self.request_redraw();
-                }
-                self.ime.clear_preedit();
-            }
             return;
         }
 
@@ -208,10 +208,6 @@ impl App {
             self.ime.last_area = None;
         }
         if !allowed {
-            if !self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty() {
-                self.request_redraw();
-            }
-            self.ime.clear_preedit();
             return;
         }
         if let (Some(area), Some(window)) = (self.ime.cursor, &self.window.handle)
@@ -235,7 +231,7 @@ impl App {
         let Some(window) = self.window.handle.clone() else {
             return;
         };
-        for ime in crate::x11::xim::take_text(Some(&window)) {
+        for ime in crate::x11::xim::take_text(&window) {
             self.on_ime(ime);
         }
     }
