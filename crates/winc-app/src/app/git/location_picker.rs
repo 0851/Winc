@@ -4,10 +4,10 @@
 //! 工作树选择器只列当前仓库的工作树，新建工作树的入口在底栏。各行显示分支、
 //! 与上游的差异和未提交的更改数。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use winc_editor::git::{Branch, Head, LastCommit, Stash, Status, Worktree};
 use winc_i18n::t;
@@ -384,12 +384,38 @@ impl App {
         if let Some(cancel) = self.git.summaries_running.take() {
             cancel.cancel();
         }
+        self.start_summaries(self.git.repositories.clone().into());
+    }
+
+    /// 只重新读取仓库 `changed`，不取消正在运行的读取：读取正在运行时排在它尚未读到的仓库之后。
+    pub(super) fn git_reread_summaries(&mut self, changed: Vec<PathBuf>) {
+        if changed.is_empty() {
+            return;
+        }
+        if self.git.summaries_running.is_some() {
+            let mut queue =
+                (self.git.summaries_queue.lock()).unwrap_or_else(PoisonError::into_inner);
+            if let Some(queue) = queue.as_mut() {
+                for repo in changed {
+                    if !queue.contains(&repo) {
+                        queue.push_back(repo);
+                    }
+                }
+                return;
+            }
+        }
+        self.start_summaries(changed.into());
+    }
+
+    /// 在后台依次读取 `repositories` 中的仓库，直到队列为空。
+    fn start_summaries(&mut self, repositories: VecDeque<PathBuf>) {
         if !self.git_has_locations() {
             return;
         }
         let cancel = Cancel::default();
         self.git.summaries_running = Some(cancel.clone());
-        let repositories = self.git.repositories.clone();
+        let queue = Arc::new(Mutex::new(Some(repositories)));
+        self.git.summaries_queue = Arc::clone(&queue);
         let summaries = Arc::clone(&self.git.summaries);
         let version = Arc::clone(&self.git.summaries_version);
         let worktrees = Arc::clone(&self.git.summary_worktrees);
@@ -401,9 +427,10 @@ impl App {
         let proxy = self.link.proxy.clone();
         self.spawn_git(UserEvent::GitStatus, move |tool| {
             let Ok(git) = tool else {
+                *queue.lock().unwrap_or_else(PoisonError::into_inner) = None;
                 return;
             };
-            // 各仓库的状态成批写入，减少列表重排的次数；中途取消时丢弃，避免写回已移除仓库的缓存。
+            // 各仓库的状态成批写入，减少列表重排的次数。中途取消时丢弃，避免写回已移除仓库的缓存。
             let mut read: Vec<(PathBuf, Status)> = Vec::new();
             let flush = |read: Vec<(PathBuf, Status)>| {
                 if cancel.is_cancelled() || read.is_empty() {
@@ -413,7 +440,17 @@ impl App {
                 summaries.extend(read);
                 version.fetch_add(1, std::sync::atomic::Ordering::Release);
             };
-            'repositories: for root in repositories {
+            loop {
+                let root = {
+                    let mut queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
+                    let Some(root) = queue.as_mut().and_then(VecDeque::pop_front) else {
+                        // 写入后才标记结束，此后开始的读取不会被这里较早的结果覆盖。
+                        flush(read);
+                        *queue = None;
+                        return;
+                    };
+                    root
+                };
                 let trees = git.worktrees(&root, &cancel).unwrap_or_default();
                 let paths: Vec<PathBuf> = if trees.is_empty() {
                     vec![root.clone()]
@@ -457,7 +494,7 @@ impl App {
                 }
                 for path in paths {
                     if cancel.is_cancelled() {
-                        break 'repositories;
+                        return;
                     }
                     if let Ok(mut status) = git.status(&path, &cancel) {
                         // 当前仓库的行数另行统计（见 `line_counts` 模块），这里只统计其他位置。
@@ -474,7 +511,6 @@ impl App {
                     }
                 }
             }
-            flush(read);
         });
     }
 
