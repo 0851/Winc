@@ -501,6 +501,18 @@ impl App {
                 self.request_redraw();
             }
             Drag::Scrollbar {
+                bar: Scrollbar::Debug(pane),
+                grab,
+            } => {
+                let list = self.debug_parts().list(pane);
+                let (max, content) = (self.debug_max_scroll(pane), self.debug_content(pane));
+                if let Some(thumb) = scrollbar_thumb(list, 0.0, content) {
+                    let scroll = scroll_for_thumb(list.y, list.h, thumb.h, y, grab, max);
+                    self.set_debug_scroll(pane, scroll);
+                }
+                self.request_redraw();
+            }
+            Drag::Scrollbar {
                 bar: Scrollbar::Terminal,
                 grab,
             } => self.drag_terminal_scrollbar(y, grab),

@@ -746,7 +746,9 @@ settings-import-failed = Couldn’t import settings: { $error }
 
 settings-page-plugins = Plugins
 settings-plugins-module = Plugins
+settings-debug-module = Debugger
 settings-plugins-module-desc = Use installed plugins for themes, languages, tools and commands.
+settings-debug-module-desc = Breakpoints, stepping and variables through debug adapters, also on SSH hosts, turning the terminal on as well (experimental)
 settings-plugin-install = Add Plugin
 settings-plugin-search = Search Plugins
 settings-plugin-tab-marketplace = Browse

@@ -13,8 +13,12 @@ use crate::{
     problem::{self, Problems},
 };
 
+mod debug;
 mod detect;
 
+pub use debug::DebugConfig;
+use debug::debug_config;
+pub(crate) use debug::{DEBUG, DEBUG_FIELDS};
 use detect::detect_commands;
 pub use detect::python_tool;
 
@@ -63,18 +67,22 @@ pub fn run_configs_path(root: &Path) -> PathBuf {
     root.join(".winc").join("run.json")
 }
 
-/// 读取 `root` 的运行配置，返回可用的配置和遇到的问题。
+/// 一个运行配置文件中可用的运行配置、调试配置和遇到的问题。
+pub type LoadedConfigs = (Vec<RunConfig>, Vec<DebugConfig>, Vec<ConfigProblem>);
+
+/// 读取 `root` 的运行配置和调试配置，返回可用的配置和遇到的问题。
 ///
-/// 文件不存在时两者都为空。单项无效时跳过该项，其余仍可使用。`root` 可以在远端主机上，这时读取
+/// 文件不存在时各项都为空。单项无效时跳过该项，其余仍可使用。`root` 可以在远端主机上，这时读取
 /// 那台主机上的文件，要等待网络。
-pub fn load_run_configs(root: &Path) -> (Vec<RunConfig>, Vec<ConfigProblem>) {
+pub fn load_run_configs(root: &Path) -> LoadedConfigs {
     let path = run_configs_path(root);
     match winc_backend::fs::read_to_string(&path) {
         Ok(text) => parse_run_configs(&path, &text),
-        Err(e) if winc_backend::fs::is_absent(&e) => (Vec::new(), Vec::new()),
+        Err(e) if winc_backend::fs::is_absent(&e) => LoadedConfigs::default(),
         Err(e) => {
             let problem = t!("config-run-read-failed", error = e.to_string());
-            (Vec::new(), vec![ConfigProblem::file(&path, problem)])
+            let problems = vec![ConfigProblem::file(&path, problem)];
+            (Vec::new(), Vec::new(), problems)
         }
     }
 }
@@ -154,21 +162,22 @@ fn template(root: &Path) -> String {
     format!("{{\n  // {note}\n  \"configurations\": [\n{items}\n  ]\n}}\n")
 }
 
-/// 解析运行配置，独立检查每一项的所有字段。
-pub fn parse_run_configs(path: &Path, source: &str) -> (Vec<RunConfig>, Vec<ConfigProblem>) {
+/// 解析运行配置和调试配置，独立检查每一项的所有字段。
+pub fn parse_run_configs(path: &Path, source: &str) -> LoadedConfigs {
     let root = match problem::root(path, source) {
         Ok(root) => root,
-        Err(problems) => return (Vec::new(), problems),
+        Err(problems) => return (Vec::new(), Vec::new(), problems),
     };
     let mut pending = problem::Pending::default();
     let mut problems = pending.root();
     let mut configs: Vec<RunConfig> = Vec::new();
+    let mut debug: Vec<DebugConfig> = Vec::new();
     for (key, value) in root.as_object().into_iter().flatten() {
         let problems = &mut problems.key(key);
-        if key != CONFIGURATIONS {
+        if key != CONFIGURATIONS && key != DEBUG {
             problems.unknown(
                 key,
-                [CONFIGURATIONS],
+                [CONFIGURATIONS, DEBUG],
                 t!("config-run-unsupported-key", key = key.as_str()),
             );
             continue;
@@ -179,19 +188,33 @@ pub fn parse_run_configs(path: &Path, source: &str) -> (Vec<RunConfig>, Vec<Conf
         };
         for (index, item) in items.iter().enumerate() {
             let problems = &mut problems.index(index);
-            let Some(config) = config(item, problems) else {
-                continue;
+            let duplicate = if key == DEBUG {
+                debug_config(item, problems).and_then(|config| {
+                    let same = debug.iter().any(|c| c.name == config.name);
+                    let name = same.then(|| config.name.clone());
+                    if !same {
+                        debug.push(config);
+                    }
+                    name
+                })
+            } else {
+                config(item, problems).and_then(|config| {
+                    let same = configs.iter().any(|c| c.name == config.name);
+                    let name = same.then(|| config.name.clone());
+                    if !same {
+                        configs.push(config);
+                    }
+                    name
+                })
             };
-            if configs.iter().any(|c| c.name == config.name) {
+            if let Some(name) = duplicate {
                 problems
                     .key("name")
-                    .with_value(t!("config-run-duplicate-name", name = config.name.as_str()));
-            } else {
-                configs.push(config)
+                    .with_value(t!("config-run-duplicate-name", name = name));
             }
         }
     }
-    (configs, pending.finish(path, source))
+    (configs, debug, pending.finish(path, source))
 }
 
 fn required(item: &Json, key: &str, problems: &mut Problems) -> Option<String> {

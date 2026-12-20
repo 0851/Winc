@@ -498,6 +498,24 @@ pub enum Action {
     StopConfiguration,
     /// 打开运行配置文件。
     EditRunConfigurations,
+    /// 开始调试，程序停下时继续运行（见 `App::start_debugging`）。
+    StartDebugging,
+    /// 结束调试。
+    StopDebugging,
+    /// 结束调试后以同一个配置重新开始。
+    RestartDebugging,
+    /// 暂停正在调试的程序。
+    PauseDebugging,
+    /// 单步跳过。
+    StepOver,
+    /// 单步进入。
+    StepInto,
+    /// 单步跳出。
+    StepOut,
+    /// 切换光标所在行的断点。
+    ToggleBreakpoint,
+    /// 在辅助栏中显示调试面板。
+    ShowDebugPanel,
     /// 发送 `.http` 文件中光标所在的请求（见 `App::send_http_request`）。
     SendHttpRequest,
     ClearTerminal,
@@ -567,6 +585,8 @@ pub enum Module {
     Lsp,
     /// 插件模块。
     Plugins,
+    /// 调试模块。
+    Debug,
 }
 
 impl Action {
@@ -720,6 +740,7 @@ impl Action {
             | FoldLevel6
             | FoldLevel7
             | ToggleBookmark
+            | ToggleBreakpoint
             | NextBookmark
             | PreviousBookmark
             | ListBookmarks

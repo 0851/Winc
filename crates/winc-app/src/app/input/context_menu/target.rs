@@ -183,6 +183,8 @@ pub enum MenuTarget {
     LspActions,
     /// 终端面板标签栏上的运行配置列表。
     RunConfigs,
+    /// 调试面板工具栏上的调试配置名：选择配置。
+    DebugConfigs,
     /// 终端面板标签栏上可选的 shell。
     TerminalShells,
     /// 弹出菜单时的仓库和选区，后续刷新不改变命令目标。

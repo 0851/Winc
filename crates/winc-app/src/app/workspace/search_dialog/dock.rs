@@ -32,9 +32,7 @@ impl App {
     /// 打开辅助标签所在的面板，显示列出的结果标签，焦点放进结果列表。
     fn reveal_result_tab(&mut self) {
         let dock = self.aux_tab_dock(crate::app::AuxTab::Result(self.search_dialog.pinned));
-        if self.aux_tab_dock(crate::app::AuxTab::Outline) == dock {
-            self.panels.outline.in_panel = false;
-        }
+        self.yield_aux_panel(dock);
         self.reveal_aux_panel(dock);
         self.search_dialog.in_panel = true;
         self.set_focus(Focus::SearchDock);

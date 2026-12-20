@@ -5,6 +5,7 @@
 //! [`Action`](winc_keymap::Action)，或直接修改状态。
 
 pub(crate) mod animation;
+pub(crate) mod debug;
 pub(crate) mod diff;
 pub(crate) mod editor;
 mod fields;
@@ -323,6 +324,10 @@ pub enum UserEvent {
     ToolChoice(Box<ToolAnswer>),
     /// 确认框中同意运行参数所指的运行配置。
     RunApproved(Box<terminal::run::RunEntry>),
+    /// 调试适配器有消息等待处理。
+    Debug,
+    /// 确认框中同意按参数所指的调试配置开始调试。
+    DebugApproved(Box<debug::DebugEntry>),
     /// 提示框中回答了是否信任 Git 仓库（第一个参数）指纹为第二个参数的配置。
     GitTrust(PathBuf, u64, bool),
     /// 已取得用户 shell 的环境，格式化工具在其 `PATH` 中查找。
@@ -938,6 +943,8 @@ pub struct App {
     pub(crate) terminal: terminal::TerminalPanel,
     /// 当前目录的运行配置。
     pub(crate) run: terminal::run::RunConfigs,
+    /// 调试会话和调试面板（调试模块）。
+    pub(crate) debug: debug::Debugger,
     /// 远端目录的项目配置（排除规则和格式化设置）。
     pub(crate) remote_projects: workspace::exclude::RemoteProjects,
     /// 当前生效的配置。

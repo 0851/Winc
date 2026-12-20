@@ -625,6 +625,45 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["workbench.action.debug.stop"],
     ),
     (EditRunConfigurations, &["editRunConfigurations"], &[]),
+    (
+        StartDebugging,
+        &["Debug", "DebugClass", "Resume"],
+        &[
+            "workbench.action.debug.start",
+            "workbench.action.debug.continue",
+        ],
+    ),
+    (
+        RestartDebugging,
+        &["Rerun"],
+        &["workbench.action.debug.restart"],
+    ),
+    (
+        PauseDebugging,
+        &["Pause"],
+        &["workbench.action.debug.pause"],
+    ),
+    (
+        StepOver,
+        &["StepOver"],
+        &["workbench.action.debug.stepOver"],
+    ),
+    (
+        StepInto,
+        &["StepInto"],
+        &["workbench.action.debug.stepInto"],
+    ),
+    (StepOut, &["StepOut"], &["workbench.action.debug.stepOut"]),
+    (
+        ToggleBreakpoint,
+        &["ToggleLineBreakpoint"],
+        &["editor.debug.action.toggleBreakpoint"],
+    ),
+    (
+        ShowDebugPanel,
+        &["ActivateDebugToolWindow"],
+        &["workbench.view.debug"],
+    ),
     (RunCurrentFile, &[], &["python.execInTerminal"]),
     (SelectPythonInterpreter, &[], &["python.setInterpreter"]),
     (

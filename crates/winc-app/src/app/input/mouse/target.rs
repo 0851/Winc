@@ -376,7 +376,7 @@ impl App {
             },
             Target::ChangeMark(hunk) => Hover::ChangeMark(hunk),
             Target::Editor if let Some(hit) = self.inlay_hit(x, y) => Hover::Inlay(hit.spot),
-            Target::Editor | Target::Gutter | Target::CombinedBody
+            Target::Editor | Target::Gutter | Target::CombinedBody | Target::Breakpoint(_)
                 if let Some(index) = self
                     .hits
                     .lsp_diagnostics
@@ -387,6 +387,7 @@ impl App {
             }
             Target::CombinedBody => Hover::None,
             Target::Gutter => Hover::Gutter,
+            Target::Breakpoint(line) => Hover::Breakpoint(line),
             Target::TerminalDivider(dock) => Hover::TerminalDivider(dock),
             Target::GitPanel(hit) => Hover::GitPanel(hit),
             Target::OutlineDivider => Hover::OutlineDivider,
@@ -586,6 +587,7 @@ impl App {
                     | Scrollbar::GitPanel
                     | Scrollbar::Outline
                     | Scrollbar::LogBranches
+                    | Scrollbar::Debug(_)
             )
         };
         if let Some((bar, grab)) = self.scrollbar_at(x, y).filter(|(bar, _)| side(*bar))
@@ -815,6 +817,9 @@ impl App {
         {
             return Target::HttpRun(line);
         }
+        if let Some(line) = self.breakpoint_slot_at(x, y) {
+            return Target::Breakpoint(line);
+        }
         if self.editor.active.is_some()
             && self.active_shows_text()
             && l.gutter.contains(x, y)
@@ -961,6 +966,15 @@ impl App {
                 let content = self.outline_max_scroll() + list.h;
                 let thumb = scrollbar_thumb(list, self.panels.outline.scroll, content)?;
                 return Some((Scrollbar::Outline, grab(y, thumb.y, thumb.h)));
+            }
+        }
+        // 调试面板的三个列表。
+        if let Some(pane) = self.debug_pane_at(x, y) {
+            let list = self.debug_parts().list(pane);
+            if x >= list.right() - SCROLLBAR_HIT {
+                let (scroll, content) = (self.debug_scroll(pane), self.debug_content(pane));
+                let thumb = scrollbar_thumb(list, scroll, content)?;
+                return Some((Scrollbar::Debug(pane), grab(y, thumb.y, thumb.h)));
             }
         }
         // 提交视图中提交历史一组的各行。
@@ -1311,6 +1325,8 @@ pub(super) enum Target {
     HttpRun(usize),
     /// 行号栏（包含折叠箭头）。
     Gutter,
+    /// 行号栏左侧设置断点的位置，参数是行（从 0 起）。
+    Breakpoint(usize),
     /// 日志详情中的文字。
     LogText,
     Editor,

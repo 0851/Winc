@@ -281,6 +281,7 @@ config-language-suggest = Unknown language “{ $language }”. Did you mean “
 config-format-command-type = { $name } must be a command string or false
 config-run-required = { $name } must be a non-empty string without NUL characters
 config-run-string = { $name } must contain only strings without NUL characters
+config-debug-request = { $name } must be “launch” or “attach”
 config-run-entry = “{ $name }” · { $message }
 config-problems = Configuration problems ({ $count })
 config-open = Open
