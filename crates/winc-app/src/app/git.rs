@@ -159,10 +159,10 @@ struct Refs {
     history: Option<winc_editor::git::RecentHistory>,
 }
 
-/// 读取分支和改动数的位置数上限（个）。
+/// 读取各位置的分支和改动数时，每读完多少个位置写入一次结果（个）。
 ///
-/// 每个位置运行一次 `git status`；该上限避免包含大量仓库的目录在后台占用过多进程。
-const SUMMARY_REPOSITORIES: usize = 32;
+/// 各位置逐个读取，同时只运行一个 `git` 进程；仓库很多时先读完的位置不必等待其余位置。
+const SUMMARY_BATCH: usize = 32;
 
 /// 后台仓库扫描的结果。
 struct ScannedRepositories {
@@ -965,7 +965,7 @@ impl App {
                             listed = true;
                         }
                         // 只有工作树列表变动、提交视图正在展示其他仓库、或位置选择器打开时才扫描
-                        // 其他位置；避免单仓库视图下每次 `.git` 变动都串行扫描多达 32 个工作树。
+                        // 其他位置；避免单仓库视图下每次 `.git` 变动都串行扫描所有工作树。
                         if listed
                             || (self.commit_shows_others() && self.commit_shown())
                             || self.picker_lists_locations()

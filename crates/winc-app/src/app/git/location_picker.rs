@@ -17,7 +17,7 @@ use crate::app::input::palette::{needle, rate};
 use crate::app::{App, Focus, GitAnchor, UserEvent};
 
 use super::worktree::worktree_name;
-use super::{Cancel, SUMMARY_REPOSITORIES};
+use super::{Cancel, SUMMARY_BATCH};
 
 /// 一个可以工作的位置：只有一个工作树的仓库，或者仓库里的一个工作树。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -379,7 +379,7 @@ impl App {
     ///
     /// 只有一个位置时不读取。
     ///
-    /// 最多读 [`SUMMARY_REPOSITORIES`] 个位置。
+    /// 每读完 [`SUMMARY_BATCH`] 个位置写入一次结果。
     pub(in crate::app) fn git_read_summaries(&mut self) {
         if let Some(cancel) = self.git.summaries_running.take() {
             cancel.cancel();
@@ -398,11 +398,12 @@ impl App {
         let current = self.git.root.clone();
         // 其他仓库的增删行数只在提交视图列出这些仓库时用到；位置选择器也读这些状态，但不显示。
         let count_lines = self.git_line_counts_shown() && self.commit_shows_others();
+        let proxy = self.link.proxy.clone();
         self.spawn_git(UserEvent::GitStatus, move |tool| {
             let Ok(git) = tool else {
                 return;
             };
-            // 各仓库的状态读完后一次写入，列表只重排一次；中途取消时丢弃，避免写回已移除仓库的缓存。
+            // 各仓库的状态成批写入，减少列表重排的次数；中途取消时丢弃，避免写回已移除仓库的缓存。
             let mut read: Vec<(PathBuf, Status)> = Vec::new();
             let flush = |read: Vec<(PathBuf, Status)>| {
                 if cancel.is_cancelled() || read.is_empty() {
@@ -412,7 +413,6 @@ impl App {
                 summaries.extend(read);
                 version.fetch_add(1, std::sync::atomic::Ordering::Release);
             };
-            let mut left = SUMMARY_REPOSITORIES;
             'repositories: for root in repositories {
                 let trees = git.worktrees(&root, &cancel).unwrap_or_default();
                 let paths: Vec<PathBuf> = if trees.is_empty() {
@@ -456,16 +456,21 @@ impl App {
                         .insert(root, trees);
                 }
                 for path in paths {
-                    if cancel.is_cancelled() || left == 0 {
+                    if cancel.is_cancelled() {
                         break 'repositories;
                     }
-                    left -= 1;
                     if let Ok(mut status) = git.status(&path, &cancel) {
                         // 当前仓库的行数另行统计（见 `line_counts` 模块），这里只统计其他位置。
                         if count_lines && current.as_ref() != Some(&path) {
                             status.line_counts = git.line_counts(&path, &status, &cache, &cancel);
                         }
                         read.push((path, status));
+                    }
+                    if read.len() >= SUMMARY_BATCH {
+                        flush(std::mem::take(&mut read));
+                        if let Some(proxy) = &proxy {
+                            let _ = proxy.send_event(UserEvent::GitStatus);
+                        }
                     }
                 }
             }
