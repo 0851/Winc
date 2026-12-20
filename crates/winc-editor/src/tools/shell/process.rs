@@ -517,7 +517,7 @@ pub fn capture_background(
                 (Err(error), _) => error.to_string(),
             };
             let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
-            let text = String::from_utf8_lossy(last.bytes.make_contiguous());
+            let text = winc_backend::local::decode_console_output(last.bytes.make_contiguous());
             let text = text.trim();
             Some(if text.is_empty() {
                 reason

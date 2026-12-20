@@ -1051,7 +1051,11 @@ impl Formatter {
             )));
         }
 
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = if place.is_none() && !winc_backend::is_remote(&plan.file) {
+            winc_backend::local::decode_console_output(&output.stderr)
+        } else {
+            String::from_utf8_lossy(&output.stderr)
+        };
         let name = display_name(&plan.file);
         let transcript = || build_transcript(&tool, &args, &name, output.status, &stderr);
         // ESLint 不直接输出修复后的内容，见 `eslint_output`。仍有无法自动修复的问题时退出码是 1，

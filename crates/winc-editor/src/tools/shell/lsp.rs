@@ -383,7 +383,7 @@ impl Shell {
             Err(error) => return VersionCheck::Failed(error.to_string()),
         };
         let line = |bytes: &[u8]| {
-            let text = String::from_utf8_lossy(bytes);
+            let text = winc_backend::local::decode_console_output(bytes);
             let line = text.lines().map(str::trim).find(|line| !line.is_empty());
             line.map(str::to_owned)
         };
