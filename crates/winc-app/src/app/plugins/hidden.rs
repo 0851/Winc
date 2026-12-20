@@ -122,6 +122,8 @@ pub(in crate::app) enum Hidden {
     OtherPane,
     /// 状态栏已隐藏。
     StatusBarOff,
+    /// 侧栏没有显示文件视图。
+    SidebarOff,
 }
 
 /// 返回插件未开启的原因，插件已开启时为 `None`。
@@ -326,6 +328,7 @@ impl App {
             Hidden::NoRoom => t!("settings-plugin-hidden-no-room").to_owned(),
             Hidden::OtherPane => t!("settings-plugin-hidden-other-pane").to_owned(),
             Hidden::StatusBarOff => t!("settings-plugin-hidden-status-bar").to_owned(),
+            Hidden::SidebarOff => t!("settings-plugin-hidden-sidebar").to_owned(),
         }
     }
 }

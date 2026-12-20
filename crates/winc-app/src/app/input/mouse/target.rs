@@ -128,6 +128,7 @@ impl App {
         client.extend(self.hits.merge.iter().map(|(r, _)| *r));
         client.extend(self.hits.crumbs.iter().map(|(r, _)| *r));
         client.extend(self.hits.status.iter().map(|(r, _)| *r));
+        client.extend(self.hits.plugin_sidebar.iter().map(|(r, _)| *r));
         client.extend(self.hits.notices.iter().map(|hit| hit.card));
         client.extend(
             [

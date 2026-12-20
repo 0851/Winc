@@ -52,6 +52,37 @@ pub(super) fn draw_toolbar(app: &App, frame: &mut Frame<'_>) {
     draw_placed_buttons(app, frame, ButtonLocation::Toolbar, bar);
 }
 
+/// 返回文件树标题行上全部插件按钮占的宽度，含各按钮右侧的间隔。
+pub(super) fn sidebar_buttons_width(app: &App) -> f32 {
+    (app.visible_plugin_buttons(ButtonLocation::Sidebar).iter())
+        .map(|button| button.width.max(BUTTON_SMALL) + BUTTON_GAP)
+        .sum()
+}
+
+/// 在文件树标题行 `header` 中 `left` 与 `right` 之间从右向左绘制插件按钮，放不下的不显示，返回
+/// 各按钮的区域。
+pub(super) fn draw_sidebar_buttons(
+    app: &App,
+    frame: &mut Frame<'_>,
+    header: Rect,
+    (left, mut right): (f32, f32),
+) -> Vec<(Rect, usize)> {
+    let location = ButtonLocation::Sidebar;
+    let mut hits = Vec::new();
+    for button in app.visible_plugin_buttons(location) {
+        let width = button.width.max(BUTTON_SMALL);
+        if right - width < left {
+            break;
+        }
+        let y = header.y + (header.h - BUTTON_SMALL) / 2.0;
+        let rect = Rect::new(right - width, y, width, BUTTON_SMALL);
+        draw(app, frame, location, button, rect, header);
+        right = rect.x - BUTTON_GAP;
+        hits.push((rect, button.index));
+    }
+    hits
+}
+
 /// 绘制内置按钮 `button`：出现、消失时图标和底色随比例淡入淡出，图标随之缩放。
 fn draw_builtin(app: &App, frame: &mut Frame<'_>, button: &BuiltinButton, rect: Rect, clip: Rect) {
     let p = &*app.palette;

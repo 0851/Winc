@@ -1262,8 +1262,8 @@
           "minLength": 1
         },
         "where": {
-          "description": "Bar that shows the button. The plugin toolbar is below the tab bar and appears when the active document has at least one visible toolbar button.",
-          "enum": ["tabBar", "statusBar", "toolbar"]
+          "description": "Bar that shows the button. The plugin toolbar is below the tab bar and appears when the active document has at least one visible toolbar button. The sidebar shows its buttons above the file tree, also when no document is open.",
+          "enum": ["tabBar", "statusBar", "toolbar", "sidebar"]
         },
         "title": {
           "description": "Button text and tooltip.",
