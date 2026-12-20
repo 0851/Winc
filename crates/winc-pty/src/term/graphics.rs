@@ -752,16 +752,8 @@ impl Emulator {
             alt: self.alt,
             line,
             col: start_col as u16,
-            cols: if params.cols > 0 {
-                params.cols
-            } else {
-                cols as u16
-            },
-            rows: if params.rows > 0 {
-                params.rows
-            } else {
-                rows as u16
-            },
+            cols: u16::try_from(cols).unwrap_or(u16::MAX),
+            rows: u16::try_from(rows).unwrap_or(u16::MAX),
             fit_cells: params.cols > 0 || params.rows > 0,
             src_x: params.src_x,
             src_y: params.src_y,
