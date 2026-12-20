@@ -113,7 +113,11 @@ impl Formatter {
                     other => map_run_error(other, &tool, job.timeout),
                 })?;
 
-        let stderr = String::from_utf8_lossy(&stderr_bytes);
+        let stderr = if place.is_none() {
+            winc_backend::local::decode_console_output(&stderr_bytes)
+        } else {
+            String::from_utf8_lossy(&stderr_bytes)
+        };
         let name = display_name(&plan.file);
         let transcript = || build_transcript(&tool, &args, &name, status, &stderr);
 

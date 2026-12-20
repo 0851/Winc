@@ -913,8 +913,10 @@ pub const MINIMAP_ROW: f32 = 2.0;
 /// 滚动条滑块的活动范围在轨道两端各让出的距离（逻辑像素）：滑块贴着卡片的边，到头时不能
 /// 伸出卡片的圆角（圆角半径 10，离边 1 像素处要往里收约 6 像素）。
 pub const SCROLLBAR_END: f32 = 6.0;
-/// 滚动条滑块的粗细（逻辑像素）。
+/// 滚动条滑块平时的粗细（逻辑像素）。
 pub const SCROLLBAR_THUMB: f32 = 6.0;
+/// 滚动条滑块悬停或拖动时的粗细（逻辑像素）：在 [`SCROLLBAR_HIT`] 热区内向内侧加宽。
+pub const SCROLLBAR_THUMB_ACTIVE: f32 = 9.0;
 /// 滑块离卡片边缘的距离（逻辑像素）：紧贴着卡片的右边（水平滚动条是下边），只留一线。
 pub const SCROLLBAR_INSET: f32 = 1.0;
 /// 加载图标每秒旋转的圈数（圈）。

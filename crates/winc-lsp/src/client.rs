@@ -252,10 +252,10 @@ impl Client {
         events
     }
 
-    /// 返回目前保留的标准错误末尾。无效的 UTF-8 字节以替代字符显示。
+    /// 返回目前保留的标准错误末尾。优先按 UTF-8 解析，Windows 上非 UTF-8 行按系统代码页回退。
     pub fn stderr(&self) -> String {
         let bytes: Vec<_> = lock(&self.shared.log).iter().copied().collect();
-        String::from_utf8_lossy(&bytes).into_owned()
+        decode_stderr(&bytes)
     }
 
     /// 返回已启动的服务器进程号，供后台采样使用。
@@ -682,6 +682,84 @@ fn wait_timeout<'a, T>(
         .wait_timeout(guard, duration)
         .unwrap_or_else(PoisonError::into_inner)
         .0
+}
+
+/// 解码语言服务器标准错误日志：优先按 UTF-8 解析；Windows 上非 UTF-8 行按 OEM/ANSI 代码页
+/// 回退，按行处理以避免环形截断落在多字节字符中间时整块回退。
+#[cfg_attr(windows, allow(unsafe_code))]
+fn decode_stderr(bytes: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_owned();
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Globalization::{
+            CP_ACP, CP_OEMCP, CP_UTF8, GetACP, GetOEMCP, MB_ERR_INVALID_CHARS, MultiByteToWideChar,
+        };
+
+        let decode_cp = |chunk: &[u8], codepage: u32| -> Option<String> {
+            let len = i32::try_from(chunk.len()).ok()?;
+            // SAFETY: `chunk.as_ptr()` 在 `len` 字节内有效，输出指针为 null 且长度为 0 时仅查询所需宽字符数。
+            let needed = unsafe {
+                MultiByteToWideChar(
+                    codepage,
+                    MB_ERR_INVALID_CHARS,
+                    chunk.as_ptr(),
+                    len,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            };
+            if needed <= 0 {
+                return None;
+            }
+            let mut wide = vec![0u16; needed as usize];
+            // SAFETY: `chunk` 在 `len` 字节内有效，`wide` 已分配 `needed` 个 `u16` 元素可写入。
+            let written = unsafe {
+                MultiByteToWideChar(
+                    codepage,
+                    MB_ERR_INVALID_CHARS,
+                    chunk.as_ptr(),
+                    len,
+                    wide.as_mut_ptr(),
+                    needed,
+                )
+            };
+            if written <= 0 {
+                return None;
+            }
+            wide.truncate(written as usize);
+            String::from_utf16(&wide).ok()
+        };
+        // SAFETY: `GetOEMCP` 不接受指针参数，仅读取系统 OEM 代码页编号。
+        let oem = unsafe { GetOEMCP() };
+        // SAFETY: `GetACP` 不接受指针参数，仅读取系统 ANSI 代码页编号。
+        let acp = unsafe { GetACP() };
+        let mut out = String::with_capacity(bytes.len());
+        for chunk in bytes.split_inclusive(|&b| b == b'\n') {
+            if let Ok(text) = std::str::from_utf8(chunk) {
+                out.push_str(text);
+                continue;
+            }
+            let decoded = (oem != CP_UTF8)
+                .then(|| decode_cp(chunk, CP_OEMCP))
+                .flatten()
+                .or_else(|| {
+                    (acp != CP_UTF8 && acp != oem)
+                        .then(|| decode_cp(chunk, CP_ACP))
+                        .flatten()
+                });
+            match decoded {
+                Some(text) => out.push_str(&text),
+                None => out.push_str(&String::from_utf8_lossy(chunk)),
+            }
+        }
+        out
+    }
+    #[cfg(not(windows))]
+    {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
 }
 
 #[cfg(test)]

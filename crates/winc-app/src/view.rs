@@ -1159,14 +1159,20 @@ fn draw_scrollbar(
     look
 }
 
-/// 绘制滚动条的滑块：宽 6 逻辑像素（`SCROLLBAR_THUMB`）的细条，颜色和不透明度按 `look`。
-///
-/// 鼠标位于滑块的可点击区域内或滑块正在被拖动时颜色加深；宽度不随颜色变化，鼠标进出时
-/// 滑块宽度保持一致。
+/// 绘制滚动条的滑块：平时宽 6 逻辑像素（`SCROLLBAR_THUMB`），悬停或拖动时随 `look.heat`
+/// 向内侧平滑加宽至 `SCROLLBAR_THUMB_ACTIVE`（9 逻辑像素），仍在 `SCROLLBAR_HIT` 热区内。
 fn draw_thumb(frame: &mut Frame<'_>, p: &Palette, thumb: Rect, look: ThumbLook) {
-    if look.opacity > 0.0 {
-        frame.rounded(thumb, 3.0, look.color(p.scrollbar, p.scrollbar_active));
+    if look.opacity <= 0.0 {
+        return;
     }
+    let grow = (winc_theme::SCROLLBAR_THUMB_ACTIVE - winc_theme::SCROLLBAR_THUMB) * look.heat;
+    let thumb = if thumb.w <= thumb.h {
+        Rect::new(thumb.x - grow, thumb.y, thumb.w + grow, thumb.h)
+    } else {
+        Rect::new(thumb.x, thumb.y - grow, thumb.w, thumb.h + grow)
+    };
+    let radius = (winc_theme::SCROLLBAR_THUMB + grow) / 2.0;
+    frame.rounded(thumb, radius, look.color(p.scrollbar, p.scrollbar_active));
 }
 
 /// 把字号为 `size` 的界面文本截短到 `max`（逻辑像素）以内，超出时从末尾截断并接上「…」。
