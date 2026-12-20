@@ -187,7 +187,9 @@ impl App {
         let xim_handled = false;
 
         if xim_handled {
-            self.ime.allowed = Some(allowed);
+            // 保持 winit 侧缓存为空：若 XIM 连接中途断开并回退到 winit，下一帧会重新启用并定位。
+            self.ime.allowed = None;
+            self.ime.last_area = None;
             if !allowed {
                 if !self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty() {
                     self.request_redraw();

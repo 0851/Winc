@@ -210,10 +210,6 @@ pub(super) fn draw_line(
     let mut chars: Vec<char> = Vec::new();
     for (part, &Paint { fg, shape, .. }) in parts.iter().zip(&styles) {
         let attrs = part.style.attrs;
-        if ligatures {
-            chars.clear();
-            chars.extend(part.text.chars());
-        }
         let mut font = Font::new(TERMINAL_FONT, size);
         if attrs.has(Attrs::BOLD) {
             font = font.bold();
@@ -241,6 +237,10 @@ pub(super) fn draw_line(
                     clip,
                 );
             } else {
+                if ligatures {
+                    chars.clear();
+                    chars.extend(part.text.chars());
+                }
                 for (c, w) in cells(part.text) {
                     index += 1;
                     let rest = &part.text[offset..];
