@@ -11,7 +11,7 @@ impl App {
         let old = std::mem::replace(&mut self.config, config);
         let new = &self.config;
         if old.keymap != new.keymap || old.shortcuts != new.shortcuts {
-            for problem in crate::keymap::install_from(new) {
+            for problem in winc_keymap::install_from(new) {
                 eprintln!("winc: {problem}");
             }
             self.keymap_changed();
@@ -297,8 +297,8 @@ impl App {
             self.settings.local_readme_cache.clear();
             self.ensure_market_detail();
             if self.settings.open
-                && self.settings.selected.page() == crate::layout::SettingsPage::Plugins
-                && self.settings.listed.plugin_tab == crate::layout::PluginTab::Installed
+                && self.settings.selected.page() == winc_layout::SettingsPage::Plugins
+                && self.settings.listed.plugin_tab == winc_layout::PluginTab::Installed
             {
                 self.ensure_local_plugin_readme(self.settings.listed.selected_installed);
             }

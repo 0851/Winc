@@ -193,7 +193,7 @@ pub fn shortcut_menu(has_keys: bool, customized: bool) -> Vec<MenuEntry> {
 /// 返回「键位方案」菜单的菜单项：各方案，从本机找到的 `sources` 处编辑器导入，以及恢复全部
 /// 默认（`customized` 表示改过快捷键，否则不可选）。
 pub fn keymap_menu(sources: usize, customized: bool) -> Vec<MenuEntry> {
-    let mut entries: Vec<MenuEntry> = (crate::keymap::Preset::ALL.into_iter())
+    let mut entries: Vec<MenuEntry> = (winc_keymap::Preset::ALL.into_iter())
         .map(|preset| MenuEntry::Item(MenuCommand::KeymapPreset(preset), true))
         .collect();
     entries.push(MenuEntry::Separator);
@@ -1070,7 +1070,7 @@ pub(in crate::app) fn menu_below(button: Rect) -> (f32, f32) {
 }
 
 /// 「导入主题」菜单：先是选择文件，再按扩展分组列出找到的可导入主题。
-pub(super) fn import_theme_menu(sources: &[crate::theme::vscode::Source]) -> Vec<MenuEntry> {
+pub(super) fn import_theme_menu(sources: &[winc_theme::vscode::Source]) -> Vec<MenuEntry> {
     let mut entries = vec![MenuEntry::Item(MenuCommand::ImportThemeFile, true)];
     let mut offset = 0;
     for group in sources.chunk_by(|a, b| a.extension == b.extension) {

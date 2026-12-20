@@ -138,7 +138,7 @@ pub enum MenuTarget {
     /// 状态栏中一个文档的只读标记。
     ReadOnly(DocumentId),
     /// 「快捷键」页中的一行。
-    Shortcut(crate::keymap::RowId),
+    Shortcut(winc_keymap::RowId),
     /// 「外观」页中深色（`true`）或浅色主题列表里第几个用户主题的缩略图。
     ThemeFile(bool, usize),
     /// 外观设置中的 VS Code 配色来源菜单。

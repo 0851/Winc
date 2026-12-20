@@ -26,10 +26,10 @@ use crate::app::terminal::{
     BAND_X, BlockHit, Dock, FIND_OPTIONS_MIN, FindPart, HeaderHit, TabEnd, TermTab, ViewRow,
     format_duration, header_height, tab_inset,
 };
-use crate::theme::{BUTTON, BUTTON_GAP, BUTTON_SMALL, RADIUS_TAB, TOGGLE_W, readable};
+use winc_theme::{BUTTON, BUTTON_GAP, BUTTON_SMALL, RADIUS_TAB, TOGGLE_W, readable};
 
 /// 标签栏上一个标签的高度（逻辑像素），与编辑区的标签相同。
-const TAB_H: f32 = crate::theme::TAB_HEIGHT;
+const TAB_H: f32 = winc_theme::TAB_HEIGHT;
 /// 标签左内边距（逻辑像素），与编辑区标签相同。
 pub(super) const TAB_PAD_X: f32 = 10.0;
 /// 状态点的直径（逻辑像素），与编辑区标签的未保存圆点相同。
@@ -727,7 +727,7 @@ fn draw_sticky(
         None => {
             // 命令行还没取到时用块里记的命令，字体与取到后的一行相同，不在两者之间跳变。
             let text = format!("$ {}", block.text);
-            let font = Font::new(crate::theme::TERMINAL_FONT, app.fonts.terminal);
+            let font = Font::new(winc_theme::TERMINAL_FONT, app.fonts.terminal);
             frame.text(font, (grid.x, baseline), &text, p.text_muted, clip);
         }
     }

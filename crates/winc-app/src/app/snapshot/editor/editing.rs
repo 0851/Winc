@@ -71,7 +71,7 @@ fn auto_save_writes_on_switching_tabs_and_leaving_the_window() {
     assert!(notice.contains("已从磁盘上删除"), "{notice}");
     app.auto_save(&ids);
     assert!(app.notices.is_empty());
-    assert!(app.run_action(crate::keymap::Action::Save));
+    assert!(app.run_action(winc_keymap::Action::Save));
     assert!(b.exists());
 
     // 从未保存的新文档不自动保存：该文档没有路径，且自动保存不会弹出「另存为」。

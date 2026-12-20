@@ -186,7 +186,7 @@ impl App {
         let share = self.motion.module_fx.preview.share(present);
         let l = &mut self.layout;
         l.preview = Rect::default();
-        let full = crate::layout::PREVIEW_GROUP_W;
+        let full = winc_layout::PREVIEW_GROUP_W;
         if share <= 0.0 || l.tabs.w < full * 2.0 {
             return;
         }

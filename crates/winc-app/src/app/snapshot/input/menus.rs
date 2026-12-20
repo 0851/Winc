@@ -2,7 +2,7 @@
 //! 删除后标签的取舍、有未保存修改时的保存提示，以及「全部保存」。
 
 use super::*;
-use crate::keymap::Action;
+use winc_keymap::Action;
 
 #[test]
 fn closing_unsaved_tabs_asks_save_discard_or_cancel() {

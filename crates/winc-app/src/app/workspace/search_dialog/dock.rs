@@ -221,7 +221,7 @@ impl App {
         let top = card.y + crate::app::terminal::header_height(card);
         let body = Rect::new(card.x, top, card.w, (card.bottom() - top).max(0.0));
         use crate::app::{PICKER_PAD, PICKER_TEXT_X};
-        use crate::theme::{BAR_HEIGHT, BUTTON_GAP, BUTTON_SMALL};
+        use winc_theme::{BAR_HEIGHT, BUTTON_GAP, BUTTON_SMALL};
         let summary = Rect::new(body.x, body.y, body.w, BAR_HEIGHT);
         let side = BUTTON_SMALL;
         let square = |right: f32| {

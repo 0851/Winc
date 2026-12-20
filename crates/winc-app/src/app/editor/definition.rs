@@ -20,7 +20,7 @@ use winc_syntax::{Language, Token};
 
 use super::*;
 use crate::app::lsp::LspSource;
-use crate::layout::SidebarView;
+use winc_layout::SidebarView;
 
 /// 协议位置及其来源，打开目标文档后按约定的编码换算为字符偏移。
 #[derive(Debug, Clone)]

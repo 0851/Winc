@@ -86,8 +86,8 @@ fn a_project_file_opens_its_folders_and_records_changes() {
         .row_of(&docs)
         .unwrap();
     let tree = app.layout.tree;
-    let from_y = tree.y + (extra_row as f32 + 0.5) * crate::theme::TREE_ROW;
-    let to_y = tree.y + (docs_row as f32 + 0.1) * crate::theme::TREE_ROW;
+    let from_y = tree.y + (extra_row as f32 + 0.5) * winc_theme::TREE_ROW;
+    let to_y = tree.y + (docs_row as f32 + 0.1) * winc_theme::TREE_ROW;
     let x = tree.x + 24.0;
     app.panels.tree.drag = Some(crate::app::TreeDrag::new(
         app.editor.workspace.as_ref().unwrap(),

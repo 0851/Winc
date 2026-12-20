@@ -5,8 +5,8 @@ use winc_i18n::t;
 
 use crate::app::App;
 use crate::app::terminal::HeaderHit;
-use crate::keymap::Action;
-use crate::layout::with_key;
+use winc_keymap::Action;
+use winc_layout::with_key;
 
 /// 返回终端面板标题行上 `hit` 处的悬停提示（按钮矩形和提示文本）；没有提示时返回 `None`。
 pub(super) fn header_tip(app: &App, hit: HeaderHit) -> Option<(Rect, String)> {

@@ -74,7 +74,7 @@ use super::unusable;
 use crate::app::input::context_menu::{MenuButton, MenuCommand, MenuTarget, menu_below};
 use crate::app::{AlertButton, App, Focus, GitAnchor, UserEvent};
 use crate::field::TextField;
-use crate::theme::{BUTTON_GAP, SIDEBAR_GAP, SIDEBAR_HEADER, SIDEBAR_LIST_GAP, TOP_BAR_END};
+use winc_theme::{BUTTON_GAP, SIDEBAR_GAP, SIDEBAR_HEADER, SIDEBAR_LIST_GAP, TOP_BAR_END};
 
 /// 列表一行的高度（逻辑像素），取侧栏列表统一的行高。
 pub(crate) const COMMIT_ROW: f32 = 24.0;
@@ -1111,10 +1111,10 @@ impl Default for CommitState {
 
 impl App {
     /// 当前能用的侧栏视图：文件、搜索，Git 模块开着且目录在仓库里时再加提交。
-    pub(crate) fn sidebar_views(&self) -> Vec<crate::layout::SidebarView> {
-        let mut views = crate::layout::BASE_VIEWS.to_vec();
+    pub(crate) fn sidebar_views(&self) -> Vec<winc_layout::SidebarView> {
+        let mut views = winc_layout::BASE_VIEWS.to_vec();
         if self.git.root.is_some() {
-            views.push(crate::layout::SidebarView::Commit);
+            views.push(winc_layout::SidebarView::Commit);
         }
         views
     }
@@ -1122,8 +1122,8 @@ impl App {
     /// 顶栏里各视图切换图标的位置。
     ///
     /// 「提交」一段出现、消失途中按比例变窄，消失途中也还在。
-    pub(crate) fn sidebar_tabs(&self) -> Vec<(Rect, crate::layout::SidebarView)> {
-        use crate::layout::SidebarView;
+    pub(crate) fn sidebar_tabs(&self) -> Vec<(Rect, winc_layout::SidebarView)> {
+        use winc_layout::SidebarView;
         let mut views = self.sidebar_views();
         if !views.contains(&SidebarView::Commit) && self.view_tab_share(SidebarView::Commit) > 0.0 {
             views.push(SidebarView::Commit);
@@ -1132,13 +1132,13 @@ impl App {
             .into_iter()
             .map(|v| (v, self.view_tab_share(v)))
             .collect();
-        crate::layout::view_tabs(self.layout.sidebar_button, self.layout.sidebar, &views)
+        winc_layout::view_tabs(self.layout.sidebar_button, self.layout.sidebar, &views)
     }
 
     /// 视图 `view` 那一段的显示比例：「提交」一段出现、消失途中小于 1。
-    pub(crate) fn view_tab_share(&self, view: crate::layout::SidebarView) -> f32 {
+    pub(crate) fn view_tab_share(&self, view: winc_layout::SidebarView) -> f32 {
         match view {
-            crate::layout::SidebarView::Commit => self
+            winc_layout::SidebarView::Commit => self
                 .motion
                 .module_fx
                 .commit_tab
@@ -1148,9 +1148,9 @@ impl App {
     }
 
     /// 侧栏视图切换中 `view` 一段图标的不透明度，0 到 1；只有「提交」一段会出现、消失。
-    pub(crate) fn view_tab_opacity(&self, view: crate::layout::SidebarView) -> f32 {
+    pub(crate) fn view_tab_opacity(&self, view: winc_layout::SidebarView) -> f32 {
         match view {
-            crate::layout::SidebarView::Commit => self
+            winc_layout::SidebarView::Commit => self
                 .motion
                 .module_fx
                 .commit_tab
@@ -1171,7 +1171,7 @@ impl App {
 
     /// 提交视图是否正在显示。
     pub(crate) fn commit_shown(&self) -> bool {
-        self.panels.sidebar.view == crate::layout::SidebarView::Commit
+        self.panels.sidebar.view == winc_layout::SidebarView::Commit
             && self.layout.sidebar.right() > 0.0
     }
 
@@ -1269,8 +1269,7 @@ impl App {
     /// 读取通常几十毫秒就结束，只按读取的时长转，图标还没动就停了，看不出点过。
     pub(crate) fn commit_refreshing(&self) -> bool {
         self.git.commit.refreshed.is_some_and(|at| {
-            self.git.running.is_some()
-                || at.elapsed().as_secs_f32() < 1.0 / crate::theme::SPIN_SPEED
+            self.git.running.is_some() || at.elapsed().as_secs_f32() < 1.0 / winc_theme::SPIN_SPEED
         })
     }
 
@@ -1439,7 +1438,7 @@ impl App {
     /// 显示提交侧栏，必要时展开侧栏。
     fn show_commit_sidebar(&mut self) {
         self.set_sidebar(true);
-        self.set_sidebar_view(crate::layout::SidebarView::Commit);
+        self.set_sidebar_view(winc_layout::SidebarView::Commit);
     }
 
     /// 打开提交视图，提交卡片可见时聚焦提交信息。

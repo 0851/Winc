@@ -90,9 +90,9 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::ViewCommunityReadme => t!("settings-plugin-community-readme"),
         MenuCommand::ViewCommunityOverview => t!("settings-plugin-community-overview"),
         MenuCommand::UpdatePluginFromGit => t!("settings-plugin-update-git"),
-        MenuCommand::ViewPluginOverview => crate::layout::PluginDoc::Overview.label(),
-        MenuCommand::ViewPluginReadme => crate::layout::PluginDoc::Readme.label(),
-        MenuCommand::ViewPluginChangelog => crate::layout::PluginDoc::Changelog.label(),
+        MenuCommand::ViewPluginOverview => winc_layout::PluginDoc::Overview.label(),
+        MenuCommand::ViewPluginReadme => winc_layout::PluginDoc::Readme.label(),
+        MenuCommand::ViewPluginChangelog => winc_layout::PluginDoc::Changelog.label(),
         MenuCommand::OpenPluginFolder => t!("settings-plugin-open-folder"),
         MenuCommand::RemovePlugin => t!("settings-plugin-remove"),
         MenuCommand::ImportThemeFile => t!("theme-import-file"),
@@ -142,10 +142,10 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::ProxyMode(ProxyMode::Environment) => t!("settings-proxy-environment"),
         MenuCommand::ProxyMode(ProxyMode::Custom) => t!("settings-proxy-custom"),
         MenuCommand::SplitPreviewPosition(position) => {
-            crate::layout::split_preview_position_label(position)
+            winc_layout::split_preview_position_label(position)
         }
-        MenuCommand::OutlinePosition(position) => crate::layout::outline_position_label(position),
-        MenuCommand::MoveOutline(position) => crate::layout::outline_move_label(position),
+        MenuCommand::OutlinePosition(position) => winc_layout::outline_position_label(position),
+        MenuCommand::MoveOutline(position) => winc_layout::outline_move_label(position),
         MenuCommand::MoveAuxTabs(true) => t!("workspace-aux-move-right"),
         MenuCommand::MoveAuxTabs(false) => t!("workspace-aux-move-bottom"),
         MenuCommand::TerminalPosition(false) => t!("settings-terminal-position-bottom"),
@@ -154,13 +154,13 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::TerminalTabPosition(true) => t!("settings-terminal-tab-position-right"),
         MenuCommand::OptionAsMeta(i) => winc_config::OptionAsMeta::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::option_as_meta_label(choice)),
+            .map_or("", |&choice| winc_layout::option_as_meta_label(choice)),
         MenuCommand::RightClick(i) => winc_config::TerminalRightClick::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::right_click_label(choice)),
+            .map_or("", |&choice| winc_layout::right_click_label(choice)),
         MenuCommand::TerminalTheme(i) => winc_config::ThemeChoice::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::terminal_theme_label(choice)),
+            .map_or("", |&choice| winc_layout::terminal_theme_label(choice)),
         MenuCommand::OutlineItem(_) | MenuCommand::OutlineEmpty => "",
         MenuCommand::NewWorktree => t!("menu-new-worktree"),
         MenuCommand::LocationThisWindow => t!("git-location-this-window"),
@@ -325,56 +325,56 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         }
         MenuCommand::BracketGuides(_, i) => winc_config::BracketGuides::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::bracket_guides_label(choice)),
+            .map_or("", |&choice| winc_layout::bracket_guides_label(choice)),
         MenuCommand::Whitespace(i) => winc_config::RenderWhitespace::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::whitespace_label(choice)),
+            .map_or("", |&choice| winc_layout::whitespace_label(choice)),
         MenuCommand::VimClipboard(i) => winc_config::VimClipboard::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::vim_clipboard_label(choice)),
-        MenuCommand::VimKeyOwner(vim) => crate::layout::vim_key_owner_label(vim),
+            .map_or("", |&choice| winc_layout::vim_clipboard_label(choice)),
+        MenuCommand::VimKeyOwner(vim) => winc_layout::vim_key_owner_label(vim),
         MenuCommand::OpenWorktree(i) => winc_config::WorktreeOpen::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::open_worktree_label(choice)),
+            .map_or("", |&choice| winc_layout::open_worktree_label(choice)),
         MenuCommand::StartupView(i) => winc_config::StartupView::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::startup_view_label(choice)),
+            .map_or("", |&choice| winc_layout::startup_view_label(choice)),
         MenuCommand::PullMode(i) => winc_config::PullMode::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::pull_mode_label(choice)),
+            .map_or("", |&choice| winc_layout::pull_mode_label(choice)),
         MenuCommand::AiProtocol(i) => {
             (winc_config::AiProtocol::ALL.get(i)).map_or("", |&choice| choice.name())
         }
         MenuCommand::LogPlacement(i) => winc_config::LogPlacement::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::log_placement_label(choice)),
+            .map_or("", |&choice| winc_layout::log_placement_label(choice)),
         MenuCommand::SearchStyle(i) => winc_config::SearchStyle::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::search_style_label(choice)),
-        MenuCommand::OpenFolderIn(i) => crate::layout::OPEN_FOLDER_CHOICES
+            .map_or("", |&choice| winc_layout::search_style_label(choice)),
+        MenuCommand::OpenFolderIn(i) => winc_layout::OPEN_FOLDER_CHOICES
             .get(i)
-            .map_or("", |&choice| crate::layout::open_folder_label(choice)),
+            .map_or("", |&choice| winc_layout::open_folder_label(choice)),
         MenuCommand::DropFolder(i) => winc_config::FolderDrop::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::drop_folder_label(choice)),
+            .map_or("", |&choice| winc_layout::drop_folder_label(choice)),
         MenuCommand::TreeSortOrder(i) => winc_config::TreeSortOrder::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::tree_sort_order_label(choice)),
+            .map_or("", |&choice| winc_layout::tree_sort_order_label(choice)),
         MenuCommand::AutoSave(i) => winc_config::AutoSave::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::auto_save_label(choice)),
+            .map_or("", |&choice| winc_layout::auto_save_label(choice)),
         MenuCommand::PathSeparator(i) => winc_config::PathSeparator::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::path_separator_label(choice)),
+            .map_or("", |&choice| winc_layout::path_separator_label(choice)),
         MenuCommand::CursorStyle(i) => winc_config::CursorStyle::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::cursor_style_label(choice)),
+            .map_or("", |&choice| winc_layout::cursor_style_label(choice)),
         MenuCommand::SmoothCaret(i) => winc_config::SmoothCaret::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::smooth_caret_label(choice)),
+            .map_or("", |&choice| winc_layout::smooth_caret_label(choice)),
         MenuCommand::Locale(i) => winc_i18n::LocaleChoice::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::locale_label(choice)),
+            .map_or("", |&choice| winc_layout::locale_label(choice)),
         MenuCommand::FontDefault => t!("settings-font-default"),
         MenuCommand::Font(i) | MenuCommand::FallbackFont(i) => cpui_render::installed_fonts()
             .get(i)
@@ -399,10 +399,10 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         },
         MenuCommand::TextWidth(i) => winc_config::TextWidth::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::text_width_label(choice)),
+            .map_or("", |&choice| winc_layout::text_width_label(choice)),
         MenuCommand::BackgroundFit(i) => winc_config::BackgroundFit::ALL
             .get(i)
-            .map_or("", |&choice| crate::layout::background_fit_label(choice)),
+            .map_or("", |&choice| winc_layout::background_fit_label(choice)),
         MenuCommand::OpenFolder => t!("cmd-open-folder"),
         MenuCommand::OpenWslFolder(i) => crate::system::wsl_distributions()
             .get(i)

@@ -54,7 +54,7 @@ pub const FILE_WIDTH: f32 = 12.0;
 pub const FOLDER_WIDTH: f32 = 15.0;
 /// 侧栏开关图标（`sidebar`）的宽度（逻辑像素）。取值为调参结果：宽度为偶数，取整后左右两侧
 /// 的留白对称。
-pub const SIDEBAR_WIDTH: f32 = 16.0;
+pub use winc_theme::SIDEBAR_WIDTH;
 
 /// 箭头 `V` 形折线的开口朝向。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -447,7 +447,7 @@ pub fn progress_ring(
 pub fn spin_turn() -> f32 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let start = START.get_or_init(std::time::Instant::now);
-    start.elapsed().as_secs_f32() * crate::theme::SPIN_SPEED
+    start.elapsed().as_secs_f32() * winc_theme::SPIN_SPEED
 }
 
 /// 运行（实心三角形，宽 7、高 8）：行号栏这类窄处的运行按钮，描边的 [`play`] 在其中显得拥挤。

@@ -143,7 +143,7 @@ impl App {
         self.show_form_dialog(
             FormKind::CompareRevision { commit: oid },
             TextField::default(),
-            crate::layout::DialogPart::Branch,
+            winc_layout::DialogPart::Branch,
         );
     }
 

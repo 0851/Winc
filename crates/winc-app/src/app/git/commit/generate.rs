@@ -14,7 +14,7 @@ use super::compose::PendingScope;
 use super::*;
 use crate::app::NoticeKind;
 use crate::app::lifecycle::notice::NoticeAction;
-use crate::layout::Setting;
+use winc_layout::Setting;
 
 /// 发送给模型参照的最近提交的条数。
 ///

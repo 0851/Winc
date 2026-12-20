@@ -615,7 +615,7 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
     let p = &*app.palette;
     let share = app.motion.module_fx.preview.share(present);
     let opacity = app.motion.module_fx.preview.opacity(present);
-    let segments = crate::layout::preview_segments(group);
+    let segments = winc_layout::preview_segments(group);
     // 分栏按钮的图标随分栏的方向画成左右或上下两半。
     let rows = app.split_position().vertical();
     let hover = app.pointer.hover;

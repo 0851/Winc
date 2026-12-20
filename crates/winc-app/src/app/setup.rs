@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::animation::stage;
 use super::*;
-use crate::keymap::Preset;
+use winc_keymap::Preset;
 
 /// 启动动画的时长（毫秒）：图标逐层出现、停留、淡出，之后内容淡入，各阶段占的比例见
 /// [`BUILD_END`]、[`FADE`] 和 [`CONTENT_START`]。
@@ -56,7 +56,7 @@ pub(crate) struct SetupKeys {
     /// 是否在显示这一页。
     pub shown: bool,
     /// 本机可以导入快捷键的来源，进入这一页时查找。
-    pub sources: Vec<crate::keymap::import::Source>,
+    pub sources: Vec<winc_keymap::import::Source>,
     /// 选中的一项：开头几项依次是 [`Preset::ALL`] 中的方案，其后依次是各来源。
     pub choice: usize,
     /// 是否在这一页点击了「完成」：「首次设置」淡出时绘制的是这一页。
@@ -107,7 +107,7 @@ impl App {
 
     /// 进入快捷键一页：查找本机可以导入快捷键的来源。
     pub(in crate::app) fn setup_next(&mut self) {
-        self.setup.sources = crate::keymap::import::find_sources();
+        self.setup.sources = winc_keymap::import::find_sources();
         self.setup.choice = self
             .setup
             .choice

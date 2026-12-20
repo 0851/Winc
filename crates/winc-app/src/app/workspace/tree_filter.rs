@@ -7,8 +7,8 @@ use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
 use super::*;
-use crate::layout::PANEL_FIELD;
 use winc_i18n::t;
+use winc_layout::PANEL_FIELD;
 
 /// 过滤时最多为多少个匹配项展开目录。取自调参：超过数百个时树已无法浏览，应继续输入缩小
 /// 范围。
@@ -160,7 +160,7 @@ impl App {
     /// 输入框与侧栏搜索面板的同高，左右与标题行的项目名、右端的按钮对齐。
     pub(in crate::app) fn place_tree_filter(&mut self) {
         let shown = self.panels.tree.filter.is_some()
-            && self.panels.sidebar.view == crate::layout::SidebarView::Files;
+            && self.panels.sidebar.view == winc_layout::SidebarView::Files;
         let l = &mut self.layout;
         l.tree_filter = Rect::default();
         if !shown || l.tree.h <= 0.0 {

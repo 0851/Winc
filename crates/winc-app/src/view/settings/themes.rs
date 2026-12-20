@@ -1,6 +1,6 @@
 //! 设置中的主题与图标网格及配色缩略图。
 
-use crate::layout::{ICON_MARGIN, icon_thumb, icon_tile, theme_thumb, theme_tile};
+use winc_layout::{ICON_MARGIN, icon_thumb, icon_tile, theme_thumb, theme_tile};
 
 use super::*;
 
@@ -104,7 +104,7 @@ pub(super) fn draw_icon_grid(app: &mut App, frame: &mut Frame<'_>, row: &Setting
             frame,
             tile,
             thumb,
-            crate::layout::app_icon_label(icon),
+            winc_layout::app_icon_label(icon),
             selected,
             clip,
         );

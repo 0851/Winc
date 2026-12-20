@@ -16,7 +16,7 @@ use winc_i18n::t;
 use super::*;
 use crate::app::animation::Presence;
 use crate::app::input::context_menu::MenuCommand;
-use crate::layout::{PanelButton, PanelParts, PanelTool, RowAction, SidebarView};
+use winc_layout::{PanelButton, PanelParts, PanelTool, RowAction, SidebarView};
 
 mod export;
 mod motion;
@@ -228,7 +228,7 @@ impl GlobalSearch {
     pub(crate) fn settled_field_heights(&self) -> (f32, f32) {
         let height = |lines: usize| {
             let extra = lines.clamp(1, FIELD_MAX_LINES) - 1;
-            crate::layout::PANEL_FIELD + extra as f32 * FIELD_LINE
+            winc_layout::PANEL_FIELD + extra as f32 * FIELD_LINE
         };
         (height(self.field_lines.0), height(self.field_lines.1))
     }
@@ -642,7 +642,7 @@ impl App {
     pub(crate) fn result_actions(&self, index: usize) -> (Option<Rect>, Rect) {
         match self.panels.global.overflow {
             Some(overflow) if overflow.index == index => overflow.actions,
-            _ => crate::layout::row_actions(
+            _ => winc_layout::row_actions(
                 self.result_row_rect(index),
                 self.panels.global.replace_open,
             ),

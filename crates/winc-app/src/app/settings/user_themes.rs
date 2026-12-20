@@ -6,7 +6,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use super::*;
-use crate::theme::ThemeEntry;
+use winc_theme::ThemeEntry;
 
 /// 新建主题的文件名（不含扩展名）；已有同名文件时依次加上序号 2、3……
 const NEW_THEME_ID: &str = "my-theme";
@@ -183,7 +183,7 @@ impl App {
 
     pub(super) fn reload_user_themes(&mut self, dir: &Path) -> Vec<String> {
         self.appearance.themes_edited_at = Some(Instant::now());
-        let (themes, problems) = crate::theme::Themes::load(Some(dir));
+        let (themes, problems) = winc_theme::Themes::load(Some(dir));
         self.reload_themes(Arc::new(themes));
         problems
     }

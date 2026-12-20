@@ -63,7 +63,7 @@ fn closing_a_tab_discards_edits_only_when_enabled() {
 /// 多选跨过固定分界时，标签栏内只调整同一组，固定的预览文件不再被下一个预览替换。
 #[test]
 fn pinned_previews_survive_mixed_tab_drags() {
-    use crate::keymap::Action;
+    use winc_keymap::Action;
     let dir = sample_folder("pin-preview");
     let mut app = app_with(&dir, false);
     app.config.preview_on_click = Some(true);

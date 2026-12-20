@@ -12,7 +12,7 @@ use super::contributions::Contributions;
 use super::hidden::{Clause, Hidden, Need};
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry};
-use crate::keymap::Action;
+use winc_keymap::Action;
 
 mod bars;
 mod builtin_icons;

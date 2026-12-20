@@ -23,10 +23,8 @@ mod frame_log;
 mod gnome;
 mod icons;
 mod instance;
-mod keymap;
 #[cfg(target_os = "macos")]
 mod large_alloc;
-mod layout;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -38,7 +36,6 @@ mod release_notes;
 mod shell_command;
 mod shell_integration;
 mod system;
-mod theme;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod trash;
 #[cfg(not(target_os = "macos"))]
@@ -145,6 +142,7 @@ pub fn run() {
 
     // 配置中某个服务器的一项写了无法识别的键时，按内置服务器的设置节提示应写入的位置。
     winc_config::set_settings_sections(winc_lsp::settings_section);
+    winc_layout::set_shell_types_available(shell_integration::types_available);
 
     // 首次读取使用系统语言，确定界面语言后按需重新生成提示。
     let system = winc_i18n::Locale::system();
@@ -161,12 +159,12 @@ pub fn run() {
     let locale = config.language.unwrap_or_default().resolve();
     set_locale(locale);
     winc_core::movement::set_word_separators(config.word_separators.as_deref());
-    let shortcuts = keymap::install_from(&config);
+    let shortcuts = winc_keymap::install_from(&config);
     if let Some(path) = &config_path {
         if locale != system && !problems.is_empty() && !source.is_empty() {
             problems = Config::parse_at(path, &source, false).1;
         }
-        keymap::locate_shortcuts(path, &source, &mut problems, shortcuts);
+        winc_keymap::locate_shortcuts(path, &source, &mut problems, shortcuts);
     }
     drop(source);
     app::install_extension_languages(&config);
@@ -262,7 +260,7 @@ pub fn run() {
         let dir = themes_dir.clone();
         std::thread::Builder::new()
             .name("winc-themes-load".to_owned())
-            .spawn(move || theme::Themes::load(dir.as_deref()))
+            .spawn(move || winc_theme::Themes::load(dir.as_deref()))
     };
 
     let opened = open_targets(&mut editor, &args);
@@ -391,7 +389,7 @@ pub fn run() {
         Ok(worker) => worker
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-        Err(_) => theme::Themes::load(themes_dir.as_deref()),
+        Err(_) => winc_theme::Themes::load(themes_dir.as_deref()),
     };
     let themes = Arc::new(themes);
     for problem in &theme_problems {

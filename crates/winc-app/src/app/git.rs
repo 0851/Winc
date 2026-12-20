@@ -54,10 +54,10 @@ pub(crate) use diffs::DiffKind;
 // Git 的测试（只在 Unix 上编译）按 `crate::app::git::Target` 打开差异。
 use super::{App, Focus, UserEvent};
 use crate::app::NoticeKind;
-use crate::layout::SidebarView;
 #[cfg(all(test, unix))]
 pub(super) use diffs::Target;
 use diffs::{DiffTab, Prepared};
+use winc_layout::SidebarView;
 
 /// Git 视图可见时补查本地状态的间隔；系统漏发通知时定期重新读取（取自调参）。
 const STATUS_RECHECK: Duration = Duration::from_secs(5);

@@ -13,7 +13,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::shared;
 use crate::app::{App, Focus};
-use crate::keymap::Action;
+use winc_keymap::Action;
 
 /// Vim 模式下文件树中的文件操作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

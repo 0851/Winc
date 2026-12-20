@@ -33,8 +33,8 @@ use crate::app::{App, UserEvent, font_set};
 use crate::bench::Bench;
 use crate::cli::Target;
 use crate::instance::{AppLock, Listener};
-use crate::theme::Themes;
 use quit::Quitting;
+use winc_theme::Themes;
 
 /// 窗口在本进程里的编号：建 [`App`] 时就定下（那时系统窗口还没建，没有 [`WindowId`]），
 /// 后台任务送回的事件靠它找回自己的窗口。
@@ -97,13 +97,13 @@ pub enum SettingsTarget {
     /// 打开设置（如已打开则切到前台）。
     Default,
     /// 打开并切到指定分类页。
-    Page(crate::layout::SettingsPage),
+    Page(winc_layout::SettingsPage),
     /// 打开并定位到指定设置项。
-    Setting(crate::layout::Setting),
+    Setting(winc_layout::Setting),
     /// 打开并切到指定插件详情页。
     Plugin(usize),
     /// 打开「快捷键」页并直接开始编辑指定命令的快捷键。
-    Shortcut(crate::keymap::RowId),
+    Shortcut(winc_keymap::RowId),
 }
 
 /// 窗口要本层代做的事：新建窗口、切换到其他窗口等窗口自身无法完成的操作，先记录下来，

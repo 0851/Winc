@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use cpui_render::Color;
 
 use super::*;
-use crate::layout::scrollbar_thumb;
+use winc_layout::scrollbar_thumb;
 
 /// 滚动停止（或鼠标离开滚动条）后，滚动条保持完全显示的时长（取自调参）。
 const SCROLLBAR_HOLD: Duration = Duration::from_millis(800);

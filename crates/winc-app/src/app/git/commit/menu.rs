@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::app::PickerPart;
-use crate::keymap::Action;
+use winc_keymap::Action;
 
 impl App {
     /// 提交视图标题行「⋯」的菜单，自上而下：进行中的操作的继续、跳过和中止；拉取、推送、获取；储藏
@@ -288,7 +288,7 @@ impl App {
 
     /// 在按目录排成树和平铺之间切换更改列表：与设置中「Git」一页的「树形显示更改」是同一项（`git.commitTree`）。
     pub(in crate::app) fn toggle_commit_layout(&mut self) {
-        self.settings_toggle(crate::layout::Setting::GitTree);
+        self.settings_toggle(winc_layout::Setting::GitTree);
     }
 
     /// 按设置使提交视图按目录树或平铺显示更改列表。

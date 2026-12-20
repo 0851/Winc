@@ -1,9 +1,9 @@
 //! 从已安装扩展或本地文件预览 VS Code 配色，确认后保存到用户主题目录。
 
 use super::*;
-use crate::theme::{Themes, vscode};
 use std::io::{self, Write as _};
 use std::path::Path;
+use winc_theme::{Themes, vscode};
 
 #[derive(Debug)]
 pub(super) enum ReadResult {

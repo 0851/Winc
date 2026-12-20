@@ -29,7 +29,7 @@ pub(super) fn is_shape(c: char) -> bool {
 /// 把终端的颜色换成界面颜色。
 pub(super) struct Colors<'a> {
     /// 绘制用的配色。
-    pub(super) p: &'a crate::theme::Palette,
+    pub(super) p: &'a winc_theme::Palette,
     /// 整屏反色（DECSCNM）。
     pub(super) reverse: bool,
     /// 对比度保护的最低对比度（0 表示关）。

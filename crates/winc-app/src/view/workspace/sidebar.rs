@@ -28,11 +28,11 @@ use super::*;
 use crate::app::animation::stage;
 use crate::app::{DropZone, Focus, LabelCause, LabelView, NameInput, TreeMotion};
 use crate::icons::Direction;
-use crate::layout::{
+use winc_layout::{
     SidebarView, TREE_NAME_MIN, TreeTool, folding_tools, hscrollbar_thumb, tree_row_slot,
     tree_tools,
 };
-use crate::theme::SCROLLBAR_HIT;
+use winc_theme::SCROLLBAR_HIT;
 
 /// 绘制侧栏：
 ///
@@ -238,7 +238,7 @@ pub(super) fn draw_context_bar(app: &mut App, frame: &mut Frame<'_>, bar: &Conte
     app.hits.project = hit.intersect(clip);
 }
 
-/// 绘制项目名前面的徽章：圆角方块内是 [`crate::theme::ProjectBadge::initials`]；窗口中有附加的
+/// 绘制项目名前面的徽章：圆角方块内是 [`winc_theme::ProjectBadge::initials`]；窗口中有附加的
 /// 目录时是一组目录的图标。
 ///
 /// 打开的是附属工作树时，徽章用主工作树的颜色（同一个仓库的工作树颜色相同），右下角加一个工作树
@@ -380,12 +380,12 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         let x = app.layout.sidebar_header.x + 14.0;
         // 只有 macOS 的选择器能同时选文件和目录，其他平台上提示打开目录的快捷键。
         let hint = if cfg!(target_os = "macos") {
-            match keymap::shortcut(Action::OpenFile) {
+            match winc_keymap::shortcut(Action::OpenFile) {
                 Some(key) => t!("workspace-tree-open-hint-key", key = key),
                 None => t!("workspace-tree-open-hint").to_owned(),
             }
         } else {
-            match keymap::shortcut(Action::OpenFolder) {
+            match winc_keymap::shortcut(Action::OpenFolder) {
                 Some(key) => t!("workspace-tree-open-folder-hint-key", key = key),
                 None => t!("workspace-tree-open-folder-hint").to_owned(),
             }

@@ -15,7 +15,7 @@ use crate::app::git::Target;
 use crate::app::git::commit::CommitGroup;
 use crate::app::git::form::FormKind;
 use crate::app::{CommitRow, CommitTarget, DiffTarget};
-use crate::keymap::Action;
+use winc_keymap::Action;
 
 use super::*;
 

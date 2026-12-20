@@ -268,7 +268,7 @@ impl App {
             MenuTarget::SearchStyle => (0..winc_config::SearchStyle::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::SearchStyle(i), true))
                 .collect(),
-            MenuTarget::OpenFolderIn => (0..crate::layout::OPEN_FOLDER_CHOICES.len())
+            MenuTarget::OpenFolderIn => (0..winc_layout::OPEN_FOLDER_CHOICES.len())
                 .map(|i| MenuEntry::Item(MenuCommand::OpenFolderIn(i), true))
                 .collect(),
             MenuTarget::DropFolder => (0..winc_config::FolderDrop::ALL.len())
@@ -1415,7 +1415,7 @@ impl App {
 
     /// 文件树工具栏「⋯」的菜单：列出收起的各个工具，按工具栏中的顺序排列。
     pub(super) fn tree_tools_menu(&self) -> Vec<MenuEntry> {
-        crate::layout::folded_tools(self.hits.tree_tools.len())
+        winc_layout::folded_tools(self.hits.tree_tools.len())
             .iter()
             .map(|&tool| {
                 let command = match tool {
