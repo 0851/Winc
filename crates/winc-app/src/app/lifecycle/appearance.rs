@@ -358,8 +358,18 @@ pub(crate) fn font_set(config: &Config) -> FontSet {
         .then(crate::cjk_language)
         .flatten()
         .map(str::to_owned);
+    let mono_features = configured_font_features(&config.editor_font_features);
+    fonts.features.mono = mono_features.clone();
     // 终端未单独配置字体时字体组为空，使用编辑区的字体。
-    let terminal = FontStack::monospaced(terminal).weight(FontWeight(terminal_font_weight(config)));
+    let mut terminal =
+        FontStack::monospaced(terminal).weight(FontWeight(terminal_font_weight(config)));
+    let terminal_features = match &config.terminal_font_features {
+        Some(_) => configured_font_features(&config.terminal_font_features),
+        None => mono_features,
+    };
+    if !terminal_features.is_empty() {
+        terminal = terminal.features(terminal_features);
+    }
     let terminal = fonts.add(terminal);
     let prose = fonts.add(FontStack::proportional(configured_fonts(
         &config.markdown_font,
@@ -395,6 +405,14 @@ pub(in crate::app) fn configured_fonts(configured: &Option<String>) -> Vec<FontS
         winc_config::FontRequest::Path(path) => FontSpec::Path(path),
     };
     requests.into_iter().map(spec).collect()
+}
+
+/// 把配置中的 OpenType 字体特性字符串转为渲染层的 [`cpui_render::FontFeature`] 列表。
+fn configured_font_features(configured: &Option<String>) -> Vec<cpui_render::FontFeature> {
+    winc_config::parse_font_features(configured.as_deref())
+        .into_iter()
+        .map(|(tag, value)| cpui_render::FontFeature::new(tag, value))
+        .collect()
 }
 
 /// 配置的字体列表中第一个不可用的字体，及其写法和原因；都可用或未配置时返回 `None`。

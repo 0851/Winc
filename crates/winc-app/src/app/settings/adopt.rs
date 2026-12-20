@@ -24,7 +24,9 @@ impl App {
             || (old.markdown_font != new.markdown_font || old.markdown_size != new.markdown_size)
             || (old.ui_font_weight != new.ui_font_weight
                 || old.editor_font_weight != new.editor_font_weight
-                || old.terminal_font_weight != new.terminal_font_weight);
+                || old.terminal_font_weight != new.terminal_font_weight)
+            || (old.editor_font_features != new.editor_font_features
+                || old.terminal_font_features != new.terminal_font_features);
         let theme = (old.theme != new.theme || old.dark_theme != new.dark_theme)
             || old.light_theme != new.light_theme;
         let tab_width = (old.tab_width != new.tab_width)
