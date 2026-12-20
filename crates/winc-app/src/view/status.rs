@@ -177,7 +177,8 @@ fn draw_group(
                 app.pointer.hover == Hover::Status(item),
                 app.overlays.menu_button == Some(MenuButton::Status(item))
                     || (item == StatusItem::Branch
-                        && app.branch_picker_from(crate::app::GitAnchor::Status)),
+                        && app.branch_picker_from(crate::app::GitAnchor::Status))
+                    || (item == StatusItem::Worktree && app.worktree_picker_from_status()),
             );
             hits.push((pill.intersect(bar), item));
         }

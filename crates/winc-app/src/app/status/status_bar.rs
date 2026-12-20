@@ -91,6 +91,10 @@ impl App {
         if item == StatusItem::Branch {
             return self.open_branch_picker(crate::app::GitAnchor::Status);
         }
+        // 工作树多时菜单太长：和分支名一样展开可搜索的选择器，再点一次收起。
+        if item == StatusItem::Worktree && self.status_opens_worktree_picker() {
+            return self.open_status_worktree_picker();
+        }
         if item == StatusItem::Settings {
             return self.open_settings();
         }

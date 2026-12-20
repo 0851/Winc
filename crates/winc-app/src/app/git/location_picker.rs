@@ -16,6 +16,7 @@ use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel, MenuTar
 use crate::app::input::palette::{needle, rate};
 use crate::app::{App, Focus, GitAnchor, UserEvent};
 
+use super::branch::picker::SCATTERED;
 use super::worktree::worktree_name;
 use super::{Cancel, SUMMARY_BATCH};
 
@@ -140,6 +141,11 @@ impl App {
     /// 展开选择器并选中当前位置，同时在后台重新查找一次仓库；`all` 见
     /// [`GitState::location_all`](crate::app::git::GitState::location_all)。
     pub(in crate::app) fn open_places(&mut self, all: bool) {
+        self.open_places_from(all, GitAnchor::Location);
+    }
+
+    /// 同 [`App::open_places`]，从 `anchor` 展开：提交视图的位置行，或者状态栏的工作树名。
+    pub(in crate::app) fn open_places_from(&mut self, all: bool, anchor: GitAnchor) {
         self.git.location_all = all;
         self.git_discover();
         self.git_scan_repositories();
@@ -157,7 +163,7 @@ impl App {
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
         self.overlays.picker.remote = None;
-        self.overlays.picker.anchor = GitAnchor::Location;
+        self.overlays.picker.anchor = anchor;
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
         self.overlays.picker.input.set_text("");
@@ -169,7 +175,25 @@ impl App {
         self.request_redraw();
     }
 
+    /// 是否正从状态栏的工作树名展开着工作树选择器：状态栏项据此保持按下的样式。
+    pub(crate) fn worktree_picker_from_status(&self) -> bool {
+        self.picker_lists_worktrees() && self.overlays.picker.anchor == GitAnchor::StatusWorktree
+    }
+
+    /// 状态栏的工作树名是否展开可搜索的工作树选择器：只有一个仓库（菜单直接列工作树）时是；多个
+    /// 仓库时仍弹出按仓库分组的菜单。
+    pub(in crate::app) fn status_opens_worktree_picker(&self) -> bool {
+        self.location_groups().len() == 1 && self.git_has_worktrees()
+    }
+
+    /// 从状态栏的工作树名往上展开工作树选择器，可输入名字或分支筛选。
+    pub(in crate::app) fn open_status_worktree_picker(&mut self) {
+        self.open_places_from(false, GitAnchor::StatusWorktree);
+    }
+
     /// 打开提交视图并展开选择器：`all` 为真时列出各仓库，否则列出当前仓库的工作树。
+    ///
+    /// 只切换工作树、提交视图没开、状态栏上有工作树名时，和「切换分支」一样从状态栏展开。
     pub(in crate::app) fn switch_location(&mut self, all: bool) {
         let any = if all {
             self.git.repositories.len() >= 2
@@ -179,6 +203,11 @@ impl App {
         if !any {
             self.flash(t!("git-location-only-one"));
             return;
+        }
+        let on_status =
+            (self.hits.status.iter()).any(|(_, i)| *i == crate::app::StatusItem::Worktree);
+        if !all && !self.commit_shown() && on_status && self.status_opens_worktree_picker() {
+            return self.open_status_worktree_picker();
         }
         self.show_commit();
         self.paint_then(move |app| app.open_places(all));
@@ -336,12 +365,18 @@ impl App {
         let own = groups
             .into_iter()
             .find(|(_, _, places)| places.iter().any(|p| p.current));
-        let Some((label, _, places)) = own else {
+        let Some((_, _, places)) = own else {
             return Vec::new();
         };
+        // 按工作树名和分支筛选，有连续命中时不计字符分散命中的工作树。
+        let score = |place: &Place| {
+            let text = format!("{} {}", place.label, self.place_head(place));
+            rate(&query, &text)
+        };
+        let contiguous =
+            searching && (places.iter()).any(|p| score(p).is_some_and(|s| s < SCATTERED));
         let hit = |place: &Place| {
-            let text = format!("{label} {} {}", place.label, self.place_head(place));
-            !searching || rate(&query, &text).is_some()
+            !searching || score(place).is_some_and(|s| !contiguous || s < SCATTERED)
         };
         let shown = places.into_iter().filter(|place| hit(place));
         shown.map(|place| Place { depth: 0, ..place }).collect()
