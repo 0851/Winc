@@ -48,13 +48,13 @@ pub(crate) use shell_setup::{Setup, prepare_scripts, script_root, shell_pending,
 /// 主目录、该目录的绝对路径和仍然存在的最近一级上级目录（进不去时为主目录），各占一行，退出码
 /// 为 [`MISSING`]。
 const RESOLVE: &str = concat!(
-    r#"p=$1; case $p in ""|"~") p=. ;; "~/"*) p=${p#"~/"} ;; esac; cd || exit 1; "#,
+    r#"p=$1; case $p in ""|"~") p=. ;; "~/"*) p=${p#"~/"} ;; esac; cd 2>/dev/null || cd / || exit 1; "#,
     r#"if [ -f "$p" ]; then cd -- "$(dirname -- "$p")" || exit 1; "#,
     r#"printf '%s/%s\n' "$(pwd -P)" "$(basename -- "$p")"; exit 4; fi; "#,
     r#"if [ -e "$p" ]; then cd -- "$p" && pwd -P; exit; fi; h=$(pwd -P); "#,
     r#"case $p in /*) w=$p ;; *) w=$h/$p ;; esac; printf '%s\n%s\n' "$h" "$w"; "#,
     r#"while [ ! -d "$p" ]; do p=$(dirname -- "$p"); done; "#,
-    r#"cd -- "$p" 2>/dev/null || cd; pwd -P; exit 3"#,
+    r#"cd -- "$p" 2>/dev/null || cd 2>/dev/null || cd /; pwd -P; exit 3"#,
 );
 
 /// [`RESOLVE`] 在目录不存在时的退出码。
@@ -514,11 +514,16 @@ fn connect(
     if deploy.programs.is_empty() {
         return Err(t!("workspace-remote-no-server").to_owned());
     }
-    let askpass = listener.and_then(Listener::askpass);
-    // 探测间隔和连接时限只在用户没有为该主机设置时添加，不覆盖用户的设置。
-    let options = remote::Ssh {
-        batch: askpass.is_none(),
-        ..remote::Ssh::filling(target)
+    let askpass = target
+        .ssh_target()
+        .and_then(|_| listener.and_then(Listener::askpass));
+    // 探测间隔和连接时限只在用户没有为该主机设置时添加，不覆盖用户的设置；本机容器不经 ssh。
+    let options = match target.ssh_target() {
+        Some(ssh_host) => remote::Ssh {
+            batch: askpass.is_none(),
+            ..remote::Ssh::filling(&ssh_host)
+        },
+        None => remote::Ssh::default(),
     };
     let prepare = |mut command: Command| {
         if let Some(askpass) = &askpass {
@@ -547,7 +552,10 @@ fn connect(
         other => other.to_string(),
     };
     // 已知是登录 shell 为 cmd 或 PowerShell 的 Windows 主机时直接用那里的命令，不再先探测一次。
-    let known = windows_shell(target);
+    // 容器始终按 POSIX 方式进入，不做 Windows 主机探测。
+    let known = (!target.is_container())
+        .then(|| windows_shell(target))
+        .flatten();
     let deployed = match known {
         Some(shell) => Err(ConnectError::Windows(shell)),
         None => {

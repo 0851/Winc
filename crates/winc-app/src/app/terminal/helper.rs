@@ -4,13 +4,13 @@ pub(super) mod host_env;
 mod launch;
 
 pub(crate) use launch::TERMINAL_ENV;
-#[cfg(all(test, unix))]
-use launch::windows_launch;
 pub(super) use launch::{
     Integration, Launch, bytes_path, default_shell_applies, environment, launch, os_bytes,
-    posix_dir, terminal_ssh_args,
+    posix_dir, remote_command_launch,
 };
 use launch::{apply_agent, helper_path, integration_dir, local_cwd};
+#[cfg(all(test, unix))]
+use launch::{remote_launch, windows_launch};
 pub(in crate::app) use launch::{reported_path, terminal_path};
 
 use super::*;

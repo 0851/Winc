@@ -954,13 +954,32 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 .and_then(winc_backend::locate)
                 .map(|location| location.target);
             let label = match host {
-                Some(host) if !winc_backend::remote::is_connected(&host) => {
-                    t!("workspace-remote-status-lost", host = host.as_str())
+                Some(host) => {
+                    let disconnected = !winc_backend::remote::is_connected(&host);
+                    let stalled = !disconnected && winc_backend::remote::is_stalled(&host);
+                    if let Some((container, ssh_host)) = host.container() {
+                        let shown = match ssh_host {
+                            Some(ssh_host) => format!("{container} @ {}", ssh_host.as_str()),
+                            None => container.to_owned(),
+                        };
+                        if disconnected {
+                            t!("workspace-remote-container-lost", host = shown.as_str())
+                        } else if stalled {
+                            t!("workspace-remote-container-stalled", host = shown.as_str())
+                        } else {
+                            t!(
+                                "workspace-remote-container-connected",
+                                host = shown.as_str()
+                            )
+                        }
+                    } else if disconnected {
+                        t!("workspace-remote-status-lost", host = host.as_str())
+                    } else if stalled {
+                        t!("workspace-remote-status-stalled", host = host.as_str())
+                    } else {
+                        t!("workspace-remote-status-connected", host = host.as_str())
+                    }
                 }
-                Some(host) if winc_backend::remote::is_stalled(&host) => {
-                    t!("workspace-remote-status-stalled", host = host.as_str())
-                }
-                Some(host) => t!("workspace-remote-status-connected", host = host.as_str()),
                 None => t!("workspace-start-remote").to_owned(),
             };
             Some((rect, with_key(&label, Some(Action::RemoteConnect))))
