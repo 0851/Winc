@@ -7,13 +7,17 @@ use winc_pty::width::cells;
 use super::*;
 use crate::app::debug::{CONSOLE_PAD, DebugHit, PANE_PAD as PAD, PANE_TITLE, Row, State, Step};
 use crate::app::{MenuButton, ScrollArea};
+use crate::view::workspace::panel::over;
+use crate::view::workspace::sidebar::NAME_FADE;
 use winc_layout::DebugPane;
 use winc_theme::{RADIUS_ROW, TREE_INDENT, TREE_ROW};
 
 /// 上一次停下时的内容的不透明度。
 const STALE: f32 = 0.5;
-/// 配置名按钮的最大宽度（逻辑像素）。
-const NAME_MAX: f32 = 200.0;
+/// 配置选择按钮的宽度（逻辑像素），不随配置名变化。
+const CHOOSE_WIDTH: f32 = 140.0;
+/// 配置选择按钮中文字两侧的宽度（逻辑像素）：左边距 8、下拉箭头及其边距 20。
+const CHOOSE_CHROME: f32 = 28.0;
 /// 变量的值最多绘制的字符数，更长的只绘制开头。
 const VALUE_CHARS: usize = 1000;
 /// 工具栏分组分隔线的高度（逻辑像素）。
@@ -215,7 +219,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.debug = hits;
 }
 
-/// 绘制工具栏：配置选择按钮、分组后的调试控制按钮，以及右端的状态胶囊。
+/// 绘制工具栏：左端是分组后的调试控制按钮，右端是配置选择按钮，状态胶囊在它左边。
 fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut DebugHits) {
     let p = &*app.palette;
     let hovered = |hit| app.pointer.hover == Hover::Debug(hit);
@@ -223,70 +227,63 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut DebugHit
 
     let selected_name = app.debug_name();
     let label = selected_name.as_deref().unwrap_or(t!("debug-no-selection"));
-    // 面板较窄时先把配置名折叠成仅含下拉箭头的按钮，确保所有调试按钮留在工具栏中。
+    // 面板较窄时只保留下拉箭头，确保所有调试按钮留在工具栏中。
     let controls_width = 6.0 * BUTTON + 3.0 * BUTTON_GAP + 2.0 * 13.0;
-    let room = bar.w - PAD - 12.0 - controls_width - 30.0;
-    let (choose_w, shown_name) = if room < 24.0 {
-        (BUTTON, None)
-    } else {
-        let clipped = ellipsize(
-            frame,
-            label,
-            app.fonts.ui,
-            NAME_MAX.min(bar.w / 3.0).min(room),
-        );
-        let width = frame.measure(Font::ui(app.fonts.ui), &clipped) + 32.0;
-        (width, Some(clipped))
-    };
-    let choose = Rect::new(bar.x + 8.0, y, choose_w, BUTTON);
+    let named = bar.w - PAD - 12.0 - controls_width >= CHOOSE_WIDTH;
+    let choose_w = if named { CHOOSE_WIDTH } else { BUTTON };
+    let choose = Rect::new(bar.right() - PAD - choose_w, y, choose_w, BUTTON);
     let open = app.overlays.menu_button == Some(MenuButton::DebugConfigs);
     let choose_hover = hovered(DebugHit::Choose);
+    let mut background = p.editor_bg;
     if open || choose_hover {
         draw_button(frame, p, choose, bar, choose_hover, open);
+        if open {
+            background = over(background, p.selected_inactive);
+        }
+        if choose_hover {
+            background = over(background, p.hover);
+        }
     } else {
         let inner = choose.inset(1.0, 1.0);
         let radius = (RADIUS_ROW - 1.0).max(0.0);
+        let tint = p.hover.alpha(p.hover.a * 0.45);
         frame.rect_clipped(choose, RADIUS_ROW, p.separator, bar);
         frame.rect_clipped(inner, radius, p.editor_bg, bar);
-        frame.rect_clipped(inner, radius, p.hover.alpha(p.hover.a * 0.45), bar);
+        frame.rect_clipped(inner, radius, tint, bar);
+        background = over(background, tint);
     }
-    if let Some(name) = shown_name {
+    if named {
         let text_color = if selected_name.is_some() {
             p.text
         } else {
             p.text_muted
         };
-        ui_text(
-            frame,
-            app,
-            choose.x + 8.0,
-            choose,
-            &name,
-            text_color,
-            choose,
-        );
-        let arrow = (choose.right() - 11.0, choose.y + BUTTON / 2.0);
-        let arrow_color = if open || choose_hover {
-            p.text
-        } else {
-            p.text_muted
-        };
-        icons::chevron(frame, arrow, 8.0, icons::Direction::Down, arrow_color, bar);
-    } else {
-        let arrow_color = if open || choose_hover {
-            p.text
-        } else {
-            p.text_muted
-        };
-        icons::chevron(
-            frame,
-            center(choose),
-            8.0,
-            icons::Direction::Down,
-            arrow_color,
-            bar,
-        );
+        let width = CHOOSE_WIDTH - CHOOSE_CHROME;
+        let clip = Rect::new(choose.x + 8.0, choose.y + 1.0, width, choose.h - 2.0);
+        ui_text(frame, app, clip.x, choose, label, text_color, clip);
+        if frame.measure(Font::ui(app.fonts.ui), label) > width {
+            let edge = Rect::new(clip.right() - NAME_FADE, clip.y, NAME_FADE, clip.h);
+            fade(app, frame, edge, background, false);
+        }
     }
+    let arrow_x = if named {
+        choose.right() - 11.0
+    } else {
+        choose.x + BUTTON / 2.0
+    };
+    let arrow_color = if open || choose_hover {
+        p.text
+    } else {
+        p.text_muted
+    };
+    icons::chevron(
+        frame,
+        (arrow_x, choose.y + BUTTON / 2.0),
+        8.0,
+        icons::Direction::Down,
+        arrow_color,
+        bar,
+    );
     hits.push((choose, DebugHit::Choose));
 
     let state = app.debug.state();
@@ -318,7 +315,7 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut DebugHit
             (DebugHit::Stop, active || building),
         ],
     ];
-    let mut x = choose.right() + 8.0;
+    let mut x = bar.x + 8.0;
     for (group_index, group) in groups.into_iter().enumerate() {
         if group_index > 0 {
             x += 4.0;
@@ -358,7 +355,7 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut DebugHit
     let Some((text, dot, tint, text_color)) = status_badge(app, true) else {
         return;
     };
-    let available = bar.right() - x - 6.0 - PAD;
+    let available = choose.x - 8.0 - x - 6.0;
     if available < 42.0 {
         return;
     }
@@ -367,7 +364,7 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut DebugHit
     let text_w = frame.measure(Font::ui(app.fonts.ui_small), &clipped);
     let pill_w = (text_w + 22.0).min(available);
     let pill = Rect::new(
-        bar.right() - PAD - pill_w,
+        choose.x - 8.0 - pill_w,
         bar.y + (bar.h - STATUS_HEIGHT) / 2.0,
         pill_w,
         STATUS_HEIGHT,
