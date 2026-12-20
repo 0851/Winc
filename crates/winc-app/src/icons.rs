@@ -163,10 +163,9 @@ pub fn info(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect)
     draw(frame, icon, center, extent, GLYPH_STROKE, color, clip);
 }
 
-/// 绘制铃铛图标，与 [`info`] 同一大小：表示提示。
+/// 绘制铃铛图标，约 13.5×13.5，与状态栏其余图标大小一致。
 pub fn bell(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    let (icon, extent) = (Icon::Bell, 2.0 * RING);
-    draw(frame, icon, center, extent, GLYPH_STROKE, color, clip);
+    draw(frame, Icon::Bell, center, 13.5, GLYPH_STROKE, color, clip);
 }
 
 /// 绘制完成图标，11×11：圆圈内一个勾。

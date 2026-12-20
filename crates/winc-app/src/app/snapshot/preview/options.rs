@@ -4,9 +4,12 @@ use winc_editor::PreviewMode;
 
 use super::*;
 
-/// 只看 Markdown 预览时，状态栏的只读开关锁定预览里的编辑；换到源代码就解除。
+/// 只看 Markdown 预览时，状态栏的只读按钮同样弹出完整菜单（含「全部只读」），
+/// 锁定预览编辑后换到源代码自动解除；开启「全部只读」时锁按钮保持显示。
 #[test]
 fn the_status_lock_freezes_the_markdown_preview() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+
     let dir = sample_folder("preview-lock");
     let mut app = app_with(&dir.join("a.txt"), false);
     app.use_language(winc_syntax::find("markdown").unwrap());
@@ -24,18 +27,105 @@ fn the_status_lock_freezes_the_markdown_preview() {
     settle(&mut app);
     assert!(app.markdown_live());
 
+    // 点击锁图标弹出完整菜单，包含当前文档/预览只读和全部只读两项。
     let at = lock_button(&mut app).expect("只看预览时也有开关");
     click(&mut app, at);
+    let menu = app
+        .overlays
+        .context_menu
+        .as_ref()
+        .expect("Markdown 预览下点击只读按钮应弹出菜单");
+    assert!(
+        menu.entries
+            .contains(&MenuEntry::Item(MenuCommand::ReadOnly(true), true))
+    );
+    assert!(
+        menu.entries
+            .contains(&MenuEntry::Item(MenuCommand::ReadOnlyAll(true), true))
+    );
+    app.run_menu_command(MenuCommand::ReadOnly(true));
     assert!(!app.markdown_live());
     let text = app.editor.active().unwrap().text_range(0, usize::MAX);
     app.run(Command::Insert("x".into()));
     assert_eq!(app.editor.active().unwrap().text_range(0, usize::MAX), text);
 
+    // 取消预览锁定恢复编辑。
     click(&mut app, at);
+    app.run_menu_command(MenuCommand::ReadOnly(false));
     assert!(app.markdown_live());
 
+    // 开启「全部只读」后，Markdown 预览下锁按钮仍然显示，可继续点开取消。
     click(&mut app, at);
+    app.run_menu_command(MenuCommand::ReadOnlyAll(true));
+    assert!(!app.markdown_live());
+    let at = lock_button(&mut app).expect("全部只读时 Markdown 预览仍应显示锁按钮");
+    click(&mut app, at);
+    let menu = app.overlays.context_menu.as_ref().expect("应弹出只读菜单");
+    assert!(
+        menu.entries
+            .contains(&MenuEntry::Item(MenuCommand::ReadOnlyAll(false), true))
+    );
+    app.run_menu_command(MenuCommand::ReadOnlyAll(false));
+    assert!(app.markdown_live());
+
+    // 单独锁定预览后切回源代码自动解除。
+    click(&mut app, at);
+    app.run_menu_command(MenuCommand::ReadOnly(true));
     app.set_preview_mode(PreviewMode::Source);
     assert!(app.editor.active().unwrap().readonly_reason().is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn status_bar_keeps_uniform_icon_gaps_and_clips_narrow_windows() {
+    let dir = sample_folder("status-narrow");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    paint(&mut app);
+
+    // 1. 常规宽度下，右侧图标按钮宽度与相邻间距一致、互不重叠。
+    let icons: Vec<Rect> = app
+        .hits
+        .status
+        .iter()
+        .filter(|(_, item)| {
+            matches!(
+                item,
+                StatusItem::Settings
+                    | StatusItem::Terminal
+                    | StatusItem::Remote
+                    | StatusItem::Notices
+                    | StatusItem::ReadOnly
+            )
+        })
+        .map(|(rect, _)| *rect)
+        .collect();
+    assert!(icons.len() >= 3);
+    let first_w = icons[0].w;
+    for pair in icons.windows(2) {
+        assert!((pair[0].w - first_w).abs() < 0.01);
+        assert!((pair[1].w - first_w).abs() < 0.01);
+        let gap = pair[0].x - pair[1].right();
+        assert!((gap - 5.0).abs() < 0.01, "expected 5px icon gap, got {gap}");
+    }
+
+    // 2. 窄窗口下，所有状态栏命中区域严格位于状态栏内且互不重叠。
+    let narrow = cpui_render::Renderer::offscreen(300.0, 500.0, SCALE, Color::hex(0xffffff))
+        .expect("offscreen");
+    app.frame.renderer = Some(OffscreenRenderer::unpooled(narrow));
+    app.relayout();
+    paint(&mut app);
+    let bar = app.layout.status;
+    for (rect, _) in &app.hits.status {
+        assert!(rect.x >= bar.x, "hit {rect:?} overflowed bar {bar:?}");
+        assert!(rect.right() <= bar.right());
+    }
+    for pair in app.hits.status.windows(2) {
+        assert!(
+            pair[1].0.right() <= pair[0].0.x + 0.01,
+            "status hits overlapped: {:?} vs {:?}",
+            pair[1],
+            pair[0]
+        );
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
