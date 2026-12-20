@@ -429,6 +429,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::LspNavigate(kind) => navigation_action(kind).title(),
         MenuCommand::OpenLink => t!("cmd-open-link"),
         MenuCommand::FindReferences => t!("cmd-find-references"),
+        MenuCommand::FindInFiles => t!("cmd-find-in-files"),
         MenuCommand::AddBookmark => t!("menu-add-bookmark"),
         MenuCommand::RemoveBookmark => t!("menu-remove-bookmark"),
         MenuCommand::ListBookmarks => t!("cmd-list-bookmarks"),

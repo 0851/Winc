@@ -485,7 +485,12 @@ pub(super) const IDEA: &[PresetRow] = &[
     ),
     row(HighlightWord, Editor, &["shift+cmd+f7"], &["ctrl+shift+f7"]),
     row(LspHover, Editor, &["f1", "ctrl+j"], &["ctrl+q"]),
-    row(LspComplete, Editor, &["ctrl+space"], &["ctrl+space"]),
+    row(
+        LspComplete,
+        Editor,
+        &["ctrl+space", "cmd+i"],
+        &["ctrl+space", "ctrl+i"],
+    ),
     row(NextDifference, Editor, &["f7"], &["f7"]),
     row(PreviousDifference, Editor, &["shift+f7"], &["shift+f7"]),
     row(DiffOpenSource, Editor, &["cmd+down"], &["f4"]),
@@ -920,7 +925,12 @@ pub(super) const VSCODE: &[PresetRow] = &[
     row(LspNextProblem, Editor, &["f8"], &["f8"]),
     row(LspPreviousProblem, Editor, &["shift+f8"], &["shift+f8"]),
     row(LspHover, Editor, &["cmd+k cmd+i"], &["ctrl+k ctrl+i"]),
-    row(LspComplete, Editor, &["ctrl+space"], &["ctrl+space"]),
+    row(
+        LspComplete,
+        Editor,
+        &["ctrl+space", "cmd+i"],
+        &["ctrl+space", "ctrl+i"],
+    ),
     row(NextDifference, Editor, &["f7", "alt+f5"], &["f7", "alt+f5"]),
     row(
         PreviousDifference,

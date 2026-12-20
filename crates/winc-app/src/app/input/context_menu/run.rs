@@ -157,6 +157,9 @@ impl App {
                     self.run(winc_editor::Command::SelectAll);
                 }
                 MenuCommand::SelectAll => self.markdown_select_all(),
+                MenuCommand::FindInFiles => {
+                    self.run_action(Action::FindInFiles);
+                }
                 MenuCommand::RevealSource => self.reveal_markdown_source(),
                 MenuCommand::TextWidth(i) => {
                     if let Some(&width) = winc_config::TextWidth::ALL.get(i) {
@@ -994,6 +997,9 @@ impl App {
             MenuCommand::LspNavigate(kind) => self.go_to_lsp_symbol(kind),
             MenuCommand::OpenLink => self.open_caret_link(),
             MenuCommand::FindReferences => self.find_references(),
+            MenuCommand::FindInFiles => {
+                self.run_action(Action::FindInFiles);
+            }
             MenuCommand::LspCodeActions => self.show_lsp_actions(),
             MenuCommand::LspRename => self.show_lsp_rename(),
             MenuCommand::AddBookmark => self.set_bookmark(true),

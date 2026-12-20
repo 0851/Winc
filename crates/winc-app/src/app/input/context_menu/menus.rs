@@ -835,13 +835,18 @@ pub fn editor_menu(
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
-    let capacity =
-        16 + usize::from(selected) + usize::from(markdown) + navigation.size_hint().1.unwrap_or(0);
+    let capacity = 16
+        + 2 * usize::from(selected)
+        + usize::from(markdown)
+        + navigation.size_hint().1.unwrap_or(0);
     let mut menu = Vec::with_capacity(capacity);
     menu.push(Item(GoToDefinition, true));
     menu.extend(navigation.map(|kind| Item(LspNavigate(kind), true)));
+    menu.push(Item(FindReferences, true));
+    if selected {
+        menu.push(Item(FindInFiles, true));
+    }
     menu.extend([
-        Item(FindReferences, true),
         Separator,
         Item(AddBookmark, !bookmarked),
         Item(RemoveBookmark, bookmarked),
