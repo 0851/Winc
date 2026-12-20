@@ -469,6 +469,10 @@ impl App {
                 if focused && let Some(window) = &self.window.handle {
                     crate::windows::raise_file_dialog(window);
                 }
+                #[cfg(all(unix, not(target_os = "macos")))]
+                if let Some(window) = &self.window.handle {
+                    crate::x11::xim::focus(window, focused);
+                }
                 // winit 0.30 在 macOS 上可能先送达 `Focused(true)`，再送达创建窗口时排队的
                 // `Focused(false)`，此后直到再次切换应用才有 `Focused(true)`：以窗口当前是否为
                 // 键盘窗口为准。
@@ -530,6 +534,17 @@ impl App {
                 is_synthetic: false,
                 ..
             } => {
+                #[cfg(all(unix, not(target_os = "macos")))]
+                if let Some(window) = self.window.handle.clone() {
+                    let consumed = crate::x11::xim::key(
+                        &window,
+                        event.state == winit::event::ElementState::Pressed,
+                    );
+                    self.poll_xim();
+                    if consumed {
+                        return;
+                    }
+                }
                 // 以输入法在按键时直接提交的文字（如拼音输入法下的中文标点）代替按键本身的字符。
                 #[cfg(target_os = "macos")]
                 let event = crate::macos::with_inserted_text(event);
@@ -1183,6 +1198,8 @@ impl App {
         }
 
         earliest(&mut wake, self.tree_drag_tick(now));
+        #[cfg(all(unix, not(target_os = "macos")))]
+        earliest(&mut wake, self.xim_tick(now));
 
         earliest(&mut wake, self.file_hover_tick(now));
 
