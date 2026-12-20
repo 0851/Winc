@@ -508,6 +508,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
     draw_other_terminal_toggle(app, frame, bar, &mut right, &mut status_hits);
     draw_git_panel_toggle(app, frame, bar, &mut right, &mut status_hits);
+    draw_problems_toggle(app, frame, bar, &mut right, &mut status_hits);
     draw_debug_status(app, frame, bar, &mut right, &mut status_hits);
 
     // 远程模块开着时终端开关左边是连接远端主机的按钮：点击打开主机面板。打开的目录在远端
@@ -1100,6 +1101,38 @@ fn draw_git_panel_toggle(
     let lit = app.git_panel_shown() || hovered;
     let color = if lit { p.text } else { p.text_muted };
     icons::history(frame, center, color.alpha(opacity), bar);
+    if enabled {
+        hits.push((pill.intersect(bar), item));
+    }
+}
+
+/// 绘制状态栏上问题面板的开关：语言服务器模块开着时位于终端开关左边，面板显示着时图标亮，否则
+/// 灰；出现、消失的方式与终端开关相同。`right` 是左边剩下的右沿，画完后左移；位置记入 `hits`。
+fn draw_problems_toggle(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    right: &mut f32,
+    hits: &mut Vec<(Rect, StatusItem)>,
+) {
+    let p = &*app.palette;
+    let enabled = app.lsp_enabled();
+    let share = app.motion.module_fx.lsp.share(enabled);
+    if share <= 0.0 {
+        return;
+    }
+    let Some((pill, center)) = icon_slot(bar, right, share) else {
+        return;
+    };
+    let opacity = app.motion.module_fx.lsp.opacity(enabled);
+    let item = StatusItem::Problems;
+    let hovered = enabled && app.pointer.hover == Hover::Status(item);
+    frame.with_opacity(opacity, |frame| {
+        draw_button(frame, p, pill, bar, hovered, false);
+    });
+    let lit = app.problems_tab_shown() || hovered;
+    let color = if lit { p.text } else { p.text_muted };
+    icons::warning(frame, center, color.alpha(opacity), bar);
     if enabled {
         hits.push((pill.intersect(bar), item));
     }

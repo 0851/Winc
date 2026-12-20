@@ -947,6 +947,10 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, with_key(label, Some(Action::GitShowLog))))
         }
+        Hover::Status(item @ crate::app::StatusItem::Problems) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, t!("lsp-problems-title").to_owned()))
+        }
         Hover::Status(item @ crate::app::StatusItem::Debug) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             let label = app.debug_name().map_or_else(
@@ -1199,6 +1203,10 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::Debug(target) => {
             let rect = app.hits.debug.iter().find(|(_, t)| *t == target)?.0;
             Some((rect, app.debug_tip(target)?))
+        }
+        Hover::Problem(index) => {
+            let rect = app.hits.problems.iter().find(|(_, i)| *i == index)?.0;
+            Some((rect, app.problem_tip(index)?))
         }
         // 工作树一组收起时各行不可见：其他工作树有更改时在标题上提示。
         Hover::Commit(target @ CommitTarget::Worktrees) if !app.git.commit.worktrees.open => {

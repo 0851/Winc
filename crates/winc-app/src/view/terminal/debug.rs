@@ -392,7 +392,12 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut DebugHit
 }
 
 /// 返回滚动到 `scroll` 时列表 `list` 中可见的行号和第一行的位置，每行高 `height`。
-fn visible(list: Rect, scroll: f32, height: f32, count: usize) -> (std::ops::Range<usize>, f32) {
+pub(super) fn visible(
+    list: Rect,
+    scroll: f32,
+    height: f32,
+    count: usize,
+) -> (std::ops::Range<usize>, f32) {
     let first = ((scroll / height).floor().max(0.0) as usize).min(count);
     let shown = (list.h / height).ceil() as usize + 1;
     let y = list.y + first as f32 * height - scroll;
@@ -400,7 +405,7 @@ fn visible(list: Rect, scroll: f32, height: f32, count: usize) -> (std::ops::Ran
 }
 
 /// 绘制一行的底色，返回可以点击的区域。
-fn draw_row_bg(
+pub(super) fn draw_row_bg(
     p: &Palette,
     frame: &mut Frame<'_>,
     row: Rect,

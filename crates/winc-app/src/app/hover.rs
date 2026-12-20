@@ -83,6 +83,8 @@ pub enum Hover {
     OutlineDivider,
     /// 调试面板中的按钮或行。
     Debug(debug::DebugHit),
+    /// 问题面板中的第几条诊断。
+    Problem(usize),
     /// 行号栏左侧设置断点的位置，参数是行（从 0 起）。
     Breakpoint(usize),
     /// 提交视图中工作树或储藏区域的上沿分隔线（上下拖动可调整该区域的高度）。
@@ -185,6 +187,7 @@ impl Hover {
                         | StatusItem::Terminal
                         | StatusItem::OtherTerminal
                         | StatusItem::GitPanel
+                        | StatusItem::Problems
                         | StatusItem::Debug
                         | StatusItem::Remote
                         | StatusItem::Notices
@@ -214,6 +217,7 @@ impl Hover {
                 | Hover::GifToggle
                 | Hover::Browser
                 | Hover::RunFile
+                | Hover::Problem(_)
                 | Hover::PluginButton(..)
                 | Hover::ViewTab(_)
                 | Hover::Outline(OutlineTarget::FoldAll)

@@ -524,7 +524,8 @@ impl App {
                 | Scrollbar::CommitHistory
                 | Scrollbar::GitPanel
                 | Scrollbar::LogBranches
-                | Scrollbar::Debug(_)),
+                | Scrollbar::Debug(_)
+                | Scrollbar::Problems),
                 grab,
             ) => {
                 self.grab_scrollbar(bar, grab);

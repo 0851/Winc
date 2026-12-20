@@ -622,6 +622,8 @@ pub enum Scrollbar {
     SettingsNav,
     /// 调试面板的一个列表。
     Debug(DebugPane),
+    /// 问题面板的列表。
+    Problems,
 }
 
 /// 调试面板的三个列表。

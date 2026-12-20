@@ -14,14 +14,15 @@ use super::*;
 /// 40 项；上限取其 5 倍，滚动浏览仍然足够，同时使每帧的开销有界。
 const MENU_PROBLEMS: usize = 200;
 
-/// 打开问题菜单时保存的一条诊断位置。
+/// 问题菜单或问题面板中的一条诊断。
+#[derive(Clone)]
 pub(super) struct Problem {
     /// 提供未打开文件诊断的服务器。
     source: Option<LspSource>,
     /// 文件路径。
-    path: PathBuf,
+    pub(super) path: PathBuf,
     /// 协议位置。
-    position: Position,
+    pub(super) position: Position,
     /// 当前文档中的字符偏移，文档未打开时为空。
     offset: Option<usize>,
     /// 字符偏移所对应的文档版本。
@@ -29,9 +30,9 @@ pub(super) struct Problem {
     /// 服务器协商的位置编码。
     encoding: PositionEncoding,
     /// 诊断说明。
-    message: String,
+    pub(super) message: String,
     /// 诊断级别；条数超过上限时先舍去级别低的。
-    severity: Option<Severity>,
+    pub(super) severity: Option<Severity>,
 }
 
 impl App {
@@ -412,11 +413,11 @@ impl App {
         self.request_redraw();
     }
 
-    /// 固定诊断条目并打开问题菜单，菜单结构和行样式与编译问题一致。
+    /// 返回本窗口使用的服务器和插件报告的诊断，没有排序。
     ///
-    /// 列出本窗口使用的服务器报告的问题：本窗口关联的文档按当前文本定位，未在任何窗口中打开的
-    /// 文件按缓存的诊断列出；其他窗口关联的文件不列出。
-    fn open_lsp_problems(&mut self) {
+    /// 本窗口关联的文档按当前文本定位，未在任何窗口中打开的文件按缓存的诊断列出；其他窗口关联的
+    /// 文件不列出。
+    pub(super) fn lsp_problems(&self) -> Vec<Problem> {
         let mut problems = Vec::new();
         let mut listed = std::collections::HashSet::new();
         let hub = self.lsp_hub();
@@ -521,13 +522,13 @@ impl App {
                 });
             }
         }
-        if problems.len() > MENU_PROBLEMS {
-            problems.sort_by_key(|problem| rank(problem.severity));
-        }
-        self.lsp.problems_hidden = problems.len().saturating_sub(MENU_PROBLEMS);
-        problems.truncate(MENU_PROBLEMS);
         problems
-            .sort_by(|a, b| (&a.path, a.offset, a.position).cmp(&(&b.path, b.offset, b.position)));
+    }
+
+    /// 固定诊断条目并打开问题菜单，菜单结构和行样式与编译问题一致。
+    fn open_lsp_problems(&mut self) {
+        let mut problems = self.lsp_problems();
+        self.lsp.problems_hidden = limit_problems(&mut problems, MENU_PROBLEMS);
         self.lsp.problems = problems;
         if self.lsp.problems.is_empty() {
             self.flash(t!("lsp-no-problems"));
@@ -614,19 +615,25 @@ impl App {
         }
     }
 
-    /// 打开问题所在的源码并定位到对应的字符。
+    /// 打开问题菜单中第 `i` 条诊断所在的位置。
     pub(in crate::app) fn show_lsp_problem(&mut self, i: usize) {
-        let Some(problem) = self.lsp.problems.get(i) else {
-            return;
-        };
-        let path = problem.path.clone();
-        let (position, encoding, offset, revision) = (
-            problem.position,
-            problem.encoding,
-            problem.offset,
-            problem.revision,
-        );
-        self.open_lsp_path_then(&path, problem.source.clone(), move |app| {
+        if let Some(problem) = self.lsp.problems.get(i) {
+            self.show_problem(problem.clone());
+        }
+    }
+
+    /// 打开问题所在的源码并定位到对应的字符。
+    pub(super) fn show_problem(&mut self, problem: Problem) {
+        let Problem {
+            source,
+            path,
+            position,
+            offset,
+            revision,
+            encoding,
+            ..
+        } = problem;
+        self.open_lsp_path_then(&path, source, move |app| {
             let Some(doc) = app.editor.active() else {
                 return;
             };
@@ -739,8 +746,19 @@ fn state_tip(app: &App, state: &LspState<'_>) -> Option<String> {
     })
 }
 
+/// 把诊断按文件和位置排序，最多保留 `limit` 条，先舍去级别低的；返回舍去的条数。
+pub(super) fn limit_problems(problems: &mut Vec<Problem>, limit: usize) -> usize {
+    let hidden = problems.len().saturating_sub(limit);
+    if hidden > 0 {
+        problems.sort_by_key(|problem| rank(problem.severity));
+        problems.truncate(limit);
+    }
+    problems.sort_by(|a, b| (&a.path, a.offset, a.position).cmp(&(&b.path, b.offset, b.position)));
+    hidden
+}
+
 /// 返回诊断级别的先后：错误在前，提示在后。未标明级别的按错误处理，与协议对客户端的建议一致。
-fn rank(severity: Option<Severity>) -> u8 {
+pub(super) fn rank(severity: Option<Severity>) -> u8 {
     match severity {
         None | Some(Severity::Error) => 0,
         Some(Severity::Warning) => 1,

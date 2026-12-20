@@ -32,6 +32,7 @@ lsp-menu = 語言伺服器
 lsp-log = 檢視伺服器日誌
 lsp-log-name = 「{ $server }」日誌
 lsp-problems = 檢視問題
+lsp-problems-title = 問題
 lsp-no-problems = 暫無語言伺服器報告的問題
 lsp-problem-line = 第 { $line } 行
 lsp-problems-hidden = 另有 { $count } 個問題未列出
