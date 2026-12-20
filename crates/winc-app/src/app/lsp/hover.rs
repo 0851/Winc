@@ -294,6 +294,13 @@ impl App {
         }
     }
 
+    /// 收起由指针触发的说明；由命令触发的说明附在光标处，保持显示。
+    pub(in crate::app) fn dismiss_pointer_hover(&mut self) {
+        if self.lsp.hover.anchor.is_some_and(|a| a.word.is_some()) {
+            self.dismiss_lsp_hover();
+        }
+    }
+
     /// 鼠标停稳时预览图片或查询名字的说明，指针离开所指文字和卡片时收起。
     ///
     /// 指针在诊断卡片或说明卡片上时保留已有的说明，不重新查询：说明与诊断合并在诊断卡片中
