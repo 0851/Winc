@@ -174,3 +174,49 @@ fn search_dialog_preview_horizontal_scrollbar_drags_to_scroll() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 浮动查找对话框中直接提供「复制全部匹配行」和「在编辑器中打开结果」按钮，无需先停靠到底部。
+#[test]
+fn floating_search_dialog_exposes_copy_all_and_open_in_editor_buttons() {
+    use crate::app::workspace::search_dialog::DialogPart;
+
+    let dir = search_folder("search-dialog-export");
+    let mut app = app_with(&dir, false);
+    paint(&mut app);
+    app.open_search_dialog();
+    app.search_dialog.query.set_text("config");
+    app.search_dialog_changed(true);
+    app.search_dialog.engine.wait();
+    app.poll_search_dialog(Instant::now());
+    paint(&mut app);
+
+    let parts = app.search_dialog_parts();
+    assert_eq!(
+        app.search_dialog_part_at(
+            parts.copy_all.x + parts.copy_all.w / 2.0,
+            parts.copy_all.y + parts.copy_all.h / 2.0,
+        ),
+        Some(DialogPart::CopyAll)
+    );
+    assert_eq!(
+        app.search_dialog_part_at(
+            parts.open_in_editor.x + parts.open_in_editor.w / 2.0,
+            parts.open_in_editor.y + parts.open_in_editor.h / 2.0,
+        ),
+        Some(DialogPart::OpenInEditor)
+    );
+
+    // 点击「在编辑器中打开结果」：关闭对话框并打开整理好的搜索结果标签页。
+    app.press_search_dialog(
+        DialogPart::OpenInEditor,
+        parts.open_in_editor.x + 1.0,
+        parts.open_in_editor.y + 1.0,
+    );
+    assert!(!app.search_dialog.open);
+    let active = app.editor.active().expect("results tab should be active");
+    assert!(active.path.is_none());
+    let text = active.text_range(0, usize::MAX).unwrap();
+    assert!(text.contains("config"));
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

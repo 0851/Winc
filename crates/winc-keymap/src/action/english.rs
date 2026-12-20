@@ -12,6 +12,7 @@ impl Action {
             GoToSymbol => "Go to Symbol in Editor",
             GoToLine => "Go to Line",
             GoToDefinition => "Go to Definition",
+            GoToDefinitionBeside => "Open Definition to the Side",
             GoToImplementation => "Go to Implementation",
             GoToSupertypes => "Go to Supertypes",
             GoToDeclaration => "Go to Declaration",

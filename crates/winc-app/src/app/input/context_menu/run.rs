@@ -994,6 +994,7 @@ impl App {
             MenuCommand::CompareWithBranch => self.git_compare_active_with_branch(),
             MenuCommand::CompareWithPrevious => self.git_compare_active_with_previous(),
             MenuCommand::GoToDefinition => self.go_to_definition(),
+            MenuCommand::GoToDefinitionBeside => self.go_to_definition_beside(),
             MenuCommand::LspNavigate(kind) => self.go_to_lsp_symbol(kind),
             MenuCommand::OpenLink => self.open_caret_link(),
             MenuCommand::FindReferences => self.find_references(),

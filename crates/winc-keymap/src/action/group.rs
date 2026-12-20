@@ -12,6 +12,7 @@ impl Action {
             | GoToSymbol
             | GoToLine
             | GoToDefinition
+            | GoToDefinitionBeside
             | GoToImplementation
             | GoToSupertypes
             | GoToDeclaration

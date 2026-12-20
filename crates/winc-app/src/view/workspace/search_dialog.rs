@@ -47,6 +47,13 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
     let count = ellipsize(frame, &count, app.fonts.ui_small, room);
     ui_text_small(frame, app, end + 10.0, header, &count, count_color, card);
     draw_scopes(app, frame, &parts);
+    draw_export_buttons(
+        app,
+        frame,
+        (parts.copy_all, parts.open_in_editor),
+        Hover::SearchDialog,
+        card,
+    );
     let dock = parts.dock;
     draw_button(frame, p, dock, card, hovered(app, DialogPart::Dock), false);
     icons::panel(
@@ -306,6 +313,14 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             Some((parts.mask_toggle, label.to_owned()))
         }
         DialogPart::Dock => Some((parts.dock, dock_tip(app))),
+        DialogPart::CopyAll => Some((
+            parts.copy_all,
+            t!("workspace-search-tool-copy-all").to_owned(),
+        )),
+        DialogPart::OpenInEditor => Some((
+            parts.open_in_editor,
+            t!("workspace-search-tool-open-in-editor").to_owned(),
+        )),
         DialogPart::Close => {
             let key = stroke(KeyCode::Escape, Mods::NONE);
             Some((parts.close, format!("{}{TIP_KEY}{key}", t!("common-close"))))
@@ -442,28 +457,45 @@ fn draw_dock_query(app: &mut App, frame: &mut Frame<'_>, dock: &DockParts) {
 
 /// 绘制底部面板结果标签右端的「复制全部匹配行」和「在编辑器中打开结果」按钮。
 fn draw_dock_actions(app: &App, frame: &mut Frame<'_>, dock: &DockParts, clip: Rect) {
+    draw_export_buttons(
+        app,
+        frame,
+        (dock.copy_all, dock.open_in_editor),
+        Hover::SearchDock,
+        clip,
+    );
+}
+
+/// 绘制「复制全部匹配行」和「在编辑器中打开结果」两个按钮，供浮动对话框与底部结果标签共用。
+fn draw_export_buttons(
+    app: &App,
+    frame: &mut Frame<'_>,
+    (copy_all, open_in_editor): (Rect, Rect),
+    hover_for: fn(DialogPart) -> Hover,
+    clip: Rect,
+) {
     let p = &*app.palette;
     let enabled = app.docked_has_results();
-    let hovered = |part| enabled && app.pointer.hover == Hover::SearchDock(part);
+    let hovered = |part| enabled && app.pointer.hover == hover_for(part);
     let color = if enabled { p.text_muted } else { p.text_dim };
     draw_button(
         frame,
         p,
-        dock.copy_all,
+        copy_all,
         clip,
         hovered(DialogPart::CopyAll),
         false,
     );
-    icons::copy(frame, center(dock.copy_all), color, clip);
+    icons::copy(frame, center(copy_all), color, clip);
     draw_button(
         frame,
         p,
-        dock.open_in_editor,
+        open_in_editor,
         clip,
         hovered(DialogPart::OpenInEditor),
         false,
     );
-    icons::open_file(frame, center(dock.open_in_editor), color, clip);
+    icons::open_file(frame, center(open_in_editor), color, clip);
 }
 
 /// 绘制从位置浮窗放进底部面板的条目的顶部一行：标题与位置浮窗的标题行相同，右端是数量与导出按钮。

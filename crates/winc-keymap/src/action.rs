@@ -20,6 +20,8 @@ pub enum Action {
     GoToSymbol,
     GoToLine,
     GoToDefinition,
+    /// 在旁边窗格转到光标处符号的定义。
+    GoToDefinitionBeside,
     /// 转到光标处符号的实现，只由语言服务器查找。
     GoToImplementation,
     /// 转到光标处符号的父级类型或接口，只由语言服务器查找。

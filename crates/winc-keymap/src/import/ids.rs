@@ -22,6 +22,11 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         ],
     ),
     (
+        GoToDefinitionBeside,
+        &[],
+        &["editor.action.revealDefinitionAside"],
+    ),
+    (
         GoToImplementation,
         &["GotoImplementation"],
         &["editor.action.goToImplementation"],

@@ -779,10 +779,15 @@ impl App {
             return;
         }
         if jump && !l.gutter.contains(x, y) {
+            let beside = self.pointer.modifiers.alt_key();
             self.select(pos, pos);
-            // 链接先于名字：不在链接上时转到定义。
+            // 链接先于名字：不在链接上时转到定义；按住 Alt/Option 时在旁边窗格打开定义。
             if !self.open_link_at_caret() {
-                self.go_to_definition();
+                if beside {
+                    self.go_to_definition_beside();
+                } else {
+                    self.go_to_definition();
+                }
             }
             return;
         }

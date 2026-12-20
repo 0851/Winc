@@ -96,6 +96,7 @@ impl App {
             GoToSymbol => self.open_symbols(),
             GoToLine => self.open_goto(),
             GoToDefinition => self.go_to_definition(),
+            GoToDefinitionBeside => self.go_to_definition_beside(),
             GoToImplementation => self.go_to_lsp_symbol(Implementation),
             GoToSupertypes => self.go_to_lsp_symbol(Supertypes),
             GoToDeclaration => self.go_to_lsp_symbol(Declaration),

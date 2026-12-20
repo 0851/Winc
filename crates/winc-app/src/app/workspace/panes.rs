@@ -922,8 +922,14 @@ impl App {
     /// 在右侧分栏打开文件 `path`（VS Code 风格 `Alt/Option+点击`）：已有分栏时切到相邻窗格打开，
     /// 否则向右拆分并在新窗格中仅打开该文件。
     pub(in crate::app) fn open_path_beside(&mut self, path: &std::path::Path) {
+        self.in_side_pane(|app| app.open_path(path));
+    }
+
+    /// 在旁边窗格执行 `open`：已有分栏时切到下一个窗格，否则向右拆分；若是新拆出的窗格且
+    /// `open` 打开了另一个文档，从新窗格关闭顺带复制过去的原标签，原窗格保持不变。
+    pub(in crate::app) fn in_side_pane(&mut self, open: impl FnOnce(&mut Self)) {
         let Some(old_doc) = self.editor.active().map(|d| d.id) else {
-            self.open_path(path);
+            open(self);
             return;
         };
         let created = if self.editor.panes.is_split() {
@@ -933,7 +939,7 @@ impl App {
             self.split_editor(Axis::Row);
             true
         };
-        self.open_path(path);
+        open(self);
         if created
             && self.editor.active().is_some_and(|d| d.id != old_doc)
             && let Some(idx) = self.editor.tabs().iter().position(|d| d.id == old_doc)
