@@ -7,7 +7,7 @@ use winc_config::plugin::{ContextVariable, Platform, Reference, relative_path, s
 use winc_core::Lines;
 use winc_editor::shell::Feed;
 
-use super::super::helper::{bytes_path, host_env, terminal_ssh_args};
+use super::super::helper::{bytes_path, host_env, remote_command_launch};
 use super::super::shells::program_path;
 use crate::app::plugins::background::{
     BackgroundCommand, Destination, PluginCommandFinished, StartedRun, command_input,
@@ -1121,10 +1121,6 @@ pub(super) fn remote_run_launch(
         .filter(|host| host.is_windows())
         .and_then(|_| winc_backend::host_path::windows_text(&at.path))
         .unwrap_or_else(|| String::from_utf8_lossy(&at.path).into_owned());
-    let mut args = terminal_ssh_args(at);
-    if !terminal {
-        args[0] = "-T".to_owned();
-    }
     let line = if settings_shell {
         let kind = ShellKind::PowerShell;
         let mut script = format!(
@@ -1196,13 +1192,7 @@ pub(super) fn remote_run_launch(
             printf_literal(&run)
         )
     };
-    args.push(line);
-    Launch {
-        program: Some(b"ssh".to_vec()),
-        args: args.into_iter().map(String::into_bytes).collect(),
-        login: false,
-        cwd: Vec::new(),
-    }
+    remote_command_launch(at, line, terminal)
 }
 
 #[cfg(test)]

@@ -197,7 +197,7 @@ pub(in crate::app::terminal) fn launch(
 /// 编辑器的连接可以复用时，`ssh` 经它开会话，不再登录；否则是另一条连接，为该主机指定了密钥文件时也
 /// 用它。`RemoteCommand=none` 使配置中的登录命令不与这里的命令冲突。远端的命令先经用户的登录 shell
 /// 解释，写法只用各种 shell 共有的部分，目录包在单引号内；设置中的 `shell` 是本机的命令，不适用。
-fn remote_launch(
+pub(super) fn remote_launch(
     at: &winc_backend::Location,
     integration: Integration,
     scripts: Option<&str>,
@@ -216,18 +216,14 @@ fn remote_launch(
             dir,
         ),
         (_, Some(shell), _) => format!("exec {} -l", winc_pty::scripts::single_quoted(shell)),
+        (_, None, _) if at.target.is_container() => {
+            r#"exec "${SHELL:-$(command -v bash || echo /bin/sh)}""#.to_owned()
+        }
         (_, None, _) => "exec $SHELL -l".to_owned(),
     };
     let start = host_env::with_posix_env(start, &at.target);
     let dir = winc_pty::scripts::single_quoted(&posix_dir(at, host));
-    let mut args = terminal_ssh_args(at);
-    args.push(format!("cd {dir} && {start}"));
-    Launch {
-        program: Some(b"ssh".to_vec()),
-        args: args.into_iter().map(String::into_bytes).collect(),
-        login: false,
-        cwd: Vec::new(),
-    }
+    remote_command_launch(at, format!("cd {dir} && {start}"), true)
 }
 
 /// 返回远端主机 `host` 上的目录 `at` 在 POSIX 写法的 shell 中的写法。Windows 主机上用 Git Bash
@@ -299,24 +295,77 @@ pub(super) fn windows_launch(
     }
 }
 
+/// 返回在远端目标 `at`（SSH 主机、本机 Docker 容器或远端 Docker 容器）上执行 `command` 的启动方式；
+/// `tty` 为真时分配伪终端（`ssh -t` / `docker exec -it`），为假时按非交互管道运行（`ssh -T` / `docker exec -i`）。
+pub(in crate::app::terminal) fn remote_command_launch(
+    at: &winc_backend::Location,
+    command: String,
+    tty: bool,
+) -> Launch {
+    let docker_flags = if tty { "-it" } else { "-i" };
+    if let Some((container, host)) = at.target.container() {
+        return match host {
+            Some(host) => {
+                let mut args = terminal_ssh_args_for(&host, tty);
+                args.push(format!(
+                    "docker exec {docker_flags} {} sh -c {}",
+                    winc_pty::scripts::single_quoted(container),
+                    winc_pty::scripts::single_quoted(&command),
+                ));
+                Launch {
+                    program: Some(b"ssh".to_vec()),
+                    args: args.into_iter().map(String::into_bytes).collect(),
+                    login: false,
+                    cwd: Vec::new(),
+                }
+            }
+            None => Launch {
+                program: Some(b"docker".to_vec()),
+                args: ["exec", docker_flags, container, "sh", "-c", &command]
+                    .into_iter()
+                    .map(|arg| arg.as_bytes().to_vec())
+                    .collect(),
+                login: false,
+                cwd: Vec::new(),
+            },
+        };
+    }
+    let mut args = terminal_ssh_args_for(&at.target, tty);
+    args.push(command);
+    Launch {
+        program: Some(b"ssh".to_vec()),
+        args: args.into_iter().map(String::into_bytes).collect(),
+        login: false,
+        cwd: Vec::new(),
+    }
+}
+
 /// 返回为远端主机上的终端运行 `ssh` 的参数，最后是主机名和 `--`，其后接远端的命令。
 ///
 /// 编辑器的连接可以复用时经它开会话；为该主机指定了密钥文件时用同一个；`RemoteCommand=none` 使
 /// 配置中的登录命令不与这里的命令冲突。
-pub(in crate::app::terminal) fn terminal_ssh_args(at: &winc_backend::Location) -> Vec<String> {
-    let mut args: Vec<String> = ["-t", "-o", "RemoteCommand=none"].map(str::to_owned).into();
+fn terminal_ssh_args(at: &winc_backend::Location) -> Vec<String> {
+    terminal_ssh_args_for(&at.target, true)
+}
+
+/// 同 [`terminal_ssh_args`]，接受连接目标本身及是否分配伪终端 `tty`。
+fn terminal_ssh_args_for(target: &winc_backend::Target, tty: bool) -> Vec<String> {
+    let tty_flag = if tty { "-t" } else { "-T" };
+    let mut args: Vec<String> = [tty_flag, "-o", "RemoteCommand=none"]
+        .map(str::to_owned)
+        .into();
     // 编辑器的连接可以复用时经它开会话，不再握手和认证；用不上时 `ssh` 自行单独登录。
-    if let Some(options) = winc_backend::remote::shared(&at.target) {
+    if let Some(options) = winc_backend::remote::shared(target) {
         args.extend(options);
     }
     // 与编辑器的连接用同一个密钥文件。
-    if let Some(key) = winc_backend::remote::identity(&at.target) {
+    if let Some(key) = winc_backend::remote::identity(target) {
         args.extend(["-i".to_owned(), key]);
     }
-    if let Some(port) = at.target.port() {
+    if let Some(port) = target.port() {
         args.extend(["-p".to_owned(), port.to_string()]);
     }
-    args.extend([at.target.host().into_owned(), "--".to_owned()]);
+    args.extend([target.host().into_owned(), "--".to_owned()]);
     args
 }
 
