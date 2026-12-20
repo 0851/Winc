@@ -19,6 +19,7 @@ mod shell_setup;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -128,6 +129,14 @@ pub(crate) struct RemoteState {
     abort: Option<remote::Abort>,
     /// 正在进行的连接在登录之后到达的阶段，由后台写入；还在连接网络或登录时为 `None`。
     stage: Arc<Mutex<Option<Stage>>>,
+    /// 正在下载远端服务程序的百分比（`0..=100`）；未在下载时为 `u8::MAX`。
+    download_progress: Arc<AtomicU8>,
+    /// 本次连接下载远端服务程序失败时的上下文，供界面提供「手动导入…」。
+    failed_download: Arc<Mutex<Option<programs::FailedDownload>>>,
+    /// 本次正在连接的目录参数，供手动导入成功后自动重试。
+    connecting_folder: String,
+    /// 下载失败后挂起的连接目标；用户手动导入服务程序后自动重试。
+    retry_after_import: Option<(Target, String, After)>,
     /// 正在进行的连接成功之后做什么。
     after: After,
     /// 连接对话框中的连接成功之后做什么：浏览目录，或在主机上新建终端。
@@ -165,6 +174,10 @@ impl Default for RemoteState {
             lost: false,
             abort: None,
             stage: Arc::default(),
+            download_progress: Arc::new(AtomicU8::new(u8::MAX)),
+            failed_download: Arc::default(),
+            connecting_folder: String::new(),
+            retry_after_import: None,
             after: After::Open,
             dialog_after: After::Browse,
             form: None,
@@ -499,6 +512,7 @@ type Notify = Arc<dyn Fn(Signal) + Send + Sync>;
 
 /// 建立到 `target` 的连接并登记；`ssh` 的输入请求交给 `listener`，没有时不允许它提问。连接
 /// 状况变化时调用 `notify`。
+#[allow(clippy::too_many_arguments)]
 fn connect(
     target: &Target,
     integrate: bool,
@@ -506,10 +520,12 @@ fn connect(
     notify: Option<&Notify>,
     abort: &remote::Abort,
     report: &dyn Fn(Stage),
+    on_progress: programs::Progress,
+    on_failure: Arc<Mutex<Option<programs::FailedDownload>>>,
 ) -> Result<(), String> {
     let deploy = Deploy {
         dir: hosts::server_dir(target).unwrap_or_default(),
-        programs: programs::programs(),
+        programs: programs::programs(on_progress, on_failure),
     };
     if deploy.programs.is_empty() {
         return Err(t!("workspace-remote-no-server").to_owned());
@@ -548,7 +564,7 @@ fn connect(
             let reason = crate::web::Failure::Invalid.message();
             t!("workspace-remote-download-failed", error = reason)
         }
-        ConnectError::Fetch(reason) => t!("workspace-remote-download-failed", error = reason),
+        ConnectError::Fetch(reason) => reason,
         other => other.to_string(),
     };
     // 已知是登录 shell 为 cmd 或 PowerShell 的 Windows 主机时直接用那里的命令，不再先探测一次。
@@ -674,6 +690,13 @@ fn diagnostic_lines(error: &str) -> impl Iterator<Item = &str> {
 
 /// 连接失败时优先说明具体原因。私钥被忽略之后还会有一行笼统的认证失败。
 pub(crate) fn connection_summary(error: &str) -> &str {
+    // 远端服务程序下载失败的离线指引首行即错误原因，其余行是下载地址与手动导入步骤。
+    let mut lines = diagnostic_lines(error);
+    if let Some(first) = lines.next()
+        && lines.any(|line| line.contains("http://") || line.contains("https://"))
+    {
+        return first;
+    }
     let mut last = None;
     let mut key_error = None;
     for line in diagnostic_lines(error) {
@@ -722,6 +745,7 @@ fn turn(target: &Target) -> Arc<Mutex<()>> {
 }
 
 /// 连接 `target`（已有连接时沿用）并取得 `folder` 的虚拟路径。
+#[allow(clippy::too_many_arguments)]
 fn open(
     target: &Target,
     integrate: bool,
@@ -730,6 +754,8 @@ fn open(
     notify: Option<&Notify>,
     abort: &remote::Abort,
     report: &dyn Fn(Stage),
+    on_progress: &programs::Progress,
+    on_failure: &Arc<Mutex<Option<programs::FailedDownload>>>,
 ) -> Outcome {
     if abort.is_aborted() {
         return Err(t!("workspace-remote-canceled").to_owned());
@@ -747,13 +773,31 @@ fn open(
     };
     let existing = remote::is_connected(target);
     if !existing {
-        connect(target, integrate, listener, notify, abort, report)?;
+        connect(
+            target,
+            integrate,
+            listener,
+            notify,
+            abort,
+            report,
+            Arc::clone(on_progress),
+            Arc::clone(on_failure),
+        )?;
     }
     match resolve(target, folder, abort) {
         Ok(outcome) => outcome,
         // 沿用的连接已经中断：重新连接一次。用户取消之后不再连接。
         Err(_) if existing && !abort.is_aborted() => {
-            connect(target, integrate, listener, notify, abort, report)?;
+            connect(
+                target,
+                integrate,
+                listener,
+                notify,
+                abort,
+                report,
+                Arc::clone(on_progress),
+                Arc::clone(on_failure),
+            )?;
             resolve(target, folder, abort).map_err(|e| e.to_string())?
         }
         Err(error) => Err(error.to_string()),
@@ -1047,9 +1091,16 @@ impl App {
         remote::set_identity(&target, self.state.remote_key(target.as_str()));
         let stage = Arc::clone(&self.remote.stage);
         *stage.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let progress = Arc::clone(&self.remote.download_progress);
+        progress.store(u8::MAX, Ordering::Relaxed);
+        let failed_download = Arc::clone(&self.remote.failed_download);
+        *failed_download
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
         let abort = remote::Abort::default();
         self.remote.abort = Some(abort.clone());
         self.remote.connecting = Some(target.clone());
+        self.remote.connecting_folder = folder.clone();
         self.remote.after = after;
         self.remote.declined = false;
         self.remote.password = None;
@@ -1057,6 +1108,7 @@ impl App {
         let slot = Arc::clone(&self.remote.outcome);
         let wake = self.link.proxy.clone();
         let staged = wake.clone();
+        let progressed = wake.clone();
         let questions = self.remote.questions.0.clone();
         let shell = self.format.formatter.shell().clone();
         let integrate = self.config.terminal_shell_integration != Some(false);
@@ -1092,17 +1144,44 @@ impl App {
                 _ => None,
             };
             let report = |reached| {
+                if reached != Stage::Fetching {
+                    progress.store(u8::MAX, Ordering::Relaxed);
+                }
                 *stage.lock().unwrap_or_else(PoisonError::into_inner) = Some(reached);
                 if let Some(proxy) = &staged {
                     let _ = proxy.send_event(UserEvent::RemoteStage);
                 }
             };
+            let progress_cb = Arc::clone(&progress);
+            let on_progress: programs::Progress = Arc::new(move |pct| {
+                progress_cb.store(pct, Ordering::Relaxed);
+                if let Some(proxy) = &progressed {
+                    let _ = proxy.send_event(UserEvent::RemoteStage);
+                }
+            });
             let (listener, notify) = (listener.as_ref(), notify.as_ref());
             let outcome = open(
-                &target, integrate, &folder, listener, notify, &abort, &report,
+                &target,
+                integrate,
+                &folder,
+                listener,
+                notify,
+                &abort,
+                &report,
+                &on_progress,
+                &failed_download,
             );
             *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
         });
+    }
+
+    /// 正在下载远端服务程序的进度百分比（`0..=99`）；未在下载时为 `None`。
+    pub(crate) fn remote_download_progress(&self) -> Option<u8> {
+        if self.remote_stage() != Some(Stage::Fetching) {
+            return None;
+        }
+        let pct = self.remote.download_progress.load(Ordering::Relaxed);
+        (pct <= 100).then_some(pct)
     }
 
     /// 正在进行的连接在登录之后到达的阶段；没有连接在进行、还在连接网络或登录时为 `None`。
@@ -1118,14 +1197,67 @@ impl App {
         };
         if self.notices.shows(NoticeKey::Connect) {
             let host = target.as_str();
-            let message = match stage {
-                Stage::Fetching => t!("workspace-remote-preparing", host = host),
-                Stage::Uploading => t!("workspace-remote-installing", host = host),
-                Stage::Starting => t!("workspace-remote-starting", host = host),
+            let message = match (stage, self.remote_download_progress()) {
+                (Stage::Fetching, Some(percent)) => {
+                    t!(
+                        "workspace-remote-downloading",
+                        host = host,
+                        percent = percent
+                    )
+                }
+                (Stage::Fetching, None) => t!("workspace-remote-preparing", host = host),
+                (Stage::Uploading, _) => t!("workspace-remote-installing", host = host),
+                (Stage::Starting, _) => t!("workspace-remote-starting", host = host),
             };
             self.pin_notice(NoticeKey::Connect, message, NoticeAction::CancelConnect);
         }
         self.request_redraw();
+    }
+
+    /// 记录挂起重试目标并提示用户点击「手动导入…」选择已下载的服务程序。
+    fn notify_failed_download(
+        &mut self,
+        target: Target,
+        folder: String,
+        failed: programs::FailedDownload,
+    ) {
+        self.remote.retry_after_import = Some((target, folder, self.remote.after));
+        self.notify_with(
+            NoticeKind::Error,
+            t!(
+                "workspace-remote-download-notice",
+                reason = failed.reason.as_str()
+            ),
+            NoticeAction::ImportRemoteServer(failed.system),
+        );
+    }
+
+    /// 用户从文件选择器选定了手动下载的服务程序：校验并写入缓存后自动重试刚才失败的连接。
+    pub(in crate::app) fn remote_server_picked(&mut self, system: &str, path: &Path) {
+        match programs::import_server(system, path) {
+            Ok(_) => {
+                self.notify(
+                    NoticeKind::Info,
+                    t!("workspace-remote-import-ok", system = system),
+                );
+                if let Some((target, folder, after)) = self.remote.retry_after_import.take() {
+                    // 若连接对话框仍开着则切回「连接中」状态，否则清除 form 让右上角显示进度提示。
+                    if let Some(dialog) = self
+                        .overlays
+                        .form_dialog
+                        .as_mut()
+                        .filter(|d| matches!(d.kind, FormKind::Connect))
+                    {
+                        dialog.error = None;
+                        dialog.running = Some(CONNECTING);
+                    } else {
+                        self.remote.form = None;
+                    }
+                    self.remote_open(target, folder, after);
+                }
+            }
+            Err(error) => self.notify(NoticeKind::Error, error),
+        }
     }
 
     /// 处理后台连接的结果：成功时打开目录，失败时说明原因；用户取消输入时只提示已取消。
@@ -1140,6 +1272,16 @@ impl App {
             return;
         };
         let files = self.remote.files.take();
+        let connecting_folder = std::mem::take(&mut self.remote.connecting_folder);
+        let failed_download = self
+            .remote
+            .failed_download
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        self.remote
+            .download_progress
+            .store(u8::MAX, Ordering::Relaxed);
         self.end_remote_questions();
         // 取消与完成同时发生时以取消为准：不打开用户已经放弃的目录。
         let aborted = (self.remote.abort.take()).is_some_and(|abort| abort.is_aborted());
@@ -1159,6 +1301,9 @@ impl App {
             self.open_connect_dialog(&host, &port, false);
             if let Some(dialog) = &mut self.overlays.form_dialog {
                 dialog.error = (!declined).then(|| error.clone());
+            }
+            if !declined && let Some(failed) = failed_download {
+                self.notify_failed_download(target, connecting_folder, failed);
             }
             return;
         }
@@ -1253,16 +1398,20 @@ impl App {
             Err(error) => {
                 // 重新连接失败后仍是断开的状态：下次获得焦点时再次提示。
                 self.remote.lost = false;
-                let message = t!(
-                    "workspace-remote-failed",
-                    host = target.as_str(),
-                    error = connection_summary(&error)
-                );
-                self.notify_with(
-                    NoticeKind::Error,
-                    message,
-                    NoticeAction::ConnectionError(error),
-                );
+                if let Some(failed) = failed_download {
+                    self.notify_failed_download(target, connecting_folder, failed);
+                } else {
+                    let message = t!(
+                        "workspace-remote-failed",
+                        host = target.as_str(),
+                        error = connection_summary(&error)
+                    );
+                    self.notify_with(
+                        NoticeKind::Error,
+                        message,
+                        NoticeAction::ConnectionError(error),
+                    );
+                }
             }
         }
     }

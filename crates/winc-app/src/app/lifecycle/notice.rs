@@ -61,6 +61,8 @@ pub enum NoticeAction {
     Reconnect(PathBuf),
     /// 查看连接失败时收到的诊断。
     ConnectionError(String),
+    /// 「手动导入…」：选择手动下载好的远端服务程序（参数为目标系统，如 `Linux-x86_64`）。
+    ImportRemoteServer(String),
     /// 「取消」：取消正在进行的到远端主机的连接。
     CancelConnect,
     /// 「取消」：取消文件树里正在进行的复制。
@@ -157,6 +159,7 @@ impl NoticeAction {
             }
             NoticeAction::Reconnect(_) => t!("workspace-notice-reconnect"),
             NoticeAction::ConnectionError(_) => t!("common-dialog-error-details"),
+            NoticeAction::ImportRemoteServer(_) => t!("workspace-remote-import-action"),
             NoticeAction::CancelConnect | NoticeAction::CancelCopy => {
                 t!("workspace-notice-cancel")
             }
@@ -494,6 +497,9 @@ impl App {
                 self.reopen_remote(&folder);
             }
             NoticeAction::ConnectionError(error) => self.show_connection_error(error),
+            NoticeAction::ImportRemoteServer(system) => {
+                self.pick(crate::app::Pick::RemoteServer(system));
+            }
             NoticeAction::CancelConnect => self.cancel_remote(),
             NoticeAction::CancelCopy => self.cancel_copies(),
             NoticeAction::Reveal(path) => self.reveal_in_file_manager(&path),

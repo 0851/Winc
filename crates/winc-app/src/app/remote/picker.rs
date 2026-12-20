@@ -871,6 +871,12 @@ impl App {
         }
     }
 
+    /// 面板是否处于容器选择阶段。
+    pub(crate) fn remote_picker_containers(&self) -> bool {
+        (self.overlays.picker.remote.as_ref())
+            .is_some_and(|list| matches!(list.stage, Stage::Containers { .. }))
+    }
+
     /// 面板是否在为新建终端选主机。
     pub(crate) fn remote_picker_for_terminal(&self) -> bool {
         (self.overlays.picker.remote.as_ref())
