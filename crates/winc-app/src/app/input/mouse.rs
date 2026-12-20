@@ -29,7 +29,7 @@ use crate::layout::{
     RowAction, Scrollbar, SettingControl, SettingsPart, SidebarView, hit, hscrollbar_thumb,
     scroll_for_thumb, scrollbar_thumb, settings_thumb, settings_track,
 };
-use crate::theme::*;
+use winc_theme::*;
 
 /// 触控板调整字号时，每调整一档所需的滚动距离（逻辑像素）。
 ///

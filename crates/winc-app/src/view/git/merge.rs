@@ -9,10 +9,10 @@ use winc_editor::git::merge::{AlignSegment, Conflict, Pick};
 use winc_i18n::t;
 
 use crate::app::git::merge::{MergePanes, MergeTarget, PANE_HEADER, PanesKind};
-use crate::theme::DiffShade;
 use crate::view::diff::draw_ribbon;
 use crate::view::editor::{blame_ages, draw_blame_cell};
 use crate::view::*;
+use winc_theme::DiffShade;
 
 /// 标记行上的按钮，从左到右排列；冲突序号以 `usize::MAX` 占位，绘制时替换为当前冲突的序号。
 const ACTIONS: [MergeTarget; 4] = [

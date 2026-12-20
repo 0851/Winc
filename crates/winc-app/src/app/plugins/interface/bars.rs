@@ -7,7 +7,7 @@ use super::icons::{ICON_EDGE, tinted};
 use super::overflow::{MORE_BUTTON, place_toolbar};
 use super::selection::SelectionKey;
 use super::*;
-use crate::theme::{BUTTON, BUTTON_SMALL, TAB_GAP};
+use winc_theme::{BUTTON, BUTTON_SMALL, TAB_GAP};
 
 type ButtonId = (ButtonLocation, usize);
 

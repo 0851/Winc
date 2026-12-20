@@ -38,7 +38,6 @@ mod release_notes;
 mod shell_command;
 mod shell_integration;
 mod system;
-mod theme;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod trash;
 #[cfg(not(target_os = "macos"))]
@@ -262,7 +261,7 @@ pub fn run() {
         let dir = themes_dir.clone();
         std::thread::Builder::new()
             .name("winc-themes-load".to_owned())
-            .spawn(move || theme::Themes::load(dir.as_deref()))
+            .spawn(move || winc_theme::Themes::load(dir.as_deref()))
     };
 
     let opened = open_targets(&mut editor, &args);
@@ -391,7 +390,7 @@ pub fn run() {
         Ok(worker) => worker
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-        Err(_) => theme::Themes::load(themes_dir.as_deref()),
+        Err(_) => winc_theme::Themes::load(themes_dir.as_deref()),
     };
     let themes = Arc::new(themes);
     for problem in &theme_problems {

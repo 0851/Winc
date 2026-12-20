@@ -20,9 +20,9 @@ use winc_preview::table::{Area, Sheet, SortOrder, Table, column_name, parse_nume
 use crate::app::App;
 use crate::icons::{self, Direction};
 use crate::layout::drawn_scroll;
-use crate::theme::RADIUS_ROW;
 use crate::view::workspace::top_bar::TAB_FADE;
 use crate::view::{ScrollArea, fade, fit, ui_baseline};
+use winc_theme::RADIUS_ROW;
 
 /// 单元格左右的留白（逻辑像素，取自调参）。
 const PAD: f32 = 8.0;

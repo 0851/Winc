@@ -310,7 +310,7 @@ impl Line {
 
     /// 图标一列的中线和文字一列的左边，每深一层缩进 `TREE_INDENT`。
     fn columns(&self, depth: usize) -> (f32, f32) {
-        let indent = depth as f32 * crate::theme::TREE_INDENT;
+        let indent = depth as f32 * winc_theme::TREE_INDENT;
         (
             self.row.x + ICON_CENTER + indent,
             self.row.x + TEXT_LEFT + indent,

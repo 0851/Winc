@@ -448,7 +448,7 @@ pub fn progress_ring(
 pub fn spin_turn() -> f32 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let start = START.get_or_init(std::time::Instant::now);
-    start.elapsed().as_secs_f32() * crate::theme::SPIN_SPEED
+    start.elapsed().as_secs_f32() * winc_theme::SPIN_SPEED
 }
 
 /// 运行（实心三角形，宽 7、高 8）：行号栏这类窄处的运行按钮，描边的 [`play`] 在其中显得拥挤。

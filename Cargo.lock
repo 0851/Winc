@@ -3356,6 +3356,7 @@ dependencies = [
  "winc-pty",
  "winc-search",
  "winc-syntax",
+ "winc-theme",
  "winc-typeset",
  "winc-version",
  "winc-vim",
@@ -3511,6 +3512,19 @@ dependencies = [
  "regex-automata",
  "ropey",
  "winc-core",
+]
+
+[[package]]
+name = "winc-theme"
+version = "0.0.0"
+dependencies = [
+ "cpui-render",
+ "roxmltree",
+ "winc-backend",
+ "winc-config",
+ "winc-core",
+ "winc-i18n",
+ "winc-syntax",
 ]
 
 [[package]]

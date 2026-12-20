@@ -1070,7 +1070,7 @@ pub(in crate::app) fn menu_below(button: Rect) -> (f32, f32) {
 }
 
 /// 「导入主题」菜单：先是选择文件，再按扩展分组列出找到的可导入主题。
-pub(super) fn import_theme_menu(sources: &[crate::theme::vscode::Source]) -> Vec<MenuEntry> {
+pub(super) fn import_theme_menu(sources: &[winc_theme::vscode::Source]) -> Vec<MenuEntry> {
     let mut entries = vec![MenuEntry::Item(MenuCommand::ImportThemeFile, true)];
     let mut offset = 0;
     for group in sources.chunk_by(|a, b| a.extension == b.extension) {

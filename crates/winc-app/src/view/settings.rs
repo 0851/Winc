@@ -727,7 +727,7 @@ fn draw_import_preview(
     frame: &mut Frame<'_>,
     row: Rect,
     clip: Rect,
-    theme: &crate::theme::vscode::Import,
+    theme: &winc_theme::vscode::Import,
 ) {
     let p = &theme.palette;
     let area = row.inset(SETTINGS_INSET, 4.0);

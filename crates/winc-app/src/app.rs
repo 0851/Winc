@@ -148,8 +148,8 @@ use crate::layout::{
     SettingsLayout, SettingsPage, SettingsPart, SidebarView, THEME_CHOICES, TreeTool,
     editor_content_height, scroll_to_show,
 };
-use crate::theme::*;
 use crate::view;
+use winc_theme::*;
 
 /// 交给逐个执行的线程的一个任务（见 [`App::spawn_ordered_then`]）。
 type OrderedTask = Box<dyn FnOnce() + Send>;

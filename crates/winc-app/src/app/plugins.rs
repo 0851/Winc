@@ -99,7 +99,7 @@ pub(in crate::app) use user_snippets::SnippetPlace;
 /// 不随界面语言变化的插件资源。
 #[derive(Debug, Default)]
 struct CatalogAssets {
-    themes: Vec<crate::theme::ThemeEntry>,
+    themes: Vec<winc_theme::ThemeEntry>,
     syntax: syntax::CatalogSyntax,
     snippets: snippets::CatalogSnippets,
     icons: Vec<Option<interface::Icon>>,

@@ -2,7 +2,7 @@
 
 mod colors;
 mod sources;
-pub(crate) use sources::{Source, installed};
+pub use sources::{Source, installed};
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -14,17 +14,22 @@ use winc_i18n::t;
 use super::list::BuiltIn;
 use super::{Color, Palette, SYNTAX_COUNT, Tokens, custom, luminance, mix};
 
+/// 导入自 VS Code 配色文件的结果。
 #[derive(Debug)]
-pub(crate) struct Import {
-    pub(crate) name: String,
-    pub(crate) palette: Palette,
-    pub(crate) skipped: usize,
+pub struct Import {
+    /// 主题显示名称。
+    pub name: String,
+    /// 生成的调色板。
+    pub palette: Palette,
+    /// 无法转换而跳过的规则数。
+    pub skipped: usize,
     tokens: Tokens,
     base: &'static str,
 }
 
 impl Import {
-    pub(crate) fn file(&self, name: &str) -> String {
+    /// 生成可独立保存的 Winc 主题文件内容。
+    pub fn file(&self, name: &str) -> String {
         custom::theme_file(name, self.base, &self.tokens)
     }
 }
@@ -261,7 +266,11 @@ fn syntax(layers: &mut Layers) -> [Option<Color>; SYNTAX_COUNT] {
 }
 
 /// 加载继承的颜色和语法规则。扩展声明的名称、外观优先于文件本身。
-pub(crate) fn convert(
+///
+/// # Errors
+///
+/// 文件无法读取、格式无效或超过大小预算时返回原因。
+pub fn convert(
     path: &Path,
     source: Option<&Source>,
     fallback_dark: bool,
@@ -270,7 +279,11 @@ pub(crate) fn convert(
 }
 
 /// 同 [`convert`]，但主题文件及其引用的文件都须位于目录 `root` 之内，解析符号链接之后也是。
-pub(crate) fn convert_inside(root: &Path, path: &Path, source: &Source) -> Result<Import, String> {
+///
+/// # Errors
+///
+/// 路径超出 `root`、文件无法读取、格式无效或超过大小预算时返回原因。
+pub fn convert_inside(root: &Path, path: &Path, source: &Source) -> Result<Import, String> {
     let root =
         winc_config::files::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let layers = Layers {

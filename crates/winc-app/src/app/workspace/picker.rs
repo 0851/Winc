@@ -1035,7 +1035,7 @@ impl App {
 
 /// 返回位置浮窗标题行 `bar` 右端「在底部显示」按钮的位置。
 pub(crate) fn places_dock_button(bar: Rect) -> Rect {
-    let side = crate::theme::BUTTON_SMALL;
+    let side = winc_theme::BUTTON_SMALL;
     Rect::new(
         bar.right() - PLACES_BUTTON_INSET - side,
         bar.y + (bar.h - side) / 2.0,
@@ -1046,7 +1046,7 @@ pub(crate) fn places_dock_button(bar: Rect) -> Rect {
 
 /// 位置浮窗标题行中按钮离卡片右边的距离（逻辑像素）：等于按钮在标题行中上下的留白，按钮离
 /// 右边与离上下边一样远。
-const PLACES_BUTTON_INSET: f32 = (crate::theme::BAR_HEIGHT - crate::theme::BUTTON_SMALL) / 2.0;
+const PLACES_BUTTON_INSET: f32 = (winc_theme::BAR_HEIGHT - winc_theme::BUTTON_SMALL) / 2.0;
 
 /// 返回快速打开卡片（或位置浮窗）中结果列表可显示区域的高度（逻辑像素）。
 ///

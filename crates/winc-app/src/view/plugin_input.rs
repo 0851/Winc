@@ -9,7 +9,7 @@ use crate::app::plugins::dialogs::DialogFooterAction;
 use crate::app::plugins::inputs::{PluginFieldKind, PluginInputMode};
 use crate::app::plugins::requires::missing_text;
 use crate::layout::{PluginInputLayout, PluginInputPart};
-use crate::theme::{SETTINGS_SWITCH_H, SETTINGS_SWITCH_W};
+use winc_theme::{SETTINGS_SWITCH_H, SETTINGS_SWITCH_W};
 
 /// 控件外环与键盘焦点细线向字段视口外侧扩出的裁剪余量（逻辑像素）。
 const FIELD_RING_OUTSET: f32 = 4.0;

@@ -874,7 +874,7 @@ impl LineStatLayout {
 /// 箭头和图标之间多一列勾选框：勾选框的中心在箭头右边 `CHECK`，图标从勾选框中心往右
 /// `ICON` 开始。间距均取自调参。
 const ARROW: f32 = 10.0;
-const INDENT: f32 = crate::theme::TREE_INDENT;
+const INDENT: f32 = winc_theme::TREE_INDENT;
 const CHECK: f32 = 16.0;
 const ICON: f32 = 12.0;
 const LABEL_GAP: f32 = 5.0;

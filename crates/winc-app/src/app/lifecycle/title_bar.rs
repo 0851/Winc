@@ -107,7 +107,7 @@ impl App {
     pub(in crate::app) fn place_window_controls(&mut self) {
         let window = self.layout.window;
         let top = if self.is_settings_window() {
-            window.y + (crate::theme::SETTINGS_HEADER - BUTTON) / 2.0
+            window.y + (winc_theme::SETTINGS_HEADER - BUTTON) / 2.0
         } else {
             ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0
         };
@@ -154,13 +154,13 @@ impl App {
     /// 红绿灯尚未摆放时（窗口创建之前、测试中）取默认值 [`TRAFFIC_LIGHTS_END`]，窗口全屏时为
     /// 0。
     ///
-    /// [`TRAFFIC_LIGHTS_END`]: crate::theme::TRAFFIC_LIGHTS_END
+    /// [`TRAFFIC_LIGHTS_END`]: winc_theme::TRAFFIC_LIGHTS_END
     fn traffic_lights_end(&self) -> f32 {
         #[cfg(target_os = "macos")]
         if let Some(lights) = &self.link.traffic_lights {
             return lights.end();
         }
-        crate::theme::TRAFFIC_LIGHTS_END
+        winc_theme::TRAFFIC_LIGHTS_END
     }
 
     /// 顶栏左端的窗口按钮（红绿灯或应用绘制的窗口按钮）的右端距窗口左边缘的距离（逻辑像素），

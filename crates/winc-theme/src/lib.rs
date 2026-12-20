@@ -8,7 +8,7 @@ mod kinds;
 mod list;
 mod palettes;
 mod veil;
-pub(crate) mod vscode;
+pub mod vscode;
 mod winc;
 
 pub use kinds::*;
@@ -24,8 +24,6 @@ use cpui_render::{Color, FontKind};
 use winc_config::BADGE_COLORS;
 use winc_core::text;
 use winc_syntax::TokenKind;
-
-use crate::icons::FileGlyph;
 
 /// 语法色总数和十个基础色之外可单独指定的槽位数。
 const SYNTAX_COUNT: usize = 20;
@@ -241,7 +239,7 @@ pub struct DiffShade {
 }
 
 /// 颜色的相对亮度（0–1，按 WCAG 2.1 的定义）。
-pub(crate) fn luminance(c: Color) -> f32 {
+pub fn luminance(c: Color) -> f32 {
     let lin = |x: f32| {
         if x <= 0.04045 {
             x / 12.92
@@ -253,7 +251,7 @@ pub(crate) fn luminance(c: Color) -> f32 {
 }
 
 /// 两个颜色的对比度（1–21，按 WCAG 2.1 的定义）。
-pub(crate) fn contrast(a: Color, b: Color) -> f32 {
+pub fn contrast(a: Color, b: Color) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
@@ -265,7 +263,7 @@ pub(crate) fn contrast(a: Color, b: Color) -> f32 {
 /// 深，按底色方向调会把黑字推成白字。
 ///
 /// `min` 不大于 1，或 `fg` 与 `bg` 相同时原样返回，终端程序用相同的字色与底色隐去文字。
-pub(crate) fn readable(fg: Color, bg: Color, min: f32) -> Color {
+pub fn readable(fg: Color, bg: Color, min: f32) -> Color {
     if min <= 1.0 || fg == bg || contrast(fg, bg) >= min {
         return fg;
     }
@@ -426,7 +424,7 @@ const fn shade(mark: Color, card: Color, dark: bool) -> DiffShade {
 
 impl Tokens {
     /// 写入第 `index` 个语法槽位颜色（下标同 [`Self::resolved_syntax`]）。
-    pub(super) fn set_syntax(&mut self, index: usize, color: Color) {
+    pub(crate) fn set_syntax(&mut self, index: usize, color: Color) {
         if index < self.syntax.len() {
             self.syntax[index] = color;
         } else {
@@ -435,7 +433,7 @@ impl Tokens {
     }
 
     /// 返回全部语法槽位的颜色，缺省的扩展色已按对应的基础色补齐。
-    pub(super) const fn resolved_syntax(self) -> [Color; SYNTAX_COUNT] {
+    pub(crate) const fn resolved_syntax(self) -> [Color; SYNTAX_COUNT] {
         const fn pick(over: Option<Color>, fallback: Color) -> Color {
             match over {
                 Some(color) => color,
@@ -480,7 +478,7 @@ impl Tokens {
 
 impl Palette {
     /// 提交图车道与仓库标记共用的颜色顺序，首色为蓝色。
-    pub(crate) fn git_lane(&self, color: u8) -> Color {
+    pub fn git_lane(&self, color: u8) -> Color {
         const ORDER: [usize; 10] = [6, 3, 0, 7, 4, 1, 8, 5, 2, 9];
         self.badges[ORDER[color as usize % ORDER.len()] % self.badges.len()].0
     }
@@ -635,7 +633,7 @@ const BADGE_CELLS: usize = 2;
 /// 项目徽章：项目名开头的字母或数字，以及最近列表为该目录选定的颜色。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectBadge {
-    /// 徽章上显示的字符（字母转为大写），不超过 [`BADGE_CELLS`] 个显示列；项目名中没有字母或
+    /// 徽章上显示的字符（字母转为大写），不超过 `BADGE_CELLS` 个显示列；项目名中没有字母或
     /// 数字时为「W」。
     pub initials: String,
     /// 徽章底色。
@@ -648,7 +646,7 @@ impl Palette {
     /// 返回名为 `name`、颜色序号为 `color`（`State::badge_color`）的项目徽章。
     ///
     /// 颜色序号对 `BADGE_COLORS` 取余后选色。徽章文字从项目名的字母和数字中依次选取，
-    /// 至下一个字符超出 [`BADGE_CELLS`] 为止：半角字符取两个，全角字符取一个。
+    /// 至下一个字符超出 `BADGE_CELLS` 为止：半角字符取两个，全角字符取一个。
     pub fn project_badge(&self, name: &str, color: usize) -> ProjectBadge {
         let mut cells = 0;
         let initials: String = name
@@ -845,7 +843,7 @@ pub const DEFAULT_PANEL_WIDTH: f32 = 300.0;
 /// 侧栏的基础最小宽度（逻辑像素）。
 ///
 /// 顶栏左端没有窗口按钮（如 Windows 与按钮在右侧的 Linux）时取此值；macOS 顶栏左端有红绿灯
-/// 或应用在顶栏左端绘制窗口按钮时，由 [`crate::layout::min_panel_width`] 按实际控件宽度另行加宽。
+/// 或应用在顶栏左端绘制窗口按钮时，由 `winc_app::layout::min_panel_width` 按实际控件宽度另行加宽。
 pub const MIN_PANEL_WIDTH: f32 = 170.0;
 /// 专注模式中光标所在段落以外的内容的不透明度：文字仍能看清，又明显淡于正在写的段落。
 pub const FOCUS_DIM: f32 = 0.35;
@@ -1071,7 +1069,7 @@ pub const TRAFFIC_LIGHT_LEFT: f32 = ISLAND_MARGIN + 14.0;
 /// 红绿灯右端（最后一个按钮的右边缘）距窗口左边缘的距离（逻辑像素）的默认值：macOS 26 的
 /// 按钮边长 14、间距 23，即 `TRAFFIC_LIGHT_LEFT + 23 × 2 + 14`。
 ///
-/// 窗口创建后各窗口按系统实际摆放的位置各自更新（见 `crate::macos::TrafficLights::end`），
+/// 窗口创建后各窗口按系统实际摆放的位置各自更新（见 `winc_app::macos::TrafficLights::end`），
 /// macOS 15 及更早的间距是 20。非 macOS 没有红绿灯，为 0。
 pub const TRAFFIC_LIGHTS_END: f32 = if cfg!(target_os = "macos") {
     TRAFFIC_LIGHT_LEFT + 23.0 * 2.0 + 14.0

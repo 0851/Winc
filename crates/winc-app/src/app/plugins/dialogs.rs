@@ -26,7 +26,7 @@ use crate::layout::{
     PluginInputFooterSpec, PluginInputGroupSpec, PluginInputLayout, PluginInputPart,
     PluginInputRowSpec,
 };
-use crate::theme::{DIALOG_BUTTON_PAD, DIALOG_BUTTON_W};
+use winc_theme::{DIALOG_BUTTON_PAD, DIALOG_BUTTON_W};
 
 /// 对话框命令按钮解析后的执行目标。
 #[derive(Debug, Clone, PartialEq, Eq)]

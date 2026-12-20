@@ -337,11 +337,11 @@ fn parse_color(text: &str) -> Option<Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::WINC_DAY;
+    use crate::WINC_DAY;
 
     #[test]
     fn a_new_theme_file_reproduces_its_source_theme() {
-        let themes = crate::theme::Themes::built_in();
+        let themes = crate::Themes::built_in();
         for entry in themes.list(false).iter().chain(themes.list(true)) {
             let text = entry.template("名称 \"引号\"");
             let (theme, problems) = parse_theme("copy", &text).unwrap();

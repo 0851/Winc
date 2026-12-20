@@ -15,7 +15,7 @@ use crate::app::preview::markdown::resize::ImageAt;
 use crate::app::preview::markdown::{ImageSlot, TableBar};
 use crate::app::{App, Focus, ScrollArea};
 use crate::icons;
-use crate::theme::{PROSE_FONT, Palette};
+use winc_theme::{PROSE_FONT, Palette};
 
 mod code_buttons;
 mod layout;
@@ -404,7 +404,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             continue;
         }
         let opacity = match focused {
-            Some(b) if b != i => crate::theme::FOCUS_DIM,
+            Some(b) if b != i => winc_theme::FOCUS_DIM,
             _ => 1.0,
         };
         let offset = |i: usize| {
@@ -1043,7 +1043,7 @@ const TOC_BAR: f32 = 1.5;
 /// 取自调参：指示条在正文旁不抢眼，仍看得出各节的位置；鼠标移入后过渡到 1。
 const TOC_REST: f32 = 0.5;
 /// 标题列表一行的高度（逻辑像素）：与菜单和文件树的行（`TREE_ROW`）同高，标题之间不显得拥挤。
-const TOC_ROW: f32 = crate::theme::TREE_ROW;
+const TOC_ROW: f32 = winc_theme::TREE_ROW;
 /// 点过的标题在正文里铺的底色的圆角半径（逻辑像素）：底色与正文同宽，圆角取小，比列表行的
 /// 圆角（`RADIUS_ROW`）小，整行看起来不像一个按钮。
 const TOC_FLASH_RADIUS: f32 = 3.0;

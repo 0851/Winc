@@ -12,11 +12,11 @@ use std::rc::Rc;
 use crate::app::animation::stage;
 use crate::app::git::log::{LogFileRow, PanelFold, RowName, dirs_open};
 use crate::app::{LabelCause, LabelView, TreeLabels};
-use crate::theme::TREE_INDENT;
 use crate::view::git::commit::{dir_parts, draw_name, file_parts, parts_width, shown_width};
 use crate::view::workspace::panel::over;
 use crate::view::workspace::sidebar::{FADE_FROM, NAME_FADE};
 use winc_editor::git::CommitFile;
+use winc_theme::TREE_INDENT;
 
 /// 文件行的底色比内容左右各宽该值（逻辑像素）。
 pub(in crate::view) const ROW_PAD: f32 = 6.0;

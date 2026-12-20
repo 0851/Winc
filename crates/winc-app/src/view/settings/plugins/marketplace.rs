@@ -10,11 +10,11 @@ use crate::layout::{
     CommunityAction, CommunityView, DETAIL_PAD_X, DETAIL_PAD_Y, InstalledDetailTab,
     MarketDetailTab, PluginSplit, PluginTab, Setting, SettingsLayout, SettingsPart, settings_thumb,
 };
-use crate::theme::*;
 use crate::view::{
     ButtonRole, ScrollArea, draw_action_button, ellipsize, text_icon_center_y, truncate_end,
     ui_text, ui_text_small,
 };
+use winc_theme::*;
 
 /// 绘制顶部原生分段控件（市场 / 已安装 / 设置，与「外观 › 模式」一致）及右侧快捷操作按钮。
 pub(crate) fn draw_tab_bar(

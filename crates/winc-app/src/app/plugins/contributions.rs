@@ -13,7 +13,7 @@ use super::shortcuts::Shortcuts;
 use super::snippets::{CatalogSnippets, SnippetIndex};
 use super::syntax::{CatalogSyntax, SyntaxPlan, WindowLanguages, collect_languages};
 use super::*;
-use crate::theme::ThemeEntry;
+use winc_theme::ThemeEntry;
 
 /// 各语言的插件工具：适用的系统、工具、来源插件的名称、插件指定的存放程序的目录，以及插件
 /// 需要的程序。

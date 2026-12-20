@@ -649,7 +649,7 @@ fn draw_dropdown(
     text: &str,
     action: StartAction,
 ) {
-    use crate::theme::SETTINGS_GLYPH_PAD;
+    use winc_theme::SETTINGS_GLYPH_PAD;
     let clip = app.layout.editor;
     let right = row.right() - 6.0 + SETTINGS_GLYPH_PAD - 1.0;
     // 文字左边留 10，文字之后的 16 是箭头和间隔，再加右边的边距。
@@ -736,7 +736,7 @@ fn draw_switch(
 ) {
     use crate::keymap::Module;
     use crate::layout::Setting;
-    use crate::theme::{SETTINGS_SWITCH_H, SETTINGS_SWITCH_W};
+    use winc_theme::{SETTINGS_SWITCH_H, SETTINGS_SWITCH_W};
     let clip = app.layout.editor;
     let track = Rect::new(
         row.right() - 6.0 - SETTINGS_SWITCH_W,

@@ -20,7 +20,7 @@ use winc_editor::{Command, EntryKind, segment_name};
 use crate::app::{App, Drag, Focus, ResultRow};
 use crate::field::{TextField, Unit};
 use crate::keymap::{self, Action, Context, Lookup, Os, Stroke};
-use crate::theme::KEYS_ROW;
+use winc_theme::KEYS_ROW;
 
 /// 文件树键入跳转的重置间隔（毫秒，取自调参）。
 ///
@@ -1241,7 +1241,7 @@ impl App {
             || self.pointer.modifiers.control_key()
             || self.pointer.modifiers.alt_key());
         // 翻一屏移动的行数为可见整行数减一，翻页后原来的最后一行仍然可见。
-        let page = ((self.layout.tree.h / crate::theme::TREE_ROW).floor() as usize)
+        let page = ((self.layout.tree.h / winc_theme::TREE_ROW).floor() as usize)
             .saturating_sub(1)
             .max(1);
         let Some(ws) = &mut self.editor.workspace else {

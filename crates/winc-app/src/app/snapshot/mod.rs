@@ -550,8 +550,8 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             Rect::new(
                 row.x,
                 row.y,
-                crate::theme::SETTINGS_INSET,
-                crate::theme::KEYS_ROW,
+                winc_theme::SETTINGS_INSET,
+                winc_theme::KEYS_ROW,
             )
         }
         // 按钮、链接和 × 的位置在绘制时才确定，调用前需要先绘制一帧。

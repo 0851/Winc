@@ -19,7 +19,7 @@ use crate::layout::{
     SidebarView, TREE_NAME_MIN, TreeTool, folding_tools, hscrollbar_thumb, tree_row_slot,
     tree_tools,
 };
-use crate::theme::SCROLLBAR_HIT;
+use winc_theme::SCROLLBAR_HIT;
 
 /// 绘制侧栏：
 ///
@@ -225,7 +225,7 @@ pub(super) fn draw_context_bar(app: &mut App, frame: &mut Frame<'_>, bar: &Conte
     app.hits.project = hit.intersect(clip);
 }
 
-/// 绘制项目名前面的徽章：圆角方块内是 [`crate::theme::ProjectBadge::initials`]；窗口中有附加的
+/// 绘制项目名前面的徽章：圆角方块内是 [`winc_theme::ProjectBadge::initials`]；窗口中有附加的
 /// 目录时是一组目录的图标。
 ///
 /// 打开的是附属工作树时，徽章用主工作树的颜色（同一个仓库的工作树颜色相同），右下角加一个工作树

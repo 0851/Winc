@@ -134,7 +134,7 @@ impl App {
     /// 用状态文件里记下的侧栏宽度（启动、新开窗口时）。
     pub(crate) fn restore_panel_width(&mut self) {
         if let Some(width) = self.state.panel_width {
-            self.panels.sidebar.width = width.max(crate::theme::MIN_PANEL_WIDTH);
+            self.panels.sidebar.width = width.max(winc_theme::MIN_PANEL_WIDTH);
         }
     }
 

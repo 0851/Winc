@@ -18,8 +18,8 @@ use crate::layout::{
     plugin_detail_lines, plugin_doc_buttons, plugin_header_menu_rect, plugin_row_menu_rect,
     plugin_search_rect,
 };
-use crate::theme::*;
 use crate::view::{ButtonRole, draw_action_button, ellipsize, ui_text, ui_text_small};
+use winc_theme::*;
 
 pub(crate) use markdown::CachedMdLayout;
 pub(super) use marketplace::{draw_split_body, draw_tab_bar};

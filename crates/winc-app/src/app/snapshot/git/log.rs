@@ -142,7 +142,7 @@ fn shoot_log_graph() {
         hover_log_row(&mut app, long);
         app.overlays.tooltip.since = Some(
             std::time::Instant::now()
-                - crate::theme::TOOLTIP_DELAY
+                - winc_theme::TOOLTIP_DELAY
                 - crate::app::animation::TOOLTIP_FADE,
         );
         shoot(&mut app, &format!("log-graph-{theme}"));
@@ -169,7 +169,7 @@ fn shoot_log_graph() {
         paint(&mut app);
         app.overlays.tooltip.since = Some(
             std::time::Instant::now()
-                - crate::theme::TOOLTIP_DELAY
+                - winc_theme::TOOLTIP_DELAY
                 - crate::app::animation::TOOLTIP_FADE,
         );
         shoot(&mut app, &format!("log-line-{theme}"));

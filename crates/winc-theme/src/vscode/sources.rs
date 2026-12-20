@@ -2,17 +2,22 @@
 
 use super::*;
 
+/// 已安装的 VS Code 主题来源。
 #[derive(Debug, Clone)]
-pub(crate) struct Source {
-    pub(crate) name: String,
-    pub(crate) extension: String,
-    pub(crate) path: PathBuf,
-    pub(crate) dark: bool,
+pub struct Source {
+    /// 主题名称。
+    pub name: String,
+    /// 提供该主题的扩展标识。
+    pub extension: String,
+    /// 主题文件路径。
+    pub path: PathBuf,
+    /// 是否为深色主题。
+    pub dark: bool,
 }
 
 /// 返回可导入的主题以及个别扩展的读取错误。一个清单损坏时其余扩展仍可选择。
 #[allow(clippy::disallowed_methods, reason = "只检查本机 VS Code 的扩展登记表")]
-pub(crate) fn installed(root: &Path) -> (Vec<Source>, Vec<String>) {
+pub fn installed(root: &Path) -> (Vec<Source>, Vec<String>) {
     let index = root.join("extensions.json");
     let mut themes = Vec::new();
     let mut errors = Vec::new();

@@ -33,7 +33,7 @@ impl ThemeEntry {
     /// # Errors
     ///
     /// 路径超出插件目录、文件无法读取或主题无效时返回错误。
-    pub(crate) fn load_plugin(
+    pub fn load_plugin(
         root: &Path,
         relative: &Path,
         plugin: &str,
@@ -338,7 +338,7 @@ impl Themes {
     }
 
     /// 返回加入插件主题的列表。用户主题在插件主题之前。
-    pub(crate) fn with_plugins(&self, entries: &[ThemeEntry]) -> Self {
+    pub fn with_plugins(&self, entries: &[ThemeEntry]) -> Self {
         let mut themes = self.clone();
         for theme in entries {
             let list = if theme.palette.dark {

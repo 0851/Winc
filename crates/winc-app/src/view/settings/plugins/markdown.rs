@@ -11,8 +11,8 @@ use winc_preview::markdown::{Block, IMAGE_MARK, Inline, Markdown};
 
 use super::super::label;
 use crate::app::App;
-use crate::theme::*;
 use crate::view::{ui_text, ui_text_small};
+use winc_theme::*;
 
 /// 单个正在展示的 Markdown 文档的预排版缓存（只保留当前一份，切换即替换，不堆积内存）。
 #[derive(Debug)]

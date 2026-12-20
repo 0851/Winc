@@ -74,7 +74,7 @@ use super::unusable;
 use crate::app::input::context_menu::{MenuButton, MenuCommand, MenuTarget, menu_below};
 use crate::app::{AlertButton, App, Focus, GitAnchor, UserEvent};
 use crate::field::TextField;
-use crate::theme::{BUTTON_GAP, SIDEBAR_GAP, SIDEBAR_HEADER, SIDEBAR_LIST_GAP, TOP_BAR_END};
+use winc_theme::{BUTTON_GAP, SIDEBAR_GAP, SIDEBAR_HEADER, SIDEBAR_LIST_GAP, TOP_BAR_END};
 
 /// 列表一行的高度（逻辑像素），取侧栏列表统一的行高。
 pub(crate) const COMMIT_ROW: f32 = 24.0;
@@ -1269,8 +1269,7 @@ impl App {
     /// 读取通常几十毫秒就结束，只按读取的时长转，图标还没动就停了，看不出点过。
     pub(crate) fn commit_refreshing(&self) -> bool {
         self.git.commit.refreshed.is_some_and(|at| {
-            self.git.running.is_some()
-                || at.elapsed().as_secs_f32() < 1.0 / crate::theme::SPIN_SPEED
+            self.git.running.is_some() || at.elapsed().as_secs_f32() < 1.0 / winc_theme::SPIN_SPEED
         })
     }
 
