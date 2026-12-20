@@ -78,6 +78,9 @@ pub struct Layout {
     /// 标签栏右端「运行当前文件」按钮（仅当前文件能在终端中运行时有）；没有时为空矩形，由
     /// `App::relayout` 放置。
     pub run_file: Rect,
+    /// 窗口右上角的窗格标签栏最右端的调试面板开关；调试模块关闭时为空矩形，由 `App::relayout`
+    /// 放置。
+    pub debug: Rect,
     /// 终端或日志标签在标签栏右端的「移至面板」按钮；当前标签不是两者时为空矩形。
     pub terminal_return: Rect,
     /// 分栏模式下的预览区域，与源代码所在的编辑区分开。不分栏时为空矩形。
@@ -241,6 +244,7 @@ impl Layout {
             preview: Rect::default(),
             browser: Rect::default(),
             run_file: Rect::default(),
+            debug: Rect::default(),
             terminal_return: Rect::default(),
             split: Rect::default(),
             split_divider: Rect::default(),

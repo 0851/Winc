@@ -44,6 +44,7 @@ impl App {
                 | Target::Preview(_)
                 | Target::Browser
                 | Target::RunFile
+                | Target::DebugButton
                 | Target::LatexStatus
                 | Target::Placeholder(_)
                 | Target::Start(_)
@@ -572,6 +573,7 @@ impl App {
             Target::Preview(mode) => self.choose_preview_mode(mode),
             Target::Browser => self.open_in_browser(),
             Target::RunFile => self.run_active_file(),
+            Target::DebugButton => self.click_debug_button(),
             Target::PluginButton(bar, index) => self.press_plugin_button(bar, index),
             Target::MarkdownLink(link) => self.open_markdown_link(link),
             Target::MarkdownToc(target) => self.press_toc(target),

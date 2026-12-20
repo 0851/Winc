@@ -139,6 +139,15 @@ impl App {
         }
     }
 
+    /// 标签栏最右端的调试面板开关：面板显示着时关闭，否则显示。
+    pub(in crate::app) fn click_debug_button(&mut self) {
+        if self.debug_tab_shown() {
+            self.close_debug_tab();
+        } else {
+            self.show_debug_tab();
+        }
+    }
+
     /// 关闭调试标签，会话继续进行。
     pub(in crate::app) fn close_debug_tab(&mut self) {
         let shown = self.debug_tab_shown();

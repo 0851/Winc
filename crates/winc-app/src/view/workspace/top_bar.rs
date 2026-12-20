@@ -511,6 +511,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     draw_preview_button(app, frame);
     draw_browser_button(app, frame);
     draw_run_button(app, frame);
+    draw_debug_button(app, frame);
     crate::view::plugin_buttons::draw_placed_buttons(
         app,
         frame,
@@ -574,6 +575,19 @@ fn draw_run_button(app: &App, frame: &mut Frame<'_>) {
         app.palette.git_added,
     );
     draw_tab_button(app, frame, app.layout.run_file, look, icons::play_scaled);
+}
+
+/// 绘制标签栏最右端的调试面板开关（`Layout::debug`），面板显示着时图标亮，否则灰；出现、消失的
+/// 动画同「在浏览器中打开」。
+fn draw_debug_button(app: &App, frame: &mut Frame<'_>) {
+    let present = app.debug_enabled();
+    let fx = &app.motion.module_fx.debug;
+    let hovered = present && app.pointer.hover == Hover::DebugButton;
+    let p = &*app.palette;
+    let lit = hovered || app.debug_tab_shown();
+    let color = if lit { p.text } else { p.text_muted };
+    let look = (fx.share(present), fx.opacity(present), hovered, color);
+    draw_tab_button(app, frame, app.layout.debug, look, icons::bug_scaled);
 }
 
 /// 绘制标签栏右端的单个按钮 `button`。`look` 是（出现的比例，不透明度，是否悬停，图标颜色），

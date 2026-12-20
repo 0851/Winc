@@ -166,6 +166,9 @@ impl App {
         if self.browser_page().is_some() {
             controls.push(l.browser);
         }
+        if self.debug_enabled() {
+            controls.push(l.debug);
+        }
         if l.terminal_return.w > 0.0 {
             controls.push(l.terminal_return);
         }
@@ -329,6 +332,7 @@ impl App {
             Target::Preview(mode) => Hover::Preview(mode),
             Target::Browser => Hover::Browser,
             Target::RunFile => Hover::RunFile,
+            Target::DebugButton => Hover::DebugButton,
             Target::PluginButton(bar, index) => Hover::PluginButton(bar, index),
             Target::MarkdownLink(link) => Hover::MarkdownLink(link),
             Target::Suggest(row) => Hover::Suggest(row),
@@ -658,6 +662,9 @@ impl App {
         }
         if l.run_file.contains(x, y) && self.may_run_active_file() {
             return Target::RunFile;
+        }
+        if l.debug.contains(x, y) && self.debug_enabled() {
+            return Target::DebugButton;
         }
         if l.terminal_return.contains(x, y) && self.editor.active().is_some_and(|doc| doc.terminal)
         {
@@ -1268,6 +1275,8 @@ pub(super) enum Target {
     Browser,
     /// 标签栏右端「运行当前文件」。
     RunFile,
+    /// 标签栏最右端的调试面板开关。
+    DebugButton,
     PluginButton(winc_config::plugin::ButtonLocation, usize),
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。
     MarkdownLink(usize),

@@ -35,6 +35,8 @@ pub enum Hover {
     Browser,
     /// 标签栏右端「运行当前文件」。
     RunFile,
+    /// 标签栏最右端的调试面板开关。
+    DebugButton,
     /// 插件提供的栏按钮。
     PluginButton(winc_config::plugin::ButtonLocation, usize),
     /// Markdown 预览里的链接（`MarkdownPreview::links` 的序号）。
@@ -217,6 +219,7 @@ impl Hover {
                 | Hover::GifToggle
                 | Hover::Browser
                 | Hover::RunFile
+                | Hover::DebugButton
                 | Hover::Problem(_)
                 | Hover::PluginButton(..)
                 | Hover::ViewTab(_)

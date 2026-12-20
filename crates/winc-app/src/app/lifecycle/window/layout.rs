@@ -145,6 +145,7 @@ impl App {
 
     /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。
     pub(in crate::app) fn place_editor_parts(&mut self) {
+        self.place_debug_button();
         self.place_terminal_return();
         self.place_preview_button();
         self.place_browser_button();
@@ -153,6 +154,15 @@ impl App {
         self.place_split();
         self.place_merge_panes();
         self.place_minimap();
+    }
+
+    /// 调试模块开着时，在窗口右上角的窗格标签栏最右端留出调试面板的开关，标签栏让出该处；其他
+    /// 窗格不显示。
+    fn place_debug_button(&mut self) {
+        let share = (self.motion.module_fx.debug).share(self.debug_enabled());
+        let tabs = self.layout.tabs;
+        let corner = (self.panes.rects.iter()).all(|r| r.tabs.y > tabs.y || r.tabs.x <= tabs.x);
+        self.layout.debug = self.take_tab_button(if corner { share } else { 0.0 });
     }
 
     /// 当前标签是终端或日志时，在标签栏右端留出「移至面板」按钮；终端自己的标签栏不绘制。
