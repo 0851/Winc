@@ -531,7 +531,6 @@ mod tests {
             pick(&all, Locale::ZhCn).as_deref(),
             Some("OVERVIEW.zh-CN.md")
         );
-        assert_eq!(pick(&all, Locale::ZhHant).as_deref(), Some("OVERVIEW.md"));
         assert_eq!(pick(&all, Locale::EnUs).as_deref(), Some("OVERVIEW.en.md"));
         let some = ["OVERVIEW.md", "OVERVIEW.zh-CN.md"];
         assert_eq!(pick(&some, Locale::EnUs).as_deref(), Some("OVERVIEW.md"));

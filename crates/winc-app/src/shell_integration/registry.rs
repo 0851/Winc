@@ -363,11 +363,10 @@ pub(super) struct Menu<'a> {
 }
 
 /// 返回右键菜单上文件和文件夹两项的文字，同安装程序的 `OpenFileVerb`、`OpenFolderVerb`：
-/// 简体中文、繁体中文各有译文，其他语言用英文，安装程序也按系统的语言选。
+/// 中文有译文，其他语言用英文，安装程序也按系统的语言选。
 pub(super) fn menu_labels(locale: Locale) -> (&'static str, &'static str) {
     match locale {
         Locale::ZhCn => ("通过 Winc 打开", "在 Winc 中打开"),
-        Locale::ZhHant => ("透過 Winc 開啟", "在 Winc 中開啟"),
         Locale::EnUs => ("Open with Winc", "Open in Winc"),
     }
 }
@@ -446,7 +445,6 @@ const SHARED_CLASS: &str = "winc.file";
 pub(super) fn capability_description(locale: Locale) -> &'static str {
     match locale {
         Locale::ZhCn => "更轻、更快、更舒适的桌面编辑器",
-        Locale::ZhHant => "更輕、更快、更舒適的桌面編輯器",
         Locale::EnUs => "A lighter, faster, more comfortable desktop editor",
     }
 }
