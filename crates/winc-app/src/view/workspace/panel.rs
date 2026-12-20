@@ -947,6 +947,14 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, with_key(label, Some(Action::GitShowLog))))
         }
+        Hover::Status(item @ crate::app::StatusItem::Debug) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            let label = app.debug_name().map_or_else(
+                || t!("debug-title").to_owned(),
+                |name| format!("{} · {name}", t!("debug-title")),
+            );
+            Some((rect, label))
+        }
         Hover::Status(item @ crate::app::StatusItem::Remote) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             // 已打开远端目录时说明连着哪台主机。
@@ -1187,6 +1195,10 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 t!("workspace-outline-tool-expand-all")
             };
             Some((rect, label.to_owned()))
+        }
+        Hover::Debug(target) => {
+            let rect = app.hits.debug.iter().find(|(_, t)| *t == target)?.0;
+            Some((rect, app.debug_tip(target)?))
         }
         // 工作树一组收起时各行不可见：其他工作树有更改时在标题上提示。
         Hover::Commit(target @ CommitTarget::Worktrees) if !app.git.commit.worktrees.open => {

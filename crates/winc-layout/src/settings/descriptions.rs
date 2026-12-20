@@ -146,6 +146,7 @@ impl Setting {
             Setting::RemoteModule => Some(t!("settings-remote-module-desc")),
             Setting::LspModule => Some(t!("settings-lsp-module-desc")),
             Setting::PluginsModule => Some(t!("settings-plugins-module-desc")),
+            Setting::DebugModule => Some(t!("settings-debug-module-desc")),
             Setting::RemoteGitIdentity => Some(t!("settings-remote-git-identity-desc")),
             Setting::RemoteServerDir => Some(t!("settings-remote-server-dir-desc")),
             Setting::HostShell => Some(t!("settings-host-shell-desc")),

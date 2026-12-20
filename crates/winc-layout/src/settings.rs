@@ -465,6 +465,8 @@ pub enum Setting {
     LspModule,
     /// 插件模块的开关。
     PluginsModule,
+    /// 调试模块的开关。
+    DebugModule,
     /// 选择安装来源。
     InstallPlugin,
     /// 插件列表的筛选框，供键盘导航定位。

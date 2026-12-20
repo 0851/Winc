@@ -140,6 +140,8 @@ impl App {
             MenuTarget::SearchResult(path, m)
         } else if let Some(index) = self.search_dock_context_target(x, y) {
             MenuTarget::SearchDock(index)
+        } else if let Some(value) = self.debug_variable_at(x, y) {
+            MenuTarget::DebugVariable(value)
         } else if let Some(i) = self.stash_context_target(x, y) {
             MenuTarget::StashRow(i)
         } else if let Some(oid) = self.history_context_target(x, y) {
@@ -492,6 +494,14 @@ impl App {
                     in_repo,
                     navigation,
                 );
+                let list = MenuEntry::Item(MenuCommand::ListBookmarks, true);
+                if active
+                    && self.takes_breakpoints()
+                    && let Some(at) = menu.iter().position(|entry| *entry == list)
+                {
+                    let toggle = MenuEntry::Item(MenuCommand::ToggleBreakpoint, true);
+                    menu.insert(at + 1, toggle);
+                }
                 // 光标在链接上时第一项是「打开链接」。
                 if self.link_at_caret().is_some() {
                     menu.insert(0, MenuEntry::Item(MenuCommand::OpenLink, true));
@@ -1002,6 +1012,21 @@ impl App {
                     .map(|i| MenuEntry::Item(MenuCommand::LatexProblem(i), true))
                     .chain(rc.into_iter().filter(|_| self.latex_rc_skipped()))
                     .collect()
+            }
+            MenuTarget::DebugConfigs => {
+                let choices = self.debug_choices();
+                let folder = self.debug_config_folder().is_some();
+                let mut entries: Vec<_> = (0..choices.len())
+                    .map(|i| MenuEntry::Item(MenuCommand::DebugSelect(i), true))
+                    .collect();
+                if !entries.is_empty() {
+                    entries.push(MenuEntry::Separator);
+                }
+                entries.push(MenuEntry::Item(MenuCommand::RunEdit, folder));
+                entries
+            }
+            MenuTarget::DebugVariable(value) => {
+                vec![MenuEntry::Item(MenuCommand::Copy, !value.is_empty())]
             }
             MenuTarget::RunConfigs => {
                 // 各目录的配置之间以分隔线隔开。

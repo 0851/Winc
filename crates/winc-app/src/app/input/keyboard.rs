@@ -255,6 +255,7 @@ impl App {
             Focus::TerminalFind => self.on_key_terminal_find(event, &base, cmd),
             Focus::TerminalRename => self.on_key_terminal_rename(event, &base, cmd),
             Focus::TabRename => self.on_key_tab_rename(event, &base, cmd),
+            Focus::Debug => {}
         }
     }
 

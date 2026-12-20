@@ -13,6 +13,7 @@ use super::shortcuts::Shortcuts;
 use super::snippets::{CatalogSnippets, SnippetIndex};
 use super::syntax::{CatalogSyntax, SyntaxPlan, WindowLanguages, collect_languages};
 use super::*;
+use crate::app::debug::Adapter;
 use winc_theme::ThemeEntry;
 
 /// 各语言的插件工具：适用的系统、工具、来源插件的名称、插件指定的存放程序的目录，以及插件
@@ -33,6 +34,11 @@ pub(crate) struct LoadedLocalization {
     pub(crate) sources: Vec<(String, String)>,
 }
 
+/// 单个工具或调试适配器的归属记录（适用平台、值、插件名、本地目录、前置依赖）。
+type ToolEntry<T> = (Platforms, T, Arc<str>, Bins, Requires);
+/// 插件声明的调试适配器表，按调试器 `type` 归类。
+type DebuggerTable = BTreeMap<String, Vec<ToolEntry<Adapter>>>;
+
 /// 当前窗口允许使用的插件贡献。
 #[derive(Debug, Default, PartialEq)]
 pub(in crate::app) struct Contributions {
@@ -43,6 +49,8 @@ pub(in crate::app) struct Contributions {
     format: ToolTable<(String, Option<bool>)>,
     fix: ToolTable<String>,
     lsp: ToolTable<Vec<winc_config::LspCommand>>,
+    /// 插件声明的调试适配器，按调试器 `type` 归类，同一语言下允许多个不同类型的调试器共存。
+    debug: DebuggerTable,
     pub(super) shortcuts: Shortcuts,
     pub(super) interface: interface::Interface,
     pub(super) commands: Vec<PluginCommand>,
@@ -180,16 +188,14 @@ fn repeated(field: &str, target: &str) -> String {
     t!("settings-plugin-repeated", field = field, target = target)
 }
 
-/// 加入一种语言的工具。与已有条目的系统重叠时只在其余系统上加入并返回错误，错误值为重叠的
-/// 条目是否都来自同一来源。
-fn insert_tool<T>(
-    map: &mut ToolTable<T>,
-    id: &'static str,
+/// 按平台去重把一条工具记录加入 `entries`；与已有条目平台重叠时只在其余平台加入并返回错误，
+/// 错误值为重叠条目是否都来自同一来源。
+fn push_tool_entry<T>(
+    entries: &mut Vec<ToolEntry<T>>,
     (platforms, bins, needs): (Platforms, Bins, Requires),
     value: T,
     source: Arc<str>,
 ) -> Result<(), bool> {
-    let entries = map.entry(id).or_default();
     let mut available = platforms;
     let mut same = true;
     for (used, _, earlier, ..) in entries.iter() {
@@ -203,6 +209,51 @@ fn insert_tool<T>(
         entries.push((available, value, source, bins, needs));
     }
     if overlap { Err(same) } else { Ok(()) }
+}
+
+/// 加入一种语言的工具。与已有条目的系统重叠时只在其余系统上加入并返回错误，错误值为重叠的
+/// 条目是否都来自同一来源。
+fn insert_tool<T>(
+    map: &mut ToolTable<T>,
+    id: &'static str,
+    place: (Platforms, Bins, Requires),
+    value: T,
+    source: Arc<str>,
+) -> Result<(), bool> {
+    push_tool_entry(map.entry(id).or_default(), place, value, source)
+}
+
+/// 加入插件声明的调试适配器，按调试器类型 `name` 去重。
+///
+/// 同一插件在相同平台、相同命令下为同一种调试器补充其他语言时合并到同一适配器中；否则按平台重叠
+/// 报告重复或冲突。不同调试器类型即使对应同一语言也互不冲突。
+fn insert_debugger(
+    map: &mut DebuggerTable,
+    name: &str,
+    place: (Platforms, Bins, Requires),
+    value: Adapter,
+    source: Arc<str>,
+) -> Result<(), bool> {
+    let entries = map.entry(name.to_owned()).or_default();
+    for (used, existing, earlier, ..) in entries.iter_mut() {
+        if *used == place.0
+            && Arc::ptr_eq(earlier, &source)
+            && existing.commands == value.commands
+            && existing.port == value.port
+            && existing.defaults == value.defaults
+            && existing.runs_file == value.runs_file
+            && existing.bins == value.bins
+            && existing.env == value.env
+        {
+            for language in &value.languages {
+                if !existing.languages.contains(language) {
+                    existing.languages.push(language.clone());
+                }
+            }
+            return Ok(());
+        }
+    }
+    push_tool_entry(entries, place, value, source)
 }
 
 fn tool_on<'a, T>(
@@ -232,6 +283,7 @@ fn place_on<T>(
 /// 返回插件各工具 `localBin` 列出的目录的合集，没有工具列出时为 `None`。
 pub(super) fn plugin_bins(plugin: &Plugin) -> Bins {
     let tools = (plugin.language_servers.iter())
+        .chain(&plugin.debuggers)
         .chain(&plugin.formatters)
         .chain(&plugin.fixers);
     let mut bins: Vec<String> = Vec::new();
@@ -699,6 +751,7 @@ impl Contributions {
             let settings = super::interface::setting_lookup(plugin, config);
             for (field, tools) in [
                 ("languageServers", &plugin.language_servers),
+                ("debuggers", &plugin.debuggers),
                 ("formatters", &plugin.formatters),
                 ("fixers", &plugin.fixers),
             ] {
@@ -711,6 +764,7 @@ impl Contributions {
                             .env
                             .iter()
                             .any(|(name, _)| plugin::changes_program_lookup(name)))
+                        || (field == "debuggers" && !grants.contains(&Permission::Process))
                         || !tool.platforms.iter().all(|platform| {
                             plugin::permits_tool(
                                 grants,
@@ -741,16 +795,37 @@ impl Contributions {
                         continue;
                     };
                     let mut inserted = Ok(());
+                    let mut conflict_target = language.id.to_owned();
                     for (platforms, command) in commands {
                         let source = Arc::clone(&source);
                         let bins = tool.local_bin.as_deref().map(Arc::from);
-                        let place = (platforms, bins, Arc::clone(&plugin_needs));
+                        let place = (platforms, bins.clone(), Arc::clone(&plugin_needs));
                         let id = language.id;
                         let added = match field {
                             "languageServers" => {
                                 let mut entry = winc_config::LspCommand::from(command);
                                 entry.env.clone_from(&tool.env);
                                 insert_tool(&mut out.lsp, id, place, vec![entry], source)
+                            }
+                            "debuggers" => {
+                                let Some(debugger) = &tool.debugger else {
+                                    continue;
+                                };
+                                conflict_target.clone_from(&debugger.name);
+                                let adapter = Adapter::from_plugin(
+                                    debugger,
+                                    id,
+                                    command,
+                                    bins,
+                                    tool.env.clone(),
+                                );
+                                insert_debugger(
+                                    &mut out.debug,
+                                    &debugger.name,
+                                    place,
+                                    adapter,
+                                    source,
+                                )
                             }
                             "formatters" => {
                                 let entry = (command, tool.format_on_save);
@@ -762,7 +837,7 @@ impl Contributions {
                     }
                     if let Err(same) = inserted {
                         let report = if same { repeated } else { conflict };
-                        problems.push(report(field, language.id));
+                        problems.push(report(field, &conflict_target));
                     }
                 }
             }
@@ -838,6 +913,14 @@ impl Contributions {
         path: Option<&Path>,
     ) -> Option<(&Vec<winc_config::LspCommand>, &str)> {
         tool_on(&self.lsp, id, program_platform(path))
+    }
+
+    /// 返回插件在目录 `folder` 所在主机上提供的调试适配器。
+    pub(in crate::app) fn debug_adapters(&self, folder: &Path) -> impl Iterator<Item = &Adapter> {
+        let platform = program_platform(Some(folder));
+        (self.debug.values().flatten())
+            .filter(move |(platforms, ..)| matches_platform(*platforms, platform))
+            .map(|(_, adapter, ..)| adapter)
     }
 }
 

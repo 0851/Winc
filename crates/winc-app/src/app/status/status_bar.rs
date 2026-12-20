@@ -38,6 +38,8 @@ pub enum StatusItem {
     OtherTerminal,
     /// Git 面板的开关（日志在 Git 面板中时在终端开关左边）。
     GitPanel,
+    /// 调试会话活跃或构建中时的状态入口：点击重新呼出调试面板。
+    Debug,
     /// 连接远端主机的按钮（远程模块开着时在终端开关左边）：点击打开主机面板，打开着远端目录时
     /// 弹出端口转发的菜单。
     Remote,
@@ -75,6 +77,9 @@ impl App {
         }
         if item == StatusItem::GitPanel {
             return self.click_git_panel_button();
+        }
+        if item == StatusItem::Debug {
+            return self.show_debug_tab();
         }
         if item == StatusItem::Remote {
             return self.open_remote_status();
@@ -125,6 +130,7 @@ impl App {
                 | StatusItem::Terminal
                 | StatusItem::OtherTerminal
                 | StatusItem::GitPanel
+                | StatusItem::Debug
                 | StatusItem::Remote
                 | StatusItem::Notices
                 | StatusItem::Settings

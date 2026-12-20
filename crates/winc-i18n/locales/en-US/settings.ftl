@@ -746,7 +746,9 @@ settings-import-failed = Couldn’t import settings: { $error }
 
 settings-page-plugins = Plugins
 settings-plugins-module = Plugins
+settings-debug-module = Debugger
 settings-plugins-module-desc = Use installed plugins for themes, languages, tools and commands.
+settings-debug-module-desc = Breakpoints, stepping and variables through debug adapters (experimental)
 settings-plugin-install = Add Plugin
 settings-plugin-search = Search Plugins
 settings-plugin-tab-marketplace = Browse
@@ -1139,6 +1141,7 @@ settings-plugin-provides-replaced = Replaced Shortcuts
 settings-plugin-provides-snippets = Snippets
 settings-plugin-provides-dialogs = Dialogs
 settings-plugin-provides-servers = Language Servers
+settings-plugin-provides-debuggers = Debuggers
 settings-plugin-provides-formatters = Formatters
 settings-plugin-provides-fixers = Fixers
 settings-plugin-provides-editor = Editor Defaults

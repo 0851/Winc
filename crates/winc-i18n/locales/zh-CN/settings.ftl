@@ -743,7 +743,9 @@ settings-import-failed = 无法导入设置：{ $error }
 
 settings-page-plugins = 插件
 settings-plugins-module = 插件
+settings-debug-module = 调试
 settings-plugins-module-desc = 使用已安装插件提供的主题、文件类型、工具和命令。
+settings-debug-module-desc = 通过调试适配器设置断点、单步执行和查看变量（实验性）
 settings-plugin-install = 添加插件
 settings-plugin-search = 搜索插件
 settings-plugin-tab-marketplace = 浏览
@@ -1122,6 +1124,7 @@ settings-plugin-provides-replaced = 替换的快捷键
 settings-plugin-provides-snippets = 代码片段
 settings-plugin-provides-dialogs = 对话框
 settings-plugin-provides-servers = 语言服务器
+settings-plugin-provides-debuggers = 调试器
 settings-plugin-provides-formatters = 格式化工具
 settings-plugin-provides-fixers = 修复工具
 settings-plugin-provides-editor = 编辑器默认值

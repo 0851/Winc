@@ -114,6 +114,7 @@ impl App {
             Setting::RemoteModule => self.remote_enabled(),
             Setting::LspModule => self.lsp_enabled(),
             Setting::PluginsModule => self.plugins_enabled(),
+            Setting::DebugModule => self.debug_enabled(),
             Setting::PluginCheckUpdates => self.config.plugins_check_updates != Some(false),
             Setting::Plugin(index) | Setting::PluginHeader(index) => self.plugin_on(index),
             Setting::PluginValue(..) => {
@@ -297,10 +298,23 @@ impl App {
             Setting::GitAutoFetch => self.config.git_auto_fetch = Some(on),
             Setting::GitLogAllBranches => self.config.git_log_all_branches = Some(on),
             Setting::GitGenerateCommitMessage => self.config.git_generate_commit_message = Some(on),
-            Setting::TerminalModule => self.config.terminal_enabled = Some(on),
+            Setting::TerminalModule => {
+                self.config.terminal_enabled = Some(on);
+                // 调试在终端中运行程序，终端关闭时一并关闭。
+                if !on && self.config.debug_enabled.is_some() {
+                    self.config.debug_enabled = Some(false);
+                }
+            }
             Setting::RemoteModule => self.config.remote_enabled = Some(on),
             Setting::LspModule => self.config.lsp_enabled = Some(on),
             Setting::PluginsModule => self.config.plugins_enabled = Some(on),
+            Setting::DebugModule => {
+                self.config.debug_enabled = Some(on);
+                if on && !self.terminal_enabled() {
+                    self.config.terminal_enabled = Some(true);
+                    self.reload_run_configs();
+                }
+            }
             Setting::PluginCheckUpdates => self.config.plugins_check_updates = Some(on),
             Setting::Plugin(index) | Setting::PluginHeader(index) => {
                 return self.set_plugin(index, on);
@@ -446,6 +460,9 @@ impl App {
                 self.stop_terminal();
             }
             self.reload_run_configs();
+        }
+        if matches!(setting, Setting::TerminalModule | Setting::DebugModule) {
+            self.debug_module_changed();
         }
         if matches!(
             setting,

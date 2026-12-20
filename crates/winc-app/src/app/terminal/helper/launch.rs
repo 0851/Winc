@@ -386,6 +386,8 @@ pub(in crate::app::terminal) fn environment(
         "WINC_PYTHON",
         "WINC_PYTHON_ENV",
         TERMINAL_ENV,
+        // 辅助进程不去掉这个变量，从其他调试器的终端中启动时在这里去掉。
+        "VSCODE_INSPECTOR_OPTIONS",
     ];
     let editor = git_editor.then(editor_command).flatten();
     let mut env: Vec<_> = std::env::vars_os()

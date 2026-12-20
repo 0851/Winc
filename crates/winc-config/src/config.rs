@@ -573,6 +573,8 @@ pub struct Config {
     pub lsp_enabled: Option<bool>,
     /// 是否启用插件模块，默认为否。
     pub plugins_enabled: Option<bool>,
+    /// 是否启用调试模块，默认为否。调试在终端中运行程序，须同时启用终端模块。
+    pub debug_enabled: Option<bool>,
     /// 插件是否启用，按插件标识保存。项目中的值只在当前项目生效。
     pub plugins_active: BTreeMap<String, bool>,
     /// 插件设置的用户值，按插件和设置标识保存。

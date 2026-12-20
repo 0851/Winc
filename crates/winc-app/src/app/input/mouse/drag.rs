@@ -270,6 +270,7 @@ impl App {
                 self.request_redraw();
             }
             Drag::GitPanelDivider { start, size } => self.drag_git_panel(size - (y - start)),
+            Drag::DebugSplitter(index) => self.drag_debug_splitter(index, x, y),
             Drag::TerminalDivider { dock, start, size } => {
                 // 向上（面板在右侧时向左）拖动使面板变大；按排版允许的范围限制后再记录，
                 // 使记录的尺寸等于绘制的尺寸。拖过编辑区最小尺寸的一半时吸附为最大化，往回拖
@@ -497,6 +498,18 @@ impl App {
                 if let Some(thumb) = scrollbar_thumb(list, 0.0, max + list.h) {
                     self.panels.outline.scroll =
                         scroll_for_thumb(list.y, list.h, thumb.h, y, grab, max);
+                }
+                self.request_redraw();
+            }
+            Drag::Scrollbar {
+                bar: Scrollbar::Debug(pane),
+                grab,
+            } => {
+                let list = self.debug_parts().list(pane);
+                let (max, content) = (self.debug_max_scroll(pane), self.debug_content(pane));
+                if let Some(thumb) = scrollbar_thumb(list, 0.0, content) {
+                    let scroll = scroll_for_thumb(list.y, list.h, thumb.h, y, grab, max);
+                    self.set_debug_scroll(pane, scroll);
                 }
                 self.request_redraw();
             }

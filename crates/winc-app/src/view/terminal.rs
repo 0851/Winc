@@ -6,10 +6,16 @@
 //! 被后一段的底色遮住；对比度不够时按 `terminal.minimumContrast` 调整文字的颜色，以颜色拼接图形的字
 //! 符（制表符、方块元素、Powerline 分隔符）除外。
 
+mod debug;
 mod grid;
 mod list;
 mod powerline;
 mod tabs;
+
+/// 返回底部状态栏使用的调试状态胶囊（不含异常原因后缀）。
+pub(in crate::view) fn debug_status_badge(app: &App) -> Option<(String, Color, Color, Color)> {
+    debug::status_badge(app, false)
+}
 
 use grid::*;
 
@@ -223,6 +229,12 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
         let dock = app.aux_tab_dock(crate::app::AuxTab::Outline);
         frame.with_opacity(dock_fade(app, dock), |frame| {
             workspace::outline::draw_outline(app, frame);
+        });
+    }
+    if app.debug_tab_shown() {
+        let dock = app.aux_tab_dock(crate::app::AuxTab::Debug);
+        frame.with_opacity(dock_fade(app, dock), |frame| {
+            debug::draw(app, frame);
         });
     }
     // 分栏之间的分隔线，悬停或拖动时加深。

@@ -743,7 +743,9 @@ settings-import-failed = 無法匯入設定：{ $error }
 
 settings-page-plugins = 外掛
 settings-plugins-module = 外掛
+settings-debug-module = 偵錯
 settings-plugins-module-desc = 使用已安裝外掛提供的主題、檔案型別、工具和命令。
+settings-debug-module-desc = 透過偵錯配接器設定中斷點、逐步執行和查看變數（實驗性）
 settings-plugin-install = 新增外掛
 settings-plugin-search = 搜尋外掛
 settings-plugin-tab-marketplace = 瀏覽
@@ -1122,6 +1124,7 @@ settings-plugin-provides-replaced = 替換的快捷鍵
 settings-plugin-provides-snippets = 程式碼片段
 settings-plugin-provides-dialogs = 對話方塊
 settings-plugin-provides-servers = 語言伺服器
+settings-plugin-provides-debuggers = 偵錯器
 settings-plugin-provides-formatters = 格式化工具
 settings-plugin-provides-fixers = 修復工具
 settings-plugin-provides-editor = 編輯器預設值

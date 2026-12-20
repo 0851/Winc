@@ -281,6 +281,7 @@ config-language-suggest = 无法识别语言「{ $language }」，是否应为�
 config-format-command-type = { $name } 应为命令字符串或 false
 config-run-required = { $name } 应为非空字符串，且不能包含空字符
 config-run-string = { $name } 中只能使用不含空字符的字符串
+config-debug-request = { $name } 必须是 “launch” 或 “attach”
 config-run-entry = 「{ $name }」· { $message }
 config-problems = 发现 { $count } 处配置问题
 config-open = 打开

@@ -27,14 +27,18 @@ impl Binding {
     /// 终端专用的绑定和在所有区域生效的绑定执行；全局绑定只在按键不交给终端里的程序、且命令作用
     /// 于终端时执行。鼠标的侧键不交给程序。
     ///
-    /// 运行、停止配置用带修饰键的功能键（`Ctrl+F5`、`Shift+F10` 等）时同样执行：终端里的程序
-    /// 很少用这类键，在终端里看输出时也要能重新运行。用 `Ctrl` 加字母的（macOS 上 IDEA 方案的
-    /// `Ctrl+R`）仍交给程序，不占用 shell 的历史搜索。
+    /// 运行、停止配置和调试的命令用带修饰键的功能键（`Ctrl+F5`、`Shift+F10` 等）时同样执行：
+    /// 终端里的程序很少用这类键，在终端里看输出时也要能重新运行。用 `Ctrl` 加字母的（macOS 上
+    /// IDEA 方案的 `Ctrl+R`）仍交给程序，不占用 shell 的历史搜索。
     pub fn runs_in_terminal(&self) -> bool {
         let side = matches!(self.first.key, KeyCode::MouseBack | KeyCode::MouseForward);
         let run = matches!(
             self.action,
-            Action::RunConfiguration | Action::StopConfiguration
+            Action::RunConfiguration
+                | Action::StopConfiguration
+                | Action::StopDebugging
+                | Action::RestartDebugging
+                | Action::StepOut
         ) && matches!(self.first.key, KeyCode::F(_))
             && self.first.mods != Mods::NONE;
         self.when.covers(Context::Terminal)

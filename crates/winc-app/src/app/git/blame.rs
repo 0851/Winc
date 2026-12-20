@@ -639,14 +639,19 @@ impl App {
         if width == 0.0 || !(l.gutter.x..l.gutter.x + width).contains(&x) {
             return None;
         }
+        self.gutter_line_at(y)
+    }
+
+    /// 返回行号栏中纵坐标 `y` 处的行，不在正文范围内或在最后一行之下时返回 `None`。
+    pub(in crate::app) fn gutter_line_at(&self, y: f32) -> Option<usize> {
+        let l = self.layout;
         if y < l.text.y || y > l.text.bottom() {
             return None;
         }
         let doc = self.editor.active()?;
         let row =
             (f64::from((y - l.text.y) / self.fonts.line_height) + doc.scroll_line).floor() as usize;
-        let line = doc.line_of_row(row);
-        (line < doc.text().line_count()).then_some(line)
+        (row < doc.row_count()).then(|| doc.line_of_row(row))
     }
 
     /// 返回最后修改第 `line` 行的提交。

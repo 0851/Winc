@@ -108,6 +108,23 @@ impl App {
                     tooltip: source.map(|s| winc_editor::display_path(&s.dir, None)),
                 }
             }
+            MenuCommand::DebugSelect(i) => {
+                let entry = self.debug_choices().into_iter().nth(i);
+                let (name, subtitle) = entry.map_or_else(Default::default, |entry| {
+                    let name = self.debug_label(&entry);
+                    let subtitle = if entry.file {
+                        t!("debug-menu-file", kind = entry.config.adapter)
+                    } else {
+                        entry.config.adapter
+                    };
+                    (name, subtitle)
+                });
+                MenuLabel {
+                    title: name,
+                    subtitle: Some(subtitle),
+                    tooltip: None,
+                }
+            }
             MenuCommand::RunSelect(i) => {
                 let entry = self.run.list.get(i);
                 // 名字就是命令时不重复显示。

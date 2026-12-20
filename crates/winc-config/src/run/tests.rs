@@ -5,7 +5,7 @@ use super::*;
 /// 无效的项和重名的项被跳过并报告，其余仍可用。
 #[test]
 fn bad_entries_are_skipped_and_reported() {
-    let (configs, problems) = parse_run_configs(
+    let (configs, _, problems) = parse_run_configs(
         Path::new(".winc/run.json"),
         r#"{"configurations": [
             {"name": "ok", "command": "a"},
@@ -32,10 +32,10 @@ fn temporary(name: &str) -> PathBuf {
 #[test]
 fn the_template_is_valid_and_never_overwrites() {
     let root = temporary("template");
-    assert_eq!(load_run_configs(&root), (Vec::new(), Vec::new()));
+    assert_eq!(load_run_configs(&root), LoadedConfigs::default());
 
     assert!(create_run_configs(&root).unwrap());
-    let (configs, problems) = load_run_configs(&root);
+    let (configs, _, problems) = load_run_configs(&root);
     assert_eq!(configs.len(), 1);
     assert_eq!(configs[0].cwd.as_deref(), Some("."));
     assert_eq!(configs[0].command, "echo \"Hello from Winc\"");

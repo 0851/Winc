@@ -323,6 +323,15 @@ impl Action {
             | SelectPythonInterpreter
             | StopConfiguration
             | EditRunConfigurations
+            | StartDebugging
+            | StopDebugging
+            | RestartDebugging
+            | PauseDebugging
+            | StepOver
+            | StepInto
+            | StepOut
+            | ToggleBreakpoint
+            | ShowDebugPanel
             | SendHttpRequest
             | ClearTerminal
             | TerminalCopy
@@ -465,6 +474,15 @@ impl Action {
             | Action::NextError
             | Action::PreviousError
             | Action::SendToTerminal => Some(Module::Terminal),
+            Action::StartDebugging
+            | Action::StopDebugging
+            | Action::RestartDebugging
+            | Action::PauseDebugging
+            | Action::StepOver
+            | Action::StepInto
+            | Action::StepOut
+            | Action::ToggleBreakpoint
+            | Action::ShowDebugPanel => Some(Module::Debug),
             Action::RemoteConnect | Action::RemoteDisconnect | Action::RemoteForwardPort => {
                 Some(Module::Remote)
             }
