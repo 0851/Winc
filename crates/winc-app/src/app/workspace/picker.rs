@@ -101,6 +101,21 @@ pub(crate) fn typed_path(query: &str, home: Option<&Path>) -> Option<PathBuf> {
     (path.is_absolute() && winc_backend::fs::is_file(&path)).then_some(path)
 }
 
+/// 远端项目打开时，把快速打开中输入的 POSIX 绝对路径按当前远端主机解析为虚拟路径。
+///
+/// 不访问网络（界面线程禁止阻塞）；文件是否存在交由打开流程异步确认。不是绝对路径、以 `/` 结尾
+/// 或解析为根目录时返回 `None`。
+fn remote_typed_path(root: &Path, query: &str) -> Option<PathBuf> {
+    let query = query.trim();
+    if !query.starts_with('/') || query.ends_with('/') {
+        return None;
+    }
+    let resolved = winc_backend::resolve(root, query)?;
+    winc_backend::locate(&resolved)
+        .is_some_and(|loc| !loc.name().is_empty())
+        .then_some(resolved)
+}
+
 /// 用户的主目录；相应的环境变量未设置时为 `None`。
 pub(crate) fn home_dir() -> Option<PathBuf> {
     let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
@@ -122,8 +137,19 @@ impl App {
     fn file_query(&self, query: &str) -> String {
         let query = query.trim();
         let root = self.editor.root();
-        let relative = root.and_then(|root| Path::new(query).strip_prefix(root).ok());
-        let query = relative.and_then(Path::to_str).unwrap_or(query);
+        let relative = root.and_then(|root| match winc_backend::is_remote(root) {
+            true if query.starts_with('/') => {
+                let resolved = winc_backend::resolve(root, query)?;
+                winc_backend::relative_lossy(&resolved, root)
+            }
+            true => None,
+            false => Path::new(query)
+                .strip_prefix(root)
+                .ok()
+                .and_then(Path::to_str)
+                .map(str::to_owned),
+        });
+        let query = relative.as_deref().unwrap_or(query);
         let dotted = (query.strip_prefix("./")).or_else(|| query.strip_prefix(".\\"));
         dotted.unwrap_or(query).to_owned()
     }
@@ -603,12 +629,15 @@ impl App {
         }
         self.end_goto_preview(false);
 
-        // 写的是工作区以外存在的文件（绝对路径或 `~/` 开头）：只列出这一个文件。
+        // 写的是工作区以外的文件（本机绝对路径 / `~/`，或远端项目下的 POSIX 绝对路径）：只列出这一个文件。
         let (path, goto) = goto::split_typed(self.overlays.picker.input.text());
         let path = path.to_owned();
         self.overlays.picker.goto = goto;
-        if let Some(file) = typed_path(&path, home_dir().as_deref())
-            .filter(|file| self.overlays.picker.index.indexed(file).is_none())
+        let typed = match self.editor.root() {
+            Some(root) if winc_backend::is_remote(root) => remote_typed_path(root, &path),
+            _ => typed_path(&path, home_dir().as_deref()),
+        };
+        if let Some(file) = typed.filter(|file| self.overlays.picker.index.indexed(file).is_none())
         {
             let index = self.overlays.picker.index.outside(file);
             self.overlays.picker.hits = vec![index];
@@ -1185,5 +1214,34 @@ impl Default for Picker {
             places_in: None,
             places_out: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_typed_path_resolves_against_connected_host_and_displays_cleanly() {
+        let target = winc_backend::Target::new("router").unwrap();
+        let root = winc_backend::virtual_path(&target, b"/etc/config");
+
+        let resolved = remote_typed_path(&root, " /etc/dropbear/dropbear.conf ").unwrap();
+        assert_eq!(
+            resolved,
+            winc_backend::virtual_path(&target, b"/etc/dropbear/dropbear.conf")
+        );
+        assert!(remote_typed_path(&root, "dropbear.conf").is_none());
+        assert!(remote_typed_path(&root, "/etc/dropbear/").is_none());
+        assert!(remote_typed_path(&root, "/").is_none());
+        assert!(remote_typed_path(&root, "/etc/..").is_none());
+
+        let mut index = FileIndex::default();
+        let pos = index.outside(resolved.clone());
+        assert_eq!(
+            index.file(pos).map(|file| file.path),
+            Some("router:/etc/dropbear/dropbear.conf")
+        );
+        assert_eq!(index.absolute(pos), Some(resolved));
     }
 }
