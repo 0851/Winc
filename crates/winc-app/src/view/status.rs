@@ -935,7 +935,7 @@ fn draw_debug_status(
     let p = &*app.palette;
     let font = Font::ui(app.fonts.ui_small);
     let text_w = frame.measure(font, &label);
-    let pill_w = text_w + 22.0;
+    let pill_w = text_w + super::terminal::STATUS_CHROME;
     let pill_h = 18.0;
     if *right - pill_w < bar.x + 120.0 {
         return;
@@ -951,13 +951,15 @@ fn draw_debug_status(
     let hovered = app.pointer.hover == Hover::Status(item);
     let bg = if hovered { p.hover } else { tint };
     frame.rect_clipped(pill, pill_h / 2.0, bg, bar);
-    let dot_r = Rect::new(pill.x + 7.0, pill.y + (pill.h - 6.0) / 2.0, 6.0, 6.0);
-    frame.rect_clipped(dot_r, 3.0, dot, bar);
+    let (pad, size) = (super::terminal::STATUS_PAD, super::terminal::STATUS_DOT);
+    let dot_r = Rect::new(pill.x + pad, pill.y + (pill.h - size) / 2.0, size, size);
+    frame.rect_clipped(dot_r, size / 2.0, dot, bar);
     let color = if hovered && text_color == p.text_muted {
         p.text
     } else {
         text_color
     };
-    ui_text_small(frame, app, dot_r.right() + 5.0, pill, &label, color, bar);
+    let x = dot_r.right() + super::terminal::STATUS_GAP;
+    ui_text_small(frame, app, x, pill, &label, color, bar);
     hits.push((pill.intersect(bar), item));
 }

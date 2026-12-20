@@ -24,7 +24,12 @@ const VALUE_CHARS: usize = 1000;
 const GROUP_RULE: f32 = 14.0;
 /// 状态胶囊的高度与圆点直径（逻辑像素）。
 const STATUS_HEIGHT: f32 = 20.0;
-const STATUS_DOT: f32 = 6.0;
+pub(in crate::view) const STATUS_DOT: f32 = 6.0;
+/// 状态胶囊两端的留白，以及圆点与文字的间距（逻辑像素）。
+pub(in crate::view) const STATUS_PAD: f32 = 7.0;
+pub(in crate::view) const STATUS_GAP: f32 = 5.0;
+/// 状态胶囊中文字以外的宽度（逻辑像素），左右留白相同。
+pub(in crate::view) const STATUS_CHROME: f32 = 2.0 * STATUS_PAD + STATUS_DOT + STATUS_GAP;
 
 type DebugHits = Vec<(Rect, DebugHit)>;
 
@@ -359,10 +364,10 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut DebugHit
     if available < 42.0 {
         return;
     }
-    let text_max = (available - 22.0).max(0.0);
+    let text_max = (available - STATUS_CHROME).max(0.0);
     let clipped = ellipsize(frame, &text, app.fonts.ui_small, text_max);
     let text_w = frame.measure(Font::ui(app.fonts.ui_small), &clipped);
-    let pill_w = (text_w + 22.0).min(available);
+    let pill_w = (text_w + STATUS_CHROME).min(available);
     let pill = Rect::new(
         choose.x - 8.0 - pill_w,
         bar.y + (bar.h - STATUS_HEIGHT) / 2.0,
@@ -371,7 +376,7 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut DebugHit
     );
     frame.rect_clipped(pill, STATUS_HEIGHT / 2.0, tint, bar);
     let dot_rect = Rect::new(
-        pill.x + 7.0,
+        pill.x + STATUS_PAD,
         pill.y + (pill.h - STATUS_DOT) / 2.0,
         STATUS_DOT,
         STATUS_DOT,
@@ -380,7 +385,7 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut DebugHit
     ui_text_small(
         frame,
         app,
-        dot_rect.right() + 5.0,
+        dot_rect.right() + STATUS_GAP,
         pill,
         &clipped,
         text_color,

@@ -7,6 +7,8 @@
 //! 符（制表符、方块元素、Powerline 分隔符）除外。
 
 mod debug;
+
+pub(in crate::view) use debug::{STATUS_CHROME, STATUS_DOT, STATUS_GAP, STATUS_PAD};
 mod grid;
 mod list;
 mod powerline;
