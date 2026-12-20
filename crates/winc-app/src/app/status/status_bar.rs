@@ -106,12 +106,6 @@ impl App {
         {
             return;
         }
-        // 只看 Markdown 预览时，开关直接锁定或恢复预览里的编辑。
-        if item == StatusItem::ReadOnly
-            && self.editor.active().is_some_and(|d| d.preview_lockable())
-        {
-            return self.toggle_read_only();
-        }
         let Some(&(rect, _)) = self.hits.status.iter().find(|&&(_, i)| i == item) else {
             return;
         };
@@ -154,7 +148,20 @@ impl App {
             return;
         }
         match command {
-            MenuCommand::ReadOnly(on) => self.set_read_only(id, on),
+            MenuCommand::ReadOnly(on) => {
+                if self
+                    .editor
+                    .document(id)
+                    .is_some_and(|doc| doc.preview_lockable())
+                {
+                    if let Some(doc) = self.editor.document_mut(id) {
+                        doc.set_preview_locked(on);
+                    }
+                    self.request_redraw();
+                } else {
+                    self.set_read_only(id, on);
+                }
+            }
             MenuCommand::ReadOnlyAll(on) => self.set_read_only_all(on),
             MenuCommand::IndentUsingSpaces => self.use_indent(false),
             MenuCommand::IndentUsingTabs => self.use_indent(true),

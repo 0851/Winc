@@ -50,11 +50,12 @@ pub(super) fn draw_status_buttons(
     frame: &mut Frame<'_>,
     bar: Rect,
     right: &mut f32,
+    gap: f32,
 ) -> Vec<(Rect, usize)> {
     let location = ButtonLocation::StatusBar;
     let mut hits = Vec::new();
     for button in app.visible_plugin_buttons(location) {
-        if *right - button.width < bar.x {
+        if *right - button.width < bar.x + super::status::MIN_RIGHT_X {
             break;
         }
         let rect = Rect::new(
@@ -64,8 +65,8 @@ pub(super) fn draw_status_buttons(
             bar.h - 8.0,
         );
         draw(app, frame, location, button, rect, bar);
-        *right -= button.width + TAB_GAP;
-        hits.push((rect, button.index));
+        *right -= button.width + gap;
+        hits.push((rect.intersect(bar), button.index));
     }
     hits
 }

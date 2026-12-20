@@ -15,20 +15,14 @@ mod crumbs;
 /// 路径中相邻两段文字之间的距离（逻辑像素），箭头绘制在正中。
 const CRUMB_GAP: f32 = 22.0;
 
-/// 状态栏右侧相邻两项之间的距离（逻辑像素）。
+/// 状态栏右侧相邻两项文字之间的距离（逻辑像素）。
 const STATUS_GAP: f32 = 15.0;
-/// 状态栏右端相邻两个图标的墨迹之间的距离（逻辑像素）；图标按墨迹宽度排开，宽窄不同的图标
-/// 间隙一致。取自调参：略宽于图标本身，各图标清楚分开，与文字项之间的 `STATUS_GAP` 相近。
-const ICON_GAP: f32 = 16.0;
-/// 状态栏各图标墨迹的宽度（逻辑像素），按 2 倍缩放渲染实测：设置的齿轮、锁、查看提交记录的
-/// 时钟，以及终端和远端主机共用的圆角框。
-const GEAR_INK: f32 = 14.0;
-/// 见 [`GEAR_INK`]。
-const LOCK_INK: f32 = 12.0;
-/// 见 [`GEAR_INK`]。
-const HISTORY_INK: f32 = 13.0;
-/// 见 [`GEAR_INK`]。
-const BOX_INK: f32 = 16.0;
+/// 状态栏右侧相邻两个按钮底色（pill）之间的统一间距（逻辑像素），与文字项 `STATUS_GAP - 2 * CRUMB_PAD` 一致。
+const ITEM_GAP: f32 = STATUS_GAP - 2.0 * CRUMB_PAD;
+/// 状态栏右侧图标按钮的统一宽度（逻辑像素）。
+const ICON_BUTTON_W: f32 = icons::SIDEBAR_WIDTH + 2.0 * CRUMB_PAD;
+/// 状态栏右侧元素允许贴近左边界的最小留白（逻辑像素）；窄窗口下放不下的项直接隐藏。
+pub(super) const MIN_RIGHT_X: f32 = 6.0;
 /// 提示种类图标的墨迹宽度（逻辑像素），与图标的绘制大小 11×11 相同。
 const MARK_INK: f32 = 11.0;
 
@@ -154,6 +148,10 @@ fn draw_group(
             w + 2.0 * CRUMB_PAD,
             bar.h - 8.0,
         );
+        if pill.x < bar.x + MIN_RIGHT_X {
+            *right -= STATUS_GAP * row.share;
+            continue;
+        }
         // 更新按钮一直铺着底色，出现、消失时随宽度伸缩、随文字淡入淡出；图标在左端。
         if row.key == StatusKey::Update
             && let Some(button) = update_button(app)
@@ -167,7 +165,7 @@ fn draw_group(
             let center = (*right + UPDATE_ICON / 2.0 - 2.5, bar.y + bar.h / 2.0);
             button.draw_icon(frame, center, ink.alpha(ink.a * row.alpha * opacity), clip);
             if let Some(item) = row.item.filter(|_| opacity >= 1.0) {
-                hits.push((pill, item));
+                hits.push((pill.intersect(bar), item));
             }
         } else if let Some(item) = row.item.filter(|_| opacity >= 1.0) {
             // 可点击项与路径各段的样式相同：悬停时铺按钮底色，菜单打开时显示为按下状态。
@@ -181,7 +179,7 @@ fn draw_group(
                     || (item == StatusItem::Branch
                         && app.branch_picker_from(crate::app::GitAnchor::Status)),
             );
-            hits.push((pill, item));
+            hits.push((pill.intersect(bar), item));
         }
         // 内容靠右对齐（更新按钮除外，见下）。宽度过渡途中内容可能宽于占用宽度，超出部分不绘制，
         // 以免与左侧的项重叠。裁剪范围向左多留 `ICON_OVERHANG`：分支图标的线条略超出内容的左边，
@@ -453,12 +451,13 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
     // 最右边始终是设置按钮，不随模块和当前文档变化：悬停时与其他可点击项一样铺按钮底色。
     let item = StatusItem::Settings;
-    let (pill, center) = icon_slot(bar, &mut right, GEAR_INK, 1.0);
-    let hovered = app.pointer.hover == Hover::Status(item);
-    draw_button(frame, p, pill, bar, hovered, false);
-    let color = if hovered { p.text } else { p.text_muted };
-    icons::gear(frame, center, color, bar);
-    status_hits.push((pill, item));
+    if let Some((pill, center)) = icon_slot(bar, &mut right, 1.0) {
+        let hovered = app.pointer.hover == Hover::Status(item);
+        draw_button(frame, p, pill, bar, hovered, false);
+        let color = if hovered { p.text } else { p.text_muted };
+        icons::gear(frame, center, color, bar);
+        status_hits.push((pill.intersect(bar), item));
+    }
 
     // 终端模块开着时左边是终端面板的开关：悬停时与其他可点击项一样铺按钮底色，面板开着时图标亮、
     // 保存时灰。面板保存、后台有命令结束了时右上角一个小点（失败了是红的），和标签上的一样。开关模
@@ -466,9 +465,10 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let enabled = app.terminal_enabled();
     let share = app.motion.module_fx.terminal.share(enabled);
     let opacity = app.motion.module_fx.terminal.opacity(enabled);
-    if share > 0.0 {
+    if share > 0.0
+        && let Some((pill, center)) = icon_slot(bar, &mut right, share)
+    {
         let item = StatusItem::Terminal;
-        let (pill, center) = icon_slot(bar, &mut right, BOX_INK, share);
         let open = app.terminal.primary.open;
         let hovered = enabled && app.pointer.hover == Hover::Status(item);
         frame.with_opacity(opacity, |frame| {
@@ -501,7 +501,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             frame.rect_clipped(at, 2.5, dot.alpha(opacity), bar);
         }
         if app.terminal_enabled() {
-            status_hits.push((pill, item));
+            status_hits.push((pill.intersect(bar), item));
         }
     }
 
@@ -513,9 +513,10 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let enabled = app.remote_enabled();
     let share = app.motion.module_fx.remote.share(enabled);
     let opacity = app.motion.module_fx.remote.opacity(enabled);
-    if share > 0.0 {
+    if share > 0.0
+        && let Some((pill, center)) = icon_slot(bar, &mut right, share)
+    {
         let item = StatusItem::Remote;
-        let (pill, center) = icon_slot(bar, &mut right, BOX_INK, share);
         let connected = app.editor.root().is_some_and(winc_backend::is_remote);
         let hovered = enabled && app.pointer.hover == Hover::Status(item);
         // 转发的菜单开着时按钮画成按下的样子。
@@ -537,20 +538,27 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         };
         icons::remote(frame, center, color.alpha(opacity), bar);
         if enabled {
-            status_hits.push((pill, item));
+            status_hits.push((pill.intersect(bar), item));
         }
     }
 
     draw_notices_button(app, frame, bar, &mut right, &mut status_hits);
-    let plugin_hits = crate::view::plugin_buttons::draw_status_buttons(app, frame, bar, &mut right);
+    let plugin_hits =
+        crate::view::plugin_buttons::draw_status_buttons(app, frame, bar, &mut right, ITEM_GAP);
 
-    // 只读开关位于远程按钮左侧；文档因自身的状态而只读时不显示。
-    // 只看 Markdown 预览时没有文本，同一个开关锁定预览里的编辑。
-    let lock_doc = (shown.filter(|doc| doc.can_lock()))
-        .or_else(|| doc.filter(|doc| doc.preview_lockable() && !combined));
-    if let Some(doc) = lock_doc {
+    // 只读开关位于远程/插件按钮左侧；文档因自身的状态而只读时不显示。
+    // 只看 Markdown 预览时没有文本，同一个开关也显示（包括开启「全部只读」时，便于关闭）。
+    let markdown_preview = doc.filter(|doc| {
+        doc.preview_mode() == winc_editor::PreviewMode::Preview
+            && doc.preview_kind() == Some(winc_editor::PreviewKind::Markdown)
+            && doc.can_lock()
+            && !combined
+    });
+    let lock_doc = shown.filter(|doc| doc.can_lock()).or(markdown_preview);
+    if let Some(doc) = lock_doc
+        && let Some((pill, center)) = icon_slot(bar, &mut right, 1.0)
+    {
         let item = StatusItem::ReadOnly;
-        let (pill, center) = icon_slot(bar, &mut right, LOCK_INK, 1.0);
         let locked = doc.readonly_reason().is_some();
         let hovered = app.pointer.hover == Hover::Status(item);
         let pressed = app.overlays.menu_button == Some(MenuButton::Status(item));
@@ -561,8 +569,12 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             p.text_muted
         };
         icons::status_lock(frame, center, !locked, color, bar);
-        status_hits.push((pill, item));
+        status_hits.push((pill.intersect(bar), item));
     }
+
+    // 图标区已扣完 `ITEM_GAP`，文字项绘制时 pill 向右扩 `CRUMB_PAD`，这里先让出 `CRUMB_PAD`
+    // 使图标区与左侧文字区之间的 pill 间距同样为 `ITEM_GAP`。
+    right -= CRUMB_PAD;
 
     // 后台检查更新找到了新版本：在终端开关左边放一个更新按钮（见 [`update_button`]）。
     let mut items = Vec::new();
@@ -785,12 +797,15 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             (doc.readonly, t!("workspace-status-readonly"), true),
             (doc.is_large(), t!("workspace-status-large-file"), false),
         ];
-
+        let mut chip_right = right + CRUMB_PAD;
         for (_, text, locked) in flags.into_iter().filter(|(on, ..)| *on) {
             let icon_w = if locked { 13.0 } else { 0.0 };
             let w = frame.measure(Font::ui(app.fonts.ui_small), text) + icon_w + 16.0;
-            let chip = Rect::new(right + 8.0 - w, bar.y + 4.0, w, bar.h - 8.0);
-            frame.rounded(chip, chip.h / 2.0, p.selected_inactive);
+            let chip = Rect::new(chip_right - w, bar.y + 4.0, w, bar.h - 8.0);
+            if chip.x < bar.x + MIN_RIGHT_X {
+                break;
+            }
+            frame.rect_clipped(chip, chip.h / 2.0, p.selected_inactive, bar);
 
             if locked {
                 let cy = icon_center_y(app, chip, app.fonts.ui_small);
@@ -799,7 +814,8 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
             let x = chip.x + 8.0 + icon_w;
             ui_text_small(frame, app, x, chip, text, p.text_muted, bar);
-            right = chip.x - 10.0;
+            chip_right = chip.x - ITEM_GAP;
+            right = chip_right - CRUMB_PAD;
         }
     }
 
@@ -942,6 +958,8 @@ fn draw_command_line(app: &mut App, frame: &mut Frame<'_>) {
     // 状态栏的各项没有绘制，不可点击。
     app.hits.crumbs = Vec::new();
     app.hits.status = Vec::new();
+    app.hits.status_message = None;
+    app.hits.plugin_status.clear();
 }
 
 /// 状态栏上的分支：分支名（分离头指针时是提交号），和上游有差异时加上落后的 `↓N`、领先的
@@ -981,14 +999,14 @@ fn branch_parts(text: &str) -> (&str, Vec<git::track::Count>, &str) {
     (name, counts, rest)
 }
 
-/// 在 `right` 左边排一个墨迹宽 `ink` 的图标按钮，`right` 左移该宽度与 [`ICON_GAP`]（乘以
-/// `share`：开关模块时左边各项跟着滑动）；返回按钮底色的范围和图标的中心。
-fn icon_slot(bar: Rect, right: &mut f32, ink: f32, share: f32) -> (Rect, (f32, f32)) {
-    let cx = *right - ink / 2.0;
-    *right -= (ink + ICON_GAP) * share;
-    let w = icons::SIDEBAR_WIDTH + 2.0 * CRUMB_PAD;
-    let pill = Rect::new(cx - w / 2.0, bar.y + 4.0, w, bar.h - 8.0);
-    (pill, (cx, bar.y + bar.h / 2.0))
+/// 在 `right` 左边排一个统一宽度的图标按钮，`right` 左移按钮宽度与 [`ITEM_GAP`]（乘以
+/// `share`：开关模块时左边各项跟着滑动）；窄窗口下放不下时返回 `None`。
+fn icon_slot(bar: Rect, right: &mut f32, share: f32) -> Option<(Rect, (f32, f32))> {
+    let w = ICON_BUTTON_W;
+    let x = *right - w;
+    let pill = Rect::new(x, bar.y + 4.0, w, bar.h - 8.0);
+    *right -= (w + ITEM_GAP) * share;
+    (pill.x >= bar.x + MIN_RIGHT_X).then_some((pill, (x + w / 2.0, bar.y + bar.h / 2.0)))
 }
 
 /// 绘制最近的提示的按钮：始终排在终端、Git 面板和远程按钮的左边，点击打开本窗口的提示历史。
@@ -1003,7 +1021,9 @@ fn draw_notices_button(
 ) {
     let p = &*app.palette;
     let item = StatusItem::Notices;
-    let (pill, center) = icon_slot(bar, right, MARK_INK, 1.0);
+    let Some((pill, center)) = icon_slot(bar, right, 1.0) else {
+        return;
+    };
     let hovered = app.pointer.hover == Hover::Status(item);
     draw_button(frame, p, pill, bar, hovered, false);
     match app.notices.missed() {
@@ -1013,7 +1033,7 @@ fn draw_notices_button(
             icons::bell(frame, center, ink, bar);
         }
     }
-    hits.push((pill, item));
+    hits.push((pill.intersect(bar), item));
 }
 
 /// 绘制状态栏上另一侧终端面板的开关：该面板中有终端时位于终端面板的开关左边，图标是该面板所在
@@ -1033,9 +1053,11 @@ fn draw_other_terminal_toggle(
     if share <= 0.0 {
         return;
     }
+    let Some((pill, center)) = icon_slot(bar, right, share) else {
+        return;
+    };
     let opacity = app.motion.module_fx.other_terminal.opacity(enabled);
     let item = StatusItem::OtherTerminal;
-    let (pill, center) = icon_slot(bar, right, BOX_INK, share);
     let hovered = enabled && app.pointer.hover == Hover::Status(item);
     frame.with_opacity(opacity, |frame| {
         draw_button(frame, p, pill, bar, hovered, false);
@@ -1045,7 +1067,7 @@ fn draw_other_terminal_toggle(
     let side = app.dock_right(Dock::Other);
     icons::panel(frame, center, side, color.alpha(opacity), bar);
     if enabled {
-        hits.push((pill, item));
+        hits.push((pill.intersect(bar), item));
     }
 }
 
@@ -1064,9 +1086,11 @@ fn draw_git_panel_toggle(
     if share <= 0.0 {
         return;
     }
+    let Some((pill, center)) = icon_slot(bar, right, share) else {
+        return;
+    };
     let opacity = app.motion.module_fx.git_panel.opacity(enabled);
     let item = StatusItem::GitPanel;
-    let (pill, center) = icon_slot(bar, right, HISTORY_INK, share);
     let hovered = enabled && app.pointer.hover == Hover::Status(item);
     frame.with_opacity(opacity, |frame| {
         draw_button(frame, p, pill, bar, hovered, false);
@@ -1075,6 +1099,6 @@ fn draw_git_panel_toggle(
     let color = if lit { p.text } else { p.text_muted };
     icons::history(frame, center, color.alpha(opacity), bar);
     if enabled {
-        hits.push((pill, item));
+        hits.push((pill.intersect(bar), item));
     }
 }

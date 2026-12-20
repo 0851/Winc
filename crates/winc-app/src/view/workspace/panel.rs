@@ -979,12 +979,18 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         }
         Hover::Status(item @ crate::app::StatusItem::ReadOnly) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let tip = match app.editor.active().filter(|d| d.preview_lockable()) {
-                Some(doc) if doc.is_preview_locked() => t!("editor-unlock-preview"),
-                Some(_) => t!("editor-lock-preview"),
-                None => t!("cmd-toggle-read-only"),
+            let (tip, action) = if app.editor.all_locked() {
+                (t!("editor-readonly-all"), Action::ToggleReadOnlyAll)
+            } else {
+                match app.editor.active().filter(|d| d.preview_lockable()) {
+                    Some(doc) if doc.is_preview_locked() => {
+                        (t!("editor-unlock-preview"), Action::ToggleReadOnly)
+                    }
+                    Some(_) => (t!("editor-lock-preview"), Action::ToggleReadOnly),
+                    None => (t!("cmd-toggle-read-only"), Action::ToggleReadOnly),
+                }
             };
-            Some((rect, with_key(tip, Some(Action::ToggleReadOnly))))
+            Some((rect, with_key(tip, Some(action))))
         }
         Hover::Status(item @ crate::app::StatusItem::Update) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;

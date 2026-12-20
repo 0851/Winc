@@ -862,7 +862,13 @@ impl App {
                 false,
             ),
             MenuTarget::ReadOnly(id) => {
-                let own = self.editor.document(*id).is_some_and(|doc| doc.is_locked());
+                let own = self.editor.document(*id).is_some_and(|doc| {
+                    if doc.preview_lockable() {
+                        doc.is_preview_locked()
+                    } else {
+                        doc.is_locked()
+                    }
+                });
                 read_only_menu(own, self.editor.all_locked())
             }
             MenuTarget::Keymap => {
