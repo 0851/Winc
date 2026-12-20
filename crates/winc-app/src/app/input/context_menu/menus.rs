@@ -841,6 +841,7 @@ pub fn editor_menu(
         + navigation.size_hint().1.unwrap_or(0);
     let mut menu = Vec::with_capacity(capacity);
     menu.push(Item(GoToDefinition, true));
+    menu.push(Item(GoToDefinitionBeside, true));
     menu.extend(navigation.map(|kind| Item(LspNavigate(kind), true)));
     menu.push(Item(FindReferences, true));
     if selected {
