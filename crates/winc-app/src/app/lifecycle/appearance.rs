@@ -260,10 +260,17 @@ impl App {
 
 /// 创建字体系统并在 Windows 上同步系统的 `ClearType` 抗锯齿设置。
 pub(crate) fn new_font_system(set: &FontSet) -> Result<FontSystem, cpui_render::Error> {
-    let fonts = FontSystem::new(set)?;
+    Ok(font_system_from_preload(cpui_render::FontPreload::new(
+        set,
+    )?))
+}
+
+/// 由后台预加载的字体创建字体系统，并在 Windows 上同步系统的 `ClearType` 抗锯齿设置。
+pub(crate) fn font_system_from_preload(preload: cpui_render::FontPreload) -> FontSystem {
+    let fonts = FontSystem::from_preload(preload);
     #[cfg(windows)]
     fonts.set_desktop_settings(crate::windows::desktop_text_settings());
-    Ok(fonts)
+    fonts
 }
 
 /// 按 Windows 字体平滑设置构造渲染层的桌面文字抗锯齿参数。
