@@ -720,3 +720,35 @@ impl App {
         self.open_context_menu(target, (rect.right() - 14.0, rect.bottom()));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reread_summaries_queues_changed_other_repositories_without_cancelling() {
+        let mut app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+        let a = PathBuf::from("/ws/a");
+        let b = PathBuf::from("/ws/b");
+        let c = PathBuf::from("/ws/c");
+        app.git.root = Some(a.clone());
+        app.git.repositories = vec![a.clone(), b.clone(), c.clone()];
+
+        let others = app
+            .git
+            .other_repositories_of(&[a.join("src/main.rs"), b.join("src/lib.rs")], &a);
+        assert_eq!(others, vec![b.clone()]);
+
+        let running = Cancel::default();
+        app.git.summaries_running = Some(running.clone());
+        app.git.summaries_queue = Arc::new(Mutex::new(Some(VecDeque::from([c.clone()]))));
+
+        app.git_reread_summaries(vec![b.clone(), c.clone(), b.clone()]);
+        assert!(!running.is_cancelled());
+        let queued = app.git.summaries_queue.lock().unwrap().clone().unwrap();
+        assert_eq!(queued, VecDeque::from([c, b]));
+    }
+}

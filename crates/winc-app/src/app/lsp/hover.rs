@@ -1047,4 +1047,30 @@ mod tests {
         app.poll_hover_image();
         assert!(app.lsp.hover.image.is_none());
     }
+
+    #[test]
+    fn cursor_left_dismisses_pointer_hover_but_keeps_command_hover() {
+        let mut app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+        app.pointer.cursor_inside = true;
+        let command = Anchor {
+            doc: DocumentId(1),
+            revision: 0,
+            at: 2,
+            word: None,
+        };
+        app.lsp.hover.anchor = Some(command);
+        app.cursor_left();
+        assert_eq!(app.lsp.hover.anchor, Some(command));
+
+        app.pointer.cursor_inside = true;
+        app.lsp.hover.anchor = Some(Anchor {
+            word: Some((0, 4)),
+            ..command
+        });
+        app.cursor_left();
+        assert!(app.lsp.hover.anchor.is_none());
+    }
 }
