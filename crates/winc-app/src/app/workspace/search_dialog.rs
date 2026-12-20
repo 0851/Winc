@@ -111,6 +111,8 @@ pub(crate) struct DialogParts {
     pub bar: Rect,
     pub close: Rect,
     pub dock: Rect,
+    pub open_in_editor: Rect,
+    pub copy_all: Rect,
     /// 范围分段控件的底槽和其中的三段（整个项目、目录、当前文件）。
     pub track: Rect,
     pub scopes: [Rect; 3],
@@ -825,12 +827,15 @@ impl App {
         let header = row(card.y, INSET + BUTTON);
         let bar = row(card.y + INSET, BUTTON);
         let button = |right: f32| Rect::new(right - BUTTON, bar.y, BUTTON, BUTTON);
-        // 叉的右边对齐在 `SIDE`，按钮的悬停底色伸进边距。
+        // 叉的右边对齐在 `SIDE`，按钮的悬停底色伸进边距；右端从右往左：关闭、「在底部显示」、
+        // 「在编辑器中打开结果」、「复制全部匹配行」、范围。
         let close = button(card.right() - SIDE + (BUTTON - CLOSE_MARK) / 2.0);
         let dock = button(close.x - BUTTON_GAP);
+        let open_in_editor = button(dock.x - BUTTON_GAP);
+        let copy_all = button(open_in_editor.x - BUTTON_GAP);
         let track_w = SEGMENT_W * 3.0 + 4.0;
         let track = Rect::new(
-            dock.x - 8.0 - track_w,
+            copy_all.x - 8.0 - track_w,
             bar.y + (bar.h - FIELD_H) / 2.0,
             track_w,
             FIELD_H,
@@ -890,6 +895,8 @@ impl App {
             bar,
             close,
             dock,
+            open_in_editor,
+            copy_all,
             track,
             scopes,
             query_row,
@@ -959,6 +966,12 @@ impl App {
         if parts.dock.contains(x, y) {
             return Some(DialogPart::Dock);
         }
+        if parts.open_in_editor.contains(x, y) {
+            return Some(DialogPart::OpenInEditor);
+        }
+        if parts.copy_all.contains(x, y) {
+            return Some(DialogPart::CopyAll);
+        }
         if parts.query_row.contains(x, y) {
             return Some(DialogPart::Query);
         }
@@ -1001,6 +1014,14 @@ impl App {
         let rect = self.search_dialog_rect();
         match part {
             DialogPart::Dock => return self.dock_search_results(),
+            DialogPart::CopyAll => return self.copy_all_docked_results(),
+            DialogPart::OpenInEditor => {
+                if self.docked_has_results() {
+                    self.close_search_dialog();
+                    self.open_docked_results_in_editor();
+                }
+                return;
+            }
             DialogPart::Close => return self.close_search_dialog(),
             DialogPart::Title => {
                 self.pointer.drag = Drag::SearchDialog {
@@ -1051,7 +1072,7 @@ impl App {
                     self.search_dialog_changed(true);
                 }
             }
-            DialogPart::CopyAll | DialogPart::OpenInEditor | DialogPart::Body => {}
+            DialogPart::Body => {}
         }
         // 焦点已在查询或文件掩码中时留在原处。
         if !matches!(self.focus, Focus::SearchDialog | Focus::SearchMask) {
