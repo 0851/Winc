@@ -884,6 +884,9 @@ pub struct WindowState {
     /// 最近一次写入 PRIMARY 选区的选区（见 `App::share_primary_selection`）；尚未写入时为 `None`。
     #[cfg(target_os = "linux")]
     pub(in crate::app) primary: Option<crate::app::selected::Picked>,
+    /// 当前正在显示的桌面门户文件对话框（见 `App::pick`）：防重入并保持 Wayland 导出标识存活。
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub(in crate::app) file_dialog: Option<crate::portal::ParentWindow>,
     /// 窗口是否仍处于启动时的遮蔽状态（见 `crate::windows::show_cloaked`）；第一帧提交后解除。
     #[cfg(windows)]
     pub(in crate::app) cloaked: bool,
@@ -926,6 +929,8 @@ impl Default for WindowState {
             published: None,
             #[cfg(target_os = "linux")]
             primary: None,
+            #[cfg(all(unix, not(target_os = "macos")))]
+            file_dialog: None,
             #[cfg(windows)]
             cloaked: false,
             fullscreen: false,

@@ -228,7 +228,9 @@
       <Directory Id="ProgramMenuFolder">
         <Directory Id="ApplicationProgramsFolder" Name="Winc">
           <Component Id="StartMenu" Guid="*" Win64="yes">
-            <Shortcut Id="StartMenuShortcut" Name="Winc" Target="[#WincExe]" WorkingDirectory="INSTALLFOLDER" Icon="WincIcon"/>
+            <Shortcut Id="StartMenuShortcut" Name="Winc" Target="[#WincExe]" WorkingDirectory="INSTALLFOLDER" Icon="WincIcon">
+              <ShortcutProperty Key="System.AppUserModel.ID" Value="DEEIX.Winc"/>
+            </Shortcut>
             <RemoveFolder Id="ApplicationProgramsFolder" On="uninstall"/>
             <RegistryValue Root="HKCU" Key="Software\DEEIX\winc\MSI" Name="Start Menu Shortcut" Type="integer" Value="1" KeyPath="yes"/>
           </Component>

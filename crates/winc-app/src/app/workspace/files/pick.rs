@@ -237,7 +237,14 @@ impl App {
 
         #[cfg(all(unix, not(target_os = "macos")))]
         {
-            use crate::portal::Choose;
+            use crate::portal::{Choose, ParentWindow};
+            if self.window.file_dialog.is_some() {
+                self.dialog_shown(false);
+                if matches!(kind, Pick::SaveAs(_)) {
+                    self.closing.continuation = None;
+                }
+                return;
+            }
             let ext_owned: Vec<String> = match &kind {
                 Pick::PluginInputFile { extensions, .. }
                 | Pick::PluginInputSaveFile { extensions, .. } => extensions.to_vec(),
@@ -393,7 +400,9 @@ impl App {
             };
             // 面板的标题不带省略号。
             let title = title.trim_end_matches('…');
-            crate::portal::choose(choose, title, move |result| {
+            let (parent_handle, guard) = ParentWindow::prepare(self.window.handle.as_deref());
+            self.window.file_dialog = Some(guard);
+            crate::portal::choose(choose, title, parent_handle, move |result| {
                 let event = match result {
                     Ok(path) => UserEvent::Picked(kind, path),
                     Err(error) => UserEvent::PickFailed(kind, error),
@@ -528,6 +537,7 @@ impl App {
     /// 没有桌面门户时给出替代方法。
     #[cfg(all(unix, not(target_os = "macos")))]
     pub(in crate::app) fn pick_failed(&mut self, kind: Pick, error: Option<&str>) {
+        self.window.file_dialog = None;
         // 选目录时系统的面板不可用：在应用内的面板中选（见 `App::browse_local_folders`）。
         if error.is_none() && kind.chooses_folder() {
             self.browse_local_folders(kind);
@@ -545,6 +555,10 @@ impl App {
 
     /// 处理系统面板的选择结果：`path` 为选中的路径，用户取消时为 `None`。
     pub(in crate::app) fn on_picked(&mut self, kind: Pick, path: Option<PathBuf>) {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            self.window.file_dialog = None;
+        }
         // Windows 上在界面线程兜底恢复窗口可用态和前台焦点（含取消关闭弹窗的情形）。
         #[cfg(windows)]
         if let Some(window) = self.window.handle.as_deref() {

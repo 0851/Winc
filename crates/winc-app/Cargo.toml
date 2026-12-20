@@ -54,7 +54,7 @@ security-framework = { version = "2.11", default-features = false }
 zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 # X11 上拖文件进来时查询鼠标位置（`XQueryPointer`，见 x11.rs）；winit 已引入，不增加依赖。
 x11-dl = "2.21"
 # 解码窗口图标 `winc.ico` 里的 256 像素 PNG（见 `lifecycle/window_icon.rs`）；已是工作区依赖。

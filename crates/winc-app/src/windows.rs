@@ -49,7 +49,7 @@ use std::path::Path;
 
 use windows_sys::Win32::UI::Shell::{
     FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
-    SHFILEOPSTRUCTW, SHFileOperationW,
+    SHFILEOPSTRUCTW, SHFileOperationW, SetCurrentProcessExplicitAppUserModelID,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FE_FONTSMOOTHINGCLEARTYPE, FE_FONTSMOOTHINGORIENTATIONBGR, FE_FONTSMOOTHINGORIENTATIONRGB,
@@ -57,6 +57,22 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SPI_GETFONTSMOOTHINGTYPE, SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES,
     SystemParametersInfoW,
 };
+use windows_sys::w;
+
+/// 本应用在 Windows 任务栏与快捷方式中使用的显式应用用户模型标识（AppUserModelID）。
+///
+/// 显式声明后，无论从 Scoop 联接目录（`current\winc.exe`）、版本目录、文件关联还是右键菜单启动，
+/// 任务栏都会把运行中的窗口归并到同一个固定图标下，而不会按进程路径拆出第二个图标。
+pub const APP_USER_MODEL_ID: &str = "DEEIX.Winc";
+
+/// 为当前进程设置显式 AppUserModelID，必须在创建任何窗口之前调用。
+#[allow(unsafe_code)] // SetCurrentProcessExplicitAppUserModelID
+pub fn set_app_user_model_id() {
+    // SAFETY: `w!("DEEIX.Winc")` 是静态以 NUL 结尾的 UTF-16 字符串，在整个进程生命周期内有效。
+    unsafe {
+        let _ = SetCurrentProcessExplicitAppUserModelID(w!("DEEIX.Winc"));
+    }
+}
 
 /// 读取 Windows 系统的字体平滑与 `ClearType` 子像素排列设置。
 #[allow(unsafe_code)] // SystemParametersInfoW
