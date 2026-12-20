@@ -335,11 +335,14 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
 
         screen.draw_conflict_markers(frame, &conflicts, &mut merge_hits);
     }
-    app.hits.merge = merge_hits;
-    app.hits.lsp_diagnostics.extend(scratch.lsp_hits);
-    app.hits.inlays.extend(scratch.inlay_hits);
-    if scratch.lsp_actions.is_some() {
-        app.hits.lsp_actions = scratch.lsp_actions;
+    let partial = app.frame.incremental.partial;
+    if !partial {
+        app.hits.merge = merge_hits;
+        app.hits.lsp_diagnostics.extend(scratch.lsp_hits);
+        app.hits.inlays.extend(scratch.inlay_hits);
+        if scratch.lsp_actions.is_some() {
+            app.hits.lsp_actions = scratch.lsp_actions;
+        }
     }
 
     // 主光标的移动动画在行都画完之后绘制：滑动途中经过其他行时不会被后面绘制的行遮住。
@@ -353,17 +356,22 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             CaretDraw::Static => app.caret_hidden(),
             // 光标这一帧不在屏幕上，视口正随跳转滚向它：保留动画状态，滚到目标时从原来的位置
             // 滑过去。用滚轮滚出视野的光标不保留，回来时直接出现。
-            CaretDraw::Offscreen if app.focus == Focus::Editor && app.caret_scrolls() => {}
+            CaretDraw::Offscreen
+                if partial || (app.focus == Focus::Editor && app.caret_scrolls()) => {}
             CaretDraw::Offscreen => app.caret_hidden(),
         }
     }
 
-    app.hits.folded = scratch.folded_hits;
-    app.hits.long_lines = scratch.long_hits;
-    app.hits.inline_blame = scratch.inline_blame_hit;
-    app.hits.http_runs = scratch.http_hits;
+    if !partial {
+        app.hits.folded = scratch.folded_hits;
+        app.hits.long_lines = scratch.long_hits;
+        app.hits.inline_blame = scratch.inline_blame_hit;
+        app.hits.http_runs = scratch.http_hits;
+    }
     draw_sticky(app, frame, index);
-    minimap::draw_minimap(app, frame, index);
+    if !partial || frame.damaged(layout.minimap) {
+        minimap::draw_minimap(app, frame, index);
+    }
     // 滚动条绘制在固定行的上层，使滚动条从上到下是完整的一条。
     draw_editor_scrollbar(app, frame, index);
 

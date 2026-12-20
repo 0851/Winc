@@ -101,15 +101,24 @@ fn draw_editor(app: &mut App, frame: &mut Frame<'_>) {
 /// 绘制一个窗格：标签栏和编辑区，以及分栏预览、合并的两侧等随标签变化的部分。`front` 为假
 /// 时是前台以外的窗格：合并的冲突只由前台窗格折叠、展开。
 fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
-    draw_top_bar(app, frame);
-    if front {
-        plugin_buttons::draw_toolbar(app, frame);
-        app.sync_merge_panes();
+    let partial = app.frame.incremental.partial;
+    if !partial || frame.damaged(app.layout.top_bar) {
+        draw_top_bar(app, frame);
     }
-    draw_editor(app, frame);
-    editor::draw_split(app, frame);
-    preview::markdown::draw_diagram_view(app, frame);
-    git::merge::draw_side_panes(app, frame);
+    if front {
+        if !partial || frame.damaged(app.layout.plugin_toolbar) {
+            plugin_buttons::draw_toolbar(app, frame);
+        }
+        if !partial {
+            app.sync_merge_panes();
+        }
+    }
+    if !partial || frame.damaged(app.layout.editor) {
+        draw_editor(app, frame);
+        editor::draw_split(app, frame);
+        preview::markdown::draw_diagram_view(app, frame);
+        git::merge::draw_side_panes(app, frame);
+    }
 }
 
 /// 绘制窗格之间的分隔线；悬停或拖动时加深。
@@ -225,33 +234,38 @@ fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
         draw_over_settings(app, frame);
         return;
     }
-    // 上一帧没有绘制或内容已改变的语言提示卡片回到顶部，其中的选区清除。
-    app.lsp_tips_settle();
-    app.hits.clear();
+    let partial = app.frame.incremental.partial;
+    if !partial {
+        // 上一帧没有绘制或内容已改变的语言提示卡片回到顶部，其中的选区清除。
+        app.lsp_tips_settle();
+        app.hits.clear();
+    }
     frame.base(&base(app));
     let layout = app.layout;
-    app.panels.tree.overflow = tree_overflow(app, frame);
-    app.panels.global.overflow = workspace::panel::result_overflow(app, frame);
-    app.git.commit.overflow = git::commit::commit_overflow(app, frame);
-    tooltip::keep_long_names_in_place(app, frame);
+    if !partial {
+        app.panels.tree.overflow = tree_overflow(app, frame);
+        app.panels.global.overflow = workspace::panel::result_overflow(app, frame);
+        app.git.commit.overflow = git::commit::commit_overflow(app, frame);
+        tooltip::keep_long_names_in_place(app, frame);
 
-    // 鼠标停在名称展开的行上并滚动文件树后，该位置对应的行可能不再展开名称；鼠标位于文件树
-    // 范围之外时需要清除悬停状态。
-    let (x, y) = app.mouse();
-    if app.panels.tree.overflow.is_none()
-        && matches!(app.pointer.hover, Hover::TreeRow(_))
-        && !layout.tree.contains(x, y)
-    {
-        app.set_hover(Hover::None);
+        // 鼠标停在名称展开的行上并滚动文件树后，该位置对应的行可能不再展开名称；鼠标位于文件树
+        // 范围之外时需要清除悬停状态。
+        let (x, y) = app.mouse();
+        if app.panels.tree.overflow.is_none()
+            && matches!(app.pointer.hover, Hover::TreeRow(_))
+            && !layout.tree.contains(x, y)
+        {
+            app.set_hover(Hover::None);
+        }
+
+        app.begin_scrollbars();
     }
 
-    app.begin_scrollbars();
-
-    if layout.sidebar.right() > 0.0 {
+    if layout.sidebar.right() > 0.0 && (!partial || frame.damaged(layout.sidebar)) {
         draw_sidebar(app, frame);
     }
     // 本帧没有绘制工具栏（侧栏收起或处于搜索视图）时，收起动画直接结束，不需要额外一帧。
-    if app.hits.tree_tools.is_empty() && app.hits.tree_more.is_none() {
+    if !partial && app.hits.tree_tools.is_empty() && app.hits.tree_more.is_none() {
         app.motion.tool_fold.settle();
     }
 
@@ -266,7 +280,9 @@ fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
     if covered {
         round_editor_corners(app, frame);
     }
-    terminal::draw_terminal(app, frame);
+    if !partial || frame.damaged(layout.terminal) || frame.damaged(layout.other_terminal) {
+        terminal::draw_terminal(app, frame);
+    }
     // 最大化的 Git 面板盖在侧栏和编辑区上面：两者的圆角先修整好，面板再画在上面。
     let git_full = app.git.panel.full && app.git_panel_shown();
     if git_full {
@@ -275,11 +291,17 @@ fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
             round_island(app, frame, layout.sidebar);
         }
     }
-    git::panel::draw_git_panel(app, frame);
+    if !partial || frame.damaged(layout.git_panel) {
+        git::panel::draw_git_panel(app, frame);
+    }
     // 侧栏开关和窗口按钮画在终端之上：面板在右边、最大化且侧栏收起时伸到它们下面。
-    draw_sidebar_button(app, frame);
-    draw_window_controls(app, frame);
-    draw_status(app, frame);
+    if !partial || frame.damaged(layout.top_bar) || frame.damaged(layout.sidebar) {
+        draw_sidebar_button(app, frame);
+        draw_window_controls(app, frame);
+    }
+    if !partial || frame.damaged(layout.status) {
+        draw_status(app, frame);
+    }
     draw_island_corners(app, frame, !covered && !git_full, !git_full);
     draw_file_drop(app, frame);
     draw_tree_overflow_closing(app, frame);
@@ -302,8 +324,10 @@ fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.prompt_bar = app.bars.goto_input.is_some().then(|| app.prompt_bar());
     let picker_visible = app.overlays.picker.open && layout.picker.h > 0.0;
     let picker_open = picker_visible && app.overlays.picker.places.is_none();
-    app.track_card(Card::Bar, bar_open);
-    app.track_card(Card::Picker, picker_open);
+    if !partial {
+        app.track_card(Card::Bar, bar_open);
+        app.track_card(Card::Picker, picker_open);
+    }
     // 先绘制正在淡出的卡片：在 ⌘P 面板中按 ⌃G 时，跳转条绘制在淡出的面板之上。
     draw_card_ghost(app, frame, Card::Bar);
     draw_card_ghost(app, frame, Card::Picker);
@@ -333,7 +357,9 @@ fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
 
     // 新建工作树对话框覆盖整个窗口，打开时同样不绘制悬停提示。
     let dialog_open = app.overlays.form_dialog.is_some();
-    app.track_card(Card::Dialog, dialog_open);
+    if !partial {
+        app.track_card(Card::Dialog, dialog_open);
+    }
     dialog::draw_ghost(app, frame);
     if dialog_open {
         dialog::draw(app, frame);

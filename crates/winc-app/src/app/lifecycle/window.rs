@@ -560,7 +560,13 @@ impl App {
     /// 返回是否画成。
     pub(in crate::app) fn draw_scrolled(&mut self, renderer: &mut FrameRenderer) -> bool {
         let scrolled = self.begin_scroll_frame();
+        let damage = std::mem::replace(
+            &mut self.frame.incremental.damage,
+            super::damage::FrameDamage::Full,
+        );
+        self.frame.incremental.partial = self.begin_frame_damage(renderer, damage);
         let drawn = renderer.draw(|frame| view::draw(self, frame));
+        self.end_frame_damage();
         self.end_scroll_frame(scrolled);
         drawn
     }

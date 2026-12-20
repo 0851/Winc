@@ -16,6 +16,7 @@ pub(super) mod closing;
 #[cfg(target_os = "macos")]
 pub(super) mod command_menus;
 pub(super) mod corners;
+pub(in crate::app) mod damage;
 pub(super) mod events;
 #[cfg(target_os = "macos")]
 mod install;
@@ -57,6 +58,8 @@ pub(crate) struct FrameState {
     presented: usize,
     /// 是否需要重新绘制。
     pub(in crate::app) dirty: bool,
+    /// 增量重绘状态（局部脏区与滚动位块搬移）。
+    pub(crate) incremental: damage::IncrementalRedraw,
     /// 等下一帧画好以后要做的事，见 [`App::paint_then`]。新的请求覆盖没来得及执行的旧请求。
     pub(in crate::app) after_paint: Option<AfterPaint>,
 }

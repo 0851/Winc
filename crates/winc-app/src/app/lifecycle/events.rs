@@ -1170,7 +1170,7 @@ impl App {
 
             if visible != self.blink.visible {
                 self.blink.visible = visible;
-                self.request_redraw();
+                self.request_blink_redraw();
             }
 
             earliest(
