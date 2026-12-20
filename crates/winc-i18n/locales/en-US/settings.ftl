@@ -1146,6 +1146,7 @@ settings-plugin-provides-format-on-save = Format on Save
 settings-plugin-provides-languages = Languages
 settings-plugin-provides-types = File Types
 settings-plugin-provides-themes = Themes
+settings-plugin-provides-localizations = Interface languages
 settings-plugin-provides-settings = Settings
 settings-plugin-provides-discover = Discovered Options
 settings-plugin-provides-programs = Programs It Can Start

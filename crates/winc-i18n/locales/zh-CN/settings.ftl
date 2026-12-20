@@ -1129,6 +1129,7 @@ settings-plugin-provides-format-on-save = 保存时格式化
 settings-plugin-provides-languages = 语言
 settings-plugin-provides-types = 文件类型
 settings-plugin-provides-themes = 主题
+settings-plugin-provides-localizations = 界面语言
 settings-plugin-provides-settings = 设置
 settings-plugin-provides-discover = 自动查找的选项
 settings-plugin-provides-programs = 可启动的程序

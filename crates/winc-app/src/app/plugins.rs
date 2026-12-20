@@ -19,6 +19,7 @@ mod choose;
 mod community;
 mod confirm;
 mod contributions;
+pub(in crate::app) use contributions::LoadedLocalization;
 pub(crate) mod dialogs;
 pub(in crate::app) mod discover;
 mod docs;
@@ -109,6 +110,7 @@ pub(in crate::app) use user_snippets::SnippetPlace;
 #[derive(Debug, Default)]
 struct CatalogAssets {
     themes: Vec<winc_theme::ThemeEntry>,
+    localizations: Vec<contributions::LoadedLocalization>,
     syntax: syntax::CatalogSyntax,
     snippets: snippets::CatalogSnippets,
     icons: Vec<Option<interface::Icon>>,

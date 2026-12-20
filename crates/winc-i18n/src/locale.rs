@@ -98,6 +98,24 @@ impl Locale {
         Some(format!("{}_{}", langid.language, langid.region?))
     }
 
+    /// 规范化 BCP 47 语言标签 `tag`（如 `pt_br` → `pt-BR`）；标签不合法时返回 `None`。
+    pub fn normalize_tag(tag: &str) -> Option<String> {
+        let tag = tag.trim();
+        if tag.is_empty() {
+            return None;
+        }
+        let cleaned = tag.split('@').next().unwrap_or(tag).replace('_', "-");
+        let langid: LanguageIdentifier = cleaned.parse().ok()?;
+        Some(langid.to_string())
+    }
+
+    /// 返回系统首选语言列表（已规范化的 BCP 47 标签），用于自动匹配插件提供的语言包。
+    pub fn system_tags() -> Vec<String> {
+        sys_locale::get_locales()
+            .filter_map(|tag| Self::normalize_tag(&tag))
+            .collect()
+    }
+
     /// 按系统的首选语言顺序，返回第一种受支持的语言；都不受支持时返回 [`Locale::FALLBACK`]。
     pub fn system() -> Locale {
         sys_locale::get_locales()
@@ -131,17 +149,19 @@ impl Locale {
 }
 
 /// 用户在设置中选择的界面语言。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub enum LocaleChoice {
     /// 跟随系统的首选语言，见 [`Locale::system`]。
     #[default]
     Auto,
-    /// 固定使用一种语言。
+    /// 固定使用一种内置语言。
     Fixed(Locale),
+    /// 使用插件提供的外部界面语言（规范化后的 BCP 47 标签，如 `pt-BR`、`ja`）。
+    Custom(String),
 }
 
 impl LocaleChoice {
-    /// 全部选项，顺序与设置中列出的顺序一致。
+    /// 全部内置选项，顺序与设置中列出的顺序一致。
     pub const ALL: [LocaleChoice; Locale::COUNT + 1] = [
         LocaleChoice::Auto,
         LocaleChoice::Fixed(Locale::ZhCn),
@@ -149,30 +169,42 @@ impl LocaleChoice {
         LocaleChoice::Fixed(Locale::EnUs),
     ];
 
-    /// 返回实际使用的语言。
-    pub fn resolve(self) -> Locale {
+    /// 返回实际使用的内置语言（外部语言不可用或需回退到内置语言时使用）。
+    pub fn resolve(&self) -> Locale {
         match self {
             LocaleChoice::Auto => Locale::system(),
-            LocaleChoice::Fixed(locale) => locale,
+            LocaleChoice::Fixed(locale) => *locale,
+            LocaleChoice::Custom(tag) => Locale::matching(tag).unwrap_or(Locale::FALLBACK),
         }
     }
 
     /// 返回配置文件中的写法：`auto` 或语言标签。
-    pub const fn key(self) -> &'static str {
+    pub fn key(&self) -> &str {
         match self {
             LocaleChoice::Auto => "auto",
             LocaleChoice::Fixed(locale) => locale.tag(),
+            LocaleChoice::Custom(tag) => tag.as_str(),
         }
     }
 
-    /// 按配置文件中的写法 `key` 返回选项；`key` 不是 `auto` 或受支持的语言标签时返回 `None`。
+    /// 按配置文件中的写法 `key` 返回选项；`key` 不是 `auto` 或合法 BCP 47 语言标签时返回 `None`。
     pub fn from_key(key: &str) -> Option<LocaleChoice> {
         if key == "auto" {
             return Some(LocaleChoice::Auto);
         }
-        Locale::ALL
+        if let Some(locale) = Locale::ALL
             .into_iter()
-            .find(|locale| locale.tag() == key)
-            .map(LocaleChoice::Fixed)
+            .find(|locale| locale.tag().eq_ignore_ascii_case(key))
+        {
+            return Some(LocaleChoice::Fixed(locale));
+        }
+        let normalized = Locale::normalize_tag(key)?;
+        if let Some(locale) = Locale::ALL
+            .into_iter()
+            .find(|locale| locale.tag().eq_ignore_ascii_case(&normalized))
+        {
+            return Some(LocaleChoice::Fixed(locale));
+        }
+        Some(LocaleChoice::Custom(normalized))
     }
 }

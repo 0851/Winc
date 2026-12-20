@@ -32,6 +32,7 @@ pub const PERMISSION_KINDS: &[&str] = &["process"];
 /// `contributes` 的键，出现其他键时报告问题。
 pub const CONTRIBUTION_FIELDS: &[&str] = &[
     "themes",
+    "localizations",
     "languages",
     "grammarFragments",
     "settings",
@@ -46,6 +47,9 @@ pub const CONTRIBUTION_FIELDS: &[&str] = &[
     "buttons",
     "dialogs",
 ];
+
+/// 界面语言包条目的键。
+pub const LOCALIZATION_FIELDS: &[&str] = &["id", "name", "path"];
 
 /// 为已有语言增加文件类型的语言条目的键。
 pub const LANGUAGE_FILE_FIELDS: &[&str] =
