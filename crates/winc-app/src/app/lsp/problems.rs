@@ -8,7 +8,7 @@ use std::hash::{Hash, Hasher};
 use cpui_render::Rect;
 use winc_lsp::Severity;
 
-use super::commands::{Problem, limit_problems, rank};
+use super::commands::Problem;
 use super::*;
 use crate::app::workspace::aux_tabs::AuxTab;
 use winc_theme::TREE_ROW;
@@ -173,9 +173,7 @@ impl App {
         if self.lsp.panel.digest == digest {
             return;
         }
-        let mut problems = self.lsp_problems();
-        problems.retain(|problem| rank(problem.severity) <= rank(Some(Severity::Warning)));
-        let hidden = limit_problems(&mut problems, PANEL_PROBLEMS);
+        let (problems, hidden) = self.lsp_problems(PANEL_PROBLEMS, Some(Severity::Warning));
         let mut rows = Vec::new();
         let mut index = 0;
         for group in problems.chunk_by(|a, b| a.path == b.path) {

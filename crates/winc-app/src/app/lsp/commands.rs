@@ -14,6 +14,9 @@ use super::*;
 /// 40 项；上限取其 5 倍，滚动浏览仍然足够，同时使每帧的开销有界。
 const MENU_PROBLEMS: usize = 200;
 
+/// 遍历诊断时对每条调用的函数：参数为级别和生成该条目的函数。
+type ProblemVisit<'a> = &'a mut dyn FnMut(Option<Severity>, &dyn Fn() -> Problem);
+
 /// 问题菜单或问题面板中的一条诊断。
 #[derive(Clone)]
 pub(super) struct Problem {
@@ -413,12 +416,49 @@ impl App {
         self.request_redraw();
     }
 
-    /// 返回本窗口使用的服务器和插件报告的诊断，没有排序。
+    /// 返回本窗口使用的服务器和插件报告的、级别不低于 `worst` 的诊断，最多 `limit` 条，先舍去
+    /// 级别低的，按文件排列，另返回超出上限而未列出的条数。
+    ///
+    /// 先只按级别计数，再只为留下的诊断复制路径和说明：诊断很多时开销主要是两次遍历。
+    pub(super) fn lsp_problems(
+        &self,
+        limit: usize,
+        worst: Option<Severity>,
+    ) -> (Vec<Problem>, usize) {
+        let worst = usize::from(rank(worst));
+        let mut counts = [0usize; 4];
+        self.visit_problems(&mut |severity, _| {
+            let at = usize::from(rank(severity));
+            if at <= worst {
+                counts[at] += 1;
+            }
+        });
+        let mut room = limit;
+        let keep = counts.map(|count| {
+            let take = count.min(room);
+            room -= take;
+            take
+        });
+        let mut taken = [0usize; 4];
+        let mut problems = Vec::with_capacity(keep.iter().sum());
+        self.visit_problems(&mut |severity, make| {
+            let at = usize::from(rank(severity));
+            if taken[at] < keep[at] {
+                taken[at] += 1;
+                problems.push(make());
+            }
+        });
+        problems
+            .sort_by(|a, b| (&a.path, a.offset, a.position).cmp(&(&b.path, b.offset, b.position)));
+        let hidden = counts.iter().sum::<usize>() - problems.len();
+        (problems, hidden)
+    }
+
+    /// 依次以级别和生成条目的函数调用 `visit`，遍历本窗口使用的服务器和插件报告的诊断。
     ///
     /// 本窗口关联的文档按当前文本定位，未在任何窗口中打开的文件按缓存的诊断列出；其他窗口关联的
     /// 文件不列出。
-    pub(super) fn lsp_problems(&self) -> Vec<Problem> {
-        let mut problems = Vec::new();
+    fn visit_problems(&self, visit: ProblemVisit<'_>) {
         let mut listed = std::collections::HashSet::new();
         let hub = self.lsp_hub();
         let hub = hub.borrow();
@@ -450,7 +490,7 @@ impl App {
                         continue;
                     }
                     for (range, item) in doc.lsp_diagnostics(0..usize::MAX) {
-                        problems.push(Problem {
+                        visit(item.severity, &|| Problem {
                             source: None,
                             path: path.clone(),
                             position: doc
@@ -471,7 +511,7 @@ impl App {
                         continue;
                     };
                     for item in &diagnostics.items {
-                        problems.push(Problem {
+                        visit(item.severity, &|| Problem {
                             source: source.clone(),
                             path: path.clone(),
                             position: item.range.start,
@@ -492,7 +532,7 @@ impl App {
             open_paths.insert(path.as_path());
             for (range, item) in doc.plugin_diagnostics(0..usize::MAX) {
                 let encoding = PositionEncoding::Utf32;
-                problems.push(Problem {
+                visit(item.severity, &|| Problem {
                     source: None,
                     path: path.clone(),
                     position: doc
@@ -510,7 +550,7 @@ impl App {
         }
         for (path, item) in self.plugin_problem_items() {
             if !open_paths.contains(path) {
-                problems.push(Problem {
+                visit(item.severity, &|| Problem {
                     source: None,
                     path: path.to_path_buf(),
                     position: item.range.start,
@@ -522,13 +562,12 @@ impl App {
                 });
             }
         }
-        problems
     }
 
     /// 固定诊断条目并打开问题菜单，菜单结构和行样式与编译问题一致。
     fn open_lsp_problems(&mut self) {
-        let mut problems = self.lsp_problems();
-        self.lsp.problems_hidden = limit_problems(&mut problems, MENU_PROBLEMS);
+        let (problems, hidden) = self.lsp_problems(MENU_PROBLEMS, Some(Severity::Hint));
+        self.lsp.problems_hidden = hidden;
         self.lsp.problems = problems;
         if self.lsp.problems.is_empty() {
             self.flash(t!("lsp-no-problems"));
@@ -746,19 +785,8 @@ fn state_tip(app: &App, state: &LspState<'_>) -> Option<String> {
     })
 }
 
-/// 把诊断按文件和位置排序，最多保留 `limit` 条，先舍去级别低的；返回舍去的条数。
-pub(super) fn limit_problems(problems: &mut Vec<Problem>, limit: usize) -> usize {
-    let hidden = problems.len().saturating_sub(limit);
-    if hidden > 0 {
-        problems.sort_by_key(|problem| rank(problem.severity));
-        problems.truncate(limit);
-    }
-    problems.sort_by(|a, b| (&a.path, a.offset, a.position).cmp(&(&b.path, b.offset, b.position)));
-    hidden
-}
-
 /// 返回诊断级别的先后：错误在前，提示在后。未标明级别的按错误处理，与协议对客户端的建议一致。
-pub(super) fn rank(severity: Option<Severity>) -> u8 {
+fn rank(severity: Option<Severity>) -> u8 {
     match severity {
         None | Some(Severity::Error) => 0,
         Some(Severity::Warning) => 1,
