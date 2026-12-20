@@ -199,6 +199,7 @@ config-plugin-uncovered = { $key }執行的 { $value } 不在「permissions」�
 config-plugin-uncovered-setting = { $key }執行的 { $value } 不在「permissions」的範圍之內。取自設定的程式須由 "process" 許可權覆蓋
 config-plugin-uncovered-path = { $key }執行的 { $value } 不在「permissions」的範圍之內。程式路徑須由 "process" 許可權覆蓋。外掛目錄中的指令碼也可以透過 "sh" 等直譯器啟動，在 "args" 中寫 { "${plugin:dir}" }
 config-plugin-uncovered-line = { $key }不是單個程式呼叫，只有 "process" 許可權能覆蓋
+config-plugin-uncovered-debugger = { $key }啟動偵錯配接器，只有 "process" 許可權能覆蓋
 config-plugin-invocation-shell = { $key }經 shell 執行 { $value }，但 { $value } 的許可權只覆蓋 "shell": false 的命令
 config-plugin-invocation-args = { $key }啟動 { $value }，但它的許可權要求「args」以 { $args } 開頭
 config-plugin-bad-platform-key = { $key }不是系統名稱，按系統取值時只能使用 "macos"、"linux"、"windows" 與 "default"

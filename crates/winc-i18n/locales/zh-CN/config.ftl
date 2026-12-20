@@ -199,6 +199,7 @@ config-plugin-uncovered = { $key }运行的 { $value } 不在「permissions」�
 config-plugin-uncovered-setting = { $key }运行的 { $value } 不在「permissions」的范围之内。取自设置的程序须由 "process" 权限覆盖
 config-plugin-uncovered-path = { $key }运行的 { $value } 不在「permissions」的范围之内。程序路径须由 "process" 权限覆盖。插件目录中的脚本也可以通过 "sh" 等解释器启动，在 "args" 中写 { "${plugin:dir}" }
 config-plugin-uncovered-line = { $key }不是单个程序调用，只有 "process" 权限能覆盖
+config-plugin-uncovered-debugger = { $key }启动调试适配器，只有 "process" 权限能覆盖
 config-plugin-invocation-shell = { $key }经 shell 运行 { $value }，但 { $value } 的权限只覆盖 "shell": false 的命令
 config-plugin-invocation-args = { $key }启动 { $value }，但它的权限要求「args」以 { $args } 开头
 config-plugin-bad-platform-key = { $key }不是系统名称，按系统取值时只能使用 "macos"、"linux"、"windows" 与 "default"

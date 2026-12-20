@@ -199,6 +199,7 @@ config-plugin-uncovered = { $key } runs { $value }, which "permissions" doesn’
 config-plugin-uncovered-setting = { $key } runs { $value }, which "permissions" doesn’t cover. A program taken from a setting needs the "process" permission
 config-plugin-uncovered-path = { $key } runs { $value }, which "permissions" doesn’t cover. A program path needs the "process" permission. A script in the plugin folder can instead be started through an interpreter such as "sh" with { "${plugin:dir}" } in "args"
 config-plugin-uncovered-line = { $key } isn’t a single program call, which only the "process" permission covers
+config-plugin-uncovered-debugger = { $key } starts a debug adapter, which only the "process" permission covers
 config-plugin-invocation-shell = { $key } runs { $value } through a shell, but the permission for { $value } only covers commands with "shell": false
 config-plugin-invocation-args = { $key } starts { $value }, but its permission requires "args" to start with { $args }
 config-plugin-bad-platform-key = { $key } isn’t a system name. Values split by system use "macos", "linux", "windows" and "default"

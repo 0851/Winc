@@ -999,6 +999,10 @@ fn tool(
     scope
         .permitted(&command, false, platforms)
         .map_err(|issue| issue.at("command"))?;
+    let is_debugger = fields.contains(&"type");
+    if is_debugger && !scope.permissions.contains(&Permission::Process) {
+        return Err(Issue::from(Reason::UncoveredDebugger).at("command"));
+    }
     let format_on_save = if fields.contains(&"formatOnSave") {
         optional_bool(item, "formatOnSave")?
     } else {
@@ -1023,7 +1027,7 @@ fn tool(
     let when = When::parse_settings(item, notes)?;
     when.check_settings(scope.settings)
         .map_err(|issue| issue.at("when"))?;
-    let debugger = if fields.contains(&"type") {
+    let debugger = if is_debugger {
         let arguments = match item.get("arguments") {
             Some(Json::Object(arguments)) => arguments.clone(),
             Some(_) => return Err(Issue::from(Reason::Type(Expected::Object)).at("arguments")),
