@@ -146,8 +146,10 @@ pub enum Setting {
     ColorDecorators,
     /// 在错误和警告所在行的行尾显示说明并为该行着色（`editor.inlineDiagnostics`）。
     InlineDiagnostics,
-    /// 悬停说明和诊断卡片优先显示在所在行的上方（`editor.hoverAbove`）。
+    /// 悬停卡片优先显示在所在行的上方（`editor.hoverAbove`）。
     HoverAbove,
+    /// 指针停在图片路径上时显示预览（`editor.previewImagesOnHover`）。
+    PreviewImagesOnHover,
     /// CSV、TSV 按列对齐显示。
     AlignColumns,
     /// 超长行显示全部内容（`wholeLines`）。

@@ -42,6 +42,7 @@ impl App {
             Setting::ColorDecorators => self.config.color_decorators != Some(false),
             Setting::InlineDiagnostics => self.config.inline_diagnostics == Some(true),
             Setting::HoverAbove => self.config.hover_above == Some(true),
+            Setting::PreviewImagesOnHover => self.config.preview_images_on_hover == Some(true),
             Setting::BracketColorization => self.bracket_pair_colorization(),
             Setting::HighlightActiveBracketPair => self.highlight_active_bracket_pair(),
             Setting::CursorBlinking => self.config.cursor_blinking != Some(false),
@@ -213,6 +214,7 @@ impl App {
             Setting::ColorDecorators => self.config.color_decorators = Some(on),
             Setting::InlineDiagnostics => self.config.inline_diagnostics = Some(on),
             Setting::HoverAbove => self.config.hover_above = Some(on),
+            Setting::PreviewImagesOnHover => self.config.preview_images_on_hover = Some(on),
             Setting::BracketColorization => self.config.bracket_pair_colorization = Some(on),
             Setting::HighlightActiveBracketPair => {
                 self.config.highlight_active_bracket_pair = Some(on)

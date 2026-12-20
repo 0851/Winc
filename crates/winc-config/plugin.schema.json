@@ -615,7 +615,11 @@
     "keybinding": {
       "type": "object",
       "required": ["key"],
-      "oneOf": [{ "required": ["command"] }, { "required": ["snippet"] }],
+      "oneOf": [
+        { "required": ["command"], "properties": { "snippet": false, "steps": false } },
+        { "required": ["snippet"], "properties": { "command": false, "steps": false } },
+        { "required": ["steps"], "properties": { "command": false, "snippet": false } }
+      ],
       "properties": {
         "command": {
           "description": "Command to run: a plugin command id, a Winc command, snippet:<plugin>.<name> or dialog:<plugin>.<dialog>.",
@@ -625,6 +629,12 @@
         "snippet": {
           "description": "Snippet body to insert, as text or as lines.",
           "anyOf": [{ "type": "string" }, { "$ref": "#/$defs/stringList" }]
+        },
+        "steps": {
+          "description": "Editor commands and snippets to run in order in the active editable document.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/keybindingStep" }
         },
         "language": {
           "description": "Language identifiers where the shortcut works.",
@@ -646,6 +656,22 @@
           "description": "Condition under which the shortcut works.",
           "$ref": "#/$defs/when"
         }
+      }
+    },
+    "keybindingStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "oneOf": [
+        { "required": ["command"], "properties": { "snippet": false } },
+        { "required": ["snippet"], "properties": { "command": false } }
+      ],
+      "properties": {
+        "command": {
+          "description": "A Winc editor command or snippet:<plugin>.<name>. Plugin commands and dialogs are not allowed.",
+          "type": "string",
+          "pattern": "^(?:[a-z][A-Za-z0-9_]*|snippet:[a-z0-9._-]*[a-z0-9_-]\\.[\\s\\S]+)$"
+        },
+        "snippet": { "$ref": "#/$defs/keybinding/properties/snippet" }
       }
     },
     "command": {

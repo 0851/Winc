@@ -741,6 +741,7 @@ impl App {
             | UserEvent::RunConfigsLoaded
             | UserEvent::ProjectConfigRead
             | UserEvent::ProjectIconRead
+            | UserEvent::TabsResolved(..)
             | UserEvent::TabsPrepared
             | UserEvent::Saved
             | UserEvent::Loaded

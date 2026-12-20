@@ -46,6 +46,17 @@ pub struct Diagnostics {
     pub items: Vec<Diagnostic>,
 }
 
+/// 服务器报告的文档中未启用的代码范围。
+#[derive(Debug)]
+pub struct InactiveRegions {
+    /// 可与发送时的 URI 逐字节比较的文档 URI。
+    pub uri: String,
+    /// 生成范围时的协议文档版本。
+    pub version: Option<i32>,
+    /// 本次发布的全部范围，列按协商的编码计数。
+    pub regions: Vec<Range>,
+}
+
 /// 定义或引用所在的位置。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Location {
@@ -417,6 +428,16 @@ pub(crate) fn diagnostics(value: Value<'_>) -> Option<Diagnostics> {
         uri: crate::server::canonical_uri(&value.field("uri")?.text()?),
         version: value.field("version").and_then(Value::number),
         items: list(value.field("diagnostics")?, diagnostic)?,
+    })
+}
+
+/// 解码文档标识和未启用的代码范围。
+pub(crate) fn inactive_regions(value: Value<'_>) -> Option<InactiveRegions> {
+    let doc = value.field("textDocument")?;
+    Some(InactiveRegions {
+        uri: crate::server::canonical_uri(&doc.field("uri")?.text()?),
+        version: doc.field("version").and_then(Value::number),
+        regions: list(value.field("regions")?, range)?,
     })
 }
 

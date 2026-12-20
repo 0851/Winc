@@ -183,6 +183,7 @@ impl App {
             MoveToSplitRight => self.move_to_split(Axis::Row),
             MoveToSplitDown => self.move_to_split(Axis::Column),
             MoveToNewWindow => self.move_tabs_to_new_window(&self.tab_selection()),
+            MoveToOtherWindow => self.move_tabs_to_other_window(&self.tab_selection()),
             Unsplit => self.unsplit_editor(),
             NextPane => self.cycle_pane(true),
             PreviousPane => self.cycle_pane(false),
@@ -1024,7 +1025,8 @@ impl App {
             {
                 return false;
             }
-            Action::MoveToNewWindow
+            Action::MoveToOtherWindow if !self.link.shared.others() => return false,
+            Action::MoveToNewWindow | Action::MoveToOtherWindow
                 if !self
                     .editor
                     .active()

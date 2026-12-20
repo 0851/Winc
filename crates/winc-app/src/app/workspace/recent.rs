@@ -357,6 +357,7 @@ impl App {
         self.overlays.picker.remote = None;
         self.overlays.picker.languages = false;
         self.overlays.picker.wsl_distros = false;
+        self.overlays.picker.tab_windows = None;
         self.overlays.picker.snippets = false;
         self.overlays.picker.python = None;
         self.overlays.picker.notices = false;

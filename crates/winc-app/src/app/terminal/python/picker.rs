@@ -158,6 +158,7 @@ impl App {
         picker.remote = None;
         picker.languages = false;
         picker.wsl_distros = false;
+        picker.tab_windows = None;
         picker.snippets = false;
         picker.notices = false;
         picker.python = Some(list);

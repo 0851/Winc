@@ -1342,11 +1342,26 @@ impl Screen<'_> {
         run(at, last, TokenKind::Text);
     }
 
-    /// 将本行标为未使用的诊断覆盖的列（相对 `row.chars`）写入 `out`，升序且合并重叠的部分。
+    /// 按起点合并未启用代码和标为未使用的诊断，将本行需淡化的列写入 `out`。
     ///
-    /// 级别为错误或警告的诊断仍以波浪线标出，文字不变淡。只取 `row.chars` 内的列，超长行截断后
-    /// 未显示的部分不计入。
+    /// 错误和警告本身不引起淡化。列相对 `row.chars`，超长行截断后未显示的部分不计入。
     fn faded_columns(&self, row: &Row<'_>, out: &mut Vec<Range<usize>>) {
+        let len = row.chars.len();
+        let mut add = |range: Range<usize>| {
+            let start = range.start.saturating_sub(row.line_start).min(len);
+            let end = range.end.saturating_sub(row.line_start).min(len);
+            if start >= end {
+                return;
+            }
+            match out.last_mut() {
+                Some(last) if start <= last.end => last.end = last.end.max(end),
+                _ => out.push(start..end),
+            }
+        };
+        let mut inactive = self
+            .doc
+            .inactive_regions(row.line_start..row.line_start + len)
+            .peekable();
         let line = row.line;
         for (range, diagnostic) in self.doc.lsp_diagnostics(line..line + 1) {
             if !diagnostic.tags.unnecessary
@@ -1357,18 +1372,12 @@ impl Screen<'_> {
             {
                 continue;
             }
-            let len = row.chars.len();
-            let start = range.start.saturating_sub(row.line_start).min(len);
-            let end = range.end.saturating_sub(row.line_start).min(len);
-            if start >= end {
-                continue;
+            while let Some(region) = inactive.next_if(|region| region.start <= range.start) {
+                add(region);
             }
-            // 诊断按起点排序，只需与上一段比较。
-            match out.last_mut() {
-                Some(last) if start <= last.end => last.end = last.end.max(end),
-                _ => out.push(start..end),
-            }
+            add(range);
         }
+        inactive.for_each(add);
     }
 }
 

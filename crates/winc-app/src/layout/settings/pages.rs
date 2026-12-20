@@ -243,7 +243,7 @@ impl SettingsPage {
                 ),
                 group(
                     t!("settings-group-diagnostics"),
-                    vec![S::InlineDiagnostics, S::HoverAbove],
+                    vec![S::InlineDiagnostics, S::HoverAbove, S::PreviewImagesOnHover],
                 ),
                 group(
                     t!("settings-group-brackets"),
@@ -679,7 +679,7 @@ impl Setting {
             | S::BracketGuidesHorizontal
             | S::HighlightActiveBracketPair => SettingsPage::Editor,
             S::UnsavedChanges | S::InlineDiagnostics | S::ColorDecorators => SettingsPage::Editor,
-            S::HoverAbove => SettingsPage::Editor,
+            S::HoverAbove | S::PreviewImagesOnHover => SettingsPage::Editor,
             S::WholeLines | S::CursorStyle | S::SmoothCaret => SettingsPage::Editor,
             S::CursorBlinking | S::DragAndDrop | S::AutoPair(_) => SettingsPage::Editor,
             S::FullTabNames

@@ -80,6 +80,7 @@ impl Action {
             MoveToSplitRight => t!("cmd-move-to-split-right"),
             MoveToSplitDown => t!("cmd-move-to-split-down"),
             MoveToNewWindow => t!("cmd-move-to-new-window"),
+            MoveToOtherWindow => t!("cmd-move-to-other-window"),
             Unsplit => t!("cmd-unsplit"),
             NextPane => t!("cmd-next-pane"),
             PreviousPane => t!("cmd-previous-pane"),

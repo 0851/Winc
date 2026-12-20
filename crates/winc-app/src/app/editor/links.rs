@@ -74,7 +74,8 @@ impl App {
     }
 
     /// 返回当前文档中位置 `pos` 处的链接；Markdown 链接和维基链接只在 Markdown 文件中查找。
-    pub(in crate::app) fn text_link_at(&self, pos: usize) -> Option<TextLink> {
+    /// 预览图片时，文件是否存在由后台读取任务检查。
+    fn text_link_at(&self, pos: usize, preview: bool) -> Option<TextLink> {
         let doc = self.editor.active().filter(|doc| doc.shows_text())?;
         let text = doc.text();
         let (line, col) = text.pos_to_line_col(pos);
@@ -85,8 +86,13 @@ impl App {
         let start = pos - col;
         let content = doc.text_range(start, start + len)?;
         let markdown = doc.highlighter.language().id == "markdown";
-        let link = link_at(&content, col, markdown)
-            .or_else(|| self.quoted_file_at(doc.path.as_deref()?, &content, col))?;
+        let link = link_at(&content, col, markdown).or_else(|| {
+            if preview {
+                quoted_at(&content, col)
+            } else {
+                self.quoted_file_at(doc.path.as_deref()?, &content, col)
+            }
+        })?;
         let url = match link.target {
             LinkTarget::Address(address) => address,
             LinkTarget::Wiki(name) => format!("{WIKI}{name}"),
@@ -98,6 +104,22 @@ impl App {
             to: start + link.cols.end,
             url: Some(url),
         })
+    }
+
+    /// 返回指针所在链接及其图片路径。只解析文件地址，不下载网络图片。
+    pub(in crate::app) fn image_link_at(&self, pos: usize) -> Option<(TextLink, PathBuf)> {
+        let link = self.text_link_at(pos, true)?;
+        if !(link.from..link.to).contains(&pos) {
+            return None;
+        }
+        let url = link.url.as_deref()?;
+        let path = if let Some(name) = url.strip_prefix(WIKI) {
+            let name = name.split('#').next()?.trim();
+            self.wiki_file(name, true)?
+        } else {
+            local_target(self.editor.active()?.path.as_deref()?, url)?
+        };
+        crate::app::preview::images::is_picture_file(&path).then_some((link, path))
     }
 
     /// 返回文档 `from` 中一行 `line` 第 `col` 列处引号内指向现有文件的路径，相对路径按文档
@@ -172,7 +194,7 @@ impl App {
     /// 返回光标处的链接。
     pub(in crate::app) fn link_at_caret(&self) -> Option<TextLink> {
         let caret = self.editor.active()?.selection.head;
-        self.text_link_at(caret)
+        self.text_link_at(caret, false)
     }
 
     /// 打开光标处的链接，返回光标是否在链接上。
@@ -239,7 +261,7 @@ impl App {
         }
         let pos = self.pos_under(x, y)?;
         (self.result_link_at(pos))
-            .or_else(|| self.text_link_at(pos))
+            .or_else(|| self.text_link_at(pos, false))
             .or_else(|| self.definition_name_at(pos))
             .filter(|link| (link.from..link.to).contains(&pos))
     }

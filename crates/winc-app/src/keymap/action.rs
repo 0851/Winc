@@ -113,6 +113,8 @@ pub enum Action {
     MoveToSplitDown,
     /// 把当前标签（多选时为选中的各个）连同未保存的修改移到新窗口。
     MoveToNewWindow,
+    /// 将选中的标签移到另一个已打开的窗口。
+    MoveToOtherWindow,
     Unsplit,
     NextPane,
     PreviousPane,
@@ -615,6 +617,11 @@ impl Action {
     /// 按配置文件中的名字 `id` 返回命令；不认识时返回 `None`。
     pub fn from_id(id: &str) -> Option<Action> {
         ACTIONS.iter().copied().find(|action| action.id() == id)
+    }
+
+    /// 按插件快捷键的作用范围查找编辑区可用的内置命令。
+    pub(crate) fn editor_step(id: &str) -> Option<Action> {
+        Self::from_id(id).filter(|action| action.unbound_scope().covers(Context::Editor))
     }
 
     /// 返回没有预设快捷键时，自定义绑定的生效范围。

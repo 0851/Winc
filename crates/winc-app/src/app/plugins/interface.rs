@@ -75,7 +75,7 @@ impl Target {
                 .contains_key(id)
                 .then(|| Self::Snippet(id.clone())),
             KeybindingTarget::Dialog(id) => all.dialog_ids.get(id).copied().map(Self::Dialog),
-            KeybindingTarget::InlineSnippet(_) => None,
+            KeybindingTarget::InlineSnippet(_) | KeybindingTarget::Steps(_) => None,
         }
     }
 }

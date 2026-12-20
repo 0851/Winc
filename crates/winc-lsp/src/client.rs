@@ -18,7 +18,7 @@ use ropey::Rope;
 use crate::transport::{Launch, Setup};
 use crate::{
     Capabilities, Change, Completion, CompletionItem, CompletionTrigger, Diagnostics, Hover,
-    Location, LogMessage, Position, Progress, RpcError,
+    InactiveRegions, Location, LogMessage, Position, Progress, RpcError,
 };
 
 /// 初始化握手的最长等待时间（15 秒），从创建客户端时算起。
@@ -117,6 +117,8 @@ pub enum Event {
     Ready(Capabilities),
     /// 一个 URI 的最新诊断。
     Diagnostics(Diagnostics),
+    /// 一个 URI 的最新未启用代码范围。
+    InactiveRegions(InactiveRegions),
     /// 工作进度。
     Progress(Progress),
     /// 服务器的日志或提示。
@@ -246,6 +248,7 @@ impl Client {
         };
         let mut events = batch.events;
         events.extend(batch.diagnostics.into_values().map(Event::Diagnostics));
+        events.extend(batch.inactive.into_values().map(Event::InactiveRegions));
         events
     }
 
@@ -504,10 +507,12 @@ struct State {
 /// 等待应用取走的一批服务器事件。
 #[derive(Default)]
 struct Inbox {
-    /// 按入队次序排列的非诊断事件。
+    /// 按入队次序排列、不按 URI 合并的事件。
     events: Vec<Event>,
     /// 每个文档 URI 最近一次发布的诊断。
     diagnostics: HashMap<String, Diagnostics>,
+    /// 每个文档 URI 最近一次发布的未启用代码范围。
+    inactive: HashMap<String, InactiveRegions>,
 }
 
 /// 句柄和后台线程共用的事件、连接状态及日志。
@@ -536,14 +541,19 @@ struct Shared {
 }
 
 impl Shared {
-    /// 入队一条事件。诊断按 URI 替换，本批仅在首次入队时安排唤醒。
+    /// 入队一条事件。诊断和未启用代码范围分别按 URI 替换，本批仅在首次入队时安排唤醒。
     fn push(&self, event: Event) {
         let (wake, superseded) = {
             let mut inbox = lock(&self.inbox);
             let superseded = match event {
                 Event::Diagnostics(diagnostics) => inbox
                     .diagnostics
-                    .insert(diagnostics.uri.clone(), diagnostics),
+                    .insert(diagnostics.uri.clone(), diagnostics)
+                    .map(Event::Diagnostics),
+                Event::InactiveRegions(regions) => inbox
+                    .inactive
+                    .insert(regions.uri.clone(), regions)
+                    .map(Event::InactiveRegions),
                 event => {
                     inbox.events.push(event);
                     None

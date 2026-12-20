@@ -76,6 +76,7 @@ impl Setting {
             Setting::ColorDecorators => Some(t!("settings-color-decorators-desc")),
             Setting::InlineDiagnostics => Some(t!("settings-inline-diagnostics-desc")),
             Setting::HoverAbove => Some(t!("settings-hover-above-desc")),
+            Setting::PreviewImagesOnHover => Some(t!("settings-preview-images-on-hover-desc")),
             Setting::EditorLigatures => Some(t!("settings-editor-ligatures-desc")),
             Setting::ItalicComments => Some(t!("settings-italic-comments-desc")),
             Setting::WheelZoom => Some(t!("settings-wheel-zoom-desc")),

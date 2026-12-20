@@ -56,6 +56,7 @@ cmd-split-down = 向下拆分
 cmd-move-to-split-right = 移到右側新窗格
 cmd-move-to-split-down = 移到下方新窗格
 cmd-move-to-new-window = 移到新視窗
+cmd-move-to-other-window = 移到其他視窗…
 cmd-unsplit = 合併全部窗格
 cmd-next-pane = 下一個窗格
 cmd-previous-pane = 上一個窗格

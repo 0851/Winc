@@ -13,9 +13,9 @@ use std::time::{Duration, Instant};
 use winc_editor::DocumentId;
 use winc_i18n::t;
 use winc_lsp::{
-    Capabilities, Client, Diagnostics, Event, InteractiveRequest, InteractiveResponse,
-    ProgressToken, Request, RequestError, RequestId, Response, ServerRequestId, ShowDocument,
-    TsserverRequest, WorkspaceEdit,
+    Capabilities, Client, Diagnostics, Event, InactiveRegions, InteractiveRequest,
+    InteractiveResponse, ProgressToken, Request, RequestError, RequestId, Response,
+    ServerRequestId, ShowDocument, TsserverRequest, WorkspaceEdit,
 };
 
 use super::{LOG_LINES, ServerKey, track_progress, vue};
@@ -93,6 +93,8 @@ pub(super) enum Delivery {
     Detached { key: ServerKey, restart: bool },
     /// 本窗口文档的诊断。
     Diagnostics(ServerKey, Diagnostics),
+    /// 本窗口文档中未启用的代码范围。
+    InactiveRegions(ServerKey, DocumentId, InactiveRegions),
     /// 本窗口发起的请求的应答。
     Response {
         /// 服务器。
@@ -785,8 +787,9 @@ impl Hub {
 
     /// 成批取出协议事件并分发给各窗口；`wake` 为空时处理全部服务器。
     ///
-    /// 诊断交给打开该 URI 的窗口，应答交给发起请求的窗口；服务器的编辑请求交给最近发起执行命令、
-    /// 代码操作或重命名的窗口，其次是当前窗口；其余事件交给使用该服务器的全部窗口。
+    /// 诊断和未启用代码范围交给打开该 URI 的窗口，应答交给发起请求的窗口。
+    /// 服务器的编辑请求交给最近发起执行命令、代码操作或重命名的窗口，其次是当前窗口。
+    /// 其余事件交给使用该服务器的全部窗口。
     pub(crate) fn drain(&mut self, wake: Option<u64>) {
         let keys: Vec<_> = (self.servers.iter())
             .filter(|(_, s)| s.client.is_some() && wake.is_none_or(|wake| wake == s.wake))
@@ -835,6 +838,11 @@ impl Hub {
                             changed = true;
                             diagnostics_changed = true;
                         }
+                    }
+                }
+                Event::InactiveRegions(regions) if !server.stopping => {
+                    if let Some(&(owner, id)) = server.owners.get(&regions.uri) {
+                        mail.push((owner, Delivery::InactiveRegions(key.clone(), id, regions)));
                     }
                 }
                 Event::SemanticRefresh if !server.stopping => refresh = true,

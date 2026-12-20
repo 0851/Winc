@@ -157,6 +157,8 @@ type OrderedTask = Box<dyn FnOnce() + Send>;
 /// 后台线程和系统回调（面板、菜单、提示框）送回事件循环的事件。
 #[derive(Debug)]
 pub enum UserEvent {
+    /// 已在后台解析待移动文档的路径。
+    TabsResolved(crate::winc::WindowKey, Vec<crate::winc::MovingTab>),
     /// 语言服务器有事件等待本窗口处理。
     Lsp(u64),
     /// 后台完成服务器查找、项目估算或进程采样。
@@ -1213,6 +1215,13 @@ impl App {
             UserEvent::ProjectConfigRead => self.poll_remote_projects(),
             UserEvent::ProjectIconRead => self.poll_project_icon(),
             UserEvent::TabsPrepared => self.poll_prepared_tabs(),
+            UserEvent::TabsResolved(to, tabs) => {
+                if let Some(from) = self.link.key {
+                    self.link
+                        .shared
+                        .request(crate::winc::Request::MoveTabs(from, to, tabs));
+                }
+            }
             UserEvent::Saved => self.poll_saves(),
             UserEvent::Loaded => self.poll_loads(),
             UserEvent::HexCopied => self.poll_hex_copy(),

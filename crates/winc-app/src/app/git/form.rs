@@ -524,7 +524,11 @@ impl App {
                     Direction::Push(_) => &[DialogPart::Copy, DialogPart::Track],
                     Direction::Pull => &[DialogPart::Copy],
                 };
-                DialogLayout::push(window, form.rows, options)
+                let mut layout = DialogLayout::push(window, form.rows, options);
+                if form.direction == Direction::Pull {
+                    layout.place_choose(layout.branch);
+                }
+                layout
             }
             _ if self.config.git_worktree_copy.is_empty() => {
                 DialogLayout::compute(window, true, &[DialogPart::NewWindow])
@@ -1191,6 +1195,9 @@ impl App {
                 }
             }
             DialogPart::Change if connecting => self.pick(crate::app::Pick::KeyFile),
+            DialogPart::Change if matches!(shown, Some(FormKind::Transfer(_))) => {
+                self.open_branch_picker(crate::app::GitAnchor::FormBase);
+            }
             DialogPart::Change => self.pick(crate::app::Pick::WorktreeFolder),
             DialogPart::RebaseList => self.submit_form_dialog(),
             part @ (DialogPart::RebaseRow(_)
