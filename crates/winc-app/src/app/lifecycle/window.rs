@@ -112,6 +112,8 @@ impl App {
             return;
         }
         if let Some(window) = &self.window.handle {
+            #[cfg(all(unix, not(target_os = "macos")))]
+            crate::x11::xim::close(window);
             window.set_visible(false);
         }
     }

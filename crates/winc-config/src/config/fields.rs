@@ -691,6 +691,7 @@ const TERMINAL: &[Field] = &[
         write: |config| config.terminal_line_height.map(number),
     },
     weight_field!(terminal_font_weight),
+    string_field!("fontFeatures", terminal_font_features),
     Field {
         key: "theme",
         hint: Hint::String,

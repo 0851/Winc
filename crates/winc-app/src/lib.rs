@@ -254,13 +254,19 @@ pub fn run() {
         app::terminal::output::prune_in_background(dir, keep);
     }
 
-    // 在打开文件、恢复现场和建立事件循环的同时读取主题目录。
+    // 在打开文件、恢复现场和建立事件循环的同时读取主题目录并预加载字体。
     let themes_dir = winc_config::themes_dir();
     let theme_loader = {
         let dir = themes_dir.clone();
         std::thread::Builder::new()
             .name("winc-themes-load".to_owned())
             .spawn(move || winc_theme::Themes::load(dir.as_deref()))
+    };
+    let font_loader = {
+        let set = app::font_set(&config);
+        std::thread::Builder::new()
+            .name("winc-fonts-load".to_owned())
+            .spawn(move || cpui_render::FontPreload::new(&set))
     };
 
     let opened = open_targets(&mut editor, &args);
@@ -407,8 +413,14 @@ pub fn run() {
     winc.watch_themes(themes_dir);
     let (key, proxy) = winc.reserve();
     // 字体在建窗口之前加载，界面状态一开始就按真实的字体度量排版。
-    let fonts = match app::new_font_system(&app::font_set(&config)) {
-        Ok(fonts) => fonts,
+    let preloaded = match font_loader {
+        Ok(worker) => worker
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+        Err(_) => cpui_render::FontPreload::new(&app::font_set(&config)),
+    };
+    let fonts = match preloaded {
+        Ok(preload) => app::font_system_from_preload(preload),
         Err(e) => {
             eprintln!("winc: 无法初始化渲染：{e}");
             std::process::exit(1);

@@ -372,8 +372,65 @@ pub(in crate::view) fn draw_glyph_run(
                 continue;
             }
         }
+        let ascii_end = ascii_run_end(
+            chars,
+            col,
+            limit.min(bracket_end),
+            ligatures,
+            (x, cell, clip.right()),
+        );
+        if ascii_end - col >= 2 {
+            let mut buf = [0u8; ASCII_RUN];
+            let len = ascii_end - col;
+            for (dst, &ch) in buf[..len].iter_mut().zip(&chars[col..ascii_end]) {
+                *dst = ch as u8;
+            }
+            if let Ok(run) = std::str::from_utf8(&buf[..len]) {
+                frame.cell_ascii_run(font.0, at, cell, run, color, clip);
+                joined = ascii_end;
+                continue;
+            }
+        }
         joined = col + draw_grid_char(frame, font, at, (chars, col), color, clip);
     }
+}
+
+/// 一段批量绘制的 ASCII 字符上限，使用栈上缓冲区避免堆分配。
+const ASCII_RUN: usize = 128;
+
+/// 返回从 `col` 起、在 `limit` 之前可交给 [`Frame::cell_ascii_run`] 批量绘制的 ASCII 图形字符末尾（不含）。
+///
+/// 遇到空白、控制字符、非 ASCII、超出裁剪右边界、开启连字时的后续标点，或后接组合/表情连接符
+/// 时停止，保证行为与逐字符调用 [`draw_grid_char`] 一致。
+fn ascii_run_end(
+    chars: &[char],
+    col: usize,
+    limit: usize,
+    ligatures: bool,
+    (x, cell, clip_right): (f32, f32, f32),
+) -> usize {
+    let limit = limit.min(chars.len()).min(col + ASCII_RUN);
+    let mut end = col;
+    while end < limit {
+        let ch = chars[end];
+        if !ch.is_ascii_graphic() {
+            break;
+        }
+        if ligatures && end > col && ch.is_ascii_punctuation() {
+            break;
+        }
+        if x + (end - col) as f32 * cell > clip_right {
+            break;
+        }
+        if chars.get(end + 1).is_some_and(|&next| {
+            !next.is_ascii()
+                && (winc_emoji::may_join(ch, next) || text::shaping::needs_shaping(next))
+        }) {
+            break;
+        }
+        end += 1;
+    }
+    end
 }
 
 /// 返回第 `col` 列之后第一处虚拟宽度所在的列；没有时为 `usize::MAX`。
