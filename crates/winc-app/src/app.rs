@@ -1101,6 +1101,7 @@ impl App {
     ///
     /// 文件树的可见行变化后都会请求重绘：其中尚未读取的目录在此交给后台（[`App::fetch_tree`]）。
     pub(crate) fn request_redraw(&mut self) {
+        self.frame.incremental.damage = lifecycle::damage::FrameDamage::Full;
         self.frame.dirty = true;
         self.fetch_tree();
     }
