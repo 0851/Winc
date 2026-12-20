@@ -11,7 +11,7 @@ impl App {
     /// 不会与应用状态的借用冲突。
     #[cfg(windows)]
     pub(crate) fn sync_window_input(&self) {
-        if let Some(input) = &self.touch.window_input {
+        if let Some(input) = &self.input.touch.window_input {
             input.update(self.window_hit_test());
         }
     }
@@ -22,7 +22,7 @@ impl App {
     /// 独立设置窗口只交给系统处理边框，标题栏的搜索框、按钮和拖动仍由设置页处理。
     #[cfg(windows)]
     pub(in crate::app) fn window_hit_test(&self) -> crate::windows::WindowHitTest {
-        if self.touch_intercepted() || self.touch.active() {
+        if self.touch_intercepted() || self.input.touch.active() {
             return Default::default();
         }
         // 窗口过程只除以系统 DPI；布局区域需先乘应用缩放，与其输入坐标保持一致。

@@ -131,7 +131,7 @@ fn blank_app(dark: bool) -> App {
         cold = Some(renderer);
         fonts
     });
-    app.palette = Arc::clone(&app.themes.list(dark)[0].palette);
+    app.palette = Arc::clone(&app.appearance.themes.list(dark)[0].palette);
     app.frame.renderer = Some(if let Some(mut renderer) = cold {
         renderer.set_background(app.palette.frame_bg);
         OffscreenRenderer {

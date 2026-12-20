@@ -148,7 +148,7 @@ impl App {
             && self.focus == Focus::Editor
             && !self.settings.open
             && !self.overlays.has_dialog()
-            && self.pending_chord.is_none()
+            && self.input.pending_chord.is_none()
             && self.takes_text()
             && !self.markdown_focused()
             && !self.table_filter_open()
@@ -170,7 +170,7 @@ impl App {
     /// 像素乘以界面缩放倍数后传入。
     pub(in crate::app) fn update_ime_area(&mut self) {
         // 等待两段组合键的第二段时同样停用：第二段的字母键不进入组字。
-        let allowed = self.takes_text() && self.pending_chord.is_none();
+        let allowed = self.takes_text() && self.input.pending_chord.is_none();
         if self.ime.allowed != Some(allowed)
             && let Some(window) = &self.window.handle
         {

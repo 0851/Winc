@@ -86,9 +86,13 @@ impl App {
                     .get(i)
                     .map_or("", |source| &source.name),
             ),
-            MenuCommand::NamedTheme(dark, i) => {
-                MenuLabel::plain(self.themes.list(dark).get(i).map_or("", ThemeEntry::name))
-            }
+            MenuCommand::NamedTheme(dark, i) => MenuLabel::plain(
+                self.appearance
+                    .themes
+                    .list(dark)
+                    .get(i)
+                    .map_or("", ThemeEntry::name),
+            ),
             MenuCommand::ImportKeymap(i) => {
                 let source = self.settings.import_sources.get(i);
                 let name = source.map_or("", |s| s.name.as_str());

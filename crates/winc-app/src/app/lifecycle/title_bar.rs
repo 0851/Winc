@@ -86,7 +86,7 @@ impl App {
             !cfg!(target_os = "macos") && self.config.ui_native_title_bar != Some(true);
         if let Some(window) = &self.window.handle {
             #[cfg(windows)]
-            if let Some(input) = &self.touch.window_input {
+            if let Some(input) = &self.input.touch.window_input {
                 input.set_custom_chrome(self.window.controls);
             }
             window.set_decorations(!self.window.controls);

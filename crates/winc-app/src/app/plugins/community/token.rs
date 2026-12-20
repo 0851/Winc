@@ -164,7 +164,7 @@ fn gh_auth_token() -> Option<String> {
 impl App {
     /// 返回保存在系统凭据存储中的 GitHub 令牌的状态。
     pub(crate) fn github_token_state(&self) -> SecretState {
-        self.plugin_secrets.github_state()
+        self.plugin_runtime.secrets.github_state()
     }
 
     /// 插件页中「GitHub 令牌」一项显示的文字：已保存时为固定的圆点，否则为空。
@@ -195,7 +195,7 @@ impl App {
 
     /// 在凭据线程中查找是否已保存 GitHub 令牌，已经查到时使用缓存。
     pub(in crate::app) fn look_up_github_token(&mut self) {
-        if self.plugin_secrets.start_github_lookup() {
+        if self.plugin_runtime.secrets.start_github_lookup() {
             self.query_github_token();
         }
     }
@@ -228,7 +228,7 @@ impl App {
             return;
         }
         self.settings_cancel_field();
-        self.plugin_secrets.mark_github(true);
+        self.plugin_runtime.secrets.mark_github(true);
         self.credential_task(move || {
             let saved = credentials::save_github_token(&text);
             forget_cached();
@@ -242,7 +242,7 @@ impl App {
     /// 在凭据线程中删除已保存的 GitHub 令牌。
     pub(in crate::app) fn clear_github_token(&mut self) {
         self.settings_cancel_field();
-        self.plugin_secrets.mark_github(false);
+        self.plugin_runtime.secrets.mark_github(false);
         self.credential_task(|| {
             credentials::forget_github_token();
             forget_cached();

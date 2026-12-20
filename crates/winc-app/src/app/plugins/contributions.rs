@@ -1050,7 +1050,7 @@ impl App {
                 .plugins
                 .as_mut()
                 .and_then(|plugins| plugins.base_themes.take())
-                .unwrap_or_else(|| Arc::clone(&self.themes));
+                .unwrap_or_else(|| Arc::clone(&self.appearance.themes));
             self.apply_plugin_themes(base);
         }
         let current = self.contributions().map(|current| &current.lsp);

@@ -202,7 +202,7 @@ impl App {
         // 就地重命名期间按键照常输入，不交给 Vim 层。
         if self.vim.is_some()
             && !self.lsp_renaming()
-            && self.pending_chord.is_none()
+            && self.input.pending_chord.is_none()
             && !self.alt_shortcut(event, &base)
             && (self.vim_key_event(event) || self.vim_list_key(&event.logical_key, &base))
         {
@@ -280,7 +280,7 @@ impl App {
         if is_modifier(key) && self.lsp_tip_held() {
             return true;
         }
-        if self.lsp_tip_selected() && self.pending_chord.is_none() {
+        if self.lsp_tip_selected() && self.input.pending_chord.is_none() {
             let copy = stroke.is_some_and(|stroke| {
                 matches!(self.lookup_shortcut(stroke, None), Lookup::Run(actions)
                     if actions.contains(&Action::Copy))
@@ -364,14 +364,14 @@ impl App {
     ///
     /// 窗口失去焦点时调用：第二段不会再来，等待留到回来以后会吞掉第一次按键。
     pub(in crate::app) fn cancel_chord(&mut self) {
-        if self.pending_chord.take().is_some() {
+        if self.input.pending_chord.take().is_some() {
             self.request_redraw();
         }
     }
 
     /// 返回等待第二段的组合键中已按下的第一段；没有在等待时返回 `None`。
     pub(in crate::app) fn pending_stroke(&self) -> Option<Stroke> {
-        self.pending_chord.map(|chord| chord.first)
+        self.input.pending_chord.map(|chord| chord.first)
     }
 
     /// 等待第二段时状态栏显示的提示；没有在等待时返回 `None`。
@@ -384,7 +384,7 @@ impl App {
 
     /// 等待第二段超时时放弃等待，撤下提示；返回下一次需要检查的时刻，没有在等待时返回 `None`。
     pub(in crate::app) fn chord_tick(&mut self, now: Instant) -> Option<Instant> {
-        let until = self.pending_chord?.until;
+        let until = self.input.pending_chord?.until;
         if now < until {
             return Some(until);
         }
@@ -397,6 +397,7 @@ impl App {
     /// 点击、命令面板或菜单移走焦点后，后续按键属于新的位置，不再作为第二段。
     pub(in crate::app) fn drop_moved_chord(&mut self) {
         if self
+            .input
             .pending_chord
             .is_some_and(|chord| chord.focus != self.focus)
         {
@@ -413,14 +414,14 @@ impl App {
 
         // 程序开始运行或输入策略改变后，旧的组合键等待不能继续截获程序输入。
         if self.focus == Focus::Terminal
-            && self.pending_chord.is_some()
+            && self.input.pending_chord.is_some()
             && (!self.terminal_at_prompt()
                 || self.config.terminal_application_priority == Some(true))
         {
             self.cancel_chord();
         }
 
-        if let Some(chord) = self.pending_chord.take() {
+        if let Some(chord) = self.input.pending_chord.take() {
             self.request_redraw();
             // 等待已经作废：这次按键按原来的含义处理。
             let first = chord.first;
@@ -481,7 +482,7 @@ impl App {
                 // 操作，不在等待结束后再次出现。
                 self.status.message = None;
                 self.status.until = None;
-                self.pending_chord = Some(PendingChord::new(stroke, self.focus));
+                self.input.pending_chord = Some(PendingChord::new(stroke, self.focus));
                 // 第二段可能在下一帧之前到来，立即停用输入法（见 `update_ime_area`）。
                 self.update_ime_area();
                 self.request_redraw();

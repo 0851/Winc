@@ -38,6 +38,15 @@ pub(in crate::app) mod problems;
 mod provides;
 mod reads;
 mod registry;
+
+/// 插件命令运行记录与机密缓存（独立于插件模块开关存续）。
+#[derive(Default)]
+pub(crate) struct PluginRuntime {
+    /// 保存与命令触发的插件运行记录。
+    pub(crate) command_runs: save_commands::SaveCommands,
+    /// 插件机密设置是否已保存的缓存。
+    pub(crate) secrets: secrets::SecretCache,
+}
 pub(crate) mod requires;
 pub(crate) mod running;
 pub(crate) mod save_commands;
