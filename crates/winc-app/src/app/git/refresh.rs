@@ -46,6 +46,7 @@ impl App {
                 && self.git.branch.running.is_none()
                 && !self.git.commit.staging_active()
             {
+                self.git.others_wanted = true;
                 self.git_refresh_status();
             }
         }

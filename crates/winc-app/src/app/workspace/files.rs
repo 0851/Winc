@@ -1324,6 +1324,7 @@ impl App {
         // `.git` 在监视范围内时分支、储藏的变化已由监视报告，只补查一次工作区状态；否则（打开的
         // 是仓库中的子目录、工作树或子模块，或没有监视）连同分支、储藏一起重读。
         if self.git_watched() {
+            self.git.others_wanted = true;
             self.git_refresh_status();
         } else {
             self.git_refresh();

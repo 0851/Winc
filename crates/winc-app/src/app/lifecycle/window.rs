@@ -47,7 +47,7 @@ impl App {
         if self.settings.hover.take().is_some() {
             self.request_redraw();
         }
-        self.dismiss_lsp_hover();
+        self.dismiss_pointer_hover();
         self.overlays.tooltip.lsp_dismissed = false;
         if self.tabs.width_lock.take().is_some() || self.preview.markdown.drag.clear_hover() {
             self.request_redraw();

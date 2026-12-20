@@ -34,7 +34,7 @@ pub(crate) mod worktree;
 
 use crate::app::NoticeAction;
 use crate::app::scroll::set_scroll_line;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -159,10 +159,10 @@ struct Refs {
     history: Option<winc_editor::git::RecentHistory>,
 }
 
-/// 读取分支和改动数的位置数上限（个）。
+/// 读取各位置的分支和改动数时，每读完多少个位置写入一次结果（个）。
 ///
-/// 每个位置运行一次 `git status`；该上限避免包含大量仓库的目录在后台占用过多进程。
-const SUMMARY_REPOSITORIES: usize = 32;
+/// 各位置逐个读取，同时只运行一个 `git` 进程。仓库很多时先读完的位置不必等待其余位置。
+const SUMMARY_BATCH: usize = 32;
 
 /// 后台仓库扫描的结果。
 struct ScannedRepositories {
@@ -294,8 +294,12 @@ pub(crate) struct GitState {
     places: std::cell::RefCell<Option<location_picker::PlacesCache>>,
     /// 当前仓库各工作树相对当前 `HEAD` 的差异，与 `summaries` 一起读取。
     summary_divergence: Arc<Mutex<HashMap<PathBuf, location_picker::Divergence>>>,
-    /// 正在运行的读取；重新读取时取消。
+    /// 正在运行的读取；重新读取全部仓库时取消。
     summaries_running: Option<Cancel>,
+    /// 正在运行的读取尚未读到的仓库，读取结束后为 `None`。
+    summaries_queue: Arc<Mutex<Option<VecDeque<PathBuf>>>>,
+    /// 当前仓库的状态刷新后是否重读其他仓库：变化可能不只发生在当前仓库时为 `true`。
+    pub(in crate::app) others_wanted: bool,
     /// 后台深层查找（[`App::git_scan_repositories`]）的结果。
     scanned: Arc<Mutex<Option<ScannedRepositories>>>,
     /// 正在运行的深层查找；重新查找时取消。
@@ -456,6 +460,8 @@ impl Default for GitState {
             places: std::cell::RefCell::new(None),
             summary_divergence: Arc::default(),
             summaries_running: None,
+            summaries_queue: Arc::default(),
+            others_wanted: false,
             scanned: Arc::default(),
             scan_running: None,
             scan_again: None,
@@ -574,6 +580,7 @@ impl GitState {
         self.conflict_preview = None;
         self.recheck_due = None;
         self.refs_wanted = false;
+        self.others_wanted = false;
         self.root = None;
         self.push_preview = Arc::default();
         self.transfer_commits = Arc::default();
@@ -640,8 +647,9 @@ impl App {
         let Some(root) = self.git.root.as_deref() else {
             return;
         };
-        let other = self.git.touches_other_repository(paths, root);
+        let others = self.git.other_repositories_of(paths, root);
         if rescan || git {
+            self.git.others_wanted = true;
             self.git.refs_wanted |= rescan || !git_index_only;
             self.git.config_wanted |= rescan || git_config;
             self.schedule_git_refresh();
@@ -651,10 +659,8 @@ impl App {
         {
             self.schedule_git_refresh();
         }
-        // 其他仓库里的文件变了：重新读取它们的状态，文件树里的标记随之更新。
-        if other {
-            self.git_read_summaries();
-        }
+        // 其他仓库里的文件变了：重新读取这些仓库的状态，文件树里的标记随之更新。
+        self.git_reread_summaries(others);
     }
 
     /// 在没有前台分支操作或暂存进行时立即刷新状态，否则退回合并节流调度。
@@ -676,15 +682,13 @@ impl App {
             return;
         };
         if let Some(root) = self.git.root.as_deref() {
-            let other = self
+            let others = self
                 .git
-                .touches_other_repository(std::slice::from_ref(&path), root);
+                .other_repositories_of(std::slice::from_ref(&path), root);
             if path.starts_with(root) && !self.git.is_ignored(&path) {
                 self.trigger_git_refresh();
             }
-            if other {
-                self.git_read_summaries();
-            }
+            self.git_reread_summaries(others);
         }
     }
 
@@ -853,7 +857,6 @@ impl App {
         let mut changed = false;
         let mut refreshed = false;
         let mut reread = false;
-        let mut others = false;
         while let Ok(outcome) = self.git.receiver.try_recv() {
             if self.git.root.as_deref() != Some(outcome.root.as_path()) {
                 continue;
@@ -965,11 +968,12 @@ impl App {
                             listed = true;
                         }
                         // 只有工作树列表变动、提交视图正在展示其他仓库、或位置选择器打开时才扫描
-                        // 其他位置；避免单仓库视图下每次 `.git` 变动都串行扫描多达 32 个工作树。
+                        // 其他位置；避免单仓库视图下每次 `.git` 变动都串行扫描所有工作树。
                         if listed
                             || (self.commit_shows_others() && self.commit_shown())
                             || self.picker_lists_locations()
                         {
+                            self.git.others_wanted = false;
                             self.git_read_summaries();
                         }
                     }
@@ -977,9 +981,6 @@ impl App {
                     self.git.missing = false;
                     self.fetch_last_commit();
                     refreshed = true;
-                    // 只读了状态的这次刷新没有读其他仓库：列着其他仓库时补读，文件保存后各仓库的
-                    // 更改一起更新。
-                    others |= !had_refs;
                     if had_refs {
                         self.start_waiting_logs();
                     }
@@ -1017,7 +1018,11 @@ impl App {
             if std::mem::take(&mut self.git.again) {
                 self.trigger_git_refresh();
             }
-            if others && self.commit_shows_others() && self.commit_shown() {
+            // 只读了状态的刷新没有读其他仓库：列着其他仓库并且它们可能有变化时补读。
+            if std::mem::take(&mut self.git.others_wanted)
+                && self.commit_shows_others()
+                && self.commit_shown()
+            {
                 self.git_read_summaries();
             }
             if refreshed {

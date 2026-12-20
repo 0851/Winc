@@ -294,6 +294,13 @@ impl App {
         }
     }
 
+    /// 收起由指针触发的说明；由命令触发的说明附在光标处，保持显示。
+    pub(in crate::app) fn dismiss_pointer_hover(&mut self) {
+        if self.lsp.hover.anchor.is_some_and(|a| a.word.is_some()) {
+            self.dismiss_lsp_hover();
+        }
+    }
+
     /// 鼠标停稳时预览图片或查询名字的说明，指针离开所指文字和卡片时收起。
     ///
     /// 指针在诊断卡片或说明卡片上时保留已有的说明，不重新查询：说明与诊断合并在诊断卡片中
@@ -1039,5 +1046,31 @@ mod tests {
         tx.send(None).unwrap();
         app.poll_hover_image();
         assert!(app.lsp.hover.image.is_none());
+    }
+
+    #[test]
+    fn cursor_left_dismisses_pointer_hover_but_keeps_command_hover() {
+        let mut app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+        app.pointer.cursor_inside = true;
+        let command = Anchor {
+            doc: DocumentId(1),
+            revision: 0,
+            at: 2,
+            word: None,
+        };
+        app.lsp.hover.anchor = Some(command);
+        app.cursor_left();
+        assert_eq!(app.lsp.hover.anchor, Some(command));
+
+        app.pointer.cursor_inside = true;
+        app.lsp.hover.anchor = Some(Anchor {
+            word: Some((0, 4)),
+            ..command
+        });
+        app.cursor_left();
+        assert!(app.lsp.hover.anchor.is_none());
     }
 }
