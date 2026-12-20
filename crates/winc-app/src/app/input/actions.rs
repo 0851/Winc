@@ -11,8 +11,8 @@ use winit::keyboard::NamedKey;
 
 use super::*;
 use crate::app::plugins::SnippetPlace;
-use crate::keymap::{Action, Context, Group};
 use crate::layout::{PanelButton, SearchButton, SettingsPage, SidebarView};
+use winc_keymap::{Action, Context, Group};
 
 impl App {
     /// 执行 `action`，返回是否已处理。
@@ -33,7 +33,7 @@ impl App {
             return true;
         }
         // 「未提交的更改」中编辑的命令（复制、粘贴、撤销等）交给当前段，按差异标签处理。
-        if (action.group() == crate::keymap::Group::Edit
+        if (action.group() == winc_keymap::Group::Edit
             || matches!(action, Save | SaveWithoutFormatting))
             && let Some(done) = self.in_combined_current(|app| app.run_action(action))
         {
@@ -1075,13 +1075,13 @@ impl App {
     }
 
     /// 模块 `module` 是否开着；不属于任何模块（`None`）时总是开着。
-    pub(in crate::app) fn module_enabled(&self, module: Option<crate::keymap::Module>) -> bool {
+    pub(in crate::app) fn module_enabled(&self, module: Option<winc_keymap::Module>) -> bool {
         match module {
-            Some(crate::keymap::Module::Git) => self.git_enabled(),
-            Some(crate::keymap::Module::Terminal) => self.terminal_enabled(),
-            Some(crate::keymap::Module::Remote) => self.remote_enabled(),
-            Some(crate::keymap::Module::Lsp) => self.lsp_enabled(),
-            Some(crate::keymap::Module::Plugins) => self.plugins_enabled(),
+            Some(winc_keymap::Module::Git) => self.git_enabled(),
+            Some(winc_keymap::Module::Terminal) => self.terminal_enabled(),
+            Some(winc_keymap::Module::Remote) => self.remote_enabled(),
+            Some(winc_keymap::Module::Lsp) => self.lsp_enabled(),
+            Some(winc_keymap::Module::Plugins) => self.plugins_enabled(),
             None => true,
         }
     }

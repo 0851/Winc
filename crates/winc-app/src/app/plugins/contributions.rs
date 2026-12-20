@@ -1082,9 +1082,8 @@ impl App {
         }
         self.cancel_chord();
         // 插件行的序号随贡献变化，正在修改或标出的插件行不再对应原来的目标。
-        let plugin_row = |row: Option<crate::keymap::RowId>| {
-            matches!(row, Some(crate::keymap::RowId::Plugin(_)))
-        };
+        let plugin_row =
+            |row: Option<winc_keymap::RowId>| matches!(row, Some(winc_keymap::RowId::Plugin(_)));
         if plugin_row(self.settings.key_edit.as_ref().map(|edit| edit.row)) {
             self.cancel_key_edit();
         }

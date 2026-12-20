@@ -3,7 +3,7 @@
 use super::*;
 use winc_config::TerminalRightClick;
 
-use crate::keymap::latin;
+use winc_keymap::latin;
 
 impl App {
     /// 把字节写给正在看的标签里的程序：回到最新的输出；程序的输出到了下一帧马上能发，不等这一帧

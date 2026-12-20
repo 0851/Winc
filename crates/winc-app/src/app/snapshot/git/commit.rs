@@ -14,7 +14,7 @@ mod sync;
 
 #[test]
 fn focus_changes_opens_the_list_and_keeps_preview_navigation_there() {
-    use crate::keymap::{Custom, KeyCode, Mods, Preset, Stroke, install};
+    use winc_keymap::{Custom, KeyCode, Mods, Preset, Stroke, install};
 
     let Some((mut app, root)) = git_app("git-focus-changes", false) else {
         return;

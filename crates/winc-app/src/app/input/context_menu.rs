@@ -19,8 +19,8 @@ use crate::app::git::location_picker::Place;
 use crate::app::preview::markdown::drag::{DocStamp, Element};
 use crate::app::settings::ProxyMode;
 use crate::icons;
-use crate::keymap::{self, Action, Context, Stroke};
 use crate::layout::hit;
+use winc_keymap::{Action, Context, Stroke};
 
 mod block;
 mod checks;
@@ -252,7 +252,7 @@ pub enum MenuCommand {
     /// 「快捷键」页：恢复命令在键位方案中的快捷键。
     ShortcutReset,
     /// 「快捷键」页：改用一个键位方案。
-    KeymapPreset(crate::keymap::Preset),
+    KeymapPreset(winc_keymap::Preset),
     /// 「快捷键」页：从第几处来源（`SettingsState::import_sources` 的下标）导入快捷键。
     ImportKeymap(usize),
     /// 「快捷键」页：选择独立的键位方案文件导入。
@@ -1005,9 +1005,9 @@ impl MenuCommand {
             (Action::Paste, Context::Terminal) => Action::TerminalPaste,
             (action, _) => action,
         };
-        let stroke = keymap::single_stroke(action, context)?;
-        match keymap::lookup(&keymap::current(), stroke, None, context) {
-            keymap::Lookup::Run(actions) if actions.first() == Some(&action) => Some(stroke),
+        let stroke = winc_keymap::single_stroke(action, context)?;
+        match winc_keymap::lookup(&winc_keymap::current(), stroke, None, context) {
+            winc_keymap::Lookup::Run(actions) if actions.first() == Some(&action) => Some(stroke),
             _ => None,
         }
     }

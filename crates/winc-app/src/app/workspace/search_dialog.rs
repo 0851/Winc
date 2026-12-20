@@ -290,8 +290,8 @@ impl App {
     /// 「在文件中查找」打开在哪里：设置中没写时按键位方案，`idea`、`eclipse` 为对话框（Eclipse 的
     /// 「搜索」同样是对话框）。
     pub(crate) fn search_style(&self) -> winc_config::SearchStyle {
-        use crate::keymap::Preset;
         use winc_config::SearchStyle;
+        use winc_keymap::Preset;
         self.config.find_in_files.unwrap_or_else(|| {
             let keymap = self.config.keymap.as_deref().and_then(Preset::from_key);
             match keymap.unwrap_or_default() {

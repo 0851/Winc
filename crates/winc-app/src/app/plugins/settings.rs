@@ -119,9 +119,7 @@ impl App {
                 let lines = (rows.into_iter())
                     .map(|(row, line)| PluginKeyLine {
                         keys: (line.keys.iter())
-                            .map(|&keys| {
-                                crate::keymap::keys_label(keys, crate::keymap::Os::CURRENT)
-                            })
+                            .map(|&keys| winc_keymap::keys_label(keys, winc_keymap::Os::CURRENT))
                             .collect(),
                         fixed: line.target.is_none(),
                         title: short(line.title),

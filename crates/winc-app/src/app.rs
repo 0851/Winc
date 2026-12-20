@@ -2,7 +2,7 @@
 //!
 //! 各项功能的方法按主题分在子模块里：子模块只读取和修改 `App` 的字段，不持有自己的长期状态；
 //! `view/` 读取这些状态绘制一帧。事件从 `winit` 的事件循环进入，经 `keyboard`、`mouse` 转成
-//! [`Action`](crate::keymap::Action)，或直接修改状态。
+//! [`Action`](winc_keymap::Action)，或直接修改状态。
 
 pub(crate) mod animation;
 pub(crate) mod diff;

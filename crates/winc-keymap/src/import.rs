@@ -159,7 +159,11 @@ fn idea_sources(root: &Path) -> Vec<Source> {
     out
 }
 
-/// 读取来源 `source` 中的快捷键，按键写法取 `os` 上的；读不了时返回界面语言的原因。
+/// 读取来源 `source` 中的快捷键，按键写法取 `os` 上的。
+///
+/// # Errors
+///
+/// 文件无法读取或格式无效时返回界面语言的原因。
 pub fn read(source: &Source, os: Os) -> Result<Imported, String> {
     match source.kind {
         Editor::Idea => idea::read(&source.dir, source.profile.as_deref(), os),
@@ -168,6 +172,10 @@ pub fn read(source: &Source, os: Os) -> Result<Imported, String> {
 }
 
 /// 读取独立的键位方案文件 `path`（支持 `JetBrains` XML 与 VS Code `keybindings.json`）。
+///
+/// # Errors
+///
+/// 文件无法读取或格式无效时返回界面语言的原因。
 pub fn read_file(path: &Path, os: Os) -> Result<Imported, String> {
     let ext = path
         .extension()

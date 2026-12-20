@@ -859,7 +859,7 @@ pub fn search_sections(query: &str, listed: &Listed, modules: Modules) -> Vec<Se
         let whole = named(page.title());
         let items: Vec<Setting> = if page == SettingsPage::Keys {
             let keymap = (whole || Setting::Keymap.matches(query)).then_some(Setting::Keymap);
-            let commands = (crate::keymap::count_matches(query) > 0).then_some(Setting::KeyMatches);
+            let commands = (winc_keymap::count_matches(query) > 0).then_some(Setting::KeyMatches);
             keymap.into_iter().chain(commands).collect()
         } else if page == SettingsPage::Plugins {
             listed.search_plugins(whole, named)

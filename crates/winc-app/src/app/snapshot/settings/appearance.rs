@@ -43,7 +43,7 @@ fn deleting_a_custom_theme_confirms_the_file_and_persists_the_fallback() {
     app.set_named_theme(false, 1);
     app.new_theme(false);
     assert_ne!(app.palette, app.themes.list(false)[0].palette);
-    app.run_action(crate::keymap::Action::SplitRight);
+    app.run_action(winc_keymap::Action::SplitRight);
     assert!(app.editor.panes.is_split());
     app.open_settings();
     app.settings.motion = None;

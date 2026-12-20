@@ -9,7 +9,7 @@ use winc_config::ThemeChoice;
 
 use crate::app::{PICKER_PAD, PICKER_ROW, PLACES_FOOTER};
 use crate::icons;
-use crate::keymap::{self, Action, KeyCode, Mods, Os, Stroke};
+use winc_keymap::{Action, KeyCode, Mods, Os, Stroke};
 use winc_theme::*;
 
 mod dialog;

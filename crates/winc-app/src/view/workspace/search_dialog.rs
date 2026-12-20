@@ -244,7 +244,7 @@ pub(in crate::view) fn dock_name(app: &App) -> &'static str {
 
 /// 「在辅助栏中显示」按钮的提示：名称和快捷键 `⌘↩`（Windows、Linux 上为 `Ctrl+↩`）。
 fn dock_tip(app: &App) -> String {
-    use crate::keymap::{KeyCode, Mods, Os, Stroke};
+    use winc_keymap::{KeyCode, Mods, Os, Stroke};
     let mods = if cfg!(target_os = "macos") {
         Mods::META
     } else {
@@ -262,8 +262,8 @@ fn dock_tip(app: &App) -> String {
 /// 返回对话框、底部面板「搜索」标签和位置浮窗中悬停处的提示：按钮的名称和快捷键，「目录」是
 /// 目录的相对路径。
 pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
-    use crate::keymap::{KeyCode, Mods, Os, Stroke};
     use crate::layout::{SearchButton, TIP_KEY};
+    use winc_keymap::{KeyCode, Mods, Os, Stroke};
     let part = match app.pointer.hover {
         Hover::PickerPart(crate::app::PickerPart::DockPlaces) => {
             let rect = (app.hits.picker_parts.iter())
@@ -483,7 +483,7 @@ fn draw_pinned_title(app: &App, frame: &mut Frame<'_>, dock: &DockParts, places:
 /// 「没有匹配」，搜索途中和查询有误时不绘制。列出的书签都已移除时是「此工作区中暂无书签」。
 /// `dialog` 为真时按键中有「在底部显示」。
 fn draw_empty(app: &App, frame: &mut Frame<'_>, area: Rect, dialog: bool) {
-    use crate::keymap::{KeyCode, Mods, Os, Stroke};
+    use winc_keymap::{KeyCode, Mods, Os, Stroke};
     let p = &*app.palette;
     let d = &app.search_dialog;
     let searching = d.engine.is_running() || d.due.is_some();

@@ -10,7 +10,7 @@ use winc_backend::remote;
 
 use super::*;
 use crate::app::git::form::FormKind;
-use crate::keymap::Action;
+use winc_keymap::Action;
 use winc_pty::protocol::Modes;
 
 mod project;

@@ -6,7 +6,7 @@
 use winc_i18n::t;
 
 use crate::app::{App, NoticeAction, NoticeKind};
-use crate::keymap::{Binding, KeyCode, Mods, Stroke};
+use winc_keymap::{Binding, KeyCode, Mods, Stroke};
 
 /// 返回 `Ctrl` 与字符 `c` 的组合在配置 `vim.handleKeys` 中的名字，如 `ctrl+v`。
 fn config_name(c: char) -> String {
@@ -26,7 +26,7 @@ fn vim_defines(c: char) -> bool {
 
 /// 返回 `Ctrl` 与字符 `c` 在编辑区对应的第一条绑定；没有时返回 `None`。
 fn editor_binding(c: char) -> Option<Binding> {
-    crate::keymap::editor_binding(Stroke {
+    winc_keymap::editor_binding(Stroke {
         key: KeyCode::Char(c),
         mods: Mods::CTRL,
     })

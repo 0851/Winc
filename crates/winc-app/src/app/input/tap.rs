@@ -6,7 +6,7 @@ use winit::event::ElementState;
 use winit::keyboard::{Key, NamedKey};
 
 use super::*;
-use crate::keymap::{KeyCode, Lookup, Mods, RowId, Stroke};
+use winc_keymap::{KeyCode, Lookup, Mods, RowId, Stroke};
 
 /// 连按两下修饰键的最长间隔，取常见的系统双击间隔。
 const DOUBLE_TAP: Duration = Duration::from_millis(500);

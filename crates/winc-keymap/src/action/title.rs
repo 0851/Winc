@@ -93,7 +93,13 @@ impl Action {
             CopyAsPrompt => t!("menu-copy-as-prompt"),
             CopyReference => t!("cmd-copy-reference"),
             CopyAbsoluteReference => t!("cmd-copy-absolute-reference"),
-            RevealInFinder => crate::system::reveal_label(),
+            RevealInFinder => {
+                if cfg!(target_os = "macos") {
+                    t!("common-reveal-in-finder")
+                } else {
+                    t!("common-reveal-in-folder")
+                }
+            }
             CopyActivePath => t!("cmd-copy-active-path"),
             CopyKeyPath => t!("cmd-copy-key-path"),
             OpenInTerminal => t!("cmd-open-in-terminal"),

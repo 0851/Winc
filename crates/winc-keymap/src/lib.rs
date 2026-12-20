@@ -88,7 +88,7 @@ impl Mods {
     }
 
     /// 是否包含 `other` 中的全部修饰键。
-    pub(crate) fn has(self, other: Mods) -> bool {
+    pub fn has(self, other: Mods) -> bool {
         self.0 & other.0 == other.0
     }
 }
@@ -106,6 +106,7 @@ impl std::ops::BitOr for Mods {
 /// （如 `=` 表示 Shift 加 `=`，而不是 `+`）。
 ///
 /// 没有参数的变体对应同名的非字符键（回车、退格、方向键等）。
+#[allow(missing_docs)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeyCode {
     /// 字符键，字母为小写。
@@ -488,7 +489,7 @@ pub enum When {
 
 impl When {
     /// 覆盖的区域数：数值小的范围更窄，表中排在前面优先匹配。
-    pub(super) fn breadth(self) -> u32 {
+    pub(crate) fn breadth(self) -> u32 {
         self.mask().count_ones()
     }
 
@@ -679,7 +680,7 @@ pub fn current_preset() -> Preset {
     active().preset
 }
 
-/// 返回当前的绑定表按分组列出的全部命令的快捷键（见 [`rows`]）。
+/// 返回当前的绑定表按分组列出的全部命令的快捷键（见 `rows`）。
 pub fn current_rows() -> PageRows {
     let active = active();
     let slot = &active.rows[winc_i18n::locale().index()];

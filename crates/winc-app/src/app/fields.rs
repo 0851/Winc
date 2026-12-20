@@ -1,7 +1,7 @@
 //! 输入框：找出有焦点的单行输入框，编辑、复制和剪切其中的文字。
 
 use super::*;
-use crate::keymap::Action;
+use winc_keymap::Action;
 
 impl App {
     /// 返回 `Focus::Prompt` 对应的输入框：文件树中正在输入名字的那一行，或跳转条；都没有时

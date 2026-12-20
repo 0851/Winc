@@ -367,12 +367,12 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         let x = app.layout.sidebar_header.x + 14.0;
         // 只有 macOS 的选择器能同时选文件和目录，其他平台上提示打开目录的快捷键。
         let hint = if cfg!(target_os = "macos") {
-            match keymap::shortcut(Action::OpenFile) {
+            match winc_keymap::shortcut(Action::OpenFile) {
                 Some(key) => t!("workspace-tree-open-hint-key", key = key),
                 None => t!("workspace-tree-open-hint").to_owned(),
             }
         } else {
-            match keymap::shortcut(Action::OpenFolder) {
+            match winc_keymap::shortcut(Action::OpenFolder) {
                 Some(key) => t!("workspace-tree-open-folder-hint-key", key = key),
                 None => t!("workspace-tree-open-folder-hint").to_owned(),
             }

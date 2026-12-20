@@ -236,7 +236,7 @@ impl App {
                     }),
                 _ => return None,
             },
-            MenuCommand::KeymapPreset(preset) => crate::keymap::current_preset() == preset,
+            MenuCommand::KeymapPreset(preset) => winc_keymap::current_preset() == preset,
             MenuCommand::Whitespace(i) => {
                 winc_config::RenderWhitespace::ALL.get(i)
                     == Some(&self.config.render_whitespace.unwrap_or_default())

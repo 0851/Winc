@@ -38,6 +38,7 @@ const LAYERS: &[(&str, &[&str])] = &[
             "winc-editor",
             "winc-emoji",
             "winc-i18n",
+            "winc-keymap",
             "winc-lsp",
             "winc-preview",
             "winc-pty",
@@ -75,6 +76,7 @@ const LAYERS: &[(&str, &[&str])] = &[
         ],
     ),
     ("winc-config", &["winc-backend", "winc-i18n", "winc-syntax"]),
+    ("winc-keymap", &["winc-config", "winc-i18n", "winc-preview"]),
     (
         "winc-theme",
         &[

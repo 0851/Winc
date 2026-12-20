@@ -16,7 +16,7 @@ use super::shared;
 use crate::app::NoticeKind;
 use crate::app::{App, CloseRequest, Focus, PromptKind, SavePrompt};
 use crate::field::TextField;
-use crate::keymap::Action;
+use winc_keymap::Action;
 
 /// 补全路径时列出的目录项上限（项）。
 ///
@@ -522,7 +522,7 @@ impl App {
                 }
             }
             _ => {
-                self.run_action(crate::keymap::Action::Save);
+                self.run_action(winc_keymap::Action::Save);
             }
         }
     }

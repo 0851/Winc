@@ -622,7 +622,7 @@ fn draw_row(
             None
         }
         SettingControl::Button if row.setting == Setting::KeyMatches => {
-            let count = crate::keymap::count_matches(app.settings.search.text());
+            let count = winc_keymap::count_matches(app.settings.search.text());
             let label = t!("settings-key-matches-show", count = count);
             let role = ButtonRole::Normal;
             draw_action_button(app, frame, row.control, &label, role, true, hovered);

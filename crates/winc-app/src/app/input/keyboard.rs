@@ -19,7 +19,7 @@ use winc_editor::{Command, EntryKind, segment_name};
 
 use crate::app::{App, Drag, Focus, ResultRow};
 use crate::field::{TextField, Unit};
-use crate::keymap::{self, Action, Context, Lookup, Os, Stroke};
+use winc_keymap::{Action, Context, Lookup, Os, Stroke};
 use winc_theme::KEYS_ROW;
 
 /// 文件树键入跳转的重置间隔（毫秒，取自调参）。
@@ -319,10 +319,10 @@ impl App {
     }
 
     /// 按键 `event` 不含修饰键时输入的字符，快捷键和输入框里的组合键（Ctrl+V 等）按它识别；
-    /// 非拉丁字母的键盘上按住修饰键时换成美式键盘上的字符，见 [`keymap::base_of`]。
+    /// 非拉丁字母的键盘上按住修饰键时换成美式键盘上的字符，见 [`winc_keymap::base_of`]。
     pub(in crate::app) fn key_base(&self, event: &KeyEvent) -> String {
         let plain = event.key_without_modifiers();
-        keymap::base_of(&plain, event.physical_key, self.pointer.modifiers)
+        winc_keymap::base_of(&plain, event.physical_key, self.pointer.modifiers)
     }
 
     /// 将一次按键转换为 [`Stroke`]，参数含义见 [`Stroke::from_event`]。
@@ -409,7 +409,7 @@ impl App {
     /// 是快捷键则执行并返回 `true`；是两步组合键的第一步则等待第二步，同样返回 `true`。
     /// 不是快捷键时返回 `false`，按键交给焦点所在的部件。
     pub(in crate::app) fn on_shortcut(&mut self, stroke: Stroke) -> bool {
-        let table = keymap::current();
+        let table = winc_keymap::current();
 
         // 程序开始运行或输入策略改变后，旧的组合键等待不能继续截获程序输入。
         if self.focus == Focus::Terminal
@@ -427,7 +427,7 @@ impl App {
             if !chord.holds(self.focus) {
                 return self.on_shortcut(stroke);
             }
-            if stroke.key == keymap::KeyCode::Escape {
+            if stroke.key == winc_keymap::KeyCode::Escape {
                 return true;
             }
             if let Some(key) = self.plugin_key(stroke, Some(first))
@@ -453,7 +453,7 @@ impl App {
         // 不移动，上下键仍然在列表里选文件。
         if self.focus == Focus::CommitList
             && (self.diff_active() || self.combined_active())
-            && let Lookup::Run(actions) = keymap::lookup(&table, stroke, None, Context::Editor)
+            && let Lookup::Run(actions) = winc_keymap::lookup(&table, stroke, None, Context::Editor)
             && let Some(&action) = actions.iter().find(|a| a.navigates_diff())
         {
             return self.run_action(action);
@@ -1007,15 +1007,17 @@ impl App {
     /// 录制按键时，按键写入搜索框，`Esc` 停止录制；不录制时，`Esc` 先清空搜索框，搜索框为空时
     /// 关闭设置。「录制按键」的快捷键在两种状态下都用于开关录制。
     pub(in crate::app) fn keys_page_stroke(&mut self, stroke: Stroke) -> bool {
-        let action = match keymap::lookup(&keymap::current(), stroke, None, Context::Keys) {
+        let action = match winc_keymap::lookup(&winc_keymap::current(), stroke, None, Context::Keys)
+        {
             Lookup::Run(actions) => actions.first().copied(),
             _ => None,
         };
-        if action == Some(keymap::Action::RecordKeys) {
+        if action == Some(winc_keymap::Action::RecordKeys) {
             self.toggle_recording();
             return true;
         }
-        let escape = stroke.key == keymap::KeyCode::Escape && stroke.mods == keymap::Mods::NONE;
+        let escape =
+            stroke.key == winc_keymap::KeyCode::Escape && stroke.mods == winc_keymap::Mods::NONE;
         if self.settings.recording {
             if escape {
                 self.toggle_recording();

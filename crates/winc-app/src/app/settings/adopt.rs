@@ -11,7 +11,7 @@ impl App {
         let old = std::mem::replace(&mut self.config, config);
         let new = &self.config;
         if old.keymap != new.keymap || old.shortcuts != new.shortcuts {
-            for problem in crate::keymap::install_from(new) {
+            for problem in winc_keymap::install_from(new) {
                 eprintln!("winc: {problem}");
             }
             self.keymap_changed();

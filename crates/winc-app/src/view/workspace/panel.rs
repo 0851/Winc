@@ -908,8 +908,8 @@ pub(in crate::view) fn over(bg: Color, fg: Color) -> Color {
 /// 返回面板内按钮的悬停提示（按钮矩形和提示文本）；没有提示时返回 `None`。
 pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
     use crate::app::{CommitTarget, DiffTarget};
-    use crate::keymap::Action;
     use crate::layout::with_key;
+    use winc_keymap::Action;
     match app.pointer.hover {
         Hover::TerminalHeader(hit) => terminal_tips::header_tip(app, hit),
         Hover::PluginButton(bar, index) => app.plugin_button_tooltip(bar, index),

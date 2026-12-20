@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::app::PickerPart;
-use crate::keymap::Action;
+use winc_keymap::Action;
 
 impl App {
     /// 提交视图标题行「⋯」的菜单，自上而下：进行中的操作的继续、跳过和中止；拉取、推送、获取；储藏

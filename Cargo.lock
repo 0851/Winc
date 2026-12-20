@@ -3351,6 +3351,7 @@ dependencies = [
  "winc-editor",
  "winc-emoji",
  "winc-i18n",
+ "winc-keymap",
  "winc-lsp",
  "winc-preview",
  "winc-pty",
@@ -3432,6 +3433,17 @@ dependencies = [
  "fluent-syntax",
  "sys-locale",
  "unic-langid",
+]
+
+[[package]]
+name = "winc-keymap"
+version = "0.0.0"
+dependencies = [
+ "tempfile",
+ "winc-config",
+ "winc-i18n",
+ "winc-preview",
+ "winit",
 ]
 
 [[package]]

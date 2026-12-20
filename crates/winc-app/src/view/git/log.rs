@@ -39,12 +39,12 @@ use crate::app::git::log::{
 };
 use crate::app::{StatusEntry, StatusRow};
 use crate::icons::Direction;
-use crate::keymap::{self, Action};
 use crate::layout::editor_content_height;
 use crate::view::workspace::sidebar::git_color;
 use crate::view::*;
 use winc_editor::DocumentId;
 use winc_editor::git::LogQuery;
+use winc_keymap::Action;
 
 /// 提交图中相邻两条车道的间距（逻辑像素）。
 pub(in crate::view::git) const LANE: f32 = 12.0;
@@ -240,7 +240,7 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
 /// 绘制列表标题栏的提交筛选输入框，返回其位置（窗口坐标，逻辑像素）。
 fn draw_search(app: &mut App, frame: &mut Frame<'_>, parts: &LogParts) -> Rect {
     let search = parts.search();
-    let placeholder = match keymap::shortcut(Action::Find) {
+    let placeholder = match winc_keymap::shortcut(Action::Find) {
         Some(key) => {
             let with_key = t!("git-log-filter-placeholder-key", key = key);
             let room = (search.w - 32.0).max(0.0);

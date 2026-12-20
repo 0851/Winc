@@ -686,8 +686,8 @@ impl App {
     /// 对更改列表中选中的文件执行 `action`（显示差异、打开源文件、回滚），返回是否已处理。
     ///
     /// 焦点不在更改列表上时不处理，按键继续交给其他绑定。
-    pub(in crate::app) fn run_changes_action(&mut self, action: crate::keymap::Action) -> bool {
-        use crate::keymap::Action;
+    pub(in crate::app) fn run_changes_action(&mut self, action: winc_keymap::Action) -> bool {
+        use winc_keymap::Action;
         if self.focus != Focus::CommitList {
             return false;
         }

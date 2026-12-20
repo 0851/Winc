@@ -21,8 +21,8 @@ use crate::app::{
 };
 use crate::field::{FieldView, TextField};
 use crate::icons;
-use crate::keymap::{self, Action};
 use crate::layout::{drawn_scroll, drawn_scroll_line, scrollbar_thumb};
+use winc_keymap::Action;
 use winc_theme::*;
 
 mod alert;

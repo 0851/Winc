@@ -626,7 +626,7 @@ fn log_left_rail_locates_head_and_folds_branch_tree() {
 /// 刷新日志命令只在焦点位于日志视图时可用，且在两套预设中按平台绑定（macOS `⌘R`、其他系统 `F5`）。
 #[test]
 fn git_refresh_log_action_scoped_to_log_view_and_bound_in_presets() {
-    use crate::keymap::{Action, Context, KeyCode, Lookup, Mods, Os, Preset, Stroke, lookup};
+    use winc_keymap::{Action, Context, KeyCode, Lookup, Mods, Os, Preset, Stroke, lookup};
 
     // 两套预设在 macOS 上以 `⌘R`、Windows/Linux 上以 `F5` 绑定到编辑区范围，且早于全局替换。
     let cmd_r = Stroke {

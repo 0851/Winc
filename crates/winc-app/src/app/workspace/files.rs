@@ -1033,7 +1033,7 @@ impl App {
             if candidate && doc.deleted_on_disk() {
                 if self.deleted_told.insert(id) {
                     let name = doc.name().into_owned();
-                    let message = match crate::keymap::shortcut(crate::keymap::Action::Save) {
+                    let message = match winc_keymap::shortcut(winc_keymap::Action::Save) {
                         Some(key) => t!("workspace-deleted-on-disk-key", name = name, key = key),
                         None => t!("workspace-deleted-on-disk", name = name),
                     };

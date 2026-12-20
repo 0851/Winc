@@ -677,7 +677,7 @@ fn draw_palette_rows(
             ui_text_small(frame, app, right, row, &label, p.text_dim, clip);
             right -= 16.0;
         }
-        if let Some(shortcut) = action.and_then(keymap::shortcut) {
+        if let Some(shortcut) = action.and_then(winc_keymap::shortcut) {
             right -= frame.measure(Font::ui(app.fonts.ui_small), &shortcut);
             ui_text_small(frame, app, right, row, &shortcut, p.text_dim, clip);
             right -= 16.0;

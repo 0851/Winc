@@ -114,7 +114,7 @@ impl App {
             let owner = crate::layout::vim_key_owner_label(self.vim_owns_key(c));
             (owner.to_owned(), false)
         } else if setting == Setting::Keymap {
-            (crate::keymap::current_preset().title().to_owned(), false)
+            (winc_keymap::current_preset().title().to_owned(), false)
         } else if setting == Setting::Zoom {
             (format!("{}%", self.config.ui_zoom.unwrap_or(100)), false)
         } else if setting == Setting::DefaultLanguage {

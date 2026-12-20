@@ -12,7 +12,7 @@ use super::interface::{Conditions, MatchInput, PluginTarget, add_patterns};
 use super::key_rows::{Assigned, KeyRows, Resolved, UserKeys};
 use super::snippets::SnippetBody;
 use super::*;
-use crate::keymap::{self, Action, Context, KeyCode, Mods, Stroke};
+use winc_keymap::{Action, Context, KeyCode, Mods, Stroke};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum PluginKey {
@@ -65,7 +65,7 @@ impl Bindings {
         let add = |bindings: &mut Vec<Binding>| {
             if bindings
                 .iter()
-                .any(|other| !separate(other) && keymap::clashes(keys, (keys.0, other.second)))
+                .any(|other| !separate(other) && winc_keymap::clashes(keys, (keys.0, other.second)))
             {
                 return false;
             }
@@ -142,7 +142,7 @@ impl Shortcuts {
         let mut out = Self::default();
         out.add_user_keys(&user, active);
         // 本机生效的插件快捷键及其归属的行，按清单顺序排列。
-        let mut assigned: Vec<(Assigned, keymap::Keys)> = Vec::new();
+        let mut assigned: Vec<(Assigned, winc_keymap::Keys)> = Vec::new();
         let mut other_hosts: HashMap<(u8, Stroke), Bindings> = HashMap::new();
         // 与 `out.conditions` 一一对应的清单条件，用于判断同一插件的两个条目是否条件不同。
         let mut sources: Vec<&When> = Vec::new();
@@ -223,7 +223,7 @@ impl Shortcuts {
                         (target, id.as_str())
                     }
                 };
-                let (Some(keys), Some(target)) = (keymap::parse_spec(spec), target) else {
+                let (Some(keys), Some(target)) = (winc_keymap::parse_spec(spec), target) else {
                     if local {
                         problems.push(invalid(label));
                     }
@@ -259,7 +259,10 @@ impl Shortcuts {
                 {
                     continue;
                 }
-                if custom.iter().any(|&binding| keymap::clashes(keys, binding)) {
+                if custom
+                    .iter()
+                    .any(|&binding| winc_keymap::clashes(keys, binding))
+                {
                     continue;
                 }
                 let languages = binding.languages.as_ref().map(|ids| {

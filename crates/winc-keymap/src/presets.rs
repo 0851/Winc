@@ -2,7 +2,7 @@
 //!
 //! 每张表一行是一个命令在一个生效范围内的键，分 macOS 和其他系统两列，Linux 上与 Windows
 //! 不同的键另列一张表。各方案都没有的命令（终端面板内的切换、查找条的开关等）的键写在
-//! [`COMMON`]，各方案共用；同一范围内同一个键在方案自己的表中另有用途时，以方案为准。
+//! `COMMON`，各方案共用；同一范围内同一个键在方案自己的表中另有用途时，以方案为准。
 
 use super::*;
 
@@ -50,7 +50,7 @@ impl Preset {
 
     /// 返回方案在 `os` 上的整张绑定表，生效范围小的绑定在前（见 [`lookup`]）。
     ///
-    /// [`COMMON`] 中的键在同一范围内被方案自己的表占用时不绑定，例如 VS Code 方案在 Windows、
+    /// `COMMON` 中的键在同一范围内被方案自己的表占用时不绑定，例如 VS Code 方案在 Windows、
     /// Linux 上用 `Ctrl+Shift+5` 拆分终端，共用的「聚焦第 5 个终端」不再用它。
     pub fn bindings(self, os: Os) -> Vec<Binding> {
         let own = self.own_bindings(os);
@@ -69,7 +69,7 @@ impl Preset {
 }
 
 impl Preset {
-    /// 返回方案自己的表在 `os` 上的绑定，不含 [`COMMON`]。
+    /// 返回方案自己的表在 `os` 上的绑定，不含 `COMMON`。
     ///
     /// Eclipse 方案中没有的命令沿用 IDEA 方案的键：同一命令在同一范围内没有 Eclipse 的键，且
     /// 这个键在 Eclipse 方案中没有别的用途，也不是 Eclipse 惯用于其他命令的键（[`RESERVED`]）。

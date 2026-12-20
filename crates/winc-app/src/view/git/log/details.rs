@@ -821,7 +821,7 @@ pub(super) fn draw_details_footer(
     };
     // 顺着线、父提交跳过以后：显示如何返回。
     if !app.git.log.back.is_empty()
-        && let Some(key) = keymap::shortcut(Action::GoBack)
+        && let Some(key) = winc_keymap::shortcut(Action::GoBack)
     {
         items.insert(0, (key, t!("git-log-hint-go-back")));
     }

@@ -170,7 +170,7 @@ fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
         draw_row_bg(app, frame, row, action);
         action_icon(app, frame, action, row);
         ui_text(frame, app, row.x + 36.0, row, label, p.text, editor);
-        if let Some(key) = keymap::shortcut(key) {
+        if let Some(key) = winc_keymap::shortcut(key) {
             draw_keycap(app, frame, row.inset(6.0, 0.0), &key, editor);
         }
         app.hits.start.push((row, action));
@@ -296,7 +296,7 @@ fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
         icons::search(frame, (row.x + 18.0, cy), 1.0, p.text_muted, editor);
         let label = t!("workspace-recent-more");
         ui_text(frame, app, row.x + 36.0, row, label, p.text_muted, editor);
-        if let Some(key) = keymap::shortcut(Action::OpenRecent) {
+        if let Some(key) = winc_keymap::shortcut(Action::OpenRecent) {
             draw_keycap(app, frame, row.inset(6.0, 0.0), &key, editor);
         }
         app.hits.start.push((row, action));
@@ -391,8 +391,8 @@ fn draw_setup_page(app: &mut App, frame: &mut Frame<'_>, keys: bool, rise: f32) 
 /// 主题和语言是点击后弹出菜单的值，四个模块各是一个开关。启动动画期间先是应用图标在编辑区中央逐层出
 /// 现、停留、淡出，各项随后逐个淡入；内容开始淡入之前各控件不响应点击。
 fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
-    use crate::keymap::Module;
     use winc_config::ThemeChoice;
+    use winc_keymap::Module;
 
     let palette = std::sync::Arc::clone(&app.palette);
 
@@ -555,7 +555,7 @@ fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
 /// 右对齐的「返回」「完成」按钮，整体下移 `rise`。选中的一项右端有对勾，默认方案的名称后注明
 /// 「默认」。
 fn draw_setup_keys(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
-    use crate::keymap::Preset;
+    use winc_keymap::Preset;
 
     let p = &*app.palette;
     let clip = app.layout.editor;
@@ -732,10 +732,10 @@ fn draw_switch(
     frame: &mut Frame<'_>,
     row: Rect,
     on: bool,
-    module: crate::keymap::Module,
+    module: winc_keymap::Module,
 ) {
-    use crate::keymap::Module;
     use crate::layout::Setting;
+    use winc_keymap::Module;
     use winc_theme::{SETTINGS_SWITCH_H, SETTINGS_SWITCH_W};
     let clip = app.layout.editor;
     let track = Rect::new(

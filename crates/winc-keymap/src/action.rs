@@ -12,6 +12,7 @@ pub use list::ACTIONS;
 /// 可以用快捷键或命令面板执行的命令。
 ///
 /// 变体按所属分组（[`Group`]）依次排列；各命令的显示名见 [`Action::title`] 和 [`Action::english`]。
+#[allow(missing_docs)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Action {
     ShowCommands,
@@ -201,7 +202,7 @@ pub enum Action {
     DeleteLine,
     DeleteAllLeft,
     /// 与方向键、`Home` `End`、`⌫` `⌦` 相同的命令：macOS 上两套方案按各自编辑器的默认键位绑定
-    /// `⌃` 字母键（见 [`App::press_editor_key`](crate::app::App)）。
+    /// `⌃` 字母键（见 `winc_app::app::App::press_editor_key`）。
     CursorLeft,
     CursorRight,
     CursorUp,
@@ -620,12 +621,12 @@ impl Action {
     }
 
     /// 按插件快捷键的作用范围查找编辑区可用的内置命令。
-    pub(crate) fn editor_step(id: &str) -> Option<Action> {
+    pub fn editor_step(id: &str) -> Option<Action> {
         Self::from_id(id).filter(|action| action.unbound_scope().covers(Context::Editor))
     }
 
     /// 返回没有预设快捷键时，自定义绑定的生效范围。
-    pub(crate) fn unbound_scope(self) -> super::When {
+    pub fn unbound_scope(self) -> super::When {
         match self {
             Self::CopyAsPrompt | Self::FindInFolder => super::When::Tree,
             Self::DiffCopyToLeft

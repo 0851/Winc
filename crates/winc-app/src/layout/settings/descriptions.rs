@@ -8,7 +8,7 @@ impl Setting {
     /// 格式化命令的说明随状态变化，不在此处给出。终端模块的说明含开关终端的快捷键，按当前系统和
     pub fn description(self) -> Option<Cow<'static, str>> {
         if self == Setting::TerminalModule {
-            let text = match crate::keymap::shortcut(crate::keymap::Action::ToggleTerminal) {
+            let text = match winc_keymap::shortcut(winc_keymap::Action::ToggleTerminal) {
                 Some(key) => Cow::Owned(t!("settings-terminal-module-desc-key", key = key)),
                 None => Cow::Borrowed(t!("settings-terminal-module-desc")),
             };
@@ -16,11 +16,11 @@ impl Setting {
         }
         // 冲突的键：说明它在编辑区对应的命令。
         if let Setting::VimKey(c) = self {
-            let stroke = keymap::Stroke {
-                key: keymap::KeyCode::Char(c),
-                mods: keymap::Mods::CTRL,
+            let stroke = winc_keymap::Stroke {
+                key: winc_keymap::KeyCode::Char(c),
+                mods: winc_keymap::Mods::CTRL,
             };
-            let binding = keymap::editor_binding(stroke)?;
+            let binding = winc_keymap::editor_binding(stroke)?;
             let action = binding.action.title();
             return Some(Cow::Owned(t!("settings-vim-key-desc", action = action)));
         }
