@@ -541,6 +541,12 @@ impl App {
                     MenuEntry::Separator,
                     MenuEntry::Item(MenuCommand::SelectAll, true),
                 ]);
+                if selected {
+                    menu.extend([
+                        MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::FindInFiles, true),
+                    ]);
+                }
                 // 右键点击图片时提供「在新标签中打开图片」和「图片大小」，两项同在一组。
                 let (picture, image) = (
                     self.preview.markdown.menu_picture.is_some(),
@@ -588,6 +594,12 @@ impl App {
                     menu.push(MenuEntry::Item(MenuCommand::CopyMarkdown, true));
                 }
                 menu.push(MenuEntry::Item(MenuCommand::SelectAll, true));
+                if has_selection {
+                    menu.extend([
+                        MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::FindInFiles, true),
+                    ]);
+                }
                 if self.preview.markdown.menu_picture.is_some() {
                     menu.extend([
                         MenuEntry::Separator,
