@@ -377,6 +377,7 @@ pub(super) fn referenced(plugin: &Plugin) -> Vec<&Path> {
         .iter()
         .filter_map(|spec| spec.grammar.as_ref()?.as_deref().ok());
     let mut files: Vec<&Path> = (plugin.themes.iter().map(PathBuf::as_path))
+        .chain(plugin.localizations.iter().map(|spec| spec.path.as_path()))
         .chain(grammars)
         .chain(plugin.grammar_fragments.iter().map(PathBuf::as_path))
         .chain(plugin.snippets.iter().map(|spec| spec.path.as_path()))

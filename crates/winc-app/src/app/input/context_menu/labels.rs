@@ -11,6 +11,12 @@ impl App {
             MenuCommand::PluginContribution(index) => {
                 MenuLabel::plain(self.plugin_menu_title(index))
             }
+            MenuCommand::Locale(i) => MenuLabel::plain(
+                self.locale_choices()
+                    .get(i)
+                    .map(|(_, label)| label.as_str())
+                    .unwrap_or_default(),
+            ),
             MenuCommand::CommitChangelistMove(Some(id)) => {
                 let name = self
                     .git

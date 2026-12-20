@@ -63,11 +63,8 @@ impl App {
         let language = old.language != new.language;
         #[cfg(target_os = "macos")]
         if language && self.window.handle.is_some() {
-            crate::macos::sync_apple_languages(new.language.unwrap_or_default());
+            crate::macos::sync_apple_languages(&new.language.clone().unwrap_or_default());
         }
-        // 窗口字体同步。
-        let glyph_language =
-            language && crate::set_locale(new.language.unwrap_or_default().resolve());
         let git = old.git_enabled != new.git_enabled;
         let git_program = old.git_path != new.git_path;
         let scan_depth = old.repository_scan_depth != new.repository_scan_depth;
@@ -105,12 +102,15 @@ impl App {
             crate::app::remote::hosts::install(new);
         }
 
+        let line_height = old.editor_line_height != new.editor_line_height
+            || old.terminal_line_height != new.terminal_line_height;
+        // 窗口字体同步。
+        let glyph_language = language && self.sync_active_locale();
+
         if fonts || glyph_language {
             // 别的窗口已经用上了这些字体，这里也用得上；万一用不上，留着原来的字体。
             let _ = self.apply_fonts();
-        } else if old.editor_line_height != new.editor_line_height
-            || old.terminal_line_height != new.terminal_line_height
-        {
+        } else if line_height {
             // 行高只影响度量和排版，不必重新加载字体。
             self.apply_font_sizes();
         }
