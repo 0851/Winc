@@ -18,6 +18,8 @@ pub use pipe::PipeStop;
 
 mod desktop;
 pub(crate) use desktop::is_desktop;
+mod environment;
+pub use environment::environment;
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
