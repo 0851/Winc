@@ -536,6 +536,8 @@ pub enum Action {
     NextTerminal,
     PreviousTerminal,
     SplitTerminal,
+    SplitTerminalRight,
+    SplitTerminalDown,
     /// 终端：把正在看的标签移到正在用的一栏后面新加的一栏（见 `App::move_terminal_to_new_group`）。
     MoveTerminalToGroup,
     /// 将终端标签移到另一侧的停靠面板。
@@ -665,6 +667,8 @@ impl Action {
             | Self::SendToTerminal => super::When::Editor,
             Self::RenameTerminal
             | Self::SplitTerminal
+            | Self::SplitTerminalRight
+            | Self::SplitTerminalDown
             | Self::MoveTerminalToGroup
             | Self::MoveTerminalToOtherDock
             | Self::MoveTerminalToEditor

@@ -213,8 +213,12 @@ impl App {
             }
         } else if self.active_terminal_list_edge().is_some() {
             CursorIcon::ColResize
-        } else if self.active_terminal_split().is_some() {
-            if self.terminal_group_right() {
+        } else if let Some(index) = self.active_terminal_split() {
+            if self
+                .terminal_pane_dividers()
+                .get(index)
+                .is_some_and(|d| d.column)
+            {
                 CursorIcon::RowResize
             } else {
                 CursorIcon::ColResize

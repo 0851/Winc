@@ -353,13 +353,13 @@ fn draw_panes(app: &mut App, frame: &mut Frame<'_>) {
     }
     // 悬停或拖动的分隔线加深，与编辑区窗格的分隔线相同。
     let active = app.active_terminal_split();
-    for (i, line) in app.terminal_pane_dividers().into_iter().enumerate() {
+    for (i, divider) in app.terminal_pane_dividers().into_iter().enumerate() {
         let color = if active == Some(i) {
             p.accent
         } else {
             p.border
         };
-        frame.rect(line, color);
+        frame.rect(divider.line, color);
     }
     // 不在用的栏里的终端不显示成有焦点的样子。
     draw_content(app, frame, focused && !app.terminal.borrowed());
