@@ -109,8 +109,8 @@ fn convert(
     let grammar = language.limn.expect("缺少词法规则")();
     let markup = markup::embeds(language) || language.id == "xml";
     let regex_flags: &[u8] = match grammar.name() {
-        "js" | "jsx" | "ts" | "tsx" | "arkts" | "html" | "astro" | "vue" | "svelte" | "svg"
-        | "wxml" | "liquid" | "nunjucks" | "jinja" | "handlebars" | "mdx" => b"dgimsuvy",
+        "js" | "jsx" | "ts" | "tsx" | "arkts" | "html" | "astro" | "vue" | "svelte" | "angular"
+        | "svg" | "wxml" | "liquid" | "nunjucks" | "jinja" | "handlebars" | "mdx" => b"dgimsuvy",
         "rb" => b"imxouesn",
         _ => b"",
     };
