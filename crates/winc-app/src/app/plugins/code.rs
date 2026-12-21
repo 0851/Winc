@@ -23,6 +23,7 @@ mod marks;
 mod messages;
 mod navigation;
 pub(in crate::app::plugins) mod nodes;
+mod page_size;
 mod place;
 mod process;
 mod saving;
@@ -45,6 +46,7 @@ use super::pages::{PageEvent, PageNode, PageState, PageTree};
 use super::*;
 
 pub(crate) use asks::{FilesAsk, PluginPick};
+pub(in crate::app::plugins) use page_size::SentSize;
 pub(crate) use process::{CodeStarted, launching_plugins};
 pub(in crate::app::plugins) use spec::PageIcon;
 pub(in crate::app) use spec::{Blocked, CodeLaunch, CodePage, CodePlugin, CodeTarget, resolve};

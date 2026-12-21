@@ -63,9 +63,17 @@ impl CodeSource {
     }
 }
 
-/// 返回页面标签 `page` 的 `winc/pageOpened` 参数：页面标识、标签编号，文件页面另有文件的
-/// `path` 与 `remote`（见 [`file_fields`]）。
+/// 返回页面标签 `page` 的 `winc/pageOpened` 参数：[`page_fields`] 以及最近记下的内容尺寸
+/// `width` 与 `height`。
 pub(in crate::app::plugins) fn opened_params(page: &PluginPage) -> Json {
+    let mut fields = page_fields(page);
+    fields.extend(page.size.fields());
+    Json::object(fields)
+}
+
+/// 页面标签 `page` 的标识和标签编号，文件页面另有文件的 `path` 与 `remote`（见
+/// [`file_fields`]）。
+fn page_fields(page: &PluginPage) -> Vec<(&'static str, Json)> {
     let mut fields = vec![
         ("page", Json::String(page.page.clone())),
         ("tab", Json::Number(page.doc.0 as f64)),
@@ -88,14 +96,14 @@ pub(in crate::app::plugins) fn opened_params(page: &PluginPage) -> Json {
         let (path, remote) = file_fields(Some(file));
         fields.extend([("path", path), ("remote", remote)]);
     }
-    Json::object(fields)
+    fields
 }
 
 /// 标签作为动作目标或焦点时共用的页面字段。
 pub(super) fn page_target(page: &PluginPage) -> BTreeMap<String, Json> {
-    let Json::Object(mut fields) = opened_params(page) else {
-        return BTreeMap::new();
-    };
+    let mut fields: BTreeMap<String, Json> = (page_fields(page).into_iter())
+        .map(|(key, value)| (key.to_owned(), value))
+        .collect();
     fields.insert("plugin".into(), Json::String(page.plugin.clone()));
     fields
 }
@@ -328,6 +336,7 @@ impl App {
 
     /// 把标签 `doc` 中页面的 `winc/pageOpened` 发给插件进程，进程没有运行时不做什么。
     pub(in crate::app) fn code_page_reopened(&mut self, doc: DocumentId) {
+        self.note_page_size(doc);
         let Some(page) = (self.plugins.as_ref()).and_then(|p| p.pages.get(doc)) else {
             return;
         };

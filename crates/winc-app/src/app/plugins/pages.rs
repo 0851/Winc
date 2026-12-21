@@ -190,6 +190,8 @@ pub(crate) struct PluginPage {
     pub panel: bool,
     /// 是否为终端停靠栏中的页面。
     pub dock: bool,
+    /// 最近告诉进程的内容尺寸。
+    pub(super) size: code::SentSize,
     /// 插件标识。
     pub plugin: String,
     /// 插件内的页面标识。
@@ -308,6 +310,7 @@ impl PluginPage {
             sidebar: !panel,
             panel,
             dock: false,
+            size: code::SentSize::default(),
             preview: None,
             plugin: plugin.to_owned(),
             page: page.to_owned(),
@@ -747,6 +750,7 @@ impl PluginPages {
                 sidebar: false,
                 panel: false,
                 dock: false,
+                size: code::SentSize::default(),
                 preview: None,
                 plugin: plugin.to_owned(),
                 page: page.to_owned(),

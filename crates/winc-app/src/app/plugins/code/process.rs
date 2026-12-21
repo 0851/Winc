@@ -239,6 +239,7 @@ impl App {
             self.preview.pages.forget(page.doc);
             page.view.near_end = None;
             page.view.reveal = None;
+            page.size = SentSize::default();
             old.push(std::mem::replace(&mut page.state, PageState::Starting));
             if let Some(at) = self.editor.page_index(page.doc) {
                 let title = page.file.as_deref().map_or_else(
@@ -1215,6 +1216,7 @@ impl App {
         self.code_watch_host();
         self.code_active_tick(now);
         self.code_status_tick();
+        let resized = self.page_size_tick(now);
         let composing = self.composing_page();
         let plugins: &mut Plugins = self.plugins.as_mut()?;
         let mut wake = playing
@@ -1223,6 +1225,7 @@ impl App {
             .chain(views)
             .chain(saving)
             .chain(cleanup)
+            .chain(resized)
             .min();
         let mut failed = Vec::new();
         let mut actions = Vec::new();

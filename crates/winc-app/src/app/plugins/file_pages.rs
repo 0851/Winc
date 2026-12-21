@@ -230,6 +230,7 @@ impl App {
             plugins.pages.index_files();
         }
         for (doc, plugin, page) in moved {
+            self.note_page_size(doc);
             if let Some(open) = self.plugin_page(doc).filter(|p| !p.detached()) {
                 if self.editable_page(doc) {
                     self.code_send(&plugin, "winc/pageMoved", code::opened_params(open));
