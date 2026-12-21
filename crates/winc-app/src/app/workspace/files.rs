@@ -971,30 +971,39 @@ impl App {
             watch.due = None;
             return None;
         }
-        let dirty: Vec<(DocumentId, u64)> = (self.editor.documents.iter())
+        let mut dirty = self
+            .editor
+            .documents
+            .iter()
             .filter(|doc| doc.is_dirty() && !doc.in_conflict())
             .map(|doc| (doc.id, doc.revision))
-            .collect();
-        // 保存过而没有保存成功的（只读、已删除、没有路径）不每隔一段时间重试，再修改后再保存。
-        if dirty.is_empty() || dirty == watch.tried {
+            .peekable();
+        if dirty.peek().is_none() {
             watch.due = None;
             return None;
         }
-        match &watch.due {
-            Some((seen, at)) if *seen == dirty && now < *at => Some(*at),
-            Some((seen, _)) if *seen == dirty => {
-                let ids: Vec<DocumentId> = dirty.iter().map(|&(id, _)| id).collect();
-                watch.due = None;
-                watch.tried = dirty;
-                self.auto_save(&ids);
-                None
+        // 等待期间与上次检查比较；保存尝试后与已尝试的版本比较，未变化时无需分配列表。
+        let previous = watch.due.as_ref().map_or(&watch.tried, |(seen, _)| seen);
+        if dirty.clone().eq(previous.iter().copied()) {
+            let (_, at) = watch.due.as_ref()?;
+            if now < *at {
+                return Some(*at);
             }
-            _ => {
-                let at = now + AUTO_SAVE_DELAY;
-                watch.due = Some((dirty, at));
-                Some(at)
-            }
+            let (seen, _) = watch.due.take()?;
+            let ids: Vec<_> = seen.iter().map(|&(id, _)| id).collect();
+            watch.tried = seen;
+            self.auto_save(&ids);
+            return None;
         }
+        let dirty: Vec<_> = dirty.collect();
+        // 文档集合可能变回上次保存失败时的样子，不重复尝试。
+        if dirty == watch.tried {
+            watch.due = None;
+            return None;
+        }
+        let at = now + AUTO_SAVE_DELAY;
+        watch.due = Some((dirty, at));
+        Some(at)
     }
 
     /// 开启「自动保存」时，在切换离开之前保存当前文档。
