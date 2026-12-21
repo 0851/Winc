@@ -835,6 +835,7 @@ impl App {
             ),
             Inbound::PageReply { id, success, body } => {
                 if !self.code_completion_reply(plugin, id, Some(&body))
+                    && !self.code_format_reply(plugin, id, Some(&body))
                     && !self.view_reply(plugin, id, Some(body.clone()))
                     && !self.staged_reply(plugin, id, body, received)
                 {
@@ -888,7 +889,9 @@ impl App {
                     plugin,
                     &t!("plugin-log-code-invalid", reason = reason.text()),
                 );
-                if self.code_completion_reply(plugin, id, None) || self.view_reply(plugin, id, None)
+                if self.code_completion_reply(plugin, id, None)
+                    || self.code_format_reply(plugin, id, None)
+                    || self.view_reply(plugin, id, None)
                 {
                     return;
                 }

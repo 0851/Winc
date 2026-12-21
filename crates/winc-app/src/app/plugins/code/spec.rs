@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use winc_config::Json;
 use winc_config::plugin::{
-    ButtonIcon, CompletionSpec, KeybindingTarget, MainProcess, Permission, Platform, Plugin,
-    permits_direct,
+    ButtonIcon, CompletionSpec, FormattingSpec, KeybindingTarget, MainProcess, Permission,
+    Platform, Plugin, permits_direct,
 };
 
 use super::*;
@@ -60,10 +60,12 @@ pub(in crate::app) struct CodePlugin {
     pub(in crate::app) pages: Vec<CodePage>,
     /// 非机密设置的当前值，键为设置标识。
     pub(in crate::app) settings: Json,
-    /// 主进程跟踪的文本文档的语言标识，`*` 表示所有语言。
+    /// 主进程跟踪的文本文档的语言标识，`*` 表示所有语言。包括主进程格式化的语言。
     pub(in crate::app) documents: Vec<String>,
     /// 主进程参与补全列表的声明。
     pub(in crate::app) completion: Option<CompletionSpec>,
+    /// 主进程格式化文档的声明。
+    pub(in crate::app) formatting: Option<FormattingSpec>,
 }
 
 impl CodePlugin {
@@ -81,6 +83,15 @@ impl CodePlugin {
                     .any(|each| each == "*" || each == language)
             })
             .filter(|_| self.follows(language))
+    }
+
+    /// 主进程是否格式化语言为 `language` 的文本文档。这些文档总由进程跟踪。
+    pub(in crate::app) fn formats(&self, language: &str) -> bool {
+        (self.formatting.as_ref()).is_some_and(|spec| {
+            spec.languages
+                .iter()
+                .any(|each| each == "*" || each == language)
+        })
     }
 }
 
@@ -144,9 +155,21 @@ pub(in crate::app) fn resolve(
             })
             .collect(),
         settings: Json::object(settings),
-        documents: main.documents.clone(),
+        documents: documents(main),
         completion: main.completion.clone(),
+        formatting: main.formatting.clone(),
     })
+}
+
+/// 主进程跟踪的语言：`main.documents` 加上 `main.formatting.languages` 中其余的语言。
+fn documents(main: &MainProcess) -> Vec<String> {
+    let mut documents = main.documents.clone();
+    for language in main.formatting.iter().flat_map(|spec| &spec.languages) {
+        if !documents.contains(language) {
+            documents.push(language.clone());
+        }
+    }
+    documents
 }
 
 /// 清单中第 `row` 个页面的图标 `icon`：内置图标直接使用，SVG 图标取读取插件时读入的结果。

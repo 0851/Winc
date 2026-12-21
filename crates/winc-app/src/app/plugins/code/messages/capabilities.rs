@@ -1,6 +1,7 @@
 //! 初始化时协商可用字段、事件和各项限制。
 
 use super::*;
+use crate::app::editor::format as formatting;
 use crate::app::plugins::code::{
     self, colors, completion, documents, language, lifetime, nodes, process, terminals,
 };
@@ -180,6 +181,11 @@ fn limits() -> Json {
             "completionTriggerCharacters",
             number(winc_config::plugin::MAX_COMPLETION_TRIGGERS),
         ),
+        ("formatMs", number(formatting::TIMEOUT.as_millis() as usize)),
+        (
+            "formatOnSaveMs",
+            number(formatting::SAVE_TIMEOUT.as_millis() as usize),
+        ),
         ("argv", number(host::MAX_ARGS)),
         ("stdin", number(host::MAX_STDIN)),
         ("output", number(host::MAX_OUTPUT)),
@@ -270,6 +276,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/viewEdit",
                 "winc/viewMap",
                 "winc/completion",
+                "winc/format",
             ]),
         ),
         (
@@ -375,6 +382,10 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 (
                     "winc/completion",
                     "document revision position trigger character items keep isIncomplete items.label items.kind items.detail items.documentation items.filterText items.sortText items.insertText items.snippet items.range items.additionalEdits",
+                ),
+                (
+                    "winc/format",
+                    "document revision language options options.tabSize options.insertSpaces range range.start range.end edits edits.start edits.end edits.text",
                 ),
                 ("$/cancelRequest", "id"),
                 ("winc/render", "tab width"),

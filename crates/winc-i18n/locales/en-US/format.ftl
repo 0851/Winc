@@ -148,6 +148,8 @@ format-range-reads-file = “{ $tool }” works on the whole file and can’t fo
 format-preset-tool-not-found = The project uses { $preset } ({ $reason }), but “{ $tool }” wasn’t found
 format-no-permission = “{ $tool }” isn’t executable
 format-spawn-failed = “{ $tool }” failed to start ({ $error })
+format-plugin-not-ready = “{ $name }” stopped before it could format the document
+format-plugin-no-access = “{ $name }” isn’t allowed to read this file, so it can’t format it
 format-timeout = “{ $tool }” didn’t finish within { $count ->
         [one] { $count } second
        *[other] { $count } seconds

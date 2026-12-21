@@ -1033,6 +1033,7 @@ plugin-log-code-completion-too-large = 应答超过 256 KiB
 plugin-log-code-completion-invalid = 已略去 winc/completion 应答中 { $count } 个无效的候选，其中第一个的 "{ $field }" 有误
 plugin-log-code-completion-excess = 已略去 winc/completion 应答中超过 { $limit } 个上限的 { $count } 个候选
 plugin-log-code-completion-timeout = winc/completion 未在时限内应答
+plugin-log-code-format-bad-reply = 应答不是 null 或对象，或其中的 "edits" 不是文本之内互不重叠的修改，或超过 { $count } 处，或插入的文字超过 16 MiB
 plugin-log-code-document-too-large = 文档超过 16 MiB
 plugin-log-code-outside-workspace = { $target } 不在工作区目录内
 plugin-log-code-in-git-folder = { $target } 位于 .git 目录内，插件不能修改

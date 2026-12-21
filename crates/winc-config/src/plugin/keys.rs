@@ -344,10 +344,14 @@ pub const MAIN_FIELDS: &[&str] = &[
     "documents",
     "binaries",
     "completion",
+    "formatting",
 ];
 
 /// `main.completion` 可用的键。
 pub const COMPLETION_FIELDS: &[&str] = &["languages", "triggerCharacters", "transform"];
+
+/// `main.formatting` 可用的键。
+pub const FORMATTING_FIELDS: &[&str] = &["languages"];
 
 /// `main.binaries` 中表示系统与架构的键。
 pub const BINARY_TARGETS: &[&str] = &[

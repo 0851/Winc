@@ -12,7 +12,7 @@ use super::issue::{
     Expected, Issue, Reason, Report, optional_bool, optional_choice, required, text_field,
     unknown_keys,
 };
-use super::keys::{COMPLETION_FIELDS, MAIN_FIELDS, PAGE_FIELDS, PAGE_PLACES};
+use super::keys::{COMPLETION_FIELDS, FORMATTING_FIELDS, MAIN_FIELDS, PAGE_FIELDS, PAGE_PLACES};
 use super::scope::Scope;
 use super::snippets::split_owned;
 use super::{
@@ -48,6 +48,16 @@ pub struct MainProcess {
     pub binaries: Vec<BinaryEntry>,
     /// 进程参与补全列表的声明，没有声明时为 `None`。
     pub completion: Option<CompletionSpec>,
+    /// 进程格式化文档的声明，没有声明时为 `None`。
+    pub formatting: Option<FormattingSpec>,
+}
+
+/// 主进程格式化文档的方式。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormattingSpec {
+    /// 由进程格式化的文档语言标识，`*` 表示所有语言。进程同时跟踪这些文档，与写在
+    /// `documents` 中相同。
+    pub languages: Vec<String>,
 }
 
 /// 主进程对补全列表的参与方式。
@@ -169,6 +179,7 @@ impl MainProcess {
         let documents = read_documents(item).map_err(|issue| issue.at("documents"))?;
         let binaries = binaries::read(item, platforms, notes).map_err(|i| i.at("binaries"))?;
         let completion = read_completion(item, notes).map_err(|i| i.at("completion"))?;
+        let formatting = read_formatting(item, notes).map_err(|i| i.at("formatting"))?;
         Ok(Self {
             command,
             commands,
@@ -176,6 +187,7 @@ impl MainProcess {
             documents,
             binaries,
             completion,
+            formatting,
         })
     }
 
@@ -236,6 +248,27 @@ fn read_completion(item: &Json, notes: &mut Vec<Issue>) -> Result<Option<Complet
         trigger_characters,
         transform,
     }))
+}
+
+/// 读取 `main.formatting`，没有时为 `None`。`languages` 必须写出且不为空。
+fn read_formatting(item: &Json, notes: &mut Vec<Issue>) -> Result<Option<FormattingSpec>, Issue> {
+    let Some(value) = item.get("formatting") else {
+        return Ok(None);
+    };
+    if value.as_object().is_none() {
+        return Err(Reason::Type(Expected::Object).into());
+    }
+    notes.extend(
+        unknown_keys(value, FORMATTING_FIELDS)
+            .into_iter()
+            .map(|issue| issue.at("formatting")),
+    );
+    let languages =
+        read_languages(required(value, "languages")?).map_err(|issue| issue.at("languages"))?;
+    if languages.is_empty() {
+        return Err(Issue::from(Reason::Empty).at("languages"));
+    }
+    Ok(Some(FormattingSpec { languages }))
 }
 
 /// 读取 `main.completion.triggerCharacters`：每项恰为一个字符，重复的项只保留一次。没有时为空。

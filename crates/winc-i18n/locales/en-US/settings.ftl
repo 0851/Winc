@@ -1046,6 +1046,7 @@ plugin-log-code-completion-too-large = the reply is larger than 256 KiB
 plugin-log-code-completion-invalid = Skipped { $count } invalid candidates in the winc/completion reply. The first has a bad "{ $field }"
 plugin-log-code-completion-excess = Skipped { $count } candidates in the winc/completion reply beyond the limit of { $limit }
 plugin-log-code-completion-timeout = winc/completion was not answered in time
+plugin-log-code-format-bad-reply = the reply is not null or an object whose "edits" holds at most { $count } non-overlapping edits inside the text with at most 16 MiB of inserted text
 plugin-log-code-document-too-large = the document is larger than 16 MiB
 plugin-log-code-outside-workspace = { $target } is outside the workspace folder
 plugin-log-code-in-git-folder = { $target } is inside a .git folder, which plugins can’t change

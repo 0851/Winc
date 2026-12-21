@@ -652,7 +652,7 @@
           "$ref": "#/$defs/platforms"
         },
         "documents": {
-          "description": "Languages of the text documents the process follows, by language id, or \"*\" for every language. Winc starts the process for matching in-memory text documents of up to 16 MiB and keeps it running while it follows them. It sends winc/documentOpened with the fields winc/getEditor returns without selections, path and remote included, and the whole text, winc/documentChanged with baseRevision and the changes since the last message (each change has a start and an end, 1-based lines and columns counted in characters in the text before that change, and the new text, applied in order) or with the whole text again, and winc/documentClosed. A change of language or path closes the old subscription and opens a new one if it still matches. The process may answer with winc/setColors to color ranges of the document, and with winc/setLineMarks to mark changed lines in its gutter.",
+          "description": "Languages of the text documents the process follows, by language id, or \"*\" for every language. The languages in formatting.languages are followed as well. Winc starts the process for matching in-memory text documents of up to 16 MiB and keeps it running while it follows them. It sends winc/documentOpened with the fields winc/getEditor returns without selections, path and remote included, and the whole text, winc/documentChanged with baseRevision and the changes since the last message (each change has a start and an end, 1-based lines and columns counted in characters in the text before that change, and the new text, applied in order) or with the whole text again, and winc/documentClosed. A change of language or path closes the old subscription and opens a new one if it still matches. The process may answer with winc/setColors to color ranges of the document, and with winc/setLineMarks to mark changed lines in its gutter.",
           "type": "array",
           "maxItems": 64,
           "uniqueItems": true,
@@ -682,6 +682,22 @@
             "transform": {
               "description": "Whether Winc also sends the language servers' candidates and applies the reply's keep list. Defaults to false.",
               "type": "boolean"
+            }
+          }
+        },
+        "formatting": {
+          "description": "Lets the process format documents for Format Document, Format Selection and format on save. It is used for a language when neither the project nor the user sets a format command for it, before the plugin formatters and language servers. The process follows the documents of these languages as if they were listed in documents. Winc starts the process when it is not running and asks it within 3 seconds on save and 30 seconds otherwise, the start included. When several plugins format a language, the one listed first in the installed plugins is used. See winc/format.",
+          "type": "object",
+          "required": ["languages"],
+          "additionalProperties": false,
+          "properties": {
+            "languages": {
+              "description": "Language ids, or \"*\" for every language, of the documents the process formats.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 64,
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1 }
             }
           }
         },

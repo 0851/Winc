@@ -48,8 +48,8 @@ const MAX_METHOD: usize = 100;
 const METHOD_NOT_FOUND: i32 = -32601;
 /// 请求的参数有误时返回的错误码。
 pub(super) const INVALID_PARAMS: i32 = -32602;
-/// 一条 `winc/applyEdit` 中最多的修改数。
-const MAX_EDITS: usize = 1000;
+/// 一条 `winc/applyEdit` 或 `winc/format` 应答中最多的修改数。
+pub(super) const MAX_EDITS: usize = 1000;
 /// 文档标识和版本号的上限，即 `f64` 能精确表示的最大整数。
 pub(super) const MAX_INTEGER: f64 = 9_007_199_254_740_991.0;
 /// 页面标签标题最多保留的字符数。

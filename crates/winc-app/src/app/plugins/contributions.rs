@@ -47,6 +47,8 @@ pub(in crate::app) struct Contributions {
     pub(super) opens: Vec<(String, usize)>,
     /// 获得批准的预览页面，按声明顺序匹配。
     pub(super) previews: Vec<(String, usize)>,
+    /// 声明了格式化文档的代码插件标识，按插件在安装列表中的顺序排列。
+    pub(super) code_formatters: Vec<String>,
     /// 主进程不能使用的代码插件及其原因，键为插件标识。
     pub(super) code_blocked: BTreeMap<String, hidden::Hidden>,
     /// 清单中指向可用页面或主进程动作的键绑定：插件序号、绑定在清单中的序号和目标。
@@ -652,6 +654,9 @@ impl Contributions {
                                 .take(room)
                                 .map(|(i, _)| (plugin.id.clone(), i)),
                         );
+                        if code.formatting.is_some() {
+                            out.code_formatters.push(plugin.id.clone());
+                        }
                         out.code.insert(plugin.id.clone(), code);
                     }
                     Err(blocked) => {
@@ -966,12 +971,16 @@ impl App {
     }
 
     /// 返回插件为语言 `language` 生效的格式化命令条目中的 `formatOnSave`，`path` 决定所在的系统。
+    /// 由代码插件格式化的语言不用格式化命令条目，返回 `None`。
     pub(in crate::app) fn plugin_format_on_save_at(
         &self,
         language: &str,
         path: Option<&Path>,
     ) -> Option<bool> {
         let active = self.contributions()?;
+        if self.code_formatter(language).is_some() {
+            return None;
+        }
         tool_on(&active.format, language, program_platform(path))?
             .0
             .1

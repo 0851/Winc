@@ -15,6 +15,7 @@ mod diffs;
 mod documents;
 mod editor;
 mod events;
+pub(in crate::app) mod format;
 mod host;
 mod language;
 mod lifetime;
@@ -739,6 +740,7 @@ impl App {
             settings: Json::Object(BTreeMap::new()),
             documents: documents.iter().map(|&each| each.to_owned()).collect(),
             completion: None,
+            formatting: None,
         };
         if let Some(plugins) = self.plugins.as_mut() {
             plugins.active.code.insert(plugin.to_owned(), code);
