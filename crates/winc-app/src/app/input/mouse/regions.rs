@@ -263,10 +263,6 @@ impl App {
                 };
                 self.set_named_theme(dark, index);
             }
-            Some(SettingsPart::AppIcon(icon)) => {
-                self.settings.selected = winc_layout::Setting::AppIcon;
-                self.set_app_icon(icon);
-            }
             Some(SettingsPart::Switch(setting)) => {
                 self.settings.selected = setting;
                 self.settings_toggle(setting);

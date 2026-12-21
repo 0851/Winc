@@ -327,9 +327,7 @@ impl App {
             if !permanent {
                 return crate::system::trash_many(paths, trash).into_iter().unzip();
             }
-            let results: Vec<std::io::Result<()>> =
-                paths.iter().map(winc_backend::fs::remove_all).collect();
-            (paths, results)
+            crate::system::remove_many(paths).into_iter().unzip()
         };
         self.file_work(&first, delete, move |app, (paths, results)| {
             app.entries_deleted(paths, results, permanent);

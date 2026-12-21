@@ -335,7 +335,7 @@ pub(super) fn set_menu_icon(entry: &AnyObject, icon: &MenuIcon<'_>) {
 /// 像素绘制。
 ///
 /// 像素数与宽高不符，或创建失败时返回 `None`。
-pub(super) fn icon_image(icon: &MenuIcon<'_>) -> Option<Retained<AnyObject>> {
+fn icon_image(icon: &MenuIcon<'_>) -> Option<Retained<AnyObject>> {
     let (w, h) = (icon.image.width as usize, icon.image.height as usize);
     if icon.image.pixels.len() != w * h {
         return None;

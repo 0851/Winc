@@ -33,7 +33,7 @@ winc-vim = { path = "crates/winc-vim" }
 winc-watch = { path = "crates/winc-watch" }
 
 # CPUI 的渲染层：文字整形、字形光栅化和 CPU 合成。
-cpui-render = "0.4.2"
+cpui-render = "0.4.3"
 # CPUI 的图标集：零依赖的线性图标几何数据。
 cpui-icons = "0.4.1"
 

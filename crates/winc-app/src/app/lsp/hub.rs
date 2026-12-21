@@ -391,6 +391,13 @@ impl Hub {
         }
     }
 
+    /// 更新服务器重启时使用的设置（不立即发送通知；用于重启前重新探测环境）。
+    pub(super) fn set_launch_settings(&mut self, key: &ServerKey, settings: Option<String>) {
+        if let Some(server) = self.servers.get_mut(key) {
+            server.launch.settings = settings;
+        }
+    }
+
     /// 开始关闭 `key`，使用它的窗口和 `by` 都收到解除关联的事件。
     ///
     /// 没有进程时不做操作，返回是否需要由调用方直接启动（要求重新启动时）。

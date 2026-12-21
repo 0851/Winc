@@ -258,8 +258,24 @@ pub fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
 pub fn remove_all(path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
     match locate(path) {
-        None if std::fs::symlink_metadata(path)?.is_dir() => std::fs::remove_dir_all(path),
-        None => std::fs::remove_file(path),
+        None => remove_local_all(path),
         Some(at) => remote::connection(&at.target)?.remove_all(&at.path),
     }
+}
+
+/// 删除本机路径 `path`：目录递归删除，Windows 上指向目录的符号链接与目录联接只删除链接本身。
+fn remove_local_all(path: &Path) -> io::Result<()> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.is_dir() {
+        return std::fs::remove_dir_all(path);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        // 指向目录的符号链接和 NTFS 目录联接须用 `remove_dir` 移除链接本身，不能用 `remove_file`。
+        if meta.file_type().is_symlink_dir() {
+            return std::fs::remove_dir(path);
+        }
+    }
+    std::fs::remove_file(path)
 }

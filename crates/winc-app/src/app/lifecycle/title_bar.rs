@@ -91,11 +91,7 @@ impl App {
             }
             window.set_decorations(!self.window.controls);
             #[cfg(windows)]
-            crate::windows::keep_shadow(
-                window,
-                self.window.corners_supported,
-                self.window.controls,
-            );
+            crate::windows::keep_shadow(window, self.window.controls);
         }
         self.sync_window_corners();
     }

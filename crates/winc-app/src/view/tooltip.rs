@@ -89,7 +89,7 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     let tip = workspace::panel::tooltip(app)
-        .or_else(|| workspace::search_dialog::tooltip(app))
+        .or_else(|| workspace::search_dialog::tooltip(app, frame))
         .or_else(|| git_tip(app))
         .or_else(|| button_tip(app))
         .or_else(|| link_tip(app))
