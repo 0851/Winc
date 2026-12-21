@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { releaseAssets, releasePlatforms, requireFile } from "./collect-assets.mjs";
+import { channelOf } from "./config.mjs";
 import { serverAsset, serverSystems } from "./servers.mjs";
 import { workspaceVersion } from "./version.mjs";
 
@@ -102,9 +103,15 @@ async function main() {
   const tag = value("--tag");
   const sha = value("--sha");
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("--sha must be an immutable Git commit");
+  const publish = args.includes("--publish");
+  const keepNightly = args.includes("--keep-nightly") ? Number(value("--keep-nightly")) : 0;
   const repository = process.env.GH_REPO;
   const directory = value("--dir");
   const version = workspaceVersion(process.cwd());
+  const channel = channelOf(version);
+  if ((publish || keepNightly > 0) && channel !== "nightly") {
+    throw new Error("--publish and --keep-nightly are allowed only for nightly releases");
+  }
   const files = await assembleRelease({ version, tag, directory });
   // A dry run exercises manifest/checksum generation without a GitHub write.
   if (args.includes("--dry-run")) {
@@ -116,7 +123,8 @@ async function main() {
   const commit = JSON.parse(gh(["api", `repos/${repository}/commits/${encodeURIComponent(`refs/tags/${tag}`)}`]));
   if (commit.sha !== sha) throw new Error(`${tag} moved since the build started (${sha} -> ${commit.sha})`);
   const pages = JSON.parse(gh(["api", `repos/${repository}/releases?per_page=100`, "--paginate", "--slurp"]));
-  let release = existingDraft(pages.flat(), tag);
+  const allReleases = pages.flat();
+  let release = existingDraft(allReleases, tag);
   const unexpected = (release?.assets ?? []).filter(({ name }) => !files.includes(name));
   if (unexpected.length) {
     throw new Error(`draft contains assets outside this build; remove or reconcile them before retrying: ${unexpected.map(({ name }) => name).join(", ")}`);
@@ -124,15 +132,34 @@ async function main() {
   if (!release) {
     // The tag already exists and was verified above. An explicit target_commitish
     // can require workflow-write permission, which GITHUB_TOKEN cannot grant.
-    release = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/releases`, "--input", "-"], JSON.stringify({
+    const body = {
       tag_name: tag, name: tag, draft: true,
       prerelease: version.includes("-"), body: releaseNotes(version),
-    })));
+    };
+    release = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/releases`, "--input", "-"], JSON.stringify(body)));
   }
   gh(["release", "upload", tag, ...files.map((name) => join(directory, name)), "--repo", repository, "--clobber"]);
-  console.log(`Draft release ready: ${release.html_url}`);
+  if (publish) {
+    release = JSON.parse(gh(["api", "--method", "PATCH", `repos/${repository}/releases/${release.id}`, "--input", "-"], JSON.stringify({
+      draft: false, prerelease: true, make_latest: "false",
+    })));
+  }
+  if (keepNightly > 0) {
+    const nightlies = allReleases
+      .filter((r) => r.id !== release.id && !r.draft && r.prerelease && /^v\d+\.\d+\.\d+-nightly\.\d+$/.test(r.tag_name))
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+    for (const stale of nightlies.slice(Math.max(0, keepNightly - 1))) {
+      gh(["api", "--method", "DELETE", `repos/${repository}/releases/${stale.id}`]);
+      try {
+        gh(["api", "--method", "DELETE", `repos/${repository}/git/refs/tags/${encodeURIComponent(stale.tag_name)}`]);
+      } catch {
+        // Ignore missing tag if it was already removed.
+      }
+    }
+  }
+  console.log(`${publish ? "Nightly prerelease published" : "Draft release ready"}: ${release.html_url}`);
   if (process.env.GITHUB_STEP_SUMMARY) {
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Draft release: ${release.html_url}\n\nBuilt from ${sha}; uploaded ${files.length} files.\n`);
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${publish ? "Nightly prerelease" : "Draft release"}: ${release.html_url}\n\nBuilt from ${sha}; uploaded ${files.length} files.\n`);
   }
 }
 
