@@ -203,17 +203,6 @@ pub(super) const TOP_LEVEL: &[Field] = &[
             Some(Json::String(theme.to_owned()))
         },
     },
-    Field {
-        key: "appIcon",
-        hint: Hint::String,
-        read: |config, value, name, problems| {
-            config.app_icon = value.as_str().and_then(AppIcon::from_key);
-            if config.app_icon.is_none() {
-                problems.push(t!("config-app-icon-invalid", name = name));
-            }
-        },
-        write: |config| Some(Json::String(config.app_icon?.key().into())),
-    },
     string_field!("lightTheme", light_theme),
     string_field!("darkTheme", dark_theme),
     Field {
