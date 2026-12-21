@@ -73,6 +73,8 @@ pub enum DialogPart {
     CopyAll,
     /// 在编辑器中打开结果。
     OpenInEditor,
+    /// 停止正在进行的搜索，只在搜索途中显示。
+    Stop,
     /// 查询输入框。
     Query,
     /// 查询框右端的「过滤」：显示或隐藏文件掩码。
@@ -123,6 +125,8 @@ pub(crate) struct DialogParts {
     pub dock: Rect,
     pub open_in_editor: Rect,
     pub copy_all: Rect,
+    /// 范围左边的「停止搜索」，没有搜索在进行时宽度为 0。
+    pub stop: Rect,
     /// 范围分段控件的底槽和其中的三段（整个项目、目录、当前文件）。
     pub track: Rect,
     pub scopes: [Rect; 3],
@@ -273,6 +277,8 @@ pub(crate) struct DockParts {
     /// `query` 是查询文字最多能占的区域。
     pub summary: Rect,
     pub query: Rect,
+    /// 搜索选项左边的「停止搜索」，没有搜索在进行时宽度为 0。
+    pub stop: Rect,
     pub options: [Rect; 3],
     pub actions_divider: Rect,
     pub copy_all: Rect,
@@ -621,6 +627,10 @@ impl App {
         }
         let running = d.engine.is_running();
         d.engine.poll();
+        // 还没有结果时显示已搜索的文件数。
+        if running && d.engine.total() == 0 && (d.open || self.docked_search_shown()) {
+            self.request_redraw();
+        }
         self.sync_search_dialog(false);
         // 列表显示在对话框里或辅助栏中时，推算看得到的各行的高亮状态。
         let list = match self.docked_parts() {
@@ -905,6 +915,11 @@ impl App {
             track_w,
             FIELD_H,
         );
+        let stop = if self.search_dialog.engine.is_running() {
+            button(track.x - 8.0)
+        } else {
+            Rect::new(track.x, bar.y, 0.0, 0.0)
+        };
         let mut sx = track.x + 2.0;
         let scopes = widths.map(|sw| {
             let rect = Rect::new(sx, track.y + 2.0, sw, track.h - 4.0);
@@ -963,6 +978,7 @@ impl App {
             dock,
             open_in_editor,
             copy_all,
+            stop,
             track,
             scopes,
             query_row,
@@ -1038,6 +1054,9 @@ impl App {
         if parts.copy_all.contains(x, y) {
             return Some(DialogPart::CopyAll);
         }
+        if parts.stop.contains(x, y) {
+            return Some(DialogPart::Stop);
+        }
         if parts.query_row.contains(x, y) {
             return Some(DialogPart::Query);
         }
@@ -1089,6 +1108,7 @@ impl App {
                 return;
             }
             DialogPart::Close => return self.close_search_dialog(),
+            DialogPart::Stop => self.search_dialog.engine.stop(),
             DialogPart::Title => {
                 self.pointer.drag = Drag::SearchDialog {
                     grab: (x - rect.x, y - rect.y),

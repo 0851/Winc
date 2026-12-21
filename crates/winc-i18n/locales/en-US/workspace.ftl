@@ -140,6 +140,11 @@ workspace-search-mask-apply = Apply file mask
 workspace-search-mask-pause = Pause file mask
 workspace-search-exclude-example = e.g. *.min.js, docs
 workspace-search-searching = Searching…
+workspace-search-searching-scanned = { $files ->
+        [one] { $files } file
+       *[other] { $files } files
+    } searched, searching…
+workspace-search-stopped = Search stopped before finding a match
 workspace-search-scope-project = In Project
 workspace-search-scope-directory = Directory
 workspace-search-scope-file = Current File
@@ -173,6 +178,7 @@ workspace-search-remote-failed = The search on the remote host didn’t finish
 workspace-search-remote-failed-hint = The results are incomplete; search again
 workspace-search-not-utf8 = Not UTF-8 encoded; can’t replace
 workspace-search-tool-refresh = Search again
+workspace-search-tool-stop = Stop searching
 workspace-search-tool-clear = Clear search results
 workspace-search-tool-open-in-editor = Open results in editor
 workspace-search-tool-copy-all = Copy all matching lines

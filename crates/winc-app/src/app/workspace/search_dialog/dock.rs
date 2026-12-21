@@ -248,7 +248,13 @@ impl App {
         let word = square(regex.x - BUTTON_GAP);
         let case = square(word.x - BUTTON_GAP);
         let x = body.x + PICKER_TEXT_X;
-        let query = Rect::new(x, summary.y, (case.x - 12.0 - x).max(0.0), summary.h);
+        let d = &self.search_dialog;
+        let stop = if d.pinned.is_none() && d.engine.is_running() {
+            square(case.x - BUTTON_GAP)
+        } else {
+            Rect::new(case.x, summary.y, 0.0, 0.0)
+        };
+        let query = Rect::new(x, summary.y, (stop.x - 12.0 - x).max(0.0), summary.h);
         let split = (body.x + body.w * 0.55).round();
         // 列表放整数行，第一行与预览的第一行齐平。
         let top = summary.bottom();
@@ -269,6 +275,7 @@ impl App {
         Some(DockParts {
             summary,
             query,
+            stop,
             options: [case, word, regex],
             actions_divider,
             copy_all,
@@ -291,6 +298,9 @@ impl App {
         }
         if dock.copy_all.contains(x, y) {
             return Some(DialogPart::CopyAll);
+        }
+        if dock.stop.contains(x, y) {
+            return Some(DialogPart::Stop);
         }
         let searching = self.search_dialog.pinned.is_none();
         if let Some(i) = (dock.options.iter().position(|r| r.contains(x, y))).filter(|_| searching)
@@ -327,6 +337,10 @@ impl App {
             DialogPart::Option(i) => {
                 let buttons = [PanelButton::Case, PanelButton::Word, PanelButton::Regex];
                 self.toggle_search_dialog_option(buttons[i]);
+                return;
+            }
+            DialogPart::Stop => {
+                self.search_dialog.engine.stop();
                 return;
             }
             DialogPart::CopyAll => {

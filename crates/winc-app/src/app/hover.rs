@@ -243,6 +243,7 @@ impl Hover {
                     workspace::search_dialog::DialogPart::Option(_)
                         | workspace::search_dialog::DialogPart::MaskToggle
                         | workspace::search_dialog::DialogPart::Dock
+                        | workspace::search_dialog::DialogPart::Stop
                         | workspace::search_dialog::DialogPart::CopyAll
                         | workspace::search_dialog::DialogPart::OpenInEditor
                         | workspace::search_dialog::DialogPart::Close
@@ -250,6 +251,7 @@ impl Hover {
                 )
                 | Hover::SearchDock(
                     workspace::search_dialog::DialogPart::Option(_)
+                        | workspace::search_dialog::DialogPart::Stop
                         | workspace::search_dialog::DialogPart::CopyAll
                         | workspace::search_dialog::DialogPart::OpenInEditor
                 )
