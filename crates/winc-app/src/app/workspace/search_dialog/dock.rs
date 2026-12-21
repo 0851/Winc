@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// 复制或导出一次列表时从磁盘读取的内容。
+#[derive(Default)]
+struct DiskLines<'a> {
+    /// 最近读取的文件和它的各行，没有读取成功时没有行。
+    path: Option<&'a std::path::Path>,
+    lines: Vec<String>,
+    /// 累计读取的字节数。
+    read: u64,
+}
+
 impl App {
     /// 返回正在显示的结果列表的区域、滚动量和全部行的高度，供滚动条使用；对话框和辅助栏的
     /// 「搜索」标签都没有显示时返回 `None`。
@@ -443,46 +453,46 @@ impl App {
         self.line_text(&place.path, place.line)
     }
 
-    fn collect_docked_places_lines(&self) -> String {
+    /// 同 [`App::place_line_text`]，从磁盘读取的文件按行缓存在 `disk` 中：同一文件相邻的各条只读
+    /// 一次，单个文件或累计读取超过上限时返回 `None`。
+    fn export_place_line<'a>(&self, place: &'a Place, disk: &mut DiskLines<'a>) -> Option<String> {
         use crate::app::workspace::global::{EXPORT_MAX_FILE_BYTES, EXPORT_MAX_TOTAL_BYTES};
+        let path = place.path.as_path();
+        if path.as_os_str().is_empty() || self.result_document(path).is_some() {
+            return self.place_line_text(place);
+        }
+        if disk.path != Some(path) {
+            let left = EXPORT_MAX_TOTAL_BYTES - disk.read;
+            disk.path = Some(path);
+            disk.lines = (!winc_backend::is_remote(path))
+                .then(|| winc_backend::fs::metadata(path).ok())
+                .flatten()
+                .filter(|m| m.len <= EXPORT_MAX_FILE_BYTES.min(left))
+                .and_then(|m| {
+                    let bytes = winc_backend::fs::read(path).ok()?;
+                    disk.read += m.len;
+                    let (decoded, _) = winc_editor::encoding::decode_unknown(&bytes);
+                    Some(decoded.lines().map(str::to_owned).collect())
+                })
+                .unwrap_or_default();
+        }
+        disk.lines.get(place.line).cloned()
+    }
 
+    fn collect_docked_places_lines(&self) -> String {
         let Some(places) = self.search_dialog.places.as_ref() else {
             return String::new();
         };
         let mut out = String::new();
         let mut last: Option<(&std::path::Path, usize)> = None;
-        let mut budget = EXPORT_MAX_TOTAL_BYTES;
-        let mut cached: Option<(&std::path::Path, Option<Vec<String>>)> = None;
+        let mut disk = DiskLines::default();
         for place in &places.items {
             if last == Some((place.path.as_path(), place.line)) {
                 continue;
             }
             last = Some((place.path.as_path(), place.line));
-            let text = if place.path.as_os_str().is_empty()
-                || self.result_document(&place.path).is_some()
-            {
-                self.place_line_text(place)
-            } else {
-                let path = place.path.as_path();
-                if cached.as_ref().is_none_or(|(p, _)| *p != path) {
-                    let lines = (!winc_backend::is_remote(path))
-                        .then(|| winc_backend::fs::metadata(path).ok())
-                        .flatten()
-                        .filter(|m| m.len <= EXPORT_MAX_FILE_BYTES && m.len <= budget)
-                        .and_then(|m| {
-                            let bytes = winc_backend::fs::read(path).ok()?;
-                            budget = budget.saturating_sub(m.len);
-                            let (decoded, _) = winc_editor::encoding::decode_unknown(&bytes);
-                            Some(decoded.lines().map(str::to_owned).collect())
-                        });
-                    cached = Some((path, lines));
-                }
-                cached
-                    .as_ref()
-                    .and_then(|(_, lines)| lines.as_ref())
-                    .and_then(|lines| lines.get(place.line).cloned())
-            }
-            .unwrap_or_else(|| place.preview.clone());
+            let text =
+                (self.export_place_line(place, &mut disk)).unwrap_or_else(|| place.preview.clone());
             if !out.is_empty() {
                 out.push('\n');
             }
@@ -506,6 +516,7 @@ impl App {
         targets.push(None);
         let mut last_path: Option<&std::path::Path> = None;
         let mut last_line: Option<(&std::path::Path, usize)> = None;
+        let mut disk = DiskLines::default();
         let untitled = self
             .search_dialog
             .pinned_bookmarks
@@ -537,7 +548,7 @@ impl App {
                 }));
                 last_path = Some(place.path.as_path());
             }
-            let full = self.place_line_text(place);
+            let full = self.export_place_line(place, &mut disk);
             let text = full.as_deref().unwrap_or(&place.preview);
             let prefix = format!("  {:>4}: ", place.line + 1);
             let _ = writeln!(out, "{prefix}{text}");
