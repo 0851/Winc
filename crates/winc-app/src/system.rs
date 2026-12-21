@@ -287,29 +287,13 @@ pub fn move_to_trash(path: &Path) -> io::Result<()> {
 /// 批量永久删除 `paths` 中的各项：返回与 `paths` 顺序一致的结果。
 ///
 /// Windows 上位于 WSL 发行版中的路径按发行版分组后在发行版内批量删除，避开文件共享无法删除
-/// Linux 符号链接的问题，同时减少跨系统往返；其余路径经 `winc_backend::fs::remove_all` 删除。
+/// Linux 符号链接的问题，同时减少跨系统往返。其余路径经 `winc_backend::fs::remove_all` 删除。
 pub fn remove_many(paths: Vec<std::path::PathBuf>) -> Vec<(std::path::PathBuf, io::Result<()>)> {
-    remove_many_with(
-        paths,
-        cfg!(windows),
-        winc_editor::wsl::remove_entries,
-        |path| winc_backend::fs::remove_all(path),
-    )
-}
-
-/// [`remove_many`] 的可测试实现：`windows` 为真时按发行版分组调用 `remove_wsl`，其余调用
-/// `remove_other`，并按输入顺序返回结果。
-fn remove_many_with(
-    paths: Vec<std::path::PathBuf>,
-    windows: bool,
-    mut remove_wsl: impl FnMut(&str, &[String]) -> Vec<io::Result<()>>,
-    mut remove_other: impl FnMut(&Path) -> io::Result<()>,
-) -> Vec<(std::path::PathBuf, io::Result<()>)> {
-    if !windows {
+    if !cfg!(windows) {
         return paths
             .into_iter()
             .map(|path| {
-                let result = remove_other(&path);
+                let result = winc_backend::fs::remove_all(&path);
                 (path, result)
             })
             .collect();
@@ -329,12 +313,12 @@ fn remove_many_with(
                 None => wsl_groups.push((place.distro, vec![(index, place.path)])),
             }
         } else {
-            outcomes[index] = Some(remove_other(path));
+            outcomes[index] = Some(winc_backend::fs::remove_all(path));
         }
     }
     for (distro, group) in wsl_groups {
         let linux_paths: Vec<String> = group.iter().map(|(_, p)| p.clone()).collect();
-        let batch = remove_wsl(&distro, &linux_paths);
+        let batch = winc_editor::wsl::remove_entries(&distro, &linux_paths);
         for ((index, _), result) in group.into_iter().zip(batch) {
             outcomes[index] = Some(result);
         }

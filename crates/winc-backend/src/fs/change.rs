@@ -271,15 +271,9 @@ fn remove_local_all(path: &Path) -> io::Result<()> {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::fs::{FileTypeExt, MetadataExt};
-        // Windows 上指向目录的符号链接和 NTFS 目录联接带有目录与重解析点属性，
-        // 须用 `remove_dir` 移除链接本身，不能用 `remove_file`。
-        const DIRECTORY: u32 = 0x10;
-        const REPARSE_POINT: u32 = 0x400;
-        let attrs = meta.file_attributes();
-        if meta.file_type().is_symlink_dir()
-            || (attrs & DIRECTORY != 0 && attrs & REPARSE_POINT != 0)
-        {
+        use std::os::windows::fs::FileTypeExt;
+        // 指向目录的符号链接和 NTFS 目录联接须用 `remove_dir` 移除链接本身，不能用 `remove_file`。
+        if meta.file_type().is_symlink_dir() {
             return std::fs::remove_dir(path);
         }
     }

@@ -503,7 +503,7 @@ pub(crate) fn copy_entries(
 /// 在发行版 `distro` 内逐项删除 `paths`（发行版内的绝对路径）：文件和符号链接删除其本身，
 /// 目录连同其中的全部内容一起删除。不可恢复。
 ///
-/// 返回与 `paths` 一一对应的结果；某一项删除失败时其余各项仍然删除。经 Windows 的文件共享
+/// 返回与 `paths` 一一对应的结果。某一项删除失败时其余各项仍然删除。经 Windows 的文件共享
 /// （`\\wsl.localhost`）删除发行版中的符号链接会失败，且目录树很大时往返开销极高，因此直接
 /// 在发行版内批量删除。
 pub fn remove_entries(distro: &str, paths: &[String]) -> Vec<std::io::Result<()>> {

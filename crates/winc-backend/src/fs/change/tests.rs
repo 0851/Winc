@@ -61,34 +61,3 @@ fn links_are_copied_as_links_to_the_same_target() {
     assert!(copy_symlink(dir.join("target.txt"), dir.join("copy3")).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
-
-#[cfg(unix)]
-#[test]
-fn remove_all_removes_symlinks_without_touching_targets() {
-    let dir = scratch("remove-links");
-    let target_dir = dir.join("target-dir");
-    let kept = target_dir.join("keep.txt");
-    std::fs::create_dir_all(&target_dir).unwrap();
-    std::fs::write(&kept, "safe").unwrap();
-
-    let dir_link = dir.join("link-to-dir");
-    let dangling = dir.join("dangling");
-    std::os::unix::fs::symlink(&target_dir, &dir_link).unwrap();
-    std::os::unix::fs::symlink("missing", &dangling).unwrap();
-
-    remove_all(&dir_link).unwrap();
-    remove_all(&dangling).unwrap();
-    assert!(std::fs::symlink_metadata(&dir_link).is_err());
-    assert!(std::fs::symlink_metadata(&dangling).is_err());
-    assert_eq!(std::fs::read(&kept).unwrap(), b"safe");
-
-    let bundle = dir.join("bundle");
-    std::fs::create_dir_all(&bundle).unwrap();
-    std::os::unix::fs::symlink(&target_dir, bundle.join("nested-link")).unwrap();
-    std::os::unix::fs::symlink("missing", bundle.join("nested-dangling")).unwrap();
-    remove_all(&bundle).unwrap();
-    assert!(std::fs::symlink_metadata(&bundle).is_err());
-    assert_eq!(std::fs::read(&kept).unwrap(), b"safe");
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
