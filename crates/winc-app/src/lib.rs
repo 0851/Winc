@@ -172,7 +172,8 @@ pub fn run() {
     drop(source);
     app::install_extension_languages(&config);
     app::remote::hosts::install(&config);
-    for problem in &problems {
+    // 语言可能由插件提供的问题等插件加载后再判断。
+    for problem in problems.iter().filter(|p| p.language.is_none()) {
         eprintln!("winc: {problem}");
     }
 

@@ -769,6 +769,7 @@ impl App {
             self.settings.plugin_md_layout = None;
             self.sync_plugin_page();
         }
+        self.refresh_config_languages();
         let selected = self.settings.selected;
         let missing = match selected {
             Setting::Plugin(index) => index >= self.settings.listed.plugins,
