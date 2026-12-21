@@ -40,15 +40,25 @@ const ROW_INSET: f32 = 6.0;
 const TEXT_X: f32 = SIDE - ROW_INSET + crate::app::PICKER_ICON_X;
 /// 关闭按钮里叉的边长（逻辑像素）。
 pub(crate) const CLOSE_MARK: f32 = 7.0;
-/// 范围分段控件中一段的宽度（逻辑像素）。
-const SEGMENT_W: f32 = 72.0;
+/// 范围分段控件中一段的最小宽度与左右内边距（逻辑像素）。
+const SEGMENT_MIN_W: f32 = 52.0;
+const SEGMENT_PAD: f32 = 10.0;
+
+/// 范围分段控件三段的文案（整个项目、目录、当前文件）。
+pub(crate) fn search_scope_labels() -> [&'static str; 3] {
+    [
+        winc_i18n::t!("workspace-search-scope-project"),
+        winc_i18n::t!("workspace-search-scope-directory"),
+        winc_i18n::t!("workspace-search-scope-file"),
+    ]
+}
 /// 预览区上下的留白（逻辑像素）。
 pub(crate) const PREVIEW_PAD: f32 = 4.0;
 /// 边缘上可以拖动改变大小的宽度（逻辑像素）。
 const EDGE: f32 = 6.0;
 /// 对话框的默认大小和最小大小（逻辑像素）。
 const DEFAULT_SIZE: (f32, f32) = (760.0, 600.0);
-const MIN_SIZE: (f32, f32) = (480.0, 360.0);
+const MIN_SIZE: (f32, f32) = (520.0, 360.0);
 
 /// 对话框中可以点击的部位。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -616,7 +626,7 @@ impl App {
             _ => self
                 .search_dialog
                 .open
-                .then(|| self.search_dialog_parts().list.list),
+                .then(|| self.search_dialog_body_parts().list.list),
         };
         if let Some(list) = list {
             self.advance_row_states(list.h);
@@ -811,6 +821,21 @@ impl App {
     /// 里叉的右边；输入的文字、列表和预览的图标在它往里的同一列（[`TEXT_X`]）。顶边到标题行、
     /// 标题行到输入框、输入框到列表都隔 [`INSET`]。
     pub(crate) fn search_dialog_parts(&self) -> DialogParts {
+        let fonts = self.fonts();
+        let font = cpui_render::Font::ui(self.fonts.ui_small);
+        self.search_dialog_parts_with(|label| fonts.measure(font, label))
+    }
+
+    /// 仅读取不依赖范围分段宽度的区域（列表、预览等），避免重复测量文字或在绘制帧内借用字体系统。
+    pub(super) fn search_dialog_body_parts(&self) -> DialogParts {
+        self.search_dialog_parts_with(|_| 0.0)
+    }
+
+    /// 用调用方提供的文字测量函数计算对话框各部件的位置（绘制帧内须经 `frame.measure` 测量）。
+    pub(crate) fn search_dialog_parts_with(
+        &self,
+        mut measure: impl FnMut(&str) -> f32,
+    ) -> DialogParts {
         use crate::app::PICKER_PAD;
         use winc_theme::{BUTTON, BUTTON_GAP, DIALOG_GAP};
         let card = self.search_dialog_rect();
@@ -833,18 +858,30 @@ impl App {
         let dock = button(close.x - BUTTON_GAP);
         let open_in_editor = button(dock.x - BUTTON_GAP);
         let copy_all = button(open_in_editor.x - BUTTON_GAP);
-        let track_w = SEGMENT_W * 3.0 + 4.0;
+        let mut widths = search_scope_labels().map(|label| {
+            (measure(label) + SEGMENT_PAD * 2.0)
+                .ceil()
+                .max(SEGMENT_MIN_W)
+        });
+        let max_inner = (copy_all.x - 8.0 - (card.x + SIDE) - 4.0).max(0.0);
+        let sum: f32 = widths.iter().sum();
+        if sum > max_inner && sum > 0.0 {
+            let scale = max_inner / sum;
+            widths = widths.map(|sw| (sw * scale).floor());
+        }
+        let track_w = widths.iter().sum::<f32>() + 4.0;
         let track = Rect::new(
             copy_all.x - 8.0 - track_w,
             bar.y + (bar.h - FIELD_H) / 2.0,
             track_w,
             FIELD_H,
         );
-        let segment = |i: f32| {
-            let x = track.x + 2.0 + i * SEGMENT_W;
-            Rect::new(x, track.y + 2.0, SEGMENT_W, track.h - 4.0)
-        };
-        let scopes = [segment(0.0), segment(1.0), segment(2.0)];
+        let mut sx = track.x + 2.0;
+        let scopes = widths.map(|sw| {
+            let rect = Rect::new(sx, track.y + 2.0, sw, track.h - 4.0);
+            sx += sw;
+            rect
+        });
 
         // 查询框内靠右依次是三个开关和「过滤」，都是正方形。
         let query_row = Rect::new(x, bar.bottom() + DIALOG_GAP, w, FIELD_H);
@@ -915,7 +952,7 @@ impl App {
         let dialog = self
             .search_dialog
             .open
-            .then(|| self.search_dialog_parts().preview.h);
+            .then(|| self.search_dialog_body_parts().preview.h);
         let dock = self.docked_parts().map(|dock| dock.preview.h);
         let h = dialog.into_iter().chain(dock).fold(0.0, f32::max) - 2.0 * PREVIEW_PAD;
         // 最后一行可能只露出一部分，也要取来（见 `draw_context`）。
