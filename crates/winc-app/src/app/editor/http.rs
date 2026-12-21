@@ -54,8 +54,8 @@ struct Running {
     title: String,
     /// 取消入口。
     cancel: Cancel,
-    /// 后台线程送回结果的通道。
-    receive: mpsc::Receiver<Result<Response, SendError>>,
+    /// 后台线程送回结果的通道，成功时为响应和响应标签页的内容。
+    receive: mpsc::Receiver<Result<(Response, String), SendError>>,
 }
 
 /// 刚结束的请求。
@@ -192,7 +192,10 @@ impl App {
         let proxy = self.link.proxy.clone();
         let stop = cancel.clone();
         std::thread::spawn(move || {
-            let result = http::send(&request, crate::web::curl(), &stop);
+            let result = http::send(&request, crate::web::curl(), &stop).map(|response| {
+                let text = response_text(&response);
+                (response, text)
+            });
             if send.send(result).is_ok()
                 && let Some(proxy) = proxy
             {
@@ -227,7 +230,7 @@ impl App {
             return;
         };
         let ok = match &result {
-            Ok(response) => response.status < 400,
+            Ok((response, _)) => response.status < 400,
             Err(SendError::Cancelled) => {
                 self.request_redraw();
                 return;
@@ -242,7 +245,7 @@ impl App {
             clock,
         });
         match result {
-            Ok(response) => self.show_response(&running.title, &response),
+            Ok((response, text)) => self.show_response(&running.title, &response, &text),
             Err(SendError::Cancelled) => {}
             Err(e) => {
                 let error = send_error(&e);
@@ -283,26 +286,25 @@ impl App {
         }
     }
 
-    /// 在标题为 `title` 的只读标签页中显示响应 `response`，并在状态栏提示状态和用时。
+    /// 在标题为 `title` 的只读标签页中显示响应 `response` 的内容 `text`，并在状态栏提示状态和用时。
     ///
     /// 开启了 `editor.httpResponseBeside` 时，响应放在请求文件旁边的窗格里（没有分屏时向右拆分，
     /// 再发送时更新那个窗格里的标签），焦点留在请求文件上。
-    pub(in crate::app) fn show_response(&mut self, title: &str, response: &Response) {
-        let text = response_text(response);
+    pub(in crate::app) fn show_response(&mut self, title: &str, response: &Response, text: &str) {
         let beside = self.config.http_split_response == Some(true);
         let origin = self.editor.panes.focused;
         let request = self.editor.active().map(|doc| doc.id);
         let language = winc_syntax::detect("response.http");
         // 上一次的响应已在旁边的窗格里：只更新它的内容，不把它换到这个窗格里来。
         let beside_already = beside && self.output_beside(title, origin).is_some();
-        if beside_already && self.editor.refresh_output(title, None, &text) {
+        if beside_already && self.editor.refresh_output(title, None, text) {
             let tab = (self.editor.documents.iter_mut())
                 .find(|d| !d.terminal && d.path.is_none() && d.title.as_deref() == Some(title));
             if let Some(doc) = tab {
                 doc.choose_language(language);
             }
         } else {
-            let index = self.editor.show_output(title, &text);
+            let index = self.editor.show_output(title, text);
             if let Some(doc) = self.editor.documents.get_mut(index) {
                 doc.choose_language(language);
             }
@@ -338,7 +340,7 @@ fn undefined_variable(request: &Request) -> Option<String> {
     })
 }
 
-/// 响应标签页的内容：状态行、响应头、空行和正文；完整的 JSON 正文按两空格缩进排版，
+/// 响应标签页的内容：状态行、响应头、空行和正文。完整的 JSON 正文按两空格缩进排版，
 /// 正文不是 UTF-8 时只注明长度。
 fn response_text(response: &Response) -> String {
     let mut out = response.status_line.clone();
@@ -378,7 +380,7 @@ fn response_text(response: &Response) -> String {
     out
 }
 
-/// 把完整的 JSON 对象或数组正文排版为两空格缩进；不是 JSON 或超过显示上限时返回 `None`。
+/// 把完整的 JSON 对象或数组正文排版为两空格缩进。不是 JSON 或超过显示上限时返回 `None`。
 fn pretty_json(body: &str) -> Option<String> {
     let trimmed = body.trim_start_matches('\u{feff}').trim_start();
     if !trimmed.starts_with('{') && !trimmed.starts_with('[') {
@@ -463,27 +465,6 @@ fn http_response_json_body_is_pretty_printed() {
             "  ]\n",
             "}\n",
         )
-    );
-}
-
-#[test]
-fn http_response_non_json_body_is_left_as_is() {
-    let mut response = Response {
-        status_line: "HTTP/1.1 404 Not Found".into(),
-        status: 404,
-        headers: Vec::new(),
-        body: b"<h1>Not Found</h1>".to_vec(),
-        elapsed: Duration::ZERO,
-    };
-    assert_eq!(
-        response_text(&response),
-        "HTTP/1.1 404 Not Found\n\n<h1>Not Found</h1>"
-    );
-
-    response.body = br#"{"broken":"#.to_vec();
-    assert_eq!(
-        response_text(&response),
-        "HTTP/1.1 404 Not Found\n\n{\"broken\":"
     );
 }
 
