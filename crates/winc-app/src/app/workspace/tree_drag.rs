@@ -222,13 +222,11 @@ impl App {
         }
 
         let (x, y) = self.pointer.mouse;
-        if self.terminal_dock_at(x, y).is_some() {
+        if let Some(group) = self.terminal_drop_group(x, y) {
             // 拖进终端：插入路径，不移动文件。
-            if let Some(group) = self.terminal_drop_group(x, y) {
-                for path in &drag.paths {
-                    self.drop_path_on_terminal(group, path);
-                }
-            }
+            self.drop_paths_on_terminal(group, x, y, &drag.paths);
+        } else if self.terminal_dock_at(x, y).is_some() {
+            // 终端面板中没有终端的位置：不处理。
         } else if self.drop_paths_on_markdown(&drag.paths, x, y) {
             // 拖进 Markdown 编辑区：已在落点处插入相对路径引用，不移动文件。
         } else if self.pointer.modifiers.alt_key() {

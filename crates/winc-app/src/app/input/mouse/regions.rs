@@ -539,7 +539,9 @@ impl App {
             if let Some(focus) = self.field_at(x, y) {
                 self.set_focus(focus);
                 self.click_field(x, y);
-            } else if let Some(target) = hit(&self.hits.commit, x, y) {
+            } else if let Some(target) = hit(&self.hits.commit, x, y)
+                && !self.begin_commit_drag(target)
+            {
                 self.press_commit(target);
             }
             self.request_redraw();
