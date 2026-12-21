@@ -105,6 +105,23 @@ fn delayed_auto_save_restarts_only_after_a_change() {
     assert_eq!(app.auto_save_tick(second), None);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "ab");
     assert_eq!(app.auto_save_tick(second), None);
+
+    // 无法自动保存的文档（如未命名草稿）尝试过一次后不再重复排定；其他文档手动保存回到该集合时
+    // 同样取消到期时间。
+    app.new_file();
+    app.run(Command::Insert("draft".into()));
+    let untitled_due = app.auto_save_tick(second).unwrap();
+    assert_eq!(app.auto_save_tick(untitled_due), None);
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert_eq!(app.auto_save_tick(untitled_due + (first - now)), None);
+
+    app.activate_tab(0);
+    app.run(Command::Insert("c".into()));
+    let after = untitled_due + (first - now);
+    assert!(app.auto_save_tick(after).is_some());
+    app.save_active();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "abc");
+    assert_eq!(app.auto_save_tick(after), None);
 }
 
 /// 正在询问要不要保存时不自动保存：否则选「不保存」之前修改已经写入磁盘。
