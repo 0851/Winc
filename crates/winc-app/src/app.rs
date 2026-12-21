@@ -68,6 +68,7 @@ pub(crate) use input::context_menu::{
 pub use input::context_menu::{ContextMenu, MenuButton, MenuCommand};
 pub use input::palette::palette;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertPart, AlertParts, InAppAlert};
+pub(crate) use lifecycle::appearance::FontPreview;
 #[cfg(windows)]
 pub(crate) use lifecycle::appearance::windows_desktop_text_settings;
 use lifecycle::appearance::{

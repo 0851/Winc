@@ -12,6 +12,36 @@ pub(crate) struct AppearanceState {
     pub(crate) themes_edited_at: Option<Instant>,
     /// 窗口背景图的状态。
     pub(crate) wallpaper: super::wallpaper::WallpaperState,
+    pub(crate) font_preview: std::sync::Mutex<Option<FontPreview>>,
+}
+
+#[derive(Default)]
+pub(crate) struct FontPreview {
+    fonts: Vec<(String, cpui_render::OutlineFonts)>,
+}
+
+impl FontPreview {
+    const CAP: usize = 32;
+
+    pub(crate) fn glyphs_for(&mut self, family: &str) -> &cpui_render::OutlineFonts {
+        let at = match self.fonts.iter().position(|(name, _)| name == family) {
+            Some(at) if at + 1 == self.fonts.len() => at,
+            Some(at) => {
+                let entry = self.fonts.remove(at);
+                self.fonts.push(entry);
+                self.fonts.len() - 1
+            }
+            None => {
+                if self.fonts.len() >= Self::CAP {
+                    self.fonts.remove(0);
+                }
+                self.fonts
+                    .push((family.to_owned(), cpui_render::OutlineFonts::new()));
+                self.fonts.len() - 1
+            }
+        };
+        &self.fonts[at].1
+    }
 }
 
 /// 独立设置窗口在 100% 缩放下的最小尺寸（逻辑像素）。

@@ -4,12 +4,13 @@
 
 use super::popover::{edge_above, edge_below, rule_y, text_box};
 use super::*;
+use crate::app::FontPreview;
 use crate::app::{
     CHECK_COLUMN, GRID_COLS, ICON_COLUMN, MenuIcon, POPUP_PAD, PopupCell, PopupLevel, PopupMenu,
     PopupRow,
 };
 use crate::icons::Direction;
-use winc_preview::svg::Glyphs;
+use cpui_render::{FontSpec, OutlineFont};
 use zeno::Command;
 
 /// 一行的高度（逻辑像素）。
@@ -56,6 +57,10 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         .as_mut()
         .and_then(|menu| menu.popup.take())
     else {
+        *app.appearance
+            .font_preview
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         return;
     };
     let window = app.layout.window;
@@ -232,16 +237,8 @@ fn measure(
                 w = w.max(grid_width());
                 continue;
             }
-            PopupRow::Item {
-                label, key, font, ..
-            } => {
-                let title = match font {
-                    Some(family) => {
-                        let glyphs = crate::app::preview::images::system_glyphs();
-                        preview_width(glyphs.as_ref(), family, &label.title, size)
-                    }
-                    None => frame.measure(Font::ui(size), &label.title),
-                };
+            PopupRow::Item { label, key, .. } => {
+                let title = frame.measure(Font::ui(size), &label.title);
                 let subtitle = label
                     .subtitle
                     .as_deref()
@@ -522,17 +519,23 @@ fn draw_level(
             icons::chevron(frame, (right - 3.0, cy), 6.0, Direction::Right, dim, clip);
             room -= KEY_GAP / 2.0;
         }
-        match preview {
+        match preview.filter(|_| hovered) {
             Some(family) => {
-                let glyphs = crate::app::preview::images::system_glyphs();
-                let glyphs = glyphs.as_ref();
-                let title = fit_preview(glyphs, family, title, app.fonts.ui, room.max(0.0));
-                let families = [family.to_owned()];
-                let metrics = glyphs.metrics(&families, 400, false);
+                let mut locked = app
+                    .appearance
+                    .font_preview
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let fonts = locked
+                    .get_or_insert_with(FontPreview::default)
+                    .glyphs_for(family);
+                let title = fit_preview(fonts, family, title, app.fonts.ui, room.max(0.0));
+                let specs = [FontSpec::Name(family.to_owned())];
+                let metrics = fonts.metrics(OutlineFont::new(&specs));
                 let half = (metrics.ascent - metrics.descent) / 2.0 * app.fonts.ui;
                 let baseline = title_row.y + title_row.h / 2.0 + half;
                 let (path, _) =
-                    preview_path(glyphs, family, &title, app.fonts.ui, (text_x, baseline));
+                    preview_path(fonts, family, &title, app.fonts.ui, (text_x, baseline));
                 frame.fill_path(&path, cpui_render::FillRule::NonZero, ink, clip);
             }
             None => {
@@ -550,28 +553,17 @@ fn draw_level(
     grid_tip
 }
 
-fn preview_width(glyphs: &dyn Glyphs, family: &str, text: &str, size: f32) -> f32 {
-    let families = [family.to_owned()];
-    text.chars()
-        .map(|c| {
-            glyphs
-                .glyph(&families, 400, false, c)
-                .map_or(size / 2.0, |g| g.advance * size)
-        })
-        .sum()
-}
-
 fn fit_preview<'a>(
-    glyphs: &dyn Glyphs,
+    fonts: &cpui_render::OutlineFonts,
     family: &str,
     text: &'a str,
     size: f32,
     max: f32,
 ) -> Cow<'a, str> {
-    let families = [family.to_owned()];
+    let specs = [FontSpec::Name(family.to_owned())];
     let advance = |c: char| {
-        glyphs
-            .glyph(&families, 400, false, c)
+        fonts
+            .glyph(OutlineFont::new(&specs), c)
             .map_or(size / 2.0, |g| g.advance * size)
     };
     if text.chars().map(advance).sum::<f32>() <= max {
@@ -591,17 +583,17 @@ fn fit_preview<'a>(
 }
 
 fn preview_path(
-    glyphs: &dyn Glyphs,
+    fonts: &cpui_render::OutlineFonts,
     family: &str,
     text: &str,
     size: f32,
     (x, baseline): (f32, f32),
 ) -> (cpui_render::Path, f32) {
-    let families = [family.to_owned()];
+    let specs = [FontSpec::Name(family.to_owned())];
     let mut path = cpui_render::Path::new();
     let mut pen = x;
     for c in text.chars() {
-        let Some(glyph) = glyphs.glyph(&families, 400, false, c) else {
+        let Some(glyph) = fonts.glyph(OutlineFont::new(&specs), c) else {
             pen += size / 2.0;
             continue;
         };
