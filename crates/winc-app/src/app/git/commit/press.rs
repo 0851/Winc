@@ -252,16 +252,11 @@ impl App {
                     self.open_path(&path);
                     self.set_focus(Focus::Editor);
                 } else {
-                    // 勾选式且存在自定义变更列表时，按住拖动可将文件移至其他列表；
-                    // 按在多选中的某一行上时暂缓缩窄选区，松开未拖动再按单击选中。
-                    let deferred = !conflicted && self.begin_commit_drag(i, row);
-                    if !deferred {
-                        self.set_commit_cursor(&path, row);
-                        if preview {
-                            self.remember_conflict_preview(path.clone());
-                        }
-                        self.select_commit_file(path);
+                    self.set_commit_cursor(&path, row);
+                    if preview {
+                        self.remember_conflict_preview(path.clone());
                     }
+                    self.select_commit_file(path);
                 }
             }
             CommitTarget::Sticky(row, level) => {

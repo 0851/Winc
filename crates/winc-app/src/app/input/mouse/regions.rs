@@ -263,10 +263,6 @@ impl App {
                 };
                 self.set_named_theme(dark, index);
             }
-            Some(SettingsPart::AppIcon(icon)) => {
-                self.settings.selected = winc_layout::Setting::AppIcon;
-                self.set_app_icon(icon);
-            }
             Some(SettingsPart::Switch(setting)) => {
                 self.settings.selected = setting;
                 self.settings_toggle(setting);
@@ -543,7 +539,9 @@ impl App {
             if let Some(focus) = self.field_at(x, y) {
                 self.set_focus(focus);
                 self.click_field(x, y);
-            } else if let Some(target) = hit(&self.hits.commit, x, y) {
+            } else if let Some(target) = hit(&self.hits.commit, x, y)
+                && !self.begin_commit_drag(target)
+            {
                 self.press_commit(target);
             }
             self.request_redraw();

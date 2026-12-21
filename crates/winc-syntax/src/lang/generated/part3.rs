@@ -419,6 +419,23 @@ pub(in crate::lang) static PYTHON: Language = Language {
     ..crate::lang::DEFAULT
 };
 
+/// `qml` 的元数据。
+pub(in crate::lang) static QML: Language = Language {
+    id: "qml",
+    name: "QML",
+    extensions: &["qml", "qmltypes", "qmlproject"],
+    interpreters: &["qml", "qmlscene"],
+    limn: Some(limn::lang::qml),
+    capitalized_types: true,
+    line_comments: &["//"],
+    block_comments: &[("/*", "*/")],
+    single_quote_string: true,
+    backtick_string: true,
+    name_chars: &['$'],
+    indent_after: &['{', '(', '['],
+    ..crate::lang::DEFAULT
+};
+
 /// `r` 的元数据。
 pub(in crate::lang) static R: Language = Language {
     id: "r",
@@ -478,20 +495,5 @@ pub(in crate::lang) static RUBY: Language = Language {
     name_suffixes: &['?', '!'],
     indent_after: &['{', '(', '['],
     indent_unit: "  ",
-    ..crate::lang::DEFAULT
-};
-
-/// `rust` 的元数据。
-pub(in crate::lang) static RUST: Language = Language {
-    id: "rust",
-    name: "Rust",
-    extensions: &["rs"],
-    limn: Some(limn::lang::rs),
-    capitalized_types: true,
-    line_comments: &["//"],
-    block_comments: &[("/*", "*/")],
-    nested_comments: true,
-    string_prefixes: &["b", "r", "br", "c", "cr"],
-    indent_after: &['{', '(', '['],
     ..crate::lang::DEFAULT
 };
