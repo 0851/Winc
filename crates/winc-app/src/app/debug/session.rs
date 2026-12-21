@@ -909,7 +909,7 @@ impl App {
             self.request_redraw();
             return;
         }
-        self.open_path_then(&path, move |app| {
+        self.open_debug_path_then(&path, move |app| {
             if app.debug.visit != visit {
                 return;
             }
