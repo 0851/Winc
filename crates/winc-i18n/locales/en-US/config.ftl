@@ -35,7 +35,6 @@ config-debug-draft-invalid = .winc/run.json has errors. Fix them and try again
 ## Problems with setting values.
 
 config-theme-invalid = { $name } must be auto, dark, or light; ignored
-config-app-icon-invalid = { $name } is not a known app icon and was ignored
 config-window-color-invalid = { $name } must be a #RRGGBB color and was ignored
 config-render-whitespace-invalid = { $name } must be none, boundary, selection, leading, trailing, or all; ignored
 config-bracket-guides-invalid = { $name } must be false, true, or "active"; ignored

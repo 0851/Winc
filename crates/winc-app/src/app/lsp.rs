@@ -392,7 +392,7 @@ impl App {
             let launch = hub::Launch {
                 shell: self.format.formatter.shell().clone(),
                 proxy: self.link.proxy.clone(),
-                settings: configured::settings_of(&self.config.lsp_servers, key),
+                settings: self.lsp_settings_for(key),
                 project_scope: if document.is_some() {
                     project_scope.clone()
                 } else {
@@ -419,15 +419,20 @@ impl App {
     ///
     /// 服务器由各窗口共用，使用它的其他窗口同样解除关联。
     pub(super) fn stop_lsp(&mut self, key: &ServerKey, restart: bool) {
-        if restart
-            && self
+        if restart {
+            if self
                 .link
                 .shared
                 .lsp_policy(&self.state)
                 .borrow()
                 .is_disabled(&key.root)
-        {
-            return;
+            {
+                return;
+            }
+            let settings = self.lsp_settings_for(key);
+            self.lsp_hub()
+                .borrow_mut()
+                .set_launch_settings(key, settings);
         }
         let start = (self.lsp_hub().borrow_mut()).stop(key, self.lsp_owner(), restart);
         if start {
@@ -438,19 +443,59 @@ impl App {
         self.request_redraw();
     }
 
+    /// 为内置 Python 语言服务器解析默认的解释器（主机路径）：
+    /// 优先使用用户在当前工作区选择的解释器（`chosen_python`），其次自动探测服务器根目录及
+    /// 所属工作区根目录中的 `.venv` / `venv`。
+    fn lsp_python_for(&self, key: &ServerKey) -> Option<String> {
+        let folder = self.project_for_lsp(&key.root);
+        if let Some(chosen) = self.chosen_python()
+            && let Some(root) = self.editor.root()
+        {
+            let host = |path: &Path| winc_backend::locate(path).map(|at| at.target);
+            let in_workspace = folder.is_some()
+                || self
+                    .editor
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|ws| ws.folders().any(|dir| dir.starts_with(&key.root)));
+            if host(root) == host(&key.root) && in_workspace {
+                return Some(winc_editor::shell::lsp_native_path(&chosen));
+            }
+        }
+        configured::venv_python_in(&key.root).or_else(|| {
+            folder
+                .filter(|&dir| dir != key.root)
+                .and_then(configured::venv_python_in)
+        })
+    }
+
+    /// 计算服务器 `key` 应使用的设置（JSON 原文）。
+    fn lsp_settings_for(&self, key: &ServerKey) -> Option<String> {
+        configured::settings_of(&self.config.lsp_servers, key, || self.lsp_python_for(key))
+    }
+
+    /// 将当前计算出的服务器设置同步给运行中的服务器（如切换 Python 解释器后）。
+    pub(in crate::app) fn reconfigure_lsp_settings(&self) {
+        if !self.lsp_enabled() {
+            return;
+        }
+        let owner = self.lsp_owner();
+        let hub = self.lsp_hub();
+        let mut hub = hub.borrow_mut();
+        hub.configure(owner, |key| self.lsp_settings_for(key));
+    }
+
     /// 用户改了各服务器的设置（`lsp.servers`）：运行中的服务器改用新的设置；初始化选项或环境变量
     /// 变了的服务器停止，用到它的文档重新查找，按新的设置启动。
     pub(in crate::app) fn lsp_servers_changed(&mut self) {
         if !self.lsp_enabled() {
             return;
         }
+        self.reconfigure_lsp_settings();
         let owner = self.lsp_owner();
         let stale: Vec<ServerKey> = {
             let hub = self.lsp_hub();
-            let mut hub = hub.borrow_mut();
-            hub.configure(owner, |key| {
-                configured::settings_of(&self.config.lsp_servers, key)
-            });
+            let hub = hub.borrow();
             (hub.servers())
                 .filter(|(key, server)| {
                     server.live_or_restarting()

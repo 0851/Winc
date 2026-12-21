@@ -81,6 +81,10 @@ impl App {
             .filter(|d| d.path.is_some() && !d.is_pinned() && !d.is_dirty())
             .filter(|d| Some(d.id) != active)
             .collect();
+        // 空的关闭请求也会重新排版并要求重绘，下一帧又会检查上限。
+        if closable.is_empty() {
+            return;
+        }
         closable.sort_by_key(|d| std::cmp::Reverse(rank(&d.id)));
         let ids = closable.iter().take(tabs.len() - limit).map(|d| d.id);
         self.close_tabs(ids.collect());

@@ -87,6 +87,9 @@ impl App {
 
     /// 一次关闭多个标签：没有修改的直接关闭，有修改的合并为一次询问。
     pub(in crate::app) fn close_tabs(&mut self, ids: Vec<DocumentId>) {
+        if ids.is_empty() {
+            return;
+        }
         if !self.confirm_editor_terminal_tabs(&ids) {
             self.request_close(CloseRequest::Tabs(ids));
         }
@@ -246,6 +249,12 @@ impl App {
         let mut owns_dirty_sources = false;
         let request = match request {
             CloseRequest::Tabs(mut ids) => {
+                // 没有要关闭的标签（或确认期间标签已经关闭）时不做处理，避免无谓排版、重绘，或
+                // 在空窗口上误触发 `close_when_empty`。
+                ids.retain(|&id| self.editor.index_of(id).is_some());
+                if ids.is_empty() {
+                    return;
+                }
                 let sources = self.unused_diff_documents(&ids);
                 owns_dirty_sources = sources
                     .iter()
@@ -628,6 +637,9 @@ impl App {
     /// 关闭的标签。全部去掉以后才重新排版一次：逐个排版时，中途轮到当前的每个文档都会按自动换行
     /// 整篇折一遍，下一步又被去掉。
     pub(in crate::app) fn take_tabs(&mut self, ids: &[DocumentId], closing: bool) -> Vec<Document> {
+        if ids.is_empty() {
+            return Vec::new();
+        }
         // 前台窗格的标签全部关掉时窗格随之去掉：先记下现在的样子，供过渡使用。
         if self.editor.panes.is_split() && self.editor.tabs().iter().all(|d| ids.contains(&d.id)) {
             self.capture_panes();
@@ -711,6 +723,7 @@ impl App {
         };
         if let Some(doc) = &closed {
             self.forget_preview_tab(doc.id);
+            self.debug.forget_opened(doc.id);
             if doc.terminal {
                 self.close_editor_terminal_session(doc.id);
             }

@@ -408,6 +408,11 @@ impl App {
         ) {
             self.notices.hold(now);
         }
+        // 创建动画时钟会查询窗口所在显示器的刷新率，只在有提示到期时查询。
+        let due = self.notices.next_due()?;
+        if now < due {
+            return Some(due);
+        }
         let clock = self.clock(POPUP_OUT);
         if self.notices.expire(now, clock) {
             self.request_redraw();
