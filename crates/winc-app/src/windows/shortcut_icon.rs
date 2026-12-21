@@ -257,7 +257,7 @@ fn path_of(buffer: &[u16]) -> PathBuf {
 unsafe fn retarget(link: &Path, exe: &Path, file: &Path, default: bool) -> Outcome {
     // SAFETY: 调用方保证线程已初始化 COM。缓冲区在调用期间有效，长度与传入的切片一致。
     // 只读读入时属性存储拒绝写入 `System.AppUserModel.ID`（`STG_E_ACCESSDENIED`），因此优先按
-    // 读写方式读入；失败时退回只读，以便继续检查和处理快捷方式的图标。保存时按路径写出。
+    // 读写方式读入。失败时退回只读，以便继续检查和处理快捷方式的图标。保存时按路径写出。
     unsafe {
         let Ok(shell) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
         else {
@@ -300,10 +300,16 @@ unsafe fn retarget(link: &Path, exe: &Path, file: &Path, default: bool) -> Outco
             changed = true;
         }
 
-        let wanted = PROPVARIANT::from(super::APP_USER_MODEL_ID);
+        // 按文本比较：已有的值可能是 `VT_LPWSTR`，与写入用的 `VT_BSTR` 类型不同。
         if let Ok(store) = shell.cast::<IPropertyStore>()
-            && store.GetValue(&APP_USER_MODEL_ID).ok().as_ref() != Some(&wanted)
-            && store.SetValue(&APP_USER_MODEL_ID, &wanted).is_ok()
+            && (store.GetValue(&APP_USER_MODEL_ID).ok())
+                .is_none_or(|value| value.to_string() != super::APP_USER_MODEL_ID)
+            && store
+                .SetValue(
+                    &APP_USER_MODEL_ID,
+                    &PROPVARIANT::from(super::APP_USER_MODEL_ID),
+                )
+                .is_ok()
             && store.Commit().is_ok()
         {
             changed = true;
