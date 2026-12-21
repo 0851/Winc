@@ -254,7 +254,8 @@ pub fn move_to_trash(path: &Path) -> io::Result<()> {
     winc_backend::ensure_local(path)?;
     #[cfg(target_os = "macos")]
     {
-        crate::macos::move_to_trash(path)
+        // 可能在后台线程上调用：系统返回的自动释放对象在本次调用结束时释放。
+        objc2::rc::autoreleasepool(|_| crate::macos::move_to_trash(path))
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -462,6 +463,12 @@ const TERMINALS: [&str; 6] = [
 /// （`windows`）上 WSL 发行版中的路径。
 pub fn has_no_trash(path: &Path, windows: bool) -> bool {
     winc_backend::is_remote(path) || windows && winc_editor::wsl::locate(path).is_some()
+}
+
+/// 本机的 `path` 是否已不存在（不跟随符号链接）。远端的路径不查询，总是为否。
+pub(crate) fn is_gone(path: &Path) -> bool {
+    !winc_backend::is_remote(path)
+        && winc_backend::fs::symlink_metadata(path).is_err_and(|e| winc_backend::fs::is_absent(&e))
 }
 
 /// 在外部终端中打开 `dir`。

@@ -47,6 +47,7 @@ use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows_sys::Win32::UI::Shell::{
     FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
     SHFILEOPSTRUCTW, SHFileOperationW, SetCurrentProcessExplicitAppUserModelID,
@@ -131,7 +132,7 @@ pub fn wheel_scroll_amounts() -> (Option<u32>, u32) {
 /// # Errors
 ///
 /// 系统没能移动（文件正被占用、没有权限等）或用户取消时返回 `io::Error`。
-#[allow(unsafe_code)] // SHFileOperationW
+#[allow(unsafe_code)] // CoInitializeEx、SHFileOperationW
 pub fn move_all_to_recycle_bin(paths: &[std::path::PathBuf]) -> io::Result<()> {
     if paths.is_empty() {
         return Ok(());
@@ -158,9 +159,16 @@ pub fn move_all_to_recycle_bin(paths: &[std::path::PathBuf]) -> io::Result<()> {
         hNameMappings: std::ptr::null_mut(),
         lpszProgressTitle: std::ptr::null(),
     };
+    // 外壳的文件操作经 COM 调用外壳扩展，调用线程先初始化单线程套间。
+    // SAFETY: 保留参数为空，成功后在下面调用一次 `CoUninitialize` 配对。
+    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
     // SAFETY: `operation` 中的指针指向本函数中有效的缓冲区（`from` 以两个 NUL 结尾），其余为空；
     // 调用同步完成，返回后不再使用这些指针。
     let code = unsafe { SHFileOperationW(&mut operation) };
+    if com {
+        // SAFETY: 与上面成功的 `CoInitializeEx` 配对。
+        unsafe { CoUninitialize() };
+    }
     if operation.fAnyOperationsAborted != 0 {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
