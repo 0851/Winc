@@ -19,7 +19,9 @@ impl App {
     /// 修改时附带当前内容）和未命名的文档。终端、差异、日志、输出等不是文件内容的标签不在其中。
     ///
     /// 内容共享持有，不复制；耗时与打开的标签数有关。
-    pub(super) fn open_search_documents(&self) -> (Vec<(PathBuf, Option<Rope>)>, Vec<Untitled>) {
+    pub(in crate::app::workspace) fn open_search_documents(
+        &self,
+    ) -> (Vec<(PathBuf, Option<Rope>)>, Vec<Untitled>) {
         let mut files = Vec::new();
         let mut untitled = Vec::new();
         let docs = self.editor.documents.iter();

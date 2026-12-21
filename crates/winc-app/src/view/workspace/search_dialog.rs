@@ -240,7 +240,8 @@ fn draw_scopes(app: &App, frame: &mut Frame<'_>, parts: &DialogParts) {
         let enabled = match i {
             0 => app.editor.workspace.is_some(),
             1 => d.dir.is_some(),
-            _ => d.file_doc.is_some(),
+            2 => d.file_doc.is_some(),
+            _ => true,
         };
         let hover = enabled && app.pointer.hover == Hover::SearchDialog(DialogPart::Scope(i));
         if hover && i != selected {

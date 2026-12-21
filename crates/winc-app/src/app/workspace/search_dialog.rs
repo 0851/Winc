@@ -44,12 +44,13 @@ pub(crate) const CLOSE_MARK: f32 = 7.0;
 const SEGMENT_MIN_W: f32 = 52.0;
 const SEGMENT_PAD: f32 = 10.0;
 
-/// 范围分段控件三段的文案（整个项目、目录、当前文件）。
-pub(crate) fn search_scope_labels() -> [&'static str; 3] {
+/// 范围分段控件四段的文案（整个项目、目录、当前文件、打开的文件）。
+pub(crate) fn search_scope_labels() -> [&'static str; 4] {
     [
         winc_i18n::t!("workspace-search-scope-project"),
         winc_i18n::t!("workspace-search-scope-directory"),
         winc_i18n::t!("workspace-search-scope-file"),
+        winc_i18n::t!("workspace-search-scope-open"),
     ]
 }
 /// 预览区上下的留白（逻辑像素）。
@@ -81,7 +82,7 @@ pub enum DialogPart {
     MaskToggle,
     /// 文件掩码输入框。
     Mask,
-    /// 范围：0 整个项目，1 目录，2 当前文件。
+    /// 范围：0 整个项目，1 目录，2 当前文件，3 打开的文件。
     Scope(usize),
     /// 搜索选项开关：0 区分大小写，1 全字匹配，2 正则。
     Option(usize),
@@ -93,13 +94,14 @@ pub enum DialogPart {
     Edge(i8, i8),
 }
 
-/// 「在文件中查找」的搜索范围：整个项目、指定目录或当前文件。
+/// 「在文件中查找」的搜索范围：整个项目、指定目录、当前文件或打开的文件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum SearchScope {
     #[default]
     Project,
     Directory,
     File,
+    Open,
 }
 
 impl SearchScope {
@@ -108,6 +110,7 @@ impl SearchScope {
             Self::Project => 0,
             Self::Directory => 1,
             Self::File => 2,
+            Self::Open => 3,
         }
     }
 }
@@ -127,9 +130,9 @@ pub(crate) struct DialogParts {
     pub copy_all: Rect,
     /// 范围左边的「停止搜索」，没有搜索在进行时宽度为 0。
     pub stop: Rect,
-    /// 范围分段控件的底槽和其中的三段（整个项目、目录、当前文件）。
+    /// 范围分段控件的底槽和其中的四段（整个项目、目录、当前文件、打开的文件）。
     pub track: Rect,
-    pub scopes: [Rect; 3],
+    pub scopes: [Rect; 4],
     /// 查询框、其中查询文字的区域、搜索选项开关和「过滤」。
     pub query_row: Rect,
     pub query: Rect,
@@ -154,7 +157,7 @@ pub struct SearchDialog {
     /// 文件掩码：逗号分隔的 glob；显示时只搜索匹配的文件。
     pub(crate) mask: crate::field::TextField,
     pub(crate) mask_on: bool,
-    /// 搜索范围：整个项目、目录或当前文件。
+    /// 搜索范围：整个项目、目录、当前文件或打开的文件。
     pub(crate) scope: SearchScope,
     /// 范围是「目录」时搜索的目录。
     pub(crate) dir: Option<PathBuf>,
@@ -557,28 +560,12 @@ impl App {
                     }
                 }
             }
-            let root = self.editor.root().map(std::path::Path::to_path_buf);
-            let proxy = self.link.proxy.clone();
-            let d = &mut self.search_dialog;
-            d.file_doc = Some(doc_id);
-            d.due = None;
-            d.rerun = false;
-            if d.query.text().is_empty() || (files.is_empty() && untitled.is_empty()) {
-                d.engine.clear();
-            } else {
-                let wake = move || {
-                    if let Some(proxy) = &proxy {
-                        let _ = proxy.send_event(UserEvent::Searched);
-                    }
-                };
-                let mut query = d.query_of();
-                // 单文件搜索不受文件掩码过滤，避免未命名文档或指定文件被误过滤。
-                query.include.clear();
-                d.engine
-                    .start_in_open(root.as_deref(), &query, files, untitled, wake);
-            }
-            self.sync_search_dialog(true);
-            return;
+            self.search_dialog.file_doc = Some(doc_id);
+            return self.search_dialog_in_open(files, untitled);
+        }
+        if scope == SearchScope::Open {
+            let (files, untitled) = self.open_search_documents();
+            return self.search_dialog_in_open(files, untitled);
         }
         let Some(mut root) = self.editor.root().map(std::path::Path::to_path_buf) else {
             return;
@@ -606,6 +593,36 @@ impl App {
             let query = d.query_of();
             d.engine.set_extra_folders(extra);
             d.engine.start(&root, &query, dirty, wake);
+        }
+        self.sync_search_dialog(true);
+    }
+
+    /// 只在打开的文件 `files` 和未命名的文档 `untitled` 中搜索，查询为空或没有文件时清空结果。
+    fn search_dialog_in_open(
+        &mut self,
+        files: Vec<(PathBuf, Option<ropey::Rope>)>,
+        untitled: Vec<winc_editor::Untitled>,
+    ) {
+        let root = self.editor.root().map(std::path::Path::to_path_buf);
+        let proxy = self.link.proxy.clone();
+        let d = &mut self.search_dialog;
+        d.due = None;
+        d.rerun = false;
+        if d.query.text().is_empty() || (files.is_empty() && untitled.is_empty()) {
+            d.engine.clear();
+        } else {
+            let wake = move || {
+                if let Some(proxy) = &proxy {
+                    let _ = proxy.send_event(UserEvent::Searched);
+                }
+            };
+            let mut query = d.query_of();
+            if d.scope == SearchScope::File {
+                // 单文件搜索不受文件掩码过滤，避免未命名文档或指定文件被误过滤。
+                query.include.clear();
+            }
+            d.engine
+                .start_in_open(root.as_deref(), &query, files, untitled, wake);
         }
         self.sync_search_dialog(true);
     }
@@ -902,7 +919,8 @@ impl App {
                 .ceil()
                 .max(SEGMENT_MIN_W)
         });
-        let max_inner = (copy_all.x - 8.0 - (card.x + SIDE) - 4.0).max(0.0);
+        // 左边留出「停止搜索」的位置。
+        let max_inner = (copy_all.x - 8.0 - (card.x + SIDE) - 4.0 - 8.0 - BUTTON).max(0.0);
         let sum: f32 = widths.iter().sum();
         if sum > max_inner && sum > 0.0 {
             let scale = max_inner / sum;
@@ -1152,6 +1170,7 @@ impl App {
                     0 => SearchScope::Project,
                     1 if d.dir.is_some() => SearchScope::Directory,
                     2 if d.file_doc.is_some() => SearchScope::File,
+                    3 => SearchScope::Open,
                     _ => d.scope,
                 };
                 if d.scope != scope {

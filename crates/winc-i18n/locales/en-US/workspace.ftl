@@ -148,6 +148,7 @@ workspace-search-stopped = Search stopped before finding a match
 workspace-search-scope-project = In Project
 workspace-search-scope-directory = Directory
 workspace-search-scope-file = Current File
+workspace-search-scope-open = Open Files
 workspace-search-dock-bottom = Show in Bottom Panel
 workspace-search-dock-right = Show in Right Panel
 workspace-search-dock-tab = Search

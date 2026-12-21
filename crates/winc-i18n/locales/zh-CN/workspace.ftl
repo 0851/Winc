@@ -133,6 +133,7 @@ workspace-search-stopped = 搜索已停止，尚未找到匹配
 workspace-search-scope-project = 在项目中
 workspace-search-scope-directory = 目录
 workspace-search-scope-file = 当前文件
+workspace-search-scope-open = 打开的文件
 workspace-search-dock-bottom = 在下方辅助栏中显示
 workspace-search-dock-right = 在右侧辅助栏中显示
 workspace-search-dock-tab = 搜索
