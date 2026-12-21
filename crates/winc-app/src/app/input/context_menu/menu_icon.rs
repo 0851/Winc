@@ -173,7 +173,7 @@ impl App {
         if block::is_block_menu(items) {
             return Some(MenuIcon::Writing(crate::icons::WritingGlyph::Callout));
         }
-        super::present::submenu_lead(items).and_then(|c| self.menu_icon_kind(c))
+        super::submenu_lead(items).and_then(|c| self.menu_icon_kind(c))
     }
 
     /// 把菜单项 `command` 的图标画成图片，交给系统菜单；没有图标或没有渲染器时为 `None`。

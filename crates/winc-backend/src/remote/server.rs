@@ -22,11 +22,13 @@ use crate::host_path::{self, Wire};
 mod relay;
 mod transfer;
 pub(super) mod tree;
+mod tunnel;
 mod upload;
 
 use relay::Relay;
 pub use relay::answer_from_server;
 use tree::Tree;
+use tunnel::start_tunnel;
 use upload::{Upload, finish_upload};
 
 /// 连接断开后查询运行中的命令是否都已结束的间隔（毫秒）：只在 [`DRAIN`] 之内使用。
@@ -1288,159 +1290,6 @@ fn run_builtin(
     }
     let succeeded = worker.join().unwrap_or(false);
     Ok(Writer::default().u8(1).u32(u32::from(!succeeded)).finish())
-}
-
-/// 连接远端目标主机和端口的超时时间（秒）。
-const TUNNEL_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// 端口转发隧道单次读取缓冲区大小（64 KiB）。
-const TUNNEL_CHUNK: usize = 64 << 10;
-
-/// 登记并启动一条 TCP 端口转发隧道（[`kind::CONNECT`]）。
-///
-/// 在收到帧的线程上先行登记任务与输入通道，避免紧随其后的 [`kind::INPUT`] / [`kind::CANCEL`]
-/// 在远端连接尚未建立时丢失。
-fn start_tunnel(frame: Frame, output: &Output, running: &Running) {
-    let id = frame.id;
-    let job = Arc::new(Job::default());
-    let (tx, rx) = mpsc::channel();
-    *job.input.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx);
-    *job.queued.lock().unwrap_or_else(PoisonError::into_inner) = Some(rx);
-    *job.credit.lock().unwrap_or_else(PoisonError::into_inner) = wire::WINDOW;
-    running
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(id, Arc::clone(&job));
-    let output = Arc::clone(output);
-    let running = Arc::clone(running);
-    thread::spawn(move || {
-        match run_tunnel(&frame.payload, id, &output, &job) {
-            Ok(true) => {}
-            Ok(false) => {
-                let err = io::Error::new(io::ErrorKind::Interrupted, "cancelled");
-                let _ = reply(&output, id, Err(err));
-            }
-            Err(err) => {
-                let _ = reply(&output, id, Err(err));
-            }
-        }
-        job.cancel();
-        running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&id);
-    });
-}
-
-/// 连接到目标地址并双向转发数据，收到远端 EOF 后应答 [`kind::OK`] 并等待写半部结束。
-/// 返回是否已回送过终结帧（[`kind::OK`]）；返回 `Ok(false)` 表示被取消、尚未回送终结帧。
-fn run_tunnel(payload: &[u8], id: u32, output: &Output, job: &Arc<Job>) -> io::Result<bool> {
-    let mut input = Reader::new(payload);
-    let host = std::str::from_utf8(input.bytes()?)
-        .map_err(|_| wire::invalid("host not utf-8"))?
-        .to_owned();
-    let port = u16::try_from(input.u32()?).map_err(|_| wire::invalid("port out of range"))?;
-    input.finish()?;
-
-    if job.cancelled.load(Ordering::Relaxed) {
-        return Ok(false);
-    }
-    let mut stream = connect_remote(&host, port)?;
-    let _ = stream.set_nodelay(true);
-    // Windows 上 `shutdown(Both)` 不一定唤醒阻塞中的 `recv`，设短超时以便及时感知取消。
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
-    let mut write_half = stream.try_clone()?;
-    {
-        let mut slot = job.socket.lock().unwrap_or_else(PoisonError::into_inner);
-        *slot = Some(stream.try_clone()?);
-    }
-    if job.cancelled.load(Ordering::Relaxed) {
-        let _ = stream.shutdown(std::net::Shutdown::Both);
-        return Ok(false);
-    }
-
-    let rx = job
-        .queued
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take();
-    let writer = thread::spawn(move || {
-        if let Some(rx) = rx {
-            while let Ok(data) = rx.recv() {
-                if write_half.write_all(&data).is_err() {
-                    break;
-                }
-            }
-        }
-        let _ = write_half.shutdown(std::net::Shutdown::Write);
-    });
-
-    let mut buf = vec![0u8; TUNNEL_CHUNK];
-    let read_result = loop {
-        match stream.read(&mut buf) {
-            Ok(0) => {
-                let _ = reply(output, id, Ok(Vec::new()));
-                break Ok(true);
-            }
-            Ok(n) => {
-                if !tunnel_credit(job, n) {
-                    break Ok(false);
-                }
-                if let Err(err) = write_frame(output, kind::CHUNK, id, &buf[..n]) {
-                    break Err(err);
-                }
-            }
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
-            {
-                if job.cancelled.load(Ordering::Relaxed) {
-                    break Ok(false);
-                }
-            }
-            Err(_) if job.cancelled.load(Ordering::Relaxed) => break Ok(false),
-            Err(err) => break Err(err),
-        }
-    };
-    if !matches!(read_result, Ok(true)) {
-        // 先关连接与输入通道让写线程立即退出，由调用方统一回送终结错误帧。
-        job.cancel();
-    }
-    // 远端关闭写半部（`OK`）后保留任务登记，等待客户端写完并发送 `INPUT_END` 或 `CANCEL`。
-    let _ = writer.join();
-    read_result
-}
-
-/// 解析并连接到远端 `host:port`（每个候选地址最多等待 [`TUNNEL_CONNECT_TIMEOUT`]）。
-fn connect_remote(host: &str, port: u16) -> io::Result<std::net::TcpStream> {
-    use std::net::{TcpStream, ToSocketAddrs};
-    let mut last_err = None;
-    for addr in (host, port).to_socket_addrs()? {
-        match TcpStream::connect_timeout(&addr, TUNNEL_CONNECT_TIMEOUT) {
-            Ok(stream) => return Ok(stream),
-            Err(err) => last_err = Some(err),
-        }
-    }
-    Err(last_err.unwrap_or_else(|| io::Error::new(io::ErrorKind::AddrNotAvailable, "no address")))
-}
-
-/// 隧道发送前等待对端流控额度，返回是否允许继续发送。
-fn tunnel_credit(job: &Job, bytes: usize) -> bool {
-    let mut credit = job.credit.lock().unwrap_or_else(PoisonError::into_inner);
-    while *credit < bytes && !job.cancelled.load(Ordering::Relaxed) {
-        credit = job
-            .granted
-            .wait(credit)
-            .unwrap_or_else(PoisonError::into_inner);
-    }
-    if job.cancelled.load(Ordering::Relaxed) {
-        return false;
-    }
-    *credit -= bytes;
-    true
 }
 
 #[cfg(test)]

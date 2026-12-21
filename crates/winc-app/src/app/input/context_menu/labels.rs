@@ -4,7 +4,23 @@ use winc_i18n::t;
 
 use super::*;
 
+/// 子菜单 `items` 这一行用谁的图标：第一项打开整个目录组时用它的，其余子菜单没有图标。
+pub(super) fn submenu_lead(items: &[MenuEntry]) -> Option<MenuCommand> {
+    match items.first() {
+        Some(&MenuEntry::Item(command @ MenuCommand::OpenGroup(_), _)) => Some(command),
+        _ => None,
+    }
+}
+
 impl App {
+    pub(super) fn submenu_label(&self, title: &str, items: &[MenuEntry]) -> MenuLabel {
+        if let Some(MenuCommand::OpenGroup(index)) = submenu_lead(items) {
+            self.recent_label(index)
+        } else {
+            MenuLabel::plain(title)
+        }
+    }
+
     /// 返回命令 `command` 的菜单项文字。
     pub(crate) fn menu_label(&self, command: MenuCommand) -> MenuLabel {
         match command {

@@ -39,6 +39,7 @@ pub use target::MenuTarget;
 
 pub(crate) use block::BlockOp;
 use command_label::command_label;
+use labels::submenu_lead;
 pub(crate) use menu_icon::MenuIcon;
 pub use menus::*;
 pub(crate) use popup::{
@@ -1105,4 +1106,48 @@ fn tree_tool_of(command: MenuCommand) -> Option<TreeTool> {
         MenuCommand::TreeLocate => TreeTool::Locate,
         _ => return None,
     })
+}
+
+impl App {
+    /// 文件树工具栏「⋯」的菜单：列出收起的各个工具，按工具栏中的顺序排列。
+    fn tree_tools_menu(&self) -> Vec<MenuEntry> {
+        winc_layout::folded_tools(self.hits.tree_tools.len())
+            .iter()
+            .map(|&tool| {
+                let command = match tool {
+                    TreeTool::NewFile => MenuCommand::NewFile,
+                    TreeTool::NewFolder => MenuCommand::NewFolder,
+                    TreeTool::Refresh => MenuCommand::TreeRefresh,
+                    TreeTool::CollapseAll => MenuCommand::TreeCollapseAll,
+                    TreeTool::Locate => MenuCommand::TreeLocate,
+                };
+                MenuEntry::Item(command, true)
+            })
+            .collect()
+    }
+
+    /// 处理对项目名的点击：在项目名下方弹出最近项目菜单。
+    pub(in crate::app) fn open_project_menu(&mut self) {
+        self.git_discover();
+        self.git_scan_repositories();
+        let hit = self.hits.project;
+        self.open_button_menu(MenuButton::Project, MenuTarget::Project, menu_below(hit));
+    }
+
+    /// 从按钮 `button` 上弹出 `target` 的菜单（在 `at` 处，见 [`App::open_context_menu`]）：系统
+    /// 菜单开着期间按钮画成按下的样子，菜单关掉以后还原。
+    pub(in crate::app) fn open_button_menu(
+        &mut self,
+        button: MenuButton,
+        target: MenuTarget,
+        at: (f32, f32),
+    ) {
+        self.overlays.menu_button = Some(button);
+        self.open_context_menu(target, at);
+        // 窗口内的菜单或 macOS 上延后弹出的系统菜单还开着，关掉时再放开按钮。
+        if self.popup().is_none() && !self.overlays.has_native_menu() {
+            self.overlays.menu_button = None;
+        }
+        self.request_redraw();
+    }
 }

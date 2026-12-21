@@ -127,7 +127,7 @@ fn dropping_a_stream_stops_descendants_after_the_launcher_exits() {
         .unwrap();
     let pids = std::str::from_utf8(&pid).unwrap();
     let (launcher, pid) = pids.split_once(' ').unwrap();
-    group::wait_for_exit(launcher.parse().unwrap()).unwrap();
+    assert!(winc_backend::process::exited_unreaped(launcher.parse().unwrap(), true).unwrap());
     assert!(alive(pid));
     drop(stream);
     assert!(gone(pid));

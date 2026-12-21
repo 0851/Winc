@@ -9,23 +9,7 @@ use crate::app::preview::images::is_picture_file;
 use super::prepare::Prepared;
 use super::*;
 
-/// 子菜单 `items` 这一行用谁的图标：第一项打开整个目录组时用它的，其余子菜单没有图标。
-pub(super) fn submenu_lead(items: &[MenuEntry]) -> Option<MenuCommand> {
-    match items.first() {
-        Some(&MenuEntry::Item(command @ MenuCommand::OpenGroup(_), _)) => Some(command),
-        _ => None,
-    }
-}
-
 impl App {
-    pub(super) fn submenu_label(&self, title: &str, items: &[MenuEntry]) -> MenuLabel {
-        if let Some(MenuCommand::OpenGroup(index)) = submenu_lead(items) {
-            self.recent_label(index)
-        } else {
-            MenuLabel::plain(title)
-        }
-    }
-
     /// 处理右键点击（macOS 上也包括 `⌃` 单击）：点在标签上弹出标签菜单，点在文件树里弹出
     /// 文件树菜单，点在编辑区里弹出编辑区菜单。
     ///
@@ -1455,47 +1439,5 @@ impl App {
                 self.end_pane_hold_after_press();
             }
         }
-    }
-
-    /// 文件树工具栏「⋯」的菜单：列出收起的各个工具，按工具栏中的顺序排列。
-    pub(super) fn tree_tools_menu(&self) -> Vec<MenuEntry> {
-        winc_layout::folded_tools(self.hits.tree_tools.len())
-            .iter()
-            .map(|&tool| {
-                let command = match tool {
-                    TreeTool::NewFile => MenuCommand::NewFile,
-                    TreeTool::NewFolder => MenuCommand::NewFolder,
-                    TreeTool::Refresh => MenuCommand::TreeRefresh,
-                    TreeTool::CollapseAll => MenuCommand::TreeCollapseAll,
-                    TreeTool::Locate => MenuCommand::TreeLocate,
-                };
-                MenuEntry::Item(command, true)
-            })
-            .collect()
-    }
-
-    /// 处理对项目名的点击：在项目名下方弹出最近项目菜单。
-    pub(in crate::app) fn open_project_menu(&mut self) {
-        self.git_discover();
-        self.git_scan_repositories();
-        let hit = self.hits.project;
-        self.open_button_menu(MenuButton::Project, MenuTarget::Project, menu_below(hit));
-    }
-
-    /// 从按钮 `button` 上弹出 `target` 的菜单（在 `at` 处，见 [`App::open_context_menu`]）：系统
-    /// 菜单开着期间按钮画成按下的样子，菜单关掉以后还原。
-    pub(in crate::app) fn open_button_menu(
-        &mut self,
-        button: MenuButton,
-        target: MenuTarget,
-        at: (f32, f32),
-    ) {
-        self.overlays.menu_button = Some(button);
-        self.open_context_menu(target, at);
-        // 窗口内的菜单或 macOS 上延后弹出的系统菜单还开着，关掉时再放开按钮。
-        if self.popup().is_none() && !self.overlays.has_native_menu() {
-            self.overlays.menu_button = None;
-        }
-        self.request_redraw();
     }
 }
