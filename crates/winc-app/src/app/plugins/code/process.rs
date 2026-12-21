@@ -1215,6 +1215,7 @@ impl App {
         let saving = self.page_save_tick(now);
         self.code_watch_host();
         self.code_active_tick(now);
+        self.code_mode_tick(now);
         self.code_status_tick();
         let resized = self.page_size_tick(now);
         let composing = self.composing_page();

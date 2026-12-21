@@ -314,7 +314,8 @@ impl App {
         let Some(doc) = self.code_document() else {
             return Ok((Json::Null, None, bytes));
         };
-        let fields = describe(doc);
+        let mut fields = describe(doc);
+        fields.insert("vim".into(), self.code_vim());
         let selections =
             std::iter::once(doc.selection).chain(doc.extra_selections().iter().copied());
         let content = match doc.text() {

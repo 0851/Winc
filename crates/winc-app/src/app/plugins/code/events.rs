@@ -1,10 +1,12 @@
-//! 发给每个运行中的进程的通知：`winc/documentSaved` 与 `winc/activeEditorChanged`。
+//! 发给每个运行中的进程的通知：`winc/documentSaved`、`winc/activeEditorChanged` 与
+//! `winc/modeChanged`。
 //!
-//! 插件不必在清单中声明。窗口中没有代码插件进程时两者都立即返回。
+//! 插件不必在清单中声明。窗口中没有代码插件进程时三者都立即返回。
 
 use std::path::{Path, PathBuf};
 
 use winc_editor::DocumentId;
+use winc_vim::{Mode, Vim, VisualKind};
 
 use super::editor::{describe, text_document};
 use super::place::file_fields;
@@ -27,6 +29,28 @@ fn same(sent: Option<&Active>, now: Option<(DocumentId, Option<&Path>, &'static 
 /// 进程是否在启动中或运行中，发给它的消息会送达。
 fn live(process: &Process) -> bool {
     process.phase == Phase::Starting || process.running()
+}
+
+/// Vim 层的模式、未完成的按键与正在记录的寄存器。
+fn vim_state(vim: &Vim) -> Json {
+    let mode = match (vim.mode(), vim.visual_kind()) {
+        (Mode::Insert, _) if vim.is_replace() => "replace",
+        (Mode::Insert, _) => "insert",
+        (_, Some(VisualKind::Char)) => "visual",
+        (_, Some(VisualKind::Line)) => "visualLine",
+        (_, Some(VisualKind::Block)) => "visualBlock",
+        _ if vim.is_operator_pending() => "operatorPending",
+        _ => "normal",
+    };
+    let recording = vim.recording().map(|name| Json::String(name.to_string()));
+    Json::object([
+        ("mode", Json::String(mode.to_owned())),
+        (
+            "pending",
+            Json::String(winc_vim::notation::write(vim.pending())),
+        ),
+        ("recording", recording.unwrap_or(Json::Null)),
+    ])
 }
 
 impl App {
@@ -110,6 +134,35 @@ impl App {
                 };
                 messages::notification("winc/activeEditorChanged", params)
             });
+            process.send(body.clone(), now);
+        }
+    }
+
+    /// 作用于当前文档的 Vim 层的状态，Vim 模式关闭或不适用时为 `null`。
+    pub(super) fn code_vim(&self) -> Json {
+        self.vim_engine().map_or(Json::Null, vim_state)
+    }
+
+    /// 当前文本文档或 Vim 层的状态变化时发出 `winc/modeChanged`。
+    /// 新启动的进程随即收到一次。没有进程时立即返回。
+    pub(super) fn code_mode_tick(&mut self, now: Instant) {
+        if (self.plugins.as_ref()).is_none_or(|plugins| plugins.code.running.is_empty()) {
+            return;
+        }
+        let doc = self.editor.active().filter(|doc| text_document(doc));
+        let document = doc.map_or(Json::Null, |doc| Json::Number(doc.id.0 as f64));
+        let params = Json::object([("document", document), ("vim", self.code_vim())]);
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        let mut body = None;
+        for process in plugins.code.running.values_mut().filter(|p| live(p)) {
+            if process.mode.as_ref() == Some(&params) {
+                continue;
+            }
+            process.mode = Some(params.clone());
+            let body = body
+                .get_or_insert_with(|| messages::notification("winc/modeChanged", params.clone()));
             process.send(body.clone(), now);
         }
     }

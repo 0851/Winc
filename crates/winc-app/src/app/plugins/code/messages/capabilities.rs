@@ -257,6 +257,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/documentClosed",
                 "winc/documentSaved",
                 "winc/activeEditorChanged",
+                "winc/modeChanged",
                 "winc/statusClicked",
                 "winc/diffClosed",
                 "winc/terminalExited",
@@ -350,6 +351,10 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "context.plugin context.page context.tab context.path context.remote version",
                 ),
                 ("winc/activeEditorChanged", "plugin page tab path remote"),
+                (
+                    "winc/modeChanged",
+                    "document vim vim.mode vim.pending vim.recording",
+                ),
                 ("winc/documentChanged", "baseRevision refresh"),
                 ("winc/documentSaved", "revision"),
                 ("winc/pageOpened", "tab path remote preview width height"),
@@ -399,7 +404,10 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/setInput", "tab"),
                 ("winc/notify", "level"),
                 ("winc/setStatus", "text tooltip align"),
-                ("winc/getEditor", "text"),
+                (
+                    "winc/getEditor",
+                    "text vim vim.mode vim.pending vim.recording",
+                ),
                 ("winc/lspServers", "document servers.name servers.encoding"),
                 (
                     "winc/lspRequest",

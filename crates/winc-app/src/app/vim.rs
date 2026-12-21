@@ -365,6 +365,12 @@ impl App {
         self.vim_applies().then(|| state.vim.mode())
     }
 
+    /// 返回 Vim 层，Vim 模式关闭或不适用于当前文档时返回 `None`。
+    pub(in crate::app) fn vim_engine(&self) -> Option<&Vim> {
+        let state = self.vim.as_ref()?;
+        self.vim_applies().then_some(&state.vim)
+    }
+
     /// 返回 `editor.cursorStyle` 设定的光标形状；竖线为 `None`。
     ///
     /// 只用于未开启 Vim 模式时与 Vim 的插入模式；其余模式使用 Vim 自身的形状，返回 `None`。

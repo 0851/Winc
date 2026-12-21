@@ -189,6 +189,8 @@ struct Process {
     files: user_files::UserFiles,
     /// 最近告知进程的当前文本文档，尚未告知过时为 `None`。
     active: Option<events::Active>,
+    /// 最近告知进程的 `winc/modeChanged` 参数，尚未告知过时为 `None`。
+    mode: Option<Json>,
     building: Option<marks::Building>,
     /// 进程打开的差异标签和正在准备的差异。
     diffs: diffs::Diffs,
@@ -251,6 +253,7 @@ impl Process {
             asking: None,
             files: user_files::UserFiles::default(),
             active: None,
+            mode: None,
             building: None,
             diffs: diffs::Diffs::default(),
             assets: assets::Assets::default(),
