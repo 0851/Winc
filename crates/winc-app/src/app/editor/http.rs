@@ -6,11 +6,13 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::io::{self, Write};
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 
 use winc_editor::Document;
+use winc_editor::format::json::{JsonFormatOptions, JsonStreamFormatter};
 use winc_editor::http::{self, Request, Response, SendError};
 use winc_editor::panes::{Axis, PaneId};
 use winc_editor::shell::Cancel;
@@ -336,7 +338,8 @@ fn undefined_variable(request: &Request) -> Option<String> {
     })
 }
 
-/// 响应标签页的内容：状态行、响应头、空行和正文；正文不是 UTF-8 时只注明长度。
+/// 响应标签页的内容：状态行、响应头、空行和正文；完整的 JSON 正文按两空格缩进排版，
+/// 正文不是 UTF-8 时只注明长度。
 fn response_text(response: &Response) -> String {
     let mut out = response.status_line.clone();
     for (name, value) in &response.headers {
@@ -349,7 +352,15 @@ fn response_text(response: &Response) -> String {
     let size = response.body.len();
     let shown = &response.body[..size.min(SHOWN_BODY)];
     match std::str::from_utf8(shown) {
-        Ok(body) => out.push_str(body),
+        Ok(body) => {
+            if size <= SHOWN_BODY
+                && let Some(formatted) = pretty_json(body)
+            {
+                out.push_str(&formatted);
+            } else {
+                out.push_str(body);
+            }
+        }
         // 截断处可能落在多字节字符中间：只在截断时去掉末尾不完整的字符。
         Err(e) if size > SHOWN_BODY && e.error_len().is_none() => {
             out.push_str(&String::from_utf8_lossy(&shown[..e.valid_up_to()]));
@@ -365,6 +376,50 @@ fn response_text(response: &Response) -> String {
         ));
     }
     out
+}
+
+/// 把完整的 JSON 对象或数组正文排版为两空格缩进；不是 JSON 或超过显示上限时返回 `None`。
+fn pretty_json(body: &str) -> Option<String> {
+    let trimmed = body.trim_start_matches('\u{feff}').trim_start();
+    if !trimmed.starts_with('{') && !trimmed.starts_with('[') {
+        return None;
+    }
+    let mut formatter = JsonStreamFormatter::new(
+        LimitedOutput {
+            bytes: Vec::new(),
+            limit: SHOWN_BODY,
+        },
+        JsonFormatOptions {
+            indent: "  ",
+            newline: "\n",
+            compact: false,
+        },
+    );
+    formatter.push(body.as_bytes()).ok()?;
+    let (output, _) = formatter.finish().ok()?;
+    String::from_utf8(output.bytes).ok()
+}
+
+/// 限制写入长度的缓冲区：排版后的正文超过响应标签页的显示上限时拒绝继续写入。
+struct LimitedOutput {
+    /// 已写入的字节。
+    bytes: Vec<u8>,
+    /// 最多写入的字节数。
+    limit: usize,
+}
+
+impl Write for LimitedOutput {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.bytes.len() + buf.len() > self.limit {
+            return Err(io::Error::other("formatted JSON exceeds display limit"));
+        }
+        self.bytes.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// 发送失败的原因（给用户看的）。
@@ -383,6 +438,53 @@ pub(crate) fn send_error(error: &SendError) -> String {
             crate::web::Failure::from_curl(*code, stderr, proxied).message()
         }
     }
+}
+
+#[test]
+fn http_response_json_body_is_pretty_printed() {
+    let response = Response {
+        status_line: "HTTP/1.1 200 OK".into(),
+        status: 200,
+        headers: vec![("Content-Type".into(), "application/json".into())],
+        body: br#"{"name":"winc","tags":["http",true]}"#.to_vec(),
+        elapsed: Duration::ZERO,
+    };
+    assert_eq!(
+        response_text(&response),
+        concat!(
+            "HTTP/1.1 200 OK\n",
+            "Content-Type: application/json\n",
+            "\n",
+            "{\n",
+            "  \"name\": \"winc\",\n",
+            "  \"tags\": [\n",
+            "    \"http\",\n",
+            "    true\n",
+            "  ]\n",
+            "}\n",
+        )
+    );
+}
+
+#[test]
+fn http_response_non_json_body_is_left_as_is() {
+    let mut response = Response {
+        status_line: "HTTP/1.1 404 Not Found".into(),
+        status: 404,
+        headers: Vec::new(),
+        body: b"<h1>Not Found</h1>".to_vec(),
+        elapsed: Duration::ZERO,
+    };
+    assert_eq!(
+        response_text(&response),
+        "HTTP/1.1 404 Not Found\n\n<h1>Not Found</h1>"
+    );
+
+    response.body = br#"{"broken":"#.to_vec();
+    assert_eq!(
+        response_text(&response),
+        "HTTP/1.1 404 Not Found\n\n{\"broken\":"
+    );
 }
 
 #[test]
