@@ -487,6 +487,7 @@ fn draw_other_group(
 ) {
     let p = &*app.palette;
     let staging = app.git.commit.staging();
+    let show_stats = app.git_line_counts_shown();
     let summary = app.other_status(repo, |root, status| {
         let mut count = 0usize;
         let (mut added, mut removed) = (0usize, 0usize);
@@ -496,8 +497,9 @@ fn draw_other_group(
             .filter(|e| app.git.commit.other_group_holds(root, group, e))
         {
             count += 1;
-            if let Some((a, r)) =
-                file_line_stats(status, entry, staging, group == OtherGroup::Staged)
+            if show_stats
+                && let Some((a, r)) =
+                    file_line_stats(status, entry, staging, group == OtherGroup::Staged)
             {
                 added += a;
                 removed += r;
@@ -581,7 +583,11 @@ fn draw_other_file(
         let dir = entry.path.parent().and_then(|d| d.strip_prefix(root).ok());
         let dir = dir.map(|d| d.to_string_lossy().into_owned());
         let change = file_change(entry, side);
-        let stats = file_line_stats(status, entry, side.is_some(), side == Some(true));
+        let stats = if app.git_line_counts_shown() {
+            file_line_stats(status, entry, side.is_some(), side == Some(true))
+        } else {
+            None
+        };
         let fixed = entry.conflicted();
         let selected = app.other_file_selected(root, entry, side);
         let diag = (!entry.is_dir && change != Change::Deleted)
@@ -644,8 +650,7 @@ fn draw_other_file(
     let letter = change.letter().to_string();
     let letter_w = frame.measure(Font::ui(app.fonts.ui_small), &letter);
     let letter_x = band.right() - END_CENTER - letter_w / 2.0;
-    let stat = strip
-        .is_none()
+    let stat = (strip.is_none() && stats.is_some())
         .then(|| {
             let min_room = frame
                 .measure(Font::ui(app.fonts.ui), &name)
