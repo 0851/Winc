@@ -36,8 +36,7 @@ pub(super) fn formulas_cross_cells(masked: usize, raw: usize, table_cols: usize)
     masked < table_cols && raw == table_cols
 }
 
-/// 切分表头为 `table_cols` 列的表格的一行 `line`，公式跨列时（见 [`formulas_cross_cells`]）
-/// 退回原生 GFM 切分。
+/// 切分表头为 `table_cols` 列的表格的一行 `line`，公式跨列吞掉列分隔符时退回原生 GFM 切分。
 pub fn cells_for_cols(line: &str, table_cols: usize) -> Vec<Cell> {
     let masked = cells(line);
     if formulas_cross_cells(masked.len(), raw_count(line), table_cols) {
