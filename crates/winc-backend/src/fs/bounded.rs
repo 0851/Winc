@@ -106,14 +106,8 @@ impl FileAccess<'_> {
                 return Err(io::ErrorKind::PermissionDenied.into());
             };
             let child = dir.join(name);
-            #[cfg(unix)]
             let pin = anchor::pin(&child)?;
-            #[cfg(unix)]
             let candidate = &pin.path;
-            #[cfg(windows)]
-            let parent_pin = anchor::pin(&child)?;
-            #[cfg(windows)]
-            let candidate = &parent_pin.path;
             match std::fs::create_dir(candidate) {
                 Ok(()) => {}
                 Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}

@@ -160,21 +160,6 @@ impl App {
         let (source, Some(path)) = (doc.id, doc.path.clone()) else {
             return;
         };
-        let tabs: Vec<DocumentId> = (self.editor.documents.iter())
-            .filter(|d| {
-                d.diff.as_deref().is_some_and(|view| {
-                    [LEFT, RIGHT]
-                        .iter()
-                        .any(|&side| view.editable_path(side) == Some(path.as_path()))
-                })
-            })
-            .map(|d| d.id)
-            .collect();
-        for id in tabs {
-            if let Some(tab) = self.editor.index_of(id) {
-                self.sync_diff_source(tab);
-            }
-        }
         let revert = self
             .diff
             .revert_after_load
@@ -226,6 +211,21 @@ impl App {
                 self.in_combined_current(apply);
             } else {
                 apply(self);
+            }
+        }
+        let tabs: Vec<DocumentId> = (self.editor.documents.iter())
+            .filter(|d| {
+                d.diff.as_deref().is_some_and(|view| {
+                    [LEFT, RIGHT]
+                        .iter()
+                        .any(|&side| view.editable_path(side) == Some(path.as_path()))
+                })
+            })
+            .map(|d| d.id)
+            .collect();
+        for id in tabs {
+            if let Some(tab) = self.editor.index_of(id) {
+                self.sync_diff_source(tab);
             }
         }
         self.finish_file_transfer(index);

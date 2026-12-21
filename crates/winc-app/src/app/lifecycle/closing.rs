@@ -637,12 +637,18 @@ impl App {
         };
         // 后台在存的文档先存完：要不要问、备份哪些，都按存完以后的样子算。只关几个标签时只等
         // 这几个文档：别的文档的保存（经远端连接的、在等系统授权的）不应拦住无关的标签。
-        match &request {
-            CloseRequest::Tabs(_, ids) => ids
-                .clone()
-                .into_iter()
-                .for_each(|id| self.wait_for_save(id)),
-            _ => self.wait_for_saves(),
+        let closing_tabs: Option<Vec<DocumentId>> = match &request {
+            CloseRequest::Tabs(pane, ids) => Some(
+                ids.iter()
+                    .copied()
+                    .filter(|&id| !Self::tab_survives(&self.editor, *pane, id))
+                    .collect(),
+            ),
+            _ => None,
+        };
+        match &closing_tabs {
+            Some(ids) => ids.iter().copied().for_each(|id| self.wait_for_save(id)),
+            None => self.wait_for_saves(),
         }
         // 已经在询问时（例如提示框打开期间再次按 `⌘Q`）不再询问第二次。
         if self.closing.prompt.is_some() {
@@ -650,10 +656,7 @@ impl App {
         }
 
         // 已备份的文档在下次启动或再次打开原目录时恢复。没有打开目录的窗口单独关闭时逐个询问。
-        if !self.prepare_page_save(|id| match &request {
-            CloseRequest::Tabs(_, ids) => ids.contains(&id),
-            _ => true,
-        }) {
+        if !self.prepare_page_save(|id| closing_tabs.as_ref().is_none_or(|ids| ids.contains(&id))) {
             return;
         }
         let backed_up = match request {

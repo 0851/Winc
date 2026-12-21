@@ -825,6 +825,7 @@ impl App {
     }
 
     /// 测试用：同上，并声明 `triggers` 中的触发字符。
+    #[cfg(unix)]
     pub(in crate::app) fn code_fake_completion_with(
         &mut self,
         plugin: &str,
