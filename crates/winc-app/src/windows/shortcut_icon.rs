@@ -17,7 +17,7 @@ use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-    CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ,
+    CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ, STGM_READWRITE,
 };
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
@@ -211,7 +211,8 @@ fn path_of(buffer: &[u16]) -> PathBuf {
 /// 必须在已初始化 COM 的线程上调用。
 unsafe fn retarget(link: &Path, exe: &Path, file: &Path) -> Outcome {
     // SAFETY: 调用方保证线程已初始化 COM。缓冲区在调用期间有效，长度与传入的切片一致。
-    // 快捷方式只用 `STGM_READ` 读入，保存时按路径写出。
+    // 只读读入时属性存储拒绝写入 `System.AppUserModel.ID`（`STG_E_ACCESSDENIED`），因此优先按
+    // 读写方式读入。失败时退回只读，以便继续检查和处理快捷方式的图标。保存时按路径写出。
     unsafe {
         let Ok(shell) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
         else {
@@ -223,7 +224,9 @@ unsafe fn retarget(link: &Path, exe: &Path, file: &Path) -> Outcome {
         let name = HSTRING::from(link.as_os_str());
         let mut buffer = vec![0u16; PATH];
         let mut find = WIN32_FIND_DATAW::default();
-        if persist.Load(&name, STGM_READ).is_err()
+        let loaded =
+            persist.Load(&name, STGM_READWRITE).is_ok() || persist.Load(&name, STGM_READ).is_ok();
+        if !loaded
             || shell.GetPath(&mut buffer, &mut find, 0).is_err()
             || !same(&path_of(&buffer), exe)
         {
@@ -245,10 +248,16 @@ unsafe fn retarget(link: &Path, exe: &Path, file: &Path) -> Outcome {
             changed = true;
         }
 
-        let wanted = PROPVARIANT::from(super::APP_USER_MODEL_ID);
+        // 按文本比较：已有的值可能是 `VT_LPWSTR`，与写入用的 `VT_BSTR` 类型不同。
         if let Ok(store) = shell.cast::<IPropertyStore>()
-            && store.GetValue(&APP_USER_MODEL_ID).ok().as_ref() != Some(&wanted)
-            && store.SetValue(&APP_USER_MODEL_ID, &wanted).is_ok()
+            && (store.GetValue(&APP_USER_MODEL_ID).ok())
+                .is_none_or(|value| value.to_string() != super::APP_USER_MODEL_ID)
+            && store
+                .SetValue(
+                    &APP_USER_MODEL_ID,
+                    &PROPVARIANT::from(super::APP_USER_MODEL_ID),
+                )
+                .is_ok()
             && store.Commit().is_ok()
         {
             changed = true;
