@@ -679,7 +679,7 @@ impl Winc {
         let exit = self.advance_quit();
         self.refresh_shared();
         // 菜单栏的命令菜单随当前窗口的键位、语言和模块开关变化，菜单项的快捷键让出当前窗口
-        // 中组合键即将按下的按键。
+        // 中由键位表处理的按键。
         #[cfg(target_os = "macos")]
         match self.active_key().and_then(|key| self.by_key(key)) {
             Some(app) => {
