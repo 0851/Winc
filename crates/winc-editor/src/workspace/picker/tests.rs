@@ -267,3 +267,32 @@ fn files_on_a_remote_host_are_listed_by_one_command_there() {
     }
     winc_backend::remote::disconnect(&target);
 }
+
+#[cfg(unix)]
+#[test]
+fn file_index_follows_symlinked_directories_and_skips_cycles() {
+    use std::os::unix::fs::symlink;
+
+    let root = crate::test_util::scratch("picker-symlink-root");
+    let ext_a = crate::test_util::scratch("picker-symlink-a");
+    let ext_b = crate::test_util::scratch("picker-symlink-b");
+    std::fs::create_dir_all(ext_a.join("src")).unwrap();
+    std::fs::create_dir_all(ext_b.join("src")).unwrap();
+    std::fs::write(ext_a.join("src/a.rs"), "").unwrap();
+    std::fs::write(ext_b.join("src/b.rs"), "").unwrap();
+    symlink(&ext_a, root.join("project-a")).unwrap();
+    symlink(&ext_b, root.join("project-b")).unwrap();
+    symlink(&root, root.join("loop")).unwrap();
+    symlink(&ext_a, ext_a.join("again")).unwrap();
+
+    let index = FileIndex::collect_now(&root);
+    let mut all: Vec<String> = (0..index.len())
+        .map(|i| index.file(i).unwrap().path.to_owned())
+        .collect();
+    all.sort();
+    assert_eq!(all, ["project-a/src/a.rs", "project-b/src/b.rs"]);
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&ext_a);
+    let _ = std::fs::remove_dir_all(&ext_b);
+}
