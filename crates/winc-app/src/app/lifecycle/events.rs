@@ -186,11 +186,7 @@ impl ApplicationHandler<UserEvent> for App {
                 .and_then(|proxy| crate::windows::FileDrop::attach(&window, proxy));
             // 同时把窗口的圆角偏好设为圆角：标题栏由应用绘制时，系统默认不一定绘制圆角。
             self.window.corners_supported = crate::windows::request_round_corners(&window);
-            crate::windows::keep_shadow(
-                &window,
-                self.window.corners_supported,
-                self.window.controls,
-            );
+            crate::windows::keep_shadow(&window, self.window.controls);
             let maximized = frame.is_some_and(|(frame, _)| frame.maximized);
             self.window.cloaked = crate::windows::show_cloaked(&window, maximized);
         }

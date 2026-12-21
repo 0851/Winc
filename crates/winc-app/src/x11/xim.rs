@@ -16,14 +16,14 @@ use winit::window::Window as WinitWindow;
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, KEY_PRESS_EVENT,
-    KEY_RELEASE_EVENT, KeyPressEvent, Window,
+    Atom, AtomEnum, CLIENT_MESSAGE_EVENT, ChangeWindowAttributesAux, ClientMessageEvent,
+    ConnectionExt as _, EventMask, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, KeyPressEvent, Window,
 };
 use x11rb::rust_connection::RustConnection;
 use zed_xim::x11rb::{HasConnection, X11rbClient};
 use zed_xim::{
     AHashMap, Attribute, AttributeName, CaretDirection, CaretStyle, Client, ClientError,
-    ClientHandler, ForwardEventFlag, InputStyle, Point, PreeditDrawStatus, Request,
+    ClientHandler, CommitData, ForwardEventFlag, InputStyle, Point, PreeditDrawStatus, Request,
 };
 
 use winit::event::Ime;
@@ -585,8 +585,11 @@ impl Xim {
             }
             return Ok(());
         }
-        if self.is_sync_reply(&event) {
-            self.pending_sync = self.pending_sync.saturating_sub(1);
+        if self.handle_protocol_event(&event)? {
+            if self.handler.disconnected {
+                return Err(());
+            }
+            return Ok(());
         }
         self.client
             .filter_event(&event, &mut self.handler)
@@ -597,16 +600,18 @@ impl Xim {
         Ok(())
     }
 
-    /// Whether `event` carries a `SyncReply`, which zed-xim does not report to the handler.
-    fn is_sync_reply(&self, event: &Event) -> bool {
+    /// Intercepts XIM protocol messages that `zed-xim` either does not surface (`SyncReply`) or
+    /// decodes with `.expect("Encoding Error")` (`Commit`, `PreeditDraw`, `ResetIcReply`), so
+    /// unsupported or mixed-charset `COMPOUND_TEXT` never panics the main thread.
+    fn handle_protocol_event(&mut self, event: &Event) -> Result<bool, ()> {
         let Event::ClientMessage(message) = event else {
-            return false;
+            return Ok(false);
         };
         if message.type_ != self.protocol {
-            return false;
+            return Ok(false);
         }
-        let data = match message.format {
-            8 => message.data.as_data8().to_vec(),
+        let (data, property) = match message.format {
+            8 => (message.data.as_data8().to_vec(), None),
             32 => {
                 let [length, atom, ..] = message.data.as_data32();
                 let Ok(cookie) = self.client.conn().get_property(
@@ -617,19 +622,137 @@ impl Xim {
                     0,
                     length,
                 ) else {
-                    return false;
+                    return Ok(false);
                 };
                 match cookie.reply() {
-                    Ok(reply) => reply.value,
-                    Err(_) => return false,
+                    Ok(reply) if reply.value_len > 0 => (reply.value, Some((message.window, atom))),
+                    _ => return Ok(false),
                 }
             }
-            _ => return false,
+            _ => return Ok(false),
         };
-        matches!(
-            zed_xim::read::<Request>(&data),
-            Ok(Request::SyncReply { .. })
-        )
+        let Ok(request) = zed_xim::read::<Request>(&data) else {
+            return Ok(false);
+        };
+        match request {
+            Request::SyncReply { .. } => {
+                self.pending_sync = self.pending_sync.saturating_sub(1);
+                self.delete_protocol_property(property);
+                Ok(true)
+            }
+            Request::Commit {
+                input_method_id,
+                input_context_id,
+                data,
+            } => {
+                self.delete_protocol_property(property);
+                let sync = match data {
+                    CommitData::Keysym { syncronous, .. } => syncronous,
+                    CommitData::Chars {
+                        commited,
+                        syncronous,
+                    }
+                    | CommitData::Both {
+                        commited,
+                        syncronous,
+                        ..
+                    } => {
+                        if let Some(text) = decode_compound_text(&commited) {
+                            let _ = self.handler.handle_commit(
+                                &mut self.client,
+                                input_method_id,
+                                input_context_id,
+                                &text,
+                            );
+                        }
+                        syncronous
+                    }
+                };
+                if sync {
+                    self.send_sync_reply(message.window, input_method_id, input_context_id)?;
+                }
+                Ok(true)
+            }
+            Request::PreeditDraw {
+                input_method_id,
+                input_context_id,
+                caret,
+                chg_first,
+                chg_length,
+                preedit_string,
+                status,
+                feedbacks,
+            } => {
+                self.delete_protocol_property(property);
+                let text = if status.contains(PreeditDrawStatus::NO_STRING) {
+                    String::new()
+                } else {
+                    decode_compound_text(&preedit_string).unwrap_or_default()
+                };
+                self.handler
+                    .handle_preedit_draw(
+                        &mut self.client,
+                        input_method_id,
+                        input_context_id,
+                        caret,
+                        chg_first,
+                        chg_length,
+                        status,
+                        &text,
+                        feedbacks,
+                    )
+                    .map_err(|_| ())?;
+                Ok(true)
+            }
+            Request::ResetIcReply {
+                input_method_id,
+                input_context_id,
+                preedit_string,
+            } => {
+                self.delete_protocol_property(property);
+                let text = decode_compound_text(&preedit_string).unwrap_or_default();
+                self.handler
+                    .handle_reset_ic(&mut self.client, input_method_id, input_context_id, &text)
+                    .map_err(|_| ())?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn delete_protocol_property(&self, property: Option<(Window, Atom)>) {
+        if let Some((window, atom)) = property {
+            let _ = self.client.conn().delete_property(window, atom);
+        }
+    }
+
+    /// Replies to a synchronous XIM request through `zed-xim`'s own transport layer.
+    fn send_sync_reply(
+        &mut self,
+        window: Window,
+        input_method_id: u16,
+        input_context_id: u16,
+    ) -> Result<(), ()> {
+        let mut data = [0u8; 20];
+        zed_xim::write(
+            Request::Sync {
+                input_method_id,
+                input_context_id,
+            },
+            &mut data,
+        );
+        let event = Event::ClientMessage(ClientMessageEvent {
+            response_type: CLIENT_MESSAGE_EVENT,
+            format: 8,
+            sequence: 0,
+            window,
+            type_: self.protocol,
+            data: data.into(),
+        });
+        self.client
+            .filter_event(&event, &mut self.handler)
+            .map_err(|_| ())?;
+        Ok(())
     }
 }
 
@@ -880,5 +1003,229 @@ impl ClientHandler<XimClient> for Handler {
 
     fn handle_disconnect(&mut self) {
         self.disconnected = true;
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Charset {
+    Ascii,
+    Latin1,
+    Iso8859(&'static encoding_rs::Encoding),
+    Gb2312,
+    JisX0208,
+    KsX1001,
+    Unsupported,
+}
+
+/// Decodes an X11 `COMPOUND_TEXT` byte sequence into UTF-8 without panicking.
+///
+/// Supports unescaped UTF-8/ASCII/Latin-1, `ESC % G` UTF-8 segments, `ESC % /` extended segments,
+/// ISO-8859 GR designations, and multi-byte 94×94 sets (`ESC $ ( A` GB2312, `ESC $ ( B` JIS X 0208,
+/// `ESC $ ( C` KS X 1001), including mixed-charset strings produced by Xlib's
+/// `Xutf8TextListToTextProperty`. Returns `None` on malformed or unsupported sequences so callers
+/// can keep the editing session alive.
+fn decode_compound_text(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() {
+        return Some(String::new());
+    }
+    if !bytes.contains(&0x1b) {
+        return Some(match std::str::from_utf8(bytes) {
+            Ok(text) => text.to_owned(),
+            Err(_) => bytes.iter().map(|&b| char::from(b)).collect(),
+        });
+    }
+
+    let mut out = String::with_capacity(bytes.len());
+    let mut gl = Charset::Ascii;
+    let mut gr = Charset::Latin1;
+    let mut i = 0;
+
+    while i < bytes.len() {
+        if bytes[i] == 0x1b {
+            if bytes[i..].starts_with(b"\x1b%G") {
+                let start = i + 3;
+                let end = find_subslice(&bytes[start..], b"\x1b%@")
+                    .map_or(bytes.len(), |pos| start + pos);
+                out.push_str(&String::from_utf8_lossy(&bytes[start..end]));
+                i = if end + 3 <= bytes.len() && &bytes[end..end + 3] == b"\x1b%@" {
+                    end + 3
+                } else {
+                    end
+                };
+                continue;
+            }
+            if bytes[i..].starts_with(b"\x1b%/") {
+                let &l1 = bytes.get(i + 4)?;
+                let &l2 = bytes.get(i + 5)?;
+                let len = (usize::from(l1 & 0x7f) << 7) | usize::from(l2 & 0x7f);
+                let start = i + 6;
+                let end = start.checked_add(len)?;
+                let segment = bytes.get(start..end)?;
+                let sep = segment.iter().position(|&b| b == 0x02)?;
+                let (label, payload) = (&segment[..sep], &segment[sep + 1..]);
+                if label.eq_ignore_ascii_case(b"utf8") || label.eq_ignore_ascii_case(b"utf-8") {
+                    out.push_str(&String::from_utf8_lossy(payload));
+                } else {
+                    let enc = encoding_rs::Encoding::for_label(label)?;
+                    out.push_str(&enc.decode_without_bom_handling(payload).0);
+                }
+                i = end;
+                continue;
+            }
+            if bytes[i..].starts_with(b"\x1b$(") || bytes[i..].starts_with(b"\x1b$)") {
+                let &final_byte = bytes.get(i + 3)?;
+                let charset = match final_byte {
+                    b'A' => Charset::Gb2312,
+                    b'B' => Charset::JisX0208,
+                    b'C' => Charset::KsX1001,
+                    _ => Charset::Unsupported,
+                };
+                if bytes[i + 2] == b'(' {
+                    gl = charset;
+                } else {
+                    gr = charset;
+                }
+                i += 4;
+                continue;
+            }
+            if bytes[i..].starts_with(b"\x1b$B") || bytes[i..].starts_with(b"\x1b$@") {
+                gl = Charset::JisX0208;
+                i += 3;
+                continue;
+            }
+            if let Some(&kind) = bytes.get(i + 1)
+                && matches!(kind, b'(' | b')' | b'-')
+            {
+                let &final_byte = bytes.get(i + 2)?;
+                if kind == b'(' {
+                    gl = match final_byte {
+                        b'B' | b'J' => Charset::Ascii,
+                        _ => Charset::Unsupported,
+                    };
+                } else {
+                    gr = match final_byte {
+                        b'A' => Charset::Latin1,
+                        b'B' => Charset::Iso8859(encoding_rs::ISO_8859_2),
+                        b'C' => Charset::Iso8859(encoding_rs::ISO_8859_3),
+                        b'D' => Charset::Iso8859(encoding_rs::ISO_8859_4),
+                        b'F' => Charset::Iso8859(encoding_rs::ISO_8859_7),
+                        b'G' => Charset::Iso8859(encoding_rs::ISO_8859_6),
+                        b'H' => Charset::Iso8859(encoding_rs::ISO_8859_8),
+                        b'L' => Charset::Iso8859(encoding_rs::ISO_8859_5),
+                        b'M' => Charset::Iso8859(encoding_rs::WINDOWS_1254),
+                        b'V' => Charset::Iso8859(encoding_rs::ISO_8859_10),
+                        b'Y' => Charset::Iso8859(encoding_rs::ISO_8859_13),
+                        b'_' => Charset::Iso8859(encoding_rs::ISO_8859_14),
+                        b'b' => Charset::Iso8859(encoding_rs::ISO_8859_15),
+                        b'f' => Charset::Iso8859(encoding_rs::ISO_8859_16),
+                        _ => Charset::Unsupported,
+                    };
+                }
+                i += 3;
+                continue;
+            }
+            return None;
+        }
+
+        let b = bytes[i];
+        if b < 0x20 || b == 0x7f || (0x80..=0x9f).contains(&b) {
+            out.push(char::from(b));
+            i += 1;
+            continue;
+        }
+
+        let is_gr = b >= 0x80;
+        let charset = if is_gr { gr } else { gl };
+        match charset {
+            Charset::Ascii | Charset::Latin1 => {
+                out.push(char::from(b));
+                i += 1;
+            }
+            Charset::Iso8859(enc) => {
+                out.push_str(&enc.decode_without_bom_handling(&[b]).0);
+                i += 1;
+            }
+            Charset::Gb2312 | Charset::JisX0208 | Charset::KsX1001 => {
+                if !is_gr && b == 0x20 {
+                    out.push(' ');
+                    i += 1;
+                    continue;
+                }
+                let mut euc = Vec::new();
+                while i + 1 < bytes.len() {
+                    let (b1, b2) = (bytes[i], bytes[i + 1]);
+                    let in_plane = if is_gr {
+                        (0xa1..=0xfe).contains(&b1) && (0xa1..=0xfe).contains(&b2)
+                    } else {
+                        (0x21..=0x7e).contains(&b1) && (0x21..=0x7e).contains(&b2)
+                    };
+                    if !in_plane {
+                        break;
+                    }
+                    euc.push(b1 | 0x80);
+                    euc.push(b2 | 0x80);
+                    i += 2;
+                }
+                if euc.is_empty() {
+                    return None;
+                }
+                let enc = match charset {
+                    Charset::Gb2312 => encoding_rs::GB18030,
+                    Charset::JisX0208 => encoding_rs::EUC_JP,
+                    Charset::KsX1001 => encoding_rs::EUC_KR,
+                    _ => unreachable!(),
+                };
+                out.push_str(&enc.decode_without_bom_handling(&euc).0);
+            }
+            Charset::Unsupported => return None,
+        }
+    }
+
+    Some(out)
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_compound_text;
+
+    #[test]
+    fn decodes_mixed_gb2312_and_jis_compound_text() {
+        // Exact COMPOUND_TEXT produced by Xlib `Xutf8TextListToTextProperty` for "你好，世界！":
+        // ESC $ ( A (GB2312) "你" + ESC $ ( B (JIS X 0208) "好，世界！".
+        let bytes = [
+            0x1b, 0x24, 0x28, 0x41, 0x44, 0x63, //
+            0x1b, 0x24, 0x28, 0x42, 0x39, 0x25, 0x21, 0x24, 0x40, 0x24, 0x33, 0x26, 0x21, 0x2a,
+        ];
+        assert_eq!(
+            decode_compound_text(&bytes).as_deref(),
+            Some("你好，世界！")
+        );
+    }
+
+    #[test]
+    fn decodes_utf8_and_extended_segments_and_rejects_malformed_without_panic() {
+        // ESC % G <UTF-8> ESC % @
+        let mut utf8 = b"\x1b%G".to_vec();
+        utf8.extend_from_slice("你好 world".as_bytes());
+        utf8.extend_from_slice(b"\x1b%@");
+        assert_eq!(decode_compound_text(&utf8).as_deref(), Some("你好 world"));
+
+        // Truncated ESC % G without closing ESC % @ must not underflow/panic.
+        assert_eq!(decode_compound_text(b"\x1b%Ga").as_deref(), Some("a"));
+
+        // Extended UTF-8 segment: ESC % / 0 <len_hi> <len_lo> "utf8\x02你好"
+        let payload = b"utf8\x02\xe4\xbd\xa0\xe5\xa5\xbd";
+        let mut ext = vec![0x1b, 0x25, 0x2f, 0x30, 0x80, 0x80 | payload.len() as u8];
+        ext.extend_from_slice(payload);
+        assert_eq!(decode_compound_text(&ext).as_deref(), Some("你好"));
+
+        // Unsupported or truncated escape sequences return None instead of panicking.
+        assert_eq!(decode_compound_text(b"\x1b$(Z\x21\x21"), None);
+        assert_eq!(decode_compound_text(b"\x1b$("), None);
+        assert_eq!(decode_compound_text(b"\x1b%/0"), None);
     }
 }
