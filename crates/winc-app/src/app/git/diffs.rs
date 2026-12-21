@@ -145,24 +145,29 @@ pub(super) fn prepare(
     indent_heuristic: bool,
 ) -> Result<DiffView, String> {
     let name = winc_editor::display_name(path).into_owned();
+    // 改名的文件左侧取改名前的路径。
+    let from = rename.and_then(|entry| {
+        if kind == DiffKind::Unstaged {
+            entry.unstaged_from()
+        } else {
+            entry.from.as_ref()
+        }
+    });
+    let old_path = from.map_or(path, PathBuf::as_path);
     if winc_backend::fs::is_dir(path) {
         return Err(t!("git-diff-submodule", name = name));
     }
-    if winc_preview::image::is_image(path)
-        || rename
-            .and_then(|entry| entry.from.as_deref())
-            .is_some_and(winc_preview::image::is_image)
-    {
-        return Ok(prepare_image(git, root, path, rename, oid, kind));
+    if winc_preview::image::is_image(path) || winc_preview::image::is_image(old_path) {
+        return Ok(prepare_image(git, root, (path, old_path), oid, kind));
     }
-    let staged = || {
-        git.index_content(root, path, &Cancel::default())
+    let staged = |target: &Path| {
+        git.index_content(root, target, &Cancel::default())
             .map_err(|e| t!("git-diff-index-unreadable", name = name.as_str(), error = e))
     };
     let left = match kind {
-        DiffKind::Unstaged => staged()?,
+        DiffKind::Unstaged => staged(old_path)?,
         DiffKind::Whole | DiffKind::Staged => git
-            .head_content(root, path, &Cancel::default())
+            .head_content(root, old_path, &Cancel::default())
             .map_err(|e| t!("git-diff-head-unreadable", name = name.as_str(), error = e))?,
     };
 
@@ -171,7 +176,7 @@ pub(super) fn prepare(
     let revision = snapshot.as_ref().map(|s| s.revision);
     let (new, encoding, title, language) = match (kind, snapshot) {
         (DiffKind::Staged, snapshot) => {
-            let bytes = staged()?;
+            let bytes = staged(path)?;
             let language = snapshot
                 .as_ref()
                 .map_or_else(|| winc_syntax::detect(&name), |s| s.language);
@@ -208,7 +213,7 @@ pub(super) fn prepare(
     let mut left = DiffSide::new(old_title, old.as_deref().unwrap_or(""), None, language)
         .with_missing(old.is_none());
     if kind != DiffKind::Unstaged {
-        left = left.with_blame(BlameSource::commit(root, path, oid.unwrap_or("HEAD")));
+        left = left.with_blame(BlameSource::commit(root, old_path, oid.unwrap_or("HEAD")));
     }
     let mut right = DiffSide::new(title, new.as_deref().unwrap_or(""), editable, language)
         .with_missing(new.is_none());
@@ -242,19 +247,10 @@ fn left_title(kind: DiffKind, oid: Option<&str>, present: bool) -> String {
 fn prepare_image(
     git: &Git,
     root: &Path,
-    path: &Path,
-    rename: Option<&Entry>,
+    (path, old_path): (&Path, &Path),
     oid: Option<&str>,
     kind: DiffKind,
 ) -> DiffView {
-    let from = rename.and_then(|entry| {
-        if kind == DiffKind::Unstaged {
-            entry.unstaged_from()
-        } else {
-            entry.from.as_ref()
-        }
-    });
-    let old_path = from.map_or(path, PathBuf::as_path);
     let cancel = Cancel::default();
     let old = match kind {
         DiffKind::Unstaged => git.index_content(root, old_path, &cancel),
