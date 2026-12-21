@@ -85,21 +85,9 @@ fn symbol(
     let icon = match b {
         Button::Tool(i) => {
             let tool = &bar.tools[i];
-            let edge = (16. * frame.scale()).round().max(1.) as u32;
-            if let Some(px) = tool
-                .icon
-                .as_ref()
-                .and_then(|icon| icon.coloured(app, edge, c))
-            {
-                let s = 16. / px.width.max(px.height).max(1) as f32;
-                let (w, h) = (px.width as f32 * s, px.height as f32 * s);
-                frame.pixels_scaled(
-                    Rect::new(x - w / 2., y - h / 2., w, h),
-                    px.width,
-                    px.height,
-                    &px.rgba,
-                    clip,
-                );
+            if tool.icon.as_ref().is_some_and(|icon| {
+                super::super::draw_coloured_icon(app, frame, icon, c, clip, |_| (x, y))
+            }) {
                 return;
             }
             match tool.kind {

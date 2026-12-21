@@ -290,7 +290,15 @@ impl App {
             if self.window.file_dialog.is_some() {
                 self.dialog_shown(false);
                 if matches!(kind, Pick::SaveAs(_)) {
-                    self.closing.continuation = None;
+                    if self
+                        .closing
+                        .continuation
+                        .take()
+                        .is_some_and(|p| p.request == Some(CloseRequest::Quit))
+                    {
+                        crate::app::lifecycle::closing::quit_abandoned();
+                    }
+                    self.resume_page_close();
                 }
                 return;
             }
@@ -335,6 +343,9 @@ impl App {
             let mut dialog = rfd::FileDialog::new().set_title(kind.title().trim_end_matches('…'));
             let main = if let Some(window) = self.window.handle.as_deref() {
                 let Some(main) = crate::windows::begin_file_dialog(window) else {
+                    if matches!(kind, Pick::SaveAs(_)) {
+                        self.on_picked(kind, None);
+                    }
                     return;
                 };
                 Some(main)
@@ -347,6 +358,10 @@ impl App {
             if let Some((label, exts)) = &filter {
                 dialog = dialog.add_filter(*label, exts);
             }
+            let save_as = match &kind {
+                Pick::SaveAs(id) => Some(*id),
+                _ => None,
+            };
             // 对话框在常驻的后台 STA 线程上运行，事件循环正常运行且不反复卸载 COM。
             let dispatched = crate::windows::run_file_dialog(move || {
                 // 最先构造 `DialogOwner`，确保即便后续准备目录阶段提前退出或 panic，也会经 `Drop` 恢复主窗口。
@@ -369,8 +384,13 @@ impl App {
                 drop(owner);
                 let _ = proxy.send_event(UserEvent::Picked(kind, path));
             });
-            if !dispatched && let Some(window) = self.window.handle.as_deref() {
-                crate::windows::restore_after_file_dialog(window);
+            if !dispatched {
+                if let Some(window) = self.window.handle.as_deref() {
+                    crate::windows::restore_after_file_dialog(window);
+                }
+                if let Some(id) = save_as {
+                    self.on_picked(Pick::SaveAs(id), None);
+                }
             }
         }
 
@@ -440,7 +460,15 @@ impl App {
             | Pick::PluginInputSaveFile { .. } => None,
         };
 
-        let Some(path) = path else { return };
+        let Some(path) = path else {
+            if let Some(prompt) = continuation {
+                if prompt.request == Some(CloseRequest::Quit) {
+                    crate::app::lifecycle::closing::quit_abandoned();
+                }
+                self.resume_page_close();
+            }
+            return;
+        };
 
         match kind {
             Pick::Open => self.open_picked_file(&path),
@@ -470,10 +498,15 @@ impl App {
             Pick::SaveAs(id) => {
                 if self.editable_page(id) {
                     self.save_page(id, Some(path), continuation);
-                } else if self.save_picked(id, path)
-                    && let Some(prompt) = continuation
-                {
-                    self.save_then_close(prompt);
+                } else if self.save_picked(id, path) {
+                    if let Some(prompt) = continuation {
+                        self.save_then_close(prompt);
+                    }
+                } else if let Some(prompt) = continuation {
+                    if prompt.request == Some(CloseRequest::Quit) {
+                        crate::app::lifecycle::closing::quit_abandoned();
+                    }
+                    self.resume_page_close();
                 }
             }
         }

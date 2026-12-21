@@ -430,8 +430,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 关闭插件输入对话框并恢复先前的键盘焦点。
-    pub(in crate::app) fn close_plugin_input(&mut self) {
+    fn dismiss_plugin_input_focus(&mut self, back: Focus) {
         if self
             .overlays
             .context_menu
@@ -440,13 +439,19 @@ impl App {
         {
             self.overlays.context_menu = None;
         }
+        if self.focus == Focus::PluginInput {
+            self.set_focus(back);
+        } else {
+            self.sync_ime_focus_change();
+        }
+    }
+
+    /// 关闭插件输入对话框并恢复先前的键盘焦点。
+    pub(in crate::app) fn close_plugin_input(&mut self) {
         let Some(dialog) = self.overlays.plugin_input.take() else {
             return;
         };
-        self.ime.field_preedit.clear();
-        if self.focus == Focus::PluginInput {
-            self.set_focus(dialog.back);
-        }
+        self.dismiss_plugin_input_focus(dialog.back);
         self.update_cursor_icon();
         self.request_redraw();
     }
@@ -549,18 +554,7 @@ impl App {
         let Some(dialog) = self.overlays.plugin_input.take() else {
             return;
         };
-        if self
-            .overlays
-            .context_menu
-            .as_ref()
-            .is_some_and(|menu| matches!(menu.target, MenuTarget::PluginInputChoice(_)))
-        {
-            self.overlays.context_menu = None;
-        }
-        self.ime.field_preedit.clear();
-        if self.focus == Focus::PluginInput {
-            self.set_focus(dialog.back);
-        }
+        self.dismiss_plugin_input_focus(dialog.back);
         let project = dialog.project.clone();
         let plugin_id = dialog.plugin_id.clone();
         match dialog.mode {
@@ -873,6 +867,7 @@ impl App {
                 if let Some(dialog) = self.overlays.plugin_input.as_mut() {
                     dialog.set_focus(PluginInputPart::FooterButton(index));
                 }
+                self.sync_ime_focus_change();
                 self.trigger_plugin_dialog_footer(index);
             }
             PluginInputPart::Remember => {
@@ -880,12 +875,14 @@ impl App {
                     dialog.set_focus(PluginInputPart::Remember);
                     dialog.toggle_remember();
                 }
+                self.sync_ime_focus_change();
                 self.request_redraw();
             }
             PluginInputPart::Browse(index) => {
                 if let Some(dialog) = self.overlays.plugin_input.as_mut() {
                     dialog.set_focus(PluginInputPart::Browse(index));
                 }
+                self.sync_ime_focus_change();
                 self.browse_plugin_input(index);
             }
             PluginInputPart::Link(index) => self.open_missing_link(index),

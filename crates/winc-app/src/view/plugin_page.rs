@@ -441,10 +441,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     let font = [size, app.metrics.ui.cap_height];
     let typing = app.focus == Focus::PageField && app.keyboard_page() == Some(doc);
     let focused = app.focus == app.page_home_focus(doc);
-    let background = app
-        .panes
-        .drawing_background
-        .then_some(app.editor.panes.focused);
+    let (pane, background) = app.page_layout_target(doc);
     let primary = background.is_none()
         || !app
             .editor
@@ -604,6 +601,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     if layout.pending {
         app.request_redraw();
     }
+    layout.pane = pane;
     layout.background = background;
     layout.edit = view.edit.0;
     if background.is_none()
@@ -775,6 +773,27 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         typeset::prune(app, doc, &layout);
     }
     app.preview.pages.put(layout);
+}
+
+/// 在 `place` 返回的中心坐标处按 16×16 逻辑像素居中绘制着色后的插件图标，图标尚未就绪时返回 `false`。
+pub(super) fn draw_coloured_icon(
+    app: &App,
+    frame: &mut Frame<'_>,
+    icon: &crate::app::plugins::pages::ButtonImage,
+    ink: Color,
+    clip: Rect,
+    place: impl FnOnce(&mut Frame<'_>) -> (f32, f32),
+) -> bool {
+    let edge = (16.0 * frame.scale()).round().max(1.0) as u32;
+    let Some(pixels) = icon.coloured(app, edge, ink) else {
+        return false;
+    };
+    let (cx, cy) = place(frame);
+    let scale = 16.0 / pixels.width.max(pixels.height).max(1) as f32;
+    let (w, h) = (pixels.width as f32 * scale, pixels.height as f32 * scale);
+    let dest = Rect::new(cx - w / 2.0, cy - h / 2.0, w, h);
+    frame.pixels_scaled(dest, pixels.width, pixels.height, &pixels.rgba, clip);
+    true
 }
 
 /// 绘制上沿在 `y` 处的一行 `row`。
@@ -1012,36 +1031,22 @@ fn draw_row(
                 false => ButtonRole::Normal,
             };
             let (fill, ink) = action_colours(&app.palette, role, !disabled, hovered);
-            let edge = (16.0 * frame.scale()).round().max(1.0) as u32;
-            if let Some(pixels) = icon.as_ref().and_then(|icon| icon.coloured(app, edge, ink)) {
-                frame.rect_clipped(rect, RADIUS_ROW, fill, area);
-                let (cx, cy) = center(rect);
-                let mut left = cx - 8.0;
-                if !compact {
-                    let room = (rect.w - 2.0 * DIALOG_BUTTON_PAD - 22.0).max(0.0);
-                    let label = clipped(&mut paint.labels, frame, text, size, room);
-                    left = (cx - (frame.measure(Font::ui(size), label) + 22.0) / 2.0).round();
-                    ui_text(
-                        frame,
-                        app,
-                        left + 22.0,
-                        rect,
-                        label,
-                        ink,
-                        rect.intersect(area),
-                    );
-                }
-                let scale = 16.0 / pixels.width.max(pixels.height).max(1) as f32;
-                let (w, h) = (pixels.width as f32 * scale, pixels.height as f32 * scale);
-                let dest = Rect::new(left + 8.0 - w / 2.0, cy - h / 2.0, w, h);
-                frame.pixels_scaled(
-                    dest,
-                    pixels.width,
-                    pixels.height,
-                    &pixels.rgba,
-                    rect.intersect(area),
-                );
-            } else {
+            let button_clip = rect.intersect(area);
+            let drawn = icon.as_ref().is_some_and(|icon| {
+                draw_coloured_icon(app, frame, icon, ink, button_clip, |frame| {
+                    frame.rect_clipped(rect, RADIUS_ROW, fill, area);
+                    let (cx, cy) = center(rect);
+                    let mut left = cx - 8.0;
+                    if !compact {
+                        let room = (rect.w - 2.0 * DIALOG_BUTTON_PAD - 22.0).max(0.0);
+                        let label = clipped(&mut paint.labels, frame, text, size, room);
+                        left = (cx - (frame.measure(Font::ui(size), label) + 22.0) / 2.0).round();
+                        ui_text(frame, app, left + 22.0, rect, label, ink, button_clip);
+                    }
+                    (left + 8.0, cy)
+                })
+            });
+            if !drawn {
                 let room = (rect.w - 2.0 * DIALOG_BUTTON_PAD).max(0.0);
                 let label = clipped(&mut paint.labels, frame, text, size, room);
                 draw_action_button(app, frame, rect, label, role, !disabled, hovered);

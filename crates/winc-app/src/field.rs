@@ -128,6 +128,15 @@ impl FieldValue {
         }
         self.text
     }
+
+    pub(crate) fn make_single_line(&mut self) {
+        if self.text.contains('\n') {
+            self.text = Arc::new(self.text.replace('\n', " "));
+        }
+        for (_, value) in &mut self.alternatives {
+            value.make_single_line();
+        }
+    }
 }
 
 /// 各窗口页面输入框的撤销和重做记录共用字节上限。
@@ -648,6 +657,25 @@ impl TextField {
         self.clear_undo();
         self.text = Buffer::Shared(value, limit);
         self
+    }
+
+    /// 组字覆盖选区时以选区起点为锚定位和滚动，绘制后恢复原有选区方向。
+    pub(crate) fn with_selection_start<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let (from, _) = self.selection();
+        if self.caret == from {
+            return f(self);
+        }
+        let (caret, anchor, upstream, goal_x) =
+            (self.caret, self.anchor, self.upstream, self.goal_x);
+        self.caret = from;
+        self.anchor = caret;
+        self.upstream = false;
+        let out = f(self);
+        self.caret = caret;
+        self.anchor = anchor;
+        self.upstream = upstream;
+        self.goal_x = goal_x;
+        out
     }
 
     /// 返回可交给后台编码的文字快照。

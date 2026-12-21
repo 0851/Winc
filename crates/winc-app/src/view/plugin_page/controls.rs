@@ -146,13 +146,9 @@ pub(super) fn draw(
             };
             let mut x = rect.x + COMPACT_PAD;
             if let Some(icon) = icon {
-                let edge = (16.0 * frame.scale()).round().max(1.0) as u32;
-                if let Some(pixels) = icon.coloured(app, edge, ink) {
-                    let scale = 16.0 / pixels.width.max(pixels.height).max(1) as f32;
-                    let (w, h) = (pixels.width as f32 * scale, pixels.height as f32 * scale);
-                    let dest = Rect::new(x + 8.0 - w / 2.0, rect.y + (rect.h - h) / 2.0, w, h);
-                    frame.pixels_scaled(dest, pixels.width, pixels.height, &pixels.rgba, clip);
-                }
+                super::draw_coloured_icon(app, frame, icon, ink, clip, |_| {
+                    (x + 8.0, rect.y + rect.h / 2.0)
+                });
                 x += COMPACT_ICON;
             }
             let room = (rect.right() - COMPACT_PAD - COMPACT_CHEVRON - COMPACT_GAP - x).max(0.0);

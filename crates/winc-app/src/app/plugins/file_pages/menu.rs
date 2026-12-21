@@ -187,6 +187,7 @@ impl App {
     /// 文件树中的文件在新标签中打开。标签换成新的打开方式，新标签留在原位置，原标签关闭。文本
     /// 标签有未保存的修改时保留它，新标签开在最后。
     pub(in crate::app) fn run_open_with(&mut self, target: &MenuTarget, index: usize) {
+        self.flush_page_inputs();
         let Some((file, shown)) = self.open_with_file(target) else {
             return;
         };
@@ -194,6 +195,29 @@ impl App {
             MenuTarget::Tab(id) => Some(*id),
             _ => None,
         };
+        if let Some(old_id) = old {
+            let can_replace = self.can_replace_in_place(old_id);
+            if (matches!(shown, Shown::Page(_)) || self.editor.panes.elsewhere(old_id))
+                && !can_replace
+            {
+                return;
+            }
+            if matches!(shown, Shown::Page(_)) && self.page_messages_pending(old_id) {
+                let pane = self.editor.panes.focused;
+                let owner = self.plugin_page(old_id).map(|p| p.plugin.clone());
+                self.after_page_messages(owner.as_deref(), Some(old_id), move |app| {
+                    if app.editor.panes.focused == pane && app.can_replace_in_place(old_id) {
+                        app.run_open_with(&MenuTarget::Tab(old_id), index);
+                    }
+                });
+                return;
+            }
+            if can_replace && self.editor.panes.elsewhere(old_id) {
+                self.leave_other_panes(&[old_id]);
+                self.forget_closed_panes();
+                self.relayout();
+            }
+        }
         if index == 0 {
             self.open_text_path(&file);
             if let (Some(old), Shown::Page(_)) = (old, shown)
@@ -210,9 +234,6 @@ impl App {
             && let Some(old) = old
         {
             self.put_in_place(old, doc);
-            if let Some(index) = self.editor.index_of(doc) {
-                self.activate_tab(index);
-            }
         }
         self.request_redraw();
     }

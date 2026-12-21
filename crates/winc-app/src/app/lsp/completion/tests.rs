@@ -92,3 +92,162 @@ fn fuzzy_completion_matches_abbreviations_and_ranks_quality() {
     assert!(score("hr", "HttpRequest").unwrap() > score("hr", "anchor").unwrap());
     assert!(score("fb", "foo_bar").unwrap() > score("fb", "fxxbxx").unwrap());
 }
+
+/// 只声明了补全的插件要正在运行并跟踪文档才参与补全：进程尚未启动或已停止时不算声明补全，
+/// 也不提供它的触发字符。
+#[test]
+fn completion_requires_a_plugin_that_follows_the_document() {
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    app.plugins = Some(Box::default());
+    app.new_file();
+    app.editor.active_mut().unwrap().set_language("short.rs");
+    app.code_fake_documents("acme.a", &["rust"]);
+    app.code_fake_completion_with("acme.a", false, &["."]);
+    let declared = |app: &App| app.code_completion_declared(app.editor.active().unwrap());
+    let triggers = |app: &App| app.code_completion_trigger(app.editor.active().unwrap(), ".");
+    assert!(!declared(&app));
+    assert!(!triggers(&app));
+
+    app.code_fake_start("acme.a", "python3 main.py");
+    app.code_tick(Instant::now());
+    assert!(declared(&app));
+    assert!(triggers(&app));
+
+    app.code_fake_stop("acme.a");
+    assert!(!declared(&app));
+    assert!(!triggers(&app));
+}
+
+#[test]
+fn malformed_keep_is_rejected_without_dropping_server_items() {
+    use crate::app::plugins::code::completion::parse_reply;
+
+    let text = Rope::from_str("main");
+    for bad in [
+        r#"{"result":{"keep":["bad"]}}"#,
+        r#"{"result":{"keep":[-1]}}"#,
+        r#"{"result":{"keep":[1.5]}}"#,
+    ] {
+        assert!(parse_reply(bad, &text, (4, 0..4)).is_err(), "{bad}");
+    }
+    let ok = parse_reply(r#"{"result":{"keep":[0,2]}}"#, &text, (4, 0..4)).unwrap();
+    assert_eq!(ok.reply.keep, Some(vec![0, 2]));
+}
+
+#[test]
+fn fast_plugin_and_transform_chain_survive_continued_identifier_typing() {
+    use winc_config::Json;
+    use winc_editor::Command;
+
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    app.plugins = Some(Box::default());
+    app.new_file();
+    app.editor.active_mut().unwrap().set_language("short.rs");
+    for (name, transform) in [("acme.fast", false), ("acme.tx", true)] {
+        app.code_fake_documents(name, &["rust"]);
+        app.code_fake_completion(name, transform);
+        app.code_fake_start(name, "test");
+    }
+    app.run(Command::Insert("ma".into()));
+    app.code_tick(Instant::now());
+    app.code_fake_sent("acme.fast");
+    app.code_fake_sent("acme.tx");
+
+    let cursor = app.completion_cursor().unwrap();
+    let rope = app.editor.active().unwrap().text().rope().unwrap().clone();
+    app.ask_completion_plugins(cursor, &CompletionTrigger::Invoked, true);
+    app.lsp.completion.lsp_pending = Some((cursor, rope));
+    app.lsp.completion.seen = Some((cursor.doc, cursor.revision, cursor.head));
+
+    let fast_req = app
+        .code_fake_sent("acme.fast")
+        .into_iter()
+        .filter_map(|s| Json::parse(&s))
+        .find(|m| m.get("method").and_then(Json::as_str) == Some("winc/completion"))
+        .unwrap();
+    let fast_id = fast_req.get("id").unwrap().compact();
+    app.code_message(
+        "acme.fast",
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":{fast_id},"result":{{"items":[{{"label":"main_alpha"}},{{"label":"main_fast"}}]}}}}"#
+        ),
+    );
+    app.preview.markdown.suggest.selected = 1;
+
+    // 非转换插件先返回后继续输入同一标识符，不应取消在途的首次服务器补全，也不丢失选中项与等待中的转换插件。
+    app.run(Command::Insert("i".into()));
+    app.lsp_completion_tick(Instant::now());
+    assert!(app.lsp.completion.lsp_pending.is_some());
+    assert!(app.lsp.completion.plugin.busy());
+    app.preview.markdown.suggest.selected = 1;
+
+    let server = ServerKey {
+        root: std::path::PathBuf::new(),
+        program: std::path::PathBuf::from("fake-ls"),
+        args: Vec::new(),
+        options: None,
+        user_options: None,
+        env: Vec::new(),
+        overrides: Vec::new(),
+        plugin_env: false,
+        project: None,
+    };
+    let lsp_list = Completion {
+        incomplete: false,
+        items: vec![
+            CompletionItem::new("main_lsp".into()),
+            CompletionItem::new("map_other".into()),
+        ],
+    };
+    app.lsp_completion_result(vec![(server, PositionEncoding::Utf16, lsp_list)]);
+
+    let tx_req = app
+        .code_fake_sent("acme.tx")
+        .into_iter()
+        .filter_map(|s| Json::parse(&s))
+        .find(|m| m.get("method").and_then(Json::as_str) == Some("winc/completion"))
+        .unwrap();
+    let tx_id = tx_req.get("id").unwrap().compact();
+
+    // 转换链执行期间继续输入同一标识符，转换完成后按新前缀筛选并恢复之前选中的候选。
+    app.run(Command::Insert("n".into()));
+    app.lsp_completion_tick(Instant::now());
+    assert!(app.lsp.completion.plugin.busy());
+    app.code_message(
+        "acme.tx",
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":{tx_id},"result":{{"keep":[0],"items":[{{"label":"main_tx"}}]}}}}"#
+        ),
+    );
+    let rows: Vec<_> = (app.preview.markdown.suggest.hits.iter())
+        .filter_map(|hit| match hit {
+            Hit::LanguageServer(row) => Some(row.label.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows, ["main_alpha", "main_fast", "main_lsp", "main_tx"]);
+    assert_eq!(app.selected_completion_row().unwrap().0, "main_fast");
+
+    // 主动取消后台刷新或移出标识符时，等待中的转换插件与转换链都必须清理干净。
+    let cursor = app.completion_cursor().unwrap();
+    app.ask_completion_plugins(cursor, &CompletionTrigger::Invoked, true);
+    assert!(app.lsp.completion.plugin.busy());
+    app.cancel_completion_refresh();
+    app.code_fake_stop("acme.fast");
+    app.lsp_completion_plugin_tick(Instant::now());
+    assert!(!app.lsp.completion.plugin.busy());
+
+    app.code_fake_start("acme.fast", "test");
+    app.code_tick(Instant::now());
+    let cursor = app.completion_cursor().unwrap();
+    app.ask_completion_plugins(cursor, &CompletionTrigger::Invoked, true);
+    app.run(Command::Insert(" ".into()));
+    app.lsp_completion_tick(Instant::now());
+    assert!(!app.lsp.completion.plugin.busy());
+}

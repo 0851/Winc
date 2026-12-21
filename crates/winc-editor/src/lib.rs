@@ -560,6 +560,7 @@ impl Editor {
         if slot.path.is_none() || slot.is_dirty() || slot.reading.is_some() {
             return false;
         }
+        stash_annotations(&mut self.bookmarks, &mut self.folds, slot);
         let fresh = Document::reading(slot.id, title, Reading::Page);
         replace_document(slot, fresh, self.file_associations.as_deref());
         // 页面从版本零开始接收编辑，与原文本的修订序号无关。
@@ -1036,17 +1037,7 @@ impl Editor {
             }
         }
         document.plugin_closed();
-        if let Some(path) = &document.path
-            && !document.bookmarks().is_empty()
-        {
-            self.bookmarks
-                .insert(path.clone(), document.bookmarks().clone());
-        }
-        if let Some(path) = &document.path
-            && !document.is_pending()
-        {
-            keep_folds(&mut self.folds, path, document.folded());
-        }
+        stash_annotations(&mut self.bookmarks, &mut self.folds, &document);
         document
     }
 
@@ -1223,6 +1214,19 @@ fn keep_folds(folds: &mut FoldMap, path: &Path, folded: Vec<(usize, usize)>) {
         folds.remove(path);
     } else {
         folds.insert(path.to_path_buf(), folded);
+    }
+}
+
+/// 文档关闭或原地转为页面前，把已移入文档的书签、断点和折叠块存回编辑器的未打开表。
+fn stash_annotations(bookmarks: &mut BookmarkMap, folds: &mut FoldMap, document: &Document) {
+    let Some(path) = &document.path else {
+        return;
+    };
+    if !document.bookmarks().is_empty() {
+        bookmarks.insert(path.clone(), document.bookmarks().clone());
+    }
+    if document.unsupported.is_none() && !document.is_pending() {
+        keep_folds(folds, path, document.folded());
     }
 }
 

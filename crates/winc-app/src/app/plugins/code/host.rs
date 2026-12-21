@@ -11,8 +11,9 @@ use winc_config::plugin::{Permission, permits_direct};
 use winc_editor::shell::{Cancel, HeadOutput, PLUGIN_TEXT_LIMIT, Shell};
 
 use super::base64;
+pub(super) use super::base64::encode as encode_base64;
 use super::messages::{self, Reason, Request};
-use super::place::{FileRef, read_file_ref};
+use super::place::{FileRef, read_file_ref, shown};
 use super::workspace::Receipt;
 use super::*;
 use crate::app::plugins::pages::DiskVersion;
@@ -340,23 +341,6 @@ pub(super) fn write_file(params: &Json) -> Result<Request, Reason> {
     Ok(Request::Host(HostRequest::Write(file, data, chunk, token)))
 }
 
-/// 返回 `bytes` 的标准 base64 编码，补齐 `=`。
-pub(super) fn encode_base64(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let group = (chunk.iter().enumerate())
-            .fold(0u32, |acc, (i, &b)| acc | u32::from(b) << (16 - 8 * i));
-        for i in 0..4 {
-            out.push(match i <= chunk.len() {
-                true => char::from(ALPHABET[(group >> (18 - 6 * i) & 0x3f) as usize]),
-                false => '=',
-            });
-        }
-    }
-    out
-}
-
 /// `winc/run` 运行程序的位置。
 enum Place {
     /// 本机，值为工作目录，没有时沿用 Winc 的。
@@ -367,7 +351,7 @@ enum Place {
 
 /// 返回读写失败的文件位置和错误说明。
 pub(super) fn io_failure(path: &Path, error: &std::io::Error) -> Failure {
-    let target = winc_backend::display(path).unwrap_or_else(|| path.to_string_lossy().into_owned());
+    let target = shown(path);
     let text = t!(
         "plugin-log-code-io-failed",
         target = target,
@@ -603,200 +587,6 @@ impl PageFile {
     }
 }
 
-/// 关闭目录后重新打开原路径也不能交付旧目录的读取结果。
-#[test]
-fn reopened_folder_rejects_a_queued_file_reply() {
-    let mut app = App::for_test(Editor::default(), Config::default());
-    app.plugins = Some(Box::default());
-    let root = std::env::temp_dir();
-    app.editor.workspace = Some(winc_editor::Workspace::open_later(&root).unwrap());
-    app.code_fake_start("acme.a", "test");
-    let receipt = app.plugins.as_ref().unwrap().code.source.capture();
-    let cancel = Cancel::default();
-    let process = app
-        .plugins
-        .as_mut()
-        .unwrap()
-        .code
-        .running
-        .get_mut("acme.a")
-        .unwrap();
-    process.jobs.push(Job {
-        request: None,
-        token: 1,
-        run: false,
-        reserved: 0,
-        stage: None,
-        cancel: cancel.clone(),
-    });
-    app.close_folder_now();
-    assert!(cancel.is_cancelled());
-    app.editor.workspace = Some(winc_editor::Workspace::open_later(&root).unwrap());
-    app.code_watch_host();
-    let id = Json::Number(1.0);
-    let body = messages::response(id.clone(), Json::String("旧内容".into()));
-    let (code, reason) = lost();
-    assert_eq!(
-        session_response(&receipt, id.clone(), "winc/readFile", body),
-        messages::error_response(id, code, &reason)
-    );
-}
-
-/// 延迟执行的普通写入和已经开始的分块写入都不能覆盖后来的页面保存。
-#[test]
-fn ordinary_writes_cannot_overwrite_a_completed_save() {
-    let mut app = App::for_test(Editor::default(), Config::default());
-    app.plugins = Some(Box::default());
-    let plugin = "acme.a";
-    app.code_fake_start(plugin, "test");
-    app.code_fake_file_page(plugin, "grid", &["*.csv"]);
-    let path = std::env::temp_dir().join(format!("winc-save-owner-{}.csv", std::process::id()));
-    fs::create_new(&path, b"old").unwrap();
-    let access = fs::FileAccess {
-        root: None,
-        limit: 1024,
-        session: None,
-        deadline: Instant::now() + FILE_TIMEOUT,
-        cancelled: &|| false,
-    };
-    let (tab, _) = app
-        .open_page_tab(plugin, "grid", Some(&path), "grid")
-        .unwrap();
-    PageFile::read(&app, plugin, &path, Some(tab))
-        .unwrap()
-        .bytes(&path, None, &access)
-        .unwrap();
-    let ordinary = PageFile::write(&app, plugin, &path, None, Instant::now()).unwrap();
-    let transfers = Transfers::default();
-    let part = |page: &PageFile, offset| {
-        transfers.part(
-            &path,
-            Some(b"x"),
-            Chunk { offset, length: 2 },
-            page,
-            &access,
-        )
-    };
-    part(&ordinary, 0).unwrap();
-    app.page_dirty(plugin, "grid", tab, true, (None, None), None);
-    app.save_page(tab, None, None);
-    let save = Json::parse(&app.code_fake_sent(plugin).pop().unwrap()).unwrap();
-    let token = save
-        .get("params")
-        .unwrap()
-        .get("saveToken")
-        .unwrap()
-        .as_str();
-    let owner = PageFile::write(&app, plugin, &path, token, Instant::now()).unwrap();
-    owner.bytes(&path, Some(b"saved"), &access).unwrap();
-    app.page_reply(
-        plugin,
-        save.get("id").unwrap().as_number().unwrap() as u64,
-        true,
-        Instant::now(),
-    );
-    assert!(!app.editor.document(tab).unwrap().is_dirty());
-    assert_eq!(
-        ordinary.bytes(&path, Some(b"late"), &access).unwrap_err().0,
-        CONFLICT
-    );
-    let later = PageFile::write(&app, plugin, &path, None, Instant::now()).unwrap();
-    assert_eq!(part(&later, 1).unwrap_err().0, CONFLICT);
-    assert_eq!(fs::read(&path).unwrap(), b"saved");
-    later.bytes(&path, Some(b"fresh"), &access).unwrap();
-    assert_eq!(fs::read(&path).unwrap(), b"fresh");
-    fs::remove_file(path).unwrap();
-}
-
-/// 后受理的写入先开始工作时仍须等待首块，同名路径在另一窗口的占用不影响本次写入。
-#[test]
-fn ordinary_writes_publish_in_order_across_a_chunked_transfer() {
-    let mut app = App::for_test(Editor::default(), Config::default());
-    app.plugins = Some(Box::default());
-    let path = std::env::temp_dir().join(format!("winc-write-order-{}", std::process::id()));
-    let request = || PageFile::write(&app, "acme.a", &path, None, Instant::now()).unwrap();
-    let access = || fs::FileAccess {
-        root: None,
-        limit: 1024,
-        session: None,
-        deadline: Instant::now() + FILE_TIMEOUT,
-        cancelled: &|| false,
-    };
-    let transfers = Transfers::default();
-    let chunk = |offset| Chunk { offset, length: 2 };
-    transfers
-        .part(&path, Some(b"a"), chunk(0), &request(), &access())
-        .unwrap();
-    let next = request();
-    Writes::default().changed(&path);
-    std::thread::scope(|scope| {
-        let (started, ready) = std::sync::mpsc::channel();
-        let file = &path;
-        scope.spawn(move || {
-            let access = fs::FileAccess {
-                cancelled: &|| {
-                    let _ = started.send(());
-                    false
-                },
-                ..access()
-            };
-            next.bytes(file, Some(b"last"), &access).unwrap();
-        });
-        ready.recv_timeout(Duration::from_secs(5)).unwrap();
-        transfers
-            .part(&path, Some(b"b"), chunk(1), &request(), &access())
-            .unwrap();
-    });
-    assert_eq!(fs::read(&path).unwrap(), b"last");
-    fs::remove_file(path).unwrap();
-}
-
-/// 保存标识不能跨进程或目标使用，过期后已受理的写入也必须失效。
-#[test]
-fn expired_or_foreign_page_save_cannot_write() {
-    let mut app = App::for_test(Editor::default(), Config::default());
-    app.plugins = Some(Box::default());
-    let plugin = "acme.a";
-    app.code_fake_start(plugin, "test");
-    app.code_fake_file_page(plugin, "grid", &["*.csv"]);
-    let path = std::env::temp_dir().join(format!("winc-page-{}.csv", std::process::id()));
-    let dest = path.with_extension("new");
-    let (tab, _) = app
-        .open_page_tab(plugin, "grid", Some(&path), "grid")
-        .unwrap();
-    app.page_dirty(plugin, "grid", tab, true, (None, None), None);
-    app.save_page(tab, Some(dest.clone()), None);
-    let save = Json::parse(&app.code_fake_sent(plugin).pop().unwrap()).unwrap();
-    let token = save
-        .get("params")
-        .unwrap()
-        .get("saveToken")
-        .unwrap()
-        .as_str();
-    let write = |app: &App, plugin: &str, file: &Path, token| {
-        PageFile::write(app, plugin, file, token, Instant::now())
-    };
-    assert!(write(&app, "acme.b", &dest, token).is_err());
-    assert!(write(&app, plugin, &path, token).is_err());
-    assert!(write(&app, plugin, &dest, None).is_err());
-    let pending = write(&app, plugin, &dest, token).unwrap();
-    app.page_save_tick(pending.save.as_ref().unwrap().until);
-    let access = fs::FileAccess {
-        root: None,
-        limit: 1024,
-        session: None,
-        deadline: Instant::now() + FILE_TIMEOUT,
-        cancelled: &|| false,
-    };
-    assert!(pending.bytes(&dest, Some(b"late"), &access).is_err());
-    fs::create_new(&dest, b"other").unwrap();
-    assert!(write(&app, plugin, &dest, token).is_err());
-    assert!(write(&app, plugin, &path, None).is_err());
-    assert!(write(&app, plugin, &dest, None).is_ok());
-    assert_eq!(fs::read(&dest).unwrap(), b"other");
-    fs::remove_file(dest).unwrap();
-}
-
 /// 按进程各保留一份读取快照和一份尚未写出的内容。
 #[derive(Default, Clone)]
 pub(super) struct Transfers {
@@ -817,6 +607,18 @@ struct Sequence {
 }
 
 impl Transfers {
+    /// 非分块写入开始前放弃同一路径未完成的分块缓冲，避免阻塞自身。
+    fn clear_write(&self, path: &Path) {
+        let mut pending = self.write.lock().unwrap_or_else(PoisonError::into_inner);
+        let stale = if pending.as_ref().is_some_and(|s| s.path == path) {
+            pending.take()
+        } else {
+            None
+        };
+        drop(pending);
+        drop(stale);
+    }
+
     /// 只在工作线程执行。各分块必须连续，收齐后才一次性替换文件。
     fn part(
         &self,
@@ -860,27 +662,32 @@ impl Transfers {
                 bytes,
             });
         }
-        let sequence = pending
-            .as_mut()
-            .filter(|s| {
-                s.path == path
-                    && match (&s.disk, &page.disk) {
-                        (None, None) => true,
-                        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-                        _ => false,
-                    }
-                    && match (&s.page, &page.save) {
-                        (None, None) => true,
-                        (Some(a), Some(b)) => Weak::ptr_eq(a, &b.written),
-                        _ => false,
-                    }
-                    && s.next == offset
-                    && s.root.as_deref() == access.root
-                    && s.session.as_ref().is_none_or(Session::current)
-            })
-            .ok_or_else(invalid)?;
+        let Some(sequence) = pending.as_mut().filter(|s| {
+            s.path == path
+                && match (&s.disk, &page.disk) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                    _ => false,
+                }
+                && match (&s.page, &page.save) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => Weak::ptr_eq(a, &b.written),
+                    _ => false,
+                }
+                && s.next == offset
+                && s.root.as_deref() == access.root
+                && s.session.as_ref().is_none_or(Session::current)
+        }) else {
+            let stale = pending.take();
+            drop(pending);
+            drop(stale);
+            return Err(invalid());
+        };
         if let Some(data) = data {
             if length != sequence.total {
+                let stale = pending.take();
+                drop(pending);
+                drop(stale);
                 return Err(invalid());
             }
             sequence.bytes.extend_from_slice(data);
@@ -1172,9 +979,13 @@ impl App {
             Err(error) => return self.code_answer(plugin, id, method, Err(error)),
         };
         // 本页读取和持有效保存凭据的写入由页面授权，其他路径按清单核对。
+        let mut page_root = None;
         let scope = if let Some(disk) = &page.disk {
+            if !grants.contains(&Permission::AllFiles) && self.file_in_workspace(&path) {
+                page_root = self.editor.root().map(Path::to_owned);
+            }
             if staged && let Some(tab) = tab {
-                return self.stage_content(plugin, id, tab, path, disk.clone(), bound);
+                return self.stage_content(plugin, id, tab, (path, page_root), disk.clone(), bound);
             }
             None
         } else if granted {
@@ -1196,7 +1007,7 @@ impl App {
             move |cancel, bound| {
                 let root = match &scope {
                     Some((grants, dir)) => scope::root(grants, dir.as_deref())?,
-                    None => None,
+                    None => page_root.as_deref(),
                 };
                 let access = fs::FileAccess {
                     root,
@@ -1210,6 +1021,11 @@ impl App {
                         .ok_or_else(denied)?
                         .part(&path, data.as_deref(), chunk, &page, &access)
                         .map(Payload::File);
+                }
+                if data.is_some()
+                    && let Some(transfers) = &transfers
+                {
+                    transfers.clear_write(&path);
                 }
                 transfer(&page, &path, data.as_deref(), &access).map(Payload::File)
             },

@@ -183,16 +183,21 @@ impl Session {
         Ok(crate::virtual_path(&self.target, &real))
     }
 
-    fn file_payload(&self, path: &Path, access: &crate::fs::FileAccess<'_>) -> io::Result<Writer> {
+    fn remote_paths(&self, path: &Path, root: Option<&Path>) -> io::Result<(Vec<u8>, Vec<u8>)> {
         let native = |path: &Path| {
             crate::locate(path)
                 .filter(|at| at.target == self.target)
                 .map(|at| at.path)
                 .ok_or(io::ErrorKind::PermissionDenied)
         };
-        let root = access.root.map(native).transpose()?.unwrap_or_default();
+        let root = root.map(native).transpose()?.unwrap_or_default();
+        Ok((native(path)?, root))
+    }
+
+    fn file_payload(&self, path: &Path, access: &crate::fs::FileAccess<'_>) -> io::Result<Writer> {
+        let (target, root) = self.remote_paths(path, access.root)?;
         Ok(Writer::default()
-            .bytes(&native(path)?)
+            .bytes(&target)
             .bytes(&root)
             .u64(access.limit as u64))
     }
@@ -242,17 +247,23 @@ impl Session {
         protected: &[PathBuf],
     ) -> io::Result<()> {
         let (deadline, cancelled) = (access.deadline, access.cancelled);
-        let header = self.file_payload(path, access)?.flag(true).bytes(&[]);
+        let (target, root) = self.remote_paths(path, access.root)?;
+        let header = Writer::default()
+            .bytes(&target)
+            .bytes(&root)
+            .u64(access.limit as u64)
+            .flag(true)
+            .bytes(&[]);
         let policy = self.policy(header, true, Some(version), protected)?;
         let end = policy
             .u64(self.server_deadline(deadline, cancelled)?)
             .finish();
-        let native = crate::locate(path).ok_or(io::ErrorKind::InvalidInput)?;
         let begin = Writer::default()
-            .bytes(&native.path)
+            .bytes(&target)
             .flag(false)
             .flag(false)
             .u64(length as u64)
+            .bytes(&root)
             .finish();
         let (id, replies) = self.submit(kind::SAVE_BEGIN, begin, deadline, cancelled)?;
         let link = &self.connection.link;

@@ -50,10 +50,14 @@ struct Offer {
     reply: Reply,
 }
 
+type SelectedRow = (String, Option<u32>);
+
 /// 依次交给各转换插件处理的语言服务器列表，处理完才显示。
 struct Chain {
     held: List,
     trigger: CompletionTrigger,
+    /// 转换开始前列表中已选中的候选。
+    selected: Option<SelectedRow>,
     /// 尚未询问的转换插件。
     rest: VecDeque<Arc<str>>,
     /// 超过这个时刻仍未处理完时按已有的结果显示。
@@ -70,10 +74,43 @@ pub(super) struct PluginState {
     chain: Option<Chain>,
 }
 
+impl List {
+    pub(super) fn empty(cursor: Cursor, text: Rope, serial: u64, trigger_character: bool) -> Self {
+        Self {
+            cursor,
+            text,
+            encoding: PositionEncoding::Utf16,
+            incomplete: false,
+            has_lsp: false,
+            items: Vec::new(),
+            sources: Vec::new(),
+            filters: Vec::new(),
+            starts: Vec::new(),
+            filter_starts: Vec::new(),
+            serial,
+            resolved: Vec::new(),
+            snippets: Vec::new(),
+            snippet_generation: 0,
+            manifest: Vec::new(),
+            trigger_character,
+        }
+    }
+}
+
 impl PluginState {
     /// 是否有等待插件应答或等待询问的请求。
     pub(super) fn busy(&self) -> bool {
         !self.asked.is_empty() || self.awaiting.is_some() || self.chain.is_some()
+    }
+
+    /// 放弃尚未等到语言服务器结果的转换插件列表。
+    pub(super) fn clear_awaiting(&mut self) {
+        self.awaiting = None;
+    }
+
+    /// 正在等待转换的候选列表是否仍与当前输入的光标 `cursor` 兼容。
+    pub(super) fn chain_grows(&self, doc: &Document, cursor: Cursor) -> bool {
+        (self.chain.as_ref()).is_some_and(|chain| growth(doc, &chain.held, cursor).is_some())
     }
 }
 
@@ -205,6 +242,21 @@ impl App {
         }
     }
 
+    /// 取消正在转换服务器候选的插件链，保留其他仍在进行的非转换请求。
+    pub(super) fn cancel_completion_chain(&mut self) {
+        let state = &mut self.lsp.completion.plugin;
+        if state.chain.take().is_none() {
+            return;
+        }
+        let (chained, rest): (Vec<Asked>, Vec<Asked>) = std::mem::take(&mut state.asked)
+            .into_iter()
+            .partition(|a| a.chained);
+        state.asked = rest;
+        for item in chained {
+            self.code_completion_cancel(&item.plugin, item.call);
+        }
+    }
+
     /// 向参与当前文档补全的插件询问 `cursor` 处的候选，取代之前的请求。`servers` 为真时转换
     /// 候选的插件等语言服务器的列表到达后再询问。
     pub(super) fn ask_completion_plugins(
@@ -273,7 +325,11 @@ impl App {
 
     /// 语言服务器的列表 `list` 到达：有等待它的转换插件时交给它们处理并返回 `None`，处理完
     /// 才显示。否则原样返回。
-    pub(super) fn hold_for_transform(&mut self, list: List) -> Option<List> {
+    pub(super) fn hold_for_transform(
+        &mut self,
+        list: List,
+        selected: Option<(String, Option<u32>)>,
+    ) -> Option<List> {
         let Some((at, trigger, rest)) = self.lsp.completion.plugin.awaiting.take() else {
             return Some(list);
         };
@@ -284,10 +340,11 @@ impl App {
         let chain = Chain {
             held: list,
             trigger,
+            selected,
             rest,
             deadline,
         };
-        self.next_transform(chain)
+        self.next_transform(chain).map(|(held, _)| held)
     }
 
     /// 没有语言服务器给出候选：等待它们的转换插件改为不带候选的询问。
@@ -298,7 +355,7 @@ impl App {
         let Some(text) = (self.editor.active()).and_then(|doc| doc.text().rope().cloned()) else {
             return;
         };
-        if at != cursor {
+        if (at.doc, at.start) != (cursor.doc, cursor.start) || cursor.head < at.head {
             return;
         }
         for plugin in &rest {
@@ -316,7 +373,7 @@ impl App {
     }
 
     /// 询问 `chain` 中下一个转换插件。没有可询问的插件时返回处理完的列表，否则等待应答。
-    fn next_transform(&mut self, mut chain: Chain) -> Option<List> {
+    fn next_transform(&mut self, mut chain: Chain) -> Option<(List, Option<SelectedRow>)> {
         while let Some(plugin) = chain.rest.pop_front() {
             let held = &chain.held;
             let ask = Ask {
@@ -332,18 +389,29 @@ impl App {
                 return None;
             }
         }
-        Some(chain.held)
+        Some((chain.held, chain.selected))
     }
 
-    /// 显示转换完成的列表 `list`，光标已离开时丢弃。
-    fn show_held(&mut self, list: List) {
-        let cursor = list.cursor;
-        if self.completion_cursor() != Some(cursor) {
+    /// 显示转换完成的列表 `list`，光标仍在同一标识符的连续输入中时筛选并恢复选中项。
+    fn show_held(&mut self, list: List, selected: Option<SelectedRow>) {
+        let Some(current) = self.completion_cursor() else {
+            return;
+        };
+        let usable =
+            (self.editor.active()).is_some_and(|doc| growth(doc, &list, current).is_some());
+        if !usable {
             return;
         }
+        let selected = selected.or_else(|| self.selected_completion_row_at(list.cursor));
+        let refresh = current.revision != list.cursor.revision && list.incomplete;
         self.lsp.completion.list = Some(list);
         self.merge_plugin_items();
-        self.show_completion_rows(cursor);
+        self.show_completion_rows(current);
+        self.restore_completion_row(selected);
+        if refresh && self.lsp.completion.due.is_none() {
+            self.lsp.completion.due =
+                Some((Instant::now() + DEBOUNCE, CompletionTrigger::Incomplete));
+        }
     }
 
     /// 插件 `plugin` 的请求 `call` 是否仍在等待应答，是时返回请求时的全文、光标位置和光标处词的
@@ -379,8 +447,8 @@ impl App {
             if let Ok(reply) = &outcome {
                 apply_transform(&mut chain.held, &asked.plugin, reply);
             }
-            if let Some(list) = self.next_transform(chain) {
-                self.show_held(list);
+            if let Some((list, selected)) = self.next_transform(chain) {
+                self.show_held(list, selected);
             }
             return;
         }
@@ -418,27 +486,57 @@ impl App {
         }
     }
 
+    /// 核对仍在等待的首次语言服务器补全请求是否已经结束，以及收到的应答起点是否仍适用于当前光标。
+    pub(super) fn sync_lsp_completion_pending(&mut self, now: Instant) {
+        if self.lsp.completion.lsp_pending.is_some()
+            && self.lsp_running()
+            && !(self.lsp.sessions.values())
+                .any(|session| session.requests.contains_key(&Lane::Completion))
+        {
+            self.lsp.completion.lsp_pending = None;
+            self.lsp.completion.plugin.clear_awaiting();
+            if self.lsp.completion.due.is_none()
+                && (self.lsp.completion.list.as_ref()).is_some_and(|list| !list.has_lsp)
+            {
+                self.lsp.completion.due = Some((now + DEBOUNCE, CompletionTrigger::Invoked));
+            }
+        }
+    }
+
+    pub(super) fn resolve_lsp_origin(
+        &mut self,
+        pending: Option<(Cursor, Rope)>,
+        current: Cursor,
+    ) -> Option<(Cursor, Rope)> {
+        match pending {
+            Some((origin, snapshot)) => {
+                let usable = (self.editor.active())
+                    .is_some_and(|doc| growth_from(doc, origin, &snapshot, current).is_some());
+                if !usable {
+                    self.dismiss_lsp_completion();
+                    return None;
+                }
+                Some((origin, snapshot))
+            }
+            None => {
+                let text = (self.editor.active())
+                    .and_then(|doc| doc.text().rope())
+                    .cloned()?;
+                Some((current, text))
+            }
+        }
+    }
+
     /// 以插件的候选打开补全列表，语言服务器的列表之后到达时替换它。
     fn open_plugin_list(&mut self, asked: &Asked) {
         self.clear_completion_doc();
         self.lsp.completion.serial += 1;
-        self.lsp.completion.list = Some(List {
-            cursor: asked.cursor,
-            text: asked.text.clone(),
-            encoding: PositionEncoding::Utf16,
-            incomplete: false,
-            items: Vec::new(),
-            sources: Vec::new(),
-            filters: Vec::new(),
-            starts: Vec::new(),
-            filter_starts: Vec::new(),
-            serial: self.lsp.completion.serial,
-            resolved: Vec::new(),
-            snippets: Vec::new(),
-            snippet_generation: 0,
-            manifest: Vec::new(),
-            trigger_character: self.lsp.completion.trigger_character,
-        });
+        self.lsp.completion.list = Some(List::empty(
+            asked.cursor,
+            asked.text.clone(),
+            self.lsp.completion.serial,
+            self.lsp.completion.trigger_character,
+        ));
         self.merge_plugin_items();
     }
 
@@ -479,7 +577,7 @@ impl App {
     ) -> Option<(String, Option<u32>)> {
         let same = (self.lsp.completion.list.as_ref()).is_some_and(|list| {
             let old = list.cursor;
-            (old.doc, old.start, old.revision) == (cursor.doc, cursor.start, cursor.revision)
+            (old.doc, old.start) == (cursor.doc, cursor.start) && old.revision <= cursor.revision
         });
         same.then(|| self.selected_completion_row()).flatten()
     }
@@ -538,7 +636,7 @@ impl App {
                 self.code_completion_timed_out(&asked.plugin);
             }
             if let Some(chain) = chain {
-                self.show_held(chain.held);
+                self.show_held(chain.held, chain.selected);
             }
         }
         let stale: Vec<(Arc<str>, (u64, u64), bool)> = (self.lsp.completion.plugin.asked.iter())

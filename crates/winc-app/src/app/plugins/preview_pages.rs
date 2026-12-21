@@ -411,13 +411,9 @@ impl App {
             let title = self.code_page_title(plugin, id, None);
             items.push((Some((plugin.clone(), id.clone())), title));
         }
-        for (choice, title) in &mut items {
-            if choice == &e.selected {
-                title.insert_str(0, "✓ ");
-            }
-        }
+        let selected = items.iter().position(|(choice, _)| choice == &e.selected);
         self.open_context_menu(
-            MenuTarget::PreviewProviders(e.source.doc, items.into()),
+            MenuTarget::PreviewProviders(e.source.doc, items.into(), selected),
             menu_below(self.layout.preview),
         );
     }

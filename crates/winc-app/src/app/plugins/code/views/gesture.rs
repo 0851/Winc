@@ -289,7 +289,7 @@ impl App {
         let Some(view) = self.caption_mount(doc) else {
             return true;
         };
-        if !cancel && self.composing_page() == Some(doc) {
+        if !cancel && !self.ime.field_preedit.is_empty() && self.composing_page() == Some(doc) {
             return false;
         }
         let ok = self.ink_mut(view).is_some_and(|e| e.finish_text(cancel));

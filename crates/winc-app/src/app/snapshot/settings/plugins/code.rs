@@ -3,24 +3,9 @@
 use super::*;
 use crate::app::plugins::pages::{NodeKind, PageEvent, PageState};
 
-fn node(kind: &str, fields: &[(&str, Json)]) -> Json {
-    let mut map = vec![("type", Json::String(kind.into()))];
-    map.extend(fields.iter().map(|(key, value)| (*key, value.clone())));
-    Json::object(map)
-}
-
-fn text(value: &str) -> Json {
-    Json::String(value.into())
-}
-
 fn render(page: &str, nodes: Vec<Json>) -> String {
     let params = Json::object([("page", text(page)), ("nodes", Json::Array(nodes))]);
-    let message = Json::object([
-        ("jsonrpc", text("2.0")),
-        ("method", text("winc/render")),
-        ("params", params),
-    ]);
-    message.compact()
+    notification("winc/render", params)
 }
 
 /// 内容中无效的节点被略去，节点数和文字长度受上限约束，按钮标识超过 128 个字符的按钮被略去。
@@ -141,17 +126,6 @@ fn open_file_needs_a_fresh_interaction_and_is_used_once() {
     app.code_message("acme.a", &open("a.txt"));
     assert_eq!(active(&app).as_deref(), Some("short.rs"));
     delete_for_test(&dir).unwrap();
-}
-
-/// 返回插件发给 Winc 的请求 `method` 的正文。
-fn request(id: Json, method: &str, params: Json) -> String {
-    let message = Json::object([
-        ("jsonrpc", text("2.0")),
-        ("id", id),
-        ("method", text(method)),
-        ("params", params),
-    ]);
-    message.compact()
 }
 
 /// 返回 `winc/applyEdit` 的一处修改：第 `line` 行第 `from` 到第 `to` 列换成 `inserted`。

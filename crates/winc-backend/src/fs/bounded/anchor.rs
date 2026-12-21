@@ -159,12 +159,9 @@ fn pinned_parent_survives_an_ancestor_swap() {
     std::fs::rename(&dir, &moved).unwrap();
     std::os::unix::fs::symlink(&other, &dir).unwrap();
     assert_eq!(std::fs::read(&anchor.path).unwrap(), b"old");
-    super::save::save_local(
-        &anchor.path,
-        &super::SaveOptions::default(),
-        |out| out.write_all(b"new"),
-        &|| Ok(()),
-    )
+    super::save::save_local(&anchor.path, &super::SaveOptions::default(), |out| {
+        out.write_all(b"new")
+    })
     .unwrap();
     assert_eq!(std::fs::read(moved.join("file")).unwrap(), b"new");
     assert_eq!(std::fs::read(other.join("file")).unwrap(), b"external");

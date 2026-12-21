@@ -66,7 +66,7 @@ impl App {
                     }
                 }
             }
-            MenuTarget::PreviewProviders(doc, choices) => {
+            MenuTarget::PreviewProviders(doc, choices, _) => {
                 if self.editor.active().is_some_and(|d| d.id == doc)
                     && let MenuCommand::PageOption(i) = command
                     && let Some((choice, _)) = choices.get(i)

@@ -1,6 +1,6 @@
 //! `winc/rejectChanges`：把写入过的文件恢复为基线。
 
-use super::write::{Resolved, shown};
+use super::write::{Resolved, changed};
 use super::*;
 
 /// 请求失败时的错误码和说明。
@@ -29,6 +29,11 @@ impl App {
         else {
             return Ok(());
         };
+        if self.has_open_file_page(key)
+            || (resolved.path != *key && self.has_open_file_page(&resolved.path))
+        {
+            return Err(changed());
+        }
         if let Some(text) = text {
             self.write_buffer(plugin, resolved, text, None, format.as_ref())?;
         } else {
@@ -70,10 +75,12 @@ impl App {
                 Err(host::io_failure(key, &error))
             }
             _ => {
+                if let Some(p) = self.plugins.as_ref() {
+                    p.code.writes.changed(key);
+                }
+                self.clear_session_breakpoints(key);
                 if let Some(id) = open {
-                    self.discard_tab(id);
-                    self.relayout();
-                    self.request_redraw();
+                    self.close_documents(&[id]);
                 }
                 Ok(())
             }

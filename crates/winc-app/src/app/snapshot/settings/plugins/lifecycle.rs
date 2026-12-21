@@ -1,6 +1,6 @@
 //! 插件的安装、替换与移除：同一标识的多份插件、来源变化与插件目录中的文件夹。
 
-use super::git::{plugin_app, write_manifest};
+use super::git::write_manifest;
 use super::*;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";

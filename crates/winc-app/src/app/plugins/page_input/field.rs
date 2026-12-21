@@ -182,7 +182,6 @@ impl App {
 
     /// 把页面 `doc` 的焦点交给输入框 `id`，键盘输入进入输入框。
     pub(in crate::app) fn focus_page_field(&mut self, doc: DocumentId, id: String) {
-        let typing = self.focus == Focus::PageField && self.keyboard_page() == Some(doc);
         let Some(page) = self.plugin_page_mut(doc) else {
             return;
         };
@@ -194,14 +193,10 @@ impl App {
         {
             return;
         }
-        let moved = page.focus.as_deref() != Some(id.as_str());
         page.view.selection = None;
         page.focus = Some(id);
         if let Some(plugins) = self.plugins.as_mut() {
             plugins.pages.typing = Some(doc);
-        }
-        if moved || !typing {
-            self.ime.field_preedit.clear();
         }
         self.set_focus(Focus::PageField);
     }
@@ -220,7 +215,6 @@ impl App {
             if let Some(plugins) = &mut self.plugins {
                 plugins.pages.typing = None;
             }
-            self.ime.field_preedit.clear();
             self.set_focus(self.page_home_focus(doc));
         }
     }
@@ -230,7 +224,6 @@ impl App {
     pub(in crate::app) fn on_key_page_field(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
         if !self.page_field_shown() {
             let Some(doc) = self.keyboard_page() else {
-                self.ime.field_preedit.clear();
                 self.set_focus(Focus::Editor);
                 return;
             };
@@ -255,6 +248,7 @@ impl App {
     /// `⌘↩`（macOS 以外为 `Ctrl+↩`）提交。回车提交的多行输入框中，回车提交，`⇧↩` 换行，
     /// 输入法正在组字时回车不做任何事。
     pub(in crate::app) fn page_field_key(&mut self, key: &Key, cmd: bool) -> bool {
+        self.ime.clear_empty_wait();
         let Some(doc) = self.keyboard_page() else {
             return false;
         };

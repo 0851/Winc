@@ -1,6 +1,7 @@
 //! 文件请求的版本核对和分段传输。
 
 use super::*;
+use std::collections::VecDeque;
 use std::io::Seek;
 
 struct Chunks<'a>(&'a Output, u32, &'a Job);
@@ -106,7 +107,11 @@ pub(super) fn run(
         return Ok(host_path::wire(&access.resolve_file(&target)?));
     }
     if let Some(mut upload) = upload {
-        if !tracked || data != Some(&[][..]) || host_path::native(&upload.path)? != target {
+        if !tracked
+            || data != Some(&[][..])
+            || host_path::native(&upload.path)? != target
+            || upload.root != root
+        {
             return Err(wire::invalid("invalid checked upload"));
         }
         if upload.remaining != Some(0) {
@@ -140,12 +145,103 @@ pub(super) fn run(
     }))
 }
 
+/// 已失败但尚未收到结束帧或取消帧的保存记录上限，避免异常客户端遗留过多墓碑。
+const MAX_FAILED_UPLOADS: usize = 64;
+
+/// 当前连接上正在接收或已应答失败的保存请求。
+#[derive(Default)]
+pub(super) struct Uploads {
+    entries: HashMap<u32, Incoming>,
+    failed_order: VecDeque<u32>,
+}
+
+impl Uploads {
+    pub(super) fn checked(&self, id: u32) -> bool {
+        self.entries.get(&id).is_some_and(Incoming::checked)
+    }
+
+    pub(super) fn cancel(&mut self, id: u32) {
+        if let Some(mut entry) = self.entries.remove(&id) {
+            entry.abort();
+        }
+        self.failed_order.retain(|&fid| fid != id);
+    }
+
+    pub(super) fn begin(&mut self, id: u32, payload: &[u8], out: &Output) -> io::Result<()> {
+        self.cancel(id);
+        let peek_checked = peek_is_checked(payload);
+        match Upload::begin(payload) {
+            Ok(upload) => {
+                self.entries.insert(id, Incoming::Memory(upload));
+                Ok(())
+            }
+            Err(error) => {
+                self.insert_failed(id, peek_checked);
+                reply(out, id, Err(error))
+            }
+        }
+    }
+
+    pub(super) fn data(&mut self, id: u32, data: Vec<u8>, out: &Output) -> io::Result<()> {
+        let Some(entry) = self.entries.remove(&id) else {
+            return Ok(());
+        };
+        let next = entry.push(data, id, out)?;
+        if matches!(next, Incoming::Failed { .. }) {
+            self.track_failed(id);
+        }
+        self.entries.insert(id, next);
+        Ok(())
+    }
+
+    pub(super) fn end(&mut self, id: u32) -> Option<EndUpload> {
+        self.failed_order.retain(|&fid| fid != id);
+        self.entries.remove(&id).map(Incoming::finish)
+    }
+
+    fn insert_failed(&mut self, id: u32, checked: bool) {
+        self.track_failed(id);
+        self.entries.insert(id, Incoming::Failed { checked });
+    }
+
+    fn track_failed(&mut self, id: u32) {
+        self.failed_order.retain(|&fid| fid != id);
+        while self.failed_order.len() >= MAX_FAILED_UPLOADS {
+            if let Some(oldest) = self.failed_order.pop_front()
+                && matches!(self.entries.get(&oldest), Some(Incoming::Failed { .. }))
+            {
+                self.entries.remove(&oldest);
+            }
+        }
+        self.failed_order.push_back(id);
+    }
+}
+
+fn peek_is_checked(payload: &[u8]) -> bool {
+    let mut input = Reader::new(payload);
+    input.bytes().is_ok()
+        && input.u8().is_ok()
+        && input.u8().is_ok()
+        && input.has_more()
+        && input.u64().is_ok()
+}
+
+pub(super) enum EndUpload {
+    Ready(Upload),
+    AlreadyReplied,
+    Failed(io::Error),
+}
+
 /// 未知长度的普通保存只在跨过内存额度时启动后台写入。
 pub(super) enum Incoming {
     Memory(Upload),
     Spool {
-        tx: mpsc::SyncSender<Vec<u8>>,
-        file: Arc<Mutex<Option<Upload>>>,
+        tx: Option<mpsc::SyncSender<Vec<u8>>>,
+        worker: Option<thread::JoinHandle<Option<Upload>>>,
+        replied: Arc<AtomicBool>,
+        checked: bool,
+    },
+    Failed {
         checked: bool,
     },
 }
@@ -154,59 +250,117 @@ impl Incoming {
     pub(super) fn checked(&self) -> bool {
         match self {
             Self::Memory(u) => u.remaining.is_some(),
-            Self::Spool { checked, .. } => *checked,
+            Self::Spool { checked, .. } | Self::Failed { checked } => *checked,
         }
     }
+
+    fn abort(&mut self) {
+        if let Self::Spool { tx, replied, .. } = self {
+            replied.store(true, Ordering::Release);
+            drop(tx.take());
+        }
+    }
+
     pub(super) fn push(self, data: Vec<u8>, id: u32, out: &Output) -> io::Result<Self> {
-        if let Self::Memory(mut u) = self {
-            let checked = u.remaining.is_some();
-            if u.content.len() + data.len() <= UPLOAD_MAX
-                && u.remaining.is_none_or(|n| n <= UPLOAD_MAX as u64)
-            {
-                u.accept(data.len())?;
-                u.content.extend_from_slice(&data);
-                if checked {
-                    write_frame(out, kind::CHUNK, id, &[])?;
+        match self {
+            Self::Failed { checked } => Ok(Self::Failed { checked }),
+            Self::Memory(mut u) => {
+                let checked = u.remaining.is_some();
+                if u.content.len() + data.len() <= UPLOAD_MAX
+                    && u.remaining.is_none_or(|n| n <= UPLOAD_MAX as u64)
+                {
+                    if let Err(error) = u.accept(data.len()) {
+                        reply(out, id, Err(error))?;
+                        return Ok(Self::Failed { checked });
+                    }
+                    u.content.extend_from_slice(&data);
+                    if checked {
+                        write_frame(out, kind::CHUNK, id, &[])?;
+                    }
+                    return Ok(Self::Memory(u));
                 }
-                return Ok(Self::Memory(u));
-            }
-            let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(4);
-            let file = Arc::new(Mutex::new(Some(u)));
-            let worker = file.clone();
-            let output = out.clone();
-            thread::Builder::new().spawn(move || {
-                for chunk in rx {
-                    let result = {
-                        let mut slot = worker.lock().unwrap_or_else(PoisonError::into_inner);
-                        let Some(upload) = slot.as_mut() else { break };
-                        let result = upload.append(&chunk, id);
-                        if result.is_err() {
-                            slot.take();
+                let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(8);
+                let replied = Arc::new(AtomicBool::new(false));
+                let worker_replied = Arc::clone(&replied);
+                let output = Arc::clone(out);
+                let worker = match thread::Builder::new().spawn(move || {
+                    for chunk in rx {
+                        if let Err(error) = u.append(&chunk, id) {
+                            if !worker_replied.swap(true, Ordering::AcqRel) {
+                                let _ = reply(&output, id, Err(error));
+                            }
+                            return None;
                         }
-                        result
-                    };
-                    if let Err(error) = result {
-                        let _ = reply(&output, id, Err(error));
-                        break;
+                        if worker_replied.load(Ordering::Acquire)
+                            || write_frame(&output, kind::CHUNK, id, &[]).is_err()
+                        {
+                            break;
+                        }
                     }
-                    if write_frame(&output, kind::CHUNK, id, &[]).is_err() {
-                        break;
+                    Some(u)
+                }) {
+                    Ok(worker) => worker,
+                    Err(error) => {
+                        reply(out, id, Err(error))?;
+                        return Ok(Self::Failed { checked });
                     }
-                }
-            })?;
-            tx.try_send(data).map_err(|_| io::ErrorKind::BrokenPipe)?;
-            Ok(Self::Spool { tx, file, checked })
-        } else {
-            if let Self::Spool { ref tx, .. } = self {
-                tx.try_send(data).map_err(|_| io::ErrorKind::BrokenPipe)?;
+                };
+                tx.try_send(data).expect("fresh channel has room");
+                Ok(Self::Spool {
+                    tx: Some(tx),
+                    worker: Some(worker),
+                    replied,
+                    checked,
+                })
             }
-            Ok(self)
+            Self::Spool {
+                tx,
+                worker,
+                replied,
+                checked,
+            } => {
+                if tx
+                    .as_ref()
+                    .is_none_or(|sender| sender.try_send(data).is_err())
+                {
+                    if !replied.swap(true, Ordering::AcqRel) {
+                        reply(out, id, Err(io::ErrorKind::BrokenPipe.into()))?;
+                    }
+                    return Ok(Self::Failed { checked });
+                }
+                Ok(Self::Spool {
+                    tx,
+                    worker,
+                    replied,
+                    checked,
+                })
+            }
         }
     }
-    pub(super) fn finish(self) -> Option<Upload> {
+
+    pub(super) fn finish(self) -> EndUpload {
         match self {
-            Self::Spool { file, .. } => file.try_lock().ok()?.take(),
-            Self::Memory(u) => Some(u),
+            Self::Memory(u) => EndUpload::Ready(u),
+            Self::Failed { .. } => EndUpload::AlreadyReplied,
+            Self::Spool {
+                mut tx,
+                mut worker,
+                replied,
+                ..
+            } => {
+                drop(tx.take());
+                match worker.take().and_then(|handle| handle.join().ok()) {
+                    Some(Some(u)) if !replied.load(Ordering::Acquire) => EndUpload::Ready(u),
+                    Some(_) => EndUpload::AlreadyReplied,
+                    None => {
+                        if replied.swap(true, Ordering::AcqRel) {
+                            EndUpload::AlreadyReplied
+                        } else {
+                            EndUpload::Failed(io::Error::other("upload worker failed"))
+                        }
+                    }
+                }
+            }
         }
     }
 }

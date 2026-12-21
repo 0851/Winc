@@ -349,3 +349,142 @@ fn full_open_prefix_does_not_hide_readable_tail() {
     assert_eq!(bytes.len(), len + 4);
     assert_eq!(&bytes[len..], b"tail");
 }
+
+/// 越出 `access.root` 的超长分段上传不会在范围外创建临时文件，失败的多段上传只产生一个错误应答且不破坏后续请求。
+#[cfg(unix)]
+#[test]
+fn oversized_upload_confines_root_before_spill_and_emits_single_error() {
+    use std::io::Read;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+
+    struct Cleanup(PathBuf, PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.1, std::fs::Permissions::from_mode(0o755));
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let (target, session) = connected_session("checked-upload-confinement");
+    let base = std::env::temp_dir().join(format!("winc-upload-root-{}", std::process::id()));
+    let allowed = base.join("allowed");
+    let outside = base.join("outside");
+    let _cleanup = Cleanup(base.clone(), outside.clone());
+    let _ = std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o755));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&allowed).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, allowed.join("escape")).unwrap();
+    std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    let remote_root = crate::virtual_path(&target, allowed.as_os_str().as_encoded_bytes());
+    let access = crate::fs::FileAccess {
+        session: Some(&session),
+        deadline: Instant::now() + Duration::from_secs(5),
+        root: Some(&remote_root),
+        limit: wire::UPLOAD_MAX + 1,
+        cancelled: &|| false,
+    };
+
+    for escaped in [outside.join("big.bin"), allowed.join("escape/big.bin")] {
+        let remote_escaped = crate::virtual_path(&target, escaped.as_os_str().as_encoded_bytes());
+        let mut source = io::repeat(b'x').take(wire::UPLOAD_MAX as u64 + 1);
+        let mut version = None;
+        let err = access
+            .write_from_checked(
+                &remote_escaped,
+                &mut source,
+                wire::UPLOAD_MAX + 1,
+                &mut version,
+                &[],
+            )
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    }
+    assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
+
+    let ok_remote = crate::virtual_path(
+        &target,
+        allowed.join("after.txt").as_os_str().as_encoded_bytes(),
+    );
+    let mut created = None;
+    access
+        .write_from_checked(&ok_remote, &mut &b"intact"[..], 6, &mut created, &[])
+        .unwrap();
+    assert_eq!(access.transfer(&ok_remote, None).unwrap(), b"intact");
+    disconnect(&target);
+
+    // 原始帧流水线：无论在 `SAVE_BEGIN` 即被拒绝，还是在 `Spool` 后台线程转存失败后继续收到后续分段与结束帧，
+    // 每个失败请求号都严格只回一帧 `ERROR`。
+    let blocker = allowed.join("not-a-dir");
+    std::fs::write(&blocker, b"file").unwrap();
+    let (mut client_in, server_out) = io::pipe().unwrap();
+    let (server_in, mut client_out) = io::pipe().unwrap();
+    let server = thread::spawn(move || serve(server_in, server_out));
+    let checked_end = |path: &Path, root: &[u8]| {
+        Writer::default()
+            .bytes(&crate::host_path::wire(path))
+            .bytes(root)
+            .u64(wire::UPLOAD_MAX as u64 + 1)
+            .flag(true)
+            .bytes(&[])
+            .flag(false)
+            .u8(2)
+            .flag(true)
+            .u32(0)
+            .u64(u64::MAX)
+            .finish()
+    };
+
+    let outside_target = outside.join("pipelined-outside.bin");
+    let wire_allowed = crate::host_path::wire(&allowed);
+    let begin_outside = Writer::default()
+        .bytes(&crate::host_path::wire(&outside_target))
+        .flag(false)
+        .flag(false)
+        .u64(wire::UPLOAD_MAX as u64 + 1)
+        .bytes(&wire_allowed)
+        .finish();
+    wire::write_frame(&mut client_out, kind::SAVE_BEGIN, 41, &begin_outside).unwrap();
+    wire::write_frame(&mut client_out, kind::SAVE_DATA, 41, &[b'x'; 512]).unwrap();
+    wire::write_frame(
+        &mut client_out,
+        kind::SAVE_END,
+        41,
+        &checked_end(&outside_target, &wire_allowed),
+    )
+    .unwrap();
+    let rejected = wire::read_frame(&mut client_in).unwrap().unwrap();
+    assert_eq!((rejected.id, rejected.kind), (41, kind::ERROR));
+
+    let spool_target = blocker.join("pipelined-spool.bin");
+    let begin_spool = Writer::default()
+        .bytes(&crate::host_path::wire(&spool_target))
+        .flag(false)
+        .flag(false)
+        .u64(wire::UPLOAD_MAX as u64 + 1)
+        .bytes(&[])
+        .finish();
+    wire::write_frame(&mut client_out, kind::SAVE_BEGIN, 42, &begin_spool).unwrap();
+    wire::write_frame(&mut client_out, kind::SAVE_DATA, 42, &[b'z'; 1024]).unwrap();
+    let first = wire::read_frame(&mut client_in).unwrap().unwrap();
+    assert_eq!((first.id, first.kind), (42, kind::ERROR));
+    for _ in 0..2 {
+        wire::write_frame(&mut client_out, kind::SAVE_DATA, 42, &[b'z'; 1024]).unwrap();
+    }
+    wire::write_frame(
+        &mut client_out,
+        kind::SAVE_END,
+        42,
+        &checked_end(&spool_target, &[]),
+    )
+    .unwrap();
+    wire::write_frame(&mut client_out, kind::PING, 43, &[]).unwrap();
+    drop(client_out);
+
+    let second = wire::read_frame(&mut client_in).unwrap().unwrap();
+    assert_eq!((second.id, second.kind), (43, kind::OK));
+    assert!(wire::read_frame(&mut client_in).unwrap().is_none());
+    server.join().unwrap().unwrap();
+}

@@ -133,18 +133,16 @@ pub fn save_resolved(
     // 仍是符号链接的，指向的文件尚不存在，在它指向的位置新建。
     let linked = link_target(path);
     let path = linked.as_deref().unwrap_or(path);
-    save_local(path, options, write, &|| Ok(())).map(|metadata| (metadata, None))
+    save_local(path, options, write).map(|metadata| (metadata, None))
 }
 
-/// 保存到已解析的本机路径，改名前再次核对目标。
+/// 保存到已解析的本机路径。
 pub(super) fn save_local(
     path: &Path,
     options: &SaveOptions<'_>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-    check: &dyn Fn() -> io::Result<()>,
 ) -> Result<Metadata, SaveError> {
     save_local_with(path, options, write, |tmp, dest| {
-        check()?;
         if options.expected == Some(&None) {
             std::fs::hard_link(tmp, dest)?;
             let _ = std::fs::remove_file(tmp);

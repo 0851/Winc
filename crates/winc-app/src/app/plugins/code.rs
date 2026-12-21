@@ -18,7 +18,7 @@ mod host;
 mod language;
 mod lifetime;
 mod marks;
-mod messages;
+pub(in crate::app) mod messages;
 mod navigation;
 pub(in crate::app::plugins) mod nodes;
 mod place;
@@ -350,7 +350,9 @@ impl Process {
     ) -> bool {
         self.observe_exit();
         if self.phase == Phase::Starting
-            || self.phase == Phase::Running && (!self.reopen.is_empty() || !self.queue.is_empty())
+            || self.phase == Phase::Running
+                && self.outgoing.is_empty()
+                && (!self.reopen.is_empty() || !self.queue.is_empty())
         {
             if self.queue.len() + self.actions.len() < MAX_QUEUED
                 && bytes <= STARTUP_BYTES - self.queued_bytes
@@ -402,16 +404,26 @@ impl Process {
         true
     }
 
+    fn can_write(&self, bytes: usize) -> bool {
+        self.peer.as_ref().is_none_or(|p| p.can_send(bytes))
+    }
+
     fn ready(&self, bytes: usize) -> bool {
-        self.outgoing.is_empty() && self.peer.as_ref().is_none_or(|p| p.can_send(bytes))
+        self.reopen.is_empty()
+            && self.queue.is_empty()
+            && self.outgoing.is_empty()
+            && self.can_write(bytes)
     }
 
     fn flush_outgoing(&mut self) {
+        if !self.reopen.is_empty() || !self.queue.is_empty() {
+            return;
+        }
         for _ in 0..BATCH {
             let Some(item) = self.outgoing.front() else {
                 break;
             };
-            if self.peer.as_ref().is_some_and(|p| !p.can_send(item.bytes)) {
+            if !self.can_write(item.bytes) {
                 break;
             }
             let Some(item) = self.outgoing.pop_front() else {
@@ -662,7 +674,7 @@ impl App {
                     let bytes = data.len().div_ceil(3) * 4 + page.len() + id.len() + 256;
                     process.notify_with(bytes, Instant::now(), move || {
                         if let Json::Object(fields) = &mut params {
-                            let text = host::encode_base64(&data);
+                            let text = base64::encode(&data);
                             fields.insert("data".into(), Json::String(text));
                         }
                         messages::notification("winc/paste", params)
@@ -798,42 +810,53 @@ impl App {
         code.running.get_mut(plugin)
     }
 
+    #[cfg(test)]
+    pub(in crate::app::plugins) fn code_fake_plugin(
+        &mut self,
+        plugin: &str,
+    ) -> Option<&mut spec::CodePlugin> {
+        let plugins = self.plugins.as_mut()?;
+        Some(
+            plugins
+                .active
+                .code
+                .entry(plugin.to_owned())
+                .or_insert_with(|| spec::CodePlugin {
+                    name: Arc::from(plugin),
+                    grants: Arc::from([Permission::AllFiles]),
+                    launch: spec::CodeLaunch {
+                        folder: std::path::PathBuf::new(),
+                        words: vec!["python3".to_owned()],
+                    },
+                    pages: Vec::new(),
+                    settings: Json::Object(BTreeMap::new()),
+                    documents: Vec::new(),
+                    completion: None,
+                }),
+        )
+    }
+
     /// 测试用：登记插件 `plugin` 可用，它的主进程跟踪语言为 `documents` 的文本文档。
     pub(in crate::app) fn code_fake_documents(&mut self, plugin: &str, documents: &[&str]) {
-        let code = spec::CodePlugin {
-            name: Arc::from(plugin),
-            grants: Arc::from([Permission::AllFiles]),
-            launch: spec::CodeLaunch {
-                folder: std::path::PathBuf::new(),
-                words: vec!["python3".to_owned()],
-            },
-            pages: Vec::new(),
-            settings: Json::Object(BTreeMap::new()),
-            documents: documents.iter().map(|&each| each.to_owned()).collect(),
-            completion: None,
-        };
-        if let Some(plugins) = self.plugins.as_mut() {
-            plugins.active.code.insert(plugin.to_owned(), code);
+        if let Some(code) = self.code_fake_plugin(plugin) {
+            code.documents = documents.iter().map(|&each| each.to_owned()).collect();
             self.code_subscriptions();
         }
     }
 
     /// 测试用：让插件 `plugin` 参与语言为 `rust` 的补全，`transform` 为真时同时处理服务器的候选。
-    #[cfg(unix)]
     pub(in crate::app) fn code_fake_completion(&mut self, plugin: &str, transform: bool) {
         self.code_fake_completion_with(plugin, transform, &[]);
     }
 
     /// 测试用：同上，并声明 `triggers` 中的触发字符。
-    #[cfg(unix)]
     pub(in crate::app) fn code_fake_completion_with(
         &mut self,
         plugin: &str,
         transform: bool,
         triggers: &[&str],
     ) {
-        let code = (self.plugins.as_mut()).and_then(|p| p.active.code.get_mut(plugin));
-        if let Some(code) = code {
+        if let Some(code) = self.code_fake_plugin(plugin) {
             code.completion = Some(winc_config::plugin::CompletionSpec {
                 languages: vec!["rust".to_owned()],
                 trigger_characters: triggers.iter().map(|&each| each.to_owned()).collect(),
@@ -844,18 +867,7 @@ impl App {
 
     /// 为模拟进程设置已批准的权限。
     pub(in crate::app) fn code_fake_grants(&mut self, plugin: &str, grants: &[Permission]) {
-        if !self
-            .plugins
-            .as_ref()
-            .is_some_and(|p| p.active.code.contains_key(plugin))
-        {
-            self.code_fake_documents(plugin, &[]);
-        }
-        if let Some(code) = self
-            .plugins
-            .as_mut()
-            .and_then(|p| p.active.code.get_mut(plugin))
-        {
+        if let Some(code) = self.code_fake_plugin(plugin) {
             code.grants = grants.into();
         }
     }

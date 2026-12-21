@@ -248,7 +248,7 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
     let running = Running::default();
     let started = Instant::now();
     let readers = Readers::start(&output);
-    let mut uploads: HashMap<u32, transfer::Incoming> = HashMap::new();
+    let mut uploads = transfer::Uploads::default();
     // 载荷超过一帧的请求：先到的各段按请求号存放；超过上限的内容丢弃，请求到达时应答错误。
     let mut parts: HashMap<u32, Option<Vec<u8>>> = HashMap::new();
     let result = loop {
@@ -303,10 +303,7 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
                 continue;
             }
         }
-        let checked = frame.kind == kind::SAVE_END
-            && uploads
-                .get(&frame.id)
-                .is_some_and(transfer::Incoming::checked);
+        let checked = frame.kind == kind::SAVE_END && uploads.checked(frame.id);
         if checked || matches!(frame.kind, kind::EXEC_UNTIL | kind::FILE_UNTIL) {
             let Some(end) = frame.payload.len().checked_sub(8) else {
                 break Err(wire::invalid("missing request deadline"));
@@ -326,7 +323,7 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
         }
         let sent = match frame.kind {
             kind::CANCEL => {
-                uploads.remove(&frame.id);
+                uploads.cancel(frame.id);
                 let running = running.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(job) = running.get(&frame.id) {
                     job.cancel();
@@ -394,42 +391,26 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
                 Ok(())
             }
             // 保存的内容分多帧到达，先按请求号存起来，收到结束的一帧才写入并应答。
-            kind::SAVE_BEGIN => {
-                match Upload::begin(&frame.payload).map(transfer::Incoming::Memory) {
-                    Ok(upload) => {
-                        uploads.insert(frame.id, upload);
-                        Ok(())
-                    }
-                    Err(error) => reply(&output, frame.id, Err(error)),
+            kind::SAVE_BEGIN => uploads.begin(frame.id, &frame.payload, &output),
+            kind::SAVE_DATA => uploads.data(frame.id, frame.payload, &output),
+            kind::SAVE_END => match uploads.end(frame.id) {
+                Some(transfer::EndUpload::AlreadyReplied) => Ok(()),
+                Some(transfer::EndUpload::Failed(error)) => reply(&output, frame.id, Err(error)),
+                Some(transfer::EndUpload::Ready(upload)) if checked => {
+                    start(frame, &output, &running, deadline, Some(upload));
+                    Ok(())
                 }
-            }
-            kind::SAVE_DATA => {
-                let Some(upload) = uploads.remove(&frame.id) else {
-                    continue;
-                };
-                match upload.push(frame.payload, frame.id, &output) {
-                    Ok(upload) => {
-                        uploads.insert(frame.id, upload);
-                        Ok(())
-                    }
-                    Err(error) => reply(&output, frame.id, Err(error)),
+                None if checked => {
+                    reply(&output, frame.id, Err(io::ErrorKind::UnexpectedEof.into()))
                 }
-            }
-            kind::SAVE_END => {
-                let upload = uploads
-                    .remove(&frame.id)
-                    .and_then(transfer::Incoming::finish);
-                if checked {
-                    if let Some(upload) = upload {
-                        start(frame, &output, &running, deadline, Some(upload));
-                        Ok(())
-                    } else {
-                        reply(&output, frame.id, Err(io::ErrorKind::UnexpectedEof.into()))
-                    }
-                } else {
+                other => {
+                    let upload = match other {
+                        Some(transfer::EndUpload::Ready(upload)) => Some(upload),
+                        _ => None,
+                    };
                     reply(&output, frame.id, finish_upload(upload, &frame.payload))
                 }
-            }
+            },
             // 含修改的成批请求按顺序在这里执行。
             kind::BATCH => reply(&output, frame.id, batch(&frame.payload)),
             _ => reply(&output, frame.id, handle(&frame)),

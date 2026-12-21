@@ -971,8 +971,19 @@ fn apply_edit(params: &Json) -> Result<Request, Reason> {
     }))
 }
 
+/// 返回发给插件的请求 `method` 的正文，标识为 `id`。
+pub(in crate::app) fn request(id: Json, method: &str, params: Json) -> String {
+    Json::object([
+        ("jsonrpc", Json::String("2.0".to_owned())),
+        ("id", id),
+        ("method", Json::String(method.to_owned())),
+        ("params", params),
+    ])
+    .compact()
+}
+
 /// 返回通知消息 `method` 的正文。
-pub(super) fn notification(method: &str, params: Json) -> String {
+pub(in crate::app) fn notification(method: &str, params: Json) -> String {
     Json::object([
         ("jsonrpc", Json::String("2.0".to_owned())),
         ("method", Json::String(method.to_owned())),

@@ -70,25 +70,42 @@ impl App {
             let Some(path) = self.editor.documents[index].path.clone() else {
                 continue;
             };
+            let opened = self.editor.documents[index]
+                .opened_path
+                .as_deref()
+                .unwrap_or(&path);
+            let from_workspace = self
+                .editor
+                .root()
+                .is_some_and(|r| opened.starts_with(r) || path.starts_with(r));
+            let file = self.editor.document_path(&path);
             let page = pages.remove(&id).flatten();
             let chosen = match page {
-                Some(page) => self.matching_file_page(&path, page),
-                None => self.file_page_for(&path),
+                Some(page) => self.matching_file_page(&file, page),
+                None => self.file_page_for(&file),
             };
             let Some((plugin, page)) = chosen.filter(|_| self.may_be_file(&path)) else {
                 continue;
             };
-            let title = self.code_page_title(&plugin, &page, Some(&path));
+            let has_all = self
+                .contributions()
+                .and_then(|c| c.code.get(&plugin))
+                .is_some_and(|c| c.grants.contains(&Permission::AllFiles));
+            let in_workspace = self.file_in_workspace(&file);
+            if from_workspace && !in_workspace && !has_all {
+                continue;
+            }
+            let title = self.code_page_title(&plugin, &page, Some(&file));
             let Some(plugins) = self.plugins.as_mut() else {
                 break;
             };
             if plugins.pages.full()
-                || plugins.pages.file_page(&plugin, &path).is_some()
+                || plugins.pages.file_page(&plugin, &file).is_some()
                 || !self.editor.restore_page(index, &title)
             {
                 continue;
             }
-            plugins.pages.register_tab(id, &plugin, &page, Some(&path));
+            plugins.pages.register_tab(id, &plugin, &page, Some(&file));
             self.cancel_load(id);
             self.cancel_format(id);
             self.forget_git_document(id, Some(&path));

@@ -26,11 +26,6 @@ const MAX_QUEUE: usize = host::MAX_JOBS;
 /// 请求失败时的错误码和说明。
 type Failure = (i32, String);
 
-/// 返回路径 `path` 在说明中的写法。
-pub(super) fn shown(path: &Path) -> String {
-    winc_backend::display(path).unwrap_or_else(|| path.to_string_lossy().into_owned())
-}
-
 /// 工作线程读到的文件。
 enum Disk {
     /// 文件存在，内容是可以编辑的文本。
@@ -114,7 +109,7 @@ fn write_error(path: &Path, error: &io::Error) -> Failure {
     }
 }
 
-fn changed() -> Failure {
+pub(super) fn changed() -> Failure {
     (
         DOCUMENT_CHANGED,
         t!("plugin-log-code-document-changed").to_owned(),
@@ -598,6 +593,9 @@ impl App {
                     return Err(not_text(&path));
                 }
                 let key = self.editor.document_path(&path);
+                if self.has_open_file_page(&key) {
+                    return Err(changed());
+                }
                 let open = self
                     .editor
                     .documents
@@ -654,6 +652,11 @@ impl App {
             let baseline = changes.get(&path)?;
             Some((path, mode, baseline))
         })?;
+        if self.has_open_file_page(&path) {
+            return Some(
+                self.prepare_write(plugin, move || Prepared::Reject(path, Err(changed()))),
+            );
+        }
         let saved = baseline.saved;
         let doc = self
             .editor
@@ -797,6 +800,11 @@ impl App {
                 t!("plugin-log-code-open-elsewhere", target = target),
             ));
         }
+        if self.has_open_file_page(&key)
+            || (prepared.path != key && self.has_open_file_page(&prepared.path))
+        {
+            return Err(changed());
+        }
         let open = (self.editor.documents.iter())
             .find(|doc| doc.path.as_deref() == Some(key.as_path()))
             .map(|doc| doc.id);
@@ -822,7 +830,11 @@ impl App {
                 {
                     return Err(not_text(&key));
                 }
-                return staged.publish().map_err(|e| write_error(&key, &e));
+                staged.publish().map_err(|e| write_error(&key, &e))?;
+                if let Some(p) = self.plugins.as_ref() {
+                    p.code.writes.changed(&key);
+                }
+                return Ok(());
             }
             Disk::Remove | Disk::Staged(..) => return Err(host::lost()),
         };
@@ -943,6 +955,9 @@ impl App {
                 (!created).then_some(original),
                 saved,
             );
+        }
+        if let Some(p) = self.plugins.as_ref() {
+            p.code.writes.changed(&key);
         }
         self.document_written(id, false, None);
         if self.editor.active().is_some_and(|doc| doc.id == id) {

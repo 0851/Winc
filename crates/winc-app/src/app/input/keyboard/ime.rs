@@ -1,24 +1,29 @@
 //! 输入法组字、提交及候选窗的定位。
 
+use std::time::Duration;
+
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::Ime;
 
 use super::*;
 
+/// 空组字事件先于提交到达时的短暂保留窗口；超时或后续非输入法事件到来后即视为组字已取消。
+const EMPTY_PREEDIT_GRACE: Duration = Duration::from_millis(100);
+
 /// 空组字事件可能先于提交到达，保留接收位置直至提交或下一次组字。
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Recipient {
     Editor(Option<winc_editor::DocumentId>),
     Diff(winc_editor::DocumentId, Option<std::path::PathBuf>),
     Combined(winc_editor::DocumentId, Option<u32>),
-    PluginInput(Option<u64>),
+    PluginInput(Option<u64>, Option<usize>),
     Page(Option<winc_editor::DocumentId>, Option<u64>),
     Terminal(Option<u16>),
     Other(Focus),
 }
 
 impl App {
-    fn ime_recipient(&mut self) -> Recipient {
+    fn ime_recipient(&self) -> Recipient {
         match self.focus {
             Focus::Editor if self.combined_active() => {
                 let Some(tab) = self.combined_tab() else {
@@ -43,18 +48,39 @@ impl App {
                 },
                 None => Recipient::Editor(None),
             },
-            Focus::PluginInput => Recipient::PluginInput(
-                self.overlays
-                    .plugin_input
-                    .as_ref()
-                    .map(|dialog| dialog.instance),
-            ),
-            Focus::PageField => Recipient::Page(
-                self.keyboard_page(),
-                self.focused_page_field().map(|field| field.revision),
-            ),
+            Focus::PluginInput => match self.overlays.plugin_input.as_ref() {
+                Some(dialog) => {
+                    let field = match dialog.focus {
+                        winc_layout::PluginInputPart::Field(index) => Some(index),
+                        _ => None,
+                    };
+                    Recipient::PluginInput(Some(dialog.instance), field)
+                }
+                None => Recipient::PluginInput(None, None),
+            },
+            Focus::PageField => match self.current_page_field_identity() {
+                Some((doc, revision)) => Recipient::Page(Some(doc), Some(revision)),
+                None => Recipient::Page(self.keyboard_page(), None),
+            },
             Focus::Terminal => Recipient::Terminal(self.terminal.tab().map(|tab| tab.id)),
             focus => Recipient::Other(focus),
+        }
+    }
+
+    /// 输入目标切换时清空画面上的组字缓冲并请求重绘，实际的系统输入法重置由下一帧统一完成。
+    pub(in crate::app) fn sync_ime_focus_change(&mut self) {
+        let current = self.ime_recipient();
+        if self.ime.recipient.as_ref().is_some_and(|r| *r != current)
+            || self
+                .ime
+                .last_recipient
+                .as_ref()
+                .is_some_and(|r| *r != current)
+        {
+            if !self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty() {
+                self.request_redraw();
+            }
+            self.ime.clear_preedit();
         }
     }
 
@@ -80,7 +106,7 @@ impl App {
             self.ime.last_area = None;
         }
         if matches!(ime, Ime::Disabled) {
-            self.ime.recipient = None;
+            self.ime.reset_session();
         }
         // 窗口内的提示框拦截按键时，输入法的文字同样不交给它下面的编辑区和输入框。
         if self.overlays.alert.is_some() {
@@ -92,16 +118,38 @@ impl App {
         {
             return;
         }
+        if self.ime.preedit.is_empty()
+            && self.ime.field_preedit.is_empty()
+            && self
+                .ime
+                .empty_since
+                .is_some_and(|at| at.elapsed() >= EMPTY_PREEDIT_GRACE)
+        {
+            self.ime.recipient = None;
+            self.ime.empty_since = None;
+        }
         match &ime {
             Ime::Preedit(text, _) if !text.is_empty() => {
-                let recipient = self.ime_recipient();
-                if self.ime.preedit.is_empty() && self.ime.field_preedit.is_empty() {
-                    self.ime.recipient = Some(recipient);
-                } else if self.ime.recipient.as_ref() != Some(&recipient) {
+                self.ime.recipient = Some(self.ime_recipient());
+                self.ime.empty_since = None;
+            }
+            Ime::Preedit(text, _) if text.is_empty() => {
+                if self.ime.recipient.is_some() {
+                    self.ime.empty_since = Some(Instant::now());
+                }
+                if self
+                    .ime
+                    .recipient
+                    .as_ref()
+                    .is_some_and(|owner| *owner != self.ime_recipient())
+                {
+                    self.ime.clear_preedit();
+                    self.request_redraw();
                     return;
                 }
             }
             Ime::Commit(_) => {
+                self.ime.empty_since = None;
                 if let Some(owner) = self.ime.recipient.take()
                     && owner != self.ime_recipient()
                 {
@@ -175,7 +223,7 @@ impl App {
 
     fn commit_text(&mut self, text: String) {
         self.scroll.keyed = true;
-        if self.table_filter_commit(&text) {
+        if !self.settings.open && !self.overlays.has_dialog() && self.table_filter_commit(&text) {
             return;
         }
         let focus = self.focus;
@@ -188,12 +236,24 @@ impl App {
         }
     }
 
+    fn ime_awaiting_commit(&self) -> bool {
+        !self.ime.preedit.is_empty()
+            || !self.ime.field_preedit.is_empty()
+            || self
+                .ime
+                .empty_since
+                .is_some_and(|at| at.elapsed() < EMPTY_PREEDIT_GRACE)
+    }
+
     /// 空组字事件可能先于提交到达；标签在此期间也不能被换成文件页面。
     pub(in crate::app) fn awaiting_text_commit(&self, doc: winc_editor::DocumentId) -> bool {
-        self.ime.recipient == Some(Recipient::Editor(Some(doc)))
+        self.ime_awaiting_commit() && self.ime.recipient == Some(Recipient::Editor(Some(doc)))
     }
 
     pub(in crate::app) fn awaiting_page_commit(&self) -> Option<winc_editor::DocumentId> {
+        if !self.ime_awaiting_commit() {
+            return None;
+        }
         let Some(Recipient::Page(Some(doc), Some(revision))) = self.ime.recipient else {
             return None;
         };
@@ -243,10 +303,19 @@ impl App {
         if self.overlays.alert.is_some() {
             return false;
         }
-        if self.table_filter_open() {
+        if !self.settings.open && !self.overlays.has_dialog() && self.table_filter_open() {
             return true;
         }
         match self.focus {
+            Focus::PluginInput => self.overlays.plugin_input.as_ref().is_some_and(|dialog| {
+                let winc_layout::PluginInputPart::Field(index) = dialog.focus else {
+                    return false;
+                };
+                dialog
+                    .fields
+                    .get(index)
+                    .is_some_and(|field| !field.disabled && !field.hidden && field.is_text_input())
+            }),
             Focus::SearchDialog | Focus::SearchMask if self.search_dialog_normal() => false,
             Focus::Terminal => self.terminal.tab().is_some_and(|t| t.ended.is_none()),
             Focus::Editor
@@ -300,10 +369,17 @@ impl App {
     pub(in crate::app) fn update_ime_area(&mut self) {
         // 等待两段组合键的第二段时同样停用：第二段的字母键不进入组字。
         let allowed = self.takes_text() && self.input.pending_chord.is_none();
+        let current = self.ime_recipient();
+        let switched = self.ime.last_recipient.as_ref() != Some(&current);
+        self.ime.last_recipient = Some(current.clone());
+        if switched {
+            if !self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty() {
+                self.request_redraw();
+            }
+            self.ime.clear_preedit();
+        }
         #[cfg(all(unix, not(target_os = "macos")))]
         let xim_handled = if let Some(window) = &self.window.handle {
-            let switched = self.ime.last_focus != Some(self.focus);
-            self.ime.last_focus = Some(self.focus);
             let zoom = self.zoom();
             let area = allowed.then_some(self.ime.cursor).flatten().map(|area| {
                 cpui_render::Rect::new(area.x * zoom, area.y * zoom, area.w * zoom, area.h * zoom)
@@ -328,7 +404,15 @@ impl App {
             return;
         }
 
-        if self.ime.allowed != Some(allowed)
+        let reset_active = allowed
+            && switched
+            && self.ime.allowed == Some(true)
+            && self.ime.recipient.as_ref().is_some_and(|r| *r != current);
+        if reset_active && let Some(window) = &self.window.handle {
+            window.set_ime_allowed(false);
+            window.set_ime_allowed(true);
+            self.ime.last_area = None;
+        } else if self.ime.allowed != Some(allowed)
             && let Some(window) = &self.window.handle
         {
             window.set_ime_allowed(allowed);
@@ -382,12 +466,13 @@ impl App {
 #[derive(Default)]
 pub struct ImeState {
     recipient: Option<Recipient>,
+    /// 收到空 `Preedit` 清空组字文字的时刻，用于区分紧随其后的提交与用户取消组字。
+    empty_since: Option<Instant>,
+    /// 上一次同步输入法时的接收目标，用于在同一 `Focus` 内切换输入框时重置组字。
+    last_recipient: Option<Recipient>,
     /// 供当前窗口的输入法查询的文档快照。
     #[cfg(target_os = "macos")]
     pub(in crate::app) context: Option<std::rc::Rc<crate::macos::InputContext>>,
-    /// 上一次同步 X11 XIM 时的焦点区域，用于切换输入框时重置组字。
-    #[cfg(all(unix, not(target_os = "macos")))]
-    pub(in crate::app) last_focus: Option<Focus>,
     /// 编辑区中输入法正在组字的文字。
     pub preedit: String,
     /// 输入框中输入法正在组字的文字。
@@ -408,5 +493,17 @@ impl ImeState {
         self.preedit.clear();
         self.field_preedit.clear();
         self.preedit_cursor = None;
+    }
+
+    fn reset_session(&mut self) {
+        self.recipient = None;
+        self.empty_since = None;
+    }
+
+    /// 组字文字已清空时，后续按键或点击表明此前的空 `Preedit` 为取消而非待提交。
+    pub(in crate::app) fn clear_empty_wait(&mut self) {
+        if self.preedit.is_empty() && self.field_preedit.is_empty() {
+            self.empty_since = None;
+        }
     }
 }

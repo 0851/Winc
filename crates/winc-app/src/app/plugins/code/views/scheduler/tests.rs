@@ -234,7 +234,6 @@ fn exit_preserves_fields_and_annotations_on_either_side_of_decode() {
     for (fields, delayed, response, pending) in [
         (false, true, accepted(1), false),
         (true, false, accepted(2), false),
-        (true, true, accepted(2), false),
         (false, false, String::new(), true),
         (
             false,

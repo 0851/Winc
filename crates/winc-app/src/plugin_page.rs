@@ -27,6 +27,7 @@ pub(crate) use code::{CodeLines, code_line, code_size};
 pub(crate) use controls::{COMPACT_CHEVRON, COMPACT_GAP, COMPACT_ICON, COMPACT_PAD};
 pub(crate) use flow::TAB_PAD;
 pub(crate) use rich::{RichLines, TONE_PAD, rich_font, rich_line};
+pub(crate) use selection::PagePoint;
 pub(crate) use typeset::TypesetRow;
 
 mod progress;
@@ -584,6 +585,8 @@ pub(crate) struct FieldPaint {
 pub(crate) struct PageLayout {
     /// 页面所在标签的文档标识。
     pub doc: DocumentId,
+    /// 绘制该布局的编辑区窗格，侧栏和面板中的页面为 `None`。
+    pub pane: Option<winc_editor::panes::PaneId>,
     /// 后台窗格保留独立的宽度和输入几何。
     pub background: Option<winc_editor::panes::PaneId>,
     /// 内容左沿、页面原点及绘制比例。
@@ -838,6 +841,7 @@ impl PageLayout {
             .sweep(fresh.values().flat_map(|laid| laid.memo_keys()));
         let mut layout = PageLayout {
             doc,
+            pane: None,
             background: None,
             placement: (0.0, 0.0, 1.0),
             wraps: HashMap::new(),
@@ -970,13 +974,6 @@ impl PageLayouts {
         }
     }
 
-    /// 丢弃页面 `doc` 的布局。
-    pub(crate) fn forget(&mut self, doc: DocumentId) {
-        self.retire(doc, |_, layout| {
-            winc_editor::background::spawn(move || drop(layout))
-        });
-    }
-
     /// 各窗格归还布局时同时归还所占额度。
     pub(crate) fn retire(&mut self, doc: DocumentId, mut retire: impl FnMut(usize, PageLayout)) {
         for i in (0..self.entries.len()).rev() {
@@ -990,31 +987,62 @@ impl PageLayouts {
         }
     }
 
-    /// 仅在布局版本与当前页面相符时使用缓存的文字坐标。
+    /// 仅在布局版本与当前窗格页面相符时使用缓存的文字坐标；刚点击切换到后台窗格尚未重绘时回退到该窗格的后台布局。
     pub(crate) fn text_layout(
         &mut self,
         doc: DocumentId,
+        pane: Option<winc_editor::panes::PaneId>,
         background: Option<winc_editor::panes::PaneId>,
         revision: u64,
         view: u64,
     ) -> Option<&mut PageLayout> {
-        self.entries.iter_mut().find(|l| {
-            l.doc == doc
-                && l.background == background
-                && l.key.revision == revision
-                && l.key.view == view
-        })
+        let matches = |l: &PageLayout| {
+            l.doc == doc && l.pane == pane && l.key.revision == revision && l.key.view == view
+        };
+        let index = self
+            .entries
+            .iter()
+            .rposition(|l| matches(l) && l.background == background)
+            .or_else(|| self.entries.iter().rposition(matches))?;
+        Some(&mut self.entries[index])
     }
 
-    /// 返回页面当前前台布局。
+    /// 返回指定窗格上页面 `doc` 的布局。
+    pub(crate) fn layout_for_pane(
+        &self,
+        doc: DocumentId,
+        pane: Option<winc_editor::panes::PaneId>,
+        background: Option<winc_editor::panes::PaneId>,
+    ) -> Option<&PageLayout> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|l| l.doc == doc && l.pane == pane && l.background == background)
+            .or_else(|| {
+                self.entries
+                    .iter()
+                    .rev()
+                    .find(|l| l.doc == doc && l.pane == pane)
+            })
+    }
+
+    /// 返回指定窗格上页面 `doc` 内容滚动的上限（逻辑像素），还没有绘制过时为 0。
+    pub(crate) fn max_scroll_for_pane(
+        &self,
+        doc: DocumentId,
+        pane: Option<winc_editor::panes::PaneId>,
+        background: Option<winc_editor::panes::PaneId>,
+    ) -> f32 {
+        self.layout_for_pane(doc, pane, background)
+            .map_or(0.0, |layout| layout.max_scroll)
+    }
+
+    /// 返回页面当前布局（优先前台布局，仅在后台窗格显示时回退到后台布局）。
     pub(crate) fn current(&self, doc: DocumentId) -> Option<&PageLayout> {
         self.entries
             .iter()
+            .rev()
             .find(|layout| layout.doc == doc && layout.background.is_none())
-    }
-
-    /// 返回页面 `doc` 内容滚动的上限（逻辑像素），还没有绘制过时为 0。
-    pub(crate) fn max_scroll(&self, doc: DocumentId) -> f32 {
-        self.current(doc).map_or(0.0, |layout| layout.max_scroll)
+            .or_else(|| self.entries.iter().rev().find(|layout| layout.doc == doc))
     }
 }

@@ -633,6 +633,7 @@ impl App {
             self.focus = Focus::Editor;
         }
         self.settle_command_popup();
+        self.sync_ime_focus_change();
     }
 
     /// 按下的修饰键变为 `state`：按下新的修饰键时收起悬停卡片，指针在语言提示卡片上或其中有

@@ -57,13 +57,6 @@ fn worker<T: Send + 'static>(
     rx
 }
 
-fn number(n: u64) -> Json {
-    Json::Number(n as f64)
-}
-fn string(s: &str) -> Json {
-    Json::String(s.into())
-}
-
 impl Pending {
     pub(super) fn publishing(&self) -> bool {
         self.stage
@@ -152,24 +145,25 @@ impl Pending {
         let open = plugins.pages.get(self.tab)?;
         let (path, remote) = place::file_fields(Some(&target));
         let mut fields = vec![
-            ("page", string(&open.page)),
-            ("tab", number(self.tab.0)),
-            ("version", number(self.version)),
+            ("page", Json::String(open.page.clone())),
+            ("tab", Json::Number(self.tab.0 as f64)),
+            ("version", Json::Number(self.version as f64)),
             ("path", path),
             ("remote", remote),
-            ("saveToken", string(self.token.as_ref()?)),
+            ("saveToken", Json::String(self.token.clone()?)),
             ("output", handle),
         ];
         if let Some(b) = output.barrier {
-            fields.extend([("view", number(b.view)), ("snapshot", number(b.snapshot))])
+            fields.extend([
+                ("view", Json::Number(b.view as f64)),
+                ("snapshot", Json::Number(b.snapshot as f64)),
+            ]);
         }
-        let body = Json::object([
-            ("jsonrpc", string("2.0")),
-            ("id", number(self.id)),
-            ("method", string("winc/save")),
-            ("params", Json::object(fields)),
-        ])
-        .compact();
+        let body = messages::request(
+            Json::Number(self.id as f64),
+            "winc/save",
+            Json::object(fields),
+        );
         let process = plugins.code.running.get_mut(&self.plugin)?;
         if !process.send(body, Instant::now()) {
             return Some(false);
@@ -246,6 +240,15 @@ impl App {
         let Some(path) = req.destination().map(Path::to_owned) else {
             return true;
         };
+        let all_files = plugins
+            .active
+            .code
+            .get(plugin)
+            .is_some_and(|spec| spec.grants.contains(&Permission::AllFiles));
+        let root = (!all_files)
+            .then(|| self.editor.root().filter(|r| path.starts_with(r)))
+            .flatten()
+            .map(Path::to_path_buf);
         let protected = host::protected(self, &path, Some(req.tab));
         let order = plugins.code.writes.begin(Instant::now(), &path);
         let current = self.plugin_page_file(req.tab) == Some(&req.file)
@@ -289,7 +292,7 @@ impl App {
                 }
                 let protected = protected.ok()?;
                 let result = message.get("result")?;
-                if result.get("version")? != &number(version) {
+                if result.get("version")? != &Json::Number(version as f64) {
                     return None;
                 }
                 let count = integer(result.get("bytes"), minimum, FILE as f64)? as usize;
@@ -301,7 +304,7 @@ impl App {
                 let mut data = lease.verified(result, token, count)?;
                 let mut version = disk.try_lock().ok()?;
                 let access = fs::FileAccess {
-                    root: None,
+                    root: root.as_deref(),
                     limit: FILE,
                     session: bound.session.as_ref(),
                     deadline,
@@ -338,32 +341,31 @@ impl App {
             return false;
         };
         let mut fields = vec![
-            ("page", string(&page.page)),
-            ("tab", number(req.tab.0)),
-            ("token", number(output.token)),
-            ("version", number(req.version)),
+            ("page", Json::String(page.page.clone())),
+            ("tab", Json::Number(req.tab.0 as f64)),
+            ("token", Json::Number(output.token as f64)),
+            ("version", Json::Number(req.version as f64)),
             ("saved", Json::Bool(saved)),
         ];
         if !saved {
-            fields.push((
-                "reason",
-                string(if Instant::now() >= req.until {
-                    "timeout"
-                } else if !req.receipt.valid() {
-                    "sessionLost"
-                } else {
-                    "saveFailed"
-                }),
-            ));
+            let reason = if Instant::now() >= req.until {
+                "timeout"
+            } else if !req.receipt.valid() {
+                "sessionLost"
+            } else {
+                "saveFailed"
+            };
+            fields.push(("reason", Json::String(reason.to_owned())));
             fields.push((
                 "message",
-                string(
+                Json::String(
                     output
                         .failure
                         .as_deref()
-                        .unwrap_or(t!("plugin-page-save-failed")),
+                        .unwrap_or(t!("plugin-page-save-failed"))
+                        .to_owned(),
                 ),
-            ))
+            ));
         }
         self.code_send(&req.plugin, "winc/saveFinished", Json::object(fields));
         if !saved || !req.receipt.valid() || self.plugin_page_file(req.tab) != Some(&req.file) {

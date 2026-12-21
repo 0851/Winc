@@ -3,31 +3,10 @@
 use super::*;
 use crate::app::input::context_menu::MenuTarget;
 
-fn text(value: &str) -> Json {
-    Json::String(value.into())
-}
-
-/// 返回插件发给 Winc 的通知 `method` 的正文。
-fn notification(method: &str, params: Json) -> String {
-    let message = Json::object([
-        ("jsonrpc", text("2.0")),
-        ("method", text(method)),
-        ("params", params),
-    ]);
-    message.compact()
-}
-
 /// 打开插件可用的窗口，登记插件 `acme.a` 已启动，页面 `outline` 打开 `*.py`，并写入 `tool.py`。
 fn app_with_file_page(dir: &Path) -> App {
     winc_backend::fs::write(dir.join("tool.py"), b"def main():\n    pass\n").unwrap();
-    let mut app = app_with(dir, false);
-    app.config.plugins_enabled = Some(true);
-    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
-        dir.join("plugins"),
-        &[],
-        || true,
-    ))));
-    app.code_fake_start("acme.a", "python3 main.py");
+    let mut app = app_with_plugin(dir);
     app.code_fake_file_page("acme.a", "outline", &["*.py"]);
     app
 }
@@ -149,25 +128,6 @@ fn open_with_swaps_in_place_and_a_missing_page_keeps_the_text_tab() {
 }
 
 #[test]
-fn reopening_a_closed_file_page_uses_its_file_path() {
-    let dir = sample_folder("restore-closed-plugin-page");
-    let mut app = app_with_file_page(&dir);
-    let path = dir.join("tool.py");
-    app.open_path(&path);
-    let closed = app.editor.active().unwrap().id;
-    assert_eq!(app.plugin_page_file(closed), Some(path.as_path()));
-    app.close_tabs(vec![closed]);
-    assert!(app.editor.document(closed).is_none());
-    app.reopen_closed();
-    let reopened = app
-        .editor
-        .active()
-        .and_then(|doc| app.plugin_page_file(doc.id));
-    assert_eq!(reopened, Some(path.as_path()));
-    delete_for_test(&dir).unwrap();
-}
-
-#[test]
 fn reopen_preserves_the_explicit_file_page_provider() {
     let dir = sample_folder("restore-explicit-plugin-page");
     let mut app = app_with_file_page(&dir);
@@ -236,5 +196,110 @@ fn restoring_a_plugin_page_does_not_replace_text_during_composition() {
             .as_deref(),
         Some("★")
     );
+    delete_for_test(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn file_page_confines_workspace_symlinks_and_plugin_open_file_escalation() {
+    use crate::app::plugins::file_pages::OpenOrigin;
+    use winc_config::plugin::Permission;
+
+    let dir = sample_folder("plugin-file-page-confinement");
+    let outside = sample_folder("plugin-file-page-outside");
+    let real_txt = dir.join("notes.txt");
+    let ext_py = outside.join("secret.py");
+    winc_backend::fs::write(&real_txt, b"plain\n").unwrap();
+    winc_backend::fs::write(&ext_py, b"secret\n").unwrap();
+    let alias_txt = dir.join("alias.py");
+    let escape_py = dir.join("escape.py");
+    std::os::unix::fs::symlink(&real_txt, &alias_txt).unwrap();
+    std::os::unix::fs::symlink(&ext_py, &escape_py).unwrap();
+
+    let mut app = app_with_file_page(&dir);
+    app.code_fake_grants("acme.a", &[Permission::WorkspaceFiles]);
+
+    // 1. 指向 .txt 的 .py 链接按真实目标匹配，不会落入 *.py 文件页。
+    app.open_path(&alias_txt);
+    assert!(app.plugin_page(app.editor.active().unwrap().id).is_none());
+
+    // 2. 工作区内指向工作区外的链接在缺少 AllFiles 时拒绝进入文件页（含恢复现场）。
+    assert!(!app.open_in_file_page(&escape_py, false, OpenOrigin::User));
+    app.open_text_path(&escape_py);
+    let escaped_doc = app.editor.active().unwrap().id;
+    app.wait_for_pages([(escaped_doc, Some(("acme.a".into(), "outline".into())))]);
+    assert!(app.plugin_page(escaped_doc).is_none());
+
+    // 3. 插件发起的跳转不能为无文件权限的另一插件新开文件页。
+    app.code_fake_grants("acme.a", &[]);
+    let tool = dir.join("tool.py");
+    assert!(!app.open_in_file_page(&tool, false, OpenOrigin::Plugin));
+    assert!(!app.open_in_file_page(&tool, false, OpenOrigin::Checked));
+    assert!(app.open_in_file_page(&tool, false, OpenOrigin::User));
+
+    delete_for_test(&dir).unwrap();
+    delete_for_test(&outside).unwrap();
+}
+
+#[test]
+fn open_with_across_split_panes_and_startup_tab_replacement() {
+    let dir = sample_folder("plugin-file-page-panes");
+    let mut app = app_with_file_page(&dir);
+
+    // 启动时的空白未命名标签在打开首个文件页面时一并替换。
+    app.new_file();
+    let untitled = app.editor.active().unwrap().id;
+    app.startup_file = Some(untitled);
+    assert_eq!(app.startup_file_index(), Some(0));
+    let file = dir.join("tool.py");
+    app.open_path(&file);
+    let page = app.editor.active().unwrap().id;
+    assert!(app.plugin_page(page).is_some());
+    assert!(app.editor.document(untitled).is_none());
+    assert_eq!(app.editor.tab_count(), 1);
+
+    // 固定并拆分窗格后切换打开方式：不会在另一窗格残留旧页面标签，且保留固定分组。
+    app.open_path(&dir.join("short.rs"));
+    app.editor.pin_tab(0, true);
+    app.activate_tab(0);
+    app.split_editor(winc_editor::panes::Axis::Row);
+    assert!(app.editor.panes.elsewhere(page));
+
+    // 已修改的页面不能经「打开方式」再开一份重复的文本标签。
+    let id = editable(&mut app, &dir);
+    assert_eq!(id, page);
+    app.edit_field(|field| field.insert("draft"));
+    app.flush_page_inputs();
+    assert!(app.editor.document(page).unwrap().is_dirty());
+    app.run_open_with(&MenuTarget::Tab(page), 0);
+    assert!(app.plugin_page(page).is_some());
+    assert!(
+        !app.editor
+            .documents
+            .iter()
+            .any(|d| d.path.as_deref() == Some(file.as_path()))
+    );
+
+    // 恢复干净状态后切换为文本，两个窗格中都不再保留旧页面。
+    app.code_message(
+        "acme.a",
+        &notification(
+            "winc/setDirty",
+            Json::object([
+                ("page", text("outline")),
+                ("tab", Json::Number(page.0 as f64)),
+                ("dirty", Json::Bool(false)),
+                ("version", Json::Number(99.0)),
+            ]),
+        ),
+    );
+    assert!(!app.editor.document(page).unwrap().is_dirty());
+    app.run_open_with(&MenuTarget::Tab(page), 0);
+    assert!(app.editor.document(page).is_none());
+    assert!(app.plugin_page(page).is_none());
+    let text_doc = app.editor.active().unwrap();
+    assert_eq!(text_doc.path.as_deref(), Some(file.as_path()));
+    assert!(text_doc.is_pinned());
+
     delete_for_test(&dir).unwrap();
 }

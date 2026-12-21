@@ -888,7 +888,7 @@ impl PluginPages {
     }
 
     /// 只取出即将关闭的页面上的事件，其他页面继续合并。
-    fn closing_events(&mut self, doc: DocumentId) -> Vec<PageEvent> {
+    pub(super) fn closing_events(&mut self, doc: DocumentId) -> Vec<PageEvent> {
         let mut events = self.field_events(doc);
         if self.changes.is_empty() {
             return events;
@@ -1447,12 +1447,15 @@ impl App {
         };
         let (plugin, name) = (page.plugin.clone(), page.page.clone());
         self.clear_page_target(doc);
-        let Some(plugins) = self.plugins.as_mut() else {
-            return;
-        };
-        let events = plugins.pages.closing_events(doc);
-        if plugins.pages.typing == Some(doc) {
-            plugins.pages.typing = None;
+        let events = self.closing_page_events(&plugin, doc);
+        if self
+            .plugins
+            .as_ref()
+            .is_some_and(|p| p.pages.typing == Some(doc))
+        {
+            if let Some(plugins) = self.plugins.as_mut() {
+                plugins.pages.typing = None;
+            }
             self.leave_page_field(doc);
         }
         for event in events {

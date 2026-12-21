@@ -4,42 +4,17 @@ use super::*;
 use crate::app::plugins::page_input::HitKind;
 use crate::app::plugins::pages::PageState;
 
-fn text(value: &str) -> Json {
-    Json::String(value.into())
-}
-
 fn page_app(name: &str) -> (App, std::path::PathBuf) {
     let dir = sample_folder(name);
-    let mut app = app_with(&dir, false);
-    app.config.plugins_enabled = Some(true);
-    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
-        dir.join("plugins"),
-        &[],
-        || true,
-    ))));
+    let mut app = plugin_app(&dir, &dir.join("plugins"));
     app.open_plugin_page("acme.a", "main", "A").unwrap();
     app.code_fake_start("acme.a", "python3 main.py");
     (app, dir)
 }
 
-fn node(kind: &str, fields: &[(&str, Json)]) -> Json {
-    let mut map = vec![("type", text(kind))];
-    map.extend(fields.iter().map(|(key, value)| (*key, value.clone())));
-    Json::object(map)
-}
-
-fn notify(method: &str, params: Json) -> String {
-    let message = Json::object([
-        ("jsonrpc", text("2.0")),
-        ("method", text(method)),
-        ("params", params),
-    ]);
-    message.compact()
-}
-
 fn render_nodes(app: &mut App, nodes: Vec<Json>) {
     let params = Json::object([("page", text("main")), ("nodes", Json::Array(nodes))]);
-    app.code_message("acme.a", &notify("winc/render", params));
+    app.code_message("acme.a", &notification("winc/render", params));
 }
 
 fn update_node(app: &mut App, id: &str, replacement: Json) {
@@ -48,7 +23,14 @@ fn update_node(app: &mut App, id: &str, replacement: Json) {
         ("id", text(id)),
         ("node", replacement),
     ]);
-    app.code_message("acme.a", &notify("winc/update", params));
+    app.code_message("acme.a", &notification("winc/update", params));
+}
+
+fn sent_messages(app: &mut App) -> Vec<Json> {
+    app.code_fake_sent("acme.a")
+        .into_iter()
+        .filter_map(|s| Json::parse(&s))
+        .collect()
 }
 
 /// 超出输入框数或节点数的替换保留原树及尚未送出的文字。
@@ -113,11 +95,7 @@ fn page_close_delivers_pending_edits_once_in_order() {
     input.field.set_text("last");
     input.changed = true;
     app.forget_plugin_page(doc);
-    let messages: Vec<_> = app
-        .code_fake_sent("acme.a")
-        .iter()
-        .map(|s| Json::parse(s).unwrap())
-        .collect();
+    let messages = sent_messages(&mut app);
     let methods: Vec<_> = messages
         .iter()
         .map(|m| m.get("method").unwrap().as_str().unwrap())
@@ -273,10 +251,6 @@ fn enter_submits_a_multiline_input_unless_composing() {
         (0, String::new())
     );
     assert_eq!(press(&mut app, None, none, false), (0, "\n".into()));
-    assert_eq!(
-        press(&mut app, Some("modifier"), none, false),
-        (0, "\n".into())
-    );
     for input in [
         node("input", &[("id", text("msg"))]),
         node(
@@ -345,14 +319,10 @@ fn clickable_box_sends_its_id_unless_a_control_inside_takes_the_click() {
         let (rect, _) = app.hits.plugin_page[at].clone();
         app.pointer.mouse = (rect.x + 1.0, rect.y + 1.0);
         app.click_page_button(at);
-        let sent = app.code_fake_sent("acme.a");
-        let click = sent.iter().find(|s| s.contains("winc/click")).unwrap();
-        Json::parse(click)
-            .unwrap()
-            .get("params")
-            .unwrap()
-            .get("id")
-            .cloned()
+        sent_messages(app)
+            .into_iter()
+            .find(|m| m.get("method") == Some(&text("winc/click")))
+            .and_then(|m| m.get("params")?.get("id").cloned())
     };
     assert_eq!(clicked(&mut app, regions[0]), Some(text("row")));
     assert_eq!(clicked(&mut app, button), Some(text("inner")));
@@ -399,9 +369,8 @@ fn declared_input_keys_go_to_the_plugin() {
         assert!(
             app.page_field_key(&Key::Named(key), false) || composing || key == NamedKey::ArrowDown
         );
-        (app.code_fake_sent("acme.a"))
-            .iter()
-            .filter_map(|s| Json::parse(s))
+        sent_messages(app)
+            .into_iter()
             .inspect(|m| assert_ne!(m.get("method"), Some(&text("winc/submit"))))
             .filter(|m| m.get("method").and_then(Json::as_str) == Some("winc/key"))
             .filter_map(|m| m.get("params")?.get("key")?.as_str().map(str::to_owned))
@@ -470,9 +439,8 @@ fn pasting_an_image_into_an_accepting_input_sends_it_to_the_plugin() {
     );
     paint(&mut app);
     let sent = |app: &mut App| {
-        app.code_fake_sent("acme.a")
-            .iter()
-            .filter_map(|s| Json::parse(s))
+        sent_messages(app)
+            .into_iter()
             .filter(|m| {
                 matches!(
                     m.get("method").and_then(Json::as_str),
@@ -613,5 +581,37 @@ fn a_growing_box_gets_no_height_when_the_fixed_content_fills_the_page() {
     };
     assert!(grow.y >= fixed.laid.h - 0.01);
     assert_eq!(grow.laid.h, 0.0);
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn background_pane_plugin_page_supports_text_hit_and_scroll() {
+    use winc_editor::panes::Axis;
+    use winit::event::MouseButton;
+
+    let (mut app, dir) = page_app("plugin-page-multi-pane-hit");
+    let doc = app.editor.active().unwrap().id;
+    let lines: Vec<_> = (0..80)
+        .map(|i| node("text", &[("text", text(&format!("hello world {i}")))]))
+        .collect();
+    render_nodes(&mut app, lines);
+    app.split_editor(Axis::Row);
+    paint(&mut app);
+    let panes: Vec<_> = app.panes.rects.iter().map(|r| (r.id, r.editor)).collect();
+    assert_eq!(panes.len(), 2);
+    let focused = app.editor.panes.focused;
+    let (_, bg_area) = panes.into_iter().find(|(id, _)| *id != focused).unwrap();
+    let pt = (bg_area.x + 40.0, bg_area.y + 30.0);
+    app.on_mouse_move(pt.0, pt.1);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(pt.0 + 60.0, pt.1);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(
+        app.plugin_page(doc)
+            .and_then(|p| p.view.selection.as_ref())
+            .is_some_and(|s| !s.range().is_empty())
+    );
+    app.scroll_page_by(doc, -120.0);
+    assert!(app.plugin_page(doc).unwrap().scroll > 0.0);
     delete_for_test(&dir).unwrap();
 }

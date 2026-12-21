@@ -387,6 +387,17 @@ impl App {
         if self.diagram_view_pinch(delta) {
             return;
         }
+        let (x, y) = self.pointer.mouse;
+        if let Some(pane) = self.background_pane_at(x, y) {
+            self.with_pane(pane, |app| app.pinch_in_pane(delta));
+            self.refresh_pointer_hover();
+            self.request_redraw();
+        } else {
+            self.pinch_in_pane(delta);
+        }
+    }
+
+    fn pinch_in_pane(&mut self, delta: f32) {
         if self.plugins.is_some() && self.document_zoom(None, Some(delta)) {
             return;
         }

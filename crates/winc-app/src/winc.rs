@@ -888,8 +888,9 @@ impl Winc {
         // 逐项比较，没有变化时不分配内存；耗时与各窗口打开的文档数成正比。
         let documents = || {
             self.windows.iter().flat_map(|slot| {
-                let paths = slot.app.editor.documents.iter();
-                paths.filter_map(|doc| Some((slot.key, doc.path.as_deref()?)))
+                let text = (slot.app.editor.documents.iter()).filter_map(|doc| doc.path.as_deref());
+                let pages = slot.app.open_page_files();
+                text.chain(pages).map(move |path| (slot.key, path))
             })
         };
         let same = {

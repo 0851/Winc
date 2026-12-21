@@ -899,12 +899,23 @@ impl App {
             .as_ref()
             .and_then(|plugins| plugins.project_prompts.get(&prompt.key));
         if current.is_some_and(|current| Arc::ptr_eq(current, &prompt)) {
-            self.allow_project_plugin(prompt.key.clone(), prompt.plugin.project_allowed(), true);
+            self.allow_project_plugin(
+                prompt.key.clone(),
+                prompt.plugin.project_allowed(),
+                prompt.plugin.folder.clone(),
+                true,
+            );
         }
     }
 
     /// 记录项目许可；只有用户主动切换设置时才可覆盖已有决定。
-    fn allow_project_plugin(&mut self, key: PathBuf, choice: String, from_notice: bool) {
+    fn allow_project_plugin(
+        &mut self,
+        key: PathBuf,
+        choice: String,
+        folder: PathBuf,
+        from_notice: bool,
+    ) {
         self.update_state(move |state| {
             if !from_notice
                 || !state
@@ -916,6 +927,7 @@ impl App {
             }
         });
         self.refresh_plugins();
+        self.notify_pending_permissions(&folder);
         self.request_redraw();
     }
 
@@ -1189,7 +1201,12 @@ impl App {
             .plugin_grants(approval.key(), &approval.version, &approval.permissions)
             .is_some();
         if approved && let Some(key) = requested {
-            self.allow_project_plugin(key, approval.project_allowed(), false);
+            self.allow_project_plugin(
+                key,
+                approval.project_allowed(),
+                approval.folder.clone(),
+                false,
+            );
             return;
         }
         if approved {

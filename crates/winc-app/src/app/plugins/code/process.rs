@@ -152,7 +152,7 @@ impl Process {
                 messages::notification("winc/pageOpened", targets::opened_params(page))
             } else {
                 let bytes = self.queue.front()?.bytes;
-                if !self.ready(bytes) {
+                if !self.can_write(bytes) {
                     return Some(now + documents::RETRY);
                 }
                 let message = self.queue.pop_front()?;
@@ -167,14 +167,22 @@ impl Process {
                 continue;
             };
             let bytes = body.len();
-            if !self.enqueue(bytes, now, move || body) {
+            if !self.can_write(bytes) {
                 return Some(now + documents::RETRY);
             }
+            if !self.write(bytes, move || body) {
+                self.observe_exit();
+                if self.phase != Phase::Draining {
+                    self.phase = Phase::Failed;
+                }
+                return None;
+            }
+            self.activity = now;
             if let Some(doc) = self.reopen.pop_front() {
                 self.opened.insert(doc);
             }
         }
-        Some(now)
+        (!self.reopen.is_empty() || !self.queue.is_empty()).then_some(now)
     }
 }
 
@@ -236,7 +244,6 @@ impl App {
         process.command.clone_from(&command);
         let mut old = Vec::new();
         for page in plugins.pages.of_plugin_mut(plugin) {
-            self.preview.pages.forget(page.doc);
             page.view.near_end = None;
             page.view.reveal = None;
             old.push(std::mem::replace(&mut page.state, PageState::Starting));
@@ -256,6 +263,11 @@ impl App {
                 self.editor.documents[at].title = Some(title);
             }
             process.reopen.push_back(page.doc);
+        }
+        for &doc in &process.reopen {
+            self.preview.pages.retire(doc, |bytes, layout| {
+                plugins.pages.storage.release(bytes, layout);
+            });
         }
         plugins.pages.release_states(plugin, old);
         plugins.code.begin(self.editor.root(), plugin, process);
@@ -335,14 +347,20 @@ impl App {
             return;
         }
         let mut old = Vec::new();
+        let mut docs = Vec::new();
         let message = Arc::<str>::from(message);
         for page in plugins.pages.of_plugin_mut(plugin) {
             plugins.timers.take_players(page.doc);
-            self.preview.pages.forget(page.doc);
+            docs.push(page.doc);
             old.push(std::mem::replace(
                 &mut page.state,
                 PageState::Failed(message.clone()),
             ));
+        }
+        for doc in docs {
+            self.preview.pages.retire(doc, |bytes, layout| {
+                plugins.pages.storage.release(bytes, layout);
+            });
         }
         if !old.is_empty() {
             plugins.pages.release_states(plugin, old);
@@ -441,6 +459,7 @@ impl App {
                 process.settings = settings;
                 process.activity = now;
                 process.flush_startup(&plugins.pages, now);
+                process.flush_outgoing();
 
                 if self.plugins.as_ref().is_some_and(|p| {
                     p.active.code.get(&plugin).is_some_and(|c| {
@@ -1186,7 +1205,17 @@ impl App {
             .into_iter()
             .chain(self.code_language_tick(now))
             .min();
-        if self.plugins.is_none() || self.window.hidden {
+        if self.plugins.is_none() {
+            if !self.window.hidden && self.has_queued_page_closes() {
+                self.resume_page_close();
+                if self.has_queued_page_closes() {
+                    let retry = now + Duration::from_millis(50);
+                    return Some(cleanup.map_or(retry, |at| at.min(retry)));
+                }
+            }
+            return cleanup;
+        }
+        if self.window.hidden {
             return cleanup;
         }
         self.code_asks_tick();
@@ -1228,16 +1257,20 @@ impl App {
                 }
                 continue;
             }
-            if !process.outgoing.is_empty() {
-                process.flush_outgoing();
-                if !process.outgoing.is_empty() {
-                    due(now + documents::RETRY);
-                }
-            }
             if process.phase == Phase::Running
                 && let Some(at) = process.flush_startup(&plugins.pages, now)
             {
                 due(at);
+            }
+            if process.phase == Phase::Running
+                && process.reopen.is_empty()
+                && process.queue.is_empty()
+                && !process.outgoing.is_empty()
+            {
+                process.flush_outgoing();
+            }
+            if process.phase == Phase::Running && !process.outgoing.is_empty() {
+                due(now + documents::RETRY);
             }
             if process.phase == Phase::Failed {
                 failed.push(id.clone());

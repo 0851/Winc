@@ -285,9 +285,15 @@ impl App {
             self.code_remove(&id, false);
             if loading && let Some(plugins) = self.plugins.as_mut() {
                 let mut old = Vec::new();
+                let mut docs = Vec::new();
                 for page in plugins.pages.of_plugin_mut(&id) {
-                    self.preview.pages.forget(page.doc);
+                    docs.push(page.doc);
                     old.push(std::mem::replace(&mut page.state, PageState::Starting));
+                }
+                for doc in docs {
+                    self.preview.pages.retire(doc, |bytes, layout| {
+                        plugins.pages.storage.release(bytes, layout);
+                    });
                 }
                 plugins.pages.release_states(&id, old);
             }

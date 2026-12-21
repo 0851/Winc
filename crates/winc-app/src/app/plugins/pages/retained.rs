@@ -235,7 +235,7 @@ impl Storage {
         };
         self.release(tree.metadata_bytes(), tree);
     }
-    pub(super) fn release(&self, bytes: usize, item: impl Send + 'static) {
+    pub(in crate::app::plugins) fn release(&self, bytes: usize, item: impl Send + 'static) {
         let charge = bytes.max(512 << 10);
         let counter = self.retired.clone();
         counter.fetch_add(charge, Ordering::Relaxed);

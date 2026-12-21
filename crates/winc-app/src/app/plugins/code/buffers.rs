@@ -19,7 +19,7 @@ pub(super) use write::Writing;
 use super::editor::text_document;
 use super::host::{self, HostRequest};
 use super::messages::{self, Reason, Request};
-use super::place::{FileRef, file_fields};
+use super::place::{FileRef, file_fields, shown};
 use super::*;
 
 /// 文件不是可以编辑的文本文件时返回的错误码。
@@ -138,7 +138,7 @@ impl BufferRequest {
 
 /// 没有记录改动的文件时的说明。
 fn no_baseline(path: &std::path::Path) -> (i32, String) {
-    let target = write::shown(path);
+    let target = shown(path);
     (
         NO_BASELINE,
         t!("plugin-log-code-no-baseline", target = target),
@@ -151,6 +151,24 @@ fn empty() -> Json {
 }
 
 impl App {
+    /// 本窗口文件页面标签正在打开或另存为的文件。
+    pub(crate) fn open_page_files(&self) -> impl Iterator<Item = &std::path::Path> {
+        self.plugins.as_ref().into_iter().flat_map(|p| {
+            let open = p.pages.iter().filter_map(|open| open.file.as_deref());
+            let saving = p.code.saving.iter().filter_map(|s| s.destination());
+            open.chain(saving)
+        })
+    }
+
+    /// 文件 `file` 在本窗口中已由文件页面打开或正作为文件页面的保存目标。
+    pub(in crate::app::plugins) fn has_open_file_page(&self, file: &std::path::Path) -> bool {
+        self.file_page_tab(file).is_some()
+            || self.plugins.as_ref().is_some_and(|p| {
+                p.code.saving.iter().any(|s| s.destination() == Some(file))
+                    || host::protected(self, file, None).is_err()
+            })
+    }
+
     /// 经已打开的文本文档判断请求是否要检查文件权限，返回该文档。
     pub(super) fn buffer_target(&self, request: &BufferRequest) -> Option<DocumentId> {
         match request {

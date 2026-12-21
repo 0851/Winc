@@ -117,7 +117,7 @@ impl UserFiles {
                         return false;
                     }
                     if !multiline {
-                        *value = Arc::new(value.text.replace('\n', " ")).into();
+                        value.make_single_line();
                     }
                     true
                 }
@@ -155,21 +155,49 @@ impl UserFiles {
             .find(|batch| batch.doc == Some(doc))
     }
 
-    /// 授权读取 `paths`，已授权的路径不重复登记。
-    pub(super) fn grant(&mut self, paths: &[PathBuf]) {
-        for path in paths {
-            if !self.paths.contains(path) {
-                self.paths.push_back(path.clone());
+    /// 页面关闭时放弃尚未完成的附件和排队的动作，释放批次槽位，保留此前已冲刷的控件取值改动。
+    pub(super) fn forget_page(&mut self, doc: DocumentId, out: &mut Vec<PageEvent>) {
+        let mut i = 0;
+        while i < self.pending.len() {
+            if self.pending[i].doc == Some(doc) {
+                if let Some(batch) = self.pending.remove(i) {
+                    for event in batch.after {
+                        push_closing_value(out, event);
+                    }
+                }
+            } else {
+                i += 1;
             }
+        }
+    }
+
+    /// 授权读取 `paths` 中的本机普通文件（保存规范化路径），已授权的路径不重复登记。
+    pub(super) fn grant(&mut self, paths: &[PathBuf]) -> Vec<String> {
+        let mut granted = Vec::with_capacity(paths.len());
+        for path in paths {
+            let Some(canonical) = canonical_user_file(path) else {
+                continue;
+            };
+            let Some(text) = canonical.to_str().map(str::to_owned) else {
+                continue;
+            };
+            if !self.paths.contains(&canonical) {
+                self.paths.push_back(canonical);
+            }
+            granted.push(text);
         }
         while self.paths.len() > MAX_GRANTED {
             self.paths.pop_front();
         }
+        granted
     }
 
-    /// `path` 是否是授权过的某个文件，只比较完整路径。
+    /// `path` 是否仍是授权过的那个本机普通文件（拒绝事后被替换为符号链接的路径）。
     pub(super) fn allows(&self, path: &Path) -> bool {
-        self.paths.iter().any(|granted| granted == path)
+        if self.paths.is_empty() {
+            return false;
+        }
+        canonical_user_file(path).is_some_and(|canonical| self.paths.contains(&canonical))
     }
 }
 
@@ -250,21 +278,62 @@ impl Batch {
     }
 }
 
+fn push_closing_value(events: &mut Vec<PageEvent>, mut event: PageEvent) {
+    if !matches!(event, PageEvent::Input { .. } | PageEvent::Change { .. }) {
+        return;
+    }
+    if let Some(old) = events.iter_mut().find(|existing| match (existing, &event) {
+        (PageEvent::Input { id, .. }, PageEvent::Input { id: key, .. }) => id == key,
+        (
+            PageEvent::Change { id, property, .. },
+            PageEvent::Change {
+                id: key,
+                property: name,
+                ..
+            },
+        ) => id == key && property == name,
+        _ => false,
+    }) {
+        if let (
+            PageEvent::Input {
+                value: previous, ..
+            },
+            PageEvent::Input { value, .. },
+        ) = (&*old, &mut event)
+        {
+            value.deferred_only &= previous.deferred_only;
+        }
+        *old = event;
+        return;
+    }
+    events.push(event);
+}
+
+fn canonical_user_file(path: &Path) -> Option<PathBuf> {
+    if !path.is_absolute() || winc_backend::is_remote(path) {
+        return None;
+    }
+    if !winc_backend::fs::symlink_metadata(path).is_ok_and(|m| m.kind.is_file()) {
+        return None;
+    }
+    let canonical = winc_config::files::canonicalize(path).ok()?;
+    if !canonical.to_str().is_some_and(|text| !text.contains('\0')) {
+        return None;
+    }
+    winc_backend::fs::symlink_metadata(&canonical)
+        .is_ok_and(|m| m.kind.is_file())
+        .then_some(canonical)
+}
+
 /// 一次交互中检查的候选路径上限，包括目录和不可用路径。
 pub(in crate::app::plugins) const MAX_CANDIDATES: usize = MAX_PATHS * 4;
 
-/// 在 `paths` 中保留本机的、路径为有效文字的普通文件，至多 [`MAX_PATHS`] 个。
+/// 在 `paths` 中保留本机的、非符号链接且规范化路径为有效文字的普通文件，至多 [`MAX_PATHS`] 个。
 pub(in crate::app::plugins) fn usable(paths: &[PathBuf]) -> Vec<PathBuf> {
     paths
         .iter()
-        .filter(|path| {
-            path.is_absolute()
-                && path.to_str().is_some_and(|text| !text.contains('\0'))
-                && !winc_backend::is_remote(path)
-                && winc_backend::fs::is_file(path)
-        })
+        .filter_map(|path| canonical_user_file(path))
         .take(MAX_PATHS)
-        .cloned()
         .collect()
 }
 
@@ -409,6 +478,25 @@ impl App {
         }
     }
 
+    /// 页面关闭前取消其尚未完成的附件批次，并合并已排队与尚未发出的控件改动。
+    pub(in crate::app::plugins) fn closing_page_events(
+        &mut self,
+        plugin: &str,
+        doc: DocumentId,
+    ) -> Vec<PageEvent> {
+        let mut events = Vec::new();
+        let Some(plugins) = self.plugins.as_mut() else {
+            return events;
+        };
+        if let Some(process) = plugins.code.running.get_mut(plugin) {
+            process.files.forget_page(doc, &mut events);
+        }
+        for event in plugins.pages.closing_events(doc) {
+            push_closing_value(&mut events, event);
+        }
+        events
+    }
+
     /// 授权插件 `plugin` 读取 `paths`，返回这些路径的文字，供发给插件。进程不在运行时不授权。
     pub(in crate::app::plugins) fn code_grant_files(
         &mut self,
@@ -419,11 +507,7 @@ impl App {
         else {
             return Vec::new();
         };
-        process.files.grant(paths);
-        paths
-            .iter()
-            .filter_map(|path| path.to_str().map(str::to_owned))
-            .collect()
+        process.files.grant(paths)
     }
 
     /// 插件 `plugin` 是否被用户授权读取 `path`。

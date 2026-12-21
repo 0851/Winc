@@ -202,6 +202,8 @@ impl App {
         let done = |i, _| Some(UserEvent::CloseConfirmed(i == 0));
         if self.show_alert(message, "", buttons, None, done) {
             self.closing.confirming = Some(request);
+        } else if request == CloseRequest::Quit {
+            quit_abandoned();
         }
         true
     }
@@ -249,13 +251,24 @@ impl App {
             || !self.closing.discarded.is_empty()
     }
 
-    /// 询问、另存为与格式化会占用关闭流程中的对话框。
-    pub(in crate::app) fn close_dialog_pending(&self) -> bool {
-        self.closing.waiting.is_some()
-            || self.closing.prompt.is_some()
+    /// 正在进行的关闭步骤（不包括等待插件收件箱）。
+    fn close_step_active(&self) -> bool {
+        self.closing.prompt.is_some()
             || self.closing.continuation.is_some()
             || self.format.then_close.is_some()
             || self.closing.confirming.is_some()
+    }
+
+    /// 是否有排在插件收件箱或对话之后的待恢复关闭步骤。
+    pub(in crate::app) fn has_queued_page_closes(&self) -> bool {
+        self.closing.waiting.is_some()
+            || !self.closing.discarded.is_empty()
+            || !self.closing.saved.is_empty()
+    }
+
+    /// 询问、另存为与格式化会占用关闭流程中的对话框。
+    pub(in crate::app) fn close_dialog_pending(&self) -> bool {
+        self.closing.waiting.is_some() || self.close_step_active()
     }
 
     /// 是否正在为退出询问（要不要保存、要不要结束终端里的程序），而不是为别的关闭。
@@ -434,9 +447,26 @@ impl App {
     }
 
     /// 将保存的后续步骤放回关闭流程，避免抢占其他确认或保存面板。
-    pub(in crate::app) fn resume_close_after_save(&mut self, prompt: SavePrompt) {
+    pub(in crate::app) fn resume_close_after_save(&mut self, mut prompt: SavePrompt) {
         if !self.closing.quit_requested && !self.window.hidden {
-            self.closing.saved.push_back(prompt);
+            if prompt.dirty.is_empty()
+                && let Some(existing) = self
+                    .closing
+                    .saved
+                    .iter_mut()
+                    .find(|p| p.dirty.is_empty() && p.request == prompt.request)
+            {
+                for (id, rev) in prompt.confirmed {
+                    match existing.confirmed.iter_mut().find(|(doc, _)| *doc == id) {
+                        Some((_, slot)) => *slot = rev,
+                        None => existing.confirmed.push((id, rev)),
+                    }
+                }
+                existing.confirmed.sort_unstable_by_key(|(id, _)| id.0);
+            } else {
+                prompt.confirmed.sort_unstable_by_key(|(id, _)| id.0);
+                self.closing.saved.push_back(prompt);
+            }
             self.resume_saved_page_closes();
         }
     }
@@ -544,6 +574,7 @@ impl App {
         }
         let inbox_ready = self.closing.waiting.as_ref().is_some_and(|waiting| {
             !self.page_inbox_pending(&waiting.limits)
+                && !self.close_step_active()
                 && !self.close_modal_open()
                 && !self.close_saving_blocked(&waiting.request)
         });
@@ -609,7 +640,20 @@ impl App {
                 ids.retain(|id| present.contains(id));
             }
         }
-        if self.format.then_close.is_some() || self.defer_page_close(&request) {
+        if let Some(prompt) = &mut self.format.then_close {
+            if prompt.request.is_none() {
+                for (id, rev) in discarded {
+                    match prompt.confirmed.iter_mut().find(|(doc, _)| *doc == id) {
+                        Some((_, slot)) => *slot = rev,
+                        None => prompt.confirmed.push((id, rev)),
+                    }
+                }
+                prompt.confirmed.sort_unstable_by_key(|(id, _)| id.0);
+                prompt.request = Some(request);
+            }
+            return;
+        }
+        if self.defer_page_close(&request, &discarded) {
             return;
         }
         let mut owns_dirty_sources = false;
@@ -797,7 +841,14 @@ impl App {
         });
         // 窗口上已有其他面板，提示框没有弹出：放弃这次询问，不关闭任何内容。
         if !shown {
-            self.closing.prompt = None;
+            if self
+                .closing
+                .prompt
+                .take()
+                .is_some_and(|p| p.request == Some(CloseRequest::Quit))
+            {
+                quit_abandoned();
+            }
             self.closing.keep.clear();
         }
     }
@@ -809,7 +860,12 @@ impl App {
         };
 
         match choice {
-            SaveChoice::Cancel => self.closing.keep.clear(),
+            SaveChoice::Cancel => {
+                if prompt.request == Some(CloseRequest::Quit) {
+                    quit_abandoned();
+                }
+                self.closing.keep.clear();
+            }
             SaveChoice::Discard => {
                 self.flush_page_inputs();
                 self.discard_pages(prompt);
@@ -926,6 +982,9 @@ impl App {
                 return;
             }
             if !self.save_document(id, None) {
+                if prompt.request == Some(CloseRequest::Quit) {
+                    quit_abandoned();
+                }
                 return;
             }
             prompt.dirty.remove(0);
@@ -938,9 +997,13 @@ impl App {
                     dirty: Vec::new(),
                     confirmed: prompt.confirmed,
                 });
+                self.resume_page_close();
             }
             Some(request) => self.close_checked(request, prompt.confirmed),
-            None => self.request_redraw(),
+            None => {
+                self.resume_page_close();
+                self.request_redraw();
+            }
         }
     }
 
@@ -963,6 +1026,8 @@ impl App {
                 let empty = self.editor.workspace.is_none() && self.editor.documents.is_empty();
                 if empty && self.config.close_when_empty == Some(true) {
                     self.request_close_window();
+                } else if self.has_queued_page_closes() {
+                    self.resume_page_close();
                 }
             }
             // 退出时不关闭标签：退出前还需要把标签记入现场。

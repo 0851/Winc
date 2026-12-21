@@ -138,9 +138,9 @@ pub(in crate::app) fn parse_reply(
         None | Some(Json::Null) => None,
         Some(Json::Array(list)) => Some(
             (list.iter())
-                .filter_map(|index| integer(Some(index), 0.0, MAX_INTEGER))
-                .map(|index| index as usize)
-                .collect(),
+                .map(|index| integer(Some(index), 0.0, MAX_INTEGER).map(|n| n as usize))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(bad)?,
         ),
         Some(_) => return Err(bad()),
     };
@@ -339,8 +339,14 @@ impl App {
         ask: &Ask<'_>,
     ) -> Option<(u64, u64)> {
         let running = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
-        let generation = running.filter(|p| p.running())?.generation;
-        if !self.code_flush_document(plugin, ask.document, ask.revision) {
+        let process = running.filter(|p| p.running())?;
+        let generation = process.generation;
+        let already_at_revision = (process.followed.get(&ask.document))
+            .and_then(|followed| followed.sent.back())
+            .is_some_and(|&(sent, _)| sent == ask.revision)
+            && (self.editor.document(ask.document))
+                .is_some_and(|doc| doc.plugin_attached(generation));
+        if !already_at_revision && !self.code_flush_document(plugin, ask.document, ask.revision) {
             return None;
         }
         let spec = (self.plugins.as_ref())
@@ -370,13 +376,7 @@ impl App {
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))?;
         process.tokens += 1;
         let token = process.tokens;
-        let body = Json::object([
-            ("jsonrpc", Json::String("2.0".to_owned())),
-            ("id", Json::Number(token as f64)),
-            ("method", Json::String(METHOD.to_owned())),
-            ("params", params),
-        ])
-        .compact();
+        let body = messages::request(Json::Number(token as f64), METHOD, params);
         process
             .send(body, Instant::now())
             .then_some((generation, token))

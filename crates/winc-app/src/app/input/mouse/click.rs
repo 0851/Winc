@@ -56,7 +56,6 @@ impl App {
                 | Target::TreeTool(_)
                 | Target::SidebarButton
                 | Target::NewTab
-                | Target::PreviewProviders
                 | Target::Preview(_)
                 | Target::LatexStatus
                 | Target::Placeholder(_)

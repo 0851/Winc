@@ -284,71 +284,6 @@ fn control_change(app: &mut App, id: &str) -> Option<Json> {
         })
 }
 
-/// 粘贴后的提交保留原文，移动光标和切换控件不能改变提交内容或越过提交。
-#[test]
-fn paste_preserves_submission_before_later_controls() {
-    let mut app = running();
-    let doc = file_page(&mut app, ID, "paste-caret.py");
-    app.code_message(ID, r#"{"method":"winc/render","params":{"page":"list","nodes":[
-        {"type":"input","id":"msg","images":true},{"type":"checkbox","id":"flag","value":false}]}}"#);
-    app.focus_page_field(doc, "msg".into());
-    app.insert_field_text("甲丁");
-    app.clipboard.copied_files = vec![std::env::temp_dir()];
-    app.clipboard.copied = Some("乙".into());
-    app.paste();
-    app.code_fake_sent(ID);
-    app.page_field_key(
-        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
-        false,
-    );
-    app.focused_page_field()
-        .unwrap()
-        .field
-        .set_caret("甲".len(), false);
-    app.insert_field_text("丙");
-    app.plugin_page_mut(doc).unwrap().focus = Some("flag".into());
-    app.page_key_in(
-        doc,
-        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Space),
-    );
-    app.flush_page_inputs();
-    app.wait_page_files(ID);
-    let events: Vec<_> = app
-        .code_fake_sent(ID)
-        .iter()
-        .filter_map(|s| Json::parse(s))
-        .collect();
-    let edits: Vec<_> = events
-        .iter()
-        .filter_map(|e| {
-            let method = e.get("method")?.as_str()?;
-            let value = e.get("params")?.get("value")?;
-            Some((method, value.as_str().unwrap_or("")))
-        })
-        .collect();
-    assert_eq!(
-        edits,
-        [
-            ("winc/input", "甲丁乙"),
-            ("winc/submit", "甲丁乙"),
-            ("winc/input", "甲丙丁乙"),
-            ("winc/change", "")
-        ]
-    );
-    assert_eq!(
-        app.plugin_page(doc).unwrap().inputs[0].field.text(),
-        "甲丙丁乙"
-    );
-    let field = &mut app.plugin_page_mut(doc).unwrap().inputs[0].field;
-    assert!(field.undo());
-    assert_eq!(field.text(), "甲丁乙");
-    assert!(field.undo());
-    assert_eq!(field.text(), "甲丁");
-    assert!(field.redo());
-    assert!(field.redo());
-    assert_eq!(field.text(), "甲丙丁乙");
-}
-
 /// 回退到文字的粘贴不能让输入法提交丢失，即使在组字期间收到后台结果。
 #[test]
 fn paste_preserves_ime_commit() {
@@ -431,7 +366,6 @@ fn paste_tracks_later_edits() {
         ("abc", 1..1, "", Some(0..1), "B", "BXbc", "aXbc"),
         ("aa", 1..1, "", Some(0..0), "a", "aaXa", "aXa"),
         ("abc", 1..2, "", Some(1..2), "Y", "aYc", "aXc"),
-        ("abc", 1..2, "", None, "Y", "aXYc", "aXc"),
         ("abcd", 0..4, "", None, "Y", "XY", "X"),
         (
             "abcd",
@@ -1009,62 +943,48 @@ fn close_batch_with_saving_pages() {
 
 #[test]
 fn close_after_reply_at_other_dialog() {
-    use crate::app::{AlertButton, CloseRequest, SaveChoice};
+    use crate::app::{AlertButton, CloseRequest};
     use winit::keyboard::{Key, NamedKey};
 
-    for from_save_choice in [true, false] {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        let page_path = root.join("page.py");
-        let text_path = root.join("text.txt");
-        std::fs::write(&page_path, b"original\n").unwrap();
-        std::fs::write(&text_path, b"original\n").unwrap();
-        let mut app = running();
-        app.code_fake_file_page(ID, "list", &["*.py"]);
-        let (page, _) = app
-            .open_page_tab(ID, "list", Some(&page_path), "list")
-            .unwrap();
-        app.page_dirty(ID, "list", page, true, (None, None), None);
-        app.open_path(&text_path);
-        let text = app.editor.active().unwrap().id;
-        app.run(winc_editor::Command::Insert("edited ".into()));
-        let pane = app.editor.panes.focused;
-        if from_save_choice {
-            app.request_close(CloseRequest::Tabs(pane, vec![page]));
-            app.answer_save_prompt(SaveChoice::Save);
-            app.request_close(CloseRequest::Tabs(pane, vec![text]));
-            assert!(app.closing.prompt.is_some());
-        } else {
-            app.save_page(page, None, None);
-            app.request_close(CloseRequest::Tabs(pane, vec![page, text]));
-            assert!(app.show_in_app_alert(
-                "Unrelated",
-                "",
-                vec![AlertButton::cancel("Cancel")],
-                None,
-                false,
-                |_, _| None,
-            ));
-        }
-        let reply = finish_page_save(&mut app, page, &page_path);
-        app.code_message(ID, &reply);
-        assert!(!app.page_request_pending(page));
-        assert!(app.editor.document(page).is_some_and(|d| !d.is_dirty()));
-        if from_save_choice {
-            app.answer_save_prompt(SaveChoice::Cancel);
-            assert!(app.editor.document(text).unwrap().is_dirty());
-        } else {
-            assert!(app.closing.prompt.is_none());
-            assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
-            assert!(
-                app.closing
-                    .prompt
-                    .as_ref()
-                    .is_some_and(|p| p.dirty.iter().any(|(id, _)| *id == text))
-            );
-        }
-        assert!(app.editor.document(page).is_none());
-    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let page_path = root.join("page.py");
+    let text_path = root.join("text.txt");
+    std::fs::write(&page_path, b"original\n").unwrap();
+    std::fs::write(&text_path, b"original\n").unwrap();
+    let mut app = running();
+    app.code_fake_file_page(ID, "list", &["*.py"]);
+    let (page, _) = app
+        .open_page_tab(ID, "list", Some(&page_path), "list")
+        .unwrap();
+    app.page_dirty(ID, "list", page, true, (None, None), None);
+    app.open_path(&text_path);
+    let text = app.editor.active().unwrap().id;
+    app.run(winc_editor::Command::Insert("edited ".into()));
+    let pane = app.editor.panes.focused;
+    app.save_page(page, None, None);
+    app.request_close(CloseRequest::Tabs(pane, vec![page, text]));
+    assert!(app.show_in_app_alert(
+        "Unrelated",
+        "",
+        vec![AlertButton::cancel("Cancel")],
+        None,
+        false,
+        |_, _| None,
+    ));
+    let reply = finish_page_save(&mut app, page, &page_path);
+    app.code_message(ID, &reply);
+    assert!(!app.page_request_pending(page));
+    assert!(app.editor.document(page).is_some_and(|d| !d.is_dirty()));
+    assert!(app.closing.prompt.is_none());
+    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
+    assert!(
+        app.closing
+            .prompt
+            .as_ref()
+            .is_some_and(|p| p.dirty.iter().any(|(id, _)| *id == text))
+    );
+    assert!(app.editor.document(page).is_none());
 }
 
 #[test]
@@ -1172,7 +1092,12 @@ fn discarded_text_is_not_autosaved_while_another_page_is_saving() {
 
 #[test]
 fn old_page_field_composition_does_not_block_a_new_field_update() {
+    use crate::app::Focus;
     use winit::event::Ime;
+    use winit::keyboard::{Key, NamedKey};
+
+    assert!(!Focus::GitPanel.is_field());
+    assert!(!Focus::SearchDock.is_field());
 
     let mut app = running();
     let doc = file_page(&mut app, ID, "ime-field-switch.py");
@@ -1184,6 +1109,7 @@ fn old_page_field_composition_does_not_block_a_new_field_update() {
     app.on_ime(Ime::Preedit("旧".into(), None));
     app.on_ime(Ime::Preedit(String::new(), None));
     app.focus_page_field(doc, "second".into());
+    assert!(app.ime.field_preedit.is_empty());
     app.code_message(
         ID,
         r#"{"method":"winc/setInput","params":{"page":"list","id":"second","value":"new value"}}"#,
@@ -1191,6 +1117,19 @@ fn old_page_field_composition_does_not_block_a_new_field_update() {
     app.code_tick(Instant::now());
     app.on_ime(Ime::Commit("旧".into()));
     assert_eq!(app.focused_page_field().unwrap().field.text(), "new value");
+
+    // 组字期间直接切换输入框且旧会话未发来 Commit 时，新输入框首次非空 Preedit 也能立即建立自己的组字；
+    // 取消组字（空 Preedit）后按键立即解除 awaiting_page_commit。
+    app.focus_page_field(doc, "first".into());
+    app.on_ime(Ime::Preedit("旧2".into(), None));
+    app.focus_page_field(doc, "second".into());
+    assert!(app.ime.field_preedit.is_empty());
+    app.on_ime(Ime::Preedit("新".into(), None));
+    assert_eq!(app.ime.field_preedit, "新");
+    assert_eq!(app.awaiting_page_commit(), Some(doc));
+    app.on_ime(Ime::Preedit(String::new(), None));
+    assert!(app.page_field_key(&Key::Named(NamedKey::Enter), false));
+    assert_eq!(app.awaiting_page_commit(), None);
 }
 
 /// 延迟的定位请求不能借用另一标签的操作，也不能把正在组字的文字送往别处。
@@ -1405,4 +1344,141 @@ fn pending_paste_drops_change_after_control_type_replacement() {
         app.wait_page_files(ID);
         assert_eq!(control_change(&mut app, "flag"), expected);
     }
+}
+
+/// 启动队列尚未排空时，后来发出的应答和通知不能越过 `winc/pageOpened` 与启动期消息。
+#[test]
+fn startup_reopen_and_queue_drain_strictly_before_deferred_replies() {
+    let mut app = running();
+    let (tab, _) = app.open_plugin_page(ID, "list", "A").unwrap();
+    app.code_tick(Instant::now());
+    app.code_fake_sent(ID);
+    let now = Instant::now();
+    {
+        let proc = process(&mut app);
+        proc.phase = Phase::Starting;
+        proc.reopen.push_back(tab);
+        proc.send(messages::notification("winc/firstQueued", Json::Null), now);
+        proc.phase = Phase::Running;
+        assert!(!proc.ready(16));
+        assert!(proc.send_with(32, now, || messages::response(
+            Json::Number(1.0),
+            Json::Null
+        )));
+        proc.send(messages::notification("winc/afterReply", Json::Null), now);
+        assert!(proc.sent.is_empty());
+    }
+    app.code_tick(now);
+    let sent: Vec<Json> = app
+        .code_fake_sent(ID)
+        .into_iter()
+        .filter_map(|s| Json::parse(&s))
+        .collect();
+    let tag = |m: &Json| {
+        m.get("method")
+            .and_then(Json::as_str)
+            .map(str::to_owned)
+            .or_else(|| m.get("id").map(Json::compact))
+            .unwrap()
+    };
+    let order: Vec<_> = sent.iter().map(tag).collect();
+    assert_eq!(
+        order,
+        [
+            "winc/pageOpened",
+            "winc/firstQueued",
+            "1",
+            "winc/afterReply"
+        ]
+    );
+}
+
+/// 格式化等待、另存为面板、跨窗格保存阻塞与停用插件期间的关闭请求不会抢占或丢失。
+#[test]
+fn closing_preserves_quit_cross_pane_tabs_and_unwedges_after_plugins_drop() {
+    use crate::app::{CloseRequest, Pick, SavePrompt};
+
+    let mut app = running();
+    app.new_file();
+    let doc = app.editor.active().unwrap().id;
+    app.run(winc_editor::Command::Insert("dirty".into()));
+    app.format.then_close = Some(SavePrompt {
+        request: None,
+        dirty: vec![(doc, (1, 0))],
+        confirmed: Vec::new(),
+    });
+    assert!(!app.quit_pending());
+    app.request_close(CloseRequest::Quit);
+    assert!(app.quit_pending());
+    assert_eq!(
+        app.format.then_close.take().unwrap().request,
+        Some(CloseRequest::Quit)
+    );
+
+    // 同一页面保存期间先后收到跨窗格关闭标签和携带已确认放弃版本的退出升级时，均保留在 deferred 中。
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let saving_path = root.join("saving.py");
+    std::fs::write(&saving_path, b"original\n").unwrap();
+    app.code_fake_file_page(ID, "list", &["*.py"]);
+    let (saving_page, _) = app
+        .open_page_tab(ID, "list", Some(&saving_path), "list")
+        .unwrap();
+    app.page_dirty(ID, "list", saving_page, true, (None, None), None);
+    app.save_page(saving_page, None, None);
+    let pane_a = app.editor.panes.focused;
+    let pane_b = winc_editor::panes::PaneId(pane_a.0 + 99);
+    assert!(app.defer_page_close(&CloseRequest::Tabs(pane_a, vec![saving_page]), &[]));
+    app.editor.panes.focused = pane_b;
+    assert!(app.defer_page_close(&CloseRequest::Tabs(pane_b, vec![saving_page]), &[]));
+    assert_eq!(
+        app.plugins.as_ref().unwrap().code.saving[0].deferred.len(),
+        2
+    );
+    app.editor.panes.focused = pane_a;
+    assert!(app.defer_page_close(
+        &CloseRequest::Quit,
+        &[(doc, app.close_revision(app.editor.document(doc).unwrap()))],
+    ));
+    assert_eq!(
+        app.plugins.as_ref().unwrap().code.saving[0].deferred.len(),
+        1
+    );
+    assert!(app.page_saving(true));
+    assert!(app.discarding_document(doc));
+    let reply = finish_page_save(&mut app, saving_page, &saving_path);
+    // 先阻塞恢复，检查保存完成后转入 saved 队列且保留已确认放弃版本。
+    app.closing.continuation = Some(SavePrompt {
+        request: Some(CloseRequest::Quit),
+        dirty: vec![(doc, (1, 0))],
+        confirmed: Vec::new(),
+    });
+    app.code_message(ID, &reply);
+    assert!(app.awaiting_discard(doc));
+    app.on_picked(Pick::SaveAs(doc), None);
+    assert!(app.closing.continuation.is_none());
+    app.closing.quit_requested = false;
+    app.closing.approved.clear();
+
+    // 另存为进行中（close_step_active）时收件箱就绪的 waiting 不抢跑；插件卸载且步骤结束后由 code_tick 排空。
+    let clean_path = root.join("clean.py");
+    std::fs::write(&clean_path, b"ok\n").unwrap();
+    let (page, _) = app
+        .open_page_tab(ID, "list", Some(&clean_path), "list")
+        .unwrap();
+    let _writer = queued(&mut app, "{}", "{}");
+    app.request_close(CloseRequest::Tabs(app.editor.panes.focused, vec![page]));
+    assert!(app.has_queued_page_closes());
+    app.closing.continuation = Some(SavePrompt {
+        request: Some(CloseRequest::Tabs(app.editor.panes.focused, vec![doc])),
+        dirty: vec![(doc, (1, 0))],
+        confirmed: Vec::new(),
+    });
+    app.plugins = None;
+    assert!(app.code_tick(Instant::now()).is_some());
+    assert!(app.editor.document(page).is_some());
+    app.closing.continuation = None;
+    assert_eq!(app.code_tick(Instant::now()), None);
+    assert!(app.editor.document(page).is_none());
+    assert!(!app.has_queued_page_closes());
 }

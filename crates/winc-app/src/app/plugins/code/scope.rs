@@ -279,7 +279,14 @@ impl App {
                 continue;
             }
             let (path, opened) = match result {
-                Ok(pair) => pair,
+                Ok((path, opened)) => {
+                    let logical = self
+                        .editor
+                        .workspace
+                        .as_ref()
+                        .and_then(|ws| ws.links().logical(&path));
+                    (logical.unwrap_or(path), opened)
+                }
                 Err(error) => {
                     self.code_log(
                         plugin,

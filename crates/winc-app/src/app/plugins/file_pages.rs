@@ -84,12 +84,31 @@ impl App {
     }
 
     /// 文件 `file`（编辑器中的文档路径）在页面标签中打开着时返回其中最先打开的标签及其页面。
-    fn file_page_tab(&self, file: &Path) -> Option<(DocumentId, FilePage)> {
+    pub(in crate::app::plugins) fn file_page_tab(
+        &self,
+        file: &Path,
+    ) -> Option<(DocumentId, FilePage)> {
         let pages = &self.plugins.as_ref()?.pages;
         let open = pages
             .iter()
             .find(|open| open.file.as_deref() == Some(file))?;
         Some((open.doc, (open.plugin.clone(), open.page.clone())))
+    }
+
+    /// 路径 `file` 是否位于当前打开的工作区根目录之内（兼容经符号链接打开的工作区）。
+    pub(in crate::app::plugins) fn file_in_workspace(&self, file: &Path) -> bool {
+        let Some(root) = self.editor.root() else {
+            return false;
+        };
+        file.starts_with(root)
+            || self
+                .editor
+                .workspace
+                .as_ref()
+                .and_then(|ws| ws.links().real_of(root))
+                .is_some_and(|real| file.starts_with(real))
+            || (!winc_backend::is_remote(root)
+                && winc_config::files::canonicalize(root).is_ok_and(|cr| file.starts_with(&cr)))
     }
 
     /// 文件 `path` 由插件页面打开时在页面中打开它并返回真，否则返回假，由文本编辑器打开。
@@ -106,15 +125,7 @@ impl App {
         if self.contributions().is_none_or(|c| c.opens.is_empty()) {
             return false;
         }
-        let picked = self.file_page_for(path);
-        if picked.is_none()
-            && self
-                .plugins
-                .as_ref()
-                .is_none_or(|p| !p.pages.iter().any(|p| p.file.is_some()))
-        {
-            return false;
-        };
+        let from_workspace = self.editor.root().is_some_and(|r| path.starts_with(r));
         let file = if origin == OpenOrigin::Checked {
             path.to_owned()
         } else {
@@ -123,7 +134,18 @@ impl App {
             }
             self.editor.document_path(path)
         };
-        let target = match self.file_page_tab(&file) {
+        let picked = self.file_page_for(&file);
+        if picked.is_none()
+            && self
+                .plugins
+                .as_ref()
+                .is_none_or(|p| !p.pages.iter().any(|p| p.file.is_some()))
+        {
+            return false;
+        }
+        let existing = self.file_page_tab(&file);
+        let already_open = existing.is_some();
+        let target = match existing {
             Some((_, open)) => open,
             None if (self.editor.documents.iter()).any(|doc| doc.path.as_ref() == Some(&file)) => {
                 return false;
@@ -133,18 +155,52 @@ impl App {
                 None => return false,
             },
         };
+        let target_grants = self
+            .contributions()
+            .and_then(|c| c.code.get(&target.0))
+            .map(|c| &*c.grants)
+            .unwrap_or(&[]);
+        let has_all = target_grants.contains(&Permission::AllFiles);
+        let has_ws = has_all || target_grants.contains(&Permission::WorkspaceFiles);
+        let in_workspace = self.file_in_workspace(&file);
+        if from_workspace && !in_workspace && !has_all {
+            return false;
+        }
+        if origin != OpenOrigin::User && !already_open {
+            let allowed = if in_workspace { has_ws } else { has_all };
+            if !allowed {
+                return false;
+            }
+        }
         let replace = (preview.then(|| self.preview_index()).flatten())
             .map(|index| self.editor.documents[index].id);
-        let Some((doc, opened)) = self.show_file_page(&target.0, &target.1, &file, origin) else {
+        let before_count = self.editor.tab_count();
+        let startup = self
+            .startup_file_index()
+            .map(|i| self.editor.documents[i].id);
+        let Some((doc, _)) = self.show_file_page(&target.0, &target.1, &file, origin) else {
             return false;
         };
-        if opened && preview {
-            let old = replace.and_then(|id| self.editor.index_of(id));
-            if let (Some(old), Some(new)) = (old, self.editor.index_of(doc)) {
+        let pinned = self
+            .editor
+            .document(doc)
+            .is_some_and(winc_editor::Document::is_pinned);
+        let added = self.editor.tab_count() > before_count;
+        if added {
+            if preview && !pinned {
+                if let Some(old) = replace.or(startup).and_then(|id| self.tab_index(id))
+                    && let Some(new) = self.tab_index(doc)
+                {
+                    self.replace_preview_tab(old, new);
+                }
+                self.tabs.preview = Some(doc);
+            } else if let Some(old) = startup.and_then(|id| self.tab_index(id))
+                && let Some(new) = self.tab_index(doc)
+            {
                 self.replace_preview_tab(old, new);
             }
-            self.tabs.preview = Some(doc);
-        } else if !preview {
+        }
+        if !preview || pinned {
             self.forget_preview_tab(doc);
         }
         self.auto_reveal_active();
@@ -200,31 +256,65 @@ impl App {
         Some(shown)
     }
 
+    /// 前台标签 `old` 当前是否无未保存修改、无挂起保存或输入法组字，可以原位替换。
+    pub(super) fn can_replace_in_place(&self, old: DocumentId) -> bool {
+        let Some(to) = self.tab_index(old) else {
+            return false;
+        };
+        !self.editor.documents[to].is_dirty()
+            && !self.page_request_pending(old)
+            && !(self.page_composing() && self.keyboard_page() == Some(old))
+            && self.composing_page() != Some(old)
+            && !self.awaiting_text_commit(old)
+    }
+
     /// 把标签 `new` 移到标签 `old` 的位置并关闭 `old`，`old` 固定时 `new` 也固定。`old` 有未保存
     /// 的修改、不在前台窗格中或就是 `new` 时不移动也不关闭。
     fn put_in_place(&mut self, old: DocumentId, new: DocumentId) {
-        let shown = self.editor.tab_count();
-        let at = |id| self.editor.index_of(id).filter(|&index| index < shown);
-        let (Some(from), Some(to)) = (at(new), at(old)) else {
+        if old == new || self.tab_index(new).is_none() || !self.can_replace_in_place(old) {
+            return;
+        }
+        if self.plugins.is_some() && self.page_messages_pending(old) {
+            let pane = self.editor.panes.focused;
+            let owner = self.plugin_page(old).map(|p| p.plugin.clone());
+            self.after_page_messages(owner.as_deref(), Some(old), move |app| {
+                if app.editor.panes.focused == pane {
+                    app.put_in_place_now(old, new);
+                    app.request_redraw();
+                }
+            });
+            return;
+        }
+        self.put_in_place_now(old, new);
+    }
+
+    fn put_in_place_now(&mut self, old: DocumentId, new: DocumentId) {
+        self.flush_page_inputs();
+        if old == new
+            || self.page_messages_pending(old)
+            || !self.can_replace_in_place(old)
+            || self.tab_index(new).is_none()
+        {
+            return;
+        }
+        if self.editor.panes.elsewhere(old) {
+            self.leave_other_panes(&[old]);
+            self.forget_closed_panes();
+        }
+        let (Some(from), Some(to)) = (self.tab_index(new), self.tab_index(old)) else {
             return;
         };
-        let doc = &self.editor.documents[to];
-        if old == new
-            || doc.is_dirty()
-            || self.page_request_pending(old)
-            || (self.page_composing() && self.keyboard_page() == Some(old))
-        {
+        if self.editor.documents[to].is_pinned() && !self.editor.documents[from].is_pinned() {
+            self.editor.pin_tab(from, true);
+        }
+        let (Some(from), Some(to)) = (self.tab_index(new), self.tab_index(old)) else {
             return;
-        }
-        if doc.is_pinned()
-            && let Some(doc) = self.editor.document_mut(new)
-        {
-            doc.set_pinned(true);
-        }
+        };
         if self.tabs.preview == Some(old) {
             self.tabs.preview = Some(new);
         }
         self.replace_preview_tab(to, from);
+        self.relayout();
         self.remember_session();
     }
 
@@ -286,14 +376,9 @@ impl App {
     /// 测试用：登记插件 `plugin` 可用，它的页面 `page` 打开文件名符合 `opens` 的文件。
     #[cfg(test)]
     pub(in crate::app) fn code_fake_file_page(&mut self, plugin: &str, page: &str, opens: &[&str]) {
-        let code = code::CodePlugin {
-            name: std::sync::Arc::from(plugin),
-            grants: std::sync::Arc::from([Permission::AllFiles]),
-            launch: code::CodeLaunch {
-                folder: PathBuf::new(),
-                words: vec!["python3".to_owned()],
-            },
-            pages: vec![code::CodePage {
+        if let Some(code) = self.code_fake_plugin(plugin) {
+            let row = code.pages.len();
+            code.pages.push(code::CodePage {
                 id: page.to_owned(),
                 title: page.to_owned(),
                 opens: opens.iter().map(|&each| each.to_owned()).collect(),
@@ -301,14 +386,10 @@ impl App {
                 sidebar: false,
                 panel: false,
                 icon: None,
-            }],
-            settings: winc_config::Json::Object(std::collections::BTreeMap::new()),
-            documents: Vec::new(),
-            completion: None,
-        };
-        if let Some(plugins) = self.plugins.as_mut() {
-            plugins.active.code.insert(plugin.to_owned(), code);
-            plugins.active.opens.push((plugin.to_owned(), 0));
+            });
+            if let Some(plugins) = self.plugins.as_mut() {
+                plugins.active.opens.push((plugin.to_owned(), row));
+            }
         }
     }
 

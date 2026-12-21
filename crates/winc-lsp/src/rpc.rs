@@ -293,23 +293,6 @@ pub struct Peer<M = String> {
     shared: Arc<Shared<M>>,
 }
 
-impl Peer {
-    /// 按 `launch` 启动进程，接收的单条正文上限为 `max_message` 字节，正文原样取出。
-    ///
-    /// `wake` 在后台线程中调用，收件箱非空时合并唤醒，检测到退出时单独唤醒。
-    ///
-    /// # Errors
-    ///
-    /// 进程无法启动或后台线程无法创建时返回错误。
-    pub fn start(
-        launch: Launch,
-        max_message: u64,
-        wake: impl Fn() + Send + Sync + 'static,
-    ) -> io::Result<Self> {
-        Self::start_with(launch, max_message, |body| body, wake)
-    }
-}
-
 impl<M: Body + Send + 'static> Peer<M> {
     /// 收件箱的条目数与字节数上限。
     pub const INBOX_LIMITS: (usize, usize) = (MAX_ITEMS, MAX_BYTES);
@@ -320,7 +303,10 @@ impl<M: Body + Send + 'static> Peer<M> {
     /// 进程退出后等待输出结束的时限。
     pub const DRAIN_TIMEOUT: Duration = DRAIN_WAIT;
 
-    /// 同 [`Peer::start`]，每条正文在读取线程中经 `decode` 转换后入队。
+    /// 按 `launch` 启动进程，接收的单条正文上限为 `max_message` 字节，每条正文在读取线程中经
+    /// `decode` 转换后入队。
+    ///
+    /// `wake` 在后台线程中调用，收件箱非空时合并唤醒，检测到退出时单独唤醒。
     ///
     /// # Errors
     ///
@@ -450,7 +436,7 @@ impl<M: Body + Send + 'static> Peer<M> {
     }
 
     /// 写入线程尚未释放的字节数。
-    pub fn writing_bytes(&self) -> usize {
+    fn writing_bytes(&self) -> usize {
         self.shared.writing.load(Ordering::Relaxed)
     }
 

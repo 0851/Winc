@@ -65,7 +65,7 @@ impl App {
         plugin: &str,
         id: Json,
         tab: DocumentId,
-        path: PathBuf,
+        (path, root): (PathBuf, Option<PathBuf>),
         disk: DiskVersion,
         bound: Receipt,
     ) {
@@ -104,7 +104,7 @@ impl App {
 
         let input = Input {
             path,
-            root: None,
+            root,
             deadline: Instant::now()
                 + FILE_TIMEOUT
                 + if bound.session.is_some() {

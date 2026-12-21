@@ -201,3 +201,198 @@ fn deleting_a_clean_page_closes_it_after_cancelled_save() {
     assert!(!app.page_request_pending(tab));
     assert!(app.editor.document(tab).is_none());
 }
+
+/// 关闭目录后重新打开原路径也不能交付旧目录的读取结果。
+#[test]
+fn reopened_folder_rejects_a_queued_file_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.plugins = Some(Box::default());
+    app.editor.workspace = Some(winc_editor::Workspace::open_later(root).unwrap());
+    app.code_fake_start("acme.a", "test");
+    let receipt = app.plugins.as_ref().unwrap().code.source.capture();
+    let cancel = Cancel::default();
+    let process = app
+        .plugins
+        .as_mut()
+        .unwrap()
+        .code
+        .running
+        .get_mut("acme.a")
+        .unwrap();
+    process.jobs.push(Job {
+        request: None,
+        token: 1,
+        run: false,
+        reserved: 0,
+        stage: None,
+        cancel: cancel.clone(),
+    });
+    app.close_folder_now();
+    assert!(cancel.is_cancelled());
+    app.editor.workspace = Some(winc_editor::Workspace::open_later(root).unwrap());
+    app.code_watch_host();
+    let id = Json::Number(1.0);
+    let body = messages::response(id.clone(), Json::String("旧内容".into()));
+    let (code, reason) = lost();
+    assert_eq!(
+        session_response(&receipt, id.clone(), "winc/readFile", body),
+        messages::error_response(id, code, &reason)
+    );
+}
+
+/// 延迟执行的普通写入和已经开始的分块写入都不能覆盖后来的页面保存。
+#[test]
+fn ordinary_writes_cannot_overwrite_a_completed_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap().join("save-owner.csv");
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.plugins = Some(Box::default());
+    let plugin = "acme.a";
+    app.code_fake_start(plugin, "test");
+    app.code_fake_file_page(plugin, "grid", &["*.csv"]);
+    fs::create_new(&path, b"old").unwrap();
+    let access = fs::FileAccess {
+        root: None,
+        limit: 1024,
+        session: None,
+        deadline: Instant::now() + FILE_TIMEOUT,
+        cancelled: &|| false,
+    };
+    let (tab, _) = app
+        .open_page_tab(plugin, "grid", Some(&path), "grid")
+        .unwrap();
+    PageFile::read(&app, plugin, &path, Some(tab))
+        .unwrap()
+        .bytes(&path, None, &access)
+        .unwrap();
+    let ordinary = PageFile::write(&app, plugin, &path, None, Instant::now()).unwrap();
+    let transfers = Transfers::default();
+    let part = |page: &PageFile, offset| {
+        transfers.part(
+            &path,
+            Some(b"x"),
+            Chunk { offset, length: 2 },
+            page,
+            &access,
+        )
+    };
+    part(&ordinary, 0).unwrap();
+    app.page_dirty(plugin, "grid", tab, true, (None, None), None);
+    app.save_page(tab, None, None);
+    let save = Json::parse(&app.code_fake_sent(plugin).pop().unwrap()).unwrap();
+    let token = save
+        .get("params")
+        .unwrap()
+        .get("saveToken")
+        .unwrap()
+        .as_str();
+    let owner = PageFile::write(&app, plugin, &path, token, Instant::now()).unwrap();
+    owner.bytes(&path, Some(b"saved"), &access).unwrap();
+    app.page_reply(
+        plugin,
+        save.get("id").unwrap().as_number().unwrap() as u64,
+        true,
+        Instant::now(),
+    );
+    assert!(!app.editor.document(tab).unwrap().is_dirty());
+    assert_eq!(
+        ordinary.bytes(&path, Some(b"late"), &access).unwrap_err().0,
+        CONFLICT
+    );
+    let later = PageFile::write(&app, plugin, &path, None, Instant::now()).unwrap();
+    assert_eq!(part(&later, 1).unwrap_err().0, CONFLICT);
+    assert_eq!(fs::read(&path).unwrap(), b"saved");
+    later.bytes(&path, Some(b"fresh"), &access).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"fresh");
+}
+
+/// 后受理的写入先开始工作时仍须等待首块，同名路径在另一窗口的占用不影响本次写入。
+#[test]
+fn ordinary_writes_publish_in_order_across_a_chunked_transfer() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap().join("write-order");
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.plugins = Some(Box::default());
+    let request = || PageFile::write(&app, "acme.a", &path, None, Instant::now()).unwrap();
+    let access = || fs::FileAccess {
+        root: None,
+        limit: 1024,
+        session: None,
+        deadline: Instant::now() + FILE_TIMEOUT,
+        cancelled: &|| false,
+    };
+    let transfers = Transfers::default();
+    let chunk = |offset| Chunk { offset, length: 2 };
+    transfers
+        .part(&path, Some(b"a"), chunk(0), &request(), &access())
+        .unwrap();
+    let next = request();
+    Writes::default().changed(&path);
+    std::thread::scope(|scope| {
+        let (started, ready) = std::sync::mpsc::channel();
+        let file = &path;
+        scope.spawn(move || {
+            let access = fs::FileAccess {
+                cancelled: &|| {
+                    let _ = started.send(());
+                    false
+                },
+                ..access()
+            };
+            next.bytes(file, Some(b"last"), &access).unwrap();
+        });
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        transfers
+            .part(&path, Some(b"b"), chunk(1), &request(), &access())
+            .unwrap();
+    });
+    assert_eq!(fs::read(&path).unwrap(), b"last");
+}
+
+/// 保存标识不能跨进程或目标使用，过期后已受理的写入也必须失效。
+#[test]
+fn expired_or_foreign_page_save_cannot_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap().join("page.csv");
+    let dest = path.with_extension("new");
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.plugins = Some(Box::default());
+    let plugin = "acme.a";
+    app.code_fake_start(plugin, "test");
+    app.code_fake_file_page(plugin, "grid", &["*.csv"]);
+    let (tab, _) = app
+        .open_page_tab(plugin, "grid", Some(&path), "grid")
+        .unwrap();
+    app.page_dirty(plugin, "grid", tab, true, (None, None), None);
+    app.save_page(tab, Some(dest.clone()), None);
+    let save = Json::parse(&app.code_fake_sent(plugin).pop().unwrap()).unwrap();
+    let token = save
+        .get("params")
+        .unwrap()
+        .get("saveToken")
+        .unwrap()
+        .as_str();
+    let write = |app: &App, plugin: &str, file: &Path, token| {
+        PageFile::write(app, plugin, file, token, Instant::now())
+    };
+    assert!(write(&app, "acme.b", &dest, token).is_err());
+    assert!(write(&app, plugin, &path, token).is_err());
+    assert!(write(&app, plugin, &dest, None).is_err());
+    let pending = write(&app, plugin, &dest, token).unwrap();
+    app.page_save_tick(pending.save.as_ref().unwrap().until);
+    let access = fs::FileAccess {
+        root: None,
+        limit: 1024,
+        session: None,
+        deadline: Instant::now() + FILE_TIMEOUT,
+        cancelled: &|| false,
+    };
+    assert!(pending.bytes(&dest, Some(b"late"), &access).is_err());
+    fs::create_new(&dest, b"other").unwrap();
+    assert!(write(&app, plugin, &dest, token).is_err());
+    assert!(write(&app, plugin, &path, None).is_err());
+    assert!(write(&app, plugin, &dest, None).is_ok());
+    assert_eq!(fs::read(&dest).unwrap(), b"other");
+}

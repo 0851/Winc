@@ -659,8 +659,10 @@ impl Focus {
         !matches!(
             self,
             Focus::Editor
+                | Focus::GitPanel
                 | Focus::Tree
                 | Focus::Results
+                | Focus::SearchDock
                 | Focus::Settings
                 | Focus::CommitList
                 | Focus::Outline
@@ -1413,6 +1415,7 @@ impl App {
     }
 
     fn reset_blink(&mut self) {
+        self.ime.clear_empty_wait();
         self.blink.epoch = Instant::now();
         self.blink.visible = true;
     }

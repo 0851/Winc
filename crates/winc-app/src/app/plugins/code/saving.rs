@@ -28,6 +28,8 @@ struct Discard {
 pub(super) const MAX_REQUESTS: usize = 8;
 pub(super) const MAX_CHECKPOINT: usize = 64 << 10;
 
+pub(super) type DeferredClose = (CloseRequest, Vec<(DocumentId, (u64, u64))>);
+
 /// 请求随进程释放。标签、路径和版本必须仍与发出请求时一致。
 #[derive(Debug)]
 pub(super) struct Pending {
@@ -44,7 +46,7 @@ pub(super) struct Pending {
     close_if_deleted: bool,
     pub(super) until: Instant,
     after: After,
-    deferred: Option<CloseRequest>,
+    pub(super) deferred: Vec<DeferredClose>,
     disk: DiskVersion,
     stage: Option<Box<staged::Output>>,
     token: Option<String>,
@@ -163,6 +165,69 @@ pub(crate) struct PageLimit {
     generation: u64,
     messages: u64,
     files: u64,
+}
+
+/// 合并已确认放弃的文档及其版本，重复文档保留较后一次确认的版本。
+fn merge_discarded(into: &mut Vec<(DocumentId, (u64, u64))>, from: &[(DocumentId, (u64, u64))]) {
+    for &(id, rev) in from {
+        match into.iter_mut().find(|(doc, _)| *doc == id) {
+            Some((_, slot)) => *slot = rev,
+            None => into.push((id, rev)),
+        }
+    }
+}
+
+/// 把被保存阻塞的关闭请求并入等待队列：同窗格的标签合并，跨窗格的标签各自保留，退出请求升级并保留已确认放弃的版本。
+fn push_deferred(
+    deferred: &mut Vec<DeferredClose>,
+    request: &CloseRequest,
+    discarded: &[(DocumentId, (u64, u64))],
+) {
+    if let Some((_, prev_discarded)) = deferred
+        .iter_mut()
+        .find(|(req, _)| *req == CloseRequest::Quit)
+    {
+        merge_discarded(prev_discarded, discarded);
+        return;
+    }
+    if *request == CloseRequest::Quit {
+        let mut combined = Vec::new();
+        for (_, prev_discarded) in deferred.drain(..) {
+            merge_discarded(&mut combined, &prev_discarded);
+        }
+        merge_discarded(&mut combined, discarded);
+        deferred.push((CloseRequest::Quit, combined));
+        return;
+    }
+    if let CloseRequest::Tabs(pane, ids) = request {
+        if let Some((CloseRequest::Tabs(_, prev_ids), prev_discarded)) = deferred
+            .iter_mut()
+            .find(|(req, _)| matches!(req, CloseRequest::Tabs(p, _) if p == pane))
+        {
+            for &tab in ids {
+                if !prev_ids.contains(&tab) {
+                    prev_ids.push(tab);
+                }
+            }
+            merge_discarded(prev_discarded, discarded);
+            return;
+        }
+        let mut own = Vec::new();
+        merge_discarded(&mut own, discarded);
+        deferred.push((request.clone(), own));
+        return;
+    }
+    if let Some((prev_req, prev_discarded)) = deferred
+        .iter_mut()
+        .find(|(req, _)| !matches!(req, CloseRequest::Tabs(..)))
+    {
+        *prev_req = request.clone();
+        merge_discarded(prev_discarded, discarded);
+        return;
+    }
+    let mut own = Vec::new();
+    merge_discarded(&mut own, discarded);
+    deferred.push((request.clone(), own));
 }
 
 impl App {
@@ -468,8 +533,12 @@ impl App {
         };
         self.awaiting_discard(id)
             || plugins.code.saving.iter().any(|pending| {
-                matches!(&pending.after, After::Discard(batch)
-                if batch.prompt.dirty.iter().any(|d| d.0 == id))
+                pending
+                    .deferred
+                    .iter()
+                    .any(|(_, discarded)| discarded.iter().any(|d| d.0 == id))
+                    || matches!(&pending.after, After::Discard(batch)
+                    if batch.prompt.dirty.iter().any(|d| d.0 == id))
                     || matches!(&pending.after, After::Save(prompt)
                     if prompt.confirmed.iter().any(|d| d.0 == id))
             })
@@ -487,7 +556,7 @@ impl App {
         self.plugins.as_ref().is_some_and(|plugins| {
             plugins.code.saving.iter().any(|p| {
                 !quitting
-                    || p.deferred == Some(CloseRequest::Quit)
+                    || p.deferred.iter().any(|(req, _)| *req == CloseRequest::Quit)
                     || match &p.after {
                         After::Save(prompt) => prompt.request == Some(CloseRequest::Quit),
                         After::Discard(batch) => batch.prompt.request == Some(CloseRequest::Quit),
@@ -512,7 +581,11 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn defer_page_close(&mut self, request: &CloseRequest) -> bool {
+    pub(in crate::app) fn defer_page_close(
+        &mut self,
+        request: &CloseRequest,
+        discarded: &[(DocumentId, (u64, u64))],
+    ) -> bool {
         let Some(plugins) = self.plugins.as_mut() else {
             return false;
         };
@@ -523,26 +596,14 @@ impl App {
                 ids.contains(&pending.tab) && !Self::tab_survives(&self.editor, *pane, pending.tab)
             }) {
                 deferred = true;
-                match &mut pending.deferred {
-                    Some(CloseRequest::Tabs(previous_pane, previous)) if previous_pane == pane => {
-                        for &tab in ids {
-                            if !previous.contains(&tab) {
-                                previous.push(tab);
-                            }
-                        }
-                    }
-                    slot @ None => *slot = Some(request.clone()),
-                    _ => {}
-                }
+                push_deferred(&mut pending.deferred, request, discarded);
             }
             return deferred;
         }
         let Some(pending) = saving.first_mut() else {
             return false;
         };
-        if pending.deferred != Some(CloseRequest::Quit) {
-            pending.deferred = Some(request.clone());
-        }
+        push_deferred(&mut pending.deferred, request, discarded);
         true
     }
 
@@ -748,13 +809,7 @@ impl App {
             fields.push(("saveToken", Json::String(token.clone())));
             ("winc/save", Some(token))
         };
-        let body = Json::object([
-            ("jsonrpc", Json::String("2.0".into())),
-            ("id", Json::Number(id as f64)),
-            ("method", Json::String(method.into())),
-            ("params", Json::object(fields)),
-        ])
-        .compact();
+        let body = messages::request(Json::Number(id as f64), method, Json::object(fields));
         let now = Instant::now();
         if !staged && !process.send(body, now) {
             return Some(after);
@@ -773,7 +828,7 @@ impl App {
             disk.clone()
         };
         plugins.code.saving.push(Pending {
-            deferred: None,
+            deferred: Vec::new(),
             stage: staged.then(|| Box::new(staged::Output::new(process.generation, barrier))),
             disk,
             token,
@@ -866,11 +921,15 @@ impl App {
             page.disk = Some(pending.disk);
             plugins.pages.index_files();
         }
-        let mut retry = pending.deferred.map(|request| SavePrompt {
-            request: Some(request),
-            dirty: Vec::new(),
-            confirmed: Vec::new(),
-        });
+        let mut retries: Vec<SavePrompt> = pending
+            .deferred
+            .into_iter()
+            .map(|(request, confirmed)| SavePrompt {
+                request: Some(request),
+                dirty: Vec::new(),
+                confirmed,
+            })
+            .collect();
         if let After::Discard(batch) = pending.after {
             self.continue_discard(batch);
         } else if confirmed && current {
@@ -900,17 +959,18 @@ impl App {
                 );
             }
             if expired
-                && retry.is_none()
+                && retries.is_empty()
                 && let After::Save(prompt) = pending.after
+                && let Some(request) = prompt.request
             {
-                retry = prompt.request.map(|request| SavePrompt {
+                retries.push(SavePrompt {
                     request: Some(request),
                     dirty: Vec::new(),
                     confirmed: prompt.confirmed,
                 });
             }
         }
-        if let Some(prompt) = retry {
+        for prompt in retries {
             self.resume_close_after_save(prompt);
         }
         if pending.close_if_deleted {
