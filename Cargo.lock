@@ -3365,6 +3365,7 @@ dependencies = [
  "cpui-icons",
  "cpui-render",
  "ed25519-dalek",
+ "encoding_rs",
  "libc",
  "notify",
  "objc2 0.6.5",
