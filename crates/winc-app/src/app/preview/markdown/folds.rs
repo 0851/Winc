@@ -58,8 +58,10 @@ impl App {
         if folds.is_empty() {
             self.preview.markdown.folds.remove(&id);
         }
+        self.track_navigation();
+        let from = self.markdown_top_line();
         self.preview.markdown.refold = true;
-        self.preview.markdown.pending_anchor = Some((id, anchor.to_owned()));
+        self.preview.markdown.pending_anchor = Some((id, anchor.to_owned(), from));
         self.request_redraw();
         true
     }

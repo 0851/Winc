@@ -1,6 +1,7 @@
 //! Markdown 预览的滚动：滚轮、目录与锚点的跳转、表格的横向滚动，以及与源代码一侧的同步。
 
 use super::*;
+use crate::app::editor::navigation::FAR;
 use winc_editor::Document;
 use winc_layout::drawn_scroll_line;
 
@@ -194,13 +195,104 @@ impl App {
     /// 排版完成后，若有属于该文档的待跳转标题（见 [`App::open_markdown_file`]），滚动到该标题。
     pub(crate) fn scroll_to_pending_anchor(&mut self) {
         let md = &mut self.preview.markdown;
-        let Some((_, anchor)) = md.pending_anchor.take_if(|(id, _)| md.doc == Some(*id)) else {
+        let Some((id, anchor, from)) = (md.pending_anchor).take_if(|(id, ..)| md.doc == Some(*id))
+        else {
             return;
         };
-        match crate::app::preview::markdown::laid::anchor_top(self, &anchor) {
-            Some(y) => self.scroll_markdown_to(y),
-            None => self.flash(t!("preview-markdown-heading-not-found")),
+        let Some(y) = crate::app::preview::markdown::laid::anchor_top(self, &anchor) else {
+            self.flash(t!("preview-markdown-heading-not-found"));
+            return;
+        };
+        self.jump_markdown_from(from, y, |app| app.land_markdown_at(y));
+        // 从其他文档打开：目标标题就是该文档在位置历史中的阅读位置。
+        if from.is_none() {
+            self.track_navigation();
+            if let Some(line) = self.markdown_top_line() {
+                self.jumps.navigation.set_view(id, line);
+            }
         }
+    }
+
+    /// 排版完成后将预览滚动到 `y`，不使用过渡。此前待对齐的阅读位置作废。
+    fn land_markdown_at(&mut self, y: f32) {
+        self.hold_book_at(y);
+        self.scroll_markdown_to(y);
+    }
+
+    /// 用 `scroll` 跳转到内容坐标 `top` 处的目标，并记入后退、前进的历史（见
+    /// [`App::jump_markdown_from`]）。
+    fn jump_markdown(&mut self, top: f32, scroll: impl FnOnce(&mut App)) {
+        self.track_navigation();
+        self.jump_markdown_from(self.markdown_top_line(), top, scroll);
+    }
+
+    /// 同 [`App::jump_markdown`]，跳转前的阅读位置为 `from`，为 `None` 时不记录。
+    ///
+    /// 与光标的跳转一致，滚动不超过 [`FAR`] 行时不记录。目标原本就在屏幕内时同样不记录。
+    fn jump_markdown_from(&mut self, from: Option<f32>, top: f32, scroll: impl FnOnce(&mut App)) {
+        let md = &self.preview.markdown;
+        let before = md.scroll();
+        let y = top + md.layout.as_ref().map_or(0.0, |laid| laid.pad);
+        let seen = (before..before + md.area.h).contains(&y);
+        scroll(self);
+        let moved = (self.preview.markdown.scroll() - before).abs();
+        if let Some(from) = from
+            && !seen
+            && moved > FAR as f32 * self.fonts.line_height
+        {
+            self.record_preview_jump(from);
+        }
+    }
+
+    /// 返回预览顶部对应的原文行号（小数）。没有显示预览、尚未排版或有待恢复的阅读位置时为
+    /// `None`。
+    pub(in crate::app) fn markdown_top_line(&self) -> Option<f32> {
+        shown_area(self)?;
+        let doc = self.editor.active()?;
+        let md = &self.preview.markdown;
+        if md.doc != Some(doc.id) || md.reading.is_some_and(|(id, _)| id == doc.id) {
+            return None;
+        }
+        let laid = md.layout.as_ref()?;
+        Some(match &md.lines {
+            Some(map) => map.source_of(f64::from(laid.line_of_y(md.scroll(), map.count))) as f32,
+            None => laid.line_of_y(md.scroll(), doc.text().line_count()),
+        })
+    }
+
+    /// 回到当前标签的阅读位置：显示预览时，预览在排版完成后滚动到原文第 `line` 行（小数），
+    /// 否则滚动文字。
+    pub(in crate::app) fn restore_reading(&mut self, line: f32) {
+        self.scroll.glide = None;
+        if shown_area(self).is_some() {
+            self.preview.markdown.reading = self.editor.active().map(|d| (d.id, line));
+        } else {
+            self.scroll_text_to(line);
+        }
+        self.request_redraw();
+    }
+
+    /// 将预览滚动到待恢复的阅读位置（见 [`App::restore_reading`]），只执行一次。解析结果落后于
+    /// 文字时等待。
+    ///
+    /// 排版完成之后、绘制之前调用。
+    pub(crate) fn scroll_to_pending_reading(&mut self) {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let md = &mut self.preview.markdown;
+        let current = md.doc == Some(doc.id) && md.checked == Some(doc.revision);
+        let Some(laid) = md.layout.as_ref().filter(|_| current) else {
+            return;
+        };
+        let Some((_, line)) = md.reading.take_if(|(id, _)| *id == doc.id) else {
+            return;
+        };
+        let y = match &md.lines {
+            Some(map) => laid.y_of_line(map.line_of(f64::from(line)) as f32, map.count),
+            None => laid.y_of_line(line, doc.text().line_count()),
+        };
+        self.land_markdown_at(y);
     }
 
     /// 在预览上滚动 `dy`（逻辑像素，向上为正，方向约定同滚轮事件）。
@@ -263,7 +355,7 @@ impl App {
         let Some(&top) = self.hits.markdown_toc_tops.get(i) else {
             return;
         };
-        self.glide_pane_to(ScrollTarget::Markdown, top);
+        self.jump_markdown(top, |app| app.glide_pane_to(ScrollTarget::Markdown, top));
         self.preview.markdown.toc_picked = Some((i, self.preview.markdown.scroll()));
         let clock = self.clock(crate::app::animation::TOC_FLASH);
         self.preview.markdown.toc_flash = clock.map(|clock| (i, clock));
@@ -284,19 +376,19 @@ impl App {
         };
         let lower = anchor.to_lowercase();
         if !(lower.starts_with("fn-") || lower.starts_with("fnref-")) {
-            // 书中不用过渡：过渡中的滚动会被当成用户滚动，不再对齐。
-            if self.hold_book_at(top) {
-                self.settle_glide_of(ScrollTarget::Markdown);
-                self.scroll_markdown_to(top);
-                return;
-            }
-            self.glide_pane_to(ScrollTarget::Markdown, top);
+            self.jump_markdown(top, |app| {
+                // 书中不用过渡：过渡中的滚动会被当成用户滚动，不再对齐。
+                if app.hold_book_at(top) {
+                    app.settle_glide_of(ScrollTarget::Markdown);
+                    app.scroll_markdown_to(top);
+                    return;
+                }
+                app.glide_pane_to(ScrollTarget::Markdown, top);
+            });
             return;
         }
-        self.glide_pane_to(
-            ScrollTarget::Markdown,
-            top - self.preview.markdown.area.h / 3.0,
-        );
+        let to = top - self.preview.markdown.area.h / 3.0;
+        self.jump_markdown(top, |app| app.glide_pane_to(ScrollTarget::Markdown, to));
         let clock = self.clock(crate::app::animation::TOC_FLASH);
         self.preview.markdown.anchor_flash = clock.map(|clock| ((top, height), clock));
     }
@@ -391,6 +483,8 @@ impl App {
             md.scroll_to(y + h / 2.0 - view / 2.0);
             self.request_redraw();
         }
+        // 此前待对齐的阅读位置作废，改为保持此刻的位置。
+        self.hold_book_at(self.preview.markdown.scroll());
     }
 
     /// 源代码行按绘制时的精度记录，避免像素取整触发反向同步。

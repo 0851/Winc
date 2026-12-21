@@ -211,7 +211,16 @@ impl App {
             self.preview.markdown.toggled_now = Some(url);
             return;
         }
+        self.track_navigation();
+        let from = self.editor.active().map(|d| d.id);
+        let line = self.markdown_top_line();
         self.open_link(&url);
+        // 打开了其他文档：后退时回到链接所在的阅读位置。
+        if let (Some(id), Some(line)) = (from, line)
+            && self.editor.active().is_some_and(|d| d.id != id)
+        {
+            self.jumps.navigation.set_view(id, line);
+        }
     }
 
     /// 打开地址 `url`：维基链接按名字查找文件，`#标题` 跳到该标题，本地文件在编辑器中打开，
