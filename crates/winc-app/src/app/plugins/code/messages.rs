@@ -144,6 +144,7 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/lspRequest", language::forward),
     ("winc/runCommand", commands::run_command),
     ("winc/sendKeys", commands::send_keys),
+    ("winc/getKeymap", commands::get_keymap),
 ];
 
 mod capabilities;
@@ -856,7 +857,7 @@ pub(super) enum Request {
     Buffers(super::buffers::BufferRequest),
     /// 打开和控制终端。
     Terminal(terminals::TerminalRequest),
-    /// 执行编辑器命令或输入按键。
+    /// 执行编辑器命令、输入按键或读取键位表。
     Commands(commands::CommandRequest),
 }
 

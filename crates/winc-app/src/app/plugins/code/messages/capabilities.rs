@@ -260,6 +260,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/activeEditorChanged",
                 "winc/editorKey",
                 "winc/modeChanged",
+                "winc/keymapChanged",
                 "winc/statusClicked",
                 "winc/diffClosed",
                 "winc/terminalExited",
@@ -418,6 +419,10 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 ("winc/runCommand", "command ran"),
                 ("winc/sendKeys", "keys"),
+                (
+                    "winc/getKeymap",
+                    "platform bindings bindings.command bindings.title bindings.keys bindings.when vim vim.leader vim.mappings vim.mappings.mode vim.mappings.keys vim.mappings.to",
+                ),
                 ("winc/showPick", "items.detail placeholder selected"),
                 ("winc/showInput", "value placeholder password"),
                 ("winc/run", "cwd stdin timeout"),

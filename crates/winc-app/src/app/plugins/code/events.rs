@@ -1,7 +1,7 @@
-//! 发给每个运行中的进程的通知：`winc/documentSaved`、`winc/activeEditorChanged` 与
-//! `winc/modeChanged`。
+//! 发给每个运行中的进程的通知：`winc/documentSaved`、`winc/activeEditorChanged`、
+//! `winc/modeChanged` 与 `winc/keymapChanged`。
 //!
-//! 插件不必在清单中声明。窗口中没有代码插件进程时三者都立即返回。
+//! 插件不必在清单中声明。窗口中没有代码插件进程时四者都立即返回。
 
 use std::path::{Path, PathBuf};
 
@@ -135,6 +135,31 @@ impl App {
                 messages::notification("winc/activeEditorChanged", params)
             });
             process.send(body.clone(), now);
+        }
+    }
+
+    /// 键位表或 Vim 映射改变之后发出 `winc/keymapChanged`。`vim_only` 为真时只在 Vim 模式的
+    /// 开关、前导键或映射与上次发出时不同时发出。没有进程时立即返回。
+    pub(in crate::app) fn code_keymap_changed(&mut self, vim_only: bool) {
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        let config = &self.config;
+        let vim = (
+            self.vim.is_some(),
+            config.vim_leader.clone(),
+            config.vim_keys.clone(),
+        );
+        if vim_only && plugins.code.vim_keys.as_ref() == Some(&vim) {
+            return;
+        }
+        plugins.code.vim_keys = Some(vim);
+        let mut body = None;
+        for process in plugins.code.running.values_mut().filter(|p| live(p)) {
+            let body = body.get_or_insert_with(|| {
+                messages::notification("winc/keymapChanged", Json::Object(BTreeMap::new()))
+            });
+            process.send(body.clone(), Instant::now());
         }
     }
 

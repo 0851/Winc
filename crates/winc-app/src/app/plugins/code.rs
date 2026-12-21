@@ -491,6 +491,8 @@ pub(crate) struct CodeProcesses {
     keys: bool,
     /// 是否正在把 `winc/sendKeys` 的按键交给 Vim 层。
     sending: bool,
+    /// 最近一次发出 `winc/keymapChanged` 时 Vim 模式是否开启，及其前导键与映射。
+    vim_keys: Option<(bool, Option<String>, Vec<winc_config::VimMapping>)>,
 }
 
 impl App {

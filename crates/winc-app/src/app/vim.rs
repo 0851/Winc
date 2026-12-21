@@ -262,6 +262,7 @@ impl App {
             shared.set_mappings(self.vim_mappings());
         }
         self.refresh_vim_key_rows();
+        self.code_keymap_changed(true);
     }
 
     /// 是否高亮 Vim 层最近一次查找的匹配：查找条没有打开，且查找内容仍是该模式。
