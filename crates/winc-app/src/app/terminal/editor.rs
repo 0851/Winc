@@ -91,6 +91,11 @@ impl App {
     /// 拖进窗口的文件在 `(x, y)` 松手时所落入的终端栏。落在面板里且该栏有终端标签时返回栏序号。
     pub(in crate::app) fn terminal_drop_group(&self, x: f32, y: f32) -> Option<usize> {
         self.terminal_dock_at(x, y)?;
+        self.terminal_file_target(x, y)
+    }
+
+    /// 提交视图的文件也可以拖到编辑区中的终端。
+    pub(in crate::app) fn terminal_file_target(&self, x: f32, y: f32) -> Option<usize> {
         self.terminal_group_at(x, y)
             .filter(|&at| !self.terminal.group_tabs(at).is_empty())
     }
@@ -103,6 +108,24 @@ impl App {
         self.terminal_input(text.into_bytes());
         self.set_focus(Focus::Terminal);
         self.request_redraw();
+    }
+
+    /// 将选中的路径一次写入鼠标所在的窗格，不发送回车或控制字符。
+    pub(in crate::app) fn drop_commit_paths_on_terminal(
+        &mut self,
+        group: usize,
+        x: f32,
+        y: f32,
+        paths: &[std::path::PathBuf],
+    ) {
+        let text: String = paths.iter().map(|path| dropped_path_text(path)).collect();
+        if text.chars().any(char::is_control) {
+            return;
+        }
+        self.focus_terminal_group(group);
+        self.focus_terminal_pane_at(x, y);
+        self.terminal_input(text.into_bytes());
+        self.set_focus(Focus::Terminal);
     }
 
     /// ⌃⇧↩：把编辑区选中的代码发到正在看的终端执行，见 [`Self::run_in_terminal`]。

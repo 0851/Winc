@@ -185,7 +185,9 @@ impl App {
                 CursorIcon::Default
             }
         } else if let Some(drag) = self.commit_dragging() {
-            if drag.target.is_none() && self.commit_parts().list.contains(x, y) {
+            if self.terminal_file_target(x, y).is_some() {
+                CursorIcon::Copy
+            } else if drag.target.is_none() && self.commit_parts().list.contains(x, y) {
                 CursorIcon::NotAllowed
             } else {
                 CursorIcon::Default
