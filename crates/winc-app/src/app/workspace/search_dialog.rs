@@ -170,6 +170,8 @@ pub struct SearchDialog {
     pub(crate) lens: Vec<usize>,
     version: Option<u64>,
     pub(crate) selected: usize,
+    /// 在这批结果中选过一条：搜索途中插入新结果时选中项留在那一条上，否则停在第一条。
+    pub(crate) picked: bool,
     pub(crate) scroll: f32,
     /// 预览区的内容，见 [`Context`]。
     context: Option<Context>,
@@ -654,6 +656,10 @@ impl App {
         }
         let reset = reset || std::mem::take(&mut d.reset_pending);
         d.stale = false;
+        let picked = (d.places.as_ref())
+            .filter(|_| d.picked && !reset)
+            .and_then(|places| places.items.get(d.selected))
+            .map(|place| (place.path.clone(), place.line, place.col));
         let mut items = Vec::new();
         d.lens.clear();
         for file in &d.engine.results {
@@ -672,11 +678,20 @@ impl App {
                 d.lens.push(m.cols.len());
             }
         }
+        let kept = picked.and_then(|(path, line, col)| {
+            (items.iter()).position(|p| p.line == line && p.col == col && p.path == path)
+        });
         d.hits = (0..items.len()).collect();
         d.places = Some(Places::search(d.query.text().to_owned(), items));
         if reset {
             d.selected = 0;
+            d.picked = false;
             d.scroll = 0.0;
+        } else if let Some(index) = kept {
+            // 新结果按路径插入，选中的一条在列表中的位置随之移动，滚动量同样移动。
+            let moved = index as f32 - d.selected as f32;
+            d.selected = index;
+            self.scroll_search_dialog(moved * PICKER_ROW);
         } else {
             d.selected = d.selected.min(d.hits.len().saturating_sub(1));
         }
@@ -735,6 +750,7 @@ impl App {
         let index = index.min(count - 1);
         let list = self.shown_list();
         let d = &mut self.search_dialog;
+        d.picked |= index != d.selected;
         d.selected = index;
         let top = index as f32 * PICKER_ROW;
         if top < d.scroll {
@@ -1078,6 +1094,7 @@ impl App {
             }
             DialogPart::Row(i) => {
                 let double = self.click_count(x, y) == 2;
+                self.search_dialog.picked = true;
                 self.search_dialog_select(i);
                 if double {
                     self.set_focus(Focus::SearchDialog);

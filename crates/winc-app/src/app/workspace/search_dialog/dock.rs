@@ -330,6 +330,7 @@ impl App {
             DialogPart::Row(i) => {
                 self.set_focus(Focus::SearchDock);
                 let double = self.click_count(x, y) == 2;
+                self.search_dialog.picked = true;
                 self.search_dialog_select(i);
                 if double {
                     self.search_dialog_accept();
@@ -393,20 +394,19 @@ impl App {
         self.open_formatted_search_results(&title, &text, targets);
     }
 
-    /// 执行辅助栏结果列表的右键菜单命令。
+    /// 对选中的一条执行辅助栏结果列表的右键菜单命令：弹出菜单时已选中点到的一行，菜单打开期间
+    /// 插入新结果时它的序号会变。
     pub(in crate::app) fn run_docked_search_command(
         &mut self,
         command: crate::app::input::context_menu::MenuCommand,
-        index: usize,
     ) {
         use crate::app::input::context_menu::MenuCommand;
         let path = self
             .search_dialog
             .places
             .as_ref()
-            .and_then(|p| p.items.get(index))
+            .and_then(|p| p.items.get(self.search_dialog.selected))
             .map(|place| place.path.clone());
-        self.search_dialog_select(index);
         match command {
             MenuCommand::OpenFiles => self.search_dialog_accept(),
             MenuCommand::Copy => self.copy_docked_search_line(),
