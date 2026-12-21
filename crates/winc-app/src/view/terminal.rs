@@ -23,6 +23,7 @@ pub(in crate::view) fn debug_status_badge(app: &App) -> Option<(String, Color, C
 use grid::*;
 
 use cpui_render::{Color, Font, Frame, Rect};
+use winc_editor::panes::Axis;
 use winc_i18n::t;
 use winc_pty::protocol::{Attrs, Block, Color as TermColor, Line, Modes, Style, Underline};
 use winc_pty::width::cells;
@@ -353,13 +354,13 @@ fn draw_panes(app: &mut App, frame: &mut Frame<'_>) {
     }
     // 悬停或拖动的分隔线加深，与编辑区窗格的分隔线相同。
     let active = app.active_terminal_split();
-    for (i, line) in app.terminal_pane_dividers().into_iter().enumerate() {
+    for (i, divider) in app.terminal_pane_dividers().into_iter().enumerate() {
         let color = if active == Some(i) {
             p.accent
         } else {
             p.border
         };
-        frame.rect(line, color);
+        frame.rect(divider.line, color);
     }
     // 不在用的栏里的终端不显示成有焦点的样子。
     draw_content(app, frame, focused && !app.terminal.borrowed());
@@ -808,7 +809,7 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let fixed = slot * f32::from(u8::from(reopen_shown || fold_shown)) + tabs;
     // 面板窄时依次省去拆分、移到编辑器标签、最大化，给标签留出 `TABS_KEPT`。
     let spare = buttons_x - TAB_GAP - left - fixed;
-    let kept = ((spare / slot).floor().max(0.0) as usize).min(3);
+    let kept = ((spare / slot).floor().max(0.0) as usize).min(4);
     let mut x = buttons_x;
     let mut next = |shown: bool| {
         shown.then(|| {
@@ -822,7 +823,13 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         true => next(!aux && kept >= 3),
         false => Some(hide),
     };
-    let tools_x = split.map_or(x, |split| split.x);
+    let other_split = if actions {
+        next(!aux && kept >= 4)
+    } else {
+        (hide.x - slot - TAB_GAP >= left + fixed)
+            .then(|| Rect::new(hide.x - slot, button_y, BUTTON, BUTTON))
+    };
+    let tools_x = other_split.or(split).map_or(x, |button| button.x);
     // 显示「搜索」标签时最左边的按钮是「在对话框中打开」，显示大纲时是「全部展开」「全部折叠」。
     let reopen =
         (reopen_shown || fold_shown).then(|| Rect::new(tools_x - slot, button_y, BUTTON, BUTTON));
@@ -904,17 +911,23 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         hits.push((fold, HeaderHit::OutlineFold));
     }
 
-    // 拆分当前的终端：面板在下方时左右排，在右侧时上下排，图标画的是拆开以后的排法。
-    if let Some(split) = split {
-        if app.pointer.hover == Hover::TerminalHeader(HeaderHit::Split) {
-            frame.rect_clipped(split, RADIUS_ROW, p.hover, header);
+    // 空间只够一个按钮时保留原来随停靠位置决定的拆分方向。
+    let (right, down) = if app.terminal_group_right() {
+        (other_split, split)
+    } else {
+        (split, other_split)
+    };
+    for (button, axis) in [(right, Axis::Row), (down, Axis::Column)] {
+        let Some(button) = button else { continue };
+        let hit = HeaderHit::Split(axis);
+        if app.pointer.hover == Hover::TerminalHeader(hit) {
+            frame.rect_clipped(button, RADIUS_ROW, p.hover, header);
         }
-        if app.terminal_group_right() {
-            icons::single_column(frame, center(split), p.text_muted, header);
-        } else {
-            icons::split(frame, center(split), p.text_muted, header);
+        match axis {
+            Axis::Column => icons::single_column(frame, center(button), p.text_muted, header),
+            Axis::Row => icons::split(frame, center(button), p.text_muted, header),
         }
-        hits.push((split, HeaderHit::Split));
+        hits.push((button, hit));
     }
     if !actions {
         app.hits.terminal = hits;

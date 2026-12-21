@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use winc_editor::encoding::CHOICES;
+use winc_editor::panes::Axis;
 
 #[cfg(target_os = "macos")]
 use cpui_render::Snapshot;
@@ -826,7 +827,7 @@ pub enum MenuCommand {
     /// 新建终端。
     NewEditorTerminalShell(usize),
     /// 终端：拆分标签，新终端在当前终端的目录里启动。
-    SplitTerminal,
+    SplitTerminal(Axis),
     /// 终端：向右分栏（面板在下方时）。
     MoveTerminalRight,
     /// 终端：向下分栏（面板在右侧时）。
@@ -951,7 +952,8 @@ impl MenuCommand {
             MenuCommand::OpenFile => Action::OpenFile,
             MenuCommand::NewEditorTerminal => Action::NewEditorTerminal,
             MenuCommand::NewSshTerminal => Action::NewSshTerminal,
-            MenuCommand::SplitTerminal => Action::SplitTerminal,
+            MenuCommand::SplitTerminal(Axis::Row) => Action::SplitTerminalRight,
+            MenuCommand::SplitTerminal(Axis::Column) => Action::SplitTerminalDown,
             MenuCommand::MoveTerminalRight | MenuCommand::MoveTerminalDown => {
                 Action::MoveTerminalToGroup
             }

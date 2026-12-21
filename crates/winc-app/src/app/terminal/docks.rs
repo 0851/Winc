@@ -218,8 +218,10 @@ impl App {
 
     /// 正在用的一栏的网格放不下一整行的零头（见 [`grid_slack`]）。
     pub(super) fn terminal_slack(&self) -> f32 {
-        let card = self.terminal_group_card_in(self.active_terminal_dock_card());
-        grid_slack(card, self.fonts.terminal_line_height)
+        grid_slack(
+            self.terminal_content_card(),
+            self.fonts.terminal_line_height,
+        )
     }
 
     /// 按各可见栏的网格尺寸启动终端，避免用另一侧面板的尺寸绘制第一屏。

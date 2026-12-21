@@ -376,6 +376,8 @@ impl Action {
             NextTerminal => t!("cmd-next-terminal"),
             PreviousTerminal => t!("cmd-previous-terminal"),
             SplitTerminal => t!("cmd-split-terminal"),
+            SplitTerminalRight => t!("cmd-split-terminal-right"),
+            SplitTerminalDown => t!("cmd-split-terminal-down"),
             MoveTerminalToGroup => t!("cmd-move-terminal-to-group"),
             MoveTerminalToOtherDock => t!("cmd-move-terminal-to-other-dock"),
             MoveTerminalToEditor => t!("cmd-move-terminal-to-editor"),

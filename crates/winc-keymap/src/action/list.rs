@@ -360,6 +360,8 @@ pub const ACTIONS: &[Action] = {
         NextTerminal,
         PreviousTerminal,
         SplitTerminal,
+        SplitTerminalRight,
+        SplitTerminalDown,
         MoveTerminalToGroup,
         MoveTerminalToOtherDock,
         MoveTerminalToEditor,

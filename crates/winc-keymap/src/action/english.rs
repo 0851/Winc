@@ -360,6 +360,8 @@ impl Action {
             NextTerminal => "Terminal: Next Tab",
             PreviousTerminal => "Terminal: Previous Tab",
             SplitTerminal => "Terminal: Split",
+            SplitTerminalRight => "Terminal: Split Right",
+            SplitTerminalDown => "Terminal: Split Down",
             MoveTerminalToGroup => "Terminal: Move to New Group",
             MoveTerminalToOtherDock => "Terminal: Move to Other Panel",
             MoveTerminalToEditor => "Terminal: Move to Editor Area",

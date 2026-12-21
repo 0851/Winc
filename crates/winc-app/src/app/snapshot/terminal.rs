@@ -5,6 +5,7 @@ mod editor;
 mod groups;
 mod outputs;
 mod run;
+mod split;
 mod tabs;
 
 use super::*;

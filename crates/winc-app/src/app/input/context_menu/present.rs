@@ -661,7 +661,14 @@ impl App {
             MenuTarget::MarkdownBlock(element, _) => block_menu(self, *element),
             MenuTarget::TerminalTab(id) => vec![
                 MenuEntry::Item(MenuCommand::RenameTerminal, true),
-                MenuEntry::Item(MenuCommand::SplitTerminal, self.terminal_splittable(*id)),
+                MenuEntry::Item(
+                    MenuCommand::SplitTerminal(Axis::Row),
+                    self.terminal_splittable(*id),
+                ),
+                MenuEntry::Item(
+                    MenuCommand::SplitTerminal(Axis::Column),
+                    self.terminal_splittable(*id),
+                ),
                 MenuEntry::Item(
                     move_group_command(self.terminal_group_right()),
                     self.terminal_movable_to_group(),
