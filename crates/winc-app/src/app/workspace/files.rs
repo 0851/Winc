@@ -25,10 +25,14 @@ const AUTO_SAVE_DELAY: Duration = Duration::from_secs(1);
 pub(crate) struct AutoSaveWatch {
     /// 上次检查时的焦点。
     focus: Option<Focus>,
-    /// 等待保存的文档（标识和版本号）和到期时刻；文档再被修改时重新计时。
-    due: Option<(Vec<(DocumentId, u64)>, Instant)>,
-    /// 上次保存时的文档和版本号。
+    /// 等待保存的文档（标识和版本号）；`due` 为 `None` 时仅保留已分配的容量供下次复用。
+    pending: Vec<(DocumentId, u64)>,
+    /// `pending` 到期保存的时刻；未排定时为 `None`。
+    due: Option<Instant>,
+    /// 上次尝试保存时的文档和版本号。
     tried: Vec<(DocumentId, u64)>,
+    /// 调用 [`App::auto_save`] 时复用的文档标识缓冲。
+    ids: Vec<DocumentId>,
 }
 
 /// 无法打开的文件在编辑区中给出的操作。
@@ -969,32 +973,75 @@ impl App {
         let watch = &mut self.auto_save_watch;
         if self.config.auto_save != Some(AutoSave::AfterDelay) {
             watch.due = None;
+            watch.pending.clear();
             return None;
         }
-        let dirty: Vec<(DocumentId, u64)> = (self.editor.documents.iter())
+        let mut dirty = self
+            .editor
+            .documents
+            .iter()
             .filter(|doc| doc.is_dirty() && !doc.in_conflict())
             .map(|doc| (doc.id, doc.revision))
-            .collect();
-        // 保存过而没有保存成功的（只读、已删除、没有路径）不每隔一段时间重试，再修改后再保存。
-        if dirty.is_empty() || dirty == watch.tried {
+            .peekable();
+        if dirty.peek().is_none() {
             watch.due = None;
+            watch.pending.clear();
             return None;
         }
-        match &watch.due {
-            Some((seen, at)) if *seen == dirty && now < *at => Some(*at),
-            Some((seen, _)) if *seen == dirty => {
-                let ids: Vec<DocumentId> = dirty.iter().map(|&(id, _)| id).collect();
-                watch.due = None;
-                watch.tried = dirty;
-                self.auto_save(&ids);
-                None
+        // 等待期间与上次检查比较；保存尝试后与已尝试的版本比较，未变化时无需重写列表。
+        let previous = if watch.due.is_some() {
+            &watch.pending
+        } else {
+            &watch.tried
+        };
+        if dirty.clone().eq(previous.iter().copied()) {
+            let at = watch.due?;
+            if now < at {
+                return Some(at);
             }
-            _ => {
-                let at = now + AUTO_SAVE_DELAY;
-                watch.due = Some((dirty, at));
-                Some(at)
-            }
+            watch.due = None;
+            std::mem::swap(&mut watch.tried, &mut watch.pending);
+            watch.pending.clear();
+            let mut ids = std::mem::take(&mut watch.ids);
+            ids.clear();
+            ids.extend(watch.tried.iter().map(|&(id, _)| id));
+            self.auto_save(&ids);
+            ids.clear();
+            self.auto_save_watch.ids = ids;
+            return None;
         }
+        watch.pending.clear();
+        watch.pending.extend(dirty);
+        // 文档集合可能变回上次保存失败时的样子，不重复尝试。
+        if watch.pending == watch.tried {
+            watch.due = None;
+            watch.pending.clear();
+            return None;
+        }
+        let at = now + AUTO_SAVE_DELAY;
+        watch.due = Some(at);
+        Some(at)
+    }
+
+    /// 开启「自动保存」时，在窗口失去焦点后保存所有有修改的文档。
+    pub(in crate::app) fn auto_save_all(&mut self) {
+        if self.config.auto_save.unwrap_or_default() == AutoSave::Off {
+            return;
+        }
+        let mut ids = std::mem::take(&mut self.auto_save_watch.ids);
+        ids.clear();
+        ids.extend(
+            self.editor
+                .documents
+                .iter()
+                .filter(|doc| doc.is_dirty())
+                .map(|doc| doc.id),
+        );
+        if !ids.is_empty() {
+            self.auto_save(&ids);
+        }
+        ids.clear();
+        self.auto_save_watch.ids = ids;
     }
 
     /// 开启「自动保存」时，在切换离开之前保存当前文档。
