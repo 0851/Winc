@@ -84,6 +84,46 @@ fn auto_save_writes_on_switching_tabs_and_leaving_the_window() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 同一版本的反复检查不推迟保存，新输入则从最后一次修改重新计时。
+#[test]
+fn delayed_auto_save_restarts_only_after_a_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.txt");
+    std::fs::write(&path, "").unwrap();
+    let mut app = app_with(&path, false);
+    app.config.auto_save = Some(winc_config::AutoSave::AfterDelay);
+    app.run(Command::Insert("a".into()));
+    let now = Instant::now();
+    let first = app.auto_save_tick(now).unwrap();
+    let later = now + (first - now) / 2;
+    assert_eq!(app.auto_save_tick(later), Some(first));
+    app.run(Command::Insert("b".into()));
+    let second = app.auto_save_tick(later).unwrap();
+    assert!(second > first);
+    assert_eq!(app.auto_save_tick(first), Some(second));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+    assert_eq!(app.auto_save_tick(second), None);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "ab");
+    assert_eq!(app.auto_save_tick(second), None);
+
+    // 无法自动保存的文档（如未命名草稿）尝试过一次后不再重复排定；其他文档手动保存回到该集合时
+    // 同样取消到期时间。
+    app.new_file();
+    app.run(Command::Insert("draft".into()));
+    let untitled_due = app.auto_save_tick(second).unwrap();
+    assert_eq!(app.auto_save_tick(untitled_due), None);
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert_eq!(app.auto_save_tick(untitled_due + (first - now)), None);
+
+    app.activate_tab(0);
+    app.run(Command::Insert("c".into()));
+    let after = untitled_due + (first - now);
+    assert!(app.auto_save_tick(after).is_some());
+    app.save_active();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "abc");
+    assert_eq!(app.auto_save_tick(after), None);
+}
+
 /// 正在询问要不要保存时不自动保存：否则选「不保存」之前修改已经写入磁盘。
 #[test]
 fn auto_save_waits_while_the_close_prompt_is_open() {

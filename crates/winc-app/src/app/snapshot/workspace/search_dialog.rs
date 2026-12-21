@@ -220,3 +220,32 @@ fn floating_search_dialog_exposes_copy_all_and_open_in_editor_buttons() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn search_scope_segments_fit_measured_labels_without_overlap() {
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    // 模拟较宽的界面字体（如 Linux 英文界面），确保每段宽度按实测文案留出左右边距且不重叠。
+    app.layout.window = Rect::new(0.0, 0.0, 1280.0, 820.0);
+    app.fonts.ui_small = 15.0;
+    let parts = app.search_dialog_parts();
+    let font = cpui_render::Font::ui(app.fonts.ui_small);
+    let labels = crate::app::workspace::search_dialog::search_scope_labels();
+    for (rect, label) in parts.scopes.iter().zip(labels) {
+        let text_w = app.fonts().measure(font, label);
+        assert!(rect.w >= text_w + 16.0);
+        assert!(rect.x >= parts.track.x && rect.right() <= parts.track.right());
+    }
+    assert!(parts.scopes[0].right() <= parts.scopes[1].x);
+    assert!(parts.scopes[1].right() <= parts.scopes[2].x);
+
+    // 窗口缩得很窄时分段控件按比例收缩，不越出卡片左边界，各段依然互不重叠。
+    app.layout.window = Rect::new(0.0, 0.0, 360.0, 500.0);
+    let narrow = app.search_dialog_parts();
+    assert!(narrow.track.x >= narrow.card.x + crate::app::workspace::search_dialog::SIDE);
+    assert!(narrow.scopes[0].right() <= narrow.scopes[1].x);
+    assert!(narrow.scopes[1].right() <= narrow.scopes[2].x);
+    assert!(narrow.scopes[2].right() <= narrow.track.right());
+}

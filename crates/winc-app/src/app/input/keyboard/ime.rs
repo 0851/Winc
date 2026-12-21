@@ -225,24 +225,27 @@ impl App {
         }
     }
 
-    /// 收取 X11 XIM 产生的输入法事件（组字与提交）并交给 [`App::on_ime`]。
+    /// 收取 X11 XIM 产生的输入法事件（组字、提交与未被输入法消费的按键）并分发。
     #[cfg(all(unix, not(target_os = "macos")))]
     pub(in crate::app) fn poll_xim(&mut self) {
         let Some(window) = self.window.handle.clone() else {
             return;
         };
-        for ime in crate::x11::xim::take_text(&window) {
-            self.on_ime(ime);
+        for event in crate::x11::xim::take_events(&window) {
+            match event {
+                crate::x11::xim::XimEvent::Ime(ime) => self.on_ime(ime),
+                crate::x11::xim::XimEvent::Key(key) => self.on_key(&key),
+            }
         }
     }
 
-    /// 轮询 X11 XIM 连接以接收无按键事件伴随的提交（例如鼠标点击候选词）。
+    /// 轮询 X11 XIM 连接以接收输入法回包（未消费按键、组字、鼠标点击候选词提交）。
     #[cfg(all(unix, not(target_os = "macos")))]
     pub(in crate::app) fn xim_tick(&mut self, now: Instant) -> Option<Instant> {
         if crate::x11::xim::poll() {
             self.poll_xim();
         }
-        crate::x11::xim::active().then_some(now + crate::x11::xim::POLL)
+        crate::x11::xim::poll_interval().map(|delay| now + delay)
     }
 }
 

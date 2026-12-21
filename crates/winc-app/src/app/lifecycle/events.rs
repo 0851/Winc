@@ -533,12 +533,9 @@ impl App {
             } => {
                 #[cfg(all(unix, not(target_os = "macos")))]
                 if let Some(window) = self.window.handle.clone() {
-                    let consumed = crate::x11::xim::key(
-                        &window,
-                        event.state == winit::event::ElementState::Pressed,
-                    );
+                    let forwarded = crate::x11::xim::key(&window, &event);
                     self.poll_xim();
-                    if consumed {
+                    if forwarded {
                         return;
                     }
                 }
@@ -671,8 +668,7 @@ impl App {
             // 离开窗口时关掉窗口内画出来的菜单：回来时它已经不对应当前看到的位置。
             self.dismiss_popup();
             self.close_tab_switch();
-            let ids: Vec<DocumentId> = self.editor.documents.iter().map(|d| d.id).collect();
-            self.auto_save(&ids);
+            self.auto_save_all();
             #[cfg(target_os = "macos")]
             self.withdraw_selection();
             // Vim 的历史与大写标记随之写入状态文件，进程意外中止时不丢失本次运行的内容。

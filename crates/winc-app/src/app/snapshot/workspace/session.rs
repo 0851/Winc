@@ -382,7 +382,9 @@ fn a_second_winc_on_the_same_folder_leaves_the_first_ones_backups_alone() {
 
     // 第二个实例中修改并保存：不触碰第一个实例的备份；第二个实例自己不做备份，退出时仍然询问。
     second.run(Command::Insert("第二个 ".into()));
-    back_up_now(&mut second);
+    let due = second.backup_tick(Instant::now()).unwrap();
+    let retry = second.backup_tick(due);
+    assert!(retry.is_some_and(|at| at > due));
     second.save_active();
     back_up_now(&mut second);
     let backups = winc_editor::backup::Backups::new(&root, first.editor.root());
