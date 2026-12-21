@@ -5,7 +5,6 @@
 
 pub(crate) mod about;
 mod adopt;
-pub(in crate::app) mod app_icon;
 mod card;
 mod choices;
 pub(in crate::app) mod diagnostics;
@@ -138,9 +137,6 @@ pub struct SettingsState {
     ///
     /// 渲染失败时像素为空，不再重试，图标不显示。
     pub logo: Option<(u32, Vec<u8>)>,
-    /// 「应用图标」一组各款式的缩略图：渲染时的边长（物理像素）和各款式的 RGBA 像素，按
-    /// [`winc_config::AppIcon::ALL`] 的顺序；关闭浮层时释放。
-    pub icons: Option<(u32, Vec<Vec<u8>>)>,
     /// 这次显示「关于」页是否已经播放过图标的动画；离开该页或重新打开设置后再播放一次。
     pub logo_played: bool,
     /// 快捷键页的搜索框：按命令名或按键搜索。
@@ -545,7 +541,6 @@ impl App {
         self.settings.error = None;
         self.settings.hover = None;
         self.settings.logo = None;
-        self.settings.icons = None;
         self.ime.field_preedit.clear();
 
         self.set_recording(false);
@@ -1159,15 +1154,6 @@ impl App {
                 self.set_named_theme(dark, next);
                 self.settings_scroll_into_view();
             }
-            SettingControl::AppIcons => {
-                let current = winc_config::AppIcon::ALL
-                    .iter()
-                    .position(|&icon| icon == self.app_icon())
-                    .unwrap_or(0);
-                let next = step_index(current, winc_config::AppIcon::ALL.len(), forward);
-                self.set_app_icon(winc_config::AppIcon::ALL[next]);
-                self.settings_scroll_into_view();
-            }
             SettingControl::Themes => {
                 let current = THEME_CHOICES
                     .iter()
@@ -1235,10 +1221,9 @@ impl App {
             SettingControl::Product => self.settings_copy_value(setting),
             SettingControl::Preview => {}
             SettingControl::Link => self.settings_open_link(setting),
-            SettingControl::Stepper
-            | SettingControl::Themes
-            | SettingControl::ThemeList
-            | SettingControl::AppIcons => self.settings_step(true),
+            SettingControl::Stepper | SettingControl::Themes | SettingControl::ThemeList => {
+                self.settings_step(true)
+            }
             SettingControl::Search => self.set_focus(Focus::KeySearch),
             SettingControl::Checks => self.toggle_plugin_check(setting, self.plugin_check_focus()),
         }
