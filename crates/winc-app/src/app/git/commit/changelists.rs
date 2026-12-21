@@ -20,6 +20,8 @@ pub(crate) struct CommitDrag {
     pub active: bool,
     /// 当前悬停的目标分组（`Changes` 或 `Custom(id)`）；放回原组或不在有效组上时为 `None`。
     pub target: Option<CommitGroup>,
+    /// 光标是否已离开窗口。离开期间松开时不放下，光标回到窗口后继续拖动。
+    outside: bool,
     /// 未拖动时按原目标处理单击。刷新后下标可能指向别的文件，松开时核对路径。
     source: CommitTarget,
     path: PathBuf,
@@ -499,6 +501,7 @@ impl App {
             origin: self.pointer.mouse,
             active: false,
             target: None,
+            outside: false,
             source,
             path,
             changelist_root,
@@ -522,8 +525,18 @@ impl App {
         let target = self.commit_drag_group_at(x, y);
         if let Some(drag) = self.git.commit.drag.as_mut() {
             drag.target = target;
+            drag.outside = false;
         }
         self.request_redraw();
+    }
+
+    /// 光标离开窗口时清除目标分组，保留拖动。
+    pub(in crate::app) fn leave_commit_drag(&mut self) {
+        if let Some(drag) = self.git.commit.drag.as_mut() {
+            drag.target = None;
+            drag.outside = true;
+            self.request_redraw();
+        }
     }
 
     /// 计算窗口坐标 `(x, y)` 处可投放的有效变更列表分组；所有被拖文件已在该组时返回 `None`。
@@ -572,8 +585,10 @@ impl App {
         };
         if drag.active {
             let (x, y) = self.pointer.mouse;
-            if let Some(group) = self.terminal_file_target(x, y) {
-                self.drop_commit_paths_on_terminal(group, x, y, &drag.paths);
+            if drag.outside {
+                // 记录的光标位置仍在窗口内，不能作为落点。
+            } else if let Some(group) = self.terminal_drop_group(x, y) {
+                self.drop_paths_on_terminal(group, x, y, &drag.paths);
             } else if let Some(group) = drag.target
                 && let Some(root) = drag.changelist_root
             {
