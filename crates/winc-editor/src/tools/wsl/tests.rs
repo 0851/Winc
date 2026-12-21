@@ -77,6 +77,68 @@ fn copying_inside_the_distribution_keeps_modes_and_links() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 删除脚本能直接删除各类符号链接（悬空、指向目录、指向文件）及含符号链接的目录，不跟随链接
+/// 删除目标，且某一项失败时继续删除其余各项。
+#[cfg(unix)]
+#[test]
+fn removing_inside_the_distribution_handles_symlinks_and_partial_failures() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = crate::test_util::scratch("wsl-remove");
+    let target_dir = dir.join("target-dir");
+    let kept = target_dir.join("keep.txt");
+    std::fs::create_dir_all(&target_dir).unwrap();
+    std::fs::write(&kept, "safe").unwrap();
+
+    let links_dir = dir.join("05-links");
+    std::fs::create_dir_all(&links_dir).unwrap();
+    std::os::unix::fs::symlink("does-not-exist", links_dir.join("dangling")).unwrap();
+    std::os::unix::fs::symlink("../target-dir", links_dir.join("link-to-dir")).unwrap();
+    let readonly = links_dir.join("readonly.txt");
+    std::fs::write(&readonly, "ro").unwrap();
+    std::fs::set_permissions(&readonly, std::fs::Permissions::from_mode(0o444)).unwrap();
+
+    let standalone_link = dir.join("standalone-link");
+    std::os::unix::fs::symlink(&target_dir, &standalone_link).unwrap();
+    let missing = dir.join("missing");
+    let after_missing = dir.join("after-missing.txt");
+    std::fs::write(&after_missing, "bye").unwrap();
+
+    let args = [
+        links_dir.to_string_lossy().into_owned(),
+        standalone_link.to_string_lossy().into_owned(),
+        missing.to_string_lossy().into_owned(),
+        "/".to_owned(),
+        after_missing.to_string_lossy().into_owned(),
+    ];
+    let output = Command::new("sh")
+        .args(["-c", REMOVE_ENTRIES, "sh"])
+        .args(&args)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+
+    let results = parse_remove_output(&output.stdout, args.len(), first_line(&output.stderr));
+    assert!(results[0].is_ok(), "{:?}", results[0]);
+    assert!(results[1].is_ok(), "{:?}", results[1]);
+    assert_eq!(
+        results[2].as_ref().unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+    assert_eq!(
+        results[3].as_ref().unwrap_err().kind(),
+        std::io::ErrorKind::InvalidInput
+    );
+    assert!(results[4].is_ok(), "{:?}", results[4]);
+
+    assert!(std::fs::symlink_metadata(&links_dir).is_err());
+    assert!(std::fs::symlink_metadata(&standalone_link).is_err());
+    assert!(std::fs::symlink_metadata(&after_missing).is_err());
+    // 符号链接指向的目标目录完好无损。
+    assert_eq!(std::fs::read(&kept).unwrap(), b"safe");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 回归：`WSLENV` 只保留命令上设置了的变量，列出而未设置的变量（如普通命令的 `GIT_INDEX_FILE`）
 /// 不传入发行版，否则在发行版内取空字符串；只从发行版传回的项保留，已有的顺序不变。
 #[test]
