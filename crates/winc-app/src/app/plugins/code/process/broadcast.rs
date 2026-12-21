@@ -187,18 +187,17 @@ struct Delivery {
 }
 
 impl Broadcast {
-    /// 已经移除的子节点不再参与换算。
-    pub(in crate::app::plugins) fn remap(&self, open: &PluginPage, id: &str, value: &mut Json) {
-        if open.page == self.page
-            && open.doc.0 <= self.end
-            && self.tab.is_none_or(|tab| tab == open.doc.0)
-            && let Operation::Update(removed, None, _) = &self.operation
-            && (!self.checked
-                || !self.groups.is_empty()
-                || self.ready.as_ref().is_some_and(|r| r.removal.is_some()))
-        {
-            open.remap(removed, id, value);
-        }
+    /// 分批更新尚未决定是否移除子项，选择事件要等对应页面完成校验。
+    pub(in crate::app::plugins) fn removing_from(&self, doc: Option<DocumentId>) -> bool {
+        matches!(self.operation, Operation::Update(_, None, _))
+            && doc.is_some_and(|id| id.0 <= self.end && self.tab.is_none_or(|tab| tab == id.0))
+    }
+
+    pub(in crate::app::plugins) fn removing(&self, open: &PluginPage) -> bool {
+        open.page == self.page
+            && self.removing_from(Some(open.doc))
+            && matches!(&self.operation, Operation::Update(id, None, _) if matches!(
+                &open.state, PageState::Ready(tree) if tree.contains(id)))
     }
 
     /// 按旧版本分组，共用同一内容的标签只校验一次。
@@ -583,12 +582,14 @@ impl App {
                     continue;
                 }
                 // 进程退出后，队列中的输入未必已写入管道。
-                if draining && delivery.fields && open.inputs.iter().filter_map(|s|s.active()).any(|field| {
-                    field.local && !matches!(tree.find(&field.id).map(|n| &n.kind),
-                        Some(crate::app::plugins::pages::NodeKind::Input { kind, multiline, language, .. })
-                        if *kind == field.kind && *multiline == field.field.is_multiline()
-                            && language.is_some() == field.language.is_some())
-                }) {
+                if draining
+                    && delivery.fields
+                    && open
+                        .inputs
+                        .iter()
+                        .filter_map(|s| s.active())
+                        .any(|field| field.local && !field.compatible(tree))
+                {
                     continue;
                 }
                 let Some(total) = open.field_budget(tree, window) else {
@@ -637,6 +638,14 @@ impl App {
                     }
                     _ => None,
                 };
+                if let Some(process) = plugins.code.running.get_mut(plugin) {
+                    process
+                        .files
+                        .replacing(open, tree, delivery.removal.as_ref());
+                }
+                if let Some(removal) = &delivery.removal {
+                    pages.removed(doc, removal);
+                }
                 pages.field_chars = total;
                 let Some(open) = pages.install(doc, PageState::Ready(tree.clone()), change) else {
                     continue;

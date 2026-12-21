@@ -63,6 +63,11 @@ fn overview(name: &str) -> String {
          `main.py` sends, and a button on the tab bar opens it.\n\n\
          ## Requirements\n\n\
          - Python 3 on the `PATH`\n\n\
+         ## Packaging\n\n\
+         Use `${{plugin:dir}}/main.py` as the script path, even with interpreter options. \
+         List additional files in \
+         `main.files`, for example `\"files\": [\"helper.py\", \"data/labels.json\"]`. \
+         Directories are not packed recursively.\n\n\
          ## Platforms\n\n\
          macOS, Linux and Windows\n"
     )

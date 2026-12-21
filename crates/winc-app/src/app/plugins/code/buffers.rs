@@ -212,19 +212,7 @@ impl App {
                 self.code_queue(plugin, (id, method), Kind::Reject(paths), receipt);
             }
             BufferRequest::Keep(paths) => {
-                let paths = paths.map(|paths| {
-                    (paths.iter())
-                        .filter_map(|file| self.change_key(file))
-                        .collect::<Vec<_>>()
-                });
-                if let Some(changes) = self
-                    .plugins
-                    .as_mut()
-                    .and_then(|p| p.code.changes.get_mut(plugin))
-                {
-                    changes.forget(paths.as_deref());
-                }
-                self.code_answer(plugin, id, method, Ok(empty()));
+                self.code_queue(plugin, (id, method), Kind::Keep(paths), receipt);
             }
         }
     }
@@ -248,36 +236,42 @@ impl App {
             return self.code_host(plugin, id, method, read, received, receipt);
         };
         let content = doc.text();
-        let size = content.byte_len(0, content.end_pos());
-        let text =
-            (size <= PLUGIN_TEXT_LIMIT as u64).then(|| content.substring(0, content.end_pos()));
-        self.code_reply_text(plugin, (id, method), text.map(Some), receipt);
+        let result = editor::snapshot_bytes(content, true)
+            .and_then(|bytes| Ok((editor::snapshot(content)?, bytes)));
+        match result {
+            Ok((snapshot, bytes)) => {
+                self.code_reply_text(plugin, (id, method), bytes, receipt, move || {
+                    Some(editor::full_text(&snapshot))
+                })
+            }
+            Err(error) => self.code_answer(plugin, id, method, Err((error.code(), error.text()))),
+        }
     }
 
-    /// 回复 `{text}`：`text` 为 `Some(None)` 时是 `null`，为 `None` 时文字过大。
+    /// 队列按快照大小计费，只有写入线程需要独占的字符串。
     fn code_reply_text(
         &mut self,
         plugin: &str,
         (id, method): (Json, &'static str),
-        text: Option<Option<String>>,
+        bytes: usize,
         receipt: &workspace::Receipt,
+        text: impl FnOnce() -> Option<String> + Send + 'static,
     ) {
-        let overhead = id.as_str().map_or(0, str::len) + 1024;
-        let size = overhead
-            + text
-                .as_ref()
-                .and_then(Option::as_ref)
-                .map_or(0, String::len);
-        let Some(text) = text.filter(|_| size <= Peer::<messages::Parsed>::OUTBOX_LIMITS.1) else {
-            let text = t!("plugin-log-code-document-too-large").to_owned();
-            return self.code_answer(plugin, id, method, Err((host::TOO_LARGE, text)));
-        };
+        let size = id.as_str().map_or(0, str::len) + 1024 + bytes;
+        if size > Peer::<messages::Parsed>::OUTBOX_LIMITS.1 {
+            return self.code_answer(
+                plugin,
+                id,
+                method,
+                Err((host::TOO_LARGE, editor::Failure::TooLarge.text())),
+            );
+        }
         self.code_read(plugin, size);
         let receipt = receipt.clone();
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
         if let Some(process) = process {
             process.send_with(size, Instant::now(), move || {
-                let text = text.map_or(Json::Null, Json::String);
+                let text = text().map_or(Json::Null, Json::String);
                 let body = messages::response(id.clone(), Json::object([("text", text)]));
                 host::session_response(&receipt, id, method, body)
             });
@@ -304,7 +298,10 @@ impl App {
         match baseline {
             Some(baseline) => {
                 let text = baseline.text.clone();
-                self.code_reply_text(plugin, (id, method), Some(text), receipt);
+                let bytes = text.as_deref().map_or(0, String::capacity);
+                self.code_reply_text(plugin, (id, method), bytes, receipt, move || {
+                    text.map(Arc::unwrap_or_clone)
+                });
             }
             None => self.code_answer(plugin, id, method, Err(no_baseline(&key))),
         }

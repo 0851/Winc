@@ -52,6 +52,30 @@ pub(super) struct Deliveries {
 }
 
 impl Deliveries {
+    /// 同一标签连续原子保存时，磁盘上的文件号可能已属于队列中的后一次保存。
+    /// 只认可同一工作区、同一路径、由 Winc 实际写出的后续版本。
+    fn matches_save(&self, id: DocumentId, saved: &SavedText, file: &scope::Identity) -> bool {
+        let Some(source) = &saved.source else {
+            return false;
+        };
+        if source == file {
+            return true;
+        }
+        source.same_path(file)
+            && self
+                .saves
+                .iter()
+                .rev()
+                .filter(|item| item.id == id)
+                .filter_map(|item| item.sync.as_deref())
+                .any(|new| {
+                    new.revision > saved.revision
+                        && new.path == saved.path
+                        && new.receipt.valid()
+                        && new.source.as_ref() == Some(file)
+                })
+    }
+
     /// 是否已投递全部文档事件。
     pub(super) fn is_empty(&self) -> bool {
         self.retry.is_none()
@@ -168,9 +192,8 @@ impl Subscriptions {
         let mut item = Pending::new(id, Some(index));
         item.saved = Some(body);
         if let Some(followed) = process.followed.get(&id)
-            && followed.path == doc.path
             && followed.language == doc.highlighter.language().id
-            && doc.plugin_attached(process.generation)
+            && (followed.path != doc.path || doc.plugin_attached(process.generation))
             && followed
                 .sent
                 .back()
@@ -185,7 +208,10 @@ impl Subscriptions {
             && let Ok(receipt) = source.capture().bind(Some(path))
         {
             // 同一文档的前一批尚未送达时，增量的起始版本可能发生变化。
-            let delta = (revision == doc.revision
+            // 首次保存或另存为后原订阅仍指向旧路径。若标签已关闭，按新路径重新
+            // 核对权限并发送保存时的完整快照，不能把新版本的增量接到旧路径上。
+            let delta = (followed.path == doc.path
+                && revision == doc.revision
                 && followed.refresh == Refresh::Current
                 && work.saves.len() < CHECKS
                 && !work.saves.iter().any(|s| s.id == id)
@@ -708,7 +734,13 @@ impl App {
                     folder,
                     (item.id, &saved.path, saved.stamp),
                     &saved.receipt,
-                    |file| Some(file) == saved.source.as_ref(),
+                    |file| {
+                        plugins
+                            .code
+                            .running
+                            .get(plugin)
+                            .is_some_and(|p| p.deliveries.matches_save(item.id, saved, file))
+                    },
                 )
             } else {
                 Some(false)

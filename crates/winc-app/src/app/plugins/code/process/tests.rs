@@ -31,19 +31,25 @@ fn file_page(app: &mut App, plugin: &str, name: &str) -> DocumentId {
     id
 }
 
+/// 目录不能作为图片粘贴，附件读取完成后会回退到剪贴板文字。
+fn text_paste_page(name: &str) -> (App, DocumentId) {
+    let mut app = running();
+    let doc = file_page(&mut app, ID, name);
+    app.code_message(
+        ID,
+        r#"{"method":"winc/render","params":{"page":"list",
+        "nodes":[{"type":"input","id":"msg","images":true}]}}"#,
+    );
+    app.focus_page_field(doc, "msg".into());
+    app.clipboard.copied_files = vec![std::env::temp_dir()];
+    (app, doc)
+}
+
 /// 关闭前按顺序应用两次回退到文字的粘贴。已请求保存时等待应答，避免重复询问。
 #[test]
 fn closing_includes_pending_pastes() {
     for save in [false, true] {
-        let mut app = running();
-        let doc = file_page(&mut app, ID, "pasted.py");
-        app.code_message(
-            ID,
-            r#"{"method":"winc/render","params":{"page":"list",
-            "nodes":[{"type":"input","id":"msg","images":true}]}}"#,
-        );
-        app.focus_page_field(doc, "msg".into());
-        app.clipboard.copied_files = vec![std::env::temp_dir()];
+        let (mut app, doc) = text_paste_page("pasted.py");
         for value in ["one", "two"] {
             app.clipboard.copied = Some(value.into());
             app.paste();
@@ -159,6 +165,402 @@ fn pending_paste_keeps_submit_and_save_in_order() {
             app.plugin_page(doc).unwrap().inputs[0].field.text(),
             expected[4].1
         );
+    }
+}
+
+/// 复用标识的代码框不能收到旧输入框的提交。转成单行时只同步保留下来的文字。
+#[test]
+fn queued_field_events_follow_the_published_input() {
+    use winit::keyboard::{Key, NamedKey};
+
+    for (node, expected) in [
+        (r#"{"type":"input","id":"other"}"#, Some("x y")),
+        (
+            r#"{"type":"code","editable":true,"id":"other","text":"new"}"#,
+            None,
+        ),
+    ] {
+        let (mut app, doc) = text_paste_page("input-change.py");
+        app.code_message(
+            ID,
+            r#"{"method":"winc/render","params":{"page":"list","nodes":[
+            {"type":"input","id":"msg","images":true},
+            {"type":"input","id":"other","multiline":true,"keys":["up"]}]}}"#,
+        );
+        app.focus_page_field(doc, "msg".into());
+        app.clipboard.copied_image = Some(vec![0x89, b'P', b'N', b'G']);
+        app.paste();
+        app.focus_page_field(doc, "other".into());
+        app.insert_field_text("x\ny");
+        app.page_field_key(&Key::Named(NamedKey::ArrowUp), false);
+        app.page_field_key(&Key::Named(NamedKey::Enter), true);
+        app.code_message(ID, &format!(r#"{{"method":"winc/update","params":{{"page":"list","id":"other","node":{node}}}}}"#));
+        app.wait_page_files(ID);
+        let sent = app.code_fake_sent(ID);
+        assert!(
+            !sent
+                .iter()
+                .any(|s| s.contains("winc/key") || s.contains("winc/submit"))
+        );
+        let input = sent
+            .iter()
+            .find(|s| s.contains("winc/input"))
+            .and_then(|s| Json::parse(s));
+        assert_eq!(
+            input
+                .as_ref()
+                .and_then(|m| m.get("params")?.get("value")?.as_str()),
+            expected
+        );
+    }
+}
+
+/// 延迟的选择跟随子项删除换算，整组替换后不再发送超出范围的旧索引。
+#[test]
+fn pending_paste_tracks_tabs_after_update() {
+    use winit::keyboard::{Key, NamedKey};
+
+    for (params, count, expected) in [
+        (r#"{"page":"list","id":"one","node":null}"#, 2, Some(1.0)),
+        (
+            r#"{"page":"list","id":"grp","node":{"type":"tabs","id":"grp","titles":["new"],
+        "children":[{"type":"text","text":"new"}]}}"#,
+            1,
+            None,
+        ),
+    ] {
+        let mut app = running();
+        let doc = file_page(&mut app, ID, "pending-tabs.py");
+        app.code_message(
+            ID,
+            r#"{"method":"winc/render","params":{"page":"list","nodes":[
+            {"type":"input","id":"msg","images":true},
+            {"type":"tabs","id":"grp","titles":["one","two","three"],"children":[
+            {"type":"text","id":"one","text":"one"},
+            {"type":"text","id":"two","text":"two"},
+            {"type":"text","id":"three","text":"three"}]}]}}"#,
+        );
+        app.focus_page_field(doc, "msg".into());
+        app.clipboard.copied_image = Some(vec![0x89, b'P', b'N', b'G']);
+        app.paste();
+        app.paste();
+        app.page_field_key(&Key::Named(NamedKey::Tab), false);
+        for _ in 0..2 {
+            app.page_key_in(doc, &Key::Named(NamedKey::ArrowRight));
+        }
+        app.flush_page_inputs();
+        app.code_message(
+            ID,
+            &format!(r#"{{"method":"winc/update","params":{params}}}"#),
+        );
+        let page = app.plugin_page(doc).unwrap();
+        let tabs = page.tabs_info("grp").unwrap();
+        assert_eq!(tabs.count, count);
+        if expected.is_some() {
+            assert_eq!(
+                page.view
+                    .open_child("grp", tabs.accordion, tabs.rendered, tabs.count),
+                Some(1)
+            );
+        }
+        app.wait_page_files(ID);
+        assert_eq!(control_change(&mut app, "grp"), expected.map(Json::Number));
+    }
+}
+
+fn control_change(app: &mut App, id: &str) -> Option<Json> {
+    app.code_fake_sent(ID)
+        .iter()
+        .filter_map(|body| Json::parse(body))
+        .find_map(|message| {
+            let params = message.get("params")?;
+            if message.get("method")?.as_str()? == "winc/change"
+                && params.get("id")?.as_str()? == id
+            {
+                params.get("value").cloned()
+            } else {
+                None
+            }
+        })
+}
+
+/// 粘贴后的提交保留原文，移动光标和切换控件不能改变提交内容或越过提交。
+#[test]
+fn paste_preserves_submission_before_later_controls() {
+    let mut app = running();
+    let doc = file_page(&mut app, ID, "paste-caret.py");
+    app.code_message(ID, r#"{"method":"winc/render","params":{"page":"list","nodes":[
+        {"type":"input","id":"msg","images":true},{"type":"checkbox","id":"flag","value":false}]}}"#);
+    app.focus_page_field(doc, "msg".into());
+    app.insert_field_text("甲丁");
+    app.clipboard.copied_files = vec![std::env::temp_dir()];
+    app.clipboard.copied = Some("乙".into());
+    app.paste();
+    app.code_fake_sent(ID);
+    app.page_field_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
+        false,
+    );
+    app.focused_page_field()
+        .unwrap()
+        .field
+        .set_caret("甲".len(), false);
+    app.insert_field_text("丙");
+    app.plugin_page_mut(doc).unwrap().focus = Some("flag".into());
+    app.page_key_in(
+        doc,
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Space),
+    );
+    app.flush_page_inputs();
+    app.wait_page_files(ID);
+    let events: Vec<_> = app
+        .code_fake_sent(ID)
+        .iter()
+        .filter_map(|s| Json::parse(s))
+        .collect();
+    let edits: Vec<_> = events
+        .iter()
+        .filter_map(|e| {
+            let method = e.get("method")?.as_str()?;
+            let value = e.get("params")?.get("value")?;
+            Some((method, value.as_str().unwrap_or("")))
+        })
+        .collect();
+    assert_eq!(
+        edits,
+        [
+            ("winc/input", "甲丁乙"),
+            ("winc/submit", "甲丁乙"),
+            ("winc/input", "甲丙丁乙"),
+            ("winc/change", "")
+        ]
+    );
+    assert_eq!(
+        app.plugin_page(doc).unwrap().inputs[0].field.text(),
+        "甲丙丁乙"
+    );
+    let field = &mut app.plugin_page_mut(doc).unwrap().inputs[0].field;
+    assert!(field.undo());
+    assert_eq!(field.text(), "甲丁乙");
+    assert!(field.undo());
+    assert_eq!(field.text(), "甲丁");
+    assert!(field.redo());
+    assert!(field.redo());
+    assert_eq!(field.text(), "甲丙丁乙");
+}
+
+/// 回退到文字的粘贴不能让输入法提交丢失，即使在组字期间收到后台结果。
+#[test]
+fn paste_preserves_ime_commit() {
+    use winit::event::Ime;
+    let (mut app, _) = text_paste_page("paste-ime.py");
+    app.clipboard.copied = Some("中".into());
+    app.paste();
+    app.on_ime(Ime::Preedit("wen".into(), Some((3, 3))));
+    app.wait_page_files(ID);
+    assert_eq!(app.ime.field_preedit, "wen");
+    app.on_ime(Ime::Commit("文".into()));
+    assert_eq!(app.focused_page_field().unwrap().field.text(), "中文");
+}
+
+/// 输入框达到上限时，拒绝的输入不能标脏或覆盖撤销记录。替换选区只截取新输入。
+#[test]
+fn field_limit_preserves_history_and_unselected_text() {
+    use crate::app::plugins::pages::MAX_FIELD_TEXT;
+    let (mut app, doc) = text_paste_page("field-limit.py");
+    let text = "字".repeat(MAX_FIELD_TEXT);
+    app.code_message(
+        ID,
+        &format!(
+            r#"{{"method":"winc/setInput","params":{{
+        "page":"list","id":"msg","value":"{text}"}}}}"#
+        ),
+    );
+    let revision = app.editor.document(doc).unwrap().revision;
+    app.insert_field_text("A");
+    app.flush_page_inputs();
+    let document = app.editor.document(doc).unwrap();
+    assert!(!document.is_dirty() && document.revision == revision);
+    assert!(
+        !app.code_fake_sent(ID)
+            .iter()
+            .any(|s| s.contains("winc/input"))
+    );
+    let field = &mut app.focused_page_field().unwrap().field;
+    field.set_caret(0, false);
+    field.set_caret("字".len(), true);
+    app.insert_field_text("AB");
+    let field = &mut app.focused_page_field().unwrap().field;
+    assert_eq!(field.text().strip_prefix('A'), text.strip_prefix('字'));
+    assert!(field.undo());
+    assert_eq!(field.text(), text);
+    assert!(field.undo());
+    assert_eq!(field.text(), "");
+}
+
+/// 回退后的界面文字和最后交给插件的文字必须一致。
+fn finish_text_paste<'a>(app: &'a mut App, expected: &str) -> &'a mut crate::field::TextField {
+    app.flush_page_inputs();
+    app.wait_page_files(ID);
+    let last = app
+        .code_fake_sent(ID)
+        .iter()
+        .rev()
+        .filter_map(|s| Json::parse(s))
+        .find(|m| m.get("method").and_then(Json::as_str) == Some("winc/input"))
+        .unwrap();
+    assert_eq!(
+        last.get("params")
+            .unwrap()
+            .get("value")
+            .and_then(Json::as_str),
+        Some(expected)
+    );
+    let field = &mut app.focused_page_field().unwrap().field;
+    assert_eq!(field.text(), expected);
+    field
+}
+
+/// 文字回退按点击的实际位置更新选区，重复字符和后续键入不能移动原来的粘贴位置。
+#[test]
+fn paste_tracks_later_edits() {
+    for (old, paste, typed, edit, added, expected, before) in [
+        ("XXX", 1..1, "", Some(2..3), "Z", "XXXZ", "XXXX"),
+        ("XXX", 1..1, "X", Some(3..4), "Z", "XXXXZ", "XXXXX"),
+        ("aXb", 1..2, "", None, "Y", "aXYb", "aXb"),
+        ("abc", 1..1, "", Some(0..1), "B", "BXbc", "aXbc"),
+        ("aa", 1..1, "", Some(0..0), "a", "aaXa", "aXa"),
+        ("abc", 1..2, "", Some(1..2), "Y", "aYc", "aXc"),
+        ("abc", 1..2, "", None, "Y", "aXYc", "aXc"),
+        ("abcd", 0..4, "", None, "Y", "XY", "X"),
+        (
+            "abcd",
+            2..2,
+            "",
+            Some(0..4),
+            "replaced",
+            "replaced",
+            "abXcd",
+        ),
+    ] {
+        let (mut app, _) = text_paste_page("paste-position.py");
+        app.insert_field_text(old);
+        let field = &mut app.focused_page_field().unwrap().field;
+        field.set_caret(paste.start, false);
+        field.set_caret(paste.end, true);
+        app.clipboard.copied = Some("X".into());
+        app.paste();
+        if !typed.is_empty() {
+            app.insert_field_text(typed);
+        }
+        if let Some(edit) = edit {
+            let field = &mut app.focused_page_field().unwrap().field;
+            field.set_caret(edit.start, false);
+            field.set_caret(edit.end, true);
+        }
+        app.insert_field_text(added);
+        let field = finish_text_paste(&mut app, expected);
+        assert!(field.undo());
+        assert_eq!(field.text(), before);
+        assert!(field.redo());
+        assert_eq!(field.text(), expected);
+    }
+}
+
+/// 数字键盘操作和退格都应在粘贴结果上执行，撤销一步后回到粘贴时的值。
+#[test]
+fn pending_paste_precedes_keyboard_edits() {
+    use winit::keyboard::{Key, NamedKey};
+    for (kind, old, end, paste, expected, pasted) in [
+        ("text", "abc", 1, "XY", "aXbc", "aXYbc"),
+        ("text", "abc", 2, "XY", "aXc", "aXYc"),
+        ("int", "1", 1, "2", "13", "12"),
+        ("float", "1", 1, ".5", "2.5", "1.5"),
+    ] {
+        let (mut app, doc) = text_paste_page("paste-key.py");
+        if kind != "text" {
+            app.code_message(
+                ID,
+                &format!(
+                    r#"{{"method":"winc/update","params":{{"page":"list","id":"msg",
+                "node":{{"type":"input","id":"msg","kind":"{kind}","images":true}}}}}}"#
+                ),
+            );
+            app.focus_page_field(doc, "msg".into());
+        }
+        app.insert_field_text(old);
+        let field = &mut app.focused_page_field().unwrap().field;
+        field.set_caret(1, false);
+        field.set_caret(end, true);
+        app.clipboard.copied = Some(paste.into());
+        app.paste();
+        if kind == "text" {
+            app.edit_field(|f| f.delete(crate::field::Unit::Char, false));
+        } else {
+            assert!(app.page_field_key(&Key::Named(NamedKey::ArrowUp), false));
+        }
+        let field = finish_text_paste(&mut app, expected);
+        assert!(field.undo());
+        assert_eq!(field.text(), pasted);
+        assert!(field.undo());
+        assert_eq!(field.text(), old);
+    }
+}
+
+/// 未决粘贴先被撤销时，取消附件不能让撤销落到前一次真实编辑上。
+#[test]
+fn undo_pending_paste_preserves_prior_input() {
+    for cancel in [false, true] {
+        let (mut app, _) = text_paste_page("paste-cancel.py");
+        app.insert_field_text("abc");
+        app.focused_page_field().unwrap().field.set_caret(1, false);
+        app.clipboard.copied = Some("XY".into());
+        app.paste();
+        app.edit_field(crate::field::TextField::undo);
+        if cancel {
+            app.code_message(
+                ID,
+                r#"{"method":"winc/update","params":{"page":"list","id":"msg",
+                "node":{"type":"input","id":"msg","images":false}}}"#,
+            );
+        }
+        let field = finish_text_paste(&mut app, "abc");
+        assert_eq!(field.redo(), !cancel);
+        if !cancel {
+            assert_eq!(field.text(), "aXYbc");
+            assert!(field.undo());
+        }
+        assert!(field.undo());
+        assert_eq!(field.text(), "");
+    }
+}
+
+/// 连续延迟粘贴与键入交错时，一步撤销只撤销最后一次键入。
+#[test]
+fn deferred_pastes_keep_undo_order() {
+    let (mut app, doc) = text_paste_page("paste-undo-order.py");
+    app.insert_field_text("abc");
+    app.focused_page_field()
+        .unwrap()
+        .field
+        .move_to_edge(true, false);
+    app.clipboard.copied = Some("X".into());
+    app.paste();
+    app.insert_field_text("Y");
+    app.clipboard.copied = Some("Z".into());
+    app.paste();
+    app.insert_field_text("W");
+    app.wait_page_files(ID);
+
+    let field = &mut app.plugin_page_mut(doc).unwrap().inputs[0].field;
+    assert_eq!(field.text(), "abcXYZW");
+    for expected in ["abcXYZ", "abcXY", "abcX", "abc"] {
+        assert!(field.undo());
+        assert_eq!(field.text(), expected);
+    }
+    for expected in ["abcX", "abcXY", "abcXYZ", "abcXYZW"] {
+        assert!(field.redo());
+        assert_eq!(field.text(), expected);
     }
 }
 
@@ -524,4 +926,53 @@ fn queued_run_cannot_move_to_local_host() {
         [messages::error_response(Json::Number(1.0), code, &reason)]
     );
     assert!(process(&mut app).jobs.is_empty());
+}
+
+/// 异步附件完成前复用控件标识时，旧控件的值不能重放给新控件。
+#[test]
+fn pending_paste_drops_change_after_control_type_replacement() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let select = r#"{"type":"select","id":"flag","options":["a","b"],"value":0}"#;
+    let slider = r#"{"type":"slider","id":"flag","min":0,"max":10,"step":1,"value":3}"#;
+    for (old, key, new, expected) in [
+        (
+            r#"{"type":"checkbox","id":"flag","value":false}"#,
+            NamedKey::Space,
+            slider,
+            None,
+        ),
+        (select, NamedKey::ArrowDown, slider, None),
+        (
+            select,
+            NamedKey::ArrowDown,
+            r#"{"type":"select","id":"flag","options":["cat","dog"],"value":0}"#,
+            None,
+        ),
+        (select, NamedKey::ArrowDown, select, Some(Json::Number(1.))),
+    ] {
+        let mut app = running();
+        let doc = file_page(&mut app, ID, "pending-control-type.py");
+        app.code_message(
+            ID,
+            &format!(
+                r#"{{"method":"winc/render","params":{{"page":"list","nodes":[
+        {{"type":"input","id":"msg","images":true}},{old}]}}}}"#
+            ),
+        );
+        app.focus_page_field(doc, "msg".into());
+        app.clipboard.copied_image = Some(vec![0x89, b'P', b'N', b'G']);
+        app.paste();
+        app.plugin_page_mut(doc).unwrap().focus = Some("flag".into());
+        app.page_key_in(doc, &Key::Named(key));
+        app.flush_page_inputs();
+        app.code_message(
+            ID,
+            &format!(
+                r#"{{"method":"winc/update","params":{{"page":"list","id":"flag","node":{new}}}}}"#
+            ),
+        );
+        app.wait_page_files(ID);
+        assert_eq!(control_change(&mut app, "flag"), expected);
+    }
 }

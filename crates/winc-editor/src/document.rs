@@ -69,6 +69,30 @@ mod tests;
 use disk::load;
 pub(crate) use winc_config::files::sync_dir;
 
+/// 保存和撤销写入时保留的文档格式。
+#[derive(Debug, Clone)]
+pub struct SaveFormat {
+    pub(crate) encoding: Encoding,
+    line_ending: LineEnding,
+    utf16_bom: bool,
+    chosen: Option<Encoding>,
+    escape_origin: Option<Arc<charset::EscapeOrigin>>,
+}
+
+impl SaveFormat {
+    /// 即使关闭文档，恢复基线也会继续持有转义原貌。
+    pub fn retained_bytes(&self) -> usize {
+        self.escape_origin
+            .as_ref()
+            .map_or(0, |origin| origin.retained_bytes())
+    }
+
+    /// 返回保存所用的编码。
+    pub fn encoding(&self) -> Encoding {
+        self.encoding
+    }
+}
+
 /// 文档的标识，在同一个 [`crate::Editor`] 内唯一。
 ///
 /// 界面按（文档、版本）缓存绘制结果，因此标识在进程内不会复用。
@@ -491,6 +515,8 @@ pub struct Document {
     pub line_ending: LineEnding,
     /// 文件的编码；保存时按它写回。
     pub encoding: Encoding,
+    /// UTF-16 文件是否原本带有字节顺序标记。
+    pub(crate) utf16_bom: bool,
     /// 从文件内容检测出的缩进；无法检测（新文件、没有缩进）时为 `None`，此时使用语言的默认值。
     pub detected_indent: Option<Indent>,
     /// `.editorconfig` 对该文件的设置，优先于检测出的缩进。
@@ -673,6 +699,7 @@ impl Document {
             brackets: None,
             line_ending: LineEnding::default(),
             encoding: Encoding::Utf8,
+            utf16_bom: false,
             detected_indent: None,
             editorconfig: FileConfig::default(),
             indent_override: None,

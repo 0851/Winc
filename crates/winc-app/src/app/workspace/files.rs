@@ -1339,47 +1339,13 @@ impl App {
             }
         };
         let name = doc.name().into_owned();
-        let revision = doc.revision;
 
         match result {
             Ok(()) => {
                 if !quiet {
                     self.flash(t!("workspace-saved", name = name));
                 }
-                self.blame_saved(id);
-                self.latex_saved(id);
-                let lost_origin = saved_as && self.forget_saved_lsp_origin(id);
-                self.lsp_saved(id);
-                self.code_document_saved(id, revision, None);
-                self.run_file_saved(id);
-                self.exclude_file_saved(id);
-                if let Some(snapshot) = self.config_snapshot(id) {
-                    self.config_checked(id, snapshot.check(), true)
-                }
-                self.snippet_file_saved(id);
-                self.theme_file_saved(id);
-                if saved_as {
-                    if let Some((other, _)) = other {
-                        self.close_documents(&[other]);
-                    }
-                    if lost_origin {
-                        self.lsp_opened(id);
-                    }
-                    let path = self.editor.document(id).and_then(|d| d.path.clone());
-                    if let (Some(ws), Some(path)) = (&mut self.editor.workspace, &path) {
-                        ws.refresh_paths(std::slice::from_ref(path));
-                    }
-                    self.picker_touched(path.into_iter().collect());
-                } else if let Some(path) = self.editor.document(id).and_then(|d| d.path.clone())
-                    && self
-                        .editor
-                        .workspace
-                        .as_ref()
-                        .is_some_and(|ws| ws.listing().metadata())
-                {
-                    self.rescan_tree_paths(std::slice::from_ref(&path));
-                }
-                self.run_plugins_after_save(id);
+                self.document_written(id, saved_as, other.map(|(id, _)| id));
                 true
             }
             // 另存为的新位置不以管理员身份重试：那是用户刚选的地方，可以换一个。
@@ -1395,6 +1361,52 @@ impl App {
                 false
             }
         }
+    }
+
+    /// 同步保存和插件事务写入成功后，统一通知文档订阅者和工作区。
+    pub(in crate::app) fn document_written(
+        &mut self,
+        id: DocumentId,
+        saved_as: bool,
+        other: Option<DocumentId>,
+    ) {
+        let Some(revision) = self.editor.document(id).map(|d| d.revision) else {
+            return;
+        };
+        self.blame_saved(id);
+        self.latex_saved(id);
+        let lost_origin = saved_as && self.forget_saved_lsp_origin(id);
+        self.lsp_saved(id);
+        self.code_document_saved(id, revision, None);
+        self.run_file_saved(id);
+        self.exclude_file_saved(id);
+        if let Some(snapshot) = self.config_snapshot(id) {
+            self.config_checked(id, snapshot.check(), true)
+        }
+        self.snippet_file_saved(id);
+        self.theme_file_saved(id);
+        if saved_as {
+            if let Some(other) = other {
+                self.close_documents(&[other]);
+            }
+            if lost_origin {
+                self.lsp_opened(id);
+            }
+            let path = self.editor.document(id).and_then(|d| d.path.clone());
+            if let (Some(ws), Some(path)) = (&mut self.editor.workspace, &path) {
+                ws.refresh_paths(std::slice::from_ref(path));
+            }
+            self.picker_touched(path.into_iter().collect());
+        } else if let Some(path) = self.editor.document(id).and_then(|d| d.path.clone())
+            && self
+                .editor
+                .workspace
+                .as_ref()
+                .is_some_and(|ws| ws.listing().metadata())
+        {
+            self.rescan_tree_paths(std::slice::from_ref(&path));
+        }
+        self.run_plugins_after_save(id);
     }
 
     /// 返回活动本地文件的父目录，作为选择目录面板的初始位置。

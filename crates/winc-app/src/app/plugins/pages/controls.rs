@@ -235,6 +235,26 @@ pub(crate) enum Widget {
 }
 
 impl Widget {
+    /// 控件重绘可以改变当前值和外观，但待发送的旧值必须仍表示同一个选项或刻度。
+    fn same_domain(&self, next: &Self) -> bool {
+        match (self, next) {
+            (Self::Check { .. }, Self::Check { .. }) => true,
+            (
+                Self::Select { kind, options, .. },
+                Self::Select {
+                    kind: other,
+                    options: new,
+                    ..
+                },
+            ) => kind == other && (Arc::ptr_eq(options, new) || options == new),
+            (Self::Slider { scale, .. }, Self::Slider { scale: other, .. }) => {
+                scale == other && self.range() == next.range()
+            }
+            (Self::Play { scale, .. }, Self::Play { scale: other, .. }) => scale == other,
+            _ => false,
+        }
+    }
+
     /// 是否有两个可分别聚焦的滑钮。
     pub(crate) fn range(&self) -> bool {
         matches!(
@@ -316,6 +336,67 @@ impl Controls {
 }
 
 impl PluginPage {
+    /// 在发布新树之前对比两棵树，事件本身不需要持有原控件或选项列表。
+    pub(in crate::app::plugins) fn keeps_change(
+        &self,
+        tree: &PageTree,
+        id: &str,
+        removed: Option<&str>,
+    ) -> bool {
+        let Some(next) = tree.find(id) else {
+            return false;
+        };
+        match &next.kind {
+            NodeKind::Control(caption, widget) => {
+                !caption.disabled && self.widget(id).is_some_and(|old| old.same_domain(widget))
+            }
+            NodeKind::Tabs {
+                accordion, titles, ..
+            } => {
+                let PageState::Ready(old) = &self.state else {
+                    return false;
+                };
+                let Some(NodeKind::Tabs {
+                    accordion: previous,
+                    titles: names,
+                    ..
+                }) = old.find(id).map(|node| &node.kind)
+                else {
+                    return false;
+                };
+                previous == accordion && (removed == Some(id) || names == titles)
+            }
+            _ => false,
+        }
+    }
+
+    /// 标签删除后，排队的选择已按剩余子项重新编号。
+    pub(in crate::app::plugins) fn accepts_change(
+        &self,
+        id: &str,
+        property: &str,
+        value: &Json,
+    ) -> bool {
+        if property != "selected" {
+            return self.widget(id).is_some();
+        }
+        let PageState::Ready(tree) = &self.state else {
+            return false;
+        };
+        let Some(NodeKind::Tabs {
+            accordion,
+            children,
+            ..
+        }) = tree.find(id).map(|n| &n.kind)
+        else {
+            return false;
+        };
+        value
+            .as_number()
+            .is_some_and(|n| n >= 0.0 && n < children.len() as f64 && n.fract() == 0.0)
+            || (matches!(value, Json::Null) && (*accordion || children.len() == 0))
+    }
+
     /// 显示在页面上的当前选项，下拉菜单关闭时没有单独的选项行。
     pub(crate) fn option_cursor(&self, id: &str) -> Option<u16> {
         let Widget::Select { kind, selected, .. } = self.widget(id)? else {

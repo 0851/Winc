@@ -336,6 +336,7 @@ pub const DIALOG_FOOTER_ACTIONS: &[&str] = &["apply"];
 /// 代码插件主进程 `main` 对象的键。
 pub const MAIN_FIELDS: &[&str] = &[
     "command",
+    "files",
     "platforms",
     "documents",
     "binaries",

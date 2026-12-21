@@ -87,7 +87,7 @@ impl EncodingReread {
     /// 读取文件并按指定编码解码（耗时与文件大小成正比，在后台线程上调用）。
     pub fn read(self) -> EncodingRead {
         EncodingRead {
-            loaded: load_as(&self.path, self.encoding, None),
+            loaded: load_as(&self.path, self.encoding, None, |_| {}),
             path: self.path,
             encoding: self.encoding,
             revision: self.revision,
@@ -282,12 +282,73 @@ impl Document {
         // 符号链接写入其指向的文件，不替换链接本身。
         let target = winc_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
         let (written, remote) = self.write_content(&target, private)?;
+        self.saved_content(written, remote);
+        Ok(())
+    }
+
+    /// 按保留的编码和转义规则应用并保存一次编辑。`observe` 依次接收保存的字节（含 BOM），
+    /// 仅保存成功时结果有效。
+    ///
+    /// # Errors
+    ///
+    /// 文档只读、状态不适合保存、编码无法表示文字或写入失败时返回错误，编辑不会计入历史。
+    pub fn save_transaction_with_format(
+        &mut self,
+        edit: Transaction,
+        target_text: &str,
+        private: bool,
+        format: &SaveFormat,
+        expected: Option<Metadata>,
+        observe: impl FnMut(&[u8]),
+    ) -> io::Result<()> {
+        if let Some(reason) = self.readonly_reason() {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, reason));
+        }
+        let (Some(path), Some(rope)) = (&self.path, self.text.rope()) else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        if self.in_provisional() || self.is_dirty() || self.in_conflict() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut next = rope.clone();
+        edit.apply(&mut next);
+        if next != target_text {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let target = winc_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
+        let (written, remote) =
+            write_rope(&target, &next, format, private, Some(&expected), observe)?;
+        if !edit.changes.is_empty() {
+            self.history.seal();
+            self.apply(edit);
+            self.history.seal();
+        }
+        self.saved_content(written, remote);
+        self.encoding = format.encoding;
+        self.line_ending = format.line_ending;
+        self.utf16_bom = format.utf16_bom;
+        self.chosen = format.chosen;
+        self.escape_origin = format.escape_origin.clone();
+        Ok(())
+    }
+
+    /// 记录保存所用的编码、换行风格和各行转义写法。
+    pub fn save_format(&self) -> SaveFormat {
+        SaveFormat {
+            encoding: self.encoding,
+            line_ending: self.line_ending,
+            utf16_bom: self.utf16_bom,
+            chosen: self.chosen,
+            escape_origin: self.escape_origin.clone(),
+        }
+    }
+
+    fn saved_content(&mut self, written: Metadata, remote: Option<PathBuf>) {
         self.history.mark_saved();
         self.source = Some(loaded::Source::new(remote.map(Arc::from), &written));
         (self.disk_mtime, self.disk_len) = (written.modified, written.len);
         self.conflict = false;
         self.deleted_on_disk = false;
-        Ok(())
     }
 
     /// 把文档的内容按当前的编码写到 `path`，文档对应的路径与保存状态不变。
@@ -311,13 +372,9 @@ impl Document {
         let bom = self.encoding == Encoding::Utf8Bom;
 
         let written = match &self.text {
-            Content::Rope(rope) => write_rope(
-                target,
-                rope,
-                self.encoding,
-                self.escape_origin.as_deref(),
-                private,
-            )?,
+            Content::Rope(rope) => {
+                write_rope(target, rope, &self.save_format(), private, None, |_| {})?
+            }
             Content::Large(large) => {
                 // 改动表中的片段引用原文件的字节范围；原文件被其他程序原地修改后，按这些范围
                 // 写出的内容是错误的。
@@ -525,6 +582,7 @@ impl Document {
             self.selection = after.clamped(self.text.end_pos());
         }
         self.encoding = loaded.encoding;
+        self.utf16_bom = loaded.utf16_bom;
         self.source = loaded.source;
         self.escape_origin = loaded.origin;
         self.line_ending = loaded.line_ending;
@@ -776,6 +834,13 @@ impl Document {
             }
             _ => encoding,
         };
+        if matches!(encoding, Encoding::Utf16Le | Encoding::Utf16Be) {
+            if self.encoding != encoding {
+                self.utf16_bom = true;
+            }
+        } else {
+            self.utf16_bom = false;
+        }
         self.encoding = encoding;
         self.chosen = self.chosen.map(|_| encoding);
         true
@@ -941,6 +1006,24 @@ impl Document {
         Self::read(path, false, None, None)
     }
 
+    /// 按上次写入时的编码重新读取，避免自动识别改变转义或无 BOM 文件的含义。
+    /// 可编辑的小文件在解码前将同一次读取的完整字节交给 `observe`。
+    pub fn read_with_encoding(
+        path: &Path,
+        encoding: Encoding,
+        observe: impl FnOnce(&[u8]),
+    ) -> Opened {
+        Opened {
+            config: editorconfig::lookup(path),
+            content: snapshot::content(
+                path,
+                false,
+                || None,
+                || load_as(path, encoding, None, observe),
+            ),
+        }
+    }
+
     /// 打开文件 `path` 的十六进制视图（会访问磁盘，在后台线程上调用）。
     pub(crate) fn read_hex(path: &Path) -> Opened {
         Opened {
@@ -1036,6 +1119,7 @@ impl Document {
         }
         self.replace_text(loaded.text, loaded.line_ending);
         self.encoding = loaded.encoding;
+        self.utf16_bom = loaded.utf16_bom;
         self.source = loaded.source;
         self.escape_origin = loaded.origin;
         self.disk_mtime = loaded.mtime;

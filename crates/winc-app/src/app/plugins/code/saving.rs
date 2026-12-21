@@ -525,10 +525,7 @@ impl App {
         to: Option<PathBuf>,
         then: Option<SavePrompt>,
     ) {
-        if self
-            .plugin_page(tab)
-            .is_some_and(|page| page.detached() && page.checkpoint.is_some())
-        {
+        if self.plugin_page(tab).is_some_and(|page| page.recoverable()) {
             self.notify_optional(
                 NoticeKind::Warning,
                 t!("plugin-page-recovery"),

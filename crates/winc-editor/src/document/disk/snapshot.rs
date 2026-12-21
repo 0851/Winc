@@ -59,6 +59,7 @@ impl Opened {
                     line_ending: LineEnding::detect(&rope),
                     text: Content::Rope(rope),
                     encoding: decoded.encoding,
+                    utf16_bom: charset::utf16_bom(bytes),
                     mtime,
                     len,
                     origin: None,

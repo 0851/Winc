@@ -589,21 +589,23 @@ impl Views {
         {
             let doc = m.doc;
             app.mark_page_unsaved(doc);
-            if let Done::Decoded(Answer::Edited(change)) = done {
-                e.complete_edit(seq, Some(change.history));
-                e.history.dirty = true;
-                e.record(change.record);
-            } else {
-                e.complete_edit(seq, None);
-                e.incomplete = true;
+            match done {
+                Done::Decoded(Answer::Edited(change)) => {
+                    e.complete_edit(seq, Some(change.history));
+                    e.history.dirty = true;
+                    e.record(change.record);
+                }
+                Done::Decoded(Answer::Rejected(_)) if !e.retrying => {
+                    e.complete_edit(seq, None);
+                }
+                // 忙碌、解码失败和重试结果不明时，保留原操作及其后的撤销记录。
+                // 已经脱离进程的页面在退出时已保存这份待确认的快照。
+                _ => return,
             }
             if let Some(page) = app.plugin_page_mut(doc)
-                && let Some(ink) = self.recovery(doc)
+                && let pages::Editing::Detached(ink) = &mut page.editing
             {
-                page.checkpoint = Some(match page.checkpoint.take() {
-                    Some(old) if page.fields_dirty => format!("{old}\n{ink}").into(),
-                    _ => ink,
-                });
+                *ink = self.recovery(doc);
             }
             return;
         }

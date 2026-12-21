@@ -1,11 +1,11 @@
 //! 页面输入框和容器接收的图片与文件：粘贴的图片、放到页面上的文件。
 
+use crate::field::{DeferredEdit, FieldValue};
 use std::io::Read;
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use super::super::code::user_files::{self, MAX_PASTED};
-use super::super::pages::{MAX_IMAGE, PageField};
+use super::super::pages::MAX_IMAGE;
 use super::*;
 use crate::app::editor::clipboard::ClipImage;
 
@@ -17,7 +17,6 @@ const MAX_PASTED_PIXELS: usize = 8_000_000;
 pub(in crate::app::plugins) struct Paste {
     images: Vec<(&'static str, Vec<u8>)>,
     large: bool,
-    fallback: Option<String>,
 }
 
 pub(in crate::app::plugins) enum Content {
@@ -25,95 +24,21 @@ pub(in crate::app::plugins) enum Content {
     Drop(Vec<PathBuf>),
 }
 
-/// 粘贴开始时的共享快照。后续键入的文字可以接在粘贴结果之后。
-#[derive(Debug)]
-pub(in crate::app::plugins) struct Position {
-    revision: u64,
-    selection: (usize, usize),
-    value: Arc<String>,
-}
-
-impl Position {
-    /// 原选区两侧必须保持不变，避免将粘贴应用到无关内容。
-    fn range(&self, value: &str) -> Option<Range<usize>> {
-        let (start, end) = self.selection;
-        if value == *self.value {
-            return Some(start..end);
-        }
-        value
-            .strip_prefix(&self.value[..start])?
-            .strip_suffix(&self.value[end..])?;
-        Some(start..start)
-    }
-}
-
-/// 经过输入框过滤和长度限制的实际插入内容。
-pub(in crate::app::plugins) struct Insertion {
-    at: Position,
-    next: Position,
-    text: Range<usize>,
-}
-
-/// 选区内的位置落在粘贴文字之后，选区外的位置随原文移动。
-fn shifted(range: &Range<usize>, len: usize, pos: usize) -> usize {
-    if pos < range.start {
-        pos
-    } else {
-        range.start + len + pos.saturating_sub(range.end)
-    }
-}
-
-impl Insertion {
-    pub(in crate::app::plugins) fn apply(&self, value: &mut Arc<String>) {
-        if let Some(range) = self.at.range(value) {
-            Arc::make_mut(value).replace_range(range, &self.next.value[self.text.clone()]);
-        }
-    }
-
-    pub(in crate::app::plugins) fn advance(&self, position: &mut Position) {
-        if let Some(range) = self.at.range(&position.value) {
-            self.apply(&mut position.value);
-            let shift = |pos| shifted(&range, self.text.len(), pos);
-            position.selection = (shift(position.selection.0), shift(position.selection.1));
-            if position.value == self.next.value {
-                position.revision = self.next.revision;
-            }
-        }
-    }
-
-    pub(in crate::app::plugins) fn initial(&self) -> Arc<String> {
-        if self.next.value.len()
-            == self.at.value.len() - (self.at.selection.1 - self.at.selection.0) + self.text.len()
-        {
-            return self.next.value.clone();
-        }
-        let mut value = self.at.value.clone();
-        self.apply(&mut value);
-        value
-    }
-}
-
-impl From<&PageField> for Position {
-    fn from(field: &PageField) -> Self {
-        Self {
-            revision: field.revision,
-            value: field.field.snapshot(),
-            selection: field.field.selection(),
-        }
-    }
-}
-
 impl App {
-    pub(in crate::app::plugins) fn paste_position(
+    pub(in crate::app::plugins) fn begin_page_paste(
         &mut self,
         doc: DocumentId,
         id: &str,
-    ) -> Option<Position> {
+        text: &str,
+    ) -> Option<DeferredEdit> {
         if self.keyboard_page() != Some(doc) || !self.ime.field_preedit.is_empty() {
             return None;
         }
-        let field = self.focused_page_field()?;
-        (field.id == id).then(|| Position::from(&*field))
+        let input = self.focused_page_field()?;
+        if input.id != id || input.language.is_some() {
+            return None;
+        }
+        input.field.begin_deferred_edit(text)
     }
 
     /// 任务已经从队列移除，继续提交时不再等待后来发起的粘贴。
@@ -122,9 +47,9 @@ impl App {
         doc: DocumentId,
         id: &str,
         content: Content,
-        position: Option<Position>,
+        position: Option<DeferredEdit>,
         mut deliver: impl FnMut(&mut Self, PageEvent),
-    ) -> Option<Insertion> {
+    ) -> Option<FieldValue> {
         match content {
             Content::Drop(paths) => {
                 if !paths.is_empty() {
@@ -140,11 +65,12 @@ impl App {
             Content::Paste(paste) => {
                 if paste.large {
                     self.notify(NoticeKind::Warning, t!("plugin-page-image-too-large"));
-                } else if paste.images.is_empty()
-                    && let Some(text) = paste.fallback
-                    && let Some(at) = position
-                {
-                    return self.insert_paste(doc, id, at, &text);
+                }
+                if let Some(edit) = position {
+                    let apply = !paste.large && paste.images.is_empty();
+                    if let Some(value) = self.finish_paste(doc, id, edit, apply) {
+                        return Some(value);
+                    }
                 }
                 for (mime, data) in paste.images {
                     deliver(
@@ -161,55 +87,36 @@ impl App {
         None
     }
 
-    fn insert_paste(
+    fn finish_paste(
         &mut self,
         doc: DocumentId,
         id: &str,
-        at: Position,
-        text: &str,
-    ) -> Option<Insertion> {
-        let composing = self.composing_page() == Some(doc);
-        let page = self.plugin_page_mut(doc)?;
-        let focused = page.focus.as_deref() == Some(id);
-        let input = page.active_inputs().find(|i| i.id == id)?;
-        let field = &mut input.field;
-        let subsequent = input.revision != at.revision;
-        if focused && composing
-            || subsequent && !input.local
-            || !subsequent && focused && field.selection() != at.selection
-        {
-            return None;
-        }
-        let range = at.range(field.text())?;
-        let (start, end) = field.selection();
-        let caret = field.caret();
-        let pending = input.changed;
-        let anchor = if caret == start { end } else { start };
-        field.set_caret(range.start, false);
-        field.set_caret(range.end, true);
-        if !field.insert(text) {
-            field.set_caret(anchor, false);
-            field.set_caret(caret, true);
-            return None;
-        }
-        self.record_field_edit(doc, Some(id));
-        self.request_redraw();
+        edit: DeferredEdit,
+        apply: bool,
+    ) -> Option<FieldValue> {
         let input = self
             .plugin_page_mut(doc)?
             .active_inputs()
             .find(|i| i.id == id)?;
-        let text = range.start..input.field.caret();
-        if subsequent {
-            let shift = |pos| shifted(&range, text.len(), pos);
-            input.field.set_caret(shift(anchor), false);
-            input.field.set_caret(shift(caret), true);
+        let before = input.revision;
+        let pending = input.changed;
+        let previous = input.field.snapshot();
+        let initial = input.field.finish_deferred_edit(edit, apply);
+        // 粘贴本身只收起选区时，随后的键入仍可能使最终文字与可见分支不同。
+        if initial.is_none() && input.field.text() == previous.as_str() {
+            self.request_redraw();
+            return None;
         }
+        self.record_field_edit(doc, Some(id));
+        let input = self
+            .plugin_page_mut(doc)?
+            .active_inputs()
+            .find(|i| i.id == id)?;
         input.changed = pending;
-        Some(Insertion {
-            at,
-            next: Position::from(&*input),
-            text,
-        })
+        let after = input.revision;
+        self.advance_page_ime(doc, before, after);
+        self.request_redraw();
+        initial
     }
 }
 
@@ -318,12 +225,9 @@ impl App {
         } else {
             self.clipboard_text()
         };
-        self.prepare_page_files(plugin, doc, id, true, move || {
+        self.prepare_page_files(plugin, doc, id, true, fallback.as_deref(), move || {
             let mut paste = Paste::default();
             paste.collect(&files, image);
-            if paste.images.is_empty() && !paste.large {
-                paste.fallback = fallback;
-            }
             Content::Paste(paste)
         });
         true
@@ -390,7 +294,7 @@ impl App {
             return;
         }
         paths.truncate(user_files::MAX_CANDIDATES);
-        self.prepare_page_files(plugin, doc, id, false, move || {
+        self.prepare_page_files(plugin, doc, id, false, None, move || {
             Content::Drop(user_files::usable(&paths))
         });
     }

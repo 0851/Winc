@@ -126,7 +126,8 @@ pub(super) enum Editing {
     #[default]
     Inactive,
     Active(Option<Arc<std::collections::HashSet<String>>>),
-    Detached,
+    /// 批注与插件报告的表单检查点各自有界，迟到的应答只更新批注部分。
+    Detached(Option<Arc<str>>),
 }
 
 impl Editing {
@@ -144,7 +145,7 @@ impl Editing {
     pub(super) fn persists(&self, id: &str, default: bool) -> bool {
         match self {
             Self::Active(ids) => ids.as_ref().map_or(default, |ids| ids.contains(id)),
-            Self::Detached => default,
+            Self::Detached(_) => default,
             Self::Inactive => false,
         }
     }
@@ -249,6 +250,14 @@ pub(crate) struct PageField {
 }
 
 impl PageField {
+    /// 只有编辑方式不变时，旧输入框的组字、按键和提交才仍适用于新节点。
+    pub(super) fn compatible(&self, tree: &PageTree) -> bool {
+        matches!(tree.find(&self.id).map(|n| &n.kind),
+            Some(NodeKind::Input { kind, multiline, language, .. })
+            if *kind == self.kind && *multiline == self.field.is_multiline()
+                && language.is_some() == self.language.is_some())
+    }
+
     /// 文字变化后使所有窗格的旧排版失效。
     pub(super) fn edited(&mut self) {
         self.revision = tree::next_revision();
@@ -265,7 +274,9 @@ impl PageField {
         language: Option<&Arc<str>>,
     ) -> Self {
         let field = if language.is_some() {
-            TextField::multiline().keeping_tabs().shared(value.clone())
+            TextField::multiline()
+                .keeping_tabs()
+                .shared(value.clone(), MAX_CODE_TEXT)
         } else {
             new_field(value.clone(), multiline, kind)
         };
@@ -292,9 +303,19 @@ fn new_field(text: Arc<String>, multiline: bool, kind: InputKind) -> TextField {
         InputKind::Int => TextField::with_filter(|c| c.is_ascii_digit() || matches!(c, '-' | '+')),
         InputKind::Float => TextField::with_filter(|c| c.is_ascii_digit() || "-+.eE".contains(c)),
     }
-    .shared(text);
+    .shared(text, MAX_FIELD_TEXT);
     field.set_caret(field.text().len(), false);
     field
+}
+
+/// 只有成功发布删除时才按剩余子项换算，普通事件和等待附件的事件使用同一规则。
+pub(super) fn remap_selection(
+    value: &mut Json,
+    (_, at, count, accordion): &(String, usize, usize, bool),
+) {
+    let selected = value.as_number().map(|n| n as u16);
+    *value = after_removal(selected, *at, *count, *accordion)
+        .map_or(Json::Null, |i| Json::Number(f64::from(i)));
 }
 
 impl PluginPage {
@@ -341,31 +362,19 @@ impl PluginPage {
         let Some(id) = self.focus.as_deref() else {
             return false;
         };
-        let Some(NodeKind::Input {
-            caption,
-            kind,
-            multiline,
-            language,
-            ..
-        }) = tree
-            .visible(id, shifted.as_ref().unwrap_or(&self.view))
-            .map(|node| &node.kind)
-        else {
-            return false;
-        };
-        !caption.disabled
-            && self.inputs.iter().any(|field| {
-                field.id == id
-                    && field.kind == *kind
-                    && field.field.is_multiline() == *multiline
-                    && field.language.is_some() == language.is_some()
-            })
+        matches!(tree.visible(id, shifted.as_ref().unwrap_or(&self.view)).map(|node| &node.kind),
+            Some(NodeKind::Input { caption, .. }) if !caption.disabled)
+            && self
+                .inputs
+                .iter()
+                .find(|field| field.id == id)
+                .is_some_and(|field| field.compatible(tree))
     }
 
     /// 事件是否修改持久内容。
     pub(super) fn edits(&self, event: &PageEvent) -> bool {
         match event {
-            PageEvent::Input { id, .. } => self.editing.persists(id, true),
+            PageEvent::Input { id, value } => value.applies() && self.editing.persists(id, true),
             PageEvent::Activate(id)
             | PageEvent::ViewClick(id, _)
             | PageEvent::Click(id)
@@ -375,21 +384,24 @@ impl PluginPage {
         }
     }
 
-    /// 删除子节点时换算尚未发出的选择。
-    pub(super) fn remap(&self, id: &str, group: &str, value: &mut Json) {
-        if let PageState::Ready(tree) = &self.state
-            && let Some((parent, at, count, accordion)) = tree.tab_removal(id)
-            && parent == group
-        {
-            let selected = value.as_number().map(|n| n as u16);
-            *value = after_removal(selected, at, count, accordion)
-                .map_or(Json::Null, |i| Json::Number(f64::from(i)));
-        }
-    }
-
     /// 页面内容是否只由本窗口保留。
     pub(super) fn detached(&self) -> bool {
-        matches!(self.editing, Editing::Detached)
+        matches!(self.editing, Editing::Detached(_))
+    }
+
+    pub(super) fn recoverable(&self) -> bool {
+        matches!(&self.editing, Editing::Detached(ink) if ink.is_some() || self.checkpoint.is_some())
+    }
+
+    /// 只在用户打开恢复内容时合并两份快照。
+    pub(in crate::app) fn recovery_text(&self) -> Option<String> {
+        let Editing::Detached(ink) = &self.editing else {
+            return None;
+        };
+        match (self.checkpoint.as_deref(), ink.as_deref()) {
+            (Some(fields), Some(ink)) => Some(format!("{fields}\n{ink}")),
+            (fields, ink) => fields.or(ink).map(str::to_owned),
+        }
     }
 
     fn live_chars(&self) -> usize {
@@ -578,7 +590,7 @@ pub(crate) enum PageEvent {
         /// 输入框标识。
         id: String,
         /// 输入框的文字。
-        value: Arc<String>,
+        value: crate::field::FieldValue,
     },
     /// 用户把文件 `paths` 放到了输入框或容器 `id` 上。
     Drop {
@@ -608,7 +620,7 @@ pub(crate) enum PageEvent {
         /// 输入框标识。
         id: String,
         /// 输入框的文字。
-        value: Arc<String>,
+        value: crate::field::FieldValue,
     },
     /// 页面标签已关闭。
     Closed,
@@ -809,7 +821,7 @@ impl PluginPages {
                 if std::mem::take(&mut input.changed) {
                     events.push(PageEvent::Input {
                         id: input.id.clone(),
-                        value: input.field.snapshot(),
+                        value: input.field.field_value(),
                     });
                 }
             }
@@ -847,6 +859,7 @@ impl PluginPages {
 
     /// 取出尚未发出的控件改动，标签已关闭的改动被丢弃。
     pub(crate) fn take_value_changes(&mut self) -> Vec<PendingChange> {
+        self.pending = !self.edited.is_empty();
         self.queued.clear();
         let changes = std::mem::take(&mut self.changes);
         (changes.into_iter())
@@ -865,8 +878,8 @@ impl PluginPages {
     /// 取出各页面输入框尚未发出的改动：（标签，插件，页面，输入框标识，文字）。
     pub(crate) fn take_changes(
         &mut self,
-    ) -> Vec<(DocumentId, String, String, String, Arc<String>)> {
-        self.pending = false;
+    ) -> Vec<(DocumentId, String, String, String, crate::field::FieldValue)> {
+        self.pending = !self.changes.is_empty();
         let mut changes = Vec::new();
         for doc in self.edited.drain() {
             let Some(page) = self
@@ -883,7 +896,7 @@ impl PluginPages {
                 .filter(|input| input.changed)
             {
                 input.changed = false;
-                let text = input.field.snapshot();
+                let text = input.field.field_value();
                 changes.push((
                     page.doc,
                     page.plugin.clone(),
@@ -896,20 +909,10 @@ impl PluginPages {
         changes
     }
 
-    /// 删除标签组的子节点前，将待发送的选择换算为删除后的序号。
-    pub(super) fn remap_selection(&mut self, plugin: &str, page: &str, tab: Option<u64>, id: &str) {
-        if self.queued.is_empty() {
-            return;
-        }
-        for (doc, group, property, value) in &mut self.changes {
-            if *property != "selected" || tab.is_some_and(|id| id != doc.0) {
-                continue;
-            }
-            let Some(open) = self.positions.get(doc).and_then(|&i| self.pages.get(i)) else {
-                continue;
-            };
-            if open.plugin == plugin && open.page == page && !open.detached() {
-                open.remap(id, group, value);
+    pub(super) fn removed(&mut self, doc: DocumentId, removal: &(String, usize, usize, bool)) {
+        for (target, group, property, value) in &mut self.changes {
+            if *target == doc && *property == "selected" && **group == removal.0 {
+                remap_selection(value, removal);
             }
         }
     }

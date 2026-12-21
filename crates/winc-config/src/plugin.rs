@@ -61,7 +61,7 @@ pub use locales::{
 };
 pub use main::{
     Arch, Binary, BinaryEntry, CompletionSpec, MAX_COMPLETION_TRIGGERS, MAX_DOCUMENT_LANGUAGES,
-    MAX_PAGE_OPENS, MAX_PAGES, MainProcess, Page, Preview,
+    MAX_PAGE_OPENS, MAX_PAGES, MainEntry, MainProcess, Page, Preview,
 };
 pub use permissions::{
     Permission, changes_program_lookup, permits, permits_direct, permits_tool, plain_program,
@@ -539,12 +539,17 @@ impl Plugin {
         keys.chain(menus).chain(buttons).chain(commands).chain(rows)
     }
 
-    /// 返回命令、列出候选值的命令和进程权限以 `${plugin:dir}/` 引用的插件内路径，相对于插件
-    /// 目录，按路径排序且不重复。
+    /// 返回主进程的相对入口和各命令、进程权限以 `${plugin:dir}/` 引用的插件内路径。
+    /// 路径相对于插件目录，按路径排序且不重复。
     ///
     /// 路径含有其他变量、不是有效的相对路径或某一段以 `.` 开头时不返回。路径可能是文件，也可能是
     /// 目录。
     pub fn command_files(&self) -> Vec<PathBuf> {
+        self.command_files_with(|_, _| {})
+    }
+
+    /// 同 `Self::command_files`，并传出入口路径和类型，供调用方核对目录入口和未打包的候选文件。
+    pub fn command_files_with(&self, mut entry: impl FnMut(&str, MainEntry)) -> Vec<PathBuf> {
         let discovered = (self
             .settings
             .iter()
@@ -556,20 +561,33 @@ impl Plugin {
         )
         .flat_map(|discover| &discover.commands);
         let mut files = BTreeSet::new();
+        let mut collect = |line: &str, shell| {
+            files.extend(plugin_files(line, shell).into_iter().map(PathBuf::from));
+        };
         for command in self.commands.iter().chain(discovered) {
-            files.extend(plugin_files(&command.run.command, command.shell));
+            collect(&command.run.command, command.shell);
             for arg in &command.run.args {
-                files.extend(plugin_files(arg, false));
+                collect(arg, false);
             }
         }
         for permission in &self.permissions {
             if let Permission::Invocation { command, args } = permission {
                 for word in std::iter::once(command).chain(args) {
-                    files.extend(plugin_files(word, false));
+                    collect(word, false);
                 }
             }
         }
-        files.into_iter().map(PathBuf::from).collect()
+        if let Some(main) = &self.main {
+            let lines = main.commands.iter().map(|(_, line)| line);
+            for line in lines.chain(main.commands.is_empty().then_some(&main.command)) {
+                files.extend(
+                    main::command_files(line, &mut entry)
+                        .into_iter()
+                        .map(PathBuf::from),
+                );
+            }
+        }
+        files.into_iter().collect()
     }
 
     /// 按界面语言 `locale` 和翻译表集合解析清单中的全部可本地化字段。

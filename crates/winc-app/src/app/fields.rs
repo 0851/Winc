@@ -94,12 +94,13 @@ impl App {
     }
 
     /// 修改当前输入框；`edit` 返回文字是否发生变化，变化时同步依赖该文字的状态。
-    pub(super) fn edit_field(&mut self, edit: impl FnOnce(&mut TextField) -> bool) {
+    pub(super) fn edit_field(&mut self, edit: impl Fn(&mut TextField) -> bool) {
         let Some(field) = self.focused_field() else {
             return;
         };
 
-        if edit(field) {
+        let (changed, deferred) = field.edit(&edit);
+        if changed {
             match self.focus {
                 Focus::Search => {
                     self.bars.search.query = self.bars.find.input.text().to_owned();
@@ -142,6 +143,8 @@ impl App {
                 }
                 _ => {}
             }
+        } else if deferred {
+            self.deferred_field_edited();
         }
 
         self.reset_blink();

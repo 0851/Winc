@@ -627,7 +627,7 @@
       "additionalProperties": false,
       "properties": {
         "command": {
-          "description": "A command line or a non-empty map of command lines by local system. An explicit system command takes precedence over default. Systems without either command cannot launch the plugin. Each must be allowed by platforms and its process permissions. Each line may contain ${plugin:dir}. Winc starts the program directly without a shell.",
+          "description": "A command line or a non-empty map of command lines by local system. An explicit system command takes precedence over default. Systems without either command cannot launch the plugin. Each must be allowed by platforms and its process permissions. Use ${plugin:dir}/main.py or another explicit path to include the script when packing, especially with interpreter options. List other required files in main.files. Winc starts the program directly without a shell.",
           "oneOf": [
             { "type": "string", "minLength": 1 },
             {
@@ -640,6 +640,12 @@
               }
             }
           ]
+        },
+        "files": {
+          "description": "Additional files to pack, such as imported modules or data files. List individual paths relative to the plugin folder. Hidden files, directories and symbolic links are excluded.",
+          "type": "array",
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/relativePath" }
         },
         "platforms": {
           "description": "Systems the process runs on.",

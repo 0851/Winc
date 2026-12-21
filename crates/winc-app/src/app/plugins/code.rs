@@ -536,6 +536,28 @@ impl App {
             }
             return;
         }
+        if let Some(doc) = tab
+            && let PageEvent::Change {
+                id,
+                property: "selected",
+                value,
+            } = &event
+            && let Some(plugins) = self.plugins.as_mut()
+            && let Some(broadcast) = plugins
+                .code
+                .running
+                .get(plugin)
+                .and_then(|p| p.broadcast.as_ref())
+            && plugins
+                .pages
+                .get(doc)
+                .is_some_and(|open| broadcast.removing(open))
+        {
+            plugins
+                .pages
+                .queue_change(doc, id.as_str().into(), "selected", value.clone());
+            return;
+        }
         self.deliver_page_event(plugin, page, tab, event);
     }
 
@@ -546,6 +568,9 @@ impl App {
         tab: Option<DocumentId>,
         event: PageEvent,
     ) {
+        if matches!(&event, PageEvent::Input { value, .. } if !value.applies()) {
+            return;
+        }
         let open = tab.and_then(|id| self.plugin_page(id));
         if open.is_some_and(|p| p.detached() || p.plugin != plugin || p.page != page)
             || (tab.is_some()
@@ -571,19 +596,8 @@ impl App {
             PageEvent::Change {
                 id,
                 property,
-                mut value,
+                value,
             } => {
-                if property == "selected"
-                    && let Some(doc) = tab
-                    && let Some(broadcast) = self
-                        .plugins
-                        .as_ref()
-                        .and_then(|p| p.code.running.get(plugin))
-                        .and_then(|process| process.broadcast.as_ref())
-                    && let Some(page) = self.plugin_page(doc)
-                {
-                    broadcast.remap(page, &id, &mut value);
-                }
                 // 定时递增也发送改动，操作权限只在手动改变控件时授予。
                 let mut params = with_tab(&[("page", page), ("id", &id), ("property", property)]);
                 if let Json::Object(fields) = &mut params {
@@ -663,6 +677,7 @@ impl App {
                     .as_mut()
                     .and_then(|p| p.code.running.get_mut(plugin))
                 {
+                    let value = value.into_text();
                     let bytes = value.capacity() + page.len() + id.len() + 256;
                     process.notify_with(bytes, Instant::now(), move || {
                         if let Json::Object(fields) = &mut params {
@@ -808,7 +823,13 @@ impl App {
 
     /// 为模拟进程设置已批准的权限。
     pub(in crate::app) fn code_fake_grants(&mut self, plugin: &str, grants: &[Permission]) {
-        self.code_fake_documents(plugin, &[]);
+        if !self
+            .plugins
+            .as_ref()
+            .is_some_and(|p| p.active.code.contains_key(plugin))
+        {
+            self.code_fake_documents(plugin, &[]);
+        }
         if let Some(code) = self
             .plugins
             .as_mut()

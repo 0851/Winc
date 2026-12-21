@@ -2,31 +2,29 @@
 
 use winit::event::KeyEvent;
 
-use super::super::pages::{MAX_CODE_TEXT, MAX_FIELD_TEXT, PageField};
+use super::super::pages::{MAX_CODE_TEXT, PageField, controls::InputKind};
 use super::*;
 use crate::app::input::keyboard::EditorKey;
 
-/// 文字超过字符数上限时去掉光标前多出的字符。
-///
-/// 先撤销刚才的修改，再把去掉多余字符后的文字作为一步修改写入，撤销记录中不留下超长的文字。
-fn clip_field(field: &mut TextField, limit: usize) {
+/// 按当前分支中的数值增减一步，保留尚未输入完整或超出范围的数值。
+fn step_number(field: &mut TextField, kind: InputKind, up: bool) -> bool {
     let text = field.text();
-    if text.len() <= limit {
-        return;
-    }
-    let excess = text.chars().count().saturating_sub(limit);
-    if excess == 0 {
-        return;
-    }
-    let caret = field.caret();
-    let start = (text[..caret].char_indices().rev())
-        .nth(excess - 1)
-        .map_or(0, |(at, _)| at);
-    let joined = format!("{}{}", &text[..start], &text[caret..]);
-    let clipped: String = joined.chars().take(limit).collect();
-    field.undo();
-    field.set_text(&clipped);
-    field.set_caret(start.min(clipped.len()), false);
+    let number = if text.is_empty() { "0" } else { text };
+    let step = if up { 1 } else { -1 };
+    let value = match kind {
+        InputKind::Int => number
+            .parse::<i64>()
+            .ok()
+            .and_then(|n| n.checked_add(step))
+            .map(|n| n.to_string()),
+        InputKind::Float => number
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite())
+            .map(|n| (n + step as f64).to_string()),
+        _ => return false,
+    };
+    value.is_some_and(|value| value != field.text() && field.rewrite(&value))
 }
 
 /// 在选区起点换行，延续该行在插入点之前的缩进。
@@ -271,31 +269,11 @@ impl App {
         let code = input.language.is_some();
         let multiline = input.field.is_multiline();
         match key {
-            Key::Named(dir @ (NamedKey::ArrowUp | NamedKey::ArrowDown)) if !cmd => {
-                use super::super::pages::controls::InputKind;
-                let up = *dir == NamedKey::ArrowUp;
-                let text = input.field.text();
-                let number = if text.is_empty() { "0" } else { text };
-                let value = match input.kind {
-                    InputKind::Int => number
-                        .parse::<i64>()
-                        .ok()
-                        .and_then(|n| n.checked_add(if up { 1 } else { -1 }))
-                        .map(|n| n.to_string()),
-                    InputKind::Float => number
-                        .parse::<f64>()
-                        .ok()
-                        .filter(|n| n.is_finite())
-                        .map(|n| (n + if up { 1.0 } else { -1.0 }).to_string()),
-                    _ => return false,
-                };
-                // 保留尚未输入完整或超出范围的数值。
-                let Some(value) = value.filter(|value| value != text) else {
-                    return true;
-                };
-                input.field.set_text(&value);
-                input.field.set_caret(value.len(), false);
-                self.page_field_edited();
+            Key::Named(dir @ (NamedKey::ArrowUp | NamedKey::ArrowDown))
+                if !cmd && matches!(input.kind, InputKind::Int | InputKind::Float) =>
+            {
+                let kind = input.kind;
+                self.edit_field(|field| step_number(field, kind, *dir == NamedKey::ArrowUp));
             }
             Key::Named(NamedKey::Tab) if code && !cmd => {
                 self.edit_field(|field| indent_lines(field, shift));
@@ -378,7 +356,21 @@ impl App {
         self.edit_field(|field| field.insert(text));
     }
 
-    /// 记下输入框的改动，留待合并发送。普通输入框按字符数截取。
+    /// 例如在空框粘贴后立刻撤销，只有文字分支发生了编辑。图片成功时不能标脏或发空输入。
+    pub(in crate::app) fn deferred_field_edited(&mut self) {
+        let Some(doc) = self.keyboard_page() else {
+            return;
+        };
+        let Some(input) = self.focused_page_field().filter(|i| !i.changed) else {
+            return;
+        };
+        let id = input.id.clone();
+        let mut value = input.field.field_value();
+        value.deferred_only = true;
+        self.send_page_event(doc, PageEvent::Input { id, value });
+    }
+
+    /// 记下输入框的改动，留待合并发送。
     pub(in crate::app) fn page_field_edited(&mut self) {
         let Some(doc) = self.keyboard_page() else {
             return;
@@ -386,7 +378,6 @@ impl App {
         if self.ink_typing(doc)
             && let Some(i) = self.ink_input(doc)
         {
-            clip_field(&mut i.field, MAX_FIELD_TEXT);
             i.edited();
             if let Some(page) = self.plugin_page_mut(doc) {
                 page.local_revision += 1
@@ -411,9 +402,6 @@ impl App {
         };
         let input = &mut **input;
         input.edited();
-        if input.language.is_none() {
-            clip_field(&mut input.field, MAX_FIELD_TEXT);
-        }
         let chars = input.field.text().chars().count();
         let old = std::mem::replace(&mut input.chars, chars);
         input.changed = true;
@@ -439,12 +427,20 @@ impl App {
             return;
         };
         let values = plugins.pages.take_value_changes();
+        self.flush_page_fields();
+        for (doc, plugin, page, event) in values {
+            self.page_tab_event(&plugin, &page, Some(doc), event);
+        }
+    }
+
+    /// 删除子节点前先收齐文字，控件索引要等发布时才能确定。
+    pub(in crate::app::plugins) fn flush_page_fields(&mut self) {
+        let Some(plugins) = (self.plugins.as_mut()).filter(|plugins| plugins.pages.pending) else {
+            return;
+        };
         let changes = plugins.pages.take_changes();
         for (doc, plugin, page, id, value) in changes {
             self.page_tab_event(&plugin, &page, Some(doc), PageEvent::Input { id, value });
-        }
-        for (doc, plugin, page, event) in values {
-            self.page_tab_event(&plugin, &page, Some(doc), event);
         }
     }
 
@@ -458,7 +454,7 @@ impl App {
         };
         let event = PageEvent::Submit {
             id: input.id.clone(),
-            value: input.field.snapshot(),
+            value: input.field.field_value(),
         };
         self.send_page_event(doc, event);
     }

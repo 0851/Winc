@@ -43,7 +43,7 @@ pub(super) enum Failure {
 
 impl Failure {
     /// 应答中的错误码。
-    fn code(&self) -> i32 {
+    pub(super) fn code(&self) -> i32 {
         match self {
             Self::Params(_) => messages::INVALID_PARAMS,
             Self::TooLarge => DOCUMENT_TOO_LARGE,
@@ -57,7 +57,7 @@ impl Failure {
     }
 
     /// 写入输出记录和应答的说明。
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         match self {
             Self::Params(reason) => reason.text(),
             Self::TooLarge => t!("plugin-log-code-document-too-large").to_owned(),
@@ -120,6 +120,44 @@ pub(super) fn offset(text: &impl Lines, at: Position) -> Option<usize> {
     Some(text.line_start(line) + at.column - 1)
 }
 
+/// 快照保留的索引与实际输出按较大者计入发送队列。
+pub(super) fn snapshot_bytes(content: &Content, with_text: bool) -> Result<usize, Failure> {
+    let bytes = match content {
+        Content::Rope(text) => text.len_bytes() as u64,
+        Content::Large(text) => {
+            let held = text.held_bytes() as u64;
+            if with_text && held <= PLUGIN_TEXT_LIMIT as u64 {
+                held.max(content.byte_len(0, content.end_pos()))
+            } else {
+                held
+            }
+        }
+    };
+    if bytes > PLUGIN_TEXT_LIMIT as u64 {
+        return Err(Failure::TooLarge);
+    }
+    Ok(bytes as usize)
+}
+
+/// 共享编辑器版本，在写入线程展开全文，避免在窗口线程复制文字。
+pub(super) fn snapshot(content: &Content) -> Result<Content, Failure> {
+    Ok(match content {
+        Content::Rope(text) => Content::Rope(text.clone()),
+        Content::Large(text) => {
+            Content::Large(Box::new(text.try_clone().map_err(|_| Failure::Changed)?))
+        }
+    })
+}
+
+pub(super) fn full_text(content: &Content) -> String {
+    let Some(rope) = content.rope() else {
+        return content.substring(0, content.end_pos());
+    };
+    let mut text = String::with_capacity(rope.len_bytes());
+    text.extend(rope.chunks());
+    text
+}
+
 /// 全文及其选区取自同一版本，交给写入线程换算位置并编码。
 struct Snapshot {
     content: Content,
@@ -180,7 +218,7 @@ impl App {
                                     selection_fields(content, snapshot.selections.into_iter()),
                                 );
                                 if snapshot.with_text {
-                                    let text = content.substring(0, content.end_pos());
+                                    let text = full_text(content);
                                     fields.insert("text".into(), Json::String(text));
                                 }
                             }
@@ -265,22 +303,10 @@ impl App {
         let Some(doc) = self.code_document() else {
             return Ok(overhead);
         };
-        let held = match doc.text() {
-            Content::Large(text) => text.held_bytes(),
-            Content::Rope(text) => text.len_bytes(),
-        };
-        if held > PLUGIN_TEXT_LIMIT {
-            return Err(Failure::TooLarge);
-        }
-        let text = if with_text {
-            doc.text().byte_len(0, doc.text().end_pos())
-        } else {
-            0
-        };
         let cost = overhead
-            + held.max(text.min(PLUGIN_TEXT_LIMIT as u64) as usize)
+            + snapshot_bytes(doc.text(), with_text)?
             + (doc.extra_selections().len() + 1) * 128;
-        if text > PLUGIN_TEXT_LIMIT as u64 || cost > Peer::<messages::Parsed>::OUTBOX_LIMITS.1 {
+        if cost > Peer::<messages::Parsed>::OUTBOX_LIMITS.1 {
             return Err(Failure::TooLarge);
         }
         Ok(cost)
@@ -310,12 +336,7 @@ impl App {
         let fields = describe(doc);
         let selections =
             std::iter::once(doc.selection).chain(doc.extra_selections().iter().copied());
-        let content = match doc.text() {
-            Content::Rope(text) => Content::Rope(text.clone()),
-            Content::Large(text) => {
-                Content::Large(Box::new(text.try_clone().map_err(|_| Failure::Changed)?))
-            }
-        };
+        let content = snapshot(doc.text())?;
         let snapshot = Snapshot {
             content,
             selections: selections.collect(),
@@ -382,12 +403,13 @@ impl App {
         if (edits.windows(2)).any(|pair| pair[1].0.start < pair[0].0.end) {
             return Err(Failure::Params(Reason::EditsOverlap));
         }
-        let Some(changes) = changes(content, &edits) else {
-            return Ok(Json::object([("applied", Json::Bool(true))]));
-        };
+        let changes = changes(content, &edits);
         if !receipt.valid() {
             return Err(Failure::Changed);
         }
+        let Some(changes) = changes else {
+            return Ok(Json::object([("applied", Json::Bool(true))]));
+        };
         process.edit_grant = None;
         let Some(doc) = self.editor.document_mut(id) else {
             return Err(Failure::Changed);
@@ -418,21 +440,21 @@ impl App {
 /// 把按位置排好、互不重叠的修改 `edits` 转成依次应用的 [`Change`]：每一处的起点计入之前各处
 /// 修改引起的位移。没有修改时为 `None`。
 fn changes(text: &impl Lines, edits: &[(Range<usize>, &str)]) -> Option<Vec<Change>> {
-    if edits.is_empty() {
-        return None;
-    }
     let mut shift = 0isize;
     let changes = (edits.iter())
-        .map(|(range, inserted)| {
+        .filter_map(|(range, inserted)| {
             let removed = text.substring(range.start, range.end);
+            if removed == *inserted {
+                return None;
+            }
             let start = range.start.saturating_add_signed(shift);
             shift += inserted.chars().count() as isize - (range.end - range.start) as isize;
-            Change {
+            Some(Change {
                 start,
                 removed,
                 inserted: (*inserted).to_owned(),
-            }
+            })
         })
-        .collect();
-    Some(changes)
+        .collect::<Vec<_>>();
+    (!changes.is_empty()).then_some(changes)
 }

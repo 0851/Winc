@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
 use super::*;
-use crate::app::plugins::page_input::images::{Content, Insertion, Position};
+use crate::app::plugins::page_input::images::Content;
 use crate::app::plugins::pages::{PageAction, PluginPage};
+use crate::field::DeferredEdit;
 
 /// 一次放下或一次选择最多交给插件的文件数。
 pub(in crate::app::plugins) const MAX_PATHS: usize = 32;
@@ -37,7 +38,7 @@ pub(super) struct Batch {
     doc: Option<DocumentId>,
     id: String,
     paste: bool,
-    position: Option<Position>,
+    position: Option<DeferredEdit>,
     after: Vec<PageEvent>,
     result: Receiver<Content>,
 }
@@ -78,9 +79,57 @@ impl UserFiles {
         }
     }
 
-    /// 页面重绘后即使复用标识也不能重放已失效的动作。
-    pub(super) fn reconcile(&mut self, page: &PluginPage) {
+    /// 只在实际发布时淘汰语义变化的控件，拒绝或推迟的页面更新不影响队列。
+    pub(super) fn replacing(
+        &mut self,
+        page: &PluginPage,
+        next: &pages::PageTree,
+        removal: Option<&(String, usize, usize, bool)>,
+    ) {
+        let compatible = |id: &str| {
+            page.inputs
+                .iter()
+                .find(|s| s.id == id)
+                .and_then(|s| s.active())
+                .is_some_and(|field| field.compatible(next))
+        };
         for batch in self.pending.iter_mut().filter(|b| b.doc == Some(page.doc)) {
+            if batch.paste && !compatible(&batch.id) {
+                batch.id.clear();
+                batch.position = None;
+            }
+            batch.after.retain_mut(|event| match event {
+                PageEvent::Change { id, property, value } => {
+                    if let Some(r) = removal.filter(|r| *property == "selected" && r.0 == *id) {
+                        pages::remap_selection(value, r);
+                    }
+                    page.keeps_change(next, id, removal.map(|r| r.0.as_str()))
+                }
+                PageEvent::Submit { id, .. } => compatible(id),
+                PageEvent::Key { id, key } => compatible(id)
+                    && matches!(next.find(id).map(|n| &n.kind), Some(pages::NodeKind::Input { keys, .. }) if keys.has(key)),
+                PageEvent::Input { id, value } if !compatible(id) => {
+                    // 普通输入框切换行模式时沿用本地文字，和 sync_fields 同步替换换行符。
+                    let Some(pages::NodeKind::Input { multiline, language, .. }) = next.find(id).map(|n| &n.kind) else {
+                        return false;
+                    };
+                    if !value.applies() || language.is_some() || !page.inputs.iter().any(|s| s.id == *id && s.language.is_none()) {
+                        return false;
+                    }
+                    if !multiline {
+                        *value = Arc::new(value.text.replace('\n', " ")).into();
+                    }
+                    true
+                }
+                _ => true,
+            });
+        }
+    }
+
+    /// 页面重绘后即使复用标识也不能重放已失效的动作。
+    pub(super) fn reconcile(&mut self, page: &mut PluginPage) {
+        let doc = page.doc;
+        for batch in self.pending.iter_mut().filter(|b| b.doc == Some(doc)) {
             batch.validate(page);
         }
     }
@@ -90,6 +139,8 @@ impl UserFiles {
         if !matches!(
             event,
             PageEvent::Click(_)
+                | PageEvent::Change { .. }
+                | PageEvent::ViewClick(..)
                 | PageEvent::Activate(_)
                 | PageEvent::ClickUrl(_)
                 | PageEvent::Submit { .. }
@@ -124,38 +175,70 @@ impl UserFiles {
 
 impl Batch {
     /// 隐藏或禁用附件目标只取消附件和相关动作，保留仍在页面上的普通输入。
-    fn validate(&mut self, page: &PluginPage) {
+    fn validate(&mut self, page: &mut PluginPage) {
         let invalidated = !self.id.is_empty() && !page.accepts_files(&self.id, self.paste);
-        if invalidated {
-            self.id.clear();
-            self.position = None;
-        }
         self.after.retain(|event| match event {
             PageEvent::Input { id, .. } => page
                 .inputs
                 .iter()
                 .any(|i| i.id == *id && i.active().is_some()),
             PageEvent::Submit { id, .. } | PageEvent::Key { id, .. } => {
-                !invalidated && matches!(page.action_of(id), Some(PageAction::Field))
+                (!invalidated || *id != self.id)
+                    && matches!(page.action_of(id), Some(PageAction::Field))
             }
+            PageEvent::Change {
+                id,
+                property,
+                value,
+            } => page.accepts_change(id, property, value),
             _ => !invalidated && page.accepts_action(event),
         });
+        if invalidated {
+            if self.position.is_some()
+                && let Some(input) = page.active_inputs().find(|i| i.id == self.id)
+            {
+                input.field.cancel_deferred_edits();
+            }
+            self.id.clear();
+            self.position = None;
+        }
         if self.id.is_empty() && self.after.is_empty() {
             self.doc = None;
         }
     }
 
     /// 两次动作之间，每个输入框只保留最后一份文字快照。
-    pub(super) fn push(&mut self, event: PageEvent) -> bool {
-        if let PageEvent::Input { id, .. } = &event {
-            let mut tail = self
+    pub(super) fn push(&mut self, mut event: PageEvent) -> bool {
+        let value = |e: &PageEvent| matches!(e, PageEvent::Input { .. } | PageEvent::Change { .. });
+        if value(&event) {
+            let same = |e: &PageEvent| match (e, &event) {
+                (PageEvent::Input { id, .. }, PageEvent::Input { id: key, .. }) => id == key,
+                (
+                    PageEvent::Change { id, property, .. },
+                    PageEvent::Change {
+                        id: key,
+                        property: name,
+                        ..
+                    },
+                ) => id == key && property == name,
+                _ => false,
+            };
+            if let Some(old) = self
                 .after
                 .iter_mut()
                 .rev()
-                .take_while(|e| matches!(e, PageEvent::Input { .. }));
-            if let Some(old) =
-                tail.find(|e| matches!(e, PageEvent::Input { id: key, .. } if key == id))
+                .take_while(|e| value(e))
+                .find(|e| same(e))
             {
+                if let (
+                    PageEvent::Input {
+                        value: previous, ..
+                    },
+                    PageEvent::Input { value, .. },
+                ) = (&*old, &mut event)
+                {
+                    value.deferred_only &= previous.deferred_only;
+                }
                 *old = event;
                 return true;
             }
@@ -164,23 +247,6 @@ impl Batch {
         }
         self.after.push(event);
         true
-    }
-
-    /// 文字回退只修改同一输入框的后续粘贴和快照。
-    fn inserted(&mut self, id: &str, insertion: &Insertion) {
-        if self.id == id
-            && let Some(position) = &mut self.position
-        {
-            insertion.advance(position);
-        }
-        for event in &mut self.after {
-            if let PageEvent::Submit { id: key, value } | PageEvent::Input { id: key, value } =
-                event
-                && key == id
-            {
-                insertion.apply(value);
-            }
-        }
     }
 }
 
@@ -210,14 +276,11 @@ impl App {
         doc: DocumentId,
         id: String,
         paste: bool,
+        fallback: Option<&str>,
         work: impl FnOnce() -> Content + Send + 'static,
     ) {
         self.flush_page_inputs();
-        let position = if paste {
-            self.paste_position(doc, &id)
-        } else {
-            None
-        };
+        let position = fallback.and_then(|text| self.begin_page_paste(doc, &id, text));
         let Some(process) = self
             .plugins
             .as_mut()
@@ -289,6 +352,23 @@ impl App {
             let Some(next) = process.files.pending.front() else {
                 break;
             };
+            // 分批发布期间，附件完成也不能让同一批的选择抢在删除判定之前发出。
+            if process
+                .broadcast
+                .as_ref()
+                .is_some_and(|b| b.removing_from(next.doc))
+                && next.after.iter().any(|event| {
+                    matches!(
+                        event,
+                        PageEvent::Change {
+                            property: "selected",
+                            ..
+                        }
+                    )
+                })
+            {
+                break;
+            }
             let result = next.result.try_recv();
             if matches!(result, Err(mpsc::TryRecvError::Empty)) {
                 break;
@@ -300,7 +380,7 @@ impl App {
                 continue;
             };
             let Some(page) = self
-                .plugin_page(doc)
+                .plugin_page_mut(doc)
                 .filter(|page| page.plugin == plugin && !page.detached())
             else {
                 continue;
@@ -311,32 +391,17 @@ impl App {
                 |app: &mut App, event| app.deliver_page_event(plugin, &name, Some(doc), event);
             if !batch.id.is_empty()
                 && let Ok(content) = result
-                && let Some(insertion) =
+                && let Some(value) =
                     self.finish_page_files(doc, &batch.id, content, batch.position.take(), deliver)
+                && !matches!(batch.after.first(), Some(PageEvent::Input { id, .. }) if id == &batch.id)
             {
-                let id = std::mem::take(&mut batch.id);
-                batch.inserted(&id, &insertion);
-                if let Some(process) = self
-                    .plugins
-                    .as_mut()
-                    .and_then(|p| p.code.running.get_mut(plugin))
-                {
-                    for later in &mut process.files.pending {
-                        if later.doc == Some(doc) {
-                            later.inserted(&id, &insertion);
-                        }
-                    }
-                }
-                if !matches!(batch.after.first(), Some(PageEvent::Input { id: key, .. }) if key == &id)
-                {
-                    deliver(
-                        self,
-                        PageEvent::Input {
-                            id,
-                            value: insertion.initial(),
-                        },
-                    );
-                }
+                deliver(
+                    self,
+                    PageEvent::Input {
+                        id: batch.id,
+                        value,
+                    },
+                );
             }
             for event in batch.after {
                 deliver(self, event);

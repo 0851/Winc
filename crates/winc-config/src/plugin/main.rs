@@ -3,6 +3,7 @@
 mod binaries;
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use crate::{Json, split_tool_command};
 
@@ -40,6 +41,8 @@ pub struct MainProcess {
     pub command: String,
     /// 各系统的独立启动命令，使用通用命令时为空。
     pub commands: Vec<(Platform, String)>,
+    /// 随主进程打包的其他文件。仅明确列出的相对路径，不递归收集目录。
+    pub files: Vec<PathBuf>,
     /// 进程可运行的系统。
     pub platforms: Platforms,
     /// 进程跟踪的文本文档的语言标识，`*` 表示所有语言。为空时不跟踪文档。
@@ -172,6 +175,7 @@ impl MainProcess {
         Ok(Self {
             command,
             commands,
+            files: read_files(item).map_err(|issue| issue.at("files"))?,
             platforms,
             documents,
             binaries,
@@ -186,6 +190,32 @@ impl MainProcess {
             .find(|(platform, each, _)| *platform == Platform::LOCAL && *each == arch)
             .map(|(_, _, binary)| binary)
     }
+}
+
+/// 显式列出脚本依赖，不通过执行命令或扫描整个目录来推测。
+fn read_files(item: &Json) -> Result<Vec<PathBuf>, Issue> {
+    const MAX_FILES: usize = 256;
+    let Some(value) = item.get("files") else {
+        return Ok(Vec::new());
+    };
+    let items = value.as_array().ok_or(Reason::Type(Expected::Strings))?;
+    if items.len() > MAX_FILES {
+        return Err(Reason::TooMany(MAX_FILES).into());
+    }
+    let mut files = BTreeSet::new();
+    for (index, value) in items.iter().enumerate() {
+        let path = super::plugin_path(value).map_err(|i| i.index(index))?;
+        if path
+            .iter()
+            .any(|part| part.to_string_lossy().starts_with('.'))
+        {
+            return Err(
+                Issue::from(Reason::BadPath(path.to_string_lossy().into_owned())).index(index),
+            );
+        }
+        files.insert(path);
+    }
+    Ok(files.into_iter().collect())
 }
 
 /// 读取 `main.documents`：语言标识或 `*` 组成的数组，重复的项只保留一次。没有时为空。
@@ -258,6 +288,193 @@ fn read_triggers(value: &Json) -> Result<Vec<String>, Issue> {
         }
     }
     Ok(triggers)
+}
+
+/// 主进程入口的打包方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MainEntry {
+    /// 普通文件。
+    File,
+    /// Python 也可以从目录里的 __main__.py 启动。
+    Python,
+    /// 未识别的选项后有相对文件名。仅用于提示作者，不能据此打包。
+    Uncertain,
+}
+
+/// 与启动时一样先拆词，带空格的路径和后面的参数不会混在一起。
+pub(super) fn command_files(line: &str, entry: &mut dyn FnMut(&str, MainEntry)) -> Vec<String> {
+    let words = split_tool_command(line, None).unwrap_or_default();
+    let mut files = Vec::new();
+    if let Some((path, kind)) = relative_entry(&words) {
+        entry(path, kind);
+        if path != "." && kind != MainEntry::Uncertain {
+            files.push(path.to_owned());
+        }
+    }
+    for word in words {
+        for path in super::variables::plugin_files(&word, false) {
+            if files.first().is_none_or(|entry| entry != path) {
+                files.push(path.to_owned());
+            }
+        }
+    }
+    files
+}
+
+/// 主进程以插件目录为工作目录。只推断相对程序路径和解释器的脚本入口，其他参数须用
+/// `${plugin:dir}/` 显式引用文件，避免把同名的本地文件意外发布。
+fn relative_entry(words: &[String]) -> Option<(&str, MainEntry)> {
+    let (program, args) = words.split_first()?;
+    let mut kind = MainEntry::File;
+    let entry = if program.contains('/') && !program.starts_with(['/', '~', '$']) {
+        program.as_str()
+    } else {
+        let name = program.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+        let name = name.strip_suffix(".exe").unwrap_or(&name);
+        let args = args.iter().map(String::as_str);
+        let name = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+        match name {
+            "python" | "pythonw" | "py" => {
+                kind = MainEntry::Python;
+                python_script(args)?
+            }
+            "node" | "nodejs" | "ruby" | "lua" | "perl" | "php" | "sh" | "bash" => {
+                script(name, args, &mut kind)?
+            }
+            _ => return None,
+        }
+    };
+    if matches!(
+        entry,
+        "." | "./" | "${plugin:dir}" | "${plugin:dir}/" | "${plugin:dir}/."
+    ) {
+        return Some((".", kind));
+    }
+    let path = entry
+        .strip_prefix("${plugin:dir}/")
+        .unwrap_or(entry)
+        .trim_start_matches("./")
+        .trim_end_matches('/');
+    if path.starts_with(['-', '~'])
+        || path.contains("${")
+        || path.split('/').any(|part| part.starts_with('.'))
+    {
+        return None;
+    }
+    super::relative_path(path).map(|_| (path, kind))
+}
+
+/// 只跳过含义明确的解释器开关和选项值。遇到内联代码、标准输入或未知选项就停止，
+/// 不把代码字符串、模块名和普通参数猜成要发布的文件。
+fn script<'a>(
+    name: &str,
+    mut args: impl Iterator<Item = &'a str>,
+    kind: &mut MainEntry,
+) -> Option<&'a str> {
+    loop {
+        let arg = args.next()?;
+        if arg == "--" {
+            return args.next();
+        }
+        if !arg.starts_with('-') {
+            return Some(arg);
+        }
+        match (name, arg) {
+            (
+                "node" | "nodejs",
+                "--no-warnings"
+                | "--trace-warnings"
+                | "--trace-uncaught"
+                | "--no-addons"
+                | "--enable-source-maps"
+                | "--no-deprecation"
+                | "--trace-deprecation"
+                | "--experimental-modules"
+                | "--experimental-strip-types"
+                | "--use-strict",
+            ) => {}
+            (
+                "node" | "nodejs",
+                "-r"
+                | "--require"
+                | "--import"
+                | "--loader"
+                | "--experimental-loader"
+                | "--conditions",
+            )
+            | ("sh" | "bash", "-o" | "-O" | "--rcfile" | "--init-file")
+            | ("ruby" | "perl", "-I")
+            | ("ruby", "-r")
+            | ("php", "-c" | "-d")
+            | ("lua", "-l") => {
+                args.next()?;
+            }
+            ("bash", "--noprofile" | "--norc" | "--posix")
+            | ("ruby", "--disable-gems")
+            | ("php", "-n" | "-q")
+            | ("lua", "-E") => {}
+            ("php", "-f") => return args.next(),
+            ("sh" | "bash", flags) if flags.len() > 1 => {
+                // 合并的短选项以 o 结尾时，下一项是选项名，例如 -Eeuo pipefail。
+                let flags = &flags[1..];
+                let simple = flags.strip_suffix('o').unwrap_or(flags);
+                if !simple.chars().all(|c| "aefhkmnptuvxBEHPT".contains(c)) {
+                    return None;
+                }
+                if simple != flags {
+                    args.next()?;
+                }
+            }
+            ("ruby" | "perl", "-w" | "-W" | "-T") => {}
+            ("ruby" | "perl", flag) if flag.starts_with("-I") => {}
+            (_, option) if option.starts_with("--") => {
+                let flag = option.split_once('=').map_or(option, |(flag, _)| flag);
+                if matches!(
+                    flag,
+                    "--eval" | "--print" | "--run" | "--test" | "--execute"
+                ) {
+                    return None;
+                }
+                // Node 的 --key=value 已包含选项值。其他未知选项后的文件只供检查时提示。
+                if flag == option || !matches!(name, "node" | "nodejs") {
+                    *kind = MainEntry::Uncertain;
+                    return args.next().filter(|arg| !arg.starts_with('-'));
+                }
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// Python 允许合并短选项。-W 和 -X 的值可以紧随选项或独立成词，-c 和 -m 没有脚本路径。
+fn python_script<'a>(mut args: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    loop {
+        let word = args.next()?;
+        match word {
+            "--" => return args.next(),
+            "--check-hash-based-pycs" => {
+                args.next()?;
+            }
+            "-" => return None,
+            _ if word.starts_with('-') => {
+                let mut flags = word[1..].chars();
+                while let Some(flag) = flags.next() {
+                    match flag {
+                        'W' | 'X' => {
+                            if flags.as_str().is_empty() {
+                                args.next()?;
+                            }
+                            break;
+                        }
+                        'b' | 'B' | 'd' | 'E' | 'i' | 'I' | 'O' | 'P' | 'q' | 'R' | 's' | 'S'
+                        | 'u' | 'v' | 'x' => {}
+                        _ => return None,
+                    }
+                }
+            }
+            _ => return Some(word),
+        }
+    }
 }
 
 /// 检查主进程命令只引用 `${plugin:dir}`，且权限覆盖它直接启动的程序和参数。

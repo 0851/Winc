@@ -63,6 +63,10 @@ impl Identity {
     pub(super) fn matches(&self, doc: &Document) -> bool {
         doc.file_source() == Some((&self.path, self.inode))
     }
+
+    pub(super) fn same_path(&self, other: &Self) -> bool {
+        self.path == other.path
+    }
 }
 
 /// 仅在核对期间持有位置与进程所属的连接。

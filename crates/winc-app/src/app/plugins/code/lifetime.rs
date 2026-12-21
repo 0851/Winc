@@ -112,13 +112,15 @@ impl App {
                     || plugins.code.saving.iter().any(|p| p.tab == page.doc)
             }) {
                 self.editor.documents[index].history.mark_unsaved();
-                page.editing = Editing::Detached;
-                if page.checkpoint.is_none() {
-                    page.checkpoint = plugins
+                page.editing = Editing::Detached(
+                    plugins
                         .code
                         .views
                         .as_ref()
-                        .and_then(|v| v.recovery(page.doc));
+                        .and_then(|v| v.recovery(page.doc)),
+                );
+                for input in page.active_inputs() {
+                    input.field.cancel_deferred_edits();
                 }
                 for state in page.view.anims.values_mut() {
                     state.playing = false;

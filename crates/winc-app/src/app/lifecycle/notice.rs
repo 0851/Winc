@@ -516,11 +516,8 @@ impl App {
                 self.confirm_revert(doc, view, nonce)
             }
             NoticeAction::RecoverPage(id) => {
-                if let Some(text) = self
-                    .plugin_page(id)
-                    .and_then(|page| page.checkpoint.as_ref())
-                {
-                    self.new_file_with_text(text.to_string(), None);
+                if let Some(text) = self.plugin_page(id).and_then(|page| page.recovery_text()) {
+                    self.new_file_with_text(text, None);
                 }
             }
             NoticeAction::PluginLog(plugin) => self.show_plugin_log(&plugin),

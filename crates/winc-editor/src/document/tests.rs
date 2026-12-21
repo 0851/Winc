@@ -230,6 +230,19 @@ fn other_encodings_open_edit_and_save_back() {
 }
 
 #[test]
+fn switching_to_utf16_uses_a_bom() {
+    let dir = scratch("utf16-selection");
+    let path = dir.join("text.txt");
+    fs::write(&path, "Hello 中文\n").unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    assert!(doc.set_save_encoding(Encoding::Utf16Le));
+    doc.save().unwrap();
+    let bytes = fs::read(&path).unwrap();
+    assert!(bytes.starts_with(&[0xff, 0xfe]));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_file_deleted_on_disk_is_not_saved_quietly() {
     let dir = scratch("deleted");
     let path = dir.join("a.txt");

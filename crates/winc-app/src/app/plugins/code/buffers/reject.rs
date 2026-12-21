@@ -14,23 +14,32 @@ impl App {
         key: &PathBuf,
         resolved: Resolved,
     ) -> Result<(), Failure> {
-        let Some(baseline) = self
+        let Some((saved, text, format)) = self
             .plugins
             .as_ref()
             .and_then(|p| p.code.changes.get(plugin))
             .and_then(|changes| changes.get(key))
+            .map(|baseline| {
+                (
+                    baseline.saved,
+                    baseline.text.clone(),
+                    baseline.format.clone(),
+                )
+            })
         else {
             return Ok(());
         };
-        let open = self
-            .editor
-            .documents
-            .iter()
-            .find(|doc| doc.path.as_ref() == Some(key));
-        resolved.check(key, baseline.saved, open)?;
-        match baseline.text.clone() {
-            Some(text) => self.write_buffer(plugin, resolved, &text, None)?,
-            None => self.remove_created(key, open.map(|doc| doc.id))?,
+        if let Some(text) = text {
+            self.write_buffer(plugin, resolved, text, None, format.as_ref())?;
+        } else {
+            let open = self
+                .editor
+                .documents
+                .iter()
+                .find(|doc| doc.path.as_ref() == Some(key));
+            self.check_target(open)?;
+            resolved.check(key, Some(saved), open)?;
+            self.remove_created(key, open.map(|doc| doc.id), &resolved)?;
         }
         self.code_changes(plugin)
             .forget(Some(std::slice::from_ref(key)));
@@ -38,17 +47,24 @@ impl App {
     }
 
     /// 将文件移到废纸篓后再关闭标签，不能移动时直接删除。文件已不存在时不算失败。
-    fn remove_created(&mut self, key: &Path, open: Option<DocumentId>) -> Result<(), Failure> {
+    fn remove_created(
+        &mut self,
+        key: &Path,
+        open: Option<DocumentId>,
+        resolved: &Resolved,
+    ) -> Result<(), Failure> {
         if self.link.shared.opened_elsewhere(key, self.link.key) {
             let target = shown(key);
             let text = t!("plugin-log-code-open-elsewhere", target = target);
             return Err((super::super::editor::DOCUMENT_CHANGED, text));
         }
-        let removed =
-            (self.trash)(key).or_else(|error| match winc_backend::fs::is_absent(&error) {
-                true => Ok(()),
-                false => winc_backend::fs::remove_file(key),
-            });
+        let removed = match (self.trash)(key) {
+            Err(error) if !winc_backend::fs::is_absent(&error) => {
+                resolved.check_version(key)?;
+                winc_backend::fs::remove_file(key)
+            }
+            result => result,
+        };
         match removed {
             Err(error) if !winc_backend::fs::is_absent(&error) => {
                 Err(host::io_failure(key, &error))

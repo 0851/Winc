@@ -181,7 +181,7 @@ fn apply_edit_checks_the_revision_and_is_one_undo_step() {
         edit(2.0, 5.0, 13.0, "print!"),
         edit(1.0, 4.0, 8.0, "start"),
     ]);
-    let apply = |revision: f64| {
+    let apply = |revision: f64, edits: &Json| {
         let params = Json::object([
             ("document", document.clone()),
             ("revision", Json::Number(revision)),
@@ -191,14 +191,29 @@ fn apply_edit_checks_the_revision_and_is_one_undo_step() {
     };
     app.plugin_page_event("acme.a", "main", PageEvent::Click("go".into()));
 
-    app.code_message("acme.a", &apply(revision + 1.0));
+    app.code_message("acme.a", &apply(revision + 1.0, &edits));
     let reply = last_reply(&mut app);
     assert_eq!(reply.get("id"), Some(&Json::Number(9.0)));
     let code = reply.get("error").and_then(|e| e.get("code")?.as_number());
     assert_eq!(code, Some(-32002.0));
     assert_eq!(whole_text(&app), original);
 
-    app.code_message("acme.a", &apply(revision));
+    // 等值替换和空插入不移动选区、不消耗本次操作的编辑授权。
+    let selection = app.editor.active().unwrap().selection;
+    let same = Json::Array(vec![edit(1.0, 4.0, 8.0, "main"), edit(2.0, 1.0, 1.0, "")]);
+    app.code_message("acme.a", &apply(revision, &same));
+    assert_eq!(
+        last_reply(&mut app)
+            .get("result")
+            .and_then(|r| r.get("applied")),
+        Some(&Json::Bool(true))
+    );
+    let doc = app.editor.active().unwrap();
+    assert!(!doc.is_dirty());
+    assert_eq!(doc.selection, selection);
+    assert_eq!(doc.revision as f64, revision);
+
+    app.code_message("acme.a", &apply(revision, &edits));
     let reply = last_reply(&mut app);
     let applied = reply.get("result").and_then(|r| r.get("applied"));
     assert_eq!(applied, Some(&Json::Bool(true)), "{reply:?}");
@@ -231,28 +246,48 @@ fn followed_document_syncs_final_newline_before_save_and_close() {
     ))));
     app.code_fake_documents("acme.a", &["rust"]);
     app.code_fake_start("acme.a", "test");
-    let path = dir.join("tail.rs");
-    winc_backend::fs::write(&path, b"// ").unwrap();
-    app.open_path(&path);
-    app.run(Command::Insert("行".into()));
-    app.code_tick(Instant::now());
-    assert!(
-        app.code_fake_sent("acme.a")
-            .iter()
-            .any(|body| body.contains("winc/documentOpened"))
-    );
-    app.close_tab(app.editor.active.unwrap());
-    app.answer_save_prompt(SaveChoice::Save);
-    app.code_tick(Instant::now());
-    let sent: Vec<_> = app
-        .code_fake_sent("acme.a")
-        .into_iter()
-        .filter(|s| s.contains("winc/document"))
-        .collect();
-    assert_eq!(sent.len(), 3, "{sent:?}");
-    assert!(sent[0].contains("winc/documentChanged") && sent[0].contains("\\n"));
-    assert!(sent[1].contains("winc/documentSaved"));
-    assert!(sent[2].contains("winc/documentClosed"));
+    for first_save in [false, true] {
+        let path = dir.join("tail.rs");
+        if first_save {
+            app.new_file_with_text("// 行".to_owned(), Some(winc_syntax::detect("tail.rs")));
+        } else {
+            winc_backend::fs::write(&path, b"// ").unwrap();
+            app.open_path(&path);
+            app.run(Command::Insert("行".into()));
+        }
+        let id = app.editor.active().unwrap().id;
+        app.code_tick(Instant::now());
+        assert!(
+            app.code_fake_sent("acme.a")
+                .iter()
+                .any(|body| body.contains("winc/documentOpened"))
+        );
+        app.close_tab(app.editor.active.unwrap());
+        app.answer_save_prompt(SaveChoice::Save);
+        if first_save {
+            app.on_picked(crate::app::Pick::SaveAs(id), Some(dir.join("first.rs")));
+        }
+        app.code_tick(Instant::now());
+        let sent: Vec<_> = app
+            .code_fake_sent("acme.a")
+            .into_iter()
+            .filter(|s| s.contains("winc/document"))
+            .collect();
+        assert_eq!(sent.len(), 3, "{sent:?}");
+        assert!(sent[0].contains("winc/documentChanged") && sent[0].contains("\\n"));
+        assert!(sent[1].contains("winc/documentSaved"));
+        assert!(sent[2].contains("winc/documentClosed"));
+        let revision = |s: &str| {
+            Json::parse(s)
+                .unwrap()
+                .get("params")
+                .unwrap()
+                .get("revision")
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(revision(&sent[0]), revision(&sent[1]));
+    }
 
     let mut ids = Vec::new();
     for name in ["one.rs", "two.rs", "three.rs"] {
@@ -292,6 +327,58 @@ fn followed_document_syncs_final_newline_before_save_and_close() {
         );
         assert!(messages[0].get("params").unwrap().get("changes").is_some());
     }
+    delete_for_test(&dir).unwrap();
+}
+
+/// 文件号随原子保存改变。关闭后仍须按保存顺序投递每个已订阅版本的正文。
+#[test]
+fn workspace_subscription_follows_consecutive_saves() {
+    use std::time::{Duration, Instant};
+    let dir = sample_folder("plugin-consecutive-saves");
+    let (mut app, _, _) = editor_with_plugin(&dir);
+    app.code_fake_documents("acme.a", &["rust"]);
+    app.code_fake_grants("acme.a", &[winc_config::plugin::Permission::WorkspaceFiles]);
+    let through = |app: &mut App, last: &str| {
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut events = Vec::new();
+        loop {
+            app.code_tick(Instant::now());
+            for body in app.code_fake_sent("acme.a") {
+                let message = Json::parse(&body).unwrap();
+                let Some(method) = message.get("method").and_then(Json::as_str) else {
+                    continue;
+                };
+                if let Some(name) = method.strip_prefix("winc/document") {
+                    let version = message
+                        .get("params")
+                        .unwrap()
+                        .get("revision")
+                        .and_then(Json::as_number);
+                    events.push((name.to_owned(), version));
+                    if name == last {
+                        return events;
+                    }
+                }
+            }
+            assert!(Instant::now() < until, "{events:?}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    through(&mut app, "Opened");
+    let mut expected = Vec::new();
+    for value in ["x", "y"] {
+        app.run(Command::Insert(value.into()));
+        app.save_active();
+        app.wait_for_saves();
+        let version = Some(app.editor.active().unwrap().revision as f64);
+        expected.extend([
+            ("Changed".to_owned(), version),
+            ("Saved".to_owned(), version),
+        ]);
+    }
+    app.close_tab(app.editor.active.unwrap());
+    expected.push(("Closed".to_owned(), None));
+    assert_eq!(through(&mut app, "Closed"), expected);
     delete_for_test(&dir).unwrap();
 }
 

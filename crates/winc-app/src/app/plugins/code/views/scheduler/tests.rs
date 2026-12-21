@@ -4,6 +4,8 @@ use super::*;
 use annotations::{History, Operation};
 const PLUGIN: &str = "acme.a";
 
+const NODE: &str = r#"{"type":"documentView","id":"ink","height":320,"version":1,"formats":["rgbaBase64"],"features":["annotations"],"tools":[{"kind":"text"}]}"#;
+
 fn page() -> (App, DocumentId) {
     let mut app = App::for_test(Editor::default(), Config::default());
     app.plugins = Some(Box::default());
@@ -13,7 +15,7 @@ fn page() -> (App, DocumentId) {
     let (doc, _) = app
         .open_page_tab(PLUGIN, "list", Some(&path), "ink")
         .unwrap();
-    let node = r#"{"type":"documentView","id":"ink","height":320,"version":1,"formats":["rgbaBase64"],"features":["annotations"],"tools":[{"kind":"text"}]}"#;
+    let node = NODE;
     app.code_message(
         PLUGIN,
         &format!(r#"{{"method":"winc/render","params":{{"page":"list","nodes":[{{"type":"input","id":"cell"}},{node}]}}}}"#),
@@ -40,6 +42,66 @@ fn page() -> (App, DocumentId) {
     )));
     app.sync_ink(doc, 0, false);
     (app, doc)
+}
+
+/// 受未保存批注保护的子项仍在原位，不能提前换算普通队列或附件后的选择。
+#[test]
+fn rejected_removal_preserves_tab_selection() {
+    for pending in [false, true] {
+        let (mut app, doc) = page();
+        app.code_message(
+            PLUGIN,
+            &format!(
+                r#"{{"method":"winc/render","params":{{"page":"list","nodes":[
+            {{"type":"input","id":"cell","images":true}},
+            {{"type":"tabs","id":"tabs","titles":["a","b","c"],"children":[{NODE},
+             {{"type":"text","text":"b"}},{{"type":"text","text":"c"}}]}}]}}}}"#
+            ),
+        );
+        app.views_mut().unwrap().mounts[0]
+            .edit
+            .as_mut()
+            .unwrap()
+            .history
+            .dirty = true;
+        if pending {
+            app.focus_page_field(doc, "cell".into());
+            app.clipboard.copied_image = Some(vec![0x89, b'P', b'N', b'G']);
+            app.paste();
+        }
+        app.plugins.as_mut().unwrap().pages.queue_change(
+            doc,
+            "tabs".into(),
+            "selected",
+            Json::Number(2.0),
+        );
+        if pending {
+            app.flush_page_inputs();
+        }
+        app.code_message(
+            PLUGIN,
+            r#"{"method":"winc/update","params":{"page":"list","id":"ink","node":null}}"#,
+        );
+        app.wait_page_files(PLUGIN);
+        assert_eq!(
+            app.plugin_page(doc)
+                .unwrap()
+                .tabs_info("tabs")
+                .unwrap()
+                .count,
+            3
+        );
+        let sent = app.code_fake_sent(PLUGIN);
+        let change = sent
+            .iter()
+            .find(|s| s.contains("winc/change"))
+            .and_then(|s| Json::parse(s))
+            .unwrap();
+        assert_eq!(
+            change.get("params").unwrap().get("value"),
+            Some(&Json::Number(2.0))
+        );
+    }
 }
 
 /// 窗格宽度不同时，首个批注落点和两组图块均属于同一个快照。
@@ -125,33 +187,75 @@ fn saved_undo_stays_dirty_on_either_side_of_decode_completion() {
 }
 
 #[test]
-fn exit_after_edit_reply_before_decode_preserves_operation() {
-    let (mut app, doc) = page();
-    let e = app.views_mut().unwrap().mounts[0].edit.as_mut().unwrap();
-    let mut mark = e.bar.tools[0].mark();
-    mark.kind = "rectangle";
-    mark.rect = [10., 20., 30., 40.];
-    assert!(e.push(Operation {
-        kind: "add",
-        index: 0,
-        mark: Some(Arc::new(mark)),
-        delta: (0., 0.),
-    }));
-    app.mark_page_unsaved(doc);
-    let id = send(&mut app, 0);
-    let reply = r#"{"jsonrpc":"2.0","result":{"sequence":1,"version":1,
-        "dirty":true,"canUndo":true,"canRedo":false,"changes":[]}}"#;
-    assert!(app.view_reply(PLUGIN, id, Some(reply.into())));
-    app.plugins
-        .as_mut()
-        .unwrap()
-        .code
-        .running
-        .get_mut(PLUGIN)
-        .unwrap()
-        .phase = Phase::Draining;
-    app.code_fake_stop(PLUGIN);
-    finish(&mut app);
-    let p = app.plugin_page(doc).unwrap();
-    assert!(p.detached() && p.checkpoint.as_deref().unwrap().contains("rectangle"));
+fn exit_preserves_fields_and_annotations_on_either_side_of_decode() {
+    let accepted = |version| {
+        format!(
+            r#""result":{{"sequence":1,"version":{version},"dirty":true,"canUndo":true,"canRedo":false,"changes":[]}}"#
+        )
+    };
+    for (fields, delayed, response, pending) in [
+        (false, true, accepted(1), false),
+        (true, false, accepted(2), false),
+        (true, true, accepted(2), false),
+        (false, false, String::new(), true),
+        (
+            false,
+            true,
+            r#""error":{"code":-32005,"message":"busy"}"#.into(),
+            true,
+        ),
+        (true, true, r#""result":{}"#.into(), true),
+    ] {
+        let (mut app, doc) = page();
+        let version = u64::from(fields);
+        if fields {
+            app.page_dirty(
+                PLUGIN,
+                "list",
+                doc,
+                true,
+                (Some(version), Some(Arc::from("field=value"))),
+                None,
+            );
+        }
+        let e = app.views_mut().unwrap().mounts[0].edit.as_mut().unwrap();
+        let mut mark = e.bar.tools[0].mark();
+        mark.kind = "rectangle";
+        mark.rect = [10., 20., 30., 40.];
+        assert!(e.push(Operation {
+            kind: "add",
+            index: 0,
+            mark: Some(Arc::new(mark)),
+            delta: (0., 0.),
+        }));
+        app.mark_page_unsaved(doc);
+        let id = send(&mut app, version);
+        if !response.is_empty() {
+            app.code_message(
+                PLUGIN,
+                &format!(r#"{{"jsonrpc":"2.0","id":{id},{response}}}"#),
+            );
+            if !delayed {
+                finish(&mut app);
+            }
+        }
+        app.plugins
+            .as_mut()
+            .unwrap()
+            .code
+            .running
+            .get_mut(PLUGIN)
+            .unwrap()
+            .phase = Phase::Draining;
+        app.code_fake_stop(PLUGIN);
+        if delayed {
+            finish(&mut app);
+        }
+        let p = app.plugin_page(doc).unwrap();
+        let text = p.recovery_text().unwrap();
+        assert!(p.detached() && p.recoverable());
+        assert_eq!(text.starts_with("field=value\n"), fields);
+        assert_eq!(text.matches("rectangle").count(), 1);
+        assert_eq!(text.contains(r#""pending":true"#), pending);
+    }
 }

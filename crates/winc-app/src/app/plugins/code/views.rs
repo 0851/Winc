@@ -375,24 +375,43 @@ impl Views {
             .edit
             .as_ref()?;
         let mut text = String::new();
-        if e.incomplete {
-            text.push_str(INCOMPLETE);
-        }
+        let mut incomplete = e.incomplete;
         for entry in &e.journal {
             text.push_str(entry);
             text.push('\n');
         }
-        if let Some(c) = e
+        // 退出时保留已提交但尚未确认的笔迹，不能混进已确认的记录或自动重放。
+        let mut caption = e
             .caption
-            .as_ref()
-            .or_else(|| e.submitted.as_ref().map(|(_, c)| c))
-        {
-            let input = c.input.field.text();
-            if text.len() + input.len() <= saving::MAX_CHECKPOINT {
-                text.push_str(input)
-            } else if !e.incomplete {
-                text.insert_str(0, INCOMPLETE);
+            .as_deref()
+            .or_else(|| e.submitted.as_ref().map(|(_, c)| &**c));
+        for (i, op) in e.queue.iter().enumerate() {
+            let entry = op.clone().recovery();
+            let prefix = r#"{"pending":true,"operation":"#;
+            if text.len() + prefix.len() + entry.len() + 2 > JOURNAL_BYTES {
+                incomplete = true;
+                break;
             }
+            text.push_str(prefix);
+            text.push_str(&entry);
+            text.push_str("}\n");
+            if e.submitted
+                .as_ref()
+                .is_some_and(|(n, _)| *n == e.seq + i as u64 + 1)
+            {
+                caption = None;
+            }
+        }
+        if let Some(c) = caption {
+            let input = c.input.field.text();
+            if text.len() + input.len() <= JOURNAL_BYTES {
+                text.push_str(input)
+            } else {
+                incomplete = true;
+            }
+        }
+        if incomplete {
+            text.insert_str(0, INCOMPLETE);
         }
         (!text.is_empty()).then(|| text.into())
     }

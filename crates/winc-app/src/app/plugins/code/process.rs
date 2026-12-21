@@ -735,18 +735,11 @@ impl App {
                 | Inbound::SetInput { .. }
                 | Inbound::Dirty { .. }
         ) {
-            if let Inbound::Update {
-                page,
-                tab,
-                id,
-                node: None,
-                ..
-            } = &inbound
-                && let Some(plugins) = self.plugins.as_mut()
-            {
-                plugins.pages.remap_selection(plugin, page, *tab, id);
+            if matches!(inbound, Inbound::Update { node: None, .. }) {
+                self.flush_page_fields();
+            } else {
+                self.flush_page_inputs();
             }
-            self.flush_page_inputs();
             if self
                 .plugins
                 .as_ref()
@@ -792,6 +785,7 @@ impl App {
                 node,
                 wide,
             } => {
+                let removal = node.is_none();
                 self.broadcast(
                     plugin,
                     page,
@@ -800,6 +794,9 @@ impl App {
                     bytes,
                     work,
                 );
+                if removal {
+                    self.flush_page_inputs();
+                }
             }
             Inbound::PutImage { key, blob } => self.code_put_image(plugin, &key, blob),
             Inbound::Notify { message, error } => self.code_notify(plugin, &message, error),
@@ -1365,6 +1362,8 @@ impl App {
             }
             self.publish_pages(plugin, *delivery, &mut work);
             self.finish_updates(&mut work.changed);
+            self.take_page_files(plugin);
+            self.flush_page_inputs();
             if !self.code_receiving(plugin, generation) {
                 return None;
             }

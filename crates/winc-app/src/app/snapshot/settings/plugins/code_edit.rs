@@ -124,6 +124,31 @@ fn writes_stay_inside_the_workspace() {
     delete_for_test(&outside).unwrap();
 }
 
+/// 文件尚未建立基线时，也不能保存用户的草稿或用失败的写入污染缓冲区。
+#[test]
+fn first_write_preserves_local_and_external_edits() {
+    let dir = sample_folder("settings-plugin-first-write");
+    let file = dir.join("short.rs");
+    let mut app = app_with_edit(&dir);
+    app.open_path(&file);
+    let original = winc_backend::fs::read_to_string(&file).unwrap();
+    app.paste_text_as("draft".into(), true);
+    let draft = format!("draft{original}");
+    let reply = call(&mut app, "winc/writeFile", write(&file, &draft));
+    assert_eq!(code(&reply), Some(-32002.0));
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert_eq!(winc_backend::fs::read_to_string(&file).unwrap(), original);
+    app.run(Command::Undo);
+    winc_backend::fs::write(&file, b"external").unwrap();
+    let reply = call(&mut app, "winc/writeFile", write(&file, "plugin"));
+    assert_eq!(code(&reply), Some(-32002.0));
+    let doc = app.editor.active().unwrap();
+    assert!(!doc.is_dirty());
+    assert_eq!(doc.text().rope().unwrap(), original.as_str());
+    assert_eq!(winc_backend::fs::read_to_string(&file).unwrap(), "external");
+    delete_for_test(&dir).unwrap();
+}
+
 /// 撤销写入把已有的文件恢复为首次写入前的内容，缓冲区与磁盘一致，写入时新建的文件被移除，
 /// 之后不再有待审阅的文件。
 #[test]
@@ -133,8 +158,15 @@ fn rejecting_restores_the_baselines() {
     let file = dir.join("short.rs");
     let original = "one\r\ntwo\nthree\r\n";
     winc_backend::fs::write(&file, original.as_bytes()).unwrap();
-    let made = dir.join("made/new.txt");
-    for (path, content) in [(&file, "one\n"), (&made, "new\n"), (&file, "two\n")] {
+    let made = dir.join("made/new.properties");
+    let closed = dir.join("closed.txt");
+    winc_backend::fs::write(&closed, b"\xef\xbb\xbfkeep\r\n").unwrap();
+    for invalid in ["\u{feff}text", "a\0b"] {
+        let reply = call(&mut app, "winc/writeFile", write(&made, invalid));
+        assert_eq!(code(&reply), Some(-32012.0));
+        assert!(!made.exists());
+    }
+    for (path, content) in [(&file, "one\n"), (&made, "key=\\u4F60\n"), (&file, "two\n")] {
         let reply = call(&mut app, "winc/writeFile", write(path, content));
         assert!(reply.get("result").is_some(), "{}", reply.compact());
     }
@@ -158,6 +190,16 @@ fn rejecting_restores_the_baselines() {
     app.paste_text_as("temporary".into(), true);
     app.run(Command::Undo);
     assert!(!app.editor.active().unwrap().is_dirty());
+    let reply = call(&mut app, "winc/writeFile", write(&closed, "changed"));
+    assert!(reply.get("result").is_some());
+    let id = app
+        .editor
+        .documents
+        .iter()
+        .find(|d| d.path.as_ref() == Some(&closed))
+        .unwrap()
+        .id;
+    app.close_tabs(vec![id]);
     let reply = call(&mut app, "winc/rejectChanges", Json::object::<&str>([]));
     assert_eq!(
         reply.get("result"),
@@ -176,11 +218,15 @@ fn rejecting_restores_the_baselines() {
     });
     assert!(same);
     assert!(!made.exists());
+    assert_eq!(
+        winc_backend::fs::read_to_string(&closed).unwrap(),
+        "\u{feff}keep\r\n"
+    );
     assert!(
         app.editor
             .documents
             .iter()
-            .all(|d| d.path.as_deref() != Some(made.as_path()))
+            .all(|d| d.path.as_ref() != Some(&made) && d.path.as_ref() != Some(&closed))
     );
     let reply = call(&mut app, "winc/listChanges", Json::object::<&str>([]));
     let listed = reply.get("result").unwrap().get("changes").unwrap();
@@ -198,7 +244,8 @@ fn rejecting_preserves_later_edits() {
     let external = dir.join("external.txt");
     let clean = dir.join("clean.txt");
     let extra = dir.join("extra.txt");
-    for path in [&existing, &made, &external, &extra, &clean] {
+    let locked = dir.join("locked.txt");
+    for path in [&existing, &made, &external, &extra, &clean, &locked] {
         let reply = call(&mut app, "winc/writeFile", write(path, "plugin"));
         assert!(reply.get("result").is_some(), "{}", reply.compact());
     }
@@ -212,10 +259,17 @@ fn rejecting_preserves_later_edits() {
         app.activate_tab(index);
         app.paste_text_as("MANUAL".into(), true);
     }
+    app.editor
+        .documents
+        .iter_mut()
+        .find(|doc| doc.path.as_ref() == Some(&locked))
+        .unwrap()
+        .set_locked(true);
     winc_backend::fs::write(&external, b"edited").unwrap();
     let reply = call(&mut app, "winc/rejectChanges", Json::object::<&str>([]));
     assert_eq!(code(&reply), Some(-32002.0));
     assert!(!clean.exists() && !extra.exists());
+    assert_eq!(std::fs::read_to_string(&locked).unwrap(), "plugin");
     assert_eq!(
         winc_backend::fs::read_to_string(&external).unwrap(),
         "edited"
@@ -240,7 +294,217 @@ fn rejecting_preserves_later_edits() {
             .as_array()
             .unwrap()
             .len(),
-        3
+        4
     );
+    delete_for_test(&dir).unwrap();
+}
+
+/// 关闭标签后撤销仍按首次写入前的编码、换行和 Unicode 转义原貌恢复字节。
+#[test]
+fn rejecting_closed_files_preserves_their_encoding() {
+    let dir = sample_folder("settings-plugin-edit-encoding");
+    let mut app = app_with_edit(&dir);
+    let cases = [
+        (
+            "legacy.rs",
+            b"\xd6\xd0\xce\xc4\xb2\xe2\xca\xd4\xce\xc4\xbc\xfe\n".as_slice(),
+        ),
+        ("unmarked.txt", b"a\0b\0c\0d\0e\0f\0g\0h\0\n\0".as_slice()),
+        ("sample.properties", b"greeting=\\u4F60\\u597D\n".as_slice()),
+        (
+            "literal.properties",
+            b"greeting=\\u4F60\\u597D\n".as_slice(),
+        ),
+    ];
+    for (name, original) in cases {
+        let path = dir.join(name);
+        winc_backend::fs::write(&path, original).unwrap();
+        if name == "literal.properties" {
+            app.open_path(&path);
+            let doc = app.editor.active_mut().unwrap();
+            doc.reopen_with_encoding(winc_editor::Encoding::Utf8)
+                .unwrap();
+            assert_eq!(doc.text().rope().unwrap(), "greeting=\\u4F60\\u597D\n");
+        }
+        let reply = call(&mut app, "winc/writeFile", write(&path, "plugin ascii\n"));
+        assert!(reply.get("result").is_some(), "{}", reply.compact());
+        let id = app
+            .editor
+            .documents
+            .iter()
+            .find(|doc| doc.path.as_deref() == Some(path.as_path()))
+            .unwrap()
+            .id;
+        app.close_tabs(vec![id]);
+        let reply = call(&mut app, "winc/rejectChanges", Json::object::<&str>([]));
+        assert_eq!(
+            reply.get("result"),
+            Some(&Json::object::<&str>([])),
+            "{}",
+            reply.compact()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), original, "{name}");
+    }
+    delete_for_test(&dir).unwrap();
+}
+
+/// 保存插件写入的同一内容后，摘要相同的文件仍可安全撤销。
+#[test]
+fn rejecting_after_saving_the_same_plugin_content() {
+    let dir = sample_folder("settings-plugin-edit-same-save");
+    let path = dir.join("created.rs");
+    let mut app = app_with_edit(&dir);
+    let reply = call(&mut app, "winc/writeFile", write(&path, "plugin\n"));
+    assert!(reply.get("result").is_some(), "{}", reply.compact());
+    let saved = std::fs::read(&path).unwrap();
+    let index = app
+        .editor
+        .documents
+        .iter()
+        .position(|d| d.path.as_ref() == Some(&path))
+        .unwrap();
+    app.activate_tab(index);
+    app.paste_text_as("temporary".into(), true);
+    app.run(Command::SelectAll);
+    app.paste_text_as("plugin\n".into(), true);
+    assert!(app.editor.active().unwrap().is_dirty());
+    app.save_active();
+    app.wait_for_saves();
+    assert!(!app.editor.active().unwrap().is_dirty());
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+    let reply = call(&mut app, "winc/rejectChanges", Json::object::<&str>([]));
+    assert_eq!(
+        reply.get("result"),
+        Some(&Json::object::<&str>([])),
+        "{}",
+        reply.compact()
+    );
+    assert!(!path.exists());
+    delete_for_test(&dir).unwrap();
+}
+
+/// 未等待写入应答就请求保留时，两次请求仍按到达顺序处理。
+#[test]
+fn keep_changes_follows_queued_writes() {
+    let dir = sample_folder("settings-plugin-edit-keep");
+    let path = dir.join("short.rs");
+    let mut app = app_with_edit(&dir);
+    let message = Json::object([
+        ("jsonrpc", text("2.0")),
+        ("id", text("write")),
+        ("method", text("winc/writeFile")),
+        ("params", write(&path, "kept")),
+    ]);
+    app.code_message("acme.a", &message.compact());
+    let reply = call(&mut app, "winc/keepChanges", Json::object::<&str>([]));
+    assert!(reply.get("result").is_some());
+    let reply = call(&mut app, "winc/listChanges", Json::object::<&str>([]));
+    assert_eq!(
+        reply.get("result").unwrap().get("changes"),
+        Some(&Json::Array(Vec::new()))
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "kept");
+    delete_for_test(&dir).unwrap();
+}
+
+/// `.properties` 的显示文字与磁盘转义不同，关闭重开后仍能核对插件写入的版本。
+#[test]
+fn rejecting_reopened_properties_restores_the_baseline() {
+    let dir = sample_folder("settings-plugin-edit-properties-reopen");
+    let path = dir.join("sample.properties");
+    for original in [b"greeting=\\u4F60\\u597D\n".as_slice(), b"greeting=a\n"] {
+        std::fs::write(&path, original).unwrap();
+        let mut app = app_with_edit(&dir);
+        // 字面转义重读后会变短，连续写入和直接撤销都必须按编辑器中的原文计算差异。
+        for (writes, reopen) in [
+            (&["\\u597D"][..], false),
+            (&["\\u597D", "final"], false),
+            (&["\\u597D"], true),
+            (&["好", "再见"], true),
+        ] {
+            for value in writes {
+                let text = format!("greeting={value}\n");
+                let reply = call(&mut app, "winc/writeFile", write(&path, &text));
+                assert!(reply.get("result").is_some(), "{}", reply.compact());
+                if text.is_ascii() {
+                    assert_eq!(std::fs::read(&path).unwrap(), text.as_bytes());
+                }
+            }
+            if reopen {
+                let id = app
+                    .editor
+                    .documents
+                    .iter()
+                    .find(|doc| doc.path.as_ref() == Some(&path))
+                    .unwrap()
+                    .id;
+                app.close_tabs(vec![id]);
+                app.open_path(&path);
+            }
+            let reply = call(&mut app, "winc/rejectChanges", Json::object::<&str>([]));
+            assert_eq!(
+                reply.get("result"),
+                Some(&Json::object::<&str>([])),
+                "{}",
+                reply.compact()
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+        }
+    }
+    delete_for_test(&dir).unwrap();
+}
+
+/// 外部更换 `.properties` 的转义字节时，即使显示文字相同也不能覆盖外部版本。
+#[test]
+fn rejecting_properties_detects_external_encoding_changes() {
+    let dir = sample_folder("settings-plugin-edit-properties-external");
+    let path = dir.join("sample.properties");
+    std::fs::write(&path, b"greeting=\\u4F60\n").unwrap();
+    let mut app = app_with_edit(&dir);
+    let reply = call(&mut app, "winc/writeFile", write(&path, "greeting=好\n"));
+    assert!(reply.get("result").is_some(), "{}", reply.compact());
+    let external = b"greeting=\\u597d\n";
+    assert_eq!(std::fs::read(&path).unwrap(), b"greeting=\\u597D\n");
+    std::fs::write(&path, external).unwrap();
+    let reply = call(&mut app, "winc/rejectChanges", Json::object::<&str>([]));
+    assert_eq!(code(&reply), Some(-32002.0), "{}", reply.compact());
+    assert_eq!(std::fs::read(&path).unwrap(), external);
+    delete_for_test(&dir).unwrap();
+}
+
+/// 通过符号链接打开工作区时，连续写入和撤销使用同一个真实文件身份。
+#[cfg(unix)]
+#[test]
+fn writes_and_rejects_in_symlink_workspace() {
+    let dir = sample_folder("settings-plugin-edit-symlink");
+    let real = dir.join("real");
+    let link = dir.join("link");
+    std::fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let path = link.join("sample.txt");
+    std::fs::write(&path, "original\n").unwrap();
+    let mut app = app_with_edit(&link);
+    assert!(
+        call(&mut app, "winc/writeFile", write(&path, "first\n"))
+            .get("result")
+            .is_some()
+    );
+    assert!(
+        call(
+            &mut app,
+            "winc/writeFile",
+            write(&real.join("sample.txt"), "second\n")
+        )
+        .get("result")
+        .is_some()
+    );
+    let reply = call(&mut app, "winc/rejectChanges", Json::object::<&str>([]));
+    assert_eq!(
+        reply.get("result"),
+        Some(&Json::object::<&str>([])),
+        "{}",
+        reply.compact()
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "original\n");
     delete_for_test(&dir).unwrap();
 }

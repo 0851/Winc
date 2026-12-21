@@ -10,7 +10,7 @@ mod tests;
 use std::borrow::Cow;
 use std::fmt;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::Metadata;
 use crate::local::{create_temporary, is_desktop, replace_file, sync_dir, sync_file};
@@ -38,6 +38,8 @@ pub struct SaveOptions<'a> {
     pub prefer_in_place: bool,
     /// 替换已有文件之前调用，用于把目标文件的属性复制到临时文件；返回错误时放弃保存。
     pub before_replace: Option<BeforeReplace<'a>>,
+    /// 本机保存要求的磁盘版本。引用的值为空时只可新建文件。指定版本时禁止原地写入。
+    pub expected: Option<&'a Option<Metadata>>,
 }
 
 /// [`save`] 失败的原因。
@@ -111,6 +113,9 @@ pub fn save_resolved(
     let private = cfg!(unix) && options.private;
     // 远端由服务进程保存；本机专用的私有保存不能降级成普通远端保存。
     if let Some(at) = locate(path) {
+        if options.expected.is_some() {
+            return Err(io::Error::from(io::ErrorKind::Unsupported).into());
+        }
         if private {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -140,6 +145,11 @@ pub(super) fn save_local(
 ) -> Result<Metadata, SaveError> {
     save_local_with(path, options, write, |tmp, dest| {
         check()?;
+        if options.expected == Some(&None) {
+            std::fs::hard_link(tmp, dest)?;
+            let _ = std::fs::remove_file(tmp);
+            return Ok(());
+        }
         replace_file(tmp, dest)
     })
 }
@@ -155,6 +165,95 @@ pub(super) fn save_local_with(
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     publish: impl FnOnce(&Path, &Path) -> io::Result<()>,
 ) -> Result<Metadata, SaveError> {
+    write_local(path, options, write, |tmp, dest| {
+        publish(tmp, dest)?;
+        sync_dir(dest.parent().unwrap_or(Path::new(".")));
+        Ok(())
+    })
+}
+
+fn check_version(path: &Path, expected: Option<&Option<Metadata>>) -> io::Result<()> {
+    if let Some(expected) = expected {
+        let found = match std::fs::symlink_metadata(path) {
+            Ok(meta) => Some(Metadata::from(&meta)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        if found != *expected {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+    }
+    Ok(())
+}
+
+/// 已写好但尚未发布的本机文件。取消操作或复核失败时自动清理。
+#[derive(Debug)]
+pub struct StagedSave {
+    target: PathBuf,
+    temporary: PathBuf,
+    expected: Metadata,
+    written: Metadata,
+}
+
+impl StagedSave {
+    /// 在工作线程上准备对现有文件的替换，沿用保存的权限、属性和落盘规则。
+    ///
+    /// # Errors
+    ///
+    /// 仅接受已解析的本机路径和已知版本，不允许原地写入。
+    pub fn prepare(
+        target: &Path,
+        options: &SaveOptions<'_>,
+        write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    ) -> Result<Self, SaveError> {
+        let Some(&Some(expected)) = options.expected else {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
+        };
+        if crate::is_remote(target) || !target.is_absolute() {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
+        }
+        let mut temporary = PathBuf::new();
+        let written = write_local(target, options, write, |tmp, _| {
+            temporary = tmp.to_owned();
+            Ok(())
+        })?;
+        Ok(Self {
+            target: target.to_owned(),
+            temporary,
+            expected,
+            written,
+        })
+    }
+
+    /// 调用方复核文档和权限后才发布。
+    ///
+    /// # Errors
+    ///
+    /// 临时文件或目标已变化、改名失败时返回错误。
+    pub fn publish(mut self) -> io::Result<()> {
+        check_version(&self.temporary, Some(&Some(self.written)))?;
+        check_version(&self.target, Some(&Some(self.expected)))?;
+        replace_file(&self.temporary, &self.target)?;
+        self.temporary.clear();
+        sync_dir(self.target.parent().unwrap_or(Path::new(".")));
+        Ok(())
+    }
+}
+
+impl Drop for StagedSave {
+    fn drop(&mut self) {
+        if !self.temporary.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(&self.temporary);
+        }
+    }
+}
+
+fn write_local(
+    path: &Path,
+    options: &SaveOptions<'_>,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    publish: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> Result<Metadata, SaveError> {
     let private = cfg!(unix) && options.private;
     let dir = path.parent().unwrap_or(Path::new("."));
     let name = path
@@ -164,6 +263,7 @@ pub(super) fn save_local_with(
     // 重新创建后再保存。
     std::fs::create_dir_all(dir)?;
     let existing = std::fs::metadata(path).ok();
+    check_version(path, options.expected)?;
     // `rename` 只检查目录的写权限，不检查目标文件的权限；目标文件只读时必须在此拒绝，
     // 否则该文件会被替换。
     if existing
@@ -172,7 +272,9 @@ pub(super) fn save_local_with(
     {
         return Err(SaveError::ReadOnly);
     }
-    let in_place = !private && options.in_memory && existing.is_some();
+    // 原地写入会先截断文件，无法在发布前再次核对版本。
+    let in_place =
+        options.expected.is_none() && !private && options.in_memory && existing.is_some();
     // 桌面上图标的位置按目录项记录：改名替换删除原有的目录项，图标会移到第一个空位。
     if in_place && (options.prefer_in_place || is_desktop(dir)) {
         return Ok(write_in_place(path, options.bom, write)?);
@@ -217,8 +319,8 @@ pub(super) fn save_local_with(
         // 其他程序不会在此期间修改它；改名不改变文件信息。
         drop(file);
         let written = Metadata::from(&std::fs::metadata(&tmp)?);
+        check_version(path, options.expected)?;
         publish(&tmp, path)?;
-        sync_dir(dir);
         Ok(written)
     })();
     if result.is_err() {

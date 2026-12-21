@@ -27,6 +27,18 @@ impl App {
         }
     }
 
+    /// 同一输入框的后台粘贴完成后，保留已经开始的组字。换过控件的提交仍会被拒绝。
+    pub(in crate::app) fn advance_page_ime(
+        &mut self,
+        doc: winc_editor::DocumentId,
+        before: u64,
+        after: u64,
+    ) {
+        if self.ime.recipient == Some(Recipient::Page(Some(doc), Some(before))) {
+            self.ime.recipient = Some(Recipient::Page(Some(doc), Some(after)));
+        }
+    }
+
     /// 处理输入法事件 `ime`。
     ///
     /// 组字文字和光标暂存用于显示，提交时核对接收位置。
