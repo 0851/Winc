@@ -660,9 +660,23 @@ impl App {
             .filter(|_| d.picked && !reset)
             .and_then(|places| places.items.get(d.selected))
             .map(|place| (place.path.clone(), place.line, place.col));
+        // 一次搜索中只会插入新的文件，已列出的文件的条目移过来，不重新生成。
+        let mut listed = (d.places.take())
+            .filter(|_| !reset)
+            .map_or_else(Vec::new, |places| places.items)
+            .into_iter()
+            .peekable();
         let mut items = Vec::new();
         d.lens.clear();
         for file in &d.engine.results {
+            d.lens.extend(file.matches.iter().map(|m| m.cols.len()));
+            if listed
+                .peek()
+                .is_some_and(|p| p.path == file.path && p.relative == file.relative)
+            {
+                items.extend(listed.by_ref().take(file.matches.len()));
+                continue;
+            }
             for m in &file.matches {
                 let start = m.preview[..m.highlight.start].chars().count();
                 let len = m.preview[m.highlight.clone()].chars().count();
@@ -675,7 +689,6 @@ impl App {
                     preview: m.preview.clone(),
                     marks: std::iter::once(start..start + len).collect(),
                 });
-                d.lens.push(m.cols.len());
             }
         }
         let kept = picked.and_then(|(path, line, col)| {
