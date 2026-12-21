@@ -213,6 +213,9 @@ impl App {
             Ok(Request::Terminal(request)) => {
                 return self.code_terminal(plugin, id, method, request);
             }
+            Ok(Request::Commands(request)) => {
+                return self.code_commands(plugin, id, method, request);
+            }
             Ok(Request::Language(request)) => {
                 match self.code_language(plugin, &id, method, request, (received, receipt)) {
                     Ok(()) => return,

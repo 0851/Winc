@@ -9,6 +9,7 @@ pub(super) mod assets;
 mod base64;
 mod buffers;
 mod colors;
+mod commands;
 pub(in crate::app) mod completion;
 mod decorations;
 mod diffs;
@@ -488,6 +489,8 @@ pub(crate) struct CodeProcesses {
     status_count: usize,
     /// 是否有获准读取按键的插件的进程，按键路径只检查这一项。
     keys: bool,
+    /// 是否正在把 `winc/sendKeys` 的按键交给 Vim 层。
+    sending: bool,
 }
 
 impl App {

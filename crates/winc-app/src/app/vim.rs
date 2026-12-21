@@ -19,8 +19,8 @@ use winc_editor::{Command, Document, DocumentId, ModalPattern};
 use winc_i18n::t;
 use winc_vim::{Clipboard, Input, Message, Mode, Place, Prompt, Query, Shared, Vim, VisualKind};
 
-pub(in crate::app) use command::VimFind;
 pub(crate) use command::VimList;
+pub(in crate::app) use command::{VimFind, named_action};
 use host::{Clip, Deferred, DocHost, View, visible_lines};
 use preview::{PreviewView, preview_row};
 use winit::event::KeyEvent;

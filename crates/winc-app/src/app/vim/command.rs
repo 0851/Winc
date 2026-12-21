@@ -428,8 +428,12 @@ impl App {
         found
     }
 
-    /// 执行 Vim 层交给应用的命令。
+    /// 执行 Vim 层交给应用的命令，插件输入的按键不能执行的命令（见 [`App::code_refuses_vim`]）
+    /// 除外。
     pub(super) fn vim_run_app(&mut self, command: AppCommand) {
+        if self.code_refuses_vim(&command) {
+            return;
+        }
         let active = self.editor.active().map(|doc| doc.id);
         match command {
             AppCommand::Write { path: None, .. } => self.vim_save(),
@@ -905,6 +909,14 @@ impl App {
             .collect()
     }
 
+    /// 丢弃未完成的按键和等待后续按键的映射，之后不会因超时再执行。
+    pub(in crate::app) fn vim_drop_pending(&mut self) {
+        if let Some(state) = &mut self.vim {
+            state.vim.cancel_pending();
+            state.map_deadline = None;
+        }
+    }
+
     /// 按键处理之后调用：状态机在等待映射的后续按键时记下超时的时刻。
     pub(super) fn vim_await_mapping(&mut self) {
         let wait = (shared().options.timeoutlen)
@@ -946,7 +958,7 @@ impl App {
 }
 
 /// 返回英文名为 `name` 的命令，不区分大小写。
-fn named_action(name: &str) -> Option<Action> {
+pub(in crate::app) fn named_action(name: &str) -> Option<Action> {
     let actions = crate::app::palette().iter().copied();
     actions
         .into_iter()

@@ -23,7 +23,11 @@ fn file_permission(permission: &Permission) -> bool {
 }
 
 fn program_permission(permission: &Permission) -> bool {
-    !file_permission(permission) && *permission != Permission::Keys
+    !file_permission(permission) && !editor_permission(permission)
+}
+
+fn editor_permission(permission: &Permission) -> bool {
+    matches!(permission, Permission::Keys | Permission::Commands)
 }
 
 /// 返回 `names` 中不重复的非空项，保持原有顺序。
@@ -358,7 +362,7 @@ pub(in crate::app) fn provides(
         .map(Permission::label);
     push(t!("settings-plugin-provides-files"), files.collect());
     let keys = (plugin.permissions.iter())
-        .filter(|p| **p == Permission::Keys)
+        .filter(|p| editor_permission(p))
         .map(Permission::label);
     push(t!("settings-plugin-provides-editor-keys"), keys.collect());
     lines

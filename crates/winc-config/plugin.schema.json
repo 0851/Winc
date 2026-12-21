@@ -453,6 +453,10 @@
           "const": "keys"
         },
         {
+          "description": "Run editor commands and type keys into the editor. Needs winc/runCommand and winc/sendKeys.",
+          "const": "commands"
+        },
+        {
           "description": "Start any program.",
           "const": "process"
         },

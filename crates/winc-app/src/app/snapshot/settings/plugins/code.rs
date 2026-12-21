@@ -461,3 +461,39 @@ fn editor_keys_reach_only_granted_processes() {
     assert_eq!(keys(&mut app, "acme.b"), 0);
     delete_for_test(&dir).unwrap();
 }
+
+/// `winc/runCommand` 只为获准 `commands` 的插件执行命令，且不执行插件不能执行的命令。
+#[test]
+fn run_command_needs_the_grant_and_refuses_listed_commands() {
+    use winc_config::plugin::Permission;
+    let dir = sample_folder("settings-plugin-code-run-command");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.code_fake_grants("acme.a", &[Permission::Commands]);
+    app.code_fake_grants("acme.b", &[Permission::AllFiles]);
+    app.open_path(&dir.join("short.rs"));
+    app.code_fake_start("acme.a", "python3 main.py");
+    app.code_fake_start("acme.b", "python3 main.py");
+    let run = |command| {
+        let params = Json::object([("command", text(command))]);
+        request(text("run"), "winc/runCommand", params)
+    };
+    let code = |app: &mut App, plugin: &str| {
+        let sent = app.code_fake_sent(plugin);
+        let reply = Json::parse(sent.last().expect("the plugin must receive a reply")).unwrap();
+        reply
+            .get("error")
+            .and_then(|error| error.get("code"))
+            .cloned()
+    };
+    app.code_message("acme.b", &run("toggleWordWrap"));
+    assert_eq!(code(&mut app, "acme.b"), Some(Json::Number(-32010.0)));
+    app.code_message("acme.a", &run("newCodePlugin"));
+    assert_eq!(code(&mut app, "acme.a"), Some(Json::Number(-32602.0)));
+    delete_for_test(&dir).unwrap();
+}

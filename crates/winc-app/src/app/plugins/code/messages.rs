@@ -9,6 +9,7 @@ use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 
 use super::asks::{self, Ask};
 use super::assets::{self, MAX_ASSETS};
+use super::commands;
 use super::diffs;
 use super::host::{self, HostRequest};
 use super::language::{self, LanguageRequest};
@@ -141,6 +142,8 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/showDiff", diffs::show_diff),
     ("winc/lspServers", language::servers),
     ("winc/lspRequest", language::forward),
+    ("winc/runCommand", commands::run_command),
+    ("winc/sendKeys", commands::send_keys),
 ];
 
 mod capabilities;
@@ -853,6 +856,8 @@ pub(super) enum Request {
     Buffers(super::buffers::BufferRequest),
     /// 打开和控制终端。
     Terminal(terminals::TerminalRequest),
+    /// 执行编辑器命令或输入按键。
+    Commands(commands::CommandRequest),
 }
 
 /// `winc/applyEdit` 的参数。
