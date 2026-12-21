@@ -81,14 +81,17 @@ try {
         $process = Start-Process -FilePath $Setup -ArgumentList "/S /D=$directory" -Wait -PassThru
     }
     if ($process.ExitCode -notin @(0, 1641, 3010)) { throw "installer failed with $($process.ExitCode)" }
-    # Silent installers can report success (or 3010 reboot-required) without replacing winc.exe.
-    # If winc.exe itself changed under 3010 (only an auxiliary DLL was deferred), treat as updated.
+    # Silent NSIS installers can report success without replacing a locked winc.exe, and either
+    # installer can exit 1641/3010 when replacement is deferred until reboot. A same-version MSI
+    # maintenance run exits 0 without touching files, so only fail exit-0 unchanged for NSIS.
     $after = (Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash
     if ($after -eq $before) {
         if ($process.ExitCode -in @(1641, 3010)) {
             throw "installer requires a Windows restart (exit $($process.ExitCode))"
         }
-        throw 'the installer left the application unchanged'
+        if ($Installer -ne 'msi') {
+            throw 'the installer left the application unchanged'
+        }
     }
     $held.Dispose()
     $held = $null
