@@ -233,7 +233,7 @@ fn draw_group_row(
     {
         let strip = actions_home(band, actions.len(), tail);
         draw_row_actions(app, frame, (strip, actions), list, hits);
-    } else if group != CommitGroup::Conflicts {
+    } else if group != CommitGroup::Conflicts && app.git_line_counts_shown() {
         let entries = members.iter().filter_map(|&idx| status.entries.get(idx));
         let stats = group_line_stats(status, entries, r.staging, group == CommitGroup::Staged);
         if let Some(stat) = LineStatLayout::place(
@@ -442,7 +442,7 @@ fn draw_file_row(
     let letter = change.letter().to_string();
     let letter_w = frame.measure(Font::ui(app.fonts.ui_small), &letter);
     let letter_x = band.right() - END_CENTER - letter_w / 2.0;
-    let stat = (actions.is_none() && !wanted)
+    let stat = (actions.is_none() && !wanted && app.git_line_counts_shown())
         .then(|| {
             let stats =
                 file_line_stats(status, entry, r.staging, group == Some(CommitGroup::Staged));
