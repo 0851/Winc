@@ -344,6 +344,10 @@ pub enum Action {
     FocusSidebar,
     ShowFiles,
     ShowOutline,
+    /// 显示或隐藏问题面板。
+    ToggleProblems,
+    /// 在浏览器中打开当前网页文件。
+    OpenInBrowser,
     IncreaseFontSize,
     DecreaseFontSize,
     ResetFontSize,

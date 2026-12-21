@@ -49,3 +49,39 @@ fn the_template_is_valid_and_never_overwrites() {
     );
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// 加入调试配置时保留原有的内容和注释，重名时加上序号，内容无效时不改动文件。
+#[test]
+fn adding_a_debug_config_keeps_the_rest_of_the_file() {
+    let root = temporary("debug-draft");
+    let path = run_configs_path(&root);
+    let file = root.join("src/main file.c");
+    let draft = debug_draft(&root, &file, false, |_| true).unwrap();
+    let build = "clang -g \"src/main file.c\" -o \"src/main file.out\"";
+    assert_eq!(draft.build.as_deref(), Some(build));
+
+    assert_eq!(add_debug_config(&root, &draft).unwrap(), "main file");
+    let (_, debug, problems) = load_run_configs(&root);
+    assert!(debug.len() == 1 && problems.is_empty());
+
+    for source in [
+        "{ // note\n}",
+        "{\n  \"debug\": [ /* none */ ], // note\n}",
+        "{\"debug\": [\n  {\"name\": \"main file\", \"type\": \"go\"}, // note\n]}",
+    ] {
+        std::fs::write(&path, source).unwrap();
+        let name = add_debug_config(&root, &draft).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (_, debug, problems) = parse_run_configs(&path, &text);
+        assert!(text.contains("// note") && problems.is_empty(), "{text}");
+        assert_eq!(debug.last().unwrap().name, name);
+        assert_eq!(debug.len(), 1 + usize::from(source.contains("go")));
+    }
+
+    for source in ["{ \"debug\": {} }", "{ \"debug\": ["] {
+        std::fs::write(&path, source).unwrap();
+        assert!(add_debug_config(&root, &draft).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}

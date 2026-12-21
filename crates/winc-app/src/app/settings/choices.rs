@@ -164,6 +164,13 @@ impl App {
                 .find(|loc| loc.id.eq_ignore_ascii_case(tag)),
             winc_i18n::LocaleChoice::Auto => {
                 for sys in winc_i18n::Locale::system_tags() {
+                    // 内置语言只有简体中文，系统语言为繁体中文时先用插件提供的繁体中文。
+                    if winc_i18n::Locale::is_traditional_chinese(&sys)
+                        && let Some(loc) = (localizations.iter())
+                            .find(|loc| winc_i18n::Locale::is_traditional_chinese(&loc.id))
+                    {
+                        return Some(loc);
+                    }
                     if winc_i18n::Locale::matching(&sys).is_some() {
                         return None;
                     }

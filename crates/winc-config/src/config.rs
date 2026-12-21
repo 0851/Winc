@@ -575,6 +575,8 @@ pub struct Config {
     pub plugins_enabled: Option<bool>,
     /// 是否启用调试模块，默认为否。调试在终端中运行程序，须同时启用终端模块。
     pub debug_enabled: Option<bool>,
+    /// 各调试适配器在本机的命令，键是调试配置中 `type` 的值。
+    pub debug_adapters: BTreeMap<String, String>,
     /// 插件是否启用，按插件标识保存。项目中的值只在当前项目生效。
     pub plugins_active: BTreeMap<String, bool>,
     /// 插件设置的用户值，按插件和设置标识保存。
@@ -588,6 +590,8 @@ pub struct Config {
     pub lsp_auto_start: Option<bool>,
     /// 是否显示语言服务器的内联提示（类型、参数名等），默认为是。
     pub lsp_inlay_hints: Option<bool>,
+    /// 是否在状态栏显示问题面板的开关，默认为否。
+    pub lsp_problems: Option<bool>,
     /// 语言服务器初始化握手的最长等待秒数，默认 15 秒，范围见
     /// [`Config::LSP_INITIALIZE_TIMEOUT_RANGE`]。
     pub lsp_initialize_timeout: Option<u64>,

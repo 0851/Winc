@@ -39,6 +39,8 @@ pub enum SettingsPage {
     Git,
     /// 终端：默认 shell、面板位置、字体、字号、字重和终端行为。
     Terminal,
+    /// 调试：各调试适配器在本机的命令；模块关闭时不列出。
+    Debug,
     /// 远程：SSH 远程的选项；模块关闭时不列出。
     Remote,
     /// AI：模型服务的地址、密钥、接口协议、调用的模型和超时时间。
@@ -64,11 +66,13 @@ pub struct Modules {
     pub lsp: bool,
     /// 插件模块是否开启。
     pub plugins: bool,
+    /// 调试模块是否开启。
+    pub debug: bool,
 }
 
 impl SettingsPage {
     /// 全部分类，顺序与分类栏从上到下的顺序一致。
-    pub const ALL: [SettingsPage; 15] = [
+    pub const ALL: [SettingsPage; 16] = [
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Editor,
@@ -78,6 +82,7 @@ impl SettingsPage {
         SettingsPage::LanguageServices,
         SettingsPage::Git,
         SettingsPage::Terminal,
+        SettingsPage::Debug,
         SettingsPage::Remote,
         SettingsPage::Plugins,
         SettingsPage::Ai,
@@ -94,6 +99,7 @@ impl SettingsPage {
             SettingsPage::Remote => modules.remote,
             SettingsPage::LanguageServices => modules.lsp,
             SettingsPage::Plugins => modules.plugins,
+            SettingsPage::Debug => modules.debug,
             _ => true,
         })
     }
@@ -111,6 +117,7 @@ impl SettingsPage {
             SettingsPage::Plugins => t!("settings-page-plugins"),
             SettingsPage::Git => t!("settings-page-git"),
             SettingsPage::Terminal => t!("settings-page-terminal"),
+            SettingsPage::Debug => t!("settings-debug-module"),
             SettingsPage::Remote => t!("settings-page-remote"),
             SettingsPage::Ai => t!("settings-page-ai"),
             SettingsPage::Modules => t!("settings-page-modules"),
@@ -546,6 +553,12 @@ impl SettingsPage {
                 }
                 sections
             }
+            SettingsPage::Debug => vec![group(
+                t!("settings-group-debug-adapters"),
+                (winc_lsp::dap::ADAPTERS.iter())
+                    .map(|adapter| S::DebugAdapter(adapter.name))
+                    .collect(),
+            )],
             SettingsPage::Modules => vec![plain(vec![
                 S::GitModule,
                 S::TerminalModule,
@@ -597,6 +610,7 @@ impl SettingsPage {
                     plain(vec![
                         S::LspAutoStart,
                         S::LspInlayHints,
+                        S::LspProblems,
                         S::LspInitializeTimeout,
                     ]),
                     // 与格式化页相同：没有列出的语言时只有「添加语言…」。
@@ -752,6 +766,7 @@ impl Setting {
             S::FixCommand(_) | S::AddLanguage | S::AddFixLanguage => SettingsPage::Format,
             S::LspAutoStart
             | S::LspInlayHints
+            | S::LspProblems
             | S::LspInitializeTimeout
             | S::LspCommand(..)
             | S::AddLspLanguage => SettingsPage::LanguageServices,
@@ -850,6 +865,7 @@ impl Setting {
             | S::LspModule
             | S::PluginsModule
             | S::DebugModule => SettingsPage::Modules,
+            S::DebugAdapter(_) => SettingsPage::Debug,
             S::RemoteRememberPasswords | S::RemoteGitIdentity => SettingsPage::Remote,
             S::RemoteServerDir
             | S::RemoteEnv(_)

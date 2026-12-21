@@ -27,6 +27,10 @@ config-run-read-failed = 无法读取（{ $error }），已忽略
 config-run-unsupported-key = 不支持字段 { $key }，已忽略
 config-run-duplicate-name = 配置名「{ $name }」重复，已忽略后一项
 config-run-template-note = 每项需要 name 和 command；args、cwd、env 为可选项。
+config-debug-template-note = 调试配置的每项需要 name 和 type。去掉行首的斜杠即可使用这个示例。
+config-debug-draft-build = <构建带调试信息的程序的命令>
+config-debug-draft-program = <构建出的程序的路径>
+config-debug-draft-invalid = .winc/run.json 的内容有误，请改正后重试
 
 ## 各项设置的值不符合要求时。
 
@@ -64,7 +68,7 @@ config-background-fit-invalid = { $name } 的值只能是 fill、fit、stretch �
 config-text-width-invalid = { $name } 的值只能是 standard、wide 或 full，已忽略
 config-split-preview-position-invalid = { $name } 的值只能是 right、left、bottom 或 top，已忽略
 config-outline-position-invalid = { $name } 的值只能是 sidebar、bottom 或 right，已忽略
-config-language-invalid = { $name } 的值只能是 auto、zh-CN、zh-Hant 或 en-US，已忽略
+config-language-invalid = { $name } 的值只能是 auto、zh-CN、en-US 或其他语言标签，已忽略
 config-not-integer = { $name } 应为整数（当前为 { $value }），已忽略
 config-not-string = { $name } 应为字符串，已忽略
 config-not-string-or-array = { $name } 应为命令字符串、命令对象、由两者组成的数组或 false
@@ -199,6 +203,7 @@ config-plugin-uncovered = { $key }运行的 { $value } 不在「permissions」�
 config-plugin-uncovered-setting = { $key }运行的 { $value } 不在「permissions」的范围之内。取自设置的程序须由 "process" 权限覆盖
 config-plugin-uncovered-path = { $key }运行的 { $value } 不在「permissions」的范围之内。程序路径须由 "process" 权限覆盖。插件目录中的脚本也可以通过 "sh" 等解释器启动，在 "args" 中写 { "${plugin:dir}" }
 config-plugin-uncovered-line = { $key }不是单个程序调用，只有 "process" 权限能覆盖
+config-plugin-uncovered-debugger = { $key }启动调试适配器，只有 "process" 权限能覆盖
 config-plugin-invocation-shell = { $key }经 shell 运行 { $value }，但 { $value } 的权限只覆盖 "shell": false 的命令
 config-plugin-invocation-args = { $key }启动 { $value }，但它的权限要求「args」以 { $args } 开头
 config-plugin-bad-platform-key = { $key }不是系统名称，按系统取值时只能使用 "macos"、"linux"、"windows" 与 "default"

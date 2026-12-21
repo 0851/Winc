@@ -5,12 +5,13 @@
 //! 会话中适配器的事件由 `session.rs` 处理，面板的标签和输入由 `panel.rs` 处理。配置来自项目，
 //! 第一次使用和内容改变后都要用户确认。
 
+mod draft;
 mod launch;
 mod panel;
 mod session;
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use winc_config::{DebugConfig, run_configs_path};
 use winc_i18n::t;
@@ -21,6 +22,7 @@ use winc_pty::width::cells;
 use super::*;
 use crate::app::lifecycle::alert::AlertButton;
 
+pub(crate) use draft::{Added, Draft, Drafted};
 pub(crate) use launch::Adapter;
 use launch::{host_text, launch_arguments};
 pub(crate) use panel::{CONSOLE_PAD, DebugHit, DebugPanel, PANE_PAD, PANE_TITLE};
@@ -235,6 +237,23 @@ impl App {
             && doc.is_some_and(|doc| doc.shows_text() && doc.title.is_none() && doc.path.is_some())
     }
 
+    /// 当前标签能否设置断点，并且有调试器适用于它的语言。
+    pub(crate) fn debugs_active_file(&self) -> bool {
+        let Some(doc) = self.editor.active().filter(|_| self.takes_breakpoints()) else {
+            return false;
+        };
+        let language = doc.highlighter.language().id;
+        let folder = doc.path.as_deref().and_then(Path::parent);
+        (dap::ADAPTERS.iter()).any(|adapter| adapter.languages.contains(&language))
+            || self
+                .contributions()
+                .zip(folder)
+                .is_some_and(|(all, folder)| {
+                    (all.debug_adapters(folder))
+                        .any(|adapter| adapter.languages.iter().any(|id| id == language))
+                })
+    }
+
     /// 能否开始或继续调试：程序运行途中或正在执行调试前构建时不能。
     pub(in crate::app) fn can_start_debugging(&self) -> bool {
         self.debug_stopped()
@@ -362,7 +381,9 @@ impl App {
         let choices = self.debug_choices_for(doc);
         let Some(mut entry) = (self.debug_choice(&choices)).map(|index| choices[index].clone())
         else {
-            self.notify(NoticeKind::Info, t!("debug-no-configuration"));
+            if !self.draft_debug_config(target) {
+                self.notify(NoticeKind::Info, t!("debug-no-configuration"));
+            }
             return;
         };
         entry.target = target;

@@ -35,8 +35,9 @@ pub use project::{
     is_project_file, parse_project, project_kind, read_project, write_project,
 };
 pub use run::{
-    DebugConfig, LoadedConfigs, RunConfig, affects_detected_configs, create_run_configs,
-    detected_run_configs, load_run_configs, parse_run_configs, python_tool, run_configs_path,
+    DebugConfig, DebugDraft, LoadedConfigs, RunConfig, add_debug_config, affects_detected_configs,
+    create_run_configs, debug_draft, detected_run_configs, drafts_debug, load_run_configs,
+    parse_run_configs, run_configs_path,
 };
 pub use state::writer as state_writer;
 pub use state::{

@@ -98,6 +98,8 @@ pub enum MenuButton {
     TreeMore,
     /// 插件工具栏收起按钮以后的「⋯」。
     PluginOverflow,
+    /// 栏上打开菜单的内置按钮。
+    Bar(BarButtonId),
     /// 插件列表顶部的「添加插件」。
     AddPlugin,
     /// 插件设置页标题行的「⋯」，参数为安装列表中的序号。

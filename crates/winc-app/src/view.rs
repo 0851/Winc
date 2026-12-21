@@ -26,6 +26,7 @@ use winc_layout::{drawn_scroll, drawn_scroll_line, scrollbar_thumb};
 use winc_theme::*;
 
 mod alert;
+mod bar_buttons;
 mod card;
 mod controls;
 mod dialog;
@@ -35,7 +36,6 @@ mod fields;
 mod find_bar;
 mod git;
 mod overlays;
-mod plugin_buttons;
 mod plugin_input;
 mod popover;
 mod popup_menu;
@@ -107,7 +107,7 @@ fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
     }
     if front {
         if !partial || frame.damaged(app.layout.plugin_toolbar) {
-            plugin_buttons::draw_toolbar(app, frame);
+            bar_buttons::draw_toolbar(app, frame);
         }
         if !partial {
             app.sync_merge_panes();

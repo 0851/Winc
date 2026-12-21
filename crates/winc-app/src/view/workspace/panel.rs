@@ -20,7 +20,6 @@ use overflow::{actions_lag, draw_text, file_text, moved_back, sync_name, text_wi
 pub(in crate::view) use overflow::{
     draw_result_overflow, draw_result_overflow_closing, result_overflow,
 };
-use terminal_tips::aux_panel_label;
 
 /// 视图切换里的图标比原大小略小（约占 13 逻辑像素，放在 22 逻辑像素的一段里四周留出 4.5）。
 const VIEW_ICON: f32 = 0.93;
@@ -912,41 +911,10 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
     use winc_layout::with_key;
     match app.pointer.hover {
         Hover::TerminalHeader(hit) => terminal_tips::header_tip(app, hit),
-        Hover::PluginButton(bar, index) => app.plugin_button_tooltip(bar, index),
-        Hover::Status(item @ crate::app::StatusItem::Notices) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let tip = match app.notices.missed() {
-                Some(_) => t!("workspace-tip-missed-notices"),
-                None => t!("workspace-tip-notices"),
-            };
-            let label = with_key(tip, Some(Action::RecentNotices));
-            Some((rect, label))
-        }
+        Hover::BarButton(id) => app.bar_button_tooltip(id),
         Hover::Start(_) | Hover::PickerRow(_) => super::start::recent_tooltip(app),
         // 状态栏中被截短的消息：提示全文。
         Hover::StatusMessage => Some((app.hits.status_message?, app.status_text()?.into_owned())),
-        Hover::Status(item @ crate::app::StatusItem::Terminal) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let dock = crate::app::terminal::Dock::Primary;
-            let label = aux_panel_label(app, dock, app.terminal.primary.open);
-            Some((rect, with_key(label, Some(Action::ToggleTerminalPanel))))
-        }
-        Hover::Status(item @ crate::app::StatusItem::OtherTerminal) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let dock = crate::app::terminal::Dock::Other;
-            let label = aux_panel_label(app, dock, app.terminal.other.open);
-            let action = Some(Action::ToggleOtherTerminalPanel);
-            Some((rect, with_key(label, action)))
-        }
-        Hover::Status(item @ crate::app::StatusItem::GitPanel) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let label = if app.git_panel_shown() {
-                t!("git-panel-hide")
-            } else {
-                t!("git-panel-show")
-            };
-            Some((rect, with_key(label, Some(Action::GitShowLog))))
-        }
         Hover::Status(item @ crate::app::StatusItem::Debug) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             let label = app.debug_name().map_or_else(
@@ -954,43 +922,6 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 |name| format!("{} · {name}", t!("debug-title")),
             );
             Some((rect, label))
-        }
-        Hover::Status(item @ crate::app::StatusItem::Remote) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            // 已打开远端目录时说明连着哪台主机。
-            let host = (app.editor.root())
-                .and_then(winc_backend::locate)
-                .map(|location| location.target);
-            let label = match host {
-                Some(host) => {
-                    let disconnected = !winc_backend::remote::is_connected(&host);
-                    let stalled = !disconnected && winc_backend::remote::is_stalled(&host);
-                    if let Some((container, ssh_host)) = host.container() {
-                        let shown = match ssh_host {
-                            Some(ssh_host) => format!("{container} @ {}", ssh_host.as_str()),
-                            None => container.to_owned(),
-                        };
-                        if disconnected {
-                            t!("workspace-remote-container-lost", host = shown.as_str())
-                        } else if stalled {
-                            t!("workspace-remote-container-stalled", host = shown.as_str())
-                        } else {
-                            t!(
-                                "workspace-remote-container-connected",
-                                host = shown.as_str()
-                            )
-                        }
-                    } else if disconnected {
-                        t!("workspace-remote-status-lost", host = host.as_str())
-                    } else if stalled {
-                        t!("workspace-remote-status-stalled", host = host.as_str())
-                    } else {
-                        t!("workspace-remote-status-connected", host = host.as_str())
-                    }
-                }
-                None => t!("workspace-start-remote").to_owned(),
-            };
-            Some((rect, with_key(&label, Some(Action::RemoteConnect))))
         }
         Hover::Status(item @ crate::app::StatusItem::Position) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
@@ -1022,10 +953,6 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::Status(item @ crate::app::StatusItem::Update) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             Some((rect, crate::view::status::update_tooltip(app)?))
-        }
-        Hover::Status(item @ crate::app::StatusItem::Settings) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, with_key(t!("cmd-settings"), Some(Action::Settings))))
         }
         Hover::PickerPart(part @ crate::app::PickerPart::ConfigureShortcut(_)) => {
             let rect = app.hits.picker_parts.iter().find(|(_, p)| *p == part)?.0;
@@ -1199,6 +1126,10 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::Debug(target) => {
             let rect = app.hits.debug.iter().find(|(_, t)| *t == target)?.0;
             Some((rect, app.debug_tip(target)?))
+        }
+        Hover::Problem(index) => {
+            let rect = app.hits.problems.iter().find(|(_, i)| *i == index)?.0;
+            Some((rect, app.problem_tip(index)?))
         }
         // 工作树一组收起时各行不可见：其他工作树有更改时在标题上提示。
         Hover::Commit(target @ CommitTarget::Worktrees) if !app.git.commit.worktrees.open => {

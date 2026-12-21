@@ -261,6 +261,11 @@
           "type": "array",
           "items": { "$ref": "#/$defs/relativePath" }
         },
+        "localizations": {
+          "description": "Interface languages for Winc.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/localization" }
+        },
         "languages": {
           "description": "File types for existing languages, or new language definitions.",
           "type": "array",
@@ -332,6 +337,26 @@
           "type": "array",
           "maxItems": 16,
           "items": { "$ref": "#/$defs/dialog" }
+        }
+      }
+    },
+    "localization": {
+      "type": "object",
+      "required": ["id", "name", "path"],
+      "properties": {
+        "id": {
+          "description": "BCP 47 language tag, such as pt-BR. The built-in languages cannot be overridden.",
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "description": "Name of the language written in that language.",
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "description": "Fluent file (.ftl), or a folder that contains .ftl files, relative to the plugin folder.",
+          "$ref": "#/$defs/relativePath"
         }
       }
     },
@@ -1237,8 +1262,8 @@
           "minLength": 1
         },
         "where": {
-          "description": "Bar that shows the button. The plugin toolbar is below the tab bar and appears when the active document has at least one visible toolbar button.",
-          "enum": ["tabBar", "statusBar", "toolbar"]
+          "description": "Bar that shows the button. The plugin toolbar is below the tab bar and appears when the active document has at least one visible toolbar button. The sidebar shows its buttons above the file tree, also when no document is open.",
+          "enum": ["tabBar", "statusBar", "toolbar", "sidebar"]
         },
         "title": {
           "description": "Button text and tooltip.",

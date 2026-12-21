@@ -450,103 +450,11 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let mut right = bar.right() - 14.0;
     let mut status_hits = Vec::new();
 
-    // 最右边始终是设置按钮，不随模块和当前文档变化：悬停时与其他可点击项一样铺按钮底色。
-    let item = StatusItem::Settings;
-    if let Some((pill, center)) = icon_slot(bar, &mut right, 1.0) {
-        let hovered = app.pointer.hover == Hover::Status(item);
-        draw_button(frame, p, pill, bar, hovered, false);
-        let color = if hovered { p.text } else { p.text_muted };
-        icons::gear(frame, center, color, bar);
-        status_hits.push((pill.intersect(bar), item));
-    }
-
-    // 终端模块开着时左边是终端面板的开关：悬停时与其他可点击项一样铺按钮底色，面板开着时图标亮、
-    // 保存时灰。面板保存、后台有命令结束了时右上角一个小点（失败了是红的），和标签上的一样。开关模
-    // 块时淡入淡出，左边的几项跟着滑过去（`App::track_modules`）；消失途中点不到。
-    let enabled = app.terminal_enabled();
-    let share = app.motion.module_fx.terminal.share(enabled);
-    let opacity = app.motion.module_fx.terminal.opacity(enabled);
-    if share > 0.0
-        && let Some((pill, center)) = icon_slot(bar, &mut right, share)
-    {
-        let item = StatusItem::Terminal;
-        let open = app.terminal.primary.open;
-        let hovered = enabled && app.pointer.hover == Hover::Status(item);
-        frame.with_opacity(opacity, |frame| {
-            draw_button(frame, p, pill, bar, hovered, false);
-        });
-        let color = if open || hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        icons::terminal(frame, center, color.alpha(opacity), bar);
-        let t = &app.terminal;
-        let unseen = (0..t.group_count())
-            .filter(|&at| {
-                if t.editor_at(at).is_none()
-                    && t.group_dock(at) == crate::app::terminal::Dock::Other
-                {
-                    !t.group_shown(at)
-                } else {
-                    !open
-                }
-            })
-            .flat_map(|at| t.group_tabs(at))
-            .filter_map(|tab| tab.group_mark())
-            .filter(|&mark| mark != crate::app::terminal::TabMark::Busy);
-        // 收起的终端里最要紧的一个点：运行中的不算。
-        if let Some(mark) = unseen.min() {
-            let dot = terminal::mark_color(p, mark);
-            let at = Rect::new(pill.right() - 7.0, pill.y + 2.0, 5.0, 5.0);
-            frame.rect_clipped(at, 2.5, dot.alpha(opacity), bar);
-        }
-        if app.terminal_enabled() {
-            status_hits.push((pill.intersect(bar), item));
-        }
-    }
-
-    draw_other_terminal_toggle(app, frame, bar, &mut right, &mut status_hits);
-    draw_git_panel_toggle(app, frame, bar, &mut right, &mut status_hits);
-    draw_debug_status(app, frame, bar, &mut right, &mut status_hits);
-
-    // 远程模块开着时终端开关左边是连接远端主机的按钮：点击打开主机面板。打开的目录在远端
-    // 主机上时图标亮，否则灰。出现、消失的方式与终端开关相同。
-    let enabled = app.remote_enabled();
-    let share = app.motion.module_fx.remote.share(enabled);
-    let opacity = app.motion.module_fx.remote.opacity(enabled);
-    if share > 0.0
-        && let Some((pill, center)) = icon_slot(bar, &mut right, share)
-    {
-        let item = StatusItem::Remote;
-        let connected = app.editor.root().is_some_and(winc_backend::is_remote);
-        let hovered = enabled && app.pointer.hover == Hover::Status(item);
-        // 转发的菜单开着时按钮画成按下的样子。
-        let pressed = app.overlays.menu_button == Some(MenuButton::Status(item));
-        frame.with_opacity(opacity, |frame| {
-            draw_button(frame, p, pill, bar, hovered, pressed);
-        });
-        // 打开着远端目录而连接已断开、或对端迟迟没有响应时用提醒色。
-        let troubled = (app.editor.root().and_then(winc_backend::locate)).is_some_and(|at| {
-            !winc_backend::remote::is_connected(&at.target)
-                || winc_backend::remote::is_stalled(&at.target)
-        });
-        let color = if troubled {
-            p.warning
-        } else if connected || hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        icons::remote(frame, center, color.alpha(opacity), bar);
-        if enabled {
-            status_hits.push((pill.intersect(bar), item));
-        }
-    }
-
-    draw_notices_button(app, frame, bar, &mut right, &mut status_hits);
+    // 图标按钮在最右边：内置按钮的顺序见 `STATUS`，其后是插件按钮。
+    let button_hits = super::bar_buttons::draw_status_builtins(app, frame, bar, &mut right);
     let plugin_hits =
-        crate::view::plugin_buttons::draw_status_buttons(app, frame, bar, &mut right, ITEM_GAP);
+        super::bar_buttons::draw_status_buttons(app, frame, bar, &mut right, ITEM_GAP);
+    draw_debug_status(app, frame, bar, &mut right, &mut status_hits);
 
     // 只读开关位于远程/插件按钮左侧；文档因自身的状态而只读时不显示。
     // 只看 Markdown 预览时没有文本，同一个开关也显示（包括开启「全部只读」时，便于关闭）。
@@ -930,6 +838,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     app.status.motion = motion;
     app.hits.crumbs = hits;
     app.hits.status = status_hits;
+    app.hits.status_buttons = button_hits;
     // 状态栏的插件按钮在绘制时才排好，排布变化时插件设置页「按钮与命令」一组随之更新。
     if app.hits.plugin_status != plugin_hits {
         app.hits.plugin_status = plugin_hits;
@@ -961,6 +870,7 @@ fn draw_command_line(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.crumbs = Vec::new();
     app.hits.status = Vec::new();
     app.hits.status_message = None;
+    app.hits.status_buttons.clear();
     app.hits.plugin_status.clear();
 }
 
@@ -1003,106 +913,12 @@ fn branch_parts(text: &str) -> (&str, Vec<git::track::Count>, &str) {
 
 /// 在 `right` 左边排一个统一宽度的图标按钮，`right` 左移按钮宽度与 [`ITEM_GAP`]（乘以
 /// `share`：开关模块时左边各项跟着滑动）；窄窗口下放不下时返回 `None`。
-fn icon_slot(bar: Rect, right: &mut f32, share: f32) -> Option<(Rect, (f32, f32))> {
+pub(super) fn icon_slot(bar: Rect, right: &mut f32, share: f32) -> Option<(Rect, (f32, f32))> {
     let w = ICON_BUTTON_W;
     let x = *right - w;
     let pill = Rect::new(x, bar.y + 4.0, w, bar.h - 8.0);
     *right -= (w + ITEM_GAP) * share;
     (pill.x >= bar.x + MIN_RIGHT_X).then_some((pill, (x + w / 2.0, bar.y + bar.h / 2.0)))
-}
-
-/// 绘制最近的提示的按钮：始终排在终端、Git 面板和远程按钮的左边，点击打开本窗口的提示历史。
-/// 有未经查看即收起的警告或出错时图标换成其中最严重的种类，其余时候是淡色的铃铛。`right` 是
-/// 左边剩下的右沿，画完后左移。
-fn draw_notices_button(
-    app: &App,
-    frame: &mut Frame<'_>,
-    bar: Rect,
-    right: &mut f32,
-    hits: &mut Vec<(Rect, StatusItem)>,
-) {
-    let p = &*app.palette;
-    let item = StatusItem::Notices;
-    let Some((pill, center)) = icon_slot(bar, right, 1.0) else {
-        return;
-    };
-    let hovered = app.pointer.hover == Hover::Status(item);
-    draw_button(frame, p, pill, bar, hovered, false);
-    match app.notices.missed() {
-        Some(kind) => super::overlays::draw_kind_icon(app, frame, kind, center, bar),
-        None => {
-            let ink = if hovered { p.text } else { p.text_muted };
-            icons::bell(frame, center, ink, bar);
-        }
-    }
-    hits.push((pill.intersect(bar), item));
-}
-
-/// 绘制状态栏上另一侧终端面板的开关：该面板中有终端时位于终端面板的开关左边，图标是该面板所在
-/// 一侧（右侧或下方）的面板，面板开着时亮，否则灰；出现、消失的方式与终端开关相同。`right` 是
-/// 左边剩下的右沿，画完后左移；位置记入 `hits`。
-fn draw_other_terminal_toggle(
-    app: &App,
-    frame: &mut Frame<'_>,
-    bar: Rect,
-    right: &mut f32,
-    hits: &mut Vec<(Rect, StatusItem)>,
-) {
-    use crate::app::terminal::Dock;
-    let p = &*app.palette;
-    let enabled = app.other_terminal_button();
-    let share = app.motion.module_fx.other_terminal.share(enabled);
-    if share <= 0.0 {
-        return;
-    }
-    let Some((pill, center)) = icon_slot(bar, right, share) else {
-        return;
-    };
-    let opacity = app.motion.module_fx.other_terminal.opacity(enabled);
-    let item = StatusItem::OtherTerminal;
-    let hovered = enabled && app.pointer.hover == Hover::Status(item);
-    frame.with_opacity(opacity, |frame| {
-        draw_button(frame, p, pill, bar, hovered, false);
-    });
-    let lit = app.terminal.other.open || hovered;
-    let color = if lit { p.text } else { p.text_muted };
-    let side = app.dock_right(Dock::Other);
-    icons::panel(frame, center, side, color.alpha(opacity), bar);
-    if enabled {
-        hits.push((pill.intersect(bar), item));
-    }
-}
-
-/// 绘制状态栏上 Git 面板的开关：日志在 Git 面板中时位于终端开关左边，面板显示着时图标亮，否则
-/// 灰；出现、消失的方式与终端开关相同。`right` 是左边剩下的右沿，画完后左移；位置记入 `hits`。
-fn draw_git_panel_toggle(
-    app: &App,
-    frame: &mut Frame<'_>,
-    bar: Rect,
-    right: &mut f32,
-    hits: &mut Vec<(Rect, StatusItem)>,
-) {
-    let p = &*app.palette;
-    let enabled = app.git_panel_button();
-    let share = app.motion.module_fx.git_panel.share(enabled);
-    if share <= 0.0 {
-        return;
-    }
-    let Some((pill, center)) = icon_slot(bar, right, share) else {
-        return;
-    };
-    let opacity = app.motion.module_fx.git_panel.opacity(enabled);
-    let item = StatusItem::GitPanel;
-    let hovered = enabled && app.pointer.hover == Hover::Status(item);
-    frame.with_opacity(opacity, |frame| {
-        draw_button(frame, p, pill, bar, hovered, false);
-    });
-    let lit = app.git_panel_shown() || hovered;
-    let color = if lit { p.text } else { p.text_muted };
-    icons::history(frame, center, color.alpha(opacity), bar);
-    if enabled {
-        hits.push((pill.intersect(bar), item));
-    }
 }
 
 /// 调试会话进行中或正在构建时，在状态栏绘制紧凑的状态胶囊；点击重新呼出调试面板。
@@ -1119,7 +935,7 @@ fn draw_debug_status(
     let p = &*app.palette;
     let font = Font::ui(app.fonts.ui_small);
     let text_w = frame.measure(font, &label);
-    let pill_w = text_w + 22.0;
+    let pill_w = text_w + super::terminal::STATUS_CHROME;
     let pill_h = 18.0;
     if *right - pill_w < bar.x + 120.0 {
         return;
@@ -1135,13 +951,15 @@ fn draw_debug_status(
     let hovered = app.pointer.hover == Hover::Status(item);
     let bg = if hovered { p.hover } else { tint };
     frame.rect_clipped(pill, pill_h / 2.0, bg, bar);
-    let dot_r = Rect::new(pill.x + 7.0, pill.y + (pill.h - 6.0) / 2.0, 6.0, 6.0);
-    frame.rect_clipped(dot_r, 3.0, dot, bar);
+    let (pad, size) = (super::terminal::STATUS_PAD, super::terminal::STATUS_DOT);
+    let dot_r = Rect::new(pill.x + pad, pill.y + (pill.h - size) / 2.0, size, size);
+    frame.rect_clipped(dot_r, size / 2.0, dot, bar);
     let color = if hovered && text_color == p.text_muted {
         p.text
     } else {
         text_color
     };
-    ui_text_small(frame, app, dot_r.right() + 5.0, pill, &label, color, bar);
+    let x = dot_r.right() + super::terminal::STATUS_GAP;
+    ui_text_small(frame, app, x, pill, &label, color, bar);
     hits.push((pill.intersect(bar), item));
 }

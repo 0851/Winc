@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 
-use winc_i18n::{Locale, t};
+use winc_i18n::{Revision, t};
 
 use super::*;
 use crate::macos::{CommandItem, CommandMenu, CommandMenuKind};
@@ -101,8 +101,8 @@ const MENUS: [(CommandMenuKind, &[Option<Action>]); 5] = {
 /// 菜单项编号中菜单的序号所占的倍数：编号为菜单的序号乘以它，加上项的序号。
 const TAG_STRIDE: isize = 100;
 
-/// 建菜单时的状态：键位表、界面语言和各模块的开关；与上次相同时不重建。
-type Built = (usize, Locale, [bool; 5]);
+/// 建菜单时的状态：键位表、界面文字的版本和各模块的开关；与上次相同时不重建。
+type Built = (usize, Revision, [bool; 5]);
 
 thread_local! {
     /// 上次建菜单时的状态；还没建过时为 `None`。只在主线程上使用。
@@ -128,7 +128,7 @@ impl App {
         ]
         .map(|module| self.module_enabled(Some(module)));
         let table = std::sync::Arc::as_ptr(&winc_keymap::current()).cast::<()>() as usize;
-        let state = (table, winc_i18n::locale(), modules);
+        let state = (table, winc_i18n::revision(), modules);
         if BUILT.get() == Some(state) {
             return;
         }

@@ -27,6 +27,10 @@ config-run-read-failed = Couldn’t read ({ $error }); ignored
 config-run-unsupported-key = Unsupported field { $key }; ignored
 config-run-duplicate-name = Duplicate configuration name “{ $name }”; later entries were ignored
 config-run-template-note = Each entry requires name and command; args, cwd, and env are optional.
+config-debug-template-note = Debug entries require name and type. Remove the slashes to use this example.
+config-debug-draft-build = <command that builds the program with debug information>
+config-debug-draft-program = <path of the built program>
+config-debug-draft-invalid = .winc/run.json has errors. Fix them and try again
 
 ## Problems with setting values.
 
@@ -64,7 +68,7 @@ config-background-fit-invalid = { $name } must be fill, fit, stretch, or tile; i
 config-text-width-invalid = { $name } must be standard, wide, or full; ignored
 config-split-preview-position-invalid = { $name } must be right, left, bottom or top and was ignored
 config-outline-position-invalid = { $name } must be sidebar, bottom, or right and was ignored
-config-language-invalid = { $name } must be auto, zh-CN, zh-Hant, or en-US; ignored
+config-language-invalid = { $name } must be auto, zh-CN, en-US, or another language tag; ignored
 config-not-integer = { $name } should be an integer (currently { $value }); ignored
 config-not-string = { $name } should be a string; ignored
 config-not-string-or-array = { $name } must be a command string, a command object, an array of either or false
@@ -199,6 +203,7 @@ config-plugin-uncovered = { $key } runs { $value }, which "permissions" doesn’
 config-plugin-uncovered-setting = { $key } runs { $value }, which "permissions" doesn’t cover. A program taken from a setting needs the "process" permission
 config-plugin-uncovered-path = { $key } runs { $value }, which "permissions" doesn’t cover. A program path needs the "process" permission. A script in the plugin folder can instead be started through an interpreter such as "sh" with { "${plugin:dir}" } in "args"
 config-plugin-uncovered-line = { $key } isn’t a single program call, which only the "process" permission covers
+config-plugin-uncovered-debugger = { $key } starts a debug adapter, which only the "process" permission covers
 config-plugin-invocation-shell = { $key } runs { $value } through a shell, but the permission for { $value } only covers commands with "shell": false
 config-plugin-invocation-args = { $key } starts { $value }, but its permission requires "args" to start with { $args }
 config-plugin-bad-platform-key = { $key } isn’t a system name. Values split by system use "macos", "linux", "windows" and "default"

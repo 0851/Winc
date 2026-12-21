@@ -120,7 +120,12 @@ impl App {
             cwd: Some(cwd),
             env: set,
         };
+        // 程序在新的终端标签中运行，调试标签原本显示着时保持显示。
+        let shown = self.debug_tab_shown();
         self.start_run(entry(folder, config));
+        if shown {
+            self.show_debug_tab();
+        }
     }
 
     /// 停止在 `folder` 中运行的名为 `name` 的命令，标签保留，还在等待启动时不再启动。

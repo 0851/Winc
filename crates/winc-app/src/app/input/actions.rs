@@ -742,6 +742,8 @@ impl App {
             ShowCommit => self.show_commit(),
             GitFocusChanges => self.focus_commit_list(),
             ShowOutline => self.show_outline(),
+            ToggleProblems => self.click_problems_button(),
+            OpenInBrowser => self.open_in_browser(),
             ToggleTerminal => self.toggle_terminal(),
             ToggleTerminalPanel => self.click_terminal_button(),
             ToggleOtherTerminalPanel => self.toggle_other_terminal_dock(),
@@ -883,6 +885,7 @@ impl App {
                     && self.diff_source_path().is_some();
             }
             Action::GitFocusChanges if self.git.root.is_none() => return false,
+            Action::ToggleProblems if !self.lsp_problems_enabled() => return false,
             Action::RunConfiguration
             | Action::EditProjectSnippets
             | Action::CollapseAllFolders
@@ -918,6 +921,7 @@ impl App {
                 return true;
             }
             Action::RunCurrentFile if !self.may_run_active_file() => return false,
+            Action::OpenInBrowser if self.browser_page().is_none() => return false,
             Action::ShowPreviewSource | Action::ShowPreviewSplit | Action::ShowPreviewOnly => {
                 return self.editor.active().is_some_and(|doc| doc.can_preview());
             }

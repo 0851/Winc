@@ -134,24 +134,18 @@ impl App {
             return;
         }
         self.debug.panel.open = true;
-        if self.debug_tab_shown() {
-            return;
+        if !self.debug_tab_shown() {
+            self.show_passive_tab(AuxTab::Debug);
         }
-        let dock = self.aux_tab_dock(AuxTab::Debug);
-        let focus = if self.terminal.dock(dock).maximized {
-            Focus::Debug
+    }
+
+    /// 工具栏右端的调试面板开关：面板显示着时关闭，否则显示。
+    pub(in crate::app) fn click_debug_button(&mut self) {
+        if self.debug_tab_shown() {
+            self.close_debug_tab();
         } else {
-            match self.focus {
-                Focus::Terminal => Focus::Editor,
-                focus => focus,
-            }
-        };
-        self.hide_aux_tab(dock);
-        self.debug.panel.in_panel = true;
-        self.reveal_aux_panel(dock);
-        self.set_focus(focus);
-        self.relayout();
-        self.request_redraw();
+            self.show_debug_tab();
+        }
     }
 
     /// 关闭调试标签，会话继续进行。

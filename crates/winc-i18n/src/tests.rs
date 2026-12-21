@@ -109,15 +109,15 @@ fn every_message_formats_without_errors() {
 fn chinese_tags_pick_the_script_matching_locale() {
     assert_eq!(Locale::matching("zh-Hans-CN"), Some(Locale::ZhCn));
     assert_eq!(Locale::matching("zh"), Some(Locale::ZhCn));
-    assert_eq!(Locale::matching("zh-Hant"), Some(Locale::ZhHant));
-    assert_eq!(Locale::matching("zh-Hant-HK"), Some(Locale::ZhHant));
-    assert_eq!(Locale::matching("zh_HK"), Some(Locale::ZhHant));
-    assert_eq!(Locale::matching("zh-TW"), Some(Locale::ZhHant));
-    assert_eq!(Locale::matching("zh_TW"), Some(Locale::ZhHant));
-    assert_eq!(Locale::matching("yue-Hant-HK"), Some(Locale::ZhHant));
-    assert_eq!(Locale::matching("zh-Hans-HK"), Some(Locale::ZhCn));
+    assert_eq!(Locale::matching("zh_TW"), Some(Locale::ZhCn));
     assert_eq!(Locale::matching("en-GB"), Some(Locale::EnUs));
     assert_eq!(Locale::matching("fr-FR"), None);
+    for tag in ["zh-Hant", "zh-Hant-HK", "zh-HK", "zh-TW", "yue-Hant-HK"] {
+        assert!(Locale::is_traditional_chinese(tag), "{tag}");
+    }
+    for tag in ["zh", "zh-CN", "zh-Hans-HK", "ja"] {
+        assert!(!Locale::is_traditional_chinese(tag), "{tag}");
+    }
 }
 
 #[test]

@@ -322,6 +322,8 @@ pub enum Setting {
     LspAutoStart,
     /// 显示语言服务器的内联提示。
     LspInlayHints,
+    /// 在状态栏显示问题面板的开关。
+    LspProblems,
     /// 语言服务器初始化超时（秒）。
     LspInitializeTimeout,
     /// 某种语言（语言 id）的第几个语言服务器（从 0 起，0 为主服务器）的命令。
@@ -467,6 +469,8 @@ pub enum Setting {
     PluginsModule,
     /// 调试模块的开关。
     DebugModule,
+    /// 一个内置调试适配器在本机的命令（`debug.adapters` 中的一项）。
+    DebugAdapter(&'static str),
     /// 选择安装来源。
     InstallPlugin,
     /// 插件列表的筛选框，供键盘导航定位。
@@ -634,6 +638,8 @@ pub struct SettingsView<'a> {
     pub remote: f32,
     /// 分类栏中「语言服务器」一项的显示比例，同 [`Self::terminal`]。
     pub lsp: f32,
+    /// 同上，分类栏中的「调试」一项。
+    pub debug: f32,
     /// 是否显示插件页。
     pub plugins: bool,
     /// 正在输入的设置项：输入格式化命令时换成更宽的输入框。
@@ -759,6 +765,7 @@ impl SettingsLayout {
             git,
             remote,
             lsp,
+            debug,
             plugins,
             editing,
             nav_scroll,
@@ -779,7 +786,7 @@ impl SettingsLayout {
         let nav = Rect::new(card.x, card.y, SETTINGS_NAV_W.min(card.w), card.h);
         let right = Rect::new(nav.right(), card.y, (card.w - nav.w).max(0.0), card.h);
         let (header, close, search_x) = header::parts(card, right, close_on_left, view);
-        // 「语言服务器」「Git」「终端」「远程」四项的高度按显示比例收放，下方各项随之滑动。
+        // 「语言服务器」「Git」「终端」「调试」「远程」五项的高度按显示比例收放，下方各项随之滑动。
         let nav::NavParts {
             search,
             list: nav_body,
@@ -791,6 +798,7 @@ impl SettingsLayout {
             SettingsPage::Git => git,
             SettingsPage::Remote => remote,
             SettingsPage::LanguageServices => lsp,
+            SettingsPage::Debug => debug,
             SettingsPage::Plugins => f32::from(u8::from(plugins)),
             _ => 1.0,
         });
@@ -870,6 +878,7 @@ impl SettingsLayout {
                 terminal: terminal > 0.0,
                 remote: remote > 0.0,
                 lsp: lsp > 0.0,
+                debug: debug > 0.0,
                 plugins,
             };
             search_sections(query, listed, modules)

@@ -20,6 +20,8 @@ pub const PICKER_ROW: f32 = 24.0;
 pub const PICKER_PAD: f32 = 6.0;
 /// 位置浮窗（定义、用法、书签）底栏的高度（逻辑像素）：显示选中项的完整路径。
 pub const PLACES_FOOTER: f32 = 28.0;
+/// 标签栏和插件工具栏上内置按钮的数量，不含预览切换和「移至面板」。
+pub const BAR_BUTTONS: usize = 3;
 
 mod dialog;
 mod overlays;
@@ -72,12 +74,8 @@ pub struct Layout {
     /// 标签栏右端切换「源代码 / 分栏 / 预览」的三个按钮（仅 SVG 等可预览的文件有，见
     /// [`preview_segments`]）；没有时为空矩形，由 `App::relayout` 放置。
     pub preview: Rect,
-    /// 标签栏右端「在浏览器中打开」按钮（仅当前文件是网页时有）；没有时为空矩形，由
-    /// `App::relayout` 放置。
-    pub browser: Rect,
-    /// 标签栏右端「运行当前文件」按钮（仅当前文件能在终端中运行时有）；没有时为空矩形，由
-    /// `App::relayout` 放置。
-    pub run_file: Rect,
+    /// 标签栏右端和插件工具栏上的内置按钮，不显示的为空矩形，由 `App::relayout` 放置。
+    pub bar_buttons: [Rect; BAR_BUTTONS],
     /// 终端或日志标签在标签栏右端的「移至面板」按钮；当前标签不是两者时为空矩形。
     pub terminal_return: Rect,
     /// 分栏模式下的预览区域，与源代码所在的编辑区分开。不分栏时为空矩形。
@@ -239,8 +237,7 @@ impl Layout {
             tabs,
             plugin_toolbar: Rect::default(),
             preview: Rect::default(),
-            browser: Rect::default(),
-            run_file: Rect::default(),
+            bar_buttons: [Rect::default(); BAR_BUTTONS],
             terminal_return: Rect::default(),
             split: Rect::default(),
             split_divider: Rect::default(),
@@ -622,6 +619,8 @@ pub enum Scrollbar {
     SettingsNav,
     /// 调试面板的一个列表。
     Debug(DebugPane),
+    /// 问题面板的列表。
+    Problems,
 }
 
 /// 调试面板的三个列表。

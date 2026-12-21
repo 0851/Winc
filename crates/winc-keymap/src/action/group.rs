@@ -232,6 +232,8 @@ impl Action {
             | FocusSidebar
             | ShowFiles
             | ShowOutline
+            | ToggleProblems
+            | OpenInBrowser
             | IncreaseFontSize
             | DecreaseFontSize
             | ResetFontSize
@@ -503,7 +505,8 @@ impl Action {
             | Action::LspHover
             | Action::LspComplete
             | Action::LspCodeActions
-            | Action::LspRename => Some(Module::Lsp),
+            | Action::LspRename
+            | Action::ToggleProblems => Some(Module::Lsp),
             _ => None,
         }
     }

@@ -1246,7 +1246,7 @@ pub(in crate::app) fn effective_lsp_commands<'a>(
 
 /// 从插件目录加载一个声明式界面语言包（单个 `.ftl` 文件或包含 `.ftl` 文件的目录）。
 #[allow(clippy::disallowed_methods, reason = "插件目录只位于本机")]
-fn load_plugin_localization(
+pub(super) fn load_plugin_localization(
     folder: &Path,
     loc: &plugin::PluginLocalization,
 ) -> Result<LoadedLocalization, String> {

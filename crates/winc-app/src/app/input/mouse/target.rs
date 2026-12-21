@@ -1,6 +1,7 @@
 //! 鼠标位置的目标判断：点击与悬停共用的目标判断、悬停高亮和指针样式。
 
 use super::*;
+use crate::app::BarButtonId;
 use crate::app::diff::DIFF_HSCROLL;
 use crate::app::lsp::tip::TipCard;
 
@@ -127,6 +128,7 @@ impl App {
         client.extend(self.hits.merge.iter().map(|(r, _)| *r));
         client.extend(self.hits.crumbs.iter().map(|(r, _)| *r));
         client.extend(self.hits.status.iter().map(|(r, _)| *r));
+        client.extend(self.hits.plugin_sidebar.iter().map(|(r, _)| *r));
         client.extend(self.hits.notices.iter().map(|hit| hit.card));
         client.extend(
             [
@@ -150,7 +152,7 @@ impl App {
         let l = &self.layout;
         let mut controls = vec![self.tabs.new_tab];
         controls.extend(self.tabs.list);
-        controls.extend(self.plugin_button_rects(TabBar).iter().map(|&(r, _)| r));
+        controls.extend(self.bar_button_rects());
         controls.extend(
             self.hits
                 .tabs
@@ -159,12 +161,6 @@ impl App {
         );
         if self.editor.active().is_some_and(|d| d.can_preview()) {
             controls.push(l.preview);
-        }
-        if self.may_run_active_file() {
-            controls.push(l.run_file);
-        }
-        if self.browser_page().is_some() {
-            controls.push(l.browser);
         }
         if l.terminal_return.w > 0.0 {
             controls.push(l.terminal_return);
@@ -327,9 +323,7 @@ impl App {
             Target::NewTab => Hover::NewTab,
             Target::TabList => Hover::TabList,
             Target::Preview(mode) => Hover::Preview(mode),
-            Target::Browser => Hover::Browser,
-            Target::RunFile => Hover::RunFile,
-            Target::PluginButton(bar, index) => Hover::PluginButton(bar, index),
+            Target::BarButton(id) => Hover::BarButton(id),
             Target::MarkdownLink(link) => Hover::MarkdownLink(link),
             Target::Suggest(row) => Hover::Suggest(row),
             Target::SelectionTool(tool) => Hover::SelectionTool(tool),
@@ -588,6 +582,7 @@ impl App {
                     | Scrollbar::Outline
                     | Scrollbar::LogBranches
                     | Scrollbar::Debug(_)
+                    | Scrollbar::Problems
             )
         };
         if let Some((bar, grab)) = self.scrollbar_at(x, y).filter(|(bar, _)| side(*bar))
@@ -631,8 +626,9 @@ impl App {
         if l.sidebar_button.contains(x, y) {
             return Target::SidebarButton;
         }
-        if let Some((bar, index)) = self.plugin_button_at(x, y) {
-            return Target::PluginButton(bar, index);
+        // 不再显示的按钮在收起的动画过程中不响应点击。
+        if let Some(id) = self.bar_button_at(x, y) {
+            return Target::BarButton(id);
         }
         if self.tabs.new_tab.contains(x, y) {
             return Target::NewTab;
@@ -650,13 +646,6 @@ impl App {
                 .min_by(|&a, &b| gap(&segments[a]).total_cmp(&gap(&segments[b])))
                 .unwrap_or(0);
             return Target::Preview([Source, Split, Preview][at]);
-        }
-        // 切换到非网页文件后，按钮收起的动画过程中不响应点击。
-        if l.browser.contains(x, y) && self.browser_page().is_some() {
-            return Target::Browser;
-        }
-        if l.run_file.contains(x, y) && self.may_run_active_file() {
-            return Target::RunFile;
         }
         if l.terminal_return.contains(x, y) && self.editor.active().is_some_and(|doc| doc.terminal)
         {
@@ -977,6 +966,14 @@ impl App {
                 return Some((Scrollbar::Debug(pane), grab(y, thumb.y, thumb.h)));
             }
         }
+        // 问题面板的列表。
+        if self.problems_tab_shown() {
+            let list = self.problems_list();
+            if list.contains(x, y) && x >= list.right() - SCROLLBAR_HIT {
+                let thumb = scrollbar_thumb(list, self.problems_scroll(), self.problems_content())?;
+                return Some((Scrollbar::Problems, grab(y, thumb.y, thumb.h)));
+            }
+        }
         // 提交视图中提交历史一组的各行。
         if self.commit_shown()
             && let Some(rows) = self.history_rows_area()
@@ -1255,11 +1252,8 @@ pub(super) enum Target {
     TabList,
     /// 标签栏右端「源代码 / 分栏 / 预览」三段切换中的一段。
     Preview(winc_editor::PreviewMode),
-    /// 标签栏右端「在浏览器中打开」。
-    Browser,
-    /// 标签栏右端「运行当前文件」。
-    RunFile,
-    PluginButton(winc_config::plugin::ButtonLocation, usize),
+    /// 栏上的内置按钮或插件按钮。
+    BarButton(BarButtonId),
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。
     MarkdownLink(usize),
     /// 链接地址补全列表的一行，参数为行号。

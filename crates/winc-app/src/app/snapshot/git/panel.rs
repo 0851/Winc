@@ -52,8 +52,8 @@ fn shoot_git_panel() {
         shoot(&mut app, name);
         if !dark {
             // 状态栏右端的 Git 面板开关和它的提示。
-            let item = crate::app::StatusItem::GitPanel;
-            let (pill, _) = *(app.hits.status.iter()).find(|(_, i)| *i == item).unwrap();
+            let button = crate::app::BarButtonId::Builtin(winc_keymap::Action::GitShowLog);
+            let pill = app.bar_button_rect(button).unwrap();
             app.on_mouse_move(pill.x + 4.0, pill.y + 4.0);
             app.overlays.tooltip.since = Some(
                 std::time::Instant::now()

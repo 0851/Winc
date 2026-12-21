@@ -15,12 +15,13 @@ use crate::{
 
 mod debug;
 mod detect;
+mod draft;
 
 pub use debug::DebugConfig;
 use debug::debug_config;
 pub(crate) use debug::{DEBUG, DEBUG_FIELDS};
 use detect::detect_commands;
-pub use detect::python_tool;
+pub use draft::{DebugDraft, add_debug_config, debug_draft, drafts_debug};
 
 /// 一个运行配置。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,15 +118,20 @@ pub fn detected_run_configs(root: &Path) -> Vec<RunConfig> {
 ///
 /// 无法创建目录或写入文件时返回对应的 `std::io::Error`。`root` 在远端主机上时还有连接的错误。
 pub fn create_run_configs(root: &Path) -> std::io::Result<bool> {
-    let path = run_configs_path(root);
-    if winc_backend::fs::exists(&path) {
+    if winc_backend::fs::exists(run_configs_path(root)) {
         return Ok(false);
     }
+    create(root, &template(root, None))
+}
+
+/// 以内容 `text` 新建 `root` 的配置文件，返回是否新建了文件，见 [`create_run_configs`]。
+fn create(root: &Path, text: &str) -> std::io::Result<bool> {
+    let path = run_configs_path(root);
     if winc_backend::is_remote(root) {
         if let Some(dir) = path.parent() {
             winc_backend::fs::create_dir_all(dir)?;
         }
-        return match winc_backend::fs::create_new(&path, template(root).as_bytes()) {
+        return match winc_backend::fs::create_new(&path, text.as_bytes()) {
             Ok(()) => Ok(true),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
             Err(e) => Err(e),
@@ -134,14 +140,15 @@ pub fn create_run_configs(root: &Path) -> std::io::Result<bool> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    crate::files::write_atomic(&path, &template(root))?;
+    crate::files::write_atomic(&path, text)?;
     Ok(true)
 }
 
 /// 返回新建配置文件的内容，每项都写明全部字段，便于修改。
 ///
-/// 认出项目类型时列出常用命令，否则是一个各 shell 都能运行的示例，不冒充项目的命令。
-fn template(root: &Path) -> String {
+/// 认出项目类型时列出常用命令，否则是一个各 shell 都能运行的示例，不冒充项目的命令。`debug` 是
+/// 调试配置的原文，为 `None` 时写入注释掉的示例。
+fn template(root: &Path, debug: Option<&str>) -> String {
     let string = |text: &str| Json::String(text.to_owned()).compact();
     let note = t!("config-run-template-note");
     let mut commands = detect_commands(root);
@@ -159,7 +166,20 @@ fn template(root: &Path) -> String {
         .concat()
     });
     let items = items.collect::<Vec<_>>().join(",\n");
-    format!("{{\n  // {note}\n  \"configurations\": [\n{items}\n  ]\n}}\n")
+    let debug = match debug {
+        Some(entry) => format!("  \"{DEBUG}\": [\n{entry}\n  ],\n"),
+        None => {
+            let example = DebugDraft {
+                name: "main".to_owned(),
+                build: Some("clang -g main.c -o main.out".to_owned()),
+                program: Some("main.out".to_owned()),
+            };
+            let note = t!("config-debug-template-note");
+            let example = example.text("  //   ");
+            format!("  // {note}\n  // \"{DEBUG}\": [\n{example}\n  // ],\n")
+        }
+    };
+    format!("{{\n{debug}  // {note}\n  \"configurations\": [\n{items}\n  ]\n}}\n")
 }
 
 /// 解析运行配置和调试配置，独立检查每一项的所有字段。

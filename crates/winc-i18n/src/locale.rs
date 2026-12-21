@@ -8,18 +8,16 @@ use unic_langid::LanguageIdentifier;
 pub enum Locale {
     /// 简体中文。
     ZhCn,
-    /// 繁体中文。
-    ZhHant,
     /// 英文（美国）。
     EnUs,
 }
 
 impl Locale {
     /// 支持的语言数量（种），等于 [`Locale::ALL`] 的长度。
-    pub const COUNT: usize = 3;
+    pub const COUNT: usize = 2;
 
     /// 全部语言，顺序与设置中列出的顺序一致。
-    pub const ALL: [Locale; Locale::COUNT] = [Locale::ZhCn, Locale::ZhHant, Locale::EnUs];
+    pub const ALL: [Locale; Locale::COUNT] = [Locale::ZhCn, Locale::EnUs];
 
     /// 源语言：文案首先以这种语言写成，其他语言缺少某条消息时使用这种语言的文本。
     pub const SOURCE: Locale = Locale::ZhCn;
@@ -36,7 +34,6 @@ impl Locale {
     pub const fn tag(self) -> &'static str {
         match self {
             Locale::ZhCn => "zh-CN",
-            Locale::ZhHant => "zh-Hant",
             Locale::EnUs => "en-US",
         }
     }
@@ -45,7 +42,6 @@ impl Locale {
     pub const fn native_name(self) -> &'static str {
         match self {
             Locale::ZhCn => "简体中文",
-            Locale::ZhHant => "繁體中文",
             Locale::EnUs => "English",
         }
     }
@@ -57,36 +53,38 @@ impl Locale {
 
     /// 返回与 BCP 47 语言标签 `tag` 最接近的受支持语言，先比较语言子标签。
     ///
-    /// 中文按文字系统区分，规则与文字渲染选择字形的规则一致。标签带简体文字系统（`Hans`）的对应
-    /// 简体中文，不论地区。其余标签中，带繁体文字系统（`Hant`）或地区为台湾、香港、澳门的，
-    /// 以及粤语（`yue`）标签，对应繁体中文。其他中文标签（如 `zh`、`zh-CN`）对应简体中文。
-    /// `en-GB` 对应英文。
+    /// 中文和粤语（`yue`）标签不论文字系统和地区都对应简体中文，`en-GB` 对应英文。
     pub fn matching(tag: &str) -> Option<Locale> {
         // macOS 返回的标签可能带 `_` 或 `@` 后缀（如 `zh_CN`、`en_US@rg=cnzzzz`）。
         let tag = tag.split('@').next().unwrap_or(tag).replace('_', "-");
         let langid: LanguageIdentifier = tag.parse().ok()?;
         match langid.language.as_str() {
-            "zh" | "yue" => Some(Self::chinese(&langid)),
+            "zh" | "yue" => Some(Locale::ZhCn),
             "en" => Some(Locale::EnUs),
             _ => None,
         }
     }
 
-    /// 返回中文或粤语标签 `langid` 对应的语言，规则见 [`Locale::matching`]。
-    fn chinese(langid: &LanguageIdentifier) -> Locale {
-        let script = langid.script.as_ref().map(|script| script.as_str());
-        if script == Some("Hans") {
-            return Locale::ZhCn;
+    /// BCP 47 语言标签 `tag` 是否表示繁体中文，规则与文字渲染选择字形的规则一致。
+    ///
+    /// 中文和粤语（`yue`）标签写出文字系统时以它为准。没有写出时，粤语以及地区为台湾、香港、
+    /// 澳门的中文是繁体。
+    pub fn is_traditional_chinese(tag: &str) -> bool {
+        let Ok(langid) = tag.parse::<LanguageIdentifier>() else {
+            return false;
+        };
+        let language = langid.language.as_str();
+        if !matches!(language, "zh" | "yue") {
+            return false;
         }
-        let traditional = script == Some("Hant")
-            || langid.language.as_str() == "yue"
-            || langid
-                .region
-                .is_some_and(|region| matches!(region.as_str(), "TW" | "HK" | "MO"));
-        if traditional {
-            Locale::ZhHant
-        } else {
-            Locale::ZhCn
+        match langid.script {
+            Some(script) => script.as_str() == "Hant",
+            None => {
+                language == "yue"
+                    || langid
+                        .region
+                        .is_some_and(|region| matches!(region.as_str(), "TW" | "HK" | "MO"))
+            }
         }
     }
 
@@ -165,7 +163,6 @@ impl LocaleChoice {
     pub const ALL: [LocaleChoice; Locale::COUNT + 1] = [
         LocaleChoice::Auto,
         LocaleChoice::Fixed(Locale::ZhCn),
-        LocaleChoice::Fixed(Locale::ZhHant),
         LocaleChoice::Fixed(Locale::EnUs),
     ];
 

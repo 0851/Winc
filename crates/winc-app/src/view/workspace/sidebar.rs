@@ -44,6 +44,9 @@ use winc_theme::SCROLLBAR_HIT;
 ///   面板或提交视图。
 pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     panel::draw_view_tabs(app, frame);
+    if app.panels.sidebar.view != SidebarView::Files {
+        app.hits.plugin_sidebar.clear();
+    }
 
     if app.panels.sidebar.view == SidebarView::Search {
         let right = if app.editor.workspace.is_some() {
@@ -90,12 +93,15 @@ fn draw_project_header(app: &mut App, frame: &mut Frame<'_>) {
 
     // 侧栏变窄时先收工具栏、后截名字：为完整的项目名留出宽度（分支不占宽度：放不下时不再绘制，
     // 状态栏里始终显示），工具栏放不下时从右向左把按钮收进「⋯」菜单；只剩「⋯」时才截短名字，
-    // 项目名截到最小宽度（`TREE_NAME_MIN`）为止，它是切换目录的入口，必须始终可点击。
+    // 项目名截到最小宽度（`TREE_NAME_MIN`）为止，它是切换目录的入口，必须始终可点击。插件按钮与
+    // 项目名一起留出宽度。
+    let name_min = bar.left + bar.name_offset() + TREE_NAME_MIN;
+    let plugins = crate::view::bar_buttons::sidebar_buttons_width(app);
     (app.hits.tree_tools, app.hits.tree_more) = if bar.opened {
         let only_more = header.right() - 8.0 - BUTTON_SMALL - 4.0;
-        let name_right = (bar.left + bar.project_full() + 8.0)
+        let name_right = (bar.left + bar.project_full() + plugins + 8.0)
             .min(only_more)
-            .max(bar.left + bar.name_offset() + TREE_NAME_MIN);
+            .max(name_min);
         tree_tools(header, name_right)
     } else {
         (Vec::new(), None)
@@ -107,7 +113,15 @@ fn draw_project_header(app: &mut App, frame: &mut Frame<'_>) {
         .first()
         .map(|(button, _)| button.x)
         .or(app.hits.tree_more.map(|more| more.x))
-        .map_or(header.right() - 8.0, |x| x - 4.0);
+        .map_or(header.right() - 8.0, |x| x - BUTTON_GAP);
+
+    let room = (name_min, right);
+    let hits = crate::view::bar_buttons::draw_sidebar_buttons(app, frame, header, room);
+    let right = hits.last().map_or(right, |&(button, _)| button.x) - (4.0 - BUTTON_GAP);
+    if app.hits.plugin_sidebar != hits {
+        app.hits.plugin_sidebar = hits;
+        app.refresh_plugin_shown();
+    }
 
     draw_context_bar(app, frame, &bar, right);
     draw_tree_tools(app, frame);

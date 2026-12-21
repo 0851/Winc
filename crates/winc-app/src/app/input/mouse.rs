@@ -18,7 +18,6 @@ use std::time::Instant;
 use winit::event::{MouseButton, MouseScrollDelta, TouchPhase};
 use winit::window::CursorIcon;
 
-use winc_config::plugin::ButtonLocation::TabBar;
 use winc_core::{Lines, Selection, movement};
 
 use crate::app::{
@@ -54,10 +53,6 @@ impl App {
             self.release_button();
         }
         if button == MouseButton::Left && self.release_settings_plugin_button() {
-            self.finish_press(button);
-            return;
-        }
-        if button == MouseButton::Left && self.release_plugin_button() {
             self.finish_press(button);
             return;
         }

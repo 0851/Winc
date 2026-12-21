@@ -93,6 +93,8 @@ pub fn validate_external(tag: &str, sources: &[(String, String)]) -> Result<(), 
 
 /// 启用由插件提供的外部界面语言，缺失的消息自动回退到 [`Locale::FALLBACK`] 与 [`Locale::SOURCE`]。
 ///
+/// [`locale`] 随之改为与 `tag` 最接近的内置语言。
+///
 /// # Errors
 ///
 /// 语言标签不合法或 `.ftl` 存在语法错误时返回错误列表，原有语言保持不变。
@@ -112,6 +114,8 @@ pub fn set_external_locale(
     if let Ok(mut guard) = EXTERNAL.write() {
         *guard = Some(catalog);
     }
+    let nearest = Locale::matching(tag).unwrap_or(Locale::FALLBACK);
+    CURRENT.store(nearest.index() as u8, Ordering::Relaxed);
     if let Some(slots) = EXTERNAL_SLOTS.get()
         && let Ok(mut map) = slots.write()
     {
@@ -124,6 +128,16 @@ pub fn set_external_locale(
 /// 返回当前的内置界面语言。
 pub fn locale() -> Locale {
     Locale::ALL[usize::from(CURRENT.load(Ordering::Relaxed))]
+}
+
+/// 界面文字的版本：内置语言，以及外部语言包的代数（没有时为 0）。
+pub type Revision = (Locale, u64);
+
+/// 返回当前界面文字的版本，供缓存界面文字的代码判断文字是否已经改变。不加锁、不分配内存。
+pub fn revision() -> Revision {
+    let external = HAS_EXTERNAL.load(Ordering::Acquire);
+    let generation = external.then(|| EXTERNAL_GEN.load(Ordering::Relaxed));
+    (locale(), generation.unwrap_or(0))
 }
 
 /// 返回当前生效的外部语言标签；使用内置语言时返回 `None`。

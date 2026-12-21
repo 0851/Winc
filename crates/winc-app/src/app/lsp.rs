@@ -20,6 +20,7 @@ mod manifest;
 mod navigation;
 mod policy;
 mod probe;
+pub(crate) mod problems;
 mod prompt;
 mod pull;
 mod rename;
@@ -301,6 +302,8 @@ pub(crate) struct Manager {
     workspace_symbols: workspace_symbols::WorkspaceSymbols,
     /// 正在后台读取预览行的定义或引用列表。
     previews: Option<navigation::PlacePreviews>,
+    /// 问题面板。
+    pub(in crate::app) panel: problems::ProblemsPanel,
     /// 按插件清单检查的文档。
     manifests: manifest::Manifests,
     projects: configured::Projects,
