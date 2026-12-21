@@ -552,9 +552,9 @@ checksum = "077450077d95306270d620c01cbda3f695d392459968a235fb66c3803e193b8a"
 
 [[package]]
 name = "cpui-render"
-version = "0.4.2"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "923e5953e7bfdd3f512db2dc91292524b912d2b0ef46626b7c46cf3378fd6d8b"
+checksum = "522fc3fc1aad4958923f488980df9aeb12c99b725cd1add91ab55faf0629104d"
 dependencies = [
  "fontconfig",
  "harfrust",
@@ -579,7 +579,6 @@ dependencies = [
  "wayland-client",
  "web-sys",
  "web-time",
- "windows",
  "windows-sys 0.59.0",
  "winit",
  "x11rb",
