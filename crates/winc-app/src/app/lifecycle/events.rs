@@ -694,6 +694,7 @@ impl App {
     pub(in crate::app) fn handle_event(&mut self, event: UserEvent) {
         match event {
             UserEvent::ThemeImportReady => self.finish_theme_import(),
+            UserEvent::FontSamplesRead => self.request_redraw(),
             UserEvent::Picked(kind, path) => self.on_picked(kind, path),
             UserEvent::ProjectIconSaved(result) => self.project_icon_saved(result),
             UserEvent::BrowserOpened(result, dirty) => self.browser_opened(result, dirty),

@@ -57,7 +57,7 @@ pub(crate) enum PopupRow {
     /// 分隔线。
     Separator,
     /// 一条命令：文字、左边的图标、快捷键的显示文字、是否可用、是否打勾、是否为可以打勾的选项
-    /// 或开关、是否危险样式、编号（同系统菜单的 tag）。
+    /// 或开关、是否危险样式、编号（同系统菜单的 tag）、文字是否为字体名（见 [`FontSamples`]）。
     Item {
         label: MenuLabel,
         icon: Option<MenuIcon>,
@@ -67,6 +67,7 @@ pub(crate) enum PopupRow {
         checkable: bool,
         danger: bool,
         tag: isize,
+        font: bool,
     },
     /// 顶部横排图标网格。
     Grid(Vec<PopupCell>),
@@ -162,6 +163,8 @@ pub(crate) struct PopupMenu {
     /// 只在第一级各行全是命令（没有子菜单、目录项）时筛选：按名称不区分大小写地匹配，名称以
     /// 键入的文字开头的排在前面，其余保持原来的顺序。
     pub query: String,
+    /// 字体菜单中已读出的字体名。
+    pub fonts: FontSamples,
     /// 开始筛选前第一级的全部行；没有筛选时为 `None`。
     all: Option<Vec<PopupRow>>,
 }
@@ -183,6 +186,7 @@ impl PopupMenu {
             line: None,
             current: None,
             query: String::new(),
+            fonts: FontSamples::default(),
             all: None,
         }
     }
@@ -282,6 +286,7 @@ fn filtered(all: &[PopupRow], typed: &str) -> Vec<PopupRow> {
             checkable: false,
             danger: false,
             tag: 0,
+            font: false,
         });
     }
     rows.extend(matched.into_iter().map(|(_, row)| row.clone()));
@@ -440,6 +445,7 @@ fn entry_rows(entries: Vec<FolderEntry>) -> Vec<PopupRow> {
                 checkable: false,
                 danger: false,
                 tag: 0,
+                font: false,
             },
         })
         .collect()
@@ -520,6 +526,10 @@ impl App {
                         checkable: check.is_some(),
                         danger,
                         tag: *numbered,
+                        font: matches!(
+                            command,
+                            MenuCommand::Font(_) | MenuCommand::FallbackFont(_)
+                        ),
                     });
                 }
                 MenuEntry::Grid(commands) => {
