@@ -18,7 +18,7 @@ impl App {
     pub(super) fn shown_list(&self) -> PickerParts {
         match self.docked_parts() {
             Some(dock) if !self.search_dialog.open => dock.list,
-            _ => self.search_dialog_parts().list,
+            _ => self.search_dialog_body_parts().list,
         }
     }
 
