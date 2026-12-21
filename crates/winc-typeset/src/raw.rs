@@ -84,6 +84,10 @@ impl Cx<'_, '_> {
         use winc_preview::markdown::cells;
         let raw = self.raw.as_ref()?;
         let text = raw.block.get(raw.leaf.clone())?;
+        let table_cols = text
+            .split('\n')
+            .find(|line| cells::is_delimiter(line))
+            .map_or(0, cells::raw_count);
         let mut start = raw.leaf.start;
         let mut row = 0;
         let mut found = None;
@@ -96,7 +100,7 @@ impl Cx<'_, '_> {
                 }
             } else if !cells::is_blank(line) {
                 if here {
-                    let cells = cells::cells(line);
+                    let cells = cells::cells_for_cols(line, table_cols);
                     let col = cells
                         .iter()
                         .position(|c| raw.caret - start <= c.segment.end)?;
