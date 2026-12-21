@@ -533,12 +533,9 @@ impl App {
             } => {
                 #[cfg(all(unix, not(target_os = "macos")))]
                 if let Some(window) = self.window.handle.clone() {
-                    let consumed = crate::x11::xim::key(
-                        &window,
-                        event.state == winit::event::ElementState::Pressed,
-                    );
+                    let forwarded = crate::x11::xim::key(&window, &event);
                     self.poll_xim();
-                    if consumed {
+                    if forwarded {
                         return;
                     }
                 }

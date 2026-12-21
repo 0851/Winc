@@ -26,24 +26,36 @@ use zed_xim::{
     ClientHandler, CommitData, ForwardEventFlag, InputStyle, Point, PreeditDrawStatus, Request,
 };
 
-use winit::event::Ime;
+use winit::event::{ElementState, Ime, KeyEvent};
+
+/// Event produced by the XIM server for a window, in protocol arrival order.
+pub(crate) enum XimEvent {
+    /// Composition or committed text from the input method.
+    Ime(Ime),
+    /// A forwarded key press the input method did not consume.
+    Key(KeyEvent),
+}
 
 type XimClient = X11rbClient<RustConnection>;
 
-/// How long the input method has to answer a key press before the key goes to the application.
-const KEY_TIMEOUT: Duration = Duration::from_millis(200);
 /// How long to wait for the input method to open and create its first context.
 const OPEN_TIMEOUT: Duration = Duration::from_millis(1000);
 /// How long to wait for the input method's reply to creating another context.
 const IC_TIMEOUT: Duration = Duration::from_millis(500);
 /// How long to wait for the raw key event matching a winit key event.
 const RAW_KEY_TIMEOUT: Duration = Duration::from_millis(50);
+/// How long a forwarded key press stays buffered before assuming the input method consumed it
+/// silently (for example, an IME toggle hotkey that emits neither `ForwardEvent` nor preedit).
+const PENDING_KEY_TTL: Duration = Duration::from_millis(200);
 /// How often a failed connection to an input method is tried again.
 const RETRY: Duration = Duration::from_secs(5);
+/// Fast polling interval while forwarded key presses are awaiting an asynchronous reply from the
+/// input method server.
+const FAST_POLL: Duration = Duration::from_millis(2);
 /// How often the event loop checks the input method while a text field is focused, so that
 /// commits and preedit changes that arrive without a window event (such as picking a candidate
 /// with the pointer) are shown.
-pub(crate) const POLL: Duration = Duration::from_millis(50);
+const POLL: Duration = Duration::from_millis(50);
 
 /// The XIM connection, made on the first focused text field and dropped when it fails.
 static XIM: OnceLock<Mutex<State>> = OnceLock::new();
@@ -129,9 +141,10 @@ pub(crate) fn focus(window: &WinitWindow, focused: bool) {
     }
 }
 
-/// Forwards a key event of an X11 window to the input method; returns whether it consumed the
-/// key, in which case the application must not handle it.
-pub(crate) fn key(window: &WinitWindow, pressed: bool) -> bool {
+/// Forwards a key event of an X11 window asynchronously to the input method; returns whether the
+/// key press was handed off to XIM (in which case the caller must wait for either `XimEvent::Ime`
+/// or a replayed `XimEvent::Key` when the server returns an unconsumed key).
+pub(crate) fn key(window: &WinitWindow, event: &KeyEvent) -> bool {
     let Some(id) = super::x11_id(window) else {
         return false;
     };
@@ -139,8 +152,8 @@ pub(crate) fn key(window: &WinitWindow, pressed: bool) -> bool {
     let Some(xim) = state.xim.as_mut() else {
         return false;
     };
-    match xim.key(id, pressed) {
-        Ok(consumed) => consumed,
+    match xim.key(id, event) {
+        Ok(forwarded) => forwarded,
         Err(()) => {
             state.fail();
             false
@@ -162,16 +175,21 @@ pub(crate) fn close(window: &WinitWindow) {
     }
 }
 
-/// Whether a text field wants the input method on some window.
-pub(crate) fn active() -> bool {
-    lock().xim.as_ref().is_some_and(|xim| {
-        xim.windows
-            .values()
-            .any(|window| window.enabled && window.focused)
-    })
+/// Next polling interval for the XIM connection: fast while forwarded key presses are awaiting a
+/// reply, normal while a text field is focused, or `None` when inactive.
+pub(crate) fn poll_interval() -> Option<Duration> {
+    let state = lock();
+    let xim = state.xim.as_ref()?;
+    if xim.handler.has_pending_keys() {
+        return Some(FAST_POLL);
+    }
+    xim.windows
+        .values()
+        .any(|window| window.enabled && window.focused)
+        .then_some(POLL)
 }
 
-/// Handles the input method's pending messages and returns whether any text changed.
+/// Handles the input method's pending messages and returns whether any events are ready.
 pub(crate) fn poll() -> bool {
     let mut state = lock();
     let Some(xim) = state.xim.as_mut() else {
@@ -184,8 +202,8 @@ pub(crate) fn poll() -> bool {
     !xim.handler.events.is_empty()
 }
 
-/// Takes the text the input method produced for `window`.
-pub(crate) fn take_text(window: &WinitWindow) -> Vec<Ime> {
+/// Takes the IME and replayed key events the input method produced for `window`.
+pub(crate) fn take_events(window: &WinitWindow) -> Vec<XimEvent> {
     let Some(id) = super::x11_id(window) else {
         return Vec::new();
     };
@@ -197,7 +215,7 @@ pub(crate) fn take_text(window: &WinitWindow) -> Vec<Ime> {
         state.fail();
         return Vec::new();
     }
-    xim.take_text(id)
+    xim.take_events(id)
 }
 
 fn physical(value: f32, scale: f64) -> i16 {
@@ -269,8 +287,6 @@ struct Xim {
     windows: HashMap<Window, WindowState>,
     /// The window whose input context has the input focus.
     active: Option<Window>,
-    /// Synchronous key events waiting for their `SyncReply`.
-    pending_sync: u64,
     protocol: Atom,
 }
 
@@ -306,7 +322,6 @@ impl Xim {
             handler: Handler::new(window),
             windows: HashMap::from([(window, WindowState::default())]),
             active: None,
-            pending_sync: 0,
             protocol,
         };
         let deadline = Instant::now() + OPEN_TIMEOUT;
@@ -349,6 +364,7 @@ impl Xim {
                     .reset_ic(self.handler.im_id, ic)
                     .map_err(|_| ())?;
                 self.handler.clear_preedit(ic);
+                self.handler.pending_keys.remove(&ic);
             }
             let state = self.windows.entry(window).or_default();
             let update = state.spot != spot || !state.enabled;
@@ -365,6 +381,7 @@ impl Xim {
             if was_enabled && let Some(&ic) = self.handler.ics.get(&window) {
                 let _ = self.client.reset_ic(self.handler.im_id, ic);
                 self.handler.clear_preedit(ic);
+                self.handler.pending_keys.remove(&ic);
             }
         }
         self.apply_focus()
@@ -394,6 +411,7 @@ impl Xim {
         if let Some(old) = self.active {
             if let Some(&ic) = self.handler.ics.get(&old) {
                 let _ = self.client.unset_focus(im, ic);
+                self.handler.pending_keys.remove(&ic);
             }
             if let Some(state) = self.windows.get_mut(&old) {
                 state.selected = false;
@@ -445,13 +463,14 @@ impl Xim {
         Ok(())
     }
 
-    fn key(&mut self, window: Window, pressed: bool) -> Result<bool, ()> {
+    fn key(&mut self, window: Window, event: &KeyEvent) -> Result<bool, ()> {
         if self.active != Some(window) {
             return Ok(false);
         }
         let Some(&ic) = self.handler.ics.get(&window) else {
             return Ok(false);
         };
+        let pressed = event.state == ElementState::Pressed;
         let want = if pressed {
             KEY_PRESS_EVENT
         } else {
@@ -460,34 +479,28 @@ impl Xim {
         let Some(raw) = self.raw_key(window, want)? else {
             return Ok(false);
         };
+        // XIM is asynchronous: neither fcitx5 (xcb-imdkit with default use_sync_event=false) nor
+        // IBus (IMdkit) guarantees a SyncReply for ForwardEvent(SYNCHRONOUS). Forward without the
+        // synchronous flag and replay the buffered KeyEvent if the server returns ForwardEvent.
+        self.client
+            .forward_event(self.handler.im_id, ic, ForwardEventFlag::empty(), &raw)
+            .map_err(|_| ())?;
         if !pressed {
-            self.client
-                .forward_event(self.handler.im_id, ic, ForwardEventFlag::empty(), &raw)
-                .map_err(|_| ())?;
             return Ok(false);
         }
-        self.handler.expected = Some((raw.detail, raw.response_type));
-        self.handler.forwarded = false;
-        self.pending_sync = self.pending_sync.saturating_add(1);
-        self.client
-            .forward_event(self.handler.im_id, ic, ForwardEventFlag::SYNCHRONOUS, &raw)
-            .map_err(|_| ())?;
-        let deadline = Instant::now() + KEY_TIMEOUT;
-        let result = loop {
-            self.pump()?;
-            if self.pending_sync == 0 {
-                // The server may forward an unconsumed event just after the reply.
-                self.pump()?;
-                break Ok(!self.handler.forwarded);
-            }
-            let now = Instant::now();
-            if now >= deadline {
-                break Err(());
-            }
-            std::thread::sleep((deadline - now).min(Duration::from_millis(1)));
-        };
-        self.handler.expected = None;
-        result
+        let now = Instant::now();
+        self.handler.expire_pending_keys(now);
+        self.handler
+            .pending_keys
+            .entry(ic)
+            .or_default()
+            .push_back(PendingKey {
+                detail: raw.detail,
+                time: raw.time,
+                sent_at: now,
+                event: event.clone(),
+            });
+        Ok(true)
     }
 
     /// The raw X key event matching the next winit key event of `window`.
@@ -521,6 +534,7 @@ impl Xim {
             self.handler.windows_by_ic.remove(&ic);
             self.handler.spots.remove(&ic);
             self.handler.preedit.remove(&ic);
+            self.handler.pending_keys.remove(&ic);
             let _ = self.client.destroy_ic(self.handler.im_id, ic);
         }
         if state.selected {
@@ -533,7 +547,7 @@ impl Xim {
         self.apply_focus()
     }
 
-    fn take_text(&mut self, window: Window) -> Vec<Ime> {
+    fn take_events(&mut self, window: Window) -> Vec<XimEvent> {
         let mut taken = Vec::new();
         let mut kept = Vec::with_capacity(self.handler.events.len());
         for (at, event) in self.handler.events.drain(..) {
@@ -551,7 +565,10 @@ impl Xim {
         loop {
             let event = match self.client.conn().poll_for_event() {
                 Ok(Some(event)) => event,
-                Ok(None) => return Ok(()),
+                Ok(None) => {
+                    self.handler.expire_pending_keys(Instant::now());
+                    return Ok(());
+                }
                 Err(_) => return Err(()),
             };
             self.handle_event(event)?;
@@ -636,7 +653,6 @@ impl Xim {
         };
         match request {
             Request::SyncReply { .. } => {
-                self.pending_sync = self.pending_sync.saturating_sub(1);
                 self.delete_protocol_property(property);
                 Ok(true)
             }
@@ -762,6 +778,13 @@ struct Preedit {
     caret: usize,
 }
 
+struct PendingKey {
+    detail: u8,
+    time: u32,
+    sent_at: Instant,
+    event: KeyEvent,
+}
+
 #[derive(Default)]
 struct Handler {
     im_id: u16,
@@ -777,12 +800,10 @@ struct Handler {
     spots: HashMap<u16, (i16, i16)>,
     /// The composition in progress of each input context.
     preedit: HashMap<u16, Preedit>,
-    /// The key event being forwarded while waiting for its reply.
-    expected: Option<(u8, u8)>,
-    /// Whether the server returned that key event as unconsumed.
-    forwarded: bool,
-    /// Text changes, with the window they belong to.
-    events: Vec<(Window, Ime)>,
+    /// Key presses forwarded to each input context, awaiting an unconsumed `ForwardEvent`.
+    pending_keys: HashMap<u16, VecDeque<PendingKey>>,
+    /// IME and replayed key events, in protocol arrival order.
+    events: Vec<(Window, XimEvent)>,
     disconnected: bool,
 }
 
@@ -814,9 +835,42 @@ impl Handler {
     }
 
     fn push(&mut self, ic: u16, event: Ime) {
+        self.push_event(ic, XimEvent::Ime(event));
+    }
+
+    fn push_event(&mut self, ic: u16, event: XimEvent) {
         if let Some(&window) = self.windows_by_ic.get(&ic) {
             self.events.push((window, event));
         }
+    }
+
+    fn has_pending_keys(&self) -> bool {
+        self.pending_keys.values().any(|keys| !keys.is_empty())
+    }
+
+    fn expire_pending_keys(&mut self, now: Instant) {
+        self.pending_keys.retain(|_, keys| {
+            while keys
+                .front()
+                .is_some_and(|key| now.saturating_duration_since(key.sent_at) >= PENDING_KEY_TTL)
+            {
+                keys.pop_front();
+            }
+            !keys.is_empty()
+        });
+    }
+
+    fn take_pending_key(&mut self, ic: u16, detail: u8, time: u32) -> Option<KeyEvent> {
+        let keys = self.pending_keys.get_mut(&ic)?;
+        let index = keys
+            .iter()
+            .position(|key| key.detail == detail && key.time == time)
+            .or_else(|| keys.iter().position(|key| key.detail == detail))?;
+        let pending = keys.remove(index)?;
+        if keys.is_empty() {
+            self.pending_keys.remove(&ic);
+        }
+        Some(pending.event)
     }
 
     fn clear_preedit(&mut self, ic: u16) {
@@ -907,12 +961,14 @@ impl ClientHandler<XimClient> for Handler {
         &mut self,
         _client: &mut XimClient,
         _input_method_id: u16,
-        _input_context_id: u16,
+        input_context_id: u16,
         _flag: ForwardEventFlag,
         xev: KeyPressEvent,
     ) -> Result<(), ClientError> {
-        if self.expected == Some((xev.detail, xev.response_type)) {
-            self.forwarded = true;
+        if xev.response_type & 0x7f == KEY_PRESS_EVENT
+            && let Some(event) = self.take_pending_key(input_context_id, xev.detail, xev.time)
+        {
+            self.push_event(input_context_id, XimEvent::Key(event));
         }
         Ok(())
     }
