@@ -473,13 +473,11 @@ impl App {
             format!("{target})")
         };
         let end = start + text.chars().count() + usize::from(closed && !open);
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = winc_core::Selection::new(start, caret);
-        }
-        self.run(winc_editor::Command::Paste(text));
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = winc_core::Selection::point(end);
-        }
+        self.run_in_range(
+            winc_core::Selection::new(start, caret),
+            winc_editor::Command::Paste(text),
+            |doc| doc.selection = winc_core::Selection::point(end),
+        );
         // 写入目录后列表随输入重新打开，列出其中的各项。
         if !open {
             self.preview.markdown.suggest.dismissed = Some((id, start));

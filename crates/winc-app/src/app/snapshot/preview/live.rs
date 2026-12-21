@@ -126,3 +126,21 @@ fn live_find_marks_follow_source_bytes_and_query_changes() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// 回车续出有序列表项后撤销：选区回到回车之前的光标，重做回到新的一项，之后的输入不替换原文。
+#[test]
+fn undoing_a_live_rewrite_restores_the_caret() {
+    use winit::keyboard::{Key, NamedKey};
+    let (mut app, dir) = live_doc("md-undo-caret", "1. One\n2. Two\n3. Three\n");
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::point(6);
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    let after = app.editor.active().unwrap().selection;
+    app.run(winc_editor::Command::Undo);
+    assert_eq!(
+        app.editor.active().unwrap().selection,
+        winc_core::Selection::point(6)
+    );
+    app.run(winc_editor::Command::Redo);
+    assert_eq!(app.editor.active().unwrap().selection, after);
+    let _ = std::fs::remove_dir_all(dir);
+}

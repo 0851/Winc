@@ -320,12 +320,11 @@ impl App {
         let (padded, _) = gaps.pad(&blank, 0..0);
         let caret = head + usize::from(gaps.leading) * ending;
         doc.history.begin_group();
-        doc.collapse_selections();
-        doc.selection = winc_core::Selection::new(start, end);
-        self.run(winc_editor::Command::Insert(padded));
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = winc_core::Selection::point(caret);
-        }
+        self.run_in_range(
+            winc_core::Selection::new(start, end),
+            winc_editor::Command::Insert(padded),
+            |doc| doc.selection = winc_core::Selection::point(caret),
+        );
         edit(self);
         if let Some(doc) = self.editor.active_mut() {
             doc.history.end_group();
@@ -544,16 +543,15 @@ impl App {
             end = start + range.end;
         }
         let b = rope.byte_to_char(end);
-        if let Some(doc) = self.editor.active_mut() {
-            doc.collapse_selections();
-            doc.selection = winc_core::Selection::new(a, b);
-        }
-        self.run(winc_editor::Command::Insert(text));
-        if let Some(caret) = caret
-            && let Some(doc) = self.editor.active_mut()
-        {
-            doc.selection = winc_core::Selection::point(caret);
-        }
+        self.run_in_range(
+            winc_core::Selection::new(a, b),
+            winc_editor::Command::Insert(text),
+            |doc| {
+                if let Some(caret) = caret {
+                    doc.selection = winc_core::Selection::point(caret);
+                }
+            },
+        );
         self.preview.markdown.goal = None;
         if source {
             self.ensure_caret_visible();
@@ -744,10 +742,11 @@ impl App {
                 || (line_is_blank(rope, line) && (line == 0 || line_is_blank(rope, line - 1)));
             if !before.is_empty() && blank_paragraph {
                 let to = rope.byte_to_char(caret);
-                if let Some(doc) = self.editor.active_mut() {
-                    doc.selection = winc_core::Selection::new(to - 1, to);
-                }
-                self.run(winc_editor::Command::Insert(String::new()));
+                self.run_in_range(
+                    winc_core::Selection::new(to - 1, to),
+                    winc_editor::Command::Insert(String::new()),
+                    |_| {},
+                );
                 self.preview.markdown.goal = None;
                 self.start_live_editing();
                 return true;
@@ -803,23 +802,22 @@ impl App {
                         markdown::enter::same_list(&below, lines_above(rope, above + 1))
                     };
                     let break_end = rope.line_to_char(if rejoin { line } else { above + 1 });
-                    if let Some(doc) = self.editor.active_mut() {
-                        doc.selection = winc_core::Selection::new(from, break_end);
-                    }
-                    self.run(winc_editor::Command::Insert(String::new()));
-                    if let Some(doc) = self.editor.active_mut() {
-                        doc.selection = winc_core::Selection::point(from);
-                    }
+                    self.run_in_range(
+                        winc_core::Selection::new(from, break_end),
+                        winc_editor::Command::Insert(String::new()),
+                        |doc| doc.selection = winc_core::Selection::point(from),
+                    );
                     self.preview.markdown.goal = None;
                     self.start_live_editing();
                     return true;
                 }
                 from
             };
-            if let Some(doc) = self.editor.active_mut() {
-                doc.selection = winc_core::Selection::new(from, to);
-            }
-            self.run(winc_editor::Command::Insert(String::new()));
+            self.run_in_range(
+                winc_core::Selection::new(from, to),
+                winc_editor::Command::Insert(String::new()),
+                |_| {},
+            );
             self.preview.markdown.goal = None;
             self.start_live_editing();
             return true;
@@ -829,10 +827,11 @@ impl App {
             rope.byte_to_char(caret - edit.before),
             rope.byte_to_char(caret),
         );
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = winc_core::Selection::new(a, b);
-        }
-        self.run(winc_editor::Command::Insert(edit.text));
+        self.run_in_range(
+            winc_core::Selection::new(a, b),
+            winc_editor::Command::Insert(edit.text),
+            |_| {},
+        );
         if let Some(line) = collapse
             && self.live_collapse_emptied_gap(line)
         {
@@ -1025,15 +1024,14 @@ impl App {
         let Some(prose) = self.live_prose_at(rope.char_to_byte(to)) else {
             return false;
         };
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = if prose {
-                winc_core::Selection::new(head, to)
-            } else {
-                winc_core::Selection::point(to)
-            };
-        }
         if prose {
-            self.run(winc_editor::Command::Insert(String::new()));
+            self.run_in_range(
+                winc_core::Selection::new(head, to),
+                winc_editor::Command::Insert(String::new()),
+                |_| {},
+            );
+        } else if let Some(doc) = self.editor.active_mut() {
+            doc.selection = winc_core::Selection::point(to);
         }
         self.preview.markdown.goal = None;
         self.start_live_editing();
@@ -1071,10 +1069,11 @@ impl App {
             rope.byte_to_char(caret - edit.before),
             rope.byte_to_char(caret + edit.after),
         );
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = winc_core::Selection::new(a, b);
-        }
-        self.run(winc_editor::Command::Insert(edit.text));
+        self.run_in_range(
+            winc_core::Selection::new(a, b),
+            winc_editor::Command::Insert(edit.text),
+            |_| {},
+        );
         self.preview.markdown.goal = None;
         self.start_live_editing();
         true
@@ -1173,14 +1172,11 @@ impl App {
             return;
         };
         let (a, b) = (rope.line_to_char(fenced.first), rope.line_end(fenced.last));
-        if let Some(doc) = self.editor.active_mut() {
-            doc.collapse_selections();
-            doc.selection = winc_core::Selection::new(a, b);
-        }
-        self.run(winc_editor::Command::Insert(text));
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = winc_core::Selection::point(a);
-        }
+        self.run_in_range(
+            winc_core::Selection::new(a, b),
+            winc_editor::Command::Insert(text),
+            |doc| doc.selection = winc_core::Selection::point(a),
+        );
         self.preview.markdown.goal = None;
         self.start_live_editing();
         self.request_redraw();

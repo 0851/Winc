@@ -345,15 +345,12 @@ impl App {
         let (id, pos) = (doc.id, rope.byte_to_char(at) + 1);
         let (selections, primary) = doc.selections();
         let editing = self.preview.markdown.editing == Some(id);
-        if let Some(doc) = self.editor.active_mut() {
-            doc.collapse_selections();
-            doc.selection = winc_core::Selection::new(pos, pos + 1);
-        }
-        self.run(winc_editor::Command::Insert(next.to_owned()));
-        if let Some(doc) = self.editor.active_mut() {
+        self.run_in_range(
+            winc_core::Selection::new(pos, pos + 1),
+            winc_editor::Command::Insert(next.to_owned()),
             // 替换的只有一个字符，其前后的位置均不变。
-            doc.set_selections(selections, primary);
-        }
+            |doc| doc.set_selections(selections, primary),
+        );
         if !editing {
             self.preview.markdown.editing = None;
         }
