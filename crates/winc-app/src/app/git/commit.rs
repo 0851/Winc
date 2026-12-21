@@ -41,7 +41,7 @@ mod others;
 mod parts;
 mod picks;
 mod selection;
-pub(crate) use others::{OtherGroup, OtherRow};
+pub(crate) use others::{OtherGroup, OtherRow, OtherRows};
 mod message;
 mod press;
 mod staging;
@@ -441,7 +441,7 @@ impl CommitMotion {
 #[derive(Debug, Clone)]
 pub(crate) struct FoldMotion {
     /// 动画期间画的各行：展开时是展开以后的，收起时是收起之前的。
-    pub rows: Vec<OtherRow>,
+    pub rows: OtherRows,
     /// 展开或收起的标题行在 `rows` 里的下标。
     pub parent: usize,
     /// 露出或收回的行数；当前仓库一节为 0，收回的是它的改动列表。
@@ -842,7 +842,7 @@ pub(crate) struct CommitState {
     /// 「没有更改的仓库」一组是否展开；未选过时为 `None`，见 [`App::quiet_repositories_open`]。
     pub(crate) quiet_open: Option<bool>,
     /// 其他仓库各行的缓存（见 [`App::commit_other_rows`]）。
-    other_rows: std::cell::RefCell<Option<(others::OtherRowsKey, Vec<others::OtherRow>)>>,
+    other_rows: RefCell<Option<(others::OtherRowsKey, OtherRows)>>,
     /// 上一次见到的 `HEAD`：变化（切换分支、在别处提交）时按处的勾选作废，记下的行号不再对应。
     head: Option<String>,
     /// 等待写入暂存区的操作，按顺序逐个执行（见 [`App::pump_staging`]）。
