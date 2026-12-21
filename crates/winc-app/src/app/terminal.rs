@@ -164,7 +164,7 @@ pub(crate) enum HeaderHit {
     /// 把编辑器终端移回面板。
     Panel,
     /// 拆分当前的终端（见 `App::split_terminal`）。
-    Split(Axis),
+    Split,
     /// 运行配置的按钮。
     Run(run::RunButton),
     /// 查找条的一部分。
@@ -236,10 +236,9 @@ pub(crate) struct TerminalPanel {
     want_groups: Vec<usize>,
     /// 等辅助进程准备好、知道面板尺寸以后要新建的标签：各自的工作目录（空的是默认目录）。
     pub want: Vec<Vec<u8>>,
-    /// 下一个新 shell 的拆分来源和方向；方向为空时跟随停靠位置。
+    /// 下一个新 shell 的拆分来源和方向，方向为空时跟随停靠位置。
     pub split_into: Option<(u16, Option<Axis>)>,
-    /// 与 `want` 一一对应的拆分来源和方向；`None` 或
-    /// 数量不足的部分各成一个标签。
+    /// 与 `want` 一一对应的拆分来源和方向，`None` 或数量不足的部分各成一个标签。
     pub want_into: Vec<Option<(u16, Option<Axis>)>>,
     /// `want` 里各标签建好以后移到编辑区的哪个位置、按多大启动（在编辑区新建的终端），和 `want`
     /// 一一对应；`None` 或数量不足的部分留在面板。

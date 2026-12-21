@@ -213,7 +213,7 @@ impl App {
                     MenuCommand::RenameTerminal => self.open_terminal_rename(index),
                     MenuCommand::SplitTerminal(axis) => {
                         self.activate_terminal_tab(index);
-                        self.split_terminal(Some(axis));
+                        self.split_terminal(axis);
                     }
                     MenuCommand::MoveTerminalRight | MenuCommand::MoveTerminalDown => {
                         self.activate_terminal_tab(index);
@@ -962,7 +962,7 @@ impl App {
             MenuCommand::TerminalMaximize => self.toggle_terminal_maximized(),
             MenuCommand::TerminalDock => self.toggle_terminal_position(),
             MenuCommand::NewTerminal => self.new_terminal_tab(),
-            MenuCommand::SplitTerminal(axis) => self.split_terminal(Some(axis)),
+            MenuCommand::SplitTerminal(axis) => self.split_terminal(axis),
             MenuCommand::MoveTerminalRight | MenuCommand::MoveTerminalDown => {
                 self.move_terminal_to_new_group();
             }

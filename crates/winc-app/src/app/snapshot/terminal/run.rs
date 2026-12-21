@@ -250,7 +250,7 @@ fn vertical_terminal_run_buttons_do_not_overlap_aux_tabs() {
         |h| {
             matches!(
                 h,
-                HeaderHit::Split(_)
+                HeaderHit::Split
                     | HeaderHit::Editor
                     | HeaderHit::Maximize
                     | HeaderHit::Position

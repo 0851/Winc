@@ -578,6 +578,7 @@ impl App {
         let git_editor = self.config.terminal_git_editor == Some(true);
         let outputs_dir = self.terminal_outputs_dir();
         let open_host = self.open_folder_host();
+        let right = self.terminal_right();
         let t = &mut self.terminal;
         // 先拿出来：建标签时要改各栏，最后放回去。
         let Some(owned) = t.client.take() else {
@@ -701,6 +702,7 @@ impl App {
                     .and_then(|(id, axis)| t.group_of(id).map(|at| (at, id, axis)));
                 match into {
                     Some((at, into, axis)) => {
+                        let dock_column = right ^ (t.group_dock(at) == Dock::Other);
                         let (tabs, active) = if at == t.group_at {
                             (&mut t.tabs, &mut t.active)
                         } else {
@@ -714,6 +716,7 @@ impl App {
                         {
                             tabs[index].rotate_pane(pane);
                             tabs[index].insert_pane(tab, axis);
+                            tabs[index].even_panes(dock_column);
                             *active = index;
                         }
                     }

@@ -64,29 +64,95 @@ impl PaneLayout {
         children.iter_mut().any(|(_, node)| node.remove(id))
     }
 
-    /// 本层的分隔线排在子层之前，与 `place` 中的顺序一致。
-    pub(super) fn resize(&mut self, index: &mut usize, fraction: f32) -> bool {
+    /// 是否上下排列，单个终端为 `None`。
+    fn column(&self, dock_column: bool) -> Option<bool> {
+        match self {
+            Self::Pane(_) => None,
+            Self::Split { axis, .. } => Some(axis.map_or(dock_column, |a| a == Axis::Column)),
+        }
+    }
+
+    /// 收集同一行或一列中的各块，当前方向相同的内层拆分并入外层，各块使用自己的份额。
+    fn line<'a>(&'a self, dock_column: bool, out: &mut Vec<&'a (f32, PaneLayout)>) {
+        let column = self.column(dock_column);
         let Self::Split { children, .. } = self else {
+            return;
+        };
+        for child in children {
+            if child.1.column(dock_column) == column {
+                child.1.line(dock_column, out);
+            } else {
+                out.push(child);
+            }
+        }
+    }
+
+    /// 与 [`Self::line`] 相同，返回可变引用。
+    fn line_mut<'a>(&'a mut self, dock_column: bool, out: &mut Vec<&'a mut (f32, PaneLayout)>) {
+        let column = self.column(dock_column);
+        let Self::Split { children, .. } = self else {
+            return;
+        };
+        for child in children {
+            if child.1.column(dock_column) == column {
+                child.1.line_mut(dock_column, out);
+            } else {
+                out.push(child);
+            }
+        }
+    }
+
+    /// 终端 `id` 所在的一行或一列恢复平分，其余各层的份额不变。
+    pub(super) fn even(&mut self, id: u16, dock_column: bool) {
+        let mut line = Vec::new();
+        self.line(dock_column, &mut line);
+        if line.iter().any(|(_, node)| *node == Self::Pane(id)) {
+            self.reset_line(dock_column);
+        } else if let Self::Split { children, .. } = self {
+            for (_, node) in children {
+                node.even(id, dock_column);
+            }
+        }
+    }
+
+    fn reset_line(&mut self, dock_column: bool) {
+        let column = self.column(dock_column);
+        let Self::Split { children, .. } = self else {
+            return;
+        };
+        for (share, node) in children {
+            *share = 1.0;
+            if node.column(dock_column) == column {
+                node.reset_line(dock_column);
+            }
+        }
+    }
+
+    /// 本层的分隔线排在子层之前，与 `place` 中的顺序一致。
+    pub(super) fn resize(&mut self, index: &mut usize, fraction: f32, dock_column: bool) -> bool {
+        let mut line = Vec::new();
+        self.line_mut(dock_column, &mut line);
+        let Some(count) = line.len().checked_sub(1) else {
             return false;
         };
-        let count = children.len() - 1;
         if *index < count {
-            let total = children[*index].0 + children[*index + 1].0;
-            children[*index].0 = total * fraction;
-            children[*index + 1].0 = total - children[*index].0;
+            let total = line[*index].0 + line[*index + 1].0;
+            line[*index].0 = total * fraction;
+            line[*index + 1].0 = total - line[*index].0;
             return true;
         }
         *index -= count;
-        children
-            .iter_mut()
-            .any(|(_, node)| node.resize(index, fraction))
+        line.into_iter()
+            .any(|(_, node)| node.resize(index, fraction, dock_column))
     }
 
     fn place(&self, body: Rect, dock_column: bool, out: &mut PaneGeometry) {
         match self {
             Self::Pane(_) => out.bodies.push(body),
-            Self::Split { axis, children } => {
+            Self::Split { axis, .. } => {
                 let column = axis.map_or(dock_column, |a| a == Axis::Column);
+                let mut children = Vec::new();
+                self.line(dock_column, &mut children);
                 let shares: Vec<_> = children.iter().map(|(share, _)| *share).collect();
                 let parts = groups::group_cards(body, &shares, column);
                 for pair in parts.windows(2) {
@@ -150,5 +216,31 @@ impl PaneDivider {
             Rect::new(line.x - GRIP, line.y, line.w + 2.0 * GRIP, line.h)
         };
         grip.contains(x, y)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aligned_splits_share_evenly_and_default_splits_follow_the_dock() {
+        let sizes = |layout: &PaneLayout, dock_column| -> Vec<_> {
+            let card = Rect::new(0.0, 500.0, 302.0, 201.0 + HEADER);
+            let bodies = layout.geometry(card, dock_column).bodies;
+            bodies.iter().map(|body| (body.w, body.h)).collect()
+        };
+        let mut layout = PaneLayout::Pane(1);
+        layout.insert(1, 2, None);
+        layout.resize(&mut 0, 0.8, false);
+        layout.insert(2, 3, Some(Axis::Row));
+        layout.even(3, false);
+        assert_eq!(sizes(&layout, false), [(100.0, 201.0); 3]);
+        assert_eq!(
+            sizes(&layout, true),
+            [(302.0, 100.0), (150.0, 100.0), (151.0, 100.0)]
+        );
+        layout.remove(2);
+        assert_eq!(sizes(&layout, false), [(150.0, 201.0), (151.0, 201.0)]);
     }
 }

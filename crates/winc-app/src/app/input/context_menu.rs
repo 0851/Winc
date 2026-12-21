@@ -826,8 +826,8 @@ pub enum MenuCommand {
     /// 标签栏「+」菜单中的一个 shell（`App::terminal_shell_list` 中的序号）：用它在当前窗格
     /// 新建终端。
     NewEditorTerminalShell(usize),
-    /// 终端：拆分标签，新终端在当前终端的目录里启动。
-    SplitTerminal(Axis),
+    /// 终端：拆分标签，新终端在当前终端的目录里启动。方向为空时跟随停靠位置。
+    SplitTerminal(Option<Axis>),
     /// 终端：向右分栏（面板在下方时）。
     MoveTerminalRight,
     /// 终端：向下分栏（面板在右侧时）。
@@ -952,8 +952,9 @@ impl MenuCommand {
             MenuCommand::OpenFile => Action::OpenFile,
             MenuCommand::NewEditorTerminal => Action::NewEditorTerminal,
             MenuCommand::NewSshTerminal => Action::NewSshTerminal,
-            MenuCommand::SplitTerminal(Axis::Row) => Action::SplitTerminalRight,
-            MenuCommand::SplitTerminal(Axis::Column) => Action::SplitTerminalDown,
+            MenuCommand::SplitTerminal(None) => Action::SplitTerminal,
+            MenuCommand::SplitTerminal(Some(Axis::Row)) => Action::SplitTerminalRight,
+            MenuCommand::SplitTerminal(Some(Axis::Column)) => Action::SplitTerminalDown,
             MenuCommand::MoveTerminalRight | MenuCommand::MoveTerminalDown => {
                 Action::MoveTerminalToGroup
             }

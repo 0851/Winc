@@ -1,7 +1,6 @@
 //! 终端面板（辅助栏）标题行上各按钮和标签的悬停提示。
 
 use cpui_render::Rect;
-use winc_editor::panes::Axis;
 use winc_i18n::t;
 
 use crate::app::App;
@@ -78,13 +77,10 @@ pub(super) fn header_tip(app: &App, hit: HeaderHit) -> Option<(Rect, String)> {
             };
             Some((rect, with_key(label, Some(Action::MaximizeTerminal))))
         }
-        hit @ HeaderHit::Split(axis) => {
+        hit @ HeaderHit::Split => {
             let rect = app.terminal_hovered_hit(hit)?;
-            let action = match axis {
-                Axis::Row => Action::SplitTerminalRight,
-                Axis::Column => Action::SplitTerminalDown,
-            };
-            Some((rect, with_key(action.title(), Some(action))))
+            let label = t!("cmd-split-terminal");
+            Some((rect, with_key(label, Some(Action::SplitTerminal))))
         }
         hit @ HeaderHit::Position => {
             let rect = app.terminal_hovered_hit(hit)?;

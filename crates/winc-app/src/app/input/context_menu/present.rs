@@ -662,11 +662,15 @@ impl App {
             MenuTarget::TerminalTab(id) => vec![
                 MenuEntry::Item(MenuCommand::RenameTerminal, true),
                 MenuEntry::Item(
-                    MenuCommand::SplitTerminal(Axis::Row),
+                    MenuCommand::SplitTerminal(None),
                     self.terminal_splittable(*id),
                 ),
                 MenuEntry::Item(
-                    MenuCommand::SplitTerminal(Axis::Column),
+                    MenuCommand::SplitTerminal(Some(Axis::Row)),
+                    self.terminal_splittable(*id),
+                ),
+                MenuEntry::Item(
+                    MenuCommand::SplitTerminal(Some(Axis::Column)),
                     self.terminal_splittable(*id),
                 ),
                 MenuEntry::Item(

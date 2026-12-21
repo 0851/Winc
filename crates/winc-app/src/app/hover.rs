@@ -172,7 +172,7 @@ impl Hover {
                         | terminal::HeaderHit::Maximize
                         | terminal::HeaderHit::Editor
                         | terminal::HeaderHit::Panel
-                        | terminal::HeaderHit::Split(_)
+                        | terminal::HeaderHit::Split
                         | terminal::HeaderHit::ShellMenu
                         | terminal::HeaderHit::Find(_)
                         | terminal::HeaderHit::Hide

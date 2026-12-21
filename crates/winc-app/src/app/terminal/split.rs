@@ -30,7 +30,7 @@ impl TermTab {
         self.split = Some(split);
     }
 
-    /// 当前终端的后面插入一个新 shell；新的 shell 成为前台。
+    /// 当前终端的后面插入一个新 shell，新的 shell 成为前台。
     pub(in crate::app) fn insert_pane(&mut self, tab: TermTab, axis: Option<Axis>) {
         let mut old = std::mem::replace(self, tab);
         let mut split = old.split.take().unwrap_or_else(|| {
@@ -44,6 +44,13 @@ impl TermTab {
         split.others.insert(split.at, old);
         split.at += 1;
         self.split = Some(split);
+    }
+
+    /// 前台终端所在的一行或一列恢复平分，`dock_column` 为默认拆分当前是否上下排列。
+    pub(super) fn even_panes(&mut self, dock_column: bool) {
+        if let Some(split) = &mut self.split {
+            split.layout.even(self.id, dock_column);
+        }
     }
 
     pub(super) fn remove_pane(&mut self, id: u16) {
@@ -122,8 +129,9 @@ impl App {
     }
 
     fn set_terminal_split(&mut self, mut index: usize, fraction: f32) {
+        let dock_column = self.terminal_group_right();
         if let Some(split) = self.terminal.tab_mut().and_then(|tab| tab.split.as_mut())
-            && split.layout.resize(&mut index, fraction)
+            && split.layout.resize(&mut index, fraction, dock_column)
         {
             self.relayout();
             self.request_redraw();
