@@ -12,6 +12,17 @@ pub(super) mod palette;
 pub(super) mod tap;
 pub(super) mod touch;
 
+/// 触摸手势、组合键与连按修饰键的输入状态。
+#[derive(Default)]
+pub(crate) struct InputState {
+    /// 当前的触摸接触点与正在识别的触摸手势。
+    pub(in crate::app) touch: touch::TouchState,
+    /// 两段组合键（如 `⌘K ⌘S`）的第一段，正在等待第二段。
+    pub(crate) pending_chord: Option<keyboard::PendingChord>,
+    /// 单按修饰键的状态，用于连按两下修饰键的快捷键。
+    pub(crate) taps: tap::Taps,
+}
+
 /// 鼠标与修饰键的状态：位置、悬停与拖动的目标、按下时所在的控件。
 pub(crate) struct Pointer {
     /// 鼠标悬停的目标。
@@ -89,6 +100,12 @@ pub(crate) struct Overlays {
     pub menu_button: Option<MenuButton>,
     /// 下一个菜单要在其上方展开时，菜单外框下沿的纵坐标（逻辑像素），弹出菜单时取走。
     pub(crate) menu_above: Option<f32>,
+    /// 正在等待或跟踪中的 macOS 系统菜单序号；未打开时为 `None`。
+    #[cfg(target_os = "macos")]
+    pub native_menu: Option<u64>,
+    /// 下一次弹出 macOS 系统菜单的序号，防止旧菜单的关闭通知清掉新菜单的状态。
+    #[cfg(target_os = "macos")]
+    pub next_native_menu: u64,
     /// 悬停提示的计时状态。
     pub tooltip: animation::Tooltip,
     /// 颜色装饰器的交互式取色器浮窗；未打开时为 `None`。
@@ -101,5 +118,26 @@ impl Overlays {
     /// 是否打开了任一模态表单对话框。
     pub(in crate::app) fn has_dialog(&self) -> bool {
         self.form_dialog.is_some() || self.plugin_input.is_some()
+    }
+
+    /// 是否有尚未关闭的 macOS 系统菜单。
+    pub(in crate::app) fn has_native_menu(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.native_menu.is_some()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    /// 分配下一个 macOS 系统菜单序号并记为当前打开的菜单。
+    #[cfg(target_os = "macos")]
+    pub(in crate::app) fn begin_native_menu(&mut self) -> u64 {
+        self.next_native_menu = self.next_native_menu.wrapping_add(1);
+        let id = self.next_native_menu;
+        self.native_menu = Some(id);
+        id
     }
 }

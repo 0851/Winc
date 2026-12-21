@@ -7,7 +7,7 @@ use winc_config::Json;
 use winc_config::plugin::{Platform, Platforms, When};
 
 use super::*;
-use crate::keymap::Action;
+use winc_keymap::Action;
 
 /// 显示条件 `when` 中不成立的一项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +79,8 @@ pub(in crate::app) enum Blocked {
     Duplicate,
     /// 清单无法读取。
     Manifest,
+    /// 市场已封禁此提交。
+    Revoked,
     /// 插件要求的 Winc 版本与当前版本不符。
     Incompatible,
     /// 插件尚未批准，或新版本申请的权限尚未批准。
@@ -124,6 +126,8 @@ pub(in crate::app) enum Hidden {
     OtherPane,
     /// 状态栏已隐藏。
     StatusBarOff,
+    /// 侧栏没有显示文件视图。
+    SidebarOff,
 }
 
 /// 返回插件未开启的原因，插件已开启时为 `None`。
@@ -141,6 +145,14 @@ pub(super) fn blocked(
     };
     if plugin.duplicate.is_some() {
         return Some(Blocked::Duplicate);
+    }
+    if !plugin.development
+        && state
+            .plugin_source(&manifest.id)
+            .and_then(winc_config::PluginSource::registry_status)
+            == Some(&winc_config::RegistryStatus::Blocked)
+    {
+        return Some(Blocked::Revoked);
     }
     if !manifest.compatible {
         return Some(Blocked::Incompatible);
@@ -306,6 +318,7 @@ pub(super) fn blocked_text(blocked: Blocked) -> &'static str {
         Blocked::Duplicate => t!("settings-plugin-hidden-duplicate"),
         Blocked::Manifest => t!("settings-plugin-hidden-manifest"),
         Blocked::Incompatible => t!("settings-plugin-hidden-incompatible"),
+        Blocked::Revoked => t!("settings-plugin-blocked"),
         Blocked::NotApproved => t!("settings-plugin-hidden-not-approved"),
         Blocked::ProjectLoading => t!("settings-plugin-hidden-project-loading"),
         Blocked::ProjectOff => t!("settings-plugin-hidden-project-off"),
@@ -345,6 +358,7 @@ impl App {
             Hidden::NoRoom => t!("settings-plugin-hidden-no-room").to_owned(),
             Hidden::OtherPane => t!("settings-plugin-hidden-other-pane").to_owned(),
             Hidden::StatusBarOff => t!("settings-plugin-hidden-status-bar").to_owned(),
+            Hidden::SidebarOff => t!("settings-plugin-hidden-sidebar").to_owned(),
         }
     }
 }

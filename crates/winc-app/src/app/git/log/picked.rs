@@ -41,14 +41,14 @@ impl App {
             view.anchor = Some(if focus == top { bottom } else { top });
             self.compare_selected_range();
         } else {
-            view.marked = rows;
-            self.merge_log_marked();
+            view.marked = rows.clone();
+            self.merge_log_rows(rows);
         }
         self.request_redraw();
     }
 
-    /// 合并查看 `LogView::marked` 里的几个提交：改动的文件取回来再合并，已经读过的详情直接用。
-    fn merge_log_marked(&mut self) {
+    /// 合并查看 `rows` 中各个提交的改动；已经读过的详情直接使用。
+    pub(super) fn merge_log_rows(&mut self, rows: Vec<usize>) {
         let Some(doc) = self.log_doc_mut() else {
             return;
         };
@@ -56,20 +56,25 @@ impl App {
         let Some(view) = doc.log.as_deref_mut() else {
             return;
         };
-        let commits: Vec<(String, Option<String>)> = (view.marked.iter())
+        if !view.same_repository(&rows) {
+            return;
+        }
+        let commits: Vec<(CommitKey, Option<String>)> = rows
+            .iter()
             .filter_map(|&row| view.commits.get(row))
-            .map(|c| (c.oid.clone(), c.parents.first().cloned()))
+            .map(|c| (c.key(), c.parents.first().cloned()))
             .collect();
+        view.compare_request += 1;
         view.compare = Some(Compare::merging(
-            commits.iter().map(|(oid, _)| oid.clone()).collect(),
+            commits.iter().map(|(key, _)| key.oid.clone()).collect(),
         ));
         view.details_scroll = 0.0;
         let mut missing = Vec::new();
         let mut read = Vec::new();
-        for (oid, parent) in commits {
-            match view.cached(&oid).filter(|d| d.files.is_some()) {
+        for (key, parent) in commits {
+            match view.cached(&key).filter(|d| d.files.is_some()) {
                 Some(details) => read.push(details.clone()),
-                None => missing.push((oid, parent)),
+                None => missing.push((key, parent)),
             }
         }
         for details in &read {
@@ -81,8 +86,8 @@ impl App {
         if !listed {
             self.git.log.waiting = Some(Instant::now() + LOADING_DELAY);
         }
-        for (oid, parent) in missing {
-            self.fetch_log_details(id, oid, parent);
+        for (key, parent) in missing {
+            self.fetch_log_details(id, key, parent);
         }
     }
 
@@ -98,7 +103,16 @@ impl App {
         let Some(view) = view else {
             return false;
         };
-        let (request, root) = (view.compare_request, view.root.clone());
+        if view
+            .selected_key()
+            .is_none_or(|k| k.repository != details.repository)
+        {
+            return false;
+        }
+        let (request, root) = (
+            view.compare_request,
+            view.selected_root().map(Path::to_path_buf),
+        );
         let compare = view.compare.as_mut();
         let Some(compare) = compare.filter(|c| c.picked.contains(&details.oid)) else {
             return false;

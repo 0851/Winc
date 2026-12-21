@@ -202,7 +202,7 @@ pub(crate) fn convert(
                     Key::Character(text) => text.chars().next().filter(char::is_ascii),
                     _ => None,
                 };
-                let c = base.or_else(|| crate::keymap::us_char(physical))?;
+                let c = base.or_else(|| winc_keymap::us_char(physical))?;
                 // `Ctrl` 与 `6` 的组合等同于 `Ctrl-^`，不论是否按住 `Shift`。
                 if ctrl && c == '6' {
                     return Some(winc_vim::Key::ctrl('^'));
@@ -212,7 +212,7 @@ pub(crate) fn convert(
             // 其余的按键以产生的字符识别，`Shift` 与 `Alt` 已体现在字符中；`Alt` 产生的非 ASCII
             // 字符不是布局所致，不按物理键位取字符。
             let c = if latin && !typed.is_ascii() && !modifiers.alt_key() {
-                match crate::keymap::us_char(physical) {
+                match winc_keymap::us_char(physical) {
                     Some(c) if modifiers.shift_key() => us_shifted(c),
                     Some(c) => c,
                     None => typed,
@@ -283,7 +283,7 @@ impl App {
         if self.bars.prompt_kind.is_vim() {
             self.layout.status
         } else {
-            crate::layout::goto_bar(self.overlay_area(), self.bars.prompt_kind.takes_text())
+            winc_layout::goto_bar(self.overlay_area(), self.bars.prompt_kind.takes_text())
         }
     }
 
@@ -344,9 +344,7 @@ impl App {
             None => return Some(index),
             Some(view) => view,
         };
-        let path = view.new.path.as_ref().filter(|_| view.editing)?;
-        let mut documents = self.editor.documents.iter();
-        documents.position(|doc| doc.diff.is_none() && doc.path.as_ref() == Some(path))
+        self.editor.index_of(self.diff_editing_doc(view)?.id)
     }
 
     /// 返回 Vim 层操作的文档，见 [`App::vim_target`]。
@@ -392,6 +390,24 @@ impl App {
         self.vim_caret_in(state, doc)
     }
 
+    /// 当前文档的 Vim 行选择中实际光标的位置，供编辑区滚动使用。
+    pub(in crate::app) fn vim_linewise_caret(&self) -> Option<usize> {
+        let state = self.vim.as_ref().filter(|_| !self.lsp_renaming())?;
+        let doc = self.editor.active()?;
+        if state.doc != Some(doc.id) || state.side.is_some() {
+            return None;
+        }
+        Self::linewise_caret(state, doc)
+    }
+
+    /// 只使用与宿主当前选区、文本版本一致的 Vim 光标。
+    fn linewise_caret(state: &VimState, doc: &Document) -> Option<usize> {
+        if state.seen != Some((doc.selection, doc.revision)) {
+            return None;
+        }
+        state.vim.linewise_caret()
+    }
+
     /// 返回 Vim 层在文档 `doc` 上的光标位置与形状；插入模式（替换模式除外）返回 `None`。
     fn vim_caret_in(&self, state: &VimState, doc: &Document) -> Option<(usize, CaretShape)> {
         let replace = state.vim.is_replace();
@@ -399,13 +415,14 @@ impl App {
             return None;
         }
         let end = doc.text().end_pos();
-        let pos = match state.vim.visual_kind() {
-            // 可视模式的光标在选区的光标一端所含的字符上。
-            Some(_) if doc.selection.head > doc.selection.anchor => {
-                winc_core::movement::prev_grapheme(doc.text(), doc.selection.head.min(end))
-            }
-            _ => doc.selection.head.min(end),
-        };
+        let pos =
+            Self::linewise_caret(state, doc).unwrap_or_else(|| match state.vim.visual_kind() {
+                // 可视模式的光标在选区的光标一端所含的字符上。
+                Some(_) if doc.selection.head > doc.selection.anchor => {
+                    winc_core::movement::prev_grapheme(doc.text(), doc.selection.head.min(end))
+                }
+                _ => doc.selection.head.min(end),
+            });
         let shape = if self.focus != Focus::Editor || !self.window.focused {
             CaretShape::Hollow
         } else if state.vim.is_operator_pending() || replace {
@@ -884,7 +901,7 @@ impl App {
         let in_side = (self.vim.as_ref()).is_some_and(|state| state.side.is_some());
         for action in deferred {
             match action {
-                Deferred::Format(..) | Deferred::Reveal(..) | Deferred::Fold(_) if in_diff => {}
+                Deferred::Format(..) | Deferred::Reveal(..) | Deferred::Fold(..) if in_diff => {}
                 // 只读一侧不高亮匹配与复制的范围，大写标记只在该侧的副本中有效。
                 Deferred::Highlight(_) | Deferred::Yanked(..) | Deferred::GlobalMark(..)
                     if in_side => {}
@@ -899,7 +916,7 @@ impl App {
                     self.vim_reveal(line, place);
                     revealed = true;
                 }
-                Deferred::Fold(command) => self.run_fold(command),
+                Deferred::Fold(command, line) => self.run_fold_at(command, Some(line)),
                 Deferred::Highlight(query) => {
                     self.vim_set_highlight(&query);
                     if let Some(state) = &mut self.vim {
@@ -1071,11 +1088,12 @@ impl App {
         }
         let visible = self.visible_lines();
         let max = self.max_scroll_line();
+        let caret = self.vim_linewise_caret();
         let margin = margin.min(visible.saturating_sub(1) / 2) as f64;
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
-        let row = doc.row_at(doc.selection.head) as f64;
+        let row = doc.row_at(caret.unwrap_or(doc.selection.head)) as f64;
         let before = doc.scroll_line;
         let low = row - (visible as f64 - 1.0 - margin);
         let high = row - margin;
@@ -1124,9 +1142,9 @@ impl App {
     /// 未完成的按键；插入模式与不适用时返回 `None`，由应用按原样执行。
     pub(in crate::app) fn vim_equivalent(
         &mut self,
-        action: crate::keymap::Action,
+        action: winc_keymap::Action,
     ) -> Option<&'static str> {
-        use crate::keymap::Action;
+        use winc_keymap::Action;
         self.vim_sync();
         let visual = match self.vim_mode()? {
             Mode::Insert => return None,

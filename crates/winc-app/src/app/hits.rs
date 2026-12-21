@@ -129,7 +129,11 @@ pub struct Hits {
     pub(crate) diff: Vec<(Rect, DiffTarget)>,
     /// 状态栏右侧各可点击项的区域。
     pub(crate) status: Vec<(Rect, StatusItem)>,
+    /// 状态栏上内置按钮的区域。
+    pub(crate) status_buttons: Vec<(Rect, winc_keymap::Action)>,
     pub(crate) plugin_status: Vec<(Rect, usize)>,
+    /// 文件树标题行上插件按钮的区域。
+    pub(crate) plugin_sidebar: Vec<(Rect, usize)>,
     /// 状态栏路径中各段的可点击区域，以及段序号。
     pub(crate) crumbs: Vec<(Rect, usize)>,
     /// 文件树工具栏各按钮的位置，绘制时填入，点击时使用。
@@ -150,6 +154,10 @@ pub struct Hits {
     pub(crate) tabs: Vec<TabHit>,
     /// 绘制时记下的可点击位置。
     pub(crate) outline: Vec<(Rect, OutlineTarget)>,
+    /// 调试面板中的可点击区域，绘制时更新。
+    pub(crate) debug: Vec<(Rect, debug::DebugHit)>,
+    /// 问题面板中各条诊断的位置，绘制时更新。
+    pub(crate) problems: Vec<(Rect, usize)>,
     /// 可点击的区域，绘制时更新。
     pub(crate) log: Vec<(Rect, crate::app::git::log::LogTarget)>,
     /// Git 面板标题行中可点击的区域（日志的标签和按钮），绘制时更新。
@@ -233,12 +241,12 @@ pub struct Hits {
     /// 当前帧绘制出的「安装方法…」链接的位置，以及链接所属的设置项。
     ///
     /// 文字宽度要到绘制时才知道，悬停和点击使用这里记录的位置。
-    pub(crate) install_links: Vec<(crate::layout::Setting, Rect)>,
+    pub(crate) install_links: Vec<(winc_layout::Setting, Rect)>,
     /// 当前帧绘制出的「恢复默认」的位置，以及它所属的设置项；位置随名称的宽度而定。
-    pub(crate) reset_links: Vec<(crate::layout::Setting, Rect)>,
+    pub(crate) reset_links: Vec<(winc_layout::Setting, Rect)>,
     /// 当前帧「快捷键」页中绘制出的按钮、链接和键帽上的 ×；位置随文字宽度而定，悬停和点击用
     /// 这里的。
-    pub(crate) keys_parts: Vec<(Rect, crate::layout::SettingsPart)>,
+    pub(crate) keys_parts: Vec<(Rect, winc_layout::SettingsPart)>,
     /// 标签页切换列表中各行的位置和行号（见 `SwitchList::rows`）。
     pub(crate) tab_switch: Vec<(Rect, usize)>,
     /// `.http` 文件行号栏中发送请求的按钮的位置和请求行的行号（从 0 起）。
@@ -275,7 +283,9 @@ impl Hits {
             project,
             diff,
             status,
+            status_buttons,
             plugin_status,
+            plugin_sidebar,
             crumbs,
             tree_tools,
             tree_more,
@@ -285,6 +295,8 @@ impl Hits {
             picker_parts,
             tabs,
             outline,
+            debug,
+            problems,
             log,
             git_panel,
             merge,
@@ -359,7 +371,9 @@ impl Hits {
         *project = Rect::default();
         diff.clear();
         status.clear();
+        status_buttons.clear();
         plugin_status.clear();
+        plugin_sidebar.clear();
         crumbs.clear();
         tree_tools.clear();
         *tree_more = None;
@@ -369,6 +383,8 @@ impl Hits {
         picker_parts.clear();
         tabs.clear();
         outline.clear();
+        debug.clear();
+        problems.clear();
         log.clear();
         git_panel.clear();
         merge.clear();

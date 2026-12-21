@@ -1,4 +1,6 @@
-//! 分支选择器的分组、筛选、排序和目录树。
+//! 分支选择器列表的分组、筛选、排序与目录树构建。
+
+use std::collections::BTreeMap;
 
 use super::*;
 

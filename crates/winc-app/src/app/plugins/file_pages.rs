@@ -143,9 +143,9 @@ impl App {
             if let (Some(old), Some(new)) = (old, self.editor.index_of(doc)) {
                 self.replace_preview_tab(old, new);
             }
-            self.preview_tab = Some(doc);
-        } else if !preview && self.preview_tab == Some(doc) {
-            self.preview_tab = None;
+            self.tabs.preview = Some(doc);
+        } else if !preview {
+            self.forget_preview_tab(doc);
         }
         self.auto_reveal_active();
         true
@@ -221,8 +221,8 @@ impl App {
         {
             doc.set_pinned(true);
         }
-        if self.preview_tab == Some(old) {
-            self.preview_tab = Some(new);
+        if self.tabs.preview == Some(old) {
+            self.tabs.preview = Some(new);
         }
         self.replace_preview_tab(to, from);
         self.remember_session();

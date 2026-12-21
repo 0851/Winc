@@ -20,6 +20,7 @@ mod manifest;
 mod navigation;
 mod policy;
 mod probe;
+pub(crate) mod problems;
 mod prompt;
 mod pull;
 mod rename;
@@ -33,6 +34,7 @@ mod tree_marks;
 pub(crate) use tree_marks::DiagSummary;
 mod vue;
 mod workspace;
+mod workspace_symbols;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -44,7 +46,7 @@ use winc_editor::{Document, DocumentId};
 use winc_i18n::t;
 use winc_lsp::{Capabilities, Client, Diagnostics, ProgressToken, ProgressValue, RequestError};
 
-use super::plugins::requires::{Need, missing_text, server_missing};
+use super::plugins::requires::Need;
 use super::{App, UserEvent};
 pub(crate) use association::LspSource;
 use association::{NavigationOrigin, Reuse, Startup};
@@ -211,6 +213,8 @@ struct Sent {
     revision: u64,
     /// 本会话最近一次采用的 `publishDiagnostics` 版本号，用于拒绝乱序到达的旧诊断。
     diagnostic_version: Option<i32>,
+    /// 本会话最近一次采用的未启用代码范围的版本号，独立于诊断版本。
+    inactive_version: Option<i32>,
     /// 最近发布的诊断中的错误和警告数。
     counts: (usize, usize),
     /// 最近拉取的诊断中的错误和警告数。
@@ -295,8 +299,12 @@ pub(crate) struct Manager {
     pull: pull::PullState,
     /// 供符号列表、大纲与粘滞滚动共用的缓存。
     symbols: symbols::Symbols,
+    /// 快速打开中 `#` 模式的工作区符号。
+    workspace_symbols: workspace_symbols::WorkspaceSymbols,
     /// 正在后台读取预览行的定义或引用列表。
     previews: Option<navigation::PlacePreviews>,
+    /// 问题面板。
+    pub(in crate::app) panel: problems::ProblemsPanel,
     /// 按插件清单检查的文档。
     manifests: manifest::Manifests,
     projects: configured::Projects,
@@ -326,6 +334,11 @@ impl Manager {
     pub(super) fn bump_diagnostics(&mut self) {
         self.diagnostics_revision = self.diagnostics_revision.wrapping_add(1).max(1);
     }
+
+    /// 文档 `id` 是否是通过 LSP 导航跳转到项目外打开的标签。
+    pub(in crate::app) fn has_navigation_origin(&self, id: DocumentId) -> bool {
+        self.origins.contains_key(&id)
+    }
 }
 
 impl App {
@@ -338,25 +351,6 @@ impl App {
     /// `lspCommands` 中为空列表）。
     pub(in crate::app) fn lsp_off(&self, language: &str) -> bool {
         self.lsp_commands_for(language).is_some_and(Vec::is_empty)
-    }
-
-    /// 只为仍有有效查找结果的文档显示和接受启用提示。
-    fn lsp_offer_target(&self, key: &ServerKey) -> Option<DocumentId> {
-        let eligible = |doc: &Document| {
-            self.lsp
-                .project_servers(doc.id)
-                .any(|candidate| candidate == key)
-                && self
-                    .lsp
-                    .probes
-                    .get(&doc.id)
-                    .is_some_and(|probe| self.current_lsp_probe(probe))
-        };
-        self.editor
-            .active()
-            .filter(|doc| eligible(doc))
-            .or_else(|| self.editor.documents.iter().find(|doc| eligible(doc)))
-            .map(|doc| doc.id)
     }
 
     /// 接受启用提示，文档仍在窗口中时启动所列服务器。
@@ -399,7 +393,7 @@ impl App {
             let launch = hub::Launch {
                 shell: self.format.formatter.shell().clone(),
                 proxy: self.link.proxy.clone(),
-                settings: configured::settings_of(&self.config.lsp_servers, key),
+                settings: self.lsp_settings_for(key),
                 project_scope: if document.is_some() {
                     project_scope.clone()
                 } else {
@@ -426,15 +420,20 @@ impl App {
     ///
     /// 服务器由各窗口共用，使用它的其他窗口同样解除关联。
     pub(super) fn stop_lsp(&mut self, key: &ServerKey, restart: bool) {
-        if restart
-            && self
+        if restart {
+            if self
                 .link
                 .shared
                 .lsp_policy(&self.state)
                 .borrow()
                 .is_disabled(&key.root)
-        {
-            return;
+            {
+                return;
+            }
+            let settings = self.lsp_settings_for(key);
+            self.lsp_hub()
+                .borrow_mut()
+                .set_launch_settings(key, settings);
         }
         let start = (self.lsp_hub().borrow_mut()).stop(key, self.lsp_owner(), restart);
         if start {
@@ -445,19 +444,59 @@ impl App {
         self.request_redraw();
     }
 
+    /// 为内置 Python 语言服务器解析默认的解释器（主机路径）：
+    /// 优先使用用户在当前工作区选择的解释器（`chosen_python`），其次自动探测服务器根目录及
+    /// 所属工作区根目录中的 `.venv` / `venv`。
+    fn lsp_python_for(&self, key: &ServerKey) -> Option<String> {
+        let folder = self.project_for_lsp(&key.root);
+        if let Some(chosen) = self.chosen_python()
+            && let Some(root) = self.editor.root()
+        {
+            let host = |path: &Path| winc_backend::locate(path).map(|at| at.target);
+            let in_workspace = folder.is_some()
+                || self
+                    .editor
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|ws| ws.folders().any(|dir| dir.starts_with(&key.root)));
+            if host(root) == host(&key.root) && in_workspace {
+                return Some(winc_editor::shell::lsp_native_path(&chosen));
+            }
+        }
+        configured::venv_python_in(&key.root).or_else(|| {
+            folder
+                .filter(|&dir| dir != key.root)
+                .and_then(configured::venv_python_in)
+        })
+    }
+
+    /// 计算服务器 `key` 应使用的设置（JSON 原文）。
+    fn lsp_settings_for(&self, key: &ServerKey) -> Option<String> {
+        configured::settings_of(&self.config.lsp_servers, key, || self.lsp_python_for(key))
+    }
+
+    /// 将当前计算出的服务器设置同步给运行中的服务器（如切换 Python 解释器后）。
+    pub(in crate::app) fn reconfigure_lsp_settings(&self) {
+        if !self.lsp_enabled() {
+            return;
+        }
+        let owner = self.lsp_owner();
+        let hub = self.lsp_hub();
+        let mut hub = hub.borrow_mut();
+        hub.configure(owner, |key| self.lsp_settings_for(key));
+    }
+
     /// 用户改了各服务器的设置（`lsp.servers`）：运行中的服务器改用新的设置；初始化选项或环境变量
     /// 变了的服务器停止，用到它的文档重新查找，按新的设置启动。
     pub(in crate::app) fn lsp_servers_changed(&mut self) {
         if !self.lsp_enabled() {
             return;
         }
+        self.reconfigure_lsp_settings();
         let owner = self.lsp_owner();
         let stale: Vec<ServerKey> = {
             let hub = self.lsp_hub();
-            let mut hub = hub.borrow_mut();
-            hub.configure(owner, |key| {
-                configured::settings_of(&self.config.lsp_servers, key)
-            });
+            let hub = hub.borrow();
             (hub.servers())
                 .filter(|(key, server)| {
                     server.live_or_restarting()
@@ -484,13 +523,7 @@ impl App {
             }
             keep
         });
-        for key in self.lsp.probes.values().flat_map(Probe::keys) {
-            unused.remove(key);
-        }
-        self.close_lsp_offers(|key| unused.contains(key));
-        for key in &unused {
-            self.lsp_hub().borrow_mut().leave_server(key, owner);
-        }
+        self.release_unused_lsp(unused);
         self.lsp.pending.clear();
         let ids: Vec<_> = self.editor.documents.iter().map(|doc| doc.id).collect();
         for id in ids {
@@ -807,6 +840,7 @@ impl App {
                         synced: caps.sync.change != winc_lsp::SyncKind::None,
                         revision: doc.revision,
                         diagnostic_version: None,
+                        inactive_version: None,
                         counts: (0, 0),
                         pulled: (0, 0),
                     };
@@ -889,10 +923,12 @@ impl App {
             match delivery {
                 Delivery::Changed(key) => {
                     redraw |= active.is_some_and(|id| self.lsp.uses(id, &key));
+                    self.workspace_symbols_server_changed(&key);
                 }
                 Delivery::Detached { key, restart } => {
                     exited = true;
                     redraw |= active.is_some_and(|id| self.lsp.uses(id, &key));
+                    self.workspace_symbols_detached(&key);
                     self.lsp.server_stopped(&key, restart);
                     if let Some(server) = hub.borrow().get(&key)
                         && server.failed_start.is_some()
@@ -933,6 +969,19 @@ impl App {
                         }
                     }
                 }
+                Delivery::InactiveRegions(key, id, regions) => {
+                    if let Some(session) = self.lsp.sessions.get_mut(&key)
+                        && let Some(sent) = session.documents.get_mut(&id)
+                        && sent.uri == regions.uri
+                        && !sent.version_stale(regions.version)
+                        && !regressed(sent.inactive_version, regions.version)
+                        && let Some(doc) = self.editor.document_mut(id)
+                        && doc.set_inactive_regions(sent.server, sent.revision, regions.regions)
+                    {
+                        sent.inactive_version = regions.version.or(sent.inactive_version);
+                        redraw |= visible.contains(&id);
+                    }
+                }
                 Delivery::Response {
                     key,
                     wake,
@@ -941,6 +990,10 @@ impl App {
                     revision,
                     result,
                 } => {
+                    if self.lsp.workspace_symbols.owns(wake, id) {
+                        self.workspace_symbols_answered(wake, id, result);
+                        continue;
+                    }
                     let Some(session) = self.lsp.sessions.get_mut(&key) else {
                         continue;
                     };
@@ -1017,6 +1070,11 @@ impl App {
     }
 }
 
+/// 同一类通知的版本是否早于最近采用的版本。未带版本的通知不参与比较。
+fn regressed(last: Option<i32>, version: Option<i32>) -> bool {
+    matches!((last, version), (Some(last), Some(v)) if v < last)
+}
+
 /// 采用未早于已接受诊断版本的诊断，返回诊断已更新的已打开文档，以及诊断是否应进入问题缓存。
 ///
 /// 乱序到达的旧诊断版本，或文档在已发送版本之后已经修改的诊断整条忽略。部分接收 `didChange` 的
@@ -1031,10 +1089,7 @@ fn take_diagnostics(
     else {
         return (None, true);
     };
-    if matches!(
-        (sent.diagnostic_version, diagnostics.version),
-        (Some(last), Some(v)) if v < last
-    ) {
+    if regressed(sent.diagnostic_version, diagnostics.version) {
         return (None, false);
     }
     let Some(doc) = editor.document_mut(id) else {

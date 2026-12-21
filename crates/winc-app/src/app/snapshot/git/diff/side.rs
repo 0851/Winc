@@ -63,7 +63,7 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
     );
     let read_caret = |app: &App| {
         let view = app.editor.active().unwrap().diff.as_deref().unwrap();
-        (!view.editing)
+        (view.editing.is_none())
             .then(|| view.read_caret().map(|c| c.0))
             .flatten()
     };
@@ -82,7 +82,7 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
     app.on_mouse_move(to.0, to.1);
     app.on_mouse_up(MouseButton::Left);
     let view = app.editor.active().unwrap().diff.as_deref().unwrap();
-    assert!(!view.editing);
+    assert!(view.editing.is_none());
     let selected = view.read_selected().unwrap();
     assert!(
         selected.contains('\n') && selected.starts_with("et value_"),
@@ -95,10 +95,10 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
     click(&mut app, at);
     assert_eq!(read_caret(&app), Some(RIGHT));
 
-    // 键入的字符才在后台打开文件，差异标签仍是当前标签。字符写入文件，差异随之重新比较，撤销
-    // 也是文件的撤销。
+    // 首次键入创建源文档并保持差异标签，撤销交给同一个文档。
     assert!(app.diff_edit_text("X"));
     assert_eq!(app.editor.documents.len(), tabs + 1);
+    assert_eq!(app.editor.tab_count(), tabs);
     assert!(app.editor.active().unwrap().diff.is_some());
     let source = app
         .editor
@@ -166,6 +166,14 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
     assert!(app.run_action(Action::GitRevertChange));
     let view = app.editor.active().unwrap().diff.as_deref().unwrap();
     assert!(view.is_identical());
+    assert!(app.run_action(Action::SaveWithoutFormatting));
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("let value_50 = 50;\n")
+    );
+    assert!(!app.file_compare_document(&file).unwrap().is_dirty());
+    assert_eq!(app.editor.tab_count(), tabs);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

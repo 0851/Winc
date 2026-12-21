@@ -204,29 +204,26 @@ pub fn sniffed_language(text: &str) -> Option<&'static winc_syntax::Language> {
 
 /// 按文本开头的内容猜它适合的扩展名（不含 `.`），猜不出时为 `txt`。
 ///
-/// 只看开头和结尾，不解析全文；支持 SVG、HTML、XML、JSON，以及带 `#!` 的脚本。
+/// 只看开头和结尾，不解析全文。首行是能识别的 `#!` 行或 `-*- ... -*-` 模式行时取该语言的第一个
+/// 扩展名，否则按开头内容识别 SVG、HTML、XML、JSON。
 fn guess_extension(text: &str) -> &'static str {
     let text = text.trim();
+    let first_line = text.lines().next().unwrap_or_default();
+    let first_line = first_line
+        .char_indices()
+        .nth(256)
+        .map_or(first_line, |(end, _)| &first_line[..end]);
+    if let Some(extension) = winc_syntax::detect_with_first_line("", first_line)
+        .extensions
+        .first()
+    {
+        return extension;
+    }
     let head: String = text
         .chars()
         .take(256)
         .collect::<String>()
         .to_ascii_lowercase();
-    if let Some(shebang) = head.strip_prefix("#!") {
-        let line = shebang.lines().next().unwrap_or_default();
-        return if line.contains("python") {
-            "py"
-        } else if line.contains("node") {
-            "js"
-        } else if ["sh", "bash", "zsh"]
-            .iter()
-            .any(|shell| line.ends_with(shell))
-        {
-            "sh"
-        } else {
-            "txt"
-        };
-    }
     if head.starts_with("<svg") || (head.starts_with("<?xml") && head.contains("<svg")) {
         "svg"
     } else if head.starts_with("<!doctype html") || head.starts_with("<html") {

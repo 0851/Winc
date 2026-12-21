@@ -210,7 +210,7 @@ pub(crate) struct PageView {
     /// 最近一次手动滚动页面或容器的时刻。
     pub(in crate::app) scrolled: Option<Instant>,
     /// 最近一次拖动的滚动条实例。
-    pub(in crate::app) dragged: Option<crate::layout::Scrollbar>,
+    pub(in crate::app) dragged: Option<winc_layout::Scrollbar>,
     /// 内容更新前从内向外记录的可见节点。
     pub anchors: Vec<ScrollAnchor>,
     /// 等待新布局完成后定位的节点。

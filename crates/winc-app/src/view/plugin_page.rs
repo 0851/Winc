@@ -11,7 +11,7 @@ mod rich;
 mod tabs;
 mod typeset;
 
-use crate::layout::FieldPaint;
+use crate::plugin_page::FieldPaint;
 
 use crate::app::plugins::page_images::ImageId;
 use crate::app::plugins::pages::MediaSource;
@@ -26,10 +26,10 @@ use super::*;
 use crate::app::Focus;
 use crate::app::plugins::page_input::{HitKind, PageDrop, PageHit};
 use crate::app::plugins::pages::{LinkTarget, PageField, PageState, Reveal, Tone};
-use crate::layout::{
-    BUTTON_H, CodeLines, LIST_GAP, LIST_MARKER_GAP, LayoutKey, ListItem, PROGRESS_H, PageLayout,
-    PageMeasure, PageRow, RowKind, TypesetJob, code_line, code_size, heading_line, heading_size,
-    page_column, text_line,
+use crate::plugin_page::{
+    BUTTON_H, CodeLines, LIST_GAP, LIST_MARKER_GAP, LayoutKey, ListItem, PROGRESS_H, PageBars,
+    PageLayout, PageMeasure, PageRow, RowKind, TypesetJob, code_line, code_size, heading_line,
+    heading_size, page_column, text_line,
 };
 
 /// 多行输入框显示的最少和最多行数，文字折行后的行数在这个范围内时框随之长高。
@@ -357,7 +357,7 @@ struct RowPaint {
     background: bool,
     /// 页面的底色。
     base: Color,
-    bars: crate::layout::PageBars,
+    bars: PageBars,
     selecting: bool,
     mark: Option<std::ops::Range<usize>>,
     save_offsets: bool,

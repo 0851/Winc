@@ -16,7 +16,7 @@ use super::shared;
 use crate::app::NoticeKind;
 use crate::app::{App, CloseRequest, Focus, PromptKind, SavePrompt};
 use crate::field::TextField;
-use crate::keymap::Action;
+use winc_keymap::Action;
 
 /// 补全路径时列出的目录项上限（项）。
 ///
@@ -521,7 +521,9 @@ impl App {
                     self.save_by_id(id);
                 }
             }
-            _ => self.save_active(),
+            _ => {
+                self.run_action(winc_keymap::Action::Save);
+            }
         }
     }
 
@@ -701,8 +703,8 @@ impl App {
     }
 
     /// 设置页改动了 `setting`：该项不再保留 `:set` 之前的值。
-    pub(in crate::app) fn vim_forget_option(&mut self, setting: crate::layout::Setting) {
-        use crate::layout::Setting;
+    pub(in crate::app) fn vim_forget_option(&mut self, setting: winc_layout::Setting) {
+        use winc_layout::Setting;
         let Some(kept) = self.vim.as_mut().map(|state| &mut state.kept) else {
             return;
         };
@@ -784,6 +786,8 @@ impl App {
                 .collect(),
         };
         self.finish_name_input();
+        self.overlays.picker.log_choices = None;
+        self.overlays.picker.tab_windows = None;
         self.overlays.picker.mode = crate::app::workspace::picker::PickerMode::Vim(VimList {
             kind: listing,
             rows,
@@ -893,7 +897,7 @@ impl App {
                     VimMapMode::Operator => Mode::OperatorPending,
                 };
                 let to = match named_action(&mapping.to) {
-                    Some(_) => Mapped::Command(mapping.to.clone()),
+                    Some(action) => Mapped::Command(action.english().to_owned()),
                     None => Mapped::Keys(notation::parse(&expand(&mapping.to))),
                 };
                 Mapping {
@@ -945,10 +949,13 @@ impl App {
     }
 }
 
-/// 返回英文名为 `name` 的命令，不区分大小写。
+/// 返回英文名或当前界面语言中的名称为 `name` 的命令，英文名优先，不区分大小写，不计末尾的省略号。
 fn named_action(name: &str) -> Option<Action> {
-    let actions = crate::app::palette().iter().copied();
-    actions
-        .into_iter()
-        .find(|action| action.english().eq_ignore_ascii_case(name.trim()))
+    let plain = |name: &str| name.trim().trim_end_matches(['…', '.']).to_lowercase();
+    let name = plain(name);
+    let find = |of: fn(Action) -> &'static str| {
+        let mut actions = crate::app::palette().iter().copied();
+        actions.find(|&action| plain(of(action)) == name)
+    };
+    find(Action::english).or_else(|| find(Action::title))
 }

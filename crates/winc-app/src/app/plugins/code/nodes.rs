@@ -21,7 +21,7 @@ use crate::app::plugins::pages::{
     MAX_NODES, MAX_PAGE_CELLS, MAX_PAGE_TEXT, NodeKind, PageNode, RichText, Span, SpanColor,
     SpanStyle, Tone,
 };
-use crate::theme::ANSI_KEYS;
+use winc_theme::ANSI_KEYS;
 
 /// 一条消息中最多检查的节点数，无效节点和嵌套的节点也计入。
 pub(super) const MAX_SCANNED: usize = 4 * MAX_NODES;

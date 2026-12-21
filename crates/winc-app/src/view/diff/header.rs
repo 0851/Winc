@@ -1,4 +1,4 @@
-//! 差异视图的提交说明和标题栏。
+//! 差异视图的提交说明条与两侧标题栏。
 
 use super::*;
 
@@ -120,11 +120,12 @@ pub(super) fn draw_header(
     // 提交视图中文件的差异：最右端是「合并差异视图」开关，打开后换成「未提交的更改」。
     let combined = app.diff_combinable().then_some(DiffTarget::Combined);
     let combined_on = app.config.git_combined_diff == Some(true);
+    let text_only = |targets: [DiffTarget; 2]| targets.into_iter().filter(|_| view.image.is_none());
     let targets = combined
         .into_iter()
-        .chain([DiffTarget::Layout, DiffTarget::Collapse])
+        .chain(text_only([DiffTarget::Layout, DiffTarget::Collapse]))
         .chain(files)
-        .chain([DiffTarget::Next, DiffTarget::Previous])
+        .chain(text_only([DiffTarget::Next, DiffTarget::Previous]))
         .chain(open);
     for target in targets {
         let rect = Rect::new(right - BUTTON, y, BUTTON, BUTTON);
@@ -164,14 +165,14 @@ pub(super) fn draw_header(
         hits.push((rect, target));
     }
 
-    // 按钮左侧为增删行数，再往左为当前处序号和总处数。
+    // 按钮左侧为增删行数，再往左为当前处序号和总处数；图片差异显示图片尺寸的变化。
     right -= 10.0;
     if view.is_identical() {
         let text = t!("editor-diff-identical");
         let w = frame.measure(Font::ui(app.fonts.ui_small), text);
         right -= w;
         ui_text_small(frame, app, right, header, text, p.text_muted, header);
-    } else {
+    } else if view.image.is_none() {
         let (added, removed) = view.stats();
         let at = view.current_hunk(scroll).unwrap_or(0);
         let parts_text = [
@@ -208,7 +209,10 @@ pub(super) fn draw_header(
         if clip.right() - x < TITLE_MIN {
             continue;
         }
-        if title.path.is_none() {
+        let source = view
+            .editable_path(side)
+            .and_then(|path| app.file_compare_document(path));
+        if view.editable_path(side).is_none() || source.is_some_and(|doc| !doc.text_editable()) {
             icons::lock(
                 frame,
                 (x + 4.0, header.y + header.h / 2.0),
@@ -219,6 +223,9 @@ pub(super) fn draw_header(
         }
         // 「HEAD · 7ca683c」「工作区 · 未保存」：前半部分表示版本，用正常字色；
         // 后半部分为补充说明，用淡色。
+        if view.file_pair.is_some() && source.is_some_and(|doc| doc.is_dirty()) {
+            x = ui_text(frame, app, x, header, "●", p.text_muted, clip) + 6.0;
+        }
         let (main, rest) = match title.title.split_once(" · ") {
             Some((main, rest)) => (main, Some(rest)),
             None => (title.title.as_str(), None),

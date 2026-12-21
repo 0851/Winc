@@ -40,10 +40,10 @@ impl Document {
         }
     }
 
-    /// 返回整个文件可折叠的块，按（版本号、Tab 宽度）缓存，连续执行多次折叠命令时不必重算；
+    /// 返回整个文件可折叠的块，按（版本号、词法版本、Tab 宽度）缓存，连续执行多次折叠命令时不必重算；
     /// 返回的是缓存的共享引用，不复制整张列表。
     pub fn fold_ranges(&mut self, tab_width: usize) -> Rc<[FoldRange]> {
-        let key = (self.revision, tab_width);
+        let key = (self.revision, self.highlighter.syntax_revision(), tab_width);
         if let Some((cached, ranges)) = &self.fold_cache
             && *cached == key
         {
@@ -56,8 +56,11 @@ impl Document {
         let language = self.highlighter.language();
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         let mut quoted = |line| crate::document::starts_quoted(highlighter, text, line);
-        let ranges: Rc<[FoldRange]> =
-            scopes::fold_ranges(text, language, tab_width, &mut quoted).into();
+        let mut ranges = scopes::fold_ranges(text, language, tab_width, &mut quoted);
+        if let Some(rule) = &self.import_rule {
+            rule.add_groups(text, highlighter, &mut ranges);
+        }
+        let ranges: Rc<[FoldRange]> = ranges.into();
         self.fold_cache = Some((key, Rc::clone(&ranges)));
         ranges
     }
@@ -69,8 +72,13 @@ impl Document {
         if !self.can_fold() || line >= self.text.line_count() {
             return false;
         }
-        let language = self.highlighter.language();
         let (text, highlighter) = (&self.text, &mut self.highlighter);
+        if let Some(rule) = &mut self.import_rule
+            && let Some(starts) = rule.starts(text, highlighter, line, self.revision)
+        {
+            return starts;
+        }
+        let language = highlighter.language();
         let mut quoted = |line| crate::document::starts_quoted(highlighter, text, line);
         scopes::starts_block(text, language, line, tab_width, &mut quoted)
     }
@@ -87,6 +95,12 @@ impl Document {
         if !self.can_fold() {
             return Vec::new();
         }
+        if self.import_rule.is_some() {
+            return lines
+                .into_iter()
+                .filter(|&line| self.starts_block(line, tab_width))
+                .collect();
+        }
         let count = self.text.line_count();
         let language = self.highlighter.language();
         let (text, highlighter) = (&self.text, &mut self.highlighter);
@@ -95,8 +109,8 @@ impl Document {
         scopes::block_starts(text, language, lines, tab_width, &mut quoted)
     }
 
-    /// 执行折叠命令 `command`，返回折叠状态是否有变化。
-    pub fn run_fold(&mut self, command: FoldCommand, tab_width: usize) -> bool {
+    /// 按第 `line` 行的位置执行折叠命令，返回折叠状态是否有变化。
+    pub fn run_fold_at(&mut self, command: FoldCommand, tab_width: usize, line: usize) -> bool {
         if !self.can_fold() {
             return false;
         }
@@ -107,7 +121,6 @@ impl Document {
         }
 
         let ranges = self.fold_ranges(tab_width);
-        let line = self.text.line_of(self.selection.head);
         let (fold, unfold) = command.plan(&ranges, line, |start| self.folds.has(start));
 
         // `unfold` 与 `ranges` 一样按开头行排序。

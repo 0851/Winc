@@ -296,21 +296,25 @@ impl App {
         &mut self,
         id: DocumentId,
     ) -> Option<&mut winc_editor::Document> {
-        let doc = if self.editor.active().is_some_and(|doc| doc.id == id) {
-            self.editor.active_mut()?
+        let active = self.editor.active().is_some_and(|doc| doc.id == id);
+        let dirty = if active {
+            self.editor.active()?.is_dirty()
         } else {
-            self.editor.document_mut(id)?
+            self.editor.document(id)?.is_dirty()
         };
-        if !doc.is_dirty()
+        if !dirty
             && let Some(plugins) = self.plugins.as_ref()
             && let Some(file) = plugins.pages.get(id).and_then(|p| p.file.as_deref())
         {
             plugins.code.writes.changed(file);
         }
+        self.forget_preview_tab(id);
+        let doc = if active {
+            self.editor.active_mut()?
+        } else {
+            self.editor.document_mut(id)?
+        };
         doc.history.mark_unsaved();
-        if self.preview_tab == Some(id) {
-            self.preview_tab = None;
-        }
         Some(doc)
     }
 
@@ -412,9 +416,7 @@ impl App {
             }
             doc.revision = version.unwrap_or(doc.revision + 1);
             doc.history.mark_unsaved();
-            if self.preview_tab == Some(id) {
-                self.preview_tab = None
-            }
+            self.forget_preview_tab(id);
         } else if pending.is_none() && (version.is_some() || doc.revision == 0) {
             if let Some(v) = version {
                 doc.revision = v
@@ -770,9 +772,6 @@ impl App {
         } else {
             disk.clone()
         };
-        if self.preview_tab == Some(tab) {
-            self.preview_tab = None;
-        }
         plugins.code.saving.push(Pending {
             deferred: None,
             stage: staged.then(|| Box::new(staged::Output::new(process.generation, barrier))),
@@ -793,6 +792,7 @@ impl App {
             close_if_deleted: false,
             until,
         });
+        self.forget_preview_tab(tab);
         self.request_redraw();
         None
     }

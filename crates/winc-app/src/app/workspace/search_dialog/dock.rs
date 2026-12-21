@@ -1,4 +1,4 @@
-//! 辅助栏搜索结果的标签、布局和点击处理。
+//! 辅助栏的搜索结果标签、固定的书签和位置列表，以及结果的复制与导出。
 
 use super::*;
 
@@ -18,7 +18,7 @@ impl App {
     pub(super) fn shown_list(&self) -> PickerParts {
         match self.docked_parts() {
             Some(dock) if !self.search_dialog.open => dock.list,
-            _ => self.search_dialog_parts().list,
+            _ => self.search_dialog_body_parts().list,
         }
     }
 
@@ -32,9 +32,7 @@ impl App {
     /// 打开辅助标签所在的面板，显示列出的结果标签，焦点放进结果列表。
     fn reveal_result_tab(&mut self) {
         let dock = self.aux_tab_dock(crate::app::AuxTab::Result(self.search_dialog.pinned));
-        if self.aux_tab_dock(crate::app::AuxTab::Outline) == dock {
-            self.panels.outline.in_panel = false;
-        }
+        self.yield_aux_panel(dock);
         self.reveal_aux_panel(dock);
         self.search_dialog.in_panel = true;
         self.set_focus(Focus::SearchDock);
@@ -221,7 +219,7 @@ impl App {
         let top = card.y + crate::app::terminal::header_height(card);
         let body = Rect::new(card.x, top, card.w, (card.bottom() - top).max(0.0));
         use crate::app::{PICKER_PAD, PICKER_TEXT_X};
-        use crate::theme::{BAR_HEIGHT, BUTTON_GAP, BUTTON_SMALL};
+        use winc_theme::{BAR_HEIGHT, BUTTON_GAP, BUTTON_SMALL};
         let summary = Rect::new(body.x, body.y, body.w, BAR_HEIGHT);
         let side = BUTTON_SMALL;
         let square = |right: f32| {
@@ -340,5 +338,215 @@ impl App {
             _ => self.set_focus(Focus::SearchDock),
         }
         self.request_redraw();
+    }
+
+    /// 辅助栏结果标签中是否有可复制/可导出的结果。
+    pub(crate) fn docked_has_results(&self) -> bool {
+        let d = &self.search_dialog;
+        !d.stale && !d.hits.is_empty()
+    }
+
+    /// 复制辅助栏结果列表中当前选中项所在行的完整文字。
+    pub(in crate::app) fn copy_docked_search_line(&mut self) {
+        let d = &self.search_dialog;
+        if d.stale {
+            return;
+        }
+        let Some(place) = d.places.as_ref().and_then(|p| p.items.get(d.selected)) else {
+            return;
+        };
+        let text = self
+            .place_line_text(place)
+            .unwrap_or_else(|| place.preview.clone());
+        self.copy_search_text(text);
+    }
+
+    /// 复制辅助栏结果列表中的全部匹配行（同一行多处匹配仅输出一次）。
+    pub(in crate::app) fn copy_all_docked_results(&mut self) {
+        if !self.docked_has_results() {
+            return;
+        }
+        let text = if self.search_dialog.pinned.is_none() {
+            self.collect_engine_lines(&self.search_dialog.engine)
+        } else {
+            self.collect_docked_places_lines()
+        };
+        self.copy_search_text(text);
+    }
+
+    /// 将辅助栏结果列表整理后打开到新的可编辑未命名标签页，便于复制、筛选或保存。
+    pub(in crate::app) fn open_docked_results_in_editor(&mut self) {
+        if !self.docked_has_results() {
+            return;
+        }
+        if self.search_dialog.pinned.is_none() {
+            let query = self.search_dialog.query.text().to_owned();
+            let (text, targets) = self.format_engine_results(&self.search_dialog.engine, &query);
+            self.open_formatted_search_results(&query, &text, targets);
+            return;
+        }
+        let Some(places) = self.search_dialog.places.as_ref() else {
+            return;
+        };
+        let title = places.name.clone();
+        let (text, targets) = self.format_docked_places_results(places);
+        self.open_formatted_search_results(&title, &text, targets);
+    }
+
+    /// 执行辅助栏结果列表的右键菜单命令。
+    pub(in crate::app) fn run_docked_search_command(
+        &mut self,
+        command: crate::app::input::context_menu::MenuCommand,
+        index: usize,
+    ) {
+        use crate::app::input::context_menu::MenuCommand;
+        let path = self
+            .search_dialog
+            .places
+            .as_ref()
+            .and_then(|p| p.items.get(index))
+            .map(|place| place.path.clone());
+        self.search_dialog_select(index);
+        match command {
+            MenuCommand::OpenFiles => self.search_dialog_accept(),
+            MenuCommand::Copy => self.copy_docked_search_line(),
+            MenuCommand::CopyAllSearchResults => self.copy_all_docked_results(),
+            MenuCommand::CopyPath | MenuCommand::CopyRelativePath => {
+                if let Some(path) = path.filter(|p| !p.as_os_str().is_empty()) {
+                    self.copy_path(&path, command == MenuCommand::CopyRelativePath);
+                }
+            }
+            MenuCommand::CopyFileName => {
+                if let Some(path) = path.filter(|p| !p.as_os_str().is_empty()) {
+                    self.copy_file_names(&[path]);
+                }
+            }
+            MenuCommand::RevealInTree => {
+                if let Some(path) = path.filter(|p| !p.as_os_str().is_empty()) {
+                    self.show_files();
+                    self.reveal_path(&path);
+                }
+            }
+            MenuCommand::OpenSearchInEditor => self.open_docked_results_in_editor(),
+            _ => {}
+        }
+    }
+
+    fn place_line_text(&self, place: &Place) -> Option<String> {
+        if place.path.as_os_str().is_empty() {
+            let id = self.search_dialog.pinned_bookmarks.and_then(|p| p.first)?;
+            let doc = self.editor.document(id)?;
+            let rope = doc.text().rope()?;
+            return (place.line < rope.len_lines())
+                .then(|| winc_core::text::line_slice(rope, place.line).to_string());
+        }
+        self.line_text(&place.path, place.line)
+    }
+
+    fn collect_docked_places_lines(&self) -> String {
+        use crate::app::workspace::global::{EXPORT_MAX_FILE_BYTES, EXPORT_MAX_TOTAL_BYTES};
+
+        let Some(places) = self.search_dialog.places.as_ref() else {
+            return String::new();
+        };
+        let mut out = String::new();
+        let mut last: Option<(&std::path::Path, usize)> = None;
+        let mut budget = EXPORT_MAX_TOTAL_BYTES;
+        let mut cached: Option<(&std::path::Path, Option<Vec<String>>)> = None;
+        for place in &places.items {
+            if last == Some((place.path.as_path(), place.line)) {
+                continue;
+            }
+            last = Some((place.path.as_path(), place.line));
+            let text = if place.path.as_os_str().is_empty()
+                || self.result_document(&place.path).is_some()
+            {
+                self.place_line_text(place)
+            } else {
+                let path = place.path.as_path();
+                if cached.as_ref().is_none_or(|(p, _)| *p != path) {
+                    let lines = (!winc_backend::is_remote(path))
+                        .then(|| winc_backend::fs::metadata(path).ok())
+                        .flatten()
+                        .filter(|m| m.len <= EXPORT_MAX_FILE_BYTES && m.len <= budget)
+                        .and_then(|m| {
+                            let bytes = winc_backend::fs::read(path).ok()?;
+                            budget = budget.saturating_sub(m.len);
+                            let (decoded, _) = winc_editor::encoding::decode_unknown(&bytes);
+                            Some(decoded.lines().map(str::to_owned).collect())
+                        });
+                    cached = Some((path, lines));
+                }
+                cached
+                    .as_ref()
+                    .and_then(|(_, lines)| lines.as_ref())
+                    .and_then(|lines| lines.get(place.line).cloned())
+            }
+            .unwrap_or_else(|| place.preview.clone());
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&text);
+        }
+        out
+    }
+
+    fn format_docked_places_results(
+        &self,
+        places: &Places,
+    ) -> (
+        String,
+        Vec<Option<crate::app::workspace::global::SearchEditorTarget>>,
+    ) {
+        use crate::app::workspace::global::SearchEditorTarget;
+        use std::fmt::Write;
+        let mut out = String::new();
+        let mut targets = Vec::new();
+        let _ = writeln!(out, "# {} ({})", places.name, places.items.len());
+        targets.push(None);
+        let mut last_path: Option<&std::path::Path> = None;
+        let mut last_line: Option<(&std::path::Path, usize)> = None;
+        let untitled = self
+            .search_dialog
+            .pinned_bookmarks
+            .and_then(|p| p.first)
+            .map(winc_editor::untitled_key);
+        for place in &places.items {
+            if last_line == Some((place.path.as_path(), place.line)) {
+                continue;
+            }
+            last_line = Some((place.path.as_path(), place.line));
+            let target_path = if place.path.as_os_str().is_empty() {
+                untitled.clone()
+            } else {
+                Some(place.path.clone())
+            };
+            if last_path != Some(place.path.as_path()) {
+                let label = if place.relative.is_empty() {
+                    place.path.to_string_lossy()
+                } else {
+                    std::borrow::Cow::Borrowed(place.relative.as_str())
+                };
+                out.push('\n');
+                targets.push(None);
+                let _ = writeln!(out, "{label}:");
+                targets.push(target_path.as_ref().map(|path| SearchEditorTarget {
+                    path: path.clone(),
+                    line: None,
+                    text_col: None,
+                }));
+                last_path = Some(place.path.as_path());
+            }
+            let full = self.place_line_text(place);
+            let text = full.as_deref().unwrap_or(&place.preview);
+            let prefix = format!("  {:>4}: ", place.line + 1);
+            let _ = writeln!(out, "{prefix}{text}");
+            targets.push(target_path.map(|path| SearchEditorTarget {
+                path,
+                line: Some(place.line),
+                text_col: full.is_some().then_some(prefix.len()),
+            }));
+        }
+        (out, targets)
     }
 }

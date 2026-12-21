@@ -7,7 +7,7 @@ use winc_i18n::t;
 
 use super::*;
 use crate::app::{Focus, OutlineTarget, ResultRow, SyncState};
-use crate::layout::{
+use winc_layout::{
     PANEL_CHEVRON, PANEL_LEFT, PANEL_TEXT, PanelButton, PanelParts, PanelTool, RowAction,
     SearchButton, SidebarView, row_actions,
 };
@@ -20,7 +20,6 @@ use overflow::{actions_lag, draw_text, file_text, moved_back, sync_name, text_wi
 pub(in crate::view) use overflow::{
     draw_result_overflow, draw_result_overflow_closing, result_overflow,
 };
-use terminal_tips::aux_panel_label;
 
 /// 视图切换里的图标比原大小略小（约占 13 逻辑像素，放在 22 逻辑像素的一段里四周留出 4.5）。
 const VIEW_ICON: f32 = 0.93;
@@ -290,7 +289,7 @@ fn draw_panel_inputs(
     let (query_h, replace_h) = g.settled_field_heights();
     let lines = |area: Rect, height: f32| {
         // 文字行在第一行的高度上居中。
-        let pad = (crate::layout::PANEL_FIELD - AREA_LINE) / 2.0;
+        let pad = (winc_layout::PANEL_FIELD - AREA_LINE) / 2.0;
         Rect::new(area.x, area.y + pad, area.w, height - 2.0 * pad)
     };
     let area = lines(parts.query_text_area(), query_h);
@@ -583,7 +582,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
     if let Some(motion) = &shared.panels.global.motion {
         let (block, hidden) = (motion.block(), motion.hidden());
         for (v, &kind) in motion.rows.iter().enumerate() {
-            let (row, clip) = crate::layout::tree_row_slot(area, scroll, v, Some(block), hidden);
+            let (row, clip) = winc_layout::tree_row_slot(area, scroll, v, Some(block), hidden);
             let clip = clip.intersect(area);
             if clip.h <= 0.0 || row.bottom() < area.y || row.y > area.bottom() {
                 continue;
@@ -911,67 +910,26 @@ pub(in crate::view) fn over(bg: Color, fg: Color) -> Color {
 /// 返回面板内按钮的悬停提示（按钮矩形和提示文本）；没有提示时返回 `None`。
 pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
     use crate::app::{CommitTarget, DiffTarget};
-    use crate::keymap::Action;
-    use crate::layout::with_key;
+    use winc_keymap::Action;
+    use winc_layout::with_key;
     match app.pointer.hover {
         Hover::TerminalHeader(hit) => terminal_tips::header_tip(app, hit),
-        Hover::PluginButton(bar, index) => app.plugin_button_tooltip(bar, index),
+        Hover::BarButton(id) => app.bar_button_tooltip(id),
         Hover::Status(crate::app::StatusItem::Plugin(serial)) => app.code_status_tooltip(serial),
-        Hover::Status(item @ crate::app::StatusItem::Notices) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let tip = match app.notices.missed() {
-                Some(_) => t!("workspace-tip-missed-notices"),
-                None => t!("workspace-tip-notices"),
-            };
-            let label = with_key(tip, Some(Action::RecentNotices));
-            Some((rect, label))
-        }
         Hover::Start(_) | Hover::PickerRow(_) => super::start::recent_tooltip(app),
         // 状态栏中被截短的消息：提示全文。
         Hover::StatusMessage => Some((app.hits.status_message?, app.status_text()?.into_owned())),
-        Hover::Status(item @ crate::app::StatusItem::Terminal) => {
+        Hover::Status(item @ crate::app::StatusItem::Debug) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let dock = crate::app::terminal::Dock::Primary;
-            let label = aux_panel_label(app, dock, app.terminal.primary.open);
-            Some((rect, with_key(label, Some(Action::ToggleTerminalPanel))))
-        }
-        Hover::Status(item @ crate::app::StatusItem::OtherTerminal) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let dock = crate::app::terminal::Dock::Other;
-            let label = aux_panel_label(app, dock, app.terminal.other.open);
-            let action = Some(Action::ToggleOtherTerminalPanel);
-            Some((rect, with_key(label, action)))
+            let label = app.debug_name().map_or_else(
+                || t!("debug-title").to_owned(),
+                |name| format!("{} · {name}", t!("debug-title")),
+            );
+            Some((rect, label))
         }
         Hover::Status(item @ crate::app::StatusItem::PluginPanel(at)) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             Some((rect, app.plugin_panel_page_title(at)?))
-        }
-        Hover::Status(item @ crate::app::StatusItem::GitPanel) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let label = if app.git_panel_shown() {
-                t!("git-panel-hide")
-            } else {
-                t!("git-panel-show")
-            };
-            Some((rect, with_key(label, Some(Action::GitShowLog))))
-        }
-        Hover::Status(item @ crate::app::StatusItem::Remote) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            // 已打开远端目录时说明连着哪台主机。
-            let host = (app.editor.root())
-                .and_then(winc_backend::locate)
-                .map(|location| location.target);
-            let label = match host {
-                Some(host) if !winc_backend::remote::is_connected(&host) => {
-                    t!("workspace-remote-status-lost", host = host.as_str())
-                }
-                Some(host) if winc_backend::remote::is_stalled(&host) => {
-                    t!("workspace-remote-status-stalled", host = host.as_str())
-                }
-                Some(host) => t!("workspace-remote-status-connected", host = host.as_str()),
-                None => t!("workspace-start-remote").to_owned(),
-            };
-            Some((rect, with_key(&label, Some(Action::RemoteConnect))))
         }
         Hover::Status(item @ crate::app::StatusItem::Position) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
@@ -987,20 +945,22 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         }
         Hover::Status(item @ crate::app::StatusItem::ReadOnly) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let tip = match app.editor.active().filter(|d| d.preview_lockable()) {
-                Some(doc) if doc.is_preview_locked() => t!("editor-unlock-preview"),
-                Some(_) => t!("editor-lock-preview"),
-                None => t!("cmd-toggle-read-only"),
+            let (tip, action) = if app.editor.all_locked() {
+                (t!("editor-readonly-all"), Action::ToggleReadOnlyAll)
+            } else {
+                match app.editor.active().filter(|d| d.preview_lockable()) {
+                    Some(doc) if doc.is_preview_locked() => {
+                        (t!("editor-unlock-preview"), Action::ToggleReadOnly)
+                    }
+                    Some(_) => (t!("editor-lock-preview"), Action::ToggleReadOnly),
+                    None => (t!("cmd-toggle-read-only"), Action::ToggleReadOnly),
+                }
             };
-            Some((rect, with_key(tip, Some(Action::ToggleReadOnly))))
+            Some((rect, with_key(tip, Some(action))))
         }
         Hover::Status(item @ crate::app::StatusItem::Update) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             Some((rect, crate::view::status::update_tooltip(app)?))
-        }
-        Hover::Status(item @ crate::app::StatusItem::Settings) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, with_key(t!("cmd-settings"), Some(Action::Settings))))
         }
         Hover::PickerPart(part @ crate::app::PickerPart::ConfigureShortcut(_)) => {
             let rect = app.hits.picker_parts.iter().find(|(_, p)| *p == part)?.0;
@@ -1059,10 +1019,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 (false, true) => "Ctrl+Alt+Enter",
                 (false, false) => "Ctrl+Enter",
             };
-            Some((
-                parts.commit,
-                format!("{name}{}{key}", crate::layout::TIP_KEY),
-            ))
+            Some((parts.commit, format!("{name}{}{key}", winc_layout::TIP_KEY)))
         }
         Hover::Commit(
             target @ (CommitTarget::OpenFile(_)
@@ -1174,6 +1131,14 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, label.to_owned()))
         }
+        Hover::Debug(target) => {
+            let rect = app.hits.debug.iter().find(|(_, t)| *t == target)?.0;
+            Some((rect, app.debug_tip(target)?))
+        }
+        Hover::Problem(index) => {
+            let rect = app.hits.problems.iter().find(|(_, i)| *i == index)?.0;
+            Some((rect, app.problem_tip(index)?))
+        }
         // 工作树一组收起时各行不可见：其他工作树有更改时在标题上提示。
         Hover::Commit(target @ CommitTarget::Worktrees) if !app.git.commit.worktrees.open => {
             let rect = app.hits.commit.iter().find(|(_, t)| *t == target)?.0;
@@ -1276,6 +1241,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                     with_key(t!("workspace-tip-next-file"), Some(Action::NextDiffFile))
                 }
                 DiffTarget::OpenFile => t!("workspace-tip-open-file").to_owned(),
+                DiffTarget::ImageZoom => t!("git-image-diff-zoom").to_owned(),
                 DiffTarget::Blame(side, line) => match app.combined_tab().and_then(|t| t.hovered) {
                     Some(i) if app.combined_active() => app.combined_blame_tip(i, side, line)?,
                     _ => app.diff_blame_tip(side, line)?,

@@ -3,7 +3,7 @@
 //! [`draw`] 规定一帧的绘制顺序；各区域的绘制在子模块中，本模块还提供各子模块共用的绘制辅助函数。
 //!
 //! 几何量一律以逻辑像素为单位（缩放倍数由 [`Frame`] 换算到物理像素），原点在窗口左上角，
-//! x 向右、y 向下；各区域的位置由 `crate::layout` 计算。
+//! x 向右、y 向下；各区域的位置由 `winc_layout` 计算。
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -21,11 +21,13 @@ use crate::app::{
 };
 use crate::field::{FieldView, TextField};
 use crate::icons;
-use crate::keymap::{self, Action};
-use crate::layout::{drawn_scroll, drawn_scroll_line, scrollbar_thumb};
-use crate::theme::*;
+use winc_keymap::Action;
+use winc_layout::{drawn_scroll, drawn_scroll_line, scrollbar_thumb};
+use winc_theme::*;
 
 mod alert;
+mod bar_buttons;
+mod card;
 mod controls;
 mod dialog;
 mod diff;
@@ -35,7 +37,6 @@ mod fields;
 mod find_bar;
 mod git;
 mod overlays;
-mod plugin_buttons;
 mod plugin_input;
 pub(crate) mod plugin_page;
 mod popover;
@@ -50,6 +51,7 @@ mod terminal;
 mod tooltip;
 mod workspace;
 
+use card::{blend_card, draw_card_ghost, draw_moving_card, draw_pop_in};
 use drag::{draw_commit_drag, draw_file_drop, draw_move_card, draw_tab_drag, draw_tree_drag};
 pub(crate) use editor::{MinimapCache, RulerCache};
 use fields::*;
@@ -102,15 +104,24 @@ fn draw_editor(app: &mut App, frame: &mut Frame<'_>) {
 /// 绘制一个窗格：标签栏和编辑区，以及分栏预览、合并的两侧等随标签变化的部分。`front` 为假
 /// 时是前台以外的窗格：合并的冲突只由前台窗格折叠、展开。
 fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
-    draw_top_bar(app, frame);
-    if front {
-        plugin_buttons::draw_toolbar(app, frame);
-        app.sync_merge_panes();
+    let partial = app.frame.incremental.partial;
+    if !partial || frame.damaged(app.layout.top_bar) {
+        draw_top_bar(app, frame);
     }
-    draw_editor(app, frame);
-    editor::draw_split(app, frame);
-    preview::markdown::draw_diagram_view(app, frame);
-    git::merge::draw_side_panes(app, frame);
+    if front {
+        if !partial || frame.damaged(app.layout.plugin_toolbar) {
+            bar_buttons::draw_toolbar(app, frame);
+        }
+        if !partial {
+            app.sync_merge_panes();
+        }
+    }
+    if !partial || frame.damaged(app.layout.editor) {
+        draw_editor(app, frame);
+        editor::draw_split(app, frame);
+        preview::markdown::draw_diagram_view(app, frame);
+        git::merge::draw_side_panes(app, frame);
+    }
 }
 
 /// 绘制窗格之间的分隔线；悬停或拖动时加深。
@@ -156,7 +167,52 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
 /// 绘制顺序为：先绘制底色（[`base`]）和侧栏、顶栏、编辑区、状态栏，再绘制查找条、跳转条、
 /// 快速打开卡片、提示条等浮层；设置浮层打开时覆盖整个窗口并直接返回，其余情况最后绘制悬停提示。
 pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
+    draw_contents(app, frame);
+    draw_linux_window_border(app, frame);
+}
+
+/// Linux 自绘无边框窗口在非最大化/非全屏时没有系统边框与阴影，在最外圈绘制 1 像素边框与
+/// 柔和内边对比线，使主窗口与独立设置窗口在浅色/深色背景下都有清晰边界。
+fn draw_linux_window_border(app: &App, frame: &mut Frame<'_>) {
+    if !cfg!(target_os = "linux")
+        || !app.window.controls
+        || app.is_maximized()
+        || app.is_fullscreen()
+    {
+        return;
+    }
+    let w = app.layout.window;
+    if w.w < 2.0 || w.h < 2.0 {
+        return;
+    }
+    let p = &*app.palette;
+    let outer = if app.window.focused {
+        p.border
+    } else {
+        p.border.alpha(0.65)
+    };
+    let inner = if p.dark {
+        Color::hex(0xFFFFFF).alpha(0.06)
+    } else {
+        Color::hex(0x000000).alpha(0.05)
+    };
+    for (rect, color) in [(w.inset(1.0, 1.0), inner), (w, outer)] {
+        if rect.w <= 2.0 || rect.h <= 2.0 {
+            continue;
+        }
+        frame.rect(Rect::new(rect.x, rect.y, rect.w, 1.0), color);
+        frame.rect(Rect::new(rect.x, rect.bottom() - 1.0, rect.w, 1.0), color);
+        frame.rect(Rect::new(rect.x, rect.y + 1.0, 1.0, rect.h - 2.0), color);
+        frame.rect(
+            Rect::new(rect.right() - 1.0, rect.y + 1.0, 1.0, rect.h - 2.0),
+            color,
+        );
+    }
+}
+
+fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
     app.overlays.swatch_hits.borrow_mut().clear();
+    app.track_card(Card::Plugin, app.overlays.plugin_input.is_some());
     // 设置浮层出现、消失的动画期间，下方的窗口和卡片内容不变，用动画开始时保存的快照绘制。
     if settings::draw_cached(app, frame) {
         return;
@@ -181,32 +237,38 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         draw_over_settings(app, frame);
         return;
     }
-    // 上一帧没有绘制或内容已改变的语言提示卡片回到顶部，其中的选区清除。
-    app.lsp_tips_settle();
-    app.hits.clear();
+    let partial = app.frame.incremental.partial;
+    if !partial {
+        // 上一帧没有绘制或内容已改变的语言提示卡片回到顶部，其中的选区清除。
+        app.lsp_tips_settle();
+        app.hits.clear();
+    }
     frame.base(&base(app));
     let layout = app.layout;
-    app.panels.tree.overflow = tree_overflow(app, frame);
-    app.panels.global.overflow = workspace::panel::result_overflow(app, frame);
-    app.git.commit.overflow = git::commit::commit_overflow(app, frame);
-    tooltip::keep_long_names_in_place(app, frame);
+    if !partial {
+        app.panels.tree.overflow = tree_overflow(app, frame);
+        app.panels.global.overflow = workspace::panel::result_overflow(app, frame);
+        app.git.commit.overflow = git::commit::commit_overflow(app, frame);
+        tooltip::keep_long_names_in_place(app, frame);
 
-    // 鼠标停在名称展开的行上并滚动文件树后，该位置对应的行可能不再展开名称；鼠标位于文件树
-    // 范围之外时需要清除悬停状态。
-    let (x, y) = app.mouse();
-    if app.panels.tree.overflow.is_none()
-        && matches!(app.pointer.hover, Hover::TreeRow(_))
-        && !layout.tree.contains(x, y)
-    {
-        app.set_hover(Hover::None);
+        // 鼠标停在名称展开的行上并滚动文件树后，该位置对应的行可能不再展开名称；鼠标位于文件树
+        // 范围之外时需要清除悬停状态。
+        let (x, y) = app.mouse();
+        if app.panels.tree.overflow.is_none()
+            && matches!(app.pointer.hover, Hover::TreeRow(_))
+            && !layout.tree.contains(x, y)
+        {
+            app.set_hover(Hover::None);
+        }
+
+        app.begin_scrollbars();
     }
 
-    app.begin_scrollbars();
-    if layout.sidebar.right() > 0.0 {
+    if layout.sidebar.right() > 0.0 && (!partial || frame.damaged(layout.sidebar)) {
         draw_sidebar(app, frame);
     }
     // 本帧没有绘制工具栏（侧栏收起或处于搜索视图）时，收起动画直接结束，不需要额外一帧。
-    if app.hits.tree_tools.is_empty() && app.hits.tree_more.is_none() {
+    if !partial && app.hits.tree_tools.is_empty() && app.hits.tree_more.is_none() {
         app.motion.tool_fold.settle();
     }
 
@@ -223,7 +285,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if covered {
         round_editor_corners(app, frame);
     }
-    terminal::draw_terminal(app, frame);
+    if !partial || frame.damaged(layout.terminal) || frame.damaged(layout.other_terminal) {
+        terminal::draw_terminal(app, frame);
+    }
     // 最大化的 Git 面板盖在侧栏和编辑区上面：两者的圆角先修整好，面板再画在上面。
     let git_full = app.git.panel.full && app.git_panel_shown();
     if git_full {
@@ -232,11 +296,17 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             round_island(app, frame, layout.sidebar);
         }
     }
-    git::panel::draw_git_panel(app, frame);
+    if !partial || frame.damaged(layout.git_panel) {
+        git::panel::draw_git_panel(app, frame);
+    }
     // 侧栏开关和窗口按钮画在终端之上：面板在右边、最大化且侧栏收起时伸到它们下面。
-    draw_sidebar_button(app, frame);
-    draw_window_controls(app, frame);
-    draw_status(app, frame);
+    if !partial || frame.damaged(layout.top_bar) || frame.damaged(layout.sidebar) {
+        draw_sidebar_button(app, frame);
+        draw_window_controls(app, frame);
+    }
+    if !partial || frame.damaged(layout.status) {
+        draw_status(app, frame);
+    }
     draw_island_corners(app, frame, !covered && !git_full, !git_full);
     draw_file_drop(app, frame);
     draw_tree_overflow_closing(app, frame);
@@ -257,9 +327,12 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 位置浮窗显示在名称旁边，有独立的动画（滑出、淡出）。
     let bar_open = app.bars.goto_input.is_some() && !app.bars.prompt_kind.is_vim();
     app.hits.prompt_bar = app.bars.goto_input.is_some().then(|| app.prompt_bar());
-    let picker_open = app.overlays.picker.open && app.overlays.picker.places().is_none();
-    app.track_card(Card::Bar, bar_open);
-    app.track_card(Card::Picker, picker_open);
+    let picker_visible = app.overlays.picker.open && layout.picker.h > 0.0;
+    let picker_open = picker_visible && app.overlays.picker.places().is_none();
+    if !partial {
+        app.track_card(Card::Bar, bar_open);
+        app.track_card(Card::Picker, picker_open);
+    }
     // 先绘制正在淡出的卡片：在 ⌘P 面板中按 ⌃G 时，跳转条绘制在淡出的面板之上。
     draw_card_ghost(app, frame, Card::Bar);
     draw_card_ghost(app, frame, Card::Picker);
@@ -271,7 +344,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if picker_open && !form_picker {
         let rect = app.layout.picker;
         draw_moving_card(app, frame, Card::Picker, rect, draw_picker);
-    } else if app.overlays.picker.open && !form_picker {
+    } else if picker_visible && !form_picker {
         draw_picker(app, frame);
     } else if let Some(ghost) = &app.overlays.picker.places_out {
         editor::places::draw_ghost(app, frame, ghost);
@@ -289,7 +362,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
     // 新建工作树对话框覆盖整个窗口，打开时同样不绘制悬停提示。
     let dialog_open = app.overlays.form_dialog.is_some();
-    app.track_card(Card::Dialog, dialog_open);
+    if !partial {
+        app.track_card(Card::Dialog, dialog_open);
+    }
     dialog::draw_ghost(app, frame);
     if dialog_open {
         dialog::draw(app, frame);
@@ -958,100 +1033,6 @@ fn draw_floating_bar(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect)
     });
 }
 
-/// 卡片阴影超出卡片矩形的范围（逻辑像素）。
-///
-/// 由阴影参数决定：模糊半径 16、向下偏移 4、细边框 1 像素，合计 24。
-const CARD_SHADOW: f32 = 24.0;
-
-/// 把存下的卡片快照 `shot`（原位于 `rect`）作为一个图层叠加绘制。
-///
-/// 整张快照按 `fade` 调整不透明度、以中心缩放 `scale`，阴影和细边绘制在缩放后的位置上，与
-/// 快照一同淡入淡出。设置浮层、`⌘P` 面板、输入条的出现和消失都用这种方式：逐个图形分别
-/// 叠加不透明度时，半透明卡片会透出下层内容和自身边框，边缘模糊。
-fn blend_card(
-    frame: &mut Frame<'_>,
-    p: &Palette,
-    (rect, shot): (Rect, &cpui_render::Capture),
-    radius: f32,
-    (fade, scale): (f32, f32),
-) {
-    let shown = Rect::new(
-        rect.x + rect.w * (1.0 - scale) / 2.0,
-        rect.y + rect.h * (1.0 - scale) / 2.0,
-        rect.w * scale,
-        rect.h * scale,
-    );
-    frame.with_opacity(fade, |frame| {
-        draw_card_frame(frame, p, shown, radius * scale)
-    });
-    frame.blend(shot, radius, fade, scale);
-}
-
-/// 绘制一张带出现、消失动画的浮层卡片（`⌘P` 面板、输入条）。
-///
-/// `draw` 绘制卡片内容，卡片位于 `rect`。淡入期间先绘制并保存卡片快照，再恢复卡片下方
-/// （含阴影范围）的画面，之后整张淡入并放大；其余时间每帧也保存一份快照，关闭后由
-/// [`draw_card_ghost`] 用最后一份快照淡出。开着换页（[`App::turn_card`]）时，换页之前的快照
-/// 先在原处淡出，新的一页叠在其上淡入。
-fn draw_moving_card(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    card: Card,
-    rect: Rect,
-    draw: impl FnOnce(&mut App, &mut Frame<'_>),
-) {
-    // 两份快照复用上一帧的缓冲区：面板打开期间每帧都要保存快照，若每帧新分配数 MB，
-    // macOS 的分配器会保留已释放的大块内存，物理内存占用增加数十 MB。
-    let mut shot = app
-        .card_fx(card)
-        .shot
-        .take()
-        .map(|(_, s)| s)
-        .unwrap_or_default();
-    let Some((true, clock)) = app.card_fx(card).motion else {
-        draw(app, frame);
-        frame.capture_into(rect, &mut shot);
-        app.card_fx(card).shot = Some((rect, shot));
-        return;
-    };
-    // 换页时旧的一页在新的一页之下淡出。
-    let palette = std::sync::Arc::clone(&app.palette);
-    let p = &*palette;
-    let scale = frame.scale();
-    if let Some((clock, at, old)) = &app.card_fx(card).turning
-        && !clock.done()
-        && old.covers(*at, scale)
-    {
-        let curve = dialog_curve(false, *clock);
-        blend_card(frame, p, (*at, old), card.radius(), curve);
-    }
-    let mut base = app.card_fx(card).base.take().unwrap_or_default();
-    frame.capture_into(rect.inset(-CARD_SHADOW, -CARD_SHADOW), &mut base);
-    draw(app, frame);
-    frame.capture_into(rect, &mut shot);
-    frame.restore(&base, Color::hex(0).alpha(0.0));
-    let curve = dialog_curve(true, clock);
-    blend_card(frame, &app.palette, (rect, &shot), card.radius(), curve);
-    let fx = app.card_fx(card);
-    fx.shot = Some((rect, shot));
-    fx.base = Some(base);
-}
-
-/// 在关闭后的淡出期间绘制卡片，使用最后一帧保存的快照。
-///
-/// 窗口尺寸或缩放倍数变化后快照与当前画面不再对应，此时不绘制。
-fn draw_card_ghost(app: &mut App, frame: &mut Frame<'_>, card: Card) {
-    let palette = std::sync::Arc::clone(&app.palette);
-    let p = &*palette;
-    let scale = frame.scale();
-    if let Some((clock, rect, shot)) = app.card_fx(card).closing()
-        && shot.covers(rect, scale)
-    {
-        let curve = dialog_curve(false, clock);
-        blend_card(frame, p, (rect, shot), card.radius(), curve);
-    }
-}
-
 /// 绘制区域 `area` 的竖直滚动条，返回本帧滑块的显示状态。
 ///
 /// 滚动条平时隐藏，按 [`App::scrollbar_look`] 淡入、淡出和变色，`owner` 的含义见该方法。
@@ -1074,14 +1055,20 @@ fn draw_scrollbar(
     look
 }
 
-/// 绘制滚动条的滑块：宽 6 逻辑像素（`SCROLLBAR_THUMB`）的细条，颜色和不透明度按 `look`。
-///
-/// 鼠标位于滑块的可点击区域内或滑块正在被拖动时颜色加深；宽度不随颜色变化，鼠标进出时
-/// 滑块宽度保持一致。
+/// 绘制滚动条的滑块：平时宽 6 逻辑像素（`SCROLLBAR_THUMB`），悬停或拖动时随 `look.heat`
+/// 向内侧平滑加宽至 `SCROLLBAR_THUMB_ACTIVE`（9 逻辑像素），仍在 `SCROLLBAR_HIT` 热区内。
 fn draw_thumb(frame: &mut Frame<'_>, p: &Palette, thumb: Rect, look: ThumbLook) {
-    if look.opacity > 0.0 {
-        frame.rounded(thumb, 3.0, look.color(p.scrollbar, p.scrollbar_active));
+    if look.opacity <= 0.0 {
+        return;
     }
+    let grow = (winc_theme::SCROLLBAR_THUMB_ACTIVE - winc_theme::SCROLLBAR_THUMB) * look.heat;
+    let thumb = if thumb.w <= thumb.h {
+        Rect::new(thumb.x - grow, thumb.y, thumb.w + grow, thumb.h)
+    } else {
+        Rect::new(thumb.x, thumb.y - grow, thumb.w, thumb.h + grow)
+    };
+    let radius = (winc_theme::SCROLLBAR_THUMB + grow) / 2.0;
+    frame.rounded(thumb, radius, look.color(p.scrollbar, p.scrollbar_active));
 }
 
 /// 把字号为 `size` 的界面文本截短到 `max`（逻辑像素）以内，超出时从末尾截断并接上「…」。
@@ -1304,15 +1291,20 @@ fn draw_curly_underline(
     frame.stroke(&wave, TEXT_LINE_WIDTH, color, clip);
 }
 
+/// 键帽文字两侧各留 7 个逻辑像素。
+fn keycap_width(app: &App, frame: &mut Frame<'_>, key: &str) -> f32 {
+    frame.measure(Font::ui(app.fonts.ui_small), key) + 14.0
+}
+
 /// 在 `row` 的右端垂直居中绘制快捷键的圆角键帽。
 fn draw_keycap(app: &App, frame: &mut Frame<'_>, row: Rect, key: &str, clip: Rect) {
     let p = &*app.palette;
-    let key_w = frame.measure(Font::ui(app.fonts.ui_small), key);
+    let key_w = keycap_width(app, frame, key);
     let h = 20.0;
     let chip = Rect::new(
-        row.right() - key_w - 14.0,
+        row.right() - key_w,
         (row.y + (row.h - h) / 2.0).round(),
-        key_w + 14.0,
+        key_w,
         h,
     );
     frame.rect_clipped(chip, RADIUS_ROW, p.selected_inactive, clip);

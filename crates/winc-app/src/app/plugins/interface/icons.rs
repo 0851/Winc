@@ -1,7 +1,6 @@
-//! 读取插件图标，在后台将其栅格化为不透明度蒙版。
+//! 读取插件自带的 SVG 图标，在后台将其栅格化为不透明度蒙版。
 
 use cpui_render::Color;
-use winc_config::plugin::ButtonIcon;
 use winc_preview::{image::Pixels, svg::Drawing};
 
 use super::*;
@@ -240,14 +239,14 @@ pub(in crate::app::plugins) fn load_icons(folder: &Path, plugin: &mut Plugin) ->
         .buttons
         .iter()
         .map(|button| {
-            let source = button.icon.as_ref()?;
+            let ButtonIcon::File(path) = button.icon.as_ref()? else {
+                return None;
+            };
             by_path
-                .entry(source)
+                .entry(path)
                 .or_insert_with(|| {
-                    let icon = Icon::of(folder, source);
-                    if icon.is_none()
-                        && let ButtonIcon::File(path) = source
-                    {
+                    let icon = Icon::load(folder, path);
+                    if icon.is_none() {
                         plugin.problems.push(t!(
                             "settings-plugin-button-icon",
                             path = path.to_string_lossy(),

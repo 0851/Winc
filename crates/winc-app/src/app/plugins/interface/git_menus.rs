@@ -96,7 +96,7 @@ fn git_location(menu: &MenuTarget) -> Option<MenuLocation> {
         MenuTarget::LogCommit(_) | MenuTarget::HistoryCommit(_) | MenuTarget::LastCommit => {
             MenuLocation::Commit
         }
-        MenuTarget::CommitFile(_) | MenuTarget::LogFile(..) => MenuLocation::Change,
+        MenuTarget::CommitFile(..) | MenuTarget::LogFile(..) => MenuLocation::Change,
         MenuTarget::BranchOps(_) => MenuLocation::Branch,
         MenuTarget::TagOps(_) => MenuLocation::Tag,
         MenuTarget::StashRow(_) => MenuLocation::Stash,
@@ -149,8 +149,8 @@ impl App {
                 (root()?, GitObject::Commit { commit, subject })
             }
             // 选中多个文件时菜单作用于整个选区，插件菜单项只作用于一个文件，不列出。
-            MenuTarget::CommitFile(_) if self.commit_multi_selected() => return None,
-            MenuTarget::CommitFile(path) => {
+            MenuTarget::CommitFile(..) if self.commit_multi_selected() => return None,
+            MenuTarget::CommitFile(path, _) => {
                 let mut entries = self.git.status.iter().flat_map(|s| &s.entries);
                 let entry = entries.find(|e| e.path == *path)?;
                 let object = GitObject::Change {

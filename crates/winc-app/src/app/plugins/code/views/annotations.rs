@@ -251,7 +251,7 @@ pub(super) struct Caption {
     pub index: usize,
     pub mark: Mark,
     pub input: pages::PageField,
-    pub paint: crate::layout::FieldPaint,
+    pub paint: crate::plugin_page::FieldPaint,
 }
 
 pub(super) struct EditorState {

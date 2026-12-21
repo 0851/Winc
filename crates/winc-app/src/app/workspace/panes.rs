@@ -375,10 +375,54 @@ impl App {
         self.panes.parked.iter_mut().map(|p| &mut p.preview)
     }
 
+    /// 各窗格中记录的预览标签。
+    pub(in crate::app) fn preview_tabs(&self) -> impl Iterator<Item = DocumentId> + '_ {
+        self.tabs
+            .preview
+            .into_iter()
+            .chain(self.panes.parked.iter().filter_map(|pane| pane.bar.preview))
+    }
+
+    /// 清除文档在各窗格中的预览状态，返回是否有预览被清除。
+    pub(in crate::app) fn forget_preview_tab(&mut self, id: DocumentId) -> bool {
+        self.retain_preview_tabs(|tab| tab != id)
+    }
+
+    /// 保留各窗格中符合条件的预览标签，返回是否清除了预览状态。
+    pub(in crate::app) fn retain_preview_tabs(
+        &mut self,
+        mut keep: impl FnMut(DocumentId) -> bool,
+    ) -> bool {
+        let mut changed = false;
+        for preview in std::iter::once(&mut self.tabs.preview).chain(
+            self.panes
+                .parked
+                .iter_mut()
+                .map(|pane| &mut pane.bar.preview),
+        ) {
+            if preview.is_some_and(|id| !keep(id)) {
+                *preview = None;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// 丢掉已经合并掉的窗格保存的标签栏、滚动条和预览。
     pub(in crate::app) fn forget_closed_panes(&mut self) {
         let alive = self.editor.panes.tree.panes();
         self.panes.parked.retain(|p| alive.contains(&p.id));
+        for pane in &mut self.panes.parked {
+            if let Some(id) = pane.bar.preview
+                && !self
+                    .editor
+                    .panes
+                    .other(pane.id)
+                    .is_some_and(|tabs| tabs.tabs.contains(&id))
+            {
+                pane.bar.preview = None;
+            }
+        }
         self.caches.minimap.get_mut().retain_panes(&alive);
         self.caches
             .sticky_cache
@@ -449,7 +493,7 @@ impl App {
     /// 光标；鼠标在其他窗格上时前台窗格不显示悬停。标签栏右端按钮的出现、消失属于前台窗格，
     /// 其他窗格的直接显示或不显示。
     pub(crate) fn draw_panes(&mut self, mut draw: impl FnMut(&mut App, bool)) {
-        let (focus, hover) = (self.focus, self.pointer.hover);
+        let hover = self.pointer.hover;
         let drag = std::mem::replace(&mut self.pointer.drag, Drag::None);
         let (x, y) = self.pointer.mouse;
         let mut elsewhere = false;
@@ -463,7 +507,6 @@ impl App {
         );
         let under = self.background_pane_at(x, y);
         for pane in self.background_panes() {
-            self.set_focus(Focus::Tree);
             let inside = !dragging && under == Some(pane);
             self.with_pane(pane, |app| {
                 elsewhere |= inside;
@@ -473,14 +516,11 @@ impl App {
                     Hover::None
                 };
                 app.advance_previews();
-                app.panes.drawing_background = true;
-                draw(app, false);
-                app.panes.drawing_background = false;
+                app.draw_background_pane(|app| draw(app, false));
             });
         }
         let fx = &mut self.motion.module_fx;
         (fx.preview, fx.browser, fx.run_file, fx.preview_mode) = buttons;
-        self.set_focus(focus);
         self.pointer.drag = drag;
         self.pointer.hover = if elsewhere { Hover::None } else { hover };
         draw(self, true);
@@ -883,8 +923,14 @@ impl App {
     /// 在右侧分栏打开文件 `path`（VS Code 风格 `Alt/Option+点击`）：已有分栏时切到相邻窗格打开，
     /// 否则向右拆分并在新窗格中仅打开该文件。
     pub(in crate::app) fn open_path_beside(&mut self, path: &std::path::Path) {
+        self.in_side_pane(|app| app.open_path(path));
+    }
+
+    /// 在旁边窗格执行 `open`：已有分栏时切到下一个窗格，否则向右拆分；若是新拆出的窗格且
+    /// `open` 打开了另一个文档，从新窗格关闭顺带复制过去的原标签，原窗格保持不变。
+    pub(in crate::app) fn in_side_pane(&mut self, open: impl FnOnce(&mut Self)) {
         let Some(old_doc) = self.editor.active().map(|d| d.id) else {
-            self.open_path(path);
+            open(self);
             return;
         };
         let created = if self.editor.panes.is_split() {
@@ -894,7 +940,7 @@ impl App {
             self.split_editor(Axis::Row);
             true
         };
-        self.open_path(path);
+        open(self);
         if created
             && self.editor.active().is_some_and(|d| d.id != old_doc)
             && let Some(idx) = self.editor.tabs().iter().position(|d| d.id == old_doc)

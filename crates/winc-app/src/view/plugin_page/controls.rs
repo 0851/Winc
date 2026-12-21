@@ -3,7 +3,7 @@
 use super::*;
 use crate::app::plugins::pages::controls::{Caption, HIGH, Scale, SelectKind, Thumbs, Widget};
 use crate::icons::Direction;
-use crate::layout::{COMPACT_CHEVRON, COMPACT_GAP, COMPACT_ICON, COMPACT_PAD};
+use crate::plugin_page::{COMPACT_CHEVRON, COMPACT_GAP, COMPACT_ICON, COMPACT_PAD};
 use crate::view::controls::{popup_text, segment_track};
 use crate::view::dialog::focus_outline;
 

@@ -1,4 +1,6 @@
-//! 跨文件替换和搜索结果的更新。
+//! 全局搜索中的跨文件替换、单项替换与结果统计。
+
+use winc_editor::{replace_in_document, replace_in_file};
 
 use super::*;
 
@@ -42,7 +44,7 @@ impl App {
     pub(in crate::app) fn ask_replace_all(&mut self) {
         let g = &self.panels.global;
 
-        if g.replacing.is_some() {
+        if g.replacing.is_some() || !g.row_replacing.is_empty() {
             self.flash(t!("workspace-replace-all-busy"));
         } else if g.due.is_some() || g.engine.is_running() {
             self.flash(t!("workspace-replace-all-searching"));
@@ -110,6 +112,10 @@ impl App {
     /// 否则在状态栏说明原因，不替换用户未确认的结果。
     pub(in crate::app) fn replace_all_confirmed(&mut self, total: usize) {
         let g = &self.panels.global;
+        if g.replacing.is_some() || !g.row_replacing.is_empty() {
+            self.flash(t!("workspace-replace-all-busy"));
+            return;
+        }
         if g.due.is_some() || g.engine.is_running() || g.engine.total() != total {
             self.flash(t!("workspace-replace-all-changed"));
             return;
@@ -172,7 +178,7 @@ impl App {
         self.panels
             .global
             .row_replacing
-            .retain(|receiver| match receiver.try_recv() {
+            .retain(|(_, receiver)| match receiver.try_recv() {
                 Ok(done) => {
                     rows.push(done);
                     false
@@ -254,6 +260,10 @@ impl App {
     /// 替换第 `index` 个结果行：目录行替换其中各个文件剩余的全部匹配，文件行替换该文件中剩余的
     /// 全部匹配，匹配行只替换这一处。
     pub(super) fn replace_row(&mut self, index: usize) {
+        if self.panels.global.replacing.is_some() {
+            self.flash(t!("workspace-replace-all-busy"));
+            return;
+        }
         let Some(&row) = self.panels.global.rows().get(index) else {
             return;
         };
@@ -296,12 +306,25 @@ impl App {
                 self.panels.global.engine.remove_file(&path);
                 return;
             }
+            if self
+                .panels
+                .global
+                .row_replacing
+                .iter()
+                .any(|(busy, _)| busy == &path)
+            {
+                self.flash(t!("workspace-replace-all-busy"));
+                return;
+            }
             match m {
                 None => self.panels.global.engine.remove_file(&path),
                 Some(m) => self.panels.global.engine.remove_match(&path, m),
             }
             let (sender, receiver) = mpsc::channel();
-            self.panels.global.row_replacing.push(receiver);
+            self.panels
+                .global
+                .row_replacing
+                .push((path.clone(), receiver));
             let (query, replacement) = (query.clone(), replacement.to_owned());
             self.spawn_then(UserEvent::Replaced, move || {
                 let result = replace_in_file(&path, &query, &replacement, &matches);
@@ -338,73 +361,42 @@ impl App {
         self.request_redraw();
     }
 
-    /// 把第 `index` 个结果行从结果中移除（不改文件），用于全部替换前排除不想修改的位置；目录行
-    /// 移除其中的各个文件。
-    pub(in crate::app) fn dismiss_row(&mut self, index: usize) {
-        let Some(&row) = self.panels.global.rows().get(index) else {
-            return;
-        };
-        let g = &mut self.panels.global;
-        let paths: Vec<PathBuf> = (g.row_files(row).into_iter())
-            .map(|f| g.engine.results[f].path.clone())
-            .collect();
-        for path in paths {
-            match row {
-                ResultRow::Match(_, m) => g.engine.remove_match(&path, m),
-                ResultRow::Dir(_) | ResultRow::File(_) => g.engine.remove_file(&path),
-            }
-        }
-
-        self.after_results_changed(index);
-    }
-
-    /// 处理 `paths` 中的文件在磁盘上的变化（被其他程序修改或删除）。
+    /// 处理替换输入框中的 `↩`：选中的是一处匹配时替换它并跳到下一处；没有选中匹配时只选中下一处，
+    /// 再次执行才替换，使用户先看到再替换。
     ///
-    /// 只重新搜索结果中包含的文件，已删除的从结果中移除。不在结果中的文件（包括新建的文件
-    /// 和内容改变后才匹配的文件）不处理，需要时由用户手动重新搜索。重新搜索在后台进行，搜完
-    /// 由 [`Self::poll_global`] 更新结果列表；整体搜索进行中时不处理，规则见
-    /// [`winc_editor::ProjectSearch::refresh_files`]。
-    pub(in crate::app::workspace) fn results_touched(&mut self, paths: &[PathBuf]) {
-        // 切换分支时一次可能变化上千个文件，结果中也可能有上千个文件：用集合查找，避免逐对比较。
-        let in_results: HashSet<&Path> = self
-            .panels
-            .global
-            .engine
-            .results
-            .iter()
-            .map(|f| f.path.as_path())
-            .collect();
-        let touched: Vec<PathBuf> = paths
-            .iter()
-            .filter(|p| in_results.contains(p.as_path()))
-            .cloned()
-            .collect();
-        if touched.is_empty() {
+    /// 焦点留在替换输入框。
+    pub(in crate::app) fn replace_from_field(&mut self) {
+        if self.global_stale() {
+            self.run_global_search();
             return;
         }
-        let files: Vec<_> = touched
-            .into_iter()
-            .map(|path| {
-                let rope = self.dirty_rope(&path);
-                (path, rope)
-            })
-            .collect();
-        self.panels.global.engine.refresh_files(files);
-        self.request_redraw();
-    }
 
-    /// 结果行数变化之后：重新生成结果行，并选中原位置（序号 `index`，超出时取最后一行）上的行。
-    pub(super) fn after_results_changed(&mut self, index: usize) {
-        self.panels.global.rebuild_rows();
-        let rows = self.panels.global.rows().len();
+        let focus = self.focus;
+        let selected = self.panels.global.selected_row();
 
-        if rows == 0 {
-            self.panels.global.selected = None;
-        } else {
-            self.panels.global.select_row(index.min(rows - 1));
+        match selected.map(|i| (i, self.panels.global.rows()[i])) {
+            Some((index, ResultRow::Match(..))) => {
+                self.replace_row(index);
+
+                // 替换后原位置上是下一处匹配；该文件的匹配都已替换时，
+                // 原位置可能是下一个文件的文件行。
+                if let Some(i) = self.panels.global.selected_row() {
+                    if let ResultRow::Match(f, _) = self.panels.global.rows()[i] {
+                        let g = &self.panels.global;
+                        let writing = g.engine.results.get(f).is_some_and(|file| {
+                            g.row_replacing.iter().any(|(busy, _)| busy == &file.path)
+                        });
+                        if !writing {
+                            self.open_result(i, false, false);
+                        }
+                    } else {
+                        self.next_result(false);
+                    }
+                }
+            }
+            _ => self.next_result(false),
         }
 
-        self.clamp_results_scroll();
-        self.request_redraw();
+        self.set_focus(focus);
     }
 }

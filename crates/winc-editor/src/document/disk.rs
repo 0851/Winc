@@ -1148,7 +1148,7 @@ impl Document {
     }
 }
 
-pub(super) fn unencodable(c: char, encoding: Encoding) -> io::Error {
+pub(crate) fn unencodable(c: char, encoding: Encoding) -> io::Error {
     io::Error::other(t!(
         "editor-encoding-unencodable",
         char = c.to_string(),

@@ -203,3 +203,22 @@ fn data_url_decodes_base64_png_svg_and_rejects_non_image_or_invalid() {
     assert!(decode_data_url("data:image/png;base64,***invalid***").is_none());
     assert!(decode_data_url("data:image/png;base64,").is_none());
 }
+
+#[test]
+fn webp_downsampling_preserves_opaque_and_transparent_pixels() {
+    let bytes = include_bytes!("testdata/3000x1.webp");
+    let picture = load_bytes(bytes).unwrap();
+    assert_eq!((picture.width, picture.height), (3000, 1));
+    let raster = raster(&picture);
+    assert_eq!(raster.len(), 2560 * 4);
+    for (actual, expected) in raster[..3].iter().zip([20_u8, 40, 60]) {
+        assert!(actual.abs_diff(expected) <= 8);
+    }
+    assert_eq!(raster[3], 255);
+
+    let width = 3000;
+    let transparent: Vec<u8> = (0..width).flat_map(|_| [80, 100, 120, 128]).collect();
+    let (transparent, _) = shrink_webp(transparent, width as u32, 1, true, KEEP_MAX).unwrap();
+    assert_eq!((transparent.width, transparent.height), (2560, 1));
+    assert_eq!(&transparent.rgba[..4], &[80, 100, 120, 128]);
+}

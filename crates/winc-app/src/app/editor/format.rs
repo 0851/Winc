@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ropey::Rope;
-use winc_core::{Change, Indent, LineEnding};
+use winc_core::{Change, LineEnding};
 use winc_editor::LargeText;
 use winc_editor::format::{
     Cancel, FormatError, FormatRange, Formatted, Formatter, Job, LargeJob, Plan, Program, Survey,

@@ -3,8 +3,8 @@
 use super::super::pages::PageView;
 use super::*;
 use crate::app::scroll::wheel::WHEEL_GESTURE_GAP;
-use crate::layout::{Scrollbar, scroll_for_thumb};
 use std::time::Instant;
+use winc_layout::{Scrollbar, scroll_for_thumb};
 
 impl App {
     /// 手动滚动期间不根据内容变化调整视口。

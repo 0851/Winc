@@ -69,6 +69,9 @@ common-dialog-track-remote = 跟踪所选远程分支
 common-dialog-upstream-hint = 上游：{$upstream}
 common-dialog-no-upstream-hint = 不设置上游
 common-dialog-creating = 正在创建…
+common-dialog-error-title = 错误详情
+common-dialog-error-details = 详情
+common-dialog-copy-error = 复制错误信息
 
 ## 移到「应用程序」文件夹
 

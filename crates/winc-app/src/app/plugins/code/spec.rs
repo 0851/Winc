@@ -42,7 +42,7 @@ pub(in crate::app) struct CodePage {
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::app::plugins) enum PageIcon {
     /// Winc 内置的线条图标。
-    Line(crate::icons::LineIcon),
+    Line(crate::icons::Icon),
     /// 插件目录中的 SVG 图标。
     Svg(crate::app::plugins::interface::Icon),
 }

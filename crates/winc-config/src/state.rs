@@ -227,7 +227,7 @@ pub struct State {
     plugin_trees: BTreeMap<String, String>,
     /// 从 Git 安装的插件的更新检查时间和结果。
     plugin_updates: PluginUpdates,
-    /// 用户是否同意从 GitHub 加载社区插件列表。
+    /// 用户是否同意从 Winc 官方获取插件列表。
     pub community_plugins_allowed: bool,
     /// 插件运行时输入的按项目记住值，最近使用的项目在前，最多 [`MAX_PLUGIN_INPUT_PROJECTS`] 项。
     plugin_inputs: Vec<PluginProjectInputs>,
@@ -290,6 +290,8 @@ pub struct Session {
     pub active: Option<usize>,
     /// 各文件的书签（行号从 0 起），包括当前未打开的文件。
     pub bookmarks: Vec<(PathBuf, Vec<usize>)>,
+    /// 各文件的断点（行号从 0 起），包括当前未打开的文件。
+    pub breakpoints: Vec<(PathBuf, Vec<usize>)>,
     /// 各文件的大纲中收起的符号，包括当前未打开的文件；没有收起符号的文件不记录。
     ///
     /// 每个符号记为从最外层上级到自身的名字，以 `\u{1f}`（单元分隔符）连接。
@@ -1333,46 +1335,6 @@ fn vim_marks(
     marks
 }
 
-/// 编辑区拆分成的窗格：排列、各窗格的标签和前台的窗格。
-#[derive(Debug, Clone, PartialEq)]
-pub struct SessionPanes {
-    /// 窗格的排列，叶子是 `panes` 中的序号。
-    pub tree: PaneNode,
-    /// 各窗格的标签。
-    pub panes: Vec<SessionPane>,
-    /// 前台的窗格（`panes` 中的序号）。
-    pub focused: usize,
-    /// 是否展开前台窗格（其余窗格压到最小）。
-    pub expanded: bool,
-}
-
-/// 窗格排列的节点。
-#[derive(Debug, Clone, PartialEq)]
-pub enum PaneNode {
-    /// 一个窗格（`SessionPanes::panes` 中的序号）。
-    Pane(usize),
-    /// 拆成两半：`column` 为真时上下排，`share` 是前一半所占的比例。
-    Split {
-        /// 是否上下排。
-        column: bool,
-        /// 前一半所占的比例。
-        share: f32,
-        /// 前一半。
-        first: Box<PaneNode>,
-        /// 后一半。
-        second: Box<PaneNode>,
-    },
-}
-
-/// 一个窗格的标签：`Session::tabs` 中的序号，以及其中的当前标签。
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct SessionPane {
-    /// 标签，按标签栏中的顺序。
-    pub tabs: Vec<usize>,
-    /// 当前标签。
-    pub active: Option<usize>,
-}
-
 /// 返回写进 `state.json` 的窗口大小和位置，格式见 [`window_frame`]。
 fn window_json(frame: &WindowFrame) -> Json {
     let mut window = vec![
@@ -1458,6 +1420,7 @@ mod aux_layout;
 mod changelists;
 mod chosen;
 mod file_pages;
+mod panes;
 mod places;
 mod plugin_inputs;
 mod plugin_updates;
@@ -1469,14 +1432,17 @@ mod session;
 mod terminal;
 mod widths;
 pub mod writer;
+
 pub use aux_layout::{AuxKind, AuxPanel, AuxSearch, AuxSession};
 pub use changelists::{Changelist, ChangelistNameError, RepoChangelists};
 pub use file_pages::PageTab;
+pub use panes::{PaneNode, SessionPane, SessionPanes};
+use panes::{panes_json, read_panes};
 pub use places::{FilePlace, MAX_PLACES};
 use places::{read_file_places, write_file_places};
 pub use plugin_inputs::MAX_PLUGIN_INPUT_PROJECTS;
 pub use plugin_updates::PluginUpdate;
-pub use plugins::{ApprovalKey, PluginSource};
+pub use plugins::{ApprovalKey, PluginSource, RegistrySource, RegistryStatus};
 pub use repositories::SessionRepositories;
 use repositories::repositories_json;
 use session::read_session;

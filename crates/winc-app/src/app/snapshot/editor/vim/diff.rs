@@ -37,7 +37,7 @@ fn the_editable_side_shows_the_modal_caret_and_saves_its_document() {
             language,
         ),
     );
-    diff.editing = true;
+    diff.editing = Some(RIGHT);
     app.editor
         .show_diff_in(None, "vim.txt (worktree)", diff, None);
     app.focus = Focus::Editor;
@@ -69,7 +69,7 @@ fn the_editable_side_shows_the_modal_caret_and_saves_its_document() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\nTWO\nthree\n");
 
     // 离开可编辑的一侧之后不再处理；光标移到只读的左侧：修改被拒绝，提示来自该侧。
-    view(&mut app).editing = false;
+    view(&mut app).editing = None;
     assert_eq!(app.vim_mode(), None);
     point(&mut app, LEFT, (0, 0));
     keys(&mut app, "x");
@@ -78,7 +78,7 @@ fn the_editable_side_shows_the_modal_caret_and_saves_its_document() {
 
     // `:wq` 保存可编辑一侧对应的文档，关闭的是差异的标签。
     view(&mut app).read_selection = None;
-    view(&mut app).editing = true;
+    view(&mut app).editing = Some(RIGHT);
     paint(&mut app);
     keys(&mut app, "ggx");
     ex(&mut app, "wq");

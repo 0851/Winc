@@ -3,7 +3,7 @@
 use crate::app::scroll::set_scroll_line;
 use std::ops::Range;
 
-use winc_core::{Change, Indent, Selection};
+use winc_core::{Change, Indent, Lines, Selection};
 use winc_editor::{Command, Content, Document, FoldCommand, ModalPattern};
 use winc_vim::Scroll;
 use winc_vim::{AppCommand, Fold, Host, HostOption, Indentation, Input, Message, Place, Query};
@@ -50,7 +50,7 @@ pub(super) enum Deferred {
     /// 滚动到某一行位于窗口的指定位置。
     Reveal(usize, Place),
     /// 执行折叠命令。
-    Fold(FoldCommand),
+    Fold(FoldCommand, usize),
     /// 把查找的模式设为当前高亮的查找内容。
     Highlight(Query),
     /// 设置由应用保存的选项。
@@ -394,12 +394,12 @@ impl Host for DocHost<'_> {
             Fold::OpenAll => FoldCommand::UnfoldAll,
             Fold::CloseAll => FoldCommand::FoldAll,
             Fold::Reveal => {
-                let pos = self.doc.selection.head;
+                let pos = self.doc.text().line_start(line);
                 return self.doc.reveal(pos);
             }
         };
         // 折叠的变化连同滚动位置的保持与动画由应用执行。
-        self.deferred.push(Deferred::Fold(command));
+        self.deferred.push(Deferred::Fold(command, line));
         false
     }
 

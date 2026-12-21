@@ -41,7 +41,11 @@ pub(super) fn draw_tree_drag(app: &App, frame: &mut Frame<'_>) {
         1 => ellipsize(frame, &drag.name, app.fonts.ui, 240.0),
         n => Cow::Owned(t!("workspace-tree-drag-items", count = n)),
     };
-    let (card, icon_x, cy) = draw_drag_card(app, frame, name);
+    let (card, icon_x, cy) = if drag.folder_reorder.is_some() {
+        draw_move_card(app, frame, &name)
+    } else {
+        draw_drag_card(app, frame, name)
+    };
     let p = &*app.palette;
     if drag.kind == EntryKind::Dir {
         icons::folder(frame, (icon_x, (cy - 6.0).round()), false, p.folder, card);

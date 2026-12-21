@@ -10,7 +10,7 @@ use winit::keyboard::{Key, NamedKey};
 use super::code::PageIcon;
 use super::pages::{PageEvent, PageState, PluginPage};
 use super::*;
-use crate::layout::SidebarView;
+use winc_layout::SidebarView;
 
 /// 插件页面图标的边长（逻辑像素）。
 const VIEW_ICON_EDGE: f32 = 14.0;
@@ -37,7 +37,7 @@ impl App {
 
     /// 内置视图数量只取决于仓库状态。
     pub(in crate::app) fn sidebar_view_count(&self) -> usize {
-        crate::layout::BASE_VIEWS.len()
+        winc_layout::BASE_VIEWS.len()
             + usize::from(self.git.root.is_some())
             + self.contributed_views().len()
     }
@@ -45,14 +45,14 @@ impl App {
     /// 按显示比例排布侧栏视图，提交视图淡出时仍参与排版。
     pub(crate) fn sidebar_tabs(&self) -> impl Iterator<Item = (Rect, SidebarView)> + Clone + '_ {
         let commit = self.view_tab_share(SidebarView::Commit);
-        let views = crate::layout::BASE_VIEWS
+        let views = winc_layout::BASE_VIEWS
             .into_iter()
             .map(|v| (v, 1.0))
             .chain(
                 (self.git.root.is_some() || commit > 0.0).then_some((SidebarView::Commit, commit)),
             )
             .chain(self.contributed_views().iter().map(|&v| (v, 1.0)));
-        crate::layout::view_tabs(self.layout.sidebar_button, self.layout.sidebar, views)
+        winc_layout::view_tabs(self.layout.sidebar_button, self.layout.sidebar, views)
     }
 
     /// 指针所在的侧栏视图。
@@ -89,7 +89,7 @@ impl App {
         if let Some(icon) = icon {
             self.draw_page_icon(frame, icon, center, color, clip);
         } else if let Some(line) = interface::builtin_icon("layers") {
-            crate::icons::menu(frame, line, center, color, clip);
+            crate::icons::stroke(frame, line, center, color, clip);
         }
     }
 
@@ -164,7 +164,7 @@ impl App {
                 let rect = Rect::new(center.0 - w / 2.0, center.1 - h / 2.0, w, h);
                 frame.pixels_scaled(rect, pixels.width, pixels.height, &pixels.rgba, clip);
             }
-            PageIcon::Line(line) => crate::icons::menu(frame, *line, center, color, clip),
+            PageIcon::Line(line) => crate::icons::stroke(frame, *line, center, color, clip),
         }
     }
 

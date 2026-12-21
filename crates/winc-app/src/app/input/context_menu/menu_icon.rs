@@ -2,11 +2,9 @@
 
 use super::*;
 
-/// 标签列表菜单的图标边长（逻辑像素）。
-///
-/// 文件图标为 12 × 15，无法放入其他菜单 15 × 12 的图标位，因此改用 16 × 16 的图标位，
-/// 状态栏路径的目录菜单也使用该尺寸。
-const TAB_LIST_ICON: f32 = 16.0;
+/// 文件图标高 15 逻辑像素，描边图标的笔画也可能超过 12 逻辑像素。使用完整的方形图标位，
+/// 避免生成系统菜单图片时裁掉边缘。
+const SQUARE_ICON: (f32, f32) = (16.0, 16.0);
 
 /// 菜单项左边的图标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,8 +20,6 @@ pub(crate) enum MenuIcon {
     /// 目录菜单中的文件、语言菜单中的语言：文件类型的记号和它在深色、浅色配色下的颜色（同
     /// 文件树）。
     File(icons::FileGlyph, [u32; 2]),
-    /// 插件菜单项声明的内置图标。
-    Plugin(icons::LineIcon),
     /// 插件工具栏「更多」菜单第几项所指按钮的图标。
     PluginButton(usize),
     /// 描边图标：图标集里的一个图标。
@@ -36,14 +32,13 @@ impl MenuIcon {
     /// 图标位的逻辑尺寸（宽，高）。
     pub(crate) fn size(self) -> (f32, f32) {
         match self {
-            MenuIcon::Tab(_) | MenuIcon::File(..) => (TAB_LIST_ICON, TAB_LIST_ICON),
-            MenuIcon::Folder
-            | MenuIcon::Folders
-            | MenuIcon::Server
-            | MenuIcon::Plugin(_)
-            | MenuIcon::PluginButton(_)
-            | MenuIcon::Stroke(..)
-            | MenuIcon::Writing(..) => MENU_ICON,
+            MenuIcon::Tab(_)
+            | MenuIcon::File(..)
+            | MenuIcon::Stroke(_)
+            | MenuIcon::PluginButton(_) => SQUARE_ICON,
+            MenuIcon::Folder | MenuIcon::Folders | MenuIcon::Server | MenuIcon::Writing(..) => {
+                MENU_ICON
+            }
         }
     }
 }
@@ -73,13 +68,11 @@ impl App {
                     MenuCommand::UseLanguage(i) => self.editor.languages().get(i).copied()?,
                     _ => winc_syntax::detect(""),
                 };
-                let (glyph, colors) = crate::theme::language_kind(language);
+                let (glyph, colors) = winc_theme::language_kind(language);
                 Some(MenuIcon::File(glyph, colors))
             }
-            MenuCommand::PluginContribution(i) => self.plugin_menu_icon(i).map(MenuIcon::Plugin),
-            MenuCommand::PluginButton(i) => {
-                (self.plugin_button_has_icon(i)).then_some(MenuIcon::PluginButton(i))
-            }
+            MenuCommand::PluginContribution(i) => self.plugin_menu_icon(i).map(MenuIcon::Stroke),
+            MenuCommand::PluginButton(i) => self.plugin_button_icon(i),
             // 块把手菜单里的各项：复制、剪切、粘贴、删除、插入块与转换的目标。
             MenuCommand::MarkdownBlock(op) => op.icon(),
             _ => None,
@@ -124,9 +117,6 @@ impl App {
         let monochrome = tint.unwrap_or(self.palette.text_muted);
         match icon {
             MenuIcon::Server => icons::server(frame, (x + w / 2.0, y + h / 2.0), monochrome, clip),
-            MenuIcon::Plugin(icon) => {
-                icons::menu(frame, icon, (x + w / 2.0, y + h / 2.0), monochrome, clip)
-            }
             MenuIcon::PluginButton(index) => {
                 self.draw_plugin_button_icon(frame, index, Rect::new(x, y, w, h), clip);
             }

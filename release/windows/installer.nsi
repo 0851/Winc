@@ -732,6 +732,8 @@ Section "Uninstall"
   !insertmacro UnregisterContextMenu
   DeleteRegKey HKCU "Software\Classes\Applications\winc.exe"
   DeleteRegKey HKCU "Software\Classes\winc"
+  DeleteRegKey HKCU "Software\Classes\winc.file"
+  DeleteRegValue HKCU "Software\RegisteredApplications" "Winc"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\winc.exe"
   !insertmacro NotifyAssociationsChanged
 SectionEnd

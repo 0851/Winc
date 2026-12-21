@@ -38,6 +38,7 @@ lsp-menu = Language Server
 lsp-log = Show Server Log
 lsp-log-name = “{ $server }” Log
 lsp-problems = Show Problems
+lsp-problems-title = Problems
 lsp-no-problems = No problems reported by language servers
 lsp-problem-line = Line { $line }
 lsp-problems-hidden = { $count ->

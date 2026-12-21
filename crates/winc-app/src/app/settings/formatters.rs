@@ -362,7 +362,7 @@ impl App {
                 })
                 .map(|l| l.id)
                 .collect();
-            let listed = self.settings.listed.of(task);
+            let listed = self.settings.listed_of(task);
             for id in found {
                 if !listed.contains(&id) {
                     listed.push(id);
@@ -399,7 +399,8 @@ impl App {
 
     /// 返回自动选择工具时用于判断项目在用什么工具的目录。
     ///
-    /// 优先取已打开的目录；没有时取当前文件所在的目录，再没有则为 `/`。
+    /// 优先取已打开的目录；没有时取当前文件所在的目录，独立设置窗口中取所依据编辑窗口的目录，
+    /// 再没有则为 `/`。
     pub(crate) fn format_dir(&self) -> PathBuf {
         self.editor
             .root()
@@ -407,6 +408,12 @@ impl App {
             .or_else(|| {
                 let path = self.editor.active()?.path.as_ref()?;
                 path.parent().map(Path::to_path_buf)
+            })
+            .or_else(|| {
+                self.settings
+                    .lsp_context
+                    .as_ref()
+                    .map(|(_, dir)| dir.clone())
             })
             .unwrap_or_else(|| PathBuf::from("/"))
     }
@@ -657,10 +664,7 @@ impl App {
                 return;
             }
             Setting::CommunityPlugin(index) => return self.run_community_plugin_button(index),
-            Setting::PluginStarter(crate::layout::PluginStarter::Official) => {
-                return self.install_official_plugins();
-            }
-            Setting::PluginStarter(crate::layout::PluginStarter::Community) => {
+            Setting::PluginStarter => {
                 return self.browse_community_plugins();
             }
             Setting::Plugin(index) => return self.open_plugin_settings(index),
@@ -707,6 +711,7 @@ impl App {
             | Setting::CopyRelativePathSeparator
             | Setting::AiProtocol
             | Setting::AiCommitPrompt
+            | Setting::OpenFolderInNewWindow
             | Setting::DropFolder
             | Setting::TreeSortOrder
             | Setting::FindInFiles
@@ -746,6 +751,7 @@ impl App {
                     }
                     Setting::AiProtocol => MenuTarget::AiProtocol,
                     Setting::GitLogPlacement => MenuTarget::LogPlacement,
+                    Setting::OpenFolderInNewWindow => MenuTarget::OpenFolderIn,
                     Setting::DropFolder => MenuTarget::DropFolder,
                     Setting::TreeSortOrder => MenuTarget::TreeSortOrder,
                     Setting::FindInFiles => MenuTarget::SearchStyle,
@@ -796,6 +802,13 @@ impl App {
             _ if setting.is_text_field() => return self.settings_start_editing(setting),
             Setting::Updates => return self.settings_check_updates(),
             Setting::OpenConfig => return self.open_global_config(),
+            Setting::DefaultApps => {
+                if let Err(e) = crate::shell_integration::open_default_apps() {
+                    let message = t!("settings-link-open-failed", error = e.to_string());
+                    self.notify(NoticeKind::Error, message);
+                }
+                return;
+            }
             Setting::ExportSettings => return self.pick(Pick::ExportSettings),
             Setting::GitTrustedRepo(index) => {
                 self.untrust_git_repo(index);
@@ -855,7 +868,7 @@ impl App {
         task: Task,
         language: &'static Language,
     ) {
-        let listed = self.settings.listed.of(task);
+        let listed = self.settings.listed_of(task);
         if !listed.contains(&language.id) {
             listed.push(language.id);
             self.refresh_format_rows(false);
@@ -878,7 +891,7 @@ impl App {
     /// 「添加语言…」。
     pub(super) fn settings_remove_language(&mut self, task: Task, id: &'static str) {
         let setting = tool_setting_of(task, id);
-        let listed = self.settings.listed.of(task);
+        let listed = self.settings.listed_of(task);
         let Some(index) = listed.iter().position(|&l| l == id) else {
             return;
         };

@@ -230,7 +230,7 @@ impl App {
             Rect,
             Rect,
             &mut pages::PageField,
-            &mut crate::layout::FieldPaint,
+            &mut crate::plugin_page::FieldPaint,
         ),
     ) {
         let accent = self.palette.accent;

@@ -12,6 +12,9 @@ impl App {
         let Some(view) = self.log_view() else {
             return;
         };
+        if !view.same_repository(&[a, b]) {
+            return;
+        }
         let pinned = |row: usize| {
             let oid = view.commits.get(row).map(|c| c.oid.as_str());
             oid.is_some() && oid == view.query.pin.as_deref()
@@ -35,7 +38,7 @@ impl App {
             return;
         };
         let rows: Vec<usize> = (oids.iter())
-            .filter_map(|oid| view.commits.iter().position(|c| &c.oid == oid))
+            .filter_map(|oid| view.commit_row(oid))
             .collect();
         if let [a, b] = rows[..] {
             self.compare_log_rows(a, b);
@@ -73,6 +76,7 @@ impl App {
         let worktree = to.is_none();
         let to = to.unwrap_or_default();
         view.compare_request += 1;
+        let request = view.compare_request;
         view.compare = Some(Compare {
             from: from.clone(),
             to: to.clone(),
@@ -91,18 +95,17 @@ impl App {
             };
             let _ = sender.send(Loaded::Compare {
                 doc: id,
-                from,
-                to,
+                request,
                 files,
             });
         });
         self.request_redraw();
     }
 
-    /// 选中一段首尾相连的提交时，详情改为这些提交合起来的改动：从最早一个的父提交比到最新的。
+    /// 选中一段提交时，详情改为整个区间的改动。
     ///
-    /// 其中夹着别的分支上的提交（相邻两行不是父子）时不合并，否则会算进没有选中的提交；按路径
-    /// 筛选时列出的父提交经过改写，同样不合并。
+    /// 首尾相连的父子链比较最早提交的父版本与最新提交。跨分支的区间逐个合并所选提交，避免把
+    /// 未选中的提交算入差异。按路径筛选时列出的父提交经过改写，不做区间比较。
     pub(super) fn compare_selected_range(&mut self) {
         let Some(view) = self.log_view().filter(|view| view.query.path.is_none()) else {
             return;
@@ -110,18 +113,27 @@ impl App {
         let Some((top, bottom)) = view.selected_range() else {
             return;
         };
-        let commits = &view.commits;
-        let chain = (top..bottom).all(|i| commits[i].parents.first() == Some(&commits[i + 1].oid));
-        let (true, Some(base)) = (chain, commits[bottom].parents.first()) else {
+        let rows = view.selected_rows();
+        if !view.same_repository(&rows) {
             return;
-        };
-        let (from, to, anchor) = (base.clone(), commits[top].oid.clone(), view.anchor);
-        self.start_log_compare(from, to);
-        if let Some(view) = self.log_doc_mut().and_then(|d| d.log.as_deref_mut()) {
-            view.anchor = anchor;
-            if let Some(compare) = &mut view.compare {
-                compare.commits = Some(bottom - top + 1);
+        }
+        let commits = &view.commits;
+        let chain = !view.query.rewrites_parents()
+            && rows
+                .windows(2)
+                .all(|pair| commits[pair[0]].parents.first() == Some(&commits[pair[1]].oid));
+        if chain && let Some(base) = commits[bottom].parents.first() {
+            let (from, to, anchor) = (base.clone(), commits[top].oid.clone(), view.anchor);
+            let count = rows.len();
+            self.start_log_compare(from, to);
+            if let Some(view) = self.log_doc_mut().and_then(|d| d.log.as_deref_mut()) {
+                view.anchor = anchor;
+                if let Some(compare) = &mut view.compare {
+                    compare.commits = Some(count);
+                }
             }
+        } else {
+            self.merge_log_rows(rows);
         }
     }
 
@@ -131,7 +143,7 @@ impl App {
         self.show_form_dialog(
             FormKind::CompareRevision { commit: oid },
             TextField::default(),
-            crate::layout::DialogPart::Branch,
+            winc_layout::DialogPart::Branch,
         );
     }
 
@@ -148,8 +160,9 @@ impl App {
         let Some(root) = self.active_log_root().map(Path::to_path_buf) else {
             return;
         };
-        let Some((id, request)) = self.log_doc().and_then(|doc| {
-            let view = doc.log.as_deref()?;
+        let Some((id, request)) = self.log_doc_mut().and_then(|doc| {
+            let view = doc.log.as_deref_mut()?;
+            view.compare_request += 1;
             Some((doc.id, view.compare_request))
         }) else {
             return;
@@ -181,7 +194,7 @@ impl App {
                 doc: id,
                 request,
                 revision,
-                result,
+                result: result.map(Box::new),
             });
         });
     }
@@ -219,9 +232,12 @@ impl App {
         if !self.log_active() {
             return;
         }
-        let Some(root) = self.active_log_root().map(Path::to_path_buf) else {
+        let Some(root) = self.git.root.clone() else {
             return;
         };
+        if self.active_log_root() != Some(&root) {
+            self.set_log_repositories(vec![root.clone()]);
+        }
         // 尚未返回的比较作废：连续换对象或交换两方时以最后一次为准。
         let Some((id, request)) = self.log_doc_mut().and_then(|doc| {
             let view = doc.log.as_deref_mut()?;
@@ -252,7 +268,7 @@ impl App {
                 doc: id,
                 request,
                 revision,
-                result,
+                result: result.map(Box::new),
             });
         });
     }

@@ -38,7 +38,7 @@ pub enum StartAction {
     /// 「首次设置」：弹出当前外观的「主题」菜单。
     Theme,
     /// 「首次设置」：开启或关闭一个可选模块。
-    Module(crate::keymap::Module),
+    Module(winc_keymap::Module),
     /// 「首次设置」第一页底部的「继续」：进入快捷键一页。
     SetupNext,
     /// 「首次设置」快捷键一页底部的「返回」。
@@ -48,7 +48,7 @@ pub enum StartAction {
     /// 「首次设置」快捷键一页底部的「完成」：结束首次设置。
     FinishSetup,
     /// 欢迎页上的一项常用操作：执行该命令，同按它的快捷键。
-    Command(crate::keymap::Action),
+    Command(winc_keymap::Action),
 }
 
 impl App {
@@ -192,19 +192,74 @@ impl App {
                     self.request_close(request);
                 }
             }
-            // 没有打开目录时启动、尚未输入过内容的终端由该目录的终端替换，用过的保留。
-            None => {
-                self.after_page_messages(None, None, move |app| {
-                    if app.editor.root().is_some() || app.keep_editing_pages(None) {
-                        return;
-                    }
-                    if app.terminals_untouched() {
-                        app.close_all_terminal_tabs();
-                    }
-                    app.open_folder_now(&target);
-                });
+            // 没有打开目录时，窗口里带内容的未命名文档要问过才移入该目录。
+            None if self.window.handle.is_some() && self.has_unsaved_untitled() => {
+                self.ask_move_untitled(target);
             }
+            None => self.open_first_folder(&target),
         }
+    }
+
+    /// 窗口里是否有带未保存内容的未命名文档。
+    fn has_unsaved_untitled(&self) -> bool {
+        (self.editor.documents.iter()).any(crate::app::lifecycle::closing::is_unsaved_untitled)
+    }
+
+    /// 在没有打开目录的窗口中打开 `target`。
+    ///
+    /// 启动时开着、尚未输入过内容的终端由该目录的终端替换，用过的保留。窗口里的标签随目录一起
+    /// 保留，未命名文档的备份随之改放到该目录名下。
+    pub(in crate::app) fn open_first_folder(&mut self, target: &Path) {
+        if self.editor.root().is_some() {
+            self.switch_folder(target);
+            return;
+        }
+        let target = target.to_path_buf();
+        self.after_page_messages(None, None, move |app| {
+            if app.editor.root().is_some() || app.keep_editing_pages(None) {
+                return;
+            }
+            if app.terminals_untouched() {
+                app.close_all_terminal_tabs();
+            }
+            app.open_folder_now(&target);
+        });
+    }
+
+    /// 询问是否把窗口里的未命名文档移入要打开的目录 `target`。
+    ///
+    /// 选择「移入」时在此窗口打开目录，未命名文档成为该目录的文档。选择「新窗口」时在新窗口
+    /// 打开目录，未命名文档及其备份留在此窗口，不做任何改动。取消则什么都不做。
+    fn ask_move_untitled(&mut self, target: PathBuf) {
+        use crate::app::AlertButton;
+        use winc_i18n::t;
+
+        let count = (self.editor.documents.iter())
+            .filter(|doc| crate::app::lifecycle::closing::is_unsaved_untitled(doc))
+            .count();
+        let name = winc_editor::display_name(&target).into_owned();
+        let message = t!(
+            "workspace-move-untitled",
+            count = count,
+            name = name.as_str()
+        );
+        let detail = t!("workspace-move-untitled-detail", name = name.as_str());
+        let buttons = vec![
+            AlertButton::new(t!("workspace-move-untitled-move")),
+            AlertButton::new(t!("workspace-open-folder-new-window")),
+            AlertButton::cancel(t!("common-cancel")),
+        ];
+        self.show_alert(
+            &message,
+            &detail,
+            buttons,
+            None,
+            move |index, _| match index {
+                0 => Some(UserEvent::OpenFolderWithUntitled(target.clone())),
+                1 => Some(UserEvent::OpenFolderIn(target.clone(), true, false)),
+                _ => None,
+            },
+        );
     }
 
     /// 立即打开目录 `path` 并恢复该目录上次的标签，启动时新建的文件尚未修改时先关掉。
@@ -406,7 +461,7 @@ impl App {
         self.remember_workspace();
     }
 
-    /// 关闭目录并回到开始页；调用方须先关闭所有标签。
+    /// 关闭目录并回到开始页。调用方须先关闭所有标签，选择保留的未命名文档除外。
     ///
     /// 打开目录时为应对进程异常中止而记下的 `last` 一并清除：之后再中止，下次启动是开始页。
     pub(in crate::app) fn close_folder_now(&mut self) {
@@ -424,13 +479,14 @@ impl App {
         self.prune_config_problems();
         self.code_watch_host();
         self.disk.restoring = None;
-        // 标签都关了，没有要备份的：放开这个目录的备份锁（见 `release_folder_lock`）。
+        // 放开这个目录的备份锁（见 `release_folder_lock`）。留下的未命名文档之后备份到没有目录的
+        // 窗口名下。
         self.release_folder_lock();
         self.reset_folder_views();
         self.watch_folder();
         self.set_sidebar(false);
         self.set_focus(Focus::Editor);
-        self.set_window_title(crate::layout::PRODUCT_NAME);
+        self.set_window_title(winc_layout::PRODUCT_NAME);
         self.relayout();
         self.request_redraw();
     }
@@ -440,6 +496,8 @@ impl App {
     /// 包括输入框和浮层、全局搜索结果、`⌘P` 面板的文件表、文件树的滚动位置和动画、
     /// 已关闭标签的记录（`⇧⌘T`）以及后退前进历史。
     fn reset_folder_views(&mut self) {
+        self.sync_terminal_labels();
+        self.discard_debugging();
         // 等文件树读好后要做的事（选中某一行等）属于旧目录。
         self.panels.tree.scans.forget_follow_ups();
         // 输入框和浮层中保存的行号、路径属于旧目录，在新目录中无效。
@@ -472,6 +530,7 @@ impl App {
         if self.editor.documents.is_empty() {
             self.leave_lsp();
         }
+        self.refresh_project_icon();
     }
 
     /// 把当前项目（见 [`App::session_key`]）记为上次的目录，移到最近列表的最前面，并立即写入
@@ -630,11 +689,14 @@ impl App {
             return;
         }
         let places = self.places_now();
-        if let Some(index) = self.preview_tab.and_then(|id| self.editor.index_of(id))
-            && self.editor.documents[index].history.has_changes()
-        {
+        let edited_previews: Vec<_> = self
+            .preview_tabs()
+            .filter_map(|id| self.editor.index_of(id))
+            .filter(|&index| self.editor.documents[index].history.has_changes())
+            .collect();
+        for index in edited_previews {
+            self.forget_preview_tab(self.editor.documents[index].id);
             self.queue_recent_file(index);
-            self.preview_tab = None;
         }
         let files = self.take_recent_files();
         let Some(folder) = self.session_key() else {
@@ -686,12 +748,15 @@ impl App {
             })
             .map(Path::to_path_buf)
             .collect();
-        let bookmarks = self
-            .editor
-            .all_bookmarks()
-            .into_iter()
-            .map(|(path, marks)| (path, marks.lines().to_vec()))
-            .collect();
+        let marks = self.editor.all_bookmarks();
+        let marked = |lines: fn(&winc_editor::Bookmarks) -> &[usize]| {
+            (marks.iter())
+                .filter(|(_, marks)| !lines(marks).is_empty())
+                .map(|(path, marks)| (path.clone(), lines(marks).to_vec()))
+                .collect()
+        };
+        let bookmarks = marked(winc_editor::Bookmarks::lines);
+        let breakpoints = marked(winc_editor::Bookmarks::breakpoints);
         let outline = self.outline_session(&folder);
         let folds = self.editor.all_folds().into_iter().collect();
         let earlier = self.state.session_for(&folder).and_then(|s| s.window);
@@ -715,6 +780,7 @@ impl App {
                 tabs,
                 active,
                 bookmarks,
+                breakpoints,
                 outline,
                 folds,
                 terminal,
@@ -989,13 +1055,14 @@ impl App {
                 self.run_action(action);
             }
             StartAction::Module(module) => {
-                use crate::keymap::Module;
+                use winc_keymap::Module;
                 self.settings_toggle(match module {
                     Module::Git => Setting::GitModule,
                     Module::Terminal => Setting::TerminalModule,
                     Module::Remote => Setting::RemoteModule,
                     Module::Lsp => Setting::LspModule,
                     Module::Plugins => Setting::PluginsModule,
+                    Module::Debug => Setting::DebugModule,
                 });
             }
             StartAction::Recent(index) => {

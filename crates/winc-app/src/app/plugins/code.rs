@@ -728,7 +728,7 @@ impl App {
 impl App {
     /// 测试用：登记插件 `plugin` 已启动 `command`，并写入输出记录的开始一行。
     pub(in crate::app) fn code_fake_start(&mut self, plugin: &str, command: &str) {
-        let run = self.plugin_command_runs.running.next_run();
+        let run = self.plugin_runtime.command_runs.running.next_run();
         let opened = self
             .plugins
             .iter()

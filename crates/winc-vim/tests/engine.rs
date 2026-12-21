@@ -68,6 +68,9 @@ fn moving_the_caret_while_inserting_starts_a_new_unit_and_a_new_record() {
 fn folded_lines_move_and_operate_as_one() {
     let mut s = Session::new("a\nb\nc\nd\ne");
     s.host.folds = vec![(1, 3)];
+    s.keys("Vj");
+    assert_eq!(s.host.selection, Selection::new(0, 8));
+    s.keys("<Esc>gg");
     s.keys("j");
     assert_eq!(s.caret(), (1, 0));
     s.keys("j");

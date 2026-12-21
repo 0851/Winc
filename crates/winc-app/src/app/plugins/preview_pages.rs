@@ -426,7 +426,7 @@ impl App {
 #[cfg(test)]
 #[test]
 fn a_focused_plugin_preview_does_not_replace_in_the_source() {
-    use crate::keymap::Action;
+    use winc_keymap::Action;
 
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("fixture.rs");

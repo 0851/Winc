@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::app::plugins::code::views::{Button, Toolbar};
-use icons::{Icon, LineIcon};
+use icons::Icon;
 use std::sync::OnceLock;
 use winc_i18n::Locale;
 
@@ -152,7 +152,7 @@ fn symbol(
         Button::Save => Icon::Save,
         Button::Revert => Icon::RotateCcw,
     };
-    icons::menu(frame, LineIcon::Set(icon), (x, y), c, clip)
+    icons::stroke(frame, icon, (x, y), c, clip)
 }
 
 pub(super) fn draw(

@@ -1,7 +1,7 @@
 //! 插件设置页「打开文件」一组的内容和开关：每个声明了 `opens` 的页面是否用来打开匹配的文件。
 
 use super::*;
-use crate::layout::PluginFilePageLine;
+use winc_layout::PluginFilePageLine;
 
 impl App {
     /// 重新列出打开着的插件设置页「打开文件」一组的各行，内容改变时重绘。

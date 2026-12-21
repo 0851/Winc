@@ -44,6 +44,7 @@ impl App {
             return;
         }
         self.finish_name_input();
+        self.overlays.picker.log_choices = None;
         self.overlays.picker.mode = crate::app::workspace::picker::PickerMode::Text;
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);

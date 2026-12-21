@@ -226,7 +226,7 @@ impl App {
         {
             return Err(t!("settings-plugin-code-loop", name = name));
         }
-        let generation = self.plugin_command_runs.running.next_run();
+        let generation = self.plugin_runtime.command_runs.running.next_run();
         let command = launch.words.join(" ");
         let pending = Arc::new(std::sync::OnceLock::new());
         let weak = Arc::downgrade(&pending);

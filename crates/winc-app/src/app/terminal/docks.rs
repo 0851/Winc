@@ -330,7 +330,7 @@ impl App {
     pub(in crate::app) fn toggle_other_terminal_dock(&mut self) {
         if self.terminal.other.open {
             self.set_dock_open(Dock::Other, false);
-        } else if self.terminal.dock_has_tabs(Dock::Other) {
+        } else if self.terminal_enabled() && self.terminal.dock_has_tabs(Dock::Other) {
             self.reveal_terminal_dock(Dock::Other);
             self.set_dock_open(Dock::Other, true);
             self.focus_terminal_dock(Dock::Other);
@@ -458,12 +458,16 @@ impl App {
         self.request_redraw();
     }
 
-    /// 最大化面板 `dock` 后焦点放进其中：正显示辅助标签时放进它（结果列表或大纲），标签不换成
-    /// 终端。
+    /// 最大化面板 `dock` 后焦点放进其中：正显示辅助标签时放进它（结果列表、大纲等），标签不换成
+    /// 终端。调试面板和问题面板最大化时以 [`Focus::Debug`] 占位，避免按键和输入法写入被遮挡的
+    /// 编辑区。
     pub(in crate::app) fn focus_maximized_dock(&mut self, dock: Dock) {
         match self.shown_aux_tab_in(dock) {
             Some(crate::app::AuxTab::Result(_)) => self.set_focus(Focus::SearchDock),
             Some(crate::app::AuxTab::Outline) => self.set_focus(Focus::Outline),
+            Some(crate::app::AuxTab::Debug | crate::app::AuxTab::Problems) => {
+                self.set_focus(Focus::Debug);
+            }
             None => self.focus_terminal_dock(dock),
         }
     }
@@ -474,6 +478,8 @@ impl App {
     pub(in crate::app) fn set_terminal_maximized(&mut self, dock: Dock, maximized: bool) {
         if maximized {
             self.reveal_terminal_dock(dock);
+        } else if self.focus == Focus::Debug {
+            self.set_focus(Focus::Editor);
         }
         if self.terminal.dock(dock).maximized != maximized {
             let grow = match self.terminal.dock(dock).grow.filter(|clock| !clock.done()) {

@@ -1,7 +1,7 @@
 //! 代码框的折行和语法着色。折行随文字和尺寸更新，着色只在绘制时计算。
 
 use super::*;
-use crate::layout::{FieldLines, FieldPaint};
+use crate::plugin_page::{FieldLines, FieldPaint};
 use winc_syntax::TokenKind;
 
 use crate::app::plugins::pages::{MAX_HIGHLIGHT, MAX_LINES};

@@ -179,6 +179,10 @@ pub(crate) struct TermTab {
     pub output: Option<String>,
     /// 启动此终端时连接的 SSH 主机；本机、WSL 和任务终端为 `None`。
     pub(crate) remote_target: Option<winc_backend::Target>,
+    /// 标签上是否显示主机：终端的主机不是打开的目录所在的主机。
+    host_shown: bool,
+    /// 要显示主机时、没有用户起的名字的标签上的名字，含主机。其余情况为空。
+    remote_label: String,
     /// 标签运行的配置；普通的 shell 标签为 `None`。
     pub run: Option<crate::app::terminal::run::RunEntry>,
     /// 程序退出后重新运行配置。
@@ -341,6 +345,8 @@ impl TermTab {
             typed: false,
             output: None,
             remote_target: None,
+            host_shown: false,
+            remote_label: String::new(),
             run: None,
             rerun: false,
             stopped: false,
@@ -600,10 +606,13 @@ impl TermTab {
         (!process.is_empty() && !SHELLS.contains(&process)).then_some(process)
     }
 
-    /// 标签上显示的名字：用户起的名字、程序设的标题、前台进程名，都没有时是「终端」。
+    /// 标签上显示的名字：用户起的名字、程序设的标题、前台进程名，都没有时是「终端」。远端主机
+    /// 上的终端在名字之后带着主机。
     pub fn label(&self) -> &str {
         if !self.name.is_empty() {
             &self.name
+        } else if !self.remote_label.is_empty() {
+            &self.remote_label
         } else if !self.title.is_empty() {
             &self.title
         } else if !self.process.is_empty() {
@@ -611,6 +620,44 @@ impl TermTab {
         } else {
             winc_i18n::t!("terminal-tab-default-name")
         }
+    }
+
+    /// 设程序的标题（OSC 0、2）。
+    pub fn set_title(&mut self, title: String) {
+        self.title = title;
+        self.refresh_remote_label();
+    }
+
+    /// 记下这个终端连接的 SSH 主机。
+    pub(crate) fn set_remote_target(&mut self, target: Option<winc_backend::Target>) {
+        self.remote_target = target;
+        self.refresh_remote_label();
+    }
+
+    /// 设标签上是否显示主机。
+    pub(crate) fn set_host_shown(&mut self, shown: bool) {
+        self.host_shown = shown;
+        self.refresh_remote_label();
+    }
+
+    /// 按标题和主机重新生成 [`TermTab::label`] 用的远端标签。本机的前台进程总是 `ssh`，不当作
+    /// 名字，标题里已有主机名时不再重复。界面语言变化时也要重新生成。
+    pub(crate) fn refresh_remote_label(&mut self) {
+        self.remote_label = match &self.remote_target {
+            Some(target) if self.host_shown => {
+                let name = match self.title.is_empty() {
+                    true => winc_i18n::t!("terminal-tab-default-name"),
+                    false => &self.title,
+                };
+                match name.contains(&*target.host()) {
+                    true => name.to_owned(),
+                    false => {
+                        winc_i18n::t!("terminal-tab-remote", name = name, host = target.as_str())
+                    }
+                }
+            }
+            _ => String::new(),
+        };
     }
 
     /// 网格上显示几行。

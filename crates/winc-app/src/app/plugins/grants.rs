@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry};
-use crate::layout::PluginDoc;
+use winc_layout::PluginDoc;
 
 /// 一轮待批准权限。提示历史可能保留副本，但一个目录只接受当前提示一次。
 #[derive(Debug, PartialEq)]
@@ -13,19 +13,15 @@ pub struct PermissionPrompt {
 
 impl App {
     fn approval_at(&self, path: &Path) -> Option<PluginApproval> {
-        self.plugins
-            .as_ref()?
-            .catalog
-            .as_ref()?
-            .plugins
-            .iter()
-            .find(|plugin| plugin.folder == path)?
-            .approval()
+        self.plugin_in(path)?.approval()
     }
 
     pub(in crate::app) fn plugin_menu_entries(&self, path: &Path) -> Vec<MenuEntry> {
         let mut entries = vec![MenuEntry::Item(MenuCommand::OpenPluginFolder, true)];
-        entries.extend(self.plugin_doc_kinds(path).into_iter().map(|kind| {
+        let Some(plugin) = self.plugin_in(path) else {
+            return entries;
+        };
+        entries.extend(plugin.docs.kinds().into_iter().map(|kind| {
             let command = match kind {
                 PluginDoc::Overview => MenuCommand::ViewPluginOverview,
                 PluginDoc::Readme => MenuCommand::ViewPluginReadme,
@@ -33,7 +29,7 @@ impl App {
             };
             MenuEntry::Item(command, true)
         }));
-        if self.plugin_git_source_at(path).is_some() {
+        if self.plugin_git_update(plugin).is_some() {
             entries.push(MenuEntry::Item(MenuCommand::UpdatePluginFromGit, true));
         }
         if self.code_plugin_at(path).is_some() {
@@ -41,7 +37,7 @@ impl App {
             entries.push(MenuEntry::Item(MenuCommand::ShowPluginProcessLog, true));
         }
         entries.push(MenuEntry::Item(MenuCommand::RemovePlugin, true));
-        if let Some(approval) = self.approval_at(path)
+        if let Some(approval) = plugin.approval()
             && let Some(grants) =
                 self.state
                     .plugin_grants(approval.key(), &approval.version, &approval.permissions)
@@ -159,19 +155,18 @@ impl App {
         }
     }
 
-    /// 目录 `folder` 中的开发插件开启着且有等待允许的权限时，用一条提示列出全部这些权限。
+    /// 目录 `folder` 中的插件开启着且有等待允许的权限时，用一条提示列出全部这些权限。
     pub(super) fn notify_pending_permissions(&mut self, folder: &Path) {
-        let Some(plugins) = self.plugins.as_mut() else {
+        if let Some(plugins) = self.plugins.as_mut() {
+            plugins
+                .permission_prompts
+                .retain(|_, prompt| prompt.strong_count() != 0);
+            plugins.permission_prompts.remove(folder);
+        }
+        let Some(plugins) = self.plugins.as_ref() else {
             return;
         };
-        plugins
-            .permission_prompts
-            .retain(|_, prompt| prompt.strong_count() != 0);
-        plugins.permission_prompts.remove(folder);
-        let Some(plugin) = (plugins.catalog.as_ref())
-            .and_then(|catalog| catalog.plugins.iter().find(|p| p.folder == folder))
-            .filter(|plugin| plugin.development)
-        else {
+        let Some(plugin) = self.plugin_in(folder) else {
             return;
         };
         let Some(approval) = plugin.approval() else {
@@ -189,19 +184,36 @@ impl App {
         if status(plugin, &self.state, active, plugins.project.as_ref()) != PluginStatus::On {
             return;
         }
+        let name = plugin.name().to_owned();
+        self.notify_plugin_permissions(&name, approval, pending);
+    }
+
+    /// 用一条提示列出插件等待允许的权限，点「允许」即可授予全部这些权限。
+    pub(super) fn notify_plugin_permissions(
+        &mut self,
+        name: &str,
+        approval: PluginApproval,
+        pending: Vec<Permission>,
+    ) {
         let labels: Vec<String> = pending.iter().map(Permission::label).collect();
         let message = t!(
             "settings-plugin-new-permissions",
-            name = plugin.name(),
+            name = name,
             permissions = labels.join(t!("settings-list-separator"))
         );
+        let folder = approval.folder.clone();
         let request = Arc::new(PermissionPrompt {
             approval,
             added: pending,
         });
-        plugins
-            .permission_prompts
-            .insert(folder.to_owned(), Arc::downgrade(&request));
+        if let Some(plugins) = self.plugins.as_mut() {
+            plugins
+                .permission_prompts
+                .retain(|_, prompt| prompt.strong_count() != 0);
+            plugins
+                .permission_prompts
+                .insert(folder, Arc::downgrade(&request));
+        }
         let action = NoticeAction::GrantPluginPermissions(request);
         self.notify_with(NoticeKind::Warning, message, action);
     }

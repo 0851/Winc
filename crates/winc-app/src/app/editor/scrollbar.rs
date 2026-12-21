@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use cpui_render::Color;
 
 use super::*;
-use crate::layout::scrollbar_thumb;
+use winc_layout::DebugPane;
+use winc_layout::scrollbar_thumb;
 
 /// 滚动停止（或鼠标离开滚动条）后，滚动条保持完全显示的时长（取自调参）。
 const SCROLLBAR_HOLD: Duration = Duration::from_millis(800);
@@ -53,6 +54,14 @@ pub(crate) enum ScrollArea {
     GitPanel,
     /// 文件视图底部大纲的符号列表。
     Outline,
+    /// 调试面板的调用栈。
+    DebugStack,
+    /// 调试面板的变量。
+    DebugVariables,
+    /// 调试面板的输出。
+    DebugConsole,
+    /// 问题面板的列表。
+    Problems,
     /// Git 日志左侧的分支面板。
     LogBranches,
     /// 设置页的内容，包括快捷键列表。
@@ -91,7 +100,7 @@ pub(crate) enum ScrollArea {
 
 impl ScrollArea {
     /// 全部区域，遍历时用。浮在其他区域之上的选择面板和查找对话框排在前面，悬停时先匹配。
-    const ALL: [ScrollArea; 30] = [
+    const ALL: [ScrollArea; 34] = [
         ScrollArea::PluginInput,
         ScrollArea::Picker,
         ScrollArea::SearchResults,
@@ -106,6 +115,10 @@ impl ScrollArea {
         ScrollArea::CommitHistory,
         ScrollArea::GitPanel,
         ScrollArea::Outline,
+        ScrollArea::DebugStack,
+        ScrollArea::DebugVariables,
+        ScrollArea::DebugConsole,
+        ScrollArea::Problems,
         ScrollArea::LogBranches,
         ScrollArea::Settings,
         ScrollArea::SettingsNav,
@@ -152,6 +165,10 @@ impl ScrollArea {
             ScrollArea::MarkdownToc => Some(Scrollbar::MarkdownToc),
             ScrollArea::Table => Some(Scrollbar::Table),
             ScrollArea::TableHorizontal => Some(Scrollbar::TableHorizontal),
+            ScrollArea::DebugStack => Some(Scrollbar::Debug(DebugPane::Stack)),
+            ScrollArea::DebugVariables => Some(Scrollbar::Debug(DebugPane::Variables)),
+            ScrollArea::DebugConsole => Some(Scrollbar::Debug(DebugPane::Console)),
+            ScrollArea::Problems => Some(Scrollbar::Problems),
             ScrollArea::Suggest
             | ScrollArea::LspTip
             | ScrollArea::LspHint
@@ -241,11 +258,20 @@ pub(crate) const PANE_AREAS: [ScrollArea; 11] = [
 ];
 
 /// 各区域滚动条的显示状态，以及鼠标所在的滚动条。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Scrollbars {
     reveals: [Reveal; ScrollArea::ALL.len()],
     /// 鼠标所在的滚动条：位于某个区域靠右边缘（水平滚动条为下边缘）[`SCROLLBAR_HIT`] 的范围内。
     hovered: Option<ScrollArea>,
+}
+
+impl Default for Scrollbars {
+    fn default() -> Self {
+        Self {
+            reveals: std::array::from_fn(|_| Reveal::default()),
+            hovered: None,
+        }
+    }
 }
 
 impl Scrollbars {

@@ -26,10 +26,14 @@ const AUTO_SAVE_DELAY: Duration = Duration::from_secs(1);
 pub(crate) struct AutoSaveWatch {
     /// 上次检查时的焦点。
     focus: Option<Focus>,
-    /// 等待保存的文档（标识和版本号）和到期时刻；文档再被修改时重新计时。
-    due: Option<(Vec<(DocumentId, u64)>, Instant)>,
-    /// 上次保存时的文档和版本号。
+    /// 等待保存的文档（标识和版本号）；`due` 为 `None` 时仅保留已分配的容量供下次复用。
+    pending: Vec<(DocumentId, u64)>,
+    /// `pending` 到期保存的时刻；未排定时为 `None`。
+    due: Option<Instant>,
+    /// 上次尝试保存时的文档和版本号。
     tried: Vec<(DocumentId, u64)>,
+    /// 调用 [`App::auto_save`] 时复用的文档标识缓冲。
+    ids: Vec<DocumentId>,
 }
 
 /// 无法打开的文件在编辑区中给出的操作。
@@ -71,6 +75,8 @@ pub struct TabHit {
 /// 标签栏的滚动位置，以及绘制时记录的几何信息，供点击和滚轮使用。
 #[derive(Debug, Default)]
 pub struct TabBar {
+    /// 当前窗格的预览标签，见 [`App::preview_index`]。
+    pub(in crate::app) preview: Option<DocumentId>,
     /// 标签的可见范围；放不下全部标签时，右侧为新建按钮和「⌄」留出位置。
     pub view: Rect,
     /// 新建按钮的矩形。
@@ -152,6 +158,14 @@ impl TabBar {
     }
 }
 
+/// 新建标签的特殊打开来源：用于区分外部导航与调试器跳转打开的文件。
+pub(in crate::app) enum OpenOrigin {
+    /// 由语言服务器导航跳转到项目外打开。
+    Lsp(LspSource),
+    /// 由调试器停在调用栈帧时打开。
+    Debug,
+}
+
 impl App {
     /// 返回坐标 (`x`, `y`) 处的标签下标，以及该点是否在该标签的关闭按钮上。
     ///
@@ -198,7 +212,7 @@ impl App {
 
     /// 从窗口外（命令行、文件管理器、程序坞、拖入、「打开」面板）或最近列表打开了文件
     /// `path`：立即记入最近打开的文件。目录不记，设置中停用了记录最近打开的文件时也不记。
-    pub(in crate::app) fn note_opened_file(&mut self, path: &Path) {
+    pub(crate) fn note_opened_file(&mut self, path: &Path) {
         if !self.records_recent_files() {
             return;
         }
@@ -228,20 +242,22 @@ impl App {
         self.config.close_tab_on_double_click == Some(true)
     }
 
-    /// 返回预览标签的序号；未启用预览标签、预览标签已固定、已关闭或已修改时为 `None`。
+    /// 返回前台窗格中预览标签的序号；未启用预览标签、预览标签不在前台窗格、已固定、已关闭或已修改时
+    /// 为 `None`。
     ///
     /// 修改过（有可撤销或重做的修改）的预览标签成为普通标签，撤销修改后仍是普通标签。
     pub(crate) fn preview_index(&self) -> Option<usize> {
-        let id = self.preview_tab.filter(|_| self.preview_on_click())?;
-        let index = self.editor.index_of(id)?;
+        let id = self.tabs.preview.filter(|_| self.preview_on_click())?;
+        let index = self.tab_index(id)?;
         let doc = &self.editor.documents[index];
         (!doc.is_pinned() && !doc.history.has_changes()).then_some(index)
     }
 
     /// 第 `index` 个标签是预览标签时，使其成为普通标签。
     pub(in crate::app) fn keep_tab(&mut self, index: usize) {
-        if self.preview_index() == Some(index) {
-            self.preview_tab = None;
+        if let Some(tab) = self.editor.tabs().get(index)
+            && self.forget_preview_tab(tab.id)
+        {
             self.queue_recent_file(index);
             self.request_redraw();
         }
@@ -303,22 +319,6 @@ impl App {
         winc_backend::is_remote(path) || winc_backend::fs::exists(path)
     }
 
-    /// 终端输出中的路径 `path` 是否可以作为跳转的目标；`numbered` 表示它带有行号。
-    ///
-    /// 远端的路径查不到时不能把每个像路径的词都当作文件：只认打开的目录之内、带行号的位置
-    /// （编译器的报错）。
-    pub(in crate::app) fn terminal_target(&self, path: &Path, numbered: bool) -> bool {
-        if !winc_backend::is_remote(path) {
-            return winc_backend::fs::exists(path);
-        }
-        let inside = || {
-            self.editor
-                .root()
-                .is_some_and(|root| path.starts_with(root))
-        };
-        self.known_folder(path).is_some() || numbered && inside()
-    }
-
     /// 打开文件或目录 `path`；`preview` 为真时在预览标签中打开文件（见 [`Self::preview_path`]），
     /// `new` 为真时文件不存在则打开新文件（见 [`Self::open_path_or_new`]）。由插件页面打开的
     /// 文件在页面中打开（见 [`Self::open_in_file_page`]）。
@@ -351,14 +351,14 @@ impl App {
         preview: bool,
         new: bool,
         opened: Option<winc_editor::Opened>,
-        lsp_source: Option<LspSource>,
+        origin: Option<OpenOrigin>,
     ) {
         if self.is_folder(path) {
             self.open_folder(path);
             return;
         }
 
-        self.open_text_tab(preview, opened, lsp_source, |editor| {
+        self.open_text_tab(preview, opened, origin, |editor| {
             if new {
                 editor.open_tab_or_new(path)
             } else {
@@ -378,13 +378,13 @@ impl App {
         &mut self,
         preview: bool,
         opened: Option<winc_editor::Opened>,
-        lsp_source: Option<LspSource>,
+        origin: Option<OpenOrigin>,
         open: impl FnOnce(&mut Editor) -> usize,
     ) {
-        let replace = self.preview_index();
+        let replace = self.preview_index().map(|at| self.editor.documents[at].id);
         if replace.is_none()
-            && let Some(id) = self.preview_tab.take()
-            && let Some(index) = self.editor.index_of(id)
+            && let Some(id) = self.tabs.preview.take()
+            && let Some(index) = self.tab_index(id)
             && self.editor.documents[index].history.has_changes()
         {
             self.queue_recent_file(index);
@@ -396,23 +396,24 @@ impl App {
         let id = self.editor.documents[index].id;
         let pinned = self.editor.documents[index].is_pinned();
         let added = self.editor.tab_count() > count;
-        if added && let Some(source) = lsp_source {
-            self.record_lsp_origin(id, source);
+        if added && let Some(origin) = origin {
+            match origin {
+                OpenOrigin::Lsp(source) => self.record_lsp_origin(id, source),
+                OpenOrigin::Debug => self.debug.record_opened(id),
+            }
         }
         // 从别的窗格带入固定标签时，原标签的下标可能已经改变。
-        if added && let Some(old) = startup.and_then(|old| self.editor.index_of(old)) {
-            self.replace_preview_tab(old, index);
+        if added {
+            let old = startup.or(replace.filter(|_| preview && !pinned));
+            if let Some(old) = old.and_then(|old| self.tab_index(old)) {
+                self.replace_preview_tab(old, index);
+            }
         }
         if !preview || pinned {
             // 以其他方式打开预览标签中的文件时，该标签成为普通标签。
-            if self.preview_tab == Some(id) {
-                self.preview_tab = None;
-            }
+            self.forget_preview_tab(id);
         } else if added {
-            if let Some(old) = replace {
-                self.replace_preview_tab(old, index);
-            }
-            self.preview_tab = Some(id);
+            self.tabs.preview = Some(id);
         }
         if let Some(opened) = opened
             && let Some(job) = self.editor.active.and_then(|at| self.editor.begin_load(at))
@@ -490,6 +491,7 @@ impl App {
         self.editor.moved_to(from, destination);
         let to = destination.path.as_path();
         self.page_files_moved(from, to);
+        self.debug_paths_moved(from, to);
         self.lsp_documents_changed();
         let relocate = |path: &mut PathBuf| {
             if let Ok(rest) = path.strip_prefix(from) {
@@ -1072,37 +1074,84 @@ impl App {
         let watch = &mut self.auto_save_watch;
         if self.config.auto_save != Some(AutoSave::AfterDelay) {
             watch.due = None;
+            watch.pending.clear();
             return None;
         }
-        let dirty: Vec<(DocumentId, u64)> = (self.editor.documents.iter())
+        let mut dirty = self
+            .editor
+            .documents
+            .iter()
             .filter(|doc| doc.is_dirty() && !doc.in_conflict())
             .map(|doc| (doc.id, doc.revision))
-            .collect();
-        // 保存过而没有保存成功的（只读、已删除、没有路径）不每隔一段时间重试，再修改后再保存。
-        if dirty.is_empty() || dirty == watch.tried {
+            .peekable();
+        if dirty.peek().is_none() {
             watch.due = None;
+            watch.pending.clear();
             return None;
         }
-        match &watch.due {
-            Some((seen, at)) if *seen == dirty && now < *at => Some(*at),
-            Some((seen, _)) if *seen == dirty => {
-                let ids: Vec<DocumentId> = dirty.iter().map(|&(id, _)| id).collect();
-                watch.due = None;
-                watch.tried = dirty;
-                self.auto_save(&ids);
-                None
+        // 等待期间与上次检查比较；保存尝试后与已尝试的版本比较，未变化时无需重写列表。
+        let previous = if watch.due.is_some() {
+            &watch.pending
+        } else {
+            &watch.tried
+        };
+        if dirty.clone().eq(previous.iter().copied()) {
+            let at = watch.due?;
+            if now < at {
+                return Some(at);
             }
-            _ => {
-                let at = now + AUTO_SAVE_DELAY;
-                watch.due = Some((dirty, at));
-                Some(at)
-            }
+            watch.due = None;
+            std::mem::swap(&mut watch.tried, &mut watch.pending);
+            watch.pending.clear();
+            let mut ids = std::mem::take(&mut watch.ids);
+            ids.clear();
+            ids.extend(watch.tried.iter().map(|&(id, _)| id));
+            self.auto_save(&ids);
+            ids.clear();
+            self.auto_save_watch.ids = ids;
+            return None;
         }
+        watch.pending.clear();
+        watch.pending.extend(dirty);
+        // 文档集合可能变回上次保存失败时的样子，不重复尝试。
+        if watch.pending == watch.tried {
+            watch.due = None;
+            watch.pending.clear();
+            return None;
+        }
+        let at = now + AUTO_SAVE_DELAY;
+        watch.due = Some(at);
+        Some(at)
+    }
+
+    /// 开启「自动保存」时，在窗口失去焦点后保存所有有修改的文档。
+    pub(in crate::app) fn auto_save_all(&mut self) {
+        if self.config.auto_save.unwrap_or_default() == AutoSave::Off {
+            return;
+        }
+        let mut ids = std::mem::take(&mut self.auto_save_watch.ids);
+        ids.clear();
+        ids.extend(
+            self.editor
+                .documents
+                .iter()
+                .filter(|doc| doc.is_dirty())
+                .map(|doc| doc.id),
+        );
+        if !ids.is_empty() {
+            self.auto_save(&ids);
+        }
+        ids.clear();
+        self.auto_save_watch.ids = ids;
     }
 
     /// 开启「自动保存」时，在切换离开之前保存当前文档。
     pub(in crate::app) fn auto_save_active(&mut self) {
-        if let Some(id) = self.editor.active().map(|d| d.id) {
+        if let Some(id) = self
+            .diff_navigation_doc()
+            .or_else(|| self.editor.active())
+            .map(|d| d.id)
+        {
             self.auto_save(&[id]);
         }
     }
@@ -1148,7 +1197,7 @@ impl App {
             if candidate && doc.deleted_on_disk() {
                 if self.deleted_told.insert(id) {
                     let name = doc.name().into_owned();
-                    let message = match crate::keymap::shortcut(crate::keymap::Action::Save) {
+                    let message = match winc_keymap::shortcut(winc_keymap::Action::Save) {
                         Some(key) => t!("workspace-deleted-on-disk-key", name = name, key = key),
                         None => t!("workspace-deleted-on-disk", name = name),
                     };
@@ -1330,6 +1379,7 @@ impl App {
                 }
             }
         }
+        let old_path = saved_as.then(|| doc.path.clone()).flatten();
         let result = if user_config {
             doc.save_private(to)
         } else {
@@ -1344,6 +1394,11 @@ impl App {
             Ok(()) => {
                 if !quiet {
                     self.flash(t!("workspace-saved", name = name));
+                }
+                if let Some(old) = old_path.as_deref()
+                    && self.editor.document(id).and_then(|d| d.path.as_deref()) != Some(old)
+                {
+                    self.clear_session_breakpoints(old);
                 }
                 self.document_written(id, saved_as, other.map(|(id, _)| id));
                 true
@@ -1374,11 +1429,13 @@ impl App {
             return;
         };
         self.blame_saved(id);
+        self.git_document_saved(id);
         self.latex_saved(id);
         let lost_origin = saved_as && self.forget_saved_lsp_origin(id);
         self.lsp_saved(id);
         self.code_document_saved(id, revision, None);
         self.run_file_saved(id);
+        self.send_breakpoints(id);
         self.exclude_file_saved(id);
         if let Some(snapshot) = self.config_snapshot(id) {
             self.config_checked(id, snapshot.check(), true)
@@ -1444,6 +1501,7 @@ impl App {
         // `.git` 在监视范围内时分支、储藏的变化已由监视报告，只补查一次工作区状态；否则（打开的
         // 是仓库中的子目录、工作树或子模块，或没有监视）连同分支、储藏一起重读。
         if self.git_watched() {
+            self.git.others_wanted = true;
             self.git_refresh_status();
         } else {
             self.git_refresh();

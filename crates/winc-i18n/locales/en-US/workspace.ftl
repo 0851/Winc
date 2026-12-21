@@ -98,6 +98,12 @@ workspace-open-folder-where-detail = Opening it in this window closes “{ $curr
 workspace-open-folder-this-window = This Window
 workspace-open-folder-new-window = New Window
 workspace-open-folder-attach = Add to This Project
+workspace-move-untitled = { $count ->
+        [one] Do you want to move the untitled document into “{ $name }”?
+       *[other] Do you want to move the { $count } untitled documents into “{ $name }”?
+    }
+workspace-move-untitled-detail = If you don’t move them, “{ $name }” opens in a new window and they stay in this window.
+workspace-move-untitled-move = Move
 
 ## Start page
 
@@ -262,6 +268,8 @@ workspace-stash-title = Stash Changes
 workspace-stash-placeholder = Message (optional)
 workspace-stash-hint = Includes untracked files · { common-key-enter } Stash
 workspace-picker-remote-hosts-placeholder = Select a host, or type user@host or host:folder
+workspace-picker-remote-containers-placeholder = Filter containers by name or image…
+workspace-picker-remote-terminal-placeholder = Select a host, or type user@host
 workspace-picker-remote-folders-placeholder = Type to filter folders, / to enter; paths work too
 workspace-picker-remote-connected = Connected
 workspace-picker-remote-connect = Connect to { $host }
@@ -306,11 +314,22 @@ workspace-remote-dialog-missing-key = Key file not found
 workspace-remote-dialog-connect = Connect
 workspace-remote-dialog-connecting = Connecting…
 workspace-remote-dialog-preparing = Preparing Server…
+workspace-remote-dialog-downloading = Downloading Server ({ $percent }%)…
 workspace-remote-dialog-installing = Installing Server…
 workspace-remote-dialog-starting = Starting Server…
 workspace-remote-dialog-invalid-host = Invalid host name
 workspace-remote-dialog-invalid-port = Invalid port
+workspace-remote-connection-failed = SSH connection failed
+workspace-remote-key-permissions = SSH ignored the key due to open permissions.
+workspace-remote-publickey-failed = Public key rejected. Check username and key.
+workspace-remote-auth-failed = SSH authentication failed.
+workspace-remote-host-key-changed = Host key changed. Verify the host first.
+workspace-remote-host-key-failed = Host key verification failed.
 workspace-picker-remote-new = New Host…
+workspace-picker-remote-containers = Docker Containers…
+workspace-picker-remote-containers-on = Containers on { $host }…
+workspace-picker-remote-no-containers = No running containers
+workspace-picker-remote-no-matching-containers = No matching containers
 workspace-remote-menu = Connect to SSH Host…
 workspace-remote-submenu = Connect to SSH Host
 workspace-remote-other = Other Host…
@@ -319,6 +338,9 @@ workspace-start-remote = Connect to SSH Host
 workspace-remote-status-connected = SSH: { $host }
 workspace-remote-status-lost = SSH: { $host } (disconnected)
 workspace-remote-status-stalled = SSH: { $host } (not responding)
+workspace-remote-container-connected = Docker: { $host }
+workspace-remote-container-lost = Docker: { $host } (disconnected)
+workspace-remote-container-stalled = Docker: { $host } (not responding)
 workspace-port-forward = Forward a Port…
 workspace-port-open = Open in Browser
 workspace-port-copy = Copy Local Address
@@ -343,13 +365,32 @@ workspace-port-stopped = Stopped forwarding { $remote }
 workspace-port-forgotten = { $remote } is no longer remembered for { $host }
 workspace-remote-connecting = Connecting to { $host }…
 workspace-remote-preparing = Preparing the server for { $host }…
+workspace-remote-downloading = Downloading the server for { $host } ({ $percent }%)…
 workspace-remote-installing = Installing the server program on { $host }…
 workspace-remote-starting = Starting the server program on { $host }…
 workspace-remote-canceled = Connection canceled
 workspace-remote-failed = Couldn’t connect to { $host }: { $error }
 workspace-remote-not-project = “{ $name }” isn’t a folder or project file
 workspace-remote-no-server = the installation is missing the remote server program; reinstall Winc
-workspace-remote-server-offline = Cannot get the remote server program: { $reason }. On a computer with internet access, download { $url }, rename it to { $name } and put it in { $dir }, then connect again.
+workspace-remote-server-offline =
+    Couldn’t download remote server: { $reason }
+    URL: { $url }
+    Manual install: download the file above and click “Import…” to select it, or rename it to { $name } and place it in { $dir }.
+workspace-remote-download-notice = Couldn’t download remote server: { $reason }
+workspace-remote-error-proxy = Unable to connect to proxy
+workspace-remote-error-proxy-auth = Proxy authentication failed
+workspace-remote-error-timeout = Download timed out
+workspace-remote-error-network = Unable to reach download server
+workspace-remote-error-certificate = TLS certificate verification failed
+workspace-remote-error-not-found = Server package not found (HTTP 404)
+workspace-remote-error-rate-limited = Download request rate-limited (HTTP 403/429)
+workspace-remote-error-checksum = SHA-256 verification failed
+workspace-remote-import-action = Import…
+workspace-remote-import-choose = Select Remote Server Binary
+workspace-remote-import-ok = Imported { $system } remote server. Reconnecting…
+workspace-remote-import-mismatch = File doesn’t match the { $system } remote server (check version and architecture)
+workspace-remote-import-read-failed = Couldn’t read file: { $error }
+workspace-remote-import-write-failed = Couldn’t save to cache: { $error }
 workspace-remote-unsupported-system = the host’s system ({ $system }) is not supported
 workspace-remote-install-timed-out = installing the server program timed out
 workspace-remote-download-failed = Couldn’t download the server: { $error }
@@ -367,9 +408,6 @@ workspace-release-notes-updated = Winc was updated to { $version }
 workspace-rename-branch-title = Rename Branch
 workspace-rename-branch-placeholder = Branch name
 workspace-rename-branch-hint = { common-key-enter } Rename
-workspace-tag-title = New Tag
-workspace-tag-placeholder = Tag name
-workspace-tag-hint = From { $commit } · { common-key-enter } Create
 
 ## Quick open
 
@@ -432,6 +470,7 @@ workspace-picker-recently-used = Recently used
 workspace-picker-symbols-too-large = File too large to list symbols
 workspace-picker-no-symbols = No symbols found in this file
 workspace-picker-no-matching-symbols = No matching symbols
+workspace-picker-no-workspace-symbols = No running language server offers workspace symbols
 workspace-picker-folders-placeholder = Search by name or path…
 workspace-picker-languages-placeholder = Select a language…
 workspace-picker-wsl-placeholder = Select a WSL distribution…
@@ -570,6 +609,8 @@ workspace-add-folder-failed = Couldn’t add “{ $name }”: { $error }
 workspace-add-folder-skipped = These folders are no longer available and were not restored: { $names }
 workspace-project-saved = Saved project “{ $name }”
 workspace-project-files = Project Files
+workspace-project-icon-images = Image Files
+workspace-project-icon-change-failed = Couldn’t change the project icon: { $error }
 workspace-project-unsaved = Unsaved
 workspace-recent-project-tag = Project
 workspace-recent-project = { $name } (Project)
@@ -611,10 +652,11 @@ workspace-save-admin-failed = Writing as administrator failed
 workspace-save-admin-unavailable = Can’t ask for administrator rights: no authorization agent (pkexec) is available
 workspace-save-admin-prompt = Winc wants to save “{ $name }” as administrator.
 workspace-saved = Saved { $name }
-workspace-move-saving-one = “{ $name }” is still saving and wasn’t moved to the new window
+workspace-move-already-open = The other window already has { $names } open. These tabs stayed here.
+workspace-move-saving-one = “{ $name }” is still saving and wasn’t moved
 workspace-move-saving-many = { $count ->
-        [one] { $count } file is still saving and wasn’t moved to the new window
-       *[other] { $count } files are still saving and weren’t moved to the new window
+        [one] { $count } file is still saving and wasn’t moved
+       *[other] { $count } files are still saving and weren’t moved
     }
 workspace-drop-to-open = Drag a file or folder into the window to open it
 workspace-picker-unavailable = No file chooser is available. Install xdg-desktop-portal with a backend for your desktop, such as xdg-desktop-portal-gtk, or drag files into the window to open them
@@ -643,6 +685,8 @@ workspace-close-save-many = { $count ->
     }
 workspace-close-save-all = Save All
 workspace-close-dont-save = Don’t Save
+workspace-close-keep-untitled = Keep Untitled
+workspace-close-keep-detail = Keep Untitled leaves the untitled documents open outside the folder.
 workspace-reopen-tab-none = No closed tabs to reopen
 
 ## Notices and window

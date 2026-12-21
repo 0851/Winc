@@ -12,11 +12,11 @@ use crate::app::Hover;
 use crate::app::animation::CaretTarget;
 use crate::app::preview::markdown::drag;
 use crate::app::preview::markdown::resize::ImageAt;
-use crate::app::preview::markdown::{ImageSlot, TableBar, TocTarget};
+use crate::app::preview::markdown::{ImageSlot, TableBar};
 use crate::app::{App, Focus, ScrollArea};
 use crate::icons;
-use crate::theme::{PROSE_FONT, Palette};
 use crate::view::preview::typeset_items::draw_check;
+use winc_theme::{PROSE_FONT, Palette};
 
 mod code_buttons;
 mod layout;
@@ -40,7 +40,7 @@ use overlay::{caret_bar, draw_heading_folds, draw_source_numbers, room_below};
 use winc_typeset::Item;
 
 use crate::app::preview::markdown::laid::*;
-use crate::layout::drawn_scroll;
+use winc_layout::drawn_scroll;
 
 /// 为这一帧登记 `items` 中的图片：被拖动的块原位置不绘制，浮动卡片仍使用图片的像素。
 fn note_images(
@@ -172,13 +172,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let fit = app.config.markdown_fit_tables == Some(true);
     let bleed = match !fit && has_tables(&parsed) {
         true => {
-            let floor = match (numbers > 0.0 || handles, pinned) {
-                (true, _) => left,
-                (false, true) => pushed.min(left),
-                (false, false) => area.x + pad,
+            let left_bleed = if numbers > 0.0 || handles || pinned {
+                0.0
+            } else {
+                (left - (area.x + pad)).max(0.0)
             };
-            let right = area.right() - pad - (left + width);
-            ((left - floor).max(0.0), right.max(0.0))
+            let right = (area.right() - pad - (left + width)).max(0.0);
+            (left_bleed, right)
         }
         false => (0.0, 0.0),
     };
@@ -254,7 +254,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     app.preview.markdown.height = laid.height + pad * 2.0;
     // 可编辑的预览与编辑区相同：内容高于一屏时，最后一行下方可以滚出一段空白。
     if app.markdown_live() && app.preview.markdown.height > area.h {
-        app.preview.markdown.height += area.h * crate::layout::OVERSCROLL;
+        app.preview.markdown.height += area.h * winc_layout::OVERSCROLL;
     }
     keep_caret_still(app, still, &laid);
     app.preview.markdown.layout = Some(laid);
@@ -405,7 +405,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             continue;
         }
         let opacity = match focused {
-            Some(b) if b != i => crate::theme::FOCUS_DIM,
+            Some(b) if b != i => winc_theme::FOCUS_DIM,
             _ => 1.0,
         };
         let offset = |i: usize| {
@@ -508,6 +508,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 let r = Rect::new(left + x + x0, y0, width, h);
                                 frame.rect_clipped(r, 2.0, color, area);
                             };
+                            if let Some((a, b)) = selection {
+                                mark(a, b, p.selection, false);
+                            }
                             if let Some((search, current)) = matches {
                                 for &(a, b) in search.matches_in(from, to) {
                                     let color = if current == Some((a, b)) {
@@ -518,11 +521,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                     mark(a, b, color, a == b);
                                 }
                             }
-                            if let Some((a, b)) = selection {
-                                mark(a, b, p.selection, false);
-                            }
                             let start = laid.ranges.get(i).map_or(0, |r| r.start);
                             let local = |s: usize| span.chars_before(text, s.saturating_sub(start));
+                            if span.source.is_some() {
+                                for (a, b) in live_marks.into_iter().flatten() {
+                                    if a < b {
+                                        mark(from + local(a), from + local(b), p.selection, false);
+                                    }
+                                }
+                            }
                             if let Some((rope, current)) = live_matches
                                 && let Some(first) = span.source_of(text, 0)
                                 && let Some(last) = span.source_of(text, span.advances.len())
@@ -542,13 +549,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                         color,
                                         a == b,
                                     );
-                                }
-                            }
-                            if span.source.is_some() {
-                                for (a, b) in live_marks.into_iter().flatten() {
-                                    if a < b {
-                                        mark(from + local(a), from + local(b), p.selection, false);
-                                    }
                                 }
                             }
                         }
@@ -985,7 +985,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let owner = app.editor.active().map_or(0, |doc| doc.id.0);
     let content = app.preview.markdown.height;
     if let Some(rows) = app.markdown_find_marks() {
-        use crate::layout::{MARK_LANE, Ruler};
+        use winc_layout::{MARK_LANE, Ruler};
         let ruler = Ruler::new(area, content.round() as usize);
         ruler.runs(frame, MARK_LANE, rows.iter().copied(), p.search_current);
     }
@@ -1041,7 +1041,7 @@ const TOC_BAR: f32 = 1.5;
 /// 取自调参：指示条在正文旁不抢眼，仍看得出各节的位置；鼠标移入后过渡到 1。
 const TOC_REST: f32 = 0.5;
 /// 标题列表一行的高度（逻辑像素）：与菜单和文件树的行（`TREE_ROW`）同高，标题之间不显得拥挤。
-const TOC_ROW: f32 = crate::theme::TREE_ROW;
+const TOC_ROW: f32 = winc_theme::TREE_ROW;
 /// 点过的标题在正文里铺的底色的圆角半径（逻辑像素）：底色与正文同宽，圆角取小，比列表行的
 /// 圆角（`RADIUS_ROW`）小，整行看起来不像一个按钮。
 const TOC_FLASH_RADIUS: f32 = 3.0;

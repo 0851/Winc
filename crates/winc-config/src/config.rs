@@ -9,7 +9,7 @@ use completion::Hint;
 mod display;
 mod edit;
 mod fields;
-pub use edit::{move_server_options, server_settings_span};
+pub use edit::{Backup, Saved, move_server_options, server_settings_span};
 mod plugins;
 mod proxy;
 mod remote_host;
@@ -65,6 +65,9 @@ pub struct Config {
     pub editor_font_weight: Option<u16>,
     /// 字体支持时把 `->`、`===` 等相邻的符号画成连写的字形，默认为否。
     pub editor_font_ligatures: Option<bool>,
+    /// 编辑区等宽文字启用的 OpenType 字体特性（如 `ss01, zero, -calt, cv01=2`）；
+    /// 终端未设置 `terminal.fontFeatures` 时同样继承此设置。
+    pub editor_font_features: Option<String>,
     /// 代码注释是否使用斜体，默认为是。
     pub editor_italic_comments: Option<bool>,
     /// 按住 Ctrl（macOS 为 ⌘）滚动滚轮时是否缩放编辑区、终端、Markdown 预览、PDF 和图片，
@@ -158,7 +161,7 @@ pub struct Config {
     /// 已经打开了目录的窗口里再打开另一个目录时，`true` 在新窗口打开，`false` 在此窗口打开
     /// （替换当前目录）；没写时每次询问。
     ///
-    /// 提示框上勾选「不再询问」后写入当时的选择。
+    /// 提示框上勾选「不再询问」后写入当时的选择，可在设置中修改或恢复为每次询问。
     pub open_folder_in_new_window: Option<bool>,
     /// 从窗口外（系统、命令行、「打开」面板）打开不在任何窗口目录中的文件时，是否不加入当前
     /// 窗口，改在没有打开目录的窗口或新窗口中打开，默认为否。在某个窗口目录中的文件总是在该窗口
@@ -198,8 +201,10 @@ pub struct Config {
     pub render_control_characters: Option<bool>,
     /// 在错误和警告所在行的行尾显示说明，并为该行铺一层浅色，默认为否。
     pub inline_diagnostics: Option<bool>,
-    /// 悬停说明和诊断卡片优先放在所在行的上方，上方放不下时放在下方，默认为否。
+    /// 悬停卡片优先放在所在行的上方，上方放不下时放在下方，默认为否。
     pub hover_above: Option<bool>,
+    /// 指针停在图片路径上时预览本地或工作区中的图片，默认为否。
+    pub preview_images_on_hover: Option<bool>,
     /// 在颜色字面量（`#rrggbb`、`rgb()`、`hsl()` 等）之前显示该颜色的色块，默认为是。
     pub color_decorators: Option<bool>,
     /// 显示长行参考线的列：每一项 N 在第 N 列之后（距行首 N 个字符宽处）画一条竖线；为空时不显示。
@@ -221,19 +226,21 @@ pub struct Config {
     pub highlight_active_bracket_pair: Option<bool>,
     /// 差异单栏显示：新旧内容上下排列，默认为否（左右并排）。
     pub diff_inline: Option<bool>,
-    /// 差异中较长的未更改内容折叠为一行，默认为是；关闭后差异打开时就是全部展开的。
+    /// 差异中较长的未更改内容折叠为一行，默认为是，关闭后差异打开时就是全部展开的。
     pub diff_collapse_unchanged: Option<bool>,
     /// 差异按缩进启发式切分纯新增/纯删除，默认为是（与 `git diff --indent-heuristic` 一致）。
     pub diff_indent_heuristic: Option<bool>,
-    /// 在行号栏显示行号，默认为是；关闭后折叠箭头、书签和改动标记仍然显示。
+    /// 在行号栏显示行号，默认为是，关闭后折叠箭头、书签和改动标记仍然显示。
     pub line_numbers: Option<bool>,
     /// 显示窗口底部的状态栏，默认为是。
     pub status_bar: Option<bool>,
-    /// 编辑器的标签按文件名加宽、显示完整的文件名，默认为是；关闭后标签有最大宽度，过长的文件名
+    /// 编辑器的标签按文件名加宽、显示完整的文件名，默认为是，关闭后标签有最大宽度，过长的文件名
     /// 截短。
     pub full_tab_names: Option<bool>,
     /// 双击编辑器的标签时关闭该标签，不再用于保留预览标签，默认为否。
     pub close_tab_on_double_click: Option<bool>,
+    /// 单击当前标签时开始重命名其文件，默认为是，关闭后仍可在标签菜单中选择「重命名…」。
+    pub rename_on_tab_click: Option<bool>,
     /// 双击标签栏的空白处时新建未命名文件，默认为否；为否时与标题栏的其余空白处一样，按系统
     /// 设置缩放或最小化窗口。
     pub new_file_on_double_click: Option<bool>,
@@ -274,8 +281,7 @@ pub struct Config {
     /// Markdown 预览中文件开头的 front matter 是否排成一键一行的两列表，默认为否：键作表头、值在
     /// 第二行。
     pub markdown_front_vertical: Option<bool>,
-    /// Markdown 预览左侧是否显示标题目录（每个标题一条横线，鼠标停留时展开为标题列表），默认
-    /// 为是。
+    /// Markdown 预览左侧是否显示标题目录（每个标题一条横线，鼠标停留时展开为标题列表），默认为是。
     pub markdown_outline: Option<bool>,
     /// Markdown 预览是否为标题显示层级编号（1、1.1、1.1.1），默认为否：标题、标题目录和
     /// `[TOC]` 目录中显示，原文不变。
@@ -307,10 +313,9 @@ pub struct Config {
     pub update_auto_check: Option<bool>,
     /// 在文件树里拖动文件或目录时是否先确认，默认为是。
     ///
-    /// 提示框上勾选「不再询问」后写成 `false`。
+    /// 提示框上勾选「不再询问」后写成 `false`，可在设置中重新打开。
     pub confirm_drag_and_drop: Option<bool>,
-    /// 文件树、Git 改动列表和历史提交的文件列表是否把连续的单子目录合并显示为一行；未设置时
-    /// 合并。
+    /// 文件树、Git 改动列表和历史提交的文件列表是否把连续的单子目录合并显示为一行；未设置时合并。
     pub compact_folders: Option<bool>,
     /// 在文件树中单击文件时是否在预览标签中打开；未设置时为否。
     pub preview_on_click: Option<bool>,
@@ -372,10 +377,17 @@ pub struct Config {
     ///
     /// 可用范围同 [`Config::EDITOR_SIZE_RANGE`]。
     pub terminal_size: Option<f32>,
+    /// 终端行高与字号之比；未设置时为 20/13，即 13 号字配 20 像素的行高。
+    ///
+    /// 行高为字号乘该值后取整到整像素。可用范围同 [`Config::LINE_HEIGHT_RANGE`]。
+    pub terminal_line_height: Option<f32>,
     /// 终端文字的字重；未设置时跟随编辑区字重（[`Config::editor_font_weight`]）。
     ///
     /// 可用范围见 [`Config::FONT_WEIGHT_RANGE`]。
     pub terminal_font_weight: Option<u16>,
+    /// 终端文字启用的 OpenType 字体特性（写法同 [`Config::editor_font_features`]）；
+    /// 未设置时跟随编辑区字体特性。
+    pub terminal_font_features: Option<String>,
     /// 程序未指定时使用的终端光标形状，默认为方块。
     pub terminal_cursor_style: Option<CursorStyle>,
     /// 终端的外观配色（`auto` 跟随主题、`light` 浅色、`dark` 深色），默认跟随主题。
@@ -467,6 +479,10 @@ pub struct Config {
     pub system_proxy: Option<bool>,
     /// 联网命令使用的自定义代理地址。无效地址只保留供修改，不用于联网。
     pub network_proxy: Option<String>,
+    /// 用户自己的 `git` 命令是否使用代理设置，默认为是，关闭时这些命令不设代理。
+    pub network_proxy_git: Option<bool>,
+    /// 提交信息的 AI 请求是否使用代理设置，默认为是。
+    pub network_proxy_ai: Option<bool>,
     /// 是否在光标所在行的末尾淡淡地显示最后修改这一行的作者、时间和提交说明，默认为是。
     pub git_inline_blame: Option<bool>,
     /// 是否在提交视图的更改下方列出最近的提交和提交图，默认为否。
@@ -557,6 +573,10 @@ pub struct Config {
     pub lsp_enabled: Option<bool>,
     /// 是否启用插件模块，默认为否。
     pub plugins_enabled: Option<bool>,
+    /// 是否启用调试模块，默认为否。调试在终端中运行程序，须同时启用终端模块。
+    pub debug_enabled: Option<bool>,
+    /// 各调试适配器在本机的命令，键是调试配置中 `type` 的值。
+    pub debug_adapters: BTreeMap<String, String>,
     /// 插件是否启用，按插件标识保存。项目中的值只在当前项目生效。
     pub plugins_active: BTreeMap<String, bool>,
     /// 插件设置的用户值，按插件和设置标识保存。
@@ -570,6 +590,8 @@ pub struct Config {
     pub lsp_auto_start: Option<bool>,
     /// 是否显示语言服务器的内联提示（类型、参数名等），默认为是。
     pub lsp_inlay_hints: Option<bool>,
+    /// 是否在状态栏显示问题面板的开关，默认为否。
+    pub lsp_problems: Option<bool>,
     /// 语言服务器初始化握手的最长等待秒数，默认 15 秒，范围见
     /// [`Config::LSP_INITIALIZE_TIMEOUT_RANGE`]。
     pub lsp_initialize_timeout: Option<u64>,
@@ -582,6 +604,8 @@ pub struct Config {
     pub lsp_select: BTreeMap<String, String>,
     /// 各语言服务器的设置，键是服务器的程序名（不含扩展名，如 `rust-analyzer`）。
     pub lsp_servers: BTreeMap<String, LspServer>,
+    /// 窗口的标识色（`window.color`，只在项目配置中读取），用 `0xRRGGBB` 保存。
+    pub window_color: Option<u32>,
 }
 
 /// 一个语言服务器的设置（`lsp.servers` 中的一项）。内容按服务器自己的文档书写，原样交给服务器。
@@ -936,7 +960,7 @@ pub struct VimMapping {
     pub mode: VimMapMode,
     /// 左侧的按键，按键记法。
     pub keys: String,
-    /// 右侧：按键记法，或命令的英文名。
+    /// 右侧：按键记法，或命令的英文名或界面上的名称。
     pub to: String,
 }
 
@@ -1445,26 +1469,6 @@ impl Config {
         }
         Ok(Saved { config, backup })
     }
-}
-
-/// [`Config::save_to`] 的结果。
-#[derive(Debug, PartialEq)]
-pub struct Saved {
-    /// 写入后文件中的配置：修改过的项是新值，其余项取自文件，可能刚在其他位置被手动修改过。
-    ///
-    /// 调用方改用写入后的配置，并以它作为下次写回时的 `base`。
-    pub config: Config,
-    /// 写入前另存的原文件：位置和原因；没有另存时为 `None`。
-    pub backup: Option<Backup>,
-}
-
-/// 写回之前另存的原文件（同目录下的 `config.json.bak`）。
-#[derive(Debug, PartialEq)]
-pub struct Backup {
-    /// 另存的位置。
-    pub path: PathBuf,
-    /// 原文件可以解析且含有注释时为真，普通保存会丢失注释。原文件无法解析时为假。
-    pub comments: bool,
 }
 
 /// 返回用户级配置文件的路径；无法确定用户目录时返回 `None`。

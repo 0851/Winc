@@ -1,7 +1,7 @@
 //! 标签条和折叠面板标题的绘制。标题记入命中范围，点击时切换打开的子节点。
 
 use super::*;
-use crate::layout::{TAB_H, TAB_PAD, TabTitle};
+use crate::plugin_page::{TAB_H, TAB_PAD, TabTitle};
 
 /// 标签条上打开的标题下方强调线的粗细（逻辑像素）。
 const UNDERLINE: f32 = 2.0;

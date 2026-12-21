@@ -1,4 +1,6 @@
-//! 按文档探测语言服务器并处理后台查找结果。
+//! 按文档和项目配置查找语言服务器，处理后台探测结果及回退。
+
+use crate::app::plugins::requires::{missing_text, server_missing};
 
 use super::*;
 
@@ -412,5 +414,24 @@ impl App {
         if let Some(wake) = notice {
             self.lsp_failure(wake, None);
         }
+    }
+
+    /// 只为仍有有效查找结果的文档显示和接受启用提示。
+    pub(super) fn lsp_offer_target(&self, key: &ServerKey) -> Option<DocumentId> {
+        let eligible = |doc: &Document| {
+            self.lsp
+                .project_servers(doc.id)
+                .any(|candidate| candidate == key)
+                && self
+                    .lsp
+                    .probes
+                    .get(&doc.id)
+                    .is_some_and(|probe| self.current_lsp_probe(probe))
+        };
+        self.editor
+            .active()
+            .filter(|doc| eligible(doc))
+            .or_else(|| self.editor.documents.iter().find(|doc| eligible(doc)))
+            .map(|doc| doc.id)
     }
 }

@@ -1,4 +1,6 @@
-//! 主题和文件图标的选择网格与缩略图。
+//! 设置中的主题与图标网格及配色缩略图。
+
+use winc_layout::{ICON_MARGIN, icon_thumb, icon_tile, theme_thumb, theme_tile};
 
 use super::*;
 
@@ -53,7 +55,7 @@ pub(super) fn draw_theme_grid(app: &App, frame: &mut Frame<'_>, row: &SettingRow
     let p = &*app.palette;
     let dark = row.setting == Setting::DarkTheme;
     let chosen = app.theme_slot(dark);
-    for (i, theme) in app.themes.list(dark).iter().enumerate() {
+    for (i, theme) in app.appearance.themes.list(dark).iter().enumerate() {
         let tile = theme_tile(row.control, i);
         if tile.inset(-2.5, -2.5).intersect(clip).h <= 0.0 {
             continue;
@@ -102,7 +104,7 @@ pub(super) fn draw_icon_grid(app: &mut App, frame: &mut Frame<'_>, row: &Setting
             frame,
             tile,
             thumb,
-            crate::layout::app_icon_label(icon),
+            winc_layout::app_icon_label(icon),
             selected,
             clip,
         );

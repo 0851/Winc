@@ -249,6 +249,13 @@ impl Vim {
         self.visual.map(|visual| visual.kind)
     }
 
+    /// 行选择中光标所在的字符位置。选区覆盖折叠块时，范围端点可以在光标所在行之外。
+    pub fn linewise_caret(&self) -> Option<usize> {
+        self.visual
+            .filter(|visual| visual.kind == VisualKind::Line)
+            .map(|visual| visual.cursor)
+    }
+
     /// 是否已输入操作符、正在等待动作。
     pub fn is_operator_pending(&self) -> bool {
         self.parser.is_operator_pending()
@@ -674,6 +681,8 @@ impl Vim {
                     _ => {
                         let first = text::line_of(text, low);
                         let last = text::line_of(text, high);
+                        // 两端落在已折叠的块里时，选区扩展到整个块，使选区末端不进入被隐藏的行。
+                        let (first, last) = crate::operator::with_folds(host, first, last);
                         (text.line_start(first), text.line_span(last).end)
                     }
                 };

@@ -18,7 +18,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use super::pages::{PageAction, PageEvent, PageState, Reveal};
 use super::*;
-use crate::layout::page_column;
+use crate::plugin_page::page_column;
 
 /// 页面上命中范围的种类。
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -37,13 +37,13 @@ impl Snapshot {
                 if let Some(config) = &config
                     && !config.shortcuts.is_empty()
                 {
-                    let (_, errors) = keymap::Custom::from_config(&config.shortcuts);
-                    keymap::locate_shortcuts(&path, &text, &mut problems, errors);
+                    let (_, errors) = winc_keymap::Custom::from_config(&config.shortcuts);
+                    winc_keymap::locate_shortcuts(&path, &text, &mut problems, errors);
                 }
                 (config, problems)
             }
             Kind::Project => (None, Config::parse_at(&path, &text, true).1),
-            Kind::Run => (None, winc_config::parse_run_configs(&path, &text).1),
+            Kind::Run => (None, winc_config::parse_run_configs(&path, &text).2),
         };
         Box::new(Checked {
             path,

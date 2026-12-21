@@ -31,12 +31,8 @@ pub enum Hover {
     TabList,
     /// 标签栏右端「源代码 / 分栏 / 预览」三段切换中的一段。
     Preview(winc_editor::PreviewMode),
-    /// 标签栏右端「在浏览器中打开」。
-    Browser,
-    /// 标签栏右端「运行当前文件」。
-    RunFile,
-    /// 插件提供的栏按钮。
-    PluginButton(winc_config::plugin::ButtonLocation, usize),
+    /// 栏上的内置按钮或插件按钮。
+    BarButton(BarButtonId),
     /// Markdown 预览里的链接（`MarkdownPreview::links` 的序号）。
     MarkdownLink(usize),
     /// 链接地址补全列表的第几行。
@@ -83,6 +79,12 @@ pub enum Hover {
     GitPanel(git::panel::PanelHit),
     /// 文件视图中大纲标题行的上沿（上下拖动可调整大纲的高度）。
     OutlineDivider,
+    /// 调试面板中的按钮或行。
+    Debug(debug::DebugHit),
+    /// 问题面板中的第几条诊断。
+    Problem(usize),
+    /// 行号栏左侧设置断点的位置，参数是行（从 0 起）。
+    Breakpoint(usize),
     /// 提交视图中工作树或储藏区域的上沿分隔线（上下拖动可调整该区域的高度）。
     CommitDrawerDivider(git::commit::CommitDrawer),
     /// 分栏预览中间的分隔线（左右拖动可调整两侧的宽度）。
@@ -182,14 +184,9 @@ impl Hover {
                 )
                 | Hover::Status(
                     StatusItem::Position
-                        | StatusItem::Terminal
-                        | StatusItem::OtherTerminal
-                        | StatusItem::PluginPanel(_)
-                        | StatusItem::GitPanel
-                        | StatusItem::Remote
-                        | StatusItem::Notices
+                        | StatusItem::Debug
                         | StatusItem::Lsp
-                        | StatusItem::Settings
+                        | StatusItem::PluginPanel(_)
                         | StatusItem::Plugin(_)
                 )
                 | Hover::StatusMessage
@@ -213,11 +210,21 @@ impl Hover {
                 | Hover::TabList
                 | Hover::Preview(_)
                 | Hover::GifToggle
-                | Hover::Browser
-                | Hover::RunFile
-                | Hover::PluginButton(..)
+                | Hover::Problem(_)
+                | Hover::BarButton(_)
                 | Hover::ViewTab(_)
                 | Hover::Outline(OutlineTarget::FoldAll)
+                | Hover::Debug(
+                    debug::DebugHit::Start
+                        | debug::DebugHit::Pause
+                        | debug::DebugHit::Step(_)
+                        | debug::DebugHit::Restart
+                        | debug::DebugHit::Stop
+                        | debug::DebugHit::Variable(_)
+                        | debug::DebugHit::CopyVariable(_)
+                        | debug::DebugHit::CopyOutput
+                        | debug::DebugHit::ClearOutput
+                )
                 | Hover::MarkdownToc(preview::markdown::TocTarget::Pin)
                 | Hover::MarkdownInsert(..)
                 | Hover::MarkdownLink(_)
@@ -244,6 +251,8 @@ impl Hover {
                     workspace::search_dialog::DialogPart::Option(_)
                         | workspace::search_dialog::DialogPart::MaskToggle
                         | workspace::search_dialog::DialogPart::Dock
+                        | workspace::search_dialog::DialogPart::CopyAll
+                        | workspace::search_dialog::DialogPart::OpenInEditor
                         | workspace::search_dialog::DialogPart::Close
                         | workspace::search_dialog::DialogPart::Scope(1 | 2)
                 )
@@ -335,6 +344,7 @@ impl Hover {
                         | DiffTarget::PreviousFile
                         | DiffTarget::NextFile
                         | DiffTarget::OpenFile
+                        | DiffTarget::ImageZoom
                         | DiffTarget::Blame(..)
                         | DiffTarget::Layout
                         | DiffTarget::Collapse

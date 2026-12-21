@@ -9,7 +9,7 @@ use winc_editor::DocumentId;
 use super::pages::PluginPage;
 use super::*;
 use crate::app::animation::SIDEBAR_ANIMATION;
-use crate::theme::{ISLAND_GAP, TOP_BAR};
+use winc_theme::{ISLAND_GAP, TOP_BAR};
 
 /// 面板没有调整过时的宽度（逻辑像素）。
 pub(crate) const DEFAULT_WIDTH: f32 = 420.0;
@@ -345,8 +345,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::Layout;
-    use crate::theme::STATUS_HEIGHT;
+    use winc_layout::Layout;
+    use winc_theme::STATUS_HEIGHT;
 
     const ID: &str = "acme.panel";
 

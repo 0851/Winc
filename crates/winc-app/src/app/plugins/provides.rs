@@ -3,8 +3,8 @@
 use winc_config::plugin::{self, KeybindingTarget, Menu, Permission, Platform, Platforms, Tool};
 
 use super::*;
-use crate::keymap::{self, Action, Context, Keys, Os, When};
-use crate::layout::ProvidesLine;
+use winc_keymap::{Action, Context, Keys, Os, When};
+use winc_layout::ProvidesLine;
 
 /// 确认框中一类贡献最多列出的名称数，其余只给出数目。
 const NAMES: usize = 6;
@@ -65,8 +65,8 @@ fn replaced_binding(binding: &plugin::Keybinding, user: &[Keys]) -> Option<(Stri
     if !binding.platforms.contains(Platform::LOCAL) {
         return None;
     }
-    let keys = keymap::parse_spec(&binding.key)?;
-    if user.iter().any(|&own| keymap::clashes(keys, own)) {
+    let keys = winc_keymap::parse_spec(&binding.key)?;
+    if user.iter().any(|&own| winc_keymap::clashes(keys, own)) {
         return None;
     }
     let (own, snippet) = match &binding.target {
@@ -74,17 +74,21 @@ fn replaced_binding(binding: &plugin::Keybinding, user: &[Keys]) -> Option<(Stri
         KeybindingTarget::Dialog(_) | KeybindingTarget::Page(_) | KeybindingTarget::Main(_) => {
             (None, false)
         }
-        KeybindingTarget::NamedSnippet(_) | KeybindingTarget::InlineSnippet(_) => (None, true),
+        KeybindingTarget::NamedSnippet(_)
+        | KeybindingTarget::InlineSnippet(_)
+        | KeybindingTarget::Steps(_) => (None, true),
     };
-    let table = keymap::current();
+    let table = winc_keymap::current();
     let taken = table.iter().find(|taken| {
         let scoped = match snippet {
             true => taken.when.covers(Context::Editor),
             false => taken.when.overlaps(When::Global),
         };
-        scoped && keymap::clashes(keys, (taken.first, taken.second)) && Some(taken.action) != own
+        scoped
+            && winc_keymap::clashes(keys, (taken.first, taken.second))
+            && Some(taken.action) != own
     })?;
-    Some((keymap::keys_label(keys, Os::CURRENT), taken.action))
+    Some((winc_keymap::keys_label(keys, Os::CURRENT), taken.action))
 }
 
 /// 返回工具命令启动的程序名，不含目录。
@@ -154,7 +158,7 @@ impl Names<'_> {
                     Some(command.run.name.clone())
                 })
                 .or_else(|| {
-                    crate::keymap::Action::from_id(id).map(|action| action.title().to_owned())
+                    winc_keymap::Action::from_id(id).map(|action| action.title().to_owned())
                 }),
             KeybindingTarget::NamedSnippet(id) => {
                 let id = id.strip_prefix("snippet:")?;
@@ -169,6 +173,13 @@ impl Names<'_> {
                     Some(dialog.title.clone())
                 })
             }
+            KeybindingTarget::Steps(steps) => Some(super::key_rows::steps_title(steps, |id| {
+                let id = id.strip_prefix("snippet:").unwrap_or(id);
+                self.owned(id, |_, assets, name| {
+                    assets.snippets.contains(name).then(|| name.to_owned())
+                })
+                .unwrap_or_else(|| id.to_owned())
+            })),
             KeybindingTarget::InlineSnippet(_) => None,
             KeybindingTarget::Page(id) => {
                 let id = id.strip_prefix("page:")?;
@@ -245,8 +256,8 @@ pub(in crate::app) fn provides(
     push(t!("settings-plugin-provides-menus"), unique(menus));
     // 每个键后写出它运行的目标，内联片段只写键。
     let keys = plugin.keybindings.iter().map(|binding| {
-        let key = match keymap::parse_spec(&binding.key) {
-            Some(keys) => keymap::keys_label(keys, Os::CURRENT),
+        let key = match winc_keymap::parse_spec(&binding.key) {
+            Some(keys) => winc_keymap::keys_label(keys, Os::CURRENT),
             None => binding.key.clone(),
         };
         match lookup.target(&binding.target) {
@@ -299,11 +310,17 @@ pub(in crate::app) fn provides(
     push(t!("settings-plugin-provides-types"), unique(types));
     let themes = assets.themes.iter().map(|theme| theme.name());
     push(t!("settings-plugin-provides-themes"), unique(themes));
+    let localizations = assets.localizations.iter().map(|loc| loc.name.as_str());
+    push(
+        t!("settings-plugin-provides-localizations"),
+        unique(localizations),
+    );
     for (entries, label) in [
         (
             &plugin.language_servers,
             t!("settings-plugin-provides-servers"),
         ),
+        (&plugin.debuggers, t!("settings-plugin-provides-debuggers")),
         (
             &plugin.formatters,
             t!("settings-plugin-provides-formatters"),
@@ -390,6 +407,7 @@ fn covered_platforms(plugin: &Plugin, permission: &Permission) -> Platforms {
         }
     }
     let tools = (plugin.language_servers.iter())
+        .chain(&plugin.debuggers)
         .chain(&plugin.formatters)
         .chain(&plugin.fixers);
     for tool in tools {
@@ -472,7 +490,7 @@ impl App {
             .and_then(|plugins| plugins.catalog.as_ref())
             .map_or(&[][..], |catalog| catalog.plugins.as_slice());
         let user: Vec<Keys> = (self.config.shortcuts.values().flatten())
-            .filter_map(|spec| keymap::parse_spec(spec))
+            .filter_map(|spec| winc_keymap::parse_spec(spec))
             .collect();
         match &installed.manifest {
             Ok(plugin) => (

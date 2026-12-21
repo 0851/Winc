@@ -2,7 +2,7 @@
 //! 选区之内不改动，以及关闭设置后按拖选处理。
 
 use super::*;
-use crate::keymap::Action;
+use winc_keymap::Action;
 
 const SAMPLE: &str = "let alpha = 1;\nlet beta = 2;\n";
 
@@ -39,14 +39,6 @@ fn before(app: &App, line: usize, col: usize) -> (f32, f32) {
         .metrics
         .text_x(app.layout.text.x + TEXT_PAD - doc.scroll_x);
     (axis.x(x), over(app, line, col).1)
-}
-
-fn text(app: &App) -> String {
-    app.editor
-        .active()
-        .unwrap()
-        .text_range(0, usize::MAX)
-        .unwrap()
 }
 
 fn selected(app: &App) -> (usize, usize) {
@@ -118,5 +110,31 @@ fn a_drag_ends_when_its_document_changes_by_any_path() {
     app.on_mouse_move(from.0, from.1);
     assert_eq!(app.pointer.drag, Drag::None);
     assert_eq!(app.editor.active().unwrap().selection, fresh);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 按下鼠标后再按住 `⇧⌥` 拖选改为列选择，松开后回到从按下处开始的普通选区。
+#[test]
+fn holding_shift_alt_during_a_drag_switches_between_columns_and_a_plain_selection() {
+    use winit::keyboard::ModifiersState;
+    let (mut app, dir) = drag_app("text-drag-columns", false);
+    app.pointer.last_click = None;
+    let start = over(&app, 1, 0);
+    let end = over(&app, 0, 6);
+    app.on_mouse_move(start.0, start.1);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(end.0, end.1);
+    let plain = selected(&app);
+    assert_eq!(plain, (6, 15));
+
+    app.pointer.modifiers = ModifiersState::SHIFT | ModifiersState::ALT;
+    app.text_drag_modifiers_changed();
+    assert_eq!(app.editor.active().unwrap().selections().0.len(), 2);
+
+    app.pointer.modifiers = ModifiersState::empty();
+    app.text_drag_modifiers_changed();
+    assert!(!app.editor.active().unwrap().has_cursors());
+    assert_eq!(selected(&app), plain);
+    app.on_mouse_up(MouseButton::Left);
     let _ = std::fs::remove_dir_all(&dir);
 }

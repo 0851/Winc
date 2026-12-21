@@ -1,7 +1,7 @@
 //! 页面多行输入框按字素缓存宽度。改动处从前一显示行重排，断行重合后接回旧坐标。
 
 use super::*;
-use crate::layout::{FieldLines, FieldTail};
+use crate::plugin_page::{FieldLines, FieldTail};
 
 const BATCH: usize = 8192;
 

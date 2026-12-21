@@ -23,8 +23,7 @@ const PARAGRAPH_LOOK: usize = 500;
 
 /// 第 `line` 行的文字，不含换行符。
 fn line_text(rope: &ropey::Rope, line: usize) -> String {
-    let text = rope.line(line).to_string();
-    text.trim_end_matches(['\n', '\r']).to_owned()
+    winc_core::text::line_slice(rope, line).to_string()
 }
 
 impl App {
@@ -117,7 +116,7 @@ pub(crate) struct PreviewState {
     /// LaTeX 文档的编译，各窗格共用。
     pub(crate) latex: latex::LatexBuilds,
     /// 插件页面标签的布局缓存。
-    pub(crate) pages: crate::layout::PageLayouts,
+    pub(crate) pages: crate::plugin_page::PageLayouts,
     /// 分栏预览时在前的一边（左边或上边）占分栏前宽度或高度的比例，取值 0 到 1，`None` 表示
     /// 各占一半。
     ///

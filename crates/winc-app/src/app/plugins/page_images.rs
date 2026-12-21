@@ -220,7 +220,7 @@ impl PageImages {
     }
 
     /// 接收后台完成的结果，返回是否有变化。
-    fn poll(&mut self, layouts: &mut crate::layout::PageLayouts) -> bool {
+    fn poll(&mut self, layouts: &mut crate::plugin_page::PageLayouts) -> bool {
         if self.jobs == 0
             && self
                 .painting
@@ -289,7 +289,11 @@ impl PageImages {
     }
 
     /// 所有窗格和侧栏都绘制完后统一释放像素，避免不同页面互相清除缓存。
-    fn finish(&mut self, proxy: Option<&WindowProxy>, layouts: &mut crate::layout::PageLayouts) {
+    fn finish(
+        &mut self,
+        proxy: Option<&WindowProxy>,
+        layouts: &mut crate::plugin_page::PageLayouts,
+    ) {
         self.layouts.retain(|doc, paths| {
             if self.docs.contains(doc) {
                 return true;
@@ -375,7 +379,11 @@ impl App {
     }
 
     /// 记录本帧显示的页面，在重排或页面重新出现后更新依赖的图片。
-    pub(crate) fn page_image_layout(&mut self, layout: &crate::layout::PageLayout, rebuilt: bool) {
+    pub(crate) fn page_image_layout(
+        &mut self,
+        layout: &crate::plugin_page::PageLayout,
+        rebuilt: bool,
+    ) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };

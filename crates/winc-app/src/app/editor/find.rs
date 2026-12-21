@@ -102,7 +102,7 @@ impl App {
         }
         // 差异中取只读一侧的选区，光标在右侧文件中时取该文件的选区。
         let active = self.editor.active()?;
-        let doc = match active.diff.as_deref() {
+        let doc = match self.active_diff_view() {
             Some(view) => match self.diff_editing_doc(view) {
                 Some(source) => source,
                 None => {
@@ -135,14 +135,9 @@ impl App {
             if let Some(read) = view.read_selection {
                 let (a, b) = read.range;
                 highlight_seed(&view.side(read.side).text, Selection::new(a, b))
-            } else if let Some(path) = view.new.path.as_deref().filter(|_| view.editing) {
-                self.editor
-                    .documents
-                    .iter()
-                    .find(|doc| doc.path.as_deref() == Some(path))
-                    .and_then(|doc| highlight_seed(doc.text(), doc.selection))
             } else {
-                None
+                self.diff_editing_doc(view)
+                    .and_then(|doc| highlight_seed(doc.text(), doc.selection))
             }
         } else if doc.shows_text() {
             highlight_seed(doc.text(), doc.selection)
@@ -733,11 +728,6 @@ impl App {
         self.open_prompt(PromptKind::Stash, TextField::default());
     }
 
-    /// 打开输入条，输入要在提交 `at` 上创建的标签名（来自日志中提交的右键菜单）。
-    pub(in crate::app) fn open_tag_prompt(&mut self, at: String) {
-        self.open_prompt(PromptKind::NewTag { at }, ref_name_field());
-    }
-
     /// 打开输入条，输入本地分支 `old` 的新名称；输入框预填当前名称并已全选。
     pub(in crate::app) fn open_rename_prompt(&mut self, old: String) {
         let mut field = ref_name_field();
@@ -828,8 +818,7 @@ impl App {
             PromptKind::GoTo => self.goto_line(&input),
             PromptKind::GoToOffset => self.go_to_offset(&input),
             PromptKind::Stash => self.git_stash(&input),
-            PromptKind::StashFiles(paths) => self.git_stash_files(&input, paths),
-            PromptKind::NewTag { at } => self.git_new_tag(&input, at),
+            PromptKind::StashFiles { root, paths } => self.git_stash_files(root, &input, paths),
             PromptKind::RenameBranch { old } => self.git_rename_branch(old, &input),
             PromptKind::NewChangelist { root, move_paths } => {
                 self.create_changelist(root, &input, move_paths, false);

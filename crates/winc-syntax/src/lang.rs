@@ -108,6 +108,7 @@ const RELATED: &[&[&str]] = &[
         "vue",
         "svelte",
         "astro",
+        "angular",
         "liquid",
         "nunjucks",
         "jinja",
@@ -124,6 +125,7 @@ const RELATED: &[&[&str]] = &[
         "vue",
         "svelte",
         "astro",
+        "angular",
         "liquid",
         "nunjucks",
         "jinja",
@@ -371,6 +373,18 @@ struct RuntimeLanguages {
 }
 
 impl FileAssociations {
+    /// 没有任何额外文件类型的共享空集合，按它识别等同于只用内置规则。
+    pub fn empty() -> &'static Self {
+        static EMPTY: FileAssociations = FileAssociations {
+            extensions: BTreeMap::new(),
+            compound: Vec::new(),
+            names: BTreeMap::new(),
+            languages: Vec::new(),
+            runtime: None,
+        };
+        &EMPTY
+    }
+
     /// 记录该窗口提供词法规则的插件语言。
     pub fn set_runtime(
         &mut self,
@@ -465,7 +479,7 @@ impl FileAssociations {
     }
 
     /// 依次按用户扩展名、额外的完整文件名、额外的多段扩展名（最长的匹配优先）、额外的扩展名和
-    /// 内置规则识别语言。
+    /// 内置规则识别语言，都认不出时按首行的 `#!` 行和模式行识别。
     pub fn detect(&self, file_name: &str, first_line: &str) -> &'static Language {
         user_language(file_name)
             .or_else(|| self.names.get(file_name).copied())
@@ -477,23 +491,26 @@ impl FileAssociations {
                 self.extensions.get(&extension(file_name)?).copied()
             })
             .or_else(|| builtin(file_name))
-            .or_else(|| shebang(first_line))
+            .or_else(|| first_line_language(first_line))
             .unwrap_or(&PLAIN)
     }
 
     /// 文件名以含多段的扩展名结尾，且之前的部分不为空时，返回对应的语言。
     fn compound_language(&self, file_name: &str) -> Option<&'static Language> {
-        let name = file_name.as_bytes();
         self.compound
             .iter()
-            .find(|(ext, _)| {
-                let ext = ext.as_bytes();
-                name.len() > ext.len() + 1
-                    && name[name.len() - ext.len() - 1] == b'.'
-                    && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext)
-            })
+            .find(|(ext, _)| matches_compound(file_name, ext))
             .map(|&(_, language)| language)
     }
+}
+
+/// 文件名 `file_name` 是否以含多段的扩展名 `ext` 结尾（不区分大小写），且其前至少有一个字符。
+fn matches_compound(file_name: &str, ext: &str) -> bool {
+    let name = file_name.as_bytes();
+    let ext = ext.as_bytes();
+    name.len() > ext.len() + 1
+        && name[name.len() - ext.len() - 1] == b'.'
+        && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext)
 }
 
 /// 返回在状态栏选择语言时自动记住的扩展名（小写）：内置规则认不出文件名 `file_name`，且它有扩展名。
@@ -539,11 +556,27 @@ fn builtin(file_name: &str) -> Option<&'static Language> {
         return Some(language);
     }
 
-    let extension = file_name
-        .rsplit_once('.')
-        .map(|(_, ext)| ext.to_ascii_lowercase());
+    if let Some((stem, extension)) = file_name.rsplit_once('.') {
+        // 多段扩展名（如 `component.html`）优先于单段扩展名（`html`），更长的匹配优先；
+        // 仅在文件名含至少两个 `.` 时扫描，避免对普通文件增加遍历开销。
+        if stem.contains('.')
+            && let Some((language, _)) = languages()
+                .iter()
+                .filter_map(|language| {
+                    let best = language
+                        .extensions
+                        .iter()
+                        .filter(|ext| ext.contains('.') && matches_compound(file_name, ext))
+                        .map(|ext| ext.len())
+                        .max()?;
+                    Some((language, best))
+                })
+                .reduce(|best, next| if next.1 > best.1 { next } else { best })
+        {
+            return Some(language);
+        }
 
-    if let Some(extension) = extension {
+        let extension = extension.to_ascii_lowercase();
         if let Some(language) = languages()
             .iter()
             .find(|l| l.extensions.contains(&extension.as_str()))
@@ -553,11 +586,13 @@ fn builtin(file_name: &str) -> Option<&'static Language> {
         // 轮转的日志在扩展名之后带序号或日期（`app.log.1`、`app.log.2026-11-16`）。
         let rotated =
             !extension.is_empty() && extension.bytes().all(|b| b.is_ascii_digit() || b == b'-');
-        if rotated && let Some((stem, _)) = file_name.rsplit_once('.') {
-            let stem = stem.to_ascii_lowercase();
-            if stem.rsplit_once('.').is_some_and(|(_, ext)| ext == "log") {
-                return Some(&generated::LOG);
-            }
+        if rotated
+            && stem
+                .to_ascii_lowercase()
+                .rsplit_once('.')
+                .is_some_and(|(_, ext)| ext == "log")
+        {
+            return Some(&generated::LOG);
         }
     }
 
@@ -568,12 +603,52 @@ fn builtin(file_name: &str) -> Option<&'static Language> {
 }
 
 /// 按文件名识别语言，认不出时再按首行 `first_line` 的 `#!` 行识别解释器（见
-/// [`Language::interpreters`]）。
+/// [`Language::interpreters`]），仍认不出时按首行的 `-*- ... -*-` 模式行识别。
 pub fn detect_with_first_line(file_name: &str, first_line: &str) -> &'static Language {
-    user_language(file_name)
-        .or_else(|| builtin(file_name))
-        .or_else(|| shebang(first_line))
-        .unwrap_or(&PLAIN)
+    FileAssociations::empty().detect(file_name, first_line)
+}
+
+/// 按首行识别语言：先看 `#!` 行，再看 `-*- ... -*-` 模式行。
+fn first_line_language(line: &str) -> Option<&'static Language> {
+    shebang(line).or_else(|| mode_line(line))
+}
+
+/// 模式行中的模式名与语言 id 不同的对应关系。模式名已转为小写并去掉 `-mode` 后缀。
+const MODE_ALIASES: &[(&str, &str)] = &[
+    ("c++", "cpp"),
+    ("objc", "objective-c"),
+    ("objc++", "objective-cpp"),
+    ("sh", "shell"),
+    ("shell-script", "shell"),
+    ("makefile-gmake", "makefile"),
+    ("makefile-bsdmake", "makefile"),
+    ("js", "javascript"),
+    ("js2", "javascript"),
+    ("ts", "typescript"),
+    ("lisp", "common-lisp"),
+];
+
+/// 按首行的 `-*- ... -*-` 模式行识别语言，支持 `-*- C++ -*-` 和 `-*- mode: c++; ... -*-` 两种写法。
+///
+/// 没有模式行、没有 `mode` 变量或模式名不认识时返回 `None`。
+fn mode_line(line: &str) -> Option<&'static Language> {
+    let (_, rest) = line.split_once("-*-")?;
+    let (body, _) = rest.split_once("-*-")?;
+    let name = if body.contains(':') {
+        body.split(';').find_map(|field| {
+            let (key, value) = field.split_once(':')?;
+            key.trim().eq_ignore_ascii_case("mode").then_some(value)
+        })?
+    } else {
+        body
+    };
+    let name = name.trim().to_ascii_lowercase();
+    let name = name.strip_suffix("-mode").unwrap_or(&name);
+    let id = MODE_ALIASES
+        .iter()
+        .find_map(|&(mode, id)| (mode == name).then_some(id))
+        .unwrap_or(name);
+    find(id)
 }
 
 /// 按 `#!` 行识别语言；行首不是 `#!` 或解释器不认识时返回 `None`。

@@ -132,7 +132,7 @@ fn open_file_needs_a_fresh_interaction_and_is_used_once() {
 
     app.code_message("acme.a", &open("short.rs"));
     assert_ne!(active(&app).as_deref(), Some("short.rs"));
-    let log = app.plugin_command_runs.logs.text("acme.a").unwrap();
+    let log = app.plugin_runtime.command_runs.logs.text("acme.a").unwrap();
     assert!(log.contains("winc/openFile"), "{log}");
 
     app.plugin_page_event("acme.a", "main", PageEvent::Click("go".into()));
@@ -442,7 +442,7 @@ fn apply_edit_without_an_interaction_is_refused() {
     let code = reply.get("error").and_then(|e| e.get("code")?.as_number());
     assert_eq!(code, Some(-32004.0));
     assert_eq!(whole_text(&app), original);
-    let log = app.plugin_command_runs.logs.text("acme.a").unwrap();
+    let log = app.plugin_runtime.command_runs.logs.text("acme.a").unwrap();
     assert!(log.contains("winc/applyEdit"), "{log}");
     delete_for_test(&dir).unwrap();
 }

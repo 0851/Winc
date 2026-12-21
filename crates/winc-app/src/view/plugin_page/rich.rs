@@ -3,8 +3,8 @@
 
 use super::*;
 use crate::app::plugins::pages::{SpanColor, SpanStyle};
-use crate::layout::{RichLines, TONE_PAD, rich_font, rich_line};
-use crate::theme::readable;
+use crate::plugin_page::{RichLines, TONE_PAD, rich_font, rich_line};
+use winc_theme::readable;
 
 /// 带色调的段落底色中色调所占的比例。
 const TONE_TINT: f32 = 0.12;

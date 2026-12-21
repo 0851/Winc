@@ -767,7 +767,7 @@ pub(crate) struct PluginPages {
     /// 最近告知进程的控件焦点。
     pub(super) reported: Option<(DocumentId, Arc<str>)>,
     /// 按声明顺序排列的侧栏视图和各视图的页面。
-    pub(super) sidebar_views: Vec<crate::layout::SidebarView>,
+    pub(super) sidebar_views: Vec<winc_layout::SidebarView>,
     /// 编辑区右边的面板。
     pub(super) panel: super::panel::PanelState,
     /// 按视图序号查找插件标识和页面声明。
