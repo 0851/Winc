@@ -82,7 +82,6 @@ impl App {
                 themes,
                 themes_edited_at: None,
                 wallpaper: Default::default(),
-                font_preview: Default::default(),
             },
             fonts,
             metrics,

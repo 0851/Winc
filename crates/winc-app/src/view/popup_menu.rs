@@ -4,13 +4,12 @@
 
 use super::popover::{edge_above, edge_below, rule_y, text_box};
 use super::*;
-use crate::app::FontPreview;
 use crate::app::{
-    CHECK_COLUMN, GRID_COLS, ICON_COLUMN, MenuIcon, POPUP_PAD, PopupCell, PopupLevel, PopupMenu,
-    PopupRow,
+    CHECK_COLUMN, FontSample, FontSamples, GRID_COLS, ICON_COLUMN, MenuIcon, POPUP_PAD, PopupCell,
+    PopupLevel, PopupMenu, PopupRow,
 };
 use crate::icons::Direction;
-use cpui_render::{FontSpec, OutlineFont};
+use cpui_render::{FillRule, Path};
 use zeno::Command;
 
 /// 一行的高度（逻辑像素）。
@@ -57,10 +56,6 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         .as_mut()
         .and_then(|menu| menu.popup.take())
     else {
-        *app.appearance
-            .font_preview
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = None;
         return;
     };
     let window = app.layout.window;
@@ -146,7 +141,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let mut paint = |app: &mut App, frame: &mut Frame<'_>| {
         for l in 0..popup.levels.len() {
             let lead = lead(&popup, l);
-            if let Some(tip) = draw_level(app, frame, &mut popup.levels[l], lead) {
+            if let Some(tip) = draw_level(app, frame, &mut popup.levels[l], lead, &popup.fonts) {
                 grid_tip = Some(tip);
             }
         }
@@ -158,6 +153,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if let Some((anchor, label)) = grid_tip {
         tooltip::draw_instant_tip(app, frame, anchor, &label);
     }
+    app.load_font_samples(&popup.fonts);
     if let Some(menu) = app.overlays.context_menu.as_mut() {
         menu.popup = Some(popup);
     }
@@ -348,6 +344,7 @@ fn draw_level(
     frame: &mut Frame<'_>,
     level: &mut PopupLevel,
     (check, icons): (f32, f32),
+    fonts: &FontSamples,
 ) -> Option<(Rect, String)> {
     let p = &*app.palette;
     let card = level.rect;
@@ -359,7 +356,7 @@ fn draw_level(
         if rect.bottom() < clip.y || rect.y > clip.bottom() {
             continue;
         }
-        let (title, subtitle, icon, checked, enabled, danger, key, submenu, preview) = match row {
+        let (title, subtitle, icon, checked, enabled, danger, key, submenu) = match row {
             PopupRow::Separator => {
                 let y = separator_y(app, frame, level, i, *rect);
                 let width = rect.w - 2.0 * SEPARATOR_INSET;
@@ -411,7 +408,6 @@ fn draw_level(
                 enabled,
                 checked,
                 danger,
-                font,
                 ..
             } => (
                 label.title.as_str(),
@@ -422,7 +418,6 @@ fn draw_level(
                 *danger,
                 key.as_str(),
                 false,
-                font.as_deref(),
             ),
             PopupRow::Submenu {
                 label,
@@ -438,7 +433,6 @@ fn draw_level(
                 false,
                 "",
                 true,
-                None,
             ),
             PopupRow::Entry {
                 name, dir, checked, ..
@@ -458,7 +452,6 @@ fn draw_level(
                     false,
                     "",
                     *dir,
-                    None,
                 )
             }
             // 键入的文字：搜索图标放在打勾的一列，不留这一列时放在右端；文字与各行的名称对齐，
@@ -519,29 +512,18 @@ fn draw_level(
             icons::chevron(frame, (right - 3.0, cy), 6.0, Direction::Right, dim, clip);
             room -= KEY_GAP / 2.0;
         }
-        match preview.filter(|_| hovered) {
-            Some(family) => {
-                let mut locked = app
-                    .appearance
-                    .font_preview
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                let fonts = locked
-                    .get_or_insert_with(FontPreview::default)
-                    .glyphs_for(family);
-                let title = fit_preview(fonts, family, title, app.fonts.ui, room.max(0.0));
-                let specs = [FontSpec::Name(family.to_owned())];
-                let metrics = fonts.metrics(OutlineFont::new(&specs));
-                let half = (metrics.ascent - metrics.descent) / 2.0 * app.fonts.ui;
-                let baseline = title_row.y + title_row.h / 2.0 + half;
-                let (path, _) =
-                    preview_path(fonts, family, &title, app.fonts.ui, (text_x, baseline));
-                frame.fill_path(&path, cpui_render::FillRule::NonZero, ink, clip);
-            }
-            None => {
-                let title = ellipsize(frame, title, app.fonts.ui, room.max(0.0));
-                ui_text(frame, app, text_x, title_row, &title, ink, clip);
-            }
+        let sample = match row {
+            PopupRow::Item { font: true, .. } if hovered => fonts.get(title),
+            _ => None,
+        };
+        if let Some(sample) = sample {
+            let at = (text_x, ui_baseline(app, title_row, app.fonts.ui));
+            let path = sample_path(&sample, at, app.fonts.ui, room.max(0.0));
+            let row = title_row.intersect(clip);
+            frame.fill_path(&path, FillRule::NonZero, ink, row);
+        } else {
+            let title = ellipsize(frame, title, app.fonts.ui, room.max(0.0));
+            ui_text(frame, app, text_x, title_row, &title, ink, clip);
         }
         if let Some(subtitle) = subtitle {
             let line = Rect::new(rect.x, rect.y + ROW - 6.0, rect.w, ROW - 4.0);
@@ -553,80 +535,36 @@ fn draw_level(
     grid_tip
 }
 
-fn fit_preview<'a>(
-    fonts: &cpui_render::OutlineFonts,
-    family: &str,
-    text: &'a str,
-    size: f32,
-    max: f32,
-) -> Cow<'a, str> {
-    let specs = [FontSpec::Name(family.to_owned())];
-    let advance = |c: char| {
-        fonts
-            .glyph(OutlineFont::new(&specs), c)
-            .map_or(size / 2.0, |g| g.advance * size)
-    };
-    if text.chars().map(advance).sum::<f32>() <= max {
-        return Cow::Borrowed(text);
-    }
-    let mut kept = String::new();
-    let mut used = advance('…');
-    for c in text.chars() {
-        if used + advance(c) > max {
-            break;
-        }
-        kept.push(c);
-        used += advance(c);
-    }
-    kept.push('…');
-    Cow::Owned(kept)
-}
-
-fn preview_path(
-    fonts: &cpui_render::OutlineFonts,
-    family: &str,
-    text: &str,
-    size: f32,
-    (x, baseline): (f32, f32),
-) -> (cpui_render::Path, f32) {
-    let specs = [FontSpec::Name(family.to_owned())];
-    let mut path = cpui_render::Path::new();
-    let mut pen = x;
-    for c in text.chars() {
-        let Some(glyph) = fonts.glyph(OutlineFont::new(&specs), c) else {
-            pen += size / 2.0;
-            continue;
-        };
-        for command in glyph.outline.iter() {
-            let at = |p: zeno::Point| (pen + p.x * size, baseline + p.y * size);
-            match *command {
-                Command::MoveTo(p) => {
-                    let (x, y) = at(p);
-                    path.move_to(x, y);
-                }
-                Command::LineTo(p) => {
-                    let (x, y) = at(p);
-                    path.line_to(x, y);
-                }
-                Command::QuadTo(a, p) => {
-                    let (cx, cy) = at(a);
-                    let (x, y) = at(p);
-                    path.quad_to(cx, cy, x, y);
-                }
-                Command::CurveTo(a, b, p) => {
-                    let (cx, cy) = at(a);
-                    let (dx, dy) = at(b);
-                    let (x, y) = at(p);
-                    path.cubic_to(cx, cy, dx, dy, x, y);
-                }
-                Command::Close => {
-                    path.close();
-                }
+/// 字体名 `sample` 以字号 `size` 显示、基线左端在 `(x, y)` 处的轮廓。宽度超过 `room` 时缩小字号，
+/// 名称始终完整显示。
+fn sample_path(sample: &FontSample, (x, y): (f32, f32), size: f32, room: f32) -> Path {
+    let size = size.min(room / sample.width.max(f32::EPSILON));
+    let at = |p: zeno::Point| (x + p.x * size, y + p.y * size);
+    let mut path = Path::new();
+    for command in &sample.outline {
+        match *command {
+            Command::MoveTo(p) => {
+                let (x, y) = at(p);
+                path.move_to(x, y);
+            }
+            Command::LineTo(p) => {
+                let (x, y) = at(p);
+                path.line_to(x, y);
+            }
+            Command::QuadTo(a, p) => {
+                let ((cx, cy), (x, y)) = (at(a), at(p));
+                path.quad_to(cx, cy, x, y);
+            }
+            Command::CurveTo(a, b, p) => {
+                let (a, b, p) = (at(a), at(b), at(p));
+                path.cubic_to(a.0, a.1, b.0, b.1, p.0, p.1);
+            }
+            Command::Close => {
+                path.close();
             }
         }
-        pen += glyph.advance * size;
     }
-    (path, pen - x)
+    path
 }
 
 #[cfg(test)]
@@ -648,7 +586,7 @@ mod tests {
             checkable: false,
             danger: false,
             tag: 1,
-            font: None,
+            font: false,
         }
     }
 

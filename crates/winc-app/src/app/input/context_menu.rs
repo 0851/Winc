@@ -25,6 +25,7 @@ use winc_layout::hit;
 mod block;
 mod checks;
 mod command_label;
+mod font_samples;
 mod labels;
 mod menu_icon;
 mod menus;
@@ -39,6 +40,7 @@ pub use target::MenuTarget;
 
 pub(crate) use block::BlockOp;
 use command_label::command_label;
+pub(crate) use font_samples::{FontSample, FontSamples};
 pub(crate) use menu_icon::MenuIcon;
 pub use menus::*;
 pub(crate) use popup::{
