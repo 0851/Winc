@@ -124,6 +124,18 @@ pub(crate) enum OtherRow {
     TreeFile(usize, usize, OtherGroup, usize),
 }
 
+/// 绘制和折叠动画共用的行快照。不列出其他仓库时无需分配。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct OtherRows(Option<Rc<Vec<OtherRow>>>);
+
+impl Deref for OtherRows {
+    type Target = [OtherRow];
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_deref().map_or(&[], Vec::as_slice)
+    }
+}
+
 /// 决定 [`App::commit_other_rows`] 的各项：都没变时各行也不变。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OtherRowsKey {
@@ -232,27 +244,38 @@ impl App {
     /// 折叠的仓库、组只有标题行。没有更改的仓库只有一行，状态尚未读到的仓库只有标题行。
     ///
     /// 每帧要用多次，按决定它的各项缓存（[`OtherRowsKey`]），没变时不再锁各仓库的状态重排。
-    pub(crate) fn commit_other_rows(&self) -> Vec<OtherRow> {
+    pub(crate) fn commit_other_rows(&self) -> OtherRows {
         if !self.commit_shows_others() {
-            return Vec::new();
+            return OtherRows::default();
         }
-        let key = OtherRowsKey {
-            version: self.git.summaries_version(),
-            root: self.git.root.clone(),
-            staging: self.git.commit.staging(),
-            layout: self.git.commit.layout,
-            repositories: self.git.repositories.clone(),
-            folds: self.git.commit.other_folds.clone(),
-            current_changed: self.current_changed(),
-            quiet_open: self.git.commit.quiet_open,
-        };
-        let mut cache = self.git.commit.other_rows.borrow_mut();
-        if let Some((cached, rows)) = cache.as_ref()
-            && *cached == key
+        let commit = &self.git.commit;
+        let version = self.git.summaries_version();
+        let staging = commit.staging();
+        let current_changed = self.current_changed();
+        let mut cache = commit.other_rows.borrow_mut();
+        if let Some((key, rows)) = cache.as_ref()
+            && key.version == version
+            && key.layout == commit.layout
+            && key.staging == staging
+            && key.current_changed == current_changed
+            && key.quiet_open == commit.quiet_open
+            && key.root == self.git.root
+            && key.repositories == self.git.repositories
+            && key.folds == commit.other_folds
         {
             return rows.clone();
         }
-        let rows = self.build_other_rows();
+        let key = OtherRowsKey {
+            version,
+            root: self.git.root.clone(),
+            staging,
+            layout: commit.layout,
+            repositories: self.git.repositories.clone(),
+            folds: commit.other_folds.clone(),
+            current_changed,
+            quiet_open: commit.quiet_open,
+        };
+        let rows = OtherRows(Some(Rc::new(self.build_other_rows())));
         *cache = Some((key, rows.clone()));
         rows
     }

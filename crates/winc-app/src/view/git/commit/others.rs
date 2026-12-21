@@ -1,7 +1,7 @@
 //! 多仓库时改动列表中各仓库的标题行，以及其他仓库的分组行、文件行。
 
 use super::*;
-use crate::app::{OtherGroup, OtherRow};
+use crate::app::{OtherGroup, OtherRow, OtherRows};
 use crate::view::git::track;
 
 /// 绘制多仓库时当前仓库改动列表以外的各行，记下可点击的位置。
@@ -122,7 +122,7 @@ pub(super) fn draw_other_rows(
 /// 那一版排：子行位置不动、只露出已露出的一段，其后各行随之移动。
 pub(super) struct OtherLayout {
     /// 要画的各行：动画期间是行数较多的那一版。
-    pub rows: Vec<OtherRow>,
+    pub rows: OtherRows,
     list: Rect,
     scroll: f32,
     /// 当前仓库标题行及其上方的行数。
