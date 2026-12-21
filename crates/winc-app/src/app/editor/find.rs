@@ -98,7 +98,7 @@ impl App {
         }
         let active = self.editor.active()?;
         // 差异中取只读一侧的选区，光标在右侧文件中时取该文件的选区。
-        let doc = match active.diff.as_deref() {
+        let doc = match self.active_diff_view() {
             Some(view) => match self.diff_editing_doc(view) {
                 Some(source) => source,
                 None => {
