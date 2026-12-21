@@ -781,7 +781,8 @@ enum Drag {
         start: f32,
         size: f32,
     },
-    /// 拖动提交视图中工作树或储藏区域的上沿分隔线：区域、按下时纵坐标、区域当时的高度（逻辑像素）。
+    /// 拖动提交视图中提交历史、工作树或储藏区域的上沿分隔线：区域、按下时纵坐标、区域当时的高度
+    /// （逻辑像素）。
     CommitDrawerDivider {
         drawer: git::commit::CommitDrawer,
         start: f32,

@@ -157,7 +157,7 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
     draw_history(app, frame, &parts, &mut hits);
     // 提交历史一组的滚动条贴在组内各行的右边，放得下时没有。
     if let Some(rows) = app.history_rows_area() {
-        let scroll = drawn_scroll(app.git.commit.history.scroll);
+        let scroll = drawn_scroll(app.git.commit.history.drawer.scroll);
         let content = app.history_max_scroll() + rows.h;
         let track = rows.intersect(app.layout.sidebar);
         draw_scrollbar(
