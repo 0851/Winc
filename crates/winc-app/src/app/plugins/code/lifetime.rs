@@ -186,8 +186,9 @@ impl App {
         let Some(plugins) = &mut self.plugins else {
             return;
         };
+        let removed = plugins.code.running.remove(plugin);
+        plugins.watch_keys();
         let code = &mut plugins.code;
-        let removed = code.running.remove(plugin);
         let marks = code.file_marks.remove(plugin);
         let repaint = marks.is_some();
         let usage = plugins.pages.release_assets(plugin);

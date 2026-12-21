@@ -14,6 +14,7 @@ mod decorations;
 mod diffs;
 mod documents;
 mod editor;
+mod editor_keys;
 mod events;
 pub(in crate::app) mod format;
 mod host;
@@ -485,6 +486,8 @@ pub(crate) struct CodeProcesses {
     status_serial: u64,
     /// 最近一次检查时各进程的状态栏文字项总数，变化时重绘状态栏。
     status_count: usize,
+    /// 是否有获准读取按键的插件的进程，按键路径只检查这一项。
+    keys: bool,
 }
 
 impl App {

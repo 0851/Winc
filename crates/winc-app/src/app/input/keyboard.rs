@@ -207,6 +207,7 @@ impl App {
         {
             return;
         }
+        self.code_editor_key(&event.logical_key, event.physical_key);
 
         // Vim 模式开启时，编辑区的按键先交给 Vim 层，列表中的移动按键换成方向键；Vim 层不处理
         // 的按键继续按原有的顺序处理。

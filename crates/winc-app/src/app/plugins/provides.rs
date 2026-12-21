@@ -12,9 +12,7 @@ const NAMES: usize = 6;
 /// 插件是否启动程序：声明了任何进程权限。没有权限的插件只提供主题、语言、快捷键、片段这类
 /// 声明式内容，命令与工具在读取清单时就因没有权限覆盖而无效。
 pub(in crate::app) fn runs_programs(permissions: &[Permission]) -> bool {
-    permissions
-        .iter()
-        .any(|permission| !file_permission(permission))
+    permissions.iter().any(program_permission)
 }
 
 fn file_permission(permission: &Permission) -> bool {
@@ -22,6 +20,10 @@ fn file_permission(permission: &Permission) -> bool {
         permission,
         Permission::WorkspaceFiles | Permission::AllFiles | Permission::Edit
     )
+}
+
+fn program_permission(permission: &Permission) -> bool {
+    !file_permission(permission) && *permission != Permission::Keys
 }
 
 /// 返回 `names` 中不重复的非空项，保持原有顺序。
@@ -355,6 +357,10 @@ pub(in crate::app) fn provides(
         .filter(|p| file_permission(p))
         .map(Permission::label);
     push(t!("settings-plugin-provides-files"), files.collect());
+    let keys = (plugin.permissions.iter())
+        .filter(|p| **p == Permission::Keys)
+        .map(Permission::label);
+    push(t!("settings-plugin-provides-editor-keys"), keys.collect());
     lines
 }
 
@@ -362,7 +368,7 @@ pub(in crate::app) fn provides(
 pub(in crate::app) fn programs(plugin: &Plugin) -> Vec<String> {
     match runs_programs(&plugin.permissions) {
         true => (plugin.permissions.iter())
-            .filter(|p| !file_permission(p))
+            .filter(|p| program_permission(p))
             .map(|permission| program_label(plugin, permission))
             .collect(),
         false => Vec::new(),

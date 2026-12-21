@@ -449,6 +449,10 @@
           "const": "edit"
         },
         {
+          "description": "Read the keys typed in a text editor. The running main process receives winc/editorKey for each key press the editor handles.",
+          "const": "keys"
+        },
+        {
           "description": "Start any program.",
           "const": "process"
         },

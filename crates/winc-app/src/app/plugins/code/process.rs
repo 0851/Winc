@@ -260,6 +260,7 @@ impl App {
         }
         plugins.pages.release_states(plugin, old);
         plugins.code.begin(self.editor.root(), plugin, process);
+        plugins.watch_keys();
         let source = plugins.code.source.clone();
         let started = t!("plugin-log-code-started", command = command);
         self.start_plugin_log(plugin, generation, &started);

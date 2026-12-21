@@ -310,6 +310,7 @@ impl App {
         let Some(plugins) = &mut self.plugins else {
             return;
         };
+        plugins.watch_keys();
         let code = &mut plugins.code;
         let subscriptions = &mut code.documents;
         subscriptions.plugins.clear();

@@ -425,3 +425,39 @@ fn page_navigation_cannot_renew_or_redirect_grants() {
     assert!(last_reply(&mut app).get("result").is_some());
     delete_for_test(&dir).unwrap();
 }
+
+/// `winc/editorKey` 只发给获准读取按键的插件的进程。
+#[test]
+fn editor_keys_reach_only_granted_processes() {
+    use winc_config::plugin::Permission;
+    use winit::keyboard::{Key, KeyCode, PhysicalKey};
+    let dir = sample_folder("settings-plugin-code-editor-key");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.code_fake_grants("acme.a", &[Permission::Keys]);
+    app.code_fake_grants("acme.b", &[Permission::AllFiles]);
+    app.open_path(&dir.join("short.rs"));
+    app.code_fake_start("acme.a", "python3 main.py");
+    app.code_fake_start("acme.b", "python3 main.py");
+    app.code_subscriptions();
+    app.focus = crate::app::Focus::Editor;
+    let keys = |app: &mut App, plugin: &str| {
+        (app.code_fake_sent(plugin).iter())
+            .filter(|body| body.contains("winc/editorKey"))
+            .count()
+    };
+    keys(&mut app, "acme.a");
+    keys(&mut app, "acme.b");
+    app.code_editor_key(
+        &Key::Character("x".into()),
+        PhysicalKey::Code(KeyCode::KeyX),
+    );
+    assert_eq!(keys(&mut app, "acme.a"), 1);
+    assert_eq!(keys(&mut app, "acme.b"), 0);
+    delete_for_test(&dir).unwrap();
+}

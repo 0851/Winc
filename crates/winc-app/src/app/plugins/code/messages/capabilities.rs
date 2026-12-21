@@ -257,6 +257,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/documentClosed",
                 "winc/documentSaved",
                 "winc/activeEditorChanged",
+                "winc/editorKey",
                 "winc/modeChanged",
                 "winc/statusClicked",
                 "winc/diffClosed",
@@ -351,6 +352,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "context.plugin context.page context.tab context.path context.remote version",
                 ),
                 ("winc/activeEditorChanged", "plugin page tab path remote"),
+                ("winc/editorKey", "document key code modifiers"),
                 (
                     "winc/modeChanged",
                     "document vim vim.mode vim.pending vim.recording",

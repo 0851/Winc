@@ -71,6 +71,8 @@ pub enum Permission {
     AllFiles,
     /// 经编辑器缓冲区修改工作区内的文本文件。
     Edit,
+    /// 读取在编辑区中键入的按键。
+    Keys,
     /// 可以启动任意程序。
     Process,
     /// 只允许启动指定名称、按 `PATH` 查找的程序。
@@ -99,6 +101,7 @@ impl Permission {
             return Ok(match value.as_str() {
                 Some("file") => Self::WorkspaceFiles,
                 Some("edit") => Self::Edit,
+                Some("keys") => Self::Keys,
                 _ => Self::Process,
             });
         }
@@ -184,6 +187,7 @@ impl Permission {
                 ("scope", Json::String("all".into())),
             ]),
             Self::Edit => Json::String("edit".into()),
+            Self::Keys => Json::String("keys".into()),
             Self::Process => Json::String("process".into()),
             Self::Program(command) => Json::object([
                 ("kind", Json::String("process".into())),
@@ -206,6 +210,7 @@ impl Permission {
             Self::WorkspaceFiles => t!("settings-plugin-permission-workspace").to_owned(),
             Self::AllFiles => t!("settings-plugin-permission-all-files").to_owned(),
             Self::Edit => t!("settings-plugin-permission-edit").to_owned(),
+            Self::Keys => t!("settings-plugin-permission-keys").to_owned(),
             Self::Process => t!("settings-plugin-permission-process").to_owned(),
             Self::Program(name) => t!("settings-plugin-permission-program", name = name.as_str()),
             Self::Invocation { .. } => {
@@ -219,7 +224,7 @@ impl Permission {
     /// 权限写出整个命令行。
     pub fn program(&self) -> String {
         match self {
-            Self::WorkspaceFiles | Self::AllFiles | Self::Edit => self.label(),
+            Self::WorkspaceFiles | Self::AllFiles | Self::Edit | Self::Keys => self.label(),
             Self::Process => t!("settings-plugin-permission-any-program").to_owned(),
             Self::Program(name) => name.clone(),
             Self::Invocation { command, args } => {
