@@ -171,13 +171,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let fit = app.config.markdown_fit_tables == Some(true);
     let bleed = match !fit && has_tables(&parsed) {
         true => {
-            let floor = match (numbers > 0.0 || handles, pinned) {
-                (true, _) => left,
-                (false, true) => pushed.min(left),
-                (false, false) => area.x + pad,
+            let left_bleed = if numbers > 0.0 || handles || pinned {
+                0.0
+            } else {
+                (left - (area.x + pad)).max(0.0)
             };
-            let right = area.right() - pad - (left + width);
-            ((left - floor).max(0.0), right.max(0.0))
+            let right = (area.right() - pad - (left + width)).max(0.0);
+            (left_bleed, right)
         }
         false => (0.0, 0.0),
     };
