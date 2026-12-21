@@ -799,7 +799,9 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         shown_aux == Some(crate::app::AuxTab::Outline) && !app.panels.outline.items.is_empty();
     // 能选的 shell 不止一个时，「+」右边是选 shell 的按钮。
     let shell_menu = !aux && app.terminal_menu_shown();
+    let has_aux_tabs = app.aux_tab_group(app.terminal.group_at);
     let tabs = match vertical {
+        true if has_aux_tabs => TABS_KEPT,
         true => 0.0,
         false => TABS_KEPT + slot * f32::from(u8::from(shell_menu)),
     };
@@ -825,7 +827,9 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let reopen =
         (reopen_shown || fold_shown).then(|| Rect::new(tools_x - slot, button_y, BUTTON, BUTTON));
     let tools_x = reopen.map_or(tools_x, |r| r.x);
-    let run = match actions && !aux {
+    // 横向标签时运行按钮靠右，先算出位置以留出标签栏宽度；竖向标签时运行按钮紧跟在左侧辅助标签
+    // 之后，等辅助标签绘制完取得 `new_x` 再排布，避免与搜索、书签、调试等辅助标签重叠。
+    let run = match actions && !aux && !vertical {
         true => run_buttons(app, frame, left, tools_x - TAB_GAP, button_y),
         false => None,
     };
@@ -845,6 +849,23 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     };
     let area = Rect::new(left, header.y, room.max(0.0), header.h).intersect(header);
     let (new_x, mut hits) = tabs::draw_header_tabs(app, frame, area, y);
+    let aux_separator = vertical && new_x > left;
+    let run = run.or_else(|| {
+        (actions && !aux && vertical).then(|| {
+            let run_left = if aux_separator { new_x + 11.0 } else { new_x };
+            run_buttons(app, frame, run_left, tools_x - TAB_GAP, button_y)
+        })?
+    });
+    if aux_separator && run.is_some() {
+        let rule_h = 14.0;
+        let rule_y = card.y + (header.h - rule_h) / 2.0;
+        frame.rect_clipped(
+            Rect::new(new_x + 4.0, rule_y, 1.0, rule_h),
+            0.0,
+            p.separator,
+            header,
+        );
+    }
     if !vertical && !aux {
         let new = Rect::new(new_x, button_y, BUTTON, BUTTON);
         if app.pointer.hover == Hover::TerminalHeader(HeaderHit::New) {
