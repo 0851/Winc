@@ -221,6 +221,7 @@ impl App {
             match home {
                 Focus::SidebarPage => self.on_key_sidebar_page(event),
                 Focus::PanelPage => self.on_key_panel_page(event),
+                Focus::DockPage => self.on_key_dock_page(event),
                 _ => self.on_key_editor(&EditorKey::of(event), cmd),
             }
             return;

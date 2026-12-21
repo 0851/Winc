@@ -275,6 +275,9 @@ impl App {
         if !open && self.shown_aux_tab_in(dock).is_some() && aux_focus {
             self.set_focus(Focus::Editor);
         }
+        if !open && dock == Dock::Primary {
+            self.blur_dock_page();
+        }
         self.terminal.dock_mut(dock).open = open;
         if open {
             // 打开时各栏正在看的标签就在眼前，它们的未读点不需要保留。
@@ -464,6 +467,7 @@ impl App {
         match self.shown_aux_tab_in(dock) {
             Some(crate::app::AuxTab::Result(_)) => self.set_focus(Focus::SearchDock),
             Some(crate::app::AuxTab::Outline) => self.set_focus(Focus::Outline),
+            Some(crate::app::AuxTab::Page(_)) => self.set_focus(Focus::DockPage),
             None => self.focus_terminal_dock(dock),
         }
     }

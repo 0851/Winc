@@ -263,6 +263,7 @@ impl App {
                 preview: None,
                 sidebar: false,
                 panel: false,
+                dock: false,
                 icon: None,
             }],
             settings: winc_config::Json::Object(std::collections::BTreeMap::new()),

@@ -257,13 +257,15 @@ impl App {
     }
 
     /// 页面 `doc` 绘制的区域：侧栏页面为 [`App::sidebar_page_area`]，面板页面为
-    /// [`App::panel_page_area`]，其余为编辑区。
+    /// [`App::panel_page_area`]，停靠页面为 [`App::dock_page_area`]，其余为编辑区。
     pub(in crate::app) fn page_area(&self, doc: DocumentId) -> Rect {
         let page = self.plugin_page(doc);
         if page.is_some_and(|page| page.sidebar) {
             self.sidebar_page_area()
         } else if page.is_some_and(|page| page.panel) {
             self.panel_page_area()
+        } else if page.is_some_and(|page| page.dock) {
+            self.dock_page_area()
         } else if self.preview_page() == Some(doc) {
             self.preview_page_area()
         } else {
@@ -272,17 +274,18 @@ impl App {
     }
 
     /// 页面 `doc` 不在输入框中时的键盘焦点：侧栏页面为 [`Focus::SidebarPage`]，面板页面为
-    /// [`Focus::PanelPage`]，其余为编辑区。
+    /// [`Focus::PanelPage`]，停靠页面为 [`Focus::DockPage`]，其余为编辑区。
     pub(crate) fn page_home_focus(&self, doc: DocumentId) -> Focus {
         match self.plugin_page(doc) {
             Some(page) if page.sidebar => Focus::SidebarPage,
             Some(page) if page.panel => Focus::PanelPage,
+            Some(page) if page.dock => Focus::DockPage,
             _ => Focus::Editor,
         }
     }
 
-    /// 键盘作用的插件页面：焦点在侧栏或面板页面或它的输入框上时为该页面，否则为当前标签中的
-    /// 页面。都不是时为 `None`。
+    /// 键盘作用的插件页面：焦点在侧栏、面板或停靠页面或它的输入框上时为该页面，否则为当前标签
+    /// 中的页面。都不是时为 `None`。
     pub(crate) fn keyboard_page(&self) -> Option<DocumentId> {
         if self.focus == Focus::PageField {
             let doc = self.plugins.as_ref()?.pages.typing?;
@@ -300,6 +303,9 @@ impl App {
         }
         if self.focus == Focus::PanelPage {
             return self.shown_panel_page();
+        }
+        if self.focus == Focus::DockPage {
+            return self.shown_dock_page();
         }
         if self.preview_has_focus() {
             return self.preview_page();
@@ -320,12 +326,13 @@ impl App {
         }
     }
 
-    /// 页面 `doc` 是否正在显示：它是当前标签，或是侧栏、面板正在显示的页面。
+    /// 页面 `doc` 是否正在显示：它是当前标签，或是侧栏、面板、终端停靠栏正在显示的页面。
     pub(in crate::app) fn page_visible(&self, doc: DocumentId) -> bool {
         self.editor.active().is_some_and(|active| active.id == doc)
             || self.preview_page() == Some(doc)
             || self.shown_sidebar_page() == Some(doc)
             || self.shown_panel_page() == Some(doc)
+            || self.shown_dock_page() == Some(doc)
     }
 
     /// 处理键盘焦点在侧栏页面上时的按键 `event`，见 [`App::on_key_docked_page`]。
@@ -374,6 +381,7 @@ impl App {
             return;
         }
         self.panel_pages_changed();
+        self.dock_pages_changed();
         let mut gone = Vec::new();
         if let Some(plugins) = self.plugins.as_mut() {
             let pages = &mut plugins.pages;
@@ -422,7 +430,7 @@ impl App {
         self.forget_plugin_page(doc);
     }
 
-    /// 窗口关闭：去掉各侧栏和面板页面，并告诉插件页面已关闭。
+    /// 窗口关闭：去掉各侧栏、面板和停靠页面，并告诉插件页面已关闭。
     pub(in crate::app) fn close_sidebar_pages(&mut self) {
         let docs: Vec<DocumentId> = (self.plugins.as_ref())
             .map(|plugins| {

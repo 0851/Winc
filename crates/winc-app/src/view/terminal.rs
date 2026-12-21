@@ -77,7 +77,7 @@ fn draw_aux_drop(app: &App, frame: &mut Frame<'_>) {
         let area = area.inset(6.0, 6.0);
         frame.rect_clipped(area, RADIUS_ISLAND - 4.0, p.drop_target, area);
     }
-    let (card, icon_x, cy) = super::draw_move_card(app, frame, tabs::aux_label(tab));
+    let (card, icon_x, cy) = super::draw_move_card(app, frame, tabs::aux_label(app, tab));
     icons::panel(frame, (icon_x + 6.0, cy), true, p.text_muted, card);
 }
 
@@ -223,6 +223,12 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
         let dock = app.aux_tab_dock(crate::app::AuxTab::Outline);
         frame.with_opacity(dock_fade(app, dock), |frame| {
             workspace::outline::draw_outline(app, frame);
+        });
+    }
+    if let Some(doc) = app.shown_dock_page() {
+        let area = app.dock_page_area();
+        frame.with_opacity(dock_fade(app, Dock::Primary), |frame| {
+            super::plugin_page::draw_panel(app, frame, doc, area);
         });
     }
     // 分栏之间的分隔线，悬停或拖动时加深。

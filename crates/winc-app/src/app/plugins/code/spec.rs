@@ -34,6 +34,8 @@ pub(in crate::app) struct CodePage {
     pub(in crate::app) sidebar: bool,
     /// 是否显示在编辑区右边的面板中。
     pub(in crate::app) panel: bool,
+    /// 是否作为标签显示在终端所在的停靠栏中。
+    pub(in crate::app) dock: bool,
     /// 侧栏视图切换中的图标，没有或无法读取时为 `None`。
     pub(in crate::app::plugins) icon: Option<PageIcon>,
 }
@@ -151,6 +153,7 @@ pub(in crate::app) fn resolve(
                 preview: page.preview.clone(),
                 sidebar: page.sidebar,
                 panel: page.panel,
+                dock: page.dock,
                 icon: page_icon(installed, row, page.icon.as_ref()),
             })
             .collect(),

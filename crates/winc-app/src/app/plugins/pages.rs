@@ -188,6 +188,8 @@ pub(crate) struct PluginPage {
     pub sidebar: bool,
     /// 是否为面板页面。
     pub panel: bool,
+    /// 是否为终端停靠栏中的页面。
+    pub dock: bool,
     /// 插件标识。
     pub plugin: String,
     /// 插件内的页面标识。
@@ -305,6 +307,7 @@ impl PluginPage {
             doc,
             sidebar: !panel,
             panel,
+            dock: false,
             preview: None,
             plugin: plugin.to_owned(),
             page: page.to_owned(),
@@ -326,9 +329,9 @@ impl PluginPage {
         }
     }
 
-    /// 页面是否停靠在侧栏或面板中，而不在编辑区的标签里。
+    /// 页面是否停靠在侧栏、面板或终端停靠栏中，而不在编辑区的标签里。
     pub(crate) fn docked(&self) -> bool {
-        self.sidebar || self.panel
+        self.sidebar || self.panel || self.dock
     }
 
     /// 新内容须保留正在组字的输入框、输入类型和可见性。
@@ -743,6 +746,7 @@ impl PluginPages {
                 doc,
                 sidebar: false,
                 panel: false,
+                dock: false,
                 preview: None,
                 plugin: plugin.to_owned(),
                 page: page.to_owned(),

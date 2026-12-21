@@ -276,6 +276,7 @@ impl App {
             Focus::PageField => self.on_key_page_field(event, &base, cmd),
             Focus::SidebarPage => self.on_key_sidebar_page(event),
             Focus::PanelPage => self.on_key_panel_page(event),
+            Focus::DockPage => self.on_key_dock_page(event),
         }
     }
 

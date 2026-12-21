@@ -242,7 +242,7 @@ impl App {
     }
 
     /// 打开插件 `plugin` 的页面 `page`，记下用户操作了插件。侧栏页面在侧栏中显示，面板页面
-    /// 在面板中显示。
+    /// 在面板中显示，停靠页面在终端停靠栏中显示。
     fn open_code_page(&mut self, plugin: &str, page: &str) {
         if self
             .contributions()
@@ -260,6 +260,9 @@ impl App {
         }
         if self.code_page_in_panel(plugin, page) {
             return self.toggle_plugin_panel_page(plugin, page);
+        }
+        if self.code_page_in_dock(plugin, page) {
+            return self.show_plugin_dock_page(plugin, page);
         }
         if self.show_code_page(plugin, page, None).is_some() {
             self.code_interacted(plugin);

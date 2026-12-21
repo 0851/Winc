@@ -49,6 +49,7 @@ impl App {
             let shown = self.active_aux_tab_in(dock).and_then(|tab| match tab {
                 AuxTab::Outline => Some(AuxKind::Outline),
                 AuxTab::Result(tab) => self.saved_result_kind(tab),
+                AuxTab::Page(_) => None,
             });
             AuxPanel {
                 open: state.open,
@@ -109,13 +110,18 @@ impl App {
                 let kind = match tab {
                     AuxTab::Outline => Some(AuxKind::Outline),
                     AuxTab::Result(tab) => self.saved_result_kind(tab),
+                    AuxTab::Page(_) => None,
                 };
                 kind.is_some() && kind == panel.shown
             });
             let shown = saved.or(spare);
+            if dock == Dock::Primary {
+                self.hide_dock_page();
+            }
             match shown {
                 Some(AuxTab::Outline) => self.panels.outline.in_panel = true,
                 Some(AuxTab::Result(tab)) => self.show_restored_result(tab),
+                Some(AuxTab::Page(doc)) => self.select_dock_page(Some(doc)),
                 None => {}
             }
             self.ensure_terminal_dock_group(dock);

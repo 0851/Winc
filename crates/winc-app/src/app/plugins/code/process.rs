@@ -1084,8 +1084,12 @@ impl App {
         if changed.is_empty() {
             return;
         }
-        let visible = [self.shown_sidebar_page(), self.shown_panel_page()]
-            .into_iter()
+        let docked = [
+            self.shown_sidebar_page(),
+            self.shown_panel_page(),
+            self.shown_dock_page(),
+        ];
+        let visible = (docked.into_iter())
             .flatten()
             .any(|doc| changed.contains(&doc))
             || self.plugins.as_ref().is_some_and(|p| {

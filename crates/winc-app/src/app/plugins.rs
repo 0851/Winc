@@ -22,6 +22,7 @@ mod confirm;
 mod contributions;
 pub(crate) mod dialogs;
 pub(in crate::app) mod discover;
+mod dock_pages;
 mod docs;
 mod editor_defaults;
 mod file_icons;
@@ -429,6 +430,8 @@ pub(crate) struct Plugins {
     docs: docs::DocTabs,
     /// 本窗口打开的插件页面。
     pages: pages::PluginPages,
+    /// 终端停靠栏中的页面标签。
+    dock: dock_pages::DockPages,
     previews: preview_pages::Previews,
     /// 本窗口运行着的代码插件进程。
     code: code::CodeProcesses,

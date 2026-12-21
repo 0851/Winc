@@ -1,5 +1,6 @@
-//! 辅助栏：编辑区下方和右侧的两个停靠面板。除终端外，大纲（移到辅助栏时）和放进面板的结果
-//! （查找结果、书签、用法、定义）也以标签的形式放在这里，统称辅助标签。
+//! 辅助栏：编辑区下方和右侧的两个停靠面板。除终端外，大纲（移到辅助栏时）、放进面板的结果
+//! （查找结果、书签、用法、定义）和插件的停靠页面也以标签的形式放在这里，统称辅助标签。停靠
+//! 页面总在终端所在的面板中，移到另一侧时终端所在的面板一起移过去。
 //!
 //! 每个辅助标签各自在下方或右侧的辅助栏中，排在所在面板第一栏的标签栏最左边，可以单独移到
 //! 另一个辅助栏（菜单、标签栏上的移动按钮或拖动）。大纲的位置写在配置中
@@ -37,6 +38,8 @@ pub(crate) enum AuxTab {
     Outline,
     /// 结果标签，见 [`ResultTab`]。
     Result(ResultTab),
+    /// 插件的停靠页面。
+    Page(winc_editor::DocumentId),
 }
 
 impl App {
@@ -59,6 +62,7 @@ impl App {
         match tab {
             AuxTab::Outline => self.config.outline_position == Some(OutlinePosition::Right),
             AuxTab::Result(tab) => self.result_tab_right(tab),
+            AuxTab::Page(_) => self.terminal_right(),
         }
     }
 
@@ -71,11 +75,12 @@ impl App {
         }
     }
 
-    /// 面板 `dock` 中的辅助标签，按标签栏上的顺序：大纲在前，其后是结果标签。
+    /// 面板 `dock` 中的辅助标签，按标签栏上的顺序：大纲在前，其后是结果标签和停靠页面。
     pub(crate) fn aux_tabs_in(&self, dock: Dock) -> Vec<AuxTab> {
         let outline = self.outline_docked().then_some(AuxTab::Outline);
         let results = self.result_tabs().into_iter().map(AuxTab::Result);
-        (outline.into_iter().chain(results))
+        let pages = self.dock_page_tabs().map(AuxTab::Page);
+        (outline.into_iter().chain(results).chain(pages))
             .filter(|&tab| self.aux_tab_dock(tab) == dock)
             .collect()
     }
@@ -103,7 +108,10 @@ impl App {
         } else if self.docked_search_shown() && self.aux_tab_dock(result) == dock {
             Some(result)
         } else {
-            None
+            (dock == Dock::Primary)
+                .then(|| self.shown_dock_page())
+                .flatten()
+                .map(AuxTab::Page)
         }
     }
 
@@ -124,12 +132,16 @@ impl App {
         match self.shown_aux_tab_in(dock) {
             Some(AuxTab::Outline) => self.panels.outline.in_panel = false,
             Some(AuxTab::Result(_)) => self.search_dialog.in_panel = false,
+            Some(AuxTab::Page(_)) => self.hide_dock_page(),
             None => {}
         }
     }
 
-    /// 打开面板 `dock`，换到放辅助标签的第一栏（没有栏时建一个空栏）。
+    /// 打开面板 `dock`，换到放辅助标签的第一栏（没有栏时建一个空栏），其中选中的停靠页面换下。
     pub(in crate::app) fn reveal_aux_panel(&mut self, dock: Dock) {
+        if dock == Dock::Primary {
+            self.hide_dock_page();
+        }
         self.reveal_terminal_dock(dock);
         let group = self.ensure_terminal_dock_group(dock);
         self.focus_terminal_group(group);
@@ -168,14 +180,39 @@ impl App {
                 }
                 self.show_result_tab(result);
             }
+            AuxTab::Page(doc) => {
+                // 同一面板里的大纲和结果标签换下来。
+                let dock = self.aux_tab_dock(tab);
+                if self.aux_tab_dock(AuxTab::Outline) == dock {
+                    self.panels.outline.in_panel = false;
+                }
+                if self.aux_tab_dock(AuxTab::Result(self.search_dialog.pinned)) == dock {
+                    self.search_dialog.in_panel = false;
+                }
+                self.show_dock_tab(doc);
+            }
         }
     }
 
-    /// 关闭辅助标签 `tab`：大纲放回文件树下方，结果标签关掉。
+    /// 关闭辅助标签 `tab`：大纲放回文件树下方，结果标签关掉，停靠页面关闭并告诉插件。
     pub(in crate::app) fn close_aux_tab(&mut self, tab: AuxTab) {
         match tab {
             AuxTab::Outline => self.set_outline_position(OutlinePosition::Sidebar),
             AuxTab::Result(tab) => self.close_result_tab(tab),
+            AuxTab::Page(doc) => {
+                let dock = self.aux_tab_dock(tab);
+                let shown = self.shown_aux_tab_in(dock) == Some(tab);
+                if shown {
+                    self.hide_dock_page();
+                }
+                self.forget_plugin_page(doc);
+                if shown {
+                    return self.after_aux_tab_closed(dock);
+                }
+                self.leave_dock(dock);
+                self.relayout();
+                self.request_redraw();
+            }
         }
     }
 
@@ -208,7 +245,7 @@ impl App {
     }
 
     /// 把辅助标签 `tab` 移到右侧（`right` 为真）或下方的辅助栏；移的是正在显示的标签时，在新的
-    /// 面板里显示它，原来的面板改为显示余下的辅助标签或终端。
+    /// 面板里显示它，原来的面板改为显示余下的辅助标签或终端。停靠页面随终端所在的面板移过去。
     pub(in crate::app) fn move_aux_tab(&mut self, tab: AuxTab, right: bool) {
         if right == self.aux_tab_right(tab) {
             return;
@@ -230,6 +267,7 @@ impl App {
                 sides.retain(|(t, _)| *t != result);
                 sides.push((result, right));
             }
+            AuxTab::Page(_) => return self.toggle_terminal_position(),
         }
         if shown {
             self.show_aux_tab(tab);

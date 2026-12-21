@@ -604,6 +604,8 @@ pub enum Focus {
     SidebarPage,
     /// 编辑区右边面板中的插件页面，按键的处理同侧栏中的页面。
     PanelPage,
+    /// 终端停靠栏中的插件页面，按键的处理同侧栏中的页面。
+    DockPage,
 }
 
 impl Focus {
@@ -620,6 +622,7 @@ impl Focus {
                 | Focus::Terminal
                 | Focus::SidebarPage
                 | Focus::PanelPage
+                | Focus::DockPage
         )
     }
 

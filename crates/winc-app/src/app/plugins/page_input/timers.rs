@@ -336,7 +336,11 @@ impl App {
             return None;
         }
         let hidden = self.settings.open || self.unseen();
-        let docked = [self.shown_sidebar_page(), self.shown_panel_page()];
+        let docked = [
+            self.shown_sidebar_page(),
+            self.shown_panel_page(),
+            self.shown_dock_page(),
+        ];
         let plugins = self.plugins.as_mut()?;
         let visible = |doc| {
             docked.contains(&Some(doc))
