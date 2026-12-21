@@ -463,7 +463,7 @@ impl App {
             return;
         }
         match command {
-            MenuCommand::GitShowDiff => self.preview_commit_selection(path.clone()),
+            MenuCommand::GitShowDiff => self.preview_commit_selection(path.clone(), true),
             MenuCommand::GitOpenFile => {
                 for path in &paths {
                     if self.may_be_file(path) {

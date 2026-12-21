@@ -242,7 +242,7 @@ impl App {
                     self.request_redraw();
                     return;
                 }
-                // 双击打开文件本身，单击选中并预览差异。同一个文件在两组各有一行时，记下点的是
+                // 双击打开文件本身，单击选中并预览。同一个文件在两组各有一行时，记下点的是
                 // 哪一行：预览按它所在的组比较，之后用键盘也从这一行移动。
                 let preview = conflicted && self.config.git_combined_diff != Some(true);
                 if self.click_count(x, y) >= 2 && self.may_be_file(&path) {
