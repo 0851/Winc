@@ -291,6 +291,8 @@ LangString WincRunning ${LANG_TRADCHINESE} "Winc 正在執行。請關閉所有 
   !insertmacro ${Action} PY python
   !insertmacro ${Action} PYI python
   !insertmacro ${Action} PYX python
+  !insertmacro ${Action} QML code
+  !insertmacro ${Action} QMLTYPES code
   !insertmacro ${Action} R code
   !insertmacro ${Action} RAKE code
   !insertmacro ${Action} RB code

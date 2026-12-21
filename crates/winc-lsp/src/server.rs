@@ -270,7 +270,7 @@ pub fn root_markers(language: &str) -> &'static [&'static str] {
         }
         // lua-language-server 读取工作区根目录中的 `.luarc.json` 与 `.luarc.jsonc`。
         "lua" => &[".luarc.json", ".luarc.jsonc"],
-        // qmlls 在源码目录读取 `.qmlls.ini`；CMake 项目还有 `CMakeLists.txt`。
+        // qmlls 在源码目录读取 `.qmlls.ini`。CMake 项目还有 `CMakeLists.txt`。
         "qml" => &[".qmlls.ini", "CMakeLists.txt"],
         // texlab 以这些文件所在的目录为编译的根目录。
         "latex" => &[
