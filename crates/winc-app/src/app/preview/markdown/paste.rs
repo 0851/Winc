@@ -109,8 +109,7 @@ impl App {
         let (from, line) = (rope.char_to_byte(from), rope.char_to_line(from));
         let start = rope.line_to_byte(line);
         let before = rope.byte_slice(start..from).to_string();
-        // 该行光标之前的反引号数量为奇数时位于行内代码中。
-        if before.matches('`').count() % 2 == 1 {
+        if winc_preview::markdown::paragraph::in_code(&before) {
             return None;
         }
         // 有当前版本的解析结果时按其判断所在的块，否则只按之前的围栏行判断代码块。
