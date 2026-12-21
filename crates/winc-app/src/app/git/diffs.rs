@@ -157,21 +157,15 @@ pub(super) fn prepare(
     if winc_backend::fs::is_dir(path) {
         return Err(t!("git-diff-submodule", name = name));
     }
-    if winc_preview::image::is_image(path)
-        || rename
-            .and_then(|entry| entry.from.as_deref())
-            .is_some_and(winc_preview::image::is_image)
-    {
+    if winc_preview::image::is_image(path) || winc_preview::image::is_image(old_path) {
         return Ok(prepare_image(git, root, (path, old_path), oid, kind));
     }
-    let staged = || {
-        git.index_content(root, path, &Cancel::default())
+    let staged = |target: &Path| {
+        git.index_content(root, target, &Cancel::default())
             .map_err(|e| t!("git-diff-index-unreadable", name = name.as_str(), error = e))
     };
     let left = match kind {
-        DiffKind::Unstaged => git
-            .index_content(root, old_path, &Cancel::default())
-            .map_err(|e| t!("git-diff-index-unreadable", name = name.as_str(), error = e))?,
+        DiffKind::Unstaged => staged(old_path)?,
         DiffKind::Whole | DiffKind::Staged => git
             .head_content(root, old_path, &Cancel::default())
             .map_err(|e| t!("git-diff-head-unreadable", name = name.as_str(), error = e))?,
@@ -182,7 +176,7 @@ pub(super) fn prepare(
     let revision = snapshot.as_ref().map(|s| s.revision);
     let (new, encoding, title, language) = match (kind, snapshot) {
         (DiffKind::Staged, snapshot) => {
-            let bytes = staged()?;
+            let bytes = staged(path)?;
             let language = snapshot
                 .as_ref()
                 .map_or_else(|| winc_syntax::detect(&name), |s| s.language);
