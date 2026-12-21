@@ -2,6 +2,21 @@
 
 use crate::lang::Language;
 
+/// `rust` 的元数据。
+pub(in crate::lang) static RUST: Language = Language {
+    id: "rust",
+    name: "Rust",
+    extensions: &["rs"],
+    limn: Some(limn::lang::rs),
+    capitalized_types: true,
+    line_comments: &["//"],
+    block_comments: &[("/*", "*/")],
+    nested_comments: true,
+    string_prefixes: &["b", "r", "br", "c", "cr"],
+    indent_after: &['{', '(', '['],
+    ..crate::lang::DEFAULT
+};
+
 /// `sass` 的元数据。
 pub(in crate::lang) static SASS: Language = Language {
     id: "sass",
@@ -501,17 +516,5 @@ pub(in crate::lang) static YAML: Language = Language {
     single_quote_string: true,
     indent_after: &[':'],
     indent_unit: "  ",
-    ..crate::lang::DEFAULT
-};
-
-/// `zig` 的元数据。
-pub(in crate::lang) static ZIG: Language = Language {
-    id: "zig",
-    name: "Zig",
-    extensions: &["zig", "zon"],
-    limn: Some(limn::lang::zig),
-    capitalized_types: true,
-    line_comments: &["//"],
-    indent_after: &['{', '(', '['],
     ..crate::lang::DEFAULT
 };
