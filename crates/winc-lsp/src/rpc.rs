@@ -690,8 +690,11 @@ fn cancel_io(workers: &[std::thread::JoinHandle<()>]) {
     }
 }
 
-/// 由退出状态的描述得出结束的方式：`exit status: 1` 为退出码，`signal: 15 (SIGTERM)` 为信号。
+/// 优先使用退出码；旧控制器只提供描述时，从描述中提取退出码或信号。
 fn ended(exit: &Exit) -> Ended {
+    if let Some(code) = exit.code {
+        return Ended::Code(code);
+    }
     if exit.success {
         return Ended::Code(0);
     }
@@ -706,4 +709,15 @@ fn ended(exit: &Exit) -> Ended {
     (exit.text.rsplit(':').next())
         .and_then(number)
         .map_or(Ended::Unknown, Ended::Code)
+}
+
+#[cfg(test)]
+#[test]
+fn rpc_reports_the_structured_exit_code() {
+    let exit = Exit {
+        success: false,
+        code: Some(7),
+        text: "fixture".into(),
+    };
+    assert_eq!(ended(&exit), Ended::Code(7));
 }

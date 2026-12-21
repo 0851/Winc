@@ -341,6 +341,7 @@ impl EditorState {
             return false;
         }
         if version > self.history.version {
+            self.bar.confirm = None;
             self.history.version = version;
             self.layers.clear();
             self.missing.clear();
@@ -355,6 +356,9 @@ impl EditorState {
         self.seq = seq;
         self.queue.pop_front();
         if let Some(history) = history {
+            if history.version != self.history.version {
+                self.bar.confirm = None;
+            }
             self.history = history;
             if self.published.is_some_and(|v| history.version > v) {
                 self.history.dirty = true;

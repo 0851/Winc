@@ -208,3 +208,85 @@ fn plugin_completion_filters_the_servers_items_and_applies_its_own_edits() {
     assert_eq!(text(&app), before);
     finish_server_fixture(app, dir);
 }
+
+/// 只声明了补全的插件要正在运行并跟踪文档才参与补全：进程尚未启动或已停止时不算声明补全，
+/// 也不提供它的触发字符。
+#[test]
+fn completion_requires_a_plugin_that_follows_the_document() {
+    let dir = sample_folder("settings-plugin-code-completion");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.open_path(&dir.join("short.rs"));
+    app.code_fake_documents("acme.a", &["rust"]);
+    app.code_fake_completion_with("acme.a", false, &["."]);
+    let declared = |app: &App| app.code_completion_declared(app.editor.active().unwrap());
+    let triggers = |app: &App| app.code_completion_trigger(app.editor.active().unwrap(), ".");
+    assert!(!declared(&app));
+    assert!(!triggers(&app));
+
+    app.code_fake_start("acme.a", "python3 main.py");
+    app.code_tick(Instant::now());
+    assert!(declared(&app));
+    assert!(triggers(&app));
+
+    app.code_fake_stop("acme.a");
+    assert!(!declared(&app));
+    assert!(!triggers(&app));
+    delete_for_test(&dir).unwrap();
+}
+
+/// 工作区换掉之后插件取消尚未应答的 `winc/lspRequest`：原请求的凭据已失效，应答按会话丢失
+/// 报告，而不是按取消发出。
+#[test]
+fn cancelling_a_language_request_after_a_workspace_change_reports_the_lost_session() {
+    let (mut app, dir, key, _) = server_app("lsp-plugin-cancel", false);
+    let other = sample_folder("lsp-plugin-cancel-other");
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    let mut app = attach(app, key);
+    app.code_fake_documents("acme.a", &["rust"]);
+    app.code_fake_start("acme.a", "test");
+    app.code_tick(Instant::now());
+    let doc = app.editor.active().unwrap();
+    let body = Json::object([
+        ("document", Json::Number(doc.id.0 as f64)),
+        ("revision", Json::Number(doc.revision as f64)),
+        ("method", Json::String("textDocument/hover".into())),
+        (
+            "params",
+            Json::parse(r#"{"textDocument":{},"position":{"line":0,"character":4}}"#).unwrap(),
+        ),
+    ]);
+    app.code_message("acme.a", &call(7.0, "winc/lspRequest", body));
+
+    app.editor.workspace.as_mut().unwrap().root = other.clone();
+    app.code_watch_host();
+    let cancel = Json::object([
+        ("jsonrpc", Json::String("2.0".into())),
+        ("method", Json::String("$/cancelRequest".into())),
+        ("params", Json::object([("id", Json::Number(7.0))])),
+    ]);
+    app.code_message("acme.a", &cancel.compact());
+    let reply = app
+        .code_fake_sent("acme.a")
+        .iter()
+        .filter_map(|body| Json::parse(body))
+        .find(|message| message.get("id") == Some(&Json::Number(7.0)))
+        .expect("the plugin must receive a reply");
+    let code = reply
+        .get("error")
+        .and_then(|error| error.get("code"))
+        .and_then(Json::as_number);
+    assert_eq!(code, Some(-32006.0), "{}", reply.compact());
+    finish_server_fixture(app, dir);
+    delete_for_test(&other).unwrap();
+}

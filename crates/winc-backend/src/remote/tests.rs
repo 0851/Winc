@@ -263,3 +263,89 @@ fn ssh_uses_the_agent_socket_of_the_login_shell() {
     set_agent_socket(None);
     assert_eq!(socket(&target), None);
 }
+
+#[cfg(unix)]
+#[test]
+fn command_exit_drains_a_descendant_pipe_without_changing_the_exit_code() {
+    use std::io::Read;
+
+    let (target, session) = connected_session("exit-with-open-pipe");
+    let dir = crate::virtual_path(&target, b"/");
+    let exec = Exec::new("/bin/sh")
+        .arg("-c")
+        .arg("/bin/sleep 3 & printf 'fixture\\n'; exit 7");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut running = session.spawn(&dir, exec, deadline, &|| false).unwrap();
+    let mut bytes = Vec::new();
+    let delivered = running.read_to_end(&mut bytes);
+    let code = running.code();
+    disconnect(&target);
+    delivered.unwrap();
+    assert_eq!(bytes, b"fixture\n");
+    assert_eq!(code, Some(Some(7)));
+}
+
+#[test]
+fn an_old_helper_is_rejected_before_opening_a_file() {
+    let (mut requests, output) = io::pipe().unwrap();
+    let (input, mut replies) = io::pipe().unwrap();
+    let old = thread::spawn(move || {
+        let hello = wire::read_frame(&mut requests).unwrap().unwrap();
+        assert_eq!(hello.kind, kind::HELLO);
+        wire::write_frame(&mut replies, kind::OK, hello.id, &4u32.to_le_bytes()).unwrap();
+        assert!(wire::read_frame(&mut requests).unwrap().is_none());
+    });
+    let error = match Connection::over(input, output) {
+        Ok(_) => panic!("protocol v4 should not be accepted"),
+        Err(error) => error,
+    };
+    assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+    assert_eq!(error.to_string(), "protocol version mismatch");
+    old.join().unwrap();
+}
+
+#[test]
+fn full_open_prefix_does_not_hide_readable_tail() {
+    use std::io::Read;
+
+    let mut metadata = crate::fs::metadata(std::env::current_exe().unwrap()).unwrap();
+    let target = Target::new("prefix-tail-fixture").unwrap();
+    let (mut requests, output) = io::pipe().unwrap();
+    let (input, mut replies) = io::pipe().unwrap();
+    let responder = thread::spawn(move || {
+        let hello = wire::read_frame(&mut requests).unwrap().unwrap();
+        assert_eq!(hello.kind, kind::HELLO);
+        wire::write_frame(
+            &mut replies,
+            kind::OK,
+            hello.id,
+            &wire::VERSION.to_le_bytes(),
+        )
+        .unwrap();
+        let open = wire::read_frame(&mut requests).unwrap().unwrap();
+        assert_eq!(open.kind, kind::OPEN);
+        let mut params = Reader::new(&open.payload);
+        assert_eq!(params.bytes().unwrap(), b"/fixture.txt");
+        let prefix = vec![b'a'; params.u32().unwrap() as usize];
+        metadata.len = prefix.len() as u64;
+        let response = wire::write_metadata(Writer::default(), &metadata)
+            .bytes(b"/fixture.txt")
+            .bytes(&prefix)
+            .finish();
+        wire::write_frame(&mut replies, kind::OK, open.id, &response).unwrap();
+        if let Some(read) = wire::read_frame(&mut requests).unwrap() {
+            assert_eq!(read.kind, kind::READ);
+            let response = Writer::default().bytes(b"tail").u8(1).finish();
+            wire::write_frame(&mut replies, kind::OK, read.id, &response).unwrap();
+        }
+        prefix.len()
+    });
+    register(target.clone(), Connection::over(input, output).unwrap());
+    let mut opened = crate::fs::open(crate::virtual_path(&target, b"/fixture.txt"), 32).unwrap();
+    let mut bytes = Vec::new();
+    opened.reader().unwrap().read_to_end(&mut bytes).unwrap();
+    disconnect(&target);
+    let len = responder.join().unwrap();
+    assert_eq!(bytes.len(), len + 4);
+    assert_eq!(&bytes[len..], b"tail");
+}

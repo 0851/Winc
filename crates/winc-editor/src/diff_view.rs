@@ -607,12 +607,13 @@ impl DiffView {
     ///
     /// 沿用光标是否在右侧、是否折叠等设置；改动的段数不变时，已展开的折叠保持展开。
     pub fn inherit(&mut self, old: &DiffView) {
-        self.editing = old.editing;
+        self.editing = old.editing && self.new.path == old.new.path;
         self.pinned.clone_from(&old.pinned);
-        // 选区所在一侧的文本未变（例如 `HEAD` 未变）时选区仍然有效。
-        self.read_selection = old
-            .read_selection
-            .filter(|s| self.side(s.side).text == old.side(s.side).text);
+        // 选区所在一侧的文件和文本都未变时，选区仍然有效。
+        self.read_selection = old.read_selection.filter(|s| {
+            self.side(s.side).path == old.side(s.side).path
+                && self.side(s.side).text == old.side(s.side).text
+        });
         if self.repo_path.is_none() {
             self.repo_path.clone_from(&old.repo_path);
         }

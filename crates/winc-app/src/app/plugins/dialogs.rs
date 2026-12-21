@@ -986,6 +986,7 @@ impl App {
                 .unwrap_or(PluginInputPart::Cancel)
         };
         let mut rebuilt = Box::new(PluginInputDialog {
+            instance: dialog.instance,
             plugin_id: plugin_dialog.plugin_id.clone(),
             plugin_name: plugin_dialog.source.to_string(),
             title: plugin_dialog.dialog.title.clone(),

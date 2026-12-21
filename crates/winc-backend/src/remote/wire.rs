@@ -16,7 +16,7 @@ use crate::fs::{Kind, Metadata, Stamp, Unix};
 /// 不一致说明远端的程序不是这一版安装包上传的。
 ///
 /// 只在已发布的版本之后帧的格式或含义有变化时加一，与本程序的版本号无关。
-pub(crate) const VERSION: u32 = 4;
+pub(crate) const VERSION: u32 = 5;
 /// 普通保存超过此字节数后，双方启用分块确认。
 pub(super) const UPLOAD_MAX: usize = 64 << 20;
 /// 输出按需发送的命令尚未被读走的输出的上限（字节，2 MiB）。

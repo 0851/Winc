@@ -161,14 +161,27 @@ impl App {
 
     /// 原页面不可用时与恢复现场一样，保留文本编辑器作为后备。
     pub(in crate::app) fn reopen_file_page(&mut self, path: &Path, page: FilePage) {
-        if let Some((plugin, page)) = self.matching_file_page(path, page)
+        let file = self.editor.document_path(path);
+        let target = match self.file_page_tab(&file) {
+            Some((_, open)) => Some(open),
+            None if self
+                .editor
+                .documents
+                .iter()
+                .any(|doc| doc.path.as_ref() == Some(&file)) =>
+            {
+                None
+            }
+            None => self.matching_file_page(&file, page),
+        };
+        if let Some((plugin, page)) = target
             && self
-                .show_file_page(&plugin, &page, path, OpenOrigin::User)
+                .show_file_page(&plugin, &page, &file, OpenOrigin::User)
                 .is_some()
         {
             self.auto_reveal_active();
         } else {
-            self.open_text_path(path);
+            self.open_text_path(&file);
         }
     }
 
@@ -221,29 +234,32 @@ impl App {
         if !any {
             return;
         }
-        self.flush_page_inputs();
         // 页面所示的文件是文档路径的写法，`from` 和 `to` 换成同一写法后再做前缀比较。
         let (from, to) = (
             self.editor.document_path(from),
             self.editor.document_path(to),
         );
-        self.cancel_moved_stages(&from);
+        if from == to {
+            return;
+        }
+        self.flush_page_inputs();
+        self.cancel_saves_under(std::slice::from_ref(&from), false);
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
         let mut moved = Vec::new();
         for open in plugins.pages.iter_mut() {
-            let Some(rest) = open
-                .file
-                .as_deref()
-                .and_then(|file| file.strip_prefix(&from).ok())
-            else {
+            let Some(before) = open.file.as_deref() else {
+                continue;
+            };
+            let Ok(rest) = before.strip_prefix(&from) else {
                 continue;
             };
             let file = match rest.as_os_str().is_empty() {
                 true => to.clone(),
                 false => to.join(rest),
             };
+            plugins.code.page_path_changed(before, &file);
             open.file = Some(file);
             moved.push((open.doc, open.plugin.clone(), open.page.clone()));
         }
@@ -296,25 +312,55 @@ impl App {
         }
     }
 
-    /// 返回文件页面标签中所示文件位于 `deleted` 之中某一项之下的标签。
-    pub(in crate::app) fn page_tabs_under(&mut self, deleted: &[PathBuf]) -> Vec<DocumentId> {
+    /// 文件已删除：关闭仍未修改的页面，判定前等本轮已入队的消息。
+    pub(in crate::app) fn close_deleted_pages(&mut self, deleted: &[PathBuf]) {
         self.flush_page_inputs();
-        let Some(plugins) = self.plugins.as_ref() else {
-            return Vec::new();
+        self.cancel_saves_under(deleted, true);
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
         };
-        let composing = self.composing_page();
-        let under = |file: &Path| deleted.iter().any(|gone| file.starts_with(gone));
-        (plugins.pages.iter())
-            .filter(|open| open.file.as_deref().is_some_and(under))
-            .filter(|open| {
-                composing != Some(open.doc)
-                    && !self.page_request_pending(open.doc)
-                    && self
-                        .editor
-                        .document(open.doc)
-                        .is_some_and(|doc| !doc.is_dirty())
+        let pages: Vec<_> = plugins
+            .pages
+            .iter_mut()
+            .filter_map(|open| {
+                let file = open.file.as_deref()?;
+                let depth = deleted
+                    .iter()
+                    .find_map(|gone| Some(file.strip_prefix(gone).ok()?.components().count()))?;
+                // 旧读取仍持有原版本的引用，不能重新建立删除后的版本。
+                open.disk = Some(std::sync::Arc::new(std::sync::Mutex::new(
+                    pages::FileBasis::removed(depth),
+                )));
+                Some((open.doc, file.to_owned()))
             })
-            .map(|open| open.doc)
-            .collect()
+            .collect();
+        for (doc, file) in pages {
+            self.close_deleted_page(doc, file);
+        }
+    }
+
+    pub(super) fn close_deleted_page(&mut self, doc: DocumentId, file: PathBuf) {
+        if self.plugin_page_file(doc) != Some(file.as_path()) || !self.can_close_deleted_page(doc) {
+            return;
+        }
+        if self.page_messages_pending(doc) {
+            let plugin = self.plugin_page(doc).map(|page| page.plugin.clone());
+            self.after_page_messages(plugin.as_deref(), Some(doc), move |app| {
+                app.flush_page_inputs();
+                if app.plugin_page_file(doc) == Some(file.as_path())
+                    && app.can_close_deleted_page(doc)
+                {
+                    app.close_documents(&[doc]);
+                }
+            });
+        } else {
+            self.close_documents(&[doc]);
+        }
+    }
+
+    fn can_close_deleted_page(&self, doc: DocumentId) -> bool {
+        self.composing_page() != Some(doc)
+            && !self.page_request_pending(doc)
+            && self.editor.document(doc).is_some_and(|d| !d.is_dirty())
     }
 }

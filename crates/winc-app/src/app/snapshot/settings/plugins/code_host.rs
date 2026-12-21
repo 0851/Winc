@@ -126,6 +126,87 @@ fn reconnect_invalidates_page_save_acknowledgement() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 快照读取后重新连接，保存仍核对原文件版本并写回同一主机。
+#[cfg(unix)]
+#[test]
+fn staged_page_saves_edits_after_reconnect() {
+    use crate::app::snapshot::remote::{loopback, remote_test};
+    let _connections = remote_test();
+    let dir = sample_folder("settings-plugin-staged-reconnect");
+    let mut app = app_with_plugin(&dir);
+    let name = "staged-page-save";
+    let target = loopback(name);
+    let root = winc_backend::virtual_path(&target, dir.as_os_str().as_encoded_bytes());
+    let file = dir.join("short.rs");
+    app.editor.workspace.as_mut().unwrap().root = root.clone();
+    let plugin = "acme.a";
+    app.code_fake_file_page(plugin, "grid", &["*.rs"]);
+    let (tab, _) = app
+        .open_page_tab(plugin, "grid", Some(&root.join("short.rs")), "grid")
+        .unwrap();
+    app.code_fake_grants(plugin, &[]);
+    let params = Json::object([
+        ("tab", Json::Number(tab.0 as f64)),
+        ("staged", Json::Bool(true)),
+        (
+            "remote",
+            Json::object([("host", text(name)), ("path", text(file.to_str().unwrap()))]),
+        ),
+    ]);
+    let next = |app: &mut App, field: &str, value: &str| {
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            app.code_wake(plugin);
+            app.code_tick(Instant::now());
+            if let Some(msg) = app
+                .code_fake_sent(plugin)
+                .iter()
+                .filter_map(|s| Json::parse(s))
+                .find(|m| m.get(field).and_then(Json::as_str) == Some(value))
+            {
+                return msg;
+            }
+            assert!(Instant::now() < until, "{value}");
+            std::thread::yield_now();
+        }
+    };
+    app.code_message(plugin, &request(text("read"), "winc/readFile", params));
+    assert!(next(&mut app, "id", "read").get("result").is_some());
+    app.code_message(plugin, &format!(r#"{{"method":"winc/setDirty","params":{{"page":"grid","tab":{},"dirty":true,"version":1}}}}"#, tab.0));
+    assert!(app.editor.document(tab).unwrap().is_dirty());
+    loopback(name);
+    app.save_page(tab, None, None);
+    let save = next(&mut app, "method", "winc/save");
+    let logical = root.join("short.rs");
+    let unchanged = winc_editor::rename_at(&root, &logical, "short.rs").unwrap();
+    app.renamed_on_disk(&logical, &unchanged);
+    app.code_tick(Instant::now());
+    assert!(app.page_request_pending(tab));
+    let output = save.get("params").unwrap().get("output").unwrap();
+    let bytes = "批注".as_bytes();
+    winc_backend::fs::write(output.get("path").unwrap().as_str().unwrap(), bytes).unwrap();
+    let result = Json::object([
+        ("token", output.get("token").unwrap().clone()),
+        ("version", Json::Number(1.0)),
+        ("bytes", Json::Number(bytes.len() as f64)),
+    ]);
+    let reply = Json::object([
+        ("jsonrpc", text("2.0")),
+        ("id", save.get("id").unwrap().clone()),
+        ("result", result),
+    ]);
+    app.code_message(plugin, &reply.compact());
+    let done = next(&mut app, "method", "winc/saveFinished");
+    assert_eq!(
+        done.get("params").unwrap().get("saved"),
+        Some(&Json::Bool(true))
+    );
+    assert_eq!(winc_backend::fs::read(file).unwrap(), bytes);
+    assert!(!app.editor.document(tab).unwrap().is_dirty());
+    winc_backend::remote::disconnect(&target);
+    delete_for_test(&dir).unwrap();
+}
+
 /// 超长帧末尾的标识仍可应答，乱序写入不会截断文件，分块读取始终使用同一快照。
 #[test]
 fn oversized_request_and_atomic_chunk_round_trip() {

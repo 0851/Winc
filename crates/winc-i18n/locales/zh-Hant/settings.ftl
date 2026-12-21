@@ -855,6 +855,7 @@ plugin-log-code-stale-diff = 差異分頁已關閉或比較請求已被取代。
 settings-plugin-permission-process = 啟動程式
 settings-plugin-permission-program = 啟動 { $name }
 settings-plugin-permission-invocation = 啟動 { $line }
+settings-plugin-permission-code-activation = 啟動外掛主處理程序，包括按清單宣告自動啟動
 settings-plugin-permission-any-program = 任意程式
 settings-plugin-permission-folder = <外掛目錄>
 settings-plugin-secrets = 機密設定：{ $settings }

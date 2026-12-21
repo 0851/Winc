@@ -452,7 +452,7 @@ impl App {
             }
             return;
         }
-        if self.markdown_focused() {
+        if self.markdown_focused() || !self.can_replace() {
             return;
         }
         self.remember_search();
@@ -488,7 +488,7 @@ impl App {
             }
             return;
         }
-        if self.markdown_focused() {
+        if self.markdown_focused() || !self.can_replace() {
             return;
         }
         self.remember_search();

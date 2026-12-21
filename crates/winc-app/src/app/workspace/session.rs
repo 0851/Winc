@@ -835,8 +835,7 @@ impl App {
         let ticket = self.link.shared.lsp_policy.ticket();
         let Some(proxy) = self.link.proxy.clone() else {
             if let Ok(Some(state)) = State::read(&path) {
-                self.observe_lsp_state(ticket, &state.lsp);
-                self.state = state;
+                self.state_stored(self.store.state_requests, state, Some(ticket));
             }
             return;
         };

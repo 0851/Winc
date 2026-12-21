@@ -359,12 +359,12 @@ impl App {
         let call = (process.generation, pending.token);
         self.lsp_plugin_cancel(&pending.server.key, call);
         let (code, message) = host::cancelled();
+        let Pending { id, receipt, .. } = pending;
+        let body = messages::error_response(id.clone(), code, &message);
+        let body = host::session_response(&receipt, id, REQUEST, body);
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
         if let Some(process) = process {
-            process.send(
-                messages::error_response(pending.id, code, &message),
-                Instant::now(),
-            );
+            process.send(body, Instant::now());
         }
     }
 

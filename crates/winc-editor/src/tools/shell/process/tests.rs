@@ -53,6 +53,44 @@ fn large_input_and_output_do_not_deadlock() {
 }
 
 #[test]
+fn exit_keeps_the_group_owned_until_pipes_have_drained() {
+    let mut command = sh("exit 7");
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let child = command.spawn().unwrap();
+    let pid = child.id();
+    let cancel = Cancel::default();
+    let group = cancel.started(pid).unwrap();
+    let (status, observation) = wait_and_drain(
+        child,
+        &cancel,
+        &group,
+        Instant::now() + Duration::from_secs(5),
+        || (winc_backend::process::exited_unreaped(pid, true), true),
+    );
+    assert!(observation.unwrap());
+    assert_eq!(status.unwrap().code(), Some(7));
+    assert!(group.lock().is_none());
+    assert!(cancel.lock().group.is_none());
+}
+
+#[test]
+fn cancellation_ends_a_drain_even_if_its_output_stays_open() {
+    let cancel = Cancel::default();
+    let group = ProcessGroup(Arc::default());
+    let (_held, output) = mpsc::channel::<Vec<u8>>();
+    let handle = cancel.clone();
+    let request = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(50));
+        handle.cancel();
+    });
+    let began = Instant::now();
+    let result = drain_pipe(output, &group, began + Duration::from_secs(2), &cancel);
+    request.join().unwrap();
+    assert!(result.is_none());
+    assert!(began.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
 fn timeouts_kill_the_whole_group() {
     let dir = scratch("timeout");
     let pid = dir.join("pid");
@@ -91,7 +129,7 @@ fn output_held_by_an_escaped_process_times_out_and_forgets_the_pid() {
         &cancel,
     );
     assert!(matches!(result, Err(RunError::Timeout)), "{result:?}");
-    assert_eq!(cancel.lock().pid, None);
+    assert!(cancel.lock().group.is_none());
     let escaped = std::fs::read_to_string(&pid).unwrap();
     let _ = Command::new("kill").args(["-9", escaped.trim()]).status();
 }

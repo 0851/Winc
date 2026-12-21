@@ -506,6 +506,16 @@ pub(crate) struct CodeProcesses {
     status_count: usize,
 }
 
+impl CodeProcesses {
+    /// 迁移时让两个路径上已受理的写入重新核对占用；后续请求按新路径判断。
+    pub(super) fn page_path_changed(&self, before: &Path, after: &Path) {
+        if before != after {
+            self.writes.changed(after);
+            self.writes.changed(before);
+        }
+    }
+}
+
 impl App {
     /// 把插件 `plugin` 的页面 `page` 上发生的 `event` 交给插件进程，事件发生在页面最先打开的
     /// 标签中。
@@ -811,11 +821,21 @@ impl App {
     /// 测试用：让插件 `plugin` 参与语言为 `rust` 的补全，`transform` 为真时同时处理服务器的候选。
     #[cfg(unix)]
     pub(in crate::app) fn code_fake_completion(&mut self, plugin: &str, transform: bool) {
+        self.code_fake_completion_with(plugin, transform, &[]);
+    }
+
+    /// 测试用：同上，并声明 `triggers` 中的触发字符。
+    pub(in crate::app) fn code_fake_completion_with(
+        &mut self,
+        plugin: &str,
+        transform: bool,
+        triggers: &[&str],
+    ) {
         let code = (self.plugins.as_mut()).and_then(|p| p.active.code.get_mut(plugin));
         if let Some(code) = code {
             code.completion = Some(winc_config::plugin::CompletionSpec {
                 languages: vec!["rust".to_owned()],
-                trigger_characters: Vec::new(),
+                trigger_characters: triggers.iter().map(|&each| each.to_owned()).collect(),
                 transform,
             });
         }

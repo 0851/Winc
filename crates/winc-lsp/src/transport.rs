@@ -473,13 +473,15 @@ impl Process {
         if std::mem::replace(&mut self.1, true) {
             return;
         }
+        #[cfg(not(unix))]
         let reaped = matches!(self.0.try_wait(), Ok(Some(_)));
         #[cfg(unix)]
         if let Ok(group) = libc::pid_t::try_from(self.0.id())
-            && may_signal_group(group, reaped)
+            && exited_without_reaping(self.0.id(), libc::WNOHANG).is_ok()
         {
             // SAFETY: 负的进程号指定该进程组。`kill` 只发送信号，不访问内存，失败时返回 -1。
             unsafe { libc::kill(-group, libc::SIGKILL) };
+            let _ = self.0.kill();
         }
         #[cfg(windows)]
         {
@@ -492,6 +494,7 @@ impl Process {
                 )
             };
         }
+        #[cfg(not(unix))]
         if !reaped {
             let _ = self.0.kill();
         }
@@ -504,10 +507,22 @@ impl Control for Process {
     }
 
     fn try_wait(&mut self) -> io::Result<Option<Exit>> {
+        #[cfg(unix)]
+        if !self.1 {
+            if !exited_without_reaping(self.0.id(), libc::WNOHANG)? {
+                return Ok(None);
+            }
+            self.kill();
+        }
         Ok(self.0.try_wait()?.map(Exit::from))
     }
 
     fn wait(&mut self) -> io::Result<Exit> {
+        #[cfg(unix)]
+        if !self.1 {
+            exited_without_reaping(self.0.id(), 0)?;
+            self.kill();
+        }
         Ok(self.0.wait()?.into())
     }
 
@@ -524,18 +539,30 @@ impl Drop for Process {
     }
 }
 
-/// 是否可以向组号为 `group` 的进程组发信号，`reaped` 为组长是否已被回收。
-///
-/// 进程组存在期间，组号不会分配给新进程。组长已回收后，只有查询确认该号码没有对应的进程，
-/// 组号才仍属于原进程组或已无人使用；号码对应的进程存在或因权限等原因无法查询时，
-/// 组号可能已被复用，不发信号。
+/// 观察退出但保留组长的进程号，直到清理进程组后再由 `Child` 回收。
 #[cfg(unix)]
-#[allow(unsafe_code, reason = "查询组长的进程号是否已被复用")]
-fn may_signal_group(group: libc::pid_t, reaped: bool) -> bool {
-    // SAFETY: `getpgid` 只查询，不访问内存；失败时返回 -1 并设置 `errno`。
-    !reaped
-        || (unsafe { libc::getpgid(group) } == -1
-            && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH))
+#[allow(unsafe_code, reason = "观察退出但不回收子进程")]
+fn exited_without_reaping(pid: u32, flags: libc::c_int) -> io::Result<bool> {
+    loop {
+        let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
+        // SAFETY: info 是可写的 siginfo_t，WNOWAIT 保留子进程身份。
+        if unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid,
+                info.as_mut_ptr(),
+                libc::WEXITED | libc::WNOWAIT | flags,
+            )
+        } == 0
+        {
+            // SAFETY: waitid 成功，非阻塞且没有可用状态时字段为零。
+            return Ok(unsafe { info.assume_init_ref().si_pid() } != 0);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
 }
 
 /// 在挂起的进程加入作业后恢复初始线程。

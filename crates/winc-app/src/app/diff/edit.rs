@@ -1,18 +1,100 @@
 //! 在差异视图中编辑：按键、输入的文字和编辑命令转给源文档。
 
-use super::*;
+use std::path::PathBuf;
 
+use super::*;
 use crate::app::input::keyboard::EditorKey;
 
+pub(in crate::app) struct DeferredRevert {
+    tab: DocumentId,
+    section: Option<u32>,
+    path: PathBuf,
+    old_path: Option<PathBuf>,
+    old: ropey::Rope,
+    new: ropey::Rope,
+    hunk: usize,
+    lines: winc_core::diff::LineHunk,
+}
+
+impl DeferredRevert {
+    pub(in crate::app) fn new(
+        tab: DocumentId,
+        section: Option<u32>,
+        view: &DiffView,
+        hunk: usize,
+    ) -> Option<Self> {
+        Some(Self {
+            tab,
+            section,
+            path: view.new.path.clone()?,
+            old_path: view.old.path.clone(),
+            old: view.old.text.clone(),
+            new: view.new.text.clone(),
+            hunk,
+            lines: view.hunks.get(hunk)?.clone(),
+        })
+    }
+
+    fn still_shown(&self, view: &DiffView) -> bool {
+        view.old.path == self.old_path
+            && view.old.text == self.old
+            && view.new.text == self.new
+            && view.hunks.get(self.hunk) == Some(&self.lines)
+    }
+}
+
+pub(in crate::app) struct DeferredTyping {
+    pub(in crate::app) tab: DocumentId,
+    pub(in crate::app) section: Option<u32>,
+    pub(in crate::app) source: DocumentId,
+    pub(in crate::app) path: PathBuf,
+    pub(in crate::app) selection: ReadSelection,
+    pub(in crate::app) shown: ropey::Rope,
+    pub(in crate::app) text: String,
+}
+
+fn pending_diff_selection(view: &DiffView) -> Option<ReadSelection> {
+    view.read_selection
+        .filter(|selection| !view.editing && selection.side == RIGHT)
+}
+
 impl App {
+    /// 关闭的本机文件没有撤销记录，磁盘内容须与差异一致才写入。
+    fn write_closed_diff_hunk(
+        &self,
+        path: &Path,
+        shown: &ropey::Rope,
+        range: std::ops::Range<usize>,
+        inserted: String,
+    ) -> Result<Option<ropey::Rope>, String> {
+        let mut doc =
+            Document::open(DocumentId(u64::MAX), path.to_owned()).map_err(|e| e.to_string())?;
+        if doc.text().rope() != Some(shown) {
+            return Err(t!("editor-original-changed").to_owned());
+        }
+        let private = self.is_user_config(path);
+        if private
+            && let Some(error) =
+                crate::app::settings::diagnostics::user_config_encoding_error(doc.encoding)
+        {
+            return Err(error.to_owned());
+        }
+        replace_lines(&mut doc, range, inserted).map_err(str::to_owned)?;
+        let written = if private {
+            doc.save_private(None)
+        } else {
+            doc.save()
+        };
+        written.map_err(|e| e.to_string())?;
+        Ok(doc.text().rope().cloned())
+    }
+
     /// 文档 `index` 在后台读好：右侧跟随它的差异标签重新比较，等它读好的替换随之执行。
     pub(in crate::app) fn diff_source_loaded(&mut self, index: usize) {
-        let Some(path) = self
-            .editor
-            .documents
-            .get(index)
-            .and_then(|d| d.path.clone())
-        else {
+        let Some(doc) = self.editor.documents.get(index) else {
+            return;
+        };
+        let (source, Some(path)) = (doc.id, doc.path.clone()) else {
             return;
         };
         let tabs: Vec<DocumentId> = (self.editor.documents.iter())
@@ -24,21 +106,57 @@ impl App {
                 self.sync_diff_source(tab);
             }
         }
-        match self.diff.revert_after_load.take() {
-            Some((tab, waiting, hunk)) if waiting == path => {
-                if self.editor.active().map(|d| d.id) == Some(tab) {
-                    self.revert_diff_hunk(hunk);
+        let revert = self
+            .diff
+            .revert_after_load
+            .take_if(|step| step.path == path);
+        let typed = self
+            .diff
+            .type_after_load
+            .take_if(|step| step.source == source);
+        if revert.is_some() || typed.is_some() {
+            let apply = |app: &mut Self| {
+                let still_target = |app: &Self, tab, section| {
+                    app.combined_inside_id() == section
+                        && app.editor.active().is_some_and(|d| {
+                            d.id == tab
+                                && d.diff.as_deref().and_then(|v| v.new.path.as_ref())
+                                    == Some(&path)
+                        })
+                };
+                if let Some(revert) = revert
+                    && still_target(app, revert.tab, revert.section)
+                {
+                    let shown = app.editor.active().and_then(|doc| doc.diff.as_deref());
+                    let loaded = app.editor.documents[index].text().rope();
+                    if loaded == Some(&revert.new) && shown.is_some_and(|v| revert.still_shown(v)) {
+                        app.revert_diff_hunk(revert.hunk);
+                    } else {
+                        app.flash(t!("editor-original-changed"));
+                    }
                 }
-            }
-            other => self.diff.revert_after_load = other,
-        }
-        match self.diff.type_after_load.take() {
-            Some((tab, waiting, text)) if waiting == path => {
-                if self.editor.active().map(|d| d.id) == Some(tab) {
-                    self.diff_edit_text(&text);
+                if let Some(typed) = typed
+                    && typed.path == path
+                    && still_target(app, typed.tab, typed.section)
+                    && app
+                        .editor
+                        .active()
+                        .and_then(|doc| doc.diff.as_deref())
+                        .and_then(pending_diff_selection)
+                        == Some(typed.selection)
+                {
+                    if app.editor.documents[index].text().rope() == Some(&typed.shown) {
+                        app.diff_edit_text(&typed.text);
+                    } else {
+                        app.flash(t!("editor-original-changed"));
+                    }
                 }
+            };
+            if self.combined_active() {
+                self.in_combined_current(apply);
+            } else {
+                apply(self);
             }
-            other => self.diff.type_after_load = other,
         }
         self.finish_file_transfer(index);
         self.request_redraw();
@@ -142,21 +260,47 @@ impl App {
         let Some(tab) = self.editor.active() else {
             return;
         };
-        let Some(view) = tab.diff.as_deref().filter(|view| {
-            !view.editing && matches!(view.read_selection, Some(s) if s.side == RIGHT)
-        }) else {
+        let Some(view) = tab.diff.as_deref() else {
+            return;
+        };
+        let Some(selection) = pending_diff_selection(view) else {
             return;
         };
         let (id, Some(path)) = (tab.id, view.new.path.clone()) else {
             return;
         };
-        let mut documents = self.editor.documents.iter();
-        if !documents.any(|d| d.path.as_ref() == Some(&path) && d.is_pending()) {
+        let Some(source) = self
+            .editor
+            .documents
+            .iter()
+            .find(|d| d.path.as_ref() == Some(&path) && d.is_pending())
+            .map(|d| d.id)
+        else {
             return;
-        }
+        };
+        let section = self.combined_inside_id();
         match &mut self.diff.type_after_load {
-            Some((tab, waiting, typed)) if *tab == id && *waiting == path => typed.push_str(text),
-            slot => *slot = Some((id, path, text.to_owned())),
+            Some(step)
+                if step.tab == id
+                    && step.section == section
+                    && step.source == source
+                    && step.selection == selection
+                    && step.shown == view.new.text
+                    && step.path == path =>
+            {
+                step.text.push_str(text);
+            }
+            slot => {
+                *slot = Some(DeferredTyping {
+                    tab: id,
+                    section,
+                    source,
+                    path,
+                    selection,
+                    shown: view.new.text.clone(),
+                    text: text.to_owned(),
+                });
+            }
         }
     }
 
@@ -284,23 +428,16 @@ impl App {
             }
             // 远端文件在后台读入文档，读好后经文档替换（见 `diff_source_loaded`）。
             None if winc_backend::is_remote(&path) => {
-                self.diff.revert_after_load = Some((doc_id, path.clone(), hunk));
+                let section = self.combined_inside_id();
+                self.diff.revert_after_load = self.editor.documents[index]
+                    .diff
+                    .as_deref()
+                    .and_then(|view| DeferredRevert::new(doc_id, section, view, hunk));
                 self.diff_source(&path, true);
                 return;
             }
             None => {
-                // 磁盘上的文件在差异算出之后又变了时不写：否则替换的是别的行，而且没有打开的
-                // 文档可以撤销。
-                let written = Document::open(DocumentId(u64::MAX), path.clone())
-                    .map_err(|e| e.to_string())
-                    .and_then(|mut doc| {
-                        if doc.text().rope() != Some(&shown) {
-                            return Err(t!("editor-original-changed").to_owned());
-                        }
-                        replace_lines(&mut doc, h.new, inserted).map_err(str::to_owned)?;
-                        doc.save().map_err(|e| e.to_string())?;
-                        Ok(doc.text().rope().cloned())
-                    });
+                let written = self.write_closed_diff_hunk(&path, &shown, h.new, inserted);
                 match written {
                     Ok(rope) => {
                         if let Some((view, rope)) =

@@ -176,8 +176,7 @@ impl App {
             return;
         };
         for pending in code.saving.iter_mut().filter(|p| p.plugin == plugin) {
-            pending.until = Instant::now();
-            pending.revoke_stage();
+            pending.cancel(Instant::now());
         }
         code.staged.retain(|_, s| s.plugin != plugin);
         process.stop();

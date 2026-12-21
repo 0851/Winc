@@ -82,11 +82,19 @@ pub enum Permission {
         /// 参数开头须逐项相同的几项，可以引用 `${plugin:dir}`。
         args: Vec<String>,
     },
+    /// 启动此入口及其文档触发器的同意，仅由清单中的主进程派生。
+    CodeActivation(String),
 }
 
 impl Permission {
     /// 读取清单或状态文件中的权限条目。
     pub fn from_json(value: &Json) -> Option<Self> {
+        if value.get("kind").and_then(Json::as_str) == Some("codeActivation") {
+            return value
+                .get("signature")?
+                .as_str()
+                .map(|signature| Self::CodeActivation(signature.to_owned()));
+        }
         Self::parse(value).ok()
     }
 
@@ -178,6 +186,10 @@ impl Permission {
     /// 返回可写回状态文件的权限条目。
     pub fn to_json(&self) -> Json {
         match self {
+            Self::CodeActivation(signature) => Json::object([
+                ("kind", Json::String("codeActivation".into())),
+                ("signature", Json::String(signature.clone())),
+            ]),
             Self::WorkspaceFiles => Json::String("file".into()),
             Self::AllFiles => Json::object([
                 ("kind", Json::String("file".into())),
@@ -203,6 +215,7 @@ impl Permission {
     /// 返回确认框中权限的名称。
     pub fn label(&self) -> String {
         match self {
+            Self::CodeActivation(_) => t!("settings-plugin-permission-code-activation").to_owned(),
             Self::WorkspaceFiles => t!("settings-plugin-permission-workspace").to_owned(),
             Self::AllFiles => t!("settings-plugin-permission-all-files").to_owned(),
             Self::Edit => t!("settings-plugin-permission-edit").to_owned(),
@@ -219,7 +232,9 @@ impl Permission {
     /// 权限写出整个命令行。
     pub fn program(&self) -> String {
         match self {
-            Self::WorkspaceFiles | Self::AllFiles | Self::Edit => self.label(),
+            Self::WorkspaceFiles | Self::AllFiles | Self::Edit | Self::CodeActivation(_) => {
+                self.label()
+            }
             Self::Process => t!("settings-plugin-permission-any-program").to_owned(),
             Self::Program(name) => name.clone(),
             Self::Invocation { command, args } => {

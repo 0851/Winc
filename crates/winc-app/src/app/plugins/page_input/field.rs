@@ -143,6 +143,26 @@ impl App {
         }
         self.plugin_page_mut(doc)?.focused_input()
     }
+    /// 返回当前键盘目标的页面输入框及其修订，供组字提交核对同一字段。
+    pub(in crate::app) fn current_page_field_identity(&self) -> Option<(DocumentId, u64)> {
+        if self.focus != Focus::PageField {
+            return None;
+        }
+        let doc = self.keyboard_page()?;
+        if self.ink_typing(doc) {
+            return self.ink_input_revision(doc).map(|revision| (doc, revision));
+        }
+        let page = self.plugin_page(doc)?;
+        if !matches!(page.state, PageState::Ready(_)) {
+            return None;
+        }
+        let focus = page.focus.as_deref()?;
+        let slot = page
+            .inputs
+            .iter()
+            .find(|slot| slot.id == focus && !slot.disabled)?;
+        Some((doc, slot.revision))
+    }
 
     /// 键盘作用的插件页面上是否有焦点所在的输入框。
     fn page_field_shown(&self) -> bool {

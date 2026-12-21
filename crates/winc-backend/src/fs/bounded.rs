@@ -72,6 +72,66 @@ impl FileAccess<'_> {
         self.transfer_inner(path, Some(data), version, protected, None)
     }
 
+    /// 重建用户明确移除的本机目录，仅供原路径的保存请求调用。
+    /// 普通文件请求不能触发重建。远端仍要求父目录存在，避免在另一会话中创建目录。
+    ///
+    /// # Errors
+    ///
+    /// 路径不在已移除目录内、目录含链接、请求失效或创建失败时返回错误。
+    pub fn recreate_removed_parent(&self, path: &Path, removed: &Path) -> io::Result<()> {
+        self.check()?;
+        if path == removed || crate::is_remote(path) {
+            return Ok(());
+        }
+        let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        anchor::check_path(parent, removed)?;
+        if let Some(root) = self.root {
+            anchor::check_path(removed, root)?;
+        }
+        let ancestor = removed.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        // 只创建被删条目下的目录，不跟随后来出现的链接。
+        let mut dir = canonical(ancestor)?;
+        if let Some(root) = self.root
+            && !dir.starts_with(canonical(root)?)
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        for component in parent
+            .strip_prefix(ancestor)
+            .map_err(io::Error::other)?
+            .components()
+        {
+            self.check()?;
+            let std::path::Component::Normal(name) = component else {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            };
+            let child = dir.join(name);
+            #[cfg(unix)]
+            let pin = anchor::pin(&child)?;
+            #[cfg(unix)]
+            let candidate = &pin.path;
+            #[cfg(windows)]
+            let parent_pin = anchor::pin(&child)?;
+            #[cfg(windows)]
+            let candidate = &parent_pin.path;
+            match std::fs::create_dir(candidate) {
+                Ok(()) => {}
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(err) => return Err(err),
+            }
+            #[cfg(windows)]
+            let _pin =
+                anchor::pin(&child.join(path.file_name().ok_or(io::ErrorKind::InvalidInput)?))?;
+            // 重新打开这个层级，并拒绝链接或重解析点。
+            let dir_info = std::fs::symlink_metadata(candidate)?;
+            if !dir_info.is_dir() || canonical(&child)? != child {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            dir = child;
+        }
+        Ok(())
+    }
+
     /// 在工作线程核对本机写入准备期间新增的保留路径，也检查尚未创建的目标。
     ///
     /// # Errors

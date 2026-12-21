@@ -147,3 +147,94 @@ fn open_with_swaps_in_place_and_a_missing_page_keeps_the_text_tab() {
     assert_eq!(app.editor.tabs()[0].id, back);
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn reopening_a_closed_file_page_uses_its_file_path() {
+    let dir = sample_folder("restore-closed-plugin-page");
+    let mut app = app_with_file_page(&dir);
+    let path = dir.join("tool.py");
+    app.open_path(&path);
+    let closed = app.editor.active().unwrap().id;
+    assert_eq!(app.plugin_page_file(closed), Some(path.as_path()));
+    app.close_tabs(vec![closed]);
+    assert!(app.editor.document(closed).is_none());
+    app.reopen_closed();
+    let reopened = app
+        .editor
+        .active()
+        .and_then(|doc| app.plugin_page_file(doc.id));
+    assert_eq!(reopened, Some(path.as_path()));
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn reopen_preserves_the_explicit_file_page_provider() {
+    let dir = sample_folder("restore-explicit-plugin-page");
+    let mut app = app_with_file_page(&dir);
+    let path = dir.join("tool.py");
+    app.state.set_file_page_default("*.py".into(), None);
+    app.open_path(&path);
+    let original = app.editor.active().unwrap().id;
+    assert!(app.plugin_page(original).is_none());
+    app.run_open_with(&MenuTarget::Tab(original), 1);
+    let closed = app.editor.active().unwrap().id;
+    assert_eq!(app.plugin_page_file(closed), Some(path.as_path()));
+    app.close_tabs(vec![closed]);
+    app.reopen_closed();
+    let reopened = app.editor.active().unwrap().id;
+    assert_eq!(app.plugin_page_file(reopened), Some(path.as_path()));
+
+    // 同一文件已在文本标签打开时，重开不会再额外打开一个文件页面标签。
+    app.close_tabs(vec![reopened]);
+    app.open_text_path(&path);
+    let text_tab = app.editor.active().unwrap().id;
+    app.open_path(&dir.join("short.rs"));
+    app.reopen_closed();
+    assert_eq!(app.editor.active().unwrap().id, text_tab);
+    assert_eq!(app.editor.tab_count(), 2);
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn opening_a_new_file_page_auto_saves_the_previous_tab() {
+    let dir = sample_folder("first-page-auto-save");
+    let mut app = app_with_file_page(&dir);
+    let source = dir.join("notes.txt");
+    std::fs::write(&source, b"old\n").unwrap();
+    app.config.auto_save = Some(winc_config::AutoSave::OnFocusChange);
+    app.open_path(&source);
+    let id = app.editor.active().unwrap().id;
+    app.run(winc_editor::Command::Insert("changed ".into()));
+    assert!(app.editor.document(id).unwrap().is_dirty());
+    app.open_path(&dir.join("tool.py"));
+    assert!(app.plugin_page(app.editor.active().unwrap().id).is_some());
+    app.wait_for_saves();
+    assert_eq!(std::fs::read(&source).unwrap(), b"changed old\n");
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn restoring_a_plugin_page_does_not_replace_text_during_composition() {
+    use winit::event::Ime;
+
+    let dir = sample_folder("restored-page-during-preedit");
+    let mut app = app_with_file_page(&dir);
+    app.open_text_path(&dir.join("tool.py"));
+    let doc = app.editor.active().unwrap().id;
+    assert!(app.plugin_page(doc).is_none());
+    assert!(!app.editor.document(doc).unwrap().is_dirty());
+    app.on_ime(Ime::Preedit("★".into(), None));
+    app.on_ime(Ime::Preedit(String::new(), None));
+    app.wait_for_pages([(doc, Some(("acme.a".into(), "outline".into())))]);
+    assert!(app.plugin_page(doc).is_none());
+    app.on_ime(Ime::Commit("★".into()));
+    assert_eq!(
+        app.editor
+            .document(doc)
+            .unwrap()
+            .text_range(0, 1)
+            .as_deref(),
+        Some("★")
+    );
+    delete_for_test(&dir).unwrap();
+}

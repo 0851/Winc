@@ -422,3 +422,49 @@ impl App {
         );
     }
 }
+
+#[cfg(test)]
+#[test]
+fn a_focused_plugin_preview_does_not_replace_in_the_source() {
+    use crate::keymap::Action;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("fixture.rs");
+    std::fs::write(&file, "needle\n").unwrap();
+    let mut app = App::for_test(Editor::default(), winc_config::Config::default());
+    app.config.plugins_enabled = Some(true);
+    app.open_path(&file);
+    app.open_search(false);
+    app.bars.search.query = "needle".into();
+    app.bars.search.replacement = "different".into();
+    app.search_changed();
+    let doc = app.editor.active().unwrap();
+    let source = Source {
+        doc: doc.id,
+        language: doc.highlighter.language().id,
+        path: doc.path.clone(),
+        revision: doc.revision,
+    };
+    let page = app.editor.allocate_id();
+    app.plugins = Some(Box::default());
+    let plugins = app.plugins.as_mut().unwrap();
+    plugins.pages.register_tab(page, "fixture", "preview", None);
+    plugins.pages.get_mut(page).unwrap().preview = Some(Box::new(source.clone()));
+    plugins.previews.entries.insert(
+        source.doc.0,
+        Entry {
+            source,
+            pattern: "*.rs".into(),
+            providers: vec![("fixture".into(), "preview".into())],
+            selected: Some(("fixture".into(), "preview".into())),
+            mode: PreviewMode::Preview,
+            page: Some(page),
+            focused: true,
+        },
+    );
+    app.layout.editor.w = 400.;
+    assert!(app.preview_has_focus());
+    assert!(app.run_action(Action::ReplaceAll));
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().substring(0, doc.text().end_pos()), "needle\n");
+}

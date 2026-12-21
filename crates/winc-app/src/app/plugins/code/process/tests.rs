@@ -763,6 +763,550 @@ fn detached_page_edits_survive_exit_and_pending_discard() {
     assert_eq!(app.plugin_page(tab).unwrap().inputs[0].field.text(), "汉字");
 }
 
+fn pipes() -> (Launch, std::io::PipeWriter) {
+    use std::io;
+    use winc_lsp::{Control, Exit, Spawned};
+
+    struct Pipes;
+    impl Control for Pipes {
+        fn id(&self) -> Option<u32> {
+            None
+        }
+        fn try_wait(&mut self) -> io::Result<Option<Exit>> {
+            Ok(None)
+        }
+        fn wait(&mut self) -> io::Result<Exit> {
+            Ok(Exit {
+                success: true,
+                code: Some(0),
+                text: String::new(),
+            })
+        }
+        fn kill(&mut self) {}
+    }
+    let (stdout, writer) = io::pipe().unwrap();
+    let (stderr, _) = io::pipe().unwrap();
+    let launch = Launch::Spawned(Spawned {
+        stdin: Box::new(io::sink()),
+        stdout: Box::new(stdout),
+        stderr: Box::new(stderr),
+        control: Box::new(Pipes),
+    });
+    (launch, writer)
+}
+
+/// 最后一帧开始解码时，管道中的前序消息均已入队。
+fn queued(app: &mut App, reply: &str, dirty: &str) -> std::io::PipeWriter {
+    use std::io::Write;
+    let (launch, mut writer) = pipes();
+    let (done, ready) = std::sync::mpsc::channel();
+    let source = app.plugins.as_ref().unwrap().code.source.clone();
+    let peer = Peer::start_with(
+        launch,
+        messages::MAX_MESSAGE,
+        move |body| {
+            if body == "null" {
+                done.send(()).unwrap();
+            }
+            messages::decode(body, &source)
+        },
+        || {},
+    )
+    .unwrap();
+    for body in std::iter::repeat_n("{}", BATCH - 1).chain([reply, dirty, "null"]) {
+        write!(writer, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    }
+    ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    process(app).peer = Some(peer);
+    writer
+}
+
+#[test]
+fn deleting_a_file_waits_for_queued_page_edits() {
+    for changed in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let file = root.join("note.py");
+        std::fs::write(&file, b"on disk\n").unwrap();
+        let mut app = running();
+        app.code_fake_file_page(ID, "list", &["*.py"]);
+        let (tab, _) = app.open_page_tab(ID, "list", Some(&file), "notes").unwrap();
+        let dirty = format!(
+            r#"{{"method":"winc/setDirty","params":{{"page":"list","tab":{},"dirty":true,"version":1,"checkpoint":"queued edits"}}}}"#,
+            tab.0
+        );
+        let message = if changed { dirty.as_str() } else { "{}" };
+        let _writer = queued(&mut app, "{}", message);
+        app.delete_entries(std::slice::from_ref(&file), true);
+        assert!(!file.exists());
+        for _ in 0..3 {
+            app.code_wake(ID);
+            app.code_tick(Instant::now());
+        }
+        if changed {
+            let page = app.plugin_page(tab).unwrap();
+            assert_eq!(page.checkpoint.as_deref(), Some("queued edits"));
+            assert!(app.editor.document(tab).unwrap().is_dirty());
+        } else {
+            assert!(app.editor.document(tab).is_none());
+        }
+    }
+}
+
+#[test]
+fn text_composition_cannot_commit_into_a_later_plugin_field() {
+    use winit::event::Ime;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("plain.txt");
+    std::fs::write(&file, b"source\n").unwrap();
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.open_path(&file);
+    assert!(!app.has_code_processes());
+    app.on_ime(Ime::Preedit("待提交".into(), None));
+    app.on_ime(Ime::Preedit(String::new(), None));
+    app.plugins = Some(Box::default());
+    app.code_fake_start(ID, "test");
+    let page = file_page(&mut app, ID, "fixture-ime-page.py");
+    app.code_message(
+        ID,
+        r#"{"method":"winc/render","params":{"page":"list","nodes":[{"type":"input","id":"body"}]}}"#,
+    );
+    app.focus_page_field(page, "body".into());
+    assert_eq!(app.focused_page_field().unwrap().field.text(), "");
+    app.on_ime(Ime::Commit("待提交".into()));
+    assert_eq!(app.focused_page_field().unwrap().field.text(), "");
+    app.on_ime(Ime::Preedit("新输入".into(), None));
+    app.on_ime(Ime::Commit("新输入".into()));
+    assert_eq!(app.focused_page_field().unwrap().field.text(), "新输入");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_text_does_not_consume_an_earlier_composition() {
+    use winit::event::Ime;
+
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.txt");
+    let second = dir.path().join("second.txt");
+    std::fs::write(&first, b"first\n").unwrap();
+    std::fs::write(&second, b"second\n").unwrap();
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.open_path(&first);
+    let source = app.editor.active().unwrap().id;
+    app.on_ime(Ime::Preedit("旧输入".into(), None));
+    app.on_ime(Ime::Preedit(String::new(), None));
+    app.open_path(&second);
+    app.handle_event(UserEvent::NativeText("★".into()));
+    app.on_ime(Ime::Commit("旧输入".into()));
+    let text = |doc: &winc_editor::Document| doc.text().rope().unwrap().to_string();
+    assert_eq!(text(app.editor.active().unwrap()), "★second\n");
+    assert_eq!(text(app.editor.document(source).unwrap()), "first\n");
+}
+
+#[test]
+fn close_tabs_rechecks_all_saved_pages_when_replies_are_queued() {
+    close_batch_with_saving_pages(false, false);
+    close_batch_with_saving_pages(true, false);
+}
+
+#[test]
+fn an_unrelated_save_prompt_does_not_consume_the_page_close_batch() {
+    close_batch_with_saving_pages(true, true);
+}
+
+fn close_batch_with_saving_pages(mixed: bool, separate: bool) {
+    use crate::app::{CloseRequest, SaveChoice};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut app = running();
+    app.code_fake_file_page(ID, "list", &["*.py"]);
+    let mut tabs = Vec::new();
+    let mut replies = Vec::new();
+    for file in [root.join("first.py"), root.join("second.py")] {
+        std::fs::write(&file, b"original\n").unwrap();
+        let (tab, _) = app.open_page_tab(ID, "list", Some(&file), "list").unwrap();
+        app.page_dirty(ID, "list", tab, true, (None, None), None);
+        app.save_page(tab, None, None);
+        let save = app
+            .code_fake_sent(ID)
+            .into_iter()
+            .filter_map(|s| Json::parse(&s))
+            .find(|j| j.get("method").and_then(Json::as_str) == Some("winc/save"))
+            .unwrap();
+        let token = save
+            .get("params")
+            .unwrap()
+            .get("saveToken")
+            .unwrap()
+            .as_str()
+            .unwrap();
+        let (_, written, _) = app
+            .plugins
+            .as_ref()
+            .unwrap()
+            .code
+            .saving
+            .iter()
+            .find(|p| p.tab == tab)
+            .unwrap()
+            .writer(ID, token, &file, Instant::now())
+            .unwrap();
+        std::fs::write(&file, b"saved\n").unwrap();
+        written
+            .upgrade()
+            .unwrap()
+            .store(true, std::sync::atomic::Ordering::Release);
+        tabs.push(tab);
+        replies.push(format!(
+            r#"{{"jsonrpc":"2.0","id":{},"result":true}}"#,
+            save.get("id").unwrap().compact()
+        ));
+    }
+    let saving = tabs.clone();
+    let extra = if mixed {
+        let notes = root.join("notes.txt");
+        std::fs::write(&notes, b"keep on disk\n").unwrap();
+        app.open_path(&notes);
+        let text = app.editor.active().unwrap().id;
+        app.run(winc_editor::Command::Insert("uncommitted ".into()));
+        assert!(app.editor.document(text).unwrap().is_dirty());
+        if !separate {
+            tabs.push(text);
+        }
+        Some(text)
+    } else {
+        None
+    };
+    app.request_close(CloseRequest::Tabs(app.editor.panes.focused, tabs.clone()));
+    assert!(saving.iter().all(|&tab| app.page_request_pending(tab)));
+    if let Some(text) = extra.filter(|_| separate) {
+        app.request_close(CloseRequest::Tabs(app.editor.panes.focused, vec![text]));
+        assert!(app.closing.prompt.is_some());
+    }
+    let _writer = queued(&mut app, &replies[0], &replies[1]);
+    for _ in 0..3 {
+        app.code_wake(ID);
+        app.code_tick(Instant::now());
+    }
+    if mixed {
+        assert!(app.closing.prompt.is_some());
+        app.answer_save_prompt(if separate {
+            SaveChoice::Cancel
+        } else {
+            SaveChoice::Discard
+        });
+        app.code_tick(Instant::now());
+    }
+    assert!(tabs.iter().all(|&tab| app.editor.document(tab).is_none()));
+    if let Some(text) = extra.filter(|_| separate) {
+        assert!(app.editor.document(text).unwrap().is_dirty());
+    }
+}
+
+#[test]
+fn saving_to_close_waits_for_another_save_prompt() {
+    close_after_reply_at_other_dialog(true);
+}
+
+#[test]
+fn saved_close_batch_waits_for_an_application_alert() {
+    close_after_reply_at_other_dialog(false);
+}
+
+fn close_after_reply_at_other_dialog(from_save_choice: bool) {
+    use crate::app::{AlertButton, CloseRequest, SaveChoice};
+    use winit::keyboard::{Key, NamedKey};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let page_path = root.join("page.py");
+    let text_path = root.join("text.txt");
+    std::fs::write(&page_path, b"original\n").unwrap();
+    std::fs::write(&text_path, b"original\n").unwrap();
+    let mut app = running();
+    app.code_fake_file_page(ID, "list", &["*.py"]);
+    let (page, _) = app
+        .open_page_tab(ID, "list", Some(&page_path), "list")
+        .unwrap();
+    app.page_dirty(ID, "list", page, true, (None, None), None);
+    app.open_path(&text_path);
+    let text = app.editor.active().unwrap().id;
+    app.run(winc_editor::Command::Insert("edited ".into()));
+    let pane = app.editor.panes.focused;
+    if from_save_choice {
+        app.request_close(CloseRequest::Tabs(pane, vec![page]));
+        app.answer_save_prompt(SaveChoice::Save);
+        app.request_close(CloseRequest::Tabs(pane, vec![text]));
+        assert!(app.closing.prompt.is_some());
+    } else {
+        app.save_page(page, None, None);
+        app.request_close(CloseRequest::Tabs(pane, vec![page, text]));
+        assert!(app.show_in_app_alert(
+            "Unrelated",
+            "",
+            vec![AlertButton::cancel("Cancel")],
+            None,
+            false,
+            |_, _| None,
+        ));
+    }
+    let save = app
+        .code_fake_sent(ID)
+        .into_iter()
+        .filter_map(|s| Json::parse(&s))
+        .find(|j| j.get("method").and_then(Json::as_str) == Some("winc/save"))
+        .unwrap();
+    let token = save
+        .get("params")
+        .unwrap()
+        .get("saveToken")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    let (_, written, _) = app
+        .plugins
+        .as_ref()
+        .unwrap()
+        .code
+        .saving
+        .iter()
+        .find(|p| p.tab == page)
+        .unwrap()
+        .writer(ID, token, &page_path, Instant::now())
+        .unwrap();
+    std::fs::write(&page_path, b"saved\n").unwrap();
+    written
+        .upgrade()
+        .unwrap()
+        .store(true, std::sync::atomic::Ordering::Release);
+    app.code_message(
+        ID,
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":{},"result":true}}"#,
+            save.get("id").unwrap().compact()
+        ),
+    );
+    assert!(!app.page_request_pending(page));
+    assert!(app.editor.document(page).is_some_and(|d| !d.is_dirty()));
+    if from_save_choice {
+        app.answer_save_prompt(SaveChoice::Cancel);
+        assert!(app.editor.document(text).unwrap().is_dirty());
+    } else {
+        assert!(app.closing.prompt.is_none());
+        assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
+        assert!(
+            app.closing
+                .prompt
+                .as_ref()
+                .is_some_and(|p| p.dirty.iter().any(|(id, _)| *id == text))
+        );
+    }
+    assert!(app.editor.document(page).is_none());
+}
+
+#[test]
+fn save_all_resumes_after_a_concurrent_save_of_its_next_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut app = running();
+    app.code_fake_file_page(ID, "list", &["*.py"]);
+    let mut pages = Vec::new();
+    for name in ["a.py", "b.py", "c.py"] {
+        let file = root.join(name);
+        std::fs::write(&file, b"original\n").unwrap();
+        let (tab, _) = app.open_page_tab(ID, "list", Some(&file), "list").unwrap();
+        app.page_dirty(ID, "list", tab, true, (None, None), None);
+        pages.push((tab, file));
+    }
+    let receipt = |app: &mut App, (tab, file): &(DocumentId, PathBuf)| {
+        let save = app
+            .code_fake_sent(ID)
+            .into_iter()
+            .filter_map(|s| Json::parse(&s))
+            .find(|j| {
+                j.get("method").and_then(Json::as_str) == Some("winc/save")
+                    && j.get("params")
+                        .and_then(|p| p.get("tab"))
+                        .and_then(Json::as_number)
+                        == Some(tab.0 as f64)
+            })
+            .unwrap();
+        let token = save
+            .get("params")
+            .unwrap()
+            .get("saveToken")
+            .unwrap()
+            .as_str()
+            .unwrap();
+        let (_, written, _) = app
+            .plugins
+            .as_ref()
+            .unwrap()
+            .code
+            .saving
+            .iter()
+            .find(|p| p.tab == *tab)
+            .unwrap()
+            .writer(ID, token, file, Instant::now())
+            .unwrap();
+        std::fs::write(file, b"saved\n").unwrap();
+        written
+            .upgrade()
+            .unwrap()
+            .store(true, std::sync::atomic::Ordering::Release);
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{},"result":true}}"#,
+            save.get("id").unwrap().compact()
+        )
+    };
+    app.save_all();
+    let first = receipt(&mut app, &pages[0]);
+    app.save_page(pages[1].0, None, None);
+    let second = receipt(&mut app, &pages[1]);
+    app.code_message(ID, &first);
+    assert!(!app.page_request_pending(pages[2].0));
+    app.code_message(ID, &second);
+    app.code_tick(Instant::now());
+    let third = receipt(&mut app, &pages[2]);
+    app.code_message(ID, &third);
+    for (tab, file) in pages {
+        assert!(!app.editor.document(tab).unwrap().is_dirty());
+        assert_eq!(std::fs::read(file).unwrap(), b"saved\n");
+    }
+}
+
+#[test]
+fn discard_completion_survives_an_unrelated_save_prompt() {
+    use crate::app::{CloseRequest, SaveChoice};
+
+    let dir = tempfile::tempdir().unwrap();
+    let text_path = dir.path().join("text.txt");
+    std::fs::write(&text_path, b"original\n").unwrap();
+    let mut app = running();
+    let page = file_page(&mut app, ID, "discarded-a.py");
+    app.page_dirty(ID, "list", page, true, (None, None), None);
+    app.open_path(&text_path);
+    let text = app.editor.active().unwrap().id;
+    app.run(winc_editor::Command::Insert("unsaved ".into()));
+    let pane = app.editor.panes.focused;
+    app.request_close(CloseRequest::Tabs(pane, vec![page]));
+    app.answer_save_prompt(SaveChoice::Discard);
+    assert!(app.page_request_pending(page));
+    let id = process(&mut app).tokens;
+    app.request_close(CloseRequest::Tabs(pane, vec![text]));
+    assert!(app.closing.prompt.is_some());
+    app.code_message(
+        ID,
+        &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":true}}"#),
+    );
+    assert!(!app.page_request_pending(page));
+    assert!(app.awaiting_discard(page));
+    app.answer_save_prompt(SaveChoice::Cancel);
+    app.code_tick(Instant::now());
+    assert!(app.editor.document(text).unwrap().is_dirty());
+    assert!(app.editor.document(page).is_none());
+}
+
+#[test]
+fn discarded_text_is_not_autosaved_while_another_page_is_saving() {
+    use crate::app::{CloseRequest, SaveChoice};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let text_path = root.join("text.txt");
+    std::fs::write(&text_path, b"original\n").unwrap();
+    let mut app = running();
+    let a = file_page(&mut app, ID, "discard-a.py");
+    let b = file_page(&mut app, ID, "saving-b.py");
+    app.page_dirty(ID, "list", a, true, (None, None), None);
+    app.open_path(&text_path);
+    let text = app.editor.active().unwrap().id;
+    app.run(winc_editor::Command::Insert("explicitly discarded ".into()));
+    app.request_close(CloseRequest::CloseFolder);
+    assert!(app.closing.prompt.is_some());
+    app.answer_save_prompt(SaveChoice::Discard);
+    assert!(app.page_request_pending(a));
+    let id = process(&mut app).tokens;
+    app.save_page(b, Some(root.join("saved.py")), None);
+    assert!(app.page_request_pending(b));
+    app.code_message(
+        ID,
+        &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":true}}"#),
+    );
+    assert!(!app.page_request_pending(a));
+    assert!(app.page_request_pending(b));
+    assert!(app.awaiting_discard(text));
+    app.config.auto_save = Some(winc_config::AutoSave::OnFocusChange);
+    app.auto_save(&[text]);
+    app.wait_for_saves();
+    assert_eq!(std::fs::read(&text_path).unwrap(), b"original\n");
+    let save = app
+        .code_fake_sent(ID)
+        .into_iter()
+        .filter_map(|s| Json::parse(&s))
+        .find(|m| m.get("method").and_then(Json::as_str) == Some("winc/save"))
+        .unwrap();
+    let token = save
+        .get("params")
+        .unwrap()
+        .get("saveToken")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    let file = root.join("saved.py");
+    let (_, written, _) = app
+        .plugins
+        .as_ref()
+        .unwrap()
+        .code
+        .saving
+        .iter()
+        .find(|p| p.tab == b)
+        .unwrap()
+        .writer(ID, token, &file, Instant::now())
+        .unwrap();
+    std::fs::write(&file, b"saved\n").unwrap();
+    written
+        .upgrade()
+        .unwrap()
+        .store(true, std::sync::atomic::Ordering::Release);
+    app.code_message(
+        ID,
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":{},"result":true}}"#,
+            save.get("id").unwrap().compact()
+        ),
+    );
+    app.code_tick(Instant::now());
+    assert!(app.closing.prompt.is_none());
+    assert!(app.editor.document(text).is_none());
+}
+
+#[test]
+fn old_page_field_composition_does_not_block_a_new_field_update() {
+    use winit::event::Ime;
+
+    let mut app = running();
+    let doc = file_page(&mut app, ID, "ime-field-switch.py");
+    app.code_message(
+        ID,
+        r#"{"method":"winc/render","params":{"page":"list","nodes":[{"type":"input","id":"first"},{"type":"input","id":"second"}]}}"#,
+    );
+    app.focus_page_field(doc, "first".into());
+    app.on_ime(Ime::Preedit("旧".into(), None));
+    app.on_ime(Ime::Preedit(String::new(), None));
+    app.focus_page_field(doc, "second".into());
+    app.code_message(
+        ID,
+        r#"{"method":"winc/setInput","params":{"page":"list","id":"second","value":"new value"}}"#,
+    );
+    app.code_tick(Instant::now());
+    app.on_ime(Ime::Commit("旧".into()));
+    assert_eq!(app.focused_page_field().unwrap().field.text(), "new value");
+}
+
 /// 延迟的定位请求不能借用另一标签的操作，也不能把正在组字的文字送往别处。
 #[test]
 fn page_focus_is_bound_to_the_last_visible_tab_and_preserves_preedit() {

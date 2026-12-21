@@ -1,7 +1,9 @@
 //! 插件按钮与命令不显示的原因。决定显示与否的各处判断直接给出这些原因，插件设置页据此说明
 //! 每个按钮和命令为何不显示。
 
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use winc_config::Json;
 use winc_config::plugin::{Platform, Platforms, When};
 
 use super::*;
@@ -166,7 +168,16 @@ pub(super) fn blocked(
     match requested {
         Some((root, true)) => {
             let key = project_switch_key(root, &manifest.id);
-            let allowed = global || state.command_approved(&key, PROJECT_ALLOWED);
+            let allowed = global
+                || state.command_approved(
+                    &key,
+                    &project_allowed(
+                        &plugin.folder,
+                        plugin.development,
+                        &manifest.version,
+                        &manifest.permissions,
+                    ),
+                );
             (!allowed).then_some(Blocked::ProjectPending)
         }
         Some((_, false)) if global => Some(Blocked::ProjectOff),
@@ -175,8 +186,24 @@ pub(super) fn blocked(
     }
 }
 
-/// 用户允许项目开启插件时记下的值。
-pub(super) const PROJECT_ALLOWED: &str = "on";
+/// 项目启用决定与已批准的插件实例一致；旧的无身份 `on` 需重新确认。
+pub(super) fn project_allowed(
+    folder: &Path,
+    development: bool,
+    version: &str,
+    permissions: &[Permission],
+) -> String {
+    let scope = Json::Array(vec![
+        Json::Bool(development),
+        Json::String(version.to_owned()),
+        Json::Array(permissions.iter().map(Permission::to_json).collect()),
+    ]);
+    let mut hash = Sha256::new();
+    hash.update(folder.as_os_str().as_encoded_bytes());
+    hash.update([0]);
+    hash.update(scope.compact());
+    format!("on:{:x}", hash.finalize())
+}
 
 /// 返回记录用户是否允许项目 `root` 开启插件 `id` 的键。项目设置来自目录中的文件，开启用户已
 /// 关闭的插件须经用户同意。

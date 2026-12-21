@@ -169,8 +169,6 @@ pub(super) struct Job {
     cancelled: AtomicBool,
     /// 命令连同它启动的进程；命令还没有启动时为 `None`。
     tree: Mutex<Option<Tree>>,
-    /// 命令本身是否已经退出并被回收：此后它的进程号可能给了别的程序，见 [`Tree::kill`]。
-    reaped: AtomicBool,
     /// 输出按需发送时还可以发送的输出字节数，对端读走后追加（[`kind::CREDIT`]）。
     credit: Mutex<usize>,
     /// 可以发送的字节数增加，或命令被要求结束时通知。
@@ -209,7 +207,7 @@ impl Job {
         self.cancelled.store(true, Ordering::Relaxed);
         let tree = self.tree.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(tree) = tree.as_ref() {
-            tree.kill(self.reaped.load(Ordering::Relaxed));
+            tree.kill();
         }
         if let Some(socket) = self
             .socket
@@ -1003,25 +1001,27 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
     ];
     drop(progress);
     // 被要求结束时进程组由 `Job::cancel` 结束，这里随之返回。
-    let status = if let Some(until) = job.deadline {
+    let observed = if let Some(until) = job.deadline {
         loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break Ok(status),
+            match Tree::observe(&mut child, false) {
+                Ok(true) => break Ok(()),
                 Err(error) => break Err(error),
-                Ok(None) => {}
+                Ok(false) => {}
             }
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() || cancelled.load(Ordering::Relaxed) {
                 job.cancel();
                 let _ = child.kill();
-                break child.wait();
+                break Tree::observe(&mut child, true).map(drop);
             }
             thread::sleep(left.min(Duration::from_millis(10)));
         }
     } else {
-        child.wait()
+        Tree::observe(&mut child, true).map(drop)
     };
-    job.reaped.store(true, Ordering::Relaxed);
+    if observed.is_err() {
+        *job.tree.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
     drop(
         job.input
             .lock()
@@ -1063,7 +1063,7 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
                 killed = true;
                 let tree = job.tree.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(tree) = tree.as_ref() {
-                    tree.kill(true);
+                    tree.kill();
                 }
                 deadline = Instant::now() + GRACE;
             }
@@ -1075,8 +1075,10 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
             let _ = thread.join();
         }
     }
-    // 命令和它启动的进程到此都已结束：此后的取消不再结束这一组进程。
+    // 先撤掉供取消使用的进程组，再回收组长。此后的信号不能落到已被复用的进程号。
     *job.tree.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    let status = child.wait();
+    observed?;
     let status = status?;
     job.check()?;
     Ok(Writer::default()

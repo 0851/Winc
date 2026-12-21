@@ -943,7 +943,7 @@ fn draw_notice_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     let now = std::time::Instant::now();
     let scroll = drawn_scroll(app.overlays.picker.scroll);
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
-        let Some(logged) = app.notices.history().get(app.overlays.picker.hits[i]) else {
+        let Some(logged) = app.notice_history_row(i) else {
             continue;
         };
         let row = parts.row(i, scroll);

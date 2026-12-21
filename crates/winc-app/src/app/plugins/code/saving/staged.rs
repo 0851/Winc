@@ -65,11 +65,6 @@ fn string(s: &str) -> Json {
 }
 
 impl Pending {
-    pub(in crate::app::plugins::code) fn revoke_stage(&mut self) {
-        if self.stage.is_some() {
-            self.written = Arc::new(AtomicBool::new(false))
-        }
-    }
     pub(super) fn publishing(&self) -> bool {
         self.stage
             .as_ref()
@@ -186,21 +181,6 @@ impl Pending {
 }
 
 impl App {
-    pub(in crate::app::plugins) fn cancel_moved_stages(&mut self, from: &Path) {
-        let Some(p) = self.plugins.as_mut() else {
-            return;
-        };
-        for req in &mut p.code.saving {
-            if req.stage.is_some()
-                && (req.file.starts_with(from)
-                    || req.destination().is_some_and(|d| d.starts_with(from)))
-            {
-                req.until = Instant::now();
-                req.revoke_stage();
-            }
-        }
-    }
-
     pub(super) fn advance_stages(&mut self, now: Instant) -> bool {
         let Some(plugins) = self.plugins.as_ref() else {
             return false;
@@ -329,7 +309,9 @@ impl App {
                 };
                 if let Err(error) =
                     order.guarded(&path, &protected, &access, |access, protected| {
-                        access.write_from_checked(&path, &mut data, count, &mut version, protected)
+                        version.write(&path, access, |meta| {
+                            access.write_from_checked(&path, &mut data, count, meta, protected)
+                        })
                     })
                 {
                     if error.kind() == std::io::ErrorKind::AlreadyExists {
@@ -403,5 +385,52 @@ impl App {
             }
         }
         output.barrier.is_none()
+    }
+}
+
+#[test]
+fn relocated_publish_does_not_confirm_a_moved_destination() {
+    for relocated in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let original = root.join("a.csv");
+        let output = root.join("out");
+        let moved = root.join("moved");
+        std::fs::create_dir(&output).unwrap();
+        std::fs::write(&original, b"source\n").unwrap();
+        let copy = output.join("copy.csv");
+        let mut app = App::for_test(Editor::default(), Config::default());
+        app.plugins = Some(Box::default());
+        let plugin = "acme.a";
+        app.code_fake_start(plugin, "test");
+        app.code_fake_file_page(plugin, "grid", &["*.csv"]);
+        let (tab, _) = app
+            .open_page_tab(plugin, "grid", Some(&original), "grid")
+            .unwrap();
+        app.page_dirty(plugin, "grid", tab, true, (None, None), None);
+        app.save_page(tab, Some(copy.clone()), None);
+        let (tx, rx) = mpsc::channel();
+        let code = &mut app.plugins.as_mut().unwrap().code;
+        let mut stage = Output::new(code.running[plugin].generation, None);
+        stage.sent = true;
+        stage.phase = Phase::Publishing(rx);
+        code.saving[0].stage = Some(Box::new(stage));
+        // 发布可以使用额外传输时间；只有实际撤回请求才不确认成功。
+        code.saving[0].until = Instant::now();
+        std::fs::write(&copy, b"published\n").unwrap();
+        tx.send(Ok(())).unwrap();
+        let published = if relocated {
+            let to = winc_backend::fs::Destination::rename(&output, moved.clone(), false).unwrap();
+            app.renamed_on_disk(&output, &to);
+            moved.join("copy.csv")
+        } else {
+            copy.clone()
+        };
+        app.code_tick(Instant::now());
+        assert!(!app.page_request_pending(tab));
+        assert_eq!(std::fs::read(published).unwrap(), b"published\n");
+        let path = if relocated { &original } else { &copy };
+        assert_eq!(app.plugin_page_file(tab), Some(path.as_path()));
+        assert_eq!(app.editor.document(tab).unwrap().is_dirty(), relocated);
     }
 }

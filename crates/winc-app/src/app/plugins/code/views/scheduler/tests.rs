@@ -6,6 +6,44 @@ const PLUGIN: &str = "acme.a";
 
 const NODE: &str = r#"{"type":"documentView","id":"ink","height":320,"version":1,"formats":["rgbaBase64"],"features":["annotations"],"tools":[{"kind":"text"}]}"#;
 
+#[test]
+fn older_ink_confirmation_does_not_discard_a_new_version() {
+    let (mut app, doc) = page();
+    let view = app.views().unwrap().mounts[0].view;
+    app.views_mut().unwrap().mounts[0].shown = true;
+    app.page_dirty(PLUGIN, "list", doc, true, (Some(1), None), None);
+    let bar = &mut app.views_mut().unwrap().mounts[0]
+        .edit
+        .as_mut()
+        .unwrap()
+        .bar;
+    bar.dirty = true;
+    bar.busy = false;
+    bar.locked = false;
+    let revert = super::super::annotations::Button::Revert;
+    app.ink_button(doc, view, revert, None);
+    let old = app.notices.top().unwrap().action.clone().unwrap();
+    app.page_dirty(PLUGIN, "list", doc, true, (Some(2), None), None);
+    assert_eq!(
+        app.views().unwrap().mounts[0]
+            .edit
+            .as_ref()
+            .unwrap()
+            .history
+            .version,
+        2
+    );
+    app.perform_notice_action(old);
+    assert!(
+        app.views().unwrap().mounts[0]
+            .edit
+            .as_ref()
+            .unwrap()
+            .revert
+            .is_none()
+    );
+}
+
 fn page() -> (App, DocumentId) {
     let mut app = App::for_test(Editor::default(), Config::default());
     app.plugins = Some(Box::default());

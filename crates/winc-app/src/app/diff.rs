@@ -9,6 +9,7 @@
 
 mod caret;
 mod edit;
+pub(in crate::app) use edit::{DeferredRevert, DeferredTyping};
 mod files;
 mod find;
 mod fold;
@@ -1358,10 +1359,10 @@ pub struct DiffState {
     pub(crate) cross: Option<(Instant, crate::app::diff::DiffCross)>,
     /// 大文件的差异在后台重新比较。
     pub(crate) rediff: RediffState,
-    /// 等右侧的远端文档读好后再替换的改动：差异标签、文件路径和改动的序号。
-    pub(crate) revert_after_load: Option<(DocumentId, std::path::PathBuf, usize)>,
+    /// 等右侧的远端文档读好后再应用的回退及其比较快照。
+    pub(in crate::app) revert_after_load: Option<DeferredRevert>,
     /// 右侧的远端文档读好前输入的文字：差异标签、文件路径和文字。
-    pub(crate) type_after_load: Option<(DocumentId, std::path::PathBuf, String)>,
+    pub(in crate::app) type_after_load: Option<DeferredTyping>,
 }
 
 /// 返回差异 `view` 中各处改动的键和在左侧的行区间，按块勾选时据此识别各处改动。

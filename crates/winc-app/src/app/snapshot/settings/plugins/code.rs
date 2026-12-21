@@ -102,6 +102,47 @@ fn render_messages_fill_only_the_senders_page_and_obey_the_caps() {
     delete_for_test(&dir).unwrap();
 }
 
+/// `winc/openFile` 没有近期的用户操作时被忽略并写入记录，操作之后只生效一次。
+#[test]
+fn open_file_needs_a_fresh_interaction_and_is_used_once() {
+    let dir = sample_folder("settings-plugin-code-open-file");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.code_fake_start("acme.a", "python3 main.py");
+    app.code_fake_grants("acme.a", &[winc_config::plugin::Permission::AllFiles]);
+    let open = |name: &str| {
+        let path = Json::String(dir.join(name).to_string_lossy().into_owned());
+        let params = Json::object([("path", path)]);
+        let message = Json::object([
+            ("jsonrpc", text("2.0")),
+            ("method", text("winc/openFile")),
+            ("params", params),
+        ]);
+        message.compact()
+    };
+    let active = |app: &App| {
+        let doc = app.editor.active();
+        doc.and_then(|doc| doc.path.as_ref()?.file_name()?.to_str().map(str::to_owned))
+    };
+
+    app.code_message("acme.a", &open("short.rs"));
+    assert_ne!(active(&app).as_deref(), Some("short.rs"));
+    let log = app.plugin_command_runs.logs.text("acme.a").unwrap();
+    assert!(log.contains("winc/openFile"), "{log}");
+
+    app.plugin_page_event("acme.a", "main", PageEvent::Click("go".into()));
+    app.code_message("acme.a", &open("short.rs"));
+    assert_eq!(active(&app).as_deref(), Some("short.rs"));
+    app.code_message("acme.a", &open("a.txt"));
+    assert_eq!(active(&app).as_deref(), Some("short.rs"));
+    delete_for_test(&dir).unwrap();
+}
+
 /// 返回插件发给 Winc 的请求 `method` 的正文。
 fn request(id: Json, method: &str, params: Json) -> String {
     let message = Json::object([

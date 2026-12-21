@@ -580,3 +580,38 @@ fn pasting_an_image_into_an_accepting_input_sends_it_to_the_plugin() {
     );
     delete_for_test(&dir).unwrap();
 }
+
+/// 固定内容已经超出页面高度时 grow 容器得到零高度，不会出现负高度，其后的内容也不上移。
+#[test]
+fn a_growing_box_gets_no_height_when_the_fixed_content_fills_the_page() {
+    let (mut app, dir) = page_app("plugin-page-grow-full");
+    let doc = app.editor.active().unwrap().id;
+    let lines = (0..120)
+        .map(|i| node("text", &[("text", text(&format!("line {i}")))]))
+        .collect::<Vec<_>>();
+    render_nodes(
+        &mut app,
+        vec![
+            node("box", &[("children", Json::Array(lines))]),
+            node(
+                "box",
+                &[
+                    ("grow", Json::Bool(true)),
+                    (
+                        "children",
+                        Json::Array(vec![node("text", &[("text", text("inside"))])]),
+                    ),
+                ],
+            ),
+        ],
+    );
+    paint(&mut app);
+    let layout = app.preview.pages.current(doc).unwrap();
+    assert!(layout.max_scroll > 0.0);
+    let [fixed, grow] = &layout.blocks[..] else {
+        panic!("two blocks")
+    };
+    assert!(grow.y >= fixed.laid.h - 0.01);
+    assert_eq!(grow.laid.h, 0.0);
+    delete_for_test(&dir).unwrap();
+}

@@ -58,7 +58,7 @@ pub(in crate::app::plugins::code) fn input_size(
     disk.and_then(|d| {
         d.try_lock()
             .ok()?
-            .as_ref()
+            .metadata()
             .map(|v| v.len.min(FILE as u64) as usize)
     })
     .unwrap_or(FILE)

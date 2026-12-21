@@ -65,8 +65,7 @@ pub struct Cancel(Arc<Mutex<CancelState>>);
 #[derive(Debug, Default)]
 struct CancelState {
     cancelled: bool,
-    /// 正在运行的程序的进程号；程序自成一个进程组，进程组号与进程号相同。
-    pid: Option<u32>,
+    group: Option<ProcessGroup>,
 }
 
 impl Cancel {
@@ -74,8 +73,8 @@ impl Cancel {
     pub fn cancel(&self) {
         let mut state = self.lock();
         state.cancelled = true;
-        if let Some(pid) = state.pid {
-            kill_group(pid);
+        if let Some(group) = &state.group {
+            group.kill();
         }
     }
 
@@ -84,24 +83,50 @@ impl Cancel {
         self.lock().cancelled
     }
 
-    /// 是否成功登记了刚启动的程序；已经请求取消时，立即终止它的进程组并返回 `false`。
-    fn started(&self, pid: u32) -> bool {
+    /// 登记刚启动的进程组；已经取消时立即终止它，不再登记。
+    fn started(&self, pid: u32) -> Option<ProcessGroup> {
         let mut state = self.lock();
         if state.cancelled {
             kill_group(pid);
-            return false;
+            return None;
         }
-        state.pid = Some(pid);
-        true
+        let group = ProcessGroup::new(pid);
+        state.group = Some(group.clone());
+        Some(group)
     }
 
-    /// 清除登记的进程号，此后的取消不再杀进程组。
+    /// 清除登记；后台读管道的线程也不再向这个组号发信号。
     fn finished(&self) {
-        self.lock().pid = None;
+        if let Some(group) = self.lock().group.take() {
+            group.disarm();
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, CancelState> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ProcessGroup(Arc<Mutex<Option<u32>>>);
+
+impl ProcessGroup {
+    fn new(pid: u32) -> Self {
+        Self(Arc::new(Mutex::new(Some(pid))))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<u32>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn kill(&self) {
+        if let Some(pid) = *self.lock() {
+            kill_group(pid);
+        }
+    }
+
+    fn disarm(&self) {
+        *self.lock() = None;
     }
 }
 
@@ -243,17 +268,10 @@ pub(crate) fn run_streaming(
     let deadline = Instant::now() + timeout;
     let too_large = Arc::new(AtomicBool::new(false));
 
-    if !cancel.started(pid) {
+    let Some(group) = cancel.started(pid) else {
         let _ = child.wait();
         return Err(RunError::Cancelled);
-    }
-    struct Finished<'a>(&'a Cancel);
-    impl Drop for Finished<'_> {
-        fn drop(&mut self) {
-            self.0.finished();
-        }
-    }
-    let finished = Finished(cancel);
+    };
 
     if let (Some(mut stdin), Some(write_fn)) = (child.stdin.take(), stdin_writer) {
         thread::spawn(move || {
@@ -263,6 +281,7 @@ pub(crate) fn run_streaming(
 
     let (stdout_tx, stdout_rx) = mpsc::channel::<io::Result<()>>();
     if let Some(mut pipe) = child.stdout.take() {
+        let group = group.clone();
         thread::spawn(move || {
             let mut buf = vec![0u8; 64 << 10];
             let res = loop {
@@ -270,7 +289,7 @@ pub(crate) fn run_streaming(
                     Ok(0) => break Ok(()),
                     Ok(n) => {
                         if let Err(err) = stdout_sink(&buf[..n]) {
-                            kill_group(pid);
+                            group.kill();
                             break Err(err);
                         }
                     }
@@ -287,51 +306,29 @@ pub(crate) fn run_streaming(
     let (stderr_tx, stderr_rx) = mpsc::channel::<Vec<u8>>();
     if let Some(pipe) = child.stderr.take() {
         let too_large = too_large.clone();
+        let group = group.clone();
         thread::spawn(move || {
-            let _ = stderr_tx.send(read_capped(pipe, pid, &too_large, None, Some(MAX_OUTPUT)));
+            let _ = stderr_tx.send(read_capped(
+                pipe,
+                &group,
+                &too_large,
+                None,
+                Some(MAX_OUTPUT),
+            ));
         });
     } else {
         let _ = stderr_tx.send(Vec::new());
     }
 
-    let (exit_tx, exited) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = exit_tx.send(child.wait());
+    let (status, (stdout_res, stderr)) = wait_and_drain(child, cancel, &group, deadline, || {
+        let stdout = drain_pipe(stdout_rx, &group, deadline, cancel);
+        let stderr = drain_pipe(stderr_rx, &group, deadline, cancel);
+        let drained = stdout.is_some() && stderr.is_some();
+        (
+            (stdout.unwrap_or(Ok(())), stderr.unwrap_or_default()),
+            drained,
+        )
     });
-
-    let mut status = match exited.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(status) => status.map_err(RunError::Spawn),
-        Err(_) => {
-            kill_group(pid);
-            let _ = exited.recv();
-            Err(RunError::Timeout)
-        }
-    };
-
-    let stdout_res = match stdout_rx.recv_timeout(GRACE) {
-        Ok(res) => res,
-        Err(_) => {
-            kill_group(pid);
-            let left = deadline.saturating_duration_since(Instant::now());
-            stdout_rx.recv_timeout(left.max(GRACE)).unwrap_or_else(|_| {
-                status = Err(RunError::Timeout);
-                Ok(())
-            })
-        }
-    };
-    let stderr = match stderr_rx.recv_timeout(GRACE) {
-        Ok(bytes) => bytes,
-        Err(_) => {
-            kill_group(pid);
-            let left = deadline.saturating_duration_since(Instant::now());
-            stderr_rx.recv_timeout(left.max(GRACE)).unwrap_or_else(|_| {
-                status = Err(RunError::Timeout);
-                Vec::new()
-            })
-        }
-    };
-
-    drop(finished);
     if cancel.is_cancelled() {
         return Err(RunError::Cancelled);
     }
@@ -413,19 +410,10 @@ fn run_local_until(
     let deadline = deadline();
     let too_large = Arc::new(AtomicBool::new(false));
 
-    if !cancel.started(pid) {
+    let Some(group) = cancel.started(pid) else {
         let _ = child.wait();
         return failed(RunError::Cancelled);
-    }
-    // 无论从哪条路径返回（包括等待输出超时而提前返回），都要清除登记的进程号：进程已被回收，
-    // 其号码可能被其他程序复用，之后再取消时不能去杀该进程组。
-    struct Finished<'a>(&'a Cancel);
-    impl Drop for Finished<'_> {
-        fn drop(&mut self) {
-            self.0.finished();
-        }
-    }
-    let finished = Finished(cancel);
+    };
 
     // 保持标准输入打开的线程等它断开：这次运行返回时随之断开，线程关闭标准输入后结束。
     let (_hold, release) = mpsc::channel::<()>();
@@ -457,8 +445,9 @@ fn run_local_until(
         let (sender, receiver) = mpsc::channel();
         let too_large = too_large.clone();
         if let Some(pipe) = pipe {
+            let group = group.clone();
             thread::spawn(move || {
-                let _ = sender.send(read_capped(pipe, pid, &too_large, watch.as_ref(), limit));
+                let _ = sender.send(read_capped(pipe, &group, &too_large, watch.as_ref(), limit));
             });
         } else {
             let _ = sender.send(Vec::new());
@@ -467,23 +456,17 @@ fn run_local_until(
     })
     .collect();
 
-    let (sender, exited) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = sender.send(child.wait());
-    });
-
-    let status = match exited.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(status) => status,
-        Err(_) => {
-            kill_group(pid);
-            let _ = exited.recv();
-            return collect_after_exit(readers, pid, deadline, Err(RunError::Timeout));
+    let (mut status, outputs) = wait_and_drain(child, cancel, &group, deadline, || {
+        let mut outputs = [Vec::new(), Vec::new()];
+        let mut drained = true;
+        for (output, reader) in outputs.iter_mut().zip(readers) {
+            match drain_pipe(reader, &group, deadline, cancel) {
+                Some(bytes) => *output = bytes,
+                None => drained = false,
+            }
         }
-    };
-
-    let (mut status, outputs) =
-        collect_after_exit(readers, pid, deadline, status.map_err(RunError::Spawn));
-    drop(finished);
+        (outputs, drained)
+    });
     if cancel.is_cancelled() {
         status = Err(RunError::Cancelled);
     } else if too_large.load(Ordering::Relaxed) {
@@ -492,27 +475,80 @@ fn run_local_until(
     (status, outputs)
 }
 
-fn collect_after_exit(
-    readers: Vec<mpsc::Receiver<Vec<u8>>>,
-    pid: u32,
+fn drain_pipe<T>(
+    reader: mpsc::Receiver<T>,
+    group: &ProcessGroup,
     deadline: Instant,
-    mut status: Result<ExitStatus, RunError>,
-) -> (Result<ExitStatus, RunError>, [Vec<u8>; 2]) {
-    let mut outputs = [Vec::new(), Vec::new()];
-    for (output, receiver) in outputs.iter_mut().zip(readers) {
-        match receiver.recv_timeout(GRACE) {
-            Ok(bytes) => *output = bytes,
-            Err(_) => {
-                kill_group(pid);
-                let left = deadline.saturating_duration_since(Instant::now());
-                match receiver.recv_timeout(left.max(GRACE)) {
-                    Ok(bytes) => *output = bytes,
-                    Err(_) => status = Err(RunError::Timeout),
-                }
+    cancel: &Cancel,
+) -> Option<T> {
+    // 只在程序退出后的排空阶段检查取消；组外的进程仍可能占用管道。
+    const CANCEL_POLL: Duration = Duration::from_millis(25);
+    let receive_until = |until: Instant| {
+        while !cancel.is_cancelled() {
+            let left = until.saturating_duration_since(Instant::now());
+            match reader.recv_timeout(left.min(CANCEL_POLL)) {
+                Ok(output) => return Some(output),
+                Err(mpsc::RecvTimeoutError::Timeout) if left > CANCEL_POLL => {}
+                Err(_) => break,
             }
         }
+        None
+    };
+    receive_until(Instant::now() + GRACE).or_else(|| {
+        if cancel.is_cancelled() {
+            return None;
+        }
+        group.kill();
+        receive_until(deadline.max(Instant::now() + GRACE))
+    })
+}
+
+/// 保留组长的进程号，直到所有可能向该组发信号的路径都已关闭。
+fn wait_and_drain<T>(
+    child: Child,
+    cancel: &Cancel,
+    group: &ProcessGroup,
+    deadline: Instant,
+    drain: impl FnOnce() -> (T, bool),
+) -> (Result<ExitStatus, RunError>, T) {
+    let (sender, exited) = mpsc::channel();
+    let observed_group = group.clone();
+    thread::spawn(move || {
+        #[cfg(unix)]
+        let observed = winc_backend::process::exited_unreaped(child.id(), true).map(drop);
+        #[cfg(not(unix))]
+        let mut child = child;
+        #[cfg(not(unix))]
+        let observed = child.wait().map(|_| ());
+        if observed.is_err() {
+            observed_group.disarm();
+        }
+        let _ = sender.send((child, observed));
+    });
+    let ready = exited.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    let timed_out = matches!(ready, Err(mpsc::RecvTimeoutError::Timeout));
+    if timed_out {
+        group.kill();
     }
-    (status, outputs)
+    let exited = match ready {
+        Ok(child) => Ok(child),
+        Err(_) => exited.recv(),
+    };
+    let (output, drained) = drain();
+    group.disarm();
+    cancel.finished();
+    let status = exited
+        .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))
+        .and_then(|(mut child, observed)| {
+            let reaped = child.wait();
+            observed.and(reaped)
+        })
+        .map_err(RunError::Spawn);
+    if timed_out || !drained {
+        (Err(RunError::Timeout), output)
+    } else {
+        (status, output)
+    }
 }
 
 /// 把 `command` 的程序、参数和显式设置的环境变量换成在远端运行的命令，标准输入为 `input`。
@@ -650,11 +686,11 @@ fn exit_status(code: Option<i32>) -> ExitStatus {
 
 /// 读取管道直到关闭，最多读 `limit` 字节，返回已读到的内容。每读到一段先交给 `watch`。
 ///
-/// 超过上限时设置 `too_large` 并终止进程组 `pid`。`limit` 为 `None` 时不保留读到的内容，也
+/// 超过上限时设置 `too_large` 并终止进程组。`limit` 为 `None` 时不保留读到的内容，也
 /// 没有上限，返回空。
 fn read_capped(
     mut pipe: impl Read,
-    pid: u32,
+    group: &ProcessGroup,
     too_large: &AtomicBool,
     watch: Option<&Watch>,
     limit: Option<usize>,
@@ -671,7 +707,7 @@ fn read_capped(
                     if out.len() + n > limit {
                         out.extend_from_slice(&data[..limit - out.len()]);
                         too_large.store(true, Ordering::Relaxed);
-                        kill_group(pid);
+                        group.kill();
                         break;
                     }
                     out.extend_from_slice(data);
@@ -689,8 +725,7 @@ fn read_capped(
 
 /// 向进程组 `pid` 发送 `SIGKILL`；进程组已不存在时没有效果。
 #[cfg(unix)]
-// 本文件中唯一的 `unsafe` 是下面对 `libc::kill` 的调用，因此只在此函数上放开 `unsafe_code`。
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "向已登记的进程组发信号")]
 fn kill_group(pid: u32) {
     // SAFETY: `libc::kill` 的参数都是整数，不涉及指针、生命周期或对齐，
     // 任意参数值都不会造成内存不安全。`-pid` 表示向进程组发信号：程序以 `process_group(0)`

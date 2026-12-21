@@ -683,15 +683,7 @@ impl Views {
                                         let Ok(mut current) = disk.try_lock() else {
                                             return false;
                                         };
-                                        if current.is_some()
-                                            && !clean
-                                            && !reverting
-                                            && *current != job.version
-                                        {
-                                            return false;
-                                        }
-                                        *current = job.version;
-                                        true
+                                        current.record_read(job.version, clean || reverting)
                                     })
                             });
                         if !valid {

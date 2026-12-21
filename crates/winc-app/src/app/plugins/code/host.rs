@@ -19,6 +19,8 @@ use crate::app::plugins::pages::DiskVersion;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod content;
+#[cfg(test)]
+mod tests;
 mod writes;
 pub(super) use content::Content;
 pub(super) use writes::Writes;
@@ -554,11 +556,18 @@ impl PageFile {
                 .try_lock()
                 .map_err(|_| (BUSY, t!("plugin-log-code-busy", count = 1).to_owned()))?;
             if let Some(bytes) = data {
-                access.write_excluding(path, bytes, Some(&mut version), &self.protected)
-            } else if version.is_some() {
-                access.transfer(path, data)
+                version.write(path, &access, |meta| {
+                    access.write_excluding(path, bytes, Some(meta), &self.protected)
+                })
+            } else if version.unread() {
+                let mut meta = None;
+                let result = access.transfer_checked(path, data, &mut meta);
+                if result.is_ok() {
+                    version.record_read(meta, false);
+                }
+                result
             } else {
-                access.transfer_checked(path, data, &mut version)
+                access.transfer(path, data)
             }
         } else if let Some(bytes) = data {
             ordinary
@@ -696,6 +705,49 @@ fn ordinary_writes_cannot_overwrite_a_completed_save() {
     assert_eq!(fs::read(&path).unwrap(), b"saved");
     later.bytes(&path, Some(b"fresh"), &access).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"fresh");
+    fs::remove_file(path).unwrap();
+}
+
+/// 后受理的写入先开始工作时仍须等待首块，同名路径在另一窗口的占用不影响本次写入。
+#[test]
+fn ordinary_writes_publish_in_order_across_a_chunked_transfer() {
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.plugins = Some(Box::default());
+    let path = std::env::temp_dir().join(format!("winc-write-order-{}", std::process::id()));
+    let request = || PageFile::write(&app, "acme.a", &path, None, Instant::now()).unwrap();
+    let access = || fs::FileAccess {
+        root: None,
+        limit: 1024,
+        session: None,
+        deadline: Instant::now() + FILE_TIMEOUT,
+        cancelled: &|| false,
+    };
+    let transfers = Transfers::default();
+    let chunk = |offset| Chunk { offset, length: 2 };
+    transfers
+        .part(&path, Some(b"a"), chunk(0), &request(), &access())
+        .unwrap();
+    let next = request();
+    Writes::default().changed(&path);
+    std::thread::scope(|scope| {
+        let (started, ready) = std::sync::mpsc::channel();
+        let file = &path;
+        scope.spawn(move || {
+            let access = fs::FileAccess {
+                cancelled: &|| {
+                    let _ = started.send(());
+                    false
+                },
+                ..access()
+            };
+            next.bytes(file, Some(b"last"), &access).unwrap();
+        });
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        transfers
+            .part(&path, Some(b"b"), chunk(1), &request(), &access())
+            .unwrap();
+    });
+    assert_eq!(fs::read(&path).unwrap(), b"last");
     fs::remove_file(path).unwrap();
 }
 

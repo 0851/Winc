@@ -506,12 +506,21 @@ impl State {
         }
     }
 
-    /// 与另一个状态中的插件批准、来源、更新检查记录和关掉的文件页面比较。
+    /// 比较插件批准、项目启用决定、来源、更新检查记录与关掉的文件页面。
     pub fn plugin_approvals_changed(&self, other: &Self) -> bool {
         self.approved_plugins != other.approved_plugins
+            || !project_plugin_choices(self).eq(project_plugin_choices(other))
             || self.file_pages_off != other.file_pages_off
             || self.plugin_sources != other.plugin_sources
             || self.plugin_trees != other.plugin_trees
             || self.plugin_updates != other.plugin_updates
     }
+}
+
+// 项目插件决定沿用 `.winc/plugins/<id>` 命令槽，普通命令的批准不影响插件贡献。
+fn project_plugin_choices(state: &State) -> impl Iterator<Item = &(PathBuf, String)> {
+    state.approved_commands.iter().filter(|(path, _)| {
+        path.parent()
+            .is_some_and(|dir| dir.ends_with(".winc/plugins"))
+    })
 }

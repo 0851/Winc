@@ -213,7 +213,8 @@ pub fn open(path: impl AsRef<Path>, sniff: usize) -> io::Result<Opened> {
         if !metadata.is_file() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let complete = prefix.len() as u64 >= metadata.len;
+        // OPEN 读满时不一定已到文件末尾，后续以 READ 的结束标志为准。
+        let complete = prefix.len() < PREFIX as usize;
         return Ok(Opened {
             metadata,
             head: prefix[..prefix.len().min(sniff)].to_vec(),

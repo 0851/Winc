@@ -79,15 +79,10 @@ pub enum NoticeAction {
     NewTerminal,
     /// 「安装方法」：在浏览器中打开插件为需要的程序给出的 `https://` 页面。
     OpenUrl(String),
-    /// 「允许」：允许当前项目开启用户已关闭的插件，参数为记录决定的键。
-    AllowProjectPlugin(std::path::PathBuf),
+    /// 「允许」：允许当前项目开启用户已关闭的插件；实例只在这轮请求中有效。
+    AllowProjectPlugin(std::sync::Arc<crate::app::plugins::ProjectPluginPrompt>),
     /// 「允许」：授予开发中的插件新声明的权限。
-    GrantPluginPermissions(
-        Box<(
-            crate::app::plugins::PluginApproval,
-            Vec<winc_config::plugin::Permission>,
-        )>,
-    ),
+    GrantPluginPermissions(std::sync::Arc<crate::app::plugins::PermissionPrompt>),
     /// 「查看输出」：在只读标签中打开该插件后台命令的输出记录，参数为插件标识。
     PluginLog(String),
     /// 「查看跳过项」：在只读标签中打开导入快捷键时跳过的项列表。
@@ -507,11 +502,8 @@ impl App {
             NoticeAction::VimKey(c) => self.show_setting(Setting::VimKey(c)),
             NoticeAction::ShowSetting(setting) => self.show_setting(setting),
             NoticeAction::NewTerminal => self.new_terminal_tab(),
-            NoticeAction::AllowProjectPlugin(key) => self.allow_project_plugin(key),
-            NoticeAction::GrantPluginPermissions(grant) => {
-                let (approval, added) = *grant;
-                self.grant_plugin_permissions(approval, added);
-            }
+            NoticeAction::AllowProjectPlugin(prompt) => self.accept_project_plugin_prompt(prompt),
+            NoticeAction::GrantPluginPermissions(grant) => self.grant_plugin_permissions(grant),
             NoticeAction::RevertAnnotations(doc, view, nonce) => {
                 self.confirm_revert(doc, view, nonce)
             }

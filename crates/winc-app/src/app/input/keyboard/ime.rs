@@ -9,6 +9,9 @@ use super::*;
 #[derive(PartialEq, Eq)]
 enum Recipient {
     Editor(Option<winc_editor::DocumentId>),
+    Diff(winc_editor::DocumentId, Option<std::path::PathBuf>),
+    Combined(winc_editor::DocumentId, Option<u32>),
+    PluginInput(Option<u64>),
     Page(Option<winc_editor::DocumentId>, Option<u64>),
     Terminal(Option<u16>),
     Other(Focus),
@@ -17,7 +20,26 @@ enum Recipient {
 impl App {
     fn ime_recipient(&mut self) -> Recipient {
         match self.focus {
-            Focus::Editor => Recipient::Editor(self.editor.active().map(|doc| doc.id)),
+            Focus::Editor if self.combined_active() => {
+                let Some(tab) = self.combined_tab() else {
+                    return Recipient::Editor(None);
+                };
+                let section = tab.current.and_then(|i| tab.sections.get(i));
+                Recipient::Combined(tab.doc, section.map(|section| section.id))
+            }
+            Focus::Editor => match self.editor.active() {
+                Some(doc) => match doc.diff.as_deref() {
+                    Some(view) => Recipient::Diff(doc.id, view.new.path.clone()),
+                    None => Recipient::Editor(Some(doc.id)),
+                },
+                None => Recipient::Editor(None),
+            },
+            Focus::PluginInput => Recipient::PluginInput(
+                self.overlays
+                    .plugin_input
+                    .as_ref()
+                    .map(|dialog| dialog.instance),
+            ),
             Focus::PageField => Recipient::Page(
                 self.keyboard_page(),
                 self.focused_page_field().map(|field| field.revision),
@@ -50,12 +72,7 @@ impl App {
             return;
         }
         match &ime {
-            Ime::Preedit(text, _)
-                if !text.is_empty()
-                    && (self.has_code_processes()
-                        || self.focus == Focus::PageField
-                        || self.ime.recipient.is_some()) =>
-            {
+            Ime::Preedit(text, _) if !text.is_empty() => {
                 let recipient = self.ime_recipient();
                 if self.ime.preedit.is_empty() && self.ime.field_preedit.is_empty() {
                     self.ime.recipient = Some(recipient);
@@ -113,20 +130,7 @@ impl App {
             Ime::Commit(text) => {
                 self.ime.preedit.clear();
                 self.ime.field_preedit.clear();
-                self.scroll.keyed = true;
-
-                if self.table_filter_commit(&text) {
-                    self.request_redraw();
-                    return;
-                }
-                let focus = self.focus;
-                match focus {
-                    focus if focus.is_field() => self.insert_field_text(&text),
-                    Focus::Editor if self.diff_edit_text(&text) => {}
-                    Focus::Editor => self.insert_typed_text(text),
-                    Focus::Terminal => self.terminal_commit(&text),
-                    _ => {}
-                }
+                self.commit_text(text);
             }
             Ime::Disabled => {
                 self.ime.preedit.clear();
@@ -136,6 +140,52 @@ impl App {
         }
 
         self.request_redraw();
+    }
+
+    /// 原生字符检视器输入不属于任何组字，不能消费迟到提交的接收者。
+    #[cfg(target_os = "macos")]
+    pub(in crate::app) fn insert_native_text(&mut self, text: String) {
+        if self.overlays.alert.is_some()
+            || (self.focus == Focus::Editor && self.preview_has_focus())
+            || !self.takes_text()
+        {
+            return;
+        }
+        if self.plugins.is_some() {
+            self.keyboard_page_interaction();
+        }
+        self.dismiss_hover_card();
+        self.dismiss_lsp_hover();
+        self.commit_text(text);
+        self.request_redraw();
+    }
+
+    fn commit_text(&mut self, text: String) {
+        self.scroll.keyed = true;
+        if self.table_filter_commit(&text) {
+            return;
+        }
+        let focus = self.focus;
+        match focus {
+            focus if focus.is_field() => self.insert_field_text(&text),
+            Focus::Editor if self.diff_edit_text(&text) => {}
+            Focus::Editor => self.insert_typed_text(text),
+            Focus::Terminal => self.terminal_commit(&text),
+            _ => {}
+        }
+    }
+
+    /// 空组字事件可能先于提交到达；标签在此期间也不能被换成文件页面。
+    pub(in crate::app) fn awaiting_text_commit(&self, doc: winc_editor::DocumentId) -> bool {
+        self.ime.recipient == Some(Recipient::Editor(Some(doc)))
+    }
+
+    pub(in crate::app) fn awaiting_page_commit(&self) -> Option<winc_editor::DocumentId> {
+        let Some(Recipient::Page(Some(doc), Some(revision))) = self.ime.recipient else {
+            return None;
+        };
+        self.current_page_field_identity()
+            .and_then(|(current, rev)| (current == doc && rev == revision).then_some(current))
     }
 
     /// 返回输入法在组字文字 `text` 中的光标（字节偏移）。输入法要求隐藏光标，或位置不在 `text`

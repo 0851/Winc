@@ -894,11 +894,7 @@ impl App {
                 self.open_settings();
             }
             #[cfg(target_os = "macos")]
-            UserEvent::NativeText(text) => {
-                if self.takes_text() {
-                    self.on_ime(winit::event::Ime::Commit(text));
-                }
-            }
+            UserEvent::NativeText(text) => self.insert_native_text(text),
             UserEvent::InstallShellCommand => self.install_shell_command(),
             UserEvent::OpenReleaseNotes => {
                 self.open_release_notes(crate::release_notes::Scope::All);

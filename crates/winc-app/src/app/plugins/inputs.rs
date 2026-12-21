@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use winc_config::Json;
 use winc_config::plugin::{self, Input, InputType};
@@ -64,8 +65,13 @@ pub(crate) enum PluginInputMode {
     Ask(u64),
 }
 
+/// 下次打开的插件输入对话框实例编号；同一对话框重建或停靠恢复时保持不变。
+static NEXT_PLUGIN_INPUT: AtomicU64 = AtomicU64::new(1);
+
 /// 插件运行时输入模态对话框的状态。
 pub(crate) struct PluginInputDialog {
+    /// 本对话框实例的唯一编号，用于拒绝迟到输入法提交写入后来打开的对话框。
+    pub(crate) instance: u64,
     /// 所属插件标识。
     pub(crate) plugin_id: String,
     /// 显示在副标题行的插件名称。
@@ -402,6 +408,7 @@ impl App {
             PluginInputPart::Confirm
         };
         self.overlays.plugin_input = Some(PluginInputDialog {
+            instance: NEXT_PLUGIN_INPUT.fetch_add(1, Ordering::Relaxed),
             plugin_id,
             plugin_name,
             title,

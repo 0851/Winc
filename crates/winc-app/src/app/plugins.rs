@@ -27,6 +27,7 @@ mod editor_defaults;
 pub(crate) mod file_pages;
 mod git;
 mod grants;
+pub use grants::PermissionPrompt;
 pub(in crate::app) mod hidden;
 pub(crate) mod inputs;
 mod install;
@@ -406,6 +407,22 @@ impl PluginApproval {
             development: self.development.then_some(self.folder.as_path()),
         }
     }
+
+    fn project_allowed(&self) -> String {
+        hidden::project_allowed(
+            &self.folder,
+            self.development,
+            &self.version,
+            &self.permissions,
+        )
+    }
+}
+
+/// 用户看到提示时，项目所请求的具体插件。
+#[derive(Debug, PartialEq, Eq)]
+pub struct ProjectPluginPrompt {
+    key: PathBuf,
+    plugin: PluginApproval,
 }
 
 /// 项目配置中允许使用的插件。
@@ -435,8 +452,9 @@ pub(crate) struct Plugins {
     user_snippets: user_snippets::UserSnippets,
     /// 本窗口中用户为各语言切换的自动换行，键为语言标识。
     wraps: BTreeMap<&'static str, bool>,
-    /// 本窗口已经提示过的项目开启请求，见 [`hidden::project_switch_key`]。
-    asked: std::collections::BTreeSet<PathBuf>,
+    /// 本窗口当前的项目开启提示；同一路径的新一轮请求持有不同的实例。
+    project_prompts: BTreeMap<PathBuf, Arc<ProjectPluginPrompt>>,
+    permission_prompts: BTreeMap<PathBuf, std::sync::Weak<PermissionPrompt>>,
     /// 打开着的带 `discover` 的选项菜单及其查找。
     discover: Option<Box<discover::DiscoverMenu>>,
     /// 最近一次查找得到的 WSL 或远端主机上用户的主目录，用于把路径写短。
@@ -444,6 +462,26 @@ pub(crate) struct Plugins {
 }
 
 impl Plugins {
+    fn project_plugin_requests(&self) -> impl Iterator<Item = (PathBuf, &InstalledPlugin)> {
+        self.project
+            .as_ref()
+            .zip(self.catalog.as_deref())
+            .into_iter()
+            .flat_map(move |(project, catalog)| {
+                catalog
+                    .plugins
+                    .iter()
+                    .zip(&self.on)
+                    .filter_map(move |(plugin, status)| {
+                        if *status != PluginStatus::ProjectPending {
+                            return None;
+                        }
+                        let id = &plugin.manifest.as_ref().ok()?.id;
+                        Some((hidden::project_switch_key(&project.root, id), plugin))
+                    })
+            })
+    }
+
     pub(super) fn contributions(&self) -> &Contributions {
         &self.active
     }
@@ -804,10 +842,31 @@ impl App {
         self.settle_page_waits();
     }
 
-    /// 允许项目开启插件，`key` 来自 [`hidden::project_switch_key`]。只对该项目生效。
-    pub(in crate::app) fn allow_project_plugin(&mut self, key: PathBuf) {
+    /// 只接受仍属于本轮项目请求的提示。历史保留的旧实例不能批准后来重新提交的请求。
+    pub(in crate::app) fn accept_project_plugin_prompt(
+        &mut self,
+        prompt: Arc<ProjectPluginPrompt>,
+    ) {
+        let current = self
+            .plugins
+            .as_ref()
+            .and_then(|plugins| plugins.project_prompts.get(&prompt.key));
+        if current.is_some_and(|current| Arc::ptr_eq(current, &prompt)) {
+            self.allow_project_plugin(prompt.key.clone(), prompt.plugin.project_allowed(), true);
+        }
+    }
+
+    /// 记录项目许可；只有用户主动切换设置时才可覆盖已有决定。
+    fn allow_project_plugin(&mut self, key: PathBuf, choice: String, from_notice: bool) {
         self.update_state(move |state| {
-            state.approve_command_only(&key, hidden::PROJECT_ALLOWED);
+            if !from_notice
+                || !state
+                    .approved_commands()
+                    .iter()
+                    .any(|(path, value)| path == &key && (value == "off" || value == &choice))
+            {
+                state.approve_command_only(&key, &choice);
+            }
         });
         self.refresh_plugins();
         self.request_redraw();
@@ -818,25 +877,26 @@ impl App {
         let Some(plugins) = &mut self.plugins else {
             return;
         };
-        let (Some(project), Some(catalog)) = (&plugins.project, &plugins.catalog) else {
-            return;
-        };
-        let decided =
-            |key: &Path| (self.state.approved_commands().iter()).any(|(path, _)| path == key);
-        let pending: Vec<(PathBuf, String)> = (catalog.plugins.iter().zip(&plugins.on))
-            .filter(|(_, status)| **status == PluginStatus::ProjectPending)
-            .filter_map(|(plugin, _)| {
-                let id = &plugin.manifest.as_ref().ok()?.id;
-                let key = hidden::project_switch_key(&project.root, id);
-                (!decided(&key)).then(|| (key, plugin.name().to_owned()))
-            })
+        let decided = |key: &Path| self.state.command_approved(key, "off");
+        let pending: BTreeMap<_, _> = plugins
+            .project_plugin_requests()
+            .filter(|(key, _)| !decided(key))
+            .filter_map(|(key, plugin)| Some((key, (plugin.approval()?, plugin.name().to_owned()))))
             .collect();
+        plugins.project_prompts.retain(|key, prompt| {
+            pending
+                .get(key)
+                .is_some_and(|(plugin, _)| *plugin == prompt.plugin)
+        });
         let mut notices = Vec::new();
-        for (key, name) in pending {
-            if plugins.asked.insert(key.clone()) {
+        for (key, (plugin, name)) in pending {
+            if let std::collections::btree_map::Entry::Vacant(entry) =
+                plugins.project_prompts.entry(key.clone())
+            {
+                let prompt = Arc::new(ProjectPluginPrompt { key, plugin });
+                entry.insert(prompt.clone());
                 let message = t!("settings-plugin-project-request", name = name);
-                let action = NoticeAction::AllowProjectPlugin(key);
-                notices.push((message, action));
+                notices.push((message, NoticeAction::AllowProjectPlugin(prompt)));
             }
         }
         for (message, action) in notices {
@@ -1058,7 +1118,7 @@ impl App {
             .plugin_grants(approval.key(), &approval.version, &approval.permissions)
             .is_some();
         if approved && let Some(key) = requested {
-            self.allow_project_plugin(key);
+            self.allow_project_plugin(key, approval.project_allowed(), false);
             return;
         }
         if approved {
@@ -1180,5 +1240,90 @@ impl App {
             return;
         };
         self.open_button_menu(MenuButton::PluginMenu(index), target, menu_below(anchor));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_declarative_grant_does_not_activate_a_new_main_process() {
+    use winc_config::plugin::Permission;
+
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("test.activation");
+    std::fs::create_dir(&folder).unwrap();
+    let path = folder.join("plugin.json");
+    let old = r#"{"id":"test.activation","name":"Fixture","version":"1.0.0","winc":">=0.2.0","permissions":[{"kind":"process","command":"fixture-tool"}]}"#;
+    std::fs::write(&path, old).unwrap();
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    app.config.plugins_enabled = Some(true);
+    app.config
+        .plugins_active
+        .insert("test.activation".into(), true);
+    app.state.approve_plugin(
+        "test.activation",
+        "1.0.0",
+        &[Permission::Program("fixture-tool".into())],
+    );
+    let catalog = || Arc::new(PluginCatalog::load(dir.path().to_path_buf(), &[], || true));
+    app.receive_plugins(Some(catalog()));
+    assert!(app.plugin_on(0));
+    let next = format!(
+        r#"{},"main":{{"command":"fixture-tool","documents":["rust"]}}}}"#,
+        old.strip_suffix('}').unwrap()
+    );
+    std::fs::write(path, next).unwrap();
+    let loaded = catalog();
+    app.receive_plugins(Some(loaded.clone()));
+    assert!(app.plugins.as_ref().unwrap().active.code.is_empty());
+
+    let approval = loaded.plugins[0].approval().unwrap();
+    app.state
+        .approve_plugin(approval.key(), &approval.version, &approval.permissions);
+    app.receive_plugins(Some(loaded));
+    assert!(app.plugins.as_ref().unwrap().active.code["test.activation"].follows("rust"));
+}
+
+#[cfg(test)]
+#[test]
+fn changing_a_file_or_preview_rule_requires_new_activation_consent() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("test.activation");
+    std::fs::create_dir(&folder).unwrap();
+    let path = folder.join("plugin.json");
+    let source = r#"{
+      "id":"test.activation","name":"Fixture","version":"1.0.0","winc":">=0.2.0",
+      "permissions":[{"kind":"process","command":"fixture-tool"}],
+      "main":{"command":"fixture-tool"},
+      "contributes":{"pages":[
+        {"id":"file","title":"File","opens":["*.txt"]},
+        {"id":"preview","title":"Preview","where":"preview","preview":{"languages":["rust"]}}
+      ]}
+    }"#;
+    std::fs::write(&path, source).unwrap();
+    let catalog = || Arc::new(PluginCatalog::load(dir.path().to_path_buf(), &[], || true));
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    app.config.plugins_enabled = Some(true);
+    app.config
+        .plugins_active
+        .insert("test.activation".into(), true);
+    let catalog_before = catalog();
+    let approval = catalog_before.plugins[0].approval().unwrap();
+    app.state
+        .approve_plugin(approval.key(), &approval.version, &approval.permissions);
+    app.receive_plugins(Some(catalog_before));
+    assert!(app.file_page_for(&dir.path().join("sample.txt")).is_some());
+    assert_eq!(app.plugins.as_ref().unwrap().active.previews.len(), 1);
+    for (prior, next) in [("*.txt", "*.rs"), ("\"rust\"", "\"python\"")] {
+        std::fs::write(&path, source.replace(prior, next)).unwrap();
+        app.receive_plugins(Some(catalog()));
+        assert!(!app.plugin_on(0));
+        assert!(app.file_page_for(&dir.path().join("sample.rs")).is_none());
+        assert!(app.plugins.as_ref().unwrap().active.previews.is_empty());
     }
 }

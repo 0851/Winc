@@ -119,7 +119,7 @@ pub(in crate::app) fn resolve(
             permits_direct(grants, program, args, platform == Platform::Windows)
         })
     });
-    if !covered {
+    if !covered || !grants.contains(&main.activation_permission(&plugin.pages)) {
         return Err(Blocked::Permission);
     }
     let settings = (plugin.settings.iter())

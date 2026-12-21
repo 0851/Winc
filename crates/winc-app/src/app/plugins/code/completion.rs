@@ -275,6 +275,17 @@ fn brief(item: &CompletionItem) -> Json {
 }
 
 impl App {
+    /// 插件 `name` 的进程是否正在运行、跟踪着文档 `doc`，且文档已附着到本次启动。
+    fn completion_tracks(&self, name: &str, doc: &Document) -> bool {
+        (self.plugins.as_ref())
+            .and_then(|plugins| plugins.code.running.get(name))
+            .is_some_and(|process| {
+                process.running()
+                    && process.followed.contains_key(&doc.id)
+                    && doc.plugin_attached(process.generation)
+            })
+    }
+
     /// 对文档 `doc` 提供补全、且正在跟踪它的插件，按插件标识排序。
     pub(in crate::app) fn code_completion_providers(&self, doc: &Document) -> Vec<Provider> {
         let Some(plugins) = self.plugins.as_ref() else {
@@ -284,37 +295,39 @@ impl App {
         let mut found: Vec<Provider> = (plugins.active.code.iter())
             .filter_map(|(name, spec)| {
                 let completion = spec.completes(language)?;
-                (plugins.code.running.get(name))
-                    .filter(|p| {
-                        p.running()
-                            && p.followed.contains_key(&doc.id)
-                            && doc.plugin_attached(p.generation)
-                    })
-                    .map(|_| Provider {
-                        name: name.clone(),
-                        transform: completion.transform,
-                    })
+                self.completion_tracks(name, doc).then(|| Provider {
+                    name: name.clone(),
+                    transform: completion.transform,
+                })
             })
             .collect();
         found.sort_by(|a, b| a.name.cmp(&b.name));
         found
     }
 
-    /// 是否有插件声明对文档 `doc` 的语言参与补全。
+    /// 是否有补全插件正在跟踪文档 `doc`：只声明了补全、进程没有运行的插件不算。
     pub(in crate::app) fn code_completion_declared(&self, doc: &Document) -> bool {
         let language = doc.highlighter.language().id;
         (self.plugins.as_ref()).is_some_and(|plugins| {
-            (plugins.active.code.values()).any(|spec| spec.completes(language).is_some())
+            (plugins.active.code.iter()).any(|(name, spec)| {
+                spec.completes(language).is_some() && self.completion_tracks(name, doc)
+            })
         })
     }
 
-    /// 输入字符 `typed` 是否是某个参与文档 `doc` 补全的插件声明的触发字符。
+    /// 输入字符 `typed` 是否是某个正在跟踪文档 `doc` 的补全插件声明的触发字符。
     pub(in crate::app) fn code_completion_trigger(&self, doc: &Document, typed: &str) -> bool {
         let language = doc.highlighter.language().id;
         (self.plugins.as_ref()).is_some_and(|plugins| {
-            (plugins.active.code.values())
-                .filter_map(|spec| spec.completes(language))
-                .any(|spec| spec.trigger_characters.iter().any(|each| each == typed))
+            (plugins.active.code.iter()).any(|(name, spec)| {
+                let triggers = spec.completes(language).is_some_and(|completion| {
+                    completion
+                        .trigger_characters
+                        .iter()
+                        .any(|each| each == typed)
+                });
+                triggers && self.completion_tracks(name, doc)
+            })
         })
     }
 

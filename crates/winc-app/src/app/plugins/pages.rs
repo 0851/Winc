@@ -152,7 +152,64 @@ impl Editing {
 }
 
 /// 文件页面在工作线程上读写的磁盘版本。
-pub(super) type DiskVersion = Arc<std::sync::Mutex<Option<winc_backend::fs::Metadata>>>;
+pub(super) type DiskVersion = Arc<std::sync::Mutex<FileBasis>>;
+
+/// 未读取与已明确删除都没有元数据，但只有前者允许后续读取建立版本。
+#[derive(Debug, Default)]
+pub(super) struct FileBasis {
+    metadata: Option<winc_backend::fs::Metadata>,
+    /// 被删条目与文件之间的层级数，移动上级目录时仍然有效。
+    removed: Option<usize>,
+}
+
+impl FileBasis {
+    pub(super) fn removed(depth: usize) -> Self {
+        Self {
+            removed: Some(depth),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn unread(&self) -> bool {
+        self.removed.is_none() && self.metadata.is_none()
+    }
+
+    pub(super) fn metadata(&self) -> Option<&winc_backend::fs::Metadata> {
+        self.metadata.as_ref()
+    }
+
+    pub(super) fn record_read(
+        &mut self,
+        seen: Option<winc_backend::fs::Metadata>,
+        replace: bool,
+    ) -> bool {
+        if (self.removed.is_some() && seen.is_some())
+            || (!replace && !self.unread() && self.metadata != seen)
+        {
+            return false;
+        }
+        self.metadata = seen;
+        true
+    }
+
+    pub(super) fn write<T>(
+        &mut self,
+        path: &Path,
+        access: &winc_backend::fs::FileAccess<'_>,
+        publish: impl FnOnce(&mut Option<winc_backend::fs::Metadata>) -> std::io::Result<T>,
+    ) -> std::io::Result<T> {
+        if let Some(depth) = self.removed {
+            let removed = path
+                .ancestors()
+                .nth(depth)
+                .ok_or(std::io::ErrorKind::InvalidInput)?;
+            access.recreate_removed_parent(path, removed)?;
+        }
+        let result = publish(&mut self.metadata)?;
+        self.removed = None;
+        Ok(result)
+    }
+}
 
 /// 文档节点协商后的显示参数。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

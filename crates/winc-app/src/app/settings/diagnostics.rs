@@ -54,6 +54,11 @@ impl Snapshot {
     }
 }
 
+pub(in crate::app) fn user_config_encoding_error(encoding: Encoding) -> Option<&'static str> {
+    (!matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom))
+        .then(|| t!("workspace-save-config-utf8"))
+}
+
 impl App {
     /// 统一配置保存、诊断和管理员重试对用户配置路径的判断。
     pub(in crate::app) fn is_user_config(&self, path: &Path) -> bool {
@@ -65,12 +70,11 @@ impl App {
 
     /// 用户配置的编码必须和启动时的读取方式一致。
     pub(in crate::app) fn check_user_config_encoding(&mut self, encoding: Encoding) -> bool {
-        if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
-            true
-        } else {
-            self.notify(NoticeKind::Error, t!("workspace-save-config-utf8"));
-            false
-        }
+        let Some(message) = user_config_encoding_error(encoding) else {
+            return true;
+        };
+        self.notify(NoticeKind::Error, message);
+        false
     }
 
     /// 仅为支持检查的配置文件保留快照。

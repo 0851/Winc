@@ -118,6 +118,52 @@ pub(super) fn read(root: &Json, plugin: &Plugin, report: &mut Report) -> Option<
 }
 
 impl MainProcess {
+    /// 主进程入口、跟踪语言和自动打开规则共同决定启动同意。
+    #[must_use]
+    pub fn activation_permission(&self, pages: &[Page]) -> super::Permission {
+        let commands = self.platforms.iter().map(|platform| {
+            let command = self
+                .commands
+                .iter()
+                .find(|(p, _)| *p == platform)
+                .map_or(&self.command, |(_, line)| line);
+            (platform.key(), Json::String(command.clone()))
+        });
+        let patterns = |values: &[String]| {
+            let mut sorted = values.to_vec();
+            sorted.sort_unstable();
+            sorted.dedup();
+            Json::Array(sorted.into_iter().map(Json::String).collect())
+        };
+        let auto_pages: Vec<_> = pages
+            .iter()
+            .filter_map(|page| {
+                let mut rules = Vec::new();
+                if !page.opens.is_empty() {
+                    rules.push(("opens", patterns(&page.opens)));
+                }
+                if let Some(preview) = &page.preview {
+                    rules.push((
+                        "preview",
+                        Json::object([
+                            ("languages", patterns(&preview.languages)),
+                            ("patterns", patterns(&preview.patterns)),
+                        ]),
+                    ));
+                }
+                (!rules.is_empty()).then(|| (page.id.as_str(), Json::object(rules)))
+            })
+            .collect();
+        let mut fields = vec![
+            ("commands", Json::object(commands)),
+            ("documents", patterns(&self.documents)),
+        ];
+        if !auto_pages.is_empty() {
+            fields.push(("pages", Json::object(auto_pages)));
+        }
+        super::Permission::CodeActivation(Json::object(fields).compact())
+    }
+
     fn parse(item: &Json, scope: &Scope<'_>, notes: &mut Vec<Issue>) -> Result<Self, Issue> {
         if item.as_object().is_none() {
             return Err(Reason::Type(Expected::Object).into());

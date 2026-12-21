@@ -81,3 +81,45 @@ fn a_pick_replies_with_the_index_in_the_request() {
     assert_eq!(result_of(&mut app, "p2"), Some(dismissed));
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn stopping_the_process_dismisses_its_input_prompt() {
+    let dir = sample_folder("settings-plugin-code-input-stop");
+    let mut app = app_with_plugin(&dir);
+    let params = Json::object([("title", text("Name"))]);
+    app.code_interacted("acme.a");
+    app.code_message("acme.a", &message(Some("input"), "winc/showInput", params));
+    assert!(app.overlays.plugin_input.is_some());
+
+    app.code_fake_stop("acme.a");
+    app.code_tick(Instant::now());
+    assert!(app.overlays.plugin_input.is_none());
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn old_plugin_input_composition_does_not_write_into_a_new_dialog() {
+    use winit::event::Ime;
+    let dir = sample_folder("settings-plugin-input-composition-owner");
+    let mut app = app_with_plugin(&dir);
+    let open = |app: &mut App, id, value| {
+        app.code_interacted("acme.a");
+        let params = Json::object([("title", text("Name")), ("value", text(value))]);
+        app.code_message("acme.a", &message(Some(id), "winc/showInput", params));
+        assert!(app.overlays.plugin_input.is_some());
+    };
+    open(&mut app, "first", "A");
+    app.on_ime(Ime::Preedit("旧".into(), None));
+    app.on_ime(Ime::Preedit(String::new(), None));
+    app.close_plugin_input();
+    app.code_tick(Instant::now());
+    open(&mut app, "second", "B");
+    app.on_ime(Ime::Commit("旧".into()));
+    assert_eq!(
+        app.overlays.plugin_input.as_ref().unwrap().fields[0]
+            .text
+            .text(),
+        "B"
+    );
+    delete_for_test(&dir).unwrap();
+}

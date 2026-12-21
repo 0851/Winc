@@ -147,7 +147,7 @@ pub(super) fn fit_blocks(blocks: &mut [TopBlock], ends: &[(Gap, Gap)], height: f
             .map(|&(i, row)| blocks[i].laid.rows[row].h)
             .sum::<f32>();
     let gaps: f32 = ends.windows(2).map(|w| between(w[0].1, w[1].0)).sum();
-    let sizes: Vec<f32> = shares(height - natural - gaps, at.len()).collect();
+    let sizes: Vec<f32> = shares((height - natural - gaps).max(0.0), at.len()).collect();
     for (&(i, row), size) in at.iter().zip(sizes) {
         if blocks[i].laid.rows[row].h == size {
             continue;

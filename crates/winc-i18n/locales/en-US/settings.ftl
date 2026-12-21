@@ -864,6 +864,7 @@ plugin-log-code-stale-diff = The comparison was closed or replaced.
 settings-plugin-permission-process = Start programs
 settings-plugin-permission-program = Start { $name }
 settings-plugin-permission-invocation = Start { $line }
+settings-plugin-permission-code-activation = Start the plugin’s main process, including its declared automatic triggers
 settings-plugin-permission-any-program = Any program
 settings-plugin-permission-folder = <plugin folder>
 settings-plugin-secrets = Secret settings: { $settings }

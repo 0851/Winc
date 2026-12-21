@@ -331,6 +331,11 @@ impl Plugin {
                 }
             });
         }
+        if let Some(main) = &plugin.main {
+            plugin
+                .permissions
+                .push(main.activation_permission(&plugin.pages));
+        }
         Ok(plugin)
     }
 

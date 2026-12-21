@@ -134,7 +134,7 @@ impl Stream {
                 out
             })
         });
-        if !cancel.started(child.id()) {
+        if cancel.started(child.id()).is_none() {
             let _ = child.wait();
             return Err(RunError::Cancelled);
         }

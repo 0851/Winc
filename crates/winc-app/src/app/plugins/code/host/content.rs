@@ -132,10 +132,9 @@ impl App {
                 }
                 let handle = lease.json(token, true).ok_or_else(denied)?;
                 let mut version = disk.try_lock().map_err(|_| write_conflict())?;
-                if version.is_some() && *version != lease.version {
+                if !version.record_read(lease.version, false) {
                     return Err(write_conflict());
                 }
-                *version = lease.version;
                 *holder.lock().unwrap_or_else(PoisonError::into_inner) = Some(lease);
 
                 Ok(Payload::File(Json::object([("content", handle)])))

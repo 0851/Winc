@@ -855,6 +855,7 @@ plugin-log-code-stale-diff = 差异标签已关闭或比较请求已被替换。
 settings-plugin-permission-process = 启动程序
 settings-plugin-permission-program = 启动 { $name }
 settings-plugin-permission-invocation = 启动 { $line }
+settings-plugin-permission-code-activation = 启动插件主进程，包括按清单声明自动启动
 settings-plugin-permission-any-program = 任意程序
 settings-plugin-permission-folder = <插件目录>
 settings-plugin-secrets = 机密设置：{ $settings }

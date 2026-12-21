@@ -224,7 +224,10 @@ impl App {
     ///
     /// 应用层据此判断一次 ⌘Q 是还在进行还是被取消了。
     pub(crate) fn closing_pending(&self) -> bool {
-        self.page_saving(false) || self.close_dialog_pending()
+        self.page_saving(false)
+            || self.close_dialog_pending()
+            || !self.closing.saved.is_empty()
+            || !self.closing.discarded.is_empty()
     }
 
     /// 询问、另存为与格式化会占用关闭流程中的对话框。
@@ -242,7 +245,18 @@ impl App {
             p.as_ref()
                 .is_some_and(|p| p.request == Some(CloseRequest::Quit))
         };
+        let discarded_quit = self
+            .closing
+            .discarded
+            .iter()
+            .any(|w| w.request == CloseRequest::Quit);
         self.page_saving(true)
+            || discarded_quit
+            || self
+                .closing
+                .saved
+                .iter()
+                .any(|p| p.request == Some(CloseRequest::Quit))
             || self
                 .closing
                 .waiting
@@ -333,11 +347,26 @@ impl App {
 
     /// 等待已收到的消息期间，仍须暂停已确认放弃的文档的自动保存。
     pub(in crate::app) fn awaiting_discard(&self, id: DocumentId) -> bool {
-        self.closing.waiting.as_ref().is_some_and(|w| {
-            w.discarded
-                .binary_search_by_key(&id.0, |(d, _)| d.0)
-                .is_ok()
-        })
+        self.closing
+            .waiting
+            .iter()
+            .map(Box::as_ref)
+            .chain(&self.closing.discarded)
+            .any(|w| {
+                w.discarded
+                    .binary_search_by_key(&id.0, |(doc, _)| doc.0)
+                    .is_ok()
+            })
+            || self
+                .closing
+                .saved
+                .iter()
+                .any(|prompt| prompt.confirmed.iter().any(|(doc, _)| doc.0 == id.0))
+            || self
+                .closing
+                .prompt
+                .as_ref()
+                .is_some_and(|prompt| prompt.confirmed.iter().any(|(doc, _)| doc.0 == id.0))
     }
 
     /// 固定操作开始时的收件位置，后续消息不延长等待。
@@ -382,6 +411,84 @@ impl App {
         self.defer_page_action(ActionTarget::Save(tab), limits, run);
     }
 
+    /// 将保存的后续步骤放回关闭流程，避免抢占其他确认或保存面板。
+    pub(in crate::app) fn resume_close_after_save(&mut self, prompt: SavePrompt) {
+        if !self.closing.quit_requested && !self.window.hidden {
+            self.closing.saved.push_back(prompt);
+            self.resume_saved_page_closes();
+        }
+    }
+
+    /// 接收异步放弃的完成结果，保留用户确认的文档版本和收件水位。
+    pub(in crate::app) fn resume_close_after_discard(
+        &mut self,
+        request: CloseRequest,
+        mut discarded: Vec<(DocumentId, (u64, u64))>,
+    ) {
+        if self.closing.quit_requested || self.window.hidden {
+            return;
+        }
+        discarded.sort_unstable_by_key(|(id, _)| id.0);
+        let limits = self.page_inbox(&request);
+        self.closing.discarded.push_back(Waiting {
+            request,
+            discarded,
+            limits,
+        });
+        self.resume_page_close();
+    }
+
+    fn save_resume_blocked(&self) -> bool {
+        self.close_dialog_pending() || self.close_modal_open()
+    }
+
+    fn close_modal_open(&self) -> bool {
+        if self.overlays.alert.is_some() {
+            return true;
+        }
+        #[cfg(target_os = "macos")]
+        if self
+            .window
+            .handle
+            .as_deref()
+            .is_some_and(crate::macos::has_sheet)
+        {
+            return true;
+        }
+        false
+    }
+
+    fn resume_saved_page_closes(&mut self) {
+        if self.closing.saved.is_empty()
+            || self.closing.quit_requested
+            || self.window.hidden
+            || self.save_resume_blocked()
+            || self.closing.saved.front().is_some_and(|prompt| {
+                prompt
+                    .request
+                    .as_ref()
+                    .is_some_and(|request| self.close_saving_blocked(request))
+            })
+        {
+            return;
+        }
+        if self.closing.saved.front().is_some_and(|prompt| {
+            prompt
+                .dirty
+                .iter()
+                .find(|(id, _)| self.editor.document(*id).is_some_and(|doc| doc.is_dirty()))
+                .is_some_and(|(id, _)| self.page_request_pending(*id))
+        }) {
+            return;
+        }
+        if let Some(prompt) = self.closing.saved.pop_front() {
+            self.save_then_close(prompt);
+        }
+        if !self.closing.saved.is_empty() {
+            self.request_redraw();
+        }
+    }
+
     /// 收件箱仍按通常的配额分批处理，到达确认位置后只复核一次。
     pub(in crate::app) fn resume_page_close(&mut self) {
         // 先启动已请求的保存，关闭才能复用正在进行的保存并等待应答。
@@ -413,12 +520,28 @@ impl App {
                 return;
             }
         }
-        if let Some(waiting) = &self.closing.waiting
-            && !self.page_inbox_pending(&waiting.limits)
-            && let Some(waiting) = self.closing.waiting.take()
-        {
+        let inbox_ready = self.closing.waiting.as_ref().is_some_and(|waiting| {
+            !self.page_inbox_pending(&waiting.limits)
+                && !self.close_modal_open()
+                && !self.close_saving_blocked(&waiting.request)
+        });
+        if inbox_ready && let Some(waiting) = self.closing.waiting.take() {
             self.check_documents(waiting.request, waiting.discarded);
         }
+        let discard_ready = self.closing.discarded.front().is_some_and(|waiting| {
+            !self.page_inbox_pending(&waiting.limits)
+                && !self.close_saving_blocked(&waiting.request)
+        });
+        if !self.save_resume_blocked()
+            && discard_ready
+            && let Some(waiting) = self.closing.discarded.pop_front()
+        {
+            self.check_documents(waiting.request, waiting.discarded);
+            if !self.closing.discarded.is_empty() {
+                self.request_redraw();
+            }
+        }
+        self.resume_saved_page_closes();
         if self.plugins.is_none() {
             self.closing.actions.clear();
             return;
@@ -464,7 +587,7 @@ impl App {
                 ids.retain(|id| present.contains(id));
             }
         }
-        if self.format.then_close.is_some() || self.defer_page_close(&mut request) {
+        if self.format.then_close.is_some() || self.defer_page_close(&request) {
             return;
         }
         // 后台在存的文档先存完：要不要问、备份哪些，都按存完以后的样子算。只关几个标签时只等
@@ -638,6 +761,7 @@ impl App {
             SaveChoice::Save => self.save_then_close(prompt),
         }
 
+        self.resume_saved_page_closes();
         self.request_redraw();
     }
 
@@ -707,6 +831,10 @@ impl App {
             };
 
             if doc.reading == Some(winc_editor::Reading::Page) {
+                if self.page_request_pending(id) {
+                    self.closing.saved.push_front(prompt);
+                    return;
+                }
                 self.save_page(id, None, Some(prompt));
                 return;
             }
@@ -727,13 +855,24 @@ impl App {
         }
 
         match prompt.request {
-            Some(request) => self.request_close(request),
+            Some(request) if self.save_resume_blocked() || self.close_saving_blocked(&request) => {
+                self.resume_close_after_save(SavePrompt {
+                    request: Some(request),
+                    dirty: Vec::new(),
+                    confirmed: prompt.confirmed,
+                });
+            }
+            Some(request) => self.close_checked(request, prompt.confirmed),
             None => self.request_redraw(),
         }
     }
 
     /// 在所有未保存的修改都已保存或放弃之后，执行 `request` 对应的关闭。
     pub(in crate::app) fn finish_close(&mut self, request: CloseRequest) {
+        if !matches!(request, CloseRequest::Tabs(..)) {
+            self.closing.saved.clear();
+            self.closing.discarded.clear();
+        }
         match request {
             CloseRequest::Tabs(pane, ids) => {
                 self.remove_requested(pane, &ids);
@@ -983,6 +1122,7 @@ impl App {
                 ClosedView::Text(caret) => caret,
                 ClosedView::Page(page) => {
                     self.reopen_file_page(&path, page);
+                    self.request_redraw();
                     return;
                 }
             };
@@ -1028,6 +1168,9 @@ struct Waiting {
 pub struct Closing {
     actions: std::collections::VecDeque<PageAction>,
     waiting: Option<Box<Waiting>>,
+    /// 页面保存已结束，但还需等待其他对话结束才能继续的关闭请求。
+    saved: std::collections::VecDeque<SavePrompt>,
+    discarded: std::collections::VecDeque<Waiting>,
     /// 正在询问「要保存修改吗」。
     pub(crate) prompt: Option<SavePrompt>,
     /// 已选择「保存」、正在等待另存为面板：保存完成后继续处理余下的步骤。

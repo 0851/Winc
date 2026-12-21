@@ -193,10 +193,11 @@ impl App {
         received: Instant,
         receipt: &workspace::Receipt,
     ) {
+        // 语言请求的应答按请求方法核对工作区；参数有误时也要如此，因此同时按方法名判断。
         let editor_request = matches!(
             &request,
             Ok(Request::GetEditor { .. } | Request::ApplyEdit(_))
-        );
+        ) || matches!(method, "winc/lspRequest" | "winc/lspServers");
         let result = match request {
             Err(reason) => Err(Failure::Params(reason)),
             Ok(Request::GetEditor { text }) => match self.code_editor_state(text, &id) {

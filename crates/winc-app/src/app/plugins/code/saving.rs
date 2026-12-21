@@ -40,6 +40,8 @@ pub(super) struct Pending {
     version: u64,
     local_revision: u64,
     started: Instant,
+    cancelled: bool,
+    close_if_deleted: bool,
     pub(super) until: Instant,
     after: After,
     deferred: Option<CloseRequest>,
@@ -53,6 +55,13 @@ pub(super) struct Pending {
 }
 
 impl Pending {
+    /// 失效应答以及工作线程已经取得的写入资格。
+    pub(super) fn cancel(&mut self, now: Instant) {
+        self.until = now;
+        self.cancelled = true;
+        self.written = Arc::new(AtomicBool::new(false));
+    }
+
     /// 尚在等待附件的本地输入还未分配协议版本，两者都没有变化才可确认保存。
     fn current(&self, app: &App) -> bool {
         app.plugin_page_file(self.tab) == Some(&self.file)
@@ -422,11 +431,7 @@ impl App {
 
     /// 正在接收输入法组字的页面。
     pub(in crate::app::plugins) fn composing_page(&self) -> Option<DocumentId> {
-        if self.focus == Focus::PageField && !self.ime.field_preedit.is_empty() {
-            self.keyboard_page()
-        } else {
-            None
-        }
+        self.awaiting_page_commit()
     }
 
     /// 可编辑页面尚有未提交的组字。
@@ -459,9 +464,13 @@ impl App {
         let Some(plugins) = &self.plugins else {
             return false;
         };
-        self.awaiting_discard(id) || plugins.code.saving.iter().any(|pending| {
-            matches!(&pending.after, After::Discard(batch) if batch.prompt.dirty.iter().any(|d| d.0 == id))
-        })
+        self.awaiting_discard(id)
+            || plugins.code.saving.iter().any(|pending| {
+                matches!(&pending.after, After::Discard(batch)
+                if batch.prompt.dirty.iter().any(|d| d.0 == id))
+                    || matches!(&pending.after, After::Save(prompt)
+                    if prompt.confirmed.iter().any(|d| d.0 == id))
+            })
     }
 
     /// 标签是否正在等待保存或放弃应答。
@@ -486,36 +495,73 @@ impl App {
         })
     }
 
-    /// 同一标签只等待一次。关闭整个窗口或目录时，完成后重新核对全部文档。
-    pub(in crate::app) fn defer_page_close(&mut self, request: &mut CloseRequest) -> bool {
+    /// 保存进行中时保留整次关闭请求；已保存的标签也要随同一决定复核。
+    /// 还有页面保存占用本次关闭涉及的标签时，先不要消费关闭决定。
+    pub(in crate::app) fn close_saving_blocked(&self, request: &CloseRequest) -> bool {
+        let Some(plugins) = self.plugins.as_ref() else {
+            return false;
+        };
+        let saving = &plugins.code.saving;
+        match request {
+            CloseRequest::Tabs(pane, ids) => saving.iter().any(|pending| {
+                ids.contains(&pending.tab) && !Self::tab_survives(&self.editor, *pane, pending.tab)
+            }),
+            _ => !saving.is_empty(),
+        }
+    }
+
+    pub(in crate::app) fn defer_page_close(&mut self, request: &CloseRequest) -> bool {
         let Some(plugins) = self.plugins.as_mut() else {
             return false;
         };
-        for pending in &mut plugins.code.saving {
-            match request {
-                CloseRequest::Tabs(pane, ids) => {
-                    if !ids.contains(&pending.tab)
-                        || Self::tab_survives(&self.editor, *pane, pending.tab)
-                    {
-                        continue;
+        let saving = &mut plugins.code.saving;
+        if let CloseRequest::Tabs(pane, ids) = request {
+            let mut deferred = false;
+            for pending in saving.iter_mut().filter(|pending| {
+                ids.contains(&pending.tab) && !Self::tab_survives(&self.editor, *pane, pending.tab)
+            }) {
+                deferred = true;
+                match &mut pending.deferred {
+                    Some(CloseRequest::Tabs(previous_pane, previous)) if previous_pane == pane => {
+                        for &tab in ids {
+                            if !previous.contains(&tab) {
+                                previous.push(tab);
+                            }
+                        }
                     }
-                    ids.retain(|id| *id != pending.tab);
-                    pending
-                        .deferred
-                        .get_or_insert_with(|| CloseRequest::Tabs(*pane, vec![pending.tab]));
-                    if ids.is_empty() {
-                        return true;
-                    }
+                    slot @ None => *slot = Some(request.clone()),
+                    _ => {}
                 }
-                _ => {
-                    if pending.deferred != Some(CloseRequest::Quit) {
-                        pending.deferred = Some(request.clone());
-                    }
-                    return true;
+            }
+            return deferred;
+        }
+        let Some(pending) = saving.first_mut() else {
+            return false;
+        };
+        if pending.deferred != Some(CloseRequest::Quit) {
+            pending.deferred = Some(request.clone());
+        }
+        true
+    }
+
+    /// 源或目的路径移动或删除后，保存不能继续向旧位置发布。
+    pub(in crate::app::plugins) fn cancel_saves_under(&mut self, paths: &[PathBuf], deleted: bool) {
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        let now = Instant::now();
+        for pending in &mut plugins.code.saving {
+            if pending.destination().is_some_and(|to| {
+                paths
+                    .iter()
+                    .any(|from| pending.file.starts_with(from) || to.starts_with(from))
+            }) {
+                pending.cancel(now);
+                if deleted && paths.iter().any(|path| pending.file.starts_with(path)) {
+                    pending.close_if_deleted = true;
                 }
             }
         }
-        false
     }
 
     /// 保存文件页面，另存为时把目标位置一并发给插件。
@@ -557,6 +603,12 @@ impl App {
                 })
             })
         {
+            return;
+        }
+        if self.page_request_pending(tab)
+            && let Some(prompt) = then
+        {
+            self.resume_close_after_save(prompt);
             return;
         }
         if self
@@ -605,7 +657,7 @@ impl App {
             batch = rest;
         }
         if let Some(request) = batch.prompt.request {
-            self.close_checked(request, batch.prompt.dirty);
+            self.resume_close_after_discard(request, batch.prompt.dirty);
         }
     }
 
@@ -671,7 +723,7 @@ impl App {
             };
             direct = !staged
                 && spec.grants.contains(&Permission::AllFiles)
-                && disk.try_lock().is_ok_and(|version| version.is_none());
+                && disk.try_lock().is_ok_and(|version| version.unread());
         }
         let (path, remote) = place::file_fields(Some(target));
         if path == Json::Null && remote == Json::Null {
@@ -737,6 +789,8 @@ impl App {
             to,
             after,
             started: now,
+            cancelled: false,
+            close_if_deleted: false,
             until,
         });
         self.request_redraw();
@@ -782,6 +836,8 @@ impl App {
     }
 
     fn complete_page_request(&mut self, pending: Pending, success: bool, expired: bool) {
+        // 发布允许额外的传输时间，但迁移或停止已明确撤回的请求不能再确认。
+        let expired = expired || pending.cancelled;
         if let Some(target) = pending.destination()
             && let Some(plugins) = &self.plugins
         {
@@ -810,7 +866,11 @@ impl App {
             page.disk = Some(pending.disk);
             plugins.pages.index_files();
         }
-        let mut retry = pending.deferred;
+        let mut retry = pending.deferred.map(|request| SavePrompt {
+            request: Some(request),
+            dirty: Vec::new(),
+            confirmed: Vec::new(),
+        });
         if let After::Discard(batch) = pending.after {
             self.continue_discard(batch);
         } else if confirmed && current {
@@ -826,7 +886,7 @@ impl App {
             }
             self.request_redraw();
             if let After::Save(prompt) = pending.after {
-                self.save_then_close(prompt);
+                self.resume_close_after_save(prompt);
             }
         } else {
             if !confirmed {
@@ -843,14 +903,19 @@ impl App {
                 && retry.is_none()
                 && let After::Save(prompt) = pending.after
             {
-                retry = prompt.request;
+                retry = prompt.request.map(|request| SavePrompt {
+                    request: Some(request),
+                    dirty: Vec::new(),
+                    confirmed: prompt.confirmed,
+                });
             }
         }
-        if let Some(request) = retry
-            && !self.closing.quit_requested
-            && !self.window.hidden
-        {
-            self.request_close(request);
+        if let Some(prompt) = retry {
+            self.resume_close_after_save(prompt);
         }
+        if pending.close_if_deleted {
+            self.close_deleted_page(tab, pending.file);
+        }
+        self.resume_page_close();
     }
 }
