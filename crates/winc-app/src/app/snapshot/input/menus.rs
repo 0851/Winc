@@ -463,7 +463,10 @@ fn the_tab_limit_closes_the_least_recently_used_tabs() {
     app.enforce_tab_limit();
     assert_eq!(names(&app), ["main.rs", "config.rs"]);
     app.config.max_tabs = Some(1);
+    // 没有可关闭的标签时，再次检查上限不应触发下一帧。
+    app.frame.dirty = false;
     app.enforce_tab_limit();
+    assert!(!app.frame.dirty);
     assert_eq!(names(&app).len(), 2);
 
     app.config.max_tabs = Some(0);
