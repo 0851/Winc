@@ -15,7 +15,7 @@ use super::input::context_menu::MenuTarget;
 use super::*;
 use winc_layout::{
     RowAction, Setting, SettingsPage, SettingsPart, SidebarView, StepperParts, THEME_CHOICES,
-    icon_tile, row_actions, theme_tile,
+    row_actions, theme_tile,
 };
 
 mod editor;
@@ -532,13 +532,6 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
                 Setting::LightTheme
             };
             theme_tile(layout.row(setting).unwrap().control, i)
-        }
-        SettingsPart::AppIcon(icon) => {
-            let i = winc_config::AppIcon::ALL
-                .iter()
-                .position(|&other| other == icon)
-                .unwrap();
-            icon_tile(layout.row(Setting::AppIcon).unwrap().control, i)
         }
         SettingsPart::KeySearch => app.keys_layout().header.search,
         SettingsPart::Record => app.keys_layout().header.record,

@@ -70,16 +70,34 @@ const COPY_ENTRIES: &str = concat!(
     r#"printf '%s\0' "$p"; done"#,
 );
 
-/// 单次复制命令中路径参数的总长度上限（字节）。
+/// 在发行版内逐项删除路径的脚本：参数是发行版内的绝对路径。
+///
+/// 每项输出以 NUL 结尾的一段状态：`O` 表示成功，`I` 表示路径无效，`N` 后跟错误说明表示目标
+/// 不存在，`E` 后跟错误说明表示删除失败。符号链接只删除链接本身，某一项失败时继续处理其余项。
+const REMOVE_ENTRIES: &str = concat!(
+    r#"for p do "#,
+    r#"if [ -z "$p" ] || [ "$p" = "/" ]; then printf 'I\0'; "#,
+    r#"elif [ -e "$p" ] || [ -L "$p" ]; then "#,
+    r#"if err=$(rm -rf -- "$p" 2>&1); then printf 'O\0'; "#,
+    r#"else printf 'E%s\0' "$err"; fi; "#,
+    r#"else "#,
+    r#"if err=$(rm -r -- "$p" 2>&1); then printf 'O\0'; "#,
+    r#"elif [ -x "$(dirname -- "$p")" ] || ! [ -e "$(dirname -- "$p")" ]; then "#,
+    r#"printf 'N%s\0' "$err"; "#,
+    r#"else printf 'E%s\0' "$err"; fi; "#,
+    r#"fi; done"#,
+);
+
+/// 单次批量命令中路径参数的总长度上限（字节）。
 ///
 /// Windows 命令行最长 32767 个 UTF-16 码元，路径的 UTF-8 字节数不少于其码元数；取约一半，
-/// 为脚本、源目录和目标目录等其他参数留出余量。
-const COPY_ARGS_LIMIT: usize = 16 << 10;
+/// 为脚本和其余参数留出余量。
+const BATCH_ARGS_LIMIT: usize = 16 << 10;
 
-/// 发行版内复制的最长等待时间（30 分钟）。
+/// 发行版内批量复制或删除的最长等待时间（30 分钟）。
 ///
-/// 复制依赖目录等大型目录可能需要数分钟；超时只用于结束失去响应的进程。
-const COPY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// 处理依赖目录等大型目录可能需要数分钟；超时只用于结束失去响应的进程。
+const BATCH_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// 发行版内单次查询的最长等待时间（秒）。
 ///
@@ -451,7 +469,7 @@ pub(crate) fn copy_entries(
         let mut size = 0;
         let fits = rest.iter().take_while(|entry| {
             size += entry.len() + 1;
-            size <= COPY_ARGS_LIMIT
+            size <= BATCH_ARGS_LIMIT
         });
         let (chunk, next) = rest.split_at(fits.count().max(1));
         let mut command = Command::new("wsl.exe");
@@ -469,7 +487,7 @@ pub(crate) fn copy_entries(
             .args(chunk)
             .stderr(Stdio::piped());
         let failed = |done: usize, error: String| (chunk[done.min(chunk.len() - 1)].clone(), error);
-        let output = process::run(&mut command, Vec::new(), COPY_TIMEOUT, cancel)
+        let output = process::run(&mut command, Vec::new(), BATCH_TIMEOUT, cancel)
             .map_err(|e| failed(0, e.to_string()))?;
         let done = output.stdout.iter().filter(|&&b| b == 0).count();
         copied += done;
@@ -480,6 +498,89 @@ pub(crate) fn copy_entries(
         rest = next;
     }
     Ok(copied)
+}
+
+/// 在发行版 `distro` 内逐项删除 `paths`（发行版内的绝对路径）：文件和符号链接删除其本身，
+/// 目录连同其中的全部内容一起删除。不可恢复。
+///
+/// 返回与 `paths` 一一对应的结果。某一项删除失败时其余各项仍然删除。经 Windows 的文件共享
+/// （`\\wsl.localhost`）删除发行版中的符号链接会失败，且目录树很大时往返开销极高，因此直接
+/// 在发行版内批量删除。
+pub fn remove_entries(distro: &str, paths: &[String]) -> Vec<std::io::Result<()>> {
+    let mut results = Vec::with_capacity(paths.len());
+    let mut rest = paths;
+    while !rest.is_empty() {
+        let mut size = 0;
+        let fits = rest.iter().take_while(|entry| {
+            size += entry.len() + 1;
+            size <= BATCH_ARGS_LIMIT
+        });
+        let (chunk, next) = rest.split_at(fits.count().max(1));
+        let mut command = Command::new("wsl.exe");
+        enter(&mut command, distro);
+        command
+            .args(["--exec", "sh", "-c", REMOVE_ENTRIES, "sh"])
+            .args(chunk)
+            .stderr(Stdio::piped());
+        match process::run(&mut command, Vec::new(), BATCH_TIMEOUT, &Cancel::default()) {
+            Ok(output) => {
+                let fallback = first_line(&output.stderr);
+                results.extend(parse_remove_output(&output.stdout, chunk.len(), fallback));
+            }
+            Err(error) => {
+                let message = error.to_string();
+                for _ in chunk {
+                    results.push(Err(std::io::Error::other(message.clone())));
+                }
+            }
+        }
+        rest = next;
+    }
+    results
+}
+
+/// 解析 [`REMOVE_ENTRIES`] 的标准输出，生成长度为 `expected` 的结果列表。
+///
+/// 进程异常退出导致记录不足时，缺失的项附带 `fallback`（通常取自标准错误）作为原因。
+fn parse_remove_output(
+    stdout: &[u8],
+    expected: usize,
+    fallback: Option<String>,
+) -> Vec<std::io::Result<()>> {
+    let mut results = Vec::with_capacity(expected);
+    let mut parts = stdout
+        .strip_suffix(&[0])
+        .map(|body| body.split(|&b| b == 0));
+    for _ in 0..expected {
+        let record = parts.as_mut().and_then(Iterator::next);
+        let result = match record.and_then(|bytes| bytes.split_first()) {
+            Some((b'O', _)) => Ok(()),
+            Some((b'I', _)) => Err(std::io::Error::from(std::io::ErrorKind::InvalidInput)),
+            Some((b'N', msg)) => Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                first_line(msg).unwrap_or_else(|| "not found".to_owned()),
+            )),
+            Some((b'E', msg)) => Err(std::io::Error::other(
+                first_line(msg).unwrap_or_else(|| "remove failed".to_owned()),
+            )),
+            _ => Err(std::io::Error::other(
+                fallback
+                    .clone()
+                    .unwrap_or_else(|| "remove failed".to_owned()),
+            )),
+        };
+        results.push(result);
+    }
+    results
+}
+
+/// 提取命令输出中的第一行非空文本，避免多行报错刷屏。
+fn first_line(bytes: &[u8]) -> Option<String> {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_owned)
 }
 
 /// 本机是否已安装 WSL。只检查 `wsl.exe` 是否存在，不启动它。

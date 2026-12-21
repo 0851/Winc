@@ -247,14 +247,10 @@ impl ApplicationHandler<UserEvent> for App {
         let renderer = FrameRenderer::unpooled(renderer);
         self.frame.renderer = Some(renderer);
         self.window.handle = Some(window.clone());
-        // 默认的款式就是可执行文件和应用包自带的图标，窗口上不必再设置。
-        if self.app_icon() != winc_config::AppIcon::default() {
-            self.apply_window_icon();
-        }
-        // 快捷方式上还留着以前选的款式时，换回默认的图标。
+        // 同步快捷方式的 `System.AppUserModel.ID`，并清理旧版自定义图标残留。
         #[cfg(windows)]
-        if self.app_icon() == winc_config::AppIcon::default() {
-            self.sync_shortcut_icons();
+        if let Some(dir) = self.store.state_path.as_deref().and_then(Path::parent) {
+            crate::windows::sync_shortcut_icon(dir);
         }
         self.start_setup_intro();
         self.note_window_frame();
