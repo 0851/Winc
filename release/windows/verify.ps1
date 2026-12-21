@@ -42,6 +42,7 @@ foreach ($kind in @('nsis', 'msi')) {
         # An earlier version also added the context menu to each type; installing must remove it.
         New-Item -Force -Path "$classes\SystemFileAssociations\.json\shell\winc\command" | Out-Null
     }
+    $backup = $null
     try {
         if ($kind -eq 'nsis') {
             $process = Start-Process -FilePath $setup -ArgumentList "/S /D=$directory" -Wait -PassThru
@@ -168,13 +169,14 @@ foreach ($kind in @('nsis', 'msi')) {
         # inlined, and its parameters in `WINC_UPDATE_*` environment variables. Passing them as
         # `-File` arguments would reach a script that no longer declares `param`, leaving every
         # parameter empty.
-        # The application passes a staged package in temp and the updater deletes it afterward;
-        # stage a copy under $work so the built release artifact stays intact for uninstall/upload.
-        $staged = Join-Path $work "update-$kind$suffix"
-        Copy-Item -LiteralPath $setup -Destination $staged -Force
+        # The updater deletes $Setup after running, while a same-version MSI maintenance install
+        # must receive the original package path/filename (otherwise msiexec fails with 1603).
+        # Back up $setup first and restore it in `finally` so uninstall and asset collection keep it.
+        $backup = Join-Path $work "backup-$kind$suffix"
+        Copy-Item -LiteralPath $setup -Destination $backup -Force
         $env:WINC_UPDATE_PARENT = "$($parent.Id)"
-        $env:WINC_UPDATE_SETUP = $staged
-        $env:WINC_UPDATE_SHA256 = (Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash
+        $env:WINC_UPDATE_SETUP = $setup
+        $env:WINC_UPDATE_SHA256 = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
         $env:WINC_UPDATE_EXE = "$directory/winc.exe"
         $env:WINC_UPDATE_KIND = $kind
         $env:WINC_UPDATE_RELAUNCH = '0'
@@ -187,7 +189,7 @@ foreach ($kind in @('nsis', 'msi')) {
                 [IO.File]::AppendAllText("$directory/$file", "`0")
             }
         }
-        $log = Join-Path (Split-Path -Parent $staged) 'install-error.log'
+        $log = Join-Path (Split-Path -Parent $setup) 'install-error.log'
         Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
         & powershell.exe -NoProfile -NonInteractive -Command (Get-Content -LiteralPath $update -Raw)
         $status = $LASTEXITCODE
@@ -202,6 +204,12 @@ foreach ($kind in @('nsis', 'msi')) {
             }
         }
     } finally {
+        if ($backup -and (Test-Path -LiteralPath $backup)) {
+            if (-not (Test-Path -LiteralPath $setup)) {
+                Copy-Item -LiteralPath $backup -Destination $setup -Force
+            }
+            Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+        }
         if ($kind -eq 'nsis' -and (Test-Path "$directory/uninstall.exe")) {
             $uninstall = Start-Process "$directory/uninstall.exe" -ArgumentList '/S' -Wait -PassThru
         } elseif ($kind -eq 'msi') {
