@@ -98,7 +98,7 @@ pub(super) fn followed_by_digit(text: &str, at: usize) -> bool {
 
 /// 保护被误判为行内公式定界符的货币 `$`（闭合 `$` 后紧跟 ASCII 数字，如 `+$221`、`$10~$20`）。
 ///
-/// 依 Pandoc / GFM 数学公式规则，闭合 `$` 后紧跟数字时不应结束公式；把这类误配公式两端的
+/// 依 Pandoc / GFM 数学公式规则，闭合 `$` 后紧跟数字时不应结束公式。把这类误配公式两端的
 /// `$` 临时换成控制字符并记入 `protected`（保持升序），解析后由 [`unprotect`] 换回。
 pub(super) fn protect_currency<'a>(text: &'a str, protected: &mut Vec<usize>) -> Cow<'a, str> {
     let bytes = text.as_bytes();

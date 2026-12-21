@@ -24,21 +24,26 @@ pub fn cells(line: &str) -> Vec<Cell> {
 }
 
 /// 按 GFM 原生规则（不跳过公式中的 `|`）计算一行 `line` 中的单元格数。
-pub(super) fn raw_count(line: &str) -> usize {
+pub fn raw_count(line: &str) -> usize {
     segments_with(line, &[]).count()
 }
 
-/// 切分表格的一行 `line`；若跳过公式中的 `|` 会使列数少于 `min_cols`，说明公式跨列吞掉了
-/// 列分隔符，此时退回原生 GFM 切分。
-fn cells_for_cols(line: &str, min_cols: usize) -> Vec<Cell> {
-    let formulas = super::table_math::formulas(line);
-    if !formulas.is_empty() {
-        let masked = cells_with(line, &formulas);
-        if masked.len() >= min_cols {
-            return masked;
-        }
+/// 公式是否跨列吞掉了列分隔符：一行跳过公式中的 `|` 时有 `masked` 格，少于表头的 `table_cols`
+/// 列，而按原生规则切分的 `raw` 格恰好等于表头列数。
+///
+/// 两种切分都与表头列数不符的行是单元格少于表头的短行，其中的公式保持有效。
+pub(super) fn formulas_cross_cells(masked: usize, raw: usize, table_cols: usize) -> bool {
+    masked < table_cols && raw == table_cols
+}
+
+/// 切分表头为 `table_cols` 列的表格的一行 `line`，公式跨列时（见 [`formulas_cross_cells`]）
+/// 退回原生 GFM 切分。
+pub fn cells_for_cols(line: &str, table_cols: usize) -> Vec<Cell> {
+    let masked = cells(line);
+    if formulas_cross_cells(masked.len(), raw_count(line), table_cols) {
+        return cells_with(line, &[]);
     }
-    cells_with(line, &[])
+    masked
 }
 
 /// 用指定的公式范围切分 `line` 中的各个单元格。
@@ -410,8 +415,8 @@ pub fn change(text: &str, caret: usize, change: Change) -> Option<(String, usize
 }
 
 /// 在表格的一行 `line` 中插入内容为 `fill` 的单元格，作为第 `col` 个单元格。
-fn add_column(line: &mut String, col: usize, fill: &str, min_cols: usize) {
-    let row = cells_for_cols(line, min_cols);
+fn add_column(line: &mut String, col: usize, fill: &str, table_cols: usize) {
+    let row = cells_for_cols(line, table_cols);
     let Some(last) = row.last() else {
         return;
     };

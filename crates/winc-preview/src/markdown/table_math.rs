@@ -38,9 +38,9 @@ pub(super) fn formulas(line: &str) -> Vec<Range<usize>> {
 /// 把 `text` 中表格里的公式所含的 `|` 换成 `:`，返回换过的文本和这些公式的范围（升序）；没有
 /// 时为 `(None, [])`。
 ///
-/// 先逐行找出候选的公式，换过以后由完整的解析确认公式确实在表格里，且替换没有使所在行的
-/// 单元格数少于表头列数（防止不同单元格里的两个 `$` 跨列配对并吃掉列分隔符）：围栏代码块
-/// 中的示例、普通段落里的公式以及跨列误配保持原样。
+/// 先逐行找出候选的公式，换过以后由完整的解析确认公式确实在表格里，且不是由不同单元格里的
+/// 两个 `$` 跨列配对而成（见 [`cells::formulas_cross_cells`]）：围栏代码块中的示例、普通段落
+/// 里的公式以及跨列误配保持原样。
 pub(super) fn mask(text: &str) -> (Option<String>, Vec<Range<usize>>) {
     if !text.contains('$') || !text.contains('|') {
         return (None, Vec::new());
@@ -87,8 +87,10 @@ pub(super) fn mask(text: &str) -> (Option<String>, Vec<Range<usize>>) {
                 if let Some(row) = row_range.take()
                     && !row_matches.is_empty()
                 {
-                    let line = masked[row].split('\n').next().unwrap_or("");
-                    if cells::raw_count(line) >= table_cols {
+                    let count = |text: &str| {
+                        cells::raw_count(text[row.clone()].split('\n').next().unwrap_or(""))
+                    };
+                    if !cells::formulas_cross_cells(count(&masked), count(text), table_cols) {
                         confirmed.append(&mut row_matches);
                     }
                 }

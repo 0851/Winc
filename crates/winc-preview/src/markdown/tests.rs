@@ -78,7 +78,7 @@ fn pipes_in_table_formulas_stay_in_the_cell() {
     assert!(table_math::formulas(r"| `$|x|$` | \$ | unmatched $ |").is_empty());
 }
 
-/// 回归：不同单元格中的 `$` 不应跨列配对并吞掉列分隔符 `|`；后紧跟数字的闭合 `$`（货币写法，
+/// 回归：不同单元格中的 `$` 不应跨列配对并吞掉列分隔符 `|`。后紧跟数字的闭合 `$`（货币写法，
 /// 如 `+$20`、`$10~$20`）在表格和正文中都不应误判为行内公式。
 #[test]
 fn currency_and_cross_cell_dollars_do_not_merge_cells_or_form_math() {
@@ -127,6 +127,17 @@ fn currency_and_cross_cell_dollars_do_not_merge_cells_or_form_math() {
     );
     let next = cells::step(cross, cross.find("10").unwrap(), cells::Step::Next).unwrap();
     assert_eq!(&cross[next.select], "20$");
+
+    // 单元格少于表头的行：公式中的 `|` 仍不分隔单元格，Tab 在公式之后补齐缺少的一格。
+    let short = "| A | B |\n| --- | --- |\n| $|x|$ |\n";
+    let doc = parse(short);
+    let Block::Table(_, rows, _) = &doc.blocks[0] else {
+        panic!("expected a table");
+    };
+    assert_eq!(rows[1][0].text, "|x|");
+    assert_ne!(rows[1][0].runs[0].style.flags & Style::MATH, 0);
+    let next = cells::step(short, short.find('x').unwrap(), cells::Step::Next).unwrap();
+    assert_eq!(next.insert, Some((short.len() - 1, "  |".to_owned())));
 
     // 同一段落里的货币写法不形成公式，且不干扰同行内代码和真正的行内公式。
     let prose = "Range $10~$20, code `foo +$20`, math $x + 1$, and +$20$.\n";
