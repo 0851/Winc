@@ -31,10 +31,14 @@ const SWATCH_SCALE: f32 = 0.6;
 /// 当前行追溯至少要有的宽度（逻辑像素，取自调参）：约能写下作者名的开头几个字；再窄时不写，
 /// 不只剩一个「…」。
 const INLINE_BLAME_MIN: f32 = 48.0;
+/// 提交说明至少要能露出的宽度（逻辑像素）：不足时省去「 · 说明」，只保留「作者, 时间」，
+/// 避免在窄窗格（如并排差异）里出现「 · feat:…」之类的无效残片。
+const INLINE_BLAME_SUMMARY_MIN: f32 = 64.0;
 
 /// 在行尾绘制当前行追溯标注（普通编辑器与差异视图共用），返回可悬停的命中矩形与行号。
 ///
-/// 空间不足 [`INLINE_BLAME_MIN`] 或起点超出可视左边缘时不绘制。
+/// 空间不足 [`INLINE_BLAME_MIN`] 或起点超出可视左边缘时不绘制；剩余空间能放下完整「作者, 时间」
+/// 但放不下有效说明时自动退化为「作者, 时间」，悬停仍可查看完整提交详情。
 #[allow(clippy::too_many_arguments)]
 pub(in crate::view) fn draw_inline_blame_tail(
     app: &App,
@@ -47,12 +51,25 @@ pub(in crate::view) fn draw_inline_blame_tail(
     line: usize,
     text: &str,
 ) -> Option<(Rect, usize)> {
-    if x < text_rect.x || right - x < INLINE_BLAME_MIN {
+    let avail = right - x;
+    if x < text_rect.x || avail < INLINE_BLAME_MIN {
         return None;
     }
     let p = &*app.palette;
     let size = app.fonts.ui_small;
-    let shown = crate::view::truncate_end(frame, text, size, right - x);
+    let shown = if let Some((meta, _)) = text.split_once(" · ")
+        && frame.measure(Font::ui(size), text) > avail
+    {
+        let sep = frame.measure(Font::ui(size), " · ");
+        let meta_w = frame.measure(Font::ui(size), meta);
+        if avail - meta_w - sep >= INLINE_BLAME_SUMMARY_MIN {
+            crate::view::truncate_end(frame, text, size, avail)
+        } else {
+            crate::view::truncate_end(frame, meta, size, avail)
+        }
+    } else {
+        crate::view::truncate_end(frame, text, size, avail)
+    };
     let hovered = app.pointer.hover == Hover::InlineBlame(line);
     let color = match hovered {
         true if app.command_held() => p.accent,
