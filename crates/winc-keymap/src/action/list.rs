@@ -306,6 +306,7 @@ pub const ACTIONS: &[Action] = {
         GitNewWorktree,
         GitSwitchBranch,
         GitNewBranch,
+        GitMergeBranch,
         GitFetch,
         GitPull,
         GitPullRebase,

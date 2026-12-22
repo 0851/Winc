@@ -697,9 +697,9 @@ impl App {
             GitSwitchWorktree => self.switch_location(false),
             GitNewWorktree => self.open_worktree_dialog(),
             // 这几个命令要在仓库里：不在时说明，不弹空的选择器、不跑注定失败的 `git`。
-            GitSwitchBranch | GitNewBranch | GitStash | GitSync | GitFetch | GitPull
-            | GitPullRebase | GitPullFrom | GitPush | GitPushTo | GitStageAll | GitUnstageAll
-            | GitStageFile
+            GitSwitchBranch | GitNewBranch | GitMergeBranch | GitStash | GitSync | GitFetch
+            | GitPull | GitPullRebase | GitPullFrom | GitPush | GitPushTo | GitStageAll
+            | GitUnstageAll | GitStageFile
                 if self.git.root.is_none() =>
             {
                 self.flash(winc_i18n::t!("git-not-a-repository"));
@@ -710,6 +710,7 @@ impl App {
             }
             GitSwitchBranch => self.switch_branch_from_command(),
             GitNewBranch => self.open_branch_dialog(None, None),
+            GitMergeBranch => self.open_merge_branch_picker(),
             GitStash => self.open_stash_prompt(),
             GitSync => self.git_sync(),
             GitPullFrom => self.open_pull_dialog(),

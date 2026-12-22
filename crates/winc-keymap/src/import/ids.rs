@@ -985,6 +985,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     (GitInit, &[], &["git.init"]),
     (GitSync, &[], &["git.sync"]),
     (GitNewBranch, &[], &["git.branch"]),
+    (GitMergeBranch, &["Git.Merge"], &["git.merge"]),
     (GitSwitchBranch, &[], &["git.checkout"]),
     (GitFetch, &[], &["git.fetch"]),
     (GitPull, &[], &["git.pull"]),

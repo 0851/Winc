@@ -314,6 +314,7 @@ impl Action {
             GitNewWorktree => "Git: New Worktree…",
             GitSwitchBranch => "Git: Switch Branch…",
             GitNewBranch => "Git: New Branch…",
+            GitMergeBranch => "Git: Merge Branch…",
             GitFetch => "Git: Fetch",
             GitPull => "Git: Pull",
             GitPullRebase => "Git: Pull with Rebase",
