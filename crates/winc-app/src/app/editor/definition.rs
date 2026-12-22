@@ -125,8 +125,6 @@ pub struct Places {
     pub anchor: usize,
     /// 选中条目后是否在旁边窗格打开。
     pub beside: bool,
-    /// 全部条目中最宽的「文件名 + 行号」：（界面字号、小字号、宽度），见 [`Places::widest_label`]。
-    widest_label: std::cell::Cell<Option<(f32, f32, f32)>>,
 }
 
 impl Places {
@@ -139,7 +137,6 @@ impl Places {
             origin: String::new(),
             anchor: 0,
             beside: false,
-            widest_label: Default::default(),
         }
     }
 
@@ -154,23 +151,6 @@ impl Places {
     /// 换成条目 `items`，其余（种类、名字、来源）不变。
     pub fn set_items(&mut self, items: Vec<Place>) {
         self.items = items;
-        self.widest_label = Default::default();
-    }
-
-    /// 返回全部条目中最宽的「文件名 + 行号」的宽度（逻辑像素），由 `measure` 量出。
-    ///
-    /// 这一栏的宽度只取决于条目和字号（`sizes`：界面字号、小字号），条目在浮窗打开期间不变，
-    /// 所以量一次记下来，字号变了才重新量；否则浮窗每画一帧（淡入、筛选文字的光标闪烁）都要把
-    /// 成千上万个用法量一遍。
-    pub fn widest_label(&self, sizes: (f32, f32), measure: impl FnOnce(&[Place]) -> f32) -> f32 {
-        match self.widest_label.get() {
-            Some((ui, small, width)) if (ui, small) == sizes => width,
-            _ => {
-                let width = measure(&self.items);
-                self.widest_label.set(Some((sizes.0, sizes.1, width)));
-                width
-            }
-        }
     }
 }
 
@@ -917,7 +897,6 @@ impl App {
             origin,
             anchor,
             beside,
-            widest_label: Default::default(),
         });
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);

@@ -157,6 +157,8 @@ pub struct Group {
     pub title: String,
     /// 直接或间接属于该框的节点（[`Flow::nodes`] 的序号）。
     pub members: Vec<usize>,
+    /// 子图内部声明的局部绘制方向（`direction TB/BT/LR/RL`），未声明时为 `None`。
+    pub dir: Option<Dir>,
 }
 
 /// 按节点与连线排布的流程图，状态图也排成这种结构。
@@ -562,6 +564,7 @@ impl FlowBuilder {
                 self.flow.groups.push(Group {
                     title,
                     members: Vec::new(),
+                    dir: None,
                 });
                 self.open.push(self.flow.groups.len() - 1);
                 return;
@@ -570,8 +573,18 @@ impl FlowBuilder {
                 self.open.pop();
                 return;
             }
-            "classDef" | "class" | "style" | "linkStyle" | "click" | "direction" | "accTitle"
-            | "accDescr" => return,
+            "direction" => {
+                if let Some(&g) = self.open.last() {
+                    let rest = s["direction".len()..].trim();
+                    if !rest.is_empty() {
+                        self.flow.groups[g].dir = Some(direction(rest));
+                    }
+                }
+                return;
+            }
+            "classDef" | "class" | "style" | "linkStyle" | "click" | "accTitle" | "accDescr" => {
+                return;
+            }
             _ => {}
         }
         // 一串：节点组 (连线 节点组)*。
@@ -903,6 +916,7 @@ fn state(lines: &[&str]) -> Option<Flow> {
                 b.flow.groups.push(Group {
                     title,
                     members: vec![i],
+                    dir: None,
                 });
                 b.open.push(b.flow.groups.len() - 1);
                 scopes.push(std::mem::replace(&mut scope, format!("@{id}")));

@@ -248,6 +248,7 @@ impl App {
             }
             MenuCommand::BracketGuides(setting, i) => {
                 let current = match setting {
+                    Setting::IndentGuides => self.indent_guides(),
                     Setting::BracketGuides => self.bracket_pair_guides(),
                     Setting::BracketGuidesHorizontal => self.bracket_pair_guides_horizontal(),
                     _ => return Some(false),

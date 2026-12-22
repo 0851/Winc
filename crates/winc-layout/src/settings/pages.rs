@@ -272,6 +272,7 @@ impl SettingsPage {
                     t!("settings-group-brackets"),
                     vec![
                         S::BracketColorization,
+                        S::IndentGuides,
                         S::BracketGuides,
                         S::BracketGuidesHorizontal,
                         S::HighlightActiveBracketPair,
@@ -702,6 +703,7 @@ impl Setting {
             | S::RenderLineEndings
             | S::RenderControlCharacters => SettingsPage::Editor,
             S::BracketColorization
+            | S::IndentGuides
             | S::BracketGuides
             | S::BracketGuidesHorizontal
             | S::HighlightActiveBracketPair => SettingsPage::Editor,

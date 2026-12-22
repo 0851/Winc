@@ -294,27 +294,15 @@ pub(in crate::view) fn draw_rows(
         .filter_map(|i| Some((i, view.places.items.get(*view.hits.get(i)?)?)))
         .collect();
 
-    // 各行显示文件名和行号。各行的代码从同一列开始，这一列按全部条目中最宽的「文件名 + 行号」
-    // 定（如果只看可见行，滚动时这一列会左右跳），最多占整行的 `LABEL_SHARE`。条目和字号不变时
-    // 只量一次（`Places::widest_label`）。
+    // 两端对齐：代码片段靠左占满可用空间，文件名与行号靠右对齐（单行上限 `LABEL_SHARE`）。
     // 行号写进同一个缓冲区，不必每条分配一个字符串。
     let mut number = String::new();
     let line_of = |number: &mut String, place: &Place| {
         number.clear();
         let _ = write!(number, "{}", place.line + 1);
     };
-    let sizes = (app.fonts.ui, app.fonts.ui_small);
-    let widest = view.places.widest_label(sizes, |items| {
-        items.iter().fold(0.0, |widest: f32, place| {
-            let name = file_name(place);
-            let name_w = frame.measure(Font::ui(app.fonts.ui), name);
-            let gap = if name.is_empty() { 0.0 } else { 6.0 };
-            line_of(&mut number, place);
-            let line_w = frame.measure(Font::ui(app.fonts.ui_small), &number);
-            widest.max(name_w + gap + line_w)
-        })
-    });
-    let code_x = list.x + PICKER_TEXT_X + widest.min(list.w * LABEL_SHARE) + CODE_GAP;
+    let max_label = (list.w * LABEL_SHARE).max(0.0);
+    let icon_slot = icons::FILE_WIDTH + 6.0;
 
     for (i, place) in rows {
         let row = parts.row(i, scroll);
@@ -326,36 +314,47 @@ pub(in crate::view) fn draw_rows(
             frame.rect_clipped(row.inset(6.0, 1.0), RADIUS_ROW, p.hover, clip);
         }
 
-        let cy = icon_center_y(app, row, app.fonts.ui);
-        let icon = (row.x + PICKER_ICON_X, cy);
-        draw_file_icon(frame, p, icon, file_name(place), clip);
-
-        // 文件名平时用次要色，选中的那一行用正文色。
+        // 右侧：文件图标、文件名（超宽时省略）与行号，整体靠右对齐。
+        let right = row.right() - 12.0;
         let name = file_name(place);
         line_of(&mut number, place);
         let line = number.as_str();
-        let label_clip =
-            Rect::new(row.x, row.y, code_x - CODE_GAP / 2.0 - row.x, row.h).intersect(clip);
-        let room = label_clip.right() - (row.x + PICKER_TEXT_X);
         let line_w = frame.measure(Font::ui(app.fonts.ui_small), line);
-        let name = ellipsize(frame, name, app.fonts.ui, (room - line_w - 6.0).max(0.0));
+        let gap = if name.is_empty() { 0.0 } else { 6.0 };
+        let name_room = (max_label - icon_slot - line_w - gap).max(0.0);
+        let name = ellipsize(frame, name, app.fonts.ui, name_room);
+        let name_w = frame.measure(Font::ui(app.fonts.ui), &name);
+        let block_w = icon_slot + name_w + gap + line_w;
+        let label_x = (right - block_w).max(row.x + 12.0);
+        let label_clip =
+            Rect::new(label_x, row.y, (right - label_x).max(0.0), row.h).intersect(clip);
+
+        let cy = icon_center_y(app, row, app.fonts.ui);
+        draw_file_icon(frame, p, (label_x, cy), file_name(place), label_clip);
         let color = if selected { p.text } else { p.text_muted };
-        let mut x = ui_text(
+        ui_text(
             frame,
             app,
-            row.x + PICKER_TEXT_X,
+            label_x + icon_slot,
             row,
             &name,
             color,
             label_clip,
         );
-        if !name.is_empty() {
-            x += 6.0;
-        }
-        ui_text_small(frame, app, x, row, line, p.text_dim, label_clip);
+        ui_text_small(
+            frame,
+            app,
+            right - line_w,
+            row,
+            line,
+            p.text_dim,
+            label_clip,
+        );
 
-        // 按整行排版，再裁到可见的部分。
-        let code = Rect::new(code_x, row.y, row.right() - 12.0 - code_x, row.h);
+        // 左侧：匹配到的代码行，从左边缘起占满到右侧文件名之前的全部宽度。
+        let code_x = row.x + 12.0;
+        let code_w = (label_x - CODE_GAP - code_x).max(0.0);
+        let code = Rect::new(code_x, row.y, code_w, row.h);
         frame.within(clip, |frame| draw_code(app, frame, place, code));
     }
 }

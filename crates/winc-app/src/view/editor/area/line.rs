@@ -392,31 +392,37 @@ impl Screen<'_> {
         horizontal.clear();
         self.bracket_guides(row, vertical, horizontal);
 
-        for level in (0..*guide_indent).step_by(self.indent_unit.max(1)) {
-            if vertical.iter().any(|guide| guide.cells as usize == level) {
-                continue;
+        let indent_mode = self.app.indent_guides();
+        if indent_mode != winc_config::BracketGuides::Off {
+            for level in (0..*guide_indent).step_by(self.indent_unit.max(1)) {
+                if vertical.iter().any(|guide| guide.cells as usize == level) {
+                    continue;
+                }
+                let active = self
+                    .active_guide
+                    .as_ref()
+                    .is_some_and(|(at, lines)| *at == level && lines.contains(&row.line));
+                if indent_mode == winc_config::BracketGuides::Active && !active {
+                    continue;
+                }
+                let x = (self.origin_x + level as f32 * self.cell).round();
+                // 折成多段且后续各段与第一段缩进相同时，参考线绘制到最后一段；后续各段不缩进时
+                // 只绘制在整行的第一段上。
+                let spanned = match (level < breaks.indent / text::SUB, row.first_part) {
+                    (true, _) => breaks.rows(),
+                    (false, 0) => 1,
+                    (false, _) => 0,
+                };
+                let height = self.lh * spanned as f32;
+                let guide = Rect::new(x, row.y, 1.0, height);
+                let p = &*self.app.palette;
+                let color = if active {
+                    p.indent_guide_active
+                } else {
+                    p.indent_guide
+                };
+                frame.rect_clipped(guide, 0.0, color, self.text_rect);
             }
-            let x = (self.origin_x + level as f32 * self.cell).round();
-            // 折成多段且后续各段与第一段缩进相同时，参考线绘制到最后一段；后续各段不缩进时
-            // 只绘制在整行的第一段上。
-            let spanned = match (level < breaks.indent / text::SUB, row.first_part) {
-                (true, _) => breaks.rows(),
-                (false, 0) => 1,
-                (false, _) => 0,
-            };
-            let height = self.lh * spanned as f32;
-            let guide = Rect::new(x, row.y, 1.0, height);
-            let active = self
-                .active_guide
-                .as_ref()
-                .is_some_and(|(at, lines)| *at == level && lines.contains(&row.line));
-            let p = &*self.app.palette;
-            let color = if active {
-                p.indent_guide_active
-            } else {
-                p.indent_guide
-            };
-            frame.rect_clipped(guide, 0.0, color, self.text_rect);
         }
 
         // 括号对竖线穿过本行显示的各段，软换行的后续各段也延续竖线。
