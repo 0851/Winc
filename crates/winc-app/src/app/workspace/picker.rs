@@ -640,6 +640,18 @@ impl App {
             self.overlays.picker.hits.clear();
             return;
         }
+        // 远端目录的索引延迟到实际输入模糊查询时再建立：刚打开面板（空输入）或正在输入绝对路径
+        // （以 `/` 开头）时不触发远端全量遍历。
+        let query_raw = path.trim();
+        if self.index_deferred()
+            && !self.overlays.picker.recent_files
+            && (query_raw.is_empty() || query_raw.starts_with('/'))
+        {
+            self.overlays.picker.hits.clear();
+            self.overlays.picker.query.clear();
+            self.overlays.picker.recent = 0;
+            return;
+        }
         self.prepare_index();
         let query = self.file_query(&path);
 
@@ -732,7 +744,7 @@ impl App {
     }
 
     /// 打开的是远端的目录，且还没有用到文件表。
-    pub(in crate::app) fn index_deferred(&self) -> bool {
+    pub(crate) fn index_deferred(&self) -> bool {
         self.overlays.picker.index.root().is_none()
             && self.editor.root().is_some_and(winc_backend::is_remote)
     }
