@@ -225,6 +225,10 @@ impl App {
                 let result = self.code_watch_files(plugin, patterns);
                 return self.code_answer(plugin, id, method, result);
             }
+            Ok(Request::Projects(watch)) => {
+                let result = self.code_get_projects(plugin, watch);
+                return self.code_answer(plugin, id, method, result);
+            }
             Ok(Request::Commands(request)) => {
                 return self.code_commands(plugin, id, method, request);
             }

@@ -274,6 +274,7 @@ impl App {
             completion: None,
             formatting: None,
             worktrees: false,
+            messages: false,
         };
         if let Some(plugins) = self.plugins.as_mut() {
             plugins.active.code.insert(plugin.to_owned(), code);

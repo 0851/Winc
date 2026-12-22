@@ -74,6 +74,8 @@ pub(in crate::app) struct CodePlugin {
     pub(in crate::app) formatting: Option<FormattingSpec>,
     /// Winc 新建工作树后是否启动主进程来通知它。
     pub(in crate::app) worktrees: bool,
+    /// 同一插件在其他窗口发来消息时是否启动主进程来接收。
+    pub(in crate::app) messages: bool,
 }
 
 impl CodePlugin {
@@ -173,6 +175,7 @@ pub(in crate::app) fn resolve(
         completion: main.completion.clone(),
         formatting: main.formatting.clone(),
         worktrees: main.worktrees,
+        messages: main.messages,
     })
 }
 

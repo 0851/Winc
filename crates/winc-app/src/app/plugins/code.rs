@@ -26,6 +26,7 @@ pub(in crate::app) mod format;
 mod host;
 mod language;
 mod lifetime;
+mod mailbox;
 mod marks;
 mod messages;
 mod navigation;
@@ -33,6 +34,7 @@ pub(in crate::app::plugins) mod nodes;
 mod page_size;
 mod place;
 mod process;
+mod projects;
 mod saving;
 mod scope;
 mod secrets;
@@ -201,6 +203,8 @@ struct Process {
     badges: BTreeMap<String, badges::Badge>,
     /// 开启了 `winc/selectionChanged` 时的发送记录。
     selection: Option<selection::Watch>,
+    /// 开启了 `winc/projectsChanged` 时的发送记录。
+    projects: Option<projects::Watch>,
     /// 开启了 `winc/filesChanged` 时要告知的文件。
     watching: Option<winc_editor::PathFilter>,
     /// 进程为各文件报告的问题。
@@ -276,6 +280,7 @@ impl Process {
             status: Vec::new(),
             badges: BTreeMap::new(),
             selection: None,
+            projects: None,
             watching: None,
             problems: diagnostics::Reported::default(),
             secrets: 0,
@@ -340,6 +345,7 @@ impl Process {
             && self.badges.is_empty()
             && self.problems.is_empty()
             && self.selection.is_none()
+            && self.projects.is_none()
             && self.watching.is_none()
             && self.jobs.is_empty()
             && self.opening.is_empty()
@@ -409,6 +415,18 @@ impl Process {
             encode: Box::new(encode),
         });
         true
+    }
+
+    /// 是否还能收下 `bytes` 字节的非必要消息。这类消息至多占用等待队列的一半。
+    fn has_room(&self, bytes: usize) -> bool {
+        if self.phase == Phase::Starting || !self.reopen.is_empty() || !self.queue.is_empty() {
+            return self.queue.len() + self.actions.len() < MAX_QUEUED / 2
+                && bytes <= (STARTUP_BYTES / 2).saturating_sub(self.queued_bytes);
+        }
+        let (count, limit) = Peer::<messages::Parsed>::OUTBOX_LIMITS;
+        self.ready(bytes)
+            || self.outgoing.len() < count / 2
+                && bytes <= (limit / 2).saturating_sub(self.deferred_bytes)
     }
 
     fn ready(&self, bytes: usize) -> bool {
@@ -799,6 +817,7 @@ impl App {
             completion: None,
             formatting: None,
             worktrees: false,
+            messages: false,
         };
         if let Some(plugins) = self.plugins.as_mut() {
             plugins.active.code.insert(plugin.to_owned(), code);

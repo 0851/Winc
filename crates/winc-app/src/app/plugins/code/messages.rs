@@ -18,9 +18,11 @@ use super::files;
 use super::folders;
 use super::host::{self, HostRequest};
 use super::language::{self, LanguageRequest};
+use super::mailbox;
 use super::marks;
 use super::nodes::{MAX_ID, PageIcons, Reader};
 use super::place::{FileRef, read_file_ref};
+use super::projects;
 use super::secrets;
 use super::selection;
 use super::status::{self, StatusUpdate};
@@ -121,6 +123,7 @@ const NOTIFICATIONS: &[(&str, Handler)] = &[
     ("winc/setStatus", status::set_status),
     ("winc/setBadge", badges::set_badge),
     ("winc/watchSelection", selection::watch_selection),
+    ("winc/postMessage", mailbox::post_message),
     ("winc/setFileMarks", marks::set_file_marks),
     ("winc/setLineMarks", marks::set_line_marks),
     ("winc/setDecorations", annotations::set_decorations),
@@ -157,6 +160,7 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/openFolder", folders::open_folder),
     ("winc/getSymbols", symbols::get_symbols),
     ("winc/getSecret", secrets::get_secret),
+    ("winc/getProjects", projects::get_projects),
     ("winc/watchFiles", files::watch_files),
     ("winc/lspServers", language::servers),
     ("winc/lspRequest", language::forward),
@@ -359,6 +363,8 @@ pub(super) enum Inbound {
     SetStatus(StatusUpdate),
     /// 设置或去掉侧栏页面图标上的提示点。
     SetBadge(BadgeUpdate),
+    /// 发给其他窗口中同一插件的进程的消息。
+    PostMessage(super::mailbox::Post),
     /// 开启或关闭 `winc/selectionChanged`。
     WatchSelection(bool),
     /// 文件页面的修改状态。
@@ -882,6 +888,8 @@ pub(super) enum Request {
     Secret(String),
     /// `winc/watchFiles`：按这些模式告知文件变化，`None` 时停止。
     WatchFiles(Option<Vec<String>>),
+    /// `winc/getProjects`：读取项目列表，有值时开启或停止 `winc/projectsChanged`。
+    Projects(Option<bool>),
     /// 在工作线程上执行的请求。
     Host(HostRequest),
     /// 请用户选择或输入。

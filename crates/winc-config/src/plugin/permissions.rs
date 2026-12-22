@@ -75,6 +75,8 @@ pub enum Permission {
     Keys,
     /// 执行编辑器命令，向编辑区输入按键。
     Commands,
+    /// 读取最近的项目和各窗口开着的项目，并打开它们。
+    Projects,
     /// 可以启动任意程序。
     Process,
     /// 只允许启动指定名称、按 `PATH` 查找的程序。
@@ -105,6 +107,7 @@ impl Permission {
                 Some("edit") => Self::Edit,
                 Some("keys") => Self::Keys,
                 Some("commands") => Self::Commands,
+                Some("projects") => Self::Projects,
                 _ => Self::Process,
             });
         }
@@ -192,6 +195,7 @@ impl Permission {
             Self::Edit => Json::String("edit".into()),
             Self::Keys => Json::String("keys".into()),
             Self::Commands => Json::String("commands".into()),
+            Self::Projects => Json::String("projects".into()),
             Self::Process => Json::String("process".into()),
             Self::Program(command) => Json::object([
                 ("kind", Json::String("process".into())),
@@ -216,6 +220,7 @@ impl Permission {
             Self::Edit => t!("settings-plugin-permission-edit").to_owned(),
             Self::Keys => t!("settings-plugin-permission-keys").to_owned(),
             Self::Commands => t!("settings-plugin-permission-commands").to_owned(),
+            Self::Projects => t!("settings-plugin-permission-projects").to_owned(),
             Self::Process => t!("settings-plugin-permission-process").to_owned(),
             Self::Program(name) => t!("settings-plugin-permission-program", name = name.as_str()),
             Self::Invocation { .. } => {
@@ -229,9 +234,12 @@ impl Permission {
     /// 权限写出整个命令行。
     pub fn program(&self) -> String {
         match self {
-            Self::WorkspaceFiles | Self::AllFiles | Self::Edit | Self::Keys | Self::Commands => {
-                self.label()
-            }
+            Self::WorkspaceFiles
+            | Self::AllFiles
+            | Self::Edit
+            | Self::Keys
+            | Self::Commands
+            | Self::Projects => self.label(),
             Self::Process => t!("settings-plugin-permission-any-program").to_owned(),
             Self::Program(name) => name.clone(),
             Self::Invocation { command, args } => {

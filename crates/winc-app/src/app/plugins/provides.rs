@@ -23,7 +23,9 @@ fn file_permission(permission: &Permission) -> bool {
 }
 
 fn program_permission(permission: &Permission) -> bool {
-    !file_permission(permission) && !editor_permission(permission)
+    !file_permission(permission)
+        && !editor_permission(permission)
+        && *permission != Permission::Projects
 }
 
 fn editor_permission(permission: &Permission) -> bool {
@@ -365,6 +367,10 @@ pub(in crate::app) fn provides(
         .filter(|p| editor_permission(p))
         .map(Permission::label);
     push(t!("settings-plugin-provides-editor-keys"), keys.collect());
+    let projects = (plugin.permissions.iter())
+        .filter(|p| **p == Permission::Projects)
+        .map(Permission::label);
+    push(t!("settings-plugin-provides-projects"), projects.collect());
     lines
 }
 

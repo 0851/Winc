@@ -256,7 +256,7 @@ config-plugin-not-increasing = { $key }須嚴格遞增
 config-plugin-group = { $key }須為 1 至 9 之間、且在「regexp」中存在的捕獲組序號
 config-plugin-bad-version = { $key }的值 { $value } 不是語義化版本號，例如 "1.2.0"
 config-plugin-bad-range = { $key }的值 { $value } 不是有效的版本範圍，例如 ">=0.2.441" 或 ">=0.2.441,<0.3.0"
-config-plugin-bad-permission = { $key }的值 { $value } 無效，須為 "file"、"process"、"edit" 或形如 {"{"}"kind": "process", "command": "make"{"}"} 的物件
+config-plugin-bad-permission = { $key }的值 { $value } 無效，須為 "file"、"process"、"edit"、"keys"、"commands"、"projects" 或形如 {"{"}"kind": "process", "command": "make"{"}"} 的物件
 config-plugin-program-arguments = { $key }的值 { $value } 帶有引數，許可權只寫程式名，例如 { $example }
 config-plugin-bad-program = { $key }的值 { $value } 不是程式名，須寫不帶路徑和引數的程式名，例如 "cargo"
 config-plugin-program-reference = { $key }的值 { $value } 無效，引用須是整個值並引用設定，例如 "${"{"}setting:interpreter{"}"}"

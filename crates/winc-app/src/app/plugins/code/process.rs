@@ -409,6 +409,7 @@ impl App {
         let root = self.editor.root();
         let workspace = place::place(root);
         let folders = workspace::folder_list(&self.extra_folders());
+        let window = projects::window_number(self.link.key);
         // 工作区所在主机的连接不正常时，紧接着 `winc/initialize` 告知进程。
         let link = (root.and_then(winc_backend::locate))
             .map(|at| (workspace::Link::of(&at.target), at.target))
@@ -434,6 +435,7 @@ impl App {
                     ("settings", settings.clone()),
                     ("workspace", workspace),
                     ("folders", folders),
+                    ("window", window),
                 ]);
                 let hello = messages::notification("winc/initialize", hello);
                 let ready = peer.send(hello)
@@ -858,6 +860,7 @@ impl App {
             }
             Inbound::SetStatus(update) => self.code_set_status(plugin, update),
             Inbound::SetBadge(update) => self.code_set_badge(plugin, update),
+            Inbound::PostMessage(post) => self.code_post_message(plugin, post),
             Inbound::WatchSelection(enabled) => self.code_watch_selection(plugin, enabled),
             Inbound::SetFileMarks(update) => self.code_set_file_marks(plugin, update),
             Inbound::SetLineMarks(update) => self.code_set_line_marks(plugin, update),
@@ -1230,6 +1233,7 @@ impl App {
         self.code_mode_tick(now);
         self.code_status_tick();
         let selected = self.code_selection_tick(now);
+        let listed = self.code_projects_tick(now);
         let resized = self.page_size_tick(now);
         let composing = self.composing_page();
         let plugins: &mut Plugins = self.plugins.as_mut()?;
@@ -1241,6 +1245,7 @@ impl App {
             .chain(cleanup)
             .chain(resized)
             .chain(selected)
+            .chain(listed)
             .min();
         let mut failed = Vec::new();
         let mut actions = Vec::new();

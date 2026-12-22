@@ -52,6 +52,8 @@ pub struct MainProcess {
     pub formatting: Option<FormattingSpec>,
     /// 编辑器新建工作树后是否启动进程来通知它。
     pub worktrees: bool,
+    /// 同一插件在其他窗口发来消息时是否启动进程来接收。
+    pub messages: bool,
 }
 
 /// 主进程格式化文档的方式。
@@ -187,6 +189,7 @@ impl MainProcess {
         let completion = read_completion(item, notes).map_err(|i| i.at("completion"))?;
         let formatting = read_formatting(item, notes).map_err(|i| i.at("formatting"))?;
         let worktrees = optional_bool(item, "worktrees")?.unwrap_or_default();
+        let messages = optional_bool(item, "messages")?.unwrap_or_default();
         Ok(Self {
             command,
             commands,
@@ -196,6 +199,7 @@ impl MainProcess {
             completion,
             formatting,
             worktrees,
+            messages,
         })
     }
 

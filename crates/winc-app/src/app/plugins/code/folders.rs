@@ -8,6 +8,7 @@ use super::messages::{Reason, Request};
 use super::place::{FileRef, place, read_file_ref};
 use super::*;
 use crate::app::git::worktree::Created;
+use crate::app::workspace::project::is_project;
 
 const OPEN_FOLDER: &str = "winc/openFolder";
 
@@ -46,7 +47,11 @@ impl App {
         let Ok(path) = path else {
             return;
         };
-        if new_window {
+        let elsewhere = winc_backend::locate(&path)
+            .is_some_and(|at| self.code_connected_host() != Some(at.target));
+        if elsewhere {
+            self.reopen_remote(&path);
+        } else if new_window {
             self.open_in_new_window(&path);
         } else {
             self.switch_folder(&path);
@@ -56,7 +61,8 @@ impl App {
 
     /// 核对权限、位置和用户操作，返回 `winc/openFolder` 要打开的目录。
     ///
-    /// 工作区是 `file` 权限的范围，换工作区须有不限目录的文件权限。
+    /// 工作区是 `file` 权限的范围，换工作区须有不限目录的文件权限。获准的 `projects` 权限覆盖
+    /// 列表中的项目，它们可以是项目文件，也可以在尚未连接的主机上。
     fn code_folder_target(
         &mut self,
         plugin: &str,
@@ -64,12 +70,18 @@ impl App {
         received: Instant,
         receipt: &workspace::Receipt,
     ) -> Result<PathBuf, (i32, String)> {
-        if self.code_file_root(plugin)?.is_some() {
+        let listed = self.code_listed_project(plugin, folder);
+        if listed.is_none() && self.code_file_root(plugin)?.is_some() {
             return Err(host::denied());
         }
-        let path = (self.code_reach(folder)).map_err(|error| (host::UNREACHABLE, error.text()))?;
-        receipt.bind(Some(&path))?;
-        if !winc_backend::fs::is_dir(&path) {
+        let known = listed.is_some();
+        let path = match listed {
+            Some(path) => path,
+            None => (self.code_reach(folder)).map_err(|error| (host::UNREACHABLE, error.text()))?,
+        };
+        receipt.bind((!known).then_some(path.as_path()))?;
+        let opens = known && (winc_backend::is_remote(&path) || is_project(&path));
+        if !opens && !winc_backend::fs::is_dir(&path) {
             let shown =
                 winc_backend::display(&path).unwrap_or_else(|| path.to_string_lossy().into_owned());
             let text = t!("plugin-log-code-not-folder", target = shown);
