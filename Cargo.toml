@@ -45,7 +45,6 @@ unicode-segmentation = "1"
 icu_segmenter = { version = "2", default-features = false, features = ["compiled_data"] }
 unicode-width = "0.2"
 winit = "0.30"
-memmap2 = "0.9"
 memchr = "2"
 # Windows API，各 crate 共用一个版本（与 `softbuffer` 相同）。
 windows-sys = "0.59"
