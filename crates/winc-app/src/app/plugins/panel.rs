@@ -101,6 +101,17 @@ impl App {
         self.update_state(move |state| state.plugin_panel_width = Some(width));
     }
 
+    /// 改用状态文件里记下的宽度，正在拖动时不改。
+    pub(in crate::app) fn forget_dragged_plugin_panel(&mut self) {
+        let dragging = matches!(
+            self.pointer.drag,
+            crate::app::Drag::PluginPanelDivider { .. }
+        );
+        if let Some(plugins) = self.plugins.as_mut().filter(|_| !dragging) {
+            plugins.pages.panel.width = 0.0;
+        }
+    }
+
     /// 依次放置 Git 面板和插件面板，在排好侧栏和编辑区之后、放置终端面板之前调用。
     pub(in crate::app) fn place_git_and_plugin_panels(&mut self) {
         self.place_git_panel();
