@@ -152,7 +152,7 @@ fn note(item: &Json) -> Option<Note> {
     };
     let icon = match item.get("icon") {
         None | Some(Json::Null) => None,
-        Some(icon) => Some(builtin_icon(icon.as_str()?)?),
+        Some(icon) => Some(builtin_icon(icon.as_str()?.strip_prefix("winc:")?)?),
     };
     let tone = match item.get("tone") {
         None | Some(Json::Null) => None,

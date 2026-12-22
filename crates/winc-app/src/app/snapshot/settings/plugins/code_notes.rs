@@ -44,7 +44,7 @@ fn decorations_follow_their_line() {
     let doc = app.editor.active().unwrap();
     let (id, revision) = (doc.id.0, doc.revision);
     let params = format!(
-        r#"{{"document":{id},"revision":{revision},"items":[{{"line":3,"text":"x","id":"go"}}]}}"#
+        r#"{{"document":{id},"revision":{revision},"items":[{{"line":3,"text":"x","icon":"winc:run","id":"go"}}]}}"#
     );
     app.code_message("acme.a", &message(None, "winc/setDecorations", &params));
     assert_eq!(noted(&app), [2]);
