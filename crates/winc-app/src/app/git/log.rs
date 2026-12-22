@@ -314,6 +314,7 @@ enum Loaded {
         generation: u64,
         result: Result<Vec<Commit>, String>,
         stream: Option<RepositoryLog>,
+        unmerged: Option<std::collections::HashSet<String>>,
     },
     /// 从头读取时按提交号找到的提交（[`RepositoryLog::take_pinned`]），先于第一批交回。
     Pinned {

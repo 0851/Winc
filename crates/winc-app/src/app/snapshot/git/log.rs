@@ -849,3 +849,49 @@ fn log_image_diff_keeps_the_old_preview_when_the_new_image_is_corrupt() {
     assert!(view.editable_path(0).is_none() && view.editable_path(1).is_none());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn log_branch_filter_tracks_unmerged_commits_against_head() {
+    let root = search_folder("git-log-unmerged-shade");
+    if !make_repo(&root) {
+        return;
+    }
+    git_in(&root, &["checkout", "-qb", "feature"]);
+    fs::write(root.join("feature.txt"), "one\n").unwrap();
+    git_in(&root, &["add", "feature.txt"]);
+    git_in(&root, &["commit", "-qm", "feature unmerged"]);
+    git_in(&root, &["checkout", "-q", "-"]);
+
+    let Some((mut app, root)) = open_git_app(&root, false) else {
+        return;
+    };
+    assert!(show_all_log(&mut app));
+    let ready = |app: &App| app.log_view().is_some_and(|v| !v.stale && !v.is_loading());
+
+    // 筛选其他分支：未合入 HEAD 的提交在 `unmerged` 中，已在 HEAD 中的共同祖先不在其中。
+    app.change_log_query(|query| query.branches = vec!["feature".to_owned()]);
+    git_wait(&mut app, ready);
+    let view = app.log_view().unwrap();
+    let unmerged = view.unmerged.as_ref().expect("unmerged set for feature");
+    let feature_commit = view
+        .commits
+        .iter()
+        .find(|c| c.subject == "feature unmerged")
+        .unwrap();
+    assert!(unmerged.contains(&feature_commit.oid));
+    let base_commit = view
+        .commits
+        .iter()
+        .find(|c| c.subject != "feature unmerged")
+        .unwrap();
+    assert!(!unmerged.contains(&base_commit.oid));
+
+    // 切回全部或当前分支时清空 `unmerged`，不对提交行着色。
+    for branches in [Vec::new(), vec!["HEAD".to_owned()]] {
+        app.change_log_query(|query| query.branches = branches);
+        git_wait(&mut app, ready);
+        assert!(app.log_view().unwrap().unmerged.is_none());
+    }
+
+    let _ = fs::remove_dir_all(&root);
+}
