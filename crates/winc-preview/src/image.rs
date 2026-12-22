@@ -2,8 +2,9 @@
 //! [`crate::svg`] 按显示大小现场绘制。
 //!
 //! 解码在后台线程进行，标签先打开。很大的图先缩到长边不超过 `KEEP_MAX`（2560 像素）再保留：
-//! 一张 4000×3000 的照片按 RGBA8 原样保留要 48 MB，缩小后约 20 MB。PNG 边解码边缩小；macOS
-//! 上要缩小的 JPEG 由 `ImageIO` 按目标大小解码（见 `image/imageio.rs`）。
+//! 一张 4000×3000 的照片按 RGBA8 原样保留要 48 MB，缩小后约 20 MB。长截图等竖长的图另按宽度保留
+//! （见 `kept_size`）。PNG 边解码边缩小。macOS 上要缩小的 JPEG 由 `ImageIO` 按目标大小解码（见
+//! `image/imageio.rs`）。
 //! 复制到剪贴板时按原图解码全部像素（[`load_full`]）。
 
 use std::io::Cursor;
@@ -23,6 +24,12 @@ mod resample;
 ///
 /// 取自调参：长边超过该值的图在解码后缩小，限制内存占用。
 const KEEP_MAX: u32 = 2560;
+/// 竖长的图解码后至少保留的宽度（像素），原图更窄时为原图的宽度。
+///
+/// 预览按宽度显示这类图片，只按长边缩小时宽度所剩无几，文字无法辨认。
+const TALL_WIDTH: u32 = 1440;
+/// 竖长的图按 [`TALL_WIDTH`] 保留时的最大像素数（宽 × 高），按 RGBA8 计为 64 MB。
+const TALL_PIXELS: u64 = 16_000_000;
 /// 表示不缩小的边长上限（像素）：复制图片时保留原图的全部像素。
 const FULL: u32 = u32::MAX;
 /// 允许解码的最大像素数（宽 × 高，像素）。
@@ -283,7 +290,7 @@ fn format_of(path: &Path) -> Option<&'static str> {
 
 /// 读取并解码一张图片。
 ///
-/// 长边超过 `KEEP_MAX`（2560 像素）的图会被缩小，但 `width`、`height` 仍是原图的大小。
+/// 很大的图会被缩小（见 `kept_size`），但 `width`、`height` 仍是原图的大小。
 ///
 /// # Errors
 ///
@@ -406,7 +413,7 @@ fn png_dpi(bytes: &[u8]) -> Option<u32> {
 
 /// 按内容识别格式并解码内存中的一张图片 `bytes`（docx 等文档包中的图片）。
 ///
-/// 与 [`load`] 相同，长边超过 `KEEP_MAX` 的图会被缩小。
+/// 与 [`load`] 相同，很大的图会被缩小。
 ///
 /// # Errors
 ///
@@ -447,8 +454,8 @@ pub fn inflate_zlib(bytes: &[u8], limit: usize) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("zlib: {e:?}"))
 }
 
-/// 解码一张图，长边缩到不超过 `max`（像素，[`KEEP_MAX`] 或 [`FULL`]）；返回缩小后的图和原图的
-/// 大小。
+/// 解码一张图，按 `max`（像素，[`KEEP_MAX`] 或 [`FULL`]）缩小（见 [`kept_size`]），返回缩小后
+/// 的图和原图的大小。
 fn decode(format: &str, bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), String> {
     let pixels = match format {
         "PNG" => return decode_png(bytes, max),
@@ -498,12 +505,12 @@ fn check_size(width: u32, height: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// 解码 PNG：长边缩到不超过 `max`（像素），返回缩小后的图和原图的大小。
+/// 解码 PNG：按 `max` 缩小（见 [`kept_size`]），返回缩小后的图和原图的大小。
 ///
 /// 需要缩小时逐行解码、边解码边缩小，内存只需缩小后的图加一行原图。若先解出整张图再缩小，
 /// 一亿像素的 RGB 图需要约 700 MB（解码得到的 RGB 约 300 MB，转换后的 RGBA 约 400 MB）。
 /// 隔行扫描（Adam7）的行不按顺序到达：按各遍的位置把每个像素累加进新图对应的一格
-/// （[`Scatter`]），内存是新图每格 16 字节，2560 × 2560 时约 100 MB。
+/// （[`Scatter`]），内存是新图每格 16 字节，2560 × 2560 时约 100 MB，竖长的图最多约 256 MB。
 fn decode_png(bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), String> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     // 调色板展开为 RGB(A)，低位深灰度扩展为 8 位，16 位降为 8 位，tRNS 展开为透明通道。
@@ -751,7 +758,7 @@ impl Scatter {
     }
 }
 
-/// 解码 JPEG：长边缩到不超过 `max`（像素），返回缩小后的图和原图的大小。
+/// 解码 JPEG：按 `max` 缩小（见 [`kept_size`]），返回缩小后的图和原图的大小。
 ///
 /// macOS 上要缩小的交给 `ImageIO` 按目标大小解码（见 [`imageio`]），不先解出整张原图；`ImageIO`
 /// 解不出来时改用 zune-jpeg 解出整张再缩小。
@@ -759,8 +766,9 @@ fn decode_jpeg_fitted(bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), St
     #[cfg(target_os = "macos")]
     {
         let (width, height) = jpeg_size(bytes)?;
-        if width.max(height) > max
-            && let Some(pixels) = imageio::decode_scaled(bytes, max)
+        let kept = kept_size(width, height, max);
+        if kept != (width, height)
+            && let Some(pixels) = imageio::decode_scaled(bytes, kept.0.max(kept.1))
         {
             return Ok((pixels, (width, height)));
         }
@@ -1190,7 +1198,7 @@ fn decode_ico(bytes: &[u8]) -> Result<Pixels, String> {
     }
 }
 
-/// 把长边超过 `max` 的图按比例缩小；不超过时原样返回。
+/// 把图按比例缩小到 [`kept_size`] 给出的大小，大小相同时原样返回。
 fn shrink(pixels: Pixels, max: u32) -> Pixels {
     let size = kept_size(pixels.width, pixels.height, max);
     if size == (pixels.width, pixels.height) {
@@ -1199,14 +1207,25 @@ fn shrink(pixels: Pixels, max: u32) -> Pixels {
     resize(&pixels, size.0, size.1)
 }
 
-/// 返回长边缩到不超过 `max` 之后的（宽，高）；每边至少为 1 像素。
+/// 返回按 `max` 缩小之后的（宽，高），每边至少为 1 像素。
+///
+/// 长边不超过 `max`。竖长的图这样缩小后宽度不足 [`TALL_WIDTH`] 时，改为按该宽度缩小，像素数不
+/// 超过 [`TALL_PIXELS`]。
 fn kept_size(width: u32, height: u32, max: u32) -> (u32, u32) {
     let long = width.max(height);
     if long <= max {
         return (width, height);
     }
-    let scale = |n: u32| ((u64::from(n) * u64::from(max)) / u64::from(long)).max(1) as u32;
-    (scale(width), scale(height))
+    let scale = |n: u32, to: u32, of: u32| (u64::from(n) * u64::from(to) / u64::from(of)).max(1);
+    let fitted = scale(width, max, long) as u32;
+    if height > width {
+        let budget = (TALL_PIXELS * u64::from(width) / u64::from(height)).isqrt() as u32;
+        let tall = width.min(TALL_WIDTH).min(budget);
+        if tall > fitted {
+            return (tall, scale(height, tall, width) as u32);
+        }
+    }
+    (fitted, scale(height, max, long) as u32)
 }
 
 /// 缩放到 `width` × `height` 像素；`width`、`height` 为 0 时按 1 处理。

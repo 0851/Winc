@@ -607,7 +607,7 @@ impl MarkdownPreview {
     /// 将预览切换为文档 `doc`（不再显示预览时为 `None`）。
     ///
     /// 释放上一个文档的解析结果、排版和图片，再次显示时重新解析和排版；滚动位置保留。约 1 MB 的
-    /// 文档，这些合计约 10 MB；单张解码后的图片最多约 26 MB（2560 × 2560 RGBA），
+    /// 文档，这些合计约 10 MB。单张解码后的图片最多约 64 MB（长截图），
     /// 网络图片再次预览时从磁盘缓存读取。
     fn reset(&mut self, doc: Option<DocumentId>) {
         self.leave_book();
