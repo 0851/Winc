@@ -33,6 +33,11 @@ impl App {
         } else if setting == Setting::RenderWhitespace {
             let choice = self.config.render_whitespace.unwrap_or_default();
             (winc_layout::whitespace_label(choice).to_owned(), false)
+        } else if setting == Setting::IndentGuides {
+            (
+                winc_layout::bracket_guides_label(self.indent_guides()).to_owned(),
+                false,
+            )
         } else if setting == Setting::BracketGuides {
             (
                 winc_layout::bracket_guides_label(self.bracket_pair_guides()).to_owned(),

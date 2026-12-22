@@ -383,8 +383,13 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     (CopyLinesUp, &[], &["editor.action.copyLinesUpAction"]),
     (
         CopyLinesDown,
-        &["EditorDuplicate", "EditorDuplicateLines"],
+        &["EditorDuplicateLines"],
         &["editor.action.copyLinesDownAction"],
+    ),
+    (
+        DuplicateLineOrSelection,
+        &["EditorDuplicate"],
+        &["editor.action.duplicateSelection"],
     ),
     (
         JoinLines,
@@ -985,6 +990,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     (GitInit, &[], &["git.init"]),
     (GitSync, &[], &["git.sync"]),
     (GitNewBranch, &[], &["git.branch"]),
+    (GitMergeBranch, &["Git.Merge"], &["git.merge"]),
     (GitSwitchBranch, &[], &["git.checkout"]),
     (GitFetch, &[], &["git.fetch"]),
     (GitPull, &[], &["git.pull"]),

@@ -312,7 +312,14 @@ fn detect() -> Vec<ShellChoice> {
 /// 检测本机的 shell。
 #[cfg(windows)]
 fn detect() -> Vec<ShellChoice> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let env = winc_backend::local::environment();
+    let var = |key: &str| {
+        let (_, value) = env
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(key))?;
+        Some(value.to_string_lossy().into_owned())
+    };
+    let path = var("PATH").unwrap_or_default();
     let dirs: Vec<_> = std::env::split_paths(&path).collect();
     let has = |name: &str| dirs.iter().any(|dir| dir.join(name).is_file());
     let dirs: Vec<String> = dirs
@@ -322,11 +329,11 @@ fn detect() -> Vec<ShellChoice> {
     let exists = |path: &str| std::path::Path::new(path).is_file();
     let git_bash = git_bash(
         &dirs,
-        |key| std::env::var(key).ok(),
+        var,
         crate::system::git_for_windows_installs(),
         exists,
     );
-    let msys2 = msys2_shells(|key| std::env::var(key).ok(), exists);
+    let msys2 = msys2_shells(var, exists);
     let distros = crate::system::read_wsl_distributions();
     windows_shells(has, git_bash.as_deref(), msys2, &distros)
 }

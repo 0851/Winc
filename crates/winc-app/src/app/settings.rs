@@ -1310,6 +1310,8 @@ impl App {
 pub(crate) struct Store {
     /// 用户配置和当前工作区各配置文件最近一次读到的问题。
     pub(in crate::app) problems: Vec<winc_config::ConfigProblem>,
+    /// 本窗口可用的语言的 id，包括插件提供的。插件尚未加载时为 `None`。
+    pub(in crate::app) languages: Option<Vec<&'static str>>,
     /// 配置文件当前的内容，即上次读入或写出时的配置。
     ///
     /// 写回时只写入 `config` 中与本字段不同的项，

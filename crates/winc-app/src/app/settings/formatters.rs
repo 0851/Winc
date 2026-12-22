@@ -699,6 +699,7 @@ impl App {
             // 右边对齐控件：不长于控件时与控件同宽，字体名更长时向左展开。
             Setting::Language
             | Setting::RenderWhitespace
+            | Setting::IndentGuides
             | Setting::BracketGuides
             | Setting::BracketGuidesHorizontal
             | Setting::VimClipboard
@@ -738,9 +739,9 @@ impl App {
                 let target = match setting {
                     Setting::Language => MenuTarget::Locale,
                     Setting::RenderWhitespace => MenuTarget::Whitespace,
-                    Setting::BracketGuides | Setting::BracketGuidesHorizontal => {
-                        MenuTarget::BracketGuides(setting)
-                    }
+                    Setting::IndentGuides
+                    | Setting::BracketGuides
+                    | Setting::BracketGuidesHorizontal => MenuTarget::BracketGuides(setting),
                     Setting::VimClipboard => MenuTarget::VimClipboard,
                     Setting::VimKey(c) => MenuTarget::VimKey(c),
                     Setting::GitOpenWorktree => MenuTarget::OpenWorktree,

@@ -173,7 +173,8 @@ pub fn run() {
     drop(source);
     app::install_extension_languages(&config);
     app::remote::hosts::install(&config);
-    for problem in &problems {
+    // 语言可能由插件提供的问题等插件加载后再判断。
+    for problem in problems.iter().filter(|p| p.language.is_none()) {
         eprintln!("winc: {problem}");
     }
 
@@ -257,6 +258,12 @@ pub fn run() {
             .collect();
         app::terminal::output::prune_in_background(dir, keep);
     }
+
+    // 记下启动时系统的环境变量，之后新建终端时据此判断哪些有变化。
+    #[cfg(windows)]
+    let _ = std::thread::Builder::new()
+        .name("winc-environment".to_owned())
+        .spawn(winc_backend::local::environment);
 
     // 在打开文件、恢复现场和建立事件循环的同时读取主题目录并预加载字体。
     let themes_dir = winc_config::themes_dir();

@@ -237,6 +237,14 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("bracketPairColorization", bracket_pair_colorization),
     string_field!("wordSeparators", word_separators),
     Field {
+        key: "indentGuides",
+        hint: Hint::Bool,
+        read: |config, value, name, problems| {
+            config.indent_guides = read_bracket_guides(value, name, problems);
+        },
+        write: |config| config.indent_guides.map(bracket_guides_json),
+    },
+    Field {
         key: "bracketPairGuides",
         hint: Hint::Bool,
         read: |config, value, name, problems| {

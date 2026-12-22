@@ -398,6 +398,32 @@ impl App {
         self.fetch_diff(path, Target::Preview(self.git.preview_seq), kind);
     }
 
+    /// 提交视图选中的 `path` 是未跟踪的文件时，在预览标签中打开文件本身，焦点留在列表里。返回
+    /// 是否已打开。
+    ///
+    /// 目录、已不存在的文件和上次提交中有旧版本的文件不在这里打开，由调用方打开差异。
+    pub(super) fn preview_untracked(&mut self, path: &Path) -> bool {
+        // 仅取消了跟踪的文件有两项，已暂存的删除在前。
+        let untracked = self
+            .commit_selection_root()
+            .and_then(|root| {
+                self.status_in(root, |status| {
+                    let entry = status.entries.iter().find(|e| e.path == path);
+                    entry.is_some_and(|e| e.untracked() && !e.is_dir)
+                })
+            })
+            .unwrap_or(false);
+        if !untracked || !self.may_be_file(path) {
+            return false;
+        }
+        // 尚未完成的比较作废，其结果不再换下这个文件。
+        self.git.preview_seq += 1;
+        let focus = self.focus;
+        self.preview_path(path);
+        self.set_focus(focus);
+        true
+    }
+
     /// 状态刷新后重新比较已过时的 Git 差异标签，并原地更新内容。
     ///
     /// `HEAD` 变化（提交、切换分支）时重新读取左侧。右侧为磁盘内容（文件未在编辑器中打开）时，

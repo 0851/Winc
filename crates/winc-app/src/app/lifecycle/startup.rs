@@ -62,6 +62,8 @@ impl App {
             remote_projects: Default::default(),
             store: crate::app::settings::Store {
                 problems: Vec::new(),
+                languages: (config.plugins_enabled != Some(true))
+                    .then(|| winc_syntax::languages().iter().map(|l| l.id).collect()),
                 saved_config: config.clone(),
                 config_path: None,
                 state_path: None,

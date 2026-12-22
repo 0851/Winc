@@ -247,5 +247,53 @@ fn search_scope_segments_fit_measured_labels_without_overlap() {
     assert!(narrow.track.x >= narrow.card.x + crate::app::workspace::search_dialog::SIDE);
     assert!(narrow.scopes[0].right() <= narrow.scopes[1].x);
     assert!(narrow.scopes[1].right() <= narrow.scopes[2].x);
-    assert!(narrow.scopes[2].right() <= narrow.track.right());
+    assert!(narrow.scopes[2].right() <= narrow.scopes[3].x);
+    assert!(narrow.scopes[3].right() <= narrow.track.right());
+}
+
+/// 「打开的文件」范围下重开对话框：打开的文档未变动时保留原选中项，文档增删或修改后自动重搜。
+#[test]
+fn open_files_scope_refreshes_on_reopen_only_when_documents_change() {
+    use crate::app::workspace::search_dialog::SearchScope;
+
+    let dir = search_folder("search-dialog-open-refresh");
+    let a = dir.join("a.txt");
+    let b = dir.join("b.txt");
+    std::fs::write(&a, "needle one\nneedle two\n\n").unwrap();
+    std::fs::write(&b, "needle three\n").unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.open_path(&a);
+    paint(&mut app);
+
+    app.open_search_dialog();
+    app.search_dialog.scope = SearchScope::Open;
+    app.search_dialog.query.set_text("needle");
+    app.search_dialog_changed(true);
+    app.search_dialog.engine.wait();
+    app.poll_search_dialog(Instant::now());
+    assert_eq!(app.search_dialog.hits.len(), 2);
+    app.search_dialog_select(1);
+    app.close_search_dialog();
+
+    // 光标停在空白处（不产生新查询词）、打开的文档未变动时重开，保留先前选中的第 2 条。
+    let end = app.editor.active().unwrap().text().end_pos();
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::point(end);
+    app.open_search_dialog();
+    assert_eq!(app.search_dialog.selected, 1);
+    assert_eq!(app.search_dialog.hits.len(), 2);
+    app.close_search_dialog();
+
+    // 新打开另一个文件并添加未命名草稿后重开，结果随之更新。
+    app.open_path(&b);
+    app.new_file();
+    app.run(Command::Insert("needle four\n".into()));
+    let end = app.editor.active().unwrap().text().end_pos();
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::point(end);
+    app.open_search_dialog();
+    app.search_dialog.engine.wait();
+    app.poll_search_dialog(Instant::now());
+    assert_eq!(app.search_dialog.hits.len(), 4);
+
+    std::fs::remove_dir_all(&dir).unwrap();
 }

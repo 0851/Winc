@@ -130,6 +130,14 @@ pub(super) fn session_json(session: &Session) -> Json {
     items.extend(chosen_json(&session.languages).map(|json| ("languages", json)));
     items.extend(chosen_json(&session.encodings).map(|json| ("encodings", json)));
     items.extend(page_tabs_json(&session.page_tabs).map(|json| ("pageTabs", json)));
+    if !session.lsp_origins.is_empty() {
+        let map: BTreeMap<String, Json> = session
+            .lsp_origins
+            .iter()
+            .map(|(file, root)| (file.to_string_lossy().into_owned(), path(root)))
+            .collect();
+        items.push(("lspOrigins", Json::Object(map)));
+    }
     if let Some(name) = &session.name {
         items.push(("name", Json::String(name.clone())));
     }
@@ -340,6 +348,10 @@ pub(super) fn read_session(
         aux: read_aux(s),
         page_tabs: read_page_tabs(s, tabs.len()),
         tabs,
+        lsp_origins: read_chosen(s, "lspOrigins")
+            .into_iter()
+            .map(|(file, root)| (file, PathBuf::from(root)))
+            .collect(),
     })
 }
 

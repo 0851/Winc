@@ -295,7 +295,7 @@ impl App {
         });
     }
 
-    /// 安装命令正常退出后重新查询原主机。
+    /// 安装命令正常退出后刷新查找程序所用的 `PATH`，再重新查询原主机。
     /// 发起安装的文档已关闭时仍查询。
     pub(in crate::app) fn recheck_lsp_install(&mut self, index: u8, dir: PathBuf) {
         let Some(server) = winc_lsp::SERVERS.get(usize::from(index)) else {
@@ -304,10 +304,13 @@ impl App {
         let Some(proxy) = self.link.proxy.clone() else {
             return;
         };
-        let shell = self.format.formatter.shell().clone();
+        let formatter = self.format.formatter.clone();
         winc_editor::background::spawn_blocking(move || {
+            formatter.refresh_programs(&ToolPlace::of(&dir));
             let _ = proxy.send_event(UserEvent::LspInstallChecked(Installed::check(
-                &shell, server, &dir,
+                formatter.shell(),
+                server,
+                &dir,
             )));
         });
     }
@@ -477,6 +480,7 @@ fn an_install_notice_does_not_follow_a_renamed_document() {
             epoch: 0,
             start: false,
             navigated: false,
+            fallback_root: false,
             missing: None,
             selection_warning: None,
             servers: vec![Found {

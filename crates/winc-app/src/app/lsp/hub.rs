@@ -265,6 +265,28 @@ impl Hub {
             .is_some_and(|server| server.users.contains(&owner) && server.live_or_restarting())
     }
 
+    /// 查找在 `root` 下运行或正在重启、且满足 `matches` 的兼容服务器（优先已在当前窗口使用的）。
+    pub(super) fn navigation_for_root(
+        &self,
+        root: &Path,
+        matches: impl Fn(&ServerKey) -> bool,
+        owner: Owner,
+    ) -> Option<Arc<ServerKey>> {
+        let mut fallback = None;
+        for (key, server) in &self.servers {
+            if key.root != root || !server.live_or_restarting() || !matches(key) {
+                continue;
+            }
+            if server.users.contains(&owner) {
+                return Some(Arc::clone(key));
+            }
+            if fallback.is_none() {
+                fallback = Some(Arc::clone(key));
+            }
+        }
+        fallback
+    }
+
     /// 选取根目录包含文件且层级最深的同命令服务器。
     pub(super) fn containing(&self, key: &ServerKey, path: &Path) -> Option<Arc<ServerKey>> {
         if self.servers.get(key).is_some_and(Server::live) {

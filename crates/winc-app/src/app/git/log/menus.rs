@@ -280,7 +280,7 @@ impl App {
     }
 
     /// 当前分支名；分离的 `HEAD` 时是「HEAD」。
-    pub(in crate::app) fn current_branch_label(&self) -> String {
+    pub(crate) fn current_branch_label(&self) -> String {
         self.git
             .branches
             .iter()

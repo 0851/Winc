@@ -325,6 +325,25 @@ fn the_tab_menu_renames_a_file_even_outside_the_open_folder() {
 }
 
 #[test]
+fn renaming_untitled_tab_updates_language_and_save_name() {
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    app.new_file();
+    let id = app.editor.active().unwrap().id;
+    app.open_tab_rename(id);
+    app.tabs.rename.as_mut().unwrap().1.set_text("probe_2486.c");
+    app.finish_tab_rename(true);
+
+    let doc = app.editor.document(id).unwrap();
+    assert!(doc.title.is_none());
+    assert_eq!(doc.untitled_name.as_deref(), Some("probe_2486.c"));
+    assert_eq!(doc.highlighter.language().id, "c");
+    assert_eq!(app.save_name(id), "probe_2486.c");
+}
+
+#[test]
 fn tab_context_menu_closes_others_right_and_saved() {
     let dir = search_folder("ctx-tabs");
     let mut app = app_with(&dir, false);

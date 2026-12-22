@@ -309,6 +309,35 @@ pub fn gather(
     }
 }
 
+/// 把 [`gather`] 从根目录收齐的 `files`、`dirs` 截到前几层：文件超过 `limit` 个时只留浅层，
+/// 整层整层地留，返回留下的层数（从 1 起）。没有截断时返回 `None`。
+///
+/// 第 1 层自己就超过 `limit` 时也整层留下。规则与快速打开在本机按层遍历时相同，留下的目录都是
+/// 遍历过的，其中的文件都在 `files` 中。
+pub(crate) fn cut_layers(
+    files: &mut Vec<String>,
+    dirs: &mut Vec<String>,
+    limit: usize,
+) -> Option<usize> {
+    let depth = |path: &str| path.matches('/').count() + 1;
+    let mut counts: Vec<usize> = Vec::new();
+    for file in files.iter() {
+        let layer = depth(file);
+        if counts.len() < layer {
+            counts.resize(layer, 0);
+        }
+        counts[layer - 1] += 1;
+    }
+    let mut total = 0;
+    let layers = (1..=counts.len()).find(|&layer| {
+        total += counts[layer - 1];
+        layer > 1 && total > limit
+    })? - 1;
+    files.retain(|file| depth(file) <= layers);
+    dirs.retain(|dir| depth(dir) < layers);
+    Some(layers)
+}
+
 /// 按 `base` 自身的忽略规则收录它和它下面 `within` 层以内（为 `None` 时不限）的内容，路径相对于
 /// `root`。
 fn walk_into(

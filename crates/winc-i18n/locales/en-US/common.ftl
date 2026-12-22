@@ -47,6 +47,7 @@ common-delete-button = Delete Permanently
 common-deleted-item = Deleted: { $name }
 common-deleted-items = Deleted { $count } items
 common-trash-delete-failed = Couldn’t delete “{ $name }”: { $error }
+common-trash-delete-failed-many = Couldn’t delete { $count } items, including “{ $name }”: { $error }
 common-trash-invalid-path = Invalid path
 common-trash-no-file-manager = The system file service is unavailable
 common-trash-failed = Couldn’t move to the { common-trash }

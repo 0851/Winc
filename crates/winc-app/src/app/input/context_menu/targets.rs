@@ -65,6 +65,7 @@ impl App {
         if self.search_dialog.stale {
             return None;
         }
+        self.search_dialog.picked = true;
         self.search_dialog_select(index);
         self.set_focus(Focus::SearchDock);
         Some(index)

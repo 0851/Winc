@@ -359,7 +359,8 @@ impl TerminalPanel {
             FromHelper::Event { .. }
             | FromHelper::Process { .. }
             | FromHelper::Exited { .. }
-            | FromHelper::Disconnected { .. } => false,
+            | FromHelper::Disconnected { .. }
+            | FromHelper::Remote { .. } => false,
         }
     }
 

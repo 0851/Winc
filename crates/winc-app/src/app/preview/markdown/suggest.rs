@@ -70,6 +70,8 @@ pub(crate) struct Suggest {
     pub(crate) recent: Vec<super::slash::Slash>,
     /// 列表显示的第一项：项数多于可见行数时可以滚动，用键盘换选中项时随之滚动。
     pub(crate) first: usize,
+    /// 上次绘制时卡片能容纳的列表行数，不超过 [`SUGGEST_VISIBLE`]，尚未绘制时为 0。
+    pub(crate) rows: usize,
     /// 滚轮累计的、不足一行的位移（逻辑像素）。
     wheel: f32,
     /// 按目录补全时所指的目录和其中的各项；各项为 `None` 时正在后台读取。每次开始补全时清空。
@@ -87,6 +89,16 @@ impl Suggest {
                 .as_ref()
                 .is_some_and(|(query, _)| query.is_empty())
             && self.hits.len() >= super::slash::QUICK_COUNT
+    }
+
+    /// 共 `list_len` 项的列表可见的行数：上次绘制时卡片能容纳的行数，尚未绘制时为
+    /// [`SUGGEST_VISIBLE`]。
+    pub(crate) fn visible(&self, list_len: usize) -> usize {
+        match self.rows {
+            0 => SUGGEST_VISIBLE,
+            rows => rows,
+        }
+        .min(list_len)
     }
 }
 
@@ -118,7 +130,7 @@ impl App {
         }
         let Some((id, revision, start, kind, query)) = self.suggest_context() else {
             let suggest = &mut self.preview.markdown.suggest;
-            (suggest.at, suggest.dismissed, suggest.seen) = (None, None, now);
+            (suggest.at, suggest.dismissed, suggest.seen, suggest.rows) = (None, None, now, 0);
             return;
         };
         let suggest = &mut self.preview.markdown.suggest;
@@ -132,12 +144,12 @@ impl App {
         }
         let same = suggest.at == Some((id, start, kind));
         if !same && !typed {
-            suggest.at = None;
+            (suggest.at, suggest.rows) = (None, 0);
             return;
         }
         if !same {
             (suggest.at, suggest.selected, suggest.basis) = (Some((id, start, kind)), 0, None);
-            (suggest.folder, suggest.first) = (None, 0);
+            (suggest.folder, suggest.first, suggest.rows) = (None, 0, 0);
             if matches!(kind, Kind::Link(Target::File | Target::Image)) {
                 self.prepare_index();
             }
@@ -306,7 +318,7 @@ impl App {
             Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp) if quick => {
                 let down = matches!(key, Key::Named(NamedKey::ArrowDown));
                 let list_len = n - quick_n;
-                let shown = SUGGEST_VISIBLE.min(list_len);
+                let shown = suggest.visible(list_len);
                 if down {
                     if suggest.selected < quick_n {
                         if let Some(below) = crate::app::grid_below(suggest.selected, quick_n) {
@@ -345,7 +357,7 @@ impl App {
                 let step = if down { 1 } else { n - 1 };
                 suggest.selected = (suggest.selected + step) % n;
                 // 选中项移出可见范围时滚动列表。
-                let (selected, shown) = (suggest.selected, SUGGEST_VISIBLE.min(n));
+                let (selected, shown) = (suggest.selected, suggest.visible(n));
                 suggest.first = suggest
                     .first
                     .min(selected)
@@ -384,7 +396,8 @@ impl App {
         } else {
             n
         };
-        if list_len <= SUGGEST_VISIBLE {
+        let shown = suggest.visible(list_len);
+        if list_len <= shown {
             return true;
         }
         let Some(row) = self
@@ -400,7 +413,7 @@ impl App {
         let steps = (suggest.wheel / row).trunc();
         suggest.wheel -= steps * row;
         let first = suggest.first as isize + steps as isize;
-        suggest.first = first.clamp(0, (list_len - SUGGEST_VISIBLE) as isize) as usize;
+        suggest.first = first.clamp(0, (list_len - shown) as isize) as usize;
         self.request_redraw();
         true
     }
@@ -473,13 +486,11 @@ impl App {
             format!("{target})")
         };
         let end = start + text.chars().count() + usize::from(closed && !open);
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = winc_core::Selection::new(start, caret);
-        }
-        self.run(winc_editor::Command::Paste(text));
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = winc_core::Selection::point(end);
-        }
+        self.run_in_range(
+            winc_core::Selection::new(start, caret),
+            winc_editor::Command::Paste(text),
+            |doc| doc.selection = winc_core::Selection::point(end),
+        );
         // 写入目录后列表随输入重新打开，列出其中的各项。
         if !open {
             self.preview.markdown.suggest.dismissed = Some((id, start));

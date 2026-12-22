@@ -242,12 +242,13 @@ impl App {
         self.config.close_tab_on_double_click == Some(true)
     }
 
-    /// 返回前台窗格中预览标签的序号；未启用预览标签、预览标签不在前台窗格、已固定、已关闭或已修改时
+    /// 返回前台窗格中预览标签的序号。没有预览标签，或者它不在前台窗格、已固定、已关闭或已修改时
     /// 为 `None`。
     ///
-    /// 修改过（有可撤销或重做的修改）的预览标签成为普通标签，撤销修改后仍是普通标签。
+    /// 未启用预览标签时，提交视图仍在预览标签中打开未跟踪的文件。修改过（有可撤销或重做的修改）
+    /// 的预览标签成为普通标签，撤销修改后仍是普通标签。
     pub(crate) fn preview_index(&self) -> Option<usize> {
-        let id = self.tabs.preview.filter(|_| self.preview_on_click())?;
+        let id = self.tabs.preview?;
         let index = self.tab_index(id)?;
         let doc = &self.editor.documents[index];
         (!doc.is_pinned() && !doc.history.has_changes()).then_some(index)
@@ -396,10 +397,12 @@ impl App {
         let id = self.editor.documents[index].id;
         let pinned = self.editor.documents[index].is_pinned();
         let added = self.editor.tab_count() > count;
-        if added && let Some(origin) = origin {
-            match origin {
-                OpenOrigin::Lsp(source) => self.record_lsp_origin(id, source),
-                OpenOrigin::Debug => self.debug.record_opened(id),
+        if let Some(origin) = origin {
+            match (added, origin) {
+                (true, OpenOrigin::Lsp(source)) => self.record_lsp_origin(id, source),
+                (false, OpenOrigin::Lsp(source)) => self.rebind_lsp_origin(id, source),
+                (true, OpenOrigin::Debug) => self.debug.record_opened(id),
+                (false, OpenOrigin::Debug) => {}
             }
         }
         // 从别的窗格带入固定标签时，原标签的下标可能已经改变。
@@ -814,8 +817,9 @@ impl App {
                 return;
             }
             if let Some(doc) = self.editor.document_mut(id) {
-                doc.title = Some(name);
+                doc.untitled_name = Some(name.clone());
             }
+            self.editor.redetect_document_language(id, &name);
             self.update_window_title();
             self.relayout();
             self.request_redraw();
@@ -986,9 +990,19 @@ impl App {
         if doc.path.is_some() {
             return doc.name().into_owned();
         }
-        let stem = doc.untitled_name.as_deref().unwrap_or("untitled");
         let language = doc.highlighter.language();
-        (language.file_name(stem)).unwrap_or_else(|| format!("{stem}.txt"))
+        if let Some(name) = doc.untitled_name.as_deref() {
+            if Path::new(name).extension().is_some()
+                || language
+                    .file_names
+                    .iter()
+                    .any(|&exact| exact.eq_ignore_ascii_case(name))
+            {
+                return name.to_owned();
+            }
+            return (language.file_name(name)).unwrap_or_else(|| format!("{name}.txt"));
+        }
+        (language.file_name("untitled")).unwrap_or_else(|| "untitled.txt".to_owned())
     }
 
     /// 新建未命名文档并切换到该文档。

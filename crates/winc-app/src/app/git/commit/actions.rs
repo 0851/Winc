@@ -883,29 +883,50 @@ impl App {
         let Some((restore, added, trash)) = self.status_in(&root, sort) else {
             return;
         };
+        // 先等待本机正在进行的后台保存完成，避免回滚或移入废纸篓期间旧的保存晚一步把文件重新写出。
+        if !winc_backend::is_remote(&root) {
+            self.wait_for_saves();
+        }
         let current = self.git.root.as_deref() == Some(root.as_path());
         let count = paths.len() + partial.len();
-        // 本机的文件在界面线程上移到废纸篓（和文件树的删除同一个入口）；远端主机上的文件在后台
-        // 直接删除，删完后再刷新一次状态。git 在后台。
-        if let Some(first) = trash.first().cloned() {
-            let (to_trash, remote) = (self.trash, winc_backend::is_remote(&first));
-            let remove = move || crate::system::trash_many(trash, to_trash);
-            self.file_work(&first, remove, move |app, results| {
-                for (path, result) in results {
-                    if let Err(e) = result {
-                        let (name, error) = (winc_editor::display_name(&path), e.to_string());
-                        app.notify(
-                            NoticeKind::Error,
-                            t!("git-rollback-file-failed", name = name, error = error),
-                        );
-                    }
-                }
-                if remote {
-                    app.git_refresh();
-                    app.git_read_summaries();
-                }
+        let only_trash = restore.is_empty() && added.is_empty() && partial.is_empty();
+        self.git.commit.busy |= current && !only_trash;
+        // 未跟踪和新加入的文件在后台移到废纸篓（和文件树的删除同一个入口），远端主机上的直接删除。
+        // git 在删完之后执行：工作区里仍有文件时 `git rm --cached` 可能拒绝移除新加入的文件。
+        if !trash.is_empty() {
+            let (changes, mut trash) = (Some(trash.clone()), trash);
+            let to_trash = self.trash;
+            let remove = move || {
+                trash.retain(|path| !crate::system::is_gone(path));
+                crate::system::trash_many(trash, to_trash)
+            };
+            self.file_work_in_background(changes, remove, move |app, results| {
+                let failed: Vec<_> = (results.into_iter())
+                    .filter_map(|(path, result)| result.err().map(|e| (path, e)))
+                    .collect();
+                app.notify_delete_failed(&failed, |name, error| {
+                    t!("git-rollback-file-failed", name = name, error = error)
+                });
+                app.rollback_in_git(root, to, restore, added, partial, count);
             });
+        } else {
+            self.rollback_in_git(root, to, restore, added, partial, count);
         }
+    }
+
+    /// 在仓库 `root` 中把 `restore` 回滚到 `to`，把 `added` 从暂存区移除，把 `partial` 改为放弃
+    /// 勾上的改动之后的内容（见 [`App::rollback_files`]）。三者都为空时只提示完成并刷新状态。
+    /// `count` 是回滚的文件数。
+    fn rollback_in_git(
+        &mut self,
+        root: PathBuf,
+        to: RollbackTo,
+        restore: Vec<PathBuf>,
+        added: Vec<PathBuf>,
+        partial: Vec<(PathBuf, Vec<Skip>)>,
+        count: usize,
+    ) {
+        let current = self.git.root.as_deref() == Some(root.as_path());
         if restore.is_empty() && added.is_empty() && partial.is_empty() {
             self.flash(t!("git-rollback-done", count = count));
             match current {
@@ -916,7 +937,6 @@ impl App {
         }
         let sender = self.git.commit.results.0.clone();
         let indent_heuristic = self.editor.diff_indent_heuristic;
-        self.git.commit.busy |= current;
         let unchecked: Vec<PathBuf> = partial.iter().map(|(path, _)| path.clone()).collect();
         self.spawn_git(UserEvent::GitCommit, move |tool| {
             let result = tool.as_ref().map_err(unusable).and_then(|git| {

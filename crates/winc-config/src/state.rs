@@ -157,6 +157,8 @@ pub struct State {
     pub commit_messages: Vec<String>,
     /// 最近使用过的搜索词（最新的在前），查找条与全局搜索共用，重启后保留。
     pub search_history: Vec<String>,
+    /// 搜索结果面板上次拖拽停靠的一侧：`Some(true)` 为右侧，`Some(false)` 为底部，未拖动过时为 `None`。
+    pub search_panel_right: Option<bool>,
     /// 提交前检查这次新增的内容里有没有 TODO、FIXME，有时先确认。所有窗口和仓库共用。
     pub commit_check_todo: bool,
     /// 提交前用格式化工具整理要提交的文件。所有窗口和仓库共用。
@@ -338,6 +340,8 @@ pub struct Session {
     pub aux: Option<AuxSession>,
     /// `tabs` 中以插件的文件页面打开的标签。
     pub page_tabs: Vec<file_pages::PageTab>,
+    /// 工作区外经 LSP 导航打开的文件及其借用的来源工作区根目录。
+    pub lsp_origins: Vec<(PathBuf, PathBuf)>,
 }
 
 /// 现场里的终端面板：各标签的工作目录（按标签栏中的顺序）、正在看的标签、面板开着没有、大小。
@@ -641,6 +645,7 @@ impl State {
             .take(MAX_COMMIT_MESSAGES)
             .map(str::to_owned)
             .collect();
+        state.search_panel_right = root.get("searchPanelRight").and_then(Json::as_bool);
         state.commit_check_todo = root.get("commitCheckTodo").and_then(Json::as_bool) == Some(true);
         state.commit_reformat = root.get("commitReformat").and_then(Json::as_bool) == Some(true);
         state.commit_fix = root.get("commitFix").and_then(Json::as_bool) == Some(true);
@@ -875,6 +880,9 @@ impl State {
         if !self.search_history.is_empty() {
             let queries = self.search_history.iter().map(|q| Json::String(q.clone()));
             fields.push(("searchHistory", Json::Array(queries.collect())));
+        }
+        if let Some(right) = self.search_panel_right {
+            fields.push(("searchPanelRight", Json::Bool(right)));
         }
         if self.commit_check_todo {
             fields.push(("commitCheckTodo", Json::Bool(true)));

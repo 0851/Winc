@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use super::wire::{self, Frame, Reader, Writer, kind};
 use super::{Connection, Exec, Unavailable, connection, finish, unavailable};
+use crate::Target;
 
 /// 在远端运行、输出随到随读的命令，由 [`spawn`] 启动。
 ///
@@ -287,8 +288,14 @@ pub fn spawn(dir: &Path, exec: &Exec) -> io::Result<Running> {
         return Err(io::ErrorKind::InvalidInput.into());
     };
     let mut exec = exec.clone();
-    let connection = connection(&at.target)?;
-    exec.set_directory(connection.host(), at.path);
+    exec.cwd = at.path;
+    start(&at.target, exec)
+}
+
+/// 在 `target` 上启动 `exec`，见 [`spawn`]。
+pub(super) fn start(target: &Target, mut exec: Exec) -> io::Result<Running> {
+    let connection = connection(target)?;
+    exec.set_directory(connection.host(), exec.cwd.clone());
     // 输出随到随读的命令没有答复输入请求的一方。
     exec.ask = false;
     exec.paced = true;
