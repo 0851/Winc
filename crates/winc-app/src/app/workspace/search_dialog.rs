@@ -163,6 +163,9 @@ pub struct SearchDialog {
     pub(crate) dir: Option<PathBuf>,
     /// 范围是「当前文件」时搜索的文档（未命名文档也支持）。
     pub(crate) file_doc: Option<DocumentId>,
+    /// 「当前文件」或「打开的文件」范围上次搜索时的文档摘要：再次打开对话框时仅在文档有变动后才
+    /// 重新搜索，未变动时保留原有的选中项与滚动位置。
+    open_digest: Option<u64>,
     pub(crate) engine: ProjectSearch,
     pub(crate) case_sensitive: bool,
     pub(crate) whole_word: bool,
@@ -225,6 +228,7 @@ struct Listed {
     hits: Vec<usize>,
     lens: Vec<usize>,
     selected: usize,
+    picked: bool,
     scroll: f32,
     bookmarks: Option<PinnedBookmarks>,
 }
@@ -244,6 +248,7 @@ impl SearchDialog {
         std::mem::swap(&mut self.hits, &mut list.hits);
         std::mem::swap(&mut self.lens, &mut list.lens);
         std::mem::swap(&mut self.selected, &mut list.selected);
+        std::mem::swap(&mut self.picked, &mut list.picked);
         std::mem::swap(&mut self.scroll, &mut list.scroll);
         std::mem::swap(&mut self.pinned_bookmarks, &mut list.bookmarks);
         self.rows.reset();
@@ -394,6 +399,7 @@ impl App {
         }
         self.sync_search_history_fields();
         let active_doc = self.active_searchable_document().map(|d| d.id);
+        let digest = self.open_search_digest(self.search_dialog.scope, active_doc);
         let dir = if keep_dir {
             self.search_dialog.dir.clone()
         } else {
@@ -407,7 +413,9 @@ impl App {
         let d = &mut self.search_dialog;
         d.open = true;
         let moved = (d.scope == SearchScope::Directory && d.dir != dir)
-            || (d.scope == SearchScope::File && d.file_doc != active_doc);
+            || (d.scope == SearchScope::File
+                && (d.file_doc != active_doc || d.open_digest != digest))
+            || (d.scope == SearchScope::Open && d.open_digest != digest);
         d.dir = dir;
         d.file_doc = active_doc;
         if (d.scope == SearchScope::Directory && d.dir.is_none())
@@ -536,6 +544,7 @@ impl App {
                 .and_then(|id| self.editor.document(id))
                 .or_else(|| self.active_searchable_document());
             let Some(doc) = doc else {
+                self.search_dialog.open_digest = None;
                 self.search_dialog.due = None;
                 self.search_dialog.rerun = false;
                 self.search_dialog.engine.clear();
@@ -561,12 +570,16 @@ impl App {
                 }
             }
             self.search_dialog.file_doc = Some(doc_id);
+            self.search_dialog.open_digest =
+                self.open_search_digest(SearchScope::File, Some(doc_id));
             return self.search_dialog_in_open(files, untitled);
         }
         if scope == SearchScope::Open {
+            self.search_dialog.open_digest = self.open_search_digest(SearchScope::Open, None);
             let (files, untitled) = self.open_search_documents();
             return self.search_dialog_in_open(files, untitled);
         }
+        self.search_dialog.open_digest = None;
         let Some(mut root) = self.editor.root().map(std::path::Path::to_path_buf) else {
             return;
         };
@@ -595,6 +608,26 @@ impl App {
             d.engine.start(&root, &query, dirty, wake);
         }
         self.sync_search_dialog(true);
+    }
+
+    /// 返回「当前文件」或「打开的文件」范围所涉文档的摘要（标识、版本和路径）。
+    fn open_search_digest(&self, scope: SearchScope, file_doc: Option<DocumentId>) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        match scope {
+            SearchScope::File => {
+                let doc = file_doc.and_then(|id| self.editor.document(id))?;
+                (doc.id, doc.revision, &doc.path).hash(&mut hasher);
+            }
+            SearchScope::Open => {
+                let docs = self.editor.documents.iter();
+                for doc in docs.filter(|d| !d.terminal && d.title.is_none() && d.edits_text()) {
+                    (doc.id, doc.revision, &doc.path).hash(&mut hasher);
+                }
+            }
+            SearchScope::Project | SearchScope::Directory => return None,
+        }
+        Some(hasher.finish())
     }
 
     /// 只在打开的文件 `files` 和未命名的文档 `untitled` 中搜索，查询为空或没有文件时清空结果。

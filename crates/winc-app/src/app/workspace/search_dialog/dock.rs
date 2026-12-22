@@ -341,7 +341,7 @@ impl App {
             }
             DialogPart::Stop => {
                 self.search_dialog.engine.stop();
-                return;
+                return self.request_redraw();
             }
             DialogPart::CopyAll => {
                 self.copy_all_docked_results();
@@ -476,7 +476,7 @@ impl App {
             return self.place_line_text(place);
         }
         if disk.path != Some(path) {
-            let left = EXPORT_MAX_TOTAL_BYTES - disk.read;
+            let left = EXPORT_MAX_TOTAL_BYTES.saturating_sub(disk.read);
             disk.path = Some(path);
             disk.lines = (!winc_backend::is_remote(path))
                 .then(|| winc_backend::fs::metadata(path).ok())
