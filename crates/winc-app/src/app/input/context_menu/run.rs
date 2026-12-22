@@ -904,6 +904,8 @@ impl App {
                 }
             }
             MenuCommand::CommitCheck(on) => self.stage_paths(&[target], on),
+            MenuCommand::GitAddFile => self.stage_paths(&[target], true),
+            MenuCommand::GitCommitFile => self.commit_file(&target),
             MenuCommand::GitRollbackFile => self.confirm_commit_rollback(vec![target]),
             MenuCommand::NewFile | MenuCommand::NewFolder => {
                 // 右键时已选中了那一行（空白处则取消选中），新建的位置由选中的行决定。
@@ -1099,6 +1101,16 @@ impl App {
             MenuCommand::CommitCheck(on) => {
                 if let Some(path) = path {
                     self.stage_paths(&[path], on);
+                }
+            }
+            MenuCommand::GitAddFile => {
+                if let Some(path) = path {
+                    self.stage_paths(&[path], true);
+                }
+            }
+            MenuCommand::GitCommitFile => {
+                if let Some(path) = path {
+                    self.commit_file(&path);
                 }
             }
             MenuCommand::GitRollbackFile => {

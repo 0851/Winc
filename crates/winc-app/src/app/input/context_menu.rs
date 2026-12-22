@@ -618,6 +618,10 @@ pub enum MenuCommand {
     BlameShowCommit,
     /// 提交视图里的文件：在编辑区打开文件本身。
     GitOpenFile,
+    /// 变更列表模式下从文件右键添加到 Git（`git add`）。
+    GitAddFile,
+    /// 变更列表模式下从文件右键提交此文件（切到提交面板、仅勾选此文件并聚焦输入框）。
+    GitCommitFile,
     /// 提交视图里的文件：回滚这一个文件（先确认）。
     GitRollbackFile,
     /// 提交视图：储藏选中的文件（先输入说明）。

@@ -186,6 +186,8 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::GitShowDiff => t!("menu-git-show-diff"),
         MenuCommand::BlameShowCommit => t!("git-blame-open-commit"),
         MenuCommand::GitOpenFile => t!("menu-git-open-file"),
+        MenuCommand::GitAddFile => t!("menu-git-add"),
+        MenuCommand::GitCommitFile => t!("menu-git-commit-file"),
         MenuCommand::GitRollbackFile => t!("menu-git-roll-back"),
         MenuCommand::GitStashFiles => t!("menu-git-stash-files"),
         MenuCommand::CommitChangelistNew => t!("git-changelist-new"),
