@@ -215,7 +215,7 @@ impl Formatter {
     }
 
     /// 丢弃查到的结果（见 [`Formatter::forget_tools`]），并让 `place` 重新取得查找程序所用的
-    /// `PATH`：本机重新运行登录 shell，WSL 发行版和远端主机忘记记下的登录 `PATH`。用于安装
+    /// `PATH`：本机重新运行登录 shell，WSL 发行版和远端主机忘记记下的登录环境。用于安装
     /// 程序之后。
     ///
     /// 本机要运行登录 shell，其他位置在下一次查找时才查询，应在后台线程调用。Windows 远端主机
@@ -225,7 +225,7 @@ impl Formatter {
         match place {
             ToolPlace::Local => self.0.shell.refresh(),
             ToolPlace::Wsl(distro) => crate::wsl::forget_login_path(distro),
-            ToolPlace::Remote(target) => crate::remote_env::forget_login_path(target),
+            ToolPlace::Remote(target) => crate::remote_env::forget_login_env(target),
         }
     }
 

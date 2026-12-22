@@ -1205,13 +1205,14 @@ impl Git {
     /// 在返回的命令上另行设置。
     pub(super) fn at(&self, root: &Path) -> Command {
         // 远端主机上的仓库：以仓库为工作目录运行远端的 `git`，按名字在远端的 `PATH` 中查找
-        // （本机 `git` 的路径和本机 shell 的环境在远端没有意义），带上用户为那台主机设置的
-        // 变量。命令经 `process::run` 在该目录所在的主机上运行。
+        // （本机 `git` 的路径和本机 shell 的环境在远端没有意义），带上那台主机上登录 shell 的
+        // 环境和用户为它设置的变量。命令经 `process::run` 在该目录所在的主机上运行。
         if winc_backend::is_remote(root) {
             let mut command = Command::new("git");
+            let env = crate::remote_env::tool_env(root).into_iter();
             command
                 .current_dir(root)
-                .envs(crate::remote_env::tool_env(root, false));
+                .envs(env.filter(|(name, _)| !REPOSITORY_ENV.contains(&name.as_str())));
             return command;
         }
         let mut command = match crate::wsl::locate_here(root) {
