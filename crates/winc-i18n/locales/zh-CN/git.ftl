@@ -258,6 +258,7 @@ git-op-remove-worktree = 移除工作树「{ $name }」
 git-log-no-selection = 选择一个提交
 git-log-no-selection-detail = 在左侧选择提交以查看提交说明和更改的文件
 git-log-details-commit = 提交
+git-log-details-committed = 提交于 { $time }
 git-log-details-collapse = 收起
 git-log-details-expand = 展开其余 { $count } 行
 git-log-details-parents = { $count ->

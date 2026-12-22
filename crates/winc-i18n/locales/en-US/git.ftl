@@ -285,6 +285,7 @@ git-op-remove-worktree = removing worktree “{ $name }”
 git-log-no-selection = Select a Commit
 git-log-no-selection-detail = Select a commit on the left to see its message and changed files
 git-log-details-commit = Commit
+git-log-details-committed = committed { $time }
 git-log-details-collapse = Show less
 git-log-details-expand = Show { $count } more lines
 git-log-details-parents = { $count ->
